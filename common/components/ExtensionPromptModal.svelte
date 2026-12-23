@@ -93,7 +93,7 @@
       }
       open = false
       closeExtensionPrompt()
-      toast.success('Extension enabled', { description: 'You can manage or disable extensions anytime in Settings.' })
+      toast.success('Extension enabled')
     } catch (error) {
       errorMessage = error?.message || 'Could not install the extension right now. Try again later.'
     } finally {
@@ -149,19 +149,16 @@
     onScrimClick={dismiss}
   >
     <div class='ext-prompt-header mb-10'>
-      <Puzzle size='1.9rem' class='ext-prompt-icon flex-shrink-0' aria-hidden='true' />
+      <Puzzle size='1.8rem' class='ext-prompt-icon flex-shrink-0' aria-hidden='true' />
       <div class='font-size-18 font-weight-semi-bold dialog-title'>Add a media source extension?</div>
     </div>
     <div class='text-muted font-size-14 dialog-body'>
       Shiru works with your local library, home media server, or optional plug-in anime sources. You do not have the optional anime source extension installed yet. Enable it now to search for episodes directly?
     </div>
-    <div class='text-muted font-size-13 mt-10 dialog-body'>
-      You can add your own sources, change settings, or disable extensions anytime in Settings.
-    </div>
     {#if errorMessage}
       <div class='ext-prompt-error font-size-13 mt-10'>{errorMessage}</div>
     {/if}
-    <div class='d-flex justify-content-end align-items-center flex-wrap mt-20 gap-10'>
+    <div class='dialog-actions d-flex justify-content-end align-items-center flex-wrap mt-20 gap-10'>
       <button type='button' class='ui-btn ui-btn-quiet' disabled={busy} on:click={dismiss}>Not now</button>
       <button type='button' class='ui-btn ui-btn-primary ext-prompt-cta' disabled={busy} on:click={enableExtension} use:focusFirst>
         {busy ? 'Enabling…' : 'Enable extension'}
@@ -177,7 +174,7 @@
     gap: 0.9rem;
   }
   .ext-prompt-header :global(.ext-prompt-icon) {
-    color: hsla(var(--white-color-hsl), 0.82);
+    color: var(--ink-control);
   }
   .ext-prompt-error {
     color: var(--danger-ink);

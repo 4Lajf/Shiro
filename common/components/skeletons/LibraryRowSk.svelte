@@ -63,7 +63,7 @@
   .poster-ct {
     width: 3.6rem;
     aspect-ratio: 152 / 220;
-    border-radius: 0.3rem;
+    border-radius: var(--media-radius, 0px);
   }
   @supports not (aspect-ratio: 1) {
     .poster-ct {

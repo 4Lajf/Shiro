@@ -180,7 +180,7 @@
         <div class='note-body'>
           <input
             type='text'
-            class='note-field'
+            class='ui-input note-field'
             aria-label='Note'
             placeholder='e.g. With Sarah'
             autocomplete='off'
@@ -212,14 +212,14 @@
           {/if}
 
           <div class='note-section'>
-            <button type='button' class='details-toggle tv-focus-pill d-inline-flex align-items-center pointer' class:on={detailsOpen} aria-expanded={detailsOpen} on:click={toggleDetails}>
+            <button type='button' class='ui-btn ui-btn-ghost details-toggle tv-focus-pill pointer' class:on={detailsOpen} aria-expanded={detailsOpen} on:click={toggleDetails}>
               <ChevronDown size='1.5rem' class='details-chevron' />
               <span>{details.trim() ? 'Details' : 'Add details'}</span>
             </button>
             {#if detailsOpen}
               <textarea
                 transition:smoothSlide={{ duration: 170 }}
-                class='note-field note-details'
+                class='ui-textarea note-field note-details'
                 aria-label='Details'
                 rows='3'
                 maxlength={MAX_NOTE_LENGTH}
@@ -244,13 +244,9 @@
 <style>
   .note-shell {
     min-height: 0;
-    color: hsla(var(--white-color-hsl), 0.9);
+    color: var(--ink-control);
     text-align: left;
     white-space: normal;
-  }
-  /* No button of the window grows under the pointer: each answers with its own fill. */
-  .note-shell button:hover {
-    scale: 1;
   }
 
   .note-head {
@@ -259,7 +255,7 @@
     padding: 1.5rem 1.4rem 1.2rem 1.8rem;
   }
   .note-head-icon {
-    color: hsla(var(--white-color-hsl), 0.55);
+    color: var(--ink-muted);
   }
   .note-title {
     flex: 1 1 0;
@@ -267,7 +263,7 @@
     font-size: 1.65rem;
     font-weight: 700;
     line-height: 1.3;
-    color: hsl(var(--white-color-hsl));
+    color: var(--ink-strong);
   }
   .note-close {
     --ui-btn-height: 3.2rem;
@@ -288,36 +284,26 @@
     font-size: 1.25rem;
     font-weight: 600;
     line-height: 1.5rem;
-    color: hsla(var(--white-color-hsl), 0.58);
+    color: var(--ink-muted);
   }
   .note-field {
-    display: block;
-    width: 100%;
     height: 3.8rem;
     margin: 0;
-    padding: 0 1.2rem;
-    border: var(--base-border-width, 1px) solid transparent;
+    border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
-    outline: none;
-    appearance: none;
-    background-color: var(--dark-color);
-    color: hsl(var(--white-color-hsl));
-    font-family: inherit;
-    font-size: 1.35rem;
-    color-scheme: dark;
-    transition: background-color .14s ease, border-color .14s ease;
+    background-color: var(--surface-canvas);
+    color: var(--ink-strong);
   }
   .note-field::placeholder {
-    color: hsla(var(--white-color-hsl), 0.36);
+    color: var(--ink-placeholder);
   }
-  .note-field:hover {
-    border-color: hsla(var(--white-color-hsl), 0.1);
+  @media (hover: hover) {
+    .note-field:hover {
+      box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.14);
+    }
   }
   .note-field:focus {
-    border-color: hsla(var(--white-color-hsl), 0.22);
-  }
-  .note-field:focus-visible {
-    border-color: hsla(var(--white-color-hsl), 0.22);
+    box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.24);
   }
   .note-details {
     height: auto;
@@ -350,34 +336,12 @@
   }
 
   .details-toggle {
-    gap: .45rem;
-    height: 2.8rem;
+    --ui-btn-height: 2.8rem;
+    --ui-btn-px: 0.7rem;
+    --ui-btn-gap: 0.45rem;
+    --ui-btn-font-size: 1.3rem;
+    --ui-btn-font-weight: 600;
     margin-left: -.55rem;
-    padding: 0 .85rem 0 .55rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.64);
-    font-family: inherit;
-    font-size: 1.3rem;
-    font-weight: 600;
-    line-height: 1;
-    transition: background-color .14s ease, color .14s ease;
-  }
-  .details-toggle:hover {
-    background: hsla(var(--white-color-hsl), 0.07);
-    color: hsl(var(--white-color-hsl));
-  }
-  .details-toggle:focus-visible {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .details-toggle.on {
-    color: hsla(var(--white-color-hsl), 0.86);
-  }
-  .details-toggle.on:hover {
-    background: hsla(var(--white-color-hsl), 0.07);
-    color: hsl(var(--white-color-hsl));
   }
   .details-toggle :global(.details-chevron) {
     flex-shrink: 0;
@@ -392,7 +356,7 @@
     flex: none;
     gap: .8rem;
     padding: 1.2rem 1.8rem 1.5rem;
-    border-top: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
+    border-top: var(--base-border-width, 1px) solid var(--hairline-subtle);
   }
   .note-btn {
     flex: none;
@@ -403,15 +367,6 @@
   }
   .note-save {
     --ui-btn-min-width: 8.8rem;
-  }
-  .note-save:disabled {
-    opacity: 1;
-    background: var(--dark-color);
-    color: hsla(var(--white-color-hsl), 0.34);
-    cursor: default;
-  }
-  :global(:root.tv) .note-save:disabled {
-    opacity: 0.4 !important;
   }
 
   @media (max-width: 640px) {
@@ -441,20 +396,21 @@
       font-size: 1.4rem;
     }
     .details-toggle {
-      height: 4rem;
-      font-size: 1.4rem;
+      --ui-btn-height: 4rem;
+      --ui-btn-font-size: 1.4rem;
     }
     .note-caption {
       font-size: 1.3rem;
     }
   }
   /* A TV: read from the sofa + native TV Tier 2/3 focus treatments. */
-  :global(:root.tv) .suggestion, :global(:root.tv) .details-toggle {
+  :global(:root.tv) .suggestion {
     font-size: 1.45rem;
   }
   :global(:root.tv) .details-toggle {
-    padding: 0 0.85rem;
-    border-radius: 0.5rem;
+    --ui-btn-font-size: 1.45rem;
+    --ui-btn-px: 0.85rem;
+    --ui-btn-radius: var(--base-border-radius, 0.4rem);
   }
   :global(:root.tv) .note-caption {
     font-size: 1.35rem;
@@ -470,8 +426,11 @@
     transform: scale(var(--tv-scale-btn, 1.04));
   }
   @media (hover: none) and (pointer: none) {
-    .suggestion, .details-toggle {
+    .suggestion {
       font-size: 1.45rem;
+    }
+    .details-toggle {
+      --ui-btn-font-size: 1.45rem;
     }
     .note-caption {
       font-size: 1.35rem;
@@ -483,7 +442,7 @@
   :global(:root.phone:not(.gamepad-nav)) .note-field:focus {
     outline: none !important;
     box-shadow: none !important;
-    border: 1.5px solid hsla(var(--white-color-hsl), 0.45) !important;
+    border: 1.5px solid var(--hairline-focus) !important;
   }
   :global(:root.phone) .note-foot {
     display: flex;
@@ -497,6 +456,6 @@
   :global(:root.phone) .note-save {
     flex: 1 1 auto;
     --ui-btn-font-size: 13.5px;
-    --ui-btn-font-weight: 700;
+    --ui-btn-font-weight: 600;
   }
 </style>

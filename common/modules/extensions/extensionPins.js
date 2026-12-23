@@ -406,10 +406,13 @@ export const extensionPins = createExtensionPins({
   outOfReach: () => approvalStore.outOfReach,
   ask: (question) => { extensionQuestions.put(question) },
   note: (key, found) => noteExtensionCode(key, found),
-  updated: (manager) => {
+  updated: async (manager) => {
     const sources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
-    return manager.updateExtensions(sources, cache.getEntry(caches.EXTENSIONS, 'repositorySources') || {})
-      .then(() => manager.loadExtensions(cache.getEntry(caches.EXTENSIONS, 'extensionSources') ?? sources))
+    const updated = await manager.updateExtensions(sources, cache.getEntry(caches.EXTENSIONS, 'repositorySources') || {}, { suppressUpdatedToast: true })
+    if (updated) {
+      await manager.loadExtensions(cache.getEntry(caches.EXTENSIONS, 'extensionSources') ?? sources)
+    }
+    return updated
   },
   changed: async (manager, key) => {
     // The stored copies of its code: the manager keeps one per version (`<key>:<version>`), and an older one under the key alone.

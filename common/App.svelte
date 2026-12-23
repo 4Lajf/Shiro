@@ -33,6 +33,7 @@
   import RemoteDownloadsDrawer from '@/routes/library/components/RemoteDownloadsDrawer.svelte'
   import LocalIndexDock from '@/components/LocalIndexDock.svelte'
   import TvRemoteModal from '@/modals/TvRemoteModal.svelte'
+  import TvDropModal from '@/modals/TvDropModal.svelte'
   import TvCastModeBar from '@/components/TvCastModeBar.svelte'
   import TvRemoteHint from '@/components/TvRemoteHint.svelte'
   import { remoteServerEnabled } from '@/modules/remoteServer/client.js'
@@ -160,7 +161,6 @@
   <AnimeNoteModal />
   {#if WatchPlanModal}<svelte:component this={WatchPlanModal} />{/if}
   <BulkGrabConfirmDialog />
-  <TvRemoteModal />
   <TvCastModeBar />
   <TvRemoteHint />
   <div class='overflow-hidden content-wrapper h-full d-flex flex-column' class:status-transition={$statusTransition} class:is-fullscreen={isFullscreen}>
@@ -186,11 +186,14 @@
         {#if !SUPPORTS.isTV}
           <DownloadDrawer appLevel />
         {/if}
-        {#if $remoteServerEnabled && $page !== page.PLAYER && $page !== page.SETTINGS}
+        {#if $remoteServerEnabled}
           <RemoteDownloadsDrawer />
         {/if}
       </div>
     {/if}
+    <!-- Mounted inside .content-wrapper after Router/Miniplayer so it stays above the Player HUD even during landscape fullscreen. -->
+    <TvRemoteModal />
+    <TvDropModal />
   </div>
 </div>
 

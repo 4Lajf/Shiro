@@ -127,25 +127,25 @@
 {#if $phoneLayout}
   <BottomSheet open={menuOpen} title={episode != null ? `Episode ${episode}` : 'Episode actions'} onClose={close}>
     <div class='ep-phone-sheet-actions' role='menu'>
-      <button type='button' role='menuitem' class='ep-sheet-item' disabled={offline} on:click={() => { if (!offline) run('torrentSearch') }}>
+      <button type='button' role='menuitem' class='ep-sheet-item' data-focus-tier='row' disabled={offline} on:click={() => { if (!offline) run('torrentSearch') }}>
         <Search size='18' strokeWidth='2' /><span class='ep-sheet-text'>Find downloads for episode {episode}</span>
         {#if offline}<span class='ep-sheet-note'>Offline</span>{/if}
       </button>
-      <button type='button' role='menuitem' class='ep-sheet-item' disabled={offline} on:click={() => { if (!offline) run('download') }}>
+      <button type='button' role='menuitem' class='ep-sheet-item' data-focus-tier='row' disabled={offline} on:click={() => { if (!offline) run('download') }}>
         <Download size='18' strokeWidth='2' /><span class='ep-sheet-text'>Download episode {episode}</span>
         {#if offline}<span class='ep-sheet-note'>Offline</span>{/if}
       </button>
-      <button type='button' role='menuitem' class='ep-sheet-item' disabled={playDisabled} on:click={() => { if (!playDisabled) run('playOnline') }}>
+      <button type='button' role='menuitem' class='ep-sheet-item' data-focus-tier='row' disabled={playDisabled} on:click={() => { if (!playDisabled) run('playOnline') }}>
         <Play size='18' strokeWidth='2' /><span class='ep-sheet-text'>Play episode {episode}</span>
         {#if playDisabled}<span class='ep-sheet-note'>Offline</span>{/if}
       </button>
       {#if canDelete}
-        <button type='button' role='menuitem' class='ep-sheet-item is-danger' on:click={() => run('delete')}>
+        <button type='button' role='menuitem' class='ep-sheet-item is-danger' data-focus-tier='danger' on:click={() => run('delete')}>
           <Trash2 size='18' strokeWidth='2' /><span class='ep-sheet-text'>Delete this episode's file</span>
         </button>
       {/if}
       {#if canReport}
-        <button type='button' role='menuitem' class='ep-sheet-item has-hint' disabled={offline} on:click={() => { if (!offline) run('wrongEpisode') }}>
+        <button type='button' role='menuitem' class='ep-sheet-item has-hint' data-focus-tier='row' disabled={offline} on:click={() => { if (!offline) run('wrongEpisode') }}>
           <RefreshCw size='18' strokeWidth='2' />
           <span class='ep-sheet-body'>
             <span class='ep-sheet-text'>{WRONG_EPISODE}</span>
@@ -155,17 +155,21 @@
         </button>
       {/if}
       {#if canCorrect}
-        <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('wrongShow')}>
-          <FileQuestion size='18' strokeWidth='2' /><span class='ep-sheet-text'>{WRONG_SHOW}</span>
+        <button type='button' role='menuitem' class='ep-sheet-item has-hint' data-focus-tier='row' on:click={() => run('wrongShow')}>
+          <FileQuestion size='18' strokeWidth='2' />
+          <span class='ep-sheet-body'>
+            <span class='ep-sheet-text'>{WRONG_SHOW}</span>
+            <span class='ep-sheet-hint'>{WRONG_SHOW_TIP}</span>
+          </span>
         </button>
       {/if}
       {#if byViewer}
-        <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('matchAgain')}>
+        <button type='button' role='menuitem' class='ep-sheet-item' data-focus-tier='row' on:click={() => run('matchAgain')}>
           <RotateCcw size='18' strokeWidth='2' /><span class='ep-sheet-text'>{MATCH_AGAIN}</span>
         </button>
       {/if}
       <div class='ep-sheet-sep'></div>
-      <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('animeInfo')}>
+      <button type='button' role='menuitem' class='ep-sheet-item' data-focus-tier='row' on:click={() => run('animeInfo')}>
         <Info size='18' strokeWidth='2' /><span class='ep-sheet-text'>Open show page</span>
       </button>
     </div>
@@ -206,8 +210,12 @@
         </button>
       {/if}
       {#if canCorrect}
-        <button type='button' role='menuitem' class='card-menu-item' title={WRONG_SHOW_TIP} on:click={() => run('wrongShow')}>
-          <FileQuestion size='1.8rem' class='menu-icon' /><span class='menu-item-text'>{WRONG_SHOW}</span>
+        <button type='button' role='menuitem' class='card-menu-item has-hint' on:click={() => run('wrongShow')}>
+          <FileQuestion size='1.8rem' class='menu-icon' />
+          <span class='menu-item-body'>
+            <span class='menu-item-text'>{WRONG_SHOW}</span>
+            <span class='menu-item-hint'>{WRONG_SHOW_TIP}</span>
+          </span>
         </button>
       {/if}
       {#if byViewer}
@@ -248,7 +256,6 @@
     font-variant-numeric: tabular-nums;
     text-align: left;
     cursor: pointer;
-    scale: 1 !important;
     transition: background-color 0.12s ease;
   }
   .ep-sheet-item:not(:disabled):active {

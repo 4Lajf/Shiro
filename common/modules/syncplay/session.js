@@ -82,12 +82,12 @@ function clearAwayDisconnect () {
 function showDisconnectedWithRejoin (roomName) {
   const label = roomName ? `Disconnected from Syncplay (${roomName})` : 'Disconnected from Syncplay'
   if (lastConnectOpts) {
-    toast.message(label, {
+    toast.warning(label, {
       duration: 8_000,
       action: { label: 'Rejoin', onClick: () => { rejoinLastSyncplay() } }
     })
   } else {
-    toast.message(label, { duration: 5_000 })
+    toast.warning(label, { duration: 5_000 })
   }
 }
 
@@ -153,10 +153,11 @@ function evaluateSyncplayPagePresence (currentPage) {
 
   // Video is loaded: allow a short grace period to return before disconnecting cleanly so the room stays in sync.
   if (awayDisconnectTimer) return
-  toast.message(`Left Syncplay room "${roomName}"`, {
+  toast.warning(`Left Syncplay room "${roomName}"`, {
     id: AWAY_TOAST_ID,
     description: 'Disconnecting in 10s so your room stays in sync.',
     duration: AWAY_DISCONNECT_MS + 1000,
+    class: 'toast-stacked',
     action: {
       label: 'Back to player',
       onClick: () => {

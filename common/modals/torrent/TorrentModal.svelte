@@ -35,25 +35,35 @@
   $: if ($modal[modal.TORRENT_MENU]?.data) activeSearch = $modal[modal.TORRENT_MENU].data
 </script>
 
-<SoftModal class='torrent-modal-sheet m-0 w-full wm-1150 h-full rounded bg-very-dark pt-0 mx-20' bind:showModal={$modal[modal.TORRENT_MENU]} {close} id={modal.TORRENT_MENU}>
+<SoftModal class='torrent-modal-sheet m-0 w-full wm-1150 h-full pt-0 mx-20' bind:showModal={$modal[modal.TORRENT_MENU]} {close} id={modal.TORRENT_MENU}>
   {#if activeSearch}
     <TorrentResults search={activeSearch} {close} />
   {/if}
 </SoftModal>
 
 <style>
+  :global(.torrent-modal-sheet) {
+    background: var(--surface-card) !important;
+    border: 1px solid var(--hairline-control);
+    border-radius: var(--radius-modal, 0.75rem) !important;
+    box-shadow: var(--tip-shadow);
+  }
   @media (max-width: 575px) {
     :global(.torrent-modal-sheet) {
       margin-left: 0 !important;
       margin-right: 0 !important;
+      border: 0 !important;
       border-radius: 0 !important;
+      box-shadow: none !important;
     }
   }
   :global(:root.phone) :global(.torrent-modal-sheet) {
     z-index: 90 !important;
     margin-left: 0 !important;
     margin-right: 0 !important;
+    border: 0 !important;
     border-radius: 0 !important;
+    box-shadow: none !important;
     padding: 0 !important;
     background: var(--phone-bg, var(--dark-color)) !important;
   }

@@ -231,7 +231,7 @@
   const deliveryText = 'Delivered directly from GitHub releases. If you installed Shiru via F-Droid or IzzyOnDroid, updating here bypasses their screening.'
 </script>
 
-<SoftModal class='update-popup m-0 d-flex flex-column' overflowY='auto' css='z-105 m-0 p-0 update-scrim' innerCss='m-0 p-0' isKit={!!kit} showModal={kit ? true : $modal[modal.UPDATE_PROMPT]} close={() => close(false)} id={kit ? 'kit_update_prompt' : modal.UPDATE_PROMPT}>
+<SoftModal class='update-popup m-0 d-flex flex-column' overflowY='auto' css='z-105 m-0 p-0 update-scrim' innerCss='m-0 p-0' sheetOnPhone={true} isKit={!!kit} showModal={kit ? true : $modal[modal.UPDATE_PROMPT]} close={() => close(false)} id={kit ? 'kit_update_prompt' : modal.UPDATE_PROMPT}>
   <div class='update-shell d-flex flex-column'>
     <div class='update-head d-flex align-items-center'>
       <span class='update-icon flex-shrink-0' class:nightly={isNightlyVersion}>
@@ -245,7 +245,7 @@
         <div class='d-flex align-items-center update-title-row'>
           <h3 class='update-title mb-0'>Update available</h3>
           {#if isNightlyVersion}
-            <span class='nightly-badge'>Nightly</span>
+            <span class='ui-chip nightly-badge'>Nightly</span>
           {/if}
         </div>
         <div class='update-sub d-flex align-items-center flex-wrap'>
@@ -290,7 +290,7 @@
                 May contain experimental changes and bugs.{#if !semver.prerelease(view.current)}{' '}Once installed, you cannot downgrade back to stable.{/if}
               </div>
               {#if isLesser && !SUPPORTS.isTV}
-                <div class='notice-text mt-4'>
+                <div class='notice-text mt-5'>
                   Upgrading from an earlier version? <button data-focus-tier='pill' type='button' class='inline-link' on:click={() => COMMON.openURI('https://github.com/4Lajf/Shiru/releases')}>View previous releases</button>.
                 </div>
               {/if}
@@ -332,7 +332,7 @@
               <span class='notes-label'>What's new</span>
               <!-- A TV cannot open a web page: the link is left out there, so it does not take a remote's first press (review of 4 Dec). -->
               {#if changelog?.entry?.url && !SUPPORTS.isTV}
-                <button data-focus-tier='pill' type='button' class='notes-ext-link d-inline-flex align-items-center' use:click={() => COMMON.openURI(changelog.entry.url)}>
+                <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm notes-ext-link' use:click={() => COMMON.openURI(changelog.entry.url)}>
                   <span>Full changelog</span>
                   <ExternalLink size='1.2rem' />
                 </button>
@@ -343,7 +343,7 @@
                 <Changelog body={showAllNotes ? changelog.entry.body : parsed.summary} />
               {/if}
               {#if parsed.trimmed}
-                <button data-focus-tier='pill' type='button' class='notes-more-btn d-inline-flex align-items-center' on:click={() => { showAllNotes = !showAllNotes }}>
+                <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm notes-more-btn' on:click={() => { showAllNotes = !showAllNotes }}>
                   {#if showAllNotes}
                     <ChevronUp size='1.3rem' />
                     <span>Show highlights only</span>
@@ -368,7 +368,7 @@
             <span>No release notes were included for v{view.version}.</span>
             <!-- Left out on a TV, which cannot open a web page (review of 4 Dec). -->
             {#if changelog?.entry?.url && !SUPPORTS.isTV}
-              <button data-focus-tier='pill' type='button' class='notes-ext-link d-inline-flex align-items-center flex-shrink-0' use:click={() => COMMON.openURI(changelog.entry.url)}>
+              <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm notes-ext-link flex-shrink-0' use:click={() => COMMON.openURI(changelog.entry.url)}>
                 <span>View on GitHub</span>
                 <ExternalLink size='1.2rem' />
               </button>
@@ -400,7 +400,9 @@
              progress button stays reachable and only marked as off: a remote's focus stays on it instead of on nothing; a press on it
              does nothing then (review of 4 Dec). -->
         <button
-          class='ui-btn ui-btn-primary update-btn position-relative overflow-hidden'
+          class='ui-btn update-btn position-relative overflow-hidden'
+          class:ui-btn-quiet={view.updating && progressOf(view) > 0}
+          class:ui-btn-primary={!(view.updating && progressOf(view) > 0)}
           class:is-progress={view.updating && progressOf(view) > 0}
           type='button'
           disabled={view.updating && !view.android}
@@ -416,16 +418,13 @@
 </SoftModal>
 
 <style>
-  :global(.update-scrim) {
-    background-color: hsla(var(--black-color-hsl), 0.62) !important;
-  }
   :global(.update-popup) {
     width: min(54rem, calc(100vw - 3.2rem));
     max-height: min(calc(100% - 1.6rem), 76vh, 60rem);
-    border-radius: 0.75rem !important;
-    background: var(--dark-color-light) !important;
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.1) !important;
-    box-shadow: 0 1.4rem 4rem hsla(var(--black-color-hsl), 0.62);
+    border-radius: var(--radius-modal, 0.75rem) !important;
+    background: var(--surface-card) !important;
+    border: 1px solid var(--hairline-control) !important;
+    box-shadow: var(--tip-shadow);
     overflow: hidden !important;
   }
   .update-shell {
@@ -433,9 +432,21 @@
     min-height: 0;
     white-space: normal;
   }
-  :global(:root.phone:not(.tv)) :global(.update-popup),
+  :global(:root.phone:not(.tv)) :global(.update-popup) {
+    width: 100% !important;
+    max-width: 560px !important;
+    max-height: calc(100vh - max(16px, var(--safe-area-top, 0px))) !important;
+    border-radius: 14px 14px 0 0 !important;
+    border-bottom: 0 !important;
+    padding-bottom: max(0px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
+  }
+  @supports (height: 100dvh) {
+    :global(:root.phone:not(.tv)) :global(.update-popup) {
+      max-height: calc(100dvh - max(16px, var(--safe-area-top, 0px))) !important;
+    }
+  }
   :global(:root.phone:not(.tv)) .update-shell {
-    max-height: calc(100% - 12px);
+    max-height: 100%;
   }
   @media (max-height: 500px) {
     .update-head {
@@ -473,10 +484,7 @@
     line-height: 1.2;
   }
   .nightly-badge {
-    display: inline-flex;
-    align-items: center;
     padding: 0.2rem 0.55rem;
-    border-radius: 0.35rem;
     background: hsla(var(--warning-color-hsl), 0.16);
     color: var(--planning-color);
     font-size: 1rem;
@@ -512,9 +520,6 @@
   }
   .update-close {
     --ui-btn-height: 3.2rem;
-  }
-  .update-close:disabled {
-    opacity: 0.35;
   }
 
   .update-body {
@@ -556,17 +561,18 @@
     padding: 0 0.25rem;
     border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
-    color: hsla(var(--white-color-hsl), 0.92);
+    color: var(--ink-control);
     font: inherit;
     font-weight: 600;
     cursor: pointer;
-    scale: 1 !important;
     transform: none !important;
     transition: background-color 0.12s ease, color 0.12s ease;
   }
-  .inline-link:hover {
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: hsl(var(--white-color-hsl));
+  @media (hover: hover) {
+    .inline-link:hover {
+      background: var(--surface-subtle-hover);
+      color: var(--ink-strong);
+    }
   }
   .inline-link:focus:not(:focus-visible) {
     outline: none;
@@ -589,27 +595,12 @@
     color: hsla(var(--white-color-hsl), 0.5);
   }
   .notes-ext-link {
-    gap: 0.4rem;
-    border: 0;
-    padding: 0.2rem 0.55rem;
+    --ui-btn-height: 2.4rem;
+    --ui-btn-px: 0.55rem;
+    --ui-btn-gap: 0.4rem;
+    --ui-btn-font-size: 1.18rem;
+    --ui-btn-font-weight: 600;
     margin: -0.2rem -0.55rem;
-    border-radius: 0.4rem;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.65);
-    font-size: 1.18rem;
-    font-weight: 600;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background-color 0.12s ease, color 0.12s ease;
-  }
-  .notes-ext-link:hover {
-    background: hsla(var(--white-color-hsl), 0.07);
-    color: hsl(var(--white-color-hsl));
-  }
-  .notes-ext-link:focus:not(:focus-visible) {
-    outline: none;
-    box-shadow: none !important;
   }
   .notes-box {
     max-height: 28rem;
@@ -662,27 +653,12 @@
     font-size: 1.15rem;
   }
   .notes-more-btn {
-    gap: 0.35rem;
     margin-top: 0.8rem;
-    padding: 0.35rem 0.75rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0;
-    background: hsla(var(--white-color-hsl), 0.06);
-    color: hsla(var(--white-color-hsl), 0.78);
-    font-size: 1.18rem;
-    font-weight: 600;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background-color 0.12s ease, color 0.12s ease;
-  }
-  .notes-more-btn:hover {
-    background: hsla(var(--white-color-hsl), 0.12);
-    color: hsl(var(--white-color-hsl));
-  }
-  .notes-more-btn:focus:not(:focus-visible) {
-    outline: none;
-    box-shadow: none !important;
+    --ui-btn-height: 2.8rem;
+    --ui-btn-px: 0.75rem;
+    --ui-btn-gap: 0.35rem;
+    --ui-btn-font-size: 1.18rem;
+    --ui-btn-font-weight: 600;
   }
   .nightly-divider {
     margin: 1rem 0 0.5rem;
@@ -726,16 +702,6 @@
     --ui-btn-font-size: 1.32rem;
     --ui-btn-font-weight: 600;
   }
-  .update-btn:disabled,
-  /* The Android progress button, reachable while it is off, looks as off as a disabled one (review of 4 Dec). */
-  .update-btn[aria-disabled='true'] {
-    opacity: 0.55;
-  }
-  .update-btn.is-progress {
-    background: var(--dark-color-very-light);
-    color: hsl(var(--white-color-hsl));
-    opacity: 1;
-  }
   .update-btn.is-progress::before {
     content: '';
     position: absolute;
@@ -743,31 +709,17 @@
     bottom: 0;
     left: 0;
     width: var(--progress-pct, 0%);
-    background: var(--gray-color-light);
+    background: var(--surface-hover);
     transition: width 0.25s ease;
   }
-  :global(:root.tv) .notes-ext-link,
-  :global(:root.tv) .notes-more-btn {
-    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
-  }
   :global(:root.tv) .inline-link:focus,
-  :global(:root.tv) .notes-ext-link:focus,
-  :global(:root.tv) .notes-more-btn:focus,
-  :global(:root.gamepad-nav) .inline-link:focus,
-  :global(:root.gamepad-nav) .notes-ext-link:focus,
-  :global(:root.gamepad-nav) .notes-more-btn:focus {
+  :global(:root.gamepad-nav) .inline-link:focus {
     outline: none !important;
     border-color: transparent !important;
     background: var(--tv-surface-focus) !important;
     color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.04)) !important;
-  }
-  :global(:root.tv) .notes-ext-link:focus :global(svg),
-  :global(:root.tv) .notes-more-btn:focus :global(svg),
-  :global(:root.gamepad-nav) .notes-ext-link:focus :global(svg),
-  :global(:root.gamepad-nav) .notes-more-btn:focus :global(svg) {
-    color: var(--tv-ink-focus) !important;
   }
   .btn-label {
     position: relative;
@@ -779,12 +731,11 @@
   /* A finger: the window's buttons as tall as the app's other touch buttons (29 pixels). */
   @media (pointer: coarse) {
     .update-btn { --ui-btn-height: var(--button-height, 3.4rem); }
-    /* The "Full changelog" link tall enough for a thumb, its words still centred (review of 4 Dec). */
-    .notes-ext-link { min-height: 3.6rem; }
-    /* The version line, the notes' heading, the links, the delivery note and the closing line at the phone's reading size;
-       "Full changelog" and "Show all changes" as tall as the other touch buttons (review of 4 Dec). */
-    .update-sub, .notes-label, .notes-ext-link, .notes-more-btn, .android-note, .foot-hint { font-size: 1.3rem; }
-    .notes-ext-link, .notes-more-btn { min-height: var(--button-height, 3.6rem); }
+    .update-sub, .notes-label, .android-note, .foot-hint { font-size: 1.3rem; }
+    .notes-ext-link, .notes-more-btn {
+      --ui-btn-height: var(--button-height, 3.6rem);
+      --ui-btn-font-size: 1.3rem;
+    }
   }
   :global(:root.phone:not(.tv)) .update-close {
     --ui-btn-height: 36px;
@@ -792,17 +743,23 @@
   :global(:root.phone:not(.tv)) .update-btn,
   :global(:root.phone:not(.tv)) .notes-ext-link,
   :global(:root.phone:not(.tv)) .notes-more-btn {
+    --ui-btn-height: var(--phone-touch-min, 36px);
+  }
+  :global(:root.phone:not(.tv)) .inline-link {
+    display: inline-flex;
+    align-items: center;
     min-height: var(--phone-touch-min, 36px);
-    height: auto;
   }
   :global(:root.phone:not(.tv)) .notes-empty {
     flex-wrap: wrap;
     gap: 6px;
   }
   /* On a TV the notes' heading and its link are read from the sofa: at the TV's reading size (review of 4 Dec). */
-  :global(:root.tv) .notes-label, :global(:root.tv) .notes-ext-link { font-size: 1.4rem; }
+  :global(:root.tv) .notes-label { font-size: 1.4rem; }
+  :global(:root.tv) .notes-ext-link { --ui-btn-font-size: 1.4rem; }
   @media (hover: none) and (pointer: none) {
-    .notes-label, .notes-ext-link { font-size: 1.4rem; }
+    .notes-label { font-size: 1.4rem; }
+    .notes-ext-link { --ui-btn-font-size: 1.4rem; }
   }
   /* On a TV the notes themselves at the TV's body size, and the version line, the notices, the delivery note, "Show all changes"
      and the closing line at its reading size (review of 4 Dec). */
@@ -810,18 +767,20 @@
   :global(:root.tv) .notes-box :global(.changelog h2), :global(:root.tv) .notes-box :global(.changelog h3),
   :global(:root.tv) .notes-box :global(.changelog h4), :global(:root.tv) .notes-empty { font-size: 1.4rem; }
   :global(:root.tv) .update-sub, :global(:root.tv) .notice-strip, :global(:root.tv) .android-note,
-  :global(:root.tv) .notes-more-btn, :global(:root.tv) .foot-hint { font-size: 1.35rem; }
+  :global(:root.tv) .foot-hint { font-size: 1.35rem; }
+  :global(:root.tv) .notes-more-btn { --ui-btn-font-size: 1.35rem; }
   @media (hover: none) and (pointer: none) {
     .notes-box :global(.changelog), .notes-box :global(.changelog h1), .notes-box :global(.changelog h2),
     .notes-box :global(.changelog h3), .notes-box :global(.changelog h4), .notes-empty { font-size: 1.4rem; }
-    .update-sub, .notice-strip, .android-note, .notes-more-btn, .foot-hint { font-size: 1.35rem; }
+    .update-sub, .notice-strip, .android-note, .foot-hint { font-size: 1.35rem; }
+    .notes-more-btn { --ui-btn-font-size: 1.35rem; }
   }
   /* On a TV the Nightly badge, "Earlier nightly changes" and the window's buttons at its reading size, the buttons' words on one
      line (review of 4 Dec). */
-  :global(:root.tv) .nightly-badge, :global(:root.tv) .nightly-divider, :global(:root.tv) .update-btn { font-size: 1.35rem; }
-  :global(:root.tv) .update-btn { white-space: nowrap; }
+  :global(:root.tv) .nightly-badge, :global(:root.tv) .nightly-divider { font-size: 1.35rem; }
+  :global(:root.tv) .update-btn { --ui-btn-font-size: 1.35rem; white-space: nowrap; }
   @media (hover: none) and (pointer: none) {
-    .nightly-badge, .nightly-divider, .update-btn { font-size: 1.35rem; }
-    .update-btn { white-space: nowrap; }
+    .nightly-badge, .nightly-divider { font-size: 1.35rem; }
+    .update-btn { --ui-btn-font-size: 1.35rem; white-space: nowrap; }
   }
 </style>

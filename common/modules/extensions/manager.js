@@ -12,6 +12,8 @@ import { wrap } from 'comlink'
 import { parse } from 'tldts'
 import Debug from 'debug'
 import { SHIRU_SOURCE_KEY } from '@/modules/extensions/shiruSource.js'
+import { isAllowedExtensionIndexRequest, getExtensionIndexSettingKey, toWorkerBridgedIndexUrl, resolveWorkerBridgedIndexUrl } from '@/modules/extensions/extensionSetup.js'
+import { remoteHostIndexUrl } from '@/modules/remoteServer/client.js'
 import {
   ANIME_INDEX_EXTENSION_REPO,
   DEFAULT_EXTENSION_SOURCES,
@@ -670,9 +672,10 @@ class ExtensionManager {
           if (this.#pendingWorkers.get(key) !== worker && this.activeWorkers.value[key] !== worker && this.inactiveWorkers.value[key] !== worker) return
           const hasDesktopFetch = typeof window !== 'undefined' && typeof window.common?.extensionFetch === 'function'
           const initialize = await worker.initialize(key, extension.type, newCode, {
-            settings: settings.value.extensionsNew[key]?.settings ?? {},
+            settings: this.prepareWorkerSettings(key, settings.value.extensionsNew[key]?.settings ?? {}),
             bypassCORS: SUPPORTS.isAndroid,
-            desktopFetchBridge: hasDesktopFetch
+            desktopFetchBridge: hasDesktopFetch,
+            indexSetting: getExtensionIndexSettingKey(extension) || ''
           })
           if (!settings.value.extensionsNew[key]?.enabled) {
             debug(`Extension ${key} was disabled during code fetch, terminating...`)
@@ -758,7 +761,7 @@ class ExtensionManager {
     const extension = settings.value.extensionsNew[key]
     if (!extension) return
     debug(`Updating settings for extension ${key}`)
-    worker.updateSettings(extension.settings ?? {})
+    worker.updateSettings(this.prepareWorkerSettings(key, extension.settings ?? {}))
   }
 
   /**
@@ -1074,7 +1077,13 @@ class ExtensionManager {
                 return
               }
               this.#pendingWorkers.set(key, remoteWorker)
-              const initialize = await remoteWorker.initialize(key, extension.type, modules[key], { settings: settings.value.extensionsNew[key]?.settings ?? {}, bypassCORS: SUPPORTS.isAndroid, desktopFetchBridge: hasDesktopFetch })
+              const initSettings = structuredClone(settings.value.extensionsNew[key]?.settings ?? {})
+              const initialize = await remoteWorker.initialize(key, extension.type, modules[key], {
+                settings: this.prepareWorkerSettings(key, initSettings),
+                bypassCORS: SUPPORTS.isAndroid,
+                desktopFetchBridge: hasDesktopFetch,
+                indexSetting: getExtensionIndexSettingKey(extension) || ''
+              })
               if (this.whenReady !== generation) {
                 remoteWorker.terminate()
                 return
@@ -1106,6 +1115,10 @@ class ExtensionManager {
                   const { [key]: _, ...rest } = value
                   return rest
                 })
+              }
+              const latestSettings = settings.value.extensionsNew[key]?.settings ?? {}
+              if (!equal(initSettings, latestSettings)) {
+                await remoteWorker.updateSettings(this.prepareWorkerSettings(key, latestSettings)).catch(() => {})
               }
               this.activeWorkers.update(value => ({ ...value, [key]: remoteWorker }))
             } catch (error) {
@@ -1169,22 +1182,22 @@ class ExtensionManager {
    * @param {object} repositorySources Currently added extension source repositories.
    * @returns {Promise<boolean>} True if updates were found, false otherwise.
    */
-  async updateExtensions(currentExtensions, repositorySources) {
+  async updateExtensions(currentExtensions, repositorySources, opts = {}) {
     const argsKey = JSON.stringify([Object.keys(currentExtensions || {}).sort(), Object.keys(repositorySources || {}).sort()])
     if (this.#updateInFlight) {
       if (argsKey === this.#updateInFlightKey && !this.#updateQueued) return this.#updateInFlight
-      this.#updateQueuedArgs = [currentExtensions, repositorySources]
+      this.#updateQueuedArgs = [currentExtensions, repositorySources, opts]
       if (!this.#updateQueued) {
         this.#updateQueued = this.#updateInFlight.catch(() => false).then(() => {
           const nextArgs = this.#updateQueuedArgs
           this.#updateQueued = null
           this.#updateQueuedArgs = null
-          return nextArgs ? this.updateExtensions(nextArgs[0], nextArgs[1]) : false
+          return nextArgs ? this.updateExtensions(nextArgs[0], nextArgs[1], nextArgs[2]) : false
         })
       }
       return this.#updateQueued
     }
-    const run = this.#runUpdateExtensions(currentExtensions, repositorySources)
+    const run = this.#runUpdateExtensions(currentExtensions, repositorySources, opts)
     this.#updateInFlight = run
     this.#updateInFlightKey = argsKey
     try {
@@ -1197,7 +1210,7 @@ class ExtensionManager {
     }
   }
 
-  async #runUpdateExtensions(currentExtensions, repositorySources) {
+  async #runUpdateExtensions(currentExtensions, repositorySources, { suppressUpdatedToast = false } = {}) {
     this.#lastUpdateCheckAt = Date.now()
     const extensionIds = Object.keys(currentExtensions || {})
     if (status.value === 'offline') return false
@@ -1385,7 +1398,7 @@ class ExtensionManager {
       } finally {
         this.#skipSourceUpdateCheck = false
       }
-      if (readyUpdates.length) {
+      if (readyUpdates.length && !suppressUpdatedToast) {
         toast.success(`Updated ${readyUpdates.length} extension${readyUpdates.length > 1 ? 's' : ''}`, {
           description: readyUpdates.map(({ oldId }) => currentExtensions[oldId]?.name || oldId).join(', '),
           duration: 8_000
@@ -1461,7 +1474,58 @@ class ExtensionManager {
   }
 
   /**
-   * Handles proxied network requests from workers (Android CORS workaround).
+   * Prepare extension settings for delivery into a sandboxed worker: rewrites non-loopback
+   * cleartext HTTP LAN/Tailscale index URLs onto `http://shiru-remote-index.localhost` so
+   * extension URL validators (including Release Matcher 1.2.69) accept them and route them
+   * through `portMessage`'s SSRF-safe main-thread bridge.
+   *
+   * @param {string} key
+   * @param {Record<string, any>} rawSettings
+   * @returns {Record<string, any>}
+   */
+  prepareWorkerSettings(key, rawSettings = {}) {
+    const next = { ...(rawSettings && typeof rawSettings === 'object' ? rawSettings : {}) }
+    const hasBridge = SUPPORTS.isAndroid || (typeof window !== 'undefined' && typeof window.common?.extensionFetch === 'function')
+    if (!hasBridge) return next
+    const extMeta = (cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {})[key]
+    const idxKey = getExtensionIndexSettingKey(extMeta) || (Object.prototype.hasOwnProperty.call(next, 'indexUrl') ? 'indexUrl' : '')
+    if (idxKey && typeof next[idxKey] === 'string' && next[idxKey].trim()) {
+      next[idxKey] = toWorkerBridgedIndexUrl(next[idxKey])
+    }
+    return next
+  }
+
+  /**
+   * Collects the currently trusted search index base URLs that an extension worker
+   * is allowed to query through the main-thread bridge when Chromium blocks cleartext
+   * LAN requests from `blob:https://localhost` workers on Android.
+   *
+   * @returns {string[]}
+   */
+  getAllowedLocalIndexBases() {
+    const bases = []
+    const seen = new Set()
+    const pushBase = (raw) => {
+      const s = String(raw || '').trim()
+      if (!s || seen.has(s)) return
+      seen.add(s)
+      bases.push(s)
+    }
+    // Prefer an enabled extension's explicitly configured indexUrl first so a user-configured
+    // standalone `anime-release-index` LAN server takes precedence over a paired Shiru PC proxy.
+    const available = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
+    const extMap = settings.value?.extensionsNew || {}
+    for (const [extKey, entry] of Object.entries(extMap)) {
+      if (!entry || entry.enabled === false) continue
+      const idxKey = getExtensionIndexSettingKey(available[extKey]) || 'indexUrl'
+      pushBase(entry?.settings?.[idxKey])
+    }
+    pushBase(remoteHostIndexUrl.value)
+    return bases
+  }
+
+  /**
+   * Handles proxied network requests from workers (Android CORS / Mixed-Content workaround).
    *
    * @param {MessageEvent} event Message from the worker.
    * @param {Worker} worker The worker sending the request.
@@ -1469,12 +1533,112 @@ class ExtensionManager {
   async portMessage(event, worker) {
     const { type, requestId, url, options } = event.data || {}
     if (type !== 'FETCH' || !url) return
+    const reqMethod = ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH'].includes(options?.method?.toUpperCase())
+      ? options.method.toUpperCase()
+      : 'GET'
+
     if (this.isPrivateOrLocal(url)) {
-      worker.postMessage({
-        type: 'RESULT',
-        requestId,
-        error: 'Access denied: requests to private or local network addresses are not permitted.'
-      })
+      const targetUrl = resolveWorkerBridgedIndexUrl(url, this.getAllowedLocalIndexBases(), reqMethod)
+      if (!targetUrl) {
+        worker.postMessage({
+          type: 'RESULT',
+          requestId,
+          error: 'Access denied: requests to private or local network addresses are not permitted.'
+        })
+        return
+      }
+
+      // Narrow, SSRF-safe bridge for the app's own configured LAN/Tailscale search index
+      // (Shiru PC scoped proxy or standalone anime-release-index server). Never follows
+      // redirects (`redirect: 'error'`) and caps body size at 10 MiB.
+      const MAX_INDEX_FETCH_BYTES = 10 * 1024 * 1024
+      const TIMEOUT_MS = 65_000
+      const controller = new AbortController()
+      let settled = false
+      const postOnce = (payload, transfer = []) => {
+        if (settled) return
+        settled = true
+        worker.postMessage({ type: 'RESULT', requestId, ...payload }, transfer)
+      }
+      const timeoutId = setTimeout(() => {
+        try { controller.abort() } catch {}
+        postOnce({ error: 'Request timed out.' })
+      }, TIMEOUT_MS)
+
+      try {
+        const fetchOpts = {
+          method: reqMethod,
+          headers: options?.headers && typeof options.headers === 'object' ? { ...options.headers } : undefined,
+          body: reqMethod === 'POST' ? options?.body : undefined,
+          redirect: 'error',
+          signal: controller.signal
+        }
+        try {
+          const res = await fetch(targetUrl, fetchOpts)
+          if (settled) return
+          const buf = reqMethod === 'HEAD' ? new ArrayBuffer(0) : await res.arrayBuffer()
+          if (settled) return
+          if (buf.byteLength > MAX_INDEX_FETCH_BYTES) {
+            postOnce({ error: 'Response exceeded maximum allowed size.' })
+            return
+          }
+          const body = new Uint8Array(buf)
+          const headers = [...res.headers.entries()].filter(([k]) => {
+            const lk = String(k || '').toLowerCase()
+            return lk !== 'content-length' && lk !== 'transfer-encoding' && lk !== 'content-encoding'
+          })
+          postOnce({
+            ok: res.ok,
+            status: res.status,
+            statusText: res.statusText || '',
+            url: res.url || url,
+            headers,
+            body
+          }, body.buffer instanceof ArrayBuffer ? [body.buffer] : [])
+          return
+        } catch (fetchErr) {
+          if (settled || controller.signal.aborted) return
+          // Fallback to CapacitorHttp on Android if a standalone LAN index server lacks CORS headers.
+          const capHttp = (typeof window !== 'undefined' && window.Capacitor?.Plugins?.CapacitorHttp) || null
+          if (SUPPORTS.isAndroid && capHttp && typeof capHttp.request === 'function') {
+            const res = await capHttp.request({
+              url: targetUrl,
+              method: reqMethod,
+              headers: fetchOpts.headers || {},
+              data: fetchOpts.body,
+              disableRedirects: true,
+              connectTimeout: 10_000,
+              readTimeout: TIMEOUT_MS,
+              responseType: 'text'
+            })
+            if (settled) return
+            const status = Number(res?.status) || 0
+            if (status >= 300 && status < 400) {
+              postOnce({ error: 'Redirects are not allowed for local index requests.' })
+              return
+            }
+            const text = typeof res?.data === 'string' ? res.data : JSON.stringify(res?.data ?? '')
+            if (text.length > MAX_INDEX_FETCH_BYTES) {
+              postOnce({ error: 'Response exceeded maximum allowed size.' })
+              return
+            }
+            postOnce({
+              ok: status >= 200 && status < 300,
+              status,
+              statusText: '',
+              url,
+              headers: res?.headers || {},
+              text
+            })
+            return
+          }
+          throw fetchErr
+        }
+      } catch (error) {
+        postOnce({ error: error?.message || 'Local index fetch failed.' })
+      } finally {
+        clearTimeout(timeoutId)
+      }
       return
     }
 

@@ -34,7 +34,7 @@
 <style>
   .tab-label > span {
     color: var(--highlight-color);
-    border-radius: 0.65rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     transition: background-color 0.16s ease, color 0.16s ease;
   }
   .tab-label[data-dpad-active] > span {

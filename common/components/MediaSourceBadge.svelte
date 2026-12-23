@@ -79,7 +79,7 @@
 {#if info.kind}
   <span
     class='media-source-badge is-{variant} kind-{info.kind} {className}'
-    title={info.tooltip}
+    title={variant === 'poster' ? undefined : info.tooltip}
     aria-label={info.tooltip}
   >
     {#if info.kind === 'remote'}
@@ -116,15 +116,19 @@
 
   /* Overlay badge on show/episode posters */
   .media-source-badge.is-poster {
-    padding: 0.28rem 0.55rem;
+    height: 2.2rem;
+    padding: 0 0.55rem;
     border-radius: var(--base-border-radius, 0.4rem);
     font-size: 1.05rem;
-    background: hsla(var(--dark-color-hsl), 0.82);
+    background: hsla(var(--dark-color-hsl), 0.84);
     border: 0;
     color: hsla(var(--white-color-hsl), 0.94);
     backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
     box-shadow: 0 1px 4px hsla(var(--black-color-hsl), 0.35);
+  }
+  :global(:root.phone) .media-source-badge.is-poster {
+    height: 22px;
   }
   :global(:root.tv) .media-source-badge.is-poster {
     backdrop-filter: none !important;
@@ -150,9 +154,14 @@
     font-size: 1.05rem;
     pointer-events: auto;
     background: hsla(var(--white-color-hsl), 0.14);
-    background: color-mix(in srgb, var(--msb-hue, hsl(var(--white-color-hsl))) 20%, transparent);
     color: var(--msb-hue, hsl(var(--white-color-hsl)));
-    color: color-mix(in srgb, var(--msb-hue, hsl(var(--white-color-hsl))) 55%, hsl(var(--white-color-hsl)));
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .media-source-badge.is-inline,
+    .media-source-badge.is-compact {
+      background: color-mix(in srgb, var(--msb-hue, hsl(var(--white-color-hsl))) 20%, transparent);
+      color: color-mix(in srgb, var(--msb-hue, hsl(var(--white-color-hsl))) 55%, hsl(var(--white-color-hsl)));
+    }
   }
   .media-source-badge.is-compact {
     padding: 0.16rem 0.45rem;

@@ -104,7 +104,7 @@ Out of the box, Shiru ships with no pre-installed extensions and plays files fro
 - Multi-audio track support with descriptive labels
 - Picture-in-Picture (PiP) mode
 - Miniplayer with drag, resize, and auto-hide on pause
-- Volume boost beyond 100% (desktop)
+- Volume boost up to 300% (desktop, Android Phone, and Android TV)
 - Discord Rich Presence showing title, episode, and playback progress
 - External player support on both Android and desktop
 - Built-in file manager for viewing all files, with the ability to manually correct misidentified series names and episode numbers

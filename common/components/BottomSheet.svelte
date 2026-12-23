@@ -300,7 +300,7 @@
     left: 0;
     border: 0;
     padding: 0;
-    background: hsla(var(--black-color-hsl), 0.62);
+    background: var(--surface-scrim);
     cursor: default;
     opacity: 0;
     transition: opacity 220ms ease;
@@ -324,7 +324,7 @@
     display: flex;
     flex-direction: column;
     background: var(--phone-sheet, var(--dark-color-light));
-    border-radius: 1rem 1rem 0 0;
+    border-radius: 14px 14px 0 0;
     box-shadow: inset 0 1px 0 var(--phone-hairline, hsla(var(--white-color-hsl), 0.07)), 0 -10px 30px hsla(var(--black-color-hsl), 0.55);
     padding-left: max(0px, calc(var(--safe-area-left, 0px) - max(0px, 100vw - 520px) / 2));
     padding-right: max(0px, calc(max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px)) - max(0px, 100vw - 520px) / 2));
@@ -379,6 +379,7 @@
   }
   .bs-handle-hit {
     width: 100%;
+    min-height: 36px;
     padding: 10px 0 8px;
     display: flex;
     justify-content: center;
@@ -390,7 +391,7 @@
   .bs-handle {
     width: 38px;
     height: 4px;
-    border-radius: 0.4rem;
+    border-radius: 999px;
     background: hsla(var(--white-color-hsl), 0.24);
   }
   .bs-header {

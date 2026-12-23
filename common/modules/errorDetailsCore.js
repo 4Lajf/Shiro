@@ -58,9 +58,15 @@ export function popupOptions (title, opts, { on, copy }) {
   const text = on ? rawText(raw) : ''
   const said = [title, rest.description].filter((t) => typeof t === 'string').join('\n')
   if (!text || said.includes(text)) return rest
+  const description = [typeof rest.description === 'string' ? rest.description : '', text].filter(Boolean).join('\n')
+  const needsStack = Boolean(rest.cancel) || description.length > 120 || description.split('\n').length > 2
+  const toastClass = needsStack
+    ? [...new Set([...String(rest.class || '').split(/\s+/).filter(Boolean), 'toast-stacked'])].join(' ')
+    : rest.class
   return {
     ...rest,
-    description: [typeof rest.description === 'string' ? rest.description : '', text].filter(Boolean).join('\n'),
+    ...(toastClass ? { class: toastClass } : {}),
+    description,
     ...(rest.action ? {} : { action: { label: 'Copy', onClick: (event) => { event?.preventDefault?.(); copy(detailsToCopy(title, rest.description, text)) } } }),
     duration: Math.max(Number(rest.duration) || 0, 15_000)
   }

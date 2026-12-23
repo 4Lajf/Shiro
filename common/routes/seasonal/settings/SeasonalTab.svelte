@@ -168,7 +168,7 @@
 </SettingCard>
 
 {#if !simple}
-<SettingCard title="Folder for automatic downloads" description="Where automatically downloaded episodes are saved. Empty uses the Download location in Settings → Client. These episodes are kept after you watch them.">
+<SettingCard title="Folder for automatic downloads" description="Empty uses the Download location in Client. Kept after you watch them.">
   <!-- The chosen folder is shown whole, on as many lines as it needs: squeezed between two buttons it had 104 px, about 16
        letters. Both buttons carry their words: the second was an eraser icon whose only name was a hover text. -->
   <div class="folder">
@@ -197,7 +197,7 @@
 </SettingCard>
 
 <!-- Usenet is PC-only (owner decision R534). -->
-{#if !SUPPORTS.isAndroid}
+{#if !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
 <h4 class="mb-10 font-weight-bold">Usenet</h4>
 <SettingCard
   title="Enable Usenet"
@@ -248,7 +248,7 @@
           </label>
           <label class="field mb-0">
             <span class="field-label">Port</span>
-            <input type="number" min="1" max="65535" class="form-control text-right bg-dark w-full" placeholder="563"
+            <input type="number" min="1" max="65535" class="form-control text-right bg-dark w-full num-input" placeholder="563"
               value={settings.seasonal.usenet.provider?.port ?? 563}
               on:change={(e) => setProvider({ port: Number(e.currentTarget.value) || 563 })} />
           </label>
@@ -273,7 +273,7 @@
           </label>
           <label class="field mb-0 span-2">
             <span class="field-label">Connections</span>
-            <input type="number" min="1" max="50" class="form-control text-right bg-dark w-full" placeholder="8"
+            <input type="number" min="1" max="50" class="form-control text-right bg-dark w-full num-input" placeholder="8"
               value={settings.seasonal.usenet.provider?.connections ?? 8}
               on:change={(e) => setProvider({ connections: Math.max(1, Math.min(50, Number(e.currentTarget.value) || 8)) })} />
           </label>
@@ -509,13 +509,16 @@
     flex-direction: column;
     gap: 0.5rem;
   }
+  .num-input {
+    font-variant-numeric: tabular-nums;
+  }
   .folder-path {
     display: flex;
     align-items: center;
     min-height: var(--input-height, 3.2rem);
     padding: 0.5rem 0.9rem;
-    border: 1px solid hsla(var(--white-color-hsl), 0.1);
-    border-radius: 0.6rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
     background-color: var(--dark-color);
     font-size: 1.4rem;
     line-height: 1.3;
@@ -523,7 +526,7 @@
     user-select: text;
   }
   .folder-path.unset {
-    color: hsla(var(--white-color-hsl), 0.42);
+    color: var(--ink-muted);
   }
   .folder-buttons {
     display: grid;

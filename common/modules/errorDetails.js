@@ -16,7 +16,7 @@ export const errorDetailsOn = () => settings.value?.showErrorDetails === true
 export function copyErrorDetails (text) {
   if (!text) return
   navigator.clipboard.writeText(text)
-  toast('Copied', { duration: 3_000 })
+  toast.success('Copied', { duration: 3_000 })
 }
 
 // Installed when this file is first loaded. It is loaded with networking.js, which every screen loads and which is itself loaded

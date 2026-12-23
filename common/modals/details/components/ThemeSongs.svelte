@@ -157,7 +157,7 @@
             {#if totalPages > 1}
               <button
                 type='button'
-                class='page-btn hover-fill tv-focus-pill not-reactive pointer'
+                class='ui-btn ui-btn-quiet ui-btn-icon page-btn not-reactive'
                 aria-label='Previous themes'
                 disabled={safePage === 0}
                 on:click={(event) => turn(-1, event)}
@@ -166,7 +166,7 @@
               </button>
               <button
                 type='button'
-                class='page-btn hover-fill tv-focus-pill not-reactive pointer'
+                class='ui-btn ui-btn-quiet ui-btn-icon page-btn not-reactive'
                 aria-label='Next themes'
                 disabled={safePage >= totalPages - 1}
                 on:click={(event) => turn(1, event)}
@@ -177,7 +177,7 @@
             {#if canExpand}
               <button
                 type='button'
-                class='expand-btn hover-fill tv-focus-pill not-reactive pointer'
+                class='ui-btn ui-btn-quiet ui-btn-sm expand-btn not-reactive'
                 title={`Expand ${heading}`}
                 aria-label={`Expand ${heading}`}
                 on:click={() => dispatch('toggleExpand')}
@@ -188,7 +188,7 @@
             {:else if canCollapse}
               <button
                 type='button'
-                class='expand-btn hover-fill tv-focus-pill not-reactive pointer'
+                class='ui-btn ui-btn-quiet ui-btn-sm expand-btn not-reactive'
                 title='Restore split view'
                 aria-label='Restore split view'
                 on:click={() => dispatch('toggleExpand')}
@@ -358,7 +358,16 @@
     min-height: 5.1rem;
     padding: .75rem 1.05rem;
   }
-  .theme-row:hover, .theme-row:focus-visible {
+  @media (hover: hover) {
+    .theme-row:hover {
+      background: var(--dark-color-very-light) !important;
+    }
+    .theme-row:hover .play-pill {
+      background: var(--gray-color-light);
+      color: hsl(var(--white-color-hsl));
+    }
+  }
+  .theme-row:focus-visible {
     background: var(--dark-color-very-light) !important;
   }
   .play-pill {
@@ -379,7 +388,7 @@
   .theme-row.spoiler .play-pill {
     padding-left: 0;
   }
-  .theme-row:hover .play-pill, .theme-row:focus-visible .play-pill {
+  .theme-row:focus-visible .play-pill {
     background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
   }
@@ -446,7 +455,7 @@
     font-size: 1rem;
     font-weight: 700;
     letter-spacing: .04em;
-    color: hsla(var(--white-color-hsl), 0.42);
+    color: var(--ink-muted);
     margin-right: .15rem;
   }
   .tag {
@@ -473,36 +482,18 @@
     align-items: center;
     gap: .4rem;
   }
-  .page-btn,
-  .expand-btn {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    height: 2.6rem;
-    border: 0;
-    border-radius: var(--base-border-radius, .4rem);
-    background: var(--dark-color-light);
-    color: hsla(var(--white-color-hsl), 0.72);
-    scale: 1 !important;
-    transition: background-color .15s ease, color .15s ease, opacity .15s ease;
-  }
   .page-btn {
-    width: 2.6rem;
-    padding: 0;
+    flex: none;
+    --ui-btn-height: 2.6rem;
   }
   .expand-btn {
-    gap: .4rem;
-    padding: 0 .75rem;
-    font-size: 1.15rem;
-    font-weight: 600;
-    line-height: 1;
+    flex: none;
+    --ui-btn-height: 2.6rem;
+    --ui-btn-px: .75rem;
+    --ui-btn-gap: .4rem;
+    --ui-btn-font-size: 1.15rem;
+    --ui-btn-font-weight: 600;
     font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-  .page-btn:disabled {
-    opacity: .35;
-    cursor: default;
   }
   /* A phone: compact pixel sizing matching mobile card geometry. */
   :global(:root.phone) .themes {
@@ -600,24 +591,15 @@
   }
   :global(:root.tv) .page-btn,
   :global(:root.tv) .expand-btn {
-    height: 3.1rem;
-    font-size: 1.3rem;
-  }
-  :global(:root.tv) .page-btn {
-    width: 3.1rem;
+    --ui-btn-height: 3.1rem;
+    --ui-btn-font-size: 1.3rem;
   }
   :global(:root.phone) .page-btn {
-    width: 36px;
-    height: 36px;
-    min-height: 36px;
-    border-radius: 0.4rem;
-    background: var(--dark-color-light);
+    --ui-btn-height: var(--phone-touch-min, 36px);
   }
   :global(:root.phone) .expand-btn {
-    height: 36px;
-    min-height: 36px;
-    padding: 0 10px;
-    border-radius: 0.4rem;
-    font-size: 12px;
+    --ui-btn-height: var(--phone-touch-min, 36px);
+    --ui-btn-px: 10px;
+    --ui-btn-font-size: 12px;
   }
 </style>

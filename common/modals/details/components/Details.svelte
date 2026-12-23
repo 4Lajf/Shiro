@@ -9,6 +9,7 @@
   import { COMMON } from '@/modules/bridge.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { smoothSlide as slide } from '@/modules/motion.js'
+  import { windowsDate, humanDay, humanMonthDay } from '@/modules/humanDate.js'
   import { EyeOff, ChevronDown, Heart, Star, Users } from 'lucide-svelte'
 
   /** The show's facts, genres and tags in one panel under the hero: the headline stats bar (score, format, episodes/length,
@@ -136,8 +137,8 @@
 
       const genreEls = genreList.map((g) => makeChip(['genre-chip'], g))
       const tagEls = previewTags.map((t) => makeChip(['inline-tag-chip'], t.name))
-      const plusEl = makeChip(['chip-more'], `+${Math.max(1, allCount)}`)
-      const lessEl = makeChip(['chip-more'], 'Less')
+      const plusEl = makeChip(['ui-btn', 'ui-btn-quiet', 'ui-btn-sm', 'chip-more'], `+${Math.max(1, allCount)}`)
+      const lessEl = makeChip(['ui-btn', 'ui-btn-quiet', 'ui-btn-sm', 'chip-more'], 'Less')
       for (const btn of [plusEl, lessEl]) {
         const chevProbe = document.createElement('span')
         chevProbe.style.cssText = 'flex:none;width:1.3rem;height:1.3rem'
@@ -225,12 +226,20 @@
     if (extraFor === id) extraData = data || null
   }
 
-  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-  /** A date AniList may know only in part: "Oct 4, 2026", "Oct 2026" or "2026". @param {{ year?: number, month?: number, day?: number } | null | undefined} date */
+  /** A date AniList may know only in part: full dates route through humanDate (Windows pattern or viewer locale), else month+year or year. @param {{ year?: number, month?: number, day?: number } | null | undefined} date */
   function dateWords (date) {
     if (!date?.year) return null
     if (!date.month) return String(date.year)
-    return date.day ? `${MONTHS[date.month - 1]} ${date.day}, ${date.year}` : `${MONTHS[date.month - 1]} ${date.year}`
+    const d = new Date(date.year, date.month - 1, date.day || 1)
+    if (date.day) {
+      return windowsDate(d, { long: true, weekday: false })
+        || humanMonthDay(d, { year: true })
+        || humanDay(d, { weekday: false, relative: false, shortMonth: true })
+    }
+    const monthYear = windowsDate(d, { long: true, day: false, weekday: false })
+    if (monthYear) return monthYear
+    const month = new Intl.DateTimeFormat('en-GB', { month: 'short' }).format(d)
+    return `${month} ${date.year}`
   }
   /** @param {string} value */
   const titleWords = (value) => String(value || '').replace(/_/g, ' ').toLowerCase().replace(/(^|\s)\S/g, (letter) => letter.toUpperCase())
@@ -436,7 +445,7 @@
           {#if allTags || hiddenChipCount > 0}
             <button data-focus-tier='pill'
               type='button'
-              class='chip-more not-reactive pointer'
+              class='ui-btn ui-btn-quiet ui-btn-sm chip-more not-reactive'
               style:min-width={moreBtnMinPx ? `${moreBtnMinPx}px` : undefined}
               aria-expanded={allTags}
               on:click={() => { allTags = !allTags }}
@@ -519,7 +528,7 @@
           {/if}
         </div>
       {/if}
-      <button data-focus-tier='pill' type='button' class='more-toggle not-reactive pointer d-flex align-items-center justify-content-center w-full' class:split={more || hasTop} aria-expanded={more} aria-controls='about-more' use:click={() => { more = !more }}>
+      <button data-focus-tier='pill' type='button' class='ui-btn ui-btn-ghost more-toggle not-reactive w-full' class:split={more || hasTop} aria-expanded={more} aria-controls='about-more' use:click={() => { more = !more }}>
         <span>{more ? 'Less details' : 'More details'}</span>
         <span class='chevron d-inline-flex' class:up={more} aria-hidden='true'><ChevronDown size='1.5rem' /></span>
       </button>
@@ -620,7 +629,7 @@
     letter-spacing: .07em;
     line-height: 1.3;
     text-transform: uppercase;
-    color: hsla(var(--white-color-hsl), 0.45);
+    color: var(--ink-muted);
   }
   .fact dd {
     display: flex;
@@ -629,6 +638,7 @@
     font-size: 1.4rem;
     font-weight: 600;
     line-height: 1.3;
+    font-variant-numeric: tabular-nums;
     color: hsl(var(--white-color-hsl));
     overflow-wrap: anywhere;
   }
@@ -692,35 +702,14 @@
     white-space: nowrap;
   }
   .chip-more {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: .35rem;
     flex-shrink: 0;
     margin-left: auto;
-    height: 2.7rem;
-    padding: 0 .95rem;
-    border: 0;
-    border-radius: var(--base-border-radius, .4rem);
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.86);
-    font-size: 1.25rem;
-    font-weight: 600;
-    line-height: 1;
+    --ui-btn-height: 2.7rem;
+    --ui-btn-px: .95rem;
+    --ui-btn-gap: .35rem;
+    --ui-btn-font-size: 1.25rem;
+    --ui-btn-font-weight: 600;
     font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-    outline: none;
-    scale: 1 !important;
-    transition: background-color .14s ease, color .14s ease;
-  }
-  .chip-more:hover,
-  .chip-more:focus-visible {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .chip-more:focus:not(:focus-visible) {
-    outline: none;
-    box-shadow: none;
   }
   .chip-more :global(.chip-chev) {
     opacity: 0.72;
@@ -779,9 +768,14 @@
     flex-shrink: 0;
     font-size: 1.15rem;
     font-variant-numeric: tabular-nums;
-    color: hsla(var(--white-color-hsl), 0.48);
+    color: var(--ink-muted);
   }
-  .tag-row.spoiler:hover,
+  @media (hover: hover) {
+    .tag-row.spoiler:hover {
+      background: var(--gray-color-light);
+      color: hsl(var(--white-color-hsl));
+    }
+  }
   .tag-row.spoiler:focus-visible {
     background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
@@ -845,29 +839,27 @@
     font-weight: 500;
     transition: background-color .15s ease, color .15s ease;
   }
-  .link:hover, .link:focus-visible {
+  @media (hover: hover) {
+    .link:hover {
+      color: hsl(var(--white-color-hsl));
+      background: hsla(var(--white-color-hsl), 0.12);
+    }
+  }
+  .link:focus-visible {
     color: hsl(var(--white-color-hsl));
     background: hsla(var(--white-color-hsl), 0.12);
   }
   /* The fold's own line at the foot of the panel. */
   .more-toggle {
-    gap: .6rem;
-    height: 3.8rem;
-    padding: 0;
-    border-width: 0;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.55);
-    font-size: 1.25rem;
-    font-weight: 500;
-    line-height: 1;
-    transition: background-color .15s ease, color .15s ease;
+    --ui-btn-height: 3.8rem;
+    --ui-btn-px: 0;
+    --ui-btn-gap: .6rem;
+    --ui-btn-font-size: 1.25rem;
+    --ui-btn-font-weight: 600;
+    --ui-btn-radius: 0;
   }
   .more-toggle.split {
     border-top: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
-  }
-  .more-toggle:hover, .more-toggle:focus-visible {
-    color: hsl(var(--white-color-hsl));
-    background: hsla(var(--white-color-hsl), 0.04);
   }
   .chevron {
     transition: transform .2s ease;
@@ -887,10 +879,11 @@
     .fact dt { white-space: nowrap; }
     .more-grid { grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
     .tag-share { font-size: 1.25rem; }
-    .chip-more { min-height: 3.4rem; }
+    .chip-more { --ui-btn-height: 3.4rem; min-height: 3.4rem; }
     /* The rankings, the site links and the "More details" switch readable on a phone, the links and the switch big enough for a thumb (review of 4 Dec). */
-    .rank, .link, .more-toggle { font-size: 1.3rem; }
-    .link, .more-toggle { height: auto; min-height: var(--button-height); }
+    .rank, .link { font-size: 1.3rem; }
+    .link { height: auto; min-height: var(--button-height); }
+    .more-toggle { --ui-btn-font-size: 1.3rem; --ui-btn-height: var(--button-height); }
   }
   :global(:root.tv) .fact { min-width: auto; }
   :global(:root.tv) .fact dt { white-space: nowrap; }
@@ -906,50 +899,44 @@
   /* A TV: the labels over the facts, the genre and tag chips and a tag's share at the TV's text size (13 pixels at 960), each
      label still on one line ("Episode Duration" keeps a column wide enough; review of 4 Dec). The rankings, the site links and
      the "More details" switch too (review of 4 Dec). */
-  :global(:root.tv) .fact dt, :global(:root.tv) .more-fact dt, :global(:root.tv) .row-label, :global(:root.tv) .genre-chip, :global(:root.tv) .inline-tag-chip, :global(:root.tv) .chip-more, :global(:root.tv) .tag-row, :global(:root.tv) .tag-share, :global(:root.tv) .rank, :global(:root.tv) .link, :global(:root.tv) .more-toggle { font-size: 1.35rem; }
+  :global(:root.tv) .fact dt, :global(:root.tv) .more-fact dt, :global(:root.tv) .row-label, :global(:root.tv) .genre-chip, :global(:root.tv) .inline-tag-chip, :global(:root.tv) .tag-row, :global(:root.tv) .tag-share, :global(:root.tv) .rank, :global(:root.tv) .link { font-size: 1.35rem; }
+  :global(:root.tv) .chip-more, :global(:root.tv) .more-toggle { --ui-btn-font-size: 1.35rem; }
   :global(:root.tv) .more-fact dt { white-space: nowrap; }
   :global(:root.tv) .more-grid { grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }
   :global(:root.tv) .genre-chip,
-  :global(:root.tv) .inline-tag-chip,
-  :global(:root.tv) .chip-more {
+  :global(:root.tv) .inline-tag-chip {
     height: 3.1rem;
+  }
+  :global(:root.tv) .chip-more {
+    --ui-btn-height: 3.1rem;
   }
   :global(:root.tv) .tag-row {
     height: 3.5rem;
   }
-  :global(:root.tv) .chip-more,
   :global(:root.tv) .tag-row.spoiler,
-  :global(:root.tv) .link,
-  :global(:root.tv) .more-toggle {
+  :global(:root.tv) .link {
     transition: background-color 110ms ease, color 110ms ease;
   }
-  :global(:root.tv) .chip-more:focus,
   :global(:root.tv) .tag-row.spoiler:focus,
   :global(:root.tv) .link:focus,
-  :global(:root.tv) .more-toggle:focus,
-  :global(:root.gamepad-nav) .chip-more:focus,
   :global(:root.gamepad-nav) .tag-row.spoiler:focus,
-  :global(:root.gamepad-nav) .link:focus,
-  :global(:root.gamepad-nav) .more-toggle:focus {
+  :global(:root.gamepad-nav) .link:focus {
     outline: none !important;
     border-color: transparent !important;
     background: var(--tv-surface-focus) !important;
     color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
-  :global(:root.tv) .chip-more:focus :global(svg),
   :global(:root.tv) .tag-row.spoiler:focus :global(svg),
   :global(:root.tv) .link:focus :global(svg),
-  :global(:root.tv) .more-toggle:focus :global(svg),
-  :global(:root.gamepad-nav) .chip-more:focus :global(svg),
   :global(:root.gamepad-nav) .tag-row.spoiler:focus :global(svg),
-  :global(:root.gamepad-nav) .link:focus :global(svg),
-  :global(:root.gamepad-nav) .more-toggle:focus :global(svg) {
+  :global(:root.gamepad-nav) .link:focus :global(svg) {
     color: var(--tv-ink-focus) !important;
     opacity: 1;
   }
   @media (hover: none) and (pointer: none) {
-    .fact dt, .more-fact dt, .row-label, .genre-chip, .inline-tag-chip, .chip-more, .tag-row, .tag-share, .rank, .link, .more-toggle { font-size: 1.35rem; }
+    .fact dt, .more-fact dt, .row-label, .genre-chip, .inline-tag-chip, .tag-row, .tag-share, .rank, .link { font-size: 1.35rem; }
+    .chip-more, .more-toggle { --ui-btn-font-size: 1.35rem; }
     .more-fact dt { white-space: nowrap; }
     .more-grid { grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }
   }
@@ -990,6 +977,7 @@
   }
   :global(:root.phone) .meta-chip-row {
     gap: 5px;
+    min-height: var(--phone-touch-min, 36px);
   }
   :global(:root.phone) .genre-chip {
     height: 25px;
@@ -1004,21 +992,11 @@
     font-size: 11.5px;
   }
   :global(:root.phone) .chip-more {
-    position: relative;
-    gap: 3px;
-    height: 28px;
-    min-height: 28px;
-    padding: 0 8px;
-    border-radius: 0.4rem;
-    font-size: 11.5px;
-  }
-  :global(:root.phone) .chip-more::after {
-    content: '';
-    position: absolute;
-    top: -4px;
-    right: -4px;
-    bottom: -4px;
-    left: -4px;
+    --ui-btn-height: var(--phone-touch-min, 36px);
+    min-height: var(--phone-touch-min, 36px);
+    --ui-btn-gap: 3px;
+    --ui-btn-px: 8px;
+    --ui-btn-font-size: 11.5px;
   }
   :global(:root.phone) .tag-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1041,9 +1019,8 @@
     gap: 10px;
   }
   :global(:root.phone) .more-toggle {
-    height: 36px;
-    min-height: 36px;
-    font-size: 12.5px;
+    --ui-btn-height: var(--phone-touch-min, 36px);
+    --ui-btn-font-size: 12.5px;
   }
   :global(:root.phone) .rank,
   :global(:root.phone) .link {

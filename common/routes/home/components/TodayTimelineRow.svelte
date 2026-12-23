@@ -12,10 +12,13 @@
   import { onMount, tick } from 'svelte'
   import { ChevronLeft, ChevronRight, CalendarDays } from 'lucide-svelte'
   import { click, dragScroll } from '@/modules/lib/click.js'
+  import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
   import { humanDay } from '@/modules/humanDate.js'
-  import { SIGNED_OUT_PAST_KEEP_MS } from '@/modules/seasonal/missed.js'
+  import { mediaCache } from '@/modules/cache.js'
+  import { localList } from '@/modules/localList/index.js'
+  import { filterVisibleTodayCards, filterUpcomingAiringCards } from '@/modules/seasonal/todayFilter.js'
   import MissedPosterCard from '@/routes/seasonal/components/MissedPosterCard.svelte'
   import SmallCardSk from '@/components/skeletons/SmallCardSk.svelte'
 
@@ -56,36 +59,52 @@
   let catchUpLimit = 12
 
   let nowMs = Date.now()
+  let localListTick = 0
   onMount(() => {
     const timer = setInterval(() => { nowMs = Date.now() }, 60_000)
-    return () => clearInterval(timer)
+    const unsubLocal = localList.onChange?.(() => { localListTick++ })
+    return () => {
+      clearInterval(timer)
+      unsubLocal?.()
+    }
   })
 
-  // Signed out on Today: hide episodes that aired more than an hour ago so fresh/upcoming shows get the space.
-  $: visibleTodayCards = (!signedIn && isToday)
-    ? (todayCards || []).filter((c) => !Number.isFinite(c?.airsAtMs) || c.airsAtMs >= nowMs - SIGNED_OUT_PAST_KEEP_MS)
-    : (todayCards || [])
+  const localProgressById = (id) => localList.get(id)?.progress
 
-  // Deduplicate upcoming shows that already appear in Today so a show is not repeated right after the arrow.
+  // Hide shows whose newest episode today is already watched (unified for accounts & local lists).
+  $: visibleTodayCards = (localListTick, filterVisibleTodayCards(todayCards, {
+    mediaById: $mediaCache,
+    localProgressById
+  }))
+
+  // Deduplicate upcoming shows that already appear in Today and keep already-watched past episodes from leaking after the divider.
   $: todayIdSet = new Set(visibleTodayCards.map((c) => c?.media?.id).filter(Boolean))
-  $: upcomingCards = (airingCards || []).filter((c) => {
-    if (todayIdSet.has(c?.media?.id)) return false
-    if (!signedIn && isToday && Number.isFinite(c?.airsAtMs) && c.airsAtMs < nowMs - SIGNED_OUT_PAST_KEEP_MS) return false
-    return true
-  })
+  $: upcomingCards = (localListTick, filterUpcomingAiringCards(airingCards, {
+    todayIdSet,
+    nowMs,
+    mediaById: $mediaCache,
+    localProgressById
+  }))
   $: isCatchUpLead = combineMode === 'catchUp-with-airing'
   $: includeCatchUp = combineMode === 'today-with-catchUp' || isCatchUpLead
+  $: handoffIdSet = new Set((catchUpCards || []).filter((c) => c?.handoff && c?.media?.id).map((c) => c.media.id))
   $: airingIdSet = new Set([...todayIdSet, ...upcomingCards.map((c) => c?.media?.id).filter(Boolean)])
   $: combinedCatchUpCards = includeCatchUp
-    ? (catchUpCards || []).filter((c) => c?.media?.id && !airingIdSet.has(c.media.id))
+    ? (catchUpCards || []).filter((c) => c?.media?.id && (c.handoff || !airingIdSet.has(c.media.id)))
     : []
-  $: shownUpcoming = upcomingCards.slice(0, upcomingLimit)
+  $: dedupedUpcomingCards = isCatchUpLead && handoffIdSet.size
+    ? upcomingCards.filter((c) => !handoffIdSet.has(c?.media?.id))
+    : upcomingCards
+  $: shownUpcoming = dedupedUpcomingCards.slice(0, upcomingLimit)
   $: shownCatchUp = combinedCatchUpCards.slice(0, catchUpLimit)
-  $: hasUpcoming = upcomingCards.length > 0
+  $: hasUpcoming = dedupedUpcomingCards.length > 0
   $: hasCombinedCatchUp = combinedCatchUpCards.length > 0
   $: catchUpLeadActive = isCatchUpLead && hasCombinedCatchUp
   $: hasAny = visibleTodayCards.length > 0 || hasUpcoming || hasCombinedCatchUp
-  $: allAiredToday = !signedIn && isToday && (todayCards || []).length > 0 && visibleTodayCards.length === 0
+  $: allCaughtUpToday = isToday && (todayCards || []).length > 0 && visibleTodayCards.length === 0
+  $: todayDoneAll = allCaughtUpToday
+  $: emptyTodayTitle = allCaughtUpToday ? 'All caught up for today' : 'Nothing is airing today'
+  $: emptyTodayCompactTitle = allCaughtUpToday ? 'All caught up for today' : 'Nothing airing today'
   $: showEmptyTodayChrome = !catchUpLeadActive && !visibleTodayCards.length && !todayLoading && hasUpcoming
   $: catchUpCaption = `${combinedCatchUpCards.length} show${combinedCatchUpCards.length === 1 ? '' : 's'}`
   function localDayKey (ms) {
@@ -248,15 +267,13 @@
         {#if onContinueWatchingClick}
           <button
             type='button'
-            class='ui-btn ui-btn-ghost p-0 catchup-lead-title-btn'
-            style='--ui-btn-height: auto; --ui-btn-px: 0;'
+            class='ui-btn ui-btn-ghost catchup-lead-title-btn text-white'
+            style='--ui-btn-height: auto; --ui-btn-px: 0; --ui-btn-font-size: 2.2rem; --ui-btn-font-weight: 700;'
             bind:this={prevDayButton}
             use:click={onContinueWatchingClick}
-          >
-            <h3 class='m-0 font-weight-semi-bold font-size-20 text-white'>Continue Watching</h3>
-          </button>
+          >Continue Watching</button>
         {:else}
-          <h3 class='m-0 font-weight-semi-bold font-size-20 text-white'>Continue Watching</h3>
+          <h3 class='m-0 font-weight-bold font-size-22 text-white'>Continue Watching</h3>
         {/if}
       {:else}
         {#if onPrevDay}
@@ -274,15 +291,15 @@
         {#if onTodayClick}
           <button
             type='button'
-            class='ui-btn ui-btn-ghost p-0 mx-5'
-            style='--ui-btn-height: auto; --ui-btn-px: 0.3rem;'
+            class='ui-btn ui-btn-ghost mx-5'
+            class:text-white={isToday}
+            class:text-muted={!isToday}
+            style='--ui-btn-height: auto; --ui-btn-px: 0.3rem; --ui-btn-font-size: 2.2rem; --ui-btn-font-weight: 700;'
             use:click={onTodayClick}
             title='Open Schedule'
-          >
-            <h3 class='m-0 font-weight-semi-bold font-size-20' class:text-white={isToday} class:text-muted={!isToday}>{dayLabel}</h3>
-          </button>
+          >{dayLabel}</button>
         {:else}
-          <h3 class='m-0 mx-5 font-weight-semi-bold font-size-20' class:text-white={isToday} class:text-muted={!isToday}>{dayLabel}</h3>
+          <h3 class='m-0 mx-5 font-weight-bold font-size-22' class:text-white={isToday} class:text-muted={!isToday}>{dayLabel}</h3>
         {/if}
         {#if onNextDay}
           <button
@@ -303,7 +320,7 @@
       {#if catchUpLeadActive && onContinueWatchingClick}
         <button
           type='button'
-          class='ui-btn ui-btn-ghost ui-btn-sm text-muted combined-more-btn'
+          class='ui-btn ui-btn-quiet ui-btn-sm combined-more-btn'
           use:click={onContinueWatchingClick}
         >
           <span>More</span>
@@ -331,11 +348,11 @@
       <div class='mobile-empty-today-bar'>
         <img class='mobile-sleep-thumb' src='./today_empty_sleep.png' alt='' draggable='false' />
         <div class='mobile-empty-copy'>
-          <div class='mobile-empty-title'>{allAiredToday ? 'All aired for today' : 'Nothing airing today'}</div>
+          <div class='mobile-empty-title'>{emptyTodayCompactTitle}</div>
           <div class='mobile-empty-sub'>Airing next: {nextDayCaption}</div>
         </div>
-        {#if allAiredToday ? (onTodayClick || onNextDay) : onNextDay}
-          <button type='button' class='mobile-schedule-chip' use:click={allAiredToday ? (onTodayClick || onNextDay) : onNextDay}>
+        {#if todayDoneAll ? (onTodayClick || onNextDay) : onNextDay}
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm mobile-schedule-chip' use:click={todayDoneAll ? (onTodayClick || onNextDay) : onNextDay}>
             <span>Schedule</span>
             <ChevronRight size='1.4rem' />
           </button>
@@ -363,7 +380,7 @@
                 type='button'
                 class='divider-arrow-btn'
                 use:click={scrollToUpcoming}
-                title={nextDayTitle}
+                use:hoverTip={nextDayTitle}
                 aria-label={`Airing next: ${nextDayCaption}`}
               >
                 <span class='divider-arrow-body'>
@@ -401,21 +418,21 @@
                   <img class='empty-sleep-img' src='./today_empty_sleep.png' alt='' draggable='false' />
                 </div>
                 <div
-                  class='empty-today-title text-white font-weight-very-bold font-size-16 overflow-hidden'
+                  class='empty-today-title text-white font-weight-bold font-size-16 overflow-hidden'
                   class:pointer={!!onNextDay}
                   aria-hidden='true'
                   use:click={() => onNextDay?.()}
                 >
-                  {allAiredToday ? 'All aired for today' : 'Nothing is airing today'}
+                  {emptyTodayTitle}
                 </div>
-                {#if allAiredToday ? (onTodayClick || onNextDay) : onNextDay}
-                  <button data-focus-tier='pill'
+                {#if todayDoneAll ? (onTodayClick || onNextDay) : onNextDay}
+                  <button
                     type='button'
-                    class='empty-schedule-btn d-flex flex-row align-items-center mt-auto w-full font-weight-medium text-muted'
-                    use:click={allAiredToday ? (onTodayClick || onNextDay) : onNextDay}
+                    class='ui-btn ui-btn-ghost empty-schedule-btn mt-auto w-full text-muted'
+                    use:click={todayDoneAll ? (onTodayClick || onNextDay) : onNextDay}
                   >
-                    <CalendarDays class='pr-5 flex-shrink-0' size='2.6rem' />
-                    <span class='line-height-1 text-truncate'>{allAiredToday ? 'Today in Schedule' : 'Tomorrow in Schedule'}</span>
+                    <CalendarDays class='flex-shrink-0' size='1.6rem' />
+                    <span class='line-height-1 text-truncate'>{todayDoneAll ? 'Today in Schedule' : 'Tomorrow in Schedule'}</span>
                   </button>
                 {/if}
               </div>
@@ -429,7 +446,7 @@
                 type='button'
                 class='divider-arrow-btn'
                 use:click={scrollToUpcoming}
-                title={nextDayTitle}
+                use:hoverTip={nextDayTitle}
                 aria-label={`Airing next: ${nextDayCaption}`}
               >
                 <span class='divider-arrow-body'>
@@ -456,7 +473,7 @@
                 aria-label={`Continue Watching: ${catchUpCaption}`}
               >
                 <span class='divider-arrow-body'>
-                  <span class='divider-arrow-text'>Continue Watching</span>
+                  <span class='divider-arrow-text'>Continue</span>
                 </span>
                 <span class='divider-sub'>{catchUpCaption}</span>
                 <span class='divider-mobile-pill' aria-hidden='true'>Continue</span>
@@ -483,23 +500,15 @@
     margin-right: 0.5rem;
   }
   .catchup-lead-title-btn {
-    color: inherit;
     text-decoration: none;
-  }
-  .catchup-lead-title-btn:hover {
-    color: hsl(var(--white-color-hsl));
   }
   .combined-more-btn {
-    padding: 0.3rem 0.9rem;
-    border-radius: 0.45rem;
-    background: hsla(var(--white-color-hsl), 0.06);
-    font-size: 1.25rem;
-    font-weight: 600;
+    --ui-btn-height: 2.6rem;
+    --ui-btn-px: 0.9rem;
+    --ui-btn-font-size: 1.25rem;
+    --ui-btn-font-weight: 600;
+    --ui-btn-radius: var(--base-border-radius, 0.4rem);
     text-decoration: none;
-  }
-  .combined-more-btn:hover {
-    background: hsla(var(--white-color-hsl), 0.12);
-    color: hsl(var(--white-color-hsl)) !important;
   }
   .timeline-header {
     min-height: 3.4rem;
@@ -539,14 +548,14 @@
     z-index: 10;
   }
   :global(:root.tv) .timeline-header :global(.ui-btn-ghost:not(.ui-btn-icon)) {
-    border-radius: 0.65rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     padding: 0.3rem 0.9rem !important;
     margin-top: -0.3rem !important;
     margin-bottom: -0.3rem !important;
   }
   :global(:root.tv) section:focus-within .timeline-header,
   :global(:root.gamepad-nav) section:focus-within .timeline-header {
-    color: var(--tv-lit-text, #ffffff);
+    color: var(--tv-lit-text, hsl(var(--white-color-hsl)));
   }
   :global(:root.tv) .empty-today-item {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1));
@@ -556,16 +565,10 @@
     transform: scale(var(--tv-scale-poster, 1.075));
   }
   :global(:root.tv) .empty-schedule-btn {
-    padding: 0.35rem 0.7rem;
-    border-radius: 0.55rem;
-    transition: background-color 120ms ease, color 120ms ease;
-  }
-  :global(:root.tv) .empty-schedule-btn:focus,
-  :global(:root.gamepad-nav) .empty-schedule-btn:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus) !important;
-    color: var(--tv-ink-focus) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
+    --ui-btn-px: 0.7rem;
+    --ui-btn-radius: var(--base-border-radius, 0.4rem);
+    padding-top: 0.35rem;
+    padding-bottom: 0.35rem;
   }
   :global(:root.tv) .divider-arrow-btn:focus,
   :global(:root.gamepad-nav) .divider-arrow-btn:focus {
@@ -605,8 +608,18 @@
     transition: transform 0.18s ease;
     transform-origin: center center;
   }
-  .empty-today-card.clickable:hover .empty-today-item {
-    transform: scale(1.045);
+  @supports not (aspect-ratio: 1) {
+    .empty-today-item {
+      min-height: 37rem;
+    }
+    .empty-today-box {
+      height: 27rem;
+    }
+  }
+  @media (hover: hover) {
+    .empty-today-card.clickable:hover .empty-today-item {
+      transform: scale(1.045);
+    }
   }
   .airing-line-spacer {
     font-size: 1.2rem;
@@ -619,23 +632,24 @@
     aspect-ratio: 152 / 216;
     padding: 1.4rem 1.8rem;
     box-sizing: border-box;
-    border-radius: 0.45rem;
-    background: hsla(var(--white-color-hsl), 0.03);
-    border: 0.1rem dashed hsla(var(--white-color-hsl), 0.12);
+    border-radius: var(--media-radius, 0px);
+    background: var(--dark-color-light);
+    border: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     overflow: hidden;
-    transition: background 0.15s ease, border-color 0.15s ease;
+    transition: background 0.15s ease;
   }
-  .empty-today-card.clickable:hover .empty-today-box {
-    background: hsla(var(--white-color-hsl), 0.05);
-    border-color: hsla(var(--white-color-hsl), 0.22);
+  @media (hover: hover) {
+    .empty-today-card.clickable:hover .empty-today-box {
+      background: var(--dark-color-very-light);
+    }
   }
   :global(:root:not(.tv):not(.gamepad-nav)) .empty-today-box:focus-visible {
-    outline: 0.2rem solid var(--white-color);
-    outline-offset: -0.2rem;
+    background: var(--dark-color-very-light);
+    outline: none;
     box-shadow: none !important;
   }
   .empty-sleep-img {
@@ -660,32 +674,17 @@
     line-height: 1.2;
   }
   .empty-schedule-btn {
-    padding: 0;
-    border: 0;
-    background: transparent;
-    font-family: inherit;
-    font-size: inherit;
+    --ui-btn-height: auto;
+    --ui-btn-px: 0;
+    --ui-btn-gap: 0.6rem;
+    --ui-btn-font-weight: 500;
+    justify-content: flex-start;
     text-align: left;
-    white-space: nowrap;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: color 0.15s ease;
   }
-  .empty-schedule-btn:hover,
-  .empty-schedule-btn:focus-visible,
-  :global(:root:not(.tv):not(.gamepad-nav)) .empty-today-card.clickable:hover .empty-schedule-btn {
-    color: hsl(var(--white-color-hsl)) !important;
-  }
-  .empty-schedule-btn:focus:not(:focus-visible) {
-    outline: none;
-    box-shadow: none;
-  }
-  :global(:root:not(.tv):not(.gamepad-nav)) .empty-schedule-btn:focus-visible {
-    outline: 0.2rem solid var(--white-color);
-    outline-offset: 0.2rem;
-    border-radius: 0.3rem;
-    box-shadow: none !important;
+  @media (hover: hover) {
+    :global(:root:not(.tv):not(.gamepad-nav)) .empty-today-card.clickable:hover .empty-schedule-btn {
+      color: var(--ink-strong) !important;
+    }
   }
   /* Timeline separator between Today and upcoming Airing shows: centered in the poster band. */
   .timeline-divider {
@@ -727,14 +726,13 @@
     background: transparent;
     color: inherit;
     cursor: pointer;
-    scale: 1 !important;
     transform: none !important;
   }
   .divider-arrow-body {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 0.65rem 1.8rem 0.65rem 1.1rem;
+    padding: 0.5rem 1.35rem 0.5rem 0.85rem;
     background: hsla(var(--white-color-hsl), 0.1);
     color: hsl(var(--white-color-hsl));
     font-size: 1.2rem;
@@ -742,8 +740,8 @@
     letter-spacing: 0.01em;
     line-height: 1.1;
     white-space: nowrap;
-    clip-path: polygon(0 0, calc(100% - 1.1rem) 0, 100% 50%, calc(100% - 1.1rem) 100%, 0 100%);
-    border-radius: 0.45rem 0 0 0.45rem;
+    clip-path: polygon(0 0, calc(100% - 0.85rem) 0, 100% 50%, calc(100% - 0.85rem) 100%, 0 100%);
+    border-radius: var(--base-border-radius, 0.4rem) 0 0 var(--base-border-radius, 0.4rem);
     filter: drop-shadow(0 0.2rem 0.8rem hsla(var(--black-color-hsl), 0.35));
     transition: background 0.15s ease, transform 0.15s ease;
   }
@@ -755,16 +753,16 @@
     padding: 0.15rem 0.45rem;
     border-radius: var(--base-border-radius, 0.4rem);
     background: var(--dark-color);
-    font-size: 1.05rem;
+    font-size: 1.15rem;
     font-weight: 500;
+    font-variant-numeric: tabular-nums;
     color: hsla(var(--white-color-hsl), 0.62);
     white-space: nowrap;
   }
   /* "Airing next", the day under it, and "Tomorrow in Schedule" stay legible and easy to tap on phones (2.52). */
   @media (pointer: coarse) {
     .empty-schedule-btn {
-      min-height: 3.6rem;
-      padding: 0.4rem 0;
+      --ui-btn-height: 3.6rem;
     }
     .divider-arrow-body,
     .divider-sub {
@@ -811,13 +809,7 @@
   }
   :global(:root.phone) .timeline-header .ui-btn-icon {
     position: relative;
-    width: 28px !important;
-    height: 28px !important;
-    min-height: 28px !important;
-    padding: 0 !important;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    --ui-btn-height: 28px;
   }
   :global(:root.phone) .timeline-header .ui-btn-icon::after {
     content: '';
@@ -836,11 +828,10 @@
   }
   :global(:root.phone) .combined-more-btn {
     position: relative;
-    height: 28px !important;
-    min-height: 28px !important;
-    padding: 0 10px !important;
-    border-radius: 0.4rem !important;
-    font-size: 12px !important;
+    --ui-btn-height: 28px;
+    --ui-btn-px: 10px;
+    --ui-btn-font-size: 12px;
+    --ui-btn-radius: var(--base-border-radius, 0.4rem);
   }
   :global(:root.phone) .combined-more-btn::after {
     content: '';
@@ -881,21 +872,15 @@
   :global(:root.phone) .mobile-empty-sub {
     font-size: 12px;
     line-height: 16px;
+    font-variant-numeric: tabular-nums;
     color: hsla(var(--white-color-hsl), 0.64);
   }
   :global(:root.phone) .mobile-schedule-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    height: 36px;
-    min-height: 36px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--phone-surface-2, var(--dark-color-very-light));
-    color: hsla(var(--white-color-hsl), 0.92);
-    font-size: 12px;
-    font-weight: 600;
+    --ui-btn-height: var(--phone-touch-min, 36px);
+    --ui-btn-px: 10px;
+    --ui-btn-gap: 4px;
+    --ui-btn-font-size: 12px;
+    --ui-btn-font-weight: 600;
     flex-shrink: 0;
   }
   :global(:root.phone) .timeline-track.mobile-today-empty > .empty-today-card,
@@ -922,7 +907,7 @@
   :global(:root.phone) .empty-today-box {
     width: 132px;
     aspect-ratio: 161 / 230;
-    border-radius: 0.4rem;
+    border-radius: var(--media-radius, 0px);
     padding: 12px;
     background: var(--dark-color-light);
     border: 0;
@@ -940,11 +925,11 @@
   }
   :global(:root.phone) .empty-schedule-btn {
     position: relative;
-    height: 18px !important;
-    min-height: 18px !important;
-    padding: 0 !important;
-    font-size: 11px !important;
-    line-height: 16px !important;
+    --ui-btn-height: 18px;
+    --ui-btn-px: 0;
+    --ui-btn-gap: 4px;
+    --ui-btn-font-size: 11px;
+    line-height: 16px;
     margin-top: 4px !important;
   }
   :global(:root.phone) .empty-schedule-btn::after {
@@ -959,7 +944,6 @@
     width: 12px !important;
     height: 12px !important;
     padding: 0 !important;
-    margin-right: 4px;
   }
   /* Mobile separation: slim vertical rail locked to the exact poster band (10px card pad + 19px airing line = 29px top, 189px tall). */
   :global(:root.phone) .timeline-divider {

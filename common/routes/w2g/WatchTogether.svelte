@@ -9,11 +9,11 @@
   const remembered = (() => { try { return localStorage.getItem(KEY) } catch { return null } })()
   /** @type {import('simple-store-svelte').Writable<'online' | 'syncplay'>} */
   // Syncplay runs on the desktop app only; default to the universal online lobby unless Syncplay was picked before.
-  export const lobbyKind = writable(SUPPORTS.isAndroid || SUPPORTS.isPhone || remembered !== 'syncplay' ? 'online' : 'syncplay')
+  export const lobbyKind = writable(SUPPORTS.isAndroid || SUPPORTS.isWebOS || SUPPORTS.isPhone || remembered !== 'syncplay' ? 'online' : 'syncplay')
   lobbyKind.subscribe((kind) => { try { localStorage.setItem(KEY, kind) } catch {} })
 
   // An invite opens its own kind: a Syncplay link carries { syncplay }, a lobby code or link is a string.
-  COMMON.onLobbyInvite((payload) => { lobbyKind.value = !SUPPORTS.isAndroid && !SUPPORTS.isPhone && payload && typeof payload === 'object' && payload.syncplay ? 'syncplay' : 'online' })
+  COMMON.onLobbyInvite((payload) => { lobbyKind.value = !SUPPORTS.isAndroid && !SUPPORTS.isWebOS && !SUPPORTS.isPhone && payload && typeof payload === 'object' && payload.syncplay ? 'syncplay' : 'online' })
 </script>
 
 <script>
@@ -80,10 +80,10 @@
 </script>
 
 <!-- The title-bar space of every page toolbar (.pt-28px, common/base.css), so the title never sits under the window buttons. -->
-<div class='bg-dark d-flex flex-column h-full w-full overflow-hidden status-transition' class:pt-28px={!SUPPORTS.isAndroid && !$phoneLayout && !$status.match(/offline/i)} class:pt-15={!SUPPORTS.isAndroid && !$phoneLayout && $status.match(/offline/i)} bind:this={pageRoot}>
+<div class='bg-dark d-flex flex-column h-full w-full overflow-hidden status-transition' class:pt-28px={!SUPPORTS.isAndroid && !SUPPORTS.isWebOS && !$phoneLayout && !$status.match(/offline/i)} class:pt-15={!SUPPORTS.isAndroid && !SUPPORTS.isWebOS && !$phoneLayout && $status.match(/offline/i)} bind:this={pageRoot}>
   <WatchTogetherLobby
     client={$lobbyState}
-    showSyncplayTab={!SUPPORTS.isAndroid && !SUPPORTS.isPhone}
+    showSyncplayTab={!SUPPORTS.isAndroid && !SUPPORTS.isWebOS && !SUPPORTS.isPhone}
     bind:activeKind={$lobbyKind}
     syncplayActive={activeSyncplay}
     onCreateLobby={() => joinLobby()}
@@ -97,7 +97,7 @@
       <button
         type='button'
         bind:this={roomSwitchBtnEl}
-        class='form-control control pointer bg-dark-light wt-tool-btn'
+        class='ui-btn ui-btn-quiet ui-btn-sm wt-tool-btn'
         class:is-active={showRoomSwitch}
         aria-expanded={showRoomSwitch}
         disabled={!$syncplayState?.connected}
@@ -109,7 +109,7 @@
         <button
           type='button'
           bind:this={controllerBtnEl}
-          class='form-control control pointer bg-dark-light wt-tool-btn'
+          class='ui-btn ui-btn-quiet ui-btn-sm wt-tool-btn'
           class:is-active={showControllerAuth}
           aria-expanded={showControllerAuth}
           disabled={!$syncplayState?.connected}
@@ -120,7 +120,7 @@
       {/if}
       <button
         type='button'
-        class='form-control control pointer bg-dark-light wt-tool-btn'
+        class='ui-btn ui-btn-quiet ui-btn-sm wt-tool-btn'
         disabled={!$syncplayState?.connected}
         on:click={() => syncplayRef?.copyInvite?.()}
       >
@@ -128,7 +128,7 @@
       </button>
       <button
         type='button'
-        class='form-control control pointer bg-dark-light wt-tool-btn wt-leave-btn'
+        class='ui-btn ui-btn-danger-quiet ui-btn-sm wt-tool-btn wt-leave-btn'
         on:click={() => syncplayRef?.disconnect?.()}
       >
         <DoorOpen size='1.15em' /><span>Leave</span>

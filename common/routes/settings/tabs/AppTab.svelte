@@ -2,47 +2,16 @@
   import { click } from '@/modules/lib/click.js'
   import { cache, caches } from '@/modules/cache.js'
   import { SUPPORTS } from '@/modules/support.js'
-  import { defaults as defaultSettings } from '@/modules/util.js'
   import { COMMON, ELECTRON, TORRENT } from '@/modules/bridge.js'
-  import { hideSecrets, withoutSecrets, keepLocalSecrets, collectExtensionSecretKeys } from '@/modules/settingsSecrets.js'
-  import { VALID_PRESET_THEMES } from '@/modules/themes.js'
+  import { withoutSecrets } from '@/modules/settingsSecrets.js'
+  import { applyImportedSettingsBackup, getExtensionSecretKeys } from '@/modules/settingsImport.js'
+  import { openTvDropModal } from '@/modules/remoteServer/tvCast.js'
   import { toast } from 'svelte-sonner'
 
-  const VALID_CHINESE_ANIME = new Set(['all', 'popular', 'hide'])
-  const DEVICE_LOCAL_SETTINGS_KEYS = ['playerPath', 'enableExternal', 'torrentPathNew', 'libraryFolders', 'screenshotFolder', 'remoteServer', 'doHURL', 'enableDoH', 'customCSS']
-  const isTupleList = (v) => Array.isArray(v) && v.every((entry) => Array.isArray(entry) && typeof entry[0] === 'string')
-  const isStringList = (v) => Array.isArray(v) && v.every((entry) => typeof entry === 'string')
-  const getExtSecrets = () => collectExtensionSecretKeys(cache.getEntry(caches.EXTENSIONS, 'extensionSources'))
+  const getExtSecrets = () => getExtensionSecretKeys()
 
   async function applyImportedSettingsObj (imported) {
-    if (!imported || typeof imported !== 'object' || Array.isArray(imported)) throw new Error('Invalid settings backup')
-    const localSettings = cache.getEntry(caches.GENERAL, 'settings') || {}
-    const sanitized = { ...imported }
-    if ('rssFeedsNew' in sanitized && !isTupleList(sanitized.rssFeedsNew)) delete sanitized.rssFeedsNew
-    if ('customSections' in sanitized && !isTupleList(sanitized.customSections)) delete sanitized.customSections
-    if ('homeSections' in sanitized && !isTupleList(sanitized.homeSections)) delete sanitized.homeSections
-    if ('trackers' in sanitized && !isStringList(sanitized.trackers)) delete sanitized.trackers
-    if ('spoilerStatus' in sanitized && !isStringList(sanitized.spoilerStatus)) delete sanitized.spoilerStatus
-    if ('presetTheme' in sanitized && !VALID_PRESET_THEMES.has(sanitized.presetTheme)) delete sanitized.presetTheme
-    if ('chineseAnime' in sanitized && !VALID_CHINESE_ANIME.has(sanitized.chineseAnime)) delete sanitized.chineseAnime
-    for (const [key, defVal] of Object.entries(defaultSettings)) {
-      if (!(key in sanitized) || sanitized[key] === undefined) continue
-      if (typeof defVal === 'boolean' && typeof sanitized[key] !== 'boolean') delete sanitized[key]
-      else if (typeof defVal === 'number' && (typeof sanitized[key] !== 'number' || !Number.isFinite(sanitized[key]))) delete sanitized[key]
-      else if (typeof defVal === 'string' && typeof sanitized[key] !== 'string') delete sanitized[key]
-      else if (Array.isArray(defVal) && !Array.isArray(sanitized[key])) delete sanitized[key]
-    }
-    if (sanitized.font && typeof sanitized.font === 'object' && typeof sanitized.font.name === 'string') {
-      sanitized.font = { ...sanitized.font, name: sanitized.font.name.replace(/['"\\{};\r\n<>]/g, '').slice(0, 128) }
-    }
-    // Never let an imported backup overwrite machine-local executables, filesystem paths, DNS resolvers, extension sources, or custom CSS.
-    for (const localKey of DEVICE_LOCAL_SETTINGS_KEYS) {
-      if (localKey in localSettings) sanitized[localKey] = localSettings[localKey]
-      else delete sanitized[localKey]
-    }
-    // A backup carries no passwords or keys: the ones on this device stay.
-    await cache.write(caches.GENERAL, 'settings', keepLocalSecrets(sanitized, localSettings, getExtSecrets()))
-    location.reload()
+    return applyImportedSettingsBackup(imported, { reload: true })
   }
 
   async function importSettings() {
@@ -276,7 +245,7 @@
 </SettingCard>
 
 {#if !SUPPORTS.isTV}
-<SettingCard title='About this app' description='Some settings require a restart.' class='d-lg-none'>
+<SettingCard title='About this app' class='d-lg-none'>
   <div class='d-flex flex-column' style='gap: 0.5rem;'>
     <span class='text-wrap'>{version ? `v${version} ${semver.prerelease(version) ? `(Nightly)` : ``}` : ``} {platformMap[COMMON.getPlatformInfo().platform] || ''} {COMMON.getPlatformInfo().arch || ''} {capitalize(COMMON.getPlatformInfo().session) || ''}</span>
     {#if $updateState === 'downloading'}
@@ -289,13 +258,13 @@
 </SettingCard>
 {/if}
 
-{#if !simple}
+{#if !simple && !SUPPORTS.isWebOS}
 <SettingCard title='Update channel' description="Nightly gets early builds that may have bugs. You can't go back to an older stable version.">
   <SelectMenu variant='control' class='bg-dark mw-150 w-150' label='Update channel' options={UPDATE_CHANNEL_OPTIONS} bind:value={settings.updateChannel} />
 </SettingCard>
 {/if}
 
-{#if !SUPPORTS.isAndroid}
+{#if !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
   {#if loginItem.supported}
     <SettingCard title='Launch on system startup' description='Automatically start Shiru when you sign in to your PC so your TV and phone can always stream from it.'>
       <div class='custom-switch fit-content'>
@@ -365,7 +334,12 @@
         <button use:click={importSettings} class='ui-btn ui-btn-quiet' type='button'><span class='text-truncate'>Paste backup</span></button>
       </div>
     {:else}
-      <button use:click={() => exportSettingsFile(getExtSecrets())} class='ui-btn ui-btn-primary' type='button'><span class='text-truncate'>Export .json</span></button>
+      <div class='backup-btn-row'>
+        {#if !SUPPORTS.isWebOS}
+          <button use:click={() => exportSettingsFile(getExtSecrets())} class='ui-btn ui-btn-primary' type='button'><span class='text-truncate'>Export .json</span></button>
+        {/if}
+        <button use:click={() => openTvDropModal({ mode: 'all' })} class='ui-btn ui-btn-primary' type='button'><span class='text-truncate'>Send from Phone / PC</span></button>
+      </div>
     {/if}
     <ConfirmButton click={() => resetSettings()} class='ui-btn ui-btn-danger' confirmText='Confirm Reset' confirmClass='ui-btn-danger-quiet long-button' cancelClass='ui-btn-quiet long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reset to Defaults</span>
@@ -436,7 +410,7 @@
   <SelectMenu variant='control' class='bg-dark mw-150 w-150' label='Logging levels' options={DEBUG_OPTIONS} bind:value={$debugStore} />
 </SettingCard>
 
-{#if !SUPPORTS.isAndroid}
+{#if !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
   <SettingCard title='Developer tools' description='For finding bugs. Never paste code someone sends you into them.'>
     <div class='d-inline-flex flex-column' style='gap: 0.5rem;'>
       <button type='button' use:click={() => ELECTRON.openDevTools()} class='ui-btn ui-btn-primary'><span class='text-truncate'>Open for Interface</span></button>

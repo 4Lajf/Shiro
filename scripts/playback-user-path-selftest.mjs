@@ -8,11 +8,15 @@ import { applyAskedMediaFallback, normalizeTitleCompact, titleMatchesMediaCompac
 import { inferTrailingSceneGroup } from '../common/modules/anime/anitomyGroup.js'
 
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
+const mpvCalls = []
+globalThis.__shiruTestMpvCalls = mpvCalls
 const stubs = {
   '/common/modules/cache.js': stub('export const caches = { GENERAL: "general" }; export const cache = { getMedia: () => null }; export const mediaCache = { value: {} }'),
   '/common/modules/providers/anilist/anilist.js': stub('export const anilistClient = { alSearchCompound: async () => [], searchIDSingle: async () => ({ data: { Media: null } }) }; export const getDistanceFromTitle = () => ({})'),
   '/common/modules/anime/anime.js': stub('export const anitomyscript = async () => []; export const hasZeroEpisode = async () => false'),
-  '/common/modules/networking.js': stub('export const status = { value: "online" }')
+  '/common/modules/networking.js': stub('export const status = { value: "online" }'),
+  '/common/modules/settings.js': stub('export const settings = { value: { playerChapterSkip: "embedded" } }'),
+  '/common/modules/bridge.js': stub('export const MPV = { setProperty: async (k, v) => { globalThis.__shiruTestMpvCalls.push([k, v]) } }; export const ANDROID = {}; export const ELECTRON = {}')
 }
 register(stub(`
 const stubs = ${JSON.stringify(stubs)}
@@ -277,6 +281,42 @@ ok('inferTrailingSceneGroup rejects DL-NOGRP and Re-Zero false positives while k
   assert.equal(inferTrailingSceneGroup('Re-Zero'), null)
   assert.equal(inferTrailingSceneGroup('Show.1080p.WEB-DL-NOGRP.mkv'), 'NOGRP')
   assert.equal(inferTrailingSceneGroup('Show.1080p.H.264-Tsundere-Raws.mkv'), 'Tsundere-Raws')
+})
+
+const { default: Chapters } = await import('../common/modules/player/chapters.js')
+ok('Chapters never marks pre-OP cold-open "Intro" as skippable while keeping OP/ED/Recap/Preview', () => {
+  const ch = new Chapters()
+  assert.equal(ch.isChapterSkippable({ start: 0, end: 60_000, text: 'Intro' }), null)
+  assert.equal(ch.isChapterSkippable({ start: 60_000, end: 150_000, text: 'OP' }), 'Opening')
+  assert.equal(ch.isChapterSkippable({ start: 60_000, end: 150_000, text: 'Opening' }), 'Opening')
+  assert.equal(ch.isChapterSkippable({ start: 1200_000, end: 1290_000, text: 'ED' }), 'Ending')
+  assert.equal(ch.isChapterSkippable({ start: 1290_000, end: 1320_000, text: 'Preview' }), 'Preview')
+  assert.equal(ch.isChapterSkippable({ start: 0, end: 45_000, text: 'Recap' }), 'Recap')
+})
+
+const { MpvAdapterBase } = await import('../common/modules/player/adapters/mpvAdapterBase.js')
+const adapter = new MpvAdapterBase()
+mpvCalls.length = 0
+await adapter.setSubtitleStyle({ scale: 1.5, pos: 84, bgOpacity: 0.85, disableBlur: false, assOverride: 'no' })
+ok('setSubtitleStyle upgrades ASS override & border-style so Size/Position/Background Box take effect on ASS tracks', () => {
+  const map = Object.fromEntries(mpvCalls)
+  assert.equal(map['sub-scale'], 1.5)
+  assert.equal(map['sub-pos'], 84)
+  assert.equal(map['sub-border-style'], 'background-box')
+  assert.equal(map['sub-back-color'], '0/0/0/0.85')
+  assert.equal(map['sub-ass-force-margins'], 'yes')
+  assert.ok(String(map['sub-ass-style-overrides']).includes('BorderStyle=3'))
+  assert.ok(String(map['sub-ass-style-overrides']).includes('BackColour=&H26000000'))
+  assert.equal(map['sub-ass-override'], 'yes')
+})
+mpvCalls.length = 0
+await adapter.setSubtitleStyle({ scale: 1, pos: 100, bgOpacity: 0, disableBlur: false, assOverride: 'no' })
+ok('setSubtitleStyle restores untouched original ASS mode when all settings are at default', () => {
+  const map = Object.fromEntries(mpvCalls)
+  assert.equal(map['sub-border-style'], 'outline-and-shadow')
+  assert.equal(map['sub-ass-force-margins'], 'no')
+  assert.equal(map['sub-ass-style-overrides'], '')
+  assert.equal(map['sub-ass-override'], 'no')
 })
 
 console.log(`playback-user-path selftest: ${passed} passed`)

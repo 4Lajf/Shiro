@@ -623,7 +623,7 @@
     width: 184px !important;
     min-width: 160px !important;
     max-width: 48vw !important;
-    border-radius: 0.6rem !important;
+    border-radius: var(--radius-panel, 0.65rem) !important;
     overflow: hidden;
     background: var(--phone-surface-1, var(--dark-color-light)) !important;
     box-shadow: 0 8px 24px hsla(var(--black-color-hsl), 0.55) !important;
@@ -688,17 +688,28 @@
     background: var(--dark-color-light);
     transition: opacity 0.15s ease 0.35s;
   }
+  .shelf-tab:focus-visible {
+    background: var(--dark-color-very-light);
+    box-shadow: inset 0 0 0 0.2rem var(--white-color);
+  }
   .shelf-tab-right {
     width: 2.6rem;
     left: -1px;
-    border-top-left-radius: 1rem;
-    border-bottom-left-radius: 1rem;
+    border-top-left-radius: var(--radius-panel, 0.65rem);
+    border-bottom-left-radius: var(--radius-panel, 0.65rem);
   }
   .shelf-tab-left {
     width: 1.7rem;
     right: -1px;
-    border-top-right-radius: 1rem;
-    border-bottom-right-radius: 1rem;
+    border-top-right-radius: var(--radius-panel, 0.65rem);
+    border-bottom-right-radius: var(--radius-panel, 0.65rem);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :global(:root.phone) .miniplayer-container.active:not(.player-page),
+    .miniplayer-container.shelved-right.bouncing,
+    .miniplayer-container.shelved-left.bouncing {
+      animation: none !important;
+    }
   }
   .shelf-grip {
     gap: 3px;

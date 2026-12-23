@@ -64,7 +64,7 @@
   <h4 class="mb-10 font-weight-bold">Download choice</h4>
 {/if}
 <p class="text-muted mb-15 wm-1200">{KEEPS_DOWNLOAD_RECORDS ? 'Which download of an episode Shiru takes, for you or automatically, and the order downloads are listed in.' : 'Which release of an episode Shiru picks for you, and the order releases are listed in.'}</p>
-<SettingCard title="Preferred resolution" description={KEEPS_DOWNLOAD_RECORDS ? 'The resolution automatic downloads look for first.' : 'The resolution Shiru looks for first.'}>
+<SettingCard title="Preferred resolution">
   <SelectMenu
     variant="control"
     class="bg-dark w-160 mw-full"
@@ -140,7 +140,7 @@
         <div class="input-group flex-nowrap wait-input-group">
           <input
             id="last-group-wait"
-            class="form-control text-right bg-dark"
+            class="form-control text-right bg-dark num-input"
             type="number"
             min="0"
             max="168"
@@ -177,7 +177,7 @@
     <div class="input-group w-150 mw-full">
       <input
         id="group-ladder-step"
-        class="form-control text-right bg-dark"
+        class="form-control text-right bg-dark num-input"
         type="number"
         min="5"
         max="1440"
@@ -279,6 +279,9 @@
 {/if}
 
 <style>
+  .num-input {
+    font-variant-numeric: tabular-nums;
+  }
   /* The Last group row fits cleanly on one flush line in the 28rem column when Wait is shown. */
   .last-group-row {
     display: grid;

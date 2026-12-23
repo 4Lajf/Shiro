@@ -24,7 +24,7 @@
 </script>
 
 {#if lead}{lead} {:else if name}{name}. {/if}{#if showCode}{DOWNLOAD_CODE} <span
-  class='link-fingerprint'
+  class='link-fingerprint not-reactive'
   role='button'
   tabindex='0'
   title={fingerprint.shown === fingerprint.full ? 'Copy' : fingerprint.full}
@@ -37,9 +37,25 @@
     cursor: pointer;
     font-variant-numeric: tabular-nums;
     word-break: break-all;
+    padding: 0 0.15rem;
+    border-radius: 0.25rem;
   }
-  .link-fingerprint:hover,
-  .link-fingerprint:focus-visible {
-    color: var(--white-color);
+  @media (hover: hover) {
+    :global(:root:not(.tv):not(.gamepad-nav)) .link-fingerprint:hover {
+      color: var(--white-color);
+    }
+  }
+  :global(:root:not(.tv):not(.gamepad-nav)) .link-fingerprint:focus-visible {
+    color: var(--ink-strong);
+    background: var(--surface-subtle-hover);
+    box-shadow: 0 0 0 2px var(--hairline-focus) !important;
+    outline: none !important;
+  }
+  :global(:root.tv) .link-fingerprint:focus,
+  :global(:root.gamepad-nav) .link-fingerprint:focus {
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
+    box-shadow: none !important;
+    outline: none !important;
   }
 </style>

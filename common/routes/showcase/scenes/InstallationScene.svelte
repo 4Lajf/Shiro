@@ -36,19 +36,19 @@
   $: firstLaunchKit = current.component === 'first-launch'
     ? {
         ...baseKit,
-        onAction: ({ action, folder, autoGrab, titleLang, audioLanguage, subtitleLanguage, resolution, presetTheme, openAtLogin, startMinimized, clipRecorderEnabled }) => {
+        onAction: ({ action, folder, autoGrab, titleLang, logoLang, audioLanguage, subtitleLanguage, presetTheme, openAtLogin, startMinimized, clipRecorderEnabled }) => {
           if (action === 'folder') {
             lastAction = folder ? `Folder chosen: ${folder}` : 'Cleared to temporary folder'
           } else if (action === 'autoGrab') {
             lastAction = `Automatic downloads: ${autoGrab ? 'On' : 'Off'}`
           } else if (action === 'titleLang') {
             lastAction = `Title language: ${titleLang === 'english' ? 'English' : 'Romaji'}`
+          } else if (action === 'logoLang') {
+            lastAction = `Logo language: ${logoLang === 'english' ? 'English' : 'Japanese'}`
           } else if (action === 'audioLanguage') {
             lastAction = `Preferred audio: ${audioLanguage === 'eng' ? 'English' : 'Japanese'}`
           } else if (action === 'subtitleLanguage') {
             lastAction = `Subtitle language: ${subtitleLanguage || 'None'}`
-          } else if (action === 'resolution') {
-            lastAction = `Preferred resolution: ${resolution ? `${resolution}p` : 'Any'}`
           } else if (action === 'presetTheme') {
             lastAction = `Theme: ${presetTheme === 'default-amoled' ? 'AMOLED' : 'Dark'}`
           } else if (action === 'openAtLogin') {
@@ -252,7 +252,7 @@
               {:else}
                 <div class='ext-empty-card'>
                   <p class='ext-empty-text'>All sample approval prompts have been answered.</p>
-                  <button type='button' class='hud-btn hud-btn-primary' on:click={resetCurrent}>
+                  <button type='button' class='ui-btn ui-btn-primary ui-btn-sm' on:click={resetCurrent}>
                     <RotateCcw size='1.4rem' />
                     <span>Restore prompts</span>
                   </button>
@@ -275,17 +275,17 @@
           <span class='stage-when'>{current.when}</span>
         </div>
         <div class='stage-top-actions'>
-          <button type='button' class='hud-btn' aria-label='Previous screen' on:click={() => step(-1)}>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon' aria-label='Previous screen' on:click={() => step(-1)}>
             <ChevronLeft size='1.5rem' />
           </button>
-          <button type='button' class='hud-btn' aria-label='Next screen' on:click={() => step(1)}>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon' aria-label='Next screen' on:click={() => step(1)}>
             <ChevronRight size='1.5rem' />
           </button>
-          <button type='button' class='hud-btn' on:click={resetCurrent}>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={resetCurrent}>
             <RotateCcw size='1.35rem' />
             <span>Reset</span>
           </button>
-          <button type='button' class='hud-btn hud-btn-primary' on:click={toggleFullscreen}>
+          <button type='button' class='ui-btn ui-btn-primary ui-btn-sm' on:click={toggleFullscreen}>
             <Maximize2 size='1.35rem' />
             <span>Fullscreen</span>
           </button>
@@ -304,14 +304,14 @@
     <!-- Floating fullscreen HUD -->
     {#if fullscreen}
       {#if hudHidden}
-        <button type='button' class='hud-reveal-btn' on:click={() => { hudHidden = false }}>
+        <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm hud-reveal-btn' on:click={() => { hudHidden = false }}>
           <Eye size='1.4rem' />
           <span>Show controls</span>
         </button>
       {:else}
         <div class='fs-hud' role='region' aria-label='Fullscreen installation screen controls'>
           <div class='fs-hud-main'>
-            <button type='button' class='hud-btn' aria-label='Previous installation screen' on:click={() => step(-1)}>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon' aria-label='Previous installation screen' on:click={() => step(-1)}>
               <ChevronLeft size='1.55rem' />
             </button>
             <div class='fs-hud-info'>
@@ -321,20 +321,20 @@
               </div>
               <div class='fs-hud-when'>{current.when}</div>
             </div>
-            <button type='button' class='hud-btn' aria-label='Next installation screen' on:click={() => step(1)}>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon' aria-label='Next installation screen' on:click={() => step(1)}>
               <ChevronRight size='1.55rem' />
             </button>
           </div>
           <div class='fs-hud-actions'>
-            <button type='button' class='hud-btn' on:click={resetCurrent}>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={resetCurrent}>
               <RotateCcw size='1.35rem' />
               <span>Reset</span>
             </button>
-            <button type='button' class='hud-btn' on:click={() => { hudHidden = true }}>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={() => { hudHidden = true }}>
               <EyeOff size='1.35rem' />
               <span>Hide bar</span>
             </button>
-            <button type='button' class='hud-btn hud-btn-primary' on:click={toggleFullscreen}>
+            <button type='button' class='ui-btn ui-btn-primary ui-btn-sm' on:click={toggleFullscreen}>
               <Minimize2 size='1.35rem' />
               <span>Exit fullscreen</span>
             </button>
@@ -415,7 +415,7 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    background: radial-gradient(ellipse 80% 60% at 75% 12%, hsla(var(--tertiary-color-hsl), 0.14), transparent 65%), var(--dark-color);
+    background: radial-gradient(ellipse 80% 60% at 75% 12%, hsla(var(--white-color-hsl), 0.04), transparent 65%), var(--dark-color);
   }
   .backdrop-hero {
     padding: 8rem 4rem 3.2rem;
@@ -471,7 +471,7 @@
   }
   .backdrop-card {
     aspect-ratio: 2 / 3;
-    border-radius: 0.6rem;
+    border-radius: var(--media-radius, 0px);
     background: hsla(var(--white-color-hsl), 0.04);
     border: 0.1rem solid hsla(var(--white-color-hsl), 0.04);
   }
@@ -519,12 +519,12 @@
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: hsla(var(--white-color-hsl), 0.48);
+    color: var(--ink-muted);
   }
   .ext-stage-title {
     margin: 0.35rem 0 0;
     font-size: 2rem;
-    font-weight: 800;
+    font-weight: 700;
     color: hsl(var(--white-color-hsl));
     line-height: 1.2;
   }
@@ -642,7 +642,7 @@
   .fs-hud {
     position: absolute;
     left: 50%;
-    bottom: 1.8rem;
+    bottom: max(1.8rem, var(--safe-area-gesture-bottom, var(--safe-area-bottom, 0px)));
     transform: translateX(-50%);
     z-index: 130;
     width: min(92rem, calc(100vw - 3.2rem));
@@ -706,65 +706,8 @@
   .hud-reveal-btn {
     position: absolute;
     right: 1.8rem;
-    bottom: 1.8rem;
+    bottom: max(1.8rem, var(--safe-area-gesture-bottom, var(--safe-area-bottom, 0px)));
     z-index: 130;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.6rem;
-    height: 3.2rem;
-    padding: 0 1.1rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0;
-    background: var(--dark-color-light);
-    color: hsla(var(--white-color-hsl), 0.88);
-    font-size: 1.2rem;
-    font-weight: 600;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-  }
-  .hud-reveal-btn:hover {
-    background: var(--dark-color-very-light);
-    color: hsl(var(--white-color-hsl));
-  }
-
-  .hud-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.5rem;
-    height: 3rem;
-    padding: 0 0.95rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0;
-    background: hsla(var(--white-color-hsl), 0.07);
-    color: hsla(var(--white-color-hsl), 0.88);
-    font-size: 1.2rem;
-    font-weight: 600;
-    line-height: 1;
-    white-space: nowrap;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background-color 0.13s ease, color 0.13s ease;
-  }
-  .hud-btn:hover {
-    background: hsla(var(--white-color-hsl), 0.14);
-    color: hsl(var(--white-color-hsl));
-  }
-  .hud-btn-primary {
-    background: hsl(var(--white-color-hsl));
-    color: hsl(var(--dark-color-hsl));
-    font-weight: 700;
-  }
-  .hud-btn-primary:hover {
-    background: hsla(var(--white-color-hsl), 0.86);
-    color: hsl(var(--dark-color-hsl));
-  }
-  :global(:root:not(.tv):not(.gamepad-nav)) .hud-btn:focus:not(:focus-visible),
-  :global(:root:not(.tv):not(.gamepad-nav)) .hud-reveal-btn:focus:not(:focus-visible) {
-    outline: none;
-    box-shadow: none !important;
   }
 
   @media (max-width: 780px) {

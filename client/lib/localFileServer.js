@@ -248,6 +248,136 @@ export class VirtualDirectFile extends EventEmitter {
 }
 
 /**
+ * Virtual file backed by an upstream HTTPS Range URL (e.g. TorBox CDN).
+ * Resolves the CDN URL lazily on first read (through TorBoxClient's 2-hour cache) and
+ * streams HTTP 206 byte ranges directly to `libmpv` through `LocalFileServer`.
+ * Seeking in `libmpv` aborts the previous upstream fetch cleanly via `AbortController`.
+ */
+export class RemoteHttpFile extends EventEmitter {
+  #resolveUrl
+  #onUrlExpired
+  #fetchImpl
+
+  /**
+   * @param {{
+   *   name: string,
+   *   path?: string,
+   *   size: number,
+   *   type?: string,
+   *   infoHash?: string,
+   *   fileHash?: string,
+   *   torrentName?: string,
+   *   resolveUrl: (forceRefresh?: boolean) => Promise<string | null>,
+   *   onUrlExpired?: () => void,
+   *   fetchImpl?: typeof fetch
+   * }} opts
+   */
+  constructor ({
+    name,
+    path,
+    size,
+    type,
+    infoHash = '',
+    fileHash = '',
+    torrentName = '',
+    resolveUrl,
+    onUrlExpired,
+    fetchImpl = globalThis.fetch
+  }) {
+    super()
+    this.name = String(name || 'video.mkv')
+    this.path = String(path || this.name)
+    this.size = Math.max(0, Math.floor(Number(size) || 0))
+    this.length = this.size
+    this.type = type || videoMimeType(this.name)
+    this.infoHash = String(infoHash || '')
+    this.fileHash = String(fileHash || '')
+    this.torrentName = String(torrentName || '')
+    this.torboxStream = true
+    this.remoteHttp = true
+    this.#resolveUrl = resolveUrl
+    this.#onUrlExpired = onUrlExpired
+    this.#fetchImpl = fetchImpl
+  }
+
+  /**
+   * Creates an async byte iterator for HTTP Range streaming.
+   * @param {number} start
+   * @param {number} end
+   */
+  createHttpIterator (start, end) {
+    const ac = new AbortController()
+    const self = this
+
+    async function * generate () {
+      const rangeStart = Math.max(0, Math.floor(Number(start) || 0))
+      const rangeEnd = Math.min(Math.max(0, self.size - 1), Math.floor(Number(end) || 0))
+      const expected = rangeEnd - rangeStart + 1
+      if (expected <= 0) return
+
+      let url = await self.#resolveUrl(false)
+      if (!url) throw new Error('Could not resolve remote stream URL')
+
+      let res = await self.#fetchImpl(url, {
+        headers: { Range: `bytes=${rangeStart}-${rangeEnd}` },
+        signal: ac.signal
+      })
+
+      if (res.status === 403 || res.status === 410) {
+        try { self.#onUrlExpired?.() } catch {}
+        const refreshed = await self.#resolveUrl(true)
+        if (refreshed) {
+          url = refreshed
+          res = await self.#fetchImpl(url, {
+            headers: { Range: `bytes=${rangeStart}-${rangeEnd}` },
+            signal: ac.signal
+          })
+        }
+      }
+
+      if (!res.ok || !res.body) {
+        throw new Error(`Remote stream failed with HTTP ${res.status}`)
+      }
+
+      const reader = res.body.getReader()
+      let toSkip = res.status === 200 && rangeStart > 0 ? rangeStart : 0
+      let remaining = expected
+      try {
+        while (!ac.signal.aborted && remaining > 0) {
+          const { done, value } = await reader.read()
+          if (done) break
+          if (!value || !value.byteLength) continue
+          let slice = value
+          if (toSkip > 0) {
+            if (slice.byteLength <= toSkip) {
+              toSkip -= slice.byteLength
+              continue
+            }
+            slice = slice.subarray(toSkip)
+            toSkip = 0
+          }
+          if (slice.byteLength > remaining) {
+            slice = slice.subarray(0, remaining)
+          }
+          remaining -= slice.byteLength
+          yield slice
+        }
+      } finally {
+        try { await reader.cancel() } catch {}
+        try { reader.releaseLock() } catch {}
+      }
+    }
+
+    return {
+      iterator: generate(),
+      destroy: () => {
+        try { ac.abort() } catch {}
+      }
+    }
+  }
+}
+
+/**
  * Find sidecar subtitle files (`.ass`, `.ssa`, `.srt`, `.vtt`) next to a local video file.
  * @param {string} videoPath
 /**
@@ -310,19 +440,38 @@ export class LocalFileServer {
   #ready = null
   /** @type {string} */
   #token = ''
-  /** @type {LocalDiskFile | null} */
+  /** @type {LocalDiskFile | VirtualDirectFile | RemoteHttpFile | null} */
   #activeFile = null
+  /** @type {Array<LocalDiskFile | VirtualDirectFile | RemoteHttpFile>} */
+  #activeFiles = []
 
-  /** @param {LocalDiskFile} file */
+  /** @param {LocalDiskFile | VirtualDirectFile | RemoteHttpFile} file */
   async expose (file) {
     this.#activeFile = file
+    this.#activeFiles = []
     this.#token = randomUUID()
     const port = await this.#ensureListening()
     return `http://${STREAM_HOST}:${port}/local/${this.#token}/${encodeURIComponent(file.name)}`
   }
 
+  /**
+   * Expose multiple files under one session token (e.g. every episode in a TorBox-cached batch)
+   * so the player can jump seamlessly between episodes without re-initializing the server.
+   * @param {Array<LocalDiskFile | VirtualDirectFile | RemoteHttpFile>} files
+   * @returns {Promise<string[]>}
+   */
+  async exposeMany (files) {
+    const list = Array.isArray(files) ? files.filter(Boolean) : []
+    this.#activeFile = null
+    this.#activeFiles = list
+    this.#token = randomUUID()
+    const port = await this.#ensureListening()
+    return list.map((file, idx) => `http://${STREAM_HOST}:${port}/local/${this.#token}/${idx}/${encodeURIComponent(file.name)}`)
+  }
+
   clear () {
     this.#activeFile = null
+    this.#activeFiles = []
     this.#token = ''
   }
 
@@ -362,7 +511,6 @@ export class LocalFileServer {
         return
       }
 
-      const file = this.#activeFile
       let pathname = ''
       try {
         pathname = new URL(req.url || '/', `http://${expectedHost}`).pathname
@@ -372,7 +520,15 @@ export class LocalFileServer {
         return
       }
       const parts = pathname.split('/').filter(Boolean)
-      if (!file || parts[0] !== 'local' || parts[1] !== this.#token) {
+      let file = null
+      if (parts[0] === 'local' && parts[1] === this.#token) {
+        if (this.#activeFiles.length && parts.length >= 4 && /^\d+$/.test(parts[2])) {
+          file = this.#activeFiles[Number(parts[2])] || null
+        } else {
+          file = this.#activeFile
+        }
+      }
+      if (!file) {
         res.writeHead(404)
         res.end()
         return

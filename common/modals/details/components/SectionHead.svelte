@@ -7,16 +7,15 @@
 
 {#if compact}
   <div class='compact-head d-flex align-items-center'>
-    <div class='compact-name font-weight-semi-bold text-white text-nowrap'><slot /></div>
+    <div class='compact-name font-weight-bold text-white text-nowrap'><slot /></div>
     <slot name='lead' />
     <hr class='rule' />
     <slot name='trail' />
   </div>
 {:else}
-  <!-- A section's name on the show's page, between two rules, as the Synopsis has it. -->
+  <!-- Left-aligned section heading with trailing divider (Design Canvas Rule 7). -->
   <div class='std-head w-full d-flex flex-row align-items-center pt-20 mt-10'>
-    <hr class='w-full' />
-    <div class='font-size-18 font-weight-semi-bold px-20 text-white text-nowrap'><slot /></div>
+    <div class='font-size-18 font-weight-bold pr-15 text-white text-nowrap'><slot /></div>
     <hr class='w-full' />
     {#if $$slots.trail}
       <div class='std-trail d-inline-flex align-items-center flex-shrink-0 pl-15'>

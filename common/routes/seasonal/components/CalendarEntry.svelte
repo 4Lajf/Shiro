@@ -334,17 +334,27 @@
     --poster-w: 6.6rem;
     display: grid;
     grid-template-columns: var(--poster-w) minmax(0, 1fr);
-    column-gap: 1rem;
+    column-gap: 1.1rem;
     align-items: stretch;
     width: 100%;
     min-width: 0;
-    padding: 0.6rem;
+    min-height: calc(var(--poster-w) * 220 / 152 + 1.5rem);
+    padding: 0.75rem;
     border: 0;
     border-radius: 0.55rem;
     background: hsla(var(--white-color-hsl), 0.025);
     color: inherit;
     outline: none;
     transition: background 0.12s ease, opacity 0.12s ease;
+  }
+  :global(:root.tv) .cal-entry {
+    padding: 0.9rem;
+    column-gap: 1.2rem;
+    min-height: calc(var(--poster-w) * 220 / 152 + 1.8rem);
+  }
+  :global(:root.tv) .body {
+    gap: 0.45rem;
+    padding-top: 0.15rem;
   }
   @container daycol (max-width: 21rem) {
     .cal-entry {
@@ -533,9 +543,13 @@
     line-height: 1;
     white-space: nowrap;
     background: hsla(var(--white-color-hsl), 0.14);
-    background: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 20%, transparent);
     color: var(--chip, hsl(var(--white-color-hsl)));
-    color: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 55%, hsl(var(--white-color-hsl)));
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .chip {
+      background: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 20%, transparent);
+      color: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 55%, hsl(var(--white-color-hsl)));
+    }
   }
   /* Missed: a soft fill of the danger colour, the app's high-contrast danger ink as text (shiru.css). */
   .chip-missed {

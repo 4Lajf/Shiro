@@ -197,7 +197,7 @@
       <section class='section'>
         <div class='section-head d-flex align-items-baseline px-10 mb-5'>
           <h3 class='m-0 font-weight-semi-bold font-size-20'>Airing</h3>
-          <span class='text-muted font-size-12 ml-10'>{caseCards.length}{liveError ? ` · ${liveError}` : ''}</span>
+          <span class='section-count text-muted font-size-12 ml-10'>{caseCards.length}{liveError ? ` · ${liveError}` : ''}</span>
         </div>
         <MissedPosterGrid cards={caseCards} />
       </section>
@@ -205,7 +205,7 @@
       <section class='section'>
         <div class='section-head d-flex align-items-baseline px-10 mb-5'>
           <h3 class='m-0 font-weight-semi-bold font-size-20'>Airing</h3>
-          <span class='text-muted font-size-12 ml-10'>{liveCards.length}{liveError ? ` · ${liveError}` : ''}</span>
+          <span class='section-count text-muted font-size-12 ml-10'>{liveCards.length}{liveError ? ` · ${liveError}` : ''}</span>
         </div>
         <MissedPosterGrid cards={liveCards} />
       </section>
@@ -232,7 +232,7 @@
       <section class='section'>
         <div class='section-head d-flex align-items-baseline mb-5'>
           <h3 class='m-0 font-weight-semi-bold font-size-20'>Continue Watching</h3>
-          <span class='text-muted font-size-12 ml-10'>{catchUp.length}</span>
+          <span class='section-count text-muted font-size-12 ml-10'>{catchUp.length}</span>
         </div>
         <MissedPosterGrid cards={catchUp} row />
       </section>
@@ -241,6 +241,9 @@
 </SceneShell>
 
 <style>
+  .section-count {
+    font-variant-numeric: tabular-nums;
+  }
   .section {
     margin-top: 1.6rem;
   }

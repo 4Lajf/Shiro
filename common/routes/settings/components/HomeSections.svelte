@@ -166,17 +166,17 @@
     <div class='form-control'></div>
     <div class='form-control'></div>
     <div class='input-group-append'>
-      <button type='button' class='ui-btn ui-btn-danger ui-btn-icon input-group-append'><Trash2 size='1.8rem' /></button>
+      <button type='button' class='ui-btn ui-btn-danger ui-btn-icon' aria-hidden='true' tabindex='-1'><Trash2 size='1.8rem' /></button>
     </div>
   </div>
 {/if}
 {#each homeSections as item, index}
   {#if index === 0}
     <div class='d-flex mb-5 w-509 mw-full hs-head'>
-      <div class='flex-shrink-1 w-150 font-size-16 text-center font-weight-bold' style='margin-left: 2.5rem'>Section</div>
-      <div class='flex-shrink-1 w-150 font-size-16 text-center font-weight-bold'>Sort</div>
-      <div class='flex-shrink-1 w-150 ml-10 font-size-16 text-center font-weight-bold'>Format</div>
-      <div class='flex-shrink-1 font-size-16 text-center font-weight-bold' style='width: 3rem'>&nbsp;</div>
+      <div class='flex-shrink-1 w-150 font-size-13 text-muted text-center font-weight-semi-bold' style='margin-left: 2.5rem'>Section</div>
+      <div class='flex-shrink-1 w-150 font-size-13 text-muted text-center font-weight-semi-bold'>Sort</div>
+      <div class='flex-shrink-1 w-150 ml-10 font-size-13 text-muted text-center font-weight-semi-bold'>Format</div>
+      <div class='flex-shrink-1 font-size-13 text-muted text-center font-weight-semi-bold' style='width: 3rem'>&nbsp;</div>
     </div>
   {/if}
   {#if allowedHomeSections.some(([title]) => title === item[0])}
@@ -220,7 +220,7 @@
       <CustomDropdown id={`format-hs-${index}`} label='Format' options={{ TV: 'TV Show', MOVIE: 'Movie', TV_SHORT: 'TV Short', SPECIAL: 'Special', OVA: 'OVA', ONA: 'ONA' }} placeholder='Any format' bind:value={homeSections[index][2]} disabled={homeSections[index][2]?.includes('N/A')}/>
     </div>
     <div class='input-group-append hs-del'>
-      <button type='button' aria-label='Remove section' use:click={() => { homeSections.splice(index, 1); homeSections = homeSections }} class='ui-btn ui-btn-danger ui-btn-icon input-group-append'><Trash2 size='1.8rem' /></button>
+      <button type='button' aria-label='Remove section' use:click={() => { homeSections.splice(index, 1); homeSections = homeSections }} class='ui-btn ui-btn-danger ui-btn-icon'><Trash2 size='1.8rem' /></button>
     </div>
   </div>
   {/if}
@@ -231,7 +231,7 @@
   .w-509 {
     width: 50.9rem;
   }
-  :global(.fix-border) {
+  .hs-row :global(.fix-border) {
     border-radius: 0 !important;
   }
   .ghost {

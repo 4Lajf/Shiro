@@ -22,7 +22,7 @@
         <hr class='my-20' />
         <div class='row py-20 px-20 px-sm-0 position-relative text-wrap text-break changelog-entry'>
           <div class='col-sm-3 order-first text-white mb-10 mb-sm-0'>
-            <div class='position-sticky top-0 pt-20'>
+            <div class='position-sticky top-0 pt-20 changelog-date'>
               {windowsDate(date, { long: false }) || new Date(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
             </div>
           </div>
@@ -52,6 +52,9 @@
 </div>
 
 <style>
+  .changelog-date {
+    font-variant-numeric: tabular-nums;
+  }
   :global(:root.phone:not(.tv)) .changelog-head,
   :global(:root.phone:not(.tv)) .changelog-entry {
     padding-left: 0 !important;

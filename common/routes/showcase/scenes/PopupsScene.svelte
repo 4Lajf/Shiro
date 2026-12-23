@@ -21,14 +21,14 @@
 <SceneShell title='Pop-up messages' hint='Every toast call in the app, with the file it is written in, as of the last run of collectTexts.mjs. Show opens it as the app does.' states={STATES} {state} onState={(id) => { state = id }}>
   <div class='kit-wrap h-full d-flex flex-column overflow-hidden'>
     <div class='kit-bar d-flex align-items-center justify-content-between'>
-      <input type='search' class='kit-search' placeholder='Filter messages or files…' aria-label='Filter pop-up messages' bind:value={filter} />
+      <input type='search' class='ui-input kit-search' placeholder='Filter messages or files…' aria-label='Filter pop-up messages' bind:value={filter} />
       <span class='kit-count'>{rows.length} of {baseRows.length}</span>
     </div>
     <div class='kit-frame flex-grow-1 overflow-y-auto'>
       {#each rows as p, i (p.file + ':' + i)}
         <div class='kit-row d-flex align-items-start'>
-          <button type='button' class='kit-action-btn flex-shrink-0' on:click={() => show(p)}>Show</button>
-          <span class='kind kind-{p.kind} flex-shrink-0'>{p.kind}</span>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm flex-shrink-0' on:click={() => show(p)}>Show</button>
+          <span class='ui-chip kind kind-{p.kind} flex-shrink-0' class:ui-chip-tinted={p.kind !== 'message'}>{p.kind}</span>
           <div class='min-w-0 flex-grow-1'>
             <div class='row-title'>{p.title ?? 'Words made at run time'}</div>
             {#if p.description}<div class='row-desc'>{p.description}</div>{/if}
@@ -51,22 +51,12 @@
   }
   .kit-search {
     width: min(32rem, 100%);
-    height: 3.2rem;
-    padding: 0 1.1rem;
-    border-radius: 0.5rem;
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.09);
-    background: hsla(var(--white-color-hsl), 0.04);
-    color: hsl(var(--white-color-hsl));
+    --ui-input-height: 3.2rem;
     font-size: 1.25rem;
-    outline: none;
-  }
-  .kit-search:focus {
-    background: hsla(var(--white-color-hsl), 0.07);
-    border-color: hsla(var(--white-color-hsl), 0.2);
   }
   .kit-count {
     font-size: 1.2rem;
-    color: hsla(var(--white-color-hsl), 0.5);
+    color: var(--ink-muted);
     font-variant-numeric: tabular-nums;
   }
   .kit-frame {
@@ -85,63 +75,32 @@
   .kit-row:first-child {
     border-top: 0;
   }
-  .kit-row:hover {
-    background: hsla(var(--white-color-hsl), 0.035);
-  }
-  .kit-action-btn {
-    height: 2.7rem;
-    padding: 0 1rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0;
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.9);
-    font-size: 1.2rem;
-    font-weight: 600;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background-color 0.12s ease, color 0.12s ease;
-  }
-  .kit-action-btn:hover {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .kit-action-btn:focus:not(:focus-visible) {
-    outline: none;
-    box-shadow: none !important;
+  @media (hover: hover) {
+    .kit-row:hover {
+      background: hsla(var(--white-color-hsl), 0.035);
+    }
   }
   .kind {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
     min-width: 6.4rem;
     height: 2.3rem;
     margin-top: 0.2rem;
     padding: 0 0.65rem;
-    border-radius: 0.4rem;
     font-size: 1.05rem;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    background: hsla(var(--white-color-hsl), 0.07);
-    color: hsla(var(--white-color-hsl), 0.78);
   }
   .kind-error {
-    background: hsla(var(--danger-fill-hsl), 0.22);
-    color: var(--danger-ink);
+    --chip-hue: var(--danger-fill);
   }
   .kind-warning {
-    background: hsla(var(--warning-color-hsl), 0.2);
-    color: var(--warning-color);
+    --chip-hue: var(--warning-color);
   }
   .kind-success {
-    background: hsla(var(--completed-hsl), 0.2);
-    color: var(--completed-color);
+    --chip-hue: var(--completed-color);
   }
   .kind-info {
-    background: hsla(var(--white-color-hsl), 0.12);
-    background: color-mix(in srgb, var(--current-color) 16%, transparent);
-    color: var(--current-color);
+    --chip-hue: var(--current-color);
   }
   .row-title {
     font-weight: 600;
@@ -157,7 +116,7 @@
     margin-top: 0.3rem;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 1.1rem;
-    color: hsla(var(--white-color-hsl), 0.42);
+    color: var(--ink-muted);
   }
   .min-w-0 { min-width: 0; }
 </style>

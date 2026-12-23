@@ -1,0 +1,653 @@
+import { createWriteStream } from 'node:fs'
+import { mkdir, open, rename, unlink } from 'node:fs/promises'
+import { basename, dirname } from 'node:path'
+
+export const TORBOX_API_BASE = 'https://api.torbox.app/v1/api'
+export const ANIMETOSHO_JSON_BASE = 'https://feed.animetosho.net/json'
+
+// TorBox CDN download URLs remain valid for 3 hours to start (unlimited once started).
+// Caching for 2 hours prevents seeking/multi-connection downloads from burning the 300 req/min API limit.
+export const TORBOX_DL_URL_TTL_MS = 2 * 60 * 60 * 1000
+export const TORBOX_CHECK_CACHED_TTL_MS = 60 * 1000
+export const TORBOX_ITEM_CACHE_TTL_MS = 10 * 60 * 1000
+export const TORBOX_DEFAULT_TIMEOUT_MS = 20_000
+export const TORBOX_DOWNLOAD_STREAMS = 8
+const TORBOX_MIN_PARALLEL_BYTES = 16 * 1024 * 1024
+
+const PLAN_LABELS = {
+  0: 'Free',
+  1: 'Essential',
+  2: 'Pro',
+  3: 'Standard'
+}
+
+/**
+ * Normalize a 40-char hex infohash (lowercase). Returns '' if invalid.
+ * @param {unknown} value
+ */
+export function normalizeHexInfoHash (value) {
+  const s = String(value || '').trim().toLowerCase()
+  return /^[a-f0-9]{40}$/.test(s) ? s : ''
+}
+
+/**
+ * Extract a lowercase 40-hex infohash from a magnet URI or bare hash string.
+ * Base32 32-char btih magnets are decoded to 40-char hex.
+ * @param {unknown} input
+ */
+export function extractInfoHashFromText (input) {
+  if (typeof input !== 'string') return ''
+  const trimmed = input.trim()
+  if (/^[a-f0-9]{40}$/i.test(trimmed)) return trimmed.toLowerCase()
+  const hexMatch = /urn:btih:([a-f0-9]{40})(?:[&#\s]|$)/i.exec(trimmed)
+  if (hexMatch) return hexMatch[1].toLowerCase()
+  const b32Match = /urn:btih:([A-Z2-7]{32})(?:[&#\s]|$)/i.exec(trimmed)
+  if (b32Match) return base32ToHex(b32Match[1])
+  return ''
+}
+
+function base32ToHex (b32) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+  let bits = 0
+  let value = 0
+  const bytes = []
+  for (const ch of String(b32).toUpperCase()) {
+    const idx = alphabet.indexOf(ch)
+    if (idx < 0) return ''
+    value = (value << 5) | idx
+    bits += 5
+    if (bits >= 8) {
+      bits -= 8
+      bytes.push((value >>> bits) & 0xff)
+    }
+  }
+  if (bytes.length !== 20) return ''
+  return bytes.map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/**
+ * Normalize a TorBox file list item into the shape Shiru's selection/player expects.
+ * @param {any} raw
+ */
+function normalizeTorboxFile (raw) {
+  const rawPath = String(raw?.name || raw?.short_name || '').replace(/\\/g, '/').replace(/^\/+/, '')
+  const shortName = String(raw?.short_name || basename(rawPath) || 'video.mkv')
+  const size = Math.max(0, Math.floor(Number(raw?.size) || 0))
+  return {
+    id: raw?.id,
+    name: shortName,
+    path: rawPath || shortName,
+    size,
+    length: size,
+    md5: raw?.md5 || ''
+  }
+}
+
+/**
+ * AbortSignal timeout helper compatible across Node 18+/24.
+ * @param {number} ms
+ * @param {AbortSignal} [parentSignal]
+ */
+function withTimeoutSignal (ms, parentSignal) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(new Error(`Request timed out after ${ms}ms`)), ms)
+  timer.unref?.()
+  const onParentAbort = () => controller.abort(parentSignal?.reason || new Error('Aborted'))
+  if (parentSignal) {
+    if (parentSignal.aborted) onParentAbort()
+    else parentSignal.addEventListener('abort', onParentAbort, { once: true })
+  }
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer)
+      if (parentSignal) parentSignal.removeEventListener('abort', onParentAbort)
+    }
+  }
+}
+
+export class TorBoxClient {
+  /**
+   * @param {{
+   *   apiKey?: string,
+   *   apiBase?: string,
+   *   fetchImpl?: typeof fetch,
+   *   now?: () => number,
+   *   dlUrlTtlMs?: number,
+   *   checkCachedTtlMs?: number
+   * }} [opts]
+   */
+  constructor ({
+    apiKey = '',
+    apiBase = TORBOX_API_BASE,
+    fetchImpl = globalThis.fetch,
+    now = () => Date.now(),
+    dlUrlTtlMs = TORBOX_DL_URL_TTL_MS,
+    checkCachedTtlMs = TORBOX_CHECK_CACHED_TTL_MS
+  } = {}) {
+    this.apiKey = String(apiKey || '').trim()
+    this.apiBase = String(apiBase || TORBOX_API_BASE).replace(/\/+$/, '')
+    const rawFetch = fetchImpl || globalThis.fetch
+    this.fetchImpl = typeof rawFetch === 'function'
+      ? (...args) => rawFetch(...args)
+      : (...args) => globalThis.fetch(...args)
+    this.now = now
+    this.dlUrlTtlMs = Math.max(60_000, Number(dlUrlTtlMs) || TORBOX_DL_URL_TTL_MS)
+    this.checkCachedTtlMs = Math.max(5_000, Number(checkCachedTtlMs) || TORBOX_CHECK_CACHED_TTL_MS)
+
+    /** @type {Map<string, { url: string, expiresAt: number }>} */
+    this._dlCache = new Map()
+    /** @type {Map<string, Promise<string | null>>} */
+    this._dlInflight = new Map()
+    /** @type {Map<string, { cached: boolean, expiresAt: number }>} */
+    this._cachedStatus = new Map()
+    /** @type {Map<string, { item: any, expiresAt: number }>} */
+    this._itemCache = new Map()
+  }
+
+  setApiKey (apiKey) {
+    const clean = String(apiKey || '').trim()
+    if (clean === this.apiKey) return
+    this.apiKey = clean
+    this.clearCaches()
+  }
+
+  clearCaches () {
+    this._dlCache.clear()
+    this._dlInflight.clear()
+    this._cachedStatus.clear()
+    this._itemCache.clear()
+  }
+
+  isConfigured () {
+    return this.apiKey.length >= 8
+  }
+
+  async _apiJson (path, { method = 'GET', body, headers = {}, timeoutMs = TORBOX_DEFAULT_TIMEOUT_MS, signal } = {}) {
+    if (!this.isConfigured()) return { ok: false, status: 0, error: 'TorBox API key is not configured', data: null }
+    const url = `${this.apiBase}${path.startsWith('/') ? path : '/' + path}`
+    const { signal: reqSignal, cleanup } = withTimeoutSignal(timeoutMs, signal)
+    try {
+      const res = await this.fetchImpl(url, {
+        method,
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+          ...headers
+        },
+        body,
+        signal: reqSignal
+      })
+      let payload = null
+      try {
+        payload = await res.json()
+      } catch {
+        payload = null
+      }
+      if (!res.ok || (payload && payload.success === false)) {
+        const msg = payload?.detail || payload?.error || `HTTP ${res.status}`
+        return { ok: false, status: res.status, error: String(msg), data: payload?.data ?? null, raw: payload }
+      }
+      return { ok: true, status: res.status, error: '', data: payload?.data ?? null, raw: payload }
+    } catch (err) {
+      return { ok: false, status: 0, error: err?.message || String(err), data: null }
+    } finally {
+      cleanup()
+    }
+  }
+
+  /**
+   * Verify API key and return plan details (used by Settings "Test key").
+   */
+  async getUserInfo () {
+    const res = await this._apiJson('/user/me?settings=false', { timeoutMs: 12_000 })
+    if (!res.ok || !res.data) {
+      return { ok: false, error: res.error || 'Could not reach TorBox' }
+    }
+    const d = res.data
+    const planNum = Number(d.plan)
+    return {
+      ok: true,
+      email: String(d.email || ''),
+      plan: Number.isFinite(planNum) ? planNum : 0,
+      planLabel: PLAN_LABELS[planNum] || `Plan ${d.plan ?? '?'}`,
+      isSubscribed: Boolean(d.is_subscribed),
+      premiumExpiresAt: d.premium_expires_at || null,
+      totalDownloaded: Number(d.total_bytes_downloaded ?? d.total_downloaded) || 0
+    }
+  }
+
+  /**
+   * Batch-check whether infohashes are cached on TorBox.
+   * Uses a 60s cache and 100-hash batching to stay well below TorBox's 300 req/min limit.
+   * @param {string[]} hashes
+   * @returns {Promise<Record<string, boolean>>}
+   */
+  async checkCached (hashes) {
+    /** @type {Record<string, boolean>} */
+    const out = {}
+    if (!this.isConfigured() || !Array.isArray(hashes) || !hashes.length) return out
+
+    const now = this.now()
+    const toQuery = []
+    const seen = new Set()
+    for (const raw of hashes) {
+      const h = normalizeHexInfoHash(raw)
+      if (!h || seen.has(h)) continue
+      seen.add(h)
+      const cached = this._cachedStatus.get(h)
+      if (cached && cached.expiresAt > now) {
+        if (cached.cached) out[h] = true
+      } else {
+        toQuery.push(h)
+      }
+    }
+
+    const BATCH_SIZE = 100
+    for (let i = 0; i < toQuery.length; i += BATCH_SIZE) {
+      const batch = toQuery.slice(i, i + BATCH_SIZE)
+      const res = await this._apiJson(`/torrents/checkcached?hash=${encodeURIComponent(batch.join(','))}&format=object`, { timeoutMs: 10_000 })
+      if (!res.ok) continue
+      const data = res.data && typeof res.data === 'object' ? res.data : {}
+      const expiresAt = this.now() + this.checkCachedTtlMs
+      for (const h of batch) {
+        const hit = Boolean(data[h] || data[h.toUpperCase()])
+        this._cachedStatus.set(h, { cached: hit, expiresAt })
+        if (hit) out[h] = true
+      }
+    }
+    return out
+  }
+
+  /**
+   * Resolve a cached public torrent on TorBox (add_only_if_cached=true, seed=3, allow_zip=false).
+   * Never sends private torrents. Returns normalized item with `files[]` or `null` if uncached.
+   * @param {{ infoHash: string, magnet?: string, rawBytes?: Uint8Array | Buffer | null, isPrivate?: boolean }} opts
+   */
+  async resolveCachedTorrent ({ infoHash, magnet, rawBytes, isPrivate = false }) {
+    if (!this.isConfigured() || isPrivate) return null
+    const hash = normalizeHexInfoHash(infoHash)
+    if (!hash) return null
+
+    const now = this.now()
+    const memo = this._itemCache.get(hash)
+    if (memo && memo.expiresAt > now && memo.item?.files?.length) {
+      return memo.item
+    }
+
+    // Fast pre-check so uncached torrents never consume a createtorrent call.
+    const cachedMap = await this.checkCached([hash])
+    if (!cachedMap[hash]) return null
+
+    const form = new FormData()
+    const magnetUri = typeof magnet === 'string' && /^magnet:/i.test(magnet.trim())
+      ? magnet.trim()
+      : `magnet:?xt=urn:btih:${hash}`
+    if (rawBytes && rawBytes.byteLength && !magnet) {
+      form.append('file', new Blob([rawBytes], { type: 'application/x-bittorrent' }), `${hash}.torrent`)
+    } else {
+      form.append('magnet', magnetUri)
+    }
+    form.append('seed', '3')
+    form.append('allow_zip', 'false')
+    form.append('add_only_if_cached', 'true')
+
+    const created = await this._apiJson('/torrents/createtorrent', {
+      method: 'POST',
+      body: form,
+      timeoutMs: 15_000
+    })
+    if (!created.ok) return null
+
+    const tid = created.data?.torrent_id ?? created.data?.id
+    if (tid == null) return null
+
+    const listed = await this._apiJson(`/torrents/mylist?id=${encodeURIComponent(String(tid))}&bypass_cache=true`, { timeoutMs: 15_000 })
+    if (!listed.ok || !listed.data) return null
+
+    const info = Array.isArray(listed.data) ? listed.data[0] : listed.data
+    if (!info || !Array.isArray(info.files) || !info.files.length) return null
+
+    const files = info.files.map(normalizeTorboxFile).filter((f) => f.id != null)
+    if (!files.length) return null
+
+    const item = {
+      kind: 'torrent',
+      itemId: info.id ?? tid,
+      infoHash: hash,
+      name: String(info.name || hash),
+      size: Math.max(0, Math.floor(Number(info.size) || files.reduce((s, f) => s + f.size, 0))),
+      files
+    }
+    this._itemCache.set(hash, { item, expiresAt: this.now() + TORBOX_ITEM_CACHE_TTL_MS })
+    return item
+  }
+
+  /**
+   * Look up an AnimeTosho NZB link for a given torrent infohash.
+   * @param {string} infoHash
+   */
+  async lookupAnimeToshoNzb (infoHash) {
+    const hash = normalizeHexInfoHash(infoHash)
+    if (!hash) return null
+    const { signal, cleanup } = withTimeoutSignal(12_000)
+    try {
+      const res = await this.fetchImpl(`${ANIMETOSHO_JSON_BASE}?show=torrent&hash=${encodeURIComponent(hash)}`, { signal })
+      if (!res.ok) return null
+      const payload = await res.json()
+      const nzbUrl = typeof payload?.nzb_url === 'string' && /^https?:\/\//i.test(payload.nzb_url) ? payload.nzb_url : ''
+      if (!nzbUrl) return null
+      return {
+        nzbUrl,
+        title: String(payload?.title || payload?.torrent_name || hash),
+        toshoId: payload?.id ?? null
+      }
+    } catch {
+      return null
+    } finally {
+      cleanup()
+    }
+  }
+
+  /**
+   * Tier 2 fallback (TorBox Pro): fetch NZB from AnimeTosho and materialize it on TorBox Usenet.
+   * @param {string} infoHash
+   * @param {{ maxWaitMs?: number, signal?: AbortSignal, onPoll?: (info: { progress: number, speed: number, state: string }) => void }} [opts]
+   */
+  async resolveUsenetViaAnimeTosho (infoHash, { maxWaitMs = 90_000, signal, onPoll } = {}) {
+    if (!this.isConfigured()) return null
+    const hash = normalizeHexInfoHash(infoHash)
+    if (!hash) return null
+
+    const nzbInfo = await this.lookupAnimeToshoNzb(hash)
+    if (!nzbInfo?.nzbUrl) return null
+
+    const nzbFetch = withTimeoutSignal(15_000, signal)
+    let nzbBytes = null
+    try {
+      const res = await this.fetchImpl(nzbInfo.nzbUrl, { signal: nzbFetch.signal })
+      if (!res.ok) return null
+      nzbBytes = new Uint8Array(await res.arrayBuffer())
+      if (!nzbBytes.byteLength) return null
+    } catch {
+      return null
+    } finally {
+      nzbFetch.cleanup()
+    }
+
+    const form = new FormData()
+    form.append('file', new Blob([nzbBytes], { type: 'application/x-nzb' }), `${hash}.nzb`)
+    form.append('name', nzbInfo.title || hash)
+    form.append('post_processing', '-1')
+
+    const created = await this._apiJson('/usenet/createusenetdownload', {
+      method: 'POST',
+      body: form,
+      timeoutMs: 20_000,
+      signal
+    })
+    if (!created.ok) return null
+    const uid = created.data?.usenetdownload_id ?? created.data?.id
+    if (uid == null) return null
+
+    const deadline = this.now() + Math.max(10_000, Number(maxWaitMs) || 90_000)
+    while (this.now() < deadline) {
+      if (signal?.aborted) return null
+      const listed = await this._apiJson(`/usenet/mylist?id=${encodeURIComponent(String(uid))}&bypass_cache=true`, { timeoutMs: 15_000, signal })
+      const info = listed.ok && listed.data ? (Array.isArray(listed.data) ? listed.data[0] : listed.data) : null
+      if (info) {
+        const state = String(info.download_state || '').toLowerCase()
+        if (info.download_finished && Array.isArray(info.files) && info.files.length) {
+          const files = info.files.map(normalizeTorboxFile).filter((f) => f.id != null)
+          if (files.length) {
+            return {
+              kind: 'usenet',
+              itemId: info.id ?? uid,
+              infoHash: hash,
+              name: String(info.name || nzbInfo.title || hash),
+              size: Math.max(0, Math.floor(Number(info.size) || files.reduce((s, f) => s + f.size, 0))),
+              files
+            }
+          }
+        }
+        if (state.includes('fail') || state.includes('error')) return null
+        onPoll?.({
+          progress: Math.max(0, Math.min(1, Number(info.progress) || 0)),
+          speed: Math.max(0, Number(info.download_speed) || 0),
+          state
+        })
+      }
+      await new Promise((resolve) => {
+        const t = setTimeout(resolve, 1_500)
+        t.unref?.()
+        if (signal) {
+          if (signal.aborted) { clearTimeout(t); resolve() }
+          else signal.addEventListener('abort', () => { clearTimeout(t); resolve() }, { once: true })
+        }
+      })
+    }
+    return null
+  }
+
+  /**
+   * Resolve and cache a TorBox CDN download URL for 2 hours.
+   * Deduplicates concurrent requests for the same (kind, itemId, fileId).
+   * @param {'torrent' | 'usenet'} kind
+   * @param {string | number} itemId
+   * @param {string | number} fileId
+   * @param {{ forceRefresh?: boolean }} [opts]
+   * @returns {Promise<string | null>}
+   */
+  async requestDownloadUrl (kind, itemId, fileId, { forceRefresh = false } = {}) {
+    if (!this.isConfigured() || itemId == null || fileId == null) return null
+    const k = kind === 'usenet' ? 'usenet' : 'torrent'
+    const cacheKey = `${k}:${itemId}:${fileId}`
+    const now = this.now()
+
+    if (!forceRefresh) {
+      const hit = this._dlCache.get(cacheKey)
+      if (hit && hit.expiresAt > now && hit.url) return hit.url
+    } else {
+      this._dlCache.delete(cacheKey)
+    }
+
+    const inflight = this._dlInflight.get(cacheKey)
+    if (inflight) return inflight
+
+    const endpoint = k === 'usenet'
+      ? `/usenet/requestdl?token=${encodeURIComponent(this.apiKey)}&usenet_id=${encodeURIComponent(String(itemId))}&file_id=${encodeURIComponent(String(fileId))}&redirect=false`
+      : `/torrents/requestdl?token=${encodeURIComponent(this.apiKey)}&torrent_id=${encodeURIComponent(String(itemId))}&file_id=${encodeURIComponent(String(fileId))}&redirect=false`
+
+    const reqPromise = (async () => {
+      const res = await this._apiJson(endpoint, { timeoutMs: 15_000 })
+      const url = res.ok && typeof res.data === 'string' && /^https?:\/\//i.test(res.data) ? res.data : null
+      if (url) {
+        this._dlCache.set(cacheKey, { url, expiresAt: this.now() + this.dlUrlTtlMs })
+      }
+      return url
+    })().finally(() => {
+      if (this._dlInflight.get(cacheKey) === reqPromise) this._dlInflight.delete(cacheKey)
+    })
+
+    this._dlInflight.set(cacheKey, reqPromise)
+    return reqPromise
+  }
+
+  invalidateDownloadUrl (kind, itemId, fileId) {
+    const k = kind === 'usenet' ? 'usenet' : 'torrent'
+    this._dlCache.delete(`${k}:${itemId}:${fileId}`)
+  }
+
+  /**
+   * Download a file from TorBox CDN directly to `destPath` using atomic `.part` rename
+   * and parallel Range streams (4 connections by default for files >= 16 MB) to saturate fiber.
+   *
+   * @param {{
+   *   getUrl: (forceRefresh?: boolean) => Promise<string | null>,
+   *   destPath: string,
+   *   totalSize?: number,
+   *   streams?: number,
+   *   signal?: AbortSignal,
+   *   onProgress?: (info: { downloaded: number, total: number, speed: number }) => void
+   * }} opts
+   */
+  async downloadFileToDisk ({
+    getUrl,
+    destPath,
+    totalSize = 0,
+    streams = TORBOX_DOWNLOAD_STREAMS,
+    signal,
+    onProgress
+  }) {
+    let url = await getUrl(false)
+    if (!url) throw new Error('Could not obtain TorBox download URL')
+
+    await mkdir(dirname(destPath), { recursive: true })
+    const partPath = `${destPath}.shiru-tb.part`
+
+    // Probe Range capability & authoritative size (also catches stale CDN links immediately).
+    let expectedSize = Math.max(0, Math.floor(Number(totalSize) || 0))
+    let supportsRange = false
+    if (streams > 1) {
+      let probeRes = await this.fetchImpl(url, { method: 'HEAD', signal }).catch(() => null)
+      if (probeRes && (probeRes.status === 403 || probeRes.status === 410)) {
+        const refreshed = await getUrl(true)
+        if (refreshed) {
+          url = refreshed
+          probeRes = await this.fetchImpl(url, { method: 'HEAD', signal }).catch(() => null)
+        }
+      }
+      if (probeRes?.ok) {
+        const cl = Number(probeRes.headers.get('content-length'))
+        if (Number.isFinite(cl) && cl > 0) expectedSize = cl
+        const ar = String(probeRes.headers.get('accept-ranges') || '').toLowerCase()
+        supportsRange = ar.includes('bytes')
+      }
+    }
+
+    const useParallel = supportsRange && expectedSize >= TORBOX_MIN_PARALLEL_BYTES && streams > 1
+    let downloaded = 0
+    let lastReportAt = this.now()
+    let lastReportBytes = 0
+    const emitProgress = (force = false) => {
+      if (!onProgress) return
+      const now = this.now()
+      const dt = (now - lastReportAt) / 1000
+      if (!force && dt < 0.35) return
+      const speed = dt > 0.05 ? Math.max(0, Math.round((downloaded - lastReportBytes) / dt)) : 0
+      lastReportAt = now
+      lastReportBytes = downloaded
+      onProgress({ downloaded, total: expectedSize || downloaded, speed })
+    }
+
+    try {
+      if (useParallel) {
+        const workerCount = Math.min(Math.max(2, Math.floor(streams)), 12)
+        const sliceSize = Math.ceil(expectedSize / workerCount)
+        const fh = await open(partPath, 'w')
+        try {
+          const ranges = []
+          for (let i = 0; i < workerCount; i++) {
+            const start = i * sliceSize
+            if (start >= expectedSize) break
+            const end = Math.min(expectedSize - 1, start + sliceSize - 1)
+            ranges.push({ start, end })
+          }
+
+          await Promise.all(ranges.map(async ({ start, end }) => {
+            let cursor = start
+            let attempt = 0
+            while (cursor <= end) {
+              if (signal?.aborted) throw new Error('Download aborted')
+              let res = await this.fetchImpl(url, {
+                headers: { Range: `bytes=${cursor}-${end}` },
+                signal
+              })
+              if ((res.status === 403 || res.status === 410) && attempt < 1) {
+                const refreshed = await getUrl(true)
+                if (refreshed) {
+                  url = refreshed
+                  attempt++
+                  continue
+                }
+              }
+              if (res.status !== 206 && !(res.status === 200 && cursor === 0)) {
+                throw new Error(`CDN Range request failed (${res.status})`)
+              }
+              const reader = res.body?.getReader?.()
+              if (!reader) throw new Error('CDN response had no readable stream')
+              try {
+                while (true) {
+                  const { done, value } = await reader.read()
+                  if (done) break
+                  if (!value || !value.byteLength) continue
+                  const remaining = end - cursor + 1
+                  const chunk = value.byteLength > remaining ? value.subarray(0, remaining) : value
+                  await fh.write(chunk, 0, chunk.byteLength, cursor)
+                  cursor += chunk.byteLength
+                  downloaded += chunk.byteLength
+                  emitProgress(false)
+                  if (cursor > end) break
+                }
+              } finally {
+                try { reader.releaseLock() } catch {}
+              }
+              if (cursor <= end) {
+                attempt++
+                if (attempt > 2) throw new Error(`Short Range read at byte ${cursor}/${end}`)
+              }
+            }
+          }))
+        } finally {
+          await fh.close().catch(() => {})
+        }
+      } else {
+        let res = await this.fetchImpl(url, { signal })
+        if (res.status === 403 || res.status === 410) {
+          const refreshed = await getUrl(true)
+          if (refreshed) {
+            url = refreshed
+            res = await this.fetchImpl(url, { signal })
+          }
+        }
+        if (!res.ok || !res.body) throw new Error(`CDN download failed (${res.status})`)
+        const cl = Number(res.headers.get('content-length'))
+        if (Number.isFinite(cl) && cl > 0 && !expectedSize) expectedSize = cl
+
+        const ws = createWriteStream(partPath)
+        const reader = res.body.getReader()
+        try {
+          while (true) {
+            if (signal?.aborted) throw new Error('Download aborted')
+            const { done, value } = await reader.read()
+            if (done) break
+            if (!value || !value.byteLength) continue
+            if (!ws.write(value)) {
+              await new Promise((resolve, reject) => {
+                ws.once('drain', resolve)
+                ws.once('error', reject)
+              })
+            }
+            downloaded += value.byteLength
+            emitProgress(false)
+          }
+          await new Promise((resolve, reject) => {
+            ws.end(() => resolve())
+            ws.once('error', reject)
+          })
+        } catch (err) {
+          ws.destroy()
+          throw err
+        } finally {
+          try { reader.releaseLock() } catch {}
+        }
+      }
+
+      await rename(partPath, destPath)
+      emitProgress(true)
+      return { destPath, bytes: downloaded }
+    } catch (err) {
+      await unlink(partPath).catch(() => {})
+      throw err
+    }
+  }
+}

@@ -10,9 +10,12 @@ import { modal } from '@/modules/navigation.js'
  */
 
 /**
+ * @typedef {{ text: string, bold?: boolean }} ConfirmMessagePart
+ *
  * @typedef {{
  *   title: string,
  *   message?: string,
+ *   messageParts?: ConfirmMessagePart[] | null,
  *   detail?: string,
  *   confirmLabel?: string,
  *   secondaryLabel?: string,
@@ -42,6 +45,7 @@ function showNext () {
  * @param {{
  *   title: string,
  *   message?: string,
+ *   messageParts?: ConfirmMessagePart[],
  *   detail?: string,
  *   confirmLabel?: string,
  *   cancelLabel?: string,
@@ -52,11 +56,16 @@ function showNext () {
 export function askConfirm (opts) {
   if (typeof window === 'undefined') return Promise.resolve(true)
   const spec = typeof opts === 'string' ? { title: opts } : (opts || {})
+  const messageParts = Array.isArray(spec.messageParts) && spec.messageParts.length
+    ? spec.messageParts.map((p) => ({ text: String(p?.text ?? ''), bold: Boolean(p?.bold) }))
+    : null
+  const fallbackMessage = messageParts ? messageParts.map((p) => p.text).join('') : ''
   return new Promise((resolve) => {
     /** @type {ConfirmRequest} */
     const request = {
       title: String(spec.title || 'Are you sure?'),
-      message: (spec.message ?? spec.body) ? String(spec.message ?? spec.body) : '',
+      message: (spec.message ?? spec.body) ? String(spec.message ?? spec.body) : fallbackMessage,
+      messageParts,
       detail: spec.detail ? String(spec.detail) : '',
       confirmLabel: String(spec.confirmLabel || 'Confirm'),
       secondaryLabel: '',
@@ -96,6 +105,7 @@ export function askChoice (opts) {
     const request = {
       title: String(spec.title || 'Choose an option'),
       message: (spec.message ?? spec.body) ? String(spec.message ?? spec.body) : '',
+      messageParts: null,
       detail: spec.detail ? String(spec.detail) : '',
       confirmLabel: String(spec.primaryLabel || 'Confirm'),
       secondaryLabel: String(spec.secondaryLabel || 'Other'),

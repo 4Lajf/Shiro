@@ -1,0 +1,3 @@
+# Exclude huge historical archives from default ripgrep/fd/agent repo searches.
+# Git still tracks everything here; check.py still validates Decisions Log.md directly.
+docs/99 - Meta/Archive/

@@ -11,6 +11,8 @@
   import { formatBytes, showBytes } from '@/modules/library/storage.js'
   import { UNLINKED_NOTES } from '@/modules/library/lists.js'
   import { status } from '@/modules/networking.js'
+  import { remoteServerEnabled, remoteEpisodesByMedia } from '@/modules/remoteServer/client.js'
+  import { remoteEpisodeNumbers } from '@/modules/mediaSources.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
   import MediaSourceBadge from '@/components/MediaSourceBadge.svelte'
@@ -68,7 +70,17 @@
   $: widths = barWidths({ watched: progressState.watched, onDisk: card?.onDisk || 0, aired: progressState.aired, total: barTotal })
   $: watchedPct = widths.watched * 100
   $: airedPct = widths.aired * 100
-  $: localEpisodes = offlineEpisodeSet?.size ? new Set([...available, ...offlineEpisodeSet]) : available
+  $: remoteEps = !offline && $remoteServerEnabled && media?.id ? remoteEpisodeNumbers($remoteEpisodesByMedia.get(Number(media.id))) : null
+  $: localEpisodes = (() => {
+    const merged = new Set(available)
+    if (offlineEpisodeSet?.size) {
+      for (const ep of offlineEpisodeSet) merged.add(ep)
+    }
+    if (remoteEps?.size) {
+      for (const ep of remoteEps) merged.add(ep)
+    }
+    return merged
+  })()
   $: diskRuns = localEpisodes.size
     ? episodeBarDiskRuns({ availableEpisodes: localEpisodes, aired: progressState.aired, total: progressState.total, watched: progressState.watched }).runs
     : []
@@ -241,7 +253,7 @@
         {#if !selectable && !unlinkedNote}
           <button
             type='button'
-            class='m-icon-btn m-more-btn'
+            class='ui-btn ui-btn-ghost ui-btn-icon m-icon-btn m-more-btn'
             aria-label='More options for {title}'
             on:click={openMenu}
           >
@@ -255,8 +267,8 @@
       {:else}
         <div class='m-meta'>
           {#if formatLabel}<span class='m-meta-item'>{formatLabel}</span>{/if}
-          {#if seasonLabel}<span class='m-meta-item'>{seasonLabel}</span>{/if}
-          {#if media?.status}<span class='m-meta-item text-capitalize'>{media.status.replace(/_/g, ' ').toLowerCase()}</span>{/if}
+          {#if seasonLabel}{#if formatLabel}<span class='m-meta-dot' aria-hidden='true'>·</span>{/if}<span class='m-meta-item'>{seasonLabel}</span>{/if}
+          {#if media?.status}{#if formatLabel || seasonLabel}<span class='m-meta-dot' aria-hidden='true'>·</span>{/if}<span class='m-meta-item text-capitalize'>{media.status.replace(/_/g, ' ').toLowerCase()}</span>{/if}
           {#if userScoreLabel != null}
             <span class='m-meta-item m-score' role='img' aria-label='Score {userScoreLabel}'>
               <Star size='11' strokeWidth='2.2' fill='currentColor' aria-hidden='true' />
@@ -316,7 +328,7 @@
         <div class='m-actions'>
           <button
             type='button'
-            class='m-play-btn'
+            class='ui-btn ui-btn-quiet m-play-btn'
             class:is-ready={progressState.nextEpReady}
             class:is-quiet={!progressState.canPlayNext}
             aria-label={progressState.canPlayNext ? (progressState.nextEpReady ? `${progressState.playLabel}, downloaded` : progressState.playLabel) : `Open ${title} episodes`}
@@ -337,7 +349,7 @@
             <button
               type='button'
               bind:this={decBtnEl}
-              class='m-icon-btn'
+              class='ui-btn ui-btn-ghost ui-btn-icon m-icon-btn'
               disabled={!progressState.canDec}
               aria-label='Decrease progress'
               on:click={(e) => bumpEpisode(e, -1)}
@@ -347,7 +359,7 @@
             <button
               type='button'
               bind:this={incBtnEl}
-              class='m-icon-btn'
+              class='ui-btn ui-btn-ghost ui-btn-icon m-icon-btn'
               disabled={!progressState.canInc}
               aria-label='Increase progress'
               on:click={(e) => bumpEpisode(e, 1)}
@@ -398,7 +410,6 @@
     border-radius: 0.4rem;
     background: transparent;
     cursor: pointer;
-    scale: 1 !important;
     outline: none;
     transition: background-color 0.12s ease;
   }
@@ -491,7 +502,7 @@
     flex: 1 1 auto;
     font-size: 14px;
     line-height: 19px;
-    font-weight: 600;
+    font-weight: 700;
     color: hsla(var(--white-color-hsl), 0.94);
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -503,11 +514,14 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 4px 8px;
+    gap: 4px 6px;
     min-width: 0;
     font-size: 12px;
     line-height: 16px;
     color: hsla(var(--white-color-hsl), 0.56);
+  }
+  .m-meta-dot {
+    opacity: 0.5;
   }
   .m-meta-item {
     white-space: nowrap;
@@ -626,7 +640,9 @@
   .m-ep-nums {
     display: flex;
     align-items: baseline;
+    justify-content: flex-end;
     gap: 6px;
+    min-width: 96px;
     flex-shrink: 0;
     font-variant-numeric: tabular-nums;
   }
@@ -657,24 +673,14 @@
   .m-play-btn {
     position: relative;
     pointer-events: auto;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
     flex: 1 1 auto;
     min-width: 0;
     max-width: max-content;
-    height: 36px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: 0.4rem;
-    background: var(--phone-surface-2, var(--dark-color-very-light));
-    color: hsla(var(--white-color-hsl), 0.94);
-    font-size: 13px;
-    font-weight: 600;
-    line-height: 1;
-    white-space: nowrap;
-    cursor: pointer;
-    scale: 1 !important;
+    --ui-btn-height: 36px;
+    --ui-btn-px: 12px;
+    --ui-btn-gap: 6px;
+    --ui-btn-font-size: 13px;
+    --ui-btn-font-weight: 600;
     transition: background-color 0.12s ease, transform 95ms ease;
   }
   .m-play-btn:active {
@@ -707,24 +713,15 @@
     bottom: -4px;
     left: -4px;
   }
-  .m-card.selected .m-play-btn:not(.is-ready),
   .m-card.has-downloads .m-play-btn:not(.is-ready) {
-    background: var(--phone-surface-1, var(--dark-color-light));
-  }
-  .m-play-btn:active,
-  .m-card.selected .m-play-btn:not(.is-ready):active,
-  .m-card.has-downloads .m-play-btn:not(.is-ready):active {
-    background: var(--gray-color-light);
+    background: var(--surface-subtle-hover);
   }
   .m-play-btn.is-ready {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .m-play-btn.is-ready:active {
-    background: var(--phone-press-filled, var(--gray-color-light));
+    background: var(--surface-hover);
+    color: var(--ink-strong);
   }
   .m-play-btn.is-quiet {
-    color: hsla(var(--white-color-hsl), 0.72);
+    color: var(--ink-muted);
   }
   .m-stepper {
     display: inline-flex;
@@ -736,23 +733,10 @@
     position: relative;
     z-index: 2;
     pointer-events: auto;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    border: 0;
-    border-radius: 0.4rem;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.72);
-    cursor: pointer;
-    scale: 1 !important;
+    --ui-btn-height: 36px;
     transition: background-color 0.12s ease, color 0.12s ease, transform 95ms ease;
   }
   .m-icon-btn:not(:disabled):active {
-    background: var(--phone-surface-2, var(--dark-color-very-light));
-    color: hsla(var(--white-color-hsl), 0.94);
     transform: scale(0.9);
   }
   @media (prefers-reduced-motion: reduce) {
@@ -765,14 +749,9 @@
       transform: none;
     }
   }
-  .m-icon-btn:disabled {
-    opacity: 0.3;
-    cursor: default;
-  }
   .m-more-btn {
     flex-shrink: 0;
-    margin: -6px -6px -4px 0;
-    color: hsla(var(--white-color-hsl), 0.56);
+    margin: -8px -8px -12px 0;
   }
   @media (max-width: 359px) {
     .m-card-main {
@@ -780,9 +759,9 @@
       padding: 10px;
     }
     .m-play-btn {
-      padding: 0 8px;
-      gap: 5px;
-      font-size: 12px;
+      --ui-btn-px: 8px;
+      --ui-btn-gap: 5px;
+      --ui-btn-font-size: 12px;
     }
   }
 </style>

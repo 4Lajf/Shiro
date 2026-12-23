@@ -124,6 +124,7 @@ class Worker {
   source
   module
   type
+  indexSetting = ''
   cache = new Map()
   #abortController = new AbortController()
 
@@ -168,12 +169,13 @@ class Worker {
       if (Object.keys(opts.settings ?? {}).length) source.settings = opts.settings
       this.id = id
       this.source = source
+      this.indexSetting = String(opts?.indexSetting || '')
 
       let validated = false
       if (opts.desktopFetchBridge || opts.bypassCORS) {
         globalThis.fetch = createFetchBridge(globalThis.fetch.bind(globalThis))
       }
-      validated = await Promise.race([this.source.validate(), this.#terminated()])
+      validated = await this.#validateSource()
       if (!validated) return { error: 'The content source appears to be unreachable.' }
 
       return { validated: true }
@@ -347,8 +349,27 @@ class Worker {
     }
   }
 
+  async #validateSource() {
+    let validated = !!(await Promise.race([this.source.validate(), this.#terminated()]))
+    if (!validated && this.indexSetting && this.source?.settings && String(this.source.settings[this.indexSetting] || '').trim()) {
+      // Extensions with an optional pre-built index URL (such as Release Matcher) fall back to
+      // live search when the configured index server is offline (e.g. Tailscale off or PC asleep).
+      // Re-check validate() without the index URL so an unreachable index never kills the worker.
+      const savedSettings = this.source.settings
+      try {
+        this.source.settings = { ...savedSettings, [this.indexSetting]: '' }
+        validated = !!(await Promise.race([this.source.validate(), this.#terminated()]))
+      } catch {
+        validated = false
+      } finally {
+        this.source.settings = savedSettings
+      }
+    }
+    return validated
+  }
+
   async validate() {
-    return !!(await Promise.race([this.source.validate(), this.#terminated()]))
+    return this.#validateSource()
   }
 
   terminate() {
@@ -358,13 +379,14 @@ class Worker {
 }
 
 /**
- * CORS-fallback fetch wrapper for packaged desktop Electron (`webSecurity: true`) and Android Capacitor:
- * - Uses native `fetch` directly for local/LAN/Tailscale/non-HTTP URLs (preserving live NDJSON streaming
- *   on local index servers which send `Access-Control-Allow-Origin: *`) and for public CORS-enabled APIs.
- * - Transparently falls back to the main-thread public-only `FETCH` proxy (`extensionFetch` on Electron
- *   and IP-pinned `RemoteDiscovery.extensionFetch` on Android) whenever a public origin fails native
- *   `fetch` with a CORS `TypeError`, remembering that origin for the session. This works even when an
- *   extension's `validate()` performs no network calls (e.g. live-search mode).
+ * CORS / Mixed-Content fallback fetch wrapper for packaged desktop Electron (`webSecurity: true`) and Android Capacitor:
+ * - Uses native `fetch` directly first (preserving live NDJSON streaming on loopback local index servers
+ *   and public CORS-enabled APIs).
+ * - Transparently falls back to the main-thread `FETCH` bridge whenever `nativeFetch` throws a `TypeError`
+ *   (CORS on public APIs, or Chromium Mixed-Content blocking cleartext LAN index URLs inside `blob:https://localhost`
+ *   workers on Android), caching `parsed.origin` only after the bridged fetch succeeds.
+ * - The main-thread bridge (`manager.js`) enforces strict public-only SSRF checks for general requests and a
+ *   narrow path+origin allowlist for configured Shiru PC / standalone `anime-release-index` search endpoints.
  * - Constructs a real Web Standard `Response` from either `body` (`Uint8Array`) or `text` (`string`).
  *
  * @param {typeof fetch} nativeFetch
@@ -412,16 +434,6 @@ function createFetchBridge(nativeFetch) {
     resolve(res)
   })
 
-  const isLocalHost = (hostname) => {
-    const h = String(hostname || '').replace(/^\[|\]$/g, '').toLowerCase()
-    if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local')) return true
-    if (h === '::1' || h === '::' || /^fe80:/i.test(h) || /^f[cd]/i.test(h)) return true
-    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h)
-    if (!m) return !h.includes('.')
-    const a = Number(m[1]); const b = Number(m[2])
-    return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
-  }
-
   const serializeHeaders = (hdrs) => {
     if (!hdrs) return {}
     if (typeof Headers !== 'undefined' && hdrs instanceof Headers) {
@@ -466,7 +478,7 @@ function createFetchBridge(nativeFetch) {
     const urlStr = typeof input === 'string' ? input : (input instanceof URL ? input.toString() : String(input?.url || ''))
     let parsed
     try { parsed = new URL(urlStr) } catch { return nativeFetch(input, init) }
-    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || isLocalHost(parsed.hostname)) {
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       return nativeFetch(input, init)
     }
 
@@ -474,7 +486,7 @@ function createFetchBridge(nativeFetch) {
       ? { method: init?.method || input.method, headers: init?.headers || input.headers, body: init?.body, signal: init?.signal || input.signal }
       : (init || {})
 
-    if (proxiedOrigins.has(parsed.origin)) {
+    if (parsed.hostname === 'shiru-remote-index.localhost' || proxiedOrigins.has(parsed.origin)) {
       return proxyFetch(urlStr, reqInit)
     }
 
@@ -483,8 +495,9 @@ function createFetchBridge(nativeFetch) {
     } catch (err) {
       if (reqInit?.signal?.aborted || err?.name === 'AbortError' || err?.name === 'TimeoutError') throw err
       if (err instanceof TypeError) {
+        const res = await proxyFetch(urlStr, reqInit)
         proxiedOrigins.add(parsed.origin)
-        return proxyFetch(urlStr, reqInit)
+        return res
       }
       throw err
     }

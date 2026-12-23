@@ -2,8 +2,9 @@ import { settings } from '@/modules/settings.js'
 import { writable } from 'simple-store-svelte'
 
 const MAX_TOTAL_SKIP_TIME = 180
+// Cold-open story scenes before the OP are often titled "Intro" in MKVs and AniSkip-constructed
+// timelines — never mark "Intro" as skippable so viewers aren't prompted to skip actual episode plot.
 const skippableChaptersRx = [
-  ['Intro', /^intro$/mi],
   ['Opening', /^op$|opening$|title$|^ncop/mi],
   ['Outro', /^outro$/mi],
   ['Ending', /^ed$|ending$|^nced/mi],

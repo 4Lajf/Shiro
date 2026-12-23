@@ -6,6 +6,8 @@
  * Zero browser/Electron imports so plain-Node selftests cover it directly.
  */
 
+import { shortDeviceLabel } from './remoteServer/protocol.js'
+
 export const MODAL_SOURCES_STORAGE_KEY = 'shiru.modalSelectedSources'
 
 /**
@@ -192,7 +194,7 @@ export function formatFetchingServers (options = [], fetchingIds = []) {
  */
 export function remoteEpisodeToModalRow (remoteEp, { serverLabel = 'PC', serverUrl = '', episode = null } = {}) {
   if (!remoteEp || !remoteEp.id) return null
-  const label = String(serverLabel || 'PC').trim() || 'PC'
+  const label = shortDeviceLabel(serverLabel) || 'PC'
   const fileName = String(remoteEp.name || (episode != null ? `Episode ${episode}` : 'Saved episode')).trim()
   const mtime = Number(remoteEp.mtime)
   const date = Number.isFinite(mtime) && mtime > 0 ? new Date(mtime) : null
@@ -233,7 +235,7 @@ export function remoteEpisodeToModalRow (remoteEp, { serverLabel = 'PC', serverU
       groupName: label,
       displayName: fileName,
       labels: [
-        { text: 'Saved', cls: 'chip-good', title: `Stream saved file directly from ${label}${host ? ` (${host})` : ''}` }
+        { text: `Saved on ${label}`, cls: 'chip-good', title: `Stream saved file directly from ${label}${host ? ` (${host})` : ''}` }
       ],
       terms: [],
       packSize: null,
@@ -244,6 +246,192 @@ export function remoteEpisodeToModalRow (remoteEp, { serverLabel = 'PC', serverU
       tried: false
     }
   }
+}
+
+/**
+ * Convert a local disk file entry (`libraryDiskMap`) into a TorrentCard-compatible row for the release modal.
+ *
+ * @param {{ path: string, size?: number, mtime?: number, episode?: number }} fileEntry
+ * @param {{ deviceLabel?: string, episode?: number | null }} [opts]
+ * @returns {any | null}
+ */
+export function localFileToModalRow (fileEntry, { deviceLabel = 'This device', episode = null } = {}) {
+  const fullPath = String(fileEntry?.path || '').trim()
+  if (!fullPath) return null
+  const baseName = fullPath.split(/[\\/]/).pop() || (episode != null ? `Episode ${episode}` : 'Local file')
+  const label = shortDeviceLabel(deviceLabel) || 'This device'
+  const mtime = Number(fileEntry?.mtime)
+  const date = Number.isFinite(mtime) && mtime > 0 ? new Date(mtime) : null
+  const size = Number(fileEntry?.size) > 0 ? Number(fileEntry.size) : null
+  const badgeText = label === 'This device' ? 'On this device' : `On ${label}`
+  return {
+    key: `localfile:${fullPath}`,
+    copyKey: null,
+    title: baseName,
+    hash: '',
+    infoHash: '',
+    kind: 'localFile',
+    localFilePath: fullPath,
+    link: '',
+    nzbUrl: '',
+    size,
+    seeders: null,
+    leechers: null,
+    downloads: null,
+    date,
+    dateKnown: Boolean(date),
+    batch: false,
+    source: {
+      managed: true,
+      local: true,
+      name: badgeText
+    },
+    parseObject: {
+      release_group: label,
+      file_name: baseName,
+      ...(episode != null ? { episode_number: Number(episode) } : {})
+    },
+    served: {
+      cardType: 'default',
+      crown: null,
+      groupName: label,
+      displayName: baseName,
+      labels: [
+        { text: badgeText, cls: 'chip-good', title: `Already downloaded on ${label}: ${fullPath}` }
+      ],
+      terms: [],
+      packSize: null,
+      seedTier: null,
+      showSeeders: false,
+      sectionLabel: '',
+      scoreBreakdown: { rows: [], total: 0 },
+      tried: false
+    }
+  }
+}
+
+/**
+ * Convert a mobile offline-cached episode (`offlineEpisodes`) into a TorrentCard-compatible row.
+ *
+ * @param {any} offlineEp
+ * @param {{ episode?: number | null }} [opts]
+ * @returns {any | null}
+ */
+export function offlineEpisodeToModalRow (offlineEp, { episode = null } = {}) {
+  if (!offlineEp || !offlineEp.id) return null
+  const fileName = String(offlineEp.name || offlineEp.title || (episode != null ? `Episode ${episode}` : 'Offline episode')).trim()
+  const savedAt = Number(offlineEp.savedAt)
+  const date = Number.isFinite(savedAt) && savedAt > 0 ? new Date(savedAt) : null
+  const size = Number(offlineEp.size) > 0 ? Number(offlineEp.size) : null
+  return {
+    key: `offline:${offlineEp.id}`,
+    copyKey: null,
+    title: fileName,
+    hash: '',
+    infoHash: '',
+    kind: 'offline',
+    offlineEpisode: offlineEp,
+    link: '',
+    nzbUrl: '',
+    size,
+    seeders: null,
+    leechers: null,
+    downloads: null,
+    date,
+    dateKnown: Boolean(date),
+    batch: false,
+    source: {
+      managed: true,
+      local: true,
+      offline: true,
+      name: 'Saved offline'
+    },
+    parseObject: {
+      release_group: 'This device',
+      file_name: fileName,
+      ...(episode != null ? { episode_number: Number(episode) } : {})
+    },
+    served: {
+      cardType: 'default',
+      crown: null,
+      groupName: 'This device',
+      displayName: fileName,
+      labels: [
+        { text: 'Saved offline · This device', cls: 'chip-good', title: 'Play saved offline copy from this device' }
+      ],
+      terms: [],
+      packSize: null,
+      seedTier: null,
+      showSeeders: false,
+      sectionLabel: '',
+      scoreBreakdown: { rows: [], total: 0 },
+      tried: false
+    }
+  }
+}
+
+/**
+ * Place already-downloaded media (saved offline, local disk / torrent copies, and remote server copies)
+ * first in the Releases window while keeping all remaining internet releases in their exact ranked order.
+ * Also ensures local WebTorrent-matched rows carry an explicit location chip ("On this device").
+ *
+ * @param {any[] | null | undefined} rows
+ * @param {any[] | null | undefined} [savedRows]
+ * @returns {any[]}
+ */
+export function promoteDownloadedModalRows (rows, savedRows = []) {
+  const list = Array.isArray(rows) ? rows : []
+  const extra = (Array.isArray(savedRows) ? savedRows : []).filter(Boolean)
+  const localTorrentRows = []
+  const internetRows = []
+  const seenLocalNames = new Set()
+
+  for (const row of list) {
+    if (!row) continue
+    if (row.source?.managed && !row.source?.remote) {
+      const chipText = String(row.source?.name || '').toLowerCase().includes('downloading')
+        ? 'Downloading · This device'
+        : 'On this device'
+      const withChip = row.served
+        ? (Array.isArray(row.served.labels) && row.served.labels.some((l) => /this device|saved on|saved offline/i.test(String(l?.text || '')))
+            ? row
+            : {
+                ...row,
+                served: {
+                  ...row.served,
+                  labels: [{ text: chipText, cls: 'chip-good', title: row.source?.name || chipText }, ...(row.served.labels || [])]
+                }
+              })
+        : row
+      localTorrentRows.push(withChip)
+      const normTitle = String(row.title || row.parseObject?.file_name || '').trim().toLowerCase()
+      if (normTitle) seenLocalNames.add(normTitle)
+    } else {
+      internetRows.push(row)
+    }
+  }
+
+  // Deduplicate local disk file rows whose base filename already appears as a local WebTorrent row.
+  const dedupedExtra = []
+  const seenKeys = new Set()
+  for (const row of extra) {
+    const k = String(row.key || '')
+    if (k && seenKeys.has(k)) continue
+    if (row.kind === 'localFile') {
+      const base = String(row.title || '').trim().toLowerCase()
+      const baseNoExt = base.replace(/\.[^.]{2,5}$/, '')
+      if (base && [...seenLocalNames].some((n) => n === base || (baseNoExt && n.replace(/\.[^.]{2,5}$/, '') === baseNoExt))) {
+        continue
+      }
+    }
+    if (k) seenKeys.add(k)
+    dedupedExtra.push(row)
+  }
+
+  // Priority order: offline/local files -> local torrent copies -> remote server copies -> internet releases.
+  const localExtra = dedupedExtra.filter((r) => r.kind !== 'remote')
+  const remoteExtra = dedupedExtra.filter((r) => r.kind === 'remote')
+  return [...localExtra, ...localTorrentRows, ...remoteExtra, ...internetRows]
 }
 
 /**
@@ -262,13 +450,14 @@ function remoteEntryCoversEpisode (entry, episode) {
 }
 
 /**
- * Count distinct episode numbers covered by a list of remote episode entries.
- * @param {Array<any>} remoteEpisodes
- * @returns {number}
+ * Collect distinct episode numbers covered by a list of remote episode entries (exact + multi-episode spans).
+ * @param {Array<any> | null | undefined} remoteEpisodes
+ * @returns {Set<number>}
  */
-function countRemoteEpisodes (remoteEpisodes) {
-  if (!Array.isArray(remoteEpisodes) || !remoteEpisodes.length) return 0
+export function remoteEpisodeNumbers (remoteEpisodes) {
+  /** @type {Set<number>} */
   const set = new Set()
+  if (!Array.isArray(remoteEpisodes) || !remoteEpisodes.length) return set
   for (const e of remoteEpisodes) {
     if (!e) continue
     const first = Number(e.span?.first)
@@ -279,7 +468,16 @@ function countRemoteEpisodes (remoteEpisodes) {
       set.add(Number(e.episode))
     }
   }
-  return set.size
+  return set
+}
+
+/**
+ * Count distinct episode numbers covered by a list of remote episode entries.
+ * @param {Array<any>} remoteEpisodes
+ * @returns {number}
+ */
+function countRemoteEpisodes (remoteEpisodes) {
+  return remoteEpisodeNumbers(remoteEpisodes).size
 }
 
 /**
@@ -319,7 +517,7 @@ export function summarizeMediaAvailability ({
   episode = null,
   includeLocal = true
 } = {}) {
-  const cleanRemoteLabel = String(remoteLabel || 'PC').trim() || 'PC'
+  const cleanRemoteLabel = shortDeviceLabel(remoteLabel) || 'PC'
   const shortRemote = compactSourceLabel(cleanRemoteLabel, 12)
   const offlineSet = offlineEpisodes instanceof Set
     ? offlineEpisodes

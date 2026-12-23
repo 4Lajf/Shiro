@@ -57,6 +57,8 @@ export function askLobbyJoin (text, { fromApp = false, join, show }) {
   show('Join this lobby?', {
     description: `A link outside Shiru asked to join lobby ${code}.`,
     duration: 60_000,
+    type: 'warning',
+    class: code.length <= 16 ? 'toast-pair' : 'toast-stacked',
     action: { label: 'Join', onClick: () => join(code) },
     cancel: { label: "Don't join", onClick: () => {} }
   })

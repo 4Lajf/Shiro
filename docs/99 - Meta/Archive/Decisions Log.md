@@ -2,56 +2,33 @@
 title: "Decisions Log"
 chapter: "99 - Meta"
 status: archived
-updated: "2026-12-17"
+updated: "2026-12-19"
 ---
 
 > [[Shiru Wiki]] › **Meta & Archive** › Decisions Log
 
-> **Archived Historical Provenance Log (Formerly `docs/foundation/archive/02-decisions-log.md`, Verbatim `R1`–`R537` Archive)**
-> Agents: **do not read this file for routine work** (~278 KB / ~69k tokens). Read [[Active Owner Rules]] instead.
-> Every owner decision and verbatim quote from Nov–Dec 2026 is preserved here unchanged for audit traceability, checked by `python -I scripts/foundation/check.py`.
+> **Archived Historical Provenance Log (Verbatim `R1`-`R538` Archive)**
+> **Agents: DO NOT read this file for routine work (~278 KB / ~70k tokens).**
+> Historical `NOT BUILT` / `BROKEN` / `PARTLY` state tags below are **frozen Nov 2026 snapshots**, NOT current app state.
+> For standing product rules read [[Active Owner Rules]] (single concise file).
+> Every verbatim owner quote from Nov-Dec 2026 is preserved below for audit traceability, checked by `python -I scripts/foundation/check.py`.
 
-# Shiru: every decision and rule you stated
+# Shiru: Archived Verbatim Owner Decisions (`R1`-`R538`)
 
-Written 2026-11-12, late evening. This is the list of what you decided, in plain words, grouped by area, each line tied to your own words and to its state in the code. A new chat can start from this file.
+Written 2026-11-12 as a verbatim audit provenance log tied to the owner's original words. Standing product invariants are distilled into [[Active Owner Rules]].
 
 ## How to read a line
 
 `- **the rule** — "your words" (date) · R-number · STATE: …`
 
-- The R-number is the row in the living checklist, so every line can be traced back. Lines marked N1 to N7 are decisions of the evening of 2026-11-12 that are **not yet in the checklist**.
-- Your words are copied as you typed them, typos kept. Where a quote is shortened, the cut is marked with … in the middle. Where the checklist holds no words of yours, the line says so.
-- Dates are the ones the checklist records. Some come from logs kept one hour behind your clock, so a message typed just after midnight may be filed under the day before.
-- STATE is one of:
-  - **KEPT**: the audit of 2026-11-12 read the code and found the rule followed. Nothing was looked at in a running app by that audit, so KEPT means "in the code", not "seen working".
-  - **PARTLY**: followed in part; the next line says what is missing.
-  - **BROKEN**: the code does otherwise; the next line gives the example.
-  - **NOT BUILT**: decided, not in the code.
-  - **PROCESS**: a rule for how the work is done; there is no code to check. Nobody has checked the chats against these rules.
-  - **REPLACED**: a later decision of yours changed it; it sits in the history section at the end.
-  - **UNCLEAR**: nobody has judged it. Three kinds: an aim with no single check, an older rule (July to mid-October) that the audit did not read the code against, or something that can only be seen in a running app.
-- The state comes from the audit of 2026-11-12 (about 18:30) where it judged the rule, otherwise from the checklist. The audit was made before that evening's merges; where the checklist or the work log is later, the line says which one speaks.
+- The R-number traces each line back to the historical checklist or post-R417 decision append.
+- Owner words are copied verbatim (typos kept); cuts are marked with `…`.
+- `STATE` tags (`KEPT`, `PARTLY`, `BROKEN`, `NOT BUILT`, `PROCESS`, `REPLACED`, `UNCLEAR`) reflect historical point-in-time snapshots from Nov-Dec 2026, not live code state.
 
-## Counts
+## Historical Provenance Notes
 
-- Rules in the checklist: **418** (R1 to R416, plus R-ONCE and R128b). Since R417 (14 Nov) a new decision is only a line here, with no checklist row. Since 13 Nov the checklist is in the repo: `docs/foundation/owner-rules-checklist.md`. Total entries on this page as of 2026-12-10: **532** (R1–R530, plus R-ONCE and R128b; checked by `python -I docs/foundation/check.py`: missing 0, duplicated 0, on the page only 0, newer than the checklist 114).
-- By state (2026-11-23 `check.py` over all 529 entries): **KEPT 212**, **PROCESS 122**, **NOT BUILT 93**, **PARTLY 68**, **REPLACED 19**, **BROKEN 16**, **UNCLEAR 10**. (Earlier 2026-11-13 snapshot of 364 lines: KEPT 156, PROCESS 79, PARTLY 69, NOT BUILT 28, BROKEN 13, UNCLEAR 10, REPLACED 9.)
-- Section 16 holds **19** earlier owner decisions verified against raw messages on 2026-11-23 (R509 to R527, from `p10-10-19-facts-52-56` and `p9-9-49-rules-words`).
-- What each count means today: KEPT is "in the code", not "seen working" (the line says where it was also seen). PARTLY names its missing part on the line. BROKEN: the 13 are six about which download is tried first (R118, R119, R239, R269, R287, R290: the next matcher version and the ranking work), two about a hand-picked resolution (R233, R286), two about one ready-made list per episode that the app only re-orders (R-ONCE, R99), and R2, R4 and R203 (server data on the PC, made-up numbers, answers under a second). NOT BUILT: 28, of which 13 are your answers of 13 Nov midday and 7 your rulings of that morning.
-- The 10 UNCLEAR: seven aims with no single check (R157, R181, R216, R154, R178, R182, R107), two that need a look at a running app (R7, R174) and one not re-read (R319, what the updater checks). All ten are on your second confirm page (`.local/foundation-choices/choices-2.html`) since 13 Nov 13:35, each with a proposed check.
-- Not in the checklist: **7** decisions of the evening of 2026-11-12 (N1 to N7) and **3** working rules the audit proposed (W1 to W3, PROCESS).
-- The last section lists **27** points that were unclear; you ruled on all of them on 2026-11-13.
-- Section 13 holds your **54** rulings of 2026-11-13 (R279 to R332).
-- Section 14 holds your **40** answers of 2026-11-13 (R333 to R352 at midday, R353 and R354 at about 13:45, R357 at 13:28, R355 at about 15:20, R356 at about 15:40, R358 to R366 between 15:45 and 15:56 on the unattended weekend, R367 at 16:04, R371 at 16:06, R368 and R369 at 16:09, R370 at 16:10, R372 at 16:14; these times are read from the chat's own record).
-- Section 15 holds your **81** new answers of 2026-11-14 18:21 (R419 to R499); 23 more answers of that page confirm older lines and are written on them.
-
-## Sources
-
-- The living checklist: `D:/Projekty/Shiru/.local/owner-rules-checklist.md`
-- The audit of 2026-11-12: `D:/Projekty/Shiru/.local/owner-rules-audit-2026-11-12/ora-audit.md` and `ora-at-risk-rules.md`
-- Your decisions of the evening of 2026-11-12: `D:/Projekty/Shiru/.local/owner-proxy-decisions-2026-11-07.md`, entries 648 to 654
-- Three working rules proposed by the audit of the times you were right: `D:/Projekty/Shiru/.local/owner-was-right-audit-2026-11-12/owr-proposed-rules.md`
-- Memory notes were used only as leads.
+- Total verbatim entries are verified continuously by `python -I scripts/foundation/check.py` (unique `R`-IDs, zero duplicates, 100% traceability from active rule docs).
+- Historical source files from the Nov 2026 audit (checklist, audit memos, choices exports) have since been retired from `.local/` and preserved in git history.
 
 ---
 
@@ -656,6 +633,8 @@ From the file you exported from the confirm page on 2026-11-13 at 05:21 (kept as
 - **Android APK auto-updates verify the same Ed25519 `.sig` signature and SHA-512 hash as Electron before installing.** — "yes" (to: "Android Auto-Updater signing: updater.js installs APKs without Ed25519 .sig / SHA-512 checks (unlike Electron) and ignores SUPPORTS.update: false. Should we wire the same Ed25519/SHA-512 verification into Android updates?") (2026-12-17) · R535 · STATE: KEPT (implemented in `capacitor/src/main/updaterCore.js`, `capacitor/src/main/updater.js`, and `FileManager.hashDownloadedUpdate()`)
 - **Watch Together keeps automatic download of host-signed picks with ephemeral cleanup rather than showing a once-per-host trust prompt (superseding the trust-prompt clause of R155, R473, and R474).** — "keep auto-download rule" (to: "Watch Together host trust prompt: lobbyAsks.js removed the 'do you trust the host' prompt on all 3 platforms (auto-downloading signed host picks with ephemeral cleanup), while active-rules.md still requires asking once per host. Should we keep the current auto-download behavior and update the rule, or restore the once-per-host prompt?") (2026-12-17) · R536 · STATE: KEPT (`common/modules/watchTogether/lobbyAsks.js`)
 - **Remove "Copy week" from My Calendar entirely, and bring PC/Phone/TV parity for "Mark watched up to episode N", Search "Show My Anime only", 300% Volume Boost, and Match Frame Rate.** — "remove copy week enitrely / bring parity for mark watched / show my anime only / 300% volume boost / match frame rate" (2026-12-17) · R537 · STATE: KEPT (implemented across `WeekSchedulePage.svelte`, `EpisodeList.svelte`, `SearchBar.svelte`, `PlayerPage.svelte`, `PlayerTab.svelte`, `volume.js`, and `MpvPlayer.kt`)
+- **Cross-device playback handoff lives as a highlighted leading Continue Watching card (never in the PC-offline status banner); poster overlay badges must match Shiru's dark translucent poster-badge + `--current-color` theme language (`MediaSourceBadge` / `.behind-badge`) on the first try, and UI/cross-device changes must be verified live with real rendered screenshots on PC, Physical Phone, and Physical TV on the first pass (not boot-only checks).** — "one thing that irks me that the contiue on other device should be a highlighted continue watching element instead of appearing in the same place as your pc is offline and stuff" / "verifyed on physical devices? But make the badges etc fit the app theme" / "save somewhere so you would do that on the first try and not after i remind you to do so" (2026-12-19) · R538 · STATE: KEPT (written in `CLAUDE.md`, `docs/03 - Design System/Design Canvas.md`, and `docs/05 - Rules & State/Rules/UI, Schedule & Library Rules.md`)
+- **Remove the disabled "Watch online" placeholder and retire the R440 Settings tab-rename proposal, while keeping the 5 unused upstream Svelte files (R182).** — "no remove all of things like that" (on R440) / "i guess we dont need placeholder anymore so remove this and the online funcionality" (on R293/R433/R427 Watch online placeholder) / "keep i guess" (on R182) (2026-12-19) · R539 · STATE: KEPT (removed disabled "Watch online" placeholder from `ShowContextMenu.svelte` & `TorrentCard.svelte`, updated `show-menu-order-selftest.mjs`, retired R440 from active rules & `Open Work.md`, kept R182)
 - **The reason a finished download is not shared is shown on click or press everywhere, like the countdown line.** — your pick on the confirm page: "Shown on click or press everywhere, like the countdown line (your 12 Nov rule: every hover-only text gets click / press / Enter)." (2026-11-13) · R323 · STATE: KEPT (on the app's main line since 13 Nov: a click or Enter on the status word of a finished download shows why it is not shared, on a PC too; seen in a built app. Not seen: that the row itself stays as it is for that click, which a test covers)
 - **On Home with large cards, the large cards and the rows of small cards each keep their own size.** — your pick on the confirm page: "No, each kind keeps its size." (2026-11-13) · R324 · STATE: KEPT (read in the code on 13 Nov; measured in a built app on 12 Nov)
 - **A file only played from the release window is recorded in the Library too. On the open-work list; built when you pick it.** — your pick on the confirm page: "Yes, on the open list; built when you pick it." (2026-11-13) · R325 · STATE: NOT BUILT
@@ -1085,6 +1064,10 @@ You ruled on all 27 on 2026-11-13; each point below ends with the number of your
 25. **Approvals stamped as yours.** Under R1 the audit found 77 comparison rows passing on an approval marked "by: owner" that rests on your 11-06 delegation ("Can you read and approve them for me…"), used for a version made on 11-12. **→ Ruled: R303.**
 26. **Rules that rest on a relay.** For R21, R38 (one of its three answers), R39, R59, R62 (its "okay than do it"), R91, R98 and the pop-up half of R99 the checklist's quote was not found in your raw messages. **→ Ruled: R304.**
 27. **Four evening answers recorded only in summary.** N2, N4, N5 and N6 come from the work log of 2026-11-12, which gives few or none of your exact words. **→ Ruled: R305.**
+
+### 2026-12-20
+
+- **R21 (Always check, never guess):** *"can you actually ggo and see how it was like before and not just fucking guress"* / *"can you permeamently add yo your rules to also ways check and not guess"* (2026-12-20). Always inspect actual source files, git history, and live/computed state before diagnosing or editing — never guess.
 
 ---
 

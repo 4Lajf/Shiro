@@ -3,6 +3,11 @@
  * so labels, values, and ordering stay consistent from a single source of truth.
  */
 
+export const LOGO_LANG_OPTIONS = Object.freeze([
+  { value: 'japanese', label: 'Japanese' },
+  { value: 'english', label: 'English' }
+])
+
 export const SUBTITLE_LANGUAGE_OPTIONS = Object.freeze([
   { value: '', label: 'None' },
   { value: 'eng', label: 'English' },

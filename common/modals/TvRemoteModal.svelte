@@ -1,39 +1,73 @@
 <script>
   import { onMount, tick } from 'svelte'
   import {
-    X, Cast, RefreshCw, Send,
+    X, Cast, RefreshCw, Send, Upload, KeyRound, FileJson, Type, Keyboard,
     ChevronUp, ChevronDown, ChevronLeft, ChevronRight,
     Undo2, House, Menu,
     Rewind, FastForward, Play, Pause, SkipBack, SkipForward, Square,
     Minus, Plus, VolumeX, Captions, AudioLines
   } from 'lucide-svelte'
+  import { toast } from 'svelte-sonner'
   import { settings } from '@/modules/settings.js'
+  import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
+  import { subRx, bytesToBase64 } from '@/modules/util.js'
   import { page, registerBackOverlay } from '@/modules/navigation.js'
+  import { escapePopover } from '@/modules/lib/popover.js'
   import { nowPlaying } from '@/components/MediaHandler.svelte'
-  import { refreshRemoteDevices } from '@/modules/remoteServer/client.js'
+  import { refreshRemoteDevices, remoteHandoffState } from '@/modules/remoteServer/client.js'
+  import { remoteHostStatus } from '@/modules/remoteServer/hostBridge.js'
   import {
     tvRemoteOpen, tvCastBrowseMode, tvCastTargetId, onlineTvDevices,
     castToTv, handoffPlaybackToDevice, localPlaybackSnapshot
   } from '@/modules/remoteServer/tvCast.js'
+  import OnlineSubtitleSearch from '@/components/OnlineSubtitleSearch.svelte'
   import { scrimFade, modalPop } from '@/modules/motion.js'
 
   let busy = false
   let refreshing = false
+  let activeTab = 'remote'
   let shellEl = null
   let previousFocus = null
   let wasOpen = false
+
+  // Send-to-TV state
+  let subFileInput = null
+  let backupFileInput = null
+  let fontFileInput = null
+  let subDropOver = false
+  let sendingDrop = false
+  let pasteTextDraft = ''
+  let extUrlDraft = ''
+  let saveSubSidecar = true
 
   $: targetList = $onlineTvDevices || []
   $: connected = targetList.length > 0
   $: selectedId = targetList.some((d) => d.deviceId === $tvCastTargetId) ? $tvCastTargetId : (targetList[0]?.deviceId || '')
   $: selectedTv = targetList.find((d) => d.deviceId === selectedId) || null
   $: seekSec = Number($settings?.playerSeek) || 5
+  $: hasLocalSubKeys = Boolean(($settings?.jimakuApiKey || '').trim() || ($settings?.subdlApiKey || '').trim())
+  $: activeRemoteEpisodeId = $localPlaybackSnapshot?.remoteEpisodeId || ''
 
   // What "Send to TV" hands over: the local player first, else the last thing opened.
   $: snapMedia = $localPlaybackSnapshot?.media?.id ? $localPlaybackSnapshot.media : null
   $: sendMedia = snapMedia || ($nowPlaying?.media?.id ? $nowPlaying.media : null)
   $: sendEp = snapMedia ? ($localPlaybackSnapshot?.episode ?? null) : ($nowPlaying?.episode ?? null)
   $: sendTitle = sendMedia ? (sendMedia.title?.userPreferred || sendMedia.title?.romaji || 'Current episode') : ''
+
+  // Detect what the connected TV is currently playing so Online Subtitles search pre-fills automatically.
+  $: liveHandoff = (() => {
+    const candidates = [$remoteHandoffState, $remoteHostStatus?.handoff].filter((h) => h && (h.mediaId || h.title))
+    if (!candidates.length) return null
+    const exactTv = candidates.find((h) => selectedId && h.deviceId === selectedId)
+    if (exactTv) return exactTv
+    const anyTv = candidates.find((h) => h.deviceKind === 'tv')
+    return anyTv || candidates[0]
+  })()
+  $: tvSubTitle = liveHandoff?.title || (sendMedia ? (sendMedia.title?.romaji || sendMedia.title?.english || sendMedia.title?.userPreferred || '') : '')
+  $: tvSubEpisode = liveHandoff?.episode != null ? liveHandoff.episode : sendEp
+  $: tvSubAnilistId = liveHandoff?.mediaId || sendMedia?.id || null
+  $: tvSubRemoteEpisodeId = liveHandoff?.remoteEpisodeId || activeRemoteEpisodeId || ''
 
   $: if ($tvRemoteOpen && !wasOpen) {
     wasOpen = true
@@ -56,6 +90,11 @@
   onMount(() => {
     const onKeyDown = (e) => {
       if (e.key === 'Escape' && $tvRemoteOpen) {
+        if (escapePopover()) {
+          e.preventDefault()
+          e.stopImmediatePropagation()
+          return
+        }
         e.preventDefault()
         e.stopImmediatePropagation()
         close()
@@ -64,6 +103,7 @@
     window.addEventListener('keydown', onKeyDown, true)
     const unregBack = registerBackOverlay(() => {
       if (!$tvRemoteOpen) return false
+      if (escapePopover()) return true
       close()
       return true
     })
@@ -110,6 +150,166 @@
       busy = false
     }
   }
+
+  async function pushSubtitleFile (file) {
+    if (!file || !connected || sendingDrop) return
+    if (!subRx.test(file.name)) {
+      toast.error('Unsupported subtitle file', { description: 'Choose an .ass, .ssa, .srt, .vtt, .sub, or .txt file.' })
+      return
+    }
+    if (file.size > 6 * 1024 * 1024) {
+      toast.error('Subtitle file is too large', { description: 'Maximum size is 6 MB.' })
+      return
+    }
+    sendingDrop = true
+    try {
+      const content = await file.text()
+      if (!content?.trim()) {
+        toast.error('Subtitle file is empty')
+        return
+      }
+      const res = await castToTv('addSubtitle', {
+        name: file.name,
+        content,
+        ...(saveSubSidecar && tvSubRemoteEpisodeId ? { saveSidecar: true, remoteEpisodeId: tvSubRemoteEpisodeId } : {})
+      }, selectedId)
+      if (res?.ok) {
+        toast.success(`Sent "${file.name}" to ${selectedTv?.deviceName || 'TV'}`, {
+          description: res.savedSidecar ? 'Loaded on TV and saved next to the episode on PC.' : 'Loaded into the TV player.'
+        })
+      }
+    } finally {
+      sendingDrop = false
+    }
+  }
+
+  async function pushOnlineSubtitleToTv ({ content, filename, asSecondary = false }) {
+    if (!content || !connected) return
+    const subName = filename || 'Online.srt'
+    const res = await castToTv('addSubtitle', {
+      name: subName,
+      content,
+      ...(asSecondary ? { asSecondary: true } : {}),
+      ...(saveSubSidecar && tvSubRemoteEpisodeId ? { saveSidecar: true, remoteEpisodeId: tvSubRemoteEpisodeId } : {})
+    }, selectedId)
+    if (res?.ok) {
+      const label = asSecondary ? 'Dual subtitle' : 'Subtitle'
+      toast.success(`${label} sent to ${selectedTv?.deviceName || 'TV'}`, {
+        description: res.savedSidecar ? `${subName} (also saved next to episode on PC)` : subName
+      })
+    }
+  }
+
+  async function handleSubFileChange (e) {
+    const file = e?.currentTarget?.files?.[0]
+    if (e?.currentTarget) e.currentTarget.value = ''
+    if (file) await pushSubtitleFile(file)
+  }
+
+  function handleSubDrop (e) {
+    e.preventDefault()
+    subDropOver = false
+    const file = e?.dataTransfer?.files?.[0]
+    if (file) pushSubtitleFile(file)
+  }
+
+  async function sendPasteText (submit = false) {
+    if (!connected || sendingDrop) return
+    const text = pasteTextDraft
+    if (!text) {
+      toast.info('Type or paste some text first')
+      return
+    }
+    sendingDrop = true
+    try {
+      const res = await castToTv('pasteText', { text, submit }, selectedId)
+      if (res?.ok) {
+        toast.success(`Sent text to ${selectedTv?.deviceName || 'TV'}`)
+        pasteTextDraft = ''
+      }
+    } finally {
+      sendingDrop = false
+    }
+  }
+
+  async function pushLocalSubtitleKeys () {
+    if (!connected || sendingDrop || !hasLocalSubKeys) return
+    sendingDrop = true
+    try {
+      const payload = {}
+      if (($settings?.jimakuApiKey || '').trim()) payload.jimakuApiKey = $settings.jimakuApiKey.trim()
+      if (($settings?.subdlApiKey || '').trim()) payload.subdlApiKey = $settings.subdlApiKey.trim()
+      const res = await castToTv('importConfig', payload, selectedId)
+      if (res?.ok) {
+        toast.success(`Subtitle API keys sent to ${selectedTv?.deviceName || 'TV'}`)
+      }
+    } finally {
+      sendingDrop = false
+    }
+  }
+
+  async function sendExtensionSource () {
+    if (!connected || sendingDrop) return
+    const src = extUrlDraft.trim()
+    if (!src) return
+    sendingDrop = true
+    try {
+      const res = await castToTv('importConfig', { extensionSource: src }, selectedId)
+      if (res?.ok) {
+        extUrlDraft = ''
+        toast.success(`Extension source sent to ${selectedTv?.deviceName || 'TV'}`)
+      }
+    } finally {
+      sendingDrop = false
+    }
+  }
+
+  async function handleBackupFileChange (e) {
+    const file = e?.currentTarget?.files?.[0]
+    if (e?.currentTarget) e.currentTarget.value = ''
+    if (!file || !connected || sendingDrop) return
+    sendingDrop = true
+    try {
+      const parsed = JSON.parse(await file.text())
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        toast.error('Choose a valid Shiru settings .json backup file')
+        return
+      }
+      const res = await castToTv('importConfig', { settingsBackup: parsed }, selectedId)
+      if (res?.ok) {
+        toast.success(`Settings backup sent to ${selectedTv?.deviceName || 'TV'}`)
+      }
+    } catch {
+      toast.error('Choose a valid Shiru settings .json backup file')
+    } finally {
+      sendingDrop = false
+    }
+  }
+
+  async function handleFontFileChange (e) {
+    const file = e?.currentTarget?.files?.[0]
+    if (e?.currentTarget) e.currentTarget.value = ''
+    if (!file || !connected || sendingDrop) return
+    if (!/\.(ttf|otf|ttc)$/i.test(file.name)) {
+      toast.error('Choose a .ttf, .otf, or .ttc font file')
+      return
+    }
+    if (file.size > 6 * 1024 * 1024) {
+      toast.error('Font file is larger than 6 MB')
+      return
+    }
+    sendingDrop = true
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      const fontBase64 = bytesToBase64(bytes)
+      const res = await castToTv('importConfig', { fontName: file.name, fontBase64 }, selectedId)
+      if (res?.ok) {
+        toast.success(`Font "${file.name}" sent to ${selectedTv?.deviceName || 'TV'}`)
+      }
+    } finally {
+      sendingDrop = false
+    }
+  }
 </script>
 
 {#if $tvRemoteOpen}
@@ -123,6 +323,7 @@
     <div
       class='rm-shell'
       class:is-offline={!connected}
+      class:is-wide-tab={activeTab === 'subtitles'}
       role='dialog'
       aria-modal='true'
       aria-label='TV Remote'
@@ -136,12 +337,24 @@
           <span class='rm-led' data-state={connected ? 'on' : 'off'} aria-hidden='true' />
           <span class='rm-tv-name'>{selectedTv?.deviceName || 'No TV connected'}</span>
         </div>
-        <button type='button' class='rm-cast-pill' title='Browse & Cast' disabled={!connected} on:click={openBrowseAndCast}>
+        {#if activeTab === 'subtitles'}
+          <button
+            type='button'
+            class='ui-btn ui-btn-quiet rm-head-upload'
+            aria-label='Choose local subtitle file'
+            disabled={!connected || sendingDrop}
+            on:click={() => subFileInput?.click()}
+          >
+            <Upload size='15' strokeWidth='2.2' />
+            <span>Local file</span>
+          </button>
+        {/if}
+        <button type='button' class='ui-btn ui-btn-quiet rm-cast-pill' title='Browse & Cast' disabled={!connected} on:click={openBrowseAndCast}>
           <Cast size='16' strokeWidth='2.2' />
           <span>Browse & Cast</span>
         </button>
-        <button type='button' class='rm-close' aria-label='Close' title='Close' on:click={close}>
-          <X size='20' strokeWidth='2.4' />
+        <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon rm-close' aria-label='Close' title='Close' on:click={close}>
+          <X size='20' strokeWidth='2.3' />
         </button>
       </header>
 
@@ -152,7 +365,7 @@
               type='button'
               role='radio'
               aria-checked={dev.deviceId === selectedId}
-              class='rm-target'
+              class='ui-tab rm-target'
               class:active={dev.deviceId === selectedId}
               on:click={() => selectTarget(dev.deviceId)}
             >{dev.deviceName}</button>
@@ -160,23 +373,51 @@
         </div>
       {/if}
 
+      <div class='ui-seg rm-mode-tabs' role='tablist' aria-label='TV Remote mode'>
+        <button
+          type='button'
+          role='tab'
+          class='ui-seg-btn rm-mode-btn'
+          class:active={activeTab === 'remote'}
+          aria-selected={activeTab === 'remote'}
+          on:click={() => { activeTab = 'remote' }}
+        >Remote</button>
+        <button
+          type='button'
+          role='tab'
+          class='ui-seg-btn rm-mode-btn'
+          class:active={activeTab === 'subtitles'}
+          aria-selected={activeTab === 'subtitles'}
+          on:click={() => { activeTab = 'subtitles' }}
+        >Subtitles</button>
+        <button
+          type='button'
+          role='tab'
+          class='ui-seg-btn rm-mode-btn'
+          class:active={activeTab === 'send'}
+          aria-selected={activeTab === 'send'}
+          on:click={() => { activeTab = 'send' }}
+        >Send</button>
+      </div>
+
       <!-- Context / now playing strip -->
       {#if !connected}
         <div class='rm-context rm-empty'>
           <div class='rm-empty-copy'>
             <div class='rm-empty-hint'>Open Shiru on your TV, then refresh.</div>
           </div>
-          <button type='button' class='rm-refresh' title='Refresh' aria-label='Refresh' disabled={refreshing} on:click={refresh}>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon rm-refresh' title='Refresh' aria-label='Refresh' disabled={refreshing} on:click={refresh}>
             <RefreshCw size='16' strokeWidth='2.2' />
           </button>
         </div>
-      {:else if sendMedia}
-        <button type='button' class='rm-context rm-send' disabled={busy} on:click={sendCurrentEpisode}>
+      {:else if activeTab === 'remote' && sendMedia}
+        <button type='button' class='ui-btn ui-btn-quiet rm-context rm-send' disabled={busy} on:click={sendCurrentEpisode}>
           <Send size='16' strokeWidth='2.2' />
           <span class='rm-send-label'>Send to TV: {sendTitle}{#if sendEp != null} · Ep {sendEp}{/if}</span>
         </button>
       {/if}
 
+      {#if activeTab === 'remote'}
       <div class='rm-body'>
         <!-- D-pad + OK -->
         <div class='rm-dpad' role='group' aria-label='Direction pad'>
@@ -187,49 +428,184 @@
           <button type='button' class='rm-ok' title='OK' aria-label='OK' disabled={!connected} on:click={() => dpad('ok')}>OK</button>
         </div>
 
-        <!-- System navigation -->
-        <div class='rm-grid3' role='group' aria-label='Navigation'>
-          <button type='button' class='rm-key' title='Back' aria-label='Back' disabled={!connected} on:click={() => dpad('back')}><Undo2 size='21' strokeWidth='2.2' /></button>
-          <button type='button' class='rm-key' title='Home' aria-label='Home' disabled={!connected} on:click={() => dpad('home')}><House size='21' strokeWidth='2.2' /></button>
-          <button type='button' class='rm-key' title='Menu' aria-label='Menu' disabled={!connected} on:click={() => dpad('menu')}><Menu size='21' strokeWidth='2.2' /></button>
-        </div>
+        <div class='rm-controls-col'>
+          <!-- System navigation -->
+          <div class='rm-grid3' role='group' aria-label='Navigation'>
+            <button type='button' class='rm-key' title='Back' aria-label='Back' disabled={!connected} on:click={() => dpad('back')}><Undo2 size='21' strokeWidth='2.2' /></button>
+            <button type='button' class='rm-key' title='Home' aria-label='Home' disabled={!connected} on:click={() => dpad('home')}><House size='21' strokeWidth='2.2' /></button>
+            <button type='button' class='rm-key' title='Menu' aria-label='Menu' disabled={!connected} on:click={() => dpad('menu')}><Menu size='21' strokeWidth='2.2' /></button>
+          </div>
 
-        <!-- Media transport -->
-        <div class='rm-transport' role='group' aria-label='Playback'>
-          <div class='rm-grid3'>
-            <button type='button' class='rm-key' title='Rewind {seekSec}s' aria-label='Rewind {seekSec}s' disabled={!connected} on:click={() => send('seekRelative', { delta: -seekSec })}><Rewind size='21' fill='currentColor' /></button>
-            <button type='button' class='rm-key rm-play' title='Play / Pause' aria-label='Play / Pause' disabled={!connected} on:click={() => send('toggle')}>
-              <span class='rm-pp' aria-hidden='true'><Play size='22' fill='currentColor' /><Pause size='22' fill='currentColor' /></span>
-            </button>
-            <button type='button' class='rm-key' title='Forward {seekSec}s' aria-label='Forward {seekSec}s' disabled={!connected} on:click={() => send('seekRelative', { delta: seekSec })}><FastForward size='21' fill='currentColor' /></button>
-          </div>
-          <div class='rm-grid3'>
-            <button type='button' class='rm-chip' title='Previous Episode' aria-label='Previous Episode' disabled={!connected} on:click={() => send('prev')}><SkipBack size='17' fill='currentColor' /></button>
-            <button type='button' class='rm-chip' title='Stop Playback' aria-label='Stop Playback' disabled={!connected} on:click={() => send('stop')}><Square size='14' fill='currentColor' /></button>
-            <button type='button' class='rm-chip' title='Next Episode' aria-label='Next Episode' disabled={!connected} on:click={() => send('next')}><SkipForward size='17' fill='currentColor' /></button>
-          </div>
-        </div>
-
-        <!-- Hardware row: track keys flank the volume rocker -->
-        <div class='rm-hw' role='group' aria-label='Volume and tracks'>
-          <div class='rm-hw-slot'>
-            <button type='button' class='rm-key' title='Subtitles' aria-label='Subtitles' disabled={!connected} on:click={() => send('subtitles')}><Captions size='21' strokeWidth='2.2' /></button>
-            <span class='rm-cap' aria-hidden='true'>Subtitles</span>
-          </div>
-          <div class='rm-hw-slot'>
-            <div class='rm-rocker'>
-              <button type='button' title='Volume Down' aria-label='Volume Down' disabled={!connected} on:click={() => send('volume', { delta: -10 })}><Minus size='20' strokeWidth='2.6' /></button>
-              <button type='button' class='rm-mute' title='Mute / Unmute' aria-label='Mute / Unmute' disabled={!connected} on:click={() => send('mute')}><VolumeX size='18' strokeWidth='2.2' /></button>
-              <button type='button' title='Volume Up' aria-label='Volume Up' disabled={!connected} on:click={() => send('volume', { delta: 10 })}><Plus size='20' strokeWidth='2.6' /></button>
+          <!-- Media transport -->
+          <div class='rm-transport' role='group' aria-label='Playback'>
+            <div class='rm-grid3'>
+              <button type='button' class='rm-key' title='Rewind {seekSec}s' aria-label='Rewind {seekSec}s' disabled={!connected} on:click={() => send('seekRelative', { delta: -seekSec })}><Rewind size='21' fill='currentColor' /></button>
+              <button type='button' class='rm-key rm-play' title='Play / Pause' aria-label='Play / Pause' disabled={!connected} on:click={() => send('toggle')}>
+                <span class='rm-pp' aria-hidden='true'><Play size='22' fill='currentColor' /><Pause size='22' fill='currentColor' /></span>
+              </button>
+              <button type='button' class='rm-key' title='Forward {seekSec}s' aria-label='Forward {seekSec}s' disabled={!connected} on:click={() => send('seekRelative', { delta: seekSec })}><FastForward size='21' fill='currentColor' /></button>
             </div>
-            <span class='rm-cap' aria-hidden='true'>Volume</span>
+            <div class='rm-grid3'>
+              <button type='button' class='ui-btn ui-btn-quiet rm-chip' title='Previous Episode' aria-label='Previous Episode' disabled={!connected} on:click={() => send('prev')}><SkipBack size='17' fill='currentColor' /></button>
+              <button type='button' class='ui-btn ui-btn-quiet rm-chip' title='Stop Playback' aria-label='Stop Playback' disabled={!connected} on:click={() => send('stop')}><Square size='14' fill='currentColor' /></button>
+              <button type='button' class='ui-btn ui-btn-quiet rm-chip' title='Next Episode' aria-label='Next Episode' disabled={!connected} on:click={() => send('next')}><SkipForward size='17' fill='currentColor' /></button>
+            </div>
           </div>
-          <div class='rm-hw-slot'>
-            <button type='button' class='rm-key' title='Audio Track' aria-label='Audio Track' disabled={!connected} on:click={() => send('audioTrack')}><AudioLines size='21' strokeWidth='2.2' /></button>
-            <span class='rm-cap' aria-hidden='true'>Audio</span>
+
+          <!-- Hardware row: track keys flank the volume rocker -->
+          <div class='rm-hw' role='group' aria-label='Volume and tracks'>
+            <div class='rm-hw-slot'>
+              <button type='button' class='rm-key' title='Subtitles' aria-label='Subtitles' disabled={!connected} on:click={() => send('subtitles')}><Captions size='21' strokeWidth='2.2' /></button>
+              <span class='rm-cap' aria-hidden='true'>Subtitles</span>
+            </div>
+            <div class='rm-hw-slot'>
+              <div class='rm-rocker'>
+                <button type='button' title='Volume Down' aria-label='Volume Down' disabled={!connected} on:click={() => send('volume', { delta: -10 })}><Minus size='20' strokeWidth='2.6' /></button>
+                <button type='button' class='rm-mute' title='Mute / Unmute' aria-label='Mute / Unmute' disabled={!connected} on:click={() => send('mute')}><VolumeX size='18' strokeWidth='2.2' /></button>
+                <button type='button' title='Volume Up' aria-label='Volume Up' disabled={!connected} on:click={() => send('volume', { delta: 10 })}><Plus size='20' strokeWidth='2.6' /></button>
+              </div>
+              <span class='rm-cap' aria-hidden='true'>Volume</span>
+            </div>
+            <div class='rm-hw-slot'>
+              <button type='button' class='rm-key' title='Audio Track' aria-label='Audio Track' disabled={!connected} on:click={() => send('audioTrack')}><AudioLines size='21' strokeWidth='2.2' /></button>
+              <span class='rm-cap' aria-hidden='true'>Audio</span>
+            </div>
           </div>
         </div>
       </div>
+      {:else if activeTab === 'subtitles'}
+      <div class='rm-sub-panel'>
+        <input type='file' accept='.ass,.ssa,.srt,.vtt,.sub,.txt' class='d-none' bind:this={subFileInput} on:change={handleSubFileChange} />
+
+        {#if (connected && liveHandoff?.title) || tvSubRemoteEpisodeId}
+          <div class='rm-sub-context' class:is-now-playing-only={!tvSubRemoteEpisodeId}>
+            {#if connected && liveHandoff?.title}
+              <div class='rm-now-playing'>
+                <span class='rm-led' data-state='on' aria-hidden='true' />
+                <span class='rm-now-playing-text'>
+                  Playing on TV: {liveHandoff.title}{liveHandoff.episode != null ? ` · Ep ${liveHandoff.episode}` : ''}
+                </span>
+              </div>
+            {/if}
+            {#if tvSubRemoteEpisodeId}
+              <label class='rm-check-row rm-sidecar-toggle'>
+                <input type='checkbox' bind:checked={saveSubSidecar} disabled={!connected} />
+                <span>Save on PC</span>
+              </label>
+            {/if}
+          </div>
+        {/if}
+
+        <div class='rm-sub-body'>
+          <OnlineSubtitleSearch
+            mode='remote'
+            targetLabel={selectedTv?.deviceName || 'TV'}
+            initialTitle={tvSubTitle}
+            initialEpisode={tvSubEpisode}
+            initialAnilistId={tvSubAnilistId}
+            disabled={!connected}
+            showOfflineNotice={false}
+            autoSearch={Boolean(tvSubTitle || tvSubAnilistId)}
+            onApply={pushOnlineSubtitleToTv}
+          />
+        </div>
+
+        <!-- Compact local subtitle file drop / picker strip -->
+        <div
+          class='rm-sub-footer'
+          class:is-over={subDropOver}
+          class:is-disabled={!connected}
+          role='region'
+          aria-label='Upload local subtitle file'
+          on:dragenter|preventDefault={() => { subDropOver = true }}
+          on:dragover|preventDefault={() => { subDropOver = true }}
+          on:dragleave={() => { subDropOver = false }}
+          on:drop={handleSubDrop}
+        >
+          <div class='rm-sub-footer-copy'>
+            <Upload size='15' strokeWidth='2.1' />
+            <div class='rm-sub-footer-text'>
+              <span class='rm-sub-footer-title'>Local subtitle file</span>
+              <span class='rm-sub-footer-hint'>{SUPPORTS.isAndroid || $phoneLayout ? 'Choose .ass, .srt, or .vtt' : 'Drop or choose .ass, .srt, or .vtt'}</span>
+            </div>
+          </div>
+          <button
+            type='button'
+            class='ui-btn ui-btn-quiet ui-btn-sm rm-sub-upload-btn'
+            disabled={!connected || sendingDrop}
+            on:click={() => subFileInput?.click()}
+          >
+            <span>{sendingDrop ? 'Sending...' : 'Choose file'}</span>
+          </button>
+        </div>
+      </div>
+      {:else}
+      <div class='rm-send-panel' class:is-disabled={!connected}>
+        <input type='file' accept='.json,application/json' class='d-none' bind:this={backupFileInput} on:change={handleBackupFileChange} />
+        <input type='file' accept='.ttf,.otf,.ttc' class='d-none' bind:this={fontFileInput} on:change={handleFontFileChange} />
+
+        <!-- Type or paste text on TV -->
+        <div class='rm-card'>
+          <div class='rm-card-head'>
+            <Keyboard size='16' strokeWidth='2.2' />
+            <span>Type or paste on TV</span>
+          </div>
+          <input
+            type='text'
+            class='ui-input rm-text-input'
+            placeholder='Search term, URL, lobby code, or API key'
+            disabled={!connected || sendingDrop}
+            bind:value={pasteTextDraft}
+            on:keydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); sendPasteText(true) } }}
+          />
+          <div class='rm-btn-pair'>
+            <button type='button' class='ui-btn ui-btn-ghost' disabled={!connected || sendingDrop || !pasteTextDraft} on:click={() => sendPasteText(false)}>
+              <span>Paste</span>
+            </button>
+            <button type='button' class='ui-btn ui-btn-quiet' disabled={!connected || sendingDrop || !pasteTextDraft} on:click={() => sendPasteText(true)}>
+              <span>Paste &amp; Enter</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Keys, extension URL, settings backup & Android TV font -->
+        <div class='rm-card'>
+          <div class='rm-card-head'>
+            <KeyRound size='16' strokeWidth='2.2' />
+            <span>Keys, extensions &amp; files</span>
+          </div>
+          {#if hasLocalSubKeys}
+            <button type='button' class='ui-btn ui-btn-quiet rm-full-btn' disabled={!connected || sendingDrop} on:click={pushLocalSubtitleKeys}>
+              <KeyRound size='15' strokeWidth='2.2' />
+              <span>Sync Subtitle API Keys to TV</span>
+            </button>
+          {/if}
+          <div class='rm-inline-row'>
+            <input
+              type='text'
+              class='ui-input rm-text-input'
+              placeholder='Extension URL (gh:user/repo)'
+              disabled={!connected || sendingDrop}
+              bind:value={extUrlDraft}
+              on:keydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); sendExtensionSource() } }}
+            />
+            <button type='button' class='ui-btn ui-btn-quiet rm-inline-btn' disabled={!connected || sendingDrop || !extUrlDraft.trim()} on:click={sendExtensionSource}>
+              <span>Add</span>
+            </button>
+          </div>
+          <div class='rm-btn-pair'>
+            <button type='button' class='ui-btn ui-btn-quiet' disabled={!connected || sendingDrop} on:click={() => backupFileInput?.click()}>
+              <FileJson size='15' strokeWidth='2.1' />
+              <span>Settings .json</span>
+            </button>
+            <button type='button' class='ui-btn ui-btn-quiet' disabled={!connected || sendingDrop} on:click={() => fontFileInput?.click()}>
+              <Type size='15' strokeWidth='2.1' />
+              <span>TV Font</span>
+            </button>
+          </div>
+        </div>
+      </div>
+      {/if}
     </div>
   </div>
 {/if}
@@ -237,17 +613,17 @@
 <style>
   /* ---------- Tokens (follow the theme: Dark, AMOLED, phone surfaces) ---------- */
   .rm-scrim {
-    --rm-bg: var(--phone-bg, hsl(var(--dark-color-hsl)));
-    --rm-shell: hsl(var(--dark-color-light-hsl));
-    --rm-key: var(--phone-surface-2, hsl(var(--dark-color-very-light-hsl)));
-    --rm-key-press: var(--gray-color-light);
-    --rm-well: hsl(var(--dark-color-hsl));
-    --rm-edge: hsla(var(--white-color-hsl), 0.08);
-    --rm-edge-strong: hsla(var(--white-color-hsl), 0.14);
-    --rm-ink: hsla(var(--white-color-hsl), 0.94);
-    --rm-ink-dim: hsla(var(--white-color-hsl), 0.58);
-    --rm-face: hsl(var(--white-color-hsl));
-    --rm-face-ink: hsl(var(--dark-color-hsl));
+    --rm-bg: var(--phone-bg, var(--surface-canvas));
+    --rm-shell: var(--surface-card);
+    --rm-key: var(--phone-surface-2, var(--surface-control));
+    --rm-key-press: var(--surface-hover);
+    --rm-well: var(--surface-canvas);
+    --rm-edge: var(--hairline-subtle);
+    --rm-edge-strong: var(--hairline-control);
+    --rm-ink: var(--ink-control);
+    --rm-ink-dim: var(--ink-muted);
+    --rm-face: var(--ink-strong);
+    --rm-face-ink: var(--ink-on-light);
     --rm-face-press: hsla(var(--white-color-hsl), 0.74);
     --rm-led-on: var(--completed-color);
     --rm-led-off: hsla(var(--white-color-hsl), 0.26);
@@ -268,7 +644,8 @@
     left: 0;
     width: 100%;
     height: 100vh;
-    z-index: 1050;
+    z-index: 12000;
+    pointer-events: auto;
     display: flex;
     align-items: stretch;
     justify-content: center;
@@ -295,8 +672,9 @@
     height: 100%;
     padding:
       calc(var(--safe-area-top, env(safe-area-inset-top, 0px)) + 10px)
-      16px
-      calc(max(var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)), var(--safe-area-navigation-bottom, 0px)) + 16px);
+      max(16px, var(--safe-area-right, env(safe-area-inset-right, 0px)))
+      calc(max(var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)), var(--safe-area-navigation-bottom, 0px)) + 16px)
+      max(16px, var(--safe-area-left, env(safe-area-inset-left, 0px)));
     background: var(--rm-bg);
     color: var(--rm-ink);
     overflow-x: hidden;
@@ -306,7 +684,7 @@
     user-select: none;
   }
 
-  .rm-shell button {
+  .rm-shell button:not(.ui-btn):not(.ui-tab):not(.ui-seg-btn) {
     appearance: none;
     margin: 0;
     padding: 0;
@@ -318,10 +696,11 @@
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
   }
-  .rm-shell button:disabled { cursor: default; }
-  :global(:root:not(.tv):not(.gamepad-nav)) .rm-shell button:focus-visible {
-    outline: 2px solid var(--white-color);
-    outline-offset: 2px;
+  .rm-shell button:not(.ui-btn):not(.ui-tab):not(.ui-seg-btn):disabled { cursor: default; }
+  :global(:root:not(.tv):not(.gamepad-nav)) .rm-shell button:not(.ui-btn):not(.ui-tab):not(.ui-seg-btn):focus-visible {
+    background: var(--surface-hover);
+    color: var(--ink-strong);
+    outline: none;
     box-shadow: none !important;
   }
 
@@ -353,7 +732,7 @@
   .rm-tv-name {
     font-size: 15px;
     line-height: 20px;
-    font-weight: 600;
+    font-weight: 700;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -361,38 +740,26 @@
   .is-offline .rm-tv-name { color: var(--rm-ink-dim); font-weight: 500; }
 
   .rm-cast-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    height: 36px;
-    padding: 0 14px 0 12px !important;
     flex-shrink: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0 !important;
-    background: var(--rm-key) !important;
-    font-size: 13px;
-    font-weight: 600;
-    white-space: nowrap;
-    transition: background-color var(--rm-tap) ease, transform var(--rm-tap) ease;
+    --ui-btn-height: 36px;
+    --ui-btn-px: 12px;
+    --ui-btn-gap: 7px;
+    --ui-btn-font-size: 13px;
+    --ui-btn-font-weight: 600;
   }
-  .rm-cast-pill:active:not(:disabled) { transform: scale(0.96); background: var(--rm-key-press) !important; }
-  .rm-cast-pill:disabled { opacity: 0.38; }
+  .rm-head-upload {
+    display: none;
+    flex-shrink: 0;
+    --ui-btn-height: 36px;
+    --ui-btn-px: 11px;
+    --ui-btn-gap: 6px;
+    --ui-btn-font-size: 12.5px;
+    --ui-btn-font-weight: 600;
+  }
 
   .rm-close {
-    width: 40px;
-    height: 40px;
     flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: var(--base-border-radius, 0.4rem);
-    color: var(--rm-ink-dim) !important;
-    transition: background-color var(--rm-tap) ease, color var(--rm-tap) ease, transform var(--rm-tap) ease;
-  }
-  .rm-close:active { transform: scale(0.92); background: var(--rm-key) !important; color: var(--rm-ink) !important; }
-  @media (hover: hover) {
-    :global(:root:not(.tv):not(.gamepad-nav)) .rm-close:hover { background: var(--rm-key) !important; color: var(--rm-ink) !important; }
-    :global(:root:not(.tv):not(.gamepad-nav)) .rm-cast-pill:hover:not(:disabled) { background: var(--rm-key-press) !important; }
+    --ui-btn-height: 40px;
   }
 
   /* ---------- TV switcher ---------- */
@@ -407,45 +774,233 @@
   }
   .rm-targets::-webkit-scrollbar { display: none; }
   .rm-target {
-    height: 36px;
-    min-height: 36px;
-    padding: 0 12px !important;
+    --ui-tab-height: 36px;
     flex-shrink: 0;
+    padding: 0 12px;
+    font-size: 12.5px;
+  }
+
+  /* ---------- Mode switcher (Remote / Subtitles / Send) ---------- */
+  .rm-mode-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+    flex-shrink: 0;
+    background: var(--phone-surface-1, var(--surface-card));
+  }
+  .rm-mode-btn {
+    width: 100%;
+    justify-content: center;
+    --ui-seg-height: 36px;
+    min-height: 36px;
+    font-size: 13px;
+  }
+
+  /* ---------- Send to TV panel ---------- */
+  .rm-send-panel {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+    overflow-y: auto;
+    padding-bottom: 4px;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  .rm-send-panel.is-disabled,
+  .rm-card.is-disabled {
+    opacity: 0.48;
+  }
+  .rm-sub-panel {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+    overflow: hidden;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  .rm-sub-context {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-shrink: 0;
+    min-width: 0;
+  }
+  .rm-now-playing {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    flex: 1 1 auto;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--rm-ink-dim);
+  }
+  .rm-now-playing-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .rm-sidecar-toggle {
+    flex-shrink: 0;
+    font-size: 12px;
+    color: var(--rm-ink-dim);
+  }
+  :global(:root.phone:not(.tv)) .rm-sidecar-toggle {
+    min-height: 36px;
+    padding: 0 4px;
+  }
+  .rm-sub-body {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    --osub-field-bg: var(--phone-surface-1, var(--surface-card));
+  }
+  .rm-sub-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
     border-radius: var(--base-border-radius, 0.4rem);
-    border: 0 !important;
-    background: var(--rm-key) !important;
+    background: var(--phone-surface-1, var(--surface-card));
+    border: 1px solid transparent;
+    flex-shrink: 0;
+    transition: background-color var(--rm-tap) ease, border-color var(--rm-tap) ease;
+  }
+  .rm-sub-footer.is-over {
+    background: var(--rm-key-press);
+    border: 1px dashed var(--hairline-focus);
+  }
+  .rm-sub-footer.is-disabled {
+    opacity: 0.48;
+  }
+  .rm-sub-footer-copy {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    color: var(--rm-ink-dim);
+  }
+  .rm-sub-footer-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .rm-sub-footer-title {
     font-size: 12.5px;
     font-weight: 600;
-    white-space: nowrap;
-    color: var(--rm-ink-dim) !important;
-    transition: background-color var(--rm-tap) ease, color var(--rm-tap) ease;
+    color: var(--ink-strong);
+    line-height: 1.25;
   }
-  .rm-target.active:not(:focus) {
-    background: var(--rm-key-press) !important;
-    color: var(--rm-ink) !important;
+  .rm-sub-footer-hint {
+    font-size: 11px;
+    color: var(--rm-ink-dim);
+    line-height: 1.25;
+  }
+  .rm-sub-upload-btn {
+    flex-shrink: 0;
+    --ui-btn-height: 32px;
+    --ui-btn-px: 11px;
+    --ui-btn-font-size: 12px;
+  }
+  .rm-card {
+    background: var(--phone-surface-1, var(--surface-card));
+    border-radius: var(--base-border-radius, 0.4rem);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .rm-dropcard {
+    border: 1px dashed var(--rm-edge-strong);
+    transition: background-color var(--rm-tap) ease, border-color var(--rm-tap) ease;
+  }
+  .rm-dropcard.is-over {
+    background: var(--rm-key-press);
+    border-color: var(--hairline-focus);
+  }
+  .rm-card-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ink-strong);
+  }
+  .rm-card-hint {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--rm-ink-dim);
+  }
+  .rm-check-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--rm-ink);
+    cursor: pointer;
+    margin: 0;
+  }
+  .rm-check-row input {
+    width: 15px;
+    height: 15px;
+    accent-color: var(--tertiary-color);
+  }
+  .rm-text-input {
+    width: 100%;
+    min-width: 0;
+    height: 38px;
+    font-size: 13px;
+  }
+  .rm-full-btn {
+    width: 100%;
+    --ui-btn-height: 38px;
+    --ui-btn-font-size: 13px;
+  }
+  .rm-btn-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .rm-btn-pair :global(.ui-btn) {
+    width: 100%;
+    --ui-btn-height: 36px;
+    --ui-btn-font-size: 12.5px;
+  }
+  .rm-inline-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .rm-inline-btn {
+    flex-shrink: 0;
+    --ui-btn-height: 38px;
+    --ui-btn-px: 14px;
+    --ui-btn-font-size: 13px;
   }
 
   /* ---------- Context strip ---------- */
   .rm-context { flex-shrink: 0; min-height: 48px; }
   .rm-send {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
     width: 100%;
-    height: 48px;
-    padding: 0 18px !important;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0 !important;
-    background: var(--rm-key) !important;
-    font-size: 14px;
-    font-weight: 600;
-    transition: background-color var(--rm-tap) ease, transform var(--rm-tap) ease;
+    --ui-btn-height: 48px;
+    --ui-btn-px: 18px;
+    --ui-btn-gap: 8px;
+    --ui-btn-font-size: 14px;
+    --ui-btn-font-weight: 600;
   }
   .rm-send :global(svg) { flex-shrink: 0; }
-  .rm-send:active:not(:disabled) { transform: scale(0.98); background: var(--rm-key-press) !important; }
-  .rm-send:disabled { opacity: 0.6; }
-  .rm-send-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rm-send-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
   .rm-empty {
     display: flex;
@@ -454,24 +1009,15 @@
     padding: 10px 8px 10px 16px;
     border-radius: var(--base-border-radius, 0.4rem);
     background: var(--rm-key);
-    border: 1px solid var(--rm-edge);
+    border: 0;
   }
   .rm-empty-copy { flex: 1 1 auto; min-width: 0; }
   .rm-empty-title { font-size: 14px; line-height: 18px; font-weight: 600; }
   .rm-empty-hint { font-size: 12.5px; line-height: 16px; color: var(--rm-ink-dim); }
   .rm-refresh {
-    width: 36px;
-    height: 36px;
     flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--rm-key-press) !important;
-    transition: transform var(--rm-tap) ease, opacity 0.14s ease;
+    --ui-btn-height: 36px;
   }
-  .rm-refresh:active:not(:disabled) { transform: scale(0.92); }
-  .rm-refresh:disabled { opacity: 0.5; }
 
   /* ---------- Body ---------- */
   .rm-body {
@@ -485,7 +1031,11 @@
   }
   .is-offline .rm-body { opacity: 0.38; }
 
-  /* D-pad: one raised ring cut into four quarter-wedges, OK disc sitting in a recess. */
+  .rm-controls-col {
+    display: contents;
+  }
+
+  /* D-pad: one raised ring with four non-overlapping quadrant hit areas (WebView touch safe) and OK disc in center. */
   .rm-dpad {
     position: relative;
     flex-shrink: 0;
@@ -502,20 +1052,16 @@
     isolation: isolate;
   }
   .rm-dir {
-    --pad: calc(var(--rm-dpad) * 0.075);
+    --pad: calc(var(--rm-dpad) * 0.07);
     position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
     display: flex;
     color: var(--rm-ink-dim) !important;
     transition: background-color var(--rm-tap) ease, color var(--rm-tap) ease;
   }
-  .rm-dir.is-up    { clip-path: polygon(50% 50%, 0 0, 100% 0);       align-items: flex-start; justify-content: center;     padding-top: var(--pad) !important; }
-  .rm-dir.is-right { clip-path: polygon(50% 50%, 100% 0, 100% 100%); align-items: center;     justify-content: flex-end;   padding-right: var(--pad) !important; }
-  .rm-dir.is-down  { clip-path: polygon(50% 50%, 100% 100%, 0 100%); align-items: flex-end;   justify-content: center;     padding-bottom: var(--pad) !important; }
-  .rm-dir.is-left  { clip-path: polygon(50% 50%, 0 100%, 0 0);       align-items: center;     justify-content: flex-start; padding-left: var(--pad) !important; }
+  .rm-dir.is-up    { top: 0; left: 20%; right: 20%; height: 34%; border-radius: 50% 50% 0 0; align-items: flex-start; justify-content: center;     padding-top: var(--pad) !important; }
+  .rm-dir.is-right { right: 0; top: 20%; bottom: 20%; width: 34%; border-radius: 0 50% 50% 0; align-items: center;     justify-content: flex-end;   padding-right: var(--pad) !important; }
+  .rm-dir.is-down  { bottom: 0; left: 20%; right: 20%; height: 34%; border-radius: 0 0 50% 50%; align-items: flex-end;   justify-content: center;     padding-bottom: var(--pad) !important; }
+  .rm-dir.is-left  { left: 0; top: 20%; bottom: 20%; width: 34%; border-radius: 50% 0 0 50%; align-items: center;     justify-content: flex-start; padding-left: var(--pad) !important; }
   .rm-dir:active:not(:disabled) {
     outline: none;
     background: var(--rm-key-press) !important;
@@ -540,7 +1086,7 @@
     border-radius: 50%;
     border: calc(var(--rm-dpad) * 0.028) solid var(--rm-well) !important; /* the recess around the disc */
     background: linear-gradient(180deg, hsla(var(--white-color-hsl), 0.06), transparent 60%), var(--rm-key) !important;
-    box-shadow: 0 0 0 1px var(--rm-edge), inset 0 1px 0 hsla(var(--white-color-hsl), 0.07);
+    box-shadow: inset 0 1px 0 hsla(var(--white-color-hsl), 0.07);
     font-size: 15px;
     font-weight: 700;
     letter-spacing: 0.08em;
@@ -593,19 +1139,10 @@
     flex-shrink: 0;
   }
   .rm-chip {
-    height: var(--rm-chip-h);
-    min-width: 64px;
-    padding: 0 16px !important;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0 !important;
-    background: var(--rm-key) !important;
-    color: var(--rm-ink-dim) !important;
-    transition: transform var(--rm-tap) ease, background-color var(--rm-tap) ease, color var(--rm-tap) ease;
+    --ui-btn-height: var(--rm-chip-h);
+    --ui-btn-min-width: 64px;
+    --ui-btn-px: 16px;
   }
-  .rm-chip:active:not(:disabled) { transform: scale(0.94); background: var(--rm-key-press) !important; color: var(--rm-ink) !important; }
 
   /* Hardware row */
   .rm-hw {
@@ -636,7 +1173,7 @@
     display: flex;
     width: 100%;
     height: var(--rm-key-size);
-    border-radius: 0.6rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: var(--rm-key);
     border: 0;
     box-shadow: var(--rm-lift);
@@ -650,8 +1187,7 @@
     transition: background-color var(--rm-tap) ease;
   }
   .rm-rocker button + button { box-shadow: inset 1px 0 0 var(--rm-edge); }
-  .rm-rocker .rm-mute { flex: 0 0 48px; }
-  .rm-rocker .rm-mute:not(:focus) { color: var(--rm-ink-dim) !important; }
+  .rm-rocker .rm-mute { flex: 0 0 48px; color: var(--rm-ink-dim); }
   .rm-rocker button:active:not(:disabled) { background: var(--rm-key-press) !important; color: var(--rm-ink) !important; }
 
   /* ---------- Short screens (360x640 and similar) ---------- */
@@ -664,12 +1200,81 @@
     .rm-body { justify-content: flex-start; }
   }
 
+  /* ---------- Phone landscape: side-by-side 2-column handset so every button fits without scrolling ---------- */
+  @media (orientation: landscape) and (max-height: 520px) {
+    .rm-scrim {
+      --rm-dpad: clamp(148px, 48vh, 196px);
+      --rm-key-size: clamp(38px, 10.5vh, 46px);
+      --rm-play-size: clamp(46px, 12.5vh, 56px);
+      --rm-chip-h: 36px;
+      --rm-cols: min(100%, 296px);
+    }
+    .rm-shell {
+      max-width: none;
+      width: 100%;
+      gap: 5px;
+      padding:
+        calc(var(--safe-area-top, env(safe-area-inset-top, 0px)) + 5px)
+        max(16px, var(--safe-area-right, env(safe-area-inset-right, 0px)))
+        calc(max(var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)), var(--safe-area-navigation-bottom, 0px)) + 6px)
+        max(16px, var(--safe-area-left, env(safe-area-inset-left, 0px)));
+    }
+    .rm-head {
+      min-height: 36px;
+    }
+    .rm-context {
+      min-height: 36px;
+    }
+    .rm-send {
+      --ui-btn-height: 36px;
+      --ui-btn-font-size: 13px;
+    }
+    .rm-body {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      align-items: center;
+      justify-content: center;
+      column-gap: 28px;
+      max-width: 680px;
+      width: 100%;
+      margin: 0 auto;
+      flex: 1 1 auto;
+    }
+    .rm-controls-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .rm-transport {
+      gap: 6px;
+    }
+    .rm-cap {
+      display: none;
+    }
+    .rm-sub-panel {
+      gap: 4px;
+    }
+    .rm-sub-context.is-now-playing-only,
+    .rm-now-playing {
+      display: none;
+    }
+    .rm-head-upload {
+      display: inline-flex;
+    }
+    .rm-sub-footer {
+      display: none;
+    }
+  }
+
   /* ---------- Desktop / tablet: centred full-height handset ---------- */
   @media (min-width: 576px) and (min-height: 600px) {
     :global(:root:not(.phone)) .rm-scrim {
       align-items: center;
       padding: 24px;
-      background: hsla(var(--black-color-hsl), 0.78);
+      background: var(--surface-scrim);
     }
     :global(:root:not(.phone)) .rm-shell {
       --rm-dpad: clamp(176px, 28vh, 236px);
@@ -679,12 +1284,10 @@
       max-width: 100%;
       height: min(880px, calc(100vh - 48px));
       padding: 20px 22px 26px;
-      border-radius: 48px;
+      border-radius: var(--radius-modal, 0.75rem);
       background: var(--rm-shell);
       border: 1px solid var(--rm-edge-strong);
-      box-shadow:
-        inset 0 1px 0 hsla(var(--white-color-hsl), 0.06),
-        0 30px 80px hsla(var(--black-color-hsl), 0.6);
+      box-shadow: var(--tip-shadow);
     }
     @supports (height: 100dvh) {
       :global(:root:not(.phone)) .rm-shell {
@@ -694,7 +1297,14 @@
         height: min(880px, calc(100dvh - 48px));
       }
     }
+    :global(:root:not(.phone)) .rm-shell.is-wide-tab {
+      width: 488px;
+    }
     :global(:root:not(.phone)) .rm-targets { margin: -4px -22px 0; padding: 0 22px; }
+    :global(:root:not(.phone)) .rm-mode-tabs { background: var(--surface-canvas); }
+    :global(:root:not(.phone)) .rm-card { background: var(--surface-canvas); }
+    :global(:root:not(.phone)) .rm-sub-body { --osub-field-bg: var(--surface-canvas); }
+    :global(:root:not(.phone)) .rm-sub-footer { background: var(--surface-canvas); }
   }
 
   @media (prefers-reduced-motion: reduce) {

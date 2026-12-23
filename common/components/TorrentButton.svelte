@@ -57,12 +57,14 @@
     $: statusTitle = $completedTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash))
       ? ($completedTorrents.find(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)).incomplete ? 'Download Incomplete' : 'Download Completed')
       : $seedingTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash))
-        ? 'Sharing...'
+        ? 'Sharing…'
         : $stagingTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash))
-          ? 'Downloading...'
+          ? 'Downloading…'
           : equalsIgnoreCase($loadedTorrent.infoHash, activeHash)
             ? 'Now Playing'
             : idleTitle
+    $: restClass = String($$restProps.class || '')
+    $: defaultBtnClass = /\bui-btn\b/.test(restClass) ? '' : 'ui-btn ui-btn-quiet ui-btn-icon'
 
     function activate () {
       if (act === 'watch') {
@@ -74,6 +76,6 @@
       if (!downloaded && torrentID) queueServed(torrentID, search, activeHash)
     }
 </script>
-<button type='button' class='torrent-button d-flex align-items-center justify-content-center {$$restProps.class}' class:not-allowed={act === 'download' && downloaded} class:not-reactive={act === 'download' && downloaded} title={statusTitle} use:click={activate}>
+<button type='button' class='torrent-button {defaultBtnClass} d-flex align-items-center justify-content-center {restClass}' class:not-allowed={act === 'download' && downloaded} class:not-reactive={act === 'download' && downloaded} title={statusTitle} aria-label={statusTitle} use:click={activate}>
     <svelte:component this={$completedTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) ? ($completedTorrents.find(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)).incomplete ? FolderX : FolderCheck) : $seedingTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) ? CloudUpload : $stagingTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) ? CloudDownload : equalsIgnoreCase($loadedTorrent.infoHash, activeHash) ? TvMinimalPlay : idleIcon} {size} {strokeWidth} style={downloaded ? (`color: ${$completedTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) ? 'var(--completed-color)' : $seedingTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) ? 'var(--tertiary-color)' : $stagingTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) ? 'var(--warning-color)' : 'var(--completed-color)'}`) : (($completedTorrents.find(torrent => equalsIgnoreCase(torrent.infoHash, activeHash))?.incomplete ? 'color: var(--danger-ink)' : ''))} />
 </button>

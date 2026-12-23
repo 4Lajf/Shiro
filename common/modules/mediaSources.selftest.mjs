@@ -17,8 +17,12 @@ import {
   formatSourceTriggerLabel,
   formatFetchingServers,
   remoteEpisodeToModalRow,
+  localFileToModalRow,
+  offlineEpisodeToModalRow,
+  promoteDownloadedModalRows,
   summarizeMediaAvailability
 } from './mediaSources.js'
+import { shortDeviceLabel, remoteServerDisplayLabel } from './remoteServer/protocol.js'
 
 // 1. URL host extraction strips credentials, paths, and rejects non-HTTP schemes
 assert.equal(hostLabelFromUrl('https://user:pass@nas.home.lan:8789/remote/v1?x=1'), 'nas.home.lan:8789')
@@ -92,7 +96,7 @@ assert.equal(row.source.remote, true)
 assert.equal(row.source.managed, true)
 assert.equal(row.served.groupName, 'My NAS')
 assert.equal(row.served.displayName, '[SubsPlease] Frieren - 01.mkv')
-assert.equal(row.served.labels[0].text, 'Saved')
+assert.equal(row.served.labels[0].text, 'Saved on My NAS')
 assert.equal(row.remoteEpisode.id, 'ep-abc')
 
 // 6. Media availability indicators — show level & episode level (including multi-ep spans)
@@ -156,5 +160,42 @@ const remoteOff = summarizeMediaAvailability({
   episode: 3
 })
 assert.equal(remoteOff.kind, null)
+
+// 7. OS-generated default hostname prefix stripping while preserving human names
+assert.equal(shortDeviceLabel('DESKTOP-1CSKRO8'), '1CSKRO8')
+assert.equal(shortDeviceLabel('DESKTOP-1CSKRO8.local'), '1CSKRO8')
+assert.equal(shortDeviceLabel('LAPTOP-9K2M4N1'), '9K2M4N1')
+assert.equal(shortDeviceLabel('WIN-A1B2C3D4'), 'A1B2C3D4')
+assert.equal(shortDeviceLabel('PC-8F3A21'), '8F3A21')
+assert.equal(shortDeviceLabel('DESKTOP-ABCDEFG'), 'ABCDEFG')
+assert.equal(shortDeviceLabel("Anna's Desktop"), "Anna's Desktop")
+assert.equal(shortDeviceLabel('Living Room Desktop'), 'Living Room Desktop')
+assert.equal(shortDeviceLabel('Desktop-Office'), 'Desktop-Office')
+assert.equal(shortDeviceLabel('Desktop'), 'Desktop')
+assert.equal(remoteServerDisplayLabel({ mode: 'pc', serverName: 'DESKTOP-1CSKRO8' }), '1CSKRO8')
+assert.equal(remoteServerDisplayLabel({ mode: 'pc', serverName: "Anna's Desktop" }), "Anna's Desktop")
+
+// 8. Releases modal already-downloaded promotion & location labels
+const offlineRow = offlineEpisodeToModalRow({ id: 'off-1', name: 'Frieren - 01.mkv', size: 800_000_000 }, { episode: 1 })
+assert.equal(offlineRow.kind, 'offline')
+assert.equal(offlineRow.served.labels[0].text, 'Saved offline · This device')
+
+const diskRow = localFileToModalRow({ path: 'D:/Anime/Frieren - 01.mkv', size: 900_000_000 }, { episode: 1 })
+assert.equal(diskRow.kind, 'localFile')
+assert.equal(diskRow.served.labels[0].text, 'On this device')
+
+const pcRow = remoteEpisodeToModalRow(
+  { id: 'ep-pc', name: '[SubsPlease] Frieren - 01.mkv', size: 1_400_000_000 },
+  { serverLabel: 'DESKTOP-1CSKRO8', episode: 1 }
+)
+assert.equal(pcRow.served.groupName, '1CSKRO8')
+assert.equal(pcRow.served.labels[0].text, 'Saved on 1CSKRO8')
+
+const internet1 = { key: 'net-1', title: '[SubsPlease] Frieren - 01.mkv', source: { name: 'Nyaa' }, served: { labels: [] } }
+const localTorrent = { key: 'tor-1', title: '[Erai-raws] Frieren - 01.mkv', source: { managed: true, name: 'On this device (seeding)' }, served: { labels: [] } }
+const internet2 = { key: 'net-2', title: '[ASW] Frieren - 01.mkv', source: { name: 'Nyaa' }, served: { labels: [] } }
+const ordered = promoteDownloadedModalRows([internet1, localTorrent, internet2], [offlineRow, diskRow, pcRow])
+assert.deepEqual(ordered.map((r) => r.key), ['offline:off-1', 'localfile:D:/Anime/Frieren - 01.mkv', 'tor-1', 'remote:ep-pc', 'net-1', 'net-2'])
+assert.equal(ordered[2].served.labels[0].text, 'On this device')
 
 console.log('mediaSources selftest: ok')

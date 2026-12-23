@@ -77,7 +77,8 @@
   <div class='notify-env h-full w-full d-flex align-items-center justify-content-center p-15 overflow-hidden'>
     {#if state === 'modal'}
       <SoftModal
-        class='m-0 w-1000 mw-0 mh-full d-flex flex-column rounded bg-very-dark pt-0 pb-10 pl-20 pr-20 scrollbar-none'
+        class='notif-kit-modal m-0 w-1000 mw-0 mh-full d-flex flex-column pt-0 pb-10 pl-20 pr-20 scrollbar-none'
+        overflowY='auto'
         isKit={true}
         bind:showModal
         close={closeModal}
@@ -96,7 +97,7 @@
       </SoftModal>
       <div class='text-muted font-size-14'>Modal open. Close it or pick another state.</div>
     {:else}
-      <div class='panel d-flex flex-column rounded bg-very-dark overflow-hidden w-full'>
+      <div class='panel notif-kit-modal d-flex flex-column overflow-hidden w-full'>
         <NotificationsPanel
           {state}
           {searchText}
@@ -114,7 +115,13 @@
 
 <style>
   .notify-env {
-    background: hsla(var(--black-color-hsl), 0.3);
+    background: var(--surface-canvas);
+  }
+  :global(.notif-kit-modal) {
+    background: var(--dark-color-light) !important;
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.1);
+    border-radius: var(--radius-modal, 0.75rem) !important;
+    box-shadow: 0 1.4rem 4rem hsla(var(--black-color-hsl), 0.62);
   }
   .panel {
     max-width: 64rem;

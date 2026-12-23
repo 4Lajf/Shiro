@@ -93,6 +93,7 @@
 
   $: hasModal = !!($modal && Object.keys($modal).length)
   $: transparentRail = $homeHeroOverlay && $page === page.HOME && !hasModal && !$drawerOpen && !$quickSettingsOpen
+  $: tvPlayerHidden = SUPPORTS.isTV && $page === page.PLAYER && !$modal[modal.ANIME_DETAILS] && !$drawerOpen && !$quickSettingsOpen
 </script>
 
 <!-- Escape closes Quick settings or the More menu, as it closes every other window (a remote or keyboard whose Back sends Escape was kept in it). -->
@@ -101,13 +102,13 @@
   if ($quickSettingsOpen) { e.preventDefault(); e.stopImmediatePropagation(); closeQuickSettings(); return }
   if ($drawerOpen) { e.preventDefault(); e.stopImmediatePropagation(); closeDrawer() }
 }} />
-<div class='sidebar z-80 d-md-block' style='height: calc(100% - var(--safe-area-bottom)) !important' class:transparent-rail={transparentRail} class:animated={$settings.expandingSidebar} class:open={($drawerOpen || $quickSettingsOpen) && $settings.expandingSidebar}>
+<div class='sidebar z-80 d-md-block' style='height: calc(100% - var(--safe-area-bottom)) !important' class:transparent-rail={transparentRail} class:tv-player-hidden={tvPlayerHidden} class:animated={$settings.expandingSidebar} class:open={($drawerOpen || $quickSettingsOpen) && $settings.expandingSidebar}>
   <div class='sidebar-solid-bg z--1 pointer-events-none h-full bg-dark position-absolute' style='width: var(--sidebar-width)'/>
   <div class='sidebar-overlay z--1 pointer-events-none h-full position-absolute' class:animated={$settings.expandingSidebar} />
   <div class='sidebar-menu h-full d-flex flex-column m-0 pb-5 animate' class:br-10={!$settings.expandingSidebar && !transparentRail}>
     <div class='w-50 top-0 flex-shrink-0 pointer-events-none {_status?.match(/offline/i) ? `h-25` : `${COMMON.getPlatformInfo().platform === `darwin` && !fullScreen ? `h-25` : `h-0`}`}' class:status-transition={statusTransition}/>
     <!-- A phone, tablet or TV has its own Back key (navigation.js onBackButton): the window's history arrows are left out there. -->
-    {#if !SUPPORTS.isAndroid}
+    {#if !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
     <div class='d-flex justify-content-center z-102' style='width: var(--sidebar-width); margin-top: 1rem !important'>
       <NavLink sidebar={true} center={false} click={goBack} class={`h-auto w-30 ${$canGoBack ? 'active' : ''}`} css='rounded-left-block p-0 m-0'>
         <ChevronLeft size={'2.5rem'} class='flex-shrink-0 rounded m-0' strokeWidth='2.5' />
@@ -125,7 +126,7 @@
 </div>
 
 {#if $drawerOpen || $quickSettingsOpen}<div class='drawer-backdrop position-fixed inset-0 z-100 pointer-events-none d-none d-md-block' class:z-79={!$settings.expandingSidebar} in:fadeIn={{ y: 0, startScale: 1, duration: 200 }} out:fadeOut={{ y: 0, endScale: 1, duration: 150 }} />{/if}
-<div bind:this={drawerEl} class='drawer position-fixed left-0 bottom-0 mb-navigation-safe-area z-100 bg-very-dark d-none d-md-block' class:open={$drawerOpen} class:expanding={$settings.expandingSidebar} class:z-79={!$settings.expandingSidebar} class:bt-10={!$settings.expandingSidebar} class:br-10={!$settings.expandingSidebar} role='dialog' aria-label='More'>
+<div bind:this={drawerEl} class='drawer position-fixed left-0 bottom-0 mb-navigation-safe-area z-100 bg-dark-light d-none d-md-block' class:open={$drawerOpen} class:expanding={$settings.expandingSidebar} class:z-79={!$settings.expandingSidebar} class:bt-10={!$settings.expandingSidebar} class:br-10={!$settings.expandingSidebar} role='dialog' aria-label='More'>
   <div class='drawer-handle position-absolute pointer' tabindex='-1' data-focus-keep-bg class:d-none={$settings.expandingSidebar} use:click={closeDrawer} on:pointerdown={closeDrawer} />
   <div class='overflow-y-auto vh-60'>
     {#each $drawerItems as item (item)}
@@ -138,8 +139,8 @@
     <SlidersHorizontal size='1.6rem' class='quick-panel-icon' />
     <span class='quick-panel-title'>Quick settings</span>
     {#if !SUPPORTS.isTV}
-      <button type='button' class='quick-panel-close ml-auto' aria-label='Close quick settings' on:click={closeQuickSettings}>
-        <X size='1.5rem' />
+      <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon quick-panel-close ml-auto' aria-label='Close quick settings' on:click={closeQuickSettings}>
+        <X size='1.5rem' strokeWidth='2.3' />
       </button>
     {/if}
   </div>
@@ -152,6 +153,9 @@
     overflow-y: unset;
     overflow-x: visible;
     left: unset;
+  }
+  .sidebar.tv-player-hidden {
+    display: none !important;
   }
   .sidebar.animated, .sidebar-overlay.animated {
     transition: width .8s cubic-bezier(.25, .8, .25, 1), left .8s cubic-bezier(.25, .8, .25, 1) !important;
@@ -266,9 +270,9 @@
     bottom: calc(var(--safe-area-bottom) + 1.4rem) !important;
     min-width: 26.5rem;
     padding: 1.3rem 1.5rem 1.5rem;
-    border-radius: .6rem;
+    border-radius: var(--radius-modal, 0.75rem);
     border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.1);
-    background: var(--dark-color);
+    background: var(--dark-color-light);
     box-shadow: 0 1.4rem 3.4rem hsla(var(--black-color-hsl), 0.56);
     opacity: 0;
     transform: translate3d(-1rem, 0, 0) scale(0.97);
@@ -299,29 +303,12 @@
     color: hsl(var(--white-color-hsl));
   }
   .quick-panel-close {
-    width: 2.6rem;
-    height: 2.6rem;
-    padding: 0;
-    border: 0;
-    border-radius: var(--base-border-radius, .4rem);
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.6);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    scale: 1 !important;
-    transition: background-color .14s ease, color .14s ease;
-  }
-  .quick-panel-close:hover,
-  .quick-panel-close:focus-visible {
-    background: var(--dark-color-light);
-    color: hsl(var(--white-color-hsl));
+    --ui-btn-height: 2.8rem;
   }
   :global(:root.tv) .quick-settings-panel {
     min-width: 30rem;
     padding: 1.6rem 1.8rem 1.8rem;
-    background: hsla(var(--dark-color-very-dim-hsl), 0.96);
+    background: var(--dark-color-light);
     border-color: hsla(var(--white-color-hsl), 0.14);
     transition: none !important;
     transform: none !important;

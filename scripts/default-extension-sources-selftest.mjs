@@ -39,6 +39,7 @@ const stubs = {
 }
 const bySpecifier = {
   '@/modules/settings.js': stub('export const settings = globalThis.__x.settings'),
+  '@/modules/remoteServer/client.js': stub('export const remoteHostIndexUrl = { value: "" }'),
   'svelte-sonner': stub('const x = globalThis.__x; export const toast = Object.assign((title, o) => { x.toasts.push({ title, ...o }) }, { success: (title, o) => { x.toasts.push({ success: true, title, ...o }) }, error: (title, o) => { x.toasts.push({ error: true, title, ...o }) } })'),
   comlink: stub('export const wrap = async (worker) => worker.remote')
 }

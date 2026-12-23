@@ -9,7 +9,10 @@
 import { writable, derived } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
 import { page, modal, triggerBackButton } from '@/modules/navigation.js'
+import { navigateDPad } from '@/modules/lib/dpadNavigate.js'
 import { settings } from '@/modules/settings.js'
+import { SUPPORTS } from '@/modules/support.js'
+import { MPV } from '@/modules/bridge.js'
 import { setAnimeProgress } from '@/modules/anime/animeprogress.js'
 import {
   onRemoteCastCommand,
@@ -30,6 +33,183 @@ import Debug from 'debug'
 const debug = Debug('ui:tv-cast')
 
 export const tvRemoteOpen = writable(false)
+/** TV QR Companion Drop modal state (shown on Android TV / LG webOS). */
+export const tvDropState = writable({
+  open: false,
+  mode: 'subtitle',
+  episodeId: '',
+  episodeLabel: '',
+  previousInput: null,
+  onPickLocalFile: null
+})
+/** Latest companion drop item received by this TV (used by TvDropModal to show instant confirmation). */
+export const lastTvDropReceipt = writable(null)
+/** Pending external subtitle sent while the TV player wasn't open yet. */
+export const pendingRemoteSubtitle = writable(null)
+
+export function openTvDropModal ({ mode = 'subtitle', episodeId = '', episodeLabel = '', onPickLocalFile = null } = {}) {
+  let prevInput = null
+  if (typeof document !== 'undefined') {
+    const active = document.activeElement
+    if (isEditableTextControl(active)) prevInput = active
+  }
+  tvDropState.set({
+    open: true,
+    mode: mode === 'all' ? 'all' : 'subtitle',
+    episodeId: String(episodeId || ''),
+    episodeLabel: String(episodeLabel || ''),
+    previousInput: prevInput,
+    onPickLocalFile: typeof onPickLocalFile === 'function' ? onPickLocalFile : null
+  })
+}
+
+export function closeTvDropModal () {
+  tvDropState.update((s) => ({ ...s, open: false, onPickLocalFile: null }))
+}
+
+function isEditableTextControl (el) {
+  if (!el || typeof el !== 'object' || el.disabled || el.readOnly) return false
+  const tag = String(el.tagName || '').toUpperCase()
+  if (tag === 'TEXTAREA') return true
+  if (tag === 'INPUT') {
+    const type = String(el.type || 'text').toLowerCase()
+    return !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'range', 'color', 'hidden', 'image'].includes(type)
+  }
+  return Boolean(el.isContentEditable)
+}
+
+function isElementVisible (el) {
+  if (!el || !el.isConnected) return false
+  if (typeof el.checkVisibility === 'function') {
+    try { return el.checkVisibility() } catch {}
+  }
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    const style = window.getComputedStyle(el)
+    if (style.display === 'none' || style.visibility === 'hidden') return false
+  }
+  return el.offsetParent !== null || el === document.activeElement
+}
+
+function setNativeControlValue (el, value) {
+  const tag = String(el.tagName || '').toUpperCase()
+  const proto = tag === 'TEXTAREA'
+    ? (typeof HTMLTextAreaElement !== 'undefined' ? HTMLTextAreaElement.prototype : null)
+    : (typeof HTMLInputElement !== 'undefined' ? HTMLInputElement.prototype : null)
+  const desc = proto ? Object.getOwnPropertyDescriptor(proto, 'value') : null
+  if (desc && typeof desc.set === 'function') desc.set.call(el, value)
+  else el.value = value
+}
+
+/**
+ * Paste remote text into the currently focused (or visible) input field on TV,
+ * triggering reactive `input` / `change` events so Svelte `bind:value` updates cleanly.
+ */
+export function applyPastedTextToActiveInput (rawText, { submit = false, preferredEl = null } = {}) {
+  if (typeof document === 'undefined') return { ok: false, reason: 'no-dom' }
+  const text = String(rawText ?? '')
+  if (!text) return { ok: false, reason: 'empty' }
+
+  let target = null
+  const active = document.activeElement
+  if (isEditableTextControl(active) && !active.closest?.('.tvdrop-scrim') && isElementVisible(active)) {
+    target = active
+  }
+  if (!target && preferredEl && isEditableTextControl(preferredEl) && isElementVisible(preferredEl)) {
+    target = preferredEl
+  }
+  if (!target) {
+    const candidates = Array.from(document.querySelectorAll('input, textarea, [contenteditable="true"]'))
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      const el = candidates[i]
+      if (!isEditableTextControl(el)) continue
+      if (el.closest?.('.tvdrop-scrim')) continue
+      if (!isElementVisible(el)) continue
+      target = el
+      break
+    }
+  }
+  if (!target) return { ok: false, reason: 'no-input' }
+
+  try { target.focus?.({ preventScroll: true }) } catch {}
+  if (target.isContentEditable) {
+    target.textContent = text
+  } else {
+    setNativeControlValue(target, text)
+  }
+  target.dispatchEvent(new Event('input', { bubbles: true }))
+  target.dispatchEvent(new Event('change', { bubbles: true }))
+  if (submit) {
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }))
+    target.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }))
+    if (target.form && typeof target.form.requestSubmit === 'function') {
+      try { target.form.requestSubmit() } catch {}
+    }
+  }
+  return { ok: true, target }
+}
+
+/**
+ * Apply remote configuration pushed from Phone / PC (API keys, extension source, settings backup, Android TV font).
+ */
+export async function applyRemoteConfigImport (payload = {}, from = 'Remote') {
+  const applied = []
+  if (typeof payload.jimakuApiKey === 'string' && payload.jimakuApiKey.trim()) {
+    const key = payload.jimakuApiKey.trim().slice(0, 256)
+    settings.update((s) => ({ ...s, jimakuApiKey: key }))
+    applied.push('Jimaku key')
+  }
+  if (typeof payload.subdlApiKey === 'string' && payload.subdlApiKey.trim()) {
+    const key = payload.subdlApiKey.trim().slice(0, 256)
+    settings.update((s) => ({ ...s, subdlApiKey: key }))
+    applied.push('SubDL key')
+  }
+  if (typeof payload.extensionSource === 'string' && payload.extensionSource.trim()) {
+    const src = payload.extensionSource.trim().slice(0, 512)
+    try {
+      const { extensionManager } = await import('@/modules/extensions/manager.js')
+      const err = await extensionManager.addSource(src)
+      if (err) {
+        toast.error('Could not add extension source', { description: String(err) })
+      } else {
+        applied.push('extension source')
+      }
+    } catch (err) {
+      toast.error('Could not add extension source', { description: String(err?.message || err) })
+    }
+  }
+  if (typeof payload.fontName === 'string' && typeof payload.fontBase64 === 'string' && payload.fontName && payload.fontBase64) {
+    if (SUPPORTS.isAndroid && typeof MPV.importSubtitleFont === 'function') {
+      try {
+        const res = await MPV.importSubtitleFont(payload.fontName, payload.fontBase64)
+        if (res?.ok) {
+          if (res.family) settings.update((s) => ({ ...s, androidSubtitleFont: res.family }))
+          applied.push(`font ${res.family || payload.fontName}`)
+        } else {
+          toast.error('Could not import subtitle font', { description: res?.error || 'Unsupported font file.' })
+        }
+      } catch (err) {
+        toast.error('Could not import subtitle font', { description: String(err?.message || err) })
+      }
+    } else {
+      toast.info('Custom font files apply on Android TV', {
+        description: 'LG webOS automatically uses fonts embedded inside your video files.'
+      })
+    }
+  }
+  if (payload.settingsBackup && typeof payload.settingsBackup === 'object' && !Array.isArray(payload.settingsBackup)) {
+    try {
+      const { applyImportedSettingsBackup } = await import('@/modules/settingsImport.js')
+      toast.success(`Settings backup received from ${from}`, { description: 'Applying settings and reloading...' })
+      await applyImportedSettingsBackup(payload.settingsBackup, { reload: true })
+      applied.push('settings backup')
+    } catch (err) {
+      toast.error('Could not import settings backup', { description: String(err?.message || err) })
+    }
+  } else if (applied.length) {
+    toast.success(`Updated from ${from}`, { description: applied.join(', ') })
+  }
+  return applied
+}
 /** When true on Phone/PC, picking an episode or release casts it directly to the selected TV. */
 export const tvCastBrowseMode = writable(false)
 /** Selected target TV deviceId for casting and remote control. */
@@ -53,16 +233,24 @@ onlineTvDevices.subscribe((list) => {
 })
 /** Live local player snapshot registered by PlayerPage for 1-tap Handoff ("Continue on TV"). */
 export const localPlaybackSnapshot = writable(null)
+/** `updatedAt` timestamp of the last dismissed cross-device handoff card (auto-clears on newer handoff). */
+export const dismissedHandoffAt = writable(0)
+
+export function dismissRemoteHandoff (handoff = null) {
+  const h = handoff || remoteHandoffState.value
+  const ts = Number(h?.updatedAt) || Date.now()
+  dismissedHandoffAt.set(ts)
+}
 
 function dispatchRemoteDpadKey (keyName) {
   if (typeof window === 'undefined' || typeof document === 'undefined') return
   const map = {
-    up: { key: 'ArrowUp', code: 'ArrowUp' },
-    down: { key: 'ArrowDown', code: 'ArrowDown' },
-    left: { key: 'ArrowLeft', code: 'ArrowLeft' },
-    right: { key: 'ArrowRight', code: 'ArrowRight' },
-    ok: { key: 'Enter', code: 'Enter' },
-    back: { key: 'Escape', code: 'Escape' }
+    up: { key: 'ArrowUp', code: 'ArrowUp', keyCode: 38 },
+    down: { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40 },
+    left: { key: 'ArrowLeft', code: 'ArrowLeft', keyCode: 37 },
+    right: { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39 },
+    ok: { key: 'Enter', code: 'Enter', keyCode: 13 },
+    back: { key: 'Escape', code: 'Escape', keyCode: 27 }
   }
   const spec = map[keyName]
   if (!spec) return
@@ -70,16 +258,24 @@ function dispatchRemoteDpadKey (keyName) {
     triggerBackButton()
     return
   }
-  const target = document.activeElement && document.activeElement !== document.body
-    ? document.activeElement
-    : document.body || window
+  const active = document.activeElement
+  const target = (active && active !== document.body && active.isConnected)
+    ? active
+    : (document.body || document.documentElement || document)
   const ev = new KeyboardEvent('keydown', {
     key: spec.key,
     code: spec.code,
+    keyCode: spec.keyCode,
+    which: spec.keyCode,
     bubbles: true,
     cancelable: true
   })
   target.dispatchEvent(ev)
+  if ((keyName === 'up' || keyName === 'down' || keyName === 'left' || keyName === 'right') && !ev.defaultPrevented) {
+    // Guarantee directional movement on TV even if activeElement was detached or no keydown listener caught it.
+    try { navigateDPad(keyName) } catch {}
+    return
+  }
   if (keyName === 'ok' && !ev.defaultPrevented && document.activeElement instanceof HTMLElement) {
     const tag = document.activeElement.tagName
     if (tag === 'BUTTON' || tag === 'A' || document.activeElement.getAttribute('role') === 'button' || document.activeElement.getAttribute('role') === 'tab' || document.activeElement.getAttribute('role') === 'radio') {
@@ -260,6 +456,59 @@ async function handleIncomingCast (ev) {
           }
         }
       } else modal.open(modal.ANIME_DETAILS, media)
+    }
+    return
+  }
+
+  if (cmd === 'pasteText') {
+    const text = typeof payload.text === 'string' ? payload.text : ''
+    const submit = payload.submit === true
+    const preferredEl = tvDropState.value?.previousInput || null
+    const pasted = applyPastedTextToActiveInput(text, { submit, preferredEl })
+    if (pasted.ok) {
+      lastTvDropReceipt.set({ id: ev.id || String(Date.now()), kind: 'pasteText', label: 'Text pasted', from, at: Date.now() })
+      toast.success(`Pasted from ${from}`)
+    } else if (submit && text.trim()) {
+      // No editable field open: treat submitted text as a quick anime search on TV.
+      try {
+        const { search, key } = await import('@/modules/sections.js')
+        if (search && typeof search.update === 'function') search.update((s) => ({ ...(s || {}), search: text.trim() }))
+        if (key && typeof key.set === 'function') key.set({})
+      } catch {}
+      page.navigateTo(page.SEARCH)
+      lastTvDropReceipt.set({ id: ev.id || String(Date.now()), kind: 'pasteText', label: `Searching "${text.trim()}"`, from, at: Date.now() })
+      toast.info(`Search from ${from}`, { description: text.trim() })
+    } else {
+      toast.info('Open a text field on TV first', {
+        description: 'Focus a search bar or input field on your TV, then paste again.'
+      })
+    }
+    return
+  }
+
+  if (cmd === 'importConfig') {
+    const applied = await applyRemoteConfigImport(payload, from)
+    if (applied.length) {
+      lastTvDropReceipt.set({ id: ev.id || String(Date.now()), kind: 'importConfig', label: applied.join(', '), from, at: Date.now() })
+    }
+    return
+  }
+
+  if (cmd === 'addSubtitle') {
+    const content = typeof payload.content === 'string' ? payload.content : ''
+    const name = String(payload.name || 'Subtitle.srt').trim() || 'Subtitle.srt'
+    if (!content.trim()) return
+    if (playerListeners.size > 0) {
+      for (const fn of playerListeners) {
+        try { fn({ command: 'addSubtitle', payload: { ...payload, name, content }, fromDeviceName: from }) } catch {}
+      }
+      lastTvDropReceipt.set({ id: ev.id || String(Date.now()), kind: 'addSubtitle', label: name, from, at: Date.now() })
+    } else {
+      pendingRemoteSubtitle.set({ name, content, asSecondary: payload.asSecondary === true, from, receivedAt: Date.now() })
+      lastTvDropReceipt.set({ id: ev.id || String(Date.now()), kind: 'addSubtitle', label: name, from, at: Date.now() })
+      toast.info(`Subtitle received from ${from}`, {
+        description: `${name} will load when you start playing an episode.`
+      })
     }
     return
   }

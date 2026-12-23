@@ -17,6 +17,8 @@
   import { COMMON } from '@/modules/bridge.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
+  import { remoteServerEnabled, remoteEpisodesByMedia } from '@/modules/remoteServer/client.js'
+  import { remoteEpisodeNumbers } from '@/modules/mediaSources.js'
   import { CONTROL_SELECTOR } from '@/modules/lib/windowFocus.js'
   import { rememberContentFocus } from '@/modules/lib/dpadNavigate.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
@@ -58,9 +60,18 @@
   $: resolvedScoreFormat = scoreFormat !== undefined ? scoreFormat : Helper.getUser()?.mediaListOptions?.scoreFormat
   $: userScoreLabel = Helper.formatListScore(media?.mediaListEntry?.score, resolvedScoreFormat)
   $: seasonLabel = formatMediaSeason(media)
-  $: availSet = availableEpisodes(card)
-  $: localEpisodes = offlineEpisodeSet?.size ? new Set([...availSet, ...offlineEpisodeSet]) : availSet
-  $: episodeAvailability = [...localEpisodes]
+  $: availSet = SUPPORTS.isTV ? new Set() : availableEpisodes(card)
+  $: remoteEps = !offline && $remoteServerEnabled && media?.id ? remoteEpisodeNumbers($remoteEpisodesByMedia.get(Number(media.id))) : null
+  $: episodeAvailability = (() => {
+    const merged = new Set(availSet)
+    if (!SUPPORTS.isTV && offlineEpisodeSet?.size) {
+      for (const ep of offlineEpisodeSet) merged.add(ep)
+    }
+    if (remoteEps?.size) {
+      for (const ep of remoteEps) merged.add(ep)
+    }
+    return [...merged]
+  })()
   $: progressState = resolveCardProgressState(card, {
     watched,
     offline,
@@ -278,7 +289,7 @@
       </div>
       <div class='title-meta mw-0 flex-1'>
         <div class='title-line d-flex align-items-center mw-0'>
-          <div class='title font-weight-semi-bold text-truncate'>{title}</div>
+          <div class='title font-weight-bold text-truncate'>{title}</div>
           <AnimeNoteBadge {media} compact />
           <MediaSourceBadge mediaId={media?.id} variant='compact' includeLocal={false} class='flex-shrink-0' />
         </div>
@@ -304,7 +315,8 @@
     <EpisodeBar
       {watched}
       {barWidth}
-      availableEpisodes={SUPPORTS.isTV ? [] : episodeAvailability}
+      availableEpisodes={episodeAvailability}
+      showDiskLane={!SUPPORTS.isTV || $remoteServerEnabled}
       aired={card?.aired || 0}
       total={card?.total || 0}
       disabled={progressState.locked}
@@ -355,11 +367,13 @@
   .library-row.has-downloads {
     background: hsla(var(--white-color-hsl), 0.035);
   }
-  .library-row:hover {
-    background: hsla(var(--white-color-hsl), 0.04);
-  }
-  .library-row.has-downloads:hover {
-    background: hsla(var(--white-color-hsl), 0.065);
+  @media (hover: hover) {
+    .library-row:hover {
+      background: hsla(var(--white-color-hsl), 0.04);
+    }
+    .library-row.has-downloads:hover {
+      background: hsla(var(--white-color-hsl), 0.065);
+    }
   }
   /* Plain lighter fills only: no accent bar or ring (owner 2026-11-02). */
   .library-row:focus-visible {
@@ -376,9 +390,13 @@
   :global(:root.gamepad-nav) .library-row:focus .poster-ct :global(img) {
     transform: scale(1.08);
   }
-  .library-row.selected,
-  .library-row.selected:hover {
-    background: hsla(var(--white-color-hsl), 0.09);
+  .library-row.selected {
+    background: var(--surface-subtle-hover);
+  }
+  @media (hover: hover) {
+    .library-row.selected:hover {
+      background: var(--surface-subtle-hover);
+    }
   }
   .col {
     min-width: 0;
@@ -411,8 +429,10 @@
     cursor: pointer;
     transition: background-color 0.12s ease, border-color 0.12s ease;
   }
-  .row-check:not(:disabled):hover {
-    border-color: hsla(var(--white-color-hsl), 0.5);
+  @media (hover: hover) {
+    .row-check:not(:disabled):hover {
+      border-color: hsla(var(--white-color-hsl), 0.5);
+    }
   }
   .row-check:checked {
     background: var(--tertiary-color);

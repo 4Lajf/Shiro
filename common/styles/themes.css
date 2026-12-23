@@ -5,7 +5,7 @@
    motion overrides at (0,6,0)-(0,7,0) strictly above (0,5,0) user customCSS.
    ========================================================================== */
 
-/* 1. Desktop Dark (exact same 12-token seed set as AMOLED for [data-theme-preview] parity) */
+/* 1. Desktop Dark (exact same 18-token seed set as AMOLED for [data-theme-preview] parity) */
 :root[data-theme='default-dark'],
 [data-theme-preview='default-dark'] {
   --accent-color: #e5204c;
@@ -17,26 +17,42 @@
   --dark-color-very-light-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 16%;
   --dark-color-dim-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 8%;
   --dark-color-very-dim-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 4%;
+  --gray-color-light-hsl: var(--gray-color-base-hue), 10%, 28%;
   --dm-shadow: 0px 4px 7px hsla(var(--black-color-hsl), 0.25);
   --white-color-hsl: var(--white-color-hue), var(--white-color-saturation), 100%;
   --skeleton-swipe-background: var(--dark-color-light);
+  --dm-dropdown-menu-bg-color: var(--dark-color);
+  --tip-border: var(--dropdown-menu-border-width, 1px) solid var(--dm-dropdown-divider-bg-color);
+  --dm-navbar-border-color: hsla(var(--black-color-hsl), 0.2);
+  --dm-sidebar-border-color: hsla(var(--black-color-hsl), 0.2);
+  --dm-card-border-color: hsla(var(--black-color-hsl), 0.2);
+  --toast-edge: 0 0 0 0 transparent;
+  --toast-shadow-alpha: 0.62;
 }
 
 /* 2. Desktop AMOLED */
 :root[data-theme='default-amoled'],
 [data-theme-preview='default-amoled'] {
-  --accent-color: #DA0101;
+  --accent-color: #e5204c;
   --highlight-color: #E0E0E0;
   --dark-color-base-hue: 220deg;
   --dark-color-base-saturation: 5%;
   --dark-color-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 0%;
   --dark-color-light-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 5%;
   --dark-color-very-light-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 8%;
-  --dark-color-dim-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 3%;
-  --dark-color-very-dim-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 4%;
-  --dm-shadow: 0px 4px 7px hsla(var(--dark-color-very-light-hsl), 0.25);
+  --dark-color-dim-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 0%;
+  --dark-color-very-dim-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 0%;
+  --gray-color-light-hsl: var(--gray-color-base-hue), 5%, 20%;
+  --dm-shadow: 0 0 0 1px hsla(var(--white-color-hsl), 0.08), 0px 4px 12px hsla(var(--black-color-hsl), 0.65);
   --white-color-hsl: var(--white-color-hue), var(--white-color-saturation), 90%;
   --skeleton-swipe-background: var(--dark-color-very-light);
+  --dm-dropdown-menu-bg-color: var(--dark-color-light);
+  --tip-border: var(--dropdown-menu-border-width, 1px) solid var(--hairline-control);
+  --dm-navbar-border-color: var(--hairline-subtle);
+  --dm-sidebar-border-color: var(--hairline-subtle);
+  --dm-card-border-color: var(--hairline-subtle);
+  --toast-edge: 0 0 0 1px var(--hairline-subtle);
+  --toast-shadow-alpha: 0.82;
 }
 
 /* 3. Pointer, Viewport & Layout Media-Query Token Overrides */
@@ -79,7 +95,7 @@
   --dark-color-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 0%;
   --dark-color-light-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 5%;
   --dark-color-very-light-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 11%;
-  --dark-color-dim-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 3%;
+  --dark-color-dim-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 0%;
 }
 
 :root.phone:not(.tv) {
@@ -147,22 +163,31 @@
   --tv-ink-focus-muted: rgba(14, 16, 21, 0.68);
   --tv-ink-focus-faint: rgba(14, 16, 21, 0.6);
   --tv-chip-on-focus-bg: rgba(14, 16, 21, 0.14);
-  --tv-primary-rest-bg: rgba(255, 255, 255, 0.2);
+  --tv-primary-rest-bg: hsla(var(--white-color-hsl), 0.2);
   --tv-primary-rest-border: transparent;
-  --tv-fill-row: rgba(255, 255, 255, 0.2);
-  --tv-fill-focus-fallback: rgba(255, 255, 255, 0.2);
-  --tv-input-focus-bg: rgba(255, 255, 255, 0.28);
-  --tv-input-focus-placeholder: rgba(255, 255, 255, 0.72);
-  --tv-dim-text: rgba(255, 255, 255, 0.68);
-  --tv-lit-text: #ffffff;
+  --tv-fill-row: hsla(var(--white-color-hsl), 0.2);
+  --tv-fill-focus-fallback: hsla(var(--white-color-hsl), 0.2);
+  --tv-input-focus-bg: hsla(var(--white-color-hsl), 0.28);
+  --tv-input-focus-placeholder: hsla(var(--white-color-hsl), 0.72);
+  --tv-dim-text: hsla(var(--white-color-hsl), 0.68);
+  --tv-lit-text: var(--white-color);
   --tv-danger-focus: var(--danger-focus-fill);
   --tv-z-focus: 15;
+}
+
+:root[data-theme='default-amoled'].tv,
+:root[data-theme='default-amoled'].gamepad-nav:not(.tv) {
+  --tv-surface-focus: var(--white-color);
 }
 
 :root.tv {
   --default-html-font-size: 0.64vw;
   --default-html-font-size-1600: 0.64vw;
   --default-html-font-size-1920: 0.64vw;
+  --button-height: 4.2rem;
+  --input-height: 4.2rem;
+  --small-button-height: 3.6rem;
+  --small-button-font-size: 1.35rem;
   --tv-in: 180ms;
   --tv-out: 120ms;
   --tv-rail-dur: 180ms;
@@ -182,7 +207,7 @@
 :root.gamepad-nav:not(.tv) {
   --tv-in: 160ms;
   --tv-out: 110ms;
-  --tv-input-focus-bg: rgba(255, 255, 255, 0.26);
+  --tv-input-focus-bg: hsla(var(--white-color-hsl), 0.26);
   --tv-scale-poster: 1.07;
   --tv-scale-full: 1.035;
   --tv-scale-cta: 1.04;

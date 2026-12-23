@@ -365,17 +365,21 @@
 :root:not(.phone) option:not([disabled]):active,
 :root:not(.phone) select:not([disabled]):active,
 :root:not(.phone) details:active,
-:root:not(.phone) [tabindex]:not([disabled]):not([tabindex="-1"]):not([aria-hidden="true"]):not(.seekbar):not(.dropdown):not(.scoring):not(.not-reactive):not(input):not(textarea):active,
+:root:not(.phone) [tabindex]:not([disabled]):not([tabindex="-1"]):not([aria-hidden="true"]):not([data-sonner-toast]):not(.seekbar):not(.dropdown):not(.scoring):not(.not-reactive):not(input):not(textarea):active,
 :root:not(.phone) [controls]:active {
   transition: transform 0.09s ease, box-shadow 0.1s ease, filter 0.1s ease !important;
   filter: brightness(0.95) contrast(1.05) !important;
   box-shadow: 0 0 2rem hsla(var(--black-color-hsl), 0.1), 0 .4rem .6rem hsla(var(--black-color-hsl), 0.05) !important;
   transform: translateY(0.15rem) !important;
 }
-:root:not(.phone) [data-sonner-toast] > button:active {
+:root:not(.phone) [data-sonner-toast] > button:not([disabled]):not(.not-reactive):active {
+  transition: background-color 0.14s ease, color 0.14s ease !important;
   filter: none !important;
   box-shadow: none !important;
   transform: none !important;
+}
+:root:not(.phone) [data-sonner-toast]:not(.toast-stacked) > button[data-close-button]:not([disabled]):not(.not-reactive):active {
+  transform: translateY(-50%) !important;
 }
 
 .btn-secondary {
@@ -385,52 +389,104 @@
 }
 
 :root [data-sonner-toaster][data-theme='dark'] {
-  top: 5rem !important;
-  --normal-bg: var(--dark-color-light);
-  --normal-border: hsla(var(--white-color-hsl), 0.1);
-  --normal-text: var(--ink-strong, hsl(var(--white-color-hsl)));
-  --success-bg: var(--dark-color-light);
-  --success-border: hsla(var(--white-color-hsl), 0.1);
-  --success-text: var(--ink-strong, hsl(var(--white-color-hsl)));
-  --error-bg: var(--dark-color-light);
-  --error-border: hsla(var(--danger-fill-hsl), 0.28);
-  --error-text: var(--ink-strong, hsl(var(--white-color-hsl)));
-  --warning-bg: var(--dark-color-light);
-  --warning-border: hsla(var(--white-color-hsl), 0.1);
-  --warning-text: var(--ink-strong, hsl(var(--white-color-hsl)));
-  --info-bg: var(--dark-color-light);
-  --info-border: hsla(var(--white-color-hsl), 0.1);
-  --info-text: var(--ink-strong, hsl(var(--white-color-hsl)));
+  --normal-bg: var(--surface-card);
+  --normal-border: none;
+  --normal-text: var(--ink-strong);
+  --success-border: none;
+  --error-border: none;
+  --warning-border: none;
+  --info-border: none;
+}
+:root [data-sonner-toaster][data-theme='dark'][data-y-position='top'] {
+  top: calc(var(--titlebar-clearance, 4rem) + 1rem) !important;
 }
 
-[data-sonner-toast] {
-  background: var(--dark-color-light) !important;
-  border: 1px solid hsla(var(--white-color-hsl), 0.1) !important;
-  border-radius: var(--radius-card, 0.6rem) !important;
-  box-shadow: 0 12px 32px hsla(var(--black-color-hsl), 0.52) !important;
-  padding: 1.15rem 1.35rem !important;
-  gap: 1rem !important;
-  align-items: center !important;
-  color: var(--ink-strong, hsl(var(--white-color-hsl))) !important;
+[data-sonner-toaster] {
   font-family: inherit !important;
 }
-:root:not(.phone) [data-sonner-toast] {
-  padding-right: 3.6rem !important;
+:root:not(.phone) [data-sonner-toaster],
+:root:not(.phone) [data-sonner-toast][data-styled='true'] {
+  width: 45rem !important;
+  max-width: calc(100vw - 3.2rem) !important;
 }
-[data-sonner-toast][data-type='error'] {
-  border-color: hsla(var(--danger-fill-hsl), 0.3) !important;
+
+[data-sonner-toast][data-styled='true'] {
+  --toast-icon-size: 1.9rem;
+  --toast-col-gap: 0.9rem;
+  --toast-shadow: var(--toast-edge, 0 0 0 0 transparent), 0 1rem 2.8rem hsla(var(--black-color-hsl), var(--toast-shadow-alpha, 0.62));
+  background: var(--normal-bg) !important;
+  border: 0 !important;
+  border-radius: var(--radius-panel, 0.65rem) !important;
+  box-shadow: var(--toast-shadow) !important;
+  padding: 1.35rem 1.55rem !important;
+  gap: var(--toast-col-gap) !important;
+  align-items: center !important;
+  font-family: inherit !important;
+  font-size: 1.4rem !important;
+  color: var(--ink-strong) !important;
+}
+/* Level-coded dark surfaces & title tints so success/info/warning/error read at a glance without harsh borders, colored rings, or neon richColors.
+   Plain token fallbacks stay outside @supports so WebView 80-110 never resolves color-mix(..., var(...)) to IACVT transparent. */
+[data-sonner-toast][data-styled='true'][data-type='success'] {
+  background: var(--green-color-very-dim) !important;
+}
+[data-sonner-toast][data-styled='true'][data-type='error'] {
+  background: var(--danger-surface) !important;
+}
+[data-sonner-toast][data-styled='true'][data-type='warning'] {
+  background: var(--yellow-color-very-dim) !important;
+}
+[data-sonner-toast][data-styled='true'][data-type='info'] {
+  background: var(--blue-color-very-dim) !important;
+}
+@supports (color: color-mix(in srgb, red, blue)) {
+  [data-sonner-toast][data-styled='true'][data-type='success'] {
+    background: color-mix(in srgb, var(--completed-color) 14%, var(--surface-card)) !important;
+  }
+  [data-sonner-toast][data-styled='true'][data-type='error'] {
+    background: color-mix(in srgb, var(--danger-fill) 18%, var(--surface-card)) !important;
+  }
+  [data-sonner-toast][data-styled='true'][data-type='warning'] {
+    background: color-mix(in srgb, var(--warning-color) 16%, var(--surface-card)) !important;
+  }
+  [data-sonner-toast][data-styled='true'][data-type='info'] {
+    background: color-mix(in srgb, var(--current-color) 15%, var(--surface-card)) !important;
+  }
+}
+/* Reserve right-edge room for the desktop close button on single-row desktop toasts (Phone/TV have no close button; stacked toasts place buttons on row 2). */
+:root:not(.phone):not(.tv) [data-sonner-toast][data-styled='true']:not(.toast-stacked) {
+  padding-right: 4.2rem !important;
 }
 
 /* Crisp semantic tint on the small icon only (never neon full-card richColors). */
 [data-sonner-toast] [data-icon] {
-  width: 1.8rem !important;
-  height: 1.8rem !important;
+  position: relative;
+  width: var(--toast-icon-size, 1.9rem) !important;
+  height: var(--toast-icon-size, 1.9rem) !important;
   margin: 0 !important;
   flex-shrink: 0;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  color: hsla(var(--white-color-hsl), 0.85);
+  color: var(--ink-body);
+}
+[data-sonner-toast] [data-icon] svg {
+  width: 1.8rem !important;
+  height: 1.8rem !important;
+  margin: 0 !important;
+}
+[data-sonner-toast] .sonner-loading-wrapper {
+  top: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  left: 0 !important;
+  --size: 1.8rem;
+  width: var(--size) !important;
+  height: var(--size) !important;
+  margin: auto !important;
+}
+[data-sonner-toast] .sonner-loading-bar {
+  background: var(--ink-body) !important;
 }
 [data-sonner-toast][data-type='success'] [data-icon] {
   color: var(--completed-color) !important;
@@ -441,31 +497,50 @@
 [data-sonner-toast][data-type='warning'] [data-icon] {
   color: var(--warning-color) !important;
 }
+[data-sonner-toast][data-type='info'] [data-icon] {
+  color: var(--current-color) !important;
+}
 
 [data-sonner-toast] [data-content] {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   min-width: 0;
-  gap: 0.2rem !important;
+  gap: 0.25rem !important;
 }
 [data-sonner-toast] [data-title] {
-  font-size: 1.35rem !important;
+  font-size: 1.45rem !important;
   font-weight: 600 !important;
   line-height: 1.3 !important;
-  color: var(--ink-strong, hsl(var(--white-color-hsl))) !important;
+  color: var(--ink-strong) !important;
+}
+@supports (color: color-mix(in srgb, red, blue)) {
+  [data-sonner-toast][data-type='success'] [data-title] {
+    color: color-mix(in srgb, var(--completed-color) 26%, var(--ink-strong)) !important;
+  }
+  [data-sonner-toast][data-type='error'] [data-title] {
+    color: color-mix(in srgb, var(--danger-ink) 32%, var(--ink-strong)) !important;
+  }
+  [data-sonner-toast][data-type='warning'] [data-title] {
+    color: color-mix(in srgb, var(--warning-color) 30%, var(--ink-strong)) !important;
+  }
+  [data-sonner-toast][data-type='info'] [data-title] {
+    color: color-mix(in srgb, var(--current-color) 26%, var(--ink-strong)) !important;
+  }
 }
 [data-sonner-toaster] [data-description] {
-  font-size: 1.2rem !important;
+  font-size: 1.3rem !important;
   font-weight: 400 !important;
-  line-height: 1.35 !important;
-  color: var(--ink-muted, hsla(var(--white-color-hsl), 0.65)) !important;
+  line-height: 1.38 !important;
+  color: var(--ink-muted) !important;
   white-space: pre-wrap;
+  max-height: 16rem;
+  overflow-y: auto;
 }
 
-/* Desktop close button: quiet monochrome icon pinned cleanly on the right edge without colliding with Undo/action buttons. */
+/* Desktop close button: quiet monochrome icon pinned cleanly on the right without colliding with text or action buttons. */
 [data-sonner-toast] > button[data-close-button] {
   position: absolute !important;
   left: auto !important;
-  right: 0.7rem !important;
+  right: 0.8rem !important;
   top: 50% !important;
   margin: 0 !important;
   transform: translateY(-50%) !important;
@@ -473,14 +548,21 @@
   height: 2.6rem !important;
   border: 0 !important;
   border-radius: var(--base-border-radius, 0.4rem) !important;
-  background-color: transparent !important;
-  color: hsla(var(--white-color-hsl), 0.55) !important;
+  background: transparent !important;
+  color: var(--ink-muted) !important;
   transition: background-color 0.14s ease, color 0.14s ease !important;
 }
+[data-sonner-toast].toast-stacked > button[data-close-button] {
+  top: 1rem !important;
+  transform: none !important;
+}
+[data-sonner-toast] > button[data-close-button][data-disabled='true'] {
+  opacity: 0.35 !important;
+}
 @media (hover: hover) {
-  [data-sonner-toast] > button[data-close-button]:hover {
-    background-color: var(--gray-color-light) !important;
-    color: hsl(var(--white-color-hsl)) !important;
+  :root:not(.tv):not(.gamepad-nav) [data-sonner-toast] > button[data-close-button]:not([data-disabled='true']):hover {
+    background: var(--surface-subtle-hover) !important;
+    color: var(--ink-strong) !important;
   }
 }
 [data-sonner-toast] > button[data-close-button] svg {
@@ -489,57 +571,60 @@
   stroke-width: 2.3 !important;
 }
 
-/* Toast action buttons (Undo, Copy, Open, Rejoin, Add, etc.): native Design Canvas solid white CTA & quiet secondary cancel. */
+/* Quiet dark toast action & cancel buttons (aligned with Design Canvas quiet controls in both Dark and AMOLED). */
 [data-sonner-toast] > button[data-button] {
   height: 3rem !important;
-  padding: 0 1.2rem !important;
-  margin: 0 !important;
+  padding: 0 1.25rem !important;
+  margin-left: auto !important;
+  margin-right: 0 !important;
   font-family: inherit !important;
-  font-size: 1.25rem !important;
+  font-size: 1.3rem !important;
   font-weight: 600 !important;
   line-height: 1 !important;
   border: 0 !important;
   border-radius: var(--base-border-radius, 0.4rem) !important;
   white-space: nowrap !important;
   flex-shrink: 0 !important;
-  color: var(--ink-on-light, #0e1015) !important;
-  background: var(--white-color, #ffffff) !important;
-  transition: background-color 0.14s ease, color 0.14s ease, opacity 0.14s ease !important;
+  justify-content: center !important;
+  color: var(--ink-control) !important;
+  background: var(--surface-subtle-hover) !important;
+  transition: background-color 0.14s ease, color 0.14s ease !important;
 }
-:root.tv [data-sonner-toast] [data-title] {
-  font-size: 1.55rem !important;
-}
-:root.tv [data-sonner-toaster] [data-description] {
-  font-size: 1.35rem !important;
-}
-:root.tv [data-sonner-toast] > button[data-button],
-:root.gamepad-nav [data-sonner-toast] > button[data-button] {
-  background: var(--tv-primary-rest-bg, hsla(var(--white-color-hsl), 0.16)) !important;
-  color: hsl(var(--white-color-hsl)) !important;
-  transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color 0.12s ease, color 0.12s ease !important;
-}
-:root.tv [data-sonner-toast] > button[data-button]:focus,
-:root.gamepad-nav [data-sonner-toast] > button[data-button]:focus {
-  background: var(--tv-surface-focus, #ffffff) !important;
-  color: var(--tv-ink-focus, #0e1015) !important;
-  box-shadow: var(--tv-shadow-pill, 0 8px 20px rgba(0, 0, 0, 0.5)) !important;
-  transform: scale(var(--tv-scale-cta, 1.06)) !important;
-  outline: none !important;
-}
-@media (hover: hover) {
-  [data-sonner-toast] > button[data-button]:not([data-cancel]):hover {
-    background: var(--white-color-dim, #e2e4e9) !important;
-  }
+/* Keep paired cancel + action buttons grouped cleanly at the right edge (svelte-sonner puts margin-left: auto on every [data-button]). */
+[data-sonner-toast] > button[data-button] + button[data-button] {
+  margin-left: 0 !important;
 }
 [data-sonner-toast] > button[data-button][data-cancel] {
-  color: hsla(var(--white-color-hsl), 0.85) !important;
-  background: hsla(var(--white-color-hsl), 0.08) !important;
+  color: var(--ink-body) !important;
+  background: var(--surface-subtle) !important;
 }
 @media (hover: hover) {
-  [data-sonner-toast] > button[data-button][data-cancel]:hover {
-    background: hsla(var(--white-color-hsl), 0.16) !important;
-    color: hsl(var(--white-color-hsl)) !important;
+  :root:not(.tv):not(.gamepad-nav) [data-sonner-toast] > button[data-button]:not([data-cancel]):hover {
+    background: hsla(var(--white-color-hsl), 0.2) !important;
+    color: var(--ink-strong) !important;
   }
+  :root:not(.tv):not(.gamepad-nav) [data-sonner-toast] > button[data-button][data-cancel]:hover {
+    background: var(--surface-subtle-hover) !important;
+    color: var(--ink-strong) !important;
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  [data-sonner-toast] > button[data-button]:hover,
+  [data-sonner-toast] > button[data-close-button]:hover {
+    scale: none !important;
+  }
+}
+:root:not(.tv):not(.gamepad-nav) [data-sonner-toast] > button[data-button]:focus-visible {
+  box-shadow: 0 0 0 2px var(--hairline-focus) !important;
+  outline: none !important;
+}
+:root:not(.tv):not(.gamepad-nav) [data-sonner-toast] > button[data-close-button]:not([data-disabled='true']):focus-visible {
+  box-shadow: 0 0 0 2px var(--hairline-focus) !important;
+  outline: none !important;
+}
+:root:not(.tv):not(.gamepad-nav) [data-sonner-toast] > button[data-close-button][data-disabled='true']:focus-visible {
+  box-shadow: none !important;
+  outline: none !important;
 }
 
 .first-audio {
@@ -980,9 +1065,13 @@ body.window-minimized *::after {
   aspect-ratio: 230/331;
 }
 @supports not (aspect-ratio: 1) {
-  .cover-ratio {
+  .cover-ratio:not(img) {
     height: 0;
     padding-top: 143.91%;
+  }
+  .poster-box > img.cover-ratio {
+    height: 100%;
+    padding-top: 0;
   }
 }
 

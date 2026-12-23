@@ -62,7 +62,7 @@
       const res = await downloadTextFile(`shiru-local-list-${new Date().toISOString().slice(0, 10)}.xml`, xml, 'application/xml')
       toast.success('Exported MAL XML', { description: `${entries.length} list entries saved (${res.location}).` })
     } catch (err) {
-      toast.error('Export failed', { description: err?.message || 'Could not save file on this device.' })
+      toast.error('Export failed', { description: 'Could not save file on this device.', raw: err })
     }
   }
 
@@ -72,7 +72,7 @@
       const res = await downloadTextFile(`shiru-local-list-${new Date().toISOString().slice(0, 10)}.json`, json, 'application/json')
       toast.success('Exported Local List JSON', { description: `${entries.length} list entries saved (${res.location}).` })
     } catch (err) {
-      toast.error('Export failed', { description: err?.message || 'Could not save file on this device.' })
+      toast.error('Export failed', { description: 'Could not save file on this device.', raw: err })
     }
   }
 
@@ -130,7 +130,7 @@
         duration: 6_000
       })
     } catch (err) {
-      toast.error('Could not import list file', { description: err?.message || 'Select a valid MAL XML or Shiru JSON export.' })
+      toast.error('Could not import list file', { description: 'Select a valid MAL XML or Shiru JSON export.', raw: err })
     } finally {
       importing = false
       if (event?.currentTarget) event.currentTarget.value = ''
@@ -164,7 +164,7 @@
 <SettingCard title={cardTitle} description={CARD_TEXT}>
   <div class='d-inline-flex flex-column align-items-stretch' style='gap: 0.5rem;'>
     {#if entries.length}
-      <div class='text-muted text-md-right'>{countLine(entries)}</div>
+      <div class='text-muted text-md-right local-list-count'>{countLine(entries)}</div>
       {#if confirming}
         <div class='pre-wrap' role='alert'>{confirmText}</div>
         <div class='d-flex'>
@@ -184,10 +184,10 @@
             <span class='text-truncate'>{importing ? IMPORTING_LIST : IMPORT_LIST}</span>
           </button>
         {/if}
-        <button type='button' class='ui-btn ui-btn-danger' use:click={() => { confirming = true }}><span class='text-truncate'>{cardDelete}</span></button>
+        <button type='button' class='ui-btn ui-btn-danger-quiet' use:click={() => { confirming = true }}><span class='text-truncate'>{cardDelete}</span></button>
       {/if}
     {:else}
-      <div class='text-muted font-size-12 text-md-right'>{CARD_EMPTY}</div>
+      <div class='text-muted text-md-right'>{CARD_EMPTY}</div>
       {#if !SUPPORTS.isTV}
         <button type='button' class='ui-btn ui-btn-quiet' disabled={importing} on:click={() => importFileInput?.click()}>
           <span class='text-truncate'>{importing ? IMPORTING_LIST : IMPORT_LIST}</span>
@@ -198,6 +198,9 @@
 </SettingCard>
 
 <style>
+  .local-list-count {
+    font-variant-numeric: tabular-nums;
+  }
   .local-list-btn-row {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

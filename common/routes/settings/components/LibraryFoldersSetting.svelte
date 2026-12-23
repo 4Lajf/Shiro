@@ -14,7 +14,7 @@
   <div class='d-flex flex-column w-full mw-0' style='gap: 0.5rem;'>
     {#each settings.libraryFolders || [] as folder, i}
       <div class='lib-folder-row d-flex align-items-center mw-full mw-0'>
-        <span class='text-truncate flex-1 mr-10 mw-0 font-size-13' title={folder}>{folder}</span>
+        <span class='lib-folder-path flex-1 mr-10 mw-0 font-size-13'>{folder}</span>
         <button type='button' class='ui-btn ui-btn-danger ui-btn-sm flex-shrink-0 text-nowrap' use:click={() => {
           settings.libraryFolders = (settings.libraryFolders || []).filter((_, idx) => idx !== i)
         }}><Trash2 size='1.6rem' /><span>Remove</span></button>
@@ -41,5 +41,9 @@
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
     padding: 0.4rem 0.4rem 0.4rem 0.9rem;
+  }
+  .lib-folder-path {
+    overflow-wrap: anywhere;
+    line-height: 1.35;
   }
 </style>

@@ -204,8 +204,9 @@
 <svelte:window on:resize={positionMenu} on:keydown={onMenuKeydown} />
 
 <SoftModal class='pointer-events-none w-full scrollbar-none align-items-center mb-30' css={`top-0 left-0 position-fixed`} bind:showModal={$modal[modal.TRAILER]} shouldRender={true} {close} id={modal.TRAILER}>
-  <div class='pointer-events-auto d-flex align-items-center rounded-top-5 w-full wm-calc bg-dark py-5'>
-    <span class='title ml-20 font-weight-very-bold text-muted mr-10 font-scale-18 flex-shrink-1'>{anilistClient.title(staticMedia)}</span>
+  <div class='video-modal-frame pointer-events-auto w-full wm-calc overflow-hidden'>
+  <div class='video-modal-head d-flex align-items-center w-full py-5'>
+    <span class='title ml-20 font-weight-bold text-white mr-10 font-scale-18 flex-shrink-1'>{anilistClient.title(staticMedia)}</span>
     {#if sources.length > 1}
       <div class='d-flex align-items-center ml-auto mr-5 mw-0 video-select-wrap'>
         <button
@@ -227,17 +228,17 @@
         </button>
       </div>
     {/if}
-    <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon mr-5' class:ml-auto={sources.length <= 1} aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
+    <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon mr-5' class:ml-auto={sources.length <= 1} aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='2.3'/></button>
   </div>
-  <div class='pointer-events-auto ratio-16-9 position-relative w-full wm-calc overflow-hidden rounded-bottom-5'>
+  <div class='ratio-16-9 position-relative w-full overflow-hidden video-stage'>
     {#if current?.youtubeId}
       {#if $modal[modal.TRAILER]}
         {#key current.key}
           {#await youTubeEmbedOrigin() then youtubeServer}
-            <div class='pointer-events-auto ratio-16-9 position-relative w-full wm-calc'>
-              <SmartImage class='ratio-16-9 img-cover w-full h-full rounded-bottom-6' images={[`https://i.ytimg.com/vi/${current.youtubeId}/maxresdefault.jpg`, `https://i.ytimg.com/vi/${current.youtubeId}/hqdefault.jpg`, staticMedia.bannerImage, staticMedia.coverImage?.extraLarge, './no_image_episode.jpg']} hidden={!loading}/>
+            <div class='ratio-16-9 position-relative w-full'>
+              <SmartImage class='ratio-16-9 img-cover w-full h-full video-thumb-media' images={[`https://i.ytimg.com/vi/${current.youtubeId}/maxresdefault.jpg`, `https://i.ytimg.com/vi/${current.youtubeId}/hqdefault.jpg`, staticMedia.bannerImage, staticMedia.coverImage?.extraLarge, './no_image_episode.jpg']} hidden={!loading}/>
               <iframe
-                class='position-absolute w-full h-full top-0 left-0 border-0 rounded-bottom-5'
+                class='position-absolute w-full h-full top-0 left-0 border-0'
                 class:d-none={loading}
                 title={current.fullLabel || current.label}
                 aria-label={current.fullLabel || current.label}
@@ -274,7 +275,7 @@
           {#key current.key}
             <!-- svelte-ignore a11y-media-has-caption -->
             <video
-              class='theme-video position-absolute w-full h-full top-0 left-0 rounded-bottom-5'
+              class='theme-video position-absolute w-full h-full top-0 left-0'
               controls
               autoplay
               playsinline
@@ -283,6 +284,7 @@
         {/if}
       {/if}
     {/if}
+  </div>
   </div>
 </SoftModal>
 
@@ -321,10 +323,10 @@
             </span>
             <span class='vm-right flex-shrink-0'>
               {#if rowSpoiler}
-                <span class='vm-badge spoiler'>Spoiler</span>
+                <span class='ui-chip vm-badge spoiler'>Spoiler</span>
               {/if}
               {#if rowNsfw}
-                <span class='vm-badge nsfw'>NSFW</span>
+                <span class='ui-chip vm-badge nsfw'>NSFW</span>
               {/if}
               {#if active}
                 <Check size='1.6rem' strokeWidth={2.4} class='vm-check' />
@@ -372,10 +374,10 @@
             </span>
             <span class='vm-right flex-shrink-0'>
               {#if rowSpoiler}
-                <span class='vm-badge spoiler'>Spoiler</span>
+                <span class='ui-chip vm-badge spoiler'>Spoiler</span>
               {/if}
               {#if rowNsfw}
-                <span class='vm-badge nsfw'>NSFW</span>
+                <span class='ui-chip vm-badge nsfw'>NSFW</span>
               {/if}
               {#if active}
                 <Check size='1.5rem' strokeWidth={2.4} class='vm-check' />
@@ -389,11 +391,21 @@
 {/if}
 
 <style>
-  .rounded-top-5 {
-    border-radius: .5rem .5rem 0 0;
+  .video-modal-frame {
+    background: var(--surface-card);
+    border: 1px solid var(--hairline-control);
+    border-radius: var(--radius-modal, 0.75rem);
+    box-shadow: var(--tip-shadow);
   }
-  .rounded-bottom-5 {
-    border-radius: 0 0 .5rem .5rem;
+  .video-modal-head {
+    background: var(--surface-card);
+    border-bottom: 1px solid var(--hairline-subtle);
+  }
+  .video-stage {
+    background: var(--black-color);
+  }
+  .video-stage :global(.video-thumb-media) {
+    border-radius: var(--media-radius, 0px);
   }
   .wm-calc {
     max-width: min(max(70vw, 100rem), calc(75vh * (16 / 9)));
@@ -418,15 +430,16 @@
     font-weight: 500;
     line-height: 1;
     outline: none;
-    scale: 1 !important;
     transition: background-color .14s ease;
   }
   .video-select:focus:not(:focus-visible) {
     outline: none;
     box-shadow: none;
   }
-  .video-select:hover {
-    background: var(--gray-color-light);
+  @media (hover: hover) {
+    .video-select:hover {
+      background: var(--gray-color-light);
+    }
   }
   .video-select:focus-visible {
     background: var(--gray-color-light);
@@ -448,7 +461,7 @@
     opacity: .6;
   }
   .theme-video {
-    background: #000;
+    background: var(--black-color);
     object-fit: contain;
   }
   .stream-panel {
@@ -519,10 +532,10 @@
     max-height: min(68vh, 48rem);
     overflow-y: auto;
     padding: .5rem;
-    border: var(--tip-border, 1px solid hsla(var(--white-color-hsl), 0.08));
-    border-radius: .6rem;
-    background: var(--dark-color-light);
-    box-shadow: var(--tip-shadow, 0 1.2rem 3.2rem hsla(var(--black-color-hsl), 0.55));
+    border: var(--tip-border, 1px solid var(--hairline-subtle));
+    border-radius: .75rem;
+    background: var(--tip-bg);
+    box-shadow: var(--tip-shadow);
   }
   .vm-list-sheet {
     display: flex;
@@ -536,7 +549,7 @@
     font-weight: 700;
     letter-spacing: .06em;
     text-transform: uppercase;
-    color: hsla(var(--white-color-hsl), 0.44);
+    color: var(--ink-muted);
   }
   .vm-group-head.split {
     margin-top: .7rem;
@@ -562,7 +575,6 @@
     background: transparent;
     color: hsl(var(--white-color-hsl));
     outline: none;
-    scale: 1 !important;
     transition: background-color .12s ease;
   }
   .vm-row:focus:not(:focus-visible) {
@@ -646,16 +658,11 @@
   }
   .vm-badge {
     padding: .18rem .55rem;
-    border: 0;
-    border-radius: var(--base-border-radius, .4rem);
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.76);
     font-size: 1.05rem;
-    font-weight: 600;
     line-height: 1.25;
   }
   .vm-badge.nsfw {
-    background: hsla(var(--danger-fill-hsl), 0.24);
+    background: var(--danger-fill-soft);
     color: var(--danger-ink);
   }
   .vm-right :global(.vm-check) {

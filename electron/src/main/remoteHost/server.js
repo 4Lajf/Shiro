@@ -14,11 +14,13 @@
  * - Filesystem paths are NEVER exposed in JSON responses and NEVER accepted from HTTP requests; files are addressed only by opaque IDs from the synced library snapshot.
  */
 import fs from 'node:fs'
+import http from 'node:http'
+import https from 'node:https'
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import os from 'node:os'
-import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls } from '../localIndex/network.js'
+import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls, isTailscaleIPv4 } from '../localIndex/network.js'
 import { listenHttpServer, closeHttpServer, readJsonBody as readJsonBodyShared } from '../lib/httpServer.js'
 import { videoMimeType, listSiblingSubtitles } from '../../../../client/lib/localFileServer.js'
 import {
@@ -34,19 +36,178 @@ import {
 } from '../../../../common/modules/lanSync/protocol.js'
 import { createLanDiscoveryResponder } from './discovery.js'
 import { detectLanMacAddress } from './wol.js'
-import { detectFfmpegPath, streamTranscodedEpisode, killAllTranscodes } from './transcode.js'
+import {
+  detectFfmpegPath,
+  streamTranscodedEpisode,
+  killAllTranscodes,
+  probeEpisodeMedia,
+  extractEmbeddedSubtitle,
+  extractEmbeddedAttachment,
+  ensureHlsSession,
+  rewriteHlsPlaylist,
+  resolveHlsSegmentPath,
+  stopHlsSession,
+  cleanupOrphanHlsDirs
+} from './transcode.js'
 import { validateExtensionFetchUrl } from '../extensionFetch.js'
+import { renderDropPageHtml, renderDropExpiredHtml } from './dropPage.js'
 
 export { videoMimeType, listSiblingSubtitles }
 
 const PROTOCOL_VERSION = 1
 const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024
+const MAX_DROP_BODY_BYTES = 10 * 1024 * 1024
 const PAIR_FAIL_WINDOW_MS = 5 * 60_000
 const PAIR_MAX_FAILS = 5
+const DROP_SESSION_TTL_MS = 10 * 60_000
+const MAX_DROP_SESSIONS = 16
+const DROP_SEND_WINDOW_MS = 5 * 60_000
+const DROP_SEND_MAX_REQS = 60
+const SUB_NAME_RX = /\.(ass|ssa|srt|vtt|sub|txt)$/i
+const FONT_NAME_RX = /\.(ttf|otf|ttc)$/i
+
+const SUBTITLE_PROXY_ALLOWED_SUFFIXES = [
+  'opensubtitles-v3.strem.io',
+  'opensubtitles.org',
+  'opensubtitles.com',
+  'animetosho.net',
+  'subdl.com',
+  'jimaku.cc'
+]
+
+/**
+ * Strict allowlist for PC Host online-subtitle proxy (`/remote/v1/subtitles/fetch`).
+ * Prevents using the PC Host as a generic open proxy while unblocking LG webOS / TV CORS.
+ * @param {string} rawUrl
+ */
+export function isAllowedSubtitleProxyUrl (rawUrl) {
+  const clean = String(rawUrl || '').trim()
+  if (!clean || clean.length > 4096) return { ok: false, error: 'Invalid subtitle URL' }
+  const check = validateExtensionFetchUrl(clean)
+  if (!check?.ok) return { ok: false, error: check?.error || 'Subtitle URL blocked' }
+  let parsed
+  try {
+    parsed = new URL(clean)
+  } catch {
+    return { ok: false, error: 'Invalid subtitle URL' }
+  }
+  const host = parsed.hostname.toLowerCase()
+  const allowed = SUBTITLE_PROXY_ALLOWED_SUFFIXES.some((dom) => host === dom || host.endsWith(`.${dom}`))
+  if (!allowed) return { ok: false, error: 'Subtitle host is not in allowlist' }
+  return { ok: true, url: parsed.toString(), host }
+}
+
+/**
+ * Validate and sanitize payloads for `addSubtitle`, `pasteText`, and `importConfig`.
+ * @param {'addSubtitle' | 'pasteText' | 'importConfig'} command
+ * @param {any} raw
+ */
+export function sanitizeCompanionDropPayload (command, raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { error: 'Payload object required' }
+  }
+  if (command === 'addSubtitle') {
+    const content = typeof raw.content === 'string' ? raw.content : ''
+    if (!content.trim() || content.length > 6 * 1024 * 1024 || content.includes('\0')) {
+      return { error: 'Subtitle file must be non-empty UTF-8 text (max 6 MB)' }
+    }
+    const rawName = path.basename(String(raw.name || 'Subtitle.srt').trim()).replace(/[\r\n\0<>:"/\\|?*]/g, '_').slice(0, 180)
+    const name = SUB_NAME_RX.test(rawName) ? rawName : `${rawName || 'Subtitle'}.srt`
+    const remoteEpisodeId = typeof raw.remoteEpisodeId === 'string' ? raw.remoteEpisodeId.trim().slice(0, 64) : ''
+    return {
+      payload: {
+        name,
+        content,
+        ...(raw.asSecondary === true ? { asSecondary: true } : {}),
+        ...(raw.saveSidecar === true ? { saveSidecar: true } : {}),
+        ...(remoteEpisodeId ? { remoteEpisodeId } : {})
+      }
+    }
+  }
+  if (command === 'pasteText') {
+    const text = typeof raw.text === 'string' ? raw.text : ''
+    if (!text || text.length > 4096 || text.includes('\0')) {
+      return { error: 'Text must be 1 to 4096 characters' }
+    }
+    return {
+      payload: {
+        text,
+        submit: raw.submit === true
+      }
+    }
+  }
+  if (command === 'importConfig') {
+    const out = {}
+    if (typeof raw.jimakuApiKey === 'string' && raw.jimakuApiKey.trim()) {
+      out.jimakuApiKey = raw.jimakuApiKey.trim().slice(0, 256)
+    }
+    if (typeof raw.subdlApiKey === 'string' && raw.subdlApiKey.trim()) {
+      out.subdlApiKey = raw.subdlApiKey.trim().slice(0, 256)
+    }
+    if (typeof raw.extensionSource === 'string' && raw.extensionSource.trim()) {
+      out.extensionSource = raw.extensionSource.trim().slice(0, 512)
+    }
+    if (raw.settingsBackup && typeof raw.settingsBackup === 'object' && !Array.isArray(raw.settingsBackup)) {
+      let serialized = ''
+      try { serialized = JSON.stringify(raw.settingsBackup) } catch { return { error: 'Invalid settings backup JSON' } }
+      if (serialized.length > 512 * 1024) return { error: 'Settings backup exceeds 512 KB limit' }
+      out.settingsBackup = JSON.parse(serialized)
+    }
+    if (typeof raw.fontName === 'string' && typeof raw.fontBase64 === 'string' && raw.fontName.trim() && raw.fontBase64.trim()) {
+      const cleanName = path.basename(raw.fontName.trim()).replace(/[\r\n\0<>:"/\\|?*]/g, '_').slice(0, 140)
+      if (!FONT_NAME_RX.test(cleanName)) return { error: 'Font must be .ttf, .otf, or .ttc' }
+      const b64 = raw.fontBase64.replace(/\s+/g, '')
+      if (!/^[A-Za-z0-9+/=]{16,}$/.test(b64) || b64.length > 8.5 * 1024 * 1024) {
+        return { error: 'Invalid or oversized font payload (max 6 MB)' }
+      }
+      out.fontName = cleanName
+      out.fontBase64 = b64
+    }
+    if (!Object.keys(out).length) {
+      return { error: 'Provide at least one key, extension URL, backup, or font' }
+    }
+    return { payload: out }
+  }
+  return { error: 'Unsupported drop command' }
+}
 
 /** Generate a strong URL-safe Bearer token. */
 export function generateRemoteToken () {
   return `shiru-${crypto.randomBytes(18).toString('base64url')}`
+}
+
+/**
+ * Derive a read/search-only sub-token for proxying the PC's embedded Local Search Index
+ * to paired TV/mobile clients without exposing the master Remote Host admin token to
+ * sandboxed extension workers.
+ * @param {string} masterToken
+ */
+export function deriveIndexProxyToken (masterToken) {
+  const key = String(masterToken || '').trim()
+  if (!key) return ''
+  return crypto.createHmac('sha256', key).update('shiru-remote-index-v1').digest('hex').slice(0, 32)
+}
+
+/**
+ * Derive a read-only stream-scoped token from the PC's master admin token so HLS `.m3u8` playlists
+ * and `<video src="...?token=">` URLs never expose full Remote Host admin access.
+ * @param {string} masterToken
+ */
+export function deriveStreamToken (masterToken) {
+  const key = String(masterToken || '').trim()
+  if (!key) return ''
+  return crypto.createHmac('sha256', key).update('shiru-remote-stream-v1').digest('hex').slice(0, 32)
+}
+
+function isAllowedIndexProxyRequest (method, subPath) {
+  const m = String(method || '').toUpperCase()
+  const p = String(subPath || '')
+  if (m === 'POST') return p === '/requests' || p === '/rank' || p === '/rank/stream'
+  if (m === 'GET' || m === 'HEAD') {
+    if (p === '/health.json' || p === '/site.json' || p === '/index.json' || p === '/latest.json') return true
+    return /^\/anime\/anilist\/[0-9]{1,9}(?:\/[A-Za-z0-9._-]{1,40})?\.(?:json|stream)$/.test(p)
+  }
+  return false
 }
 
 /**
@@ -218,13 +379,64 @@ export function createRemoteHostServer (opts = {}) {
   /** @type {Map<string, { id: string, res: http.ServerResponse, deviceId: string, deviceName: string, deviceKind: string, connectedAt: number, heartbeat: any }>} */
   const sseClients = new Map()
   const MAX_SSE_CLIENTS = 24
+  /** Short-lived QR companion drop sessions (`POST /remote/v1/drop/sessions`). */
+  /** @type {Map<string, { token: string, targetDeviceId: string, deviceName: string, deviceKind: string, mode: 'subtitle' | 'all', episodeId: string, episodeLabel: string, supportsFontImport: boolean, createdAt: number, expiresAt: number }>} */
+  const dropSessions = new Map()
+  /** @type {Map<string, { count: number, resetAt: number }>} */
+  const dropSendRates = new Map()
   /** Last reported active playback for 1-tap cross-device handoff ("Continue from TV/PC"). */
   let lastHandoff = null
   const ALLOWED_CAST_COMMANDS = new Set([
     'play', 'pause', 'toggle', 'seek', 'seekRelative', 'volume', 'mute',
     'next', 'prev', 'stop', 'search', 'openShow', 'playEpisode',
-    'playRelease', 'dpad', 'subtitles', 'audioTrack', 'menu'
+    'playRelease', 'dpad', 'subtitles', 'audioTrack', 'menu',
+    'addSubtitle', 'pasteText', 'importConfig'
   ])
+
+  function cleanupDropSessions () {
+    const now = nowFn()
+    for (const [k, s] of dropSessions) {
+      if (!s || now >= s.expiresAt) dropSessions.delete(k)
+    }
+  }
+
+  function findDropSession (rawToken) {
+    cleanupDropSessions()
+    const clean = String(rawToken || '').trim()
+    if (!clean) return null
+    for (const [tok, sess] of dropSessions) {
+      if (constantTimeEqual(clean, tok)) return sess
+    }
+    return null
+  }
+
+  function createDropSession (raw = {}) {
+    cleanupDropSessions()
+    while (dropSessions.size >= MAX_DROP_SESSIONS) {
+      const oldest = dropSessions.keys().next().value
+      if (oldest) dropSessions.delete(oldest)
+      else break
+    }
+    const dropToken = crypto.randomBytes(18).toString('base64url')
+    const now = nowFn()
+    const ttlMs = Math.max(60_000, Math.min(30 * 60_000, Number(raw.ttlMs) || DROP_SESSION_TTL_MS))
+    const session = {
+      token: dropToken,
+      targetDeviceId: typeof raw.targetDeviceId === 'string' ? raw.targetDeviceId.trim().slice(0, 80) : '',
+      deviceName: String(raw.deviceName || 'TV').trim().slice(0, 80) || 'TV',
+      deviceKind: ['tv', 'mobile', 'desktop'].includes(String(raw.deviceKind || '').toLowerCase())
+        ? String(raw.deviceKind).toLowerCase()
+        : 'tv',
+      mode: raw.mode === 'all' ? 'all' : 'subtitle',
+      episodeId: typeof raw.episodeId === 'string' ? raw.episodeId.trim().slice(0, 64) : '',
+      episodeLabel: typeof raw.episodeLabel === 'string' ? raw.episodeLabel.trim().slice(0, 160) : '',
+      supportsFontImport: raw.supportsFontImport === true,
+      createdAt: now,
+      expiresAt: now + ttlMs
+    }
+    dropSessions.set(dropToken, session)
+    return session
+  }
 
   const MAX_LOCAL_LIST_BYTES = 2 * 1024 * 1024
   const MAX_SSE_BUFFER_BYTES = 4 * 1024 * 1024
@@ -673,6 +885,7 @@ export function createRemoteHostServer (opts = {}) {
     const changed = resolved !== token
     token = resolved
     activePairing = null
+    dropSessions.clear()
     if (changed) {
       closeAllSseClients()
       killAllTranscodes()
@@ -778,6 +991,7 @@ export function createRemoteHostServer (opts = {}) {
       episodesCount: episodesById.size,
       activeDownloadsCount: activeDownloads.length,
       connectedDevices: listConnectedDevices(),
+      handoff: lastHandoff,
       portInUse,
       lastError
     }
@@ -834,7 +1048,126 @@ export function createRemoteHostServer (opts = {}) {
 
   function isAuthorized (req, urlObj, allowQueryToken = false) {
     const provided = extractToken(req, urlObj, allowQueryToken)
-    return constantTimeEqual(provided, token)
+    if (constantTimeEqual(provided, token)) return true
+    if (allowQueryToken) {
+      const streamTok = deriveStreamToken(token)
+      if (streamTok && constantTimeEqual(provided, streamTok)) return true
+    }
+    return false
+  }
+
+  function getLocalIndexBaseUrl () {
+    if (typeof opts.getLocalIndexUrl !== 'function') return ''
+    try {
+      const raw = String(opts.getLocalIndexUrl() || '').trim().replace(/\/+$/, '')
+      if (!raw) return ''
+      const u = new URL(raw)
+      if (u.protocol !== 'http:') return ''
+      const isLoopback = u.hostname === '127.0.0.1' || u.hostname === 'localhost'
+      if (!isLoopback && !isTailscaleIPv4(u.hostname)) return ''
+      return u.origin
+    } catch {
+      return ''
+    }
+  }
+
+  function getLocalIndexDescriptor () {
+    const base = getLocalIndexBaseUrl()
+    const idxTok = base ? deriveIndexProxyToken(token) : ''
+    return {
+      available: Boolean(base && idxTok),
+      proxyPath: (base && idxTok) ? `/remote/v1/index/${idxTok}` : ''
+    }
+  }
+
+  function proxyLocalIndexRequest (req, res, urlObj, subPath, localBase) {
+    return new Promise((resolve) => {
+      let targetUrl
+      try {
+        targetUrl = new URL(`${subPath}${urlObj.search || ''}`, `${localBase}/`)
+      } catch {
+        sendJson(req, res, 400, { ok: false, error: 'Invalid index path' })
+        return resolve()
+      }
+      const method = String(req.method || 'GET').toUpperCase()
+      const headers = { accept: req.headers.accept || '*/*' }
+      if (method === 'POST' && req.headers['content-type']) {
+        headers['content-type'] = req.headers['content-type']
+      }
+
+      const forward = (bodyBuf = null) => {
+        if (bodyBuf) headers['content-length'] = String(bodyBuf.length)
+        const transport = targetUrl.protocol === 'https:' ? https : http
+        const upstream = transport.request({
+          protocol: targetUrl.protocol,
+          hostname: targetUrl.hostname,
+          port: targetUrl.port || (targetUrl.protocol === 'https:' ? 443 : 80),
+          path: `${targetUrl.pathname}${targetUrl.search}`,
+          method,
+          headers,
+          timeout: 65_000
+        }, (upRes) => {
+          setCorsHeaders(req, res)
+          res.setHeader('Access-Control-Expose-Headers', 'x-local-stale, x-local-source, x-local-built-at, x-local-seed-at')
+          const outHeaders = {}
+          const passHeaders = ['content-type', 'content-length', 'cache-control', 'x-local-stale', 'x-local-source', 'x-local-built-at', 'x-local-seed-at', 'x-accel-buffering']
+          for (const h of passHeaders) {
+            if (upRes.headers[h] != null) outHeaders[h] = upRes.headers[h]
+          }
+          res.writeHead(upRes.statusCode || 502, outHeaders)
+          if (method === 'HEAD') {
+            upRes.resume()
+            res.end()
+            return resolve()
+          }
+          upRes.pipe(res)
+          upRes.on('end', resolve)
+          upRes.on('error', () => {
+            try { if (!res.writableEnded) res.end() } catch {}
+            resolve()
+          })
+        })
+        upstream.on('timeout', () => {
+          upstream.destroy(new Error('Upstream local index timed out'))
+        })
+        upstream.on('error', () => {
+          if (!res.headersSent) sendJson(req, res, 502, { ok: false, error: 'PC search index is unavailable' })
+          else { try { res.end() } catch {} }
+          resolve()
+        })
+        res.on('close', () => {
+          try { if (!res.writableEnded) upstream.destroy() } catch {}
+        })
+        if (bodyBuf && bodyBuf.length) upstream.write(bodyBuf)
+        upstream.end()
+      }
+
+      if (method === 'POST') {
+        const chunks = []
+        let total = 0
+        const MAX_PROXY_POST = 512 * 1024
+        req.on('data', (chunk) => {
+          total += chunk.length
+          if (total > MAX_PROXY_POST) {
+            req.destroy()
+            if (!res.headersSent) sendJson(req, res, 413, { ok: false, error: 'Request body too large' })
+            resolve()
+            return
+          }
+          chunks.push(chunk)
+        })
+        req.on('end', () => {
+          if (res.headersSent) return
+          forward(Buffer.concat(chunks))
+        })
+        req.on('error', () => {
+          if (!res.headersSent) sendJson(req, res, 400, { ok: false, error: 'Invalid request body' })
+          resolve()
+        })
+      } else {
+        forward(null)
+      }
+    })
   }
 
   const readJsonBody = (req, maxBytes = MAX_JSON_BODY_BYTES) => readJsonBodyShared(req, maxBytes, 'Invalid JSON body')
@@ -948,7 +1281,9 @@ export function createRemoteHostServer (opts = {}) {
           protocol: PROTOCOL_VERSION,
           serverKind: 'shiru-pc',
           serverName,
+          appState: 'running',
           capabilities: {
+            wakeApp: true,
             download: typeof opts.onDownloadRequest === 'function',
             downloadControl: typeof opts.onDownloadAction === 'function',
             screenshots: typeof opts.onSaveScreenshot === 'function',
@@ -959,8 +1294,16 @@ export function createRemoteHostServer (opts = {}) {
             profile: true,
             accounts: true,
             cast: true,
+            drop: true,
+            subtitleProxy: true,
+            subtitleSync: typeof opts.hasSubtitleSync === 'function' ? Boolean(opts.hasSubtitleSync()) : typeof opts.onSyncSubtitle === 'function',
+            saveSidecar: typeof opts.onSaveSidecarSubtitle === 'function',
             wol: Boolean(st.mac),
             transcode: Boolean(detectFfmpegPath()),
+            fmp4: Boolean(detectFfmpegPath()),
+            hls: Boolean(detectFfmpegPath()),
+            embeddedSubtitles: Boolean(detectFfmpegPath()),
+            localIndex: Boolean(getLocalIndexBaseUrl()),
             delete: allowRemoteDelete && typeof opts.onDeleteEpisode === 'function'
           }
         })
@@ -1021,6 +1364,103 @@ export function createRemoteHostServer (opts = {}) {
         })
       }
 
+      // 2b. Capability-scoped QR Companion Drop web page & upload (`GET /remote/v1/drop/:token`, `POST /remote/v1/drop/:token/send`)
+      if (parts[2] === 'drop' && parts[3] && parts[3] !== 'sessions') {
+        const dropTok = decodeURIComponent(parts[3])
+        if ((req.method === 'GET' || req.method === 'HEAD') && parts.length === 4) {
+          const session = findDropSession(dropTok)
+          const html = session
+            ? renderDropPageHtml({ ...session, serverName })
+            : renderDropExpiredHtml({ serverName })
+          const buf = Buffer.from(html, 'utf8')
+          res.writeHead(session ? 200 : 410, {
+            'content-type': 'text/html; charset=utf-8',
+            'content-length': buf.length,
+            'cache-control': 'no-store',
+            'referrer-policy': 'no-referrer',
+            'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'"
+          })
+          if (req.method === 'HEAD') res.end()
+          else res.end(buf)
+          return
+        }
+        if (req.method === 'POST' && parts.length === 5 && parts[4] === 'send') {
+          const clientKey = String(req.socket?.remoteAddress || 'unknown')
+          const now = nowFn()
+          if (dropSendRates.size > 100) {
+            for (const [k, v] of dropSendRates) {
+              if (!v || now >= v.resetAt) dropSendRates.delete(k)
+            }
+          }
+          const rate = dropSendRates.get(clientKey)
+          if (rate && now < rate.resetAt && rate.count >= DROP_SEND_MAX_REQS) {
+            return sendJson(req, res, 429, { ok: false, error: 'Too many requests. Wait a moment and try again.' })
+          }
+          const session = findDropSession(dropTok)
+          if (!session) {
+            return sendJson(req, res, 410, { ok: false, error: 'This link has expired. Open Send from Phone on your TV for a fresh code.' })
+          }
+          dropSendRates.set(clientKey, rate && now < rate.resetAt
+            ? { count: rate.count + 1, resetAt: rate.resetAt }
+            : { count: 1, resetAt: now + DROP_SEND_WINDOW_MS })
+          const body = await readJsonBody(req, MAX_DROP_BODY_BYTES)
+          const kind = String(body?.kind || '').trim()
+          const command = kind === 'subtitle' ? 'addSubtitle' : (kind === 'pasteText' ? 'pasteText' : (kind === 'importConfig' ? 'importConfig' : ''))
+          if (!command) {
+            return sendJson(req, res, 400, { ok: false, error: 'Unsupported upload kind' })
+          }
+          const checked = sanitizeCompanionDropPayload(command, {
+            ...body,
+            ...(command === 'addSubtitle' && session.episodeId ? { remoteEpisodeId: session.episodeId } : {})
+          })
+          if (checked.error) return sendJson(req, res, 400, { ok: false, error: checked.error })
+
+          let savedSidecar = false
+          if (command === 'addSubtitle' && checked.payload.saveSidecar && session.episodeId && typeof opts.onSaveSidecarSubtitle === 'function') {
+            const epEntry = episodesById.get(session.episodeId)
+            if (epEntry) {
+              const saveRes = await opts.onSaveSidecarSubtitle({
+                entry: epEntry,
+                name: checked.payload.name,
+                content: checked.payload.content
+              }).catch(() => null)
+              if (saveRes?.ok) savedSidecar = true
+            }
+          }
+
+          const castEvent = {
+            id: crypto.randomUUID(),
+            fromDeviceName: 'Phone Browser',
+            command,
+            payload: checked.payload,
+            sentAt: nowFn()
+          }
+          const delivered = broadcastSse('cast', castEvent, (c) => {
+            if (session.targetDeviceId) return c.deviceId === session.targetDeviceId
+            return c.deviceKind === session.deviceKind
+          })
+          if (!delivered) {
+            return sendJson(req, res, 404, { ok: false, error: `${session.deviceName} is not connected right now. Keep Shiru open on your TV.` })
+          }
+          return sendJson(req, res, 200, { ok: true, delivered, savedSidecar, id: castEvent.id })
+        }
+        return sendJson(req, res, 404, { ok: false, error: 'not found' })
+      }
+
+      // 3a. HLS session teardown (`DELETE /remote/v1/stream/{id}/hls?session=...` or `POST .../hls/stop`)
+      if (
+        ((req.method === 'DELETE' && parts.length === 5 && parts[4] === 'hls') ||
+          (req.method === 'POST' && parts.length === 6 && parts[4] === 'hls' && parts[5] === 'stop')) &&
+        parts[2] === 'stream' && parts[3]
+      ) {
+        if (!isAuthorized(req, urlObj, true)) {
+          return sendJson(req, res, 401, { ok: false, error: 'Unauthorized' })
+        }
+        const sessionId = String(urlObj.searchParams.get('session') || '').trim()
+        const stopped = stopHlsSession(sessionId, parts[3])
+        return sendJson(req, res, 200, { ok: true, stopped })
+      }
+
       // 3. Stream & subtitle routes (accept Bearer header OR ?token= for HTML5 <video>)
       if ((req.method === 'GET' || req.method === 'HEAD') && parts[2] === 'stream' && parts[3]) {
         if (!isAuthorized(req, urlObj, true)) {
@@ -1031,6 +1471,9 @@ export function createRemoteHostServer (opts = {}) {
 
         if (parts.length === 4) {
           const quality = String(urlObj.searchParams.get('quality') || '').toLowerCase()
+          const format = String(urlObj.searchParams.get('format') || '').toLowerCase() === 'mp4' ? 'mp4' : 'matroska'
+          const rawAudio = Number(urlObj.searchParams.get('audioTrack'))
+          const audioTrack = Number.isInteger(rawAudio) && rawAudio >= 0 && rawAudio < 64 ? rawAudio : 0
           const rawStart = Number(urlObj.searchParams.get('start'))
           const startSec = Number.isFinite(rawStart) && rawStart > 0 ? Math.min(rawStart, 86400) : 0
           if ((quality === '720p' || quality === '480p' || quality === 'tv-compat') && detectFfmpegPath()) {
@@ -1043,7 +1486,7 @@ export function createRemoteHostServer (opts = {}) {
               return sendJson(req, res, 404, { ok: false, error: 'File no longer available' })
             }
             const releaseTranscode = acquireStreamPath(safePath)
-            const ok = streamTranscodedEpisode(req, res, safePath, { quality, startSec, onDone: releaseTranscode })
+            const ok = streamTranscodedEpisode(req, res, safePath, { quality, startSec, format, audioTrack, onDone: releaseTranscode })
             if (ok) {
               if (req.method === 'HEAD') releaseTranscode()
               return
@@ -1051,6 +1494,131 @@ export function createRemoteHostServer (opts = {}) {
             releaseTranscode()
           }
           return await serveStream(req, res, entry)
+        }
+        if (parts.length === 6 && parts[4] === 'hls') {
+          const leaf = parts[5]
+          if (leaf === 'index.m3u8') {
+            const rawQ = String(urlObj.searchParams.get('quality') || 'tv-compat').toLowerCase()
+            const quality = (rawQ === '720p' || rawQ === '480p' || rawQ === 'tv-compat') ? rawQ : 'tv-compat'
+            const rawAudio = Number(urlObj.searchParams.get('audioTrack'))
+            const audioTrack = Number.isInteger(rawAudio) && rawAudio >= 0 && rawAudio < 64 ? rawAudio : 0
+            const rawStart = Number(urlObj.searchParams.get('start'))
+            const startSec = Number.isFinite(rawStart) && rawStart > 0 ? Math.min(Math.floor(rawStart), 86400) : 0
+            if (!detectFfmpegPath()) return sendJson(req, res, 503, { ok: false, error: 'FFmpeg unavailable for HLS transcoding' })
+            const safePath = await resolveAllowedVideoPath(entry.path)
+            if (!safePath) return sendJson(req, res, 404, { ok: false, error: 'File no longer available' })
+            // Never spawn an FFmpeg transcode session just to answer a HEAD probe.
+            if (req.method === 'HEAD') {
+              setCorsHeaders(req, res)
+              res.writeHead(200, {
+                'content-type': 'application/vnd.apple.mpegurl; charset=utf-8',
+                'cache-control': 'no-store',
+                'x-shiru-transcode': quality,
+                'x-shiru-format': 'hls'
+              })
+              res.end()
+              return
+            }
+            const releaseHls = acquireStreamPath(safePath)
+            const hls = await ensureHlsSession(safePath, { episodeId: parts[3], quality, startSec, audioTrack, onDone: releaseHls }).catch(() => null)
+            if (!hls) {
+              releaseHls()
+              return sendJson(req, res, 502, { ok: false, error: 'Failed to start HLS transcoding session' })
+            }
+            // Emit read-only stream-scoped token in rewritten segment URLs (never leaks PC master admin token, works for Bearer-header callers too).
+            const streamTok = deriveStreamToken(token)
+            const rewritten = rewriteHlsPlaylist(hls.playlist, { sessionId: hls.session.sessionId, token: streamTok })
+            const buf = Buffer.from(rewritten, 'utf8')
+            setCorsHeaders(req, res)
+            res.writeHead(200, {
+              'content-type': 'application/vnd.apple.mpegurl; charset=utf-8',
+              'content-length': buf.length,
+              'cache-control': 'no-store',
+              'access-control-expose-headers': 'x-shiru-hls-session, x-shiru-format, x-shiru-encoder',
+              'x-shiru-transcode': hls.session.quality,
+              'x-shiru-format': 'hls',
+              'x-shiru-encoder': hls.session.encoder,
+              'x-shiru-hls-session': hls.session.sessionId
+            })
+            res.end(buf)
+            return
+          }
+          const sessionId = String(urlObj.searchParams.get('session') || '').trim()
+          const resolved = resolveHlsSegmentPath(sessionId, leaf, parts[3])
+          if (!resolved) return sendJson(req, res, 404, { ok: false, error: 'HLS segment not found' })
+          const segStat = await stat(resolved.filePath).catch(() => null)
+          if (!segStat || !segStat.isFile()) return sendJson(req, res, 404, { ok: false, error: 'HLS segment unavailable' })
+          setCorsHeaders(req, res)
+          res.writeHead(200, {
+            'content-type': 'video/mp2t',
+            'content-length': segStat.size,
+            'cache-control': 'private, max-age=3600'
+          })
+          if (req.method === 'HEAD') {
+            res.end()
+            return
+          }
+          const rs = fs.createReadStream(resolved.filePath)
+          req.on('close', () => { try { rs.destroy() } catch {} })
+          rs.on('error', () => { try { res.end() } catch {} })
+          rs.pipe(res)
+          return
+        }
+        if (parts.length === 5 && parts[4] === 'probe') {
+          const safePath = await resolveAllowedVideoPath(entry.path)
+          if (!safePath) return sendJson(req, res, 404, { ok: false, error: 'File no longer available' })
+          const [probe, sidecars] = await Promise.all([
+            probeEpisodeMedia(safePath).catch(() => null),
+            listSiblingSubtitles(safePath).catch(() => [])
+          ])
+          return sendJson(req, res, 200, {
+            ok: true,
+            probed: Boolean(probe),
+            duration: probe?.duration || 0,
+            container: probe?.container || '',
+            video: probe?.video || [],
+            audio: probe?.audio || [],
+            subtitles: probe?.subtitles || [],
+            fonts: probe?.fonts || [],
+            chapters: probe?.chapters || [],
+            sidecarSubtitles: sidecars.map((s) => ({ index: s.index, name: s.name, ext: s.ext }))
+          })
+        }
+        if (parts.length === 6 && parts[4] === 'embedded-sub') {
+          const idx = Number(parts[5])
+          if (!Number.isInteger(idx) || idx < 0 || idx >= 128) return sendJson(req, res, 400, { ok: false, error: 'Invalid subtitle index' })
+          const safePath = await resolveAllowedVideoPath(entry.path)
+          if (!safePath) return sendJson(req, res, 404, { ok: false, error: 'File no longer available' })
+          const fmt = String(urlObj.searchParams.get('format') || 'ass').toLowerCase() === 'vtt' ? 'webvtt' : 'ass'
+          const text = await extractEmbeddedSubtitle(safePath, idx, { format: fmt }).catch(() => null)
+          if (text == null) return sendJson(req, res, 404, { ok: false, error: 'Embedded subtitle unavailable' })
+          const buf = Buffer.from(text, 'utf8')
+          setCorsHeaders(req, res)
+          res.writeHead(200, {
+            'content-type': fmt === 'webvtt' ? 'text/vtt; charset=utf-8' : 'text/plain; charset=utf-8',
+            'content-length': buf.length,
+            'cache-control': 'private, max-age=3600'
+          })
+          if (req.method === 'HEAD') res.end()
+          else res.end(buf)
+          return
+        }
+        if (parts.length === 6 && parts[4] === 'attachment') {
+          const idx = Number(parts[5])
+          if (!Number.isInteger(idx) || idx < 0 || idx >= 512) return sendJson(req, res, 400, { ok: false, error: 'Invalid attachment index' })
+          const safePath = await resolveAllowedVideoPath(entry.path)
+          if (!safePath) return sendJson(req, res, 404, { ok: false, error: 'File no longer available' })
+          const buf = await extractEmbeddedAttachment(safePath, idx).catch(() => null)
+          if (!buf) return sendJson(req, res, 404, { ok: false, error: 'Attachment unavailable' })
+          setCorsHeaders(req, res)
+          res.writeHead(200, {
+            'content-type': 'application/octet-stream',
+            'content-length': buf.length,
+            'cache-control': 'private, max-age=3600'
+          })
+          if (req.method === 'HEAD') res.end()
+          else res.end(buf)
+          return
         }
         if (parts.length === 6 && parts[4] === 'subtitles') {
           const idx = Number(parts[5])
@@ -1104,6 +1672,7 @@ export function createRemoteHostServer (opts = {}) {
           serverKind: 'shiru-pc',
           deviceId,
           updatedAt: libraryUpdatedAt,
+          localIndex: getLocalIndexDescriptor(),
           devices: listConnectedDevices()
         })
         broadcastSse('devices', { devices: listConnectedDevices() }, (c) => c.id !== clientId)
@@ -1120,6 +1689,25 @@ export function createRemoteHostServer (opts = {}) {
         return
       }
 
+      // 3b. Capability-scoped Local Search Index proxy (`/remote/v1/index/:indexToken/...`)
+      // Allows paired TV/mobile Release Matcher workers to query this PC's embedded local index
+      // over the existing LAN/Tailscale Remote Host port without exposing the master admin token.
+      if (parts.length >= 5 && parts[2] === 'index') {
+        const expectedIndexToken = deriveIndexProxyToken(token)
+        if (!expectedIndexToken || !constantTimeEqual(parts[3], expectedIndexToken)) {
+          return sendJson(req, res, 401, { ok: false, error: 'Unauthorized' })
+        }
+        const subPath = '/' + parts.slice(4).join('/')
+        if (!isAllowedIndexProxyRequest(req.method, subPath)) {
+          return sendJson(req, res, 403, { ok: false, error: 'Endpoint not allowed on index proxy' })
+        }
+        const localBase = getLocalIndexBaseUrl()
+        if (!localBase) {
+          return sendJson(req, res, 503, { ok: false, error: 'PC search index is not running' })
+        }
+        return await proxyLocalIndexRequest(req, res, urlObj, subPath, localBase)
+      }
+
       // 4. All other endpoints require Authorization: Bearer <token>
       if (!isAuthorized(req, urlObj, false)) {
         return sendJson(req, res, 401, { ok: false, error: 'Unauthorized' })
@@ -1127,15 +1715,19 @@ export function createRemoteHostServer (opts = {}) {
 
       if ((req.method === 'GET' || req.method === 'HEAD') && parts.length === 3 && parts[2] === 'status') {
         const st = getStatus()
+        const localIndexDesc = getLocalIndexDescriptor()
         return sendJson(req, res, 200, {
           ok: true,
           protocol: PROTOCOL_VERSION,
           serverKind: 'shiru-pc',
           serverName,
+          appState: 'running',
           lanUrl: st.lanUrl || null,
           tailscaleUrl: st.tailscaleAttached ? st.tailscaleUrl : null,
           mac: st.mac || null,
+          localIndex: localIndexDesc,
           capabilities: {
+            wakeApp: true,
             download: typeof opts.onDownloadRequest === 'function',
             downloadControl: typeof opts.onDownloadAction === 'function',
             screenshots: typeof opts.onSaveScreenshot === 'function',
@@ -1146,8 +1738,16 @@ export function createRemoteHostServer (opts = {}) {
             profile: true,
             accounts: true,
             cast: true,
+            drop: true,
+            subtitleProxy: true,
+            subtitleSync: typeof opts.hasSubtitleSync === 'function' ? Boolean(opts.hasSubtitleSync()) : typeof opts.onSyncSubtitle === 'function',
+            saveSidecar: typeof opts.onSaveSidecarSubtitle === 'function',
             wol: Boolean(st.mac),
             transcode: Boolean(detectFfmpegPath()),
+            fmp4: Boolean(detectFfmpegPath()),
+            hls: Boolean(detectFfmpegPath()),
+            embeddedSubtitles: Boolean(detectFfmpegPath()),
+            localIndex: localIndexDesc.available,
             delete: allowRemoteDelete && typeof opts.onDeleteEpisode === 'function'
           },
           counts: {
@@ -1298,12 +1898,15 @@ export function createRemoteHostServer (opts = {}) {
         if (!Number.isSafeInteger(mediaId) || mediaId <= 0) {
           lastHandoff = null
           broadcastSse('handoff', { handoff: null })
+          emitStatus()
           return sendJson(req, res, 200, { ok: true, handoff: null })
         }
+        const remoteEpisodeId = typeof body?.remoteEpisodeId === 'string' ? body.remoteEpisodeId.trim().slice(0, 64) : ''
         lastHandoff = {
           mediaId,
           episode: Number.isFinite(episode) && episode >= 0 ? episode : 1,
           title: String(body?.title || '').trim().slice(0, 140),
+          ...(remoteEpisodeId ? { remoteEpisodeId } : {}),
           currentTime: Math.max(0, Number(body?.currentTime) || 0),
           duration: Math.max(0, Number(body?.duration) || 0),
           paused: Boolean(body?.paused),
@@ -1313,11 +1916,99 @@ export function createRemoteHostServer (opts = {}) {
           updatedAt: nowFn()
         }
         broadcastSse('handoff', { handoff: lastHandoff }, (c) => !lastHandoff.deviceId || c.deviceId !== lastHandoff.deviceId)
+        emitStatus()
         return sendJson(req, res, 200, { ok: true, handoff: lastHandoff })
       }
 
+      if (req.method === 'POST' && parts.length === 4 && parts[2] === 'drop' && parts[3] === 'sessions') {
+        const body = await readJsonBody(req, 16 * 1024)
+        const session = createDropSession(body || {})
+        const st = getStatus()
+        const reachableTailscale = st.tailscaleAttached ? st.tailscaleUrl : ''
+        const primaryBase = st.lanUrl || reachableTailscale || st.localUrl
+        const tailscaleBase = reachableTailscale && reachableTailscale !== primaryBase ? reachableTailscale : ''
+        const dropPath = `/remote/v1/drop/${encodeURIComponent(session.token)}`
+        return sendJson(req, res, 200, {
+          ok: true,
+          token: session.token,
+          url: `${primaryBase}${dropPath}`,
+          fallbackUrl: tailscaleBase ? `${tailscaleBase}${dropPath}` : '',
+          expiresAt: session.expiresAt
+        })
+      }
+
+      if (req.method === 'DELETE' && parts.length === 5 && parts[2] === 'drop' && parts[3] === 'sessions') {
+        const existing = findDropSession(decodeURIComponent(parts[4]))
+        if (existing) dropSessions.delete(existing.token)
+        return sendJson(req, res, 200, { ok: true })
+      }
+
+      if (req.method === 'POST' && parts.length === 4 && parts[2] === 'subtitles' && parts[3] === 'fetch') {
+        const body = await readJsonBody(req, 16 * 1024)
+        const checked = isAllowedSubtitleProxyUrl(body?.url)
+        if (!checked.ok) return sendJson(req, res, 400, { ok: false, error: checked.error })
+        const outHeaders = { accept: '*/*' }
+        if (body?.headers && typeof body.headers === 'object') {
+          for (const [k, v] of Object.entries(body.headers)) {
+            const lk = String(k || '').trim().toLowerCase()
+            const val = String(v ?? '').trim()
+            if (!val || /[\r\n\0]/.test(val)) continue
+            if (lk === 'accept') outHeaders.accept = val.slice(0, 120)
+            else if (lk === 'authorization' && (checked.host === 'jimaku.cc' || checked.host.endsWith('.jimaku.cc'))) {
+              outHeaders.authorization = val.slice(0, 512)
+            }
+          }
+        }
+        const fetchImpl = typeof opts.subtitleFetch === 'function' ? opts.subtitleFetch : globalThis.fetch
+        try {
+          const upRes = await fetchImpl(checked.url, {
+            method: 'GET',
+            headers: outHeaders,
+            signal: AbortSignal.timeout(15_000)
+          })
+          const buf = Buffer.from(await upRes.arrayBuffer())
+          if (buf.byteLength > 15 * 1024 * 1024) {
+            return sendJson(req, res, 413, { ok: false, error: 'Subtitle response exceeds 15 MB limit' })
+          }
+          return sendJson(req, res, 200, {
+            ok: upRes.ok,
+            status: upRes.status,
+            statusText: upRes.statusText || '',
+            contentType: String(upRes.headers?.get?.('content-type') || 'application/octet-stream'),
+            bodyBase64: buf.toString('base64')
+          })
+        } catch (err) {
+          return sendJson(req, res, 502, { ok: false, error: String(err?.message || err) })
+        }
+      }
+
+      if (req.method === 'POST' && parts.length === 5 && parts[2] === 'stream' && parts[4] === 'sync-subtitle') {
+        if (typeof opts.onSyncSubtitle !== 'function') {
+          return sendJson(req, res, 501, { ok: false, error: 'Remote subtitle auto-sync is not enabled on this host' })
+        }
+        const entry = episodesById.get(parts[3])
+        if (!entry) return sendJson(req, res, 404, { ok: false, error: 'Episode not found' })
+        const safePath = await resolveAllowedVideoPath(entry.path)
+        if (!safePath) return sendJson(req, res, 404, { ok: false, error: 'File no longer available' })
+        const body = await readJsonBody(req, 7 * 1024 * 1024)
+        const checked = sanitizeCompanionDropPayload('addSubtitle', {
+          name: body?.subtitleName || 'Subtitle.ass',
+          content: body?.subtitleContent || ''
+        })
+        if (checked.error) return sendJson(req, res, 400, { ok: false, error: checked.error })
+        const result = await opts.onSyncSubtitle({
+          videoPath: safePath,
+          subtitleContent: checked.payload.content,
+          subtitleName: checked.payload.name
+        })
+        if (!result?.ok) {
+          return sendJson(req, res, 422, { ok: false, error: result?.error || 'Could not auto-sync subtitle', installHint: result?.installHint || '' })
+        }
+        return sendJson(req, res, 200, { ok: true, tool: result.tool || 'auto', content: result.content })
+      }
+
       if (req.method === 'POST' && parts.length === 3 && parts[2] === 'cast') {
-        const body = await readJsonBody(req, 2 * 1024 * 1024)
+        const body = await readJsonBody(req, MAX_DROP_BODY_BYTES)
         const command = String(body?.command || '').trim()
         if (!ALLOWED_CAST_COMMANDS.has(command)) {
           return sendJson(req, res, 400, { ok: false, error: 'Unsupported cast command' })
@@ -1325,11 +2016,29 @@ export function createRemoteHostServer (opts = {}) {
         const targetDeviceId = typeof body?.targetDeviceId === 'string' ? body.targetDeviceId.trim() : ''
         const targetKind = typeof body?.targetKind === 'string' ? body.targetKind.trim().toLowerCase() : ''
         const fromDeviceName = String(body?.fromDeviceName || 'Remote').trim().slice(0, 80)
+        let payload = body?.payload && typeof body.payload === 'object' ? body.payload : {}
+        let savedSidecar = false
+        if (command === 'addSubtitle' || command === 'pasteText' || command === 'importConfig') {
+          const checked = sanitizeCompanionDropPayload(command, payload)
+          if (checked.error) return sendJson(req, res, 400, { ok: false, error: checked.error })
+          payload = checked.payload
+          if (command === 'addSubtitle' && payload.saveSidecar && payload.remoteEpisodeId && typeof opts.onSaveSidecarSubtitle === 'function') {
+            const epEntry = episodesById.get(payload.remoteEpisodeId)
+            if (epEntry) {
+              const saveRes = await opts.onSaveSidecarSubtitle({
+                entry: epEntry,
+                name: payload.name,
+                content: payload.content
+              }).catch(() => null)
+              if (saveRes?.ok) savedSidecar = true
+            }
+          }
+        }
         const castEvent = {
           id: crypto.randomUUID(),
           fromDeviceName,
           command,
-          payload: body?.payload && typeof body.payload === 'object' ? body.payload : {},
+          payload,
           sentAt: nowFn()
         }
         const delivered = broadcastSse('cast', castEvent, (c) => {
@@ -1340,7 +2049,7 @@ export function createRemoteHostServer (opts = {}) {
         if (!delivered) {
           return sendJson(req, res, 404, { ok: false, error: 'No matching target device is currently connected' })
         }
-        return sendJson(req, res, 200, { ok: true, delivered, id: castEvent.id })
+        return sendJson(req, res, 200, { ok: true, delivered, savedSidecar, id: castEvent.id })
       }
 
       if (req.method === 'DELETE' && parts.length === 4 && parts[2] === 'library') {
@@ -1415,6 +2124,7 @@ export function createRemoteHostServer (opts = {}) {
     if (running) await stop()
     portInUse = false
     lastError = null
+    cleanupOrphanHlsDirs().catch(() => {})
 
     try {
       if (exposeMode === 'lan') {
@@ -1467,6 +2177,8 @@ export function createRemoteHostServer (opts = {}) {
   async function stop () {
     running = false
     if (tailscaleWatchTimer) { clearInterval(tailscaleWatchTimer); tailscaleWatchTimer = null }
+    dropSessions.clear()
+    dropSendRates.clear()
     closeAllSseClients()
     killAllTranscodes()
     await discovery.stop().catch(() => {})
@@ -1482,6 +2194,10 @@ export function createRemoteHostServer (opts = {}) {
     activePairing = null
     pairFailures.clear()
     await stop()
+  }
+
+  function notifyLocalIndexChange () {
+    broadcastSse('localIndex', { localIndex: getLocalIndexDescriptor() })
   }
 
   return {
@@ -1501,6 +2217,7 @@ export function createRemoteHostServer (opts = {}) {
     getAccountsSnapshot: () => accountsSnapshot,
     getActiveStreamPaths,
     listConnectedDevices,
-    syncTailscaleListener
+    syncTailscaleListener,
+    notifyLocalIndexChange
   }
 }

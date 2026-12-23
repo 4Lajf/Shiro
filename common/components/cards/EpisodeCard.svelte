@@ -167,7 +167,7 @@
         <MediaSourceBadge mediaId={media?.id} episode={isValidNumber(data?.episode) ? Number(data.episode) : null} variant='poster' />
       </div>
       <Play class='mb-5 ml-5 pl-10 pb-10 z-10' fill='currentColor' size='3rem' />
-      <div class='pr-15 pb-10 font-size-16 font-weight-medium z-10' class:hidden={isSpoiler && ['hermit'].includes($settings.spoilers)}>
+      <div class='ep-card-dur pr-15 pb-10 font-size-16 font-weight-medium z-10' class:hidden={isSpoiler && ['hermit'].includes($settings.spoilers)}>
         {#if media?.duration || data.episodeData?.length}
           {@const unitDuration = media?.duration || data.episodeData?.length}
           {#if (data.episodeRange || data.parseObject?.episodeRange)}
@@ -210,7 +210,7 @@
     </div>
     <div class='row pt-15'>
       <div class='col pr-10'>
-        <div class='text-white font-weight-very-bold font-size-16 title overflow-hidden' title={showTitle || undefined} data-tip-overflow>
+        <div class='text-white font-weight-bold font-size-16 title overflow-hidden' title={showTitle || undefined} data-tip-overflow>
           {#if media?.mediaListEntry?.status}
             <div style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle d-inline-flex overflow-hidden mr-5' title={listStatusName(media.mediaListEntry.status)} />
           {/if}
@@ -225,7 +225,7 @@
           </div>
         </div>
       </div>
-      <div class='col-auto d-flex flex-column align-items-end text-right mt-3'>
+      <div class='ep-card-meta col-auto d-flex flex-column align-items-end text-right mt-3'>
         <div class='text-white font-weight-bold'>
           {#if data.episodeRange || data.parseObject?.episodeRange}
             {`Episodes ${(data.episodeRange || data.parseObject.episodeRange).first} ~ ${(data.episodeRange || data.parseObject.episodeRange).last}`}
@@ -278,8 +278,22 @@
     transition: transform 0.18s ease;
     transform-origin: center center;
   }
-  .zoom-hover:hover .item {
-    transform: scale(1.045);
+  @media (hover: hover) {
+    .zoom-hover:hover .item {
+      transform: scale(1.045);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .zoom-hover .item {
+      transition: none;
+    }
+    .zoom-hover:hover .item {
+      transform: none;
+    }
+  }
+  .ep-card-dur,
+  .ep-card-meta {
+    font-variant-numeric: tabular-nums;
   }
   .episode-card:hover {
     z-index: 30 !important;
@@ -369,9 +383,9 @@
   }
   .ep-source-slot {
     position: absolute;
-    top: 0.65rem;
-    right: 0.65rem;
-    max-width: calc(100% - 1.3rem);
+    top: 0.45rem;
+    right: 0.45rem;
+    max-width: calc(100% - 0.9rem);
     z-index: 10;
     pointer-events: none;
   }

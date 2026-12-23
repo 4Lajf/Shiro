@@ -106,7 +106,7 @@
     gap: 0.9rem;
     padding: 0.65rem 1.25rem;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color);
+    background: var(--dark-color-light);
     border: 0.1rem solid hsla(var(--white-color-hsl), 0.16);
     box-shadow: 0 0.8rem 2.4rem hsla(var(--black-color-hsl), 0.55);
     color: hsla(var(--white-color-hsl), 0.9);

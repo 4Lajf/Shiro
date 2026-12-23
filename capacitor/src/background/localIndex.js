@@ -1,7 +1,7 @@
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { env } from 'node:process'
-import { createEmbeddedLocalIndexServer } from '../../../electron/src/main/localIndex/server.js'
+import { createEmbeddedLocalIndexServer, sanitizeUpstreamIndexUrl } from '../../../electron/src/main/localIndex/server.js'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode } from '../../../electron/src/main/localIndex/network.js'
 import { normalizeSeedUrl } from '../../../electron/src/main/localIndex/seedStore.js'
 import { readJsonSafe, writeJsonAtomic } from '../../../electron/src/main/atomicJson.js'
@@ -11,6 +11,7 @@ const DEFAULT_CONFIG = Object.freeze({
   extensionKey: '',
   indexSetting: 'indexUrl',
   sourcesUrl: '',
+  remoteIndexUrl: '',
   port: 8787,
   exposeMode: 'local',
   // Low-friction mobile default: serve instant enriched seed hits + on-demand misses + subtle SWR
@@ -56,6 +57,7 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
   config.port = sanitizePort(config.port, 8787)
   config.exposeMode = sanitizeExposeMode(config.exposeMode)
   config.sourcesUrl = normalizeSeedUrl(config.sourcesUrl)
+  config.remoteIndexUrl = sanitizeUpstreamIndexUrl(config.remoteIndexUrl)
 
   let extensionSnapshot = readJsonSafe(snapshotPath) || null
 
@@ -94,6 +96,7 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
     port: config.port,
     exposeMode: config.exposeMode,
     sourcesUrl: config.sourcesUrl,
+    upstreamUrl: config.remoteIndexUrl,
     autoCatchup: config.autoCatchup === true,
     getExtensionSnapshot: () => extensionSnapshot,
     buildMiss: requestMissBuild,
@@ -159,6 +162,10 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
           config.sourcesUrl = normalizeSeedUrl(next.sourcesUrl)
           server.setSourcesUrl(config.sourcesUrl)
         }
+        if (typeof next.remoteIndexUrl === 'string') {
+          config.remoteIndexUrl = sanitizeUpstreamIndexUrl(next.remoteIndexUrl)
+          server.setUpstreamUrl(config.remoteIndexUrl)
+        }
         if (next.port !== undefined) config.port = sanitizePort(next.port, config.port)
         if (next.exposeMode !== undefined) config.exposeMode = sanitizeExposeMode(next.exposeMode)
         if (typeof next.autoCatchup === 'boolean') {
@@ -172,13 +179,14 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
         if (!config.enabled) {
           server.cancelSeedImport()
           await server.stop()
+          if (next.purgeSeed === true) server.purgeData({ includeCache: true })
           return fullStatus()
         }
 
         const needRestart = !wasEnabled || !server.getStatus().running || prevPort !== config.port || prevExpose !== config.exposeMode
         if (needRestart) {
           try {
-            await server.start({ port: config.port, exposeMode: config.exposeMode, sourcesUrl: config.sourcesUrl })
+            await server.start({ port: config.port, exposeMode: config.exposeMode, sourcesUrl: config.sourcesUrl, upstreamUrl: config.remoteIndexUrl })
           } catch (err) {
             return { ...fullStatus(), error: String(err?.message || err) }
           }
@@ -222,8 +230,12 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
         try { writePrettyJson(configPath, config) } catch {}
         server.cancelSeedImport()
         await server.stop()
+        if (payload?.purgeSeed === true) server.purgeData({ includeCache: true })
         return fullStatus()
       }
+
+      case 'syncDelta':
+        return server.syncDelta({ force: payload?.force === true })
 
       default:
         throw new Error(`Unknown localIndex method: ${String(method)}`)
@@ -263,6 +275,12 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
     server.start({ port: config.port, exposeMode: config.exposeMode, sourcesUrl: config.sourcesUrl })
       .then((st) => console.log(`[local-index] auto-started at ${st.localUrl}${st.tailscaleAttached ? ` (Tailscale: ${st.tailscaleUrl})` : ''}`))
       .catch((err) => console.error('[local-index] auto-start failed:', err?.message || err))
+  } else {
+    const st = server.getStatus()
+    if (st.seedDiskBytes > 0 || st.cachedFiles > 0) {
+      console.log(`[local-index] cleaning up ${(st.seedDiskBytes / (1024 * 1024)).toFixed(1)} MB of residual local-index files while disabled`)
+      server.purgeData({ includeCache: true })
+    }
   }
 
   attachedController = {

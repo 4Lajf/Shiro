@@ -44,6 +44,7 @@ const {
   remoteServerState,
   remoteLibraryEpisodes,
   remoteServerActiveUrl,
+  remoteHostIndexUrl,
   queueRemoteProgressPush,
   flushRemoteProgressPush,
   replayOfflineProgressQueue,
@@ -53,7 +54,17 @@ const {
   publishPlaybackHandoff,
   sendCastCommand
 } = await import('@/modules/remoteServer/client.js')
-import { createRemoteHostServer } from '../electron/src/main/remoteHost/server.js'
+import { createRemoteHostServer, deriveIndexProxyToken } from '../electron/src/main/remoteHost/server.js'
+import { isManagedRemoteIndexUrl } from '../common/modules/extensions/extensionSetup.js'
+import {
+  isHandoffActive,
+  formatHandoffTime,
+  formatHandoffDevice,
+  handoffEpisodeProgress,
+  buildHandoffCard,
+  mergeHandoffIntoCatchUp,
+  HANDOFF_EXPIRY_MS
+} from '../common/modules/remoteServer/handoffCard.js'
 
 let passed = 0
 async function check (name, fn) {
@@ -82,8 +93,30 @@ const deadPort = await freePort()
 let lastProgressUpdate = null
 let lastProfileUpdate = null
 
+// Mock PC loopback Local Search Index to verify capability-scoped Remote Host proxying
+const mockIndexServer = http.createServer((req, res) => {
+  const u = new URL(req.url || '/', 'http://127.0.0.1')
+  if (req.method === 'GET' && u.pathname === '/health.json') {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    return res.end(JSON.stringify({ ok: true, mode: 'shiru-embedded' }))
+  }
+  if (req.method === 'GET' && u.pathname === '/anime/anilist/154587/1.json') {
+    res.writeHead(200, { 'content-type': 'application/json', 'x-local-stale': '0', 'x-local-source': 'seed' })
+    return res.end(JSON.stringify({ anilistId: 154587, episode: 1, results: [{ title: '[SubsPlease] Frieren - 01.mkv' }] }))
+  }
+  if (req.method === 'POST' && u.pathname === '/requests') {
+    res.writeHead(202, { 'content-type': 'application/json' })
+    return res.end(JSON.stringify({ queued: true }))
+  }
+  res.writeHead(404, { 'content-type': 'application/json' })
+  res.end(JSON.stringify({ error: 'not found' }))
+})
+await new Promise((resolve) => mockIndexServer.listen(0, '127.0.0.1', resolve))
+const mockIndexUrl = `http://127.0.0.1:${mockIndexServer.address().port}`
+
 const host = createRemoteHostServer({
   port,
+  getLocalIndexUrl: () => mockIndexUrl,
   exposeMode: 'local',
   enableDiscovery: false,
   serverName: 'Test Shiru PC',
@@ -373,8 +406,195 @@ try {
       updateRemoteNetworkTransport({ known: false })
     }
   })
+
+  await check('7. Handoff card helper pins active handoff as #1 Continue Watching element and deduplicates', async () => {
+    const now = 1_700_000_000_000
+    const handoff = {
+      mediaId: 154587,
+      episode: 4,
+      currentTime: 512,
+      duration: 1440,
+      paused: true,
+      deviceName: 'DESKTOP-PC',
+      deviceKind: 'desktop',
+      title: 'Frieren',
+      updatedAt: now - 10_000
+    }
+    assert.equal(isHandoffActive(handoff, { configured: true, dismissedAt: 0, now }), true)
+    assert.equal(isHandoffActive(handoff, { configured: false, dismissedAt: 0, now }), false)
+    assert.equal(isHandoffActive(handoff, { configured: true, dismissedAt: handoff.updatedAt, now }), false)
+    assert.equal(isHandoffActive(handoff, { configured: true, dismissedAt: 0, now: handoff.updatedAt + HANDOFF_EXPIRY_MS + 1 }), false)
+    assert.equal(formatHandoffTime(512), '8:32')
+    assert.equal(formatHandoffTime(3665), '1:01:05')
+    assert.equal(formatHandoffDevice({ deviceName: '', deviceKind: 'tv' }), 'TV')
+    assert.equal(Math.round(handoffEpisodeProgress(handoff) * 100), 36)
+
+    const existing = [
+      { media: { id: 101, title: { userPreferred: 'Other Show' } }, nextEpisode: 2 },
+      { media: { id: 154587, title: { userPreferred: 'Sousou no Frieren' }, coverImage: { extraLarge: 'https://img/frieren.jpg' } }, nextEpisode: 3, behind: 5 }
+    ]
+    const card = buildHandoffCard(handoff, existing[1], null)
+    assert.equal(card.media.id, 154587)
+    assert.equal(card.nextEpisode, 4)
+    assert.equal(card.handoff.deviceName, 'DESKTOP-PC')
+    assert.equal(card.handoff.paused, true)
+
+    const merged = mergeHandoffIntoCatchUp(existing, card)
+    assert.equal(merged.length, 2)
+    assert.equal(merged[0].media.id, 154587)
+    assert.equal(Boolean(merged[0].handoff), true)
+    assert.equal(merged[1].media.id, 101)
+
+    // Synthetic card when the show is not in catchUpCards
+    const synth = buildHandoffCard({ ...handoff, mediaId: 99999, title: 'Movie Night' }, null, null)
+    assert.equal(synth.media.id, 99999)
+    assert.equal(synth.media.title.userPreferred, 'Movie Night')
+    assert.equal(synth.nextEpisode, 4)
+    const mergedSynth = mergeHandoffIntoCatchUp(existing, synth)
+    assert.equal(mergedSynth.length, 3)
+    assert.equal(mergedSynth[0].media.id, 99999)
+  })
+
+  await check('8. PC Remote Host exposes capability-scoped Local Index proxy for TV without leaking admin token', async () => {
+    const statusRes = await testRemoteServerConnection()
+    assert.equal(statusRes.ok, true)
+    assert.equal(statusRes.data?.capabilities?.localIndex, true)
+    assert.equal(statusRes.data?.localIndex?.available, true)
+    const proxyPath = statusRes.data?.localIndex?.proxyPath || ''
+    const expectedTok = deriveIndexProxyToken(settings.value.remoteServer.token)
+    assert.equal(proxyPath, `/remote/v1/index/${expectedTok}`)
+    assert.notEqual(expectedTok, settings.value.remoteServer.token, 'Scoped index token must never equal master admin token')
+
+    const proxyBase = remoteHostIndexUrl.value
+    assert.equal(proxyBase, `http://127.0.0.1:${port}${proxyPath}`)
+    assert.equal(isManagedRemoteIndexUrl(proxyBase), true)
+    assert.equal(isManagedRemoteIndexUrl('https://custom.example.com'), false)
+    assert.equal(isManagedRemoteIndexUrl('http://127.0.0.1:8787'), false)
+
+    // Scoped proxy forwards health, episode results (preserving x-local-stale), and POST /requests
+    const health = await fetch(`${proxyBase}/health.json`)
+    assert.equal(health.status, 200)
+    assert.equal((await health.json()).ok, true)
+
+    const epRes = await fetch(`${proxyBase}/anime/anilist/154587/1.json`)
+    assert.equal(epRes.status, 200)
+    assert.equal(epRes.headers.get('x-local-stale'), '0')
+    assert.equal(epRes.headers.get('x-local-source'), 'seed')
+    assert.equal((await epRes.json()).results.length, 1)
+
+    const postReq = await fetch(`${proxyBase}/requests`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ anilistId: 154587, episode: 2 })
+    })
+    assert.equal(postReq.status, 202)
+
+    // Privilege isolation: scoped index token MUST fail on admin endpoints, wrong token -> 401, disallowed path -> 403
+    const escalRes = await fetch(`http://127.0.0.1:${port}/remote/v1/library`, {
+      headers: { authorization: `Bearer ${expectedTok}` }
+    })
+    assert.equal(escalRes.status, 401, 'Scoped index token must never authenticate to admin endpoints')
+
+    const badTokRes = await fetch(`http://127.0.0.1:${port}/remote/v1/index/00000000000000000000000000000000/health.json`)
+    assert.equal(badTokRes.status, 401)
+
+    const blockedPath = await fetch(`${proxyBase}/secret.json`)
+    assert.equal(blockedPath.status, 403)
+  })
+
+  await check('9. Standalone anime-release-index server auto-populates remoteHostIndexUrl at root base URL', async () => {
+    const standalone = http.createServer((req, res) => {
+      const u = new URL(req.url || '/', 'http://127.0.0.1')
+      if (u.pathname === '/remote/v1/status') {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        return res.end(JSON.stringify({
+          ok: true,
+          protocol: 1,
+          serverKind: 'anime-release-index',
+          serverName: 'Home NAS Index',
+          capabilities: { download: true, stream: true }
+        }))
+      }
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true }))
+    })
+    await new Promise((r) => standalone.listen(0, '127.0.0.1', r))
+    const saPort = standalone.address().port
+    const saBase = `http://127.0.0.1:${saPort}`
+    const saved = { ...settings.value.remoteServer }
+    try {
+      settings.value = {
+        ...settings.value,
+        remoteServer: {
+          ...saved,
+          mode: 'custom',
+          url: saBase,
+          fallbackUrl: '',
+          serverKind: 'anime-release-index',
+          serverName: 'Home NAS Index',
+          token: 'sa-token'
+        }
+      }
+      const res = await testRemoteServerConnection()
+      assert.equal(res.ok, true)
+      assert.equal(remoteHostIndexUrl.value, saBase, 'Standalone anime-release-index server must wire root base URL automatically')
+    } finally {
+      settings.value = { ...settings.value, remoteServer: saved }
+      await testRemoteServerConnection().catch(() => {})
+      try { standalone.close() } catch {}
+    }
+  })
+
+  await check('10. Worker LAN index fetch allowlist & .localhost bridge permit only configured index search endpoints and block SSRF', async () => {
+    const { isAllowedExtensionIndexRequest, toWorkerBridgedIndexUrl, resolveWorkerBridgedIndexUrl, WORKER_INDEX_BRIDGE_ORIGIN } = await import('@/modules/extensions/extensionSetup.js')
+    const pcProxy = 'http://192.168.1.15:8789/remote/v1/index/0123456789abcdef0123456789abcdef'
+    const standalone = 'http://192.168.1.50:8787'
+
+    // Bridge URL mapping for Release Matcher 1.2.69 compatibility
+    assert.equal(toWorkerBridgedIndexUrl(pcProxy), WORKER_INDEX_BRIDGE_ORIGIN)
+    assert.equal(toWorkerBridgedIndexUrl(standalone), WORKER_INDEX_BRIDGE_ORIGIN)
+    assert.equal(toWorkerBridgedIndexUrl('http://127.0.0.1:8787'), 'http://127.0.0.1:8787')
+    assert.equal(toWorkerBridgedIndexUrl('https://index.example.com'), 'https://index.example.com')
+
+    assert.equal(
+      resolveWorkerBridgedIndexUrl(`${WORKER_INDEX_BRIDGE_ORIGIN}/anime/anilist/1/6.rank.json?cachedOnly=1`, [pcProxy], 'GET'),
+      `${pcProxy}/anime/anilist/1/6.rank.json?cachedOnly=1`
+    )
+    assert.equal(
+      resolveWorkerBridgedIndexUrl(`${WORKER_INDEX_BRIDGE_ORIGIN}/anime/anilist/154587/1.rank.json`, [standalone], 'GET'),
+      `${standalone}/anime/anilist/154587/1.rank.json`
+    )
+    // Custom standalone server listed before paired PC proxy must win rather than being hijacked by PC proxy
+    assert.equal(
+      resolveWorkerBridgedIndexUrl(`${WORKER_INDEX_BRIDGE_ORIGIN}/anime/anilist/154587/1.rank.json`, [standalone, pcProxy], 'GET'),
+      `${standalone}/anime/anilist/154587/1.rank.json`
+    )
+    assert.equal(resolveWorkerBridgedIndexUrl(`${WORKER_INDEX_BRIDGE_ORIGIN}/remote/v1/library`, [pcProxy], 'GET'), null)
+    assert.equal(resolveWorkerBridgedIndexUrl(`${WORKER_INDEX_BRIDGE_ORIGIN}/../../../remote/v1/library`, [pcProxy], 'GET'), null)
+
+    // Allowed PC proxy search endpoints
+    assert.equal(isAllowedExtensionIndexRequest(`${pcProxy}/health.json`, [pcProxy], 'GET'), true)
+    assert.equal(isAllowedExtensionIndexRequest(`${pcProxy}/site.json`, [pcProxy], 'GET'), true)
+    assert.equal(isAllowedExtensionIndexRequest(`${pcProxy}/anime/anilist/1/6.rank.json?refresh=1`, [pcProxy], 'GET'), true)
+    assert.equal(isAllowedExtensionIndexRequest(`${pcProxy}/requests`, [pcProxy], 'POST'), true)
+
+    // Allowed standalone anime-release-index endpoints
+    assert.equal(isAllowedExtensionIndexRequest(`${standalone}/anime/anilist/154587/1.rank.json`, [standalone], 'GET'), true)
+    assert.equal(isAllowedExtensionIndexRequest(`${standalone}/requests`, [standalone], 'POST'), true)
+
+    // Blocked SSRF / privilege-escalation / traversal / non-search requests
+    assert.equal(isAllowedExtensionIndexRequest('http://192.168.1.15:8789/remote/v1/library', [pcProxy], 'GET'), false)
+    assert.equal(isAllowedExtensionIndexRequest(`${pcProxy}/../../../remote/v1/library`, [pcProxy], 'GET'), false)
+    assert.equal(isAllowedExtensionIndexRequest(`${pcProxy}/%2e%2e/library`, [pcProxy], 'GET'), false)
+    assert.equal(isAllowedExtensionIndexRequest('http://192.168.1.15:8789/remote/v1/index/ffffffffffffffffffffffffffffffff/health.json', [pcProxy], 'GET'), false)
+    assert.equal(isAllowedExtensionIndexRequest('http://192.168.1.1/admin', [pcProxy, standalone], 'GET'), false)
+    assert.equal(isAllowedExtensionIndexRequest(`${standalone}/remote/v1/library`, [standalone], 'GET'), false)
+    assert.equal(isAllowedExtensionIndexRequest(`${pcProxy}/anime/anilist/1/6.rank.json`, [pcProxy], 'DELETE'), false)
+    assert.equal(isAllowedExtensionIndexRequest('http://user:pass@192.168.1.15:8789/remote/v1/index/0123456789abcdef0123456789abcdef/health.json', [pcProxy], 'GET'), false)
+  })
 } finally {
   await host.stop()
+  try { mockIndexServer.close() } catch {}
   fs.rmSync(tmp, { recursive: true, force: true })
 }
 

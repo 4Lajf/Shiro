@@ -130,10 +130,16 @@
    * Closes the drawer when the viewport crosses the mobile breakpoint.
    */
   const trackNavSize = resizeObserver((node, entry) => {
-    navbarSize = sidebar ? entry.contentRect.height : entry.contentRect.width
+    const isPhoneVerticalRail = !sidebar
+      && typeof document !== 'undefined'
+      && document.documentElement?.classList?.contains('phone')
+      && window.innerHeight <= 500
+      && window.innerWidth > window.innerHeight
+    const vertical = sidebar || isPhoneVerticalRail
+    navbarSize = vertical ? entry.contentRect.height : entry.contentRect.width
     const item = node.querySelector('.navbar-button')
-    if (item) itemMinSize = sidebar ? item.getBoundingClientRect().height : item.getBoundingClientRect().width
-    const shortLandscapePhone = $phoneLayout && window.innerHeight <= 500 && window.innerWidth > window.innerHeight
+    if (item) itemMinSize = vertical ? item.getBoundingClientRect().height : item.getBoundingClientRect().width
+    const shortLandscapePhone = ($phoneLayout || isPhoneVerticalRail) && window.innerHeight <= 500 && window.innerWidth > window.innerHeight
     if (!sidebar && window.innerWidth > 768 && !shortLandscapePhone) closeDrawer()
     if (sidebar && window.innerWidth < 769) { closeDrawer(); quickSettingsOpen.set(false) }
   })
@@ -148,7 +154,7 @@
   })
 </script>
 
-<div use:trackNavSize={sidebar && !$settings.expandingSidebar && $settings.showLabels !== undefined} class='nav-items h-full w-full overflow-hidden d-flex {$$restProps.class}' data-dpad-tabs={sidebar ? '' : undefined}>
+<div use:trackNavSize={sidebar && !$settings.expandingSidebar && $settings.showLabels !== undefined} class='nav-items {sidebar ? "nav-items-sidebar" : "h-full"} w-full overflow-hidden d-flex {$$restProps.class}' data-dpad-tabs={sidebar ? '' : undefined}>
   {#each barItems as item (item)}
     {@const hiddenSlot = sidebar && item === modal.ANIME_DETAILS && !hasCurrent}
     {#if sidebar && item === firstBottom}
@@ -251,5 +257,9 @@
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
+  }
+  .nav-items-sidebar {
+    flex: 1 1 0;
+    min-height: 0;
   }
 </style>

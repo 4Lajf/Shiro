@@ -163,7 +163,7 @@
   }
   :global(:root.tv) .setting-card:focus-within .setting-copy > .font-size-16,
   :global(:root.gamepad-nav) .setting-card:focus-within .setting-copy > .font-size-16 {
-    color: var(--tv-lit-text, #ffffff) !important;
+    color: var(--tv-lit-text, hsl(var(--white-color-hsl))) !important;
   }
   :global(:root.tv) .setting-card:focus-within .setting-copy > .text-muted,
   :global(:root.gamepad-nav) .setting-card:focus-within .setting-copy > .text-muted {

@@ -11,8 +11,6 @@ import Helper from '@/modules/providers/helper.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const FIVE_MIN_MS = 5 * 60 * 1000
-/** Signed-out Today timeline hides episodes that aired more than an hour ago so fresh/upcoming shows take the space. */
-export const SIGNED_OUT_PAST_KEEP_MS = 60 * 60 * 1000
 
 /**
  * Best-effort last watch / list-update timestamp (ms).
@@ -80,7 +78,7 @@ function resolveAiringAt (media) {
  * @param {number} aired
  * @returns {import('./types.js').MissedCard}
  */
-function toCard (media, progress, aired) {
+function toCard (media, progress, aired, { onList = true } = {}) {
   const airing = resolveAiringAt(media)
   // Only target a missing *aired* episode — never the upcoming unaired release.
   const nextMissing = progress < aired ? progress + 1 : null
@@ -90,6 +88,7 @@ function toCard (media, progress, aired) {
 
   return {
     media,
+    onList,
     progress,
     latestAired: aired,
     nextEpisode: nextMissing,
@@ -153,8 +152,10 @@ export async function buildDayCards (dayAnchor = Date.now()) {
       const notYet = entry.airsAtMs > now
       return {
         media: entry.media,
+        onList: !!entry.onList,
         progress,
         latestAired: aired || progress,
+        dayEpisode: entry.episode,
         // Day schedule: only treat as grab/play target once it has aired.
         nextEpisode: notYet ? null : entry.episode,
         upcomingEpisode: notYet ? entry.episode : (entry.media?.nextAiringEpisode?.episode ?? null),
@@ -269,6 +270,6 @@ async function publicAiringCards () {
   const medias = await publicAiringMedia()
   return medias
     // No progress to count signed out: nothing reads as "behind".
-    .map((media) => { const aired = resolveLatestAired(media); return toCard(media, aired, aired) })
+    .map((media) => { const aired = resolveLatestAired(media); return toCard(media, aired, aired, { onList: false }) })
     .sort(sortByAirThenBehind)
 }

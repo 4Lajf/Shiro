@@ -27,10 +27,19 @@
 >
   <div class='h-full w-full d-flex align-items-stretch justify-content-center p-15 overflow-hidden'>
     <!-- The window's own frame (TorrentModal's SoftModal): the window finds its scroller by `.overflow-y-scroll`. -->
-    <div class='overflow-hidden d-flex flex-column overflow-y-scroll m-0 w-full wm-1150 h-full rounded bg-very-dark pt-0'>
+    <div class='release-kit-frame overflow-hidden d-flex flex-column overflow-y-scroll m-0 w-full wm-1150 h-full pt-0'>
       {#key state}
         <ReleaseSearch {search} indexClient={client} close={() => {}} />
       {/key}
     </div>
   </div>
 </SceneShell>
+
+<style>
+  .release-kit-frame {
+    background: var(--dark-color-light);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.1);
+    border-radius: var(--radius-modal, 0.75rem);
+    box-shadow: 0 1.4rem 4rem hsla(var(--black-color-hsl), 0.62);
+  }
+</style>

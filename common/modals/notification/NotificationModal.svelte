@@ -117,9 +117,9 @@
   }
 </script>
 
-<SoftModal class='notif-modal-sheet m-0 w-1000 mw-0 mh-full d-flex flex-column rounded bg-very-dark pt-0 pb-10 pb-md-wh-30 pl-md-20 pr-md-30 mt-safe-area mx-20 scrollbar-none' bind:showModal={$modal[modal.NOTIFICATIONS]} {close} id={modal.NOTIFICATIONS}>
-  <div class='d-flex align-items-center mt-10 notif-head'>
-    <h3 class='mb-0 font-weight-bold text-white title mr-5 font-size-24 ml-20'>Inbox</h3>
+<SoftModal class='notif-modal-sheet m-0 w-1000 mw-0 mh-full d-flex flex-column pt-0 pb-10 pb-md-wh-30 px-md-20 mt-safe-area mx-20 scrollbar-none' overflowY='auto' bind:showModal={$modal[modal.NOTIFICATIONS]} {close} id={modal.NOTIFICATIONS}>
+  <div class='d-flex align-items-center mt-15 notif-head'>
+    <h3 class='my-0 font-weight-bold text-white title mr-5 font-size-22 ml-20'>Inbox</h3>
     {#if $phoneLayout && $localNotifications?.length}
       <button
         type='button'
@@ -131,15 +131,15 @@
         <span>Mark all as read</span>
       </button>
     {/if}
-    <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0 mr-20 mr-md-0 notif-close-btn' class:ml-auto={!($phoneLayout && $localNotifications?.length)} aria-label='Close' use:click={close}>
-      <X size='1.7rem' strokeWidth='2.5' />
+    <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon flex-shrink-0 mr-20 notif-close-btn' class:ml-auto={!($phoneLayout && $localNotifications?.length)} aria-label='Close' use:click={close}>
+      <X size='1.7rem' strokeWidth='2.3' />
     </button>
   </div>
-  <div class='input-group mt-10 px-20 h-40 flex-shrink-0 notif-search' class:d-none={!$localNotifications?.length}>
-    <Search size='2.6rem' strokeWidth='2.5' class='position-absolute z-10 text-muted h-full pl-10 pointer-events-none' />
+  <div class='notif-search-wrap mt-10 px-20 flex-shrink-0 notif-search' class:d-none={!$localNotifications?.length}>
+    <Search size='1.6rem' strokeWidth='2.2' class='notif-search-icon pointer-events-none' />
     <input
         type='search'
-        class='form-control bg-dark-very-light pl-40 rounded-3 h-40 text-truncate'
+        class='ui-input notif-search-input text-truncate'
         autocomplete='off'
         spellcheck='false'
         data-option='search'
@@ -147,10 +147,9 @@
         bind:value={searchText}
         on:input={(event) => updateSearch(event.target.value)}/>
   </div>
-  {#if $localNotifications?.length && !currentNotifications?.length}
-    <div class='notif-empty mx-20 mt-15'>
-      <div class='notif-empty-title'>No matching notifications</div>
-      <p class='notif-empty-sub'>Try a different title filter.</p>
+  {#if $localNotifications?.length && !!searchText.trim() && !currentNotifications?.length}
+    <div class='notif-empty notif-empty-filtered mx-20 mt-15'>
+      <div class='notif-empty-title mb-0'>No matching notifications</div>
     </div>
   {/if}
   <div bind:this={container} class='notification-list mt-15 mx-20 overflow-y-auto' class:d-none={!$localNotifications?.length || (!!searchText.trim() && !currentNotifications.length)} on:scroll={handleScroll}>
@@ -177,7 +176,7 @@
     <div class='notif-empty-wrap'>
       <div class='notif-empty'>
         <div class='notif-empty-title'>No notifications yet.</div>
-        <p class='notif-empty-sub'>Choose what you are told about in Settings → Interface → Notifications.</p>
+        <p class='notif-empty-sub'>Choose which alerts to show.</p>
         <button type='button' class='ui-btn ui-btn-quiet notif-empty-btn' use:click={openNotificationSettings}>
           Notification settings
         </button>
@@ -198,10 +197,35 @@
 </SoftModal>
 
 <style>
+  :global(.notif-modal-sheet) {
+    background: var(--surface-card) !important;
+    border: 1px solid var(--hairline-control);
+    border-radius: var(--radius-modal, 0.75rem) !important;
+    box-shadow: var(--tip-shadow);
+  }
+  .notif-close-btn {
+    --ui-btn-height: 3.2rem;
+  }
+  .notif-search-wrap {
+    position: relative;
+  }
+  .notif-search-wrap :global(.notif-search-icon) {
+    position: absolute;
+    left: 3.15rem;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--ink-muted);
+    z-index: 2;
+  }
+  .notif-search-input {
+    --ui-input-height: 4rem;
+    padding-left: 3.6rem;
+  }
   /* The Library list's frame: a hairline box the rows separate inside. */
   .notification-list {
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
-    border-radius: 0.4rem;
+    border: 1px solid var(--hairline-subtle);
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--surface-canvas);
   }
   :global(:root:not(.tv):not(.gamepad-nav)) .notif-close-btn:focus:not(:focus-visible) {
     box-shadow: none !important;
@@ -214,6 +238,10 @@
     --ui-btn-font-size: 12.5px;
     --ui-btn-font-weight: 600;
   }
+  .notif-head-read :global(svg) {
+    width: 15px;
+    height: 15px;
+  }
   .notif-empty-wrap {
     flex: 1;
     display: flex;
@@ -221,7 +249,7 @@
     padding: 1.5rem 2rem 2rem;
   }
   .notif-empty {
-    background: var(--dark-color-light);
+    background: var(--dark-color);
     border-radius: var(--base-border-radius, 0.4rem);
     padding: 1.8rem 2rem;
     text-align: left;
@@ -229,33 +257,32 @@
   .notif-empty-title {
     font-size: 1.6rem;
     font-weight: 700;
-    color: hsl(var(--white-color-hsl));
+    color: var(--ink-strong);
     margin-bottom: 0.4rem;
   }
   .notif-empty-sub {
     margin: 0 0 1.4rem;
     font-size: 1.35rem;
     line-height: 1.45;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.65));
+    color: var(--ink-muted);
   }
   .notif-empty-btn {
-    height: 3.4rem;
-    padding: 0 1.4rem;
-    font-size: 1.3rem;
-    font-weight: 600;
-    border-radius: var(--base-border-radius, 0.4rem);
+    --ui-btn-height: 3.4rem;
+    --ui-btn-px: 1.4rem;
+    --ui-btn-font-size: 1.3rem;
   }
-  .notif-empty-btn:hover {
-    background: var(--gray-color-light) !important;
+  :global(:root.tv) .notif-close-btn,
+  :global(:root.tv) .notif-empty-btn {
+    --ui-btn-height: var(--button-height);
+  }
+  :global(:root.tv) .notif-search-input {
+    --ui-input-height: var(--input-height);
+  }
+  :global(:root.tv) :global(.notif-modal-sheet) {
+    max-height: calc(100% - 2 * var(--tv-safe-y, 3rem)) !important;
   }
   .read-button {
-    gap: 0;
-    font-weight: 600;
-    white-space: nowrap;
-  }
-  .read-button:disabled {
-    opacity: 0.4;
-    cursor: default;
+    --ui-btn-font-weight: 600;
   }
   :global(:root.phone:not(.tv)) :global(.notif-modal-sheet) {
     width: 100% !important;
@@ -263,15 +290,19 @@
     height: 100% !important;
     max-height: 100% !important;
     margin: 0 !important;
+    border: 0 !important;
     border-radius: 0 !important;
+    box-shadow: none !important;
     background: var(--dark-color) !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
     padding-top: max(10px, var(--safe-area-top, 0px), var(--phone-top-clearance, 0px)) !important;
     padding-bottom: max(14px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
   }
   :global(:root.phone:not(.tv)) .notif-head {
     margin-top: 0 !important;
-    padding: 4px max(14px, var(--safe-area-right, 0px)) 10px max(14px, var(--safe-area-left, 0px));
-    border-bottom: 1px solid hsla(var(--white-color-hsl), 0.06);
+    padding: 8px max(14px, var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px), var(--safe-area-notch-right, 0px)) 10px max(14px, var(--safe-area-left, 0px));
+    border-bottom: 1px solid var(--hairline-subtle);
   }
   :global(:root.phone:not(.tv)) .notif-head .title {
     margin-left: 0 !important;
@@ -281,29 +312,38 @@
   }
   :global(:root.phone:not(.tv)) .notif-close-btn {
     margin-right: 0 !important;
-    width: 36px;
-    height: 36px;
-    min-height: 36px;
-  }
-  :global(:root.phone:not(.tv):not(.gamepad-nav)) .notif-close-btn,
-  :global(:root.phone:not(.tv).gamepad-nav) .notif-close-btn:not(:focus) {
-    background: var(--dark-color-light) !important;
+    --ui-btn-height: 36px;
   }
   :global(:root.phone:not(.tv)) .notif-search {
     margin-top: 12px !important;
     padding-left: max(14px, var(--safe-area-left, 0px)) !important;
-    padding-right: max(14px, var(--safe-area-right, 0px)) !important;
+    padding-right: max(14px, var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px), var(--safe-area-notch-right, 0px)) !important;
+  }
+  :global(:root.phone:not(.tv)) .notif-search-wrap :global(.notif-search-icon) {
+    left: calc(max(14px, var(--safe-area-left, 0px)) + 12px);
+    width: 15px;
+    height: 15px;
+  }
+  :global(:root.phone:not(.tv)) .notif-search-input {
+    --ui-input-height: 36px;
+    padding-left: 36px;
+    background-color: var(--dark-color-light);
+    font-size: 13px;
   }
   :global(:root.phone:not(.tv)) .notification-list {
     flex: 1;
     min-height: 0;
-    margin: 12px max(14px, var(--safe-area-right, 0px)) 0 max(14px, var(--safe-area-left, 0px)) !important;
-    border-color: hsla(var(--white-color-hsl), 0.06);
+    margin: 12px max(14px, var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px), var(--safe-area-notch-right, 0px)) 0 max(14px, var(--safe-area-left, 0px)) !important;
+    border-color: var(--hairline-subtle);
   }
   :global(:root.phone:not(.tv)) .notif-empty-wrap {
-    padding: 14px max(14px, var(--safe-area-right, 0px)) 16px max(14px, var(--safe-area-left, 0px));
+    padding: 14px max(14px, var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px), var(--safe-area-notch-right, 0px)) 16px max(14px, var(--safe-area-left, 0px));
+  }
+  :global(:root.phone:not(.tv)) .notif-empty-filtered {
+    margin: 12px max(14px, var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px), var(--safe-area-notch-right, 0px)) 0 max(14px, var(--safe-area-left, 0px)) !important;
   }
   :global(:root.phone:not(.tv)) .notif-empty {
+    background: var(--dark-color-light);
     padding: 16px;
   }
   :global(:root.phone:not(.tv)) .notif-empty-title {
@@ -315,11 +355,7 @@
     margin-bottom: 12px;
   }
   :global(:root.phone:not(.tv)) .notif-empty-btn {
-    min-height: 36px;
-    height: 36px;
-    font-size: 13px;
-  }
-  :global(:root.phone:not(.tv)) .read-button {
-    min-height: 36px;
+    --ui-btn-height: 36px;
+    --ui-btn-font-size: 13px;
   }
 </style>

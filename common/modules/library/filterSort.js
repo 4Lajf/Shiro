@@ -312,11 +312,12 @@ export function isMediaCurrentlyAiring (media, nowMs = Date.now()) {
 }
 
 /**
- * Filter LibraryCards by availability, offline-cached, behind-only, finished-only, format, genre, and year.
+ * Filter LibraryCards by availability, device, offline-cached, behind-only, finished-only, format, genre, and year.
  *
  * @param {any[]} cards
  * @param {{
  *   availability?: LibraryAvailability,
+ *   deviceFilter?: 'all' | 'this_device' | 'remote',
  *   offlineOnly?: boolean,
  *   behindOnly?: boolean,
  *   finishedOnly?: boolean,
@@ -324,11 +325,13 @@ export function isMediaCurrentlyAiring (media, nowMs = Date.now()) {
  *   genre?: string,
  *   year?: string | number
  * }} [filters]
- * @param {{ offlineMediaIds?: Set<number> | null, isTV?: boolean, nowMs?: number }} [ctx]
+ * @param {{ offlineMediaIds?: Set<number> | null, remoteMediaIds?: Set<number> | null, isTV?: boolean, nowMs?: number }} [ctx]
  * @returns {any[]}
  */
 export function filterByLibraryFacets (cards, filters = {}, ctx = {}) {
   const availability = ctx.isTV ? 'all' : (filters.availability || 'all')
+  const rawDevice = filters.deviceFilter || 'all'
+  const deviceFilter = (ctx.isTV && rawDevice === 'this_device') ? 'all' : rawDevice
   const offlineOnly = !ctx.isTV && !!filters.offlineOnly
   const behindOnly = !!filters.behindOnly
   const finishedOnly = !!filters.finishedOnly
@@ -336,8 +339,9 @@ export function filterByLibraryFacets (cards, filters = {}, ctx = {}) {
   const genre = filters.genre || ''
   const year = filters.year ? Number(filters.year) : 0
   const offlineIds = ctx.offlineMediaIds || null
+  const remoteIds = ctx.remoteMediaIds || null
   const nowMs = ctx.nowMs ?? Date.now()
-  if (availability === 'all' && !offlineOnly && !behindOnly && !finishedOnly && !format && !genre && !year) return cards || []
+  if (availability === 'all' && deviceFilter === 'all' && !offlineOnly && !behindOnly && !finishedOnly && !format && !genre && !year) return cards || []
 
   return (cards || []).filter((card) => {
     const m = card?.media
@@ -348,6 +352,8 @@ export function filterByLibraryFacets (cards, filters = {}, ctx = {}) {
     if (behindOnly && cardBehindCount(card) <= 0) return false
     if (finishedOnly && (m.format === 'MUSIC' || m.unlinked || isMediaCurrentlyAiring(m, nowMs))) return false
     if (offlineOnly && !(offlineIds && m.id != null && offlineIds.has(Number(m.id)))) return false
+    if (deviceFilter === 'this_device' && !cardHasDownloaded(card, offlineIds)) return false
+    if (deviceFilter === 'remote' && !(remoteIds && m.id != null && remoteIds.has(Number(m.id)))) return false
     if (availability !== 'all') {
       const hasDl = cardHasDownloaded(card, offlineIds)
       if (availability === 'downloaded' && !hasDl) return false
@@ -392,6 +398,7 @@ export function applyLibraryRequest (req, current, { statuses, isTV = false }) {
     yearFilter: '',
     noteFilter: 'all',
     offlineOnly: false,
+    deviceFilter: 'all',
     searchText: ''
   }
 }

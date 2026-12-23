@@ -117,7 +117,7 @@
         {#if overflow > 0 && !showExpanded}
           <button data-focus-tier='pill'
             type='button'
-            class='more rounded-circle d-flex align-items-center justify-content-center font-weight-bold pointer flex-shrink-0'
+            class='ui-btn ui-btn-quiet ui-btn-icon more flex-shrink-0'
             title='Show {overflow} more {overflow === 1 ? "person" : "people"} you follow'
             aria-expanded='false'
             use:click={openExpanded}
@@ -128,7 +128,7 @@
           {#if totalPages > 1}
             <button data-focus-tier='pill'
               type='button'
-              class='more rounded-circle d-flex align-items-center justify-content-center pointer flex-shrink-0'
+              class='ui-btn ui-btn-quiet ui-btn-icon more flex-shrink-0'
               aria-label='Previous friends page'
               title='Previous page ({safePage + 1}/{totalPages})'
               disabled={safePage === 0}
@@ -138,7 +138,7 @@
             </button>
             <button data-focus-tier='pill'
               type='button'
-              class='more rounded-circle d-flex align-items-center justify-content-center pointer flex-shrink-0'
+              class='ui-btn ui-btn-quiet ui-btn-icon more flex-shrink-0'
               aria-label='Next friends page'
               title='Next page ({safePage + 1}/{totalPages})'
               disabled={safePage >= totalPages - 1}
@@ -149,7 +149,7 @@
           {/if}
           <button data-focus-tier='pill'
             type='button'
-            class='more rounded-circle d-flex align-items-center justify-content-center pointer flex-shrink-0'
+            class='ui-btn ui-btn-quiet ui-btn-icon more flex-shrink-0'
             title='Show fewer people you follow'
             aria-label='Show fewer people you follow'
             aria-expanded='true'
@@ -187,28 +187,11 @@
   .more {
     position: relative;
     z-index: 5;
-    width: var(--face-size);
-    height: var(--face-size);
-    padding: 0;
-    border: 0;
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.85);
-    font-size: 1.3rem;
+    --ui-btn-height: var(--face-size);
+    --ui-btn-font-size: 1.3rem;
+    --ui-btn-font-weight: 700;
+    --ui-btn-radius: var(--base-border-radius, 0.4rem);
     font-variant-numeric: tabular-nums;
-    scale: 1 !important;
-    transition: background-color .15s ease, color .15s ease, opacity .15s ease;
-  }
-  .more:disabled {
-    opacity: .35;
-    cursor: default;
-  }
-  .more:not(:disabled):hover {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .more:not(:disabled):focus-visible {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
   }
   :global(:root.phone) .friends {
     --face-size: 40px;
@@ -217,17 +200,6 @@
     gap: 8px 6px;
   }
   :global(:root.phone) .more {
-    font-size: 12px;
-  }
-  :global(:root.tv) .more {
-    border-radius: var(--base-border-radius, 0.4rem) !important;
-  }
-  :global(:root.tv) .more:focus,
-  :global(:root.gamepad-nav) .more:focus {
-    outline: none !important;
-    border-color: transparent !important;
-    background: var(--tv-surface-focus) !important;
-    color: var(--tv-ink-focus) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
+    --ui-btn-font-size: 12px;
   }
 </style>

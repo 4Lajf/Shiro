@@ -866,7 +866,7 @@
           <ClipboardPaste size='1.5rem' strokeWidth='2' class='paste-icon' aria-hidden='true' />
           <input
             bind:this={inviteInputEl}
-            class='form-control text-truncate paste-field embedded-paste-input'
+            class='ui-input text-truncate paste-field embedded-paste-input'
             class:is-invalid={!!inviteError}
             bind:value={joinText}
             aria-label='Paste a Syncplay invite'
@@ -921,7 +921,7 @@
             <label class='field-label' for='sp-pass'>Password</label>
             <input
               id='sp-pass'
-              class='form-control recessed-input h-40'
+              class='ui-input sp-pass-input'
               type='password'
               placeholder='Optional'
               bind:value={password}
@@ -971,7 +971,7 @@
     <!-- Standalone header bar (hidden in bare mode, where WatchTogetherLobby renders the single unified page toolbar). -->
     {#if !bare}
     <div class='toolbar d-flex align-items-center flex-wrap flex-shrink-0' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
-      <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Watch Together</h2>
+      <h2 class='m-0 font-weight-bold font-size-24 flex-shrink-0'>Watch Together</h2>
       {#if connected}
         <div class='room-identity flex-1 mw-0 d-flex flex-column'>
           <div class='room-title-row d-flex align-items-center flex-wrap'>
@@ -980,7 +980,6 @@
               <span class='status-flag status-amber'>Reconnecting…</span>
             {:else}
               <span class='playback-meta d-inline-flex align-items-center' class:is-playing={!$syncplayClock.paused}>
-                <span class='state-dot' aria-hidden='true'></span>
                 <span>{$syncplayClock.paused ? 'Paused' : 'Playing'}</span>
                 <span class='tabular-clock'>{formatClock($syncplayClock.position)}</span>
               </span>
@@ -994,7 +993,7 @@
           <button
             type='button'
             bind:this={roomSwitchBtnEl}
-            class='form-control bg-dark-light control pointer d-flex align-items-center tool-btn'
+            class='ui-btn ui-btn-quiet tool-btn'
             class:active-toggle={showRoomSwitch}
             aria-expanded={showRoomSwitch}
             disabled={!$syncplayState?.connected}
@@ -1006,7 +1005,7 @@
             <button
               type='button'
               bind:this={controllerBtnEl}
-              class='form-control bg-dark-light control pointer d-flex align-items-center tool-btn'
+              class='ui-btn ui-btn-quiet tool-btn'
               class:active-toggle={showControllerAuth}
               aria-expanded={showControllerAuth}
               disabled={!$syncplayState?.connected}
@@ -1015,10 +1014,10 @@
               <Shield size='1.45rem' /><span>Operator</span>
             </button>
           {/if}
-          <button type='button' class='form-control bg-dark-light control pointer d-flex align-items-center tool-btn' disabled={!$syncplayState?.connected} on:click={invite}>
+          <button type='button' class='ui-btn ui-btn-quiet tool-btn' disabled={!$syncplayState?.connected} on:click={invite}>
             <Link2 size='1.45rem' /><span>Copy invite</span>
           </button>
-          <button type='button' class='form-control bg-dark-light control pointer d-flex align-items-center tool-btn leave-btn' on:click={disconnect}>
+          <button type='button' class='ui-btn ui-btn-danger-quiet tool-btn leave-btn' on:click={disconnect}>
             <DoorOpen size='1.45rem' /><span>Leave</span>
           </button>
         </div>
@@ -1029,7 +1028,7 @@
             <ClipboardPaste size='1.5rem' strokeWidth='2' class='paste-icon' aria-hidden='true' />
             <input
               bind:this={inviteInputEl}
-              class='form-control paste-field h-40 text-truncate'
+              class='ui-input paste-field text-truncate'
               class:is-invalid={!!inviteError}
               bind:value={joinText}
               aria-label='Paste a Syncplay invite'
@@ -1057,7 +1056,7 @@
               <input
                 bind:this={switchRoomInputEl}
                 type='text'
-                class='form-control recessed-input h-36 inline-input'
+                class='ui-input inline-input'
                 class:is-invalid={!!switchError}
                 aria-label='Room name'
                 aria-invalid={switchError ? 'true' : undefined}
@@ -1065,8 +1064,8 @@
                 placeholder='Room name'
                 bind:value={switchRoomDraft}
               />
-              <button type='submit' class='form-control control pointer bg-dark-very-light h-36 inline-submit-btn' class:is-ready={!!switchRoomDraft.trim()} disabled={!$syncplayState?.connected}>Switch room</button>
-              <button type='button' class='picker-close-btn' title='Cancel' aria-label='Cancel' on:click={closeRoomSwitch}>
+              <button type='submit' class='ui-btn ui-btn-quiet inline-submit-btn' class:is-ready={!!switchRoomDraft.trim()} disabled={!$syncplayState?.connected}>Switch room</button>
+              <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon picker-close-btn' title='Cancel' aria-label='Cancel' on:click={closeRoomSwitch}>
                 <X size='1.45rem' />
               </button>
             </div>
@@ -1081,7 +1080,7 @@
               <input
                 bind:this={controllerPassInputEl}
                 type='password'
-                class='form-control recessed-input h-36 inline-input'
+                class='ui-input inline-input'
                 class:is-invalid={!!authError}
                 aria-label='Room operator password'
                 aria-invalid={authError ? 'true' : undefined}
@@ -1089,8 +1088,8 @@
                 placeholder='Room operator password'
                 bind:value={controllerPassword}
               />
-              <button type='submit' class='form-control control pointer bg-dark-very-light h-36 inline-submit-btn' class:is-ready={!!controllerPassword.trim()} disabled={!$syncplayState?.connected}>Authenticate</button>
-              <button type='button' class='picker-close-btn' title='Cancel' aria-label='Cancel' on:click={closeControllerAuth}>
+              <button type='submit' class='ui-btn ui-btn-quiet inline-submit-btn' class:is-ready={!!controllerPassword.trim()} disabled={!$syncplayState?.connected}>Authenticate</button>
+              <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon picker-close-btn' title='Cancel' aria-label='Cancel' on:click={closeControllerAuth}>
                 <X size='1.45rem' />
               </button>
             </div>
@@ -1144,7 +1143,7 @@
               <label class='field-label' for='sp-pass'>Password</label>
               <input
                 id='sp-pass'
-                class='form-control recessed-input h-40'
+                class='ui-input sp-pass-input'
                 type='password'
                 placeholder='Optional'
                 bind:value={password}
@@ -1157,7 +1156,7 @@
                 }} />
             </div>
             <button
-              class='ui-btn ui-btn-primary sp-cta h-40 connect-btn'
+              class='ui-btn ui-btn-primary sp-cta connect-btn'
               type='submit'
               aria-disabled={busy ? 'true' : undefined}>
               <Plug size='1.55rem' />
@@ -1189,7 +1188,6 @@
                     <span class='status-flag status-amber'>Reconnecting…</span>
                   {:else}
                     <span class='playback-meta d-inline-flex align-items-center' class:is-playing={!$syncplayClock.paused}>
-                      <span class='state-dot' aria-hidden='true'></span>
                       <span>{$syncplayClock.paused ? 'Paused' : 'Playing'}</span>
                       <span class='tabular-clock'>{formatClock($syncplayClock.position)}</span>
                     </span>
@@ -1201,10 +1199,10 @@
                   <span>Chat &amp; log</span>
                 {/if}
               </div>
-              <div class='log-filters d-flex align-items-center flex-shrink-0' role='tablist' aria-label='Filter room log'>
-                <button type='button' role='tab' aria-selected={logFilter === 'all'} tabindex={logFilter === 'all' ? 0 : -1} class='filter-btn' class:active={logFilter === 'all'} on:click={() => setLogFilter('all')} on:keydown={(e) => onLogFilterKey(e, 0)}>All</button>
-                <button type='button' role='tab' aria-selected={logFilter === 'chat'} tabindex={logFilter === 'chat' ? 0 : -1} class='filter-btn' class:active={logFilter === 'chat'} on:click={() => setLogFilter('chat')} on:keydown={(e) => onLogFilterKey(e, 1)}>Chat</button>
-                <button type='button' role='tab' aria-selected={logFilter === 'log'} tabindex={logFilter === 'log' ? 0 : -1} class='filter-btn' class:active={logFilter === 'log'} on:click={() => setLogFilter('log')} on:keydown={(e) => onLogFilterKey(e, 2)}>Log</button>
+              <div class='ui-seg log-filters flex-shrink-0' role='tablist' aria-label='Filter room log'>
+                <button type='button' role='tab' aria-selected={logFilter === 'all'} tabindex={logFilter === 'all' ? 0 : -1} class='ui-seg-btn filter-btn' class:active={logFilter === 'all'} on:click={() => setLogFilter('all')} on:keydown={(e) => onLogFilterKey(e, 0)}>All</button>
+                <button type='button' role='tab' aria-selected={logFilter === 'chat'} tabindex={logFilter === 'chat' ? 0 : -1} class='ui-seg-btn filter-btn' class:active={logFilter === 'chat'} on:click={() => setLogFilter('chat')} on:keydown={(e) => onLogFilterKey(e, 1)}>Chat</button>
+                <button type='button' role='tab' aria-selected={logFilter === 'log'} tabindex={logFilter === 'log' ? 0 : -1} class='ui-seg-btn filter-btn' class:active={logFilter === 'log'} on:click={() => setLogFilter('log')} on:keydown={(e) => onLogFilterKey(e, 2)}>Log</button>
               </div>
             </div>
 
@@ -1231,7 +1229,7 @@
             <div class='chat-bar d-flex align-items-center'>
               <input
                 type='text'
-                class='form-control recessed-input chat-input flex-1 mw-0'
+                class='ui-input chat-input flex-1 mw-0'
                 aria-label='Send a chat message'
                 bind:value={chatDraft}
                 maxlength={maxChatLen}
@@ -1242,8 +1240,7 @@
               />
               <button
                 type='button'
-                class='form-control control pointer bg-dark-very-light send-btn d-inline-flex align-items-center justify-content-center'
-                class:is-ready={!!($syncplayState?.connected && chatEnabled && chatDraft.trim())}
+                class='ui-btn ui-btn-quiet ui-btn-icon send-btn'
                 title='Send'
                 aria-label='Send'
                 disabled={!$syncplayState?.connected || !chatEnabled || !chatDraft.trim()}
@@ -1282,7 +1279,7 @@
                     </div>
                     <button
                       type='button'
-                      class='match-btn'
+                      class='ui-btn ui-btn-quiet match-btn'
                       disabled={openingVideo}
                       on:click={() => handleOpenCandidate(suggestedTarget.candidate)}
                     >
@@ -1311,9 +1308,8 @@
                     </button>
                     <button
                       type='button'
-                      class='form-control control pointer episode-sec-btn'
+                      class='ui-btn ui-btn-quiet episode-sec-btn'
                       class:ready-active={isReady}
-                      class:bg-dark-very-light={!isReady}
                       aria-pressed={isReady}
                       disabled={!$syncplayState?.connected}
                       on:click={toggleReady}
@@ -1324,7 +1320,7 @@
                   <div class='episode-actions'>
                     <button
                       type='button'
-                      class='form-control bg-dark-very-light control pointer episode-sec-btn flex-1'
+                      class='ui-btn ui-btn-quiet episode-sec-btn flex-1'
                       disabled={openingVideo}
                       on:click={handleBrowseVideo}
                     >
@@ -1333,8 +1329,8 @@
                     <button
                       type='button'
                       bind:this={libraryBtnEl}
-                      class='form-control bg-dark-very-light control pointer episode-sec-btn'
-                      class:active-toggle={showLibraryPicker}
+                      class='ui-tab episode-tab-btn'
+                      class:active={showLibraryPicker}
                       aria-expanded={showLibraryPicker}
                       on:click={toggleLibraryPicker}
                     >
@@ -1342,7 +1338,7 @@
                     </button>
                   </div>
                 {:else}
-                  <p class='episode-empty-copy text-muted'>Drop a video file here, or open one below.</p>
+                  <p class='episode-empty-copy text-muted'>Drop a video file here.</p>
                   <div class='episode-actions'>
                     <button
                       type='button'
@@ -1355,8 +1351,8 @@
                     <button
                       type='button'
                       bind:this={libraryBtnEl}
-                      class='form-control bg-dark-very-light control pointer episode-sec-btn'
-                      class:active-toggle={showLibraryPicker}
+                      class='ui-tab episode-tab-btn'
+                      class:active={showLibraryPicker}
                       aria-expanded={showLibraryPicker}
                       on:click={toggleLibraryPicker}
                     >
@@ -1365,9 +1361,8 @@
                   </div>
                   <button
                     type='button'
-                    class='form-control control pointer episode-sec-btn w-full'
+                    class='ui-btn ui-btn-quiet episode-sec-btn w-full'
                     class:ready-active={isReady}
-                    class:bg-dark-very-light={!isReady}
                     aria-pressed={isReady}
                     disabled={!$syncplayState?.connected}
                     on:click={toggleReady}
@@ -1383,13 +1378,13 @@
                       <input
                         bind:this={librarySearchInputEl}
                         type='text'
-                        class='form-control recessed-input picker-search-input'
+                        class='ui-input picker-search-input'
                         aria-label='Filter downloaded episodes'
                         placeholder='Filter downloaded episodes…'
                         bind:value={libraryQuery}
                         autocomplete='off'
                       />
-                      <button type='button' class='picker-close-btn' aria-label='Close library picker' on:click={closeLibraryPicker}>
+                      <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon picker-close-btn' aria-label='Close library picker' on:click={closeLibraryPicker}>
                         <X size='1.4rem' />
                       </button>
                     </div>
@@ -1400,6 +1395,7 @@
                             <button
                               type='button'
                               class='picker-row'
+                              data-focus-tier='row'
                               disabled={openingVideo}
                               on:click={() => handleOpenCandidate(item)}
                             >
@@ -1413,7 +1409,7 @@
                             {#if playlistsEnabled && $syncplayState?.connected}
                               <button
                                 type='button'
-                                class='picker-add-btn'
+                                class='ui-btn ui-btn-ghost ui-btn-icon picker-add-btn'
                                 title='Add to shared playlist'
                                 aria-label='Add to shared playlist'
                                 on:click={() => addSpecificPlaylistItem(item.name)}
@@ -1480,7 +1476,7 @@
                       {#if peerMatch && peerMatch.id !== suggestedTarget?.candidate?.id}
                         <button
                           type='button'
-                          class='peer-open-btn flex-shrink-0'
+                          class='ui-btn ui-btn-quiet ui-btn-sm peer-open-btn flex-shrink-0'
                           title={`Open ${peerMatch.name}`}
                           disabled={openingVideo}
                           on:click={() => handleOpenCandidate(peerMatch)}
@@ -1515,10 +1511,10 @@
                   <div class='playlist-items overflow-y-auto'>
                     {#each playlist as item, idx (`${idx}:${item}`)}
                       <div class='playlist-row d-flex align-items-center' class:active={idx === playlistIndex}>
-                        <button type='button' class='playlist-select flex-1 mw-0 text-truncate' aria-current={idx === playlistIndex ? 'true' : undefined} disabled={!$syncplayState?.connected || !playlistsEnabled || openingVideo} on:click={() => selectPlaylistItem(idx)} title={item} data-tip-overflow>
+                        <button type='button' class='playlist-select flex-1 mw-0 text-truncate' data-focus-tier='row' aria-current={idx === playlistIndex ? 'true' : undefined} disabled={!$syncplayState?.connected || !playlistsEnabled || openingVideo} on:click={() => selectPlaylistItem(idx)} title={item} data-tip-overflow>
                           <span class='text-muted sp-idx-gap tabular-clock'>{idx + 1}.</span>{item}
                         </button>
-                        <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon text-muted flex-shrink-0 playlist-del' title='Remove' aria-label='Remove' disabled={!$syncplayState?.connected || !playlistsEnabled || openingVideo} on:click={() => removePlaylistItem(idx)}>
+                        <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon text-muted flex-shrink-0 playlist-del' data-focus-tier='danger' title='Remove' aria-label='Remove' disabled={!$syncplayState?.connected || !playlistsEnabled || openingVideo} on:click={() => removePlaylistItem(idx)}>
                           <Trash2 size='1.3rem' />
                         </button>
                       </div>
@@ -1530,7 +1526,7 @@
                 <form class='playlist-add d-flex align-items-center' on:submit|preventDefault={addPlaylistItem}>
                   <input
                     type='text'
-                    class='form-control recessed-input h-32 flex-1 mw-0 font-size-12'
+                    class='ui-input playlist-input flex-1 mw-0 font-size-12'
                     aria-label='Add filename to playlist'
                     disabled={!$syncplayState?.connected || !playlistsEnabled}
                     placeholder={playlistsEnabled ? (ownFile || torrentName || 'Add filename to playlist…') : 'Shared playlists are disabled on this server'}
@@ -1538,7 +1534,7 @@
                   />
                   <button
                     type='submit'
-                    class='ui-btn ui-btn-quiet ui-btn-icon h-32 flex-shrink-0 playlist-add-btn'
+                    class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0 playlist-add-btn'
                     title='Add to playlist'
                     aria-label='Add to playlist'
                     disabled={!$syncplayState?.connected || !playlistsEnabled || !(playlistInput.trim() || ownFile || torrentName)}
@@ -1599,18 +1595,14 @@
     z-index: 1;
   }
   .paste-field {
-    width: 100%;
+    --ui-input-height: 4rem;
     padding-left: 3.2rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background-color: var(--dark-color) !important;
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.12) !important;
-    color: hsl(var(--white-color-hsl));
   }
-  .paste-field:focus {
-    border-color: hsla(var(--white-color-hsl), 0.3) !important;
-  }
-  .paste-field.is-invalid {
+  .ui-input.is-invalid {
     border-color: var(--danger-ink) !important;
+  }
+  .sp-pass-input {
+    --ui-input-height: 4rem;
   }
   .invite-error {
     font-size: 1.15rem;
@@ -1663,20 +1655,19 @@
     gap: 0.6rem;
   }
   .tool-btn {
-    gap: 0.55rem;
-    width: auto;
-    height: var(--button-height, 3.2rem);
+    --ui-btn-height: var(--button-height, 3.2rem);
+    --ui-btn-px: 1.2rem;
+    --ui-btn-gap: 0.55rem;
+    --ui-btn-font-size: 1.3rem;
+    --ui-btn-font-weight: 500;
     flex-shrink: 0;
-    padding: 0 1.2rem;
-    font-size: 1.3rem;
-    font-weight: 500;
-    border: 0 !important;
-    transition: background-color 0.14s ease, color 0.14s ease;
   }
   .ready-active {
-    background: hsla(var(--completed-hsl), 0.16) !important;
-    color: var(--completed-color) !important;
-    border: 0 !important;
+    background: var(--gray-color-light);
+    color: var(--ink-strong);
+  }
+  .ready-active :global(svg) {
+    color: var(--completed-color);
   }
   .inline-bar {
     gap: 1rem;
@@ -1691,42 +1682,21 @@
     width: 100%;
   }
   .inline-input {
+    --ui-input-height: 3.6rem;
     width: min(24rem, 100%);
     flex: 1 1 16rem;
     min-width: 0;
   }
   .inline-submit-btn {
-    width: auto;
-    padding: 0 1.4rem;
-    font-size: 1.3rem;
-    font-weight: 600;
+    --ui-btn-height: 3.6rem;
+    --ui-btn-px: 1.4rem;
+    --ui-btn-font-size: 1.3rem;
+    --ui-btn-font-weight: 600;
     flex-shrink: 0;
-    border: 0 !important;
-    transition: background-color 0.14s ease, color 0.14s ease;
   }
   .inline-submit-btn.is-ready {
-    background: var(--gray-color-light) !important;
-    color: hsl(var(--white-color-hsl)) !important;
-  }
-  .inline-submit-btn:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  .h-36 { height: 3.6rem; }
-  .h-32 { height: 3.2rem; }
-
-  .recessed-input {
-    border-radius: var(--base-border-radius, 0.4rem);
-    background-color: var(--dark-color) !important;
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.12) !important;
-    color: hsl(var(--white-color-hsl));
-    transition: border-color 0.14s ease;
-  }
-  .recessed-input:focus {
-    border-color: hsla(var(--white-color-hsl), 0.3) !important;
-  }
-  .recessed-input.is-invalid {
-    border-color: var(--danger-ink) !important;
+    background: var(--gray-color-light);
+    color: var(--ink-strong);
   }
 
   .frame {
@@ -1752,7 +1722,7 @@
     width: 100%;
   }
   .embedded-paste-input {
-    height: max(var(--input-height, 0px), 4rem);
+    --ui-input-height: max(var(--input-height, 0px), 4rem);
     font-size: 1.4rem;
   }
   .embedded-or {
@@ -1794,11 +1764,6 @@
     line-height: 1.4;
     text-align: center;
   }
-  .embedded-connect :global(button:hover),
-  .embedded-connect :global(input:hover),
-  .embedded-connect :global(.form-control:hover) {
-    scale: 1 !important;
-  }
   .connect-row {
     display: grid;
     grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto;
@@ -1806,47 +1771,14 @@
     align-items: start;
   }
   .connect-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
     margin-top: 2.25rem;
-    gap: 0.6rem;
-    padding: 0 2rem;
+    --ui-btn-gap: 0.6rem;
+    --ui-btn-px: 2rem;
   }
-  /* Primary call to action (Connect, Open player, Open video file): Shiru's white button with dark ink, never a blue fill. */
   .sp-cta {
-    height: max(var(--input-height, 0px), 4rem);
-    border: 0 !important;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: hsl(var(--white-color-hsl)) !important;
-    color: var(--dark-color) !important;
-    font-size: 1.4rem;
-    font-weight: 700;
-    line-height: 1;
-    white-space: nowrap;
-    box-shadow: none;
-    transition: background-color 0.14s ease, opacity 0.14s ease;
-  }
-  .sp-cta :global(svg) { color: inherit; }
-  .sp-cta:disabled { opacity: 0.5; cursor: default; }
-  @media (hover: hover) {
-    :global(:root:not(.tv):not(.gamepad-nav)) .sp-cta:hover:not(:disabled):not([aria-disabled='true']) {
-      background: hsla(var(--white-color-hsl), 0.86) !important;
-    }
-  }
-  /* Android TV: the white CTA rests in translucent slate and turns solid white only when focused (css.css TV primary rule). */
-  :global(:root.tv) .sp-cta {
-    background: var(--tv-primary-rest-bg) !important;
-    color: #ffffff !important;
-    border: 0 !important;
-  }
-  :global(:root.tv) .sp-cta:focus,
-  :global(:root.gamepad-nav) .sp-cta:focus {
-    outline: none !important;
-    background: #ffffff !important;
-    color: var(--tv-ink-focus) !important;
-    border-color: transparent !important;
-    box-shadow: var(--tv-shadow-pill) !important;
+    --ui-btn-height: max(var(--input-height, 0px), 4rem);
+    --ui-btn-font-size: 1.4rem;
+    --ui-btn-font-weight: 700;
   }
   :global(:root.tv) .sp-cta.embedded-connect-btn:focus,
   :global(:root.gamepad-nav) .sp-cta.embedded-connect-btn:focus {
@@ -1862,10 +1794,6 @@
   }
   .connect-error-head {
     gap: 0.7rem;
-  }
-  :global(:root:not(.tv):not(.phone):not(.gamepad-nav)) .connect-btn:focus-visible,
-  :global(:root:not(.tv):not(.phone):not(.gamepad-nav)) .episode-primary-btn:focus-visible {
-    box-shadow: 0 0 0 0.2rem var(--dark-color-light), 0 0 0 0.45rem var(--white-color) !important;
   }
   @media (max-width: 1100px) {
     .connect-row {
@@ -1942,27 +1870,11 @@
     font-variant-numeric: tabular-nums;
   }
   .log-filters {
-    gap: 0.3rem;
+    --ui-seg-height: 2.6rem;
   }
   .filter-btn {
-    border: 0;
-    background: transparent;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.6));
+    padding: 0 0.8rem;
     font-size: 1.2rem;
-    font-weight: 600;
-    padding: 0.35rem 0.8rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    cursor: pointer;
-  }
-  @media (hover: hover) {
-    .filter-btn:hover {
-      color: hsl(var(--white-color-hsl));
-      background: hsla(var(--white-color-hsl), 0.06);
-    }
-  }
-  .filter-btn.active {
-    color: hsl(var(--white-color-hsl));
-    background: var(--gray-color-light);
   }
 
   .log-scroll {
@@ -2017,24 +1929,12 @@
     flex-shrink: 0;
   }
   .chat-input {
-    height: 3.6rem;
+    --ui-input-height: 3.6rem;
   }
   .send-btn {
+    --ui-btn-height: 3.6rem;
     width: 4rem;
-    height: 3.6rem;
-    padding: 0;
     flex-shrink: 0;
-    border: 0 !important;
-    color: hsla(var(--white-color-hsl), 0.72);
-    transition: background-color 0.14s ease, color 0.14s ease;
-  }
-  .send-btn.is-ready {
-    background-color: var(--gray-color-light) !important;
-    color: hsl(var(--white-color-hsl)) !important;
-  }
-  .send-btn:disabled {
-    opacity: 0.45;
-    cursor: default;
   }
 
   /* Episode focal card */
@@ -2075,31 +1975,14 @@
     color: hsl(var(--white-color-hsl));
   }
   .match-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-    height: 3.2rem;
-    padding: 0 1.1rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0;
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-    font-size: 1.25rem;
-    font-weight: 600;
-    cursor: pointer;
+    --ui-btn-height: 3.2rem;
+    --ui-btn-px: 1.1rem;
+    --ui-btn-gap: 0.45rem;
+    --ui-btn-font-size: 1.25rem;
+    --ui-btn-font-weight: 600;
     flex-shrink: 0;
   }
-  @media (hover: hover) {
-    .match-btn:hover:not(:disabled) {
-      background-image: linear-gradient(hsla(var(--white-color-hsl), 0.1), hsla(var(--white-color-hsl), 0.1));
-    }
-  }
-  .tool-btn:disabled,
-  .episode-sec-btn:disabled,
-  .match-btn:disabled,
   .picker-row:disabled,
-  .picker-add-btn:disabled,
-  .peer-open-btn:disabled,
   .playlist-select:disabled {
     opacity: 0.45;
     cursor: default;
@@ -2113,6 +1996,7 @@
   .episode-show {
     font-size: 1.45rem;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
     color: hsl(var(--white-color-hsl));
   }
   .episode-filename {
@@ -2130,31 +2014,26 @@
     gap: 0.7rem;
   }
   .episode-primary-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.6rem;
-    height: 3.6rem;
-    padding: 0 1.4rem;
-    font-size: 1.35rem;
+    --ui-btn-height: 3.6rem;
+    --ui-btn-px: 1.4rem;
+    --ui-btn-gap: 0.6rem;
+    --ui-btn-font-size: 1.35rem;
   }
   .episode-sec-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    --ui-btn-height: 3.6rem;
+    --ui-btn-px: 1.2rem;
+    --ui-btn-gap: 0.55rem;
+    --ui-btn-font-size: 1.3rem;
+    --ui-btn-font-weight: 500;
+    flex-shrink: 0;
+  }
+  .episode-tab-btn {
+    --ui-tab-height: 3.6rem;
     gap: 0.55rem;
-    width: auto;
-    height: 3.6rem;
     padding: 0 1.2rem;
     font-size: 1.3rem;
     font-weight: 500;
     flex-shrink: 0;
-    border: 0 !important;
-    transition: background-color 0.14s ease, color 0.14s ease;
-  }
-  .active-toggle {
-    background: var(--gray-color-light) !important;
-    color: hsl(var(--white-color-hsl)) !important;
   }
 
   /* Inline Library picker */
@@ -2178,30 +2057,15 @@
     pointer-events: none;
   }
   .picker-search-input {
-    height: 3.2rem;
+    --ui-input-height: 3.2rem;
     padding-left: 3.1rem;
     font-size: 1.25rem;
     flex: 1;
     min-width: 0;
   }
   .picker-close-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 3.2rem;
-    height: 3.2rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: transparent;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.65));
-    cursor: pointer;
+    --ui-btn-height: 3.2rem;
     flex-shrink: 0;
-  }
-  @media (hover: hover) {
-    .picker-close-btn:hover {
-      background: hsla(var(--white-color-hsl), 0.08);
-      color: hsl(var(--white-color-hsl));
-    }
   }
   .picker-list {
     max-height: 18rem;
@@ -2235,27 +2099,13 @@
     }
   }
   .picker-add-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 2.8rem;
-    height: 2.8rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: transparent;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.6));
-    cursor: pointer;
+    --ui-btn-height: 2.8rem;
     flex-shrink: 0;
-  }
-  @media (hover: hover) {
-    .picker-add-btn:hover:not(:disabled) {
-      background: hsla(var(--white-color-hsl), 0.09);
-      color: hsl(var(--white-color-hsl));
-    }
   }
   .picker-row-title {
     font-size: 1.25rem;
     font-weight: 500;
+    font-variant-numeric: tabular-nums;
   }
   .picker-row-sub {
     font-size: 1.15rem;
@@ -2263,6 +2113,7 @@
   .picker-empty {
     padding: 0.8rem 0.4rem;
     text-align: center;
+    font-variant-numeric: tabular-nums;
   }
 
   /* In room members */
@@ -2286,6 +2137,7 @@
   }
   .person-file {
     margin-top: 0.15rem;
+    font-variant-numeric: tabular-nums;
   }
   .avatar {
     display: inline-flex;
@@ -2323,20 +2175,10 @@
     color: var(--warning-color);
   }
   .peer-open-btn {
-    height: 2.8rem;
-    padding: 0 0.9rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light);
-    color: hsl(var(--white-color-hsl));
-    font-size: 1.2rem;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  @media (hover: hover) {
-    .peer-open-btn:hover:not(:disabled) {
-      background: var(--gray-color-light);
-    }
+    --ui-btn-height: 2.8rem;
+    --ui-btn-px: 0.9rem;
+    --ui-btn-font-size: 1.2rem;
+    --ui-btn-font-weight: 600;
   }
 
   .error-line {
@@ -2382,51 +2224,20 @@
     cursor: pointer;
   }
   .playlist-del {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 2.8rem;
-    height: 2.8rem;
-    padding: 0;
+    --ui-btn-height: 2.8rem;
   }
   .playlist-add {
     gap: 0.5rem;
   }
+  .playlist-input {
+    --ui-input-height: 3.2rem;
+  }
   .playlist-add-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 3.2rem;
-    padding: 0;
+    --ui-btn-height: 3.2rem;
     flex-shrink: 0;
-    border: 0;
-    transition: background-color 0.14s ease, color 0.14s ease;
   }
 
   @media (hover: hover) {
-    :global(:root:not(.tv):not(.gamepad-nav)) .tool-btn:not(.leave-btn):hover:not(:disabled),
-    :global(:root:not(.tv):not(.gamepad-nav)) .episode-sec-btn:not(.ready-active):hover:not(:disabled),
-    :global(:root:not(.tv):not(.gamepad-nav)) .inline-submit-btn:hover:not(:disabled),
-    :global(:root:not(.tv):not(.gamepad-nav)) .send-btn:hover:not(:disabled),
-    :global(:root:not(.tv):not(.gamepad-nav)) .playlist-add-btn:hover:not(:disabled) {
-      background: var(--gray-color-light) !important;
-      color: hsl(var(--white-color-hsl)) !important;
-    }
-    :global(:root:not(.tv):not(.gamepad-nav)) .inline-submit-btn.is-ready:hover:not(:disabled),
-    :global(:root:not(.tv):not(.gamepad-nav)) .send-btn.is-ready:hover:not(:disabled) {
-      background-color: var(--gray-color-light) !important;
-      background-image: linear-gradient(hsla(var(--white-color-hsl), 0.1), hsla(var(--white-color-hsl), 0.1)) !important;
-    }
-    :global(:root:not(.tv):not(.gamepad-nav)) .ready-active:hover:not(:disabled) {
-      background: hsla(var(--completed-hsl), 0.24) !important;
-    }
-    :global(:root:not(.tv):not(.gamepad-nav)) .leave-btn:hover:not(:disabled) {
-      background: var(--danger-surface-strong) !important;
-      color: var(--danger-ink) !important;
-    }
-    :global(:root:not(.tv):not(.gamepad-nav)) .playlist-del:hover:not(:disabled) {
-      color: var(--danger-ink) !important;
-    }
     .playlist-row:hover {
       background: hsla(var(--white-color-hsl), 0.05);
     }
@@ -2440,11 +2251,6 @@
     .side-col {
       order: -1;
     }
-  }
-  .room-shell :global(button:hover),
-  .room-shell :global(input:hover),
-  .room-shell :global(.form-control:hover) {
-    scale: 1 !important;
   }
   .sp-idx-gap { margin-right: 0.4rem; }
   .sp-empty-pad { padding: 1.2rem 1.5rem; }

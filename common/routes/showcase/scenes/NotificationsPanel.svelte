@@ -25,16 +25,16 @@
 
 <div class='notif-head d-flex align-items-center flex-shrink-0'>
   <h3 class='mb-0 font-weight-bold text-white notif-title'>Inbox</h3>
-  <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon notif-close-btn ml-auto flex-shrink-0' aria-label='Close' use:click={onClose}>
-    <X size='1.7rem' strokeWidth='2.5' />
+  <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon notif-close-btn ml-auto flex-shrink-0' aria-label='Close' use:click={onClose}>
+    <X size='1.7rem' strokeWidth='2.3' />
   </button>
 </div>
 
-<div class='input-group notif-search flex-shrink-0' class:d-none={state === 'empty'}>
-  <Search size='2.2rem' strokeWidth='2.4' class='position-absolute z-10 text-muted h-full pl-10 pointer-events-none' />
+<div class='notif-search flex-shrink-0 position-relative' class:d-none={state === 'empty'}>
+  <Search size='1.6rem' strokeWidth='2.2' class='notif-search-icon pointer-events-none' />
   <input
     type='search'
-    class='form-control pl-40 bg-dark-very-light rounded-1 h-40 text-truncate'
+    class='ui-input notif-search-input text-truncate'
     placeholder='Filter by title'
     value={searchText}
     on:input={(e) => onSearch(e.target.value)}
@@ -84,22 +84,39 @@
     line-height: 1.2;
   }
   .notif-close-btn {
-    --ui-btn-height: 3.4rem;
+    --ui-btn-height: 3.2rem;
+  }
+  :global(:root.phone:not(.tv)) .notif-close-btn {
+    --ui-btn-height: var(--phone-touch-min, 36px);
   }
   .notif-search {
     padding: 0 1.6rem 1rem;
+  }
+  .notif-search :global(.notif-search-icon) {
+    position: absolute;
+    left: 2.75rem;
+    top: calc(50% - 0.5rem);
+    transform: translateY(-50%);
+    color: var(--ink-muted);
+    z-index: 2;
+  }
+  .notif-search-input {
+    --ui-input-height: 4rem;
+    padding-left: 3.6rem;
   }
   .notification-list {
     margin: 0 1.6rem;
     max-height: min(55vh, 48rem);
     border: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
     border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color);
   }
   .notification-list.is-empty {
     border: 0;
+    background: transparent;
   }
   .notif-empty {
-    background: var(--dark-color-light);
+    background: var(--dark-color);
     border-radius: var(--base-border-radius, 0.4rem);
     padding: 1.6rem;
     text-align: left;

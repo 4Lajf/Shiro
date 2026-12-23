@@ -30,11 +30,12 @@
   $: visible = !$modal[modal.TORRENT_MENU] && !$modal[modal.NOTIFICATIONS] && !$modal[modal.PROFILE] && !$modal[modal.MINIMIZE_PROMPT] && !$modal[modal.TRAILER] && !$playPage && !$media?.display
   $: miniplayer = !SUPPORTS.isTV && hasMedia && (($page !== page.PLAYER && visible) || ($modal[modal.ANIME_DETAILS] && visible))
   $: showPlayerLayer = (hasMedia || (hasWatchSession && $page === page.PLAYER)) && !($playPage && $modal[modal.ANIME_DETAILS]) && (visible || ($page === page.PLAYER)) && (!SUPPORTS.isTV || $page === page.PLAYER)
+  $: tvFullCanvasPlayer = SUPPORTS.isTV && $page === page.PLAYER && !$modal[modal.ANIME_DETAILS]
 </script>
 
 <div class='page-shell w-full h-full position-relative overflow-hidden'>
-  <div class='miniplayer-layer h-full position-absolute overflow-hidden' class:invisible={!showPlayerLayer}>
-    <Miniplayer active={miniplayer} bind:playbackPaused={$playbackPaused} bind:shelved={$miniplayerShelved} class='bg-dark-light rounded-10 {($page === page.PLAYER && !$modal[modal.ANIME_DETAILS]) ? `h-full` : ``}' >
+  <div class='miniplayer-layer h-full position-absolute overflow-hidden' class:invisible={!showPlayerLayer} class:tv-player-full={tvFullCanvasPlayer}>
+    <Miniplayer active={miniplayer} bind:playbackPaused={$playbackPaused} bind:shelved={$miniplayerShelved} class='bg-dark-light {($page === page.PLAYER && !$modal[modal.ANIME_DETAILS]) ? `h-full` : `miniplayer-rounded`}' >
       <MediaHandler {miniplayer} bind:playbackPaused={$playbackPaused} bind:miniplayerShelved={$miniplayerShelved} />
     </Miniplayer>
   </div>
@@ -79,11 +80,15 @@
     bottom: 0;
     left: var(--sidebar-minimised);
   }
-  :global(.content-wrapper.is-fullscreen) .miniplayer-layer {
+  :global(.content-wrapper.is-fullscreen) .miniplayer-layer,
+  .miniplayer-layer.tv-player-full {
     left: 0;
   }
   .miniplayer-layer > :global(*) {
     pointer-events: auto;
+  }
+  :global(.miniplayer-rounded) {
+    border-radius: var(--radius-panel, 0.65rem);
   }
   .page-view {
     position: absolute;

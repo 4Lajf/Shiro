@@ -397,7 +397,6 @@
   >
     <!-- Inside Settings the card above already says "Fix the search": no second heading (d-none lost to d-flex). -->
     {#if mode !== 'embedded'}
-    <div class="ov-sheet-handle" aria-hidden="true"><span class="ov-sheet-handle-pill"></span></div>
     <div
       class="ov-head d-flex align-items-center justify-content-between"
       class:ov-head-sticky={isSoftShell}
@@ -428,7 +427,7 @@
         <Search size="1.6rem" class="ov-search-icon" aria-hidden="true" />
         <input
           id="ov-add-input-{mode}"
-          class="ov-search-input"
+          class="ui-input ov-search-input"
           type="text"
           autocomplete="off"
           spellcheck="false"
@@ -446,7 +445,7 @@
         {#if searchQuery}
           <button
             type="button"
-            class="ov-search-clear"
+            class="ui-btn ui-btn-ghost ui-btn-icon ov-search-clear"
             aria-label="Clear search"
             on:click={() => { searchQuery = ''; searchResults = []; searching = false }}
           >
@@ -458,6 +457,7 @@
       {#if directId}
         <button
           type="button"
+          data-focus-tier="row"
           class="ov-pick-row ov-direct-pick"
           disabled={addBusy}
           on:click={() => resolveAddId(directId)}
@@ -472,7 +472,7 @@
         <div class="ov-pick-list">
           {#each searchResults as item (item.id)}
             {@const hasSaved = rows.some((r) => r.id === Number(item.id))}
-            <button type="button" class="ov-pick-row" on:click={() => pickSearchMedia(item)}>
+            <button type="button" data-focus-tier="row" class="ov-pick-row" on:click={() => pickSearchMedia(item)}>
               <SmartImage
                 class="ov-pick-thumb"
                 images={[item.coverImage?.medium, item.coverImage?.large, './no_image_cover.jpg']}
@@ -570,8 +570,8 @@
               </div>
             </div>
             <div class="ov-learned-actions">
-              <button type="button" class="ui-btn ui-btn-quiet ui-btn-sm ov-btn" on:click={pinLearnedGroup}>Always use it</button>
-              <button type="button" class="ui-btn ui-btn-quiet ui-btn-sm ov-btn" on:click={resetLearnedGroup}>Forget it</button>
+              <button type="button" class="ui-btn ui-btn-quiet ui-btn-sm" on:click={pinLearnedGroup}>Always use it</button>
+              <button type="button" class="ui-btn ui-btn-quiet ui-btn-sm" on:click={resetLearnedGroup}>Forget it</button>
             </div>
           </div>
         {/if}
@@ -581,7 +581,7 @@
             <label class="ov-field-label" for="ov-group-{editingId}">Preferred group when you choose yourself</label>
             <input
               id="ov-group-{editingId}"
-              class="form-control bg-dark w-full"
+              class="ui-input"
               type="text"
               bind:value={draftGroup}
               placeholder="e.g. GroupA"
@@ -594,7 +594,7 @@
             <label class="ov-field-label" for="ov-ag-group-{editingId}">Group for automatic downloads</label>
             <input
               id="ov-ag-group-{editingId}"
-              class="form-control bg-dark w-full"
+              class="ui-input"
               type="text"
               bind:value={draftAutoGrabGroup}
               placeholder="e.g. GroupA"
@@ -610,7 +610,7 @@
             <label class="ov-field-label" for="ov-titles-{editingId}">Other names</label>
             <textarea
               id="ov-titles-{editingId}"
-              class="form-control bg-dark w-full ov-textarea"
+              class="ui-textarea ov-textarea"
               rows="3"
               bind:value={draftTitles}
               placeholder="Comma-separated"
@@ -634,7 +634,7 @@
               <label class="ov-field-label" for="ov-off-{editingId}">Shift by</label>
               <input
                 id="ov-off-{editingId}"
-                class="form-control bg-dark w-full"
+                class="ui-input ov-num-input"
                 type="number"
                 bind:value={draftOffset}
                 placeholder="e.g. 25 if season episode 1 is named 26"
@@ -647,7 +647,7 @@
               <label class="ov-field-label" for="ov-id-new">Number at the end of the show's AniList address</label>
               <input
                 id="ov-id-new"
-                class="form-control bg-dark w-full"
+                class="ui-input ov-num-input"
                 type="number"
                 min="1"
                 bind:value={addIdDraft}
@@ -655,7 +655,7 @@
             </div>
           {/if}
         {:else if draftGroup || (KEEPS_DOWNLOAD_RECORDS && draftAutoGrabGroup) || draftNumbering}
-          <div class="font-size-12 text-muted">
+          <div class="font-size-12 text-muted ov-summary-lines">
             {#if draftGroup}<div>Group when you choose: {draftGroup}</div>{/if}
             {#if KEEPS_DOWNLOAD_RECORDS && draftAutoGrabGroup}<div>Group for automatic downloads: {draftAutoGrabGroup}</div>{/if}
             {#if draftNumbering}<div>Numbering: {numberingLabel(draftNumbering, Number(draftOffset)) || draftNumbering}</div>{/if}
@@ -665,13 +665,14 @@
         <div class="ov-actions">
           <button
             type="button"
-            class="ui-btn ui-btn-ghost ui-btn-sm ov-link text-muted font-size-12 mr-auto"
+            class="ui-btn ui-btn-ghost ui-btn-sm ov-link text-muted mr-auto"
+            style="--ui-btn-font-size: 1.2rem;"
             on:click={() => { showDetails = !showDetails }}
           >
             {showDetails ? 'Hide details' : 'Edit details'}
           </button>
-          <button type="button" class="ui-btn ui-btn-quiet ov-btn" on:click={cancelEdit}>Cancel</button>
-          <button type="button" class="ui-btn ui-btn-primary font-weight-bold" on:click={saveRow}>Save</button>
+          <button type="button" class="ui-btn ui-btn-quiet" on:click={cancelEdit}>Cancel</button>
+          <button type="button" class="ui-btn ui-btn-primary" on:click={saveRow}>Save</button>
         </div>
       </div>
     {/if}
@@ -688,17 +689,6 @@
     box-sizing: border-box;
     background: var(--dark-color-light);
   }
-  .ov-sheet-handle {
-    display: none;
-    justify-content: center;
-    padding: 0 0 10px;
-  }
-  .ov-sheet-handle-pill {
-    width: 36px;
-    height: 4px;
-    border-radius: 999px;
-    background: hsla(var(--white-color-hsl), 0.22);
-  }
   .ov-head-sticky {
     position: sticky;
     top: 0;
@@ -708,19 +698,7 @@
     background: var(--dark-color-light);
   }
   .ov-close-btn {
-    width: 3.2rem;
-    height: 3.2rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.72);
-  }
-  .ov-close-btn:hover {
-    background: var(--dark-color-very-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  :global(:root:not(.tv):not(.gamepad-nav)) .ov-close-btn:focus:not(:focus-visible) {
-    outline: none !important;
-    box-shadow: none !important;
+    --ui-btn-height: 3.2rem;
   }
   .ov-panel.ov-embedded {
     margin-top: 0;
@@ -757,40 +735,14 @@
     pointer-events: none;
   }
   .ov-search-input {
-    width: 100%;
-    height: 4rem;
+    --ui-input-height: 4rem;
     padding: 0 3.6rem 0 3.6rem;
-    background: var(--dark-color);
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.1);
-    border-radius: var(--base-border-radius, 0.4rem);
-    color: hsl(var(--white-color-hsl));
     font-size: 1.38rem;
-    outline: none;
-    transition: border-color 0.14s ease;
-  }
-  .ov-search-input::placeholder {
-    color: hsla(var(--white-color-hsl), 0.42);
-  }
-  .ov-search-input:focus {
-    border-color: hsla(var(--white-color-hsl), 0.28);
   }
   .ov-search-clear {
     position: absolute;
     right: 0.5rem;
-    width: 2.8rem;
-    height: 2.8rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.56);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-  }
-  .ov-search-clear:hover {
-    background: var(--dark-color-very-light);
-    color: hsl(var(--white-color-hsl));
+    --ui-btn-height: 2.8rem;
   }
   .ov-pick-list {
     display: flex;
@@ -811,7 +763,6 @@
     color: inherit;
     text-align: left;
     cursor: pointer;
-    scale: 1 !important;
     transform: none !important;
     transition: background-color 0.12s ease;
   }
@@ -826,7 +777,7 @@
   .ov-editor-show :global(.ov-pick-thumb) {
     width: 3rem;
     height: 4.2rem;
-    border-radius: 0.3rem;
+    border-radius: var(--media-radius, 0px);
     object-fit: cover;
     flex-shrink: 0;
     background: var(--dark-color-very-light);
@@ -846,6 +797,7 @@
   }
   .ov-pick-meta {
     font-size: 1.18rem;
+    font-variant-numeric: tabular-nums;
     color: hsla(var(--white-color-hsl), 0.56);
     line-height: 1.25;
   }
@@ -886,7 +838,7 @@
   .ov-row-thumb {
     width: 2.8rem;
     height: 3.9rem;
-    border-radius: 0.3rem;
+    border-radius: var(--media-radius, 0px);
     object-fit: cover;
     flex-shrink: 0;
     margin-right: 0.6rem;
@@ -898,6 +850,7 @@
   }
   .ov-row-summary {
     font-size: 1.18rem;
+    font-variant-numeric: tabular-nums;
   }
   .ov-editor-show {
     display: flex;
@@ -917,29 +870,13 @@
     margin-top: 1rem;
     padding: 1rem 1.1rem 1.05rem;
   }
-  /* Plain dark button: a faint fill, lighter on hover; no white slab, no outline. */
-  .ov-btn {
-    background-color: hsla(var(--white-color-hsl), 0.06);
-    border-color: transparent;
-    color: var(--dm-base-text-color);
-    box-shadow: none;
-  }
-  .ov-btn:hover,
-  .ov-btn:focus-visible {
-    background-color: hsla(var(--white-color-hsl), 0.11);
-    border-color: transparent;
-    color: var(--white-color);
-    box-shadow: none;
+  .ov-num-input,
+  .ov-summary-lines {
+    font-variant-numeric: tabular-nums;
   }
   .ov-link {
-    height: auto;
-    padding: 0;
-  }
-  .ov-link:hover,
-  .ov-link:focus-visible {
-    text-decoration: none;
-    color: var(--white-color) !important;
-    box-shadow: none;
+    --ui-btn-height: auto;
+    --ui-btn-px: 0;
   }
   .ov-editor-title {
     font-size: 1.35rem;
@@ -1009,6 +946,7 @@
     background: hsla(var(--white-color-hsl), 0.03);
     border: 1px solid var(--tip-divider);
     border-radius: var(--tip-radius);
+    font-variant-numeric: tabular-nums;
   }
   .ov-learned-actions {
     display: flex;
@@ -1020,9 +958,6 @@
   :global(:root.phone:not(.tv)) .ov-panel.ov-soft {
     padding: 10px 16px max(18px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
   }
-  :global(:root.phone:not(.tv)) .ov-sheet-handle {
-    display: flex;
-  }
   :global(:root.phone:not(.tv)) .ov-head-sticky {
     margin: 0 -16px;
     padding: 0 16px 10px;
@@ -1031,19 +966,19 @@
     font-size: 18px;
   }
   :global(:root.phone:not(.tv)) .ov-close-btn {
-    width: 34px;
-    height: 34px;
-    min-width: 34px;
-    min-height: 34px;
+    --ui-btn-height: var(--phone-touch-min, 36px);
   }
   :global(:root.phone:not(.tv):not(.gamepad-nav)) .ov-close-btn:focus {
     outline: none !important;
     box-shadow: none !important;
   }
   :global(:root.phone:not(.tv)) .ov-search-input {
-    height: 44px;
+    --ui-input-height: 44px;
     font-size: 14px;
-    padding: 0 38px 0 38px;
+    padding: 0 42px 0 38px;
+  }
+  :global(:root.phone:not(.tv)) .ov-search-clear {
+    --ui-btn-height: var(--phone-touch-min, 36px);
   }
   :global(:root.phone:not(.tv)) .ov-pick-title,
   :global(:root.phone:not(.tv)) .ov-row-title,
@@ -1056,12 +991,11 @@
     font-size: 12.5px;
   }
   :global(:root.phone:not(.tv)) .ov-row .ui-btn-icon {
-    min-width: 36px;
-    min-height: 36px;
+    --ui-btn-height: var(--phone-touch-min, 36px);
   }
   :global(:root.phone:not(.tv)) .ov-learned-actions .ui-btn,
   :global(:root.phone:not(.tv)) .ov-actions .ui-btn {
-    min-height: 36px;
+    --ui-btn-height: var(--phone-touch-min, 36px);
   }
   .min-w-0 { min-width: 0; }
   .flex-grow-1 { flex-grow: 1; }
@@ -1073,7 +1007,7 @@
     .ov-field-label {
       font-size: 1.3rem;
     }
-    .ov-row .font-size-11,
+    .ov-row-summary,
     .ov-editor .font-size-12 {
       font-size: 1.3rem !important;
     }

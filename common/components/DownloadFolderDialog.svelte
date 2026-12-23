@@ -70,6 +70,7 @@
 {#if isKit || $folderQuestion}
   <DialogShell
     {isKit}
+    modalShow={true}
     maxWidth='48rem'
     ariaLabel='Download folder'
     scrimLabel='Close'

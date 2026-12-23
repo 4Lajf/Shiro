@@ -78,7 +78,7 @@ export default class Thumbnails {
 
     const job = (async () => {
       try {
-        const bytes = await this.engine.getThumbnail(source, timeSec, 200, priority)
+        const bytes = await this.engine.getThumbnail(source, timeSec, 260, priority)
         if (this.#destroyed || token !== this.#genToken) return ''
         return this.#setThumbnail(index, bytes) || ''
       } catch (err) {

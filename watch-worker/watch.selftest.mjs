@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
-import worker, { buildIceServers, createWatchRoomRouter, DEFAULT_STUN_SERVERS, normalizeRoomId, WatchRoom } from './src/index.js'
+import worker, { buildIceServers, buildIceServersWithMeta, createWatchRoomRouter, DEFAULT_STUN_SERVERS, evaluateCfTurnGuard, normalizeRoomId, WatchRoom } from './src/index.js'
 
 const makeSocket = () => {
   const sent = []
@@ -205,7 +205,85 @@ assert.equal(normalizeRoomId('zzzzzzzzzzzzzzzz'), '')
   assert.equal(cfTurn.length, 2)
   assert.equal(cfTurn[1].username, 'u')
 
-  // WebSocket ice_config request inside WatchRoom returns iceServers with matching reqId.
+  // Dual-provider mode: Cloudflare Realtime TURN primary FIRST, self-hosted coturn ALWAYS appended as fallback.
+  const dual = await buildIceServersWithMeta({
+    CF_TURN_TOKEN_ID: 'tok123',
+    CF_TURN_API_TOKEN: 'api456',
+    TURN_URLS: 'turn:13.140.153.84:3478?transport=udp,turn:13.140.153.84:3478?transport=tcp',
+    TURN_SECRET: 'coturn-secret',
+    TURN_TTL_SEC: '1800'
+  }, {
+    peerId: 'p3',
+    nowSec: 1_700_000_000,
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({ iceServers: [{ urls: ['turn:turn.cloudflare.com:3478'], username: 'cf-u', credential: 'cf-c' }] })
+    })
+  })
+  assert.equal(dual.servers.length, 3)
+  assert.equal(dual.servers[1].username, 'cf-u', 'Cloudflare TURN must come before coturn fallback')
+  assert.equal(dual.servers[2].username, '1700001800:p3', 'coturn fallback must always follow CF TURN')
+  assert.equal(dual.meta.cfIssued, true)
+  assert.equal(dual.meta.coturnIssued, true)
+  assert.equal(dual.meta.cfError, false)
+
+  // Cloudflare API failure falls back cleanly to coturn without throwing.
+  const cfErr = await buildIceServersWithMeta({
+    CF_TURN_TOKEN_ID: 'tok123',
+    CF_TURN_API_TOKEN: 'api456',
+    TURN_URLS: 'turn:13.140.153.84:3478?transport=udp',
+    TURN_SECRET: 'coturn-secret'
+  }, {
+    peerId: 'p4',
+    fetchImpl: async () => ({ ok: false, status: 503 })
+  })
+  assert.equal(cfErr.servers.length, 2)
+  assert.deepEqual(cfErr.servers[1].urls, ['turn:13.140.153.84:3478?transport=udp'])
+  assert.equal(cfErr.meta.cfError, true)
+  assert.equal(cfErr.meta.cfIssued, false)
+  assert.equal(cfErr.meta.coturnIssued, true)
+
+  // Monthly free-tier budget guard (default 950 GB/mo): skips CF API call and routes straight to coturn.
+  assert.equal(evaluateCfTurnGuard({ CF_TURN_TOKEN_ID: 't', CF_TURN_API_TOKEN: 'a' }).capGb, 950)
+  assert.equal(evaluateCfTurnGuard({ CF_TURN_TOKEN_ID: 't', CF_TURN_API_TOKEN: 'a', CF_TURN_USED_GB: '949' }).allowed, true)
+  assert.equal(evaluateCfTurnGuard({ CF_TURN_TOKEN_ID: 't', CF_TURN_API_TOKEN: 'a', CF_TURN_USED_GB: '950' }).allowed, false)
+  let guardFetchCalled = false
+  const guarded = await buildIceServersWithMeta({
+    CF_TURN_TOKEN_ID: 'tok123',
+    CF_TURN_API_TOKEN: 'api456',
+    CF_TURN_MONTHLY_CAP_GB: '950',
+    CF_TURN_USED_GB: '955',
+    TURN_URLS: 'turn:13.140.153.84:3478?transport=udp',
+    TURN_SECRET: 'coturn-secret'
+  }, {
+    peerId: 'p5',
+    fetchImpl: async () => { guardFetchCalled = true; return { ok: true, json: async () => ({}) } }
+  })
+  assert.equal(guardFetchCalled, false, 'free-tier guard must skip CF API call when >= capGb')
+  assert.equal(guarded.meta.cfSkippedGuard, true)
+  assert.equal(guarded.meta.cfSkipReason, 'monthly_gb_cap')
+  assert.equal(guarded.meta.coturnIssued, true)
+  assert.equal(guarded.servers.length, 2)
+
+  // WebSocket ice_config request inside WatchRoom returns iceServers with matching reqId and records telemetry in /stats.
+  const store = new Map()
+  const telemetryDo = new WatchRoom({
+    getWebSockets: () => [],
+    acceptWebSocket: () => {},
+    storage: {
+      get: async (k) => store.get(k),
+      put: async (k, v) => store.set(k, v)
+    }
+  }, {})
+  const mockEnvWithTelemetry = {
+    TURN_URLS: 'turn:13.140.153.84:3478?transport=udp',
+    TURN_SECRET: 'coturn-secret',
+    CF_TURN_MONTHLY_CAP_GB: '950',
+    WATCH_ROOM: {
+      idFromName: (name) => ({ name }),
+      get: () => telemetryDo
+    }
+  }
   const wsSent = []
   const ws = {
     readyState: 1,
@@ -216,14 +294,78 @@ assert.equal(normalizeRoomId('zzzzzzzzzzzzzzzz'), '')
   const iceRoom = new WatchRoom({
     getWebSockets: () => [ws],
     acceptWebSocket: () => {}
-  }, { TURN_URLS: 'turn:feral.example:25000', TURN_SECRET: 'feral-secret' })
+  }, mockEnvWithTelemetry)
   iceRoom.webSocketMessage(ws, JSON.stringify({ type: 'ice_config', reqId: 'req-7' }))
-  await new Promise((r) => setTimeout(r, 30))
+  await new Promise((r) => setTimeout(r, 40))
   assert.equal(wsSent.length, 1)
   assert.equal(wsSent[0].type, 'ice_config')
   assert.equal(wsSent[0].reqId, 'req-7')
   assert.equal(wsSent[0].iceServers.length, 2)
-  assert.deepEqual(wsSent[0].iceServers[1].urls, ['turn:feral.example:25000'])
+  assert.deepEqual(wsSent[0].iceServers[1].urls, ['turn:13.140.153.84:3478?transport=udp'])
+
+  // GET /stats is fail-closed without STATS_TOKEN.
+  const unconfiguredStats = await worker.fetch(new Request('https://watch.anithing.moe/stats'), mockEnvWithTelemetry)
+  assert.equal(unconfiguredStats.status, 401)
+
+  const authedEnv = { ...mockEnvWithTelemetry, STATS_TOKEN: 'dash-secret-key-999' }
+
+  // Unauthenticated API client gets 401 JSON; browser gets 401 HTML login form.
+  const unauthApi = await worker.fetch(new Request('https://watch.anithing.moe/stats'), authedEnv)
+  assert.equal(unauthApi.status, 401)
+  assert.equal(unauthApi.headers.get('access-control-allow-origin'), null)
+  const unauthHtml = await worker.fetch(new Request('https://watch.anithing.moe/stats', { headers: { accept: 'text/html' } }), authedEnv)
+  assert.equal(unauthHtml.status, 401)
+  assert.match(await unauthHtml.text(), /name="token"/)
+
+  // Wrong token rejected.
+  const wrongTok = await worker.fetch(new Request('https://watch.anithing.moe/stats', {
+    headers: { authorization: 'Bearer wrong-key' }
+  }), authedEnv)
+  assert.equal(wrongTok.status, 401)
+
+  // Query unlock (?token=...) sets HttpOnly Secure SameSite=Strict cookie and 302-redirects to /stats.
+  const qUnlock = await worker.fetch(new Request('https://watch.anithing.moe/stats?token=dash-secret-key-999'), authedEnv)
+  assert.equal(qUnlock.status, 302)
+  assert.equal(qUnlock.headers.get('location'), '/stats')
+  const setCookie = qUnlock.headers.get('set-cookie') || ''
+  assert.match(setCookie, /sid=dash-secret-key-999/)
+  assert.match(setCookie, /HttpOnly/)
+  assert.match(setCookie, /Secure/)
+  assert.match(setCookie, /SameSite=Strict/)
+
+  // POST form unlock also works (tolerates pasting full unlock URL).
+  const formUnlock = await worker.fetch(new Request('https://watch.anithing.moe/stats', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: 'token=' + encodeURIComponent('https://watch.anithing.moe/stats?token=dash-secret-key-999')
+  }), authedEnv)
+  assert.equal(formUnlock.status, 302)
+  assert.match(formUnlock.headers.get('set-cookie') || '', /sid=dash-secret-key-999/)
+
+  // Cookie auth, Bearer auth, and X-Dashboard-Token header all unlock /stats.
+  for (const headers of [
+    { cookie: 'sid=dash-secret-key-999' },
+    { authorization: 'Bearer dash-secret-key-999' },
+    { 'x-dashboard-token': 'dash-secret-key-999' }
+  ]) {
+    const statsRes = await worker.fetch(new Request('https://watch.anithing.moe/stats', { headers }), authedEnv)
+    assert.equal(statsRes.status, 200)
+    assert.equal(statsRes.headers.get('cache-control'), 'no-store')
+    const stats = await statsRes.json()
+    assert.equal(stats.ok, true)
+    assert.equal(stats.turn.primary, 'coturn')
+    assert.equal(stats.turn.cfConfigured, false)
+    assert.equal(stats.turn.coturnConfigured, true)
+    assert.equal(stats.turn.cfMonthlyCapGb, 950)
+    assert.equal(stats.turn.monthly.iceRequests, 1)
+    assert.equal(stats.turn.monthly.coturnIssued, 1)
+    assert.equal(stats.turn.monthly.cfIssued, 0)
+  }
+
+  // Logout clears session cookie.
+  const logoutRes = await worker.fetch(new Request('https://watch.anithing.moe/stats?logout=1'), authedEnv)
+  assert.equal(logoutRes.status, 302)
+  assert.match(logoutRes.headers.get('set-cookie') || '', /Max-Age=0/)
 }
 
 console.log('w2g watch-worker selftest: ok')

@@ -105,7 +105,8 @@ class QrScannerActivity : Activity(), SurfaceHolder.Callback {
         val cancelBtn = Button(this).apply {
             text = "Cancel"
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#AA17191C"))
+            val isAmoled = MpvPlayer.loadSavedPreset(this@QrScannerActivity) == "default-amoled"
+            setBackgroundColor(Color.parseColor(if (isAmoled) "#AA000000" else "#AA17191C"))
             setOnClickListener {
                 setResult(RESULT_CANCELED)
                 finish()

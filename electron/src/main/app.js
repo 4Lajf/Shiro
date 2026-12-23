@@ -10,7 +10,7 @@ import * as libraryFs from './libraryFs.js'
 import { BrowserWindow, MessageChannelMain, Notification, Tray, Menu, nativeImage, app, dialog, ipcMain, net as electronNet, powerMonitor, shell, session } from 'electron'
 import electronShutdownHandler from '@paymoapp/electron-shutdown-handler'
 
-import { development, windowBounds, getWindowState, saveWindowState, getDefaultBounds, openOutside, openNotificationLink } from './util.js'
+import { development, store, windowBounds, getWindowState, saveWindowState, getDefaultBounds, openOutside, openNotificationLink, sanitizePresetTheme, resolveThemeBackgroundHex } from './util.js'
 import { emulateMode, instanceLabel, noAutoDevTools } from './userDataInit.js'
 import { guardAppWindow } from './windowGuard.js'
 import { whenDevServerReady } from './shiruMain.js'
@@ -135,7 +135,7 @@ export default class App {
         height: 28
       } } : {}),
     ...(instanceLabel ? { title: `Shiru (${instanceLabel})` } : {}),
-    backgroundColor: '#17191c',
+    backgroundColor: resolveThemeBackgroundHex(store.get('presetTheme')),
     autoHideMenuBar: true,
     webPreferences: {
       webSecurity: !development,
@@ -267,6 +267,15 @@ export default class App {
       ]).popup({ window: this.mainWindow })
     })
     ipcMain.on('electron:hideWindow', () => this.mainWindow.hide())
+    ipcMain.on('electron:setTheme', (event, preset, backgroundColor) => {
+      if (!event?.sender || event.sender !== this.mainWindow?.webContents || event.senderFrame?.parent !== null) return
+      const safePreset = sanitizePresetTheme(preset)
+      store.set('presetTheme', safePreset)
+      const bgHex = resolveThemeBackgroundHex(safePreset, backgroundColor)
+      if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+        try { this.mainWindow.setBackgroundColor(bgHex) } catch {}
+      }
+    })
     // The viewer's answers about extensions: kept here, told to the app's own window only (extensionApprovals.js).
     const fromMainApp = (event) => !!this.mainWindow && !this.mainWindow.isDestroyed() && event.sender === this.mainWindow.webContents && !!event.senderFrame && event.senderFrame.parent === null
     registerExtensionApprovals({ ipcMain, folder: app.getPath('userData'), fromApp: fromMainApp })
@@ -700,7 +709,7 @@ export default class App {
           height: 740,
           show: true,
           autoHideMenuBar: true,
-          backgroundColor: '#111317',
+          backgroundColor: sanitizePresetTheme(store.get('presetTheme')) === 'default-amoled' ? '#000000' : '#111317',
           title: 'Sign in',
           webPreferences: {
             nodeIntegration: false,

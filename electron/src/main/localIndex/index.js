@@ -2,7 +2,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { app, ipcMain } from 'electron'
 import log from 'electron-log'
-import { createEmbeddedLocalIndexServer } from './server.js'
+import { createEmbeddedLocalIndexServer, sanitizeUpstreamIndexUrl } from './server.js'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode } from './network.js'
 import { normalizeSeedUrl } from './seedStore.js'
 import { readJsonSafe, writeJsonAtomic } from '../atomicJson.js'
@@ -12,10 +12,13 @@ const DEFAULT_CONFIG = Object.freeze({
   extensionKey: '',
   indexSetting: 'indexUrl',
   sourcesUrl: '',
+  remoteIndexUrl: '',
   port: 8787,
   exposeMode: 'local',
   autoCatchup: true
 })
+
+const sanitizeExternalIndexUrl = sanitizeUpstreamIndexUrl
 
 const writePrettyJson = (file, data) => writeJsonAtomic(file, data, { pretty: true })
 
@@ -46,6 +49,7 @@ export function attachLocalIndex (appCtx) {
   config.port = sanitizePort(config.port, 8787)
   config.exposeMode = sanitizeExposeMode(config.exposeMode)
   config.sourcesUrl = normalizeSeedUrl(config.sourcesUrl)
+  config.remoteIndexUrl = sanitizeExternalIndexUrl(config.remoteIndexUrl)
 
   let extensionSnapshot = readJsonSafe(snapshotPath) || null
 
@@ -87,11 +91,13 @@ export function attachLocalIndex (appCtx) {
     port: config.port,
     exposeMode: config.exposeMode,
     sourcesUrl: config.sourcesUrl,
+    upstreamUrl: config.remoteIndexUrl,
     autoCatchup: config.autoCatchup !== false,
     getExtensionSnapshot: () => extensionSnapshot,
     buildMiss: requestMissBuild,
     onStatusChange: (status) => {
       sendToRenderer('localIndex:status', { supported: true, config, ...status })
+      try { appCtx.remoteHost?.notifyLocalIndexChange?.() } catch {}
     },
     log: (...args) => log.info('[local-index]', ...args)
   })
@@ -152,6 +158,10 @@ export function attachLocalIndex (appCtx) {
       config.sourcesUrl = normalizeSeedUrl(next.sourcesUrl)
       server.setSourcesUrl(config.sourcesUrl)
     }
+    if (typeof next.remoteIndexUrl === 'string') {
+      config.remoteIndexUrl = sanitizeExternalIndexUrl(next.remoteIndexUrl)
+      server.setUpstreamUrl(config.remoteIndexUrl)
+    }
     if (next.port !== undefined) config.port = sanitizePort(next.port, config.port)
     if (next.exposeMode !== undefined) config.exposeMode = sanitizeExposeMode(next.exposeMode)
     if (typeof next.autoCatchup === 'boolean') config.autoCatchup = next.autoCatchup
@@ -161,13 +171,15 @@ export function attachLocalIndex (appCtx) {
     if (!config.enabled) {
       server.cancelSeedImport()
       await server.stop()
+      if (next.purgeSeed === true) server.purgeData({ includeCache: true })
+      try { appCtx.remoteHost?.notifyLocalIndexChange?.() } catch {}
       return fullStatus()
     }
 
     const needRestart = !wasEnabled || !server.getStatus().running || prevPort !== config.port || prevExpose !== config.exposeMode
     if (needRestart) {
       try {
-        await server.start({ port: config.port, exposeMode: config.exposeMode, sourcesUrl: config.sourcesUrl })
+        await server.start({ port: config.port, exposeMode: config.exposeMode, sourcesUrl: config.sourcesUrl, upstreamUrl: config.remoteIndexUrl })
       } catch (err) {
         return { ...fullStatus(), error: String(err?.message || err) }
       }
@@ -207,13 +219,19 @@ export function attachLocalIndex (appCtx) {
     return fullStatus()
   })
 
-  ipcMain.handle('localIndex:stop', async (event) => {
+  ipcMain.handle('localIndex:stop', async (event, opts = {}) => {
     if (!fromApp(event)) return null
     config.enabled = false
     try { writePrettyJson(configPath, config) } catch {}
     server.cancelSeedImport()
     await server.stop()
+    if (opts?.purgeSeed === true) server.purgeData({ includeCache: true })
     return fullStatus()
+  })
+
+  ipcMain.handle('localIndex:syncDelta', async (event, opts = {}) => {
+    if (!fromApp(event)) return null
+    return server.syncDelta({ force: opts?.force === true })
   })
 
   ipcMain.on('localIndex:buildUpdate', (event, msg) => {
@@ -234,14 +252,26 @@ export function attachLocalIndex (appCtx) {
     else job.resolve(msg.list || null)
   })
 
-  // Auto-start embedded local index when previously enabled by the user.
+  // Auto-start embedded local index when previously enabled by the user, or sweep any residual
+  // seed/cache files left behind from when local index was disabled.
   if (config.enabled) {
     server.start({ port: config.port, exposeMode: config.exposeMode, sourcesUrl: config.sourcesUrl })
       .then((st) => log.info(`[local-index] auto-started at ${st.localUrl}${st.tailscaleAttached ? ` (Tailscale: ${st.tailscaleUrl})` : ''}`))
       .catch((err) => log.warn('[local-index] auto-start failed:', err?.message || err))
+  } else {
+    const st = server.getStatus()
+    if (st.seedDiskBytes > 0 || st.cachedFiles > 0) {
+      log.info(`[local-index] cleaning up ${(st.seedDiskBytes / (1024 * 1024)).toFixed(1)} MB of residual local-index files while disabled`)
+      server.purgeData({ includeCache: true })
+    }
   }
 
   const controller = {
+    getLocalUrl () {
+      const st = server.getStatus()
+      if (st?.running && st?.localUrl) return String(st.localUrl)
+      return sanitizeExternalIndexUrl(config.remoteIndexUrl)
+    },
     async destroy () {
       for (const [, job] of pendingBuilds) {
         clearTimeout(job.timer)

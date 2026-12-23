@@ -135,7 +135,7 @@
       </section>
 
       <section class='dc-section'>
-        <h3 class='dc-heading'>Tabs, segmented controls &amp; form toggles (plain fills only, R6)</h3>
+        <h3 class='dc-heading'>Tabs, segmented controls &amp; form toggles (plain fills only, R12)</h3>
         <div class='dc-grid-2'>
           <div class='dc-card'>
             <div class='dc-sub'>Mode tabs (.ui-tab)</div>
@@ -251,6 +251,9 @@
     background: var(--surface-canvas);
     color: var(--ink-body);
   }
+  :global(:root.phone:not(.tv)) .dc-wrap {
+    padding: 12px 14px 24px;
+  }
   .dc-meta-bar {
     display: flex;
     flex-wrap: wrap;
@@ -307,7 +310,7 @@
   }
   .dc-grid-2 {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(30rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(30rem, 100%), 1fr));
     gap: 1.2rem;
   }
   .dc-swatch-grid {

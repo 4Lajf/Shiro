@@ -1,6 +1,17 @@
+const fs = require('fs')
 const { join, resolve } = require('path')
 const HtmlWebpackPlugin = require('html-webpack-plugin')
 const userlandPunycode = require.resolve('punycode/')
+
+const copyStandbyWorkerPlugin = {
+  apply (compiler) {
+    compiler.hooks.afterEmit.tap('CopyStandbyWorker', () => {
+      const src = join(__dirname, 'src', 'main', 'remoteHost', 'standbyWorker.cjs')
+      const dest = join(__dirname, 'build', 'remote-standby.cjs')
+      if (fs.existsSync(src)) fs.copyFileSync(src, dest)
+    })
+  }
+}
 
 // Rewrite `punycode` before webpack's node externals preset runs so transitive deps (e.g. tr46)
 // bundle userland `punycode@2.3.1` instead of triggering Node's DEP0040 warning at runtime.
@@ -129,7 +140,8 @@ const mainConfig = {
     }
   },
   plugins: [
-    useUserlandPunycodePlugin
+    useUserlandPunycodePlugin,
+    copyStandbyWorkerPlugin
   ],
   mode,
   // Keep runtime `process.env.NODE_ENV` checks intact even after `web:build` (`NODE_ENV=production`)

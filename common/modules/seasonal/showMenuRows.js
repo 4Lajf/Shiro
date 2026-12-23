@@ -13,7 +13,7 @@
  *   above (owner 2026-11-13, asked "Signed out, should 'Download the best one' work?": "yes").
  * - "Download missing episodes": downloads any unwatched/missing aired episodes (works offline too, no sign-in required).
  *   Greyed only when nothing has aired or there are no missing episodes left to download.
- * A greyed row says why in the row itself, as "Watch online · Not available yet" does. No greyed row is without a reason.
+ * A greyed row says why in the row itself (e.g. "Nothing aired yet" or "Nothing to download"). No greyed row is without a reason.
  */
 
 /** A show with no episode out yet. */

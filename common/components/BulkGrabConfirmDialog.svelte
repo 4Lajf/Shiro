@@ -198,6 +198,7 @@
 
 {#if prompt}
   <DialogShell
+    modalShow={true}
     maxWidth='54rem'
     flexColumn={true}
     overflowHidden={true}
@@ -207,7 +208,7 @@
     onScrimClick={cancel}
   >
     <div class='bulk-scroll'>
-    <div class='font-size-18 font-weight-semi-bold mb-5'>{headingText}</div>
+    <div class='font-size-18 font-weight-semi-bold mb-5 dialog-title'>{headingText}</div>
 
     {#if prompt.subtitle}
       <div class='text-muted font-size-13'>{prompt.subtitle}</div>
@@ -240,8 +241,8 @@
             <div class='notice-title'>No release source enabled</div>
             <div class='notice-text'>Enable a release source in Settings → Extensions.</div>
           </div>
-          <button type='button' class='mini-btn hover-fill tv-focus-flat' on:click={openExtensions}>
-            Extensions
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm mini-btn tv-focus-flat' on:click={openExtensions}>
+            <span>Extensions</span>
           </button>
         </div>
       </div>
@@ -310,7 +311,7 @@
             {/if}
           </span>
         </div>
-        <button type='button' class='mini-btn hover-fill tv-focus-flat' disabled={pickingFolder} on:click={changeFolder}>
+        <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm mini-btn tv-focus-flat' disabled={pickingFolder} on:click={changeFolder}>
           <FolderOpen size='1.35rem' />
           <span>{liveDiskSpace?.isTemp ? 'Choose folder' : 'Change'}</span>
         </button>
@@ -333,7 +334,7 @@
           <AlertTriangle size='1.6rem' class='flex-shrink-0' />
           <div class='notice-body'>
             <div class='notice-title'>Low space after download</div>
-            <div class='notice-text'>Leaves {formatFreeAfter(diskFit, estimate.isExact)} free on {liveDiskSpace?.drive || 'this drive'}.</div>
+            <div class='notice-text tabular'>Leaves {formatFreeAfter(diskFit, estimate.isExact)} free on {liveDiskSpace?.drive || 'this drive'}.</div>
           </div>
         </div>
       </div>
@@ -343,11 +344,11 @@
     {#if prompt.allowSizeOverride && !isPack}
       <div class='size-row mt-15'>
         <span class='size-label text-muted'>Size</span>
-        <div class='chip-group' role='group' aria-label='Preferred size'>
+        <div class='ui-seg size-seg' role='group' aria-label='Preferred size'>
           {#each SIZE_BAND_CHOICES as opt (opt.value)}
             <button
               type='button'
-              class='size-chip hover-fill tv-focus-flat'
+              class='ui-seg-btn size-seg-btn tv-focus-flat'
               class:active={sizeBand === opt.value}
               aria-pressed={sizeBand === opt.value}
               on:click={() => { sizeBand = opt.value }}
@@ -364,23 +365,23 @@
       <div class='range-bar mt-12'>
         <div class='chip-group'>
           {#if remainingTargets.length > 12}
-            <button type='button' class='size-chip hover-fill tv-focus-flat' on:click={() => selectPreset('next12')}>Next 12</button>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm preset-btn tv-focus-flat' on:click={() => selectPreset('next12')}>Next 12</button>
           {/if}
           {#if remainingTargets.length > 24}
-            <button type='button' class='size-chip hover-fill tv-focus-flat' on:click={() => selectPreset('next24')}>Next 24</button>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm preset-btn tv-focus-flat' on:click={() => selectPreset('next24')}>Next 24</button>
           {/if}
-          <button type='button' class='size-chip hover-fill tv-focus-flat' on:click={() => selectPreset('remaining')}>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm preset-btn tv-focus-flat tabular' on:click={() => selectPreset('remaining')}>
             All remaining ({remainingTargets.length})
           </button>
         </div>
         <div class='range-inputs'>
           <label class='range-field'>
             <span class='text-muted'>Ep</span>
-            <input type='number' inputmode='numeric' class='range-num' min='1' max={maxRangeEp} bind:value={rangeFrom} on:change={applyRange} />
+            <input type='number' inputmode='numeric' class='ui-input range-num' min='1' max={maxRangeEp} bind:value={rangeFrom} on:change={applyRange} />
           </label>
           <span class='text-muted'>to</span>
           <label class='range-field'>
-            <input type='number' inputmode='numeric' class='range-num' min='1' max={maxRangeEp} bind:value={rangeTo} on:change={applyRange} />
+            <input type='number' inputmode='numeric' class='ui-input range-num' min='1' max={maxRangeEp} bind:value={rangeTo} on:change={applyRange} />
           </label>
         </div>
       </div>
@@ -391,7 +392,7 @@
       <div class='list-head d-flex align-items-center justify-content-between mt-12 mb-5'>
         <button
           type='button'
-          class='collapse-btn text-muted font-size-12 tabular'
+          class='ui-btn ui-btn-ghost ui-btn-sm collapse-btn tabular'
           on:click={() => { listExpanded = !listExpanded }}
         >
           <span>{selectedCount} of {totalCount} selected</span>
@@ -401,7 +402,7 @@
             <ChevronDown size='1.4rem' />
           {/if}
         </button>
-        <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm text-muted toggle-all' on:click={toggleAll}>
+        <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm toggle-all' on:click={toggleAll}>
           {allSelected ? 'Deselect all' : 'Select all'}
         </button>
       </div>
@@ -428,12 +429,12 @@
                   <span class='episode-meta'>
                     <span class='episode-num' class:is-show-ep={isShow}>Episode {target.nextEpisode}</span>
                     {#if target.exactBytes > 0}
-                      <span class='ep-badge tabular'>{fastPrettyBytes(target.exactBytes)}</span>
+                      <span class='ui-chip ep-badge tabular'>{fastPrettyBytes(target.exactBytes)}</span>
                     {/if}
                     {#if target.onDisk}
-                      <span class='ep-badge ep-badge-disk'>On disk</span>
+                      <span class='ui-chip ep-badge ep-badge-disk'>On disk</span>
                     {:else if target.queued}
-                      <span class='ep-badge ep-badge-queued'>Queued</span>
+                      <span class='ui-chip ep-badge ep-badge-queued'>Queued</span>
                     {/if}
                   </span>
                 </span>
@@ -449,7 +450,7 @@
       <button type='button' class='ui-btn ui-btn-quiet' on:click={cancel}>Cancel</button>
       <button
         type='button'
-        class='ui-btn ui-btn-primary'
+        class='ui-btn ui-btn-primary tabular'
         disabled={!isPack && selectedCount === 0}
         on:click={confirm}
         use:focusFirst
@@ -576,22 +577,12 @@
     white-space: nowrap;
   }
   .mini-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
     flex-shrink: 0;
-    padding: 0.45rem 0.9rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.92);
-    font-size: 1.2rem;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .mini-btn:disabled {
-    opacity: 0.5;
-    cursor: default;
+    --ui-btn-height: 2.8rem;
+    --ui-btn-px: 0.9rem;
+    --ui-btn-gap: 0.45rem;
+    --ui-btn-font-size: 1.2rem;
+    --ui-btn-font-weight: 600;
   }
   .notice-box {
     border-radius: var(--base-border-radius, 0.4rem);
@@ -654,19 +645,19 @@
     flex-wrap: wrap;
     gap: 0.5rem;
   }
-  .size-chip {
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.78);
-    padding: 0.45rem 0.95rem;
-    font-size: 1.2rem;
-    font-weight: 600;
-    cursor: pointer;
+  .size-seg {
+    flex-wrap: wrap;
+    align-self: flex-start;
   }
-  .size-chip.active {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
+  .size-seg-btn {
+    --ui-seg-height: 2.8rem;
+    padding: 0 0.95rem;
+    font-size: 1.2rem;
+  }
+  .preset-btn {
+    --ui-btn-height: 2.8rem;
+    --ui-btn-px: 0.95rem;
+    --ui-btn-font-size: 1.2rem;
   }
   .range-bar {
     display: flex;
@@ -689,11 +680,8 @@
   }
   .range-num {
     width: 5.4rem;
+    height: auto;
     padding: 0.35rem 0.55rem;
-    border: 1px solid hsla(var(--white-color-hsl), 0.12);
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color);
-    color: hsl(var(--white-color-hsl));
     font-size: 1.25rem;
     text-align: center;
     font-variant-numeric: tabular-nums;
@@ -702,13 +690,12 @@
     margin-top: 1.2rem;
   }
   .collapse-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    background: transparent;
-    border: 0;
-    padding: 0;
-    cursor: pointer;
+    --ui-btn-height: 2.6rem;
+    --ui-btn-px: 0.6rem;
+    --ui-btn-gap: 0.35rem;
+    --ui-btn-font-size: 1.2rem;
+    --ui-btn-font-weight: 500;
+    margin-left: -0.6rem;
   }
   .toggle-all {
     --ui-btn-height: 2.6rem;
@@ -740,8 +727,10 @@
     border-radius: var(--base-border-radius, 0.4rem);
     transition: background 0.12s ease, opacity 0.12s ease;
   }
-  .episode-row:hover {
-    background: hsla(var(--white-color-hsl), 0.06);
+  @media (hover: hover) {
+    .episode-row:hover {
+      background: hsla(var(--white-color-hsl), 0.06);
+    }
   }
   .episode-row.unchecked {
     opacity: 0.55;
@@ -769,8 +758,10 @@
     cursor: pointer;
     transition: background-color 0.12s ease, border-color 0.12s ease;
   }
-  .episode-label input[type='checkbox']:hover {
-    border-color: hsla(var(--white-color-hsl), 0.5);
+  @media (hover: hover) {
+    .episode-label input[type='checkbox']:hover {
+      border-color: hsla(var(--white-color-hsl), 0.5);
+    }
   }
   .episode-label input[type='checkbox']:checked {
     background: var(--tertiary-color);
@@ -789,7 +780,7 @@
     width: 2.6rem;
     height: 3.6rem;
     flex-shrink: 0;
-    border-radius: 0.25rem;
+    border-radius: var(--media-radius, 0px);
     object-fit: cover;
   }
   .episode-info {
@@ -821,15 +812,8 @@
     font-weight: 500;
   }
   .ep-badge {
-    display: inline-flex;
-    align-items: center;
     padding: 0.15rem 0.55rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.78);
     font-size: 1.05rem;
-    font-weight: 600;
   }
   .ep-badge-disk {
     background: hsla(var(--completed-hsl), 0.16);
@@ -849,13 +833,14 @@
   }
   @supports selector(:has(*)) {
     :global(:root:not(.tv):not(.phone):not(.gamepad-nav)) .episode-label:has(input:focus-visible) {
-      border-radius: 0.5rem;
-      box-shadow: inset 0 0 0 .4rem var(--white-color);
+      border-radius: var(--base-border-radius, 0.4rem);
+      background: var(--surface-subtle-hover);
+      box-shadow: none;
     }
   }
   :global(:root.tv) .episode-label:focus-within,
   :global(:root.gamepad-nav) .episode-label:focus-within {
-    border-radius: 0.6rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: var(--tv-fill-row);
     box-shadow: none !important;
   }
@@ -873,19 +858,24 @@
   }
   @media (pointer: coarse) {
     .episode-label { min-height: 4.4rem; }
-    .size-chip, .mini-btn { min-height: 3.6rem; }
-    .toggle-all {
-      min-height: var(--button-height);
-      padding: 0 .6rem !important;
-      font-size: 1.3rem !important;
+    .size-seg-btn { --ui-seg-height: 3.6rem; }
+    .preset-btn, .mini-btn { --ui-btn-height: 3.6rem; }
+    .toggle-all, .collapse-btn {
+      --ui-btn-height: var(--button-height);
+      --ui-btn-px: 0.6rem;
+      --ui-btn-font-size: 1.3rem;
     }
     .episode-num { font-size: 1.3rem; }
-    .list-head .font-size-12 { font-size: 1.3rem !important; }
   }
-  :global(:root.phone:not(.tv)) .size-chip,
+  :global(:root.phone:not(.tv)) .size-seg-btn {
+    min-height: var(--phone-touch-min, 36px);
+  }
+  :global(:root.phone:not(.tv)) .preset-btn,
   :global(:root.phone:not(.tv)) .mini-btn,
   :global(:root.phone:not(.tv)) .toggle-all,
-  :global(:root.phone:not(.tv)) .collapse-btn,
+  :global(:root.phone:not(.tv)) .collapse-btn {
+    --ui-btn-height: var(--phone-touch-min, 36px);
+  }
   :global(:root.phone:not(.tv)) .range-num {
     min-height: var(--phone-touch-min, 36px);
   }
@@ -899,10 +889,10 @@
   }
   :global(:root.tv) .episode-title { font-size: 1.45rem; }
   :global(:root.tv) .episode-num { font-size: 1.35rem; }
-  :global(:root.tv) .list-head .font-size-12, :global(:root.tv) .toggle-all { font-size: 1.35rem !important; }
+  :global(:root.tv) .collapse-btn, :global(:root.tv) .toggle-all { --ui-btn-font-size: 1.35rem; }
   @media (hover: none) and (pointer: none) {
     .episode-title { font-size: 1.45rem; }
     .episode-num { font-size: 1.35rem; }
-    .list-head .font-size-12, .toggle-all { font-size: 1.35rem !important; }
+    .collapse-btn, .toggle-all { --ui-btn-font-size: 1.35rem; }
   }
 </style>

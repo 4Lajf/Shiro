@@ -14,6 +14,7 @@
   export const platformMap = {
     darwin: 'MacOS',
     android: 'Android',
+    webos: 'webOS',
     linux: 'Linux',
     win32: 'Windows'
   }
@@ -292,9 +293,9 @@
 {#key advancedView}
 <Tabs>
   <div class='d-flex w-full h-full position-relative bg-dark settings root flex-md-row flex-column'>
-    <div class='tab-container bg-dark position-absolute position-lg-relative h-lg-full w-full w-lg-300 br-10 z-10 pb-1' class:status-transition={statusTransition} class:pt-28px={!SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-lg-28px={SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-safe-area={SUPPORTS.isAndroid && !$status.match(/offline/i)}>
+    <div class='tab-container bg-dark position-absolute position-lg-relative h-lg-full w-full w-lg-300 br-10 z-10 pb-1' class:status-transition={statusTransition} class:pt-28px={!SUPPORTS.isAndroid && !SUPPORTS.isWebOS && !$status.match(/offline/i)} class:pt-15={(SUPPORTS.isWebOS || (SUPPORTS.isAndroid && SUPPORTS.isTV)) && !$status.match(/offline/i)} class:pt-safe-area={SUPPORTS.isAndroid && !$status.match(/offline/i)}>
       <div class='d-flex flex-column flex-lg-shrink-0 h-lg-full w-full w-lg-300 bb-10 tab-column'>
-        <div class='px-20 py-5 font-size-24 font-weight-semi-bold position-absolute d-none d-lg-block settings-heading'>{$phoneLayout ? activeGroupName : 'Settings'}</div>
+        <h2 class='px-20 py-5 m-0 font-size-24 font-weight-bold position-absolute d-none d-lg-block settings-heading'>Settings</h2>
         <!-- An arrow move into the tab row from the settings lands on the open tab, not the one nearest by place (review of 4 Dec). -->
         <div class='mt-lg-20 py-lg-20 py-10 d-flex flex-lg-column flex-row justify-content-center justify-content-lg-start align-items-center align-items-lg-start tab-row' data-dpad-tabs on:wheel|nonpassive={scrollTabRow}>
           {#if advancedView}
@@ -306,15 +307,18 @@
                 <span class='tab-icon-wrap position-relative d-inline-flex align-items-center justify-content-center flex-shrink-0'>
                   <svelte:component this={group.icon} size='3.6rem' stroke-width='2.5' class='flex-shrink-0 p-5 m-5 rounded {isActive ? `` : `tab-dim`}' color='currentColor' fill={group.icon === Play ? 'currentColor' : 'transparent'} />
                   {#if $phoneLayout && group.name === 'Extensions' && $waitingQuestions.length}
-                    <span class='ext-update-dot ext-update-dot-phone' title='Extension update available' />
+                    <span class='ext-update-dot ext-update-dot-phone' aria-hidden='true' />
                   {/if}
                 </span>
                 <div class='font-size-16 line-height-normal d-none d-sm-block mr-10 d-sm-flex align-items-center text-nowrap' class:tab-dim={!isActive}>
                   {group.name}
                   {#if !$phoneLayout && group.name === 'Extensions' && $waitingQuestions.length}
-                    <span class='ext-update-dot ml-5' title='Extension update available' />
+                    <span class='ext-update-dot ml-5' aria-hidden='true' />
                   {/if}
                 </div>
+                {#if group.name === 'Extensions' && $waitingQuestions.length}
+                  <span class='sr-only'> (needs attention)</span>
+                {/if}
               </TabLabel>
             {/each}
           {:else}
@@ -326,7 +330,7 @@
                 data-dpad-entry={isActive ? '' : undefined}
                 class='tab-label scroll-nav-label pointer mx-auto pl-lg-20 w-lg-full {group.sidebar ? `d-none d-lg-block` : ``}'
                 aria-selected={isActive ? 'true' : 'false'}
-                aria-label={group.name}
+                aria-label={group.name === 'Extensions' && $waitingQuestions.length ? `${group.name} (needs attention)` : group.name}
                 bind:this={navEls[key]}
                 use:click={() => { if (group.action) group.action(); else scrollToSection(key) }}
               >
@@ -334,13 +338,13 @@
                   <span class='tab-icon-wrap position-relative d-inline-flex align-items-center justify-content-center flex-shrink-0'>
                     <svelte:component this={group.icon} size='3.6rem' stroke-width='2.5' class='flex-shrink-0 p-5 m-5 rounded {isActive ? `` : `tab-dim`}' color='currentColor' fill={group.icon === Play ? 'currentColor' : 'transparent'} />
                     {#if $phoneLayout && group.name === 'Extensions' && $waitingQuestions.length}
-                      <span class='ext-update-dot ext-update-dot-phone' title='Extension update available' />
+                      <span class='ext-update-dot ext-update-dot-phone' aria-hidden='true' />
                     {/if}
                   </span>
                   <div class='font-size-16 line-height-normal d-none d-sm-block mr-10 d-sm-flex align-items-center text-nowrap' class:tab-dim={!isActive}>
                     {group.name}
                     {#if !$phoneLayout && group.name === 'Extensions' && $waitingQuestions.length}
-                      <span class='ext-update-dot ml-5' title='Extension update available' />
+                      <span class='ext-update-dot ml-5' aria-hidden='true' />
                     {/if}
                   </div>
                 </span>
@@ -356,7 +360,7 @@
     </div>
     <!-- Each tab scrolls by itself at every width, so a tab opened after scrolling another starts at its top with its heading in view
          (on a phone they shared one scroller; review of 3 Dec). -->
-    <div class='mt-75 mt-lg-0 w-full overflow-y-hidden pr-notch-safe-area settings-pages' class:status-transition={statusTransition} class:pt-28px={!SUPPORTS.isAndroid && !$status.match(/offline/i)} class:scroll-container={!SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-safe-area={SUPPORTS.isAndroid && !$status.match(/offline/i)}>
+    <div class='mt-75 mt-lg-0 w-full overflow-y-hidden pr-notch-safe-area settings-pages' class:status-transition={statusTransition} class:pt-28px={!SUPPORTS.isAndroid && !SUPPORTS.isWebOS && !$status.match(/offline/i)} class:pt-15={(SUPPORTS.isWebOS || (SUPPORTS.isAndroid && SUPPORTS.isTV)) && !$status.match(/offline/i)} class:scroll-container={!SUPPORTS.isAndroid && !SUPPORTS.isWebOS && !$status.match(/offline/i)} class:pt-safe-area={SUPPORTS.isAndroid && !$status.match(/offline/i)}>
       {#if advancedView}
         <Tab>
           <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
@@ -486,6 +490,17 @@
     height: 5.5rem;
     min-width: 0;
   }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
   .scroll-nav-label > span {
     color: var(--highlight-color);
     border-radius: 0.65rem;
@@ -527,8 +542,7 @@
     width: 0.65rem;
     height: 0.65rem;
     border-radius: 50%;
-    background: var(--highlight-color, var(--accent-color));
-    opacity: 0.85;
+    background: var(--notify-color, var(--accent-color));
   }
   :global(:root.tv) :global(.tab-label:focus) .ext-update-dot,
   :global(:root.gamepad-nav) :global(.tab-label:focus) .ext-update-dot {
@@ -540,8 +554,13 @@
     container-type: inline-size;
   }
   /* Every tab's section headings get the same room above them. */
+  .page :global(h4) {
+    font-size: 1.75rem;
+    line-height: 1.3;
+    font-weight: 700;
+  }
   .page :global(h4:not(:first-child)) {
-    margin-top: 3rem;
+    margin-top: 2.6rem;
   }
   .settings :global(input:not(:focus):invalid) {
     box-shadow: 0 0 0 0.2rem var(--danger-fill) !important;
@@ -608,37 +627,35 @@
       margin: 0 !important;
     }
   }
-  /* Crisp, consistent surface borders on Settings inputs, selects, time pickers, and unit-suffix groups. */
+  /* Borderless recessed Settings inputs, selects, time pickers, and unit-suffix groups (matches base.css --input-border-width: 0). */
   .page :global(.form-control),
   .page :global(.menu-main.menu-control),
   .page :global(.time-main) {
-    border: 1px solid hsla(var(--white-color-hsl), 0.1) !important;
-    border-radius: 0.6rem;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
+    border: 0 !important;
+    border-radius: var(--input-border-radius, 0.4rem);
+    transition: background-color 0.15s ease, box-shadow 0.15s ease;
   }
   .page :global(.form-control:focus),
   .page :global(.menu-main.menu-control:focus),
   .page :global(.time-main:focus) {
-    border-color: hsla(var(--white-color-hsl), 0.28) !important;
+    box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.24);
   }
   .page :global(.input-group) {
-    border-radius: 0.6rem;
+    border-radius: var(--input-border-radius, 0.4rem);
   }
   .page :global(.input-group > .form-control:not(:last-child)) {
     border-top-right-radius: 0;
     border-bottom-right-radius: 0;
-    border-right: 0 !important;
   }
   .page :global(.input-group > .form-control:not(:first-child)) {
     border-top-left-radius: 0;
     border-bottom-left-radius: 0;
   }
   .page :global(.input-group-text) {
-    background-color: hsla(var(--white-color-hsl), 0.05) !important;
+    background-color: var(--surface-subtle) !important;
     color: hsla(var(--white-color-hsl), 0.72) !important;
-    border: 1px solid hsla(var(--white-color-hsl), 0.1) !important;
-    border-left: 1px solid hsla(var(--white-color-hsl), 0.08) !important;
-    border-radius: 0 0.6rem 0.6rem 0;
+    border: 0 !important;
+    border-radius: 0 var(--input-border-radius, 0.4rem) var(--input-border-radius, 0.4rem) 0;
     font-size: 1.3rem;
     font-weight: 500;
   }
@@ -669,6 +686,7 @@
   :global(:root.phone) .tab-container {
     position: relative !important;
     padding-top: max(8px, var(--safe-area-top, 0px)) !important;
+    padding-left: max(0px, var(--safe-area-left, 0px)) !important;
     padding-right: max(0px, var(--safe-area-right, 0px)) !important;
     padding-bottom: 0 !important;
     border-right: 0 !important;
@@ -680,17 +698,17 @@
   :global(:root.phone) .settings-heading {
     display: block !important;
     position: relative !important;
-    padding: 0 14px 8px !important;
-    font-size: 21px !important;
-    line-height: 25px !important;
-    font-weight: 800 !important;
+    padding: 0 var(--phone-gutter, 14px) 8px !important;
+    font-size: 20px !important;
+    line-height: 26px !important;
+    font-weight: 700 !important;
     color: hsla(var(--white-color-hsl), 0.94);
   }
   :global(:root.phone) .tab-row {
-    justify-content: flex-start !important;
+    justify-content: space-between !important;
     overflow-x: auto !important;
     flex-wrap: nowrap !important;
-    padding: 0 max(14px, var(--safe-area-right, 0px)) 10px 14px !important;
+    padding: 0 max(var(--phone-gutter, 14px), var(--safe-area-right, 0px)) 10px max(var(--phone-gutter, 14px), var(--safe-area-left, 0px)) !important;
     gap: 6px !important;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
@@ -702,13 +720,15 @@
   :global(:root.phone) .tab-row > :global(.tab-label) {
     flex: 0 0 auto !important;
     height: auto !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
     padding: 0 !important;
   }
   :global(:root.phone) .tab-row > :global(.tab-label > span) {
     width: 40px;
     height: 36px;
     padding: 0 !important;
-    border-radius: 0.4rem !important;
+    border-radius: var(--base-border-radius, 0.4rem) !important;
     background: var(--dark-color-light);
     display: inline-flex !important;
     align-items: center;
@@ -717,7 +737,7 @@
   }
   @media (max-width: 360px) {
     :global(:root.phone) .tab-row {
-      padding: 0 max(10px, var(--safe-area-right, 0px)) 10px 10px !important;
+      padding: 0 max(10px, var(--safe-area-right, 0px)) 10px max(10px, var(--safe-area-left, 0px)) !important;
       gap: 5px !important;
     }
     :global(:root.phone) .tab-row > :global(.tab-label > span) {
@@ -755,16 +775,16 @@
     padding-top: 0 !important;
   }
   :global(:root.phone) .settings-pages :global(.root) {
-    padding: 14px max(16px, var(--safe-area-right, 0px)) max(14px, var(--safe-area-bottom, 0px)) 16px !important;
+    padding: 14px max(var(--phone-gutter, 14px), var(--safe-area-right, 0px)) max(14px, var(--safe-area-navigation-bottom, var(--safe-area-bottom, 0px))) max(var(--phone-gutter, 14px), var(--safe-area-left, 0px)) !important;
   }
   /* A tab that is not open shows its icon and name dim. */
   .tab-row :global(.tab-dim) {
-    color: var(--gray-color-very-dim);
+    color: var(--ink-muted);
   }
   /* A TV: raise inactive tab contrast for sofa readability, give the active tab a clear pill fill even when focus moves
      into the right-hand settings cards, and turn the focused tab crisp white (review of 3 Dec + council review). */
   :global(:root.tv) .tab-row :global(.tab-dim) {
-    color: hsla(var(--white-color-hsl), 0.56);
+    color: var(--ink-muted);
   }
   :global(:root.tv) .tab-row :global(.tab-label[data-dpad-active] > span) {
     background: hsla(var(--white-color-hsl), 0.08);
@@ -941,7 +961,7 @@
   .settings-section:not(.first-section) {
     margin-top: 3.4rem;
     padding-top: 2.6rem;
-    border-top: 1px solid hsla(var(--white-color-hsl), 0.08);
+    border-top: 1px solid var(--hairline-subtle);
   }
   .settings-section-bar {
     gap: 1rem;
@@ -955,7 +975,7 @@
     color: var(--white-color);
   }
   .settings-section-title {
-    font-size: 2rem;
+    font-size: 2.3rem;
     line-height: 1.25;
   }
   .settings-section-body > :global(h4:first-child) {
@@ -972,10 +992,14 @@
   :global(:root.phone) .settings-section-icon {
     width: 28px;
     height: 28px;
-    border-radius: 0.4rem;
+    border-radius: var(--base-border-radius, 0.4rem);
   }
   :global(:root.phone) .settings-section-title {
-    font-size: 17px;
+    font-size: 18px;
+  }
+  :global(:root.phone) .page :global(h4) {
+    font-size: 15px;
+    line-height: 20px;
   }
   /* Landscape phone (e.g. 904x407): switch Settings to a 2-column split with a compact labelled
      vertical category rail on the left and a dense full-height settings pane on the right. */
@@ -989,9 +1013,10 @@
       flex: 0 0 162px !important;
       height: 100% !important;
       padding-top: max(6px, var(--safe-area-top, 0px)) !important;
+      padding-left: max(0px, var(--safe-area-left, 0px)) !important;
       padding-right: 0 !important;
       padding-bottom: 0 !important;
-      border-right: 1px solid hsla(var(--white-color-hsl), 0.08) !important;
+      border-right: 1px solid var(--hairline-subtle) !important;
       border-bottom: 0 !important;
     }
     :global(:root.phone:not(.tv)) .tab-column {
@@ -1031,7 +1056,7 @@
       gap: 8px !important;
       justify-content: flex-start !important;
       background: transparent;
-      border-radius: 0.4rem !important;
+      border-radius: var(--base-border-radius, 0.4rem) !important;
     }
     :global(:root.phone:not(.tv)) .tab-row > :global(.tab-label[data-dpad-active] > span),
     :global(:root.phone:not(.tv)) .tab-row > :global(.tab-label[aria-selected='true'] > span),
@@ -1062,7 +1087,7 @@
       padding-top: 0 !important;
     }
     :global(:root.phone:not(.tv)) .settings-pages :global(.root) {
-      padding: max(8px, var(--safe-area-top, 0px)) max(14px, var(--safe-area-right, 0px)) 16px 14px !important;
+      padding: max(8px, var(--safe-area-top, 0px)) max(14px, var(--safe-area-right, 0px)) max(16px, var(--safe-area-navigation-bottom, var(--safe-area-bottom, 0px))) max(14px, var(--safe-area-left, 0px)) !important;
       overscroll-behavior: contain;
       touch-action: pan-y;
     }

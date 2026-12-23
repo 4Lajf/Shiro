@@ -3,7 +3,7 @@
     import { malDubs } from '@/modules/anime/animedubs.js'
     import { animeSchedule } from '@/modules/anime/animeschedule.js'
     import { getMediaMaxEp } from '@/modules/anime/anime.js'
-    import { matchPhrase, resizeObserver } from '@/modules/util.js'
+    import { matchPhrase } from '@/modules/util.js'
     import { writable } from 'simple-store-svelte'
     import { Mic, MicOff, Captions, Adult, ClockFading } from 'lucide-svelte'
 
@@ -52,63 +52,54 @@
             getDubEpisodes(dubAiredLists.value)
         }
     }
-
-    const markFirstInRow = resizeObserver((node) => {
-        const items = Array.from(node.querySelectorAll('.audio-label'))
-        if (!items.length) return
-        items.forEach(i => i.classList.remove('first-audio'))
-        let rows = {}
-        items.forEach(item => {
-            const top = item.offsetTop
-            if (!rows[top]) rows[top] = []
-            rows[top].push(item)
-        })
-        Object.values(rows).forEach(rowItems => rowItems[0]?.classList.add('first-audio'))
-    })
 </script>
 {#if settings.value.cardAudio}
     {#if !banner && !episodeList}
         {@const subEpisodes = String(media.status !== 'NOT_YET_RELEASED' && media.status !== 'CANCELLED' && getMediaMaxEp(media, (media.status !== 'FINISHED')) || dubEpisodes || '')}
-        <div use:markFirstInRow class='position-absolute bottom-0 right-0 w-full d-flex flex-row-reverse flex-wrap align-items-end justify-content-start h-20 vertical-flip z-1' {style} class:mb--7={!viewAnime} class:mb--3={viewAnime}>
-            <div class='audio-label px-10 text-dark rounded-right font-weight-bold d-flex align-items-center vertical-flip h-full bg-septenary slant mrl-1 z-5'>
-                <Captions size='2rem' strokeWidth='1.5' />
-                <span class='d-flex align-items-center line-height-1' class:ml-3={(subEpisodes && subEpisodes.length > 0) || (dubEpisodes && Number(dubEpisodes) > 0)}><div class='line-height-1 mt-2'>{#if subEpisodes && (!dubEpisodes || (Number(subEpisodes) >= Number(dubEpisodes)))}{Number(subEpisodes)}{:else if dubEpisodes && (Number(dubEpisodes) > 0)}{Number(dubEpisodes)}{/if}</div></span>
-            </div>
+        {@const subCount = (subEpisodes && (!dubEpisodes || (Number(subEpisodes) >= Number(dubEpisodes)))) ? Number(subEpisodes) : (dubEpisodes && Number(dubEpisodes) > 0 ? Number(dubEpisodes) : null)}
+        <div class='audio-labels position-absolute d-flex flex-row-reverse flex-wrap align-items-end justify-content-start vertical-flip z-1' {style}>
+            <span class='audio-label audio-sub vertical-flip'>
+                <Captions size='1.4rem' strokeWidth='1.8' class='al-icon' aria-hidden='true' />
+                {#if subCount != null}
+                    <span class='al-count'>{subCount}</span>
+                {/if}
+            </span>
             {#if $isDubbed || ($isPartial && dubEpisodes && Number(dubEpisodes) > 0)}
-                <div class='audio-label pl-10 pr-20 text-dark rounded-right font-weight-bold d-flex align-items-center vertical-flip h-full slant z-4 bg-senary' class:bg-octonary={$isPartial} class:w-icon={!dubEpisodes || dubEpisodes.length === 0 || Number(dubEpisodes) === 0} class:w-text={dubEpisodes && dubEpisodes.length > 0 && Number(dubEpisodes) > 0}>
-                    <svelte:component this={$isDubbed ? Mic : MicOff} size='1.8rem' strokeWidth='2' />
-                    <span class='d-flex align-items-center line-height-1 ml-2'><div class='line-height-1 mt-2'>{#if Number(dubEpisodes) > 0}{Number(dubEpisodes)}{/if}</div></span>
-                </div>
+                <span class='audio-label vertical-flip' class:audio-dub={$isDubbed} class:audio-partial={$isPartial && !$isDubbed}>
+                    <svelte:component this={$isDubbed ? Mic : MicOff} size='1.3rem' strokeWidth='2.2' class='al-icon' aria-hidden='true' />
+                    {#if Number(dubEpisodes) > 0}
+                        <span class='al-count'>{Number(dubEpisodes)}</span>
+                    {/if}
+                </span>
             {/if}
             {#if media.mediaListEntry?.progress}
-                <div class='audio-label pl-10 pr-20 text-dark rounded-right font-weight-bold d-flex align-items-center vertical-flip h-full slant w-icon w-text bg-current z-3'>
-                    <ClockFading size='1.8rem' strokeWidth='2' />
-                    <span class='d-flex align-items-center line-height-1 ml-2'><div class='line-height-1 mt-2'>{Number(media.mediaListEntry?.progress)}</div></span>
-                </div>
+                <span class='audio-label audio-progress vertical-flip'>
+                    <ClockFading size='1.3rem' strokeWidth='2.2' class='al-icon' aria-hidden='true' />
+                    <span class='al-count'>{Number(media.mediaListEntry?.progress)}</span>
+                </span>
             {/if}
             {#if $isPartial && (!dubEpisodes || Number(dubEpisodes) <= 0)}
-                <div class='audio-label pl-10 pr-20 text-dark rounded-right font-weight-bold d-flex align-items-center vertical-flip h-full slant z-2 bg-octonary' class:w-icon={!dubEpisodes || dubEpisodes.length === 0 || Number(dubEpisodes) === 0} class:w-text={dubEpisodes && dubEpisodes.length > 0 && Number(dubEpisodes) > 0}>
-                    <MicOff size='1.8rem' strokeWidth='2' />
-                    <span class='d-flex align-items-center line-height-1 ml-2'><div class='line-height-1 mt-2'>{#if Number(dubEpisodes) > 0}{Number(dubEpisodes)}{/if}</div></span>
-                </div>
+                <span class='audio-label audio-partial vertical-flip'>
+                    <MicOff size='1.3rem' strokeWidth='2.2' class='al-icon' aria-hidden='true' />
+                </span>
             {/if}
             {#if media.isAdult}
-                <div class='audio-label pl-10 pr-15 text-dark rounded-right font-weight-bold d-flex align-items-center vertical-flip h-full lg-slant bg-quinary mrl-2 z-1'>
-                    <Adult size='2rem' strokeWidth='1.8' />
-                </div>
+                <span class='audio-label audio-adult vertical-flip'>
+                    <Adult size='1.4rem' strokeWidth='2' class='al-icon' aria-hidden='true' />
+                </span>
             {/if}
         </div>
     {:else if episodeList}
-        <div class='position-absolute bottom-0 right-0 d-flex h-20'>
+        <div class='audio-labels-episode position-absolute d-flex align-items-center z-1'>
             {#if dubbed}
-                <div class='pl-10 pr-20 text-dark font-weight-bold d-flex align-items-center h-full bg-senary slant w-icon'>
-                    <Mic size='1.8rem' strokeWidth='2' />
-                </div>
+                <span class='audio-label audio-dub'>
+                    <Mic size='1.3rem' strokeWidth='2.2' class='al-icon' aria-hidden='true' />
+                </span>
             {/if}
             {#if subbed}
-                <div class='px-10 z-10 text-dark rounded-right font-weight-bold d-flex align-items-center h-full bg-septenary slant mrl-1'>
-                    <Captions size='2rem' strokeWidth='1.5' />
-                </div>
+                <span class='audio-label audio-sub'>
+                    <Captions size='1.4rem' strokeWidth='1.8' class='al-icon' aria-hidden='true' />
+                </span>
             {/if}
         </div>
     {:else if !viewAnime}
@@ -117,29 +108,63 @@
     {/if}
 {/if}
 
- <style>
-     .w-icon {
-         margin-right: -2rem;
-     }
-     .w-text {
-         margin-right: -1.3rem;
-     }
-     .ml-2 {
-         margin-left: 0.2rem;
-     }
-     .ml-3 {
-         margin-left: 0.3rem;
-     }
-     .mrl-1 {
-         margin-right: -.3rem;
-     }
-     .mrl-2 {
-         margin-right: -1.3rem;
-     }
-     .slant {
-         clip-path: polygon(15% -1px, 100% 0, 100% 100%, 0% calc(100% + 1px));
-     }
-     .lg-slant {
-         clip-path: polygon(21% -1px, 100% 0, 100% 100%, 0% calc(100% + 1px));
-     }
- </style>
+<style>
+    .audio-labels,
+    .audio-labels-episode {
+        bottom: 0.45rem;
+        right: 0.45rem;
+        gap: 0.35rem;
+        pointer-events: none;
+    }
+    .audio-labels {
+        max-width: calc(100% - 0.9rem);
+    }
+    .audio-label {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.3rem;
+        height: 2.2rem;
+        padding: 0 0.55rem;
+        border: 0;
+        border-radius: var(--base-border-radius, 0.4rem);
+        background: hsla(var(--dark-color-hsl), 0.84);
+        color: hsla(var(--white-color-hsl), 0.94);
+        backdrop-filter: blur(4px);
+        -webkit-backdrop-filter: blur(4px);
+        box-shadow: 0 1px 4px hsla(var(--black-color-hsl), 0.35);
+        font-size: 1.1rem;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        line-height: 1;
+        white-space: nowrap;
+        user-select: none;
+    }
+    .audio-label :global(.al-icon) {
+        flex-shrink: 0;
+    }
+    .al-count {
+        line-height: 1;
+    }
+    .audio-dub :global(.al-icon) {
+        color: var(--completed-color);
+    }
+    .audio-partial :global(.al-icon) {
+        color: var(--warning-color);
+    }
+    .audio-progress :global(.al-icon) {
+        color: var(--current-color);
+    }
+    .audio-adult :global(.al-icon) {
+        color: var(--danger-ink);
+    }
+    :global(:root.phone) .audio-label {
+        height: 22px;
+        padding: 0 6px;
+        font-size: 11px;
+    }
+    :global(:root.tv) .audio-label {
+        background: var(--dark-color);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+</style>

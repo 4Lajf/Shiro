@@ -287,19 +287,20 @@
     height: var(--field-height, 4.2rem);
     margin: 0;
     padding: 0 1.2rem 0 1.3rem;
-    border: var(--base-border-width, 1px) solid var(--field-edge, hsla(var(--white-color-hsl), 0.1));
+    border: var(--base-border-width, 1px) solid var(--field-edge, transparent);
     border-radius: var(--field-radius, .5rem);
     background: var(--field-fill, hsla(var(--white-color-hsl), 0.05));
     color: hsl(var(--white-color-hsl));
     font-family: inherit;
     font-size: 1.4rem;
+    font-weight: 600;
     line-height: 1.4;
     font-variant-numeric: tabular-nums;
     text-align: left;
     transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
   }
   .menu-main.empty {
-    color: hsla(var(--white-color-hsl), 0.38);
+    color: var(--ink-muted);
   }
   @media (hover: hover) {
     .menu-main:not(.menu-control):not(:disabled):hover {
@@ -329,7 +330,7 @@
     color: var(--dm-input-text-color, hsl(var(--white-color-hsl)));
   }
   .menu-main.menu-control.empty {
-    color: var(--dm-input-placeholder-text-color, hsla(var(--white-color-hsl), 0.38));
+    color: var(--ink-muted);
   }
   @media (hover: hover) {
     .menu-main.menu-control:not(:disabled):hover {

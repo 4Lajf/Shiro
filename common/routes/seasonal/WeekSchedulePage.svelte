@@ -303,15 +303,14 @@
 
 <div class='root week-schedule bg-dark d-flex flex-column h-full w-full overflow-hidden'>
   <!-- One toolbar row, as on the Library: title, the two views, the list tabs, then the week and its arrows. -->
-  <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!SUPPORTS.isAndroid && !$phoneLayout && !$status.match(/offline/i)} class:pt-15={!SUPPORTS.isAndroid && !$phoneLayout && $status.match(/offline/i)}>
-    <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Schedule</h2>
+  <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!SUPPORTS.isAndroid && !SUPPORTS.isWebOS && !$phoneLayout && !$status.match(/offline/i)} class:pt-15={!$phoneLayout && (SUPPORTS.isAndroid || SUPPORTS.isWebOS || $status.match(/offline/i))}>
+    <h2 class='m-0 font-weight-bold font-size-24 flex-shrink-0'>Schedule</h2>
     <div class='view-tabs d-flex flex-nowrap align-items-center flex-shrink-0' role='tablist' aria-label='Schedule view'>
       {#each VIEWS as view (view.id)}
         <button
           type='button'
           role='tab'
-          class='form-control control pointer text-nowrap mode-tab tv-focus-flat'
-          class:bg-dark-light={$scheduleView !== view.id}
+          class='ui-tab mode-tab'
           class:active={$scheduleView === view.id}
           aria-selected={$scheduleView === view.id}
           on:click={() => selectView(view.id)}
@@ -321,7 +320,7 @@
     {#if $phoneLayout && !airing && !emptyCalendar}
       <button
         type='button'
-        class='form-control control pointer bg-dark-light phone-cal-add flex-shrink-0'
+        class='ui-btn ui-btn-quiet ui-btn-icon phone-cal-add flex-shrink-0'
         aria-label='Add to calendar'
         title='Add to calendar'
         on:click={addToCalendar}
@@ -336,8 +335,7 @@
             <button
               type='button'
               role='tab'
-              class='form-control control pointer text-nowrap mode-tab tv-focus-flat'
-              class:bg-dark-light={$weekListMode !== mode.id}
+              class='ui-tab mode-tab'
               class:active={$weekListMode === mode.id}
               aria-selected={$weekListMode === mode.id}
               on:click={() => selectMode(mode.id)}
@@ -347,16 +345,16 @@
       {/if}
     </div>
     <div class='week-nav d-flex align-items-center flex-shrink-0'>
-      <button type='button' class='form-control control pointer bg-dark-light icon-control tv-focus-pill' aria-label='Previous week' use:click={() => shiftWeek(-1)}>
+      <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon icon-control' aria-label='Previous week' use:click={() => shiftWeek(-1)}>
         <ChevronLeft size='1.8rem' />
       </button>
       <span class='week-label text-nowrap'>{weekLabel}</span>
-      <button type='button' class='form-control control pointer bg-dark-light icon-control tv-focus-pill' aria-label='Next week' use:click={() => shiftWeek(1)}>
+      <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon icon-control' aria-label='Next week' use:click={() => shiftWeek(1)}>
         <ChevronRight size='1.8rem' />
       </button>
-      <button type='button' class='form-control control pointer bg-dark-light text-nowrap today-btn tv-focus-flat' class:current={isThisWeek} use:click={handleTodayClick}>Today</button>
+      <button type='button' class='ui-btn ui-btn-quiet today-btn' class:current={isThisWeek} use:click={handleTodayClick}>Today</button>
       {#if airing}
-        <button type='button' class='form-control control pointer bg-dark-light icon-control tv-focus-pill' aria-label='Refresh' use:click={refresh} disabled={loading}>
+        <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon icon-control' aria-label='Refresh' use:click={refresh} disabled={loading}>
           {#if loading}
             <Spinner size='1.6rem' />
           {:else}
@@ -364,9 +362,9 @@
           {/if}
         </button>
       {:else if $phoneLayout && !emptyCalendar && hasNotedShows}
-        <button data-focus-tier='pill'
+        <button
           type='button'
-          class='form-control control pointer bg-dark-light icon-control phone-filter-btn'
+          class='ui-btn ui-btn-quiet ui-btn-icon icon-control phone-filter-btn'
           class:filter-on={filtered}
           aria-label={filtered ? `Filter: ${filterLabel}` : 'Filter by note'}
           title={filtered ? `Filter: ${filterLabel}` : 'Filter by note'}
@@ -375,7 +373,7 @@
           <SlidersHorizontal size='1.6rem' />
         </button>
       {:else if !$phoneLayout && !emptyCalendar}
-        <button type='button' class='form-control control pointer bg-dark-light text-nowrap today-btn cal-add tv-focus-flat' on:click={addToCalendar}>
+        <button type='button' class='ui-btn ui-btn-quiet today-btn cal-add' on:click={addToCalendar}>
           <Plus size='1.6rem' /><span>Add</span>
         </button>
       {/if}
@@ -452,11 +450,11 @@
     {/if}
   {/if}
 
-  <div class='content flex-1 overflow-hidden px-20 pb-20 d-flex flex-column min-h-0'>
+  <div class='content m-0 flex-1 overflow-hidden px-20 pb-20 d-flex flex-column min-h-0'>
     {#if emptyCalendar}
       <div class='cal-empty d-flex flex-column align-items-center text-center'>
         <div class='cal-empty-title'>Nothing on your calendar yet</div>
-        <button type='button' class='ui-btn ui-btn-primary font-weight-bold cal-empty-btn' data-dpad-entry on:click={addToCalendar}>Add to calendar</button>
+        <button type='button' class='ui-btn ui-btn-primary cal-empty-btn' data-dpad-entry on:click={addToCalendar}>Add to calendar</button>
       </div>
     {:else if airing && $weekStatus === 'loading' && !$weekColumns.length}
       {#if $phoneLayout}
@@ -488,12 +486,12 @@
       <div class='py-20 text-center px-10'>
         <div class='font-weight-semi-bold font-size-18 text-danger mb-5'>Couldn’t load the schedule</div>
         <div class='text-muted font-size-14 mb-15'>Your connection, AniList or MyAnimeList may be having trouble. Try again in a moment.</div>
-        <button type='button' class='ui-btn ui-btn-primary font-weight-bold cal-empty-btn' use:click={refresh} disabled={loading}>Try again</button>
+        <button type='button' class='ui-btn ui-btn-primary cal-empty-btn' use:click={refresh} disabled={loading}>Try again</button>
       </div>
     {:else if airing && $weekListMode === 'show' && !Helper.hasList()}
       <div class='text-muted py-20 text-center'>
         <div class='mb-15'>Add shows to your list or sign in to see your schedule here.</div>
-        <button type='button' class='ui-btn ui-btn-primary font-weight-bold cal-empty-btn' use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+        <button type='button' class='ui-btn ui-btn-primary cal-empty-btn' use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
       </div>
     {:else if $phoneLayout && phoneActiveColumn}
       <div class='phone-day-timeline flex-1 min-h-0' class:loading>
@@ -509,7 +507,7 @@
       </div>
       {#if showCredit}
         <div class='text-muted font-size-12 pt-10'>
-          Some delays from <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm text-muted p-0 font-size-12 align-baseline' style='--ui-btn-height: auto; --ui-btn-px: 0.3rem;' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
+          Some delays from <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm text-muted align-baseline' style='--ui-btn-height: auto; --ui-btn-px: 0.3rem; --ui-btn-font-size: 1.2rem;' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
         </div>
       {/if}
     {:else}
@@ -539,7 +537,7 @@
           {#if SUPPORTS.isTV}
             Some delays from <span>AnimeSchedule.net</span>
           {:else}
-            Some delays from <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm text-muted p-0 font-size-12 align-baseline' style='--ui-btn-height: auto; --ui-btn-px: 0.3rem;' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
+            Some delays from <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm text-muted align-baseline' style='--ui-btn-height: auto; --ui-btn-px: 0.3rem; --ui-btn-font-size: 1.2rem;' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
           {/if}
         </div>
       {/if}
@@ -590,6 +588,9 @@
   .min-h-0 {
     min-height: 0;
   }
+  :global(:root.tv) .content {
+    margin: 0;
+  }
   @supports (overflow: clip) {
     .week-schedule,
     .content {
@@ -607,41 +608,17 @@
     display: none;
   }
   .mode-tab {
-    display: inline-flex;
-    align-items: center;
-    width: auto;
     flex-shrink: 0;
     padding: 0 1.4rem;
-  }
-  /* A plain lighter fill, no underline (owner 2026-11-02: plain highlights only). */
-  .mode-tab.active {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
   }
   .week-nav {
     gap: 0.4rem;
   }
   .icon-control {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: auto;
-    min-width: var(--input-height, 3.2rem);
-    aspect-ratio: 1;
-    padding: 0;
-  }
-  @supports not (aspect-ratio: 1) {
-    .icon-control {
-      width: var(--button-height, 3.2rem);
-    }
-    :global(:root.phone) .icon-control {
-      width: var(--phone-touch-min, 36px);
-      min-width: var(--phone-touch-min, 36px);
-    }
+    --ui-btn-height: var(--button-height, 3.2rem);
   }
   .today-btn {
-    width: auto;
-    padding: 0 1.4rem;
+    --ui-btn-px: 1.4rem;
   }
   /* Already on this week: the button stays, quieter. */
   .today-btn.current {
@@ -713,14 +690,20 @@
       grid-template-columns: repeat(7, minmax(25rem, 1fr));
     }
   }
-  /* At 0.64vw (156rem wide), all 7 days of the week fit side-by-side (~21rem per column) identically to PC,
-     while respecting PC's 19rem column floor if text scale is increased. */
+  /* Give TV (10ft sofa typography) exactly 5 full day columns per viewport (20% each ~= 29rem at 0.64vw)
+     so Today and surrounding days align cleanly without half-sliced columns on either edge or truncated episode labels. */
   :global(:root.tv) .week-grid {
-    grid-template-columns: repeat(7, minmax(19rem, 1fr));
+    grid-template-columns: repeat(7, 20%);
+  }
+  :global(:root.tv) .week-frame {
+    scroll-snap-type: x proximity;
+  }
+  :global(:root.tv) .week-grid > :global(*) {
+    scroll-snap-align: start;
   }
   @media (hover: none) and (pointer: none) {
     .week-grid {
-      grid-template-columns: repeat(7, minmax(19rem, 1fr));
+      grid-template-columns: repeat(7, 20%);
     }
   }
   .week-empty {
@@ -749,15 +732,9 @@
     line-height: 26px;
   }
   :global(:root.phone) .mode-tab {
-    height: 36px !important;
-    min-height: 36px !important;
-    padding: 0 11px !important;
-    border-radius: 0.4rem !important;
-    font-size: 12.5px !important;
-  }
-  :global(:root.phone:not(.gamepad-nav)) .mode-tab:not(.active),
-  :global(:root.phone.gamepad-nav) .mode-tab:not(.active):not(:focus) {
-    background: var(--dark-color-light) !important;
+    --ui-tab-height: var(--phone-touch-min, 36px);
+    padding: 0 11px;
+    font-size: 12.5px;
   }
   :global(:root.phone) .week-nav {
     flex: 1 1 100%;
@@ -766,24 +743,15 @@
     margin-left: 0 !important;
     gap: 5px !important;
   }
-  :global(:root.phone) .week-nav .control {
-    height: 36px !important;
-    min-height: 36px !important;
-    border-radius: 0.4rem !important;
-    font-size: 12.5px !important;
-    font-weight: 600;
-    padding: 0 10px !important;
+  :global(:root.phone) .week-nav .ui-btn {
+    --ui-btn-height: var(--phone-touch-min, 36px);
+    --ui-btn-px: 10px;
+    --ui-btn-font-size: 12.5px;
+    --ui-btn-font-weight: 600;
     flex-shrink: 0;
   }
-  :global(:root.phone:not(.gamepad-nav)) .week-nav .control,
-  :global(:root.phone.gamepad-nav) .week-nav .control:not(:focus) {
-    border: 0 !important;
-    background: var(--dark-color-light) !important;
-    box-shadow: none !important;
-  }
   :global(:root.phone) .week-nav .icon-control {
-    width: 36px !important;
-    padding: 0 !important;
+    --ui-btn-height: var(--phone-touch-min, 36px);
     flex-shrink: 0;
   }
   :global(:root.phone) .week-nav .icon-control :global(svg) {
@@ -801,9 +769,9 @@
     color: hsla(var(--white-color-hsl), 0.92);
   }
   @media (max-width: 360px) {
-    :global(:root.phone) .week-nav .control {
-      padding: 0 8px !important;
-      font-size: 12px !important;
+    :global(:root.phone) .week-nav .ui-btn:not(.ui-btn-icon) {
+      --ui-btn-px: 8px;
+      --ui-btn-font-size: 12px;
     }
     :global(:root.phone) .week-label {
       font-size: 12px !important;
@@ -964,15 +932,6 @@
   :global(:root.gamepad-nav) .today-btn:focus {
     opacity: 1 !important;
   }
-  :global(:root.tv) .icon-control {
-    transition: transform var(--tv-in, 170ms) var(--tv-ease, ease), background-color 120ms ease, color 120ms ease;
-  }
-  :global(:root.tv) .icon-control:focus,
-  :global(:root.gamepad-nav) .icon-control:focus {
-    border-radius: var(--base-border-radius, 0.4rem) !important;
-    box-shadow: var(--tv-shadow-disc) !important;
-    transform: scale(var(--tv-scale-icon, 1.12));
-  }
 
   /* The two views: always in view, before the list tabs. */
   .view-tabs {
@@ -982,15 +941,8 @@
     padding-left: 1.2rem;
     border-left: 0.1rem solid hsla(var(--white-color-hsl), 0.1);
   }
-  .cal-copy,
   .cal-add {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.6rem;
-  }
-  .cal-copy:disabled {
-    opacity: 0.45;
-    cursor: default;
+    --ui-btn-gap: 0.6rem;
   }
   .note-bar {
     min-width: 0;
@@ -1006,18 +958,14 @@
     color: hsla(var(--white-color-hsl), 0.8);
   }
   .cal-empty-btn {
-    min-height: 3.8rem;
-    padding: 0 2rem;
+    --ui-btn-height: 3.8rem;
+    --ui-btn-px: 2rem;
   }
   .show-all {
     pointer-events: auto;
     margin-top: 0.4rem;
-    padding: 0.45rem 1.1rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    color: hsla(var(--white-color-hsl), 0.85);
-    font-size: 1.4rem;
-    transition: background-color 0.14s ease, color 0.14s ease;
+    --ui-btn-px: 1.1rem;
+    --ui-btn-font-size: 1.4rem;
   }
   /* A narrow PC window: the week's controls go under the title row rather than squeezing the tabs. */
   @media (max-width: 899px) {
@@ -1050,30 +998,12 @@
     margin-left: auto;
   }
   :global(:root.phone) .phone-cal-add {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 36px !important;
-    min-width: 36px !important;
-    height: 36px !important;
-    min-height: 36px !important;
-    padding: 0 !important;
-    border-radius: 0.4rem !important;
-  }
-  :global(:root.phone:not(.gamepad-nav)) .phone-cal-add:not(:active),
-  :global(:root.phone.gamepad-nav) .phone-cal-add:not(:focus):not(:active) {
-    border: 0 !important;
-    background: var(--dark-color-light) !important;
-    color: hsl(var(--white-color-hsl)) !important;
-    box-shadow: none !important;
-  }
-  :global(:root.phone) .phone-cal-add:active {
-    background: var(--gray-color-light) !important;
+    --ui-btn-height: var(--phone-touch-min, 36px);
   }
   :global(:root.phone:not(.gamepad-nav)) .phone-filter-btn.filter-on,
   :global(:root.phone.gamepad-nav) .phone-filter-btn.filter-on:not(:focus) {
-    background: var(--gray-color-light) !important;
-    color: hsl(var(--white-color-hsl)) !important;
+    background: var(--gray-color-light);
+    color: var(--ink-strong);
   }
   :global(:root.phone) .tabs-slot {
     order: 2;
@@ -1102,8 +1032,7 @@
     left: 0;
   }
   :global(:root.phone) .view-tabs .mode-tab {
-    height: 36px !important;
-    min-height: 36px !important;
+    --ui-tab-height: var(--phone-touch-min, 36px);
   }
   :global(:root.phone) .cal-empty {
     padding-top: 5rem;

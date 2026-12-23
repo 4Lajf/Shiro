@@ -64,6 +64,7 @@
   } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'
   import { SUPPORTS } from '@/modules/support.js'
+  import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { drawerSlide, popoverPop } from '@/modules/motion.js'
   import {
     drawerSide,
@@ -620,7 +621,8 @@
               </span>
               <span class='text-truncate'>{formatServerHost($syncplayState.host, $syncplayState.port)}</span>
               {#if $syncplayState.tls}
-                <span class='sp-lock' title='Encrypted connection'><Lock size='1.1rem' /></span>
+                <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
+                <span class='sp-lock' tabindex='0' use:hoverTip={'Encrypted connection'} aria-label='Encrypted connection'><Lock size='1.1rem' /></span>
               {/if}
               {#if Number($syncplayState.rttMs) > 0}
                 <span class='tabular'>· {$syncplayState.rttMs} ms</span>
@@ -629,14 +631,15 @@
           </div>
         </div>
         <div class='sp-head-actions'>
-          <button type='button' class='sp-icon-btn tv-focus-flat' title='Copy invite link' aria-label='Copy invite link' disabled={!connected} on:click={copyInvite}>
+          <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon sp-icon-btn tv-focus-flat' title='Copy invite link' aria-label='Copy invite link' disabled={!connected} on:click={copyInvite}>
             <Link2 size='1.5rem' />
           </button>
           <button
             type='button'
             bind:this={roomSwitchBtnEl}
-            class='sp-icon-btn tv-focus-flat'
-            class:active={showRoomSwitch}
+            class='ui-btn ui-btn-icon sp-icon-btn tv-focus-flat'
+            class:ui-btn-quiet={showRoomSwitch}
+            class:ui-btn-ghost={!showRoomSwitch}
             aria-expanded={showRoomSwitch}
             title='Switch room'
             aria-label='Switch room'
@@ -649,8 +652,9 @@
             <button
               type='button'
               bind:this={controllerBtnEl}
-              class='sp-icon-btn tv-focus-flat'
-              class:active={showControllerAuth}
+              class='ui-btn ui-btn-icon sp-icon-btn tv-focus-flat'
+              class:ui-btn-quiet={showControllerAuth}
+              class:ui-btn-ghost={!showControllerAuth}
               aria-expanded={showControllerAuth}
               title='Room operator'
               aria-label='Room operator'
@@ -660,10 +664,10 @@
               <Shield size='1.45rem' />
             </button>
           {/if}
-          <button type='button' class='sp-icon-btn sp-icon-danger tv-focus-danger' title='Leave Syncplay room' aria-label='Leave Syncplay room' on:click={leaveRoom}>
+          <button type='button' class='ui-btn ui-btn-danger-quiet ui-btn-icon sp-icon-btn sp-icon-danger tv-focus-danger' title='Leave Syncplay room' aria-label='Leave Syncplay room' on:click={leaveRoom}>
             <DoorOpen size='1.5rem' />
           </button>
-          <button type='button' class='sp-icon-btn tv-focus-flat' title='Close panel' aria-label='Close panel' on:click={closePanel}>
+          <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon sp-icon-btn tv-focus-flat' title='Close panel' aria-label='Close panel' on:click={closePanel}>
             <X size='1.6rem' />
           </button>
         </div>
@@ -675,7 +679,7 @@
             <input
               type='text'
               bind:this={switchRoomInputEl}
-              class='form-control sp-inline-input tv-focus-input'
+              class='ui-input sp-inline-input tv-focus-input'
               class:is-invalid={!!switchError}
               aria-label='Room name'
               aria-invalid={switchError ? 'true' : undefined}
@@ -683,8 +687,8 @@
               placeholder='Room name'
               bind:value={switchRoomDraft}
             />
-            <button type='submit' class='form-control control pointer bg-dark-very-light sp-inline-btn tv-focus-flat' class:is-ready={!!switchRoomDraft.trim()} disabled={!connected}>Switch room</button>
-            <button type='button' class='sp-icon-btn tv-focus-flat' title='Cancel' aria-label='Cancel' on:click={() => closeRoomSwitch(true)}>
+            <button type='submit' class='ui-btn sp-inline-btn tv-focus-flat' class:ui-btn-primary={!!switchRoomDraft.trim()} class:ui-btn-quiet={!switchRoomDraft.trim()} disabled={!connected}>Switch room</button>
+            <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon sp-icon-btn tv-focus-flat' title='Cancel' aria-label='Cancel' on:click={() => closeRoomSwitch(true)}>
               <X size='1.4rem' />
             </button>
           </div>
@@ -698,7 +702,7 @@
             <input
               type='password'
               bind:this={controllerPassInputEl}
-              class='form-control sp-inline-input tv-focus-input'
+              class='ui-input sp-inline-input tv-focus-input'
               class:is-invalid={!!authError}
               aria-label='Operator password'
               aria-invalid={authError ? 'true' : undefined}
@@ -706,8 +710,8 @@
               placeholder='Operator password'
               bind:value={controllerPassword}
             />
-            <button type='submit' class='form-control control pointer bg-dark-very-light sp-inline-btn tv-focus-flat' class:is-ready={!!controllerPassword.trim()} disabled={!connected}>Authenticate</button>
-            <button type='button' class='sp-icon-btn tv-focus-flat' title='Cancel' aria-label='Cancel' on:click={() => closeControllerAuth(true)}>
+            <button type='submit' class='ui-btn sp-inline-btn tv-focus-flat' class:ui-btn-primary={!!controllerPassword.trim()} class:ui-btn-quiet={!controllerPassword.trim()} disabled={!connected}>Authenticate</button>
+            <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon sp-icon-btn tv-focus-flat' title='Cancel' aria-label='Cancel' on:click={() => closeControllerAuth(true)}>
               <X size='1.4rem' />
             </button>
           </div>
@@ -723,7 +727,7 @@
             <div class='sp-match-label'>{drawerMatch.label}</div>
             <div class='sp-match-name text-truncate' title={drawerMatch.candidate.name}>{drawerMatch.candidate.name}</div>
           </div>
-          <button type='button' class='sp-match-btn tv-focus-flat' disabled={openingMatch} on:click={(e) => { blurPointer(e); openCandidate(drawerMatch.candidate) }}>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm sp-match-btn tv-focus-flat' disabled={openingMatch} on:click={(e) => { blurPointer(e); openCandidate(drawerMatch.candidate) }}>
             <Play size='1.25rem' /><span>Open</span>
           </button>
         </div>
@@ -753,15 +757,16 @@
             {@const statusText = user.isReady === true ? 'Ready' : (user.isReady === false ? 'Not ready' : 'Status unknown')}
             <div class='sp-member-card' class:is-ready={user.isReady === true} class:not-ready={user.isReady === false}>
               <div class='sp-member-top'>
-                <span class='sp-status-icon' role='img' aria-label={statusText} title={statusText}>
-                  {#if user.isReady === true}
-                    <CheckCircle2 size='1.5rem' aria-hidden='true' />
-                  {:else if user.isReady === false}
-                    <XCircle size='1.5rem' aria-hidden='true' />
-                  {:else}
-                    <span class='sp-unknown-dot' aria-hidden='true'></span>
-                  {/if}
-                </span>
+                {#if user.isReady === true || user.isReady === false}
+                  <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
+                  <span class='sp-status-icon' role='img' tabindex='0' aria-label={statusText} use:hoverTip={statusText}>
+                    {#if user.isReady === true}
+                      <CheckCircle2 size='1.5rem' aria-hidden='true' />
+                    {:else}
+                      <XCircle size='1.5rem' aria-hidden='true' />
+                    {/if}
+                  </span>
+                {/if}
                 <span class='sp-member-name text-truncate' class:is-self={user.name === $syncplayState?.username}>{user.name}</span>
                 {#if user.name === $syncplayState?.username}
                   <span class='sp-tag sp-tag-muted'>You</span>
@@ -775,7 +780,7 @@
                 {#if peerMatch && peerMatch.id !== drawerMatch?.candidate?.id}
                   <button
                     type='button'
-                    class='sp-peer-open tv-focus-flat'
+                    class='ui-btn ui-btn-quiet ui-btn-sm sp-peer-open tv-focus-flat'
                     title={`Open ${peerMatch.name}`}
                     disabled={openingMatch}
                     on:click={(e) => { blurPointer(e); openCandidate(peerMatch) }}
@@ -845,7 +850,7 @@
                       </button>
                       <button
                         type='button'
-                        class='sp-playlist-del tv-focus-danger'
+                        class='ui-btn ui-btn-danger-quiet ui-btn-icon sp-playlist-del tv-focus-danger'
                         title='Remove'
                         aria-label='Remove'
                         disabled={!connected}
@@ -857,12 +862,12 @@
                   {/each}
                 </div>
               {:else}
-                <div class='sp-playlist-empty'>Drop video files here or add a filename below.</div>
+                <div class='sp-playlist-empty'>Drop video files here.</div>
               {/if}
               <form class='sp-playlist-add' on:submit|preventDefault={addPlaylistItem}>
                 <input
                   type='text'
-                  class='form-control sp-playlist-input tv-focus-input'
+                  class='ui-input sp-playlist-input tv-focus-input'
                   aria-label='Add filename to playlist'
                   placeholder={ownFile || 'Add filename to playlist…'}
                   bind:value={playlistInput}
@@ -870,7 +875,7 @@
                 />
                 <button
                   type='submit'
-                  class='sp-icon-btn sp-playlist-add-btn tv-focus-flat'
+                  class='ui-btn ui-btn-quiet ui-btn-icon sp-playlist-add-btn tv-focus-flat'
                   title='Add to playlist'
                   aria-label='Add to playlist'
                   disabled={!connected || !(playlistInput.trim() || ownFile)}
@@ -891,13 +896,13 @@
             <input
               type='text'
               bind:this={librarySearchInputEl}
-              class='form-control sp-lib-search tv-focus-input'
+              class='ui-input sp-lib-search tv-focus-input'
               aria-label='Filter Library episodes'
               placeholder='Filter Library episodes…'
               bind:value={libraryQuery}
               autocomplete='off'
             />
-            <button type='button' class='sp-icon-btn tv-focus-flat' aria-label='Close library picker' on:click={() => closeLibraryPicker(true)}>
+            <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon sp-icon-btn tv-focus-flat' aria-label='Close library picker' on:click={() => closeLibraryPicker(true)}>
               <X size='1.4rem' />
             </button>
           </div>
@@ -923,10 +928,10 @@
       <!-- Activity & Chat Log -->
       <div class='sp-section-head sp-log-head'>
         <span>Chat &amp; log</span>
-        <div class='sp-filter-group' role='tablist' aria-label='Filter room log' data-dpad-tabs>
-          <button type='button' role='tab' aria-selected={logFilter === 'all'} data-dpad-active={logFilter === 'all' ? '' : undefined} tabindex={SUPPORTS.isTV || logFilter === 'all' ? 0 : -1} class='sp-filter-btn tv-focus-flat' class:active={logFilter === 'all'} on:click={() => { logFilter = 'all'; lastLogId = 0 }} on:keydown={(e) => onLogFilterKey(e, 0)}>All</button>
-          <button type='button' role='tab' aria-selected={logFilter === 'chat'} data-dpad-active={logFilter === 'chat' ? '' : undefined} tabindex={SUPPORTS.isTV || logFilter === 'chat' ? 0 : -1} class='sp-filter-btn tv-focus-flat' class:active={logFilter === 'chat'} on:click={() => { logFilter = 'chat'; lastLogId = 0 }} on:keydown={(e) => onLogFilterKey(e, 1)}>Chat</button>
-          <button type='button' role='tab' aria-selected={logFilter === 'log'} data-dpad-active={logFilter === 'log' ? '' : undefined} tabindex={SUPPORTS.isTV || logFilter === 'log' ? 0 : -1} class='sp-filter-btn tv-focus-flat' class:active={logFilter === 'log'} on:click={() => { logFilter = 'log'; lastLogId = 0 }} on:keydown={(e) => onLogFilterKey(e, 2)}>Log</button>
+        <div class='ui-seg sp-filter-group' role='tablist' aria-label='Filter room log' data-dpad-tabs>
+          <button type='button' role='tab' aria-selected={logFilter === 'all'} data-dpad-active={logFilter === 'all' ? '' : undefined} tabindex={SUPPORTS.isTV || logFilter === 'all' ? 0 : -1} class='ui-seg-btn sp-filter-btn tv-focus-flat' class:active={logFilter === 'all'} on:click={() => { logFilter = 'all'; lastLogId = 0 }} on:keydown={(e) => onLogFilterKey(e, 0)}>All</button>
+          <button type='button' role='tab' aria-selected={logFilter === 'chat'} data-dpad-active={logFilter === 'chat' ? '' : undefined} tabindex={SUPPORTS.isTV || logFilter === 'chat' ? 0 : -1} class='ui-seg-btn sp-filter-btn tv-focus-flat' class:active={logFilter === 'chat'} on:click={() => { logFilter = 'chat'; lastLogId = 0 }} on:keydown={(e) => onLogFilterKey(e, 1)}>Chat</button>
+          <button type='button' role='tab' aria-selected={logFilter === 'log'} data-dpad-active={logFilter === 'log' ? '' : undefined} tabindex={SUPPORTS.isTV || logFilter === 'log' ? 0 : -1} class='ui-seg-btn sp-filter-btn tv-focus-flat' class:active={logFilter === 'log'} on:click={() => { logFilter = 'log'; lastLogId = 0 }} on:keydown={(e) => onLogFilterKey(e, 2)}>Log</button>
         </div>
       </div>
 
@@ -955,9 +960,8 @@
         <div class='sp-footer-controls'>
           <button
             type='button'
-            class='sp-ready-toggle tv-focus-flat'
+            class='ui-btn ui-btn-quiet sp-ready-toggle tv-focus-flat'
             class:is-ready={isReady}
-            class:not-ready={!isReady}
             disabled={!connected}
             aria-pressed={isReady}
             title={isReady ? 'Mark not ready' : 'Mark ready'}
@@ -973,7 +977,7 @@
           </button>
           <button
             type='button'
-            class='sp-action-btn tv-focus-flat'
+            class='ui-btn ui-btn-quiet ui-btn-icon sp-action-btn tv-focus-flat'
             title='Open video file from disk'
             aria-label='Open video file from disk'
             disabled={openingMatch}
@@ -984,8 +988,9 @@
           <button
             type='button'
             bind:this={libraryBtnEl}
-            class='sp-action-btn tv-focus-flat'
-            class:active={showLibraryPicker}
+            class='ui-btn ui-btn-icon sp-action-btn tv-focus-flat'
+            class:ui-btn-primary={showLibraryPicker}
+            class:ui-btn-quiet={!showLibraryPicker}
             aria-expanded={showLibraryPicker}
             title='Pick from Library'
             aria-label='Pick from Library'
@@ -998,7 +1003,7 @@
         <form class='sp-chat-form' on:submit|preventDefault={submitChat}>
           <input
             type='text'
-            class='form-control sp-chat-input tv-focus-input'
+            class='ui-input sp-chat-input tv-focus-input'
             aria-label='Message room'
             bind:value={chatDraft}
             maxlength={maxChatLen}
@@ -1009,8 +1014,9 @@
           />
           <button
             type='submit'
-            class='form-control control pointer bg-dark-very-light sp-send-btn tv-focus-flat'
-            class:is-ready={!!(connected && chatEnabled && chatDraft.trim())}
+            class='ui-btn ui-btn-icon sp-send-btn tv-focus-flat'
+            class:ui-btn-primary={!!(connected && chatEnabled && chatDraft.trim())}
+            class:ui-btn-quiet={!(connected && chatEnabled && chatDraft.trim())}
             disabled={!connected || !chatEnabled || !chatDraft.trim()}
             aria-label='Send'
           >
@@ -1045,9 +1051,9 @@
     align-items: center;
     gap: 0.65rem;
     padding: 0.55rem 1.05rem;
+    border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
     background: hsla(var(--dark-color-hsl), 0.88);
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.11);
     backdrop-filter: blur(10px);
     box-shadow: 0 0.6rem 2rem hsla(var(--black-color-hsl), 0.42);
     font-size: 1.28rem;
@@ -1077,21 +1083,21 @@
     flex-shrink: 0;
   }
   .sp-osd-ready {
-    border-color: hsla(var(--completed-hsl), 0.36);
+    border: 0;
   }
   .sp-osd-ready :global(.sp-osd-ico),
   .sp-osd-ready .sp-osd-text {
     color: var(--completed-color);
   }
   .sp-osd-unready {
-    border-color: var(--danger-border);
+    border: 0;
   }
   .sp-osd-unready :global(.sp-osd-ico),
   .sp-osd-unready .sp-osd-text {
     color: var(--danger-ink);
   }
   .sp-osd-error {
-    border-color: var(--danger-border);
+    border: 0;
   }
   .sp-osd-error :global(.sp-osd-ico),
   .sp-osd-error .sp-osd-text {
@@ -1133,10 +1139,6 @@
       border-top: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
       padding-top: 0;
     }
-  }
-  .sp-panel :global(button:hover),
-  .sp-panel :global(input:hover) {
-    scale: 1 !important;
   }
 
   .sp-head {
@@ -1182,7 +1184,7 @@
     font-size: 1.15rem;
     font-weight: 600;
     padding: 0.15rem 0.55rem;
-    border-radius: 0.3rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: var(--dark-color-very-light);
     color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.68));
     flex-shrink: 0;
@@ -1219,35 +1221,7 @@
     flex-shrink: 0;
   }
   .sp-icon-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 3rem;
-    height: 3rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.72);
-    cursor: pointer;
-    transition: background-color 0.12s ease, color 0.12s ease;
-  }
-  .sp-icon-btn.active {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  @media (hover: hover) {
-    .sp-icon-btn:hover:not(:disabled) {
-      background: hsla(var(--white-color-hsl), 0.08);
-      color: hsl(var(--white-color-hsl));
-    }
-    .sp-icon-btn.sp-icon-danger:hover:not(:disabled) {
-      background: var(--danger-surface-strong);
-      color: var(--danger-ink);
-    }
-  }
-  .sp-icon-btn:disabled {
-    opacity: 0.4;
-    cursor: default;
+    --ui-btn-height: 3rem;
   }
 
   .sp-inline-form {
@@ -1267,17 +1241,11 @@
   .sp-inline-input {
     flex: 1;
     min-width: 0;
-    height: 3.2rem;
+    --ui-input-height: 3.2rem;
     font-size: 1.25rem;
-    background-color: var(--dark-color) !important;
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.12) !important;
-    transition: border-color 0.14s ease;
-  }
-  .sp-inline-input:focus {
-    border-color: hsla(var(--white-color-hsl), 0.3) !important;
   }
   .sp-inline-input.is-invalid {
-    border-color: var(--danger-ink) !important;
+    border-color: var(--danger-ink);
   }
   .sp-inline-error {
     font-size: 1.15rem;
@@ -1285,22 +1253,11 @@
     color: var(--danger-ink);
   }
   .sp-inline-btn {
-    width: auto;
-    height: 3.2rem;
-    padding: 0 1.1rem;
-    font-size: 1.2rem;
-    font-weight: 600;
+    --ui-btn-height: 3.2rem;
+    --ui-btn-px: 1.1rem;
+    --ui-btn-font-size: 1.2rem;
+    --ui-btn-font-weight: 600;
     flex-shrink: 0;
-    border: 0 !important;
-    transition: background-color 0.14s ease, color 0.14s ease;
-  }
-  .sp-inline-btn.is-ready {
-    background: var(--gray-color-light) !important;
-    color: hsl(var(--white-color-hsl)) !important;
-  }
-  .sp-inline-btn:disabled {
-    opacity: 0.45;
-    cursor: default;
   }
 
   .sp-match-banner {
@@ -1329,29 +1286,14 @@
     color: hsl(var(--white-color-hsl));
   }
   .sp-match-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    height: 2.8rem;
-    padding: 0 1rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0;
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-    font-size: 1.2rem;
-    font-weight: 600;
-    cursor: pointer;
+    --ui-btn-height: 2.8rem;
+    --ui-btn-px: 1rem;
+    --ui-btn-gap: 0.4rem;
+    --ui-btn-font-size: 1.2rem;
+    --ui-btn-font-weight: 600;
     flex-shrink: 0;
   }
-  @media (hover: hover) {
-    .sp-match-btn:hover:not(:disabled) {
-      background-image: linear-gradient(hsla(var(--white-color-hsl), 0.1), hsla(var(--white-color-hsl), 0.1));
-    }
-  }
-  .sp-match-btn:disabled,
-  .sp-peer-open:disabled,
   .sp-playlist-item:disabled,
-  .sp-playlist-del:disabled,
   .sp-lib-row:disabled {
     opacity: 0.45;
     cursor: default;
@@ -1383,7 +1325,7 @@
     font-size: 1.15rem;
     font-weight: 600;
     padding: 0.15rem 0.6rem;
-    border-radius: 0.3rem;
+    border-radius: var(--base-border-radius, 0.4rem);
   }
   .sp-ready-summary.all-ready {
     background: hsla(var(--completed-hsl), 0.16);
@@ -1454,7 +1396,7 @@
     font-size: 1.1rem;
     font-weight: 600;
     padding: 0.1rem 0.5rem;
-    border-radius: 0.3rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     flex-shrink: 0;
     line-height: 1.35;
   }
@@ -1463,8 +1405,14 @@
     color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.65));
   }
   .sp-tag-blue {
-    background: hsla(var(--tertiary-color-hsl), 0.18);
-    color: var(--tertiary-color-very-light);
+    background: hsla(var(--white-color-hsl), 0.14);
+    color: var(--current-color);
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .sp-tag-blue {
+      background: color-mix(in srgb, var(--current-color) 20%, transparent);
+      color: color-mix(in srgb, var(--current-color) 55%, hsl(var(--white-color-hsl)));
+    }
   }
   .sp-tag-warn {
     background: hsla(var(--warning-color-hsl), 0.18);
@@ -1472,21 +1420,11 @@
   }
   .sp-peer-open {
     margin-left: auto;
-    height: 2.6rem;
-    padding: 0 0.8rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light);
-    color: hsl(var(--white-color-hsl));
-    font-size: 1.15rem;
-    font-weight: 600;
-    cursor: pointer;
+    --ui-btn-height: 2.6rem;
+    --ui-btn-px: 0.8rem;
+    --ui-btn-font-size: 1.15rem;
+    --ui-btn-font-weight: 600;
     flex-shrink: 0;
-  }
-  @media (hover: hover) {
-    .sp-peer-open:hover:not(:disabled) {
-      background: var(--gray-color-light);
-    }
   }
   .sp-member-file-row {
     display: flex;
@@ -1515,7 +1453,7 @@
     flex-shrink: 0;
   }
   .sp-playlist.drop-active {
-    background: hsla(var(--tertiary-color-hsl), 0.12);
+    background: var(--surface-subtle-hover);
   }
   .sp-playlist-toggle {
     width: 100%;
@@ -1594,23 +1532,8 @@
     flex-shrink: 0;
   }
   .sp-playlist-del {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 2.8rem;
-    height: 2.8rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: transparent;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.55));
-    cursor: pointer;
+    --ui-btn-height: 2.8rem;
     flex-shrink: 0;
-  }
-  @media (hover: hover) {
-    .sp-playlist-del:hover:not(:disabled) {
-      color: var(--danger-ink);
-      background: var(--danger-surface-strong);
-    }
   }
   .sp-playlist-empty {
     font-size: 1.2rem;
@@ -1625,20 +1548,12 @@
   .sp-playlist-input {
     flex: 1;
     min-width: 0;
-    height: 3.2rem;
+    --ui-input-height: 3.2rem;
     font-size: 1.2rem;
-    background-color: var(--dark-color) !important;
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.12) !important;
-    transition: border-color 0.14s ease;
-  }
-  .sp-playlist-input:focus {
-    border-color: hsla(var(--white-color-hsl), 0.3) !important;
   }
   .sp-playlist-add-btn {
-    width: 3.2rem;
-    height: 3.2rem;
-    background: var(--dark-color-very-light);
-    border: 0;
+    --ui-btn-height: 3.2rem;
+    flex-shrink: 0;
   }
 
   /* Inline library picker sheet */
@@ -1665,15 +1580,9 @@
   .sp-lib-search {
     flex: 1;
     min-width: 0;
-    height: 3.2rem;
+    --ui-input-height: 3.2rem;
     padding-left: 2.9rem;
     font-size: 1.2rem;
-    background-color: var(--dark-color) !important;
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.12) !important;
-    transition: border-color 0.14s ease;
-  }
-  .sp-lib-search:focus {
-    border-color: hsla(var(--white-color-hsl), 0.3) !important;
   }
   .sp-library-list {
     max-height: 16rem;
@@ -1703,6 +1612,7 @@
   .sp-lib-title {
     font-size: 1.25rem;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
   }
   .sp-lib-sub {
     font-size: 1.15rem;
@@ -1715,29 +1625,12 @@
     padding-bottom: 0.6rem;
   }
   .sp-filter-group {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
+    padding: 0.2rem;
   }
   .sp-filter-btn {
-    border: 0;
-    background: transparent;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.6));
+    --ui-seg-height: 2.4rem;
+    padding: 0 0.65rem;
     font-size: 1.15rem;
-    font-weight: 600;
-    padding: 0.25rem 0.65rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    cursor: pointer;
-  }
-  @media (hover: hover) {
-    .sp-filter-btn:hover {
-      color: hsl(var(--white-color-hsl));
-      background: hsla(var(--white-color-hsl), 0.06);
-    }
-  }
-  .sp-filter-btn.active {
-    color: hsl(var(--white-color-hsl));
-    background: var(--gray-color-light);
   }
 
   .sp-log {
@@ -1817,64 +1710,25 @@
   }
   .sp-ready-toggle {
     flex: 1;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.6rem;
-    height: 3.6rem;
-    padding: 0 1.2rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0;
-    font-size: 1.3rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background-color 0.14s ease, color 0.14s ease;
-  }
-  .sp-ready-toggle.not-ready {
-    background: var(--dark-color-very-light);
-    color: hsl(var(--white-color-hsl));
+    --ui-btn-height: 3.6rem;
+    --ui-btn-px: 1.2rem;
+    --ui-btn-gap: 0.6rem;
+    --ui-btn-font-size: 1.3rem;
+    --ui-btn-font-weight: 600;
   }
   .sp-ready-toggle.is-ready {
     background: hsla(var(--completed-hsl), 0.16);
     color: var(--completed-color);
   }
-  .sp-ready-toggle:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
   .sp-action-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 3.6rem;
-    height: 3.6rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0;
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.82);
-    cursor: pointer;
+    --ui-btn-height: 3.6rem;
     flex-shrink: 0;
-    transition: background-color 0.12s ease, color 0.12s ease;
-  }
-  .sp-action-btn.active {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
   }
   @media (hover: hover) {
-    .sp-ready-toggle.not-ready:hover:not(:disabled) {
-      background: var(--gray-color-light);
-    }
     .sp-ready-toggle.is-ready:hover:not(:disabled) {
       background: hsla(var(--completed-hsl), 0.24);
+      color: var(--completed-color);
     }
-    .sp-action-btn:hover:not(:disabled) {
-      background: var(--gray-color-light);
-      color: hsl(var(--white-color-hsl));
-    }
-  }
-  .sp-action-btn:disabled {
-    opacity: 0.45;
-    cursor: default;
   }
 
   .sp-chat-form {
@@ -1883,51 +1737,14 @@
     gap: 0.65rem;
   }
   .sp-chat-input {
-    height: 3.6rem;
+    --ui-input-height: 3.6rem;
     flex: 1;
     min-width: 0;
     font-size: 1.3rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background-color: var(--dark-color) !important;
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.12) !important;
-    color: hsl(var(--white-color-hsl));
-  }
-  .sp-chat-input:focus {
-    border-color: hsla(var(--white-color-hsl), 0.3) !important;
   }
   .sp-send-btn {
-    width: 3.6rem;
-    height: 3.6rem;
-    padding: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    --ui-btn-height: 3.6rem;
     flex-shrink: 0;
-    background-color: var(--dark-color-very-light);
-    border: 0 !important;
-    color: hsla(var(--white-color-hsl), 0.72);
-    transition: background-color 0.14s ease, color 0.14s ease;
-  }
-  .sp-send-btn.is-ready {
-    background-color: var(--gray-color-light) !important;
-    color: hsl(var(--white-color-hsl)) !important;
-  }
-  .sp-send-btn:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  @media (hover: hover) {
-    :global(:root:not(.tv):not(.gamepad-nav)) .sp-inline-btn:hover:not(:disabled),
-    :global(:root:not(.tv):not(.gamepad-nav)) .sp-playlist-add-btn:hover:not(:disabled),
-    :global(:root:not(.tv):not(.gamepad-nav)) .sp-send-btn:hover:not(:disabled) {
-      background: var(--gray-color-light) !important;
-      color: hsl(var(--white-color-hsl)) !important;
-    }
-    :global(:root:not(.tv):not(.gamepad-nav)) .sp-inline-btn.is-ready:hover:not(:disabled),
-    :global(:root:not(.tv):not(.gamepad-nav)) .sp-send-btn.is-ready:hover:not(:disabled) {
-      background-color: var(--gray-color-light) !important;
-      background-image: linear-gradient(hsla(var(--white-color-hsl), 0.1), hsla(var(--white-color-hsl), 0.1)) !important;
-    }
   }
 
   /* Android Phone (:root.phone:not(.tv)) touch ergonomics, landscape/portrait safe areas, and log breathing room */
@@ -1963,22 +1780,35 @@
       min-height: 92px;
     }
   }
-  :global(:root.phone:not(.tv)) .sp-icon-btn {
-    width: 36px;
-    height: 36px;
+  :global(:root.phone:not(.tv)) .sp-icon-btn,
+  :global(:root.phone:not(.tv)) .sp-playlist-del,
+  :global(:root.phone:not(.tv)) .sp-playlist-add-btn {
+    --ui-btn-height: 36px;
   }
-  :global(:root.phone:not(.tv)) .sp-filter-btn,
+  :global(:root.phone:not(.tv)) .sp-filter-btn {
+    --ui-seg-height: 36px;
+    min-height: 36px;
+    font-size: 13px;
+  }
   :global(:root.phone:not(.tv)) .sp-match-btn,
   :global(:root.phone:not(.tv)) .sp-peer-open,
-  :global(:root.phone:not(.tv)) .sp-playlist-del,
+  :global(:root.phone:not(.tv)) .sp-inline-btn {
+    --ui-btn-height: 36px;
+    --ui-btn-font-size: 13px;
+  }
   :global(:root.phone:not(.tv)) .sp-playlist-toggle,
   :global(:root.phone:not(.tv)) .sp-playlist-item,
-  :global(:root.phone:not(.tv)) .sp-inline-btn,
+  :global(:root.phone:not(.tv)) .sp-lib-row,
   :global(:root.phone:not(.tv)) .sp-inline-input,
   :global(:root.phone:not(.tv)) .sp-playlist-input,
   :global(:root.phone:not(.tv)) .sp-lib-search {
     min-height: 36px;
     font-size: 13px;
+  }
+  :global(:root.phone:not(.tv)) .sp-inline-input,
+  :global(:root.phone:not(.tv)) .sp-playlist-input,
+  :global(:root.phone:not(.tv)) .sp-lib-search {
+    --ui-input-height: 36px;
   }
   :global(:root.phone:not(.tv)) .sp-footer {
     padding: 10px 12px max(10px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
@@ -1986,17 +1816,12 @@
   :global(:root.phone:not(.tv)) .sp-ready-toggle,
   :global(:root.phone:not(.tv)) .sp-action-btn,
   :global(:root.phone:not(.tv)) .sp-send-btn {
-    height: 42px !important;
-    min-height: 42px !important;
-  }
-  :global(:root.phone:not(.tv)) .sp-action-btn,
-  :global(:root.phone:not(.tv)) .sp-send-btn {
-    width: 42px;
+    --ui-btn-height: 42px;
   }
   :global(:root.phone:not(.tv)) .sp-chat-input {
-    height: 42px !important;
-    min-height: 42px !important;
-    font-size: 16px !important;
+    --ui-input-height: 42px;
+    min-height: 42px;
+    font-size: 16px;
   }
 
   /* Native Android TV focus treatments for Syncplay panel controls & list rows. */

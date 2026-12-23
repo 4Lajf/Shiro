@@ -15,7 +15,11 @@ bindings = [
 tag = "v1"
 new_sqlite_classes = ["WatchRoom"]
 
-# TURN fallback for Watch Together direct file sharing (hosted on Feral, see turn-server/README.md).
-# Shared HMAC secret lives in Cloudflare Worker secret `TURN_SECRET`.
+# TURN relay strategy for Watch Together direct file sharing (see turn-server/README.md):
+# - Primary (optional): Cloudflare Realtime TURN (1,000 GB/mo free global Anycast) when Worker
+#   secrets `CF_TURN_TOKEN_ID` + `CF_TURN_API_TOKEN` are set and within `CF_TURN_MONTHLY_CAP_GB` (950 GB/mo).
+# - Always-on fallback (and primary when CF keys aren't set / on error / over cap):
+#   Native C `coturn` on `lycoris-new` (`13.140.153.84:3478`), HMAC secret in `TURN_SECRET`.
 [vars]
-TURN_URLS = "turn:tethys.feralhosting.com:38478?transport=udp,turn:tethys.feralhosting.com:38478?transport=tcp"
+TURN_URLS = "turn:13.140.153.84:3478?transport=udp,turn:13.140.153.84:3478?transport=tcp"
+CF_TURN_MONTHLY_CAP_GB = "950"

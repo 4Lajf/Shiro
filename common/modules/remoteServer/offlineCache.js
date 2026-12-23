@@ -200,13 +200,16 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
   const partVideoPath = `${relVideoPath}.part`
   const controller = new AbortController()
   if (activeAborts.has(id)) return { ok: false, error: 'Already downloading' }
+  const displayName = String(meta.title || remoteEp.name || `Episode ${remoteEp.episode ?? ''}`).trim()
   activeAborts.set(id, controller)
   offlineDownloads.update((m) => ({
     ...m,
     [id]: {
       id,
       anilistId: Number(remoteEp.anilistId) || null,
-      name: remoteEp.name || `Episode ${remoteEp.episode}`,
+      episode: remoteEp.episode != null ? Number(remoteEp.episode) : null,
+      name: displayName,
+      title: meta.title || '',
       progress: 0,
       receivedBytes: 0,
       totalBytes: expectedBytes
@@ -239,7 +242,9 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
           [id]: {
             id,
             anilistId: Number(remoteEp.anilistId) || null,
-            name: remoteEp.name || `Episode ${remoteEp.episode}`,
+            episode: remoteEp.episode != null ? Number(remoteEp.episode) : null,
+            name: displayName,
+            title: meta.title || '',
             progress: tot > 0 ? Math.min(1, rec / tot) : 0,
             receivedBytes: rec,
             totalBytes: tot
@@ -319,7 +324,9 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
           [id]: {
             id,
             anilistId: Number(remoteEp.anilistId) || null,
-            name: remoteEp.name || `Episode ${remoteEp.episode}`,
+            episode: remoteEp.episode != null ? Number(remoteEp.episode) : null,
+            name: displayName,
+            title: meta.title || '',
             progress: totalBytes > 0 ? Math.min(1, receivedBytes / totalBytes) : 0,
             receivedBytes,
             totalBytes
@@ -412,7 +419,7 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
       throw abortErr
     }
     await enforceOfflineStorageCap(id)
-    toast.success('Saved for offline viewing', { description: record.name })
+    toast.success('Saved for offline viewing', { description: record.title || record.name })
     return { ok: true, record }
   } catch (err) {
     if (activeAborts.get(id) === controller) {

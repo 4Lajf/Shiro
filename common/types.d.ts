@@ -120,6 +120,7 @@ declare global {
       hideStatusBar: () => void
       showStatusBar: () => void
       setSystemStyle: (style: 'LIGHT' | 'DARK') => void
+      setThemeBackground: (preset: 'default-dark' | 'default-amoled', backgroundColor?: string) => void
       requestFileAccess: () => Promise<{ granted: boolean; error?: string | null }>
       launchExternal: (url: string) => Promise<void>
       discoverRemoteServers: (timeoutMs?: number) => Promise<any[]>
@@ -147,6 +148,7 @@ declare global {
       setDoH: (url: string) => void
       getAngle: () => Promise<string>
       setAngle: (angle: any) => void
+      setTheme: (preset: 'default-dark' | 'default-amoled', backgroundColor?: string) => void
       isMinimized: () => Promise<boolean>
       isFullScreen: () => Promise<boolean>
       onMinimize: (callback: (isMinimized: boolean) => void) => void

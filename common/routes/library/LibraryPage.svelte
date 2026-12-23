@@ -13,15 +13,16 @@
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
   import { modal, sidePanelClose, page, registerBackOverlay } from '@/modules/navigation.js'
   import { overridesPanelOpen, overridesFocusId } from '@/modules/seasonal/overridesPanel.js'
-  import { seasonalSettings, updateSeasonalSettings } from '@/modules/seasonal/index.js'
+  import { seasonalSettings } from '@/modules/seasonal/index.js'
   import { openWindow } from '@/modules/lib/dpadNavigate.js'
   import { isElementShown } from '@/modules/lib/windowFocus.js'
-  import { closedPopover } from '@/modules/lib/popover.js'
+  import { popover, closedPopover } from '@/modules/lib/popover.js'
   import { portal } from '@/modules/lib/contextMenu.js'
+  import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
-  import { scrimFade, drawerSlide, smoothSlide } from '@/modules/motion.js'
-  import { remoteServerEnabled, remoteServerCanDownload, remoteServerLabel, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
+  import { scrimFade, drawerSlide, smoothSlide, popoverPop } from '@/modules/motion.js'
+  import { remoteServerEnabled, remoteServerCanDownload, remoteServerLabel, remoteEpisodesByMedia, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
   import { chooseDownloadTarget } from '@/modules/remoteServer/downloadTarget.js'
   import { offlineEpisodes, isOfflineCacheSupported } from '@/modules/remoteServer/offlineCache.js'
   import RemoteStatusBanner from '@/components/RemoteStatusBanner.svelte'
@@ -66,7 +67,6 @@
     applyFrozenOrder,
     defaultSortAsc,
     defaultTabSort,
-    mapLibrarySortToCatchUp,
     compareLibraryCards
   } from '@/modules/library/index.js'
   import StatusTabs from '@/routes/library/components/StatusTabs.svelte'
@@ -195,6 +195,8 @@
   let genreFilter = restoredView?.genreFilter || ''
   let yearFilter = restoredView?.yearFilter || ''
   let offlineOnly = !!restoredView?.offlineOnly
+  /** @type {'all' | 'this_device' | 'remote'} */
+  let deviceFilter = restoredView?.deviceFilter || 'all'
   let filtersBarOpen = false
   let filterSheetOpen = false
   let moreSheetOpen = false
@@ -241,6 +243,33 @@
   /** @type {HTMLElement | null} */
   let filterBtnEl = null
   /** @type {HTMLElement | null} */
+  let filterPopoverEl = null
+  function closeDesktopFilters ({ outside = false } = {}) {
+    if (!filtersBarOpen) return
+    filtersBarOpen = false
+    if (!outside) {
+      const gamepadMode = typeof document !== 'undefined' && document.documentElement?.classList?.contains('gamepad-nav')
+      if (SUPPORTS.isTV || gamepadMode) tick().then(() => filterBtnEl?.focus?.({ preventScroll: true }))
+    }
+  }
+  function toggleDesktopFilters () {
+    filtersBarOpen = !filtersBarOpen
+    if (filtersBarOpen) {
+      const gamepadMode = typeof document !== 'undefined' && document.documentElement?.classList?.contains('gamepad-nav')
+      if (SUPPORTS.isTV || gamepadMode) {
+        tick().then(() => {
+          const first = filterPopoverEl?.querySelector('button:not([disabled]), input:not([disabled])')
+          if (first instanceof HTMLElement) first.focus({ preventScroll: true })
+        })
+      }
+    }
+  }
+  function toggleDownloadedQuick () {
+    thawOrder()
+    if (availability === 'all') chooseAvailability('downloaded')
+    else chooseAvailability('all')
+  }
+  /** @type {HTMLElement | null} */
   let tryAgainBtnEl = null
   /** @type {HTMLElement | null} */
   let onboardingPrimaryEl = null
@@ -259,6 +288,7 @@
     hasLeftPage = true
     filterSheetOpen = false
     moreSheetOpen = false
+    filtersBarOpen = false
     // Snapshot the current view (including Continue Watching scope, scroll, and open show) only when leaving directly to the Player.
     armReturnView(!listSource && nextPage === page.PLAYER
       ? {
@@ -271,6 +301,7 @@
           sortCustomized,
           availability,
           offlineOnly,
+          deviceFilter,
           formatFilter,
           genreFilter,
           yearFilter,
@@ -314,6 +345,7 @@
     yearFilter = nextState.yearFilter
     noteFilter = nextState.noteFilter
     offlineOnly = nextState.offlineOnly
+    deviceFilter = nextState.deviceFilter || 'all'
     searchText = nextState.searchText
     libraryRequest.value = null
   }
@@ -426,12 +458,6 @@
     ensureInitialTab()
   }
 
-  function syncWatchingSortPref (key) {
-    if (listSource || activeStatus !== 'CURRENT') return
-    const mapped = mapLibrarySortToCatchUp(key)
-    if (mapped) updateSeasonalSettings({ catchUpSort: mapped })
-  }
-
   function selectStatus (statusKey) {
     activeStatus = statusKey
     selectedMediaId = null
@@ -448,6 +474,7 @@
     if ($phoneLayout) {
       availability = 'all'
       offlineOnly = false
+      deviceFilter = 'all'
       if (selectMode) {
         checked = new Set()
         lastChecked = null
@@ -490,6 +517,7 @@
     yearFilter = ''
     noteFilter = 'all'
     offlineOnly = false
+    deviceFilter = 'all'
     thawOrder()
   }
 
@@ -621,23 +649,14 @@
     const tabDef = defaultTabSort(activeStatus, listSource ? 'recent' : seasonalSettings.value?.catchUpSort)
     sortCustomized = sortKey !== tabDef.key || sortAsc !== tabDef.asc
   }
-  // Choosing a sort from the Filters bar or phone Sort & Filter sheet persists Home's Continue Watching preference on Watching.
+  // Choosing a sort from the inline dropdown or phone Sort & Filter sheet updates the Library view only.
   function selectSortKey (key) {
     thawOrder()
-    const savedAsWatchingDefault = activeStatus === 'CURRENT' && !listSource && !!mapLibrarySortToCatchUp(key)
-    if (sortKey === key) {
-      if (savedAsWatchingDefault && sortAsc === defaultSortAsc(key)) {
-        syncWatchingSortPref(key)
-        sortCustomized = false
-      }
-      return
-    }
-    if (savedAsWatchingDefault) syncWatchingSortPref(key)
+    if (sortKey === key) return
     sortKey = key
     sortAsc = defaultSortAsc(key)
-    // A Watching sort saved as the Home/Watching default or returning to the tab's own default should not stay marked custom.
     const tabDef = defaultTabSort(activeStatus, listSource ? 'recent' : seasonalSettings.value?.catchUpSort)
-    sortCustomized = !savedAsWatchingDefault && (key !== tabDef.key || sortAsc !== tabDef.asc)
+    sortCustomized = key !== tabDef.key || sortAsc !== tabDef.asc
   }
   function toggleSortDir () {
     thawOrder()
@@ -711,7 +730,7 @@
   // Reset scroll, frozen order, and mobile chunk count when changing tab, search query, facets, or sort order.
   let lastViewKey = ''
   $: {
-    const nextViewKey = `${activeStatus}|${searchText}|${noteFilter}|${availability}|${behindOnly}|${finishedOnly}|${formatFilter}|${genreFilter}|${yearFilter}|${offlineOnly}|${sortKey}|${sortAsc}`
+    const nextViewKey = `${activeStatus}|${searchText}|${noteFilter}|${availability}|${deviceFilter}|${behindOnly}|${finishedOnly}|${formatFilter}|${genreFilter}|${yearFilter}|${offlineOnly}|${sortKey}|${sortAsc}`
     if (nextViewKey !== lastViewKey) {
       const wasInitial = lastViewKey === ''
       lastViewKey = nextViewKey
@@ -924,6 +943,14 @@
   })()
   $: offlineMediaIds = new Set(offlineEpisodesByMedia.keys())
   $: if (offlineOnly && !offlineMediaIds.size) offlineOnly = false
+  $: remoteMediaIds = $remoteServerEnabled
+    ? new Set([...($remoteEpisodesByMedia || new Map()).keys()].map(Number).filter((n) => Number.isFinite(n) && n > 0))
+    : new Set()
+  $: if (deviceFilter === 'remote' && !$remoteServerEnabled) deviceFilter = 'all'
+  $: if (deviceFilter === 'this_device' && SUPPORTS.isTV) deviceFilter = 'all'
+  $: activeDeviceLabel = deviceFilter === 'remote'
+    ? `On ${$remoteServerLabel || 'PC'}`
+    : (deviceFilter === 'this_device' ? 'On this device' : '')
 
   // Always scoped to the active status tab so tab counts, header counts, and hidden-row recovery reconcile cleanly.
   $: tabCards = cards
@@ -946,8 +973,8 @@
   $: notedCards = noteFilter === 'all' ? tabCards : tabCards.filter((c) => matchesNoteFilter(cardMeta.get(c.media.id), noteFilter))
   $: facetedCards = filterByLibraryFacets(
     notedCards,
-    { availability, offlineOnly, behindOnly, finishedOnly, format: formatFilter, genre: genreFilter, year: yearFilter },
-    { offlineMediaIds, isTV: SUPPORTS.isTV }
+    { availability, deviceFilter, offlineOnly, behindOnly, finishedOnly, format: formatFilter, genre: genreFilter, year: yearFilter },
+    { offlineMediaIds, remoteMediaIds, isTV: SUPPORTS.isTV }
   )
   /** A press on the chosen chip goes back to All. @param {string} value */
   function chooseNoteFilter (value) {
@@ -961,24 +988,46 @@
       : (noteFilter.startsWith('label:') ? (tabNotes.find((n) => `label:${n.key}` === noteFilter)?.label || 'Note') : '')
 
   $: isContinueWatchingActive = activeStatus === 'CURRENT' && behindOnly && finishedOnly
+  $: showInlineBehindToggle = activeStatus === 'PAUSED' || activeStatus === 'REPEATING'
   $: activeFacetCount = (!SUPPORTS.isTV && availability !== 'all' ? 1 : 0)
+    + (deviceFilter !== 'all' ? 1 : 0)
     + (isContinueWatchingActive ? 1 : ((behindOnly ? 1 : 0) + (finishedOnly ? 1 : 0)))
     + (formatFilter ? 1 : 0)
     + (genreFilter ? 1 : 0)
     + (yearFilter ? 1 : 0)
     + ($phoneLayout && offlineOnly ? 1 : 0)
     + ($phoneLayout && noteFilter !== 'all' ? 1 : 0)
-  $: hasAnyFilter = !!(searchText.trim() || noteFilter !== 'all' || (!SUPPORTS.isTV && availability !== 'all') || behindOnly || finishedOnly || formatFilter || genreFilter || yearFilter || offlineOnly)
-  $: isContinueWatchingOnlyFilter = isContinueWatchingActive && !searchText.trim() && !formatFilter && !genreFilter && !yearFilter && noteFilter === 'all' && availability === 'all' && !offlineOnly
+  // Secondary filters controlled inside the desktop/TV Filters popover (inline Sort, Continue Watching / Episodes left, and Downloaded/Remote stay visible on the main bar).
+  $: desktopSecondaryCount = ((!isContinueWatchingActive && ((behindOnly && !showInlineBehindToggle) ? 1 : 0)) + (!isContinueWatchingActive && finishedOnly ? 1 : 0))
+    + (!SUPPORTS.isTV && availability === 'not_downloaded' ? 1 : 0)
+    + (!SUPPORTS.isTV && deviceFilter !== 'all' ? 1 : 0)
+    + (isOfflineCacheSupported() && offlineMediaIds.size > 0 && offlineOnly ? 1 : 0)
+    + (formatFilter ? 1 : 0)
+    + (genreFilter ? 1 : 0)
+    + (yearFilter ? 1 : 0)
+    + (noteFilter !== 'all' ? 1 : 0)
+  $: hasAnyFilter = !!(searchText.trim() || noteFilter !== 'all' || (!SUPPORTS.isTV && availability !== 'all') || deviceFilter !== 'all' || behindOnly || finishedOnly || formatFilter || genreFilter || yearFilter || offlineOnly)
+  $: isContinueWatchingOnlyFilter = isContinueWatchingActive && !searchText.trim() && !formatFilter && !genreFilter && !yearFilter && noteFilter === 'all' && availability === 'all' && deviceFilter === 'all' && !offlineOnly
   function clearBehindOnly () { behindOnly = false; thawOrder(); restoreFilterFocusIfTV() }
   function clearFinishedOnly () { finishedOnly = false; thawOrder(); restoreFilterFocusIfTV() }
   function clearContinueWatchingScope () { behindOnly = false; finishedOnly = false; thawOrder(); restoreFilterFocusIfTV() }
   function clearAvailability () { availability = 'all'; thawOrder(); restoreFilterFocusIfTV() }
   function clearOfflineOnly () { offlineOnly = false; thawOrder(); restoreFilterFocusIfTV() }
+  function clearDeviceFilter () { deviceFilter = 'all'; thawOrder(); restoreFilterFocusIfTV() }
+  function chooseDeviceFilter (/** @type {'all' | 'this_device' | 'remote'} */ next) {
+    thawOrder()
+    deviceFilter = next
+    if ((next === 'remote' || next === 'this_device') && availability === 'not_downloaded') availability = 'all'
+  }
+  function toggleRemoteDeviceQuick () {
+    thawOrder()
+    deviceFilter = deviceFilter === 'remote' ? 'all' : 'remote'
+  }
   function chooseAvailability (/** @type {'all' | 'downloaded' | 'not_downloaded'} */ next) {
     thawOrder()
     availability = next
     if (next === 'not_downloaded' && offlineOnly) offlineOnly = false
+    if (next === 'not_downloaded' && deviceFilter !== 'all') deviceFilter = 'all'
   }
   function toggleOfflineOnly () {
     thawOrder()
@@ -1013,26 +1062,17 @@
   })()
   // On desktop/TV skip the Sort chip for column sorts so clicking a column header never spawns a chip row that shifts the table.
   $: showSortChip = !isDefaultSort && ($phoneLayout || !isColumnSort)
-  $: savedCatchUpSort = ($seasonalSettings?.catchUpSort === 'ready' ? 'recent' : $seasonalSettings?.catchUpSort) || 'recent'
-  $: mappedCatchUpSort = mapLibrarySortToCatchUp(sortKey)
-  $: sortAppliesToHome = activeStatus === 'CURRENT' && !listSource && !!mappedCatchUpSort && sortAsc === defaultSortAsc(sortKey) && mappedCatchUpSort === savedCatchUpSort
-  $: canSyncSortToHome = activeStatus === 'CURRENT' && !listSource && !!mappedCatchUpSort && sortAsc === defaultSortAsc(sortKey) && mappedCatchUpSort !== savedCatchUpSort
-  function applyCurrentSortToHome (e) {
-    if (!canSyncSortToHome) return
-    const fallbackTarget = e?.currentTarget?.closest?.('.facet-sort-group, .m-sheet-head-actions')?.querySelector?.('.facet-dir-btn, .m-dir-btn') || filterBtnEl
-    let matchesFocusVisible = false
-    try { matchesFocusVisible = !!e?.currentTarget?.matches?.(':focus-visible') } catch {}
-    const gamepadMode = typeof document !== 'undefined' && document.documentElement?.classList?.contains('gamepad-nav')
-    const moveFocus = SUPPORTS.isTV || gamepadMode || e?.detail === 0 || matchesFocusVisible
-    syncWatchingSortPref(sortKey)
-    sortCustomized = false
-    if (moveFocus) {
-      tick().then(() => {
-        if (fallbackTarget instanceof HTMLElement && fallbackTarget.isConnected) fallbackTarget.focus()
-        else restoreFilterFocusIfTV()
-      })
-    }
-  }
+
+  $: desktopSecondaryChips = [
+    ...(!isContinueWatchingActive && behindOnly && !showInlineBehindToggle ? [{ id: 'behind', label: 'Episodes left', clear: clearBehindOnly }] : []),
+    ...(!isContinueWatchingActive && finishedOnly ? [{ id: 'finished', label: 'Not airing', clear: clearFinishedOnly }] : []),
+    ...(!SUPPORTS.isTV && deviceFilter !== 'all' ? [{ id: 'device', label: activeDeviceLabel, clear: clearDeviceFilter }] : []),
+    ...(isOfflineCacheSupported() && offlineMediaIds.size > 0 && offlineOnly ? [{ id: 'offline', label: 'Saved on this device', clear: clearOfflineOnly }] : []),
+    ...(formatFilter ? [{ id: 'format', label: formatMap[formatFilter] || formatFilter, clear: clearFormatFilter }] : []),
+    ...(genreFilter ? [{ id: 'genre', label: genreFilter, clear: clearGenreFilter }] : []),
+    ...(yearFilter ? [{ id: 'year', label: yearFilter, clear: clearYearFilter }] : []),
+    ...(noteFilter !== 'all' ? [{ id: 'note', label: `Note: ${activeNoteLabel}`, clear: clearNoteFilter }] : [])
+  ]
 
   $: activeFilterChips = [
     ...(showSortChip ? [{ id: 'sort', label: sortChipLabel, clear: resetSortToTabDefault }] : []),
@@ -1043,6 +1083,7 @@
           ...(finishedOnly ? [{ id: 'finished', label: 'Not airing', clear: clearFinishedOnly }] : [])
         ]),
     ...(!SUPPORTS.isTV && availability !== 'all' ? [{ id: 'availability', label: availability === 'downloaded' ? 'Downloaded' : 'Not downloaded', clear: clearAvailability }] : []),
+    ...(deviceFilter !== 'all' ? [{ id: 'device', label: activeDeviceLabel, clear: clearDeviceFilter }] : []),
     ...($phoneLayout && offlineOnly ? [{ id: 'offline', label: 'Saved on this device', clear: clearOfflineOnly }] : []),
     ...(formatFilter ? [{ id: 'format', label: formatMap[formatFilter] || formatFilter, clear: clearFormatFilter }] : []),
     ...(genreFilter ? [{ id: 'genre', label: genreFilter, clear: clearGenreFilter }] : []),
@@ -1516,19 +1557,19 @@
           <div class='m-header-actions'>
             <button
               type='button'
-              class='m-head-btn'
+              class='ui-btn ui-btn-quiet ui-btn-icon m-head-btn'
               class:is-active={activeFacetCount > 0 || !isDefaultSort}
               aria-label='Sort and filter'
               on:click={() => { filterSheetOpen = true }}
             >
               <SlidersHorizontal size='17' strokeWidth='2.1' />
               {#if activeFacetCount > 0}
-                <span class='m-head-badge'>{activeFacetCount}</span>
+                <span class='m-head-badge position-absolute'>{activeFacetCount}</span>
               {/if}
             </button>
             <button
               type='button'
-              class='m-head-btn'
+              class='ui-btn ui-btn-quiet ui-btn-icon m-head-btn'
               aria-label='Downloads'
               on:click={() => { drawerRequest.value = {} }}
             >
@@ -1536,7 +1577,7 @@
             </button>
             <button
               type='button'
-              class='m-head-btn'
+              class='ui-btn ui-btn-quiet ui-btn-icon m-head-btn'
               aria-label='More library actions'
               on:click={() => { moreSheetOpen = true }}
             >
@@ -1564,7 +1605,7 @@
               on:input={() => thawOrder()}
             />
             {#if searchText && !loadingLists && !listsError}
-              <button type='button' class='m-search-clear' aria-label='Clear search' on:click|stopPropagation={() => { thawOrder(); searchText = '' }}>
+              <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon m-search-clear' aria-label='Clear search' on:click|stopPropagation={() => { thawOrder(); searchText = '' }}>
                 <X size='15' strokeWidth='2.4' />
               </button>
             {/if}
@@ -1577,51 +1618,100 @@
       {/if}
     </header>
   {:else}
-    <!-- Desktop and TV toolbar: title, status tabs, filters toggle, random, search, refresh (Sort lives in Filters bar + table headers so tabs never clip at 1280px). -->
-    <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-15={!SUPPORTS.isAndroid && $status.match(/offline/i)}>
-      <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Library</h2>
+    <!-- Desktop and TV single-row toolbar: title, status tabs, inline sort + high-frequency toggles, Filters popover trigger, search, random, and refresh. -->
+    <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!SUPPORTS.isAndroid && !SUPPORTS.isWebOS && !$status.match(/offline/i)} class:pt-15={SUPPORTS.isAndroid || SUPPORTS.isWebOS || $status.match(/offline/i)}>
+      <h2 class='m-0 font-weight-bold font-size-22 flex-shrink-0 lib-heading'>Library</h2>
       {#if canAccessLibrary() && !isEmptyOnboarding}
         <div class='tabs-slot flex-1 mw-0'>
-          {#if canAccessLibrary() && !loadingLists && !listsError}
+          {#if !loadingLists && !listsError}
             <StatusTabs {buckets} active={activeStatus} onSelect={selectStatus} />
           {/if}
         </div>
-        <div class='d-flex align-items-center flex-shrink-0 toolbar-actions' style='gap: 0.65rem;'>
-          {#if canAccessLibrary() && !loadingLists && !listsError}
+        {#if !loadingLists && !listsError}
+          <div class='lib-inline-filters d-flex align-items-center flex-shrink-0'>
+            <div class='d-flex align-items-center facet-sort-group'>
+              <SelectMenu
+                variant='control'
+                class='control bg-dark-light facet-select lib-sort-select'
+                label='Sort'
+                options={sortChoices}
+                value={sortKey}
+                on:change={(e) => selectSortKey(/** @type {SortKey} */ (e.detail))}
+              />
+              <button
+                type='button'
+                class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0 lib-toolbar-btn lib-dir-btn'
+                aria-label={`Reverse sort direction (${sortDirectionLabel(sortKey, sortAsc)})`}
+                title={sortDirectionLabel(sortKey, sortAsc)}
+                on:click={toggleSortDir}
+              >
+                <ArrowUpDown size='1.45rem' />
+              </button>
+            </div>
+
+            {#if activeStatus === 'CURRENT'}
+              <button
+                type='button'
+                class='ui-tab avail-tab'
+                class:active={isContinueWatchingActive}
+                aria-pressed={isContinueWatchingActive}
+                title='Shows with episodes left that are not currently airing'
+                on:click={toggleContinueWatching}
+              >Continue Watching</button>
+            {:else if showInlineBehindToggle}
+              <button
+                type='button'
+                class='ui-tab avail-tab'
+                class:active={behindOnly}
+                aria-pressed={behindOnly}
+                on:click={toggleBehindOnly}
+              >Episodes left</button>
+            {/if}
+
+            {#if !SUPPORTS.isTV}
+              <button
+                type='button'
+                class='ui-tab avail-tab'
+                class:active={availability !== 'all'}
+                aria-pressed={availability !== 'all'}
+                title={availability === 'not_downloaded' ? 'Showing not downloaded (click to clear)' : 'Show downloaded shows only'}
+                on:click={toggleDownloadedQuick}
+              >{availability === 'not_downloaded' ? 'Not downloaded' : 'Downloaded'}</button>
+            {:else if $remoteServerEnabled}
+              <button
+                type='button'
+                class='ui-tab avail-tab'
+                class:active={deviceFilter === 'remote'}
+                aria-pressed={deviceFilter === 'remote'}
+                title={`Show only anime with files saved on ${$remoteServerLabel || 'PC'}`}
+                on:click={toggleRemoteDeviceQuick}
+              >{$remoteServerLabel || 'PC'}</button>
+            {/if}
+
             <button
               type='button'
               bind:this={filterBtnEl}
               class='ui-btn ui-btn-quiet flex-shrink-0 lib-toolbar-btn lib-filter-btn'
-              class:is-open={filtersBarOpen || activeFacetCount > 0 || showSortChip}
+              class:is-open={filtersBarOpen || desktopSecondaryCount > 0}
               aria-expanded={filtersBarOpen}
-              title='Sort and filter'
-              on:click={() => { filtersBarOpen = !filtersBarOpen }}
+              aria-haspopup='dialog'
+              title='More filters (format, genre, year, notes)'
+              on:click={toggleDesktopFilters}
             >
-              <SlidersHorizontal size='1.5rem' />
+              <SlidersHorizontal size='1.45rem' />
               <span>Filters</span>
-              {#if !filtersBarOpen && !isColumnSort}
-                <span class='lib-filter-sort'>· {activeSortLabel}</span>
-              {/if}
-              {#if activeFacetCount > 0}
-                <span class='lib-filter-count'>{activeFacetCount}</span>
+              {#if desktopSecondaryCount > 0}
+                <span class='lib-filter-count'>{desktopSecondaryCount}</span>
               {/if}
             </button>
-          {/if}
-          <button
-            type='button'
-            class='ui-btn ui-btn-quiet flex-shrink-0 lib-toolbar-btn lib-random-btn'
-            title='Pick a random anime from this tab'
-            disabled={!filteredCards.length}
-            on:click={pickRandomAnime}
-          >
-            <Shuffle size='1.5rem' />
-            <span>Random</span>
-          </button>
+          </div>
+        {/if}
+        <div class='d-flex align-items-center flex-shrink-0 toolbar-actions'>
           <div class='input-group filter-input flex-shrink-0'>
-            <Search size='1.6rem' strokeWidth='2.3' class='position-absolute z-10 lib-search-icon pointer-events-none' />
+            <Search size='1.55rem' strokeWidth='2.3' class='position-absolute z-10 lib-search-icon pointer-events-none' />
             <input
               type='search'
-              class='form-control lib-search-input text-truncate'
+              class='ui-input lib-search-input text-truncate'
               autocomplete='off'
               spellcheck='false'
               data-option='search'
@@ -1630,6 +1720,16 @@
               bind:value={searchText}
               on:input={() => thawOrder()} />
           </div>
+          <button
+            type='button'
+            class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0 lib-toolbar-btn lib-random-btn'
+            aria-label='Pick a random anime from this tab'
+            title='Pick a random anime from this tab'
+            disabled={!filteredCards.length}
+            on:click={pickRandomAnime}
+          >
+            <Shuffle size='1.5rem' />
+          </button>
           <button
             type='button'
             class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0 lib-toolbar-btn lib-refresh-btn'
@@ -1649,142 +1749,180 @@
       {/if}
     </div>
 
-    {#if filtersBarOpen && !isEmptyOnboarding && canAccessLibrary() && !loadingLists && !listsError}
-      <div class='desktop-facets px-20 pb-10 flex-shrink-0 d-flex align-items-center flex-wrap' transition:smoothSlide|local={{ duration: 190 }}>
-        <div class='d-flex align-items-center facet-sort-group'>
-          <SelectMenu
-            variant='control'
-            class='control bg-dark-light facet-select'
-            label='Sort'
-            options={sortChoices}
-            value={sortKey}
-            on:change={(e) => selectSortKey(/** @type {SortKey} */ (e.detail))}
-          />
-          <button data-focus-tier='pill'
-            type='button'
-            class='form-control control pointer text-nowrap avail-tab d-inline-flex align-items-center facet-dir-btn'
-            title='Reverse sort direction'
-            on:click={toggleSortDir}
-          >
-            <ArrowUpDown size='1.4rem' />
-            <span>{sortDirectionLabel(sortKey, sortAsc)}</span>
-          </button>
-          {#if sortAppliesToHome}
-            <span class='facet-home-hint'>Also sets Continue Watching order on Home</span>
-          {:else if canSyncSortToHome}
-            <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm text-muted facet-home-sync' on:click={applyCurrentSortToHome}>Use on Home</button>
-          {/if}
+    {#if filtersBarOpen && filterBtnEl && !isEmptyOnboarding && canAccessLibrary() && !loadingLists && !listsError}
+      <div
+        bind:this={filterPopoverEl}
+        class='lib-filter-popover'
+        role='dialog'
+        aria-label='Library filters'
+        use:popover={{ anchor: filterBtnEl, close: closeDesktopFilters, gap: 6, margin: 12 }}
+        transition:popoverPop|local={{ duration: 150 }}
+      >
+        <div class='lib-pop-section'>
+          <div class='lib-pop-label'>Progress</div>
+          <div class='lib-pop-grid-2'>
+            <button
+              type='button'
+              class='ui-tab avail-tab w-full'
+              class:active={behindOnly}
+              aria-pressed={behindOnly}
+              on:click={toggleBehindOnly}
+            >Episodes left</button>
+            <button
+              type='button'
+              class='ui-tab avail-tab w-full'
+              class:active={finishedOnly}
+              aria-pressed={finishedOnly}
+              on:click={toggleFinishedOnly}
+            >Not airing</button>
+          </div>
         </div>
 
-        {#if activeStatus === 'CURRENT'}
-          <button data-focus-tier='pill'
-            type='button'
-            class='form-control control pointer text-nowrap avail-tab'
-            class:active={isContinueWatchingActive}
-            aria-pressed={isContinueWatchingActive}
-            on:click={toggleContinueWatching}
-          >Continue Watching</button>
-        {/if}
-
-        <button data-focus-tier='pill'
-          type='button'
-          class='form-control control pointer text-nowrap avail-tab'
-          class:active={behindOnly}
-          aria-pressed={behindOnly}
-          on:click={toggleBehindOnly}
-        >Episodes left</button>
-
-        <button data-focus-tier='pill'
-          type='button'
-          class='form-control control pointer text-nowrap avail-tab'
-          class:active={finishedOnly}
-          aria-pressed={finishedOnly}
-          on:click={toggleFinishedOnly}
-        >Not airing</button>
-
-        {#if !SUPPORTS.isTV}
-          <div class='avail-tabs d-flex flex-nowrap align-items-center' role='group' aria-label='Availability'>
-            {#each AVAILABILITY_CHOICES as tab (tab.id)}
-              <button data-focus-tier='pill'
+        {#if $remoteServerEnabled}
+          <div class='lib-pop-section'>
+            <div class='lib-pop-label'>Device with files</div>
+            <div class='ui-seg avail-tabs flex-nowrap w-full' role='group' aria-label='Device with files'>
+              <button
                 type='button'
-                class='form-control control pointer text-nowrap avail-tab'
-                class:active={availability === tab.id}
-                aria-pressed={availability === tab.id}
-                on:click={() => chooseAvailability(/** @type {'all' | 'downloaded' | 'not_downloaded'} */ (tab.id))}
-              >{tab.label}</button>
-            {/each}
+                class='ui-seg-btn avail-seg-btn flex-1'
+                class:active={deviceFilter === 'all'}
+                aria-pressed={deviceFilter === 'all'}
+                on:click={() => chooseDeviceFilter('all')}
+              >All</button>
+              {#if !SUPPORTS.isTV}
+                <button
+                  type='button'
+                  class='ui-seg-btn avail-seg-btn flex-1'
+                  class:active={deviceFilter === 'this_device'}
+                  aria-pressed={deviceFilter === 'this_device'}
+                  on:click={() => chooseDeviceFilter('this_device')}
+                >This device</button>
+              {/if}
+              <button
+                type='button'
+                class='ui-seg-btn avail-seg-btn flex-1 text-truncate'
+                class:active={deviceFilter === 'remote'}
+                aria-pressed={deviceFilter === 'remote'}
+                on:click={() => chooseDeviceFilter('remote')}
+              >{$remoteServerLabel || 'PC'}</button>
+            </div>
           </div>
         {/if}
 
-        <div class='select-filters d-flex align-items-center flex-wrap'>
-          {#if facetOptions.formats.length > 1}
-            <SelectMenu
-              variant='control'
-              class='control bg-dark-light facet-select'
-              label='Format'
-              placeholder='All formats'
-              options={[{ value: '', label: 'All formats', empty: true }, ...facetOptions.formats.map((f) => ({ value: f, label: formatMap[f] || f }))]}
-              bind:value={formatFilter}
-              on:change={() => thawOrder()}
+        {#if !SUPPORTS.isTV}
+          <div class='lib-pop-section'>
+            <div class='lib-pop-label'>Downloads</div>
+            <div class='ui-seg avail-tabs flex-nowrap w-full' role='group' aria-label='Availability'>
+              {#each AVAILABILITY_CHOICES as tab (tab.id)}
+                <button
+                  type='button'
+                  class='ui-seg-btn avail-seg-btn flex-1'
+                  class:active={availability === tab.id}
+                  aria-pressed={availability === tab.id}
+                  on:click={() => chooseAvailability(/** @type {'all' | 'downloaded' | 'not_downloaded'} */ (tab.id))}
+                >{tab.label}</button>
+              {/each}
+            </div>
+            {#if isOfflineCacheSupported() && offlineMediaIds.size > 0}
+              <button
+                type='button'
+                class='ui-btn ui-btn-sm lib-offline-btn mt-10 w-full'
+                class:ui-btn-primary={offlineOnly}
+                class:ui-btn-quiet={!offlineOnly}
+                aria-pressed={offlineOnly}
+                on:click={toggleOfflineOnly}
+              >
+                Saved on this device ({offlineList.length} episode{offlineList.length === 1 ? '' : 's'})
+              </button>
+            {/if}
+          </div>
+        {/if}
+
+        {#if facetOptions.formats.length > 1 || facetOptions.genres.length > 0 || facetOptions.years.length > 1}
+          <div class='lib-pop-section'>
+            <div class='lib-pop-label'>Refine</div>
+            <div class='lib-pop-selects'>
+              {#if facetOptions.formats.length > 1}
+                <div class:lib-pop-span-2={facetOptions.genres.length > 0 && facetOptions.years.length > 1}>
+                  <SelectMenu
+                    variant='control'
+                    class='control bg-dark-light facet-select w-full'
+                    label='Format'
+                    placeholder='All formats'
+                    options={[{ value: '', label: 'All formats', empty: true }, ...facetOptions.formats.map((f) => ({ value: f, label: formatMap[f] || f }))]}
+                    bind:value={formatFilter}
+                    on:change={() => thawOrder()}
+                  />
+                </div>
+              {/if}
+              {#if facetOptions.genres.length}
+                <SelectMenu
+                  variant='control'
+                  class='control bg-dark-light facet-select w-full'
+                  label='Genre'
+                  placeholder='All genres'
+                  searchable
+                  searchPlaceholder='Search genres…'
+                  options={[{ value: '', label: 'All genres', empty: true }, ...facetOptions.genres.map((g) => ({ value: g, label: g }))]}
+                  bind:value={genreFilter}
+                  on:change={() => thawOrder()}
+                />
+              {/if}
+              {#if facetOptions.years.length > 1}
+                <SelectMenu
+                  variant='control'
+                  class='control bg-dark-light facet-select w-full'
+                  label='Year'
+                  placeholder='All years'
+                  searchable
+                  searchPlaceholder='Search years…'
+                  options={[{ value: '', label: 'All years', empty: true }, ...facetOptions.years.map((y) => ({ value: String(y), label: String(y) }))]}
+                  bind:value={yearFilter}
+                  on:change={() => thawOrder()}
+                />
+              {/if}
+            </div>
+          </div>
+        {/if}
+
+        {#if tabHasNotes}
+          <div class='lib-pop-section'>
+            <div class='lib-pop-label'>Notes</div>
+            <NoteFilterChips
+              items={noteChips}
+              showHasNote={true}
+              showNoNote={true}
+              activeFilter={noteFilter}
+              className='lib-pop-notes'
+              onSelect={(f) => { if (f === 'all') { thawOrder(); noteFilter = 'all' } else chooseNoteFilter(f) }}
             />
-          {/if}
-          {#if facetOptions.genres.length}
-            <SelectMenu
-              variant='control'
-              class='control bg-dark-light facet-select'
-              label='Genre'
-              placeholder='All genres'
-              searchable
-              searchPlaceholder='Search genres…'
-              options={[{ value: '', label: 'All genres', empty: true }, ...facetOptions.genres.map((g) => ({ value: g, label: g }))]}
-              bind:value={genreFilter}
-              on:change={() => thawOrder()}
-            />
-          {/if}
-          {#if facetOptions.years.length > 1}
-            <SelectMenu
-              variant='control'
-              class='control bg-dark-light facet-select'
-              label='Year'
-              placeholder='All years'
-              searchable
-              searchPlaceholder='Search years…'
-              options={[{ value: '', label: 'All years', empty: true }, ...facetOptions.years.map((y) => ({ value: String(y), label: String(y) }))]}
-              bind:value={yearFilter}
-              on:change={() => thawOrder()}
-            />
-          {/if}
-          {#if hasAnyFilter || !isDefaultSort}
-            <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm text-muted clear-facet-btn' on:click={() => { clearAllFilters(); resetSortToTabDefault() }}>
-              <X size='1.4rem' />
-              <span>Reset</span>
-            </button>
-          {/if}
+          </div>
+        {/if}
+
+        <div class='lib-pop-foot'>
+          <button
+            type='button'
+            class='ui-btn ui-btn-quiet lib-pop-foot-btn'
+            disabled={!hasAnyFilter && isDefaultSort}
+            on:click={() => { clearAllFilters(); resetSortToTabDefault() }}
+          >
+            <span>Reset</span>
+          </button>
+          <button type='button' class='ui-btn ui-btn-primary lib-pop-foot-btn' on:click={() => closeDesktopFilters()}>
+            <span>Done</span>
+          </button>
         </div>
       </div>
     {/if}
   {/if}
 
-  <div class='content flex-1 overflow-hidden px-20 pb-20 d-flex flex-column min-h-0'>
+  <div class='content m-0 flex-1 overflow-hidden px-20 pb-20 d-flex flex-column min-h-0'>
     <RemoteStatusBanner />
-    {#if !$phoneLayout && canAccessLibrary() && !loadingLists && !listsError && !isEmptyOnboarding && isOfflineCacheSupported() && offlineMediaIds.size > 0}
-      <div class='d-flex align-items-center mb-10' style='gap: 0.8rem;'>
-        <button
-          type='button'
-          class='ui-btn ui-btn-quiet ui-btn-sm lib-offline-btn'
-          class:active={offlineOnly}
-          aria-pressed={offlineOnly}
-          on:click={toggleOfflineOnly}
-        >
-          Saved on this device ({offlineList.length} episode{offlineList.length === 1 ? '' : 's'})
-        </button>
-      </div>
-    {/if}
     {#if canAccessLibrary() && !SUPPORTS.isAndroid && !SUPPORTS.isTV && usesTemporaryFolder($appSettings)}
       <!-- No download folder chosen (desktop only, when viewing library): say where downloads go, that it is temporary, and offer the choice. -->
-      <div class='temp-folder d-flex align-items-center justify-content-between flex-wrap text-muted font-size-13 mb-10'>
+      <div class='temp-folder d-flex align-items-center justify-content-start flex-wrap text-muted font-size-13 mb-10'>
         <span>Downloads go to a temporary folder{#if $temporaryFolder}&nbsp;(<span class='text-white'>{$temporaryFolder}</span>){/if}. Files there can be cleared by your system.</span>
-        <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={pickDownloadFolder}>Choose folder</button>
+        <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm temp-folder-btn' on:click={pickDownloadFolder}>Choose folder</button>
       </div>
     {/if}
     {#if !canAccessLibrary()}
@@ -1792,8 +1930,8 @@
         <div class='lib-empty-onboarding-title'>Local library</div>
         <div class='lib-empty-onboarding-sub'>Add shows from Home or Search, or sign in to sync with AniList or MyAnimeList.</div>
         <div class='lib-empty-onboarding-actions'>
-          <button data-focus-tier='pill' type='button' class='lib-empty-onboarding-primary' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
-          <button data-focus-tier='pill' type='button' class='lib-empty-onboarding-secondary' on:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+          <button type='button' class='ui-btn ui-btn-primary lib-empty-onboarding-primary' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
+          <button type='button' class='ui-btn ui-btn-quiet lib-empty-onboarding-secondary' on:click={() => modal.open(modal.PROFILE)}>Sign in</button>
         </div>
       </div>
     {:else if loadingLists}
@@ -1860,22 +1998,37 @@
         <div class='lib-empty-onboarding-title'>Your library is empty</div>
         <div class='lib-empty-onboarding-sub'>Add shows from Home or Search, or sign in to sync a list.</div>
         <div class='lib-empty-onboarding-actions'>
-          <button data-focus-tier='pill' type='button' bind:this={onboardingPrimaryEl} class='lib-empty-onboarding-primary' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
-          <button data-focus-tier='pill' type='button' class='lib-empty-onboarding-secondary' on:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+          <button type='button' bind:this={onboardingPrimaryEl} class='ui-btn ui-btn-primary lib-empty-onboarding-primary' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
+          <button type='button' class='ui-btn ui-btn-quiet lib-empty-onboarding-secondary' on:click={() => modal.open(modal.PROFILE)}>Sign in</button>
         </div>
       </div>
     {:else}
-      <!-- Active filter chips on desktop/TV when facet bar is collapsed (and on phone above empty/list states so chips remain removable even at zero results). -->
-      {#if ((!$phoneLayout && !filtersBarOpen) || $phoneLayout) && activeFilterChips.length > 0}
-        <div class='active-chips d-flex align-items-center flex-shrink-0' class:mb-10={!$phoneLayout} class:m-top-chips={$phoneLayout} role='region' aria-label='Active filters' transition:smoothSlide|local={{ duration: 160 }}>
+      <!-- Phone active filter chips above empty/list states so chips remain removable even at zero results. -->
+      {#if $phoneLayout && activeFilterChips.length > 0}
+        <div class='active-chips d-flex align-items-center flex-shrink-0 m-top-chips' role='region' aria-label='Active filters' transition:smoothSlide|local={{ duration: 160 }}>
           {#each activeFilterChips as chip (chip.id)}
-            <button data-focus-tier='pill' type='button' class='active-chip' on:click={chip.clear}>
+            <button data-focus-tier='pill' type='button' class='ui-chip active active-chip' on:click={chip.clear}>
               <span>{chip.label}</span>
               <X size='13' strokeWidth='2.4' />
             </button>
           {/each}
           {#if activeFilterChips.length >= 2}
-            <button data-focus-tier='pill' type='button' class='active-chip-clear' on:click={() => { clearAllFilters(); resetSortToTabDefault() }}>Clear all</button>
+            <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm active-chip-clear' on:click={() => { clearAllFilters(); resetSortToTabDefault() }}>Clear all</button>
+          {/if}
+        </div>
+      {/if}
+
+      <!-- TV active secondary chips (TV has no storage line, so only appears when a secondary popover filter is active). -->
+      {#if SUPPORTS.isTV && desktopSecondaryChips.length > 0}
+        <div class='active-chips d-flex align-items-center flex-shrink-0 mb-10' role='region' aria-label='Active filters' transition:smoothSlide|local={{ duration: 160 }}>
+          {#each desktopSecondaryChips as chip (chip.id)}
+            <button data-focus-tier='pill' type='button' class='ui-chip active active-chip' on:click={chip.clear}>
+              <span>{chip.label}</span>
+              <X size='13' strokeWidth='2.4' />
+            </button>
+          {/each}
+          {#if desktopSecondaryChips.length >= 2}
+            <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm active-chip-clear' on:click={() => { clearAllFilters(); resetSortToTabDefault() }}>Clear all</button>
           {/if}
         </div>
       {/if}
@@ -1885,14 +2038,14 @@
         <div class='m-select-bar flex-shrink-0' bind:this={storageLine} transition:smoothSlide|local={{ duration: 170 }}>
           <span class='m-select-summary'>{checked.size} {checked.size === 1 ? 'show' : 'shows'} · {formatBytes(checkedBytes)}</span>
           <div class='m-select-actions'>
-            <button type='button' class='m-select-btn' disabled={!watchedFinishedCount} on:click={selectWatchedFinished}>Watched &amp; finished</button>
-            <button type='button' class='m-select-btn is-danger' disabled={!checked.size} on:click={askDelete}>Delete…</button>
-            <button type='button' class='m-select-btn is-quiet' on:click={endSelect}>Cancel</button>
+            <button type='button' class='ui-btn ui-btn-quiet m-select-btn' disabled={!watchedFinishedCount} on:click={selectWatchedFinished}>Watched &amp; finished</button>
+            <button type='button' class='ui-btn ui-btn-danger m-select-btn' disabled={!checked.size} on:click={askDelete}>Delete…</button>
+            <button type='button' class='ui-btn ui-btn-ghost m-select-btn' on:click={endSelect}>Cancel</button>
           </div>
         </div>
       {/if}
 
-      <!-- Space on disk on desktop (non-TV, non-phone). -->
+      <!-- Compact desktop utility strip: space on disk + any active secondary filter chips merged onto one line so we never stack extra chip/note rows. -->
       {#if !SUPPORTS.isTV && !$phoneLayout}
       <div class='storage-line d-flex align-items-center flex-wrap text-muted mb-10' bind:this={storageLine}>
         {#if selectMode}
@@ -1903,7 +2056,8 @@
         {:else}
           <span>Library: {formatBytes(usedBytes)}</span>
           {#each drives as drive (drive.drive)}
-            <span class='drive' title={`Library ${formatBytes(drive.library)} · other files ${formatBytes(Math.max(0, drive.total - drive.free - drive.library))} · free ${formatBytes(drive.free)}`}>
+            <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
+            <span class='drive' tabindex='0' data-tip-own-click use:hoverTip={`Library ${formatBytes(drive.library)} · other files ${formatBytes(Math.max(0, drive.total - drive.free - drive.library))} · free ${formatBytes(drive.free)}`}>
               <span class='drive-bar' aria-hidden='true'><span class='drive-lib' style='width: {Math.min(100, (drive.library / drive.total) * 100)}%'></span><span class='drive-other' style='width: {Math.max(0, Math.min(100, ((drive.total - drive.free - drive.library) / drive.total) * 100))}%'></span></span>
               <span class='drive-text'>Free on {drive.drive.replace(/\\$/, '')} {formatBytes(drive.free)} of {formatBytes(drive.total)}</span>
             </span>
@@ -1918,19 +2072,24 @@
           {/if}
           <!-- The files the viewer placed under a show themselves ("Wrong show…"), with the way back for each. -->
           <PlacedFiles />
-          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm select-btn' disabled={!usedBytes} on:click={startSelect}>Select</button>
+          {#if usedBytes > 0}
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm select-btn' on:click={startSelect}>Select</button>
+          {/if}
+          {#if desktopSecondaryChips.length > 0}
+            <div class='active-chips lib-inline-chips d-flex align-items-center ml-auto' role='region' aria-label='Active filters'>
+              {#each desktopSecondaryChips as chip (chip.id)}
+                <button data-focus-tier='pill' type='button' class='ui-chip active active-chip' on:click={chip.clear}>
+                  <span>{chip.label}</span>
+                  <X size='12' strokeWidth='2.4' />
+                </button>
+              {/each}
+              {#if desktopSecondaryChips.length >= 2}
+                <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm active-chip-clear' on:click={() => { clearAllFilters(); resetSortToTabDefault() }}>Clear all</button>
+              {/if}
+            </div>
+          {/if}
         {/if}
       </div>
-      {/if}
-      {#if !$phoneLayout && tabHasNotes}
-        <NoteFilterChips
-          items={noteChips}
-          showHasNote={true}
-          showNoNote={true}
-          activeFilter={noteFilter}
-          className='mb-10'
-          onSelect={(f) => { if (f === 'all') { thawOrder(); noteFilter = 'all' } else chooseNoteFilter(f) }}
-        />
       {/if}
       <div class='library-split flex-1 min-h-0 d-flex'>
         <!-- The torrent modal's Raw list table on desktop/TV; dedicated mobile card stream on phone. -->
@@ -2009,7 +2168,7 @@
                 {#if hiddenByFiltersCount > 0 && phoneVisibleCards.length >= filteredCards.length}
                   <div class='hidden-recovery'>
                     <span>{hiddenByFiltersCount} hidden by filters</span>
-                    <button data-focus-tier='pill' type='button' class='hidden-recovery-btn' on:click={clearAllFilters}>Reset filters</button>
+                    <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm hidden-recovery-btn' on:click={clearAllFilters}>Reset filters</button>
                   </div>
                 {/if}
               </div>
@@ -2065,7 +2224,7 @@
                 {#if hiddenByFiltersCount > 0}
                   <div class='hidden-recovery'>
                     <span>{hiddenByFiltersCount} hidden by filters</span>
-                    <button data-focus-tier='pill' type='button' class='hidden-recovery-btn' on:click={clearAllFilters}>Reset filters</button>
+                    <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm hidden-recovery-btn' on:click={clearAllFilters}>Reset filters</button>
                   </div>
                 {/if}
               </div>
@@ -2095,12 +2254,9 @@
     <BottomSheet open={filterSheetOpen && !hasLeftPage && $page === ownPage} title='Sort and filter' onClose={() => { filterSheetOpen = false }}>
       <div class='m-sheet-section'>
         <div class='m-sheet-section-head'>
-          <span class='m-sheet-label'>{sortAppliesToHome ? 'Sort by (also sets Home)' : 'Sort by'}</span>
+          <span class='m-sheet-label'>Sort by</span>
           <div class='m-sheet-head-actions'>
-            {#if canSyncSortToHome}
-              <button type='button' class='m-dir-btn' on:click={applyCurrentSortToHome}>Use on Home</button>
-            {/if}
-            <button type='button' class='m-dir-btn' on:click={toggleSortDir}>
+            <button type='button' class='ui-btn ui-btn-quiet m-dir-btn' on:click={toggleSortDir}>
               <ArrowUpDown size='13' strokeWidth='2.2' />
               <span>{sortDirectionLabel(sortKey, sortAsc)}</span>
             </button>
@@ -2157,6 +2313,43 @@
           </button>
         </div>
       </div>
+
+      {#if $remoteServerEnabled}
+        <div class='m-sheet-section'>
+          <div class='m-sheet-section-head'>
+            <span class='m-sheet-label'>Device with files</span>
+          </div>
+          <div class='m-chip-grid-2'>
+            <button
+              type='button'
+              class='m-sheet-chip m-sheet-span-2'
+              class:active={deviceFilter === 'all'}
+              aria-pressed={deviceFilter === 'all'}
+              on:click={() => chooseDeviceFilter('all')}
+            >
+              <span class='m-sheet-chip-label'>All devices</span>
+            </button>
+            <button
+              type='button'
+              class='m-sheet-chip'
+              class:active={deviceFilter === 'this_device'}
+              aria-pressed={deviceFilter === 'this_device'}
+              on:click={() => chooseDeviceFilter('this_device')}
+            >
+              <span class='m-sheet-chip-label'>This device</span>
+            </button>
+            <button
+              type='button'
+              class='m-sheet-chip'
+              class:active={deviceFilter === 'remote'}
+              aria-pressed={deviceFilter === 'remote'}
+              on:click={() => chooseDeviceFilter('remote')}
+            >
+              <span class='m-sheet-chip-label text-truncate'>{$remoteServerLabel || 'PC'}</span>
+            </button>
+          </div>
+        </div>
+      {/if}
 
       <div class='m-sheet-section'>
         <div class='m-sheet-section-head'>
@@ -2257,13 +2450,13 @@
         <div class='m-sheet-footer-grid'>
           <button
             type='button'
-            class='m-sheet-btn'
+            class='ui-btn ui-btn-quiet m-sheet-btn'
             disabled={activeFacetCount === 0 && isDefaultSort}
             on:click={clearSheetFilters}
           >
             Reset
           </button>
-          <button type='button' class='m-sheet-btn is-primary' on:click={close}>Done</button>
+          <button type='button' class='ui-btn ui-btn-primary m-sheet-btn' on:click={close}>Done</button>
         </div>
       </svelte:fragment>
     </BottomSheet>
@@ -2273,6 +2466,7 @@
         <button
           type='button'
           class='m-action-row'
+          data-focus-tier='row'
           disabled={!filteredCards.length}
           on:click={() => { moreSheetOpen = false; tick().then(pickRandomAnime) }}
         >
@@ -2283,6 +2477,7 @@
         <button
           type='button'
           class='m-action-row'
+          data-focus-tier='row'
           disabled={!usedBytes}
           on:click={() => { moreSheetOpen = false; startSelect() }}
         >
@@ -2294,6 +2489,7 @@
           <button
             type='button'
             class='m-action-row'
+            data-focus-tier='row'
             on:click={() => { moreSheetOpen = false; drawerRequest.value = { sort: 'size' } }}
           >
             <HardDrive size='18' strokeWidth='2' />
@@ -2304,6 +2500,7 @@
         <button
           type='button'
           class='m-action-row'
+          data-focus-tier='row'
           disabled={refreshing || loadingLists}
           on:click={() => { moreSheetOpen = false; handleRefresh() }}
         >
@@ -2377,13 +2574,22 @@
     --library-cols: minmax(0, 1.25fr) minmax(12rem, 1fr) 9rem 7rem;
   }
   .toolbar {
-    gap: 1.6rem;
+    gap: 1rem;
+  }
+  .lib-heading {
+    margin-right: 0.4rem !important;
+  }
+  .lib-inline-filters {
+    gap: 0.55rem;
+  }
+  .toolbar-actions {
+    gap: 0.55rem;
   }
   .filter-input {
     position: relative;
     display: flex;
     align-items: center;
-    width: clamp(18rem, 19vw, 28rem);
+    width: clamp(14rem, 15vw, 23rem);
     height: var(--input-height, 3.2rem);
   }
   .filter-input :global(.lib-search-icon) {
@@ -2391,20 +2597,14 @@
     color: hsla(var(--white-color-hsl), 0.45);
   }
   .lib-search-input {
-    height: var(--input-height, 3.2rem);
-    padding-left: 3.3rem !important;
-    border-radius: var(--base-border-radius, 0.4rem) !important;
-    background: var(--dark-color-light) !important;
+    --ui-input-height: var(--input-height, 3.2rem);
+    padding-left: 3.3rem;
+    background-color: var(--dark-color-light);
     color: hsla(var(--white-color-hsl), 0.94);
-    transition: background-color 0.14s ease;
+    transition: background-color 0.14s ease, border-color 0.14s ease;
   }
   .lib-search-input:focus {
-    background: var(--dark-color-very-light) !important;
-  }
-  @media (max-width: 1360px) {
-    .lib-filter-sort {
-      display: none;
-    }
+    background-color: var(--dark-color-very-light);
   }
   .library-split {
     gap: 1.5rem;
@@ -2459,7 +2659,6 @@
     border: 0;
     background: hsla(var(--black-color-hsl), 0.5);
     padding: 0;
-    scale: 1 !important;
   }
   .details-drawer {
     position: relative;
@@ -2511,6 +2710,12 @@
   .head-cell.sorted {
     color: hsl(var(--white-color-hsl));
   }
+  .head-cell.col-progress .sort-btn {
+    padding-left: calc(2.6rem + 0.6rem);
+  }
+  :global(:root.tv) .head-cell.col-progress .sort-btn {
+    padding-left: calc(3.2rem + 0.6rem);
+  }
   .sort-btn {
     display: inline-flex;
     align-items: center;
@@ -2522,10 +2727,11 @@
     color: inherit;
     font: inherit;
     cursor: pointer;
-    scale: 1 !important;
   }
-  .sort-btn:hover {
-    color: hsl(var(--white-color-hsl));
+  @media (hover: hover) {
+    .sort-btn:hover {
+      color: hsl(var(--white-color-hsl));
+    }
   }
   .sk-sort-head {
     cursor: default;
@@ -2598,22 +2804,26 @@
     width: min(38%, 46rem);
     min-width: 30rem;
   }
-  /* A narrow window (open work 9.26: at 320 pixels the "Completed" tab, the titles and the Episodes column were cut off). No word
-     changes and nothing wraps inside a text: the tabs take their own row under the title and the search and fold onto a second row
-     of tabs when they do not fit; the list keeps the width its columns need and scrolls sideways. */
-  /* A tablet or a phone held sideways: the status tabs take their own row under the title and the search.
-     On TV at 0.64vw (156rem wide), the single-row PC toolbar fits cleanly without wrapping. */
-  @media (pointer: coarse) and (max-width: 960px) {
-    .toolbar {
+  /* Medium/narrow desktop window: keep Title + Status tabs + Search on Row 1 and inline Sort/Filters on Row 2 (max 2 rows, never 3).
+     Exclude :root.tv because Android TV at 960px CSS width uses 0.64vw rem (156rem wide) and fits the full single-row toolbar cleanly. */
+  @media (max-width: 1120px) {
+    :global(:root:not(.tv)) .toolbar {
       flex-wrap: wrap;
-      row-gap: 1rem;
+      row-gap: 0.8rem;
     }
-    .filter-input {
+    :global(:root:not(.tv)) .lib-inline-filters {
+      order: 4;
+      flex: 1 0 100%;
+      flex-wrap: wrap;
+    }
+  }
+  @media (max-width: 820px) {
+    :global(:root:not(.tv)) .filter-input {
       width: auto;
       flex: 1 1 12rem;
       min-width: 0;
     }
-    .tabs-slot {
+    :global(:root:not(.tv)) .tabs-slot {
       order: 3;
       flex: 1 0 100%;
     }
@@ -2621,7 +2831,7 @@
   @media (max-width: 640px) {
     .toolbar {
       flex-wrap: wrap;
-      row-gap: 1rem;
+      row-gap: 0.8rem;
     }
     .filter-input {
       width: auto;
@@ -2667,48 +2877,25 @@
       content-visibility: visible;
     }
   }
-  /* Desktop / TV Library sort, filter, refresh, and active-chip controls. */
+  /* Desktop / TV Library sort, filter, refresh, floating popover, and active-chip controls. */
   .lib-toolbar-btn {
-    height: var(--input-height, 3.2rem);
-    min-height: var(--input-height, 3.2rem);
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-light);
-    color: hsla(var(--white-color-hsl), 0.88);
-    transition: background-color 0.14s ease, color 0.14s ease;
-  }
-  @media (hover: hover) {
-    .lib-toolbar-btn:not(:disabled):not(.is-open):hover {
-      background: var(--dark-color-very-light);
-      color: hsl(var(--white-color-hsl));
-    }
-    .lib-filter-btn.is-open:not(:disabled):hover {
-      background: var(--phone-press-filled, var(--gray-color-light));
-    }
+    --ui-btn-height: var(--input-height, 3.2rem);
   }
   .lib-filter-btn {
-    gap: 0.55rem;
-    padding: 0 1.2rem;
-  }
-  .lib-random-btn {
-    gap: 0.55rem;
-    padding: 0 1.2rem;
+    --ui-btn-gap: 0.5rem;
+    --ui-btn-px: 1rem;
   }
   .lib-filter-btn.is-open {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .lib-filter-sort {
-    font-weight: 500;
-    opacity: 0.78;
-    white-space: nowrap;
+    background: var(--surface-hover);
+    color: var(--ink-strong);
   }
   .lib-filter-count {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 1.8rem;
-    height: 1.8rem;
-    padding: 0 0.45rem;
+    min-width: 1.7rem;
+    height: 1.7rem;
+    padding: 0 0.4rem;
     border-radius: var(--base-border-radius, 0.4rem);
     background: hsla(var(--white-color-hsl), 0.16);
     color: hsl(var(--white-color-hsl));
@@ -2716,71 +2903,19 @@
     font-weight: 700;
     font-variant-numeric: tabular-nums;
   }
-  .lib-refresh-btn {
-    width: var(--input-height, 3.2rem);
-    padding: 0;
-  }
   .lib-offline-btn {
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-light);
-    color: hsla(var(--white-color-hsl), 0.78);
-    font-weight: 600;
-    transition: background-color 0.14s ease, color 0.14s ease;
-  }
-  @media (hover: hover) {
-    .lib-offline-btn:not(.active):hover {
-      background: var(--dark-color-very-light);
-      color: hsl(var(--white-color-hsl));
-    }
-    .lib-offline-btn.active:hover {
-      background: var(--phone-press-filled, var(--gray-color-light));
-    }
-  }
-  .lib-offline-btn.active {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .desktop-facets {
-    gap: 0.8rem 1.2rem;
-    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.06);
+    font-variant-numeric: tabular-nums;
   }
   .facet-sort-group {
-    gap: 0.4rem;
+    gap: 0.35rem;
   }
-  .facet-sort-group :global(.menu-main.facet-select) {
+  .facet-sort-group :global(.menu-main.lib-sort-select) {
     width: auto;
-    min-width: 13rem;
-  }
-  .facet-sort-group :global(.facet-select) {
-    padding: 0 1rem;
-  }
-  .facet-dir-btn {
-    gap: 0.45rem;
-  }
-  .facet-home-hint {
-    font-size: 1.2rem;
-    color: hsla(var(--white-color-hsl), 0.56);
-    white-space: nowrap;
-    margin-left: 0.4rem;
-  }
-  .facet-home-sync,
-  .clear-facet-btn {
-    border-radius: var(--base-border-radius, 0.4rem);
-    text-decoration: none !important;
-    transition: background-color 0.14s ease, color 0.14s ease;
-  }
-  @media (hover: hover) {
-    .facet-home-sync:hover,
-    .clear-facet-btn:hover {
-      background: hsla(var(--white-color-hsl), 0.08);
-      color: hsl(var(--white-color-hsl)) !important;
-    }
-  }
-  :global(:root.tv) .facet-home-hint {
-    font-size: 1.35rem;
+    min-width: 11.5rem;
+    padding: 0 0.9rem;
   }
   .avail-tabs {
-    gap: 0.4rem;
+    background: var(--surface-card);
     overflow-x: auto;
     scrollbar-width: none;
   }
@@ -2788,51 +2923,98 @@
     display: none;
   }
   .avail-tab {
-    display: inline-flex;
-    align-items: center;
-    width: auto;
+    --ui-tab-height: var(--input-height, 3.2rem);
+    --ui-tab-px: 1rem;
     flex-shrink: 0;
-    padding: 0 1.2rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-light);
-    color: hsla(var(--white-color-hsl), 0.82);
-    transition: background-color 0.14s ease, color 0.14s ease;
   }
-  @media (hover: hover) {
-    .avail-tab:not(.active):not(:disabled):hover {
-      background: var(--dark-color-very-light);
-      color: hsl(var(--white-color-hsl));
-    }
+  .avail-seg-btn {
+    --ui-seg-height: calc(var(--input-height, 3.2rem) - 0.5rem);
+    flex-shrink: 0;
   }
-  .avail-tab.active {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
+  /* Floating Filters popover (replaces multi-row expanding bar; keeps layout at 1 row with zero table shift). */
+  .lib-filter-popover {
+    position: fixed;
+    z-index: 95;
+    width: min(36rem, calc(100vw - 2.4rem));
+    max-height: calc(100vh - 8rem);
+    overflow-y: auto;
+    padding: 1.2rem 1.35rem;
+    border: 1px solid var(--tip-border);
+    border-radius: 0.75rem;
+    background: var(--tip-bg);
+    box-shadow: var(--tip-shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 1.15rem;
   }
-  :global(:root.tv) .avail-tab:focus,
-  :global(:root.gamepad-nav) .avail-tab:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus) !important;
-    color: var(--tv-ink-focus) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
+  .lib-pop-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
   }
-  :global(:root.tv) .avail-tab:focus :global(svg),
-  :global(:root.gamepad-nav) .avail-tab:focus :global(svg) {
-    color: var(--tv-ink-focus) !important;
+  .lib-pop-label {
+    font-size: 1.15rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--ink-muted);
   }
-  .select-filters {
-    gap: 0.5rem;
+  .lib-pop-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
   }
-  .select-filters :global(.menu-main.facet-select) {
-    width: auto;
-    min-width: 12rem;
+  .lib-pop-span-2 {
+    grid-column: 1 / -1;
   }
-  .select-filters :global(.facet-select) {
-    padding: 0 1rem;
+  .lib-pop-selects {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
   }
-  .clear-facet-btn {
-    gap: 0.3rem;
-    white-space: nowrap;
+  .lib-pop-selects :global(.menu-main.facet-select) {
+    width: 100%;
+    min-width: 0;
+    padding: 0 0.9rem;
+  }
+  .lib-pop-section :global(.lib-pop-notes) {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    white-space: normal;
+  }
+  .lib-pop-foot {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--hairline-subtle);
+  }
+  .lib-pop-foot-btn {
+    --ui-btn-height: var(--input-height, 3.2rem);
+    --ui-btn-font-size: 1.3rem;
+    --ui-btn-font-weight: 600;
+    width: 100%;
+  }
+  .lib-inline-chips {
+    gap: 0.45rem;
+    min-width: 0;
+  }
+  .lib-inline-chips .active-chip {
+    --ui-chip-height: 2.5rem;
+    padding: 0 0.8rem;
+    font-size: 1.2rem;
+  }
+  .lib-inline-chips .active-chip-clear {
+    --ui-btn-height: 2.5rem;
+    --ui-btn-px: 0.6rem;
+    --ui-btn-font-size: 1.2rem;
+  }
+  :global(:root.tv) .lib-filter-popover {
+    width: min(42rem, calc(100vw - 2 * var(--tv-safe-x, 3rem)));
+    padding: 1.5rem 1.65rem;
+    gap: 1.35rem;
+  }
+  :global(:root.tv) .lib-pop-label {
+    font-size: 1.3rem;
   }
   .active-chips {
     gap: 0.6rem;
@@ -2845,49 +3027,20 @@
   }
   .active-chip {
     position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
+    --ui-chip-height: 3rem;
     flex: none;
-    height: 3rem;
     padding: 0 1rem;
-    border: 0;
-    border-radius: 0.4rem;
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
     font-size: 1.25rem;
-    font-weight: 600;
     font-variant-numeric: tabular-nums;
     cursor: pointer;
-    scale: 1 !important;
-    transition: background-color 0.12s ease;
-  }
-  @media (hover: hover) {
-    .active-chip:hover {
-      background: var(--phone-press-filled, var(--gray-color-light));
-    }
   }
   .active-chip-clear {
     position: relative;
     flex: none;
-    height: 3rem;
-    padding: 0 0.8rem;
-    border: 0;
-    border-radius: 0.4rem;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.72);
-    font-size: 1.25rem;
-    font-weight: 600;
+    --ui-btn-height: 3rem;
+    --ui-btn-px: 0.8rem;
+    --ui-btn-font-size: 1.25rem;
     font-variant-numeric: tabular-nums;
-    cursor: pointer;
-    scale: 1 !important;
-    transition: background-color 0.12s ease, color 0.12s ease;
-  }
-  @media (hover: hover) {
-    .active-chip-clear:hover {
-      background: hsla(var(--white-color-hsl), 0.08);
-      color: hsl(var(--white-color-hsl));
-    }
   }
   .hidden-recovery {
     grid-column: 1 / -1;
@@ -2902,35 +3055,18 @@
   }
   .hidden-recovery-btn {
     position: relative;
-    border: 0;
-    padding: 0.5rem 1rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-light);
-    color: hsla(var(--white-color-hsl), 0.94);
-    font-size: 1.25rem;
-    font-weight: 600;
+    --ui-btn-height: 3rem;
+    --ui-btn-px: 1rem;
+    --ui-btn-font-size: 1.25rem;
     font-variant-numeric: tabular-nums;
-    cursor: pointer;
-    scale: 1 !important;
-    transition: background-color 0.14s ease;
-  }
-  @media (hover: hover) {
-    .hidden-recovery-btn:hover {
-      background: var(--dark-color-very-light);
-    }
-  }
-  :global(:root.tv) .hidden-recovery-btn:focus,
-  :global(:root.gamepad-nav) .hidden-recovery-btn:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus) !important;
-    color: var(--tv-ink-focus) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .active-chip,
-  :global(:root.tv) .active-chip-clear,
-  :global(:root.tv) .hidden-recovery,
-  :global(:root.tv) .hidden-recovery-btn {
+  :global(:root.tv) .hidden-recovery {
     font-size: 1.4rem;
+  }
+  :global(:root.tv) .active-chip-clear,
+  :global(:root.tv) .hidden-recovery-btn {
+    --ui-btn-font-size: 1.4rem;
   }
   :global(:root.phone) .lib-empty-filter,
   :global(:root.phone) .lib-empty-status {
@@ -2939,22 +3075,11 @@
   }
   :global(:root.phone) .lib-empty-btn {
     position: relative;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 40px;
-    padding: 0 16px;
-    border: 0;
-    border-radius: 0.4rem;
-    color: hsla(var(--white-color-hsl), 0.94);
-    font-size: 13px;
-    font-weight: 600;
+    --ui-btn-height: 40px;
+    --ui-btn-px: 16px;
+    --ui-btn-font-size: 13px;
+    --ui-btn-font-weight: 600;
     transform: scale(1);
-    transition: background-color 0.12s ease;
-  }
-  :global(:root.phone:not(.gamepad-nav)) .lib-empty-btn:not(:active),
-  :global(:root.phone.gamepad-nav) .lib-empty-btn:not(:focus):not(:active) {
-    background: var(--phone-surface-1, var(--dark-color-light)) !important;
   }
   :global(:root.phone) .lib-empty-btn::after {
     content: '';
@@ -2963,14 +3088,6 @@
     right: -2px;
     bottom: -2px;
     left: -2px;
-  }
-  :global(:root.phone) .lib-empty-btn:active {
-    background: var(--gray-color-light) !important;
-  }
-  @media (hover: hover) and (max-width: 768px) {
-    .lib-empty-btn:hover {
-      scale: 1 !important;
-    }
   }
 
   /* Empty on-device library prompt: rem-scaled by default on desktop/TV, integer px on phone. */
@@ -3002,65 +3119,19 @@
   }
   .lib-empty-onboarding-primary {
     position: relative;
-    min-width: 11.2rem;
-    height: 3.8rem;
-    padding: 0 1.6rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: hsl(var(--white-color-hsl));
-    color: var(--dark-color);
-    font-size: 1.35rem;
-    font-weight: 700;
-    cursor: pointer;
-    transition: background-color 0.14s ease, color 0.14s ease;
-  }
-  @media (hover: hover) {
-    .lib-empty-onboarding-primary:hover {
-      background: var(--white-color-dim);
-    }
-  }
-  @media (hover: hover) and (max-width: 768px) {
-    .lib-empty-onboarding-primary:hover {
-      scale: 1 !important;
-    }
+    --ui-btn-min-width: 11.2rem;
+    --ui-btn-height: 3.8rem;
+    --ui-btn-px: 1.6rem;
+    --ui-btn-font-size: 1.35rem;
+    --ui-btn-font-weight: 600;
   }
   .lib-empty-onboarding-secondary {
     position: relative;
-    min-width: 9.6rem;
-    height: 3.8rem;
-    padding: 0 1.4rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-light);
-    color: hsla(var(--white-color-hsl), 0.94);
-    font-size: 1.35rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background-color 0.14s ease, color 0.14s ease;
-  }
-  @media (hover: hover) {
-    .lib-empty-onboarding-secondary:hover {
-      background: var(--dark-color-very-light);
-      color: hsl(var(--white-color-hsl));
-    }
-  }
-  @media (hover: hover) and (max-width: 768px) {
-    .lib-empty-onboarding-secondary:hover {
-      scale: 1 !important;
-    }
-  }
-  :global(:root.tv) .lib-empty-onboarding-primary {
-    background: var(--tv-primary-rest-bg) !important;
-    color: #ffffff !important;
-  }
-  :global(:root.tv) .lib-empty-onboarding-primary:focus,
-  :global(:root.tv) .lib-empty-onboarding-secondary:focus,
-  :global(:root.gamepad-nav) .lib-empty-onboarding-primary:focus,
-  :global(:root.gamepad-nav) .lib-empty-onboarding-secondary:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus) !important;
-    color: var(--tv-ink-focus) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
+    --ui-btn-min-width: 9.6rem;
+    --ui-btn-height: 3.8rem;
+    --ui-btn-px: 1.4rem;
+    --ui-btn-font-size: 1.35rem;
+    --ui-btn-font-weight: 600;
   }
   :global(:root.phone) .lib-empty-onboarding {
     max-width: 320px;
@@ -3081,21 +3152,17 @@
   }
   :global(:root.phone) .lib-empty-onboarding-primary,
   :global(:root.phone) .lib-empty-onboarding-secondary {
-    height: 40px;
-    font-size: 13px;
+    --ui-btn-height: 40px;
+    --ui-btn-font-size: 13px;
     transform: scale(1);
   }
   :global(:root.phone) .lib-empty-onboarding-primary {
-    min-width: 112px;
-    padding: 0 16px;
-    background: hsl(var(--white-color-hsl));
-    color: var(--dark-color);
-    font-weight: 700;
+    --ui-btn-min-width: 112px;
+    --ui-btn-px: 16px;
   }
   :global(:root.phone) .lib-empty-onboarding-secondary {
-    min-width: 96px;
-    padding: 0 14px;
-    background: var(--phone-surface-1, var(--dark-color-light));
+    --ui-btn-min-width: 96px;
+    --ui-btn-px: 14px;
   }
   :global(:root.phone) .lib-empty-onboarding-primary::after,
   :global(:root.phone) .lib-empty-onboarding-secondary::after {
@@ -3105,12 +3172,6 @@
     right: -2px;
     bottom: -2px;
     left: -2px;
-  }
-  :global(:root.phone) .lib-empty-onboarding-primary:active {
-    background: var(--white-color-dim);
-  }
-  :global(:root.phone) .lib-empty-onboarding-secondary:active {
-    background: var(--phone-surface-2, var(--dark-color-very-light));
   }
   .m-header {
     padding-top: max(10px, var(--safe-area-top, 0px));
@@ -3157,19 +3218,7 @@
   }
   .m-head-btn {
     position: relative;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    border: 0;
-    border-radius: 0.4rem;
-    background: var(--phone-surface-1, var(--dark-color-light));
-    color: hsla(var(--white-color-hsl), 0.94);
-    cursor: pointer;
-    scale: 1 !important;
-    transition: background-color 0.12s ease;
+    --ui-btn-height: 36px;
   }
   .m-head-btn::after {
     content: '';
@@ -3179,15 +3228,9 @@
     bottom: -4px;
     left: -4px;
   }
-  .m-head-btn:active {
-    background: var(--phone-surface-2, var(--dark-color-very-light));
-  }
   .m-head-btn.is-active {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .m-head-btn.is-active:active {
-    background: var(--phone-press-filled, var(--gray-color-light));
+    background: var(--surface-hover);
+    color: var(--ink-strong);
   }
   .m-head-badge {
     position: absolute;
@@ -3271,18 +3314,7 @@
     position: absolute;
     z-index: 2;
     right: 4px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    border: 0;
-    border-radius: 0.4rem;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.56);
-    cursor: pointer;
-    scale: 1 !important;
+    --ui-btn-height: 36px;
   }
   .m-search-clear::after {
     content: '';
@@ -3291,10 +3323,6 @@
     right: -4px;
     bottom: -4px;
     left: -4px;
-  }
-  .m-search-clear:active {
-    background: var(--gray-color-light);
-    color: hsla(var(--white-color-hsl), 0.94);
   }
   .m-select-bar {
     display: flex;
@@ -3327,21 +3355,10 @@
   }
   .m-select-btn {
     position: relative;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 36px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: 0.4rem;
-    background: var(--phone-surface-2, var(--dark-color-very-light));
-    color: hsla(var(--white-color-hsl), 0.94);
-    font-size: 12px;
-    font-weight: 600;
-    white-space: nowrap;
-    cursor: pointer;
-    scale: 1 !important;
-    transition: background-color 0.12s ease;
+    --ui-btn-height: 36px;
+    --ui-btn-px: 10px;
+    --ui-btn-font-size: 12px;
+    --ui-btn-font-weight: 600;
   }
   .m-select-btn::after {
     content: '';
@@ -3350,24 +3367,6 @@
     right: -2px;
     bottom: -4px;
     left: -2px;
-  }
-  .m-select-btn:active:not(:disabled) {
-    background: var(--gray-color-light);
-  }
-  .m-select-btn.is-danger {
-    background: var(--phone-danger-bg, var(--danger-fill));
-    color: hsl(var(--white-color-hsl));
-  }
-  .m-select-btn.is-danger:active:not(:disabled) {
-    background: var(--danger-fill-hover);
-  }
-  .m-select-btn.is-quiet {
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.72);
-  }
-  .m-select-btn:disabled {
-    opacity: 0.35;
-    cursor: default;
   }
   .m-top-chips {
     padding: 6px 0;
@@ -3426,7 +3425,7 @@
     height: 87px;
     flex-shrink: 0;
     align-self: flex-start;
-    border-radius: 0.4rem;
+    border-radius: var(--media-radius, 0px);
     background: var(--phone-surface-2, var(--dark-color-very-light));
   }
   .m-skel-body {
@@ -3546,16 +3545,6 @@
     flex-wrap: wrap;
     gap: 8px;
   }
-  .facet-home-sync {
-    font-size: 1.2rem;
-    padding: 0 0.5rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    text-decoration: none;
-  }
-  .facet-home-sync:hover {
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: hsl(var(--white-color-hsl));
-  }
   .m-sheet-label {
     font-size: 13px;
     font-weight: 600;
@@ -3563,22 +3552,12 @@
   }
   .m-dir-btn {
     position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
     flex-shrink: 0;
-    height: 36px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: 0.4rem;
-    background: var(--phone-surface-2, var(--dark-color-very-light));
-    color: hsla(var(--white-color-hsl), 0.94);
-    font-size: 12px;
-    font-weight: 600;
-    white-space: nowrap;
-    cursor: pointer;
-    scale: 1 !important;
-    transition: background-color 0.12s ease;
+    --ui-btn-height: 36px;
+    --ui-btn-px: 12px;
+    --ui-btn-gap: 6px;
+    --ui-btn-font-size: 12px;
+    --ui-btn-font-weight: 600;
   }
   .m-dir-btn::after {
     content: '';
@@ -3587,9 +3566,6 @@
     right: -4px;
     bottom: -4px;
     left: -4px;
-  }
-  .m-dir-btn:active {
-    background: var(--gray-color-light);
   }
   .m-chip-grid-2 {
     display: grid;
@@ -3617,7 +3593,6 @@
     max-width: 100%;
     min-width: 0;
     cursor: pointer;
-    scale: 1 !important;
     transition: background-color 0.12s ease, color 0.12s ease;
   }
   @media (max-width: 359px) {
@@ -3691,33 +3666,9 @@
     gap: 8px;
   }
   .m-sheet-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 44px;
-    border: 0;
-    border-radius: 0.4rem;
-    background: var(--phone-surface-2, var(--dark-color-very-light));
-    color: hsla(var(--white-color-hsl), 0.94);
-    font-size: 14px;
-    font-weight: 600;
-    cursor: pointer;
-    scale: 1 !important;
-    transition: background-color 0.12s ease;
-  }
-  .m-sheet-btn:active:not(:disabled) {
-    background: var(--gray-color-light);
-  }
-  .m-sheet-btn.is-primary {
-    background: hsl(var(--white-color-hsl));
-    color: hsl(var(--dark-color-hsl));
-  }
-  .m-sheet-btn.is-primary:active:not(:disabled) {
-    background: hsla(var(--white-color-hsl), 0.86);
-  }
-  .m-sheet-btn:disabled {
-    opacity: 0.35;
-    cursor: default;
+    --ui-btn-height: 44px;
+    --ui-btn-font-size: 14px;
+    --ui-btn-font-weight: 600;
   }
   .m-action-sheet {
     display: flex;
@@ -3740,7 +3691,6 @@
     font-weight: 600;
     text-align: left;
     cursor: pointer;
-    scale: 1 !important;
     transition: background-color 0.12s ease;
   }
   .m-action-row:active:not(:disabled) {
@@ -3767,7 +3717,8 @@
   }
 
   :global(:root.phone) .active-chip {
-    height: 32px;
+    min-height: var(--phone-touch-min, 36px);
+    --ui-chip-height: var(--phone-touch-min, 36px);
     padding: 0 10px;
     gap: 6px;
     font-size: 12px;
@@ -3776,22 +3727,16 @@
   :global(:root.phone) .active-chip-clear::after {
     content: '';
     position: absolute;
-    top: -6px;
+    top: -4px;
     right: -4px;
-    bottom: -6px;
+    bottom: -4px;
     left: -4px;
   }
-  :global(:root.phone) .active-chip:active {
-    background: var(--phone-press-filled, var(--gray-color-light));
-  }
   :global(:root.phone) .active-chip-clear {
-    height: 32px;
-    padding: 0 8px;
-    font-size: 12px;
-  }
-  :global(:root.phone) .active-chip-clear:active {
-    background: var(--phone-surface-2, var(--dark-color-very-light));
-    color: hsla(var(--white-color-hsl), 0.94);
+    min-height: var(--phone-touch-min, 36px);
+    --ui-btn-height: var(--phone-touch-min, 36px);
+    --ui-btn-px: 8px;
+    --ui-btn-font-size: 12px;
   }
   :global(:root.phone) .hidden-recovery {
     padding: 14px 12px;
@@ -3799,9 +3744,9 @@
     font-size: 12px;
   }
   :global(:root.phone) .hidden-recovery-btn {
-    height: 36px;
-    padding: 0 12px;
-    font-size: 12px;
+    --ui-btn-height: 36px;
+    --ui-btn-px: 12px;
+    --ui-btn-font-size: 12px;
   }
   :global(:root.phone) .hidden-recovery-btn::after {
     content: '';
@@ -3810,9 +3755,6 @@
     right: -4px;
     bottom: -4px;
     left: -4px;
-  }
-  :global(:root.phone) .hidden-recovery-btn:active {
-    background: var(--gray-color-light);
   }
   :global(:root.phone) .content {
     margin: 0 !important;
@@ -3893,19 +3835,37 @@
     min-height: 3.2rem;
     font-size: 1.3rem;
     line-height: 1.3;
+    font-variant-numeric: tabular-nums;
     /* App.svelte sets white-space: pre-line on .content-wrapper; keep inline stats on one level line. */
     white-space: normal;
   }
   .temp-folder {
-    gap: 0.6rem 1.2rem;
+    gap: 0.6rem 1rem;
     font-size: 1.3rem;
     line-height: 1.3;
     white-space: normal;
+  }
+  .temp-folder-btn {
+    --ui-btn-height: 2.8rem;
+    --ui-btn-px: 1.1rem;
+    --ui-btn-font-size: 1.25rem;
+  }
+  :global(:root.phone) .temp-folder {
+    font-size: 12.5px;
+    line-height: 17px;
+    gap: 8px;
+  }
+  :global(:root.phone) .temp-folder .ui-btn,
+  :global(:root.phone) .storage-line .ui-btn:not(.other-link) {
+    --ui-btn-height: 36px;
+    --ui-btn-px: 12px;
+    --ui-btn-font-size: 12.5px;
   }
   .drive {
     display: inline-flex;
     align-items: center;
     gap: 0.6rem;
+    cursor: help;
   }
   .drive-text {
     line-height: 1.3;
@@ -3930,33 +3890,18 @@
     font-size: 1.2rem;
   }
   .other-link {
-    display: inline-flex;
-    align-items: center;
-    height: auto;
-    font-size: inherit;
+    --ui-btn-height: auto;
+    --ui-btn-px: 0.4rem;
+    --ui-btn-font-size: inherit;
     line-height: inherit;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    padding: 0 0.4rem;
     text-decoration: none;
   }
-  .other-link:hover {
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: hsl(var(--white-color-hsl));
-  }
-  .delete-action-btn {
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--danger-fill);
-    border: 0;
-    color: hsl(var(--white-color-hsl));
-    font-weight: 600;
-  }
-  .delete-action-btn:hover:not(:disabled) {
-    background: var(--danger-fill-hover);
-    color: hsl(var(--white-color-hsl));
-  }
   @media (pointer: coarse) {
-    .storage-line .ui-btn:not(.other-link) { --ui-btn-height: 3.8rem; }
+    .storage-line .ui-btn:not(.other-link),
+    .temp-folder .ui-btn {
+      --ui-btn-height: 3.8rem;
+      --ui-btn-font-size: 1.3rem;
+    }
     .other-link { min-height: 3.8rem; }
     /* Select as tall as a button and its word readable on a phone (it was 33 pixels with 10.4-pixel text; review of 4 Dec). */
     .storage-line .ui-btn.select-btn {

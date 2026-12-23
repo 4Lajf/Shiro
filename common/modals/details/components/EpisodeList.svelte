@@ -648,19 +648,19 @@
         <nav class='ep-pager top' aria-label='Episode pages'>
           <div class='pager-bar'>
             <div class='pager-pages'>
-              <button data-focus-tier='flat' type='button' class='pg arrow not-reactive' aria-label='Previous page' disabled={safePage === 0} on:click={() => goToPage(safePage - 1, false)}>
+              <button data-focus-tier='flat' type='button' class='ui-btn ui-btn-ghost ui-btn-icon pg arrow not-reactive' aria-label='Previous page' disabled={safePage === 0} on:click={() => goToPage(safePage - 1, false)}>
                 <ChevronLeft size='1.6rem' strokeWidth={2.4} />
               </button>
               {#each pagerSlots as slot (slot.key)}
                 {#if slot.page === null}
                   <span class='pg gap' aria-hidden='true'>…</span>
                 {:else}
-                  <button data-focus-tier='flat' type='button' class='pg num not-reactive' title={`Ep ${pageSpan(slot.page, orderedEpisodes)}`} aria-current={slot.page === safePage ? 'page' : undefined} on:click={() => goToPage(slot.page, false)}>
+                  <button data-focus-tier='flat' type='button' class='ui-btn ui-btn-ghost ui-btn-icon pg num not-reactive' title={`Ep ${pageSpan(slot.page, orderedEpisodes)}`} aria-current={slot.page === safePage ? 'page' : undefined} on:click={() => goToPage(slot.page, false)}>
                     {slot.page + 1}
                   </button>
                 {/if}
               {/each}
-              <button data-focus-tier='flat' type='button' class='pg arrow not-reactive' aria-label='Next page' disabled={safePage >= totalPages - 1} on:click={() => goToPage(safePage + 1, false)}>
+              <button data-focus-tier='flat' type='button' class='ui-btn ui-btn-ghost ui-btn-icon pg arrow not-reactive' aria-label='Next page' disabled={safePage >= totalPages - 1} on:click={() => goToPage(safePage + 1, false)}>
                 <ChevronRight size='1.6rem' strokeWidth={2.4} />
               </button>
             </div>
@@ -731,7 +731,7 @@
                       {#if !unreleased}
                         <button
                           type='button'
-                          class='phone-ep-picker-btn'
+                          class='ui-btn ui-btn-ghost ui-btn-icon phone-ep-picker-btn'
                           aria-label={`More for episode ${episode}`}
                           aria-haspopup='dialog'
                           on:click|stopPropagation={() => openEpisodeSheet(episode, zeroEpisode, resolvedTitle)}
@@ -770,7 +770,7 @@
                 </div>
               </div>
             {:else}
-              <div class='w-full content-visibility-auto scale load-in my-20' class:opacity-half={completed} class:scale-target={target} class:px-20={!target} class:px-10={target} class:h-150={!SUPPORTS.isAndroid && largeCard} class:h-165={SUPPORTS.isAndroid && largeCard}>
+              <div class='w-full content-visibility-auto scale load-in my-20 px-20' class:opacity-half={completed} class:scale-target={target} class:h-150={!SUPPORTS.isAndroid && largeCard} class:h-165={SUPPORTS.isAndroid && largeCard}>
                 <div
                   role='button'
                   tabindex='0'
@@ -797,7 +797,7 @@
                       {#if resolvedHash}
                         <div class='position-relative torrent-button-container'>
                           <div class='position-absolute top-0 right-0 text-danger icon-padding icon-shadow'>
-                            <TorrentButton class='ui-btn ui-btn-ghost ui-btn-icon h-40 w-40' hash={[resolvedHash]} search={{ media, episode }} size={'3rem'} strokeWidth={'2.3'}/>
+                            <TorrentButton class='ui-btn ui-btn-ghost ui-btn-icon ep-desktop-torrent-btn' hash={[resolvedHash]} search={{ media, episode }} size={'3rem'} strokeWidth={'2.3'}/>
                           </div>
                         </div>
                       {/if}
@@ -809,22 +809,22 @@
                     </div>
                   {/if}
                   {#if hasFiller}
-                    <div class='ep-filler-badge position-absolute bottom-0 right-0 py-5 px-10 font-weight-bold'>
+                    <div class='ep-filler-badge position-absolute bottom-0 right-0 font-weight-bold'>
                       {filler?.filler ? 'Filler' : 'Recap'}
                     </div>
                   {/if}
                   {#if !image && resolvedHash}
                     <div class='position-absolute bottom-0 right-0 mr-5 mb-5 text-danger icon-shadow torrent-button-container' class:mb-30={hasFiller}>
-                      <TorrentButton class='ui-btn ui-btn-ghost ui-btn-icon h-40 w-40' hash={[resolvedHash]} search={{ media, episode }} size={'3rem'} strokeWidth={'2.3'}/>
+                      <TorrentButton class='ui-btn ui-btn-ghost ui-btn-icon ep-desktop-torrent-btn' hash={[resolvedHash]} search={{ media, episode }} size={'3rem'} strokeWidth={'2.3'}/>
                     </div>
                   {/if}
                   <div class='h-full w-full px-20 pt-15 d-flex flex-column mw-0'>
                     <div class='w-full d-flex flex-row mb-15'>
                       <div class='text-white font-weight-bold font-size-16 overflow-hidden title'>
-                        {#if resolvedTitle && !new RegExp(`(?<![\\d.])${episode}(?![\\d.])`).test(resolvedTitle) && media?.episodes !== 1}{episode}. {/if}{resolvedTitle || 'Episode ' + episode}
+                        {#if resolvedTitle && !new RegExp(`(?<![\\d.])${episode}(?![\\d.])`).test(resolvedTitle) && media?.episodes !== 1}<span class='ep-num'>{episode}.</span> {/if}{resolvedTitle || 'Episode ' + episode}
                       </div>
                       {#if length}
-                        <div class='ml-auto pl-5 flex-shrink-0' class:text-spoiler={isSpoiler && ['hermit'].includes($settings.spoilers)}>
+                        <div class='ep-dur ml-auto pl-5 flex-shrink-0' class:text-spoiler={isSpoiler && ['hermit'].includes($settings.spoilers)}>
                           {length}m
                         </div>
                       {/if}
@@ -844,10 +844,10 @@
                     <div class='ep-date font-size-12 mt-auto' class:mb-5={dubAiring} class:mb-10={!dubAiring}>
                       {#if dubAiring}
                         <div class='d-inline-flex flex-row date-row align-items-center' class:lg-label={image}>
-                          <div class='mr-5 py-5 px-10 text-nowrap rounded-top rounded-left font-weight-bold' class:lg-label={image} class:text-white={dubAiring.delayed} class:text-dark={!dubAiring.delayed} class:bg-danger={dubAiring.delayed} class:bg-senary={!dubAiring.delayed}>
+                          <div class='ep-desk-chip mr-5 text-nowrap font-weight-bold' class:lg-label={image} class:is-delayed={dubAiring.delayed}>
                             Dub: {dubAiring.text}
                           </div>
-                          <div class='py-5 px-10 text-white text-nowrap rounded-top rounded-left font-weight-bold bg-septenary' class:lg-label={image} class:bg-danger={!airdate && dubAiring.delayed && !dubAiring.notPlanned}>
+                          <div class='ep-desk-chip text-nowrap font-weight-bold' class:lg-label={image} class:is-delayed={!airdate && dubAiring.delayed && !dubAiring.notPlanned}>
                             Sub: {subDateText}
                           </div>
                         </div>
@@ -874,19 +874,19 @@
         <nav class='ep-pager bottom' aria-label='Episode pages'>
           <div class='pager-bar'>
             <div class='pager-pages'>
-              <button data-focus-tier='flat' type='button' class='pg arrow not-reactive' aria-label='Previous page' disabled={safePage === 0} on:click={() => goToPage(safePage - 1, true)}>
+              <button data-focus-tier='flat' type='button' class='ui-btn ui-btn-ghost ui-btn-icon pg arrow not-reactive' aria-label='Previous page' disabled={safePage === 0} on:click={() => goToPage(safePage - 1, true)}>
                 <ChevronLeft size='1.6rem' strokeWidth={2.4} />
               </button>
               {#each pagerSlots as slot (slot.key)}
                 {#if slot.page === null}
                   <span class='pg gap' aria-hidden='true'>…</span>
                 {:else}
-                  <button data-focus-tier='flat' type='button' class='pg num not-reactive' title={`Ep ${pageSpan(slot.page, orderedEpisodes)}`} aria-current={slot.page === safePage ? 'page' : undefined} on:click={() => goToPage(slot.page, true)}>
+                  <button data-focus-tier='flat' type='button' class='ui-btn ui-btn-ghost ui-btn-icon pg num not-reactive' title={`Ep ${pageSpan(slot.page, orderedEpisodes)}`} aria-current={slot.page === safePage ? 'page' : undefined} on:click={() => goToPage(slot.page, true)}>
                     {slot.page + 1}
                   </button>
                 {/if}
               {/each}
-              <button data-focus-tier='flat' type='button' class='pg arrow not-reactive' aria-label='Next page' disabled={safePage >= totalPages - 1} on:click={() => goToPage(safePage + 1, true)}>
+              <button data-focus-tier='flat' type='button' class='ui-btn ui-btn-ghost ui-btn-icon pg arrow not-reactive' aria-label='Next page' disabled={safePage >= totalPages - 1} on:click={() => goToPage(safePage + 1, true)}>
                 <ChevronRight size='1.6rem' strokeWidth={2.4} />
               </button>
             </div>
@@ -906,16 +906,16 @@
   <BottomSheet open={!!sheetFor} title={sheetFor ? (media?.episodes === 1 ? sheetFor.name : `${sheetFor.episode}. ${sheetFor.name}`) : ''} onClose={closeEpisodeMenu}>
     {#if sheetFor}
       <div class='ep-sheet'>
-        <button type='button' class='ep-sheet-row' on:click={() => fromSheet((picked) => play(media, picked.episode))}>
+        <button data-focus-tier='row' type='button' class='ep-sheet-row' on:click={() => fromSheet((picked) => play(media, picked.episode))}>
           <Play size='17' strokeWidth='2' class='ep-sheet-icon' />
           <span>Play episode {sheetFor.episode}</span>
         </button>
-        <button type='button' class='ep-sheet-row' on:click={() => fromSheet((picked) => modal.open(modal.TORRENT_MENU, { media, episode: picked.episode }))}>
+        <button data-focus-tier='row' type='button' class='ep-sheet-row' on:click={() => fromSheet((picked) => modal.open(modal.TORRENT_MENU, { media, episode: picked.episode }))}>
           <ListVideo size='17' strokeWidth='2' class='ep-sheet-icon' />
           <span>Choose release</span>
         </button>
         {#if sheetCanMark}
-          <button type='button' class='ep-sheet-row' on:click={() => fromSheet(markWatchedUpTo)}>
+          <button data-focus-tier='row' type='button' class='ep-sheet-row' on:click={() => fromSheet(markWatchedUpTo)}>
             <CheckCheck size='17' strokeWidth='2' class='ep-sheet-icon' />
             <span>Mark watched up to episode {sheetFor.episode}</span>
           </button>
@@ -950,6 +950,9 @@
   .episode-card {
     border-radius: var(--media-radius, 0px);
   }
+  .episode-card :global(.ep-desktop-torrent-btn) {
+    --ui-btn-height: 4rem;
+  }
   .icon-padding {
     padding-top: .25rem;
     padding-right: .25rem;
@@ -957,15 +960,24 @@
   .unreleased {
     filter: grayscale(50%);
   }
-  .unreleased:hover, .unreleased:focus {
+  @media (hover: hover) {
+    .unreleased:hover {
+      filter: grayscale(20%);
+    }
+  }
+  .unreleased:focus-visible {
+    filter: grayscale(20%);
+  }
+  :global(:root.tv) .unreleased:focus,
+  :global(:root.gamepad-nav) .unreleased:focus {
     filter: grayscale(20%);
   }
   .unreleased .summary {
     position: relative;
-    color: var(--accent-color);
+    color: var(--ink-control);
   }
   .unreleased-overlay {
-    background: repeating-linear-gradient(-45deg, hsla(var(--black-color-hsl), 0.3), hsla(var(--black-color-hsl), 0.3) 1rem, transparent 1rem, transparent 2rem);
+    background: repeating-linear-gradient(-45deg, hsla(var(--white-color-hsl), 0.06), hsla(var(--white-color-hsl), 0.06) 1rem, transparent 1rem, transparent 2rem);
   }
   .opacity-half {
     opacity: 50%;
@@ -975,6 +987,28 @@
     -webkit-line-clamp: 1;
     -webkit-box-orient: vertical;
     word-break: break-all;
+    font-variant-numeric: tabular-nums;
+  }
+  .ep-num,
+  .ep-dur,
+  .ep-date {
+    font-variant-numeric: tabular-nums;
+  }
+  .ep-desk-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.3rem 0.75rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-very-light);
+    color: var(--ink-body);
+    font-variant-numeric: tabular-nums;
+  }
+  .scale-target .ep-desk-chip {
+    background: var(--gray-color-light);
+  }
+  .ep-desk-chip.is-delayed {
+    background: var(--danger-fill-soft);
+    color: var(--danger-ink);
   }
   .scale {
     transition: opacity .2s ease-in-out, transform .2s ease-in-out, padding .1s ease-in-out;
@@ -987,10 +1021,18 @@
       transform: scale(1.015) !important;
     }
   }
-  .scale:focus {
+  .scale:focus-visible {
     transform: scale(1.035);
   }
-  .scale-target:focus {
+  .scale-target:focus-visible {
+    transform: scale(1.015) !important;
+  }
+  :global(:root.tv) .scale:focus,
+  :global(:root.gamepad-nav) .scale:focus {
+    transform: scale(1.035);
+  }
+  :global(:root.tv) .scale-target:focus,
+  :global(:root.gamepad-nav) .scale-target:focus {
     transform: scale(1.015) !important;
   }
   .episode-card .torrent-button-container {
@@ -1077,34 +1119,98 @@
     }
   }
   @media (min-width: 1920px) {
-    .scale:hover, .scale:focus {
+    @media (hover: hover) and (pointer: fine) {
+      .scale:hover {
+        transform: scale(1.04);
+      }
+      .scale-target:hover {
+        transform: scale(1.02) !important;
+      }
+    }
+    .scale:focus-visible {
       transform: scale(1.04);
     }
-    .scale-target:hover, .scale-target:focus {
+    .scale-target:focus-visible {
+      transform: scale(1.02) !important;
+    }
+    :global(:root.tv) .scale:focus,
+    :global(:root.gamepad-nav) .scale:focus {
+      transform: scale(1.04);
+    }
+    :global(:root.tv) .scale-target:focus,
+    :global(:root.gamepad-nav) .scale-target:focus {
       transform: scale(1.02) !important;
     }
   }
   @media (min-width: 2400px) {
-    .scale:hover, .scale:focus {
+    @media (hover: hover) and (pointer: fine) {
+      .scale:hover {
+        transform: scale(1.03);
+      }
+      .scale-target:hover {
+        transform: scale(1.015) !important;
+      }
+    }
+    .scale:focus-visible {
       transform: scale(1.03);
     }
-    .scale-target:hover, .scale-target:focus {
+    .scale-target:focus-visible {
+      transform: scale(1.015) !important;
+    }
+    :global(:root.tv) .scale:focus,
+    :global(:root.gamepad-nav) .scale:focus {
+      transform: scale(1.03);
+    }
+    :global(:root.tv) .scale-target:focus,
+    :global(:root.gamepad-nav) .scale-target:focus {
       transform: scale(1.015) !important;
     }
   }
   @media (min-width: 3360px) {
-    .scale:hover, .scale:focus {
+    @media (hover: hover) and (pointer: fine) {
+      .scale:hover {
+        transform: scale(1.02);
+      }
+      .scale-target:hover {
+        transform: scale(1.01) !important;
+      }
+    }
+    .scale:focus-visible {
       transform: scale(1.02);
     }
-    .scale-target:hover, .scale-target:focus {
+    .scale-target:focus-visible {
+      transform: scale(1.01) !important;
+    }
+    :global(:root.tv) .scale:focus,
+    :global(:root.gamepad-nav) .scale:focus {
+      transform: scale(1.02);
+    }
+    :global(:root.tv) .scale-target:focus,
+    :global(:root.gamepad-nav) .scale-target:focus {
       transform: scale(1.01) !important;
     }
   }
   @media (min-width: 4800px) {
-    .scale:hover, .scale:focus {
+    @media (hover: hover) and (pointer: fine) {
+      .scale:hover {
+        transform: scale(1.01);
+      }
+      .scale-target:hover {
+        transform: scale(1.005) !important;
+      }
+    }
+    .scale:focus-visible {
       transform: scale(1.01);
     }
-    .scale-target:hover, .scale-target:focus {
+    .scale-target:focus-visible {
+      transform: scale(1.005) !important;
+    }
+    :global(:root.tv) .scale:focus,
+    :global(:root.gamepad-nav) .scale:focus {
+      transform: scale(1.01);
+    }
+    :global(:root.tv) .scale-target:focus,
+    :global(:root.gamepad-nav) .scale-target:focus {
       transform: scale(1.005) !important;
     }
   }
@@ -1175,44 +1281,32 @@
     max-width: 100%;
   }
   .pg {
+    --ui-btn-height: var(--pg-size);
+    --ui-btn-min-width: 2.4rem;
+    --ui-btn-font-size: 1.28rem;
+    --ui-btn-font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  span.pg {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     width: var(--pg-size);
     min-width: 2.4rem;
     height: var(--pg-size);
-    padding: 0;
-    border: 0;
     border-radius: var(--base-border-radius, .4rem);
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.72);
     font-size: 1.28rem;
-    font-weight: 500;
+    font-weight: 600;
     line-height: 1;
-    font-variant-numeric: tabular-nums;
-  }
-  button.pg {
-    cursor: pointer;
-    transition: background-color .15s ease, color .15s ease, opacity .15s ease;
   }
   .pg.gap {
-    color: hsla(var(--white-color-hsl), 0.4);
+    color: var(--ink-muted);
     cursor: default;
     user-select: none;
-  }
-  .pg:disabled {
-    opacity: .35;
-    cursor: default;
-  }
-  button.pg:not(:disabled):not([aria-current='page']):hover,
-  button.pg:not([aria-current='page']):focus-visible {
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: hsl(var(--white-color-hsl));
   }
   .pg[aria-current='page'] {
     background: hsla(var(--white-color-hsl), 0.14);
     color: hsl(var(--white-color-hsl));
-    font-weight: 700;
     cursor: default;
   }
   .pager-span {
@@ -1233,17 +1327,6 @@
     margin-right: .5rem;
     border-radius: .3rem;
     background: var(--dark-color-very-light);
-  }
-  :global(:root.tv) button.pg:focus,
-  :global(:root.gamepad-nav) button.pg:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus) !important;
-    color: var(--tv-ink-focus) !important;
-    box-shadow: none !important;
-  }
-  :global(:root.tv) button.pg:focus :global(svg),
-  :global(:root.gamepad-nav) button.pg:focus :global(svg) {
-    color: var(--tv-ink-focus) !important;
   }
 
   /* Compact Phone episode cards (:root.phone). */
@@ -1314,9 +1397,7 @@
     opacity: 1;
   }
   .ep-torrent-overlay :global(.ep-torrent-btn) {
-    width: 36px;
-    height: 36px;
-    min-height: 36px;
+    --ui-btn-height: var(--phone-touch-min, 36px);
   }
   .ep-phone-summary {
     display: -webkit-box;
@@ -1385,9 +1466,23 @@
     font-variant-numeric: tabular-nums;
   }
   .ep-filler-badge {
-    background: var(--warning-color);
-    color: hsl(var(--dark-color-hsl));
-    border-radius: var(--base-border-radius, 0.4rem) 0 0 0;
+    display: inline-flex;
+    align-items: center;
+    height: 2.2rem;
+    margin: 0.45rem;
+    padding: 0 0.7rem;
+    background: hsla(var(--dark-color-hsl), 0.84);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    color: var(--warning-color);
+    border-radius: var(--base-border-radius, 0.4rem);
+    font-size: 1.15rem;
+    line-height: 1;
+  }
+  :global(:root.tv) .ep-filler-badge {
+    background: var(--dark-color);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
   .ep-chip-sub,
   .ep-chip-dub {
@@ -1410,23 +1505,9 @@
     color: var(--danger-ink);
   }
   .phone-ep-picker-btn {
-    width: 36px;
-    height: 36px;
-    min-height: 36px;
+    --ui-btn-height: var(--phone-touch-min, 36px);
     margin: -6px -4px -6px 0;
-    padding: 0;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.65);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
     flex-shrink: 0;
-  }
-  .phone-ep-picker-btn:active {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
   }
   .ep-track {
     height: 3px;
@@ -1437,7 +1518,7 @@
   }
   .ep-thumb-progress-fill {
     height: 100%;
-    background: var(--tertiary-color);
+    background: var(--current-color);
   }
   .ep-meta-dur::before {
     content: '·';
@@ -1489,6 +1570,10 @@
       gap: 4px 8px;
     }
     .pg {
+      --ui-btn-font-size: 12px;
+      --ui-btn-min-width: 24px;
+    }
+    span.pg {
       font-size: 12px;
       min-width: 24px;
     }
@@ -1502,6 +1587,10 @@
     padding: 0;
   }
   :global(:root.phone) .ep-pager .pg {
+    --ui-btn-min-width: 36px;
+    --ui-btn-height: 36px;
+  }
+  :global(:root.phone) .ep-pager span.pg {
     min-width: 36px;
     height: 36px;
   }

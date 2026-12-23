@@ -150,7 +150,7 @@
               <button
                 type='button'
                 role='tab'
-                class='browser-tab not-reactive pointer'
+                class='ui-tab browser-tab not-reactive'
                 class:active
                 class:theme-tab={source.source === 'animethemes'}
                 aria-selected={active}
@@ -170,12 +170,12 @@
             {/each}
           </div>
           {#if canScrollLeft}
-            <button type='button' class='tab-nav left not-reactive pointer d-flex align-items-center justify-content-center' aria-label='Scroll videos left' use:click={() => stepTabs(-1)}>
+            <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon tab-nav left not-reactive' aria-label='Scroll videos left' use:click={() => stepTabs(-1)}>
               <ChevronLeft size='1.45rem' />
             </button>
           {/if}
           {#if canScrollRight}
-            <button type='button' class='tab-nav right not-reactive pointer d-flex align-items-center justify-content-center' aria-label='Scroll videos right' use:click={() => stepTabs(1)}>
+            <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon tab-nav right not-reactive' aria-label='Scroll videos right' use:click={() => stepTabs(1)}>
               <ChevronRight size='1.45rem' />
             </button>
           {/if}
@@ -275,12 +275,11 @@
         <div class='empty-sk skeloader w-full h-full'></div>
       </div>
     {:else}
-      <div class='player-shell empty-shell' class:compact-empty={!paired || compactEmpty}>
+      <div class='player-shell empty-shell compact-empty'>
         <SectionEmpty
           icon={Film}
           title='No trailers or videos'
-          compact={paired && compactEmpty}
-          fill={paired && !compactEmpty}
+          compact={true}
         />
       </div>
     {/if}
@@ -296,7 +295,7 @@
   }
   .player-shell {
     max-width: 60rem;
-    border-radius: .8rem;
+    border-radius: var(--media-radius, 0px);
     overflow: hidden;
     border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
   }
@@ -350,43 +349,28 @@
   }
   .browser-tab {
     position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: .6rem;
     flex: 0 0 auto;
     max-width: 18rem;
-    height: 3.6rem;
+    --ui-tab-height: 3.6rem;
+    gap: .6rem;
     margin: 0;
     padding: 0 1.4rem;
-    border: 0;
-    border-right: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
     border-radius: 0;
     background: transparent;
-    color: hsla(var(--white-color-hsl), 0.58);
     font-size: 1.25rem;
-    font-weight: 500;
-    line-height: 1;
-    white-space: nowrap;
-    transition: background-color .15s ease, color .15s ease, box-shadow .15s ease;
-  }
-  .browser-tab:hover, .browser-tab:focus-visible {
-    color: hsl(var(--white-color-hsl));
-    background: hsla(var(--white-color-hsl), 0.04);
+    font-weight: 600;
   }
   .browser-tab.active {
     background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
-    font-weight: 600;
   }
   .tab-nav {
     position: absolute;
     top: 0;
     bottom: var(--base-border-width, 1px);
+    --ui-btn-height: 100%;
+    --ui-btn-radius: 0;
     width: 3.2rem;
-    padding: 0;
-    border: 0;
-    color: hsla(var(--white-color-hsl), 0.72);
-    transition: color .15s ease;
   }
   .tab-nav.left {
     left: 0;
@@ -398,9 +382,6 @@
     padding-left: .4rem;
     background: linear-gradient(270deg, var(--dark-color-dim) 60%, transparent 100%);
   }
-  .tab-nav:hover, .tab-nav:focus-visible {
-    color: hsl(var(--white-color-hsl));
-  }
   .tab-icon {
     display: inline-flex;
     align-items: center;
@@ -408,7 +389,12 @@
     opacity: .6;
     transition: opacity .15s ease, color .15s ease;
   }
-  .browser-tab:hover .tab-icon, .browser-tab:focus-visible .tab-icon {
+  @media (hover: hover) {
+    .browser-tab:hover .tab-icon {
+      opacity: .9;
+    }
+  }
+  .browser-tab:focus-visible .tab-icon {
     opacity: .9;
   }
   .browser-tab.active .tab-icon {
@@ -436,7 +422,7 @@
   }
   .screen :global(.spoiler-still) {
     filter: blur(1.6rem) brightness(.55);
-    scale: 1.08;
+    transform: scale(1.08);
   }
   .spoiler-gate {
     top: 46%;
@@ -467,21 +453,23 @@
   }
   .now-spoiler, .now-nsfw {
     gap: .4rem;
-    padding: .2rem .65rem;
+    height: 2.2rem;
+    padding: 0 .65rem;
     border: 0;
     border-radius: var(--base-border-radius, .4rem);
-    background: hsla(var(--black-color-hsl), 0.55);
-    color: hsla(var(--white-color-hsl), 0.85);
+    background: hsla(var(--dark-color-hsl), 0.84);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    color: hsla(var(--white-color-hsl), 0.94);
     font-size: 1.05rem;
     font-weight: 600;
-    line-height: 1.2;
+    line-height: 1;
   }
   .now-nsfw {
-    background: hsla(var(--danger-fill-hsl), 0.32);
     color: var(--danger-ink);
   }
   .theme-video {
-    background: #000;
+    background: var(--black-color);
     object-fit: contain;
   }
   .poster {
@@ -507,15 +495,23 @@
     transform: translate(-50%, -50%);
     border-radius: 50%;
     background: hsla(var(--black-color-hsl), 0.55);
-    box-shadow: 0 0 0 var(--base-border-width, 1px) hsla(var(--white-color-hsl), 0.25);
     backdrop-filter: blur(.6rem);
     transition: transform .2s ease, background-color .2s ease;
   }
-  .poster:hover .play-mark, .poster:focus-visible .play-mark {
+  @media (hover: hover) {
+    .poster:hover .play-mark {
+      transform: translate(-50%, -50%) scale(1.08);
+      background: hsla(var(--black-color-hsl), 0.72);
+    }
+    .poster:hover .shade {
+      opacity: .85;
+    }
+  }
+  .poster:focus-visible .play-mark {
     transform: translate(-50%, -50%) scale(1.08);
     background: hsla(var(--black-color-hsl), 0.72);
   }
-  .poster:hover .shade, .poster:focus-visible .shade {
+  .poster:focus-visible .shade {
     opacity: .85;
   }
   .now {
@@ -531,20 +527,24 @@
   .now-badge {
     display: inline-flex;
     align-items: center;
-    padding: .2rem .7rem;
+    height: 2.2rem;
+    padding: 0 .7rem;
     border: 0;
     border-radius: var(--base-border-radius, .4rem);
-    background: hsla(var(--dark-color-hsl), 0.78);
-    backdrop-filter: blur(.4rem);
-    color: hsl(var(--white-color-hsl));
+    background: hsla(var(--dark-color-hsl), 0.84);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    color: hsla(var(--white-color-hsl), 0.94);
     font-size: 1.1rem;
     font-weight: 700;
     letter-spacing: .04em;
-    line-height: 1.2;
+    line-height: 1;
   }
   :global(:root.tv) .spoiler-gate,
   :global(:root.tv) .play-mark,
-  :global(:root.tv) .now-badge {
+  :global(:root.tv) .now-badge,
+  :global(:root.tv) .now-spoiler,
+  :global(:root.tv) .now-nsfw {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
@@ -589,7 +589,7 @@
      (review of 4 Dec). */
   @media (pointer: coarse) {
     .browser-tab {
-      height: var(--button-height);
+      --ui-tab-height: var(--button-height);
       font-size: 1.3rem;
     }
     .now-sub {
@@ -602,6 +602,13 @@
   /* A TV: the tab and caption text is large enough to read from the sofa (review of 4 Dec). */
   :global(:root.tv) .browser-tab { font-size: 1.4rem; }
   :global(:root.tv) .now-sub { font-size: 1.35rem; }
+  :global(:root.tv) .now-badge,
+  :global(:root.tv) .now-spoiler,
+  :global(:root.tv) .now-nsfw {
+    background: var(--dark-color);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
   :global(:root.tv) .now-badge, :global(:root.tv) .now-meta { font-size: 1.3rem; }
   @media (hover: none) and (pointer: none) {
     .browser-tab { font-size: 1.4rem; }
@@ -609,17 +616,20 @@
     .now-badge, .now-meta { font-size: 1.3rem; }
   }
   :global(:root.phone) .player-shell {
-    border-radius: 0.4rem;
+    border-radius: var(--media-radius, 0px);
   }
   :global(:root.phone) .browser-tab {
-    height: 36px;
-    min-height: 36px;
+    --ui-tab-height: var(--phone-touch-min, 36px);
     padding: 0 11px;
     font-size: 12.5px;
   }
   :global(:root.phone) .tab-nav {
     width: 36px;
-    min-width: 36px;
-    height: 36px;
+    --ui-btn-height: var(--phone-touch-min, 36px);
+  }
+  :global(:root.phone) .now-badge,
+  :global(:root.phone) .now-spoiler,
+  :global(:root.phone) .now-nsfw {
+    height: 22px;
   }
 </style>

@@ -395,9 +395,9 @@
     align-items: center;
     height: 2rem;
     padding: 0 0.5rem;
-    border-radius: 0.35rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     font-size: 1.05rem;
-    font-weight: 800;
+    font-weight: 700;
     line-height: 1;
     background: hsla(var(--danger-fill-hsl), 0.18);
     color: var(--danger-ink);

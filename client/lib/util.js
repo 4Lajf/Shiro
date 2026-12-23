@@ -297,3 +297,28 @@ export async function getInfoHash(input) {
     return null
   }
 }
+
+/**
+ * Inspect normalized torrent input (magnet or .torrent bytes) and return its lowercase
+ * 40-hex infohash and whether the torrent is marked private (`private: 1`).
+ * Private torrents must never be sent to third-party debrid services.
+ * @param {string|Uint8Array|Buffer|object} input
+ * @returns {Promise<{ infoHash: string | null, isPrivate: boolean, name: string }>}
+ */
+export async function inspectTorrentInput (input) {
+  if (!input) return { infoHash: null, isPrivate: false, name: '' }
+  try {
+    let target = input
+    if (typeof target === 'string') {
+      target = await normalizeTorrentInput(target)
+      if (!target) return { infoHash: null, isPrivate: false, name: '' }
+    }
+    const parsed = await parseTorrent(target)
+    const infoHash = typeof parsed?.infoHash === 'string' ? parsed.infoHash.toLowerCase() : null
+    const isPrivate = Boolean(parsed?.private || parsed?.info?.private)
+    const name = typeof parsed?.name === 'string' ? parsed.name : ''
+    return { infoHash, isPrivate, name }
+  } catch {
+    return { infoHash: null, isPrivate: false, name: '' }
+  }
+}

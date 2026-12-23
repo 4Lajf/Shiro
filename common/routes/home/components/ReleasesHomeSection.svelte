@@ -86,15 +86,15 @@
   })
 </script>
 
-<span class='d-flex px-20 align-items-center text-decoration-none release-head' use:deferredLoad on:focusin={() => { sectionVisible = true; ensureLoaded(activeSection) }}>
-  <button data-focus-tier='pill' type='button' class='title-btn font-scale-24 font-weight-semi-bold glow text-muted pointer' use:click={openFull}>
+<div class='d-flex px-20 align-items-center text-decoration-none release-head' use:deferredLoad on:focusin={() => { sectionVisible = true; ensureLoaded(activeSection) }}>
+  <button type='button' class='ui-btn ui-btn-ghost title-btn glow text-white' use:click={openFull}>
     New episodes
   </button>
   {#if !SUPPORTS.isAndroid && !$phoneLayout}
-    <div class='release-carousel-arrow ui-btn ui-btn-ghost ui-btn-icon ml-auto font-size-12 glow text-muted' aria-hidden='true' use:click={() => scrollCarousel('left')}><ChevronLeft strokeWidth='3' size='2rem' /></div>
-    <div class='release-carousel-arrow ui-btn ui-btn-ghost ui-btn-icon ml-10 font-size-12 glow text-muted' aria-hidden='true' use:click={() => scrollCarousel('right')}><ChevronRight strokeWidth='3' size='2rem' /></div>
+    <button type='button' tabindex='-1' aria-hidden='true' class='release-carousel-arrow ui-btn ui-btn-ghost ui-btn-icon ml-auto font-size-12 glow text-muted' on:click={() => scrollCarousel('left')}><ChevronLeft strokeWidth='3' size='2rem' /></button>
+    <button type='button' tabindex='-1' aria-hidden='true' class='release-carousel-arrow ui-btn ui-btn-ghost ui-btn-icon ml-10 font-size-12 glow text-muted' on:click={() => scrollCarousel('right')}><ChevronRight strokeWidth='3' size='2rem' /></button>
   {/if}
-</span>
+</div>
 
 <div class='position-relative isRSS'>
   <div class='pb-10 w-full d-flex flex-row justify-content-start gallery tv-carousel-row' use:dragScroll use:trackSectionWidth bind:this={scrollContainer} on:focusin={loadAheadOfFocus}>
@@ -119,19 +119,24 @@
     gap: 0.4rem;
   }
   .title-btn {
-    border: 0;
-    padding: 0;
-    background: transparent;
+    --ui-btn-height: auto;
+    --ui-btn-px: 0;
+    --ui-btn-font-size: 2.2rem;
+    --ui-btn-font-weight: 700;
     text-align: left;
     line-height: 1.2;
-    scale: 1 !important;
-    transform: none !important;
+  }
+  @media (max-width: 690px) {
+    .title-btn {
+      --ui-btn-font-size: 1.7rem;
+    }
   }
   @media (pointer: coarse) {
     /* The "New episodes" heading takes a finger-sized press: it was 19 pixels tall. The extra height is pulled back, so the row
        does not move (review of 4 Dec). */
     .title-btn {
-      padding: 0.8rem 0;
+      padding-top: 0.8rem;
+      padding-bottom: 0.8rem;
       margin: -0.8rem 0;
       position: relative;
     }
@@ -147,30 +152,27 @@
     }
   }
   :global(:root.tv) .title-btn {
-    border-radius: 0.65rem;
-    padding: 0.3rem 0.9rem;
+    --ui-btn-px: 0.9rem;
+    padding-top: 0.3rem;
+    padding-bottom: 0.3rem;
     margin: -0.3rem -0.9rem;
-    transition: background-color 120ms ease, color 120ms ease;
-  }
-  :global(:root.tv) .title-btn:focus,
-  :global(:root.gamepad-nav) .title-btn:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus) !important;
-    color: var(--tv-ink-focus) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.phone) .release-head {
-    padding-inline: 14px !important;
+    padding-left: var(--phone-gutter, 14px) !important;
+    padding-right: var(--phone-gutter, 14px) !important;
     margin-bottom: 4px;
     gap: 8px;
   }
   :global(:root.phone) .title-btn {
     position: relative;
+    --ui-btn-height: auto;
+    --ui-btn-px: 0;
     font-size: 16px !important;
     line-height: 22px;
     color: hsla(var(--white-color-hsl), 0.92) !important;
-    padding: 0 !important;
-    margin: 0 !important;
+    padding-top: 0;
+    padding-bottom: 0;
+    margin: 0;
   }
   :global(:root.phone) .title-btn::after {
     content: '';
@@ -194,11 +196,6 @@
   }
   .release-carousel-arrow {
     --ui-btn-height: 3.2rem;
-  }
-  @media (hover: hover) and (pointer: fine) {
-    .glow:hover {
-      color: var(--dm-link-text-color-hover) !important;
-    }
   }
   .gallery::after {
     content: '';

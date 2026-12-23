@@ -3,6 +3,7 @@
   import { debounce, matchPhrase, equalsIgnoreCase } from '@/modules/util.js'
   import { sanitiseTerms } from '@/modals/torrent/components/TorrentCard.svelte'
   import { add } from '@/modules/torrent.js'
+  import { TORRENT } from '@/modules/bridge.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { cache, caches } from '@/modules/cache.js'
@@ -362,6 +363,40 @@
   $: lookupHidden = queryResults?.hiddenResults
   $: viewHidden = false
 
+  /** @type {Record<string, boolean>} */
+  let torboxCachedMap = {}
+  let torboxCheckedKey = ''
+  $: torboxActive = $settings.torboxEnabled !== false && Boolean(String($settings.torboxApiKey || '').trim())
+  $: if (torboxActive && $results?.resolved && $results?.torrents?.length) {
+    fillTorboxCached(`${search?.media?.id}:${search?.episode}:${$results.torrents.length}`)
+  } else if (!torboxActive && Object.keys(torboxCachedMap).length) {
+    torboxCachedMap = {}
+    torboxCheckedKey = ''
+  }
+  async function fillTorboxCached (key) {
+    if (torboxCheckedKey === key) return
+    torboxCheckedKey = key
+    const hashes = [...new Set(
+      ($results?.torrents || [])
+        .filter((r) => r && !r.source?.managed)
+        .map((r) => String(r.hash || '').trim().toLowerCase())
+        .filter((h) => /^[a-f0-9]{40}$/.test(h))
+    )]
+    if (!hashes.length) return
+    try {
+      const res = await TORRENT.torboxCheckCached(hashes)
+      if (torboxCheckedKey !== key) return
+      torboxCachedMap = res && typeof res === 'object' ? res : {}
+    } catch {
+      if (torboxCheckedKey === key) torboxCheckedKey = ''
+    }
+  }
+  function isTorboxCached (row) {
+    if (!torboxActive || !row || row.source?.managed) return false
+    const h = String(row.hash || '').trim().toLowerCase()
+    return Boolean(h && torboxCachedMap[h])
+  }
+
   $: if (!$settings.rssAutoplay) clearTimeout(timeoutHandle)
   $: autoPlay(best, $results?.resolved)
 
@@ -457,7 +492,7 @@
               children: languages.map(language => ({
                 label: language.label,
                 value: language.value === $settings.audioLanguage ? '✓' : undefined,
-                valueCSS: 'text-white font-size-18 font-weight-very-bold',
+                valueCSS: 'text-white font-size-18 font-weight-bold',
                 onSelect: () => $settings.audioLanguage = language.value
               })),
             }
@@ -517,18 +552,18 @@
     {#if $results?.torrents?.length && !$results?.resolved && ($results?.torrents?.length !== lookupHidden?.length) && (!best || !Object.values(best)?.length)}
       <TorrentCardSk />
     {:else if $results?.torrents?.length}
-      {#if best}<TorrentCard type='best' countdown={$settings.rssAutoplay && $results?.resolved ? countdown : -1} result={best} {play} media={search.media} episode={search.episode} />{/if}
+      {#if best}<TorrentCard type='best' torboxCached={isTorboxCached(best)} countdown={$settings.rssAutoplay && $results?.resolved ? countdown : -1} result={best} {play} media={search.media} episode={search.episode} />{/if}
       {#if lastMagnet}
         {#each filterResults(lookup, searchText) as result}
           {#if ((result.link === lastMagnet.link) || (equalsIgnoreCase(result.hash, lastMagnet.hash))) && (result.seeders ?? 0) > 1 && ((best?.link !== lastMagnet.link) && (!equalsIgnoreCase(best?.hash, lastMagnet.hash))) }
-            <TorrentCard type='magnet' result={result} {play} media={search.media} episode={search.episode} />
+            <TorrentCard type='magnet' torboxCached={isTorboxCached(result)} result={result} {play} media={search.media} episode={search.episode} />
           {/if}
         {/each}
       {/if}
     {/if}
     {#each filterResults(lookup, searchText) as result}
       {#if ((best?.link !== result.link) && (!equalsIgnoreCase(best?.hash, result.hash))) && (!lastMagnet || (((result.link !== lastMagnet.link) || (!equalsIgnoreCase(result.hash, lastMagnet.hash))) || (result.seeders ?? 0) <= 1))}
-        <TorrentCard {result} {play} media={search.media} episode={search.episode} />
+        <TorrentCard {result} torboxCached={isTorboxCached(result)} {play} media={search.media} episode={search.episode} />
       {/if}
     {/each}
     {#if queries}
@@ -551,7 +586,7 @@
       {/each}
     {/if}
     {#if lookupHidden?.length && $results?.torrents?.length && filterResults(lookupHidden, searchText)?.length}
-      <button type='button' class='long-button mb-10 control bd-highlight h-50 ui-btn ui-btn-quiet w-full p-5 justify-content-start font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewHidden} class:bg-dark-very-light={viewHidden} use:click={()=> { viewHidden = !viewHidden }}>
+      <button type='button' class='long-button mb-10 control bd-highlight h-50 ui-btn ui-btn-quiet w-full p-5 justify-content-start overflow-hidden' style='--ui-btn-font-size: 1.6rem;' class:bg-dark={!viewHidden} class:bg-dark-very-light={viewHidden} use:click={()=> { viewHidden = !viewHidden }}>
         <span class='ml-20'>{lookupHidden?.length} Unseeded Result{lookupHidden?.length > 1 ? 's' : ''} (Unavailable)</span>
         <svelte:component this={ viewHidden ? ChevronUp : ChevronDown } class='ml-auto mr-10' size='2.2rem' />
       </button>

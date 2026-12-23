@@ -197,6 +197,44 @@ contextBridge.exposeInMainWorld('torrent', {
     listeners['scrape_done'].push(check)
     send('scrape', { id, infoHashes })
   }),
+  torboxCheckCached: (hashes) => new Promise(resolve => {
+    const id = `tb-cache-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    let settled = false
+    const finish = result => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      listeners['torbox_check_cached_done'] = (listeners['torbox_check_cached_done'] || []).filter(fn => fn !== check)
+      resolve(result && typeof result === 'object' ? result : {})
+    }
+    const timer = setTimeout(() => finish({}), 10_000)
+    function check (detail) {
+      if (detail?.id !== id) return
+      finish(detail.result)
+    }
+    if (!listeners['torbox_check_cached_done']) listeners['torbox_check_cached_done'] = []
+    listeners['torbox_check_cached_done'].push(check)
+    send('torbox_check_cached', { id, hashes: Array.isArray(hashes) ? hashes : [] })
+  }),
+  torboxTestKey: (apiKey) => new Promise(resolve => {
+    const id = `tb-test-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    let settled = false
+    const finish = result => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      listeners['torbox_test_key_done'] = (listeners['torbox_test_key_done'] || []).filter(fn => fn !== check)
+      resolve(result || { ok: false, error: 'Timed out waiting for TorBox' })
+    }
+    const timer = setTimeout(() => finish({ ok: false, error: 'Timed out waiting for TorBox' }), 15_000)
+    function check (detail) {
+      if (detail?.id !== id) return
+      finish(detail.result)
+    }
+    if (!listeners['torbox_test_key_done']) listeners['torbox_test_key_done'] = []
+    listeners['torbox_test_key_done'].push(check)
+    send('torbox_test_key', { id, apiKey: String(apiKey || '') })
+  }),
   stream: (id, hash, magnet, base64, wanted) => send('torrent', { id, hash, magnet, base64, wanted }),
   // What goes to the engine is made in one place for the desktop and Android (common/modules/stageMessage.js).
   stage: (id, hash, path, episodes, opts) => send('stage', stageMessage(id, hash, path, episodes, opts)),
@@ -454,6 +492,7 @@ contextBridge.exposeInMainWorld('electron', {
   setDoH: (url) => ipcRenderer.send('electron:setDoH', url),
   getAngle: () => ipcRenderer.invoke('electron:getAngle'),
   setAngle: (angle) => ipcRenderer.send('electron:setAngle', angle),
+  setTheme: (preset, backgroundColor) => ipcRenderer.send('electron:setTheme', preset, backgroundColor),
   isMinimized: () => ipcRenderer.invoke('electron:isMinimized'),
   isFullScreen: () => ipcRenderer.invoke('electron:isFullScreen'),
   onMinimize: (callback) => {
@@ -540,7 +579,8 @@ contextBridge.exposeInMainWorld('localIndex', {
   syncExtension: (payload) => ipcRenderer.invoke('localIndex:syncExtension', payload),
   configure: (opts) => ipcRenderer.invoke('localIndex:configure', opts),
   start: () => ipcRenderer.invoke('localIndex:start'),
-  stop: () => ipcRenderer.invoke('localIndex:stop'),
+  stop: (opts) => ipcRenderer.invoke('localIndex:stop', opts),
+  syncDelta: (opts) => ipcRenderer.invoke('localIndex:syncDelta', opts),
   sendBuildUpdate: (msg) => ipcRenderer.send('localIndex:buildUpdate', msg),
   sendBuildResult: (msg) => ipcRenderer.send('localIndex:buildResult', msg),
   onStatus: (callback) => {

@@ -142,23 +142,23 @@
 
 <svelte:window on:keydown|capture={onKey} />
 
-<SoftModal class='m-0 w-full wm-600 mh-full rounded bg-very-dark mx-20' overflowY='auto' showModal={!!media} close={closeAirDates} id='air_dates'>
+<SoftModal class='air-dates-sheet m-0 w-full wm-600 mh-full mx-20' overflowY='auto' sheetOnPhone={true} showModal={!!media} close={closeAirDates} id='air_dates'>
   {#if displayMedia}
     <div class='air-shell d-flex flex-column'>
       <div class='air-head d-flex align-items-center flex-shrink-0'>
-        <div class='air-cover flex-shrink-0 rounded overflow-hidden bg-dark-light'>
+        <div class='air-cover flex-shrink-0 overflow-hidden bg-dark-light'>
           {#if cover}
             <img src={cover} alt='' class='w-full h-full' on:error={() => { coverFailed = true }} />
           {/if}
         </div>
         <div class='mw-0 flex-1 ml-15'>
-          <div class='font-size-18 font-weight-semi-bold text-truncate'>{anilistClient.title(displayMedia) || 'Air dates'}</div>
-          <div class='text-muted font-size-14 text-truncate'>
+          <div class='font-size-18 font-weight-semi-bold text-white text-truncate'>{anilistClient.title(displayMedia) || 'Air dates'}</div>
+          <div class='text-muted font-size-14 text-truncate air-summary'>
             Air dates{#if summary !== 'Air dates'}<span class='air-dot'>·</span>{summary}{/if}
           </div>
         </div>
         <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon air-close flex-shrink-0 ml-10' aria-label='Close' title='Close' on:click={closeAirDates}>
-          <X size='1.8rem' strokeWidth='2.5' />
+          <X size='1.7rem' strokeWidth='2.3' />
         </button>
       </div>
 
@@ -194,9 +194,9 @@
                     <span></span>
                   {/if}
                   {#if row.url}
-                    <button type='button' class='air-break-link tv-focus-pill d-inline-flex align-items-center flex-shrink-0 pointer' title={row.url} on:click={() => COMMON.openURI(row.url)}>
+                    <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm air-break-link tv-focus-pill flex-shrink-0 pointer' on:click={() => COMMON.openURI(row.url)}>
                       <span>{row.urlLabel || 'Announcement'}</span>
-                      <ExternalLink size='1.15rem' class='ml-5 flex-shrink-0' />
+                      <ExternalLink size='1.15rem' class='flex-shrink-0' />
                     </button>
                   {/if}
                 </div>
@@ -212,9 +212,9 @@
                   {row.kind === 'none' ? dayShort(row.at) : words.when}{#if row.reason}<span class='air-break-sep' aria-hidden='true'>·</span><span class='air-break-reason'>{row.reason}</span>{/if}
                 </span>
                 {#if row.url}
-                  <button type='button' class='air-break-link tv-focus-pill d-inline-flex align-items-center flex-shrink-0 pointer' title={row.url} on:click={() => COMMON.openURI(row.url)}>
+                  <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm air-break-link tv-focus-pill flex-shrink-0 pointer' on:click={() => COMMON.openURI(row.url)}>
                     <span>{row.urlLabel || 'Announcement'}</span>
-                    <ExternalLink size='1.15rem' class='ml-5 flex-shrink-0' />
+                    <ExternalLink size='1.15rem' class='flex-shrink-0' />
                   </button>
                 {/if}
               </div>
@@ -247,6 +247,12 @@
 </SoftModal>
 
 <style>
+  :global(.air-dates-sheet) {
+    background: var(--surface-card) !important;
+    border: 1px solid var(--hairline-control);
+    border-radius: var(--radius-modal, 0.75rem) !important;
+    box-shadow: var(--tip-shadow);
+  }
   .air-shell {
     max-height: min(78vh, 68rem);
     min-height: 0;
@@ -255,9 +261,13 @@
     padding: 1.8rem 1.8rem 1.4rem 1.8rem;
     border-bottom: 1px solid hsla(var(--white-color-hsl), 0.06);
   }
+  .air-summary {
+    font-variant-numeric: tabular-nums;
+  }
   .air-cover {
     width: 4.4rem;
     height: 6.2rem;
+    border-radius: var(--media-radius, 0px);
   }
   .air-cover img {
     object-fit: cover;
@@ -283,13 +293,13 @@
     overscroll-behavior: contain;
   }
   .air-earlier {
-    --ui-btn-radius: 0.6rem;
+    --ui-btn-radius: var(--base-border-radius, 0.4rem);
   }
 
   .air-row {
     position: relative;
     padding: 0.75rem 1rem 0.75rem 2.6rem;
-    border-radius: 0.6rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     font-size: 1.45rem;
     line-height: 1.3;
     font-variant-numeric: tabular-nums;
@@ -335,27 +345,26 @@
   .air-time {
     width: 7rem;
     text-align: right;
-    color: hsla(var(--white-color-hsl), 0.5);
+    color: var(--ink-muted);
   }
 
   .aired {
-    color: hsla(var(--white-color-hsl), 0.5);
+    color: var(--ink-muted);
   }
   .aired .air-what { font-weight: 500; }
-  .aired .air-day { color: hsla(var(--white-color-hsl), 0.45); }
-  .aired .air-time { color: hsla(var(--white-color-hsl), 0.32); }
+  .aired .air-day { color: var(--ink-muted); }
+  .aired .air-time { color: var(--ink-muted); }
   .aired .air-node { background: hsla(var(--white-color-hsl), 0.22); }
 
   .is-next {
     background: hsla(var(--white-color-hsl), 0.075);
-    border-color: hsla(var(--white-color-hsl), 0.07);
     margin: 0.3rem 0;
   }
-  .is-next .air-what { color: hsl(var(--white-color-hsl)); }
-  .is-next .air-day { color: hsl(var(--white-color-hsl)); }
-  .is-next .air-time { color: hsla(var(--white-color-hsl), 0.75); }
+  .is-next .air-what { color: var(--ink-strong); }
+  .is-next .air-day { color: var(--ink-strong); }
+  .is-next .air-time { color: var(--ink-body); }
   .is-next .air-main .air-node {
-    background: hsl(var(--white-color-hsl));
+    background: var(--ink-strong);
     width: 0.9rem;
     height: 0.9rem;
     margin-top: -0.45rem;
@@ -366,7 +375,7 @@
     color: hsla(var(--white-color-hsl), 0.3);
   }
   .air-countdown {
-    color: hsla(var(--white-color-hsl), 0.6);
+    color: var(--ink-muted);
     font-weight: 400;
   }
 
@@ -376,58 +385,48 @@
     padding-left: 11rem;
     font-size: 1.2rem;
     line-height: 1.3;
-    color: hsla(var(--white-color-hsl), 0.45);
+    color: var(--ink-muted);
   }
-  .aired .air-note { color: hsla(var(--white-color-hsl), 0.36); }
+  .aired .air-note { color: var(--ink-muted); }
   .is-next .air-note {
     margin-top: 0.4rem;
-    color: hsla(var(--white-color-hsl), 0.62);
+    color: var(--ink-muted);
   }
 
-  /* A week without an episode: its own dashed row, set in from the episodes, so the gap is seen at a glance. */
+  /* A week without an episode: its own muted row, set in from the episodes, so the gap is seen at a glance. */
   .air-break {
     margin: 0.3rem 0 0.3rem 1.6rem;
     padding-left: 1rem;
-    border: 1px dashed hsla(var(--white-color-hsl), 0.16);
-    color: hsla(var(--white-color-hsl), 0.55);
+    border: 0;
+    background: var(--surface-subtle);
+    color: var(--ink-muted);
     font-size: 1.35rem;
   }
   .air-break::before { left: -0.45rem; }
   .air-break .air-main .air-node {
     left: calc(-1.45rem - 0.35rem + 0.5px);
     background: transparent;
-    border: 1px dashed hsla(var(--white-color-hsl), 0.35);
+    border: 1px solid hsla(var(--white-color-hsl), 0.35);
   }
   .air-break .air-what {
     font-weight: 500;
     font-style: italic;
   }
-  .air-break .air-day { color: hsla(var(--white-color-hsl), 0.52); }
+  .air-break .air-day { color: var(--ink-muted); }
   .air-break-sep {
     padding: 0 0.6rem;
     color: hsla(var(--white-color-hsl), 0.28);
   }
   .air-break-reason {
-    color: hsla(var(--white-color-hsl), 0.42);
+    color: var(--ink-muted);
   }
   .air-break-link {
-    background: transparent;
-    border: 0;
-    border-radius: 0.45rem;
-    padding: 0.2rem 0.6rem;
+    --ui-btn-height: 2.4rem;
+    --ui-btn-px: 0.6rem;
+    --ui-btn-gap: 0.45rem;
+    --ui-btn-font-size: 1.2rem;
+    --ui-btn-font-weight: 500;
     margin: -0.2rem -0.6rem -0.2rem 1rem;
-    color: hsla(var(--white-color-hsl), 0.58);
-    font-size: 1.2rem;
-    font-weight: 500;
-    line-height: 1.3;
-    white-space: nowrap;
-    transition: background-color 0.15s ease, color 0.15s ease;
-  }
-  :global(:root:not(.tv):not(.gamepad-nav)) .air-break-link:hover,
-  :global(:root:not(.tv):not(.gamepad-nav)) .air-break-link:focus-visible {
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: hsl(var(--white-color-hsl));
-    box-shadow: none !important;
   }
   @media (max-width: 480px) {
     .air-break .air-main {
@@ -492,9 +491,20 @@
   .sk-air-what { width: 7.4rem; }
   .sk-air-day { width: min(14rem, 72%); }
   .sk-air-time { width: 4.4rem; }
+  :global(:root.phone:not(.tv)) :global(.air-dates-sheet) {
+    width: 100% !important;
+    max-width: 560px !important;
+    margin: 0 !important;
+    border-radius: 14px 14px 0 0 !important;
+    border-bottom: 0 !important;
+    padding-bottom: max(12px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
+  }
+  :global(:root.phone:not(.tv)) .air-close {
+    --ui-btn-height: 36px;
+  }
   :global(:root.phone:not(.tv)) .air-earlier,
   :global(:root.phone:not(.tv)) .air-break-link {
-    min-height: 36px;
+    --ui-btn-height: 36px;
   }
   @media (max-height: 500px) {
     :global(:root.phone:not(.tv)) .air-shell {

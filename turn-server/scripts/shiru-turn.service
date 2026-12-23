@@ -1,0 +1,26 @@
+[Unit]
+Description=Shiru Watch Together TURN relay (shiru-turn)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nobody
+Group=nogroup
+EnvironmentFile=/etc/shiru-turn/env
+Environment=GOMAXPROCS=1
+ExecStart=/usr/local/bin/shiru-turn
+Restart=always
+RestartSec=3
+Nice=10
+CPUQuota=100%
+MemoryMax=128M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

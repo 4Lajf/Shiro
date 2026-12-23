@@ -55,6 +55,7 @@ export const DEFAULT_REMOTE_SERVER_SETTINGS = Object.freeze({
   serverName: '',
   serverKind: '',
   preferRemoteStream: true,
+  useRemoteIndex: false,
   syncProfile: true,
   syncSettings: true
 })
@@ -170,7 +171,36 @@ export function remoteServerConfigured (raw) {
 }
 
 /**
- * Short display label for buttons & toasts ("PC", "Jellyfin", "Plex", "WebDAV", or the server name).
+ * Strip OS-generated default hostname prefixes (e.g. `DESKTOP-1CSKRO8` -> `1CSKRO8`,
+ * `LAPTOP-9K2M4N1` -> `9K2M4N1`, `WIN-A1B2C3D4` -> `A1B2C3D4`, `PC-8F3A21` -> `8F3A21`,
+ * plus trailing `.local`/`.lan`/`.home` mDNS suffixes) while preserving human-given names
+ * such as `"Anna's Desktop"`, `"Living Room Desktop"`, `"Desktop-Office"`, or `"Desktop"`.
+ *
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function shortDeviceLabel (raw) {
+  let name = String(raw || '').trim()
+  if (!name) return ''
+  // Strip trailing mDNS/LAN domain suffix when a non-empty stem precedes it.
+  const strippedDomain = name.replace(/\.(?:localdomain|local|lan|home)$/i, '').trim()
+  if (strippedDomain) name = strippedDomain
+  // Only strip single-token auto-generated OS machine IDs (no spaces).
+  if (!/\s/.test(name)) {
+    const match = /^(DESKTOP|LAPTOP|WIN|WORKSTATION|MININT|PC|ANDROID)[-_]([A-Za-z0-9]{4,16})$/i.exec(name)
+    if (match) {
+      const prefix = match[1]
+      const suffix = match[2]
+      const hasDigit = /\d/.test(suffix)
+      const allCapsMachineCode = prefix === prefix.toUpperCase() && suffix === suffix.toUpperCase() && suffix.length >= 5 && suffix.length <= 12
+      if (hasDigit || allCapsMachineCode) return suffix
+    }
+  }
+  return name
+}
+
+/**
+ * Short display label for buttons & toasts ("PC", "1CSKRO8", "Jellyfin", "Plex", "WebDAV", or the server name).
  * @param {unknown} rawCfg
  * @param {{ serverName?: string, serverKind?: string } | null} [liveState]
  * @returns {string}
@@ -178,7 +208,7 @@ export function remoteServerConfigured (raw) {
 export function remoteServerDisplayLabel (rawCfg, liveState = null) {
   const cfg = normalizeRemoteServerConfig(rawCfg)
   const kind = liveState?.serverKind || cfg.serverKind || ''
-  const name = String(liveState?.serverName || cfg.serverName || '').trim()
+  const name = shortDeviceLabel(liveState?.serverName || cfg.serverName || '')
   if (kind === 'shiru-pc' || cfg.mode === 'pc') {
     return name && !/^shiru\b/i.test(name) ? name : 'PC'
   }
@@ -193,11 +223,11 @@ export function remoteServerDisplayLabel (rawCfg, liveState = null) {
 
 /**
  * Build an authenticated video stream URL for HTML5 `<video>` or libmpv/external players.
- * Optionally appends `&quality=720p|480p` (and `&start=<sec>`) for bandwidth-adaptive transcoding.
+ * Optionally appends `&quality=720p|480p|tv-compat`, `&format=mp4`, `&audioTrack=<idx>`, and `&start=<sec>`.
  * @param {string} baseUrl
  * @param {string} episodeId
  * @param {string} token
- * @param {{ quality?: 'original' | '720p' | '480p', startSec?: number }} [opts]
+ * @param {{ quality?: 'original' | '720p' | '480p' | 'tv-compat', startSec?: number, format?: 'matroska' | 'mp4', audioTrack?: number }} [opts]
  * @returns {string}
  */
 export function buildRemoteStreamUrl (baseUrl, episodeId, token, opts = {}) {
@@ -208,9 +238,72 @@ export function buildRemoteStreamUrl (baseUrl, episodeId, token, opts = {}) {
   let url = `${base}/remote/v1/stream/${id}?token=${tok}`
   const q = String(opts?.quality || '').toLowerCase()
   if (q === '720p' || q === '480p' || q === 'tv-compat') url += `&quality=${q}`
+  if (String(opts?.format || '').toLowerCase() === 'mp4') url += '&format=mp4'
+  const audioIdx = Number(opts?.audioTrack)
+  if (Number.isInteger(audioIdx) && audioIdx > 0 && audioIdx < 64) url += `&audioTrack=${audioIdx}`
   const start = Number(opts?.startSec)
   if (Number.isFinite(start) && start > 0) url += `&start=${Math.floor(start)}`
   return url
+}
+
+/**
+ * Build an authenticated MPEG-TS HLS playlist URL (`/remote/v1/stream/{id}/hls/index.m3u8`)
+ * for LG webOS (`hls.js` / native Starfish HLS) and browser HTML5 playback.
+ * @param {string} baseUrl
+ * @param {string} episodeId
+ * @param {string} token
+ * @param {{ quality?: '720p' | '480p' | 'tv-compat', startSec?: number, audioTrack?: number }} [opts]
+ * @returns {string}
+ */
+export function buildRemoteHlsUrl (baseUrl, episodeId, token, opts = {}) {
+  const base = normalizeServerUrl(baseUrl)
+  const id = encodeURIComponent(String(episodeId || '').trim())
+  const tok = encodeURIComponent(String(token || '').trim())
+  if (!base || !id || !tok) return ''
+  const rawQ = String(opts?.quality || 'tv-compat').toLowerCase()
+  const q = (rawQ === '720p' || rawQ === '480p' || rawQ === 'tv-compat') ? rawQ : 'tv-compat'
+  let url = `${base}/remote/v1/stream/${id}/hls/index.m3u8?token=${tok}&quality=${q}`
+  const audioIdx = Number(opts?.audioTrack)
+  if (Number.isInteger(audioIdx) && audioIdx > 0 && audioIdx < 64) url += `&audioTrack=${audioIdx}`
+  const start = Number(opts?.startSec)
+  if (Number.isFinite(start) && start > 0) url += `&start=${Math.floor(start)}`
+  return url
+}
+
+/**
+ * Build an authenticated media probe URL (`/remote/v1/stream/{id}/probe`) for HTML5/webOS clients.
+ */
+export function buildRemoteProbeUrl (baseUrl, episodeId, token) {
+  const base = normalizeServerUrl(baseUrl)
+  const id = encodeURIComponent(String(episodeId || '').trim())
+  const tok = encodeURIComponent(String(token || '').trim())
+  if (!base || !id || !tok) return ''
+  return `${base}/remote/v1/stream/${id}/probe?token=${tok}`
+}
+
+/**
+ * Build an authenticated embedded subtitle extraction URL (`/remote/v1/stream/{id}/embedded-sub/{idx}`).
+ */
+export function buildRemoteEmbeddedSubUrl (baseUrl, episodeId, subIndex, token, { format = 'ass' } = {}) {
+  const base = normalizeServerUrl(baseUrl)
+  const id = encodeURIComponent(String(episodeId || '').trim())
+  const idx = Number(subIndex)
+  const tok = encodeURIComponent(String(token || '').trim())
+  if (!base || !id || !Number.isInteger(idx) || idx < 0 || !tok) return ''
+  const fmt = format === 'vtt' ? '&format=vtt' : ''
+  return `${base}/remote/v1/stream/${id}/embedded-sub/${idx}?token=${tok}${fmt}`
+}
+
+/**
+ * Build an authenticated embedded font attachment URL (`/remote/v1/stream/{id}/attachment/{streamIndex}`).
+ */
+export function buildRemoteAttachmentUrl (baseUrl, episodeId, streamIndex, token) {
+  const base = normalizeServerUrl(baseUrl)
+  const id = encodeURIComponent(String(episodeId || '').trim())
+  const idx = Number(streamIndex)
+  const tok = encodeURIComponent(String(token || '').trim())
+  if (!base || !id || !Number.isInteger(idx) || idx < 0 || !tok) return ''
+  return `${base}/remote/v1/stream/${id}/attachment/${idx}?token=${tok}`
 }
 
 /**

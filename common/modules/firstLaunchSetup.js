@@ -6,6 +6,7 @@
  */
 
 const VALID_TITLE_LANGS = new Set(['romaji', 'english'])
+const VALID_LOGO_LANGS = new Set(['japanese', 'english'])
 const VALID_THEMES = new Set(['default-dark', 'default-amoled'])
 const VALID_RESOLUTIONS = new Set(['2160', '1080', '720', ''])
 const VALID_STREAM_QUALITIES = new Set(['auto', 'original', '720p', '480p'])
@@ -51,6 +52,7 @@ export function shouldShowFirstLaunchSetup (settings, { keepsDownloadRecords = t
  *   autoGrab?: boolean,
  *   downloadFolder?: string | null,
  *   titleLang?: string,
+ *   logoLang?: string,
  *   audioLanguage?: string,
  *   subtitleLanguage?: string,
  *   resolution?: string,
@@ -68,6 +70,7 @@ export function buildFirstLaunchPatch ({
   autoGrab = false,
   downloadFolder = '',
   titleLang,
+  logoLang,
   audioLanguage,
   subtitleLanguage,
   resolution,
@@ -102,6 +105,9 @@ export function buildFirstLaunchPatch ({
   if (action === 'save') {
     if (typeof titleLang === 'string' && VALID_TITLE_LANGS.has(titleLang)) {
       settingsPatch.titleLang = titleLang
+    }
+    if (typeof logoLang === 'string' && VALID_LOGO_LANGS.has(logoLang)) {
+      settingsPatch.logoLang = logoLang
     }
     if (typeof audioLanguage === 'string' && VALID_LANG_CODE.test(audioLanguage)) {
       settingsPatch.audioLanguage = audioLanguage

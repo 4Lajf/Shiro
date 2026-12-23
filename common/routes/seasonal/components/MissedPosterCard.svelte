@@ -18,7 +18,9 @@
   import { anilistClient, currentYear } from '@/modules/providers/anilist/anilist.js'
   import { settings } from '@/modules/settings.js'
   import { mediaCache, fromCache } from '@/modules/cache.js'
-  import { CalendarDays, Tv, Clock, Download, RotateCcw, AlertTriangle, Pause, Lock, Search, FolderOpen, Wrench } from 'lucide-svelte'
+  import { CalendarDays, Tv, Clock, Download, RotateCcw, AlertTriangle, Pause, Lock, Search, FolderOpen, Wrench, Play, Monitor, Smartphone, X } from 'lucide-svelte'
+  import { resumeFromRemoteHandoff, dismissRemoteHandoff } from '@/modules/remoteServer/tvCast.js'
+  import { formatHandoffTime, handoffEpisodeProgress } from '@/modules/remoteServer/handoffCard.js'
   import { privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
@@ -56,6 +58,26 @@
 
   let media
   $: media = fromCache($mediaCache, media ?? mediaCache.value[card?.media?.id] ?? card?.media)
+  $: handoff = card?.handoff || null
+  $: handoffTimeLabel = handoff ? formatHandoffTime(handoff.currentTime) : ''
+  $: handoffProgressRatio = handoff ? handoffEpisodeProgress(handoff) : null
+  let resumingHandoff = false
+
+  async function resumeHandoff () {
+    if (!handoff || resumingHandoff) return
+    resumingHandoff = true
+    try {
+      await resumeFromRemoteHandoff(handoff)
+    } finally {
+      resumingHandoff = false
+    }
+  }
+
+  function dismissHandoff (e) {
+    e?.stopPropagation?.()
+    if (!handoff) return
+    dismissRemoteHandoff(handoff)
+  }
 
   let episodeTitle = null
 
@@ -393,6 +415,10 @@
     if (e.key !== 'Enter' && e.key !== ' ') return
     e.preventDefault()
     keyOpenedAt = Date.now()
+    if (handoff) {
+      resumeHandoff()
+      return
+    }
     if (continueWatching) {
       streamBest()
       return
@@ -419,9 +445,17 @@
   }
 
   function handlePosterClick (e) {
-    // A click inside the AutoGrab popover or on its mark is the popover's, never the poster's.
-    if (e?.target instanceof Element && e.target.closest('.grab-mark-wrap, [data-popover]')) return
+    // A click inside the AutoGrab popover, handoff dismiss button, or grab mark is theirs, never the poster's.
+    if (e?.target instanceof Element && e.target.closest('.grab-mark-wrap, [data-popover], .handoff-dismiss')) return
     if (Date.now() - keyOpenedAt < 600) return
+    if (handoff) {
+      if (clickTimer) {
+        clearTimeout(clickTimer)
+        clickTimer = null
+      }
+      resumeHandoff()
+      return
+    }
     if (continueWatching) {
       if (clickTimer) {
         clearTimeout(clickTimer)
@@ -446,6 +480,10 @@
     if (clickTimer) {
       clearTimeout(clickTimer)
       clickTimer = null
+    }
+    if (handoff) {
+      resumeHandoff()
+      return
     }
     // The menu's "Play episode N": the first-choice download, in the player (R427).
     streamBest()
@@ -481,8 +519,22 @@
   ))
   // On TV, keep 1 card = 1 D-pad stop while still exposing airing date, watched progress, and grab status on card focus (R145/R323).
   $: cardFocusTip = (() => {
-    if (!SUPPORTS.isTV) return groupTip
+    if (!SUPPORTS.isTV) {
+      if (handoff) {
+        return {
+          lines: [
+            { text: `Continue from ${handoff.deviceName}`, bold: true },
+            { text: `Episode ${handoff.episode} at ${handoffTimeLabel}` }
+          ]
+        }
+      }
+      return groupTip
+    }
     const lines = []
+    if (handoff) {
+      lines.push({ text: `Continue from ${handoff.deviceName}`, bold: true })
+      lines.push({ text: `Episode ${handoff.episode} at ${handoffTimeLabel}` })
+    }
     if (airingInfo?.date) lines.push({ text: airingInfo.date, bold: true })
     if (airedCount > 0) lines.push({ text: `Watched ${watchedCount} / ${airedCount} aired` })
     if (showGrabBadge && grabLabel) lines.push({ text: grabLabel })
@@ -562,12 +614,13 @@
 
 <div
   class="d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct seasonal-card-ct"
+  class:is-handoff={!!handoff}
   class:zoom-hover={!menuOpen && !grabHover}
 >
   <div class="item load-in small-card d-flex flex-column">
     {#if previewMode === 'episode'}
       <div
-        class="w-full text-center episode-title font-weight-very-bold"
+        class="w-full text-center episode-title font-weight-bold"
         class:text-white={!!episodeTitle}
         class:episode-title-empty={!episodeTitle}
         title={episodeTitle || undefined}
@@ -576,11 +629,15 @@
         {episodeTitle || '\u00a0'}
       </div>
     {/if}
-    {#if airingInfo}
+    {#if handoff}
+      <div class="w-full text-center airing-line handoff-line text-nowrap" class:tight-top={previewMode === 'episode'}>
+        <span>Ep {handoff.episode}</span><span class="handoff-dot" aria-hidden="true">&nbsp;·&nbsp;</span><span class="handoff-time">{handoffTimeLabel}</span>
+      </div>
+    {:else if airingInfo}
       {@const airingEpText = $phoneLayout ? compactAiringLabel(airingInfo.episode) : airingInfo.episode}
       {@const airingTimeText = $phoneLayout ? compactCountdown(airingInfo.time) : airingInfo.time}
       <div class="w-full text-center airing-line" class:tight-top={previewMode === 'episode'} title={airingInfo.date}>
-        <FitWords text={airingEpText} let:words><span class="airing-text">{words}&nbsp;<span class="font-weight-bold" class:text-success={airingInfo.episode.match(/came out/i)} class:text-warning={!!airingInfo.live} class:text-light={!airingInfo.episode.match(/came out/i) && !airingInfo.live}>{airingTimeText}</span></span></FitWords>
+        <FitWords text={airingEpText} let:words><span class="airing-text">{words}&nbsp;<span class="font-weight-bold" class:text-success={airingInfo.episode.match(/came out/i)} class:text-light={!airingInfo.episode.match(/came out/i)}>{airingTimeText}</span></span></FitWords>
       </div>
     {:else if behindCount > 0 && grabTargetEp != null}
       <div class="w-full text-center airing-line text-muted text-nowrap" class:tight-top={previewMode === 'episode'}>
@@ -615,7 +672,7 @@
       <!-- The delay banner and the download mark, one under the other, so the mark never lies under the banner's words. The
            banner is one line: "Delayed · Episode 1100 subs · in 53d 0h" reads "Ep 1100" where the poster is too narrow. -->
       <div class="poster-top">
-      {#if delayNotice}
+      {#if delayNotice && !handoff}
         {@const fullDelayText = posterBannerLabel(delayNotice, { lineEpisode: Number(airingInfo?.episode?.match(/\d+/)?.[0]), lineCountsDown: /airs in$/.test(airingInfo?.episode || '') })}
         <div class="delay-banner" title={fullDelayText}>
           <FitWords text={$phoneLayout ? compactDelayBanner(fullDelayText) : fullDelayText} />
@@ -729,12 +786,18 @@
                 <div class="grab-hover-actions">
                   {#if grabReason?.code === 'needs_download_folder'}
                     <!-- The episode waits for the viewer to say where downloads go (owner 2026-11-10); the question can be closed, so the line keeps its own way to answer. -->
-                    <button type="button" class="grab-hover-btn primary" on:click|stopPropagation={() => pickDownloadFolder()}>
+                    <button type="button" class="ui-btn ui-btn-primary ui-btn-sm grab-hover-btn" on:click|stopPropagation={() => pickDownloadFolder()}>
                       <FolderOpen size="1.3rem" />
                       <span>Choose folder…</span>
                     </button>
                   {/if}
-                  <button type="button" class="grab-hover-btn" class:primary={grabReason?.code !== 'needs_download_folder'} on:click|stopPropagation={openFailReleases}>
+                  <button
+                    type="button"
+                    class="ui-btn ui-btn-sm grab-hover-btn"
+                    class:ui-btn-primary={grabReason?.code !== 'needs_download_folder'}
+                    class:ui-btn-quiet={grabReason?.code === 'needs_download_folder'}
+                    on:click|stopPropagation={openFailReleases}
+                  >
                     <Search size="1.3rem" />
                     <span>Choose a download yourself</span>
                   </button>
@@ -742,17 +805,17 @@
                   {#if !grabWaiting}
                     {#if showFixSearchHint(grabReason?.code)}
                       <div class="grab-hover-row">
-                        <button type="button" class="grab-hover-btn" on:click|stopPropagation={openFailFixSearch}>
+                        <button type="button" class="ui-btn ui-btn-quiet ui-btn-sm grab-hover-btn" on:click|stopPropagation={openFailFixSearch}>
                           <Wrench size="1.2rem" />
                           <span>Fix the search…</span>
                         </button>
-                        <button type="button" class="grab-hover-btn" on:click|stopPropagation={() => onRetryGrab(grabEvent)}>
+                        <button type="button" class="ui-btn ui-btn-quiet ui-btn-sm grab-hover-btn" on:click|stopPropagation={() => onRetryGrab(grabEvent)}>
                           <RotateCcw size="1.2rem" />
                           <span>Retry</span>
                         </button>
                       </div>
                     {:else}
-                      <button type="button" class="grab-hover-btn" on:click|stopPropagation={() => onRetryGrab(grabEvent)}>
+                      <button type="button" class="ui-btn ui-btn-quiet ui-btn-sm grab-hover-btn" on:click|stopPropagation={() => onRetryGrab(grabEvent)}>
                         <RotateCcw size="1.2rem" />
                         <span>Retry</span>
                       </button>
@@ -774,7 +837,23 @@
         </div>
       {/if}
 
-      {#if behindCount > 0}
+      {#if handoff}
+        <div class="handoff-badge" aria-hidden="true">
+          <Play size="1.1rem" fill="currentColor" strokeWidth="2.2" />
+          <span>{resumingHandoff ? 'Opening…' : 'Continue'}</span>
+        </div>
+        {#if !SUPPORTS.isTV}
+          <button
+            type="button"
+            class="handoff-dismiss"
+            title="Dismiss continue from another device"
+            aria-label="Dismiss continue from another device"
+            on:click|stopPropagation={dismissHandoff}
+          >
+            <X size="1.3rem" strokeWidth="2.4" />
+          </button>
+        {/if}
+      {:else if behindCount > 0}
         <div class="behind-badge">
           {behindCount}
         </div>
@@ -786,20 +865,24 @@
 
       <div class="progress-hit" aria-hidden="true">
         <div class="progress-track">
-          {#if watchedRatio > 0}
-            <div class="progress-watched" style="width: {watchedRatio * 100}%"></div>
-          {/if}
-          {#if readyRatio > 0}
-            <div class="progress-ready" style="width: {readyRatio * 100}%"></div>
-          {/if}
-          {#if missingRatio > 0}
-            <div class="progress-missing" style="width: {missingRatio * 100}%"></div>
+          {#if handoff && handoffProgressRatio != null}
+            <div class="progress-handoff" style="width: {handoffProgressRatio * 100}%"></div>
+          {:else}
+            {#if watchedRatio > 0}
+              <div class="progress-watched" style="width: {watchedRatio * 100}%"></div>
+            {/if}
+            {#if readyRatio > 0}
+              <div class="progress-ready" style="width: {readyRatio * 100}%"></div>
+            {/if}
+            {#if missingRatio > 0}
+              <div class="progress-missing" style="width: {missingRatio * 100}%"></div>
+            {/if}
           {/if}
         </div>
       </div>
     </div>
     <div
-      class="text-white font-weight-very-bold font-size-16 title overflow-hidden pointer"
+      class="text-white font-weight-bold font-size-16 title overflow-hidden pointer"
       class:one-line={hasNote}
       role="button"
       tabindex="-1"
@@ -812,20 +895,36 @@
       {anilistClient.title(media)}
     </div>
     <div class="note-line" class:d-none={!hasNote}><AnimeNoteBadge {media} compact bind:present={hasNote} /></div>
-    <div class="card-meta-row d-flex flex-row mt-auto font-weight-medium justify-content-between w-full text-muted">
-      <div class="d-flex align-items-center pr-5">
-        <CalendarDays class="pr-5" size="2.6rem" />
-        <span class="line-height-1">{airingWeekday || media?.seasonYear || media?.startDate?.year || (media?.status === 'RELEASING' && currentYear) || '-'}</span>
-      </div>
-      <div class="d-flex align-items-center text-nowrap text-right">
-        {#if airingClock}
-          <span class="line-height-1">{airingClock}</span>
-          <Clock class="pl-5" size="2.6rem" />
-        {:else}
-          <span class="line-height-1">{($phoneLayout ? formatMapShort : formatMap)[media?.format]}</span>
-          <Tv class="pl-5" size="2.6rem" />
-        {/if}
-      </div>
+    <div class="card-meta-row d-flex flex-row mt-auto font-weight-medium justify-content-between w-full text-muted" class:handoff-meta={!!handoff}>
+      {#if handoff}
+        <div class="d-flex align-items-center pr-5 handoff-device mw-0">
+          {#if handoff.deviceKind === 'tv'}
+            <Tv class="handoff-dev-icon flex-shrink-0" size="1.55rem" />
+          {:else if handoff.deviceKind === 'phone' || handoff.deviceKind === 'mobile'}
+            <Smartphone class="handoff-dev-icon flex-shrink-0" size="1.55rem" />
+          {:else}
+            <Monitor class="handoff-dev-icon flex-shrink-0" size="1.55rem" />
+          {/if}
+          <span class="line-height-1 text-truncate">{handoff.deviceName}</span>
+        </div>
+        <div class="d-flex align-items-center text-nowrap text-right flex-shrink-0 handoff-state">
+          <span class="line-height-1">{handoff.paused ? 'Paused' : 'Playing'}</span>
+        </div>
+      {:else}
+        <div class="d-flex align-items-center pr-5">
+          <CalendarDays class="pr-5" size="2.6rem" />
+          <span class="line-height-1">{airingWeekday || media?.seasonYear || media?.startDate?.year || (media?.status === 'RELEASING' && currentYear) || '-'}</span>
+        </div>
+        <div class="d-flex align-items-center text-nowrap text-right">
+          {#if airingClock}
+            <span class="line-height-1">{airingClock}</span>
+            <Clock class="pl-5" size="2.6rem" />
+          {:else}
+            <span class="line-height-1">{($phoneLayout ? formatMapShort : formatMap)[media?.format]}</span>
+            <Tv class="pl-5" size="2.6rem" />
+          {/if}
+        </div>
+      {/if}
     </div>
   </div>
 </div>
@@ -910,11 +1009,6 @@
   :global(:root.tv) .seasonal-card-ct .item {
     transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1));
   }
-  :global(:root.tv) .grab-mark {
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-    background: hsla(var(--dark-color-hsl), 0.92);
-  }
   :global(:root.tv) .seasonal-card-ct:focus-within .item,
   :global(:root.gamepad-nav) .seasonal-card-ct:focus-within .item {
     transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1));
@@ -961,7 +1055,7 @@
   }
   :global(:root.tv) .seasonal-card-ct:focus-within .title,
   :global(:root.gamepad-nav) .seasonal-card-ct:focus-within .title {
-    color: var(--tv-lit-text, #ffffff) !important;
+    color: var(--tv-lit-text, hsl(var(--white-color-hsl))) !important;
   }
   /* Same corner family as the behind badge, on the left so the two never overlap. */
   .private-mark {
@@ -975,13 +1069,18 @@
     display: flex;
     align-items: center;
     gap: 0.4rem;
-    border-radius: 0.3rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     font-size: 1rem;
     line-height: 1;
     white-space: nowrap;
-    color: var(--warning-color);
-    background: hsla(var(--black-color-hsl), 0.72);
+    color: hsla(var(--white-color-hsl), 0.94);
+    background: hsla(var(--dark-color-hsl), 0.84);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
     border: 0;
+  }
+  .private-mark :global(svg) {
+    color: var(--warning-color);
   }
   .private-mark-text {
     min-width: 0;
@@ -995,19 +1094,28 @@
     min-width: 2.2rem;
     width: auto;
     height: 2.2rem;
-    padding: 0 0.4rem;
+    padding: 0 0.45rem;
     display: flex;
     align-items: center;
     justify-content: center;
-    border-radius: 0.3rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     font-size: 1.15rem;
     font-weight: 700;
     line-height: 1;
     font-variant-numeric: tabular-nums;
-    color: hsla(var(--white-color-hsl), 0.95);
-    background: hsla(var(--black-color-hsl), 0.72);
+    color: hsla(var(--white-color-hsl), 0.94);
+    background: hsla(var(--dark-color-hsl), 0.84);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
     border: 0;
     pointer-events: none;
+  }
+  :global(:root.tv) .private-mark,
+  :global(:root.tv) .behind-badge,
+  :global(:root.tv) .grab-mark {
+    background: var(--dark-color);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
   .poster-top {
     position: absolute;
@@ -1061,10 +1169,11 @@
     align-items: center;
     justify-content: center;
     border-radius: var(--base-border-radius, 0.4rem);
-    color: hsla(var(--white-color-hsl), 0.95);
-    background: hsla(var(--dark-color-hsl), 0.78);
+    color: hsla(var(--white-color-hsl), 0.94);
+    background: hsla(var(--dark-color-hsl), 0.84);
     border: 0;
-    backdrop-filter: blur(6px);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
     cursor: pointer;
     transition: background-color 0.14s ease, filter 0.14s ease;
   }
@@ -1082,15 +1191,12 @@
     box-shadow: none !important;
   }
   .grab-mark.down {
-    background: hsla(var(--dark-color-hsl), 0.86);
     color: var(--current-color);
   }
   .grab-mark.fail {
-    background: hsla(var(--danger-fill-hsl), 0.72);
     color: var(--danger-ink);
   }
   .grab-mark.paused {
-    background: hsla(var(--dark-color-light-hsl), 0.88);
     color: hsla(var(--white-color-hsl), 0.9);
   }
   /* Portaled to document.body: every rule starts at .grab-hover so it never relies on an ancestor inside the card. */
@@ -1208,51 +1314,12 @@
     min-width: 0;
   }
   .grab-hover-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.45rem;
     width: 100%;
-    height: 3.1rem;
-    padding: 0 0.9rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0;
-    background: hsla(var(--white-color-hsl), 0.07);
-    color: hsla(var(--white-color-hsl), 0.88);
-    font-size: 1.18rem;
-    font-weight: 600;
-    line-height: 1;
-    white-space: nowrap;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background-color 0.13s ease, color 0.13s ease;
-  }
-  :global(:root:not(.tv):not(.gamepad-nav)) .grab-hover-btn:focus:not(:focus-visible) {
-    outline: none;
-    box-shadow: none !important;
-  }
-  .grab-hover-btn.primary {
-    background: hsla(var(--white-color-hsl), 0.14);
-    color: hsl(var(--white-color-hsl));
-  }
-  .grab-hover-btn:active {
-    background: hsla(var(--white-color-hsl), 0.16);
-    color: hsl(var(--white-color-hsl));
-  }
-  .grab-hover-btn.primary:active {
-    background: hsla(var(--white-color-hsl), 0.24);
-    color: hsl(var(--white-color-hsl));
-  }
-  @media (hover: hover) {
-    .grab-hover-btn:hover {
-      background: hsla(var(--white-color-hsl), 0.13);
-      color: hsl(var(--white-color-hsl));
-    }
-    .grab-hover-btn.primary:hover {
-      background: hsla(var(--white-color-hsl), 0.2);
-      color: hsl(var(--white-color-hsl));
-    }
+    --ui-btn-height: 3.1rem;
+    --ui-btn-px: 0.9rem;
+    --ui-btn-gap: 0.45rem;
+    --ui-btn-font-size: 1.18rem;
+    --ui-btn-font-weight: 600;
   }
   .progress-hit {
     position: absolute;
@@ -1436,6 +1503,9 @@
     font-size: 11px;
     border-radius: 0.4rem;
   }
+  .card-meta-row {
+    font-variant-numeric: tabular-nums;
+  }
   :global(:root.phone) .card-meta-row {
     flex-shrink: 0;
     justify-content: space-between !important;
@@ -1532,12 +1602,9 @@
   }
   :global(:root.phone) .grab-hover-btn {
     position: relative;
-    height: 36px;
-    min-height: 36px;
-    padding: 0 10px;
-    border-radius: 0.4rem;
-    font-size: 12px;
-    line-height: 16px;
+    --ui-btn-height: var(--phone-touch-min, 36px);
+    --ui-btn-px: 10px;
+    --ui-btn-font-size: 12px;
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -1556,5 +1623,150 @@
     max-width: calc(100% - 0.9rem);
     z-index: 5;
     pointer-events: none;
+  }
+
+  /* Highlighted cross-device Continue Watching card (replaces the old banner in RemoteStatusBanner). */
+  .seasonal-card-ct.is-handoff {
+    background: var(--dark-color-light);
+    border-radius: var(--base-border-radius, 0.4rem);
+    margin-right: 0.4rem;
+  }
+  :global(:root.phone) .seasonal-card-ct.is-handoff {
+    margin-right: 4px;
+  }
+  .handoff-line {
+    color: hsla(var(--white-color-hsl), 0.72);
+    font-weight: 600;
+    letter-spacing: 0.01em;
+  }
+  .handoff-dot {
+    color: hsla(var(--white-color-hsl), 0.42);
+  }
+  .handoff-time {
+    color: var(--current-color);
+    font-weight: 700;
+  }
+  .handoff-badge {
+    position: absolute;
+    top: 0.45rem;
+    left: 0.45rem;
+    z-index: 8;
+    height: 2.2rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0 0.6rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    border: 0;
+    background: hsla(var(--dark-color-hsl), 0.84);
+    color: hsla(var(--white-color-hsl), 0.94);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    box-shadow: 0 1px 4px hsla(var(--black-color-hsl), 0.35);
+    font-size: 1.05rem;
+    font-weight: 700;
+    line-height: 1;
+    pointer-events: none;
+  }
+  .handoff-badge :global(svg) {
+    color: var(--current-color);
+    flex-shrink: 0;
+  }
+  .handoff-dismiss {
+    position: absolute;
+    top: 0.45rem;
+    right: 0.45rem;
+    z-index: 9;
+    width: 2.2rem;
+    height: 2.2rem;
+    padding: 0;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: hsla(var(--dark-color-hsl), 0.84);
+    color: hsla(var(--white-color-hsl), 0.78);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    box-shadow: 0 1px 4px hsla(var(--black-color-hsl), 0.35);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transform: none !important;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  :global(:root.tv) .handoff-badge,
+  :global(:root.tv) .handoff-dismiss {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: var(--dark-color);
+  }
+  @media (hover: hover) {
+    .handoff-dismiss:hover {
+      background: var(--gray-color-light);
+      color: hsl(var(--white-color-hsl));
+    }
+  }
+  .handoff-dismiss:active {
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
+  }
+  .progress-handoff {
+    height: 100%;
+    background: var(--current-color);
+    flex-shrink: 0;
+  }
+  .handoff-meta {
+    gap: 0.6rem;
+    color: hsla(var(--white-color-hsl), 0.86) !important;
+  }
+  .handoff-device {
+    gap: 0.45rem;
+  }
+  .handoff-device :global(.handoff-dev-icon) {
+    color: var(--current-color);
+  }
+  .handoff-state {
+    color: hsla(var(--white-color-hsl), 0.58);
+    font-size: 0.92em;
+  }
+  :global(:root.phone) .seasonal-card-ct {
+    padding-left: 6px !important;
+    padding-right: 6px !important;
+  }
+  :global(:root.phone) .handoff-badge {
+    top: 4px;
+    left: 4px;
+    height: 22px;
+    padding: 0 6px;
+    gap: 4px;
+    font-size: 11px;
+    border-radius: 0.4rem;
+  }
+  :global(:root.phone) .handoff-badge :global(svg) {
+    width: 11px;
+    height: 11px;
+  }
+  :global(:root.phone) .handoff-dismiss {
+    top: 4px;
+    right: 4px;
+    width: 22px;
+    height: 22px;
+    border-radius: 0.4rem;
+  }
+  :global(:root.phone) .handoff-dismiss :global(svg) {
+    width: 12px;
+    height: 12px;
+  }
+  :global(:root.phone) .handoff-dismiss::after {
+    content: '';
+    position: absolute;
+    top: -8px;
+    right: -8px;
+    bottom: -8px;
+    left: -8px;
+  }
+  :global(:root.phone) .handoff-device :global(.handoff-dev-icon) {
+    width: 13px;
+    height: 13px;
   }
 </style>

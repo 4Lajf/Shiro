@@ -107,9 +107,9 @@
 :root.tv .shiru-hover-tip {
   font-size: 1.5rem;
   padding: 0.65rem 1.15rem;
-  border: none;
+  border: var(--tip-border);
   border-radius: var(--tip-radius);
-  background: var(--dark-color);
+  background: var(--tip-bg);
   box-shadow: 0 1rem 2.4rem hsla(var(--black-color-hsl), 0.72);
   animation: none !important;
 }
@@ -163,11 +163,20 @@ html.mpv-transparent-surface :-webkit-full-screen::backdrop {
    2026-11-12; the "Sample changed" question 2026-11-20). */
 [data-sonner-toast].toast-stacked {
   flex-wrap: wrap !important;
-  row-gap: 1rem;
+  align-items: flex-start !important;
+  row-gap: 0.9rem !important;
+  column-gap: var(--toast-col-gap, 1.05rem) !important;
 }
 [data-sonner-toast].toast-stacked > [data-content] {
   flex: 1 1 100% !important;
-  padding-right: 3rem;
+  padding-right: 2.8rem;
+}
+[data-sonner-toast].toast-stacked > [data-icon] + [data-content] {
+  flex: 1 1 calc(100% - var(--toast-icon-size, 1.9rem) - var(--toast-col-gap, 1.05rem) - 2px) !important;
+}
+:root.phone [data-sonner-toast].toast-stacked > [data-content],
+:root.tv [data-sonner-toast].toast-stacked > [data-content] {
+  padding-right: 0;
 }
 [data-sonner-toast].toast-stacked > button[data-button][data-cancel] {
   margin-left: auto !important;

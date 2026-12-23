@@ -137,7 +137,7 @@
   .stepper {
     height: var(--field-height, 4.2rem);
     padding: 0 .5rem;
-    border: var(--base-border-width, 1px) solid var(--field-edge, hsla(var(--white-color-hsl), 0.1));
+    border: var(--base-border-width, 1px) solid var(--field-edge, transparent);
     border-radius: var(--field-radius, .5rem);
     background: var(--field-fill, hsla(var(--white-color-hsl), 0.05));
     transition: background-color .15s ease, border-color .15s ease;
@@ -172,13 +172,19 @@
     height: 3.2rem;
     padding: 0;
     border: 0;
-    /* Inside the field's own corner (.5rem), so the two curves run together. */
-    border-radius: .35rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: hsla(var(--white-color-hsl), 0.07);
     color: hsla(var(--white-color-hsl), 0.75);
     transition: background-color .12s ease, color .12s ease;
   }
-  .step:not([disabled]):hover, .step:focus-visible {
+  @media (hover: hover) {
+    .step:not([disabled]):hover {
+      scale: 1 !important;
+      background: hsla(var(--white-color-hsl), 0.14);
+      color: hsl(var(--white-color-hsl));
+    }
+  }
+  .step:focus-visible {
     scale: 1 !important;
     background: hsla(var(--white-color-hsl), 0.14);
     color: hsl(var(--white-color-hsl));
@@ -248,5 +254,12 @@
   @media (pointer: coarse) {
     .stepper { min-height: 4.6rem; padding: 0 .3rem; }
     .step { width: 4.6rem; min-height: 4.2rem; height: calc(100% - .4rem); }
+  }
+  :global(:root.phone:not(.tv)) .stepper {
+    min-height: var(--phone-touch-min, 36px);
+  }
+  :global(:root.phone:not(.tv)) .step {
+    min-width: var(--phone-touch-min, 36px);
+    min-height: var(--phone-touch-min, 36px);
   }
 </style>

@@ -110,18 +110,18 @@
   }
 </script>
 
-<SoftModal class='episode-picker-sheet m-0 w-full wm-600 rounded bg-very-dark mx-20' bind:showModal={$modal[modal.EPISODE_PICKER]} {close} id={modal.EPISODE_PICKER}>
+<SoftModal class='episode-picker-sheet m-0 w-full wm-600 mx-20' overflowY='auto' sheetOnPhone={true} bind:showModal={$modal[modal.EPISODE_PICKER]} {close} id={modal.EPISODE_PICKER}>
   {#if target}
-    <div class='d-flex align-items-start mt-10 mb-10 px-15 px-md-20 gap-10'>
+    <div class='ep-picker-head d-flex align-items-start gap-10'>
       <div class='flex-1 mw-0'>
-        <h3 class='mb-0 font-weight-bold text-white font-size-20 line-height-1'>{target.heading || 'Which episode is this?'}</h3>
+        <h3 class='mb-0 font-weight-semi-bold text-white font-size-18 line-height-1'>{target.heading || 'Which episode is this?'}</h3>
         <p class='mb-0 mt-5 text-muted font-size-12 text-truncate' title={target.name} data-tip-overflow>{target.name}</p>
         {#if media}
           <p class='mb-0 text-muted font-size-12 text-truncate'>{anilistClient.title(media)}</p>
         {/if}
       </div>
-      <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon ml-auto flex-shrink-0 ep-close-btn' aria-label='Close' use:click={close}>
-        <X size='1.7rem' strokeWidth='3' />
+      <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon ml-auto flex-shrink-0 ep-close-btn' aria-label='Close' use:click={close}>
+        <X size='1.7rem' strokeWidth='2.3' />
       </button>
     </div>
     <div class='picker-body px-20 pb-20'>
@@ -138,12 +138,13 @@
         {#each choices.episodes.filter((c) => !(target.noZero && c.episode === 0)) as choice (choice.key)}
           <button
             type='button'
-            class='episode-choice'
+            class='ui-tab episode-choice tv-focus-pill'
+            class:active={choice.current}
             class:current={choice.current}
             use:click={() => choose(choice)}
           >
-            {choice.label}
-            {#if choice.current}<Check size='1.2rem' class='ml-5' />{/if}
+            <span>{choice.label}</span>
+            {#if choice.current}<Check size='1.2rem' />{/if}
           </button>
         {/each}
       </div>
@@ -159,12 +160,13 @@
           {#each extra.choices as choice (choice.key)}
             <button
               type='button'
-              class='episode-choice'
+              class='ui-tab episode-choice tv-focus-pill'
+              class:active={choice.current}
               class:current={choice.current}
               use:click={() => choose(choice, extra.title)}
             >
-              {choice.label}
-              {#if choice.current}<Check size='1.2rem' class='ml-5' />{/if}
+              <span>{choice.label}</span>
+              {#if choice.current}<Check size='1.2rem' />{/if}
             </button>
           {/each}
         </div>
@@ -174,6 +176,18 @@
 </SoftModal>
 
 <style>
+  :global(.episode-picker-sheet) {
+    background: var(--surface-card) !important;
+    border: 1px solid var(--hairline-control);
+    border-radius: var(--radius-modal, 0.75rem) !important;
+    box-shadow: var(--tip-shadow);
+  }
+  .ep-picker-head {
+    padding: 1.8rem 2rem 1.2rem;
+  }
+  .ep-close-btn {
+    --ui-btn-height: 3.2rem;
+  }
   .picker-body {
     max-height: 60vh;
     overflow-y: auto;
@@ -184,46 +198,37 @@
     gap: 0.5rem;
   }
   .episode-choice {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 3.4rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.85);
+    --ui-tab-height: 3.4rem;
+    padding: 0 0.5rem;
     font-size: 1.3rem;
-    font-weight: 600;
     font-variant-numeric: tabular-nums;
-    cursor: pointer;
-    transition: background-color 0.12s ease, color 0.12s ease;
-  }
-  .episode-choice:hover {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .episode-choice.current {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
   }
   :global(:root.phone:not(.tv)) :global(.episode-picker-sheet) {
-    margin: 0 12px !important;
-    max-height: calc(100vh - max(24px, var(--safe-area-top, 0px)) - max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)));
-    max-height: calc(100dvh - max(24px, var(--safe-area-top, 0px)) - max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)));
+    width: 100% !important;
+    max-width: 560px !important;
+    margin: 0 !important;
+    border-radius: 14px 14px 0 0 !important;
+    border-bottom: 0 !important;
+    max-height: calc(100vh - max(16px, var(--safe-area-top, 0px)));
+  }
+  @supports (height: 100dvh) {
+    :global(:root.phone:not(.tv)) :global(.episode-picker-sheet) {
+      max-height: calc(100dvh - max(16px, var(--safe-area-top, 0px)));
+    }
+  }
+  :global(:root.phone:not(.tv)) .ep-picker-head {
+    padding: 14px 16px 10px;
   }
   :global(:root.phone:not(.tv)) .ep-close-btn {
-    width: 36px;
-    height: 36px;
-    min-height: 36px;
+    --ui-btn-height: 36px;
   }
   :global(:root.phone:not(.tv)) .episode-choice {
-    min-height: 40px;
-    height: 40px;
+    --ui-tab-height: 40px;
     font-size: 13.5px;
   }
   :global(:root.phone:not(.tv)) .picker-body {
-    padding-left: 15px !important;
-    padding-right: 15px !important;
+    padding-left: 16px !important;
+    padding-right: 16px !important;
     padding-bottom: max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
   }
 </style>

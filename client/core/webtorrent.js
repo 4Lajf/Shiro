@@ -1,17 +1,18 @@
 import WebTorrent from 'webtorrent'
 import HTTPTracker from 'http-tracker'
 import { hex2bin, arr2hex, text2arr } from 'uint8-util'
-import { fileHashFor, getInfoHash, normalizeTorrentInput, stringifyQuery, errorToString, TMP } from '@client/lib/util.js'
+import { fileHashFor, getInfoHash, inspectTorrentInput, normalizeTorrentInput, stringifyQuery, errorToString, TMP } from '@client/lib/util.js'
 import { sleep, videoRx, isValidNumber, fastPrettyBytes } from '@/modules/util.js'
 import { isOwnNetworkHost } from '@/modules/linkDownload.js'
 import { describeEpisodeFiles } from '@/modules/anime/episodeFiles.js'
 import { normalizeFileIndexHints, normalizeSeasonalTargetReference, intentFileSelection, servedTargetFileMappings, storedDeliveryIntent } from '@/modules/torrentDelivery.js'
-import { wantedFiles, selectedFiles, wantedProgress, savedFiles, otherFileRows, bringInAnswer, droppedAfterRequest } from '@/modules/torrentSelection.js'
+import { wantedFiles, episodeCompanions, selectedFiles, wantedProgress, savedFiles, otherFileRows, bringInAnswer, droppedAfterRequest } from '@/modules/torrentSelection.js'
 import { withoutRetiredTrackers } from '@/modules/retiredTrackers.js'
 import { dangerousTorrentFileIndexes, findDangerousTorrentFiles, formatDangerousFilesMessage, formatSkippedDangerousFilesMessage } from '@/modules/torrentSafety.js'
 import UnsafeFileGuardStore from '@client/lib/unsafeFileStore.js'
 import { openStreamServer, streamAddress, STREAM_HOST } from '@client/lib/streamServer.js'
-import { LocalDiskFile, LocalFileServer, VirtualDirectFile, findSiblingSubtitles } from '@client/lib/localFileServer.js'
+import { LocalDiskFile, LocalFileServer, RemoteHttpFile, VirtualDirectFile, findSiblingSubtitles } from '@client/lib/localFileServer.js'
+import { TorBoxClient } from '@client/lib/torbox.js'
 import { normalizeTorrentInfoHash, validateAutoGrabStagePayload } from '@/modules/seasonal/grab/torrentPayload.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { spawn } from 'node:child_process'
@@ -256,6 +257,12 @@ export default class TorrentClient extends WebTorrent {
   currentLocalFile = null
   /** @type {VirtualDirectFile | null} */
   currentDirectFile = null
+  /** @type {Map<string, { file: RemoteHttpFile, url: string }> | null} */
+  currentTorboxFiles = null
+  /** @type {{ infoHash: string, name: string, size: number, itemId: string | number } | null} */
+  currentTorboxMeta = null
+  /** @type {Map<string, { controller: AbortController, stats: any }>} */
+  _torboxStages = new Map()
   currentLocalUrl = ''
 
   /**
@@ -269,7 +276,12 @@ export default class TorrentClient extends WebTorrent {
   constructor(ipc, storageQuota, serverMode, settings, controller, mainAllowlist = null) {
     Debug.disable()
     if (settings.debug) Debug.enable(settings.debug)
-    if (debug.enabled) debug('Initializing TorrentClient with settings:', JSON.stringify(settings))
+    if (debug.enabled) {
+      const safeLogSettings = settings && typeof settings === 'object' && settings.torboxApiKey
+        ? { ...settings, torboxApiKey: '(hidden)' }
+        : settings
+      debug('Initializing TorrentClient with settings:', JSON.stringify(safeLogSettings))
+    }
     super({
       dht: settings.dht,
       utp: settings.torrentUTP,
@@ -288,6 +300,7 @@ export default class TorrentClient extends WebTorrent {
     this._mainAllowlist = mainAllowlist && typeof mainAllowlist === 'object' ? mainAllowlist : null
     this._pendingAdds = new Map()
     this.settings = settings
+    this.torbox = new TorBoxClient({ apiKey: settings?.torboxApiKey || '' })
     // The renderer rotates this id whenever the background worker reconnects. A mapping
     // emitted by an old worker instance can therefore never certify a file in the new one.
     this.seasonalProofSessionId = normalizedSeasonalProofToken(settings.seasonalProofSessionId)
@@ -337,7 +350,14 @@ export default class TorrentClient extends WebTorrent {
       lastIdleActivityKey = ''
       this.message = ports[0].postMessage.bind(ports[0])
       ports[0].onmessage = ({ data }) => {
-        if (debug.enabled) debug(`Received IPC message ${data.type}:`, JSON.stringify(data.data))
+        if (debug.enabled) {
+          const safePayload = data?.type === 'torbox_test_key'
+            ? { id: data?.data?.id, apiKey: '(hidden)' }
+            : (data?.data && typeof data.data === 'object' && 'torboxApiKey' in data.data)
+                ? { ...data.data, torboxApiKey: data.data.torboxApiKey ? '(hidden)' : '' }
+                : data?.data
+          debug(`Received IPC message ${data.type}:`, JSON.stringify(safePayload))
+        }
         Promise.resolve(this.handleMessage({ data })).catch((error) => this.dispatchError(error))
       }
       this._resolveReady?.()
@@ -394,7 +414,7 @@ export default class TorrentClient extends WebTorrent {
       if (this.destroyed) return
       const currentTorrent = this.torrents.find(torrent => torrent.current)
       // When completely idle on a periodic tick (no loaded/staging/active torrents), skip identical shelf rows with a 20s heartbeat (matching RESUME_GRACE_MS).
-      if (periodic && !currentTorrent && this.torrents.length === 0) {
+      if (periodic && !currentTorrent && this.torrents.length === 0 && this._torboxStages.size === 0) {
         const shelfRows = this.finished.listRows(() => null)
         const idleKey = JSON.stringify(shelfRows)
         const now = Date.now()
@@ -432,7 +452,9 @@ export default class TorrentClient extends WebTorrent {
           wholePackFallback: !!currentTorrent?._wholePackFallback
         },
         // A finished download being loaded to be shared keeps its row among the finished ones.
-        staging: this.torrents.filter(torrent => torrent.staging && !torrent._restoringFinished).map(torrent => {
+        staging: [
+          ...Array.from(this._torboxStages.values(), (entry) => entry.stats),
+          ...this.torrents.filter(torrent => torrent.staging && !torrent._restoringFinished).map(torrent => {
           const wires = countWires(torrent.wires)
           return {
             infoHash: torrent.infoHash,
@@ -463,7 +485,8 @@ export default class TorrentClient extends WebTorrent {
             ...this.downloadState(torrent),
             wholePackFallback: !!torrent._wholePackFallback
           }
-        }),
+        })
+        ],
         // Every finished download, loaded or not (finishedShelf.js); a loaded one is described here.
         seeding: this.finished.listRows(torrent => {
           const wires = countWires(torrent.wires)
@@ -1910,6 +1933,7 @@ export default class TorrentClient extends WebTorrent {
       // made in Settings never arrived: a new seeding limit, "Persist Files" or "Streamed Download" waited for the next start.
       case 'updateSettings': {
         this.settings = { ...data.data }
+        this.torbox?.setApiKey(this.settings.torboxApiKey || '')
         this.throttleDownload(this.settings.downloadLimit)
         this.throttleUpload(this.settings.uploadLimit)
         this.player = this._resolveAllowedPlayer(this.settings.playerPath)
@@ -1944,6 +1968,25 @@ export default class TorrentClient extends WebTorrent {
         break
       } case 'current': {
         if (data.data) {
+          if (data.data.current?.torboxStream && this.currentTorboxFiles) {
+            const entry = this.currentTorboxFiles.get(data.data.current.path)
+            if (entry) {
+              if (this.playerProcess) {
+                this.playerProcess.kill()
+                this.playerProcess = null
+              }
+              if (this.currentFile) {
+                this.currentFile.removeAllListeners('stream')
+                this.currentFile.removeAllListeners('iterator')
+              }
+              this.currentFile = entry.file
+              this.currentLocalUrl = entry.url
+              if (data.data.external && (SUPPORTS.isAndroid || this.player)) {
+                this.dispatch('externalReady')
+              }
+              break
+            }
+          }
           if (data.data.current?.directShare && this.currentDirectFile && this.currentDirectFile.shareId === data.data.current.shareId) {
             if (this.playerProcess) {
               this.playerProcess.kill()
@@ -2018,12 +2061,15 @@ export default class TorrentClient extends WebTorrent {
       } case 'externalPlay': {
         const startTime = Date.now()
         const isRemote = !!(data.data?.current?.remoteFile && typeof data.data?.current?.url === 'string' && /^https?:\/\//i.test(data.data.current.url))
+        const torboxEntry = data.data?.current?.torboxStream && this.currentTorboxFiles ? this.currentTorboxFiles.get(data.data.current.path) : null
         const isLocal = !!(data.data?.current?.localFile && this.currentLocalFile && this.currentLocalFile.path === data.data.current.path)
         const found = isRemote
           ? data.data.current
-          : (isLocal
-              ? this.currentLocalFile
-              : this.torrents.find(_torrent => _torrent.current)?.files?.find(file => file.path === data.data.current.path))
+          : (torboxEntry
+              ? torboxEntry.file
+              : (isLocal
+                  ? this.currentLocalFile
+                  : this.torrents.find(_torrent => _torrent.current)?.files?.find(file => file.path === data.data.current.path)))
         if (!found) return
         this.ipc.removeAllListeners('external-close')
         if (this.playerProcess) {
@@ -2033,7 +2079,7 @@ export default class TorrentClient extends WebTorrent {
         }
         const targetUrl = isRemote
           ? data.data.current.url
-          : (isLocal ? this.currentLocalUrl : ('' + new URL(streamAddress(this.server, found.streamURL))))
+          : (torboxEntry ? torboxEntry.url : (isLocal ? this.currentLocalUrl : ('' + new URL(streamAddress(this.server, found.streamURL)))))
         const allowedPlayer = this._resolveAllowedPlayer(this.player)
         if (allowedPlayer && targetUrl) {
           const proc = spawn(allowedPlayer, [targetUrl], { stdio: 'ignore' })
@@ -2050,7 +2096,7 @@ export default class TorrentClient extends WebTorrent {
             this.dispatch('externalWatched', seconds)
           })
         } else if (SUPPORTS.isAndroid && targetUrl) {
-          const androidTarget = isLocal ? targetUrl.replace(/^http:\/\//i, '') : `${STREAM_HOST}:${this.server.address().port}${found.streamURL}`
+          const androidTarget = (isLocal || torboxEntry) ? targetUrl.replace(/^http:\/\//i, '') : `${STREAM_HOST}:${this.server.address().port}${found.streamURL}`
           this.dispatch('androidExternal', `intent://${androidTarget}#Intent;type=video/any;scheme=http;end;`)
         }
         break
@@ -2060,11 +2106,16 @@ export default class TorrentClient extends WebTorrent {
         const rawTorrentID = data.data.base64 ? new Uint8Array(Buffer.from(dataID, 'base64')) : dataID
         const torrentID = await normalizeTorrentInput(rawTorrentID)
         if (!torrentID) break
-        const cache = await this.torrentCache.get(hash || (await getInfoHash(torrentID)))
-        if (!cache?.infoHash && data.data.magnet) this.dispatch('info', 'A Magnet Link has been detected and is being processed. Files will be loaded shortly...')
+        const inspected = await inspectTorrentInput(torrentID)
+        const resolvedHash = (typeof hash === 'string' && hash.trim() ? hash.trim().toLowerCase() : '') || inspected.infoHash
+        const cache = await this.torrentCache.get(resolvedHash || (await getInfoHash(torrentID)))
         // What the play is for (its episode, the server's proven file): the files this torrent is wanted for, so moving on
         // never turns a watched episode into a download of the whole release.
         const asked = data.data.wanted
+        if (await this.tryOpenTorboxStream(torrentID, resolvedHash || cache?.infoHash || '', inspected.isPrivate, cache, asked)) {
+          break
+        }
+        if (!cache?.infoHash && data.data.magnet) this.dispatch('info', 'A Magnet Link has been detected and is being processed. Files will be loaded shortly...')
         await this.addTorrent(torrentID, cache, true, false, undefined, asked?.episodes, asked)
         break
       } case 'stage': {
@@ -2116,8 +2167,13 @@ export default class TorrentClient extends WebTorrent {
           }
           const torrentID = await normalizeTorrentInput(rawTorrentID)
           if (!torrentID) break
+          const inspected = await inspectTorrentInput(torrentID)
           const expectedInfoHash = normalizeTorrentInfoHash(hash)
-          const cache = await this.torrentCache.get(expectedInfoHash || hash || (await getInfoHash(torrentID)))
+          const resolvedHash = expectedInfoHash || inspected.infoHash || (await getInfoHash(torrentID)) || ''
+          const cache = await this.torrentCache.get(resolvedHash || hash)
+          if (await this.tryStageTorboxDownload(torrentID, resolvedHash || cache?.infoHash || '', inspected.isPrivate, cache, downloadPath, episodes, stageOpts)) {
+            break
+          }
           await this.addTorrent(torrentID, cache, false, false, downloadPath, episodes, stageOpts)
         } catch (e) {
           this.dispatchError(e)
@@ -2212,7 +2268,7 @@ export default class TorrentClient extends WebTorrent {
         }
         break
       } case 'unload': {
-        if (!data.data && (this.currentLocalFile || this.currentDirectFile)) {
+        if (!data.data && (this.currentLocalFile || this.currentDirectFile || this.currentTorboxFiles)) {
           this.currentFile = null
           this._clearLocalOrDirectFile()
         }
@@ -2419,6 +2475,33 @@ export default class TorrentClient extends WebTorrent {
         Debug.disable()
         if (data.data) Debug.enable(data.data)
         break
+      } case 'torbox_check_cached': {
+        const reqId = data.data?.id
+        const hashes = Array.isArray(data.data?.hashes) ? data.data.hashes : []
+        let result = {}
+        try {
+          if (this.settings?.torboxEnabled !== false && this.torbox?.isConfigured() && hashes.length) {
+            result = await this.torbox.checkCached(hashes)
+          }
+        } catch (err) {
+          debug('TorBox checkCached failed:', err?.message || err)
+        }
+        this.dispatch('torbox_check_cached_done', { id: reqId, result })
+        break
+      } case 'torbox_test_key': {
+        const reqId = data.data?.id
+        const apiKey = typeof data.data?.apiKey === 'string' ? data.data.apiKey.trim() : (this.settings?.torboxApiKey || '')
+        let result = { ok: false, error: 'Enter an API key first' }
+        try {
+          if (apiKey) {
+            const probe = new TorBoxClient({ apiKey })
+            result = await probe.getUserInfo()
+          }
+        } catch (err) {
+          result = { ok: false, error: err?.message || String(err) }
+        }
+        this.dispatch('torbox_test_key_done', { id: reqId, result })
+        break
       }
     }
   }
@@ -2430,6 +2513,13 @@ export default class TorrentClient extends WebTorrent {
    * @param {boolean} destroyStore
    */
   async untrackOne (hash, destroyStore) {
+    const tbKey = String(hash || '').toLowerCase()
+    const activeTb = tbKey ? this._torboxStages.get(tbKey) : null
+    if (activeTb) {
+      activeTb.controller.abort(new Error('Untracked by user'))
+      this._torboxStages.delete(tbKey)
+      this.reportSoon()
+    }
     const active = this.torrents.find(torrent => torrent.infoHash === hash)
     const cache = await this.torrentCache.get(hash)
     // The torrent's own file list in the folder it was saved to: loaded, finished or paused, the same files go.
@@ -2709,9 +2799,15 @@ export default class TorrentClient extends WebTorrent {
       Promise.resolve(this.saveDHT())
     ])
     const finalize = () => {
+      for (const entry of this._torboxStages.values()) {
+        try { entry.controller.abort(new Error('Worker destroyed')) } catch {}
+      }
+      this._torboxStages.clear()
       this.tracker?.destroy(() => null)
       this.currentDirectFile?.close?.('Worker destroyed')
       this.currentDirectFile = null
+      this.currentTorboxFiles = null
+      this.currentTorboxMeta = null
       this.localFileServer?.close?.()
       this.server?.close?.()
       const cleanupErrorHandlers = () => {
@@ -2741,9 +2837,365 @@ export default class TorrentClient extends WebTorrent {
       this.currentDirectFile = null
     }
     this.currentLocalFile = null
+    this.currentTorboxFiles = null
+    this.currentTorboxMeta = null
     this.currentLocalUrl = ''
     this.localFileServer.clear()
     globalThis.clearActiveLocalFile?.()
+  }
+
+  /**
+   * Whether TorBox fast-path is enabled and configured in settings.
+   */
+  _torboxReady () {
+    return this.settings?.torboxEnabled !== false && Boolean(this.torbox?.isConfigured?.())
+  }
+
+  /**
+   * True when the torrent is already present locally (loaded, finished shelf, or verified on disk),
+   * in which case playing/staging locally is already instant and needs no remote TorBox fetch.
+   * @param {string} infoHash
+   * @param {any} cache
+   */
+  async _hasLocalCopy (infoHash, cache) {
+    const h = String(infoHash || '').toLowerCase()
+    if (!h) return false
+    if (this.torrents.some((t) => !t.destroyed && String(t.infoHash || '').toLowerCase() === h)) return true
+    if (this.finished.has(h)) return true
+    if (cache?.infoHash) {
+      const saved = await this.savedStats(cache).catch(() => null)
+      if (saved?.done && saved?.verified) return true
+    }
+    return false
+  }
+
+  /**
+   * Fast-path instant playback via TorBox CDN -> `RemoteHttpFile` -> `LocalFileServer` -> `libmpv`.
+   * Preserves untouched MKV/ASS subtitles, chapters, and audio tracks (zero transcoding),
+   * resolves CDN URLs lazily (cached 2h), and falls back cleanly to WebTorrent on miss/error.
+   */
+  async tryOpenTorboxStream (torrentID, infoHash, isPrivate, cache, asked) {
+    if (this.destroyed || !this._torboxReady() || isPrivate || !infoHash) return false
+    if (await this._hasLocalCopy(infoHash, cache)) return false
+
+    const openSeq = (this._localOpenSeq = (this._localOpenSeq || 0) + 1)
+    try {
+      const magnet = typeof torrentID === 'string' && /^magnet:/i.test(torrentID) ? torrentID : undefined
+      const rawBytes = torrentID instanceof Uint8Array || Buffer.isBuffer(torrentID) ? torrentID : null
+      const item = await this.torbox.resolveCachedTorrent({ infoHash, magnet, rawBytes, isPrivate })
+      if (!item || !Array.isArray(item.files) || !item.files.length) return false
+      if (this.destroyed || this._localOpenSeq !== openSeq) return true
+
+      const unsafeIndexes = new Set(dangerousTorrentFileIndexes(item.files))
+      const videoEntries = item.files
+        .map((f, index) => ({ f, index }))
+        .filter(({ f, index }) => !unsafeIndexes.has(index) && videoRx.test(f.path || f.name || ''))
+      if (!videoEntries.length) return false
+
+      // Unload/promote any currently playing WebTorrent stream cleanly, matching openLocalFile/openDirectStream.
+      if (this.currentFile) {
+        this.currentFile.removeAllListeners('stream')
+        this.currentFile.removeAllListeners('iterator')
+      }
+      const currentTorrent = this.torrents.find((t) => t.current)
+      if (currentTorrent) {
+        await this.saveTorrent(currentTorrent)
+        if (this.destroyed || this._localOpenSeq !== openSeq) return true
+        const prevCache = await this.torrentCache.get(currentTorrent.infoHash)
+        const seedingLimit = this.effectiveSeedingLimit()
+        if (this.keepsFiles(currentTorrent) || (seedingLimit > 1 && (this.torrents.filter(_t => (_t.seeding || _t.staging) && !_t.destroyed)?.length + 1 < seedingLimit))) {
+          await this.unloadTorrent(currentTorrent)
+          if (prevCache) this.addTorrent(prevCache, prevCache)
+        } else {
+          currentTorrent._removal = true
+          this.torrentCache.delete(currentTorrent.infoHash)
+          await this.discardTorrent(currentTorrent)
+        }
+        this.applySelectionAll()
+      }
+      if (this.destroyed || this._localOpenSeq !== openSeq) return true
+
+      this._clearLocalOrDirectFile()
+
+      const remoteFiles = videoEntries.map(({ f }) => {
+        const fileHash = fileHashFor(item.infoHash, f.name, f.size)
+        return new RemoteHttpFile({
+          name: f.name,
+          path: f.path,
+          size: f.size,
+          infoHash: item.infoHash,
+          fileHash,
+          torrentName: item.name,
+          resolveUrl: (forceRefresh) => this.torbox.requestDownloadUrl(item.kind, item.itemId, f.id, { forceRefresh }),
+          onUrlExpired: () => this.torbox.invalidateDownloadUrl(item.kind, item.itemId, f.id)
+        })
+      })
+      const urls = await this.localFileServer.exposeMany(remoteFiles)
+      if (this.destroyed || this._localOpenSeq !== openSeq) return true
+
+      const fileMap = new Map()
+      const dispatched = remoteFiles.map((rf, i) => {
+        const url = urls[i]
+        fileMap.set(rf.path, { file: rf, url })
+        return {
+          torboxStream: true,
+          infoHash: rf.infoHash,
+          fileHash: rf.fileHash,
+          torrent_name: item.name,
+          name: rf.name,
+          path: rf.path,
+          size: rf.size,
+          length: rf.size,
+          type: rf.type,
+          url
+        }
+      })
+
+      this.currentTorboxFiles = fileMap
+      this.currentTorboxMeta = { infoHash: item.infoHash, name: item.name, size: item.size, itemId: item.itemId }
+      this.currentFile = remoteFiles[0]
+      this.currentLocalUrl = urls[0] || ''
+      debug(`TorBox instant stream ready for ${item.infoHash} (${dispatched.length} video file(s))`)
+      this.dispatch('loaded', { infoHash: item.infoHash, name: item.name, torbox: true })
+      this.reportSoon()
+      this.dispatch('files', dispatched)
+      return true
+    } catch (err) {
+      debug(`TorBox instant stream fallback to P2P for ${infoHash}:`, err?.message || err)
+      return false
+    }
+  }
+
+  /**
+   * Fast-path local download via TorBox CDN (cached torrent first, optional AnimeTosho NZB -> TorBox Pro Usenet second).
+   * Selects only the wanted episode file(s), blocks dangerous files, downloads directly at full line speed
+   * using 4 parallel Range streams with atomic `.part` rename, and falls back transparently to WebTorrent on miss/error.
+   */
+  async tryStageTorboxDownload (torrentID, infoHash, isPrivate, cache, downloadPath, episodes, stageOpts) {
+    if (this.destroyed || !this._torboxReady() || isPrivate || !infoHash) return false
+    const hash = String(infoHash).toLowerCase()
+    if (this._torboxStages.has(hash)) return true
+    if (await this._hasLocalCopy(hash, cache)) return false
+
+    const rawPath = (typeof downloadPath === 'string' && downloadPath.trim())
+      ? downloadPath.trim()
+      : (this.settings.torrentPathNew || undefined)
+    const targetDir = rawPath ? this._resolveAllowedDownloadDir(rawPath, this.torrentPath || undefined) : (this.torrentPath || undefined)
+    if (!targetDir) return false
+
+    const magnet = typeof torrentID === 'string' && /^magnet:/i.test(torrentID) ? torrentID : undefined
+    const rawBytes = torrentID instanceof Uint8Array || Buffer.isBuffer(torrentID) ? torrentID : null
+
+    // Step 1: instant check for TorBox torrent cache hit (fast, single API call).
+    let item = await this.torbox.resolveCachedTorrent({ infoHash: hash, magnet, rawBytes, isPrivate }).catch(() => null)
+    const useUsenet = !item && this.settings?.torboxUseUsenet !== false
+
+    // Step 2: if not cached on TorBox torrent cloud, check if AnimeTosho has an NZB before taking over staging.
+    let hasUsenetCandidate = false
+    if (!item && useUsenet) {
+      const tosho = await this.torbox.lookupAnimeToshoNzb(hash).catch(() => null)
+      hasUsenetCandidate = Boolean(tosho?.nzbUrl)
+    }
+    if (!item && !hasUsenetCandidate) return false
+
+    const controller = new AbortController()
+    const addedAt = Date.now()
+    const magnetURI = magnet || `magnet:?xt=urn:btih:${hash}`
+    const stageEntry = {
+      controller,
+      stats: {
+        infoHash: hash,
+        name: item?.name || hash,
+        size: item?.size || 0,
+        staging: true,
+        torbox: true,
+        priority: 'normal',
+        priorityPaused: false,
+        waiting: false,
+        numSeeders: 1,
+        totalSeeders: 1,
+        numLeechers: 0,
+        totalLeechers: 0,
+        numPeers: 1,
+        downloadSpeed: 0,
+        uploadSpeed: 0,
+        magnetURI,
+        addedAt,
+        date: new Date(addedAt).toUTCString(),
+        ratio: 0,
+        progress: 0,
+        downloaded: 0,
+        episodes: [],
+        activePaths: [],
+        incompletePaths: [],
+        otherFiles: []
+      }
+    }
+    this._torboxStages.set(hash, stageEntry)
+    this.dispatch('staging', hash)
+    this.reportSoon()
+
+    // Run download asynchronously so IPC message loop stays responsive.
+    ;(async () => {
+      try {
+        if (!item && hasUsenetCandidate) {
+          item = await this.torbox.resolveUsenetViaAnimeTosho(hash, {
+            maxWaitMs: 90_000,
+            signal: controller.signal,
+            onPoll: ({ progress, speed }) => {
+              stageEntry.stats = {
+                ...stageEntry.stats,
+                progress: Math.min(0.45, progress * 0.45),
+                downloadSpeed: speed
+              }
+              this.reportSoon()
+            }
+          })
+          if (!item || !item.files?.length) {
+            throw new Error('TorBox Usenet did not complete in time')
+          }
+        }
+
+        if (controller.signal.aborted || this.destroyed) return
+
+        const unsafeIndexes = new Set(dangerousTorrentFileIndexes(item.files))
+        const intent = seasonalDeliveryIntent(episodes, stageOpts)
+        const fakeTorrent = {
+          infoHash: hash,
+          name: item.name,
+          files: item.files.map((f) => ({ name: f.name, path: f.path, length: f.size, size: f.size, progress: 0, downloaded: 0, done: false }))
+        }
+        const selection = wantedFiles(fakeTorrent.files, { intents: intent ? [intent] : [] })
+        const wantedVideoSet = new Set([...selection.wanted].filter((idx) => !unsafeIndexes.has(idx)))
+        if (!wantedVideoSet.size && !intent) {
+          for (let idx = 0; idx < item.files.length; idx++) {
+            const f = item.files[idx]
+            if (!unsafeIndexes.has(idx) && videoRx.test(f.path || f.name || '')) wantedVideoSet.add(idx)
+          }
+        }
+        if (!wantedVideoSet.size) throw new Error('No safe downloadable files matched this request in TorBox release')
+        const companionSet = episodeCompanions(fakeTorrent.files, wantedVideoSet)
+        const selectedSet = new Set([...wantedVideoSet, ...[...companionSet].filter((idx) => !unsafeIndexes.has(idx))])
+        const selectedIndexes = [...selectedSet].sort((a, b) => a - b)
+        const totalSelectedBytes = selectedIndexes.reduce((sum, idx) => sum + (item.files[idx]?.size || 0), 0)
+        const activePaths = []
+        const completedPaths = new Set()
+
+        const updateStats = (currentSpeed = 0) => {
+          const totalDone = selectedIndexes.reduce((sum, idx) => sum + (fakeTorrent.files[idx]?.downloaded || 0), 0)
+          const progress = totalSelectedBytes > 0 ? Math.min(1, totalDone / totalSelectedBytes) : 0
+          const incompletePaths = activePaths.filter((p) => !completedPaths.has(p))
+          stageEntry.stats = {
+            ...stageEntry.stats,
+            name: item.name,
+            size: totalSelectedBytes || item.size,
+            progress,
+            downloaded: totalDone,
+            downloadSpeed: currentSpeed,
+            episodes: describeEpisodeFiles(fakeTorrent.files, {
+              keep: selectedSet,
+              extrasTarget: !!stageOpts?.extrasTarget,
+              fileHash: (file) => fileHashFor(hash, file.name, file.size ?? file.length)
+            }),
+            activePaths: [...activePaths],
+            incompletePaths
+          }
+          this.reportSoon()
+        }
+
+        const resolvedDestinations = []
+        for (const idx of selectedIndexes) {
+          const f = item.files[idx]
+          const safeDest = diskPath(targetDir, f.path)
+          if (!safeDest) continue
+          resolvedDestinations.push({ idx, f, destPath: safeDest })
+          activePaths.push(safeDest)
+        }
+        if (!resolvedDestinations.length) throw new Error('Could not resolve safe destination path for TorBox files')
+        updateStats(0)
+
+        for (const { idx, f, destPath } of resolvedDestinations) {
+          if (controller.signal.aborted || this.destroyed) return
+          await this.torbox.downloadFileToDisk({
+            getUrl: (forceRefresh) => this.torbox.requestDownloadUrl(item.kind, item.itemId, f.id, { forceRefresh }),
+            destPath,
+            totalSize: f.size,
+            signal: controller.signal,
+            onProgress: ({ downloaded, total, speed }) => {
+              const tf = fakeTorrent.files[idx]
+              if (tf) {
+                tf.downloaded = downloaded
+                tf.progress = total > 0 ? Math.min(1, downloaded / total) : 0
+              }
+              updateStats(speed)
+            }
+          })
+          const tf = fakeTorrent.files[idx]
+          if (tf) {
+            tf.downloaded = f.size
+            tf.progress = 1
+            tf.done = true
+          }
+          completedPaths.add(destPath)
+          updateStats(0)
+        }
+
+        if (controller.signal.aborted || this.destroyed) return
+
+        // Emit seasonal proof mapping if AutoGrab bound a proof session/run to this stage.
+        const proofSessionId = normalizedSeasonalProofToken(stageOpts?.seasonalProofSessionId)
+        const proofRunId = normalizedSeasonalProofToken(stageOpts?.seasonalProofRunId)
+        if (proofSessionId && proofRunId && proofSessionId === this.seasonalProofSessionId && intent) {
+          const preliminary = servedTargetFileMappings(fakeTorrent.files, [intent], selectedSet)
+          const mappings = preliminary
+            .filter((m) => fakeTorrent.files[m.fileIndex]?.done)
+            .map((m) => {
+              const file = fakeTorrent.files[m.fileIndex]
+              return {
+                ...m,
+                fileHash: fileHashFor(hash, file.name, file.size ?? file.length),
+                filePath: String(file.path || file.name || '')
+              }
+            })
+          if (mappings.length) {
+            this.dispatch('seasonalFileMappings', {
+              infoHash: hash,
+              proofSessionId,
+              proofRunId,
+              mappings
+            })
+          }
+        }
+
+        this._torboxStages.delete(hash)
+        const completedStats = {
+          infoHash: hash,
+          name: item.name,
+          size: totalSelectedBytes || item.size,
+          progress: 1,
+          magnetURI,
+          addedAt,
+          date: new Date().toUTCString(),
+          incomplete: false,
+          torbox: true,
+          otherFiles: []
+        }
+        this.completed = Array.from(new Map([...(this.completed || []), completedStats].map(row => [row.infoHash, row])).values())
+        debug(`TorBox download completed for ${hash} (${resolvedDestinations.length} file(s))`)
+        this.dispatch('completed', completedStats)
+        this.reportSoon()
+      } catch (err) {
+        const aborted = controller.signal.aborted || this.destroyed
+        this._torboxStages.delete(hash)
+        this.reportSoon()
+        if (aborted) return
+        debug(`TorBox stage fallback to P2P for ${hash}:`, err?.message || err)
+        // Seamless fallback to WebTorrent P2P if TorBox CDN/Usenet failed.
+        this.addTorrent(torrentID, cache, false, false, downloadPath, episodes, stageOpts).catch((e) => this.dispatchError(e))
+      }
+    })()
+
+    return true
   }
 
   /**

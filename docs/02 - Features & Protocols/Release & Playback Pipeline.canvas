@@ -26,7 +26,7 @@
       "y": -580,
       "width": 320,
       "height": 200,
-      "text": "### Trust & Curated\n- SeaDex counts as trusted (`R514`)\n- `Allowed` / `Last resort` / `Only trusted`\n- User trusted groups keep safety scan"
+      "text": "### Trust & Curated\n- SeaDex counts as trusted (`R11`)\n- `Allowed` / `Last resort` / `Only trusted`\n- User trusted groups keep safety scan"
     },
     {
       "id": "in-prefs",
@@ -82,7 +82,7 @@
       "y": -60,
       "width": 320,
       "height": 230,
-      "text": "### Client-Side Ranking\n- 76 pure ES modules (`seasonal/grab/`)\n- Fixed `Last used -> Curated Best -> Best`\n- Re-orders locally with zero re-fetch (`R-ONCE`)\n- See [[Release Ranking & Playback]]"
+      "text": "### Client-Side Ranking\n- 76 pure ES modules (`seasonal/grab/`)\n- Fixed `Last used -> Curated Best -> Best` (`R7`)\n- Re-orders locally with zero re-fetch (`R4`)\n- See [[Release Ranking & Playback]]"
     },
     {
       "id": "eng-modal",
@@ -91,7 +91,7 @@
       "y": -60,
       "width": 320,
       "height": 230,
-      "text": "### ReleaseSearch UI\n- At most 2 toolbar rows (`R8`)\n- Rows never jump while acting (`R48`)\n- Hand-picked res shows only that res (`R233`)\n- Recommended, Raw list, Unseeded tabs"
+      "text": "### ReleaseSearch UI\n- At most 2 toolbar rows (`R8`)\n- Rows never jump while acting (`R8`)\n- Hand-picked res shows only that res (`R7`)\n- Recommended, Raw list, Unseeded tabs"
     },
     {
       "id": "eng-auto",
@@ -100,7 +100,7 @@
       "y": -60,
       "width": 320,
       "height": 230,
-      "text": "### Desktop AutoGrab\n- Off on fresh installs, hidden on Android\n- Airing unwatched Watching/Rewatching\n- Finale grace on Finished (`R439`)\n- Oversized curated cap (`R269`)"
+      "text": "### Desktop AutoGrab\n- Off on fresh installs, hidden on Android (`R10`)\n- Airing unwatched Watching/Rewatching\n- Finale grace on Finished (`R10`)\n- Oversized curated cap"
     },
     {
       "id": "eng-safe",
@@ -109,7 +109,7 @@
       "y": 230,
       "width": 500,
       "height": 230,
-      "text": "### Safety & Pack Extraction\n- Dangerous executable blocker always ON (`R138`, read-only)\n- Pack grabs extract only target episode + subs/fonts/audio\n- Blocks non-video hand-pasted torrents & file overwrites\n- See [[Active Owner Rules]]"
+      "text": "### Safety & Pack Extraction\n- Dangerous executable blocker always ON (`R9`, read-only)\n- Pack grabs extract only target episode + subs/fonts/audio\n- Blocks non-video hand-pasted torrents & file overwrites\n- See [[Active Owner Rules]]"
     },
     {
       "id": "eng-seed",
@@ -118,7 +118,7 @@
       "y": 230,
       "width": 500,
       "height": 230,
-      "text": "### Library & Rarest Seeding\n- Finished downloads kept by default (`R109`)\n- Default seeding limit 10, keeping rarest swarms alive (`R292`)\n- Sustained trickling-download threshold (`5.27`)\n- Native `TORRENT.scrape` fills missing seeders"
+      "text": "### Library & Rarest Seeding\n- Finished downloads kept by default (`R9`)\n- Default seeding limit 10, keeping rarest swarms alive\n- Sustained trickling-download threshold\n- Native `TORRENT.scrape` fills missing seeders"
     },
     {
       "id": "grp-play",
@@ -137,7 +137,7 @@
       "y": -60,
       "width": 400,
       "height": 230,
-      "text": "### Delivery Transports\n- BitTorrent / WebTorrent (`client/`)\n- PC-only Usenet NNTP + `PAR2` (`R534`)\n- HTTP `206` Range + `.ass`/`.srt` sidecars\n- Local disk direct open"
+      "text": "### Delivery Transports\n- BitTorrent / WebTorrent (`client/`)\n- PC-only Usenet NNTP + `PAR2` (`R11`)\n- HTTP `206` Range + `.ass`/`.srt` sidecars\n- Local disk direct open"
     },
     {
       "id": "play-mpv",
@@ -165,7 +165,7 @@
       "y": 780,
       "width": 500,
       "height": 180,
-      "text": "### Android Phone\n- Direct `capacitor-nodejs` WebTorrent + `ShiruOffline/`\n- Asks PC vs Phone when paired (`R533`); no AutoGrab (`R322`)\n- Native PiP & Match Frame Rate (`R537`)"
+      "text": "### Android Phone\n- Direct `capacitor-nodejs` WebTorrent + `ShiruOffline/`\n- Asks PC vs Phone when paired (`R17`); no AutoGrab (`R17`)\n- Native PiP & Match Frame Rate (`R16`)"
     },
     {
       "id": "pol-tv",
@@ -174,7 +174,7 @@
       "y": 780,
       "width": 500,
       "height": 180,
-      "text": "### Android TV (`R528`)\n- Stream-only by default; download buttons hidden\n- Offloads downloads to paired Shiru PC (`202 Accepted`)\n- `hwdec=no` + `0.035 s` exact W2G sync on MiTV"
+      "text": "### Android TV (`R18`)\n- Stream-only by default; download buttons hidden\n- Offloads downloads to paired Shiru PC (`202 Accepted`)\n- `hwdec=no` + `0.035 s` exact W2G sync on MiTV"
     }
   ],
   "edges": [

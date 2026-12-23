@@ -100,9 +100,9 @@
       <div class='mt-10'>All files in this batch:</div>
       <div class='overflow-auto ml-10 mt-5' style='max-height: 200px;'>
         {#each playableFiles as file, fileIndex (fileIndex)}
-          <div class='ctrl rounded-10 pl-5 pr-5 pbf' use:click={() => playFile(file)}>
+          <button type='button' data-focus-tier='row' class='ctrl rounded pl-5 pr-5 pbf' use:click={() => playFile(file)}>
             {file.name || '–'}
-          </div>
+          </button>
         {/each}
       </div>
     {/if}
@@ -197,8 +197,7 @@
     }
   }
   :global(:root.phone:not(.tv)) .stats-box .close {
-    min-width: 36px;
-    min-height: 36px;
+    --ui-btn-height: var(--phone-touch-min, 36px);
   }
 
   .bg-tp {
@@ -215,17 +214,26 @@
     position: absolute;
     top: 0;
     right: 0;
-    cursor: pointer;
-    color: inherit;
-    padding: var(--alert-close-padding);
-    line-height: var(--alert-close-line-height);
-    font-size: var(--alert-close-font-size);
-    background-color: transparent;
-    border-color: transparent;
+    --ui-btn-height: 2.8rem;
   }
 
-  .pbf:hover {
-    background: hsla(var(--white-color-hsl), .1);
+  .pbf {
+    display: block;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+  }
+  :global(:root.phone) .pbf {
+    min-height: var(--phone-touch-min, 36px);
+  }
+
+  @media (hover: hover) {
+    .pbf:hover {
+      background: hsla(var(--white-color-hsl), .1);
+    }
   }
 
   .ctrl {

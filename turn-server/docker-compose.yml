@@ -1,0 +1,30 @@
+# Coolify / Docker Compose deployment for shiru-turn on a dedicated VPS (e.g. lycoris-new).
+# Uses host networking so the UDP relay port range (49152-50152) has zero Docker NAT overhead.
+services:
+  shiru-turn:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cpus: "1.0"
+    mem_limit: 128m
+    environment:
+      GOMAXPROCS: "1"
+      TURN_SECRET: "${TURN_SECRET:?TURN_SECRET must be set}"
+      TURN_PUBLIC_IP: "${TURN_PUBLIC_IP:-}"
+      TURN_PORT: "${TURN_PORT:-3478}"
+      TURN_MIN_PORT: "${TURN_MIN_PORT:-49152}"
+      TURN_MAX_PORT: "${TURN_MAX_PORT:-50152}"
+      TURN_MAX_MBPS: "${TURN_MAX_MBPS:-40}"
+      TURN_MAX_ALLOCS: "${TURN_MAX_ALLOCS:-64}"
+      TURN_MAX_PROCS: "${TURN_MAX_PROCS:-1}"
+      TURN_MEM_LIMIT_MB: "${TURN_MEM_LIMIT_MB:-128}"
+      TURN_ENABLE_TCP: "${TURN_ENABLE_TCP:-true}"
+      TURN_MAX_TCP_CONNS: "${TURN_MAX_TCP_CONNS:-64}"
+      TURN_REALM: "${TURN_REALM:-watch.anithing.moe}"

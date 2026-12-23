@@ -14,7 +14,7 @@
   import ProgramFilesNote from './ProgramFilesNote.svelte'
   import { toast } from 'svelte-sonner'
   import { Layers, BadgeCheck, HardDrive, Server, FileQuestion, AlertCircle, TriangleAlert, Award, Cast, MoreVertical } from 'lucide-svelte'
-  import { showTouchTip } from '@/modules/lib/hoverTip.js'
+  import { hoverTip, showTouchTip } from '@/modules/lib/hoverTip.js'
   import { seederTier } from '@/modules/seasonal/grab/seedTier.js'
   import { isWeakReleaseGroup, resolveReleaseGroup } from '@/modules/anime/anitomyGroup.js'
   import { cleanReleaseBadgeText } from '@/modules/seasonal/grab/possiblyInaccurate.js'
@@ -542,6 +542,7 @@
   // A Usenet release this app cannot download (owner 2026-11-06: listed, never hidden): its chip says what is missing, in plain words.
   $: blocked = nzbRowBlocked(result, $settings.seasonal?.usenet)
   $: labels = [
+    ...(torboxCached && type !== 'error' && !result?.privateTracker && !isRemote ? [{ text: '⚡ Instant', cls: 'chip-torbox', title: 'Cached on TorBox: instant playback and full-speed download' }] : []),
     ...(blocked ? [{ text: blocked.label, cls: 'chip-neutral' }] : []),
     ...(result?.served
       ? [...(reason?.badge ? [{ text: cleanReleaseBadgeText(reason.badge), cls: reason.cls || 'chip-warn', title: reason.why || undefined }] : []), ...result.served.labels.map((l) => ({ ...l, text: cleanReleaseBadgeText(l.text) }))]
@@ -576,6 +577,8 @@
   /** `{ badge, why, cls }` for a "Possibly inaccurate" row (`cls`: its chip colour); null elsewhere. @type {{ badge: string, why?: string, cls?: string } | null} */
   export let reason = null
   export let countdown = -1
+  /** True when TorBox reports this release's infohash as cached for instant streaming/downloads. */
+  export let torboxCached = false
 
   // Recomputed when the media, the parsed group, or the stored preference changes; cheap
   // string compare. A group pinned in Fix the search and one merely taken last time both
@@ -779,13 +782,6 @@
           </button>
         {/if}
       {/if}
-      <!-- A placeholder, back where it was until 10 Nov: after Play now, before the ways to download (owner 2026-11-13: "this
-           would be opening the unoficial streams from other websites but isint implemented yet hence it should be a button
-           placeholder disabled now"). Never enabled and no setting; why it cannot be pressed is said in the row itself. -->
-      <button type='button' class='card-menu-item' class:d-none={$phoneLayout} role='menuitem' disabled>
-        <span class='menu-item-text'>Watch online</span>
-        <span class='menu-gesture'>not available yet</span>
-      </button>
       <div class='menu-sep' />
       <!-- An Android TV offers no local downloads (owner rule R528, review of 4 Dec); when paired with a PC or custom server (item 2.51),
            the menu offers offloading the download there. -->
@@ -796,7 +792,7 @@
         </button>
       {/if}
       {#if hasNzb}
-        <button type='button' class='card-menu-item' role='menuitem' disabled={!usenetReady || !!blocked} title={!usenetReady ? 'Set up Usenet in Settings → Seasonal' : undefined} on:click={() => fromMenu(() => queue?.(result, 'nzb'))}>
+        <button type='button' class='card-menu-item' role='menuitem' disabled={!usenetReady || !!blocked} use:hoverTip={!usenetReady ? 'Set up Usenet in Settings → Seasonal' : undefined} on:click={() => fromMenu(() => queue?.(result, 'nzb'))}>
           <span class='menu-item-text'>Download (Usenet)</span>
           {#if !usenetReady}<span class='menu-gesture'>not set up</span>{:else if blocked}<span class='menu-gesture'>{blocked.label.charAt(0).toLowerCase() + blocked.label.slice(1)}</span>{:else if clickAction === 'download' && defaultRoute === 'nzb'}<span class='menu-gesture'>default</span>{/if}
         </button>
@@ -825,16 +821,16 @@
   <!-- One line of the "All releases" listing (ReleaseSearch's raw table): the release as its source lists it, no labels, so the
        name is the raw name. Click and right-click do what the card's do. -->
   <div class='raw-row tv-focus-flat' role='row' tabindex='0' class:raw-dead={(result.seeders != null && Number(result.seeders) === 0) || !!blocked} use:click={onCardActivate} on:contextmenu|preventDefault={openMenu} data-held-menu>
-    <span class='raw-cell raw-source'>{result.source?.remote ? result.source.name : (releaseHostLabel(result) || '–')}</span>
+    <span class='raw-cell raw-source'>{result.source?.remote ? result.source.name : (result.source?.managed ? (result.source.offline ? 'Offline' : 'This device') : (releaseHostLabel(result) || '–'))}</span>
     <span class='raw-cell raw-name'>{result.title || ''}</span>
     <span class='raw-cell raw-num'>{result.size ? fastPrettyBytes(result.size) : '–'}</span>
-    <span class='raw-cell raw-num' title={result.dateKnown !== false && result.date && Number.isFinite(new Date(result.date).getTime()) ? since(new Date(result.date)) : undefined}>{result.dateKnown === false ? '–' : rawDate(result.date) || '–'}</span>
+    <span class='raw-cell raw-num' use:hoverTip={result.dateKnown !== false && result.date && Number.isFinite(new Date(result.date).getTime()) ? since(new Date(result.date)) : undefined}>{result.dateKnown === false ? '–' : rawDate(result.date) || '–'}</span>
     <span class='raw-cell raw-num raw-seed'>{rawCount(result.seeders)}</span>
     <span class='raw-cell raw-num'>{rawCount(result.downloads)}</span>
   </div>
 {:else}
 <div
-  class='card bg-dark p-15 d-flex mx-0 mb-10 mt-0 position-relative rounded-3'
+  class='card bg-dark p-15 d-flex mx-0 mb-10 mt-0 position-relative'
   class:pointer={type !== 'error'}
   class:scale={type !== 'error'}
   class:not-reactive={!$reactive || type === 'error'}
@@ -870,8 +866,8 @@
     </div>
   {/if}
   <div class='position-absolute top-0 left-0 w-full h-full'>
-    <div class='position-absolute w-full h-full overflow-hidden rounded-3 error-overlay z-5 pointer-events-none' class:d-none={type !== 'error'}/>
-    <div class='position-absolute w-full h-full overflow-hidden rounded-3' class:image-border={type === 'default'} >
+    <div class='position-absolute w-full h-full overflow-hidden error-overlay z-5 pointer-events-none' class:d-none={type !== 'error'}/>
+    <div class='position-absolute w-full h-full overflow-hidden image-border'>
       <SmartImage class='img-cover w-full h-full {isSpoiler ? `blur-6` : ``}' images={[
         () => getEpisodeMetadataForMedia(media).then(metadata => metadata?.[episode]?.image),
           media.bannerImage,
@@ -885,7 +881,7 @@
           metadata?.included?.[0]?.attributes?.coverImage?.tiny])]}
       />
     </div>
-    <div class='position-absolute rounded-3 opacity-transition-hack' style='background: var(--torrent-card-gradient);' />
+    <div class='position-absolute card-gradient-overlay opacity-transition-hack' style='background: var(--torrent-card-gradient);' />
   </div>
   <div class='d-flex pl-10 flex-column justify-content-between w-full h-auto position-relative card-column' style='min-height: {scorePeek ? "13.5rem" : "10rem"}; min-width: 0;'>
     <div class='d-flex w-full align-items-center'>
@@ -946,7 +942,7 @@
           {#if openMirrors && !SUPPORTS.isTV && rowMirrors(result).length > 0}
             <button
               type='button'
-              class='torrent-button rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip action-btn mirror-btn'
+              class='torrent-button ui-btn ui-btn-quiet ui-btn-sm mirror-btn'
               on:click|stopPropagation={() => openMirrors(result)}
             >
               Direct download
@@ -955,9 +951,9 @@
           {#if castToTv && !SUPPORTS.isTV && result?.kind !== 'nzb'}
             <button
               type='button'
-              class='torrent-button cast-btn ml-10'
+              class='torrent-button ui-btn ui-btn-quiet ui-btn-icon cast-btn ml-10'
               class:is-armed={castArmed}
-              title='Play on {tvTargetName || "TV"}'
+              use:hoverTip={`Play on ${tvTargetName || 'TV'}`}
               aria-label='Cast to TV'
               on:click|stopPropagation={() => castToTv(result)}
             >
@@ -967,7 +963,7 @@
           {#if $phoneLayout && !result?.privateTracker}
             <button
               type='button'
-              class='torrent-button cast-btn ml-5'
+              class='torrent-button ui-btn ui-btn-quiet ui-btn-icon cast-btn ml-5'
               aria-label='More release options'
               on:click|stopPropagation={openMenu}
             >
@@ -978,7 +974,7 @@
       {:else}
         <div class='d-flex z-1 ml-auto'>
           {#if result.source?.icon && result.source.icon !== 'none'}
-            <img class='wh-25' src={(!result.source.icon.startsWith('http') ? 'data:image/png;base64,' : '') + result.source.icon} alt={result.source.name} title={result.source.name} on:error={(e) => { e.currentTarget.style.display = 'none' }}>
+            <img class='wh-25' src={(!result.source.icon.startsWith('http') ? 'data:image/png;base64,' : '') + result.source.icon} alt={result.source.name} use:hoverTip={result.source.name} on:error={(e) => { e.currentTarget.style.display = 'none' }}>
           {:else}
             <FileQuestion size='2.5rem' />
           {/if}
@@ -1003,14 +999,14 @@
     </div>
     {#if type !== 'error'}
       <!-- z-1: above the card's border overlay, so the seeder badge takes its click and the chips show their tooltips. -->
-      <div class='metadata-container d-flex w-full align-items-start text-dark font-size-14 position-relative z-1' style='line-height: 1;'>
+      <div class='metadata-container d-flex w-full align-items-start font-size-14 position-relative z-1' style='line-height: 1;'>
         <div class='primary-metadata py-5 d-flex flex-row align-items-center flex-wrap gap-5'>
           <!-- A pack shows what the wanted episode weighs (owner 2026-11-02: "just the weight of an episode from a pack"); the
                whole pack is its tooltip. `~` marks the estimate: the pack over the episodes it covers. -->
           <!-- And it says in words that only this episode is downloaded (owner 2026-08-10: "user can think we are downloading
                the whole batch while we not so we should indicate that somehow"): text of the row, not a hover text. -->
           {#if packSize?.perEpisode}
-            <div class='text-light d-flex align-items-center text-nowrap pack-only' title='All episodes together: {fastPrettyBytes(result.size)}'>{#if packOnly}<span class='pack-words'>{packOnly}:&nbsp;</span>{/if}{packSize.estimate ? '~' : ''}{fastPrettyBytes(packSize.perEpisode)}</div>
+            <div class='text-light d-flex align-items-center text-nowrap pack-only' use:hoverTip={`All episodes together: ${fastPrettyBytes(result.size)}`}> {#if packOnly}<span class='pack-words'>{packOnly}:&nbsp;</span>{/if}{packSize.estimate ? '~' : ''}{fastPrettyBytes(packSize.perEpisode)}</div>
           {:else}
             <!-- A size nobody stated is a dash, never "0 B" (owner: no made-up numbers). A pack with nothing to divide its
                  size by shows the whole download's size, and says that it is the whole. -->
@@ -1031,7 +1027,7 @@
               class:seed-good={seedInfo.tier === 'good'}
               class:seed-button={canScrape}
               class:seed-old={oldCount}
-              title={oldCount ? `Counted ${since(countAt)}` : canScrape ? (seeds == null || seedersUnknown ? 'Count the seeders' : 'Count again') : (seedInfo.tier === 'low' ? seedInfo.label : undefined)}
+              use:hoverTip={oldCount ? `Counted ${since(countAt)}` : canScrape ? (seeds == null || seedersUnknown ? 'Count the seeders' : 'Count again') : (seedInfo.tier === 'low' ? seedInfo.label : undefined)}
               on:click|stopPropagation={onSeederBadge}
             >
               {#if checkingSeeders}
@@ -1045,7 +1041,7 @@
           {/if}
           <div class='text-light d-flex align-items-center text-nowrap meta-dot'>&nbsp;•&nbsp;</div>
           <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
-          <div class='text-light d-flex align-items-center text-nowrap' title={result.dateKnown === false ? undefined : humanDayTime(result.date) || undefined} tabindex={SUPPORTS.isTV || result.dateKnown === false || !humanDayTime(result.date) ? undefined : 0}>{result.dateKnown === false || !Number.isFinite(new Date(result.date).getTime()) ? '–' : since(new Date(result.date))}</div>
+          <div class='text-light d-flex align-items-center text-nowrap' use:hoverTip={result.dateKnown === false ? undefined : humanDayTime(result.date) || undefined} tabindex={SUPPORTS.isTV || result.dateKnown === false || !humanDayTime(result.date) ? undefined : 0}>{result.dateKnown === false || !Number.isFinite(new Date(result.date).getTime()) ? '–' : since(new Date(result.date))}</div>
           <ProgramFilesNote files={result.dangerousFiles} />
         </div>
         <div class='secondary-metadata d-flex flex-wrap ml-auto justify-content-end gap-5'>
@@ -1058,7 +1054,7 @@
           {#each labels as label}
             <!-- A chip with an explanation takes focus on desktop/keyboard; on TV, keep D-pad gliding cleanly between release cards. -->
             <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip {label.cls}' title={label.title} tabindex={!SUPPORTS.isTV && label.title ? 0 : undefined}>{label.text}</div>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip {label.cls}' use:hoverTip={label.title} tabindex={!SUPPORTS.isTV && label.title ? 0 : undefined}>{label.text}</div>
           {/each}
           {#if result.served?.terms?.length}
             {#each result.served.terms as term}
@@ -1076,12 +1072,12 @@
     {/if}
     <LinkNote {result} />
   </div>
-  <div bind:this={card} class='position-absolute rounded-3 bd-highlight opacity-transition-hack' class:border-best={type === 'best' && !countdownActive} class:border-magnet={type === 'magnet' && !countdownActive} class:border-warning-dim={errorType === 'warning'} class:border-danger-dim={errorType === 'error'} />
+  <div bind:this={card} class='position-absolute card-highlight-overlay bd-highlight opacity-transition-hack' class:border-warning-dim={errorType === 'warning'} class:border-danger-dim={errorType === 'error'} />
   {#if countdownActive && cardW > 4 && cardH > 4}
     {#key countdownRunId}
       <svg class='countdown-outline' viewBox='0 0 {cardW} {cardH}' aria-hidden='true'>
-        <rect class='countdown-track' x='1' y='1' width={Math.max(1, cardW - 2)} height={Math.max(1, cardH - 2)} rx='6' ry='6' />
-        <rect class='countdown-progress' x='1' y='1' width={Math.max(1, cardW - 2)} height={Math.max(1, cardH - 2)} rx='6' ry='6' pathLength='100' style='animation-duration: {countdownDurationSec}s;' />
+        <rect class='countdown-track' x='1' y='1' width={Math.max(1, cardW - 2)} height={Math.max(1, cardH - 2)} rx='4' ry='4' />
+        <rect class='countdown-progress' x='1' y='1' width={Math.max(1, cardW - 2)} height={Math.max(1, cardH - 2)} rx='4' ry='4' pathLength='100' style='animation-duration: {countdownDurationSec}s;' />
       </svg>
     {/key}
   {/if}
@@ -1101,9 +1097,11 @@
   .raw-row:nth-child(even) {
     background: hsla(var(--white-color-hsl), 0.025);
   }
-  .raw-row:hover {
-    background: hsla(var(--white-color-hsl), 0.08);
-    outline: none;
+  @media (hover: hover) {
+    .raw-row:hover {
+      background: hsla(var(--white-color-hsl), 0.08);
+      outline: none;
+    }
   }
   .raw-row:focus-visible {
     background: hsla(var(--white-color-hsl), 0.08);
@@ -1232,25 +1230,31 @@
   .score-peek-total td {
     padding-top: 0.28rem;
   }
+  .card {
+    border-radius: var(--base-border-radius, 0.4rem);
+  }
+  .card-gradient-overlay,
+  .card-highlight-overlay {
+    border-radius: var(--base-border-radius, 0.4rem);
+  }
   .scale {
     transition: transform 0.2s ease;
   }
-  .scale:hover {
-    transform: scale(1.015);
-  }
-  /* The Best chip says it; the outline only lifts the card, in white not an accent colour (owner 2026-11-02). */
-  .border-best {
-    border: .1rem solid hsla(var(--white-color-hsl), .3);
-  }
-  .border-magnet {
-    border: .1rem solid var(--quaternary-color);
+  @media (hover: hover) {
+    .scale:hover {
+      transform: scale(1.015);
+    }
   }
   .seadex-mark {
     color: var(--current-color);
   }
-  .trust-mark { color: var(--completed-color); color: color-mix(in srgb, var(--completed-color) 55%, hsl(var(--white-color-hsl))); }
+  .trust-mark { color: var(--completed-color); }
   .seadex-badge { --chip: var(--current-color); }
-  .chip.seadex-badge-best { background: hsla(var(--tertiary-color-hsl), 0.32); background: color-mix(in srgb, var(--chip) 32%, transparent); }
+  .chip.seadex-badge-best { background: hsla(var(--tertiary-color-hsl), 0.32); }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .trust-mark { color: color-mix(in srgb, var(--completed-color) 55%, hsl(var(--white-color-hsl))); }
+    .chip.seadex-badge-best { background: color-mix(in srgb, var(--chip) 32%, transparent); }
+  }
   .seeders-pill {
     font-size: 1.2rem;
     font-weight: 600;
@@ -1260,15 +1264,17 @@
     border-radius: var(--base-border-radius, 0.4rem);
     font-variant-numeric: tabular-nums;
   }
-  /* The pill as a control: outline-less chip with subtle hover lift. */
+  /* The pill as a control: outline-less chip with plain lighter fill on hover. */
   .seed-button {
     border: 0;
     cursor: pointer;
     font-family: inherit;
-    transition: background-color 0.14s ease, filter 0.14s ease;
+    transition: background-color 0.14s ease;
   }
-  .seed-button:hover {
-    filter: brightness(1.18);
+  @media (hover: hover) {
+    .seed-button:hover {
+      background: var(--surface-hover);
+    }
   }
   /* Every label chip: subtle borderless Design Canvas pill tinted cleanly by semantic `--chip`. */
   .chip {
@@ -1279,12 +1285,17 @@
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem) !important;
     background: hsla(var(--white-color-hsl), 0.08);
-    background: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 12%, hsla(var(--white-color-hsl), 0.04));
     color: var(--chip, hsla(var(--white-color-hsl), 0.85));
-    color: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 62%, hsl(var(--white-color-hsl)));
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .chip {
+      background: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 12%, hsla(var(--white-color-hsl), 0.04));
+      color: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 62%, hsl(var(--white-color-hsl)));
+    }
   }
   /* One colour per ladder section, so the head of the list reads as its sections. */
   .chip-good { --chip: var(--completed-color); }
+  .chip-torbox { --chip: var(--septenary-color, var(--completed-color)); }
   .chip-warn { --chip: var(--warning-color); }
   .chip-bad { --chip: var(--dropped-color); }
   .chip-neutral {
@@ -1297,12 +1308,16 @@
   .section-fansub { --chip: var(--quattuordenary-color); }
   .section-disc { --chip: var(--planning-color); }
   .section-ripper { --chip: var(--notify-color); }
-  .action-btn { background: hsla(var(--white-color-hsl), 0.16); color: hsl(var(--white-color-hsl)); cursor: pointer; }
-  .action-btn:hover:not(:disabled) { background: hsla(var(--white-color-hsl), 0.26); }
+  .mirror-btn {
+    --ui-btn-height: 2.6rem;
+    --ui-btn-px: 1rem;
+    --ui-btn-font-size: 1.15rem;
+  }
   /* Size, seeders and age stay on one line; the chips wrap beside them instead (owner 2026-11-01: the age fell to a second line). */
   .primary-metadata {
     flex-shrink: 0;
     flex-wrap: nowrap !important;
+    font-variant-numeric: tabular-nums;
   }
   .secondary-metadata {
     min-width: 0;
@@ -1328,15 +1343,11 @@
   .kind-fansub { --chip: var(--quattuordenary-color); }
   .seed-dead {
     color: var(--danger-ink);
-    color: color-mix(in srgb, var(--dropped-color) 65%, hsl(var(--white-color-hsl)));
     background: hsla(var(--danger-fill-hsl), 0.14);
-    background: color-mix(in srgb, var(--dropped-color) 13%, hsla(var(--white-color-hsl), 0.04));
   }
   .seed-low {
     color: var(--warning-color);
-    color: color-mix(in srgb, var(--warning-color) 65%, hsl(var(--white-color-hsl)));
     background: hsla(var(--warning-color-hsl), 0.14);
-    background: color-mix(in srgb, var(--warning-color) 13%, hsla(var(--white-color-hsl), 0.04));
   }
   .seed-ok {
     color: hsla(var(--white-color-hsl), 0.85);
@@ -1344,15 +1355,28 @@
   }
   .seed-good {
     color: var(--completed-color);
-    color: color-mix(in srgb, var(--completed-color) 65%, hsl(var(--white-color-hsl)));
     background: hsla(var(--completed-hsl), 0.14);
-    background: color-mix(in srgb, var(--completed-color) 13%, hsla(var(--white-color-hsl), 0.04));
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .seed-dead {
+      color: color-mix(in srgb, var(--dropped-color) 65%, hsl(var(--white-color-hsl)));
+      background: color-mix(in srgb, var(--dropped-color) 13%, hsla(var(--white-color-hsl), 0.04));
+    }
+    .seed-low {
+      color: color-mix(in srgb, var(--warning-color) 65%, hsl(var(--white-color-hsl)));
+      background: color-mix(in srgb, var(--warning-color) 13%, hsla(var(--white-color-hsl), 0.04));
+    }
+    .seed-good {
+      color: color-mix(in srgb, var(--completed-color) 65%, hsl(var(--white-color-hsl)));
+      background: color-mix(in srgb, var(--completed-color) 13%, hsla(var(--white-color-hsl), 0.04));
+    }
   }
   .image-border {
-    border-radius: 1.1rem;
+    border-radius: var(--media-radius, 0px);
   }
   .error-overlay {
-    background: repeating-linear-gradient(-45deg, hsla(var(--black-color-hsl), 0.2), hsla(var(--black-color-hsl), 0.4) .5rem, transparent .5rem, transparent 1.25rem) !important;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: repeating-linear-gradient(-45deg, hsla(var(--danger-fill-hsl), 0.14), hsla(var(--danger-fill-hsl), 0.14) .5rem, transparent .5rem, transparent 1.25rem) !important;
   }
   .error-card {
     opacity: 0.5;
@@ -1486,8 +1510,20 @@
     min-height: 40px;
   }
   :global(:root.phone) .mirror-btn {
+    --ui-btn-height: var(--phone-touch-min, 36px);
+    --ui-btn-px: 10px;
+  }
+  :global(:root.phone) .card-info-btn {
+    position: relative;
+  }
+  :global(:root.phone) .card-info-btn::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    min-width: 36px;
     min-height: 36px;
-    padding: 0 10px !important;
+    transform: translate(-50%, -50%);
   }
   :global(:root.phone) .seed-button {
     position: relative;
@@ -1533,24 +1569,15 @@
   }
   .cast-btn {
     position: relative;
-    width: 3.4rem;
-    height: 3.4rem;
     flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0;
-    background: hsla(var(--white-color-hsl), 0.07);
-    color: hsla(var(--white-color-hsl), 0.78);
-    cursor: pointer;
-    transition: background-color 0.14s ease, color 0.14s ease, transform var(--phone-tap, 95ms) ease;
+    --ui-btn-height: 3.4rem;
   }
-  .cast-btn:hover { background: var(--gray-color-light); color: hsl(var(--white-color-hsl)); }
-  .cast-btn:active { transform: scale(0.92); background: var(--gray-color-light); color: hsl(var(--white-color-hsl)); }
-  .cast-btn.is-armed { background: var(--gray-color-light); color: hsl(var(--white-color-hsl)); }
-  :global(:root:not(.tv):not(.gamepad-nav)) .cast-btn:focus-visible { outline: 2px solid var(--white-color); outline-offset: 2px; box-shadow: none !important; }
-  :global(:root.phone) .cast-btn { width: 36px; height: 36px; }
+  .cast-btn.is-armed {
+    background: var(--surface-hover);
+    color: var(--ink-strong);
+  }
+  :global(:root.phone) .cast-btn {
+    --ui-btn-height: var(--phone-touch-min, 36px);
+  }
   :global(:root.phone) .cast-btn::after { content: ''; position: absolute; top: -4px; right: -4px; bottom: -4px; left: -4px; }
 </style>

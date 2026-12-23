@@ -46,11 +46,78 @@
   -webkit-backdrop-filter: none !important;
   background: hsla(var(--dark-color-hsl), 0.94);
 }
+:root.tv [data-sonner-toaster],
+:root.tv [data-sonner-toast][data-styled='true'] {
+  width: 50rem !important;
+  max-width: calc(100vw - 2 * var(--tv-safe-x, 3rem)) !important;
+}
 :root.tv [data-sonner-toaster][data-x-position='right'] {
   right: var(--tv-safe-x) !important;
 }
 :root.tv [data-sonner-toaster][data-y-position='top'] {
   top: var(--tv-safe-y) !important;
+}
+:root.tv [data-sonner-toast][data-styled='true'] {
+  --toast-icon-size: 2.2rem;
+  --toast-col-gap: 1rem;
+  --toast-shadow: var(--toast-edge, 0 0 0 0 transparent), 0 1.2rem 3rem hsla(var(--black-color-hsl), var(--toast-shadow-alpha, 0.62));
+  padding: 1.5rem 1.8rem !important;
+  gap: var(--toast-col-gap) !important;
+}
+:root.tv [data-sonner-toast].toast-stacked {
+  row-gap: 1rem !important;
+}
+:root.tv [data-sonner-toast] [data-icon] svg {
+  width: 2.1rem !important;
+  height: 2.1rem !important;
+}
+:root.tv [data-sonner-toast] .sonner-loading-wrapper {
+  --size: 2rem;
+}
+:root.tv [data-sonner-toast] [data-title] {
+  font-size: 1.65rem !important;
+}
+:root.tv [data-sonner-toast] [data-description] {
+  font-size: 1.45rem !important;
+  max-height: none;
+  overflow: visible;
+}
+:root.tv [data-sonner-toast] > button[data-button] {
+  height: 3.6rem !important;
+  padding: 0 1.4rem !important;
+  font-size: 1.4rem !important;
+}
+:root.tv [data-sonner-toast] > button[data-button],
+:root.gamepad-nav [data-sonner-toast] > button[data-button],
+:root.gamepad-nav [data-sonner-toast] > button[data-close-button] {
+  transition: transform var(--tv-out, 110ms) var(--tv-ease-out), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease !important;
+}
+:root.tv [data-sonner-toast] > button[data-button]:not([disabled]):focus,
+:root.gamepad-nav [data-sonner-toast] > button[data-button]:not([disabled]):focus,
+:root.gamepad-nav [data-sonner-toast] > button[data-close-button]:not([disabled]):not([data-disabled='true']):focus {
+  background: var(--tv-surface-focus, var(--white-color)) !important;
+  color: var(--tv-ink-focus, var(--ink-on-light)) !important;
+  box-shadow: var(--tv-shadow-pill, 0 8px 20px rgba(0, 0, 0, 0.5)) !important;
+  transform: scale(var(--tv-scale-cta, 1.06)) !important;
+  outline: none !important;
+}
+:root.gamepad-nav [data-sonner-toast]:not(.toast-stacked) > button[data-close-button]:not([disabled]):not([data-disabled='true']):focus {
+  transform: translateY(-50%) scale(var(--tv-scale-cta, 1.06)) !important;
+}
+:root.gamepad-nav [data-sonner-toast] > button[data-close-button][data-disabled='true']:focus {
+  background: transparent !important;
+  color: var(--ink-muted) !important;
+  box-shadow: none !important;
+  transform: none !important;
+}
+:root.gamepad-nav [data-sonner-toast]:not(.toast-stacked) > button[data-close-button][data-disabled='true']:focus {
+  transform: translateY(-50%) !important;
+}
+:root.gamepad-nav [data-sonner-toast] > button[data-close-button][data-disabled='true']:focus > svg {
+  color: var(--ink-muted) !important;
+}
+:root.gamepad-nav:not(.tv) [data-sonner-toast] > button[data-button].tv-pressed {
+  transform: scale(0.96) !important;
 }
 :root.tv .modal-soft-ellipse {
   background: hsla(var(--black-color-hsl), 0.86) !important;
@@ -216,6 +283,10 @@
   border-radius: .5rem;
   box-shadow: inset 0 0 0 .4rem var(--white-color) !important;
 }
+:root:not(.tv):not(.gamepad-nav) [data-sonner-toast][data-styled='true']:focus-visible {
+  box-shadow: 0 0 0 2px var(--hairline-focus), var(--toast-shadow) !important;
+  outline: none !important;
+}
 :root.phone:not(.tv) *:focus-visible:not(input):not(textarea):not(select):not([tabindex='-1']) {
   box-shadow: inset 0 0 0 2px var(--white-color);
 }
@@ -262,10 +333,10 @@
   scroll-margin-block: 6rem;
   scroll-margin-inline: 6rem;
 }
-:root.tv .tv-pressed:not(input):not(textarea):not(select):not(.small-card-ct):not(.seasonal-card-ct):not(.episode-card):not(.full-card-ct):not(.week-entry):not(.library-row),
+:root.tv .tv-pressed:not(input):not(textarea):not(select):not([data-sonner-toast]):not(.small-card-ct):not(.seasonal-card-ct):not(.episode-card):not(.full-card-ct):not(.week-entry):not(.library-row):not(.notification-item),
 :root.tv a[href]:active,
 :root.tv button:not([disabled]):not(.not-reactive):active,
-:root.tv [tabindex]:not([disabled]):not([tabindex="-1"]):not([aria-hidden="true"]):not(.seekbar):not(.dropdown):not(.scoring):not(.not-reactive):not(.small-card-ct):not(.seasonal-card-ct):not(.episode-card):not(.full-card-ct):not(.week-entry):not(.library-row):not(input):not(textarea):active {
+:root.tv [tabindex]:not([disabled]):not([tabindex="-1"]):not([aria-hidden="true"]):not([data-sonner-toast]):not(.seekbar):not(.dropdown):not(.scoring):not(.not-reactive):not(.small-card-ct):not(.seasonal-card-ct):not(.episode-card):not(.full-card-ct):not(.week-entry):not(.library-row):not(.notification-item):not(input):not(textarea):active {
   transition: transform 75ms ease !important;
   filter: none !important;
   transform: scale(0.97) !important;
@@ -282,20 +353,21 @@
 :root.tv .full-card-ct:active,
 :root.tv .week-entry:active,
 :root.tv .library-row:active,
+:root.tv .notification-item:active,
 :root.tv select:not([disabled]):active,
 :root.tv [data-sonner-toast] > button:not([disabled]):not(.not-reactive):active {
   transition: none !important;
   filter: none !important;
   transform: none !important;
 }
-:root.gamepad-nav:not(.tv) .tv-pressed {
+:root.gamepad-nav:not(.tv) .tv-pressed:not([data-sonner-toast]) {
   transform: scale(0.96) !important;
 }
 
 /* Phone touch press, bottombar visibility, legacy 36px touch floor, toasts, scrollbars, switch sizing, & short-landscape layout */
 :root.phone:not(.tv) a[href]:active,
 :root.phone:not(.tv) button:not([disabled]):not(.not-reactive):not(.bs-scrim):not(.drawer-backdrop):not(.menu-backdrop):active,
-:root.phone:not(.tv) [tabindex]:not([disabled]):not([tabindex="-1"]):not([aria-hidden="true"]):not(.seekbar):not(.dropdown):not(.scoring):not(.not-reactive):not(.small-card-ct):not(.seasonal-card-ct):not(.episode-card):not(.full-card-ct):not(.library-row):not(.week-entry):not(input):not(textarea):active {
+:root.phone:not(.tv) [tabindex]:not([disabled]):not([tabindex="-1"]):not([aria-hidden="true"]):not([data-sonner-toast]):not(.seekbar):not(.dropdown):not(.scoring):not(.not-reactive):not(.small-card-ct):not(.seasonal-card-ct):not(.episode-card):not(.full-card-ct):not(.library-row):not(.notification-item):not(.week-entry):not(input):not(textarea):active {
   transition: transform var(--phone-tap, 95ms) ease, opacity var(--phone-tap, 95ms) ease !important;
   filter: none !important;
   box-shadow: none !important;
@@ -307,6 +379,7 @@
 :root.phone:not(.tv) .episode-card:active,
 :root.phone:not(.tv) .full-card-ct:active,
 :root.phone:not(.tv) .library-row:active,
+:root.phone:not(.tv) .notification-item:active,
 :root.phone:not(.tv) .week-entry:active {
   transition: none !important;
   filter: none !important;
@@ -333,43 +406,80 @@
   border-radius: 0.4rem;
   font-size: 13px !important;
 }
+:root.phone:not(.tv) [data-sonner-toaster][data-x-position='center'] {
+  left: 50% !important;
+  right: auto !important;
+  transform: translateX(-50%) !important;
+  width: min(420px, calc(100vw - 2 * max(var(--phone-gutter, 14px), var(--safe-area-left, 0px), var(--safe-area-right, 0px)))) !important;
+}
 :root.phone:not(.tv) [data-sonner-toaster][data-y-position='bottom'] {
   top: auto !important;
-  left: var(--phone-gutter, 14px) !important;
-  right: var(--phone-gutter, 14px) !important;
-  width: auto !important;
-  transform: none !important;
-  bottom: calc(var(--bottombar-height, 54px) + 10px + max(0px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px))) !important;
-}
-:root.phone:not(.tv) [data-sonner-toaster] [data-sonner-toast] {
-  width: 100% !important;
-  padding: 11px 14px !important;
-  gap: 10px !important;
-  border-radius: 0.6rem !important;
-  background: var(--phone-surface-1, var(--dark-color-light)) !important;
-}
-:root.phone:not(.tv) [data-sonner-toast] [data-title] {
-  font-size: 13.5px !important;
-  line-height: 18px !important;
-}
-:root.phone:not(.tv) [data-sonner-toast] [data-description] {
-  font-size: 12px !important;
-  line-height: 16px !important;
+  bottom: calc(var(--bottombar-height, 54px) + 10px + max(var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px), var(--safe-area-gesture-bottom, 0px))) !important;
 }
 @media (max-height: 500px) and (orientation: landscape) {
   :root.phone:not(.tv) [data-sonner-toaster][data-y-position='bottom'] {
-    bottom: max(10px, var(--safe-area-bottom, 0px)) !important;
+    bottom: calc(10px + max(var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px), var(--safe-area-gesture-bottom, 0px))) !important;
+  }
+  :root.phone:not(.tv):not(.phone-hide-bottombar):not(.ime-open) [data-sonner-toaster][data-x-position='center'] {
+    left: calc(50% + 32px + var(--safe-area-left, 0px) / 2 - max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px), var(--safe-area-notch-right, 0px)) / 2) !important;
+    width: min(420px, calc(100vw - 64px - 2 * var(--phone-gutter, 14px) - var(--safe-area-left, 0px) - max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px), var(--safe-area-notch-right, 0px)))) !important;
   }
 }
-:root.phone:not(.tv) [data-sonner-toast] > button[data-close-button] {
-  display: none !important;
+:root.phone:not(.tv) [data-sonner-toast][data-styled='true'] {
+  --toast-icon-size: 18px;
+  --toast-col-gap: 10px;
+  --toast-shadow: var(--toast-edge, 0 0 0 0 transparent), 0 10px 28px hsla(var(--black-color-hsl), var(--toast-shadow-alpha, 0.62));
+  left: 0 !important;
+  right: 0 !important;
+  width: 100% !important;
+  padding: 12px 14px !important;
+  gap: var(--toast-col-gap) !important;
+  border-radius: 8px !important;
+  font-size: 13.5px !important;
+}
+:root.phone:not(.tv) [data-sonner-toast] [data-icon] svg {
+  width: 18px !important;
+  height: 18px !important;
+}
+:root.phone:not(.tv) [data-sonner-toast] .sonner-loading-wrapper {
+  --size: 18px;
+}
+:root.phone:not(.tv) [data-sonner-toast] [data-content] {
+  gap: 2px !important;
+}
+:root.phone:not(.tv) [data-sonner-toast] [data-title] {
+  font-size: 14px !important;
+  line-height: 1.3 !important;
+}
+:root.phone:not(.tv) [data-sonner-toast] [data-description] {
+  font-size: 12.5px !important;
+  line-height: 1.35 !important;
 }
 :root.phone:not(.tv) [data-sonner-toast] > button[data-button] {
   min-height: var(--phone-touch-min, 36px) !important;
-  height: var(--phone-touch-min, 36px) !important;
-  padding: 0 13px !important;
+  height: auto !important;
+  padding: 0 12px !important;
   font-size: 13px !important;
-  font-weight: 600 !important;
+}
+:root.phone:not(.tv) [data-sonner-toast].toast-stacked {
+  row-gap: 8px !important;
+}
+/* Short 2-button prompts stay inline on Desktop/TV, and stack cleanly onto row 2 on narrow Phone screens so text keeps full width and both buttons stay >= 36px touch targets. */
+:root.phone:not(.tv) [data-sonner-toast].toast-pair {
+  flex-wrap: wrap !important;
+  align-items: flex-start !important;
+  row-gap: 8px !important;
+  column-gap: var(--toast-col-gap, 10px) !important;
+}
+:root.phone:not(.tv) [data-sonner-toast].toast-pair > [data-content] {
+  flex: 1 1 100% !important;
+  padding-right: 0;
+}
+:root.phone:not(.tv) [data-sonner-toast].toast-pair > [data-icon] + [data-content] {
+  flex: 1 1 calc(100% - var(--toast-icon-size, 18px) - var(--toast-col-gap, 10px) - 2px) !important;
+}
+:root.phone:not(.tv) [data-sonner-toast].toast-pair > button[data-button][data-cancel] {
+  margin-left: auto !important;
 }
 :root.phone:not(.tv),
 :root.phone:not(.tv) * {
@@ -492,6 +602,11 @@
   background-color: var(--tv-fill-focus-fallback);
   box-shadow: none !important;
 }
+:root.tv [data-sonner-toast][data-styled='true']:focus,
+:root.gamepad-nav [data-sonner-toast][data-styled='true']:focus {
+  box-shadow: 0 0 0 2px var(--hairline-focus), var(--toast-shadow) !important;
+  outline: none !important;
+}
 :root.tv [data-shiru-tip-stop]:focus {
   background-color: var(--tv-fill-focus-fallback) !important;
   border-radius: var(--base-border-radius, 0.4rem);
@@ -547,7 +662,7 @@
 :root.tv .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(:focus),
 :root.tv .prompt-btn.prompt-btn-primary:not(:focus) {
   background: var(--tv-primary-rest-bg) !important;
-  color: #ffffff !important;
+  color: var(--white-color) !important;
   border-color: var(--tv-primary-rest-border, transparent) !important;
 }
 
@@ -559,7 +674,7 @@
 :root.gamepad-nav .sp-cta:not(:focus),
 :root.gamepad-nav .wt-cta:not(:focus) {
   background: var(--tv-primary-rest-bg) !important;
-  color: #ffffff !important;
+  color: var(--white-color) !important;
 }
 
 /* Set B child ink (excl. .tv-focus-cta) */
@@ -580,7 +695,7 @@
 :root.gamepad-nav .sp-cta:not(:focus) span:not(.badge):not(.text-muted),
 :root.gamepad-nav .wt-cta:not(:focus) svg,
 :root.gamepad-nav .wt-cta:not(:focus) span:not(.badge):not(.text-muted) {
-  color: #ffffff !important;
+  color: var(--white-color) !important;
 }
 
 /* @tier-base 1a */
@@ -769,7 +884,7 @@
   z-index: 8;
   opacity: 1 !important;
   outline: none !important;
-  background: #ffffff !important;
+  background: var(--white-color) !important;
   color: var(--tv-ink-focus) !important;
   transition: transform var(--tv-in) var(--tv-ease), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
   transform: scale(var(--tv-scale-icon));
@@ -786,7 +901,7 @@
 :root.gamepad-nav .btn-square.btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not([tabindex='-1']):not(:disabled):focus {
   opacity: 1 !important;
   outline: none !important;
-  background: #ffffff !important;
+  background: var(--white-color) !important;
   color: var(--tv-ink-focus) !important;
   border-color: transparent !important;
   box-shadow: var(--tv-shadow-pill) !important;
@@ -852,7 +967,7 @@
 :root.tv .episode-card.zoom-hover:focus-within .title,
 :root.tv [data-focus-tier='card']:focus .title,
 :root.tv [data-focus-tier='card']:focus-within .title {
-  color: var(--tv-lit-text, #ffffff) !important;
+  color: var(--tv-lit-text, var(--white-color)) !important;
 }
 
 /* Gamepad artwork/card wrappers */
@@ -918,7 +1033,7 @@
 :root.gamepad-nav .episode-card.zoom-hover:focus-within .title,
 :root.gamepad-nav [data-focus-tier='card']:focus .title,
 :root.gamepad-nav [data-focus-tier='card']:focus-within .title {
-  color: var(--tv-lit-text, #ffffff) !important;
+  color: var(--tv-lit-text, var(--white-color)) !important;
 }
 
 /* Fill-only rows on Gamepad (0,5,0) !important — ZERO color override */
@@ -943,7 +1058,7 @@
 :root.gamepad-nav [data-focus-tier='cta']:not(:disabled):focus {
   outline: none !important;
   opacity: 1 !important;
-  background: #ffffff !important;
+  background: var(--white-color) !important;
   color: var(--tv-ink-focus) !important;
   border-color: transparent !important;
   box-shadow: var(--tv-shadow-pill) !important;
@@ -973,7 +1088,7 @@
   z-index: 8;
   opacity: 1 !important;
   outline: none !important;
-  background: #ffffff !important;
+  background: var(--white-color) !important;
   color: var(--tv-ink-focus) !important;
   border-color: transparent !important;
   transition: transform var(--tv-in) var(--tv-ease), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
@@ -988,7 +1103,7 @@
 :root.gamepad-nav .wt-cta:not(:disabled):focus {
   opacity: 1 !important;
   outline: none !important;
-  background: #ffffff !important;
+  background: var(--white-color) !important;
   color: var(--tv-ink-focus) !important;
   border-color: transparent !important;
   box-shadow: var(--tv-shadow-pill) !important;
@@ -1019,7 +1134,7 @@
   z-index: 8;
   opacity: 1 !important;
   outline: none !important;
-  background: #ffffff !important;
+  background: var(--white-color) !important;
   color: var(--tv-ink-focus) !important;
   transform: scale(var(--tv-scale-icon));
   box-shadow: var(--tv-shadow-disc) !important;
@@ -1027,7 +1142,7 @@
 :root.gamepad-nav .ui-btn-icon.ui-btn-primary:not(:disabled):focus {
   opacity: 1 !important;
   outline: none !important;
-  background: #ffffff !important;
+  background: var(--white-color) !important;
   color: var(--tv-ink-focus) !important;
   border-color: transparent !important;
   box-shadow: var(--tv-shadow-pill) !important;
@@ -1182,7 +1297,7 @@
 :root.gamepad-nav [data-focus-tier='danger']:not(:disabled):focus {
   outline: none !important;
   background: var(--tv-danger-focus) !important;
-  color: #ffffff !important;
+  color: var(--white-color) !important;
   border-color: transparent !important;
   box-shadow: var(--tv-shadow-pill) !important;
 }
@@ -1278,7 +1393,7 @@
 :root:root.gamepad-nav .text-danger:not(:disabled):focus .text-muted,
 :root:root.gamepad-nav .tv-focus-danger:not(:disabled):focus .text-muted,
 :root:root.gamepad-nav [data-focus-tier='danger']:not(:disabled):focus .text-muted {
-  color: #ffffff !important;
+  color: var(--white-color) !important;
 }
 
 /* @tier-compound 5b */
@@ -1293,7 +1408,7 @@
 :root.tv .btn-square.tv-focus-danger:not(:disabled):focus {
   outline: none !important;
   background: var(--tv-danger-focus) !important;
-  color: #ffffff !important;
+  color: var(--white-color) !important;
   box-shadow: var(--tv-shadow-disc) !important;
 }
 :root.gamepad-nav .ui-btn-icon.ui-btn-danger:not(:disabled):focus,
@@ -1307,7 +1422,7 @@
 :root.gamepad-nav .btn-square.tv-focus-danger:not(:disabled):focus {
   outline: none !important;
   background: var(--tv-danger-focus) !important;
-  color: #ffffff !important;
+  color: var(--white-color) !important;
   box-shadow: var(--tv-shadow-pill) !important;
 }
 /* Separate non-!important stacking/scale — EXCLUDING .tv-focus-danger! */
@@ -1345,7 +1460,7 @@
 :root.gamepad-nav .btn-square.text-danger:not(:disabled):focus svg,
 :root.gamepad-nav .btn-square[data-focus-tier='danger']:not(:disabled):focus svg,
 :root.gamepad-nav .btn-square.tv-focus-danger:not(:disabled):focus svg {
-  color: #ffffff !important;
+  color: var(--white-color) !important;
 }
 
 /* @tier-compound 5c */
@@ -1366,7 +1481,7 @@
 :root.tv [data-focus-tier='flat'].ui-btn-danger-quiet:not(:disabled):focus,
 :root.gamepad-nav [data-focus-tier='flat'].ui-btn-danger-quiet:not(:disabled):focus {
   background: var(--tv-danger-focus) !important;
-  color: #ffffff !important;
+  color: var(--white-color) !important;
   box-shadow: none !important;
 }
 /* Non-!important transform: none strictly on non-.tv-focus-danger flat-danger variants (beats Tier 5a/5b focus scales while preserving Gamepad .tv-pressed (0,4,0) !important & TV :active press feedback!) */
@@ -1390,7 +1505,7 @@
 :root.gamepad-nav .card-menu-item.danger:not(:disabled):focus .menu-icon,
 :root.gamepad-nav .card-menu-item.danger:not(:disabled):focus .menu-chevron,
 :root.gamepad-nav .card-menu-item.danger:not(:disabled):focus .menu-label {
-  color: #ffffff !important;
+  color: var(--white-color) !important;
 }
 :root.tv .card-menu-item.danger:not(:disabled):focus .menu-gesture,
 :root.tv .card-menu-item.danger:not(:disabled):focus .menu-item-value,
@@ -1612,7 +1727,7 @@
   outline: none !important;
   background-color: var(--tv-input-focus-bg) !important;
   border-color: transparent !important;
-  color: #ffffff !important;
+  color: var(--white-color) !important;
   box-shadow: none !important;
 }
 :root.tv input:focus::placeholder,
@@ -1679,7 +1794,7 @@
   box-shadow: none !important;
   background-color: transparent !important;
   border-color: transparent !important;
-  color: #ffffff !important;
+  color: var(--white-color) !important;
 }
 /* Switch & checkbox drawn tracks (::before) and switch knob (::after) */
 :root.tv .custom-switch label::after {
@@ -1708,7 +1823,7 @@
 }
 :root.tv .custom-switch input[type='checkbox']:checked:focus + label::after,
 :root.gamepad-nav .custom-switch input[type='checkbox']:checked:focus + label::after {
-  background-color: #ffffff !important;
+  background-color: var(--white-color) !important;
   transform: translate3d(1.8rem, -50%, 0) scale(1.16);
 }
 
@@ -1829,7 +1944,7 @@
 :root:root.tv .ui-quiet-scope .ui-btn-icon.ui-btn-danger:not([tabindex='-1']):not(:disabled):focus,
 :root:root.tv .ui-quiet-scope .ui-btn-icon.ui-btn-danger-quiet:not([tabindex='-1']):not(:disabled):focus {
   background: var(--tv-danger-focus) !important;
-  color: #ffffff !important;
+  color: var(--white-color) !important;
 }
 :root:root.gamepad-nav .ui-quiet-scope .btn.btn-danger:not([tabindex='-1']):not(:disabled):focus,
 :root:root.gamepad-nav .ui-quiet-scope .btn.btn-danger-dim:not([tabindex='-1']):not(:disabled):focus,
@@ -1837,7 +1952,7 @@
 :root:root.gamepad-nav .ui-quiet-scope .ui-btn.ui-btn-danger:not([tabindex='-1']):not(:disabled):focus,
 :root:root.gamepad-nav .ui-quiet-scope .ui-btn.ui-btn-danger-quiet:not([tabindex='-1']):not(:disabled):focus {
   background: var(--tv-danger-focus) !important;
-  color: #ffffff !important;
+  color: var(--white-color) !important;
   /* §5 #6a Option (i): */
   transform: scale(var(--tv-scale-btn));
 }
@@ -1847,7 +1962,7 @@
 :root:root.gamepad-nav .ui-quiet-scope .ui-btn-icon.ui-btn-danger:not([tabindex='-1']):not(:disabled):focus,
 :root:root.gamepad-nav .ui-quiet-scope .ui-btn-icon.ui-btn-danger-quiet:not([tabindex='-1']):not(:disabled):focus {
   background: var(--tv-danger-focus) !important;
-  color: #ffffff !important;
+  color: var(--white-color) !important;
   /* §5 #6a Option (i): */
   transform: scale(var(--tv-scale-icon));
 }
@@ -1889,5 +2004,5 @@
 :root:root.gamepad-nav .ui-quiet-scope .ui-btn.ui-btn-danger-quiet:not([tabindex='-1']):not(:disabled):focus svg,
 :root:root.gamepad-nav .ui-quiet-scope .ui-btn.ui-btn-danger-quiet:not([tabindex='-1']):not(:disabled):focus span,
 :root:root.gamepad-nav .ui-quiet-scope .ui-btn.ui-btn-danger-quiet:not([tabindex='-1']):not(:disabled):focus .text-muted {
-  color: #ffffff !important;
+  color: var(--white-color) !important;
 }

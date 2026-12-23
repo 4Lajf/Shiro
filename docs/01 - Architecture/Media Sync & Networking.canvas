@@ -54,7 +54,7 @@
       "y": 230,
       "width": 400,
       "height": 230,
-      "text": "### Android TV (`R528`)\n- Stream-only by default (no local downloads)\n- Pairs via `shiru://pair` + mDNS + Native SSE\n- Triggers `202 Accepted` download offload to PC\n- Uploads `PixelCopy` PNG + receives direct cast"
+      "text": "### Android TV (`R18`)\n- Stream-only by default (no local downloads)\n- Pairs via `shiru://pair` + mDNS + Native SSE\n- Triggers `202 Accepted` download offload to PC\n- Uploads `PixelCopy` PNG + receives direct cast"
     },
     {
       "id": "grp-pc",
@@ -73,7 +73,7 @@
       "y": -60,
       "width": 310,
       "height": 230,
-      "text": "### Watch Together (`w2g/`)\n- 0-P2P primary relay (`0 ms` frame-step)\n- Signed host handoff + 10 s vanish transfer\n- 30-min ephemeral download TTL (`R536`)\n- Mid-session drop -> P2P mesh automatically"
+      "text": "### Watch Together (`w2g/`)\n- 0-P2P primary relay (`0 ms` frame-step)\n- Signed host handoff + 10 s vanish transfer\n- 30-min ephemeral download TTL (`R15`)\n- Mid-session drop -> P2P mesh automatically"
     },
     {
       "id": "pc-direct",
@@ -91,7 +91,7 @@
       "y": -60,
       "width": 340,
       "height": 230,
-      "text": "### Syncplay (`syncplay/`)\n- PC-only TCP/TLS Syncplay client (`R106`)\n- Managed rooms, operator auth, shared playlist\n- Rapid seek & frame-step bounce protection\n- Verified live 2-PC — [[Testing & Live Verification]]"
+      "text": "### Syncplay (`syncplay/`)\n- PC-only TCP/TLS Syncplay client (`R15`)\n- Managed rooms, operator auth, shared playlist\n- Rapid seek & frame-step bounce protection\n- Verified live 2-PC — [[Testing & Live Verification]]"
     },
     {
       "id": "pc-lan",

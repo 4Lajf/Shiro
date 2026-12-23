@@ -21,14 +21,14 @@
 <SceneShell title='Hover texts' hint='Every hover text in the app, with the file it is written in, as of the last run of collectTexts.mjs.' states={STATES} {state} onState={(id) => { state = id }}>
   <div class='kit-wrap h-full d-flex flex-column overflow-hidden'>
     <div class='kit-bar d-flex align-items-center justify-content-between'>
-      <input type='search' class='kit-search' placeholder='Filter hover texts or files…' aria-label='Filter hover texts' bind:value={filter} />
+      <input type='search' class='ui-input kit-search' placeholder='Filter hover texts or files…' aria-label='Filter hover texts' bind:value={filter} />
       <span class='kit-count'>{rows.length} of {baseRows.length}</span>
     </div>
     <div class='kit-frame flex-grow-1 overflow-y-auto'>
       {#each rows as h, i (h.file + ':' + i)}
         <div class='kit-row d-flex align-items-start'>
           {#if h.text}
-            <button type='button' class='kit-action-btn flex-shrink-0' use:hoverTip={h.text}>Open</button>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm flex-shrink-0' use:hoverTip={h.text}>Open</button>
           {/if}
           <div class='min-w-0 flex-grow-1'>
             <div class='row-text'>{h.text ?? `From ${h.madeBy}`}</div>
@@ -51,22 +51,12 @@
   }
   .kit-search {
     width: min(32rem, 100%);
-    height: 3.2rem;
-    padding: 0 1.1rem;
-    border-radius: 0.5rem;
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.09);
-    background: hsla(var(--white-color-hsl), 0.04);
-    color: hsl(var(--white-color-hsl));
+    --ui-input-height: 3.2rem;
     font-size: 1.25rem;
-    outline: none;
-  }
-  .kit-search:focus {
-    background: hsla(var(--white-color-hsl), 0.07);
-    border-color: hsla(var(--white-color-hsl), 0.2);
   }
   .kit-count {
     font-size: 1.2rem;
-    color: hsla(var(--white-color-hsl), 0.5);
+    color: var(--ink-muted);
     font-variant-numeric: tabular-nums;
   }
   .kit-frame {
@@ -85,30 +75,10 @@
   .kit-row:first-child {
     border-top: 0;
   }
-  .kit-row:hover {
-    background: hsla(var(--white-color-hsl), 0.035);
-  }
-  .kit-action-btn {
-    height: 2.7rem;
-    padding: 0 1rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0;
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.9);
-    font-size: 1.2rem;
-    font-weight: 600;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background-color 0.12s ease, color 0.12s ease;
-  }
-  .kit-action-btn:hover {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .kit-action-btn:focus:not(:focus-visible) {
-    outline: none;
-    box-shadow: none !important;
+  @media (hover: hover) {
+    .kit-row:hover {
+      background: hsla(var(--white-color-hsl), 0.035);
+    }
   }
   .row-text {
     color: hsla(var(--white-color-hsl), 0.9);
@@ -118,7 +88,7 @@
     margin-top: 0.3rem;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 1.1rem;
-    color: hsla(var(--white-color-hsl), 0.42);
+    color: var(--ink-muted);
   }
   .min-w-0 { min-width: 0; }
 </style>

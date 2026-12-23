@@ -69,7 +69,7 @@
   on:click={closeDrawer}
 />
 <div
-  class='drawer position-fixed right-0 bottom-0 z-79 bg-very-dark bt-10 bl-10 d-md-none'
+  class='drawer position-fixed right-0 bottom-0 z-79 bg-dark-light bt-10 bl-10 d-md-none'
   class:phone-more-sheet={$phoneLayout}
   class:open={$drawerOpen}
   class:dragging={dragging}
@@ -90,7 +90,7 @@
   </div>
   {#if $phoneLayout}
     <div class='phone-sheet-scroll'>
-      <button type='button' class='phone-account-card' on:click={() => { closeDrawer(); modal.toggle(modal.PROFILE) }}>
+      <button type='button' class='phone-account-card' data-focus-tier='row' on:click={() => { closeDrawer(); modal.toggle(modal.PROFILE) }}>
         {#if phoneAvatar}
           <img src={phoneAvatar} alt='' class='phone-account-avatar' />
         {:else}
@@ -107,6 +107,7 @@
           <button
             type='button'
             class='phone-tv-remote-row'
+            data-focus-tier='row'
             on:click={() => { closeDrawer(); tvRemoteOpen.set(true) }}
           >
             <Tv size='20' class='phone-tv-icon' />

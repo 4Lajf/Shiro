@@ -1,0 +1,59 @@
+import { cache, caches } from '@/modules/cache.js'
+import { defaults as defaultSettings } from '@/modules/util.js'
+import { keepLocalSecrets, collectExtensionSecretKeys } from '@/modules/settingsSecrets.js'
+import { VALID_PRESET_THEMES } from '@/modules/themes.js'
+
+const VALID_LOGO_LANG = new Set(['japanese', 'english'])
+const VALID_CHINESE_ANIME = new Set(['all', 'popular', 'hide'])
+const DEVICE_LOCAL_SETTINGS_KEYS = [
+  'playerPath', 'enableExternal', 'torrentPathNew', 'libraryFolders',
+  'screenshotFolder', 'remoteServer', 'doHURL', 'enableDoH', 'customCSS'
+]
+const isTupleList = (v) => Array.isArray(v) && v.every((entry) => Array.isArray(entry) && typeof entry[0] === 'string')
+const isStringList = (v) => Array.isArray(v) && v.every((entry) => typeof entry === 'string')
+
+export function getExtensionSecretKeys () {
+  return collectExtensionSecretKeys(cache.getEntry(caches.EXTENSIONS, 'extensionSources'))
+}
+
+/**
+ * Sanitize and merge an imported Shiru settings backup object into the local settings cache,
+ * preserving device-local paths, remote pairing config, and local secrets.
+ * @param {any} imported
+ * @param {{ reload?: boolean }} [opts]
+ */
+export async function applyImportedSettingsBackup (imported, { reload = true } = {}) {
+  if (!imported || typeof imported !== 'object' || Array.isArray(imported)) {
+    throw new Error('Invalid settings backup')
+  }
+  const localSettings = cache.getEntry(caches.GENERAL, 'settings') || {}
+  const sanitized = { ...imported }
+  if ('rssFeedsNew' in sanitized && !isTupleList(sanitized.rssFeedsNew)) delete sanitized.rssFeedsNew
+  if ('customSections' in sanitized && !isTupleList(sanitized.customSections)) delete sanitized.customSections
+  if ('homeSections' in sanitized && !isTupleList(sanitized.homeSections)) delete sanitized.homeSections
+  if ('trackers' in sanitized && !isStringList(sanitized.trackers)) delete sanitized.trackers
+  if ('spoilerStatus' in sanitized && !isStringList(sanitized.spoilerStatus)) delete sanitized.spoilerStatus
+  if ('presetTheme' in sanitized && !VALID_PRESET_THEMES.has(sanitized.presetTheme)) delete sanitized.presetTheme
+  if ('logoLang' in sanitized && !VALID_LOGO_LANG.has(sanitized.logoLang)) delete sanitized.logoLang
+  if ('chineseAnime' in sanitized && !VALID_CHINESE_ANIME.has(sanitized.chineseAnime)) delete sanitized.chineseAnime
+  for (const [key, defVal] of Object.entries(defaultSettings)) {
+    if (!(key in sanitized) || sanitized[key] === undefined) continue
+    if (typeof defVal === 'boolean' && typeof sanitized[key] !== 'boolean') delete sanitized[key]
+    else if (typeof defVal === 'number' && (typeof sanitized[key] !== 'number' || !Number.isFinite(sanitized[key]))) delete sanitized[key]
+    else if (typeof defVal === 'string' && typeof sanitized[key] !== 'string') delete sanitized[key]
+    else if (Array.isArray(defVal) && !Array.isArray(sanitized[key])) delete sanitized[key]
+  }
+  if (sanitized.font && typeof sanitized.font === 'object' && typeof sanitized.font.name === 'string') {
+    sanitized.font = { ...sanitized.font, name: sanitized.font.name.replace(/['"\\{};\r\n<>]/g, '').slice(0, 128) }
+  }
+  for (const localKey of DEVICE_LOCAL_SETTINGS_KEYS) {
+    if (localKey in localSettings) sanitized[localKey] = localSettings[localKey]
+    else delete sanitized[localKey]
+  }
+  const merged = keepLocalSecrets(sanitized, localSettings, getExtensionSecretKeys())
+  await cache.write(caches.GENERAL, 'settings', merged)
+  if (reload && typeof location !== 'undefined' && typeof location.reload === 'function') {
+    location.reload()
+  }
+  return merged
+}

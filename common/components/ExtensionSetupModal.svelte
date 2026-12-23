@@ -16,8 +16,12 @@
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import {
     getExtensionSetupSpec,
-    normalizeLocalIndexPort
+    normalizeLocalIndexPort,
+    isExplicitExternalIndexUrl,
+    isManagedRemoteIndexUrl
   } from '@/modules/extensions/extensionSetup.js'
+  import { isShiruCompanionMode, remoteServerConfigured } from '@/modules/remoteServer/protocol.js'
+  import { remoteServerLabel } from '@/modules/remoteServer/client.js'
   import {
     extensionSetupRequest,
     closeExtensionSetup,
@@ -28,6 +32,7 @@
   let activeKey = ''
   let exposeMode = 'local'
   let port = 8787
+  let useRemoteIndex = false
   let showAdvanced = false
   let fieldValues = {}
   let network = { tailscaleIp: null, tailscaleInterface: null, lanIp: null, lanInterface: null }
@@ -43,6 +48,8 @@
   $: extension = req?.extension || null
   $: spec = getExtensionSetupSpec(extension)
   $: hasLocalIndex = !!spec?.localIndex && !!LOCAL_INDEX.supported
+  $: pairedPcAvailable = Boolean(hasLocalIndex && remoteServerConfigured($settings.remoteServer) && isShiruCompanionMode($settings.remoteServer?.mode))
+  $: pairedPcLabel = $remoteServerLabel || $settings.remoteServer?.serverName || 'Shiru PC'
   $: visiblePrimaryFields = (spec?.fields || []).filter((f) => {
     if (!f || HIDDEN_TECH_KEYS.has(f.key)) return false
     if (f.key === 'amenzbApiKey' && fieldValues.enableUsenet === false) return false
@@ -52,7 +59,8 @@
     if (!f || HIDDEN_TECH_KEYS.has(f.key)) return false
     return true
   })
-  $: hasAdvancedSection = hasLocalIndex || visibleAdvancedFields.length > 0
+  $: showLocalNetworkSection = hasLocalIndex && !(pairedPcAvailable && useRemoteIndex)
+  $: hasAdvancedSection = showLocalNetworkSection || visibleAdvancedFields.length > 0
   $: modalSubtitle = (() => {
     const raw = String(spec?.subtitle || '').trim()
     if (!raw || /local index/i.test(raw)) return 'Choose your search defaults and optional network settings.'
@@ -89,18 +97,23 @@
         nextFields[field.key] = field.type === 'toggle' ? false : ''
       }
     }
+    const cachedCfg = (localIndexStatus.value || {}).config || {}
     if (setupSpec.localIndex?.indexSetting) {
       const idxKey = setupSpec.localIndex.indexSetting
       const existingIdx = String(nextFields[idxKey] || '').trim()
-      if (existingIdx && /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(existingIdx)) {
-        nextFields[idxKey] = ''
+      const configuredRemote = String(cachedCfg.remoteIndexUrl || '').trim()
+      const isExplicitExternal = isExplicitExternalIndexUrl(existingIdx, configuredRemote)
+      if (existingIdx && !isExplicitExternal && (/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(existingIdx) || isManagedRemoteIndexUrl(existingIdx))) {
+        nextFields[idxKey] = configuredRemote || ''
+      } else if (!existingIdx && configuredRemote) {
+        nextFields[idxKey] = configuredRemote
       }
     }
     fieldValues = nextFields
+    const rs = settings.value.remoteServer || {}
+    useRemoteIndex = Boolean(setupSpec.localIndex && LOCAL_INDEX.supported && remoteServerConfigured(rs) && isShiruCompanionMode(rs.mode) && rs.useRemoteIndex === true)
 
     if (setupSpec.localIndex && LOCAL_INDEX.supported) {
-      const cachedStatus = localIndexStatus.value || {}
-      const cachedCfg = cachedStatus.config || {}
       exposeMode = cachedCfg.exposeMode || 'local'
       port = normalizeLocalIndexPort(cachedCfg.port, setupSpec.localIndex.defaultPort)
       const customIndexSet = Boolean(setupSpec.localIndex.indexSetting && String(nextFields[setupSpec.localIndex.indexSetting] || '').trim())
@@ -116,7 +129,11 @@
         const cfg = st?.config || {}
         exposeMode = cfg.exposeMode || 'local'
         port = normalizeLocalIndexPort(cfg.port, setupSpec.localIndex.defaultPort)
-        showAdvanced = !!(req?.manual && (exposeMode !== 'local' || port !== setupSpec.localIndex.defaultPort || customIndexSet))
+        if (setupSpec.localIndex.indexSetting && cfg.remoteIndexUrl && !String(fieldValues[setupSpec.localIndex.indexSetting] || '').trim()) {
+          fieldValues = { ...fieldValues, [setupSpec.localIndex.indexSetting]: cfg.remoteIndexUrl }
+        }
+        const effectiveCustomSet = Boolean(setupSpec.localIndex.indexSetting && String(fieldValues[setupSpec.localIndex.indexSetting] || '').trim())
+        showAdvanced = !!(req?.manual && (exposeMode !== 'local' || port !== setupSpec.localIndex.defaultPort || effectiveCustomSet))
       } catch {
         if (activeKey !== key) return
         exposeMode = 'local'
@@ -162,13 +179,15 @@
     try {
       const idxKey = spec.localIndex?.indexSetting
       const customRemoteUrl = idxKey ? String(fieldValues[idxKey] || '').trim() : ''
-      const useOwnLocalIndex = hasLocalIndex && !customRemoteUrl
+      const effectiveUseRemote = pairedPcAvailable && useRemoteIndex && !customRemoteUrl
+      const useOwnLocalIndex = hasLocalIndex && !effectiveUseRemote
       const result = await applyExtensionSetup({
         key: req.key,
         extension: req.extension,
         action: 'save',
         fieldValues,
         enableLocalIndex: useOwnLocalIndex,
+        useRemoteIndex: pairedPcAvailable ? useRemoteIndex : undefined,
         exposeMode,
         port: safePort,
         waitForSeed: false
@@ -220,7 +239,7 @@
     modalShow={true}
     zIndex={100002}
     maxWidth='calc(58 * var(--su))'
-    sheetOnPhone={false}
+    sheetOnPhone={true}
     padless={true}
     layerClass='ext-setup-layer'
     dialogClass='ext-setup-dialog'
@@ -237,7 +256,7 @@
             draggable='false'
           />
         {:else}
-          <div class='setup-icon-fallback'><FileQuestion size='2.6rem' /></div>
+          <span class='setup-icon-fallback' aria-hidden='true'><FileQuestion size='1.8rem' /></span>
         {/if}
         <div>
           <h2 class='setup-title'>{spec.title}</h2>
@@ -288,21 +307,57 @@
           </div>
         {/each}
 
+        {#if pairedPcAvailable}
+          <div class='setup-row'>
+            <div class='setup-row-text'>
+              <div class='setup-row-title'>Search index</div>
+              <div class='setup-row-desc'>
+                {#if useRemoteIndex}
+                  Uses {pairedPcLabel}'s search index over your home network or Tailscale instead of storing a copy on this device.
+                {:else}
+                  Keeps a local copy of the search index on this device.
+                {/if}
+              </div>
+            </div>
+            <div class='ui-seg setup-seg' role='radiogroup' aria-label='Search index source'>
+              <button
+                type='button'
+                role='radio'
+                aria-checked={useRemoteIndex}
+                class='ui-seg-btn seg-opt'
+                class:active={useRemoteIndex}
+                disabled={busy}
+                on:click={() => { useRemoteIndex = true }}
+              >{pairedPcLabel}</button>
+              <button
+                type='button'
+                role='radio'
+                aria-checked={!useRemoteIndex}
+                class='ui-seg-btn seg-opt'
+                class:active={!useRemoteIndex}
+                disabled={busy}
+                on:click={() => { useRemoteIndex = false }}
+              >{SUPPORTS.isAndroid ? 'This phone' : 'This device'}</button>
+            </div>
+          </div>
+        {/if}
+
         {#if hasAdvancedSection}
           <div class='setup-adv-wrap'>
             <button
               type='button'
               class='setup-adv-toggle'
+              data-focus-tier='row'
               aria-expanded={showAdvanced}
               on:click={() => { showAdvanced = !showAdvanced }}
             >
               <span>Advanced options</span>
-              {#if !showAdvanced && hasLocalIndex && (exposeMode !== 'local' || safePort !== spec.localIndex.defaultPort)}
+              {#if !showAdvanced && showLocalNetworkSection && (exposeMode !== 'local' || safePort !== spec.localIndex.defaultPort)}
                 <span class='setup-adv-summary'>
                   {exposeMode === 'tailscale' ? 'Tailscale' : exposeMode === 'lan' ? 'LAN' : (SUPPORTS.isAndroid ? 'This device' : 'This PC')} · :{safePort}
                 </span>
               {:else if !showAdvanced}
-                <span class='setup-adv-hint'>{hasLocalIndex ? 'Tailscale, LAN, port, custom server' : 'Custom server URL'}</span>
+                <span class='setup-adv-hint'>{showLocalNetworkSection ? 'Tailscale, LAN, port, custom server' : 'Custom server URL'}</span>
               {/if}
               <span class='setup-adv-chevron'>
                 {#if showAdvanced}
@@ -315,7 +370,7 @@
 
             {#if showAdvanced}
               <div class='setup-adv-body' transition:slide={{ duration: 180 }}>
-                {#if hasLocalIndex}
+                {#if showLocalNetworkSection}
                   <div class='setup-row setup-row-sub'>
                     <div class='setup-row-text'>
                       <div class='setup-row-title-line'>
@@ -450,12 +505,16 @@
         {/if}
       </div>
 
-      <div class='setup-foot'>
-        <span class='setup-hint'>You can change these anytime in Settings → Extensions.</span>
+      <div class='setup-foot' class:setup-foot-end={Boolean(req?.manual)}>
+        {#if !req?.manual}
+          <span class='setup-hint'>You can change these anytime in Settings → Extensions.</span>
+        {/if}
         <div class='setup-actions'>
           <button
             type='button'
-            class='ui-btn ui-btn-ghost setup-btn'
+            class='ui-btn setup-btn'
+            class:ui-btn-quiet={Boolean(req?.manual)}
+            class:ui-btn-ghost={!req?.manual}
             disabled={busy}
             on:click={() => req?.manual ? closeExtensionSetup() : submit('skip')}
           >{req?.manual ? 'Cancel' : 'Skip'}</button>
@@ -489,50 +548,45 @@
   :global(.ext-setup-dialog) {
     width: min(calc(58 * var(--su)), calc(100vw - calc(3.6 * var(--su)))) !important;
     max-height: calc(100vh - calc(5 * var(--su))) !important;
-    border-radius: calc(0.9 * var(--su)) !important;
   }
 
   .setup-head {
     display: flex;
     align-items: center;
-    gap: calc(1.4 * var(--su));
-    padding: calc(2 * var(--su)) calc(2.2 * var(--su)) calc(1.8 * var(--su));
-    background: var(--dark-color);
-    border-bottom: calc(0.1 * var(--su)) solid hsla(var(--white-color-hsl), 0.07);
+    gap: calc(1.1 * var(--su));
+    padding: calc(1.8 * var(--su)) calc(2.2 * var(--su)) calc(1.5 * var(--su));
+    background: var(--surface-card);
+    border-bottom: calc(0.1 * var(--su)) solid var(--hairline-subtle);
   }
   .setup-icon {
-    width: calc(3.8 * var(--su));
-    height: calc(3.8 * var(--su));
+    width: calc(2.4 * var(--su));
+    height: calc(2.4 * var(--su));
     flex: none;
-    border-radius: calc(0.6 * var(--su));
+    border-radius: var(--base-border-radius, 0.4rem);
   }
   .setup-icon-fallback {
-    width: calc(3.8 * var(--su));
-    height: calc(3.8 * var(--su));
     flex: none;
-    display: flex;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: calc(0.6 * var(--su));
-    background: hsla(var(--white-color-hsl), 0.06);
-    color: var(--dm-muted-text-color);
+    color: var(--ink-control);
   }
   .setup-icon-fallback :global(svg) {
-    width: calc(2.6 * var(--su));
-    height: calc(2.6 * var(--su));
+    width: calc(1.8 * var(--su));
+    height: calc(1.8 * var(--su));
   }
   .setup-title {
     margin: 0;
-    font-size: calc(1.9 * var(--su));
-    font-weight: 800;
-    line-height: 1.2;
-    color: hsl(var(--white-color-hsl));
+    font-size: calc(1.85 * var(--su));
+    font-weight: 700;
+    line-height: 1.25;
+    color: var(--ink-strong);
   }
   .setup-sub {
     margin: calc(0.35 * var(--su)) 0 0;
     font-size: calc(1.3 * var(--su));
     line-height: 1.35;
-    color: var(--dm-muted-text-color);
+    color: var(--ink-muted);
   }
 
   .setup-rows {
@@ -547,7 +601,7 @@
     padding: calc(1.7 * var(--su)) calc(2.2 * var(--su));
   }
   .setup-row + .setup-row {
-    border-top: calc(0.1 * var(--su)) solid hsla(var(--white-color-hsl), 0.07);
+    border-top: calc(0.1 * var(--su)) solid var(--hairline-subtle);
   }
   .setup-adv-body {
     display: flex;
@@ -557,10 +611,10 @@
   }
   .setup-row-sub {
     background: hsla(var(--white-color-hsl), 0.02);
-    border-top: calc(0.1 * var(--su)) solid hsla(var(--white-color-hsl), 0.06);
+    border-top: calc(0.1 * var(--su)) solid var(--hairline-subtle);
   }
   .setup-adv-wrap {
-    border-top: calc(0.1 * var(--su)) solid hsla(var(--white-color-hsl), 0.07);
+    border-top: calc(0.1 * var(--su)) solid var(--hairline-subtle);
   }
   .setup-adv-toggle {
     width: 100%;
@@ -570,37 +624,46 @@
     padding: calc(1.05 * var(--su)) calc(2.2 * var(--su));
     border: 0;
     background: hsla(var(--white-color-hsl), 0.015);
-    color: var(--dm-base-text-color);
+    color: var(--ink-control);
     font-size: calc(1.25 * var(--su));
     font-weight: 700;
     text-align: left;
     cursor: pointer;
-    scale: 1 !important;
     transform: none !important;
     transition: background 0.15s ease, color 0.15s ease;
   }
-  .setup-adv-toggle:hover {
-    background: hsla(var(--white-color-hsl), 0.05);
-    color: hsl(var(--white-color-hsl));
+  @media (hover: hover) {
+    .setup-adv-toggle:hover {
+      background: var(--surface-subtle);
+      color: var(--ink-strong);
+    }
+  }
+  :global(:root.tv) .setup-adv-toggle:focus,
+  :global(:root.gamepad-nav) .setup-adv-toggle:focus {
+    outline: none !important;
+    background: var(--tv-fill-row) !important;
+    color: var(--ink-strong) !important;
+    box-shadow: none !important;
   }
   .setup-adv-hint {
     font-size: calc(1.18 * var(--su));
     font-weight: 500;
-    color: hsla(var(--white-color-hsl), 0.5);
+    color: var(--ink-muted);
   }
   .setup-adv-summary {
     padding: calc(0.15 * var(--su)) calc(0.6 * var(--su));
-    border-radius: calc(0.4 * var(--su));
-    background: hsla(var(--white-color-hsl), 0.1);
-    color: var(--ink-control, hsla(var(--white-color-hsl), 0.9));
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--surface-subtle-hover);
+    color: var(--ink-control);
     font-size: calc(1.12 * var(--su));
     font-weight: 700;
+    font-variant-numeric: tabular-nums;
   }
   .setup-adv-chevron {
     margin-left: auto;
     display: inline-flex;
     align-items: center;
-    color: hsla(var(--white-color-hsl), 0.56);
+    color: var(--ink-muted);
   }
   .setup-adv-chevron :global(svg) {
     width: calc(1.5 * var(--su));
@@ -621,26 +684,27 @@
     height: calc(1.45 * var(--su));
   }
   :global(.setup-shield-icon) {
-    color: var(--dm-muted-text-color);
+    color: var(--ink-muted);
   }
   .setup-row-title {
     font-size: calc(1.45 * var(--su));
     font-weight: 700;
     line-height: 1.25;
-    color: hsl(var(--white-color-hsl));
+    color: var(--ink-strong);
   }
   .setup-row-desc {
     margin-top: calc(0.45 * var(--su));
     font-size: calc(1.25 * var(--su));
     line-height: 1.45;
-    color: var(--dm-muted-text-color);
+    color: var(--ink-muted);
   }
   .setup-code {
     padding: calc(0.1 * var(--su)) calc(0.45 * var(--su));
     border-radius: calc(0.35 * var(--su));
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: hsla(var(--white-color-hsl), 0.9);
+    background: var(--surface-subtle);
+    color: var(--ink-control);
     font-size: calc(1.18 * var(--su));
+    font-variant-numeric: tabular-nums;
   }
 
   .setup-inline-tools {
@@ -657,7 +721,7 @@
     margin: 0;
     font-size: calc(1.2 * var(--su));
     font-weight: 600;
-    color: var(--dm-muted-text-color);
+    color: var(--ink-muted);
   }
   .setup-port-input {
     width: calc(7.4 * var(--su));
@@ -665,6 +729,7 @@
     padding: 0 calc(0.75 * var(--su));
     font-size: calc(1.25 * var(--su));
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
   }
   .setup-text-input {
     width: calc(21 * var(--su));
@@ -718,11 +783,14 @@
     flex-wrap: wrap;
     gap: calc(1.2 * var(--su));
     padding: calc(1.4 * var(--su)) calc(2.2 * var(--su)) calc(1.8 * var(--su));
-    border-top: calc(0.1 * var(--su)) solid hsla(var(--white-color-hsl), 0.07);
+    border-top: calc(0.1 * var(--su)) solid var(--hairline-subtle);
+  }
+  .setup-foot-end {
+    justify-content: flex-end;
   }
   .setup-hint {
     font-size: calc(1.2 * var(--su));
-    color: var(--dm-muted-text-color);
+    color: var(--ink-muted);
   }
   .setup-actions {
     display: flex;
@@ -731,23 +799,31 @@
     gap: calc(0.8 * var(--su));
   }
   :global(:root.phone:not(.tv)) :global(.ext-setup-dialog) {
-    max-height: calc(100vh - max(24px, var(--safe-area-top, 0px)) - max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px))) !important;
-    max-height: calc(100dvh - max(24px, var(--safe-area-top, 0px)) - max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px))) !important;
-    width: calc(100vw - 24px) !important;
+    width: 100% !important;
+    max-width: 560px !important;
+    max-height: calc(100vh - max(16px, var(--safe-area-top, 0px))) !important;
   }
+  @supports (height: 100dvh) {
+    :global(:root.phone:not(.tv)) :global(.ext-setup-dialog) {
+      max-height: calc(100dvh - max(16px, var(--safe-area-top, 0px))) !important;
+    }
+  }
+  :global(:root.phone:not(.tv)) .setup-adv-toggle,
   :global(:root.phone:not(.tv)) .seg-opt,
-  :global(:root.phone:not(.tv)) .setup-mini-btn,
   :global(:root.phone:not(.tv)) .setup-port-input,
-  :global(:root.phone:not(.tv)) .setup-text-input,
-  :global(:root.phone:not(.tv)) .setup-btn {
+  :global(:root.phone:not(.tv)) .setup-text-input {
     min-height: var(--phone-touch-min, 36px);
+  }
+  :global(:root.phone:not(.tv)) .setup-mini-btn,
+  :global(:root.phone:not(.tv)) .setup-btn {
+    --ui-btn-height: var(--phone-touch-min, 36px);
   }
   .setup-btn {
     --ui-btn-height: calc(3.6 * var(--su));
     --ui-btn-px: calc(1.6 * var(--su));
     --ui-btn-radius: calc(0.5 * var(--su));
     --ui-btn-font-size: calc(1.3 * var(--su));
-    --ui-btn-font-weight: 800;
+    --ui-btn-font-weight: 600;
   }
   .seg-opt:disabled {
     opacity: 0.45;

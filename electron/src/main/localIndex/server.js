@@ -12,9 +12,50 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
-import { openSeedStore, importSeed, normalizeSeedUrl, fetchSeedChecked } from './seedStore.js'
-import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls } from './network.js'
+import { openSeedStore, importSeed, compactLegacySeed, cleanupOrphanedSeedTemps, purgeSeedDir, getDirectoryDiskBytes, normalizeSeedUrl, fetchSeedChecked } from './seedStore.js'
+import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls, isTailscaleIPv4 } from './network.js'
 import { listenHttpServer, closeHttpServer } from '../lib/httpServer.js'
+
+function isPrivateOrLoopbackHost (hostname) {
+  const h = String(hostname || '').trim().replace(/^\[|\]$/g, '').toLowerCase()
+  if (!h) return false
+  if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return true
+  if (isTailscaleIPv4(h)) return true
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h)
+  if (!m) return false
+  const [a, b] = [Number(m[1]), Number(m[2])]
+  if (a === 10 || a === 127) return true
+  if (a === 192 && b === 168) return true
+  if (a === 172 && b >= 16 && b <= 31) return true
+  return false
+}
+
+/**
+ * Validate and normalize an external upstream index URL (HTTPS on any host, or HTTP on
+ * loopback/LAN/Tailscale). Preserves path prefixes (e.g. secret capability paths) and strips
+ * trailing slashes and credentials.
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function sanitizeUpstreamIndexUrl (raw) {
+  const text = String(raw || '').trim().replace(/\/+$/, '')
+  if (!text) return ''
+  try {
+    const u = new URL(text)
+    if (u.username || u.password) return ''
+    if (u.protocol === 'https:') {
+      const pathname = u.pathname.replace(/\/+$/, '')
+      return `${u.origin}${pathname}`
+    }
+    if (u.protocol === 'http:' && isPrivateOrLoopbackHost(u.hostname)) {
+      const pathname = u.pathname.replace(/\/+$/, '')
+      return `${u.origin}${pathname}`
+    }
+    return ''
+  } catch {
+    return ''
+  }
+}
 
 const ANILIST_ENDPOINT = 'https://graphql.anilist.co'
 const ANILIST_MEDIA_QUERY = `query ($id: Int) {
@@ -135,15 +176,22 @@ export function createEmbeddedLocalIndexServer (opts) {
   const seedDir = path.resolve(opts.seedDir)
   fs.mkdirSync(dataDir, { recursive: true })
   fs.mkdirSync(seedDir, { recursive: true })
+  cleanupOrphanedSeedTemps(seedDir)
+  cleanupOrphanedSeedTemps(dataDir)
 
   let port = sanitizePort(opts.port, 8787)
   let exposeMode = sanitizeExposeMode(opts.exposeMode)
   let sourcesUrl = normalizeSeedUrl(opts.sourcesUrl || '')
+  let upstreamUrl = sanitizeUpstreamIndexUrl(opts.upstreamUrl || '')
   const siteName = String(opts.siteName || 'Shiru Local Index').trim()
   // Low-friction local seed: finished seed entries serve permanently (`staleSeedFinishedDays = 0`),
   // while rolling-window background revalidation of older releases is handled by remote servers.
   // Callers (such as Android phones) can also pass `autoCatchup: false` to disable 3-min sweeps.
   let autoCatchup = opts.autoCatchup !== false
+  const autoDeltaSync = opts.autoDeltaSync !== false
+  const deltaSyncIntervalMs = Math.max(60_000, Number(opts.deltaSyncIntervalHours ?? 24) * 3600_000)
+  const upstreamTimeoutMs = Math.max(500, Number(opts.upstreamTimeoutMs ?? 3500))
+  const upstreamCooldownMs = Math.max(1000, Number(opts.upstreamCooldownMs ?? 60_000))
   const refreshMinutes = opts.refreshMinutes !== undefined ? Number(opts.refreshMinutes) : 3
   const catchupMaxDays = Math.max(1, Number(opts.catchupMaxDays ?? 30))
   const catchupMaxPages = Math.max(1, Number(opts.catchupMaxPages ?? 20))
@@ -196,6 +244,60 @@ export function createEmbeddedLocalIndexServer (opts) {
   const catchupState = loadCatchupState()
   let catchupRunning = false
   let catchupPending = 0
+
+  const deltaSyncStatePath = path.join(dataDir, 'delta-sync-state.json')
+  function loadDeltaSyncState () {
+    try {
+      if (fs.existsSync(deltaSyncStatePath)) {
+        const parsed = JSON.parse(fs.readFileSync(deltaSyncStatePath, 'utf8'))
+        if (parsed && typeof parsed === 'object') {
+          return {
+            cursorMs: Number(parsed.cursorMs) || 0,
+            lastSyncAt: Number(parsed.lastSyncAt) || 0,
+            totalSynced: Number(parsed.totalSynced) || 0,
+            lastCount: Number(parsed.lastCount) || 0,
+            lastError: parsed.lastError || null,
+            upstreamHost: String(parsed.upstreamHost || '')
+          }
+        }
+      }
+    } catch {}
+    return { cursorMs: 0, lastSyncAt: 0, totalSynced: 0, lastCount: 0, lastError: null, upstreamHost: '' }
+  }
+  function saveDeltaSyncState (state) {
+    try {
+      const tmp = `${deltaSyncStatePath}.tmp.${process.pid}`
+      fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n')
+      fs.renameSync(tmp, deltaSyncStatePath)
+    } catch {}
+  }
+  const deltaSyncState = loadDeltaSyncState()
+  let deltaSyncRunning = false
+  let deltaSyncStartTimer = null
+  let deltaSyncInterval = null
+  let upstreamDownUntil = 0
+  let upstreamStatus = upstreamUrl ? 'ready' : 'off'
+
+  function getUpstreamHost (raw = upstreamUrl) {
+    if (!raw) return ''
+    try { return new URL(raw).host } catch { return '' }
+  }
+
+  function isSelfUpstream (raw = upstreamUrl) {
+    if (!raw) return false
+    try {
+      const u = new URL(raw)
+      const h = u.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+      const p = Number(u.port || (u.protocol === 'https:' ? 443 : 80))
+      return (h === '127.0.0.1' || h === 'localhost' || h === '::1') && p === Number(running ? boundPort : port)
+    } catch {
+      return false
+    }
+  }
+
+  function hasActiveUpstream () {
+    return Boolean(upstreamUrl && !isSelfUpstream(upstreamUrl))
+  }
 
   const mem = new Map()
   const mediaCache = new Map()
@@ -288,6 +390,8 @@ export function createEmbeddedLocalIndexServer (opts) {
       seedReady: seedStore.ready,
       seedImporting,
       seedEpisodes: seedStore.count,
+      seedFormat: seedStore.format || null,
+      seedDiskBytes: getDirectoryDiskBytes(seedDir),
       seedMeta: seedStore.meta || null,
       importProgress,
       cachedFiles: stats.cachedFiles,
@@ -299,12 +403,28 @@ export function createEmbeddedLocalIndexServer (opts) {
       portInUse,
       lastError,
       catchup: {
-        enabled: autoCatchup,
+        enabled: autoCatchup && !hasActiveUpstream(),
         running: catchupRunning,
         pending: catchupPending,
         lastCatchupAt: catchupState.lastCatchupAt ? new Date(catchupState.lastCatchupAt * 1000).toISOString() : null,
         lastCatchupRunAt: catchupState.lastCatchupRunAt,
         caughtUpTotal: catchupState.caughtUpTotal
+      },
+      upstream: {
+        configured: hasActiveUpstream(),
+        host: getUpstreamHost(),
+        status: !hasActiveUpstream() ? 'off' : (nowFn() < upstreamDownUntil ? 'degraded' : upstreamStatus),
+        degradedUntil: upstreamDownUntil > nowFn() ? new Date(upstreamDownUntil).toISOString() : null
+      },
+      deltaSync: {
+        enabled: hasActiveUpstream() && autoDeltaSync,
+        syncing: deltaSyncRunning,
+        intervalHours: Math.round(deltaSyncIntervalMs / 3600_000),
+        cursorMs: deltaSyncState.cursorMs,
+        lastSyncAt: deltaSyncState.lastSyncAt ? new Date(deltaSyncState.lastSyncAt).toISOString() : null,
+        totalSynced: deltaSyncState.totalSynced,
+        lastCount: deltaSyncState.lastCount,
+        lastError: deltaSyncState.lastError
       }
     }
   }
@@ -550,7 +670,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   }
 
   async function catchupSweep () {
-    if (!autoCatchup || typeof opts.buildMiss !== 'function') return { built: 0, discovered: 0, skipped: 'disabled' }
+    if (!autoCatchup || hasActiveUpstream() || typeof opts.buildMiss !== 'function') return { built: 0, discovered: 0, skipped: 'disabled' }
     if (catchupRunning) return { built: 0, discovered: 0, skipped: 'already running' }
     catchupRunning = true
     catchupPending = 0
@@ -717,6 +837,190 @@ export function createEmbeddedLocalIndexServer (opts) {
     }
   }
 
+  async function fetchUpstreamRank (id, ep, { cachedOnly = false, status = '', resolution = '' } = {}) {
+    if (!hasActiveUpstream()) return { ok: false, skipped: true }
+    if (nowFn() < upstreamDownUntil) return { ok: false, degraded: true }
+    const params = new URLSearchParams()
+    if (cachedOnly) params.set('cachedOnly', '1')
+    if (status) params.set('status', status)
+    if (resolution) params.set('resolution', resolution)
+    const qs = params.toString() ? `?${params.toString()}` : ''
+    try {
+      const res = await fetchImpl(`${upstreamUrl}/anime/anilist/${id}/${ep}.rank.json${qs}`, {
+        headers: { accept: 'application/json' },
+        signal: AbortSignal.timeout(upstreamTimeoutMs)
+      })
+      if (res.ok) {
+        const body = await res.json()
+        if (body && body.sections && typeof body.sections === 'object') {
+          upstreamDownUntil = 0
+          upstreamStatus = 'ok'
+          const saved = writeCached(id, ep, body)
+          return {
+            ok: true,
+            entry: { ...saved, cacheSource: 'upstream' },
+            stale: res.headers?.get?.('x-local-stale') === '1'
+          }
+        }
+        return { ok: false, miss: true }
+      }
+      if (res.status === 404) {
+        upstreamDownUntil = 0
+        upstreamStatus = 'ok'
+        return { ok: false, miss: true }
+      }
+      if (res.status >= 500 || res.status === 429) {
+        upstreamDownUntil = nowFn() + upstreamCooldownMs
+        upstreamStatus = 'degraded'
+        emitStatus()
+        return { ok: false, degraded: true, status: res.status }
+      }
+      return { ok: false, status: res.status }
+    } catch (err) {
+      upstreamDownUntil = nowFn() + upstreamCooldownMs
+      upstreamStatus = 'degraded'
+      emitStatus()
+      return { ok: false, degraded: true, error: String(err?.message || err) }
+    }
+  }
+
+  async function fetchUpstreamPostRank (id, ep, { resolution = '1080', mediaStatus = '', hasLocalFallback = false } = {}) {
+    if (!hasActiveUpstream()) return { ok: false, skipped: true }
+    if (nowFn() < upstreamDownUntil) return { ok: false, degraded: true }
+    const timeoutMs = hasLocalFallback ? upstreamTimeoutMs : Math.max(upstreamTimeoutMs, 20_000)
+    try {
+      const res = await fetchImpl(`${upstreamUrl}/rank`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ anilistId: id, episode: ep, prefs: { resolution }, mediaStatus }),
+        signal: AbortSignal.timeout(timeoutMs)
+      })
+      if (res.ok) {
+        const body = await res.json()
+        if (body && body.sections && typeof body.sections === 'object') {
+          upstreamDownUntil = 0
+          upstreamStatus = 'ok'
+          const saved = writeCached(id, ep, body)
+          return { ok: true, entry: { ...saved, cacheSource: 'upstream' } }
+        }
+        return { ok: false, miss: true }
+      }
+      if (res.status === 404) {
+        upstreamDownUntil = 0
+        upstreamStatus = 'ok'
+        return { ok: false, miss: true }
+      }
+      if (res.status >= 500 || res.status === 429) {
+        upstreamDownUntil = nowFn() + upstreamCooldownMs
+        upstreamStatus = 'degraded'
+        emitStatus()
+        return { ok: false, degraded: true }
+      }
+      return { ok: false }
+    } catch (err) {
+      upstreamDownUntil = nowFn() + upstreamCooldownMs
+      upstreamStatus = 'degraded'
+      emitStatus()
+      return { ok: false, degraded: true, error: String(err?.message || err) }
+    }
+  }
+
+  async function syncDeltaFromUpstream ({ force = false, maxPages = 10, limit = 250 } = {}) {
+    if (!hasActiveUpstream()) return { skipped: 'no-upstream', synced: 0 }
+    if (deltaSyncRunning) return { skipped: 'already-running', synced: 0 }
+    const now = nowFn()
+    const curHost = getUpstreamHost()
+    if (deltaSyncState.upstreamHost && deltaSyncState.upstreamHost !== curHost) {
+      deltaSyncState.cursorMs = 0
+      deltaSyncState.lastSyncAt = 0
+    }
+    if (!force && deltaSyncState.lastSyncAt > 0 && (now - deltaSyncState.lastSyncAt) < deltaSyncIntervalMs) {
+      return { skipped: 'fresh', synced: 0, lastSyncAt: deltaSyncState.lastSyncAt }
+    }
+
+    deltaSyncRunning = true
+    emitStatus()
+    let synced = 0
+    let pages = 0
+    try {
+      let cursor = Math.max(0, Number(deltaSyncState.cursorMs) || 0)
+      const safeLimit = Math.max(1, Math.min(500, Number(limit) || 250))
+      const safeMaxPages = Math.max(1, Math.min(25, Number(maxPages) || 10))
+
+      for (let p = 0; p < safeMaxPages; p++) {
+        const res = await fetchImpl(`${upstreamUrl}/sync/delta.ndjson?since=${cursor}&limit=${safeLimit}`, {
+          headers: { accept: 'application/x-ndjson, text/plain, */*' },
+          signal: AbortSignal.timeout(30_000)
+        })
+        if (!res.ok) {
+          if (res.status === 404) {
+            // Older upstream server without /sync/delta.ndjson support; stay quiet and wait for next cycle.
+            deltaSyncState.lastSyncAt = nowFn()
+            deltaSyncState.lastCount = 0
+            deltaSyncState.lastError = null
+            deltaSyncState.upstreamHost = curHost
+            saveDeltaSyncState(deltaSyncState)
+            return { skipped: 'unsupported', synced: 0 }
+          }
+          throw new Error(`Upstream delta HTTP ${res.status}`)
+        }
+        const text = await res.text()
+        pages++
+        let hasMore = false
+        let nextSince = cursor
+        let pageItems = 0
+        for (const rawLine of text.split('\n')) {
+          const line = rawLine.trim()
+          if (!line) continue
+          let msg
+          try { msg = JSON.parse(line) } catch { continue }
+          if (msg?.type === 'ep') {
+            const id = Number(msg.id)
+            const ep = Number(msg.ep)
+            const mt = Number(msg.mtimeMs) || 0
+            if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(ep) && ep > 0 && msg.payload?.sections && typeof msg.payload.sections === 'object') {
+              writeCached(id, ep, msg.payload)
+              synced++
+              pageItems++
+              if (mt > nextSince) nextSince = mt
+            }
+          } else if (msg?.type === 'done') {
+            hasMore = msg.hasMore === true
+            const ns = Number(msg.nextSince) || 0
+            if (ns > nextSince) nextSince = ns
+          }
+        }
+        if (nextSince > cursor) {
+          cursor = nextSince
+          deltaSyncState.cursorMs = cursor
+          deltaSyncState.upstreamHost = curHost
+          saveDeltaSyncState(deltaSyncState)
+        }
+        if (!hasMore || pageItems === 0) break
+        if (yieldMs > 0) await new Promise((r) => setTimeout(r, Math.min(yieldMs, 150)))
+      }
+
+      upstreamDownUntil = 0
+      upstreamStatus = 'ok'
+      deltaSyncState.lastSyncAt = nowFn()
+      deltaSyncState.lastCount = synced
+      deltaSyncState.totalSynced += synced
+      deltaSyncState.lastError = null
+      deltaSyncState.upstreamHost = curHost
+      saveDeltaSyncState(deltaSyncState)
+      if (synced > 0) log(`additive delta sync complete: +${synced} episodes (${pages} page${pages === 1 ? '' : 's'})`)
+      return { ok: true, synced, pages, cursorMs: deltaSyncState.cursorMs }
+    } catch (err) {
+      deltaSyncState.lastError = String(err?.message || err)
+      saveDeltaSyncState(deltaSyncState)
+      log('additive delta sync failed:', deltaSyncState.lastError)
+      return { ok: false, synced, error: deltaSyncState.lastError }
+    } finally {
+      deltaSyncRunning = false
+      emitStatus()
+    }
+  }
+
   function sendJson (req, res, status, obj, extraHeaders = {}) {
     const body = typeof obj === 'string' ? obj : JSON.stringify(obj)
     const wantsGz = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))
@@ -871,6 +1175,70 @@ export function createEmbeddedLocalIndexServer (opts) {
         return sendJson(req, res, 200, { updatedAt: catchupState.lastCatchupRunAt || stats.startedAt, events: recentEvents })
       }
 
+      if (req.method === 'GET' && parts.length === 2 && parts[0] === 'sync' && parts[1] === 'delta.ndjson') {
+        const sinceRaw = Number(url.searchParams.get('since') || 0)
+        const since = Number.isFinite(sinceRaw) && sinceRaw > 0 ? Math.floor(sinceRaw) : 0
+        const limitRaw = Number(url.searchParams.get('limit') || 250)
+        const limit = Math.max(1, Math.min(500, Number.isFinite(limitRaw) ? Math.floor(limitRaw) : 250))
+        const root = path.join(dataDir, 'anilist')
+        const items = []
+        if (fs.existsSync(root)) {
+          for (const d of fs.readdirSync(root, { withFileTypes: true })) {
+            if (!d.isDirectory()) continue
+            const id = Number(d.name)
+            if (!Number.isSafeInteger(id) || id <= 0) continue
+            const dirPath = path.join(root, d.name)
+            for (const f of fs.readdirSync(dirPath)) {
+              const m = /^(\d+)\.rank\.json\.gz$/.exec(f)
+              if (!m) continue
+              const ep = Number(m[1])
+              if (!Number.isSafeInteger(ep) || ep <= 0) continue
+              const full = path.join(dirPath, f)
+              let mtimeMs = 0
+              try { mtimeMs = Math.floor(fs.statSync(full).mtimeMs) } catch { continue }
+              if (mtimeMs > since) items.push({ id, ep, mtimeMs, file: full })
+            }
+          }
+        }
+        items.sort((a, b) => (a.mtimeMs - b.mtimeMs) || (a.id - b.id) || (a.ep - b.ep))
+        const hasMore = items.length > limit
+        const batch = items.slice(0, limit)
+        const lines = []
+        let nextSince = since
+        for (const it of batch) {
+          try {
+            const raw = zlib.gunzipSync(fs.readFileSync(it.file)).toString('utf8')
+            const payload = JSON.parse(raw)
+            if (!payload || !payload.sections) continue
+            lines.push(JSON.stringify({ type: 'ep', id: it.id, ep: it.ep, mtimeMs: it.mtimeMs, payload }))
+            if (it.mtimeMs > nextSince) nextSince = it.mtimeMs
+          } catch {}
+        }
+        lines.push(JSON.stringify({
+          type: 'done',
+          serverTime: nowFn(),
+          since,
+          nextSince,
+          hasMore,
+          count: lines.length
+        }))
+        const bodyBuf = Buffer.from(lines.join('\n') + '\n', 'utf8')
+        const wantsGz = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))
+        const headers = {
+          'content-type': 'application/x-ndjson; charset=utf-8',
+          'cache-control': 'no-store',
+          ...corsHeadersFor(req),
+          'x-content-type-options': 'nosniff'
+        }
+        if (wantsGz && bodyBuf.length > 512) {
+          headers['content-encoding'] = 'gzip'
+          res.writeHead(200, headers)
+          return res.end(zlib.gzipSync(bodyBuf))
+        }
+        res.writeHead(200, headers)
+        return res.end(bodyBuf)
+      }
+
       const ALLOWED_RESOLUTIONS = new Set(['', '2160', '1080', '720', '540', '480', '360'])
       const parseResolution = (raw, fallback = '1080') => {
         if (raw == null || raw === '') return fallback
@@ -886,19 +1254,33 @@ export function createEmbeddedLocalIndexServer (opts) {
           if (ep == null) return sendJson(req, res, 400, { error: 'valid episode required' })
           const mediaStatus = url.searchParams.get('status') || ''
           const resolution = parseResolution(url.searchParams.get('resolution'), '')
+          const cachedOnly = url.searchParams.get('cachedOnly') === '1'
+          const noUpstream = url.searchParams.get('noUpstream') === '1'
+          let upstreamResult = null
+          if (hasActiveUpstream() && !noUpstream) {
+            upstreamResult = await fetchUpstreamRank(id, ep, { cachedOnly, status: mediaStatus, resolution })
+            if (upstreamResult.ok && upstreamResult.entry) {
+              return sendCached(req, res, upstreamResult.entry, {
+                'x-local-stale': upstreamResult.stale ? '1' : '0',
+                'x-local-age-sec': '0'
+              })
+            }
+          }
           const cached = readCached(id, ep, resolution)
           if (cached) {
             const ageSec = Math.round(entryAgeMs(cached) / 1000)
-            const stale = isEntryStale(cached, mediaStatus)
-            if (stale && url.searchParams.get('cachedOnly') !== '1' && url.searchParams.get('noRevalidate') !== '1') {
+            const emergency = Boolean(upstreamResult?.degraded)
+            const stale = emergency ? false : isEntryStale(cached, mediaStatus)
+            if (stale && !cachedOnly && url.searchParams.get('noRevalidate') !== '1') {
               enqueue(id, ep, { fresh: true })
             }
-            return sendCached(req, res, cached, {
+            const served = emergency ? { ...cached, cacheSource: 'emergency-fallback' } : cached
+            return sendCached(req, res, served, {
               'x-local-stale': stale ? '1' : '0',
               'x-local-age-sec': String(Number.isFinite(ageSec) ? ageSec : 0)
             })
           }
-          if (url.searchParams.get('cachedOnly') === '1') {
+          if (cachedOnly) {
             return sendJson(req, res, 404, { error: 'cache miss', cachedOnly: true })
           }
           const buildKey = `${id}:${ep}:1080`
@@ -954,6 +1336,65 @@ export function createEmbeddedLocalIndexServer (opts) {
             try { res.write(JSON.stringify(obj) + '\n') } catch {}
           }
         }
+        if (hasActiveUpstream() && nowFn() >= upstreamDownUntil) {
+          const localForTimeout = readCached(id, ep, resolution)
+          const streamTimeoutMs = localForTimeout ? Math.max(upstreamTimeoutMs, 4500) : 45_000
+          try {
+            const upRes = await fetchImpl(`${upstreamUrl}/rank/stream`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', accept: 'application/x-ndjson, application/json' },
+              body: JSON.stringify(body),
+              signal: AbortSignal.timeout(streamTimeoutMs)
+            })
+            if (upRes.ok && upRes.body) {
+              upstreamDownUntil = 0
+              upstreamStatus = 'ok'
+              const reader = upRes.body.getReader()
+              const dec = new TextDecoder()
+              let buf = ''
+              let gotDone = false
+              while (true) {
+                const { value, done } = await reader.read()
+                if (done) break
+                buf += dec.decode(value, { stream: true })
+                let nl
+                while ((nl = buf.indexOf('\n')) !== -1) {
+                  const line = buf.slice(0, nl).trim()
+                  buf = buf.slice(nl + 1)
+                  if (!line) continue
+                  try {
+                    const msg = JSON.parse(line)
+                    if (msg?.type === 'done' && msg.list?.sections) {
+                      gotDone = true
+                      writeCached(id, ep, msg.list)
+                    }
+                    writeLine(msg)
+                  } catch {}
+                }
+              }
+              const tail = buf.trim()
+              if (tail) {
+                try {
+                  const msg = JSON.parse(tail)
+                  if (msg?.type === 'done' && msg.list?.sections) {
+                    gotDone = true
+                    writeCached(id, ep, msg.list)
+                  }
+                  writeLine(msg)
+                } catch {}
+              }
+              if (gotDone) return res.end()
+            } else if (upRes.status >= 500 || upRes.status === 429) {
+              upstreamDownUntil = nowFn() + upstreamCooldownMs
+              upstreamStatus = 'degraded'
+              emitStatus()
+            }
+          } catch {
+            upstreamDownUntil = nowFn() + upstreamCooldownMs
+            upstreamStatus = 'degraded'
+            emitStatus()
+          }
+        }
         if (!fresh) {
           let cached = null
           let cachedList = null
@@ -965,7 +1406,8 @@ export function createEmbeddedLocalIndexServer (opts) {
             cachedList = null
           }
           if (cached && cachedList) {
-            const stale = swr && typeof opts.buildMiss === 'function' && isEntryStale(cached, mediaStatus)
+            const emergency = hasActiveUpstream() && nowFn() < upstreamDownUntil
+            const stale = !emergency && swr && typeof opts.buildMiss === 'function' && isEntryStale(cached, mediaStatus)
             if (!stale) {
               writeLine({ type: 'done', list: cachedList })
               return res.end()
@@ -1017,11 +1459,17 @@ export function createEmbeddedLocalIndexServer (opts) {
         const mediaStatus = body?.mediaStatus || body?.query?.media?.status || ''
         if (!Number.isSafeInteger(id) || id <= 0) return sendJson(req, res, 400, { error: 'anilistId required' })
         if (ep == null) return sendJson(req, res, 400, { error: 'valid episode required' })
-        const cached = readCached(id, ep, resolution)
-        if (cached) {
-          const stale = isEntryStale(cached, mediaStatus)
+        const localHit = readCached(id, ep, resolution)
+        if (hasActiveUpstream()) {
+          const up = await fetchUpstreamPostRank(id, ep, { resolution, mediaStatus, hasLocalFallback: Boolean(localHit) })
+          if (up.ok && up.entry) return sendCached(req, res, up.entry, { 'x-local-stale': '0' })
+        }
+        if (localHit) {
+          const emergency = hasActiveUpstream() && nowFn() < upstreamDownUntil
+          const stale = emergency ? false : isEntryStale(localHit, mediaStatus)
           if (stale) enqueue(id, ep, { fresh: true })
-          return sendCached(req, res, cached, { 'x-local-stale': stale ? '1' : '0' })
+          const served = emergency ? { ...localHit, cacheSource: 'emergency-fallback' } : localHit
+          return sendCached(req, res, served, { 'x-local-stale': stale ? '1' : '0' })
         }
         const buildKey = `${id}:${ep}:${resolution}`
         if (!inflight.has(buildKey) && inflight.size >= 8) {
@@ -1171,10 +1619,69 @@ export function createEmbeddedLocalIndexServer (opts) {
     }
   }
 
+  let compactInFlight = null
+  function maybeCompactLegacySeed () {
+    if (compactInFlight || seedImporting || !seedStore.hasLegacyUnpacked) return
+    compactInFlight = compactLegacySeed(seedDir, { log })
+      .then((res) => {
+        if (res?.compacted) {
+          seedStore.reload()
+          stats.seedEpisodes = seedStore.count
+          mem.clear()
+          emitStatus()
+        }
+      })
+      .catch((err) => log('legacy seed compaction failed:', err?.message || err))
+      .finally(() => { compactInFlight = null })
+  }
+
+  function purgeData ({ includeCache = true } = {}) {
+    cancelSeedImport()
+    seedStore.close()
+    purgeSeedDir(seedDir)
+    cleanupOrphanedSeedTemps(dataDir)
+    mem.clear()
+    if (includeCache) {
+      try { fs.rmSync(path.join(dataDir, 'anilist'), { recursive: true, force: true }) } catch {}
+      try { fs.rmSync(catchupStatePath, { force: true }) } catch {}
+      try { fs.rmSync(deltaSyncStatePath, { force: true }) } catch {}
+      catchupState.lastCatchupAt = 0
+      catchupState.lastCatchupRunAt = null
+      catchupState.caughtUpTotal = 0
+      deltaSyncState.cursorMs = 0
+      deltaSyncState.lastSyncAt = 0
+      deltaSyncState.totalSynced = 0
+      deltaSyncState.lastCount = 0
+      deltaSyncState.lastError = null
+      deltaSyncState.upstreamHost = ''
+      stats.cachedFiles = 0
+    }
+    stats.seedEpisodes = 0
+    importProgress = null
+    lastError = null
+    emitStatus()
+    return { purged: true, seedDiskBytes: getDirectoryDiskBytes(seedDir) }
+  }
+
+  function scheduleDeltaSyncTimers () {
+    if (deltaSyncStartTimer) { clearTimeout(deltaSyncStartTimer); deltaSyncStartTimer = null }
+    if (deltaSyncInterval) { clearInterval(deltaSyncInterval); deltaSyncInterval = null }
+    if (!running || !autoDeltaSync || !hasActiveUpstream()) return
+    deltaSyncStartTimer = setTimeout(() => { syncDeltaFromUpstream({ force: false }).catch(() => {}) }, 20_000)
+    deltaSyncStartTimer.unref?.()
+    deltaSyncInterval = setInterval(() => { syncDeltaFromUpstream({ force: false }).catch(() => {}) }, 60 * 60_000)
+    deltaSyncInterval.unref?.()
+  }
+
   async function start (overrides = {}) {
     if (overrides.port !== undefined) port = sanitizePort(overrides.port, port)
     if (overrides.exposeMode !== undefined) exposeMode = sanitizeExposeMode(overrides.exposeMode)
     if (overrides.sourcesUrl !== undefined) sourcesUrl = normalizeSeedUrl(overrides.sourcesUrl)
+    if (overrides.upstreamUrl !== undefined) {
+      upstreamUrl = sanitizeUpstreamIndexUrl(overrides.upstreamUrl)
+      upstreamDownUntil = 0
+      upstreamStatus = hasActiveUpstream() ? 'ready' : 'off'
+    }
 
     if (running) await stop()
     portInUse = false
@@ -1207,13 +1714,15 @@ export function createEmbeddedLocalIndexServer (opts) {
       }
       running = true
       stats.startedAt = new Date().toISOString()
+      maybeCompactLegacySeed()
       if (sourcesUrl) refreshManifestTrackers().catch(() => {})
-      if (autoCatchup && refreshMinutes > 0 && typeof opts.buildMiss === 'function') {
+      if (autoCatchup && !hasActiveUpstream() && refreshMinutes > 0 && typeof opts.buildMiss === 'function') {
         catchupStartTimer = setTimeout(() => { catchupSweep().catch(() => {}) }, 15_000)
         catchupStartTimer.unref?.()
         catchupInterval = setInterval(() => { catchupSweep().catch(() => {}) }, refreshMinutes * 60_000)
         catchupInterval.unref?.()
       }
+      scheduleDeltaSyncTimers()
       emitStatus()
       return getStatus()
     } catch (err) {
@@ -1237,6 +1746,8 @@ export function createEmbeddedLocalIndexServer (opts) {
     running = false
     if (catchupStartTimer) { clearTimeout(catchupStartTimer); catchupStartTimer = null }
     if (catchupInterval) { clearInterval(catchupInterval); catchupInterval = null }
+    if (deltaSyncStartTimer) { clearTimeout(deltaSyncStartTimer); deltaSyncStartTimer = null }
+    if (deltaSyncInterval) { clearInterval(deltaSyncInterval); deltaSyncInterval = null }
     if (tailscaleWatchTimer) { clearInterval(tailscaleWatchTimer); tailscaleWatchTimer = null }
     const active = servers
     servers = []
@@ -1257,11 +1768,13 @@ export function createEmbeddedLocalIndexServer (opts) {
     start,
     stop,
     destroy,
+    purgeData,
     getStatus,
     readCached,
     writeCached,
     buildEpisode,
     catchupSweep,
+    syncDelta: syncDeltaFromUpstream,
     downloadAndImportSeed,
     cancelSeedImport,
     syncTailscaleListener,
@@ -1269,9 +1782,25 @@ export function createEmbeddedLocalIndexServer (opts) {
       sourcesUrl = normalizeSeedUrl(next)
       manifestTrackersAt = 0
     },
+    setUpstreamUrl (next) {
+      upstreamUrl = sanitizeUpstreamIndexUrl(next)
+      upstreamDownUntil = 0
+      upstreamStatus = hasActiveUpstream() ? 'ready' : 'off'
+      if (hasActiveUpstream()) {
+        if (catchupStartTimer) { clearTimeout(catchupStartTimer); catchupStartTimer = null }
+        if (catchupInterval) { clearInterval(catchupInterval); catchupInterval = null }
+      } else if (running && autoCatchup && refreshMinutes > 0 && typeof opts.buildMiss === 'function' && !catchupInterval) {
+        catchupStartTimer = setTimeout(() => { catchupSweep().catch(() => {}) }, 15_000)
+        catchupStartTimer.unref?.()
+        catchupInterval = setInterval(() => { catchupSweep().catch(() => {}) }, refreshMinutes * 60_000)
+        catchupInterval.unref?.()
+      }
+      scheduleDeltaSyncTimers()
+      emitStatus()
+    },
     setAutoCatchup (enabled) {
       autoCatchup = Boolean(enabled)
-      if (!autoCatchup) {
+      if (!autoCatchup || hasActiveUpstream()) {
         if (catchupStartTimer) { clearTimeout(catchupStartTimer); catchupStartTimer = null }
         if (catchupInterval) { clearInterval(catchupInterval); catchupInterval = null }
       } else if (running && refreshMinutes > 0 && typeof opts.buildMiss === 'function' && !catchupInterval) {

@@ -1,0 +1,354 @@
+// TorBox integration selftest:
+// - TorBoxClient 2h requestdl cache, concurrent dedup, forceRefresh, invalidation, batching, private bypass
+// - RemoteHttpFile + LocalFileServer.exposeMany HTTP 206 Range streaming, seeking, 403 refresh
+// - TorBoxClient.downloadFileToDisk parallel Range & single-stream byte integrity + abort cleanup
+// - Secret scrubbing & Shiru UI/bridge wiring checks
+//
+// Run: node --experimental-default-type=module scripts/torbox-selftest.mjs
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { TorBoxClient, extractInfoHashFromText, TORBOX_DL_URL_TTL_MS } from '../client/lib/torbox.js'
+import { LocalFileServer, RemoteHttpFile } from '../client/lib/localFileServer.js'
+import { hideSecrets, withoutSecrets, isSecretKey } from '../common/modules/settingsSecrets.js'
+
+const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+
+function jsonResponse (obj, status = 200) {
+  return new Response(JSON.stringify(obj), {
+    status,
+    headers: { 'content-type': 'application/json' }
+  })
+}
+
+// 1. Infohash extraction (hex, magnet hex, magnet base32)
+const h1 = 'a'.repeat(40)
+const h2 = 'b'.repeat(40)
+assert.equal(extractInfoHashFromText(h1.toUpperCase()), h1)
+assert.equal(extractInfoHashFromText(`magnet:?xt=urn:btih:${h2}&dn=Test`), h2)
+assert.equal(extractInfoHashFromText('magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'), '0'.repeat(40))
+
+// 2. 2-hour requestdl cache, concurrent dedup, forceRefresh, invalidation, key rotation
+{
+  let now = 1_000_000
+  let dlCalls = 0
+  const client = new TorBoxClient({
+    apiKey: 'tb-secret-key-123456',
+    now: () => now,
+    fetchImpl: async (url) => {
+      if (String(url).includes('/torrents/requestdl')) {
+        dlCalls++
+        return jsonResponse({ success: true, data: `https://cdn.torbox.example/file?n=${dlCalls}` })
+      }
+      return jsonResponse({ success: false, detail: 'unexpected' }, 404)
+    }
+  })
+
+  // 10 concurrent + sequential calls within 2h -> only 1 HTTP request
+  const batch = await Promise.all(Array.from({ length: 5 }, () => client.requestDownloadUrl('torrent', 42, 7)))
+  assert.equal(dlCalls, 1, 'concurrent requestdl calls share one in-flight request')
+  assert.ok(batch.every((u) => u === 'https://cdn.torbox.example/file?n=1'))
+
+  for (let i = 0; i < 5; i++) {
+    const u = await client.requestDownloadUrl('torrent', 42, 7)
+    assert.equal(u, 'https://cdn.torbox.example/file?n=1')
+  }
+  assert.equal(dlCalls, 1, 'cached requestdl URL reused within 2h TTL')
+
+  // Advance past 2h TTL -> refreshes once
+  now += TORBOX_DL_URL_TTL_MS + 1000
+  const u2 = await client.requestDownloadUrl('torrent', 42, 7)
+  assert.equal(u2, 'https://cdn.torbox.example/file?n=2')
+  assert.equal(dlCalls, 2)
+
+  // forceRefresh bypasses cache
+  const u3 = await client.requestDownloadUrl('torrent', 42, 7, { forceRefresh: true })
+  assert.equal(u3, 'https://cdn.torbox.example/file?n=3')
+  assert.equal(dlCalls, 3)
+
+  // invalidateDownloadUrl + setApiKey clear caches
+  client.invalidateDownloadUrl('torrent', 42, 7)
+  const u4 = await client.requestDownloadUrl('torrent', 42, 7)
+  assert.equal(u4, 'https://cdn.torbox.example/file?n=4')
+  client.setApiKey('tb-new-key-999999')
+  const u5 = await client.requestDownloadUrl('torrent', 42, 7)
+  assert.equal(u5, 'https://cdn.torbox.example/file?n=5')
+}
+
+// 3. checkCached batching (>100 hashes split into chunks) + 60s cache + private bypass
+{
+  const seenCalls = []
+  const client = new TorBoxClient({
+    apiKey: 'tb-secret-key-123456',
+    fetchImpl: async (url) => {
+      seenCalls.push(String(url))
+      const u = new URL(String(url))
+      const list = (u.searchParams.get('hash') || '').split(',').filter(Boolean)
+      const data = {}
+      for (const h of list) {
+        if (h.endsWith('0')) data[h] = { name: 'cached' }
+      }
+      return jsonResponse({ success: true, data })
+    }
+  })
+
+  const hashes = Array.from({ length: 120 }, (_, i) => i.toString(16).padStart(40, '0'))
+  const first = await client.checkCached(hashes)
+  assert.equal(seenCalls.length, 2, '120 hashes split into 2 batches of <=100')
+  assert.equal(first[hashes[0]], true)
+  assert.equal(first[hashes[16]], true)
+  assert.equal(Boolean(first[hashes[1]]), false)
+
+  // Immediate repeat uses 60s cache (0 HTTP calls)
+  const second = await client.checkCached(hashes)
+  assert.equal(seenCalls.length, 2, 'second checkCached served entirely from 60s cache')
+  assert.deepEqual(second, first)
+
+  // Private torrent MUST NEVER touch TorBox API
+  const priv = await client.resolveCachedTorrent({ infoHash: hashes[0], isPrivate: true })
+  assert.equal(priv, null)
+  assert.equal(seenCalls.length, 2, 'private torrent made zero TorBox requests')
+}
+
+// 4. resolveCachedTorrent (cache hit -> createtorrent -> mylist, cache miss -> no createtorrent)
+{
+  let createCalls = 0
+  const client = new TorBoxClient({
+    apiKey: 'tb-secret-key-123456',
+    fetchImpl: async (url, init) => {
+      const s = String(url)
+      if (s.includes('/torrents/checkcached')) {
+        return jsonResponse({ success: true, data: { [h1]: { name: 'Cached Show' } } })
+      }
+      if (s.includes('/torrents/createtorrent')) {
+        createCalls++
+        assert.equal(init?.method, 'POST')
+        return jsonResponse({ success: true, data: { torrent_id: 901 } })
+      }
+      if (s.includes('/torrents/mylist')) {
+        return jsonResponse({
+          success: true,
+          data: {
+            id: 901,
+            name: '[SubsPlease] Show (Batch)',
+            size: 2048,
+            files: [
+              { id: 10, name: 'Show/Ep01.mkv', short_name: 'Ep01.mkv', size: 1024 },
+              { id: 11, name: 'Show/Ep02.mkv', short_name: 'Ep02.mkv', size: 1024 }
+            ]
+          }
+        })
+      }
+      return jsonResponse({ success: false }, 404)
+    }
+  })
+
+  const miss = await client.resolveCachedTorrent({ infoHash: h2 })
+  assert.equal(miss, null)
+  assert.equal(createCalls, 0, 'uncached torrent must not call createtorrent')
+
+  const hit = await client.resolveCachedTorrent({ infoHash: h1, magnet: `magnet:?xt=urn:btih:${h1}` })
+  assert.ok(hit)
+  assert.equal(hit.itemId, 901)
+  assert.equal(hit.files.length, 2)
+  assert.equal(hit.files[0].name, 'Ep01.mkv')
+  assert.equal(createCalls, 1)
+}
+
+// 5. RemoteHttpFile + LocalFileServer.exposeMany: HTTP 206 Range streaming, seeking & 403 link refresh
+{
+  const payloadA = Buffer.alloc(65536)
+  const payloadB = Buffer.alloc(32768)
+  for (let i = 0; i < payloadA.length; i++) payloadA[i] = i & 0xff
+  for (let i = 0; i < payloadB.length; i++) payloadB[i] = (255 - i) & 0xff
+
+  let expiredOnce = false
+  let refreshedCount = 0
+  const mockFetch = async (url, init = {}) => {
+    if (String(url).includes('expired-v1')) {
+      expiredOnce = true
+      return new Response('Forbidden', { status: 403 })
+    }
+    const buf = String(url).includes('file-b') ? payloadB : payloadA
+    const range = init?.headers?.Range || init?.headers?.range
+    if (range) {
+      const m = /^bytes=(\d+)-(\d+)$/.exec(range)
+      assert.ok(m, `valid Range header: ${range}`)
+      const start = Number(m[1])
+      const end = Math.min(buf.length - 1, Number(m[2]))
+      const slice = buf.subarray(start, end + 1)
+      return new Response(slice, {
+        status: 206,
+        headers: {
+          'content-range': `bytes ${start}-${end}/${buf.length}`,
+          'content-length': String(slice.length),
+          'accept-ranges': 'bytes'
+        }
+      })
+    }
+    return new Response(buf, { status: 200, headers: { 'content-length': String(buf.length), 'accept-ranges': 'bytes' } })
+  }
+
+  let versionA = 1
+  const rfA = new RemoteHttpFile({
+    name: 'Ep01.mkv',
+    path: 'Show/Ep01.mkv',
+    size: payloadA.length,
+    resolveUrl: async (force) => {
+      if (force) {
+        refreshedCount++
+        versionA = 2
+      }
+      return versionA === 1 ? 'https://cdn.example/expired-v1' : 'https://cdn.example/file-a-v2'
+    },
+    fetchImpl: mockFetch
+  })
+  const rfB = new RemoteHttpFile({
+    name: 'Ep02.mkv',
+    path: 'Show/Ep02.mkv',
+    size: payloadB.length,
+    resolveUrl: async () => 'https://cdn.example/file-b',
+    fetchImpl: mockFetch
+  })
+
+  const server = new LocalFileServer()
+  try {
+    const [urlA, urlB] = await server.exposeMany([rfA, rfB])
+    assert.ok(urlA.includes('/0/Ep01.mkv'))
+    assert.ok(urlB.includes('/1/Ep02.mkv'))
+
+    // Read range in middle of Ep01 -> hits 403 once, refreshes URL, returns exact bytes!
+    const res1 = await fetch(urlA, { headers: { Range: 'bytes=1000-2999' } })
+    assert.equal(res1.status, 206)
+    const got1 = Buffer.from(await res1.arrayBuffer())
+    assert.equal(expiredOnce, true)
+    assert.equal(refreshedCount, 1)
+    assert.deepEqual(got1, payloadA.subarray(1000, 3000))
+
+    // Read suffix range of Ep02
+    const res2 = await fetch(urlB, { headers: { Range: 'bytes=-512' } })
+    assert.equal(res2.status, 206)
+    const got2 = Buffer.from(await res2.arrayBuffer())
+    assert.deepEqual(got2, payloadB.subarray(payloadB.length - 512))
+  } finally {
+    server.close()
+  }
+}
+
+// 6. downloadFileToDisk: parallel 4-stream Range download & single-stream fallback byte integrity
+{
+  const dir = mkdtempSync(join(tmpdir(), 'shiru-torbox-dl-'))
+  try {
+    // 18 MB buffer (> 16 MB threshold to trigger parallel 4-stream Range downloader)
+    const big = Buffer.alloc(18 * 1024 * 1024)
+    for (let i = 0; i < big.length; i += 4096) big.writeUInt32BE(i, i)
+    let rangeReqs = 0
+    const dlClient = new TorBoxClient({
+      apiKey: 'tb-secret-key-123456',
+      fetchImpl: async (_url, init = {}) => {
+        if (init.method === 'HEAD') {
+          return new Response(null, {
+            status: 200,
+            headers: { 'content-length': String(big.length), 'accept-ranges': 'bytes' }
+          })
+        }
+        const range = init?.headers?.Range
+        const m = /^bytes=(\d+)-(\d+)$/.exec(String(range || ''))
+        if (m) {
+          rangeReqs++
+          const s = Number(m[1])
+          const e = Math.min(big.length - 1, Number(m[2]))
+          const slice = big.subarray(s, e + 1)
+          return new Response(slice, {
+            status: 206,
+            headers: { 'content-range': `bytes ${s}-${e}/${big.length}`, 'content-length': String(slice.length) }
+          })
+        }
+        return new Response(big, { status: 200, headers: { 'content-length': String(big.length) } })
+      }
+    })
+
+    const outBig = join(dir, 'Show', 'Ep01.mkv')
+    const progressEvents = []
+    await dlClient.downloadFileToDisk({
+      getUrl: async () => 'https://cdn.torbox.example/big.mkv',
+      destPath: outBig,
+      totalSize: big.length,
+      streams: 4,
+      onProgress: (p) => progressEvents.push(p)
+    })
+    assert.equal(rangeReqs, 4, 'used 4 parallel Range streams')
+    assert.equal(existsSync(`${outBig}.shiru-tb.part`), false, 'part file atomically renamed')
+    const writtenBig = readFileSync(outBig)
+    assert.equal(writtenBig.length, big.length)
+    assert.equal(Buffer.compare(writtenBig, big), 0, 'parallel downloaded file matches byte-for-byte')
+    assert.ok(progressEvents.length >= 1)
+
+    // Small file single-stream path
+    const small = Buffer.from('hello-torbox-single-stream')
+    const smallClient = new TorBoxClient({
+      apiKey: 'tb-secret-key-123456',
+      fetchImpl: async () => new Response(small, { status: 200, headers: { 'content-length': String(small.length) } })
+    })
+    const outSmall = join(dir, 'small.ass')
+    await smallClient.downloadFileToDisk({
+      getUrl: async () => 'https://cdn.torbox.example/small.ass',
+      destPath: outSmall,
+      totalSize: small.length,
+      streams: 1
+    })
+    assert.deepEqual(readFileSync(outSmall), small)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+// 7. Strict Window.fetch receiver check (prevents Chromium "Illegal invocation" in Electron background window)
+{
+  const strictClient = new TorBoxClient({
+    apiKey: 'tb-secret-key-123456',
+    fetchImpl: async function strictWindowFetch () {
+      if (this !== undefined && this !== globalThis) {
+        throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation")
+      }
+      return new Response(JSON.stringify({ success: true, data: { plan: 2, is_subscribed: true } }), { status: 200 })
+    }
+  })
+  const info = await strictClient.getUserInfo()
+  assert.equal(info.ok, true, 'fetchImpl must not bind TorBoxClient as receiver (Window.fetch Illegal invocation guard)')
+  assert.equal(info.planLabel, 'Pro')
+}
+
+// 8. Secret protection & wiring checks
+assert.equal(isSecretKey('torboxApiKey'), true, 'torboxApiKey recognized as secret')
+assert.equal(hideSecrets({ torboxApiKey: 'SECRET-TB-KEY', torboxEnabled: true }).torboxApiKey, '(hidden)')
+assert.equal('torboxApiKey' in withoutSecrets({ torboxApiKey: 'SECRET-TB-KEY', torboxEnabled: true }), false)
+
+const workerSrc = read('client/core/webtorrent.js')
+assert.match(workerSrc, /torboxApiKey:\s*'\(hidden\)'/, 'webtorrent.js scrubs torboxApiKey in constructor debug log')
+assert.match(workerSrc, /case 'torbox_check_cached':/, 'webtorrent.js handles torbox_check_cached')
+assert.match(workerSrc, /case 'torbox_test_key':/, 'webtorrent.js handles torbox_test_key')
+assert.match(workerSrc, /tryOpenTorboxStream/, 'webtorrent.js wires instant playback fast-path')
+assert.match(workerSrc, /tryStageTorboxDownload/, 'webtorrent.js wires fast download stage path')
+
+const utilSrc = read('common/modules/util.js')
+assert.match(utilSrc, /torboxApiKey:\s*''/, 'util.js defaults include torboxApiKey')
+assert.match(utilSrc, /torboxEnabled:\s*true/, 'util.js defaults include torboxEnabled')
+assert.match(utilSrc, /nyaa\.tracker\.wf:7777\/announce/, 'util.js default trackers include nyaa tracker')
+
+const clientTabSrc = read('common/routes/settings/tabs/ClientTab.svelte')
+assert.match(clientTabSrc, /TorBox API key/, 'ClientTab exposes TorBox API key setting')
+assert.match(clientTabSrc, /handleTestTorboxKey/, 'ClientTab exposes Test key button')
+
+const cardSrc = read('common/modals/torrent/components/TorrentCard.svelte')
+assert.match(cardSrc, /export let torboxCached = false/, 'TorrentCard accepts torboxCached prop')
+assert.match(cardSrc, /⚡ Instant/, 'TorrentCard renders Instant badge')
+
+const searchSrc = read('common/modals/torrent/components/ReleaseSearch.svelte')
+assert.match(searchSrc, /torboxCheckCached/, 'ReleaseSearch batch-checks TorBox cache')
+
+const playerSrc = read('common/routes/player/PlayerPage.svelte')
+assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buffer ready immediately')
+
+console.log('torbox selftest: ok')

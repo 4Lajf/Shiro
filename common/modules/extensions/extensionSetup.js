@@ -134,6 +134,187 @@ export function isOwnLocalIndexUrl (url, port) {
 }
 
 /**
+ * True when `url` matches an explicitly saved external/custom index server URL (including an
+ * external standalone `anime-release-index` process running on `http://127.0.0.1:8787`).
+ *
+ * @param {unknown} url
+ * @param {unknown} remoteIndexUrl
+ * @returns {boolean}
+ */
+export function isExplicitExternalIndexUrl (url, remoteIndexUrl) {
+  const a = String(url || '').trim().replace(/\/+$/, '')
+  const b = String(remoteIndexUrl || '').trim().replace(/\/+$/, '')
+  return Boolean(a && b && a === b)
+}
+
+/**
+ * True when `url` is Shiru's auto-wired capability-scoped PC Remote Host index proxy URL
+ * (`http(s)://<pc-host>:<port>/remote/v1/index/<hex-token>`). Used on Android TV (where
+ * embedded local index is off per R528) so Shiru can update or clear its managed proxy URL
+ * when the paired PC changes IP/Tailscale or goes offline, without ever touching a user's
+ * manually entered custom external server URL.
+ *
+ * @param {unknown} url
+ * @returns {boolean}
+ */
+export function isManagedRemoteIndexUrl (url) {
+  const text = String(url || '').trim()
+  if (!text) return false
+  try {
+    const u = new URL(text)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false
+    return /^\/remote\/v1\/index\/[0-9a-f]{16,64}\/?$/i.test(u.pathname)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Return the `indexUrl`-like setting key for an extension that supports querying a Shiru
+ * search index server (either via `setup.localIndex.indexSetting` or an explicit `indexUrl`
+ * entry in `extension.settings`, including older Release Matcher manifests like 1.2.69).
+ *
+ * @param {Record<string, any> | null | undefined} extension
+ * @returns {string}
+ */
+export function getExtensionIndexSettingKey (extension) {
+  const fromSpec = getExtensionSetupSpec(extension)?.localIndex?.indexSetting
+  if (fromSpec) return fromSpec
+  const list = Array.isArray(extension?.settings) ? extension.settings : []
+  const match = list.find((s) => s && typeof s.key === 'string' && s.key === 'indexUrl')
+  return match ? 'indexUrl' : ''
+}
+
+/**
+ * Strict SSRF-safe allowlist for extension worker fetches targeting a trusted local/LAN
+ * Shiru search index (either the paired PC's `/remote/v1/index/<token>` proxy or a
+ * configured standalone `anime-release-index` server).
+ *
+ * Returns `true` ONLY when:
+ * 1. `requestUrl` matches the exact protocol, origin, and path prefix of one of `allowedBases`.
+ * 2. `requestUrl` contains no credentials and no path traversal segments.
+ * 3. The remaining subpath + HTTP method match the read/search index endpoints only
+ *    (`GET`/`HEAD` for `/health.json`, `/site.json`, `/index.json`, `/anime/anilist/<id>(/<ep>).(json|stream)`,
+ *    or `POST` for `/requests`).
+ *
+ * All other private/LAN URLs (including `/remote/v1/*` admin endpoints on the same PC) return `false`.
+ *
+ * @param {unknown} requestUrl
+ * @param {string | string[]} allowedBases
+ * @param {string} [method='GET']
+ * @returns {boolean}
+ */
+export function isAllowedExtensionIndexRequest (requestUrl, allowedBases, method = 'GET') {
+  const rawReq = String(requestUrl || '').trim()
+  if (!rawReq) return false
+  let reqUrl
+  try { reqUrl = new URL(rawReq) } catch { return false }
+  if (reqUrl.protocol !== 'http:' && reqUrl.protocol !== 'https:') return false
+  if (reqUrl.username || reqUrl.password) return false
+
+  const m = String(method || 'GET').toUpperCase()
+  const bases = Array.isArray(allowedBases) ? allowedBases : [allowedBases]
+
+  for (const rawBase of bases) {
+    const baseText = String(rawBase || '').trim()
+    if (!baseText) continue
+    let baseUrl
+    try { baseUrl = new URL(baseText) } catch { continue }
+    if (baseUrl.protocol !== reqUrl.protocol || baseUrl.origin !== reqUrl.origin) continue
+    const basePath = baseUrl.pathname.replace(/\/+$/, '')
+    if (basePath && reqUrl.pathname !== basePath && !reqUrl.pathname.startsWith(`${basePath}/`)) continue
+    const subPath = basePath ? reqUrl.pathname.slice(basePath.length) : reqUrl.pathname
+    if (!subPath || subPath.includes('..') || subPath.includes('\\')) continue
+    if (m === 'POST' && (subPath === '/requests' || subPath === '/rank' || subPath === '/rank/stream')) return true
+    if (m === 'GET' || m === 'HEAD') {
+      if (subPath === '/health.json' || subPath === '/site.json' || subPath === '/index.json') return true
+      if (/^\/anime\/anilist\/[0-9]{1,9}(?:\/[A-Za-z0-9._-]{1,40})?\.(?:json|stream)$/.test(subPath)) return true
+    }
+  }
+  return false
+}
+
+export const WORKER_INDEX_BRIDGE_HOST = 'shiru-remote-index.localhost'
+export const WORKER_INDEX_BRIDGE_ORIGIN = `http://${WORKER_INDEX_BRIDGE_HOST}`
+
+function isLoopbackHttpUrl (raw) {
+  try {
+    const u = new URL(String(raw || '').trim())
+    if (u.protocol !== 'http:') return false
+    const h = u.hostname.toLowerCase()
+    return h === 'localhost' || h.endsWith('.localhost') || /^127\.\d+\.\d+\.\d+$/.test(h) || h === '[::1]' || h === '::1'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Map a non-loopback cleartext HTTP LAN/Tailscale index base URL (such as a paired Shiru PC
+ * `/remote/v1/index/<token>` proxy or LAN standalone `anime-release-index` server) onto the
+ * virtual `http://shiru-remote-index.localhost` bridge origin when handing settings to an
+ * extension worker. This satisfies extension URL validators that only allow HTTPS or
+ * `*.localhost` over HTTP (e.g. Release Matcher 1.2.69) and avoids Android WebView Mixed-Content
+ * blocks inside `blob:https://localhost` workers.
+ *
+ * @param {unknown} rawUrl
+ * @returns {string}
+ */
+export function toWorkerBridgedIndexUrl (rawUrl) {
+  const s = String(rawUrl || '').trim()
+  if (!s) return ''
+  try {
+    const u = new URL(s)
+    if (u.protocol === 'http:' && !isLoopbackHttpUrl(s)) {
+      return WORKER_INDEX_BRIDGE_ORIGIN
+    }
+    return s
+  } catch {
+    return s
+  }
+}
+
+/**
+ * Resolve and authorize an extension worker fetch URL against configured local/LAN search index
+ * bases. Rewrites virtual `http://shiru-remote-index.localhost/<subpath>` bridge requests back to
+ * the real configured HTTP LAN/Tailscale index base, then validates the resolved target with
+ * `isAllowedExtensionIndexRequest`. Returns the real target URL string when allowed, or `null`.
+ *
+ * @param {unknown} requestUrl
+ * @param {string | string[]} allowedBases
+ * @param {string} [method='GET']
+ * @returns {string | null}
+ */
+export function resolveWorkerBridgedIndexUrl (requestUrl, allowedBases, method = 'GET') {
+  const rawReq = String(requestUrl || '').trim()
+  if (!rawReq) return null
+  let reqUrl
+  try { reqUrl = new URL(rawReq) } catch { return null }
+
+  const bases = (Array.isArray(allowedBases) ? allowedBases : [allowedBases])
+    .map((b) => String(b || '').trim())
+    .filter(Boolean)
+
+  if (reqUrl.origin === WORKER_INDEX_BRIDGE_ORIGIN) {
+    if (reqUrl.username || reqUrl.password) return null
+    const lanBase = bases.find((b) => {
+      try {
+        const u = new URL(b)
+        return u.protocol === 'http:' && !isLoopbackHttpUrl(b)
+      } catch {
+        return false
+      }
+    })
+    if (!lanBase) return null
+    const subPath = reqUrl.pathname || '/'
+    if (subPath.includes('..') || subPath.includes('\\')) return null
+    const candidate = `${lanBase.replace(/\/+$/, '')}${subPath.startsWith('/') ? subPath : `/${subPath}`}${reqUrl.search || ''}`
+    return isAllowedExtensionIndexRequest(candidate, bases, method) ? candidate : null
+  }
+
+  return isAllowedExtensionIndexRequest(rawReq, bases, method) ? rawReq : null
+}
+
+/**
  * Build the updated extension `settings` record after completing or skipping setup.
  *
  * @param {Record<string, any> | null | undefined} currentSettings
@@ -164,9 +345,12 @@ export function buildExtensionSetupSettings (currentSettings, {
 
   if (localIndexSpec?.indexSetting) {
     const idxKey = localIndexSpec.indexSetting
+    const explicitFieldUrl = Object.prototype.hasOwnProperty.call(fieldValues || {}, idxKey)
+      ? String(fieldValues[idxKey] || '').trim()
+      : ''
     if (enableLocalIndex && localUrl) {
       next[idxKey] = localUrl
-    } else if (!enableLocalIndex) {
+    } else if (!enableLocalIndex && !explicitFieldUrl) {
       const existing = next[idxKey]
       if (isOwnLocalIndexUrl(existing, previousLocalPort) || isOwnLocalIndexUrl(existing, localIndexSpec.defaultPort)) {
         next[idxKey] = ''

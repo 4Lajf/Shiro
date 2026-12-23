@@ -1,0 +1,20 @@
+{
+  "id": "watch.shiru.tv",
+  "version": "1.0.0",
+  "vendor": "Shiru",
+  "type": "web",
+  "main": "index.html",
+  "title": "Shiru",
+  "icon": "icon80.png",
+  "largeIcon": "icon130.png",
+  "iconColor": "#17191C",
+  "bgColor": "#17191C",
+  "resolution": "1920x1080",
+  "disableBackHistoryAPI": true,
+  "handlesRelaunch": true,
+  "requiredACG": [],
+  "requiredPermissions": [
+    "time.query",
+    "application.operation"
+  ]
+}

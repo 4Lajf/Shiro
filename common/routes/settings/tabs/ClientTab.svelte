@@ -2,9 +2,9 @@
   import { click } from '@/modules/lib/click.js'
   import { WORDS } from '@/modules/plainWords.js'
   import { debounce, defaults, fastPrettyBytes } from '@/modules/util.js'
-  import { COMMON, REMOTE_HOST } from '@/modules/bridge.js'
+  import { COMMON, REMOTE_HOST, TORRENT } from '@/modules/bridge.js'
   import { toast } from 'svelte-sonner'
-  import { Eraser, Trash2 } from 'lucide-svelte'
+  import { Eraser, Eye, EyeOff, Trash2, Zap } from 'lucide-svelte'
   import ConfirmButton from '@/components/inputs/ConfirmButton.svelte'
   import ClampedNumber from '@/components/inputs/ClampedNumber.svelte'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
@@ -12,7 +12,7 @@
   import RemoteServerSettings from '@/routes/settings/components/RemoteServerSettings.svelte'
   import { runSmartStorageCleanup } from '@/modules/storageCleanup.js'
   import { askConfirm } from '@/modules/confirmDialog.js'
-  import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
+  import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents, ensureTorrentEngineStarted } from '@/modules/torrent.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { temporaryFolder } from '@/modules/downloadFolder.js'
   export let settings
@@ -20,6 +20,39 @@
   export let simple = false
 
   let cleanupBusy = false
+  let showTorboxKey = false
+  let torboxTesting = false
+  let torboxStatus = null
+
+  async function handleTestTorboxKey () {
+    const key = String(settings.torboxApiKey || '').trim()
+    if (!key) {
+      torboxStatus = { ok: false, text: 'Enter your TorBox API key first.' }
+      return
+    }
+    if (torboxTesting) return
+    torboxTesting = true
+    torboxStatus = null
+    try {
+      await ensureTorrentEngineStarted()
+      const res = await TORRENT.torboxTestKey(key)
+      if (res?.ok) {
+        const exp = res.premiumExpiresAt ? new Date(res.premiumExpiresAt) : null
+        const expStr = exp && Number.isFinite(exp.getTime())
+          ? ` · active until ${exp.toLocaleDateString()}`
+          : ''
+        torboxStatus = { ok: true, text: `${res.planLabel || 'Connected'}${expStr}` }
+        toast.success(`TorBox connected (${res.planLabel || 'OK'})`)
+      } else {
+        torboxStatus = { ok: false, text: res?.error || 'Invalid API key or TorBox unreachable.' }
+        toast.error('TorBox check failed', { description: torboxStatus.text })
+      }
+    } catch (err) {
+      torboxStatus = { ok: false, text: err?.message || 'Could not test TorBox key.' }
+    } finally {
+      torboxTesting = false
+    }
+  }
   async function handleStorageCleanup (dryRun) {
     if (cleanupBusy) return
     cleanupBusy = true
@@ -87,9 +120,9 @@
      are kept, and resuming the last download change nothing there, so the Downloads section is not shown. -->
 {#if !SUPPORTS.isTV}
   <h4 class='mb-10 font-weight-bold'>Downloads</h4>
-  <SettingCard title='Download location' description={settings.torrentPathNew ? 'Where episodes are saved.' : `Where episodes are saved. No folder is chosen: downloads go to a temporary folder${$temporaryFolder ? ` (${$temporaryFolder})` : ''}, where your system or a clean-up tool can delete them. Choose your own folder to keep them.`}>
+  <SettingCard title='Download location' description={settings.torrentPathNew ? '' : `No folder is chosen: downloads go to a temporary folder${$temporaryFolder ? ` (${$temporaryFolder})` : ''}, where your system or a clean-up tool can delete them. Choose your own folder to keep them.`}>
     <div class='path-picker'>
-      <div class='path-box' class:unset={!settings.torrentPathNew} title={settings.torrentPathNew || ''}>
+      <div class='path-box' class:unset={!settings.torrentPathNew}>
         {settings.torrentPathNew || 'Temporary folder'}
       </div>
       <button type='button' use:click={setTorrentPath} class='ui-btn ui-btn-primary'>
@@ -121,7 +154,7 @@
 {/if}
 
 <!-- Extra library folders are read on the desktop only (review of 4 Dec), so phones and TVs do not show them. -->
-{#if !SUPPORTS.isAndroid}
+{#if !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
   <LibraryFoldersSetting bind:settings />
   {#if !simple && REMOTE_HOST.supported}
     <h4 class='mb-10 font-weight-bold'>Smart storage cleanup</h4>
@@ -133,13 +166,13 @@
     </SettingCard>
     {#if settings.storageCleanupEnabled}
       <SettingCard title='Maximum library size' description='Keep total saved episodes under this size (0 = no cap). Oldest watched episodes are removed first.'>
-        <div class='input-group w-150 mw-full'>
+        <div class='input-group w-150 mw-full num-field'>
           <ClampedNumber bind:bindTo={settings.storageMaxGb} min={0} max={20000} step={5} class='form-control text-right bg-dark' />
           <div class='input-group-append'><span class='input-group-text bg-dark'>GB</span></div>
         </div>
       </SettingCard>
       <SettingCard title='Delete watched episodes after' description='Remove episodes watched past 85% after this many days (0 = keep indefinitely unless over size cap).'>
-        <div class='input-group w-150 mw-full'>
+        <div class='input-group w-150 mw-full num-field'>
           <ClampedNumber bind:bindTo={settings.storageDeleteWatchedDays} min={0} max={365} step={1} class='form-control text-right bg-dark' />
           <div class='input-group-append'><span class='input-group-text bg-dark'>days</span></div>
         </div>
@@ -164,6 +197,50 @@
 
 <RemoteServerSettings bind:settings {simple} />
 
+{#if !SUPPORTS.isWebOS}
+<h4 class='mb-10 font-weight-bold'>TorBox</h4>
+<SettingCard title='TorBox API key' description='Play cached releases instantly and download at full internet speed via TorBox CDN. Uncached and private releases automatically fall back to normal P2P.'>
+  <div class='torbox-key-col'>
+    <div class='torbox-key-row'>
+      <div class='input-group flex-grow-1 mw-full'>
+        {#if showTorboxKey}
+          <input type='text' class='form-control bg-dark' autocomplete='off' spellcheck='false' placeholder='Paste your TorBox API key' bind:value={settings.torboxApiKey} on:input={() => { torboxStatus = null }} />
+        {:else}
+          <input type='password' class='form-control bg-dark' autocomplete='off' spellcheck='false' placeholder='Paste your TorBox API key' bind:value={settings.torboxApiKey} on:input={() => { torboxStatus = null }} />
+        {/if}
+        <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon' aria-label={showTorboxKey ? 'Hide API key' : 'Show API key'} on:click={() => { showTorboxKey = !showTorboxKey }}>
+          <svelte:component this={showTorboxKey ? EyeOff : Eye} size='1.5rem' />
+        </button>
+      </div>
+      <button type='button' class='ui-btn ui-btn-primary text-nowrap' disabled={torboxTesting || !settings.torboxApiKey?.trim()} on:click={handleTestTorboxKey}>
+        <Zap size='1.45rem' />
+        <span>{torboxTesting ? 'Testing…' : 'Test key'}</span>
+      </button>
+    </div>
+    {#if torboxStatus}
+      <div class='torbox-status font-size-12' class:ok={torboxStatus.ok} class:err={!torboxStatus.ok}>
+        {torboxStatus.text}
+      </div>
+    {/if}
+  </div>
+</SettingCard>
+{#if settings.torboxApiKey?.trim()}
+  <SettingCard title='Use TorBox for cached releases' description='Stream cached episodes straight from TorBox CDN (raw MKV with subtitles intact) and download cached files at full speed.'>
+    <div class='custom-switch fit-content'>
+      <input type='checkbox' id='torbox-enabled' bind:checked={settings.torboxEnabled} />
+      <label for='torbox-enabled'>{settings.torboxEnabled ? 'On' : 'Off'}</label>
+    </div>
+  </SettingCard>
+  {#if !SUPPORTS.isTV && !simple}
+    <SettingCard title='Usenet fallback (TorBox Pro)' description='When a queued anime download is not cached on TorBox, try fetching it via TorBox Pro Usenet before falling back to P2P.'>
+      <div class='custom-switch fit-content'>
+        <input type='checkbox' id='torbox-use-usenet' bind:checked={settings.torboxUseUsenet} />
+        <label for='torbox-use-usenet'>{settings.torboxUseUsenet ? 'On' : 'Off'}</label>
+      </div>
+    </SettingCard>
+  {/if}
+{/if}
+
 <h4 class='mb-10 font-weight-bold'>Connection</h4>
 {#if SUPPORTS.isAndroid && !SUPPORTS.isTV}
   <SettingCard title='Warn on mobile data' description='Ask before starting a video stream while on a cellular connection.'>
@@ -174,7 +251,7 @@
   </SettingCard>
 {/if}
 <SettingCard title='Transfer speed limit' description='Highest download and upload speed. 0 is no limit.'>
-  <div class='input-group w-150 mw-full'>
+  <div class='input-group w-150 mw-full num-field'>
     <ClampedNumber bind:bindTo={settings.torrentSpeed} min={0} max={500} step={1} class='form-control text-right bg-dark'/>
     <div class='input-group-append'>
       <span class='input-group-text bg-dark'>{settings.torrentSpeed ? 'MB/s' : 'Unlimited'}</span>
@@ -183,21 +260,29 @@
 </SettingCard>
 {#if !simple}
 <SettingCard title='Max connections' description={SUPPORTS.isTV ? "How many other people's computers to connect to per download (capped at 20 on TV to protect memory and Wi-Fi stability)." : "How many other people's computers to connect to per download. More is faster but can overload your router."}>
-  <ClampedNumber bind:bindTo={settings.maxConns} min={1} max={SUPPORTS.isTV ? 20 : 512} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
+  <div class='num-field'>
+    <ClampedNumber bind:bindTo={settings.maxConns} min={1} max={SUPPORTS.isTV ? 20 : 512} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
+  </div>
 </SettingCard>
 {/if}
 <!-- A TV keeps no finished downloads to share (owner rule R528, review of 4 Dec). -->
 {#if !SUPPORTS.isTV}
   <SettingCard title={WORDS.seedingLimit} description='Share at most this many finished downloads. The ones the fewest other people share keep sharing; the rest stop uploading but stay on your disk. 0 is no limit.'>
-    <ClampedNumber bind:bindTo={settings.seedingLimit} min={0} max={SUPPORTS.maxSeeding} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
+    <div class='num-field'>
+      <ClampedNumber bind:bindTo={settings.seedingLimit} min={0} max={SUPPORTS.maxSeeding} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
+    </div>
   </SettingCard>
 {/if}
 {#if !simple}
 <SettingCard title='Transfer port' description='Network port for downloads. 0 picks one by itself.'>
-  <ClampedNumber bind:bindTo={settings.torrentPort} min={0} max={65535} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
+  <div class='num-field'>
+    <ClampedNumber bind:bindTo={settings.torrentPort} min={0} max={65535} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
+  </div>
 </SettingCard>
 <SettingCard title='DHT port' description='Network port for finding people who have a file without a tracker (a server that lists them). 0 picks one by itself.'>
-  <ClampedNumber bind:bindTo={settings.dhtPort} min={0} max={65535} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
+  <div class='num-field'>
+    <ClampedNumber bind:bindTo={settings.dhtPort} min={0} max={65535} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
+  </div>
 </SettingCard>
 <SettingCard title='Use DHT' description='Find people who have a file without a tracker. Turn off for private trackers; off finds far fewer people.'>
   <div class='custom-switch fit-content'>
@@ -243,8 +328,12 @@
   {/if}
 {/if}
 {/if}
+{/if}
 
 <style>
+  .num-field :global(input) {
+    font-variant-numeric: tabular-nums;
+  }
   .path-picker {
     display: flex;
     flex-direction: column;
@@ -257,8 +346,8 @@
     align-items: center;
     min-height: var(--input-height, 3.2rem);
     padding: 0.5rem 0.9rem;
-    border: 1px solid hsla(var(--white-color-hsl), 0.1);
-    border-radius: 0.6rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
     background-color: var(--dark-color);
     color: var(--dm-input-text-color, hsl(var(--white-color-hsl)));
     font-size: 1.4rem;
@@ -268,7 +357,7 @@
     min-width: 0;
   }
   .path-box.unset {
-    color: hsla(var(--white-color-hsl), 0.42);
+    color: var(--ink-muted);
   }
   .cleanup-btn-row {
     display: grid;
@@ -279,6 +368,29 @@
   .cleanup-btn-row > .ui-btn {
     width: 100%;
     min-width: 0;
+  }
+  .torbox-key-col {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    width: 100%;
+    min-width: 0;
+  }
+  .torbox-key-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    min-width: 0;
+  }
+  .torbox-status {
+    line-height: 1.3;
+  }
+  .torbox-status.ok {
+    color: var(--completed-color);
+  }
+  .torbox-status.err {
+    color: var(--danger-ink);
   }
 </style>
 

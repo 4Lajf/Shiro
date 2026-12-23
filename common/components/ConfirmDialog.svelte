@@ -31,7 +31,11 @@
     onScrimClick={() => resolveConfirm(false)}
   >
     <div class='font-size-18 font-weight-semi-bold mb-10 dialog-title'>{$confirmDialog.title}</div>
-    {#if $confirmDialog.message}
+    {#if $confirmDialog.messageParts?.length}
+      <div class='text-muted font-size-14 dialog-body'>
+        {#each $confirmDialog.messageParts as part}{#if part.bold}<strong class='text-white font-weight-bold'>{part.text}</strong>{:else}{part.text}{/if}{/each}
+      </div>
+    {:else if $confirmDialog.message}
       <div class='text-muted font-size-14 dialog-body'>{$confirmDialog.message}</div>
     {/if}
     {#if $confirmDialog.detail}

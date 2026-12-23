@@ -3,6 +3,7 @@
   import { humanDay } from '@/modules/humanDate.js'
   import { RefreshCw, ChevronLeft, ChevronRight, ChevronDown, Download, X } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
+  import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { page, modal } from '@/modules/navigation.js'
   import { status } from '@/modules/networking.js'
   import { settings } from '@/modules/settings.js'
@@ -10,12 +11,14 @@
   import { phoneLayout } from '@/modules/layout.js'
   import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
   import Spinner from '@/components/Spinner.svelte'
+  import SelectMenu from '@/components/SelectMenu.svelte'
   import Helper from '@/modules/providers/helper.js'
   import MissedPosterGrid from '@/routes/seasonal/components/MissedPosterGrid.svelte'
   import SmallCardSk from '@/components/skeletons/SmallCardSk.svelte'
   import TodayTimelineRow from './TodayTimelineRow.svelte'
   import { scheduleCredited } from '@/modules/seasonal/delayNotice.js'
-  import { SIGNED_OUT_PAST_KEEP_MS } from '@/modules/seasonal/missed.js'
+  import { filterVisibleTodayCards, filterUpcomingAiringCards } from '@/modules/seasonal/todayFilter.js'
+  import { localList } from '@/modules/localList/index.js'
   import { openScheduleForDay } from '@/modules/seasonal/scheduleStores.js'
   import { computeHomeRowPlan } from '@/modules/homeLayout.js'
   import { COMMON } from '@/modules/bridge.js'
@@ -51,6 +54,12 @@
   import { sortCatchUpCards } from '@/modules/seasonal/grab/sortCatchUp.js'
   import { libraryRequest, mapCatchUpSortToLibrary, filesByMedia, torrentInfoForAllMedia, libraryDiskMap } from '@/modules/library/index.js'
   import { offlineEpisodes } from '@/modules/remoteServer/offlineCache.js'
+  import { remoteServerConfig, remoteHandoffState } from '@/modules/remoteServer/client.js'
+  import { remoteServerConfigured } from '@/modules/remoteServer/protocol.js'
+  import { dismissedHandoffAt } from '@/modules/remoteServer/tvCast.js'
+  import { isHandoffActive, buildHandoffCard, mergeHandoffIntoCatchUp } from '@/modules/remoteServer/handoffCard.js'
+  import { mediaCache } from '@/modules/cache.js'
+  import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 
   /** True when the parent passes a `releases` slot (New episodes Sub/Dub) to participate in adaptive row ordering. */
   export let hasReleases = false
@@ -95,10 +104,17 @@
     }
   }
 
+  let handoffNowTick = Date.now()
+  let localListTick = 0
+  let fetchedHandoffMediaId = 0
+
   onMount(() => {
     refreshMissedCards()
     refreshTodayCards({ force: true, dayAnchor: Date.now() })
     const stopKeeping = keepSeasonalHomeCurrent()
+    const unsubLocal = localList.onChange?.(() => { localListTick++ })
+    const handoffTimer = setInterval(() => { handoffNowTick = Date.now() }, 60_000)
+    handoffTimer.unref?.()
     // Back online: what was asked for while offline is asked for again (Home's own rows do the same in sections.js).
     let wasOffline = /offline/i.test(status.value)
     const stopStatus = status.subscribe((value) => {
@@ -106,7 +122,7 @@
       if (wasOffline && !offline) refresh()
       wasOffline = offline
     })
-    return () => { stopKeeping?.(); stopStatus() }
+    return () => { clearInterval(handoffTimer); unsubLocal?.(); stopKeeping?.(); stopStatus() }
   })
 
   // Busy buttons stay enabled and ignore presses: a disabled button drops the remote's focus (TV audit 2026-11-10).
@@ -166,15 +182,34 @@
     refresh()
   }
 
-  $: empty = !$airingCards.length && !$catchUpCards.length && !$todayCards.length
+  $: activeHandoff = isHandoffActive($remoteHandoffState, {
+    configured: remoteServerConfigured($remoteServerConfig),
+    dismissedAt: $dismissedHandoffAt,
+    now: handoffNowTick
+  }) ? $remoteHandoffState : null
+
+  $: handoffMediaId = Number(activeHandoff?.mediaId) || 0
+  $: handoffCachedMedia = handoffMediaId ? ($mediaCache[handoffMediaId] || null) : null
+  $: handoffExistingCard = handoffMediaId
+    ? (($catchUpCards || []).find((c) => Number(c?.media?.id) === handoffMediaId)
+      || ($todayCards || []).find((c) => Number(c?.media?.id) === handoffMediaId)
+      || ($airingCards || []).find((c) => Number(c?.media?.id) === handoffMediaId)
+      || null)
+    : null
+  $: if (handoffMediaId && !handoffCachedMedia && !handoffExistingCard?.media?.coverImage?.extraLarge && fetchedHandoffMediaId !== handoffMediaId) {
+    fetchedHandoffMediaId = handoffMediaId
+    anilistClient.searchIDSingle({ id: handoffMediaId }).catch(() => {})
+  }
+  $: handoffCard = activeHandoff ? buildHandoffCard(activeHandoff, handoffExistingCard, handoffCachedMedia) : null
+
+  $: empty = !$airingCards.length && !$catchUpCards.length && !$todayCards.length && !handoffCard
   $: listLoadError = $missedStatus === 'error' || $todayStatus === 'error'
   $: timelineHasScheduleCredit = (() => {
     const credited = $scheduleCredited
     if (!credited) return false
-    const now = Date.now()
     const inTimeline = [
       ...visibleTodayCards,
-      ...($airingCards || []).filter((c) => signedIn || !Number.isFinite(c?.airsAtMs) || c.airsAtMs >= now - SIGNED_OUT_PAST_KEEP_MS),
+      ...upcomingAiringCards,
       ...(rowPlan?.combineMode !== 'none' ? ($catchUpCards || []) : [])
     ]
     return inTimeline.some((c) => c?.media?.id && !!credited[c.media.id])
@@ -182,18 +217,26 @@
   $: missedLoaded = $missedStatus === 'ready' || $missedStatus === 'error'
   $: todayLoaded = ($todayStatus === 'ready' || $todayStatus === 'error') && missedLoaded
   $: seasonalLoaded = todayLoaded
-  $: visibleTodayCards = signedIn
-    ? ($todayCards || [])
-    : ($todayCards || []).filter((c) => !Number.isFinite(c?.airsAtMs) || c.airsAtMs >= Date.now() - SIGNED_OUT_PAST_KEEP_MS)
+  const localProgressById = (id) => localList.get(id)?.progress
+  $: visibleTodayCards = (localListTick, filterVisibleTodayCards($todayCards, {
+    mediaById: $mediaCache,
+    localProgressById
+  }))
   $: todayIdSet = new Set(visibleTodayCards.map((c) => c?.media?.id).filter(Boolean))
-  $: upcomingCount = ($airingCards || []).filter((c) => !todayIdSet.has(c?.media?.id) && (signedIn || !Number.isFinite(c?.airsAtMs) || c.airsAtMs >= Date.now() - SIGNED_OUT_PAST_KEEP_MS)).length
+  $: upcomingAiringCards = (localListTick, filterUpcomingAiringCards($airingCards, {
+    todayIdSet,
+    nowMs: handoffNowTick,
+    mediaById: $mediaCache,
+    localProgressById
+  }))
+  $: upcomingCount = upcomingAiringCards.length
 
   $: rowPlan = computeHomeRowPlan({
     signedIn,
     airingCount: $airingCards.length,
     todayCount: visibleTodayCards.length,
     upcomingCount,
-    catchUpCount: $catchUpCards.length,
+    catchUpCount: displayCatchUp.length,
     loaded: seasonalLoaded,
     todayLoaded,
     catchUpLoaded: missedLoaded,
@@ -211,7 +254,15 @@
   $: grabBusy = checking || $grabStatus === 'running'
   $: refreshBusy = refreshing || $missedStatus === 'loading' || $todayStatus === 'loading'
 
+  const CATCHUP_SORT_OPTIONS = [
+    { value: 'recent', label: 'Latest update' },
+    { value: 'behind', label: 'Most behind' },
+    { value: 'title', label: 'Title' },
+    { value: 'watched', label: 'Episodes watched' }
+  ]
+
   $: catchUpSort = $seasonalSettings?.catchUpSort || 'recent'
+  $: catchUpSortValue = catchUpSort === 'ready' ? 'recent' : catchUpSort
   $: offlineMediaIds = (() => {
     const ids = new Set()
     for (const item of Object.values($offlineEpisodes || {})) {
@@ -230,6 +281,7 @@
     initialTorrentOrderToken = 1
   }
   $: sortedCatchUp = orderCatchUp($catchUpCards, catchUpSort, initialDiskOrderToken + initialTorrentOrderToken, offlineMediaIds)
+  $: displayCatchUp = mergeHandoffIntoCatchUp(sortedCatchUp, handoffCard)
 
   function buildDownloadedMediaIds (offlineIds) {
     /** @type {Set<number>} */
@@ -302,8 +354,19 @@
         <div class="quiet-line phone-signin-row d-flex align-items-center flex-wrap mb-20">
           <span class="signin-text">Add shows to your list or sign in to track them here.</span>
           <button type="button" class="ui-btn ui-btn-quiet ui-btn-sm phone-signin-cta" use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
-          <button type="button" class="signin-dismiss" aria-label="Dismiss" title="Dismiss" use:click={dismissSignIn}><X size="1.6rem" strokeWidth="2.5" /></button>
+          <button type="button" class="ui-btn ui-btn-ghost ui-btn-icon signin-dismiss" aria-label="Dismiss" title="Dismiss" use:click={dismissSignIn}><X size="1.6rem" strokeWidth="2.5" /></button>
         </div>
+      </div>
+    {/if}
+
+    {#if !signedIn && handoffCard}
+      <div class="px-20">
+        <section class="mb-30">
+          <div class="d-flex align-items-center justify-content-between mb-10 flex-wrap catchup-head">
+            <h3 class="m-0 font-weight-bold font-size-22 text-white">Continue Watching</h3>
+          </div>
+          <MissedPosterGrid cards={[handoffCard]} row continueWatching />
+        </section>
       </div>
     {/if}
 
@@ -313,7 +376,7 @@
           <TodayTimelineRow
             todayCards={$todayCards}
             airingCards={$airingCards}
-            catchUpCards={rowPlan.combineMode !== 'none' ? sortedCatchUp : []}
+            catchUpCards={rowPlan.combineMode !== 'none' ? displayCatchUp : []}
             combineMode={rowPlan.combineMode}
             {dayLabel}
             {isToday}
@@ -333,7 +396,7 @@
                     type="button"
                     class="toolbar-state toolbar-state-btn"
                     use:click={turnAutoGrabOn}
-                    title="Turn on automatic downloads"
+                    use:hoverTip={'Turn on automatic downloads'}
                   >
                     <span class="state-dot state-dot-off" aria-hidden="true" />
                     <span>Auto-download off</span>
@@ -364,7 +427,7 @@
                             {backlogWords.message}
                           {/if}
                         </p>
-                        <button data-focus-tier='cta' type="button" class="backlog-solid-btn" use:click={handleResumeBacklog}>
+                        <button type="button" class="ui-btn ui-btn-primary ui-btn-sm backlog-solid-btn" use:click={handleResumeBacklog}>
                           <Download size="1.4rem" />
                           <span>{backlogWords.resumeLabel}</span>
                         </button>
@@ -373,12 +436,11 @@
                   </div>
                 {:else if $grabMeta.quiet}
                   <span class="toolbar-state">
-                    <span class="state-dot state-dot-off" aria-hidden="true" />
                     <span>Quiet hours</span>
                   </span>
                 {:else if grabBusy}
                   <span class="toolbar-state active">
-                    <span class="state-dot state-dot-active" aria-hidden="true" />
+                    <Spinner size="1.2rem" />
                     <span>Searching…</span>
                   </span>
                 {:else}
@@ -386,7 +448,7 @@
                     type="button"
                     class="toolbar-state toolbar-state-btn active"
                     use:click={runGrabCheck}
-                    title="Automatic downloads are active. Click to check for new episodes now."
+                    use:hoverTip={'Automatic downloads are active. Click to check for new episodes now.'}
                   >
                     <span class="state-dot state-dot-active" aria-hidden="true" />
                     <span>Auto-download on{#if $waitingShows.length > 0} · {$waitingShows.length} waiting{/if}</span>
@@ -429,24 +491,30 @@
           {#if timelineHasScheduleCredit}
             <!-- AnimeSchedule.net's API terms ask for a visible credit where its data shows (some delay banners above). -->
             <div class="text-muted font-size-12 mb-20 schedule-credit">
-              Some delay dates from {#if SUPPORTS.isTV}<span>AnimeSchedule.net</span>{:else}<button type="button" class="ui-btn ui-btn-ghost ui-btn-sm text-muted p-0 font-size-12 align-baseline" style="--ui-btn-height: auto; --ui-btn-px: 0.3rem;" on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>{/if}
+              Some delay dates from {#if SUPPORTS.isTV}<span>AnimeSchedule.net</span>{:else}<button type="button" class="ui-btn ui-btn-ghost ui-btn-sm text-muted align-baseline" style="--ui-btn-height: auto; --ui-btn-px: 0.3rem; --ui-btn-font-size: 1.2rem;" on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>{/if}
             </div>
           {/if}
         </div>
-      {:else if key === 'catchUp' && signedIn && ($catchUpCards.length || !missedLoaded)}
+      {:else if key === 'catchUp' && signedIn && (displayCatchUp.length || !missedLoaded)}
         <div class="px-20">
           <section class="mb-30">
             <div class="d-flex align-items-center justify-content-between mb-10 flex-wrap catchup-head">
               <div class="d-flex align-items-baseline">
-                <button type="button" class="ui-btn ui-btn-ghost p-0 catchup-title-btn" style="--ui-btn-height: auto; --ui-btn-px: 0;" use:click={openContinueWatching}>
-                  <h3 class="m-0 font-weight-semi-bold font-size-20 text-white">Continue Watching</h3>
-                </button>
+                <button type="button" class="ui-btn ui-btn-ghost catchup-title-btn text-white" use:click={openContinueWatching}>Continue Watching</button>
               </div>
-              {#if $catchUpCards.length}
+              {#if displayCatchUp.length}
                 <div class="d-flex align-items-center catchup-controls">
+                  <SelectMenu
+                    variant="control"
+                    class="control bg-dark-light catchup-sort-select"
+                    label="Sort Continue Watching"
+                    options={CATCHUP_SORT_OPTIONS}
+                    value={catchUpSortValue}
+                    on:change={(e) => updateSeasonalSettings({ catchUpSort: e.detail })}
+                  />
                   <button
                     type="button"
-                    class="ui-btn ui-btn-ghost ui-btn-sm text-muted more-btn"
+                    class="ui-btn ui-btn-quiet ui-btn-sm more-btn"
                     use:click={openContinueWatching}
                   >
                     <span>More</span>
@@ -458,8 +526,8 @@
                 </div>
               {/if}
             </div>
-            {#if $catchUpCards.length}
-              <MissedPosterGrid cards={sortedCatchUp} row continueWatching bind:this={catchUpRow} />
+            {#if displayCatchUp.length}
+              <MissedPosterGrid cards={displayCatchUp} row continueWatching bind:this={catchUpRow} />
             {:else}
               <div class="position-relative" aria-busy="true">
                 <div class="sk-catchup-row tv-carousel-row d-flex flex-row justify-content-start pl-15 pl-sm-10 pl-md-0">
@@ -503,26 +571,51 @@
     width: 132px !important;
   }
   .catchup-title-btn {
-    color: inherit;
     text-decoration: none;
-  }
-  .catchup-title-btn:hover {
-    color: hsl(var(--white-color-hsl));
   }
   .catchup-controls {
     gap: 0.5rem;
   }
-  .more-btn {
-    padding: 0.3rem 0.9rem;
-    border-radius: 0.45rem;
-    background: hsla(var(--white-color-hsl), 0.06);
+  .catchup-controls :global(.menu-main.catchup-sort-select) {
+    width: auto;
+    min-width: 0;
+    height: 2.6rem;
+    padding: 0 0.85rem;
     font-size: 1.25rem;
     font-weight: 600;
-    text-decoration: none;
+    background-color: var(--surface-subtle);
   }
-  .more-btn:hover {
-    background: hsla(var(--white-color-hsl), 0.12);
-    color: hsl(var(--white-color-hsl)) !important;
+  :global(:root.tv) .catchup-controls :global(.menu-main.catchup-sort-select) {
+    height: 3.4rem;
+    padding: 0 1.15rem;
+    font-size: 1.35rem;
+  }
+  :global(:root.tv) .more-btn {
+    --ui-btn-height: 3.4rem;
+    --ui-btn-px: 1.15rem;
+    --ui-btn-font-size: 1.35rem;
+  }
+  :global(:root.phone) .catchup-controls :global(.menu-main.catchup-sort-select) {
+    position: relative;
+    height: 28px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+  :global(:root.phone) .catchup-controls :global(.menu-main.catchup-sort-select::after) {
+    content: '';
+    position: absolute;
+    top: -5px;
+    right: -4px;
+    bottom: -5px;
+    left: -4px;
+  }
+  .more-btn {
+    --ui-btn-height: 2.6rem;
+    --ui-btn-px: 0.9rem;
+    --ui-btn-font-size: 1.25rem;
+    --ui-btn-font-weight: 600;
+    --ui-btn-radius: var(--base-border-radius, 0.4rem);
+    text-decoration: none;
   }
   .quiet-line {
     gap: 0.5rem 1rem;
@@ -532,23 +625,9 @@
     font-size: 1.4rem;
   }
   .signin-dismiss {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 2.8rem;
-    height: 2.8rem;
+    --ui-btn-height: 2.8rem;
     margin-left: auto;
-    padding: 0;
-    border: 0;
-    border-radius: 0.4rem;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.6);
-    cursor: pointer;
     flex-shrink: 0;
-  }
-  .signin-dismiss:hover {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
   }
   /* Sign in: a button a finger can hit on a phone (it was 22 pixels tall). */
   @media (pointer: coarse) {
@@ -577,19 +656,19 @@
     display: inline-flex;
     align-items: center;
     gap: 0.7rem;
-    border-radius: 0.45rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: hsla(var(--white-color-hsl), 0.06);
     color: var(--dm-muted-text-color);
     font-size: 1.2rem;
     font-weight: 600;
     line-height: 1;
     white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
   .toolbar-state-btn {
     border: 0;
     font-family: inherit;
     cursor: pointer;
-    scale: 1 !important;
     transform: none !important;
     transition: background 0.15s ease, color 0.15s ease;
   }
@@ -634,7 +713,7 @@
     align-items: center;
     gap: 0.7rem;
     border: 0;
-    border-radius: 0.45rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: hsla(var(--white-color-hsl), 0.06);
     color: hsl(var(--white-color-hsl));
     font-size: 1.2rem;
@@ -642,7 +721,6 @@
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
-    scale: 1 !important;
     transform: none !important;
     transition: background 0.15s ease, color 0.15s ease;
   }
@@ -650,8 +728,7 @@
   .backlog-dot-btn[aria-expanded='true'] {
     background: hsla(var(--white-color-hsl), 0.12);
   }
-  .backlog-dot-btn:focus:not(:focus-visible),
-  .backlog-solid-btn:focus:not(:focus-visible) {
+  .backlog-dot-btn:focus:not(:focus-visible) {
     outline: none;
     box-shadow: none;
   }
@@ -706,46 +783,24 @@
     font-variant-numeric: tabular-nums;
   }
   .backlog-solid-btn {
-    height: 2.8rem;
-    padding: 0 1.2rem;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.6rem;
-    border: 0;
-    border-radius: 0.45rem;
-    background: hsl(var(--white-color-hsl));
-    color: hsl(var(--dark-color-hsl));
-    font-size: 1.2rem;
-    font-weight: 800;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background 0.15s ease;
+    --ui-btn-height: 2.8rem;
+    --ui-btn-px: 1.2rem;
+    --ui-btn-font-size: 1.2rem;
+    --ui-btn-font-weight: 600;
+    --ui-btn-gap: 0.6rem;
   }
-  .backlog-solid-btn:hover {
-    background: hsla(var(--white-color-hsl), 0.86);
+  .catchup-title-btn {
+    --ui-btn-height: auto;
+    --ui-btn-px: 0;
+    --ui-btn-font-size: 2.2rem;
+    --ui-btn-font-weight: 700;
+    line-height: 1.2;
   }
   :global(:root.tv) .catchup-title-btn {
-    border-radius: 0.65rem;
-    padding: 0.3rem 0.9rem !important;
-    margin: -0.3rem -0.9rem !important;
-  }
-  :global(:root.tv) .backlog-solid-btn {
-    background: var(--tv-primary-rest-bg) !important;
-    color: #ffffff !important;
-    border: 0 !important;
-    transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
-    opacity: 1 !important;
-  }
-  :global(:root.tv) .backlog-solid-btn:focus,
-  :global(:root.gamepad-nav) .backlog-solid-btn:focus {
-    outline: none !important;
-    opacity: 1 !important;
-    background: #ffffff !important;
-    color: var(--tv-ink-focus) !important;
-    border-color: transparent !important;
-    transform: scale(var(--tv-scale-cta, 1.065)) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
+    --ui-btn-px: 0.9rem;
+    padding-top: 0.3rem;
+    padding-bottom: 0.3rem;
+    margin: -0.3rem -0.9rem;
   }
 
   /* Android Phone Sign-In row & section gutter polish (:root.phone only) — compact PC aesthetic, no wasted top gap. */
@@ -756,10 +811,11 @@
     margin-bottom: 10px !important;
   }
   :global(:root.phone) .seasonal-sections > .px-20 {
-    padding-inline: 14px !important;
+    padding-left: var(--phone-gutter, 14px) !important;
+    padding-right: var(--phone-gutter, 14px) !important;
   }
-  :global(:root.phone) .catchup-title-btn h3 {
-    font-size: 16px !important;
+  :global(:root.phone) .catchup-title-btn {
+    --ui-btn-font-size: 16px;
     line-height: 22px;
   }
   :global(:root.phone) .catchup-arrow {
@@ -767,11 +823,10 @@
   }
   :global(:root.phone) .more-btn {
     position: relative;
-    height: 28px !important;
-    min-height: 28px !important;
-    padding: 0 10px !important;
-    border-radius: 0.4rem !important;
-    font-size: 12px !important;
+    --ui-btn-height: 28px;
+    --ui-btn-px: 10px;
+    --ui-btn-font-size: 12px;
+    --ui-btn-radius: var(--base-border-radius, 0.4rem);
   }
   :global(:root.phone) .more-btn::after {
     content: '';
@@ -782,7 +837,8 @@
     left: -4px;
   }
   :global(:root.phone) .phone-signin-wrap {
-    padding-inline: 14px !important;
+    padding-left: var(--phone-gutter, 14px) !important;
+    padding-right: var(--phone-gutter, 14px) !important;
   }
   :global(:root.phone) .phone-signin-row {
     flex-wrap: nowrap !important;
@@ -801,22 +857,14 @@
     color: hsla(var(--white-color-hsl), 0.8);
   }
   :global(:root.phone) .phone-signin-cta {
-    height: 36px !important;
-    min-height: 36px !important;
-    padding: 0 12px !important;
-    border-radius: 0.4rem !important;
-    font-weight: 600 !important;
-    font-size: 12.5px !important;
+    --ui-btn-height: 36px;
+    --ui-btn-px: 12px;
+    --ui-btn-font-size: 12.5px;
+    --ui-btn-font-weight: 600;
     flex-shrink: 0;
   }
-  :global(:root.phone:not(.gamepad-nav)) .phone-signin-cta,
-  :global(:root.phone.gamepad-nav) .phone-signin-cta:not(:focus) {
-    background: var(--dark-color-very-light) !important;
-    color: hsl(var(--white-color-hsl)) !important;
-  }
   :global(:root.phone) .signin-dismiss {
-    width: 36px;
-    height: 36px;
+    --ui-btn-height: var(--phone-touch-min, 36px);
     margin-left: 0;
   }
   :global(:root.phone) .signin-dismiss :global(svg) {

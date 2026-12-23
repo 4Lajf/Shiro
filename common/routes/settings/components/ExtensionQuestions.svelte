@@ -31,7 +31,7 @@
         <div class='text-muted text-break-word ext-question-text'>{question.description}</div>
       </div>
       <div class='d-flex ml-md-auto flex-shrink-0 ext-question-buttons'>
-        <button type='button' class='ui-btn ui-btn-ghost text-muted ext-question-no' use:click={() => respond(question.id, false)}>{question.no}</button>
+        <button type='button' class='ui-btn ui-btn-ghost ext-question-no' use:click={() => respond(question.id, false)}>{question.no}</button>
         <button type='button' class='ui-btn ui-btn-quiet ext-question-yes' use:click={() => respond(question.id, true)}>{question.yes}</button>
       </div>
     </div>
@@ -40,9 +40,13 @@
 
 <style>
   .ext-question-buttons {
+    flex-wrap: wrap;
     gap: 1rem;
   }
   .ext-question-buttons .ui-btn {
     --ui-btn-min-width: 12rem;
+  }
+  :global(:root.phone:not(.tv)) .ext-question-buttons .ui-btn {
+    --ui-btn-min-width: 0;
   }
 </style>

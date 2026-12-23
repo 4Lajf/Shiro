@@ -99,7 +99,7 @@
         type='button'
         role='tab'
         data-status={statusKey}
-        class='form-control control pointer text-nowrap status-tab tv-focus-pill'
+        class='ui-tab pointer text-nowrap status-tab tv-focus-pill'
         class:active={active === statusKey}
         class:empty={!disabled && !count}
         {disabled}
@@ -133,17 +133,12 @@
   }
   .status-tab {
     position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.6rem;
+    gap: 0.5rem;
     width: auto;
     flex-shrink: 0;
-    padding: 0 1.4rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
+    padding: 0 1.1rem;
     background: var(--dark-color-light);
     color: hsla(var(--white-color-hsl), 0.82);
-    transition: background-color 0.14s ease, color 0.14s ease;
   }
   @media (hover: hover) {
     .status-tab:not(.active):not(:disabled):hover {
@@ -208,23 +203,18 @@
     overscroll-behavior-x: contain;
   }
   :global(:root.phone) .status-tab {
-    height: 36px !important;
-    min-height: 36px !important;
-    padding: 0 12px !important;
+    --ui-tab-height: 36px;
+    min-height: 36px;
+    padding: 0 12px;
     gap: 6px;
-    border-radius: 0.4rem !important;
-    font-size: 13px !important;
+    border-radius: var(--base-border-radius, 0.4rem);
+    font-size: 13px;
     font-weight: 600;
     transform: scale(1);
     transition: background-color 0.16s ease, color 0.16s ease, transform 95ms ease;
   }
   :global(:root.phone) .status-tab:not(:disabled):active {
     transform: scale(0.95);
-  }
-  @media (hover: hover) and (max-width: 768px) {
-    .status-tab:hover {
-      scale: 1 !important;
-    }
   }
   @media (prefers-reduced-motion: reduce) {
     :global(:root.phone) .status-tab:not(:disabled):active {

@@ -333,12 +333,12 @@ export function monthDay(date, year = false) {
   return (new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric' }).format(date)) + (day % 10 === 1 && day !== 11 ? 'st' : day % 10 === 2 && day !== 12 ? 'nd' : day % 10 === 3 && day !== 13 ? 'rd' : 'th')
 }
 
-const units = [' B', ' kB', ' MB', ' GB', ' TB']
+const units = [' B', ' KB', ' MB', ' GB', ' TB']
 export function fastPrettyBytes (num) {
   if (isNaN(num)) return '0 B'
   if (num < 1) return num + ' B'
-  const exponent = Math.min(Math.floor(Math.log(num) / Math.log(1000)), units.length - 1)
-  return Number((num / Math.pow(1000, exponent)).toFixed(2)) + units[exponent]
+  const exponent = Math.min(Math.floor(Math.log(num) / Math.log(1024)), units.length - 1)
+  return Number((num / Math.pow(1024, exponent)).toFixed(2)) + units[exponent]
 }
 
 /** @type {DOMParser['parseFromString']} */
@@ -895,6 +895,7 @@ export const defaults = {
   cardAudio: false,
   toggleList: !SUPPORTS.isAndroid,
   titleLang: 'romaji',
+  logoLang: 'japanese',
   hideMyAnime: false,
   toasts: 'All',
   closeAction: 'Prompt',
@@ -1000,10 +1001,15 @@ export const defaults = {
   tvProfilePicker: true,
   playerSkip: false,
   playerTitleTop: true,
-  playerTorrentStats: true,
+  playerTorrentStats: false,
+  playerTransferStatsOverlay: false,
   playerChapterSkip: 'embedded',
+  torboxEnabled: true,
+  torboxApiKey: '',
+  torboxUseUsenet: true,
   configTrackers: false,
   trackers: [
+    'http://nyaa.tracker.wf:7777/announce',
     'udp://open.stealth.si:80/announce',
     'udp://tracker.opentrackr.org:1337/announce',
     'udp://exodus.desync.com:6969/announce',

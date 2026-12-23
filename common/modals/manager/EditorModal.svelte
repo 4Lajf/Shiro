@@ -56,13 +56,15 @@
     modal.open(modal.FILE_EDITOR, writable(search))
   }
 </script>
-<SoftModal class='file-editor-sheet w-full mt-safe-area mx-20 h-full rounded scrollbar-none bg-very-dark' bind:showModal={$modal[modal.FILE_EDITOR]} {close} id={modal.FILE_EDITOR}>
-  <div class='d-flex align-items-start mt-10 px-15 px-md-20 gap-10'>
+<SoftModal class='file-editor-sheet w-full mt-safe-area mx-20 h-full scrollbar-none' overflowY='auto' bind:showModal={$modal[modal.FILE_EDITOR]} {close} id={modal.FILE_EDITOR}>
+  <div class='fe-head d-flex align-items-start gap-10'>
     <div class='details flex-1 mw-0'>
-      <h3 class='mb-0 font-weight-bold text-white title font-size-24 line-height-1'>{$asked?.fileEditHeading || 'Select a Series'}</h3>
-      <h4 class='mb-0 mt-5 text-muted title font-size-12 line-height-1'>{$asked?.fileEditNote ?? 'The series that is currently playing.'}</h4>
+      <h3 class='mb-0 font-weight-bold text-white title font-size-20 line-height-1'>{$asked?.fileEditHeading || 'Select a Series'}</h3>
+      {#if $asked?.fileEditNote}
+        <h4 class='mb-0 mt-5 text-muted title font-size-14'>{$asked.fileEditNote}</h4>
+      {/if}
     </div>
-    <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon ml-auto flex-shrink-0 fe-close-btn' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
+    <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon ml-auto flex-shrink-0 fe-close-btn' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='2.3'/></button>
   </div>
   {#if asked}
     <SearchPage {key} search={asked}/>
@@ -70,15 +72,32 @@
 </SoftModal>
 
 <style>
+  :global(.file-editor-sheet) {
+    background: var(--surface-card) !important;
+    border: 1px solid var(--hairline-control);
+    border-radius: var(--radius-modal, 0.75rem) !important;
+    box-shadow: var(--tip-shadow);
+  }
+  .fe-head {
+    padding: 1.6rem 2rem 1rem;
+  }
+  .fe-close-btn {
+    --ui-btn-height: 3.2rem;
+  }
   :global(:root.phone:not(.tv)) :global(.file-editor-sheet) {
     margin: 0 !important;
+    border: 0 !important;
     border-radius: 0 !important;
+    box-shadow: none !important;
     padding-top: max(8px, var(--safe-area-top, 0px)) !important;
+    padding-left: var(--safe-area-left, 0px) !important;
+    padding-right: var(--safe-area-right, 0px) !important;
     padding-bottom: max(0px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
   }
+  :global(:root.phone:not(.tv)) .fe-head {
+    padding: 10px 15px 8px;
+  }
   :global(:root.phone:not(.tv)) .fe-close-btn {
-    width: 36px;
-    height: 36px;
-    min-height: 36px;
+    --ui-btn-height: 36px;
   }
 </style>

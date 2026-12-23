@@ -125,7 +125,7 @@ try {
     assert.doesNotMatch(modal, /text-start[^']*source-picker-btn/)
     // Compact button carries a hover/hold tip and lights up while on or counting down (R152).
     assert.match(modal, /use:hoverTip=\{autoplayCounting \? `Autoplay in \$\{countdown\}s \(tap to cancel\)` : \$settings\.rssAutoplay \? 'Autoplay: on for new searches' : 'Autoplay: off'\}/)
-    assert.match(modal, /class='form-control control [^']*autoplay-compact' class:bg-dark-very-light=\{!autoplayOn\} class:active=\{autoplayOn\}/)
+    assert.match(modal, /class='ui-btn ui-btn-quiet [^']*autoplay-compact' class:active=\{autoplayOn\}/)
     assert.match(modal, /\.toolbar-row:not\(\.server-slot\) \.section-tabs \{\s*order: 1;\s*flex: 1 0 100%;/)
     // Theme tokens only: the controls' own surfaces and the app's colours, never a raw hex or rgba of their own.
     const css = modal.slice(modal.indexOf('.source-picker-btn {'), modal.indexOf('.px-25 {'))

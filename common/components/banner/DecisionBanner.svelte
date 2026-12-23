@@ -12,12 +12,13 @@
    * - `mode="floating"`: a compact bottom-right floating alert button when the Downloads bar is hidden.
    * - `mode="bar"`: full-width bar fallback (only if mounted standalone).
    */
-  import { onDestroy, onMount } from 'svelte'
+  import { onMount } from 'svelte'
   import { cubicOut } from 'svelte/easing'
   import { ChevronDown, ChevronUp, Lock, RotateCw, Search, Wrench, X } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
+  import { popover } from '@/modules/lib/popover.js'
   import { prefersReducedMotion, popoverPop, smoothSlide } from '@/modules/motion.js'
-  import { modal, registerBackOverlay } from '@/modules/navigation.js'
+  import { modal } from '@/modules/navigation.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { cache, mediaCache } from '@/modules/cache.js'
   import { settings } from '@/modules/settings.js'
@@ -44,10 +45,10 @@
   let expandedShows = new Set()
   /** @type {HTMLElement | null} */
   let root = null
+  /** @type {HTMLElement | null} */
+  let panelEl = null
   /** @type {HTMLButtonElement | null} */
   let triggerEl = null
-  /** @type {(() => void) | null} */
-  let unregBack = null
 
   // Deliberately never stopped: the queue is app-level state and this component is mounted
   // once for the life of the window. Tearing it down would leave a remount with an empty list
@@ -64,14 +65,6 @@
   $: countSubline = showCount === count
     ? `${showCount} show${showCount === 1 ? '' : 's'}`
     : `${count} episode${count === 1 ? '' : 's'} · ${showCount} show${showCount === 1 ? '' : 's'}`
-
-  $: if (open) {
-    if (!unregBack) unregBack = registerBackOverlay(() => { closePanel(false); return true })
-  } else if (unregBack) {
-    unregBack()
-    unregBack = null
-  }
-  onDestroy(() => { unregBack?.(); unregBack = null })
 
   function formatEpisodeRange (items) {
     const eps = [...new Set((items || []).map((d) => Number(d.episode)).filter((n) => Number.isFinite(n)))].sort((a, b) => a - b)
@@ -186,7 +179,10 @@
 
   function closePanel (restoreFocus = false) {
     if (!open) return
-    const wasInside = Boolean(root && document.activeElement && root.contains(document.activeElement))
+    const wasInside = Boolean(
+      document.activeElement &&
+      (panelEl?.contains(document.activeElement) || root?.contains(document.activeElement))
+    )
     open = false
     if (restoreFocus && wasInside) triggerEl?.focus({ preventScroll: true })
   }
@@ -259,17 +255,6 @@
     dismissAllDecisions()
   }
 
-  function outside (event) {
-    if (open && root && !root.contains(event.target)) open = false
-  }
-
-  function onWindowKey (event) {
-    if (!open || event.key !== 'Escape') return
-    event.preventDefault()
-    event.stopPropagation()
-    closePanel(true)
-  }
-
   function bannerMotion (node, { duration = 220, y = 0.7, scale = 0.96, easing = cubicOut, out = false } = {}) {
     if (prefersReducedMotion() || SUPPORTS.isTV) return { duration: 0 }
     return {
@@ -304,8 +289,6 @@
   }
 </script>
 
-<svelte:window on:pointerdown={outside} on:keydown={onWindowKey} />
-
 {#if count}
   <div
     class='decision-banner'
@@ -320,13 +303,21 @@
     in:bannerMotion={{ duration: 220, y: mode === 'floating' ? 0.8 : 0.3, scale: 0.96, easing: cubicOut }}
     out:bannerMotion={{ duration: 180, y: mode === 'floating' ? 0.6 : 0.25, scale: 0.96, easing: cubicOut, out: true }}
   >
-    {#if open}
+    {#if open && triggerEl}
       <div
+        bind:this={panelEl}
         class='decision-panel'
         role='region'
         aria-label={fullSentence}
+        use:popover={{
+          anchor: triggerEl,
+          close: ({ outside }) => closePanel(!outside),
+          escape: () => closePanel(true),
+          gap: 8,
+          margin: 12
+        }}
         in:popoverPop={{ duration: 150, y: 8, startScale: 0.97 }}
-        out:popoverPop={{ duration: 110, y: 6, startScale: 0.97, out: true }}
+        out:popoverPop|global={{ duration: 110, y: 6, startScale: 0.97, out: true }}
       >
         <div class='decision-panel-head'>
           <div class='head-left'>
@@ -339,7 +330,7 @@
           <div class='head-actions'>
             <button
               type='button'
-              class='panel-btn quiet tv-focus-pill'
+              class='ui-btn ui-btn-quiet ui-btn-sm panel-btn'
               title={`Retry all ${count} failed episode${count === 1 ? '' : 's'}`}
               disabled={retryingAll}
               use:click={retryAll}
@@ -349,7 +340,7 @@
             </button>
             <button
               type='button'
-              class='panel-btn danger-quiet tv-focus-danger tv-focus-flat'
+              class='ui-btn ui-btn-danger-quiet ui-btn-sm panel-btn'
               title={`Dismiss all ${count} failed download notice${count === 1 ? '' : 's'}`}
               use:click={markAllRead}
             >
@@ -398,7 +389,7 @@
                 <div class='row-actions'>
                   <button
                     type='button'
-                    class='row-icon-btn tv-focus-pill'
+                    class='ui-btn ui-btn-quiet ui-btn-icon row-icon-btn'
                     title={single ? `Retry Episode ${single.episode}` : `Retry all ${group.items.length} episodes`}
                     aria-label={single ? `Retry Episode ${single.episode}` : `Retry all ${group.items.length} episodes`}
                     disabled={busy}
@@ -408,7 +399,7 @@
                   </button>
                   <button
                     type='button'
-                    class='row-icon-btn tv-focus-pill'
+                    class='ui-btn ui-btn-quiet ui-btn-icon row-icon-btn'
                     title={single ? `Pick release for Episode ${single.episode}` : `Pick release for Episode ${first.episode}`}
                     aria-label={single ? `Pick release for Episode ${single.episode}` : `Pick release for Episode ${first.episode}`}
                     use:click={() => openSearch(first)}
@@ -417,7 +408,7 @@
                   </button>
                   <button
                     type='button'
-                    class='row-icon-btn dismiss tv-focus-danger tv-focus-flat'
+                    class='ui-btn ui-btn-danger-quiet ui-btn-icon row-icon-btn'
                     title={single ? `Dismiss Episode ${single.episode}` : `Dismiss all ${group.items.length} episodes`}
                     aria-label={single ? `Dismiss Episode ${single.episode}` : `Dismiss all ${group.items.length} episodes`}
                     use:click={() => dismissShow(group)}
@@ -443,7 +434,7 @@
                             <div class='detail-ep-actions'>
                               <button
                                 type='button'
-                                class='detail-icon-btn tv-focus-pill'
+                                class='ui-btn ui-btn-quiet ui-btn-icon detail-icon-btn'
                                 title={`Retry Episode ${item.episode}`}
                                 aria-label={`Retry Episode ${item.episode}`}
                                 disabled={epBusy}
@@ -453,7 +444,7 @@
                               </button>
                               <button
                                 type='button'
-                                class='detail-icon-btn tv-focus-pill'
+                                class='ui-btn ui-btn-quiet ui-btn-icon detail-icon-btn'
                                 title={`Pick release for Episode ${item.episode}`}
                                 aria-label={`Pick release for Episode ${item.episode}`}
                                 use:click={() => openSearch(item)}
@@ -462,7 +453,7 @@
                               </button>
                               <button
                                 type='button'
-                                class='detail-icon-btn dismiss tv-focus-danger tv-focus-flat'
+                                class='ui-btn ui-btn-danger-quiet ui-btn-icon detail-icon-btn'
                                 title={`Dismiss Episode ${item.episode}`}
                                 aria-label={`Dismiss Episode ${item.episode}`}
                                 use:click={() => dismissSingle(item)}
@@ -517,7 +508,7 @@
                     <div class='detail-footer'>
                       <button
                         type='button'
-                        class='detail-action-btn tv-focus-pill'
+                        class='ui-btn ui-btn-quiet ui-btn-sm detail-action-btn'
                         title={`Adjust search settings for ${group.title}`}
                         use:click={() => openFixSearch(group.anilistId)}
                       >
@@ -670,13 +661,13 @@
     color: hsl(var(--white-color-hsl));
   }
 
-  /* Floating popover panel aligned with Shiru's Design Canvas (DialogShell / AnimeNoteModal). */
+  /* Floating popover panel portaled to body via use:popover so bottom-dock shells never clip it. */
   .decision-panel {
-    position: absolute;
-    right: 0;
-    bottom: calc(100% + 0.8rem);
-    z-index: 45;
-    width: min(48rem, calc(100vw - 3.2rem));
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 98;
+    width: min(48rem, calc(100vw - 2.4rem));
     max-height: min(64vh, 56rem);
     display: flex;
     flex-direction: column;
@@ -690,9 +681,8 @@
     box-shadow: 0 1.4rem 4rem hsla(var(--black-color-hsl), 0.62);
     color: hsla(var(--white-color-hsl), 0.9);
   }
-  .mode-bar .decision-panel {
-    right: 1.6rem;
-    bottom: calc(100% + 0.6rem);
+  .decision-panel[data-side='bottom'] {
+    transform-origin: top right;
   }
 
   .decision-panel-head {
@@ -738,44 +728,11 @@
     flex: none;
   }
   .panel-btn {
-    height: 3rem;
-    padding: 0 1.05rem;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.5rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    font-size: 1.2rem;
-    font-weight: 600;
-    line-height: 1;
-    white-space: nowrap;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
-  }
-  .panel-btn.quiet {
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.9);
-  }
-  .panel-btn.quiet:not(:disabled):hover,
-  .panel-btn.quiet:not(:disabled):focus-visible {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .panel-btn.danger-quiet {
-    background: hsla(var(--danger-fill-hsl), 0.16);
-    color: var(--danger-ink);
-  }
-  .panel-btn.danger-quiet:not(:disabled):hover,
-  .panel-btn.danger-quiet:not(:disabled):focus-visible {
-    background: hsla(var(--danger-fill-hsl), 0.28);
-    color: hsl(var(--white-color-hsl));
-  }
-  .panel-btn:disabled {
-    opacity: 0.5;
-    cursor: wait;
+    --ui-btn-height: 3rem;
+    --ui-btn-px: 1.05rem;
+    --ui-btn-gap: 0.5rem;
+    --ui-btn-font-size: 1.2rem;
+    --ui-btn-font-weight: 600;
   }
 
   .decision-list {
@@ -840,7 +797,7 @@
     flex: none;
     width: 4rem;
     height: 5.6rem;
-    border-radius: var(--base-border-radius, 0.4rem);
+    border-radius: var(--media-radius, 0px);
     object-fit: cover;
     background: var(--dark-color-very-light);
   }
@@ -895,7 +852,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .decision-banner :global(.row-chevron) {
+  .decision-panel :global(.row-chevron) {
     flex: none;
     color: hsla(var(--white-color-hsl), 0.45);
     transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), color 0.14s ease;
@@ -903,7 +860,7 @@
   .row-hit:hover :global(.row-chevron) {
     color: hsla(var(--white-color-hsl), 0.85);
   }
-  .decision-banner :global(.row-chevron.open) {
+  .decision-panel :global(.row-chevron.open) {
     transform: rotate(180deg);
     color: hsl(var(--white-color-hsl));
   }
@@ -915,37 +872,8 @@
     gap: 0.35rem;
   }
   .row-icon-btn {
-    width: 3rem;
-    height: 3rem;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
     flex: none;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: hsla(var(--white-color-hsl), 0.06);
-    color: hsla(var(--white-color-hsl), 0.78);
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
-  }
-  .row-icon-btn:not(:disabled):hover,
-  .row-icon-btn:not(:disabled):focus-visible {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .row-icon-btn.dismiss {
-    color: hsla(var(--white-color-hsl), 0.58);
-  }
-  .row-icon-btn.dismiss:not(:disabled):hover,
-  .row-icon-btn.dismiss:not(:disabled):focus-visible {
-    background: hsla(var(--danger-fill-hsl), 0.24);
-    color: var(--danger-ink);
-  }
-  .row-icon-btn:disabled {
-    opacity: 0.42;
-    cursor: default;
+    --ui-btn-height: 3rem;
   }
 
   /* Inline expanded error details (recessed --dark-color card, dark & AMOLED safe). */
@@ -997,34 +925,8 @@
     gap: 0.3rem;
   }
   .detail-icon-btn {
-    width: 2.6rem;
-    height: 2.6rem;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
     flex: none;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.78);
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
-  }
-  .detail-icon-btn:not(:disabled):hover,
-  .detail-icon-btn:not(:disabled):focus-visible {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .detail-icon-btn.dismiss:not(:disabled):hover,
-  .detail-icon-btn.dismiss:not(:disabled):focus-visible {
-    background: hsla(var(--danger-fill-hsl), 0.24);
-    color: var(--danger-ink);
-  }
-  .detail-icon-btn:disabled {
-    opacity: 0.42;
-    cursor: default;
+    --ui-btn-height: 2.6rem;
   }
 
   .detail-summary {
@@ -1093,7 +995,12 @@
     scale: 1 !important;
     transform: none !important;
   }
-  .detail-raw :global(.error-details-copy:hover),
+  @media (hover: hover) {
+    .detail-raw :global(.error-details-copy:hover) {
+      background: var(--gray-color-light);
+      color: hsl(var(--white-color-hsl));
+    }
+  }
   .detail-raw :global(.error-details-copy:focus-visible) {
     background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
@@ -1107,28 +1014,11 @@
     gap: 0.55rem;
   }
   .detail-action-btn {
-    height: 3rem;
-    padding: 0 1.05rem;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.55rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.9);
-    font-size: 1.2rem;
-    font-weight: 600;
-    line-height: 1;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background-color 0.14s ease, color 0.14s ease;
-  }
-  .detail-action-btn:hover,
-  .detail-action-btn:focus-visible {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
+    --ui-btn-height: 3rem;
+    --ui-btn-px: 1.05rem;
+    --ui-btn-gap: 0.55rem;
+    --ui-btn-font-size: 1.2rem;
+    --ui-btn-font-weight: 600;
   }
 
   /* Android Phone: respect gutter, bottom nav clearance, landscape left rail, and minimum touch targets. */
@@ -1160,22 +1050,17 @@
     }
   }
   :global(:root.phone) .banner-btn,
-  :global(:root.phone) .banner-btn.floating-btn,
-  :global(:root.phone) .panel-btn,
-  :global(:root.phone) .detail-action-btn {
+  :global(:root.phone) .banner-btn.floating-btn {
     min-height: var(--phone-touch-min, 36px);
   }
+  :global(:root.phone) .panel-btn,
+  :global(:root.phone) .detail-action-btn,
   :global(:root.phone) .row-icon-btn,
   :global(:root.phone) .detail-icon-btn {
-    width: var(--phone-touch-min, 36px);
-    height: var(--phone-touch-min, 36px);
+    --ui-btn-height: var(--phone-touch-min, 36px);
   }
 
   /* Native Android TV & gamepad focus treatments. */
-  :global(:root.tv) .panel-btn,
-  :global(:root.tv) .row-icon-btn,
-  :global(:root.tv) .detail-icon-btn,
-  :global(:root.tv) .detail-action-btn,
   :global(:root.tv) .banner-btn {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
   }
@@ -1185,20 +1070,6 @@
   :global(:root.gamepad-nav) .banner-bar:focus .banner-count {
     color: var(--tv-ink-focus) !important;
   }
-  :global(:root.tv) .panel-btn:not(:disabled):focus,
-  :global(:root.tv) .detail-action-btn:not(:disabled):focus,
-  :global(:root.gamepad-nav) .panel-btn:not(:disabled):focus,
-  :global(:root.gamepad-nav) .detail-action-btn:not(:disabled):focus {
-    transform: scale(var(--tv-scale-btn, 1.04)) !important;
-  }
-  :global(:root.tv) .row-icon-btn:not(:disabled):focus,
-  :global(:root.tv) .detail-icon-btn:not(:disabled):focus,
-  :global(:root.gamepad-nav) .row-icon-btn:not(:disabled):focus,
-  :global(:root.gamepad-nav) .detail-icon-btn:not(:disabled):focus {
-    border-radius: var(--base-border-radius, 0.4rem) !important;
-    box-shadow: var(--tv-shadow-disc) !important;
-    transform: scale(var(--tv-scale-icon, 1.12)) !important;
-  }
   :global(:root.tv) .row-hit:focus,
   :global(:root.gamepad-nav) .row-hit:focus {
     outline: none !important;
@@ -1207,7 +1078,8 @@
     box-shadow: none !important;
   }
 
-  .decision-banner :global(.spin) {
+  .decision-banner :global(.spin),
+  .decision-panel :global(.spin) {
     animation: decisionSpin 0.85s linear infinite;
   }
   @keyframes decisionSpin {
@@ -1217,7 +1089,7 @@
 
   @media (prefers-reduced-motion: reduce) {
     .decision-banner :global(.banner-chevron),
-    .decision-banner :global(.row-chevron) {
+    .decision-panel :global(.row-chevron) {
       transition: none;
     }
   }

@@ -72,8 +72,11 @@
 <svelte:window on:keydown={handleKeydown} />
 
 <div class='modal-soft position-absolute d-flex align-items-center justify-content-center z-50 w-full h-full {css}' class:sheet-on-phone={sheetOnPhone} class:is-kit={isKit} class:hide={!showModal} class:show={showModal} id={`${id}_modal`}>
-  <div bind:this={dialogEl} class='modal-soft-dialog d-flex align-items-center justify-content-center pt-md-wh-40 {innerCss}' tabindex='-1' role='button' class:hide={!showModal} class:show={showModal} class:under-titlebar={!SUPPORTS.isAndroid} on:pointerdown|self={close}>
-    <div class='overflow-hidden d-flex flex-column {overflowY === 'auto' ? 'overflow-y-auto' : 'overflow-y-scroll'} {$$restProps.class}'>
+  <div bind:this={dialogEl} class='modal-soft-dialog d-flex align-items-center justify-content-center pt-md-wh-40 {innerCss}' tabindex='-1' class:hide={!showModal} class:show={showModal} class:under-titlebar={!SUPPORTS.isAndroid} on:pointerdown|self={close}>
+    <div class='overflow-hidden d-flex flex-column {overflowY === 'auto' ? 'overflow-y-auto' : 'overflow-y-scroll'} {$$restProps.class}' role='dialog' aria-modal={showModal ? 'true' : undefined}>
+      {#if sheetOnPhone}
+        <div class='soft-sheet-handle' aria-hidden='true'><span class='soft-sheet-handle-pill'></span></div>
+      {/if}
       {#if renderOpen || shouldRender}
         <slot />
       {/if}
@@ -85,7 +88,7 @@
   .modal-soft {
     top: 0;
     left: 0;
-    background-color: hsla(var(--black-color-hsl), 0.85);
+    background-color: var(--surface-scrim, hsla(var(--black-color-hsl), 0.72));
     transition: opacity .2s cubic-bezier(0.22, 1, 0.36, 1), visibility .2s linear;
   }
   .modal-soft.show {
@@ -143,7 +146,7 @@
      bar and its window buttons, which covered the close button (release window at 375 and 600 px wide, 20 Nov look). */
   @media (max-width: 768px) and (pointer: fine), (max-height: 768px) and (pointer: fine) {
     .modal-soft-dialog.under-titlebar {
-      padding-top: 28px; /* Menubar.svelte's .navbar height */
+      padding-top: var(--titlebar-height, 28px);
     }
   }
   .modal-soft-dialog:focus-visible {
@@ -163,6 +166,21 @@
   }
   :global(:root.phone) .modal-soft:not(.is-kit):not(.z-105):not(.z-110) {
     z-index: 100 !important;
+  }
+  .soft-sheet-handle {
+    display: none;
+    justify-content: center;
+    padding: 10px 0 4px;
+    flex-shrink: 0;
+  }
+  .soft-sheet-handle-pill {
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: hsla(var(--white-color-hsl), 0.22);
+  }
+  :global(:root.phone:not(.tv)) .modal-soft.sheet-on-phone .soft-sheet-handle {
+    display: flex;
   }
   :global(:root.phone:not(.tv)) .modal-soft.sheet-on-phone .modal-soft-dialog {
     height: 100% !important;

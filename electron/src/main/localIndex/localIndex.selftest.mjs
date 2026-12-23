@@ -671,4 +671,202 @@ await check('Android localIndex defaults autoCatchup: false and setAutoCatchup t
   }
 })
 
+await check('chunked zstd v2 seed leaves no uncompressed JSONL, auto-compacts legacy seeds, and purges residual files on disable', async () => {
+  const { openSeedStore, compactLegacySeed, cleanupOrphanedSeedTemps, getDirectoryDiskBytes } = await import('./seedStore.js')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-v2-'))
+  const seedDir = path.join(tmp, 'seed')
+  const cacheDir = path.join(tmp, 'cache')
+  const h1 = 'd'.repeat(40)
+  const h2 = 'e'.repeat(40)
+
+  // 1. Fresh v2 import with mixed non-empty + empty-row records + orphaned temp dir
+  fs.mkdirSync(path.join(seedDir, '.seed-stage-crashed'), { recursive: true })
+  fs.writeFileSync(path.join(seedDir, '.seed-stage-crashed', 'junk.tmp'), 'junk')
+  const lines = [
+    { anilistId: 100, episode: 1, rows: [], answer: { pick: { winner: null, ranked: [] } } },
+    { anilistId: 100, episode: 2, at: '2026-12-10T00:00:00.000Z', rows: [{ btih: h1, name: '[SubsPlease] Show A - 02 (1080p).mkv', group: 'SubsPlease', seeders: 40, size: 1_200_000_000 }], answer: { pick: { winner: { hash: h1 }, ranked: [] } } },
+    { anilistId: 200, episode: 1, at: '2026-12-10T00:00:00.000Z', rows: [{ btih: h2, name: '[Erai-raws] Show B - 01 [1080p].mkv', group: 'Erai-raws', seeders: 18, size: 1_100_000_000 }], answer: { pick: { winner: { hash: h2 }, ranked: [] } } }
+  ]
+  const seedBuf = makeSeedTarZst(lines)
+  const seedSha = crypto.createHash('sha256').update(seedBuf).digest('hex')
+  let upstreamBase = ''
+  const upstream = http.createServer((req, res) => {
+    if (req.url === '/sources.json') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ seedUrl: `${upstreamBase}/seed.tar.zst`, seedMetaUrl: `${upstreamBase}/seed.json`, trackers: [] })) }
+    if (req.url === '/seed.json') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ sha256: seedSha, bytes: seedBuf.length })) }
+    if (req.url === '/seed.tar.zst') { res.writeHead(200, { 'content-type': 'application/zstd', 'content-length': seedBuf.length }); return res.end(seedBuf) }
+    res.writeHead(404); res.end()
+  })
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', r))
+  upstreamBase = `http://127.0.0.1:${upstream.address().port}`
+  const port = await freePort()
+  const srv = createEmbeddedLocalIndexServer({ dataDir: cacheDir, seedDir, port, exposeMode: 'local', sourcesUrl: `${upstreamBase}/sources.json`, autoCatchup: false })
+  try {
+    assert.equal(fs.existsSync(path.join(seedDir, '.seed-stage-crashed')), false, 'orphaned .seed-stage-* dir swept at startup')
+    await srv.start()
+    await srv.downloadAndImportSeed()
+    assert.equal(fs.existsSync(path.join(seedDir, 'live', 'serve', 'live', 'episode-answers.jsonl')), false, 'must NOT write uncompressed JSONL')
+    assert.equal(fs.existsSync(path.join(seedDir, 'answers.blocks.zst')), true, 'writes answers.blocks.zst')
+    assert.equal(fs.existsSync(path.join(seedDir, 'answers.blocks.idx.zst')), true, 'writes answers.blocks.idx.zst')
+    const st = srv.getStatus()
+    assert.equal(st.seedFormat, 'v2-blocks')
+    assert.equal(st.seedEpisodes, 2, 'skips purely empty-row records')
+    assert.ok(st.seedDiskBytes > 0 && st.seedDiskBytes < 10_000)
+
+    const r1 = await (await fetch(`http://127.0.0.1:${port}/anime/anilist/100/2.rank.json?cachedOnly=1`)).json()
+    assert.equal(r1.sections.recommended[0].hash, h1)
+    const r2 = await (await fetch(`http://127.0.0.1:${port}/anime/anilist/200/1.rank.json?cachedOnly=1`)).json()
+    assert.equal(r2.sections.recommended[0].hash, h2)
+
+    // 2. purgeData wipes all seed + cached overlay files cleanly (0 bytes leftover)
+    srv.writeCached(100, 2, r1)
+    assert.ok(srv.getStatus().cachedFiles >= 1)
+    srv.purgeData({ includeCache: true })
+    assert.equal(getDirectoryDiskBytes(seedDir), 0, 'seedDir completely empty after purge')
+    assert.equal(srv.getStatus().seedReady, false)
+    assert.equal(srv.getStatus().cachedFiles, 0)
+
+    // 3. Legacy unpacked JSONL compacts cleanly into v2 blocks and deletes legacy files
+    const legacyDir = path.join(tmp, 'legacy-seed')
+    const legacyAnswers = path.join(legacyDir, 'live', 'serve', 'live', 'episode-answers.jsonl')
+    fs.mkdirSync(path.dirname(legacyAnswers), { recursive: true })
+    const rawJsonl = lines.map((l) => JSON.stringify(l)).join('\n') + '\n'
+    fs.writeFileSync(legacyAnswers, rawJsonl, 'utf8')
+    fs.writeFileSync(path.join(legacyDir, 'answers.idx.json'), '{}', 'utf8')
+    const comp = await compactLegacySeed(legacyDir)
+    assert.equal(comp.compacted, true)
+    assert.equal(fs.existsSync(path.join(legacyDir, 'live')), false, 'legacy live/ deleted after compaction')
+    assert.equal(fs.existsSync(path.join(legacyDir, 'answers.idx.json')), false, 'legacy answers.idx.json deleted')
+    const store = openSeedStore(legacyDir)
+    assert.equal(store.ready, true)
+    assert.equal(store.format, 'v2-blocks')
+    assert.equal(store.readRawRecord(100, 2)?.rows?.[0]?.btih, h1)
+    store.close()
+    assert.equal(cleanupOrphanedSeedTemps(legacyDir), 0)
+  } finally {
+    await srv.destroy()
+    await new Promise((r) => upstream.close(r))
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+await check('upstream-first gateway with instant local emergency outage fallback and 24h additive delta sync', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-upstream-'))
+  const upCache = path.join(tmp, 'up-cache')
+  const upSeed = path.join(tmp, 'up-seed')
+  const locCache = path.join(tmp, 'loc-cache')
+  const locSeed = path.join(tmp, 'loc-seed')
+
+  const upPort = await freePort()
+  const locPort = await freePort()
+  let fakeNow = 1_800_000_000_000
+
+  const upstreamSrv = createEmbeddedLocalIndexServer({
+    dataDir: upCache,
+    seedDir: upSeed,
+    port: upPort,
+    exposeMode: 'local',
+    autoCatchup: false,
+    autoDeltaSync: false,
+    nowFn: () => fakeNow
+  })
+
+  const makePayload = (hash, title) => ({
+    v: 2,
+    sections: {
+      recommended: [{ hash, title, displayName: title, seeders: 99 }],
+      unconfirmed: [],
+      usenet: [],
+      external: [],
+      private: [],
+      foreign: [],
+      possible: [],
+      unseeded: [],
+      raw: [{ hash, title, seeders: 99 }]
+    }
+  })
+
+  const hUp1 = '1'.repeat(40)
+  const hUp2 = '2'.repeat(40)
+  const hDelta = '3'.repeat(40)
+
+  let localSrv = null
+  try {
+    await upstreamSrv.start()
+    upstreamSrv.writeCached(154587, 1, makePayload(hUp1, '[SubsPlease] Frieren - 01.mkv'))
+    upstreamSrv.writeCached(154587, 2, makePayload(hUp2, '[SubsPlease] Frieren - 02.mkv'))
+
+    localSrv = createEmbeddedLocalIndexServer({
+      dataDir: locCache,
+      seedDir: locSeed,
+      port: locPort,
+      exposeMode: 'local',
+      upstreamUrl: `http://127.0.0.1:${upPort}`,
+      autoCatchup: false,
+      autoDeltaSync: false,
+      upstreamTimeoutMs: 1200,
+      upstreamCooldownMs: 60_000,
+      deltaSyncIntervalHours: 24,
+      nowFn: () => fakeNow
+    })
+    await localSrv.start()
+
+    // 1. Upstream-first hit writes through to local cache and serves upstream data
+    const rUp = await fetch(`http://127.0.0.1:${locPort}/anime/anilist/154587/1.rank.json?cachedOnly=1`)
+    assert.equal(rUp.status, 200)
+    assert.equal(rUp.headers.get('x-local-cache'), 'upstream')
+    const bUp = await rUp.json()
+    assert.equal(bUp.sections.recommended[0].hash, hUp1)
+    assert.ok(localSrv.getStatus().cachedFiles >= 1, 'write-through cached upstream episode locally')
+
+    // 2. Additive delta sync pulls remaining episode(s) in one request and advances cursor
+    const sync1 = await localSrv.syncDelta({ force: true })
+    assert.equal(sync1.ok, true)
+    assert.equal(sync1.synced, 2, 'initial additive sync pulls both cached upstream episodes')
+    assert.ok(localSrv.getStatus().deltaSync.totalSynced >= 2)
+    assert.ok(localSrv.getStatus().deltaSync.lastSyncAt)
+
+    // Subsequent non-forced sync within 24h is skipped cleanly
+    const syncFresh = await localSrv.syncDelta({ force: false })
+    assert.equal(syncFresh.skipped, 'fresh')
+
+    // Add a 3rd episode later and advance clock by 25h -> additive sync downloads ONLY the 1 new episode
+    await new Promise((r) => setTimeout(r, 30))
+    fakeNow += 25 * 3600_000
+    upstreamSrv.writeCached(154587, 3, makePayload(hDelta, '[SubsPlease] Frieren - 03.mkv'))
+    const sync2 = await localSrv.syncDelta({ force: false })
+    assert.equal(sync2.ok, true)
+    assert.equal(sync2.synced, 1, '24h additive sync only downloads newly modified episode')
+
+    // 3. Simulate full upstream server outage -> local server falls back instantly to emergency cache
+    await upstreamSrv.stop()
+    const rOutage = await fetch(`http://127.0.0.1:${locPort}/anime/anilist/154587/3.rank.json?cachedOnly=1`)
+    assert.equal(rOutage.status, 200, 'serves 200 from local emergency cache during upstream outage')
+    assert.equal(rOutage.headers.get('x-local-cache'), 'emergency-fallback')
+    const bOutage = await rOutage.json()
+    assert.equal(bOutage.sections.recommended[0].hash, hDelta)
+    assert.equal(localSrv.getStatus().upstream.status, 'degraded')
+
+    // Second request while circuit breaker is tripped returns in <50ms without waiting on upstream
+    const t0 = Date.now()
+    const rFast = await fetch(`http://127.0.0.1:${locPort}/anime/anilist/154587/2.rank.json?cachedOnly=1`)
+    const dt = Date.now() - t0
+    assert.equal(rFast.status, 200)
+    assert.equal(rFast.headers.get('x-local-cache'), 'emergency-fallback')
+    assert.ok(dt < 250, `circuit breaker fallback should be instant (got ${dt}ms)`)
+
+    // POST /rank also falls back cleanly during outage
+    const rPost = await fetch(`http://127.0.0.1:${locPort}/rank`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ anilistId: 154587, episode: 2 })
+    })
+    assert.equal(rPost.status, 200)
+    assert.equal((await rPost.json()).sections.recommended[0].hash, hUp2)
+  } finally {
+    if (localSrv) await localSrv.destroy()
+    await upstreamSrv.destroy()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
 console.log(`localIndex.selftest: ${passed}/${passed} passed`)

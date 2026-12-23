@@ -1,6 +1,7 @@
 <script context='module'>
     import { mediaCache } from '@/modules/cache.js'
     import { click, hoverExit, blurExit } from '@/modules/lib/click.js'
+    import { hoverTip } from '@/modules/lib/hoverTip.js'
     import { SquarePen, Check, Play, Film } from 'lucide-svelte'
     import { SUPPORTS } from '@/modules/support.js'
     import { createListener, isValidNumber } from '@/modules/util.js'
@@ -90,7 +91,7 @@
     }
 </script>
 
-<div class='file-item position-relative d-flex align-items-center {$$restProps.class}' class:pointer={!playing} class:is-playing={playing} role='button' tabindex='0' use:blurExit={ () => { if (prompt) setTimeout(() => { prompt = false }) }} use:hoverExit={() => { if (prompt) setTimeout(() => { prompt = false }) }} use:click={() => { if (!behind || prompt || (!playing && !file?.media?.media)) { prompt = false; if (!playing) { modal.close(modal.FILE_MANAGER); playFile(file) } } else if (!playing) { prompt = true } } } class:not-reactive={!$reactive || playing} class:behind={(behind && !notWatching)} class:current={!behind && !notWatching && !repeating} class:repeating={!behind && !notWatching && repeating} class:not-watching={notWatching} class:completed={completed}>
+<div class='file-item position-relative d-flex align-items-center {$$restProps.class}' class:pointer={!playing} class:is-playing={playing} role='button' tabindex='0' data-focus-tier='row' use:blurExit={ () => { if (prompt) setTimeout(() => { prompt = false }) }} use:hoverExit={() => { if (prompt) setTimeout(() => { prompt = false }) }} use:click={() => { if (!behind || prompt || (!playing && !file?.media?.media)) { prompt = false; if (!playing) { modal.close(modal.FILE_MANAGER); playFile(file) } } else if (!playing) { prompt = true } } } class:not-reactive={!$reactive || playing} class:behind={(behind && !notWatching)} class:current={!behind && !notWatching && !repeating} class:repeating={!behind && !notWatching && repeating} class:not-watching={notWatching} class:completed={completed}>
     {#if file?.media?.media?.bannerImage}
       <div class='position-absolute top-0 left-0 w-full h-full file-bg-wrap overflow-hidden pointer-events-none'>
           <SmartImage class='img-cover w-full h-full file-bg-img' images={[file?.media?.media?.bannerImage]} />
@@ -118,7 +119,10 @@
         <div class='d-flex align-items-center flex-wrap file-badges'>
             {#if playing}<span class='ui-chip file-chip file-chip-playing'>Now Playing</span>{/if}
             {#if file?.locked || file?.media?.locked}<span class='ui-chip file-chip file-chip-verified'>Set by you</span>{/if}
-            {#if failed}<span class='ui-chip file-chip file-chip-danger' title='Show not recognised from the file name'>Not recognised</span>{/if}
+            {#if failed}
+                <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
+                <span class='ui-chip file-chip file-chip-danger' tabindex={SUPPORTS.isTV ? -1 : 0} use:hoverTip={'Show not recognised from the file name'}>Not recognised</span>
+            {/if}
             {#if file?.media?.media?.format === 'MOVIE' && (file?.media?.media?.episodes ?? 0) <= 1}
                 <span class='ui-chip file-chip file-chip-neutral ml-auto'>Movie</span>
             {:else if episode && (file?.media?.media?.episodes !== 1 || episode !== 1) || episode === 0 || file?.media?.media?.episodes > 1 || (!file?.media?.media && failed)}
@@ -144,7 +148,7 @@
                             updateEpisode(file, event)
                           }
                         }}
-                        class='episode-input text-center text-truncate font-weight-semi-bold'
+                        class='ui-input episode-input text-center text-truncate font-weight-semi-bold'
                         class:is-missing={failed && !episode && episode !== 0 && file?.media?.media?.episodes > 1}
                         style='width: calc(2.4rem + {((episode || isValidNumber(episode)) && String(episode).length <= 10 ? String(episode).length : 2) * .75}rem)'
                         aria-label='Episode'/>
@@ -171,18 +175,24 @@
     .file-item {
         gap: 1.2rem;
         padding: 1rem 1.2rem;
-        background-color: var(--dark-color-light);
+        background-color: var(--dark-color-very-light);
         border: 0;
         border-radius: var(--base-border-radius, 0.4rem);
         transition: background-color 0.14s ease;
     }
     .file-item.is-playing {
-        background-color: var(--dark-color-very-light);
+        background-color: hsla(var(--white-color-hsl), 0.11);
     }
     @media (hover: hover) and (pointer: fine) {
         .file-item:hover:not(.not-reactive) {
             background-color: var(--gray-color-light);
         }
+    }
+    :global(:root.tv) .file-item:focus,
+    :global(:root.gamepad-nav) .file-item:focus {
+        outline: none !important;
+        background-color: var(--tv-fill-row) !important;
+        box-shadow: none !important;
     }
     .file-bg-wrap {
         border-radius: var(--base-border-radius, 0.4rem);
@@ -265,20 +275,15 @@
         line-height: 1;
     }
     .episode-input {
-        height: 2.4rem;
+        --ui-input-height: 2.4rem;
         padding: 0 0.5rem;
-        background-color: var(--dark-color);
-        color: hsl(var(--white-color-hsl));
-        border: 1px solid hsla(var(--white-color-hsl), 0.1);
-        border-radius: calc(var(--base-border-radius, 0.4rem) - 0.1rem);
+        border-radius: var(--base-border-radius, 0.4rem);
         font-size: 1.25rem;
         font-variant-numeric: tabular-nums;
-        outline: none;
-        transition: border-color 0.14s ease, background-color 0.14s ease;
     }
     .episode-input:focus {
         border-color: var(--hairline-focus);
-        background-color: var(--dark-color-dark);
+        background-color: var(--surface-canvas);
     }
     .episode-input.is-missing {
         background-color: var(--danger-fill-soft);
@@ -301,13 +306,10 @@
     }
     :global(:root.phone:not(.tv)) .verify-btn,
     :global(:root.phone:not(.tv)) .edit-btn {
-        width: var(--phone-touch-min, 36px);
-        height: var(--phone-touch-min, 36px);
-        min-height: var(--phone-touch-min, 36px);
+        --ui-btn-height: var(--phone-touch-min, 36px);
     }
     :global(:root.phone:not(.tv)) .episode-input {
-        height: 30px;
-        min-height: 30px;
+        --ui-input-height: var(--phone-touch-min, 36px);
         font-size: 13px;
     }
     .line-clamp-1 {
@@ -325,5 +327,6 @@
         left: 0;
         border-radius: var(--base-border-radius, 0.4rem);
         background-color: hsla(var(--black-color-hsl), 0.84);
+        font-variant-numeric: tabular-nums;
     }
 </style>

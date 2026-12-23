@@ -49,7 +49,7 @@
           <li class='other-ask'>
             <span>{words.question}</span>
             <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm other-action' use:click={() => yes(file)}>{OTHER_FILES_WORDS.archiveYes}</button>
-            <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm other-action text-muted' use:click={() => { asking = null }}>{OTHER_FILES_WORDS.archiveNo}</button>
+            <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm other-action' use:click={() => { asking = null }}>{OTHER_FILES_WORDS.archiveNo}</button>
           </li>
         {/if}
       {/each}
@@ -142,8 +142,7 @@
   }
   :global(:root.phone:not(.tv)) .other-action,
   :global(:root.phone:not(.tv)) .other-ask button {
-    min-height: var(--phone-touch-min, 36px);
-    height: auto;
-    padding: 0 12px;
+    --ui-btn-height: var(--phone-touch-min, 36px);
+    --ui-btn-px: 12px;
   }
 </style>

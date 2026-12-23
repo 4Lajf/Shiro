@@ -46,12 +46,14 @@
   value={input}
   on:blur={handleBlur}
   on:input={handleInput}
-  class={`${$$restProps.class} ${invalid ? 'invalid' : ''}`}
+  class={`clamped-number ${$$restProps.class || ''} ${invalid ? 'invalid' : ''}`}
 />
 
 <style>
+  .clamped-number {
+    font-variant-numeric: tabular-nums;
+  }
   .invalid {
-    border-color: var(--danger-fill) !important;
-    box-shadow: inset 0 0 0 1px var(--danger-fill) !important;
+    border-color: var(--danger-border) !important;
   }
 </style>

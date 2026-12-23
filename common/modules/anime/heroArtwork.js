@@ -14,8 +14,8 @@
 export const PRIMARY_ARTWORK_URL = 'https://artwork.anithing.moe/v2/images/tmdb'
 export const FALLBACK_TMDB_IMAGES_URL = 'https://api.ani.zip/v2/images/tmdb'
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000
-const FAIL_COOLDOWN_MS = 5 * 60 * 1000
-const FETCH_TIMEOUT_MS = 4500
+const FAIL_COOLDOWN_MS = 30 * 1000
+const FETCH_TIMEOUT_MS = 6500
 const TMDB_CACHE_MAX = 200
 
 /** @type {Map<number, { at: number, data: { logos: any[], backdrops: any[] } }>} */
@@ -91,6 +91,50 @@ export function prefersJapaneseTitle (mediaOrList, { signedIn = false, titleLang
     }
   }
   return titleLang !== 'english'
+}
+
+/**
+ * Determine whether the hero banner should prefer Japanese logos over English logos.
+ * Uses explicit `settings.logoLang` (`'japanese'` | `'english'`) when set, falling back
+ * to the active title language preference if unset.
+ * @param {any} mediaOrList
+ * @param {{ logoLang?: string, signedIn?: boolean, titleLang?: string, viewerTitleLang?: string }} [o]
+ * @returns {boolean}
+ */
+export function prefersJapaneseLogo (mediaOrList, { logoLang = '', signedIn = false, titleLang = 'romaji', viewerTitleLang = '' } = {}) {
+  if (logoLang === 'japanese') return true
+  if (logoLang === 'english') return false
+  return prefersJapaneseTitle(mediaOrList, { signedIn, titleLang, viewerTitleLang })
+}
+
+/**
+ * Decide what the hero banner title slot should render:
+ * - `'logo'`: a decoded logo is ready to display.
+ * - `'loading'`: logos are enabled and artwork lookup or logo decoding is still in flight (hold the slot without flashing fallback text).
+ * - `'fallback'`: phone layout (`showLogos: false`), missing media id, or true failure / no logo available.
+ * @param {{
+ *   showLogos?: boolean,
+ *   mediaId?: number | null,
+ *   artworkSettled?: boolean,
+ *   displayedLogoUrl?: string | null,
+ *   targetLogoUrl?: string | null,
+ *   failedLogos?: Set<string> | null
+ * }} [o]
+ * @returns {'logo' | 'loading' | 'fallback'}
+ */
+export function resolveHeroLogoState ({
+  showLogos = true,
+  mediaId = null,
+  artworkSettled = false,
+  displayedLogoUrl = null,
+  targetLogoUrl = null,
+  failedLogos = null
+} = {}) {
+  if (!showLogos || !mediaId) return 'fallback'
+  if (displayedLogoUrl) return 'logo'
+  if (!artworkSettled) return 'loading'
+  if (targetLogoUrl && !(failedLogos && failedLogos.has(targetLogoUrl))) return 'loading'
+  return 'fallback'
 }
 
 /**

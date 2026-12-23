@@ -9,6 +9,8 @@ const torrentDefaults = {
   debug: noopVoid,
   rescan: noopAsyncVoid,
   scrape: noopAsyncVoid,
+  torboxCheckCached: async () => ({}),
+  torboxTestKey: async () => ({ ok: false, error: 'TorBox check unavailable' }),
   stream: noopVoid,
   stage: noopVoid,
   complete: noopVoid,
@@ -136,6 +138,8 @@ const androidDefaults = {
   showStatusBar: noopVoid,
   /** @param {'LIGHT' | 'DARK'} style */
   setSystemStyle: (style = 'LIGHT') => {},
+  /** @param {'default-dark' | 'default-amoled'} preset @param {string} [backgroundColor] */
+  setThemeBackground: (preset = 'default-dark', backgroundColor = '#17191c') => {},
   requestFileAccess: async () => ({ granted: true }),
   launchExternal: noopAsyncVoid,
   discoverRemoteServers: async () => [],
@@ -164,6 +168,7 @@ const electronDefaults = {
   setDoH: noopVoid,
   getAngle: async () => 'default',
   setAngle: noopVoid,
+  setTheme: noopVoid,
   isMinimized: noopAsyncBool,
   isFullScreen: noopAsyncBool,
   onMinimize: noopVoid,
@@ -196,6 +201,7 @@ const localIndexDefaults = {
   configure: async () => ({ supported: false, running: false, error: 'Desktop only' }),
   start: async () => ({ supported: false, running: false, error: 'Desktop only' }),
   stop: async () => ({ supported: false, running: false }),
+  syncDelta: async () => ({ skipped: 'unsupported', synced: 0 }),
   sendBuildUpdate: noopVoid,
   sendBuildResult: noopVoid,
   onStatus: () => noopVoid,

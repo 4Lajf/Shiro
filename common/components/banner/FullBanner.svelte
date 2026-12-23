@@ -1,6 +1,6 @@
 <script>
   import { playMedia, getAniMappings } from '@/modules/anime/anime.js'
-  import { getHeroArtwork, buildHeroBackdropImages, prefersJapaneseTitle, computeLogoHeightRem, buildLogoTooltipLines, prepareReadableLogo } from '@/modules/anime/heroArtwork.js'
+  import { getHeroArtwork, buildHeroBackdropImages, prefersJapaneseLogo, resolveHeroLogoState, computeLogoHeightRem, buildLogoTooltipLines, prepareReadableLogo } from '@/modules/anime/heroArtwork.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { settings, alToken } from '@/modules/settings.js'
   import { mediaCache, fromCache } from '@/modules/cache.js'
@@ -19,6 +19,7 @@
   import { onDestroy, onMount, tick } from 'svelte'
 
   export let mediaList
+  export let leadMediaId = null
 
   onMount(() => {
     if (SUPPORTS.isTV && !modal.length && (!document.activeElement || document.activeElement === document.body)) {
@@ -34,7 +35,8 @@
   $: current = fromCache($mediaCache, current) ?? mediaList[0]
   $: if (current !== currentStatic) currentStatic = current
   $: hasSpoiler = $settings.spoilerStatus.includes(currentStatic?.mediaListEntry?.status ?? 'NOTONLIST')
-  $: preferJapanese = prefersJapaneseTitle(mediaList, {
+  $: preferJapanese = prefersJapaneseLogo(mediaList, {
+    logoLang: $settings.logoLang,
     signedIn: Helper.isAniAuth(),
     titleLang: $settings.titleLang,
     viewerTitleLang: alToken?.viewer?.data?.Viewer?.options?.titleLanguage
@@ -42,6 +44,8 @@
 
   /** @type {Record<number, { logo: string | null, altLogo: string | null, logoLang: 'ja' | 'en' | null, altLogoLang: 'ja' | 'en' | null, backdrop: string | null, tmdbBackdrop: string | null, tvdbBackdrop: string | null }>} */
   let artworkById = {}
+  /** @type {Record<number, string>} */
+  let artworkSettledById = {}
   /** @type {Record<number, boolean>} */
   let logoToggledById = {}
   /** @type {Map<number, string>} */
@@ -61,17 +65,33 @@
   let failedLogos = new Set()
   /** @type {Map<string, HTMLImageElement>} */
   const preloadingLogos = new Map()
+  /** @type {Map<string, ReturnType<typeof setTimeout>>} */
+  const preloadTimers = new Map()
+  const LOGO_LOAD_TIMEOUT_MS = 8000
   let destroyed = false
   let timerNonce = 0
 
+  function clearPreloadTimer (url) {
+    const t = preloadTimers.get(url)
+    if (t != null) {
+      clearTimeout(t)
+      preloadTimers.delete(url)
+    }
+  }
+
   function preloadLogo (url, useCors = true) {
     if (!url || readyLogos.has(url) || failedLogos.has(url) || preloadingLogos.has(url)) return
-    if (typeof Image === 'undefined') return
+    if (typeof Image === 'undefined') {
+      failedLogos = new Set([...failedLogos, url])
+      return
+    }
     const img = new Image()
     if (useCors) img.crossOrigin = 'anonymous'
     img.referrerPolicy = 'no-referrer'
     preloadingLogos.set(url, img)
     const finish = () => {
+      if (preloadingLogos.get(url) !== img) return
+      clearPreloadTimer(url)
       preloadingLogos.delete(url)
       if (destroyed) return
       const fitRem = computeLogoHeightRem(img.naturalWidth, img.naturalHeight)
@@ -98,6 +118,8 @@
       }
     }
     img.onerror = () => {
+      if (preloadingLogos.get(url) !== img) return
+      clearPreloadTimer(url)
       preloadingLogos.delete(url)
       if (destroyed) return
       if (useCors) {
@@ -106,12 +128,23 @@
       }
       failedLogos = new Set([...failedLogos, url])
     }
+    preloadTimers.set(url, setTimeout(() => {
+      if (preloadingLogos.get(url) !== img) return
+      preloadTimers.delete(url)
+      preloadingLogos.delete(url)
+      img.onload = null
+      img.onerror = null
+      img.src = ''
+      if (destroyed) return
+      failedLogos = new Set([...failedLogos, url])
+    }, LOGO_LOAD_TIMEOUT_MS))
     img.src = url
   }
 
   const artworkLoadedKey = new Map()
   $: reactiveOffline = /offline/i.test($networkStatus || '')
   $: showLogos = !$phoneLayout
+  $: expectedArtKey = `${preferJapanese}:${reactiveOffline}:${showLogos}`
   function loadArtworkFor (media, jp, offline, includeLogos = true) {
     const id = media?.id
     if (!id) return
@@ -122,21 +155,28 @@
       if (destroyed || artworkLoadedKey.get(id) !== key) return
       if (!art) {
         artworkLoadedKey.delete(id)
+        artworkSettledById = { ...artworkSettledById, [id]: key }
         return
       }
       artworkById = { ...artworkById, [id]: art }
+      artworkSettledById = { ...artworkSettledById, [id]: key }
       if (includeLogos && art.logo) preloadLogo(art.logo)
       if (!offline && !art.logo && !art.backdrop && !art.tmdbBackdrop && !art.tvdbBackdrop) {
         artworkLoadedKey.delete(id)
       }
     }).catch(() => {
       if (artworkLoadedKey.get(id) === key) artworkLoadedKey.delete(id)
+      if (!destroyed) artworkSettledById = { ...artworkSettledById, [id]: key }
     })
   }
 
   // Load current show's TMDB/TVDB logo (desktop/TV only; phone uses plain text titles) + 16:9 backdrops and pre-warm all featured spines.
   $: if (Array.isArray(mediaList) && mediaList.length) {
     for (const item of mediaList) loadArtworkFor(item, preferJapanese, reactiveOffline, showLogos)
+  }
+  // Retry shows whose initial lookup came back empty once the short transient cooldown expires on slide revisit.
+  $: if (currentStatic?.id) {
+    loadArtworkFor(currentStatic, preferJapanese, reactiveOffline, showLogos)
   }
 
   function resolveDisplayedLogo (id, target, primary, alt, ready, failed) {
@@ -153,6 +193,7 @@
 
   $: currentId = currentStatic?.id ?? null
   $: currentArt = currentId ? artworkById[currentId] : null
+  $: artworkSettled = Boolean(currentId && artworkSettledById[currentId] === expectedArtKey)
   $: primaryLogoUrl = showLogos && currentArt?.logo && !failedLogos.has(currentArt.logo) ? currentArt.logo : null
   $: altLogoUrl = showLogos && currentArt?.altLogo && !failedLogos.has(currentArt.altLogo) ? currentArt.altLogo : null
   $: if (primaryLogoUrl) preloadLogo(primaryLogoUrl)
@@ -163,6 +204,14 @@
   // Hold the current ready logo in place until an uncached alternate logo finishes decoding & measuring,
   // so toggling never flashes a default-height box above the metadata before snapping down.
   $: logoUrl = resolveDisplayedLogo(currentId, targetLogoUrl, primaryLogoUrl, altLogoUrl, readyLogos, failedLogos)
+  $: logoDisplayState = resolveHeroLogoState({
+    showLogos,
+    mediaId: currentId,
+    artworkSettled,
+    displayedLogoUrl: logoUrl,
+    targetLogoUrl,
+    failedLogos
+  })
   $: displayLogoSrc = (logoUrl && logoSrcByUrl[logoUrl]) || logoUrl
   $: nextLogoLang = isLogoToggled ? currentArt?.logoLang : currentArt?.altLogoLang
   $: logoTooltipLines = buildLogoTooltipLines(currentStatic, anilistClient.title(currentStatic))
@@ -206,7 +255,7 @@
   $: cleanDescription = currentStatic?.description?.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim() || ''
   $: heroGenres = (currentStatic?.genres || []).slice(0, 4)
   $: activeIndex = Math.max(0, mediaList.findIndex((m) => m?.id === currentStatic?.id))
-  $: actionLabel = current?.mediaListEntry?.progress
+  $: actionLabel = (current?.mediaListEntry?.progress || (leadMediaId && Number(current?.id) === Number(leadMediaId)))
     ? (current?.mediaListEntry?.status === 'COMPLETED' ? 'Rewatch Now' : 'Continue Now')
     : 'Watch Now'
 
@@ -281,6 +330,22 @@
     return heldByFocus || heldByMouse
   }
 
+  let userInteracted = false
+  let hasAutoAdvanced = false
+  let promotedLeadId = leadMediaId && Number(mediaList?.[0]?.id) === Number(leadMediaId) ? Number(leadMediaId) : null
+
+  $: if (leadMediaId && Number(leadMediaId) !== promotedLeadId && !userInteracted && !hasAutoAdvanced && Array.isArray(mediaList)) {
+    const lead = mediaList.find((m) => Number(m?.id) === Number(leadMediaId))
+    if (lead) {
+      promotedLeadId = Number(leadMediaId)
+      if (Number(currentStatic?.id) !== Number(lead.id)) {
+        current = mediaCache.value[lead.id] || lead
+        currentStatic = current
+        resetTimer()
+      }
+    }
+  }
+
   function schedule (index, delay = SLIDE_MS) {
     clearTimeout(timeout)
     timeout = null
@@ -291,6 +356,7 @@
     timeout = setTimeout(() => {
       timeout = null
       if (destroyed || isHeld()) return
+      hasAutoAdvanced = true
       current = mediaCache.value[mediaList[index % mediaList.length]?.id] || mediaList[index % mediaList.length]
       currentStatic = current
       timerNonce += 1
@@ -414,6 +480,7 @@
 
   function setCurrent (media) {
     if (!media || current?.id === media?.id) return
+    userInteracted = true
     current = mediaCache.value[media?.id] || media
     currentStatic = current
     resetTimer()
@@ -454,6 +521,8 @@
     destroyed = true
     clearTimeout(timeout)
     clearTimeout(mouseIdleTimer)
+    for (const timer of preloadTimers.values()) clearTimeout(timer)
+    preloadTimers.clear()
     for (const img of preloadingLogos.values()) {
       img.onload = null
       img.onerror = null
@@ -518,7 +587,7 @@
   <div class='hero-stagecol cursor-default'>
     {#key currentStatic?.id}
       <div class='hero-stage-anim'>
-      {#if showLogos && logoUrl}
+      {#if logoDisplayState === 'logo'}
         <div class='hero-logo-slot'>
           {#if canToggleLogo}
             <button data-focus-tier='none'
@@ -561,6 +630,8 @@
             {/key}
           {/if}
         </div>
+      {:else if logoDisplayState === 'loading'}
+        <div class='hero-logo-slot' aria-busy='true' aria-hidden='true' />
       {:else}
         <h1
           class='hero-title-fallback text-white'
@@ -602,7 +673,7 @@
       <div class='hero-actions'>
         <button data-focus-tier='cta'
           type='button'
-          class='hero-btn hero-btn-primary'
+          class='ui-btn ui-btn-primary hero-btn hero-btn-primary'
           data-dpad-entry
           use:click={() => playMedia(currentStatic)}
         >
@@ -611,7 +682,7 @@
         </button>
         <button data-focus-tier='pill'
           type='button'
-          class='hero-btn hero-btn-secondary'
+          class='ui-btn ui-btn-quiet hero-btn hero-btn-secondary'
           use:click={() => modal.open(modal.ANIME_DETAILS, current)}
         >
           <span>View Details</span>
@@ -756,7 +827,11 @@
     transition: opacity 0.2s ease;
   }
   /* A side show reached with the remote or the keyboard lightens like one under the mouse (review of 4 Dec). */
-  .hero-spine:hover .hero-spine-shade,
+  @media (hover: hover) {
+    .hero-spine:hover .hero-spine-shade {
+      opacity: 0.14;
+    }
+  }
   .hero-spine:focus-visible .hero-spine-shade {
     opacity: 0.14;
   }
@@ -822,7 +897,7 @@
   }
   :global(:root.tv) .hero-spine:focus .hero-spine-name,
   :global(:root.gamepad-nav) .hero-spine:focus .hero-spine-name {
-    color: #ffffff;
+    color: var(--ink-strong);
     text-shadow: 0 2px 10px hsla(var(--black-color-hsl), 0.95), 0 0 4px hsla(var(--black-color-hsl), 0.85);
   }
   .hero-spine-num {
@@ -832,7 +907,7 @@
     right: 0;
     text-align: center;
     font-size: 1.45rem;
-    font-weight: 900;
+    font-weight: 700;
     letter-spacing: 0.04em;
     font-variant-numeric: tabular-nums;
     text-shadow: 0 0.1rem 0.6rem hsla(var(--black-color-hsl), 0.8);
@@ -868,7 +943,7 @@
     justify-content: center;
     overflow: hidden;
     font-size: 1.15rem;
-    font-weight: 800;
+    font-weight: 700;
     letter-spacing: 0.16em;
     text-transform: uppercase;
     color: hsla(var(--white-color-hsl), 0.9);
@@ -888,7 +963,7 @@
   .hero-stagecol {
     position: absolute;
     top: calc(var(--titlebar-clearance, 4.2rem) + 0.8rem);
-    left: calc(var(--sidebar-minimised) + 3.4rem);
+    left: calc(var(--sidebar-minimised) + 2rem);
     bottom: 3.6rem;
     width: min(50rem, 42vw);
     z-index: 5;
@@ -946,6 +1021,7 @@
     object-fit: contain;
     object-position: center bottom;
     filter: drop-shadow(0 0.4rem 1.4rem hsla(var(--black-color-hsl), 0.55));
+    animation: heroFadeIn 0.25s ease both;
   }
   .hero-logo-switchable {
     transform: translateZ(0) scale(1);
@@ -967,7 +1043,7 @@
     flex-shrink: 0;
     margin: 0 0 2.2rem;
     font-size: clamp(3rem, 3.2vw, 4.6rem);
-    font-weight: 900;
+    font-weight: 700;
     line-height: 1.06;
     max-width: 100%;
     overflow: hidden;
@@ -1022,7 +1098,7 @@
     font-weight: 700;
   }
   .fact-score {
-    font-weight: 800;
+    font-weight: 700;
     font-variant-numeric: tabular-nums;
   }
   .fact-score :global(svg) {
@@ -1033,9 +1109,9 @@
   .fact-tag {
     display: inline-block;
     padding: 0.25rem 0.5rem;
-    border-radius: 0.35rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     font-size: 1.05rem;
-    font-weight: 800;
+    font-weight: 700;
     line-height: 1;
     vertical-align: 0.15em;
     background: hsla(var(--white-color-hsl), 0.12);
@@ -1059,7 +1135,7 @@
   .hero-kicker {
     font-size: 1.15rem;
     line-height: 1.8rem;
-    font-weight: 800;
+    font-weight: 600;
     letter-spacing: 0.14em;
     text-transform: uppercase;
     color: hsla(var(--white-color-hsl), 0.5);
@@ -1088,39 +1164,18 @@
     gap: 1.3rem;
   }
   .hero-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 1.2rem;
-    height: 6rem;
-    padding: 0 3rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    cursor: pointer;
-    font-size: 1.85rem;
-    font-weight: 800;
-    line-height: 1;
+    --ui-btn-height: 6rem;
+    --ui-btn-px: 3rem;
+    --ui-btn-gap: 1.2rem;
+    --ui-btn-font-size: 1.85rem;
+    --ui-btn-font-weight: 600;
     letter-spacing: 0.005em;
-    white-space: nowrap;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background 0.15s ease, opacity 0.15s ease;
   }
   .hero-btn-primary {
-    background: hsl(var(--white-color-hsl));
-    color: var(--dark-color);
-    min-width: 22.8rem;
-  }
-  .hero-btn-primary:hover {
-    opacity: 0.9;
+    --ui-btn-min-width: 22.8rem;
   }
   .hero-btn-secondary {
-    background: var(--dark-color-very-light);
-    color: hsl(var(--white-color-hsl));
-    min-width: 19.2rem;
-  }
-  .hero-btn-secondary:hover {
-    background: var(--gray-color-light);
+    --ui-btn-min-width: 19.2rem;
   }
 
   .hero-btn:focus:not(:focus-visible),
@@ -1129,51 +1184,6 @@
   .mobile-dash:focus:not(:focus-visible) {
     outline: none;
     box-shadow: none;
-  }
-  /* Native Android TV Tier 2 hero CTAs: Golden Rule ("solid white = focus, only one white surface on screen").
-     Resting Watch Now uses elevated translucent slate so the single focused control pops cleanly in pure white + dark ink. */
-  :global(:root.tv) .hero-btn {
-    border-radius: var(--base-border-radius, 0.4rem) !important;
-    transform: scale(1) !important;
-    transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color 110ms ease, color 110ms ease !important;
-  }
-  :global(:root.tv) .hero-btn-primary {
-    background: var(--tv-primary-rest-bg, hsla(var(--white-color-hsl), 0.2)) !important;
-    color: #ffffff !important;
-    border: none !important;
-    opacity: 1 !important;
-  }
-  :global(:root.tv) .hero-btn-secondary {
-    background: hsla(var(--white-color-hsl), 0.11) !important;
-    color: hsla(var(--white-color-hsl), 0.9) !important;
-  }
-  :global(:root.tv) .hero-btn:focus,
-  :global(:root.gamepad-nav) .hero-btn:focus {
-    position: relative;
-    z-index: 8;
-    opacity: 1 !important;
-    outline: none !important;
-    border-color: transparent !important;
-    transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color 110ms ease, color 110ms ease !important;
-    transform: scale(var(--tv-scale-cta, 1.065)) !important;
-  }
-  :global(:root.tv) .hero-btn-primary:focus,
-  :global(:root.gamepad-nav) .hero-btn-primary:focus {
-    background: #ffffff !important;
-    color: var(--tv-ink-focus) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-  }
-  :global(:root.tv) .hero-btn-secondary:focus,
-  :global(:root.gamepad-nav) .hero-btn-secondary:focus {
-    background: var(--tv-surface-focus) !important;
-    color: var(--tv-ink-focus) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-  }
-  :global(:root.tv) .hero-btn:focus :global(svg),
-  :global(:root.tv) .hero-btn:focus span,
-  :global(:root.gamepad-nav) .hero-btn:focus :global(svg),
-  :global(:root.gamepad-nav) .hero-btn:focus span {
-    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .hero-logo-hit,
   :global(:root.gamepad-nav) .hero-logo-hit {
@@ -1206,15 +1216,15 @@
       line-height: 2.4rem;
     }
     .hero-btn {
-      height: 5.4rem;
-      padding: 0 2.4rem;
-      font-size: 1.7rem;
+      --ui-btn-height: 5.4rem;
+      --ui-btn-px: 2.4rem;
+      --ui-btn-font-size: 1.7rem;
     }
     .hero-btn-primary {
-      min-width: 20rem;
+      --ui-btn-min-width: 20rem;
     }
     .hero-btn-secondary {
-      min-width: 17rem;
+      --ui-btn-min-width: 17rem;
     }
   }
   @media (max-width: 1080px) {
@@ -1323,10 +1333,10 @@
     }
     .hero-btn {
       flex: 1 1 0;
-      min-width: 0;
-      height: 4.8rem;
-      padding: 0 1.4rem;
-      font-size: 1.5rem;
+      --ui-btn-min-width: 0;
+      --ui-btn-height: 4.8rem;
+      --ui-btn-px: 1.4rem;
+      --ui-btn-font-size: 1.5rem;
     }
     .hero-mobile-dashes {
       flex-shrink: 0;
@@ -1504,7 +1514,7 @@
   }
   :global(:root.phone) .hero-title-fallback {
     font-size: 20px !important;
-    font-weight: 800 !important;
+    font-weight: 700 !important;
     line-height: 1.2 !important;
     text-align: left;
     margin-bottom: 6px !important;
@@ -1549,21 +1559,16 @@
   }
   :global(:root.phone) .hero-btn {
     flex: 1 1 0 !important;
-    min-width: 0 !important;
-    height: 36px !important;
-    padding: 0 12px !important;
-    gap: 6px !important;
-    border-radius: 0.4rem !important;
-    font-size: 13px !important;
-    font-weight: 700 !important;
+    --ui-btn-min-width: 0;
+    --ui-btn-height: var(--phone-touch-min, 36px);
+    --ui-btn-px: 12px;
+    --ui-btn-gap: 6px;
+    --ui-btn-font-size: 13px;
+    --ui-btn-font-weight: 600;
   }
   :global(:root.phone) .hero-btn :global(svg) {
     width: 14px !important;
     height: 14px !important;
-  }
-  :global(:root.phone:not(.gamepad-nav)) .hero-btn-secondary,
-  :global(:root.phone.gamepad-nav) .hero-btn-secondary:not(:focus) {
-    background: var(--dark-color-very-light) !important;
   }
   :global(:root.phone) .hero-mobile-dashes {
     flex-shrink: 0;
@@ -1639,7 +1644,7 @@
     }
     :global(:root.phone) .hero-stagecol {
       top: max(10px, var(--safe-area-top, 0px)) !important;
-      left: 18px !important;
+      left: max(18px, var(--safe-area-left, 0px)) !important;
       right: max(18px, var(--safe-area-right, 0px)) !important;
       bottom: 12px !important;
       justify-content: flex-end !important;
@@ -1669,8 +1674,8 @@
     }
     :global(:root.phone) .hero-btn {
       flex: 0 0 auto !important;
-      padding: 0 18px !important;
-      height: 36px !important;
+      --ui-btn-px: 18px;
+      --ui-btn-height: var(--phone-touch-min, 36px);
     }
     :global(:root.phone) .hero-mobile-dashes {
       position: absolute;
@@ -1684,14 +1689,16 @@
   :global(:root.tv) .hero-amb,
   :global(:root.tv) .hero-art,
   :global(:root.tv) .hero-spine,
-  :global(:root.tv) .hero-stage-anim {
+  :global(:root.tv) .hero-stage-anim,
+  :global(:root.tv) .hero-logo {
     animation: none !important;
   }
   @media (prefers-reduced-motion: reduce) {
     .hero-amb,
     .hero-art,
     .hero-spine,
-    .hero-stage-anim {
+    .hero-stage-anim,
+    .hero-logo {
       animation: none !important;
     }
   }

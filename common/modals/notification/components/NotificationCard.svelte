@@ -155,7 +155,7 @@
         Your Current Progress Is At <b>Episode {media?.mediaListEntry?.progress}</b>
       {/if}
     </p>
-    <button type='button' class='continue-button ui-btn ui-btn-primary ui-btn-lg w-230 h-33 font-scale-16 mt-10 mb-auto' use:click={handlePromptPlay}>
+    <button type='button' class='continue-button ui-btn ui-btn-primary ui-btn-lg w-230 h-33 mt-10 mb-auto' style='--ui-btn-font-size: 1.6rem;' use:click={handlePromptPlay}>
       <Play fill='currentColor' size='1.4rem' />
       <span>Continue Anyway?</span>
     </button>

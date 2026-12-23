@@ -4,6 +4,8 @@ import {
   shouldPromptExtensionSetup,
   formatSpeedBallpark,
   isOwnLocalIndexUrl,
+  isExplicitExternalIndexUrl,
+  isAllowedExtensionIndexRequest,
   buildExtensionSetupSettings,
   normalizeLocalIndexPort
 } from '../common/modules/extensions/extensionSetup.js'
@@ -154,7 +156,19 @@ check('buildExtensionSetupSettings wires localUrl when enabled and preserves cus
       previousLocalPort: 8787
     }
   )
-  assert.equal(disabledCustom.indexUrl, 'https://remote.example:8787')
+  const explicitExternalLoopback = buildExtensionSetupSettings(
+    { indexUrl: '' },
+    {
+      action: 'save',
+      fieldValues: { indexUrl: 'http://127.0.0.1:8787' },
+      localIndexSpec: spec.localIndex,
+      enableLocalIndex: false,
+      previousLocalPort: 8787
+    }
+  )
+  assert.equal(explicitExternalLoopback.indexUrl, 'http://127.0.0.1:8787')
+  assert.equal(isExplicitExternalIndexUrl('http://127.0.0.1:8787/', 'http://127.0.0.1:8787'), true)
+  assert.equal(isExplicitExternalIndexUrl('http://127.0.0.1:8787', ''), false)
 })
 
 check('normalizeLocalIndexPort clamps invalid ports to fallback', () => {
@@ -162,6 +176,18 @@ check('normalizeLocalIndexPort clamps invalid ports to fallback', () => {
   assert.equal(normalizeLocalIndexPort('9001'), 9001)
   assert.equal(normalizeLocalIndexPort(80, 8787), 8787)
   assert.equal(normalizeLocalIndexPort('abc', 8787), 8787)
+})
+
+check('isAllowedExtensionIndexRequest allows read/rank index endpoints and blocks admin/other paths', () => {
+  const base = 'http://192.168.1.15:8789/remote/v1/index/0123456789abcdef0123456789abcdef'
+  assert.equal(isAllowedExtensionIndexRequest(`${base}/health.json`, [base], 'GET'), true)
+  assert.equal(isAllowedExtensionIndexRequest(`${base}/site.json`, [base], 'GET'), true)
+  assert.equal(isAllowedExtensionIndexRequest(`${base}/anime/anilist/154587/1.rank.json`, [base], 'GET'), true)
+  assert.equal(isAllowedExtensionIndexRequest(`${base}/requests`, [base], 'POST'), true)
+  assert.equal(isAllowedExtensionIndexRequest(`${base}/rank`, [base], 'POST'), true)
+  assert.equal(isAllowedExtensionIndexRequest(`${base}/rank/stream`, [base], 'POST'), true)
+  assert.equal(isAllowedExtensionIndexRequest('http://192.168.1.15:8789/remote/v1/status', [base], 'GET'), false)
+  assert.equal(isAllowedExtensionIndexRequest(`${base}/../status`, [base], 'GET'), false)
 })
 
 console.log(`extension-setup-selftest: ${passed}/${passed} passed`)

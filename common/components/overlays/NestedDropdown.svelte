@@ -43,7 +43,7 @@
   /** @type number */
   export let panelHeightPadding = 3
   /** @type string */
-  export let panelColor = 'var(--dm-dropdown-menu-bg-color)'
+  export let panelColor = 'var(--tip-bg)'
   /** @type {HTMLElement|null} Optional element to constrain the panels size and clamp positioning within */
   export let containerEl = null
   /** @type {boolean} */
@@ -715,7 +715,7 @@
       <div class='nd-header d-flex align-items-center overflow-hidden flex-shrink-0 mw-0 {compact ? `pr-10 pl-5` : `pr-20 pl-10`}' class:pointer={headerDepth !== 0} style='height: {headerHeight}rem; opacity: {headerHeight / HEADER_HEIGHT};' on:click={() => { if (headerDepth !== 0) drillBack(false) }}>
         {#if headerDepth !== 0}
           <!-- Back pressed with a remote or keyboard puts focus on the row that opened the submenu; a mouse click moves no focus (3 Dec). -->
-          <button type='button' class='nd-back tv-focus-pill d-flex align-items-center justify-content-center border-0 rounded bg-transparent pointer flex-shrink-0 p-0' use:click={(e) => { const keyed = isKeyFocus(e?.currentTarget); e?.currentTarget?.blur?.(); drillBack(keyed) }} title='Back' aria-label='Back' style='transform: scale({headerHeight / HEADER_HEIGHT});'>
+          <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon nd-back flex-shrink-0' use:click={(e) => { const keyed = isKeyFocus(e?.currentTarget); e?.currentTarget?.blur?.(); drillBack(keyed) }} title='Back' aria-label='Back' style='transform: scale({headerHeight / HEADER_HEIGHT});'>
             <ChevronLeft size={compact ? '1.8rem' : '2rem'} strokeWidth='2.5' />
           </button>
         {/if}
@@ -738,7 +738,7 @@
                             <svelte:component this={item.icon} size='2rem' strokeWidth='2' />
                           </span>
                         {/if}
-                        <span class='nd-label {compact ? `` : `font-size-17`} text-truncate mw-0' class:ml-10={!item.icon && !compact}>{item.label}</span>
+                        <span class='nd-label {compact ? `` : `font-size-16`} text-truncate mw-0' class:ml-10={!item.icon && !compact}>{item.label}</span>
                       </span>
                     <input
                       class='nd-input font-size-14 text-right text-truncate'
@@ -780,7 +780,7 @@
                               <svelte:component this={item.icon} size={compact ? '1.8rem' : '2rem'} strokeWidth='2' />
                           </span>
                         {/if}
-                        <span class='nd-label {compact ? `` : `font-size-17`} text-dropdown text-truncate mw-0'>{item.label}</span>
+                        <span class='nd-label {compact ? `` : `font-size-16`} text-dropdown text-truncate mw-0'>{item.label}</span>
                       </span>
                       <span class='nd-item-right d-flex align-items-center flex-shrink-0'>
                         {#if item.value !== undefined}
@@ -820,12 +820,12 @@
   }
   :global(:root.tv) .nd-card,
   :global(:root.phone) .nd-card {
-    box-shadow: 0 1.2rem 3.2rem hsla(var(--black-color-hsl), 0.72);
+    box-shadow: var(--tip-shadow);
   }
   .nd-card {
     background: var(--panel-color);
-    border: var(--dropdown-menu-border-width) solid var(--dm-dropdown-divider-bg-color);
-    box-shadow: var(--dm-dropdown-menu-box-shadow);
+    border: var(--tip-border);
+    box-shadow: var(--tip-shadow);
   }
 
   .nd-caret {
@@ -857,31 +857,7 @@
   }
 
   .nd-back {
-    width: 4rem;
-    height: 4rem;
-    color: var(--dm-base-text-color-light);
-    transition: background .12s, color .12s;
-  }
-  @media (hover: hover) {
-    .nd-back:hover {
-      background: var(--dm-button-bg-color-hover) !important;
-      color: var(--dm-base-text-color) !important;
-      outline: none;
-    }
-  }
-  .nd-back:focus-visible {
-    background: var(--dm-button-bg-color-hover) !important;
-    color: var(--dm-base-text-color) !important;
-    outline: none;
-  }
-  :global(:root.tv) .nd-back {
-    border-radius: var(--base-border-radius, 0.4rem) !important;
-    transition: transform var(--tv-in, 170ms) var(--tv-ease, ease), background-color 110ms ease, color 110ms ease;
-  }
-  :global(:root.tv) .nd-back:focus,
-  :global(:root.gamepad-nav) .nd-back:focus {
-    border-radius: var(--base-border-radius, 0.4rem) !important;
-    transform: scale(var(--tv-scale-icon, 1.12)) !important;
+    --ui-btn-height: 4rem;
   }
 
   .nd-rule {
@@ -918,8 +894,15 @@
     border: var(--input-border-width) solid var(--dm-input-border-color);
     border-radius: var(--input-border-radius);
     color: var(--dm-base-text-color);
+    font-variant-numeric: tabular-nums;
     padding: .4rem .8rem;
     min-width: 4rem;
+  }
+  :global(:root.phone:not(.tv)) .nd-input {
+    min-height: var(--phone-touch-min, 36px);
+  }
+  .nd-value {
+    font-variant-numeric: tabular-nums;
   }
   .nd-item {
     height: 5.4rem;
@@ -1003,12 +986,10 @@
     font-size: var(--ctx-menu-font-size);
   }
   .nd-compact .nd-back {
-    width: 3.4rem;
-    height: 3.4rem;
+    --ui-btn-height: 3.4rem;
   }
   :global(:root.phone) .nd-compact .nd-back {
-    width: var(--phone-touch-min, 36px);
-    height: var(--phone-touch-min, 36px);
+    --ui-btn-height: var(--phone-touch-min, 36px);
   }
   .nd-compact .nd-separator {
     margin: 0.45rem 0.6rem !important;

@@ -612,7 +612,7 @@
             />
           </div>
           <div class='hero-meta mw-0 flex-1'>
-            <h3 class='title m-0 text-white font-weight-semi-bold font-size-20'>{title}</h3>
+            <h3 class='title m-0 text-white font-weight-bold font-size-20'>{title}</h3>
             <div class='stats text-muted'>
               <span>{formatMap[media?.format] || '-'}</span>
               {#if media?.status}
@@ -637,7 +637,7 @@
         <div class='actions d-flex align-items-center'>
           <button
             type='button'
-            class='ui-btn ui-btn-primary font-weight-bold action-main action-primary'
+            class='ui-btn ui-btn-primary action-main action-primary'
             disabled={primaryPlayDisabled}
             data-dpad-entry={drawer && !primaryPlayDisabled ? '' : undefined}
             on:click={() => { if (!primaryPlayDisabled) onPlay(card, progressState?.canPlayNext ? progressState.nextEp : undefined) }}
@@ -668,7 +668,7 @@
             </button>
             <!-- Nothing is kept on a TV (owner rule R528), so nothing to delete there (review of 4 Dec). -->
             {#if !SUPPORTS.isTV}
-            <button type='button' data-focus-tier='danger' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0 action-icon action-danger' disabled={!hasDeletableFiles} title='Delete downloaded files' aria-label='Delete downloaded files' on:click={remove}>
+            <button type='button' data-focus-tier='danger' class='ui-btn ui-btn-danger-quiet ui-btn-icon flex-shrink-0 action-icon action-danger' disabled={!hasDeletableFiles} title='Delete downloaded files' aria-label='Delete downloaded files' on:click={remove}>
               <Trash2 size='1.8rem' /><span class='action-icon-label'>Delete</span>
             </button>
             {/if}
@@ -686,7 +686,7 @@
       <div class='episodes flex-1 min-h-0 d-flex flex-column'>
         <div class='episodes-head flex-shrink-0'>
           <div class='episodes-head-row d-flex align-items-center'>
-            <h4 class='m-0 font-weight-semi-bold font-size-16 text-white'>Episodes</h4>
+            <h4 class='m-0 font-weight-bold font-size-16 text-white'>Episodes</h4>
             <span class='ep-count text-muted'>{card.watched || 0} / {totalLabel} watched</span>
             {#if ranges.length > 1}
               <SelectMenu
@@ -701,7 +701,8 @@
             <!-- The group every episode here comes from, on the header's free end instead of a line of its own (owner 2026-11-09:
                  "Downloads from ASW" is kinda wasting space). -->
             {#if groupPref}
-              <span class='group-pref d-flex align-items-center ml-auto' use:hoverTip={groupLineTip}>
+              <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
+              <span class='group-pref d-flex align-items-center ml-auto' tabindex={groupLineTip ? 0 : undefined} data-tip-own-click={groupLineTip ? '' : undefined} use:hoverTip={groupLineTip}>
                 <span class='text-muted'>From</span>
                 <strong class='group-pref-name text-truncate'>{groupPref.group}</strong>
                 {#if groupPref.source === 'learned'}
@@ -773,22 +774,22 @@
     border: 0;
     border-left: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
   }
-  /* Below the window's menu bar (Menubar.svelte), which spans the top of the drawer and takes its clicks. */
+  /* Below the window's menu bar (Menubar.svelte), which spans the top of the drawer and takes its clicks.
+     Rule 8 dark frosted language over banner artwork (solid on TV with backdrop-filter: none). */
   .close-btn {
     position: absolute;
     top: var(--titlebar-clearance, calc(32px + 1rem));
     right: 1rem;
     z-index: 5;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: hsla(var(--dark-color-hsl), 0.78);
-    color: hsla(var(--white-color-hsl), 0.9);
-    transition: background-color 0.14s ease, color 0.14s ease;
+    background: hsla(var(--dark-color-hsl), 0.84);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    color: hsla(var(--white-color-hsl), 0.94);
   }
-  @media (hover: hover) {
-    .close-btn:hover {
-      background: var(--dark-color-very-light);
-      color: hsl(var(--white-color-hsl));
-    }
+  :global(:root.tv) .close-btn {
+    background: var(--dark-color);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
   .banner {
     height: 12rem;
@@ -874,46 +875,24 @@
   }
   /* One height for every action (owner 2026-11-02: "the buttons are not uniform size"); the icon buttons are square. */
   .actions button {
-    height: 3.6rem;
-    min-height: 3.6rem;
+    --ui-btn-height: 3.6rem;
     margin: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    transition: background-color 0.14s ease, color 0.14s ease;
-  }
-  .actions button.ui-btn-icon {
-    width: 3.6rem;
-    min-width: 3.6rem;
-    padding: 0;
-  }
-  .action-secondary,
-  .action-icon {
-    background: var(--dark-color-light);
-    color: hsla(var(--white-color-hsl), 0.9);
-  }
-  @media (hover: hover) {
-    .action-secondary:not(:disabled):hover,
-    .action-icon:not(.action-danger):not(:disabled):hover {
-      background: var(--dark-color-very-light);
-      color: hsl(var(--white-color-hsl));
-    }
   }
   /* A finger: every action the app's touch height, still one size for all (31 pixels on a phone). */
   @media (pointer: coarse) {
     .actions button {
-      height: 4.2rem;
-      min-height: 4.2rem;
+      --ui-btn-height: 4.2rem;
     }
-    .actions button.ui-btn-icon {
-      width: 4.2rem;
-      min-width: 4.2rem;
-    }
+  }
+  :global(:root.tv) .actions button {
+    --ui-btn-height: 4.2rem;
   }
   .action-main {
     flex: 1 1 0;
     min-width: 0;
-    gap: 0.5rem;
-    padding: 0 1.2rem;
-    font-weight: 600;
+    --ui-btn-gap: 0.5rem;
+    --ui-btn-px: 1.2rem;
+    --ui-btn-font-weight: 600;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
@@ -932,29 +911,6 @@
       min-width: max-content;
     }
   }
-  .action-danger:not(:disabled) {
-    background: hsla(var(--danger-fill-hsl), 0.16);
-    color: var(--danger-ink);
-  }
-  @media (hover: hover) {
-    .action-danger:not(:disabled):hover {
-      background: var(--danger-fill);
-      color: hsl(var(--white-color-hsl));
-    }
-  }
-  :global(:root.tv) .action-danger:not(:disabled):focus,
-  :global(:root.gamepad-nav) .action-danger:not(:disabled):focus {
-    background: var(--tv-danger-focus) !important;
-    color: #ffffff !important;
-    box-shadow: var(--tv-shadow-disc) !important;
-  }
-  :global(:root.tv) .action-danger:not(:disabled):focus :global(svg),
-  :global(:root.gamepad-nav) .action-danger:not(:disabled):focus :global(svg) {
-    color: #ffffff !important;
-  }
-  .action-danger:disabled {
-    opacity: 0.4;
-  }
   .group-pref {
     gap: 0.4rem;
     min-width: 0;
@@ -967,10 +923,7 @@
     max-width: 14rem;
   }
   .group-pref-reset {
-    width: 2.4rem;
-    height: 2.4rem;
-    min-height: 2.4rem;
-    padding: 0;
+    --ui-btn-height: 2.4rem;
   }
   .synopsis {
     font-size: 1.25rem;
@@ -1075,7 +1028,11 @@
     overflow: visible;
   }
   :global(:root.tv) .synopsis {
-    display: block;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
   :global(:root.phone:not(.tv)) .synopsis {
     display: -webkit-box;
@@ -1164,17 +1121,7 @@
     position: fixed;
     top: max(12px, var(--safe-area-top, 0px));
     right: calc(12px + max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px)));
-    width: 36px;
-    height: 36px;
-    border-radius: 0.4rem !important;
-    transition: background-color 0.12s ease;
-  }
-  :global(:root.phone:not(.gamepad-nav)) .close-btn:not(:active),
-  :global(:root.phone.gamepad-nav) .close-btn:not(:focus):not(:active) {
-    background: var(--phone-glass, hsla(var(--dark-color-hsl), 0.84)) !important;
-  }
-  :global(:root.phone) .close-btn:active {
-    background: var(--phone-surface-2, var(--dark-color-very-light)) !important;
+    --ui-btn-height: 36px;
   }
   :global(:root.phone) .unlinked-note {
     font-size: 13px;
@@ -1240,10 +1187,8 @@
   }
   :global(:root.phone) .actions button {
     position: relative;
-    height: 40px;
-    min-height: 40px;
-    border-radius: 0.4rem !important;
-    font-size: 13px;
+    --ui-btn-height: 40px;
+    --ui-btn-font-size: 13px;
     transition: background-color 0.12s ease, transform 95ms ease;
   }
   :global(:root.phone) .actions button:not(:disabled):active {
@@ -1271,9 +1216,6 @@
       transform: none;
     }
   }
-  :global(:root.phone) .actions button:not(.action-primary):not(:disabled):active {
-    background: var(--gray-color-light) !important;
-  }
   :global(:root.phone) .close-btn :global(svg) {
     width: 18px;
     height: 18px;
@@ -1294,17 +1236,12 @@
     flex: 1 1 0;
     width: auto;
     min-width: 0;
-    height: 36px;
-    min-height: 36px;
-    padding: 0 8px;
+    --ui-btn-height: 36px;
+    --ui-btn-px: 8px;
     --ui-btn-gap: 6px;
-    color: hsla(var(--white-color-hsl), 0.9);
-    font-size: 12px;
-    font-weight: 600;
-  }
-  :global(:root.phone:not(.gamepad-nav)) .action-icons button.ui-btn-icon,
-  :global(:root.phone.gamepad-nav) .action-icons button.ui-btn-icon:not(:focus) {
-    background: var(--phone-surface-1, var(--dark-color-light)) !important;
+    --ui-btn-font-size: 12px;
+    --ui-btn-font-weight: 600;
+    padding: 0 var(--ui-btn-px);
   }
   :global(:root.phone) .action-icons button.ui-btn-icon::after {
     top: -4px;
@@ -1323,26 +1260,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  :global(:root.phone:not(.gamepad-nav)) .actions button.action-danger:not(:disabled):not(:active),
-  :global(:root.phone.gamepad-nav) .actions button.action-danger:not(:disabled):not(:focus):not(:active) {
-    background: hsla(var(--danger-fill-hsl), 0.16) !important;
-    color: var(--phone-danger-text, var(--danger-ink));
-  }
-  :global(:root.phone) .actions button.action-danger:not(:disabled):active {
-    background: var(--phone-danger-bg, var(--danger-fill)) !important;
-    color: hsl(var(--white-color-hsl));
-  }
-  :global(:root.phone) .actions > .action-primary {
-    background: hsl(var(--white-color-hsl)) !important;
-    border-color: transparent !important;
-    color: var(--dark-color) !important;
-  }
-  :global(:root.phone) .actions > .action-primary:not(:disabled):active {
-    background: var(--white-color-dim) !important;
-  }
-  :global(:root.phone) .actions > .action-primary:disabled {
-    opacity: 0.45;
   }
   :global(:root.phone) .episodes {
     flex: 0 0 auto !important;
@@ -1385,23 +1302,11 @@
   }
   :global(:root.phone) .group-pref-reset {
     position: relative;
-    width: 36px;
-    height: 36px;
-    min-height: 36px;
-    border-radius: 0.4rem;
-    transition: background-color 0.12s ease;
-  }
-  :global(:root.phone:not(.gamepad-nav)) .group-pref-reset:not(:active),
-  :global(:root.phone.gamepad-nav) .group-pref-reset:not(:focus):not(:active) {
-    color: hsla(var(--white-color-hsl), 0.6) !important;
+    --ui-btn-height: 36px;
   }
   :global(:root.phone) .group-pref-reset :global(svg) {
     width: 14px;
     height: 14px;
-  }
-  :global(:root.phone) .group-pref-reset:active {
-    background: var(--phone-surface-2, var(--dark-color-very-light));
-    color: hsla(var(--white-color-hsl), 0.9) !important;
   }
   :global(:root.phone) .group-pref-reset::after {
     content: '';
@@ -1447,9 +1352,8 @@
     }
     :global(:root.phone) .action-icons button.ui-btn-icon {
       flex: 0 0 auto;
-      width: 38px;
-      height: 40px;
-      min-height: 40px;
+      --ui-btn-height: 40px;
+      width: var(--ui-btn-height);
       padding: 0;
     }
     :global(:root.phone) .action-icons .action-icon-label {

@@ -22,34 +22,47 @@ const SUBDL_DL_BASE = 'https://dl.subdl.com'
  * to OpenSubtitles v3 (ISO-639-2), SubDL (2-letter/region), display tags, and common aliases.
  */
 const LANG_SPECS = [
-  { canonical: 'eng', tag: 'EN', os: ['eng'], subdl: ['EN'], aliases: ['en', 'eng', 'english'] },
-  { canonical: 'pol', tag: 'PL', os: ['pol'], subdl: ['PL'], aliases: ['pl', 'pol', 'polish', 'polski'] },
-  { canonical: 'spa', tag: 'ES', os: ['spa', 'spl'], subdl: ['ES'], aliases: ['es', 'spa', 'spl', 'spanish', 'espanol', 'español'] },
-  { canonical: 'lat', tag: 'ES-LA', os: ['spa', 'spl'], subdl: ['ES'], aliases: ['lat', 'es-la', 'es-419', 'spanish_latin'] },
-  { canonical: 'por', tag: 'PT', os: ['pob', 'por'], subdl: ['BR_PT', 'PT'], aliases: ['pt', 'por', 'pob', 'pt-br', 'br_pt', 'portuguese', 'brazilian', 'brazilian_portuguese'] },
-  { canonical: 'fre', tag: 'FR', os: ['fra', 'fre'], subdl: ['FR'], aliases: ['fr', 'fre', 'fra', 'french', 'français'] },
-  { canonical: 'ger', tag: 'DE', os: ['deu', 'ger'], subdl: ['DE'], aliases: ['de', 'ger', 'deu', 'german', 'deutsch'] },
-  { canonical: 'ita', tag: 'IT', os: ['ita'], subdl: ['IT'], aliases: ['it', 'ita', 'italian', 'italiano'] },
-  { canonical: 'rus', tag: 'RU', os: ['rus'], subdl: ['RU'], aliases: ['ru', 'rus', 'russian'] },
-  { canonical: 'jpn', tag: 'JP', os: ['jpn'], subdl: ['JA'], aliases: ['ja', 'jp', 'jpn', 'japanese'] },
-  { canonical: 'chi', tag: 'ZH', os: ['zho', 'zht', 'chi', 'zhc'], subdl: ['ZH_BG', 'ZH'], aliases: ['zh', 'chi', 'zho', 'zht', 'zhc', 'zh_bg', 'chinese'] },
-  { canonical: 'kor', tag: 'KO', os: ['kor'], subdl: ['KO'], aliases: ['ko', 'kor', 'korean'] },
-  { canonical: 'ara', tag: 'AR', os: ['ara'], subdl: ['AR'], aliases: ['ar', 'ara', 'arabic'] },
-  { canonical: 'idn', tag: 'ID', os: ['ind', 'idn'], subdl: ['ID'], aliases: ['id', 'idn', 'ind', 'indonesian'] },
-  { canonical: 'dut', tag: 'NL', os: ['nld', 'dut'], subdl: ['NL'], aliases: ['nl', 'dut', 'nld', 'dutch'] },
-  { canonical: 'cze', tag: 'CS', os: ['ces', 'cze'], subdl: ['CS'], aliases: ['cs', 'cz', 'cze', 'ces', 'czech'] },
-  { canonical: 'slo', tag: 'SK', os: ['slk', 'slo'], subdl: ['SK'], aliases: ['sk', 'slo', 'slk', 'slovak'] },
-  { canonical: 'hun', tag: 'HU', os: ['hun'], subdl: ['HU'], aliases: ['hu', 'hun', 'hungarian'] },
-  { canonical: 'rum', tag: 'RO', os: ['ron', 'rum'], subdl: ['RO'], aliases: ['ro', 'rum', 'ron', 'romanian'] },
-  { canonical: 'gre', tag: 'EL', os: ['ell', 'gre'], subdl: ['EL'], aliases: ['el', 'gr', 'gre', 'ell', 'greek'] },
-  { canonical: 'fin', tag: 'FI', os: ['fin'], subdl: ['FI'], aliases: ['fi', 'fin', 'finnish'] },
-  { canonical: 'swe', tag: 'SV', os: ['swe'], subdl: ['SV'], aliases: ['sv', 'swe', 'swedish'] },
-  { canonical: 'nor', tag: 'NO', os: ['nor', 'nob'], subdl: ['NO'], aliases: ['no', 'nb', 'nor', 'nob', 'norwegian'] },
-  { canonical: 'dan', tag: 'DA', os: ['dan'], subdl: ['DA'], aliases: ['da', 'dan', 'danish'] },
-  { canonical: 'tur', tag: 'TR', os: ['tur'], subdl: ['TR'], aliases: ['tr', 'tur', 'turkish'] },
-  { canonical: 'vie', tag: 'VI', os: ['vie'], subdl: ['VI'], aliases: ['vi', 'vie', 'vietnamese'] },
-  { canonical: 'ukr', tag: 'UK', os: ['ukr'], subdl: ['UK'], aliases: ['uk', 'ukr', 'ukrainian'] }
+  { canonical: 'eng', tag: 'EN', label: 'English', os: ['eng'], subdl: ['EN'], aliases: ['en', 'eng', 'english'] },
+  { canonical: 'pol', tag: 'PL', label: 'Polish', os: ['pol'], subdl: ['PL'], aliases: ['pl', 'pol', 'polish', 'polski'] },
+  { canonical: 'jpn', tag: 'JA', label: 'Japanese', os: ['jpn'], subdl: ['JA'], aliases: ['ja', 'jp', 'jpn', 'japanese'] },
+  { canonical: 'spa', tag: 'ES', label: 'Spanish', os: ['spa', 'spl'], subdl: ['ES'], aliases: ['es', 'spa', 'spl', 'spanish', 'espanol', 'español'] },
+  { canonical: 'lat', tag: 'ES-LA', label: 'Spanish (LA)', os: ['spa', 'spl'], subdl: ['ES'], aliases: ['lat', 'es-la', 'es-419', 'spanish_latin'] },
+  { canonical: 'por', tag: 'PT', label: 'Portuguese', os: ['pob', 'por'], subdl: ['BR_PT', 'PT'], aliases: ['pt', 'por', 'pob', 'pt-br', 'br_pt', 'portuguese', 'brazilian', 'brazilian_portuguese'] },
+  { canonical: 'fre', tag: 'FR', label: 'French', os: ['fra', 'fre'], subdl: ['FR'], aliases: ['fr', 'fre', 'fra', 'french', 'français'] },
+  { canonical: 'ger', tag: 'DE', label: 'German', os: ['deu', 'ger'], subdl: ['DE'], aliases: ['de', 'ger', 'deu', 'german', 'deutsch'] },
+  { canonical: 'ita', tag: 'IT', label: 'Italian', os: ['ita'], subdl: ['IT'], aliases: ['it', 'ita', 'italian', 'italiano'] },
+  { canonical: 'rus', tag: 'RU', label: 'Russian', os: ['rus'], subdl: ['RU'], aliases: ['ru', 'rus', 'russian'] },
+  { canonical: 'chi', tag: 'ZH', label: 'Chinese', os: ['zho', 'zht', 'chi', 'zhc'], subdl: ['ZH_BG', 'ZH'], aliases: ['zh', 'chi', 'zho', 'zht', 'zhc', 'zh_bg', 'chinese'] },
+  { canonical: 'kor', tag: 'KO', label: 'Korean', os: ['kor'], subdl: ['KO'], aliases: ['ko', 'kor', 'korean'] },
+  { canonical: 'ara', tag: 'AR', label: 'Arabic', os: ['ara'], subdl: ['AR'], aliases: ['ar', 'ara', 'arabic'] },
+  { canonical: 'idn', tag: 'ID', label: 'Indonesian', os: ['ind', 'idn'], subdl: ['ID'], aliases: ['id', 'idn', 'ind', 'indonesian'] },
+  { canonical: 'dut', tag: 'NL', label: 'Dutch', os: ['nld', 'dut'], subdl: ['NL'], aliases: ['nl', 'dut', 'nld', 'dutch'] },
+  { canonical: 'cze', tag: 'CS', label: 'Czech', os: ['ces', 'cze'], subdl: ['CS'], aliases: ['cs', 'cz', 'cze', 'ces', 'czech'] },
+  { canonical: 'slo', tag: 'SK', label: 'Slovak', os: ['slk', 'slo'], subdl: ['SK'], aliases: ['sk', 'slo', 'slk', 'slovak'] },
+  { canonical: 'hun', tag: 'HU', label: 'Hungarian', os: ['hun'], subdl: ['HU'], aliases: ['hu', 'hun', 'hungarian'] },
+  { canonical: 'rum', tag: 'RO', label: 'Romanian', os: ['ron', 'rum'], subdl: ['RO'], aliases: ['ro', 'rum', 'ron', 'romanian'] },
+  { canonical: 'gre', tag: 'EL', label: 'Greek', os: ['ell', 'gre'], subdl: ['EL'], aliases: ['el', 'gr', 'gre', 'ell', 'greek'] },
+  { canonical: 'fin', tag: 'FI', label: 'Finnish', os: ['fin'], subdl: ['FI'], aliases: ['fi', 'fin', 'finnish'] },
+  { canonical: 'swe', tag: 'SV', label: 'Swedish', os: ['swe'], subdl: ['SV'], aliases: ['sv', 'swe', 'swedish'] },
+  { canonical: 'nor', tag: 'NO', label: 'Norwegian', os: ['nor', 'nob'], subdl: ['NO'], aliases: ['no', 'nb', 'nor', 'nob', 'norwegian'] },
+  { canonical: 'dan', tag: 'DA', label: 'Danish', os: ['dan'], subdl: ['DA'], aliases: ['da', 'dan', 'danish'] },
+  { canonical: 'tur', tag: 'TR', label: 'Turkish', os: ['tur'], subdl: ['TR'], aliases: ['tr', 'tur', 'turkish'] },
+  { canonical: 'vie', tag: 'VI', label: 'Vietnamese', os: ['vie'], subdl: ['VI'], aliases: ['vi', 'vie', 'vietnamese'] },
+  { canonical: 'ukr', tag: 'UK', label: 'Ukrainian', os: ['ukr'], subdl: ['UK'], aliases: ['uk', 'ukr', 'ukrainian'] },
+  { canonical: 'ben', tag: 'BN', label: 'Bengali', os: ['ben'], subdl: ['BN'], aliases: ['bn', 'ben', 'bengali'] },
+  { canonical: 'hin', tag: 'HI', label: 'Hindi', os: ['hin'], subdl: ['HI'], aliases: ['hi', 'hin', 'hindi'] },
+  { canonical: 'tha', tag: 'TH', label: 'Thai', os: ['tha'], subdl: ['TH'], aliases: ['th', 'tha', 'thai'] },
+  { canonical: 'heb', tag: 'HE', label: 'Hebrew', os: ['heb'], subdl: ['HE'], aliases: ['he', 'heb', 'hebrew'] },
+  { canonical: 'per', tag: 'FA', label: 'Persian', os: ['per', 'fas'], subdl: ['FA'], aliases: ['fa', 'per', 'fas', 'persian', 'farsi'] },
+  { canonical: 'bul', tag: 'BG', label: 'Bulgarian', os: ['bul'], subdl: ['BG'], aliases: ['bg', 'bul', 'bulgarian'] },
+  { canonical: 'hrv', tag: 'HR', label: 'Croatian', os: ['hrv'], subdl: ['HR'], aliases: ['hr', 'hrv', 'croatian'] },
+  { canonical: 'srp', tag: 'SR', label: 'Serbian', os: ['srp', 'scc'], subdl: ['SR'], aliases: ['sr', 'srp', 'scc', 'serbian'] },
+  { canonical: 'msa', tag: 'MS', label: 'Malay', os: ['msa', 'may'], subdl: ['MS'], aliases: ['ms', 'msa', 'may', 'malay'] }
 ]
+
+export const SUBTITLE_SEARCH_LANGUAGES = Object.freeze(
+  LANG_SPECS.map(({ canonical, tag, label }) => Object.freeze({ code: canonical, tag, label }))
+)
 
 const LANG_BY_ALIAS = new Map()
 for (const spec of LANG_SPECS) {
@@ -315,8 +328,9 @@ export function parseAnimeToshoAttachments (entries = [], episode = null) {
     out.push({
       id: `tosho:${idSuffix}`,
       source: 'AnimeTosho',
-      name: `${cleanTitle.slice(0, 72) || `Episode ${epNum ?? ''}`}.${ext}`,
-      label: cleanTitle.slice(0, 90) || 'AnimeTosho subtitle',
+      name: `${cleanTitle.slice(0, 140) || `Episode ${epNum ?? ''}`}.${ext}`,
+      label: cleanTitle.slice(0, 220) || 'AnimeTosho subtitle',
+      format: ext.toUpperCase(),
       lang: spec.canonical,
       langTag: spec.tag,
       url,
@@ -359,13 +373,15 @@ export function normalizeJimakuFiles (files = [], episode = null) {
       new RegExp(`(?:^|[^0-9])0?${epNum}(?:[^0-9]|$)`).test(name) ||
       (epPad && name.includes(epPad))
     )
+    const ext = (name.match(PLAIN_SUB_EXT_RX)?.[1] || 'srt').toUpperCase()
     out.push({
       id: `jimaku:${name}`,
       source: 'Jimaku',
       name,
       label: name,
+      format: ext,
       lang: 'jpn',
-      langTag: 'JP',
+      langTag: 'JA',
       url,
       size: Number(f?.size) || 0,
       matchesEp
@@ -405,8 +421,9 @@ export function parseOpenSubtitlesV3 (payload, { preferredLang = 'eng', episode 
     const entry = {
       id: `opensubtitles:${item.id || seen.size}`,
       source: 'OpenSubtitles',
-      name: `${baseLabel.slice(0, 72) || `Episode ${episode ?? ''}`}.${ext}`,
-      label: baseLabel.slice(0, 90),
+      name: `${baseLabel.slice(0, 140) || `Episode ${episode ?? ''}`}.${ext}`,
+      label: baseLabel.slice(0, 220),
+      format: ext.toUpperCase(),
       lang: spec.canonical,
       langTag: spec.tag,
       url,
@@ -480,8 +497,9 @@ export function parseSubdlResults (payload, { preferredLang = 'eng', episode = n
     out.push({
       id: `subdl:${sub.n_id || i}`,
       source: 'SubDL',
-      name: `${cleanLabel.slice(0, 72) || `Episode ${epNum ?? ''}`}.${ext}`,
-      label: cleanLabel.slice(0, 90),
+      name: `${cleanLabel.slice(0, 140) || `Episode ${epNum ?? ''}`}.${ext}`,
+      label: cleanLabel.slice(0, 220),
+      format: ext.toUpperCase(),
       lang: spec.canonical,
       langTag: spec.tag,
       url,

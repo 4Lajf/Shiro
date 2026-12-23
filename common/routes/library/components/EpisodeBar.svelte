@@ -2,6 +2,7 @@
   import { tick } from 'svelte'
   import { Plus, Minus } from 'lucide-svelte'
   import { SUPPORTS } from '@/modules/support.js'
+  import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { barWidths, episodeBarDiskRuns, episodeBarSlots, pixelCells, resolveBarTotal } from '@/modules/library/episodeMath.js'
 
   // Past this many episodes a cell per episode gets too thin to read; the strip then draws merged on-disk runs.
@@ -10,8 +11,10 @@
   const CELL_GAP = 0.12
 
   export let watched = 0
-  /** Episode numbers available on disk or via torrent. */
+  /** Episode numbers available on disk, via torrent, or on a paired remote server. */
   export let availableEpisodes = []
+  /** Show the second availability lane under the watched bar (always on PC/Phone; on TV whenever a paired remote server is active or episodes are available). */
+  export let showDiskLane = !SUPPORTS.isTV
   export let aired = 0
   export let total = 0
   /** Optional pre-measured strip width in CSS px from the parent list's single ResizeObserver. */
@@ -101,7 +104,7 @@
   <button
     type='button'
     bind:this={decBtnEl}
-    class='ui-btn ui-btn-ghost ui-btn-icon flex-shrink-0 ep-btn'
+    class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0 ep-btn'
     disabled={!decAllowed}
     aria-label='Decrease progress'
     on:click={(e) => bump(e, -1)}
@@ -113,12 +116,12 @@
     <!-- Two lanes (owner 2026-11-02: "track what was watched and what is on disk"): one tall watched bar, and under it a thin
          strip with one cell per episode, filled where that episode is on disk, so missing episodes show as gaps
          (owner 2026-11-03: "one progress bar but tall ... the second progress bar smaller but visible"). -->
-    <div class='bar-track w-full' role='img' aria-label='Episode progress' title={SUPPORTS.isTV ? undefined : barTip}>
+    <div class='bar-track w-full' role='img' aria-label='Episode progress' tabindex={SUPPORTS.isTV ? undefined : 0} use:hoverTip={SUPPORTS.isTV ? '' : barTip}>
       <div class='lane lane-main position-relative w-full overflow-hidden'>
         <div class='bar-fill bar-aired position-absolute top-0 left-0 h-full' style='width: {airedPct}%'></div>
         <div class='bar-fill bar-watched position-absolute top-0 left-0 h-full' style='width: {watchedPct}%'></div>
       </div>
-      {#if !SUPPORTS.isTV}
+      {#if showDiskLane || hasAvailable}
         {#if segmented}
           <!-- One drawing scaled to the width, so every cell is the same width: boxes laid out in whole pixels came out a pixel
                apart on long series (owner 2026-11-09: "In longer series the section are not equeal"). -->
@@ -154,7 +157,7 @@
   <button
     type='button'
     bind:this={incBtnEl}
-    class='ui-btn ui-btn-ghost ui-btn-icon flex-shrink-0 ep-btn'
+    class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0 ep-btn'
     disabled={!incAllowed}
     aria-label='Increase progress'
     on:click={(e) => bump(e, 1)}
@@ -171,47 +174,28 @@
   /* Hidden with visibility, not opacity: the theme's `.btn:disabled { opacity: 0.3 !important }` would show a disabled
      button on every idle row. Shown on the hovered, selected or focused row (disabled ones at the theme's 0.3). */
   .ep-btn {
-    width: 2.6rem;
-    height: 2.6rem;
-    min-height: 0;
-    padding: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-light);
-    color: hsla(var(--white-color-hsl), 0.85);
-    transition: background-color 0.14s ease, color 0.14s ease;
+    --ui-btn-height: 2.6rem;
     visibility: hidden;
-  }
-  @media (hover: hover) {
-    .ep-btn:not(:disabled):hover {
-      background: var(--gray-color-light);
-      color: hsl(var(--white-color-hsl));
-    }
   }
   :global(.library-row:hover) .ep-btn,
   :global(.library-row.selected) .ep-btn,
   :global(.library-row:focus-within) .ep-btn {
     visibility: visible;
   }
-  .ep-btn:disabled {
-    cursor: default;
-  }
   /* A touch screen: the minus and plus are a finger's size, on the same row beside the bar (they were 22 pixels square on
      a phone; review of 3 Dec). The app's button height, as 3.6rem was still 31 pixels (review of 4 Dec). */
   @media (pointer: coarse) {
     .ep-btn {
-      width: var(--button-height);
-      height: var(--button-height);
+      --ui-btn-height: var(--button-height);
     }
   }
   /* A TV: the minus and plus were 25 pixels square, the smallest stops for the remote's focus (review of 4 Dec). */
   :global(:root.tv) .ep-btn {
-    width: 3.2rem;
-    height: 3.2rem;
+    --ui-btn-height: 3.2rem;
   }
   @media (hover: none) and (pointer: none) {
     .ep-btn {
-      width: 3.2rem;
-      height: 3.2rem;
+      --ui-btn-height: 3.2rem;
     }
   }
   /* Solid colours on a visible track, so the bar stands off the dark row (owner 2026-11-02: it was "blending in to the background"). */

@@ -8,6 +8,7 @@
   import { REMOTE_HOST, ANDROID } from '@/modules/bridge.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
+  import { hoverTip } from '@/modules/lib/hoverTip.js'
   import {
     remoteHostStatus,
     refreshRemoteHostStatus,
@@ -29,6 +30,7 @@
     discoverRemoteServers,
     syncRemoteProfile,
     wakeRemotePc,
+    wakeRemoteApp,
     deriveWolRelayToken,
     autoDetectRemoteServer,
     signInJellyfinServer
@@ -75,8 +77,8 @@
       case 'plex': return 'Address of your Plex Media Server (usually port 32400).'
       case 'webdav': return 'URL of your NAS WebDAV anime folder (works with Synology, QNAP, TrueNAS, Nextcloud, AList, rclone).'
       case 'http-index': return 'URL of an HTTP/HTTPS directory listing containing your anime files (Nginx, Caddy, Apache, rclone).'
-      case 'custom': return 'Base URL of your custom Shiru server.'
-      default: return 'Address of your Shiru PC or media server.'
+      case 'custom':
+      default: return ''
     }
   }
 
@@ -217,6 +219,35 @@
       if (res?.error) toast.error('Could not update server', { description: res.error })
     } finally {
       hostBusy = false
+    }
+  }
+
+  async function toggleStandbyHelper (e) {
+    if (hostBusy) return
+    const next = Boolean(e?.currentTarget?.checked)
+    hostBusy = true
+    try {
+      const res = await configureRemoteHost({
+        enabled: true,
+        port: hostPort,
+        exposeMode: hostExpose,
+        serverName: hostName,
+        standbyEnabled: next
+      })
+      if (res?.error) toast.error('Could not update standby helper', { description: res.error })
+    } finally {
+      hostBusy = false
+    }
+  }
+
+  let startingRemoteApp = false
+  async function handleStartRemoteApp () {
+    if (startingRemoteApp) return
+    startingRemoteApp = true
+    try {
+      await wakeRemoteApp({ quiet: false, waitForReady: true })
+    } finally {
+      startingRemoteApp = false
     }
   }
   $: pairRemainingSec = host?.pairing?.expiresAt ? Math.max(0, Math.ceil((host.pairing.expiresAt - nowTick) / 1000)) : 0
@@ -543,6 +574,10 @@
         toast.success('Connected', {
           description: `${res.data?.serverName || 'Remote server'} · ${count} saved episode${count === 1 ? '' : 's'}`
         })
+      } else if (res.standby) {
+        toast.info(`${res.data?.serverName || 'PC'} is online`, {
+          description: 'Shiru is closed on PC. Tap Start Shiru on PC to open it.'
+        })
       } else if (res.away) {
         toast.info('Not on home Wi-Fi', { description: res.error })
       } else {
@@ -604,7 +639,23 @@
   </SettingCard>
 
   {#if host?.config?.enabled}
-    <SettingCard title='Network access' description='Home network lets any TV on your Wi-Fi or LAN connect. Tailscale limits access to your Tailnet.'>
+    <SettingCard
+      title='Standby wake helper'
+      description={`Keeps a lightweight background helper running when Shiru is closed so phones and TVs see this PC is online and can start Shiru remotely.${host?.standbyAlive ? ' Active.' : ''}`}
+    >
+      <div class='custom-switch fit-content'>
+        <input
+          type='checkbox'
+          id='remote-host-standby-enabled'
+          checked={host?.config?.standbyEnabled !== false}
+          disabled={hostBusy}
+          on:change={toggleStandbyHelper}
+        />
+        <label for='remote-host-standby-enabled'>{host?.config?.standbyEnabled !== false ? 'On' : 'Off'}</label>
+      </div>
+    </SettingCard>
+
+    <SettingCard title='Network access' description='Home network lets any TV on your Wi-Fi or LAN connect. Tailscale limits access to your Tailscale devices.'>
       <SelectMenu
         variant='control'
         class='bg-dark mw-220 w-220'
@@ -714,7 +765,7 @@
         <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' aria-label='Copy access token' on:click={() => markCopied('token', host.token, 'access token')}>
           {#if copiedKey === 'token'}<Check size='1.5rem' />{:else}<Copy size='1.5rem' />{/if}
         </button>
-        <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' title='Regenerate token' aria-label='Regenerate access token' disabled={hostBusy} on:click={rotateHostToken}>
+        <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' use:hoverTip={'Regenerate access token'} aria-label='Regenerate access token' disabled={hostBusy} on:click={rotateHostToken}>
           <RefreshCw size='1.5rem' />
         </button>
       </div>
@@ -882,12 +933,12 @@
         on:blur={commitServerUrls}
         on:keydown={(e) => { if (e.key === 'Enter') commitServerUrls() }}
       />
-      <div class={settings.remoteServer.mode === 'pc' ? 'btn-pair' : 'control-stack'}>
+      <div class={settings.remoteServer.mode === 'pc' && !SUPPORTS.isWebOS ? 'btn-pair' : 'control-stack'}>
         <button type='button' class='ui-btn ui-btn-quiet mw-0' disabled={detectingBusy || !urlDraft.trim()} on:click={handleAutoDetect}>
           <RefreshCw size='1.45rem' class='flex-shrink-0' />
           <span class='text-truncate'>{detectingBusy ? 'Detecting…' : 'Auto-detect'}</span>
         </button>
-        {#if settings.remoteServer.mode === 'pc'}
+        {#if settings.remoteServer.mode === 'pc' && !SUPPORTS.isWebOS}
           <button type='button' class='ui-btn ui-btn-quiet mw-0' disabled={discoveringBusy} on:click={handleDiscover}>
             <Wifi size='1.45rem' class='flex-shrink-0' />
             <span class='text-truncate'>{discoveringBusy ? 'Searching…' : 'Find on Wi-Fi'}</span>
@@ -903,7 +954,7 @@
               on:click={() => selectDiscoveredServer(srv)}
             >
               <span>{srv.serverName}</span>
-              <span class='text-muted ml-5'>{srv.url.replace(/^https?:\/\//, '')}</span>
+              <span class='discovered-chip-url'>{srv.url.replace(/^https?:\/\//, '')}</span>
             </button>
           {/each}
         </div>
@@ -985,7 +1036,7 @@
       </SettingCard>
     {/if}
 
-    {#if SUPPORTS.isTV}
+    {#if SUPPORTS.isTV && !SUPPORTS.isWebOS}
       <SettingCard
         title='Act as Wake-on-LAN relay for PC'
         description='Lets your phone wake your PC over Tailscale through this TV while the TV is awake or in quick standby. Built-in smart TVs may pause apps during long deep standby.'
@@ -995,7 +1046,7 @@
           <input type='checkbox' id='tv-wol-relay' checked={Boolean(tvRelayStatus.running)} disabled={tvRelayBusy || !settings.remoteServer.token} on:change={toggleTvWolRelay} />
           <label for='tv-wol-relay'>{tvRelayStatus.running ? 'On' : 'Off'}</label>
         </div>
-        <div slot='below' class='wol-panel d-flex flex-wrap align-items-center justify-content-between gap-10 font-size-12 text-muted'>
+        <div slot='below' class='wol-panel d-flex flex-wrap align-items-center justify-content-between gap-10 font-size-13 text-muted'>
           {#if tvRelayStatus.relayUrl}
             <span>Relay URL: <code>{tvRelayStatus.relayUrl}</code></span>
             <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={() => markCopied('tvRelay', tvRelayStatus.relayUrl, 'TV relay URL')}>
@@ -1133,7 +1184,14 @@
     </SettingCard>
   {/if}
 
-  <SettingCard title='Connection' description={clientState.status === 'connected' ? `Connected to ${clientState.serverName || 'remote server'} · ${clientState.counts.episodes} saved episode${clientState.counts.episodes === 1 ? '' : 's'}${clientState.counts.activeDownloads ? ` · ${clientState.counts.activeDownloads} downloading` : ''}.` : (clientState.error || '')}>
+  <SettingCard
+    title='Connection'
+    description={clientState.status === 'connected'
+      ? `Connected to ${clientState.serverName || 'remote server'} · ${clientState.counts.episodes} saved episode${clientState.counts.episodes === 1 ? '' : 's'}${clientState.counts.activeDownloads ? ` · ${clientState.counts.activeDownloads} downloading` : ''}.`
+      : (clientState.status === 'standby'
+          ? `${clientState.serverName || 'PC'} is online · Shiru is closed.`
+          : (clientState.error || ''))}
+  >
     <div class='control-stack'>
       <div class='btn-pair'>
         <button type='button' class='ui-btn ui-btn-primary' disabled={testingBusy} on:click={handleTest}>
@@ -1145,7 +1203,12 @@
           <span>{refreshingBusy ? 'Refreshing…' : 'Refresh'}</span>
         </button>
       </div>
-      {#if isCompanion && clientState.status === 'error' && ((normalizeMacAddress(settings.remoteServer.mac) && $remoteServerNetworkAccess.canLocalLanWol) || (normalizeWakeUrl(settings.remoteServer.wakeUrl) && $remoteServerNetworkAccess.canRemoteWake))}
+      {#if isCompanion && clientState.status === 'standby'}
+        <button type='button' class='ui-btn ui-btn-primary' disabled={startingRemoteApp} on:click={handleStartRemoteApp}>
+          <Power size='1.5rem' />
+          <span>{startingRemoteApp ? 'Starting Shiru…' : 'Start Shiru on PC'}</span>
+        </button>
+      {:else if isCompanion && clientState.status === 'error' && ((normalizeMacAddress(settings.remoteServer.mac) && $remoteServerNetworkAccess.canLocalLanWol) || (normalizeWakeUrl(settings.remoteServer.wakeUrl) && $remoteServerNetworkAccess.canRemoteWake))}
         <button type='button' class='ui-btn ui-btn-primary' disabled={wakingBusy} on:click={handleWakePc}>
           <Power size='1.5rem' />
           <span>{wakingBusy ? 'Waking…' : 'Wake PC'}</span>
@@ -1198,6 +1261,7 @@
       </div>
     </SettingCard>
 
+    {#if !(REMOTE_HOST.supported && !SUPPORTS.isAndroid && host?.config?.enabled)}
     <SettingCard title='Sync settings across paired devices' description='Keeps viewing languages, quality, player preferences, and theme synced with your paired devices. Machine folders and passwords stay local.'>
       <div class='custom-switch fit-content'>
         <input
@@ -1209,8 +1273,9 @@
         <label for='remote-sync-settings'>{settings.remoteServer.syncSettings ? 'On' : 'Off'}</label>
       </div>
     </SettingCard>
+    {/if}
 
-    <SettingCard title='Notify when new episodes finish on PC' description='Shows a notification on this device when your PC finishes downloading a new episode.'>
+    <SettingCard title='Notify when new episodes finish on PC'>
       <div class='custom-switch fit-content'>
         <input type='checkbox' id='remote-notify-new' bind:checked={settings.remoteNotifyNewEpisodes} />
         <label for='remote-notify-new'>{settings.remoteNotifyNewEpisodes ? 'On' : 'Off'}</label>
@@ -1247,7 +1312,7 @@
         />
       </div>
     </SettingCard>
-    <SettingCard title='Auto-delete watched offline episodes' description='Removes episodes saved to this phone once you finish watching them.'>
+    <SettingCard title='Auto-delete watched offline episodes'>
       <div class='custom-switch fit-content'>
         <input type='checkbox' id='offline-auto-delete' bind:checked={settings.autoDeleteOfflineWatched} />
         <label for='offline-auto-delete'>{settings.autoDeleteOfflineWatched ? 'On' : 'Off'}</label>
@@ -1363,6 +1428,7 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     letter-spacing: 0.18em;
     text-align: center;
+    font-variant-numeric: tabular-nums;
   }
   .pairing-qr-row {
     display: flex;
@@ -1382,6 +1448,19 @@
   .discovered-chip {
     display: inline-flex;
     align-items: center;
+  }
+  .discovered-chip-url {
+    opacity: 0.72;
+    font-weight: 500;
+  }
+  @media (hover: hover) {
+    .discovered-chip:hover .discovered-chip-url {
+      opacity: 0.92;
+    }
+  }
+  :global(:root.tv) .discovered-chip:focus .discovered-chip-url,
+  :global(:root.gamepad-nav) .discovered-chip:focus .discovered-chip-url {
+    opacity: 0.85;
   }
   .wol-status-chip {
     display: inline-flex;

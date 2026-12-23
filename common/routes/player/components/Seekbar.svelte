@@ -40,19 +40,34 @@
 
   $: if (focused && !pointerHover && !seeking) {
     seek = progress
-    thumbnail = ''
-    thumbnailRequestId++
   }
-  $: if (getThumbnail && (!focused || pointerHover || seeking)) fetchThumbnail(seek)
+  $: if (getThumbnail && (pointerHover || seeking || focused)) fetchThumbnail(seek)
   $: processedChapters = getAndProcessChapters(chapters, length)
 
   /**
+   * Classify a chapter title for distinct timeline segment coloring (OP/Opening, ED/Outro/Credits,
+   * Recap/Prologue, Preview, or standard story segment).
+   *
+   * @param {string} text
+   * @returns {'opening' | 'ending' | 'recap' | 'preview' | 'normal'}
+   */
+  function getChapterKind (text) {
+    const t = String(text || '').trim()
+    if (!t) return 'normal'
+    if (/^(?:op|ncop)(?:\s*\d*)?$|\bopening\b|\bintro\b|\btheme\b|\btitle\b/i.test(t)) return 'opening'
+    if (/^(?:ed|nced)(?:\s*\d*)?$|\bending\b|\boutro\b|\bcredits\b/i.test(t)) return 'ending'
+    if (/\brecap\b|\bpreviously\b|\bprologue\b/i.test(t)) return 'recap'
+    if (/\bpreview\b|^pv$|\bnext\s*episode\b/i.test(t)) return 'preview'
+    return 'normal'
+  }
+
+  /**
    * Filters out negligibly small chapters, then normalizes sizes to sum to 100 %
-   * and annotates each chapter with a cumulative `offset` and `scale` factor.
+   * and annotates each chapter with a cumulative `offset`, `scale`, and semantic `kind`.
    *
    * @param {{ size: number, text: string }[]} chapters
    * @param {number} length Total media length in seconds (0 = unknown).
-   * @returns {{ size: number, text: string, offset: number, scale: number }[]}
+   * @returns {{ size: number, text: string, offset: number, scale: number, kind: string }[]}
    */
   function getAndProcessChapters(chapters, length) {
     if (!chapters?.length) return []
@@ -62,7 +77,7 @@
     let offset = 0
     return filtered.map(({ size, text }) => {
       const normalizedSize = (size / total) * 100
-      const chapter = { size: normalizedSize, text, offset, scale: 100 / normalizedSize }
+      const chapter = { size: normalizedSize, text, offset, scale: 100 / normalizedSize, kind: getChapterKind(text) }
       offset += normalizedSize
       return chapter
     })
@@ -173,12 +188,12 @@
     on:focus={() => { if (!document?.documentElement?.classList?.contains('tv')) return; focused = true; if (!pointerHover && !seeking) seek = progress }}
     on:blur={() => { if (!focused) return; focused = false; if (!pointerHover && !seeking) seek = 0 }}
     style:--accent={accentColor}>
-  {#each processedChapters as { size, offset, scale }, index (offset)}
+  {#each processedChapters as { size, offset, scale, kind }, index (offset)}
     {@const seekPercent = clamp((seek - offset) * scale)}
     {@const isFirst = index === 0}
     {@const isLast = index === processedChapters.length - 1}
     <div style:width='{size}%' class='chapter-wrapper position-relative d-flex align-items-end overflow-hidden h-25px'>
-      <div class='chapter position-absolute d-flex align-items-center w-full left-0 overflow-hidden' class:active={seekPercent > 0 && seekPercent < 100}>
+      <div class='chapter position-absolute d-flex align-items-center w-full left-0 overflow-hidden chapter-kind-{kind}' class:active={seekPercent > 0 && seekPercent < 100}>
         <div class='base-bar w-full' class:rounded-left={isFirst} class:rounded-right={isLast} />
         <div class='base-bar buffered' class:rounded-left={isFirst} class:rounded-right={isLast} style:width='{clamp((buffer - offset) * scale)}%' />
         <div class='base-bar hovered' class:rounded-left={isFirst} class:rounded-right={isLast} style:width='{seekPercent}%' />
@@ -198,14 +213,16 @@
   <div class='thumb-container position-absolute d-flex justify-content-center align-items-center pointer-events-none' style:left='{progress}%'>
     <div class='thumb position-absolute rounded-circle' class:active={isThumbActive(progress, seek)} />
   </div>
-  <div class='hover-container position-absolute d-flex justify-content-center align-items-center pointer-events-none text-nowrap' style:--progress='{seek}%' style:--padding={getThumbnail && thumbnail ? '13rem' : '3rem'} aria-hidden='true'>
+  <div class='hover-container position-absolute d-flex justify-content-center align-items-center pointer-events-none text-nowrap' style:--progress='{seek}%' style:--padding={getThumbnail && thumbnail ? '13rem' : '3.6rem'} aria-hidden='true'>
     <div class='tooltip-inner position-absolute d-flex flex-column align-items-center'>
-      <div class='font-size-16 text-break-word wm-250 text-truncate'>{getChapterTitleAtPosition(seek) || ''}</div>
+      {#if getChapterTitleAtPosition(seek)}
+        <div class='tooltip-chapter text-truncate'>{getChapterTitleAtPosition(seek)}</div>
+      {/if}
       {#if getThumbnail && thumbnail}
-        <img class='thumbnail w-250' src={thumbnail} alt='Preview thumbnail'/>
+        <img class='thumbnail' src={thumbnail} alt='Preview thumbnail'/>
       {/if}
       {#if length}
-        <div class='font-size-18 text-break-word wm-250 text-truncate'>{toTS(length * (seek / 100))}</div>
+        <div class='tooltip-time'>{toTS(length * (seek / 100))}</div>
       {/if}
     </div>
   </div>
@@ -245,60 +262,158 @@
     touch-action: none;
     -webkit-touch-callout: none;
     -webkit-tap-highlight-color: transparent;
-    gap: 2px;
+    gap: 3px;
   }
   .seekbar:active {
     cursor: grabbing;
   }
   .base-bar {
-    background: hsla(var(--gray-color-hsl), .2);
+    background: hsla(var(--white-color-hsl), 0.22);
+  }
+  .base-bar.buffered {
+    background: hsla(var(--white-color-hsl), 0.36);
+  }
+  .base-bar.hovered {
+    background: hsla(var(--white-color-hsl), 0.52);
   }
   .progress-bar {
     background-color: var(--accent);
   }
+  /* Colored chapter zones on the timeline (OP/Intro blue, ED/Outro/Credits red, Recap/Prologue amber, Preview violet) so structure is readable at a glance. */
+  .chapter-kind-opening .base-bar {
+    background: hsla(var(--tertiary-color-hsl), 0.44);
+  }
+  .chapter-kind-opening .base-bar.buffered {
+    background: hsla(var(--tertiary-color-hsl), 0.6);
+  }
+  .chapter-kind-opening .base-bar.hovered {
+    background: hsla(var(--tertiary-color-hsl), 0.8);
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .chapter-kind-opening .base-bar {
+      background: color-mix(in srgb, var(--current-color) 44%, transparent);
+    }
+    .chapter-kind-opening .base-bar.buffered {
+      background: color-mix(in srgb, var(--current-color) 60%, transparent);
+    }
+    .chapter-kind-opening .base-bar.hovered {
+      background: color-mix(in srgb, var(--current-color) 80%, transparent);
+    }
+  }
+  .chapter-kind-opening .progress-bar {
+    background-color: var(--current-color);
+  }
+  .chapter-kind-ending .base-bar {
+    background: hsla(var(--danger-fill-hsl), 0.44);
+  }
+  .chapter-kind-ending .base-bar.buffered {
+    background: hsla(var(--danger-fill-hsl), 0.6);
+  }
+  .chapter-kind-ending .base-bar.hovered {
+    background: hsla(var(--danger-fill-hsl), 0.8);
+  }
+  .chapter-kind-ending .progress-bar {
+    background-color: hsl(var(--danger-fill-hsl));
+  }
+  .chapter-kind-recap .base-bar {
+    background: hsla(var(--warning-color-hsl), 0.38);
+  }
+  .chapter-kind-recap .base-bar.buffered {
+    background: hsla(var(--warning-color-hsl), 0.52);
+  }
+  .chapter-kind-recap .base-bar.hovered {
+    background: hsla(var(--warning-color-hsl), 0.74);
+  }
+  .chapter-kind-recap .progress-bar {
+    background-color: hsl(var(--warning-color-hsl));
+  }
+  .chapter-kind-preview .base-bar {
+    background: hsla(var(--white-color-hsl), 0.36);
+  }
+  .chapter-kind-preview .base-bar.buffered {
+    background: hsla(var(--white-color-hsl), 0.5);
+  }
+  .chapter-kind-preview .base-bar.hovered {
+    background: hsla(var(--white-color-hsl), 0.72);
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .chapter-kind-preview .base-bar {
+      background: color-mix(in srgb, var(--notify-color) 36%, transparent);
+    }
+    .chapter-kind-preview .base-bar.buffered {
+      background: color-mix(in srgb, var(--notify-color) 50%, transparent);
+    }
+    .chapter-kind-preview .base-bar.hovered {
+      background: color-mix(in srgb, var(--notify-color) 72%, transparent);
+    }
+  }
+  .chapter-kind-preview .progress-bar {
+    background-color: var(--notify-color);
+  }
+  .rounded-left {
+    border-top-left-radius: 999px;
+    border-bottom-left-radius: 999px;
+  }
+  .rounded-right {
+    border-top-right-radius: 999px;
+    border-bottom-right-radius: 999px;
+  }
 
   .chapter {
-    height: 10px;
+    height: 14px;
   }
   .chapter div {
-    height: 3px;
+    height: 5px;
     position: absolute;
-    transition: height .08s linear, filter .08s linear;
+    transition: height .1s ease, filter .1s ease;
   }
 
-  .seekbar:not(.chapters):hover .chapter div,
+  @media (hover: hover) {
+    .seekbar:not(.chapters):hover .chapter div {
+      height: 9px;
+      filter: brightness(115%);
+    }
+  }
   .seekbar:not(.chapters):focus-visible .chapter div {
-    height: 7px;
-    filter: brightness(120%);
+    height: 9px;
+    filter: brightness(115%);
   }
   .chapter.active div {
-    height: 7px;
-    filter: brightness(120%);
+    height: 9px;
+    filter: brightness(115%);
   }
   .seekbar:active .chapter div {
-    filter: brightness(80%);
+    filter: brightness(90%);
   }
 
   .thumb-container {
-    bottom: 5px;
+    bottom: 7px;
   }
   .thumb {
-    width: 17px;
-    height: 17px;
-    background: var(--accent);
+    width: 14px;
+    height: 14px;
+    background: hsl(var(--white-color-hsl));
+    box-shadow: 0 1px 6px hsla(var(--black-color-hsl), 0.6);
     transform: scale(0);
     transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), filter 0.1s ease;
   }
-  .seekbar:hover .thumb,
+  @media (hover: hover) {
+    .seekbar:hover .thumb {
+      transform: scale(0.72);
+    }
+    .seekbar:hover .thumb.active,
+    .seekbar:not(.chapters):hover .thumb {
+      transform: scale(1);
+      filter: brightness(120%);
+    }
+  }
   .seekbar:active .thumb {
     transform: scale(0.72);
   }
   .seekbar:focus-visible .thumb {
     transform: scale(0.72);
   }
-  .seekbar:hover .thumb.active,
   .seekbar:active .thumb.active,
-  .seekbar:not(.chapters):hover .thumb,
   .seekbar:not(.chapters):active .thumb {
     transform: scale(1);
     filter: brightness(120%);
@@ -325,40 +440,46 @@
     }
   }
   .tooltip-inner {
-    gap: 3px;
-    bottom: 25px;
+    gap: 0.45rem;
+    bottom: 2.6rem;
   }
-  .tooltip-inner div {
-    background: hsla(var(--black-color-hsl), .45);
-    backdrop-filter: blur(16px) saturate(160%);
-    -webkit-backdrop-filter: blur(16px) saturate(160%);
-    padding: 0 6px;
-    border-radius: 6px;
+  .tooltip-chapter {
+    max-width: 24rem;
+    font-size: 1.25rem;
+    font-weight: 700;
+    line-height: 1.2;
+    color: hsl(var(--white-color-hsl));
+    text-shadow: 0 1px 6px hsla(var(--black-color-hsl), 0.9);
+    background: hsla(var(--dark-color-hsl), 0.86);
+    padding: 0.25rem 0.75rem;
+    border-radius: var(--base-border-radius, 0.4rem);
   }
-  .tooltip-inner div::before {
-    content: '';
-    position: absolute;
-    border-radius: inherit;
-    background: linear-gradient(to bottom, hsla(var(--gray-color-hsl), .08), hsla(var(--gray-color-hsl), .02));
-    pointer-events: none;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-  }
-  .tooltip-inner div:first-child {
-    padding-left: 6px;
-    border-radius: 6px;
+  .tooltip-time {
+    font-size: 1.3rem;
+    font-weight: 600;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+    color: hsl(var(--white-color-hsl));
+    background: hsla(var(--dark-color-hsl), 0.88);
+    padding: 0.22rem 0.7rem;
+    border-radius: var(--base-border-radius, 0.4rem);
   }
   .thumbnail {
-    border-radius: 8px;
-    border-top: 1px solid hsla(var(--gray-color-hsl), .4);
-    border-left: 1px solid hsla(var(--gray-color-hsl), .15);
-    border-right: 1px solid hsla(var(--gray-color-hsl), .05);
-    border-bottom: 1px solid hsla(var(--black-color-hsl), .2);
-    box-shadow: 0 4px 24px hsla(var(--black-color-hsl), .4);
+    width: 24rem;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    display: block;
+    border-radius: var(--media-radius, 0px);
+    border: 1px solid hsla(var(--white-color-hsl), 0.16);
+    box-shadow: 0 8px 26px hsla(var(--black-color-hsl), 0.65);
+    background: var(--black-color);
   }
-  /* Native Android TV Tier 6 Seekbar: zero rectangular box — thicken track, spotlight white thumb, show time bubble, no blur over video. */
+  @supports not (aspect-ratio: 1) {
+    .thumbnail {
+      height: 13.5rem;
+    }
+  }
+  /* Native Android TV Tier 6 Seekbar: zero rectangular box — thicken track, spotlight white thumb, show chapter + thumbnail + time bubble, no blur over video. */
   :global(:root.tv) .seekbar:focus,
   :global(:root.gamepad-nav) .seekbar:focus {
     outline: none !important;
@@ -366,31 +487,31 @@
     box-shadow: none !important;
   }
   :global(:root.tv) .chapter {
-    height: 1.4rem;
+    height: 1.8rem;
   }
   :global(:root.tv) .chapter div {
-    height: 0.45rem;
+    height: 0.6rem;
     transition: none;
   }
   :global(:root.tv) .seekbar:focus .chapter div,
   :global(:root.tv) .seekbar:focus .chapter.active div,
   :global(:root.gamepad-nav) .seekbar:focus .chapter div,
   :global(:root.gamepad-nav) .seekbar:focus .chapter.active div {
-    height: 0.9rem;
+    height: 1.05rem;
     filter: none;
   }
   :global(:root.tv) .thumb-container {
-    bottom: 0.7rem;
+    bottom: 0.9rem;
   }
   :global(:root.tv) .thumb {
-    width: 2.2rem !important;
-    height: 2.2rem !important;
-    transform: scale(0);
+    width: 1.8rem !important;
+    height: 1.8rem !important;
+    transform: scale(0.75);
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1));
   }
   :global(:root.tv) .seekbar:focus .thumb,
   :global(:root.gamepad-nav) .seekbar:focus .thumb {
-    transform: scale(1);
+    transform: scale(1.1);
     filter: none !important;
     background: var(--tv-surface-focus) !important;
     box-shadow: 0 0 0 0.25rem var(--tv-ink-focus), 0 0.4rem 1.4rem hsla(var(--black-color-hsl), 0.75) !important;
@@ -402,16 +523,15 @@
     transform: translate3d(0, 0, 0);
   }
   :global(:root.tv) .tooltip-inner {
-    bottom: 3rem;
+    bottom: 3.2rem;
   }
-  :global(:root.tv) .tooltip-inner div {
+  :global(:root.tv) .tooltip-chapter,
+  :global(:root.tv) .tooltip-time {
     background: var(--dark-color);
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-    padding: 0.25rem 0.9rem;
-    font-size: 1.35rem;
+    font-size: 1.4rem;
+    padding: 0.3rem 0.9rem;
   }
-  :global(:root.tv) .tooltip-inner div:empty {
-    display: none;
+  :global(:root.tv) .thumbnail {
+    width: 26rem;
   }
 </style>

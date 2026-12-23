@@ -106,7 +106,7 @@
   $: hostPick = hostPickStore ? $hostPickStore : null
   $: useOwnCopy = useOwnCopyStore ? $useOwnCopyStore : false
   $: transportLabel = transportMode === 'p2p'
-    ? 'Peer-to-peer fallback'
+    ? 'Direct connection'
     : transportMode === 'connecting'
       ? 'Connecting…'
       : 'Connected'
@@ -388,13 +388,13 @@
         <div class='ol-sub text-truncate' class:is-warn={transportMode !== 'server'}>{transportLabel}</div>
       </div>
       <div class='ol-head-actions'>
-        <button type='button' class='ol-icon-btn tv-focus-flat' title='Copy invite link' aria-label='Copy invite link' on:click={invite}>
+        <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon ol-icon-btn tv-focus-flat' title='Copy invite link' aria-label='Copy invite link' on:click={invite}>
           <Link2 size='1.5rem' />
         </button>
-        <button type='button' class='ol-icon-btn ol-icon-danger tv-focus-danger tv-focus-flat' title='Leave lobby' aria-label='Leave lobby' on:click={handleLeave}>
+        <button type='button' class='ui-btn ui-btn-danger-quiet ui-btn-icon ol-icon-btn tv-focus-danger tv-focus-flat' title='Leave lobby' aria-label='Leave lobby' on:click={handleLeave}>
           <DoorOpen size='1.5rem' />
         </button>
-        <button type='button' class='ol-icon-btn tv-focus-flat' title='Close panel' aria-label='Close panel' on:click={closePanel}>
+        <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon ol-icon-btn tv-focus-flat' title='Close panel' aria-label='Close panel' on:click={closePanel}>
           <X size='1.6rem' />
         </button>
       </div>
@@ -405,15 +405,15 @@
         <span>Members <span class='ol-count'>{peerCount}</span></span>
         <div class='ol-head-tools'>
           {#if !SUPPORTS.isAndroid}
-            <button type='button' class='ol-small-btn ol-share-btn tv-focus-flat' title='Open your own local video file and stay in sync' disabled={openingLocalFile} on:click={handleOpenOwnFile}>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ol-small-btn tv-focus-flat' title='Open your own local video file and stay in sync' disabled={openingLocalFile} on:click={handleOpenOwnFile}>
               <Film size='1.25rem' /><span>Own file</span>
             </button>
           {/if}
-          <button type='button' class='ol-small-btn ol-share-btn tv-focus-flat' class:is-active={libraryPickerOpen} title='Pick a local episode from your Library' on:click={() => { libraryPickerOpen = !libraryPickerOpen }}>
+          <button type='button' class='ui-btn ui-btn-sm ol-small-btn tv-focus-flat' class:ui-btn-primary={libraryPickerOpen} class:ui-btn-quiet={!libraryPickerOpen} title='Pick a local episode from your Library' on:click={() => { libraryPickerOpen = !libraryPickerOpen }}>
             <Library size='1.25rem' /><span>Library</span>
           </button>
           {#if canShareLocalFile}
-            <button type='button' class='ol-small-btn ol-share-btn tv-focus-flat' title={hasOpenLocalFile && directStatus.role !== 'host' ? 'Stream your currently open local file to guests' : 'Choose a local file to stream to guests'} on:click={handleHostShareClick}>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ol-small-btn tv-focus-flat' title={hasOpenLocalFile && directStatus.role !== 'host' ? 'Stream your currently open local file to guests' : 'Choose a local file to stream to guests'} on:click={handleHostShareClick}>
               <FolderOpen size='1.25rem' /><span>{hasOpenLocalFile && directStatus.role !== 'host' ? 'Share open' : 'Share'}</span>
             </button>
           {/if}
@@ -425,7 +425,7 @@
             <Search size='1.3rem' class='ol-lib-ico' aria-hidden='true' />
             <input
               type='text'
-              class='form-control ol-lib-input tv-focus-input'
+              class='ui-input ol-lib-input tv-focus-input'
               aria-label='Filter Library episodes'
               placeholder='Filter downloaded episodes…'
               bind:value={libraryQuery}
@@ -480,10 +480,10 @@
             </div>
             <div class='ol-member-actions'>
               {#if canMakeHost(peerId, hostChanges)}
-                <button type='button' class='ol-small-btn tv-focus-flat' on:click={() => client?.makeHost(client.memberIdOf(peerId))}>{MAKE_HOST}</button>
+                <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ol-small-btn tv-focus-flat' on:click={() => client?.makeHost(client.memberIdOf(peerId))}>{MAKE_HOST}</button>
               {/if}
               {#if !SUPPORTS.isTV && user?.name && (user?.avatar?.medium || user?.picture)}
-                <button type='button' class='ol-icon-btn ol-icon-sm tv-focus-flat' title='Open profile' aria-label='Open profile' on:click={() => openProfile(user)}>
+                <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon ol-icon-btn ol-icon-sm tv-focus-flat' title='Open profile' aria-label='Open profile' on:click={() => openProfile(user)}>
                   <ExternalLink size='1.35rem' />
                 </button>
               {/if}
@@ -504,19 +504,19 @@
           </div>
           <div class='ol-direct-actions'>
             {#if directStatus.role === 'host'}
-              <button type='button' class='ol-small-btn tv-focus-flat' on:click={stopDirectShareInLobby}>Stop</button>
+              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ol-small-btn tv-focus-flat' on:click={stopDirectShareInLobby}>Stop</button>
             {:else if directStatus.state === 'available'}
-              <button type='button' class='ol-small-btn ol-share-btn tv-focus-flat' on:click={switchToHostCopyInLobby}>
+              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ol-small-btn tv-focus-flat' on:click={switchToHostCopyInLobby}>
                 <Play size='1.2rem' /><span>Stream host</span>
               </button>
             {:else}
               {#if directStatus.state === 'failed'}
-                <button type='button' class='ol-small-btn ol-share-btn tv-focus-flat' on:click={retryDirectShareInLobby}>
+                <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ol-small-btn tv-focus-flat' on:click={retryDirectShareInLobby}>
                   <RefreshCcw size='1.2rem' /><span>Retry</span>
                 </button>
               {/if}
               {#if localMatchForHost}
-                <button type='button' class='ol-small-btn ol-share-btn tv-focus-flat' disabled={openingLocalFile} on:click={() => handleOpenCandidate(localMatchForHost.candidate)}>
+                <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ol-small-btn tv-focus-flat' disabled={openingLocalFile} on:click={() => handleOpenCandidate(localMatchForHost.candidate)}>
                   <Play size='1.2rem' /><span>Local copy</span>
                 </button>
               {/if}
@@ -541,7 +541,7 @@
             <div class='ol-direct-state is-ok'>Using your own copy</div>
           </div>
           <div class='ol-direct-actions'>
-            <button type='button' class='ol-small-btn ol-share-btn tv-focus-flat' on:click={switchToHostCopyInLobby}>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ol-small-btn tv-focus-flat' on:click={switchToHostCopyInLobby}>
               <Play size='1.2rem' /><span>Use host's copy</span>
             </button>
           </div>
@@ -557,7 +557,7 @@
             <div class='ol-direct-state is-ok'>Matching local copy found</div>
           </div>
           <div class='ol-direct-actions'>
-            <button type='button' class='ol-small-btn ol-share-btn tv-focus-flat' disabled={openingLocalFile} on:click={() => handleOpenCandidate(localMatchForHost.candidate)}>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ol-small-btn tv-focus-flat' disabled={openingLocalFile} on:click={() => handleOpenCandidate(localMatchForHost.candidate)}>
               <Play size='1.2rem' /><span>Use local</span>
             </button>
           </div>
@@ -598,7 +598,7 @@
       {#if declined}
         <div class='ol-declined' role='status'>
           <span>{NOT_DOWNLOADED_LINE}{declined.name ? ` ${declined.name}` : ''}</span>
-          <button type='button' class='ol-small-btn tv-focus-flat' on:click={() => client?.downloadDeclined()}>{NOT_DOWNLOADED_BUTTON}</button>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ol-small-btn tv-focus-flat' on:click={() => client?.downloadDeclined()}>{NOT_DOWNLOADED_BUTTON}</button>
         </div>
       {/if}
     </div>
@@ -606,7 +606,7 @@
     <form class='ol-chat-form' on:submit|preventDefault={sendMessage}>
       <input
         type='text'
-        class='form-control ol-chat-input tv-focus-input'
+        class='ui-input ol-chat-input tv-focus-input'
         aria-label='Message lobby'
         bind:value={draft}
         maxlength='2048'
@@ -614,7 +614,7 @@
         placeholder='Message lobby…'
         on:keydown={onDraftKey}
       />
-      <button type='submit' class='form-control control pointer bg-dark-very-light ol-send-btn tv-focus-flat' class:is-ready={!!draft.trim()} title='Send' aria-label='Send' disabled={!draft.trim()}>
+      <button type='submit' class='ui-btn ui-btn-icon ol-send-btn tv-focus-flat' class:ui-btn-primary={!!draft.trim()} class:ui-btn-quiet={!draft.trim()} title='Send' aria-label='Send' disabled={!draft.trim()}>
         <SendHorizontal size='1.5rem' />
       </button>
     </form>
@@ -655,10 +655,6 @@
       border-top: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
       padding-top: 0;
     }
-  }
-  .ol-panel :global(button:hover),
-  .ol-panel :global(input:hover) {
-    scale: 1 !important;
   }
 
   .ol-head {
@@ -711,31 +707,10 @@
     flex-shrink: 0;
   }
   .ol-icon-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 3rem;
-    height: 3rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.72);
-    cursor: pointer;
-    transition: background-color 0.12s ease, color 0.12s ease;
+    --ui-btn-height: 3rem;
   }
   .ol-icon-btn.ol-icon-sm {
-    width: 2.8rem;
-    height: 2.8rem;
-  }
-  @media (hover: hover) {
-    .ol-icon-btn:hover {
-      background: hsla(var(--white-color-hsl), 0.08);
-      color: hsl(var(--white-color-hsl));
-    }
-    .ol-icon-btn.ol-icon-danger:hover {
-      background: var(--danger-surface-strong);
-      color: var(--danger-ink);
-    }
+    --ui-btn-height: 2.8rem;
   }
 
   .ol-section {
@@ -836,9 +811,6 @@
     flex-wrap: wrap;
     justify-content: flex-end;
   }
-  .ol-small-btn.is-active {
-    background: var(--gray-color-light);
-  }
   .ol-lib-picker {
     display: flex;
     flex-direction: column;
@@ -859,14 +831,9 @@
     pointer-events: none;
   }
   .ol-lib-input {
-    width: 100%;
-    height: 3.2rem;
+    --ui-input-height: 3.2rem;
     padding: 0 0.85rem 0 2.8rem;
     font-size: 1.25rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background-color: var(--dark-color) !important;
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.12) !important;
-    color: hsl(var(--white-color-hsl));
   }
   .ol-lib-list {
     max-height: 14rem;
@@ -898,6 +865,7 @@
     width: 100%;
     font-size: 1.22rem;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
   }
   .ol-lib-sub {
     width: 100%;
@@ -917,13 +885,19 @@
   .ol-chip {
     display: inline-block;
     padding: 0.2rem 0.55rem;
-    border-radius: 0.3rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     font-size: 1.1rem;
     font-weight: 600;
     line-height: 1.15;
-    background: hsla(var(--tertiary-color-hsl), 0.18);
-    color: var(--tertiary-color-very-light);
+    background: hsla(var(--white-color-hsl), 0.14);
+    color: var(--current-color);
     flex-shrink: 0;
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .ol-chip {
+      background: color-mix(in srgb, var(--current-color) 20%, transparent);
+      color: color-mix(in srgb, var(--current-color) 55%, hsl(var(--white-color-hsl)));
+    }
   }
   .ol-member-actions {
     display: flex;
@@ -932,20 +906,11 @@
     flex-shrink: 0;
   }
   .ol-small-btn {
-    height: 2.8rem;
-    padding: 0 0.85rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light);
-    color: hsl(var(--white-color-hsl));
-    font-size: 1.15rem;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .ol-share-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
+    --ui-btn-height: 2.8rem;
+    --ui-btn-px: 0.85rem;
+    --ui-btn-gap: 0.45rem;
+    --ui-btn-font-size: 1.15rem;
+    --ui-btn-font-weight: 600;
   }
   .ol-direct-box {
     display: flex;
@@ -975,6 +940,7 @@
   }
   .ol-direct-state {
     font-size: 1.15rem;
+    font-variant-numeric: tabular-nums;
     color: var(--warning-color);
   }
   .ol-direct-state.is-ok {
@@ -1009,11 +975,6 @@
     flex-shrink: 0;
     margin-top: 0.1rem;
     color: var(--warning-color);
-  }
-  @media (hover: hover) {
-    .ol-small-btn:hover {
-      background: var(--gray-color-light);
-    }
   }
 
   .ol-chat-log {
@@ -1110,47 +1071,14 @@
     flex-shrink: 0;
   }
   .ol-chat-input {
-    height: 3.6rem;
+    --ui-input-height: 3.6rem;
     flex: 1;
     min-width: 0;
     font-size: 1.3rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background-color: var(--dark-color) !important;
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.12) !important;
-    color: hsl(var(--white-color-hsl));
-  }
-  .ol-chat-input:focus {
-    border-color: hsla(var(--white-color-hsl), 0.3) !important;
   }
   .ol-send-btn {
-    width: 3.6rem;
-    height: 3.6rem;
-    padding: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    --ui-btn-height: 3.6rem;
     flex-shrink: 0;
-    background-color: var(--dark-color-very-light);
-    border: 0 !important;
-    color: hsla(var(--white-color-hsl), 0.72);
-    transition: background-color 0.14s ease, color 0.14s ease;
-  }
-  .ol-send-btn.is-ready {
-    background-color: var(--gray-color-light) !important;
-    color: hsl(var(--white-color-hsl)) !important;
-  }
-  .ol-send-btn:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  @media (hover: hover) {
-    :global(:root:not(.tv):not(.gamepad-nav)) .ol-send-btn:hover:not(:disabled) {
-      background-color: var(--gray-color-light) !important;
-      color: hsl(var(--white-color-hsl)) !important;
-    }
-    :global(:root:not(.tv):not(.gamepad-nav)) .ol-send-btn.is-ready:hover:not(:disabled) {
-      background-image: linear-gradient(hsla(var(--white-color-hsl), 0.1), hsla(var(--white-color-hsl), 0.1)) !important;
-    }
   }
 
   /* Android Phone (:root.phone:not(.tv)) touch ergonomics, landscape/portrait safe areas, and chat breathing room */
@@ -1189,30 +1117,28 @@
     }
   }
   :global(:root.phone:not(.tv)) .ol-icon-btn {
-    width: 40px;
-    height: 40px;
+    --ui-btn-height: 40px;
   }
   :global(:root.phone:not(.tv)) .ol-icon-btn.ol-icon-sm {
-    width: 36px;
-    height: 36px;
+    --ui-btn-height: 36px;
   }
   :global(:root.phone:not(.tv)) .ol-small-btn {
-    height: 36px;
-    padding: 0 12px;
-    font-size: 13px;
+    --ui-btn-height: 36px;
+    --ui-btn-px: 12px;
+    --ui-btn-font-size: 13px;
   }
   :global(:root.phone:not(.tv)) .ol-chat-form {
-    padding: 10px 12px max(10px, var(--safe-area-bottom, 0px));
+    padding: 10px 12px max(10px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
   }
   :global(:root.phone:not(.tv)) .ol-chat-input {
-    height: 42px !important;
-    min-height: 42px !important;
-    font-size: 16px !important;
+    --ui-input-height: 42px;
+    min-height: 42px;
+    font-size: 16px;
   }
   :global(:root.phone:not(.tv)) .ol-lib-input {
-    height: 38px !important;
-    min-height: 38px !important;
-    font-size: 15px !important;
+    --ui-input-height: 38px;
+    min-height: 38px;
+    font-size: 15px;
   }
   :global(:root.phone:not(.tv)) .ol-lib-row {
     min-height: 40px;
@@ -1241,9 +1167,7 @@
     font-size: 13.5px;
   }
   :global(:root.phone:not(.tv)) .ol-send-btn {
-    width: 42px;
-    height: 42px !important;
-    min-height: 42px !important;
+    --ui-btn-height: 42px;
   }
 
   /* Native Android TV layout override (focus styling comes from shared .tv-focus-* classes in common/styles/platforms.css). */

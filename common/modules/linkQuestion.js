@@ -13,7 +13,12 @@ function show (title, options = {}) {
   // `ending`: the sentence after the code, for a question that is not about a link from outside (the lobby's). `lead`: that
   // question's own first sentence in place of the name; `showCode`: false leaves the code out (the lobby's, by default).
   const { ending, lead, showCode, ...options2 } = rest
-  return toast(title, { ...options2, description: LinkQuestionText, componentProps: { name: name || '', fingerprint, ...(ending ? { ending } : {}), ...(lead ? { lead } : {}), ...(showCode === false ? { showCode: false } : {}) } })
+  const longText = String(name || '').length > 36 || String(lead || '').length > 48
+  const layoutClass = options2.action && options2.cancel
+    ? [...new Set([...String(options2.class || '').split(/\s+/).filter(Boolean), longText ? 'toast-stacked' : 'toast-pair'])].join(' ')
+    : options2.class
+  const levelType = options2.type || (options2.action && options2.cancel ? 'warning' : undefined)
+  return toast(title, { ...options2, ...(levelType ? { type: levelType } : {}), ...(layoutClass ? { class: layoutClass } : {}), description: LinkQuestionText, componentProps: { name: name || '', fingerprint, ...(ending ? { ending } : {}), ...(lead ? { lead } : {}), ...(showCode === false ? { showCode: false } : {}) } })
 }
 
 export const showLinkQuestion = Object.assign(show, { error: (title, options) => toast.error(title, options), dismiss: (id) => toast.dismiss(id) })

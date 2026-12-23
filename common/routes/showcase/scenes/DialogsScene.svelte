@@ -69,7 +69,7 @@
   <div class='h-full overflow-y-auto dialogs-body'>
     <div class='dialogs-grid'>
       {#each STATES as item (item.id)}
-        <button type='button' class='dialog-launch-card' class:active={state === item.id} on:click={() => open(item.id)}>
+        <button type='button' class='dialog-launch-card' data-focus-tier='row' class:active={state === item.id} on:click={() => open(item.id)}>
           <div class='dialog-launch-title'>{item.label}</div>
           <div class='dialog-launch-desc'>{item.desc}</div>
         </button>
@@ -106,12 +106,13 @@
     color: inherit;
     text-align: left;
     cursor: pointer;
-    scale: 1 !important;
     transform: none !important;
     transition: background-color 0.14s ease;
   }
-  .dialog-launch-card:hover {
-    background: var(--dark-color-very-light);
+  @media (hover: hover) {
+    .dialog-launch-card:hover {
+      background: var(--dark-color-very-light);
+    }
   }
   .dialog-launch-card.active {
     background: var(--gray-color-light);

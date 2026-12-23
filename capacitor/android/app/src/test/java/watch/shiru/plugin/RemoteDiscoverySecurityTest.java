@@ -4,8 +4,18 @@ import org.junit.Test;
 
 import java.net.Inet6Address;
 import java.net.InetAddress;
+import java.util.Collections;
+import java.util.List;
 
+import javax.net.ssl.SNIHostName;
+import javax.net.ssl.SNIServerName;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -99,5 +109,19 @@ public class RemoteDiscoverySecurityTest {
     assertFalse(RemoteDiscovery.isPublicAddress(null));
     assertTrue(RemoteDiscovery.isPublicAddress(InetAddress.getByName("2606:4700:4700::1111")));
     assertTrue(RemoteDiscovery.isPublicAddress(InetAddress.getByName("2001:4860:4860::8888")));
+  }
+
+  @Test
+  public void sniPinnedSocketPreservesHostnameAcrossParameterUpdates() throws Exception {
+    SSLSocket raw = (SSLSocket) SSLSocketFactory.getDefault().createSocket();
+    try (RemoteDiscovery.SniPinnedSSLSocket pinned = new RemoteDiscovery.SniPinnedSSLSocket(raw, "nyaa.si")) {
+      SSLParameters wiped = new SSLParameters();
+      wiped.setServerNames(Collections.emptyList());
+      pinned.setSSLParameters(wiped);
+      List<SNIServerName> names = pinned.getSSLParameters().getServerNames();
+      assertNotNull(names);
+      assertEquals(1, names.size());
+      assertEquals(new SNIHostName("nyaa.si"), names.get(0));
+    }
   }
 }

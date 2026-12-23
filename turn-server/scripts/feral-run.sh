@@ -1,19 +1,19 @@
 #!/bin/sh
 # Supervisor / cron-safe launcher for shiru-turn on Feral Hosting (no root required).
+# Enforces single-core affinity (GOMAXPROCS=1, taskset -c 0) and lowest CPU priority (nice -n 19)
+# so it can never exceed 1 core on a shared slot.
 #
 # Config file: ~/.config/shiru-turn/env
 #   TURN_SECRET="<shared-secret-matching-watch-worker>"
-#   TURN_PORT="34780"
+#   TURN_PORT="38478"
 #   TURN_MIN_PORT="49152"
 #   TURN_MAX_PORT="50152"
 #   TURN_MAX_MBPS="40"
 #   TURN_MAX_ALLOCS="64"
+#   TURN_MAX_PROCS="1"
+#   TURN_MEM_LIMIT_MB="128"
 #   TURN_REALM="watch.anithing.moe"
 #   TURN_PUBLIC_IP=""   # optional: auto-detected from hostname if empty
-#
-# Crontab example (keeps it alive across slot reboots):
-#   @reboot $HOME/bin/feral-run.sh start
-#   */5 * * * * $HOME/bin/feral-run.sh ensure
 
 set -eu
 
@@ -49,13 +49,20 @@ start_server() {
     echo "TURN_SECRET is not set. Create $ENV_FILE with TURN_SECRET=..." >&2
     exit 1
   fi
+  export GOMAXPROCS="${TURN_MAX_PROCS:-1}"
   mkdir -p "$(dirname "$PID_FILE")"
-  nohup "$BIN" >>"$LOG_FILE" 2>&1 </dev/null &
+  if command -v taskset >/dev/null 2>&1 && command -v nice >/dev/null 2>&1; then
+    nohup taskset -c 0 nice -n 19 "$BIN" >>"$LOG_FILE" 2>&1 </dev/null &
+  elif command -v nice >/dev/null 2>&1; then
+    nohup nice -n 19 "$BIN" >>"$LOG_FILE" 2>&1 </dev/null &
+  else
+    nohup "$BIN" >>"$LOG_FILE" 2>&1 </dev/null &
+  fi
   pid="$!"
   echo "$pid" >"$PID_FILE"
   sleep 1
   if kill -0 "$pid" 2>/dev/null; then
-    echo "shiru-turn started (pid $pid), logging to $LOG_FILE"
+    echo "shiru-turn started (pid $pid, GOMAXPROCS=$GOMAXPROCS), logging to $LOG_FILE"
   else
     rm -f "$PID_FILE"
     echo "shiru-turn failed to start; check $LOG_FILE" >&2

@@ -55,7 +55,7 @@
   import { chooseDownloadTarget } from '@/modules/remoteServer/downloadTarget.js'
   import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
   import { toast } from 'svelte-sonner'
-  import { Play, ArrowDown01, ArrowUp10, Download, ArrowRight, ArrowLeft, MoreHorizontal, ExternalLink, StickyNote, PencilLine, FileText, GitBranch, Sparkles } from 'lucide-svelte'
+  import { Play, ArrowDown01, ArrowUp10, Download, ArrowRight, ArrowLeft, MoreHorizontal, ExternalLink, StickyNote, PencilLine, FileText, GitBranch, Sparkles, X } from 'lucide-svelte'
 
   $: view = $modal[modal.ANIME_DETAILS]?.data
   function close () {
@@ -777,7 +777,9 @@
           <ArrowLeft size='22' strokeWidth='2.4' />
         </button>
       {:else}
-        <button class='close pointer z-30 bg-dark-light right-0 position-fixed mr-navigation-safe-area details-close' type='button' use:click={() => close()}> &times; </button>
+        <button class='ui-btn ui-btn-quiet ui-btn-icon z-30 right-0 position-fixed mr-navigation-safe-area details-close' type='button' aria-label='Close' title='Close' use:click={() => close()}>
+          <X size='2rem' />
+        </button>
       {/if}
       <SmartImage class='w-full cover-img anime-details position-absolute' images={[
         staticMedia.bannerImage,
@@ -802,7 +804,7 @@
               </div>
               <div class='hero-info pl-sm-20 ml-sm-20'>
                 <div class='identity'>
-                  <h1 class='font-weight-very-bold text-white select-all mb-0 font-scale-40 details-title' class:long-title={shownTitle?.length > 60} title={shownTitle} data-tip-overflow>{shownTitle}</h1>
+                  <h1 class='font-weight-bold text-white select-all mb-0 font-scale-40 details-title' class:long-title={shownTitle?.length > 60} title={shownTitle} data-tip-overflow>{shownTitle}</h1>
                   {#if altTitle}
                     <div class='alt-titles select-all' title={altTitle} data-tip-overflow>{altTitle}</div>
                   {/if}
@@ -900,8 +902,7 @@
               {/if}
             </div>
             <div class='w-full d-flex flex-row align-items-center pt-20 mt-10'>
-              <hr class='w-full' />
-              <div class='font-size-18 font-weight-semi-bold px-20 text-white'>Synopsis</div>
+              <div class='font-size-18 font-weight-bold pr-15 text-white text-nowrap'>Synopsis</div>
               <hr class='w-full' />
             </div>
             {#if staticMedia.description}
@@ -915,7 +916,7 @@
                 {@html sanitize(staticMedia.description)}
               </div>
               {#if $phoneLayout && (staticMedia.description?.length || 0) > 220}
-                <button type='button' class='phone-synopsis-more' on:click={() => { synopsisExpanded = !synopsisExpanded }}>
+                <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm phone-synopsis-more' on:click={() => { synopsisExpanded = !synopsisExpanded }}>
                   {synopsisExpanded ? 'Show less' : 'Read more'}
                 </button>
               {/if}
@@ -930,10 +931,9 @@
             {#if !SUPPORTS.isTV}
               {#if episodeList?.length}
                 <div class='w-full d-flex d-lg-none flex-row align-items-center pt-20 mt-10 ep-stack-head'>
+                  <div class='font-size-18 font-weight-bold pr-15 text-white text-nowrap'>Episodes</div>
                   <hr class='w-full' />
-                  <div class='position-absolute font-size-18 font-weight-semi-bold px-20 text-white' style='left: 50%; transform: translateX(-50%);'>Episodes</div>
-                  <hr class='w-full' />
-                  <button type='button' class='ep-reverse-btn ml-auto pl-15 pr-15 font-size-12 text-muted text-nowrap border-0 bg-transparent' use:click={() => { episodeOrder = !episodeOrder }}>Reverse</button>
+                  <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm ep-reverse-btn ml-10 flex-shrink-0' use:click={() => { episodeOrder = !episodeOrder }}>Reverse</button>
                 </div>
               {/if}
               <div class='col-lg-5 col-12 d-lg-none flex-column mt-20 ep-stack'>
@@ -1000,8 +1000,7 @@
               {#if relationsViewMode === 'timeline' && filteredRelations.length}
                 <div class='franchise-graph-wrap mt-10 mb-20' in:scrimFade|global={{ duration: 150 }}>
                   <div class='w-full d-flex flex-row align-items-center pb-10'>
-                    <hr class='w-full' />
-                    <div class='font-size-18 font-weight-semi-bold px-20 text-white text-nowrap'>Franchise Watch Order</div>
+                    <div class='font-size-18 font-weight-bold pr-15 text-white text-nowrap'>Franchise Watch Order</div>
                     <hr class='w-full' />
                   </div>
                   {#if franchiseGraph.totalCount > 1}
@@ -1061,7 +1060,7 @@
                                   <span class='fg-status-pill {statusBadgeClass(node.listStatus)}'>{statusBadgeLabel(node.listStatus)}</span>
                                 {/if}
                               </div>
-                              <div class='fg-title text-white font-weight-semi-bold text-truncate' title={node.title}>{node.title}</div>
+                              <div class='fg-title text-white font-weight-bold text-truncate' title={node.title}>{node.title}</div>
                               <div class='fg-sub text-muted'>
                                 {formatMapShort[node.format] || node.format}{#if node.year} · {node.year}{/if}{#if node.episodes} · {node.episodes} ep{node.episodes === 1 ? '' : 's'}{/if}
                               </div>
@@ -1123,9 +1122,14 @@
           </div>
         </div>
         <div class='col-lg-5 col-12 d-none d-lg-flex flex-column pl-lg-20 ep-side' bind:this={rightColumn}>
-          <button class='close order pointer z-30 bg-dark-light position-absolute' type='button' class:d-none={!episodeList?.length} title='Reverse Episodes' use:click={()=> {episodeOrder = !episodeOrder}}>
-            <svelte:component this={episodeOrder ? ArrowDown01 : ArrowUp10} size='2rem' />
-          </button>
+          {#if episodeList?.length}
+            <div class='ep-side-head d-flex align-items-center justify-content-between px-20'>
+              <div class='font-size-18 font-weight-bold text-white'>Episodes</div>
+              <button class='ui-btn ui-btn-quiet ui-btn-icon ep-order-btn' type='button' aria-label='Reverse episodes' title='Reverse Episodes' use:click={() => { episodeOrder = !episodeOrder }}>
+                <svelte:component this={episodeOrder ? ArrowDown01 : ArrowUp10} size='1.8rem' />
+              </button>
+            </div>
+          {/if}
           <EpisodeList bind:episodeLoad={episodeLoad} media={staticMedia} {episodeOrder} {userProgress} {watched} {hasSpoiler} episodeCount={getMediaMaxEp(liveMedia)} {play} />
         </div>
       </div>
@@ -1139,6 +1143,7 @@
               {:else}
                 <button
                   type='button'
+                  data-focus-tier='row'
                   class='phone-more-row'
                   on:click={() => { phoneMoreOpen = false; item.onSelect?.() }}
                 >
@@ -1169,14 +1174,16 @@
     .ep-side { display: flex !important; flex: 0 0 41.666667% !important; max-width: 41.666667% !important; padding-left: 2rem !important; }
     .ep-stack-head, .ep-stack { display: none !important; }
   }
-  .close {
-    top: 5rem !important;
-    left: unset !important;
-    right: 3rem !important;
+  .details-close {
+    top: 5rem;
+    right: 3rem;
+    --ui-btn-height: 4rem;
   }
-  .order {
-    top: 7rem !important;
-    left: -5rem !important;
+  .ep-side-head {
+    margin-bottom: -0.8rem;
+  }
+  .ep-order-btn {
+    --ui-btn-height: 3.4rem;
   }
   @media (min-width: 577px) {
     .cover {
@@ -1250,10 +1257,9 @@
     justify-content: center;
   }
   .play .cta {
-    height: 4.4rem;
-    line-height: 1;
-    font-size: 1.6rem;
-    border-radius: var(--base-border-radius, .4rem);
+    --ui-btn-height: 4.4rem;
+    --ui-btn-font-size: 1.6rem;
+    --ui-btn-gap: 0.65rem;
   }
   .play > :global(.score-dropdown) {
     margin: 0 !important;
@@ -1272,30 +1278,21 @@
     display: inline-flex;
   }
   .icon-tray > :global(.ui-btn),
-  .icon-tray > :global(.score-dropdown) > :global(.scoring-btn),
   .icon-tray :global(.more-opts-btn) {
     --ui-btn-height: 3.6rem;
-    width: 3.6rem !important;
-    height: 3.6rem !important;
-    min-width: 0;
-    margin: 0 !important;
-    padding: 0 !important;
-    border-radius: var(--base-border-radius, .4rem);
-    background: transparent !important;
-    color: hsla(var(--white-color-hsl), 0.85);
-    transition: scale .2s ease, background-color .15s ease, color .15s ease;
+    --ui-btn-min-width: 0;
+    margin: 0;
   }
-  :global(:root:not(.tv):not(.gamepad-nav)) .icon-tray > :global(.ui-btn:not([disabled]):hover),
-  :global(:root:not(.tv):not(.gamepad-nav)) .icon-tray > :global(.ui-btn:focus-visible),
-  :global(:root:not(.tv):not(.gamepad-nav)) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:not([disabled]):hover),
-  :global(:root:not(.tv):not(.gamepad-nav)) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus-visible),
-  :global(:root:not(.tv):not(.gamepad-nav)) .icon-tray :global(.more-opts-btn:hover),
-  :global(:root:not(.tv):not(.gamepad-nav)) .icon-tray :global(.more-opts-btn:focus-visible) {
-    background: var(--dark-color-very-light) !important;
-    color: hsl(var(--white-color-hsl));
+  .icon-tray > :global(.score-dropdown) > :global(.scoring-btn) {
+    --ui-btn-height: 3.6rem;
+    width: 3.6rem;
+    height: 3.6rem;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
   }
   .note-tray-btn.has-note {
-    color: var(--note-hue, var(--note-hue-default)) !important;
+    color: var(--note-hue, var(--note-hue-default));
   }
 
   /* In-place crossfade + height-morph swap between Details metadata and inline Scoring editor (same grid cell, never stacked). */
@@ -1323,7 +1320,11 @@
     scale: 1 !important;
     transition: background-color .15s ease;
   }
-  :global(:root:not(.tv):not(.gamepad-nav)) .details-note-bar:hover,
+  @media (hover: hover) {
+    :global(:root:not(.tv):not(.gamepad-nav)) .details-note-bar:hover {
+      background: var(--dark-color-very-light) !important;
+    }
+  }
   :global(:root:not(.tv):not(.gamepad-nav)) .details-note-bar:focus-visible {
     background: var(--dark-color-very-light) !important;
   }
@@ -1361,43 +1362,6 @@
   }
 
   /* Native Android TV hero actions & note bar: crisp rectangular solid-white focus surfaces (zero circles). */
-  :global(:root.tv) .play .cta {
-    border-radius: var(--base-border-radius, .4rem) !important;
-    transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color 110ms ease, color 110ms ease;
-  }
-  :global(:root.tv) .play .cta:focus,
-  :global(:root.gamepad-nav) .play .cta:focus {
-    transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color 110ms ease, color 110ms ease;
-    transform: scale(1.035) !important;
-  }
-  :global(:root.tv) .icon-tray > :global(.ui-btn),
-  :global(:root.tv) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn),
-  :global(:root.tv) .icon-tray :global(.more-opts-btn) {
-    border-radius: var(--base-border-radius, .4rem) !important;
-    transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color 110ms ease, color 110ms ease;
-  }
-  :global(:root.tv) .icon-tray > :global(.ui-btn:focus),
-  :global(:root.tv) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus),
-  :global(:root.tv) .icon-tray :global(.more-opts-btn:focus),
-  :global(:root.gamepad-nav) .icon-tray > :global(.ui-btn:focus),
-  :global(:root.gamepad-nav) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus),
-  :global(:root.gamepad-nav) .icon-tray :global(.more-opts-btn:focus) {
-    outline: none !important;
-    border-radius: var(--base-border-radius, .4rem) !important;
-    background: var(--tv-surface-focus) !important;
-    color: var(--tv-ink-focus) !important;
-    transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color 110ms ease, color 110ms ease;
-    transform: scale(var(--tv-scale-btn, 1.05)) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-  }
-  :global(:root.tv) .icon-tray > :global(.ui-btn:focus svg),
-  :global(:root.tv) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus svg),
-  :global(:root.tv) .icon-tray :global(.more-opts-btn:focus svg),
-  :global(:root.gamepad-nav) .icon-tray > :global(.ui-btn:focus svg),
-  :global(:root.gamepad-nav) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus svg),
-  :global(:root.gamepad-nav) .icon-tray :global(.more-opts-btn:focus svg) {
-    color: var(--tv-ink-focus) !important;
-  }
   :global(:root.tv) .details-note-bar:focus,
   :global(:root.gamepad-nav) .details-note-bar:focus {
     outline: none !important;
@@ -1452,20 +1416,28 @@
     opacity: .88;
     transition: opacity .15s ease;
   }
-  .ext-icon-btn:hover .ext-link-icon, .ext-icon-btn:focus-visible .ext-link-icon {
+  @media (hover: hover) {
+    .ext-icon-btn:hover .ext-link-icon {
+      opacity: 1;
+    }
+  }
+  .ext-icon-btn:focus-visible .ext-link-icon {
     opacity: 1;
   }
   @media (pointer: coarse) {
     .icon-tray { padding: 0; gap: .6rem; }
-    .icon-tray > :global(.ui-btn), .icon-tray > :global(.score-dropdown) > :global(.scoring-btn) { width: 4.4rem !important; height: 4.4rem !important; }
+    .icon-tray > :global(.ui-btn),
+    .icon-tray :global(.more-opts-btn) { --ui-btn-height: 4.4rem; }
+    .icon-tray > :global(.score-dropdown) > :global(.scoring-btn) { width: 4.4rem; height: 4.4rem; }
   }
 
   @media (max-width: 576px) {
     .details-close {
       top: calc(1.2rem + var(--safe-area-top, 0px)) !important;
       right: 1.4rem !important;
-      background: hsla(var(--dark-color-hsl), 0.78) !important;
-      backdrop-filter: blur(8px);
+      background: hsla(var(--dark-color-hsl), 0.84) !important;
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
     }
     .modal-content :global(.anime-details) {
       aspect-ratio: auto;
@@ -1548,8 +1520,8 @@
       flex: 1 1 0;
       width: auto !important;
       min-width: 14rem;
-      height: 4.2rem;
-      font-size: 1.5rem;
+      --ui-btn-height: 4.2rem;
+      --ui-btn-font-size: 1.5rem;
     }
     .icon-tray {
       height: 4.2rem;
@@ -1557,9 +1529,13 @@
       gap: 0.3rem;
       flex-shrink: 0;
     }
-    .icon-tray > :global(.ui-btn), .icon-tray > :global(.score-dropdown) > :global(.scoring-btn) {
-      width: 3.6rem !important;
-      height: 3.6rem !important;
+    .icon-tray > :global(.ui-btn),
+    .icon-tray :global(.more-opts-btn) {
+      --ui-btn-height: 3.6rem;
+    }
+    .icon-tray > :global(.score-dropdown) > :global(.scoring-btn) {
+      width: 3.6rem;
+      height: 3.6rem;
     }
     .hero-footer {
       margin-top: 1rem;
@@ -1606,7 +1582,12 @@
     transform: none !important;
     transition: background-color 0.15s ease;
   }
-  .fg-node:hover, .fg-node:focus-visible {
+  @media (hover: hover) {
+    .fg-node:hover {
+      background: var(--dark-color-very-light);
+    }
+  }
+  .fg-node:focus-visible {
     background: var(--dark-color-very-light);
   }
   .fg-node.fg-current {
@@ -1655,20 +1636,20 @@
     box-shadow: 0 0 0 0.3rem var(--dark-color);
   }
   .fg-current .fg-order-pill {
-    background: hsl(var(--white-color-hsl));
-    color: var(--dark-color);
+    background: var(--surface-hover);
+    color: var(--ink-strong);
   }
   .fg-poster {
     width: 4.4rem;
     height: 6.2rem;
     object-fit: cover;
-    border-radius: var(--base-border-radius, 0.4rem);
+    border-radius: var(--media-radius, 0px);
   }
   .fg-poster-sm {
     width: 3.6rem;
     height: 5rem;
     object-fit: cover;
-    border-radius: var(--base-border-radius, 0.4rem);
+    border-radius: var(--media-radius, 0px);
   }
   .fg-meta {
     display: flex;
@@ -1696,8 +1677,8 @@
   .fg-current .fg-rel-tag {
     padding: 0.1rem 0.6rem;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: hsl(var(--white-color-hsl));
-    color: var(--dark-color);
+    background: var(--surface-hover);
+    color: var(--ink-strong);
   }
   .fg-status-pill {
     padding: 0.1rem 0.6rem;
@@ -1706,9 +1687,13 @@
     font-weight: 700;
     line-height: 1.3;
     background: hsla(var(--white-color-hsl), 0.16);
-    background: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 20%, transparent);
     color: hsl(var(--white-color-hsl));
-    color: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 55%, hsl(var(--white-color-hsl)));
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .fg-status-pill {
+      background: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 20%, transparent);
+      color: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 55%, hsl(var(--white-color-hsl)));
+    }
   }
   .fg-status-done { --chip: var(--completed-color); }
   .fg-status-watching { --chip: var(--current-color); }
@@ -1863,9 +1848,9 @@
     height: 36px;
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: hsla(var(--dark-color-hsl), 0.74);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    background: hsla(var(--dark-color-hsl), 0.84);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
     color: hsl(var(--white-color-hsl));
     display: flex;
     align-items: center;
@@ -1877,6 +1862,10 @@
   :global(:root.tv) .phone-details-back {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+  }
+  :global(:root.tv) .details-close:not(:focus),
+  :global(:root.tv) .phone-details-back:not(:focus) {
+    background: var(--dark-color);
   }
   :global(:root.phone) .modal-content {
     padding-bottom: max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
@@ -1941,7 +1930,7 @@
   :global(:root.phone) .details-title {
     font-size: 19px !important;
     line-height: 23px !important;
-    font-weight: 800 !important;
+    font-weight: 700 !important;
     -webkit-line-clamp: 3;
   }
   :global(:root.phone) .alt-titles {
@@ -1959,12 +1948,10 @@
     flex: 1 1 0;
     width: auto !important;
     min-width: 0 !important;
-    height: 36px !important;
-    min-height: 36px !important;
-    padding: 0 10px !important;
-    border-radius: var(--base-border-radius, 0.4rem) !important;
-    font-size: 13px !important;
-    white-space: nowrap;
+    --ui-btn-height: 40px;
+    --ui-btn-px: 10px;
+    --ui-btn-font-size: 13px;
+    --ui-btn-gap: 6px;
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -2015,7 +2002,6 @@
   :global(:root.phone) .play .cta :global(svg) {
     width: 14px;
     height: 14px;
-    margin-right: 6px !important;
     flex-shrink: 0;
   }
   :global(:root.phone) .play > :global(.score-dropdown) {
@@ -2032,21 +2018,21 @@
     flex-shrink: 0;
   }
   :global(:root.phone) .icon-tray > :global(.ui-btn),
-  :global(:root.phone) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn),
   :global(:root.phone) .icon-tray :global(.more-opts-btn) {
-    width: 36px !important;
-    height: 36px !important;
-    min-height: 36px !important;
-    border-radius: var(--base-border-radius, 0.4rem) !important;
+    --ui-btn-height: 36px;
   }
-  :global(:root.phone) .play .cta {
-    height: 40px !important;
-    min-height: 40px !important;
+  :global(:root.phone) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn) {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+  }
+  .ep-reverse-btn {
+    --ui-btn-px: 1.2rem;
+    --ui-btn-font-size: 1.2rem;
+    --ui-btn-font-weight: 600;
   }
   :global(:root.phone) .ep-reverse-btn {
-    min-height: 36px;
-    display: inline-flex;
-    align-items: center;
+    --ui-btn-height: var(--phone-touch-min, 36px);
   }
   :global(:root.phone) .hero-footer {
     justify-content: flex-start !important;
@@ -2063,13 +2049,11 @@
   }
   .phone-synopsis-more {
     margin-top: 4px;
-    min-height: 36px;
-    padding: 6px 0;
-    border: 0;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.78);
-    font-size: 13px;
-    font-weight: 600;
+    margin-left: -0.6rem;
+    --ui-btn-height: var(--phone-touch-min, 36px);
+    --ui-btn-px: 0.6rem;
+    --ui-btn-font-size: 1.2rem;
+    --ui-btn-font-weight: 600;
   }
   :global(:root.phone) .ep-stack {
     padding: 0 !important;
@@ -2086,17 +2070,16 @@
     background: var(--dark-color-light);
   }
   .relations-seg-btn {
-    --ui-seg-height: 28px;
-    padding: 0 11px;
-    font-size: 12.5px;
-    font-weight: 500;
+    --ui-seg-height: 2.8rem;
+    padding: 0 1.1rem;
+    font-size: 1.3rem;
+    font-weight: 600;
   }
   :global(:root.phone) .relations-seg-btn {
     --ui-seg-height: 36px;
     min-height: 36px;
-  }
-  .relations-seg-btn.active {
-    font-weight: 600;
+    padding: 0 11px;
+    font-size: 12.5px;
   }
   :global(:root.tv) .relations-seg-btn { font-size: 1.35rem; }
   .phone-more-actions {

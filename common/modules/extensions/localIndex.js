@@ -7,14 +7,33 @@ import { cache, caches } from '@/modules/cache.js'
 import { extensionManager } from '@/modules/extensions/manager.js'
 import {
   getExtensionSetupSpec,
+  getExtensionIndexSettingKey,
   shouldPromptExtensionSetup,
   buildExtensionSetupSettings,
   isOwnLocalIndexUrl,
+  isExplicitExternalIndexUrl,
+  isManagedRemoteIndexUrl,
   normalizeLocalIndexPort
 } from '@/modules/extensions/extensionSetup.js'
+import { remoteHostIndexUrl } from '@/modules/remoteServer/client.js'
+import { isShiruCompanionMode, remoteServerConfigured } from '@/modules/remoteServer/protocol.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:local-index')
+
+/**
+ * Whether this device should query the paired Shiru PC's search index proxy instead of running
+ * its own embedded local index. Always true on devices without embedded index support (Android TV),
+ * and opt-in on phones/desktops paired to a Shiru PC so the embedded local index stays active by
+ * default (working on 5G and serving as an emergency fallback during remote server outages).
+ *
+ * @param {any} [s]
+ */
+export function shouldUsePairedRemoteIndex (s = settings.value) {
+  if (!LOCAL_INDEX.supported) return true
+  const rs = s?.remoteServer
+  return Boolean(remoteServerConfigured(rs) && isShiruCompanionMode(rs?.mode) && rs?.useRemoteIndex === true)
+}
 
 /** @type {import('simple-store-svelte').Writable<any>} */
 export const localIndexStatus = writable({
@@ -95,19 +114,40 @@ export async function ensureAutoLocalIndex (key, extension, { forceSeed = false 
     const currentEntry = settings.value.extensionsNew?.[key] || { enabled: true, settings: {} }
     const idxKey = spec.localIndex.indexSetting
     const existingIdx = String(currentEntry.settings?.[idxKey] || '').trim()
-    const hasCustomRemoteServer = Boolean(existingIdx && !isOwnLocalIndexUrl(existingIdx, cfg.port || safePort))
+    const configuredExternal = String(cfg.remoteIndexUrl || '').trim()
+    const explicitExternalMatch = isExplicitExternalIndexUrl(existingIdx, configuredExternal)
+    const configDrivenExternal = Boolean((!existingIdx || isOwnLocalIndexUrl(existingIdx, cfg.port || safePort)) && configuredExternal)
+    const effectiveExternalUrl = explicitExternalMatch
+      ? existingIdx
+      : (configDrivenExternal
+          ? configuredExternal
+          : (
+              existingIdx &&
+              !isOwnLocalIndexUrl(existingIdx, cfg.port || safePort) &&
+              !isManagedRemoteIndexUrl(existingIdx) &&
+              !(currentEntry.autoIndexUrl && existingIdx === String(currentEntry.autoIndexUrl).trim())
+                ? existingIdx
+                : ''
+            ))
+    const hasCustomRemoteServer = Boolean(effectiveExternalUrl)
+    const usePairedPcIndex = !hasCustomRemoteServer && shouldUsePairedRemoteIndex()
     const sourcesKey = spec.localIndex.sourcesSetting
     const sourcesDefault = (extension.settings || []).find((s) => s?.key === sourcesKey)?.default || spec.localIndex.sourcesUrl || ''
     const sourcesUrl = String(currentEntry.settings?.[sourcesKey] ?? sourcesDefault ?? '').trim()
 
-    // If the user already configured a custom non-loopback index server URL, do NOT boot the
-    // embedded local server or download the ~27 MB seed in the background (stop it if running),
-    // even if Retry (`forceSeed`) was triggered.
-    if (hasCustomRemoteServer) {
+    // If the user explicitly chose to rely solely on the paired PC's search index (no custom remote
+    // server), stop the embedded local server and purge any residual local seed/cache files.
+    // When a custom remote server IS configured on a device with embedded local index support,
+    // keep the embedded local server running in front of it as an upstream-first gateway with
+    // instant local emergency fallback + 24h additive background delta sync.
+    if (usePairedPcIndex) {
       let nextStatus = st
-      if (st?.running || cfg.enabled === true || st?.seedImporting) {
+      const hasResidual = Boolean(st?.seedReady || (st?.seedDiskBytes || 0) > 0 || (st?.cachedFiles || 0) > 0)
+      if (st?.running || cfg.enabled === true || st?.seedImporting || hasResidual || cfg.remoteIndexUrl) {
         nextStatus = await LOCAL_INDEX.configure({
           enabled: false,
+          purgeSeed: true,
+          remoteIndexUrl: '',
           extensionKey: key,
           indexSetting: idxKey,
           sourcesUrl,
@@ -121,6 +161,7 @@ export async function ensureAutoLocalIndex (key, extension, { forceSeed = false 
           localIndexProgress.set(nextStatus.importProgress || null)
         }
       }
+      syncRemoteHostIndexForExtensions(remoteHostIndexUrl.value)
       settings.update((val) => {
         const latest = val?.extensionsNew?.[key]
         if (!latest || !latest.enabled || latest.setupDone === true) return val
@@ -140,11 +181,9 @@ export async function ensureAutoLocalIndex (key, extension, { forceSeed = false 
 
     await syncExtensionToLocalIndex(key, extension).catch(() => {})
 
-    // Re-check live settings after async awaits so we never resurrect a disabled extension or overwrite a custom URL.
+    // Re-check live settings after async awaits so we never resurrect a disabled extension or paired PC index mode.
     const latestAfterSync = settings.value.extensionsNew?.[key]
-    if (!latestAfterSync?.enabled) return localIndexStatus.value
-    const latestIdxAfterSync = String(latestAfterSync.settings?.[idxKey] || '').trim()
-    if (latestIdxAfterSync && !isOwnLocalIndexUrl(latestIdxAfterSync, cfg.port || safePort)) return localIndexStatus.value
+    if (!latestAfterSync?.enabled || (!hasCustomRemoteServer && shouldUsePairedRemoteIndex())) return localIndexStatus.value
 
     let allowAutoSeed = true
     if (!forceSeed) {
@@ -160,13 +199,14 @@ export async function ensureAutoLocalIndex (key, extension, { forceSeed = false 
       lastAutoSeedFailureAt.delete(key)
     }
 
-    const needsServerStart = !st?.running || cfg.enabled !== true || cfg.extensionKey !== key
+    const needsServerStart = !st?.running || cfg.enabled !== true || cfg.extensionKey !== key || String(cfg.remoteIndexUrl || '') !== effectiveExternalUrl
     const needsSeedDownload = forceSeed || (allowAutoSeed && !st?.seedReady && !st?.seedImporting)
     let nextStatus = st
 
     if (needsServerStart || needsSeedDownload) {
       nextStatus = await LOCAL_INDEX.configure({
         enabled: true,
+        remoteIndexUrl: effectiveExternalUrl,
         extensionKey: key,
         indexSetting: idxKey,
         sourcesUrl,
@@ -185,16 +225,21 @@ export async function ensureAutoLocalIndex (key, extension, { forceSeed = false 
       }
     }
 
-    // Wire loopback indexUrl automatically unless the user explicitly configured a custom non-loopback server
-    // or disabled the extension while awaits were in flight.
+    // Wire loopback indexUrl automatically so the extension talks to the embedded local gateway
+    // (which proxies upstream-first when `remoteIndexUrl` is set and falls back to local seed +
+    // 24h additive delta cache during outages, or serves local seed directly when standalone).
     const targetLocalUrl = nextStatus?.localUrl || `http://127.0.0.1:${safePort}`
-    if (nextStatus?.running && !nextStatus?.error) {
+    if (nextStatus?.running && !nextStatus?.error && (hasCustomRemoteServer || !shouldUsePairedRemoteIndex())) {
       let wired = false
       settings.update((val) => {
         const latest = val?.extensionsNew?.[key]
         if (!latest || !latest.enabled) return val
         const liveIdx = String(latest.settings?.[idxKey] || '').trim()
-        const liveShouldWire = !liveIdx || isOwnLocalIndexUrl(liveIdx, cfg.port || safePort)
+        const liveShouldWire =
+          !liveIdx ||
+          isOwnLocalIndexUrl(liveIdx, cfg.port || safePort) ||
+          isManagedRemoteIndexUrl(liveIdx) ||
+          (hasCustomRemoteServer && isExplicitExternalIndexUrl(liveIdx, effectiveExternalUrl))
         if (liveShouldWire && liveIdx !== targetLocalUrl) {
           wired = true
           return {
@@ -204,6 +249,7 @@ export async function ensureAutoLocalIndex (key, extension, { forceSeed = false 
               [key]: {
                 ...latest,
                 setupDone: true,
+                autoIndexUrl: '',
                 settings: {
                   ...(latest.settings || {}),
                   [idxKey]: targetLocalUrl
@@ -385,6 +431,56 @@ export async function checkPendingExtensionSetup (preferredKey = '', { onEnable 
 }
 
 /**
+ * Automatically wire any enabled extension declaring `localIndex` metadata (such as Release Matcher)
+ * to the paired Shiru PC's capability-scoped index proxy URL when PC is online (on Android TV per R528,
+ * or on Android phones/laptops configured to use the paired PC's index), and clear our managed URL
+ * when PC goes offline so the device falls back cleanly to direct lookup. Never touches a user's
+ * manually configured external server URL.
+ *
+ * @param {string} [targetUrl]
+ */
+export function syncRemoteHostIndexForExtensions (targetUrl = remoteHostIndexUrl.value) {
+  if (!shouldUsePairedRemoteIndex()) return false
+  const nextUrl = String(targetUrl || '').trim()
+  const available = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
+  const updatedKeys = []
+  settings.update((val) => {
+    const curExtMap = val?.extensionsNew || {}
+    let nextExtMap = null
+    for (const [key, entry] of Object.entries(curExtMap)) {
+      if (!entry?.enabled) continue
+      const idxKey = getExtensionIndexSettingKey(available[key]) || (entry?.settings && Object.prototype.hasOwnProperty.call(entry.settings, 'indexUrl') ? 'indexUrl' : '')
+      if (!idxKey) continue
+      const curIdx = String(entry?.settings?.[idxKey] || '').trim()
+      const prevManaged = String(entry?.autoIndexUrl || '').trim()
+      // Preserve any custom external server URL the user entered manually.
+      const isManagedOrBlank = !curIdx || isOwnLocalIndexUrl(curIdx) || isManagedRemoteIndexUrl(curIdx) || (Boolean(prevManaged) && curIdx === prevManaged)
+      if (!isManagedOrBlank) continue
+      if (curIdx === nextUrl && prevManaged === nextUrl) continue
+      if (!nextExtMap) nextExtMap = { ...curExtMap }
+      nextExtMap[key] = {
+        ...entry,
+        setupDone: true,
+        autoIndexUrl: nextUrl,
+        settings: {
+          ...(entry.settings || {}),
+          [idxKey]: nextUrl
+        }
+      }
+      updatedKeys.push(key)
+    }
+    return nextExtMap ? { ...val, extensionsNew: nextExtMap } : val
+  })
+  if (updatedKeys.length) {
+    debug('synced paired PC search index URL for TV extensions:', nextUrl ? '(connected)' : '(cleared)')
+    for (const key of updatedKeys) {
+      extensionManager.updateExtensionSettings(key).catch(() => {})
+    }
+  }
+  return updatedKeys.length > 0
+}
+
+/**
  * Initialize the renderer <-> Electron main bridge for the embedded local index server.
  */
 export async function initLocalIndexBridge () {
@@ -397,6 +493,7 @@ export async function initLocalIndexBridge () {
       .filter(([, v]) => v?.enabled)
       .map(([k]) => k)
   )
+  let lastUsePairedRemote = shouldUsePairedRemoteIndex(settings.value)
   settings.subscribe((val) => {
     const extMap = val?.extensionsNew || {}
     for (const key of [...lastEnabled]) {
@@ -413,6 +510,18 @@ export async function initLocalIndexBridge () {
       if (state?.enabled && !lastEnabled.has(key)) {
         lastEnabled.add(key)
         checkPendingExtensionSetup(key, { onEnable: true })
+      }
+    }
+    const nextUsePairedRemote = shouldUsePairedRemoteIndex(val)
+    if (LOCAL_INDEX.supported && nextUsePairedRemote !== lastUsePairedRemote) {
+      lastUsePairedRemote = nextUsePairedRemote
+      const available = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
+      for (const [key, state] of Object.entries(extMap)) {
+        if (!state?.enabled) continue
+        const ext = available[key]
+        if (ext && getExtensionSetupSpec(ext)?.localIndex) {
+          ensureAutoLocalIndex(key, ext).catch(() => {})
+        }
       }
     }
   })
@@ -444,7 +553,14 @@ export async function initLocalIndexBridge () {
       debug('failed to fetch initial local index status:', err)
     }
 
-    // Sync and auto-start embedded local index for any enabled extension declaring localIndex metadata.
+    // Sync paired PC index proxy URL whenever paired PC comes online/switches LAN<->Tailscale.
+    remoteHostIndexUrl.subscribe((url) => {
+      if (shouldUsePairedRemoteIndex()) {
+        syncRemoteHostIndexForExtensions(url)
+      }
+    })
+
+    // Sync and auto-start embedded local index (or stop & wire PC index) for any enabled extension declaring localIndex metadata.
     extensionManager.activeWorkers.subscribe((workers) => {
       const available = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
       for (const key of Object.keys(workers || {})) {
@@ -455,6 +571,15 @@ export async function initLocalIndexBridge () {
           checkPendingExtensionSetup(key)
         }
       }
+    })
+  } else {
+    // Android TV (where embedded local index is off per R528): automatically query the paired
+    // Shiru PC's search index proxy whenever PC is online, and clear cleanly if PC goes offline.
+    remoteHostIndexUrl.subscribe((url) => {
+      syncRemoteHostIndexForExtensions(url)
+    })
+    extensionManager.activeWorkers.subscribe(() => {
+      syncRemoteHostIndexForExtensions(remoteHostIndexUrl.value)
     })
   }
 
@@ -472,6 +597,7 @@ export async function applyExtensionSetup ({
   action = 'save',
   fieldValues = {},
   enableLocalIndex = false,
+  useRemoteIndex = undefined,
   exposeMode = 'local',
   port = 8787,
   waitForSeed = false
@@ -496,22 +622,48 @@ export async function applyExtensionSetup ({
     return { ok: true, status: localIndexStatus.value }
   }
 
+  if (typeof useRemoteIndex === 'boolean' && settings.value?.remoteServer) {
+    settings.update((val) => ({
+      ...val,
+      remoteServer: {
+        ...val.remoteServer,
+        useRemoteIndex
+      }
+    }))
+  }
+
+  const customUrl = spec?.localIndex?.indexSetting ? String(fieldValues?.[spec.localIndex.indexSetting] || '').trim() : ''
+  const effectiveUseRemoteIndex = typeof useRemoteIndex === 'boolean' ? useRemoteIndex : shouldUsePairedRemoteIndex()
+  const effectiveEnableLocal = (enableLocalIndex || Boolean(customUrl && LOCAL_INDEX.supported)) && !(effectiveUseRemoteIndex && !customUrl)
+
   let nextStatus = prevStatus
   if (LOCAL_INDEX.supported && spec?.localIndex) {
     const sourcesKey = spec.localIndex.sourcesSetting
     const sourcesDefault = (extension.settings || []).find((s) => s?.key === sourcesKey)?.default || spec.localIndex.sourcesUrl || ''
     const sourcesUrl = String(fieldValues?.[sourcesKey] ?? currentEntry.settings?.[sourcesKey] ?? sourcesDefault ?? '').trim()
 
-    await syncExtensionToLocalIndex(key, extension).catch(() => {})
+    if (effectiveEnableLocal) {
+      await syncExtensionToLocalIndex(key, extension).catch(() => {})
+    }
+
+    let allowSeedDownload = !!effectiveEnableLocal
+    if (allowSeedDownload && SUPPORTS.isAndroid && !waitForSeed) {
+      try {
+        const { isMeteredCellularAsync } = await import('@/modules/cellularGuard.js')
+        if (await isMeteredCellularAsync()) allowSeedDownload = false
+      } catch {}
+    }
 
     nextStatus = await LOCAL_INDEX.configure({
-      enabled: !!enableLocalIndex,
+      enabled: !!effectiveEnableLocal,
+      purgeSeed: !effectiveEnableLocal,
+      remoteIndexUrl: customUrl,
       extensionKey: key,
       indexSetting: spec.localIndex.indexSetting,
       sourcesUrl,
       port: safePort,
       exposeMode,
-      downloadSeed: !!enableLocalIndex,
+      downloadSeed: allowSeedDownload,
       waitForSeed
     })
     if (nextStatus && typeof nextStatus === 'object') {
@@ -519,15 +671,25 @@ export async function applyExtensionSetup ({
     }
   }
 
-  const serverOk = !enableLocalIndex || (nextStatus?.running && !nextStatus?.error)
+  const serverOk = !effectiveEnableLocal || (nextStatus?.running && !nextStatus?.error)
+  const idxKey = spec?.localIndex?.indexSetting
+  const setupFieldValues = (idxKey && customUrl && LOCAL_INDEX.supported && effectiveEnableLocal && serverOk)
+    ? { ...fieldValues, [idxKey]: '' }
+    : fieldValues
   const nextExtSettings = buildExtensionSetupSettings(currentEntry.settings, {
     action: 'save',
-    fieldValues,
+    fieldValues: setupFieldValues,
     localIndexSpec: spec?.localIndex || null,
-    enableLocalIndex: !!enableLocalIndex && serverOk,
+    enableLocalIndex: !!effectiveEnableLocal && serverOk,
     localUrl: nextStatus?.localUrl || localUrl,
     previousLocalPort: prevStatus?.port || prevStatus?.config?.port
   })
+
+  const customExplicit = Boolean(idxKey && customUrl)
+  const managedUrl = effectiveUseRemoteIndex && !customExplicit ? String(remoteHostIndexUrl.value || '').trim() : ''
+  if (idxKey && effectiveUseRemoteIndex && !customExplicit) {
+    nextExtSettings[idxKey] = managedUrl
+  }
 
   settings.update((val) => ({
     ...val,
@@ -536,6 +698,7 @@ export async function applyExtensionSetup ({
       [key]: {
         ...currentEntry,
         setupDone: true,
+        autoIndexUrl: managedUrl,
         settings: nextExtSettings
       }
     }
@@ -558,7 +721,7 @@ export async function stopLocalIndexAndUnwire () {
   const key = prev?.config?.extensionKey || ''
   const indexSetting = prev?.config?.indexSetting || 'indexUrl'
   const prevPort = prev?.port || prev?.config?.port
-  const st = await LOCAL_INDEX.stop()
+  const st = await LOCAL_INDEX.stop({ purgeSeed: true })
   if (st) localIndexStatus.set(st)
   if (key && settings.value.extensionsNew?.[key]) {
     const entry = settings.value.extensionsNew[key]

@@ -5,7 +5,7 @@
   import { onDestroy, tick } from 'svelte'
   import { ensureBody, portal, clampMenuPosition, openedByKeys, createMenuFocusKeeper, createMenuLifecycle } from '@/modules/lib/contextMenu.js'
   import { createDragDismiss, dragBackdropOpacity } from '@/modules/lib/dragDismiss.js'
-  import { Search, Download, Play, MonitorPlay } from 'lucide-svelte'
+  import { Search, Download, Play } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { page, modal, registerBackOverlay } from '@/modules/navigation.js'
@@ -54,7 +54,7 @@
   /** True while a download this menu started is being looked for (the card can show it too). */
   export let grabbing = false
   export let menuOpen = false
-  /** The gestures the card answers to, by action ('search', 'download', 'play', 'online', 'details'), named beside those entries (owner 2026-11-10:
+  /** The gestures the card answers to, by action ('search', 'download', 'play', 'details'), named beside those entries (owner 2026-11-10:
    *  gestures are fine "as long as context menu documents this"). @type {Record<string, string>} */
   export let gestures = {}
   /** The card is a "My calendar" session: its own rows edit the schedule, so the menu leaves out its calendar row. */
@@ -785,8 +785,8 @@
         <div class='menu-sep'></div>
       {/if}
       <!-- A greyed row says why in the row itself, where a working row names its gesture (no hover-only text). -->
-      <!-- The owner's order (R433, 14 Nov): Play the best one, Download the best one, Download missing episodes, Watch online (greyed);
-           "Find downloads", not in his list, stays below them (R445, answered for him). -->
+      <!-- The owner's order (R433, updated by R539): Play the best one, Download the best one, Download missing episodes,
+           Download entire anime, then "Find downloads" (disabled "Watch online" placeholder removed per R539). -->
       <button type='button' class='card-menu-item' on:click={streamBest} disabled={grabbing || rows.play.off}>
         <Play size='1.8rem' class='menu-icon' />
         <span class='menu-item-text'>{rows.play.off && (rows.play.why === 'Completed' || rows.play.why === 'Caught up') ? 'Play next episode' : (rows.openEpisode != null ? `Play episode ${rows.openEpisode}` : 'Play the best one')}</span>
@@ -815,14 +815,6 @@
           {/if}
         {/if}
       {/if}
-      <!-- A placeholder, back beside Play where it was until 10 Nov (owner 2026-11-13: "this would be opening the unoficial
-           streams from other websites but isint implemented yet hence it should be a button placeholder disabled now"). Never
-           enabled and no setting; why it cannot be pressed is said in the row itself, not in a hover text. -->
-      <button type='button' class='card-menu-item phone-hide-placeholder' disabled>
-        <MonitorPlay size='1.8rem' class='menu-icon' />
-        <span class='menu-item-text'>Watch online</span>
-        <span class='menu-gesture'>{!SUPPORTS.isTV && !$phoneLayout && gestures.online ? `${gestures.online} · Not available yet` : 'Not available yet'}</span>
-      </button>
       <button type='button' class='card-menu-item' on:click={() => search()} disabled={grabbing || rows.find.off}>
         <Search size='1.8rem' class='menu-icon' />
         <span class='menu-item-text'>{rows.openEpisode != null ? `${SUPPORTS.isTV && !$remoteServerCanDownload ? 'Find releases' : 'Find downloads'} for episode ${rows.openEpisode}` : (SUPPORTS.isTV && !$remoteServerCanDownload ? 'Find releases' : 'Find downloads')}</span>
@@ -986,7 +978,7 @@
   .phone-sheet-poster {
     width: 34px;
     height: 48px;
-    border-radius: 0.4rem;
+    border-radius: var(--media-radius, 0px);
     object-fit: cover;
     flex-shrink: 0;
   }
@@ -1043,9 +1035,6 @@
     flex-basis: calc(100% - 30px) !important;
     margin-left: 30px !important;
   }
-  .phone-action-sheet :global(.card-menu-item.phone-hide-placeholder) {
-    display: none !important;
-  }
   .phone-action-sheet :global(.menu-sep) {
     margin: 6px 4px !important;
     background: var(--phone-hairline, hsla(var(--white-color-hsl), 0.07)) !important;
@@ -1067,6 +1056,7 @@
   }
   .tv-menu-sub {
     font-size: 1.25rem;
+    font-variant-numeric: tabular-nums;
     color: hsla(var(--white-color-hsl), 0.62);
     margin-top: 0.2rem;
   }

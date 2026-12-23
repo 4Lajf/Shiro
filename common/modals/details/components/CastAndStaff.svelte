@@ -99,7 +99,7 @@
           </div>
         {/if}
         {#if list.length > previewCount}
-          <button data-focus-tier='flat' type='button' class='fold pointer ml-auto' aria-expanded={all} use:click={() => { all = !all }}>{all ? 'Show less' : `Show all ${list.length}`}</button>
+          <button data-focus-tier='flat' type='button' class='ui-btn ui-btn-ghost ui-btn-sm fold ml-auto' aria-expanded={all} use:click={() => { all = !all }}>{all ? 'Show less' : `Show all ${list.length}`}</button>
         {/if}
       </div>
       {/if}
@@ -157,28 +157,13 @@
     --ui-seg-height: 28px;
     padding: 0 11px;
     font-size: 12.5px;
-    font-weight: 500;
-  }
-  .tab.active {
     font-weight: 600;
   }
   .fold {
-    height: 28px;
-    min-height: 28px;
-    padding: 0 9px;
-    border: 0;
-    border-radius: 0.4rem;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.6);
-    font-size: 12px;
-    font-weight: 500;
-    line-height: 1;
+    --ui-btn-height: 28px;
+    --ui-btn-px: 9px;
+    --ui-btn-font-size: 12px;
     font-variant-numeric: tabular-nums;
-    transition: background-color .15s ease, color .15s ease;
-  }
-  .fold:hover, .fold:focus-visible {
-    color: hsl(var(--white-color-hsl));
-    background: hsla(var(--white-color-hsl), 0.07);
   }
   /* Up to three cards a row (at least 38rem wide); drops to two or one on narrower columns. The script reads this grid to count them. */
   .people {
@@ -190,10 +175,10 @@
     min-width: 0;
     height: 10rem;
     overflow: hidden;
-    border-radius: .7rem;
+    border-radius: var(--media-radius, 0px);
   }
   :global(:root.phone) .person-card {
-    border-radius: 0.4rem;
+    border-radius: var(--media-radius, 0px);
     height: 76px;
   }
   :global(:root.phone) .tab {
@@ -201,8 +186,7 @@
     min-height: 36px;
   }
   :global(:root.phone) .fold {
-    min-height: 36px;
-    height: 36px;
+    --ui-btn-height: var(--phone-touch-min, 36px);
   }
   :global(:root.phone) .face {
     width: 50px;
@@ -226,14 +210,17 @@
     color: inherit;
     transition: background-color .15s ease;
   }
-  .half:hover, .half:focus-visible {
+  @media (hover: hover) {
+    .half:hover {
+      background: hsla(var(--white-color-hsl), 0.05);
+    }
+  }
+  .half:focus-visible {
     background: hsla(var(--white-color-hsl), 0.05);
   }
   /* Native Android TV & gamepad Tier 2/5 focus inside Details Cast & Staff (inset row fill prevents clipping by .person-card overflow:hidden). */
   :global(:root.tv) .tab:focus,
-  :global(:root.tv) .fold:focus,
-  :global(:root.gamepad-nav) .tab:focus,
-  :global(:root.gamepad-nav) .fold:focus {
+  :global(:root.gamepad-nav) .tab:focus {
     outline: none !important;
     background: var(--tv-surface-focus) !important;
     color: var(--tv-ink-focus) !important;
@@ -286,9 +273,11 @@
     .role { font-size: 1.3rem; }
   }
   /* A TV: the Characters / Staff switch and the show-all button at the TV's text size (13 pixels at 960, review of 4 Dec). */
-  :global(:root.tv) .tab, :global(:root.tv) .fold { font-size: 1.35rem; }
+  :global(:root.tv) .tab { font-size: 1.35rem; }
+  :global(:root.tv) .fold { --ui-btn-font-size: 1.35rem; }
   @media (hover: none) and (pointer: none) {
-    .tab, .fold { font-size: 1.35rem; }
+    .tab { font-size: 1.35rem; }
+    .fold { --ui-btn-font-size: 1.35rem; }
   }
   /* A TV: a character's role and a voice's language at the TV's text size (13 pixels at 960, review of 4 Dec). */
   :global(:root.tv) .role { font-size: 1.35rem; }

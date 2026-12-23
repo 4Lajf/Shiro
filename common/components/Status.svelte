@@ -15,8 +15,16 @@
   $: outageLabel = $status === 'offline' ? 'Offline' : offerAniLogin ? 'AniList limited' : 'AniList is not answering'
   $: {
     const root = document.documentElement
-    if ($status.match(/offline/i)) root.style.setProperty('--wrapper-offset', 'calc(var(--statusbar-height) + var(--safe-area-top))')
-    else root.style.removeProperty('--wrapper-offset')
+    if ($status.match(/offline/i)) {
+      root.style.setProperty(
+        '--wrapper-offset',
+        offerAniLogin
+          ? 'calc(max(44px, var(--button-height)) + var(--safe-area-top))'
+          : 'calc(var(--statusbar-height) + var(--safe-area-top))'
+      )
+    } else {
+      root.style.removeProperty('--wrapper-offset')
+    }
   }
 
   function onOrientation() {
@@ -36,8 +44,8 @@
   }
 </script>
 
-<div class='overflow-hidden status-bar h-0' class:status-bar-transition={transition} class:offline={!SUPPORTS.isAndroid && $status.match(/offline/i)} class:offline-safe={SUPPORTS.isAndroid && $status.match(/offline/i)}>
-  <div class='z-79 position-absolute d-flex align-items-center justify-content-center overflow-hidden status-bar h-0' style='width: calc(100% - var(--safe-area-navigation-right) - var(--safe-area-left))' class:status-bar-transition={transition} class:offline={!SUPPORTS.isAndroid && $status.match(/offline/i)} class:offline-safe={SUPPORTS.isAndroid && $status.match(/offline/i)} class:padding-safe={SUPPORTS.isAndroid} class:above-strip={offerAniLogin} class:bg-very-dark={$status.match(/offline/i)} class:bg-success={!$status.match(/offline/i)}>
+<div class='overflow-hidden status-bar h-0' class:status-bar-transition={transition} class:offline={!SUPPORTS.isAndroid && $status.match(/offline/i)} class:offline-safe={SUPPORTS.isAndroid && $status.match(/offline/i)} class:has-action={offerAniLogin}>
+  <div class='z-79 position-absolute d-flex align-items-center justify-content-center overflow-hidden status-bar h-0' style='width: calc(100% - var(--safe-area-navigation-right) - var(--safe-area-left))' class:status-bar-transition={transition} class:offline={!SUPPORTS.isAndroid && $status.match(/offline/i)} class:offline-safe={SUPPORTS.isAndroid && $status.match(/offline/i)} class:padding-safe={SUPPORTS.isAndroid} class:above-strip={offerAniLogin} class:bg-dark-light={$status.match(/offline/i)} class:bg-success={!$status.match(/offline/i)}>
     {#if $status === 'online'}
       <Earth size='1.8rem' strokeWidth='2.5' />
       <span class='ml-10 font-weight-semi-bold font-size-16'>Connection Restored</span>
@@ -66,8 +74,25 @@
     z-index: 102 !important;
     pointer-events: none;
   }
+  .status-bar.offline.above-strip,
+  .status-bar.offline-safe.above-strip,
+  .status-bar.offline.has-action,
+  .status-bar.offline-safe.has-action {
+    height: auto;
+    min-height: calc(max(44px, var(--button-height)) + var(--safe-area-top));
+  }
+  .status-bar.offline.above-strip,
+  .status-bar.offline-safe.above-strip {
+    padding-top: calc(var(--safe-area-top) + 0.4rem);
+    padding-bottom: 0.4rem;
+  }
+  :global(:root.phone) .status-bar.above-strip,
+  :global(:root.tv) .status-bar.above-strip {
+    min-height: calc(max(44px, var(--button-height)) + var(--safe-area-top));
+  }
   .status-bar.above-strip .sign-in-offer {
     pointer-events: auto;
+    flex-shrink: 0;
     -webkit-app-region: no-drag;
   }
   .status-bar.offline-safe {

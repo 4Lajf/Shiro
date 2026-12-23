@@ -93,6 +93,7 @@
     class='notification-item position-relative d-flex align-items-center pointer'
     role='button'
     tabindex='0'
+    data-focus-tier='row'
     class:unread={isUnread}
     class:not-reactive={!$reactive}
     class:first={index === 0}
@@ -107,23 +108,23 @@
     <div class='d-flex align-items-center title-line'>
       <p class='notification-title text-truncate my-0'>{notification.title}</p>
       {#each chips as c (c.text)}
-        <span class='chip chip-{c.chip} rounded flex-shrink-0'>{c.text}</span>
+        <span class='ui-chip chip chip-{c.chip} flex-shrink-0'>{c.text}</span>
       {/each}
     </div>
     <p class='notification-message my-0'>{notification.message}</p>
   </div>
   <span class='notification-time flex-shrink-0'>{since(new Date(notification.timestamp * 1_000))}</span>
   <div class='actions position-relative d-flex align-items-center flex-shrink-0'>
-    <button type='button' tabindex='-1' class='n-safe-area position-absolute bg-transparent border-0 shadow-none not-reactive' use:click={() => {}}/> <!-- HACK: Prevents accidental tapping -->
+    <button type='button' tabindex='-1' aria-hidden='true' class='n-safe-area position-absolute bg-transparent border-0 shadow-none not-reactive' use:click={() => {}}/> <!-- HACK: Prevents accidental tapping -->
     {#if notification.hash || resolvedHash}
       <TorrentButton
-          class='torrent-button ui-btn ui-btn-ghost ui-btn-icon h-35 w-35 z-1'
+          class='torrent-button notif-row-icon ui-btn ui-btn-ghost ui-btn-icon z-1'
           hash={[...(notification.hash && notification.hash !== resolvedHash ? [notification.hash] : []), ...(resolvedHash ? [resolvedHash] : [])]}
           torrentID={notification.magnet}
           search={{ media: { id: notification.id }, episode: notification.episode }}
           size='1.8rem'/>
     {/if}
-    <button type='button' class='read-button ui-btn ui-btn-ghost ui-btn-icon h-35 w-35 z-1' class:not-allowed={completed} class:not-reactive={completed} title={isUnread ? 'Mark as read' : 'Mark as unread'} use:click={handleToggleRead}>
+    <button type='button' class='read-button notif-row-icon ui-btn ui-btn-ghost ui-btn-icon z-1' class:not-allowed={completed && !isUnread} class:not-reactive={completed && !isUnread} title={isUnread ? 'Mark as read' : 'Mark as unread'} aria-label={isUnread ? 'Mark as read' : 'Mark as unread'} use:click={handleToggleRead}>
       {#if !isUnread}
         <MailOpen size='1.7rem' strokeWidth='2.5' />
       {:else}
@@ -131,7 +132,7 @@
       {/if}
     </button>
   </div>
-  <div class='prompt position-absolute w-full h-full z-40 d-none align-items-center justify-content-center' class:d-flex={prompt}>
+  <div class='prompt position-absolute w-full z-40 d-none align-items-center justify-content-center' class:d-flex={prompt}>
     <p class='font-size-14 text-white my-0 mr-15'>
       {#if !media?.mediaListEntry?.progress}
         You haven't watched any episodes yet
@@ -152,7 +153,7 @@
   .notification-item {
     gap: 1.1rem;
     padding: 0.55rem 1rem;
-    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.05);
+    border-bottom: 0.1rem solid var(--hairline-subtle);
     background: transparent;
     outline: none;
     transition: background 0.12s ease;
@@ -161,15 +162,19 @@
     border-bottom: 0;
   }
   .notification-item.unread {
-    background: hsla(var(--white-color-hsl), 0.045);
+    background: var(--surface-subtle);
   }
-  .notification-item:hover,
+  @media (hover: hover) {
+    .notification-item:hover {
+      background: var(--surface-subtle-hover);
+    }
+  }
   .notification-item:focus-visible {
-    background: hsla(var(--white-color-hsl), 0.07);
+    background: var(--surface-subtle-hover);
   }
   .poster-ct {
     width: 3.6rem;
-    border-radius: 0.3rem;
+    border-radius: var(--media-radius, 0px);
     overflow: hidden;
   }
   .poster-ct :global(img) {
@@ -184,8 +189,10 @@
       height: 5.21rem;
     }
   }
-  .notification-item:hover .poster-ct :global(img) {
-    transform: scale(1.08);
+  @media (hover: hover) {
+    .notification-item:hover .poster-ct :global(img) {
+      transform: scale(1.08);
+    }
   }
   .title-line {
     gap: 0.6rem;
@@ -197,13 +204,13 @@
     line-height: 1.25;
     font-weight: 600;
     min-width: 0;
-    color: hsla(var(--white-color-hsl), 0.6);
+    color: var(--ink-muted);
   }
   .notification-message {
     font-size: 1.2rem;
     line-height: 1.3;
     margin-top: 0.2rem;
-    color: hsla(var(--white-color-hsl), 0.42);
+    color: var(--ink-muted);
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
@@ -211,20 +218,21 @@
     word-wrap: break-word;
   }
   .unread .notification-title {
-    color: hsl(var(--white-color-hsl));
+    color: var(--ink-strong);
     font-weight: 700;
   }
   .unread .notification-message {
-    color: hsla(var(--white-color-hsl), 0.7);
+    color: var(--ink-body);
   }
   .notification-time {
     font-size: 1.15rem;
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
-    color: hsla(var(--white-color-hsl), 0.42);
+    color: var(--ink-muted);
   }
   .actions {
     gap: 0.2rem;
-    color: hsla(var(--white-color-hsl), 0.7);
+    color: var(--ink-body);
   }
   .n-safe-area {
     top: -0.5rem;
@@ -232,11 +240,9 @@
     bottom: -0.5rem;
     left: -0.5rem;
   }
-  .h-35 {
-    height: 3.5rem !important;
-  }
-  .w-35 {
-    width: 3.5rem !important;
+  .read-button,
+  .actions :global(.torrent-button) {
+    --ui-btn-height: 3.5rem;
   }
   /* The torrent modal's label chip (TorrentCard .chip): a soft fill of its colour, a light tint of it as text. */
   .chip {
@@ -246,16 +252,21 @@
     line-height: 1;
     white-space: nowrap;
     background: hsla(var(--white-color-hsl), 0.14);
-    background: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 20%, transparent);
     color: var(--chip, hsl(var(--white-color-hsl)));
-    color: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 55%, hsl(var(--white-color-hsl)));
   }
-  .chip-warn { --chip: var(--warning-color); }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .chip {
+      background: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 20%, transparent);
+      color: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 55%, hsl(var(--white-color-hsl)));
+    }
+  }
   .chip-neutral { --chip: hsla(var(--white-color-hsl), 0.72); }
 
   .prompt {
     left: 0;
     top: 0;
+    min-height: 100%;
+    font-variant-numeric: tabular-nums;
     background-color: hsla(var(--black-color-hsl), .85) !important;
   }
   /* A TV: the message and its time read from a sofa (11.5 pixels at 960),
@@ -270,6 +281,7 @@
   :global(:root.gamepad-nav) .notification-item:focus .poster-ct :global(img) {
     transform: scale(1.06);
   }
+  :global(:root.tv) .notification-title { font-size: 1.55rem; }
   :global(:root.tv) .notification-message { font-size: 1.4rem; }
   /* The time and the Sub/Dub chip as readable as the message from a sofa (13 pixels at 960, review of 4 Dec). */
   :global(:root.tv) .notification-time { font-size: 1.35rem; }
@@ -283,7 +295,7 @@
   }
   /* A finger: the read and download buttons as large as the app's other touch buttons. */
   @media (pointer: coarse) {
-    .read-button, .actions :global(.torrent-button) { width: 4.2rem !important; height: 4.2rem !important; }
+    .read-button, .actions :global(.torrent-button) { --ui-btn-height: 4.2rem; }
     /* The message, its time and the Sub/Dub chip readable on a phone (11-12 pixels instead of 9.5-10.4, review of 4 Dec). */
     .notification-message { font-size: 1.35rem; }
     .notification-time { font-size: 1.3rem; }
@@ -323,15 +335,27 @@
     .prompt {
       flex-wrap: wrap;
       gap: 6px;
-      padding: 6px 10px;
+      padding: 4px 10px;
+      min-height: 100%;
     }
     .prompt p {
       margin-right: 0 !important;
     }
   }
+  :global(:root.phone:not(.tv)) .notification-title {
+    font-size: 14px;
+  }
+  :global(:root.phone:not(.tv)) .notification-message {
+    font-size: 12.5px;
+  }
+  :global(:root.phone:not(.tv)) .notification-time {
+    font-size: 11.5px;
+  }
+  :global(:root.phone:not(.tv)) .chip {
+    font-size: 11px;
+  }
   :global(:root.phone:not(.tv)) .read-button,
   :global(:root.phone:not(.tv)) .actions :global(.torrent-button) {
-    min-width: 36px;
-    min-height: 36px;
+    --ui-btn-height: 36px;
   }
 </style>

@@ -71,17 +71,17 @@
   {#if $phoneLayout}
     <div class='showcase-page showcase-phone h-full w-full d-flex flex-column overflow-hidden'>
       <header class='phone-sc-bar'>
-        <button type='button' class='phone-sc-picker' aria-haspopup='dialog' on:click={() => { phonePickerOpen = true }}>
+        <button type='button' data-focus-tier='row' class='phone-sc-picker' aria-haspopup='dialog' on:click={() => { phonePickerOpen = true }}>
           <span class='phone-sc-kicker'>UI Kit</span>
           <span class='phone-sc-name text-truncate'>{activeScene?.label || 'Scenes'}</span>
           <ChevronDown size='16' class='phone-sc-chev' />
         </button>
         <div class='phone-sc-step'>
-          <button type='button' class='phone-sc-step-btn' aria-label='Previous scene' on:click={() => stepScene(-1)}>
+          <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon phone-sc-step-btn' aria-label='Previous scene' on:click={() => stepScene(-1)}>
             <ChevronLeft size='18' />
           </button>
           <span class='phone-sc-pos'>{activeIdx + 1}/{orderedIds.length}</span>
-          <button type='button' class='phone-sc-step-btn' aria-label='Next scene' on:click={() => stepScene(1)}>
+          <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon phone-sc-step-btn' aria-label='Next scene' on:click={() => stepScene(1)}>
             <ChevronRight size='18' />
           </button>
         </div>
@@ -92,19 +92,19 @@
       </main>
     </div>
 
-    <BottomSheet open={phonePickerOpen} title='UI Kit Scenes' maxHeight='82dvh' onClose={() => { phonePickerOpen = false; filter = '' }}>
+    <BottomSheet open={phonePickerOpen} title='UI Kit Scenes' maxHeight='82vh' onClose={() => { phonePickerOpen = false; filter = '' }}>
       <div class='phone-sc-sheet'>
         <div class='nav-search mt-0'>
           <Search size='16' class='nav-search-icon' />
           <input
             type='text'
-            class='nav-search-input phone-sc-search'
+            class='ui-input nav-search-input phone-sc-search'
             placeholder='Filter scenes…'
             aria-label='Filter UI Kit scenes'
             bind:value={filter}
           />
           {#if filter}
-            <button type='button' class='nav-search-clear' aria-label='Clear filter' on:click={() => { filter = '' }}>
+            <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon nav-search-clear phone-sc-clear' aria-label='Clear filter' on:click={() => { filter = '' }}>
               <X size='15' />
             </button>
           {/if}
@@ -117,6 +117,7 @@
                 {#each section.items as view (view.id)}
                   <button
                     type='button'
+                    data-focus-tier='row'
                     class='phone-sc-item'
                     class:active={activeView === view.id}
                     aria-current={activeView === view.id ? 'page' : undefined}
@@ -144,13 +145,13 @@
             <Search size='1.4rem' class='nav-search-icon' />
             <input
               type='text'
-              class='nav-search-input'
+              class='ui-input nav-search-input'
               placeholder='Filter scenes…'
               aria-label='Filter UI Kit scenes'
               bind:value={filter}
             />
             {#if filter}
-              <button type='button' class='nav-search-clear' aria-label='Clear filter' on:click={() => { filter = '' }}>
+              <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon nav-search-clear' aria-label='Clear filter' on:click={() => { filter = '' }}>
                 <X size='1.25rem' />
               </button>
             {/if}
@@ -164,6 +165,7 @@
               {#each section.items as view (view.id)}
                 <button
                   type='button'
+                  data-focus-tier='row'
                   class='nav-item w-full text-left'
                   class:active={activeView === view.id}
                   aria-current={activeView === view.id ? 'page' : undefined}
@@ -224,7 +226,7 @@
     margin-top: 0.4rem;
     font-size: 1.2rem;
     line-height: 1.35;
-    color: hsla(var(--white-color-hsl), 0.5);
+    color: var(--ink-muted);
   }
   .nav-search {
     position: relative;
@@ -235,48 +237,25 @@
   .nav-search :global(.nav-search-icon) {
     position: absolute;
     left: 0.85rem;
-    color: hsla(var(--white-color-hsl), 0.42);
+    color: var(--ink-muted);
     pointer-events: none;
   }
   .nav-search-input {
-    width: 100%;
-    height: 3.1rem;
+    --ui-input-height: 3.1rem;
     padding: 0 2.6rem 0 2.8rem;
-    border-radius: 0.5rem;
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
-    background: hsla(var(--white-color-hsl), 0.04);
-    color: hsl(var(--white-color-hsl));
     font-size: 1.25rem;
-    outline: none;
-    transition: background-color 0.14s ease, border-color 0.14s ease;
   }
   .nav-search-input::placeholder {
-    color: hsla(var(--white-color-hsl), 0.38);
-  }
-  .nav-search-input:focus {
-    background: hsla(var(--white-color-hsl), 0.07);
-    border-color: hsla(var(--white-color-hsl), 0.18);
+    color: var(--ink-placeholder);
   }
   .nav-search-clear {
     position: absolute;
     right: 0.4rem;
-    width: 2.2rem;
-    height: 2.2rem;
-    padding: 0;
-    border: 0;
-    border-radius: 0.35rem;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.52);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
+    --ui-btn-height: 2.2rem;
   }
-  .nav-search-clear:hover {
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: hsl(var(--white-color-hsl));
+  .phone-sc-clear {
+    right: 0;
+    --ui-btn-height: var(--phone-touch-min, 36px);
   }
   .nav-list {
     display: flex;
@@ -296,7 +275,7 @@
     font-weight: 700;
     letter-spacing: 0.05em;
     text-transform: uppercase;
-    color: hsla(var(--white-color-hsl), 0.38);
+    color: var(--ink-muted);
     user-select: none;
   }
   /* Override global `.nav-item { height: 100% }` which stretched every button. */
@@ -308,19 +287,20 @@
     border: 0;
     background: transparent;
     color: hsla(var(--white-color-hsl), 0.72);
-    border-radius: 0.5rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     padding: 0.65rem 0.9rem;
     font-size: 1.3rem;
     font-weight: 500;
     line-height: 1.3;
     cursor: pointer;
-    scale: 1 !important;
     transform: none !important;
     transition: background-color 0.12s ease, color 0.12s ease;
   }
-  .nav-item:hover {
-    background: hsla(var(--white-color-hsl), 0.06);
-    color: hsl(var(--white-color-hsl));
+  @media (hover: hover) {
+    .nav-item:hover {
+      background: hsla(var(--white-color-hsl), 0.06);
+      color: hsl(var(--white-color-hsl));
+    }
   }
   .nav-item.active {
     background: hsla(var(--white-color-hsl), 0.12);
@@ -338,7 +318,7 @@
   .nav-empty {
     padding: 1.2rem 0.8rem;
     font-size: 1.25rem;
-    color: hsla(var(--white-color-hsl), 0.45);
+    color: var(--ink-muted);
   }
   .min-w-0 { min-width: 0; }
   .min-h-0 { min-height: 0; }
@@ -379,7 +359,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: max(8px, var(--safe-area-top, 0px), var(--phone-top-clearance, 0px)) 12px 8px;
+    padding: max(8px, var(--safe-area-top, 0px), var(--phone-top-clearance, 0px)) max(12px, var(--safe-area-right, 0px)) 8px max(12px, var(--safe-area-left, 0px));
     background: var(--dark-color);
     border-bottom: 1px solid hsla(var(--white-color-hsl), 0.06);
     flex-shrink: 0;
@@ -387,10 +367,10 @@
   .phone-sc-picker {
     flex: 1 1 auto;
     min-width: 0;
-    height: 36px;
+    height: var(--phone-touch-min, 36px);
     padding: 0 10px;
     border: 0;
-    border-radius: 0.4rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: var(--dark-color-light);
     color: hsl(var(--white-color-hsl));
     display: inline-flex;
@@ -403,7 +383,7 @@
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    color: hsla(var(--white-color-hsl), 0.52);
+    color: var(--ink-muted);
     flex-shrink: 0;
   }
   .phone-sc-name {
@@ -414,35 +394,26 @@
     color: hsla(var(--white-color-hsl), 0.94);
   }
   .phone-sc-picker :global(.phone-sc-chev) {
-    color: hsla(var(--white-color-hsl), 0.56);
+    color: var(--ink-muted);
     flex-shrink: 0;
   }
   .phone-sc-step {
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    height: 36px;
-    padding: 2px;
-    border-radius: 0.4rem;
+    min-height: var(--phone-touch-min, 36px);
+    padding: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: var(--dark-color-light);
     flex-shrink: 0;
   }
   .phone-sc-step-btn {
-    width: 30px;
-    height: 32px;
-    padding: 0;
-    border: 0;
-    border-radius: 0.4rem;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.85);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    --ui-btn-height: var(--phone-touch-min, 36px);
   }
   .phone-sc-pos {
     font-size: 11.5px;
     font-weight: 600;
-    color: hsla(var(--white-color-hsl), 0.56);
+    color: var(--ink-muted);
     font-variant-numeric: tabular-nums;
     padding: 0 2px;
   }
@@ -459,10 +430,8 @@
     gap: 12px;
   }
   .phone-sc-search {
-    height: 36px;
-    border: 0;
-    border-radius: 0.4rem;
-    background: var(--dark-color-very-light);
+    --ui-input-height: var(--phone-touch-min, 36px);
+    padding: 0 38px 0 32px;
     font-size: 13px;
   }
   .phone-sc-groups {
@@ -481,10 +450,10 @@
     gap: 6px;
   }
   .phone-sc-item {
-    min-height: 36px;
+    min-height: var(--phone-touch-min, 36px);
     padding: 6px 10px;
     border: 0;
-    border-radius: 0.4rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: var(--dark-color-very-light);
     color: hsla(var(--white-color-hsl), 0.82);
     font-size: 13px;

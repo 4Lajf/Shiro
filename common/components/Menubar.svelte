@@ -80,7 +80,7 @@
       fullScreen = isFullScreen
       ELECTRON.onFullScreen((isFullScreen) => (fullScreen = isFullScreen))
     })
-    if (!SUPPORTS.isAndroid) {
+    if (!SUPPORTS.isAndroid && !SUPPORTS.isWebOS) {
       let pendingFrame = 0
       let needsFullScan = false
       let needsKnownRecheck = false
@@ -154,8 +154,8 @@
   })
 </script>
 
-<div class='w-full z-101 navbar bg-transparent border-0 p-0 d-none draggable' class:d-flex={!SUPPORTS.isAndroid && !fullScreen} class:position-absolute={!primary} class:ml-sb={!SUPPORTS.isAndroid && primary && (COMMON.getPlatformInfo().platform !== 'darwin' || fullScreen)}>
-  <div class='controls-container d-none position-absolute top-0 {COMMON.getPlatformInfo().platform !== `darwin` ? `right-0 ${COMMON.getPlatformInfo().platform === `win32` ? `right-width-win` : `right-width-linux`}` : `left-0 left-width`} h-full' class:mr-sb={!SUPPORTS.isAndroid && primary && COMMON.getPlatformInfo().platform !== 'darwin'} class:d-flex={!SUPPORTS.isAndroid && !fullScreen}/>
+<div class='w-full z-101 navbar bg-transparent border-0 p-0 d-none draggable' class:d-flex={!SUPPORTS.isAndroid && !SUPPORTS.isWebOS && !fullScreen} class:position-absolute={!primary} class:ml-sb={!SUPPORTS.isAndroid && !SUPPORTS.isWebOS && primary && (COMMON.getPlatformInfo().platform !== 'darwin' || fullScreen)}>
+  <div class='controls-container d-none position-absolute top-0 {COMMON.getPlatformInfo().platform !== `darwin` ? `right-0 ${COMMON.getPlatformInfo().platform === `win32` ? `right-width-win` : `right-width-linux`}` : `left-0 left-width`} h-full' class:mr-sb={!SUPPORTS.isAndroid && !SUPPORTS.isWebOS && primary && COMMON.getPlatformInfo().platform !== 'darwin'} class:d-flex={!SUPPORTS.isAndroid && !SUPPORTS.isWebOS && !fullScreen}/>
 </div>
 <div class='z-100 position-absolute pointer-events-none' style="top: 0; right: var(--safe-area-navigation-right); overflow: hidden; width: 18rem; height: 18rem;">
   <div class='ribbon text-center font-size-16 font-weight-bold' class:d-none={!$debug}>DEBUG</div>

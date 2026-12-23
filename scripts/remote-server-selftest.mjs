@@ -1230,4 +1230,364 @@ await check('PC Remote Host /remote/v1/profile merges and syncs watchCalendar an
   }
 })
 
+await check('PC Remote Host supports QR companion drop sessions, cast addSubtitle/pasteText/importConfig, sidecar save, subtitle proxy allowlist, and remote subtitle auto-sync', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-drop-test-'))
+  const epPath = path.join(tmpDir, 'Frieren - 01.mkv')
+  fs.writeFileSync(epPath, Buffer.from('fake-video-data'))
+  const savedSidecars = []
+  const proxyRequests = []
+
+  const host = createRemoteHostServer({
+    port: 0,
+    exposeMode: 'local',
+    serverName: 'Drop Host PC',
+    token: 'tok-drop-secret',
+    enableDiscovery: false,
+    onSaveSidecarSubtitle: async ({ entry, name, content }) => {
+      savedSidecars.push({ id: entry.id, name, content })
+      return { ok: true, filename: `Frieren - 01.${name}` }
+    },
+    onSyncSubtitle: async ({ videoPath, subtitleContent, subtitleName }) => ({
+      ok: true,
+      tool: 'ffsubsync',
+      content: `${subtitleContent}\n; synced:${path.basename(videoPath)}:${subtitleName}`
+    }),
+    subtitleFetch: async (url, init) => {
+      proxyRequests.push({ url, headers: init?.headers || {} })
+      return new Response('1\n00:00:01,000 --> 00:00:02,000\nProxied sub\n', {
+        status: 200,
+        headers: { 'content-type': 'text/plain; charset=utf-8' }
+      })
+    }
+  })
+
+  try {
+    const st = await host.start()
+    const base = st.localUrl
+    const auth = { authorization: 'Bearer tok-drop-secret', 'content-type': 'application/json' }
+    host.setLibrarySnapshot({
+      episodes: [{ path: epPath, anilistId: 154587, episode: 1, size: 15, mtime: Date.now() }],
+      activeDownloads: []
+    })
+    const lib = await fetch(`${base}/remote/v1/library`, { headers: auth }).then((r) => r.json())
+    const epId = lib.episodes[0].id
+
+    // Capabilities advertise drop, subtitleProxy, subtitleSync, saveSidecar
+    const info = await fetch(`${base}/remote/v1/info`).then((r) => r.json())
+    assert.equal(info.capabilities.drop, true)
+    assert.equal(info.capabilities.subtitleProxy, true)
+    assert.equal(info.capabilities.subtitleSync, true)
+    assert.equal(info.capabilities.saveSidecar, true)
+
+    // Connect a TV SSE client
+    const sseAbort = new AbortController()
+    const castEvents = []
+    const sseRes = await fetch(`${base}/remote/v1/events?deviceId=lg-tv-1&deviceName=LG%20OLED&deviceKind=tv`, {
+      headers: { authorization: 'Bearer tok-drop-secret', accept: 'text/event-stream' },
+      signal: sseAbort.signal
+    })
+    assert.equal(sseRes.status, 200)
+    const reader = sseRes.body.getReader()
+    const decoder = new TextDecoder()
+    let buf = ''
+    const pump = (async () => {
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buf += decoder.decode(value, { stream: true })
+          let idx
+          while ((idx = buf.indexOf('\n\n')) !== -1) {
+            const frame = buf.slice(0, idx)
+            buf = buf.slice(idx + 2)
+            let event = 'message'
+            let data = ''
+            for (const line of frame.split(/\r?\n/)) {
+              if (line.startsWith('event:')) event = line.slice(6).trim()
+              else if (line.startsWith('data:')) data += line.slice(5).trimStart()
+            }
+            if (event === 'cast' && data) castEvents.push(JSON.parse(data))
+          }
+        }
+      } catch {}
+    })()
+
+    const waitCastCount = async (n, timeoutMs = 2000) => {
+      const end = Date.now() + timeoutMs
+      while (Date.now() < end) {
+        if (castEvents.length >= n) return true
+        await new Promise((r) => setTimeout(r, 15))
+      }
+      return false
+    }
+
+    // 1. Create QR drop session (auth required)
+    assert.equal((await fetch(`${base}/remote/v1/drop/sessions`, { method: 'POST', body: '{}' })).status, 401)
+    const sess = await fetch(`${base}/remote/v1/drop/sessions`, {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({
+        targetDeviceId: 'lg-tv-1',
+        deviceName: 'LG OLED',
+        deviceKind: 'tv',
+        mode: 'subtitle',
+        episodeId: epId,
+        episodeLabel: 'Frieren · Ep 1',
+        supportsFontImport: false
+      })
+    }).then((r) => r.json())
+    assert.equal(sess.ok, true)
+    assert.ok(sess.token && sess.url.includes(`/remote/v1/drop/${sess.token}`))
+
+    // 2. Unauthenticated phone browser loads the QR drop HTML page
+    const pageRes = await fetch(sess.url)
+    assert.equal(pageRes.status, 200)
+    assert.match(pageRes.headers.get('content-type') || '', /text\/html/)
+    assert.match(pageRes.headers.get('content-security-policy') || '', /default-src 'none'/)
+    const pageHtml = await pageRes.text()
+    assert.match(pageHtml, /Send to LG OLED/)
+    assert.match(pageHtml, /Frieren · Ep 1/)
+
+    // 3. Phone browser sends subtitle via drop page with saveSidecar=true
+    const subSend = await fetch(`${sess.url}/send`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'subtitle',
+        name: 'custom.pl.srt',
+        content: '1\n00:00:01,000 --> 00:00:03,000\nCzesc!\n',
+        saveSidecar: true
+      })
+    }).then((r) => r.json())
+    assert.equal(subSend.ok, true)
+    assert.equal(subSend.delivered, 1)
+    assert.equal(subSend.savedSidecar, true)
+    assert.equal(savedSidecars.length, 1)
+    assert.equal(savedSidecars[0].name, 'custom.pl.srt')
+    assert.equal(await waitCastCount(1), true)
+    assert.equal(castEvents[0].command, 'addSubtitle')
+    assert.equal(castEvents[0].payload.name, 'custom.pl.srt')
+
+    // 4. Phone browser sends pasteText & importConfig via drop page
+    const pasteRes = await fetch(`${sess.url}/send`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'pasteText', text: 'Frieren', submit: true })
+    }).then((r) => r.json())
+    assert.equal(pasteRes.ok, true)
+    assert.equal(await waitCastCount(2), true)
+    assert.equal(castEvents[1].command, 'pasteText')
+    assert.equal(castEvents[1].payload.submit, true)
+
+    const cfgRes = await fetch(`${sess.url}/send`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'importConfig', jimakuApiKey: 'jmk-123', extensionSource: 'gh:example/ext' })
+    }).then((r) => r.json())
+    assert.equal(cfgRes.ok, true)
+    assert.equal(await waitCastCount(3), true)
+    assert.equal(castEvents[2].command, 'importConfig')
+    assert.equal(castEvents[2].payload.jimakuApiKey, 'jmk-123')
+    assert.equal(castEvents[2].payload.extensionSource, 'gh:example/ext')
+
+    // Rejects invalid font extension on importConfig
+    const badFont = await fetch(`${sess.url}/send`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'importConfig', fontName: 'evil.exe', fontBase64: Buffer.from('0123456789abcdef').toString('base64') })
+    })
+    assert.equal(badFont.status, 400)
+
+    // 5. Revoking session immediately expires GET & POST (410)
+    const delSess = await fetch(`${base}/remote/v1/drop/sessions/${sess.token}`, { method: 'DELETE', headers: auth })
+    assert.equal(delSess.status, 200)
+    assert.equal((await fetch(sess.url)).status, 410)
+    assert.equal((await fetch(`${sess.url}/send`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'pasteText', text: 'late' })
+    })).status, 410)
+
+    // 6. Direct Bearer /cast works for addSubtitle/pasteText/importConfig too
+    const directCast = await fetch(`${base}/remote/v1/cast`, {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({
+        targetDeviceId: 'lg-tv-1',
+        fromDeviceName: 'Phone App',
+        command: 'addSubtitle',
+        payload: { name: 'direct.ass', content: '[Script Info]\nTitle: Direct\n', asSecondary: true }
+      })
+    }).then((r) => r.json())
+    assert.equal(directCast.ok, true)
+    assert.equal(await waitCastCount(4), true)
+    assert.equal(castEvents[3].command, 'addSubtitle')
+    assert.equal(castEvents[3].payload.name, 'direct.ass')
+    assert.equal(castEvents[3].payload.asSecondary, true)
+
+    // 7. Subtitle proxy enforces auth + host allowlist + Jimaku-only Authorization header
+    assert.equal((await fetch(`${base}/remote/v1/subtitles/fetch`, { method: 'POST', body: '{}' })).status, 401)
+    const evilProxy = await fetch(`${base}/remote/v1/subtitles/fetch`, {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({ url: 'https://evil.example/sub.srt' })
+    })
+    assert.equal(evilProxy.status, 400)
+    const localProxy = await fetch(`${base}/remote/v1/subtitles/fetch`, {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({ url: 'http://127.0.0.1:8789/remote/v1/status' })
+    })
+    assert.equal(localProxy.status, 400)
+
+    const osProxy = await fetch(`${base}/remote/v1/subtitles/fetch`, {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({
+        url: 'https://opensubtitles-v3.strem.io/subtitles/series/tt22248376:1:1.json',
+        headers: { Authorization: 'should-strip-for-opensubtitles' }
+      })
+    }).then((r) => r.json())
+    assert.equal(osProxy.ok, true)
+    assert.match(Buffer.from(osProxy.bodyBase64, 'base64').toString('utf8'), /Proxied sub/)
+    assert.equal(proxyRequests[0].headers.authorization, undefined, 'Authorization must only pass to jimaku.cc')
+
+    const jmkProxy = await fetch(`${base}/remote/v1/subtitles/fetch`, {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({
+        url: 'https://jimaku.cc/api/entries/search?anilist_id=154587',
+        headers: { Authorization: 'jimaku-key-ok' }
+      })
+    }).then((r) => r.json())
+    assert.equal(jmkProxy.ok, true)
+    assert.equal(proxyRequests[1].headers.authorization, 'jimaku-key-ok')
+
+    // 8. Remote subtitle auto-sync aligns subtitles against PC episode file
+    const syncRes = await fetch(`${base}/remote/v1/stream/${epId}/sync-subtitle`, {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({ subtitleName: 'frieren.ass', subtitleContent: '[Script Info]\nTitle: Raw' })
+    }).then((r) => r.json())
+    assert.equal(syncRes.ok, true)
+    assert.equal(syncRes.tool, 'ffsubsync')
+    assert.match(syncRes.content, /synced:Frieren - 01\.mkv:frieren\.ass/)
+
+    sseAbort.abort()
+    await pump
+  } finally {
+    await host.destroy()
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+await check('Lightweight standby wake helper reports appState=standby, authenticates wake-app, yields port cleanly to full server, and shuts down', async () => {
+  const { createRequire } = await import('node:module')
+  const req = createRequire(import.meta.url)
+  const { createStandbyController } = req('../electron/src/main/remoteHost/standbyWorker.cjs')
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-standby-test-'))
+  let spawnedCount = 0
+  let exited = false
+  let ctrl = null
+  let fullHost = null
+  const net = await import('node:net')
+  const freePort = await new Promise((resolve, reject) => {
+    const s = net.createServer()
+    s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)) })
+    s.on('error', reject)
+  })
+  try {
+    fs.writeFileSync(path.join(tmpDir, 'config.json'), JSON.stringify({
+      enabled: true,
+      standbyEnabled: true,
+      port: freePort,
+      exposeMode: 'local',
+      serverName: 'My Gaming PC',
+      token: 'tok-standby-secret'
+    }))
+    fs.writeFileSync(path.join(tmpDir, 'standby.json'), JSON.stringify({
+      enabled: true,
+      appExecPath: process.execPath,
+      appArgs: ['--minimized']
+    }))
+
+    ctrl = createStandbyController({
+      rootDir: tmpDir,
+      spawnApp: () => {
+        spawnedCount += 1
+        return 999999 // non-existent fake PID
+      },
+      onExit: () => { exited = true }
+    })
+    const bound = await ctrl.start()
+    assert.equal(bound.port, freePort, 'standby bound exact configured port')
+    const base = `http://127.0.0.1:${bound.port}`
+    const auth = { authorization: 'Bearer tok-standby-secret', 'content-type': 'application/json' }
+
+    // 1. Unauthenticated /info reports appState=standby + wakeApp capability
+    const info = await fetch(`${base}/remote/v1/info`).then((r) => r.json())
+    assert.equal(info.ok, true)
+    assert.equal(info.appState, 'standby')
+    assert.equal(info.serverName, 'My Gaming PC')
+    assert.equal(info.capabilities?.wakeApp, true)
+    assert.equal(info.capabilities?.stream, false)
+
+    // 2. /status requires Bearer auth (401 without, 200 standby with)
+    assert.equal((await fetch(`${base}/remote/v1/status`)).status, 401)
+    const st = await fetch(`${base}/remote/v1/status`, { headers: auth }).then((r) => r.json())
+    assert.equal(st.ok, true)
+    assert.equal(st.appState, 'standby')
+
+    // 3. /library and /downloads return 503 with appState=standby
+    const libRes = await fetch(`${base}/remote/v1/library`, { headers: auth })
+    assert.equal(libRes.status, 503)
+    assert.equal((await libRes.json()).appState, 'standby')
+
+    // 4. /wake-app rejects unauthorized, accepts authorized (202), releases port, and spawns app
+    assert.equal((await fetch(`${base}/remote/v1/wake-app`, { method: 'POST' })).status, 401)
+    const wakeRes = await fetch(`${base}/remote/v1/wake-app`, { method: 'POST', headers: auth })
+    assert.equal(wakeRes.status, 202)
+    assert.equal((await wakeRes.json()).launching, true)
+    await new Promise((r) => setTimeout(r, 150))
+    assert.equal(spawnedCount, 1, 'wake-app spawned Shiru once')
+    assert.equal(ctrl.getState().listening, false, 'standby released port immediately after wake-app')
+
+    // 5. Full Remote Host binds the exact same port cleanly and reports appState=running
+    fullHost = createRemoteHostServer({
+      port: bound.port,
+      exposeMode: 'local',
+      serverName: 'My Gaming PC',
+      token: 'tok-standby-secret',
+      enableDiscovery: false
+    })
+    await fullHost.start()
+    const fullInfo = await fetch(`${base}/remote/v1/info`).then((r) => r.json())
+    assert.equal(fullInfo.appState, 'running')
+    await fullHost.destroy()
+    fullHost = null
+
+    // 6. Standby re-binds and responds cleanly to loopback _internal/yield and _internal/shutdown
+    await ctrl.startListening()
+    assert.equal(ctrl.getState().listening, true)
+    const yieldRes = await fetch(`${base}/remote/v1/_internal/yield`, {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({ pid: process.pid })
+    })
+    assert.equal(yieldRes.status, 200)
+    await new Promise((r) => setTimeout(r, 120))
+    assert.equal(ctrl.getState().listening, false, 'yield released port for Shiru')
+
+    await ctrl.startListening()
+    const stopRes = await fetch(`${base}/remote/v1/_internal/shutdown`, { method: 'POST', headers: auth })
+    assert.equal(stopRes.status, 200)
+    await new Promise((r) => setTimeout(r, 100))
+    assert.equal(exited, true, 'shutdown triggered clean exit')
+  } finally {
+    if (fullHost) await fullHost.destroy().catch(() => {})
+    if (ctrl) await ctrl.destroy().catch(() => {})
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
 console.log(`remote-server selftest: ${passed}/${passed} passed`)

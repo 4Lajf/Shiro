@@ -53,14 +53,14 @@ export class ElectronMpvThumbnailer {
     const libmpvPath = resolveBundledLibmpvPath()
     this.#player = new Mpv({
       libmpvPath,
-      width: 200,
-      height: 112,
+      width: 260,
+      height: 146,
       onEvent: (ev) => this.#onEvent(ev),
       onFrame: (frame) => {
         try { this.#player?.releaseFrame(frame.slotId, frame.generation) } catch {}
       }
     })
-    const res = this.#player.initialize({ width: 200, height: 112, hdr: false, preferGpu: false })
+    const res = this.#player.initialize({ width: 260, height: 146, hdr: false, preferGpu: false })
     if (!res?.ok) {
       try { this.#player.destroy() } catch {}
       this.#player = null
@@ -74,8 +74,8 @@ export class ElectronMpvThumbnailer {
     this.#player.property('pause', true)
     this.#player.property('hr-seek', 'no')
     this.#player.property('screenshot-format', 'jpg')
-    this.#player.property('screenshot-jpeg-quality', 72)
-    this.#player.property('vf', 'scale=200:-2')
+    this.#player.property('screenshot-jpeg-quality', 78)
+    this.#player.property('vf', 'scale=260:-2')
     this.#initialized = true
     return true
   }

@@ -11,12 +11,15 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/pion/logging"
 	"github.com/pion/turn/v4"
 )
 
@@ -31,6 +34,8 @@ type ServerOptions struct {
 	Secret            string
 	MaxMbps           float64
 	MaxAllocs         int64
+	DisableTCP        bool
+	TCPGuard          TCPGuardConfig
 	AllowPrivatePeers bool // Test-only; always false in production.
 	Now               func() time.Time
 }
@@ -41,6 +46,8 @@ type RunningServer struct {
 	UDPAddr     *net.UDPAddr
 	TCPAddr     *net.TCPAddr
 	ActiveAlloc *atomic.Int64
+	UDPGuard    *GuardedUDPPacketConn
+	TCPGuard    *GuardedTCPListener
 }
 
 func (r *RunningServer) Close() error {
@@ -83,7 +90,8 @@ func (g *guardedRelayGenerator) AllocateConn(network string, requestedPort int) 
 	return g.inner.AllocateConn(network, requestedPort)
 }
 
-// StartTurnServer binds UDP + TCP listeners and starts a stateless HMAC-SHA1 TURN server.
+// StartTurnServer binds UDP (+ guarded TCP unless DisableTCP) listeners and
+// starts a stateless HMAC-SHA1 TURN server.
 func StartTurnServer(opts ServerOptions) (*RunningServer, error) {
 	if strings.TrimSpace(opts.Secret) == "" {
 		return nil, errors.New("TURN_SECRET is required")
@@ -126,74 +134,111 @@ func StartTurnServer(opts ServerOptions) (*RunningServer, error) {
 		return !IsBlockedPeerIP(peerIP)
 	}
 
+	authCache := NewAuthKeyCache(256)
 	authHandler := func(username, reqRealm string, srcAddr net.Addr) ([]byte, bool) {
-		if _, ok := ValidateTurnUsername(username, nowFn()); !ok {
+		now := nowFn()
+		nowUnix := now.Unix()
+		cacheKey := username + "\x00" + reqRealm
+		if cached, ok := authCache.Get(cacheKey, nowUnix); ok {
+			return cached, true
+		}
+		expiry, ok := ValidateTurnUsername(username, now)
+		if !ok {
 			return nil, false
 		}
 		cred := ComputeTurnCredential(opts.Secret, username)
-		return turn.GenerateAuthKey(username, reqRealm, cred), true
+		key := turn.GenerateAuthKey(username, reqRealm, cred)
+		authCache.Put(cacheKey, key, expiry, nowUnix)
+		return key, true
 	}
 
 	var udpConn net.PacketConn
 	var tcpListener net.Listener
-	attempts := 1
-	if opts.Port == 0 {
-		attempts = 8
-	}
-	var bindErr error
-	for i := 0; i < attempts; i++ {
-		tcpAddr := fmt.Sprintf("%s:%d", listenIP, opts.Port)
-		tl, err := net.Listen("tcp4", tcpAddr)
-		if err != nil {
-			bindErr = fmt.Errorf("listen tcp4 %s: %w", tcpAddr, err)
-			continue
-		}
-		actualPort := tl.Addr().(*net.TCPAddr).Port
-		udpAddr := fmt.Sprintf("%s:%d", listenIP, actualPort)
+	if opts.DisableTCP {
+		udpAddr := fmt.Sprintf("%s:%d", listenIP, opts.Port)
 		uc, err := net.ListenPacket("udp4", udpAddr)
 		if err != nil {
-			_ = tl.Close()
-			bindErr = fmt.Errorf("listen udp4 %s: %w", udpAddr, err)
-			continue
+			return nil, fmt.Errorf("listen udp4 %s: %w", udpAddr, err)
 		}
-		tcpListener = tl
 		udpConn = uc
-		bindErr = nil
-		break
-	}
-	if bindErr != nil {
-		return nil, bindErr
+	} else {
+		attempts := 1
+		if opts.Port == 0 {
+			attempts = 8
+		}
+		var bindErr error
+		for i := 0; i < attempts; i++ {
+			tcpAddr := fmt.Sprintf("%s:%d", listenIP, opts.Port)
+			tl, err := net.Listen("tcp4", tcpAddr)
+			if err != nil {
+				bindErr = fmt.Errorf("listen tcp4 %s: %w", tcpAddr, err)
+				continue
+			}
+			actualPort := tl.Addr().(*net.TCPAddr).Port
+			udpAddr := fmt.Sprintf("%s:%d", listenIP, actualPort)
+			uc, err := net.ListenPacket("udp4", udpAddr)
+			if err != nil {
+				_ = tl.Close()
+				bindErr = fmt.Errorf("listen udp4 %s: %w", udpAddr, err)
+				continue
+			}
+			tcpListener = tl
+			udpConn = uc
+			bindErr = nil
+			break
+		}
+		if bindErr != nil {
+			return nil, bindErr
+		}
 	}
 
+	guardedUDP := NewGuardedUDPPacketConn(udpConn)
+	var guardedTCP *GuardedTCPListener
+	var listenerConfigs []turn.ListenerConfig
+	var tcpAddr *net.TCPAddr
+	if tcpListener != nil {
+		guardedTCP = NewGuardedTCPListener(tcpListener, opts.TCPGuard)
+		tcpAddr = tcpListener.Addr().(*net.TCPAddr)
+		listenerConfigs = []turn.ListenerConfig{
+			{
+				Listener:              guardedTCP,
+				RelayAddressGenerator: relayGen,
+				PermissionHandler:     permHandler,
+			},
+		}
+	}
+
+	loggerFactory := logging.NewDefaultLoggerFactory()
+	loggerFactory.DefaultLogLevel = logging.LogLevelError
+
 	srv, err := turn.NewServer(turn.ServerConfig{
-		Realm:       realm,
-		AuthHandler: authHandler,
+		Realm:         realm,
+		AuthHandler:   authHandler,
+		LoggerFactory: loggerFactory,
 		PacketConnConfigs: []turn.PacketConnConfig{
 			{
-				PacketConn:            udpConn,
+				PacketConn:            guardedUDP,
 				RelayAddressGenerator: relayGen,
 				PermissionHandler:     permHandler,
 			},
 		},
-		ListenerConfigs: []turn.ListenerConfig{
-			{
-				Listener:              tcpListener,
-				RelayAddressGenerator: relayGen,
-				PermissionHandler:     permHandler,
-			},
-		},
+		ListenerConfigs: listenerConfigs,
 	})
 	if err != nil {
 		_ = udpConn.Close()
-		_ = tcpListener.Close()
+		if tcpListener != nil {
+			_ = tcpListener.Close()
+		}
 		return nil, fmt.Errorf("start TURN server: %w", err)
 	}
 
 	return &RunningServer{
 		Server:      srv,
 		UDPAddr:     udpConn.LocalAddr().(*net.UDPAddr),
-		TCPAddr:     tcpListener.Addr().(*net.TCPAddr),
+		TCPAddr:     tcpAddr,
 		ActiveAlloc: activeAlloc,
+		UDPGuard:    guardedUDP,
+		TCPGuard:    guardedTCP,
 	}, nil
 }
 
@@ -259,17 +304,44 @@ func envFloat(key string, def float64) float64 {
 	return def
 }
 
+func envBool(key string, def bool) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	switch v {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return def
+	}
+}
+
 func main() {
 	listenIP := flag.String("listen-ip", envStr("TURN_LISTEN_IP", "0.0.0.0"), "Local IPv4 address to bind")
 	publicIP := flag.String("public-ip", envStr("TURN_PUBLIC_IP", ""), "Public IPv4 advertised in relay allocations (auto-detected if empty)")
-	port := flag.Int("port", envInt("TURN_PORT", 34780), "Unprivileged UDP+TCP listening port")
+	port := flag.Int("port", envInt("TURN_PORT", 34780), "UDP(+TCP) listening port")
 	minPort := flag.Int("min-port", envInt("TURN_MIN_PORT", 49152), "Minimum UDP relay port")
 	maxPort := flag.Int("max-port", envInt("TURN_MAX_PORT", 50152), "Maximum UDP relay port")
 	realm := flag.String("realm", envStr("TURN_REALM", "watch.anithing.moe"), "TURN authentication realm")
 	secret := flag.String("secret", envStr("TURN_SECRET", ""), "Shared HMAC-SHA1 secret matching watch-worker TURN_SECRET")
 	maxMbps := flag.Float64("max-mbps", envFloat("TURN_MAX_MBPS", 40), "Per-allocation bandwidth cap in Mbps (0 = unlimited)")
 	maxAllocs := flag.Int64("max-allocs", int64(envInt("TURN_MAX_ALLOCS", 64)), "Maximum concurrent TURN allocations")
+	maxProcs := flag.Int("max-procs", envInt("TURN_MAX_PROCS", 1), "GOMAXPROCS cap (default 1 core for lean shared/VPS hosting)")
+	memLimitMB := flag.Int("mem-limit-mb", envInt("TURN_MEM_LIMIT_MB", 128), "Soft Go heap limit in MiB (0 = default)")
+	enableTCP := flag.Bool("enable-tcp", envBool("TURN_ENABLE_TCP", true), "Listen on guarded TCP in addition to UDP")
+	maxTCPConns := flag.Int("max-tcp-conns", envInt("TURN_MAX_TCP_CONNS", 64), "Maximum concurrent TCP TURN connections")
+	maxTCPPerIP := flag.Int("max-tcp-per-ip", envInt("TURN_MAX_TCP_PER_IP", 8), "Maximum concurrent TCP TURN connections per IP")
+	tcpRatePerMin := flag.Float64("tcp-rate-per-min", envFloat("TURN_TCP_RATE_PER_MIN", 12), "Max new TCP TURN connections per IP per minute")
+	tcpInitialSec := flag.Int("tcp-initial-sec", envInt("TURN_TCP_INITIAL_SEC", 5), "Initial STUN handshake read timeout on TCP in seconds")
+	tcpIdleSec := flag.Int("tcp-idle-sec", envInt("TURN_TCP_IDLE_SEC", 300), "Idle TCP read timeout in seconds")
 	flag.Parse()
+
+	if *maxProcs > 0 {
+		runtime.GOMAXPROCS(*maxProcs)
+	}
+	if *memLimitMB > 0 {
+		debug.SetMemoryLimit(int64(*memLimitMB) * 1024 * 1024)
+	}
 
 	if strings.TrimSpace(*secret) == "" {
 		log.Fatal("TURN_SECRET (or -secret) must be set")
@@ -287,23 +359,36 @@ func main() {
 	}
 
 	running, err := StartTurnServer(ServerOptions{
-		ListenIP:  *listenIP,
-		PublicIP:  resolvedPub,
-		Port:      *port,
-		MinPort:   uint16(*minPort),
-		MaxPort:   uint16(*maxPort),
-		Realm:     *realm,
-		Secret:    *secret,
-		MaxMbps:   *maxMbps,
-		MaxAllocs: *maxAllocs,
+		ListenIP:   *listenIP,
+		PublicIP:   resolvedPub,
+		Port:       *port,
+		MinPort:    uint16(*minPort),
+		MaxPort:    uint16(*maxPort),
+		Realm:      *realm,
+		Secret:     *secret,
+		MaxMbps:    *maxMbps,
+		MaxAllocs:  *maxAllocs,
+		DisableTCP: !*enableTCP,
+		TCPGuard: TCPGuardConfig{
+			MaxConns:       *maxTCPConns,
+			MaxPerIP:       *maxTCPPerIP,
+			PerIPPerMin:    *tcpRatePerMin,
+			InitialTimeout: time.Duration(*tcpInitialSec) * time.Second,
+			IdleTimeout:    time.Duration(*tcpIdleSec) * time.Second,
+		},
 	})
 	if err != nil {
 		log.Fatalf("failed to start shiru-turn: %v", err)
 	}
 	defer running.Close()
 
+	protoMode := "udp+tcp"
+	if !*enableTCP {
+		protoMode = "udp"
+	}
 	log.Printf(
-		"shiru-turn listening on udp+tcp %s (public=%s, relay=%d-%d, realm=%s, max=%.1fMbps, maxAllocs=%d)",
+		"shiru-turn listening on %s %s (public=%s, relay=%d-%d, realm=%s, max=%.1fMbps, maxAllocs=%d, maxProcs=%d, memLimit=%dMiB, maxTCP=%d)",
+		protoMode,
 		running.UDPAddr.String(),
 		resolvedPub,
 		*minPort,
@@ -311,6 +396,9 @@ func main() {
 		*realm,
 		*maxMbps,
 		*maxAllocs,
+		runtime.GOMAXPROCS(0),
+		*memLimitMB,
+		*maxTCPConns,
 	)
 
 	sigs := make(chan os.Signal, 1)

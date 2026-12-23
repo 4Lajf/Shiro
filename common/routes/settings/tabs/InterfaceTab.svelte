@@ -11,6 +11,7 @@
   import { genreList, tagList } from '@/modules/anime/anime.js'
   import CustomDropdown from '@/components/CustomDropdown.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
+  import { LOGO_LANG_OPTIONS } from '@/modules/settingsOptions.js'
   import Helper from '@/modules/providers/helper.js'
   export let settings
   export let simple = false
@@ -97,6 +98,12 @@
 {#if !Helper.isAniAuth()}
   <SettingCard title='Preferred title language' description='Which title each show is listed under.'>
     <SelectMenu variant='control' class='bg-dark mw-150 w-150' label='Preferred title language' options={TITLE_LANG_OPTIONS} bind:value={settings.titleLang} />
+  </SettingCard>
+{/if}
+
+{#if !$phoneLayout}
+  <SettingCard title='Logo language' description='Which language to show for home banner logos.'>
+    <SelectMenu variant='control' class='bg-dark mw-150 w-150' label='Logo language' options={LOGO_LANG_OPTIONS} bind:value={settings.logoLang} />
   </SettingCard>
 {/if}
 
@@ -248,7 +255,7 @@
         <input type='text' class='form-control w-150 mw-full bg-dark text-truncate' placeholder='New Releases' autocomplete='off' bind:value={settings.rssFeedsNew[i][0]} />
         <input id='rss-feed-{i}' type='text' class='w-400 form-control mw-full bg-dark text-truncate' placeholder='Feed address' autocomplete='off' bind:value={settings.rssFeedsNew[i][1]} />
         <div class='input-group-append'>
-          <button type='button' aria-label='Remove feed' use:click={() => { settings.rssFeedsNew.splice(i, 1); settings.rssFeedsNew = settings.rssFeedsNew }} class='ui-btn ui-btn-danger input-group-append text-nowrap'><Trash2 size='1.8rem' /><span>Remove</span></button>
+          <button type='button' aria-label='Remove feed' use:click={() => { settings.rssFeedsNew.splice(i, 1); settings.rssFeedsNew = settings.rssFeedsNew }} class='ui-btn ui-btn-danger text-nowrap'><Trash2 size='1.8rem' /><span>Remove</span></button>
         </div>
       </div>
     {/each}
@@ -330,14 +337,9 @@
     min-width: 0;
   }
   .scale-slider {
-    -webkit-appearance: none;
-    appearance: none;
     flex: 1 1 auto;
     min-width: 11rem;
     width: auto !important;
-    height: 2.2rem;
-    background: transparent;
-    cursor: pointer;
   }
   .scale-val {
     width: 3.8rem;
@@ -346,28 +348,8 @@
   }
   .scale-reset {
     width: auto !important;
-    min-width: 5.2rem;
-    padding-inline: 1rem;
-  }
-  .scale-slider::-webkit-slider-runnable-track {
-    height: 0.45rem;
-    border-radius: 999px;
-    background: hsla(var(--white-color-hsl), 0.16);
-  }
-  .scale-slider::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 1.5rem;
-    height: 1.5rem;
-    margin-top: -0.525rem;
-    border: 0;
-    border-radius: 50%;
-    background: hsl(var(--white-color-hsl));
-    box-shadow: 0 0.1rem 0.4rem hsla(var(--black-color-hsl), 0.5);
-    transition: transform 0.12s ease;
-  }
-  .scale-slider:hover::-webkit-slider-thumb {
-    transform: scale(1.12);
+    --ui-btn-min-width: 5.2rem;
+    --ui-btn-px: 1rem;
   }
   /* A touch screen: a taller strip a finger can grab, with the same thin line drawn in its middle (it was 19 pixels
      tall on a phone; review of 3 Dec). */

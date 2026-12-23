@@ -135,7 +135,6 @@
     color: inherit;
     text-align: left;
     cursor: pointer;
-    scale: 1 !important;
     transform: none !important;
     transition: background 0.15s ease;
   }
@@ -147,7 +146,7 @@
   :global(:root.tv) .week-col:focus-within .date,
   :global(:root.gamepad-nav) .week-col:focus-within .label,
   :global(:root.gamepad-nav) .week-col:focus-within .date {
-    color: var(--tv-lit-text, #ffffff);
+    color: var(--tv-lit-text, hsl(var(--white-color-hsl)));
   }
   :global(:root.tv) .col-head-btn:focus .label,
   :global(:root.tv) .col-head-btn:focus .date,
@@ -162,14 +161,19 @@
   }
   .date {
     font-size: 1.35rem;
-    color: hsla(var(--white-color-hsl), 0.48);
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-muted);
   }
   .today .col-head {
     background: var(--gray-color-light);
   }
   .selected .col-head {
     background: var(--gray-color-light);
-    background: color-mix(in srgb, var(--gray-color-light) 82%, hsl(var(--white-color-hsl)));
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .selected .col-head {
+      background: color-mix(in srgb, var(--gray-color-light) 82%, hsl(var(--white-color-hsl)));
+    }
   }
   .today .label,
   .today .date,
@@ -180,11 +184,18 @@
   .col-body {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
-    padding: 0.6rem;
+    gap: 0.7rem;
+    padding: 0.8rem;
     min-width: 0;
     container-type: inline-size;
     container-name: daycol;
+  }
+  :global(:root.tv) .col-head {
+    padding: 1.2rem 1.4rem;
+  }
+  :global(:root.tv) .col-body {
+    gap: 0.9rem;
+    padding: 1rem;
   }
   .now-marker {
     margin: 0.2rem;

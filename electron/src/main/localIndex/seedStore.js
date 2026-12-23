@@ -15,9 +15,114 @@ import { assertPublicHttpUrl } from '../extensionFetch.js'
 import { HEX40_CI as HEX40 } from '../../../../common/modules/lib/hash.js'
 
 const ANSWERS_REL = 'live/serve/live/episode-answers.jsonl'
+const BLOCKS_FILE = 'answers.blocks.zst'
+const BLOCKS_INDEX_FILE = 'answers.blocks.idx.zst'
+const BLOCK_TARGET_BYTES = 128 * 1024
+const BLOCK_MAX_RECORDS = 64
+const BLOCK_CACHE_MAX = 24
 const MAX_SEED_DOWNLOAD_BYTES = 1024 * 1024 * 1024 // 1 GiB compressed
 const MAX_TAR_STREAM_BYTES = 4 * 1024 * 1024 * 1024 // 4 GiB total decompressed stream
 const MAX_RECORD_BYTES = 8 * 1024 * 1024
+const MAX_BLOCK_BYTES = 16 * 1024 * 1024
+
+/**
+ * Remove orphaned staging directories (`.seed-stage-*`) and leftover `*.tmp.*` files inside `dir`.
+ * Safe to call at startup or before/after imports so interrupted runs never leave residual junk.
+ * @param {string} dir
+ */
+export function cleanupOrphanedSeedTemps (dir) {
+  if (!dir) return 0
+  const root = path.resolve(dir)
+  if (!fs.existsSync(root)) return 0
+  let removed = 0
+  try {
+    for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+      const name = entry.name
+      if (name.startsWith('.seed-stage-') || name.includes('.tmp.')) {
+        try {
+          fs.rmSync(path.join(root, name), { recursive: true, force: true })
+          removed++
+        } catch {}
+      }
+    }
+  } catch {}
+  return removed
+}
+
+/**
+ * Recursively calculate total bytes on disk inside `dir` (returns 0 if missing).
+ * @param {string} dir
+ */
+export function getDirectoryDiskBytes (dir) {
+  if (!dir) return 0
+  const root = path.resolve(dir)
+  if (!fs.existsSync(root)) return 0
+  let total = 0
+  const stack = [root]
+  while (stack.length) {
+    const cur = stack.pop()
+    let entries
+    try { entries = fs.readdirSync(cur, { withFileTypes: true }) } catch { continue }
+    for (const e of entries) {
+      const full = path.join(cur, e.name)
+      if (e.isDirectory()) {
+        stack.push(full)
+      } else if (e.isFile()) {
+        try { total += fs.statSync(full).size } catch {}
+      }
+    }
+  }
+  return total
+}
+
+/**
+ * Remove legacy unpacked seed artifacts (`live/serve/live/episode-answers.jsonl`, `answers.idx.json`)
+ * once chunked zstd storage is active or when purging a seed directory.
+ * @param {string} seedDir
+ */
+export function cleanupLegacyUnpackedSeed (seedDir) {
+  const dir = path.resolve(seedDir)
+  for (const rel of ['answers.idx.json', 'live']) {
+    const target = path.join(dir, rel)
+    try {
+      if (fs.existsSync(target)) fs.rmSync(target, { recursive: true, force: true })
+    } catch {}
+  }
+}
+
+/**
+ * Completely delete all local-index seed files (chunked v2, legacy unpacked, metadata, and temp dirs)
+ * inside `seedDir` when the device disables local index or switches to a remote/PC index server.
+ * @param {string} seedDir
+ */
+export function purgeSeedDir (seedDir) {
+  if (!seedDir) return
+  const dir = path.resolve(seedDir)
+  if (!fs.existsSync(dir)) return
+  cleanupOrphanedSeedTemps(dir)
+  cleanupLegacyUnpackedSeed(dir)
+  for (const name of [BLOCKS_FILE, BLOCKS_INDEX_FILE, 'seed-meta.json']) {
+    const target = path.join(dir, name)
+    try {
+      if (fs.existsSync(target)) fs.rmSync(target, { force: true })
+    } catch {}
+  }
+}
+
+function compressBlock (buf) {
+  if (typeof zlib.zstdCompressSync === 'function') {
+    return {
+      codec: 'zstd',
+      data: zlib.zstdCompressSync(buf, { params: { [zlib.constants.ZSTD_c_compressionLevel]: 6 } })
+    }
+  }
+  return { codec: 'gzip', data: zlib.gzipSync(buf, { level: 6 }) }
+}
+
+function decompressBlock (buf, codec = 'zstd') {
+  if (codec === 'gzip') return zlib.gunzipSync(buf)
+  return zlib.zstdDecompressSync(buf)
+}
 
 function isLoopbackUrl (raw) {
   try {
@@ -204,6 +309,7 @@ export async function extractTarStream (stream, outDir, wanted = new Set([ANSWER
 const MAX_TAR_META_BYTES = 64 * 1024
 const MAX_TAR_EXTRACTED_BYTES = 2 * 1024 * 1024 * 1024
 
+  const streamSinks = opts.streamSinks instanceof Map ? opts.streamSinks : null
   let totalExtractedBytes = 0
   let totalStreamBytes = 0
   try {
@@ -221,7 +327,13 @@ const MAX_TAR_EXTRACTED_BYTES = 2 * 1024 * 1024 * 1024
           const slice = buf.subarray(0, take)
           buf = buf.subarray(take)
           remaining -= take
-          if (currentFile?.kind === 'file') {
+          if (currentFile?.kind === 'sink') {
+            totalExtractedBytes += take
+            if (totalExtractedBytes > MAX_TAR_EXTRACTED_BYTES) {
+              throw new Error('Seed archive exceeds maximum extracted size')
+            }
+            currentFile.sink.write(slice)
+          } else if (currentFile?.kind === 'file') {
             totalExtractedBytes += take
             if (totalExtractedBytes > MAX_TAR_EXTRACTED_BYTES) {
               throw new Error('Seed archive exceeds maximum extracted size')
@@ -249,7 +361,10 @@ const MAX_TAR_EXTRACTED_BYTES = 2 * 1024 * 1024 * 1024
             currentFile.chunks.push(Buffer.from(slice))
           }
           if (remaining === 0) {
-            if (currentFile?.kind === 'file') {
+            if (currentFile?.kind === 'sink') {
+              await currentFile.sink.end()
+              extracted.push(currentFile.rel)
+            } else if (currentFile?.kind === 'file') {
               await closeTarget(currentFile)
             } else if (currentFile?.kind === 'meta') {
               const raw = Buffer.concat(currentFile.chunks).toString('utf8')
@@ -308,7 +423,15 @@ const MAX_TAR_EXTRACTED_BYTES = 2 * 1024 * 1024 * 1024
         nextLongName = null
         nextPaxPath = null
 
-        if ((type === '0' || type === '\0') && wanted.has(rel)) {
+        if ((type === '0' || type === '\0') && streamSinks?.has(rel)) {
+          const sink = streamSinks.get(rel)
+          currentFile = { kind: 'sink', rel, sink }
+          if (size === 0) {
+            await sink.end()
+            extracted.push(rel)
+            currentFile = null
+          }
+        } else if ((type === '0' || type === '\0') && wanted.has(rel)) {
           const target = openTarget(rel)
           currentFile = { kind: 'file', ...target }
           if (size === 0) {
@@ -324,6 +447,9 @@ const MAX_TAR_EXTRACTED_BYTES = 2 * 1024 * 1024 * 1024
     }
     return extracted
   } catch (err) {
+    if (currentFile?.kind === 'sink') {
+      try { currentFile.sink.abort?.() } catch {}
+    }
     if (currentFile?.kind === 'file') {
       try { currentFile.ws.destroy() } catch {}
     }
@@ -331,6 +457,205 @@ const MAX_TAR_EXTRACTED_BYTES = 2 * 1024 * 1024 * 1024
       try { fs.rmSync(tmp, { force: true }) } catch {}
     }
     throw err
+  }
+}
+
+/**
+ * Create a streaming JSONL -> chunked zstd block packer.
+ * Never writes an uncompressed 600 MB `.jsonl` file to disk: buffers up to 128 KiB / 64 episodes
+ * in memory, compresses each block independently with zstd, and emits an O(1) compressed block index.
+ */
+export function createStreamingBlockPacker (blocksPath, indexPath, { onProgress = null, signal = null } = {}) {
+  fs.mkdirSync(path.dirname(blocksPath), { recursive: true })
+  const tmpBlocks = `${blocksPath}.tmp.${process.pid}.${Date.now()}`
+  const tmpIndex = `${indexPath}.tmp.${process.pid}.${Date.now()}`
+  let fd = fs.openSync(tmpBlocks, 'w')
+
+  const blocks = []
+  const episodes = Object.create(null)
+  let blockOffset = 0
+  let codec = 'zstd'
+  let lines = 0
+  let withRows = 0
+  let rawBytesRead = 0
+  let leftover = Buffer.alloc(0)
+  let pendingRecords = []
+  let pendingBytes = 0
+  let lastEmit = 0
+  let finalized = false
+
+  const flushBlock = () => {
+    if (!pendingRecords.length) return
+    const blockIdx = blocks.length
+    const parts = []
+    let cursor = 0
+    for (let i = 0; i < pendingRecords.length; i++) {
+      const { key, buf } = pendingRecords[i]
+      if (i > 0) {
+        parts.push(Buffer.from('\n'))
+        cursor += 1
+      }
+      episodes[key] = [blockIdx, cursor, buf.length]
+      parts.push(buf)
+      cursor += buf.length
+    }
+    const rawBlock = parts.length === 1 ? parts[0] : Buffer.concat(parts, cursor)
+    const compressed = compressBlock(rawBlock)
+    codec = compressed.codec
+    fs.writeSync(fd, compressed.data, 0, compressed.data.length, blockOffset)
+    blocks.push([blockOffset, compressed.data.length])
+    blockOffset += compressed.data.length
+    pendingRecords = []
+    pendingBytes = 0
+  }
+
+  const processLine = (lineBuf) => {
+    if (!lineBuf.length) return
+    lines++
+    const head = lineBuf.subarray(0, Math.min(256, lineBuf.length)).toString('utf8')
+    const idM = /"anilistId":(\d+)/.exec(head)
+    const epM = /"episode":(\d+)/.exec(head)
+    if (!idM || !epM) return
+    // Skip records with no release rows AND no ranked picks (openSeedStore returns null for them anyway).
+    const emptyRows = head.includes('"rows":[]')
+    if (emptyRows && !lineBuf.includes('"ranked":[{')) return
+    const key = `${idM[1]}:${epM[1]}`
+    const copy = Buffer.from(lineBuf)
+    pendingRecords.push({ key, buf: copy })
+    pendingBytes += copy.length + 1
+    withRows++
+    if (pendingBytes >= BLOCK_TARGET_BYTES || pendingRecords.length >= BLOCK_MAX_RECORDS) {
+      flushBlock()
+    }
+  }
+
+  const write = (chunk) => {
+    if (signal?.aborted) throw new Error('Seed import cancelled')
+    rawBytesRead += chunk.length
+    const combined = leftover.length ? Buffer.concat([leftover, chunk]) : chunk
+    let start = 0
+    while (true) {
+      const nl = combined.indexOf(10, start)
+      if (nl < 0) break
+      let end = nl
+      if (end > start && combined[end - 1] === 13) end--
+      processLine(combined.subarray(start, end))
+      start = nl + 1
+    }
+    leftover = start < combined.length ? Buffer.from(combined.subarray(start)) : Buffer.alloc(0)
+    const now = Date.now()
+    if (onProgress && now - lastEmit >= 180) {
+      lastEmit = now
+      onProgress({ lines, episodesIndexed: Object.keys(episodes).length + pendingRecords.length, rawBytesRead })
+    }
+  }
+
+  const end = async () => {
+    if (finalized) return result
+    finalized = true
+    if (signal?.aborted) {
+      abort()
+      throw new Error('Seed import cancelled')
+    }
+    if (leftover.length) {
+      let endIdx = leftover.length
+      if (endIdx > 0 && leftover[endIdx - 1] === 13) endIdx--
+      processLine(leftover.subarray(0, endIdx))
+      leftover = Buffer.alloc(0)
+    }
+    flushBlock()
+    if (fd != null) {
+      fs.closeSync(fd)
+      fd = null
+    }
+    const idxPayload = Buffer.from(JSON.stringify({ v: 2, codec, blocks, episodes }), 'utf8')
+    const compIdx = compressBlock(idxPayload)
+    fs.mkdirSync(path.dirname(indexPath), { recursive: true })
+    fs.writeFileSync(tmpIndex, compIdx.data)
+    fs.renameSync(tmpBlocks, blocksPath)
+    fs.renameSync(tmpIndex, indexPath)
+    const count = Object.keys(episodes).length
+    result = {
+      lines,
+      episodesIndexed: count,
+      withRows: count,
+      blocksCount: blocks.length,
+      blocksSize: blockOffset,
+      indexSize: compIdx.data.length,
+      answersSize: blockOffset + compIdx.data.length,
+      format: 'zstd-blocks-v2',
+      codec
+    }
+    return result
+  }
+
+  const abort = () => {
+    if (fd != null) {
+      try { fs.closeSync(fd) } catch {}
+      fd = null
+    }
+    try { fs.rmSync(tmpBlocks, { force: true }) } catch {}
+    try { fs.rmSync(tmpIndex, { force: true }) } catch {}
+  }
+
+  let result = null
+  return { write, end, abort, getResult: () => result }
+}
+
+/**
+ * Compact an existing legacy unpacked `live/serve/live/episode-answers.jsonl` seed into chunked
+ * zstd blocks (`answers.blocks.zst` + `answers.blocks.idx.zst`) and delete the ~600 MB raw file.
+ */
+export async function compactLegacySeed (seedDir, { onProgress = null, signal = null, log = () => {} } = {}) {
+  const dir = path.resolve(seedDir)
+  const legacyAnswers = path.join(dir, ...ANSWERS_REL.split('/'))
+  const blocksFile = path.join(dir, BLOCKS_FILE)
+  const blocksIndexFile = path.join(dir, BLOCKS_INDEX_FILE)
+  const metaFile = path.join(dir, 'seed-meta.json')
+  if (!fs.existsSync(legacyAnswers) || fs.existsSync(blocksFile)) {
+    return { compacted: false }
+  }
+  const t0 = Date.now()
+  const totalBytes = (() => { try { return fs.statSync(legacyAnswers).size } catch { return 0 } })()
+  const stageDir = fs.mkdtempSync(path.join(dir, '.seed-stage-compact-'))
+  const stagedBlocks = path.join(stageDir, BLOCKS_FILE)
+  const stagedIndex = path.join(stageDir, BLOCKS_INDEX_FILE)
+  const packer = createStreamingBlockPacker(stagedBlocks, stagedIndex, {
+    signal,
+    onProgress: (p) => {
+      const pct = totalBytes > 0 ? Math.min(99, Math.round((p.rawBytesRead / totalBytes) * 100)) : 0
+      onProgress?.({ phase: 'indexing', percent: pct, episodesIndexed: p.episodesIndexed })
+    }
+  })
+  try {
+    for await (const chunk of fs.createReadStream(legacyAnswers, { highWaterMark: 1024 * 1024 })) {
+      packer.write(chunk)
+    }
+    const stats = await packer.end()
+    fs.renameSync(stagedBlocks, blocksFile)
+    fs.renameSync(stagedIndex, blocksIndexFile)
+    let prevMeta = {}
+    try {
+      if (fs.existsSync(metaFile)) prevMeta = JSON.parse(fs.readFileSync(metaFile, 'utf8'))
+    } catch {}
+    const nextMeta = {
+      ...prevMeta,
+      ...stats,
+      compactedAt: new Date().toISOString(),
+      compactedFromBytes: totalBytes
+    }
+    const tmpMeta = `${metaFile}.tmp.${process.pid}`
+    fs.writeFileSync(tmpMeta, JSON.stringify(nextMeta, null, 2) + '\n')
+    fs.renameSync(tmpMeta, metaFile)
+    cleanupLegacyUnpackedSeed(dir)
+    const elapsedSec = Math.max(1, Math.round((Date.now() - t0) / 1000))
+    log(`compacted legacy seed ${(totalBytes / (1024 * 1024)).toFixed(1)} MB -> ${(stats.answersSize / (1024 * 1024)).toFixed(1)} MB (${stats.episodesIndexed} episodes) in ${elapsedSec}s`)
+    return { compacted: true, ...nextMeta }
+  } catch (err) {
+    packer.abort()
+    throw err
+  } finally {
+    try { fs.rmSync(stageDir, { recursive: true, force: true }) } catch {}
   }
 }
 
@@ -414,9 +739,12 @@ export async function importSeed ({
 
   const dir = path.resolve(seedDir)
   fs.mkdirSync(dir, { recursive: true })
+  cleanupOrphanedSeedTemps(dir)
   const metaFile = path.join(dir, 'seed-meta.json')
   const indexFile = path.join(dir, 'answers.idx.json')
   const answersFile = path.join(dir, ...ANSWERS_REL.split('/'))
+  const blocksFile = path.join(dir, BLOCKS_FILE)
+  const blocksIndexFile = path.join(dir, BLOCKS_INDEX_FILE)
 
   onProgress?.({ phase: 'meta', percent: 0, downloadedBytes: 0, totalBytes: 0, message: 'Checking index version…' })
 
@@ -437,10 +765,27 @@ export async function importSeed ({
     }
   }
 
-  if (!force && fs.existsSync(metaFile) && fs.existsSync(indexFile) && fs.existsSync(answersFile)) {
+  const hasV2 = fs.existsSync(metaFile) && fs.existsSync(blocksFile) && fs.existsSync(blocksIndexFile)
+  const hasLegacy = fs.existsSync(metaFile) && fs.existsSync(indexFile) && fs.existsSync(answersFile)
+  if (!force && (hasV2 || hasLegacy)) {
     try {
       const localMeta = JSON.parse(fs.readFileSync(metaFile, 'utf8'))
       if (!remoteMeta?.sha256 || localMeta?.sha256 === remoteMeta.sha256) {
+        if (!hasV2 && hasLegacy) {
+          // Existing matching legacy unpacked seed: compact in-place to save ~600 MB without re-downloading.
+          const compacted = await compactLegacySeed(dir, { onProgress, signal, log })
+          if (compacted?.compacted) {
+            onProgress?.({
+              phase: 'ready',
+              percent: 100,
+              downloadedBytes: compacted.bytes || 0,
+              totalBytes: compacted.bytes || 0,
+              episodesIndexed: compacted.episodesIndexed || 0,
+              message: `Ready · ${Number(compacted.episodesIndexed || 0).toLocaleString()} episodes indexed`
+            })
+            return { skipped: true, alreadyUpToDate: true, ...compacted }
+          }
+        }
         onProgress?.({
           phase: 'ready',
           percent: 100,
@@ -497,13 +842,27 @@ export async function importSeed ({
     throw new Error('This runtime does not support zstd decompression')
   }
   const stageDir = fs.mkdtempSync(path.join(dir, '.seed-stage-'))
-  const stagedAnswersFile = path.join(stageDir, ANSWERS_REL)
-  const stagedIndexFile = path.join(stageDir, 'answers.idx.json')
+  const stagedBlocksFile = path.join(stageDir, BLOCKS_FILE)
+  const stagedIndexFile = path.join(stageDir, BLOCKS_INDEX_FILE)
   const zstd = zlib.createZstdDecompress()
+  const packer = createStreamingBlockPacker(stagedBlocksFile, stagedIndexFile, {
+    signal,
+    onProgress: (p) => {
+      onProgress?.({
+        phase: 'indexing',
+        percent: Math.min(99, totalBytes > 0 ? Math.max(5, Math.round((bytes / totalBytes) * 95)) : 50),
+        downloadedBytes: bytes,
+        totalBytes: totalBytes || bytes,
+        episodesIndexed: p.episodesIndexed,
+        message: `Indexing episodes… (${Number(p.episodesIndexed || 0).toLocaleString()})`
+      })
+    }
+  })
   const onAbort = () => {
     const err = new Error('Seed import cancelled')
     try { nodeStream.destroy(err) } catch {}
     try { zstd.destroy(err) } catch {}
+    try { packer.abort() } catch {}
   }
   nodeStream.on('error', (err) => {
     try { zstd.destroy(err) } catch {}
@@ -513,48 +872,36 @@ export async function importSeed ({
     else signal.addEventListener('abort', onAbort, { once: true })
   }
   try {
-    const extracted = await extractTarStream(nodeStream.pipe(zstd), stageDir, new Set([ANSWERS_REL]), { signal })
+    const streamSinks = new Map([[ANSWERS_REL, packer]])
+    const extracted = await extractTarStream(nodeStream.pipe(zstd), stageDir, new Set(), { signal, streamSinks })
     const sha256 = hash.digest('hex')
 
     if (remoteMeta?.sha256 && remoteMeta.sha256 !== sha256) {
       throw new Error(`Index integrity check failed (SHA-256 mismatch)`)
     }
-    if (!extracted.includes(ANSWERS_REL) || !fs.existsSync(stagedAnswersFile)) {
+    const idx = packer.getResult()
+    if (!extracted.includes(ANSWERS_REL) || !idx || !fs.existsSync(stagedBlocksFile) || !fs.existsSync(stagedIndexFile)) {
       throw new Error(`Index archive did not contain ${ANSWERS_REL}`)
     }
 
     onProgress?.({
       phase: 'indexing',
-      percent: 95,
+      percent: 99,
       downloadedBytes: bytes,
       totalBytes: totalBytes || bytes,
-      message: 'Indexing episodes…'
+      episodesIndexed: idx.episodesIndexed,
+      message: `Indexing episodes… (${Number(idx.episodesIndexed || 0).toLocaleString()})`
     })
 
-    const idx = await buildAnswersIndex(stagedAnswersFile, stagedIndexFile, {
-      signal,
-      onProgress: (p) => {
-        onProgress?.({
-          phase: 'indexing',
-          percent: 95 + Math.round((p.percent || 0) * 0.05),
-          downloadedBytes: bytes,
-          totalBytes: totalBytes || bytes,
-          episodesIndexed: p.episodesIndexed,
-          message: `Indexing episodes… (${Number(p.episodesIndexed || 0).toLocaleString()})`
-        })
-      }
-    })
-
-    const answersSize = fs.statSync(stagedAnswersFile).size
-    fs.mkdirSync(path.dirname(answersFile), { recursive: true })
-    fs.renameSync(stagedAnswersFile, answersFile)
-    fs.renameSync(stagedIndexFile, indexFile)
+    fs.renameSync(stagedBlocksFile, blocksFile)
+    fs.renameSync(stagedIndexFile, blocksIndexFile)
+    // Remove any legacy 600 MB unpacked files left over from an earlier Shiru version.
+    cleanupLegacyUnpackedSeed(dir)
 
     const meta = {
       seedUrl: safeSeedUrl,
       sha256,
       bytes,
-      answersSize,
       generatedAt: remoteMeta?.generatedAt || null,
       importedAt: new Date().toISOString(),
       elapsedSec: Math.round((Date.now() - t0) / 1000),
@@ -572,10 +919,11 @@ export async function importSeed ({
       episodesIndexed: idx.episodesIndexed,
       message: `Ready · ${idx.episodesIndexed.toLocaleString()} episodes indexed`
     })
-    log(`ready: ${idx.episodesIndexed} episodes indexed (${idx.withRows} with rows) in ${meta.elapsedSec}s`)
+    log(`ready: ${idx.episodesIndexed} episodes indexed into ${idx.blocksCount} zstd blocks (${(idx.answersSize / (1024 * 1024)).toFixed(1)} MB on disk) in ${meta.elapsedSec}s`)
     return { skipped: false, ...meta }
   } finally {
     if (signal) signal.removeEventListener('abort', onAbort)
+    try { packer.abort() } catch {}
     try { if (!nodeStream.destroyed) nodeStream.destroy() } catch {}
     try { if (!zstd.destroyed) zstd.destroy() } catch {}
     try { fs.rmSync(stageDir, { recursive: true, force: true }) } catch {}
@@ -800,32 +1148,73 @@ function seedRowToRankRow (row, idx, winnerHash, trackers = []) {
 
 /**
  * Open an indexed seed directory for sub-millisecond `(anilistId, episode)` lookups.
+ * Prefers compact chunked zstd storage (`answers.blocks.zst` + `answers.blocks.idx.zst`, ~25–35 MB)
+ * and transparently falls back to legacy unpacked `episode-answers.jsonl` until compacted.
  */
 export function openSeedStore (seedDir) {
   const dir = path.resolve(seedDir)
+  const blocksFile = path.join(dir, BLOCKS_FILE)
+  const blocksIndexFile = path.join(dir, BLOCKS_INDEX_FILE)
   const indexFile = path.join(dir, 'answers.idx.json')
   const answersFile = path.join(dir, ...ANSWERS_REL.split('/'))
   const metaFile = path.join(dir, 'seed-meta.json')
 
+  let mode = null // 'v2-blocks' | 'legacy'
   let index = null
+  let blocks = null
+  let codec = 'zstd'
   let fd = null
   let meta = null
+  const blockCache = new Map()
 
   function load () {
     close()
+    try {
+      if (fs.existsSync(metaFile)) meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'))
+    } catch {
+      meta = null
+    }
+
+    // 1. Prefer compact chunked zstd blocks (v2).
+    if (fs.existsSync(blocksFile) && fs.existsSync(blocksIndexFile)) {
+      try {
+        const compIdx = fs.readFileSync(blocksIndexFile)
+        const idxCodec = meta?.codec === 'gzip' ? 'gzip' : 'zstd'
+        const parsed = JSON.parse(decompressBlock(compIdx, idxCodec).toString('utf8'))
+        if (parsed?.v === 2 && Array.isArray(parsed.blocks) && parsed.episodes && typeof parsed.episodes === 'object') {
+          fd = fs.openSync(blocksFile, 'r')
+          if (Number.isSafeInteger(meta?.blocksSize) && meta.blocksSize > 0) {
+            const actualSize = fs.fstatSync(fd).size
+            if (actualSize !== meta.blocksSize) {
+              close()
+              return false
+            }
+          }
+          mode = 'v2-blocks'
+          codec = parsed.codec === 'gzip' ? 'gzip' : 'zstd'
+          blocks = parsed.blocks
+          index = new Map(Object.entries(parsed.episodes))
+          return true
+        }
+      } catch {
+        close()
+      }
+    }
+
+    // 2. Fallback to legacy unpacked JSONL until background compaction finishes.
     if (!fs.existsSync(indexFile) || !fs.existsSync(answersFile)) return false
     try {
       const parsed = JSON.parse(fs.readFileSync(indexFile, 'utf8'))
       index = new Map(Object.entries(parsed))
       fd = fs.openSync(answersFile, 'r')
-      if (fs.existsSync(metaFile)) meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'))
-      if (Number.isSafeInteger(meta?.answersSize) && meta.answersSize > 0) {
+      if (Number.isSafeInteger(meta?.answersSize) && meta.answersSize > 0 && !meta?.format) {
         const actualSize = fs.fstatSync(fd).size
         if (actualSize !== meta.answersSize) {
           close()
           return false
         }
       }
+      mode = 'legacy'
       return true
     } catch {
       close()
@@ -838,13 +1227,53 @@ export function openSeedStore (seedDir) {
       try { fs.closeSync(fd) } catch {}
       fd = null
     }
+    mode = null
     index = null
+    blocks = null
+    blockCache.clear()
+  }
+
+  function readDecompressedBlock (blockIdx) {
+    const cached = blockCache.get(blockIdx)
+    if (cached) {
+      blockCache.delete(blockIdx)
+      blockCache.set(blockIdx, cached)
+      return cached
+    }
+    const spec = blocks?.[blockIdx]
+    if (!Array.isArray(spec) || spec.length < 2) return null
+    const [bOff, bLen] = spec
+    if (!Number.isSafeInteger(bOff) || bOff < 0 || !Number.isSafeInteger(bLen) || bLen <= 0 || bLen > MAX_BLOCK_BYTES) return null
+    const comp = Buffer.allocUnsafe(bLen)
+    const n = fs.readSync(fd, comp, 0, bLen, bOff)
+    if (n !== bLen) return null
+    try {
+      const raw = decompressBlock(comp, codec)
+      blockCache.set(blockIdx, raw)
+      if (blockCache.size > BLOCK_CACHE_MAX) {
+        blockCache.delete(blockCache.keys().next().value)
+      }
+      return raw
+    } catch {
+      return null
+    }
   }
 
   function readRawRecord (anilistId, episode) {
     if (!index || fd == null) return null
     const loc = index.get(`${anilistId}:${episode}`)
     if (!loc) return null
+    if (mode === 'v2-blocks') {
+      const [blockIdx, recOff, recLen] = loc
+      if (!Number.isSafeInteger(blockIdx) || blockIdx < 0 || !Number.isSafeInteger(recOff) || recOff < 0 || !Number.isSafeInteger(recLen) || recLen <= 0 || recLen > MAX_RECORD_BYTES) return null
+      const rawBlock = readDecompressedBlock(blockIdx)
+      if (!rawBlock || recOff + recLen > rawBlock.length) return null
+      try {
+        return JSON.parse(rawBlock.subarray(recOff, recOff + recLen).toString('utf8'))
+      } catch {
+        return null
+      }
+    }
     const [offset, length] = loc
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length <= 0 || length > MAX_RECORD_BYTES) return null
     const buf = Buffer.allocUnsafe(length)
@@ -981,6 +1410,8 @@ export function openSeedStore (seedDir) {
     get ready () { return !!(index && fd != null) },
     get count () { return index ? index.size : 0 },
     get meta () { return meta },
+    get format () { return mode },
+    get hasLegacyUnpacked () { return fs.existsSync(answersFile) },
     reload: load,
     close,
     readRawRecord,

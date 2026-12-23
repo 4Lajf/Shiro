@@ -91,7 +91,7 @@
     font-size: 1.2rem;
     font-weight: 400;
     line-height: 1.35;
-    color: hsla(var(--white-color-hsl), 0.38);
+    color: var(--ink-muted);
   }
   .section-empty.compact .empty-title {
     font-size: 1.3rem;

@@ -12,6 +12,14 @@
   import { writable } from 'simple-store-svelte'
   import { onMount, onDestroy } from 'svelte'
   import { status } from '@/modules/networking.js'
+  import { catchUpCards, todayCards, airingCards } from '@/modules/seasonal/stores.js'
+  import { sortCatchUpCards } from '@/modules/seasonal/grab/sortCatchUp.js'
+  import { remoteServerConfig, remoteHandoffState } from '@/modules/remoteServer/client.js'
+  import { remoteServerConfigured } from '@/modules/remoteServer/protocol.js'
+  import { dismissedHandoffAt } from '@/modules/remoteServer/tvCast.js'
+  import { isHandoffActive } from '@/modules/remoteServer/handoffCard.js'
+  import { mediaCache } from '@/modules/cache.js'
+  import { SUPPORTS } from '@/modules/support.js'
 
   const manager = _manager
   let scroller = null
@@ -67,10 +75,33 @@
   $: hasSlottedReleases = !!(mergeReleases || singleRelease)
 
   $: isSkipped = (section) => !section || section.hide || replaced.has(section.title) || (hasSlottedReleases && (section.title === 'Subbed Releases' || section.title === 'Dubbed Releases'))
+
+  // Lead the hero banner with the active handoff or top Continue Watching show (rotates naturally with the other featured shows).
+  $: activeHeroHandoff = isHandoffActive($remoteHandoffState, {
+    configured: remoteServerConfigured($remoteServerConfig),
+    dismissedAt: $dismissedHandoffAt
+  }) ? $remoteHandoffState : null
+  $: heroCatchUpLead = (() => {
+    if (activeHeroHandoff?.mediaId) {
+      const id = Number(activeHeroHandoff.mediaId)
+      const fromCache = $mediaCache[id]
+      if (fromCache) return fromCache
+      const fromCard = ($catchUpCards || []).find((c) => Number(c?.media?.id) === id)
+        || ($todayCards || []).find((c) => Number(c?.media?.id) === id)
+        || ($airingCards || []).find((c) => Number(c?.media?.id) === id)
+      if (fromCard?.media) return fromCard.media
+    }
+    const sorted = sortCatchUpCards($catchUpCards || [], {
+      mode: $settings.seasonal?.catchUpSort || 'recent',
+      pinDownloaded: !SUPPORTS.isTV
+    })
+    const top = sorted[0]?.media || null
+    return top?.id ? ($mediaCache[top.id] || top) : null
+  })()
 </script>
 
 <div class='bg-dark h-full w-full overflow-y-scroll root overflow-x-hidden' bind:this={scroller} on:scroll={syncHeroOverlay}>
-  <Banner data={$bannerData} />
+  <Banner data={$bannerData} leadMedia={heroCatchUpLead} />
   <div class='home-body'>
     <div class='home-status-wrap px-20'>
       <RemoteStatusBanner />
@@ -106,6 +137,7 @@
     padding-bottom: 6.5rem;
   }
   :global(:root.phone) .home-status-wrap {
-    padding-inline: 14px !important;
+    padding-left: var(--phone-gutter, 14px) !important;
+    padding-right: var(--phone-gutter, 14px) !important;
   }
 </style>

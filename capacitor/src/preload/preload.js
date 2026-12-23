@@ -43,7 +43,8 @@ if (!SUPPORTS.isTV) {
     syncExtension: (payload) => ipcWire.invoke('localIndex:invoke', { method: 'syncExtension', payload }),
     configure: (opts) => ipcWire.invoke('localIndex:invoke', { method: 'configure', payload: opts }),
     start: () => ipcWire.invoke('localIndex:invoke', { method: 'start' }),
-    stop: () => ipcWire.invoke('localIndex:invoke', { method: 'stop' }),
+    stop: (opts) => ipcWire.invoke('localIndex:invoke', { method: 'stop', payload: opts }),
+    syncDelta: (opts) => ipcWire.invoke('localIndex:invoke', { method: 'syncDelta', payload: opts }),
     sendBuildUpdate: (msg) => ipcWire.send('localIndex:buildUpdate', msg),
     sendBuildResult: (msg) => ipcWire.send('localIndex:buildResult', msg),
     onStatus: (callback) => {
@@ -180,6 +181,49 @@ window.torrent = {
       if (!listeners['scrape_done']) listeners['scrape_done'] = []
       listeners['scrape_done'].push(check)
       send('scrape', { id, infoHashes })
+    })
+  },
+  torboxCheckCached: (hashes) => {
+    if (SUPPORTS.isTV && !_port) return Promise.resolve({})
+    return new Promise(resolve => {
+      const id = `tb-cache-${Date.now()}-${Math.random().toString(36).slice(2)}`
+      let settled = false
+      const finish = result => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        listeners['torbox_check_cached_done'] = (listeners['torbox_check_cached_done'] || []).filter(fn => fn !== check)
+        resolve(result && typeof result === 'object' ? result : {})
+      }
+      const timer = setTimeout(() => finish({}), 10_000)
+      function check (detail) {
+        if (detail?.id !== id) return
+        finish(detail.result)
+      }
+      if (!listeners['torbox_check_cached_done']) listeners['torbox_check_cached_done'] = []
+      listeners['torbox_check_cached_done'].push(check)
+      send('torbox_check_cached', { id, hashes: Array.isArray(hashes) ? hashes : [] })
+    })
+  },
+  torboxTestKey: (apiKey) => {
+    return new Promise(resolve => {
+      const id = `tb-test-${Date.now()}-${Math.random().toString(36).slice(2)}`
+      let settled = false
+      const finish = result => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        listeners['torbox_test_key_done'] = (listeners['torbox_test_key_done'] || []).filter(fn => fn !== check)
+        resolve(result || { ok: false, error: 'Timed out waiting for TorBox' })
+      }
+      const timer = setTimeout(() => finish({ ok: false, error: 'Timed out waiting for TorBox' }), 20_000)
+      function check (detail) {
+        if (detail?.id !== id) return
+        finish(detail.result)
+      }
+      if (!listeners['torbox_test_key_done']) listeners['torbox_test_key_done'] = []
+      listeners['torbox_test_key_done'].push(check)
+      send('torbox_test_key', { id, apiKey: String(apiKey || '') })
     })
   },
   stream: (id, hash, magnet, base64, wanted) => send('torrent', { id, hash, magnet, base64, wanted }),
@@ -503,6 +547,15 @@ window.android = {
    * @param {'LIGHT' | 'DARK'} style The style to apply to the system bars.
    */
   setSystemStyle: (style) => SystemBars.setStyle({ style: style === 'LIGHT' ? SystemBarsStyle.Light : SystemBarsStyle.Dark }),
+  /**
+   * Syncs native Android WebView and Activity backgrounds to match the active Dark/AMOLED theme.
+   *
+   * @param {'default-dark' | 'default-amoled'} preset
+   * @param {string} [backgroundColor]
+   */
+  setThemeBackground: (preset, backgroundColor) => {
+    MpvPlayer.setThemeBackground({ preset: preset === 'default-amoled' ? 'default-amoled' : 'default-dark', backgroundColor: backgroundColor || '' })
+  },
   /**
    * Requests "All Files" access permission when needed, resolves with granted `true` if access is granted, or `false` if denied.
    *

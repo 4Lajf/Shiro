@@ -72,13 +72,13 @@
   })
 </script>
 
-<span class='home-section-head d-flex px-20 align-items-end text-decoration-none' use:deferredLoad on:focusin={ensureLoaded}>
-  <div class='home-section-title font-scale-24 font-weight-semi-bold glow text-muted pointer' use:click={_click}>{homeRowTitle(opts.title)}</div>
+<div class='home-section-head d-flex px-20 align-items-center text-decoration-none' use:deferredLoad on:focusin={ensureLoaded}>
+  <button type='button' class='home-section-title ui-btn ui-btn-ghost glow text-white' use:click={_click}>{homeRowTitle(opts.title)}</button>
   {#if !SUPPORTS.isAndroid && !$phoneLayout}
-    <div class='home-carousel-arrow ui-btn ui-btn-ghost ui-btn-icon ml-auto font-size-12 glow text-muted' aria-hidden='true' use:click={() => scrollCarousel('left')}><ChevronLeft strokeWidth='3' size='2rem' /></div>
-    <div class='home-carousel-arrow ui-btn ui-btn-ghost ui-btn-icon ml-10 font-size-12 glow text-muted' aria-hidden='true' use:click={() => scrollCarousel('right')}><ChevronRight strokeWidth='3' size='2rem' /></div>
+    <button type='button' tabindex='-1' aria-hidden='true' class='home-carousel-arrow ui-btn ui-btn-ghost ui-btn-icon ml-auto font-size-12 glow text-muted' on:click={() => scrollCarousel('left')}><ChevronLeft strokeWidth='3' size='2rem' /></button>
+    <button type='button' tabindex='-1' aria-hidden='true' class='home-carousel-arrow ui-btn ui-btn-ghost ui-btn-icon ml-10 font-size-12 glow text-muted' on:click={() => scrollCarousel('right')}><ChevronRight strokeWidth='3' size='2rem' /></button>
   {/if}
-</span>
+</div>
 <div class='position-relative' class:isRSS={opts.isRSS}>
   <div class='pb-10 w-full d-flex flex-row justify-content-start gallery {!opts.isRSS ? `pl-15 pl-sm-10 pl-md-0` : ``}' use:dragScroll use:trackSectionWidth bind:this={scrollContainer} on:focusin={loadAheadOfFocus}>
     <!-- A section whose list came back empty (the server's feed before its first release) shows no card: an undefined card
@@ -98,13 +98,27 @@
 </div>
 
 <style>
+  .home-section-title {
+    --ui-btn-height: auto;
+    --ui-btn-px: 0;
+    --ui-btn-font-size: 2.2rem;
+    --ui-btn-font-weight: 700;
+    text-align: left;
+    line-height: 1.2;
+  }
+  @media (max-width: 690px) {
+    .home-section-title {
+      --ui-btn-font-size: 1.7rem;
+    }
+  }
+  :global(:root.tv) .home-section-title {
+    --ui-btn-px: 0.9rem;
+    padding-top: 0.3rem;
+    padding-bottom: 0.3rem;
+    margin: -0.3rem -0.9rem;
+  }
   .home-carousel-arrow {
     --ui-btn-height: 3.2rem;
-  }
-  @media (hover: hover) and (pointer: fine) {
-    .glow:hover {
-      color: var(--dm-link-text-color-hover) !important;
-    }
   }
   .gallery:after {
     content: '';
@@ -123,9 +137,6 @@
     cursor: grab;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-x: contain;
-  }
-  :global(:root.phone) .gallery:after {
-    width: 3.6rem;
   }
   :global(:root.tv) .gallery {
     padding-top: 2.6rem !important;
@@ -148,13 +159,13 @@
     display: none;
   }
   :global(:root.phone) .home-section-head {
-    padding-inline: 14px !important;
+    padding-left: var(--phone-gutter, 14px) !important;
+    padding-right: var(--phone-gutter, 14px) !important;
     margin-bottom: 2px;
   }
   :global(:root.phone) .home-section-title {
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--phone-touch-min, 36px);
+    --ui-btn-height: var(--phone-touch-min, 36px);
+    --ui-btn-px: 0;
     font-size: 16px !important;
     line-height: 22px;
     color: hsla(var(--white-color-hsl), 0.92) !important;

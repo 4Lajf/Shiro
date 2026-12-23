@@ -11,8 +11,8 @@
   import { page } from '@/modules/navigation.js'
   import { phoneLayout } from '@/modules/layout.js'
   import { settings } from '@/modules/settings.js'
-  import { isOwnLocalIndexUrl } from '@/modules/extensions/extensionSetup.js'
-  import { localIndexStatus, localIndexProgress, retryLocalIndexDownload } from '@/modules/extensions/localIndex.js'
+  import { isOwnLocalIndexUrl, isExplicitExternalIndexUrl, isManagedRemoteIndexUrl } from '@/modules/extensions/extensionSetup.js'
+  import { localIndexStatus, localIndexProgress, retryLocalIndexDownload, shouldUsePairedRemoteIndex } from '@/modules/extensions/localIndex.js'
 
   let dismissedPhase = ''
   let retrying = false
@@ -23,7 +23,7 @@
   $: ownerKey = status?.config?.extensionKey || ''
   $: ownerIdxSetting = status?.config?.indexSetting || 'indexUrl'
   $: ownerIdxUrl = ownerKey ? String($settings.extensionsNew?.[ownerKey]?.settings?.[ownerIdxSetting] || '').trim() : ''
-  $: hasCustomServer = Boolean(ownerIdxUrl && !isOwnLocalIndexUrl(ownerIdxUrl, status?.port || status?.config?.port || 8787))
+  $: hasCustomServer = Boolean(ownerIdxUrl && (isExplicitExternalIndexUrl(ownerIdxUrl, status?.config?.remoteIndexUrl) || !isOwnLocalIndexUrl(ownerIdxUrl, status?.port || status?.config?.port || 8787))) || isManagedRemoteIndexUrl(ownerIdxUrl) || shouldUsePairedRemoteIndex($settings)
   $: isActive = !hasCustomServer && Boolean(
     status?.seedImporting ||
     phase === 'meta' ||
@@ -124,7 +124,7 @@
     gap: 1.2rem;
     padding: 0.9rem 1.6rem;
     background: var(--dark-color-light);
-    border-top: 1px solid hsla(var(--white-color-hsl), 0.08);
+    border-top: 1px solid var(--hairline-subtle);
     color: var(--ink-control, hsla(var(--white-color-hsl), 0.9));
   }
   .li-dock.is-error {
@@ -187,7 +187,6 @@
   }
   .li-dock-close {
     --ui-btn-height: 2.8rem;
-    color: var(--dm-muted-text-color);
   }
   :global(:root.phone:not(.tv)) .li-dock {
     padding: 9px 14px;

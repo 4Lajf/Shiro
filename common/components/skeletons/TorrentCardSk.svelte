@@ -16,7 +16,7 @@
     <span class='raw-cell raw-num'><span class='skeloader bg-ske rounded sk-raw-sm' /></span>
   </div>
 {:else}
-  <div class='card bg-dark p-15 d-flex mx-0 overflow-hidden mb-10 mt-0 rounded-3' aria-hidden='true'>
+  <div class='card bg-dark-light p-15 d-flex mx-0 overflow-hidden mb-10 mt-0 rounded' aria-hidden='true'>
     <div class='d-flex pl-10 flex-column justify-content-between w-full card-column'>
       <div class='d-flex w-full align-items-center'>
         <div class='skeloader bg-ske rounded-circle sk-badge mr-10 flex-shrink-0' />

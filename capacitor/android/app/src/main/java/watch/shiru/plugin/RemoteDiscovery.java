@@ -57,8 +57,11 @@ import java.net.MulticastSocket;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketAddress;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Collections;
@@ -85,9 +88,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.GZIPInputStream;
 
+import javax.net.ssl.HandshakeCompletedListener;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
@@ -483,31 +488,30 @@ public class RemoteDiscovery extends Plugin {
           final SSLSocketFactory defaultFactory = (SSLSocketFactory) SSLSocketFactory.getDefault();
           final boolean hostIsIp = host.matches("^\\d{1,3}(?:\\.\\d{1,3}){3}$") || host.contains(":");
           httpsConn.setSSLSocketFactory(new SSLSocketFactory() {
-            private SSLSocket configureSni(Socket s) {
+            private SSLSocket wrapSni(Socket s) {
               SSLSocket ssl = (SSLSocket) s;
-              if (!hostIsIp && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                SSLParameters params = ssl.getSSLParameters();
-                params.setServerNames(Collections.singletonList(new SNIHostName(host)));
-                ssl.setSSLParameters(params);
-              }
-              return ssl;
+              if (hostIsIp) return ssl;
+              return new SniPinnedSSLSocket(ssl, host);
             }
             @Override public String[] getDefaultCipherSuites() { return defaultFactory.getDefaultCipherSuites(); }
             @Override public String[] getSupportedCipherSuites() { return defaultFactory.getSupportedCipherSuites(); }
+            @Override public Socket createSocket() throws IOException {
+              return wrapSni(defaultFactory.createSocket());
+            }
             @Override public Socket createSocket(Socket s, String h, int p, boolean autoClose) throws IOException {
-              return configureSni(defaultFactory.createSocket(s, host, p, autoClose));
+              return wrapSni(defaultFactory.createSocket(s, host, p, autoClose));
             }
             @Override public Socket createSocket(String h, int p) throws IOException {
-              return configureSni(defaultFactory.createSocket(pinned, p));
+              return wrapSni(defaultFactory.createSocket(pinned, p));
             }
             @Override public Socket createSocket(String h, int p, InetAddress localHost, int localPort) throws IOException {
-              return configureSni(defaultFactory.createSocket(pinned, p, localHost, localPort));
+              return wrapSni(defaultFactory.createSocket(pinned, p, localHost, localPort));
             }
             @Override public Socket createSocket(InetAddress a, int p) throws IOException {
-              return configureSni(defaultFactory.createSocket(pinned, p));
+              return wrapSni(defaultFactory.createSocket(pinned, p));
             }
             @Override public Socket createSocket(InetAddress a, int p, InetAddress localHost, int localPort) throws IOException {
-              return configureSni(defaultFactory.createSocket(pinned, p, localHost, localPort));
+              return wrapSni(defaultFactory.createSocket(pinned, p, localHost, localPort));
             }
           });
           httpsConn.setHostnameVerifier((ignoredHost, session) ->
@@ -2328,5 +2332,100 @@ public class RemoteDiscovery extends Plugin {
     dnsFetchPool.shutdownNow();
     executor.shutdownNow();
     super.handleOnDestroy();
+  }
+
+  /**
+   * Delegating SSLSocket that preserves the real DNS hostname for TLS SNI when connecting
+   * through an IP-pinned URL (`https://<resolved-ip>/...`). Android's internal OkHttp
+   * `HttpsURLConnection` otherwise overwrites or strips SNI on the underlying Conscrypt socket
+   * because the URL host is an IP literal, causing Cloudflare / vhost servers (Nyaa, AnimeTosho,
+   * SeaDex, Mikan) to fail TLS handshakes or return the wrong default vhost certificate.
+   */
+  static final class SniPinnedSSLSocket extends SSLSocket {
+    private final SSLSocket delegate;
+    private final String sniHost;
+
+    SniPinnedSSLSocket(SSLSocket delegate, String sniHost) {
+      this.delegate = delegate;
+      this.sniHost = sniHost;
+      applySni(delegate.getSSLParameters());
+    }
+
+    private void applySni(SSLParameters base) {
+      if (sniHost == null || sniHost.isEmpty()) return;
+      try {
+        SSLParameters params = base != null ? base : delegate.getSSLParameters();
+        if (params != null) {
+          params.setServerNames(Collections.singletonList(new SNIHostName(sniHost)));
+          delegate.setSSLParameters(params);
+        }
+      } catch (Throwable ignored) {}
+      try {
+        delegate.getClass().getMethod("setHostname", String.class).invoke(delegate, sniHost);
+      } catch (Throwable ignored) {}
+    }
+
+    @Override public void setSSLParameters(SSLParameters params) { applySni(params); }
+    @Override public SSLParameters getSSLParameters() { return delegate.getSSLParameters(); }
+    @Override public void startHandshake() throws IOException { applySni(delegate.getSSLParameters()); delegate.startHandshake(); }
+    @Override public SSLSession getSession() { applySni(delegate.getSSLParameters()); return delegate.getSession(); }
+    @Override public SSLSession getHandshakeSession() { return delegate.getHandshakeSession(); }
+    @Override public InputStream getInputStream() throws IOException { applySni(delegate.getSSLParameters()); return delegate.getInputStream(); }
+    @Override public OutputStream getOutputStream() throws IOException { applySni(delegate.getSSLParameters()); return delegate.getOutputStream(); }
+    @Override public String[] getSupportedCipherSuites() { return delegate.getSupportedCipherSuites(); }
+    @Override public String[] getEnabledCipherSuites() { return delegate.getEnabledCipherSuites(); }
+    @Override public void setEnabledCipherSuites(String[] suites) { delegate.setEnabledCipherSuites(suites); }
+    @Override public String[] getSupportedProtocols() { return delegate.getSupportedProtocols(); }
+    @Override public String[] getEnabledProtocols() { return delegate.getEnabledProtocols(); }
+    @Override public void setEnabledProtocols(String[] protocols) { delegate.setEnabledProtocols(protocols); }
+    @Override public void addHandshakeCompletedListener(HandshakeCompletedListener listener) { delegate.addHandshakeCompletedListener(listener); }
+    @Override public void removeHandshakeCompletedListener(HandshakeCompletedListener listener) { delegate.removeHandshakeCompletedListener(listener); }
+    @Override public void setUseClientMode(boolean mode) { delegate.setUseClientMode(mode); }
+    @Override public boolean getUseClientMode() { return delegate.getUseClientMode(); }
+    @Override public void setNeedClientAuth(boolean need) { delegate.setNeedClientAuth(need); }
+    @Override public boolean getNeedClientAuth() { return delegate.getNeedClientAuth(); }
+    @Override public void setWantClientAuth(boolean want) { delegate.setWantClientAuth(want); }
+    @Override public boolean getWantClientAuth() { return delegate.getWantClientAuth(); }
+    @Override public void setEnableSessionCreation(boolean flag) { delegate.setEnableSessionCreation(flag); }
+    @Override public boolean getEnableSessionCreation() { return delegate.getEnableSessionCreation(); }
+    @Override public void connect(SocketAddress endpoint) throws IOException { delegate.connect(endpoint); }
+    @Override public void connect(SocketAddress endpoint, int timeout) throws IOException { delegate.connect(endpoint, timeout); }
+    @Override public void bind(SocketAddress bindpoint) throws IOException { delegate.bind(bindpoint); }
+    @Override public InetAddress getInetAddress() { return delegate.getInetAddress(); }
+    @Override public InetAddress getLocalAddress() { return delegate.getLocalAddress(); }
+    @Override public int getPort() { return delegate.getPort(); }
+    @Override public int getLocalPort() { return delegate.getLocalPort(); }
+    @Override public SocketAddress getRemoteSocketAddress() { return delegate.getRemoteSocketAddress(); }
+    @Override public SocketAddress getLocalSocketAddress() { return delegate.getLocalSocketAddress(); }
+    @Override public SocketChannel getChannel() { return delegate.getChannel(); }
+    @Override public void setTcpNoDelay(boolean on) throws SocketException { delegate.setTcpNoDelay(on); }
+    @Override public boolean getTcpNoDelay() throws SocketException { return delegate.getTcpNoDelay(); }
+    @Override public void setSoLinger(boolean on, int linger) throws SocketException { delegate.setSoLinger(on, linger); }
+    @Override public int getSoLinger() throws SocketException { return delegate.getSoLinger(); }
+    @Override public void sendUrgentData(int data) throws IOException { delegate.sendUrgentData(data); }
+    @Override public void setOOBInline(boolean on) throws SocketException { delegate.setOOBInline(on); }
+    @Override public boolean getOOBInline() throws SocketException { return delegate.getOOBInline(); }
+    @Override public synchronized void setSoTimeout(int timeout) throws SocketException { delegate.setSoTimeout(timeout); }
+    @Override public synchronized int getSoTimeout() throws SocketException { return delegate.getSoTimeout(); }
+    @Override public synchronized void setSendBufferSize(int size) throws SocketException { delegate.setSendBufferSize(size); }
+    @Override public synchronized int getSendBufferSize() throws SocketException { return delegate.getSendBufferSize(); }
+    @Override public synchronized void setReceiveBufferSize(int size) throws SocketException { delegate.setReceiveBufferSize(size); }
+    @Override public synchronized int getReceiveBufferSize() throws SocketException { return delegate.getReceiveBufferSize(); }
+    @Override public void setKeepAlive(boolean on) throws SocketException { delegate.setKeepAlive(on); }
+    @Override public boolean getKeepAlive() throws SocketException { return delegate.getKeepAlive(); }
+    @Override public void setTrafficClass(int tc) throws SocketException { delegate.setTrafficClass(tc); }
+    @Override public int getTrafficClass() throws SocketException { return delegate.getTrafficClass(); }
+    @Override public void setReuseAddress(boolean on) throws SocketException { delegate.setReuseAddress(on); }
+    @Override public boolean getReuseAddress() throws SocketException { return delegate.getReuseAddress(); }
+    @Override public synchronized void close() throws IOException { delegate.close(); }
+    @Override public void shutdownInput() throws IOException { delegate.shutdownInput(); }
+    @Override public void shutdownOutput() throws IOException { delegate.shutdownOutput(); }
+    @Override public boolean isConnected() { return delegate.isConnected(); }
+    @Override public boolean isBound() { return delegate.isBound(); }
+    @Override public boolean isClosed() { return delegate.isClosed(); }
+    @Override public boolean isInputShutdown() { return delegate.isInputShutdown(); }
+    @Override public boolean isOutputShutdown() { return delegate.isOutputShutdown(); }
+    @Override public void setPerformancePreferences(int connectionTime, int latency, int bandwidth) { delegate.setPerformancePreferences(connectionTime, latency, bandwidth); }
+    @Override public String toString() { return delegate.toString(); }
   }
 }

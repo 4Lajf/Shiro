@@ -200,10 +200,9 @@
       gap: 6px 10px !important;
     }
     :global(:root.phone) .mode-banner-btn {
-      min-height: 36px !important;
-      height: 36px !important;
-      padding: 0 10px !important;
-      font-size: 12.5px !important;
+      --ui-btn-height: 36px;
+      --ui-btn-px: 10px;
+      --ui-btn-font-size: 12.5px;
     }
     :global(:root.phone) .mode-default-switch :global(label) {
       font-size: 12.5px !important;

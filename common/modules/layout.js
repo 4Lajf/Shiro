@@ -11,12 +11,17 @@ function isTvEnvironment () {
   return SUPPORTS.isTV || (typeof document !== 'undefined' && !!document.documentElement?.classList?.contains('tv'))
 }
 
+const SHORT_LANDSCAPE_QUERY = '(max-height: 500px) and (orientation: landscape) and (max-width: 960px)'
+
 function matchesMobileViewport () {
   if (typeof window === 'undefined') return false
   if (typeof window.matchMedia === 'function') {
     return window.matchMedia(`(max-width: ${MOBILE_VIEWPORT_MAX_WIDTH}px)`).matches
+      || window.matchMedia(SHORT_LANDSCAPE_QUERY).matches
   }
-  return Number(window.innerWidth) > 0 && window.innerWidth <= MOBILE_VIEWPORT_MAX_WIDTH
+  const w = Number(window.innerWidth) || 0
+  const h = Number(window.innerHeight) || 0
+  return (w > 0 && w <= MOBILE_VIEWPORT_MAX_WIDTH) || (h > 0 && h <= 500 && w > h && w <= 960)
 }
 
 /**
@@ -57,14 +62,17 @@ export function initPhoneLayoutSync () {
   initialized = true
   if (isTvEnvironment() || SUPPORTS.isPhone) return
 
-  const mq = window.matchMedia(`(max-width: ${MOBILE_VIEWPORT_MAX_WIDTH}px)`)
+  const mqWidth = window.matchMedia(`(max-width: ${MOBILE_VIEWPORT_MAX_WIDTH}px)`)
+  const mqLand = window.matchMedia(SHORT_LANDSCAPE_QUERY)
   const onChange = () => {
     const active = computePhoneLayout()
     if (phoneLayout.value !== active) phoneLayout.set(active)
     syncPhoneRootClass(active)
   }
-  if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onChange)
-  else if (typeof mq.addListener === 'function') mq.addListener(onChange)
+  for (const mq of [mqWidth, mqLand]) {
+    if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onChange)
+    else if (typeof mq.addListener === 'function') mq.addListener(onChange)
+  }
 }
 
 if (typeof document !== 'undefined') {

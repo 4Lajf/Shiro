@@ -116,7 +116,7 @@
       </div>
     {/if}
     <div use:trackWidth class='poster-box d-inline-block position-relative mb-5'>
-      <span class='airing-badge rounded font-weight-semi-bold text-white bg-success' class:d-none={!airingInfo?.episode?.match(/came out/i)}>AIRING</span>
+      <span class='airing-badge font-weight-semi-bold' class:d-none={!airingInfo?.episode?.match(/came out/i)}>AIRING</span>
       <SmartImage class='d-inline-block cover-img cover-ratio w-full h-full' color={media.coverImage?.color || 'var(--tertiary-color)'} images={[media.coverImage?.extraLarge, media.coverImage?.medium, './no_image_cover.jpg']}/>
       {#if delayNotice}
         {@const fullDelayText = posterBannerLabel(delayNotice, { lineEpisode: Number(airingInfo?.episode?.match(/\d+/)?.[0]), lineCountsDown: /airs in$/.test(airingInfo?.episode || '') })}
@@ -138,7 +138,7 @@
         <MediaSourceBadge mediaId={media?.id} variant='poster' />
       </div>
     </div>
-    <div class='text-white font-weight-very-bold font-size-16 title overflow-hidden' class:one-line={hasNote}>
+    <div class='text-white font-weight-bold font-size-16 title overflow-hidden' class:one-line={hasNote}>
       {#if media.mediaListEntry?.status}
         <div style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle d-inline-flex overflow-hidden mr-5' title={listStatusName(media.mediaListEntry.status)} />
       {/if}
@@ -183,6 +183,10 @@
     45%  { transform: scale(1.05); opacity: 0; }
     100% { transform: scale(1.05); opacity: 0; }
   }
+  :global(:root.tv) .airing::before {
+    animation: none;
+    opacity: 0.6;
+  }
   @media (prefers-reduced-motion: reduce) {
     .airing::before {
       animation: none;
@@ -204,13 +208,17 @@
     font-variant-numeric: tabular-nums;
     color: hsla(var(--white-color-hsl), 0.96);
     background: hsla(var(--warning-color-hsl), 0.86);
-    background: color-mix(in srgb, var(--warning-color) 72%, hsla(var(--black-color-hsl), 0.55));
     border-radius: var(--media-radius, 0px) var(--media-radius, 0px) 0 0;
     pointer-events: none;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     text-shadow: 0 1px 2px hsla(var(--black-color-hsl), 0.35);
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .delay-banner {
+      background: color-mix(in srgb, var(--warning-color) 72%, hsla(var(--black-color-hsl), 0.55));
+    }
   }
   :global(:root.phone) .delay-banner {
     font-size: 10px;
@@ -223,21 +231,39 @@
     padding-bottom: 4px !important;
     overflow: hidden;
   }
+  .airing-line,
+  .card-meta-row {
+    font-variant-numeric: tabular-nums;
+  }
   .airing-badge {
     position: absolute;
-    top: -1rem;
-    right: -1rem;
-    font-size: 1rem;
-    padding: .35rem .9rem;
-    box-shadow: 0 .2rem .5rem hsla(var(--black-color-hsl), 0.2);
+    top: 0.45rem;
+    right: 0.45rem;
+    z-index: 5;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 2.2rem;
+    padding: 0 0.65rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    font-size: 1.05rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--completed-color);
+    background: hsla(var(--dark-color-hsl), 0.84);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    box-shadow: 0 0.2rem 0.6rem hsla(var(--black-color-hsl), 0.35);
   }
   /* Hover zooms the card, as on the seasonal home page (owner 2026-11-02: no hover preview anywhere in the app). */
   .zoom-hover .item {
     transition: transform 0.18s ease;
     transform-origin: center center;
   }
-  .zoom-hover:hover .item {
-    transform: scale(1.045);
+  @media (hover: hover) {
+    .zoom-hover:hover .item {
+      transform: scale(1.045);
+    }
   }
   .small-card-ct:hover {
     z-index: 30;
@@ -256,13 +282,15 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: 0.3rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     font-size: 1.15rem;
     font-weight: 700;
     line-height: 1;
     font-variant-numeric: tabular-nums;
-    color: hsla(var(--white-color-hsl), 0.95);
-    background: hsla(var(--black-color-hsl), 0.72);
+    color: hsla(var(--white-color-hsl), 0.94);
+    background: hsla(var(--dark-color-hsl), 0.84);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
     border: 0;
   }
   .context-pill.negative {
@@ -317,8 +345,12 @@
   :global(:root.phone) .airing-badge {
     top: 4px;
     right: 4px;
+    height: 22px;
     font-size: 10px;
-    padding: 2px 5px;
+    padding: 0 5px;
+  }
+  :global(:root.phone) .context-pill {
+    height: 22px;
   }
   .poster-box :global(.cover-img) {
     border-radius: var(--media-radius, 0px);
@@ -327,9 +359,18 @@
     aspect-ratio: 161 / 230;
     border-radius: var(--media-radius, 0px) !important;
   }
+  :global(:root.tv) .airing-badge,
+  :global(:root.tv) .context-pill {
+    background: var(--dark-color) !important;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
   @supports not (aspect-ratio: 1) {
     .item {
-      min-height: 27rem;
+      min-height: 32rem;
+    }
+    :global(.small-cards) .item {
+      min-height: 37rem;
     }
     :global(:root.phone) .item {
       min-height: 0;

@@ -243,7 +243,7 @@
   $: peerEntries = Object.entries(peers)
   $: peerCount = peerEntries.length
   $: transportLabel = transportMode === 'p2p'
-    ? 'Peer-to-peer fallback'
+    ? 'Direct connection'
     : transportMode === 'connecting'
       ? 'Connecting…'
       : 'Connected'
@@ -301,12 +301,11 @@
       <div class='wt-tabs' role='tablist' aria-label='Watch Together mode' data-dpad-tabs>
         {#each visibleKinds as item, index (item.id)}
           {@const live = isLive(item.id, activeOnline, syncplayActive)}
-          <button data-focus-tier='pill'
+          <button
             type='button'
             id='wt-tab-{item.id}'
             role='tab'
-            class='form-control control pointer text-nowrap wt-tab'
-            class:bg-dark-light={activeKind !== item.id}
+            class='ui-tab wt-tab'
             class:active={activeKind === item.id}
             aria-selected={activeKind === item.id}
             aria-controls={activeKind === item.id ? `wt-panel-${item.id}` : undefined}
@@ -328,10 +327,10 @@
 
     {#if viewingActiveOnline}
       <div class='wt-tool-group wt-tool-right'>
-        <button data-focus-tier='pill' type='button' class='form-control control pointer bg-dark-light wt-tool-btn' on:click={onCopyInvite}>
+        <button type='button' class='ui-btn ui-btn-quiet wt-tool-btn' on:click={onCopyInvite}>
           <Link2 size='1.15em' /><span>Copy invite</span>
         </button>
-        <button data-focus-tier='danger' type='button' class='form-control control pointer bg-dark-light wt-tool-btn wt-leave-btn' on:click={onLeaveLobby}>
+        <button type='button' class='ui-btn ui-btn-danger-quiet wt-tool-btn wt-leave-btn' on:click={onLeaveLobby}>
           <DoorOpen size='1.15em' /><span>Leave</span>
         </button>
       </div>
@@ -376,7 +375,7 @@
             {#if declined}
               <div class='wt-declined' role='status'>
                 <span>{NOT_DOWNLOADED_LINE}{declined.name ? ` ${declined.name}` : ''}</span>
-                <button data-focus-tier='pill' type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn wt-sm' on:click={() => client?.downloadDeclined()}>{NOT_DOWNLOADED_BUTTON}</button>
+                <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm wt-tool-btn wt-sm' on:click={() => client?.downloadDeclined()}>{NOT_DOWNLOADED_BUTTON}</button>
               </div>
             {/if}
           </div>
@@ -410,10 +409,10 @@
                 </div>
                 <div class='wt-member-actions'>
                   {#if canMakeHost(peerId, hostChanges)}
-                    <button data-focus-tier='flat' type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn wt-sm' on:click={() => client?.makeHost(client.memberIdOf(peerId))}>{MAKE_HOST}</button>
+                    <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm wt-tool-btn wt-sm' on:click={() => client?.makeHost(client.memberIdOf(peerId))}>{MAKE_HOST}</button>
                   {/if}
                   {#if !SUPPORTS.isTV && user?.name && (user?.avatar?.medium || user?.picture)}
-                    <button data-focus-tier='flat' type='button' class='form-control control pointer bg-dark-very-light wt-icon-btn' title='Open profile' aria-label='Open profile' on:click={() => profileClick(user)}>
+                    <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon wt-icon-btn' title='Open profile' aria-label='Open profile' on:click={() => profileClick(user)}>
                       <ExternalLink size='1.05em' />
                     </button>
                   {/if}
@@ -440,14 +439,14 @@
           <h2 class='wt-title wt-stage-title'>Watch Together</h2>
           <p class='wt-stage-sub wt-muted'>Watch episodes in sync with friends.</p>
           {#if showSyncplayTab}
-            <div class='wt-segment' role='tablist' aria-label='Watch Together mode' data-dpad-tabs>
+            <div class='ui-seg wt-segment' role='tablist' aria-label='Watch Together mode' data-dpad-tabs>
               {#each visibleKinds as item, index (item.id)}
                 {@const live = isLive(item.id, activeOnline, syncplayActive)}
-                <button data-focus-tier='pill'
+                <button
                   type='button'
                   id='wt-tab-{item.id}'
                   role='tab'
-                  class='wt-segment-btn'
+                  class='ui-seg-btn wt-segment-btn'
                   class:active={activeKind === item.id}
                   aria-selected={activeKind === item.id}
                   aria-controls={activeKind === item.id ? `wt-panel-${item.id}` : undefined}
@@ -510,7 +509,7 @@
                     />
                     <button
                       type='button'
-                      class='form-control control pointer bg-dark-very-light wt-paste-btn'
+                      class='ui-btn ui-btn-quiet ui-btn-icon wt-paste-btn'
                       disabled={pasting}
                       title='Paste invite link or code'
                       aria-label='Paste invite link or code'
@@ -522,10 +521,9 @@
                   {#if joinError}
                     <div id='wt-join-error' class='wt-field-error' role='alert'>{joinError}</div>
                   {/if}
-                  <button data-focus-tier='pill'
+                  <button
                     type='submit'
-                    class='form-control control pointer bg-dark-very-light wt-join-submit wt-full-btn'
-                    class:is-ready={!!joinText.trim()}
+                    class='ui-btn ui-btn-quiet wt-join-submit wt-full-btn'
                   >Join lobby</button>
                 </form>
               </section>
@@ -537,7 +535,7 @@
                       <Clock size='1.6rem' class='wt-card-icon' aria-hidden='true' />
                       <h3 class='wt-card-title'>Recent</h3>
                     </span>
-                    <button type='button' class='wt-text-btn' on:click={clearRecentLobbies}>Clear</button>
+                    <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm wt-text-btn' on:click={clearRecentLobbies}>Clear</button>
                   </div>
                   <div class='wt-recent-list'>
                     {#each recentLobbies as item (item.code)}
@@ -548,7 +546,7 @@
                         </div>
                         <button
                           type='button'
-                          class='form-control control pointer bg-dark-very-light wt-rejoin-btn'
+                          class='ui-btn ui-btn-quiet ui-btn-sm wt-rejoin-btn'
                           on:click={() => triggerJoin(item.code)}
                         >
                           <RotateCcw size='1.35rem' />
@@ -598,10 +596,9 @@
                       bind:value={joinText}
                       placeholder='Code or invite link'
                     />
-                    <button data-focus-tier='pill'
+                    <button
                       type='submit'
-                      class='form-control control pointer bg-dark-very-light wt-join-submit'
-                      class:is-ready={!!joinText.trim()}
+                      class='ui-btn ui-btn-quiet wt-join-submit'
                     >Join</button>
                   </div>
                   {#if joinError}
@@ -641,10 +638,6 @@
     --wt-ink: hsl(var(--white-color-hsl));
     --wt-ink-soft: hsla(var(--white-color-hsl), 0.84);
     --wt-muted: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.62));
-    /* Shiru's primary call to action: the theme's white with dark ink (FullBanner, setup modals), never a blue fill. */
-    --wt-cta-bg: hsl(var(--white-color-hsl));
-    --wt-cta-bg-hover: hsla(var(--white-color-hsl), 0.86);
-    --wt-cta-ink: var(--dark-color);
     --wt-live: var(--completed-color);
     --wt-warn: var(--warning-color);
     --wt-danger-ink: var(--danger-ink);
@@ -662,37 +655,14 @@
   .wt-muted { color: var(--wt-muted); }
   .wt-tabular { font-variant-numeric: tabular-nums; }
 
-  /* Primary call to action (Create lobby, Open player): white surface, dark ink. */
+  /* Primary call to action (Create lobby, Open player): geometry hooks only; .ui-btn-primary owns colors/states. */
   .wt-cta {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: calc(var(--u) * 7);
-    width: auto;
-    height: var(--wt-control-h);
-    padding: 0 calc(var(--u) * 20);
-    border: 0 !important;
-    border-radius: var(--wt-radius);
-    background: var(--wt-cta-bg) !important;
-    color: var(--wt-cta-ink) !important;
-    font-size: calc(var(--u) * 14);
-    font-weight: 700;
-    line-height: 1;
-    white-space: nowrap;
+    --ui-btn-height: var(--wt-control-h);
+    --ui-btn-px: calc(var(--u) * 20);
+    --ui-btn-gap: calc(var(--u) * 7);
+    --ui-btn-font-size: calc(var(--u) * 14);
+    --ui-btn-font-weight: 600;
     text-decoration: none;
-    box-shadow: none;
-    cursor: pointer;
-    transition: background-color 0.14s ease, opacity 0.14s ease;
-  }
-  .wt-cta :global(svg) { color: inherit; }
-  .wt-cta:disabled { opacity: 0.5; cursor: default; }
-  @media (hover: hover) {
-    :global(:root:not(.tv):not(.gamepad-nav)) .wt-cta:hover:not(:disabled) {
-      background: var(--wt-cta-bg-hover) !important;
-    }
-  }
-  :global(:root:not(.tv):not(.phone):not(.gamepad-nav)) .wt-cta:focus-visible {
-    box-shadow: 0 0 0 calc(var(--u) * 2) var(--wt-surface), 0 0 0 calc(var(--u) * 4) var(--white-color) !important;
   }
   .wt-full-btn { width: 100%; }
 
@@ -709,15 +679,15 @@
   }
   .wt-title {
     margin: 0;
-    font-size: calc(var(--u) * 24);
-    font-weight: 600;
+    font-size: 2.4rem;
+    font-weight: 700;
     line-height: 1.2;
     color: var(--wt-ink);
     flex-shrink: 0;
     white-space: nowrap;
   }
 
-  /* Toolbar mode tabs matching Library StatusTabs (.status-tab) and WeekSchedulePage (.mode-tab). */
+  /* Toolbar mode tabs (.ui-tab owns rest/hover/active/TV styling). */
   .wt-tabs {
     display: flex;
     flex-wrap: nowrap;
@@ -729,18 +699,8 @@
   }
   .wt-tabs::-webkit-scrollbar { display: none; }
   .wt-tab {
-    display: inline-flex;
-    align-items: center;
-    gap: calc(var(--u) * 7);
-    width: auto;
-    height: var(--button-height, calc(var(--u) * 32));
     flex-shrink: 0;
     padding: 0 calc(var(--u) * 14);
-    transition: background-color 0.12s ease, color 0.12s ease;
-  }
-  .wt-tab.active {
-    background: var(--wt-control-active) !important;
-    color: var(--wt-ink);
   }
   .wt-live-dot {
     display: inline-block;
@@ -767,54 +727,32 @@
   }
   .wt-tool-btn,
   .wt-toolbar :global(.wt-tool-btn) {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: calc(var(--u) * 6);
-    width: auto;
-    height: var(--button-height, calc(var(--u) * 32));
+    --ui-btn-height: var(--button-height, calc(var(--u) * 32));
+    --ui-btn-px: calc(var(--u) * 14);
+    --ui-btn-gap: calc(var(--u) * 6);
+    --ui-btn-font-size: calc(var(--u) * 13);
+    --ui-btn-font-weight: 600;
     flex-shrink: 0;
-    padding: 0 calc(var(--u) * 14);
-    font-size: calc(var(--u) * 13);
-    font-weight: 500;
-    white-space: nowrap;
     text-decoration: none;
-    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
   }
   .wt-toolbar :global(.wt-tool-btn.is-active) {
     background: var(--wt-control-active) !important;
     color: var(--wt-ink) !important;
   }
-  .wt-toolbar :global(.wt-tool-btn:disabled) {
-    opacity: 0.45;
-    cursor: default;
-  }
   .wt-tool-btn.wt-sm {
-    height: calc(var(--u) * 28);
-    padding: 0 calc(var(--u) * 10);
-    font-size: calc(var(--u) * 12);
+    --ui-btn-height: calc(var(--u) * 28);
+    --ui-btn-px: calc(var(--u) * 10);
+    --ui-btn-font-size: calc(var(--u) * 12);
   }
   .wt-icon-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: calc(var(--u) * 28);
-    height: calc(var(--u) * 28);
-    padding: 0;
+    --ui-btn-height: calc(var(--u) * 28);
     flex-shrink: 0;
-    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
-  }
-  /* Outline-less secondary buttons matching Shiru's global button style (Dark and AMOLED). */
-  .wt-frame .wt-tool-btn,
-  .wt-frame .wt-icon-btn,
-  .wt-join-submit {
-    border: 0 !important;
   }
 
   /* Shared content frame and pane header matching LibraryPage / SyncplayPage. */
   .wt-frame {
     background: var(--wt-surface);
-    border: calc(var(--u) * 1) solid var(--wt-line);
+    border: 0;
     border-radius: var(--wt-radius);
     min-width: 0;
     flex-shrink: 0;
@@ -877,9 +815,9 @@
   .wt-stage-head {
     display: flex;
     flex-direction: column;
-    align-items: center;
+    align-items: flex-start;
     gap: calc(var(--u) * 16);
-    text-align: center;
+    text-align: left;
   }
   .wt-stage-title {
     font-size: calc(var(--u) * 30);
@@ -899,50 +837,21 @@
   }
   .wt-panel > :global(*) { width: 100%; }
 
-  /* Mode switch: one recessed track, two equal segments; the picked one is lifted to Shiru's gray control surface. */
+  /* Mode switch: .ui-seg / .ui-seg-btn own colors, hover, active, and TV focus. */
   .wt-segment {
-    display: inline-grid;
+    display: grid;
+    width: 100%;
     grid-auto-columns: minmax(0, 1fr);
     grid-auto-flow: column;
     gap: calc(var(--u) * 3);
     padding: calc(var(--u) * 3);
-    border-radius: calc(var(--wt-radius) + var(--u) * 3);
     background: var(--wt-surface);
-    border: 0;
   }
   .wt-segment-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: calc(var(--u) * 7);
-    min-width: calc(var(--u) * 150);
-    height: calc(var(--u) * 34);
-    margin: 0;
+    --ui-seg-height: calc(var(--u) * 34);
+    min-width: 0;
     padding: 0 calc(var(--u) * 16);
-    border: 0;
-    border-radius: var(--wt-radius);
-    background: transparent;
-    color: var(--wt-muted);
-    font: inherit;
     font-size: calc(var(--u) * 13.5);
-    font-weight: 600;
-    white-space: nowrap;
-    cursor: pointer;
-    outline: none;
-    transition: background-color 0.14s ease, color 0.14s ease;
-  }
-  .wt-segment-btn.active {
-    background: var(--wt-control-active);
-    color: var(--wt-ink);
-  }
-  @media (hover: hover) {
-    .wt-segment-btn:not(.active):hover {
-      background: var(--wt-control-bg);
-      color: var(--wt-ink);
-    }
-  }
-  :global(:root:not(.tv):not(.gamepad-nav)) .wt-segment-btn:focus-visible {
-    box-shadow: inset 0 0 0 calc(var(--u) * 2) var(--white-color) !important;
   }
 
   /* The Online lobby card: white Create, a quiet "or", then the code field and Join. */
@@ -988,37 +897,26 @@
     font-size: calc(var(--u) * 14);
     border-radius: var(--wt-radius);
   }
-  /* Recessed input set into the card surface (same contrast schema as Settings cards). */
+  /* Recessed input set into the card surface (same borderless contrast schema as Settings cards). */
   .wt-root .wt-input {
     background-color: var(--wt-canvas) !important;
-    border: calc(var(--u) * 1) solid var(--wt-line-strong) !important;
+    border: 0 !important;
     color: var(--wt-ink);
-    transition: border-color 0.14s ease;
+    transition: box-shadow 0.14s ease, background-color 0.14s ease;
   }
   .wt-root .wt-input:focus {
-    border-color: var(--wt-line-focus) !important;
+    box-shadow: inset 0 0 0 1px var(--wt-line-focus) !important;
   }
   .wt-root .wt-input.is-invalid {
-    border-color: var(--danger-ink) !important;
+    box-shadow: inset 0 0 0 1px var(--danger-ink) !important;
   }
   .wt-join-submit {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: auto;
-    min-width: calc(var(--u) * 76);
-    height: var(--wt-control-h);
-    padding: 0 calc(var(--u) * 18);
-    font-size: calc(var(--u) * 13.5);
-    font-weight: 600;
-    border-radius: var(--wt-radius);
+    --ui-btn-height: var(--wt-control-h);
+    --ui-btn-min-width: calc(var(--u) * 76);
+    --ui-btn-px: calc(var(--u) * 18);
+    --ui-btn-font-size: calc(var(--u) * 14);
+    --ui-btn-font-weight: 600;
     flex-shrink: 0;
-    color: var(--wt-ink-soft);
-    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
-  }
-  .wt-join-submit.is-ready {
-    background: var(--wt-control-active) !important;
-    color: var(--wt-ink);
   }
   .wt-field-error {
     font-size: calc(var(--u) * 12);
@@ -1101,7 +999,7 @@
     padding-top: calc(var(--u) * 8);
   }
   .wt-session-cta .wt-cta {
-    min-width: calc(var(--u) * 180);
+    --ui-btn-min-width: calc(var(--u) * 180);
   }
   .wt-active-members-pane {
     width: auto !important;
@@ -1182,7 +1080,7 @@
   .wt-chip {
     display: inline-block;
     padding: calc(var(--u) * 3) calc(var(--u) * 6);
-    border-radius: calc(var(--u) * 3);
+    border-radius: var(--base-border-radius, 0.4rem);
     font-size: calc(var(--u) * 11.5);
     font-weight: 600;
     line-height: 1.1;
@@ -1201,28 +1099,6 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-  }
-
-  /* Crisp desktop hover feedback (.bg-dark-very-light uses !important and scale is disabled here). */
-  @media (hover: hover) {
-    :global(:root:not(.tv):not(.gamepad-nav)) .wt-tab:not(.active):hover:not(:disabled),
-    :global(:root:not(.tv):not(.gamepad-nav)) .wt-tool-btn:not(.wt-leave-btn):hover:not(:disabled),
-    :global(:root:not(.tv):not(.gamepad-nav)) .wt-toolbar :global(.wt-tool-btn:not(.wt-leave-btn):hover:not(:disabled)),
-    :global(:root:not(.tv):not(.gamepad-nav)) .wt-icon-btn:hover:not(:disabled),
-    :global(:root:not(.tv):not(.gamepad-nav)) .wt-join-submit:hover:not(:disabled) {
-      background: var(--wt-control-active) !important;
-      color: var(--wt-ink) !important;
-    }
-    :global(:root:not(.tv):not(.gamepad-nav)) .wt-join-submit.is-ready:hover:not(:disabled) {
-      background-color: var(--wt-control-active) !important;
-      background-image: linear-gradient(hsla(var(--white-color-hsl), 0.1), hsla(var(--white-color-hsl), 0.1)) !important;
-      color: var(--wt-ink) !important;
-    }
-    :global(:root:not(.tv):not(.gamepad-nav)) .wt-tool-btn.wt-leave-btn:hover:not(:disabled),
-    :global(:root:not(.tv):not(.gamepad-nav)) .wt-toolbar :global(.wt-tool-btn.wt-leave-btn:hover:not(:disabled)) {
-      background: var(--danger-surface-strong) !important;
-      color: var(--wt-danger-ink) !important;
-    }
   }
 
   /* Opt out of hover scale inside panels and toolbars, matching Library and Schedule. */
@@ -1261,79 +1137,19 @@
     .wt-card { padding: calc(var(--u) * 16) calc(var(--u) * 18); gap: calc(var(--u) * 10); }
   }
 
-  /* Native Android TV: secondary controls light up as the solid white pill; the white CTA rests in translucent slate so only the
-     focused control is white (the app's TV rule for primary buttons in common/styles/platforms.css). Destructive Leave focuses red. */
-  :global(:root.tv) .wt-tab:focus,
-  :global(:root.tv) .wt-segment-btn:focus,
-  :global(:root.tv) .wt-tool-btn:not(.wt-leave-btn):focus,
-  :global(:root.tv) .wt-icon-btn:focus,
-  :global(:root.tv) .wt-join-submit:focus,
-  :global(:root.gamepad-nav) .wt-tab:focus,
-  :global(:root.gamepad-nav) .wt-segment-btn:focus,
-  :global(:root.gamepad-nav) .wt-tool-btn:not(.wt-leave-btn):focus,
-  :global(:root.gamepad-nav) .wt-icon-btn:focus,
-  :global(:root.gamepad-nav) .wt-join-submit:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus) !important;
-    color: var(--tv-ink-focus) !important;
-    border-color: transparent !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-  }
+  /* Match Shiru's global TV text-input focus spec (common/css.css) while preserving invalid cues.
+     Button/tab/segment TV focus is owned by .ui-btn* / .ui-tab / .ui-seg-btn in common/styles/platforms.css. */
   :global(:root.tv) .wt-members-pane .wt-tool-btn:focus,
   :global(:root.tv) .wt-members-pane .wt-icon-btn:focus,
   :global(:root.gamepad-nav) .wt-members-pane .wt-tool-btn:focus,
   :global(:root.gamepad-nav) .wt-members-pane .wt-icon-btn:focus {
     box-shadow: none !important;
   }
-  :global(:root.tv) .wt-tab:focus :global(svg),
-  :global(:root.tv) .wt-tool-btn:not(.wt-leave-btn):focus :global(svg),
-  :global(:root.tv) .wt-icon-btn:focus :global(svg),
-  :global(:root.gamepad-nav) .wt-tab:focus :global(svg),
-  :global(:root.gamepad-nav) .wt-tool-btn:not(.wt-leave-btn):focus :global(svg),
-  :global(:root.gamepad-nav) .wt-icon-btn:focus :global(svg) {
-    color: var(--tv-ink-focus) !important;
-  }
-  :global(:root.tv) .wt-tool-btn.wt-leave-btn:focus,
-  :global(:root.gamepad-nav) .wt-tool-btn.wt-leave-btn:focus {
-    outline: none !important;
-    background: var(--tv-danger-focus) !important;
-    color: #ffffff !important;
-    border-color: transparent !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-  }
-  :global(:root.tv) .wt-tool-btn.wt-leave-btn:focus :global(svg),
-  :global(:root.gamepad-nav) .wt-tool-btn.wt-leave-btn:focus :global(svg) {
-    color: #ffffff !important;
-  }
-  :global(:root.tv) .wt-cta {
-    background: var(--tv-primary-rest-bg) !important;
-    color: #ffffff !important;
-    border: 0 !important;
-    transition: transform var(--tv-out, 120ms) var(--tv-ease-out, ease), background-color 110ms ease, color 110ms ease;
-  }
-  :global(:root.tv) .wt-cta:focus,
-  :global(:root.gamepad-nav) .wt-cta:focus {
-    outline: none !important;
-    background: #ffffff !important;
-    color: var(--tv-ink-focus) !important;
-    border-color: transparent !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-    transition: transform var(--tv-in, 170ms) var(--tv-ease, ease), background-color 110ms ease, color 110ms ease;
-  }
-  :global(:root.tv) .wt-cta:not(.wt-full-btn):focus,
-  :global(:root.gamepad-nav) .wt-cta:not(.wt-full-btn):focus {
-    transform: scale(var(--tv-scale-cta, 1.065)) !important;
-  }
-  :global(:root.tv) .wt-cta.wt-full-btn:focus,
-  :global(:root.gamepad-nav) .wt-cta.wt-full-btn:focus {
-    transform: none !important;
-  }
-  /* Match Shiru's global TV text-input focus spec (common/css.css) while preserving invalid cues. */
   :global(:root.tv) .wt-root .wt-input:focus,
   :global(:root.gamepad-nav) .wt-root .wt-input:focus {
     background-color: hsla(var(--white-color-hsl), 0.28) !important;
     border-color: transparent !important;
-    color: #ffffff !important;
+    color: hsl(var(--white-color-hsl)) !important;
     box-shadow: none !important;
   }
   :global(:root.tv) .wt-root .wt-input.is-invalid:focus,
@@ -1347,7 +1163,7 @@
     gap: 8px !important;
   }
   :global(:root.phone:not(.tv)) .wt-title {
-    font-size: 19px !important;
+    font-size: 20px !important;
     font-weight: 700 !important;
     line-height: 26px !important;
     letter-spacing: 0 !important;
@@ -1426,37 +1242,12 @@
     line-height: 1.4;
   }
   .wt-paste-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 44px;
-    min-width: 44px;
-    height: 44px;
-    min-height: 44px;
-    padding: 0;
-    border: 0 !important;
-    border-radius: var(--wt-radius);
-    background: var(--dark-color-very-light) !important;
-    color: hsla(var(--white-color-hsl), 0.85);
+    --ui-btn-height: 44px;
     flex-shrink: 0;
   }
-  .wt-paste-btn:active {
-    background: var(--gray-color-light) !important;
-    color: hsl(var(--white-color-hsl));
-  }
   .wt-text-btn {
-    border: 0;
-    background: transparent;
-    padding: 4px 6px;
-    border-radius: var(--wt-radius);
-    color: var(--wt-muted);
-    font-size: 12.5px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .wt-text-btn:active {
-    background: var(--dark-color-very-light);
-    color: var(--wt-ink);
+    --ui-btn-px: 8px;
+    --ui-btn-font-size: 12.5px;
   }
   .wt-recent-list {
     display: flex;
@@ -1493,26 +1284,14 @@
   }
   .wt-recent-sub {
     font-size: 12px;
+    font-variant-numeric: tabular-nums;
   }
   .wt-rejoin-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    width: auto;
-    height: 36px;
-    min-height: 36px;
-    padding: 0 12px;
-    border: 0 !important;
-    border-radius: var(--wt-radius);
-    background: var(--dark-color-very-light) !important;
-    color: var(--wt-ink);
-    font-size: 12.5px;
-    font-weight: 600;
+    --ui-btn-height: 36px;
+    --ui-btn-px: 12px;
+    --ui-btn-gap: 6px;
+    --ui-btn-font-size: 12.5px;
     flex-shrink: 0;
-  }
-  .wt-rejoin-btn:active {
-    background: var(--gray-color-light) !important;
   }
   .wt-steps-card {
     gap: 10px;
@@ -1566,63 +1345,34 @@
   :global(:root.phone:not(.tv):not(.gamepad-nav)) .wt-root .wt-input:not(.is-invalid),
   :global(:root.phone:not(.tv).gamepad-nav) .wt-root .wt-input:not(.is-invalid):not(:focus) {
     background-color: var(--phone-bg, var(--dark-color)) !important;
-    border: 1px solid var(--phone-hairline, hsla(var(--white-color-hsl), 0.08)) !important;
+    border: 0 !important;
   }
   :global(:root.phone:not(.tv):not(.gamepad-nav)) .wt-root .wt-input:focus {
-    border-color: var(--wt-line-focus) !important;
+    box-shadow: inset 0 0 0 1px var(--wt-line-focus) !important;
   }
   :global(:root.phone:not(.tv)) .wt-root .wt-input.is-invalid {
-    border-color: var(--danger-ink) !important;
+    box-shadow: inset 0 0 0 1px var(--danger-ink) !important;
   }
   :global(:root.phone:not(.tv)) .wt-join-submit {
-    height: 44px !important;
-    min-height: 44px !important;
-    min-width: 72px;
-    padding: 0 16px !important;
-    font-size: 14px !important;
-    font-weight: 700 !important;
-  }
-  :global(:root.phone:not(.tv):not(.gamepad-nav)) .wt-join-submit,
-  :global(:root.phone:not(.tv).gamepad-nav) .wt-join-submit:not(:focus) {
-    border: 0 !important;
-    background: var(--phone-surface-2, var(--dark-color-very-light)) !important;
-  }
-  :global(:root.phone:not(.tv):not(.gamepad-nav)) .wt-join-submit.is-ready,
-  :global(:root.phone:not(.tv).gamepad-nav) .wt-join-submit.is-ready:not(:focus) {
-    background: var(--gray-color-light) !important;
-    color: hsl(var(--white-color-hsl)) !important;
+    --ui-btn-height: 44px;
+    --ui-btn-min-width: 72px;
+    --ui-btn-px: 16px;
+    --ui-btn-font-size: 14px;
+    --ui-btn-font-weight: 600;
   }
   :global(:root.phone:not(.tv)) .wt-cta {
-    height: 44px !important;
-    min-height: 44px !important;
-    font-size: 14px !important;
-    font-weight: 700 !important;
+    --ui-btn-height: 44px;
+    --ui-btn-font-size: 14px;
+    --ui-btn-font-weight: 600;
   }
   :global(:root.phone:not(.tv)) .wt-tool-btn {
-    height: 36px !important;
-    min-height: 36px !important;
-    padding: 0 12px !important;
-    font-size: 13px !important;
-  }
-  :global(:root.phone:not(.tv):not(.gamepad-nav)) .wt-tool-btn,
-  :global(:root.phone:not(.tv).gamepad-nav) .wt-tool-btn:not(:focus) {
-    border: 0 !important;
-  }
-  :global(:root.phone:not(.tv):not(.gamepad-nav)) .wt-tool-btn:not(.is-active),
-  :global(:root.phone:not(.tv).gamepad-nav) .wt-tool-btn:not(.is-active):not(:focus) {
-    background: var(--phone-surface-1, var(--dark-color-light)) !important;
-  }
-  :global(:root.phone:not(.tv):not(.gamepad-nav)) .wt-frame .wt-tool-btn,
-  :global(:root.phone:not(.tv):not(.gamepad-nav)) .wt-frame .wt-icon-btn,
-  :global(:root.phone:not(.tv).gamepad-nav) .wt-frame .wt-tool-btn:not(:focus),
-  :global(:root.phone:not(.tv).gamepad-nav) .wt-frame .wt-icon-btn:not(:focus) {
-    border: 0 !important;
-    background: var(--phone-surface-2, var(--dark-color-very-light)) !important;
+    --ui-btn-height: 36px;
+    --ui-btn-px: 12px;
+    --ui-btn-font-size: 13px;
   }
   :global(:root.phone:not(.tv)) .wt-tool-btn.wt-sm,
   :global(:root.phone:not(.tv)) .wt-icon-btn {
-    min-height: 36px !important;
-    min-width: 36px !important;
+    --ui-btn-height: 36px;
   }
   :global(:root.phone:not(.tv)) .wt-pane-head {
     padding: 10px 14px !important;

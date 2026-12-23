@@ -218,7 +218,7 @@
             {#if totalPages > 1}
               <button
                 type='button'
-                class='page-btn hover-fill tv-focus-pill not-reactive pointer'
+                class='ui-btn ui-btn-quiet ui-btn-icon page-btn not-reactive'
                 aria-label='Previous activity page'
                 disabled={safePage === 0}
                 on:click={(event) => turn(-1, event)}
@@ -227,7 +227,7 @@
               </button>
               <button
                 type='button'
-                class='page-btn hover-fill tv-focus-pill not-reactive pointer'
+                class='ui-btn ui-btn-quiet ui-btn-icon page-btn not-reactive'
                 aria-label='Next activity page'
                 disabled={safePage >= totalPages - 1}
                 on:click={(event) => turn(1, event)}
@@ -238,7 +238,7 @@
             {#if canExpand}
               <button
                 type='button'
-                class='expand-btn hover-fill tv-focus-pill not-reactive pointer'
+                class='ui-btn ui-btn-quiet ui-btn-sm expand-btn not-reactive'
                 title={`Expand Following Activity (${activity.length})`}
                 aria-label={`Expand Following Activity (${activity.length})`}
                 on:click={() => dispatch('toggleExpand')}
@@ -249,7 +249,7 @@
             {:else if canCollapse}
               <button
                 type='button'
-                class='expand-btn hover-fill tv-focus-pill not-reactive pointer'
+                class='ui-btn ui-btn-quiet ui-btn-sm expand-btn not-reactive'
                 title='Restore split view'
                 aria-label='Restore split view'
                 on:click={() => dispatch('toggleExpand')}
@@ -271,7 +271,7 @@
   <div class='social' class:paired class:shared-compact={paired && shared && !expanded} use:watchScale>
     {#if !paired && folds}
       <div class='bar d-flex align-items-center'>
-        <button data-focus-tier='flat' type='button' class='fold pointer ml-auto text-nowrap' aria-expanded={all} use:click={() => { all = !all }}>{all ? 'Show less' : `Show all ${activity.length}`}</button>
+        <button data-focus-tier='flat' type='button' class='ui-btn ui-btn-ghost ui-btn-sm fold ml-auto' aria-expanded={all} use:click={() => { all = !all }}>{all ? 'Show less' : `Show all ${activity.length}`}</button>
       </div>
     {/if}
 
@@ -338,7 +338,7 @@
                   </div>
                 </div>
                 <span class='status-col deed-col' class:tinted={!!actColor}>
-                  <span class='status-dot' aria-hidden='true'></span>
+                  {#if actColor}<span class='status-dot' aria-hidden='true'></span>{/if}
                   <span class='text-truncate'>{deed(item)}{#if mDetail}<span class='deed-extra'> · {mDetail}</span>{/if}</span>
                 </span>
                 {#if mNote}
@@ -353,7 +353,7 @@
 
     {#if !paired && all && activity.length > 12}
       <div class='foot-bar d-flex justify-content-end'>
-        <button data-focus-tier='flat' type='button' class='fold pointer text-nowrap' aria-expanded='true' use:click={() => { all = false }}>Show less</button>
+        <button data-focus-tier='flat' type='button' class='ui-btn ui-btn-ghost ui-btn-sm fold' aria-expanded='true' use:click={() => { all = false }}>Show less</button>
       </div>
     {/if}
   </div>
@@ -378,63 +378,29 @@
     margin-top: 1rem;
   }
   .fold {
-    height: 28px;
-    min-height: 28px;
-    padding: 0 9px;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.6);
-    font-size: 12px;
-    font-weight: 500;
-    line-height: 1;
+    --ui-btn-height: 28px;
+    --ui-btn-px: 9px;
+    --ui-btn-font-size: 12px;
+    --ui-btn-font-weight: 500;
     font-variant-numeric: tabular-nums;
-    scale: 1 !important;
-    transition: background-color .15s ease, color .15s ease;
-  }
-  .fold:hover {
-    color: hsl(var(--white-color-hsl));
-    background: var(--dark-color-very-light);
-  }
-  .fold:focus-visible {
-    color: hsl(var(--white-color-hsl));
-    background: var(--dark-color-very-light);
   }
   .pager {
     display: inline-flex;
     align-items: center;
     gap: .4rem;
   }
-  .page-btn,
-  .expand-btn {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    height: 2.6rem;
-    border: 0;
-    border-radius: var(--base-border-radius, .4rem);
-    background: var(--dark-color-light);
-    color: hsla(var(--white-color-hsl), 0.72);
-    scale: 1 !important;
-    transition: background-color .15s ease, color .15s ease, opacity .15s ease;
-  }
   .page-btn {
-    width: 2.6rem;
-    padding: 0;
+    flex: none;
+    --ui-btn-height: 2.6rem;
   }
   .expand-btn {
-    gap: .4rem;
-    padding: 0 .75rem;
-    font-size: 1.15rem;
-    font-weight: 600;
-    line-height: 1;
+    flex: none;
+    --ui-btn-height: 2.6rem;
+    --ui-btn-px: .75rem;
+    --ui-btn-gap: .4rem;
+    --ui-btn-font-size: 1.15rem;
+    --ui-btn-font-weight: 600;
     font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-  .page-btn:disabled {
-    opacity: .35;
-    cursor: default;
   }
   /* Standalone: at most 2 generous columns so usernames are never squeezed; paired beside trailer: single clean column.
      No overflow: hidden on rows so the User hover popover opens freely past the edge. */
@@ -573,6 +539,7 @@
     font-size: 1.25rem;
     font-weight: 400;
     line-height: 1.3;
+    font-variant-numeric: tabular-nums;
     color: hsla(var(--white-color-hsl), 0.72);
   }
   .status-dot {
@@ -584,7 +551,11 @@
   }
   .status-col.tinted .status-dot {
     background: var(--status-color, var(--gray-color-light));
-    background: color-mix(in srgb, var(--status-color) 85%, var(--gray-color-light));
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .status-col.tinted .status-dot {
+      background: color-mix(in srgb, var(--status-color) 85%, var(--gray-color-light));
+    }
   }
   .when-link {
     justify-self: end;
@@ -633,18 +604,14 @@
   }
   /* Android TV focus states and sofa-readable text sizes. */
   :global(:root.tv) .fold {
-    font-size: 1.35rem;
-    height: 3.1rem;
-    min-height: 3.1rem;
-    padding: 0 1.1rem;
+    --ui-btn-font-size: 1.35rem;
+    --ui-btn-height: 3.1rem;
+    --ui-btn-px: 1.1rem;
   }
   :global(:root.tv) .page-btn,
   :global(:root.tv) .expand-btn {
-    height: 3.1rem;
-    font-size: 1.3rem;
-  }
-  :global(:root.tv) .page-btn {
-    width: 3.1rem;
+    --ui-btn-height: 3.1rem;
+    --ui-btn-font-size: 1.3rem;
   }
   :global(:root.tv) .status-col,
   :global(:root.tv) .when-link {
@@ -654,10 +621,8 @@
   :global(:root.gamepad-nav) .friend-row:not(.sk-row):focus-within {
     background: var(--tv-fill-row) !important;
   }
-  :global(:root.tv) .fold:focus,
   :global(:root.tv) .when-link:focus,
   :global(:root.tv) .person:focus,
-  :global(:root.gamepad-nav) .fold:focus,
   :global(:root.gamepad-nav) .when-link:focus,
   :global(:root.gamepad-nav) .person:focus {
     outline: none !important;
@@ -681,18 +646,10 @@
     margin-bottom: 10px;
     gap: 8px;
   }
-  :global(:root.phone) .fold {
-    min-height: 36px;
-    height: 36px;
-  }
-  :global(:root.phone) .page-btn {
-    width: 36px;
-    height: 36px;
-    min-height: 36px;
-  }
+  :global(:root.phone) .fold,
+  :global(:root.phone) .page-btn,
   :global(:root.phone) .expand-btn {
-    min-height: 36px;
-    height: 36px;
+    --ui-btn-height: var(--phone-touch-min, 36px);
   }
   :global(:root.phone) .rows {
     grid-template-columns: minmax(0, 1fr);
@@ -719,9 +676,12 @@
     height: 44px;
   }
   :global(:root.phone) .person {
+    display: block;
+    min-height: var(--phone-touch-min, 36px);
+    line-height: 36px;
+    margin: -9px 0;
     font-size: 13.5px;
     font-weight: 600;
-    line-height: 18px;
   }
   :global(:root.phone) .status-col {
     font-size: 12px;
@@ -736,6 +696,11 @@
     line-height: 15px;
   }
   :global(:root.phone) .when-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--phone-touch-min, 36px);
+    margin: -9px -4px -9px 0;
+    padding: 0 4px;
     font-size: 11.5px;
   }
   /* Narrow windows: single column stack with full-height avatar beside the two-line body. */

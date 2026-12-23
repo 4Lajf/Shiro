@@ -2,6 +2,7 @@
   import { onDestroy } from 'svelte'
   import { click } from '@/modules/lib/click.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
+  import { hoverTip } from '@/modules/lib/hoverTip.js'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
   import ExtensionQuestions from '@/routes/settings/components/ExtensionQuestions.svelte'
   import ExtensionCodeNote from '@/routes/settings/components/ExtensionCodeNote.svelte'
@@ -48,14 +49,17 @@
   import { smoothSlide as slide } from '@/modules/motion.js'
   import { marked } from 'marked'
   import DOMPurify from 'dompurify'
-  import { TriangleAlert, CircleAlert, Github, Folder, FileQuestion, Trash2, CircleX, ChevronDown, ChevronUp, SquarePlus, Adult, Settings, RefreshCw, Copy, Check } from 'lucide-svelte'
-  import { getExtensionSetupSpec, isOwnLocalIndexUrl } from '@/modules/extensions/extensionSetup.js'
+  import { TriangleAlert, CircleAlert, Github, Folder, FileQuestion, Trash2, CircleX, ChevronDown, ChevronUp, SquarePlus, Adult, Settings, RefreshCw, Copy, Check, QrCode } from 'lucide-svelte'
+  import { openTvDropModal } from '@/modules/remoteServer/tvCast.js'
+  import { getExtensionSetupSpec, getExtensionIndexSettingKey, isOwnLocalIndexUrl, isExplicitExternalIndexUrl, isManagedRemoteIndexUrl } from '@/modules/extensions/extensionSetup.js'
+  import { remoteServerLabel, remoteHostIndexUrl } from '@/modules/remoteServer/client.js'
   import { ANIME_INDEX_EXTENSION_REPO, hasExtensionFromSource } from '@/modules/extensions/defaultSources.js'
   import { openExtensionPrompt } from '@/modules/extensions/extensionPrompt.js'
   import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
   import { isAuthorized } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
-  import { localIndexStatus, localIndexProgress, openExtensionSetup, retryLocalIndexDownload } from '@/modules/extensions/localIndex.js'
+  import { localIndexStatus, localIndexProgress, openExtensionSetup, retryLocalIndexDownload, shouldUsePairedRemoteIndex } from '@/modules/extensions/localIndex.js'
+  import { updatingExtensionCount } from '@/modules/extensions/extensionQuestions.js'
   export let settings
   export let simple = false
 
@@ -80,8 +84,8 @@
   $: viewSettings = {}
   $: pendingSource = false
   $: failedSource = null
-  $: availableSources = (settings.extensionsNew && cache.getEntry(caches.EXTENSIONS, 'repositorySources')) || {}
-  $: availableExtensions = (settings.extensionsNew && cache.getEntry(caches.EXTENSIONS, 'extensionSources')) || {}
+  $: availableSources = (settings.extensionsNew && ($activeWorkers || $inactiveWorkers || $updatingExtensionCount >= 0) && cache.getEntry(caches.EXTENSIONS, 'repositorySources')) || {}
+  $: availableExtensions = (settings.extensionsNew && ($activeWorkers || $inactiveWorkers || $updatingExtensionCount >= 0) && cache.getEntry(caches.EXTENSIONS, 'extensionSources')) || {}
 
   let sourceUrl = ''
   async function addSource(source) {
@@ -239,13 +243,20 @@
 <h4 class='mb-10 font-weight-bold'>Extensions</h4>
 <div class='ext-toolbar d-flex flex-wrap align-items-stretch gap-10 mb-20 wm-1200 w-full'>
   <div class='ui-seg ext-tabs'>
-    <button type='button' class='ui-seg-btn ext-tab overflow-hidden text-truncate font-scale-16' class:active={mainTab} aria-pressed={mainTab} use:click={()=> { mainTab = true }}>Installed</button>
-    <button type='button' class='ui-seg-btn ext-tab overflow-hidden text-truncate font-scale-16' class:active={!mainTab} aria-pressed={!mainTab} use:click={()=> { mainTab = false; viewSettings = {} }}>Sources</button>
+    <button type='button' class='ui-seg-btn ext-tab overflow-hidden text-truncate' class:active={mainTab} aria-pressed={mainTab} use:click={()=> { mainTab = true }}>Installed</button>
+    <button type='button' class='ui-seg-btn ext-tab overflow-hidden text-truncate' class:active={!mainTab} aria-pressed={!mainTab} use:click={()=> { mainTab = false; viewSettings = {} }}>Sources</button>
   </div>
   {#if Object.keys(availableExtensions || {}).length}
-    <button type='button' class='ui-btn ui-btn-quiet ext-updates-btn font-scale-16' disabled={checkingUpdates || $status === 'offline'} use:click={checkForExtensionUpdates}>
-      <RefreshCw size='1.6rem' class={checkingUpdates ? 'ext-spin' : ''} />
-      <span>{checkingUpdates ? 'Checking…' : 'Check for updates'}</span>
+    {@const updatingExts = $updatingExtensionCount > 0}
+    <button type='button' class='ui-btn ui-btn-quiet ext-updates-btn' style='--ui-btn-font-size: 1.4rem;' disabled={checkingUpdates || updatingExts || $status === 'offline'} use:click={checkForExtensionUpdates}>
+      <RefreshCw size='1.6rem' class={checkingUpdates || updatingExts ? 'ext-spin' : ''} />
+      <span>{updatingExts ? 'Updating…' : checkingUpdates ? 'Checking…' : 'Check for updates'}</span>
+    </button>
+  {/if}
+  {#if SUPPORTS.isTV}
+    <button type='button' class='ui-btn ui-btn-quiet ext-updates-btn' style='--ui-btn-font-size: 1.4rem;' on:click={() => openTvDropModal({ mode: 'all' })}>
+      <QrCode size='1.6rem' />
+      <span>Send from Phone / PC</span>
     </button>
   {/if}
 </div>
@@ -262,40 +273,40 @@
             {@const isInactive = $status !== 'offline' && $inactiveWorkers[key]}
             {@const extensionName = `${(extension?.name || extension?.id).slice(0, 25)}${extension?.name?.length > 25 ? '...' : ''}`}
             <div class='card m-0 p-15 mb-10 bg-dark-light border-0 position-relative' class:extension-disabled={!settings.extensionsNew[key]?.enabled} class:extension-error={enabled && isInactive}>
-              {#if enabled && isInactive}
-                <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon position-absolute p-0 z-10 icon-container' disabled={pendingSource} class:cursor-wait={pendingSource} title='Failed to load. Click to retry.' aria-label='Failed to load. Click to retry.' use:click={() => validateExtension(key)}>
-                  <div class='d-flex align-items-center justify-content-center error-indicator' style='color: var(--danger-ink)'><TriangleAlert size='3.6rem' fill='var(--dark-color-light)'/></div>
-                </button>
-              {:else if enabled && !isActive}
-                <div class='position-absolute d-flex align-items-center justify-content-center border-0 p-0 z-10 rounded-circle bg-transparent icon-container' class:cursor-wait={pendingSource}>
-                  <div class='d-flex align-items-center justify-content-center loadingIcon'><Spinner size='30px' /></div>
-                </div>
-              {/if}
               <div class='d-flex'>
                 {#if typeof extension?.icon === 'string' && extension.icon}
-                  <img class='w-43 h-43' src={(!extension.icon.startsWith('http') && !extension.icon.startsWith('data:image') ? 'data:image/png;base64,' : '') + extension.icon} alt={extensionName} title={extension?.name?.length > 25 ? extension.name : undefined}>
+                  <img class='w-43 h-43' src={(!extension.icon.startsWith('http') && !extension.icon.startsWith('data:image') ? 'data:image/png;base64,' : '') + extension.icon} alt={extension?.name || extensionName}>
                 {:else}
                   <FileQuestion size='4.3rem' />
                 {/if}
                 <div class='ml-10 mb-5 mb-md-0 w-full mw-0'>
                   <div class='d-flex align-items-center'>
-                    <div class='font-size-18 font-weight-bold d-flex align-items-center text-break-word mw-0 flex-1' title={extension?.name?.length > 25 ? extension.name : undefined}>
+                    <div class='font-size-18 font-weight-bold d-flex align-items-center text-break-word mw-0 flex-1' use:hoverTip={extension?.name?.length > 25 ? extension.name : ''}>
                       {extensionName}
                     </div>
                     <div class='d-flex ml-auto pl-10 align-items-center ext-card-actions'>
+                      {#if enabled && isInactive}
+                        <button type='button' class='ui-btn ui-btn-danger-quiet ui-btn-icon ext-icon-btn' disabled={pendingSource} class:cursor-wait={pendingSource} use:hoverTip={'Failed to load. Click to retry.'} aria-label='Failed to load. Click to retry.' use:click={() => validateExtension(key)}>
+                          <TriangleAlert size='1.9rem' />
+                        </button>
+                      {:else if enabled && !isActive}
+                        <span class='ext-loading-slot d-inline-flex align-items-center justify-content-center' class:cursor-wait={pendingSource} role='status' aria-label='Loading extension'>
+                          <Spinner size='1.8rem' />
+                        </span>
+                      {/if}
                       {#if getExtensionSetupSpec(extension) || extension?.settings?.length}
                         {@const hasSetupModal = Boolean(getExtensionSetupSpec(extension))}
                         <button
                           type='button'
                           class='ui-btn ui-btn-ghost ui-btn-icon ext-icon-btn'
-                          class:text-white={!hasSetupModal && viewSettings[key]}
-                          title='Settings'
+                          aria-expanded={!hasSetupModal ? Boolean(viewSettings[key]) : undefined}
+                          use:hoverTip={'Extension settings'}
                           aria-label='Extension settings'
                           use:click={() => hasSetupModal ? openExtensionSetup(key, extension, { manual: true }) : toggleSettings(key)}
                         ><Settings size='2rem'/></button>
                       {/if}
                       {#if extension?.deprecated}
-                        <div class='d-flex align-items-center' title='No longer maintained' style='color: var(--warning-color)'><CircleAlert size='2rem'/></div>
+                        <span class='ui-chip ui-chip-tinted ext-status-chip' style='--chip-hue: var(--warning-color);'><CircleAlert size='1.35rem' /><span>Deprecated</span></span>
                       {/if}
                       {#if settings.extensionsNew[key]}
                         <div class='custom-switch fit-content ext-card-switch'>
@@ -333,33 +344,39 @@
                   {/if}
                 </div>
               </div>
-              <div class='d-flex flex-wrap align-items-end'>
-                <span class='badge border-0 bg-light pl-10 pr-10 mr-10 mt-10 font-scale-16'>{extension?.version}</span>
-                {#if extension?.type}<span class='badge border-0 bg-light pl-10 pr-10 mr-10 mt-10 font-scale-16'>{capitalize(extension?.type)}</span>{/if}
-                {#if extension?.speed}<span class='badge border-0 bg-light pl-10 pr-10 mr-10 mt-10 font-scale-16' title='Speed'>{capitalize(extension?.speed)}</span>{/if}
-                {#if extension?.accuracy}<span class='badge border-0 bg-light pl-10 pr-10 mr-10 mt-10 font-scale-16'>{capitalize(extension?.accuracy)} Accuracy</span>{/if}
-                {#if extension?.nsfw} <div class='d-flex align-items-center' title='Its results include adult content'><Adult class='mt-10' size='2.2rem' /></div>{/if}
+              <div class='d-flex flex-wrap align-items-center ext-meta-badges mt-10'>
+                <span class='ui-chip ext-meta-badge'>{extension?.version}</span>
+                {#if extension?.type}<span class='ui-chip ext-meta-badge'>{capitalize(extension?.type)}</span>{/if}
+                {#if extension?.speed}<span class='ui-chip ext-meta-badge'>{capitalize(extension?.speed)} Speed</span>{/if}
+                {#if extension?.accuracy}<span class='ui-chip ext-meta-badge'>{capitalize(extension?.accuracy)} Accuracy</span>{/if}
+                {#if extension?.nsfw}<span class='ui-chip ui-chip-tinted ext-status-chip' style='--chip-hue: var(--danger-fill);'><Adult size='1.4rem' /><span>Adult</span></span>{/if}
               </div>
               {#if getExtensionSetupSpec(extension)?.localIndex && $localIndexStatus?.supported && enabled}
                 {@const li = $localIndexStatus}
                 {@const liSpec = getExtensionSetupSpec(extension).localIndex}
                 {@const liForExt = !li.config?.extensionKey || li.config.extensionKey === key}
                 {@const configuredIdxUrl = String(settings.extensionsNew?.[key]?.settings?.[liSpec.indexSetting] || '').trim()}
-                {@const usingCustomServer = Boolean(configuredIdxUrl && !isOwnLocalIndexUrl(configuredIdxUrl, li.port || li.config?.port || liSpec.defaultPort || 8787))}
-                {#if liForExt}
+                {@const usingPairedPc = shouldUsePairedRemoteIndex(settings)}
+                {@const usingCustomServer = Boolean(configuredIdxUrl && (isExplicitExternalIndexUrl(configuredIdxUrl, li.config?.remoteIndexUrl) || (!isOwnLocalIndexUrl(configuredIdxUrl, li.port || li.config?.port || liSpec.defaultPort || 8787) && !isManagedRemoteIndexUrl(configuredIdxUrl))))}
+                {#if liForExt || usingPairedPc}
                   {@const liPct = Math.max(0, Math.min(100, Math.round(Number($localIndexProgress?.percent) || 0)))}
-                  <div class='local-index-bar mt-10'>
+                  {@const liHasErr = !usingCustomServer && !usingPairedPc && (li.portInUse || Boolean(!li.seedReady && !li.seedImporting && li.lastError))}
+                  <div class='local-index-bar'>
                     <div class='local-index-main'>
-                      <span class='local-index-dot' class:is-ready={usingCustomServer || (li.running && !li.seedImporting && !li.portInUse)} class:is-err={!usingCustomServer && (li.portInUse || Boolean(!li.seedReady && !li.seedImporting && li.lastError))} aria-hidden='true'></span>
+                      {#if liHasErr}
+                        <TriangleAlert size='1.5rem' class='local-index-err-icon flex-shrink-0' aria-hidden='true' />
+                      {/if}
                       <span class='local-index-text'>
                         {#if usingCustomServer}
-                          Using custom index server
+                          <span class='local-index-primary'>Search index</span> · external ({configuredIdxUrl.replace(/^https?:\/\//i, '')})
+                        {:else if usingPairedPc}
+                          <span class='local-index-primary'>Search index</span> · {$remoteHostIndexUrl ? ($remoteServerLabel || 'Shiru PC') : `${$remoteServerLabel || 'Shiru PC'} offline`}
                         {:else if li.seedImporting}
-                          {$localIndexProgress?.message || 'Downloading search index'}{#if liPct > 0} · {liPct}%{/if}
+                          <span class='local-index-primary'>{$localIndexProgress?.message || 'Downloading search index'}</span>{#if liPct > 0} · {liPct}%{/if}
                         {:else if li.running && li.seedReady}
-                          Search index · {Number(li.seedEpisodes || 0).toLocaleString()} episodes
+                          <span class='local-index-primary'>Search index</span> · {Number(li.seedEpisodes || 0).toLocaleString()} episodes
                         {:else if li.running}
-                          Search index ready
+                          <span class='local-index-primary'>Search index</span> · ready
                         {:else if li.portInUse}
                           Port {li.port} is already in use
                         {:else if li.lastError}
@@ -368,8 +385,8 @@
                           Starting search index…
                         {/if}
                       </span>
-                      {#if !usingCustomServer && li.running && li.tailscaleAttached && li.tailscaleUrl}
-                        <button type='button' class='local-index-chip' title='Copy Tailscale URL' use:click={() => copySourcePath(li.tailscaleUrl)}>
+                      {#if !usingCustomServer && !usingPairedPc && li.running && li.tailscaleAttached && li.tailscaleUrl}
+                        <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm local-index-btn' use:hoverTip={'Copy Tailscale URL'} aria-label='Copy Tailscale URL' use:click={() => copySourcePath(li.tailscaleUrl)}>
                           <span>Tailscale: {li.tailscaleUrl}</span>
                           {#if copiedSource === li.tailscaleUrl}
                             <Check size='1.25rem' />
@@ -380,7 +397,7 @@
                       {/if}
                     </div>
                     <div class='local-index-actions'>
-                      {#if !usingCustomServer && !li.seedImporting && (li.portInUse || (!li.seedReady && li.lastError))}
+                      {#if liHasErr && !li.seedImporting}
                         <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm local-index-btn' use:click={() => retryLocalIndexDownload()}>
                           <span>Retry</span>
                         </button>
@@ -389,11 +406,21 @@
                         <span>Configure</span>
                       </button>
                     </div>
-                    {#if !usingCustomServer && li.seedImporting}
+                    {#if !usingCustomServer && !usingPairedPc && li.seedImporting}
                       <div class='local-index-progress' aria-hidden='true'>
                         <div class='local-index-progress-fill' style='width: {Math.max(4, liPct)}%'></div>
                       </div>
                     {/if}
+                  </div>
+                {/if}
+              {:else if getExtensionIndexSettingKey(extension) && !$localIndexStatus?.supported && enabled}
+                {@const idxSettingKey = getExtensionIndexSettingKey(extension)}
+                {@const configuredIdxUrl = String(settings.extensionsNew?.[key]?.settings?.[idxSettingKey] || '').trim()}
+                {#if isManagedRemoteIndexUrl(configuredIdxUrl) || (configuredIdxUrl && configuredIdxUrl === $remoteHostIndexUrl)}
+                  <div class='local-index-bar'>
+                    <div class='local-index-main'>
+                      <span class='local-index-text'><span class='local-index-primary'>Search index</span> · {$remoteServerLabel || 'Shiru PC'}</span>
+                    </div>
                   </div>
                 {/if}
               {/if}
@@ -468,7 +495,7 @@
                                     <button
                                         type='button'
                                         aria-label='Remove option'
-                                        class='ui-btn ui-btn-danger input-group-append text-nowrap'
+                                        class='ui-btn ui-btn-danger text-nowrap'
                                         on:click={() => {
                                           const current = [...currentValues]
                                           current.splice(i, 1)
@@ -512,10 +539,10 @@
           </div>
           <div class='d-flex flex-wrap align-items-center gap-10'>
             {#if isAuthorized() && !shiruSourceEnabled(settings) && !hasExtensionFromSource(availableExtensions, ANIME_INDEX_EXTENSION_REPO)}
-              <button type='button' class='ui-btn ui-btn-primary font-weight-bold' use:click={openExtensionPrompt}>Enable extension</button>
+              <button type='button' class='ui-btn ui-btn-primary' use:click={openExtensionPrompt}>Enable extension</button>
               <button type='button' class='ui-btn ui-btn-quiet' use:click={() => { mainTab = false; viewSettings = {} }}>Open Sources</button>
             {:else}
-              <button type='button' class='ui-btn ui-btn-primary font-weight-bold' use:click={() => { mainTab = false; viewSettings = {} }}>Open Sources</button>
+              <button type='button' class='ui-btn ui-btn-primary' use:click={() => { mainTab = false; viewSettings = {} }}>Open Sources</button>
             {/if}
           </div>
         </div>
@@ -534,11 +561,11 @@
     </div>
   {/if}
   <div class='input-group ext-source-group wm-1200 mb-20'>
-    <input placeholder='Address of an extension source' type='url' class='form-control bg-dark-light mw-full rounded-2 h-43 border text-truncate long-input' disabled={pendingSource} class:cursor-wait={pendingSource} bind:value={sourceUrl} />
+    <input placeholder='Address of an extension source' type='url' class='ui-input ext-source-input mw-0 flex-1 text-truncate' disabled={pendingSource} class:cursor-wait={pendingSource} bind:value={sourceUrl} />
     {#if typeof window !== 'undefined' && typeof window.common?.pickExtensionFolder === 'function'}
-      <button class='ml-10 ui-btn ui-btn-primary rounded-2 h-43 font-scale-16 ext-source-btn' disabled={pendingSource} class:cursor-wait={pendingSource} type='button' title='Choose a local extension folder' use:click={pickLocalExtensionFolder}><Folder size='1.8rem' /><span>Local Folder</span></button>
+      <button class='ml-10 ui-btn ui-btn-primary ext-source-btn' disabled={pendingSource} class:cursor-wait={pendingSource} type='button' use:hoverTip={'Choose a local extension folder'} use:click={pickLocalExtensionFolder}><Folder size='1.8rem' /><span>Local Folder</span></button>
     {/if}
-    <button class='ml-10 ui-btn ui-btn-primary rounded-2 w-200 h-43 font-scale-16 ext-source-btn ext-add-btn' disabled={pendingSource || !sourceUrl?.length} class:cursor-wait={pendingSource} type='button' use:click={() => addSource()}><SquarePlus size='1.8rem' /><span>Add Source</span></button>
+    <button class='ml-10 ui-btn ui-btn-primary w-200 ext-source-btn ext-add-btn' disabled={pendingSource || !sourceUrl?.length} class:cursor-wait={pendingSource} type='button' use:click={() => addSource()}><SquarePlus size='1.8rem' /><span>Add Source</span></button>
   </div>
   <div class='wm-1200'>
     {#if Object.values(availableExtensions)?.length}
@@ -551,15 +578,17 @@
             {:else if extension.host?.startsWith('gh:')}
               <Github size='2.2rem' />
             {:else if extension.host?.startsWith('npm:')}
-              <img class='rounded sourceIcon' src={npmIcon} alt='NPM' title='NPM'/>
+              <img class='rounded sourceIcon' src={npmIcon} alt='NPM' />
             {:else}
               <FileQuestion size='2.2rem' />
             {/if}
           </div>
           <button
             type='button'
+            data-focus-tier='row'
             class='source-path-btn font-weight-semi-bold ml-5 mr-5 font-scale-18'
-            title={`Copy ${sourceCopyValue(sourcePath)}`}
+            use:hoverTip={`Copy ${sourceCopyValue(sourcePath)}`}
+            aria-label={`Copy ${sourceCopyValue(sourcePath)}`}
             use:click={() => copySourcePath(sourcePath)}
           >
             <span class='overflow-hidden text-truncate'>{sourcePath.replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
@@ -571,8 +600,8 @@
               {/if}
             </span>
           </button>
-          <span class='font-weight-semi-bold ml-auto text-muted text-nowrap text-truncate'>{extension.count} Extensions</span>
-          <ConfirmButton click={() => removeSource(extension.host)} title='Remove Source' class='ui-btn ui-btn-ghost ui-btn-icon {pendingSource ? `cursor-wait` : ``} text-danger' disabled={pendingSource} primaryClass='ml-10' confirmText='' cancelText='' confirmClass='ui-btn-ghost text-success w-auto' cancelClass='ui-btn-ghost ml-10 text-muted w-auto' actionClass='d-inline-flex flex-row-reverse'>
+          <span class='ext-count font-weight-semi-bold ml-auto text-muted text-nowrap text-truncate'>{extension.count} Extensions</span>
+          <ConfirmButton click={() => removeSource(extension.host)} title='Remove Source' class='ui-btn ui-btn-danger-quiet ui-btn-icon {pendingSource ? `cursor-wait` : ``}' disabled={pendingSource} primaryClass='ml-10' confirmText='' cancelText='' confirmClass='ui-btn-danger w-auto' cancelClass='ui-btn-quiet ml-10 w-auto' actionClass='d-inline-flex flex-row-reverse'>
             <Trash2 size='1.8rem' />
           </ConfirmButton>
         </div>
@@ -590,15 +619,17 @@
             {:else if sourceUrl.startsWith('gh:')}
               <Github size='2.2rem' />
             {:else if sourceUrl.startsWith('npm:')}
-              <img class='rounded sourceIcon' src={npmIcon} alt='NPM' title='NPM'/>
+              <img class='rounded sourceIcon' src={npmIcon} alt='NPM' />
             {:else}
               <FileQuestion size='2.2rem' />
             {/if}
           </div>
           <button
             type='button'
+            data-focus-tier='row'
             class='source-path-btn font-weight-semi-bold ml-5 mr-5 font-scale-18'
-            title={`Copy ${sourceCopyValue(sourceUrl)}`}
+            use:hoverTip={`Copy ${sourceCopyValue(sourceUrl)}`}
+            aria-label={`Copy ${sourceCopyValue(sourceUrl)}`}
             use:click={() => copySourcePath(sourceUrl)}
           >
             <span class='overflow-hidden text-truncate'>{sourceUrl.replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
@@ -610,8 +641,8 @@
               {/if}
             </span>
           </button>
-          <span class='font-weight-semi-bold ml-auto text-muted text-nowrap text-truncate'>{availableSources[sourceUrl].length} Sources</span>
-          <ConfirmButton click={() => removeSource(sourceUrl, true)} title='Remove Repository' class='ui-btn ui-btn-ghost ui-btn-icon {pendingSource ? `cursor-wait` : ``} text-danger' disabled={pendingSource} primaryClass='ml-10' confirmText='' cancelText='' confirmClass='ui-btn-ghost text-success w-auto' cancelClass='ui-btn-ghost ml-10 text-muted w-auto' actionClass='d-inline-flex flex-row-reverse'>
+          <span class='ext-count font-weight-semi-bold ml-auto text-muted text-nowrap text-truncate'>{availableSources[sourceUrl].length} Sources</span>
+          <ConfirmButton click={() => removeSource(sourceUrl, true)} title='Remove Repository' class='ui-btn ui-btn-danger-quiet ui-btn-icon {pendingSource ? `cursor-wait` : ``}' disabled={pendingSource} primaryClass='ml-10' confirmText='' cancelText='' confirmClass='ui-btn-danger w-auto' cancelClass='ui-btn-quiet ml-10 w-auto' actionClass='d-inline-flex flex-row-reverse'>
             <Trash2 size='1.8rem' />
           </ConfirmButton>
         </div>
@@ -622,9 +653,9 @@
     {@const missingSources = Object.values(availableSources).flat().filter(entry => !Object.values(availableExtensions).some(existing => [entry.main].flat().map(m => normalizeUrl(m)).includes(normalizeUrl([existing.update].flat()[0])))).map(entry => [entry.main].flat()[0])}
     {#if missingSources.length}
       <div class='wm-1200'>
-        <button type='button' class='ui-btn ui-btn-quiet w-full p-5 justify-content-start long-button' class:bg-dark-light={!viewSources} class:bg-dark-very-light={viewSources} class:text-white={viewSources} use:click={() => { viewSources = !viewSources }}>
-          <span class='ml-10 text-truncate'>{missingSources.length} Available Source{missingSources.length > 1 ? 's' : ''}</span>
-          <svelte:component this={ viewSources ? ChevronUp : ChevronDown } class='ml-auto mr-10' size='2.2rem' />
+        <button type='button' class='ui-btn ui-btn-quiet w-full justify-content-start ext-available-toggle' aria-expanded={viewSources} use:click={() => { viewSources = !viewSources }}>
+          <span class='ext-count text-truncate'>{missingSources.length} Available Source{missingSources.length > 1 ? 's' : ''}</span>
+          <svelte:component this={ viewSources ? ChevronUp : ChevronDown } class='ml-auto' size='2.2rem' />
         </button>
       </div>
       {#if viewSources}
@@ -637,15 +668,17 @@
                 {:else if source.startsWith('gh:')}
                   <Github size='2.2rem' />
                 {:else if source.startsWith('npm:')}
-                  <img class='rounded sourceIcon' src={npmIcon} alt='NPM' title='NPM'/>
+                  <img class='rounded sourceIcon' src={npmIcon} alt='NPM' />
                 {:else}
                   <FileQuestion size='2.2rem' />
                 {/if}
               </div>
               <button
                 type='button'
+                data-focus-tier='row'
                 class='source-path-btn font-weight-semi-bold ml-5 mr-5 font-scale-18'
-                title={`Copy ${sourceCopyValue(source)}`}
+                use:hoverTip={`Copy ${sourceCopyValue(source)}`}
+                aria-label={`Copy ${sourceCopyValue(source)}`}
                 use:click={() => copySourcePath(source)}
               >
                 <span class='overflow-hidden text-truncate'>{source.replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
@@ -657,7 +690,7 @@
                   {/if}
                 </span>
               </button>
-              <button type='button' use:click={() => { addSource(source); if (missingSources.length <= 1) viewSources = !viewSources }} class='ui-btn ui-btn-ghost ui-btn-icon ml-auto text-success' title='Add Source' aria-label='Add Source' disabled={pendingSource} class:cursor-wait={pendingSource}><SquarePlus size='1.8rem' /></button>
+              <button type='button' use:click={() => { addSource(source); if (missingSources.length <= 1) viewSources = !viewSources }} class='ui-btn ui-btn-quiet ui-btn-icon ml-auto' use:hoverTip={'Add Source'} aria-label='Add Source' disabled={pendingSource} class:cursor-wait={pendingSource}><SquarePlus size='1.8rem' /></button>
             </div>
           {/each}
         </div>
@@ -769,8 +802,19 @@
     --ui-btn-height: 4rem;
     --ui-btn-px: 1.6rem;
     --ui-btn-gap: 0.75rem;
-    background: var(--dark-color-light);
-    color: var(--dm-muted-text-color);
+  }
+  .ext-source-input {
+    --ui-input-height: 4.3rem;
+  }
+  .ext-source-btn {
+    --ui-btn-height: 4.3rem;
+    --ui-btn-font-size: 1.6rem;
+  }
+  .ext-available-toggle {
+    --ui-btn-px: 1.4rem;
+  }
+  .ext-count {
+    font-variant-numeric: tabular-nums;
   }
   .ext-updates-btn :global(.ext-spin) {
     animation: ext-spin 1s linear infinite;
@@ -787,20 +831,25 @@
     max-width: 100%;
     padding: 0.35rem 0.7rem;
     border: 0;
-    border-radius: 0.5rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
     color: inherit;
     text-align: left;
     cursor: pointer;
-    scale: 1 !important;
     transition: background-color 0.15s ease, color 0.15s ease;
   }
   :global(:root.phone:not(.tv)) .source-path-btn {
     min-height: var(--phone-touch-min, 36px);
   }
-  .source-path-btn:hover {
-    background-color: hsla(var(--white-color-hsl), 0.08);
-    color: var(--white-color);
+  @media (hover: hover) {
+    .source-path-btn:hover {
+      background-color: hsla(var(--white-color-hsl), 0.08);
+      color: var(--white-color);
+    }
+    .source-path-btn:hover .source-copy-icon {
+      opacity: 1;
+      color: var(--white-color);
+    }
   }
   .source-copy-icon {
     display: inline-flex;
@@ -809,8 +858,7 @@
     opacity: 0.45;
     transition: opacity 0.15s ease, color 0.15s ease;
   }
-  .source-path-btn:hover .source-copy-icon,
-  .source-path-btn:focus-visible .source-copy-icon {
+  :global(:root:not(.tv):not(.gamepad-nav)) .source-path-btn:focus-visible .source-copy-icon {
     opacity: 1;
     color: var(--white-color);
   }
@@ -822,65 +870,57 @@
     width: 2.2rem;
     height: 2.2rem;
   }
-  .loadingIcon {
-    width: 25px;
-    height: 25px;
-    color: var(--white-color);
-    background: var(--dark-color-light) !important;
-    border-radius: 50%;
+  .ext-loading-slot {
+    width: 3rem;
+    height: 3rem;
+    color: var(--dm-muted-text-color);
+  }
+  .ext-status-chip {
+    font-size: 1.15rem;
+    padding: 0.25rem 0.7rem;
+  }
+  .ext-meta-badges {
+    gap: 0.65rem;
+  }
+  .ext-meta-badge {
+    padding: 0.25rem 0.75rem;
+    font-size: 1.2rem;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
   }
   .extension-disabled {
     opacity: .4;
   }
   .extension-error {
-    opacity: .7;
+    opacity: .85;
     background: hsla(var(--danger-fill-hsl), 0.16) !important;
-  }
-  .icon-container {
-    top: -1.2rem;
-    left: -1.2rem;
-  }
-  .error-indicator {
-    transition: opacity 0.15s ease, transform 0.15s ease;
-  }
-  .error-indicator:hover {
-    opacity: 0.85;
-  }
-  .error-indicator:active {
-    transform: scale(0.92);
   }
   .local-index-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 0.8rem;
-    padding: 0.85rem 1.1rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color);
-    border: 0;
+    gap: 0.8rem 1.2rem;
+    margin-top: 1.2rem;
+    padding-top: 1rem;
+    border-top: 1px solid hsla(var(--white-color-hsl), 0.08);
   }
   .local-index-main {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 0.65rem;
-    font-size: 1.25rem;
-    font-weight: 600;
+    gap: 0.6rem;
+    font-size: 1.35rem;
+    font-weight: 500;
+    line-height: 1.35;
     font-variant-numeric: tabular-nums;
   }
-  .local-index-dot {
-    width: 0.65rem;
-    height: 0.65rem;
-    border-radius: 50%;
-    flex-shrink: 0;
-    background: hsla(var(--white-color-hsl), 0.32);
+  .local-index-primary {
+    color: var(--ink-body, hsla(var(--white-color-hsl), 0.85));
+    font-weight: 600;
   }
-  .local-index-dot.is-ready {
-    background: hsla(var(--white-color-hsl), 0.72);
-  }
-  .local-index-dot.is-err {
-    background: var(--danger-ink);
+  :global(.local-index-err-icon) {
+    color: var(--danger-ink);
   }
   .local-index-text {
     color: var(--dm-muted-text-color);
@@ -898,32 +938,32 @@
     background: hsl(var(--white-color-hsl));
     transition: width 0.2s ease;
   }
-  .local-index-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-    padding: 0.25rem 0.7rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0;
-    background: var(--dark-color-very-light);
-    color: var(--ink-control, hsla(var(--white-color-hsl), 0.9));
-    font-size: 1.18rem;
-    font-weight: 600;
-    cursor: pointer;
-    scale: 1 !important;
-  }
-  .local-index-chip:hover {
-    background: var(--gray-color-light);
-  }
   .local-index-actions {
     display: flex;
     align-items: center;
     gap: 0.6rem;
+    margin-left: auto;
   }
   .local-index-btn {
-    --ui-btn-height: 2.8rem;
-    --ui-btn-px: 0.95rem;
-    --ui-btn-font-size: 1.2rem;
-    font-weight: 700;
+    --ui-btn-height: 3rem;
+    --ui-btn-px: 1.1rem;
+    --ui-btn-font-size: 1.3rem;
+    --ui-btn-font-weight: 600;
+  }
+  :global(:root.phone:not(.tv)) .ext-loading-slot {
+    width: 36px;
+    height: 36px;
+  }
+  :global(:root.phone:not(.tv)) .ext-meta-badge {
+    font-size: 12px;
+    padding: 3px 8px;
+  }
+  :global(:root.phone:not(.tv)) .local-index-main {
+    font-size: 13.5px;
+  }
+  :global(:root.phone:not(.tv)) .local-index-btn {
+    --ui-btn-height: 36px;
+    --ui-btn-px: 12px;
+    --ui-btn-font-size: 13px;
   }
 </style>

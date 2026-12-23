@@ -25,7 +25,6 @@
   --gray-color-dim-hsl: var(--gray-color-base-hue), var(--gray-color-base-saturation), 73%;
   --gray-color-very-dim-hsl: var(--gray-color-base-hue), var(--gray-color-base-saturation), 35%;
   --gray-color: hsl(var(--gray-color-hsl));
-  --gray-color-light: hsl(var(--gray-color-light-hsl));
   --gray-color-very-dim: hsl(var(--gray-color-very-dim-hsl));
   --blue-color-base-hue: 217;
   --blue-color-base-saturation: 77%;
@@ -241,13 +240,14 @@
   --note-hue-default: var(--note-hue-slate);
   --radius-panel: 0.65rem;
   --radius-modal: 0.75rem;
+  --toast-edge: 0 0 0 0 transparent;
+  --toast-shadow-alpha: 0.62;
   --z-sticky: 20;
   --z-drawer: 40;
   --z-modal: 50;
   --z-popover: 100;
   --z-toast: 1000;
   --z-tooltip: 100002;
-  --surface-hover: var(--gray-color-light);
   --surface-scrim: hsla(var(--black-color-hsl), 0.72);
   --ink-on-light: #0e1015;
   --dm-button-primary-bg-color: var(--primary-color);
@@ -265,6 +265,7 @@
   --dark-color-very-light: hsl(var(--dark-color-very-light-hsl));
   --dark-color-dim: hsl(var(--dark-color-dim-hsl));
   --dark-color-very-dim: hsl(var(--dark-color-very-dim-hsl));
+  --gray-color-light: hsl(var(--gray-color-light-hsl));
   --text-color-on-blue-color-bg: var(--white-color);
   --text-color-on-primary-color-bg: var(--text-color-on-blue-color-bg);
   --text-color-on-success-color-bg: var(--white-color);
@@ -302,7 +303,7 @@
   --dm-button-danger-text-color: var(--text-color-on-danger-color-bg);
   --dm-input-text-color: var(--dm-base-text-color);
   --dm-input-bg-color: hsla(var(--white-color-hsl), 0.05);
-  --dm-input-placeholder-text-color: hsla(var(--white-color-hsl), 0.28);
+  --dm-input-placeholder-text-color: var(--ink-placeholder);
   --dm-input-group-text-text-color: var(--dm-base-text-color);
   --dm-input-group-text-bg-color: hsla(var(--white-color-hsl), 0.1);
   --dm-checkbox-border-color: hsla(var(--white-color-hsl), 0.22);
@@ -336,6 +337,7 @@
   --surface-rail: var(--dark-color-dim);
   --surface-card: var(--dark-color-light);
   --surface-control: var(--dark-color-very-light);
+  --surface-hover: var(--gray-color-light);
   --surface-subtle: hsla(var(--white-color-hsl), 0.07);
   --surface-subtle-hover: hsla(var(--white-color-hsl), 0.12);
   --ink-strong: var(--white-color);

@@ -139,6 +139,7 @@
     height: 2.6rem;
     padding: 0 0.6rem;
     margin-left: -0.6rem;
+    font-weight: 600;
     cursor: pointer;
     scale: 1 !important;
     transition: background-color 0.14s ease, color 0.14s ease, transform 95ms ease;
@@ -164,7 +165,7 @@
     background: transparent;
     box-shadow: none;
     color: hsla(var(--white-color-hsl), 0.54);
-    font-weight: 500;
+    font-weight: 600;
   }
   .anime-note.empty:focus-visible {
     background: hsla(var(--white-color-hsl), 0.08);
@@ -203,19 +204,20 @@
     height: 6px;
   }
   :global(:root.phone) .anime-note.is-button {
-    height: 26px;
-    padding: 0 6px;
-    margin-left: -6px;
+    height: 30px;
+    padding: 0 8px;
+    margin-left: -8px;
     border-radius: 0.4rem;
     font-size: 12px;
+    font-weight: 600;
     line-height: 16px;
   }
   :global(:root.phone) .anime-note.is-button::after {
     content: '';
     position: absolute;
-    top: -9px;
+    top: -6px;
     right: -4px;
-    bottom: -9px;
+    bottom: -6px;
     left: -4px;
   }
   :global(:root.phone) .anime-note.is-button :global(.note-edit-icon) {

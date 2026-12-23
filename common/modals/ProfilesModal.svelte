@@ -4,6 +4,7 @@
   import { swapProfiles, alToken, malToken, profiles, sync, settings, getProfileKey } from '@/modules/settings.js'
   import { clientID } from '@/modules/providers/myanimelist/myanimelist.js'
   import { click } from '@/modules/lib/click.js'
+  import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { toast } from 'svelte-sonner'
   import SoftModal from '@/components/modals/SoftModal.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
@@ -270,7 +271,7 @@
   }
 </script>
 
-<SoftModal class='{viewTvPicker ? "w-auto profiles-modal-tv" : "w-full profiles-modal-default"} profiles-modal-sheet profile-safe-height d-flex flex-column scrollbar-none bg-very-dark pt-0 pb-10 px-20 pb-md-wh-30 mx-10 rounded' overflowY='auto' sheetOnPhone={!viewTvPicker} isKit={!!kit} showModal={kit ? true : $modal[modal.PROFILE]} {close} id={kit ? 'kit_profiles' : modal.PROFILE}>
+<SoftModal class='{viewTvPicker ? "w-auto profiles-modal-tv" : "w-full profiles-modal-default"} profiles-modal-sheet profile-safe-height d-flex flex-column scrollbar-none pt-0 pb-10 px-20 pb-md-wh-30 mx-10' overflowY='auto' sheetOnPhone={!viewTvPicker} isKit={!!kit} showModal={kit ? true : $modal[modal.PROFILE]} {close} id={kit ? 'kit_profiles' : modal.PROFILE}>
   {#if viewTvPicker}
     <div class='d-flex flex-column align-items-center py-20'>
       <h3 class='font-weight-bold mb-20'>Who's watching?</h3>
@@ -301,11 +302,8 @@
       </div>
     </div>
   {:else}
-  <div class='profiles-sheet-handle' aria-hidden='true'><span class='profiles-sheet-handle-pill'></span></div>
   <div class='profiles-head d-flex flex-row align-items-center'>
-    {#if !viewCurrent && !viewProfiles.length}
-      <h5 class='modal-title profiles-title mr-auto'>{warningActive ? 'Before signing in' : 'Sign in'}</h5>
-    {/if}
+    <h5 class='modal-title profiles-title mr-auto'>{warningActive ? 'Before signing in' : (viewCurrent || viewProfiles.length ? 'Profiles' : 'Sign in')}</h5>
     <div class='d-flex justify-content-end align-items-center w-auto ml-auto'>
       <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon profiles-close-btn' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='2.5'/></button>
     </div>
@@ -322,48 +320,48 @@
     {#if viewCurrent}
       <div class='position-relative current-avatar-wrap'>
         <SmartImage class='h-150 w-150 rounded-circle' images={[viewCurrent.viewer.data.Viewer['avatar']?.large, viewCurrent.viewer.data.Viewer['avatar']?.medium, viewCurrent.viewer.data.Viewer['picture'], `./${getAvatar(viewCurrent.viewer.data.Viewer.id)}`]}/>
-        <img class='auth-icon current-auth-icon rounded-circle' src={isAniProfile(viewCurrent) ? './anilist_icon.png' : './myanimelist_icon.png'} alt={isAniProfile(viewCurrent) ? 'Logged in with AniList' : 'Logged in with MyAnimeList'} title={isAniProfile(viewCurrent) ? 'Logged in with AniList' : 'Logged in with MyAnimeList'}>
+        <img class='auth-icon current-auth-icon rounded-circle' src={isAniProfile(viewCurrent) ? './anilist_icon.png' : './myanimelist_icon.png'} alt={isAniProfile(viewCurrent) ? 'Logged in with AniList' : 'Logged in with MyAnimeList'} use:hoverTip={isAniProfile(viewCurrent) ? 'Logged in with AniList' : 'Logged in with MyAnimeList'}>
       </div>
       <p class='font-size-18 font-weight-bold'>{viewCurrent.viewer.data.Viewer.name}</p>
     {/if}
   </div>
   {#if viewProfiles.length}
-    <div class='info box border-0 rounded-top-30 pt-10 pb-10 d-flex align-items-center justify-content-center text-center font-weight-bold'>
-      Other Profiles
+    <div class='info box border-0 rounded-top-30 pt-10 pb-10 px-15 d-flex align-items-center justify-content-start text-left font-weight-bold'>
+      Other profiles
     </div>
   {/if}
   <div class='d-flex flex-column align-items-start' style={`min-height: ${viewProfiles.length > 1 ? `10rem` : `0`}`}>
     <div class='d-flex flex-column align-items-center overflow-y-auto scrollbar-none px-10 my-3' style={`min-height: ${viewProfiles.length > 1 ? `10rem` : `0`}; margin-left: -1rem; margin-right: -1rem; width: calc(100% + 2rem)`}>
       {#each viewProfiles as profile (getProfileKey(profile))}
-        <div role='button' tabindex='0' class='profile-item {profile.reauth ? `authenticate` : ``} box text-left pointer border-0 d-flex align-items-center justify-content-between position-relative flex-wrap z-1' class:not-reactive={!$reactive} use:click={() => handleSwitch(profile)} on:keydown={(e) => { if (e.key === ' ' && e.target === e.currentTarget) { e.preventDefault(); handleSwitch(profile) } }}>
+        <div role='button' tabindex='0' data-focus-tier='row' class='profile-item {profile.reauth ? `authenticate` : ``} box text-left pointer border-0 d-flex align-items-center justify-content-between position-relative flex-wrap z-1' class:not-reactive={!$reactive} use:click={() => handleSwitch(profile)} on:keydown={(e) => { if (e.key === ' ' && e.target === e.currentTarget) { e.preventDefault(); handleSwitch(profile) } }}>
           <div class='d-flex align-items-center flex-wrap mw-0'>
             <div class='position-relative ml-10 mt-5 mb-5 mr-10 flex-shrink-0'>
               <SmartImage class='h-50 w-50 rounded-circle bg-transparent' images={[profile.viewer.data.Viewer.avatar?.large, profile.viewer.data.Viewer.avatar?.medium, profile.viewer.data.Viewer.picture, `./${getAvatar(profile.viewer.data.Viewer.id)}`]}/>
-              <img class='auth-icon list-auth-icon rounded-circle' src={isAniProfile(profile) ? './anilist_icon.png' : './myanimelist_icon.png'} alt={isAniProfile(profile) ? 'Logged in with AniList' : 'Logged in with MyAnimeList'} title={isAniProfile(profile) ? 'Logged in with AniList' : 'Logged in with MyAnimeList'}>
+              <img class='auth-icon list-auth-icon rounded-circle' src={isAniProfile(profile) ? './anilist_icon.png' : './myanimelist_icon.png'} alt={isAniProfile(profile) ? 'Logged in with AniList' : 'Logged in with MyAnimeList'} use:hoverTip={isAniProfile(profile) ? 'Logged in with AniList' : 'Logged in with MyAnimeList'}>
             </div>
             <p class='text-wrap'>{profile.viewer.data.Viewer.name}</p>
           </div>
           <div class='controls d-flex align-items-center flex-wrap ml-10'>
-            <button type='button' tabindex='-1' class='position-absolute profile-safe-area top-0 right-0 h-full w-100 bg-transparent border-0 shadow-none not-reactive' use:click={() => {}}/>
+            <button type='button' tabindex='-1' aria-hidden='true' class='position-absolute profile-safe-area top-0 right-0 h-full w-100 bg-transparent border-0 shadow-none not-reactive' use:click={() => {}}/>
             {#if !profile.reauth}
-              <div class='custom-switch fit-content bg-transparent border-0 z-1' role='presentation' title="Also update this profile's list" on:click|stopPropagation on:keydown|stopPropagation>
+              <div class='custom-switch fit-content bg-transparent border-0 z-1' role='presentation' use:hoverTip={"Also update this profile's list"} on:click|stopPropagation on:keydown|stopPropagation>
                 <input type='checkbox' id='sync-{getProfileKey(profile)}' checked={viewSync.includes(getProfileKey(profile))} use:click={() => handleToggleSync(profile)} />
                 <label for='sync-{getProfileKey(profile)}' class='blank' aria-label="Also update this profile's list"></label>
               </div>
             {:else}
-              <button data-focus-tier='row' type='button' class='button {profile.reauth ? `pa-button` : `p-button`} pt-5 pb-5 pl-5 pr-5 mr-15 bg-transparent border-0 d-flex align-items-center justify-content-center z-1' title='Sign in again' use:click|stopPropagation={() => handleReauth(profile)}>
-                <ClockAlert size='2.2rem' />
+              <button type='button' class='ui-btn ui-btn-danger-quiet ui-btn-icon pa-button mr-10 z-1' use:hoverTip={'Sign in again'} aria-label='Sign in again' use:click|stopPropagation={() => handleReauth(profile)}>
+                <ClockAlert size='1.9rem' />
               </button>
             {/if}
-            <button data-focus-tier='row' type='button' class='button {profile.reauth ? `pa-button` : `p-button`} pt-5 pb-5 pl-5 pr-5 bg-transparent border-0 rounded d-flex align-items-center justify-content-center z-1' title='Logout' use:click|stopPropagation={() => handleDrop(profile)}>
-              <LogOut size='2.2rem' />
+            <button type='button' class='ui-btn ui-btn-danger-quiet ui-btn-icon {profile.reauth ? `pa-button` : `p-button`} z-1' use:hoverTip={'Logout'} aria-label='Logout' use:click|stopPropagation={() => handleDrop(profile)}>
+              <LogOut size='1.9rem' />
             </button>
           </div>
         </div>
       {/each}
     </div>
     {#if isTvPairingAuth}
-      <div class='box border-0 info d-flex flex-column align-items-center text-center p-15' class:rounded-top-30={!viewProfiles.length} class:rounded-bottom-30={!viewCurrent}>
+      <div class='tv-pairing-box d-flex flex-column align-items-stretch text-left w-full'>
         <p class='font-size-13 text-muted mb-10'>
           {#if tvPairedPc}
             Accounts on TV sync from your paired Shiru PC (no TV browser sign-in needed).
@@ -372,7 +370,7 @@
           {/if}
         </p>
         {#if tvPairedPc}
-          <button type='button' class='ui-btn ui-btn-primary font-weight-bold w-full mb-10 tv-pair-cta' style='--ui-btn-gap: 1rem;' data-dpad-entry disabled={syncingAccounts} use:click={handleSyncFromPc}>
+          <button type='button' class='ui-btn ui-btn-primary w-full mb-10 tv-pair-cta' style='--ui-btn-gap: 1rem;' data-dpad-entry disabled={syncingAccounts} use:click={handleSyncFromPc}>
             <RefreshCw size='1.6rem' />
             <span>{syncingAccounts ? 'Syncing from PC...' : 'Sync accounts from Shiru PC'}</span>
           </button>
@@ -381,7 +379,7 @@
             <span>Pairing settings</span>
           </button>
         {:else}
-          <button type='button' class='ui-btn ui-btn-primary font-weight-bold w-full tv-pair-cta' style='--ui-btn-gap: 1rem;' data-dpad-entry use:click={openTvPairingSettings}>
+          <button type='button' class='ui-btn ui-btn-primary w-full tv-pair-cta' style='--ui-btn-gap: 1rem;' data-dpad-entry use:click={openTvPairingSettings}>
             <Link2 size='1.6rem' />
             <span>Pair with Shiru PC</span>
           </button>
@@ -397,20 +395,20 @@
         </button>
       </div>
     {:else if viewProfiles.length < 5}
-      <button data-focus-tier='row' type='button' class='box pointer border-0 pt-10 pb-10 d-flex align-items-center justify-content-center text-center {viewProfiles.length && viewCurrent ? `` : !viewCurrent ? `rounded-bottom-30` : `rounded-top-30`}' use:click={handleAddProfile}>
-        <Plus class='mr-10' size='2.2rem' />
+      <button type='button' class='ui-btn ui-btn-quiet profile-action-btn w-full {viewProfiles.length && viewCurrent ? `` : !viewCurrent ? `rounded-bottom-30` : `rounded-top-30`}' use:click={handleAddProfile}>
+        <Plus size='2rem' />
         <span>Add Profile</span>
       </button>
     {/if}
     {#if viewCurrent}
       {#if viewCurrent.reauth}
-        <button data-focus-tier='row' type='button' class='box authenticate pointer border-0 pt-10 pb-10 d-flex align-items-center justify-content-center text-center' use:click={() => handleReauth(viewCurrent)}>
-          <ClockAlert class='mr-10' size='2.2rem' />
+        <button type='button' class='ui-btn ui-btn-danger-quiet profile-action-btn w-full' use:click={() => handleReauth(viewCurrent)}>
+          <ClockAlert size='2rem' />
           <span>Sign in again</span>
         </button>
       {/if}
-      <button data-focus-tier='row' type='button' class='box pointer border-0 rounded-bottom-30 pt-10 pb-10 d-flex align-items-center justify-content-center text-center' use:click={handleLogout}>
-        <LogOut class='mr-10' size='2.2rem' />
+      <button type='button' class='ui-btn ui-btn-danger-quiet profile-action-btn w-full rounded-bottom-30' use:click={handleLogout}>
+        <LogOut size='2rem' />
         <span>Sign Out</span>
       </button>
     {/if}
@@ -421,13 +419,14 @@
 
 <style>
   .tv-profile-tile {
-    background: var(--dark-color-light);
+    background: var(--surface-control);
     min-width: 14rem;
     transition: transform 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
   }
-  .tv-profile-tile:hover {
-    background: var(--dark-color-very-light);
-    transform: scale(1.04);
+  @media (hover: hover) {
+    .tv-profile-tile:hover {
+      background: var(--surface-hover);
+    }
   }
   :global(:root.tv) .tv-profile-tile {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 120ms ease;
@@ -438,12 +437,8 @@
     box-shadow: var(--tv-shadow-card) !important;
   }
   :global(:root.tv) .profile-item:focus,
-  :global(:root.tv) .p-button:focus,
-  :global(:root.tv) .pa-button:focus,
   :global(:root.tv) .box:focus,
   :global(:root.gamepad-nav) .profile-item:focus,
-  :global(:root.gamepad-nav) .p-button:focus,
-  :global(:root.gamepad-nav) .pa-button:focus,
   :global(:root.gamepad-nav) .box:focus {
     outline: none !important;
     background: var(--tv-fill-row) !important;
@@ -461,18 +456,17 @@
     border: 2px solid var(--dark-color);
   }
   @media (hover: hover) and (pointer: fine) {
-    .p-button:hover {
-      background: var(--dark-color-light) !important;
-    }
-    .pa-button:hover {
-      background: hsla(var(--danger-fill-hsl), 0.38) !important;
-    }
     .authenticate:hover {
       background: hsla(var(--danger-fill-hsl), 0.3) !important;
     }
   }
   .authenticate {
     background: hsla(var(--danger-fill-hsl), 0.22) !important;
+  }
+  .profile-action-btn {
+    --ui-btn-height: 4.2rem;
+    --ui-btn-gap: 1rem;
+    margin-bottom: .3rem;
   }
   .rounded-top-30 {
     border-radius: var(--base-border-radius, 0.4rem) var(--base-border-radius, 0.4rem) 0 0;
@@ -498,17 +492,6 @@
     right: 0.4rem;
     bottom: 0.4rem;
   }
-  .profiles-sheet-handle {
-    display: none;
-    justify-content: center;
-    padding: 0 0 10px;
-  }
-  .profiles-sheet-handle-pill {
-    width: 36px;
-    height: 4px;
-    border-radius: 999px;
-    background: hsla(var(--white-color-hsl), 0.22);
-  }
   .profiles-head {
     padding: 1.6rem 0 1.2rem;
     gap: 1rem;
@@ -518,7 +501,7 @@
     font-size: 1.9rem;
     font-weight: 700;
     line-height: 1.25;
-    color: hsl(var(--white-color-hsl));
+    color: var(--ink-strong);
   }
   .profiles-close-btn {
     --ui-btn-height: 3.2rem;
@@ -533,6 +516,12 @@
     max-width: 24rem;
     --ui-btn-height: 4.2rem;
   }
+  :global(.profiles-modal-sheet) {
+    background: var(--surface-card) !important;
+    border: 1px solid var(--hairline-control);
+    border-radius: var(--radius-modal, 0.75rem) !important;
+    box-shadow: var(--tip-shadow);
+  }
   :global(.profiles-modal-sheet.profiles-modal-tv) {
     max-width: 70rem;
   }
@@ -543,20 +532,18 @@
     width: 100% !important;
     max-width: 560px !important;
     margin: 0 !important;
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.1);
+    border: 1px solid var(--hairline-control);
     border-radius: 14px 14px 0 0 !important;
     border-bottom: 0 !important;
-    background: var(--dark-color-light) !important;
+    background: var(--surface-card) !important;
     padding: 10px 16px max(18px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
   }
-  :global(:root.phone:not(.tv)) .box:not(.bg-transparent) {
-    background: var(--dark-color-very-light);
-  }
-  :global(:root.phone:not(.tv)) .profiles-sheet-handle {
-    display: flex;
+  .p-button,
+  .pa-button {
+    --ui-btn-height: 3.4rem;
   }
   :global(:root.phone:not(.tv)) .profiles-head {
-    padding: 0 0 12px;
+    padding: 6px 0 12px;
   }
   :global(:root.phone:not(.tv)) .profiles-title {
     font-size: 18px;
@@ -568,7 +555,7 @@
   }
   :global(:root.phone:not(.tv)) .signin-provider-btn {
     max-width: none;
-    height: 46px;
+    --ui-btn-height: 46px;
   }
   :global(:root.phone:not(.tv):not(.gamepad-nav)) .signin-provider-btn:focus,
   :global(:root.phone:not(.tv):not(.gamepad-nav)) .profiles-close-btn:focus {
@@ -578,16 +565,15 @@
   :global(:root.phone:not(.tv)) .profiles-close-btn,
   :global(:root.phone:not(.tv)) .p-button,
   :global(:root.phone:not(.tv)) .pa-button {
-    min-width: 36px;
-    min-height: 36px;
+    --ui-btn-height: 36px;
   }
   @media (hover: hover) and (pointer: fine) {
     .box:hover:not(.info) {
-      background: var(--dark-color-very-light);
+      background: var(--gray-color-light);
     }
   }
   .box {
-    background: var(--dark-color-light);
+    background: var(--dark-color-very-light);
     width: 100%;
     margin-bottom: .3rem;
     transition: background-color 0.14s ease, color 0.14s ease;
@@ -598,6 +584,10 @@
   :global(:root.tv) .tv-pair-cta:focus,
   :global(:root.gamepad-nav) .tv-pair-cta:focus {
     transform: none !important;
+  }
+  .tv-pairing-box {
+    gap: 0.2rem;
+    padding: 0.4rem 0 0.6rem;
   }
 
   .mal-logo {

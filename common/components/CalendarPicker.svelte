@@ -350,7 +350,7 @@
     height: 100%;
     margin: 0;
     padding: 0 4.4rem 0 1.3rem;
-    border: var(--base-border-width, 1px) solid var(--field-edge, hsla(var(--white-color-hsl), 0.1));
+    border: var(--base-border-width, 1px) solid var(--field-edge, transparent);
     border-radius: var(--field-radius, .5rem);
     background: var(--field-fill, hsla(var(--white-color-hsl), 0.05));
     color: hsl(var(--white-color-hsl));
@@ -363,7 +363,7 @@
   }
   .cal-main.empty {
     padding-right: 7.6rem;
-    color: hsla(var(--white-color-hsl), 0.38);
+    color: var(--ink-muted);
   }
   .cal button, .cal button:hover, .cal-panel button, .cal-panel button:hover {
     scale: 1 !important;
@@ -399,7 +399,7 @@
     bottom: 0;
     margin: auto 0;
     border: 0;
-    border-radius: .35rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     transition: background-color .12s ease, color .12s ease;
   }
   .cal-clear {
@@ -420,7 +420,15 @@
     font-weight: 600;
     line-height: 1;
   }
-  .cal-clear:hover, .cal-clear:focus-visible, .cal-today:hover, .cal-today:focus-visible {
+  @media (hover: hover) {
+    .cal-clear:hover,
+    .cal-today:hover {
+      background: hsla(var(--white-color-hsl), 0.14);
+      color: hsl(var(--white-color-hsl));
+    }
+  }
+  .cal-clear:focus-visible,
+  .cal-today:focus-visible {
     background: hsla(var(--white-color-hsl), 0.14);
     color: hsl(var(--white-color-hsl));
   }
@@ -501,7 +509,7 @@
     height: 3rem;
     padding: 0 .7rem;
     border: 0;
-    border-radius: .45rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
     color: hsl(var(--white-color-hsl));
     font-family: inherit;
@@ -549,7 +557,7 @@
   .cal-day, .cal-pick {
     padding: 0;
     border: 0;
-    border-radius: .45rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     color: hsla(var(--white-color-hsl), 0.9);
     font-family: inherit;
     font-variant-numeric: tabular-nums;
@@ -696,6 +704,9 @@
   :global(:root.phone:not(.tv)) .cal-clear {
     min-width: 36px;
     min-height: 36px;
+  }
+  :global(:root.phone:not(.tv)) .cal-today {
+    min-height: var(--phone-touch-min, 36px);
   }
   :global(:root.phone:not(.tv)) .cal-day {
     width: 36px;

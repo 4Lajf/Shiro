@@ -45,17 +45,48 @@ status.subscribe(_status => {
   }
 })
 
+function isPrivateOrLanHost (hostname) {
+  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
+  if (!h) return true
+  if (
+    h === 'localhost' ||
+    h === '::1' ||
+    h === String(location?.hostname || '').toLowerCase() ||
+    h.endsWith('.localhost') ||
+    h.endsWith('.local') ||
+    h.endsWith('.lan') ||
+    h.endsWith('.ts.net')
+  ) return true
+  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (m) {
+    const [a, b] = [Number(m[1]), Number(m[2])]
+    if (a === 10 || a === 127) return true
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 192 && b === 168) return true
+    if (a === 100 && b >= 64 && b <= 127) return true // Tailscale CGNAT
+    return false
+  }
+  if (h.includes(':')) {
+    return /^(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(h)
+  }
+  return false
+}
+
 const fetch = window.fetch
 const fetchError = (error) => isOffline(error) || isAnilistDown(error)
 window.fetch = async (...args) => {
   let [url, options = {}] = args
 
-  // Do not intercept local/wasm/blob fetches, only external URLs
+  // Do not intercept local/LAN/Tailscale/wasm/blob fetches, only public internet URLs.
+  // LAN/Tailscale peers (like a paired Shiru PC) must remain reachable even when internet
+  // pings fail (or Android backgrounded Doze briefly marked the app offline), and an offline
+  // LAN peer must never trip global internet outage detection.
   const urlString = typeof url === 'string' ? url : url?.url ?? ''
   const isExternal = (() => {
     try {
-      const { hostname } = new URL(urlString)
-      return hostname !== 'localhost' && hostname !== '127.0.0.1' && hostname !== location.hostname
+      const { protocol, hostname } = new URL(urlString)
+      if (protocol !== 'http:' && protocol !== 'https:') return false
+      return !isPrivateOrLanHost(hostname)
     } catch {
       return false
     }
@@ -115,6 +146,18 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   })
   window.addEventListener('offline', () => {
     isOffline({ message: 'failed to fetch: client is offline' })
+  })
+}
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || status.value !== 'offline') return
+    networkPing().then(success => {
+      if (success && status.value === 'offline') {
+        status.value = 'online'
+        window.dispatchEvent?.(new CustomEvent('online'))
+        trace('Visibility restored and network verified, connection restored!')
+      }
+    })
   })
 }
 
@@ -191,6 +234,7 @@ export const isAnilistDown = newOutageChecker({
       title: 'AniList Unavailable',
       description: 'Public AniList access is limited. Sign in with AniList to keep loading shows; until then Shiru shows only what it already loaded.',
       duration: 60_000,
+      class: 'toast-stacked',
       action: {
         label: 'Sign in',
         onClick: () => {
@@ -280,7 +324,7 @@ function newOutageChecker({ key, ping, detect, offlineEvent, onlineEvent, retryR
       if (outageToast) {
         const opts = typeof outageToast === 'function' ? outageToast(error) : outageToast
         if (opts) {
-          const { title, description, duration, action } = opts
+          const { title, description, duration, action, class: toastClass } = opts
           const detail = description != null
             ? description
             : plainStatusLine(error)
@@ -288,6 +332,7 @@ function newOutageChecker({ key, ping, detect, offlineEvent, onlineEvent, retryR
             description: detail,
             raw: error,
             duration: duration ?? 45_000,
+            ...(toastClass ? { class: toastClass } : {}),
             ...(action ? { action } : {})
           })
         }

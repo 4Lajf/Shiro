@@ -32,13 +32,13 @@
   }
 </script>
 
-<SoftModal class='file-manager-sheet mh-full d-flex flex-column bg-very-dark pt-0 mt-safe-area scrollbar-none' bind:showModal={$modal[modal.FILE_MANAGER]} {close} id={modal.FILE_MANAGER}>
+<SoftModal class='file-manager-sheet mh-full d-flex flex-column pt-0 mt-safe-area scrollbar-none' overflowY='auto' bind:showModal={$modal[modal.FILE_MANAGER]} {close} id={modal.FILE_MANAGER}>
   <div class='fm-head d-flex align-items-center gap-10'>
     <div class='flex-1 mw-0'>
       <h3 class='fm-title mb-0 font-weight-bold text-white'>File Manager</h3>
       <p class='fm-subtitle mb-0 text-muted'>Fix mismatched shows or episodes.</p>
     </div>
-    <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon ml-auto flex-shrink-0 fm-close-btn' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='2.5'/></button>
+    <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon ml-auto flex-shrink-0 fm-close-btn' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='2.3'/></button>
   </div>
   <div class='fm-current'>
     <FileCard {playFile} bind:file={playing} bind:files playing={true} bind:fileEdit/>
@@ -65,8 +65,14 @@
   :global(.file-manager-sheet) {
     width: min(74rem, calc(100vw - 2.4rem));
     max-width: 100%;
+    background: var(--surface-card) !important;
+    border: 1px solid var(--hairline-control);
     border-radius: var(--radius-modal, 0.75rem);
+    box-shadow: var(--tip-shadow);
     padding: 0 1.8rem;
+  }
+  .fm-close-btn {
+    --ui-btn-height: 3.2rem;
   }
   .fm-head {
     padding: 1.6rem 0 1.2rem;
@@ -99,8 +105,8 @@
   }
   .fm-search-input {
     padding-left: 3.6rem;
-    background-color: var(--dark-color-light);
-    border-color: transparent;
+    background-color: var(--surface-canvas);
+    border-color: var(--hairline-control);
   }
   .fm-search-input:focus {
     border-color: var(--hairline-focus);
@@ -115,7 +121,9 @@
   :global(:root.phone:not(.tv)) :global(.file-manager-sheet) {
     width: 100% !important;
     margin: 0 !important;
+    border: 0 !important;
     border-radius: 0 !important;
+    box-shadow: none !important;
     padding-top: max(8px, var(--safe-area-top, 0px)) !important;
     padding-left: max(12px, var(--safe-area-left, 0px)) !important;
     padding-right: max(12px, var(--safe-area-right, 0px)) !important;
@@ -130,9 +138,7 @@
     font-size: 12px;
   }
   :global(:root.phone:not(.tv)) .fm-close-btn {
-    width: 36px;
-    height: 36px;
-    min-height: 36px;
+    --ui-btn-height: 36px;
   }
   :global(:root.phone:not(.tv)) .fm-list {
     padding-bottom: max(20px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;

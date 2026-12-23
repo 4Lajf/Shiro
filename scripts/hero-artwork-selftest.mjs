@@ -18,8 +18,10 @@ import {
   pickLogoVariants,
   pickBestBackdrop,
   pickBestBackdrops,
+  prefersJapaneseLogo,
   prefersJapaneseTitle,
   resizeTmdbImage,
+  resolveHeroLogoState,
   tvdbArtworkFromMappings
 } from '../common/modules/anime/heroArtwork.js'
 
@@ -71,6 +73,34 @@ assert.equal(
     prefersJapaneseTitle([{ title: { romaji: 'Sousou no Frieren', english: "Frieren: Beyond Journey's End", userPreferred: "Frieren: Beyond Journey's End" } }], { signedIn: true }),
     false
   )
+}
+
+// Explicit logo language preference overrides title language; unset falls back to title language.
+{
+  assert.equal(prefersJapaneseLogo([], { logoLang: 'japanese', titleLang: 'english' }), true)
+  assert.equal(prefersJapaneseLogo([], { logoLang: 'english', titleLang: 'romaji' }), false)
+  assert.equal(
+    prefersJapaneseLogo([{ title: { romaji: 'Sousou no Frieren', english: "Frieren: Beyond Journey's End", userPreferred: "Frieren: Beyond Journey's End" } }], { logoLang: 'japanese', signedIn: true }),
+    true
+  )
+  assert.equal(
+    prefersJapaneseLogo([{ title: { romaji: 'Sousou no Frieren', english: "Frieren: Beyond Journey's End", userPreferred: 'Sousou no Frieren' } }], { logoLang: 'english', signedIn: true }),
+    false
+  )
+  assert.equal(prefersJapaneseLogo([], { logoLang: '', titleLang: 'english' }), false)
+  assert.equal(prefersJapaneseLogo([], { logoLang: '', titleLang: 'romaji' }), true)
+}
+
+// Hero logo display state: never flashes fallback text while artwork lookup or image preload is in flight;
+// falls back to text only on phone layout, missing id, or true failure (no available / all failed logos).
+{
+  assert.equal(resolveHeroLogoState({ showLogos: false, mediaId: 1, artworkSettled: false }), 'fallback', 'phone layout immediately uses text title')
+  assert.equal(resolveHeroLogoState({ showLogos: true, mediaId: null, artworkSettled: false }), 'fallback', 'missing media id uses text title')
+  assert.equal(resolveHeroLogoState({ showLogos: true, mediaId: 1, artworkSettled: false, displayedLogoUrl: null, targetLogoUrl: null }), 'loading', 'waiting for artwork lookup must not flash text title')
+  assert.equal(resolveHeroLogoState({ showLogos: true, mediaId: 1, artworkSettled: true, displayedLogoUrl: null, targetLogoUrl: 'https://img/logo.png', failedLogos: new Set() }), 'loading', 'waiting for image preload must not flash text title')
+  assert.equal(resolveHeroLogoState({ showLogos: true, mediaId: 1, artworkSettled: true, displayedLogoUrl: 'https://img/logo.png', targetLogoUrl: 'https://img/logo.png', failedLogos: new Set() }), 'logo', 'ready logo renders logo')
+  assert.equal(resolveHeroLogoState({ showLogos: true, mediaId: 1, artworkSettled: true, displayedLogoUrl: null, targetLogoUrl: null, failedLogos: new Set() }), 'fallback', 'settled artwork with no logo falls back to text title')
+  assert.equal(resolveHeroLogoState({ showLogos: true, mediaId: 1, artworkSettled: true, displayedLogoUrl: null, targetLogoUrl: 'https://img/logo.png', failedLogos: new Set(['https://img/logo.png']) }), 'fallback', 'failed target logo falls back to text title')
 }
 
 // Backdrop selection: prefers textless (iso_639_1: null) HD 16:9 backdrop over titled or low-res ones.

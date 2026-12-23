@@ -117,17 +117,27 @@
     --poster-w: 6.6rem;
     display: grid;
     grid-template-columns: var(--poster-w) minmax(0, 1fr);
-    column-gap: 1rem;
+    column-gap: 1.1rem;
     align-items: stretch;
     width: 100%;
     min-width: 0;
-    padding: 0.6rem;
+    min-height: calc(var(--poster-w) * 220 / 152 + 1.5rem);
+    padding: 0.75rem;
     border: 0;
     border-radius: 0.55rem;
     background: hsla(var(--white-color-hsl), 0.025);
     color: inherit;
     outline: none;
     transition: background 0.12s ease, opacity 0.12s ease;
+  }
+  :global(:root.tv) .week-entry {
+    padding: 0.9rem;
+    column-gap: 1.2rem;
+    min-height: calc(var(--poster-w) * 220 / 152 + 1.8rem);
+  }
+  :global(:root.tv) .body {
+    gap: 0.45rem;
+    padding-top: 0.15rem;
   }
   @container daycol (max-width: 21rem) {
     .week-entry {
@@ -138,6 +148,14 @@
   /* A narrow day column on a phone held sideways, a tablet or a TV keeps the episode number whole and leaves out the
      count after it: "10:30 AM Ep 10" instead of "10:30 AM Ep …" (look of 3 Dec). The count is a span, so its own rule hides it. */
   @container daycol (max-width: 24rem) {
+    :global(:root.tv) .total {
+      display: none;
+    }
+    :global(:root.tv) .meta {
+      gap: 0.4rem;
+    }
+  }
+  @supports not (container-type: inline-size) {
     :global(:root.tv) .total {
       display: none;
     }
@@ -292,7 +310,7 @@
     text-overflow: ellipsis;
   }
   .total {
-    color: hsla(var(--white-color-hsl), 0.4);
+    color: var(--ink-muted);
   }
   .title {
     width: 100%;
@@ -342,9 +360,13 @@
     line-height: 1;
     white-space: nowrap;
     background: hsla(var(--white-color-hsl), 0.14);
-    background: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 20%, transparent);
     color: var(--chip, hsl(var(--white-color-hsl)));
-    color: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 55%, hsl(var(--white-color-hsl)));
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .chip {
+      background: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 20%, transparent);
+      color: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 55%, hsl(var(--white-color-hsl)));
+    }
   }
   .chip-watched { --chip: var(--current-color); }
   /* The poster's delay banner colour. */

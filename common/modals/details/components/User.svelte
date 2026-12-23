@@ -245,23 +245,36 @@
             <SmartImage class='user-banner position-absolute w-full h-full cover-img' images={[user.bannerImage]}/>
           {/if}
           <span class='scrim position-absolute' aria-hidden='true'></span>
-          <div role='button' class='portrait position-relative rounded-circle overflow-hidden flex-shrink-0' class:pointer={user.siteUrl} title={user.siteUrl ? 'Copy link (right-click opens the site)' : undefined} tabindex='-1' use:click={() => copyToClipboard(user.siteUrl, 'the link')} on:contextmenu|preventDefault={() => { if (user.siteUrl) COMMON.openURI(user.siteUrl) }}>
-            {#if avatar}
-              <SmartImage class='w-full h-full cover-img' images={[avatar, `./${getAvatar(user.id)}`]}/>
-            {:else}
-              <div class='w-full h-full d-flex align-items-center justify-content-center font-weight-bold text-white bg-dark-light font-size-22'>{initials(user.name)}</div>
-            {/if}
-            {#if user.isBlocked}
-              <div class='position-absolute text-white font-size-12 font-weight-bold blocked-banner' style='top: 58%; left: 2%'>BLOCKED</div>
-            {/if}
-          </div>
+          {#if user.siteUrl}
+            <button type='button' class='portrait portrait-btn position-relative rounded-circle overflow-hidden flex-shrink-0 pointer' title='Copy link (right-click opens the site)' aria-label={`Copy ${user.name} profile link`} use:click={() => copyToClipboard(user.siteUrl, 'the link')} on:contextmenu|preventDefault={() => COMMON.openURI(user.siteUrl)}>
+              {#if avatar}
+                <SmartImage class='w-full h-full cover-img' images={[avatar, `./${getAvatar(user.id)}`]}/>
+              {:else}
+                <div class='w-full h-full d-flex align-items-center justify-content-center font-weight-bold text-white bg-dark-light font-size-22'>{initials(user.name)}</div>
+              {/if}
+              {#if user.isBlocked}
+                <div class='position-absolute text-white font-size-12 font-weight-bold blocked-banner' style='top: 58%; left: 2%'>BLOCKED</div>
+              {/if}
+            </button>
+          {:else}
+            <div class='portrait position-relative rounded-circle overflow-hidden flex-shrink-0'>
+              {#if avatar}
+                <SmartImage class='w-full h-full cover-img' images={[avatar, `./${getAvatar(user.id)}`]}/>
+              {:else}
+                <div class='w-full h-full d-flex align-items-center justify-content-center font-weight-bold text-white bg-dark-light font-size-22'>{initials(user.name)}</div>
+              {/if}
+              {#if user.isBlocked}
+                <div class='position-absolute text-white font-size-12 font-weight-bold blocked-banner' style='top: 58%; left: 2%'>BLOCKED</div>
+              {/if}
+            </div>
+          {/if}
           <div class='who position-relative d-flex flex-column mw-0'>
             <div class='name text-white text-truncate'>{user.name}</div>
             {#if meta.length}
               <div class='meta text-truncate'>{meta.join(' · ')}</div>
             {/if}
             <div class='badges d-flex flex-wrap align-items-center'>
-              <span class='status-inline text-nowrap' class:tinted={!!statusBadge.color} style:--status-color={statusBadge.color}><span class='status-dot' aria-hidden='true'></span><span>{statusBadge.text}</span></span>
+              <span class='status-inline text-nowrap' class:tinted={!!statusBadge.color} style:--status-color={statusBadge.color}>{#if statusBadge.color}<span class='status-dot' aria-hidden='true'></span>{/if}<span>{statusBadge.text}</span></span>
               {#each extraBadges as badge}
                 <span class='sep' aria-hidden='true'>·</span>
                 <span class='extra text-nowrap'>{badge}</span>
@@ -274,7 +287,7 @@
                 </span>
               {/if}
               {#each user.moderatorRoles || [] as moderatorRole}
-                <span class='tag role text-nowrap'><span class='status-dot role-dot' aria-hidden='true'></span><span>{capitalize(moderatorRole.replace(/_/g, ' ').toLowerCase())}</span></span>
+                <span class='tag role text-nowrap'><span>{capitalize(moderatorRole.replace(/_/g, ' ').toLowerCase())}</span></span>
               {/each}
             </div>
             {#if cleanNote}
@@ -470,7 +483,7 @@
   }
   .popover-card {
     border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.1);
-    border-radius: 1rem;
+    border-radius: var(--radius-modal, 0.75rem);
     background: var(--dark-color-light);
     box-shadow: 0 1.6rem 4rem -1rem hsla(var(--black-color-hsl), 0.75);
   }
@@ -499,13 +512,19 @@
     height: 7.6rem;
     box-shadow: 0 0 0 .3rem hsla(var(--white-color-hsl), 0.14);
   }
+  .portrait-btn {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+  }
   .who {
     flex: 1 1 0;
     gap: .5rem;
   }
   .name {
     font-size: 2.2rem;
-    font-weight: 800;
+    font-weight: 700;
     line-height: 1.15;
   }
   .meta {
@@ -543,7 +562,11 @@
   }
   .status-inline.tinted .status-dot {
     background: var(--status-color, var(--gray-color-light));
-    background: color-mix(in srgb, var(--status-color) 85%, var(--gray-color-light));
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .status-inline.tinted .status-dot {
+      background: color-mix(in srgb, var(--status-color) 85%, var(--gray-color-light));
+    }
   }
   .tag.role {
     display: inline-flex;
@@ -557,12 +580,6 @@
     font-size: 1.1rem;
     font-weight: 500;
     line-height: 1.25;
-  }
-  .tag.role .role-dot {
-    width: .5rem;
-    height: .5rem;
-    background: var(--theme-base-color, var(--gray-color-light));
-    background: color-mix(in srgb, var(--theme-base-color) 65%, var(--gray-color-light));
   }
   /* Four figures on one line, each a number over its name; they share the width equally and never wrap. */
   .figures {
@@ -597,7 +614,7 @@
     letter-spacing: .08em;
     line-height: 1.3;
     text-transform: uppercase;
-    color: hsla(var(--white-color-hsl), 0.5);
+    color: var(--ink-muted);
   }
   @media (max-width: 576px) {
     .head {
@@ -645,7 +662,11 @@
     font-size: 1.15rem;
     line-height: 1.25;
     background: hsla(var(--dark-color-hsl), 0.72);
-    background: color-mix(in srgb, var(--notify-color) 24%, hsla(var(--dark-color-hsl), 0.78));
     color: hsla(var(--white-color-hsl), 0.92);
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .bubble {
+      background: color-mix(in srgb, var(--notify-color) 24%, hsla(var(--dark-color-hsl), 0.78));
+    }
   }
 </style>

@@ -26,7 +26,7 @@
 <!-- Same width and skin as TorrentModal; the height follows the content (mh-full caps it at the screen, the shell scrolls beyond that).
      overflowY auto: the scrollbar track shows only when the content is taller than the screen, never as an empty gutter. -->
 <SoftModal
-  class="ov-modal-sheet m-0 w-full mh-full rounded bg-dark-light pt-0 mx-20"
+  class="ov-modal-sheet m-0 w-full mh-full bg-dark-light pt-0 mx-20"
   overflowY="auto"
   sheetOnPhone={true}
   showModal={$overridesPanelOpen}
@@ -39,9 +39,10 @@
 <style>
   :global(.ov-modal-sheet) {
     max-width: 72rem !important;
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.1);
-    border-radius: 0.75rem !important;
-    box-shadow: 0 1.4rem 4rem hsla(var(--black-color-hsl), 0.62);
+    background: var(--surface-card) !important;
+    border: 1px solid var(--hairline-control);
+    border-radius: var(--radius-modal, 0.75rem) !important;
+    box-shadow: var(--tip-shadow);
   }
   :global(:root.phone:not(.tv)) :global(.ov-modal-sheet) {
     width: 100% !important;
@@ -51,5 +52,6 @@
     margin: 0 !important;
     border-radius: 14px 14px 0 0 !important;
     border-bottom: 0 !important;
+    padding-bottom: max(12px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
   }
 </style>

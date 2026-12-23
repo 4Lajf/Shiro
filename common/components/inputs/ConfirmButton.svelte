@@ -5,10 +5,10 @@
 
   let _click = () => {}
   export { _click as click }
-  export let confirmClass = 'ui-btn ui-btn-primary font-weight-bold'
+  export let confirmClass = 'ui-btn ui-btn-primary'
   export let confirmText = 'Confirm'
   export let confirmIcon = Check
-  export let cancelClass = ''
+  export let cancelClass = 'ui-btn ui-btn-quiet'
   export let cancelText = 'Cancel'
   export let cancelIcon = X
   export let primaryClass = ''
@@ -33,8 +33,13 @@
    * @return {string} The sanitized class list with conflicting button types removed.
    */
   const sanitize = (rest = '', own = '') => {
-    const ownHasBtnType = own.split(/\s+/).some(c => CLAZZ_TYPES.includes(c))
-    return rest.split(/\s+/).filter(c => !ownHasBtnType || !CLAZZ_TYPES.includes(c)).join(' ')
+    const ownTokens = own.split(/\s+/).filter(Boolean)
+    const ownHasBtnType = ownTokens.some(c => CLAZZ_TYPES.includes(c))
+    const ownHasUiBtn = ownTokens.includes('ui-btn')
+    return rest
+      .split(/\s+/)
+      .filter(c => c && (!ownHasBtnType || !CLAZZ_TYPES.includes(c)) && (!ownHasUiBtn || (c !== 'btn' && c !== 'ui-btn')))
+      .join(' ')
   }
 
   /**
@@ -66,31 +71,34 @@
   onDestroy(cleanup)
 </script>
 
-<div class='d-contents'>
-  <button type='button' class='{$$restProps.class} {primaryClass} animate' class:hidden={timeoutId !== null} title={title || (timeoutId === null && dataTitle) || undefined} {disabled} use:click={() => confirm()}>
-    <slot />
-  </button>
-</div>
-<div class='{actionClass} position-relative action-container d-contents animate' class:hidden={timeoutId === null}>
-  <button type='button' class='{sanitize($$restProps.class, confirmClass)} {!confirmClass.includes(`w-auto`) ? `w-full` : ``} d-flex align-items-center justify-content-center position-relative overflow-hidden border-0 {confirmClass.replace(`w-auto`, ``)}' {disabled} use:click={() => confirm(true)}>
-    {#if confirmIcon}
-      <svelte:component this={confirmIcon} size='2rem' strokeWidth='3'/>
-    {/if}
-    {#if confirmText}
-      <span class:ml-5={confirmIcon && !confirmClass.includes('ui-btn') && !($$restProps.class || '').includes('ui-btn')}>{confirmText}</span>
-    {/if}
-    <div class='position-absolute left-0 bottom-0 progress-bar' style='width: {reversed ? Math.max((progress - 50) * 2, 0) : Math.min(progress * 2, 100)}%'></div>
-  </button>
-  <button type='button' class='{sanitize($$restProps.class, cancelClass)} {!cancelClass.includes(`w-auto`) ? `w-full` : ``} d-flex align-items-center justify-content-center position-relative overflow-hidden border-0 {cancelClass.replace(`w-auto`, ``)}' {disabled} use:click={cleanup}>
-    {#if cancelIcon}
-      <svelte:component this={cancelIcon} size='2rem' strokeWidth='3'/>
-    {/if}
-    {#if cancelText}
-      <span class:ml-5={cancelIcon && !cancelClass.includes('ui-btn') && !($$restProps.class || '').includes('ui-btn')}>{cancelText}</span>
-    {/if}
-    <div class='position-absolute left-0 bottom-0 progress-bar' style='width: {reversed ? Math.min(progress * 2, 100) : Math.max((progress - 50) * 2, 0)}%'></div>
-  </button>
-</div>
+{#if timeoutId === null}
+  <div class='d-contents'>
+    <button type='button' class='{$$restProps.class || ``} {primaryClass}' title={title || dataTitle || undefined} {disabled} use:click={() => confirm()}>
+      <slot />
+    </button>
+  </div>
+{:else}
+  <div class='{actionClass} position-relative action-container d-contents'>
+    <button type='button' class='{sanitize($$restProps.class, confirmClass)} {!confirmClass.includes(`w-auto`) ? `w-full` : ``} d-flex align-items-center justify-content-center position-relative overflow-hidden border-0 {confirmClass.replace(`w-auto`, ``)}' {disabled} use:click={() => confirm(true)}>
+      {#if confirmIcon}
+        <svelte:component this={confirmIcon} size='2rem' strokeWidth='3'/>
+      {/if}
+      {#if confirmText}
+        <span class:ml-5={confirmIcon && !confirmClass.includes('ui-btn') && !($$restProps.class || '').includes('ui-btn')}>{confirmText}</span>
+      {/if}
+      <div class='position-absolute left-0 bottom-0 progress-bar' style='width: {reversed ? Math.max((progress - 50) * 2, 0) : Math.min(progress * 2, 100)}%'></div>
+    </button>
+    <button type='button' class='{sanitize($$restProps.class, cancelClass)} {!cancelClass.includes(`w-auto`) ? `w-full` : ``} d-flex align-items-center justify-content-center position-relative overflow-hidden border-0 {cancelClass.replace(`w-auto`, ``)}' {disabled} use:click={cleanup}>
+      {#if cancelIcon}
+        <svelte:component this={cancelIcon} size='2rem' strokeWidth='3'/>
+      {/if}
+      {#if cancelText}
+        <span class:ml-5={cancelIcon && !cancelClass.includes('ui-btn') && !($$restProps.class || '').includes('ui-btn')}>{cancelText}</span>
+      {/if}
+      <div class='position-absolute left-0 bottom-0 progress-bar' style='width: {reversed ? Math.min(progress * 2, 100) : Math.max((progress - 50) * 2, 0)}%'></div>
+    </button>
+  </div>
+{/if}
 
 <style>
   .progress-bar {
@@ -100,17 +108,5 @@
   }
   .action-container {
     gap: 0.5rem;
-  }
-  .animate {
-    transition: opacity 0.25s ease-out, transform 0.25s ease-out, filter 0.25s ease-out, scale 0.2s ease;
-  }
-  .animate.hidden {
-    position: absolute;
-    transform: translateX(-8px);
-    pointer-events: none;
-    filter: blur(4px);
-    opacity: 0;
-    height: 0;
-    width: 0;
   }
 </style>

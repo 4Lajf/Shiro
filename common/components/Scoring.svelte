@@ -484,7 +484,7 @@
           <span class='switch flex-shrink-0' aria-hidden='true'></span>
         </button>
       {/if}
-      <button data-focus-tier='pill' type='button' class='editor-close not-reactive d-flex align-items-center justify-content-center flex-shrink-0 pointer' class:ml-auto={!Helper.isAniAuth()} aria-label='Close list editor' title='Close (Esc)' on:click={() => toggleModal({ toggle: false })}>
+      <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon editor-close flex-shrink-0' class:ml-auto={!Helper.isAniAuth()} aria-label='Close list editor' title='Close (Esc)' on:click={() => toggleModal({ toggle: false })}>
         <X size='1.45rem' strokeWidth='2.25' />
       </button>
     </header>
@@ -590,51 +590,12 @@
     --ui-btn-px: 1.6rem;
     --ui-btn-gap: 0.7rem;
     --ui-btn-font-size: 1.45rem;
-    background: var(--dark-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .scoring-labeled:not([disabled]):hover,
-  .scoring-labeled:focus-visible {
-    background: var(--dark-color-very-light);
-  }
-  .scoring-labeled.is-open {
-    background: var(--gray-color-light);
   }
   :global(:root.phone) .scoring-labeled {
     --ui-btn-height: 36px;
     --ui-btn-px: 12px;
     --ui-btn-gap: 6px;
     --ui-btn-font-size: 13px;
-    background: var(--dark-color-light);
-  }
-  :global(:root.phone) .scoring-labeled.is-open {
-    background: var(--gray-color-light);
-  }
-  :global(:root.tv) .scoring-labeled {
-    border-radius: var(--base-border-radius, 0.4rem) !important;
-    background: hsla(var(--white-color-hsl), 0.12) !important;
-    border-color: transparent !important;
-    color: #ffffff !important;
-    transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color 110ms ease, color 110ms ease;
-  }
-  :global(:root.tv) .scoring-labeled.is-open {
-    background: var(--tv-primary-rest-bg, hsla(var(--white-color-hsl), 0.2)) !important;
-  }
-  :global(:root.tv) .scoring-labeled:focus,
-  :global(:root.gamepad-nav) .scoring-labeled:focus {
-    outline: none !important;
-    border-color: transparent !important;
-    background: var(--tv-surface-focus) !important;
-    color: var(--tv-ink-focus) !important;
-    transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color 110ms ease, color 110ms ease;
-    transform: scale(var(--tv-scale-btn, 1.05)) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-  }
-  :global(:root.tv) .scoring-labeled:focus :global(svg),
-  :global(:root.tv) .scoring-labeled:focus span,
-  :global(:root.gamepad-nav) .scoring-labeled:focus :global(svg),
-  :global(:root.gamepad-nav) .scoring-labeled:focus span {
-    color: var(--tv-ink-focus) !important;
   }
 
   /* Compact inline list editor: recessed borderless controls, capped 3-column field grid alongside notes on wide screens, plain hover fills with zero hover zoom. */
@@ -682,19 +643,8 @@
     color: hsl(var(--white-color-hsl));
   }
   .editor-close {
-    width: 2.6rem;
-    height: 2.6rem;
+    --ui-btn-height: 2.6rem;
     margin: -.2rem -.3rem -.2rem 0;
-    padding: 0;
-    border: 0;
-    border-radius: var(--base-border-radius, .4rem);
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.5);
-    transition: background-color .14s ease, color .14s ease;
-  }
-  .editor-close:hover, .editor-close:focus-visible {
-    background: var(--dark-color-very-light);
-    color: hsl(var(--white-color-hsl));
   }
 
   /* Main body: stacked by default, split into capped 3x2 fields + side-by-side notes on wide desktop containers so controls never stretch across empty space. */
@@ -822,7 +772,12 @@
     width: 1.35rem;
     height: 1.35rem;
   }
-  .editor-card :global(.stepper .step:not([disabled]):hover),
+  @media (hover: hover) {
+    .editor-card :global(.stepper .step:not([disabled]):hover) {
+      background: var(--gray-color-light);
+      color: hsl(var(--white-color-hsl));
+    }
+  }
   .editor-card :global(.stepper .step:focus-visible) {
     background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
@@ -872,7 +827,12 @@
     font-size: 1.15rem;
     font-weight: 600;
   }
-  .editor-card :global(.cal-today:hover),
+  @media (hover: hover) {
+    .editor-card :global(.cal-today:hover) {
+      background: var(--gray-color-light);
+      color: hsl(var(--white-color-hsl));
+    }
+  }
   .editor-card :global(.cal-today:focus-visible) {
     background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
@@ -940,12 +900,18 @@
     color: hsla(var(--white-color-hsl), 0.34);
     transition: background-color .12s ease, color .12s ease;
   }
-  .mark:hover, .mark:focus-visible {
+  @media (hover: hover) {
+    .mark:hover {
+      background: var(--dark-color-very-light);
+      color: hsla(var(--white-color-hsl), 0.85);
+    }
+  }
+  .mark:focus-visible {
     background: var(--dark-color-very-light);
     color: hsla(var(--white-color-hsl), 0.85);
   }
   .mark.on {
-    color: var(--tertiary-color);
+    color: var(--warning-color);
   }
   .mark.face.on {
     background: var(--dark-color-very-light);
@@ -1005,7 +971,13 @@
     font-family: inherit;
     text-align: left;
   }
-  .favourite-btn:hover, .favourite-btn:focus-visible {
+  @media (hover: hover) {
+    .favourite-btn:hover {
+      background-color: var(--dark-color-very-light);
+      color: hsl(var(--white-color-hsl));
+    }
+  }
+  .favourite-btn:focus-visible {
     background-color: var(--dark-color-very-light);
     color: hsl(var(--white-color-hsl));
   }
@@ -1016,11 +988,13 @@
     color: hsla(var(--white-color-hsl), 0.48);
     transition: color .14s ease;
   }
-  .favourite-btn:hover .fav-icon {
-    color: hsl(var(--white-color-hsl));
+  @media (hover: hover) {
+    .favourite-btn:hover .fav-icon {
+      color: hsl(var(--white-color-hsl));
+    }
   }
   .favourite-btn.on .fav-icon {
-    color: var(--tertiary-color);
+    color: var(--accent-color);
   }
   .fav-title {
     font-size: 1.2rem;
@@ -1049,7 +1023,13 @@
     font-family: inherit;
     text-align: left;
   }
-  .private:hover, .private:focus-visible {
+  @media (hover: hover) {
+    .private:hover {
+      background-color: var(--dark-color-very-light);
+      color: hsl(var(--white-color-hsl));
+    }
+  }
+  .private:focus-visible {
     background-color: var(--dark-color-very-light);
     color: hsl(var(--white-color-hsl));
   }
@@ -1114,23 +1094,8 @@
   .ed-save {
     --ui-btn-min-width: 7.2rem;
   }
-  .ed-save:disabled {
-    opacity: 1;
-    background: var(--dark-color);
-    color: hsla(var(--white-color-hsl), 0.32);
-    cursor: not-allowed;
-  }
-  :global(:root.tv) .ed-save:disabled {
-    opacity: 0.4 !important;
-  }
   .ed-delete {
-    padding: 0 1.05rem 0 .95rem;
-  }
-  @media (hover: hover) {
-    :global(:root:not(.tv):not(.gamepad-nav)) .ed-delete:not(:disabled):hover {
-      background: var(--danger-fill);
-      color: hsl(var(--white-color-hsl));
-    }
+    --ui-btn-px: 1rem;
   }
 
   /* Android Phone (:root.phone): touch-friendly >= 36px controls, 2-col grid above 375px and 1-col at <= 375px. */
@@ -1178,8 +1143,7 @@
     transform: translateX(12px);
   }
   :global(:root.phone) .editor-close {
-    width: 36px;
-    height: 36px;
+    --ui-btn-height: 36px;
     margin: -2px -2px -2px 0;
   }
   :global(:root.phone) .editor-body {
@@ -1334,18 +1298,6 @@
     .label {
       height: auto;
     }
-  }
-  :global(:root.tv) .editor-close {
-    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), opacity 140ms ease, background-color 120ms ease, color 120ms ease;
-  }
-  :global(:root.tv) .editor-close:focus,
-  :global(:root.gamepad-nav) .editor-close:focus {
-    outline: none !important;
-    border-radius: 0.4rem !important;
-    background: var(--tv-surface-focus) !important;
-    color: var(--tv-ink-focus) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-    transform: scale(var(--tv-scale-icon, 1.1));
   }
   :global(:root.tv) .list-box:focus,
   :global(:root.tv) .private:focus,

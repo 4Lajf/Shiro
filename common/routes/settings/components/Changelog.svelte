@@ -213,11 +213,12 @@
     -webkit-user-drag: none;
     max-width: 100%;
     height: auto;
-    border-radius: 1rem;
+    border-radius: var(--media-radius, 0px);
   }
 
   .changelog :global(p),
   .changelog :global(details) {
-    margin-block: 0.8rem;
+    margin-top: 0.8rem;
+    margin-bottom: 0.8rem;
   }
 </style>

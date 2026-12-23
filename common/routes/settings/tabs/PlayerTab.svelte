@@ -6,6 +6,7 @@
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
   import { click } from '@/modules/lib/click.js'
+  import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { COMMON, MPV } from '@/modules/bridge.js'
   import {
     SHADER_PERFORMANCE_OPTIONS,
@@ -15,7 +16,8 @@
     normalizeShaderPresetId
   } from '@/modules/player/shaders.js'
   import { writable } from 'simple-store-svelte'
-  import { Eraser, Download, FolderOpen, Upload, Trash2, ArrowUp, ArrowDown, RotateCcw, Search } from 'lucide-svelte'
+  import { Eraser, Download, FolderOpen, Upload, Trash2, ArrowUp, ArrowDown, RotateCcw, Search, QrCode } from 'lucide-svelte'
+  import { openTvDropModal } from '@/modules/remoteServer/tvCast.js'
   import { toast } from 'svelte-sonner'
   import { onMount, onDestroy } from 'svelte'
   import {
@@ -29,6 +31,16 @@
   } from '@/modules/player/keybindRegistry.js'
   import Debug from 'debug'
   import { SUBTITLE_LANGUAGE_OPTIONS } from '@/modules/settingsOptions.js'
+  import {
+    BUNDLED_SUBTITLE_FONTS,
+    DEFAULT_SUBTITLE_FONT_ID,
+    bundledFontMenuValue,
+    createBundledDesktopFontSetting,
+    ensureBundledSubtitleFontStyles,
+    findBundledSubtitleFont,
+    isBundledSubtitleFont,
+    resolvePreviewFontFamily
+  } from '@/modules/player/subtitleFonts.js'
 
   const debug = Debug('ui:playerTab')
 
@@ -117,8 +129,17 @@
   let androidFontInput = null
 
   $: androidFontOptions = [
-    { value: '', label: 'Default (Embedded MKV + System)' },
-    ...androidFonts.map((f) => ({ value: f.family, label: `${f.family} (${f.name})` }))
+    ...BUNDLED_SUBTITLE_FONTS.map((f) => ({
+      value: f.id === DEFAULT_SUBTITLE_FONT_ID ? '' : f.mpvFont,
+      label: f.label,
+      group: 'Built-in',
+      style: `font-family: '${f.cssFamily}', sans-serif`
+    })),
+    ...androidFonts.map((f) => ({
+      value: f.family,
+      label: f.family,
+      group: 'Imported'
+    }))
   ]
 
   async function refreshAndroidFonts () {
@@ -206,7 +227,13 @@
   $: activeShaderPreset = getShaderPreset(settings.playerShaderPreset)
   $: activeCustomList = Array.isArray(settings.playerCustomShaders) ? settings.playerCustomShaders : []
   $: previewSubFontSize = `${Math.max(11, Math.min(26, Math.round(15 * (Number(settings.subtitleScale) || 1))))}px`
-  $: previewSubBg = `rgba(0, 0, 0, ${Math.max(0, Math.min(1, Number(settings.subtitleBgOpacity) || 0))})`
+  $: previewSubFontFamily = resolvePreviewFontFamily({
+    isAndroid: SUPPORTS.isAndroid,
+    androidSubtitleFont: settings.androidSubtitleFont,
+    font: settings.font,
+    sanitizeCssName: sanitizeCssFontName
+  })
+  $: previewSubBg = `hsla(var(--black-color-hsl), ${Math.max(0, Math.min(1, Number(settings.subtitleBgOpacity) || 0))})`
   $: previewSubPos = Math.max(0, Math.min(100, Math.round(Number(settings.subtitlePos ?? 100))))
   $: previewSubBottomPct = Math.max(4, Math.min(82, (100 - previewSubPos) * 0.78 + 6))
 
@@ -310,11 +337,15 @@
     await refreshShaderInventory()
   }
 
-  function gpuToneClass (load) {
-    if (load === 'Heavy') return 'gpu-tag-heavy'
-    if (load === 'Medium') return 'gpu-tag-medium'
-    if (load === 'Light') return 'gpu-tag-light'
-    return 'gpu-tag-none'
+  function gpuToneStyle (load) {
+    if (load === 'Heavy') return '--chip-hue: var(--danger-fill);'
+    if (load === 'Medium') return '--chip-hue: var(--warning-color);'
+    if (load === 'Light') return '--chip-hue: var(--completed-color);'
+    return ''
+  }
+
+  function isTintedGpuLoad (load) {
+    return load === 'Heavy' || load === 'Medium' || load === 'Light'
   }
 
   function gpuToneLabel (load) {
@@ -327,30 +358,47 @@
   export let settings
   export let simple = false
 
-  const supportsLocalFonts = 'queryLocalFonts' in self
+  const supportsLocalFonts = 'queryLocalFonts' in self && !SUPPORTS.isWebOS
+  const showDesktopFontPicker = !SUPPORTS.isAndroid && !SUPPORTS.isWebOS
   const fontFamilies = writable({})
   let foundFonts = null
   let fontsLoaded = false
   const sanitizeCssFontName = (name) => String(name || '').replace(/['"\\{};\r\n<>]/g, '').slice(0, 128)
-  let selectedFont = settings.font?.name ?? ''
+  function desktopFontMenuValue (font) {
+    if (!font) return bundledFontMenuValue(DEFAULT_SUBTITLE_FONT_ID)
+    if (font.bundledId) {
+      const entry = findBundledSubtitleFont(font.bundledId)
+      return bundledFontMenuValue(entry ? entry.id : DEFAULT_SUBTITLE_FONT_ID)
+    }
+    return font.name || bundledFontMenuValue(DEFAULT_SUBTITLE_FONT_ID)
+  }
+  let selectedFont = desktopFontMenuValue(settings.font)
+  $: selectedFont = desktopFontMenuValue(settings.font)
 
   $: fontMenuOptions = [
-    { value: '', label: 'Roboto Medium', group: 'Default', style: 'font-family: Roboto' },
-    ...(settings.font?.name && !Object.keys($fontFamilies).length
-      ? [{ value: settings.font.name, label: settings.font.name, group: settings.font.family ?? 'Current', style: `font-family: 'lfa-${sanitizeCssFontName(settings.font.name)}'` }]
+    ...BUNDLED_SUBTITLE_FONTS.map((f) => ({
+      value: bundledFontMenuValue(f.id),
+      label: f.label,
+      group: 'Built-in',
+      style: `font-family: '${f.cssFamily}', sans-serif`
+    })),
+    ...(settings.font?.name && !isBundledSubtitleFont(settings.font) && !Object.keys($fontFamilies).length
+      ? [{ value: settings.font.name, label: settings.font.name, group: 'Installed on this PC', style: `font-family: 'lfa-${sanitizeCssFontName(settings.font.name)}'` }]
       : []),
-    ...Object.entries($fontFamilies).flatMap(([familyName, variants]) =>
-      variants.map(({ fullName }) => ({
-        value: fullName,
-        label: fullName,
-        group: familyName,
-        style: `font-family: 'lfa-${sanitizeCssFontName(fullName)}'`
-      }))
-    )
+    ...(settings.missingFont !== false
+      ? Object.entries($fontFamilies).flatMap(([, variants]) =>
+          variants.map(({ fullName }) => ({
+            value: fullName,
+            label: fullName,
+            group: 'Installed on this PC',
+            style: `font-family: 'lfa-${sanitizeCssFontName(fullName)}'`
+          }))
+        )
+      : [])
   ]
 
   async function loadFonts() {
-    if (!supportsLocalFonts || fontsLoaded) return
+    if (!supportsLocalFonts || settings.missingFont === false || fontsLoaded) return
     fontsLoaded = true
     try {
       foundFonts = await queryLocalFonts()
@@ -390,10 +438,19 @@
     fontFamilies.set(grouped)
   }
   async function changeFont(event) {
-    const selectedFullName = event.detail
-    if (!selectedFullName) removeFont()
-    if (!selectedFullName || !foundFonts) return
-    const font = foundFonts.find(_font => _font.fullName === selectedFullName)
+    const selectedValue = event.detail
+    if (!selectedValue) {
+      removeFont()
+      return
+    }
+    const bundled = findBundledSubtitleFont(selectedValue)
+    if (bundled && String(selectedValue).startsWith('builtin:')) {
+      settings.font = createBundledDesktopFontSetting(bundled)
+      selectedFont = bundledFontMenuValue(bundled.id)
+      return
+    }
+    if (!foundFonts) return
+    const font = foundFonts.find(_font => _font.fullName === selectedValue)
     if (!font) return
     try {
       const blob = await font.blob()
@@ -413,7 +470,7 @@
   }
   function removeFont() {
     settings.font = null
-    selectedFont = ''
+    selectedFont = bundledFontMenuValue(DEFAULT_SUBTITLE_FONT_ID)
   }
 
   function setPlayerPath() {
@@ -578,9 +635,10 @@
         }
       })
     }
+    ensureBundledSubtitleFontStyles()
     window.addEventListener('keydown', handleKeybindCapture, true)
-    if (!settings.missingFont || !supportsLocalFonts) removeFont()
-    else if (settings.font?.name) {
+    if (settings.font && !isBundledSubtitleFont(settings.font) && (!settings.missingFont || !supportsLocalFonts)) removeFont()
+    else if (settings.font?.name && !isBundledSubtitleFont(settings.font)) {
       let style = document.getElementById('shiru-local-fonts-selected')
       if (!style) {
         style = document.createElement('style')
@@ -604,7 +662,7 @@
   {#if !simple}
     <h4 class='mb-10 font-weight-bold'>Player</h4>
   {/if}
-  <SettingCard title='Use the miniplayer' description='Off opens the full player instead of the miniplayer.'>
+  <SettingCard title='Use the miniplayer' description='Keep video playing in a corner window while browsing.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='miniplayer-disabled' checked={!$playPage} on:change={(e) => { $playPage = !e.currentTarget.checked }} />
       <label for='miniplayer-disabled'>{$playPage ? 'Off' : 'On'}</label>
@@ -630,14 +688,16 @@
   />
 </SettingCard>
 {#if !simple}
-{#if supportsLocalFonts}
-  <SettingCard title='Default subtitle font' description="Font for subtitles that don't set their own. Uses the fonts installed on this computer.">
+{#if showDesktopFontPicker}
+  <SettingCard title='Default subtitle font' description="Font for subtitles that don't set their own. Includes built-in fonts plus any installed on this computer.">
     <div class='control-stack'>
       <SelectMenu
         variant='control'
         class='bg-dark w-full'
-        style={settings.font?.name ? `font-family: 'lfa-${sanitizeCssFontName(settings.font.name)}'` : 'font-family: Roboto'}
+        style={`font-family: ${previewSubFontFamily}`}
         label='Default subtitle font'
+        searchable={supportsLocalFonts && settings.missingFont !== false}
+        searchPlaceholder='Filter fonts...'
         options={fontMenuOptions}
         bind:value={selectedFont}
         on:open={loadFonts}
@@ -648,30 +708,37 @@
       </button>
     </div>
   </SettingCard>
+{/if}
+{#if supportsLocalFonts}
   <SettingCard title='Find missing subtitle fonts' description="Look up fonts already installed on this computer when subtitles ask for a font not embedded in the video. Does not download fonts from the internet.">
     <div class='custom-switch fit-content'>
-      <input type='checkbox' id='player-missingFont' bind:checked={settings.missingFont} on:change={() => { if (!settings.missingFont) removeFont() }} />
+      <input type='checkbox' id='player-missingFont' bind:checked={settings.missingFont} on:change={() => { if (!settings.missingFont && !isBundledSubtitleFont(settings.font)) removeFont() }} />
       <label for='player-missingFont'>{settings.missingFont ? 'On' : 'Off'}</label>
     </div>
   </SettingCard>
 {/if}
-{#if SUPPORTS.isAndroid && (!SUPPORTS.isTV || androidFonts.length)}
-  <SettingCard title='Subtitle fonts' description='Fonts embedded inside MKV files are loaded automatically by the player. Import custom .ttf, .otf, or .ttc fonts as a fallback for plain subtitles.'>
+{#if SUPPORTS.isAndroid}
+  <SettingCard title='Default subtitle font' description="Font for subtitles that don't set their own. Embedded MKV fonts always load automatically.">
     <div class='d-flex flex-column gap-10 mw-full w-400'>
+      <SelectMenu
+        variant='control'
+        class='bg-dark mw-full w-full'
+        style={`font-family: ${previewSubFontFamily}`}
+        label='Default subtitle font'
+        options={androidFontOptions}
+        bind:value={settings.androidSubtitleFont}
+      />
       {#if !SUPPORTS.isTV}
         <input type='file' accept='.ttf,.otf,.ttc' multiple class='d-none' bind:this={androidFontInput} on:change={handleAndroidFontFiles} />
         <button type='button' class='ui-btn ui-btn-quiet' disabled={androidFontBusy} on:click={() => androidFontInput?.click()}>
           <Upload size='1.4rem' /><span>{androidFontBusy ? 'Importing...' : 'Import .ttf / .otf font'}</span>
         </button>
+      {:else}
+        <button type='button' class='ui-btn ui-btn-quiet' on:click={() => openTvDropModal({ mode: 'all' })}>
+          <QrCode size='1.4rem' /><span>Send font from Phone / PC</span>
+        </button>
       {/if}
       {#if androidFonts.length}
-        <SelectMenu
-          variant='control'
-          class='bg-dark mw-full w-full'
-          label='Fallback subtitle font'
-          options={androidFontOptions}
-          bind:value={settings.androidSubtitleFont}
-        />
         <div class='d-flex flex-column gap-5'>
           {#each androidFonts as f (f.name)}
             <div class='settings-subrow d-flex align-items-center justify-content-between gap-10 p-5 px-10'>
@@ -679,7 +746,7 @@
                 <span class='font-weight-semi-bold'>{f.family}</span>
                 <span class='text-muted ml-5'>({f.name})</span>
               </div>
-              <button type='button' class='ui-btn ui-btn-danger ui-btn-sm ui-btn-icon flex-shrink-0' title='Delete font' on:click={() => deleteAndroidFontFile(f)}>
+              <button type='button' class='ui-btn ui-btn-danger ui-btn-sm ui-btn-icon flex-shrink-0' use:hoverTip={'Delete font'} aria-label={`Delete font ${f.family}`} on:click={() => deleteAndroidFontFile(f)}>
                 <Trash2 size='1.3rem' />
               </button>
             </div>
@@ -689,12 +756,14 @@
     </div>
   </SettingCard>
 {/if}
+{#if !SUPPORTS.html5Player}
 <SettingCard title='Fast subtitle rendering' description='Skip subtitle blur to reduce lag. Edges look sharper.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='player-sub-blur' bind:checked={settings.disableSubtitleBlur} />
     <label for='player-sub-blur'>{settings.disableSubtitleBlur ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
+{/if}
 {/if}
 <SettingCard title='Subtitle size' description='Default subtitle scale factor (also adjustable live in the player Subtitles menu).'>
   <SelectMenu
@@ -705,6 +774,7 @@
     bind:value={settings.subtitleScale}
   />
 </SettingCard>
+{#if !SUPPORTS.html5Player}
 <SettingCard title='Subtitle background box' description='Adds a dark backdrop behind subtitles for easier reading over bright scenes on TVs.'>
   <SelectMenu
     variant='control'
@@ -723,6 +793,7 @@
     bind:value={settings.subtitleAssOverride}
   />
 </SettingCard>
+{/if}
 {#if !simple}
 <SettingCard title='Subtitle vertical position' description='Move subtitles up or down on screen (100% is default bottom, lower values lift subtitles higher).'>
   <div class='sub-pos-row d-flex align-items-center mw-full w-300'>
@@ -751,20 +822,27 @@
     <div
       class='sub-preview-text'
       class:sub-preview-plain={settings.subtitleAssOverride === 'force'}
-      style='font-size: {previewSubFontSize}; background: {previewSubBg}; bottom: {previewSubBottomPct}%;'
+      style='font-family: {previewSubFontFamily}; font-size: {previewSubFontSize}; background: {previewSubBg}; bottom: {previewSubBottomPct}%;'
     >
       "We will meet again at the end of the journey."
     </div>
   </div>
 </SettingCard>
 <SettingCard title='Jimaku API key (optional)' description='Key from jimaku.cc for searching Japanese anime subtitles inside the player. AnimeTosho and OpenSubtitles work without a key.'>
-  <input
-    type='password'
-    class='form-control bg-dark w-250 mw-full'
-    placeholder='API key'
-    autocomplete='off'
-    bind:value={settings.jimakuApiKey}
-  />
+  <div class='d-flex flex-column gap-10 mw-full w-250'>
+    <input
+      type='password'
+      class='form-control bg-dark w-250 mw-full'
+      placeholder='API key'
+      autocomplete='off'
+      bind:value={settings.jimakuApiKey}
+    />
+    {#if SUPPORTS.isTV}
+      <button type='button' class='ui-btn ui-btn-quiet' on:click={() => openTvDropModal({ mode: 'all' })}>
+        <QrCode size='1.4rem' /><span>Send keys from Phone / PC</span>
+      </button>
+    {/if}
+  </div>
 </SettingCard>
 <SettingCard title='SubDL API key (optional)' description='Free key from subdl.com for extra multi-language anime subtitles. OpenSubtitles and AnimeTosho work without a key.'>
   <input
@@ -775,6 +853,7 @@
     bind:value={settings.subdlApiKey}
   />
 </SettingCard>
+{#if !SUPPORTS.html5Player}
 <SettingCard title='Dual subtitle position'>
   <SelectMenu
     variant='control'
@@ -794,8 +873,10 @@
   />
 </SettingCard>
 {/if}
+{/if}
 
 <h4 class='mb-10 font-weight-bold'>Playback</h4>
+{#if !SUPPORTS.html5Player}
 <SettingCard title='Night mode (volume leveling)' description='Makes quiet dialogue clearer and loud explosions or OPs softer, so you do not keep reaching for the remote.'>
   <SelectMenu
     variant='control'
@@ -830,13 +911,16 @@
     bind:value={settings.playerAudioEq}
   />
 </SettingCard>
+{/if}
+{/if}
+{#if !simple}
 <SettingCard title='Include subtitles in screenshots' description='When off, screenshots capture a clean frame without subtitles (you can also pick Clean Screenshot in the player menu).'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='player-screenshot-subs' bind:checked={settings.screenshotIncludeSubs} />
     <label for='player-screenshot-subs'>{settings.screenshotIncludeSubs ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-{#if !SUPPORTS.isAndroid}
+{#if !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
   <SettingCard
     title='Save screenshots to folder'
     description='Automatically save PNG screenshots to disk (also receives screenshots taken from your paired TV or phone).'
@@ -870,6 +954,7 @@
     bind:value={settings.playerVideoAspect}
   />
 </SettingCard>
+{#if !SUPPORTS.html5Player}
 <SettingCard title='Hardware decoding' description='Auto uses your GPU or TV video decoder. Switch to Software if a video shows green frames or glitches.'>
   <SelectMenu
     variant='control'
@@ -897,13 +982,14 @@
   </SettingCard>
 {/if}
 {/if}
+{/if}
 <SettingCard title='Autoplay next episode'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='player-autoplay' bind:checked={settings.playerAutoplay} />
     <label for='player-autoplay'>{settings.playerAutoplay ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-{#if !SUPPORTS.isAndroid}
+{#if !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
   <SettingCard title='Pause when minimized' description='Pause when you minimize or hide the window, and resume when you bring it back. Switching to another window does not pause playback.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='player-pause' bind:checked={settings.playerPause} />
@@ -936,6 +1022,7 @@
     </div>
   </SettingCard>
 {/if}
+{#if !SUPPORTS.html5Player}
 <SettingCard title='Deband video' description='Smooths colour bands in dark or heavily compressed video. Uses a lot of power; good-quality video does not need it.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='player-deband' bind:checked={settings.playerDeband} />
@@ -943,6 +1030,8 @@
   </div>
 </SettingCard>
 {/if}
+{/if}
+{#if !SUPPORTS.html5Player}
 <SettingCard title='Picture enhancement' description='Make anime look sharper. Anime4K uses your graphics card; on TVs and phones, stick to Off or Light Sharpen. Saved per device.'>
   <SelectMenu
     variant='control'
@@ -955,7 +1044,7 @@
   <div slot='below' class='shader-strip'>
     <div class='shader-strip-body'>
       <div class='shader-meta-row'>
-        <span class='shader-gpu-tag {gpuToneClass(activeShaderPreset.gpuLoad)} text-nowrap'>{gpuToneLabel(activeShaderPreset.gpuLoad)}</span>
+        <span class='ui-chip shader-gpu-tag text-nowrap' class:ui-chip-tinted={isTintedGpuLoad(activeShaderPreset.gpuLoad)} style={gpuToneStyle(activeShaderPreset.gpuLoad)}>{gpuToneLabel(activeShaderPreset.gpuLoad)}</span>
       </div>
       <p class='shader-summary'>{activeShaderPreset.summary}</p>
       <p class='shader-best'><span class='shader-best-label'>Best for:</span> {activeShaderPreset.bestFor}</p>
@@ -974,12 +1063,12 @@
         {#if activeShaderPreset.requiresAnime4K && !SUPPORTS.isTV}
           <div class='shader-tier-wrap'>
             <span class='font-size-12 text-muted text-nowrap'>Performance tier</span>
-            <div class='shader-tier-group' role='group' aria-label='Performance tier'>
+            <div class='ui-seg shader-tier-group' role='group' aria-label='Performance tier'>
               {#each SHADER_PERFORMANCE_OPTIONS as tier (tier.id)}
                 {@const isOn = (settings.playerShaderQuality || 'fast') === tier.id}
                 <button
                   type='button'
-                  class='shader-tier-btn tv-focus-pill'
+                  class='ui-seg-btn shader-tier-btn'
                   class:active={isOn}
                   aria-pressed={isOn}
                   on:click={() => { settings.playerShaderQuality = tier.id }}
@@ -992,7 +1081,8 @@
     {/if}
   </div>
 </SettingCard>
-{#if !simple && shaderInventory.supported && showAdvancedShaders && !SUPPORTS.isTV}
+{/if}
+{#if !simple && shaderInventory.supported && showAdvancedShaders && !SUPPORTS.isTV && !SUPPORTS.html5Player}
   <SettingCard
     title='Custom .glsl shaders'
     description='Import any mpv .glsl shader file (like FSRCNNX or KrigBilateral) and arrange your shader order.'
@@ -1016,7 +1106,7 @@
       </div>
     {/if}
     <div slot='below' class='d-flex flex-column gap-5'>
-      <div class='font-size-12 text-muted'>Checked shaders run top-to-bottom when "Custom Shaders" is selected:</div>
+      <div class='font-size-13 text-muted'>Checked shaders run top-to-bottom when "Custom Shaders" is selected:</div>
       {#each shaderInventory.customShaders as sh (sh.name)}
         {@const enabled = activeCustomList.includes(sh.name)}
         {@const orderIdx = activeCustomList.indexOf(sh.name)}
@@ -1024,24 +1114,24 @@
           <div class='custom-checkbox mw-0 flex-grow-1 d-flex align-items-center'>
             <input type='checkbox' id='custom-shader-{sh.name}' checked={enabled} on:change={(e) => toggleCustomShader(sh.name, e.currentTarget.checked)} />
             <label for='custom-shader-{sh.name}' class='mb-0 mw-0 flex-grow-1 pointer'>
-              <span class='font-size-12 font-weight-semi-bold text-truncate d-block'>
-                {#if enabled}<span class='text-muted mr-5'>#{orderIdx + 1}</span>{/if}{sh.name}
+              <span class='font-size-13 font-weight-semi-bold text-truncate d-block'>
+                {#if enabled}<span class='text-muted mr-5 shader-order'>#{orderIdx + 1}</span>{/if}{sh.name}
               </span>
               {#if sh.desc}
-                <span class='font-size-11 text-muted text-truncate d-block'>{sh.desc}</span>
+                <span class='font-size-12 text-muted text-truncate d-block'>{sh.desc}</span>
               {/if}
             </label>
           </div>
           <div class='d-flex align-items-center gap-5 flex-shrink-0'>
             {#if enabled}
-              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon' title='Move up' disabled={orderIdx <= 0} on:click={() => moveCustomShader(sh.name, -1)}>
+              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon' use:hoverTip={'Move up'} aria-label={`Move ${sh.name} up`} disabled={orderIdx <= 0} on:click={() => moveCustomShader(sh.name, -1)}>
                 <ArrowUp size='1.3rem' />
               </button>
-              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon' title='Move down' disabled={orderIdx >= activeCustomList.length - 1} on:click={() => moveCustomShader(sh.name, 1)}>
+              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon' use:hoverTip={'Move down'} aria-label={`Move ${sh.name} down`} disabled={orderIdx >= activeCustomList.length - 1} on:click={() => moveCustomShader(sh.name, 1)}>
                 <ArrowDown size='1.3rem' />
               </button>
             {/if}
-            <button type='button' class='ui-btn ui-btn-danger ui-btn-sm ui-btn-icon' title='Delete shader' on:click={() => deleteCustomShaderFile(sh.name)}>
+            <button type='button' class='ui-btn ui-btn-danger ui-btn-sm ui-btn-icon' use:hoverTip={'Delete shader'} aria-label={`Delete shader ${sh.name}`} on:click={() => deleteCustomShaderFile(sh.name)}>
               <Trash2 size='1.3rem' />
             </button>
           </div>
@@ -1084,7 +1174,7 @@
   </div>
 </SettingCard>
 {#if !simple}
-<SettingCard title='Title position' description='Choose whether the episode title appears at the top left or bottom left of the player.'>
+<SettingCard title='Title position'>
   <SelectMenu
     variant='control'
     class='bg-dark w-180 mw-full'
@@ -1098,6 +1188,7 @@
   />
 </SettingCard>
 
+{#if !SUPPORTS.isWebOS}
 <h4 class='mb-10 font-weight-bold'>External player</h4>
 <SettingCard title='Enable external player'>
   <div class='custom-switch fit-content'>
@@ -1108,7 +1199,7 @@
 {#if SUPPORTS.externalPlayer && settings.enableExternal}
   <SettingCard title='External video player' description='The player app to open videos in, such as mpv or VLC. It must be able to play a stream from a link.'>
     <div class='path-picker'>
-      <div class='path-box' class:unset={!settings.playerPath} title={settings.playerPath || ''}>
+      <div class='path-box' class:unset={!settings.playerPath}>
         {settings.playerPath || 'No player chosen'}
       </div>
       <div class='btn-pair'>
@@ -1121,8 +1212,9 @@
   </SettingCard>
 {/if}
 {/if}
+{/if}
 
-{#if !SUPPORTS.isAndroid}
+{#if !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
   <h4 class='mb-10 font-weight-bold'>Clip &amp; GIF recorder</h4>
   {@const clipRemoving = clipEngineProgress.state === 'removing'}
   {@const clipInstalling = !clipRemoving && settings.clipRecorderEnabled && (clipEngineBusy || clipEngineStatus.installing || clipEngineProgress.state === 'downloading' || clipEngineProgress.state === 'installing')}
@@ -1133,15 +1225,15 @@
     <div class='d-flex flex-column align-items-end' style='gap: 0.55rem;'>
       <div class='d-flex align-items-center justify-content-end flex-wrap' style='gap: 0.7rem;'>
         {#if clipRemoving}
-          <span class='clip-status-chip is-neutral'>Removing...</span>
+          <span class='ui-chip clip-status-chip'>Removing...</span>
         {:else if clipInstalling}
-          <span class='clip-status-chip is-neutral'>
+          <span class='ui-chip clip-status-chip'>
             {clipEngineProgress.state === 'installing' ? 'Verifying...' : `Downloading ${clipEngineProgress.percent || 0}%`}
           </span>
         {:else if settings.clipRecorderEnabled && clipEngineStatus.installed}
-          <span class='clip-status-chip is-ready'>Clip Maker Ready</span>
+          <span class='ui-chip ui-chip-tinted clip-status-chip' style='--chip-hue: var(--completed-color);'>Clip Maker Ready</span>
         {:else if settings.clipRecorderEnabled}
-          <span class='clip-status-chip is-warn'>Not downloaded</span>
+          <span class='ui-chip ui-chip-tinted clip-status-chip' style='--chip-hue: var(--warning-color);'>Not downloaded</span>
         {/if}
         <div class='custom-switch fit-content'>
           <input
@@ -1236,9 +1328,10 @@
                     {#if item.isCustom}
                       <button
                         type='button'
-                        class='ui-btn ui-btn-ghost ui-btn-sm text-muted font-size-11'
-                        style='--ui-btn-height: 2.2rem; --ui-btn-px: 0.5rem;'
-                        title='Reset to default ({item.defaultLabel})'
+                        class='ui-btn ui-btn-ghost ui-btn-sm'
+                        style='--ui-btn-height: 2.2rem; --ui-btn-px: 0.5rem; --ui-btn-font-size: 1.1rem;'
+                        use:hoverTip={`Reset to default (${item.defaultLabel})`}
+                        aria-label={`Reset ${item.desc} to ${item.defaultLabel}`}
                         on:click={() => handleResetSingleKeybind(item.id)}
                       >Reset</button>
                     {/if}
@@ -1287,8 +1380,8 @@
     align-items: center;
     min-height: var(--input-height, 3.2rem);
     padding: 0.5rem 0.9rem;
-    border: 1px solid hsla(var(--white-color-hsl), 0.1);
-    border-radius: 0.6rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
     background-color: var(--dark-color);
     color: var(--dm-input-text-color, hsl(var(--white-color-hsl)));
     font-size: 1.4rem;
@@ -1298,7 +1391,7 @@
     min-width: 0;
   }
   .path-box.unset {
-    color: hsla(var(--white-color-hsl), 0.42);
+    color: var(--ink-muted);
   }
   .below-path-bar {
     display: flex;
@@ -1317,13 +1410,13 @@
     position: relative;
     width: min(36rem, 100%);
     aspect-ratio: 16 / 9;
-    border-radius: 0.6rem;
+    border-radius: var(--media-radius, 0px);
     overflow: hidden;
     display: flex;
     align-items: flex-end;
     justify-content: center;
     padding: 0.9rem 1.2rem;
-    background: linear-gradient(180deg, #3c6ea8 0%, #7da7d9 48%, #2e3b4e 72%, #181c24 100%);
+    background: linear-gradient(180deg, hsl(212, 47%, 45%) 0%, hsl(212, 55%, 67%) 48%, hsl(216, 26%, 24%) 72%, hsl(220, 20%, 12%) 100%);
     border: 1px solid hsla(var(--white-color-hsl), 0.14);
     box-shadow: inset 0 -24px 36px hsla(var(--black-color-hsl), 0.35);
   }
@@ -1339,8 +1432,8 @@
     margin: 0 auto;
     width: fit-content;
     max-width: calc(100% - 2rem);
-    color: #fff;
-    font-weight: 700;
+    color: hsl(var(--white-color-hsl));
+    font-weight: 500;
     text-align: center;
     line-height: 1.3;
     padding: 0.25rem 0.65rem;
@@ -1349,31 +1442,12 @@
     transition: bottom 120ms ease;
   }
   .sub-preview-text.sub-preview-plain {
-    font-family: system-ui, -apple-system, sans-serif;
     letter-spacing: 0.01em;
   }
   .clip-status-chip {
-    display: inline-flex;
-    align-items: center;
     padding: 0.25rem 0.7rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
     font-size: 1.2rem;
-    font-weight: 600;
-    line-height: 1.2;
     font-variant-numeric: tabular-nums;
-  }
-  .clip-status-chip.is-neutral {
-    background: hsla(var(--white-color-hsl), 0.09);
-    color: hsla(var(--white-color-hsl), 0.86);
-  }
-  .clip-status-chip.is-ready {
-    background: hsla(var(--completed-hsl), 0.16);
-    color: var(--completed-color);
-  }
-  .clip-status-chip.is-warn {
-    background: hsla(var(--warning-color-hsl), 0.18);
-    color: var(--warning-color);
   }
   .clip-dl-bar {
     height: 0.55rem;
@@ -1384,7 +1458,7 @@
   .clip-dl-bar-fill {
     height: 100%;
     border-radius: 999px;
-    background: var(--tertiary-color);
+    background: hsl(var(--white-color-hsl));
     transition: width 160ms ease;
   }
   .settings-subrow {
@@ -1444,42 +1518,23 @@
     margin-left: auto;
   }
   .shader-tier-group {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0.3rem;
-    border-radius: var(--base-border-radius, 0.4rem);
     background: var(--dark-color-light);
+    --ui-seg-height: 2.6rem;
   }
   .shader-tier-btn {
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    padding: 0.4rem 0.9rem;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.68);
+    padding: 0 0.9rem;
     font-size: 1.2rem;
-    font-weight: 600;
-    line-height: 1.2;
-    cursor: pointer;
-    transition: background-color 0.14s ease, color 0.14s ease;
-  }
-  .shader-tier-btn:hover,
-  .shader-tier-btn:focus-visible {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .shader-tier-btn.active {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
   }
   :global(:root.phone:not(.tv)) .shader-tier-wrap {
     margin-left: 0;
     width: 100%;
     justify-content: space-between;
   }
+  :global(:root.phone:not(.tv)) .shader-tier-group {
+    --ui-seg-height: var(--phone-touch-min, 36px);
+  }
   :global(:root.phone:not(.tv)) .shader-tier-btn {
-    min-height: var(--phone-touch-min, 36px);
-    padding: 6px 12px;
+    padding: 0 12px;
     font-size: 13px;
   }
   @media (pointer: coarse) {
@@ -1518,10 +1573,16 @@
     text-align: center;
     transition: background-color 0.14s ease, color 0.14s ease;
   }
-  .kb-key-btn:hover, .kb-key-btn:focus-visible {
+  @media (hover: hover) {
+    .kb-key-btn:hover {
+      background: var(--gray-color-light);
+      color: hsl(var(--white-color-hsl));
+    }
+  }
+  :global(:root:not(.tv):not(.gamepad-nav)) .kb-key-btn:focus-visible {
     background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
-    outline: none;
+    box-shadow: inset 0 0 0 2px var(--white-color);
   }
   .kb-key-btn.kb-custom {
     background: hsla(var(--white-color-hsl), 0.14);
@@ -1544,38 +1605,21 @@
   }
   .sub-pos-reset {
     width: auto !important;
-    min-width: 5.2rem;
-    padding-inline: 1rem;
+    --ui-btn-min-width: 5.2rem;
+    --ui-btn-px: 1rem;
   }
   .shader-gpu-tag {
-    display: inline-flex;
-    align-items: center;
     padding: 3px 8px;
-    border-radius: var(--base-border-radius, 0.4rem);
     font-size: 11.5px;
-    font-weight: 600;
     line-height: 1.25;
   }
-  .gpu-tag-none {
-    background: hsla(var(--white-color-hsl), 0.07);
-    color: hsla(var(--white-color-hsl), 0.72);
-  }
-  .gpu-tag-light {
-    background: hsla(var(--completed-hsl), 0.16);
-    color: var(--completed-color);
-  }
-  .gpu-tag-medium {
-    background: hsla(var(--warning-color-hsl), 0.16);
-    color: var(--warning-color);
-  }
-  .gpu-tag-heavy {
-    background: hsla(var(--danger-fill-hsl), 0.18);
-    color: var(--danger-ink);
+  .shader-order {
+    font-variant-numeric: tabular-nums;
   }
   .shader-adv-switch :global(label) {
-    font-size: 12px !important;
-    line-height: 18px !important;
-    padding-left: 44px !important;
+    font-size: 1.3rem !important;
+    line-height: 1.4 !important;
+    padding-left: 4.4rem !important;
   }
   .custom-shader-row {
     border-radius: var(--base-border-radius, 0.4rem);

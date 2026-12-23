@@ -27,11 +27,11 @@
       </div>
     {/if}
     {#if states.length}
-      <div class='state-row d-flex flex-wrap' role='group' aria-label='Scene state'>
+      <div class='ui-seg state-row' role='group' aria-label='Scene state'>
         {#each states as s (s.id)}
           <button
             type='button'
-            class='state-chip'
+            class='ui-seg-btn state-chip'
             class:active={state === s.id}
             aria-pressed={state === s.id}
             on:click={() => onState(s.id)}
@@ -69,48 +69,16 @@
   .scene-hint {
     font-size: 1.22rem;
     line-height: 1.35;
-    color: hsla(var(--white-color-hsl), 0.52);
+    color: var(--ink-muted);
   }
   .state-row {
+    flex-wrap: wrap;
     gap: 0.4rem;
-    padding: 0.25rem;
-    border-radius: 0.6rem;
-    background: hsla(var(--white-color-hsl), 0.03);
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.06);
+    --ui-seg-height: 2.8rem;
   }
   .state-chip {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 2.8rem;
-    border: 0;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.72);
-    border-radius: var(--base-border-radius, 0.4rem);
     padding: 0 0.95rem;
     font-size: 1.2rem;
-    font-weight: 600;
-    line-height: 1;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background-color 0.12s ease, color 0.12s ease;
-  }
-  .state-chip:hover {
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: hsl(var(--white-color-hsl));
-  }
-  .state-chip.active {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .state-chip:focus:not(:focus-visible) {
-    outline: none;
-    box-shadow: none !important;
-  }
-  :global(:root:not(.tv):not(.gamepad-nav)) .state-chip:focus-visible {
-    outline: none;
-    box-shadow: inset 0 0 0 0.15rem var(--white-color) !important;
   }
   .min-h-0 {
     min-height: 0;
@@ -132,17 +100,14 @@
     -webkit-overflow-scrolling: touch;
     padding: 3px;
     gap: 4px;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
     background: var(--dark-color-light);
+    --ui-seg-height: var(--phone-touch-min, 36px);
   }
   :global(:root.phone:not(.tv)) .state-row::-webkit-scrollbar {
     display: none;
   }
   :global(:root.phone:not(.tv)) .state-chip {
     flex-shrink: 0;
-    white-space: nowrap;
-    height: 32px;
     padding: 0 10px;
     font-size: 12.5px;
   }

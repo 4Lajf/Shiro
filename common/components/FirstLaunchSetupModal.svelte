@@ -23,8 +23,9 @@
   } from 'lucide-svelte'
   import { registerBackOverlay } from '@/modules/navigation.js'
   import { settings } from '@/modules/settings.js'
-  import { setStyle } from '@/modules/themes.js'
+  import { setStyle, previewTheme } from '@/modules/themes.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { COMMON, ELECTRON, MPV, REMOTE_HOST, ANDROID } from '@/modules/bridge.js'
   import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
   import { temporaryFolder } from '@/modules/downloadFolder.js'
@@ -66,7 +67,6 @@
   import { dialogPortal as portal } from '@/modules/lib/dialogActions.js'
   import {
     SUBTITLE_LANGUAGE_OPTIONS,
-    RESOLUTION_OPTIONS,
     CHINESE_ANIME_OPTIONS,
     EXPOSE_OPTIONS,
     SERVER_MODE_OPTIONS,
@@ -123,7 +123,7 @@
     clearInterval(tickTimer)
     clearTimeout(copiedTimer)
     if (!kit && !themeSaved && initialDomTheme) {
-      document.documentElement.setAttribute('data-theme', initialDomTheme)
+      previewTheme(initialDomTheme)
     }
   })
 
@@ -132,9 +132,9 @@
   let chosenFolder = ''
   let chosenAutoGrab = false
   let chosenTitleLang = 'romaji'
+  let chosenLogoLang = 'japanese'
   let chosenAudioLang = 'jpn'
   let chosenSubLang = 'eng'
-  let chosenResolution = '1080'
   let chosenChineseAnime = 'all'
   let chosenTheme = 'default-dark'
   let loginItemSupported = false
@@ -190,12 +190,13 @@
   let appliedKitRef = null
 
   $: isKit = !!kit
-  $: supportsHost = kit ? (kit.supportsHost ?? (kit.showFolderRow ?? true)) : (REMOTE_HOST.supported && !SUPPORTS.isAndroid)
+  $: supportsHost = kit ? (kit.supportsHost ?? (kit.showFolderRow ?? true)) : (REMOTE_HOST.supported && !SUPPORTS.isAndroid && !SUPPORTS.isWebOS)
   $: showTitleLangRow = kit ? (kit.showTitleLangRow ?? true) : !Helper.isAniAuth()
+  $: showLogoLangRow = kit ? (kit.showLogoLangRow ?? (kit.showFolderRow ?? true)) : !$phoneLayout
   $: showFolderRow = kit ? (kit.showFolderRow ?? true) : !SUPPORTS.isTV
   $: showAutoGrabRow = kit ? (kit.showAutoGrabRow ?? true) : KEEPS_DOWNLOAD_RECORDS
-  $: showStartupRow = kit ? (kit.showStartupRow ?? (kit.showFolderRow ?? true)) : (!SUPPORTS.isAndroid && loginItemSupported)
-  $: showClipRecorderRow = kit ? (kit.showClipRecorderRow ?? (kit.showFolderRow ?? true)) : !SUPPORTS.isAndroid
+  $: showStartupRow = kit ? (kit.showStartupRow ?? (kit.showFolderRow ?? true)) : (!SUPPORTS.isAndroid && !SUPPORTS.isWebOS && loginItemSupported)
+  $: showClipRecorderRow = kit ? (kit.showClipRecorderRow ?? (kit.showFolderRow ?? true)) : (!SUPPORTS.isAndroid && !SUPPORTS.isWebOS)
   $: tempFolderPath = kit ? (kit.temporaryFolder ?? null) : $temporaryFolder
   $: host = kit ? (kit.hostStatus || null) : $remoteHostStatus
   $: clientState = $remoteServerState
@@ -222,7 +223,7 @@
     {
       id: 'viewing',
       label: 'Viewing',
-      railSub: 'Language & quality',
+      railSub: 'Languages & content',
       title: 'Viewing preferences',
       subtitle: ''
     },
@@ -260,7 +261,7 @@
               label: 'Media server',
               railSub: host?.config?.enabled ? 'Sharing active' : 'Host on this PC',
               title: 'Home media server',
-              subtitle: 'Share this PC library so your TV, phone, or browser can stream and send downloads.',
+              subtitle: '',
               advanced: true
             },
             {
@@ -308,11 +309,9 @@
     chosenFolder = String(s.torrentPathNew || '').trim()
     chosenAutoGrab = !!seasonal?.autoGrab
     chosenTitleLang = s.titleLang === 'english' ? 'english' : 'romaji'
+    chosenLogoLang = s.logoLang === 'english' ? 'english' : 'japanese'
     chosenAudioLang = s.audioLanguage === 'eng' ? 'eng' : 'jpn'
     chosenSubLang = typeof s.subtitleLanguage === 'string' ? s.subtitleLanguage : 'eng'
-    chosenResolution = ['2160', '1080', '720', ''].includes(seasonal?.resolution)
-      ? seasonal.resolution
-      : (['2160', '1080', '720', ''].includes(s.rssQuality) ? s.rssQuality : '1080')
     chosenChineseAnime = ['all', 'popular', 'hide'].includes(s.chineseAnime) ? s.chineseAnime : 'all'
     chosenTheme = s.presetTheme === 'default-amoled' ? 'default-amoled' : 'default-dark'
     chosenClipRecorder = !!s.clipRecorderEnabled
@@ -388,9 +387,9 @@
     chosenFolder = String(fixture.chosenFolder || '').trim()
     chosenAutoGrab = !!fixture.chosenAutoGrab
     chosenTitleLang = fixture.chosenTitleLang || 'romaji'
+    chosenLogoLang = fixture.chosenLogoLang === 'english' ? 'english' : 'japanese'
     chosenAudioLang = fixture.chosenAudioLang || 'jpn'
     chosenSubLang = fixture.chosenSubLang ?? 'eng'
-    chosenResolution = fixture.chosenResolution ?? '1080'
     chosenChineseAnime = fixture.chosenChineseAnime || 'all'
     chosenTheme = fixture.chosenTheme || 'default-dark'
     chosenOpenAtLogin = !!fixture.chosenOpenAtLogin
@@ -451,9 +450,9 @@
       folder: chosenFolder,
       autoGrab: chosenAutoGrab,
       titleLang: chosenTitleLang,
+      logoLang: chosenLogoLang,
       audioLanguage: chosenAudioLang,
       subtitleLanguage: chosenSubLang,
-      resolution: chosenResolution,
       chineseAnime: chosenChineseAnime,
       presetTheme: chosenTheme,
       openAtLogin: chosenOpenAtLogin,
@@ -522,7 +521,7 @@
   function selectTheme (next) {
     chosenTheme = next
     if (!kit) {
-      document.documentElement.setAttribute('data-theme', next)
+      previewTheme(next)
     }
     kit?.onAction?.(currentSnapshot('presetTheme'))
   }
@@ -808,12 +807,12 @@
     }
     open = false
     if (preview) {
-      if (initialDomTheme) document.documentElement.setAttribute('data-theme', initialDomTheme)
+      if (initialDomTheme) previewTheme(initialDomTheme)
       onClose?.()
       return
     }
     if (action !== 'save') {
-      if (initialDomTheme) document.documentElement.setAttribute('data-theme', initialDomTheme)
+      if (initialDomTheme) previewTheme(initialDomTheme)
       if (isRelaunch) {
         isRelaunch = false
         return
@@ -843,9 +842,9 @@
       autoGrab: chosenAutoGrab,
       downloadFolder: chosenFolder,
       titleLang: showTitleLangRow ? chosenTitleLang : undefined,
+      logoLang: showLogoLangRow ? chosenLogoLang : undefined,
       audioLanguage: chosenAudioLang,
       subtitleLanguage: chosenSubLang,
-      resolution: chosenResolution,
       chineseAnime: chosenChineseAnime,
       presetTheme: chosenTheme,
       clipRecorderEnabled: showClipRecorderRow ? chosenClipRecorder : undefined,
@@ -889,13 +888,13 @@
     }
     if (action === 'save' && showClipRecorderRow && chosenClipRecorder && !settings.value?.clipRecorderInstalled) {
       toast.message('Downloading Clip Maker add-on...', {
-        description: 'Shiru will keep it updated automatically. You can turn it off anytime in Settings > Player.'
+        description: 'Shiru will keep it updated automatically. You can turn it off anytime in Settings → Player.'
       })
       MPV.installClipEngine().then((res) => {
         if (res?.ok) {
           toast.success('Clip Maker ready', { description: 'Press R while watching to record MP4 clips or GIFs.' })
         } else if (!res?.cancelled) {
-          toast.error('Could not download Clip Maker add-on', { description: res?.error || 'Try again from Settings > Player.' })
+          toast.error('Could not download Clip Maker add-on', { description: res?.error || 'Try again from Settings → Player.' })
         }
       }).catch(() => {})
     }
@@ -936,8 +935,8 @@
 <svelte:window on:keydown|capture={onKey} />
 
 {#if open}
-  <div class='setup-layer' class:is-kit={isKit} data-theme-preview={chosenTheme} use:portal={!isKit}>
-    <div class='setup-scrim' aria-hidden='true' in:scrimFade|global={{ duration: isKit ? 0 : 180 }} out:scrimFade|global={{ duration: isKit ? 0 : 140 }}></div>
+  <div class='setup-layer modal show' class:is-kit={isKit} data-theme-preview={chosenTheme} use:portal={!isKit}>
+    <div class='ui-scrim setup-scrim' aria-hidden='true' in:scrimFade|global={{ duration: isKit ? 0 : 180 }} out:scrimFade|global={{ duration: isKit ? 0 : 140 }}></div>
     <div class='setup-dialog' role='dialog' aria-modal='true' aria-label={isRelaunch ? 'Shiru Setup' : 'Welcome to Shiru'} in:modalPop|global={{ duration: isKit ? 0 : 210 }} out:modalPop|global={{ duration: isKit ? 0 : 150, out: true }}>
       <aside class='setup-rail'>
         <div class='setup-brand'>
@@ -977,9 +976,11 @@
           {/each}
         </nav>
 
-        <div class='setup-rail-foot'>
-          <span class='setup-hint'>Re-launch anytime from Settings &gt; App.</span>
-        </div>
+        {#if !isRelaunch}
+          <div class='setup-rail-foot'>
+            <span class='setup-hint'>Re-launch anytime from Settings → App.</span>
+          </div>
+        {/if}
       </aside>
 
       <div class='setup-main'>
@@ -1004,22 +1005,48 @@
                   <div class='setup-row-text'>
                     <div class='setup-row-title'>Title language</div>
                   </div>
-                  <div class='setup-seg setup-seg-fill' role='radiogroup' aria-label='Title language'>
-                    <button data-focus-tier='pill'
+                  <div class='ui-seg setup-seg setup-seg-fill' role='radiogroup' aria-label='Title language'>
+                    <button
                       type='button'
                       role='radio'
                       aria-checked={chosenTitleLang === 'romaji'}
-                      class='seg-opt'
+                      class='ui-seg-btn seg-opt'
                       class:active={chosenTitleLang === 'romaji'}
                       on:click={() => { chosenTitleLang = 'romaji'; kit?.onAction?.(currentSnapshot('titleLang')) }}
                     >Romaji</button>
-                    <button data-focus-tier='pill'
+                    <button
                       type='button'
                       role='radio'
                       aria-checked={chosenTitleLang === 'english'}
-                      class='seg-opt'
+                      class='ui-seg-btn seg-opt'
                       class:active={chosenTitleLang === 'english'}
                       on:click={() => { chosenTitleLang = 'english'; kit?.onAction?.(currentSnapshot('titleLang')) }}
+                    >English</button>
+                  </div>
+                </div>
+              {/if}
+
+              {#if showLogoLangRow}
+                <div class='setup-tile'>
+                  <div class='setup-row-text'>
+                    <div class='setup-row-title'>Logo language</div>
+                  </div>
+                  <div class='ui-seg setup-seg setup-seg-fill' role='radiogroup' aria-label='Logo language'>
+                    <button
+                      type='button'
+                      role='radio'
+                      aria-checked={chosenLogoLang === 'japanese'}
+                      class='ui-seg-btn seg-opt'
+                      class:active={chosenLogoLang === 'japanese'}
+                      on:click={() => { chosenLogoLang = 'japanese'; kit?.onAction?.(currentSnapshot('logoLang')) }}
+                    >Japanese</button>
+                    <button
+                      type='button'
+                      role='radio'
+                      aria-checked={chosenLogoLang === 'english'}
+                      class='ui-seg-btn seg-opt'
+                      class:active={chosenLogoLang === 'english'}
+                      on:click={() => { chosenLogoLang = 'english'; kit?.onAction?.(currentSnapshot('logoLang')) }}
                     >English</button>
                   </div>
                 </div>
@@ -1029,27 +1056,27 @@
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Preferred audio</div>
                 </div>
-                <div class='setup-seg setup-seg-fill' role='radiogroup' aria-label='Preferred audio'>
-                  <button data-focus-tier='pill'
+                <div class='ui-seg setup-seg setup-seg-fill' role='radiogroup' aria-label='Preferred audio'>
+                  <button
                     type='button'
                     role='radio'
                     aria-checked={chosenAudioLang === 'jpn'}
-                    class='seg-opt'
+                    class='ui-seg-btn seg-opt'
                     class:active={chosenAudioLang === 'jpn'}
                     on:click={() => { chosenAudioLang = 'jpn'; kit?.onAction?.(currentSnapshot('audioLanguage')) }}
                   >Japanese</button>
-                  <button data-focus-tier='pill'
+                  <button
                     type='button'
                     role='radio'
                     aria-checked={chosenAudioLang === 'eng'}
-                    class='seg-opt'
+                    class='ui-seg-btn seg-opt'
                     class:active={chosenAudioLang === 'eng'}
                     on:click={() => { chosenAudioLang = 'eng'; kit?.onAction?.(currentSnapshot('audioLanguage')) }}
                   >English</button>
                 </div>
               </div>
 
-              <div class='setup-tile'>
+              <div class='setup-tile' class:setup-tile-span={showTitleLangRow !== showLogoLangRow}>
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Subtitle language</div>
                 </div>
@@ -1065,36 +1092,18 @@
                 </div>
               </div>
 
-              <div class='setup-tile' class:setup-tile-span={!showTitleLangRow}>
-                <div class='setup-row-text'>
-                  <div class='setup-row-title'>Preferred resolution</div>
-                </div>
-                <div class='setup-seg setup-seg-fill' role='radiogroup' aria-label='Preferred resolution'>
-                  {#each RESOLUTION_OPTIONS as opt (opt.value)}
-                    <button data-focus-tier='pill'
-                      type='button'
-                      role='radio'
-                      aria-checked={chosenResolution === opt.value}
-                      class='seg-opt seg-opt-compact'
-                      class:active={chosenResolution === opt.value}
-                      on:click={() => { chosenResolution = opt.value; kit?.onAction?.(currentSnapshot('resolution')) }}
-                    >{opt.label}</button>
-                  {/each}
-                </div>
-              </div>
-
               <div class='setup-tile setup-tile-span'>
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Chinese anime</div>
-                  <div class='setup-row-desc'>Popular only hides mass-produced 3D CGI and niche Chinese shows from the home screen while keeping hits like Link Click, To Be Hero X, and False Memory.</div>
+                  <div class='setup-row-desc'>Popular only hides smaller releases from the home screen while keeping widely followed shows. Shows on your list, Schedule, and Search are unaffected.</div>
                 </div>
-                <div class='setup-seg setup-seg-fill' role='radiogroup' aria-label='Chinese anime'>
+                <div class='ui-seg setup-seg setup-seg-fill' role='radiogroup' aria-label='Chinese anime'>
                   {#each CHINESE_ANIME_OPTIONS as opt (opt.value)}
-                    <button data-focus-tier='pill'
+                    <button
                       type='button'
                       role='radio'
                       aria-checked={chosenChineseAnime === opt.value}
-                      class='seg-opt seg-opt-compact'
+                      class='ui-seg-btn seg-opt seg-opt-compact'
                       class:active={chosenChineseAnime === opt.value}
                       on:click={() => { chosenChineseAnime = opt.value; kit?.onAction?.(currentSnapshot('chineseAnime')) }}
                     >{opt.label}</button>
@@ -1116,9 +1125,9 @@
                       </div>
                     {/if}
                   </div>
-                  <button data-focus-tier='pill'
+                  <button
                     type='button'
-                    class='setup-folder-btn'
+                    class='ui-btn ui-btn-quiet setup-folder-btn'
                     disabled={pickingFolder}
                     on:click={chooseFolder}
                   >
@@ -1134,20 +1143,20 @@
                     <div class='setup-row-title'>Automatic downloads</div>
                     <div class='setup-row-desc'>Automatically grab new episodes for shows on your Watching list.</div>
                   </div>
-                  <div class='setup-seg' role='radiogroup' aria-label='Automatic downloads'>
-                    <button data-focus-tier='pill'
+                  <div class='ui-seg setup-seg' role='radiogroup' aria-label='Automatic downloads'>
+                    <button
                       type='button'
                       role='radio'
                       aria-checked={!chosenAutoGrab}
-                      class='seg-opt'
+                      class='ui-seg-btn seg-opt'
                       class:active={!chosenAutoGrab}
                       on:click={() => setAutoGrab(false)}
                     >Off</button>
-                    <button data-focus-tier='pill'
+                    <button
                       type='button'
                       role='radio'
                       aria-checked={chosenAutoGrab}
-                      class='seg-opt'
+                      class='ui-seg-btn seg-opt'
                       class:active={chosenAutoGrab}
                       on:click={() => setAutoGrab(true)}
                     >On</button>
@@ -1161,23 +1170,23 @@
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Theme</div>
                 </div>
-                <div class='setup-seg' role='radiogroup' aria-label='Theme'>
-                  <button data-focus-tier='pill'
+                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Theme'>
+                  <button
                     type='button'
                     role='radio'
                     aria-checked={chosenTheme === 'default-dark'}
-                    class='seg-opt seg-opt-theme'
+                    class='ui-seg-btn seg-opt seg-opt-theme'
                     class:active={chosenTheme === 'default-dark'}
                     on:click={() => selectTheme('default-dark')}
                   >
                     <span class='theme-dot theme-dot-dark' aria-hidden='true'></span>
                     <span>Dark</span>
                   </button>
-                  <button data-focus-tier='pill'
+                  <button
                     type='button'
                     role='radio'
                     aria-checked={chosenTheme === 'default-amoled'}
-                    class='seg-opt seg-opt-theme'
+                    class='ui-seg-btn seg-opt seg-opt-theme'
                     class:active={chosenTheme === 'default-amoled'}
                     on:click={() => selectTheme('default-amoled')}
                   >
@@ -1194,20 +1203,20 @@
                       <div class='setup-row-title'>Launch on system startup</div>
                       <div class='setup-row-desc'>Start Shiru when you sign in so your TV and phone can always stream from this PC.</div>
                     </div>
-                    <div class='setup-seg' role='radiogroup' aria-label='Launch on system startup'>
-                      <button data-focus-tier='pill'
+                    <div class='ui-seg setup-seg' role='radiogroup' aria-label='Launch on system startup'>
+                      <button
                         type='button'
                         role='radio'
                         aria-checked={!chosenOpenAtLogin}
-                        class='seg-opt'
+                        class='ui-seg-btn seg-opt'
                         class:active={!chosenOpenAtLogin}
                         on:click={() => setOpenAtLogin(false)}
                       >Off</button>
-                      <button data-focus-tier='pill'
+                      <button
                         type='button'
                         role='radio'
                         aria-checked={chosenOpenAtLogin}
-                        class='seg-opt'
+                        class='ui-seg-btn seg-opt'
                         class:active={chosenOpenAtLogin}
                         on:click={() => setOpenAtLogin(true)}
                       >On</button>
@@ -1219,20 +1228,20 @@
                       <div class='setup-row-text'>
                         <div class='setup-row-title'>Start minimized to system tray</div>
                       </div>
-                      <div class='setup-seg' role='radiogroup' aria-label='Start minimized to system tray'>
-                        <button data-focus-tier='pill'
+                      <div class='ui-seg setup-seg' role='radiogroup' aria-label='Start minimized to system tray'>
+                        <button
                           type='button'
                           role='radio'
                           aria-checked={!chosenStartMinimized}
-                          class='seg-opt'
+                          class='ui-seg-btn seg-opt'
                           class:active={!chosenStartMinimized}
                           on:click={() => setStartMinimized(false)}
                         >Off</button>
-                        <button data-focus-tier='pill'
+                        <button
                           type='button'
                           role='radio'
                           aria-checked={chosenStartMinimized}
-                          class='seg-opt'
+                          class='ui-seg-btn seg-opt'
                           class:active={chosenStartMinimized}
                           on:click={() => setStartMinimized(true)}
                         >On</button>
@@ -1248,20 +1257,20 @@
                     <div class='setup-row-title'>Record anime clips &amp; GIFs</div>
                     <div class='setup-row-desc'>Save MP4 clips and GIFs from the player. Automatically installs and updates the ~45 MB Clip Maker add-on while enabled.</div>
                   </div>
-                  <div class='setup-seg' role='radiogroup' aria-label='Record anime clips and GIFs'>
-                    <button data-focus-tier='pill'
+                  <div class='ui-seg setup-seg' role='radiogroup' aria-label='Record anime clips and GIFs'>
+                    <button
                       type='button'
                       role='radio'
                       aria-checked={!chosenClipRecorder}
-                      class='seg-opt'
+                      class='ui-seg-btn seg-opt'
                       class:active={!chosenClipRecorder}
                       on:click={() => setClipRecorder(false)}
                     >Off</button>
-                    <button data-focus-tier='pill'
+                    <button
                       type='button'
                       role='radio'
                       aria-checked={chosenClipRecorder}
-                      class='seg-opt'
+                      class='ui-seg-btn seg-opt'
                       class:active={chosenClipRecorder}
                       on:click={() => setClipRecorder(true)}
                     >On</button>
@@ -1314,21 +1323,21 @@
                     <div class='setup-row-title'>Share library with TV &amp; phone</div>
                     <div class='setup-row-desc'>Let your TV, phone, or browser stream episodes saved on this PC and send new downloads here.</div>
                   </div>
-                  <div class='setup-seg' role='radiogroup' aria-label='Share library with TV and phone'>
-                    <button data-focus-tier='pill'
+                  <div class='ui-seg setup-seg' role='radiogroup' aria-label='Share library with TV and phone'>
+                    <button
                       type='button'
                       role='radio'
                       aria-checked={!host?.config?.enabled}
-                      class='seg-opt'
+                      class='ui-seg-btn seg-opt'
                       class:active={!host?.config?.enabled}
                       disabled={hostBusy}
                       on:click={() => toggleHost(false)}
                     >Off</button>
-                    <button data-focus-tier='pill'
+                    <button
                       type='button'
                       role='radio'
                       aria-checked={!!host?.config?.enabled}
-                      class='seg-opt'
+                      class='ui-seg-btn seg-opt'
                       class:active={!!host?.config?.enabled}
                       disabled={hostBusy}
                       on:click={() => toggleHost(true)}
@@ -1361,7 +1370,7 @@
                     <div class='setup-inline-inputs'>
                       <input
                         type='text'
-                        class='setup-input setup-input-name'
+                        class='ui-input setup-input setup-input-name'
                         placeholder='Shiru PC'
                         bind:value={hostName}
                         on:blur={applyHostConfig}
@@ -1372,7 +1381,7 @@
                         max={65535}
                         class='form-control text-right bg-dark setup-port-input'
                       />
-                      <button data-focus-tier='pill' type='button' class='setup-folder-btn' disabled={hostBusy} on:click={applyHostConfig}>Apply</button>
+                      <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' disabled={hostBusy} on:click={applyHostConfig}>Apply</button>
                     </div>
                   </div>
 
@@ -1381,9 +1390,9 @@
                       <div class='setup-row-title'>Allow paired devices to delete episodes</div>
                       <div class='setup-row-desc'>Let your TV or phone clean up watched episode files stored on this PC.</div>
                     </div>
-                    <div class='setup-seg' role='radiogroup' aria-label='Allow paired devices to delete episodes'>
-                      <button data-focus-tier='pill' type='button' role='radio' aria-checked={!hostAllowDelete} class='seg-opt' class:active={!hostAllowDelete} disabled={hostBusy} on:click={() => toggleAllowDelete(false)}>Off</button>
-                      <button data-focus-tier='pill' type='button' role='radio' aria-checked={hostAllowDelete} class='seg-opt' class:active={hostAllowDelete} disabled={hostBusy} on:click={() => toggleAllowDelete(true)}>On</button>
+                    <div class='ui-seg setup-seg' role='radiogroup' aria-label='Allow paired devices to delete episodes'>
+                      <button type='button' role='radio' aria-checked={!hostAllowDelete} class='ui-seg-btn seg-opt' class:active={!hostAllowDelete} disabled={hostBusy} on:click={() => toggleAllowDelete(false)}>Off</button>
+                      <button type='button' role='radio' aria-checked={hostAllowDelete} class='ui-seg-btn seg-opt' class:active={hostAllowDelete} disabled={hostBusy} on:click={() => toggleAllowDelete(true)}>On</button>
                     </div>
                   </div>
                 {/if}
@@ -1398,7 +1407,7 @@
                         <div class='setup-addr-row'>
                           <span class='setup-pill'>LAN</span>
                           <code class='setup-code'>{host.lanUrl}</code>
-                          <button type='button' class='setup-mini-btn' on:click={() => markCopied('lan', host.lanUrl, 'LAN address')}>
+                          <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon setup-mini-btn' aria-label='Copy LAN address' on:click={() => markCopied('lan', host.lanUrl, 'LAN address')}>
                             {#if copiedKey === 'lan'}<Check size='1.3rem' />{:else}<Copy size='1.3rem' />{/if}
                           </button>
                         </div>
@@ -1407,7 +1416,7 @@
                         <div class='setup-addr-row'>
                           <span class='setup-pill'>Tailscale</span>
                           <code class='setup-code'>{host.tailscaleUrl}</code>
-                          <button type='button' class='setup-mini-btn' on:click={() => markCopied('ts', host.tailscaleUrl, 'Tailscale address')}>
+                          <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon setup-mini-btn' aria-label='Copy Tailscale address' on:click={() => markCopied('ts', host.tailscaleUrl, 'Tailscale address')}>
                             {#if copiedKey === 'ts'}<Check size='1.3rem' />{:else}<Copy size='1.3rem' />{/if}
                           </button>
                         </div>
@@ -1431,7 +1440,7 @@
                       {/if}
                     </div>
                   </div>
-                  <button data-focus-tier='pill' type='button' class='setup-folder-btn' disabled={hostBusy || !host?.running} on:click={showNewPairingCode}>
+                  <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' disabled={hostBusy || !host?.running} on:click={showNewPairingCode}>
                     <Tv size='1.45rem' />
                     <span>{formattedPairingCode ? 'New code' : 'Show pairing code'}</span>
                   </button>
@@ -1445,11 +1454,11 @@
                     <div class='setup-row-text'>
                       <div class='setup-code-row'>
                         <span class='setup-pair-code'>{formattedPairingCode}</span>
-                        <span class='setup-row-desc'>Expires in {Math.floor(pairRemainingSec / 60)}:{String(pairRemainingSec % 60).padStart(2, '0')}</span>
+                        <span class='setup-row-desc setup-tabular'>Expires in {Math.floor(pairRemainingSec / 60)}:{String(pairRemainingSec % 60).padStart(2, '0')}</span>
                       </div>
                       <div class='setup-row-desc'>Scan with Shiru on your phone, or type this 6-digit code on your Android TV.</div>
                       {#if pairingUri}
-                        <button data-focus-tier='pill' type='button' class='setup-folder-btn mt-8' on:click={() => markCopied('pairUri', pairingUri, 'pairing link')}>
+                        <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn mt-8' on:click={() => markCopied('pairUri', pairingUri, 'pairing link')}>
                           {#if copiedKey === 'pairUri'}<Check size='1.4rem' />{:else}<Copy size='1.4rem' />{/if}
                           <span>Copy pairing link</span>
                         </button>
@@ -1467,7 +1476,7 @@
                       {clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim()) ? `Configured for ${clientUrl || 'remote server'}.` : 'Optional: connect this PC to another Shiru PC, Jellyfin, Emby, Plex, or WebDAV server.'}
                     </div>
                   </div>
-                  <button data-focus-tier='pill' type='button' class='setup-folder-btn' on:click={() => { showConnectOtherOnPc = !showConnectOtherOnPc }}>
+                  <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' on:click={() => { showConnectOtherOnPc = !showConnectOtherOnPc }}>
                     <Link2 size='1.4rem' />
                     <span>{showConnectOtherOnPc ? 'Hide' : (clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim()) ? 'Manage' : 'Add server')}</span>
                   </button>
@@ -1476,7 +1485,7 @@
                 {#if showConnectOtherOnPc}
                   <div class='setup-card-group-row setup-subrow setup-connect-panel'>
                     <div class='setup-connect-actions'>
-                      <button data-focus-tier='pill' type='button' class='setup-folder-btn' disabled={discoveringBusy} on:click={handleDiscover}>
+                      <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' disabled={discoveringBusy} on:click={handleDiscover}>
                         <Wifi size='1.45rem' />
                         <span>{discoveringBusy ? 'Searching…' : 'Discover on Wi-Fi'}</span>
                       </button>
@@ -1492,7 +1501,7 @@
                       {#if discoveredServers.length}
                         <div class='setup-discovered-list'>
                           {#each discoveredServers as srv (srv.url)}
-                            <button type='button' class='setup-disc-chip' on:click={() => pickDiscoveredServer(srv)}>
+                            <button type='button' class='ui-tab setup-disc-chip' on:click={() => pickDiscoveredServer(srv)}>
                               <span>{srv.serverName || srv.url}</span>
                             </button>
                           {/each}
@@ -1500,29 +1509,29 @@
                       {/if}
                     </div>
                     <div class='setup-connect-fields'>
-                      <input type='url' class='setup-input' placeholder={clientMode === 'jellyfin' || clientMode === 'emby' ? 'http://192.168.1.50:8096' : clientMode === 'plex' ? 'http://192.168.1.50:32400' : clientMode === 'webdav' ? 'http://192.168.1.50:5005/anime' : 'http://192.168.1.50:8789'} bind:value={clientUrl} />
-                      <button data-focus-tier='pill' type='button' class='setup-folder-btn' disabled={detectingServerBusy || !clientUrl.trim()} on:click={handleAutoDetectServer}>
+                      <input type='url' class='ui-input setup-input' placeholder={clientMode === 'jellyfin' || clientMode === 'emby' ? 'http://192.168.1.50:8096' : clientMode === 'plex' ? 'http://192.168.1.50:32400' : clientMode === 'webdav' ? 'http://192.168.1.50:5005/anime' : 'http://192.168.1.50:8789'} bind:value={clientUrl} />
+                      <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' disabled={detectingServerBusy || !clientUrl.trim()} on:click={handleAutoDetectServer}>
                         <span>{detectingServerBusy ? 'Detecting…' : 'Auto-detect'}</span>
                       </button>
                       {#if clientMode === 'pc'}
-                        <input type='text' class='setup-input setup-input-code' placeholder='6-digit code' inputmode='numeric' maxlength='7' bind:value={pairingCodeInput} />
-                        <button data-focus-tier='pill' type='button' class='setup-folder-btn' disabled={pairingBusy || !clientUrl || !pairingCodeInput.trim()} on:click={handlePairServer}>
+                        <input type='text' class='ui-input setup-input setup-input-code' placeholder='6-digit code' inputmode='numeric' maxlength='7' bind:value={pairingCodeInput} />
+                        <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' disabled={pairingBusy || !clientUrl || !pairingCodeInput.trim()} on:click={handlePairServer}>
                           <span>{pairingBusy ? 'Pairing…' : 'Pair'}</span>
                         </button>
                       {:else if clientMode === 'jellyfin' || clientMode === 'emby'}
-                        <input type='text' class='setup-input' placeholder='Username' bind:value={clientUsername} />
-                        <input type='password' class='setup-input' placeholder='Password' bind:value={clientPassword} />
-                        <button data-focus-tier='pill' type='button' class='setup-folder-btn' disabled={signingInServerBusy || !clientUrl || !clientUsername.trim()} on:click={handleWizardJellyfinSignIn}>
+                        <input type='text' class='ui-input setup-input' placeholder='Username' bind:value={clientUsername} />
+                        <input type='password' class='ui-input setup-input' placeholder='Password' bind:value={clientPassword} />
+                        <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' disabled={signingInServerBusy || !clientUrl || !clientUsername.trim()} on:click={handleWizardJellyfinSignIn}>
                           <span>{signingInServerBusy ? 'Signing in…' : 'Sign in'}</span>
                         </button>
                       {:else if modeSupportsBasicAuth(clientMode)}
-                        <input type='text' class='setup-input' placeholder='Username (optional)' bind:value={clientUsername} />
-                        <input type='password' class='setup-input' placeholder='Password (optional)' bind:value={clientPassword} />
+                        <input type='text' class='ui-input setup-input' placeholder='Username (optional)' bind:value={clientUsername} />
+                        <input type='password' class='ui-input setup-input' placeholder='Password (optional)' bind:value={clientPassword} />
                       {:else}
-                        <input type='password' class='setup-input' placeholder={clientMode === 'plex' ? 'X-Plex-Token' : 'Access token'} bind:value={clientToken} />
+                        <input type='password' class='ui-input setup-input' placeholder={clientMode === 'plex' ? 'Plex token' : 'Access token'} bind:value={clientToken} />
                       {/if}
                       {#if clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim())}
-                        <button data-focus-tier='pill' type='button' class='setup-folder-btn' disabled={testingBusy} on:click={handleTestServer}>
+                        <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' disabled={testingBusy} on:click={handleTestServer}>
                           <RefreshCw size='1.35rem' />
                           <span>{testingBusy ? 'Testing…' : 'Test connection'}</span>
                         </button>
@@ -1539,9 +1548,9 @@
                   <div class='setup-row-title'>Sync settings across paired devices</div>
                   <div class='setup-row-desc'>Keep viewing languages, quality, player preferences, and theme synced across every paired device that enables this. Local folders and passwords never sync.</div>
                 </div>
-                <div class='setup-seg' role='radiogroup' aria-label='Sync settings across paired devices'>
-                  <button data-focus-tier='pill' type='button' role='radio' aria-checked={!chosenSyncSettings} class='seg-opt' class:active={!chosenSyncSettings} on:click={() => { chosenSyncSettings = false }}>Off</button>
-                  <button data-focus-tier='pill' type='button' role='radio' aria-checked={chosenSyncSettings} class='seg-opt' class:active={chosenSyncSettings} on:click={() => { chosenSyncSettings = true }}>On</button>
+                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Sync settings across paired devices'>
+                  <button type='button' role='radio' aria-checked={!chosenSyncSettings} class='ui-seg-btn seg-opt' class:active={!chosenSyncSettings} on:click={() => { chosenSyncSettings = false }}>Off</button>
+                  <button type='button' role='radio' aria-checked={chosenSyncSettings} class='ui-seg-btn seg-opt' class:active={chosenSyncSettings} on:click={() => { chosenSyncSettings = true }}>On</button>
                 </div>
               </div>
 
@@ -1550,9 +1559,9 @@
                   <div class='setup-row-title'>Sync library &amp; watch progress</div>
                   <div class='setup-row-desc'>Keep offline library lists, episode progress timestamps, and notes synced with paired devices.</div>
                 </div>
-                <div class='setup-seg' role='radiogroup' aria-label='Sync library and watch progress'>
-                  <button data-focus-tier='pill' type='button' role='radio' aria-checked={!chosenSyncProfile} class='seg-opt' class:active={!chosenSyncProfile} on:click={() => { chosenSyncProfile = false }}>Off</button>
-                  <button data-focus-tier='pill' type='button' role='radio' aria-checked={chosenSyncProfile} class='seg-opt' class:active={chosenSyncProfile} on:click={() => { chosenSyncProfile = true }}>On</button>
+                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Sync library and watch progress'>
+                  <button type='button' role='radio' aria-checked={!chosenSyncProfile} class='ui-seg-btn seg-opt' class:active={!chosenSyncProfile} on:click={() => { chosenSyncProfile = false }}>Off</button>
+                  <button type='button' role='radio' aria-checked={chosenSyncProfile} class='ui-seg-btn seg-opt' class:active={chosenSyncProfile} on:click={() => { chosenSyncProfile = true }}>On</button>
                 </div>
               </div>
 
@@ -1561,9 +1570,9 @@
                   <div class='setup-row-title'>Local network library sync</div>
                   <div class='setup-row-desc'>Automatically sync your on-device library and progress with other Shiru devices on the same Wi-Fi without manual pairing.</div>
                 </div>
-                <div class='setup-seg' role='radiogroup' aria-label='Local network library sync'>
-                  <button data-focus-tier='pill' type='button' role='radio' aria-checked={!chosenLanLibrarySync} class='seg-opt' class:active={!chosenLanLibrarySync} on:click={() => { chosenLanLibrarySync = false }}>Off</button>
-                  <button data-focus-tier='pill' type='button' role='radio' aria-checked={chosenLanLibrarySync} class='seg-opt' class:active={chosenLanLibrarySync} on:click={() => { chosenLanLibrarySync = true }}>On</button>
+                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Local network library sync'>
+                  <button type='button' role='radio' aria-checked={!chosenLanLibrarySync} class='ui-seg-btn seg-opt' class:active={!chosenLanLibrarySync} on:click={() => { chosenLanLibrarySync = false }}>Off</button>
+                  <button type='button' role='radio' aria-checked={chosenLanLibrarySync} class='ui-seg-btn seg-opt' class:active={chosenLanLibrarySync} on:click={() => { chosenLanLibrarySync = true }}>On</button>
                 </div>
               </div>
 
@@ -1581,16 +1590,16 @@
                   </div>
                   <div class='setup-inline-actions'>
                     {#if wolStatus?.canAutoConfigure && !wolStatus?.osReady}
-                      <button data-focus-tier='pill' type='button' class='setup-folder-btn' disabled={wolBusy} on:click={handleAutoConfigureWol}>
+                      <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' disabled={wolBusy} on:click={handleAutoConfigureWol}>
                         <Wrench size='1.4rem' />
                         <span>{wolBusy ? 'Configuring…' : 'Auto-configure WoL'}</span>
                       </button>
                     {/if}
-                    <button data-focus-tier='pill' type='button' class='setup-folder-btn' on:click={() => openPcHelper('power-settings')}>
+                    <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' on:click={() => openPcHelper('power-settings')}>
                       <span>Power settings</span>
                     </button>
                     {#if !host?.tailscaleIp}
-                      <button data-focus-tier='pill' type='button' class='setup-folder-btn' on:click={() => openPcHelper('tailscale')}>
+                      <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' on:click={() => openPcHelper('tailscale')}>
                         <span>Install Tailscale</span>
                       </button>
                     {/if}
@@ -1606,12 +1615,12 @@
                     <div class='setup-row-title'>Find your home media server</div>
                   </div>
                   <div class='setup-quick-actions'>
-                    <button data-focus-tier='pill' type='button' class='setup-folder-btn setup-quick-btn' disabled={discoveringBusy} on:click={handleDiscover}>
+                    <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn setup-quick-btn' disabled={discoveringBusy} on:click={handleDiscover}>
                       <Wifi size='1.45rem' />
                       <span>{discoveringBusy ? 'Searching…' : 'Discover on Wi-Fi'}</span>
                     </button>
                     {#if SUPPORTS.isAndroid && !SUPPORTS.isTV && typeof ANDROID.scanQrCode === 'function'}
-                      <button data-focus-tier='pill' type='button' class='setup-folder-btn setup-quick-btn' disabled={scanningQrBusy} on:click={handleScanQr}>
+                      <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn setup-quick-btn' disabled={scanningQrBusy} on:click={handleScanQr}>
                         <QrCode size='1.45rem' />
                         <span>{scanningQrBusy ? 'Scanning…' : 'Scan QR'}</span>
                       </button>
@@ -1623,7 +1632,7 @@
                   <div class='setup-card-group-row setup-subrow'>
                     <div class='setup-discovered-list'>
                       {#each discoveredServers as srv (srv.url)}
-                        <button type='button' class='setup-disc-chip' class:active={clientUrl === srv.url} on:click={() => pickDiscoveredServer(srv)}>
+                        <button type='button' class='ui-tab setup-disc-chip' class:active={clientUrl === srv.url} on:click={() => pickDiscoveredServer(srv)}>
                           <span>{srv.serverName || srv.url}</span>
                         </button>
                       {/each}
@@ -1652,8 +1661,8 @@
                   <div class='setup-connect-group'>
                     <span class='setup-field-label'>Server address</span>
                     <div class='setup-connect-pair'>
-                      <input type='url' class='setup-input' placeholder={clientMode === 'jellyfin' || clientMode === 'emby' ? 'http://192.168.1.50:8096' : clientMode === 'plex' ? 'http://192.168.1.50:32400' : clientMode === 'webdav' ? 'http://192.168.1.50:5005/anime' : 'http://192.168.1.50:8789'} bind:value={clientUrl} />
-                      <button data-focus-tier='pill' type='button' class='setup-folder-btn setup-connect-btn' disabled={detectingServerBusy || !clientUrl.trim()} on:click={handleAutoDetectServer}>
+                      <input type='url' class='ui-input setup-input' placeholder={clientMode === 'jellyfin' || clientMode === 'emby' ? 'http://192.168.1.50:8096' : clientMode === 'plex' ? 'http://192.168.1.50:32400' : clientMode === 'webdav' ? 'http://192.168.1.50:5005/anime' : 'http://192.168.1.50:8789'} bind:value={clientUrl} />
+                      <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn setup-connect-btn' disabled={detectingServerBusy || !clientUrl.trim()} on:click={handleAutoDetectServer}>
                         <span>{detectingServerBusy ? 'Detecting…' : 'Auto-detect'}</span>
                       </button>
                     </div>
@@ -1663,8 +1672,8 @@
                     <div class='setup-connect-group'>
                       <span class='setup-field-label'>Pairing code</span>
                       <div class='setup-connect-pair'>
-                        <input type='text' class='setup-input setup-input-code' placeholder='6-digit code' inputmode='numeric' maxlength='7' bind:value={pairingCodeInput} />
-                        <button data-focus-tier='pill' type='button' class='setup-folder-btn setup-connect-btn' disabled={pairingBusy || !clientUrl || !pairingCodeInput.trim()} on:click={handlePairServer}>
+                        <input type='text' class='ui-input setup-input setup-input-code' placeholder='6-digit code' inputmode='numeric' maxlength='7' bind:value={pairingCodeInput} />
+                        <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn setup-connect-btn' disabled={pairingBusy || !clientUrl || !pairingCodeInput.trim()} on:click={handlePairServer}>
                           <span>{pairingBusy ? 'Pairing…' : 'Pair'}</span>
                         </button>
                       </div>
@@ -1673,9 +1682,9 @@
                     <div class='setup-connect-group'>
                       <span class='setup-field-label'>Account</span>
                       <div class='setup-connect-creds'>
-                        <input type='text' class='setup-input' placeholder='Username' bind:value={clientUsername} />
-                        <input type='password' class='setup-input' placeholder='Password' bind:value={clientPassword} />
-                        <button data-focus-tier='pill' type='button' class='setup-folder-btn setup-connect-btn' disabled={signingInServerBusy || !clientUrl || !clientUsername.trim()} on:click={handleWizardJellyfinSignIn}>
+                        <input type='text' class='ui-input setup-input' placeholder='Username' bind:value={clientUsername} />
+                        <input type='password' class='ui-input setup-input' placeholder='Password' bind:value={clientPassword} />
+                        <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn setup-connect-btn' disabled={signingInServerBusy || !clientUrl || !clientUsername.trim()} on:click={handleWizardJellyfinSignIn}>
                           <span>{signingInServerBusy ? 'Signing in…' : 'Sign in'}</span>
                         </button>
                       </div>
@@ -1684,14 +1693,14 @@
                     <div class='setup-connect-group'>
                       <span class='setup-field-label'>Credentials</span>
                       <div class='setup-connect-creds'>
-                        <input type='text' class='setup-input' placeholder='Username (optional)' bind:value={clientUsername} />
-                        <input type='password' class='setup-input' placeholder='Password (optional)' bind:value={clientPassword} />
+                        <input type='text' class='ui-input setup-input' placeholder='Username (optional)' bind:value={clientUsername} />
+                        <input type='password' class='ui-input setup-input' placeholder='Password (optional)' bind:value={clientPassword} />
                       </div>
                     </div>
                   {:else}
                     <div class='setup-connect-group'>
                       <span class='setup-field-label'>{clientMode === 'plex' ? 'Plex token' : 'Access token'}</span>
-                      <input type='password' class='setup-input setup-input-full' placeholder={clientMode === 'plex' ? 'X-Plex-Token' : 'Access token'} bind:value={clientToken} />
+                      <input type='password' class='ui-input setup-input setup-input-full' placeholder={clientMode === 'plex' ? 'Plex token' : 'Access token'} bind:value={clientToken} />
                     </div>
                   {/if}
 
@@ -1706,7 +1715,7 @@
                       {/if}
                     </span>
                     {#if clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim())}
-                      <button data-focus-tier='pill' type='button' class='setup-folder-btn setup-test-btn' disabled={testingBusy} on:click={handleTestServer}>
+                      <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn setup-test-btn' disabled={testingBusy} on:click={handleTestServer}>
                         <RefreshCw size='1.35rem' />
                         <span>{testingBusy ? 'Testing…' : 'Test connection'}</span>
                       </button>
@@ -1722,9 +1731,9 @@
                   <div class='setup-row-title'>Sync settings across paired devices</div>
                   <div class='setup-row-desc'>Keep viewing languages, quality, player preferences, and theme synced with your paired server and devices.</div>
                 </div>
-                <div class='setup-seg' role='radiogroup' aria-label='Sync settings across paired devices'>
-                  <button data-focus-tier='pill' type='button' role='radio' aria-checked={!chosenSyncSettings} class='seg-opt' class:active={!chosenSyncSettings} on:click={() => { chosenSyncSettings = false }}>Off</button>
-                  <button data-focus-tier='pill' type='button' role='radio' aria-checked={chosenSyncSettings} class='seg-opt' class:active={chosenSyncSettings} on:click={() => { chosenSyncSettings = true }}>On</button>
+                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Sync settings across paired devices'>
+                  <button type='button' role='radio' aria-checked={!chosenSyncSettings} class='ui-seg-btn seg-opt' class:active={!chosenSyncSettings} on:click={() => { chosenSyncSettings = false }}>Off</button>
+                  <button type='button' role='radio' aria-checked={chosenSyncSettings} class='ui-seg-btn seg-opt' class:active={chosenSyncSettings} on:click={() => { chosenSyncSettings = true }}>On</button>
                 </div>
               </div>
 
@@ -1733,9 +1742,9 @@
                   <div class='setup-row-title'>Sync library &amp; watch progress</div>
                   <div class='setup-row-desc'>Keep your offline library, episode progress, and notes synced with your paired server.</div>
                 </div>
-                <div class='setup-seg' role='radiogroup' aria-label='Sync library and watch progress'>
-                  <button data-focus-tier='pill' type='button' role='radio' aria-checked={!chosenSyncProfile} class='seg-opt' class:active={!chosenSyncProfile} on:click={() => { chosenSyncProfile = false }}>Off</button>
-                  <button data-focus-tier='pill' type='button' role='radio' aria-checked={chosenSyncProfile} class='seg-opt' class:active={chosenSyncProfile} on:click={() => { chosenSyncProfile = true }}>On</button>
+                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Sync library and watch progress'>
+                  <button type='button' role='radio' aria-checked={!chosenSyncProfile} class='ui-seg-btn seg-opt' class:active={!chosenSyncProfile} on:click={() => { chosenSyncProfile = false }}>Off</button>
+                  <button type='button' role='radio' aria-checked={chosenSyncProfile} class='ui-seg-btn seg-opt' class:active={chosenSyncProfile} on:click={() => { chosenSyncProfile = true }}>On</button>
                 </div>
               </div>
 
@@ -1744,9 +1753,9 @@
                   <div class='setup-row-title'>Local network library sync</div>
                   <div class='setup-row-desc'>Automatically sync your on-device library and progress with other Shiru devices on the same Wi-Fi without manual pairing.</div>
                 </div>
-                <div class='setup-seg' role='radiogroup' aria-label='Local network library sync'>
-                  <button data-focus-tier='pill' type='button' role='radio' aria-checked={!chosenLanLibrarySync} class='seg-opt' class:active={!chosenLanLibrarySync} on:click={() => { chosenLanLibrarySync = false }}>Off</button>
-                  <button data-focus-tier='pill' type='button' role='radio' aria-checked={chosenLanLibrarySync} class='seg-opt' class:active={chosenLanLibrarySync} on:click={() => { chosenLanLibrarySync = true }}>On</button>
+                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Local network library sync'>
+                  <button type='button' role='radio' aria-checked={!chosenLanLibrarySync} class='ui-seg-btn seg-opt' class:active={!chosenLanLibrarySync} on:click={() => { chosenLanLibrarySync = false }}>Off</button>
+                  <button type='button' role='radio' aria-checked={chosenLanLibrarySync} class='ui-seg-btn seg-opt' class:active={chosenLanLibrarySync} on:click={() => { chosenLanLibrarySync = true }}>On</button>
                 </div>
               </div>
 
@@ -1755,9 +1764,9 @@
                   <div class='setup-row-title'>Stream saved episodes from server</div>
                   <div class='setup-row-desc'>Play episodes already saved on your PC or NAS instead of fetching from an external source.</div>
                 </div>
-                <div class='setup-seg' role='radiogroup' aria-label='Stream saved episodes from server'>
-                  <button data-focus-tier='pill' type='button' role='radio' aria-checked={!chosenPreferRemoteStream} class='seg-opt' class:active={!chosenPreferRemoteStream} on:click={() => { chosenPreferRemoteStream = false }}>Off</button>
-                  <button data-focus-tier='pill' type='button' role='radio' aria-checked={chosenPreferRemoteStream} class='seg-opt' class:active={chosenPreferRemoteStream} on:click={() => { chosenPreferRemoteStream = true }}>On</button>
+                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Stream saved episodes from server'>
+                  <button type='button' role='radio' aria-checked={!chosenPreferRemoteStream} class='ui-seg-btn seg-opt' class:active={!chosenPreferRemoteStream} on:click={() => { chosenPreferRemoteStream = false }}>Off</button>
+                  <button type='button' role='radio' aria-checked={chosenPreferRemoteStream} class='ui-seg-btn seg-opt' class:active={chosenPreferRemoteStream} on:click={() => { chosenPreferRemoteStream = true }}>On</button>
                 </div>
               </div>
 
@@ -1782,9 +1791,9 @@
                   <div class='setup-row-title'>Auto-wake PC when opening Shiru</div>
                   <div class='setup-row-desc'>Send a Wake-on-LAN signal automatically if your PC is asleep when you open the app.</div>
                 </div>
-                <div class='setup-seg' role='radiogroup' aria-label='Auto-wake PC when opening Shiru'>
-                  <button data-focus-tier='pill' type='button' role='radio' aria-checked={!chosenAutoWakeOnOpen} class='seg-opt' class:active={!chosenAutoWakeOnOpen} on:click={() => { chosenAutoWakeOnOpen = false }}>Off</button>
-                  <button data-focus-tier='pill' type='button' role='radio' aria-checked={chosenAutoWakeOnOpen} class='seg-opt' class:active={chosenAutoWakeOnOpen} on:click={() => { chosenAutoWakeOnOpen = true }}>On</button>
+                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Auto-wake PC when opening Shiru'>
+                  <button type='button' role='radio' aria-checked={!chosenAutoWakeOnOpen} class='ui-seg-btn seg-opt' class:active={!chosenAutoWakeOnOpen} on:click={() => { chosenAutoWakeOnOpen = false }}>Off</button>
+                  <button type='button' role='radio' aria-checked={chosenAutoWakeOnOpen} class='ui-seg-btn seg-opt' class:active={chosenAutoWakeOnOpen} on:click={() => { chosenAutoWakeOnOpen = true }}>On</button>
                 </div>
               </div>
 
@@ -1795,16 +1804,16 @@
                       <div class='setup-row-title'>Smart pre-fetch on Wi-Fi</div>
                       <div class='setup-row-desc'>Automatically cache upcoming episodes from your PC on home Wi-Fi for offline commutes.</div>
                     </div>
-                    <div class='setup-seg' role='radiogroup' aria-label='Smart pre-fetch on Wi-Fi'>
-                      <button data-focus-tier='pill' type='button' role='radio' aria-checked={!chosenSmartPrefetch} class='seg-opt' class:active={!chosenSmartPrefetch} on:click={() => { chosenSmartPrefetch = false }}>Off</button>
-                      <button data-focus-tier='pill' type='button' role='radio' aria-checked={chosenSmartPrefetch} class='seg-opt' class:active={chosenSmartPrefetch} on:click={() => { chosenSmartPrefetch = true }}>On</button>
+                    <div class='ui-seg setup-seg' role='radiogroup' aria-label='Smart pre-fetch on Wi-Fi'>
+                      <button type='button' role='radio' aria-checked={!chosenSmartPrefetch} class='ui-seg-btn seg-opt' class:active={!chosenSmartPrefetch} on:click={() => { chosenSmartPrefetch = false }}>Off</button>
+                      <button type='button' role='radio' aria-checked={chosenSmartPrefetch} class='ui-seg-btn seg-opt' class:active={chosenSmartPrefetch} on:click={() => { chosenSmartPrefetch = true }}>On</button>
                     </div>
                   </div>
                   {#if chosenSmartPrefetch}
                     <div class='setup-card-group-row setup-subrow'>
                       <div class='setup-row-text'>
                         <div class='setup-row-title'>Episodes to keep cached</div>
-                        <div class='setup-row-desc'>Storage cap: {chosenOfflineMaxGb} GB (oldest episodes prune automatically).</div>
+                        <div class='setup-row-desc setup-tabular'>Storage cap: {chosenOfflineMaxGb} GB (oldest episodes prune automatically).</div>
                       </div>
                       <div class='setup-inline-control'>
                         <SelectMenu
@@ -1826,9 +1835,9 @@
                     <div class='setup-row-title'>TV Wake-on-LAN relay</div>
                     <div class='setup-row-desc'>Let this always-on TV relay remote wake requests over Tailscale to wake your PC when you are away from home.</div>
                   </div>
-                  <div class='setup-seg' role='radiogroup' aria-label='TV Wake-on-LAN relay'>
-                    <button data-focus-tier='pill' type='button' role='radio' aria-checked={!chosenTvWolRelay} class='seg-opt' class:active={!chosenTvWolRelay} disabled={tvRelayBusy} on:click={() => toggleTvWolRelay(false)}>Off</button>
-                    <button data-focus-tier='pill' type='button' role='radio' aria-checked={chosenTvWolRelay} class='seg-opt' class:active={chosenTvWolRelay} disabled={tvRelayBusy} on:click={() => toggleTvWolRelay(true)}>On</button>
+                  <div class='ui-seg setup-seg' role='radiogroup' aria-label='TV Wake-on-LAN relay'>
+                    <button type='button' role='radio' aria-checked={!chosenTvWolRelay} class='ui-seg-btn seg-opt' class:active={!chosenTvWolRelay} disabled={tvRelayBusy} on:click={() => toggleTvWolRelay(false)}>Off</button>
+                    <button type='button' role='radio' aria-checked={chosenTvWolRelay} class='ui-seg-btn seg-opt' class:active={chosenTvWolRelay} disabled={tvRelayBusy} on:click={() => toggleTvWolRelay(true)}>On</button>
                   </div>
                 </div>
               {/if}
@@ -1842,8 +1851,8 @@
                     </div>
                   </div>
                   <div class='setup-inline-actions'>
-                    <button data-focus-tier='pill' type='button' class='setup-folder-btn' on:click={() => ANDROID.openTailscaleSetup?.()}>Tailscale</button>
-                    <button data-focus-tier='pill' type='button' class='setup-folder-btn' on:click={() => ANDROID.openBatterySettings?.()}>Battery</button>
+                    <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' on:click={() => ANDROID.openTailscaleSetup?.()}>Tailscale</button>
+                    <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' on:click={() => ANDROID.openBatterySettings?.()}>Battery</button>
                   </div>
                 </div>
               {/if}
@@ -1854,7 +1863,9 @@
         <div class='setup-foot'>
           <button
             type='button'
-            class='ui-btn ui-btn-ghost setup-btn'
+            class='ui-btn setup-btn'
+            class:ui-btn-quiet={isRelaunch}
+            class:ui-btn-ghost={!isRelaunch}
             disabled={pickingFolder}
             on:click={() => applyAndClose('skip')}
           >{isRelaunch ? 'Close' : 'Skip'}</button>
@@ -1904,16 +1915,14 @@
     justify-content: center;
     --su: 1rem;
     padding: calc(2 * var(--su));
-    --setup-scrim-bg: hsla(var(--black-color-hsl), 0.62);
-    --setup-bg: var(--dark-color-light);
-    --setup-rail-bg: var(--dark-color);
-    --setup-seg-bg: var(--dark-color);
+    --setup-bg: var(--surface-card);
+    --setup-rail-bg: var(--surface-canvas);
+    --setup-seg-bg: var(--surface-canvas);
     --setup-card-bg: hsla(var(--white-color-hsl), 0.03);
-    --setup-card-border: hsla(var(--white-color-hsl), 0.075);
-    --setup-dialog-border: hsla(var(--white-color-hsl), 0.11);
-    --setup-divider: hsla(var(--white-color-hsl), 0.07);
-    --setup-subrow-bg: hsla(var(--black-color-hsl), 0.16);
-    --setup-foot-bg: hsla(var(--black-color-hsl), 0.12);
+    --setup-dialog-border: var(--hairline-control);
+    --setup-divider: var(--hairline-subtle);
+    --setup-subrow-bg: var(--surface-canvas);
+    --setup-foot-bg: var(--surface-canvas);
   }
   /* Base styles drop root font-size from 62% (>=1920px) to 48-50% on narrower desktop windows,
      shrinking rem-sized dialogs by ~20-23% when non-fullscreen. Floor the setup scale unit to the
@@ -1923,54 +1932,19 @@
       --su: max(1rem, calc(9.92px * var(--ui-scale, 1)));
     }
   }
-  .setup-layer[data-theme-preview='default-dark'] {
-    --setup-scrim-bg: hsla(var(--black-color-hsl), 0.62);
-    --setup-bg: var(--dark-color-light);
-    --setup-rail-bg: var(--dark-color);
-    --setup-seg-bg: var(--dark-color);
-    --setup-card-bg: hsla(var(--white-color-hsl), 0.03);
-    --setup-card-border: hsla(var(--white-color-hsl), 0.075);
-    --setup-dialog-border: hsla(var(--white-color-hsl), 0.11);
-    --setup-divider: hsla(var(--white-color-hsl), 0.07);
-    --setup-subrow-bg: hsla(var(--black-color-hsl), 0.16);
-    --setup-foot-bg: hsla(var(--black-color-hsl), 0.12);
-  }
-  .setup-layer[data-theme-preview='default-amoled'] {
-    --setup-scrim-bg: hsla(var(--black-color-hsl), 0.78);
-    --setup-bg: var(--dark-color);
-    --setup-rail-bg: var(--dark-color);
-    --setup-seg-bg: var(--dark-color);
-    --setup-card-bg: var(--dark-color-light);
-    --setup-card-border: hsla(var(--white-color-hsl), 0.1);
-    --setup-dialog-border: hsla(var(--white-color-hsl), 0.14);
-    --setup-divider: hsla(var(--white-color-hsl), 0.09);
-    --setup-subrow-bg: var(--dark-color-dim);
-    --setup-foot-bg: var(--dark-color);
-  }
   .setup-layer.is-kit {
     position: absolute;
     z-index: 10;
   }
   .setup-scrim {
     position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    background: var(--setup-scrim-bg);
-    backdrop-filter: blur(20px) saturate(110%);
-    -webkit-backdrop-filter: blur(20px) saturate(110%);
     transition: background-color 0.18s ease;
-  }
-  :global(:root.tv) .setup-scrim {
-    background: hsla(var(--black-color-hsl), 0.9);
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
   }
 
   /* Wide two-pane landscape wizard: fixed dimensions so switching steps never shifts the frame. */
   .setup-dialog {
     position: relative;
+    z-index: 1;
     width: min(calc(96 * var(--su)), 100%);
     height: min(calc(56 * var(--su)), 100%);
     max-height: 100%;
@@ -1979,14 +1953,14 @@
     overflow: hidden;
     background: var(--setup-bg);
     border: calc(0.1 * var(--su)) solid var(--setup-dialog-border);
-    border-radius: calc(1.1 * var(--su));
-    box-shadow: 0 calc(2.4 * var(--su)) calc(6 * var(--su)) hsla(var(--black-color-hsl), 0.72);
+    border-radius: var(--radius-modal, 0.75rem);
+    box-shadow: var(--tip-shadow);
     transition: background-color 0.18s ease, border-color 0.18s ease;
   }
   :global(:root:not(.tv):not(.phone)) .setup-dialog :global(.menu-main.menu-control) {
     height: max(calc(3.4 * var(--su)), var(--button-height, calc(3.4 * var(--su))));
     padding: 0 calc(1.1 * var(--su));
-    border-radius: calc(0.5 * var(--su));
+    border-radius: var(--base-border-radius, 0.4rem);
     font-size: calc(1.32 * var(--su));
   }
   :global(:root:not(.tv):not(.phone)) .setup-dialog :global(.menu-main.menu-control .menu-chevron svg) {
@@ -2069,18 +2043,19 @@
     width: 100%;
     padding: calc(0.8 * var(--su)) calc(1 * var(--su));
     border: 0;
-    border-radius: calc(0.6 * var(--su));
+    border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
     color: inherit;
     text-align: left;
     cursor: pointer;
-    scale: 1 !important;
     transform: none !important;
     flex-shrink: 0;
     transition: background 0.15s ease, color 0.15s ease;
   }
-  .setup-step-btn:hover:not(:disabled) {
-    background: hsla(var(--white-color-hsl), 0.05);
+  @media (hover: hover) {
+    .setup-step-btn:hover:not(:disabled) {
+      background: hsla(var(--white-color-hsl), 0.05);
+    }
   }
   .setup-step-btn.active {
     background: hsla(var(--white-color-hsl), 0.1);
@@ -2092,13 +2067,13 @@
   .setup-step-badge {
     width: calc(2.4 * var(--su));
     height: calc(2.4 * var(--su));
-    border-radius: 50%;
+    border-radius: var(--base-border-radius, 0.4rem);
     flex: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     font-size: calc(1.18 * var(--su));
-    font-weight: 800;
+    font-weight: 700;
     font-variant-numeric: tabular-nums;
     background: hsla(var(--white-color-hsl), 0.08);
     color: var(--dm-muted-text-color);
@@ -2198,7 +2173,7 @@
   .setup-step-title {
     margin: 0;
     font-size: calc(1.85 * var(--su));
-    font-weight: 800;
+    font-weight: 700;
     line-height: 1.2;
     color: hsl(var(--white-color-hsl));
   }
@@ -2229,10 +2204,10 @@
     justify-content: space-between;
     gap: calc(1.25 * var(--su));
     padding: calc(1.4 * var(--su)) calc(1.55 * var(--su));
-    border-radius: calc(0.75 * var(--su));
+    border-radius: calc(0.6 * var(--su));
     background: var(--setup-card-bg);
-    border: calc(0.1 * var(--su)) solid var(--setup-card-border);
-    transition: background-color 0.18s ease, border-color 0.18s ease;
+    border: 0;
+    transition: background-color 0.18s ease;
   }
   .setup-tile-span {
     grid-column: 1 / -1;
@@ -2274,12 +2249,28 @@
     color: inherit;
     text-align: left;
     cursor: pointer;
-    scale: 1 !important;
     transform: none !important;
     transition: background-color 0.15s ease;
   }
-  .setup-choice-card:hover {
-    background: hsla(var(--white-color-hsl), 0.08);
+  @media (hover: hover) {
+    .setup-choice-card:hover {
+      background: hsla(var(--white-color-hsl), 0.08);
+    }
+  }
+  :global(:root.tv) .setup-choice-card:focus,
+  :global(:root.gamepad-nav) .setup-choice-card:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+  }
+  :global(:root.tv) .setup-choice-card:focus .setup-choice-head,
+  :global(:root.gamepad-nav) .setup-choice-card:focus .setup-choice-head {
+    color: var(--tv-ink-focus) !important;
+  }
+  :global(:root.tv) .setup-choice-card:focus .setup-choice-desc,
+  :global(:root.gamepad-nav) .setup-choice-card:focus .setup-choice-desc {
+    color: var(--tv-ink-focus-muted) !important;
   }
   .setup-choice-card.active {
     background: var(--gray-color-light);
@@ -2303,32 +2294,23 @@
     line-height: 1.45;
     color: var(--dm-muted-text-color);
   }
-  .setup-inline-note {
-    padding: calc(1 * var(--su)) calc(1.4 * var(--su));
-    border-radius: calc(0.6 * var(--su));
-    background: hsla(var(--white-color-hsl), 0.05);
-    border: calc(0.1 * var(--su)) solid var(--setup-card-border);
-    font-size: calc(1.24 * var(--su));
-    color: var(--dm-base-text-color);
-  }
-
   .setup-card-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: calc(1.6 * var(--su));
     padding: calc(1.4 * var(--su)) calc(1.65 * var(--su));
-    border-radius: calc(0.75 * var(--su));
+    border-radius: calc(0.6 * var(--su));
     background: var(--setup-card-bg);
-    border: calc(0.1 * var(--su)) solid var(--setup-card-border);
-    transition: background-color 0.18s ease, border-color 0.18s ease;
+    border: 0;
+    transition: background-color 0.18s ease;
   }
   .setup-card-group {
-    border-radius: calc(0.75 * var(--su));
+    border-radius: calc(0.6 * var(--su));
     background: var(--setup-card-bg);
-    border: calc(0.1 * var(--su)) solid var(--setup-card-border);
+    border: 0;
     overflow: hidden;
-    transition: background-color 0.18s ease, border-color 0.18s ease;
+    transition: background-color 0.18s ease;
   }
   .setup-card-group-row {
     display: flex;
@@ -2360,15 +2342,14 @@
     flex-shrink: 0;
   }
   .setup-input {
-    height: max(calc(3.4 * var(--su)), var(--button-height, calc(3.4 * var(--su))));
+    --ui-input-height: max(calc(3.4 * var(--su)), var(--button-height, calc(3.4 * var(--su))));
     padding: 0 calc(1.1 * var(--su));
-    border: calc(0.1 * var(--su)) solid hsla(var(--white-color-hsl), 0.12);
-    border-radius: calc(0.5 * var(--su));
-    background: var(--setup-seg-bg);
-    color: hsl(var(--white-color-hsl));
+    border-radius: var(--base-border-radius, 0.4rem);
+    background-color: var(--setup-seg-bg);
     font-size: calc(1.3 * var(--su));
     flex: 1 1 calc(18 * var(--su));
     min-width: 0;
+    width: auto;
   }
   .setup-input-name {
     flex: 0 1 calc(15 * var(--su));
@@ -2423,21 +2404,15 @@
   }
   .setup-mini-btn {
     flex: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: calc(3 * var(--su));
-    height: calc(3 * var(--su));
-    border: 0;
-    border-radius: calc(0.4 * var(--su));
-    background: hsla(var(--white-color-hsl), 0.07);
-    color: hsl(var(--white-color-hsl));
-    cursor: pointer;
-    scale: 1 !important;
+    --ui-btn-height: calc(3 * var(--su));
+    --ui-btn-radius: var(--base-border-radius, 0.4rem);
   }
   .setup-mini-btn :global(svg) {
     width: calc(1.3 * var(--su));
     height: calc(1.3 * var(--su));
+  }
+  .setup-tabular {
+    font-variant-numeric: tabular-nums;
   }
   .setup-pair-display {
     align-items: center;
@@ -2447,7 +2422,7 @@
     width: calc(11.2 * var(--su));
     height: calc(11.2 * var(--su));
     border-radius: calc(0.6 * var(--su));
-    background: #fff;
+    background: var(--white-color);
     padding: calc(0.45 * var(--su));
     flex-shrink: 0;
   }
@@ -2459,7 +2434,7 @@
   }
   .setup-pair-code {
     font-size: calc(2.2 * var(--su));
-    font-weight: 800;
+    font-weight: 700;
     letter-spacing: 0.16em;
     font-variant-numeric: tabular-nums;
     color: hsl(var(--white-color-hsl));
@@ -2532,21 +2507,10 @@
     justify-content: center;
   }
   .setup-disc-chip {
-    display: inline-flex;
-    align-items: center;
-    height: calc(3.2 * var(--su));
+    --ui-tab-height: calc(3.2 * var(--su));
     padding: 0 calc(1.1 * var(--su));
-    border: 0;
-    border-radius: calc(0.4 * var(--su));
-    background: hsla(var(--white-color-hsl), 0.07);
-    color: hsl(var(--white-color-hsl));
     font-size: calc(1.22 * var(--su));
     font-weight: 600;
-    cursor: pointer;
-    scale: 1 !important;
-  }
-  .setup-disc-chip.active {
-    background: hsla(var(--white-color-hsl), 0.18);
   }
 
   .setup-row-text {
@@ -2581,41 +2545,25 @@
 
   .setup-folder-btn {
     flex: none;
-    height: max(calc(3.4 * var(--su)), var(--button-height, calc(3.4 * var(--su))));
-    padding: 0 calc(1.25 * var(--su));
-    display: inline-flex;
-    align-items: center;
-    gap: calc(0.65 * var(--su));
-    border: 0;
-    border-radius: calc(0.45 * var(--su));
-    background: hsla(var(--white-color-hsl), 0.07);
-    color: hsl(var(--white-color-hsl));
-    font-size: calc(1.25 * var(--su));
-    font-weight: 700;
-    white-space: nowrap;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background 0.15s ease;
+    --ui-btn-height: max(calc(3.4 * var(--su)), var(--button-height, calc(3.4 * var(--su))));
+    --ui-btn-px: calc(1.25 * var(--su));
+    --ui-btn-gap: calc(0.65 * var(--su));
+    --ui-btn-radius: var(--base-border-radius, 0.4rem);
+    --ui-btn-font-size: calc(1.25 * var(--su));
+    --ui-btn-font-weight: 700;
   }
   .setup-folder-btn :global(svg) {
     width: calc(1.45 * var(--su));
     height: calc(1.45 * var(--su));
   }
-  .setup-folder-btn:hover:not(:disabled) {
-    background: hsla(var(--white-color-hsl), 0.13);
-  }
 
   /* Plain-fill segmented toggle (matches Sub/Dub switch per R6) */
   .setup-seg {
     flex: none;
-    display: inline-flex;
-    align-items: center;
     padding: calc(0.25 * var(--su));
     gap: calc(0.25 * var(--su));
-    border-radius: calc(0.5 * var(--su));
+    border-radius: var(--base-border-radius, 0.4rem);
     background: var(--setup-seg-bg);
-    border: 0;
     transition: background-color 0.18s ease;
   }
   .setup-seg-fill {
@@ -2628,24 +2576,12 @@
     padding: 0 calc(0.55 * var(--su));
   }
   .seg-opt {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
     min-width: calc(4.8 * var(--su));
-    height: calc(3 * var(--su));
+    --ui-seg-height: calc(3 * var(--su));
     padding: 0 calc(1 * var(--su));
-    border: 0;
-    border-radius: calc(0.4 * var(--su));
-    background: transparent;
-    color: var(--dm-muted-text-color);
+    border-radius: var(--base-border-radius, 0.4rem);
     font-size: calc(1.25 * var(--su));
     font-weight: 700;
-    line-height: 1;
-    white-space: nowrap;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background 0.15s ease, color 0.15s ease;
   }
   .seg-opt-compact {
     min-width: calc(5.4 * var(--su));
@@ -2665,18 +2601,11 @@
     background: hsl(220, 10%, 16%);
   }
   .theme-dot-amoled {
-    background: #000;
+    background: var(--black-color);
   }
 
   .setup-select-wrap {
     width: 100%;
-  }
-  .seg-opt:hover {
-    color: hsl(var(--white-color-hsl));
-  }
-  .seg-opt.active {
-    background: hsla(var(--white-color-hsl), 0.16);
-    color: hsl(var(--white-color-hsl));
   }
 
   .setup-foot {
@@ -2699,23 +2628,17 @@
     --ui-btn-height: max(calc(3.6 * var(--su)), var(--button-height, calc(3.6 * var(--su))));
     --ui-btn-px: calc(1.6 * var(--su));
     --ui-btn-gap: calc(0.45 * var(--su));
-    --ui-btn-radius: calc(0.55 * var(--su));
+    --ui-btn-radius: min(calc(0.5 * var(--su)), 0.5rem);
     --ui-btn-font-size: calc(1.3 * var(--su));
-    --ui-btn-font-weight: 800;
+    --ui-btn-font-weight: 600;
   }
   .setup-btn :global(svg) {
     width: calc(1.55 * var(--su));
     height: calc(1.55 * var(--su));
   }
-  .setup-folder-btn:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
 
   .setup-step-btn:focus:not(:focus-visible),
-  .setup-folder-btn:focus:not(:focus-visible),
-  .setup-choice-card:focus:not(:focus-visible),
-  .seg-opt:focus:not(:focus-visible) {
+  .setup-choice-card:focus:not(:focus-visible) {
     outline: none;
     box-shadow: none;
   }
@@ -2863,28 +2786,34 @@
   }
 
   :global(:root.tv) .setup-sub, :global(:root.tv) .setup-step-sub, :global(:root.tv) .setup-row-desc, :global(:root.tv) .setup-path, :global(:root.tv) .setup-hint,
-  :global(:root.tv) .seg-opt, :global(:root.tv) .setup-folder-btn, :global(:root.tv) .setup-btn {
+  :global(:root.tv) .seg-opt {
     font-size: 1.35rem;
   }
+  :global(:root.tv) .setup-folder-btn,
   :global(:root.tv) .setup-btn {
+    --ui-btn-font-size: 1.35rem;
     white-space: nowrap;
   }
   @media (hover: none) and (pointer: none) {
-    .setup-sub, .setup-step-sub, .setup-row-desc, .setup-path, .setup-hint, .seg-opt, .setup-folder-btn, .setup-btn {
+    .setup-sub, .setup-step-sub, .setup-row-desc, .setup-path, .setup-hint, .seg-opt {
       font-size: 1.35rem;
     }
-    .setup-btn {
+    .setup-folder-btn, .setup-btn {
+      --ui-btn-font-size: 1.35rem;
       white-space: nowrap;
     }
   }
 
   @media (pointer: coarse) {
     .seg-opt {
-      height: var(--button-height, 3rem);
+      --ui-seg-height: var(--button-height, 3rem);
       font-size: 1.3rem;
     }
-    .setup-step-sub, .setup-row-desc, .setup-path, .setup-folder-btn, .setup-hint {
+    .setup-step-sub, .setup-row-desc, .setup-path, .setup-hint {
       font-size: 1.3rem;
+    }
+    .setup-folder-btn {
+      --ui-btn-font-size: 1.3rem;
     }
   }
   /* Android Phone: full-window staged onboarding matching Shiru phone tokens. */
@@ -2959,10 +2888,11 @@
       font-size: 11px !important;
     }
   }
-  :global(:root.phone) .setup-disc-chip,
+  :global(:root.phone) .setup-disc-chip {
+    --ui-tab-height: 36px;
+  }
   :global(:root.phone) .setup-mini-btn {
-    min-height: 36px !important;
-    min-width: 36px !important;
+    --ui-btn-height: 36px;
   }
   :global(:root.phone) .setup-step-rail-sub,
   :global(:root.phone) .setup-rail-foot {
@@ -2997,25 +2927,20 @@
     padding: 0 6px !important;
   }
   :global(:root.phone) .setup-input {
-    height: 40px;
+    --ui-input-height: 40px;
     font-size: 16px;
   }
   :global(:root.phone) .seg-opt {
-    height: 36px !important;
+    --ui-seg-height: 36px;
     font-size: 13px !important;
     border-radius: 0.4rem !important;
   }
-  :global(:root.phone) .setup-btn {
+  :global(:root.phone) .setup-btn,
+  :global(:root.phone) .setup-folder-btn {
     --ui-btn-height: 40px;
     --ui-btn-px: 14px;
     --ui-btn-radius: 0.4rem;
     --ui-btn-font-size: 13px;
-  }
-  :global(:root.phone) .setup-folder-btn {
-    height: 40px !important;
-    padding: 0 14px !important;
-    border-radius: 0.4rem !important;
-    font-size: 13px !important;
   }
   :global(:root.phone) .setup-quick-row {
     align-items: stretch !important;

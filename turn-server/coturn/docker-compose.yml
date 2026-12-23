@@ -1,0 +1,26 @@
+services:
+  shiru-coturn:
+    image: coturn/coturn:alpine
+    container_name: shiru-coturn
+    restart: unless-stopped
+    network_mode: host
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    cpus: "2.0"
+    mem_limit: 512m
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+      - /var/tmp:size=16m,noexec,nosuid
+    volumes:
+      - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

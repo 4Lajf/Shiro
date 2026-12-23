@@ -3,6 +3,7 @@
   import { ChevronDown, SlidersHorizontal } from 'lucide-svelte'
   import Helper from '@/modules/providers/helper.js'
   import { settings } from '@/modules/settings.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { setStyle } from '@/modules/themes.js'
 
   /** Whether the controls sit behind a collapsible toggle row (Bottombar sheet/drawer) or always expanded (Sidebar panel). */
@@ -22,6 +23,11 @@
     if ($settings.titleLang === lang) return
     $settings.titleLang = lang
   }
+  /** @param {'japanese' | 'english'} lang */
+  function setLogoLang (lang) {
+    if ($settings.logoLang === lang) return
+    $settings.logoLang = lang
+  }
   /** @param {'default-dark' | 'default-amoled'} theme */
   function setTheme (theme) {
     if ($settings.presetTheme === theme) return
@@ -33,10 +39,12 @@
   // Only refresh when opening so the Titles row does not jump away mid-fade on close.
   let showTitleLang = !Helper.isAniAuth()
   $: if (active) showTitleLang = !Helper.isAniAuth()
+  $: showLogoLang = !$phoneLayout
   $: amoled = $settings.presetTheme === 'default-amoled'
   $: quickSummary = [
     $settings.preferDubs ? 'Dub' : 'Sub',
     ...(showTitleLang ? [$settings.titleLang === 'english' ? 'English' : 'Romaji'] : []),
+    ...(showLogoLang ? [$settings.logoLang === 'english' ? 'English logos' : 'Japanese logos'] : []),
     amoled ? 'AMOLED' : 'Dark'
   ].join(' · ')
   let quickBoxEl = null
@@ -55,6 +63,7 @@
     <button
       type='button'
       class='quick-toggle'
+      data-focus-tier='row'
       aria-expanded={open}
       on:click={toggleFoldable}
     >
@@ -87,6 +96,15 @@
             </div>
           </div>
         {/if}
+        {#if showLogoLang}
+          <div class='quick-row'>
+            <span class='quick-label'>Logos</span>
+            <div class='ui-seg quick-seg' role='radiogroup' aria-label='Logo language'>
+              <button type='button' role='radio' class='ui-seg-btn quick-seg-opt' class:active={$settings.logoLang !== 'english'} aria-checked={$settings.logoLang !== 'english'} on:click={() => setLogoLang('japanese')}>Japanese</button>
+              <button type='button' role='radio' class='ui-seg-btn quick-seg-opt' class:active={$settings.logoLang === 'english'} aria-checked={$settings.logoLang === 'english'} on:click={() => setLogoLang('english')}>English</button>
+            </div>
+          </div>
+        {/if}
         <div class='quick-row'>
           <span class='quick-label'>Theme</span>
           <div class='ui-seg quick-seg' role='radiogroup' aria-label='Theme'>
@@ -112,6 +130,15 @@
         <div class='ui-seg quick-seg' role='radiogroup' aria-label='Title language'>
           <button type='button' role='radio' class='ui-seg-btn quick-seg-opt' class:active={$settings.titleLang !== 'english'} aria-checked={$settings.titleLang !== 'english'} on:click={() => setTitleLang('romaji')}>Romaji</button>
           <button type='button' role='radio' class='ui-seg-btn quick-seg-opt' class:active={$settings.titleLang === 'english'} aria-checked={$settings.titleLang === 'english'} on:click={() => setTitleLang('english')}>English</button>
+        </div>
+      </div>
+    {/if}
+    {#if showLogoLang}
+      <div class='quick-row'>
+        <span class='quick-label'>Logos</span>
+        <div class='ui-seg quick-seg' role='radiogroup' aria-label='Logo language'>
+          <button type='button' role='radio' class='ui-seg-btn quick-seg-opt' class:active={$settings.logoLang !== 'english'} aria-checked={$settings.logoLang !== 'english'} on:click={() => setLogoLang('japanese')}>Japanese</button>
+          <button type='button' role='radio' class='ui-seg-btn quick-seg-opt' class:active={$settings.logoLang === 'english'} aria-checked={$settings.logoLang === 'english'} on:click={() => setLogoLang('english')}>English</button>
         </div>
       </div>
     {/if}
@@ -149,7 +176,11 @@
     scale: 1 !important;
     transition: background-color 0.12s ease;
   }
-  .quick-toggle:hover,
+  @media (hover: hover) {
+    .quick-toggle:hover {
+      background: var(--dark-color-light);
+    }
+  }
   .quick-toggle:focus-visible {
     background: var(--dark-color-light);
   }
@@ -229,6 +260,9 @@
     padding: 2px;
     background: var(--dark-color-light);
   }
+  .quick-panel-body .quick-seg {
+    background: var(--surface-canvas);
+  }
   .quick-seg-opt {
     position: relative;
     width: 100%;
@@ -283,7 +317,7 @@
     width: 152px;
   }
   :global(:root.phone) .quick-seg-opt {
-    height: 36px;
+    --ui-seg-height: 36px;
     padding: 0 6px;
     font-size: 12px;
   }

@@ -45,8 +45,11 @@
 
 <style>
   .torrent-stats-row {
-    gap: 1.6rem;
-    padding: 0.9rem 0.6rem;
+    gap: 1.2rem;
+    padding: 0.45rem 0.9rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: hsla(var(--dark-color-hsl), 0.72);
+    color: hsla(var(--white-color-hsl), 0.84);
     line-height: 1;
     white-space: nowrap;
   }
@@ -54,11 +57,11 @@
   .stat-item {
     display: inline-flex;
     align-items: center;
-    gap: 0.45rem;
+    gap: 0.4rem;
   }
 
   .stats {
-    font-size: 1.8rem;
+    font-size: 1.25rem;
     white-space: nowrap;
     font-weight: 600;
     font-family: Roboto, Arial, Helvetica, sans-serif;
@@ -66,39 +69,55 @@
   }
 
   .stat-item :global(.stat-icon) {
-    width: 1.8rem;
-    height: 1.8rem;
+    width: 1.35rem;
+    height: 1.35rem;
     flex-shrink: 0;
+    color: hsla(var(--white-color-hsl), 0.65);
+  }
+
+  :global(:root.tv) .torrent-stats-row {
+    background: var(--dark-color);
+    padding: 0.55rem 1.05rem;
+    gap: 1.35rem;
+  }
+  :global(:root.tv) .stats {
+    font-size: 1.35rem;
+  }
+  :global(:root.tv) .stat-item :global(.stat-icon) {
+    width: 1.45rem;
+    height: 1.45rem;
   }
 
   @media (max-width: 575px) {
     .torrent-stats-row {
-      gap: 12px;
-      padding: 4px 6px;
+      gap: 10px;
+      padding: 4px 8px;
+      background: transparent;
     }
     .stat-item {
       gap: 4px;
     }
     .stats {
-      font-size: 12.5px;
+      font-size: 12px;
     }
     .stat-item :global(.stat-icon) {
-      width: 14px;
-      height: 14px;
+      width: 13px;
+      height: 13px;
     }
   }
   :global(:root.phone:not(.tv)) .torrent-stats-row {
-    gap: 12px;
-    padding: 4px 6px;
+    gap: 10px;
+    padding: 4px 8px;
+    background: transparent;
   }
   :global(:root.phone:not(.tv)) .stat-item {
     gap: 4px;
   }
   :global(:root.phone:not(.tv)) .stats {
-    font-size: 12.5px;
+    font-size: 12px;
   }
   :global(:root.phone:not(.tv)) .stat-item :global(.stat-icon) {
-    width: 14px;
-    height: 14px;
+    width: 13px;
+    height: 13px;
   }
 </style>

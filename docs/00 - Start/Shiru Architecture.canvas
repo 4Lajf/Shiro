@@ -63,7 +63,7 @@
       "y": 230,
       "width": 400,
       "height": 230,
-      "text": "### Android Phone & TV (`capacitor/`)\n- Native `MpvPlayer.kt` & `RemoteDiscovery.java`\n- Phone: direct WebTorrent, PiP, `ShiruOffline/`\n- TV: stream-only (`R528`), D-pad, PC offload\n- See [[Testing & Live Verification]]"
+      "text": "### Android Phone & TV (`capacitor/`)\n- Native `MpvPlayer.kt`, `RemoteDiscovery.java`, embedded `localIndex.js`\n- Phone: direct WebTorrent, PiP, `ShiruOffline/`\n- TV: stream-only (`R18`), D-pad, PC offload\n- See [[Testing & Live Verification]]"
     },
     {
       "id": "grp-core",
@@ -118,7 +118,7 @@
       "y": 230,
       "width": 500,
       "height": 230,
-      "text": "### Library, Downloads & AutoGrab\n- Personal Library (`common/modules/library/`) keeps finished files\n- `client/` WebTorrent + rarest-first seeding (limit 10, `R292`)\n- Always-on dangerous executable blocker (`R138`) & pack extract\n- See [[Release & Playback Pipeline.canvas]]"
+      "text": "### Library, Downloads & AutoGrab\n- Personal Library (`common/modules/library/`) keeps finished files\n- `client/` WebTorrent + rarest-first seeding (limit 10)\n- Always-on dangerous executable blocker (`R9`) & pack extract\n- See [[Release & Playback Pipeline.canvas]]"
     },
     {
       "id": "grp-edge",
@@ -146,7 +146,7 @@
       "y": 230,
       "width": 400,
       "height": 230,
-      "text": "### TURN & 6 NAS Backends\n- Go `turn-server/` (`shiru-turn`, RFC 5766)\n- PC Remote Companion Host (HTTP 206 + SSE)\n- Jellyfin, Emby, Plex, Komga, Kavita, WebDAV\n- See [[Services & Edge Relays]]"
+      "text": "### TURN & 6 NAS Backends\n- Native C `coturn` + Go `turn-server/` (RFC 5766)\n- PC Remote Companion Host (HTTP 206 + SSE + TV Drop)\n- Jellyfin, Emby, Plex, Komga, Kavita, WebDAV + `webos/`\n- See [[Services & Edge Relays]]"
     },
     {
       "id": "grp-ops",
@@ -165,7 +165,7 @@
       "y": 780,
       "width": 500,
       "height": 200,
-      "text": "### 4-Tier Verification\n- Fast Node & guards: `pnpm test` (251/251)\n- Offline Electron + `libmpv`: `pnpm test:e2e`\n- Android JUnit & physical `pnpm test:hardware`\n- See [[Testing & Live Verification]] & [[Daytona & Foundation Tooling]]"
+      "text": "### 4-Tier Verification\n- Fast Node & guards: `pnpm test`\n- Offline Electron + `libmpv`: `pnpm test:e2e`\n- Android JUnit & physical `pnpm test:hardware`\n- See [[Testing & Live Verification]] & [[Daytona & Foundation Tooling]]"
     },
     {
       "id": "ops-wiki",

@@ -17,7 +17,7 @@ A date without a time passes. A time with no date in its line passes (the rule c
 time written alone in a line that carries today's date counts on today, but only up to 3 hours ahead (a bare 23:28
 in a morning line is the night before). A moment on a later day needs that strong past word right before it.
 Text inside `backticks` is left alone (commands, paths).
-Replayed over every line added under docs/foundation/ on 12 and 13 Nov, each at its own commit's time: 36 moments
+Replayed over every line added in historical foundation logs on 12 and 13 Nov, each at its own commit's time: 36 moments
 refused, all on 13 Nov; the ones read by hand were all real (a past moment written ahead of its commit).
 
 Exit 0: no such moment. Exit 1: one line per moment (file:line, the moment, by how many minutes it is ahead).
@@ -51,7 +51,7 @@ RE_TICKS = re.compile(r'`[^`]*`')
 # A sentence ends at . ! ? ; followed by a space, at a table bar, at a middle dot and at a dash that sets a quote apart.
 RE_SENT = re.compile(r'(?<=[.!?;])\s+|\s\|\s|\s·\s|\s—\s|^\|\s*|\s*\|$')
 
-# Past words, from the lines of 13 Nov that had to be corrected (git log -p of docs/foundation/ after 16:00:
+# Past words, from the lines of 13 Nov that had to be corrected (historical rules/state git log after 16:00:
 # "in work since 13 Nov 16:10", "R367 to R369 at about 16:30" in "holds your answers", "## 9. Settled on 13 Nov,
 # about 16:30", "(owner 2026-11-13 about 16:30)", "read 16:57 after the push", "is live since 17:38:44") plus the plain
 # words a page uses for something that has happened.

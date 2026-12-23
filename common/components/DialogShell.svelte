@@ -91,7 +91,6 @@
     left: 0;
     border: none;
     padding: 0;
-    background: hsla(var(--black-color-hsl), 0.62);
   }
   .dialog {
     position: relative;
@@ -99,10 +98,10 @@
     max-height: calc(100vh - 8rem);
     overflow-y: auto;
     padding: 2rem 2.2rem;
-    background: var(--dark-color-light);
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.1);
-    border-radius: 0.75rem;
-    box-shadow: 0 1.4rem 4rem hsla(var(--black-color-hsl), 0.62);
+    background: var(--surface-card);
+    border: 1px solid var(--hairline-control);
+    border-radius: var(--radius-modal, 0.75rem);
+    box-shadow: var(--tip-shadow);
   }
   .dialog.flex-col {
     display: flex;
@@ -115,7 +114,7 @@
     padding: 0;
   }
   .dialog :global(.dialog-title) {
-    color: hsl(var(--white-color-hsl));
+    color: var(--ink-strong);
     line-height: 1.3;
     overflow-wrap: anywhere;
   }
@@ -170,10 +169,14 @@
     width: 100%;
     max-width: 560px;
     max-height: calc(100vh - max(16px, var(--safe-area-top, 0px)));
-    max-height: calc(100dvh - max(16px, var(--safe-area-top, 0px)));
     border-radius: 14px 14px 0 0;
     border-bottom: 0;
     padding: 10px max(16px, var(--safe-area-right, 0px)) max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) max(16px, var(--safe-area-left, 0px));
+  }
+  @supports (height: 100dvh) {
+    :global(:root.phone:not(.tv)) .dialog-layer.sheet-on-phone .dialog {
+      max-height: calc(100dvh - max(16px, var(--safe-area-top, 0px)));
+    }
   }
   :global(:root.phone:not(.tv)) .dialog-layer.sheet-on-phone .dialog.padless {
     padding: 0 0 max(var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
@@ -185,10 +188,12 @@
   }
   :global(:root.phone:not(.tv)) .dialog :global(.dialog-actions .ui-btn) {
     --ui-btn-height: 44px;
+    --ui-btn-px: 14px;
+    --ui-btn-font-size: 14px;
     min-height: 44px;
     height: auto;
-    padding: 10px 14px;
-    font-size: 14px;
+    padding-top: 10px;
+    padding-bottom: 10px;
   }
   :global(:root.phone:not(.tv):not(.gamepad-nav)) .dialog :global(.ui-btn:focus) {
     outline: none !important;

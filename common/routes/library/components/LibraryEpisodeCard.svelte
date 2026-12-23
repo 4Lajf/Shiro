@@ -145,21 +145,21 @@
     {:else if downloading}
       <span class='ep-note ep-note-warn flex-shrink-0'>{downloadLabel}</span>
     {:else if onDisk && !SUPPORTS.isTV}
-      <span class='ep-dot flex-shrink-0' role='img' aria-label='Downloaded' title='Downloaded'></span>
+      <span class='ep-dot flex-shrink-0' role='img' aria-label='Downloaded'></span>
     {:else if remoteReady}
-      <span class='ep-remote-pill flex-shrink-0' role='img' aria-label='Saved on {remoteLabel}' title='Saved on {remoteLabel}'>
+      <span class='ep-remote-pill flex-shrink-0' role='img' aria-label='Saved on {remoteLabel}'>
         <Server size='1.1rem' strokeWidth={2.2} aria-hidden='true' />
         <span>{remoteLabel}</span>
       </span>
     {:else if missing}
-      <span class='ep-dot ep-dot-empty flex-shrink-0' role='img' aria-label='Not downloaded' title='Not downloaded'></span>
+      <span class='ep-dot ep-dot-empty flex-shrink-0' role='img' aria-label='Not downloaded'></span>
     {/if}
   </button>
   {#if canDelete}
     <button
       type='button'
       data-focus-tier='danger'
-      class='ui-btn ui-btn-ghost ui-btn-icon flex-shrink-0 ep-delete'
+      class='ui-btn ui-btn-danger-quiet ui-btn-icon flex-shrink-0 ep-delete'
       title='Delete file'
       aria-label='Delete episode {episode} file'
       on:click={handleDelete}
@@ -221,15 +221,15 @@
     color: inherit;
     padding: 0.5rem 0.5rem 0.5rem 1rem;
     cursor: pointer;
-    scale: 1 !important;
     transform: none !important;
   }
   .ep-main:disabled {
     cursor: default;
   }
-  .ep-main:hover:not(:disabled) {
-    scale: 1 !important;
-    transform: none !important;
+  @media (hover: hover) {
+    .ep-main:hover:not(:disabled) {
+      transform: none !important;
+    }
   }
   /* Native Android TV Tier 5 episode row inside LibraryDetailsPanel (lifts dimmed rows to full opacity on focus). */
   :global(:root.tv) .ep-card:focus-within,
@@ -262,15 +262,10 @@
   }
   .ep-title-missing {
     font-weight: 400;
-    color: hsla(var(--white-color-hsl), 0.35);
+    color: var(--ink-muted);
   }
   .ep-delete {
-    width: 2.8rem;
-    height: 2.8rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-light);
-    color: var(--danger-ink);
-    transition: background-color 0.14s ease, color 0.14s ease;
+    --ui-btn-height: 2.8rem;
   }
   /* A finger: taller episode rows and a bigger delete button, easy to hit apart (phone look of 3 Dec; rows were 33 pixels). */
   @media (pointer: coarse) {
@@ -278,25 +273,8 @@
       min-height: 4.4rem;
     }
     .ep-delete {
-      width: 3.8rem;
-      height: 3.8rem;
+      --ui-btn-height: 3.8rem;
     }
-  }
-  @media (hover: hover) {
-    .ep-delete:hover {
-      background: var(--danger-fill);
-      color: hsl(var(--white-color-hsl));
-    }
-  }
-  :global(:root.tv) .ep-delete:focus,
-  :global(:root.gamepad-nav) .ep-delete:focus {
-    background: var(--tv-danger-focus) !important;
-    color: #ffffff !important;
-    box-shadow: var(--tv-shadow-disc) !important;
-  }
-  :global(:root.tv) .ep-delete:focus :global(svg),
-  :global(:root.gamepad-nav) .ep-delete:focus :global(svg) {
-    color: #ffffff !important;
   }
   .ep-progress {
     margin-top: 0.35rem;
@@ -335,16 +313,20 @@
     line-height: 1;
     white-space: nowrap;
     background: hsla(var(--white-color-hsl), 0.14);
-    background: color-mix(in srgb, var(--current-color) 20%, transparent);
     color: var(--current-color);
-    color: color-mix(in srgb, var(--current-color) 55%, hsl(var(--white-color-hsl)));
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .ep-chip {
+      background: color-mix(in srgb, var(--current-color) 20%, transparent);
+      color: color-mix(in srgb, var(--current-color) 55%, hsl(var(--white-color-hsl)));
+    }
   }
   .ep-note {
     font-size: 1.1rem;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
-    color: hsla(var(--white-color-hsl), 0.45);
+    color: var(--ink-muted);
   }
   .ep-note-warn {
     color: var(--disk-color, var(--warning-color));
@@ -413,12 +395,12 @@
     color: hsla(var(--white-color-hsl), 0.94);
   }
   :global(:root.phone) .ep-title-missing {
-    color: hsla(var(--white-color-hsl), 0.42);
+    color: var(--ink-muted);
   }
   :global(:root.phone) .ep-note {
     font-size: 12px;
     line-height: 16px;
-    color: hsla(var(--white-color-hsl), 0.56);
+    color: var(--ink-muted);
   }
   :global(:root.phone) .ep-progress-fill {
     background: var(--disk-color, var(--warning-color));
@@ -429,24 +411,10 @@
   :global(:root.phone) .ep-delete,
   :global(:root.phone) .ep-more {
     position: relative;
-    width: 36px;
-    height: 36px;
+    --ui-btn-height: 36px;
     margin-left: 2px;
-    border-radius: 0.4rem !important;
     transform: scale(1);
     transition: background-color 0.12s ease, transform 95ms ease;
-  }
-  :global(:root.phone:not(.gamepad-nav)) .ep-delete:not(:active),
-  :global(:root.phone:not(.gamepad-nav)) .ep-more:not(:active),
-  :global(:root.phone.gamepad-nav) .ep-delete:not(:focus):not(:active),
-  :global(:root.phone.gamepad-nav) .ep-more:not(:focus):not(:active) {
-    background: transparent !important;
-  }
-  :global(:root.phone) .ep-delete {
-    color: var(--phone-danger-text, var(--danger-ink));
-  }
-  :global(:root.phone) .ep-more {
-    color: hsla(var(--white-color-hsl), 0.65);
   }
   :global(:root.phone) .ep-delete :global(svg),
   :global(:root.phone) .ep-more :global(svg) {
@@ -455,20 +423,7 @@
   }
   :global(:root.phone) .ep-delete:active,
   :global(:root.phone) .ep-more:active {
-    background: var(--gray-color-light) !important;
     transform: scale(0.9);
-  }
-  @media (hover: hover) and (max-width: 768px) {
-    .ep-delete:hover,
-    .ep-more:hover {
-      scale: 1 !important;
-    }
-  }
-  :global(:root.phone) .ep-delete:active {
-    color: var(--phone-danger-text, var(--danger-ink));
-  }
-  :global(:root.phone) .ep-more:active {
-    color: hsl(var(--white-color-hsl));
   }
   @media (prefers-reduced-motion: reduce) {
     :global(:root.phone) .ep-main:not(:disabled):active,

@@ -182,4 +182,27 @@ assert.deepEqual(
   }
 )
 
+// 13. Save with logoLang persists valid values and ignores invalid ones.
+assert.deepEqual(
+  buildFirstLaunchPatch({ action: 'save', relaunch: true, logoLang: 'english' }),
+  {
+    settingsPatch: { logoLang: 'english' },
+    seasonalPatch: { autoGrab: false }
+  }
+)
+assert.deepEqual(
+  buildFirstLaunchPatch({ action: 'save', relaunch: true, logoLang: 'japanese' }),
+  {
+    settingsPatch: { logoLang: 'japanese' },
+    seasonalPatch: { autoGrab: false }
+  }
+)
+assert.deepEqual(
+  buildFirstLaunchPatch({ action: 'save', relaunch: true, logoLang: 'invalid' }),
+  {
+    settingsPatch: {},
+    seasonalPatch: { autoGrab: false }
+  }
+)
+
 console.log('first-launch-setup selftest: PASS')

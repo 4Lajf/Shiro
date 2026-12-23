@@ -58,6 +58,7 @@
     background-color: var(--dark-color);
     color: var(--dm-muted-text-color);
     font-size: 1.4rem;
+    font-weight: 600;
     white-space: nowrap;
     cursor: pointer;
     transition: background-color 0.14s ease, color 0.14s ease, transform var(--phone-tap, 95ms) ease;

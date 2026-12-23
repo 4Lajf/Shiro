@@ -416,17 +416,21 @@
     cursor: pointer;
     user-select: none;
     color: var(--dm-input-text-color, hsl(var(--white-color-hsl)));
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
     transition: box-shadow .15s ease;
   }
   .custom-dropdown-trigger.empty {
-    color: hsla(var(--white-color-hsl), 0.48);
+    color: var(--ink-muted);
   }
   .custom-dropdown-trigger:disabled {
     opacity: 0.45;
     cursor: not-allowed;
   }
-  .custom-dropdown-trigger:not(:disabled):hover {
-    box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.14);
+  @media (hover: hover) {
+    .custom-dropdown-trigger:not(:disabled):hover {
+      box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.14);
+    }
   }
   .custom-dropdown.open .custom-dropdown-trigger {
     box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.28);
@@ -442,11 +446,13 @@
     color: hsla(var(--white-color-hsl), 0.48);
     transition: color .15s ease, transform .15s ease;
   }
-  .custom-dropdown:hover .dropdown-chevron:not(.disabled),
-  .dropdown-chevron.open {
-    color: hsla(var(--white-color-hsl), 0.9);
+  @media (hover: hover) {
+    .custom-dropdown:hover .dropdown-chevron:not(.disabled) {
+      color: hsla(var(--white-color-hsl), 0.9);
+    }
   }
   .dropdown-chevron.open {
+    color: hsla(var(--white-color-hsl), 0.9);
     transform: rotate(180deg);
   }
   .dropdown-chevron.disabled {
@@ -461,16 +467,23 @@
   .menu-item {
     gap: 1.2rem;
     height: 3.4rem;
+    font-variant-numeric: tabular-nums;
     transition: background-color .1s ease, color .1s ease;
   }
-  .menu-item:hover {
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: hsl(var(--white-color-hsl));
+  @media (hover: hover) {
+    .menu-item:hover {
+      background: hsla(var(--white-color-hsl), 0.08);
+      color: hsl(var(--white-color-hsl));
+    }
   }
   .menu-item.chosen {
     background: hsla(var(--white-color-hsl), 0.1);
   }
-  .menu-item.chosen:hover,
+  @media (hover: hover) {
+    .menu-item.chosen:hover {
+      background: hsla(var(--white-color-hsl), 0.15);
+    }
+  }
   .menu-item.chosen.active {
     background: hsla(var(--white-color-hsl), 0.15);
   }
@@ -479,7 +492,12 @@
     color: var(--danger-ink);
     font-weight: 600;
   }
-  .menu-item.alt-chosen:hover,
+  @media (hover: hover) {
+    .menu-item.alt-chosen:hover {
+      background: hsla(var(--danger-fill-hsl), 0.32);
+      color: var(--danger-ink);
+    }
+  }
   .menu-item.alt-chosen.active {
     background: hsla(var(--danger-fill-hsl), 0.32);
     color: var(--danger-ink);
@@ -508,7 +526,7 @@
   :global(:root.tv) .menu-item.alt-chosen.active,
   :global(:root.gamepad-nav) .menu-item.alt-chosen.active {
     background: var(--tv-danger-focus) !important;
-    color: #ffffff !important;
+    color: hsl(var(--white-color-hsl)) !important;
   }
   :global(:root.phone:not(.tv)) .custom-dropdown-trigger {
     min-height: var(--phone-touch-min, 36px);

@@ -140,9 +140,11 @@
     text-align: left;
     transition: box-shadow .15s ease;
   }
-  .time-main:not(:disabled):hover {
-    scale: 1;
-    box-shadow: inset 0 0 0 1px var(--time-field-border-active, hsla(var(--white-color-hsl), 0.14));
+  @media (hover: hover) {
+    .time-main:not(:disabled):hover {
+      scale: 1;
+      box-shadow: inset 0 0 0 1px var(--time-field-border-active, hsla(var(--white-color-hsl), 0.14));
+    }
   }
   .time-main.open {
     box-shadow: inset 0 0 0 1px var(--time-field-border-active, hsla(var(--white-color-hsl), 0.28));
@@ -165,8 +167,12 @@
     color: hsla(var(--white-color-hsl), 0.48);
     transition: color .15s ease, transform .15s ease;
   }
-  .time-main:not(:disabled):hover .time-icon,
-  .time-main:not(:disabled):hover .time-chevron,
+  @media (hover: hover) {
+    .time-main:not(:disabled):hover .time-icon,
+    .time-main:not(:disabled):hover .time-chevron {
+      color: hsla(var(--white-color-hsl), 0.9);
+    }
+  }
   .time-main.open .time-icon,
   .time-main.open .time-chevron {
     color: hsla(var(--white-color-hsl), 0.9);
@@ -243,7 +249,7 @@
     height: 3.1rem;
     padding: 0;
     border: 0;
-    border-radius: .45rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
     color: hsla(var(--white-color-hsl), 0.82);
     font-family: inherit;
@@ -252,15 +258,24 @@
     text-align: center;
     transition: background-color .1s ease, color .1s ease;
   }
-  .time-opt:hover {
-    scale: 1;
-    background: hsla(var(--white-color-hsl), 0.1);
-    color: hsl(var(--white-color-hsl));
+  @media (hover: hover) {
+    .time-opt:hover {
+      scale: 1;
+      background: hsla(var(--white-color-hsl), 0.1);
+      color: hsl(var(--white-color-hsl));
+    }
   }
-  .time-opt.chosen, .time-opt.chosen:hover {
+  .time-opt.chosen {
     background: hsl(var(--white-color-hsl));
     color: hsl(var(--dark-color-hsl));
     font-weight: 700;
+  }
+  @media (hover: hover) {
+    .time-opt.chosen:hover {
+      background: hsl(var(--white-color-hsl));
+      color: hsl(var(--dark-color-hsl));
+      font-weight: 700;
+    }
   }
   /* On a touch screen each hour and minute is a full finger's height, so a thumb picks the one it means (review of 4 Dec). */
   @media (pointer: coarse) {
@@ -282,7 +297,7 @@
   }
   :global(:root.tv) .time-opt.chosen:focus,
   :global(:root.gamepad-nav) .time-opt.chosen:focus {
-    background: #ffffff !important;
+    background: var(--tv-surface-focus) !important;
   }
   @media (hover: none) and (pointer: none) {
     .time-head {

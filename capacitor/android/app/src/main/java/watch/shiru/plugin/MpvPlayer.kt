@@ -73,7 +73,57 @@ class MpvPlayer : Plugin(), MPV.EventObserver {
 
     companion object {
         private const val TAG = "ShiruMpv"
-        private const val WEBVIEW_OPAQUE_BG = 0xFF17191C.toInt()
+        private const val THEME_PREFS_NAME = "shiru_theme"
+        private const val THEME_PREFS_KEY = "preset_theme"
+        const val DEFAULT_DARK_BG = 0xFF17191C.toInt()
+        const val AMOLED_BG = 0xFF000000.toInt()
+        const val DEFAULT_MINI_BG = 0xFF0E1015.toInt()
+        private val HEX_COLOR_RX = Regex("^#([0-9a-fA-F]{6})$")
+
+        @JvmStatic
+        @Volatile
+        var opaqueWebViewBg: Int = DEFAULT_DARK_BG
+
+        @JvmStatic
+        @Volatile
+        var miniContainerBg: Int = DEFAULT_MINI_BG
+
+        @JvmStatic
+        fun resolveOpaqueBg(preset: String?, customHex: String? = null): Int {
+            val trimmedHex = customHex?.trim() ?: ""
+            val m = HEX_COLOR_RX.matchEntire(trimmedHex)
+            if (m != null) {
+                val rgb = m.groupValues[1].toInt(16)
+                return (0xFF shl 24) or rgb
+            }
+            return if (preset?.trim() == "default-amoled") AMOLED_BG else DEFAULT_DARK_BG
+        }
+
+        @JvmStatic
+        fun resolveMiniBg(preset: String?): Int {
+            return if (preset?.trim() == "default-amoled") AMOLED_BG else DEFAULT_MINI_BG
+        }
+
+        @JvmStatic
+        fun loadSavedPreset(context: Context): String {
+            return try {
+                val prefs = context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
+                if (prefs.getString(THEME_PREFS_KEY, "default-dark") == "default-amoled") "default-amoled" else "default-dark"
+            } catch (_: Exception) {
+                "default-dark"
+            }
+        }
+
+        @JvmStatic
+        fun savePreset(context: Context, preset: String) {
+            try {
+                val safe = if (preset == "default-amoled") "default-amoled" else "default-dark"
+                context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(THEME_PREFS_KEY, safe)
+                    .apply()
+            } catch (_: Exception) {}
+        }
         private const val MAX_SHADER_BYTES = 4 * 1024 * 1024
         private const val MAX_SUBTITLE_CONTENT_BYTES = 15 * 1024 * 1024
         private val HEADER_NAME_RX = Regex("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$")
@@ -140,6 +190,7 @@ class MpvPlayer : Plugin(), MPV.EventObserver {
             "secondary-sid", "secondary-sub-visibility", "secondary-sub-pos",
             "sub-delay", "audio-delay", "sub-font", "sub-font-provider",
             "sub-ass-style-overrides", "sub-scale", "sub-pos", "sub-back-color",
+            "sub-border-style", "sub-ass-force-margins",
             "sub-ass-override", "video-aspect-override", "panscan",
             "ab-loop-a", "ab-loop-b", "deband"
         )
@@ -221,6 +272,8 @@ vec4 hook() {
     private var destroyed: Boolean = false
     @Volatile
     private var assetsCopied: Boolean = false
+    @Volatile
+    private var webViewTransparent: Boolean = false
 
     @Volatile
     private var mpv: MPV? = null
@@ -734,6 +787,9 @@ vec4 hook() {
         val sv = existingSv ?: SurfaceView(act).apply {
             id = R.id.mpv_surface_view
             visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+            isFocusableInTouchMode = false
             layoutParams = ViewGroup.MarginLayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -753,7 +809,7 @@ vec4 hook() {
         val existingContainer = tv.parent as? MiniPipContainer
         val mc = existingContainer ?: MiniPipContainer(act).apply {
             visibility = View.GONE
-            setBackgroundColor(0xFF0E1015.toInt())
+            setBackgroundColor(miniContainerBg)
             elevation = dp(10f).toFloat()
             layoutParams = ViewGroup.MarginLayoutParams(0, 0)
             (tv.parent as? ViewGroup)?.removeView(tv)
@@ -840,6 +896,7 @@ vec4 hook() {
         val configDir = File(context.filesDir, "mpv").apply { mkdirs() }
         val cacheDir = File(context.cacheDir, "mpv").apply { mkdirs() }
         val fontsDir = File(context.filesDir, "fonts").apply { mkdirs() }
+        ensureBundledSubtitleFonts(fontsDir)
         ensureFontconfigReady(configDir, cacheDir, fontsDir)
         if (!assetsCopied) {
             assetsCopied = true
@@ -883,7 +940,7 @@ vec4 hook() {
         }
         player.setOptionString("sub-auto", "no")
         player.setOptionString("sub-ass-override", "no")
-        player.setOptionString("sub-font", "Roboto")
+        player.setOptionString("sub-font", "Roboto Medium")
         player.setOptionString("tone-mapping", "bt.2390")
         player.setOptionString("hdr-compute-peak", "no")
         player.setOptionString("deband", "no")
@@ -1076,8 +1133,31 @@ vec4 hook() {
     }
 
     private fun setWebViewTransparent(transparent: Boolean) {
+        webViewTransparent = transparent
         val webView = bridge?.webView ?: return
-        webView.setBackgroundColor(if (transparent) Color.TRANSPARENT else WEBVIEW_OPAQUE_BG)
+        webView.setBackgroundColor(if (transparent) Color.TRANSPARENT else opaqueWebViewBg)
+    }
+
+    @PluginMethod
+    fun setThemeBackground(call: PluginCall) {
+        val preset = if (call.getString("preset") == "default-amoled") "default-amoled" else "default-dark"
+        val customHex = call.getString("backgroundColor")
+        savePreset(context, preset)
+        val nextOpaque = resolveOpaqueBg(preset, customHex)
+        val nextMini = resolveMiniBg(preset)
+        opaqueWebViewBg = nextOpaque
+        miniContainerBg = nextMini
+        mainHandler.post {
+            if (destroyed) return@post
+            try { activity?.window?.decorView?.setBackgroundColor(nextOpaque) } catch (_: Exception) {}
+            try { miniContainer?.setBackgroundColor(nextMini) } catch (_: Exception) {}
+            if (!webViewTransparent) {
+                try { bridge?.webView?.setBackgroundColor(nextOpaque) } catch (_: Exception) {}
+            }
+        }
+        val ret = JSObject()
+        ret.put("ok", true)
+        call.resolve(ret)
     }
 
     private fun updateScreenWakeLock(playing: Boolean) {
@@ -2500,6 +2580,47 @@ vec4 hook() {
 
     private fun subtitleFontsDir(): File = File(context.filesDir, "fonts").apply { mkdirs() }
 
+    @Volatile
+    private var bundledFontsSynced = false
+
+    @Volatile
+    private var cachedBundledFontNames: Set<String>? = null
+
+    private fun bundledSubtitleFontNames(): Set<String> {
+        cachedBundledFontNames?.let { return it }
+        val names = try {
+            (context.assets.list("public/subtitle-fonts") ?: emptyArray())
+                .map { sanitizeFontName(it).lowercase() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+        } catch (_: Exception) {
+            emptySet()
+        }
+        cachedBundledFontNames = names
+        return names
+    }
+
+    private fun ensureBundledSubtitleFonts(fontsDir: File = subtitleFontsDir()) {
+        if (bundledFontsSynced && File(fontsDir, "Roboto-Medium.ttf").exists()) return
+        try {
+            val assetList = context.assets.list("public/subtitle-fonts") ?: return
+            if (assetList.isEmpty()) return
+            for (name in assetList) {
+                val safe = sanitizeFontName(name)
+                if (safe.isEmpty()) continue
+                val dest = File(fontsDir, safe)
+                if (!dest.exists() || dest.length() == 0L) {
+                    context.assets.open("public/subtitle-fonts/$name").use { input ->
+                        dest.outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+            }
+            bundledFontsSynced = true
+        } catch (e: Exception) {
+            Log.w(TAG, "Bundled subtitle fonts sync failed", e)
+        }
+    }
+
     private fun sanitizeFontName(raw: String?): String {
         val base = File(raw ?: "").name.replace(Regex("[^\\w.\\-() ]+"), "_").trim()
         if (base.isEmpty() || base == "." || base == "..") return ""
@@ -2510,8 +2631,13 @@ vec4 hook() {
 
     private fun buildFontInventory(): JSObject {
         val arr = JSArray()
+        val bundled = bundledSubtitleFontNames()
         (subtitleFontsDir().listFiles() ?: emptyArray())
-            .filter { it.isFile && (it.name.endsWith(".ttf", true) || it.name.endsWith(".otf", true) || it.name.endsWith(".ttc", true)) }
+            .filter {
+                it.isFile &&
+                    (it.name.endsWith(".ttf", true) || it.name.endsWith(".otf", true) || it.name.endsWith(".ttc", true)) &&
+                    it.name.lowercase() !in bundled
+            }
             .sortedBy { it.name }
             .forEach { f ->
                 arr.put(
@@ -2556,6 +2682,10 @@ vec4 hook() {
                     call.resolve(buildFontInventory().put("ok", false).put("error", "Font file is empty or larger than 24 MB"))
                     return@runOnShaderExecutor
                 }
+                if (safe.lowercase() in bundledSubtitleFontNames()) {
+                    call.resolve(buildFontInventory().put("ok", false).put("error", "This font is already built into Shiru"))
+                    return@runOnShaderExecutor
+                }
                 File(subtitleFontsDir(), safe).writeBytes(bytes)
                 call.resolve(buildFontInventory().put("importedName", safe).put("family", safe.substringBeforeLast('.')))
             } catch (e: Exception) {
@@ -2568,7 +2698,7 @@ vec4 hook() {
     fun deleteSubtitleFont(call: PluginCall) {
         val safe = sanitizeFontName(call.getString("name", ""))
         runOnShaderExecutor(call) {
-            if (safe.isNotEmpty()) {
+            if (safe.isNotEmpty() && safe.lowercase() !in bundledSubtitleFontNames()) {
                 try { File(subtitleFontsDir(), safe).delete() } catch (_: Exception) {}
             }
             call.resolve(buildFontInventory())

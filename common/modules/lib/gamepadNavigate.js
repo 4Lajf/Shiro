@@ -20,6 +20,7 @@ const HOLD_OK_MS = 480
 const STALE_GAMEPAD_MS = 650
 
 const REMOTE_ID_RE = /\b(remote|rc|ir\b|consumer\s*control|tv\s*keypad|hdmi[\s_-]*cec|virtual[\s_-]*search)\b/i
+const TV_UA_RE = /Leanback|Android TV|\bAFT[A-Z]|\bTV\b/
 
 function isAndroidRuntime () {
   if (SUPPORTS.isAndroid) return true
@@ -27,6 +28,14 @@ function isAndroidRuntime () {
     return true
   }
   return typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent || '')
+}
+
+function isTvRuntime () {
+  if (SUPPORTS.isTV) return true
+  if (typeof document !== 'undefined' && document.documentElement?.classList?.contains('tv')) {
+    return true
+  }
+  return typeof navigator !== 'undefined' && TV_UA_RE.test(navigator.userAgent || '')
 }
 
 /**
@@ -289,6 +298,13 @@ function dispatchSyntheticKey (keyCode, type = 'keydown', { repeat = false, inPl
  */
 export function initGamepadNavigation ({ isInPlayer = () => false, onBack = null } = {}) {
   if (typeof window === 'undefined' || typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+    return () => {}
+  }
+  // On Android TV, even registering a passive `gamepadconnected` listener triggers Blink's
+  // NavigatorGamepad::DidAddEventListener -> GamepadList.setGamepadAPIActive(true), causing
+  // Chromium WebView to swallow KEYCODE_DPAD_* from Bluetooth TV remotes that advertise
+  // SOURCE_JOYSTICK (e.g. Xiaomi RC Consumer Control) before DOM keydown ever fires.
+  if (isTvRuntime()) {
     return () => {}
   }
 

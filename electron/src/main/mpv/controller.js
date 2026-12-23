@@ -32,6 +32,7 @@ const ALLOWED_PROPERTIES = new Set([
   'secondary-sid', 'secondary-sub-visibility', 'secondary-sub-pos',
   'sub-delay', 'audio-delay', 'sub-font', 'sub-font-provider',
   'sub-ass-style-overrides', 'sub-scale', 'sub-pos', 'sub-back-color',
+  'sub-border-style', 'sub-ass-force-margins',
   'sub-ass-override', 'video-aspect-override', 'panscan',
   'ab-loop-a', 'ab-loop-b', 'deband'
 ])
@@ -97,6 +98,35 @@ export function resolveBundledAnime4kDir () {
   for (const dir of candidates) {
     try {
       if (fs.existsSync(path.join(dir, 'Anime4K_Clamp_Highlights.glsl'))) return dir
+    } catch {}
+  }
+  return ''
+}
+
+/**
+ * Locate the bundled open-source subtitle fonts directory in packaged or dev builds.
+ */
+export function resolveBundledSubtitleFontsDir () {
+  const isPackaged = Boolean(app?.isPackaged)
+  const appPath = (() => {
+    try { return app?.getAppPath?.() || '' } catch { return '' }
+  })()
+  const candidates = [
+    process.resourcesPath ? path.join(process.resourcesPath, 'fonts') : '',
+    ...(isPackaged ? [] : [
+      appPath ? path.resolve(appPath, '..', '..', 'common', 'public', 'subtitle-fonts') : '',
+      appPath ? path.resolve(appPath, '..', 'common', 'public', 'subtitle-fonts') : '',
+      appPath ? path.resolve(appPath, 'common', 'public', 'subtitle-fonts') : '',
+      appPath ? path.resolve(appPath, 'build', 'subtitle-fonts') : '',
+      path.resolve(MODULE_DIR, '..', '..', 'common', 'public', 'subtitle-fonts'),
+      path.resolve(MODULE_DIR, '..', '..', '..', '..', 'common', 'public', 'subtitle-fonts'),
+      path.resolve(process.cwd(), 'common', 'public', 'subtitle-fonts'),
+      path.resolve(process.cwd(), '..', 'common', 'public', 'subtitle-fonts')
+    ])
+  ].filter(Boolean)
+  for (const dir of candidates) {
+    try {
+      if (fs.existsSync(path.join(dir, 'Roboto-Medium.ttf'))) return dir
     } catch {}
   }
   return ''
@@ -211,6 +241,10 @@ export class ElectronMpvController {
 
     this.#initialized = true
     try { this.#player.property('keep-open', 'yes') } catch {}
+    const bundledFontsDir = resolveBundledSubtitleFontsDir()
+    if (bundledFontsDir) {
+      try { this.#player.property('sub-fonts-dir', bundledFontsDir) } catch {}
+    }
     this.#player.observeProperty('time-pos', 'double')
     this.#player.observeProperty('duration', 'double')
     this.#player.observeProperty('pause', 'flag')

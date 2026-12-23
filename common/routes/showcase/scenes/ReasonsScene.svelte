@@ -23,10 +23,10 @@
 <SceneShell title='Why an episode was not downloaded' hint='The words of the poster mark, its pop-over and the pending list, from reasons.js.' states={STATES} {state} onState={(id) => { state = id }}>
   <div class='kit-wrap h-full d-flex flex-column overflow-hidden'>
     <div class='kit-bar d-flex align-items-center justify-content-between'>
-      <input type='search' class='kit-search' placeholder='Filter by code or wording…' aria-label='Filter reasons' bind:value={filter} />
+      <input type='search' class='ui-input kit-search' placeholder='Filter by code or wording…' aria-label='Filter reasons' bind:value={filter} />
       <span class='kit-count'>{rows.length} of {allRows.length}</span>
     </div>
-    <div class='kit-frame flex-grow-1 overflow-y-auto'>
+    <div class='kit-frame flex-grow-1 overflow-auto'>
       <table class='kit-table w-full'>
         <thead><tr><th>Code</th><th>Line</th><th>Sentence</th>{#if state === 'reasons'}<th>Pending list</th>{/if}</tr></thead>
         <tbody>
@@ -49,28 +49,21 @@
     padding: 1.4rem 2rem 2rem;
     gap: 1rem;
   }
+  :global(:root.phone:not(.tv)) .kit-wrap {
+    padding: 12px 14px 20px;
+  }
   .kit-bar {
     gap: 1rem;
     flex-shrink: 0;
   }
   .kit-search {
     width: min(32rem, 100%);
-    height: 3.2rem;
-    padding: 0 1.1rem;
-    border-radius: 0.5rem;
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.09);
-    background: hsla(var(--white-color-hsl), 0.04);
-    color: hsl(var(--white-color-hsl));
+    --ui-input-height: 3.2rem;
     font-size: 1.25rem;
-    outline: none;
-  }
-  .kit-search:focus {
-    background: hsla(var(--white-color-hsl), 0.07);
-    border-color: hsla(var(--white-color-hsl), 0.2);
   }
   .kit-count {
     font-size: 1.2rem;
-    color: hsla(var(--white-color-hsl), 0.5);
+    color: var(--ink-muted);
     font-variant-numeric: tabular-nums;
   }
   .kit-frame {
@@ -95,7 +88,7 @@
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    color: hsla(var(--white-color-hsl), 0.56);
+    color: var(--ink-muted);
   }
   .kit-table td {
     padding: 0.8rem 1.1rem;
@@ -106,8 +99,10 @@
   .kit-table tbody tr:first-child td {
     border-top: 0;
   }
-  .kit-table tbody tr:hover td {
-    background: hsla(var(--white-color-hsl), 0.035);
+  @media (hover: hover) {
+    .kit-table tbody tr:hover td {
+      background: hsla(var(--white-color-hsl), 0.035);
+    }
   }
   .row-label {
     font-weight: 600;
@@ -119,7 +114,7 @@
   .code {
     display: inline-block;
     padding: 0.15rem 0.55rem;
-    border-radius: 0.35rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: hsla(var(--white-color-hsl), 0.06);
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 1.12rem;

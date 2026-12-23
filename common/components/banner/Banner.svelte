@@ -3,36 +3,48 @@
   import BannerSk from '@/components/skeletons/BannerSk.svelte'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
   import { settings } from '@/modules/settings.js'
+  import { buildBannerMediaList, selectBannerCandidates } from '@/components/banner/bannerList.js'
   export let data
+  export let leadMedia = null
 
-  function shuffle (media) {
-    const array = media.filter(media => media.bannerImage || media.trailer?.id || (settings.value.adult === 'hentai' && settings.value.hentaiBanner && media.coverImage?.extraLarge)) // filter entries that shouldn't be considered first.
-    let currentIndex = (array.length >= 10 ? 10 : array.length) // We only need the first 10 entries, anything else wouldn't really be high in popularity.
-    let randomIndex
-    while (currentIndex > 0) {
-      randomIndex = Math.floor(Math.random() * currentIndex--);
-      [array[currentIndex], array[randomIndex]] = [array[randomIndex], array[currentIndex]]
-    }
-    return array
+  let resolvedRes = null
+  let loading = true
+  let shuffledTrending = []
+  let activePromise = null
+
+  $: if (data !== activePromise) {
+    activePromise = data
+    loading = true
+    Promise.resolve(data).then((res) => {
+      if (activePromise !== data) return
+      resolvedRes = res
+      shuffledTrending = res?.errors
+        ? []
+        : selectBannerCandidates(res?.data?.Page?.media || [], {
+            allowCoverFallback: settings.value.adult === 'hentai' && Boolean(settings.value.hentaiBanner),
+            count: 6
+          })
+      loading = false
+    }).catch((err) => {
+      if (activePromise !== data) return
+      resolvedRes = { errors: [err] }
+      shuffledTrending = []
+      loading = false
+    })
   }
 
-  function shuffleAndFilter (media) {
-    return shuffle(media).slice(0, 5)
-  }
+  $: mediaList = buildBannerMediaList(shuffledTrending, leadMedia, { maxItems: 5 })
+  $: leadMediaId = leadMedia?.id ? Number(leadMedia.id) : null
 </script>
 
 <div class='w-full banner-shell position-relative'>
-  {#await data}
+  {#if loading}
     <BannerSk />
-  {:then res}
-    <!-- No show with a banner (or nothing came back, as offline): the banner had nothing to show and threw reading its description. -->
-    {@const mediaList = res?.errors ? [] : shuffleAndFilter(res?.data?.Page?.media?.filter(media => media) || [])}
-    {#if mediaList.length}
-      <FullBanner {mediaList} />
-    {:else}
-      <ErrorCard promise={res?.errors ? res : null} />
-    {/if}
-  {/await}
+  {:else if mediaList.length}
+    <FullBanner {mediaList} {leadMediaId} />
+  {:else}
+    <ErrorCard promise={resolvedRes?.errors ? resolvedRes : null} />
+  {/if}
 </div>
 
 <style>

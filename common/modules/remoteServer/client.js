@@ -62,12 +62,12 @@ export const remoteServerEnabled = derived(remoteServerConfig, ($cfg) => remoteS
 export const remoteServerCanDownload = derived(remoteServerConfig, ($cfg) => remoteServerConfigured($cfg) && isShiruCompanionMode($cfg.mode))
 
 export const remoteServerState = writable({
-  status: /** @type {'idle' | 'checking' | 'connected' | 'away' | 'error'} */ ('idle'),
+  status: /** @type {'idle' | 'checking' | 'connected' | 'standby' | 'away' | 'error'} */ ('idle'),
   awayReason: '',
   error: '',
   serverName: '',
   serverKind: '',
-  capabilities: { download: false, stream: false, pairing: false, delete: false },
+  capabilities: { download: false, stream: false, pairing: false, delete: false, wakeApp: false },
   counts: { episodes: 0, activeDownloads: 0 },
   lastSyncedAt: 0
 })
@@ -120,6 +120,27 @@ export const remoteEventsConnected = writable(false)
 export const remoteServerActiveUrl = writable({ url: '', usingFallback: false })
 /** Latest active playback reported by another paired device for 1-tap Live Handoff ("Continue here"). */
 export const remoteHandoffState = writable(null)
+/**
+ * Capability-scoped search index proxy URL served by the paired Shiru PC Remote Host
+ * (`<activeBaseUrl>/remote/v1/index/<scopedToken>`), or `''` when unavailable / offline.
+ * Used by Android TV (where embedded local index is off per R528) so Release Matcher queries Shiru on PC.
+ */
+export const remoteHostIndexUrl = writable('')
+
+function updateRemoteHostIndexUrl (desc, baseUrl = '', serverKind = '') {
+  const base = String(baseUrl || remoteServerActiveUrl.value?.url || stickyBaseUrl || '').trim().replace(/\/+$/, '')
+  const proxyPath = typeof desc?.proxyPath === 'string' ? desc.proxyPath.trim() : ''
+  const kind = String(serverKind || remoteServerState.value?.serverKind || '').trim().toLowerCase()
+  let next = ''
+  if (base) {
+    if (desc?.available && /^\/remote\/v1\/index\/[0-9a-f]{16,64}$/i.test(proxyPath)) {
+      next = `${base}${proxyPath}`
+    } else if ((desc?.available && (!proxyPath || proxyPath === '/')) || (kind === 'anime-release-index' && desc?.available !== false)) {
+      next = base
+    }
+  }
+  if (remoteHostIndexUrl.value !== next) remoteHostIndexUrl.set(next)
+}
 
 let stickyBaseUrl = ''
 
@@ -197,6 +218,7 @@ export async function refreshRemoteNetworkTransport () {
 }
 
 function setRemoteServerAway (cfg, access) {
+  remoteHostIndexUrl.set('')
   const awayReason = access?.awayReason || 'cellular_lan_only'
   const msg = remoteServerAwayMessage(remoteServerDisplayLabel(cfg, remoteServerState.value), awayReason)
   remoteServerState.update((s) => ({
@@ -251,6 +273,11 @@ async function fetchRemoteJson (cfg, apiPath, opts = {}) {
       return { data, base }
     } catch (err) {
       lastErr = err
+      // Standby helper answered on this host; record it as reachable and surface immediately.
+      if (err?.data?.appState === 'standby') {
+        markActiveBaseUrl(cfg, base)
+        throw err
+      }
       // HTTP auth/application errors mean the host answered; do not hide them by retrying another URL.
       if (err?.status && err.status >= 400 && err.status < 500) throw err
     }
@@ -262,6 +289,7 @@ let pollTimer = null
 let initialized = false
 let ensureForegroundRemoteActive = null
 let inFlightLibrary = null
+let inFlightWakeApp = null
 let libraryRefreshQueued = false
 let progressPushTimer = null
 let pendingProgress = new Map()
@@ -280,7 +308,7 @@ export const SYNCED_SETTING_KEYS = [
   'playerSeek', 'playerSkip', 'playerAutoplay', 'playerAutocomplete',
   'playerAutocompleteThreshold', 'playerDeband', 'subtitlePos',
   'playerChapterSkip', 'showTrackPrefs',
-  'titleLang', 'presetTheme', 'chineseAnime',
+  'titleLang', 'logoLang', 'presetTheme', 'chineseAnime',
   'adult', 'cards', 'cardAudio', 'homeSections',
   'spoilers', 'spoilerStatus',
   'rssAutoplay', 'rssAutofile', 'torrentAutoScrape',
@@ -294,6 +322,7 @@ export const SYNCED_SEASONAL_KEYS = [
   'catchUpSort'
 ]
 const VALID_SYNCED_THEMES = new Set(['default-dark', 'default-amoled'])
+const VALID_SYNCED_LOGO_LANG = new Set(['japanese', 'english'])
 const VALID_SYNCED_CHINESE_ANIME = new Set(['all', 'popular', 'hide'])
 const VALID_SYNCED_ADULT = new Set(['none', 'hentai', 'adult'])
 const VALID_SYNCED_SPOILERS = new Set(['off', 'mild', 'strict', 'hermit'])
@@ -335,6 +364,7 @@ function pickSyncedSettings (src) {
   for (const key of SYNCED_SETTING_KEYS) {
     if (src[key] === undefined) continue
     if (key === 'presetTheme' && !VALID_SYNCED_THEMES.has(src[key])) continue
+    if (key === 'logoLang' && !VALID_SYNCED_LOGO_LANG.has(src[key])) continue
     if (key === 'chineseAnime' && !VALID_SYNCED_CHINESE_ANIME.has(src[key])) continue
     if (key === 'adult' && !VALID_SYNCED_ADULT.has(src[key])) continue
     if (key === 'spoilers' && !VALID_SYNCED_SPOILERS.has(src[key])) continue
@@ -670,7 +700,7 @@ export async function refreshRemoteDevices () {
  * Publish this device's current playback state so another paired device (TV / phone / PC)
  * can offer a 1-tap "Continue here" Live Handoff banner.
  */
-export async function publishPlaybackHandoff ({ mediaId, episode, title = '', currentTime = 0, duration = 0, paused = false } = {}) {
+export async function publishPlaybackHandoff ({ mediaId, episode, title = '', remoteEpisodeId = '', currentTime = 0, duration = 0, paused = false } = {}) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (!remoteServerConfigured(cfg)) return { ok: false }
   const ident = getClientDeviceIdentity()
@@ -682,6 +712,7 @@ export async function publishPlaybackHandoff ({ mediaId, episode, title = '', cu
         mediaId,
         episode,
         title,
+        ...(remoteEpisodeId ? { remoteEpisodeId } : {}),
         currentTime: Math.max(0, Number(currentTime) || 0),
         duration: Math.max(0, Number(duration) || 0),
         paused: Boolean(paused),
@@ -715,7 +746,7 @@ export async function sendCastCommand ({ command, payload = {}, targetDeviceId =
         method: 'POST',
         token: cfg.token,
         body,
-        timeoutMs: 6_000
+        timeoutMs: 12_000
       })
       return data
     } catch (err) {
@@ -728,11 +759,133 @@ export async function sendCastCommand ({ command, payload = {}, targetDeviceId =
   return { ok: false, error: 'No remote server or TV host active' }
 }
 
-function handleSseEvent (eventName, rawData) {
+/**
+ * Create a short-lived QR companion drop session on the paired Shiru PC Remote Host
+ * so a phone or PC browser can upload custom subtitles, paste text, or send keys/files to this TV.
+ */
+export async function createRemoteDropSession ({
+  mode = 'subtitle',
+  episodeId = '',
+  episodeLabel = '',
+  supportsFontImport = false
+} = {}) {
+  const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  if (!remoteServerConfigured(cfg) || !isShiruCompanionMode(cfg.mode)) {
+    return { ok: false, error: 'Pair with Shiru PC in Settings > Remote Server first.' }
+  }
+  const ident = getClientDeviceIdentity()
+  try {
+    const { data } = await fetchRemoteJson(cfg, '/remote/v1/drop/sessions', {
+      method: 'POST',
+      token: cfg.token,
+      body: {
+        targetDeviceId: ident.deviceId,
+        deviceName: ident.deviceName,
+        deviceKind: ident.deviceKind,
+        mode: mode === 'all' ? 'all' : 'subtitle',
+        ...(episodeId ? { episodeId } : {}),
+        ...(episodeLabel ? { episodeLabel } : {}),
+        supportsFontImport: Boolean(supportsFontImport)
+      },
+      timeoutMs: 7_000
+    })
+    return data || { ok: false, error: 'Could not create drop session' }
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) }
+  }
+}
+
+/**
+ * Revoke an active QR companion drop session when the TV modal closes.
+ */
+export async function closeRemoteDropSession (dropToken) {
+  const tok = String(dropToken || '').trim()
+  if (!tok) return { ok: true }
+  const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  if (!remoteServerConfigured(cfg) || !isShiruCompanionMode(cfg.mode)) return { ok: false }
+  try {
+    await fetchRemoteJson(cfg, `/remote/v1/drop/sessions/${encodeURIComponent(tok)}`, {
+      method: 'DELETE',
+      token: cfg.token,
+      timeoutMs: 4_000
+    })
+    return { ok: true }
+  } catch {
+    return { ok: false }
+  }
+}
+
+function decodeBase64ToUint8Array (b64) {
+  const bin = atob(String(b64 || ''))
+  const out = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+  return out
+}
+
+/**
+ * Proxy an online-subtitle HTTP GET through the paired Shiru PC Remote Host (`/remote/v1/subtitles/fetch`).
+ * Avoids browser CORS blocks on LG webOS TV and standalone WebViews for allowlisted subtitle hosts.
+ */
+export async function proxyRemoteSubtitleFetch (url, init = {}) {
+  const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  if (!remoteServerConfigured(cfg) || !isShiruCompanionMode(cfg.mode)) {
+    throw new Error('No paired Shiru PC host available for subtitle proxy')
+  }
+  const { data } = await fetchRemoteJson(cfg, '/remote/v1/subtitles/fetch', {
+    method: 'POST',
+    token: cfg.token,
+    body: {
+      url: String(url || ''),
+      headers: init?.headers && typeof init.headers === 'object' ? init.headers : {}
+    },
+    timeoutMs: 18_000
+  })
+  if (!data || typeof data.bodyBase64 !== 'string') {
+    throw new Error(data?.error || 'Subtitle proxy returned empty response')
+  }
+  const bytes = decodeBase64ToUint8Array(data.bodyBase64)
+  return new Response(bytes, {
+    status: Number(data.status) || 200,
+    statusText: data.statusText || '',
+    headers: { 'content-type': data.contentType || 'application/octet-stream' }
+  })
+}
+
+/**
+ * Run PC-side `alass` / `ffsubsync` subtitle auto-sync for an episode currently streamed from Shiru PC.
+ */
+export async function syncRemoteEpisodeSubtitle (episodeId, { subtitleContent = '', subtitleName = 'Subtitle.ass' } = {}) {
+  const epId = String(episodeId || '').trim()
+  if (!epId) return { ok: false, error: 'Missing remote episode ID' }
+  const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  if (!remoteServerConfigured(cfg) || !isShiruCompanionMode(cfg.mode)) {
+    return { ok: false, error: 'Remote subtitle auto-sync requires a paired Shiru PC host.' }
+  }
+  try {
+    const { data } = await fetchRemoteJson(cfg, `/remote/v1/stream/${encodeURIComponent(epId)}/sync-subtitle`, {
+      method: 'POST',
+      token: cfg.token,
+      body: { subtitleContent, subtitleName },
+      timeoutMs: 95_000
+    })
+    return data || { ok: false, error: 'Subtitle auto-sync failed' }
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) }
+  }
+}
+
+function handleSseEvent (eventName, rawData, baseUrl = '') {
   let data = null
   try { data = rawData ? JSON.parse(rawData) : null } catch { return }
   if (eventName === 'connected' || eventName === 'devices') {
     if (Array.isArray(data?.devices)) remoteConnectedDevices.set(data.devices)
+    if (eventName === 'connected' && (data?.localIndex !== undefined || data?.serverKind === 'anime-release-index')) {
+      updateRemoteHostIndexUrl(data?.localIndex, baseUrl, data?.serverKind || '')
+    }
+    return
+  }
+  if (eventName === 'localIndex') {
+    updateRemoteHostIndexUrl(data?.localIndex, baseUrl, data?.serverKind || '')
     return
   }
   if (eventName === 'library') {
@@ -846,7 +999,7 @@ function connectRemoteEvents (cfg) {
 
       nativeSseOffEvent = ANDROID.onRemoteSseEvent((ev) => {
         if (!ev || ev.sessionId !== sessionId || sseActiveKey !== key) return
-        handleSseEvent(ev.event || 'message', ev.data || '')
+        handleSseEvent(ev.event || 'message', ev.data || '', targetBase)
       })
       nativeSseOffState = ANDROID.onRemoteSseState((ev) => {
         if (!ev || ev.sessionId !== sessionId || sseActiveKey !== key) return
@@ -969,7 +1122,7 @@ function connectRemoteEvents (cfg) {
             if (line.startsWith('event:')) eventName = line.slice(6).trim()
             else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart())
           }
-          if (dataLines.length) handleSseEvent(eventName, dataLines.join('\n'))
+          if (dataLines.length) handleSseEvent(eventName, dataLines.join('\n'), targetBase)
         }
       }
     } catch (err) {
@@ -1329,6 +1482,9 @@ export async function wakeRemotePc (macOverride = '', wakeUrlOverride = '') {
           body: wakeBody,
           signal: controller.signal
         })
+        if (!res || typeof res.status !== 'number') {
+          throw new Error(res?.message || 'Device is offline.')
+        }
         status = res.status
       }
       if (status >= 200 && status < 300) {
@@ -1336,6 +1492,9 @@ export async function wakeRemotePc (macOverride = '', wakeUrlOverride = '') {
       } else if (status === 405) {
         // Some smart-plug / simple webhooks expect GET instead of POST.
         const getRes = await fetch(wakeUrl, { method: 'GET', signal: controller.signal })
+        if (!getRes || typeof getRes.status !== 'number') {
+          throw new Error(getRes?.message || 'Device is offline.')
+        }
         if (getRes.ok) remoteSent = true
         else lastError = `Remote wake HTTP ${getRes.status}`
       } else {
@@ -1449,6 +1608,9 @@ async function fetchJson (url, { method = 'GET', token = '', body = null, timeou
       body: body != null ? JSON.stringify(body) : undefined,
       signal: controller.signal
     })
+    if (!res || typeof res.text !== 'function') {
+      throw new Error(res?.message || 'Could not reach the server (device is offline).')
+    }
     const text = await res.text()
     let data = null
     try { data = text ? JSON.parse(text) : null } catch {}
@@ -1756,6 +1918,93 @@ export async function signInJellyfinServer ({ url, mode = 'jellyfin', username =
   return res
 }
 
+function setRemoteServerStandby (cfg, { serverName = '', serverKind = 'shiru-pc', usedBase = '' } = {}) {
+  const cleanName = String(serverName || cfg?.serverName || remoteServerState.value?.serverName || '')
+  const cleanKind = String(serverKind || cfg?.serverKind || 'shiru-pc')
+  const label = cleanName || remoteServerDisplayLabel(cfg, remoteServerState.value) || 'PC'
+  const msg = `${label} is online, but Shiru is closed.`
+  if (usedBase) markActiveBaseUrl(cfg, usedBase)
+  remoteHostIndexUrl.set('')
+  remoteServerState.set({
+    status: 'standby',
+    awayReason: '',
+    error: msg,
+    serverName: cleanName,
+    serverKind: cleanKind,
+    capabilities: { wakeApp: true, download: false, stream: false, pairing: false, delete: false },
+    counts: { episodes: 0, activeDownloads: 0 },
+    lastSyncedAt: Date.now()
+  })
+  return msg
+}
+
+/**
+ * Ask the lightweight standby helper on Shiru PC (`POST /remote/v1/wake-app`) to launch Shiru minimized to tray,
+ * then optionally poll until the full Remote Host binds and is ready for streaming / downloads.
+ * @param {{ quiet?: boolean, waitForReady?: boolean, timeoutMs?: number }} [opts]
+ */
+export async function wakeRemoteApp ({ quiet = false, waitForReady = true, timeoutMs = 18_000 } = {}) {
+  const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  if (!remoteServerConfigured(cfg) || !isShiruCompanionMode(cfg.mode)) {
+    return { ok: false, error: 'No paired Shiru PC configured.' }
+  }
+  if (inFlightWakeApp) return inFlightWakeApp
+  const label = remoteServerDisplayLabel(cfg, remoteServerState.value)
+  inFlightWakeApp = (async () => {
+    try {
+      const { data } = await fetchRemoteJson(cfg, '/remote/v1/wake-app', {
+        method: 'POST',
+        token: cfg.token,
+        timeoutMs: 6_000
+      })
+      if (!data?.ok) {
+        const msg = data?.error || `Could not start Shiru on ${label}.`
+        if (!quiet) toast.error(`Could not start Shiru on ${label}`, { description: msg })
+        return { ok: false, error: msg }
+      }
+      if (!waitForReady) {
+        if (!quiet) toast.success(`Starting Shiru on ${label}…`)
+        return { ok: true, launching: true }
+      }
+      remoteServerState.update((s) => ({ ...s, status: 'checking', awayReason: '', error: `Starting Shiru on ${label}…` }))
+      const deadline = Date.now() + Math.max(4_000, Number(timeoutMs) || 18_000)
+      // Give the helper ~600 ms to release port 8789 and spawn Shiru before first poll.
+      await new Promise((r) => setTimeout(r, 600))
+      while (Date.now() < deadline) {
+        try {
+          const { data: st, base: usedBase } = await fetchRemoteJson(cfg, '/remote/v1/status', {
+            token: cfg.token,
+            timeoutMs: 2_500
+          })
+          if (st?.ok && st.appState !== 'standby') {
+            markActiveBaseUrl(cfg, usedBase)
+            await testRemoteServerConnection()
+            await refreshRemoteLibrary({ quiet: true, force: true }).catch(() => {})
+            connectRemoteEvents(cfg)
+            if (!quiet) toast.success(`Connected to ${st.serverName || label}`)
+            return { ok: true, connected: true, data: st }
+          }
+        } catch {}
+        await new Promise((r) => setTimeout(r, 700))
+      }
+      const timeoutMsg = `Shiru is still starting on ${label}. Try again in a few seconds.`
+      if (!quiet) toast.info(`Starting Shiru on ${label}`, { description: timeoutMsg })
+      return { ok: false, launching: true, error: timeoutMsg }
+    } catch (err) {
+      const msg = err?.status === 401
+        ? 'Access token was refused by the PC standby helper.'
+        : (err?.status === 404
+            ? `Standby wake helper is not active on ${label}.`
+            : String(err?.message || err))
+      if (!quiet) toast.error(`Could not start Shiru on ${label}`, { description: msg })
+      return { ok: false, error: msg }
+    } finally {
+      inFlightWakeApp = null
+    }
+  })()
+  return inFlightWakeApp
+}
+
 export async function testRemoteServerConnection (overrideUrl, overrideToken, overrideOpts = null) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   const mode = overrideOpts?.mode ? normalizeRemoteServerConfig({ mode: overrideOpts.mode }).mode : cfg.mode
@@ -1832,6 +2081,14 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken, ov
   }
   try {
     const { data, base: usedBase } = await fetchRemoteJson(effectiveCfg, '/remote/v1/status', { token, timeoutMs: 7_000 })
+    if (data?.appState === 'standby') {
+      const msg = setRemoteServerStandby(effectiveCfg, {
+        serverName: data.serverName,
+        serverKind: data.serverKind || 'shiru-pc',
+        usedBase
+      })
+      return { ok: false, standby: true, data, usedBase, error: msg }
+    }
     // Read MAC & Tailscale fallback URL from authenticated /status (falling back to /info on older servers).
     let discoveredMac = normalizeMacAddress(data?.mac) || cfg.mac
     let discoveredFallback = cfg.fallbackUrl
@@ -1857,6 +2114,7 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken, ov
       counts: data?.counts || { episodes: 0, activeDownloads: 0 },
       lastSyncedAt: Date.now()
     })
+    updateRemoteHostIndexUrl(data?.localIndex, usedBase, serverKind)
     if (serverName !== cfg.serverName || serverKind !== cfg.serverKind || discoveredMac !== cfg.mac || discoveredFallback !== cfg.fallbackUrl) {
       settings.value = {
         ...settings.value,
@@ -1879,6 +2137,7 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken, ov
     const msg = err?.status === 401
       ? 'Access token was refused by the server.'
       : (err?.name === 'AbortError' ? 'Could not reach the server (timed out).' : String(err?.message || err))
+    remoteHostIndexUrl.set('')
     remoteServerState.update((s) => ({ ...s, status: 'error', awayReason: '', error: msg }))
     return { ok: false, error: msg }
   }
@@ -1995,6 +2254,11 @@ export async function refreshRemoteLibrary ({ quiet = true, force = false } = {}
       return { ok: true, episodes, activeDownloads }
     } catch (err) {
       debug('refreshRemoteLibrary failed:', err?.message || err)
+      if (err?.data?.appState === 'standby') {
+        const msg = setRemoteServerStandby(cfg, { serverName: err.data.serverName })
+        if (!quiet) toast.info(`${remoteServerDisplayLabel(cfg, remoteServerState.value)} online`, { description: 'Shiru is closed on PC. Tap Start Shiru to open it.' })
+        return { ok: false, standby: true, error: msg }
+      }
       if (err?.status !== 401) {
         const postAccess = evaluateRemoteNetworkAccess(cfg, await refreshRemoteNetworkTransport())
         if (postAccess.away) {
@@ -2038,13 +2302,35 @@ export async function sendDownloadToRemote (payload, { quiet = false } = {}) {
     if (!quiet) toast.message(msg)
     return { ok: false, error: msg }
   }
+  const postDownload = () => fetchRemoteJson(cfg, '/remote/v1/downloads', {
+    method: 'POST',
+    token: cfg.token,
+    body: payload,
+    timeoutMs: 20_000
+  })
   try {
-    const { data } = await fetchRemoteJson(cfg, '/remote/v1/downloads', {
-      method: 'POST',
-      token: cfg.token,
-      body: payload,
-      timeoutMs: 20_000
-    })
+    if (remoteServerState.value?.status === 'standby') {
+      if (!quiet) toast.message(`Starting Shiru on ${label}…`)
+      const woke = await wakeRemoteApp({ quiet: true, waitForReady: true })
+      if (!woke?.ok) {
+        if (!quiet) toast.error(`Could not start Shiru on ${label}`, { description: woke?.error })
+        return { ok: false, error: woke?.error || `Could not start Shiru on ${label}` }
+      }
+    }
+    let res
+    try {
+      res = await postDownload()
+    } catch (firstErr) {
+      if (firstErr?.data?.appState === 'standby') {
+        if (!quiet) toast.message(`Starting Shiru on ${label}…`)
+        const woke = await wakeRemoteApp({ quiet: true, waitForReady: true })
+        if (!woke?.ok) throw new Error(woke?.error || `Could not start Shiru on ${label}`)
+        res = await postDownload()
+      } else {
+        throw firstErr
+      }
+    }
+    const { data } = res
     const epNote = payload?.episode != null ? `Episode ${payload.episode}` : (payload?.releaseName || '')
     const desc = [payload?.title, epNote].filter(Boolean).join(' · ') || data?.message || undefined
     if (!quiet) toast.success(`Sent to ${label}`, { description: desc })
@@ -2064,17 +2350,20 @@ export async function sendDownloadToRemote (payload, { quiet = false } = {}) {
  * @param {any} remoteEp Entry from `remoteLibraryEpisodes`
  * @param {{ media?: any, episode?: number | null, navigate?: boolean }} [opts]
  */
-export function buildRemoteEpisodeUrl (episodeId, { quality = 'original', startSec = 0, includeToken = true } = {}) {
+export function buildRemoteEpisodeUrl (episodeId, { quality = 'original', startSec = 0, includeToken = true, format = '', audioTrack = 0 } = {}) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (!remoteServerConfigured(cfg) || !episodeId) return ''
   const activeBase = getActiveBaseUrl(cfg)
-  if (includeToken) {
-    return buildRemoteStreamUrl(activeBase, episodeId, cfg.token, { quality, startSec })
+  const effectiveFormat = format || (SUPPORTS.html5Player && quality !== 'original' ? 'mp4' : '')
+  if (includeToken || SUPPORTS.html5Player) {
+    return buildRemoteStreamUrl(activeBase, episodeId, cfg.token, { quality, startSec, format: effectiveFormat, audioTrack })
   }
   const cleanBase = normalizeServerUrl(activeBase)
   if (!cleanBase) return ''
   const qs = new URLSearchParams()
   if (quality === '720p' || quality === '480p' || quality === 'tv-compat') qs.set('quality', quality)
+  if (effectiveFormat === 'mp4') qs.set('format', 'mp4')
+  if (Number.isInteger(Number(audioTrack)) && Number(audioTrack) > 0) qs.set('audioTrack', String(Number(audioTrack)))
   if (quality !== 'original' && Number(startSec) > 0) qs.set('start', String(Math.floor(Number(startSec))))
   return `${cleanBase}/remote/v1/stream/${encodeURIComponent(String(episodeId).trim())}${qs.toString() ? `?${qs.toString()}` : ''}`
 }
@@ -2115,6 +2404,15 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
   if (!(await confirmCellularStream())) {
     return { ok: false, cancelled: true }
   }
+  if (isShiruCompanionMode(cfg.mode) && remoteServerState.value?.status === 'standby') {
+    const label = remoteServerDisplayLabel(cfg, remoteServerState.value)
+    toast.message(`Starting Shiru on ${label}…`)
+    const woke = await wakeRemoteApp({ quiet: true, waitForReady: true })
+    if (!woke?.ok) {
+      toast.error(`Could not start Shiru on ${label}`, { description: woke?.error })
+      return { ok: false, error: woke?.error || `Could not start Shiru on ${label}` }
+    }
+  }
   const activeBase = getActiveBaseUrl(cfg)
   const prefQuality = String(qualityOverride || settings.value?.remoteStreamQuality || 'auto').toLowerCase()
   const hostCanTranscode = Boolean(remoteServerState.value?.capabilities?.transcode)
@@ -2148,16 +2446,23 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
         headers: (s.headers && typeof s.headers === 'object') ? { ...s.headers } : authHeaders
       }))
   } else {
+    const html5Format = SUPPORTS.html5Player && streamQuality !== 'original' ? 'mp4' : ''
     externalStreamUrl = buildRemoteStreamUrl(activeBase, remoteEp.id, cfg.token, {
       quality: streamQuality,
-      startSec: streamQuality !== 'original' ? resumeAt : 0
+      startSec: streamQuality !== 'original' ? resumeAt : 0,
+      format: html5Format
     })
     if (!externalStreamUrl) return { ok: false, error: 'Invalid remote stream URL' }
+    if (SUPPORTS.html5Player) {
+      streamUrl = externalStreamUrl
+    } else {
+      const cleanBase = normalizeServerUrl(activeBase)
+      const qs = new URLSearchParams()
+      if (streamQuality === '720p' || streamQuality === '480p' || streamQuality === 'tv-compat') qs.set('quality', streamQuality)
+      if (streamQuality !== 'original' && resumeAt > 0) qs.set('start', String(Math.floor(resumeAt)))
+      streamUrl = `${cleanBase}/remote/v1/stream/${encodeURIComponent(String(remoteEp.id).trim())}${qs.toString() ? `?${qs.toString()}` : ''}`
+    }
     const cleanBase = normalizeServerUrl(activeBase)
-    const qs = new URLSearchParams()
-    if (streamQuality === '720p' || streamQuality === '480p' || streamQuality === 'tv-compat') qs.set('quality', streamQuality)
-    if (streamQuality !== 'original' && resumeAt > 0) qs.set('start', String(Math.floor(resumeAt)))
-    streamUrl = `${cleanBase}/remote/v1/stream/${encodeURIComponent(String(remoteEp.id).trim())}${qs.toString() ? `?${qs.toString()}` : ''}`
     authHeaders = { Authorization: `Bearer ${cfg.token}` }
 
     remoteSubtitles = (remoteEp.subtitles || []).map((s) => ({
@@ -2352,6 +2657,7 @@ export function initRemoteServerClient () {
       disconnectRemoteEvents()
       remoteLibraryEpisodes.set([])
       remoteActiveDownloads.set([])
+      remoteHostIndexUrl.set('')
       remoteServerState.set({
         status: 'idle',
         awayReason: '',

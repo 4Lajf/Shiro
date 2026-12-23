@@ -50,7 +50,7 @@
     onScrimClick={closeForkNotice}
   >
     <div class='fork-head'>
-      <span class='fork-icon' aria-hidden='true'><Heart size='18' strokeWidth='2.2' /></span>
+      <span class='fork-icon' aria-hidden='true'><Heart size='1.8rem' strokeWidth='2.2' /></span>
       <h3 class='fork-title dialog-title'>{$forkNoticeDialog.title}</h3>
     </div>
     <p class='fork-body dialog-body'>{$forkNoticeDialog.text}</p>
@@ -60,7 +60,7 @@
       </button>
       <button type='button' class='ui-btn ui-btn-primary fork-btn-support' on:click={handleSupport}>
         <span>{$forkNoticeDialog.support}</span>
-        <ExternalLink size='14' strokeWidth='2.3' />
+        <ExternalLink size='1.4rem' strokeWidth='2.3' />
       </button>
     </div>
   </DialogShell>
@@ -74,11 +74,7 @@
     margin-bottom: 1.1rem;
   }
   .fork-icon {
-    width: 3.4rem;
-    height: 3.4rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.9);
+    color: var(--ink-control);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -94,7 +90,7 @@
     margin: 0;
     font-size: 1.38rem;
     line-height: 1.5;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.66));
+    color: var(--ink-muted);
   }
   .fork-actions {
     display: flex;
@@ -109,10 +105,6 @@
     --ui-btn-font-weight: 700;
   }
 
-  :global(:root.phone) .fork-icon {
-    width: 32px;
-    height: 32px;
-  }
   :global(:root.phone) .fork-title {
     font-size: 16px;
   }

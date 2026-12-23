@@ -8,8 +8,21 @@ import { makeOpener } from './windowGuard.js'
 import { keepingTheSandbox } from './sandboxSwitches.js'
 import { emulateMode, isDev } from './userDataInit.js'
 
-export const store = new Store(app.getPath('userData'), 'persist.json', { angle: 'default' })
+export const store = new Store(app.getPath('userData'), 'persist.json', { angle: 'default', presetTheme: 'default-dark' })
 export const development = isDev
+
+const VALID_PRESET_THEMES = new Set(['default-dark', 'default-amoled'])
+export function sanitizePresetTheme (val) {
+  const s = typeof val === 'string' ? val.trim() : ''
+  return VALID_PRESET_THEMES.has(s) ? s : 'default-dark'
+}
+
+export function resolveThemeBackgroundHex (preset, customHex = '') {
+  const safePreset = sanitizePresetTheme(preset)
+  const hex = typeof customHex === 'string' ? customHex.trim() : ''
+  if (/^#[0-9a-f]{6}$/i.test(hex)) return hex.toLowerCase()
+  return safePreset === 'default-amoled' ? '#000000' : '#17191c'
+}
 
 const flags = [
   // Wayland GPU workaround that targeted Intel Iris.

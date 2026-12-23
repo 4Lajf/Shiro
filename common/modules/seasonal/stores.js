@@ -2,6 +2,7 @@ import { writable } from 'simple-store-svelte'
 import { buildSeasonalHomeCards, buildDayCards } from './missed.js'
 import { startOfLocalDay } from './weekSchedule.js'
 import { scheduleLocalDiskScan, startLocalDiskWatch } from './grab/localDisk.js'
+import { localList } from '@/modules/localList/index.js'
 import Helper from '@/modules/providers/helper.js'
 import Debug from 'debug'
 const debug = Debug('ui:seasonal')
@@ -140,10 +141,14 @@ export function keepSeasonalHomeCurrent () {
     seen = value
     rebuildQuietly()
   })
+  const unsubLocal = localList.onChange?.(() => {
+    if (!Helper.isAuthorized()) rebuildQuietly()
+  })
   armAirTimer()
   return () => {
     keeping = false
     unsubscribe?.()
+    unsubLocal?.()
     clearTimeout(airTimer)
     airTimer = null
   }

@@ -1,26 +1,21 @@
 <script>
   import { onDestroy } from 'svelte'
-  import { Power, Play, RefreshCw, X, Tv } from 'lucide-svelte'
+  import { Play, Power, RefreshCw } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'
   import {
     remoteServerConfig,
     remoteServerState,
     remoteServerNetworkAccess,
-    remoteHandoffState,
     remoteEventsConnected,
     wakeRemotePc,
+    wakeRemoteApp,
     refreshRemoteLibrary
   } from '@/modules/remoteServer/client.js'
   import { remoteServerConfigured, remoteServerDisplayLabel } from '@/modules/remoteServer/protocol.js'
-  import { resumeFromRemoteHandoff } from '@/modules/remoteServer/tvCast.js'
 
   let waking = false
-  let resuming = false
-  let dismissedHandoffAt = 0
-  let nowTick = Date.now()
+  let startingApp = false
   let wakeFollowupTimers = []
-  const expiryTimer = setInterval(() => { nowTick = Date.now() }, 60_000)
-  expiryTimer.unref?.()
 
   function clearWakeFollowups () {
     for (const t of wakeFollowupTimers) clearTimeout(t)
@@ -28,7 +23,6 @@
   }
 
   onDestroy(() => {
-    clearInterval(expiryTimer)
     clearWakeFollowups()
   })
 
@@ -37,24 +31,19 @@
   $: netAccess = $remoteServerNetworkAccess
   $: configured = remoteServerConfigured(cfg)
   $: canWakeNow = Boolean((cfg?.mac && netAccess?.canLocalWol) || (cfg?.wakeUrl && netAccess?.canRemoteWake))
-  $: showWakeBanner = configured && canWakeNow && !netAccess?.away && st?.status !== 'away' && (st?.status === 'error' || (st?.status === 'checking' && !$remoteEventsConnected))
+  $: showStandbyBanner = configured && !netAccess?.away && st?.status === 'standby'
+  $: showWakeBanner = !showStandbyBanner && configured && canWakeNow && !netAccess?.away && st?.status !== 'away' && (st?.status === 'error' || (st?.status === 'checking' && !$remoteEventsConnected))
   $: serverLabel = remoteServerDisplayLabel(cfg, st)
   $: if (!showWakeBanner && wakeFollowupTimers.length) clearWakeFollowups()
 
-  $: handoff = $remoteHandoffState
-  // Show Live Handoff banner for up to 30 minutes after the other device played or paused.
-  $: showHandoffBanner = Boolean(
-    configured &&
-    handoff?.mediaId &&
-    handoff.updatedAt !== dismissedHandoffAt &&
-    (nowTick - (Number(handoff.updatedAt) || 0)) < 30 * 60_000
-  )
-
-  function formatTime (sec) {
-    const s = Math.max(0, Math.floor(Number(sec) || 0))
-    const m = Math.floor(s / 60)
-    const r = s % 60
-    return `${m}:${String(r).padStart(2, '0')}`
+  async function handleStartShiru () {
+    if (startingApp) return
+    startingApp = true
+    try {
+      await wakeRemoteApp({ quiet: false, waitForReady: true })
+    } finally {
+      startingApp = false
+    }
   }
 
   async function handleWake () {
@@ -65,14 +54,22 @@
       if (res?.ok) {
         clearWakeFollowups()
         toast.success(`Wake signal sent to ${serverLabel}`, { description: 'Waiting for your PC to come online…' })
+        const checkAndAutoStart = async () => {
+          const check = await refreshRemoteLibrary({ quiet: true }).catch(() => null)
+          if (check?.standby || $remoteServerState?.status === 'standby') {
+            await wakeRemoteApp({ quiet: false, waitForReady: true }).catch(() => {})
+            return true
+          }
+          return Boolean(check?.ok || $remoteServerState?.status === 'connected')
+        }
         const t1 = setTimeout(() => {
-          refreshRemoteLibrary({ quiet: true }).catch(() => {})
+          checkAndAutoStart().catch(() => {})
         }, 4500)
         const t2 = setTimeout(async () => {
           wakeFollowupTimers = []
           if ($remoteServerState?.status === 'connected') return
-          const check = await refreshRemoteLibrary({ quiet: true }).catch(() => null)
-          if (!check?.ok && $remoteServerState?.status !== 'connected') {
+          const ready = await checkAndAutoStart().catch(() => false)
+          if (!ready && $remoteServerState?.status !== 'connected' && $remoteServerState?.status !== 'standby') {
             toast.info(`${serverLabel} did not wake up`, {
               description: 'Check that Wake on LAN / Wake on PCI-E is enabled in your PC BIOS (often off by default, especially on laptops) and your PC is on Ethernet + AC power.'
             })
@@ -86,19 +83,27 @@
       waking = false
     }
   }
-
-  async function handleResume () {
-    if (resuming || !handoff) return
-    resuming = true
-    try {
-      await resumeFromRemoteHandoff(handoff)
-    } finally {
-      resuming = false
-    }
-  }
 </script>
 
-{#if showWakeBanner}
+{#if showStandbyBanner}
+  <div class='remote-status-banner wake-banner' role='region' aria-label='Start Shiru on PC'>
+    <div class='remote-banner-copy'>
+      <Play size='1.7rem' class='flex-shrink-0 text-success' />
+      <div class='mw-0 flex-1'>
+        <div class='font-weight-bold font-size-14 text-truncate remote-banner-title'>{serverLabel} online · Shiru closed</div>
+      </div>
+    </div>
+    <div class='remote-banner-actions'>
+      <button type='button' class='ui-btn ui-btn-primary ui-btn-sm remote-banner-btn is-primary' disabled={startingApp} on:click={handleStartShiru}>
+        <Play size='1.35rem' />
+        <span>{startingApp ? 'Starting…' : 'Start Shiru'}</span>
+      </button>
+      <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon remote-banner-btn is-icon' title='Retry connection' aria-label='Retry connection' on:click={() => refreshRemoteLibrary({ quiet: false })}>
+        <RefreshCw size='1.4rem' />
+      </button>
+    </div>
+  </div>
+{:else if showWakeBanner}
   <div class='remote-status-banner wake-banner' role='region' aria-label='Wake PC'>
     <div class='remote-banner-copy'>
       <Power size='1.8rem' class='flex-shrink-0 text-warning' />
@@ -107,37 +112,12 @@
       </div>
     </div>
     <div class='remote-banner-actions'>
-      <button type='button' class='ui-btn ui-btn-primary ui-btn-sm remote-banner-btn is-primary' disabled={waking} on:click={handleWake}>
+      <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm remote-banner-btn is-primary' disabled={waking} on:click={handleWake}>
         <Power size='1.4rem' />
         <span>{waking ? 'Waking…' : 'Wake PC'}</span>
       </button>
       <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon remote-banner-btn is-icon' title='Retry connection' aria-label='Retry connection' on:click={() => refreshRemoteLibrary({ quiet: false })}>
         <RefreshCw size='1.4rem' />
-      </button>
-    </div>
-  </div>
-{/if}
-
-{#if showHandoffBanner}
-  <div class='remote-status-banner handoff-banner' role='region' aria-label='Continue watching from another device'>
-    <div class='remote-banner-copy'>
-      <Tv size='1.8rem' class='flex-shrink-0 text-white' />
-      <div class='mw-0 flex-1'>
-        <div class='font-weight-bold font-size-14 text-truncate'>
-          Continue from {handoff.deviceName || 'another device'}: {handoff.title || `Anime #${handoff.mediaId}`}
-        </div>
-        <div class='font-size-12 text-muted text-truncate remote-banner-time'>
-          Episode {handoff.episode || 1} · {formatTime(handoff.currentTime)}
-        </div>
-      </div>
-    </div>
-    <div class='remote-banner-actions'>
-      <button type='button' class='ui-btn ui-btn-primary ui-btn-sm remote-banner-btn is-primary' disabled={resuming} on:click={handleResume}>
-        <Play size='1.4rem' />
-        <span>{resuming ? 'Opening…' : 'Continue here'}</span>
-      </button>
-      <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon remote-banner-btn is-icon' title='Dismiss' aria-label='Dismiss handoff' on:click={() => { dismissedHandoffAt = handoff.updatedAt }}>
-        <X size='1.4rem' />
       </button>
     </div>
   </div>
@@ -171,9 +151,6 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  .remote-banner-time {
-    font-variant-numeric: tabular-nums;
   }
   .remote-banner-actions {
     display: flex;

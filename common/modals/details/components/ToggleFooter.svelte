@@ -10,7 +10,7 @@
 {#if size > rowSize}
   <div class='d-flex justify-content-center mb-30'>
     <hr class='w-full' />
-    <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon position-absolute toggle-btn' class:expanded={showMore} title={showMore ? 'Show Less' : 'Show More'} use:click={toggleList}>
+    <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon position-absolute toggle-btn' class:expanded={showMore} title={showMore ? 'Show Less' : 'Show More'} aria-label={showMore ? 'Show less' : 'Show more'} use:click={toggleList}>
       <ChevronDown size='2.2rem' style='margin-right: .05rem' strokeWidth='3' />
     </button>
   </div>

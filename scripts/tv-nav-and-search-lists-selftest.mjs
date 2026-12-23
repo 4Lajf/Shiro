@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { isNavigableGamepad } from '../common/modules/lib/gamepadNavigate.js'
+import { isNavigableGamepad, initGamepadNavigation } from '../common/modules/lib/gamepadNavigate.js'
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 
@@ -11,14 +11,40 @@ assert.equal(isNavigableGamepad({ connected: true, id: 'MStar Smart TV IR Receiv
 assert.equal(isNavigableGamepad({ connected: true, id: 'Xbox Wireless Controller (STANDARD GAMEPAD)', mapping: 'standard' }), true, 'Standard gamepad on desktop must be accepted')
 assert.equal(isNavigableGamepad({ connected: false, id: 'Xbox Wireless Controller', mapping: 'standard' }), false, 'Disconnected gamepad must be rejected')
 
+// 1b. On Android TV, initGamepadNavigation must NOT register gamepadconnected (Blink activates GamepadList on listener add)
+{
+  const prevWin = globalThis.window
+  const prevNav = globalThis.navigator
+  const prevDoc = globalThis.document
+  const added = []
+  let getGamepadsCalls = 0
+  try {
+    globalThis.window = { addEventListener: (ev) => added.push(ev), removeEventListener: () => {} }
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { userAgent: 'Mozilla/5.0 (Linux; Android 11; MiTV-MOOR2) Chrome/159.0 Leanback', getGamepads: () => { getGamepadsCalls += 1; return [] } }
+    })
+    globalThis.document = { documentElement: { classList: { contains: (c) => c === 'tv', toggle: () => {} } }, addEventListener: () => {}, removeEventListener: () => {} }
+    const stop = initGamepadNavigation()
+    assert.equal(added.length, 0, 'Android TV must not attach gamepadconnected/window listeners')
+    assert.equal(getGamepadsCalls, 0, 'Android TV must not call navigator.getGamepads()')
+    stop()
+  } finally {
+    if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin
+    if (prevNav === undefined) delete globalThis.navigator; else Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav })
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc
+  }
+}
+
 // 2. dpadNavigate covers password/email/tel/time/typeless inputs and defers TV edit until OK/click
 const dpadSrc = read('common/modules/lib/dpadNavigate.js')
 assert.match(dpadSrc, /TEXT_INPUT_SELECTOR/, 'dpadNavigate must use broad TEXT_INPUT_SELECTOR')
 assert.match(dpadSrc, /armTvDeferredEdit/, 'dpadNavigate must defer TV text input editing until explicit OK/click')
 
-// 3. MainActivity has native stuck-DPAD-arrow release safety net
+// 3. MainActivity has native stuck-DPAD-arrow release safety net & TV remote GamepadList bypass
 const mainActSrc = read('capacitor/android/app/src/main/java/watch/shiru/MainActivity.java')
 assert.match(mainActSrc, /releaseStuckDpadArrows/, 'MainActivity must release stuck D-pad arrows on blur/pause/IME')
+assert.match(mainActSrc, /shouldSanitizeDpadKeyEvent/, 'MainActivity must sanitize TV remote D-pad KeyEvents so Chromium GamepadList cannot swallow them')
 
 // 4. CustomDropdown renders a button trigger (not <input type="text">) and drops wildcard * arbitrary value injection
 const ddSrc = read('common/components/CustomDropdown.svelte')

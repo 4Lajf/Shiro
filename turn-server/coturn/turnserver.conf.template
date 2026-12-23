@@ -1,0 +1,73 @@
+# Shiru Watch Together — Production native C coturn config template
+# Replace __TURN_PUBLIC_IP__ (e.g. 13.140.153.84) and __TURN_SECRET__ (64-char hex matching watch-worker TURN_SECRET).
+# Ensure file permissions are 0600 owned by 65534:65534 (Alpine nobody:nogroup) when mounted into coturn/coturn:alpine.
+
+# Standard TURN port (UDP + TCP) bound directly to the public interface
+listening-port=3478
+listening-ip=__TURN_PUBLIC_IP__
+relay-ip=__TURN_PUBLIC_IP__
+external-ip=__TURN_PUBLIC_IP__
+
+# Ephemeral UDP relay port range (2001 ports)
+min-port=49152
+max-port=51152
+
+# Stateless HMAC-SHA1 ephemeral credentials matching watch-worker/src/index.js
+realm=watch.anithing.moe
+use-auth-secret
+static-auth-secret=__TURN_SECRET__
+stale-nonce=600
+fingerprint
+
+# Lean threading & abuse quotas (headroom for 100s of concurrent sessions)
+relay-threads=2
+# Uncapped throughput (note: coturn bps-capacity statically reserves max-bps per allocation,
+# so leaving both 0 avoids 508 Insufficient Capacity rejections while cpus=2.0 + total-quota=512 bound load)
+max-bps=0
+bps-capacity=0
+total-quota=512
+user-quota=16
+max-allocate-lifetime=3600
+channel-lifetime=600
+permission-lifetime=300
+
+# Hardening & minimal attack surface
+no-multicast-peers
+no-loopback-peers
+no-cli
+no-tls
+no-dtls
+no-tlsv1
+no-tlsv1_1
+no-software-attribute
+
+# Clean low-noise stdout logging & writable tmpfs pidfile
+simple-log
+log-file=stdout
+pidfile=/tmp/turnserver.pid
+
+# Localhost-only Prometheus metrics (never exposed publicly; scrape via 127.0.0.1:9641/metrics)
+prometheus
+prometheus-address=127.0.0.1
+prometheus-port=9641
+prometheus-path=/metrics
+
+# SSRF / LAN / metadata / private-range peer blocks (matches turn-server/guard.go)
+denied-peer-ip=0.0.0.0-0.255.255.255
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=100.64.0.0-100.127.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.0.0.0-192.0.0.255
+denied-peer-ip=192.0.2.0-192.0.2.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=198.18.0.0-198.19.255.255
+denied-peer-ip=198.51.100.0-198.51.100.255
+denied-peer-ip=203.0.113.0-203.0.113.255
+denied-peer-ip=224.0.0.0-255.255.255.255
+denied-peer-ip=::1
+denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+denied-peer-ip=ff00::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+denied-peer-ip=2001:db8::-2001:db8:ffff:ffff:ffff:ffff:ffff:ffff

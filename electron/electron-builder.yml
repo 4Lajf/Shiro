@@ -36,6 +36,12 @@ extraResources:
     to: shaders/anime4k
     filter:
       - "*.glsl"
+  - from: ../common/public/subtitle-fonts
+    to: fonts
+    filter:
+      - "*.ttf"
+  - from: build/remote-standby.cjs
+    to: remote-standby.cjs
 toolsets:
   appimage: "1.0.2"
 portable:
@@ -44,6 +50,7 @@ nsis:
   artifactName: ${os}-${productName}-v${version}-installer.${ext}
   allowToChangeInstallationDirectory: true
   oneClick: false
+  include: buildResources/installer.nsh
 win:
   artifactName: ${os}-${productName}-v${version}.${ext}
   icon: buildResources/icon.ico

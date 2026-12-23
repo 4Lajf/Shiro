@@ -32,9 +32,15 @@
 
 {#if list?.length}
   {@const canToggle = settings.value.toggleList && list.length > previewLength}
-  <span class='d-flex align-items-end mt-20' aria-hidden='true' tabindex='-1' class:pointer={canToggle} class:not-reactive={!canToggle} use:click={toggleList}>
-    <ToggleTitle title={title} class={canToggle ? `more` : ``}/>
-  </span>
+  {#if canToggle}
+    <button type='button' data-focus-tier='row' class='toggle-heading position-relative d-flex align-items-end w-full mt-20 p-0 border-0 bg-transparent text-left pointer' aria-expanded={showMore} use:click={toggleList}>
+      <ToggleTitle title={title} class='more' />
+    </button>
+  {:else}
+    <div class='position-relative d-flex align-items-end mt-20'>
+      <ToggleTitle title={title} />
+    </div>
+  {/if}
   <div class='pt-10 text-capitalize d-flex gallery'
        class:justify-content-center={list.length <= 2 || settings.value.toggleList}
        class:justify-content-start={list.length > 2 && !settings.value.toggleList}
@@ -48,15 +54,19 @@
   </div>
   <ToggleFooter {showMore} {toggleList} size={settings.value.toggleList && list.length} rowSize={previewLength} />
 {:else if emptyTitle}
-  <span class='d-flex align-items-end mt-20' aria-hidden='true' tabindex='-1'>
+  <div class='position-relative d-flex align-items-end mt-20'>
     <ToggleTitle title={title} />
-  </span>
+  </div>
   <div class='mt-15'>
     <SectionEmpty icon={emptyIcon} title={emptyTitle} subtitle={emptySubtitle} />
   </div>
 {/if}
 
 <style>
+  .toggle-heading {
+    color: inherit;
+    border-radius: var(--base-border-radius, 0.4rem);
+  }
   .scroll {
     overflow-x: scroll;
     flex-shrink: 0;

@@ -7,6 +7,7 @@
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { giveBackFiles } from '@/modules/library/wrongShowFlow.js'
   import { fileName, placedCountLabel, placedUnderLine, MATCH_AGAIN } from '@/modules/library/wrongShow.js'
+  import { hoverTip } from '@/modules/lib/hoverTip.js'
 
   // Read again whenever the Library's store changes (an answer, an undo, a scan).
   $: files = ($libraryDiskMap, filesMatchedByViewer())
@@ -22,7 +23,7 @@
       {#each files as file (file.path)}
         <div class='placed-row d-flex align-items-center'>
           <div class='flex-1 mw-0'>
-            <div class='text-white text-truncate' title={file.path}>{fileName(file.path)}</div>
+            <div class='text-white text-truncate' tabindex='0' use:hoverTip={file.path}>{fileName(file.path)}</div>
             <div class='text-muted text-truncate'>{placedUnderLine({ showName: showName(file.mediaId, $mediaCache), episode: file.episode })}</div>
           </div>
           <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm flex-shrink-0 ml-10' on:click={() => giveBackFiles([file.path])}>{MATCH_AGAIN}</button>
@@ -34,19 +35,12 @@
 
 <style>
   .placed-link {
-    display: inline-flex;
-    align-items: center;
-    height: auto;
-    padding: 0 0.45rem;
-    font-size: inherit;
+    --ui-btn-height: auto;
+    --ui-btn-px: 0.45rem;
+    --ui-btn-font-size: inherit;
     line-height: inherit;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
+    font-variant-numeric: tabular-nums;
     text-decoration: none;
-  }
-  .placed-link:hover {
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: hsl(var(--white-color-hsl));
   }
   .placed-list {
     flex-basis: 100%;
@@ -60,6 +54,7 @@
   .placed-row {
     padding: 0.5rem 0;
     gap: 1rem;
+    font-variant-numeric: tabular-nums;
   }
   .placed-row + .placed-row {
     border-top: 1px solid hsla(var(--white-color-hsl), 0.06);
@@ -72,8 +67,8 @@
   }
   :global(:root.phone:not(.tv)) .placed-link,
   :global(:root.phone:not(.tv)) .placed-row .ui-btn {
+    --ui-btn-height: var(--phone-touch-min, 36px);
     min-height: var(--phone-touch-min, 36px);
-    height: auto;
   }
   @media (max-width: 420px) {
     :global(:root.phone:not(.tv)) .placed-row {

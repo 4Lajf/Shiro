@@ -165,6 +165,18 @@
   .nav-link-text {
     transition: background .8s cubic-bezier(.25, .8, .25, 1), color .8s cubic-bezier(.25, .8, .25, 1), opacity .8s cubic-bezier(.25, .8, .25, 1) !important;
   }
+  :global(:root.tv) .nav-link.drawer,
+  :global(:root.tv) .nav-link > span,
+  :global(:root.tv) .nav-link-text {
+    transition: none !important;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .nav-link.drawer,
+    .nav-link > span,
+    .nav-link-text {
+      transition: none !important;
+    }
+  }
 
   .sidebar-center {
     margin-left: calc((var(--sidebar-width) - 2.4rem - var(--nav-button-size)) / 2);
@@ -173,9 +185,23 @@
   @media (pointer: coarse) {
     .nav-link-text.font-size-12 { font-size: 1.35rem !important; }
   }
-  :global(:root.tv) .nav-link-text { font-size: 1.4rem !important; }
+  :global(:root.tv) .nav-link-text {
+    font-size: 1.4rem !important;
+  }
+  :global(:root.tv) .nav-link.stacked-label .nav-link-text {
+    font-size: 1.15rem !important;
+    max-width: calc(var(--sidebar-minimised, 7rem) - 0.6rem);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   @media (hover: none) and (pointer: none) {
     .nav-link-text { font-size: 1.4rem !important; }
+    .nav-link.stacked-label .nav-link-text {
+      font-size: 1.15rem !important;
+      max-width: calc(var(--sidebar-minimised, 7rem) - 0.6rem);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
   }
 
   /* A phone's bottom bar: five equal slots, every icon the same size and line weight, centered vertically with its name under it. */
@@ -236,11 +262,8 @@
   :global(:root.phone .navbar.phone-bottombar) .nav-link:not(.drawer) .nav-link-text.font-size-12 {
     font-size: 11px !important;
     line-height: 13px;
-    font-weight: 500;
-    letter-spacing: 0.01em;
-  }
-  :global(:root.phone .navbar.phone-bottombar) .nav-link:not(.drawer) .nav-link-text.active {
     font-weight: 600;
+    letter-spacing: 0.01em;
   }
   :global(:root.phone) .nav-link.drawer {
     flex-direction: row !important;

@@ -7,6 +7,8 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.InputDevice;
+import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewParent;
@@ -64,6 +66,14 @@ public class MainActivity extends BridgeActivity {
     registerPlugin(TvChannels.class);
 
     super.onCreate(savedInstanceState);
+
+    // Apply persisted Dark/AMOLED native background before first WebView paint to prevent a grey flash on OLED.
+    String savedPreset = MpvPlayer.loadSavedPreset(this);
+    int initialBg = MpvPlayer.resolveOpaqueBg(savedPreset, null);
+    MpvPlayer.setOpaqueWebViewBg(initialBg);
+    MpvPlayer.setMiniContainerBg(MpvPlayer.resolveMiniBg(savedPreset));
+    getWindow().getDecorView().setBackgroundColor(initialBg);
+    getBridge().getWebView().setBackgroundColor(initialBg);
 
     // WebViews default 8px minimum font size breaks percentage-based root font sizes,
     // corrupting rem-based layout calculations.
@@ -253,11 +263,72 @@ public class MainActivity extends BridgeActivity {
     );
   }
 
+  private static final java.util.regex.Pattern REMOTE_DEVICE_NAME_RE =
+      java.util.regex.Pattern.compile("(?i)\\b(remote|rc|ir\\b|consumer\\s*control|tv\\s*keypad|hdmi[\\s_-]*cec|virtual[\\s_-]*search)\\b");
+
   private static boolean isDpadArrowKey(int code) {
     return code == KeyEvent.KEYCODE_DPAD_UP
         || code == KeyEvent.KEYCODE_DPAD_DOWN
         || code == KeyEvent.KEYCODE_DPAD_LEFT
         || code == KeyEvent.KEYCODE_DPAD_RIGHT;
+  }
+
+  private static boolean isDpadNavKey(int code) {
+    return isDpadArrowKey(code) || code == KeyEvent.KEYCODE_DPAD_CENTER;
+  }
+
+  /**
+   * Whether a D-pad KeyEvent should be remapped to KeyCharacterMap.VIRTUAL_KEYBOARD (-1) with
+   * SOURCE_KEYBOARD | SOURCE_DPAD so Chromium WebView's GamepadList cannot swallow directional
+   * input from Bluetooth TV remotes that advertise SOURCE_JOYSTICK (e.g. Xiaomi RC Consumer Control).
+   */
+  static boolean shouldSanitizeDpadKeyEvent(
+      boolean isTv,
+      int keyCode,
+      int deviceId,
+      int eventSource,
+      int deviceSources,
+      String deviceName
+  ) {
+    if (deviceId < 0 || !isDpadNavKey(keyCode)) return false;
+    int combinedSources = eventSource | deviceSources;
+    boolean looksLikeRemote = deviceName != null && REMOTE_DEVICE_NAME_RE.matcher(deviceName).find();
+    boolean hasGamepad = (combinedSources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD;
+    boolean hasJoystick = (combinedSources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
+    if (looksLikeRemote) return true;
+    if (hasJoystick && !hasGamepad) return true;
+    return isTv && !hasGamepad;
+  }
+
+  private KeyEvent sanitizeDpadKeyEvent(KeyEvent event) {
+    if (event == null || event.getDeviceId() < 0 || !isDpadNavKey(event.getKeyCode())) {
+      return event;
+    }
+    InputDevice dev = event.getDevice();
+    int deviceSources = dev != null ? dev.getSources() : 0;
+    String deviceName = dev != null ? dev.getName() : null;
+    if (!shouldSanitizeDpadKeyEvent(
+        isTvDevice(),
+        event.getKeyCode(),
+        event.getDeviceId(),
+        event.getSource(),
+        deviceSources,
+        deviceName
+    )) {
+      return event;
+    }
+    return new KeyEvent(
+        event.getDownTime(),
+        event.getEventTime(),
+        event.getAction(),
+        event.getKeyCode(),
+        event.getRepeatCount(),
+        event.getMetaState(),
+        KeyCharacterMap.VIRTUAL_KEYBOARD,
+        event.getScanCode(),
+        event.getFlags(),
+        InputDevice.SOURCE_KEYBOARD | InputDevice.SOURCE_DPAD
+    );
   }
 
   private void releaseStuckDpadArrows() {
@@ -300,10 +371,19 @@ public class MainActivity extends BridgeActivity {
   @Override
   public boolean dispatchKeyEvent(KeyEvent event) {
     if (event != null && !replayingDpadKey) {
+      event = sanitizeDpadKeyEvent(event);
       int code = event.getKeyCode();
       if (isDpadArrowKey(code)) {
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
           activeDpadArrows.put(code, new KeyEvent(event));
+          // Ensure the WebView owns Android view focus on TV before forwarding D-pad arrows so native
+          // ViewGroup focus search cannot swallow directional input while Back/Enter still work.
+          if (isTvDevice() && getBridge() != null && getBridge().getWebView() != null) {
+            WebView wv = getBridge().getWebView();
+            if (!wv.hasFocus()) {
+              wv.requestFocus();
+            }
+          }
         } else if (event.getAction() == KeyEvent.ACTION_UP) {
           activeDpadArrows.remove(code);
         }

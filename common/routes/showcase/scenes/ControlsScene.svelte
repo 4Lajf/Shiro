@@ -196,7 +196,7 @@
   }
   .ctrl-meta {
     font-size: 1.15rem;
-    color: hsla(var(--white-color-hsl), 0.5);
+    color: var(--ink-muted);
   }
   .ctrl-meta code {
     color: hsla(var(--white-color-hsl), 0.85);

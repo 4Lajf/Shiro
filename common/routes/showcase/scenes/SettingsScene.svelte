@@ -34,9 +34,9 @@
 
 <SceneShell title='Settings' hint='Each tab as the Settings page shows it, on a copy of the settings (changes here are not kept).' states={TABS} {state} onState={(id) => { state = id }}>
   <div class='settings-scene h-full overflow-y-auto'>
-    <div class='width-bar d-inline-flex' role='group' aria-label='Width'>
+    <div class='ui-seg width-bar' role='group' aria-label='Width'>
       {#each WIDTHS as w (w.id)}
-        <button type='button' class='width-chip' class:active={width === w.id} on:click={() => { width = w.id }}>{w.px ? `${w.px} px` : 'Full width'}</button>
+        <button type='button' class='ui-seg-btn width-chip' class:active={width === w.id} aria-pressed={width === w.id} on:click={() => { width = w.id }}>{w.px ? `${w.px} px` : 'Full width'}</button>
       {/each}
     </div>
     <div class='tab-frame page ui-quiet-scope' style={px ? `width: ${px}px` : ''}>
@@ -55,38 +55,22 @@
   .settings-scene {
     padding: 1.4rem 2rem 2.4rem;
   }
+  :global(:root.phone:not(.tv)) .settings-scene {
+    padding: 12px 14px 20px;
+  }
   .width-bar {
     gap: 0.35rem;
-    padding: 0.25rem;
     margin-bottom: 1.2rem;
-    border-radius: var(--base-border-radius, 0.4rem);
     background: var(--dark-color-light);
+    --ui-seg-height: 2.7rem;
+  }
+  :global(:root.phone:not(.tv)) .width-bar {
+    --ui-seg-height: var(--phone-touch-min, 36px);
   }
   .width-chip {
-    height: 2.7rem;
     padding: 0 1rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.7);
     font-size: 1.2rem;
-    font-weight: 600;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background-color 0.12s ease, color 0.12s ease;
-  }
-  .width-chip:hover {
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: hsl(var(--white-color-hsl));
-  }
-  .width-chip.active {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .width-chip:focus:not(:focus-visible) {
-    outline: none;
-    box-shadow: none !important;
+    font-variant-numeric: tabular-nums;
   }
   .tab-frame {
     container-type: inline-size;

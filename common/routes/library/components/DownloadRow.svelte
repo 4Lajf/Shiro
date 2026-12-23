@@ -12,6 +12,7 @@
   import { onDestroy, onMount, tick } from 'svelte'
   import { settings } from '@/modules/settings.js'
   import { fastPrettyBytes } from '@/modules/util.js'
+  import { formatBytes } from '@/modules/library/storage.js'
   import { add, unload, untrack, complete, reannounce, pause, resume, setDownloadPriority, dropEpisode, bringFile, leaveFile, episodeRowMemory, episodePickerGate, stagedTargetMemory } from '@/modules/torrent.js'
   import OtherFiles from '@/components/OtherFiles.svelte'
   import { OTHER_FILES_WORDS } from '@/modules/otherFilesWords.js'
@@ -373,7 +374,7 @@
   $: ratioLabel = !completed && data.name
     ? `${(data.progress ? ((Math.ceil((data.ratio || 0) * 100) / 100)?.toFixed(2)) : '0.00')}`
     : (data.incomplete && !data.missing_pieces ? '0.01' : '-')
-  $: sizeLabel = fastPrettyBytes(data.size)
+  $: sizeLabel = formatBytes(data.size)
 
   /**
    * The tracked unit is an episode, not a torrent.
@@ -535,7 +536,7 @@
     {#if hasDetails}
       <button
         type='button'
-        class='row-toggle'
+        class='ui-btn ui-btn-ghost ui-btn-icon row-toggle'
         class:open={episodesOpen}
         aria-expanded={episodesOpen}
         aria-label={hasEpisodeList ? (episodesOpen ? 'Hide episodes' : 'Show episodes') : (episodesOpen ? 'Hide files' : 'Show files')}
@@ -584,11 +585,11 @@
     <!-- Keeps a click or Enter on these buttons from also unfolding the row. -->
     <div class='react-{infoHash} menu-slot' class:d-none={!infoHash} role='presentation' on:click|stopPropagation on:keydown={(e) => { if (!e.key.startsWith('Arrow')) e.stopPropagation() }}>
       {#if canPause || canResume}
-        <button type='button' class='menu-btn' title={canPause ? 'Pause' : isPausedState ? 'Resume' : WORDS.startSharing} aria-label={canPause ? 'Pause' : 'Resume'} on:click={togglePaused}>
+        <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon menu-btn' title={canPause ? 'Pause' : isPausedState ? 'Resume' : WORDS.startSharing} aria-label={canPause ? 'Pause' : 'Resume'} on:click={togglePaused}>
           <svelte:component this={canPause ? Pause : Play} size='1.5rem' />
         </button>
       {/if}
-      <button type='button' class='menu-btn' title='More' aria-label='More' on:click={openMenuFromButton}>
+      <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon menu-btn' title='More' aria-label='More' on:click={openMenuFromButton}>
         <EllipsisVertical size='1.6rem' />
       </button>
     </div>
@@ -637,9 +638,9 @@
     <div class='row-detail' transition:smoothSlide={{ duration: 180 }} on:click|stopPropagation on:keydown={(e) => { if (!e.key.startsWith('Arrow')) e.stopPropagation() }} role='presentation'>
       <ul class='episode-list'>
         {#each episodeRows as row (row.index != null ? `i${row.index}` : `h${row.fileHash}`)}
-          <li class='episode-row' class:skipped={!row.wanted} title={row.name}>
-            <span class='episode-name'>{epLabel(row)}</span>
-            <span class='episode-size text-muted'>{row.size ? fastPrettyBytes(row.size) : '-'}</span>
+          <li class='episode-row' class:skipped={!row.wanted}>
+            <span class='episode-name' title={row.name} data-tip-overflow>{epLabel(row)}</span>
+            <span class='episode-size text-muted'>{row.size ? formatBytes(row.size) : '-'}</span>
             <span class='episode-track'>
               <span class='episode-fill' class:done={row.done} style='width: {Math.round((row.wanted ? row.progress : 0) * 100)}%'></span>
             </span>
@@ -652,7 +653,7 @@
             {#if row.fileHash && resolvedId}
               <button
                 type='button'
-                class='episode-play'
+                class='ui-btn ui-btn-ghost ui-btn-icon episode-play'
                 title='Play this episode'
                 aria-label={`Play ${epLabel(row)}`}
                 use:click={() => playRow(row)}
@@ -665,7 +666,7 @@
             {#if row.fileHash && resolvedId}
               <button
                 type='button'
-                class='episode-fix'
+                class='ui-btn ui-btn-ghost ui-btn-icon episode-fix'
                 title='Change episode'
                 aria-label={`Change which episode ${epLabel(row)} is`}
                 use:click={() => fixEpisode(row)}
@@ -678,7 +679,7 @@
             {#if row.wanted && !completed && row.index != null}
               <button
                 type='button'
-                class='episode-drop'
+                class='ui-btn ui-btn-danger-quiet ui-btn-icon episode-drop'
                 title='Stop downloading this episode'
                 aria-label={`Stop downloading ${epLabel(row)}`}
                 use:click={() => dropRow(row)}
@@ -765,14 +766,19 @@
     flex-direction: column;
     padding: 0 0.6rem;
     margin-bottom: 0.15rem;
-    border-radius: 0.45rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     color: inherit;
     text-align: left;
     width: 100%;
     transition: background 0.15s ease;
   }
-  .torrent-card.option:hover {
-    background: hsla(var(--white-color-hsl), 0.05);
+  @media (hover: hover) {
+    .torrent-card.option:hover {
+      background: hsla(var(--white-color-hsl), 0.05);
+    }
+  }
+  .torrent-card:focus-visible {
+    background: hsla(var(--white-color-hsl), 0.06);
   }
   .torrent-card:active:not(.not-reactive),
   .torrent-card.pressed:not(.not-reactive) {
@@ -785,8 +791,10 @@
   .torrent-card.selected {
     background: hsla(var(--white-color-hsl), 0.13);
   }
-  .torrent-card.selected:hover {
-    background: hsla(var(--white-color-hsl), 0.17);
+  @media (hover: hover) {
+    .torrent-card.selected:hover {
+      background: hsla(var(--white-color-hsl), 0.17);
+    }
   }
   .row-line {
     display: flex;
@@ -796,35 +804,21 @@
     font-size: 1.3rem;
     user-select: none;
   }
-  .row-toggle,
   .row-toggle-spacer {
     flex-shrink: 0;
     width: 2rem;
     height: 2rem;
   }
   .row-toggle {
-    display: grid;
-    place-items: center;
-    padding: 0;
+    flex-shrink: 0;
+    --ui-btn-height: 2rem;
     margin: 0;
-    border: 0;
-    border-radius: 0.3rem;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.5);
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background-color 0.14s ease, color 0.14s ease;
   }
   .row-toggle :global(svg) {
     transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .row-toggle.open :global(svg) {
     transform: rotate(90deg);
-  }
-  .row-toggle:hover {
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: hsl(var(--white-color-hsl));
   }
   .row-name {
     flex: 1;
@@ -839,7 +833,7 @@
   }
   .file-text {
     margin-left: 0.6rem;
-    color: hsla(var(--white-color-hsl), 0.45);
+    color: var(--ink-muted);
   }
   .ep-badge {
     display: inline-flex;
@@ -847,17 +841,18 @@
     gap: 0.3rem;
     flex-shrink: 0;
     padding: 0.1rem 0.4rem;
-    border-radius: 0.3rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: hsla(var(--white-color-hsl), 0.1);
     font-size: 1.15rem;
     font-weight: 700;
+    font-variant-numeric: tabular-nums;
   }
   .priority-badge {
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
     padding: 0.1rem 0.4rem;
-    border-radius: 0.3rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     font-size: 1.1rem;
     font-weight: 600;
   }
@@ -927,32 +922,20 @@
     flex-shrink: 0;
   }
   .menu-btn {
-    padding: 0;
-    border: 0;
-    background: transparent;
-    cursor: pointer;
-    display: grid;
-    place-items: center;
-    width: 2.6rem;
-    height: 2.6rem;
-    border-radius: 0.4rem;
-    color: hsla(var(--white-color-hsl), 0.5);
-  }
-  .menu-btn:hover {
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: hsl(var(--white-color-hsl));
+    --ui-btn-height: 2.6rem;
   }
   /* A finger: Pause, More and the fold arrow are as large as the app's other touch buttons (22 and 17 pixels on a phone; the fold
      arrow was still 31 pixels, review of 3 Dec). A phone's row has the room: its name is on a line of its own. */
   @media (pointer: coarse) {
     .menu-btn {
-      width: 4.2rem;
-      height: 4.2rem;
+      --ui-btn-height: 4.2rem;
     }
     .menu-slot {
       gap: 0.4rem;
     }
-    .row-toggle,
+    .row-toggle {
+      --ui-btn-height: 4.2rem;
+    }
     .row-toggle-spacer {
       width: 4.2rem;
       height: 4.2rem;
@@ -963,6 +946,9 @@
     flex-direction: column;
     gap: 0.35rem;
     padding: 0 0 0.7rem 2.8rem;
+  }
+  .row-detail.flex-wrap {
+    flex-direction: row;
   }
   .row-note {
     margin: 0;
@@ -979,7 +965,7 @@
     font-variant-numeric: tabular-nums;
   }
   .adv-label {
-    color: hsla(var(--white-color-hsl), 0.4);
+    color: var(--ink-muted);
   }
   .adv-after {
     margin-left: 0.4rem;
@@ -987,10 +973,10 @@
   .episode-warning {
     margin: 0;
     padding: 0.4rem 0.55rem;
-    border-radius: 0.35rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: hsla(var(--warning-color-hsl), 0.18);
     color: var(--planning-color);
-    font-size: 1.1rem;
+    font-size: 1.25rem;
     line-height: 1.35;
   }
   .episode-list {
@@ -1014,16 +1000,16 @@
     opacity: 0.45;
   }
   .episode-bring {
-    padding: 0 0.4rem;
-    height: 2.2rem;
-    line-height: 1;
-    font-size: 1.1rem;
+    --ui-btn-height: 2.2rem;
+    --ui-btn-px: 0.4rem;
+    --ui-btn-font-size: 1.1rem;
     white-space: nowrap;
   }
   .episode-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
   .episode-size,
   .episode-pct {
@@ -1048,24 +1034,7 @@
   .episode-play,
   .episode-fix,
   .episode-drop {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0.1rem;
-    border: 0;
-    border-radius: 0.3rem;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.45);
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background-color 0.14s ease, color 0.14s ease;
-  }
-  .episode-play:hover,
-  .episode-fix:hover,
-  .episode-drop:hover {
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: hsl(var(--white-color-hsl));
+    --ui-btn-height: 2rem;
   }
   /* A finger: the episode lines, notes and numbers read at the app's touch text size, and Play, Change episode, Stop and
      "Download this file too" are as large as its other touch buttons (9.5 pixel text and 17 pixel buttons on a phone;
@@ -1073,7 +1042,6 @@
   @media (pointer: coarse) {
     .episode-row,
     .episode-warning,
-    .episode-bring,
     .row-note,
     .row-advanced {
       font-size: 1.3rem;
@@ -1082,15 +1050,14 @@
       grid-template-columns: minmax(0, 8rem) minmax(0, 6rem) minmax(4rem, 1fr) minmax(4rem, max-content) 4.2rem 4.2rem 4.2rem auto;
     }
     .episode-bring {
-      height: auto;
-      min-height: var(--button-height);
-      padding: 0 1rem;
+      --ui-btn-height: var(--button-height);
+      --ui-btn-px: 1rem;
+      --ui-btn-font-size: 1.3rem;
     }
     .episode-play,
     .episode-fix,
     .episode-drop {
-      min-width: 4.2rem;
-      min-height: 4.2rem;
+      --ui-btn-height: 4.2rem;
     }
   }
   /* Narrow viewports & phones: stack rows cleanly below 720px so status/progress never vanish between 576px and 720px. */
@@ -1201,9 +1168,17 @@
     font-size: 13px;
   }
   :global(:root.phone:not(.tv)) .row-toggle {
-    width: 22px;
-    height: 22px;
+    position: relative;
+    --ui-btn-height: 22px;
     margin-left: -4px;
+  }
+  :global(:root.phone:not(.tv)) .row-toggle::after {
+    content: '';
+    position: absolute;
+    top: -7px;
+    right: -7px;
+    bottom: -7px;
+    left: -7px;
   }
   :global(:root.phone:not(.tv)) .row-stat {
     font-size: 11.5px;
@@ -1221,15 +1196,11 @@
     gap: 2px;
   }
   :global(:root.phone:not(.tv)) .menu-btn {
-    width: var(--phone-touch-min, 36px);
-    height: var(--phone-touch-min, 36px);
-    min-width: var(--phone-touch-min, 36px);
-    min-height: var(--phone-touch-min, 36px);
-    border-radius: var(--base-border-radius, 0.4rem);
+    --ui-btn-height: var(--phone-touch-min, 36px);
   }
   :global(:root.phone:not(.tv)) .episode-bring,
   :global(:root.phone:not(.tv)) .row-note .ui-btn {
-    min-height: var(--phone-touch-min, 36px);
+    --ui-btn-height: var(--phone-touch-min, 36px);
   }
   @media (max-height: 500px) and (orientation: landscape) {
     :global(:root.phone:not(.tv)) .episode-row {

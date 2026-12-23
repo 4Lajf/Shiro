@@ -712,9 +712,9 @@
   .plan-shell {
     --field-fill: hsla(var(--white-color-hsl), 0.05);
     --field-fill-hover: hsla(var(--white-color-hsl), 0.08);
-    --field-edge: hsla(var(--white-color-hsl), 0.1);
-    --field-edge-hover: hsla(var(--white-color-hsl), 0.18);
-    --field-edge-focus: hsla(var(--white-color-hsl), 0.38);
+    --field-edge: transparent;
+    --field-edge-hover: hsla(var(--white-color-hsl), 0.14);
+    --field-edge-focus: hsla(var(--white-color-hsl), 0.24);
     --time-field-bg: var(--field-fill);
     --time-field-border: var(--field-edge);
     --time-field-border-active: var(--field-edge-hover);
@@ -779,8 +779,8 @@
     height: 4.2rem;
     margin: 0;
     padding: 0 1.3rem;
-    border: var(--base-border-width, 1px) solid var(--field-edge);
-    border-radius: .5rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
     outline: none;
     appearance: none;
     background-color: var(--field-fill);
@@ -794,11 +794,11 @@
     color: hsla(var(--white-color-hsl), 0.38);
   }
   .plan-field:hover {
-    border-color: var(--field-edge-hover);
+    box-shadow: inset 0 0 0 1px var(--field-edge-hover);
     background-color: var(--field-fill-hover);
   }
   .plan-field:focus-visible {
-    border-color: var(--field-edge-focus);
+    box-shadow: inset 0 0 0 1px var(--field-edge-focus);
     background-color: var(--field-fill-hover);
   }
   .plan-details {
@@ -987,7 +987,7 @@
   .pick-cover {
     width: 3rem;
     aspect-ratio: 152 / 220;
-    border-radius: .3rem;
+    border-radius: var(--media-radius, 0px);
     overflow: hidden;
   }
   @supports not (aspect-ratio: 1) {

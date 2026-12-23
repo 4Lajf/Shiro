@@ -349,27 +349,58 @@ export class MpvAdapterBase extends BasePlayerEngine {
     if (opts.font !== undefined) {
       await MPV.setProperty('sub-font', opts.font || 'Roboto Medium')
     }
-    if (opts.disableBlur !== undefined) {
-      await MPV.setProperty('sub-ass-style-overrides', opts.disableBlur ? 'Blur=0' : '')
+
+    const scale = opts.scale !== undefined && Number.isFinite(Number(opts.scale))
+      ? Math.max(0.2, Math.min(3, Number(opts.scale)))
+      : (Number.isFinite(this._subScale) ? this._subScale : 1)
+    const pos = opts.pos !== undefined && Number.isFinite(Number(opts.pos))
+      ? Math.max(0, Math.min(150, Math.round(Number(opts.pos))))
+      : (Number.isFinite(this._subPos) ? this._subPos : 100)
+    const alpha = opts.bgOpacity !== undefined && Number.isFinite(Number(opts.bgOpacity))
+      ? Math.max(0, Math.min(1, Number(opts.bgOpacity)))
+      : (Number.isFinite(this._subBgOpacity) ? this._subBgOpacity : 0)
+    const disableBlur = opts.disableBlur !== undefined ? Boolean(opts.disableBlur) : Boolean(this._subDisableBlur)
+    const requestedOverride = opts.assOverride !== undefined
+      ? (['no', 'scale', 'force'].includes(opts.assOverride) ? opts.assOverride : 'no')
+      : (this._subAssOverride || 'no')
+
+    this._subScale = scale
+    this._subPos = pos
+    this._subBgOpacity = alpha
+    this._subDisableBlur = disableBlur
+    this._subAssOverride = requestedOverride
+
+    const needsBox = alpha > 0.005
+    const needsPos = pos !== 100
+    const needsScale = Math.abs(scale - 1) > 0.01
+
+    // In libmpv, `sub-ass-override=no` ignores `sub-scale`, `sub-pos`, `sub-back-color`, and
+    // `sub-ass-style-overrides` on ASS/SSA tracks (most anime MKVs). Automatically upgrade the
+    // effective override mode whenever the user customizes size, position, background box, or blur
+    // so settings take effect immediately while keeping untouched ASS tracks at `no`.
+    let effectiveOverride = requestedOverride
+    if (effectiveOverride === 'no') {
+      if (needsBox || needsPos) effectiveOverride = 'yes'
+      else if (needsScale || disableBlur) effectiveOverride = 'scale'
+    } else if (effectiveOverride === 'scale' && (needsBox || needsPos)) {
+      effectiveOverride = 'yes'
     }
-    if (opts.scale !== undefined && Number.isFinite(Number(opts.scale))) {
-      const clamped = Math.max(0.2, Math.min(3, Number(opts.scale)))
-      this._subScale = clamped
-      await MPV.setProperty('sub-scale', clamped)
+
+    const styleOverrides = []
+    if (disableBlur) styleOverrides.push('Blur=0')
+    if (needsBox && effectiveOverride !== 'force') {
+      // ASS `&HAABBGGRR` alpha is inverted (`00` = opaque, `FF` = transparent).
+      const assAlpha = Math.round((1 - alpha) * 255).toString(16).toUpperCase().padStart(2, '0')
+      styleOverrides.push('BorderStyle=3', `BackColour=&H${assAlpha}000000`, 'Outline=0', 'Shadow=0')
     }
-    if (opts.pos !== undefined && Number.isFinite(Number(opts.pos))) {
-      const clampedPos = Math.max(0, Math.min(150, Math.round(Number(opts.pos))))
-      this._subPos = clampedPos
-      await MPV.setProperty('sub-pos', clampedPos)
-    }
-    if (opts.bgOpacity !== undefined && Number.isFinite(Number(opts.bgOpacity))) {
-      const alpha = Math.max(0, Math.min(1, Number(opts.bgOpacity)))
-      await MPV.setProperty('sub-back-color', `0/0/0/${alpha.toFixed(2)}`)
-    }
-    if (opts.assOverride !== undefined) {
-      const mode = ['no', 'scale', 'force'].includes(opts.assOverride) ? opts.assOverride : 'no'
-      await MPV.setProperty('sub-ass-override', mode)
-    }
+
+    await MPV.setProperty('sub-scale', scale)
+    await MPV.setProperty('sub-pos', pos)
+    await MPV.setProperty('sub-border-style', needsBox ? 'background-box' : 'outline-and-shadow')
+    await MPV.setProperty('sub-back-color', needsBox ? `0/0/0/${alpha.toFixed(2)}` : '0/0/0/0')
+    await MPV.setProperty('sub-ass-force-margins', needsPos ? 'yes' : 'no')
+    await MPV.setProperty('sub-ass-style-overrides', styleOverrides.join(','))
+    await MPV.setProperty('sub-ass-override', effectiveOverride)
   }
 
   async setVideoFit (fit) {

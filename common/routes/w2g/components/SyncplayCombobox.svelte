@@ -109,7 +109,7 @@
     <input
       {id}
       bind:this={inputEl}
-      class="form-control bg-dark rounded-1 h-40 border text-truncate flex-grow-1 long-input"
+      class="ui-input sp-combo-input text-truncate flex-grow-1"
       class:is-invalid={Boolean(error)}
       aria-invalid={error ? 'true' : undefined}
       autofocus={initialFocus || undefined}
@@ -123,7 +123,7 @@
     />
     <button
       type="button"
-      class="ui-btn ui-btn-quiet ui-btn-icon h-40 sp-combo-toggle"
+      class="ui-btn ui-btn-quiet ui-btn-icon sp-combo-toggle"
       title="Show saved options"
       aria-label="Show saved options"
       on:click={toggleOpen}
@@ -145,7 +145,7 @@
     >
       {#each options as opt (`${opt.value}:${opt.custom ? 'c' : 'b'}`)}
         <div class="sp-combo-item">
-          <button type="button" class="sp-combo-pick text-truncate" on:click={() => select(opt)}>
+          <button type="button" data-focus-tier="row" class="sp-combo-pick text-truncate" on:click={() => select(opt)}>
             {opt.label}
             {#if !opt.custom && opt.label !== opt.value}
               <span class="text-muted font-size-11 ml-5">default</span>
@@ -154,9 +154,10 @@
           {#if opt.custom}
             <button
               type="button"
-              class="sp-combo-del flex-shrink-0"
+              class="ui-btn ui-btn-ghost ui-btn-icon sp-combo-del flex-shrink-0"
               title="Remove from history"
-              on:mousedown|stopPropagation|preventDefault={(e) => remove(e, opt.value)}
+              aria-label="Remove from history"
+              on:click|stopPropagation={(e) => remove(e, opt.value)}
             >
               <Trash2 size="1.25rem" />
             </button>
@@ -188,11 +189,14 @@
     font-size: 1.2rem;
     color: var(--danger-ink);
   }
+  .sp-combo-input {
+    --ui-input-height: 4rem;
+  }
   .sp-combo-row input.is-invalid {
-    border-color: var(--danger-fill) !important;
+    border-color: var(--danger-ink) !important;
   }
   .sp-combo-toggle {
-    width: 2.75rem !important;
+    --ui-btn-height: 4rem;
     flex-shrink: 0;
   }
   .sp-combo-menu {
@@ -223,7 +227,7 @@
     background: transparent;
     color: inherit;
     padding: 0.55rem 0.65rem;
-    border-radius: 0.3rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     cursor: pointer;
     font-size: 1.2rem;
   }
@@ -231,32 +235,9 @@
     background: hsla(var(--white-color-hsl), 0.06);
   }
   .sp-combo-del {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 2.25rem;
-    height: 2.25rem;
-    padding: 0;
-    border: none;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.55);
-    border-radius: 0.3rem;
-    cursor: pointer;
-    opacity: 1;
+    --ui-btn-height: 2.25rem;
+    --ui-btn-radius: var(--base-border-radius, 0.4rem);
   }
-  .sp-combo-del:hover {
-    color: hsla(var(--white-color-hsl), 0.9);
-    background: hsla(var(--white-color-hsl), 0.06);
-  }
-  /* Opt out of global hover scale — zooming breaks the dropdown layout */
-  .sp-combo :global(button:hover),
-  .sp-combo :global(button.ui-btn-icon:hover),
-  .sp-combo :global(input:hover),
-  .sp-combo :global(.form-control:hover),
-  .sp-combo :global(.long-input:hover) {
-    scale: 1 !important;
-  }
-  .ml-5 { margin-left: 0.4rem; }
   .flex-grow-1 { flex-grow: 1; min-width: 0; }
   .flex-shrink-0 { flex-shrink: 0; }
 </style>

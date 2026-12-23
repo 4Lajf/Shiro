@@ -285,6 +285,7 @@ export const MpvPlayer = {
   deleteSubtitleFont: (name) => MpvPlayerPlugin.deleteSubtitleFont({ name }),
   getSubtitleText: () => MpvPlayerPlugin.getSubtitleText().catch(() => ({ primary: '', secondary: '' })),
   enterPiP: (opts = {}) => MpvPlayerPlugin.enterPiP(opts),
+  setThemeBackground: (opts = {}) => MpvPlayerPlugin.setThemeBackground(opts).catch(() => ({ ok: false })),
   onEvent: (callback) => {
     let removed = false
     let handle = null

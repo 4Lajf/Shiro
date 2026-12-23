@@ -126,9 +126,9 @@
       </div>
     {/if}
     {#if keptBytes > 0}
-      <div class='text-muted font-size-13 mt-10'>Episodes downloaded together with another show stay: {formatBytes(keptBytes)}.</div>
+      <div class='dialog-note text-muted font-size-13 mt-10'>Episodes downloaded together with another show stay: {formatBytes(keptBytes)}.</div>
     {/if}
-    <div class='text-muted font-size-13 mt-10'>{summaryNote}</div>
+    <div class='dialog-note text-muted font-size-13 mt-10'>{summaryNote}</div>
     <div class='dialog-actions d-flex justify-content-end align-items-center flex-wrap mt-20 gap-10'>
       <button type='button' class='ui-btn ui-btn-quiet' disabled={busy} on:click={onCancel} use:focusFirst>Cancel</button>
       <button type='button' class='ui-btn ui-btn-danger' disabled={busy || !freed} on:click={onConfirm}>{confirmLabel}</button>
@@ -156,7 +156,11 @@
   }
   .show-more {
     font-size: 1.2rem;
+    font-variant-numeric: tabular-nums;
     padding-top: 0.35rem;
+  }
+  .dialog-note {
+    font-variant-numeric: tabular-nums;
   }
   /* On a phone "and 3 more" at the phone's reading size (review of 4 Dec). */
   @media (pointer: coarse) {
