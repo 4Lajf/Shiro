@@ -949,7 +949,7 @@
     Number($settings.playerVideoContrast) ||
     Number($settings.playerVideoSaturation) ||
     Number($settings.playerVideoGamma) ||
-    (($settings.playerToneMapping || 'auto') !== 'auto')
+    (pictureFiltersSupported && ($settings.playerToneMapping || 'auto') !== 'auto')
   )
 
   // Keep fitWidth cleanly derived from unified Zoom / Aspect setting (prevents panscan fights on Android/TV).
@@ -2014,7 +2014,8 @@
   }
 
   let customShaderCount = 0
-  // False on devices whose graphics chip cannot run picture filters (32-bit TVs); the native player decides.
+  // False on devices whose graphics chip cannot run picture filters (32-bit TVs); the native player decides, and ignores
+  // them there. Those TVs also decode in software only, so there is nothing to choose in "Decoding".
   let pictureFiltersSupported = true
   function refreshPlayerShaderInventory () {
     MPV.listShaders().then((res) => {
@@ -2678,7 +2679,7 @@
         const total = dDropped + dPresented
         if (total >= 120 && (dDropped / total) > 0.05) {
           const curPreset = getShaderPreset($settings.playerShaderPreset || 'off')
-          if (curPreset.requiresAnime4K && !compareOriginalShader) {
+          if (pictureFiltersSupported && curPreset.requiresAnime4K && !compareOriginalShader) {
             $settings.playerShaderPreset = 'light-sharpen'
             showGestureOsd('Switched to Light Sharpen (dropped frames)')
           } else if (SUPPORTS.isTV && current?.remoteFile && current?.remoteEpisodeId && current?.remoteStreamQuality !== 'tv-compat' && !tvCompatBanner) {
@@ -5398,7 +5399,7 @@
                 value: $settings.playerDeband ? 'On' : 'Off',
                 onSelect: () => { $settings.playerDeband = !$settings.playerDeband; showGestureOsd(`Deband: ${$settings.playerDeband ? 'On' : 'Off'}`) }
               }] : []),
-              {
+              ...(pictureFiltersSupported ? [{
                 icon: Cpu,
                 label: 'Decoding',
                 value: ($settings.playerHwdecMode || 'auto') === 'software' ? 'Software' : 'Auto HW',
@@ -5411,7 +5412,8 @@
                   valueCSS: 'text-white font-size-18 font-weight-bold',
                   onSelect: () => { $settings.playerHwdecMode = m.id; showGestureOsd(`Decoding: ${m.label}`) }
                 }))
-              }] : []),
+              }] : [])
+              ] : []),
               ...(!SUPPORTS.isAndroid && !SUPPORTS.html5Player ? [{
                 icon: Film,
                 label: 'Smooth Motion',

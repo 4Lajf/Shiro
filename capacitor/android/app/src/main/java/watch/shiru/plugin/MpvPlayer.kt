@@ -203,6 +203,8 @@ class MpvPlayer : Plugin(), MPV.EventObserver {
             "sub-ass-override", "video-aspect-override", "panscan",
             "ab-loop-a", "ab-loop-b", "deband"
         )
+        /** Settings that need intermediate textures; ignored where film is drawn straight to the screen. */
+        private val PICTURE_FILTERS = setOf("shiru-shader-preset", "shiru-tone-mapping", "deband")
         private val ALLOWED_GET_PROPERTIES = ALLOWED_SET_PROPERTIES + setOf(
             "track-list", "chapter-list", "duration", "time-pos", "eof-reached",
             "video-params", "demuxer-cache-duration", "estimated-vf-fps", "container-fps"
@@ -1269,7 +1271,7 @@ vec4 hook() {
                         val res = JSObject()
                         res.put("ok", true)
                         res.put("backend", "android-libmpv")
-                        res.put("hdrSupported", Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
+                        res.put("hdrSupported", Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !drawsStraightToScreen())
                         call.resolve(res)
                     } catch (e: Throwable) {
                         Log.e(TAG, "Failed to initialize libmpv", e)
@@ -1625,6 +1627,7 @@ vec4 hook() {
                     synchronized(mpvLock) {
                         val player = if (destroyed) null else mpv
                         if (player != null) {
+                            if (name in PICTURE_FILTERS && drawsStraightToScreen()) return@synchronized
                             if (name == "shiru-shader-preset") {
                                 applyAndroidShaderPreset(player, raw)
                                 return@synchronized

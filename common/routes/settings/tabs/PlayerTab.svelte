@@ -957,6 +957,7 @@
   />
 </SettingCard>
 {#if !SUPPORTS.html5Player}
+{#if pictureFiltersSupported}
 <SettingCard title='Hardware decoding' description='Auto uses your GPU or TV video decoder. Switch to Software if a video shows green frames or glitches.'>
   <SelectMenu
     variant='control'
@@ -966,7 +967,6 @@
     bind:value={settings.playerHwdecMode}
   />
 </SettingCard>
-{#if pictureFiltersSupported}
 <SettingCard title='HDR tone-mapping' description='Controls how HDR anime is mapped onto SDR monitors and TVs (also switchable live in the player Picture & HDR menu).'>
   <SelectMenu
     variant='control'
