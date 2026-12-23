@@ -1217,7 +1217,7 @@
     const len = Number(res.headers?.get?.('content-length') || 0)
     if (Number.isFinite(len) && len > MAX_SIDECAR_SUB_BYTES) return ''
     if (!res.body?.getReader) {
-      const text = await res.text()
+      const text = typeof res.arrayBuffer === 'function' ? decodeSubtitleBytes(await res.arrayBuffer()) : await res.text()
       return text.length > MAX_SIDECAR_SUB_BYTES ? '' : text
     }
     const reader = res.body.getReader()

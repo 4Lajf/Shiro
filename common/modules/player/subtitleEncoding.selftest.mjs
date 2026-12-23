@@ -24,6 +24,23 @@ assert.equal(decodeSubtitleBytes(encode(srt('Co się stało?'), 'windows-1250'))
 for (const [text, label] of [['Où êtes-vous ? Ça va, très bien, à bientôt.', 'windows-1252'], ['¿Dónde está el niño? ¡Mañana será mejor!', 'windows-1252'], ['Schöne Grüße, bis später', 'windows-1252'], ['Привет, как дела? Всё хорошо.', 'windows-1251']]) {
   assert.equal(decodeSubtitleBytes(encode(srt(text), label)), srt(text), label)
 }
+// The body of a real .ass file is mostly plain letters, whatever its language; short lines carry few accents to go by.
+const ass = (line) => `[Script Info]\r\nTitle: Default Aegisub file\r\nScriptType: v4.00+\r\n[V4+ Styles]\r\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic\r\nStyle: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0\r\n[Events]\r\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\nDialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{\\i1}${line}{\\i0}\r\n`
+for (const [label, ...lines] of [
+  ['windows-1250', 'Nie chcę.', 'Być może.', 'że też', 'ŻÓŁĆ! UCIEKAĆ!', 'Hej\\Nżółw\\Nłódź', 'Dziś świętujemy, księżniczko'],
+  ['iso-8859-2', 'Są źli na coś.', 'Zażółć gęślą jaźń'],
+  ['windows-1252', 'That costs £50. Señor, a piñata!', '¿Cómo? ¡Niño! ¡Atención!', '¿Sí?\\N¿Cómo?', 'Peut-être mon cœur...', 'Ma sœur et ton œil, la fenêtre', 'è vero, perché, più', 'Atenção! Coração!', 'Schöne Grüße', 'være så god, blåbærsyltetøy'],
+  ['windows-1251', 'Привет, как дела? Всё хорошо, спасибо!', 'Да.\\NПривет\\NНет', 'Я и ты']
+]) for (const line of lines) for (const make of [srt, ass]) assert.equal(decodeSubtitleBytes(encode(make(line), label)), make(line), `${label}: ${line}`)
+
+// A few damaged bytes cost only themselves, never the rest of a UTF-8 file.
+const utf8 = new TextEncoder().encode(srt('Zażółć gęślą jaźń'))
+assert.ok(decodeSubtitleBytes(Uint8Array.of(...utf8, 0xff)).startsWith(srt('Zażółć gęślą jaźń')))
+assert.ok(decodeSubtitleBytes(new TextEncoder().encode('Zażółć').subarray(0, -1)).startsWith('Zażół'))
+assert.ok(decodeSubtitleBytes(new TextEncoder().encode('こんにちは').subarray(0, -1)).startsWith('こんにち'))
+
+// More kanji than kana: 「魔法少女」の戦いが始まる！
+assert.equal(decodeSubtitleBytes(Uint8Array.from('8175968296408fad8f978176 82cc90ed82a282aa8e6e82dc82e98149'.replace(' ', '').match(/../g), (hex) => parseInt(hex, 16))), '「魔法少女」の戦いが始まる！')
 // "こんにちは、せかい" in Shift_JIS.
 assert.equal(decodeSubtitleBytes(Uint8Array.of(0x82, 0xb1, 0x82, 0xf1, 0x82, 0xc9, 0x82, 0xbf, 0x82, 0xcd, 0x81, 0x41, 0x82, 0xb9, 0x82, 0xa9, 0x82, 0xa2)), 'こんにちは、せかい')
 assert.equal(decodeSubtitleBytes(Buffer.from('\ufeffZażółć', 'utf16le')), 'Zażółć', 'UTF-16 with a mark')

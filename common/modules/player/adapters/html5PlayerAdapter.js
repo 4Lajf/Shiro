@@ -1,3 +1,4 @@
+import { decodeSubtitleBytes } from '@/modules/player/subtitleEncoding.js'
 import { BasePlayerEngine } from '../baseEngine.js'
 import { SUPPORTS } from '@/modules/support.js'
 
@@ -1067,7 +1068,7 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
     const fetchOpts = track.headers && typeof track.headers === 'object' ? { headers: track.headers } : undefined
     const res = await this.#fetchFn(track.url, fetchOpts).catch(() => null)
     if (!res || !res.ok) return null
-    const text = await res.text()
+    const text = typeof res.arrayBuffer === 'function' ? decodeSubtitleBytes(await res.arrayBuffer()) : await res.text()
     this.#subContentCache.set(track.id, text)
     return text
   }

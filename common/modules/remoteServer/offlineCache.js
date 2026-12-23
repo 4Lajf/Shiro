@@ -5,6 +5,7 @@
  *
  * Strictly disabled on Android TV (`SUPPORTS.isTV`) to preserve R528 stream-only rules.
  */
+import { decodeSubtitleBytes } from '@/modules/player/subtitleEncoding.js'
 import { writable } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
 import { cache, caches } from '@/modules/cache.js'
@@ -378,7 +379,7 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
         } else {
           const subRes = await fetch(subUrl, { headers: subHeaders, signal: controller.signal })
           if (!subRes.ok) continue
-          subText = await subRes.text()
+          subText = decodeSubtitleBytes(await subRes.arrayBuffer())
         }
         const relSubPath = `${OFFLINE_DIR}/${id}.sub${subIdx}.${safeSubExt(sub.ext)}`
         await Filesystem.writeFile({ path: relSubPath, directory: Directory.Data, data: subText, encoding: Encoding.UTF8 })
