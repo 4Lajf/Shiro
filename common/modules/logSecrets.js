@@ -6,7 +6,7 @@
  * line on its way into the log file passes `hideTokens`; and so does the text "Save Log" writes, which also cleans lines an older
  * version already wrote. Passwords and keys kept in the settings are handled by settingsSecrets.js. Pure.
  */
-import { hideUrlPathKeys } from './urlSecrets.js'
+import { hideUrlPathKeys, QUERY_SECRET } from './urlSecrets.js'
 
 /**
  * What a log line may say about a token: whether one is there and how long it is. Never any part of it.
@@ -35,8 +35,7 @@ const RULES = [
   [/(https?:\/\/)[^/@\s"'<>]+:[^/@\s"'<>]+@/gi, `$1${HIDDEN}@`],
   // The addresses in a magnet link (trackers, web seeds, sources): percent-encoded, any of them can carry the viewer's own key.
   [/([?&](?:tr|ws|as|xs)(?:\.\d+)?=)[^&\s"'<>\\]+/gi, `$1${HIDDEN}`],
-  // Sensitive query parameters in URLs (passkey, token, key, auth, secret, sig).
-  [/([?&](?:passkey|token|key|auth|secret|sig)(?:=|%3D))[^&#\s"'<>]+/gi, `$1${HIDDEN}`],
+  [QUERY_SECRET, `$1${HIDDEN}`],
   // A token, key or password written as name=value or "name":"value" / name: 'value' (JSON or util.inspect).
   [/\b(access_token|refresh_token|id_token|code_verifier|client_secret|passkey|api_?key|password|passwd)(=|%3D)[^&\s"'<>]+/gi, `$1$2${HIDDEN}`],
   [/((?:["'](?=[A-Za-z0-9_-]*(?:token|secret|passkey|passw|api[-_]?key|pass["']))[A-Za-z0-9_-]+["']|(?<![A-Za-z0-9_-])(?:[A-Za-z0-9_-]*(?:token|secret|passkey|passw|api[-_]?key)[A-Za-z0-9_-]*|pass))\s*:\s*")[^"]*(")/gi, `$1${HIDDEN}$2`],
@@ -63,11 +62,27 @@ function scrubLogPart (part, seen = new Set()) {
   if (part instanceof Error) {
     const cleanMsg = hideTokens(part.message)
     const cleanStack = typeof part.stack === 'string' ? hideTokens(part.stack) : part.stack
-    if (cleanMsg === part.message && cleanStack === part.stack) return part
+    if (seen.has(part)) return part
+    seen.add(part)
+    const cleanCause = scrubLogPart(part.cause, seen)
+    if (cleanMsg === part.message && cleanStack === part.stack && cleanCause === part.cause) return part
     const copy = new Error(cleanMsg)
     copy.name = part.name
     if (typeof cleanStack === 'string') copy.stack = cleanStack
+    if (cleanCause !== undefined) copy.cause = cleanCause
     return copy
+  }
+  if (part instanceof URL) {
+    const clean = hideTokens(part.href)
+    return clean === part.href ? part : clean
+  }
+  if (part instanceof Map || part instanceof Set) {
+    if (seen.has(part)) return part
+    seen.add(part)
+    const items = [...part]
+    const clean = items.map((item) => (part instanceof Map && isSecretLogKey(item[0]) && typeof item[1] === 'string' && item[1]) ? [item[0], HIDDEN] : scrubLogPart(item, seen))
+    if (clean.every((item, i) => item === items[i])) return part
+    return part instanceof Map ? new Map(/** @type {any} */ (clean)) : new Set(clean)
   }
   if (seen.has(part)) return part
   const proto = Object.getPrototypeOf(part)

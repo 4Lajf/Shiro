@@ -1,4 +1,4 @@
-import { hideUrlPathKeys, isPrivateAddress, addressHost } from './urlSecrets.js'
+import { hideUrlPathKeys, isPrivateAddress, addressHost, QUERY_SECRET } from './urlSecrets.js'
 
 /**
  * Passwords and keys kept inside the settings object: the Usenet provider's sign-in, the download client's key and user
@@ -18,12 +18,10 @@ export function isSecretKey (key) {
 const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value)
 const isSet = (value) => value != null && value !== '' && !(typeof value === 'object' && !Object.keys(value).length)
 
-const URL_QUERY_SECRET = /([?&](?:passkey|token|access_token|refresh_token|key|apikey|api_key|auth|sig|secret|password|passwd)(?:=|%3D))[^&#\s"'<>]+/gi
-
 function scrubUrlText (text, queryReplacement) {
   return text
     .replace(/:[/][/][^/@\s]+@/g, '://')
-    .replace(URL_QUERY_SECRET, `$1${queryReplacement}`)
+    .replace(QUERY_SECRET, `$1${queryReplacement}`)
 }
 
 /**
@@ -61,8 +59,9 @@ function isExtraSecret (key, extraSecretKeys, extKey) {
 const shownName = (name) => hideUrlPathKeys(scrubUrlText(name, '(hidden)'))
 // The id of a gist an extension came from is how the viewer's own backup finds it again. Reports and logs still hide it.
 const GIST_ID = /^(https:\/\/gist\.github(?:usercontent)?\.com\/(?:[\w-]+\/)?)[0-9a-f]{32}(?=\/|$)/i
+const withoutGistId = (value) => (typeof value === 'string' ? value.replace(GIST_ID, '$1gist') : value)
 const isPrivateName = (name) => {
-  const rest = name.replace(GIST_ID, '$1gist')
+  const rest = withoutGistId(name)
   return shownName(rest) !== rest
 }
 
@@ -81,10 +80,19 @@ function copy (value, onSecret, onText, extraSecretKeys = null, showName = null,
     if (showName ? showName(key) !== key : isPrivateName(key)) {
       if (showName) out[showName(key)] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
     } else if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)) onSecret(out, key, entry, false)
-    else if (isPrivateAddress(key, entry)) onSecret(out, key, entry, true)
+    else if (isPrivateAddress(key, showName ? entry : withoutGistId(entry))) onSecret(out, key, entry, true)
     else out[key] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
   }
   return out
+}
+
+/** Of a plain address only its server; of a text with an address somewhere in it, the text without the keys. @param {string} entry */
+function shownAddress (entry) {
+  const scheme = /^\s*(https?):\/\/\S+\s*$/i.exec(entry)?.[1]
+  const host = scheme && addressHost(entry)
+  if (host) return `${scheme}://${host}/(hidden)`
+  const shown = shownName(entry)
+  return shown === entry ? '(hidden)' : shown
 }
 
 /**
@@ -95,8 +103,8 @@ export function hideSecrets (settings, extraSecretKeys = null) {
   return copy(
     settings,
     // Of a private address the server stays readable; a field that is a secret by name shows nothing at all.
-    (out, key, entry, isAddress) => { out[key] = isAddress ? `${entry.trim().split('://')[0]}://${addressHost(entry)}/(hidden)` : (isSet(entry) ? '(hidden)' : entry) },
-    (text) => hideUrlPathKeys(scrubUrlText(text, '(hidden)')),
+    (out, key, entry, isAddress) => { out[key] = isAddress ? shownAddress(entry) : (isSet(entry) ? '(hidden)' : entry) },
+    shownName,
     extraSecretKeys,
     shownName
   )
@@ -137,17 +145,17 @@ const isOwnDeviceAddress = (value) => /^https?:\/\/(?:127\.0\.0\.1|localhost|\[:
  * is no other server: this device keeps its own. The same goes for a private address the backup would replace with the built-in
  * index of the device it was made on.
  */
-function keepOwnAddresses (out, local) {
+function keepOwnAddresses (out, local, extraSecretKeys, extKey) {
   for (const [key, entry] of Object.entries(local)) {
-    if (typeof entry !== 'string' || !entry || isSecretKey(key) || !ADDRESS_KEY_PATTERN.test(key)) continue
+    if (typeof entry !== 'string' || !entry || isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || !ADDRESS_KEY_PATTERN.test(key)) continue
     if (!Object.hasOwn(out, key) || (isPrivateAddress(key, entry) && isOwnDeviceAddress(out[key]))) out[key] = entry
   }
 }
 
-function containerAddressChanged (out, local, extKey) {
+function containerAddressChanged (out, local, extraSecretKeys, extKey) {
   const keys = new Set([...Object.keys(local), ...Object.keys(out)])
   for (const key of keys) {
-    if (isSecretKey(key) || isExtraSecret(key, null, extKey)) continue
+    if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)) continue
     const isAddr = ADDRESS_KEYS.has(key) || (extKey && ADDRESS_KEY_PATTERN.test(key))
     if (!isAddr) continue
     const inLocal = Object.hasOwn(local, key)
@@ -184,11 +192,35 @@ function hasAnySecret (obj, extraSecretKeys = null, path = []) {
   return false
 }
 
+/**
+ * This device's addresses that carry a key in their query (RSS feeds, trackers), by what a backup makes of them.
+ * @param {unknown} value
+ * @param {Map<string, string[]>} [found]
+ */
+function ownKeyedTexts (value, found = new Map()) {
+  if (Array.isArray(value)) for (const entry of value) ownKeyedTexts(entry, found)
+  else if (typeof value === 'string') {
+    const inBackup = scrubUrlText(value, '')
+    if (inBackup !== value) found.set(inBackup, [...(found.get(inBackup) || []), value])
+  }
+  return found
+}
+
+/** The same list with those addresses whole again. Two that differ only in their key come back in their order. */
+function withOwnKeys (value, found) {
+  if (!found.size) return value
+  if (Array.isArray(value)) return value.map((entry) => withOwnKeys(entry, found))
+  if (typeof value !== 'string') return value
+  const own = found.get(value)
+  if (!own) return value
+  return own.length > 1 ? own.shift() : own[0]
+}
+
 function restore (out, local, extraSecretKeys = null, path = []) {
   if (!isPlainObject(out) || !isPlainObject(local)) return
   const extKey = path.length === 3 && path[0] === 'extensionsNew' && path[2] === 'settings' ? path[1] : null
-  if (extKey) keepOwnAddresses(out, local)
-  const addrChanged = containerAddressChanged(out, local, extKey)
+  if (extKey) keepOwnAddresses(out, local, extraSecretKeys, extKey)
+  const addrChanged = containerAddressChanged(out, local, extraSecretKeys, extKey)
   for (const [key, entry] of Object.entries(local)) {
     if (isPrivateName(key)) {
       if (!Object.hasOwn(out, key)) out[key] = structuredClone(entry)
@@ -205,6 +237,8 @@ function restore (out, local, extraSecretKeys = null, path = []) {
       } else {
         restore(out[key], entry, extraSecretKeys, [...path, key])
       }
+    } else if (Object.hasOwn(out, key)) {
+      out[key] = withOwnKeys(out[key], ownKeyedTexts(entry))
     }
   }
 }

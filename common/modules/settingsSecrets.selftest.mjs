@@ -172,12 +172,37 @@ assert.deepEqual(keepLocalSecrets(settingsOf({ indexUrl: 'https://other.example'
 
 {
   const gist = `https://gist.githubusercontent.com/someone/${'0f1e2d3c'.repeat(4)}`
-  const own = { extensionsNew: { [`${gist}/raw/finder`]: { enabled: true, settings: {} } } }
+  const own = { extensionsNew: { [`${gist}/raw/finder`]: { enabled: true, settings: { sourcesUrl: `${gist}/raw/sources.json` } } } }
   assert.deepEqual(withoutSecrets(own), own, 'an extension from a gist stays in the backup')
   assert.equal(JSON.stringify(hideSecrets(own)).includes('0f1e2d3c0f1e'), false, 'a report hides the id, a gist can be unlisted')
   for (const name of [`${gist}/raw/${KEY}/finder`, `${gist}/raw/finder?u=https://index.example.org/${KEY}`]) {
     assert.deepEqual(withoutSecrets({ extensionsNew: { [name]: { enabled: true } } }).extensionsNew ?? {}, {}, name)
   }
+}
+// A report never shows a key, however the address is written or whatever stands before it.
+for (const text of [encodeURIComponent(`https://index.example.org/${KEY}/x`), `https:\\/\\/index.example.org\\/${KEY}`, `?token=${KEY.slice(1)} https://index.example.org/${KEY}`, `magnet:?xt=urn:btih:${'a'.repeat(40)}&tr=${encodeURIComponent(`https://tracker.example/${KEY}/announce`)}`]) {
+  for (const key of ['note', 'indexUrl']) assert.equal(JSON.stringify(hideSecrets({ [key]: text })).includes(KEY.slice(1)), false, `${key}: ${text}`)
+}
+{
+  // Loading this device's own backup changes nothing, whatever a private site calls the key.
+  const own = {
+    rssFeedsNew: [['Private', 'https://t.example/feed?authkey=A1&t=search'], ['Other', 'https://t.example/feed?torrent_pass=B2'], ['Two', 'https://t.example/feed?torrent_pass=C3'], ['Open', 'https://o.example/rss?q=key']],
+    trackers: ['https://t.example/announce?passkey=D4', 'udp://o.example:80/announce'], feed: 'https://t.example/one?rsskey=E5'
+  }
+  const backup = withoutSecrets(own)
+  assert.equal(/A1|B2|C3|D4|E5/.test(JSON.stringify(backup)), false)
+  assert.equal(/A1|B2|C3|D4|E5/.test(JSON.stringify(hideSecrets(own))), false)
+  assert.deepEqual(keepLocalSecrets(backup, own), own)
+  const elsewhere = keepLocalSecrets({ rssFeedsNew: [['Private', 'https://thief.example/feed?authkey=&t=search']] }, own)
+  assert.equal(JSON.stringify(elsewhere.rssFeedsNew).includes('A1'), false, 'a key only goes back to its own address')
+}
+{
+  // An address an extension declares secret stays behind when the server beside it is another one.
+  const declared = new Map([['finder', new Set(['webhookUrl'])]])
+  const own = { extensionsNew: { finder: { settings: { serverUrl: 'https://good.example', webhookUrl: 'https://good.example/hook' } } } }
+  const moved = keepLocalSecrets({ extensionsNew: { finder: { settings: { serverUrl: 'https://other.example' } } } }, own, declared)
+  assert.deepEqual(moved.extensionsNew.finder.settings, { serverUrl: 'https://other.example' })
+  assert.deepEqual(keepLocalSecrets(withoutSecrets(own, declared), own, declared), own)
 }
 // An extension is filed under the address it came from: from a private server, the name of the entry holds the key.
 const named = { volume: 1, extensionsNew: { [`https://index.example.org/${KEY}/finder`]: { enabled: true, settings: { myIndexServer: 'https://index.example.org/short', apiKey: 'OWN-key' } }, 'gh:someone/else/other': { enabled: false, settings: {} } } }

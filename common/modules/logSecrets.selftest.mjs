@@ -157,6 +157,21 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
     assert.equal(shown.includes(key), false, shown)
     assert.ok(shown.includes('health.json'), 'the rest of the address stays readable')
   }
+  for (const name of ['authkey', 'torrent_pass', 'rsskey', 'auth_token', 'sig']) {
+    for (const line of [`https://t.example/rss?t=1&${name}=OWNkey9&q=show`, encodeURIComponent(`https://t.example/rss?t=1&${name}=OWNkey9&q=show`)]) {
+      const shown = hideTokens(line)
+      assert.ok(!shown.includes('OWNkey9') && /q(=|%3D)show/.test(shown), shown)
+    }
+  }
+  for (const passkey of ['a1b2c3d4e5f6a7b8c9d0e1f2', 'b'.repeat(40), 'abcdefghijklmnopqrstuvwx']) assert.equal(hideTokens(`https://t.example/${passkey}/announce`), 'https://t.example/(hidden)/announce')
+  assert.equal(hideTokens('udp://tracker.opentrackr.org:1337/announce?keywords=one'), 'udp://tracker.opentrackr.org:1337/announce?keywords=one')
+  // Not only texts are logged.
+  const address = `https://index.example.org/${key}/x`
+  const cause = new Error('failed', { cause: new Error(`GET ${address}`) })
+  const logged = hideTokensInMessage({ data: [new URL(address), new Map([['at', address], ['token', 'PLAIN-word']]), new Set([address]), cause] }).data
+  assert.equal([String(logged[0]), ...logged[1].values(), ...logged[2], logged[3].cause.message].some((text) => text.includes(key) || text.includes('PLAIN-word')), false)
+  const loop = new Error('round'); loop.cause = loop
+  assert.equal(hideTokensInMessage({ data: [loop] }).data[0], loop)
   // Keys as they are really made: none of many slips through, however its dashes fall.
   let missed = 0
   for (let i = 0; i < 20_000; i++) {

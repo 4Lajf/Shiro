@@ -6,6 +6,14 @@
 // An address inside another one is percent-encoded (once or more), and JSON may write its slashes as "\/".
 const LINK = /(?:https?|wss?|udp)(?::|%(?:25)*3A)(?:\\?\/|%(?:25)*2F){2}[^\s"'<>`]+/gi
 const SEGMENT = /(\/|%(?:25)*2F)([A-Za-z0-9_-]{32,})(?![A-Za-z0-9_-])/gi
+// What a tracker has right before "/announce" is the viewer's passkey, also a short one or one that looks like a torrent id.
+const PASSKEY = /(\/|%(?:25)*2F)[A-Za-z0-9_-]{16,}(?=(?:\\?\/|%(?:25)*2F)announce)/gi
+
+/**
+ * A key in the query of an address, whatever the site calls it (`apikey`, `authkey`, `torrent_pass`, `rsskey`, `access_token`),
+ * also inside an encoded address.
+ */
+export const QUERY_SECRET = /((?:[?&]|%(?:25)*3F|%(?:25)*26)(?:[\w.-]*(?:pass|passkey|passwd|password|token|secret|key|auth)|(?:[\w.-]*[_.-])?sig(?:nature)?)(?:=|%(?:25)*3D))(?:(?!%(?:25)*26)[^&#\s"'<>])+/gi
 
 /**
  * Random keys mix letters, digits and capitals all along; titles in an address are words split by dashes. A plain 40-digit hash is
@@ -22,7 +30,7 @@ function looksLikeKey (segment) {
  * @param {string} [put] what stands in place of the key
  */
 export function hideUrlPathKeys (text, put = '(hidden)') {
-  return text.replace(LINK, (url) => url.replace(SEGMENT, (all, slash, segment) => (looksLikeKey(segment) ? slash + put : all)))
+  return text.replace(LINK, (url) => url.replace(PASSKEY, `$1${put}`).replace(SEGMENT, (all, slash, segment) => (looksLikeKey(segment) ? slash + put : all)))
 }
 
 /** @param {unknown} value */
