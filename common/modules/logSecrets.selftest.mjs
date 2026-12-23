@@ -1,6 +1,7 @@
 // No sign-in token reaches the log or "Save Log" (security audit 2026-11-11, second pass, row 36). The real functions, and the
 // real log library with the app's hook on it.
 // Run: node --experimental-default-type=module common/modules/logSecrets.selftest.mjs
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { tokenNote, hideTokens, hideTokensInMessage } from './logSecrets.js'
@@ -139,6 +140,17 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
     assert.equal(shown.includes(key) || shown.includes('0f1e2d3c0f1e'), false, shown)
     assert.ok(shown.includes('(hidden)'))
   }
+  for (const after of [': timeout', '.', ' ', '|x', '&a=1', '%20', '\\"}', '?q=1', '#x', ')']) {
+    const shown = hideTokens(`GET https://index.example.org/${key}${after}`)
+    assert.equal(shown.includes(key), false, JSON.stringify(after))
+  }
+  // Keys as they are really made: none of many slips through, however its dashes fall.
+  let missed = 0
+  for (let i = 0; i < 20_000; i++) {
+    const made = createHash('sha256').update(String(i)).digest().subarray(0, i % 2 ? 32 : 24).toString('base64url')
+    if (hideTokens(`https://index.example.org/${made}: 404`).includes(made)) missed++
+  }
+  assert.ok(missed <= 2, `${missed} of 20000 keys were shown`) // the same 20000 every run
   for (const line of [
     'https://myanimelist.net/anime/52991/Sousou_no_Frieren_Beyond_Journeys_End_2nd_Season',
     'https://example.org/re-zero-kara-hajimeru-isekai-seikatsu-3rd-season-part-2/watch',

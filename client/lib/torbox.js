@@ -1,6 +1,6 @@
 import { createWriteStream, existsSync } from 'node:fs'
 import { link, mkdir, open, rename, unlink } from 'node:fs/promises'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
 import { diskPath } from './torrentFiles.js'
 import { refusedWritePlaces } from './writePlaces.js'
 
@@ -263,7 +263,7 @@ export class TorBoxClient {
   /**
    * Resolve a cached public torrent on TorBox (add_only_if_cached=true, seed=3, allow_zip=false).
    * Never sends private torrents. Returns normalized item with `files[]` or `null` if uncached.
-   * @param {{ infoHash: string, magnet?: string, rawBytes?: Uint8Array | Buffer | null, isPrivate?: boolean }} opts
+   * @param {{ infoHash: string, isPrivate?: boolean }} opts
    */
   async resolveCachedTorrent ({ infoHash, isPrivate = false }) {
     if (!this.isConfigured() || isPrivate) return null
@@ -495,7 +495,7 @@ export class TorBoxClient {
     signal,
     onProgress
   }) {
-    const place = destPath.toLowerCase()
+    const place = resolve(destPath).toLowerCase()
     if (placesInUse.has(place)) throw new Error('Another TorBox download is writing this file')
     placesInUse.add(place)
     try {

@@ -4,12 +4,16 @@
  * treated like a password wherever settings or log lines leave the app. Pure, no imports.
  */
 const LINK = /https?:\/\/[^\s"'<>`]+/gi
-const SEGMENT = /\/([A-Za-z0-9_-]{32,})(?=[/?#),;\]}]|$)/g
+const SEGMENT = /\/([A-Za-z0-9_-]{32,})(?![A-Za-z0-9_-])/g
 
-/** Random keys mix letters and digits in one long run; titles in an address are words split by dashes. A plain 40-digit hash is a public torrent id. */
+/**
+ * Random keys mix letters, digits and capitals all along; titles in an address are words split by dashes. A plain 40-digit hash is
+ * a public torrent id.
+ */
 function looksLikeKey (segment) {
   if (/^[0-9a-f]{40}$/i.test(segment)) return false
-  return segment.split(/[-_]+/).some((run) => run.length >= 12 && /\d/.test(run) && /[a-z]/i.test(run))
+  if (segment.split(/[-_]+/).some((run) => run.length >= 12 && /\d/.test(run) && /[a-z]/i.test(run))) return true
+  return (segment.match(/[a-z](?=[A-Z\d])|[A-Z](?=\d)|\d(?=[A-Za-z])/g) || []).length >= 4
 }
 
 /**
@@ -23,4 +27,23 @@ export function hideUrlPathKeys (text, put = '(hidden)') {
 /** @param {unknown} value */
 export function hasUrlPathKey (value) {
   return typeof value === 'string' && hideUrlPathKeys(value) !== value
+}
+
+// Settings that hold a search index address. Its whole path can be the key, whatever it looks like.
+const INDEX_ADDRESS = new Set(['indexUrl', 'autoIndexUrl', 'releaseIndexUrl'])
+
+/**
+ * Whether a setting holds an address that works like a password.
+ * @param {string} key the setting's name
+ * @param {unknown} value
+ */
+export function isPrivateAddress (key, value) {
+  if (typeof value !== 'string') return false
+  if (hasUrlPathKey(value)) return true
+  return INDEX_ADDRESS.has(key) && /^https?:\/\/[^/?#]+\/[^/?#]/i.test(value.trim())
+}
+
+/** The server of an address and nothing else of it: no sign-in, path or query. @param {unknown} url */
+export function addressHost (url) {
+  try { return new URL(String(url).trim()).host } catch { return '' }
 }

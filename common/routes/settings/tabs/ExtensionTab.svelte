@@ -58,6 +58,7 @@
   import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
   import { isAuthorized } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { addressHost, isPrivateAddress } from '@/modules/urlSecrets.js'
   import { localIndexStatus, localIndexProgress, openExtensionSetup, retryLocalIndexDownload, shouldUsePairedRemoteIndex } from '@/modules/extensions/localIndex.js'
   import { updatingExtensionCount } from '@/modules/extensions/extensionQuestions.js'
   export let settings
@@ -368,7 +369,7 @@
                       {/if}
                       <span class='local-index-text'>
                         {#if usingCustomServer}
-                          <span class='local-index-primary'>Search index</span> · external ({configuredIdxUrl.replace(/^https?:\/\//i, '').split('/')[0]})
+                          <span class='local-index-primary'>Search index</span> · external ({addressHost(configuredIdxUrl)})
                         {:else if usingPairedPc}
                           <span class='local-index-primary'>Search index</span> · {$remoteHostIndexUrl ? ($remoteServerLabel || 'Shiru PC') : `${$remoteServerLabel || 'Shiru PC'} offline`}
                         {:else if li.seedImporting}
@@ -448,7 +449,7 @@
                           {#if field.type === 'text'}
                             <input
                                 id='ext-setting-{key}-{fieldKey}'
-                                type={field.secret ? 'password' : 'text'}
+                                type={field.secret || isPrivateAddress(fieldKey, getSettingValue(key, fieldKey, fieldDefault)) ? 'password' : 'text'}
                                 class='form-control bg-dark mw-0 wm-350'
                                 placeholder={typeof field.placeholder === 'string' && field.placeholder ? field.placeholder.slice(0, 120) + (field.placeholder.length > 120 ? '...' : '') : ''}
                                 value={getSettingValue(key, fieldKey, fieldDefault)}

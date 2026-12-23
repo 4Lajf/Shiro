@@ -153,6 +153,18 @@ const withIndex = {
 const report = JSON.stringify(hideSecrets(withIndex))
 assert.equal(report.includes(KEY) || report.includes('0f1e2d3c0f1e') || report.includes('a1b2c3d4a1b2'), false, report)
 assert.ok(report.includes('https://index.example.org/(hidden)'), 'a report still shows which server is used')
+// Wherever the address is kept, and whatever its key looks like.
+for (const path of [KEY, 'f'.repeat(40), 'my-own-secret-path', 'ab-cd/ef']) {
+  const own = { releaseIndexUrl: `https://index.example.org/${path}`, extensionsNew: { finder: { settings: { indexUrl: `https://index.example.org/${path}` } } } }
+  for (const out of [hideSecrets(own), withoutSecrets(own)]) assert.equal(JSON.stringify(out).includes(path), false, path)
+  assert.deepEqual(keepLocalSecrets(withoutSecrets(own), own), own)
+}
+const elsewhere = { remoteServer: { url: 'http://192.168.1.5:8789', wakeUrl: `https://wake.example.org/${KEY}` } }
+assert.equal(JSON.stringify(withoutSecrets(elsewhere)).includes(KEY), false)
+assert.deepEqual(keepLocalSecrets(withoutSecrets(elsewhere), elsewhere), elsewhere)
+// The built-in index and a server without a path are ordinary addresses.
+const plain = { extensionsNew: { finder: { settings: { indexUrl: 'http://127.0.0.1:8787' } } }, releaseIndexUrl: 'https://index.example.org/' }
+assert.deepEqual(withoutSecrets(plain), plain)
 const mixed = hideSecrets({ extensionsNew: { finder: { settings: { token: privateUrl, indexUrl: `https://me:PASS-word@index.example.org/${KEY}?apikey=QUERY-key` } } } }).extensionsNew.finder.settings
 assert.equal(mixed.token, '(hidden)', 'a field that is a secret by name shows nothing, not even a server')
 assert.equal(/PASS-word|QUERY-key/.test(mixed.indexUrl) || mixed.indexUrl.includes(KEY), false, mixed.indexUrl)

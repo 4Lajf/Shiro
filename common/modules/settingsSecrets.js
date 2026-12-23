@@ -1,4 +1,4 @@
-import { hideUrlPathKeys, hasUrlPathKey } from './urlSecrets.js'
+import { hideUrlPathKeys, isPrivateAddress, addressHost } from './urlSecrets.js'
 
 /**
  * Passwords and keys kept inside the settings object: the Usenet provider's sign-in, the download client's key and user
@@ -57,9 +57,6 @@ function isExtraSecret (key, extraSecretKeys, extKey) {
   return false
 }
 
-/** A private address kept by an extension: a password in all but name. */
-const isPrivateAddress = (entry, path) => path[0] === 'extensionsNew' && hasUrlPathKey(entry)
-
 function copy (value, onSecret, onText, extraSecretKeys = null, path = []) {
   if (Array.isArray(value)) return value.map((entry) => copy(entry, onSecret, onText, extraSecretKeys, path))
   if (typeof value === 'string') return onText(value)
@@ -68,7 +65,7 @@ function copy (value, onSecret, onText, extraSecretKeys = null, path = []) {
   const out = {}
   for (const [key, entry] of Object.entries(value)) {
     if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)) onSecret(out, key, entry, false)
-    else if (isPrivateAddress(entry, path)) onSecret(out, key, entry, true)
+    else if (isPrivateAddress(key, entry)) onSecret(out, key, entry, true)
     else out[key] = copy(entry, onSecret, onText, extraSecretKeys, [...path, key])
   }
   return out
@@ -82,7 +79,7 @@ export function hideSecrets (settings, extraSecretKeys = null) {
   return copy(
     settings,
     // Of a private address the server stays readable; a field that is a secret by name shows nothing at all.
-    (out, key, entry, isAddress) => { out[key] = isAddress ? hideUrlPathKeys(scrubUrlText(entry, '(hidden)')) : (isSet(entry) ? '(hidden)' : entry) },
+    (out, key, entry, isAddress) => { out[key] = isAddress ? `${entry.trim().split('://')[0]}://${addressHost(entry)}/(hidden)` : (isSet(entry) ? '(hidden)' : entry) },
     (text) => hideUrlPathKeys(scrubUrlText(text, '(hidden)')),
     extraSecretKeys
   )
@@ -120,7 +117,7 @@ function containerAddressChanged (out, local, extKey) {
     if (!isAddr) continue
     const inLocal = Object.hasOwn(local, key)
     const inOut = Object.hasOwn(out, key)
-    if (!inOut && hasUrlPathKey(local[key])) continue // left out of the backup on purpose, not changed
+    if (!inOut && isPrivateAddress(key, local[key])) continue // left out of the backup on purpose, not changed
     if (inLocal && inOut) {
       if (normalizeComparableAddress(out[key]) !== normalizeComparableAddress(local[key])) {
         return true
@@ -142,7 +139,7 @@ function hasAnySecret (obj, extraSecretKeys = null, path = []) {
   for (const [key, entry] of Object.entries(obj)) {
     if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)) {
       if (isSet(entry)) return true
-    } else if (isPrivateAddress(entry, path)) {
+    } else if (isPrivateAddress(key, entry)) {
       return true
     } else if (isPlainObject(entry) && hasAnySecret(entry, extraSecretKeys, [...path, key])) {
       return true
@@ -158,7 +155,7 @@ function restore (out, local, extraSecretKeys = null, path = []) {
   for (const [key, entry] of Object.entries(local)) {
     if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)) {
       if (!addrChanged) out[key] = entry
-    } else if (isPrivateAddress(entry, path)) {
+    } else if (isPrivateAddress(key, entry)) {
       if (!addrChanged && !Object.hasOwn(out, key)) out[key] = entry
     } else if (isPlainObject(entry)) {
       if (!isPlainObject(out[key])) {

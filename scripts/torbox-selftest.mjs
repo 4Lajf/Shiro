@@ -4,7 +4,7 @@
 // - TorBoxClient.downloadFileToDisk parallel Range & single-stream byte integrity + abort cleanup
 // - Secret scrubbing & Shiru UI/bridge wiring checks
 //
-// Run: node --experimental-default-type=module scripts/torbox-selftest.mjs
+// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/torbox-selftest.mjs
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -389,6 +389,8 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
     assert.throws(() => torboxWritePlaces(files, [], dir))
     assert.throws(() => torboxWritePlaces(files, [0, 2], dir), /no safe place/)
     assert.throws(() => torboxWritePlaces(files, [0, 3], dir), /taken/, 'two files of one release on one place')
+    mkdirSync(join(dir, 'shiru-cache'))
+    assert.throws(() => torboxWritePlaces([{ path: 'shiru-cache/Ep01.mkv' }], [0], dir), /taken/, 'the app\'s own folder is closed to it')
     mkdirSync(join(dir, 'Show'))
     writeFileSync(join(dir, 'Show', 'Ep02.mkv'), 'another release')
     assert.throws(() => torboxWritePlaces(files, [0, 1], dir), /taken/, 'a file that is already there is never written over')
