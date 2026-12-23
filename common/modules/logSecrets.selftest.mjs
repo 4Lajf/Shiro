@@ -170,8 +170,38 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
   const cause = new Error('failed', { cause: new Error(`GET ${address}`) })
   const logged = hideTokensInMessage({ data: [new URL(address), new Map([['at', address], ['token', 'PLAIN-word']]), new Set([address]), cause] }).data
   assert.equal([String(logged[0]), ...logged[1].values(), ...logged[2], logged[3].cause.message].some((text) => text.includes(key) || text.includes('PLAIN-word')), false)
-  const loop = new Error('round'); loop.cause = loop
-  assert.equal(hideTokensInMessage({ data: [loop] }).data[0], loop)
+  const failed = Object.assign(new Error('failed'), { url: address, token: 'PLAIN-word', code: 'E1' })
+  const [source, seenError] = hideTokensInMessage({ data: [{ [address]: { on: true } }, failed] }).data
+  assert.equal(JSON.stringify([source, seenError.url, seenError.token]).match(/PLAIN-word|k3Yq8Z/), null, 'names of entries and what an error carries')
+  assert.equal(seenError.code, 'E1')
+  const loop = new Error(`round ${address}`); loop.cause = loop
+  const [round] = hideTokensInMessage({ data: [loop] }).data
+  assert.ok(round.cause === round && !round.message.includes(key), 'an error that names itself as its cause')
+  const shared = new Error(`GET ${address}`)
+  const both = { first: shared, again: [shared, { shared }] }
+  const [seenTwice] = hideTokensInMessage({ data: [both] }).data
+  for (const one of [seenTwice.first, seenTwice.again[0], seenTwice.again[1].shared]) assert.equal(one.message.includes(key), false, 'an object met twice is clean both times')
+  const plain = { a: [1, { b: 'fine' }], e: new Error('fine') }; plain.again = plain.a
+  assert.equal(hideTokensInMessage({ data: [plain] }).data[0], plain, 'nothing to hide, nothing copied')
+  for (const written of ['https://me:a%40PASS-word@t.example/rss', 'https://me:a@PASS-word@t.example/rss', encodeURIComponent('https://me:a%40PASS-word@t.example/rss'), encodeURIComponent(encodeURIComponent('https://me:PASS-word@t.example/rss')), 'https://me:PASS-word@t.example/rss', encodeURIComponent('https://me:PASS-word@t.example/rss'), 'https:\\/\\/me:PASS-word@t.example\\/rss']) {
+    const shown = hideTokens(`u=${written} failed`)
+    assert.ok(!shown.includes('PASS-word') && shown.includes('t.example'), shown)
+  }
+  assert.equal(hideTokens('https://www.youtube.com/@channel and https://a.example/x?to=me@b.example'), 'https://www.youtube.com/@channel and https://a.example/x?to=me@b.example')
+  const named = { authkey: 'PLAIN-1', torrent_pass: 'PLAIN-2', rsskey: 'PLAIN-3', passphrase: 'PLAIN-4', monkeys: 'kept' }
+  for (const text of [JSON.stringify(named), JSON.stringify(JSON.stringify(named)), JSON.stringify(hideTokensInMessage({ data: [named] }).data[0]), "{ authkey: 'PLAIN-1', rsskey: 'PLAIN-3', monkeys: 'kept' }"]) {
+    const shown = hideTokens(text)
+    assert.ok(!/PLAIN/.test(shown) && shown.includes('kept'), shown)
+  }
+  // A name nobody would know, headers, and a JSON text inside another.
+  const newznab = '0f1e2d3c'.repeat(4)
+  for (const line of [`https://n.example/rss?t=5070&i=123&r=${newznab}`, `at https://n.example/feed/${newznab.slice(0, 24)}/x`, `Authorization: Basic ${newznab}`, `authorization: ${newznab}`, `"X-Api-Key": "${newznab}"`, `Cookie: a=1; sid=${newznab}`, `bearer ${newznab}`, `{\\"apiKey\\":\\"${newznab}\\"}`, `wss://me:${newznab}@t.example/x`]) {
+    assert.equal(hideTokens(line).includes(newznab.slice(0, 24)), false, line)
+  }
+  for (const line of ['the bearer of this message', 'https://a.example/watch?v=dQw4w9WgXcQ&title=sousou-no-frieren-2nd-season', `magnet hash=${'a1b2c3d4e5'.repeat(4)}`]) assert.equal(hideTokens(line), line)
+  // An "&" that belongs to the key does not end it.
+  assert.equal(hideTokens('https://t.example/rss?token=ab%26cd&q=1'), 'https://t.example/rss?token=(hidden)&q=1')
+  assert.equal(hideTokens(encodeURIComponent('https://t.example/rss?token=ab%26cd&q=1')), `${encodeURIComponent('https://t.example/rss?token=')}(hidden)%26q%3D1`)
   // Keys as they are really made: none of many slips through, however its dashes fall.
   let missed = 0
   for (let i = 0; i < 20_000; i++) {

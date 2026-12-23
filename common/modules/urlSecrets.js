@@ -5,21 +5,50 @@
  */
 // An address inside another one is percent-encoded (once or more), and JSON may write its slashes as "\/".
 const LINK = /(?:https?|wss?|udp)(?::|%(?:25)*3A)(?:\\?\/|%(?:25)*2F){2}[^\s"'<>`]+/gi
-const SEGMENT = /(\/|%(?:25)*2F)([A-Za-z0-9_-]{32,})(?![A-Za-z0-9_-])/gi
+const SEGMENT = /(\/|%(?:25)*2F)([A-Za-z0-9_-]{24,})(?![A-Za-z0-9_-])/gi
 // What a tracker has right before "/announce" is the viewer's passkey, also a short one or one that looks like a torrent id.
 const PASSKEY = /(\/|%(?:25)*2F)[A-Za-z0-9_-]{16,}(?=(?:\\?\/|%(?:25)*2F)announce)/gi
+
+// The name and password before the server of an address (`https://name:password@host`), up to the last "@" before the path. As
+// with keys below, an encoded address ends them with an "@" encoded as many times as itself; in a plain one "%40" is part of them.
+const SCHEME = '(?:https?|wss?|ftp|udp)'
+const SIGN_IN = new RegExp(`(${SCHEME}:(?:\\\\?/){2})[^/\\\\?#\\s"'<>]+@|(${SCHEME}%(?<deep>(?:25)*)3A(?:%\\k<deep>2F){2})(?:(?!%\\k<deep>(?:2F|3F))[^/&\\s"'<>])+%\\k<deep>40`, 'gi')
+
+/**
+ * @param {string} text
+ * @param {string} put what stands in place of the name and password
+ */
+export function hideSignIn (text, put) {
+  return text.replace(SIGN_IN, (all, plain, encoded) => (plain || encoded) + put)
+}
 
 /**
  * A key in the query of an address, whatever the site calls it (`apikey`, `authkey`, `torrent_pass`, `rsskey`, `access_token`),
  * also inside an encoded address.
  */
-export const QUERY_SECRET = /((?:[?&]|%(?:25)*3F|%(?:25)*26)(?:[\w.-]*(?:pass|passkey|passwd|password|token|secret|key|auth)|(?:[\w.-]*[_.-])?sig(?:nature)?)(?:=|%(?:25)*3D))(?:(?!%(?:25)*26)[^&#\s"'<>])+/gi
+const KEY_NAME = '(?:[\\w.-]*(?:pass|passkey|passwd|password|token|secret|key|auth)|(?:[\\w.-]*[_.-])?(?:sig(?:nature)?|credential|passphrase|session|sid|code))'
+// A plain value goes on to the next "&", with any "%26" in it. An encoded one ends at an "&" encoded as many times as itself.
+const QUERY_SECRET = new RegExp(`([?&]${KEY_NAME}(?:=|%3D))[^&#\\s"'<>]+|(%(?<deep>(?:25)*)(?:3F|26)${KEY_NAME}%\\k<deep>3D)(?:(?!%\\k<deep>26)[^&#\\s"'<>])+`, 'gi')
+
+// A site can call its key anything (Newznab feeds: `r=`), so a value that looks like one counts whatever its name.
+const QUERY_VALUE = /((?:[?&]|%(?:25)*(?:3F|26))[\w.-]+(?:=|%(?:25)*3D))([A-Za-z0-9_-]{24,})(?![A-Za-z0-9_-])/gi
 
 /**
- * Random keys mix letters, digits and capitals all along; titles in an address are words split by dashes. A plain 40-digit hash is
- * a public torrent id.
+ * @param {string} text
+ * @param {string} put what stands in place of the key
+ */
+export function hideQueryKeys (text, put) {
+  return text
+    .replace(QUERY_SECRET, (all, plain, encoded) => (plain || encoded) + put)
+    .replace(QUERY_VALUE, (all, start, value) => (looksLikeKey(value) ? start + put : all))
+}
+
+/**
+ * Random keys mix letters, digits and capitals all along; titles in an address are words split by dashes, so a shorter key counts
+ * only without any. A plain 40-digit hash is a public torrent id.
  */
 function looksLikeKey (segment) {
+  if (segment.length < 32) return /^(?=.*\d)(?=.*[a-z])[a-z\d]+$/i.test(segment)
   if (/^[0-9a-f]{40}$/i.test(segment)) return false
   if (segment.split(/[-_]+/).some((run) => run.length >= 12 && /\d/.test(run) && /[a-z]/i.test(run))) return true
   return (segment.match(/[a-z](?=[A-Z\d])|[A-Z](?=\d)|\d(?=[A-Za-z])/g) || []).length >= 4

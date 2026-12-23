@@ -1,4 +1,4 @@
-import { hideUrlPathKeys, isPrivateAddress, addressHost, QUERY_SECRET } from './urlSecrets.js'
+import { hideUrlPathKeys, isPrivateAddress, addressHost, hideQueryKeys, hideSignIn } from './urlSecrets.js'
 
 /**
  * Passwords and keys kept inside the settings object: the Usenet provider's sign-in, the download client's key and user
@@ -8,7 +8,7 @@ import { hideUrlPathKeys, isPrivateAddress, addressHost, QUERY_SECRET } from './
  */
 const SECRET_KEYS = new Set(['user', 'username', 'pass', 'clientUsername', 'clientApiKey', 'amenzbApiKey', 'syncplayServerPasswords'])
 // Settings an extension defines are not known ahead of time, so those are matched by name.
-const SECRET_NAME = /passw|passkey|passphrase|secret|token|api[-_]?key/i
+const SECRET_NAME = /passw|passkey|passphrase|torrent_pass|secret|token|(?:api|auth|rss)[-_]?key/i
 
 /** @param {string} key */
 export function isSecretKey (key) {
@@ -19,9 +19,7 @@ const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.
 const isSet = (value) => value != null && value !== '' && !(typeof value === 'object' && !Object.keys(value).length)
 
 function scrubUrlText (text, queryReplacement) {
-  return text
-    .replace(/:[/][/][^/@\s]+@/g, '://')
-    .replace(QUERY_SECRET, `$1${queryReplacement}`)
+  return hideQueryKeys(hideSignIn(text, ''), queryReplacement)
 }
 
 /**
@@ -86,13 +84,11 @@ function copy (value, onSecret, onText, extraSecretKeys = null, showName = null,
   return out
 }
 
-/** Of a plain address only its server; of a text with an address somewhere in it, the text without the keys. @param {string} entry */
+/** Of a private address only its server, and nothing at all when anything else stands beside it. @param {string} entry */
 function shownAddress (entry) {
   const scheme = /^\s*(https?):\/\/\S+\s*$/i.exec(entry)?.[1]
   const host = scheme && addressHost(entry)
-  if (host) return `${scheme}://${host}/(hidden)`
-  const shown = shownName(entry)
-  return shown === entry ? '(hidden)' : shown
+  return host ? `${scheme}://${host}/(hidden)` : '(hidden)'
 }
 
 /**

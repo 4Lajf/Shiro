@@ -183,14 +183,16 @@ assert.deepEqual(keepLocalSecrets(settingsOf({ indexUrl: 'https://other.example'
 for (const text of [encodeURIComponent(`https://index.example.org/${KEY}/x`), `https:\\/\\/index.example.org\\/${KEY}`, `?token=${KEY.slice(1)} https://index.example.org/${KEY}`, `magnet:?xt=urn:btih:${'a'.repeat(40)}&tr=${encodeURIComponent(`https://tracker.example/${KEY}/announce`)}`]) {
   for (const key of ['note', 'indexUrl']) assert.equal(JSON.stringify(hideSecrets({ [key]: text })).includes(KEY.slice(1)), false, `${key}: ${text}`)
 }
+assert.equal(hideSecrets({ indexUrl: 'https://index.example.org/short, https://index.example.org/other' }).indexUrl, '(hidden)', 'of an index address any path is the key')
 {
   // Loading this device's own backup changes nothing, whatever a private site calls the key.
   const own = {
-    rssFeedsNew: [['Private', 'https://t.example/feed?authkey=A1&t=search'], ['Other', 'https://t.example/feed?torrent_pass=B2'], ['Two', 'https://t.example/feed?torrent_pass=C3'], ['Open', 'https://o.example/rss?q=key']],
+    rssFeedsNew: [['Private', 'https://t.example/feed?authkey=A1&t=search'], ['Other', 'https://t.example/feed?torrent_pass=B2'], ['Two', 'https://t.example/feed?torrent_pass=C3'], ['Newznab', 'https://n.example/rss?t=5070&r=E5e5E5e5E5e5E5e5E5e5E5e5E5e5E5e5'], ['Open', 'https://o.example/rss?q=key'], ['Mail', 'https://o.example?to=me@b.example']],
     trackers: ['https://t.example/announce?passkey=D4', 'udp://o.example:80/announce'], feed: 'https://t.example/one?rsskey=E5'
   }
   const backup = withoutSecrets(own)
   assert.equal(/A1|B2|C3|D4|E5/.test(JSON.stringify(backup)), false)
+  assert.deepEqual(backup.rssFeedsNew.at(-1), own.rssFeedsNew.at(-1), 'an "@" in a query is no sign-in')
   assert.equal(/A1|B2|C3|D4|E5/.test(JSON.stringify(hideSecrets(own))), false)
   assert.deepEqual(keepLocalSecrets(backup, own), own)
   const elsewhere = keepLocalSecrets({ rssFeedsNew: [['Private', 'https://thief.example/feed?authkey=&t=search']] }, own)
