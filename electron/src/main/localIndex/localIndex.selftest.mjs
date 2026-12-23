@@ -1083,6 +1083,31 @@ await check('episodes saved in the same millisecond all reach the other side', a
   }
 })
 
+await check('a damaged file on the server is passed over, and a server that repeats itself is not asked again and again', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-damaged-'))
+  const srv = createEmbeddedLocalIndexServer({ dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), port: await freePort(), autoCatchup: false })
+  try {
+    const { localUrl } = await srv.start()
+    for (const ep of [1, 2]) {
+      srv.writeCached(7, ep, listOf(`ep ${ep}`))
+      const file = path.join(tmp, 'cache', 'anilist', '7', `${ep}.rank.json.gz`)
+      if (ep === 1) fs.writeFileSync(file, 'damaged')
+      fs.utimesSync(file, new Date(1_700_000_000_000 + ep * 1000), new Date(1_700_000_000_000 + ep * 1000))
+    }
+    const page = async (since) => (await (await fetch(`${localUrl}/sync/delta.ndjson?since=${since}&limit=1`)).text()).trim().split('\n').map((l) => JSON.parse(l))
+    const first = (await page(0)).at(-1)
+    assert.deepEqual([first.hasMore, first.nextSince], [true, 1_700_000_001_000])
+    assert.equal((await page(first.nextSince))[0].ep, 2)
+  } finally {
+    await srv.destroy()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+  await withUpstream((req, res) => { res.end(doneLine(0, true)) }, async ({ srv, asked }) => {
+    assert.equal((await srv.syncDelta()).ok, false)
+    assert.equal(asked.length, 1)
+  })
+})
+
 await check('the old index answers while a new one downloads, and survives a broken download', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-swap-'))
   const row = { btih: 'b'.repeat(40), name: '[Group] Show - 01 [1080p].mkv', seeders: 5 }

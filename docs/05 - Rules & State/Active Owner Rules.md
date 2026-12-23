@@ -36,7 +36,7 @@ updated: "2026-12-23"
 
 - **R12 — Design system, plain copy & zero em dashes:** Follow [[Design Canvas]]. Plain lighter-fill highlights only (no coloured bars, underlines, or new glows; keep the original 4 glows). Zero em dashes (`—` / `&mdash;`) in user-facing copy (CI-enforced). Left-aligned modal/card headers. Poster overlay badges use Shiru's dark translucent style (`MediaSourceBadge` / `.behind-badge`). Plain viewer words and Windows custom date/time patterns — never jargon or raw ISO dates.
 - **R13 — Accessible tooltips & non-intrusive chrome:** Every hover tooltip must also open on click, long-press, or keyboard Enter/focus. Miniplayer never swallows clicks beneath it. Cross-device playback handoff pins as the #1 highlighted Continue Watching card (never inside the PC-offline status banner).
-- **R14 — Minimal settings & no dead placeholders:** Do not add settings for internal knobs the app can get right by default, and do not keep disabled `"Watch online"` placeholders. On a fresh install no episode plays or downloads by itself.
+- **R14 — Minimal settings & no dead placeholders:** Do not add settings for internal knobs the app can get right by default, and do not keep disabled `"Watch online"` placeholders. On a fresh install one click on a show never starts playback, and no episode is downloaded unasked.
 - **R15 — Watch Together & Syncplay:** Keep both, Syncplay on PC only; Watch Together auto-downloads host-signed picks with ephemeral cleanup rather than prompting per host.
 
 ## 4. Platforms, Updates & Verification

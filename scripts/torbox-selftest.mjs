@@ -396,6 +396,18 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
     assert.throws(() => torboxWritePlaces(files, [0, 1], dir), /taken/, 'a file that is already there is never written over')
     assert.equal(readFileSync(join(dir, 'Show', 'Ep02.mkv'), 'utf8'), 'another release')
     assert.equal(torboxWritePlaces(files, [0], dir).length, 1)
+    // The next episode of a pack: its shared font is there already. Only a companion in exactly its size is taken for that.
+    const pack = [{ path: 'Pack/Ep02.mkv', size: 9 }, { path: 'Pack/Fonts/a.ttf', size: 4 }]
+    mkdirSync(join(dir, 'Pack', 'Fonts'), { recursive: true })
+    writeFileSync(join(dir, 'Pack', 'Fonts', 'a.ttf'), 'font')
+    const companions = new Set([1])
+    assert.deepEqual(torboxWritePlaces(pack, [0, 1], dir, { companions }).map((place) => place.isThere), [false, true])
+    assert.throws(() => torboxWritePlaces(pack, [0, 1], dir), /taken/, 'not when it is what was asked for')
+    writeFileSync(join(dir, 'Pack', 'Fonts', 'a.ttf'), 'another font')
+    assert.throws(() => torboxWritePlaces(pack, [0, 1], dir, { companions }), /taken/, 'not in another size')
+    writeFileSync(join(dir, 'Pack', 'Fonts', 'a.ttf'), 'font')
+    writeFileSync(join(dir, 'Pack', 'Ep02.mkv'), 'nine byte')
+    assert.throws(() => torboxWritePlaces(pack, [0, 1], dir, { companions }), /taken/, 'a video is always checked by the torrent engine')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

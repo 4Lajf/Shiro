@@ -124,6 +124,21 @@ function normalizeComparableAddress (value) {
   return value
 }
 
+/** An address of this very device: right on the one that wrote the backup, meaningless on another. @param {unknown} value */
+const isOwnDeviceAddress = (value) => /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?:[:/]|$)/i.test(String(value ?? '').trim())
+
+/**
+ * An extension's addresses, before its keys are looked at. One the backup does not name (left out as private, or never set there)
+ * is no other server: this device keeps its own. The same goes for a private address the backup would replace with the built-in
+ * index of the device it was made on.
+ */
+function keepOwnAddresses (out, local) {
+  for (const [key, entry] of Object.entries(local)) {
+    if (typeof entry !== 'string' || !entry || isSecretKey(key) || !ADDRESS_KEY_PATTERN.test(key)) continue
+    if (!Object.hasOwn(out, key) || (isPrivateAddress(key, entry) && isOwnDeviceAddress(out[key]))) out[key] = entry
+  }
+}
+
 function containerAddressChanged (out, local, extKey) {
   const keys = new Set([...Object.keys(local), ...Object.keys(out)])
   for (const key of keys) {
@@ -167,6 +182,7 @@ function hasAnySecret (obj, extraSecretKeys = null, path = []) {
 function restore (out, local, extraSecretKeys = null, path = []) {
   if (!isPlainObject(out) || !isPlainObject(local)) return
   const extKey = path.length === 3 && path[0] === 'extensionsNew' && path[2] === 'settings' ? path[1] : null
+  if (extKey) keepOwnAddresses(out, local)
   const addrChanged = containerAddressChanged(out, local, extKey)
   for (const [key, entry] of Object.entries(local)) {
     if (isPrivateName(key)) {

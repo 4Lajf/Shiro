@@ -1,4 +1,4 @@
-import { createWriteStream, existsSync } from 'node:fs'
+import { createWriteStream, existsSync, lstatSync } from 'node:fs'
 import { link, mkdir, open, rename, unlink } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
 import { diskPath } from './torrentFiles.js'
@@ -680,17 +680,29 @@ async function publishWithoutReplacing (partPath, destPath) {
 /**
  * Where the chosen files of a TorBox release go, under the same rules as a torrent's own files: never into the app's folders,
  * never through an alias, never over a file that is already there. When one place is refused the whole release is left to the
- * torrent engine, which checks what is on disk and gives a clashing release its own folder.
+ * torrent engine, which checks what is on disk and gives a clashing release its own folder. The one exception: a companion (a
+ * font, subtitles) that lies there in exactly its size came with an earlier episode of the same pack and is left as it is.
  * @param {Array<{ path: string }>} files
  * @param {number[]} indexes
  * @param {string} folder
- * @returns {Array<{ idx: number, f: any, destPath: string }>}
+ * @param {{ companions?: Set<number> }} [o] the indexes that only accompany the episode
+ * @returns {Array<{ idx: number, f: any, destPath: string, isThere: boolean }>}
  */
-export function torboxWritePlaces (files, indexes, folder) {
-  const places = indexes.map((idx) => ({ idx, f: files[idx], destPath: diskPath(folder, files[idx].path) }))
+export function torboxWritePlaces (files, indexes, folder, { companions = new Set() } = {}) {
+  const isThere = (idx, path) => {
+    if (!path || !companions.has(idx) || !(files[idx].size > 0)) return false
+    try {
+      const found = lstatSync(path)
+      return found.isFile() && found.size === files[idx].size
+    } catch { return false }
+  }
+  const places = indexes.map((idx) => {
+    const destPath = diskPath(folder, files[idx].path)
+    return { idx, f: files[idx], destPath, isThere: isThere(idx, destPath) }
+  })
   const paths = places.map((place) => place.destPath)
   if (!paths.length || paths.some((path) => !path)) throw new Error('A TorBox file has no safe place on disk')
-  if (new Set(paths.map((path) => path.toLowerCase())).size !== paths.length || refusedWritePlaces(paths, folder).length || paths.some((path) => existsSync(path))) {
+  if (new Set(paths.map((path) => path.toLowerCase())).size !== paths.length || refusedWritePlaces(paths, folder).length || places.some((place) => !place.isThere && existsSync(place.destPath))) {
     throw new Error('A TorBox file would land on a place that is taken')
   }
   return places

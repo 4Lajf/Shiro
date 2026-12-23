@@ -3100,13 +3100,13 @@ export default class TorrentClient extends WebTorrent {
           this.reportSoon()
         }
 
-        const resolvedDestinations = torboxWritePlaces(item.files, selectedIndexes, targetDir)
+        const resolvedDestinations = torboxWritePlaces(item.files, selectedIndexes, targetDir, { companions: new Set(selectedIndexes.filter((idx) => !wantedVideoSet.has(idx))) })
         activePaths.push(...resolvedDestinations.map((place) => place.destPath))
         updateStats(0)
 
-        for (const { idx, f, destPath } of resolvedDestinations) {
+        for (const { idx, f, destPath, isThere } of resolvedDestinations) {
           if (controller.signal.aborted || this.destroyed) return
-          await this.torbox.downloadFileToDisk({
+          if (!isThere) await this.torbox.downloadFileToDisk({
             getUrl: (forceRefresh) => this.torbox.requestDownloadUrl(item.kind, item.itemId, f.id, { forceRefresh }),
             destPath,
             totalSize: f.size,

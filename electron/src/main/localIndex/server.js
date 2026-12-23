@@ -1028,8 +1028,8 @@ export function createEmbeddedLocalIndexServer (opts) {
             const mt = Number(msg.mtimeMs) || 0
             if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(ep) && ep > 0 && msg.payload?.sections && typeof msg.payload.sections === 'object') {
               // While the server was away this device may have built a newer list itself: that one stays.
-              const own = readCached(id, ep)
-              const ownIsNewer = own && own.cacheSource !== 'seed' && Date.parse(own.builtAt) > Date.parse(String(msg.payload.builtAt || ''))
+              const own = fs.existsSync(rankFilePath(id, ep)) ? readCached(id, ep) : null
+              const ownIsNewer = own && Date.parse(own.builtAt) > Date.parse(String(msg.payload.builtAt || ''))
               if (!ownIsNewer) {
                 writeCached(id, ep, msg.payload, { fromUpstream: true })
                 synced++

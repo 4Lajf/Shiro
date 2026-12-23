@@ -162,6 +162,14 @@ for (const path of [KEY, 'f'.repeat(40), 'my-own-secret-path', 'ab-cd/ef']) {
 const elsewhere = { remoteServer: { url: 'http://192.168.1.5:8789', wakeUrl: `https://wake.example.org/${KEY}` } }
 assert.equal(JSON.stringify(withoutSecrets(elsewhere)).includes(KEY), false)
 assert.deepEqual(keepLocalSecrets(withoutSecrets(elsewhere), elsewhere), elsewhere)
+// Between two devices: a TV that asks the private server itself, and a PC with the built-in index and a key of its own.
+const settingsOf = (settings) => ({ extensionsNew: { finder: { enabled: true, settings } } })
+const tv = settingsOf({ indexUrl: privateUrl, apiKey: 'TV-key', strict: true })
+const pc = settingsOf({ indexUrl: 'http://127.0.0.1:8787', apiKey: 'PC-key', strict: false })
+assert.deepEqual(keepLocalSecrets(withoutSecrets(tv), pc), settingsOf({ indexUrl: 'http://127.0.0.1:8787', apiKey: 'PC-key', strict: true }), 'the TV\'s backup leaves the PC its address and key')
+assert.deepEqual(keepLocalSecrets(withoutSecrets(pc), tv), settingsOf({ indexUrl: privateUrl, apiKey: 'TV-key', strict: false }), 'the PC\'s backup does not send the TV to an index it does not have')
+assert.deepEqual(keepLocalSecrets(settingsOf({ indexUrl: 'https://other.example' }), pc), settingsOf({ indexUrl: 'https://other.example' }), 'a server really named in the backup is taken, without this device\'s keys')
+
 // An extension is filed under the address it came from: from a private server, the name of the entry holds the key.
 const named = { volume: 1, extensionsNew: { [`https://index.example.org/${KEY}/finder`]: { enabled: true, settings: { myIndexServer: 'https://index.example.org/short', apiKey: 'OWN-key' } }, 'gh:someone/else/other': { enabled: false, settings: {} } } }
 const namedReport = hideSecrets(named)
