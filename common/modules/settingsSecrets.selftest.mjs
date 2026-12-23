@@ -171,6 +171,14 @@ const namedBackup = withoutSecrets(named)
 assert.deepEqual(namedBackup, { volume: 1, extensionsNew: { 'gh:someone/else/other': { enabled: false, settings: {} } } })
 assert.deepEqual(keepLocalSecrets(namedBackup, named), named, 'the device keeps its own extension')
 assert.deepEqual(keepLocalSecrets({ volume: 1 }, named), named, 'also when the backup has no extensions at all')
+for (const address of ['https://ext.example/index.json?token=NAME-secret', 'https://me:NAME-secret@ext.example/index.json']) {
+  const own = { extensionsNew: { [`${address}/finder`]: { enabled: true, settings: {} } } }
+  for (const out of [hideSecrets(own), withoutSecrets(own)]) assert.equal(JSON.stringify(out).includes('NAME-secret'), false, address)
+  assert.deepEqual(keepLocalSecrets(withoutSecrets(own), own), own)
+}
+const feeds = { rssFeedsNew: [['New', `https://feeds.example/rss/${KEY}/feed`]] }
+assert.deepEqual(withoutSecrets(feeds), feeds, 'a backup restores working feeds')
+assert.equal(JSON.stringify(hideSecrets(feeds)).includes(KEY), false, 'a report hides their keys')
 // The built-in index and a server without a path are ordinary addresses.
 const plain = { extensionsNew: { finder: { settings: { indexUrl: 'http://127.0.0.1:8787' } } }, releaseIndexUrl: 'https://index.example.org/' }
 assert.deepEqual(withoutSecrets(plain), plain)

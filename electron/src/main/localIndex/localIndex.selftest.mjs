@@ -960,8 +960,31 @@ await check('a very old index catches up over several looks instead of stopping 
     assert.equal((await srv.syncDelta({ maxPages: 3 })).moreWaiting, false)
     assert.ok(srv.readCached(7, last))
     assert.equal((await srv.syncDelta()).skipped, 'fresh')
-    // Asked for by hand on a day already done: what is left over is not put off to the next day either.
-    assert.equal((await srv.syncDelta({ force: true })).ok, true)
+  })
+  // Asked for by hand on a day already done: what is left over is not put off to the next day either.
+  let grown = false
+  await withUpstream((req, res) => {
+    const next = Math.floor(sinceOf(req.url) / 1000) + 1
+    res.end(grown ? [epLine(next, next * 1000), doneLine(next * 1000, true)].join('\n') : doneLine(0, false))
+  }, async ({ srv }) => {
+    assert.equal((await srv.syncDelta()).ok, true)
+    grown = true
+    assert.equal((await srv.syncDelta({ force: true, maxPages: 2 })).moreWaiting, true)
+    assert.equal((await srv.syncDelta({ maxPages: 2 })).synced, 2)
+  })
+})
+
+await check('a list this device built later than the server is not replaced by the older one', async () => {
+  const day = 86400_000
+  await withUpstream((req, res) => { res.end([epLine(1, Date.now() - 5 * day), epLine(2, Date.now() - 5 * day), doneLine(Date.now() - 5 * day, false)].join('\n')) }, async ({ srv, asked }) => {
+    srv.writeCached(7, 1, listOf('built here'))
+    srv.writeCached(7, 2, listOf('older still', new Date(Date.now() - 9 * day).toISOString()), { fromUpstream: true })
+    const sync = await srv.syncDelta()
+    assert.deepEqual([sync.ok, sync.synced], [true, 1])
+    assert.equal(JSON.parse(srv.readCached(7, 1).json).sections.recommended[0].title, 'built here')
+    assert.equal(JSON.parse(srv.readCached(7, 2).json).sections.recommended[0].title, 'ep 2')
+    await srv.syncDelta({ force: true })
+    assert.ok(sinceOf(asked.at(-1)) > 0, 'and it is not asked for again')
   })
 })
 

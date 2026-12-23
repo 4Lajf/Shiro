@@ -145,6 +145,12 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
     assert.equal(shown.includes(key), false, JSON.stringify(after))
   }
   for (const scheme of ['udp', 'wss', 'http']) assert.equal(hideTokens(`${scheme}://tracker.example:80/${key}/announce`).includes(key), false, scheme)
+  for (const tracker of [`https://tracker.example/${key}/announce`, 'https://tracker.example/announce?passkey=OWN-passkey-1']) {
+    const magnet = `magnet:?xt=urn:btih:${'a'.repeat(40)}&dn=Show&tr=udp%3A%2F%2Fopen.example%3A80&tr.1=${encodeURIComponent(tracker)}&ws=x`
+    const shown = hideTokens(`torrent added ${magnet}`)
+    assert.equal(shown.includes(key) || shown.includes('OWN-passkey-1'), false, shown)
+    assert.ok(shown.includes('a'.repeat(40)) && shown.includes('&dn=Show') && shown.endsWith('&ws=x'), 'the rest of the link stays readable')
+  }
   // Keys as they are really made: none of many slips through, however its dashes fall.
   let missed = 0
   for (let i = 0; i < 20_000; i++) {

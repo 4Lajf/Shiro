@@ -1,4 +1,4 @@
-import { hideUrlPathKeys, hasUrlPathKey, isPrivateAddress, addressHost } from './urlSecrets.js'
+import { hideUrlPathKeys, isPrivateAddress, addressHost } from './urlSecrets.js'
 
 /**
  * Passwords and keys kept inside the settings object: the Usenet provider's sign-in, the download client's key and user
@@ -57,6 +57,10 @@ function isExtraSecret (key, extraSecretKeys, extKey) {
   return false
 }
 
+/** What an entry is called where nothing secret may show: its name can be an address with a key or a sign-in in it. @param {string} name */
+const shownName = (name) => hideUrlPathKeys(scrubUrlText(name, '(hidden)'))
+const isPrivateName = (name) => shownName(name) !== name
+
 /**
  * @param {((name: string) => string) | null} showName an extension is filed under the address it came from, and that address can
  *   hold a key too: what such an entry is called in the copy, or null to leave the entry out
@@ -68,10 +72,12 @@ function copy (value, onSecret, onText, extraSecretKeys = null, showName = null,
   const extKey = path.length === 3 && path[0] === 'extensionsNew' && path[2] === 'settings' ? path[1] : null
   const out = {}
   for (const [key, entry] of Object.entries(value)) {
-    if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)) onSecret(out, key, entry, false)
+    // First of all the name: an address with "token=" in it would pass for the name of a secret field and be written out.
+    if (isPrivateName(key)) {
+      if (showName) out[showName(key)] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
+    } else if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)) onSecret(out, key, entry, false)
     else if (isPrivateAddress(key, entry)) onSecret(out, key, entry, true)
-    else if (!hasUrlPathKey(key)) out[key] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
-    else if (showName) out[showName(key)] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
+    else out[key] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
   }
   return out
 }
@@ -87,11 +93,14 @@ export function hideSecrets (settings, extraSecretKeys = null) {
     (out, key, entry, isAddress) => { out[key] = isAddress ? `${entry.trim().split('://')[0]}://${addressHost(entry)}/(hidden)` : (isSet(entry) ? '(hidden)' : entry) },
     (text) => hideUrlPathKeys(scrubUrlText(text, '(hidden)')),
     extraSecretKeys,
-    (name) => hideUrlPathKeys(scrubUrlText(name, '(hidden)'))
+    shownName
   )
 }
 
-/** For a settings backup: the same settings with the secrets left out. */
+/**
+ * For a settings backup: the same settings with the secrets left out. Keys in the path of the viewer's own lists (trackers, RSS
+ * feeds) stay: a restored list without them would not work.
+ */
 export function withoutSecrets (settings, extraSecretKeys = null) {
   return copy(settings, () => {}, (text) => scrubUrlText(text, ''), extraSecretKeys)
 }
@@ -141,7 +150,7 @@ function containerAddressChanged (out, local, extKey) {
 
 function hasAnySecret (obj, extraSecretKeys = null, path = []) {
   if (!isPlainObject(obj)) return false
-  if (Object.keys(obj).some(hasUrlPathKey)) return true
+  if (Object.keys(obj).some(isPrivateName)) return true
   const extKey = path.length === 3 && path[0] === 'extensionsNew' && path[2] === 'settings' ? path[1] : null
   for (const [key, entry] of Object.entries(obj)) {
     if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)) {
@@ -160,12 +169,12 @@ function restore (out, local, extraSecretKeys = null, path = []) {
   const extKey = path.length === 3 && path[0] === 'extensionsNew' && path[2] === 'settings' ? path[1] : null
   const addrChanged = containerAddressChanged(out, local, extKey)
   for (const [key, entry] of Object.entries(local)) {
-    if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)) {
+    if (isPrivateName(key)) {
+      if (!Object.hasOwn(out, key)) out[key] = structuredClone(entry)
+    } else if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)) {
       if (!addrChanged) out[key] = entry
     } else if (isPrivateAddress(key, entry)) {
       if (!addrChanged && !Object.hasOwn(out, key)) out[key] = entry
-    } else if (hasUrlPathKey(key)) {
-      if (!Object.hasOwn(out, key)) out[key] = structuredClone(entry)
     } else if (isPlainObject(entry)) {
       if (!isPlainObject(out[key])) {
         // Partial backup omitted a section that holds local secrets: preserve the local section as-is.
