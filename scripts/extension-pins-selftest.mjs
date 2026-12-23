@@ -7,14 +7,15 @@ import { register } from 'node:module'
 
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const stubs = {
-  '/common/modules/util.js': stub('export const isValidNumber = (n) => typeof n === "number" && Number.isFinite(n); export const getRandomInt = () => 7; export const createDeferred = () => { let resolve; const promise = new Promise((r) => { resolve = r }); return { promise, resolve } }'),
+  '/common/modules/util.js': stub('export const getRandomInt = () => 7; export const createDeferred = () => { let resolve; const promise = new Promise((r) => { resolve = r }); return { promise, resolve } }'),
   '/common/modules/networking.js': stub('const x = globalThis.__x; export const status = { value: "online", subscribe: (fn) => { fn("online"); return () => {} } }; export const printError = async (...a) => { x.errors.push(a.map((v) => String(v?.message ?? v)).join(" | ")) }'),
-  '/common/modules/cache.js': stub('const x = globalThis.__x; export const caches = { EXTENSIONS: { key: "extensions" } }; export const cache = x.cache; export const mediaCache = { value: {} }'),
+  '/common/modules/cache.js': stub('const x = globalThis.__x; export const caches = { EXTENSIONS: { key: "extensions" } }; export const cache = x.cache'),
   '/common/modules/support.js': stub('export const SUPPORTS = { isAndroid: false }')
 }
 const bySpecifier = {
-  '@/modules/settings.js': stub('export const settings = globalThis.__x.settings; export const isAuthorized = () => false; export const alToken = null; export const malToken = null'),
-  'svelte-sonner': stub('const x = globalThis.__x; export const toast = Object.assign((title, o) => { x.toasts.push({ title, ...o }) }, { success: (title, o) => { x.toasts.push({ success: true, title, ...o }) }, error: (title, o) => { x.toasts.push({ error: true, title, ...o }) } })'),
+  '@/modules/remoteServer/client.js': stub('export const remoteHostIndexUrl = { value: "", subscribe: (fn) => { fn(""); return () => {} } }'),
+  '@/modules/settings.js': stub('export const settings = globalThis.__x.settings'),
+  'svelte-sonner': stub('const x = globalThis.__x; export const toast = Object.assign((title, o) => { x.toasts.push({ title, ...o }) }, { success: (title, o) => { x.toasts.push({ success: true, title, ...o }) }, error: (title, o) => { x.toasts.push({ error: true, title, ...o }) }, loading: () => 1, dismiss: () => {} })'),
   comlink: stub('export const wrap = async (worker) => worker.remote')
 }
 register(stub(`
@@ -340,11 +341,12 @@ await ok('an approved update whose new code loads more code: the old copy keeps 
   await start()
   const update = questions().find((q) => q.title === 'Update Loader?')
   assert.ok(update, 'the update is asked about first, as any update')
-  closed()
+  const running = extensionManager.activeWorkers.value[KEY2]
+  assert.ok(running)
   x.runs.length = 0
   await update.action.onClick()
   assert.ok(!x.runs.some((run) => run.code === NEXT), 'the new code has not run on the "Update" alone')
-  assert.ok(x.runs.some((run) => run.key === KEY2 && run.code === LOADS), 'the copy the viewer has keeps running')
+  assert.equal(extensionManager.activeWorkers.value[KEY2], running, 'the copy the viewer has keeps running')
   assert.equal(store.extensionPins[KEY2], await codeFingerprint(LOADS), 'and is still the pinned one')
   const loads = questions().find((q) => q.title === 'Loader loads more code')
   assert.equal(loads.description, `${LEAD}It loads more code from cdn.example and other.example every time it runs.${CLOSING}`)
