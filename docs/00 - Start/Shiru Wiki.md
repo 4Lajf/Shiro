@@ -29,12 +29,12 @@ Engineering and operations wiki for **Shiru** (Windows Electron + `libmpv`, Andr
 | **03 · Design System** | |
 | [[Design Canvas]] | **Mandatory before any UI edit** — tokens, Dark/AMOLED, `.ui-btn*`, `NOTE_HUES`, TV/Phone focus, WebView guards. |
 | **04 · Platforms & Operations** | |
-| [[Daytona & Foundation Tooling]] | `scripts/foundation/check.py` CI gates, `timecheck.py`, `statecheck.py`, and Daytona `boxq.py`. |
+| [[Daytona & Foundation Tooling]] | `scripts/foundation/check.py` link and archive check, `timecheck.py`, `statecheck.py`, and Daytona `boxq.py`. |
 | [[Testing & Live Verification]] | Current PC / Phone / MiTV verification matrix and automated suite commands. |
 | [[Update Signing]] | Free Ed25519 + SHA-512 release signing runbook for Windows and Android (`R19`). |
 | [[Windows Machine & Shell Pitfalls]] | PowerShell 5.1, junction-safe deletion, and Electron/worktree dev traps. |
 | **05 · Rules & State** | |
-| [[Active Owner Rules]] | Single concise list of standing product & platform invariants (`R1`-`R21`, verified by `check.py`). |
+| [[Active Owner Rules]] | Single concise list of standing product & platform invariants (`R1`-`R21`). |
 | [[Current State]] | Durable live-verified release & architecture baseline. |
 | [[Open Work]] | Active follow-ups waiting on owner input or hardware/release gates. |
 | **99 · Meta & Archive** *(excluded from default repo search via `.ignore`)* | |

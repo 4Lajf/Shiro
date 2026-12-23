@@ -2,7 +2,7 @@
 title: "Testing & Live Verification"
 chapter: "04 - Platforms & Operations"
 status: active
-updated: "2026-12-19"
+updated: "2026-12-23"
 ---
 
 > [[Shiru Wiki]] › **Platforms & Operations** › Testing & Live Verification
@@ -35,7 +35,7 @@ Run these commands directly rather than trusting historical counts:
 
 | Tier | Command | What It Verifies |
 | --- | --- | --- |
-| **Foundation Doc Integrity** | `python -I scripts/foundation/check.py` | `Decisions Log.md` uniqueness, 100% `R`-ID traceability, active doc size/line-length caps, repo path/wikilink integrity, `timecheck.py`, `statecheck.py`. |
+| **Foundation Doc Integrity** | `python -I scripts/foundation/check.py` | Unique archive numbers in `Decisions Log.md`, existing repo paths and wikilinks, `timecheck.py`, `statecheck.py`. |
 | **Fast Node & UI Guards** | `pnpm test` | 11 offline test groups in `package.json`, including `svelte-compile-selftest.mjs`, `design-canvas-selftest.mjs`, `android-guards-selftest.mjs`, `app-e2e-selftest.mjs`, and `external-services-fullstack-selftest.mjs`. |
 | **Offline Electron + `libmpv` E2E** | `pnpm test:e2e` | `e2e-sync-electron.mjs` (Syncplay + W2G), `e2e-app-electron.mjs` (full GUI, Phone/TV viewports, Remote Host, LAN sync, My Calendar), `e2e-external-services-electron.mjs` (AniList/MAL/GitHub loopback). |
 | **Android Native Unit Tests** | `./gradlew :app:testDebugUnitTest` (in `capacitor/android/`) | Native Kotlin/Java unit tests and debug compilation (also run in `.github/workflows/ci.yml`). |
@@ -47,6 +47,7 @@ Run these commands directly rather than trusting historical counts:
 ## 3. Honest Boundaries & Deferred Checks
 
 - **Simulated locally (not run against paid/destructive third-party accounts):** paid Usenet NNTP (`usenetFetch.selftest.mjs` + `usenetGuards.selftest.mjs`), keyed Jimaku queries (`external-services-fullstack-selftest.mjs`), and destructive writes to real AniList/MAL accounts (read-only live sync confirmed; CRUD/401-refresh verified on loopback).
+- **Not checked on a device (23 December):** subtitles saved as Windows-1250 / ISO-8859-2 sent to a TV, the private index address no longer accepted, and a first start without a network are covered by selftests only; LG webOS has only run in a browser and the simulator; ADB cannot press the Bluetooth remote itself.
 - **Deferred hardware / release items:**
   1. **Real S3 Sleep -> Wake-on-LAN (`powercfg /lastwake`):** NIC armed and UDP:9 magic packets confirmed from Phone & MiTV; full BIOS S3 sleep wake deferred.
   2. **Public `4Lajf/Shiru` GitHub Release auto-update check:** `4Lajf/Shiru` is private with no published release yet and `electron/src/main/updateKeys.js` is empty; run one live release-tag check once published with keys configured.

@@ -15,7 +15,7 @@ node --experimental-default-type=module scripts/android-guards-selftest.mjs
 
 ## Finalized-Feature E2E Tiers (`R20`)
 
-Follow the finalized-feature E2E and lean-guardrail policy in `CLAUDE.md` rule 5. Only when the owner confirms a substantial new user-facing feature is finalized, cover the surfaces it touches across these tiers:
+Follow the finalized-feature E2E and lean-guardrail policy in `CLAUDE.md` rule 6. Only when the owner confirms a substantial new user-facing feature is finalized, cover the surfaces it touches across these tiers:
 1. **Fast Node & guard tier (`pnpm test`):** unit/module selftests, `scripts/app-e2e-selftest.mjs`, `svelte-compile-selftest.mjs`, `design-canvas-selftest.mjs`, and `android-guards-selftest.mjs`.
 2. **Real offline Electron + `libmpv` E2E (`pnpm test:e2e`):** deterministic offline checks in `scripts/e2e-app-electron.mjs`, `scripts/e2e-sync-electron.mjs`, and/or `scripts/e2e-external-services-electron.mjs`.
 3. **Android native tier (when `capacitor/android/` is touched):** JUnit coverage verified by `./gradlew :app:testDebugUnitTest`.
