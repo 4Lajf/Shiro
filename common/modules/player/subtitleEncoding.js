@@ -18,9 +18,19 @@ export function decodeSubtitleBytes (input) {
   // UTF-8, also with a few damaged bytes (a file cut in the middle of a letter): only those are lost then.
   const utf8 = read('utf-8')
   const damaged = (utf8.match(/\ufffd/g) || []).length
-  // "ÓŁ", "ÓŚ" and "ÓŻ" of a Windows-1250 file happen to be UTF-8 too: for letters no text has without everyday Cyrillic ones.
-  const byChance = /[\u04c0-\u04ff]/.test(utf8) && !/[\u0400-\u045f]/.test(utf8)
-  if (!byChance && (!damaged || (utf8.match(/[^\x00-\x7f\ufffd]/g) || []).length > damaged)) return utf8
+  // Neighbours in a Windows-1250 file ("ÓŁ", "ĘŻ", "ć…") can happen to be UTF-8 too, for a sign of another script. Such a sign right
+  // beside a Latin letter speaks against UTF-8, the others for it.
+  let good = 0
+  let byChance = 0
+  const signs = Array.from(utf8)
+  for (let i = 0; i < signs.length; i++) {
+    const code = signs[i].codePointAt(0)
+    if (code < 0x80 || code === 0xfffd) continue
+    const otherScript = (code >= 0x180 && code <= 0x2bf) || (code >= 0x400 && code <= 0x4ff) || (code >= 0x6000 && code <= 0x6fff) || (code >= 0xa000 && code <= 0xafff) || code >= 0x40000
+    if (otherScript && (/[a-z]/i.test(signs[i - 1] || '') || /[a-z]/i.test(signs[i + 1] || ''))) byChance++
+    else good++
+  }
+  if (good > damaged || (!damaged && !byChance)) return utf8
 
   let high = 0
   for (const byte of bytes) if (byte > 0x7f) high++
@@ -29,6 +39,16 @@ export function decodeSubtitleBytes (input) {
     const text = new TextDecoder('shift_jis', { fatal: true }).decode(bytes)
     if (/[\u3040-\u30ff]/.test(text) && (text.match(/[\u3000-\u30ff\u4e00-\u9fff\uff01-\uff5e]/g) || []).length * 3 > high) return text
   } catch {}
+
+  // Korean and Chinese pair their bytes; the second one is often between A1 and BF, where Cyrillic text has next to nothing.
+  if (high >= 12 && bytes.filter((byte) => byte >= 0xa1 && byte <= 0xbf).length > high * 0.1) {
+    for (const [label, letters] of [['euc-kr', /[\uac00-\ud7a3]/g], ['gbk', /[\u4e00-\u9fff\u3000-\u303f\uff01-\uff5e]/g]]) {
+      try {
+        const text = new TextDecoder(label, { fatal: true }).decode(bytes)
+        if ((text.match(letters) || []).length * 2 >= high * 0.8) return text
+      } catch {}
+    }
+  }
 
   // The rest is one byte per letter. Each accented byte is looked at beside its neighbours, because an .ass file is mostly
   // plain letters whatever its language, and because the same byte is ż in Polish and ¿ in Spanish.
@@ -58,21 +78,22 @@ export function decodeSubtitleBytes (input) {
       if (isLatin(before) || isLatin(after)) besideLatin++
     }
     const inWord = isLatin(before) || isLatin(after)
+    const besideLetter = isLetter(before) || isLetter(after)
     if (has([0xea, 0xe6, 0xf1, 0xf3, 0xc6, 0xca, 0xd1, 0xd3], byte)) { // ę ć ń ó, the same in both encodings
-      const known = has([0xea, 0xe6, 0xca, 0xc6], byte) && endsWord && !startsWord // French and Danish do not end words in ê or æ
+      const known = has([0xea, 0xe6, 0xca, 0xc6, 0xf1, 0xd1], byte) && endsWord && !startsWord // French, Danish and Spanish do not end words in ê, æ or ñ
       for (const label of Object.keys(fits)) { fits[label]++; if (known) sure[label]++ }
     } else if (byte === 0xb3 || byte === 0xa3 || byte === 0xbf || byte === 0xaf) { // ł Ł ż Ż, or ³ £ ¿ ¯
       if ((byte === 0xbf && startsWord && isUpper(after)) || (byte === 0xa3 && !isLetter(after) && !isLetter(before))) continue
       if (byte === 0xb3 && endsWord && (before === 0x6d || before === 0x4d)) continue // m³
-      for (const label of Object.keys(fits)) { fits[label]++; if ((byte === 0xb3 && inWord) || (byte === 0xbf && isLatin(before)) || ((byte === 0xa3 || byte === 0xaf) && isLetter(after)) || (byte === 0xaf && isLetter(before))) sure[label]++ } // no £ stands before a letter, no ¯ beside one
+      for (const label of Object.keys(fits)) { fits[label]++; if ((byte === 0xb3 && inWord) || (byte === 0xbf && (isLatin(before) || (after === 0x65 && !isLetter(bytes[i + 2] || 0)))) || ((byte === 0xa3 || byte === 0xaf) && (isLetter(after) || (isLetter(before) && !(after >= 0x30 && after <= 0x39))))) sure[label]++ } // £ stands before a number, and "że" is no Spanish word after ¿
     } else if (has([0xb9, 0x9c, 0x9f, 0xa5, 0x8c, 0x8f], byte)) { // ą ś ź Ą Ś Ź
       fits['windows-1250']++
       const french = (byte === 0x9c || byte === 0x8c) && has([0x75, 0x55, 0x69, 0x49, 0x64, 0x44], after) // cœur, œil, œdème
-      if (inWord && !french) sure['windows-1250']++
+      if (besideLetter && !french) sure['windows-1250']++
     } else if (has([0xb1, 0xb6, 0xbc, 0xa1, 0xa6, 0xac], byte)) { // the same letters in ISO-8859-2
       if (byte === 0xa1 && startsWord) continue // ¡
       fits['iso-8859-2']++
-      if (inWord) sure['iso-8859-2']++
+      if (besideLetter) sure['iso-8859-2']++
     }
   }
   // Cyrillic letters stand beside each other and never beside a Latin one.

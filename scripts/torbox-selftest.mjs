@@ -363,6 +363,9 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
     let letGo
     const held = new Promise((resolve) => { letGo = resolve })
     const client = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async () => { await held; return new Response('from torbox') } })
+    const cut = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async () => new Response(new ReadableStream({ start (c) { c.enqueue(new Uint8Array(2)); c.close() } })) })
+    await assert.rejects(cut.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, 'cut.mkv'), totalSize: 1000, streams: 1 }), /ended early/)
+    assert.equal(existsSync(join(dir, 'cut.mkv')), false, 'half a film is not a film')
     const get = (path) => client.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: path, streams: 1 })
     const first = get(destPath).then(() => 'written', (err) => err.message)
     assert.match(await get(join(dir, 'EP01.mkv')).catch((err) => err.message), /Another TorBox download/)

@@ -650,6 +650,7 @@ export class TorBoxClient {
         }
       }
 
+      if (expectedSize > 0 && downloaded < expectedSize) throw new Error(`Download ended early: ${downloaded} of ${expectedSize} bytes`)
       await publishWithoutReplacing(partPath, destPath)
       emitProgress(true)
       return { destPath, bytes: downloaded }
