@@ -211,6 +211,7 @@
     supported: false,
     customShaders: []
   }
+  let pictureFiltersSupported = true
   let shaderBusy = false
   let glslFileInput = null
 
@@ -241,6 +242,7 @@
     try {
       const res = await MPV.listShaders()
       if (res && typeof res === 'object') {
+        pictureFiltersSupported = res.supported !== false
         shaderInventory = {
           supported: !!res.supported,
           customShaders: Array.isArray(res.customShaders) ? res.customShaders : []
@@ -964,6 +966,7 @@
     bind:value={settings.playerHwdecMode}
   />
 </SettingCard>
+{#if pictureFiltersSupported}
 <SettingCard title='HDR tone-mapping' description='Controls how HDR anime is mapped onto SDR monitors and TVs (also switchable live in the player Picture & HDR menu).'>
   <SelectMenu
     variant='control'
@@ -973,6 +976,7 @@
     bind:value={settings.playerToneMapping}
   />
 </SettingCard>
+{/if}
 {#if !SUPPORTS.isAndroid}
   <SettingCard title='Smooth motion' description='Reduces 23.976 fps judder on 60 Hz and 144 Hz monitors using smooth frame interpolation.'>
     <div class='custom-switch fit-content'>
@@ -1022,7 +1026,7 @@
     </div>
   </SettingCard>
 {/if}
-{#if !SUPPORTS.html5Player}
+{#if !SUPPORTS.html5Player && pictureFiltersSupported}
 <SettingCard title='Deband video' description='Smooths colour bands in dark or heavily compressed video. Uses a lot of power; good-quality video does not need it.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='player-deband' bind:checked={settings.playerDeband} />
@@ -1031,7 +1035,7 @@
 </SettingCard>
 {/if}
 {/if}
-{#if !SUPPORTS.html5Player}
+{#if !SUPPORTS.html5Player && pictureFiltersSupported}
 <SettingCard title='Picture enhancement' description='Make anime look sharper. Anime4K uses your graphics card; on TVs and phones, stick to Off or Light Sharpen. Saved per device.'>
   <SelectMenu
     variant='control'

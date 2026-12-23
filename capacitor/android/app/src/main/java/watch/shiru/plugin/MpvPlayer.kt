@@ -150,6 +150,15 @@ class MpvPlayer : Plugin(), MPV.EventObserver {
             return Pair(x.coerceIn(minX, maxX), y.coerceIn(minY, maxY))
         }
 
+        /**
+         * 32-bit TV chips (seen on Mali-G52, Android 11): the first film frame drawn through an
+         * intermediate texture page-faults the GPU, and because the WebView shares that GPU context the
+         * whole app freezes until it is restarted. Drawing straight to the screen avoids it. The price is
+         * plain scaling, no picture filters and no HDR tone mapping there.
+         */
+        @JvmStatic
+        fun drawsStraightToScreen(isTelevision: Boolean, is64Bit: Boolean): Boolean = isTelevision && !is64Bit
+
         @JvmStatic
         fun is51ChannelSpec(channels: String?, channelCount: Int): Boolean {
             val layout = channels?.trim()?.lowercase(Locale.ROOT).orEmpty()
@@ -739,6 +748,8 @@ vec4 hook() {
         return !Process.is64Bit()
     }
 
+    private fun drawsStraightToScreen(): Boolean = drawsStraightToScreen(isTelevisionDevice(), Process.is64Bit())
+
     private fun defaultHwdecMode(): String {
         // On 32-bit Android TVs (e.g. MediaTek/MStar OMX Android 11):
         // - mediacodec-copy opens OMX decoders with surface=0x0 and crashes CodecLooper with SIGSEGV.
@@ -918,6 +929,14 @@ vec4 hook() {
         player.setOptionString("force-window", "no")
         player.setOptionString("gpu-context", "android")
         player.setOptionString("opengl-es", "yes")
+        if (drawsStraightToScreen()) {
+            player.setOptionString("gpu-dumb-mode", "yes")
+            // Direct drawing cannot take 10-bit frames, and mpv's own fallback (RGB on the CPU) runs at
+            // about 2 fps for 1080p. Dropping to 8-bit YUV with the quick converter runs close to full speed.
+            player.setOptionString("vf", "format=yuv420p")
+            player.setOptionString("sws-fast", "yes")
+            player.setOptionString("sws-scaler", "fast-bilinear")
+        }
         player.setOptionString("hwdec", defaultHwdecMode())
         player.setOptionString("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1")
         // On Android TV (notably MediaTek ARM32 Android 11), mpv's ao/audiotrack enters a 100% CPU
@@ -2466,7 +2485,7 @@ vec4 hook() {
 
         return JSObject()
             .put("ok", true)
-            .put("supported", true)
+            .put("supported", !drawsStraightToScreen())
             .put("shaderDir", shaderRootDir().absolutePath)
             .put("anime4kInstalled", a4kInstalled)
             .put("anime4kCount", a4kList.size)

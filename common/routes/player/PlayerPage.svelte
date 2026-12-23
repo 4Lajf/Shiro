@@ -1026,7 +1026,7 @@
   }
   $: if (!src) videoHeightPx = 1080
   $: if (engineMounted) {
-    const requestedShader = (Boolean(src) && !externalPlayback && !compareOriginalShader) ? ($settings.playerShaderPreset || 'off') : 'off'
+    const requestedShader = (Boolean(src) && !externalPlayback && !compareOriginalShader && pictureFiltersSupported) ? ($settings.playerShaderPreset || 'off') : 'off'
     engine.setShaderPreset(
       requestedShader,
       Array.isArray($settings.playerCustomShaders) ? $settings.playerCustomShaders : [],
@@ -1997,6 +1997,7 @@
   ]
 
   function toggleCompareOriginal () {
+    if (!pictureFiltersSupported) return
     if (normalizeShaderPresetId($settings.playerShaderPreset || 'off') === 'off') {
       showGestureOsd('Enhancement is already Off')
       return
@@ -2013,8 +2014,11 @@
   }
 
   let customShaderCount = 0
+  // False on devices whose graphics chip cannot run picture filters (32-bit TVs); the native player decides.
+  let pictureFiltersSupported = true
   function refreshPlayerShaderInventory () {
     MPV.listShaders().then((res) => {
+      pictureFiltersSupported = res?.supported !== false
       customShaderCount = Array.isArray(res?.customShaders) ? res.customShaders.length : 0
     }).catch(() => {})
   }
@@ -2026,7 +2030,7 @@
   $: activeShaderDisplay = (() => {
     if (compareOriginalShader) return 'Compare: Off'
     const p = getShaderPreset($settings.playerShaderPreset || 'off')
-    return p.shortLabel
+    return pictureFiltersSupported ? p.shortLabel : 'Off'
   })()
 
   // "Up Next in 10s" overlay: NEVER shown during ED! Only after ED finishes,
@@ -2393,7 +2397,7 @@
   }
 
   function cycleShaderPreset () {
-    if (externalPlayback) return
+    if (externalPlayback || !pictureFiltersSupported) return
     const order = playerShaderMenuPresets.map((p) => p.id)
     const cur = normalizeShaderPresetId($settings.playerShaderPreset || 'off')
     const next = order[(order.indexOf(cur) + 1) % order.length] || 'off'
@@ -3368,7 +3372,7 @@
       desc: 'Previous Episode'
     },
     KeyA: {
-      fn: () => !viewAnime && ($settings.playerDeband = !$settings.playerDeband),
+      fn: () => !viewAnime && pictureFiltersSupported && ($settings.playerDeband = !$settings.playerDeband),
       id: 'deblur',
       icon: Contrast,
       type: 'icon',
@@ -4699,7 +4703,7 @@
               <Timer size='1.3rem' /><span>{sleepTimerLabel}</span>
             </button>
           {/if}
-          {#if normalizeShaderPresetId($settings.playerShaderPreset || 'off') !== 'off'}
+          {#if pictureFiltersSupported && normalizeShaderPresetId($settings.playerShaderPreset || 'off') !== 'off'}
             <button data-focus-tier='pill' type='button' class='status-pill native-top-chip' title='Compare original' on:click={toggleCompareOriginal}>
               <Sparkles size='1.3rem' /><span>{compareOriginalShader ? 'Orig' : getShaderPreset($settings.playerShaderPreset).shortLabel}</span>
             </button>
@@ -4989,7 +4993,7 @@
               <Timer size='1.25rem' /><span>{sleepTimerLabel}</span>
             </button>
           {/if}
-          {#if normalizeShaderPresetId($settings.playerShaderPreset || 'off') !== 'off'}
+          {#if pictureFiltersSupported && normalizeShaderPresetId($settings.playerShaderPreset || 'off') !== 'off'}
             <button data-focus-tier='pill' type='button' class='status-pill' title='Compare original' on:click={toggleCompareOriginal}>
               <Sparkles size='1.25rem' /><span>{compareOriginalShader ? 'Orig' : getShaderPreset($settings.playerShaderPreset).shortLabel}</span>
             </button>
@@ -5270,7 +5274,7 @@
             label: 'Video',
             value: activeShaderDisplay !== 'Off' ? activeShaderDisplay : (ASPECT_LABELS[$settings.playerVideoAspect || 'auto'] || 'Fit'),
             children: [
-              ...(!SUPPORTS.html5Player ? [{
+              ...(!SUPPORTS.html5Player && pictureFiltersSupported ? [{
                 icon: Sparkles,
                 label: 'Enhancement',
                 value: activeShaderDisplay,
@@ -5323,10 +5327,10 @@
               },
               ...(!SUPPORTS.html5Player ? [{
                 icon: Sun,
-                label: 'Picture & HDR',
+                label: pictureFiltersSupported ? 'Picture & HDR' : 'Picture',
                 value: hasCustomPictureEq ? 'Custom' : 'Default',
                 children: [
-                  {
+                  ...(pictureFiltersSupported ? [{
                     label: 'HDR Tone-Mapping',
                     value: TONE_MAPPING_LABELS[$settings.playerToneMapping || 'auto'] || 'Auto',
                     children: [
@@ -5341,7 +5345,7 @@
                       valueCSS: 'text-white font-size-18 font-weight-bold',
                       onSelect: () => { $settings.playerToneMapping = opt.id; showGestureOsd(`Tone-Mapping: ${TONE_MAPPING_LABELS[opt.id]}`) }
                     }))
-                  },
+                  }] : []),
                   {
                     label: 'Brightness',
                     value: Number($settings.playerVideoBrightness) ? `${Number($settings.playerVideoBrightness) > 0 ? '+' : ''}${Number($settings.playerVideoBrightness)}` : '0',
@@ -5388,12 +5392,12 @@
                   }
                 ]
               },
-              {
+              ...(pictureFiltersSupported ? [{
                 icon: Contrast,
                 label: 'Deband Video',
                 value: $settings.playerDeband ? 'On' : 'Off',
                 onSelect: () => { $settings.playerDeband = !$settings.playerDeband; showGestureOsd(`Deband: ${$settings.playerDeband ? 'On' : 'Off'}`) }
-              },
+              }] : []),
               {
                 icon: Cpu,
                 label: 'Decoding',
