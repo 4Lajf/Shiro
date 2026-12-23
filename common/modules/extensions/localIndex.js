@@ -72,6 +72,7 @@ const pendingEnablePromptKeys = new Set()
 const autoStartInFlight = new Set()
 const lastAutoSeedFailureAt = new Map()
 const AUTO_SEED_RETRY_BACKOFF_MS = 5 * 60_000
+let failedSeedDownloads = 0
 
 export function openExtensionSetup (key, extension, { manual = true } = {}) {
   if (!key || !extension || !getExtensionSetupSpec(extension)) return
@@ -540,6 +541,7 @@ export async function initLocalIndexBridge () {
     })
     LOCAL_INDEX.onProgress((progress) => {
       localIndexProgress.set(progress)
+      if (progress?.phase === 'error') failedSeedDownloads++
     })
     LOCAL_INDEX.onBuildRequest((req) => {
       handleBuildRequest(req)
@@ -566,7 +568,7 @@ export async function initLocalIndexBridge () {
       network: networkStatus,
       isReady: () => Boolean(localIndexStatus.value?.seedReady) || shouldUsePairedRemoteIndex(),
       isBusy: () => Boolean(localIndexStatus.value?.seedImporting),
-      hasFailed: () => Boolean(localIndexStatus.value?.lastError),
+      failedDownloads: () => failedSeedDownloads,
       download: ({ networkBack }) => {
         if (networkBack) lastAutoSeedFailureAt.clear()
         const available = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}

@@ -3,7 +3,7 @@
  * `/<passkey>/announce`, the paired PC's `/remote/v1/index/<key>`). Whoever sees such an address can use it, so it is
  * treated like a password wherever settings or log lines leave the app. Pure, no imports.
  */
-const LINK = /https?:\/\/[^\s"'<>`]+/gi
+const LINK = /(?:https?|wss?|udp):\/\/[^\s"'<>`]+/gi
 const SEGMENT = /\/([A-Za-z0-9_-]{32,})(?![A-Za-z0-9_-])/g
 
 /**
@@ -29,8 +29,9 @@ export function hasUrlPathKey (value) {
   return typeof value === 'string' && hideUrlPathKeys(value) !== value
 }
 
-// Settings that hold a search index address. Its whole path can be the key, whatever it looks like.
-const INDEX_ADDRESS = new Set(['indexUrl', 'autoIndexUrl', 'releaseIndexUrl'])
+// Settings that hold a search index address (`indexUrl`, `releaseIndexUrl`, whatever an extension calls its own). The whole
+// path of such an address can be the key, whatever it looks like.
+const INDEX_ADDRESS = /index/i
 
 /**
  * Whether a setting holds an address that works like a password.
@@ -40,7 +41,7 @@ const INDEX_ADDRESS = new Set(['indexUrl', 'autoIndexUrl', 'releaseIndexUrl'])
 export function isPrivateAddress (key, value) {
   if (typeof value !== 'string') return false
   if (hasUrlPathKey(value)) return true
-  return INDEX_ADDRESS.has(key) && /^https?:\/\/[^/?#]+\/[^/?#]/i.test(value.trim())
+  return INDEX_ADDRESS.test(key) && /^https?:\/\/[^/?#]+\/[^/?#]/i.test(value.trim())
 }
 
 /** The server of an address and nothing else of it: no sign-in, path or query. @param {unknown} url */

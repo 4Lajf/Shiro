@@ -144,6 +144,7 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
     const shown = hideTokens(`GET https://index.example.org/${key}${after}`)
     assert.equal(shown.includes(key), false, JSON.stringify(after))
   }
+  for (const scheme of ['udp', 'wss', 'http']) assert.equal(hideTokens(`${scheme}://tracker.example:80/${key}/announce`).includes(key), false, scheme)
   // Keys as they are really made: none of many slips through, however its dashes fall.
   let missed = 0
   for (let i = 0; i < 20_000; i++) {

@@ -162,6 +162,15 @@ for (const path of [KEY, 'f'.repeat(40), 'my-own-secret-path', 'ab-cd/ef']) {
 const elsewhere = { remoteServer: { url: 'http://192.168.1.5:8789', wakeUrl: `https://wake.example.org/${KEY}` } }
 assert.equal(JSON.stringify(withoutSecrets(elsewhere)).includes(KEY), false)
 assert.deepEqual(keepLocalSecrets(withoutSecrets(elsewhere), elsewhere), elsewhere)
+// An extension is filed under the address it came from: from a private server, the name of the entry holds the key.
+const named = { volume: 1, extensionsNew: { [`https://index.example.org/${KEY}/finder`]: { enabled: true, settings: { myIndexServer: 'https://index.example.org/short', apiKey: 'OWN-key' } }, 'gh:someone/else/other': { enabled: false, settings: {} } } }
+const namedReport = hideSecrets(named)
+assert.equal(JSON.stringify(namedReport).includes(KEY) || JSON.stringify(namedReport).includes('/short'), false)
+assert.equal(namedReport.extensionsNew['https://index.example.org/(hidden)/finder'].enabled, true, 'a report still lists the extension')
+const namedBackup = withoutSecrets(named)
+assert.deepEqual(namedBackup, { volume: 1, extensionsNew: { 'gh:someone/else/other': { enabled: false, settings: {} } } })
+assert.deepEqual(keepLocalSecrets(namedBackup, named), named, 'the device keeps its own extension')
+assert.deepEqual(keepLocalSecrets({ volume: 1 }, named), named, 'also when the backup has no extensions at all')
 // The built-in index and a server without a path are ordinary addresses.
 const plain = { extensionsNew: { finder: { settings: { indexUrl: 'http://127.0.0.1:8787' } } }, releaseIndexUrl: 'https://index.example.org/' }
 assert.deepEqual(withoutSecrets(plain), plain)

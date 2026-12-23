@@ -33,6 +33,15 @@ for (const [label, ...lines] of [
   ['windows-1251', 'Привет, как дела? Всё хорошо, спасибо!', 'Да.\\NПривет\\NНет', 'Я и ты']
 ]) for (const line of lines) for (const make of [srt, ass]) assert.equal(decodeSubtitleBytes(encode(make(line), label)), make(line), `${label}: ${line}`)
 
+// A long Polish file with a foreign name in every fourth line, signs in between, and its counterpart in French.
+const long = (...lines) => Array.from({ length: 240 }, (_, i) => srt(lines[i % lines.length])).join('\r\n')
+const pokemon = long('Mogę złapać Pokémona, żeby był mój.', 'Nie wiem, co się stało.', 'Tłumaczenie © Łukasz, 20°', 'Dziękuję, że jesteś.')
+assert.equal(decodeSubtitleBytes(encode(pokemon, 'windows-1250')), pokemon)
+const french = long('Peut-être que ma sœur a mangé.', 'Où êtes-vous ? À bientôt, très cher.', 'Le cœur a ses raisons, bébé. ©', 'La fenêtre est fermée, même là.')
+assert.equal(decodeSubtitleBytes(encode(french, 'windows-1252')), french)
+const metres = srt('It holds 50 m³ of water.')
+assert.equal(decodeSubtitleBytes(encode(metres, 'windows-1252')), metres)
+
 // A few damaged bytes cost only themselves, never the rest of a UTF-8 file.
 const utf8 = new TextEncoder().encode(srt('Zażółć gęślą jaźń'))
 assert.ok(decodeSubtitleBytes(Uint8Array.of(...utf8, 0xff)).startsWith(srt('Zażółć gęślą jaźń')))

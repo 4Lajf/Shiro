@@ -34,7 +34,8 @@ export function decodeSubtitleBytes (input) {
   const isUpper = (byte) => byte >= 0x41 && byte <= 0x5a
   const isLetter = (byte) => isLatin(byte) || byte >= 0xc0
   const has = (list, byte) => list.indexOf(byte) !== -1
-  const marks = [0x82, 0x84, 0x85, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0xa0, 0xab, 0xbb] // quotes and dashes
+  // Below 0xC0 only these can be Polish letters; the rest there are quotes, dashes, © and the like and say nothing.
+  const lowLetters = [0xa3, 0xaf, 0xb3, 0xbf, 0xb9, 0x9c, 0x9f, 0xa5, 0x8c, 0x8f, 0xb1, 0xb6, 0xbc, 0xa1, 0xa6, 0xac]
   let accented = 0
   let cyrillic = 0
   let cyrillicInRow = 0
@@ -43,11 +44,11 @@ export function decodeSubtitleBytes (input) {
   const sure = { 'windows-1250': 0, 'iso-8859-2': 0 } // of those, the ones that are hardly anything else
   for (let i = 0; i < bytes.length; i++) {
     const byte = bytes[i]
-    if (byte < 0x80 || has(marks, byte)) continue
+    if (byte < 0xc0 && !has(lowLetters, byte)) continue
     const before = bytes[i - 2] === 0x5c ? 0x20 : bytes[i - 1] || 0 // \N and \h are line breaks and spaces of an .ass file
     const after = bytes[i + 1] || 0
     const startsWord = !isLetter(before) && before < 0x80
-    const endsWord = !isLetter(after) && (after < 0x80 || has(marks, after))
+    const endsWord = !isLetter(after) && (after < 0x80 || !has(lowLetters, after))
     accented++
     if (byte >= 0xc0) {
       cyrillic++
@@ -60,6 +61,7 @@ export function decodeSubtitleBytes (input) {
       for (const label of Object.keys(fits)) { fits[label]++; if (known) sure[label]++ }
     } else if (byte === 0xb3 || byte === 0xa3 || byte === 0xbf || byte === 0xaf) { // ł Ł ż Ż, or ³ £ ¿ ¯
       if ((byte === 0xbf && startsWord && isUpper(after)) || (byte === 0xa3 && !isLetter(after) && !isLetter(before))) continue
+      if (byte === 0xb3 && endsWord && (before === 0x6d || before === 0x4d)) continue // m³
       for (const label of Object.keys(fits)) { fits[label]++; if ((byte === 0xb3 && inWord) || (byte === 0xbf && isLatin(before))) sure[label]++ }
     } else if (has([0xb9, 0x9c, 0x9f, 0xa5, 0x8c, 0x8f], byte)) { // ą ś ź Ą Ś Ź
       fits['windows-1250']++
@@ -74,5 +76,7 @@ export function decodeSubtitleBytes (input) {
   // Cyrillic letters stand beside each other and never beside a Latin one.
   if (cyrillicInRow > 0 && cyrillic >= accented * 0.5 && besideLatin <= cyrillic * 0.1) return read('windows-1251')
   const polish = fits['iso-8859-2'] > fits['windows-1250'] ? 'iso-8859-2' : 'windows-1250'
-  return read(sure[polish] > 0 && fits[polish] >= accented * 0.9 ? polish : 'windows-1252')
+  // A few plain signs are enough when nearly every letter fits; many signs outweigh a foreign name in every fourth line.
+  const share = sure[polish] >= accented * 0.2 ? 0.7 : 0.9
+  return read(sure[polish] > 0 && fits[polish] >= accented * share ? polish : 'windows-1252')
 }
