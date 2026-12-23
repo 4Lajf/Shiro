@@ -18,7 +18,9 @@ export function decodeSubtitleBytes (input) {
   // UTF-8, also with a few damaged bytes (a file cut in the middle of a letter): only those are lost then.
   const utf8 = read('utf-8')
   const damaged = (utf8.match(/\ufffd/g) || []).length
-  if (!damaged || (utf8.match(/[^\x00-\x7f\ufffd]/g) || []).length > damaged) return utf8
+  // "ÓŁ", "ÓŚ" and "ÓŻ" of a Windows-1250 file happen to be UTF-8 too: for letters no text has without everyday Cyrillic ones.
+  const byChance = /[\u04c0-\u04ff]/.test(utf8) && !/[\u0400-\u045f]/.test(utf8)
+  if (!byChance && (!damaged || (utf8.match(/[^\x00-\x7f\ufffd]/g) || []).length > damaged)) return utf8
 
   let high = 0
   for (const byte of bytes) if (byte > 0x7f) high++
@@ -62,7 +64,7 @@ export function decodeSubtitleBytes (input) {
     } else if (byte === 0xb3 || byte === 0xa3 || byte === 0xbf || byte === 0xaf) { // ł Ł ż Ż, or ³ £ ¿ ¯
       if ((byte === 0xbf && startsWord && isUpper(after)) || (byte === 0xa3 && !isLetter(after) && !isLetter(before))) continue
       if (byte === 0xb3 && endsWord && (before === 0x6d || before === 0x4d)) continue // m³
-      for (const label of Object.keys(fits)) { fits[label]++; if ((byte === 0xb3 && inWord) || (byte === 0xbf && isLatin(before))) sure[label]++ }
+      for (const label of Object.keys(fits)) { fits[label]++; if ((byte === 0xb3 && inWord) || (byte === 0xbf && isLatin(before)) || ((byte === 0xa3 || byte === 0xaf) && isLetter(after)) || (byte === 0xaf && isLetter(before))) sure[label]++ } // no £ stands before a letter, no ¯ beside one
     } else if (has([0xb9, 0x9c, 0x9f, 0xa5, 0x8c, 0x8f], byte)) { // ą ś ź Ą Ś Ź
       fits['windows-1250']++
       const french = (byte === 0x9c || byte === 0x8c) && has([0x75, 0x55, 0x69, 0x49, 0x64, 0x44], after) // cœur, œil, œdème

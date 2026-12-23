@@ -42,6 +42,14 @@ assert.equal(decodeSubtitleBytes(encode(french, 'windows-1252')), french)
 const metres = srt('It holds 50 m³ of water.')
 assert.equal(decodeSubtitleBytes(encode(metres, 'windows-1252')), metres)
 
+// Short files, with nothing but a capital or two to go by.
+for (const line of ['Życie jest trudne.', 'Ładnie tu.', 'Łódź', 'ÓŚMA GODZINA!', 'PÓŁNOC', 'PODRÓŻ']) {
+  assert.equal(decodeSubtitleBytes(encode(srt(line), 'windows-1250')), srt(line), line)
+  assert.equal(decodeSubtitleBytes(new TextEncoder().encode(srt(line))), srt(line), `UTF-8: ${line}`)
+}
+for (const line of ['It costs £20.', 'Paid in £ or $', 'That is US£20.']) assert.equal(decodeSubtitleBytes(encode(srt(line), 'windows-1252')), srt(line), line)
+assert.equal(decodeSubtitleBytes(new TextEncoder().encode(srt('Тоҷикӣ, ӯ ҳамон'))), srt('Тоҷикӣ, ӯ ҳамон'), 'a language that has those letters')
+
 // A few damaged bytes cost only themselves, never the rest of a UTF-8 file.
 const utf8 = new TextEncoder().encode(srt('Zażółć gęślą jaźń'))
 assert.ok(decodeSubtitleBytes(Uint8Array.of(...utf8, 0xff)).startsWith(srt('Zażółć gęślą jaźń')))

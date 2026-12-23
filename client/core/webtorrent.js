@@ -3102,6 +3102,7 @@ export default class TorrentClient extends WebTorrent {
 
         const resolvedDestinations = torboxWritePlaces(item.files, selectedIndexes, targetDir, { companions: new Set(selectedIndexes.filter((idx) => !wantedVideoSet.has(idx))) })
         activePaths.push(...resolvedDestinations.map((place) => place.destPath))
+        for (const place of resolvedDestinations) if (place.isThere) completedPaths.add(place.destPath)
         updateStats(0)
 
         for (const { idx, f, destPath, isThere } of resolvedDestinations) {
