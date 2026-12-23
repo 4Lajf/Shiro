@@ -731,6 +731,7 @@ export async function importSeed ({
   fetchImpl = fetch,
   signal = null,
   onProgress = null,
+  beforeReplace = null,
   log = () => {}
 } = {}) {
   const safeSeedUrl = normalizeSeedUrl(seedUrl)
@@ -773,6 +774,7 @@ export async function importSeed ({
       if (!remoteMeta?.sha256 || localMeta?.sha256 === remoteMeta.sha256) {
         if (!hasV2 && hasLegacy) {
           // Existing matching legacy unpacked seed: compact in-place to save ~600 MB without re-downloading.
+          beforeReplace?.()
           const compacted = await compactLegacySeed(dir, { onProgress, signal, log })
           if (compacted?.compacted) {
             onProgress?.({
@@ -893,6 +895,7 @@ export async function importSeed ({
       message: `Indexing episodes… (${Number(idx.episodesIndexed || 0).toLocaleString()})`
     })
 
+    beforeReplace?.()
     fs.renameSync(stagedBlocksFile, blocksFile)
     fs.renameSync(stagedIndexFile, blocksIndexFile)
     // Remove any legacy 600 MB unpacked files left over from an earlier Shiru version.

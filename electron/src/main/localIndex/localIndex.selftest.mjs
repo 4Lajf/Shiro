@@ -869,4 +869,167 @@ await check('upstream-first gateway with instant local emergency outage fallback
   }
 })
 
+// —— An upstream index that answers exactly what each test tells it to ——
+async function withUpstream (reply, run, opts = {}) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-sync-'))
+  const asked = []
+  const up = http.createServer((req, res) => { asked.push(req.url); reply(req, res, asked) })
+  await new Promise((resolve) => up.listen(0, '127.0.0.1', resolve))
+  const srv = createEmbeddedLocalIndexServer({
+    dataDir: path.join(tmp, 'cache'),
+    seedDir: path.join(tmp, 'seed'),
+    port: await freePort(),
+    upstreamUrl: `http://127.0.0.1:${up.address().port}/private-path`,
+    autoCatchup: false,
+    autoDeltaSync: false,
+    yieldMs: 0,
+    ...opts
+  })
+  try {
+    const st = await srv.start()
+    await run({ srv, base: st.localUrl, asked, tmp })
+  } finally {
+    await srv.destroy()
+    up.closeAllConnections?.()
+    await new Promise((resolve) => up.close(resolve))
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+}
+const listOf = (title, builtAt) => ({ builtAt, sections: { recommended: [{ hash: 'a'.repeat(40), title }], raw: [] } })
+const epLine = (ep, mtimeMs, builtAt = new Date(mtimeMs).toISOString()) => JSON.stringify({ type: 'ep', id: 7, ep, mtimeMs, payload: listOf(`ep ${ep}`, builtAt) })
+const doneLine = (nextSince, hasMore) => JSON.stringify({ type: 'done', nextSince, hasMore })
+const sinceOf = (url) => Number(new URL(url, 'http://x').searchParams.get('since'))
+
+await check('a synced list keeps the time it was built, in memory and after a restart', async () => {
+  const day = 86400_000
+  const built = Date.now() - 5 * day
+  await withUpstream((req, res) => { res.end([epLine(1, built), doneLine(built, false)].join('\n')) }, async ({ srv, base }) => {
+    assert.equal((await srv.syncDelta()).ok, true)
+    srv.setUpstreamUrl('')
+    const look = async () => (await fetch(`${base}/anime/anilist/7/1.rank.json?status=RELEASING&noRevalidate=1`)).headers
+    assert.equal((await look()).get('x-local-stale'), '1', 'five days old, so it is refreshed rather than taken for new')
+    await srv.start()
+    assert.equal((await look()).get('x-local-stale'), '1', 'the same when read back from disk')
+  })
+})
+
+await check('a sync cut short keeps what arrived and is tried again within the hour, not a day later', async () => {
+  for (const tail of [[], ['{"type":"ep","id":7,"ep":3,"pay'], ['{"type":"ep","id":7,"ep":3,"pay', doneLine(9000, false)]]) {
+    let cut = true
+    await withUpstream((req, res) => {
+      if (cut) return res.end([epLine(1, 1000), epLine(2, 2000), ...tail].join('\n'))
+      res.end([epLine(3, 3000), doneLine(3000, false)].join('\n'))
+    }, async ({ srv, asked }) => {
+      const first = await srv.syncDelta()
+      assert.equal(first.ok, false)
+      assert.equal(srv.getStatus().deltaSync.lastSyncAt, null, 'the day is not marked as done')
+      assert.ok(srv.readCached(7, 2), 'what arrived is kept')
+      cut = false
+      const second = await srv.syncDelta()
+      assert.deepEqual([second.ok, second.synced], [true, 1])
+      assert.equal(sinceOf(asked.at(-1)), 2000, 'it goes on from the last episode that arrived')
+      assert.ok(srv.readCached(7, 3), 'the episode the cut lost is there')
+    })
+  }
+})
+
+await check('a very old index catches up over several looks instead of stopping for a day', async () => {
+  const last = 7
+  await withUpstream((req, res) => {
+    const next = Math.floor(sinceOf(req.url) / 1000) + 1
+    res.end([epLine(next, next * 1000), doneLine(next * 1000, next < last)].join('\n'))
+  }, async ({ srv }) => {
+    const first = await srv.syncDelta({ maxPages: 3 })
+    assert.deepEqual([first.synced, first.moreWaiting], [3, true])
+    const second = await srv.syncDelta({ maxPages: 3 })
+    assert.equal(second.skipped, undefined, 'the next look is not turned away as already done')
+    assert.equal((await srv.syncDelta({ maxPages: 3 })).moreWaiting, false)
+    assert.ok(srv.readCached(7, last))
+    assert.equal((await srv.syncDelta()).skipped, 'fresh')
+  })
+})
+
+await check('a refused private address is reported, and local results are still served', async () => {
+  await withUpstream((req, res) => { res.statusCode = 404; res.end() }, async ({ srv, base }) => {
+    srv.writeCached(7, 1, listOf('kept'))
+    const sync = await srv.syncDelta()
+    assert.equal(sync.ok, false)
+    assert.match(srv.getStatus().deltaSync.lastError, /did not accept this address/)
+    const res = await fetch(`${base}/anime/anilist/7/1.rank.json?cachedOnly=1`)
+    assert.equal(res.status, 200)
+    assert.equal(srv.getStatus().upstream.status, 'refused')
+  })
+  // An index that simply has no such episode says so in JSON: that is no refusal.
+  await withUpstream((req, res) => { res.statusCode = 404; res.setHeader('content-type', 'application/json'); res.end('{"error":"not found"}') }, async ({ srv, base }) => {
+    await fetch(`${base}/anime/anilist/7/1.rank.json?cachedOnly=1`)
+    assert.equal(srv.getStatus().upstream.status, 'ok')
+    assert.equal((await srv.syncDelta()).skipped, 'unsupported')
+  })
+})
+
+await check('episodes saved in the same millisecond all reach the other side', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-ties-'))
+  const srv = createEmbeddedLocalIndexServer({ dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), port: await freePort(), autoCatchup: false })
+  try {
+    const { localUrl } = await srv.start()
+    for (const ep of [1, 2, 3, 4]) {
+      srv.writeCached(7, ep, listOf(`ep ${ep}`))
+      const at = new Date(ep === 1 ? 1_700_000_000_000 : 1_700_000_005_000)
+      fs.utimesSync(path.join(tmp, 'cache', 'anilist', '7', `${ep}.rank.json.gz`), at, at)
+    }
+    const got = []
+    let since = 0
+    for (let page = 0; page < 5; page++) {
+      const lines = (await (await fetch(`${localUrl}/sync/delta.ndjson?since=${since}&limit=2`)).text()).trim().split('\n').map((l) => JSON.parse(l))
+      got.push(...lines.filter((l) => l.type === 'ep').map((l) => l.ep))
+      const done = lines.at(-1)
+      since = done.nextSince
+      if (!done.hasMore) break
+    }
+    assert.deepEqual(got.sort(), [1, 2, 3, 4])
+  } finally {
+    await srv.destroy()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+await check('the old index answers while a new one downloads, and survives a broken download', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-swap-'))
+  const row = { btih: 'b'.repeat(40), name: '[Group] Show - 01 [1080p].mkv', seeders: 5 }
+  const seed = makeSeedTarZst([{ id: 7, ep: 1, anilistId: 7, episode: 1, rows: [row], answer: { pick: { ranked: [], winner: { hash: row.btih } } } }])
+  let mode = 'good'
+  let release = null
+  const host = http.createServer((req, res) => {
+    if (mode === 'good') return res.end(seed)
+    res.setHeader('content-length', seed.length)
+    res.write(seed.subarray(0, 40))
+    release = () => { if (mode === 'cut') res.destroy(); else res.end(Buffer.alloc(seed.length - 40, 7)) }
+  })
+  await new Promise((resolve) => host.listen(0, '127.0.0.1', resolve))
+  const seedUrl = `http://127.0.0.1:${host.address().port}/seed.tar.zst`
+  const srv = createEmbeddedLocalIndexServer({ dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), port: await freePort(), autoCatchup: false })
+  try {
+    await srv.start()
+    await srv.downloadAndImportSeed({ seedUrl })
+    assert.equal(srv.getStatus().seedReady, true)
+    for (const broken of ['cut', 'damaged']) {
+      mode = broken
+      release = null
+      const job = srv.downloadAndImportSeed({ seedUrl, force: true }).then(() => 'done', () => 'failed')
+      while (!release) await new Promise((r) => setTimeout(r, 5))
+      assert.equal(srv.getStatus().seedReady, true, 'ready during the download')
+      assert.ok(srv.readCached(7, 1), 'and answering')
+      release()
+      assert.equal(await job, 'failed', broken)
+      assert.ok(srv.getStatus().seedReady && srv.readCached(7, 1), `the old index is untouched after a ${broken} download`)
+      assert.deepEqual(fs.readdirSync(path.join(tmp, 'seed')).filter((n) => n.startsWith('.seed-stage-')), [], 'nothing is left behind')
+    }
+  } finally {
+    await srv.destroy()
+    host.closeAllConnections?.()
+    await new Promise((resolve) => host.close(resolve))
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
 console.log(`localIndex.selftest: ${passed}/${passed} passed`)

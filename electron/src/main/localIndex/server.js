@@ -295,6 +295,22 @@ export function createEmbeddedLocalIndexServer (opts) {
     }
   }
 
+  /**
+   * The index answers a missing episode with JSON; the gate in front of it answers a wrong private address with a bare 404.
+   * Without this the app took a changed address for "nothing found" and quietly served ever older data.
+   */
+  function isRefusedAddress (res) {
+    return res?.status === 401 || res?.status === 403 ||
+      (res?.status === 404 && !/\bjson\b/i.test(String(res.headers?.get?.('content-type') || '')))
+  }
+
+  function markUpstreamRefused () {
+    upstreamDownUntil = nowFn() + upstreamCooldownMs
+    upstreamStatus = 'refused'
+    emitStatus()
+    return { ok: false, degraded: true, refused: true }
+  }
+
   function hasActiveUpstream () {
     return Boolean(upstreamUrl && !isSelfUpstream(upstreamUrl))
   }
@@ -413,7 +429,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       upstream: {
         configured: hasActiveUpstream(),
         host: getUpstreamHost(),
-        status: !hasActiveUpstream() ? 'off' : (nowFn() < upstreamDownUntil ? 'degraded' : upstreamStatus),
+        status: !hasActiveUpstream() ? 'off' : (upstreamStatus !== 'refused' && nowFn() < upstreamDownUntil ? 'degraded' : upstreamStatus),
         degradedUntil: upstreamDownUntil > nowFn() ? new Date(upstreamDownUntil).toISOString() : null
       },
       deltaSync: {
@@ -449,7 +465,10 @@ export function createEmbeddedLocalIndexServer (opts) {
       try {
         const gz = fs.readFileSync(file)
         const json = zlib.gunzipSync(gz).toString('utf8')
-        const entry = { json, gz, builtAt: fs.statSync(file).mtime.toISOString(), cacheSource: 'hit' }
+        // The file's own time is when it was saved here; a list taken from another index can have been built long before.
+        const savedMs = fs.statSync(file).mtimeMs
+        const builtMs = Date.parse(String(JSON.parse(json)?.builtAt || ''))
+        const entry = { json, gz, builtAt: new Date(builtMs > 0 ? Math.min(builtMs, savedMs) : savedMs).toISOString(), cacheSource: 'hit' }
         mem.set(key, entry)
         if (mem.size > 500) mem.delete(mem.keys().next().value)
         stats.diskHits++
@@ -473,12 +492,17 @@ export function createEmbeddedLocalIndexServer (opts) {
     return null
   }
 
-  function writeCached (id, ep, payload) {
+  /**
+   * @param {{ fromUpstream?: boolean }} [o] `fromUpstream`: the list was built elsewhere, so it keeps the time it was built
+   *   there. Stamping it with the download time made week-old lists count as fresh once the upstream was gone.
+   */
+  function writeCached (id, ep, payload, { fromUpstream = false } = {}) {
+    const upstreamBuiltMs = fromUpstream ? Date.parse(String(payload?.builtAt || '')) : NaN
     const wrapped = {
       ...payload,
       anilistId: id,
       episode: ep,
-      builtAt: new Date(nowFn()).toISOString()
+      builtAt: new Date(upstreamBuiltMs > 0 ? Math.min(upstreamBuiltMs, nowFn()) : nowFn()).toISOString()
     }
     const json = JSON.stringify(wrapped)
     const gz = zlib.gzipSync(Buffer.from(json, 'utf8'))
@@ -855,7 +879,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (body && body.sections && typeof body.sections === 'object') {
           upstreamDownUntil = 0
           upstreamStatus = 'ok'
-          const saved = writeCached(id, ep, body)
+          const saved = writeCached(id, ep, body, { fromUpstream: true })
           return {
             ok: true,
             entry: { ...saved, cacheSource: 'upstream' },
@@ -864,6 +888,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         }
         return { ok: false, miss: true }
       }
+      if (isRefusedAddress(res)) return markUpstreamRefused()
       if (res.status === 404) {
         upstreamDownUntil = 0
         upstreamStatus = 'ok'
@@ -900,11 +925,12 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (body && body.sections && typeof body.sections === 'object') {
           upstreamDownUntil = 0
           upstreamStatus = 'ok'
-          const saved = writeCached(id, ep, body)
+          const saved = writeCached(id, ep, body, { fromUpstream: true })
           return { ok: true, entry: { ...saved, cacheSource: 'upstream' } }
         }
         return { ok: false, miss: true }
       }
+      if (isRefusedAddress(res)) return markUpstreamRefused()
       if (res.status === 404) {
         upstreamDownUntil = 0
         upstreamStatus = 'ok'
@@ -942,6 +968,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     emitStatus()
     let synced = 0
     let pages = 0
+    let moreWaiting = false
     try {
       let cursor = Math.max(0, Number(deltaSyncState.cursorMs) || 0)
       const safeLimit = Math.max(1, Math.min(500, Number(limit) || 250))
@@ -953,6 +980,10 @@ export function createEmbeddedLocalIndexServer (opts) {
           signal: AbortSignal.timeout(30_000)
         })
         if (!res.ok) {
+          if (isRefusedAddress(res)) {
+            markUpstreamRefused()
+            throw new Error('The index server did not accept this address')
+          }
           if (res.status === 404) {
             // Older upstream server without /sync/delta.ndjson support; stay quiet and wait for next cycle.
             deltaSyncState.lastSyncAt = nowFn()
@@ -967,24 +998,26 @@ export function createEmbeddedLocalIndexServer (opts) {
         const text = await res.text()
         pages++
         let hasMore = false
+        let complete = false
+        let broken = false
         let nextSince = cursor
-        let pageItems = 0
         for (const rawLine of text.split('\n')) {
           const line = rawLine.trim()
           if (!line) continue
           let msg
-          try { msg = JSON.parse(line) } catch { continue }
+          // A line that cannot be read is where the download broke off: nothing after it is counted as received.
+          try { msg = JSON.parse(line) } catch { broken = true; break }
           if (msg?.type === 'ep') {
             const id = Number(msg.id)
             const ep = Number(msg.ep)
             const mt = Number(msg.mtimeMs) || 0
             if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(ep) && ep > 0 && msg.payload?.sections && typeof msg.payload.sections === 'object') {
-              writeCached(id, ep, msg.payload)
+              writeCached(id, ep, msg.payload, { fromUpstream: true })
               synced++
-              pageItems++
               if (mt > nextSince) nextSince = mt
             }
           } else if (msg?.type === 'done') {
+            complete = true
             hasMore = msg.hasMore === true
             const ns = Number(msg.nextSince) || 0
             if (ns > nextSince) nextSince = ns
@@ -995,21 +1028,26 @@ export function createEmbeddedLocalIndexServer (opts) {
           deltaSyncState.cursorMs = cursor
           deltaSyncState.upstreamHost = curHost
           saveDeltaSyncState(deltaSyncState)
+        } else if (hasMore) {
+          throw new Error('Upstream delta did not advance')
         }
-        if (!hasMore || pageItems === 0) break
+        if (broken || !complete) throw new Error('Upstream delta was cut short')
+        moreWaiting = hasMore
+        if (!hasMore) break
         if (yieldMs > 0) await new Promise((r) => setTimeout(r, Math.min(yieldMs, 150)))
       }
 
       upstreamDownUntil = 0
       upstreamStatus = 'ok'
-      deltaSyncState.lastSyncAt = nowFn()
+      // With pages still waiting the day is not done: the next hourly look goes on from the saved cursor.
+      if (!moreWaiting) deltaSyncState.lastSyncAt = nowFn()
       deltaSyncState.lastCount = synced
       deltaSyncState.totalSynced += synced
       deltaSyncState.lastError = null
       deltaSyncState.upstreamHost = curHost
       saveDeltaSyncState(deltaSyncState)
       if (synced > 0) log(`additive delta sync complete: +${synced} episodes (${pages} page${pages === 1 ? '' : 's'})`)
-      return { ok: true, synced, pages, cursorMs: deltaSyncState.cursorMs }
+      return { ok: true, synced, pages, moreWaiting, cursorMs: deltaSyncState.cursorMs }
     } catch (err) {
       deltaSyncState.lastError = String(err?.message || err)
       saveDeltaSyncState(deltaSyncState)
@@ -1201,17 +1239,20 @@ export function createEmbeddedLocalIndexServer (opts) {
           }
         }
         items.sort((a, b) => (a.mtimeMs - b.mtimeMs) || (a.id - b.id) || (a.ep - b.ep))
-        const hasMore = items.length > limit
-        const batch = items.slice(0, limit)
+        // The cursor is a time, so files that share the last one belong to the same page: the next page asks for later ones only.
+        let end = Math.min(limit, items.length)
+        while (end > 0 && end < items.length && items[end].mtimeMs === items[end - 1].mtimeMs) end++
+        const hasMore = items.length > end
+        const batch = items.slice(0, end)
         const lines = []
         let nextSince = since
         for (const it of batch) {
+          if (it.mtimeMs > nextSince) nextSince = it.mtimeMs // an unreadable file is passed over, never waited on
           try {
             const raw = zlib.gunzipSync(fs.readFileSync(it.file)).toString('utf8')
             const payload = JSON.parse(raw)
             if (!payload || !payload.sections) continue
             lines.push(JSON.stringify({ type: 'ep', id: it.id, ep: it.ep, mtimeMs: it.mtimeMs, payload }))
-            if (it.mtimeMs > nextSince) nextSince = it.mtimeMs
           } catch {}
         }
         lines.push(JSON.stringify({
@@ -1366,7 +1407,7 @@ export function createEmbeddedLocalIndexServer (opts) {
                     const msg = JSON.parse(line)
                     if (msg?.type === 'done' && msg.list?.sections) {
                       gotDone = true
-                      writeCached(id, ep, msg.list)
+                      writeCached(id, ep, msg.list, { fromUpstream: true })
                     }
                     writeLine(msg)
                   } catch {}
@@ -1378,7 +1419,7 @@ export function createEmbeddedLocalIndexServer (opts) {
                   const msg = JSON.parse(tail)
                   if (msg?.type === 'done' && msg.list?.sections) {
                     gotDone = true
-                    writeCached(id, ep, msg.list)
+                    writeCached(id, ep, msg.list, { fromUpstream: true })
                   }
                   writeLine(msg)
                 } catch {}
@@ -1573,8 +1614,6 @@ export function createEmbeddedLocalIndexServer (opts) {
         throw new Error('The extension manifest does not provide a downloadable index snapshot.')
       }
 
-      // Close open seed file handle before replacing episode-answers.jsonl (avoids Windows EPERM).
-      seedStore.close()
       const res = await importSeed({
         seedUrl: resolvedSeedUrl,
         seedMetaUrl: resolvedMetaUrl,
@@ -1583,6 +1622,8 @@ export function createEmbeddedLocalIndexServer (opts) {
         fetchImpl,
         signal: importAbort.signal,
         onProgress: report,
+        // Windows cannot replace a file that is open. Closed only now, so the old index answers during the whole download.
+        beforeReplace: () => seedStore.close(),
         log
       })
       seedStore.reload()
