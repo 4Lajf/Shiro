@@ -355,6 +355,31 @@ assert.match(searchSrc, /torboxCheckCached/, 'ReleaseSearch batch-checks TorBox 
 const playerSrc = read('common/routes/player/PlayerPage.svelte')
 assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buffer ready immediately')
 
+// A file that appears while the download runs is kept, and two downloads never write one file.
+{
+  const dir = mkdtempSync(join(tmpdir(), 'shiru-torbox-race-'))
+  try {
+    const destPath = join(dir, 'Ep01.mkv')
+    let letGo
+    const held = new Promise((resolve) => { letGo = resolve })
+    const client = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async () => { await held; return new Response('from torbox') } })
+    const get = (path) => client.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: path, streams: 1 })
+    const first = get(destPath).then(() => 'written', (err) => err.message)
+    assert.match(await get(join(dir, 'EP01.mkv')).catch((err) => err.message), /Another TorBox download/)
+    writeFileSync(destPath, 'the viewer\'s own file')
+    letGo()
+    assert.match(await first, /already at this place/)
+    assert.equal(readFileSync(destPath, 'utf8'), 'the viewer\'s own file')
+    assert.equal(existsSync(`${destPath}.shiru-tb.part`), false)
+    rmSync(destPath)
+    await get(destPath)
+    assert.equal(readFileSync(destPath, 'utf8'), 'from torbox', 'the place is free again afterwards')
+    assert.equal(existsSync(`${destPath}.shiru-tb.part`), false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 // A TorBox release follows the same write rules as a torrent.
 {
   const dir = mkdtempSync(join(tmpdir(), 'shiru-torbox-places-'))

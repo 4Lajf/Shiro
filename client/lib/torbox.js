@@ -1,5 +1,5 @@
 import { createWriteStream, existsSync } from 'node:fs'
-import { mkdir, open, rename, unlink } from 'node:fs/promises'
+import { link, mkdir, open, rename, unlink } from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
 import { diskPath } from './torrentFiles.js'
 import { refusedWritePlaces } from './writePlaces.js'
@@ -495,6 +495,17 @@ export class TorBoxClient {
     signal,
     onProgress
   }) {
+    const place = destPath.toLowerCase()
+    if (placesInUse.has(place)) throw new Error('Another TorBox download is writing this file')
+    placesInUse.add(place)
+    try {
+      return await this.#writeFile({ getUrl, destPath, totalSize, streams, signal, onProgress })
+    } finally {
+      placesInUse.delete(place)
+    }
+  }
+
+  async #writeFile ({ getUrl, destPath, totalSize, streams, signal, onProgress }) {
     let url = await getUrl(false)
     if (!url) throw new Error('Could not obtain TorBox download URL')
 
@@ -639,7 +650,7 @@ export class TorBoxClient {
         }
       }
 
-      await rename(partPath, destPath)
+      await publishWithoutReplacing(partPath, destPath)
       emitProgress(true)
       return { destPath, bytes: downloaded }
     } catch (err) {
@@ -647,6 +658,23 @@ export class TorBoxClient {
       throw err
     }
   }
+}
+
+/** Places a TorBox download is writing right now, folded. */
+const placesInUse = new Set()
+
+/**
+ * Gives a finished download its name. Unlike a rename, a hard link never replaces a file that appeared there meanwhile; a disk
+ * without hard links (exFAT, some phones) gets a last look and a rename.
+ */
+async function publishWithoutReplacing (partPath, destPath) {
+  try {
+    await link(partPath, destPath)
+  } catch (err) {
+    if (err?.code === 'EEXIST' || existsSync(destPath)) throw new Error('A file is already at this place')
+    return rename(partPath, destPath)
+  }
+  await unlink(partPath).catch(() => {})
 }
 
 /**

@@ -67,7 +67,8 @@ function copy (value, onSecret, onText, extraSecretKeys = null, path = []) {
   const extKey = path.length === 3 && path[0] === 'extensionsNew' && path[2] === 'settings' ? path[1] : null
   const out = {}
   for (const [key, entry] of Object.entries(value)) {
-    if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || isPrivateAddress(entry, path)) onSecret(out, key, entry)
+    if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)) onSecret(out, key, entry, false)
+    else if (isPrivateAddress(entry, path)) onSecret(out, key, entry, true)
     else out[key] = copy(entry, onSecret, onText, extraSecretKeys, [...path, key])
   }
   return out
@@ -80,7 +81,8 @@ function copy (value, onSecret, onText, extraSecretKeys = null, path = []) {
 export function hideSecrets (settings, extraSecretKeys = null) {
   return copy(
     settings,
-    (out, key, entry) => { out[key] = hasUrlPathKey(entry) ? hideUrlPathKeys(entry) : (isSet(entry) ? '(hidden)' : entry) },
+    // Of a private address the server stays readable; a field that is a secret by name shows nothing at all.
+    (out, key, entry, isAddress) => { out[key] = isAddress ? hideUrlPathKeys(scrubUrlText(entry, '(hidden)')) : (isSet(entry) ? '(hidden)' : entry) },
     (text) => hideUrlPathKeys(scrubUrlText(text, '(hidden)')),
     extraSecretKeys
   )

@@ -153,6 +153,9 @@ const withIndex = {
 const report = JSON.stringify(hideSecrets(withIndex))
 assert.equal(report.includes(KEY) || report.includes('0f1e2d3c0f1e') || report.includes('a1b2c3d4a1b2'), false, report)
 assert.ok(report.includes('https://index.example.org/(hidden)'), 'a report still shows which server is used')
+const mixed = hideSecrets({ extensionsNew: { finder: { settings: { token: privateUrl, indexUrl: `https://me:PASS-word@index.example.org/${KEY}?apikey=QUERY-key` } } } }).extensionsNew.finder.settings
+assert.equal(mixed.token, '(hidden)', 'a field that is a secret by name shows nothing, not even a server')
+assert.equal(/PASS-word|QUERY-key/.test(mixed.indexUrl) || mixed.indexUrl.includes(KEY), false, mixed.indexUrl)
 const indexBackup = withoutSecrets(withIndex)
 assert.equal(JSON.stringify(indexBackup).includes(KEY), false)
 assert.equal(indexBackup.extensionsNew.finder.settings.sourcesUrl, 'https://files.example/api/filesystem/qkW71xWE/sources.json')
