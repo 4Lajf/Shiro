@@ -927,10 +927,24 @@ await check('a sync cut short keeps what arrived and is tried again within the h
       cut = false
       const second = await srv.syncDelta()
       assert.deepEqual([second.ok, second.synced], [true, 1])
-      assert.equal(sinceOf(asked.at(-1)), 2000, 'it goes on from the last episode that arrived')
+      assert.equal(sinceOf(asked.at(-1)), 1999, 'it goes on from the last episode that arrived, asking for its moment again')
       assert.ok(srv.readCached(7, 3), 'the episode the cut lost is there')
     })
   }
+})
+
+await check('a sync cut between two episodes saved in the same millisecond loses neither', async () => {
+  const all = [[1, 1000], [2, 2000], [3, 2000]]
+  let cut = true
+  await withUpstream((req, res) => {
+    const lines = all.filter(([, at]) => at > sinceOf(req.url)).map(([ep, at]) => epLine(ep, at))
+    res.end((cut ? lines.slice(0, 2) : [...lines, doneLine(2000, false)]).join('\n'))
+  }, async ({ srv }) => {
+    assert.equal((await srv.syncDelta()).ok, false)
+    cut = false
+    assert.equal((await srv.syncDelta()).ok, true)
+    assert.ok(srv.readCached(7, 2) && srv.readCached(7, 3))
+  })
 })
 
 await check('a very old index catches up over several looks instead of stopping for a day', async () => {
@@ -946,6 +960,8 @@ await check('a very old index catches up over several looks instead of stopping 
     assert.equal((await srv.syncDelta({ maxPages: 3 })).moreWaiting, false)
     assert.ok(srv.readCached(7, last))
     assert.equal((await srv.syncDelta()).skipped, 'fresh')
+    // Asked for by hand on a day already done: what is left over is not put off to the next day either.
+    assert.equal((await srv.syncDelta({ force: true })).ok, true)
   })
 })
 
@@ -959,6 +975,32 @@ await check('a refused private address is reported, and local results are still 
     assert.equal(res.status, 200)
     assert.equal(srv.getStatus().upstream.status, 'refused')
   })
+  // A refusal does not pass like an outage: an airing show's old list is still renewed on this device, by either way of asking.
+  const old = () => listOf('old', new Date(Date.now() - 5 * 86400_000).toISOString())
+  for (const ask of [
+    (base) => fetch(`${base}/anime/anilist/7/1.rank.json?status=RELEASING`),
+    (base) => fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1, mediaStatus: 'RELEASING' }) })
+  ]) {
+    let rebuilt = 0
+    const events = []
+    await withUpstream((req, res) => { res.statusCode = 404; res.end() }, async ({ srv, base }) => {
+      srv.writeCached(7, 1, old(), { fromUpstream: true })
+      await (await ask(base)).text()
+      for (let i = 0; i < 100 && !rebuilt; i++) await new Promise((r) => setTimeout(r, 10))
+      assert.equal(rebuilt, 1, 'the old list is renewed')
+      assert.equal(srv.getStatus().upstream.status, 'refused')
+      assert.ok(events.includes('refused'), 'and the screen is told')
+    }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => { rebuilt++; return listOf('new') }, onStatusChange: (st) => events.push(st.upstream.status) })
+  }
+  // The address works again: the screen hears that too.
+  let refuse = true
+  const heard = []
+  await withUpstream((req, res) => { if (refuse) { res.statusCode = 404; return res.end() } res.end(doneLine(0, false)) }, async ({ srv }) => {
+    await srv.syncDelta()
+    refuse = false
+    await srv.syncDelta({ force: true })
+    assert.equal(heard.at(-1), 'ok')
+  }, { onStatusChange: (st) => heard.push(st.upstream.status) })
   // An index that simply has no such episode says so in JSON: that is no refusal.
   await withUpstream((req, res) => { res.statusCode = 404; res.setHeader('content-type', 'application/json'); res.end('{"error":"not found"}') }, async ({ srv, base }) => {
     await fetch(`${base}/anime/anilist/7/1.rank.json?cachedOnly=1`)

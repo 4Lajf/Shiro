@@ -304,6 +304,18 @@ export function createEmbeddedLocalIndexServer (opts) {
       (res?.status === 404 && !/\bjson\b/i.test(String(res.headers?.get?.('content-type') || '')))
   }
 
+  function markUpstreamOk () {
+    upstreamDownUntil = 0
+    if (upstreamStatus === 'ok') return
+    upstreamStatus = 'ok'
+    emitStatus()
+  }
+
+  /** The server is down for a while. A refused address is no outage: it does not pass, so the local lists must keep renewing. */
+  function inOutage () {
+    return hasActiveUpstream() && upstreamStatus !== 'refused' && nowFn() < upstreamDownUntil
+  }
+
   function markUpstreamRefused () {
     upstreamDownUntil = nowFn() + upstreamCooldownMs
     upstreamStatus = 'refused'
@@ -877,8 +889,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       if (res.ok) {
         const body = await res.json()
         if (body && body.sections && typeof body.sections === 'object') {
-          upstreamDownUntil = 0
-          upstreamStatus = 'ok'
+          markUpstreamOk()
           const saved = writeCached(id, ep, body, { fromUpstream: true })
           return {
             ok: true,
@@ -890,8 +901,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       }
       if (isRefusedAddress(res)) return markUpstreamRefused()
       if (res.status === 404) {
-        upstreamDownUntil = 0
-        upstreamStatus = 'ok'
+        markUpstreamOk()
         return { ok: false, miss: true }
       }
       if (res.status >= 500 || res.status === 429) {
@@ -923,8 +933,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       if (res.ok) {
         const body = await res.json()
         if (body && body.sections && typeof body.sections === 'object') {
-          upstreamDownUntil = 0
-          upstreamStatus = 'ok'
+          markUpstreamOk()
           const saved = writeCached(id, ep, body, { fromUpstream: true })
           return { ok: true, entry: { ...saved, cacheSource: 'upstream' } }
         }
@@ -932,8 +941,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       }
       if (isRefusedAddress(res)) return markUpstreamRefused()
       if (res.status === 404) {
-        upstreamDownUntil = 0
-        upstreamStatus = 'ok'
+        markUpstreamOk()
         return { ok: false, miss: true }
       }
       if (res.status >= 500 || res.status === 429) {
@@ -1023,6 +1031,8 @@ export function createEmbeddedLocalIndexServer (opts) {
             if (ns > nextSince) nextSince = ns
           }
         }
+        // The cursor is a time and episodes can share one, so after a break the last time is asked for again.
+        if (broken || !complete) nextSince = Math.max(cursor, nextSince - 1)
         if (nextSince > cursor) {
           cursor = nextSince
           deltaSyncState.cursorMs = cursor
@@ -1037,10 +1047,9 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (yieldMs > 0) await new Promise((r) => setTimeout(r, Math.min(yieldMs, 150)))
       }
 
-      upstreamDownUntil = 0
-      upstreamStatus = 'ok'
+      markUpstreamOk()
       // With pages still waiting the day is not done: the next hourly look goes on from the saved cursor.
-      if (!moreWaiting) deltaSyncState.lastSyncAt = nowFn()
+      deltaSyncState.lastSyncAt = moreWaiting ? 0 : nowFn()
       deltaSyncState.lastCount = synced
       deltaSyncState.totalSynced += synced
       deltaSyncState.lastError = null
@@ -1310,7 +1319,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           const cached = readCached(id, ep, resolution)
           if (cached) {
             const ageSec = Math.round(entryAgeMs(cached) / 1000)
-            const emergency = Boolean(upstreamResult?.degraded)
+            const emergency = Boolean(upstreamResult?.degraded) && inOutage()
             const stale = emergency ? false : isEntryStale(cached, mediaStatus)
             if (stale && !cachedOnly && url.searchParams.get('noRevalidate') !== '1') {
               enqueue(id, ep, { fresh: true })
@@ -1388,8 +1397,7 @@ export function createEmbeddedLocalIndexServer (opts) {
               signal: AbortSignal.timeout(streamTimeoutMs)
             })
             if (upRes.ok && upRes.body) {
-              upstreamDownUntil = 0
-              upstreamStatus = 'ok'
+              markUpstreamOk()
               const reader = upRes.body.getReader()
               const dec = new TextDecoder()
               let buf = ''
@@ -1425,6 +1433,8 @@ export function createEmbeddedLocalIndexServer (opts) {
                 } catch {}
               }
               if (gotDone) return res.end()
+            } else if (isRefusedAddress(upRes)) {
+              markUpstreamRefused()
             } else if (upRes.status >= 500 || upRes.status === 429) {
               upstreamDownUntil = nowFn() + upstreamCooldownMs
               upstreamStatus = 'degraded'
@@ -1447,7 +1457,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             cachedList = null
           }
           if (cached && cachedList) {
-            const emergency = hasActiveUpstream() && nowFn() < upstreamDownUntil
+            const emergency = inOutage()
             const stale = !emergency && swr && typeof opts.buildMiss === 'function' && isEntryStale(cached, mediaStatus)
             if (!stale) {
               writeLine({ type: 'done', list: cachedList })
@@ -1506,7 +1516,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           if (up.ok && up.entry) return sendCached(req, res, up.entry, { 'x-local-stale': '0' })
         }
         if (localHit) {
-          const emergency = hasActiveUpstream() && nowFn() < upstreamDownUntil
+          const emergency = inOutage()
           const stale = emergency ? false : isEntryStale(localHit, mediaStatus)
           if (stale) enqueue(id, ep, { fresh: true })
           const served = emergency ? { ...localHit, cacheSource: 'emergency-fallback' } : localHit

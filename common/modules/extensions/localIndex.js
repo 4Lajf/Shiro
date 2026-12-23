@@ -564,7 +564,9 @@ export async function initLocalIndexBridge () {
 
     watchMissingIndex({
       network: networkStatus,
-      isMissing: () => !localIndexStatus.value?.seedReady && !localIndexStatus.value?.seedImporting,
+      isReady: () => Boolean(localIndexStatus.value?.seedReady) || shouldUsePairedRemoteIndex(),
+      isBusy: () => Boolean(localIndexStatus.value?.seedImporting),
+      hasFailed: () => Boolean(localIndexStatus.value?.lastError),
       download: ({ networkBack }) => {
         if (networkBack) lastAutoSeedFailureAt.clear()
         const available = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
