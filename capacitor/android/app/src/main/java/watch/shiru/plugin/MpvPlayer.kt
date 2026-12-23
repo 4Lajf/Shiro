@@ -203,8 +203,8 @@ class MpvPlayer : Plugin(), MPV.EventObserver {
             "sub-ass-override", "video-aspect-override", "panscan",
             "ab-loop-a", "ab-loop-b", "deband"
         )
-        /** Settings that need intermediate textures; ignored where film is drawn straight to the screen. */
-        private val PICTURE_FILTERS = setOf("shiru-shader-preset", "shiru-tone-mapping", "deband")
+        /** Settings that need intermediate textures or a hardware decoder; ignored where film is drawn straight to the screen. */
+        private val PICTURE_FILTERS = setOf("shiru-shader-preset", "shiru-tone-mapping", "deband", "shiru-hwdec-mode")
         private val ALLOWED_GET_PROPERTIES = ALLOWED_SET_PROPERTIES + setOf(
             "track-list", "chapter-list", "duration", "time-pos", "eof-reached",
             "video-params", "demuxer-cache-duration", "estimated-vf-fps", "container-fps"
@@ -2458,7 +2458,7 @@ vec4 hook() {
     }
 
     private fun buildShaderInventory(): JSObject {
-        ensureBundledAnime4K()
+        if (!drawsStraightToScreen()) ensureBundledAnime4K()
         val a4kDir = shaderAnime4kDir()
         val customDir = shaderCustomDir()
         val a4kList = (a4kDir.listFiles() ?: emptyArray())

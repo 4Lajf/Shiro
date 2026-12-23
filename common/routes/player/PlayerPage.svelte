@@ -4709,7 +4709,7 @@
               <Sparkles size='1.3rem' /><span>{compareOriginalShader ? 'Orig' : getShaderPreset($settings.playerShaderPreset).shortLabel}</span>
             </button>
           {/if}
-          {#if ($settings.playerHwdecMode || 'auto') === 'software'}
+          {#if pictureFiltersSupported && ($settings.playerHwdecMode || 'auto') === 'software'}
             <button data-focus-tier='pill' type='button' class='status-pill native-top-chip' title='Software decoding' on:click={() => { $settings.playerHwdecMode = 'auto'; showGestureOsd('Decoding: Auto (Hardware)') }}>
               <Cpu size='1.3rem' /><span>SW</span>
             </button>
@@ -4999,7 +4999,7 @@
               <Sparkles size='1.25rem' /><span>{compareOriginalShader ? 'Orig' : getShaderPreset($settings.playerShaderPreset).shortLabel}</span>
             </button>
           {/if}
-          {#if ($settings.playerHwdecMode || 'auto') === 'software'}
+          {#if pictureFiltersSupported && ($settings.playerHwdecMode || 'auto') === 'software'}
             <button data-focus-tier='pill' type='button' class='status-pill' title='Software decoding' on:click={() => { $settings.playerHwdecMode = 'auto'; showGestureOsd('Decoding: Auto (Hardware)') }}>
               <Cpu size='1.25rem' /><span>SW</span>
             </button>
