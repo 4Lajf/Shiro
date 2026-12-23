@@ -151,6 +151,12 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
     assert.equal(shown.includes(key) || shown.includes('OWN-passkey-1'), false, shown)
     assert.ok(shown.includes('a'.repeat(40)) && shown.includes('&dn=Show') && shown.endsWith('&xl=7'), 'the rest of the link stays readable')
   }
+  const escaped = `https://index.example.org/${key}/health.json`
+  for (const written of [encodeURIComponent(escaped), encodeURIComponent(encodeURIComponent(escaped)), escaped.replaceAll('/', '\\/')]) {
+    const shown = hideTokens(`proxy ?u=${written} failed`)
+    assert.equal(shown.includes(key), false, shown)
+    assert.ok(shown.includes('health.json'), 'the rest of the address stays readable')
+  }
   // Keys as they are really made: none of many slips through, however its dashes fall.
   let missed = 0
   for (let i = 0; i < 20_000; i++) {
@@ -161,7 +167,8 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
   for (const line of [
     'https://myanimelist.net/anime/52991/Sousou_no_Frieren_Beyond_Journeys_End_2nd_Season',
     'https://example.org/re-zero-kara-hajimeru-isekai-seikatsu-3rd-season-part-2/watch',
-    `https://cache.example/torrent/${'a1b2c3d4e5'.repeat(4)}`
+    `https://cache.example/torrent/${'a1b2c3d4e5'.repeat(4)}`,
+    `https://gist.githubusercontent.com/someone/${'0f1e2d3c'.repeat(4)}/raw/index.json`
   ]) assert.equal(hideTokens(line), line)
 })
 

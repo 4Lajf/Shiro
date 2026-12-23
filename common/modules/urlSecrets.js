@@ -3,8 +3,11 @@
  * `/<passkey>/announce`, the paired PC's `/remote/v1/index/<key>`). Whoever sees such an address can use it, so it is
  * treated like a password wherever settings or log lines leave the app. Pure, no imports.
  */
-const LINK = /(?:https?|wss?|udp):\/\/[^\s"'<>`]+/gi
-const SEGMENT = /\/([A-Za-z0-9_-]{32,})(?![A-Za-z0-9_-])/g
+// An address inside another one is percent-encoded (once or more), and JSON may write its slashes as "\/".
+const LINK = /(?:https?|wss?|udp)(?::|%(?:25)*3A)(?:\\?\/|%(?:25)*2F){2}[^\s"'<>`]+/gi
+const SEGMENT = /(\/|%(?:25)*2F)([A-Za-z0-9_-]{32,})(?![A-Za-z0-9_-])/gi
+// The id of a gist names a public page, it opens nothing else; extensions are installed from there.
+const PUBLIC_IDS = /^https?:\/\/gist\.github(?:usercontent)?\.com\//i
 
 /**
  * Random keys mix letters, digits and capitals all along; titles in an address are words split by dashes. A plain 40-digit hash is
@@ -21,7 +24,7 @@ function looksLikeKey (segment) {
  * @param {string} [put] what stands in place of the key
  */
 export function hideUrlPathKeys (text, put = '(hidden)') {
-  return text.replace(LINK, (url) => url.replace(SEGMENT, (all, segment) => (looksLikeKey(segment) ? `/${put}` : all)))
+  return text.replace(LINK, (url) => (PUBLIC_IDS.test(url) ? url : url.replace(SEGMENT, (all, slash, segment) => (looksLikeKey(segment) ? slash + put : all))))
 }
 
 /** @param {unknown} value */
