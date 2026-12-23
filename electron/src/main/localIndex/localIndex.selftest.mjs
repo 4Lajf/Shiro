@@ -1021,22 +1021,54 @@ await check('a list this device built later than the server is not replaced by t
   })
 })
 
-await check('new episodes are looked for on this device once the server refuses its address, and only then', async () => {
+await check('opening an episode never puts an older list of the server over a newer one built here', async () => {
+  const older = { ...listOf('from the server'), builtAt: new Date(Date.now() - 7 * 86400_000).toISOString() }
+  const answer = (req, res) => {
+    res.setHeader('content-type', 'application/json')
+    res.end(req.url.startsWith('/private-path/rank/stream') ? JSON.stringify({ type: 'done', list: older }) + '\n' : JSON.stringify(older))
+  }
+  const ask = (path) => (base) => fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1 }) })
+  for (const open of [(base) => fetch(`${base}/anime/anilist/7/1.rank.json`), ask('/rank'), ask('/rank/stream')]) {
+    await withUpstream(answer, async ({ srv, base }) => {
+      srv.writeCached(7, 1, listOf('built here'))
+      const shown = await (await open(base)).text()
+      assert.ok(shown.includes('built here') && !shown.includes('from the server'), shown.slice(0, 200))
+      assert.ok(srv.readCached(7, 1).json.includes('built here'))
+    })
+  }
+})
+
+await check('new episodes are looked for on this device once the server keeps refusing its address, and only until it is back', async () => {
   let refuse = false
-  const schedule = { data: { Page: { pageInfo: { hasNextPage: false }, airingSchedules: [{ airingAt: Math.floor(Date.now() / 1000) - 3600, episode: 7, media: { id: 77777, title: { romaji: 'Airing Test' }, episodes: 12 } }] } } }
+  let later = 0
+  let built = 0
+  let server
+  const aired = Array.from({ length: 6 }, (_, i) => ({ airingAt: Math.floor(Date.now() / 1000) - 3600 * (i + 1), episode: i + 1, media: { id: 77777, title: { romaji: 'Airing Test' }, episodes: 12 } }))
+  const schedule = { data: { Page: { pageInfo: { hasNextPage: false }, airingSchedules: aired } } }
   await withUpstream((req, res) => { if (refuse) res.statusCode = 404; res.end(refuse ? '' : doneLine(0, false)) }, async ({ srv }) => {
+    server = srv
     await srv.syncDelta()
-    assert.equal(srv.getStatus().catchup.enabled, false)
+    assert.ok(Date.parse(srv.getStatus().catchup.lastCatchupAt) > Date.now() - 60_000, 'what the server brought is not looked for again')
     assert.equal((await srv.catchupSweep()).skipped, 'disabled')
     refuse = true
     await srv.syncDelta({ force: true })
+    assert.equal((await srv.catchupSweep()).skipped, 'disabled', 'one refusal is no reason yet')
+    later = 31 * 60_000
+    refuse = false
+    assert.equal((await srv.catchupSweep()).skipped, 'disabled', 'the server is asked once more first')
+    refuse = true
+    await srv.syncDelta({ force: true })
+    later = 62 * 60_000
     assert.equal(srv.getStatus().catchup.enabled, true)
-    assert.equal((await srv.catchupSweep()).built, 1)
+    assert.equal((await srv.catchupSweep()).built, 3, 'it stops where the server came back')
+    assert.equal(srv.getStatus().catchup.enabled, false)
   }, {
     autoCatchup: true,
+    autoDeltaSync: true,
     refreshMinutes: 0,
-    fetchImpl: async (url, init) => (/anilist/i.test(String(url)) ? new Response(JSON.stringify(schedule), { status: 200, headers: { 'content-type': 'application/json' } }) : fetch(url, init)),
-    buildMiss: async () => listOf('new')
+    nowFn: () => Date.now() + later,
+    fetchImpl: async (url, init) => (/anilist\.co/i.test(String(url)) ? new Response(JSON.stringify(schedule), { status: 200, headers: { 'content-type': 'application/json' } }) : fetch(url, init)),
+    buildMiss: async () => { if (++built === 3) { refuse = false; await server.syncDelta({ force: true }) } return listOf('new') }
   })
 })
 

@@ -304,6 +304,8 @@ export function createEmbeddedLocalIndexServer (opts) {
       (res?.status === 404 && !/\bjson\b/i.test(String(res.headers?.get?.('content-type') || '')))
   }
 
+  let refusedSince = 0
+
   function markUpstreamOk () {
     upstreamDownUntil = 0
     if (upstreamStatus === 'ok') return
@@ -316,13 +318,17 @@ export function createEmbeddedLocalIndexServer (opts) {
     return hasActiveUpstream() && upstreamStatus !== 'refused' && nowFn() < upstreamDownUntil
   }
 
-  /** Whether new episodes come from the server, so this device need not look for them itself. A refused address brings none. */
+  /**
+   * Whether new episodes come from the server, so this device need not look for them itself. An address it keeps refusing brings
+   * none; one refusal can be a passing block and is no reason to rebuild days of lists here.
+   */
   function serverBringsEpisodes () {
-    return hasActiveUpstream() && upstreamStatus !== 'refused'
+    return hasActiveUpstream() && (upstreamStatus !== 'refused' || nowFn() - refusedSince < REFUSAL_GRACE_MS)
   }
 
   function markUpstreamRefused () {
     upstreamDownUntil = nowFn() + upstreamCooldownMs
+    if (upstreamStatus !== 'refused') refusedSince = nowFn()
     upstreamStatus = 'refused'
     emitStatus()
     return { ok: false, degraded: true, refused: true }
@@ -342,6 +348,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   const recentScheduled = new Map()
   let lastFullRecheckDiscoveryAt = 0
   const FULL_RECHECK_DISCOVERY_MS = 30 * 60_000
+  const REFUSAL_GRACE_MS = 30 * 60_000
   const queue = []
   let queueRunning = false
   let catchupStartTimer = null
@@ -507,6 +514,14 @@ export function createEmbeddedLocalIndexServer (opts) {
     }
     stats.misses++
     return null
+  }
+
+  /** Saves a list from the server, unless this device built a newer one while the server was away: then that one is given back. */
+  function keepNewer (id, ep, payload) {
+    const own = fs.existsSync(rankFilePath(id, ep)) ? readCached(id, ep) : null
+    const theirs = Date.parse(String(payload?.builtAt || ''))
+    if (own && theirs && Date.parse(own.builtAt) > Math.min(theirs, nowFn())) return { ...own, kept: true }
+    return writeCached(id, ep, payload, { fromUpstream: true })
   }
 
   /**
@@ -715,6 +730,11 @@ export function createEmbeddedLocalIndexServer (opts) {
     if (catchupRunning) return { built: 0, discovered: 0, skipped: 'already running' }
     catchupRunning = true
     catchupPending = 0
+    if (hasActiveUpstream() && autoDeltaSync) {
+      // Refused so far: ask once more before doing the server's work.
+      await syncDeltaFromUpstream({ force: true }).catch(() => {})
+      if (serverBringsEpisodes()) { catchupRunning = false; return { built: 0, discovered: 0, skipped: 'disabled' } }
+    }
     let built = 0
     let discovered = 0
     let discoveryOk = true
@@ -819,12 +839,15 @@ export function createEmbeddedLocalIndexServer (opts) {
       }
 
       let allBuildsOk = true
+      let serverIsBack = false
       for (const item of scheduled) {
         if (!running) break
+        if (serverBringsEpisodes()) { serverIsBack = true; break }
         catchupPending = Math.max(0, catchupPending - 1)
         const file = rankFilePath(item.id, item.ep)
         const exists = fs.existsSync(file)
-        const ageMs = exists ? (nowFn() - fs.statSync(file).mtimeMs) : Infinity
+        // Counted from when it was built: one that came from the server can have been old already.
+        const ageMs = exists ? (nowFn() - Math.min(fs.statSync(file).mtimeMs, Date.parse(readCached(item.id, item.ep)?.builtAt) || Infinity)) : Infinity
         const isNewSinceCursor = item.airingAt > cursorSec
         const inHotWindow = item.airingAt >= hotFromSec
         const inRecheckWindow = item.airingAt >= recheckFromSec
@@ -865,7 +888,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         }
       }
 
-      if (discoveryOk && !discoveryTruncated && allBuildsOk && running && nowSec > catchupState.lastCatchupAt) {
+      if (discoveryOk && !discoveryTruncated && allBuildsOk && running && !serverIsBack && nowSec > catchupState.lastCatchupAt) {
         catchupState.lastCatchupAt = nowSec
       }
       catchupState.lastCatchupRunAt = new Date(nowFn()).toISOString()
@@ -895,7 +918,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         const body = await res.json()
         if (body && body.sections && typeof body.sections === 'object') {
           markUpstreamOk()
-          const saved = writeCached(id, ep, body, { fromUpstream: true })
+          const saved = keepNewer(id, ep, body)
           return {
             ok: true,
             entry: { ...saved, cacheSource: 'upstream' },
@@ -939,7 +962,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         const body = await res.json()
         if (body && body.sections && typeof body.sections === 'object') {
           markUpstreamOk()
-          const saved = writeCached(id, ep, body, { fromUpstream: true })
+          const saved = keepNewer(id, ep, body)
           return { ok: true, entry: { ...saved, cacheSource: 'upstream' } }
         }
         return { ok: false, miss: true }
@@ -1038,14 +1061,9 @@ export function createEmbeddedLocalIndexServer (opts) {
             const ep = Number(msg.ep)
             const mt = Number(msg.mtimeMs) || 0
             if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(ep) && ep > 0 && msg.payload?.sections && typeof msg.payload.sections === 'object') {
-              // While the server was away this device may have built a newer list itself: that one stays.
-              const own = fs.existsSync(rankFilePath(id, ep)) ? readCached(id, ep) : null
-              const builtMs = Date.parse(String(msg.payload.builtAt || '')) || mt // a list without a date is as old as its file
-              const ownIsNewer = own && (Date.parse(own.builtAt) || 0) > builtMs
-              if (!ownIsNewer) {
-                writeCached(id, ep, builtMs > 0 ? { ...msg.payload, builtAt: new Date(builtMs).toISOString() } : msg.payload, { fromUpstream: true })
-                synced++
-              }
+              // A list without a date is as old as its file.
+              const dated = Date.parse(String(msg.payload.builtAt || '')) || !mt ? msg.payload : { ...msg.payload, builtAt: new Date(mt).toISOString() }
+              if (!keepNewer(id, ep, dated).kept) synced++
               if (mt > nextSince) nextSince = mt
             }
           } else if (msg?.type === 'done') {
@@ -1074,6 +1092,11 @@ export function createEmbeddedLocalIndexServer (opts) {
       markUpstreamOk()
       // With pages still waiting the day is not done: the next hourly look goes on from the saved cursor.
       deltaSyncState.lastSyncAt = moreWaiting ? 0 : nowFn()
+      if (!moreWaiting && nowFn() / 1000 > catchupState.lastCatchupAt) {
+        // Everything up to now came from the server: a later look of our own starts here, not weeks back.
+        catchupState.lastCatchupAt = Math.floor(nowFn() / 1000)
+        saveCatchupState(catchupState)
+      }
       deltaSyncState.lastCount = synced
       deltaSyncState.totalSynced += synced
       deltaSyncState.lastError = null
@@ -1440,7 +1463,7 @@ export function createEmbeddedLocalIndexServer (opts) {
                     const msg = JSON.parse(line)
                     if (msg?.type === 'done' && msg.list?.sections) {
                       gotDone = true
-                      writeCached(id, ep, msg.list, { fromUpstream: true })
+                      msg.list = JSON.parse(keepNewer(id, ep, msg.list).json)
                     }
                     writeLine(msg)
                   } catch {}
@@ -1452,7 +1475,7 @@ export function createEmbeddedLocalIndexServer (opts) {
                   const msg = JSON.parse(tail)
                   if (msg?.type === 'done' && msg.list?.sections) {
                     gotDone = true
-                    writeCached(id, ep, msg.list, { fromUpstream: true })
+                    msg.list = JSON.parse(keepNewer(id, ep, msg.list).json)
                   }
                   writeLine(msg)
                 } catch {}
