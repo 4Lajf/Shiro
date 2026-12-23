@@ -44,11 +44,12 @@ assert.deepEqual(withoutRetiredTrackers(['http://anidex.moe:6969/announce', 'wss
   assert.deepEqual(settingsTrackersAtStart(null, TODAY), [])
 }
 
-// The default list contains only neutral public trackers, none retired.
+// The default list: neutral public trackers and Nyaa's own (the owner's decision of 23 December 2026), none retired.
 const util = readFileSync(new URL('./util.js', import.meta.url), 'utf8')
 const defaults = [...util.slice(util.indexOf('trackers: [')).split(']')[0].matchAll(/'((?:udp|https?|wss?):\/\/[^']+)'/g)].map((m) => m[1])
-assert.equal(defaults.length, 6)
+assert.equal(defaults.length, 7)
+assert.ok(defaults.includes('http://nyaa.tracker.wf:7777/announce'))
 assert.deepEqual(defaults.filter((url) => isRetiredTracker(url, TODAY)), [])
-assert.deepEqual(defaults.filter((url) => /nyaa|rarbg|nekobt|anirena/i.test(url)), [])
+assert.deepEqual(defaults.filter((url) => /rarbg|nekobt|anirena/i.test(url)), [])
 
 console.log('retiredTrackers selftest passed')

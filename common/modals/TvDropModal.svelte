@@ -242,7 +242,7 @@
             <Link2 size='1.5rem' /><span>Open Settings</span>
           </button>
         {:else}
-          <button type='button' class='ui-btn ui-btn-quiet' disabled={loading} on:click={startSession}>
+          <button type='button' class='ui-btn ui-btn-quiet' aria-disabled={loading} on:click={startSession}>
             <RefreshCw size='1.5rem' /><span>New QR link</span>
           </button>
         {/if}
