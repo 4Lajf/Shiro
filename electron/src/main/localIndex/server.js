@@ -316,6 +316,11 @@ export function createEmbeddedLocalIndexServer (opts) {
     return hasActiveUpstream() && upstreamStatus !== 'refused' && nowFn() < upstreamDownUntil
   }
 
+  /** Whether new episodes come from the server, so this device need not look for them itself. A refused address brings none. */
+  function serverBringsEpisodes () {
+    return hasActiveUpstream() && upstreamStatus !== 'refused'
+  }
+
   function markUpstreamRefused () {
     upstreamDownUntil = nowFn() + upstreamCooldownMs
     upstreamStatus = 'refused'
@@ -431,7 +436,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       portInUse,
       lastError,
       catchup: {
-        enabled: autoCatchup && !hasActiveUpstream(),
+        enabled: autoCatchup && !serverBringsEpisodes(),
         running: catchupRunning,
         pending: catchupPending,
         lastCatchupAt: catchupState.lastCatchupAt ? new Date(catchupState.lastCatchupAt * 1000).toISOString() : null,
@@ -706,7 +711,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   }
 
   async function catchupSweep () {
-    if (!autoCatchup || hasActiveUpstream() || typeof opts.buildMiss !== 'function') return { built: 0, discovered: 0, skipped: 'disabled' }
+    if (!autoCatchup || serverBringsEpisodes() || typeof opts.buildMiss !== 'function') return { built: 0, discovered: 0, skipped: 'disabled' }
     if (catchupRunning) return { built: 0, discovered: 0, skipped: 'already running' }
     catchupRunning = true
     catchupPending = 0
@@ -1016,9 +1021,15 @@ export function createEmbeddedLocalIndexServer (opts) {
         let hasMore = false
         let complete = false
         let nextSince = cursor
+        let lines = 0
         for (const rawLine of text.split('\n')) {
           const line = rawLine.trim()
           if (!line) continue
+          // Unpacking and writing a page of lists takes about a second: let the window and requests in between.
+          if (++lines % 10 === 0) {
+            await new Promise((r) => setImmediate(r))
+            if (!running) { broken = true; break }
+          }
           let msg
           // A line that cannot be read is where the download broke off: nothing after it is counted as received.
           try { msg = JSON.parse(line) } catch { broken = true; break }
@@ -1029,9 +1040,10 @@ export function createEmbeddedLocalIndexServer (opts) {
             if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(ep) && ep > 0 && msg.payload?.sections && typeof msg.payload.sections === 'object') {
               // While the server was away this device may have built a newer list itself: that one stays.
               const own = fs.existsSync(rankFilePath(id, ep)) ? readCached(id, ep) : null
-              const ownIsNewer = own && Date.parse(own.builtAt) > Date.parse(String(msg.payload.builtAt || ''))
+              const builtMs = Date.parse(String(msg.payload.builtAt || '')) || mt // a list without a date is as old as its file
+              const ownIsNewer = own && (Date.parse(own.builtAt) || 0) > builtMs
               if (!ownIsNewer) {
-                writeCached(id, ep, msg.payload, { fromUpstream: true })
+                writeCached(id, ep, builtMs > 0 ? { ...msg.payload, builtAt: new Date(builtMs).toISOString() } : msg.payload, { fromUpstream: true })
                 synced++
               }
               if (mt > nextSince) nextSince = mt
@@ -1637,6 +1649,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         throw new Error('The extension manifest does not provide a downloadable index snapshot.')
       }
 
+      let ready = null
       const res = await importSeed({
         seedUrl: resolvedSeedUrl,
         seedMetaUrl: resolvedMetaUrl,
@@ -1644,7 +1657,8 @@ export function createEmbeddedLocalIndexServer (opts) {
         force,
         fetchImpl,
         signal: importAbort.signal,
-        onProgress: report,
+        // "Ready" is said once the new index is open.
+        onProgress: (p) => { if (p?.phase === 'ready') ready = p; else report(p) },
         // Windows cannot replace a file that is open. Closed only now, so the old index answers during the whole download.
         beforeReplace: () => seedStore.close(),
         log
@@ -1652,7 +1666,8 @@ export function createEmbeddedLocalIndexServer (opts) {
       seedStore.reload()
       stats.seedEpisodes = seedStore.count
       mem.clear()
-      emitStatus()
+      if (ready) report(ready)
+      else emitStatus()
       return res
     } catch (err) {
       // Re-open previous seed if import failed or was cancelled.
@@ -1727,6 +1742,17 @@ export function createEmbeddedLocalIndexServer (opts) {
     return { purged: true, seedDiskBytes: getDirectoryDiskBytes(seedDir) }
   }
 
+  /** Runs with a server set too: a look does nothing while the server brings the episodes, and takes over once it refuses. */
+  function scheduleCatchupTimers () {
+    if (catchupStartTimer) { clearTimeout(catchupStartTimer); catchupStartTimer = null }
+    if (catchupInterval) { clearInterval(catchupInterval); catchupInterval = null }
+    if (!running || !autoCatchup || !(refreshMinutes > 0) || typeof opts.buildMiss !== 'function') return
+    catchupStartTimer = setTimeout(() => { catchupSweep().catch(() => {}) }, 15_000)
+    catchupStartTimer.unref?.()
+    catchupInterval = setInterval(() => { catchupSweep().catch(() => {}) }, refreshMinutes * 60_000)
+    catchupInterval.unref?.()
+  }
+
   function scheduleDeltaSyncTimers () {
     if (deltaSyncStartTimer) { clearTimeout(deltaSyncStartTimer); deltaSyncStartTimer = null }
     if (deltaSyncInterval) { clearInterval(deltaSyncInterval); deltaSyncInterval = null }
@@ -1780,12 +1806,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       stats.startedAt = new Date().toISOString()
       maybeCompactLegacySeed()
       if (sourcesUrl) refreshManifestTrackers().catch(() => {})
-      if (autoCatchup && !hasActiveUpstream() && refreshMinutes > 0 && typeof opts.buildMiss === 'function') {
-        catchupStartTimer = setTimeout(() => { catchupSweep().catch(() => {}) }, 15_000)
-        catchupStartTimer.unref?.()
-        catchupInterval = setInterval(() => { catchupSweep().catch(() => {}) }, refreshMinutes * 60_000)
-        catchupInterval.unref?.()
-      }
+      scheduleCatchupTimers()
       scheduleDeltaSyncTimers()
       emitStatus()
       return getStatus()
@@ -1850,29 +1871,13 @@ export function createEmbeddedLocalIndexServer (opts) {
       upstreamUrl = sanitizeUpstreamIndexUrl(next)
       upstreamDownUntil = 0
       upstreamStatus = hasActiveUpstream() ? 'ready' : 'off'
-      if (hasActiveUpstream()) {
-        if (catchupStartTimer) { clearTimeout(catchupStartTimer); catchupStartTimer = null }
-        if (catchupInterval) { clearInterval(catchupInterval); catchupInterval = null }
-      } else if (running && autoCatchup && refreshMinutes > 0 && typeof opts.buildMiss === 'function' && !catchupInterval) {
-        catchupStartTimer = setTimeout(() => { catchupSweep().catch(() => {}) }, 15_000)
-        catchupStartTimer.unref?.()
-        catchupInterval = setInterval(() => { catchupSweep().catch(() => {}) }, refreshMinutes * 60_000)
-        catchupInterval.unref?.()
-      }
+      scheduleCatchupTimers()
       scheduleDeltaSyncTimers()
       emitStatus()
     },
     setAutoCatchup (enabled) {
       autoCatchup = Boolean(enabled)
-      if (!autoCatchup || hasActiveUpstream()) {
-        if (catchupStartTimer) { clearTimeout(catchupStartTimer); catchupStartTimer = null }
-        if (catchupInterval) { clearInterval(catchupInterval); catchupInterval = null }
-      } else if (running && refreshMinutes > 0 && typeof opts.buildMiss === 'function' && !catchupInterval) {
-        catchupStartTimer = setTimeout(() => { catchupSweep().catch(() => {}) }, 15_000)
-        catchupStartTimer.unref?.()
-        catchupInterval = setInterval(() => { catchupSweep().catch(() => {}) }, refreshMinutes * 60_000)
-        catchupInterval.unref?.()
-      }
+      scheduleCatchupTimers()
       emitStatus()
     }
   }

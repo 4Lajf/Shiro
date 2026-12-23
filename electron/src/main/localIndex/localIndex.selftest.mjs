@@ -1011,6 +1011,33 @@ await check('a list this device built later than the server is not replaced by t
     await srv.syncDelta({ force: true })
     assert.ok(sinceOf(asked.at(-1)) > 0, 'and it is not asked for again')
   })
+  // A list without a date is as old as its file, not new.
+  const undated = (ep) => JSON.stringify({ type: 'ep', id: 7, ep, mtimeMs: Date.now() - 5 * day, payload: { ...listOf('undated'), builtAt: undefined } })
+  await withUpstream((req, res) => { res.end([undated(1), undated(2), doneLine(Date.now() - 5 * day, false)].join('\n')) }, async ({ srv }) => {
+    srv.writeCached(7, 1, listOf('built here'))
+    await srv.syncDelta()
+    assert.equal(JSON.parse(srv.readCached(7, 1).json).sections.recommended[0].title, 'built here')
+    assert.ok(Date.parse(JSON.parse(srv.readCached(7, 2).json).builtAt) < Date.now() - 4 * day)
+  })
+})
+
+await check('new episodes are looked for on this device once the server refuses its address, and only then', async () => {
+  let refuse = false
+  const schedule = { data: { Page: { pageInfo: { hasNextPage: false }, airingSchedules: [{ airingAt: Math.floor(Date.now() / 1000) - 3600, episode: 7, media: { id: 77777, title: { romaji: 'Airing Test' }, episodes: 12 } }] } } }
+  await withUpstream((req, res) => { if (refuse) res.statusCode = 404; res.end(refuse ? '' : doneLine(0, false)) }, async ({ srv }) => {
+    await srv.syncDelta()
+    assert.equal(srv.getStatus().catchup.enabled, false)
+    assert.equal((await srv.catchupSweep()).skipped, 'disabled')
+    refuse = true
+    await srv.syncDelta({ force: true })
+    assert.equal(srv.getStatus().catchup.enabled, true)
+    assert.equal((await srv.catchupSweep()).built, 1)
+  }, {
+    autoCatchup: true,
+    refreshMinutes: 0,
+    fetchImpl: async (url, init) => (/anilist/i.test(String(url)) ? new Response(JSON.stringify(schedule), { status: 200, headers: { 'content-type': 'application/json' } }) : fetch(url, init)),
+    buildMiss: async () => listOf('new')
+  })
 })
 
 await check('a refused private address is reported, and local results are still served', async () => {
