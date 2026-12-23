@@ -132,4 +132,18 @@ ok('B2-7: wol tokens, single-quoted secrets, and secret-named object keys are sc
   assert.equal(msg.data[0].safeField, 'keep-me')
 })
 
+ok('a key in the path of an address is hidden, ordinary addresses are not', () => {
+  const key = 'k3Yq8Zt1WmP0aB7cD4eF6gH9jK2lM5nO_rS-uVxXyZ1'
+  for (const line of [`fetch https://index.example.org/${key}/health.json failed`, `at "https://index.example.org/${key}"`, `http://192.168.1.5:8789/remote/v1/index/${'0f1e2d3c'.repeat(6)}/site.json`]) {
+    const shown = hideTokens(line)
+    assert.equal(shown.includes(key) || shown.includes('0f1e2d3c0f1e'), false, shown)
+    assert.ok(shown.includes('(hidden)'))
+  }
+  for (const line of [
+    'https://myanimelist.net/anime/52991/Sousou_no_Frieren_Beyond_Journeys_End_2nd_Season',
+    'https://example.org/re-zero-kara-hajimeru-isekai-seikatsu-3rd-season-part-2/watch',
+    `https://cache.example/torrent/${'a1b2c3d4e5'.repeat(4)}`
+  ]) assert.equal(hideTokens(line), line)
+})
+
 console.log(`logSecrets selftest: ${passed} passed`)

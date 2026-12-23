@@ -12,7 +12,7 @@ import { dangerousTorrentFileIndexes, findDangerousTorrentFiles, formatDangerous
 import UnsafeFileGuardStore from '@client/lib/unsafeFileStore.js'
 import { openStreamServer, streamAddress, STREAM_HOST } from '@client/lib/streamServer.js'
 import { LocalDiskFile, LocalFileServer, RemoteHttpFile, VirtualDirectFile, findSiblingSubtitles } from '@client/lib/localFileServer.js'
-import { TorBoxClient } from '@client/lib/torbox.js'
+import { TorBoxClient, torboxWritePlaces } from '@client/lib/torbox.js'
 import { normalizeTorrentInfoHash, validateAutoGrabStagePayload } from '@/modules/seasonal/grab/torrentPayload.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { spawn } from 'node:child_process'
@@ -2880,9 +2880,7 @@ export default class TorrentClient extends WebTorrent {
 
     const openSeq = (this._localOpenSeq = (this._localOpenSeq || 0) + 1)
     try {
-      const magnet = typeof torrentID === 'string' && /^magnet:/i.test(torrentID) ? torrentID : undefined
-      const rawBytes = torrentID instanceof Uint8Array || Buffer.isBuffer(torrentID) ? torrentID : null
-      const item = await this.torbox.resolveCachedTorrent({ infoHash, magnet, rawBytes, isPrivate })
+      const item = await this.torbox.resolveCachedTorrent({ infoHash, isPrivate })
       if (!item || !Array.isArray(item.files) || !item.files.length) return false
       if (this.destroyed || this._localOpenSeq !== openSeq) return true
 
@@ -2984,10 +2982,9 @@ export default class TorrentClient extends WebTorrent {
     if (!targetDir) return false
 
     const magnet = typeof torrentID === 'string' && /^magnet:/i.test(torrentID) ? torrentID : undefined
-    const rawBytes = torrentID instanceof Uint8Array || Buffer.isBuffer(torrentID) ? torrentID : null
 
     // Step 1: instant check for TorBox torrent cache hit (fast, single API call).
-    let item = await this.torbox.resolveCachedTorrent({ infoHash: hash, magnet, rawBytes, isPrivate }).catch(() => null)
+    let item = await this.torbox.resolveCachedTorrent({ infoHash: hash, isPrivate }).catch(() => null)
     const useUsenet = !item && this.settings?.torboxUseUsenet !== false
 
     // Step 2: if not cached on TorBox torrent cloud, check if AnimeTosho has an NZB before taking over staging.
@@ -3103,15 +3100,8 @@ export default class TorrentClient extends WebTorrent {
           this.reportSoon()
         }
 
-        const resolvedDestinations = []
-        for (const idx of selectedIndexes) {
-          const f = item.files[idx]
-          const safeDest = diskPath(targetDir, f.path)
-          if (!safeDest) continue
-          resolvedDestinations.push({ idx, f, destPath: safeDest })
-          activePaths.push(safeDest)
-        }
-        if (!resolvedDestinations.length) throw new Error('Could not resolve safe destination path for TorBox files')
+        const resolvedDestinations = torboxWritePlaces(item.files, selectedIndexes, targetDir)
+        activePaths.push(...resolvedDestinations.map((place) => place.destPath))
         updateStats(0)
 
         for (const { idx, f, destPath } of resolvedDestinations) {

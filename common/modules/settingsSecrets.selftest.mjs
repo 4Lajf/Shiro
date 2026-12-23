@@ -143,4 +143,27 @@ const importedWithWake = {
 }
 assert.equal(keepLocalSecrets(importedWithWake, localRemote).remoteServer.token, undefined, 'adding wakeUrl in backup must NOT restore local token')
 
+// A private index address holds its key in the path, under an ordinary setting name.
+const KEY = 'k3Yq8Zt1WmP0aB7cD4eF6gH9jK2lM5nO_rS-uVxXyZ1'
+const privateUrl = `https://index.example.org/${KEY}`
+const withIndex = {
+  trackers: [`https://tracker.example/${'a1b2c3d4'.repeat(4)}/announce`],
+  extensionsNew: { finder: { enabled: true, autoIndexUrl: `http://192.168.1.5:8789/remote/v1/index/${'0f1e2d3c'.repeat(6)}`, settings: { indexUrl: privateUrl, apiKey: 'OWN-key', sourcesUrl: 'https://files.example/api/filesystem/qkW71xWE/sources.json' } } }
+}
+const report = JSON.stringify(hideSecrets(withIndex))
+assert.equal(report.includes(KEY) || report.includes('0f1e2d3c0f1e') || report.includes('a1b2c3d4a1b2'), false, report)
+assert.ok(report.includes('https://index.example.org/(hidden)'), 'a report still shows which server is used')
+const indexBackup = withoutSecrets(withIndex)
+assert.equal(JSON.stringify(indexBackup).includes(KEY), false)
+assert.equal(indexBackup.extensionsNew.finder.settings.sourcesUrl, 'https://files.example/api/filesystem/qkW71xWE/sources.json')
+assert.deepEqual(indexBackup.trackers, withIndex.trackers, 'the viewer\'s own tracker list stays usable in their backup')
+const back = keepLocalSecrets(indexBackup, withIndex)
+assert.equal(back.extensionsNew.finder.settings.indexUrl, privateUrl, 'the device keeps its own address')
+assert.equal(back.extensionsNew.finder.settings.apiKey, 'OWN-key', 'and the other keys beside it')
+const moved = structuredClone(indexBackup)
+moved.extensionsNew.finder.settings.indexUrl = 'https://other.example'
+const taken = keepLocalSecrets(moved, withIndex)
+assert.equal(taken.extensionsNew.finder.settings.indexUrl, 'https://other.example', 'another server written into the backup is taken')
+assert.equal(taken.extensionsNew.finder.settings.apiKey, undefined, 'and never gets this device\'s keys')
+
 console.log('settingsSecrets selftest passed')

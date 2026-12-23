@@ -4,6 +4,7 @@
  * send custom subtitles, text/URLs, API keys, settings backups, or Android TV fonts to a
  * paired Android TV or LG webOS TV after scanning a QR code.
  */
+import { decodeSubtitleBytes } from '../../../../common/modules/player/subtitleEncoding.js'
 
 function escapeHtml (str) {
   return String(str ?? '')
@@ -231,6 +232,7 @@ export function renderDropPageHtml (session = {}) {
 <script>
 (() => {
   const BOOT = ${bootstrap};
+  const decodeSubtitleBytes = ${decodeSubtitleBytes.toString()};
   const statusEl = document.getElementById('status');
   const tabs = Array.from(document.querySelectorAll('.tab'));
   const panels = {
@@ -293,7 +295,7 @@ export function renderDropPageHtml (session = {}) {
     if (!chosenSub) return;
     subSend.disabled = true;
     try {
-      const content = await chosenSub.text();
+      const content = decodeSubtitleBytes(await chosenSub.arrayBuffer());
       if (!content || !content.trim()) throw new Error('Subtitle file is empty.');
       const res = await postPayload({
         kind: 'subtitle',

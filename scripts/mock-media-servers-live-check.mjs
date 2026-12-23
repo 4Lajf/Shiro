@@ -687,7 +687,7 @@ function verifyUiDerivedState (expectedLabel, expectedEpNum, expectedCanDownload
   const row = remoteEpisodeToModalRow(eps[0], { serverLabel: remoteServerLabel.value, episode: expectedEpNum })
   assert.equal(row.kind, 'remote')
   assert.equal(row.served.groupName, expectedLabel)
-  assert.equal(row.served.labels[0].text, 'Saved')
+  assert.equal(row.served.labels[0].text, `Saved on ${expectedLabel}`)
 }
 
 console.log(`Live mock media-server integration check (${sample.realVideo ? 'real ffmpeg MP4' : 'synthetic MP4'}, ${sample.buf.byteLength} bytes):`)

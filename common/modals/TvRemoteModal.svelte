@@ -1,4 +1,5 @@
 <script>
+  import { decodeSubtitleBytes } from '@/modules/player/subtitleEncoding.js'
   import { onMount, tick } from 'svelte'
   import {
     X, Cast, RefreshCw, Send, Upload, KeyRound, FileJson, Type, Keyboard,
@@ -163,7 +164,7 @@
     }
     sendingDrop = true
     try {
-      const content = await file.text()
+      const content = decodeSubtitleBytes(await file.arrayBuffer())
       if (!content?.trim()) {
         toast.error('Subtitle file is empty')
         return

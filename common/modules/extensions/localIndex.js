@@ -15,6 +15,8 @@ import {
   isManagedRemoteIndexUrl,
   normalizeLocalIndexPort
 } from '@/modules/extensions/extensionSetup.js'
+import { watchMissingIndex } from '@/modules/extensions/missingIndexWatch.js'
+import { status as networkStatus } from '@/modules/networking.js'
 import { remoteHostIndexUrl } from '@/modules/remoteServer/client.js'
 import { isShiruCompanionMode, remoteServerConfigured } from '@/modules/remoteServer/protocol.js'
 import Debug from 'debug'
@@ -557,6 +559,18 @@ export async function initLocalIndexBridge () {
     remoteHostIndexUrl.subscribe((url) => {
       if (shouldUsePairedRemoteIndex()) {
         syncRemoteHostIndexForExtensions(url)
+      }
+    })
+
+    watchMissingIndex({
+      network: networkStatus,
+      isMissing: () => !localIndexStatus.value?.seedReady && !localIndexStatus.value?.seedImporting,
+      download: ({ networkBack }) => {
+        if (networkBack) lastAutoSeedFailureAt.clear()
+        const available = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
+        for (const [key, entry] of Object.entries(settings.value.extensionsNew || {})) {
+          if (entry?.enabled && available[key] && getExtensionSetupSpec(available[key])?.localIndex) ensureAutoLocalIndex(key, available[key]).catch(() => {})
+        }
       }
     })
 

@@ -1,6 +1,8 @@
-import { createWriteStream } from 'node:fs'
+import { createWriteStream, existsSync } from 'node:fs'
 import { mkdir, open, rename, unlink } from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
+import { diskPath } from './torrentFiles.js'
+import { refusedWritePlaces } from './writePlaces.js'
 
 export const TORBOX_API_BASE = 'https://api.torbox.app/v1/api'
 export const ANIMETOSHO_JSON_BASE = 'https://feed.animetosho.net/json'
@@ -263,7 +265,7 @@ export class TorBoxClient {
    * Never sends private torrents. Returns normalized item with `files[]` or `null` if uncached.
    * @param {{ infoHash: string, magnet?: string, rawBytes?: Uint8Array | Buffer | null, isPrivate?: boolean }} opts
    */
-  async resolveCachedTorrent ({ infoHash, magnet, rawBytes, isPrivate = false }) {
+  async resolveCachedTorrent ({ infoHash, isPrivate = false }) {
     if (!this.isConfigured() || isPrivate) return null
     const hash = normalizeHexInfoHash(infoHash)
     if (!hash) return null
@@ -279,14 +281,9 @@ export class TorBoxClient {
     if (!cachedMap[hash]) return null
 
     const form = new FormData()
-    const magnetUri = typeof magnet === 'string' && /^magnet:/i.test(magnet.trim())
-      ? magnet.trim()
-      : `magnet:?xt=urn:btih:${hash}`
-    if (rawBytes && rawBytes.byteLength && !magnet) {
-      form.append('file', new Blob([rawBytes], { type: 'application/x-bittorrent' }), `${hash}.torrent`)
-    } else {
-      form.append('magnet', magnetUri)
-    }
+    // Only the hash is sent. The viewer's own link or file can carry a tracker's private key, and a release TorBox already
+    // holds needs neither.
+    form.append('magnet', `magnet:?xt=urn:btih:${hash}`)
     form.append('seed', '3')
     form.append('allow_zip', 'false')
     form.append('add_only_if_cached', 'true')
@@ -650,4 +647,23 @@ export class TorBoxClient {
       throw err
     }
   }
+}
+
+/**
+ * Where the chosen files of a TorBox release go, under the same rules as a torrent's own files: never into the app's folders,
+ * never through an alias, never over a file that is already there. When one place is refused the whole release is left to the
+ * torrent engine, which checks what is on disk and gives a clashing release its own folder.
+ * @param {Array<{ path: string }>} files
+ * @param {number[]} indexes
+ * @param {string} folder
+ * @returns {Array<{ idx: number, f: any, destPath: string }>}
+ */
+export function torboxWritePlaces (files, indexes, folder) {
+  const places = indexes.map((idx) => ({ idx, f: files[idx], destPath: diskPath(folder, files[idx].path) }))
+  const paths = places.map((place) => place.destPath)
+  if (!paths.length || paths.some((path) => !path)) throw new Error('A TorBox file has no safe place on disk')
+  if (new Set(paths.map((path) => path.toLowerCase())).size !== paths.length || refusedWritePlaces(paths, folder).length || paths.some((path) => existsSync(path))) {
+    throw new Error('A TorBox file would land on a place that is taken')
+  }
+  return places
 }

@@ -368,11 +368,13 @@
                       {/if}
                       <span class='local-index-text'>
                         {#if usingCustomServer}
-                          <span class='local-index-primary'>Search index</span> · external ({configuredIdxUrl.replace(/^https?:\/\//i, '')})
+                          <span class='local-index-primary'>Search index</span> · external ({configuredIdxUrl.replace(/^https?:\/\//i, '').split('/')[0]})
                         {:else if usingPairedPc}
                           <span class='local-index-primary'>Search index</span> · {$remoteHostIndexUrl ? ($remoteServerLabel || 'Shiru PC') : `${$remoteServerLabel || 'Shiru PC'} offline`}
                         {:else if li.seedImporting}
                           <span class='local-index-primary'>{$localIndexProgress?.message || 'Downloading search index'}</span>{#if liPct > 0} · {liPct}%{/if}
+                        {:else if li.running && li.upstream?.status === 'refused'}
+                          <span class='local-index-primary'>Search index</span> · {li.upstream.host} no longer accepts this address
                         {:else if li.running && li.seedReady}
                           <span class='local-index-primary'>Search index</span> · {Number(li.seedEpisodes || 0).toLocaleString()} episodes
                         {:else if li.running}

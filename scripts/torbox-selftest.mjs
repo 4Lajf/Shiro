@@ -6,10 +6,10 @@
 //
 // Run: node --experimental-default-type=module scripts/torbox-selftest.mjs
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { TorBoxClient, extractInfoHashFromText, TORBOX_DL_URL_TTL_MS } from '../client/lib/torbox.js'
+import { TorBoxClient, extractInfoHashFromText, torboxWritePlaces, TORBOX_DL_URL_TTL_MS } from '../client/lib/torbox.js'
 import { LocalFileServer, RemoteHttpFile } from '../client/lib/localFileServer.js'
 import { hideSecrets, withoutSecrets, isSecretKey } from '../common/modules/settingsSecrets.js'
 
@@ -114,6 +114,7 @@ assert.equal(extractInfoHashFromText('magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAA
 // 4. resolveCachedTorrent (cache hit -> createtorrent -> mylist, cache miss -> no createtorrent)
 {
   let createCalls = 0
+  let sent = null
   const client = new TorBoxClient({
     apiKey: 'tb-secret-key-123456',
     fetchImpl: async (url, init) => {
@@ -124,6 +125,7 @@ assert.equal(extractInfoHashFromText('magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAA
       if (s.includes('/torrents/createtorrent')) {
         createCalls++
         assert.equal(init?.method, 'POST')
+        sent = init.body
         return jsonResponse({ success: true, data: { torrent_id: 901 } })
       }
       if (s.includes('/torrents/mylist')) {
@@ -148,8 +150,10 @@ assert.equal(extractInfoHashFromText('magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAA
   assert.equal(miss, null)
   assert.equal(createCalls, 0, 'uncached torrent must not call createtorrent')
 
-  const hit = await client.resolveCachedTorrent({ infoHash: h1, magnet: `magnet:?xt=urn:btih:${h1}` })
+  const hit = await client.resolveCachedTorrent({ infoHash: h1, magnet: `magnet:?xt=urn:btih:${h1}&tr=https%3A%2F%2Ftracker.example%2FPRIVATE-KEY%2Fannounce`, rawBytes: Buffer.from('announce PRIVATE-KEY') })
   assert.ok(hit)
+  assert.equal(sent.get('magnet'), `magnet:?xt=urn:btih:${h1}`, 'only the hash is sent, never a tracker address with its key')
+  assert.equal(sent.get('file'), null)
   assert.equal(hit.itemId, 901)
   assert.equal(hit.files.length, 2)
   assert.equal(hit.files[0].name, 'Ep01.mkv')
@@ -350,5 +354,24 @@ assert.match(searchSrc, /torboxCheckCached/, 'ReleaseSearch batch-checks TorBox 
 
 const playerSrc = read('common/routes/player/PlayerPage.svelte')
 assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buffer ready immediately')
+
+// A TorBox release follows the same write rules as a torrent.
+{
+  const dir = mkdtempSync(join(tmpdir(), 'shiru-torbox-places-'))
+  try {
+    const files = [{ path: 'Show/Ep01.mkv' }, { path: 'Show/Ep02.mkv' }, { path: '../outside.mkv' }, { path: 'show/ep01.mkv' }]
+    assert.deepEqual(torboxWritePlaces(files, [0, 1], dir).map((place) => place.destPath), [join(dir, 'Show', 'Ep01.mkv'), join(dir, 'Show', 'Ep02.mkv')])
+    assert.throws(() => torboxWritePlaces(files, [], dir))
+    assert.throws(() => torboxWritePlaces(files, [0, 2], dir), /no safe place/)
+    assert.throws(() => torboxWritePlaces(files, [0, 3], dir), /taken/, 'two files of one release on one place')
+    mkdirSync(join(dir, 'Show'))
+    writeFileSync(join(dir, 'Show', 'Ep02.mkv'), 'another release')
+    assert.throws(() => torboxWritePlaces(files, [0, 1], dir), /taken/, 'a file that is already there is never written over')
+    assert.equal(readFileSync(join(dir, 'Show', 'Ep02.mkv'), 'utf8'), 'another release')
+    assert.equal(torboxWritePlaces(files, [0], dir).length, 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
 
 console.log('torbox selftest: ok')

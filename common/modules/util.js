@@ -1009,6 +1009,7 @@ export const defaults = {
   torboxUseUsenet: true,
   configTrackers: false,
   trackers: [
+    'http://nyaa.tracker.wf:7777/announce',
     'udp://open.stealth.si:80/announce',
     'udp://tracker.opentrackr.org:1337/announce',
     'udp://exodus.desync.com:6969/announce',

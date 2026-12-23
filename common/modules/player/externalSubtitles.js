@@ -1,3 +1,4 @@
+import { decodeSubtitleBytes } from '@/modules/player/subtitleEncoding.js'
 import clipboard from '@/modules/lib/clipboard.js'
 import { subRx } from '@/modules/util.js'
 
@@ -20,7 +21,7 @@ export function attachClipboardSubtitles (onAddSubtitle) {
     for (const file of detail || []) {
       if (file?.name && subRx.test(file.name)) {
         try {
-          const content = await file.text()
+          const content = decodeSubtitleBytes(await file.arrayBuffer())
           if (content?.trim()) await onAddSubtitle({ content, name: file.name }, true)
         } catch {}
       }

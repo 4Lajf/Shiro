@@ -8,6 +8,7 @@
  *
  * Pure ES module with injectable `fetchImpl` and zero Node/browser-only dependencies so it is directly unit-testable in Node.
  */
+import { decodeSubtitleBytes } from './subtitleEncoding.js'
 
 const SUB_FILE_RX = /\.(ass|ssa|srt|vtt)(\.xz|\.gz)?$/i
 const PLAIN_SUB_EXT_RX = /\.(ass|ssa|srt|vtt)$/i
@@ -159,47 +160,6 @@ async function readStreamBytesWithCap (stream, maxBytes) {
   } finally {
     try { reader.releaseLock() } catch {}
   }
-}
-
-async function readStreamTextWithCap (stream, maxBytes) {
-  const reader = stream.getReader()
-  const decoder = new TextDecoder('utf-8')
-  let total = 0
-  let text = ''
-  try {
-    while (true) {
-      const { value, done } = await reader.read()
-      if (done) break
-      if (!value) continue
-      total += value.byteLength
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => {})
-        return { ok: false, error: 'Subtitle file exceeds 15 MB limit' }
-      }
-      text += decoder.decode(value, { stream: true })
-    }
-    text += decoder.decode()
-    return { ok: true, content: text }
-  } catch (err) {
-    await reader.cancel().catch(() => {})
-    throw err
-  } finally {
-    try { reader.releaseLock() } catch {}
-  }
-}
-
-function decodeSubtitleBytes (bytes) {
-  if (!bytes || !bytes.byteLength) return ''
-  // Detect UTF-16 LE/BE BOMs (common in older subtitle archives) before falling back to UTF-8.
-  if (bytes.byteLength >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
-    try { return new TextDecoder('utf-16le').decode(bytes.subarray(2)) } catch {}
-  }
-  if (bytes.byteLength >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
-    try { return new TextDecoder('utf-16be').decode(bytes.subarray(2)) } catch {}
-  }
-  let text = new TextDecoder('utf-8').decode(bytes)
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
-  return text
 }
 
 /**
@@ -729,9 +689,9 @@ export async function downloadOnlineSubtitle (url, { episode = null, fetchImpl =
       }
       if (isGzipMagic && typeof DecompressionStream === 'function') {
         const gunzipStream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
-        const readRes = await readStreamTextWithCap(gunzipStream, MAX_SUBTITLE_BYTES)
+        const readRes = await readStreamBytesWithCap(gunzipStream, MAX_SUBTITLE_BYTES)
         if (!readRes.ok) return readRes
-        text = readRes.content
+        text = decodeSubtitleBytes(readRes.bytes)
       } else {
         text = decodeSubtitleBytes(bytes)
       }

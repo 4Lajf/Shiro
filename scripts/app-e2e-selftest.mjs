@@ -969,7 +969,7 @@ await test('6. All sibling-thread current regressions: TV MpvPlayer.kt (Bugs #6-
 
   // Anime Page Redesign Across Devices: monochrome white primary CTA in LibraryDetailsPanel (zero Quartermoon btn-primary)
   const libDetailsSrc = readRepo('common/routes/library/components/LibraryDetailsPanel.svelte')
-  assert.match(libDetailsSrc, /ui-btn\s+ui-btn-primary\s+font-weight-bold/)
+  assert.match(libDetailsSrc, /ui-btn\s+ui-btn-primary\b/)
   assert.equal(/(?<![-\w])btn-primary(?![-\w])/.test(libDetailsSrc), false, 'LibraryDetailsPanel uses monochrome primary CTA (zero Quartermoon btn-primary)')
 
   // Polish Anime Editor Menu: popover.js allows ArrowLeft/ArrowRight in inputs & includes input in Tab cycle

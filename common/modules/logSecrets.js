@@ -4,8 +4,9 @@
  *
  * Three places use this: the two lines that wrote the tokens now write `tokenNote` (that a token is there, and its length); every
  * line on its way into the log file passes `hideTokens`; and so does the text "Save Log" writes, which also cleans lines an older
- * version already wrote. Passwords and keys kept in the settings are handled by settingsSecrets.js. Pure, no imports.
+ * version already wrote. Passwords and keys kept in the settings are handled by settingsSecrets.js. Pure.
  */
+import { hideUrlPathKeys } from './urlSecrets.js'
 
 /**
  * What a log line may say about a token: whether one is there and how long it is. Never any part of it.
@@ -51,7 +52,7 @@ export function hideTokens (text) {
   if (typeof text !== 'string' || !text) return text
   let out = text
   for (const [find, put] of RULES) out = out.replace(find, put)
-  return /** @type {any} */ (out)
+  return /** @type {any} */ (hideUrlPathKeys(out, HIDDEN))
 }
 
 function scrubLogPart (part, seen = new Set()) {

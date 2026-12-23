@@ -13,6 +13,7 @@
  * - Constant-time token & pairing-code verification; pairing is single-use, 5-minute TTL, rate-limited per IP.
  * - Filesystem paths are NEVER exposed in JSON responses and NEVER accepted from HTTP requests; files are addressed only by opaque IDs from the synced library snapshot.
  */
+import { decodeSubtitleBytes } from '../../../../common/modules/player/subtitleEncoding.js'
 import fs from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
@@ -1628,7 +1629,8 @@ export function createRemoteHostServer (opts = {}) {
           const subs = await listSiblingSubtitles(safePath)
           const sub = subs[idx]
           if (!sub) return sendJson(req, res, 404, { ok: false, error: 'Subtitle not found' })
-          const buf = await readFile(sub.path)
+          // Sent as UTF-8 whatever the file was saved in: every player reads this answer as plain UTF-8 text.
+          const buf = Buffer.from(decodeSubtitleBytes(await readFile(sub.path)), 'utf8')
           setCorsHeaders(req, res)
           res.writeHead(200, {
             'content-type': 'text/plain; charset=utf-8',

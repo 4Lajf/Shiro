@@ -1,4 +1,5 @@
 <script>
+  import { decodeSubtitleBytes } from '@/modules/player/subtitleEncoding.js'
   import { settings } from '@/modules/settings.js'
   import { cache, caches, mediaCache } from '@/modules/cache.js'
   import { page, modal, playPage, registerBackOverlay, goBack } from '@/modules/navigation.js'
@@ -1243,7 +1244,7 @@
       out.set(c, offset)
       offset += c.byteLength
     }
-    return new TextDecoder('utf-8', { fatal: false }).decode(out)
+    return decodeSubtitleBytes(out)
   }
 
   async function flushPendingSidecarSubs (file) {
@@ -3950,7 +3951,7 @@
     if (!file) return
     if (!subRx.test(file.name)) return toast.error('Not a subtitle file')
     try {
-      const content = await file.text()
+      const content = decodeSubtitleBytes(await file.arrayBuffer())
       if (!content?.trim()) return toast.error('Not a subtitle file')
       userPickedSub = true
       lastExternalSub = { content, name: file.name }
@@ -4152,11 +4153,10 @@
     for (const [evName, fn] of engineListeners) engine.addEventListener(evName, fn)
 
     // Wire sidecar subtitle files discovered by WebTorrent / localFileServer into libmpv.
-    const textDecoder = new TextDecoder()
     TORRENT.onSubtitles((subFile) => {
       if (destroyed || !subFile?.data) return
       try {
-        const content = typeof subFile.data === 'string' ? subFile.data : textDecoder.decode(subFile.data)
+        const content = typeof subFile.data === 'string' ? subFile.data : decodeSubtitleBytes(subFile.data)
         const item = { content, name: subFile.name || 'Subtitle.ass' }
         if (engine.ready) {
           engine.addExternalSubtitle(item, false).catch(() => {})
