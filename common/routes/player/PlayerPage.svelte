@@ -7756,6 +7756,10 @@
     padding: 0.7rem 1.1rem;
     box-shadow: 0 8px 24px hsla(var(--black-color-hsl), 0.45);
   }
+  /* The focused button grows; keep it off the text next to it. */
+  :global(:root.tv) .tv-compat-banner {
+    gap: 1.8rem;
+  }
   .up-next-card {
     bottom: 1.4rem;
     right: 1.6rem;
