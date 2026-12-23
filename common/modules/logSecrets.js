@@ -33,8 +33,8 @@ const RULES = [
   [/\bwol-[0-9a-f]{32,}\b/gi, HIDDEN],
   // Embedded URL credentials (http(s)://user:pass@host).
   [/(https?:\/\/)[^/@\s"'<>]+:[^/@\s"'<>]+@/gi, `$1${HIDDEN}@`],
-  // The trackers of a magnet link: percent-encoded addresses, any of which can carry the viewer's own key.
-  [/([?&]tr(?:\.\d+)?=)[^&\s"'<>\\]+/gi, `$1${HIDDEN}`],
+  // The addresses in a magnet link (trackers, web seeds, sources): percent-encoded, any of them can carry the viewer's own key.
+  [/([?&](?:tr|ws|as|xs)(?:\.\d+)?=)[^&\s"'<>\\]+/gi, `$1${HIDDEN}`],
   // Sensitive query parameters in URLs (passkey, token, key, auth, secret, sig).
   [/([?&](?:passkey|token|key|auth|secret|sig)(?:=|%3D))[^&#\s"'<>]+/gi, `$1${HIDDEN}`],
   // A token, key or password written as name=value or "name":"value" / name: 'value' (JSON or util.inspect).

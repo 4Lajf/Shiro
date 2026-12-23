@@ -151,4 +151,11 @@ for (const st of [...statuses, 'Preparing your data for migration...']) {
   const line = plainMigrationStatus(st)
   assert.ok(!/migrat|legacy|cached|query|media library|storage|database/i.test(line), `status "${st}" -> "${line}"`)
 }
+// An extension is named by the address it came from: a key or sign-in in it is not shown on screen.
+for (const address of ['https://index.example.org/k3Yq8Zt1WmP0aB7cD4eF6gH9jK2lM5nO_rS-uVxXyZ1/finder', 'https://ext.example/index.json?token=k3Yq8Zt1WmP0/finder', 'https://me:k3Yq8Zt1WmP0@ext.example/index.json/finder']) {
+  const note = plainErrorNote(`Failed to load extension ${address}`, 'Validation has failed', new Error('x'))
+  assert.equal(JSON.stringify(note).includes('k3Yq8Zt1WmP0'), false, note.title)
+  assert.match(note.title, /^The extension https:.*could not be loaded$/)
+}
+
 console.log(`plain-words selftest: ok (${notes} error notes, ${statuses.length} data-move lines checked)`)

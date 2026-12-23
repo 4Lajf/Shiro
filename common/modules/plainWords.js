@@ -5,6 +5,7 @@
  */
 
 import { LIST_NOT_LOADED } from './providers/userListAnswer.js'
+import { hideTokens } from './logSecrets.js'
 
 /**
  * One plain line for a failed request, from its HTTP status (no number, no status text). Empty when there is nothing useful to add.
@@ -46,7 +47,7 @@ export function plainErrorDescription (description, error) {
 const ERROR_TITLES = /** @type {Array<[RegExp, string | ((m: RegExpMatchArray) => string)]>} */ ([
   [/^Failed to fetch Source$/i, 'This source could not be loaded'],
   [/^Failed to load source$/i, 'This source could not be loaded'],
-  [/^Failed to load extension (.+)$/i, (m) => `The extension ${m[1]} could not be loaded`],
+  [/^Failed to load extension (.+)$/i, (m) => `The extension ${hideTokens(m[1])} could not be loaded`], // named by its address, which can hold a key,
   [/^Failed to fetch Extension$/i, 'An extension could not be downloaded'],
   [/^Failed to Update Extensions$/i, 'Extensions could not be updated'],
   [/^Invalid extension format$/i, 'This is not a valid extension'],

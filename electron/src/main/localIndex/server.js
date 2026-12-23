@@ -1003,11 +1003,18 @@ export function createEmbeddedLocalIndexServer (opts) {
           }
           throw new Error(`Upstream delta HTTP ${res.status}`)
         }
-        const text = await res.text()
+        // Read piece by piece: when the connection drops or takes too long, what arrived until then is kept.
+        let text = ''
+        let broken = false
+        const decoder = new TextDecoder()
+        try {
+          for await (const chunk of res.body) text += decoder.decode(chunk, { stream: true })
+        } catch {
+          broken = true
+        }
         pages++
         let hasMore = false
         let complete = false
-        let broken = false
         let nextSince = cursor
         for (const rawLine of text.split('\n')) {
           const line = rawLine.trim()
@@ -1063,6 +1070,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       if (synced > 0) log(`additive delta sync complete: +${synced} episodes (${pages} page${pages === 1 ? '' : 's'})`)
       return { ok: true, synced, pages, moreWaiting, cursorMs: deltaSyncState.cursorMs }
     } catch (err) {
+      deltaSyncState.lastSyncAt = 0 // not done, also when it was asked for by hand on a day already done
       deltaSyncState.lastError = String(err?.message || err)
       saveDeltaSyncState(deltaSyncState)
       log('additive delta sync failed:', deltaSyncState.lastError)

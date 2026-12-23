@@ -58,7 +58,8 @@
   import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
   import { isAuthorized } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
-  import { addressHost, hideUrlPathKeys, isPrivateAddress } from '@/modules/urlSecrets.js'
+  import { addressHost, isPrivateAddress } from '@/modules/urlSecrets.js'
+  import { hideTokens } from '@/modules/logSecrets.js'
   import { localIndexStatus, localIndexProgress, openExtensionSetup, retryLocalIndexDownload, shouldUsePairedRemoteIndex } from '@/modules/extensions/localIndex.js'
   import { updatingExtensionCount } from '@/modules/extensions/extensionQuestions.js'
   export let settings
@@ -590,11 +591,11 @@
             type='button'
             data-focus-tier='row'
             class='source-path-btn font-weight-semi-bold ml-5 mr-5 font-scale-18'
-            use:hoverTip={`Copy ${hideUrlPathKeys(sourceCopyValue(sourcePath))}`}
-            aria-label={`Copy ${hideUrlPathKeys(sourceCopyValue(sourcePath))}`}
+            use:hoverTip={`Copy ${hideTokens(sourceCopyValue(sourcePath))}`}
+            aria-label={`Copy ${hideTokens(sourceCopyValue(sourcePath))}`}
             use:click={() => copySourcePath(sourcePath)}
           >
-            <span class='overflow-hidden text-truncate'>{hideUrlPathKeys(sourcePath).replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
+            <span class='overflow-hidden text-truncate'>{hideTokens(sourcePath).replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
             <span class='source-copy-icon flex-shrink-0' class:copied={copiedSource === sourcePath} aria-hidden='true'>
               {#if copiedSource === sourcePath}
                 <Check size='1.6rem' />
@@ -631,11 +632,11 @@
             type='button'
             data-focus-tier='row'
             class='source-path-btn font-weight-semi-bold ml-5 mr-5 font-scale-18'
-            use:hoverTip={`Copy ${hideUrlPathKeys(sourceCopyValue(sourceUrl))}`}
-            aria-label={`Copy ${hideUrlPathKeys(sourceCopyValue(sourceUrl))}`}
+            use:hoverTip={`Copy ${hideTokens(sourceCopyValue(sourceUrl))}`}
+            aria-label={`Copy ${hideTokens(sourceCopyValue(sourceUrl))}`}
             use:click={() => copySourcePath(sourceUrl)}
           >
-            <span class='overflow-hidden text-truncate'>{hideUrlPathKeys(sourceUrl).replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
+            <span class='overflow-hidden text-truncate'>{hideTokens(sourceUrl).replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
             <span class='source-copy-icon flex-shrink-0' class:copied={copiedSource === sourceUrl} aria-hidden='true'>
               {#if copiedSource === sourceUrl}
                 <Check size='1.6rem' />
@@ -680,11 +681,11 @@
                 type='button'
                 data-focus-tier='row'
                 class='source-path-btn font-weight-semi-bold ml-5 mr-5 font-scale-18'
-                use:hoverTip={`Copy ${hideUrlPathKeys(sourceCopyValue(source))}`}
-                aria-label={`Copy ${hideUrlPathKeys(sourceCopyValue(source))}`}
+                use:hoverTip={`Copy ${hideTokens(sourceCopyValue(source))}`}
+                aria-label={`Copy ${hideTokens(sourceCopyValue(source))}`}
                 use:click={() => copySourcePath(source)}
               >
-                <span class='overflow-hidden text-truncate'>{hideUrlPathKeys(source).replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
+                <span class='overflow-hidden text-truncate'>{hideTokens(source).replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
                 <span class='source-copy-icon flex-shrink-0' class:copied={copiedSource === source} aria-hidden='true'>
                   {#if copiedSource === source}
                     <Check size='1.6rem' />

@@ -947,6 +947,31 @@ await check('a sync cut between two episodes saved in the same millisecond loses
   })
 })
 
+await check('a connection that drops or stalls in the middle keeps what arrived, plain and gzipped', async () => {
+  for (const packed of [false, true]) {
+    let cut = true
+    await withUpstream((req, res) => {
+      const left = [1, 2, 3].filter((ep) => ep * 1000 > sinceOf(req.url)).map((ep) => epLine(ep, ep * 1000))
+      if (!cut) return res.end([...left, doneLine(3000, false)].join('\n'))
+      const out = packed ? zlib.createGzip() : res
+      if (packed) { res.setHeader('content-encoding', 'gzip'); out.pipe(res) }
+      out.write(left.slice(0, 2).join('\n') + '\n{"type":"ep","id":7,"ep":3,"pay')
+      if (packed) out.flush()
+      setTimeout(() => res.destroy(), 150)
+    }, async ({ srv, asked }) => {
+      const first = await srv.syncDelta()
+      assert.deepEqual([first.ok, first.synced], [false, 2], packed ? 'gzipped' : 'plain')
+      cut = false
+      assert.deepEqual([(await srv.syncDelta()).ok, sinceOf(asked.at(-1))], [true, 1999])
+      assert.ok(srv.readCached(7, 3))
+      // Cut again when asked for by hand on a day already done: it is not left for the next day.
+      cut = true
+      assert.equal((await srv.syncDelta({ force: true })).ok, false)
+      assert.notEqual((await srv.syncDelta()).skipped, 'fresh')
+    })
+  }
+})
+
 await check('a very old index catches up over several looks instead of stopping for a day', async () => {
   const last = 7
   await withUpstream((req, res) => {
