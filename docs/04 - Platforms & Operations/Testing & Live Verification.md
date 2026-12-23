@@ -9,7 +9,7 @@ updated: "2026-12-23"
 
 # Shiru Testing & Live Verification Matrix
 
-> **Last updated:** 2026-12-19 (local Warsaw time)
+> **Last updated:** 2026-12-23 (local Warsaw time)
 > **Scope:** Concise current verification status across **PC (Windows Electron + `libmpv`)**, **Physical Phone (POCO X6 Pro)**, **Physical Android TV (Xiaomi MiTV)**, and automated suites. Detailed Dec 17-18 per-suite run logs are archived in [[Hardware Verification Log 2026-12]].
 
 ---
@@ -47,7 +47,7 @@ Run these commands directly rather than trusting historical counts:
 ## 3. Honest Boundaries & Deferred Checks
 
 - **Simulated locally (not run against paid/destructive third-party accounts):** paid Usenet NNTP (`usenetFetch.selftest.mjs` + `usenetGuards.selftest.mjs`), keyed Jimaku queries (`external-services-fullstack-selftest.mjs`), and destructive writes to real AniList/MAL accounts (read-only live sync confirmed; CRUD/401-refresh verified on loopback).
-- **Not checked on a device (23 December):** subtitles saved as Windows-1250 / ISO-8859-2 sent to a TV, the private index address no longer accepted, and a first start without a network are covered by selftests only; LG webOS has only run in a browser and the simulator; ADB cannot press the Bluetooth remote itself.
+- **Not checked on a device (23 December):** subtitles saved as Windows-1250 / ISO-8859-2 sent to a TV, the private index address no longer accepted, and a first start without a network are covered by selftests only; subtitles in those encodings from a home media server still lose letters on Android, where the native fetch hands over UTF-8 text; LG webOS has only run in a browser and the simulator; ADB cannot press the Bluetooth remote itself.
 - **Deferred hardware / release items:**
   1. **Real S3 Sleep -> Wake-on-LAN (`powercfg /lastwake`):** NIC armed and UDP:9 magic packets confirmed from Phone & MiTV; full BIOS S3 sleep wake deferred.
   2. **Public `4Lajf/Shiru` GitHub Release auto-update check:** `4Lajf/Shiru` is private with no published release yet and `electron/src/main/updateKeys.js` is empty; run one live release-tag check once published with keys configured.

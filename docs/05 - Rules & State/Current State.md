@@ -9,7 +9,7 @@ updated: "2026-12-23"
 
 # Where Things Stand
 
-Refreshed on **2026-12-19** from live repository files (`electron/package.json`, `.github/workflows/main.yml`, `electron/src/main/updateKeys.js`, `common/modules/seasonal/grab/releaseIndexClient.js`, `common/modules/extensions/defaultSources.js`, and `scripts/foundation/check.py`). Do not record volatile per-commit SHAs, artifact byte sizes, or exact selftest counts here — read `git log -1`, `package.json`, or `pnpm test` live when needed.
+Refreshed on **2026-12-19**, the local index and doc check parts on **2026-12-23**, from live repository files (`electron/package.json`, `.github/workflows/main.yml`, `electron/src/main/updateKeys.js`, `common/modules/seasonal/grab/releaseIndexClient.js`, `common/modules/extensions/defaultSources.js`, and `scripts/foundation/check.py`). Do not record volatile per-commit SHAs, artifact byte sizes, or exact selftest counts here — read `git log -1`, `package.json`, or `pnpm test` live when needed.
 
 ## Active Architecture & Release Baseline
 

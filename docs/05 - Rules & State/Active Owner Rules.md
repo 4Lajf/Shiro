@@ -36,12 +36,12 @@ updated: "2026-12-23"
 
 - **R12 — Design system, plain copy & zero em dashes:** Follow [[Design Canvas]]. Plain lighter-fill highlights only (no coloured bars, underlines, or new glows; keep the original 4 glows). Zero em dashes (`—` / `&mdash;`) in user-facing copy (CI-enforced). Left-aligned modal/card headers. Poster overlay badges use Shiru's dark translucent style (`MediaSourceBadge` / `.behind-badge`). Plain viewer words and Windows custom date/time patterns — never jargon or raw ISO dates.
 - **R13 — Accessible tooltips & non-intrusive chrome:** Every hover tooltip must also open on click, long-press, or keyboard Enter/focus. Miniplayer never swallows clicks beneath it. Cross-device playback handoff pins as the #1 highlighted Continue Watching card (never inside the PC-offline status banner).
-- **R14 — Minimal settings & no dead placeholders:** Do not add settings for internal knobs the app can get right by default, and do not keep disabled `"Watch online"` placeholders.
-- **R15 — Watch Together & Syncplay:** Keep both; Watch Together auto-downloads host-signed picks with ephemeral cleanup rather than prompting per host.
+- **R14 — Minimal settings & no dead placeholders:** Do not add settings for internal knobs the app can get right by default, and do not keep disabled `"Watch online"` placeholders. On a fresh install no episode plays or downloads by itself.
+- **R15 — Watch Together & Syncplay:** Keep both, Syncplay on PC only; Watch Together auto-downloads host-signed picks with ephemeral cleanup rather than prompting per host.
 
 ## 4. Platforms, Updates & Verification
 
-- **R16 — Active targets & parity:** Windows and Android (Phone + TV) are the active targets (Linux/macOS stay as-is until hardware-testable). Keep features consistent across platforms unless gated by `R11`, `R17`, or `R18`.
+- **R16 — Active targets & parity:** Windows and Android (Phone + TV) are the active targets (Linux/macOS stay as-is until hardware-testable). Keep features consistent across platforms unless gated by `R11`, `R15`, `R17`, or `R18`.
 - **R17 — Android Phone:** No automatic downloads (switch hidden). When paired to a download-capable Shiru PC Remote Host, ask whether to download on PC or on the phone.
 - **R18 — Android TV:** **Stream-only by default** — no local downloads or Download UI unless paired with a Shiru PC Remote Host for offload.
 - **R19 — Free Ed25519 updates:** Zero paid certificates; Windows and Android updates both verify free Ed25519 `.sig` + SHA-512 hashes ([[Update Signing]]).
