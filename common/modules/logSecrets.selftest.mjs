@@ -167,8 +167,7 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
   for (const line of [
     'https://myanimelist.net/anime/52991/Sousou_no_Frieren_Beyond_Journeys_End_2nd_Season',
     'https://example.org/re-zero-kara-hajimeru-isekai-seikatsu-3rd-season-part-2/watch',
-    `https://cache.example/torrent/${'a1b2c3d4e5'.repeat(4)}`,
-    `https://gist.githubusercontent.com/someone/${'0f1e2d3c'.repeat(4)}/raw/index.json`
+    `https://cache.example/torrent/${'a1b2c3d4e5'.repeat(4)}`
   ]) assert.equal(hideTokens(line), line)
 })
 

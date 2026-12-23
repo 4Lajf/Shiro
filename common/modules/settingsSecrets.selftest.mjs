@@ -170,6 +170,15 @@ assert.deepEqual(keepLocalSecrets(withoutSecrets(tv), pc), settingsOf({ indexUrl
 assert.deepEqual(keepLocalSecrets(withoutSecrets(pc), tv), settingsOf({ indexUrl: privateUrl, apiKey: 'TV-key', strict: false }), 'the PC\'s backup does not send the TV to an index it does not have')
 assert.deepEqual(keepLocalSecrets(settingsOf({ indexUrl: 'https://other.example' }), pc), settingsOf({ indexUrl: 'https://other.example' }), 'a server really named in the backup is taken, without this device\'s keys')
 
+{
+  const gist = `https://gist.githubusercontent.com/someone/${'0f1e2d3c'.repeat(4)}`
+  const own = { extensionsNew: { [`${gist}/raw/finder`]: { enabled: true, settings: {} } } }
+  assert.deepEqual(withoutSecrets(own), own, 'an extension from a gist stays in the backup')
+  assert.equal(JSON.stringify(hideSecrets(own)).includes('0f1e2d3c0f1e'), false, 'a report hides the id, a gist can be unlisted')
+  for (const name of [`${gist}/raw/${KEY}/finder`, `${gist}/raw/finder?u=https://index.example.org/${KEY}`]) {
+    assert.deepEqual(withoutSecrets({ extensionsNew: { [name]: { enabled: true } } }).extensionsNew ?? {}, {}, name)
+  }
+}
 // An extension is filed under the address it came from: from a private server, the name of the entry holds the key.
 const named = { volume: 1, extensionsNew: { [`https://index.example.org/${KEY}/finder`]: { enabled: true, settings: { myIndexServer: 'https://index.example.org/short', apiKey: 'OWN-key' } }, 'gh:someone/else/other': { enabled: false, settings: {} } } }
 const namedReport = hideSecrets(named)

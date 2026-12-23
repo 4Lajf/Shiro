@@ -59,7 +59,12 @@ function isExtraSecret (key, extraSecretKeys, extKey) {
 
 /** What an entry is called where nothing secret may show: its name can be an address with a key or a sign-in in it. @param {string} name */
 const shownName = (name) => hideUrlPathKeys(scrubUrlText(name, '(hidden)'))
-const isPrivateName = (name) => shownName(name) !== name
+// The id of a gist an extension came from is how the viewer's own backup finds it again. Reports and logs still hide it.
+const GIST_ID = /^(https:\/\/gist\.github(?:usercontent)?\.com\/(?:[\w-]+\/)?)[0-9a-f]{32}(?=\/|$)/i
+const isPrivateName = (name) => {
+  const rest = name.replace(GIST_ID, '$1gist')
+  return shownName(rest) !== rest
+}
 
 /**
  * @param {((name: string) => string) | null} showName an extension is filed under the address it came from, and that address can
@@ -73,7 +78,7 @@ function copy (value, onSecret, onText, extraSecretKeys = null, showName = null,
   const out = {}
   for (const [key, entry] of Object.entries(value)) {
     // First of all the name: an address with "token=" in it would pass for the name of a secret field and be written out.
-    if (isPrivateName(key)) {
+    if (showName ? showName(key) !== key : isPrivateName(key)) {
       if (showName) out[showName(key)] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
     } else if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)) onSecret(out, key, entry, false)
     else if (isPrivateAddress(key, entry)) onSecret(out, key, entry, true)
