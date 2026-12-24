@@ -5,6 +5,7 @@ const STALL_MS = 5 * 60_000
 /** Less before the first byte: what does not start may be there another way. */
 const START_MS = 20_000
 const MAX_PAUSE_MS = 15_000
+const SLEPT_MS = 15_000
 
 /** A disk that is nearly full can take only some of what it is given, without an error. */
 async function writeAll (fh, chunk, position) {
@@ -79,7 +80,15 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
   /** @type {Set<AbortController>} */
   const requests = new Set()
   // Of all parts together: a browser asks for only some of them at once, so one can wait long for its turn while others go on.
+  // While the computer sleeps nothing can come: that time is none of the server's. It shows as a tick that is far too late.
+  let lastTick = Date.now()
+  const leaveOutSleep = () => {
+    const missed = Date.now() - lastTick
+    lastTick += missed
+    if (missed > SLEPT_MS) { lastGain += missed; lastByte += missed; lastCut += missed }
+  }
   const watch = setInterval(() => {
+    leaveOutSleep()
     if (Date.now() - Math.max(lastByte, lastCut) < (hasStarted ? silenceMs : Math.min(silenceMs, startMs))) return
     lastCut = Date.now()
     for (const request of requests) request.abort()
@@ -102,6 +111,7 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
     let endings = 0
     const tryLater = async (why) => {
       stopIfEnded()
+      leaveOutSleep()
       if (Date.now() - lastGain >= (hasStarted ? stallMs : Math.min(stallMs, startMs))) throw new Error(`Download ended early at byte ${at}${Number.isFinite(to) ? ` of ${to}` : ''}: ${why}`)
       onBytes(0) // whoever watches sees that nothing comes
       await pause(Math.min(retryMs * 2 ** tries++, MAX_PAUSE_MS))
@@ -134,6 +144,7 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
           await tryLater(res.status)
           continue
         }
+        if (res.status === 200 && isOnly && !about && res.headers.get('content-length') === '0') break // an empty file is one as well
         if (res.status === 200 && (isOnly || !at)) {
           const told = sizeOf(res)
           if (isOnly && told) size = to = told

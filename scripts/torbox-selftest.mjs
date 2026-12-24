@@ -570,6 +570,24 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
         const since = Date.now()
         await assert.rejects(get('never', { patience: { retryMs: 5, startMs: 300, silenceMs: 5000, stallMs: 5000 } }), /ended early/)
         assert.ok(Date.now() - since < 2500)
+        // The computer slept for an hour, and the connections did not outlive it.
+        {
+          const realNow = Date.now
+          let slept = 0
+          let cutOnce = 8
+          answer = (req, res, range) => {
+            if (req.method === 'HEAD') return heads.parts(res)
+            const { part, headers } = partOf(range)
+            if (cutOnce-- > 0) { res.writeHead(206, { ...headers, 'content-length': part.length }); return res.write(part.subarray(0, 1000), () => setTimeout(() => { slept = 3600_000; res.destroy() }, 60)) }
+            send(res, part, { status: 206, headers })
+          }
+          Date.now = () => realNow() + slept
+          try { await get('slept', { patience: { retryMs: 5, stallMs: 5000 } }) } finally { Date.now = realNow }
+          assert.ok(isWholeAt('slept'))
+        }
+        // An empty file, as some releases have beside the film.
+        answer = (req, res) => { res.writeHead(200, { 'content-length': 0 }); res.end() }
+        assert.deepEqual([(await get('empty', { totalSize: 0 })).bytes, readFileSync(join(dir, 'empty')).length], [0, 0])
         // Links that have run out: the parts share one new link, and one that stays refused is not asked for on and on.
         let links = 0
         answer = (req, res, range) => {
