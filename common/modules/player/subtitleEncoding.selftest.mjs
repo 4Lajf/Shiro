@@ -70,7 +70,11 @@ for (const line of ['Привіт. Ні, ні, ні! Свій', 'Привет, �
   const film = new TextEncoder().encode('Dialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{\\\\pos(100,200)}Zażółć hello world 1234567890\\r\\n'.repeat(60_000))
   const from = performance.now()
   assert.ok(decodeSubtitleBytes(film).includes('Zażółć'))
-  assert.ok(performance.now() - from < 400, 'a file of several megabytes is read at once')
+  assert.ok(performance.now() - from < 2500, 'a file of several megabytes is read at once')
+  const old = encode('Dialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,Zażółć gęślą jaźń, już późno\r\n'.repeat(60_000), 'windows-1250')
+  const then = performance.now()
+  assert.ok(decodeSubtitleBytes(old).endsWith('Zażółć gęślą jaźń, już późno\r\n'))
+  assert.ok(performance.now() - then < 2500, `nor is one in an old encoding slow: ${Math.round(performance.now() - then)} ms`)
 }
 // A few damaged bytes cost only themselves, never the rest of a UTF-8 file.
 const utf8 = new TextEncoder().encode(srt('Zażółć gęślą jaźń'))

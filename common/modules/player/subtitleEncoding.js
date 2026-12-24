@@ -57,7 +57,8 @@ export function decodeSubtitleBytes (input) {
   let good = 0
   let bad = 0
   let unsure = 0
-  for (let i = 0; i < bytes.length; i++) {
+  // A few thousand letters tell as much as all of a big file, which a TV would take many seconds to go through.
+  for (let i = 0; i < bytes.length && good + bad + unsure < 3000; i++) {
     if (bytes[i] < 0x80) continue
     let end = i
     while (end < bytes.length && bytes[end] >= 0x80) end++
@@ -108,7 +109,7 @@ export function decodeSubtitleBytes (input) {
   let besideLatin = 0
   const fits = { 'windows-1250': 0, 'iso-8859-2': 0 } // bytes that are a Polish letter where they stand
   const sure = { 'windows-1250': 0, 'iso-8859-2': 0 } // of those, the ones that are hardly anything else
-  for (let i = 0; i < bytes.length; i++) {
+  for (let i = 0; i < bytes.length && accented < 5000; i++) {
     const byte = bytes[i]
     if (byte < 0xc0 && !has(lowLetters, byte)) continue
     const before = bytes[i - 2] === 0x5c ? 0x20 : bytes[i - 1] || 0 // \N and \h are line breaks and spaces of an .ass file
