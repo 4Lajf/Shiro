@@ -172,6 +172,12 @@ export function withoutSecrets (settings, extraSecretKeys = null) {
   return copy(settings, () => {}, (text) => scrubUrlText(text, ''), extraSecretKeys)
 }
 
+/** What is a matter of this device alone: loading a backup never changes it, so a backup does not carry it around either. */
+export const DEVICE_LOCAL_SETTINGS_KEYS = [
+  'playerPath', 'enableExternal', 'torrentPathNew', 'libraryFolders',
+  'screenshotFolder', 'remoteServer', 'doHURL', 'enableDoH', 'customCSS'
+]
+
 /**
  * A settings backup: the settings without their secrets, and in which places there were some, for a device that never had them.
  * @returns {any}
@@ -179,6 +185,7 @@ export function withoutSecrets (settings, extraSecretKeys = null) {
 export function makeBackup (settings, extraSecretKeys = null) {
   const extensions = Object.entries(settings?.extensionsNew || {}).filter(([name, entry]) => keysIn(entry?.settings, extraSecretKeys, name).length).map(([name]) => name)
   const backup = withoutSecrets(settings, extraSecretKeys)
+  for (const key of DEVICE_LOCAL_SETTINGS_KEYS) delete backup[key]
   const keysLeftOut = { extensions: extensions.filter((name) => Object.hasOwn(backup.extensionsNew || {}, name)), usenet: keysIn(settings?.seasonal?.usenet, null, null).length > 0, app: Object.keys(settings || {}).filter((key) => isSecretKey(key) && isSet(settings[key])) }
   return keysLeftOut.extensions.length || keysLeftOut.usenet || keysLeftOut.app.length ? { ...backup, keysLeftOut } : backup
 }

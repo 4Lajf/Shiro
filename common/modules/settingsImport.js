@@ -1,14 +1,10 @@
 import { cache, caches } from '@/modules/cache.js'
 import { defaults as defaultSettings } from '@/modules/util.js'
-import { keepLocalSecrets, collectExtensionSecretKeys, extensionsWithoutKeys, isUsenetWithoutKeys, missingKeys, shownExtension } from '@/modules/settingsSecrets.js'
+import { DEVICE_LOCAL_SETTINGS_KEYS, keepLocalSecrets, collectExtensionSecretKeys, extensionsWithoutKeys, isUsenetWithoutKeys, missingKeys, shownExtension } from '@/modules/settingsSecrets.js'
 import { VALID_PRESET_THEMES } from '@/modules/themes.js'
 
 const VALID_LOGO_LANG = new Set(['japanese', 'english'])
 const VALID_CHINESE_ANIME = new Set(['all', 'popular', 'hide'])
-const DEVICE_LOCAL_SETTINGS_KEYS = [
-  'playerPath', 'enableExternal', 'torrentPathNew', 'libraryFolders',
-  'screenshotFolder', 'remoteServer', 'doHURL', 'enableDoH', 'customCSS'
-]
 const isTupleList = (v) => Array.isArray(v) && v.every((entry) => Array.isArray(entry) && typeof entry[0] === 'string')
 const isStringList = (v) => Array.isArray(v) && v.every((entry) => typeof entry === 'string')
 
