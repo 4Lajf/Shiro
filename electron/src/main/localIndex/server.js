@@ -944,8 +944,9 @@ export function createEmbeddedLocalIndexServer (opts) {
             throw new Error(upstream.isRefused() ? 'The index server did not accept this address' : `Upstream delta HTTP ${res.status}`)
           }
           if (res.status === 404) {
-            // Older upstream server without /sync/delta.ndjson support; stay quiet and wait for next cycle.
+            // Older upstream server without /sync/delta.ndjson support: new episodes are looked for here, and it is tried again next cycle.
             upstream.ok(asked)
+            upstream.knowsSync(asked, false)
             deltaSyncState.lastSyncAt = nowFn()
             deltaSyncState.lastCount = 0
             deltaSyncState.lastError = null
@@ -977,6 +978,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             const ep = Number(msg.ep)
             const mt = Number(msg.mtimeMs) || 0
             if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(ep) || ep <= 0 || !isList(msg.payload)) continue
+            if (!hasBrought) upstream.knowsSync(asked, true)
             if (!hasBrought) upstream.ok(asked) // a server that brings lists works, also when its page never comes to an end
             hasBrought = true
             if (countReleases(msg.payload)) { // nothing found there is nothing to keep
@@ -1014,6 +1016,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       }
 
       upstream.ok(asked)
+      upstream.knowsSync(asked, true)
       // With pages still waiting the day is not done: the next hourly look goes on from the saved cursor.
       deltaSyncState.lastSyncAt = moreWaiting ? 0 : nowFn()
       if (!moreWaiting && nowFn() / 1000 > catchupState.lastCatchupAt) {

@@ -132,6 +132,14 @@ export function createUpstreamHealth ({ nowFn, pauseMs, getUrl, isActive, memory
     return { ok: false, degraded: true, refused: true }
   }
 
+  /** Whether the server can be synced with: one that cannot brings no episode before it is asked for. @param {boolean} knows */
+  function knowsSync (asked, knows) {
+    if (asked !== getUrl() || !!address().hasNoSync === !knows) return
+    address().hasNoSync = !knows || undefined
+    save()
+    onChange()
+  }
+
   const isPaused = () => nowFn() < pausedUntil
   const isDownForLong = () => address().downSince > 0 && nowFn() - address().downSince >= OUTAGE_TAKEOVER_MS
 
@@ -142,6 +150,7 @@ export function createUpstreamHealth ({ nowFn, pauseMs, getUrl, isActive, memory
     down,
     failed,
     refused,
+    knowsSync,
     isPaused,
     isRefused: () => status === 'refused',
     /** It did not answer the last time: not worth a long wait. */
@@ -159,7 +168,7 @@ export function createUpstreamHealth ({ nowFn, pauseMs, getUrl, isActive, memory
      * none, nor does one that has not answered for hours; one refusal or a short outage passes and is no reason to rebuild days of
      * lists here.
      */
-    bringsEpisodes: () => isActive() && !isDownForLong() && (status !== 'refused' || nowFn() - address().refusedSince < REFUSAL_GRACE_MS),
+    bringsEpisodes: () => isActive() && !address().hasNoSync && !isDownForLong() && (status !== 'refused' || nowFn() - address().refusedSince < REFUSAL_GRACE_MS),
     shown: () => ({
       status: !isActive() ? 'off' : (status !== 'refused' && isPaused() ? 'degraded' : status),
       degradedUntil: isPaused() ? new Date(pausedUntil).toISOString() : null

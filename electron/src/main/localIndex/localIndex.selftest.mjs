@@ -1424,12 +1424,14 @@ await check('a server that knows lists but no sync is not taken for one that ref
     if (knows && req.url.includes('/anime/')) { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(listOf('x'))) } else { res.statusCode = 404; res.end('not here') }
   }, async ({ srv, base }) => {
     await (await fetch(`${base}/anime/anilist/7/1.rank.json`)).text()
+    assert.equal(srv.getStatus().catchup.enabled, false)
     assert.equal((await srv.syncDelta({ force: true })).skipped, 'unsupported')
     assert.equal(srv.getStatus().upstream.status, 'ok')
+    assert.equal(srv.getStatus().catchup.enabled, true, 'new episodes are looked for here then')
     knows = false
     assert.equal((await srv.syncDelta({ force: true })).ok, false)
     assert.equal(srv.getStatus().upstream.status, 'degraded', 'nor is a refusal overlooked')
-  })
+  }, { autoCatchup: true })
 })
 
 await check('a server too busy or gone when asked for a list has not said that it knows no sync', async () => {

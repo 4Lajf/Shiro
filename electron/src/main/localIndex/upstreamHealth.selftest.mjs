@@ -43,6 +43,20 @@ assert.equal(isRefusedAddress(null), false)
   o.health.down(o.url)
   assert.deepEqual([o.health.bringsEpisodes(), o.health.inOutage()], [false, false], 'then this device looks itself')
 }
+{ // a server that knows no sync
+  const o = make()
+  o.health.ok(o.url)
+  assert.equal(o.health.bringsEpisodes(), true)
+  o.health.knowsSync(o.url, false)
+  o.is('ok', false)
+  assert.deepEqual([o.health.bringsEpisodes(), make({ memory: o.memory }).health.bringsEpisodes()], [false, false], 'then this device looks itself, after a restart as well')
+  o.health.knowsSync('https://index.example/before', true)
+  assert.equal(o.health.bringsEpisodes(), false)
+  const { saves } = o
+  o.health.knowsSync(o.url, true)
+  o.health.knowsSync(o.url, true)
+  assert.deepEqual([o.health.bringsEpisodes(), o.saves - saves], [true, 1])
+}
 { // a refusal
   const o = make()
   assert.equal(o.health.refused(o.url, answer(403)).refused, true)
