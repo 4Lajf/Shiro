@@ -1538,6 +1538,35 @@ await check('what a server sends that is no list goes nowhere', async () => {
   }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') })
 })
 
+await check('a list with nothing in it never takes the place of one with releases', async () => {
+  const none = { ...listOf('x', new Date().toISOString()), sections: { recommended: [], usenet: [] } }
+  await withUpstream((req, res) => {
+    if (req.url.includes('/sync/')) return res.end(`${JSON.stringify({ type: 'ep', id: 7, ep: 1, mtimeMs: 5, payload: none })}\n${doneLine(5, false)}\n`)
+    if (req.url.includes('/rank/stream')) return res.end(`${JSON.stringify({ type: 'done', list: none })}\n`)
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify(none))
+  }, async ({ srv, base }) => {
+    srv.writeCached(7, 1, listOf('ours', new Date(Date.now() - 86400_000).toISOString()), { fromUpstream: true })
+    for (const open of [() => fetch(`${base}/anime/anilist/7/1.rank.json`).then((res) => res.text()), () => askRank(base, '/rank', '1080'), () => askRank(base, '/rank/stream', '1080'), () => askRank(base, '/rank/stream', '720')]) assert.ok((await open()).includes('ours'))
+    const sync = await srv.syncDelta({ force: true })
+    assert.deepEqual([sync.ok, sync.synced], [true, 0])
+    srv.setUpstreamUrl('')
+    await srv.buildEpisode(7, 1, { fresh: true })
+    assert.ok(srv.readCached(7, 1).json.includes('ours'), 'nor one built here')
+    assert.equal(JSON.parse((await srv.buildEpisode(7, 2)).json).sections.recommended.length, 0, 'where there was none it is an answer')
+  }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => none })
+})
+
+await check('a live search is over with its last line, also when the connection stays open', async () => {
+  for (const last of [{ type: 'done', list: listOf('theirs') }, { type: 'error', error: 'x' }]) {
+    await withUpstream((req, res) => { res.write(`${JSON.stringify(last)}\n`) }, async ({ base }) => {
+      const from = Date.now()
+      assert.ok((await askRank(base, '/rank/stream', '1080')).includes(last.list ? 'theirs' : 'ours'))
+      assert.ok(Date.now() - from < 3000)
+    }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') })
+  }
+})
+
 await check('no answer anyone can ask for shows an address with a key in it', async () => {
   const address = 'https://private.example/KEYkey12/sources.json'
   const manifest = { id: 'finder', main: 'https://private.example/KEYkey12/finder.js', settings: [{ key: 'indexUrl', default: 'https://private.example/KEYkey12' }, { key: 'sourcesUrl', default: address, placeholder: address }, { key: 'help', default: 'https://raw.githubusercontent.com/a/b/help.json' }], setup: { localIndex: { indexSetting: 'indexUrl', sourcesUrl: address } } }
@@ -1547,6 +1576,10 @@ await check('no answer anyone can ask for shows an address with a key in it', as
       const text = await (await fetch(`${base}${path}`, { headers: { origin: 'null' } })).text()
       assert.equal(/KEYkey12|private\.example/.test(text), false, path)
     }
+    // A page whose name was made to lead here sends no origin, but the name; the owner's devices ask by an address or a name at home.
+    const ask = (host, path) => new Promise((resolve, reject) => http.get(`${base}${path}`, { headers: { host } }, (res) => { let text = ''; res.on('data', (part) => { text += part }); res.on('end', () => resolve(text)) }).on('error', reject))
+    for (const host of ['evil.example', 'evil.example:8787', '127.0.0.1.evil.example']) for (const path of ['/index.json', '/health.json']) assert.equal(/KEYkey12|private\.example/.test(await ask(host, path)), false, `${host}${path}`)
+    for (const host of ['127.0.0.1:8787', 'localhost:8787', '[::1]:8787', '192.168.1.5:8787', 'my-pc:8787', 'my-pc.tail1234.ts.net', 'my-pc.local']) assert.ok((await ask(host, '/index.json')).includes('KEYkey12'), host)
     const entry = (await (await fetch(`${base}/index.json`, { headers: { origin: 'null' } })).json())[0]
     assert.deepEqual([entry.id, entry.settings[2].default], ['finder', 'https://raw.githubusercontent.com/a/b/help.json'])
     assert.ok((await (await fetch(`${base}/index.json`)).text()).includes('KEYkey12'), 'a device of the owner gets all of it')

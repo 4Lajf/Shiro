@@ -5,6 +5,8 @@ import { createEmbeddedLocalIndexServer, sanitizeUpstreamIndexUrl } from '../../
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode } from '../../../electron/src/main/localIndex/network.js'
 import { normalizeSeedUrl } from '../../../electron/src/main/localIndex/seedStore.js'
 import { readJsonSafe, writeJsonAtomic } from '../../../electron/src/main/atomicJson.js'
+import { hideTokens, rememberPrivate } from '../../../common/modules/logSecrets.js'
+import { privateAddressTexts } from '../../../common/modules/settingsSecrets.js'
 
 const DEFAULT_CONFIG = Object.freeze({
   enabled: false,
@@ -58,6 +60,7 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
   config.exposeMode = sanitizeExposeMode(config.exposeMode)
   config.sourcesUrl = normalizeSeedUrl(config.sourcesUrl)
   config.remoteIndexUrl = sanitizeUpstreamIndexUrl(config.remoteIndexUrl)
+  rememberPrivate([config.remoteIndexUrl, config.sourcesUrl].flatMap(privateAddressTexts))
 
   let extensionSnapshot = readJsonSafe(snapshotPath) || null
 
@@ -103,7 +106,7 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
     onStatusChange: (status) => {
       sendToRenderer('localIndex:status', { supported: true, config: { ...config }, ...status })
     },
-    log: (...args) => console.log('[local-index]', ...args)
+    log: (...args) => console.log('[local-index]', ...args.map((arg) => hideTokens(typeof arg === 'string' ? arg : String(arg))))
   })
 
   function fullStatus () {
@@ -164,6 +167,7 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
         }
         if (typeof next.remoteIndexUrl === 'string') {
           config.remoteIndexUrl = sanitizeUpstreamIndexUrl(next.remoteIndexUrl)
+          rememberPrivate(privateAddressTexts(config.remoteIndexUrl))
           server.setUpstreamUrl(config.remoteIndexUrl)
         }
         if (next.port !== undefined) config.port = sanitizePort(next.port, config.port)
@@ -207,7 +211,7 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
               return { ...fullStatus(), error: String(err?.message || err) }
             }
           } else {
-            importJob.catch((err) => console.error('[local-index] seed download failed:', err?.message || err))
+            importJob.catch((err) => console.error('[local-index] seed download failed:', hideTokens(String(err?.message || err))))
           }
         }
 
@@ -274,7 +278,7 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
   if (config.enabled) {
     server.start({ port: config.port, exposeMode: config.exposeMode, sourcesUrl: config.sourcesUrl })
       .then((st) => console.log(`[local-index] auto-started at ${st.localUrl}${st.tailscaleAttached ? ` (Tailscale: ${st.tailscaleUrl})` : ''}`))
-      .catch((err) => console.error('[local-index] auto-start failed:', err?.message || err))
+      .catch((err) => console.error('[local-index] auto-start failed:', hideTokens(String(err?.message || err))))
   } else {
     const st = server.getStatus()
     if (st.seedDiskBytes > 0 || st.cachedFiles > 0) {

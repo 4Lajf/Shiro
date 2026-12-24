@@ -548,6 +548,8 @@ export function createEmbeddedLocalIndexServer (opts) {
    */
   function keepNewer (id, ep, payload, { resolution = '', asked = clearings, mustSave = false } = {}) {
     if (asked !== clearings) return unsaved(id, ep, payload)
+    const better = countReleases(payload) ? null : fullerThanNothing(id, ep, resolution)
+    if (better) return { ...better, kept: true }
     const own = readSaved(rankFilePath(id, ep, resolution))
     const theirs = payload?.undated ? NaN : Date.parse(String(payload?.builtAt || ''))
     if (own) {
@@ -557,6 +559,12 @@ export function createEmbeddedLocalIndexServer (opts) {
       if (isNewer && countReleases(list) >= countReleases(payload)) return { ...own, kept: true }
     }
     return mustSave ? writeCached(id, ep, payload, { fromUpstream: true, resolution }) : saveOrGive(id, ep, payload, { fromUpstream: true, resolution })
+  }
+
+  /** The list this device has, when there is anything in it: one with nothing found does not take its place, wherever that was looked for. */
+  function fullerThanNothing (id, ep, resolution) {
+    const have = readCached(id, ep, resolution)
+    return have && countReleases(JSON.parse(have.json)) > 0 ? have : null
   }
 
   /** A full disk or a locked folder is no reason to keep a list from whoever asked for it. */
@@ -682,7 +690,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       })
       if (!payload || !payload.sections) return null
       if (asked !== clearings) return unsaved(id, ep, payload)
-      return saveOrGive(id, ep, payload, { resolution })
+      return (!countReleases(payload) && fullerThanNothing(id, ep, resolution)) || saveOrGive(id, ep, payload, { resolution })
     })().finally(() => {
       inflight.delete(key)
       inflightSubs.delete(key)
@@ -1255,6 +1263,108 @@ export function createEmbeddedLocalIndexServer (opts) {
     return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
   }
 
+  /**
+   * A live search at the private server, passed on line by line. It goes on when the viewer has left: what it finds is saved for the
+   * next time.
+   * @param {{ id: number, ep: number, resolution: string, fresh: boolean, body: any, writeLine: (line: any) => void }} o
+   * @returns {Promise<boolean>} whether the finished list was sent; if not, this device has to find one
+   */
+  async function relayLiveSearch ({ id, ep, resolution, fresh, body, writeLine }) {
+    const asked = upstreamUrl
+    const askedAt = nowFn()
+    const from = clearings
+    const save = (list) => JSON.parse(keepNewer(id, ep, list, { resolution, asked: from }).json)
+    const own = readCached(id, ep, resolution)
+    /** @type {any} the saved list the server shows while it looks for a newer one; if it never gets done, that was its answer */
+    let shown = null
+    let isDone = false
+    let gaveUp = false
+    let heard = false
+
+    // With a list here the server has to say something soon; whoever asks for a fresh look waits longer. Each line gives it more time.
+    const limit = new AbortController()
+    const until = Date.now() + 90_000 // real time, like the timers
+    let timer = null
+    const waitFor = (ms) => {
+      clearTimeout(timer)
+      timer = setTimeout(() => limit.abort(new DOMException('No answer in time', 'TimeoutError')), Math.max(0, Math.min(ms, until - Date.now())))
+    }
+    // It can be at work for long: whoever waits sees the list from here meanwhile.
+    const showOwn = own && !fresh
+      ? setTimeout(() => writeLine({ type: 'partial', list: { ...JSON.parse(own.json), _swrStale: true }, stale: true }), streamFirstMs)
+      : null
+
+    const take = (line) => {
+      let msg = null
+      try { msg = JSON.parse(line) } catch {}
+      if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return
+      heard = true
+      waitFor(streamIdleMs)
+      // It has nothing for this episode or could not finish: what this device finds is sent instead, not both.
+      if (msg.type === 'error' || (msg.type === 'done' && !isList(msg.list))) { gaveUp = true; return }
+      if (msg.list) {
+        if (!isList(msg.list)) return
+        clearTimeout(showOwn)
+        upstream.ok(asked) // not before: a page or a broken answer comes with "200 OK" as well
+      }
+      if (msg.type === 'done') {
+        isDone = true
+        msg.list = save(msg.list)
+      } else if (msg.stale && msg.list) shown = msg.list
+      writeLine(msg)
+    }
+
+    try {
+      waitFor(!own ? 45_000 : fresh ? Math.max(streamFirstMs, 15_000) : streamFirstMs)
+      const res = await fetchImpl(`${asked}/rank/stream`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/x-ndjson, application/json' },
+        body: JSON.stringify(body),
+        signal: limit.signal
+      })
+      if (isRefusedAddress(res)) upstream.refused(asked, res)
+      else if (res.status >= 500 || res.status === 429) upstream.down(asked)
+      else if (res.ok && res.body) {
+        const decoder = new TextDecoder()
+        let rest = ''
+        reading: for await (const chunk of res.body) {
+          const lines = (rest + decoder.decode(chunk, { stream: true })).split('\n')
+          rest = lines.pop() || ''
+          for (const line of lines) {
+            take(line)
+            if (isDone || gaveUp) break reading // it can leave the connection open
+          }
+        }
+        if (!isDone && !gaveUp) take(rest)
+        if (!isDone && !gaveUp && !shown) upstream.down(asked) // it broke off before the list was there
+      }
+    } catch (err) {
+      // Lost only after a list was there, it has answered; and one that is slow but at work is not down.
+      if (!isDone && !shown && !(heard && limit.signal.aborted)) upstream.silent(asked, err, `${id}:${ep}`, askedAt)
+    } finally {
+      clearTimeout(timer)
+      clearTimeout(showOwn)
+    }
+    if (!isDone && shown) {
+      const { _swrStale, ...list } = shown
+      writeLine({ type: 'done', list: save(list) })
+      isDone = true
+    }
+    return isDone
+  }
+
+  /**
+   * Whether the one who asks may be a page from anywhere: one in a sandbox, or one whose own name was made to lead to this device.
+   * The owner's devices ask by an address, a name in their network or Tailscale's.
+   */
+  function isStranger (req) {
+    if (String(req?.headers?.origin || '').trim() === 'null') return true
+    let name = ''
+    try { name = new URL(`http://${req?.headers?.host || 'localhost'}`).hostname.toLowerCase().replace(/\.$/, '') } catch { return true }
+    const isAddress = name.startsWith('[') || /^\d+(?:\.\d+){3}$/.test(name)
+    return !isAddress && name.includes('.') && !/\.(?:localhost|local|lan|home|internal|home\.arpa|ts\.net)$/.test(name)
+  }
+
   function requestOrigin (req) {
     const trustForwarded = isLoopbackRemote(req)
     const rawProto = trustForwarded ? String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase() : ''
@@ -1282,9 +1392,8 @@ export function createEmbeddedLocalIndexServer (opts) {
 
       if (req.method === 'GET' && parts.length === 1 && (parts[0] === 'health.json' || parts[0] === 'healthz')) {
         const status = getStatus()
-        // Never leak private LAN/Tailscale topology to cross-origin sandboxed/null-origin pages.
-        const origin = String(req?.headers?.origin || '').trim()
-        const safeStatus = origin === 'null'
+        // Never tell a page from anywhere about the owner's network.
+        const safeStatus = isStranger(req)
           ? { ...status, tailscaleIp: null, tailscaleInterface: null, tailscaleUrl: null, lanIp: null, lanUrl: null, upstream: { ...status.upstream, host: '' } }
           : status
         return sendJson(req, res, 200, {
@@ -1337,9 +1446,7 @@ export function createEmbeddedLocalIndexServer (opts) {
               : snap.manifest.settings
           }
           delete entry.locale
-          // A page in a sandbox on any website asks with this origin: no address of a private server is for it.
-          const isStranger = String(req?.headers?.origin || '').trim() === 'null'
-          return sendJson(req, res, 200, [isStranger ? withoutPrivateAddresses(entry) : entry])
+          return sendJson(req, res, 200, [isStranger(req) ? withoutPrivateAddresses(entry) : entry]) // no private server's address for a page from anywhere
         }
       }
 
@@ -1527,95 +1634,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             try { res.write(JSON.stringify(obj) + '\n') } catch {}
           }
         }
-        // Also when the viewer has gone on meanwhile: what the server finds is saved for the next time.
-        if (hasActiveUpstream() && !upstream.isPaused()) {
-          const localForTimeout = readCached(id, ep, resolution)
-          // With a list here the server has to say something soon; whoever asks for a fresh look waits longer. Each line it sends gives it more time.
-          const firstMs = !localForTimeout ? 45_000 : fresh ? Math.max(streamFirstMs, 15_000) : streamFirstMs
-          const until = Date.now() + 90_000 // real time, like the timers
-          const limit = new AbortController()
-          let timer = null
-          let heard = false
-          // A server can be at work for long: whoever waits sees the list from here meanwhile.
-          const showOwn = localForTimeout && !fresh
-            ? setTimeout(() => { writeLine({ type: 'partial', list: { ...JSON.parse(localForTimeout.json), _swrStale: true }, stale: true }) }, streamFirstMs)
-            : null
-          const waitFor = (ms) => {
-            clearTimeout(timer)
-            timer = setTimeout(() => limit.abort(new DOMException('No answer in time', 'TimeoutError')), Math.max(0, Math.min(ms, until - Date.now())))
-          }
-          const from = clearings
-          const asked = upstreamUrl
-          const askedAt = nowFn()
-          // A server that shows its saved list and never gets done with a newer one has answered all the same.
-          let shown = null
-          let gotDone = false
-          const endWithShown = () => {
-            if (!shown) return false
-            const { _swrStale, ...list } = shown
-            writeLine({ type: 'done', list: JSON.parse(keepNewer(id, ep, list, { resolution, asked: from }).json) })
-            res.end()
-            return true
-          }
-          try {
-            waitFor(firstMs)
-            const upRes = await fetchImpl(`${asked}/rank/stream`, {
-              method: 'POST',
-              headers: { 'content-type': 'application/json', accept: 'application/x-ndjson, application/json' },
-              body: JSON.stringify(body),
-              signal: limit.signal
-            })
-            if (upRes.ok && !isRefusedAddress(upRes) && upRes.body) {
-              const reader = upRes.body.getReader()
-              const dec = new TextDecoder()
-              let buf = ''
-              let gaveUp = false
-              const take = (line) => {
-                if (!line) return
-                try {
-                  const msg = JSON.parse(line)
-                  if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return
-                  heard = true
-                  waitFor(streamIdleMs)
-                  // It has nothing for this episode or could not finish: what this device finds is sent instead, not both.
-                  if (msg.type === 'error' || (msg.type === 'done' && !isList(msg.list))) { gaveUp = true; return }
-                  if (msg.list && !isList(msg.list)) return
-                  if (msg.list) { clearTimeout(showOwn); upstream.ok(asked) } // not before: a page or a broken answer comes with "200 OK" as well
-                  if (msg.type === 'done') {
-                    gotDone = true
-                    msg.list = JSON.parse(keepNewer(id, ep, msg.list, { resolution, asked: from }).json)
-                  } else if (msg.type === 'partial' && msg.stale && msg.list) shown = msg.list
-                  writeLine(msg)
-                } catch {}
-              }
-              while (true) {
-                const { value, done } = await reader.read()
-                if (done) break
-                buf += dec.decode(value, { stream: true })
-                let nl
-                while ((nl = buf.indexOf('\n')) !== -1) {
-                  take(buf.slice(0, nl).trim())
-                  buf = buf.slice(nl + 1)
-                }
-              }
-              take(buf.trim())
-              if (gotDone) return res.end()
-              if (endWithShown()) return
-              if (!gaveUp) upstream.down(asked) // it broke off before the list was there
-            } else if (isRefusedAddress(upRes)) {
-              upstream.refused(asked, upRes)
-            } else if (upRes.status >= 500 || upRes.status === 429) {
-              upstream.down(asked)
-            }
-          } catch (err) {
-            if (gotDone) return res.end() // lost only after the list was there
-            if (endWithShown()) return
-            if (!(heard && limit.signal.aborted)) upstream.silent(asked, err, `${id}:${ep}`, askedAt) // one that is slow but at work is not down
-          } finally {
-            clearTimeout(timer)
-            clearTimeout(showOwn)
-          }
-        }
+        if (hasActiveUpstream() && !upstream.isPaused() && await relayLiveSearch({ id, ep, resolution, fresh, body, writeLine })) return res.end()
         if (!fresh) {
           let cached = null
           let cachedList = null
