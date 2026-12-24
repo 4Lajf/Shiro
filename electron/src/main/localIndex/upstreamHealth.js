@@ -40,7 +40,7 @@ export function isRefusedAddress (res) {
  *   pauseMs: number,
  *   getUrl: () => string,
  *   isActive: () => boolean,
- *   memory: { address: any, lastSyncAt: number },
+ *   memory: { address: any, lastSyncAt: number, cursorMs?: number },
  *   save: () => void,
  *   onChange: () => void
  * }} o `memory` is kept over a restart, `save` writes it down
@@ -54,7 +54,8 @@ export function createUpstreamHealth ({ nowFn, pauseMs, getUrl, isActive, memory
   function address () {
     const id = createHash('sha256').update(getUrl()).digest('hex').slice(0, 16)
     if (memory.address?.id !== id) {
-      memory.lastSyncAt = 0 // the last sync was with another address, or with another key at the same server
+      memory.lastSyncAt = 0 // the last sync was with another address
+      if (memory.address) memory.cursorMs = 0 // and what it brought says nothing of what this one has
       memory.address = { id, since: nowFn(), worked: false, refused: false, refusedSince: 0, downSince: 0 }
     }
     return memory.address

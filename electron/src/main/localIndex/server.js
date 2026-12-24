@@ -901,7 +901,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     if (deltaSyncRunning) return { skipped: 'already-running', synced: 0 }
     const now = nowFn()
     const curHost = getUpstreamHost()
-    // By the server, not the whole address: a new key for the same index is no reason to fetch everything again.
+    // (Another address at the same server starts over as well, see upstreamHealth.js.)
     if (deltaSyncState.upstreamHost && deltaSyncState.upstreamHost !== curHost) {
       deltaSyncState.cursorMs = 0
       deltaSyncState.lastSyncAt = 0

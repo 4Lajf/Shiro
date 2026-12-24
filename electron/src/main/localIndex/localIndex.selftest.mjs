@@ -1869,6 +1869,26 @@ await check('with another server, its lists take the place of those from the one
   })
 })
 
+await check('another index at the same server is synced from its beginning, and what both have is no news to anyone', async () => {
+  const since = []
+  await withUpstream((req, res) => {
+    since.push([req.url.split('/')[1], sinceOf(req.url)])
+    res.end([epLine(1, 1000), epLine(2, 2000), ...(req.url.startsWith('/other') ? [epLine(3, 1500)] : []), doneLine(2000, false)].join('\n'))
+  }, async ({ srv, server, tmp }) => {
+    await srv.syncDelta({ force: true })
+    const file = path.join(tmp, 'cache', 'anilist', '7', '1.rank.json.gz')
+    fs.utimesSync(file, new Date(5000), new Date(5000))
+    srv.setUpstreamUrl(`${server}/other`)
+    assert.equal((await srv.syncDelta({ force: true })).synced, 1)
+    assert.deepEqual(since, [['private-path', 0], ['other', 0]])
+    assert.equal(fs.statSync(file).mtimeMs, 5000)
+    await srv.syncDelta({ force: true })
+    srv.setUpstreamUrl(`${server}/other`)
+    await srv.syncDelta({ force: true })
+    assert.deepEqual(since.slice(2).map(([, at]) => at), [2000, 2000], 'the same one goes on from where it was')
+  })
+})
+
 await check('a title the server cannot look up does not keep it from being asked for others', async () => {
   const each = { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') }
   const ways = (base) => [(ep) => fetch(`${base}/anime/anilist/7/${ep}.rank.json`).then((res) => res.text()), (ep) => askRankOf(base, ep), (ep) => askRankStream(base, ep)]

@@ -316,11 +316,13 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
       const isFromHere = !list.serverBuiltAt
       // Dates only say which is later of what one server built: a list from the server before this one, or some of a lost search, gives way.
       const isWholeOfServer = !isFromHere && !list.hasOnlyPart && !isOfOtherServer(list)
+      const here = foundHereIn(list)
       const builtMs = isFromHere ? Date.parse(own.builtAt) : Math.min(Date.parse(list.serverBuiltAt), Date.parse(list.serverSaidAt) || Infinity)
 
-      if (isWholeOfServer && theirs === Date.parse(list.serverBuiltAt) && !join(list, payload).hasNew) {
-        // The very list that is here. Its file is only touched to say that the server still has it, and keeps its time: it is not new to anyone.
-        if (nowFn() - Date.parse(list.serverSaidAt || '') < DAY_MS) return { ...own, kept: true }
+      const isSame = !isFromHere && !list.hasOnlyPart && theirs === Date.parse(list.serverBuiltAt) && !join(list, payload).hasNew
+      if (isSame && (isWholeOfServer || !join(payload, list, { isWanted: (identity) => !here?.foundHere.includes(identity) }).hasNew)) {
+        // The very list that is here, from this server or another. Its file is only touched to say that the server still has it, and keeps its time: it is not new to anyone.
+        if (isWholeOfServer && nowFn() - Date.parse(list.serverSaidAt || '') < DAY_MS) return { ...own, kept: true }
         const file = fileOf(id, ep, resolution)
         const { atime, mtime } = fs.statSync(file)
         const { undated, ...same } = list
@@ -330,7 +332,6 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
       }
       if (isWholeOfServer && !list.undated && Math.min(theirs, nowFn()) < builtMs) return { ...own, kept: true } // an earlier one
 
-      const here = foundHereIn(list)
       // Without a date the server's says nothing about its age: it counts as earlier than one from here.
       const isEarlier = !list.undated && (!theirs || Math.min(theirs, nowFn()) < builtMs)
       if (isFromHere && isEarlier && countReleases(list) >= countReleases(payload)) {
