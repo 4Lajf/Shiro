@@ -97,7 +97,7 @@ export const RULES = [
   // A token, key or password written as name=value. ("name": "value" is read by hideFields.)
   {
     name: 'name=value',
-    find: new RegExp(`(?<![\\w-])(${SECRET_NAME}|[\\w-]{0,64}[_-]pass)=(?!>)(?!\\(hidden\\))(?:[^&\\s"'\`<>]|${INNER_QUOTE})+`, 'gi'),
+    find: new RegExp(`(?<![\\w-])((?:${SECRET_NAME}|[\\w-]{0,64}[_-]pass)(?:\\[[\\w-]{0,20}\\])?)=(?!>)(?!\\(hidden\\))(?:[^&\\s"'\`<>]|${INNER_QUOTE})+`, 'gi'),
     put: `$1=${HIDDEN}`,
     example: 'token=PLAIN'
   },
@@ -201,8 +201,8 @@ export const RULES = [
     example: 'api key: PLAIN'
   },
   {
-    name: 'signature',
-    find: /(?<![\w-])((?:jwt|sig|[\w-]{0,40}signature)=)(?!\(hidden\))[^&\s"'`<>;]{6,}/gi,
+    name: 'signature or code for one use',
+    find: /(?<![\w-])((?:jwt|sig|hmac|t?otp|[\w-]{0,40}signature)=)(?!\(hidden\))[^&\s"'`<>;]{6,}/gi,
     put: `$1${HIDDEN}`,
     example: 'signature=PLAIN12'
   },
