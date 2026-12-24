@@ -559,7 +559,10 @@ export function createEmbeddedLocalIndexServer (opts) {
     // that one is built (again).
     const other = usual()
     if (!own) return other && resolutionOf(resolution) !== '1080' ? { ...other, outdated: true } : other
-    const hasMore = other && Date.parse(other.builtAt) > Date.parse(own.builtAt) && countReleases(JSON.parse(other.json)) > countReleases(JSON.parse(own.json))
+    if (!other || Date.parse(other.builtAt) <= Date.parse(own.builtAt)) return own
+    const list = JSON.parse(own.json)
+    // There can always be fewer of one resolution: more is only what was not there yet when this list was built.
+    const hasMore = countReleases(JSON.parse(other.json)) > Math.max(countReleases(list), Number(list.usualReleases) || 0)
     return hasMore ? { ...other, outdated: true } : own
   }
 
@@ -646,6 +649,10 @@ export function createEmbeddedLocalIndexServer (opts) {
       episode: ep,
       builtAt: new Date(upstreamBuiltMs > 0 ? Math.min(upstreamBuiltMs, nowFn()) : nowFn()).toISOString(),
       ...(fromUpstream && !(upstreamBuiltMs > 0) ? { undated: true } : {})
+    }
+    if (resolutionOf(resolution) !== '1080') {
+      const usual = readSaved(rankFilePath(id, ep))
+      wrapped.usualReleases = usual ? countReleases(JSON.parse(usual.json)) : 0
     }
     const json = JSON.stringify(wrapped)
     const gz = zlib.gzipSync(Buffer.from(json, 'utf8'))

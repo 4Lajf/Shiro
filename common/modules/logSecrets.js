@@ -140,7 +140,8 @@ const INDEX_START = /(?<![\w-])[\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]?\s{0,8}(
 const INDEX_IN_LIST = /(https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/[^\s"'`\\,](?:[^\s"'`\\]|\\+\/)*/gi
 
 // The list of extensions or the search index on a server of someone's own: anything before the names they always use can be the key.
-const EXTENSION_LIST = /(https?:(?:\\{0,16}\/){2}([^\s"'`<>\\/?#]+))((?:\\{0,16}\/[^\s"'`<>\\/?#]+)+)(?=\\{0,16}\/(?:(?:index|sources|manifest|health)\.json|rank(?:\\{0,16}\/stream)?(?![\w.-])|sync\\{0,16}\/delta|anime\\{0,16}\/anilist\\{0,16}\/))/gi
+const SLASH = '(?:\\\\{0,16}/|%(?:25)*2F)'
+const EXTENSION_LIST = new RegExp(`(https?(?::|%(?:25)*3A)${SLASH}{2}([^\\s"'\`<>\\\\/?#%]+)(?:%(?:25)*3A\\d+)?)((?:${SLASH}[^\\s"'\`<>\\\\/?#%]+)+)(?=${SLASH}(?:(?:index|sources|manifest|health)\\.json|rank(?:${SLASH}stream)?(?![\\w.-])|sync${SLASH}delta|anime${SLASH}anilist${SLASH}))`, 'gi')
 // What stands beside the address of an extension or the list it came from, in the words of extensions/manager.js.
 const EXTENSION_LINE = /(?:extension|manifest|repository|load source|occurred loading)[^\r\n]{0,400}\S{0,2000}/gi
 

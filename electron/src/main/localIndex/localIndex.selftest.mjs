@@ -1204,6 +1204,19 @@ await check('what was found for 1080p since then is shown for another resolution
   }
 })
 
+await check('a resolution with fewer releases is not built again each time the usual list is', async () => {
+  const built = []
+  await withUpstream(() => {}, async ({ srv, base }) => {
+    srv.writeCached(7, 1, many('usual'))
+    assert.ok((await askRank(base, '/rank/stream', '720')).includes('few 720'))
+    await new Promise((r) => setTimeout(r, 5))
+    srv.writeCached(7, 1, many('usual again'))
+    const answer = await askRank(base, '/rank/stream', '720')
+    assert.ok(answer.includes('few 720') && !answer.includes('usual again'))
+    assert.deepEqual(built, ['720'])
+  }, { upstreamUrl: '', resolveMedia: async (id) => ({ id, status: 'RELEASING' }), buildMiss: async ({ resolution }) => { built.push(resolution); return listOf(`few ${resolution}`) } })
+})
+
 await check('a list for another resolution that grew old is the one that is built again', async () => {
   const built = []
   await withUpstream(() => {}, async ({ srv, base }) => {

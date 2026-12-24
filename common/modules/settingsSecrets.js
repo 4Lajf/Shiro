@@ -27,7 +27,12 @@ const isSet = (value) => value != null && value !== '' && !(typeof value === 'ob
  * @param {boolean} ofExtension
  */
 const isPrivateSetting = (key, value, ofExtension) => isPrivateAddress(key, value) || (ofExtension && typeof value === 'string' && hasTokenInText(value)) ||
-  (ofExtension && !!value && typeof value === 'object' && Object.values(value).some((entry) => isIndexAddress(key, entry) || isPrivateSetting(key, entry, typeof entry === 'object')))
+  (ofExtension && !!value && typeof value === 'object' && (isSecretPair(value) || Object.values(value).some((entry) => isIndexAddress(key, entry) || isPrivateSetting(key, entry, true))))
+
+/** A name and its value apart, the way request headers are listed: ['X-Api-Key', '...'] or { name: 'X-Api-Key', value: '...' }. */
+const isSecretPair = (value) => (Array.isArray(value)
+  ? value.length === 2 && typeof value[0] === 'string' && isSecretKey(value[0].trim()) && isSet(value[1])
+  : isSet(value.value) && [value.name, value.key, value.id, value.header].some((name) => typeof name === 'string' && isSecretKey(name.trim())))
 
 /** A key written into a text beside its name, such as a request header (`X-Api-Key: ...`). Addresses have rules of their own. @param {string} text */
 function hasTokenInText (text) {
@@ -108,7 +113,9 @@ function copy (value, onSecret, onText, extraSecretKeys = null, showName = null,
     const isExtension = isExtensionList(path)
     const shown = showName && (isExtension ? shownExtension(key) : showName(key))
     if (showName ? shown !== key : isLeftOut(key, path)) {
-      if (showName) out[shown] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
+      let name = shown // two from one server look alike
+      for (let n = 2; showName && Object.hasOwn(out, name); n++) name = `${shown} (${n})`
+      if (showName) out[name] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
     } else if (!isExtension && (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey))) onSecret(out, key, entry, false)
     else if (!(path.length === 0 && key === 'customCSS') && isPrivateSetting(key, showName ? entry : withoutGistId(entry), !!extKey)) onSecret(out, key, entry, true)
     else out[key] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
@@ -153,20 +160,30 @@ export function keepLocalSecrets (imported, local, extraSecretKeys = null) {
 const ADDRESS_KEYS = new Set(['url', 'fallbackUrl', 'wakeUrl', 'host', 'port', 'clientUrl', 'tls'])
 const ADDRESS_KEY_PATTERN = /url|host|endpoint|server|origin|domain/i
 const WORD = '[\\p{L}\\p{M}\\p{N}_+-]'
-// Words that name no server however they are read: letters and digits without a dot, also with a slash between them (BD/WEB, 100%),
+// Words that name no server however they are read: letters and digits without a dot (100%), whatever follows a slash behind them (BD/WEB, Mozilla/5.0),
 // unless `fetch` would take the number for an address (0x5db8d822, 1566824482); a time or a ratio (22:00, 16:9); a name and a value
-// (movie:yes); an ending (.srt); names to fill in ({title}.{episode}); a folder (C:\Anime).
-const PLAIN_WORD = new RegExp(`^(?!//|/?(?:localhost|0x[\\da-f]*|\\d{8,})(?:[/%.]|$))/?${WORD}*(?:/${WORD}+)*[/%.]?$|^\\d{1,2}(?:[:-]\\d{1,2})+$|^(?!(?:https?|wss?|ftp):)${WORD}+:(?!\\d)${WORD}+$|^\\.\\w+$|^(?:\\{\\w+\\}[._-]?)+$|^[a-z]:[\\\\/]`, 'iu')
+// (movie:yes, Accept: text/plain); an ending (.srt); names to fill in ({title}.{episode}); a folder (C:\Anime).
+const NO_HOST = '(?!(?:localhost|0x[\\da-f]*|\\d{8,})(?:[/%.:]|$))'
+const PLAIN_WORD = new RegExp([
+  `(?!//|/${NO_HOST.replace('?!', '?=')})${NO_HOST}/?${WORD}*(?:/${WORD}+)*[/%.]?`,
+  `(?!.*//)${NO_HOST}${WORD}+/[^\\\\:@]*`,
+  '\\d{1,2}(?:[:-]\\d{1,2})+',
+  `(?!(?:https?|wss?|ftp):)${NO_HOST}${WORD}+:(?:(?!\\d)${WORD}+)?`,
+  '\\.\\w+',
+  '(?:\\{\\w+\\}[._-]?)+',
+  '[a-z]:[\\\\/].*'
+].map((one) => `^${one}$`).join('|'), 'iu')
 const NUMBER = /^(?:0x[\da-f]*|\d+)$/i
-/** No name of a server ends in a part that starts with a digit (1.5GB, H.265, v0.1.2), and as numbers alone it is no address with three parts or less. */
-function isVersion (word) {
+/** No name of a server ends in a part that starts with a digit (1.5GB, H.265, v0.1.2), and a number with a dot (which `fetch` takes for an address) stays a number where one stood before. */
+function isVersion (word, besideNumbers) {
   const parts = word.split('.')
   if (parts.length < 2 || !parts.every((part) => /^[\w-]+$/.test(part)) || !/^(?!0x[\da-f])\d/i.test(parts[parts.length - 1])) return false
-  return !parts.every((part) => NUMBER.test(part)) || /^\d{1,4}\.\d{1,3}x?$/.test(word)
+  return !parts.every((part) => NUMBER.test(part)) || (besideNumbers && /^\d{1,4}\.\d{1,3}x?$/.test(word))
 }
-const isPlainWord = (word) => PLAIN_WORD.test(word) || isVersion(word)
-/** Whether a text can name a server. There are too many ways to write one, so whatever is not surely something else counts. @param {string} text */
-function namesServer (text) {
+/** Whether a text can name a server. There are too many ways to write one, so whatever is not surely something else counts. @param {string} text @param {unknown} [other] what stands in its place on the other side */
+function namesServer (text, other) {
+  const besideNumbers = typeof other === 'number' || (typeof other === 'string' && /(?<![\w.])\d+(?:\.\d+)?x?(?![\w.])/.test(other))
+  const isPlainWord = (word) => PLAIN_WORD.test(word) || isVersion(word, besideNumbers)
   const plain = text.normalize('NFKC')
   // Line breaks and tabs inside an address do not count for `fetch`.
   return [plain, plain.replace(/[\t\r\n]/g, '')].some((one) => one.split(/[\s,;|]+/).some((word) => !isPlainWord(word) && !word.split(/[[\](){}"'*!<>=?&#~$^@]+/).every(isPlainWord)))
@@ -180,7 +197,7 @@ const holdsServer = (value, other) => {
     const number = Number(String(value).normalize('NFKC'))
     return !isNumeric(other) && (number >= 2 ** 24 || (number >= 1 && !Number.isInteger(number)))
   }
-  if (typeof value === 'string') return namesServer(value)
+  if (typeof value === 'string') return namesServer(value, other)
   return !!value && typeof value === 'object' && Object.entries(value).some(([name, entry]) => namesServer(name) || (isAddressName(name) && isSet(entry)) || holdsServer(entry, other?.[name]))
 }
 /** In an extension's settings, whatever it calls them: what can name a server counts as an address under any name. */
@@ -349,11 +366,12 @@ function isAnyLost (before, after, extraSecretKeys = null, extKey = null) {
   })
 }
 
-/** Every key in some settings, however deep: secret fields, private addresses and addresses with a key in them. */
-function keysIn (value, extraSecretKeys, extKey, name = '') {
-  if (typeof value === 'string' && (scrubUrlText(value, '') !== value || isPrivateSetting(name, value, !!extKey))) return [value]
-  if (!value || typeof value !== 'object') return []
-  return Object.entries(value).flatMap(([key, entry]) => (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)
+/** Every key in some settings, however deep: secret fields, what is private as a whole and addresses with a key in them. */
+function keysIn (value, extraSecretKeys, extKey) {
+  if (typeof value === 'string') return scrubUrlText(value, '') === value ? [] : [value]
+  if (Array.isArray(value)) return value.flatMap((entry) => keysIn(entry, extraSecretKeys, extKey))
+  if (!isPlainObject(value)) return []
+  return Object.entries(value).flatMap(([key, entry]) => (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || isPrivateSetting(key, entry, !!extKey)
     ? (isSet(entry) ? [`${key}: ${JSON.stringify(entry)}`] : [])
-    : keysIn(entry, extraSecretKeys, extKey, Array.isArray(value) || /index/i.test(name) ? name : key)))
+    : keysIn(entry, extraSecretKeys, extKey)))
 }
