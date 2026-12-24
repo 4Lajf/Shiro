@@ -146,7 +146,7 @@ for (const file of graphFiles) {
     // Also guard texts for `new RegExp('...\\p{...}', 'u')` so they are never unguarded at runtime on Android.
     if (unicodePropTextRe.test((rawLines[idx] || '').replace(/^\s*(?:\/\/|\*).*/, ''))) {
       const contextWindow = rawLines.slice(Math.max(0, idx - 6), idx + 1).join('\n')
-      const isGuarded = /\btry\s*\{/.test(contextWindow) || /\.includes\('\\\\p\{'\)/.test(rawLines[idx]) || /!SUPPORTS\.isAndroid\b/.test(contextWindow)
+      const isGuarded = /\btry\s*\{/.test(contextWindow) || /\.includes\('\\\\p\{'\)/.test(rawLines[idx])
       if (!isGuarded) {
         unguardedNewRegExpOffenders.push(`${path.relative(ROOT, file)}:${idx + 1}: ${(rawLines[idx] || '').trim().slice(0, 120)}`)
       }
