@@ -1557,6 +1557,43 @@ await check('a list with nothing in it never takes the place of one with release
   }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => none })
 })
 
+await check('where the server has found nothing, this device looks', async () => {
+  const none = { ...listOf('x', new Date().toISOString()), sections: { recommended: [], usenet: [] } }
+  let built = 0
+  await withUpstream((req, res) => {
+    if (req.url.includes('/rank/stream')) return res.end(`${JSON.stringify({ type: 'partial', list: none })}\n${JSON.stringify({ type: 'done', list: none })}\n`)
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify(none))
+  }, async ({ srv, base }) => {
+    for (const open of [() => askRank(base, '/rank/stream', '1080'), () => askRank(base, '/rank', '1080'), () => fetch(`${base}/anime/anilist/7/1.rank.json`).then((res) => res.text())]) {
+      const before = built
+      assert.ok((await open()).includes('ours'))
+      assert.equal(built, before + 1)
+      assert.equal(srv.getStatus().upstream.status, 'ok')
+      srv.purgeData()
+    }
+    srv.writeCached(7, 1, listOf('old', new Date(Date.now() - 60 * 86400_000).toISOString()), { fromUpstream: true })
+    const old = await fetch(`${base}/anime/anilist/7/1.rank.json?status=RELEASING`)
+    assert.equal(old.headers.get('x-local-stale'), '1', 'a list from here is as old as it is')
+    assert.ok((await old.text()).includes('old'))
+  }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => { built++; return listOf('ours') } })
+})
+
+await check('a server known to be silent is not waited for long', async () => {
+  let later = 0
+  await withUpstream(() => {}, async ({ srv, base }) => {
+    await srv.syncDelta({ force: true }).catch(() => {})
+    assert.equal(srv.getStatus().upstream.status, 'degraded')
+    later += 2 * 60_000
+    for (const [name, open] of [['live search', () => askRankStream(base, 1)], ['list', () => askRankOf(base, 2)]]) {
+      const from = Date.now()
+      assert.ok((await open()).includes('ours'))
+      assert.ok(Date.now() - from < 3000, name)
+      later += 2 * 60_000
+    }
+  }, { nowFn: () => Date.now() + later, streamFirstMs: 200, upstreamTimeoutMs: 500, resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours'), fetchImpl: (url, init) => (String(url).includes('/sync/') ? Promise.reject(new TypeError('fetch failed')) : fetch(url, init)) })
+})
+
 await check('a live search is over with its last line, also when the connection stays open', async () => {
   for (const last of [{ type: 'done', list: listOf('theirs') }, { type: 'error', error: 'x' }]) {
     await withUpstream((req, res) => { res.write(`${JSON.stringify(last)}\n`) }, async ({ base }) => {

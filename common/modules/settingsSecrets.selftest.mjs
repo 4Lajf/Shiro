@@ -403,6 +403,15 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.deepEqual(keepLocalSecrets(before, wide), wide)
   assert.equal(hideTokens('Loaded english subtitles'), 'Loaded english subtitles')
   for (const address of ['https://index.example.com/kot7/%C4%85/x', 'https://INDEX.example.com:443/kot7/%C4%85', 'https://index.example.com/kot7/ą/']) assert.equal(/kot7/.test(hideTokens(`fetch at '${address}' failed`)), false, hideTokens(address))
+  const deep = 'pa ss/wo"rd\\+1'
+  rememberPrivate([deep])
+  for (let text = `got ${deep} here`, i = 0; i < 4; i++, text = JSON.stringify({ a: text })) assert.equal(/wo|rd/.test(hideTokens(text)), false, hideTokens(text))
+  // Many private addresses do not make each line slow.
+  const timed = (lines) => { const from = process.cpuUsage(); for (let i = 0; i < 1000; i++) hideTokens(`position ${i} of 1440 at https://site${i}.example/x`); const { user, system } = process.cpuUsage(from); return lines + user + system }
+  const few = timed(0)
+  rememberPrivate(Array.from({ length: 300 }, (_, i) => `https://many${i}.example/key${i}x`))
+  assert.ok(timed(0) < few * 4 + 60_000)
+  assert.equal(hideTokens('at https://many7.example/key7x and https://many8.example/key7x'), 'at https://many7.example/(hidden) and https://many8.example/key7x')
   rememberPrivate('nothing')
   rememberPrivate([null, 7, 'abc', 'a.*b(c+', 'half \ud800 sign'])
   assert.equal(hideTokens('abc a.*b(c+ aXXbc'), 'abc (hidden) aXXbc')

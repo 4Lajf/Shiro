@@ -97,8 +97,8 @@ const EXTENSION_LIST = new RegExp(`(https?(?::|%(?:25)*3A)${SLASH}{2}([^\\s"'\`<
 const EXTENSION_LINE = /(?:extension|manifest|repository|load source|occurred loading)[^\r\n]{0,400}\S{0,2000}/gi
 
 const known = new Set()
-/** @type {{ keys: RegExp | null, addresses: RegExp | null }} */
-let patterns = { keys: null, addresses: null }
+/** @type {{ keys: RegExp | null, addresses: Array<{ name: string, find: RegExp }> }} */
+let patterns = { keys: null, addresses: [] }
 
 /**
  * Keys and private addresses known word for word (settingsSecrets.js `privateTexts`), which no rule has to recognise. Those from before
@@ -120,14 +120,22 @@ export function rememberPrivate (texts) {
   const asForm = (text) => encoded(text).replace(/%\(\?:25\)\*20/g, '(?:\\+|%(?:25)*20)').replace(/!|'|~|\\\(|\\\)|\\\*/g, (sign) => `(?:${sign}|%(?:25)*${sign.slice(-1).charCodeAt(0).toString(16).replace(/[a-f]/g, (one) => `[${one}${one.toUpperCase()}]`)})`)
   const oneOf = (list, flags) => (list.length ? new RegExp(list.sort((a, b) => b.length - a.length).join('|'), flags) : null)
   const isAddress = (text) => /^https:\/\/[^/]+\/./.test(text)
+  // A quote or backslash has more backslashes before it the deeper the JSON it stands in.
+  const quoted = (text) => escape(text).replaceAll('\\\\', '\\\\{1,16}').replace(/["'/]/g, (sign) => `\\\\{0,16}${sign}`)
+  /** @type {Map<string, string[]>} the paths known of each server */
+  const paths = new Map()
+  for (const text of [...known].filter(isAddress)) {
+    const [host, ...path] = text.slice(8).split('/')
+    paths.set(host, [...(paths.get(host) || []), path.join('/')])
+  }
   patterns = {
-    keys: oneOf([...known].filter((text) => !isAddress(text)).flatMap((text) => [...new Set([escape(text).replaceAll('/', '\\\\{0,16}/'), escape(JSON.stringify(text).slice(1, -1)), asForm(text)])]), 'g'),
-    addresses: oneOf([...known].filter(isAddress).map((text) => {
-      const [host, ...path] = text.slice(8).split('/')
+    keys: oneOf([...known].filter((text) => !isAddress(text)).flatMap((text) => [...new Set([quoted(text), escape(JSON.stringify(text).slice(1, -1)), asForm(text)])]), 'g'),
+    addresses: [...paths].map(([host, list]) => {
       // A server is written with its usual port or without.
       const server = escape(host).replaceAll(':', COLON) + (host.includes(':') ? '' : `(?:${COLON}(?:443|80))?`)
-      return `(?<=(?:^|[^\\w.-]|%(?:25)*2F)${server}${SLASH})(?:${[...new Set([escape(path.join('/')).replaceAll('/', SLASH), encoded(path.join('/'))])].join('|')})(?![\\w-])`
-    }), 'gi')
+      const written = [...new Set(list.flatMap((path) => [escape(path).replaceAll('/', SLASH), encoded(path)]))].sort((a, b) => b.length - a.length)
+      return { name: host.replace(/:\d+$/, '').toLowerCase(), find: new RegExp(`(?<=(?:^|[^\\w.-]|%(?:25)*2F)${server}${SLASH})(?:${written.join('|')})(?![\\w-])`, 'gi') }
+    })
   }
 }
 
@@ -141,7 +149,10 @@ export function hideTokens (text) {
   if (typeof text !== 'string' || !text) return text
   let out = /** @type {string} */ (text)
   if (patterns.keys) out = out.replace(patterns.keys, HIDDEN)
-  if (patterns.addresses) out = out.replace(patterns.addresses, HIDDEN)
+  if (patterns.addresses.length) {
+    const small = out.toLowerCase() // a look for the server's name first: there can be many
+    for (const { name, find } of patterns.addresses) if (small.includes(name)) out = out.replace(find, HIDDEN)
+  }
   return /** @type {any} */ (hideByRules(out))
 }
 

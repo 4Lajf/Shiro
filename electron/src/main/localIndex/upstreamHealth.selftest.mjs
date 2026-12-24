@@ -24,10 +24,12 @@ assert.equal(isRefusedAddress(null), false)
   o.is('ready', false)
   o.health.down(o.url)
   o.is('degraded', true)
-  assert.equal(o.health.inOutage(), true)
+  assert.deepEqual([o.health.inOutage(), o.health.isDoubtful()], [true, true])
   o.now += MINUTE
   assert.equal(o.health.isPaused(), false, 'asked again after the pause')
+  assert.equal(o.health.isDoubtful(), true, 'until it answers')
   o.health.ok(o.url)
+  assert.equal(o.health.isDoubtful(), false)
   o.is('ok', false)
   const { changes, saves } = o
   o.health.ok(o.url)

@@ -140,6 +140,8 @@ export function createUpstreamHealth ({ nowFn, pauseMs, getUrl, isActive, memory
     refused,
     isPaused,
     isRefused: () => status === 'refused',
+    /** It did not answer the last time: not worth a long wait. */
+    isDoubtful: () => address().downSince > 0,
     /** Another address, or the same one given again: asked at once. */
     reset () {
       pausedUntil = 0

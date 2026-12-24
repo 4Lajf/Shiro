@@ -984,6 +984,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         const body = await res.json()
         if (isList(body)) {
           upstream.ok(asked)
+          if (!countReleases(body)) return { ok: false, miss: true } // it has found nothing: then this device looks
           const saved = keepNewer(id, ep, body, { resolution, asked: from })
           return {
             ok: true,
@@ -1014,7 +1015,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     const asked = upstreamUrl
     const from = clearings
     const askedAt = nowFn()
-    const timeoutMs = hasLocalFallback ? upstreamTimeoutMs : Math.max(upstreamTimeoutMs, 20_000)
+    const timeoutMs = hasLocalFallback || upstream.isDoubtful() ? upstreamTimeoutMs : Math.max(upstreamTimeoutMs, 20_000)
     try {
       const res = await fetchImpl(`${asked}/rank`, {
         method: 'POST',
@@ -1027,6 +1028,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         const body = await res.json()
         if (isList(body)) {
           upstream.ok(asked)
+          if (!countReleases(body)) return { ok: false, miss: true } // it has found nothing: then this device looks
           const saved = keepNewer(id, ep, body, { resolution, asked: from })
           return { ok: true, entry: { ...saved, cacheSource: 'upstream' } }
         }
@@ -1149,7 +1151,9 @@ export function createEmbeddedLocalIndexServer (opts) {
             const id = Number(msg.id)
             const ep = Number(msg.ep)
             const mt = Number(msg.mtimeMs) || 0
-            if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(ep) && ep > 0 && isList(msg.payload)) {
+            if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(ep) && ep > 0 && isList(msg.payload) && !countReleases(msg.payload)) {
+              if (mt > nextSince) nextSince = mt // nothing found there is nothing to keep
+            } else if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(ep) && ep > 0 && isList(msg.payload)) {
               // A list without a date is as old as its file.
               const dated = Date.parse(String(msg.payload.builtAt || '')) || !mt ? msg.payload : { ...msg.payload, builtAt: new Date(mt).toISOString() }
               if (!keepNewer(id, ep, dated, { mustSave: true }).kept) synced++
@@ -1301,12 +1305,11 @@ export function createEmbeddedLocalIndexServer (opts) {
       heard = true
       waitFor(streamIdleMs)
       // It has nothing for this episode or could not finish: what this device finds is sent instead, not both.
-      if (msg.type === 'error' || (msg.type === 'done' && !isList(msg.list))) { gaveUp = true; return }
-      if (msg.list) {
-        if (!isList(msg.list)) return
-        clearTimeout(showOwn)
-        upstream.ok(asked) // not before: a page or a broken answer comes with "200 OK" as well
-      }
+      if (isList(msg.list)) upstream.ok(asked) // not before: a page or a broken answer comes with "200 OK" as well
+      const hasFound = isList(msg.list) && countReleases(msg.list) > 0
+      if (msg.type === 'error' || (msg.type === 'done' && !hasFound)) { gaveUp = true; return }
+      if (msg.list && !hasFound) return
+      if (hasFound) clearTimeout(showOwn)
       if (msg.type === 'done') {
         isDone = true
         msg.list = save(msg.list)
@@ -1315,7 +1318,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     }
 
     try {
-      waitFor(!own ? 45_000 : fresh ? Math.max(streamFirstMs, 15_000) : streamFirstMs)
+      waitFor(upstream.isDoubtful() ? streamFirstMs : !own ? 45_000 : fresh ? Math.max(streamFirstMs, 15_000) : streamFirstMs)
       const res = await fetchImpl(`${asked}/rank/stream`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/x-ndjson, application/json' },
