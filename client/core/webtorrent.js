@@ -3100,7 +3100,7 @@ export default class TorrentClient extends WebTorrent {
           this.reportSoon()
         }
 
-        const resolvedDestinations = await torboxWritePlaces(item.files, selectedIndexes, targetDir, { companions: new Set(selectedIndexes.filter((idx) => !wantedVideoSet.has(idx))) })
+        const resolvedDestinations = await torboxWritePlaces(item.files, selectedIndexes, targetDir, { companions: new Set(selectedIndexes.filter((idx) => !wantedVideoSet.has(idx))), isSumWrong: (md5) => this.torbox.isSumWrong(md5) })
         if (controller.signal.aborted || this.destroyed) return
         activePaths.push(...resolvedDestinations.map((place) => place.destPath))
         for (const place of resolvedDestinations) if (place.isThere) completedPaths.add(place.destPath)

@@ -463,12 +463,17 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           answer = serve((n) => (n === 3 ? another : data))
           await load('swapped-for-once', md5.toUpperCase())
           assert.deepEqual([isWholeAt('swapped-for-once'), asked], [true, 16])
-          // The same file each time is the one there is: then the sum is wrong, which is found out once.
-          asked = 0
+          // The same file each time is the one there is: then the sum is wrong. That says nothing of the next one.
+          const times = async (name, sum) => { asked = 0; await load(name, sum); assert.ok(isWholeAt(name), name); return asked / 8 }
           answer = serve(() => data)
-          await load('wrong-sum', 'f'.repeat(32))
-          await load('wrong-sum-2', 'e'.repeat(32))
-          assert.deepEqual([isWholeAt('wrong-sum'), isWholeAt('wrong-sum-2'), asked], [true, true, 24])
+          const wrong = (n) => String(n).repeat(32)
+          assert.deepEqual([await times('wrong-1', wrong(1)), await times('wrong-1-again', wrong(1)), client.isSumWrong(wrong(1)), client.isSumWrong(md5)], [2, 1, true, false])
+          asked = 0
+          answer = serve((n) => (n < 4 ? data : another))
+          await assert.rejects(load('swapped-after-a-wrong-sum', md5), /another file/)
+          // When none of them is right no more files are loaded twice, until one is right again.
+          answer = serve(() => data)
+          assert.deepEqual([await times('wrong-2', wrong(2)), await times('wrong-3', wrong(3)), await times('wrong-4', wrong(4)), await times('right', md5), await times('wrong-5', wrong(5))], [2, 2, 1, 1, 2])
         }
         // An answer that is of no use is let go before the pause, not after it.
         {
@@ -815,6 +820,8 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
       try { return (await torboxWritePlaces([pack[0], { path: 'Pack/Fonts/b.ttf', size: data.length, md5 }], [0, 1], dir, { companions }))[1].isThere } catch { return false }
     }
     const sum = createHash('md5').update(font).digest('hex')
+    writeFileSync(join(dir, 'Pack', 'Fonts', 'b.ttf'), font)
+    assert.equal((await torboxWritePlaces([pack[0], { path: 'Pack/Fonts/b.ttf', size: font.length, md5: 'f'.repeat(32) }], [0, 1], dir, { companions, isSumWrong: (md5) => md5 === 'f'.repeat(32) }))[1].isThere, true, 'a sum known to be wrong is not gone by')
     assert.deepEqual([await isThere(font), await isThere(font, sum), await isThere(font, sum.toUpperCase()), await isThere(font, 'f'.repeat(32))], [true, true, true, false])
     for (const [from, to] of [[0, 9000], [16_384, 32_768], [17_000, 33_384], [39_000, 40_000], [0, 40_000]]) assert.equal(await isThere(Buffer.from(font).fill(0, from, to)), false, `a hole from ${from}`)
     assert.equal(await isThere(Buffer.from(font).fill(0, 5, 6), sum), false)

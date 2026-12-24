@@ -111,8 +111,11 @@ function withTimeoutSignal (ms, parentSignal) {
 }
 
 export class TorBoxClient {
-  /** Found out once that what TorBox says of a file is not its sum: they are not gone by any more. */
-  #areSumsWrong = false
+  /** Sums TorBox told that are not those of its files, and how many of them came in a row: after a few no file is loaded twice for one. */
+  #wrongSums = new Set()
+  #wrongInRow = 0
+  /** @param {string} md5 */
+  isSumWrong (md5) { return this.#wrongSums.has(String(md5).toLowerCase()) }
 
   /**
    * @param {{
@@ -484,7 +487,7 @@ export class TorBoxClient {
 
   /**
    * Download a file from TorBox CDN directly to `destPath` using atomic `.part` rename
-   * and parallel Range streams (4 connections by default for files >= 16 MB) to saturate fiber.
+   * and parallel Range streams (8 connections by default for files >= 16 MB) to saturate fiber.
    *
    * @param {{
    *   getUrl: (forceRefresh?: boolean) => Promise<string | null>,
@@ -597,15 +600,21 @@ export class TorBoxClient {
       }
       await load('wx')
       // In its full size it can still be of two files, when the server went over to another one on the way.
-      if (/^[\da-f]{32}$/i.test(String(md5)) && !this.#areSumsWrong) {
+      const told = String(md5).toLowerCase()
+      if (/^[\da-f]{32}$/.test(told) && !this.isSumWrong(told)) {
         const first = await sumOf(partPath, signal)
-        if (first !== String(md5).toLowerCase()) {
+        let last = first
+        if (first !== told && this.#wrongInRow < 3) {
           downloaded = 0
           await load('w')
-          const second = await sumOf(partPath, signal)
-          // The very same twice is what the server has: then it is the sum that is wrong, and most likely not only this one.
-          if (second === first) this.#areSumsWrong = true
-          else if (second !== String(md5).toLowerCase()) throw new Error('The server sent another file')
+          last = await sumOf(partPath, signal)
+          // The very same twice is what the server has: then it is the sum that is wrong.
+          if (last !== first && last !== told) throw new Error('The server sent another file')
+        }
+        if (last === told) this.#wrongInRow = 0
+        else {
+          this.#wrongSums.add(told)
+          this.#wrongInRow++
         }
       }
       await publishWithoutReplacing(partPath, destPath)
@@ -707,15 +716,16 @@ async function isWhole (path, md5) {
  * @param {Array<{ path: string }>} files
  * @param {number[]} indexes
  * @param {string} folder
- * @param {{ companions?: Set<number> }} [o] the indexes that only accompany the episode
+ * @param {{ companions?: Set<number>, isSumWrong?: (md5: string) => boolean }} [o] `companions`: the indexes that only accompany the episode.
+ *   `isSumWrong`: whether a sum is known not to be that of its file (see TorBoxClient)
  * @returns {Promise<Array<{ idx: number, f: any, destPath: string, isThere: boolean }>>}
  */
-export async function torboxWritePlaces (files, indexes, folder, { companions = new Set() } = {}) {
+export async function torboxWritePlaces (files, indexes, folder, { companions = new Set(), isSumWrong = () => false } = {}) {
   const isThere = async (idx, path) => {
     if (!path || !companions.has(idx) || !(files[idx].size > 0)) return false
     try {
       const found = lstatSync(path)
-      return found.isFile() && isAboutSize(found.size, files[idx].size) && await isWhole(path, files[idx].md5)
+      return found.isFile() && isAboutSize(found.size, files[idx].size) && await isWhole(path, isSumWrong(files[idx].md5) ? '' : files[idx].md5)
     } catch { return false }
   }
   const paths = indexes.map((idx) => diskPath(folder, files[idx].path))
