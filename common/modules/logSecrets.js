@@ -134,7 +134,7 @@ export function rememberPrivate (texts) {
     keys: oneOf([...new Set([...[...known].filter((text) => !isAddress(text)), ...parts])].flatMap((text) => [...new Set([quoted(text), escape(JSON.stringify(text).slice(1, -1)), asForm(text)])]), 'g'),
     addresses: [...paths].map(([host, list]) => {
       // A server is written with its usual port or without.
-      const server = escape(host).replaceAll(':', COLON) + (host.includes(':') ? '' : `(?:${COLON}(?:443|80))?`)
+      const server = escape(host).replaceAll(':', COLON).replaceAll('\\[', '(?:\\[|%(?:25)*5B)').replaceAll('\\]', '(?:\\]|%(?:25)*5D)') + (/:\d+$/.test(host) ? '' : `(?:${COLON}(?:443|80))?`)
       const written = [...new Set(list.flatMap((path) => [escape(path).replaceAll('/', SLASH), encoded(path)]))].sort((a, b) => b.length - a.length)
       return { name: host.replace(/:\d+$/, '').toLowerCase(), find: new RegExp(`(?<=(?:^|[^\\w.-]|%(?:25)*2F)${server}${SLASH})(?:${written.join('|')})(?![\\w-])`, 'gi') }
     })
@@ -153,7 +153,7 @@ export function hideTokens (text) {
   if (patterns.keys) out = out.replace(patterns.keys, HIDDEN)
   if (patterns.addresses.length) {
     const small = out.toLowerCase() // a look for the server's name first: there can be many
-    for (const { name, find } of patterns.addresses) if (small.includes(name)) out = out.replace(find, HIDDEN)
+    for (const { name, find } of patterns.addresses) if (name.startsWith('[') || small.includes(name)) out = out.replace(find, HIDDEN)
   }
   return /** @type {any} */ (hideByRules(out))
 }

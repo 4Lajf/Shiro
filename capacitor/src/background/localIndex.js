@@ -164,6 +164,7 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
         if (typeof next.indexSetting === 'string' && next.indexSetting.trim()) config.indexSetting = next.indexSetting.trim()
         if (typeof next.sourcesUrl === 'string') {
           config.sourcesUrl = normalizeSeedUrl(next.sourcesUrl)
+          rememberPrivate(privateAddressTexts(config.sourcesUrl))
           server.setSourcesUrl(config.sourcesUrl)
         }
         if (typeof next.remoteIndexUrl === 'string') {

@@ -160,10 +160,12 @@ export function attachLocalIndex (appCtx) {
     if (typeof next.indexSetting === 'string' && next.indexSetting.trim()) config.indexSetting = next.indexSetting.trim()
     if (typeof next.sourcesUrl === 'string') {
       config.sourcesUrl = normalizeSeedUrl(next.sourcesUrl)
+      rememberPrivate(privateAddressTexts(config.sourcesUrl))
       server.setSourcesUrl(config.sourcesUrl)
     }
     if (typeof next.remoteIndexUrl === 'string') {
       config.remoteIndexUrl = sanitizeExternalIndexUrl(next.remoteIndexUrl)
+      rememberPrivate(privateAddressTexts(config.remoteIndexUrl))
       server.setUpstreamUrl(config.remoteIndexUrl)
     }
     if (next.port !== undefined) config.port = sanitizePort(next.port, config.port)
