@@ -53,6 +53,10 @@ function isExtraSecret (key, extraSecretKeys, extKey) {
   return false
 }
 
+/** Whether the names at this place are extensions, not settings: `gh:someone/token-tools` is no token. @param {string[]} path */
+const isExtensionList = (path) => path.length === 1 && path[0] === 'extensionsNew'
+const PUBLIC_HOSTS = /^(?:(?:raw|gist)\.githubusercontent\.com|(?:gist\.)?github\.com|gitlab\.com|codeberg\.org|cdn\.jsdelivr\.net|esm\.sh|unpkg\.com)$/i
+
 /** What an entry is called where nothing secret may show: its name can be an address with a key or a sign-in in it. @param {string} name */
 const shownName = (name) => hideUrlPathKeys(scrubUrlText(name, '(hidden)'))
 // The id of a gist an extension came from is how the viewer's own backup finds it again. Reports and logs still hide it.
@@ -61,6 +65,14 @@ const withoutGistId = (value) => (typeof value === 'string' ? value.replace(GIST
 const isPrivateName = (name) => {
   const rest = withoutGistId(name)
   return shownName(rest) !== rest
+}
+
+/** An extension in a report: from a server of someone's own, every part of the address but the last can be the key. @param {string} name */
+function shownExtension (name) {
+  const shown = shownName(name)
+  const [, start, host, rest] = /^(https?:\/\/)([^/?#]+)\/(?:[^?#]*\/)?([^/?#]*)/i.exec(shown) || []
+  if (!host || PUBLIC_HOSTS.test(host) || !new RegExp(`^${start}${host.replace(/[.[\]]/g, '\\$&')}/[^/?#]+/`, 'i').test(shown)) return shown
+  return `${start}${host}/(hidden)/${rest}`
 }
 
 /**
@@ -75,9 +87,11 @@ function copy (value, onSecret, onText, extraSecretKeys = null, showName = null,
   const out = {}
   for (const [key, entry] of Object.entries(value)) {
     // First of all the name: an address with "token=" in it would pass for the name of a secret field and be written out.
-    if (showName ? showName(key) !== key : isPrivateName(key)) {
-      if (showName) out[showName(key)] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
-    } else if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)) onSecret(out, key, entry, false)
+    const isExtension = isExtensionList(path)
+    const shown = showName && (isExtension ? shownExtension(key) : showName(key))
+    if (showName ? shown !== key : isPrivateName(key)) {
+      if (showName) out[shown] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
+    } else if (!isExtension && (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey))) onSecret(out, key, entry, false)
     else if (isPrivateAddress(key, showName ? entry : withoutGistId(entry))) onSecret(out, key, entry, true)
     else out[key] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
   }
@@ -184,7 +198,7 @@ function hasAnySecret (obj, extraSecretKeys = null, path = []) {
   if (Object.keys(obj).some(isPrivateName)) return true
   const extKey = path.length === 3 && path[0] === 'extensionsNew' && path[2] === 'settings' ? path[1] : null
   for (const [key, entry] of Object.entries(obj)) {
-    if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)) {
+    if (!isExtensionList(path) && (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey))) {
       if (isSet(entry)) return true
     } else if (isPrivateAddress(key, entry)) {
       return true
@@ -232,7 +246,7 @@ function restore (out, local, extraSecretKeys = null, path = []) {
   for (const [key, entry] of Object.entries(local)) {
     if (isPrivateName(key)) {
       if (!Object.hasOwn(out, key)) out[key] = structuredClone(entry)
-    } else if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)) {
+    } else if (!isExtensionList(path) && (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey))) {
       if (!addrChanged) out[key] = entry
     } else if (isPrivateAddress(key, entry)) {
       if (!addrChanged && !Object.hasOwn(out, key)) out[key] = entry

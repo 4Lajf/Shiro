@@ -227,6 +227,15 @@ assert.equal(hideSecrets({ indexUrl: 'https://index.example.org/short, https://i
   assert.deepEqual(keepLocalSecrets(withoutSecrets(own, declared), own, declared), own)
 }
 {
+  // An extension can be called like a secret, and one from a server of someone's own can have a short key in its address.
+  const own = { extensionsNew: { 'gh:someone/token-tools/finder': { enabled: true, settings: { lang: 'pl', apiKey: 'PLAIN' } }, 'https://index.example.org/my-secret-word/finder': { enabled: true, settings: {} } } }
+  const backup = withoutSecrets(own)
+  assert.deepEqual(backup.extensionsNew['gh:someone/token-tools/finder'], { enabled: true, settings: { lang: 'pl' } })
+  assert.deepEqual(keepLocalSecrets(backup, own), own)
+  assert.equal(keepLocalSecrets({ extensionsNew: { 'gh:someone/token-tools/finder': { enabled: false, settings: {} } } }, own).extensionsNew['gh:someone/token-tools/finder'].enabled, false, 'what the backup says of it counts')
+  assert.deepEqual(Object.keys(hideSecrets(own).extensionsNew), ['gh:someone/token-tools/finder', 'https://index.example.org/(hidden)/finder'])
+}
+{
   // A field turns private while it is typed in: it hides what stands in it when the viewer leaves it, not between two letters.
   const doc = { activeElement: null }
   const node = Object.assign(new EventTarget(), { ownerDocument: doc, type: 'text' })

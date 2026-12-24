@@ -147,6 +147,7 @@ function scrubLogPart (part, seen = new Map(), depth = 0) {
   }
   if (typeof Headers === 'function' && part instanceof Headers) return scrubLogPart(Object.fromEntries(part), seen, depth)
   if (typeof Request === 'function' && part instanceof Request) return scrubLogPart({ method: part.method, url: part.url, headers: Object.fromEntries(part.headers) }, seen, depth)
+  if (typeof Response === 'function' && part instanceof Response) return scrubLogPart({ status: part.status, statusText: part.statusText, url: part.url, headers: Object.fromEntries(part.headers) }, seen, depth)
   // A secret can be a text or a whole list of them (a password for each server); a yes or a count says nothing.
   const holdsText = (value) => (typeof value === 'string' ? value.length > 0 : value instanceof URL || (!!value && typeof value === 'object' && (value.size ?? Object.keys(value).length) > 0))
   const field = (key, value) => (isSecretLogKey(key) && (holdsText(value) || (typeof value === 'number' && /^pin$|passw|pwd/i.test(key)))) ? HIDDEN : scrubLogPart(value, seen, depth + 1)
