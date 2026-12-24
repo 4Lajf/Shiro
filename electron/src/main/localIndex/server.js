@@ -1866,6 +1866,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       if (sourcesUrl) refreshManifestTrackers().catch(() => {})
       scheduleCatchupTimers()
       scheduleDeltaSyncTimers()
+      drainQueue() // what was still waiting when it stopped
       emitStatus()
       return getStatus()
     } catch (err) {

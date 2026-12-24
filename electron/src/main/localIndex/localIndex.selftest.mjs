@@ -1891,6 +1891,22 @@ await check('another index at the same server is synced from its beginning, and 
   })
 })
 
+await check('what waits to be built is built after the index has started again', async () => {
+  let letGo = null
+  await withUpstream(() => {}, async ({ srv, base }) => {
+    srv.setUpstreamUrl('')
+    for (const episode of [1, 2, 3]) assert.equal((await fetch(`${base}/requests`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode }) })).status, 202)
+    while (!letGo) await new Promise((resolve) => setTimeout(resolve, 5))
+    await srv.stop()
+    letGo()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.equal(srv.readCached(7, 2), null)
+    await srv.start()
+    for (let i = 0; i < 100 && !srv.readCached(7, 3); i++) await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.ok(srv.readCached(7, 2) && srv.readCached(7, 3))
+  }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => { if (!letGo) await new Promise((resolve) => { letGo = resolve }); return listOf('ours') } })
+})
+
 await check('a title the server cannot look up does not keep it from being asked for others', async () => {
   const each = { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') }
   const ways = (base) => [(ep) => fetch(`${base}/anime/anilist/7/${ep}.rank.json`).then((res) => res.text()), (ep) => askRankOf(base, ep), (ep) => askRankStream(base, ep)]
