@@ -2546,6 +2546,76 @@ await check('however often the connection is lost, a sync brings every episode i
   }, { upstreamCooldownMs: 0 })
 })
 
+await check('whatever a server says, after hours without new episodes from it this device looks for them itself', async () => {
+  const HOUR = 3600_000
+  const works = (res) => res.end(`${doneLine(0, false)}\n`)
+  const says = (status, type = 'application/json') => (res) => { res.writeHead(status, { 'content-type': type }); res.end('{}') }
+  const cases = Object.entries({
+    works: [works, false],
+    ...Object.fromEntries([400, 403, 405, 410, 418, 421, 429, 500, 503].map((status) => [status, [says(status), true]])),
+    'a page': [says(200, 'text/html'), true],
+    'cut short': [(res) => { res.writeHead(200); res.write('{"type":', () => res.destroy()) }, true]
+  })
+  // Lists can come all the while, and somebody asks for one every hour or nobody does.
+  const days = async ([name, [sync, isTakenOver]], hasLists, isAsked) => {
+    let now = Date.now()
+    let sweeps = 0
+    const looked = new Set()
+    await withUpstream((req, res) => {
+      if (req.url.includes('/sync/')) return sync(res)
+      if (!hasLists) return sync === works ? says(404)(res) : sync(res)
+      res.end(req.url.includes('/stream') ? `${JSON.stringify({ type: 'done', list: listOf('theirs') })}\n` : JSON.stringify(listOf('theirs')))
+    }, async ({ srv, base }) => {
+      for (let hour = 0; hour < 12; hour++) {
+        now += HOUR
+        await srv.syncDelta()
+        now += HOUR / 12
+        if (isAsked) await askRankOf(base, 1000 + hour)
+        sweeps++
+        await srv.catchupSweep()
+      }
+      const where = `${name}, lists: ${hasLists}, asked: ${isAsked}`
+      assert.equal(looked.size > 0, isTakenOver, where)
+      assert.ok(looked.size < 12, `${where}: not from the first hour on`)
+      assert.equal(srv.getStatus().upstream.isBehind || srv.getStatus().upstream.status === 'refused', isTakenOver, where)
+      // Once it syncs again it is left to the server.
+      sync = works
+      now += HOUR
+      while ((await srv.syncDelta({ force: true })).skipped) await new Promise((resolve) => setTimeout(resolve, 5)) // a look for episodes can have started one
+      looked.clear()
+      sweeps++
+      await srv.catchupSweep()
+      assert.deepEqual([looked.size, srv.getStatus().upstream.isBehind], [0, false], where)
+    }, {
+      nowFn: () => now,
+      autoCatchup: true,
+      upstreamCooldownMs: 60_000,
+      syncIdleMs: 10_000, // a busy machine is not a silent server
+      deltaSyncIntervalMs: 24 * HOUR,
+      resolveMedia: async (id) => ({ id }),
+      buildMiss: async ({ episode }) => { if (episode < 1000) looked.add(episode); return listOf('ours') },
+      fetchImpl: (url, init) => String(url).startsWith('http://127.0.0.1') ? fetch(url, init) : Promise.resolve(new Response(JSON.stringify({ data: { Page: { pageInfo: { hasNextPage: false }, airingSchedules: [{ airingAt: Math.floor(now / 1000) - 60, episode: 1 + sweeps, media: { id: 7 } }] } } }), { headers: { 'content-type': 'application/json' } }))
+    })
+  }
+  await Promise.all(cases.flatMap((one) => [[true, true], [true, false], [false, true], [false, false]].map(([hasLists, isAsked]) => days(one, hasLists, isAsked))))
+})
+
+await check('a list with nothing in it is looked for again, and what is cleared is gone', async () => {
+  let later = 0
+  await withUpstream(() => {}, async ({ srv, base }) => {
+    srv.writeCached(7, 1, { sections: { recommended: [], raw: [] } })
+    const ask = async () => { const res = await fetch(`${base}/requests`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1 }) }); await res.text(); return res.status }
+    assert.equal(await ask(), 200)
+    later = 3 * 3600_000
+    assert.equal(await ask(), 202)
+    for (let n = 0; n < 100 && !String(srv.readCached(7, 1)?.json).includes('ours'); n++) await new Promise((resolve) => setTimeout(resolve, 10))
+    const latest = async () => (await fetch(`${base}/latest.json`)).text()
+    assert.ok((await latest()).includes('"anilistId":7'))
+    srv.purgeData({ includeCache: true })
+    assert.equal((await latest()).includes('"anilistId":7'), false)
+  }, { upstreamUrl: '', nowFn: () => Date.now() + later, resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') })
+})
+
 await check('a server without a live search is asked for its list, and a list with nothing in it is not shown while it looks', async () => {
   const ours = { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') }
   let later = 0

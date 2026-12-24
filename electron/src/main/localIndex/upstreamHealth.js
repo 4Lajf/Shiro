@@ -59,7 +59,7 @@ export function createUpstreamHealth ({ nowFn, pauseMs, getUrl, isActive, memory
       memory.address = { id, since: nowFn(), worked: false, refused: false, refusedSince: 0, downSince: 0 }
     }
     // A clock that was ahead and is right again: what it wrote down did not happen in the future.
-    for (const at of ['since', 'refusedSince', 'downSince']) if (memory.address[at] > nowFn()) memory.address[at] = nowFn()
+    for (const at of ['since', 'refusedSince', 'downSince', 'unsyncedSince']) if (memory.address[at] > nowFn()) memory.address[at] = nowFn()
     return memory.address
   }
 
@@ -142,8 +142,21 @@ export function createUpstreamHealth ({ nowFn, pauseMs, getUrl, isActive, memory
     onChange()
   }
 
+  /**
+   * How a sync ended. That is remembered by itself: lists can come all the while from a server whose sync never works, and each of
+   * them says that the server is there.
+   * @param {boolean} isDone
+   */
+  function synced (asked, isDone) {
+    if (asked !== getUrl() || !!address().unsyncedSince === !isDone) return
+    address().unsyncedSince = isDone ? undefined : nowFn()
+    save()
+    onChange()
+  }
+
   const isPaused = () => nowFn() < pausedUntil && pausedUntil - nowFn() <= pauseMs // longer than that and the clock was set back
   const isDownForLong = () => address().downSince > 0 && nowFn() - address().downSince >= OUTAGE_TAKEOVER_MS
+  const isUnsyncedForLong = () => address().unsyncedSince > 0 && nowFn() - address().unsyncedSince >= OUTAGE_TAKEOVER_MS
 
   return {
     /** Since when this address is in use: what was brought before came from another. */
@@ -153,6 +166,7 @@ export function createUpstreamHealth ({ nowFn, pauseMs, getUrl, isActive, memory
     failed,
     refused,
     knowsSync,
+    synced,
     isPaused,
     isRefused: () => status === 'refused',
     /** It did not answer the last time: not worth a long wait. */
@@ -167,12 +181,14 @@ export function createUpstreamHealth ({ nowFn, pauseMs, getUrl, isActive, memory
     inOutage: () => isActive() && status !== 'refused' && isPaused() && !isDownForLong(),
     /**
      * Whether new episodes come from the server, so this device need not look for them itself. An address it keeps refusing brings
-     * none, nor does one that has not answered for hours; one refusal or a short outage passes and is no reason to rebuild days of
+     * none, nor does one that has not answered, or not been synced with, for hours; one refusal or a short outage passes and is no reason to rebuild days of
      * lists here.
      */
-    bringsEpisodes: () => isActive() && !address().hasNoSync && !isDownForLong() && !(address().refusedSince > 0 && nowFn() - address().refusedSince >= REFUSAL_GRACE_MS),
+    bringsEpisodes: () => isActive() && !address().hasNoSync && !isDownForLong() && !isUnsyncedForLong() && !(address().refusedSince > 0 && nowFn() - address().refusedSince >= REFUSAL_GRACE_MS),
     shown: () => ({
       status: !isActive() ? 'off' : (status !== 'refused' && isPaused() ? 'degraded' : status),
+      /** It has sent no new episodes for hours, whatever it says to a question. */
+      isBehind: isActive() && (isDownForLong() || isUnsyncedForLong()),
       degradedUntil: isPaused() ? new Date(pausedUntil).toISOString() : null
     })
   }

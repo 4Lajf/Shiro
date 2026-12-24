@@ -430,6 +430,7 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
       forgetAll()
       triedInVain.clear()
       if (!files) return
+      recentEvents.length = 0
       try { fs.rmSync(root, { recursive: true, force: true }) } catch {}
       stats.cachedFiles = 0
     }

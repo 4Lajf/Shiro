@@ -926,6 +926,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             // Older upstream server without /sync/delta.ndjson support: new episodes are looked for here, and it is tried again next cycle.
             upstream.ok(asked)
             upstream.knowsSync(asked, false)
+            upstream.synced(asked, true)
             deltaSyncState.lastSyncAt = nowFn()
             deltaSyncState.lastCount = 0
             deltaSyncState.lastError = null
@@ -1012,6 +1013,7 @@ export function createEmbeddedLocalIndexServer (opts) {
 
       upstream.ok(asked)
       upstream.knowsSync(asked, true)
+      upstream.synced(asked, true)
       // With pages still waiting the day is not done: the next hourly look goes on from the saved cursor.
       deltaSyncState.lastSyncAt = moreWaiting ? 0 : nowFn()
       if (!moreWaiting && nowFn() / 1000 > catchupState.lastCatchupAt) {
@@ -1029,6 +1031,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     } catch (err) {
       if (dropped()) return { skipped: 'stopped', synced }
       if (!answered) upstream.down(asked)
+      upstream.synced(asked, false)
       deltaSyncState.totalSynced += synced
       deltaSyncState.lastSyncAt = 0 // not done, also when it was asked for by hand on a day already done
       deltaSyncState.lastError = String(err?.message || err)
@@ -1612,7 +1615,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (ep == null) return sendJson(req, res, 400, { error: 'valid episode required' })
         if (!fresh) {
           const cached = lists.read(id, ep)
-          if (cached) return sendJson(req, res, 200, { cached: true, episode: JSON.parse(cached.json) })
+          if (cached && !(lists.isEmpty(cached) && isEntryStale(cached))) return sendJson(req, res, 200, { cached: true, episode: JSON.parse(cached.json) })
         }
         const queued = enqueue(id, ep, { fresh, isAsked: true })
         const recent = queued === 'recent' && lists.read(id, ep)
