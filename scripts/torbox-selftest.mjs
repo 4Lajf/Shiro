@@ -501,6 +501,21 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
             assert.deepEqual([gets, readFileSync(join(dir, name)).equals(small)], [1, true], name)
           }
         }
+        // Nobody says the size, and it ends within a hundredth of what the list has, as if that were all.
+        answer = (req, res, range) => {
+          if (req.method === 'HEAD') { res.writeHead(200); return res.end() }
+          const from = range ? Number(range[1]) : 0
+          if (from >= small.length) { res.writeHead(416); return res.end() }
+          res.writeHead(range ? 206 : 200)
+          res.end(small.subarray(from, range ? undefined : 298_500))
+        }
+        await get('near-end', { totalSize: 300_900 })
+        assert.ok(readFileSync(join(dir, 'near-end')).equals(small))
+        // Nor can it be asked for more: then that is all.
+        let gets = 0
+        answer = (req, res) => { if (req.method !== 'HEAD') gets++; res.writeHead(200); res.end(req.method === 'HEAD' ? '' : small) }
+        await get('no-parts', { totalSize: small.length })
+        assert.deepEqual([gets, readFileSync(join(dir, 'no-parts')).equals(small)], [2, true])
         answer = (req, res) => { res.writeHead(200); res.end(req.method === 'HEAD' ? '' : small) }
         await assert.rejects(get('unknown', { totalSize: 0 }), /how large/)
         answer = (req, res) => { res.writeHead(200, { 'content-length': 2060 }); res.end(req.method === 'HEAD' ? '' : small.subarray(0, 2060)) }

@@ -28,7 +28,7 @@ export const isAboutSize = (size, listed) => !listed || Math.abs(size - listed) 
  * | nothing, a lost connection, 5xx, 408, 429    | asked again a little later, from where it was           |
  * | 403, 410                                     | asked again by a new link, three times                  |
  * | all of the file in place of a part           | one part: from the start again; one of several: an end  |
- * | 416 where the file seems to end              | it is whole                                             |
+ * | an end, with no word about the size          | asked once for more: 416 or nothing means it is whole   |
  * | another part, or one of a file of other size | an end                                                  |
  * | any other status                             | an end                                                  |
  *
@@ -96,6 +96,7 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
     let furthest = from
     let tries = 0
     let refusals = 0
+    let askedForMore = -1
     const tryLater = async (why) => {
       stopIfEnded()
       if (Date.now() - lastGain >= (hasStarted ? stallMs : Math.min(stallMs, START_MS))) throw new Error(`Download ended early at byte ${at}${Number.isFinite(to) ? ` of ${to}` : ''}: ${why}`)
@@ -130,6 +131,7 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
           await tryLater(res.status)
           continue
         }
+        if (res.status === 200 && at && askedForMore === at) break // it knows no parts, so there is no more to be learned
         if (res.status === 200 && (isOnly || !at)) {
           const told = sizeOf(res)
           if (isOnly && told) size = to = told
@@ -142,8 +144,11 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
           const told = Number(all) || 0
           if ((first && Number(first) !== at) || (told && (size ? told !== size : !isAboutSize(told, about)))) throw new Error('The server sent another part of the file')
           if (isOnly && told) size = to = told
-        } else if (res.status === 416 && isOnly && !size && at && fits(at)) break
-        else throw new Error(`CDN download failed (${res.status})`)
+        } else if (res.status === 416 && isOnly && !size && at && fits(at)) {
+          const all = Number(/^bytes \*\/(\d+)/.exec(res.headers.get('content-range') || '')?.[1]) || at
+          if (all !== at) throw new Error('The server sent another part of the file')
+          break
+        } else throw new Error(`CDN download failed (${res.status})`)
 
         reader = res.body?.getReader?.()
         if (!reader) throw new Error('CDN response had no readable stream')
@@ -176,7 +181,11 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
         request.abort() // what is left of the answer is not waited for
       }
       if (to === Infinity && !isLost && !about) throw new Error('Nothing says how large the file is') // it may just have been cut
-      if (to === Infinity && !isLost && fits(at)) break
+      if (to === Infinity && !isLost && fits(at)) {
+        if (askedForMore === at) break
+        askedForMore = at // the connection can have ended in the middle as if that were all
+        continue
+      }
       if (at < to) await tryLater(isLost ? why : 'it ended early')
     }
     return at - from
