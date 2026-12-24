@@ -200,8 +200,9 @@ export function withoutOwnIndex (settings) {
  */
 export function makeBackup (settings, extraSecretKeys = null, index = null) {
   if (!isPlainObject(settings)) return {}
-  const extensions = Object.entries(settings?.extensionsNew || {}).filter(([name, entry]) => keysIn(entry?.settings, extraSecretKeys, name).length).map(([name]) => name)
-  const backup = withoutSecrets(withoutOwnIndex(settings), extraSecretKeys)
+  const carried = withoutOwnIndex(settings)
+  const extensions = Object.entries(carried.extensionsNew || {}).filter(([name, entry]) => keysIn(entry?.settings, extraSecretKeys, name).length).map(([name]) => name)
+  const backup = withoutSecrets(carried, extraSecretKeys)
   for (const key of DEVICE_LOCAL_SETTINGS_KEYS) delete backup[key]
   const keysLeftOut = { extensions: extensions.filter((name) => Object.hasOwn(backup.extensionsNew || {}, name)), usenet: keysIn(settings?.seasonal?.usenet, null, null).length > 0, app: Object.keys(settings || {}).filter((key) => isSecretKey(key) && isSet(settings[key])) }
   // An extension whose own address is a key cannot be named there: only how many there are is said.
@@ -447,7 +448,10 @@ export function privateTexts (settings, extraSecretKeys = null) {
     if (typeof value === 'string') {
       for (const one of passwordsIn(value)) add(one)
       if (isPrivateAddress(key, value) || hasOddPart(value)) addAddress(value)
-      if (isGuessed(path.at(-1), extraSecretKeys, extensionAt(path))) for (const one of keysByLooks(value)) add(one)
+      if (isGuessed(path.at(-1), extraSecretKeys, extensionAt(path))) {
+        if (hasTokenInText(value)) addAll(value) // "X-Api-Key: <key>"
+        for (const one of keysByLooks(value)) add(one)
+      }
       if (/^\s*https?:\/\//i.test(value)) for (const one of [...oddValues(value), ...queryKeys(value).filter((key) => !/^[a-z]{1,8}$/.test(key))]) add(one) // a short word would be cut out of everything
     } else if (Array.isArray(value)) {
       if (extensionAt(path) && isSecretPair(value)) addAll(value[1])

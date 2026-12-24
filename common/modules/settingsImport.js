@@ -82,6 +82,17 @@ const LACKS_PC_PARTS = SUPPORTS.isAndroid || SUPPORTS.isWebOS
 /** What the viewer knows the services as that the app itself has keys for. */
 const APP_KEYS = { torboxApiKey: 'TorBox', jimakuApiKey: 'Jimaku', subdlApiKey: 'SubDL', syncplayServerPasswords: 'Syncplay' }
 
+/** What the viewer is told of it, in one message: nothing when nothing is missing. @param {ReturnType<typeof takeLostKeys>} lost */
+export function lostKeysMessage ({ extensions, usenet, app, unnamed }) {
+  const names = [...extensions, ...(usenet ? ['Usenet'] : []), ...app]
+  const again = unnamed === 1 ? 'An extension has to be added again' : `${unnamed} extensions have to be added again`
+  if (!names.length) return unnamed ? { title: again, description: 'Private addresses are not carried over by a backup. Add extensions in Settings, Extensions.' } : { title: '', description: '' }
+  return {
+    title: names.length === 1 ? `${names[0]} needs its key again` : `Need their keys again: ${names.join(', ')}`,
+    description: `Passwords, keys and private addresses are not carried over by a backup. Enter them again in Settings.${unnamed ? ` ${again}.` : ''}`
+  }
+}
+
 /**
  * After the reload that follows a loaded backup: which extensions need their keys again, and whether Usenet does. Says so once.
  * @returns {{ extensions: string[], usenet: boolean, app: string[], unnamed: number }} `unnamed`: extensions that have to be added again, their address was a key

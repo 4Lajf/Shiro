@@ -43,7 +43,7 @@
   import { startDecisionQueue } from '@/modules/seasonal/grab/decisionQueue.js'
   import { status } from '@/modules/networking.js'
   import { Toaster, toast } from 'svelte-sonner'
-  import { takeLostKeys } from '@/modules/settingsImport.js'
+  import { takeLostKeys, lostKeysMessage } from '@/modules/settingsImport.js'
   import { keepSettingsOutOfLog } from '@/modules/logPrivacy.js'
   import { localIndexStatus } from '@/modules/extensions/localIndex.js'
   import { onMount, onDestroy } from 'svelte'
@@ -87,9 +87,8 @@
   onMount(() => {
     const lost = takeLostKeys()
     // One message for all of them, there for a minute: another can stand in front of it, and a TV remote does not get to its button.
-    const missing = [...lost.extensions, ...(lost.usenet ? ['Usenet'] : []), ...lost.app]
-    if (missing.length) setTimeout(() => toast.warning(missing.length === 1 ? `${missing[0]} needs its key again` : `Need their keys again: ${missing.join(', ')}`, { description: 'Passwords and keys are not carried over by a backup. Enter them again in Settings.', duration: 60_000 }), 1500)
-    if (lost.unnamed) setTimeout(() => toast.warning(lost.unnamed === 1 ? 'An extension has to be added again' : `${lost.unnamed} extensions have to be added again`, { description: 'Their private addresses are not carried over by a backup. Add them in Settings, Extensions.', duration: 60_000 }), 1500)
+    const { title, description } = lostKeysMessage(lost)
+    if (title) setTimeout(() => toast.warning(title, { description, duration: 60_000 }), 1500)
     initPhoneLayoutSync()
     enableHistory()
     COMMON.windowReady()

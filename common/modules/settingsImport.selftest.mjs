@@ -28,4 +28,14 @@ for (const [device, supports, usenet, app] of [['PC', {}, true, ['TorBox', 'Sync
   assert.equal(JSON.stringify(written).includes('PLAIN') || JSON.stringify(written).includes('k3Yq') || 'keysLeftOut' in written, false)
 }
 
+{
+  const { lostKeysMessage } = await import('./settingsImport.js?message')
+  const none = { extensions: [], usenet: false, app: [], unnamed: 0 }
+  assert.equal(lostKeysMessage(none).title, '')
+  assert.equal(lostKeysMessage({ ...none, usenet: true }).title, 'Usenet needs its key again')
+  assert.equal(lostKeysMessage({ ...none, unnamed: 2 }).title, '2 extensions have to be added again')
+  const both = lostKeysMessage({ extensions: ['Finder'], usenet: false, app: ['TorBox'], unnamed: 1 })
+  assert.deepEqual([both.title, both.description.endsWith('An extension has to be added again.')], ['Need their keys again: Finder, TorBox', true])
+}
+
 console.log('settingsImport selftest passed')
