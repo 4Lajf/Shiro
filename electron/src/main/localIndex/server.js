@@ -278,7 +278,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   let deltaSyncStartTimer = null
   let deltaSyncInterval = null
   let upstreamDownUntil = 0
-  let upstreamStatus = upstreamUrl ? 'ready' : 'off'
+  let upstreamStatus = firstStatus()
 
   function getUpstreamHost (raw = upstreamUrl) {
     if (!raw) return ''
@@ -306,10 +306,16 @@ export function createEmbeddedLocalIndexServer (opts) {
       (res?.status === 404 && !/\bjson\b/i.test(String(res.headers?.get?.('content-type') || '')))
   }
 
+  /** Before the server is asked in this session: an address it refused last time is still refused. */
+  function firstStatus () {
+    if (!hasActiveUpstream()) return 'off'
+    return knownAddress().refused ? 'refused' : 'ready'
+  }
+
   /** What is known of the address in use, kept over a restart. The address is a key, so only its fingerprint is written down. */
   function knownAddress () {
     const id = createHash('sha256').update(upstreamUrl).digest('hex').slice(0, 16)
-    if (deltaSyncState.address?.id !== id) deltaSyncState.address = { id, worked: false, refusedSince: 0, downSince: 0 }
+    if (deltaSyncState.address?.id !== id) deltaSyncState.address = { id, worked: false, refused: false, refusedSince: 0, downSince: 0 }
     return deltaSyncState.address
   }
 
@@ -318,6 +324,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     const address = knownAddress()
     if (!address.worked || address.refusedSince || address.downSince) {
       address.worked = true
+      address.refused = false
       address.refusedSince = 0
       address.downSince = 0
       saveDeltaSyncState(deltaSyncState)
@@ -367,6 +374,11 @@ export function createEmbeddedLocalIndexServer (opts) {
     upstreamDownUntil = nowFn() + upstreamCooldownMs
     // An address that has worked is given a second try before the screen calls it refused; until then it counts as an outage.
     if (upstreamStatus !== 'refused') upstreamStatus = address.worked && !again ? 'degraded' : 'refused'
+    if (upstreamStatus === 'refused' && !address.refused) {
+      address.refused = true
+      deltaSyncState.lastSyncAt = 0 // today's sync no longer says that all is well
+      saveDeltaSyncState(deltaSyncState)
+    }
     emitStatus()
     return { ok: false, degraded: true, refused: true }
   }
@@ -558,8 +570,8 @@ export function createEmbeddedLocalIndexServer (opts) {
   function keepNewer (id, ep, payload) {
     const own = fs.existsSync(rankFilePath(id, ep)) ? readCached(id, ep) : null
     const theirs = Date.parse(String(payload?.builtAt || ''))
-    // One without a date says nothing about its age; it only takes the place of another such.
-    if (own && (theirs ? Date.parse(own.builtAt) > Math.min(theirs, nowFn()) : !JSON.parse(own.json).undated)) return { ...own, kept: true }
+    // One without a date says nothing about its age: it only takes the place of another such, and any list takes its place.
+    if (own && (!theirs || Date.parse(own.builtAt) > Math.min(theirs, nowFn())) && !JSON.parse(own.json).undated) return { ...own, kept: true }
     return writeCached(id, ep, payload, { fromUpstream: true })
   }
 
@@ -1841,7 +1853,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     if (overrides.upstreamUrl !== undefined) {
       upstreamUrl = sanitizeUpstreamIndexUrl(overrides.upstreamUrl)
       upstreamDownUntil = 0
-      upstreamStatus = hasActiveUpstream() ? 'ready' : 'off'
+      upstreamStatus = firstStatus()
     }
 
     if (running) await stop()
@@ -1943,7 +1955,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       dropRunningSync()
       upstreamUrl = sanitizeUpstreamIndexUrl(next)
       upstreamDownUntil = 0
-      upstreamStatus = hasActiveUpstream() ? 'ready' : 'off'
+      upstreamStatus = firstStatus()
       scheduleCatchupTimers()
       scheduleDeltaSyncTimers()
       emitStatus()

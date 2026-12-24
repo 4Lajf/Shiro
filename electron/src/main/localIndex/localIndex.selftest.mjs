@@ -1042,11 +1042,12 @@ await check('opening an episode never puts an older list of the server over a ne
 await check('a list without a date only takes the place of another without one, and an older server that answers is no longer refused', async () => {
   let text = 'first'
   let lost = false
+  let builtAt
   let status = 200
   await withUpstream((req, res) => {
     res.setHeader('content-type', status === 403 ? 'text/html' : 'application/json')
     res.statusCode = req.url.includes('/sync/') ? (status === 403 ? 403 : 404) : status
-    res.end(JSON.stringify({ ...listOf(text), builtAt: undefined }))
+    res.end(JSON.stringify({ ...listOf(text), builtAt }))
   }, async ({ srv, base }) => {
     const open = async (ep) => (await (await fetch(`${base}/anime/anilist/7/${ep}.rank.json`)).text())
     srv.writeCached(7, 1, listOf('built here'))
@@ -1054,6 +1055,10 @@ await check('a list without a date only takes the place of another without one, 
     assert.ok((await open(2)).includes('first'))
     text = 'second'
     assert.ok((await open(2)).includes('second'))
+    text = 'dated'
+    builtAt = new Date(Date.now() - 60_000).toISOString()
+    assert.ok((await open(2)).includes('dated'), 'one with a date takes its place')
+    builtAt = undefined
     status = 403
     for (let i = 0; i < 2; i++) { await srv.syncDelta({ force: true }); later += 5 * 60_000 }
     assert.equal(srv.getStatus().upstream.status, 'refused')
@@ -1148,7 +1153,10 @@ await check('how long an address has been refused is remembered over a restart, 
     await session(await freePort(), async (srv) => { await srv.syncDelta({ force: true }); assert.equal((await srv.catchupSweep()).skipped, 'disabled') })
     assert.equal(fs.readFileSync(path.join(tmp, 'cache', 'delta-sync-state.json'), 'utf8').includes('private-path'), false)
     later = 86400_000
-    await session(await freePort(), async (srv) => { await srv.syncDelta({ force: true }); assert.notEqual((await srv.catchupSweep()).skipped, 'disabled') })
+    await session(await freePort(), async (srv) => {
+      assert.equal(srv.getStatus().upstream.status, 'refused', 'known before the server is asked')
+      assert.notEqual((await srv.catchupSweep()).skipped, 'disabled')
+    })
   } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
 })
 
