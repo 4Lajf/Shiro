@@ -1,3 +1,6 @@
+/** No list comes near this: a line that goes on for longer is not one, and would take all the memory there is. */
+export const MAX_LINE = 32e6
+
 /**
  * For answers that come bit by bit and can take minutes: given up when nothing comes for a while, not after a fixed time.
  * @param {number} totalMs how long all of it may take at most
@@ -7,12 +10,15 @@ export function silenceLimit (totalMs) {
   const until = Date.now() + totalMs // real time, like the timers
   let timer = null
   const pause = () => clearTimeout(timer)
+  const giveUp = () => ends.abort(new DOMException('No answer in time', 'TimeoutError'))
   return {
     signal: ends.signal,
     /** From now on something has to come within `ms`. */
     waitFor (ms) {
       pause()
-      timer = setTimeout(() => ends.abort(new DOMException('No answer in time', 'TimeoutError')), Math.max(0, Math.min(ms, until - Date.now())))
+      const left = until - Date.now()
+      if (left <= 0) return giveUp() // at once: with something always there to read a timer would never get its turn
+      timer = setTimeout(giveUp, Math.max(0, Math.min(ms, left)))
     },
     /** It is not the server that is waited for now. */
     pause
@@ -26,22 +32,33 @@ export function silenceLimit (totalMs) {
  * @param {number} idleMs
  * @param {() => void} onCut the connection was lost on the way; what came of the last line is not given then
  */
-export async function * linesOf (body, limit, idleMs, onCut) {
+export async function * linesOf (body, limit, idleMs, onCut, maxLine = MAX_LINE) {
   const decoder = new TextDecoder()
-  let rest = ''
+  /** @type {string[]} the pieces of a line that has not ended yet */
+  let pieces = []
+  let length = 0
   try {
     limit.waitFor(idleMs)
     for await (const chunk of body) {
       limit.pause()
-      const lines = (rest + decoder.decode(chunk, { stream: true })).split('\n')
-      rest = lines.pop() || ''
-      yield * lines
+      const [first, ...others] = decoder.decode(chunk, { stream: true }).split('\n')
+      pieces.push(first)
+      length += first.length
+      if (length > maxLine) return onCut()
+      if (others.length) {
+        const rest = others.pop() || ''
+        yield pieces.join('')
+        yield * others
+        pieces = [rest]
+        length = rest.length
+      }
       limit.waitFor(idleMs)
+      limit.signal.throwIfAborted()
     }
   } catch {
     return onCut()
   } finally {
     limit.pause()
   }
-  if (rest) yield rest
+  if (length) yield pieces.join('')
 }

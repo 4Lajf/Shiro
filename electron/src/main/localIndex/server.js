@@ -18,7 +18,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { createListStore, isPartOnly, isList, countReleases, resolutionOf, ANY } from './listStore.js'
 import { createUpstreamHealth, isRefusedAddress } from './upstreamHealth.js'
-import { silenceLimit, linesOf } from './streamLines.js'
+import { silenceLimit, linesOf, MAX_LINE } from './streamLines.js'
 import { shownExtension } from '../../../../common/modules/urlSecrets.js'
 import { openSeedStore, importSeed, compactLegacySeed, cleanupOrphanedSeedTemps, purgeSeedDir, getDirectoryDiskBytes, normalizeSeedUrl, fetchSeedChecked } from './seedStore.js'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls, isTailscaleIPv4 } from './network.js'
@@ -1177,6 +1177,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         reading: for await (const chunk of res.body) {
           const lines = (rest + decoder.decode(chunk, { stream: true })).split('\n')
           rest = lines.pop() || ''
+          if (rest.length > MAX_LINE) throw new Error('The index server sent a line without an end')
           for (const line of lines) {
             take(line)
             if (isDone || gaveUp) break reading // it can leave the connection open
