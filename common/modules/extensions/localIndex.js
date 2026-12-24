@@ -1,6 +1,7 @@
 import { writable } from 'simple-store-svelte'
 import { proxy } from 'comlink'
 import { LOCAL_INDEX } from '@/modules/bridge.js'
+import { usableIndexUrl } from '@/modules/homeNames.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { settings } from '@/modules/settings.js'
 import { cache, caches } from '@/modules/cache.js'
@@ -144,6 +145,8 @@ export async function ensureAutoLocalIndex (key, extension, { forceSeed = false 
                 ? existingIdx
                 : ''
             ))
+    // One this index cannot ask stays with the extension, as it was typed: put behind the index it would just be gone.
+    if (effectiveExternalUrl && !usableIndexUrl(effectiveExternalUrl)) return st
     const hasCustomRemoteServer = Boolean(effectiveExternalUrl)
     const usePairedPcIndex = !hasCustomRemoteServer && shouldUsePairedRemoteIndex()
     const sourcesKey = spec.localIndex.sourcesSetting
@@ -673,6 +676,9 @@ export async function applyExtensionSetup ({
   }
 
   const customUrl = spec?.localIndex?.indexSetting ? String(fieldValues?.[spec.localIndex.indexSetting] || '').trim() : ''
+  if (customUrl && LOCAL_INDEX.supported && !usableIndexUrl(customUrl)) {
+    return { ok: false, error: 'This server address cannot be used. It has to start with https://, or with http:// for a device in your own network, and have nothing behind a "?".', status: prevStatus }
+  }
   const effectiveUseRemoteIndex = typeof useRemoteIndex === 'boolean' ? useRemoteIndex : shouldUsePairedRemoteIndex()
   const effectiveEnableLocal = (enableLocalIndex || Boolean(customUrl && LOCAL_INDEX.supported)) && !(effectiveUseRemoteIndex && !customUrl)
 

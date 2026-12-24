@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { usableIndexUrl } from '../common/modules/homeNames.js'
 import {
   getExtensionSetupSpec,
   shouldPromptExtensionSetup,
@@ -36,6 +37,12 @@ const sampleExt = {
     }
   }
 }
+
+for (const [typed, used] of [
+  ['https://a.example/key/', 'https://a.example/key'], ['http://nas.local:8787', 'http://nas.local:8787'], ['http://pc.fritz.box:8787/x', 'http://pc.fritz.box:8787/x'], ['http://nas:8787', 'http://nas:8787'],
+  ['http://pc.tail1.ts.net', 'http://pc.tail1.ts.net'], ['http://[fd00::1]:8787', 'http://[fd00::1]:8787'], ['http://192.168.1.5:8787', 'http://192.168.1.5:8787'], ['http://100.100.1.1', 'http://100.100.1.1'],
+  ['http://a.example/key', ''], ['http://8.8.8.8', ''], ['http://nas.local.evil.example', ''], ['http://[2001:db8::1]', ''], ['http://100.10.1.1', ''], ['https://a.example/k?key=abc', ''], ['https://me:pw@a.example', ''], ['ftp://nas', ''], ['nas:8787', ''], ['', ''], [null, '']
+]) assert.equal(usableIndexUrl(typed), used, String(typed))
 
 let passed = 0
 function check (name, fn) {

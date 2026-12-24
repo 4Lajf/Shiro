@@ -86,5 +86,25 @@ localIndexStatus.set(status())
 pc.set(PC)
 await settle()
 assert.equal(asks(), PC)
+// An address typed for a server that cannot be asked is not lost without a word: not in the setup window, nor when the index starts by itself.
+{
+  const { applyExtensionSetup } = await import('./localIndex.js')
+  const setup = (indexUrl) => applyExtensionSetup({ key: 'ext', extension, action: 'save', fieldValues: { indexUrl }, enableLocalIndex: true, useRemoteIndex: false })
+  const before = [config.remoteIndexUrl, asks()]
+  for (const refused of ['http://a.example/key', 'https://a.example/k?key=abc']) {
+    const result = await setup(refused)
+    assert.equal(result.ok, false)
+    assert.match(result.error, /cannot be used/)
+    assert.deepEqual([config.remoteIndexUrl, asks()], before, `${refused}: nothing was changed`)
+  }
+  assert.equal((await setup('http://nas.local:8787')).ok, true)
+  assert.deepEqual([config.remoteIndexUrl, asks()], ['http://nas.local:8787', OWN])
+  config.remoteIndexUrl = ''
+  const typed = 'http://a.example/key'
+  settings.update((value) => ({ ...value, extensionsNew: { ext: { ...value.extensionsNew.ext, settings: { indexUrl: typed } } } }))
+  await ensureAutoLocalIndex('ext', extension)
+  assert.deepEqual([asks(), config.remoteIndexUrl], [typed, ''], 'it stays with the extension as it was typed')
+}
+
 console.log('localIndexPaired selftest passed')
 process.exit(0)

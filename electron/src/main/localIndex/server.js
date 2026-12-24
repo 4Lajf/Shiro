@@ -20,51 +20,13 @@ import { createListStore, isPartOnly, isList, countReleases, resolutionOf, ANY }
 import { createUpstreamHealth, isRefusedAddress } from './upstreamHealth.js'
 import { silenceLimit, linesOf } from './streamLines.js'
 import { shownExtension } from '../../../../common/modules/urlSecrets.js'
-import { OWN_NETWORK_NAME } from '../../../../common/modules/homeNames.js'
+import { OWN_NETWORK_NAME, usableIndexUrl } from '../../../../common/modules/homeNames.js'
 import { openSeedStore, importSeed, compactLegacySeed, cleanupOrphanedSeedTemps, purgeSeedDir, getDirectoryDiskBytes, normalizeSeedUrl, fetchSeedChecked } from './seedStore.js'
-import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls, isTailscaleIPv4 } from './network.js'
+import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls } from './network.js'
 import { listenHttpServer, closeHttpServer } from '../lib/httpServer.js'
 
-function isPrivateOrLoopbackHost (hostname) {
-  const h = String(hostname || '').trim().replace(/^\[|\]$/g, '').toLowerCase()
-  if (!h) return false
-  if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return true
-  if (isTailscaleIPv4(h)) return true
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h)
-  if (!m) return false
-  const [a, b] = [Number(m[1]), Number(m[2])]
-  if (a === 10 || a === 127) return true
-  if (a === 192 && b === 168) return true
-  if (a === 172 && b >= 16 && b <= 31) return true
-  return false
-}
-
-/**
- * Validate and normalize an external upstream index URL (HTTPS on any host, or HTTP on
- * loopback/LAN/Tailscale). Preserves path prefixes (e.g. secret capability paths) and strips
- * trailing slashes and credentials.
- * @param {unknown} raw
- * @returns {string}
- */
-export function sanitizeUpstreamIndexUrl (raw) {
-  const text = String(raw || '').trim().replace(/\/+$/, '')
-  if (!text) return ''
-  try {
-    const u = new URL(text)
-    if (u.username || u.password) return ''
-    if (u.protocol === 'https:') {
-      const pathname = u.pathname.replace(/\/+$/, '')
-      return `${u.origin}${pathname}`
-    }
-    if (u.protocol === 'http:' && isPrivateOrLoopbackHost(u.hostname)) {
-      const pathname = u.pathname.replace(/\/+$/, '')
-      return `${u.origin}${pathname}`
-    }
-    return ''
-  } catch {
-    return ''
-  }
-}
+/** @see usableIndexUrl */
+export const sanitizeUpstreamIndexUrl = usableIndexUrl
 
 const ANILIST_ENDPOINT = 'https://graphql.anilist.co'
 const ANILIST_MEDIA_QUERY = `query ($id: Int) {
