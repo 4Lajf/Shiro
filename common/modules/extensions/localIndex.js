@@ -130,7 +130,8 @@ export async function ensureAutoLocalIndex (key, extension, { forceSeed = false 
     const existingIdx = String(currentEntry.settings?.[idxKey] || '').trim()
     const configuredExternal = String(cfg.remoteIndexUrl || '').trim()
     const explicitExternalMatch = isExplicitExternalIndexUrl(existingIdx, configuredExternal)
-    const configDrivenExternal = Boolean((!existingIdx || isOwnLocalIndexUrl(existingIdx, cfg.port || safePort)) && configuredExternal)
+    // The private server is remembered in the index's own settings: an address the paired PC gave out never speaks against it.
+    const configDrivenExternal = Boolean((!existingIdx || isOwnLocalIndexUrl(existingIdx, cfg.port || safePort) || isManagedRemoteIndexUrl(existingIdx)) && configuredExternal)
     const effectiveExternalUrl = explicitExternalMatch
       ? existingIdx
       : (configDrivenExternal
@@ -449,12 +450,12 @@ export async function checkPendingExtensionSetup (preferredKey = '', { onEnable 
  * to the paired Shiru PC's capability-scoped index proxy URL when PC is online (on Android TV per R528,
  * or on Android phones/laptops configured to use the paired PC's index), and clear our managed URL
  * when PC goes offline so the device falls back cleanly to direct lookup. Never touches a user's
- * manually configured external server URL.
+ * manually configured external server URL, and never a device that keeps an index of its own in front of a private server.
  *
  * @param {string} [targetUrl]
  */
 export function syncRemoteHostIndexForExtensions (targetUrl = remoteHostIndexUrl.value) {
-  if (!shouldUsePairedRemoteIndex()) return false
+  if (!usesPairedIndex(settings.value, localIndexStatus.value)) return false
   const nextUrl = String(targetUrl || '').trim()
   const available = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
   const updatedKeys = []
@@ -575,6 +576,14 @@ export async function initLocalIndexBridge () {
       if (shouldUsePairedRemoteIndex()) {
         syncRemoteHostIndexForExtensions(url)
       }
+    })
+
+    // Back from a time without a network, the private server is asked at once instead of at the next hourly look.
+    let wasOffline = false
+    networkStatus.subscribe((value) => {
+      const isBack = wasOffline && value !== 'offline'
+      wasOffline = value === 'offline'
+      if (isBack && localIndexStatus.value?.running && localIndexStatus.value?.config?.remoteIndexUrl) LOCAL_INDEX.syncDelta?.({ force: false }).catch(() => {})
     })
 
     watchMissingIndex({
