@@ -309,16 +309,17 @@ export function createEmbeddedLocalIndexServer (opts) {
   /** What is known of the address in use, kept over a restart. The address is a key, so only its fingerprint is written down. */
   function knownAddress () {
     const id = createHash('sha256').update(upstreamUrl).digest('hex').slice(0, 16)
-    if (deltaSyncState.address?.id !== id) deltaSyncState.address = { id, worked: false, refusedSince: 0 }
+    if (deltaSyncState.address?.id !== id) deltaSyncState.address = { id, worked: false, refusedSince: 0, downSince: 0 }
     return deltaSyncState.address
   }
 
   function markUpstreamOk () {
     upstreamDownUntil = 0
     const address = knownAddress()
-    if (!address.worked || address.refusedSince) {
+    if (!address.worked || address.refusedSince || address.downSince) {
       address.worked = true
       address.refusedSince = 0
+      address.downSince = 0
       saveDeltaSyncState(deltaSyncState)
     }
     if (upstreamStatus === 'ok') return
@@ -326,17 +327,34 @@ export function createEmbeddedLocalIndexServer (opts) {
     emitStatus()
   }
 
-  /** The server is down for a while. A refused address is no outage: it does not pass, so the local lists must keep renewing. */
+  function markUpstreamDown () {
+    upstreamDownUntil = nowFn() + upstreamCooldownMs
+    upstreamStatus = 'degraded'
+    const address = knownAddress()
+    if (!address.downSince) {
+      address.downSince = nowFn()
+      saveDeltaSyncState(deltaSyncState)
+    }
+    emitStatus()
+  }
+
+  function isDownForLong () {
+    const { downSince } = knownAddress()
+    return downSince > 0 && nowFn() - downSince >= OUTAGE_TAKEOVER_MS
+  }
+
+  /** The server is down for a while. A refused address or one silent for hours does not just pass: then the local lists must keep renewing. */
   function inOutage () {
-    return hasActiveUpstream() && upstreamStatus !== 'refused' && nowFn() < upstreamDownUntil
+    return hasActiveUpstream() && upstreamStatus !== 'refused' && nowFn() < upstreamDownUntil && !isDownForLong()
   }
 
   /**
    * Whether new episodes come from the server, so this device need not look for them itself. An address it keeps refusing brings
-   * none; one refusal can be a passing block and is no reason to rebuild days of lists here.
+   * none, nor does one that has not answered for hours; one refusal or a short outage passes and is no reason to rebuild days of
+   * lists here.
    */
   function serverBringsEpisodes () {
-    return hasActiveUpstream() && (upstreamStatus !== 'refused' || nowFn() - knownAddress().refusedSince < REFUSAL_GRACE_MS)
+    return hasActiveUpstream() && !isDownForLong() && (upstreamStatus !== 'refused' || nowFn() - knownAddress().refusedSince < REFUSAL_GRACE_MS)
   }
 
   function markUpstreamRefused () {
@@ -368,6 +386,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   let lastFullRecheckDiscoveryAt = 0
   const FULL_RECHECK_DISCOVERY_MS = 30 * 60_000
   const REFUSAL_GRACE_MS = 30 * 60_000
+  const OUTAGE_TAKEOVER_MS = 6 * 3600_000
   const queue = []
   let queueRunning = false
   let catchupStartTimer = null
@@ -752,7 +771,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     catchupRunning = true
     catchupPending = 0
     if (hasActiveUpstream() && autoDeltaSync) {
-      // Refused so far: ask once more before doing the server's work.
+      // No use so far: ask once more before doing the server's work.
       await syncDeltaFromUpstream({ force: true }).catch(() => {})
       if (serverBringsEpisodes()) { catchupRunning = false; return { built: 0, discovered: 0, skipped: 'disabled' } }
     }
@@ -954,16 +973,12 @@ export function createEmbeddedLocalIndexServer (opts) {
         return { ok: false, miss: true }
       }
       if (res.status >= 500 || res.status === 429) {
-        upstreamDownUntil = nowFn() + upstreamCooldownMs
-        upstreamStatus = 'degraded'
-        emitStatus()
+        markUpstreamDown()
         return { ok: false, degraded: true, status: res.status }
       }
       return { ok: false, status: res.status }
     } catch (err) {
-      upstreamDownUntil = nowFn() + upstreamCooldownMs
-      upstreamStatus = 'degraded'
-      emitStatus()
+      markUpstreamDown()
       return { ok: false, degraded: true, error: String(err?.message || err) }
     }
   }
@@ -994,16 +1009,12 @@ export function createEmbeddedLocalIndexServer (opts) {
         return { ok: false, miss: true }
       }
       if (res.status >= 500 || res.status === 429) {
-        upstreamDownUntil = nowFn() + upstreamCooldownMs
-        upstreamStatus = 'degraded'
-        emitStatus()
+        markUpstreamDown()
         return { ok: false, degraded: true }
       }
       return { ok: false }
     } catch (err) {
-      upstreamDownUntil = nowFn() + upstreamCooldownMs
-      upstreamStatus = 'degraded'
-      emitStatus()
+      markUpstreamDown()
       return { ok: false, degraded: true, error: String(err?.message || err) }
     }
   }
@@ -1033,6 +1044,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     let synced = 0
     let pages = 0
     let moreWaiting = false
+    let answered = false // the server is there, whatever it says
     const turn = syncTurn
     const dropped = () => turn !== syncTurn
     try {
@@ -1046,6 +1058,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           signal: AbortSignal.timeout(30_000)
         })
         if (dropped()) return { skipped: 'stopped', synced }
+        answered = res.status < 500 && res.status !== 429
         if (!res.ok) {
           if (isRefusedAddress(res)) {
             markUpstreamRefused()
@@ -1140,6 +1153,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       return { ok: true, synced, pages, moreWaiting, cursorMs: deltaSyncState.cursorMs }
     } catch (err) {
       if (dropped()) return { skipped: 'stopped', synced }
+      if (!answered) markUpstreamDown()
       deltaSyncState.lastSyncAt = 0 // not done, also when it was asked for by hand on a day already done
       deltaSyncState.lastError = String(err?.message || err)
       saveDeltaSyncState(deltaSyncState)
@@ -1519,14 +1533,10 @@ export function createEmbeddedLocalIndexServer (opts) {
             } else if (isRefusedAddress(upRes)) {
               markUpstreamRefused()
             } else if (upRes.status >= 500 || upRes.status === 429) {
-              upstreamDownUntil = nowFn() + upstreamCooldownMs
-              upstreamStatus = 'degraded'
-              emitStatus()
+              markUpstreamDown()
             }
           } catch {
-            upstreamDownUntil = nowFn() + upstreamCooldownMs
-            upstreamStatus = 'degraded'
-            emitStatus()
+            markUpstreamDown()
           }
         }
         if (!fresh) {

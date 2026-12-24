@@ -1102,6 +1102,35 @@ await check('new episodes are looked for on this device once the server keeps re
   })
 })
 
+await check('a server silent for hours is not waited for: this device renews its lists itself until it is back', async () => {
+  later = 0
+  let down = false
+  let built = 0
+  const answer = () => new Response([doneLine(0, false)].join('\n'))
+  const schedule = { data: { Page: { pageInfo: { hasNextPage: false }, airingSchedules: [{ airingAt: Math.floor(Date.now() / 1000) - 3600, episode: 3, media: { id: 77777, title: { romaji: 'Airing Test' }, episodes: 12 } }] } } }
+  await withUpstream(() => {}, async ({ srv, base }) => {
+    assert.equal((await srv.syncDelta({ force: true })).ok, true)
+    srv.writeCached(7, 1, listOf('old', new Date(Date.now() - 5 * 86400_000).toISOString()), { fromUpstream: true })
+    down = true
+    await srv.syncDelta({ force: true })
+    assert.equal(srv.getStatus().upstream.status, 'degraded')
+    assert.equal((await srv.catchupSweep()).skipped, 'disabled', 'a short outage passes')
+    later = 7 * 3600_000
+    const open = () => fetch(`${base}/anime/anilist/7/1.rank.json?status=RELEASING`)
+    assert.equal((await open()).headers.get('x-local-stale'), '1')
+    assert.equal((await srv.catchupSweep()).built, 1)
+    for (let i = 0; i < 100 && built < 2; i++) await new Promise((r) => setTimeout(r, 10))
+    assert.equal(built, 2, 'the new episode and the old list')
+    down = false
+    assert.equal((await srv.catchupSweep()).skipped, 'disabled', 'it answers again')
+    assert.equal(srv.getStatus().upstream.status, 'ok')
+  }, {
+    autoCatchup: true, autoDeltaSync: true, refreshMinutes: 0, nowFn: () => Date.now() + later, resolveMedia: async (id) => ({ id }),
+    fetchImpl: async (url) => { if (/anilist\.co/i.test(String(url))) return new Response(JSON.stringify(schedule), { headers: { 'content-type': 'application/json' } }); if (down) throw new TypeError('fetch failed'); return answer() },
+    buildMiss: async () => { built++; return listOf('new') }
+  })
+})
+
 await check('how long an address has been refused is remembered over a restart, and never the address itself', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-refused-'))
   let later = 0
