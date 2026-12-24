@@ -21,7 +21,8 @@ const SECRET_FIELD_KEY_RX = /^(?:pass|password|passwd|passkey|secret|token|apike
 const SECRET_FIELD_SUBSTR_RX = new RegExp(SECRET_WORD, 'i')
 // Names are looked at up to a length, or a long line of the same word would take the app minutes.
 const SECRET_FIELD = `(?:["'](?=[A-Za-z0-9_-]{0,64}(?:${SECRET_WORD}|pass["']))[A-Za-z0-9_-]{1,128}["']|(?<![A-Za-z0-9_-])(?:[A-Za-z0-9_-]{0,64}${SECRET_WORD}[A-Za-z0-9_-]{0,64}|pass))`
-const isSecretLogKey = (key) => typeof key === 'string' && (SECRET_FIELD_KEY_RX.test(key) || SECRET_FIELD_SUBSTR_RX.test(key))
+const SECRET_HEADER_RX = /^x-[\w-]{0,40}(?:key|token|auth)$/i
+const isSecretLogKey = (key) => typeof key === 'string' && (SECRET_FIELD_KEY_RX.test(key) || SECRET_FIELD_SUBSTR_RX.test(key) || SECRET_HEADER_RX.test(key))
 
 const RULES = [
   // The two lines older versions wrote, whatever the tokens looked like.
@@ -36,11 +37,13 @@ const RULES = [
   // The addresses in a magnet link (trackers, web seeds, sources): percent-encoded, any of them can carry the viewer's own key.
   [/([?&](?:tr|ws|as|xs)(?:\.\d+)?=)[^&\s"'<>\\]+/gi, `$1${HIDDEN}`],
   // A token, key or password written as name=value or "name":"value" / name: 'value' (JSON or util.inspect).
-  [/\b(access_token|refresh_token|id_token|code_verifier|client_secret|passkey|api_?key|password|passwd)(=|%3D)[^&\s"'<>]+/gi, `$1$2${HIDDEN}`],
-  [new RegExp(`(${SECRET_FIELD}\\s*:\\s*")(?!\\[redacted\\])(?:[^"\\\\]|\\\\.)*("|$)`, 'gi'), `$1${HIDDEN}$2`],
-  [new RegExp(`(${SECRET_FIELD}\\s*:\\s*')(?!\\[redacted\\])(?:[^'\\\\]|\\\\.)*('|$)`, 'gi'), `$1${HIDDEN}$2`],
+  [/(?<![\w-])([\w-]{0,64}(?:token|secret|passkey|passphrase|torrent_pass|(?:api|auth|rss)[-_]?key)|code_verifier|password|passwd|pass)=[^&\s"'<>]+/gi, `$1=${HIDDEN}`],
+  [new RegExp(`(${SECRET_FIELD}\\s*:\\s*")(?!\\[redacted\\])(?:[^"\\\\]|\\\\(?:[^]|$))*("|$)`, 'gi'), `$1${HIDDEN}$2`],
+  [new RegExp(`(${SECRET_FIELD}\\s*:\\s*')(?!\\[redacted\\])(?:[^'\\\\]|\\\\(?:[^]|$))*('|$)`, 'gi'), `$1${HIDDEN}$2`],
+  // A whole list of them: {"serverPasswords":{"host":"..."}}.
+  [new RegExp(`((?<![\\w-])[\\w-]{0,64}${SECRET_WORD}[\\w-]{0,64}\\\\{0,16}["']?\\s*:\\s*)(?:\\{[^{}]+\\}|\\[[^[\\]]+\\])`, 'gi'), `$1${HIDDEN}`],
   // The same inside a JSON text that is itself a value: {\"apiKey\":\"...\"}.
-  [new RegExp(`((?<!\\\\)(\\\\{1,16})["'][\\w-]{0,64}${SECRET_WORD}[\\w-]{0,64}\\2["']\\s*:\\s*\\2["'])(?:(?!(?<!\\\\)\\2["']).)+`, 'gi'), `$1${HIDDEN}`],
+  [new RegExp(`((?<!\\\\)(\\\\{1,16})["'](?:[\\w-]{0,64}${SECRET_WORD}[\\w-]{0,64}|pass|x-(?:[\\w-]{0,40}-)?auth)\\2["']\\s*:\\s*\\2["'])(?:(?!(?<!\\\\)\\2["']).)+`, 'gi'), `$1${HIDDEN}`],
   // Request headers that sign in.
   [/\b((?:proxy-)?authorization["']?\s*[:=]\s*["']?(?:(?:basic|bearer|digest|token)\s+)?)(?!\[redacted\])[^\s"',}]+/gi, `$1${HIDDEN}`],
   [/\b((?:set-)?cookie["']?\s*:\s*["']?|x-[\w-]{0,40}(?:key|token|auth)["']?\s*:\s*["']?)[^\r\n"'}]+/gi, `$1${HIDDEN}`],
@@ -73,7 +76,14 @@ function scrubLogPart (part, seen = new Map()) {
     const clean = hideTokens(part.href)
     return clean === part.href ? part : clean
   }
-  const field = (key, value) => (isSecretLogKey(key) && typeof value === 'string' && value.length) ? HIDDEN : scrubLogPart(value, seen)
+  if (typeof URLSearchParams === 'function' && part instanceof URLSearchParams) {
+    const clean = hideTokens(`?${part}`).slice(1)
+    return clean === String(part) ? part : clean
+  }
+  if (typeof Headers === 'function' && part instanceof Headers) return scrubLogPart(Object.fromEntries(part), seen)
+  // A secret can be a text or a whole list of them (a password for each server); a number or a yes says nothing.
+  const holdsText = (value) => (typeof value === 'string' ? value.length > 0 : !!value && typeof value === 'object' && Object.keys(value).length > 0)
+  const field = (key, value) => (isSecretLogKey(key) && holdsText(value)) ? HIDDEN : scrubLogPart(value, seen)
   let changed = false
   const note = (next, value) => { if (next !== value) changed = true; return next }
   let out

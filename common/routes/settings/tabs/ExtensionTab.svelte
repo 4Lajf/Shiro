@@ -59,6 +59,7 @@
   import { isAuthorized } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { addressHost, isPrivateAddress } from '@/modules/urlSecrets.js'
+  import { privateField } from '@/modules/privateField.js'
   import { hideTokens } from '@/modules/logSecrets.js'
   import { localIndexStatus, localIndexProgress, openExtensionSetup, retryLocalIndexDownload, shouldUsePairedRemoteIndex } from '@/modules/extensions/localIndex.js'
   import { updatingExtensionCount } from '@/modules/extensions/extensionQuestions.js'
@@ -450,7 +451,7 @@
                           {#if field.type === 'text'}
                             <input
                                 id='ext-setting-{key}-{fieldKey}'
-                                type={field.secret || isPrivateAddress(fieldKey, getSettingValue(key, fieldKey, fieldDefault)) ? 'password' : 'text'}
+                                use:privateField={!!field.secret || isPrivateAddress(fieldKey, getSettingValue(key, fieldKey, fieldDefault))}
                                 class='form-control bg-dark mw-0 wm-350'
                                 placeholder={typeof field.placeholder === 'string' && field.placeholder ? field.placeholder.slice(0, 120) + (field.placeholder.length > 120 ? '...' : '') : ''}
                                 value={getSettingValue(key, fieldKey, fieldDefault)}

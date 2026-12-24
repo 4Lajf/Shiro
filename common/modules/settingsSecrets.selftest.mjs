@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { DEFAULT_SEASONAL } from './seasonal/defaults.js'
+import { privateField } from './privateField.js'
 import { hideSecrets, withoutSecrets, keepLocalSecrets, isSecretKey, collectExtensionSecretKeys } from './settingsSecrets.js'
 
 // A settings object as this device holds it: every secret filled with a value that must never leave the app.
@@ -211,6 +212,18 @@ assert.equal(hideSecrets({ indexUrl: 'https://index.example.org/short, https://i
   const moved = keepLocalSecrets({ extensionsNew: { finder: { settings: { serverUrl: 'https://other.example' } } } }, own, declared)
   assert.deepEqual(moved.extensionsNew.finder.settings, { serverUrl: 'https://other.example' })
   assert.deepEqual(keepLocalSecrets(withoutSecrets(own, declared), own, declared), own)
+}
+{
+  // A field turns private while it is typed in: it hides what stands in it when the viewer leaves it, not between two letters.
+  const doc = { activeElement: null }
+  const node = Object.assign(new EventTarget(), { ownerDocument: doc, type: 'text' })
+  const field = privateField(node, false)
+  doc.activeElement = node
+  field.update(true)
+  assert.equal(node.type, 'text')
+  doc.activeElement = null
+  node.dispatchEvent(new Event('blur'))
+  assert.equal(node.type, 'password')
 }
 // An extension is filed under the address it came from: from a private server, the name of the entry holds the key.
 const named = { volume: 1, extensionsNew: { [`https://index.example.org/${KEY}/finder`]: { enabled: true, settings: { myIndexServer: 'https://index.example.org/short', apiKey: 'OWN-key' } }, 'gh:someone/else/other': { enabled: false, settings: {} } } }

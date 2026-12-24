@@ -157,7 +157,8 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
     assert.equal(shown.includes(key), false, shown)
     assert.ok(shown.includes('health.json'), 'the rest of the address stays readable')
   }
-  for (const name of ['authkey', 'torrent_pass', 'rsskey', 'auth_token', 'sig']) {
+  assert.equal(hideTokens('https://t.example/rss?lang_code=pl&postcode=1'), 'https://t.example/rss?lang_code=pl&postcode=1')
+  for (const name of ['authkey', 'torrent_pass', 'rsskey', 'auth_token', 'sig', 'code', 'auth_code', 'access_code', 'device_code', 'user-code', 'inviteCode']) {
     for (const line of [`https://t.example/rss?t=1&${name}=OWNkey9&q=show`, encodeURIComponent(`https://t.example/rss?t=1&${name}=OWNkey9&q=show`)]) {
       const shown = hideTokens(line)
       assert.ok(!shown.includes('OWNkey9') && /q(=|%3D)show/.test(shown), shown)
@@ -199,13 +200,22 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
     const shown = hideTokens(text)
     assert.ok(!shown.includes('PLAIN') && shown.includes('kept'), shown)
   }
-  assert.equal(hideTokens('{"password":"PLAIN and cut').includes('PLAIN'), false)
+  for (const cut of ['{"password":"PLAIN and cut', '{"password":"PLAIN\\', '{"password":"PLAIN\\\nPLAIN"}', "{ password: 'PLAIN\\"]) assert.equal(hideTokens(cut).includes('PLAIN'), false, cut)
   // No line, however long and odd, holds the app up.
   for (const piece of ['x-', 'token', '"token', '?key', '%25', '\\"token', 'https://a', 'key=', "'pass", 'bearer ', '\\\\', 'cookie', '/a1', 'eyJa.']) {
     const from = performance.now()
     hideTokens(piece.repeat(Math.ceil(100_000 / piece.length)))
     assert.ok(performance.now() - from < 1500, `${piece} took ${Math.round(performance.now() - from)} ms`)
   }
+  const request = { headers: { Authorization: 'Basic PLAIN', 'Proxy-Authorization': 'Basic PLAIN', Cookie: 'sid=PLAIN', 'Set-Cookie': 'PLAIN', 'X-Auth': 'PLAIN', 'X-My-Auth': 'PLAIN', Accept: 'kept' }, serverPasswords: { 'host.example:8999': 'PLAIN' }, tokens: ['PLAIN'], tokenCount: 3 }
+  const [cleanRequest, headers, query, named2] = hideTokensInMessage({ data: [request, new Headers({ authorization: 'Basic PLAIN', accept: 'kept' }), new URLSearchParams({ apikey: 'PLAIN', q: 'kept' }), new URLSearchParams('q=kept')] }).data
+  assert.ok(!/PLAIN/.test(JSON.stringify([cleanRequest, headers, String(query)])) && cleanRequest.headers.Accept === 'kept' && headers.accept === 'kept' && String(query).includes('q=kept') && cleanRequest.tokenCount === 3)
+  assert.equal(String(named2), 'q=kept')
+  for (const text of [JSON.stringify(request), JSON.stringify(JSON.stringify(request)), "{ serverPasswords: { 'host.example:8999': 'PLAIN' }, x: 'kept' }", 'authkey=PLAIN torrent_pass=PLAIN token=PLAIN rsskey=PLAIN kept', '{\\"pass\\":\\"PLAIN\\",\\"a\\":\\"kept\\"}']) {
+    const shown = hideTokens(text)
+    assert.ok(!shown.includes('PLAIN') && shown.includes('kept'), shown)
+  }
+  for (const line of ['https://a1b2c3d4e5f6g7h8i9j0k1l2.tunnel.example/sources.json', encodeURIComponent('https://a1b2c3d4e5f6g7h8i9j0k1l2.tunnel.example/sources.json')]) assert.equal(hideTokens(line), line, 'a long server name is no key')
   // A name nobody would know, headers, and a JSON text inside another.
   const newznab = '0f1e2d3c'.repeat(4)
   for (const line of [`https://n.example/rss?t=5070&i=123&r=${newznab}`, `at https://n.example/feed/${newznab.slice(0, 24)}/x`, `Authorization: Basic ${newznab}`, `authorization: ${newznab}`, `"X-Api-Key": "${newznab}"`, `Cookie: a=1; sid=${newznab}`, `bearer ${newznab}`, `{\\"apiKey\\":\\"${newznab}\\"}`, `wss://me:${newznab}@t.example/x`]) {

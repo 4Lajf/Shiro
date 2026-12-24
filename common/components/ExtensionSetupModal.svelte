@@ -6,6 +6,7 @@
    * and optional network / custom-server overrides.
    */
   import { isPrivateAddress } from '@/modules/urlSecrets.js'
+  import { privateField } from '@/modules/privateField.js'
   import { onDestroy } from 'svelte'
   import { smoothSlide as slide } from '@/modules/motion.js'
   import DialogShell from '@/components/DialogShell.svelte'
@@ -297,7 +298,7 @@
               </div>
             {:else if field.type === 'text'}
               <input
-                type={field.secret || isPrivateAddress(field.key, fieldValues[field.key]) ? 'password' : 'text'}
+                use:privateField={!!field.secret || isPrivateAddress(field.key, fieldValues[field.key])}
                 class='ui-input setup-text-input'
                 placeholder={field.placeholder || ''}
                 disabled={busy}
@@ -483,7 +484,7 @@
                       </div>
                     {:else if field.type === 'text'}
                       <input
-                        type={field.secret || isPrivateAddress(field.key, fieldValues[field.key]) ? 'password' : 'text'}
+                        use:privateField={!!field.secret || isPrivateAddress(field.key, fieldValues[field.key])}
                         class='ui-input setup-text-input'
                         placeholder={field.placeholder || ''}
                         disabled={busy}
