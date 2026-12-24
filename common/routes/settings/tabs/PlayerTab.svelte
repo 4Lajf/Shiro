@@ -242,7 +242,7 @@
     try {
       const res = await MPV.listShaders()
       if (res && typeof res === 'object') {
-        pictureFiltersSupported = res.supported !== false
+        pictureFiltersSupported = res.supported === true
         shaderInventory = {
           supported: !!res.supported,
           customShaders: Array.isArray(res.customShaders) ? res.customShaders : []

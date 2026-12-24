@@ -2020,7 +2020,7 @@
   let pictureFiltersSupported = !SUPPORTS.isTV // on a TV not offered before the player has answered
   function refreshPlayerShaderInventory () {
     MPV.listShaders().then((res) => {
-      pictureFiltersSupported = res?.supported !== false
+      pictureFiltersSupported = res?.supported === true
       customShaderCount = Array.isArray(res?.customShaders) ? res.customShaders.length : 0
     }).catch(() => {})
   }
