@@ -267,7 +267,7 @@ function restore (out, local, extraSecretKeys = null, path = []) {
       } else {
         restore(out[key], entry, extraSecretKeys, [...path, key])
       }
-    } else if (Object.hasOwn(out, key)) {
+    } else if (Object.hasOwn(out, key) && !(extKey && addrChanged)) { // with another server beside them an extension's keys stay behind
       out[key] = withOwnKeys(out[key], ownKeyedTexts(entry))
     }
   }
