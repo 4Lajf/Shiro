@@ -43,7 +43,7 @@ const metres = srt('It holds 50 m³ of water.')
 assert.equal(decodeSubtitleBytes(encode(metres, 'windows-1252')), metres)
 
 // Short files, with nothing but a capital or two to go by.
-for (const line of ['Życie jest trudne.', 'Ładnie tu.', 'Łódź', 'ÓŚMA GODZINA!', 'PÓŁNOC', 'PODRÓŻ', 'Koń', 'że co?', 'CIĘŻKI', 'MĘŻCZYZNA', 'GĘŚ', 'WIĘŹ', 'UCIEKAĆ…', 'DZIEŃ…', 'Chcę…”', 'Być…”', 'STÓŁ', 'ANIOŁ', 'GĘŚ i KSIĘŻYC, a potem coś'].flatMap((text) => [text, `${text}\r\n${text}`])) {
+for (const line of ['Życie jest trudne.', 'Ładnie tu.', 'Łódź', 'ÓŚMA GODZINA!', 'PÓŁNOC', 'PODRÓŻ', 'Koń', 'że co?', 'ÓŁ!', 'CIĘŻKI', 'MĘŻCZYZNA', 'GĘŚ', 'WIĘŹ', 'UCIEKAĆ…', 'DZIEŃ…', 'Chcę…”', 'Być…”', 'STÓŁ', 'ANIOŁ', 'GĘŚ i KSIĘŻYC, a potem coś'].flatMap((text) => [text, `${text}\r\n${text}`])) {
   assert.equal(decodeSubtitleBytes(encode(srt(line), 'windows-1250')), srt(line), line)
   assert.equal(decodeSubtitleBytes(new TextEncoder().encode(srt(line))), srt(line), `UTF-8: ${line}`)
 }
@@ -55,12 +55,18 @@ for (const line of ['T恤', 'VIP室で待つ', 'Это USB-кабель', 'ʔaʃ
 for (const [hex, text] of [['bec8b3e7c7cfbcbcbfe420b9ddb0a9bdc0b4cfb4d9', '안녕하세요 반갑습니다'], ['c4e3bac3cac0bde7a3accED2c3c7c8a5bfb4baa3b0c9', '你好世界，我们去看海吧']]) {
   assert.equal(decodeSubtitleBytes(Uint8Array.from(hex.match(/../g), (byte) => parseInt(byte, 16))), text)
 }
-for (const line of ['Lee李', 'așa', 'Ștefan']) assert.equal(decodeSubtitleBytes(new TextEncoder().encode(srt(line))), srt(line), line)
+for (const line of ['Lee李', 'așa', 'Ștefan', 'OK\\NЯ', 'A\\NД', 'T恤', 'ʔaʃ', 'aБ', 'Și tu, toți sunt aici!', 'Sən gəl, mən gedirəm.', 'Tơi ngươi mơi, cư di thơi!']) assert.equal(decodeSubtitleBytes(new TextEncoder().encode(srt(line))), srt(line), line)
 for (const line of ['Привіт. Ні, ні, ні! Свій', 'Привет, как дела? Всё хорошо.', 'Да', 'ОН УШЁЛ ДОМОЙ']) {
   const bytes = Uint8Array.from(line, (c) => (c === 'і' ? 0xb3 : c === 'ё' ? 0xb8 : c === 'Ё' ? 0xa8 : c.charCodeAt(0) >= 0x410 ? c.charCodeAt(0) - 0x350 : c.charCodeAt(0)))
   assert.equal(decodeSubtitleBytes(bytes), line)
 }
 
+{
+  const film = new TextEncoder().encode('Dialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{\\\\pos(100,200)}Zażółć hello world 1234567890\\r\\n'.repeat(60_000))
+  const from = performance.now()
+  assert.ok(decodeSubtitleBytes(film).includes('Zażółć'))
+  assert.ok(performance.now() - from < 400, 'a file of several megabytes is read at once')
+}
 // A few damaged bytes cost only themselves, never the rest of a UTF-8 file.
 const utf8 = new TextEncoder().encode(srt('Zażółć gęślą jaźń'))
 assert.ok(decodeSubtitleBytes(Uint8Array.of(...utf8, 0xff)).startsWith(srt('Zażółć gęślą jaźń')))

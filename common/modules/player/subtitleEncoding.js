@@ -14,6 +14,7 @@ export function decodeSubtitleBytes (input) {
   const read = (label, from = 0) => new TextDecoder(label).decode(from ? bytes.subarray(from) : bytes)
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return read('utf-16le', 2)
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return read('utf-16be', 2)
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return read('utf-8')
 
   // Below 0xC0 only these can be Polish letters (in Windows-1250 or ISO-8859-2), and these the signs that stand beside them.
   const lowLetters = [0xa3, 0xaf, 0xb3, 0xbf, 0xb9, 0x9c, 0x9f, 0xa5, 0x8c, 0x8f, 0xb1, 0xb6, 0xbc, 0xa1, 0xa6, 0xac]
@@ -26,15 +27,19 @@ export function decodeSubtitleBytes (input) {
   // beside a Latin letter speaks against UTF-8, the others for it.
   let good = 0
   let byChance = 0
-  const signs = Array.from(utf8)
-  for (let i = 0; i < signs.length; i++) {
-    const code = signs[i].codePointAt(0)
-    if (code < 0x80 || code === 0xfffd) continue
+  const isLatinAt = (at) => /[a-z]/i.test(utf8[at] || '') && !(utf8[at - 1] === '\\' && /[Nnh]/.test(utf8[at])) // not the N of an .ass line break
+  for (let i = 0; i < utf8.length && good <= damaged; i++) {
+    if (utf8.charCodeAt(i) < 0x80 || utf8[i] === '\ufffd') continue
+    const code = utf8.codePointAt(i)
+    const end = code > 0xffff ? i + 2 : i + 1
     // What Ć Ę Ń Ó ć ę ń ó start as UTF-8, followed by nothing but Polish letters, quotes and dashes.
-    const otherScript = (code >= 0x180 && code <= 0x1bf) || (code >= 0x280 && code <= 0x2bf) || (code >= 0x440 && code <= 0x47f) || (code >= 0x4c0 && code <= 0x4ff) || (code >= 0x6000 && code <= 0x6fff) || (code >= 0xa000 && code <= 0xafff) || code >= 0x40000
-    const polishBytes = otherScript && new TextEncoder().encode(signs[i]).slice(1).every((byte) => lowLetters.indexOf(byte) !== -1 || lowSigns.indexOf(byte) !== -1)
-    if (polishBytes && (/[a-z]/i.test(signs[i - 1] || '') || /[a-z]/i.test(signs[i + 1] || ''))) byChance++
+    const rare = code >= 0x4c0 && code <= 0x4ff
+    const otherScript = (code >= 0x180 && code <= 0x1bf) || (code >= 0x280 && code <= 0x2bf) || (code >= 0x440 && code <= 0x47f) || rare || (code >= 0x6000 && code <= 0x6fff) || (code >= 0xa000 && code <= 0xafff) || code >= 0x40000
+    const polishBytes = otherScript && new TextEncoder().encode(utf8.slice(i, end)).slice(1).every((byte) => lowLetters.indexOf(byte) !== -1 || lowSigns.indexOf(byte) !== -1)
+    const alone = !(utf8.charCodeAt(i - 1) >= 0x80) && !(utf8.charCodeAt(end) >= 0x80)
+    if (polishBytes && (isLatinAt(i - 1) || isLatinAt(end) || (rare && alone))) byChance++
     else good++
+    i = end - 1
   }
   if (good > damaged || (!damaged && !byChance)) return utf8
 
