@@ -13,7 +13,7 @@ const PASSKEY = /(?<!(?::|%(?:25)*3A)\\?(?:\/|%(?:25)*2F)\\?)(\/|%(?:25)*2F)(?:[
 // The name and password before the server of an address (`https://name:password@host`), up to the last "@" before the path. As
 // with keys below, an encoded address ends them with an "@" encoded as many times as itself; in a plain one "%40" is part of them.
 const SCHEME = '(?<![\\w+.-])[a-z][\\w+.-]{1,15}'
-const SIGN_IN = new RegExp(`(${SCHEME}:(?:\\\\?/){2})[^/\\\\?#\\s"'<>]+@|(${SCHEME}%(?<deep>(?:25)*)3A(?:%\\k<deep>2F){2})(?:(?!%\\k<deep>(?:2F|3F))[^/&\\s"'<>])+%\\k<deep>40`, 'gi')
+const SIGN_IN = new RegExp(`(${SCHEME}:(?:\\\\?/){2})[^/\\\\?#\\s"'<>]+@|(${SCHEME}%(?<deep>(?:25)*)3A(?:%\\k<deep>2F){2})(?:(?!%\\k<deep>(?:2F|3F|23))[^/&\\s"'<>])+%\\k<deep>40`, 'gi')
 
 /**
  * @param {string} text

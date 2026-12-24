@@ -39,9 +39,9 @@ const RULES = [
   // Of such a line only the first part can stand in quotes (`Cookie: "a"=b; c`). In an object a comma or bracket follows.
   [/(?<![\w-])((?:(?:[\w-]{0,40}-)?authorization|(?:set-)?cookie|x-[\w-]{0,40}(?:key|token|auth))[^\S\r\n]*[:=][^\S\r\n]*["']\(hidden\)["'])[^\S\r\n]*[^\s,}\])][^\r\n]*/gi, '$1'],
   // A token, key or password written as name=value. ("name": "value" is read by hideFields.)
-  [new RegExp(`(?<![\\w-])(${SECRET_NAME}|[\\w-]{0,64}[_-]pass)=[^&\\s"'<>{[(]+`, 'gi'), `$1=${HIDDEN}`],
+  [new RegExp(`(?<![\\w-])(${SECRET_NAME}|[\\w-]{0,64}[_-]pass)=(?!\\(hidden\\))[^&\\s"'<>]+`, 'gi'), `$1=${HIDDEN}`],
   // The same percent-encoded: such a value ends at an "&" or "#" encoded as many times as its "=".
-  [new RegExp(`(?<![\\w-])((?:[\\w-]{0,64}${SECRET_WORD}|[\\w-]{0,64}[_-]pass)%((?:25)*)3D)(?:(?!%\\2(?:26|23))[^&\\s"'<>])+`, 'gi'), `$1${HIDDEN}`],
+  [new RegExp(`(?<![\\w-])((?:${SECRET_NAME}|[\\w-]{0,64}[_-]pass)%((?:25)*)3D)(?:(?!%\\2(?:26|23))[^&\\s"'<>])+`, 'gi'), `$1${HIDDEN}`],
   // A field written as a line of settings: `apiKey: value`, `password = value`. Of a "token" also a word can be said ("token: received").
   [new RegExp(`(?<![\\w-])((?:[\\w-]{0,64}(?:passw|passphrase|passkey|secret|pwd|credential|code_verifier|key)[\\w-]{0,64}|pin)(?<=${SECRET_NAME})[^\\S\\r\\n]*[:=][^\\S\\r\\n]*)(?!\\\\*["']|[{[(]|(?:undefined|null|true|false)\\b)\\S*[^\\s,;}\\])]`, 'gi'), `$1${HIDDEN}`],
   [new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*[:=][^\\S\\r\\n]*)(?=[^\\s"',;}]{0,200}\\d)[^\\s"',;{}()[\\]]{8,}`, 'gi'), `$1${HIDDEN}`],

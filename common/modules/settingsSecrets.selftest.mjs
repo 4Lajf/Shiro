@@ -214,6 +214,10 @@ assert.equal(hideSecrets({ indexUrl: 'https://index.example.org/short, https://i
   const beside = { extensionsNew: { finder: { settings: { serverUrl: 'https://good.example', webhookUrl: `https://hook.example/${KEY}`, feedUrl: 'https://feed.example/?apikey=PLAIN', helpUrl: 'https://help.example' } } } }
   assert.deepEqual(keepLocalSecrets({ extensionsNew: { finder: { settings: { serverUrl: 'https://other.example' } } } }, beside).extensionsNew.finder.settings, { serverUrl: 'https://other.example', helpUrl: 'https://help.example' }, 'nor does a private address follow another server')
   assert.deepEqual(keepLocalSecrets(withoutSecrets(beside), beside), beside)
+  for (const serverUrl of [undefined, '']) { // a server where this device had none
+    const none = { extensionsNew: { finder: { settings: { serverUrl, webhookUrl: `https://hook.example/${KEY}` } } } }
+    assert.equal(JSON.stringify(keepLocalSecrets({ extensionsNew: { finder: { settings: { serverUrl: 'https://other.example' } } } }, none)).includes(KEY), false)
+  }
   const plainName = { extensionsNew: { finder: { settings: { api: 'https://good.example', apiKey: 'PLAIN' } } } }
   assert.equal(JSON.stringify(keepLocalSecrets({ extensionsNew: { finder: { settings: { api: 'https://other.example' } } } }, plainName)).includes('PLAIN'), false, 'an address under any name')
   assert.deepEqual(keepLocalSecrets(withoutSecrets(plainName), plainName), plainName)

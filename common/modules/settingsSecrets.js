@@ -115,8 +115,8 @@ export function withoutSecrets (settings, extraSecretKeys = null) {
 }
 
 /**
- * For loading a backup: the backup's settings, with this device's own secrets put back in their places. A secret found in the
- * pasted text itself is never taken. Query parameters inside user-supplied URLs (such as RSS/tracker lists) are left intact on
+ * For loading a backup: the backup's settings, with this device's own secrets put back in their places. A secret field of the
+ * pasted text is never taken. Query parameters inside user-supplied URLs (such as RSS/tracker lists) are left intact on
  * import so backups don't lose non-secret URL parameters.
  */
 export function keepLocalSecrets (imported, local, extraSecretKeys = null) {
@@ -146,8 +146,8 @@ const isOwnDeviceAddress = (value) => /^https?:\/\/(?:127\.0\.0\.1|localhost|\[:
 function keepOwnAddresses (out, local, extraSecretKeys, extKey) {
   const isPrivate = (key, entry) => isPrivateAddress(key, entry) || shownName(entry) !== entry
   // With another server beside it a private address stays behind, like the keys.
-  const moved = Object.entries(local).some(([key, entry]) => typeof entry === 'string' && entry && !isSecretKey(key) && isAddressField(key, entry) && Object.hasOwn(out, key) &&
-    normalizeComparableAddress(out[key]) !== normalizeComparableAddress(entry) && !(isPrivate(key, entry) && isOwnDeviceAddress(out[key])))
+  const moved = Object.entries(out).some(([key, entry]) => typeof entry === 'string' && entry && !isSecretKey(key) && isAddressField(key, entry, local[key]) &&
+    normalizeComparableAddress(entry) !== normalizeComparableAddress(local[key]) && !(isPrivate(key, String(local[key] ?? '')) && isOwnDeviceAddress(entry)))
   for (const [key, entry] of Object.entries(local)) {
     if (typeof entry !== 'string' || !entry || isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || !isAddressField(key, entry)) continue
     if (moved && isPrivate(key, entry)) continue
