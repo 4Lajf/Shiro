@@ -29,7 +29,8 @@ const offBy = (listed) => Math.max(listed * 0.01, Math.min(4096, listed * 0.1))
  * | nothing, a lost connection, 5xx, 408, 429    | asked again a little later, from where it was           |
  * | 403, 410                                     | asked again by a new link, three times                  |
  * | all of the file in place of a part           | one part: from the start again; one of several: an end  |
- * | an end, with no word about the size          | asked once for more: 416 or nothing means it is whole   |
+ * | an end, with no word about the size          | asked for more: 416 or nothing means it is whole, all   |
+ * |                                              | of it again is read again and has to end there too      |
  * | another part, or one of a file of other size | an end                                                  |
  * | any other status                             | an end                                                  |
  *
@@ -96,6 +97,7 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
     let tries = 0
     let refusals = 0
     let askedForMore = -1
+    let endings = 0
     const tryLater = async (why) => {
       stopIfEnded()
       if (Date.now() - lastGain >= (hasStarted ? stallMs : Math.min(stallMs, START_MS))) throw new Error(`Download ended early at byte ${at}${Number.isFinite(to) ? ` of ${to}` : ''}: ${why}`)
@@ -129,10 +131,6 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
         if (res.status >= 500 || res.status === 429 || res.status === 408) {
           await tryLater(res.status)
           continue
-        }
-        if (res.status === 200 && at && askedForMore === at) {
-          const told = sizeOf(res)
-          if (!told || told === at) break // it knows no parts, so there is no more to be learned
         }
         if (res.status === 200 && (isOnly || !at)) {
           const told = sizeOf(res)
@@ -187,6 +185,7 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
       if (to === Infinity && !isLost && !about) throw new Error('Nothing says how large the file is') // it may just have been cut
       if (to === Infinity && !isLost && isAboutSize(at, about)) {
         if (askedForMore === at) break
+        if (++endings > 4) throw new Error('The file ends somewhere else each time')
         askedForMore = at // the connection can have ended in the middle as if that were all
         continue
       }

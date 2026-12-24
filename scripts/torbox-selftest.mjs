@@ -552,6 +552,14 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
         let gets = 0
         answer = (req, res) => { if (req.method !== 'HEAD') gets++; res.writeHead(200); res.end(req.method === 'HEAD' ? '' : small) }
         await get('no-parts', { totalSize: small.length })
+        // One that knows no parts and stops early now and then: two that end in one place are the file.
+        for (const [name, lengths, isWhole] of [['early-once', [298_500, 300_000, 300_000], true], ['early-always', [298_500, 299_000, 298_600, 299_100, 298_700, 299_200], false]]) {
+          let n = 0
+          const before = answer
+          answer = (req, res) => { res.writeHead(200); res.end(req.method === 'HEAD' ? '' : small.subarray(0, lengths[n++])) }
+          if (isWhole) { await get(name, { totalSize: small.length }); assert.ok(readFileSync(join(dir, name)).equals(small)) } else await assert.rejects(get(name, { totalSize: small.length }), /somewhere else each time/)
+          answer = before
+        }
         assert.deepEqual([gets, readFileSync(join(dir, 'no-parts')).equals(small)], [2, true])
         answer = (req, res) => { res.writeHead(200); res.end(req.method === 'HEAD' ? '' : small) }
         await assert.rejects(get('unknown', { totalSize: 0 }), /how large/)
