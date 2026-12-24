@@ -60,7 +60,7 @@ function join (list, other, { isWanted = () => true, isLater = false } = {}) {
       const stands = links.get(identity)
       if (stands) {
         at = stands
-        if (isLater) at.release = release
+        if (isLater && isWanted(identity)) at.release = release
       } else if ((name === 'raw' || !known.has(identity)) && isWanted(identity)) {
         putIn(release, identity)
         if (name !== 'raw') hasNew = true

@@ -264,6 +264,21 @@ try {
     const { sections } = JSON.parse(o.store.keepBuilt(7, 1, of('ac', 'abcd')).json)
     assert.deepEqual([sections.recommended, sections.raw].map((some) => some.map((one) => one.hash).sort().join('')), ['abc', 'abcd'])
   }
+  { // of a release this device did not find itself, what the server says now counts, dated or not; of one it did, what it found later
+    const o = make()
+    const of = (releases, builtAt) => ({ builtAt, sections: { recommended: Object.entries(releases).map(([hash, seeders]) => ({ hash, seeders })), raw: [] } })
+    const at = (days) => new Date(o.now + days * 24 * 60 * MINUTE).toISOString()
+    const seedersOf = (entry) => Object.fromEntries(JSON.parse(entry.json).sections.recommended.map((one) => [one.hash, one.seeders]))
+    for (const [ep, builtAt] of [[1, undefined], [2, at(1.5)]]) {
+      const from = o.now
+      o.store.keepNewer(7, ep, of({ a: 10 }, at(0)))
+      o.now += 2 * 24 * 60 * MINUTE
+      o.store.keepBuilt(7, ep, of({ b: 5 }))
+      o.now += 24 * 60 * MINUTE
+      assert.deepEqual(seedersOf(o.store.keepNewer(7, ep, of({ a: 99, b: 7 }, builtAt))), { a: 99, b: 5 }, String(builtAt))
+      o.now = from
+    }
+  }
   { // that the server still has a list is noted, but no news
     const o = make()
     const same = list('same', 2, new Date(o.now).toISOString())
