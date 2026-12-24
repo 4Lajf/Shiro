@@ -171,7 +171,10 @@ export function attachLocalIndex (appCtx) {
     }
     if (next.port !== undefined) config.port = sanitizePort(next.port, config.port)
     if (next.exposeMode !== undefined) config.exposeMode = sanitizeExposeMode(next.exposeMode)
-    if (typeof next.autoCatchup === 'boolean') config.autoCatchup = next.autoCatchup
+    if (typeof next.autoCatchup === 'boolean') {
+      config.autoCatchup = next.autoCatchup
+      server.setAutoCatchup(config.autoCatchup)
+    }
 
     try { writePrettyJson(configPath, config) } catch {}
 

@@ -138,7 +138,6 @@ export function decodeSubtitleBytes (input) {
       if (before >= 0xc0 || after >= 0xc0) cyrillicInRow++
     }
     if (isLatin(before) || isLatin(after)) besideLatin++
-    const inWord = isLatin(before) || isLatin(after)
     const besideLetter = isLetter(before) || isLetter(after)
     if (has([0xea, 0xe6, 0xf1, 0xf3, 0xc6, 0xca, 0xd1, 0xd3], byte)) { // ę ć ń ó, the same in both encodings
       // Danish and Norwegian end words in æ behind a consonant (træ, knæ), Polish ones end in ć there only in "śmierć" and the like.
