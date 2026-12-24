@@ -166,8 +166,8 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
           if ((first && Number(first) !== at) || (told && (size ? told !== size : !isAboutSize(told, about)))) throw new Error('The server sent another part of the file')
           if (isOnly && told) size = to = told
         } else if (res.status === 416 && isOnly && !size && at && isAboutSize(at, about)) {
-          const all = Number(/^bytes \*\/(\d+)/.exec(res.headers.get('content-range') || '')?.[1]) || at
-          if (all !== at) throw new Error('The server sent another part of the file')
+          const [, all] = /^bytes \*\/(\d+)/.exec(res.headers.get('content-range') || '') || []
+          if (all && Number(all) !== at) throw new Error('The server sent another part of the file')
           break
         } else throw new Error(`CDN download failed (${res.status})`)
 

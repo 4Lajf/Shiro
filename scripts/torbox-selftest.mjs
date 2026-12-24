@@ -515,6 +515,9 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
         // A small file, further off from the list.
         answer = (req, res, range) => { res.writeHead(range ? 416 : 200); res.end(range || req.method === 'HEAD' ? '' : small.subarray(0, 2100)) }
         assert.equal((await get('small-untold', { totalSize: 2000 })).bytes, 2100)
+        // Asked for more it says that there is nothing at all by now.
+        answer = (req, res, range) => { res.writeHead(range ? 416 : 200, range ? { 'content-range': 'bytes */0' } : {}); res.end(range || req.method === 'HEAD' ? '' : small.subarray(0, 2100)) }
+        await assert.rejects(get('gone', { totalSize: 2000, patience: { retryMs: 5, stallMs: 100 } }), /ended early|another part/)
         // Asked for more it sends all of it again, and this time says how much that is; or a page.
         for (const isPage of [false, true]) {
           let gets = 0
