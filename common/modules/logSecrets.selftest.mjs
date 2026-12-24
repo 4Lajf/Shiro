@@ -193,6 +193,19 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
     const shown = hideTokens(text)
     assert.ok(!/PLAIN/.test(shown) && shown.includes('kept'), shown)
   }
+  // A quote inside the password does not end it, at any depth, and neither does the end of a line that was cut.
+  const quoted = JSON.stringify({ user: 'u', password: 'aa"PLAIN\\"PLAIN', next: 'kept' })
+  for (const text of [quoted, JSON.stringify(quoted), JSON.stringify(JSON.stringify(quoted)), "{ password: 'it\\'s PLAIN', next: 'kept' }"]) {
+    const shown = hideTokens(text)
+    assert.ok(!shown.includes('PLAIN') && shown.includes('kept'), shown)
+  }
+  assert.equal(hideTokens('{"password":"PLAIN and cut').includes('PLAIN'), false)
+  // No line, however long and odd, holds the app up.
+  for (const piece of ['x-', 'token', '"token', '?key', '%25', '\\"token', 'https://a', 'key=', "'pass", 'bearer ', '\\\\', 'cookie', '/a1', 'eyJa.']) {
+    const from = performance.now()
+    hideTokens(piece.repeat(Math.ceil(100_000 / piece.length)))
+    assert.ok(performance.now() - from < 1500, `${piece} took ${Math.round(performance.now() - from)} ms`)
+  }
   // A name nobody would know, headers, and a JSON text inside another.
   const newznab = '0f1e2d3c'.repeat(4)
   for (const line of [`https://n.example/rss?t=5070&i=123&r=${newznab}`, `at https://n.example/feed/${newznab.slice(0, 24)}/x`, `Authorization: Basic ${newznab}`, `authorization: ${newznab}`, `"X-Api-Key": "${newznab}"`, `Cookie: a=1; sid=${newznab}`, `bearer ${newznab}`, `{\\"apiKey\\":\\"${newznab}\\"}`, `wss://me:${newznab}@t.example/x`]) {

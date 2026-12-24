@@ -6,7 +6,7 @@
  * line on its way into the log file passes `hideTokens`; and so does the text "Save Log" writes, which also cleans lines an older
  * version already wrote. Passwords and keys kept in the settings are handled by settingsSecrets.js. Pure.
  */
-import { hideUrlPathKeys, hideQueryKeys, hideSignIn } from './urlSecrets.js'
+import { hideUrlPathKeys, hideQueryKeys, hideSignIn, SECRET_WORD } from './urlSecrets.js'
 
 /**
  * What a log line may say about a token: whether one is there and how long it is. Never any part of it.
@@ -17,10 +17,10 @@ export function tokenNote (token) {
 }
 
 const HIDDEN = '(hidden)'
-const SECRET_WORD = '(?:token|secret|passkey|passw|passphrase|torrent_pass|(?:api|auth|rss)[-_]?key)'
 const SECRET_FIELD_KEY_RX = /^(?:pass|password|passwd|passkey|secret|token|apikey|api_key|access_token|refresh_token|id_token|code_verifier|client_secret)$/i
 const SECRET_FIELD_SUBSTR_RX = new RegExp(SECRET_WORD, 'i')
-const SECRET_FIELD = `(?:["'](?=[A-Za-z0-9_-]*(?:${SECRET_WORD}|pass["']))[A-Za-z0-9_-]+["']|(?<![A-Za-z0-9_-])(?:[A-Za-z0-9_-]*${SECRET_WORD}[A-Za-z0-9_-]*|pass))`
+// Names are looked at up to a length, or a long line of the same word would take the app minutes.
+const SECRET_FIELD = `(?:["'](?=[A-Za-z0-9_-]{0,64}(?:${SECRET_WORD}|pass["']))[A-Za-z0-9_-]{1,128}["']|(?<![A-Za-z0-9_-])(?:[A-Za-z0-9_-]{0,64}${SECRET_WORD}[A-Za-z0-9_-]{0,64}|pass))`
 const isSecretLogKey = (key) => typeof key === 'string' && (SECRET_FIELD_KEY_RX.test(key) || SECRET_FIELD_SUBSTR_RX.test(key))
 
 const RULES = [
@@ -37,13 +37,13 @@ const RULES = [
   [/([?&](?:tr|ws|as|xs)(?:\.\d+)?=)[^&\s"'<>\\]+/gi, `$1${HIDDEN}`],
   // A token, key or password written as name=value or "name":"value" / name: 'value' (JSON or util.inspect).
   [/\b(access_token|refresh_token|id_token|code_verifier|client_secret|passkey|api_?key|password|passwd)(=|%3D)[^&\s"'<>]+/gi, `$1$2${HIDDEN}`],
-  [new RegExp(`(${SECRET_FIELD}\\s*:\\s*")[^"]*(")`, 'gi'), `$1${HIDDEN}$2`],
-  [new RegExp(`(${SECRET_FIELD}\\s*:\\s*')[^']*(')`, 'gi'), `$1${HIDDEN}$2`],
+  [new RegExp(`(${SECRET_FIELD}\\s*:\\s*")(?!\\[redacted\\])(?:[^"\\\\]|\\\\.)*("|$)`, 'gi'), `$1${HIDDEN}$2`],
+  [new RegExp(`(${SECRET_FIELD}\\s*:\\s*')(?!\\[redacted\\])(?:[^'\\\\]|\\\\.)*('|$)`, 'gi'), `$1${HIDDEN}$2`],
   // The same inside a JSON text that is itself a value: {\"apiKey\":\"...\"}.
-  [new RegExp(`(\\\\+["'][\\w-]*${SECRET_WORD}[\\w-]*\\\\+["']\\s*:\\s*\\\\+["'])(?:(?!\\\\+["']).)+`, 'gi'), `$1${HIDDEN}`],
+  [new RegExp(`((?<!\\\\)(\\\\{1,16})["'][\\w-]{0,64}${SECRET_WORD}[\\w-]{0,64}\\2["']\\s*:\\s*\\2["'])(?:(?!(?<!\\\\)\\2["']).)+`, 'gi'), `$1${HIDDEN}`],
   // Request headers that sign in.
   [/\b((?:proxy-)?authorization["']?\s*[:=]\s*["']?(?:(?:basic|bearer|digest|token)\s+)?)(?!\[redacted\])[^\s"',}]+/gi, `$1${HIDDEN}`],
-  [/\b((?:set-)?cookie["']?\s*:\s*["']?|x-[\w-]*(?:key|token|auth)["']?\s*:\s*["']?)[^\r\n"'}]+/gi, `$1${HIDDEN}`],
+  [/\b((?:set-)?cookie["']?\s*:\s*["']?|x-[\w-]{0,40}(?:key|token|auth)["']?\s*:\s*["']?)[^\r\n"'}]+/gi, `$1${HIDDEN}`],
   [/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g, `$1${HIDDEN}`],
   [/\b(bearer\s+)(?=[\w.~+/=-]*\d)[\w.~+/=-]{16,}/gi, `$1${HIDDEN}`]
 ]

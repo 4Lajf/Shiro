@@ -1,4 +1,4 @@
-import { hideUrlPathKeys, isPrivateAddress, addressHost, hideQueryKeys, hideSignIn } from './urlSecrets.js'
+import { hideUrlPathKeys, isPrivateAddress, addressHost, hideQueryKeys, hideSignIn, SECRET_WORD } from './urlSecrets.js'
 
 /**
  * Passwords and keys kept inside the settings object: the Usenet provider's sign-in, the download client's key and user
@@ -8,7 +8,7 @@ import { hideUrlPathKeys, isPrivateAddress, addressHost, hideQueryKeys, hideSign
  */
 const SECRET_KEYS = new Set(['user', 'username', 'pass', 'clientUsername', 'clientApiKey', 'amenzbApiKey', 'syncplayServerPasswords'])
 // Settings an extension defines are not known ahead of time, so those are matched by name.
-const SECRET_NAME = /passw|passkey|passphrase|torrent_pass|secret|token|(?:api|auth|rss)[-_]?key/i
+const SECRET_NAME = new RegExp(SECRET_WORD, 'i')
 
 /** @param {string} key */
 export function isSecretKey (key) {

@@ -199,6 +199,12 @@ assert.equal(hideSecrets({ indexUrl: 'https://index.example.org/short, https://i
   assert.equal(JSON.stringify(elsewhere.rssFeedsNew).includes('A1'), false, 'a key only goes back to its own address')
 }
 {
+  const own = { extensionsNew: { finder: { settings: { cookie: 'uid=1; pass=PLAIN', authorization: 'Bearer PLAIN', lang: 'pl' } } }, rssFeedsNew: [['Feed', 'https://o.example/rss?lang_code=pl&q=a']] }
+  assert.equal(/PLAIN/.test(JSON.stringify([hideSecrets(own), withoutSecrets(own)])), false)
+  assert.deepEqual(withoutSecrets(own).rssFeedsNew, own.rssFeedsNew, 'an ordinary parameter stays')
+  assert.deepEqual(keepLocalSecrets(withoutSecrets(own), own), own)
+}
+{
   // An address an extension declares secret stays behind when the server beside it is another one.
   const declared = new Map([['finder', new Set(['webhookUrl'])]])
   const own = { extensionsNew: { finder: { settings: { serverUrl: 'https://good.example', webhookUrl: 'https://good.example/hook' } } } }
