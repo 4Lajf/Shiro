@@ -1746,6 +1746,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     lists.clear({ files: includeCache })
     refreshedAt.clear()
     failedAt.clear()
+    queue.length = 0
     if (includeCache) {
       try { fs.rmSync(catchupStatePath, { force: true }) } catch {}
       try { fs.rmSync(deltaSyncStatePath, { force: true }) } catch {}

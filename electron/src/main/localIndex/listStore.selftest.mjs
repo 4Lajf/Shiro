@@ -94,7 +94,7 @@ try {
     lost.store.addPart(7, 1, of('S'))
     lost.store.keepNewer(7, 1, of('ABCD', new Date(lost.now - 30 * 24 * HOUR).toISOString()))
     assert.equal(hashesIn(lost.store.read(7, 1).json).sort().join(''), 'ABCDnx')
-    // A list without a date gets one with what is found here, and is no longer replaced by any other.
+    // A list without a date gets one with what is found here, and is no longer replaced by a shorter one from before.
     const o = make()
     o.store.keepNewer(7, 1, of('ABC'))
     assert.equal(JSON.parse(o.store.read(7, 1).json).undated, true)
@@ -102,6 +102,10 @@ try {
     o.store.keepBuilt(7, 1, of('n'))
     assert.equal(JSON.parse(o.store.read(7, 1).json).undated, undefined)
     assert.equal(o.store.keepNewer(7, 1, of('AB', new Date(o.now - 5 * HOUR).toISOString())).kept, true)
+    // One the server built since then does, also when it is shorter.
+    o.now += HOUR
+    o.store.keepNewer(7, 1, of('AB', new Date(o.now - HOUR / 2).toISOString()))
+    assert.equal(hashesIn(o.store.read(7, 1).json).sort().join(''), 'ABn')
     // Of a release both have, the later look knows better.
     const fresh = make()
     const shared = (seeders, extra, builtAt) => ({ builtAt, sections: { recommended: [{ hash: 'A', seeders }, ...extra] } })
@@ -279,10 +283,28 @@ try {
       o.now = from
     }
   }
+  { // a list without a date does not become one with a date by standing beside what was found here
+    for (const order of [['here', 'undated'], ['undated', 'here']]) {
+      const o = make()
+      const at = (minutes) => new Date(o.now + minutes * MINUTE).toISOString()
+      for (const what of order) { if (what === 'here') o.store.keepBuilt(7, 1, list('here', 3)); else o.store.keepNewer(7, 1, list('undated', 2)); o.now += 5 * MINUTE }
+      const late = { builtAt: at(-20), sections: { recommended: Array.from({ length: 10 }, (_, i) => ({ hash: `late ${i}` })), raw: [] } }
+      const { kept, json } = o.store.keepNewer(7, 1, late)
+      assert.ok(!kept && late.sections.recommended.every((one) => hashesIn(json).includes(one.hash)), order.join())
+    }
+  }
+  { // with a clock that is behind, an earlier list of the server is still the earlier one
+    const o = make()
+    const at = (minutes) => new Date(o.now + minutes * MINUTE).toISOString()
+    const [later, earlier] = [list('later', 2, at(60)), list('earlier', 1, at(30))]
+    o.store.keepNewer(7, 1, later)
+    o.now += 5 * MINUTE
+    assert.deepEqual([o.store.keepNewer(7, 1, earlier).kept, titleOf(o.store.read(7, 1))], [true, 'later 0'])
+  }
   { // a date that is none is not written down as one
     const o = make()
     o.store.keepBuilt(7, 1, list('here', 2))
-    for (const builtAt of ['not a date', undefined]) assert.ok(Date.parse(JSON.parse(o.store.keepNewer(7, 1, list('theirs', 1, builtAt)).json).serverBuiltAt) > 0)
+    for (const builtAt of ['not a date', undefined]) assert.ok(Date.parse(JSON.parse(o.store.keepNewer(7, 1, list('theirs', 1, builtAt)).json).serverBuiltAt) >= 0)
   }
   { // that the server still has a list is noted, but no news
     const o = make()

@@ -8,6 +8,10 @@ const MAX_MEMORY_MB = 96
 /** For so long after it was brought here, however old it was then, what the server has found is kept beside what is found here, and the other way round. */
 const DAY_MS = 86400_000
 const TRUST_SERVER_MS = 7 * DAY_MS
+/** When the server did not say when it built its part: any list with a date is later than that. */
+const NO_DATE = new Date(0).toISOString()
+/** A date as it is said, also by a clock some hours ahead of the one here. One further off is no date but the time it was said. */
+const saneDate = (builtMs, saidMs) => (builtMs - saidMs > DAY_MS ? saidMs : builtMs)
 
 /** The viewer wants no resolution before others. (Nothing said at all is 1080p, which lists are sorted for unless someone asks otherwise.) */
 export const ANY = 'any'
@@ -247,7 +251,7 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
       hasOnlyPart
     }
     if (fromUpstream) {
-      wrapped.serverBuiltAt ||= theirMs > 0 ? new Date(theirMs).toISOString() : wrapped.builtAt // as the server says it, also when the clock here is behind
+      wrapped.serverBuiltAt ||= theirMs > 0 && !payload.undated ? new Date(theirMs).toISOString() : NO_DATE // as the server says it, also when the clock here is behind
       wrapped.serverSaidAt ||= new Date(nowFn()).toISOString()
     }
     if (wanted !== '1080') {
@@ -320,7 +324,9 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
       // Dates only say which is later of what one server built: a list from the server before this one, or some of a lost search, gives way.
       const isWholeOfServer = !isFromHere && !list.hasOnlyPart && !isOfOtherServer(list)
       const here = foundHereIn(list)
-      const builtMs = isFromHere ? Date.parse(own.builtAt) : Math.min(Date.parse(list.serverBuiltAt), Date.parse(list.serverSaidAt) || Infinity)
+      const builtMs = isFromHere ? Date.parse(own.builtAt) : saneDate(Date.parse(list.serverBuiltAt), Date.parse(list.serverSaidAt))
+      // One the server gave no date for was built before it was brought here. What was built before that as well only takes its place when it is no shorter.
+      const isShorter = list.serverBuiltAt === NO_DATE && theirs < Date.parse(list.serverSaidAt) && countReleases(payload) < countReleases(list) - (here?.foundHere.length || 0)
 
       const isSame = !isFromHere && !list.hasOnlyPart && theirs === Date.parse(list.serverBuiltAt) && !join(list, payload).hasNew
       if (isSame && (isWholeOfServer || !join(payload, list, { isWanted: (identity) => !here?.foundHere.includes(identity) }).hasNew)) {
@@ -333,14 +339,14 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
         try { fs.utimesSync(file, atime, mtime) } catch {}
         return { ...saved, kept: true }
       }
-      if (isWholeOfServer && !list.undated && Math.min(theirs, nowFn()) < builtMs) return { ...own, kept: true } // an earlier one
+      if (isWholeOfServer && !list.undated && (isShorter || saneDate(theirs, nowFn()) < builtMs)) return { ...own, kept: true } // an earlier one
 
       // Without a date the server's says nothing about its age: it counts as earlier than one from here.
       const isEarlier = !list.undated && (!theirs || Math.min(theirs, nowFn()) < builtMs)
       if (isFromHere && isEarlier && countReleases(list) >= countReleases(payload)) {
         const { joined, hasNew } = join(list, payload)
         // Also when it has nothing new, the server has it as well: a later look here that finds less does not take that away.
-        const saved = save(id, ep, { ...joined, builtAt: own.builtAt }, { fromUpstream: true, resolution, serverBuiltAt: theirs > 0 ? new Date(theirs).toISOString() : own.builtAt, ...here, isNews: hasNew })
+        const saved = save(id, ep, { ...joined, builtAt: own.builtAt }, { fromUpstream: true, resolution, serverBuiltAt: theirs > 0 ? new Date(theirs).toISOString() : NO_DATE, ...here, isNews: hasNew })
         return hasNew ? saved : { ...saved, kept: true }
       }
 

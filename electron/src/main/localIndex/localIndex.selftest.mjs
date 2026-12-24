@@ -1904,6 +1904,16 @@ await check('what waits to be built is built after the index has started again',
     await srv.start()
     for (let i = 0; i < 100 && !srv.readCached(7, 3); i++) await new Promise((resolve) => setTimeout(resolve, 20))
     assert.ok(srv.readCached(7, 2) && srv.readCached(7, 3))
+    // But not what was asked for before everything was cleared.
+    letGo = null
+    for (const episode of [21, 22]) await fetch(`${base}/requests`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode }) })
+    while (!letGo) await new Promise((resolve) => setTimeout(resolve, 5))
+    await srv.stop()
+    srv.purgeData()
+    letGo()
+    await srv.start()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.equal(srv.readCached(7, 22), null)
   }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => { if (!letGo) await new Promise((resolve) => { letGo = resolve }); return listOf('ours') } })
 })
 
