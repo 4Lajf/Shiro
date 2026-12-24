@@ -24,7 +24,8 @@ export const PLAIN_FORMS = [
   { form: `(?!.*//|${HOST_ALONE})${WORD}+/[^\\\\:@]*`, examples: ['Mozilla/5.0', 'text/plain'] },
   { form: '\\d{1,2}(?:[:-]\\d{1,2}){1,3}', examples: ['22:00', '16:9', '12:30-14:00'] },
   { form: `(?!(?:https?|wss?|ftp):|${HOST_ALONE})${WORD}+:(?:(?!\\d)${WORD}+)?`, examples: ['movie:yes', 'Accept:'] },
-  { form: '\\.\\w+', examples: ['.srt'] },
+  // Not any word behind a dot: put behind `https://api.example.co`, ".com" is another server.
+  { form: '\\.(?:\\d+|srt|ass|ssa|vtt|sub|sup|idx|mk[vas]|mp[34]|m4[av]|avi|webm|m2ts|ts|flac|aac|opus|ogg|wav|jpe?g|png|webp|gif|json|js|txt|nfo|xml|html?|rss|torrent|nzb|rar|7z)', examples: ['.srt', '.5'] },
   { form: '(?:\\{\\w+\\}[._-]?)+', examples: ['{title}.{episode}'] },
   { form: '[a-z]:[\\\\/].*', examples: ['C:\\My.Anime'] }
 ]

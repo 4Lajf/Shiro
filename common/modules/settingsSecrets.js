@@ -87,7 +87,7 @@ function saidOf (key, extraSecretKeys, extKey) {
 }
 
 // Whatever an extension calls its key: "torboxkey", "keys", "authHeader". Not "hotkey", "sortKey", "keyword" or "author".
-const KEY_NAME = new RegExp(`(?<!mon|hot|tur|don|joc|whis|(?:sort|order|group|short|shortcut|cache|public|primary|map)[-_ ]?)key(?!words?|board|frame|note)|auth(?!or(?!iz))|bearer|^${SECRET_IN_LOG}$`, 'i')
+const KEY_NAME = new RegExp(`(?<!mon|hot|tur|don|joc|whis|(?:sort|order|group|short|shortcut|cache|public|primary|map)[-_ ]?)key(?!words?|board|frame|note)|auth(?!or(?!iz))|bearer|^(?:log|sign)[-_]?in$|^${SECRET_IN_LOG}$`, 'i')
 const isKeyByName = (key, container) => {
   const value = container[key]
   return KEY_NAME.test(key) && (typeof value === 'string' || (!!value && typeof value === 'object')) && !(/^key$/i.test(key) && Object.hasOwn(container, 'value'))

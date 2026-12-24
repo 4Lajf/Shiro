@@ -586,6 +586,11 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
       }
     }
   }
+  assert.deepEqual(makeBackup({ extensionsNew: { finder: { settings: { login: 'bob:hunter2222', lastLogin: 'today', loginType: 'form' } } } }).extensionsNew.finder.settings, { lastLogin: 'today', loginType: 'form' })
+  // What an extension may put together to another server takes no key along: "https://api.example.co" and ".com".
+  const joined = { extensionsNew: { finder: { settings: { baseUrl: 'https://api.example.co', path: '/v1', apiKey: 'PLAIN' } } } }
+  const keyAfter = (path) => keepLocalSecrets({ extensionsNew: { finder: { settings: { baseUrl: 'https://api.example.co', path } } } }, joined).extensionsNew.finder.settings.apiKey
+  assert.deepEqual(['.com', '.com/x', '.evil', '/v2', '.json'].map(keyAfter), [undefined, undefined, undefined, 'PLAIN', 'PLAIN'])
   // Words there are no keys.
   const plain = { extensionsNew: { finder: { settings: { a: 'https://b.example/rss?user=subsplease1&res=1080p&c=1_2', b: 'https://some-long-server-name.example.org/anime', c: `https://b.example/x?h=${'a1'.repeat(20)}`, d: 'https://list.example/?from=winter2026' } } } }
   assert.deepEqual(makeBackup(plain), plain)
