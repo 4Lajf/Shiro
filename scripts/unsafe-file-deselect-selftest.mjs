@@ -95,13 +95,19 @@ async function filesUnder (dir, base = dir) {
 }
 
 /** Nothing dangerous anywhere under `dir`: no path, no folder holding only dangerous files, no byte of their content. */
-async function assertNoDangerOnDisk (dir, label) {
+async function assertNoDangerOnDisk (dir, label, triesLeft = 20) {
   const entries = await filesUnder(dir)
   for (const entry of entries) {
     assert.ok(!entry.rel.split('/').includes('DVD-ROM'), `${label}: the DVD-ROM folder (only dangerous files) exists: ${entry.rel}`)
     if (entry.dir) continue
     assert.ok(!isDangerousTorrentFileName(entry.rel), `${label}: a dangerous file exists: ${entry.rel}`)
-    assert.ok(!(await readFile(entry.full)).includes(MARKER), `${label}: dangerous bytes landed in ${entry.rel}`)
+    let bytes
+    try { bytes = await readFile(entry.full) } catch (err) {
+      // The store writes beside a file and then puts it in its place: what is gone by now stands under its own name, so everything is looked at again.
+      if (err.code !== 'ENOENT' || !triesLeft) throw err
+      return assertNoDangerOnDisk(dir, label, triesLeft - 1)
+    }
+    assert.ok(!bytes.includes(MARKER), `${label}: dangerous bytes landed in ${entry.rel}`)
   }
   return entries
 }

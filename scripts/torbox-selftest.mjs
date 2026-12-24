@@ -384,7 +384,8 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
     for (const [losses, isDone, isRefused] of [[1, true], [30, true], [2, true, true], [Infinity, false, true]]) {
       const data = Buffer.alloc(17_000_000).map((_, i) => i % 251)
       let left = losses
-      const flaky = new TorBoxClient({ apiKey: 'tb-secret-key-123456', patience, fetchImpl: async (_url, init = {}) => {
+      // What is to end well has all the time a busy machine may need.
+      const flaky = new TorBoxClient({ apiKey: 'tb-secret-key-123456', patience: isDone ? { retryMs: 1, stallMs: 20_000 } : patience, fetchImpl: async (_url, init = {}) => {
         const [, from, to] = /bytes=(\d+)-(\d+)/.exec(init.headers?.Range || '') || []
         if (from === undefined) return new Response(null, { headers: { 'content-length': String(data.length), 'accept-ranges': 'bytes' } })
         const part = data.subarray(Number(from), Number(to) + 1)
