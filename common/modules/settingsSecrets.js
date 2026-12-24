@@ -178,8 +178,17 @@ export function withoutSecrets (settings, extraSecretKeys = null) {
 export function keepLocalSecrets (imported, local, extraSecretKeys = null) {
   const out = copy(imported, () => {}, (text) => text, extraSecretKeys)
   restore(out, local, extraSecretKeys)
+  // An extension this device does not know has no keys here to go along to a server of the backup's: its private addresses are taken.
+  // (Backups are made without them now, older ones have them.)
+  for (const [name, entry] of isPlainObject(imported?.extensionsNew) ? Object.entries(imported.extensionsNew) : []) {
+    if (name === '__proto__' || Object.hasOwn(local?.extensionsNew || {}, name) || !isPlainObject(out.extensionsNew)) continue
+    const keepAddress = (into, key, value, isAddress) => { if (isAddress && isAllAddresses(value)) into[key] = structuredClone(value) }
+    out.extensionsNew[name] = copy(entry, keepAddress, (text) => text, extraSecretKeys, null, ['extensionsNew', name])
+  }
   return out
 }
+
+const isAllAddresses = (value) => (value && typeof value === 'object' ? Object.values(value).every(isAllAddresses) : /^\s*https?:\/\/\S+\s*$/i.test(String(value)))
 
 /** Two addresses, or lists of them, compared without their keys: a backup has none. */
 function normalizeComparableAddress (value, extraSecretKeys, path) {

@@ -427,6 +427,18 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   for (const key of ['q8Jd3kLm9Xz2Vb7N', 'k3j9x2m7q1w8e5r4', '0f1e2d3c4b5a69788796']) assert.equal(/access|login|mode/.test(JSON.stringify(withoutSecrets({ extensionsNew: { finder: { settings: { access: key, login: key, mode: key } } } }))), false, key)
   const plain = { extensionsNew: { finder: { settings: { a: 'https://api.example.org/anime2026/rss', b: 'https://nyaa.si/user/subsplease1', c: 'https://api.example.org/v1beta2', d: 'https://a.example/season-2/1080p', e: 'SubsPlease-1080p-HEVC', f: 'preferdualaudio2', g: '1a2b3c4d5e'.repeat(4), h: 'fansubgroupname1080p', i: 'HEVC-10bit-AAC2-DDP5', j: 'x265-10bit-FLAC2.0-BD1080', k: 'x264-1080p-AAC2', l: 'S01E01-S01E12-v2', m: 'SubsPlease-S01E02v2-1080p-WEBRip-H264' } } } }
   assert.deepEqual(withoutSecrets(plain), plain, 'words are kept')
+  // A backup from before private addresses were left out, on a device that has none of it: the addresses are taken, the keys are not.
+  const older = { extensionsNew: { 'https://priv.example/Kq7ZpW3xYt9b/finder': { enabled: true, settings: { indexUrl: 'https://idx.example/Kq7ZpW3xYt9b', sourcesUrl: 'https://my.example/word', mirrors: ['https://a.example/Kq7ZpW3xYt9b'], apiKey: 'PLAIN-1', mode: 'q8Jd3kLm9Xz2Vb7N' } } } }
+  const { apiKey, mode, ...addresses } = older.extensionsNew['https://priv.example/Kq7ZpW3xYt9b/finder'].settings
+  const taken = keepLocalSecrets(older, {})
+  assert.deepEqual(taken, { extensionsNew: { 'https://priv.example/Kq7ZpW3xYt9b/finder': { enabled: true, settings: addresses } } })
+  assert.equal(extensionsWithoutKeys(taken, older).length, 1, 'and the viewer can be told')
+  assert.deepEqual(Object.values(withoutSecrets(older).extensionsNew)[0].settings, {})
+  const mine = { extensionsNew: { 'https://priv.example/Kq7ZpW3xYt9b/finder': { enabled: true, settings: { indexUrl: 'https://own.example/Zt4RmN8vLq2c', apiKey: 'OWN-key-1' } } } }
+  assert.equal(JSON.stringify(keepLocalSecrets(older, mine)).includes('idx.example'), false, 'a device with its own keeps its own')
+  const from = performance.now()
+  privateTexts({ extensionsNew: { finder: { settings: { filter: 'a.'.repeat(60_000) } } } })
+  assert.ok(performance.now() - from < 1500, 'however long a text is')
   // Whatever a backup does not name stays as it is here, also what was taken for a key when it was made. (Not beside another server.)
   const of = (settings) => ({ extensionsNew: { finder: { settings } } })
   const hadKey = withoutSecrets(of({ filter: 'q8Jd3kLm9Xz2Vb7N', url: 'https://one.example' }))

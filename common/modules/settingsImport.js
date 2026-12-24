@@ -52,7 +52,11 @@ export async function applyImportedSettingsBackup (imported, { reload = true } =
   }
   const merged = keepLocalSecrets(sanitized, localSettings, getExtensionSecretKeys())
   await cache.write(caches.GENERAL, 'settings', merged)
-  const lost = { extensions: extensionsWithoutKeys(merged, localSettings, getExtensionSecretKeys()).map(extensionLabel), usenet: isUsenetWithoutKeys(merged, localSettings) }
+  // Also the ones only the backup knew: its keys are never taken.
+  const ours = localSettings.extensionsNew || {}
+  const others = { extensionsNew: Object.fromEntries(Object.entries(sanitized.extensionsNew || {}).filter(([name]) => !Object.hasOwn(ours, name))) }
+  const withoutKeys = [localSettings, others].flatMap((before) => extensionsWithoutKeys(merged, before, getExtensionSecretKeys()))
+  const lost = { extensions: withoutKeys.map(extensionLabel), usenet: isUsenetWithoutKeys(merged, localSettings) }
   try { if (lost.extensions.length || lost.usenet) sessionStorage.setItem(LOST_KEYS, JSON.stringify(lost)) } catch {}
   if (reload && typeof location !== 'undefined' && typeof location.reload === 'function') {
     location.reload()
