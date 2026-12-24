@@ -85,8 +85,17 @@ export function decodeSubtitleBytes (input) {
   // Korean and Chinese pair their bytes; the second one is often between A1 and BF, where Cyrillic text has only і ї є ґ ё.
   const cyrillicLow = [0xa1, 0xa2, 0xa5, 0xa8, 0xaa, 0xaf, 0xb2, 0xb3, 0xb4, 0xb8, 0xba, 0xbf]
   // Nearly all of them stand side by side; a Polish letter mostly stands beside plain ones, and GBK takes such a pair for a sign too.
-  const sideBySide = bytes.filter((byte, i) => byte > 0x7f && (bytes[i - 1] > 0x7f || bytes[i + 1] > 0x7f)).length
-  if (high >= 12 && sideBySide > high * 0.85 && bytes.filter((byte) => byte >= 0xa1 && byte <= 0xbf && cyrillicLow.indexOf(byte) === -1).length > high * 0.05) {
+  let seen = 0
+  let sideBySide = 0
+  let between = 0
+  for (let i = 0; i < bytes.length && seen < 5000; i++) {
+    const byte = bytes[i]
+    if (byte <= 0x7f) continue
+    seen++
+    if (bytes[i - 1] > 0x7f || bytes[i + 1] > 0x7f) sideBySide++
+    if (byte >= 0xa1 && byte <= 0xbf && cyrillicLow.indexOf(byte) === -1) between++
+  }
+  if (seen >= 12 && sideBySide > seen * 0.85 && between > seen * 0.05) {
     for (const [label, letters] of [['euc-kr', /[\uac00-\ud7a3]/g], ['gbk', /[\u4e00-\u9fff\u3000-\u303f\uff01-\uff5e]/g]]) {
       try {
         const text = new TextDecoder(label, { fatal: true }).decode(bytes)
