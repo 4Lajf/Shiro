@@ -30,10 +30,12 @@ export function decodeSubtitleBytes (input) {
     const upper = [0xc6, 0xca, 0xd1, 0xd3].indexOf(first) !== -1 // Ć Ę Ń Ó
     if (!upper && [0xe6, 0xea, 0xf1, 0xf3].indexOf(first) === -1) return false // ć ę ń ó
     const letters = first === 0xca || first === 0xd3 ? [0x8c, 0x8f, 0xa3, 0xa6, 0xac, 0xaf] : [] // Ę and Ó stand before Ś Ź Ł Ż, no other pair does
-    const signs = [0x82, 0x84, 0x85, 0x91, 0x92, 0x93, 0x94, 0x96, 0x97, 0xa0, 0xab, 0xbb]
-    const known = rest.map((byte) => (letters.indexOf(byte) !== -1 ? 'letter' : signs.indexOf(byte) !== -1 ? 'sign' : ''))
+    // … – — or a closing quote behind a capital; of the two signs behind a small letter the second closes a quote.
+    const closing = [0x92, 0x94, 0xbb]
+    const signs = [0x85, 0x96, 0x97, ...closing]
+    const known = rest.map((byte, at) => (letters.indexOf(byte) !== -1 ? 'letter' : (at ? closing : signs).indexOf(byte) !== -1 ? 'sign' : ''))
     if (known.indexOf('') !== -1) return false
-    if (/[^\x00-\x7f]/.test(before + after)) return false
+    if (/[^\x00-\x7f\ufffd]/.test(before + after)) return false
     const sameCase = (near) => !/[a-z]/i.test(near) || (upper ? /[A-Z]/ : /[a-z]/).test(near)
     if (!sameCase(before)) return false
     if (known[known.length - 1] === 'sign') return /[a-z]/i.test(before) && !/[a-z0-9]/i.test(after)
@@ -42,8 +44,9 @@ export function decodeSubtitleBytes (input) {
   for (let i = 0; i < utf8.length && (!good || good < damaged); i++) {
     if (utf8.charCodeAt(i) < 0x80 || utf8[i] === '\ufffd') continue
     const end = i + (utf8.codePointAt(i) > 0xffff ? 2 : 1)
+    // Beside a damaged sign it says nothing: both can come from three Polish letters in a row ("ŻÓŁ").
     if (isPolish(i, end, utf8.slice(i, end))) byChance++
-    else good++
+    else if (utf8[i - 1] !== '\ufffd' && utf8[end] !== '\ufffd') good++
     i = end - 1
   }
   if ((good && good >= damaged) || (!damaged && !byChance)) return utf8
@@ -58,7 +61,9 @@ export function decodeSubtitleBytes (input) {
 
   // Korean and Chinese pair their bytes; the second one is often between A1 and BF, where Cyrillic text has only і ї є ґ ё.
   const cyrillicLow = [0xa1, 0xa2, 0xa5, 0xa8, 0xaa, 0xaf, 0xb2, 0xb3, 0xb4, 0xb8, 0xba, 0xbf]
-  if (high >= 12 && bytes.filter((byte) => byte >= 0xa1 && byte <= 0xbf && cyrillicLow.indexOf(byte) === -1).length > high * 0.05) {
+  // Nearly all of them stand side by side; a Polish letter mostly stands beside plain ones, and GBK takes such a pair for a sign too.
+  const sideBySide = bytes.filter((byte, i) => byte > 0x7f && (bytes[i - 1] > 0x7f || bytes[i + 1] > 0x7f)).length
+  if (high >= 12 && sideBySide > high * 0.85 && bytes.filter((byte) => byte >= 0xa1 && byte <= 0xbf && cyrillicLow.indexOf(byte) === -1).length > high * 0.05) {
     for (const [label, letters] of [['euc-kr', /[\uac00-\ud7a3]/g], ['gbk', /[\u4e00-\u9fff\u3000-\u303f\uff01-\uff5e]/g]]) {
       try {
         const text = new TextDecoder(label, { fatal: true }).decode(bytes)

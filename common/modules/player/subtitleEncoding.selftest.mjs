@@ -33,6 +33,11 @@ for (const [label, ...lines] of [
   ['windows-1251', 'Привет, как дела? Всё хорошо, спасибо!', 'Да.\\NПривет\\NНет', 'Я и ты']
 ]) for (const line of lines) for (const make of [srt, ass]) assert.equal(decodeSubtitleBytes(encode(make(line), label)), make(line), `${label}: ${line}`)
 
+// Every Polish letter before a plain one, none at the end of a word: each such pair is a Chinese letter in GBK.
+for (const line of ['Łukasz ciągle pływa, ćwiczy, śpiewa, żartuje, łączy wątki, świętuje, próbuje, dąży, służy, rządzi.']) {
+  for (const label of ['windows-1250', 'iso-8859-2']) for (const make of [srt, ass]) assert.equal(decodeSubtitleBytes(encode(make(line), label)), make(line), label)
+}
+
 // A long Polish file with a foreign name in every fourth line, signs in between, and its counterpart in French.
 const long = (...lines) => Array.from({ length: 240 }, (_, i) => srt(lines[i % lines.length])).join('\r\n')
 const pokemon = long('Mogę złapać Pokémona, żeby był mój.', 'Nie wiem, co się stało.', 'Tłumaczenie © Łukasz, 20°', 'Dziękuję, że jesteś.')
@@ -43,7 +48,7 @@ const metres = srt('It holds 50 m³ of water.')
 assert.equal(decodeSubtitleBytes(encode(metres, 'windows-1252')), metres)
 
 // Short files, with nothing but a capital or two to go by.
-for (const line of ['Życie jest trudne.', 'Ładnie tu.', 'Łódź', 'ÓŚMA GODZINA!', 'PÓŁNOC', 'PODRÓŻ', 'Koń', 'że co?', 'stół.', 'W dół!', 'To 5 zł.', 'pół godziny', 'podróż.', 'nóż', 'ÓŁ!', 'CIĘŻKI', 'MĘŻCZYZNA', 'GĘŚ', 'WIĘŹ', 'UCIEKAĆ…', 'DZIEŃ…', 'Chcę…”', 'Być…”', 'STÓŁ', 'ANIOŁ', 'GĘŚ i KSIĘŻYC, a potem coś'].flatMap((text) => [text, `${text}\r\n${text}`])) {
+for (const line of ['Życie jest trudne.', 'Ładnie tu.', 'Łódź', 'ÓŚMA GODZINA!', 'PÓŁNOC', 'PODRÓŻ', 'Koń', 'że co?', 'stół.', 'W dół!', 'To 5 zł.', 'pół godziny', 'podróż.', 'nóż', 'ÓŁ!', 'CIĘŻKI', 'MĘŻCZYZNA', 'GĘŚ', 'WIĘŹ', 'UCIEKAĆ…', 'DZIEŃ…', 'Chcę…”', 'Być…”', 'STÓŁ', 'ANIOŁ', 'ŻÓŁTY', 'TO ŻÓŁW!', 'BYĆ…”', 'DZIEŃ…”', 'PIĘŚĆ', 'WĘŻA I ŻÓŁWIA', 'GĘŚ i KSIĘŻYC, a potem coś'].flatMap((text) => [text, `${text}\r\n${text}`])) {
   assert.equal(decodeSubtitleBytes(encode(srt(line), 'windows-1250')), srt(line), line)
   assert.equal(decodeSubtitleBytes(new TextEncoder().encode(srt(line))), srt(line), `UTF-8: ${line}`)
 }
@@ -55,7 +60,7 @@ for (const line of ['T恤', 'VIP室で待つ', 'Это USB-кабель', 'ʔaʃ
 for (const [hex, text] of [['bec8b3e7c7cfbcbcbfe420b9ddb0a9bdc0b4cfb4d9', '안녕하세요 반갑습니다'], ['c4e3bac3cac0bde7a3accED2c3c7c8a5bfb4baa3b0c9', '你好世界，我们去看海吧']]) {
   assert.equal(decodeSubtitleBytes(Uint8Array.from(hex.match(/../g), (byte) => parseInt(byte, 16))), text)
 }
-for (const line of ['Lee李', 'așa', 'Ștefan', 'OK\\NЯ', 'A\\NД', 'T恤', 'ʔaʃ', 'aБ', 'Și tu, toți sunt aici!', 'Sən gəl, mən gedirəm.', 'Tơi ngươi mơi, cư di thơi!', 'I donʼt know, Junʼichi.', 'Hawaiʻi', '2nd本', 'TVя', 'Sơn, wait!', 'Əli', 'ƏLI', 'It is 本.', 'x²', 'He said ʻno'].flatMap((text) => [text, `${text}\r\n`.repeat(300)])) assert.equal(decodeSubtitleBytes(new TextEncoder().encode(srt(line))), srt(line), line)
+for (const line of ['Lee李', 'așa', 'Ștefan', 'OK\\NЯ', 'A\\NД', 'T恤', 'ʔaʃ', 'aБ', 'Și tu, toți sunt aici!', 'Sən gəl, mən gedirəm.', 'Tơi ngươi mơi, cư di thơi!', 'I donʼt know, Junʼichi.', 'Hawaiʻi', '2nd本', 'TVя', 'TƠ!', 'BƠ.', 'a无.', 'my旅!', 'OKт!', 'Sơn, wait!', 'Əli', 'ƏLI', 'It is 本.', 'x²', 'He said ʻno'].flatMap((text) => [text, `${text}\r\n`.repeat(300)])) assert.equal(decodeSubtitleBytes(new TextEncoder().encode(srt(line))), srt(line), line)
 for (const line of ['Привіт. Ні, ні, ні! Свій', 'Привет, как дела? Всё хорошо.', 'Да', 'ОН УШЁЛ ДОМОЙ']) {
   const bytes = Uint8Array.from(line, (c) => (c === 'і' ? 0xb3 : c === 'ё' ? 0xb8 : c === 'Ё' ? 0xa8 : c.charCodeAt(0) >= 0x410 ? c.charCodeAt(0) - 0x350 : c.charCodeAt(0)))
   assert.equal(decodeSubtitleBytes(bytes), line)
