@@ -213,7 +213,7 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
   const [cleanRequest, headers, query, named2] = hideTokensInMessage({ data: [request, new Headers({ authorization: 'Basic PLAIN', accept: 'kept' }), new URLSearchParams({ apikey: 'PLAIN', q: 'kept' }), new URLSearchParams('q=kept')] }).data
   assert.ok(!/PLAIN/.test(JSON.stringify([cleanRequest, headers, String(query)])) && cleanRequest.headers.Accept === 'kept' && headers.accept === 'kept' && String(query).includes('q=kept') && cleanRequest.tokenCount === 3)
   assert.equal(String(named2), 'q=kept')
-  for (const text of [JSON.stringify(request), JSON.stringify(JSON.stringify(request)), "{ serverPasswords: { 'host.example:8999': 'PLAIN' }, x: 'kept' }", 'authkey=PLAIN torrent_pass=PLAIN token=PLAIN rsskey=PLAIN kept', '{\\"pass\\":\\"PLAIN\\",\\"a\\":\\"kept\\"}']) {
+  for (const text of [JSON.stringify(request), JSON.stringify(JSON.stringify(request)), "{ serverPasswords: { 'host.example:8999': 'PLAIN' }, x: 'kept' }", 'authkey=PLAIN torrent_pass=PLAIN token=PLAIN rsskey=PLAIN user_password=PLAIN my_pass=PLAIN kept', '{\\"pass\\":\\"PLAIN\\",\\"a\\":\\"kept\\"}']) {
     const shown = hideTokens(text)
     assert.ok(!shown.includes('PLAIN') && shown.includes('kept'), shown)
   }
@@ -250,7 +250,15 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
     const made = createHash('sha256').update(String(i)).digest().subarray(0, i % 2 ? 32 : 24).toString('base64url')
     if (hideTokens(`https://index.example.org/${made}: 404`).includes(made)) missed++
   }
-  assert.ok(missed <= 2, `${missed} of 20000 keys were shown`) // the same 20000 every run
+  assert.ok(missed <= 2, `${missed} of 20000 keys were shown`)
+  let short = 0
+  for (let i = 0; i < 2000; i++) {
+    const made = createHash('sha256').update(`drop ${i}`).digest().subarray(0, 18).toString('base64url')
+    assert.equal(hideTokens(`http://192.168.1.5:8789/remote/v1/drop/${made}/send`).includes(made), false, made)
+    if (hideTokens(`https://hooks.example.org/${made}`).includes(made)) short++
+  }
+  assert.ok(short <= 100, `${short} of 2000 short keys were shown`)
+  assert.equal(hideTokens('https://a.example/Re-Zero-S03E05-1080p-x265'), 'https://a.example/Re-Zero-S03E05-1080p-x265') // the same 20000 every run
   for (const line of [
     'https://myanimelist.net/anime/52991/Sousou_no_Frieren_Beyond_Journeys_End_2nd_Season',
     'https://example.org/re-zero-kara-hajimeru-isekai-seikatsu-3rd-season-part-2/watch',

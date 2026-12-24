@@ -37,7 +37,7 @@ const RULES = [
   // The addresses in a magnet link (trackers, web seeds, sources): percent-encoded, any of them can carry the viewer's own key.
   [/([?&](?:tr|ws|as|xs)(?:\.\d+)?=)[^&\s"'<>\\]+/gi, `$1${HIDDEN}`],
   // A token, key or password written as name=value or "name":"value" / name: 'value' (JSON or util.inspect).
-  [/(?<![\w-])([\w-]{0,64}(?:token|secret|passkey|passphrase|torrent_pass|(?:api|auth|rss)[-_]?key)|code_verifier|password|passwd|pass)=[^&\s"'<>]+/gi, `$1=${HIDDEN}`],
+  [/(?<![\w-])([\w-]{0,64}(?:token|secret|passkey|passphrase|[_-]pass|(?:api|auth|rss)[-_]?key|code_verifier|password|passwd)|pass)=[^&\s"'<>]+/gi, `$1=${HIDDEN}`],
   // The same percent-encoded: such a value ends at an "&" or "#" encoded as many times as its "=".
   [/(?<![\w-])([\w-]{0,64}(?:token|secret|passkey|passphrase|torrent_pass|(?:api|auth|rss)[-_]?key|code_verifier|password|passwd)%((?:25)*)3D)(?:(?!%\2(?:26|23))[^&\s"'<>])+/gi, `$1${HIDDEN}`],
   [new RegExp(`(${SECRET_FIELD}\\s*:\\s*")(?!\\[redacted\\])(?:[^"\\\\]|\\\\(?:[^]|$))*("|$)`, 'gi'), `$1${HIDDEN}$2`],

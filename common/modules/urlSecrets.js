@@ -23,6 +23,9 @@ export function hideSignIn (text, put) {
   return text.replace(SIGN_IN, (all, plain, encoded) => (plain || encoded) + put)
 }
 
+// What the PC host gives out: the page to send files to the TV and the index address of a paired device.
+const HOST_KEY = /((?:\/|%(?:25)*2F)remote(?:\/|%(?:25)*2F)v1(?:\/|%(?:25)*2F)(?:drop|index)(?:\/|%(?:25)*2F))[A-Za-z0-9_-]{16,}/gi
+
 /**
  * A key in the query of an address, whatever the site calls it (`apikey`, `authkey`, `torrent_pass`, `rsskey`, `access_token`),
  * also inside an encoded address.
@@ -47,13 +50,14 @@ export function hideQueryKeys (text, put) {
 
 /**
  * Random keys mix letters, digits and capitals all along; titles in an address are words split by dashes, so a shorter key counts
- * only without any. A plain 40-digit hash is a public torrent id.
+ * only without any or when it changes all the time. A plain 40-digit hash is a public torrent id.
  */
 function looksLikeKey (segment) {
-  if (segment.length < 32) return /^(?=.*\d)(?=.*[a-z])[a-z\d]+$/i.test(segment)
+  const turns = (segment.match(/[a-z](?=[A-Z\d])|[A-Z](?=\d)|\d(?=[A-Za-z])/g) || []).length
+  if (segment.length < 32) return /^(?=.*\d)(?=.*[a-z])[a-z\d]+$/i.test(segment) || (turns >= 6 && /[A-Z]/.test(segment))
   if (/^[0-9a-f]{40}$/i.test(segment)) return false
   if (segment.split(/[-_]+/).some((run) => run.length >= 12 && /\d/.test(run) && /[a-z]/i.test(run))) return true
-  return (segment.match(/[a-z](?=[A-Z\d])|[A-Z](?=\d)|\d(?=[A-Za-z])/g) || []).length >= 4
+  return turns >= 4
 }
 
 /**
@@ -61,7 +65,7 @@ function looksLikeKey (segment) {
  * @param {string} [put] what stands in place of the key
  */
 export function hideUrlPathKeys (text, put = '(hidden)') {
-  return text.replace(LINK, (url) => url.replace(PASSKEY, `$1${put}`).replace(SEGMENT, (all, slash, segment) => (looksLikeKey(segment) ? slash + put : all)))
+  return text.replace(LINK, (url) => url.replace(PASSKEY, `$1${put}`).replace(HOST_KEY, `$1${put}`).replace(SEGMENT, (all, slash, segment) => (looksLikeKey(segment) ? slash + put : all)))
 }
 
 /** The part of a field's name that says it holds a password or key: one list for the settings and the log. For use inside a RegExp. */
