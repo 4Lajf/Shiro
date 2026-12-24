@@ -121,7 +121,7 @@ const isPrivateName = (name) => {
  * @param {string} name
  * @param {string[]} path
  */
-const isLeftOut = (name, path) => isPrivateName(name) || (isExtensionList(path) && isSecretKey(name) && shownExtension(name, true) !== name)
+const isLeftOut = (name, path) => isPrivateName(name) || (isExtensionList(path) && ((isSecretKey(name) && shownExtension(name, true) !== name) || hasOddPart(withoutGistId(name))))
 
 /**
  * @param {((name: string) => string) | null} showName an extension is filed under the address it came from, and that address can
@@ -199,8 +199,11 @@ export function makeBackup (settings, extraSecretKeys = null, index = null) {
   const backup = withoutSecrets(withoutOwnIndex(settings), extraSecretKeys)
   for (const key of DEVICE_LOCAL_SETTINGS_KEYS) delete backup[key]
   const keysLeftOut = { extensions: extensions.filter((name) => Object.hasOwn(backup.extensionsNew || {}, name)), usenet: keysIn(settings?.seasonal?.usenet, null, null).length > 0, app: Object.keys(settings || {}).filter((key) => isSecretKey(key) && isSet(settings[key])) }
+  // An extension whose own address is a key cannot be named there: only how many there are is said.
+  const unnamed = Object.keys(settings.extensionsNew || {}).filter((name) => isLeftOut(name, ['extensionsNew'])).length
+  if (unnamed) keysLeftOut.unnamed = unnamed
   if (index?.remoteIndexUrl && Object.hasOwn(backup.extensionsNew || {}, index.extensionKey)) keysLeftOut.index = index.extensionKey
-  return keysLeftOut.extensions.length || keysLeftOut.usenet || keysLeftOut.app.length || keysLeftOut.index ? { ...backup, keysLeftOut } : backup
+  return keysLeftOut.extensions.length || keysLeftOut.usenet || keysLeftOut.app.length || keysLeftOut.index || unnamed ? { ...backup, keysLeftOut } : backup
 }
 
 /**
@@ -217,6 +220,7 @@ export function missingKeys (merged, keysLeftOut, extraSecretKeys = null, index 
       ...names.filter((name) => Object.hasOwn(merged?.extensionsNew || {}, name) && !keysIn(merged.extensionsNew[name]?.settings, extraSecretKeys, name).length),
       ...(typeof keysLeftOut?.index === 'string' && !index?.remoteIndexUrl && Object.hasOwn(merged?.extensionsNew || {}, keysLeftOut.index) && !Object.entries(merged.extensionsNew[keysLeftOut.index]?.settings || {}).some(([key, value]) => isIndexAddress(key, value)) ? [keysLeftOut.index] : [])
     ])],
+    unnamed: Math.max(0, (Number(keysLeftOut?.unnamed) || 0) - Object.keys(merged?.extensionsNew || {}).filter((name) => isLeftOut(name, ['extensionsNew'])).length),
     usenet: keysLeftOut?.usenet === true && !keysIn(merged?.seasonal?.usenet, null, null).length,
     app: Array.isArray(keysLeftOut?.app) ? keysLeftOut.app.filter((key) => typeof key === 'string' && isSecretKey(key) && !isSet(merged?.[key])) : []
   }
@@ -367,7 +371,7 @@ function restore (out, local, extraSecretKeys = null, path = [], withServerMoved
     if (isLeftOut(key, path)) {
       if (!Object.hasOwn(out, key)) out[key] = structuredClone(entry)
     } else if (!isExtensionList(path) && isSecretField(key, local, extraSecretKeys, extKey)) {
-      if (!addrChanged) out[key] = entry
+      if (!addrChanged) out[key] = structuredClone(entry)
     } else if (isPrivateSetting(key, entry, isGuessed(key, extraSecretKeys, extKey))) {
       if (!addrChanged && !Object.hasOwn(out, key)) out[key] = structuredClone(entry)
     } else if (extKey && !addrChanged && !Object.hasOwn(out, key)) {

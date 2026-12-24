@@ -59,10 +59,11 @@ export async function applyImportedSettingsBackup (imported, { reload = true } =
   const withoutKeys = new Set([...missing.extensions, ...[localSettings, others].flatMap((before) => extensionsWithoutKeys(merged, before, getExtensionSecretKeys()))])
   const lost = {
     extensions: [...withoutKeys].map((name) => extensionLabel(name)),
+    unnamed: missing.unnamed,
     usenet: !LACKS_PC_PARTS && (missing.usenet || isUsenetWithoutKeys(merged, localSettings)),
     app: missing.app.filter((key) => !(LACKS_PC_PARTS && key === 'syncplayServerPasswords')).map((key) => APP_KEYS[key]).filter(Boolean)
   }
-  try { if (lost.extensions.length || lost.usenet || lost.app.length) sessionStorage.setItem(LOST_KEYS, JSON.stringify(lost)) } catch {}
+  try { if (lost.extensions.length || lost.usenet || lost.app.length || lost.unnamed) sessionStorage.setItem(LOST_KEYS, JSON.stringify(lost)) } catch {}
   if (reload && typeof location !== 'undefined' && typeof location.reload === 'function') {
     location.reload()
   }
@@ -83,12 +84,12 @@ const APP_KEYS = { torboxApiKey: 'TorBox', jimakuApiKey: 'Jimaku', subdlApiKey: 
 
 /**
  * After the reload that follows a loaded backup: which extensions need their keys again, and whether Usenet does. Says so once.
- * @returns {{ extensions: string[], usenet: boolean, app: string[] }}
+ * @returns {{ extensions: string[], usenet: boolean, app: string[], unnamed: number }} `unnamed`: extensions that have to be added again, their address was a key
  */
 export function takeLostKeys () {
   try {
     const lost = JSON.parse(sessionStorage.getItem(LOST_KEYS) || '{}')
     sessionStorage.removeItem(LOST_KEYS)
-    return { extensions: Array.isArray(lost.extensions) ? lost.extensions.map(String) : [], usenet: lost.usenet === true, app: Array.isArray(lost.app) ? lost.app.map(String) : [] }
-  } catch { return { extensions: [], usenet: false, app: [] } }
+    return { extensions: Array.isArray(lost.extensions) ? lost.extensions.map(String) : [], usenet: lost.usenet === true, app: Array.isArray(lost.app) ? lost.app.map(String) : [], unnamed: Number(lost.unnamed) || 0 }
+  } catch { return { extensions: [], usenet: false, app: [], unnamed: 0 } }
 }

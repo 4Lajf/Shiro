@@ -89,6 +89,7 @@
     // One message for all of them, there for a minute: another can stand in front of it, and a TV remote does not get to its button.
     const missing = [...lost.extensions, ...(lost.usenet ? ['Usenet'] : []), ...lost.app]
     if (missing.length) setTimeout(() => toast.warning(missing.length === 1 ? `${missing[0]} needs its key again` : `Need their keys again: ${missing.join(', ')}`, { description: 'Passwords and keys are not carried over by a backup. Enter them again in Settings.', duration: 60_000 }), 1500)
+    if (lost.unnamed) setTimeout(() => toast.warning(lost.unnamed === 1 ? 'An extension has to be added again' : `${lost.unnamed} extensions have to be added again`, { description: 'Their private addresses are not carried over by a backup. Add them in Settings, Extensions.', duration: 60_000 }), 1500)
     initPhoneLayoutSync()
     enableHistory()
     COMMON.windowReady()

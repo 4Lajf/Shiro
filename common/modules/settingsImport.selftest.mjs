@@ -15,7 +15,7 @@ const stubs = {
 }
 register(source(`const stubs = ${JSON.stringify(stubs)}; export async function resolve (name, context, next) { const at = new URL(context.parentURL || 'file:///').search; if (stubs[name]) return { shortCircuit: true, url: stubs[name] + '%0A//' + at.slice(1) }; return next(name, context) }`))
 
-const onThePc = { theme: 'dark', torboxApiKey: 'PLAIN-1', syncplayServerPasswords: { host: 'PLAIN-2' }, seasonal: { usenet: { clientApiKey: 'PLAIN-3' } }, extensionsNew: { 'gh:a/finder': { settings: { apiKey: 'PLAIN-4' } } } }
+const onThePc = { theme: 'dark', torboxApiKey: 'PLAIN-1', syncplayServerPasswords: { host: 'PLAIN-2' }, seasonal: { usenet: { clientApiKey: 'PLAIN-3' } }, extensionsNew: { 'gh:a/finder': { settings: { apiKey: 'PLAIN-4' } }, 'https://index.example.org/k3Yq8Zt1WmP0aB7c/finder': { enabled: true, settings: {} } } }
 for (const [device, supports, usenet, app] of [['PC', {}, true, ['TorBox', 'Syncplay']], ['phone or TV', { isAndroid: true }, false, ['TorBox']], ['webOS', { isWebOS: true }, false, ['TorBox']]]) {
   const kept = new Map()
   let written = null
@@ -23,9 +23,9 @@ for (const [device, supports, usenet, app] of [['PC', {}, true, ['TorBox', 'Sync
   globalThis.__device = { supports, cache: { getEntry: () => ({}), write: async (_, __, value) => { written = value } } }
   const { applyImportedSettingsBackup, takeLostKeys } = await import(`./settingsImport.js?${encodeURIComponent(device)}`)
   await applyImportedSettingsBackup(JSON.parse(JSON.stringify(makeBackup(onThePc))), { reload: false })
-  assert.deepEqual(takeLostKeys(), { extensions: ['finder'], usenet, app }, device)
-  assert.deepEqual(takeLostKeys(), { extensions: [], usenet: false, app: [] }, 'said once')
-  assert.equal(JSON.stringify(written).includes('PLAIN') || 'keysLeftOut' in written, false)
+  assert.deepEqual(takeLostKeys(), { extensions: ['finder'], usenet, app, unnamed: 1 }, device)
+  assert.deepEqual(takeLostKeys(), { extensions: [], usenet: false, app: [], unnamed: 0 }, 'said once')
+  assert.equal(JSON.stringify(written).includes('PLAIN') || JSON.stringify(written).includes('k3Yq') || 'keysLeftOut' in written, false)
 }
 
 console.log('settingsImport selftest passed')

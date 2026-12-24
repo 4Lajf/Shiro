@@ -69,6 +69,8 @@ function holdsServer (value, other) {
     if (number < 1 || (number < 2 ** 24 && Number.isInteger(number))) return false // no address anyone can have
     // A size stays a size of about that order. A text, nothing or a small number that turns into 1566824482 or 93.123 does not.
     const before = numberIn(other)
+    // A whole number this large is an address as well (1572395042 is 93.184.216.34), unless it is a round one in place of a large one.
+    if (Number.isInteger(number)) return !(before * 16 >= number && (number % 1000 === 0 || number % 1024 === 0))
     // Nor does a short number get a long tail: 18.1234567 is 18.18.214.135 for `fetch`. (A ratio like 1.7777778 had one before.)
     if (decimalsOf(value) > 3 && decimalsOf(other) <= 3) return true
     return Number.isNaN(before) || (number >= 32 && before * 16 < number)

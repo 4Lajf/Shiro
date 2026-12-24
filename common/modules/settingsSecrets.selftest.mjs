@@ -441,7 +441,7 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   const taken = keepLocalSecrets(older, {})
   assert.deepEqual(taken, { extensionsNew: { 'https://priv.example/Kq7ZpW3xYt9b/finder': { enabled: true, settings: addresses } } })
   assert.equal(extensionsWithoutKeys(taken, older).length, 1, 'and the viewer can be told')
-  assert.deepEqual(Object.values(withoutSecrets(older).extensionsNew)[0].settings, {})
+  assert.deepEqual(makeBackup(older), { extensionsNew: {}, keysLeftOut: { extensions: [], usenet: false, app: [], unnamed: 1 } }, 'its address is a key, so it is only counted')
   const mine = { extensionsNew: { 'https://priv.example/Kq7ZpW3xYt9b/finder': { enabled: true, settings: { indexUrl: 'https://own.example/Zt4RmN8vLq2c', apiKey: 'OWN-key-1' } } } }
   assert.equal(JSON.stringify(keepLocalSecrets(older, mine)).includes('idx.example'), false, 'a device with its own keeps its own')
   for (const address of ['https://john.doe:pw@a.example/x/Kq7ZpW3x', 'https://john:pw@a.example/x/Kq7ZpW3x', 'john.doe@a.example/x/Kq7ZpW3x']) {
@@ -456,13 +456,13 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   const whole = { theme: 'dark', seasonal: { usenet: { host: 'news.example', pass: 'PLAIN-news' } }, extensionsNew: { finder: { settings: { apiKey: 'PLAIN-1', mode: 'fast' } }, plain: { settings: { mode: 'slow' } } } }
   const { keysLeftOut, ...backup } = JSON.parse(JSON.stringify(makeBackup(whole)))
   assert.deepEqual([backup, keysLeftOut], [withoutSecrets(whole), { extensions: ['finder'], usenet: true, app: [] }])
-  assert.deepEqual(missingKeys(keepLocalSecrets(backup, {}), keysLeftOut), { extensions: ['finder'], usenet: true, app: [] })
-  assert.deepEqual(missingKeys(keepLocalSecrets(backup, whole), keysLeftOut), { extensions: [], usenet: false, app: [] })
+  assert.deepEqual(missingKeys(keepLocalSecrets(backup, {}), keysLeftOut), { extensions: ['finder'], usenet: true, app: [], unnamed: 0 })
+  assert.deepEqual(missingKeys(keepLocalSecrets(backup, whole), keysLeftOut), { extensions: [], usenet: false, app: [], unnamed: 0 })
   assert.deepEqual(makeBackup({ theme: 'dark', torboxApiKey: '', syncplayServerPasswords: {} }), { theme: 'dark' })
   const app = makeBackup({ theme: 'dark', torboxApiKey: 'PLAIN-1', syncplayServerPasswords: { host: 'PLAIN-2' }, jimakuApiKey: '' })
   assert.deepEqual([JSON.stringify(app).includes('PLAIN'), app.keysLeftOut.app], [false, ['torboxApiKey', 'syncplayServerPasswords']])
   assert.deepEqual(missingKeys({ theme: 'dark', torboxApiKey: 'OWN' }, app.keysLeftOut).app, ['syncplayServerPasswords'])
-  for (const odd of [undefined, 'x', { extensions: [null, 'gone'] }]) assert.deepEqual(missingKeys(backup, odd), { extensions: [], usenet: false, app: [] })
+  for (const odd of [undefined, 'x', { extensions: [null, 'gone'] }]) assert.deepEqual(missingKeys(backup, odd), { extensions: [], usenet: false, app: [], unnamed: 0 })
   assert.equal(makeBackup({ extensionsNew: { finder: { settings: { titleKey: 'romaji', auth_mode: 'none', q: '1080p' } } } }).keysLeftOut, undefined, 'a word was no key, so none is missing')
   assert.ok(makeBackup({ extensionsNew: { finder: { settings: { apiKey: 'romaji' } } } }).keysLeftOut)
   assert.deepEqual(makeBackup({ theme: 'dark', doHURL: 'https://dns.example/a1b2c3', torrentPathNew: 'C:\\Users\\Someone\\Videos', libraryFolders: ['D:\\x'], remoteServer: { url: 'http://192.168.1.5:8789', token: 'PLAIN' } }), { theme: 'dark' }, 'what is of this device alone stays on it')
