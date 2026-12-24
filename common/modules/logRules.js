@@ -36,7 +36,8 @@ export const RULES = [
   // A sign-in token in its usual form: three dot-joined runs starting "eyJ" (AniList, MyAnimeList access tokens).
   {
     name: 'sign-in token by its form',
-    find: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
+    // (Inside a longer run only a short one is looked for, or a text full of "-eyJ" would be gone through once for each.)
+    find: /(?:(?<![\w-])eyJ[\w-]{8,}|\beyJ[\w-]{8,1000})\.[\w-]{8,}\.[\w-]{8,}/g,
     put: HIDDEN,
     example: 'got eyJPLAINabcdef.eyJzdWIiOiIx.SflKxwRJSMeK'
   },

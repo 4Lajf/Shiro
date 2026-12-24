@@ -128,8 +128,10 @@ export function rememberPrivate (texts) {
     const [host, ...path] = text.slice(8).split('/')
     paths.set(host, [...(paths.get(host) || []), path.join('/')])
   }
+  // A part of such a path that is a key by its looks is one without its server as well.
+  const parts = [...paths.values()].flat().flatMap((path) => path.split('/')).filter((part) => /^[\w-]{12,}$/.test(part) && (/\d/.test(part) ? /[a-z]/i.test(part) : /[a-z][A-Z]/.test(part)))
   patterns = {
-    keys: oneOf([...known].filter((text) => !isAddress(text)).flatMap((text) => [...new Set([quoted(text), escape(JSON.stringify(text).slice(1, -1)), asForm(text)])]), 'g'),
+    keys: oneOf([...new Set([...[...known].filter((text) => !isAddress(text)), ...parts])].flatMap((text) => [...new Set([quoted(text), escape(JSON.stringify(text).slice(1, -1)), asForm(text)])]), 'g'),
     addresses: [...paths].map(([host, list]) => {
       // A server is written with its usual port or without.
       const server = escape(host).replaceAll(':', COLON) + (host.includes(':') ? '' : `(?:${COLON}(?:443|80))?`)

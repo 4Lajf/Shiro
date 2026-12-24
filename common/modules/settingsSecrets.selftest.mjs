@@ -403,6 +403,10 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.equal(hideTokens('GET https://priv.example/abc1234/finder.js 500'), 'GET https://priv.example/(hidden)/finder.js 500')
   assert.equal(hideTokens('abc1234 and https://other.example/abc1234x'), 'abc1234 and https://other.example/abc1234x')
   assert.deepEqual(privateAddressTexts(''), [])
+  // The key of such an address by itself, without the server beside it. Words of a path are no key.
+  rememberPrivate(['https://alone.example/k3Yq8Zt1WmP0aB7cD4eF/anime-extensions', 'https://alone.example/abcdefghIJKLMNOPqrst'])
+  for (const line of ['GET /k3Yq8Zt1WmP0aB7cD4eF/rank/stream 502', 'got k3Yq8Zt1WmP0aB7cD4eF', JSON.stringify({ hostname: 'x', path: '/k3Yq8Zt1WmP0aB7cD4eF/rank' }), 'GET /abcdefghIJKLMNOPqrst/rank']) assert.ok(!/k3Yq8|IJKLM/.test(hideTokens(line)), line)
+  assert.equal(hideTokens('GET /anime-extensions/x'), 'GET /anime-extensions/x')
   rememberPrivate([...privateAddressTexts('https://idx.example.org/Zq7R.kP2m'), 'Abc!def (9x)*~\'z', 'ab+cd/ef9'])
   for (const line of ['could not reach https://idx.example.org/Zq7R.kP2m', `?${new URLSearchParams({ p: 'Abc!def (9x)*~\'z' })}`, encodeURIComponent('Abc!def (9x)*~\'z'), 'at ab%2bcd%2fef9', 'at ab%2Bcd%2Fef9', 'at ab%252bcd%252fef9', 'the Abc!def (9x)*~\'z']) assert.equal(/Zq7R|def|cd/.test(hideTokens(line).replace('idx.', '')), false, hideTokens(line))
   const wide = { seasonal: { usenet: { user: 'english', pass: 'spanish' } }, extensionsNew: { finder: { settings: { indexUrl: 'https://Index.Example.com:443/kot7/ą/', language: 'spanish', subtitles: 'english' } } } }
