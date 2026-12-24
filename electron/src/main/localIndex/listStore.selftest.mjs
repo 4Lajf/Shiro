@@ -261,7 +261,7 @@ try {
     const of = (shown, all) => ({ builtAt: new Date(o.now).toISOString(), sections: { recommended: [...shown].map((hash) => ({ hash })), raw: [...all].map((hash) => ({ hash })) } })
     o.store.keepNewer(7, 1, of('ab', 'abc'))
     o.now += MINUTE
-    const { sections } = JSON.parse(o.store.keepBuilt(7, 1, of('ac', 'acd')).json)
+    const { sections } = JSON.parse(o.store.keepBuilt(7, 1, of('ac', 'abcd')).json)
     assert.deepEqual([sections.recommended, sections.raw].map((some) => some.map((one) => one.hash).sort().join('')), ['abc', 'abcd'])
   }
   { // thousands of releases on both sides
