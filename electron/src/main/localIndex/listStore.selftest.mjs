@@ -68,6 +68,7 @@ try {
       'what the server has as well stays when a look here finds less': [[0, 'here', 'ABx', 0, 'ABx'], [1, 'server', 'A', 5, 'ABx'], [1, 'here', 'n', 0, 'nABx']],
       'what is found here is added to it': [[0, 'server', 'ABCD', 0, 'ABCD'], [5, 'here', 'AnD', 0, 'AnBCD'], [1, 'here', 'ma', 0, 'manBCD'], [1, 'here', 'C', 0, 'manBCD']],
       'also when there is as much or more of it': [[0, 'server', 'ABC', 0, 'ABC'], [1, 'here', 'xy', 0, 'xyABC'], [0, 'server', 'ABC', 0, 'xyABC'], [1, 'here', 'xyzwvu', 0, 'xyABCzwvu']],
+      'however old the list was when the server gave it': [[0, 'server', 'ABCD', 45 * 24, 'ABCD'], [24, 'here', 'n', 0, 'nABCD'], [24, 'here', 'A', 0, 'nABCD'], [6 * 24, 'here', 'n', 0, 'n']],
       'and stays when the server is back with an older, longer list': [[0, 'here', 'nx', 0, 'nx'], [1, 'server', 'ABCx', 2, 'nABCx']],
       'or a shorter one': [[0, 'here', 'nx', 0, 'nx'], [1, 'server', 'A', 2, 'Anx']],
       'or a later one': [[0, 'here', 'nx', 0, 'nx'], [3, 'server', 'ABx', 1, 'nABx'], [1, 'server', 'ABCx', 0, 'nABCx'], [1, 'server', 'nAB', 0, 'nABx']],
@@ -116,6 +117,17 @@ try {
     fresh.now += HOUR
     fresh.store.keepNewer(7, 1, shared(9, [], new Date(fresh.now).toISOString()))
     assert.equal(seedersOf(), 9)
+    // A server that dates nothing is heard again after an outage.
+    const without = make()
+    without.store.keepNewer(7, 1, of('AB'))
+    without.now += HOUR
+    without.store.keepBuilt(7, 1, of('Ax'))
+    without.now += HOUR
+    without.store.keepNewer(7, 1, of('ABCD'))
+    assert.equal(hashesIn(without.store.read(7, 1).json).sort().join(''), 'ABCDx')
+    without.now += 24 * HOUR
+    without.store.keepNewer(7, 1, of('CD'))
+    assert.equal(hashesIn(without.store.read(7, 1).json).sort().join(''), 'ACDx')
     // Nothing new: nothing is written, but it was looked for.
     const { builtAt } = o.store.read(7, 1)
     o.now += HOUR
@@ -154,7 +166,7 @@ try {
           for (const hash of hashes) here.add(hash)
           steps.push(`here ${hashes.join('')}`)
         } else if (hashes.length) {
-          const built = o.now - random(12) * HOUR - random(3000) * 1000
+          const built = o.now - random(random(3) ? 12 : 1100) * HOUR - random(3000) * 1000
           o.store.keepNewer(7, ep, found(new Date(built).toISOString()), { resolution })
           if (!server || built > server.built) server = { built, hashes }
           steps.push(`server ${hashes.join('')} ${Math.round((o.now - built) / MINUTE)} min ago`)

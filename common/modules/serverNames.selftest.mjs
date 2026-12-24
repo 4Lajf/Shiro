@@ -1,0 +1,38 @@
+/**
+ * Which settings can name a server (serverNames.js), tried against what `fetch` makes of a text.
+ * Run: node --experimental-default-type=module common/modules/serverNames.selftest.mjs
+ */
+import assert from 'node:assert/strict'
+import { PLAIN_FORMS, isAddressName, isAddressSetting, namesServer } from './serverNames.js'
+
+for (const { form, examples } of PLAIN_FORMS) for (const example of examples) {
+  assert.ok(new RegExp(`^(?:${form})$`, 'iu').test(example), `${form} is for "${example}"`)
+  assert.equal(namesServer(example), false, example)
+}
+for (const text of ['1.5GB', 'H.265', 'v0.1.2', '[SubsPlease]', 'seeders>5', '#ff0000', '*.mkv, .ass', 'one two', 'a=b&c=d', 'Mozilla/5.0 (X11; x64) Chrome/120.0.0.0']) assert.equal(namesServer(text), false, text)
+for (const text of ['a.example', 'https:a', '//a', 'a:80', 'localhost', '0x5db8d822', '1566824482/x', '/1566824482', '1.5', '[fd00::1]', 'a\n.example', 'a.\texample', 'a\u3002example', '\uFF11\uFF15\uFF16\uFF16\uFF18\uFF12\uFF14\uFF14\uFF18\uFF12', 'other%2eexample', 'me@a.example', 'Dr.STONE']) assert.equal(namesServer(text), true, text)
+
+for (const [name, isPart] of [['indexUrl', true], ['host', true], ['apiPort', true], ['proxy_port', true], ['support', false], ['export', false], ['quality', false]]) assert.equal(isAddressName(name), isPart, name)
+for (const [value, other, isAddress] of [
+  [2e9, 4e9, false], [0, 7.5, false], ['1.5', '7.1', false], [1080, undefined, false], [true, false, false], [null, undefined, false],
+  ['', 1566824482, true], [0, 1566824482, true], ['1', '93.184', true], ['', '1.5', true],
+  [{ host: 'nas' }, undefined, true], [{ host: '' }, undefined, false], [{ list: [{ at: 'a.example' }] }, undefined, true], [{ 'https://a.example': true }, undefined, true], [{ a: ['pl', 'en'] }, { a: ['pl'] }, false]
+]) for (const [one, two] of [[value, other], [other, value]]) assert.equal(isAddressSetting('setting', one, two), isAddress, JSON.stringify([one, two]))
+
+// Whatever `fetch` would ask a real server for, alone or behind a scheme, is known to name one.
+let seed = 7
+const random = (below) => (seed = (seed * 48271) % 2147483647) % below
+const pieces = ['evil', 'example', 'com', '.', '.', '/', '//', ':', '@', '#', '?', '%2e', '\u3002', '\uFF0E', '\t', '\n', ' ', '\\', '[', ']', '{', '}', '1', '93', '184', '0x5d', '0135', '8080', '-', '_', 'https', 'xn--a', '=', '&', '(', ')', ',', '"', "'", '\u00ad', '\uFF21', '\uFF18']
+let real = 0
+for (let i = 0; i < 60_000; i++) {
+  const text = Array.from({ length: 1 + random(6) }, () => pieces[random(pieces.length)]).join('')
+  const host = [text, `https://${text}`, `https:${text}`].map((address) => {
+    try { const { protocol, hostname } = new URL(address); return /^(?:https?|wss?):$/.test(protocol) ? hostname : '' } catch { return '' }
+  }).find((name) => (/^[\w-]+(?:\.[\w-]+)*\.[a-z][a-z-]*\.?$/.test(name)) || (/^\d+(?:\.\d+){3}$/.test(name) && !name.startsWith('0.')))
+  if (!host) continue
+  real++
+  assert.ok(isAddressSetting('setting', text, ''), `${JSON.stringify(text)} leads to ${host}`)
+}
+assert.ok(real > 200)
+
+console.log(`serverNames selftest passed (${real} random addresses)`)

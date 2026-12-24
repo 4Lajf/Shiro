@@ -100,6 +100,14 @@ export function shownExtension (address, isEntry = false) {
   return isDeeper ? `${server}/(hidden)/${last}` : shown
 }
 
+// Not what is looked for in a feed: a title can have a year in it.
+const ODD_VALUE = /([?&](?!(?:q|s|query|search|term|title|name|keywords?|filter)=)[\w.-]{1,64}=)((?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{8,})(?![\w-])/gi
+
+/** What stands in the query of an address and no word would look like, whatever it is called there. @param {string} address @returns {string[]} */
+export const oddValues = (address) => [...address.matchAll(ODD_VALUE)].map(([, , value]) => value)
+/** The same address without them. @param {string} address @param {string} put */
+export const hideOddValues = (address, put) => address.replace(ODD_VALUE, `$1${put}`)
+
 /**
  * Whether an address has a part that no word would look like (`https://a.example/rss/Kq7ZpW3x`), on a server not everyone reads from.
  * @param {string} value

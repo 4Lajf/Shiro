@@ -1,6 +1,7 @@
 import { hideTokens, hideByRules } from './logSecrets.js'
+import { isAddressName, isOwnAddressName, isAddressSetting, namesServer } from './serverNames.js'
 export { shownExtension } from './urlSecrets.js'
-import { PUBLIC_HOSTS, hasOddPart, shownExtension, hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD } from './urlSecrets.js'
+import { PUBLIC_HOSTS, hasOddPart, oddValues, hideOddValues, shownExtension, hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD } from './urlSecrets.js'
 
 /**
  * Passwords and keys kept inside the settings object: the Usenet provider's sign-in, the download client's key and user
@@ -133,7 +134,7 @@ export function hideSecrets (settings, extraSecretKeys = null) {
     settings,
     // Of a private address the server stays readable; a field that is a secret by name shows nothing at all.
     (out, key, entry, isAddress) => { out[key] = isAddress ? shownAddress(entry) : (isSet(entry) ? '(hidden)' : entry) },
-    (text) => hideTokens(shownName(text)),
+    (text) => hideTokens(hideOddValues(shownName(text), '(hidden)')),
     extraSecretKeys,
     shownName
   )
@@ -157,53 +158,6 @@ export function keepLocalSecrets (imported, local, extraSecretKeys = null) {
   restore(out, local, extraSecretKeys)
   return out
 }
-
-const ADDRESS_KEYS = new Set(['url', 'fallbackUrl', 'wakeUrl', 'host', 'port', 'clientUrl', 'tls'])
-const ADDRESS_KEY_PATTERN = /url|host|endpoint|server|origin|domain/i
-const WORD = '[\\p{L}\\p{M}\\p{N}_+-]'
-// Words that name no server however they are read: letters and digits without a dot (100%), whatever follows a slash behind them (BD/WEB, Mozilla/5.0),
-// unless `fetch` would take the number for an address (0x5db8d822, 1566824482); a time or a ratio (22:00, 16:9); a name and a value
-// (movie:yes, Accept: text/plain); an ending (.srt); names to fill in ({title}.{episode}); a folder (C:\Anime).
-const NO_HOST = '(?!(?:localhost|0x[\\da-f]*|\\d{8,})(?:[/%.:]|$))'
-const PLAIN_WORD = new RegExp([
-  `(?!//|/${NO_HOST.replace('?!', '?=')})${NO_HOST}/?${WORD}*(?:/${WORD}+)*[/%.]?`,
-  `(?!.*//)${NO_HOST}${WORD}+/[^\\\\:@]*`,
-  '\\d{1,2}(?:[:-]\\d{1,2})+',
-  `(?!(?:https?|wss?|ftp):)${NO_HOST}${WORD}+:(?:(?!\\d)${WORD}+)?`,
-  '\\.\\w+',
-  '(?:\\{\\w+\\}[._-]?)+',
-  '[a-z]:[\\\\/].*'
-].map((one) => `^${one}$`).join('|'), 'iu')
-const NUMBER = /^(?:0x[\da-f]*|\d+)$/i
-/** No name of a server ends in a part that starts with a digit (1.5GB, H.265, v0.1.2), and a number with a dot (which `fetch` takes for an address) stays a number where one stood before. */
-function isVersion (word, besideNumbers) {
-  const parts = word.split('.')
-  if (parts.length < 2 || !parts.every((part) => /^[\w-]+$/.test(part)) || !/^(?!0x[\da-f])\d/i.test(parts[parts.length - 1])) return false
-  return !parts.every((part) => NUMBER.test(part)) || (besideNumbers && /^\d{1,4}\.\d{1,3}x?$/.test(word))
-}
-/** Whether a text can name a server. There are too many ways to write one, so whatever is not surely something else counts. @param {string} text @param {unknown} [other] what stands in its place on the other side */
-function namesServer (text, other) {
-  const besideNumbers = typeof other === 'number' || (typeof other === 'string' && /(?<![\w.])\d+(?:\.\d+)?x?(?![\w.])/.test(other))
-  const isPlainWord = (word) => PLAIN_WORD.test(word) || isVersion(word, besideNumbers)
-  const plain = text.normalize('NFKC')
-  // Line breaks and tabs inside an address do not count for `fetch`.
-  return [plain, plain.replace(/[\t\r\n]/g, '')].some((one) => one.split(/[\s,;|]+/).some((word) => !isPlainWord(word) && !word.split(/[[\](){}"'*!<>=?&#~$^@]+/).every(isPlainWord)))
-}
-const isNumeric = (value) => typeof value === 'number' || (typeof value === 'string' && /^\s*\d+(?:\.\d+)?\s*$/.test(value.normalize('NFKC')))
-const isAddressName = (name) => ADDRESS_KEYS.has(name) || ADDRESS_KEY_PATTERN.test(name) || /(?:^|[_-])port$|[a-z\d]Port$/.test(name) // apiPort, not support
-/** The same of anything a setting can be, names inside it included. @param {unknown} value @param {unknown} [other] what stands in its place on the other side */
-const holdsServer = (value, other) => {
-  // A size stays a size of about that order. A text, nothing or a small number that turns into 1566824482 or 93.123 does not: `fetch` takes them for addresses.
-  if (isNumeric(value)) {
-    const number = Number(String(value).normalize('NFKC'))
-    if (number < 1 || (number < 2 ** 24 && Number.isInteger(number))) return false
-    return !isNumeric(other) || (number >= 32 && Number(String(other).normalize('NFKC')) * 16 < number)
-  }
-  if (typeof value === 'string') return namesServer(value, other)
-  return !!value && typeof value === 'object' && Object.entries(value).some(([name, entry]) => namesServer(name) || (isAddressName(name) && isSet(entry)) || holdsServer(entry, other?.[name]))
-}
-/** In an extension's settings, whatever it calls them: what can name a server counts as an address under any name. */
-const isAddressField = (key, value, other) => isAddressName(key) || holdsServer(value, other) || holdsServer(other, value)
 
 /** Two addresses, or lists of them, compared without their keys: a backup has none. */
 function normalizeComparableAddress (value, extraSecretKeys, path) {
@@ -233,7 +187,7 @@ function keepOwnAddresses (out, local, extraSecretKeys, path, withServerMoved) {
   // With another server beside it a private address stays behind, like the keys.
   const moved = withServerMoved || containerAddressChanged(out, local, extraSecretKeys, path, (key) => !Object.hasOwn(out, key) || isBuiltIn(key))
   for (const [key, entry] of Object.entries(local)) {
-    if (!isSet(entry) || isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || !isAddressField(key, entry)) continue
+    if (!isSet(entry) || isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || !isAddressSetting(key, entry)) continue
     if (moved && isPrivate(key, entry)) continue
     if (!Object.hasOwn(out, key) || isBuiltIn(key)) out[key] = moved ? withoutKeys(entry, extraSecretKeys, [...path, key]) : structuredClone(entry)
   }
@@ -255,7 +209,7 @@ function containerAddressChanged (out, local, extraSecretKeys, path, isKept = ()
       if ((local.tls ?? true) !== (out.tls ?? true)) return true
       continue
     }
-    const isAddr = ADDRESS_KEYS.has(key) || (extKey && isAddressField(key, local[key], out[key]))
+    const isAddr = isOwnAddressName(key) || (extKey && isAddressSetting(key, local[key], out[key]))
     if (!isAddr) continue
     const inLocal = Object.hasOwn(local, key)
     const inOut = Object.hasOwn(out, key)
@@ -382,6 +336,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
   const walk = (value, path, key = '') => {
     if (typeof value === 'string') {
       if (isPrivateAddress(key, value) || hasOddPart(value)) addAddress(value)
+      if (/^\s*https?:\/\//i.test(value)) for (const one of oddValues(value)) add(one)
     } else if (Array.isArray(value)) {
       if (extensionAt(path) && isSecretPair(value)) addAll(value[1])
       else for (const entry of value) walk(entry, path, key)

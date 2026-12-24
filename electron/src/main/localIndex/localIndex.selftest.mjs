@@ -1690,6 +1690,7 @@ await check('what the server had found before it was lost is not thrown away', a
       assert.equal(lines.at(-1).type, 'done')
       assert.ok(JSON.stringify(lines.at(-1)).includes(count === 7 ? 'theirs 6' : 'ours'), wanted)
       assert.ok(srv.readCached(7, 1).json.includes(count === 7 ? 'theirs 6' : 'ours'))
+      assert.equal((await (await fetch(`${base}/sync/delta.ndjson?since=0`)).text()).includes('"ep"'), false, 'nor passed on as a whole list')
     }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => (count === 7 ? listOf('ours') : many('ours')) })
   }
 })

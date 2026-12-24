@@ -1,0 +1,83 @@
+/**
+ * Whether a setting can name a server. An extension calls its settings what it likes, and `fetch` reads an address in too many ways to
+ * list them (`//a.example`, `a。example`, `1566824482`), so it goes the other way round: known are the few forms that surely name none,
+ * and whatever is not one of them counts. The worst that comes of a mistake is a key to be entered again; the other mistake would send
+ * a key to someone else's server. Pure, no imports.
+ */
+
+/** Settings that are part of an address whatever stands in them. */
+const ADDRESS_KEYS = new Set(['url', 'fallbackUrl', 'wakeUrl', 'host', 'port', 'clientUrl', 'tls'])
+const ADDRESS_KEY_PATTERN = /url|host|endpoint|server|origin|domain/i
+
+/** Whether a setting is part of an address by its name. @param {string} name */
+export const isAddressName = (name) => ADDRESS_KEYS.has(name) || ADDRESS_KEY_PATTERN.test(name) || /(?:^|[_-])port$|[a-z\d]Port$/.test(name) // apiPort, not support
+/** The same for the app's own settings, whose names are known. @param {string} name */
+export const isOwnAddressName = (name) => ADDRESS_KEYS.has(name)
+
+const WORD = '[\\p{L}\\p{M}\\p{N}_+-]'
+/** `localhost`, or a number `fetch` takes for an address: 0x5db8d822, 1566824482. */
+const HOST_ALONE = '(?:localhost|0x[\\da-f]*|\\d{8,})(?:[/%.:]|$)'
+
+/** Forms of a word that names no server, each with some it is for. Letters and digits without a dot can only be a name in one's own network. */
+export const PLAIN_FORMS = [
+  { form: `(?!//|/${HOST_ALONE}|${HOST_ALONE})/?${WORD}*(?:/${WORD}+)*[/%.]?`, examples: ['', 'best', 'Zażółć', '1080p', '50%', 'BD/WEB', '/anime/new', 'etc.'] },
+  { form: `(?!.*//|${HOST_ALONE})${WORD}+/[^\\\\:@]*`, examples: ['Mozilla/5.0', 'text/plain'] },
+  { form: '\\d{1,2}(?:[:-]\\d{1,2})+', examples: ['22:00', '16:9', '12:30-14:00'] },
+  { form: `(?!(?:https?|wss?|ftp):|${HOST_ALONE})${WORD}+:(?:(?!\\d)${WORD}+)?`, examples: ['movie:yes', 'Accept:'] },
+  { form: '\\.\\w+', examples: ['.srt'] },
+  { form: '(?:\\{\\w+\\}[._-]?)+', examples: ['{title}.{episode}'] },
+  { form: '[a-z]:[\\\\/].*', examples: ['C:\\My.Anime'] }
+]
+const PLAIN_WORD = new RegExp(PLAIN_FORMS.map(({ form }) => `^(?:${form})$`).join('|'), 'iu')
+
+const NUMBER = /^(?:0x[\da-f]*|\d+)$/i
+/**
+ * A word with dots whose last part starts with a digit: no name of a server ends so (1.5GB, H.265, v0.1.2). Numbers alone are an address
+ * for `fetch` (1.5 is 1.0.0.5), so they only count as a number where one stood before.
+ */
+function isVersion (word, besideNumbers) {
+  const parts = word.split('.')
+  if (parts.length < 2 || !parts.every((part) => /^[\w-]+$/.test(part)) || !/^(?!0x[\da-f])\d/i.test(parts[parts.length - 1])) return false
+  return !parts.every((part) => NUMBER.test(part)) || (besideNumbers && /^\d{1,4}\.\d{1,3}x?$/.test(word))
+}
+
+/**
+ * @param {string} text
+ * @param {unknown} [other] what stands in its place on the other side
+ */
+export function namesServer (text, other) {
+  const besideNumbers = typeof other === 'number' || (typeof other === 'string' && /(?<![\w.])\d+(?:\.\d+)?x?(?![\w.])/.test(other))
+  const isPlain = (word) => PLAIN_WORD.test(word) || isVersion(word, besideNumbers)
+  // As `fetch` reads it: other ways to write a letter, digit or dot are the plain one, line breaks and tabs do not count.
+  const read = text.normalize('NFKC')
+  return [read, read.replace(/[\t\r\n]/g, '')].some((one) => one.split(/[\s,;|]+/)
+    .some((word) => !isPlain(word) && !word.split(/[[\](){}"'*!<>=?&#~$^@]+/).every(isPlain)))
+}
+
+const numberIn = (value) => (typeof value === 'number' ? value : typeof value === 'string' && /^\s*\d+(?:\.\d+)?\s*$/.test(value.normalize('NFKC')) ? Number(value.normalize('NFKC')) : NaN)
+
+/**
+ * The same of anything a setting can be, names inside it included.
+ * @param {unknown} value
+ * @param {any} [other] what stands in its place on the other side
+ */
+function holdsServer (value, other) {
+  const number = numberIn(value)
+  if (!Number.isNaN(number)) {
+    if (number < 1 || (number < 2 ** 24 && Number.isInteger(number))) return false // no address anyone can have
+    // A size stays a size of about that order. A text, nothing or a small number that turns into 1566824482 or 93.123 does not.
+    const before = numberIn(other)
+    return Number.isNaN(before) || (number >= 32 && before * 16 < number)
+  }
+  if (typeof value === 'string') return namesServer(value, other)
+  if (!value || typeof value !== 'object') return false
+  return Object.entries(value).some(([name, entry]) => namesServer(name) || (isAddressName(name) && entry != null && entry !== '') || holdsServer(entry, other?.[name]))
+}
+
+/**
+ * Whether a setting of an extension is, or was, part of an address: by its name, or by what it holds on either side.
+ * @param {string} name
+ * @param {unknown} value
+ * @param {unknown} [other] what stands in its place on the other side
+ */
+export const isAddressSetting = (name, value, other) => isAddressName(name) || holdsServer(value, other) || holdsServer(other, value)

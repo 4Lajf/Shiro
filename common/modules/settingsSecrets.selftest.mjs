@@ -375,6 +375,10 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
     }
   }
   assert.deepEqual(privateTexts({ rssFeedsNew: [['A', 'https://t.example/rss/Kq7ZpW3x'], ['B', 'https://subsplease.example/rss']], extensionsNew: { finder: { settings: { hook: 'https://hooks.example/a1B2c3D4e5F6g7' } } } }), ['https://t.example/rss/Kq7ZpW3x', 'https://hooks.example/a1B2c3D4e5F6g7'])
+  const oddly = { rssFeedsNew: [['A', 'https://t.example/f?u=1&r=PLAINa8Kd93jfQ2x&q=frieren2023&cat=1080p']] }
+  assert.deepEqual(privateTexts(oddly), ['PLAINa8Kd93jfQ2x'])
+  assert.equal(hideSecrets(oddly).rssFeedsNew[0][1], 'https://t.example/f?u=1&r=(hidden)&q=frieren2023&cat=1080p')
+  assert.deepEqual(withoutSecrets(oddly), oddly, 'a restored feed works')
   const texts = privateTexts(own)
   assert.deepEqual(texts.sort(), ['horse"battery', 'https://index.example/short', 'https://my.example:8443/word', 'otherword', 'plainword', 'https://second.example/tiny', 'https://t.example/a1b2c3d4e5f6a7b8c9d0e1f2/announce'].sort())
   rememberPrivate(texts)

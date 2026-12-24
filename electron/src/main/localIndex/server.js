@@ -1333,7 +1333,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           try {
             const raw = zlib.gunzipSync(fs.readFileSync(it.file)).toString('utf8')
             const payload = JSON.parse(raw)
-            if (!payload || !payload.sections ) continue
+            if (!payload || !payload.sections || payload.hasOnlyPart) continue // some of a lost search is not a list for others
             lines.push(JSON.stringify({ type: 'ep', id: it.id, ep: it.ep, mtimeMs: it.mtimeMs, payload }))
           } catch {}
         }
