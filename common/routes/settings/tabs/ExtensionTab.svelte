@@ -372,7 +372,7 @@
                       {/if}
                       <span class='local-index-text'>
                         {#if usingCustomServer}
-                          <span class='local-index-primary'>Search index</span> · external ({addressHost(configuredIdxUrl)})
+                          <span class='local-index-primary'>Search index</span> · external{addressHost(configuredIdxUrl) ? ` (${addressHost(configuredIdxUrl)})` : ''}
                         {:else if liRefused}
                           <span class='local-index-primary'>Search index</span> · {li.upstream.host} no longer accepts this address
                         {:else if usingPairedPc}

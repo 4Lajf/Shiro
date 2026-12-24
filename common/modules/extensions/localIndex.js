@@ -568,7 +568,8 @@ export async function initLocalIndexBridge () {
 
     watchMissingIndex({
       network: networkStatus,
-      isReady: () => Boolean(localIndexStatus.value?.seedReady) || shouldUsePairedRemoteIndex(),
+      // With a private server set this device keeps an index of its own, also while paired.
+      isReady: () => Boolean(localIndexStatus.value?.seedReady) || (shouldUsePairedRemoteIndex() && !localIndexStatus.value?.config?.remoteIndexUrl),
       isBusy: () => Boolean(localIndexStatus.value?.seedImporting),
       failedDownloads: () => failedSeedDownloads,
       download: ({ networkBack }) => {

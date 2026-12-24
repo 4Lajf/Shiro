@@ -1133,6 +1133,17 @@ await check('a page with a sign-in form is a refusal, not an outage', async () =
   }
 })
 
+await check('a server lost after the first page or in the middle of one counts as down', async () => {
+  for (const cut of [() => { throw new Error('ECONNRESET') }, () => new Response(new ReadableStream({ start (c) { c.enqueue(new TextEncoder().encode(epLine(2, 2000) + '\n')); setTimeout(() => c.error(new Error('ECONNRESET')), 5) } }))]) {
+    await withUpstream(() => {}, async ({ srv }) => {
+      assert.equal((await srv.syncDelta()).ok, false)
+      const { upstream, deltaSync } = srv.getStatus()
+      assert.equal(upstream.status, 'degraded')
+      assert.ok(deltaSync.totalSynced >= 1, 'what arrived is counted')
+    }, { fetchImpl: async (url) => (sinceOf(String(url)) ? cut() : new Response([epLine(1, 1000), doneLine(1000, true)].join('\n'))) })
+  }
+})
+
 await check('a late answer of the old address says nothing about the new one', async () => {
   let letGo
   const held = new Promise((resolve) => { letGo = resolve })

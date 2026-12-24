@@ -1092,6 +1092,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       const safeMaxPages = Math.max(1, Math.min(25, Number(maxPages) || 10))
 
       for (let p = 0; p < safeMaxPages; p++) {
+        answered = false
         const res = await fetchImpl(`${asked}/sync/delta.ndjson?since=${cursor}&limit=${safeLimit}`, {
           headers: { accept: 'application/x-ndjson, text/plain, */*' },
           signal: AbortSignal.timeout(30_000)
@@ -1126,6 +1127,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           broken = true
         }
         if (dropped()) return { skipped: 'stopped', synced }
+        if (broken) answered = false // the connection was lost on the way
         pages++
         let hasMore = false
         let complete = false
@@ -1194,6 +1196,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     } catch (err) {
       if (dropped()) return { skipped: 'stopped', synced }
       if (!answered) markUpstreamDown(asked)
+      deltaSyncState.totalSynced += synced
       deltaSyncState.lastSyncAt = 0 // not done, also when it was asked for by hand on a day already done
       deltaSyncState.lastError = String(err?.message || err)
       saveDeltaSyncState(deltaSyncState)
