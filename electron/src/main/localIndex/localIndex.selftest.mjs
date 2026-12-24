@@ -1170,20 +1170,19 @@ await check('a list for another resolution never takes the place of the one for 
 })
 
 await check('nor does one built here, and what the sorting found stays in the list', async () => {
-  let built = 0
   await withUpstream(() => {}, async ({ srv, base }) => {
     srv.writeCached(7, 1, listOf('old 1080', new Date(Date.now() - 5 * 86400_000).toISOString()), { fromUpstream: true })
     const ask = (resolution) => fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1, mediaStatus: 'RELEASING', prefs: { resolution } }) }).then((res) => res.text())
     assert.ok((await ask('720')).includes('built 720'))
-    for (let i = 0; i < 100 && built < 2; i++) await new Promise((r) => setTimeout(r, 10))
-    const saved = JSON.parse(srv.readCached(7, 1).json)
-    assert.equal(saved.sections.recommended[0].title, 'built 1080', 'the saved list is renewed as well')
-    assert.deepEqual(saved.resolution, { relaxed: false, matched: 1, wanted: '1080' })
+    const title = (resolution) => JSON.parse(srv.readCached(7, 1, resolution).json).sections.recommended[0].title
+    assert.deepEqual([title('1080'), title('720'), title('')], ['old 1080', 'built 720', 'old 1080'])
+    assert.deepEqual(JSON.parse(srv.readCached(7, 1, '720').json).resolution, { relaxed: false, matched: 1, wanted: '1080' })
     srv.purgeData()
+    assert.equal(srv.readCached(7, 1, '720'), null, 'clearing takes every list')
     await ask('720')
-    assert.deepEqual(JSON.parse(srv.readCached(7, 1).json).resolution, { relaxed: false, matched: 1, wanted: '1080' }, 'also in one saved for another resolution')
-    assert.ok((await ask('1080')).includes('built 1080'), 'which is no answer to whoever asks for 1080p')
-  }, { upstreamUrl: '', resolveMedia: async (id) => ({ id, status: 'RELEASING' }), buildMiss: async ({ resolution }) => { built++; return listOf(`built ${resolution}`) } })
+    assert.ok((await ask('1080')).includes('built 1080'))
+    assert.ok((await (await fetch(`${base}/anime/anilist/7/9.rank.json?resolution=720`)).text()).includes('built 720'))
+  }, { upstreamUrl: '', resolveMedia: async (id) => ({ id, status: 'RELEASING' }), buildMiss: async ({ resolution }) => listOf(`built ${resolution}`) })
 })
 
 await check('no more than eight lists are built at once, also where only one for another resolution is saved', async () => {

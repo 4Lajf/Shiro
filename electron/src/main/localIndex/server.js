@@ -435,8 +435,13 @@ export function createEmbeddedLocalIndexServer (opts) {
     misses: 0
   }
 
-  function rankFilePath (id, ep) {
-    return path.join(dataDir, 'anilist', String(id), `${ep}.rank.json.gz`)
+  /** `1080p` and no wish at all are the same: that is what lists are sorted for unless someone asks otherwise. */
+  const resolutionOf = (value) => /^(\d{3,4})p?$/i.exec(String(value || '').trim())?.[1] || '1080'
+
+  /** Each resolution has a list of its own. The one for 1080p has the plain name, and only that one is passed on to other devices. */
+  function rankFilePath (id, ep, resolution = '') {
+    const wanted = resolutionOf(resolution)
+    return path.join(dataDir, 'anilist', String(id), wanted === '1080' ? `${ep}.rank.json.gz` : `${ep}.rank.${wanted}.json.gz`)
   }
 
   function countDiskFiles () {
@@ -446,7 +451,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     for (const d of fs.readdirSync(root, { withFileTypes: true })) {
       if (!d.isDirectory()) continue
       for (const f of fs.readdirSync(path.join(root, d.name))) {
-        if (f.endsWith('.rank.json.gz')) n++
+        if (/\.rank\.(?:\d+\.)?json\.gz$/.test(f)) n++
       }
     }
     return n
@@ -543,16 +548,15 @@ export function createEmbeddedLocalIndexServer (opts) {
       stats.memHits++
       return hit
     }
-    const file = rankFilePath(id, ep)
-    if (fs.existsSync(file)) {
+    // Without a list for that resolution the usual one is better than none, and there at once.
+    const file = [rankFilePath(id, ep, resTag), rankFilePath(id, ep)].find((name) => fs.existsSync(name))
+    if (file) {
       try {
         const gz = fs.readFileSync(file)
         const json = zlib.gunzipSync(gz).toString('utf8')
         // The file's own time is when it was saved here; a list taken from another index can have been built long before.
         const savedMs = fs.statSync(file).mtimeMs
         const list = JSON.parse(json)
-        // Saved for another resolution, it is no answer to whoever names one: that one is looked for or built.
-        if (resTag && list?.savedFor && list.savedFor !== resTag) throw new Error('saved for another resolution')
         const builtMs = Date.parse(String(list?.builtAt || ''))
         const entry = { json, gz, builtAt: new Date(builtMs > 0 ? Math.min(builtMs, savedMs) : savedMs).toISOString(), cacheSource: 'hit' }
         mem.set(key, entry)
@@ -586,34 +590,22 @@ export function createEmbeddedLocalIndexServer (opts) {
     return { json, gz: zlib.gzipSync(Buffer.from(json, 'utf8')), builtAt: new Date(Date.parse(String(payload?.builtAt || '')) || nowFn()).toISOString(), kept: true }
   }
 
-  /**
-   * The resolution a list is sorted for. One that does not say is for 1080p, or for whoever did not ask for any. A saved list says so in
-   * `savedFor`: its own `resolution` is what the sorting found ({ relaxed, matched, wanted }) and belongs to the release window.
-   */
-  const resolutionOf = (value) => String(value || '').replace(/p$/i, '').trim() || '1080'
-
   /** Counts how often everything was cleared: an answer to a question from before is not saved any more. */
   let clearings = 0
 
   /**
    * Saves a list from the server, unless this device built a newer one while the server was away: then that one is given back. What
-   * could be found here in an outage can be little or nothing, so a newer list with fewer releases does not count as better. There
-   * is one saved list for an episode: a list for another resolution than the one asked for is never given back, and one for 1080p,
-   * which paired devices get too, is not replaced by a list for another.
+   * could be found here in an outage can be little or nothing, so a newer list with fewer releases does not count as better.
    */
   function keepNewer (id, ep, payload, { resolution = '', asked = clearings } = {}) {
     if (asked !== clearings) return unsaved(id, ep, payload)
-    const own = fs.existsSync(rankFilePath(id, ep)) ? readCached(id, ep) : null
+    const own = fs.existsSync(rankFilePath(id, ep, resolution)) ? readCached(id, ep, resolution) : null
     const theirs = payload?.undated ? NaN : Date.parse(String(payload?.builtAt || ''))
-    const wanted = resolutionOf(resolution)
     if (own) {
       const list = JSON.parse(own.json)
       // One without a date says nothing about its age: it only takes the place of another such, and any list takes its place.
       const isNewer = !list.undated && (!theirs || Date.parse(own.builtAt) > Math.min(theirs, nowFn()))
-      if (isNewer && countReleases(list) >= countReleases(payload)) {
-        if (resolutionOf(list.savedFor) === wanted) return { ...own, kept: true }
-      }
-      if (wanted !== '1080' && resolutionOf(list.savedFor) === '1080') return unsaved(id, ep, payload)
+      if (isNewer && countReleases(list) >= countReleases(payload)) return { ...own, kept: true }
     }
     return writeCached(id, ep, payload, { fromUpstream: true, resolution })
   }
@@ -629,12 +621,11 @@ export function createEmbeddedLocalIndexServer (opts) {
       anilistId: id,
       episode: ep,
       builtAt: new Date(upstreamBuiltMs > 0 ? Math.min(upstreamBuiltMs, nowFn()) : nowFn()).toISOString(),
-      ...(fromUpstream && !(upstreamBuiltMs > 0) ? { undated: true } : {}),
-      savedFor: resolutionOf(resolution) !== '1080' ? resolutionOf(resolution) : undefined
+      ...(fromUpstream && !(upstreamBuiltMs > 0) ? { undated: true } : {})
     }
     const json = JSON.stringify(wrapped)
     const gz = zlib.gzipSync(Buffer.from(json, 'utf8'))
-    const file = rankFilePath(id, ep)
+    const file = rankFilePath(id, ep, resolution)
     const existed = fs.existsSync(file)
     fs.mkdirSync(path.dirname(file), { recursive: true })
     const tmp = `${file}.tmp.${process.pid}`
@@ -645,7 +636,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     for (const k of [...mem.keys()]) {
       if (k === `${id}:${ep}` || k.startsWith(prefix)) mem.delete(k)
     }
-    mem.set(`${id}:${ep}`, entry)
+    mem.set(resolutionOf(resolution) === '1080' ? `${id}:${ep}` : `${id}:${ep}:${resolutionOf(resolution)}`, entry)
     if (mem.size > 500) mem.delete(mem.keys().next().value)
     stats.builtCount++
     if (!existed) stats.cachedFiles++
@@ -729,11 +720,6 @@ export function createEmbeddedLocalIndexServer (opts) {
       })
       if (!payload || !payload.sections) return null
       if (asked !== clearings) return unsaved(id, ep, payload)
-      const own = resolutionOf(resolution) !== '1080' && fs.existsSync(rankFilePath(id, ep)) ? readCached(id, ep) : null
-      if (own && resolutionOf(JSON.parse(own.json).savedFor) === '1080') {
-        if (isEntryStale(own, m.status)) enqueue(id, ep, { media: m, fresh: true }) // the saved one gets its turn right after
-        return unsaved(id, ep, payload)
-      }
       return writeCached(id, ep, payload, { resolution })
     })().finally(() => {
       inflight.delete(key)
@@ -1437,7 +1423,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           try {
             const raw = zlib.gunzipSync(fs.readFileSync(it.file)).toString('utf8')
             const payload = JSON.parse(raw)
-            if (!payload || !payload.sections || payload.savedFor) continue // sorted for another resolution than everyone's
+            if (!payload || !payload.sections ) continue
             lines.push(JSON.stringify({ type: 'ep', id: it.id, ep: it.ep, mtimeMs: it.mtimeMs, payload }))
           } catch {}
         }
@@ -1510,11 +1496,12 @@ export function createEmbeddedLocalIndexServer (opts) {
           if (cachedOnly) {
             return sendJson(req, res, 404, { error: 'cache miss', cachedOnly: true })
           }
-          const buildKey = `${id}:${ep}:1080`
+          const wanted = resolution || '1080'
+          const buildKey = `${id}:${ep}:${wanted}`
           if (!inflight.has(buildKey) && inflight.size >= 8) {
             return sendJson(req, res, 429, { error: 'too many concurrent builds', retryAfterSeconds: 5 })
           }
-          const built = await buildEpisode(id, ep)
+          const built = await buildEpisode(id, ep, { resolution: wanted })
           if (built) return sendCached(req, res, built, { 'x-local-stale': '0', 'x-local-age-sec': '0' })
           return sendJson(req, res, 404, { error: 'not found' })
         }
