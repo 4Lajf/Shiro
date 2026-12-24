@@ -138,6 +138,7 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
           const told = sizeOf(res)
           if (isOnly && told) size = to = told
           else if (isOnly) to = size || Infinity // what was said of the size before still holds
+          if (at > from) await fh.truncate(0) // it can be shorter this time
           onBytes(from - at)
           at = from
         } else if (res.status === 206) {

@@ -628,7 +628,7 @@ async function publishWithoutReplacing (partPath, destPath) {
 
 /**
  * A torrent that was stopped leaves files in their full size with nothing where a piece is missing. TorBox tells the sum of most files;
- * without one, a stretch of zeros is such a hole: no font or subtitles start with four, end with sixteen or have a block of them.
+ * without one, a stretch of zeros is such a hole: no font or subtitles start with four or end with sixteen, and a piece is no smaller than 16 KB (a font can have 4 KB of them).
  * @param {Buffer} data
  * @param {string} [md5]
  */
@@ -636,7 +636,10 @@ function isWhole (data, md5) {
   if (/^[\da-f]{32}$/i.test(String(md5 || ''))) return createHash('md5').update(data).digest('hex') === String(md5).toLowerCase()
   const isEmpty = (part) => part.every((byte) => byte === 0)
   if (isEmpty(data.subarray(0, 4)) || (data.length >= 16 && isEmpty(data.subarray(-16)))) return false
-  for (let at = 0; at + 4096 <= data.length; at += 4096) if (isEmpty(data.subarray(at, at + 4096))) return false
+  for (let at = 0, inRow = 0; at + 4096 <= data.length; at += 4096) {
+    inRow = isEmpty(data.subarray(at, at + 4096)) ? inRow + 1 : 0
+    if (inRow === 3) return false
+  }
   return true
 }
 

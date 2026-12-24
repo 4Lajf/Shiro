@@ -527,6 +527,17 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           if (isPage) await assert.rejects(get(name, { totalSize: small.length }), /a page in place/)
           else { await get(name, { totalSize: small.length }); assert.ok(readFileSync(join(dir, name)).equals(small)) }
         }
+        // Cut, and all of it again from the start: shorter than what is there of the first time.
+        {
+          let gets = 0
+          answer = (req, res) => {
+            res.writeHead(200, gets && req.method !== 'HEAD' ? { 'content-length': 298_500 } : {})
+            if (req.method === 'HEAD') return res.end()
+            if (gets++) return res.end(small.subarray(0, 298_500))
+            res.write(data.subarray(0, 299_900), () => setTimeout(() => res.destroy(), 20))
+          }
+          assert.equal((await get('shorter', { totalSize: small.length })).bytes, 298_500)
+        }
         // One that goes on and on is not written to the end.
         let sent = 0
         answer = (req, res) => {
@@ -678,8 +689,9 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
     }
     const sum = createHash('md5').update(font).digest('hex')
     assert.deepEqual([isThere(font), isThere(font, sum), isThere(font, sum.toUpperCase()), isThere(font, 'f'.repeat(32))], [true, true, true, false])
-    for (const [from, to] of [[0, 9000], [16_384, 32_768], [39_000, 40_000], [0, 40_000]]) assert.equal(isThere(Buffer.from(font).fill(0, from, to)), false, `a hole from ${from}`)
+    for (const [from, to] of [[0, 9000], [16_384, 32_768], [17_000, 33_384], [39_000, 40_000], [0, 40_000]]) assert.equal(isThere(Buffer.from(font).fill(0, from, to)), false, `a hole from ${from}`)
     assert.equal(isThere(Buffer.from(font).fill(0, 5, 6), sum), false)
+    assert.equal(isThere(Buffer.from(font).fill(0, 8192, 13_000)), true, 'a font can have some zeros of its own')
     writeFileSync(join(dir, 'Pack', 'Fonts', 'a.ttf'), 'font')
     writeFileSync(join(dir, 'Pack', 'Ep02.mkv'), 'nine byte')
     assert.throws(() => torboxWritePlaces(pack, [0, 1], dir, { companions }), /taken/, 'a video is always checked by the torrent engine')
