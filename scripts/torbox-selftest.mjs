@@ -681,6 +681,8 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
     assert.throws(() => torboxWritePlaces(pack, [0, 1], dir), /taken/, 'not when it is what was asked for')
     writeFileSync(join(dir, 'Pack', 'Fonts', 'a.ttf'), 'another font')
     assert.throws(() => torboxWritePlaces(pack, [0, 1], dir, { companions }), /taken/, 'not in another size')
+    writeFileSync(join(dir, 'Pack', 'Fonts', 'c.ttf'), Buffer.alloc(50_000, 7))
+    assert.deepEqual(torboxWritePlaces([pack[0], { path: 'Pack/Fonts/c.ttf', size: 50_100 }], [0, 1], dir, { companions }).map((place) => place.isThere), [false, true], 'the list can be a little off here too')
     // A torrent that was stopped leaves the full size with holes in it.
     const font = Buffer.from(Array.from({ length: 40_000 }, (_, i) => 1 + i % 255))
     const isThere = (data, md5) => {

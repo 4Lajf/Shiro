@@ -647,7 +647,7 @@ function isWhole (data, md5) {
  * Where the chosen files of a TorBox release go, under the same rules as a torrent's own files: never into the app's folders,
  * never through an alias, never over a file that is already there. When one place is refused the whole release is left to the
  * torrent engine, which checks what is on disk and gives a clashing release its own folder. The one exception: a companion (a
- * font, subtitles) that lies there whole came with an earlier episode of the same pack and is left as it is. Not so
+ * font, subtitles) that lies there whole, in about its size, came with an earlier episode of the same pack and is left as it is. Not so
  * a video: a torrent takes its full size on disk before it is whole, and only the torrent engine can tell the two apart.
  * @param {Array<{ path: string }>} files
  * @param {number[]} indexes
@@ -660,7 +660,7 @@ export function torboxWritePlaces (files, indexes, folder, { companions = new Se
     if (!path || !companions.has(idx) || !(files[idx].size > 0)) return false
     try {
       const found = lstatSync(path)
-      return found.isFile() && found.size === files[idx].size && isWhole(readFileSync(path), files[idx].md5)
+      return found.isFile() && isAboutSize(found.size, files[idx].size) && isWhole(readFileSync(path), files[idx].md5)
     } catch { return false }
   }
   const places = indexes.map((idx) => {
