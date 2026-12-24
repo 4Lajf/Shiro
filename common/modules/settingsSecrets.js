@@ -405,7 +405,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
       if (extensionAt(path) && isSecretPair(value)) addAll(value.value)
       for (const [name, entry] of Object.entries(value)) {
         if (isExtensionList(path)) {
-          if (shownExtension(name, true) !== name) addAddress(name.replace(/\/[^/]*$/, ''))
+          if (shownExtension(name, true) !== name) addAddress(name.replace(/(\/\/[^/]+\/.+)\/[^/]*$/, '$1'))
           walk(entry, [...path, name])
         } else if (isSecretField(name, value, extraSecretKeys, extensionAt(path))) {
           // A user name can be any word; beside its field's name the rules hide it. So can what only may be a key (`titleKey: 'romaji'`).

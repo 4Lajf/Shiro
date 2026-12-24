@@ -64,5 +64,7 @@ export async function * linesOf (body, limit, idleMs, onCut, maxLine = MAX_LINE)
   } finally {
     limit.pause()
   }
-  if (length) yield pieces.join('')
+  pieces.push(decoder.decode()) // what is left of a letter
+  const last = pieces.join('')
+  if (last) yield last
 }

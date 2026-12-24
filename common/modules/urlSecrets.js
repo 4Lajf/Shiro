@@ -105,7 +105,7 @@ export function shownExtension (address, isEntry = false) {
   const isDeeper = parts.some(Boolean)
   const isName = (isEntry && isDeeper) || (/\.\w{1,5}\W*$/.test(last) && !new RegExp(SECRET_WORD, 'i').test(last))
   if (!isName) return `${server}/(hidden)`
-  return isDeeper ? `${server}/(hidden)/${last}` : shown
+  return isDeeper ? `${server}/(hidden)/${last}` : hideOddValues(shown, '(hidden)')
 }
 
 // Not what is looked for in a feed: a title can have a year in it.

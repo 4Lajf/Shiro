@@ -34,5 +34,6 @@ for (let i = 0; i < 60_000; i++) {
   assert.ok(isAddressSetting('setting', text, ''), `${JSON.stringify(text)} leads to ${host}`)
 }
 assert.ok(real > 200)
+for (const [text, isServer] of [['[12:34:56:78:90:12:34:56]', true], ['12:30:15', false], ['12:30-14:00', false]]) assert.equal(isAddressSetting('setting', text, ''), isServer, text)
 
 console.log(`serverNames selftest passed (${real} random addresses)`)

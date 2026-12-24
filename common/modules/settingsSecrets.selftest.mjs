@@ -477,6 +477,8 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.deepEqual(keepLocalSecrets(of({ url: 'https://two.example' }), of({ filter: 'AV1', url: 'https://one.example' })), of({ url: 'https://two.example' }))
   rememberPrivate(['https://[fd7a:115c:a1e0::1]:8787/myshortkey', 'https://[fd7a::2]/othershort'])
   for (const url of ['http://[fd7a:115c:a1e0::1]:8787/myshortkey/rank', 'https://[fd7a::2]/othershort/rank']) for (const line of [url, encodeURIComponent(url), encodeURIComponent(encodeURIComponent(url))]) assert.equal(/short/.test(hideTokens(line)), false, line)
+  assert.equal(shownExtension('https://priv.example/index.json?k=mysecret123'), 'https://priv.example/index.json?k=(hidden)')
+  assert.deepEqual(privateTexts({ extensionsNew: { 'https://priv.example/mysecret123': { settings: {} } } }), ['https://priv.example/mysecret123'])
   // The key of such an address by itself, without the server beside it. Words of a path are no key.
   rememberPrivate(['https://alone.example/k3Yq8Zt1WmP0aB7cD4eF/anime-extensions', 'https://alone.example/abcdefghIJKLMNOPqrst'])
   for (const line of ['GET /k3Yq8Zt1WmP0aB7cD4eF/rank/stream 502', 'got k3Yq8Zt1WmP0aB7cD4eF', JSON.stringify({ hostname: 'x', path: '/k3Yq8Zt1WmP0aB7cD4eF/rank' }), 'GET /abcdefghIJKLMNOPqrst/rank']) assert.ok(!/k3Yq8|IJKLM/.test(hideTokens(line)), line)
