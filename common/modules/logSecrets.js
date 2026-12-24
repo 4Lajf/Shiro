@@ -46,7 +46,7 @@ const RULES = [
   // Likewise what follows such a quote without a space: `password: "a"b`.
   [new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*[:=][^\\S\\r\\n]*["'\`]\\(hidden\\)["'\`])[^\\s,;}\\])"'\`\\\\<>&][^\\s,;}\\])]*`, 'gi'), '$1'],
   // A token, key or password written as name=value. ("name": "value" is read by hideFields.)
-  [new RegExp(`(?<![\\w-])(${SECRET_NAME}|[\\w-]{0,64}[_-]pass)=(?!\\(hidden\\))(?:[^&\\s"'\`<>]|${INNER_QUOTE})+`, 'gi'), `$1=${HIDDEN}`],
+  [new RegExp(`(?<![\\w-])(${SECRET_NAME}|[\\w-]{0,64}[_-]pass)=(?!>)(?!\\(hidden\\))(?:[^&\\s"'\`<>]|${INNER_QUOTE})+`, 'gi'), `$1=${HIDDEN}`],
   // The same percent-encoded: such a value ends at an "&" or "#" encoded as many times as its "=".
   [new RegExp(`(?<![\\w-])((?:${SECRET_NAME}|[\\w-]{0,64}[_-]pass)%((?:25)*)3D)(?:(?!%\\2(?:26|23))(?:[^&\\s"'\`<>]|${INNER_QUOTE}))+`, 'gi'), `$1${HIDDEN}`],
   // A password can be several words, with commas: up to the end of the line.
@@ -55,12 +55,12 @@ const RULES = [
   [/(?<![\w-])([\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]?\s*[:=,]\s*\\{0,16}["'`]?https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/[^\s"'`\\,;}](?:[^\s"'`,;}\\]|\\+\/|[,;}](?=[^\s"'`]))*/gi, `$1/${HIDDEN}`],
   [/(?<![\w-])([\w-]{0,64}index[\w-]{0,64}(?:=|%(?:25)*3D)https?%(?:25)*3A(?:%(?:25)*2F){2}(?:[^%\s"'`&]|%(?:25)*(?:3A|40|5B|5D))+%(?:25)*2F)[^\s"'`&]+/gi, `$1${HIDDEN}`],
   // A field written as a line of settings: `apiKey: value`, `password = value`. Of a "token" also a word can be said ("token: received").
-  [new RegExp(`(?<![\\w-])((?:[\\w-]{0,64}(?:passw|passphrase|passkey|secret|pwd|credential|code_verifier|key)[\\w-]{0,64}|pin|pass|auth)(?<=${SECRET_NAME})[^\\S\\r\\n]*[:=][^\\S\\r\\n]*)${NO_VALUE}\\S*[^\\s,;}\\])]`, 'gi'), `$1${HIDDEN}`],
+  [new RegExp(`(?<![\\w-])((?:[\\w-]{0,64}(?:passw|passphrase|passkey|secret|pwd|credential|code_verifier|key)[\\w-]{0,64}|pin|pass|auth)(?<=${SECRET_NAME})[^\\S\\r\\n]*(?:=>|[:=])[^\\S\\r\\n]*)${NO_VALUE}\\S*[^\\s,;}\\])]`, 'gi'), `$1${HIDDEN}`],
   // The other words of a password of which one was hidden, up to the next name with a value or the end of the line.
   [new RegExp(`(?<![\\w-])([\\w-]{0,64}(?:passw|passphrase)[\\w-]{0,64}[^\\S\\r\\n]*[:=][^\\S\\r\\n]*\\(hidden\\))(?:[^\\S\\r\\n]+(?![\\w-]{1,64}[:=])[^\\s}\\])]+)+`, 'gi'), '$1'],
   // One of digits only, which JSON writes without quotes.
   [/(?<![\w-])((?:pin|[\w-]{0,64}(?:passw|pwd)[\w-]{0,64})\\{0,16}["'`]?\s*:\s*)\d+/gi, `$1${HIDDEN}`],
-  [new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*[:=][^\\S\\r\\n]*)(?=[^\\s"',;}]{0,200}[\\d_]|[^\\s"',;}]{20})[^\\s"',;{}()[\\]]{8,}`, 'gi'), `$1${HIDDEN}`],
+  [new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*(?:=>|[:=])[^\\S\\r\\n]*)(?=[^\\s"',;}]{0,200}[\\d_]|[^\\s"',;}]{20})[^\\s"',;{}()[\\]]{8,}`, 'gi'), `$1${HIDDEN}`],
   // On a command line, in the sign-in of a news server, and as XML.
   [new RegExp(`(--?${SECRET_NAME}[^\\S\\r\\n]+)(?!-)[^\\s]+`, 'gi'), `$1${HIDDEN}`],
   [/(\bAUTHINFO\s+(?:USER|PASS)\s+)\S+/gi, `$1${HIDDEN}`],
@@ -71,9 +71,11 @@ const RULES = [
 
 // A field named like a secret, up to the quote or bracket that opens its value: in JSON, in JSON inside JSON (backslashes before its
 // quotes) and in what util.inspect prints (`Map(1) {`).
-const FIELD_START = new RegExp(`(?<![\\w-])${SECRET_NAME}(?![\\w-])\\\\{0,16}["']?\\s*(?:[:=]\\s*(\\\\{0,16})(["'\`])|:[^\\S\\r\\n]*(?:[A-Z]\\w{0,40}(?:\\(\\d{1,9}\\))? )?(?=[{[])|=[^\\S\\r\\n]*(?=[{[]\\s*(?:\\\\{0,16}["'\`]|[{[]|\\w{1,64}\\s?:)))`, 'gi')
+const FIELD_START = new RegExp(`(?<![\\w-])${SECRET_NAME}(?![\\w-])\\\\{0,16}["'\`]?\\s*(?:(?:=>|[:=])\\s*(\\\\{0,16})(["'\`])|:[^\\S\\r\\n]*(?:[A-Z]\\w{0,40}(?:\\(\\d{1,9}\\))? )?(?=[{[])|=[^\\S\\r\\n]*(?=[{[]\\s*(?:\\\\{0,16}["'\`]|[{[]|\\w{1,64}\\s?:)))`, 'gi')
 // A name and its value as a pair: ["authorization", "Basic ..."], the way headers are listed.
 const PAIR_START = new RegExp(`\\[\\s{0,8}\\\\{0,16}["'\`]${SECRET_NAME}\\\\{0,16}["'\`]\\s{0,8},\\s{0,8}(\\\\{0,16})(["'\`])`, 'gi')
+// The same as two fields: {"name":"password","value":"..."}.
+const NAMED_START = new RegExp(`(?<![\\w-])(?:name|key|id)\\\\{0,16}["'\`]?\\s{0,8}:\\s{0,8}\\\\{0,16}["'\`]${SECRET_NAME}\\\\{0,16}["'\`]\\s{0,8},\\s{0,8}\\\\{0,16}["'\`]?value\\\\{0,16}["'\`]?\\s{0,8}:\\s{0,8}(\\\\{0,16})(["'\`])`, 'gi')
 const NEXT_ENTRY = /\r?\n(?=\[?\d{4}-\d\d-\d\d)/g
 
 /**
@@ -134,7 +136,7 @@ function hideFields (text, start = FIELD_START) {
  */
 export function hideTokens (text) {
   if (typeof text !== 'string' || !text) return text
-  let out = hideFields(hideFields(hideSignIn(text, `${HIDDEN}@`)), PAIR_START)
+  let out = hideFields(hideFields(hideFields(hideSignIn(text, `${HIDDEN}@`)), PAIR_START), NAMED_START)
   for (const [find, put] of RULES) out = out.replace(find, put)
   return /** @type {any} */ (hideUrlPathKeys(hideQueryKeys(out, HIDDEN), HIDDEN))
 }
@@ -189,7 +191,8 @@ function scrubLogPart (part, seen = new Map(), depth = 0) {
     // An object of a class: its fields as a plain object, never a copy that has the class but not what the class keeps inside.
     if (!isPlain && (depth > 3 || ArrayBuffer.isView(part) || part instanceof Date || part instanceof Promise || (typeof Node === 'function' && part instanceof Node) || Object.keys(part).length > 200)) return part
     seen.set(part, out = {})
-    for (const [key, value] of Object.entries(part)) out[note(hideTokens(key), key)] = note(field(key, value), value)
+    const named = [part.name, part.key, part.id].find((name) => isSecretLogKey(name)) // { name: 'password', value: '...' }
+    for (const [key, value] of Object.entries(part)) out[note(hideTokens(key), key)] = note(field(named && key === 'value' ? named : key, value), value)
   }
   if (!changed) seen.set(part, part)
   return changed ? out : part

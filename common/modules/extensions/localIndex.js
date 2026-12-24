@@ -583,7 +583,7 @@ export async function initLocalIndexBridge () {
     networkStatus.subscribe((value) => {
       const isBack = wasOffline && value !== 'offline'
       wasOffline = value === 'offline'
-      if (isBack && localIndexStatus.value?.running && localIndexStatus.value?.config?.remoteIndexUrl) LOCAL_INDEX.syncDelta?.({ force: false }).catch(() => {})
+      if (isBack && localIndexStatus.value?.running && localIndexStatus.value?.config?.remoteIndexUrl) LOCAL_INDEX.syncDelta?.({ force: true }).catch(() => {})
     })
 
     watchMissingIndex({
