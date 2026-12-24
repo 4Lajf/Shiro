@@ -1636,6 +1636,30 @@ await check('sources that find nothing for a while are not asked again at every 
   })
 })
 
+await check('no more than eight lists are built at once when the server fails, and it is asked also while eight are', async () => {
+  let running = 0
+  let most = 0
+  let letGo
+  const held = new Promise((resolve) => { letGo = resolve })
+  let works = false
+  await withUpstream((req, res) => {
+    if (works) return res.end(`${JSON.stringify({ type: 'done', list: listOf('theirs') })}\n`)
+    res.statusCode = 404
+    res.setHeader('content-type', 'application/json')
+    res.end('{}')
+  }, async ({ base }) => {
+    const asked = Array.from({ length: 20 }, (_, i) => askRankStream(base, i + 1))
+    for (let i = 0; i < 100 && running < 8; i++) await new Promise((r) => setTimeout(r, 10))
+    await new Promise((r) => setTimeout(r, 200))
+    assert.equal(most, 8)
+    works = true
+    assert.ok((await askRankStream(base, 99)).includes('theirs'))
+    letGo()
+    const answers = await Promise.all(asked)
+    assert.deepEqual([answers.filter((text) => text.includes('ours')).length, answers.filter((text) => text.includes('too many')).length], [8, 12])
+  }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => { most = Math.max(most, ++running); await held; running--; return listOf('ours') } })
+})
+
 await check('a live search is over with its last line, also when the connection stays open', async () => {
   for (const last of [{ type: 'done', list: listOf('theirs') }, { type: 'error', error: 'x' }]) {
     await withUpstream((req, res) => { res.write(`${JSON.stringify(last)}\n`) }, async ({ base }) => {

@@ -2,8 +2,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
 
-/** How many lists are kept in memory. */
+/** How many lists are kept in memory, and how much room they may take: one has a third of a megabyte on average. */
 const MAX_IN_MEMORY = 500
+const MAX_MEMORY_MB = 96
+/** For so long a list from the server is not replaced by one from here with fewer releases. */
+const TRUST_SERVER_MS = 7 * 86400_000
 
 /** The viewer wants no resolution before others. (Nothing said at all is 1080p, which lists are sorted for unless someone asks otherwise.) */
 export const ANY = 'any'
@@ -26,22 +29,33 @@ export const countReleases = (payload) => Object.entries(payload?.sections || {}
  * @typedef {{ json: string, gz: Buffer, builtAt: string, cacheSource: string, outdated?: boolean, triedAt?: number, kept?: boolean }} Entry
  * `outdated`: it stands in for one that has to be built. `triedAt`: when nothing was found last, so it was left as it is. `kept`:
  * what was brought was not saved.
- * @param {{ dataDir: string, seedStore: any, nowFn: () => number, getTrackers: () => string[], log: (...args: any[]) => void }} o
+ * @param {{ dataDir: string, seedStore: any, nowFn: () => number, getTrackers: () => string[], log: (...args: any[]) => void, memoryMb?: number }} o
  */
-export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log }) {
+export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, memoryMb = MAX_MEMORY_MB }) {
   const root = path.join(dataDir, 'anilist')
   /** @type {Map<string, Entry>} the last one used comes last */
   const mem = new Map()
+  let memBytes = 0
   /** @type {Map<string, number>} when an episode was looked for and nothing was found, while there is a list with something in it */
   const triedInVain = new Map()
   const recentEvents = []
   const stats = { cachedFiles: 0, builtCount: 0, memHits: 0, diskHits: 0, seedHits: 0, misses: 0 }
   let turn = 0
 
-  function remember (map, key, value) {
-    map.delete(key)
-    map.set(key, value)
-    while (map.size > MAX_IN_MEMORY) map.delete(map.keys().next().value)
+  const sizeOf = (entry) => (entry ? entry.json.length + entry.gz.length : 0)
+  function forgetOne (key) {
+    memBytes -= sizeOf(mem.get(key))
+    mem.delete(key)
+  }
+  function remember (key, entry) {
+    forgetOne(key)
+    mem.set(key, entry)
+    memBytes += sizeOf(entry)
+    while (mem.size > 1 && (mem.size > MAX_IN_MEMORY || memBytes > memoryMb * 1e6)) forgetOne(mem.keys().next().value)
+  }
+  function forgetAll () {
+    mem.clear()
+    memBytes = 0
   }
 
   /** Each resolution has a list of its own. The one for 1080p has the plain name, and only that one is passed on to other devices. */
@@ -108,7 +122,7 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log }
       return null
     }
     entry.triedAt = triedInVain.get(`${id}:${ep}:${resolutionOf(wanted)}`)
-    remember(mem, key, entry)
+    remember(key, entry)
     return entry
   }
 
@@ -133,7 +147,8 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log }
       anilistId: id,
       episode: ep,
       builtAt: new Date(theirMs > 0 ? Math.min(theirMs, nowFn()) : nowFn()).toISOString(),
-      ...(fromUpstream && !(theirMs > 0) ? { undated: true } : {})
+      ...(fromUpstream && !(theirMs > 0) ? { undated: true } : {}),
+      fromServer: fromUpstream || undefined
     }
     if (wanted !== '1080') {
       const usual = readFile(fileOf(id, ep))
@@ -149,10 +164,10 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log }
     fs.renameSync(tmp, file)
     /** @type {Entry} */
     const entry = { json, gz, builtAt: wrapped.builtAt, cacheSource: 'built' }
-    for (const key of [...mem.keys()]) if (key === `${id}:${ep}` || key.startsWith(`${id}:${ep}:`)) mem.delete(key)
+    for (const key of [...mem.keys()]) if (key === `${id}:${ep}` || key.startsWith(`${id}:${ep}:`)) forgetOne(key)
     triedInVain.delete(`${id}:${ep}:${wanted}`)
-    remember(mem, `${id}:${ep}:${wanted}`, entry)
-    if (wanted === '1080') remember(mem, `${id}:${ep}`, entry)
+    remember(`${id}:${ep}:${wanted}`, entry)
+    if (wanted === '1080') remember(`${id}:${ep}`, entry)
     stats.builtCount++
     if (!existed) stats.cachedFiles++
     const top = wrapped?.sections?.recommended?.[0] || null
@@ -199,33 +214,43 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log }
     },
 
     /**
-     * Saves what this device has found. Nothing does not take the place of something, but it is remembered that it was looked for.
+     * Saves what this device has found. Nothing does not take the place of something, nor little that of what the server found not long
+     * ago (it knows more sources). But it is remembered that it was looked for.
      * @returns {Entry}
      */
     keepBuilt (id, ep, payload, { resolution = '', asked = turn } = {}) {
       if (asked !== turn) return unsaved(id, ep, payload)
-      const have = countReleases(payload) ? null : read(id, ep, resolution)
-      if (!have || isEmpty(have)) return writeOrGive(id, ep, payload, { resolution })
+      const found = countReleases(payload)
+      const have = read(id, ep, resolution)
+      const list = have && !(have.outdated && found) ? JSON.parse(have.json) : null
+      const isBetter = !!list && countReleases(list) > found && (!found || (list.fromServer && nowFn() - Date.parse(have.builtAt) < TRUST_SERVER_MS))
+      if (!isBetter) return writeOrGive(id, ep, payload, { resolution })
       have.triedAt = nowFn()
-      remember(triedInVain, `${id}:${ep}:${resolutionOf(resolution)}`, have.triedAt)
+      const key = `${id}:${ep}:${resolutionOf(resolution)}`
+      triedInVain.delete(key)
+      triedInVain.set(key, have.triedAt)
+      if (triedInVain.size > 2000) triedInVain.delete(triedInVain.keys().next().value)
       return have
     },
 
-    /** How long ago the usual list was built or, since then, looked for in vain; null without one saved here. A list from the server can have been old already. */
+    /**
+     * How long ago the usual list was built or, since then, looked for in vain; null when neither ever happened here (one in the snapshot
+     * says nothing). A list from the server can have been old already.
+     */
     sinceLookedFor (id, ep) {
+      const triedAt = triedInVain.get(`${id}:${ep}:1080`) || 0
       let savedMs = 0
-      try { savedMs = fs.statSync(fileOf(id, ep)).mtimeMs } catch { return null }
-      const entry = read(id, ep)
-      return nowFn() - Math.max(Math.min(savedMs, Date.parse(entry?.builtAt || '') || Infinity), entry?.triedAt || 0)
+      try { savedMs = Math.min(fs.statSync(fileOf(id, ep)).mtimeMs, Date.parse(read(id, ep)?.builtAt || '') || Infinity) } catch {}
+      return savedMs || triedAt ? nowFn() - Math.max(savedMs, triedAt) : null
     },
 
     /** What is in memory is read again, from another snapshot for one. */
-    forget () { mem.clear() },
+    forget: forgetAll,
 
     /** @param {{ files: boolean }} o */
     clear ({ files }) {
       turn++
-      mem.clear()
+      forgetAll()
       triedInVain.clear()
       if (!files) return
       try { fs.rmSync(root, { recursive: true, force: true }) } catch {}

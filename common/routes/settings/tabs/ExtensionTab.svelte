@@ -374,7 +374,7 @@
                         {#if usingCustomServer}
                           <span class='local-index-primary'>Search index</span> · external{addressHost(configuredIdxUrl) ? ` (${addressHost(configuredIdxUrl)})` : ''}
                         {:else if liRefused}
-                          <span class='local-index-primary'>Search index</span> · {li.upstream.host} no longer accepts this address
+                          <span class='local-index-primary'>Search index</span> · {li.upstream.host} does not accept this address
                         {:else if usingPairedPc}
                           <span class='local-index-primary'>Search index</span> · {$remoteHostIndexUrl ? ($remoteServerLabel || 'Shiru PC') : `${$remoteServerLabel || 'Shiru PC'} offline`}
                         {:else if li.seedImporting}

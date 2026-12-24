@@ -351,7 +351,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     seedEpisodes: seedStore.count
   }
 
-  const lists = createListStore({ dataDir, seedStore, nowFn, getTrackers: () => manifestTrackers, log })
+  const lists = createListStore({ dataDir, seedStore, nowFn, getTrackers: () => manifestTrackers, log, memoryMb: opts.memoryMb })
 
   async function refreshManifestTrackers () {
     if (!sourcesUrl) return
@@ -1421,7 +1421,9 @@ export function createEmbeddedLocalIndexServer (opts) {
             if (lastRevalidateAt.size > 500) lastRevalidateAt.delete(lastRevalidateAt.keys().next().value)
           }
         }
-        if (!inflight.has(buildKey) && inflight.size >= 8 && (fresh || !lists.read(id, ep, resolution))) {
+        const isFull = () => !inflight.has(buildKey) && inflight.size >= 8
+        const asksServer = hasActiveUpstream() && !upstream.isPaused()
+        if (!asksServer && isFull() && (fresh || !lists.read(id, ep, resolution))) {
           return sendJson(req, res, 429, { error: 'too many concurrent builds', retryAfterSeconds: 5 })
         }
         res.writeHead(200, {
@@ -1437,7 +1439,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             try { res.write(JSON.stringify(obj) + '\n') } catch {}
           }
         }
-        if (hasActiveUpstream() && !upstream.isPaused() && await relayLiveSearch({ id, ep, resolution, fresh, body, writeLine })) return res.end()
+        if (asksServer && await relayLiveSearch({ id, ep, resolution, fresh, body, writeLine })) return res.end()
         if (!fresh) {
           let cached = null
           let cachedList = null
@@ -1450,7 +1452,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           }
           if (cached && cachedList) {
             const emergency = upstream.inOutage()
-            const stale = !emergency && swr && typeof opts.buildMiss === 'function' && isEntryStale(cached, mediaStatus) && (inflight.has(buildKey) || inflight.size < 8)
+            const stale = !emergency && swr && typeof opts.buildMiss === 'function' && isEntryStale(cached, mediaStatus) && !isFull()
             if (!stale) {
               writeLine({ type: 'done', list: cachedList })
               return res.end()
@@ -1473,6 +1475,11 @@ export function createEmbeddedLocalIndexServer (opts) {
             }
             return res.end()
           }
+        }
+        if (isFull()) { // the server had nothing, and here there is no room now
+          const saved = lists.read(id, ep, resolution)
+          writeLine(saved ? { type: 'done', list: JSON.parse(saved.json) } : { type: 'error', error: 'too many concurrent builds' })
+          return res.end()
         }
         try {
           const built = await buildEpisode(id, ep, {
