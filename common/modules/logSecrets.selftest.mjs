@@ -248,6 +248,8 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
   for (const shown of [inspect(hideTokensInMessage({ data: [{ first: indexes.indexes.more, ...indexes }, new Map(Object.entries(plainIndexes))] }).data, { depth: 9 }), ...[JSON.stringify(plainIndexes), JSON.stringify(plainIndexes, null, 2), JSON.stringify(JSON.stringify(plainIndexes)), inspect(plainIndexes, { depth: 9, breakLength: 20 }), inspect(new Map(Object.entries({ ...plainIndexes, indexUrl: 'https://f.example/PLAIN' })), { depth: 9 })].map(hideTokens)]) {
     assert.ok(!shown.replace(/first: \[[^\]]*\]/, '').includes('PLAIN') && shown.includes('https://e.example/kept'), shown)
   }
+  for (const line of ['api key: PLAIN12', 'encryptionKey: PLAIN12', 'signature=PLAIN12', 'jwt=PLAIN12', 'Failed to load manifest for https://my.host/PLAINmKp9/index.json: Error', 'https://my.host/PLAIN/x/sources.json', 'loaded https://my.host/PLAIN/index.json/finder']) assert.equal(hideTokens(line).includes('PLAIN'), false, line)
+  for (const line of ['https://raw.githubusercontent.com/a/b/main/index.json', 'https://a.example/Sousou-no-Frieren-S01E03-1080p-WEB-x264/', 'https://a.example/index.json']) assert.equal(hideTokens(line), line)
   assert.equal(hideTokens('pairingCode: 481516'), 'pairingCode: (hidden)')
   for (const text of ['{"pin": 123456, "other": 1}', '{\\"password\\":123456}']) assert.equal(hideTokens(text).includes('123456'), false)
   const named3 = hideTokensInMessage({ data: [Object.assign(new Error('fail'), { [address]: 1 })] }).data[0]

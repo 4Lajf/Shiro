@@ -6,7 +6,7 @@
  * line on its way into the log file passes `hideTokens`; and so does the text "Save Log" writes, which also cleans lines an older
  * version already wrote. Passwords and keys kept in the settings are handled by settingsSecrets.js. Pure.
  */
-import { hideUrlPathKeys, hideQueryKeys, hideSignIn, isPrivateAddress, isIndexAddress, shownAddress, SECRET_WORD, SECRET_WHOLE_WORD, INNER_QUOTE } from './urlSecrets.js'
+import { PUBLIC_HOSTS, hideUrlPathKeys, hideQueryKeys, hideSignIn, isPrivateAddress, isIndexAddress, shownAddress, SECRET_WORD, SECRET_WHOLE_WORD, INNER_QUOTE } from './urlSecrets.js'
 
 /**
  * What a log line may say about a token: whether one is there and how long it is. Never any part of it.
@@ -65,6 +65,9 @@ const RULES = [
   [new RegExp(`(--?${SECRET_NAME}[^\\S\\r\\n]+)(?!-)(?:"[^"\\r\\n]*"|'[^'\\r\\n]*'|[^\\s])+`, 'gi'), `$1${HIDDEN}`],
   [/(\bAUTHINFO\s+(?:USER|PASS)\s+)[^\r\n]+/gi, `$1${HIDDEN}`],
   [new RegExp(`(<${SECRET_NAME}(?:\\s[^<>]{0,200})?>)[^<]+`, 'gi'), `$1${HIDDEN}`],
+  // Written apart, and names that say so only here.
+  [/(?<![\w-])(api key[^\S\r\n]*[:=][^\S\r\n]*)(?!\(hidden\))[^\s,;}\])]+/gi, `$1${HIDDEN}`],
+  [/(?<![\w-])((?:jwt|sig|[\w-]{0,40}signature)=)(?!\(hidden\))[^&\s"'`<>;]{6,}/gi, `$1${HIDDEN}`],
   // A session by its number, a sign-in without the name of its header, and a run of hex digits with more of an address behind it.
   [/(?<![\w-])((?:[\w-]{0,40}sess(?:ion[-_]?)?(?:id)?|sid)=)(?!\(hidden\))[^&\s"'`<>;]{6,}/gi, `$1${HIDDEN}`],
   [/\b(Basic\s+)(?=[A-Za-z0-9+/]*(?:[a-z][A-Z]|\d|={1,2}(?![\w=])))[A-Za-z0-9+/]{8,}={0,2}/g, `$1${HIDDEN}`],
@@ -136,6 +139,9 @@ function hideFields (text, start = FIELD_START, put = () => HIDDEN) {
 const INDEX_START = /(?<![\w-])[\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]?\s{0,8}(?:=>|[:=])\s{0,8}(?:[A-Z]\w{0,40}(?:\(\d{1,9}\))? )?(?=[{[])/gi
 const INDEX_IN_LIST = /(https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/[^\s"'`\\,](?:[^\s"'`\\]|\\+\/)*/gi
 
+// The list of extensions on a server of someone's own: anything before the name of its file can be the key.
+const EXTENSION_LIST = /(https?:(?:\\?\/){2}([^\s"'`<>\\/?#]+))((?:\\?\/[^\s"'`<>\\/?#]+)+)(?=\\?\/(?:index|sources|manifest)\.json)/gi
+
 /**
  * The same text with every token, key or password value it shows replaced by "(hidden)".
  * @template T
@@ -146,6 +152,7 @@ export function hideTokens (text) {
   if (typeof text !== 'string' || !text) return text
   let out = hideFields(hideFields(hideFields(hideSignIn(text, `${HIDDEN}@`)), PAIR_START), NAMED_START)
   out = hideFields(out, INDEX_START, (list) => list.replace(INDEX_IN_LIST, `$1/${HIDDEN}`))
+  out = out.replace(EXTENSION_LIST, (all, server, host) => (PUBLIC_HOSTS.test(host) ? all : `${server}/${HIDDEN}`))
   for (const [find, put] of RULES) out = out.replace(find, put)
   return /** @type {any} */ (hideUrlPathKeys(hideQueryKeys(out, HIDDEN), HIDDEN))
 }

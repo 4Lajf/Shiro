@@ -870,6 +870,8 @@ await check('upstream-first gateway with instant local emergency outage fallback
 })
 
 // —— An upstream index that answers exactly what each test tells it to ——
+const askRank = (base, path, resolution) => fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1, mediaStatus: 'RELEASING', prefs: { resolution } }) }).then((res) => res.text())
+const many = (title) => ({ ...listOf(title), sections: { recommended: Array.from({ length: 12 }, (_, i) => ({ title: `${title} ${i}`, hash: String(i).padStart(40, 'a') })) } })
 async function withUpstream (reply, run, opts = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-sync-'))
   const asked = []
@@ -1185,8 +1187,6 @@ await check('nor does one built here, and what the sorting found stays in the li
   }, { upstreamUrl: '', resolveMedia: async (id) => ({ id, status: 'RELEASING' }), buildMiss: async ({ resolution }) => listOf(`built ${resolution}`) })
 })
 
-const askRank = (base, path, resolution) => fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1, mediaStatus: 'RELEASING', prefs: { resolution } }) }).then((res) => res.text())
-const many = (title) => ({ ...listOf(title), sections: { recommended: Array.from({ length: 12 }, (_, i) => ({ title: `${title} ${i}`, hash: String(i).padStart(40, 'a') })) } })
 
 await check('what was found for 1080p since then is shown for another resolution too, and its own list is built again', async () => {
   for (const open of [(base) => askRank(base, '/rank', '720'), (base) => fetch(`${base}/anime/anilist/7/1.rank.json?resolution=720`).then((res) => res.text())]) {
@@ -1370,6 +1370,38 @@ await check('a server too busy or gone when asked for a list has not said that i
       assert.equal(srv.getStatus().upstream.status, 'degraded', name)
     })
   }
+})
+
+await check('the same address given again does not stop a sync', async () => {
+  let port = 0
+  let letGo
+  const held = new Promise((resolve) => { letGo = resolve })
+  await withUpstream(async (req, res) => {
+    port = req.socket.localPort
+    await held
+    res.end(`${JSON.stringify({ type: 'ep', id: 7, ep: 1, mtimeMs: 5, payload: listOf('new') })}\n${JSON.stringify({ type: 'done', nextSince: 5, hasMore: false })}\n`)
+  }, async ({ srv }) => {
+    const sync = srv.syncDelta({ force: true })
+    await new Promise((r) => setTimeout(r, 50))
+    srv.setUpstreamUrl(`http://127.0.0.1:${port}/private-path`)
+    letGo()
+    assert.equal((await sync).synced, 1)
+    assert.ok(srv.readCached(7, 1).json.includes('new'))
+  })
+})
+
+await check('the list a server shows while it looks for a newer one is kept when it never gets done', async () => {
+  await withUpstream((req, res) => {
+    res.setHeader('content-type', 'application/x-ndjson')
+    res.write(JSON.stringify({ type: 'partial', stale: true, list: { ...listOf('theirs', new Date(Date.now() - 3600_000).toISOString()), _swrStale: true } }) + '\n')
+    setTimeout(() => res.destroy(), 100)
+  }, async ({ srv, base }) => {
+    srv.writeCached(7, 1, listOf('ours', new Date(Date.now() - 86400_000).toISOString()), { fromUpstream: true })
+    const lines = (await askRank(base, '/rank/stream', '1080')).trim().split('\n').map((line) => JSON.parse(line))
+    assert.deepEqual(lines.map((line) => [line.type, line.list.sections.recommended[0].title]), [['partial', 'theirs'], ['done', 'theirs']])
+    assert.equal(lines[1].list._swrStale, undefined)
+    assert.equal(srv.getStatus().upstream.status, 'ok')
+  })
 })
 
 await check('a page with a sign-in form is a refusal, not an outage', async () => {

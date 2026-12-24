@@ -33,7 +33,7 @@ const HOST_KEY = /((?:\/|%(?:25)*2F)remote(?:\\?\/|%(?:25)*2F)v1(?:\\?\/|%(?:25)
  * A key in the query of an address, whatever the site calls it (`apikey`, `authkey`, `torrent_pass`, `rsskey`, `access_token`),
  * also inside an encoded address.
  */
-const NAMED_KEY = '(?:api|auth|rss|access|private|user|torrent|feed|session|download|client|app|security|site)'
+const NAMED_KEY = '(?:api|encryption|signing|master|auth|rss|access|private|user|torrent|feed|session|download|client|app|security|site)'
 const KEY_NAME = `(?:[\\w.-]{0,64}(?:passkey|passwd|password|pwd|authorization|cookie|token|secret|auth|code_verifier|${NAMED_KEY}[_.-]?key)|(?:[\\w.-]{0,64}[_.-])?(?:pass|key)|(?:[\\w.-]{0,64}[_.-])?(?:sig(?:nature)?|credential|passphrase|session|sid)|(?:(?:[\\w.-]{0,64}[_.-])?(?:auth|authorization|access|device|user|invite|login|verification|pair(?:ing)?)[_.-]?)?code)`
 // A plain value goes on to the next "&", with any "%26" in it. An encoded one ends at an "&" encoded as many times as itself.
 const QUERY_SECRET = new RegExp(`([?&#]${KEY_NAME}(?:=|%3D))(?:[^&#\\s"'\`<>]|${INNER_QUOTE})+|(%(?<deep>(?:25)*)(?:3F|26|23)${KEY_NAME}%\\k<deep>3D)(?:(?!%\\k<deep>26)(?:[^&#\\s"'\`<>]|${INNER_QUOTE}))+`, 'gi')
@@ -58,8 +58,8 @@ export function hideQueryKeys (text, put) {
  */
 function looksLikeKey (segment) {
   const turnsIn = (text) => (text.match(/[a-z](?=[A-Z\d])|[A-Z](?=\d)|\d(?=[A-Za-z])/g) || []).length
-  const turns = turnsIn(segment)
   // What a release name has of digits between letters says nothing: S03E05, 1080p, x265, 2nd, v2.
+  const turns = turnsIn(segment.replace(/(?<![A-Za-z\d])(?:s\d{1,2}(?:e\d{1,4})?|\d{3,4}p|[xh]26[45]|\d+(?:st|nd|rd|th)|v\d)(?![A-Za-z\d])/gi, ''))
   if (segment.length < 32) return (segment.length >= 24 && /^(?=.*\d)(?=.*[a-z])[a-z\d]+$/i.test(segment)) || /^(?=.*\d)(?=.*[a-f])[\da-f]+$/i.test(segment) || (/[A-Z]/.test(segment) && turnsIn(segment.replace(/s\d{1,2}(?:e\d{1,4})?|\d{3,4}p|[xh]26[45]|\d+(?:st|nd|rd|th)|v\d/gi, '')) >= 3)
   if (/^[0-9a-f]{40}$/i.test(segment)) return false
   if (segment.split(/[-_]+/).some((run) => run.length >= 12 && /\d/.test(run) && /[a-z]/i.test(run))) return true
@@ -78,6 +78,9 @@ export function hideUrlPathKeys (text, put = '(hidden)') {
 export const SECRET_WORD = '(?:token|secret|passkey|passw|passphrase|torrent_pass|code_verifier|pair(?:ing)?[-_]?code|pwd|cookie|authorization|credential|' + NAMED_KEY + '[-_]?key)'
 /** Names that say so only when they are the whole name. */
 export const SECRET_WHOLE_WORD = '(?:pass|auth|pin|x-(?:[\\w-]{0,40}-)?(?:auth|key))'
+
+/** Servers anyone can read from: nothing in an address there is a key by itself. */
+export const PUBLIC_HOSTS = /^(?:(?:raw|gist)\.githubusercontent\.com|(?:gist\.)?github\.com|gitlab\.com|codeberg\.org|cdn\.jsdelivr\.net|esm\.sh|unpkg\.com)$/i
 
 /** @param {unknown} value */
 export function hasUrlPathKey (value) {

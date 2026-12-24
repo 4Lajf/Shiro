@@ -1580,6 +1580,15 @@ export function createEmbeddedLocalIndexServer (opts) {
           const streamTimeoutMs = localForTimeout ? Math.max(upstreamTimeoutMs, 4500) : 45_000
           const from = clearings
           const asked = upstreamUrl
+          // A server that shows its saved list and never gets done with a newer one has answered all the same.
+          let shown = null
+          const endWithShown = () => {
+            if (!shown) return false
+            const { _swrStale, ...list } = shown
+            writeLine({ type: 'done', list: JSON.parse(keepNewer(id, ep, list, { resolution, asked: from }).json) })
+            res.end()
+            return true
+          }
           try {
             const upRes = await fetchImpl(`${asked}/rank/stream`, {
               method: 'POST',
@@ -1607,7 +1616,7 @@ export function createEmbeddedLocalIndexServer (opts) {
                     if (msg?.type === 'done' && msg.list?.sections) {
                       gotDone = true
                       msg.list = JSON.parse(keepNewer(id, ep, msg.list, { resolution, asked: from }).json)
-                    }
+                    } else if (msg?.type === 'partial' && msg.stale && msg.list?.sections) shown = msg.list
                     writeLine(msg)
                   } catch {}
                 }
@@ -1624,6 +1633,7 @@ export function createEmbeddedLocalIndexServer (opts) {
                 } catch {}
               }
               if (gotDone) return res.end()
+              if (endWithShown()) return
               markUpstreamDown(asked) // it broke off before the list was there
             } else if (isRefusedAddress(upRes)) {
               markUpstreamRefused(asked)
@@ -1631,6 +1641,7 @@ export function createEmbeddedLocalIndexServer (opts) {
               markUpstreamDown(asked)
             }
           } catch {
+            if (endWithShown()) return
             markUpstreamDown(asked)
           }
         }
@@ -2039,8 +2050,9 @@ export function createEmbeddedLocalIndexServer (opts) {
       manifestTrackersAt = 0
     },
     setUpstreamUrl (next) {
-      dropRunningSync()
+      const before = upstreamUrl
       upstreamUrl = sanitizeUpstreamIndexUrl(next)
+      if (upstreamUrl !== before) dropRunningSync() // the same address given again is no reason to stop
       upstreamDownUntil = 0
       upstreamStatus = firstStatus()
       scheduleCatchupTimers()

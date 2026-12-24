@@ -83,8 +83,8 @@
   let stopGamepadNav = null
   onMount(() => {
     const lost = takeLostKeys()
-    if (lost.extensions) setTimeout(() => toast.warning(lost.extensions === 1 ? 'One extension needs its key again' : `${lost.extensions} extensions need their keys again`, { description: 'The backup names a different server. Enter the key again in Settings, Extensions.', duration: 15_000 }), 1500)
-    if (lost.usenet) setTimeout(() => toast.warning('Usenet needs its sign-in again', { description: 'The backup names a different server. Enter the passwords and keys again in Settings, Seasonal.', duration: 15_000 }), 1500)
+    if (lost.extensions) setTimeout(() => toast.warning(lost.extensions === 1 ? 'One extension needs its key again' : `${lost.extensions} extensions need their keys again`, { description: 'The backup holds other settings, so keys saved here were not carried over. Enter them again in Settings, Extensions.', duration: 15_000 }), 1500)
+    if (lost.usenet) setTimeout(() => toast.warning('Usenet needs its sign-in again', { description: 'The backup names a different server, so what was saved here was not carried over. Enter it again in Settings, Seasonal.', duration: 15_000 }), 1500)
     initPhoneLayoutSync()
     enableHistory()
     COMMON.windowReady()

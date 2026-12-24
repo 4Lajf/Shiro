@@ -1,4 +1,5 @@
-import { hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD } from './urlSecrets.js'
+import { hideTokens } from './logSecrets.js'
+import { PUBLIC_HOSTS, hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD } from './urlSecrets.js'
 
 /**
  * Passwords and keys kept inside the settings object: the Usenet provider's sign-in, the download client's key and user
@@ -24,8 +25,14 @@ const isSet = (value) => value != null && value !== '' && !(typeof value === 'ob
  * @param {unknown} value
  * @param {boolean} ofExtension
  */
-const isPrivateSetting = (key, value, ofExtension) => isPrivateAddress(key, value) ||
+const isPrivateSetting = (key, value, ofExtension) => isPrivateAddress(key, value) || (ofExtension && typeof value === 'string' && hasTokenInText(value)) ||
   (ofExtension && !!value && typeof value === 'object' && Object.values(value).some((entry) => isIndexAddress(key, entry) || isPrivateSetting(key, entry, typeof entry === 'object')))
+
+/** A key written into a text beside its name, such as a request header (`X-Api-Key: ...`). Addresses have rules of their own. @param {string} text */
+function hasTokenInText (text) {
+  const rest = text.replace(/https?:\/\/\S+/gi, 'address')
+  return hideTokens(rest) !== rest
+}
 
 function scrubUrlText (text, queryReplacement) {
   return hideQueryKeys(hideSignIn(text, ''), queryReplacement)
@@ -66,7 +73,6 @@ function isExtraSecret (key, extraSecretKeys, extKey) {
 const isExtensionList = (path) => path.length === 1 && path[0] === 'extensionsNew'
 /** Whose settings these are, however deep in them. @param {string[]} path */
 const extensionAt = (path) => (path[0] === 'extensionsNew' && path[2] === 'settings' ? path[1] : null)
-const PUBLIC_HOSTS = /^(?:(?:raw|gist)\.githubusercontent\.com|(?:gist\.)?github\.com|gitlab\.com|codeberg\.org|cdn\.jsdelivr\.net|esm\.sh|unpkg\.com)$/i
 
 /** What an entry is called where nothing secret may show: its name can be an address with a key or a sign-in in it. @param {string} name */
 const shownName = (name) => hideUrlPathKeys(scrubUrlText(name, '(hidden)'))
@@ -129,7 +135,7 @@ export function hideSecrets (settings, extraSecretKeys = null) {
     settings,
     // Of a private address the server stays readable; a field that is a secret by name shows nothing at all.
     (out, key, entry, isAddress) => { out[key] = isAddress ? shownAddress(entry) : (isSet(entry) ? '(hidden)' : entry) },
-    shownName,
+    (text) => hideTokens(shownName(text)),
     extraSecretKeys,
     shownName
   )
@@ -156,17 +162,35 @@ export function keepLocalSecrets (imported, local, extraSecretKeys = null) {
 
 const ADDRESS_KEYS = new Set(['url', 'fallbackUrl', 'wakeUrl', 'host', 'port', 'clientUrl', 'tls'])
 const ADDRESS_KEY_PATTERN = /url|host|endpoint|server|origin|domain/i
-// A word that names no server however it is read: letters and digits without a dot, unless `fetch` would take the number for an address
-// (0x5db8d822, 1566824482); a number with a dot (1.5GB, H.265, v1.2); a time or a ratio (22:00, 16:9);
-// names to fill in ({title}.{episode}); words in brackets or with a slash between them ([SubsPlease], BD/WEB, 100%).
-const PLAIN_WORD = /^(?!(?:localhost|0x[\da-f]*|\d{8,})(?:[/%]|$))[\p{L}\p{M}\p{N}_+-]*(?:\/[\p{L}\p{M}\p{N}_+-]+|%)?$|^[a-z]{0,2}\d{0,4}\.\d{1,3}[a-z]{0,3}$|^\d{1,2}:\d{1,2}$|^(?:\{\w+\}[._-]?)+$/iu
+const WORD = '[\\p{L}\\p{M}\\p{N}_+-]'
+// Words that name no server however they are read: letters and digits without a dot, also with a slash between them (BD/WEB, 100%),
+// unless `fetch` would take the number for an address (0x5db8d822, 1566824482); a time or a ratio (22:00, 16:9); a name and a value
+// (movie:yes); an ending (.srt); names to fill in ({title}.{episode}); a folder (C:\Anime).
+const PLAIN_WORD = new RegExp(`^(?!//|/?(?:localhost|0x[\\da-f]*|\\d{8,})(?:[/%.]|$))/?${WORD}*(?:/${WORD}+)*[/%.]?$|^\\d{1,2}(?:[:-]\\d{1,2})+$|^(?!(?:https?|wss?|ftp):)${WORD}+:(?!\\d)${WORD}+$|^\\.\\w+$|^(?:\\{\\w+\\}[._-]?)+$|^[a-z]:[\\\\/]`, 'iu')
+const NUMBER = /^(?:0x[\da-f]*|\d+)$/i
+/** No name of a server ends in a part that starts with a digit (1.5GB, H.265, v0.1.2), and as numbers alone it is no address with three parts or less. */
+function isVersion (word) {
+  const parts = word.split('.')
+  if (parts.length < 2 || !parts.every((part) => /^[\w-]+$/.test(part)) || !/^(?!0x[\da-f])\d/i.test(parts[parts.length - 1])) return false
+  return !parts.every((part) => NUMBER.test(part)) || /^\d{1,4}\.\d{1,3}x?$/.test(word)
+}
+const isPlainWord = (word) => PLAIN_WORD.test(word) || isVersion(word)
 /** Whether a text can name a server. There are too many ways to write one, so whatever is not surely something else counts. @param {string} text */
-const namesServer = (text) => text.normalize('NFKC').split(/[\s,;|]+/).some((word) => !PLAIN_WORD.test(word) && !word.split(/[[\](){}"'*!]+/).every((part) => PLAIN_WORD.test(part)))
+function namesServer (text) {
+  const plain = text.normalize('NFKC')
+  // Line breaks and tabs inside an address do not count for `fetch`.
+  return [plain, plain.replace(/[\t\r\n]/g, '')].some((one) => one.split(/[\s,;|]+/).some((word) => !isPlainWord(word) && !word.split(/[[\](){}"'*!<>=?&#~$^@]+/).every(isPlainWord)))
+}
+const isNumeric = (value) => typeof value === 'number' || (typeof value === 'string' && /^\s*\d+(?:\.\d+)?\s*$/.test(value.normalize('NFKC')))
 const isAddressName = (name) => ADDRESS_KEYS.has(name) || ADDRESS_KEY_PATTERN.test(name)
 /** The same of anything a setting can be, names inside it included. @param {unknown} value @param {unknown} [other] what stands in its place on the other side */
 const holdsServer = (value, other) => {
+  // A size stays a size. A text or nothing that turns into 1566824482 or 93.123 does not: `fetch` takes them for addresses.
+  if (isNumeric(value)) {
+    const number = Number(String(value).normalize('NFKC'))
+    return !isNumeric(other) && (number >= 2 ** 24 || (number >= 1 && !Number.isInteger(number)))
+  }
   if (typeof value === 'string') return namesServer(value)
-  if (typeof value === 'number') return typeof other !== 'number' && namesServer(String(value)) // a size stays a size, a text that turns into 1566824482 does not
   return !!value && typeof value === 'object' && Object.entries(value).some(([name, entry]) => namesServer(name) || (isAddressName(name) && isSet(entry)) || holdsServer(entry, other?.[name]))
 }
 /** In an extension's settings, whatever it calls them: what can name a server counts as an address under any name. */
