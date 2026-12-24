@@ -1010,6 +1010,11 @@ await check('a slow sync is no outage as long as lists keep coming, and is given
     assert.equal((await srv.syncDelta({ force: true })).ok, false)
     assert.equal(srv.getStatus().upstream.status, 'degraded')
   }, { syncIdleMs: 300 })
+  // One that has said everything is not waited for, also when something in between keeps the connection open.
+  await withUpstream((req, res) => { res.write(`${JSON.stringify({ type: 'ep', id: 7, ep: 1, mtimeMs: 5, payload: listOf('theirs') })}\n${doneLine(5, false)}\n`) }, async ({ srv }) => {
+    const { ok, synced } = await srv.syncDelta({ force: true })
+    assert.deepEqual({ ok, synced }, { ok: true, synced: 1 })
+  }, { syncIdleMs: 700 })
 })
 
 await check('a page of lists is sent as it is read, and no longer than someone takes it', async () => {

@@ -964,6 +964,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             hasMore = msg.hasMore === true
             const ns = Number(msg.nextSince) || 0
             if (ns > nextSince) nextSince = ns
+            break // it can leave the connection open
           }
         }
         if (dropped()) return { skipped: 'stopped', synced }
