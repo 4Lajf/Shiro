@@ -365,7 +365,7 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
     const destPath = join(dir, 'Ep01.mkv')
     let letGo
     const held = new Promise((resolve) => { letGo = resolve })
-    const client = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async () => { await held; return new Response('from torbox') } })
+    const client = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async () => { await held; return new Response('from torbox', { headers: { 'content-length': '11' } }) } })
     const patience = { retryMs: 1, stallMs: 60 }
     const cut = new TorBoxClient({ apiKey: 'tb-secret-key-123456', patience, fetchImpl: async () => new Response(new ReadableStream({ start (c) { c.enqueue(new Uint8Array(2)); c.close() } })) })
     await assert.rejects(cut.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, 'cut.mkv'), totalSize: 1000, streams: 1 }), /ended early/)
@@ -501,6 +501,8 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
             assert.deepEqual([gets, readFileSync(join(dir, name)).equals(small)], [1, true], name)
           }
         }
+        answer = (req, res) => { res.writeHead(200); res.end(req.method === 'HEAD' ? '' : small) }
+        await assert.rejects(get('unknown', { totalSize: 0 }), /how large/)
         answer = (req, res) => { res.writeHead(200, { 'content-length': 2060 }); res.end(req.method === 'HEAD' ? '' : small.subarray(0, 2060)) }
         assert.equal((await get('small-off', { totalSize: 2000 })).bytes, 2060, 'a small file can be further off')
         // Links that have run out: the parts share one new link, and one that stays refused is not asked for on and on.

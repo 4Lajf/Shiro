@@ -175,6 +175,7 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
         reader?.cancel().catch(() => {})
         request.abort() // what is left of the answer is not waited for
       }
+      if (to === Infinity && !isLost && !about) throw new Error('Nothing says how large the file is') // it may just have been cut
       if (to === Infinity && !isLost && fits(at)) break
       if (at < to) await tryLater(isLost ? why : 'it ended early')
     }
