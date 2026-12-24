@@ -1188,7 +1188,7 @@ await check('a page with a sign-in form is a refusal, not an outage', async () =
 })
 
 await check('a server lost after the first page or in the middle of one counts as down', async () => {
-  for (const cut of [() => { throw new Error('ECONNRESET') }, () => new Response(new ReadableStream({ start (c) { c.enqueue(new TextEncoder().encode(epLine(2, 2000) + '\n')); setTimeout(() => c.error(new Error('ECONNRESET')), 5) } }))]) {
+  for (const cut of [() => { throw new Error('ECONNRESET') }, () => new Response(epLine(2, 2000) + '\n{"type":"ep","bro'), () => new Response(epLine(2, 2000) + '\n'), () => new Response(new ReadableStream({ start (c) { c.enqueue(new TextEncoder().encode(epLine(2, 2000) + '\n')); setTimeout(() => c.error(new Error('ECONNRESET')), 5) } }))]) {
     await withUpstream(() => {}, async ({ srv }) => {
       assert.equal((await srv.syncDelta()).ok, false)
       const { upstream, deltaSync } = srv.getStatus()

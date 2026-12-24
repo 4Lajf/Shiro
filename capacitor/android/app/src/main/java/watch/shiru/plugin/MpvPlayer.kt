@@ -757,7 +757,7 @@ vec4 hook() {
         // - mediacodec-copy opens OMX decoders with surface=0x0 and crashes CodecLooper with SIGSEGV.
         // - zero-copy mediacodec with vo=gpu deadlocks MediaCodec_loop on pause/seek buffer drain.
         // Multi-threaded software decode avoids both OMX bugs while keeping pause/resume/seek instant.
-        if (isTelevisionDevice() && !Process.is64Bit()) return "no"
+        if (drawsStraightToScreen()) return "no"
         return if (isTelevisionDevice() || !Process.is64Bit()) "mediacodec" else "mediacodec-copy"
     }
 
@@ -962,7 +962,7 @@ vec4 hook() {
         player.setOptionString("sub-auto", "no")
         player.setOptionString("sub-ass-override", "no")
         player.setOptionString("sub-font", "Roboto Medium")
-        player.setOptionString("tone-mapping", "bt.2390")
+        if (!drawsStraightToScreen()) player.setOptionString("tone-mapping", "bt.2390")
         player.setOptionString("hdr-compute-peak", "no")
         player.setOptionString("deband", "no")
         player.setOptionString("cache", "yes")

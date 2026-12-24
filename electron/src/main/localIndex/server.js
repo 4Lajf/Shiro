@@ -1193,7 +1193,10 @@ export function createEmbeddedLocalIndexServer (opts) {
         } else if (hasMore) {
           throw new Error('Upstream delta did not advance')
         }
-        if (broken || !complete) throw new Error('Upstream delta was cut short')
+        if (broken || !complete) {
+          answered = false // also when the connection was closed without a word
+          throw new Error('Upstream delta was cut short')
+        }
         moreWaiting = hasMore
         if (!hasMore) break
         if (yieldMs > 0) await new Promise((r) => setTimeout(r, Math.min(yieldMs, 150)))
