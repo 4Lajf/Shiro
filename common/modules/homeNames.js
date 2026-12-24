@@ -11,7 +11,7 @@ export function isHomeHost (hostname) {
   if (name.includes(':')) return name === '::1' || /^(?:f[cd][\da-f]{2}|fe[89ab][\da-f]):/.test(name)
   const [, a, b] = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(name)?.map(Number) || []
   if (a !== undefined) return a === 10 || a === 127 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254)
-  return /^[a-z\d](?:[\w-]*[a-z\d])?$/.test(name) || OWN_NETWORK_NAME.test(name) || name.endsWith('.ts.net')
+  return /^[a-z\d](?:[\w-]*[a-z\d])?$/.test(name) || OWN_NETWORK_NAME.test(name) || /[a-z\d]\.ts\.net$/.test(name)
 }
 
 /**

@@ -405,6 +405,13 @@ export function privateAddressTexts (address) {
   }))]
 }
 
+/** The password before the server of an address, as it is written there and as it is meant. @param {string} address @returns {string[]} */
+function passwordsIn (address) {
+  const [, password] = /^\s*[a-z][\w+.-]*:\/\/[^/?#\s:@]*:([^/?#\s]*)@/i.exec(address) || []
+  if (!password) return []
+  try { return [...new Set([password, decodeURIComponent(password)])] } catch { return [password] }
+}
+
 /**
  * Every key and private address in the settings, word for word, for the log to cut out (logSecrets.js `rememberPrivate`).
  * @param {any} settings
@@ -420,6 +427,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
   }
   const walk = (value, path, key = '') => {
     if (typeof value === 'string') {
+      for (const one of passwordsIn(value)) add(one)
       if (isPrivateAddress(key, value) || hasOddPart(value)) addAddress(value)
       if (isGuessed(path.at(-1), extraSecretKeys, extensionAt(path))) for (const one of keysByLooks(value)) add(one)
       if (/^\s*https?:\/\//i.test(value)) for (const one of [...oddValues(value), ...queryKeys(value).filter((key) => !/^[a-z]{1,8}$/.test(key))]) add(one) // a short word would be cut out of everything
@@ -431,6 +439,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
       for (const [name, entry] of Object.entries(value)) {
         if (isExtensionList(path)) {
           if (shownExtension(name, true) !== name) addAddress(name.replace(/(\/\/[^/]+\/.+)\/[^/]*$/, '$1'))
+          for (const one of [...passwordsIn(name), ...queryKeys(name.replace(/\/[^/]*$/, ''))]) add(one)
           walk(entry, [...path, name])
         } else if (isSecretField(name, value, extraSecretKeys, extensionAt(path))) {
           // A user name can be any word; beside its field's name the rules hide it. So can what only may be a key (`titleKey: 'romaji'`).
