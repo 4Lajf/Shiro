@@ -13,6 +13,7 @@
  */
 import isPrivateAddress from '@rockinchaos/private-ip'
 import { parse as parseHostName } from 'tldts'
+import { OWN_NETWORK_NAME } from './homeNames.js'
 import { expectedInfoHashMagnet, resolveVerifiedTorrentStagePayload } from './seasonal/grab/torrentPayload.js'
 
 const FINGERPRINT = /[?&]xt=urn:btih:([0-9a-f]{40}|[a-z2-7]{32})(?=&|$)/i
@@ -28,8 +29,6 @@ function hex40 (fingerprint) {
   for (let i = 0; i < 160; i += 4) hex += parseInt(bits.slice(i, i + 4), 2).toString(16)
   return hex
 }
-
-const OWN_NETWORK_NAME = /(^|\.)(localhost|local|localdomain|internal|intranet|lan|home|corp|home\.arpa|fritz\.box)$/
 
 /**
  * Whether a host is this computer or sits on the viewer's own network: the loopback, private, link-local and other reserved

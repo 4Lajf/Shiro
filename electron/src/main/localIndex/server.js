@@ -20,6 +20,7 @@ import { createListStore, isPartOnly, isList, countReleases, resolutionOf, ANY }
 import { createUpstreamHealth, isRefusedAddress } from './upstreamHealth.js'
 import { silenceLimit, linesOf } from './streamLines.js'
 import { shownExtension } from '../../../../common/modules/urlSecrets.js'
+import { OWN_NETWORK_NAME } from '../../../../common/modules/homeNames.js'
 import { openSeedStore, importSeed, compactLegacySeed, cleanupOrphanedSeedTemps, purgeSeedDir, getDirectoryDiskBytes, normalizeSeedUrl, fetchSeedChecked } from './seedStore.js'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls, isTailscaleIPv4 } from './network.js'
 import { listenHttpServer, closeHttpServer } from '../lib/httpServer.js'
@@ -1237,7 +1238,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     let name = ''
     try { name = new URL(`http://${req?.headers?.host || 'localhost'}`).hostname.toLowerCase().replace(/\.$/, '') } catch { return true }
     const isAddress = name.startsWith('[') || /^\d+(?:\.\d+){3}$/.test(name)
-    return !isAddress && name.includes('.') && !/\.(?:localhost|local|lan|home|internal|home\.arpa|ts\.net)$/.test(name)
+    return !isAddress && name.includes('.') && !OWN_NETWORK_NAME.test(name) && !name.endsWith('.ts.net')
   }
 
   function requestOrigin (req) {
