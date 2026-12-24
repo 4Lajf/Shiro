@@ -107,11 +107,12 @@ export const PUBLIC_HOSTS = /^(?:(?:raw|gist)\.githubusercontent\.com|(?:gist\.)
 export function shownExtension (address, isEntry = false) {
   const shown = hideUrlPathKeys(hideQueryKeys(hideSignIn(address, ''), '(hidden)'))
   const [, server, host, path] = /^(https?:\/\/([^/?#]+))\/([^?#]*)/i.exec(shown) || []
+  if (hasKeyInServer(address)) return shownAddress(address)
   if (!host || !path || PUBLIC_HOSTS.test(host)) return shown
   const parts = path.split('/')
   const last = parts.pop()
   const isDeeper = parts.some(Boolean)
-  const isName = (isEntry && isDeeper) || (/\.\w{1,5}\W*$/.test(last) && !new RegExp(SECRET_WORD, 'i').test(last))
+  const isName = (isEntry && isDeeper) || (/\.\w{1,5}\W*$/.test(last) && !new RegExp(SECRET_WORD, 'i').test(last) && !isOddPart(last))
   if (!isName) return `${server}/(hidden)`
   return isDeeper ? `${server}/(hidden)/${last}` : hideOddValues(shown, '(hidden)')
 }
@@ -142,13 +143,37 @@ export function isMadeOfWords (text) {
 const LETTERS = '(?:[A-Z]{0,14}[a-z]{0,14}|(?:[A-Z][a-z]{2,14}){2,4})'
 const WORD = new RegExp(`^(?:\\d+|\\d{0,4}${LETTERS}|${LETTERS}\\d{0,4}|v\\d+[a-z]*\\d*|S\\d{1,2}(?:E\\d{1,4})?(?:v\\d)?)$`)
 
+/** What of a value is a key by its looks, whatever its field is called: several can stand in one ("key1, key2", "name:key"). Addresses have rules of their own. @param {string} value */
+export const keysByLooks = (value) => value.replace(/https?:\/\/[^\s"'<>#,;|]+/gi, ' ').split(/[^\w+/=.-]+/).filter((text) => {
+  if (!/^[\w+/=.-]{16,}$/.test(text) || /^[\da-f]{40}$/i.test(text) || isMadeOfWords(text)) return false // 40 hex digits are a torrent's public id
+  return looksLikeKey(text.replace(/[+/=.]/g, '_')) || (/^[a-z\d]+$/i.test(text) && (text.match(/[a-z](?=\d)|\d(?=[a-z])/gi) || []).length >= 3)
+})
+
+/** Whether the query of an address has what no word would look like, whatever it is called there (Newznab: `r=`). @param {string} text */
+export const hasOddValue = (text) => oddValues(text).some((value) => !isMadeOfWords(value) && !/^[\da-f]{40}$/i.test(value))
+
+/** Whether the name of a server is the key: `https://<key>.example.org/`. @param {string} text */
+export const hasKeyInServer = (text) => keysInServer(text).length > 0
+export const keysInServer = (text) => [...text.matchAll(/https?:\/\/(?:[^/?#\s@]*@)?([^/?#\s:]+)/gi)].flatMap(([, host]) => (PUBLIC_HOSTS.test(host) ? [] : host.split('.').flatMap(keysByLooks)))
+
+/**
+ * Whether a part of a path is what no word would look like. Before the ending of a file it takes more: names of files are odd at times.
+ * @param {string} part
+ */
+export function isOddPart (part) {
+  const [, name] = /^([\w-]{8,})(?:\.\w{1,5}){1,2}$/.exec(part) || []
+  if (name && (name.match(/[a-z](?=[A-Z\d])|[A-Z](?=\d)|\d(?=[A-Za-z])/g) || []).length < 3) return false
+  const text = name || part
+  return /^(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{6,}$/i.test(text) && !isMadeOfWords(text)
+}
+
 /**
  * Whether an address has a part that no word would look like (`https://a.example/rss/Kq7ZpW3x`), on a server not everyone reads from.
  * @param {string} value
  */
 export function hasOddPart (value) {
   const [, host, path] = /^\s*(?:https?:\/\/)?(?:[^/?#\s]*@)?([^/?#\s@]{1,253})\/([^?#\s]*)(?:[?#]\S*)?\s*$/i.exec(value) || []
-  return !!host && /.\../.test(host) && !PUBLIC_HOSTS.test(host) && path.split('/').some((part) => /^(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{6,}$/i.test(part) && !isMadeOfWords(part))
+  return !!host && /.\../.test(host) && !PUBLIC_HOSTS.test(host) && path.split('/').some(isOddPart)
 }
 
 /** @param {unknown} value */
@@ -191,5 +216,5 @@ export function addressHost (url) {
 export function shownAddress (address) {
   const scheme = /^\s*(https?):\/\/\S+\s*$/i.exec(String(address))?.[1]
   const host = scheme && addressHost(address)
-  return host ? `${scheme}://${host}/(hidden)` : '(hidden)'
+  return host && !hasKeyInServer(`${scheme}://${host}`) ? `${scheme}://${host}/(hidden)` : '(hidden)'
 }

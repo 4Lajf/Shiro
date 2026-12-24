@@ -562,6 +562,7 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
     'under a name of its own in the query': (one) => ({ feedUrl: `https://idx.example/rss?t=5070&i=1234&r=${one}` }),
     'under a known name in the query': (one) => ({ feedUrl: `https://idx.example/rss?apikey=${one}&t=5070` }),
     'in the path': (one) => ({ feedUrl: `https://idx.example/${one}/rss` }),
+    'as the name of a file': (one) => ({ feed: `https://idx.example/rss/${one}.xml` }),
     'before the server': (one) => ({ feedUrl: `https://me:${one}@idx.example/rss` }),
     'in a list': (one) => ({ feeds: [`https://idx.example/rss?r=${one}`, 'https://b.example/rss'] }),
     'beside its name': (one) => ({ header: `X-Api-Key: ${one}` }),
@@ -591,6 +592,47 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   const joined = { extensionsNew: { finder: { settings: { baseUrl: 'https://api.example.co', path: '/v1', apiKey: 'PLAIN' } } } }
   const keyAfter = (path) => keepLocalSecrets({ extensionsNew: { finder: { settings: { baseUrl: 'https://api.example.co', path } } } }, joined).extensionsNew.finder.settings.apiKey
   assert.deepEqual(['.com', '.com/x', '.evil', '/v2', '.json'].map(keyAfter), [undefined, undefined, undefined, 'PLAIN', 'PLAIN'])
+  // The same in the address an extension came from. Such an entry is left out as a whole, and only counted.
+  const addresses = {
+    'in the path': (one) => `https://priv.example/${one}/index.json`,
+    'as the name of a file': (one) => `https://priv.example/${one}.json`,
+    'as the name of a file deeper down': (one) => `https://priv.example/list/${one}.min.json`,
+    'under a name of its own': (one) => `https://priv.example/index.json?r=${one}`,
+    'under a known name': (one) => `https://priv.example/index.json?token=${one}`,
+    'before the server': (one) => `https://me:${one}@priv.example/index.json`,
+    'as the server': (one) => one.length >= 16 && `https://${one}.my.example/index.json`
+  }
+  for (const [place, make] of Object.entries(addresses)) {
+    for (const length of [10, 12, 16, 20, 23, 24, 32]) {
+      for (let n = 0; n < 40; n++) {
+        const one = key(length, place === 'as the server' ? letters.slice(26) : letters)
+        const address = make(one)
+        if (!address) continue
+        const all = { extensionsNew: { [`${address}/finder`]: { enabled: true, settings: {} } } }
+        const where = `${place}, ${length}: ${one}`
+        const backup = makeBackup(all)
+        assert.equal(JSON.stringify(backup).includes(one), false, `backup, ${where}`)
+        assert.equal(backup.keysLeftOut?.unnamed, 1, `said, ${where}`)
+        assert.equal(JSON.stringify(hideSecrets(all)).includes(one), false, `report, ${where}`)
+        assert.ok(privateTexts(all).some((text) => text.includes(one)), `log, ${where}`)
+        assert.equal(shownExtension(address).includes(one), false, `on the screen, ${where}`)
+      }
+    }
+  }
+  for (const address of ['https://my.example/sources.json', 'https://my.example/list/index.min.json', 'https://my.example/nyaa2mal.json', 'https://my.example/anime-list-v2.json', 'https://my.example/x/extension.json?lang=pl&v=2', 'https://raw.githubusercontent.com/a/b/main/k9Xp3Lm7Qa2W.json', 'gh:someone/else']) {
+    const all = { extensionsNew: { [`${address}/finder`]: { enabled: true, settings: {} } } }
+    assert.deepEqual(makeBackup(all), all, address)
+  }
+  // A whole address that is a secret is known to the log also with something else behind it, or nothing.
+  rememberPrivate(privateTexts({ extensionsNew: { finder: { settings: { webhookUrl: 'https://hooks.example/myshort?mode=fast' } } } }, new Map([['finder', new Map([['webhookUrl', true]])]])))
+  for (const behind of ['', '?a=1&mode=fast', '?mode=fast']) assert.equal(hideTokens(`POST https://hooks.example/myshort${behind} failed`).includes('myshort'), false, behind)
+  // From a TV, where the address of the index stands in the settings of the extension, to a device that has it behind an index of its own.
+  const [onTv, onPc] = ['https://idx.example/my-secret-key', 'http://127.0.0.1:8787/local'].map((indexUrl) => ({ extensionsNew: { finder: { settings: { indexUrl } } } }))
+  const fromTv = makeBackup(onTv)
+  const missingOn = (local, index) => missingKeys(keepLocalSecrets(fromTv, local), fromTv.keysLeftOut, null, index).extensions
+  assert.deepEqual([missingOn(onPc, { extensionKey: 'finder', remoteIndexUrl: 'https://idx.example/my-secret-key' }), missingOn(onPc, { extensionKey: 'finder' }), missingOn(onPc, { extensionKey: 'other', remoteIndexUrl: 'https://idx.example/x' }), missingOn({}, null), missingOn(onTv, null)], [[], ['finder'], ['finder'], ['finder'], []])
+  const withBoth = makeBackup({ extensionsNew: { finder: { settings: { indexUrl: 'https://idx.example/my-secret-key', apiKey: 'PLAIN' } } } })
+  assert.deepEqual(missingKeys(keepLocalSecrets(withBoth, onPc), withBoth.keysLeftOut, null, { extensionKey: 'finder', remoteIndexUrl: 'https://idx.example/x' }).extensions, ['finder'], 'its other key is still missing')
   // Words there are no keys.
   const plain = { extensionsNew: { finder: { settings: { a: 'https://b.example/rss?user=subsplease1&res=1080p&c=1_2', b: 'https://some-long-server-name.example.org/anime', c: `https://b.example/x?h=${'a1'.repeat(20)}`, d: 'https://list.example/?from=winter2026' } } } }
   assert.deepEqual(makeBackup(plain), plain)

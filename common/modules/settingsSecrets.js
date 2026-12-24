@@ -1,7 +1,7 @@
 import { hideTokens, hideByRules } from './logSecrets.js'
 import { isAddressName, isOwnAddressName, isAddressSetting, namesServer } from './serverNames.js'
 export { shownExtension } from './urlSecrets.js'
-import { PUBLIC_HOSTS, hasOddPart, oddValues, queryKeys, hideOddValues, shownExtension, hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG, looksLikeKey, isMadeOfWords } from './urlSecrets.js'
+import { PUBLIC_HOSTS, addressHost, hasOddPart, hasOddValue, hasKeyInServer, keysInServer, keysByLooks, oddValues, queryKeys, hideOddValues, shownExtension, hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG, looksLikeKey, isMadeOfWords } from './urlSecrets.js'
 
 /**
  * Passwords and keys kept inside the settings object: the Usenet provider's sign-in, the download client's key and user
@@ -34,19 +34,6 @@ const isPrivateSetting = (key, value, ofExtension) => isPrivateAddress(key, valu
 const isSecretPair = (value) => (Array.isArray(value)
   ? value.length === 2 && typeof value[0] === 'string' && isSecretKey(value[0].trim()) && isSet(value[1])
   : isSet(value.value) && [value.name, value.key, value.id, value.header].some((name) => typeof name === 'string' && isSecretKey(name.trim())))
-
-/** What of a value is a key by its looks, whatever its field is called: several can stand in one ("key1, key2", "name:key"). Addresses have rules of their own. @param {string} value */
-const keysByLooks = (value) => value.replace(/https?:\/\/[^\s"'<>#,;|]+/gi, ' ').split(/[^\w+/=.-]+/).filter((text) => {
-  if (!/^[\w+/=.-]{16,}$/.test(text) || /^[\da-f]{40}$/i.test(text) || isMadeOfWords(text)) return false // 40 hex digits are a torrent's public id
-  return looksLikeKey(text.replace(/[+/=.]/g, '_')) || (/^[a-z\d]+$/i.test(text) && (text.match(/[a-z](?=\d)|\d(?=[a-z])/gi) || []).length >= 3)
-})
-
-/** Whether the query of an address has what no word would look like, whatever it is called there (Newznab: `r=`). @param {string} text */
-const hasOddValue = (text) => oddValues(text).some((value) => !isMadeOfWords(value) && !/^[\da-f]{40}$/i.test(value))
-
-/** Whether the name of a server is the key: `https://<key>.example.org/`. @param {string} text */
-const hasKeyInServer = (text) => keysInServer(text).length > 0
-const keysInServer = (text) => [...text.matchAll(/https?:\/\/(?:[^/?#\s@]*@)?([^/?#\s:]+)/gi)].flatMap(([, host]) => (PUBLIC_HOSTS.test(host) ? [] : host.split('.').flatMap(keysByLooks)))
 
 /** A key written into a text beside its name, such as a request header (`X-Api-Key: ...`). Addresses have rules of their own. @param {string} text */
 function hasTokenInText (text) {
@@ -122,6 +109,7 @@ const shownName = (name) => hideUrlPathKeys(scrubUrlText(name, '(hidden)'))
 // The id of a gist an extension came from is how the viewer's own backup finds it again. Reports and logs still hide it.
 const GIST_ID = /^(https:\/\/gist\.github(?:usercontent)?\.com\/(?:[\w-]+\/)?)[0-9a-f]{32}(?=\/|$)/i
 const withoutGistId = (value) => (typeof value === 'string' ? value.replace(GIST_ID, '$1gist') : value)
+const isPublic = (address) => PUBLIC_HOSTS.test(addressHost(address))
 const isPrivateName = (name) => {
   const rest = withoutGistId(name)
   return shownName(rest) !== rest
@@ -133,7 +121,7 @@ const isPrivateName = (name) => {
  * @param {string} name
  * @param {string[]} path
  */
-const isLeftOut = (name, path) => isPrivateName(name) || (isExtensionList(path) && ((isSecretKey(name) && shownExtension(name, true) !== name) || hasOddPart(withoutGistId(name))))
+const isLeftOut = (name, path) => isPrivateName(name) || (isExtensionList(path) && ((isSecretKey(name) && shownExtension(name, true) !== name) || hasOddPart(withoutGistId(name)) || hasKeyInServer(name) || (hasOddValue(name) && !isPublic(name))))
 
 /**
  * @param {((name: string) => string) | null} showName an extension is filed under the address it came from, and that address can
@@ -155,7 +143,7 @@ function copy (value, onSecret, onText, extraSecretKeys = null, showName = null,
       for (let n = 2; showName && Object.hasOwn(out, name); n++) name = `${shown} (${n})`
       if (showName) out[name] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
     } else if (!isExtension && isSecretField(key, value, extraSecretKeys, extKey)) onSecret(out, key, entry, false)
-    else if (!(path.length === 0 && key === 'customCSS') && isPrivateSetting(key, showName ? entry : withoutGistId(entry), isGuessed(key, extraSecretKeys, extKey))) onSecret(out, key, entry, !(typeof entry === 'string' && hasKeyInServer(entry)))
+    else if (!(path.length === 0 && key === 'customCSS') && isPrivateSetting(key, showName ? entry : withoutGistId(entry), isGuessed(key, extraSecretKeys, extKey))) onSecret(out, key, entry, true)
     else out[key] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
   }
   return out
@@ -170,7 +158,7 @@ export function hideSecrets (settings, extraSecretKeys = null) {
     settings,
     // Of a private address the server stays readable; a field that is a secret by name shows nothing at all.
     (out, key, entry, isAddress) => { out[key] = isAddress ? shownAddress(entry) : (isSet(entry) ? '(hidden)' : entry) },
-    (text) => hideTokens(hideOddValues(shownName(text), '(hidden)')),
+    (text) => (hasOddPart(text) ? shownAddress(text) : hideTokens(hideOddValues(shownName(text), '(hidden)'))),
     extraSecretKeys,
     shownName
   )
@@ -208,14 +196,19 @@ export function withoutOwnIndex (settings) {
 export function makeBackup (settings, extraSecretKeys = null, index = null) {
   if (!isPlainObject(settings)) return {}
   const carried = withoutOwnIndex(settings)
-  const extensions = Object.entries(carried.extensionsNew || {}).filter(([name, entry]) => keysIn(entry?.settings, extraSecretKeys, name).length).map(([name]) => name)
   const backup = withoutSecrets(carried, extraSecretKeys)
+  const withKeys = Object.entries(carried.extensionsNew || {}).filter(([name, entry]) => Object.hasOwn(backup.extensionsNew, name) && keysIn(entry?.settings, extraSecretKeys, name).length)
+  // Where the address of the index is all there is, a device can have that behind an index of its own.
+  const behind = index?.remoteIndexUrl && Object.hasOwn(backup.extensionsNew || {}, index.extensionKey)
+    ? index.extensionKey
+    : withKeys.find(([name, { settings }]) => !keysIn(Object.fromEntries(Object.entries(settings).filter(([key, value]) => !isIndexAddress(key, value))), extraSecretKeys, name).length)?.[0]
+  const extensions = withKeys.map(([name]) => name).filter((name) => name !== behind || index?.remoteIndexUrl)
   for (const key of DEVICE_LOCAL_SETTINGS_KEYS) delete backup[key]
-  const keysLeftOut = { extensions: extensions.filter((name) => Object.hasOwn(backup.extensionsNew || {}, name)), usenet: keysIn(settings?.seasonal?.usenet, null, null).length > 0, app: Object.keys(settings || {}).filter((key) => isSecretKey(key) && isSet(settings[key])) }
+  const keysLeftOut = { extensions, usenet: keysIn(settings?.seasonal?.usenet, null, null).length > 0, app: Object.keys(settings || {}).filter((key) => isSecretKey(key) && isSet(settings[key])) }
   // An extension whose own address is a key cannot be named there: only how many there are is said.
   const unnamed = Object.keys(settings.extensionsNew || {}).filter((name) => isLeftOut(name, ['extensionsNew'])).length
   if (unnamed) keysLeftOut.unnamed = unnamed
-  if (index?.remoteIndexUrl && Object.hasOwn(backup.extensionsNew || {}, index.extensionKey)) keysLeftOut.index = index.extensionKey
+  if (behind) keysLeftOut.index = behind
   // Feeds and trackers stay, but for the keys in their query: as they stand in the backup, so that one without its key is known again.
   const [feeds, trackers] = [settings.rssFeedsNew, settings.trackers].map((list) => [...ownKeyedTexts(list).keys()])
   if (feeds.length) keysLeftOut.feeds = feeds
@@ -228,14 +221,15 @@ export function makeBackup (settings, extraSecretKeys = null, index = null) {
  * @param {any} merged
  * @param {any} keysLeftOut what the backup says of it, if anything
  * @param {any} [extraSecretKeys]
- * @param {{ remoteIndexUrl?: string } | null} [index] the index of this device
+ * @param {{ extensionKey?: string, remoteIndexUrl?: string } | null} [index] the index of this device
  */
 export function missingKeys (merged, keysLeftOut, extraSecretKeys = null, index = null) {
+  const foreign = withoutOwnIndex(merged) // the index of this very device is no key
   const names = Array.isArray(keysLeftOut?.extensions) ? keysLeftOut.extensions.filter((name) => typeof name === 'string') : []
   return {
     extensions: [...new Set([
-      ...names.filter((name) => Object.hasOwn(merged?.extensionsNew || {}, name) && !keysIn(merged.extensionsNew[name]?.settings, extraSecretKeys, name).length),
-      ...(typeof keysLeftOut?.index === 'string' && !index?.remoteIndexUrl && Object.hasOwn(merged?.extensionsNew || {}, keysLeftOut.index) && !Object.entries(merged.extensionsNew[keysLeftOut.index]?.settings || {}).some(([key, value]) => isIndexAddress(key, value)) ? [keysLeftOut.index] : [])
+      ...names.filter((name) => Object.hasOwn(merged?.extensionsNew || {}, name) && !keysIn(foreign.extensionsNew[name]?.settings, extraSecretKeys, name).length),
+      ...(typeof keysLeftOut?.index === 'string' && !(index?.remoteIndexUrl && (index.extensionKey ?? keysLeftOut.index) === keysLeftOut.index) && Object.hasOwn(merged?.extensionsNew || {}, keysLeftOut.index) && !Object.entries(foreign.extensionsNew[keysLeftOut.index]?.settings || {}).some(([key, value]) => isIndexAddress(key, value)) ? [keysLeftOut.index] : [])
     ])],
     unnamed: Math.max(0, (Number(keysLeftOut?.unnamed) || 0) - Object.keys(merged?.extensionsNew || {}).filter((name) => isLeftOut(name, ['extensionsNew'])).length),
     usenet: keysLeftOut?.usenet === true && !keysIn(merged?.seasonal?.usenet, null, null).length,
@@ -456,10 +450,15 @@ function passwordsIn (address) {
 export function privateTexts (settings, extraSecretKeys = null) {
   const found = new Set()
   const add = (text) => { if (text.length >= 6) found.add(text) }
+  const isAddress = (value) => /^\s*https?:\/\//i.test(String(value))
   const addAddress = (address) => { for (const one of privateAddressTexts(address)) add(one) }
   const addAll = (value) => {
     if (typeof value === 'string' || typeof value === 'number') {
       add(String(value).trim())
+      if (isAddress(value)) { // it can be asked for with something else behind it
+        addAddress(value)
+        for (const one of [...oddValues(value), ...queryKeys(value)]) add(one)
+      }
       // What is only a part of it is the key: "Bearer <key>", "uid=5; pass=<key>", "name:<key>".
       for (const part of String(value).split(/[\s;,:=]+/)) if (/^(?=.*\d)(?=.*[a-z])\S{8,}$/i.test(part)) add(part)
       for (const one of keysByLooks(String(value))) add(one)
@@ -482,7 +481,8 @@ export function privateTexts (settings, extraSecretKeys = null) {
       for (const [name, entry] of Object.entries(value)) {
         if (isExtensionList(path)) {
           if (shownExtension(name, true) !== name) addAddress(name.replace(/(\/\/[^/]+\/.+)\/[^/]*$/, '$1'))
-          for (const one of [...passwordsIn(name), ...queryKeys(name.replace(/\/[^/]*$/, ''))]) add(one)
+          const address = name.replace(/\/[^/]*$/, '')
+          for (const one of [...passwordsIn(name), ...queryKeys(address), ...keysInServer(name), ...(isPublic(name) ? [] : oddValues(address))]) add(one)
           walk(entry, [...path, name])
         } else if (isSecretField(name, value, extraSecretKeys, extensionAt(path))) {
           // A user name can be any word; beside its field's name the rules hide it. So can what only may be a key (`titleKey: 'romaji'`).
