@@ -71,13 +71,16 @@ function looksLikeKey (segment) {
  * @param {string} [put] what stands in place of the key
  */
 export function hideUrlPathKeys (text, put = '(hidden)') {
-  return text.replace(HOST_KEY, `$1${put}`).replace(LINK, (url) => url.replace(PASSKEY, `$1${put}`).replace(SEGMENT, (all, slash, segment) => (looksLikeKey(segment) ? slash + put : all)))
+  return text.replace(HOST_KEY, `$1${put}`).replace(LINK, (url) => /^https?:\/\/s\d\.anilist\.co\//i.test(url) ? url : url.replace(PASSKEY, `$1${put}`).replace(SEGMENT, (all, slash, segment) => (looksLikeKey(segment) ? slash + put : all)))
 }
 
 /** The part of a field's name that says it holds a password or key: one list for the settings and the log. For use inside a RegExp. */
 export const SECRET_WORD = '(?:token|secret|passkey|passw|passphrase|torrent_pass|code_verifier|pair(?:ing)?[-_]?code|pwd|cookie|authorization|credential|' + NAMED_KEY + '[-_]?key)'
 /** Names that say so only when they are the whole name. */
 export const SECRET_WHOLE_WORD = '(?:pass|auth|pin|x-(?:[\\w-]{0,40}-)?(?:auth|key))'
+
+/** Whether an address has a part that no word would look like (`/rss/Kq7ZpW3x`). @param {string} value */
+export const hasOddPart = (value) => /^\s*https?:\/\/[^/?#\s]+\/(?:[^?#\s]*\/)?(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{6,}(?:[/?#]|\s*$)/i.test(value)
 
 /** Servers anyone can read from: nothing in an address there is a key by itself. */
 export const PUBLIC_HOSTS = /^(?:(?:raw|gist)\.githubusercontent\.com|(?:gist\.)?github\.com|gitlab\.com|codeberg\.org|cdn\.jsdelivr\.net|esm\.sh|unpkg\.com)$/i
@@ -121,7 +124,9 @@ export function isPrivateAddress (key, value) {
 
 /** Whether it is the address of an index with anything behind the server. @param {string} key @param {unknown} value */
 export function isIndexAddress (key, value) {
-  return INDEX_ADDRESS.test(key) && /^https?:\/\/[^/?#]+\/[^/?#]/i.test(String(value ?? '').trim())
+  const [, host] = /^https?:\/\/([^/?#]+)\/[^/?#]/i.exec(String(value ?? '').trim()) || []
+  // `sourcesUrl` is where an extension finds its index: on a server of someone's own it is as private.
+  return !!host && (INDEX_ADDRESS.test(key) || (/^sources?url$/i.test(key) && !PUBLIC_HOSTS.test(host)))
 }
 
 /** Whether an address shows a key wherever it is: in its path, its query or before the server. @param {string} key @param {unknown} value */

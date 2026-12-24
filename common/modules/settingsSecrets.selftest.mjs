@@ -336,7 +336,8 @@ assert.equal(mixed.token, '(hidden)', 'a field that is a secret by name shows no
 assert.equal(/PASS-word|QUERY-key/.test(mixed.indexUrl) || mixed.indexUrl.includes(KEY), false, mixed.indexUrl)
 const indexBackup = withoutSecrets(withIndex)
 assert.equal(JSON.stringify(indexBackup).includes(KEY), false)
-assert.equal(indexBackup.extensionsNew.finder.settings.sourcesUrl, 'https://files.example/api/filesystem/qkW71xWE/sources.json')
+assert.equal(indexBackup.extensionsNew.finder.settings.sourcesUrl, undefined, 'where the index is found is as private')
+assert.equal(withoutSecrets({ extensionsNew: { finder: { settings: { sourcesUrl: 'https://raw.githubusercontent.com/a/b/main/sources.json' } } } }).extensionsNew.finder.settings.sourcesUrl, 'https://raw.githubusercontent.com/a/b/main/sources.json')
 assert.deepEqual(indexBackup.trackers, withIndex.trackers, 'the viewer\'s own tracker list stays usable in their backup')
 const back = keepLocalSecrets(indexBackup, withIndex)
 assert.equal(back.extensionsNew.finder.settings.indexUrl, privateUrl, 'the device keeps its own address')
@@ -368,6 +369,7 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
       'gh:someone/else/finder': { settings: { webhook: 'plain text' } }
     }
   }
+  assert.deepEqual(privateTexts({ rssFeedsNew: [['A', 'https://t.example/rss/Kq7ZpW3x'], ['B', 'https://subsplease.example/rss']], extensionsNew: { finder: { settings: { hook: 'https://hooks.example/a1B2c3D4e5F6g7' } } } }), ['https://t.example/rss/Kq7ZpW3x', 'https://hooks.example/a1B2c3D4e5F6g7'])
   const texts = privateTexts(own)
   assert.deepEqual(texts.sort(), ['horse"battery', 'https://index.example/short', 'https://my.example:8443/word', 'otherword', 'plainword', 'https://second.example/tiny', 'https://t.example/a1b2c3d4e5f6a7b8c9d0e1f2/announce'].sort())
   rememberPrivate(texts)

@@ -112,4 +112,12 @@ for (const odd of ['DZIEŃ\u00a0DOBRY!', 'MOŻE BYĆ\u00a0GORZEJ!', 'TO PAŃŚKI
 
 for (const line of ['Et træ og et knæ.', 'I læ.', 'FRØ OG TRÆ']) assert.equal(decodeSubtitleBytes(encode(srt(line), 'windows-1252')), srt(line), line)
 
+// A damaged file with one endless run of such bytes takes no longer than reading it does.
+for (const byte of [0xb3, 0xe6, 0xd3, 0x80, 0xc5]) {
+  const damagedFile = new Uint8Array(4_000_000).fill(byte)
+  const from = performance.now()
+  decodeSubtitleBytes(damagedFile)
+  assert.ok(performance.now() - from < 3000, `${byte}: ${Math.round(performance.now() - from)} ms`)
+}
+
 console.log('subtitleEncoding selftest passed')

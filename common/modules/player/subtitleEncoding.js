@@ -29,7 +29,7 @@ export function decodeSubtitleBytes (input) {
   const names = 'ąćęłńóśźż'
   // Which of these letters follow each other in Polish words.
   const pairs = 'żó żą żę łą łę łó ół ęł ął ńś óż óź óś óć ęż ęź ęś ęć ść źć źń śń żń śł źł żł łć łż ąż ąź ąś ąć'.split(' ')
-  const isPolishRun = (from, to) => alphabets.some(({ small, large, open, close }) => {
+  const isPolishRun = (from, to) => to - from < 24 && alphabets.some(({ small, large, open, close }) => {
     const at = (i) => String.fromCharCode(bytes[i] || 0)
     const before = at(from - 2) === '\\' ? '' : at(from - 1) // the N of an .ass line break is no letter
     let word = ''

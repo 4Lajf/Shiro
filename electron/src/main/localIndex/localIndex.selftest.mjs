@@ -1442,6 +1442,39 @@ await check('a server without sync that refused for a while is known again witho
   })
 })
 
+await check('while the server is at work on a list, the one from here is shown', async () => {
+  await withUpstream((req, res) => {
+    const steps = setInterval(() => res.write('{"type":"progress","progress":0.2}\n'), 50)
+    res.on('close', () => clearInterval(steps))
+    setTimeout(() => res.end(`${JSON.stringify({ type: 'done', list: { sections: { ...listOf('theirs').sections, batch: null }, builtAt: new Date().toISOString() } })}\n`), 500)
+  }, async ({ srv, base }) => {
+    srv.writeCached(7, 1, listOf('ours', new Date(Date.now() - 86400_000).toISOString()), { fromUpstream: true })
+    const lines = (await askRank(base, '/rank/stream', '1080')).trim().split('\n').map((line) => JSON.parse(line)).filter((line) => line.type !== 'progress')
+    assert.deepEqual(lines.map((line) => [line.type, line.stale === true, line.list.sections.recommended[0].title]), [['partial', true, 'ours'], ['done', false, 'theirs']])
+    assert.equal('batch' in lines[1].list.sections, false)
+  }, { streamFirstMs: 150 })
+})
+
+await check('a page from the network in place of an answer does not make a known address a refused one', async () => {
+  let later = 0
+  let portal = false
+  await withUpstream((req, res) => {
+    res.setHeader('content-type', portal ? 'text/html' : 'application/json')
+    res.end(portal ? '<form>Room number</form>' : JSON.stringify(listOf('theirs')))
+  }, async ({ srv, base }) => {
+    await (await fetch(`${base}/anime/anilist/7/1.rank.json`)).text()
+    portal = true
+    for (let i = 0; i < 4; i++) {
+      await (await fetch(`${base}/anime/anilist/7/2.rank.json?cachedOnly=1`)).text()
+      assert.equal(srv.getStatus().upstream.status, 'degraded')
+      later += 2 * 60_000
+    }
+    portal = false
+    await (await fetch(`${base}/anime/anilist/7/2.rank.json`)).text()
+    assert.equal(srv.getStatus().upstream.status, 'ok')
+  }, { nowFn: () => Date.now() + later })
+})
+
 await check('what a server sends that is no list goes nowhere', async () => {
   const bad = [{ sections: { recommended: 'x' } }, { sections: { recommended: [null] } }, { sections: [] }, { sections: 'x' }, null]
   let list = null

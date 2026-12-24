@@ -1,6 +1,6 @@
 import { hideTokens, hideByRules } from './logSecrets.js'
 export { shownExtension } from './urlSecrets.js'
-import { PUBLIC_HOSTS, shownExtension, hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD } from './urlSecrets.js'
+import { PUBLIC_HOSTS, hasOddPart, shownExtension, hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD } from './urlSecrets.js'
 
 /**
  * Passwords and keys kept inside the settings object: the Usenet provider's sign-in, the download client's key and user
@@ -377,7 +377,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
   }
   const walk = (value, path, key = '') => {
     if (typeof value === 'string') {
-      if (isIndexAddress(key, value) || isPrivateAddress(key, value)) addAddress(value)
+      if (isPrivateAddress(key, value) || hasOddPart(value)) addAddress(value)
     } else if (Array.isArray(value)) {
       if (extensionAt(path) && isSecretPair(value)) addAll(value[1])
       else for (const entry of value) walk(entry, path, key)

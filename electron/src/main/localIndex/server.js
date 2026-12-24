@@ -375,9 +375,15 @@ export function createEmbeddedLocalIndexServer (opts) {
     return hasActiveUpstream() && !isDownForLong() && (upstreamStatus !== 'refused' || nowFn() - knownAddress().refusedSince < REFUSAL_GRACE_MS)
   }
 
-  function markUpstreamRefused (asked) {
+  /** @param {Response} res the answer it was refused with */
+  function markUpstreamRefused (asked, res) {
     if (asked !== upstreamUrl) return { ok: false, degraded: true } // the answer of an address no longer in use
     const address = knownAddress()
+    // A page in place of an answer, from an address that has worked: the network asks for a sign-in (a hotel, a train), not the server.
+    if (address.worked && res?.ok) {
+      markUpstreamDown(asked)
+      return { ok: false, degraded: true }
+    }
     const again = address.refusedSince > 0 && nowFn() - address.refusedSince >= upstreamCooldownMs
     if (!address.refusedSince) {
       address.refusedSince = nowFn()
@@ -603,9 +609,13 @@ export function createEmbeddedLocalIndexServer (opts) {
     return null
   }
 
-  /** What the private server sends is only used and passed on when it has the shape of a list. */
-  const isList = (list) => !!list?.sections && typeof list.sections === 'object' && !Array.isArray(list.sections) &&
-    Object.values(list.sections).every((section) => Array.isArray(section) && section.every((release) => !!release && typeof release === 'object'))
+  /** What the private server sends is only used and passed on when it has the shape of a list. A section it names but leaves empty is dropped. */
+  function isList (list) {
+    if (!list?.sections || typeof list.sections !== 'object' || Array.isArray(list.sections)) return false
+    for (const [name, section] of Object.entries(list.sections)) if (section == null) delete list.sections[name]
+    const sections = Object.values(list.sections)
+    return sections.length > 0 && sections.every((section) => Array.isArray(section) && section.every((release) => !!release && typeof release === 'object'))
+  }
 
   const countReleases = (payload) => Object.entries(payload?.sections || {}).reduce((sum, [name, list]) => sum + (name !== 'raw' && Array.isArray(list) ? list.length : 0), 0)
 
@@ -1046,7 +1056,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         headers: { accept: 'application/json' },
         signal: AbortSignal.timeout(upstreamTimeoutMs)
       })
-      if (isRefusedAddress(res)) return markUpstreamRefused(asked)
+      if (isRefusedAddress(res)) return markUpstreamRefused(asked, res)
       if (res.ok) {
         const body = await res.json()
         if (isList(body)) {
@@ -1088,7 +1098,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         body: JSON.stringify({ anilistId: id, episode: ep, prefs: { resolution: resolution === ANY ? '' : resolution }, mediaStatus }),
         signal: AbortSignal.timeout(timeoutMs)
       })
-      if (isRefusedAddress(res)) return markUpstreamRefused(asked)
+      if (isRefusedAddress(res)) return markUpstreamRefused(asked, res)
       if (res.ok) {
         const body = await res.json()
         if (isList(body)) {
@@ -1168,7 +1178,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             noSync = !isRefusedAddress(list) && (list.status === 404 || (list.ok && isList(await list.json().catch(() => null))))
           }
           if (isRefusedAddress(res) && !noSync) {
-            markUpstreamRefused(asked)
+            markUpstreamRefused(asked, res)
             throw new Error(upstreamStatus === 'refused' ? 'The index server did not accept this address' : `Upstream delta HTTP ${res.status}`)
           }
           if (res.status === 404) {
@@ -1607,6 +1617,10 @@ export function createEmbeddedLocalIndexServer (opts) {
           const limit = new AbortController()
           let timer = null
           let heard = false
+          // A server can be at work for long: whoever waits sees the list from here meanwhile.
+          const showOwn = localForTimeout && !fresh
+            ? setTimeout(() => { if (!shown) writeLine({ type: 'partial', list: { ...JSON.parse(localForTimeout.json), _swrStale: true }, stale: true }) }, streamFirstMs)
+            : null
           const waitFor = (ms) => {
             clearTimeout(timer)
             timer = setTimeout(() => limit.abort(), Math.max(0, Math.min(ms, until - Date.now())))
@@ -1669,7 +1683,7 @@ export function createEmbeddedLocalIndexServer (opts) {
               if (endWithShown()) return
               if (!gaveUp) markUpstreamDown(asked) // it broke off before the list was there
             } else if (isRefusedAddress(upRes)) {
-              markUpstreamRefused(asked)
+              markUpstreamRefused(asked, upRes)
             } else if (upRes.status >= 500 || upRes.status === 429) {
               markUpstreamDown(asked)
             }
@@ -1679,6 +1693,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             if (!(heard && limit.signal.aborted)) markUpstreamDown(asked) // one that is slow but at work is not down
           } finally {
             clearTimeout(timer)
+            clearTimeout(showOwn)
           }
         }
         if (!fresh) {
