@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
 import { askForFilters } from './pictureFilters.js'
 
-for (const [errors, asked, answer] of [[0, 1, 'filters'], [1, 2, 'filters'], [9, 2, null]]) {
+const filters = { ok: true, supported: true }
+const none = { ok: false, supported: false }
+const closing = { ok: false, error: 'Player shutting down' }
+for (const [answers, asked, answer] of [[[filters], 1, filters], [[none], 1, none], [[null, filters], 2, filters], [[closing, filters], 2, filters], [[null, null], 2, null], [[closing, closing], 2, null]]) {
   let count = 0
-  assert.equal(await askForFilters(async () => { if (count++ < errors) throw new Error('busy'); return 'filters' }, 1), answer)
+  assert.equal(await askForFilters(async () => { const one = answers[count++]; if (!one) throw new Error('busy'); return one }, 1), answer)
   assert.equal(count, asked)
 }
 
