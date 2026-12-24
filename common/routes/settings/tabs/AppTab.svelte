@@ -321,7 +321,7 @@
 
 <h4 class='mb-10 font-weight-bold'>Reset</h4>
 
-<SettingCard title='Settings backup' description='Passwords and keys are left out of backups, importing keeps the ones on this device, and resetting to defaults keeps your downloads, offline sync queue, and paired media server connection.'>
+<SettingCard title='Settings backup' description='Passwords, keys and private addresses are left out of backups, importing keeps the ones on this device, and resetting to defaults keeps your downloads, offline sync queue, and paired media server connection.'>
   <div class='d-inline-flex flex-column' style='gap: 0.5rem;'>
     {#if !SUPPORTS.isTV}
       <input type='file' accept='.json,application/json' class='d-none' bind:this={settingsFileInput} on:change={importSettingsFile} />

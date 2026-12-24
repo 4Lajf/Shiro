@@ -121,8 +121,10 @@ export const hideOddValues = (address, put) => address.replace(ODD_VALUE, `$1${p
  * @param {string} value
  */
 export function hasOddPart (value) {
+  // Words with a number or a version are none: "anime2026", "v1beta2", "season-2", "1080p".
+  const isWords = (part) => part.split(/[-_]+/).every((one) => /^(?:[A-Z]?[a-z]*\d{0,4}|[A-Z]+\d{0,4}|\d+|v\d+[a-z]*\d*|\d{1,4}[a-z]{1,4})$/.test(one))
   const [, host, path] = /^\s*(?:https?:\/\/)?([^/?#\s@]+\.[^/?#\s]+)\/([^?#\s]*)(?:[?#]\S*)?\s*$/i.exec(value) || []
-  return !!host && !PUBLIC_HOSTS.test(host) && path.split('/').some((part) => /^(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{6,}$/i.test(part))
+  return !!host && !PUBLIC_HOSTS.test(host) && path.split('/').some((part) => /^(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{6,}$/i.test(part) && !isWords(part))
 }
 
 /** @param {unknown} value */

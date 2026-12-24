@@ -424,6 +424,8 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   const said = collectExtensionSecretKeys({ finder: { settings: [{ key: 'titleKey', type: 'dropdown' }, { key: 'providerKey', type: 'multiselect' }, { key: 'token', type: 'text' }, { key: 'typedKey', type: 'text' }] } })
   assert.deepEqual(withoutSecrets(choices, said).extensionsNew.finder.settings, { titleKey: 'romaji', providerKey: ['nyaa'] })
   assert.deepEqual(privateTexts(choices, said), ['PLAIN-1'], 'a plain word is not cut out of the whole log')
+  const plain = { extensionsNew: { finder: { settings: { a: 'https://api.example.org/anime2026/rss', b: 'https://nyaa.si/user/subsplease1', c: 'https://api.example.org/v1beta2', d: 'https://a.example/season-2/1080p' } } } }
+  assert.deepEqual(withoutSecrets(plain), plain, 'an address of words is kept')
   // The key of such an address by itself, without the server beside it. Words of a path are no key.
   rememberPrivate(['https://alone.example/k3Yq8Zt1WmP0aB7cD4eF/anime-extensions', 'https://alone.example/abcdefghIJKLMNOPqrst'])
   for (const line of ['GET /k3Yq8Zt1WmP0aB7cD4eF/rank/stream 502', 'got k3Yq8Zt1WmP0aB7cD4eF', JSON.stringify({ hostname: 'x', path: '/k3Yq8Zt1WmP0aB7cD4eF/rank' }), 'GET /abcdefghIJKLMNOPqrst/rank']) assert.ok(!/k3Yq8|IJKLM/.test(hideTokens(line)), line)
