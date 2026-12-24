@@ -656,6 +656,10 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.deepEqual([missingOn(onPc, { extensionKey: 'finder', remoteIndexUrl: 'https://idx.example/my-secret-key' }), missingOn(onPc, { extensionKey: 'finder' }), missingOn(onPc, { extensionKey: 'other', remoteIndexUrl: 'https://idx.example/x' }), missingOn({}, null), missingOn(onTv, null)], [[], ['finder'], ['finder'], ['finder'], []])
   const withBoth = makeBackup({ extensionsNew: { finder: { settings: { indexUrl: 'https://idx.example/my-secret-key', apiKey: 'PLAIN' } } } })
   assert.deepEqual(missingKeys(keepLocalSecrets(withBoth, onPc), withBoth.keysLeftOut, null, { extensionKey: 'finder', remoteIndexUrl: 'https://idx.example/x' }).extensions, ['finder'], 'its other key is still missing')
+  // A key without a digit beside its name, as a cookie has it.
+  rememberPrivate(privateTexts({ extensionsNew: { finder: { settings: { cookie: 'uid=5; pass=QwErTyUiOpAsDfGhJkLzXcVb; lang=portuguese; kind=SubsPleaseReleases' } } } }))
+  assert.equal(hideTokens('failed for QwErTyUiOpAsDfGhJkLzXcVb').includes('QwErTy'), false)
+  assert.equal(hideTokens('looked for portuguese SubsPleaseReleases'), 'looked for portuguese SubsPleaseReleases')
   // Words there are no keys.
   const plain = { extensionsNew: { finder: { settings: { a: 'https://b.example/rss?user=subsplease1&res=1080p&c=1_2', b: 'https://some-long-server-name.example.org/anime', c: `https://b.example/x?h=${'a1'.repeat(20)}`, d: 'https://list.example/?from=winter2026' } } } }
   assert.deepEqual(makeBackup(plain), plain)
