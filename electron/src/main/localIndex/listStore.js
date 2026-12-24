@@ -340,7 +340,7 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
       if (isFromHere && isEarlier && countReleases(list) >= countReleases(payload)) {
         const { joined, hasNew } = join(list, payload)
         // Also when it has nothing new, the server has it as well: a later look here that finds less does not take that away.
-        const saved = save(id, ep, { ...joined, builtAt: own.builtAt }, { fromUpstream: true, resolution, serverBuiltAt: payload.builtAt || own.builtAt, ...here, isNews: hasNew })
+        const saved = save(id, ep, { ...joined, builtAt: own.builtAt }, { fromUpstream: true, resolution, serverBuiltAt: theirs > 0 ? new Date(theirs).toISOString() : own.builtAt, ...here, isNews: hasNew })
         return hasNew ? saved : { ...saved, kept: true }
       }
 

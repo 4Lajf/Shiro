@@ -279,6 +279,11 @@ try {
       o.now = from
     }
   }
+  { // a date that is none is not written down as one
+    const o = make()
+    o.store.keepBuilt(7, 1, list('here', 2))
+    for (const builtAt of ['not a date', undefined]) assert.ok(Date.parse(JSON.parse(o.store.keepNewer(7, 1, list('theirs', 1, builtAt)).json).serverBuiltAt) > 0)
+  }
   { // that the server still has a list is noted, but no news
     const o = make()
     const same = list('same', 2, new Date(o.now).toISOString())
