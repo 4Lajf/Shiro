@@ -19,7 +19,6 @@ import { pipeline } from 'node:stream/promises'
 import { createListStore, isPartOnly, isList, countReleases, resolutionOf, ANY } from './listStore.js'
 import { createUpstreamHealth, isRefusedAddress } from './upstreamHealth.js'
 import { silenceLimit, linesOf } from './streamLines.js'
-import { shownExtension } from '../../../../common/modules/urlSecrets.js'
 import { OWN_NETWORK_NAME, usableIndexUrl } from '../../../../common/modules/homeNames.js'
 import { openSeedStore, importSeed, compactLegacySeed, cleanupOrphanedSeedTemps, purgeSeedDir, getDirectoryDiskBytes, normalizeSeedUrl, fetchSeedChecked } from './seedStore.js'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls } from './network.js'
@@ -114,14 +113,6 @@ export async function fetchManifestMetadata (sourcesUrl, fetchImpl = fetch) {
     ? body.trackers.map((t) => String(t || '').trim()).filter((t) => /^(?:udp|https?|wss?):\/\/[^\s]{3,240}$/i.test(t))
     : []
   return { seedUrl, seedMetaUrl, trackers }
-}
-
-/** The same with every address left empty that has more than a server and a file in it, unless anyone can read from there. @param {any} value */
-function withoutPrivateAddresses (value) {
-  if (typeof value === 'string') return shownExtension(value) === value ? value : ''
-  if (Array.isArray(value)) return value.map(withoutPrivateAddresses)
-  if (!value || typeof value !== 'object') return value
-  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, withoutPrivateAddresses(entry)]))
 }
 
 /**
@@ -1276,6 +1267,9 @@ export function createEmbeddedLocalIndexServer (opts) {
         })
       }
 
+      // All the rest is for the owner's devices: the extension with its private addresses, what was looked for here, searches to be done.
+      if (isStranger(req)) return sendJson(req, res, 403, { error: 'not for pages from elsewhere' })
+
       if (req.method === 'GET' && parts.length === 1 && parts[0] === 'site.json') {
         await refreshManifestTrackers()
         const origin = requestOrigin(req)
@@ -1317,7 +1311,7 @@ export function createEmbeddedLocalIndexServer (opts) {
               : snap.manifest.settings
           }
           delete entry.locale
-          return sendJson(req, res, 200, [isStranger(req) ? withoutPrivateAddresses(entry) : entry]) // no private server's address for a page from anywhere
+          return sendJson(req, res, 200, [entry])
         }
       }
 
@@ -1328,6 +1322,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           const buf = Buffer.from(snap.code, 'utf8')
           res.writeHead(200, {
             'content-type': 'application/javascript; charset=utf-8',
+            'x-content-type-options': 'nosniff',
             'cache-control': 'no-cache',
             ...corsHeadersFor(req),
             'content-length': buf.length
@@ -1335,9 +1330,6 @@ export function createEmbeddedLocalIndexServer (opts) {
           return res.end(buf)
         }
       }
-
-      // From here on it is what was looked for on this device, and searches to be done.
-      if (isStranger(req)) return sendJson(req, res, 403, { error: 'not for pages from elsewhere' })
 
       if (req.method === 'GET' && parts.length === 1 && parts[0] === 'latest.json') {
         return sendJson(req, res, 200, { updatedAt: catchupState.lastCatchupRunAt || stats.startedAt, events: lists.recentEvents })
