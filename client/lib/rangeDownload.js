@@ -168,7 +168,7 @@ async function download ({ fetchImpl, url, getNewUrl, fh, size, about = 0, parts
         }
         if (res.status === 200 && (isOnly || !at)) {
           const told = sizeOf(res)
-          if (!isOnly && told && told !== size) throw new Error('The server sent another file')
+          if (size && told && told !== size) throw new Error('The server sent another file')
           if (isOnly && told) size = to = told
           else if (isOnly) to = size || Infinity // what was said of the size before still holds
           if (at > from) await fh.truncate(0) // it can be shorter this time

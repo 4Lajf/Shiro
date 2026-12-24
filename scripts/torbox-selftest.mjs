@@ -431,6 +431,19 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           await get(name)
           assert.ok(cuts > 12 && isWholeAt(name), name)
         }
+        // Lost on the way, and then it sends something else and says how much: a message, or a file of about that size.
+        for (const [name, totalSize, told] of [['message', 0, 12], ['another', 50_000, 49_800], ['message-parts', data.length, 12]]) {
+          let gets = 0
+          const first = totalSize > 60_000 ? data : data.subarray(0, 50_000)
+          answer = (req, res) => {
+            if (req.method === 'HEAD') { res.writeHead(503); return res.end() }
+            if (!gets++) return send(res, first, { cutAt: 10_000 })
+            res.writeHead(200, { 'content-type': 'text/plain', 'content-length': told })
+            res.end(Buffer.alloc(told, 'x'))
+          }
+          await assert.rejects(get(name, { totalSize, streams: 1 }), undefined, name)
+          assert.equal(existsSync(join(dir, name)), false, name)
+        }
         // One that says it sends parts and sends all of it each time.
         answer = (req, res) => { res.writeHead(200, { 'content-length': data.length, 'accept-ranges': 'bytes' }); res.end(req.method === 'HEAD' ? '' : data) }
         assert.equal((await get('no-parts-after-all')).bytes, data.length)
