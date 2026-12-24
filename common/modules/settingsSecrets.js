@@ -1,7 +1,7 @@
 import { hideTokens, hideByRules } from './logSecrets.js'
 import { isAddressName, isOwnAddressName, isAddressSetting, namesServer } from './serverNames.js'
 export { shownExtension } from './urlSecrets.js'
-import { PUBLIC_HOSTS, hasOddPart, oddValues, hideOddValues, shownExtension, hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG, looksLikeKey } from './urlSecrets.js'
+import { PUBLIC_HOSTS, hasOddPart, oddValues, hideOddValues, shownExtension, hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG, looksLikeKey, isMadeOfWords } from './urlSecrets.js'
 
 /**
  * Passwords and keys kept inside the settings object: the Usenet provider's sign-in, the download client's key and user
@@ -38,7 +38,7 @@ const isSecretPair = (value) => (Array.isArray(value)
 /** A value that is a key by its looks, whatever its field is called. @param {string} value */
 const isKeyItself = (value) => {
   const text = value.trim()
-  if (!/^[\w+/=.-]{16,}$/.test(text) || /^[\da-f]{40}$/i.test(text)) return false // 40 hex digits are a torrent's public id
+  if (!/^[\w+/=.-]{16,}$/.test(text) || /^[\da-f]{40}$/i.test(text) || isMadeOfWords(text)) return false // 40 hex digits are a torrent's public id
   return looksLikeKey(text.replace(/[+/=.]/g, '_')) || (/^[a-z\d]+$/i.test(text) && (text.match(/[a-z](?=\d)|\d(?=[a-z])/gi) || []).length >= 3)
 }
 
@@ -309,6 +309,8 @@ function restore (out, local, extraSecretKeys = null, path = [], withServerMoved
       if (!addrChanged) out[key] = entry
     } else if (isPrivateSetting(key, entry, !!extKey)) {
       if (!addrChanged && !Object.hasOwn(out, key)) out[key] = structuredClone(entry)
+    } else if (extKey && !addrChanged && !Object.hasOwn(out, key)) {
+      out[key] = structuredClone(entry) // the backup says nothing of it: it was not there yet, or was taken for a key
     } else if (isPlainObject(entry)) {
       if (!isPlainObject(out[key])) {
         // Partial backup omitted a section that holds local secrets: preserve the local section as-is.

@@ -117,14 +117,22 @@ export const oddValues = (address) => [...address.matchAll(ODD_VALUE)].map(([, ,
 export const hideOddValues = (address, put) => address.replace(ODD_VALUE, `$1${put}`)
 
 /**
+ * Whether a text is words and numbers, as names and what is looked for in releases are: "anime2026", "v1beta2", "HEVC-10bit-AAC2-DDP5",
+ * "SubsPlease-S01E02". A key changes between letters, digits and capitals inside its parts as well.
+ * @param {string} text
+ */
+export function isMadeOfWords (text) {
+  const LETTERS = '(?:[A-Z]{0,14}[a-z]{0,14}|(?:[A-Z][a-z]{2,14}){2,4})'
+  return text.split(/[-_.+=/]+/).every((part) => new RegExp(`^(?:\\d+|\\d{0,4}${LETTERS}|${LETTERS}\\d{0,4}|v\\d+[a-z]*\\d*|S\\d{1,2}(?:E\\d{1,4})?(?:v\\d)?)$`).test(part))
+}
+
+/**
  * Whether an address has a part that no word would look like (`https://a.example/rss/Kq7ZpW3x`), on a server not everyone reads from.
  * @param {string} value
  */
 export function hasOddPart (value) {
-  // Words with a number or a version are none: "anime2026", "v1beta2", "season-2", "1080p".
-  const isWords = (part) => part.split(/[-_]+/).every((one) => /^(?:[A-Z]?[a-z]*\d{0,4}|[A-Z]+\d{0,4}|\d+|v\d+[a-z]*\d*|\d{1,4}[a-z]{1,4})$/.test(one))
   const [, host, path] = /^\s*(?:https?:\/\/)?([^/?#\s@]+\.[^/?#\s]+)\/([^?#\s]*)(?:[?#]\S*)?\s*$/i.exec(value) || []
-  return !!host && !PUBLIC_HOSTS.test(host) && path.split('/').some((part) => /^(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{6,}$/i.test(part) && !isWords(part))
+  return !!host && !PUBLIC_HOSTS.test(host) && path.split('/').some((part) => /^(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{6,}$/i.test(part) && !isMadeOfWords(part))
 }
 
 /** @param {unknown} value */

@@ -425,8 +425,13 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.deepEqual(withoutSecrets(choices, said).extensionsNew.finder.settings, { titleKey: 'romaji', providerKey: ['nyaa'] })
   assert.deepEqual(privateTexts(choices, said), ['PLAIN-1'], 'a plain word is not cut out of the whole log')
   for (const key of ['q8Jd3kLm9Xz2Vb7N', 'k3j9x2m7q1w8e5r4', '0f1e2d3c4b5a69788796']) assert.equal(/access|login|mode/.test(JSON.stringify(withoutSecrets({ extensionsNew: { finder: { settings: { access: key, login: key, mode: key } } } }))), false, key)
-  const plain = { extensionsNew: { finder: { settings: { a: 'https://api.example.org/anime2026/rss', b: 'https://nyaa.si/user/subsplease1', c: 'https://api.example.org/v1beta2', d: 'https://a.example/season-2/1080p', e: 'SubsPlease-1080p-HEVC', f: 'preferdualaudio2', g: '1a2b3c4d5e'.repeat(4), h: 'fansubgroupname1080p' } } } }
-  assert.deepEqual(withoutSecrets(plain), plain, 'an address of words is kept')
+  const plain = { extensionsNew: { finder: { settings: { a: 'https://api.example.org/anime2026/rss', b: 'https://nyaa.si/user/subsplease1', c: 'https://api.example.org/v1beta2', d: 'https://a.example/season-2/1080p', e: 'SubsPlease-1080p-HEVC', f: 'preferdualaudio2', g: '1a2b3c4d5e'.repeat(4), h: 'fansubgroupname1080p', i: 'HEVC-10bit-AAC2-DDP5', j: 'x265-10bit-FLAC2.0-BD1080', k: 'x264-1080p-AAC2', l: 'S01E01-S01E12-v2', m: 'SubsPlease-S01E02v2-1080p-WEBRip-H264' } } } }
+  assert.deepEqual(withoutSecrets(plain), plain, 'words are kept')
+  // Whatever a backup does not name stays as it is here, also what was taken for a key when it was made. (Not beside another server.)
+  const of = (settings) => ({ extensionsNew: { finder: { settings } } })
+  const hadKey = withoutSecrets(of({ filter: 'q8Jd3kLm9Xz2Vb7N', url: 'https://one.example' }))
+  assert.deepEqual(keepLocalSecrets(hadKey, of({ filter: 'AV1', url: 'https://one.example', added: 5 })), of({ filter: 'AV1', url: 'https://one.example', added: 5 }))
+  assert.deepEqual(keepLocalSecrets(of({ url: 'https://two.example' }), of({ filter: 'AV1', url: 'https://one.example' })), of({ url: 'https://two.example' }))
   // The key of such an address by itself, without the server beside it. Words of a path are no key.
   rememberPrivate(['https://alone.example/k3Yq8Zt1WmP0aB7cD4eF/anime-extensions', 'https://alone.example/abcdefghIJKLMNOPqrst'])
   for (const line of ['GET /k3Yq8Zt1WmP0aB7cD4eF/rank/stream 502', 'got k3Yq8Zt1WmP0aB7cD4eF', JSON.stringify({ hostname: 'x', path: '/k3Yq8Zt1WmP0aB7cD4eF/rank' }), 'GET /abcdefghIJKLMNOPqrst/rank']) assert.ok(!/k3Yq8|IJKLM/.test(hideTokens(line)), line)
