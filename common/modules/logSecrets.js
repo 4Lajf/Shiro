@@ -174,11 +174,13 @@ export function rememberPrivate (texts) {
   }
   const escape = (text) => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
   const COLON = '(?::|%(?:25)*3A)'
-  const encoded = (text) => escape(encodeURIComponent(text.toWellFormed?.() ?? text.replace(/[\ud800-\udfff]/g, ''))).replace(/%([\dA-F]{2})/g, '%(?:25)*$1')
+  const encoded = (text) => escape(encodeURIComponent(text.toWellFormed?.() ?? text.replace(/[\ud800-\udfff]/g, ''))).replace(/%([\dA-F]{2})/g, (_, hex) => `%(?:25)*${hex.replace(/[A-F]/g, (one) => `[${one}${one.toLowerCase()}]`)}`)
+  // As a form is sent: a space is "+", and a few more signs are encoded.
+  const asForm = (text) => encoded(text).replace(/%\(\?:25\)\*20/g, '(?:\\+|%(?:25)*20)').replace(/!|'|~|\\\(|\\\)|\\\*/g, (sign) => `(?:${sign}|%(?:25)*${sign.slice(-1).charCodeAt(0).toString(16).replace(/[a-f]/g, (one) => `[${one}${one.toUpperCase()}]`)})`)
   const oneOf = (list, flags) => (list.length ? new RegExp(list.sort((a, b) => b.length - a.length).join('|'), flags) : null)
   const isAddress = (text) => /^https:\/\/[^/]+\/./.test(text)
   patterns = {
-    keys: oneOf([...known].filter((text) => !isAddress(text)).flatMap((text) => [...new Set([escape(text).replaceAll('/', '\\\\{0,16}/'), escape(JSON.stringify(text).slice(1, -1)), encoded(text)])]), 'g'),
+    keys: oneOf([...known].filter((text) => !isAddress(text)).flatMap((text) => [...new Set([escape(text).replaceAll('/', '\\\\{0,16}/'), escape(JSON.stringify(text).slice(1, -1)), asForm(text)])]), 'g'),
     addresses: oneOf([...known].filter(isAddress).map((text) => {
       const [host, ...path] = text.slice(8).split('/')
       // A server is written with its usual port or without.

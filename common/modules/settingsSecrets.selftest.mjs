@@ -394,6 +394,8 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.equal(hideTokens('GET https://priv.example/abc1234/finder.js 500'), 'GET https://priv.example/(hidden)/finder.js 500')
   assert.equal(hideTokens('abc1234 and https://other.example/abc1234x'), 'abc1234 and https://other.example/abc1234x')
   assert.deepEqual(privateAddressTexts(''), [])
+  rememberPrivate([...privateAddressTexts('https://idx.example.org/Zq7R.kP2m'), 'Abc!def (9x)*~\'z', 'ab+cd/ef9'])
+  for (const line of ['could not reach https://idx.example.org/Zq7R.kP2m', `?${new URLSearchParams({ p: 'Abc!def (9x)*~\'z' })}`, encodeURIComponent('Abc!def (9x)*~\'z'), 'at ab%2bcd%2fef9', 'at ab%2Bcd%2Fef9', 'at ab%252bcd%252fef9', 'the Abc!def (9x)*~\'z']) assert.equal(/Zq7R|def|cd/.test(hideTokens(line).replace('idx.', '')), false, hideTokens(line))
   const wide = { seasonal: { usenet: { user: 'english', pass: 'spanish' } }, extensionsNew: { finder: { settings: { indexUrl: 'https://Index.Example.com:443/kot7/ą/', language: 'spanish', subtitles: 'english' } } } }
   const before = withoutSecrets(wide)
   rememberPrivate(privateTexts(wide))

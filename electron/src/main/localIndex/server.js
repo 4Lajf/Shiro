@@ -331,6 +331,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   function markUpstreamOk (asked) {
     if (asked !== upstreamUrl) return // the answer of an address no longer in use
     upstreamDownUntil = 0
+    slowInRow = 0
     const address = knownAddress()
     if (!address.worked || address.refusedSince || address.downSince) {
       address.worked = true
@@ -354,6 +355,17 @@ export function createEmbeddedLocalIndexServer (opts) {
       saveDeltaSyncState(deltaSyncState)
     }
     emitStatus()
+  }
+
+  /**
+   * No answer in time. One can be a title the server has to look for first, so a server known to work is only left out for a while
+   * after a second in a row; any other failure counts at once.
+   */
+  let slowInRow = 0
+  function markUpstreamSilent (asked, err) {
+    const address = knownAddress()
+    if (err?.name === 'TimeoutError' && asked === upstreamUrl && address.worked && !address.downSince && ++slowInRow < 2) return
+    markUpstreamDown(asked)
   }
 
   function isDownForLong () {
@@ -1080,7 +1092,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       }
       return { ok: false, status: res.status }
     } catch (err) {
-      markUpstreamDown(asked)
+      markUpstreamSilent(asked, err)
       return { ok: false, degraded: true, error: String(err?.message || err) }
     }
   }
@@ -1118,7 +1130,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       }
       return { ok: false }
     } catch (err) {
-      markUpstreamDown(asked)
+      markUpstreamSilent(asked, err)
       return { ok: false, degraded: true, error: String(err?.message || err) }
     }
   }
@@ -1619,7 +1631,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           let heard = false
           // A server can be at work for long: whoever waits sees the list from here meanwhile.
           const showOwn = localForTimeout && !fresh
-            ? setTimeout(() => { if (!shown) writeLine({ type: 'partial', list: { ...JSON.parse(localForTimeout.json), _swrStale: true }, stale: true }) }, streamFirstMs)
+            ? setTimeout(() => { writeLine({ type: 'partial', list: { ...JSON.parse(localForTimeout.json), _swrStale: true }, stale: true }) }, streamFirstMs)
             : null
           const waitFor = (ms) => {
             clearTimeout(timer)
@@ -1660,7 +1672,7 @@ export function createEmbeddedLocalIndexServer (opts) {
                   // It has nothing for this episode or could not finish: what this device finds is sent instead, not both.
                   if (msg.type === 'error' || (msg.type === 'done' && !isList(msg.list))) { gaveUp = true; return }
                   if (msg.list && !isList(msg.list)) return
-                  if (msg.list) markUpstreamOk(asked) // not before: a page or a broken answer comes with "200 OK" as well
+                  if (msg.list) { clearTimeout(showOwn); markUpstreamOk(asked) } // not before: a page or a broken answer comes with "200 OK" as well
                   if (msg.type === 'done') {
                     gotDone = true
                     msg.list = JSON.parse(keepNewer(id, ep, msg.list, { resolution, asked: from }).json)

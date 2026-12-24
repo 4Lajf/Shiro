@@ -1455,6 +1455,43 @@ await check('while the server is at work on a list, the one from here is shown',
   }, { streamFirstMs: 150 })
 })
 
+await check('the list from here never takes the place of one the server has shown', async () => {
+  const theirs = (title) => listOf(title, new Date().toISOString())
+  for (const isDone of [false, true]) {
+    await withUpstream((req, res) => {
+      res.write(`${JSON.stringify(isDone ? { type: 'done', list: theirs('new') } : { type: 'partial', list: theirs('part') })}\n`)
+      setTimeout(() => res.end(isDone ? '' : `${JSON.stringify({ type: 'done', list: theirs('new') })}\n`), 400)
+    }, async ({ srv, base }) => {
+      srv.writeCached(7, 1, listOf('ours', new Date(Date.now() - 86400_000).toISOString()), { fromUpstream: true })
+      assert.equal((await askRank(base, '/rank/stream', '1080')).includes('ours'), false)
+    }, { streamFirstMs: 150 })
+  }
+})
+
+await check('one title the server is long in finding does not leave it out for the others', async () => {
+  let isSlow = false
+  await withUpstream((req, res) => {
+    res.setHeader('content-type', 'application/json')
+    const send = () => res.end(JSON.stringify(listOf('theirs', new Date().toISOString())))
+    if (isSlow) setTimeout(send, 900)
+    else send()
+  }, async ({ srv, base }) => {
+    const get = (ep) => fetch(`${base}/anime/anilist/7/${ep}.rank.json`).then((res) => res.text())
+    await get(1)
+    srv.writeCached(7, 2, listOf('ours'))
+    isSlow = true
+    assert.ok((await get(2)).includes('ours'))
+    assert.equal(srv.getStatus().upstream.status, 'ok')
+    isSlow = false
+    assert.ok((await get(3)).includes('theirs'))
+    isSlow = true
+    srv.writeCached(7, 4, listOf('ours'))
+    await get(4)
+    await get(4)
+    assert.equal(srv.getStatus().upstream.status, 'degraded', 'two in a row are')
+  }, { upstreamTimeoutMs: 500 })
+})
+
 await check('a page from the network in place of an answer does not make a known address a refused one', async () => {
   let later = 0
   let portal = false
