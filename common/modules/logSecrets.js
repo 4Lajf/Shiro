@@ -6,7 +6,8 @@
  * line on its way into the log file passes `hideTokens`; and so does the text "Save Log" writes, which also cleans lines an older
  * version already wrote. Passwords and keys kept in the settings are handled by settingsSecrets.js. Pure.
  */
-import { PUBLIC_HOSTS, shownExtension, hideUrlPathKeys, hideQueryKeys, hideSignIn, isPrivateAddress, isIndexAddress, shownAddress, SECRET_WORD, SECRET_WHOLE_WORD, INNER_QUOTE } from './urlSecrets.js'
+import { HIDDEN, RULES, SECRET_NAME } from './logRules.js'
+import { PUBLIC_HOSTS, shownExtension, hideUrlPathKeys, hideQueryKeys, hideSignIn, isPrivateAddress, isIndexAddress, shownAddress, SECRET_WORD, SECRET_WHOLE_WORD } from './urlSecrets.js'
 
 /**
  * What a log line may say about a token: whether one is there and how long it is. Never any part of it.
@@ -16,73 +17,13 @@ export function tokenNote (token) {
   return typeof token === 'string' && token.length ? `received, ${token.length} characters` : 'none'
 }
 
-const HIDDEN = '(hidden)'
-// Names are looked at up to a length, or a long line of the same word would take the app minutes.
-const SECRET_NAME = `(?:[\\w-]{0,64}${SECRET_WORD}[\\w-]{0,64}|${SECRET_WHOLE_WORD})`
 const SECRET_NAME_RX = new RegExp(`${SECRET_WORD}|^${SECRET_WHOLE_WORD}$`, 'i')
 const isSecretLogKey = (key) => typeof key === 'string' && SECRET_NAME_RX.test(key)
-
-// What stands for "nothing here" or was hidden already.
-const NO_VALUE = '(?!\\\\*["\'`]|[{[]|\\(hidden\\)|(?:undefined|null|true|false)(?:$|[\\s,;}\\])]))'
 
 // The addresses in a magnet link (trackers, web seeds, sources): percent-encoded, any of them can carry the viewer's own key.
 const MAGNET_RULE = [/([?&](?:tr|ws|as|xs)(?:\.\d+)?=)[^&\s"'<>\\]+/gi, `$1${HIDDEN}`]
 // A run of hex digits with more of an address behind it.
 const HEX_RULE = [/(?<=https?:(?:\\?\/){2}[^\s"'`<>]{1,300}\/)[\da-f]{16,}(?=\\?\/)/gi, HIDDEN]
-
-// What a rule needs to be there at all, where that is less common than the words of HAS_NAME.
-const HEADERS = /authorization|cookie|x-/i
-const PASSWORDS = /passw|passphrase/i
-const INDEXES = /index/i
-
-const RULES = [
-  // The two lines older versions wrote, whatever the tokens looked like.
-  [/((?:refresh authorization token|updated to token)\s+)\S+(\s+with the refresh token\s+)\S+/gi, `$1${HIDDEN}$2${HIDDEN}`],
-  // A sign-in token in its usual form: three dot-joined runs starting "eyJ" (AniList, MyAnimeList access tokens).
-  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, HIDDEN],
-  // MyAnimeList's refresh token: a long run of hex digits starting "def50".
-  [/\bdef50[0-9a-f]{60,}/gi, HIDDEN],
-  // Shiru remote host / companion bearer tokens and derived WoL relay tokens.
-  [/\bshiru-(?=[\w-]*[A-Z\d])[A-Za-z0-9_-]{20,}/g, HIDDEN], // without a capital or digit it is a name, like shiru-anime-extensions
-  [/\bwol-[0-9a-f]{32,}\b/gi, HIDDEN],
-  // Request headers that sign in, as they stand in a request: up to the end of the line. (In quotes they are fields like those above.)
-  [/(?<![\w-])((?:(?:[\w-]{0,40}-)?authorization|(?:set-)?cookie|x-[\w-]{0,40}(?:key|token|auth))[^\S\r\n]*[:=][^\S\r\n]*)(?!\\*["'`]|[{[]|\(hidden\))[^\s][^\r\n]*/gi, `$1${HIDDEN}`, HEADERS],
-  // Of one that starts with a bracket the first part was hidden as a list.
-  [/(?<![\w-])((?:(?:[\w-]{0,40}-)?authorization|(?:set-)?cookie|x-[\w-]{0,40}(?:key|token|auth))[^\S\r\n]*[:=][^\S\r\n]*\(hidden\))[^\S\r\n]+[^\s,}\])][^\r\n]*/gi, '$1', HEADERS],
-  // Of such a line only the first part can stand in quotes (`Cookie: "a"=b; c`). In an object a comma or bracket follows.
-  [/(?<![\w-])((?:(?:[\w-]{0,40}-)?authorization|(?:set-)?cookie|x-[\w-]{0,40}(?:key|token|auth))[^\S\r\n]*[:=][^\S\r\n]*["'`](?:\(hidden\))?["'`])[^\S\r\n]*[^\s,}\])][^\r\n]*/gi, '$1', HEADERS],
-  // Likewise what follows such a quote without a space: `password: "a"b`.
-  [new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*[:=][^\\S\\r\\n]*["'\`]\\(hidden\\)["'\`])[^\\s,;}\\])"'\`\\\\<>&][^\\s,;}\\])]*`, 'gi'), '$1'],
-  // A token, key or password written as name=value. ("name": "value" is read by hideFields.)
-  [new RegExp(`(?<![\\w-])(${SECRET_NAME}|[\\w-]{0,64}[_-]pass)=(?!>)(?!\\(hidden\\))(?:[^&\\s"'\`<>]|${INNER_QUOTE})+`, 'gi'), `$1=${HIDDEN}`],
-  // The same percent-encoded: such a value ends at an "&" or "#" encoded as many times as its "=".
-  [new RegExp(`(?<![\\w-])((?:${SECRET_NAME}|[\\w-]{0,64}[_-]pass)%((?:25)*)3D)(?:(?!%\\2(?:26|23))(?:[^&\\s"'\`<>]|${INNER_QUOTE}))+`, 'gi'), `$1${HIDDEN}`],
-  // A password can be several words, with commas: up to the end of the line.
-  [new RegExp(`(?<![\\w-])([\\w-]{0,64}(?:passw|passphrase)[\\w-]{0,64}(?:[^\\S\\r\\n]*:|[^\\S\\r\\n]+=(?=[^\\S\\r\\n]))[^\\S\\r\\n]*)${NO_VALUE}[^\\s][^\\r\\n]*`, 'gi'), `$1${HIDDEN}`, PASSWORDS],
-  // The address of a search index: any path of it can be the key (see isPrivateAddress).
-  [/(?<![\w-])([\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]?\s*(?:[=-]>|[:=,])\s*\\{0,16}["'`]?https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/[^\s"'`\\,;}](?:[^\s"'`,;}\\]|\\+\/|[,;}](?=[^\s"'`]))*/gi, `$1/${HIDDEN}`, INDEXES],
-  [/(?<![\w-])([\w-]{0,64}index[\w-]{0,64}(?:=|%(?:25)*3D)https?%(?:25)*3A(?:%(?:25)*2F){2}(?:[^%\s"'`&]|%(?:25)*(?:3A|40|5B|5D))+%(?:25)*2F)[^\s"'`&]+/gi, `$1${HIDDEN}`, INDEXES],
-  [/(?<![\w-])((?:name|key|id|header)\\{0,16}["'`]?\s{0,8}:\s{0,8}\\{0,16}["'`][\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]\s{0,8},[^{}[\]\r\n]{0,200}?value\\{0,16}["'`]?\s{0,8}:\s{0,8}\\{0,16}["'`]https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/(?:[^\s"'`\\]|\\+\/)+/gi, `$1/${HIDDEN}`, INDEXES],
-  // A field written as a line of settings: `apiKey: value`, `password = value`. Of a "token" also a word can be said ("token: received").
-  [new RegExp(`(?<![\\w-])((?:[\\w-]{0,64}(?:passw|passphrase|passkey|secret|pwd|credential|code_verifier|key)[\\w-]{0,64}|pin|pass|auth)(?<=${SECRET_NAME})[^\\S\\r\\n]*(?:[=-]>|[:=])[^\\S\\r\\n]*)${NO_VALUE}\\S*[^\\s,;}\\])]`, 'gi'), `$1${HIDDEN}`],
-  // The other words of a password of which one was hidden, up to the next name with a value or the end of the line.
-  [new RegExp(`(?<![\\w-])([\\w-]{0,64}(?:passw|passphrase)[\\w-]{0,64}[^\\S\\r\\n]*[:=][^\\S\\r\\n]*\\(hidden\\))(?:[^\\S\\r\\n]+(?![\\w-]{1,64}[:=])[^\\s}\\])]+)+`, 'gi'), '$1', PASSWORDS],
-  // One of digits only, which JSON writes without quotes.
-  [/(?<![\w-])((?:pin|[\w-]{0,64}(?:passw|pwd|pair(?:ing)?[-_]?code)[\w-]{0,64})\\{0,16}["'`]?\s*[:=]\s*)\d+/gi, `$1${HIDDEN}`],
-  [new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*(?:[=-]>|[:=])[^\\S\\r\\n]*)(?=[^\\s"',;}]{0,200}[\\d_]|[^\\s"',;}]{20})[^\\s"',;{}()[\\]]{8,}`, 'gi'), `$1${HIDDEN}`],
-  // On a command line, in the sign-in of a news server, and as XML.
-  [new RegExp(`(--?${SECRET_NAME}[^\\S\\r\\n]+)(?!-)(?:"[^"\\r\\n]*"|'[^'\\r\\n]*'|[^\\s])+`, 'gi'), `$1${HIDDEN}`],
-  [/(\bAUTHINFO\s+(?:USER|PASS)\s+)[^\r\n]+/gi, `$1${HIDDEN}`],
-  [new RegExp(`(<${SECRET_NAME}(?:\\s[^<>]{0,200})?>)[^<]+`, 'gi'), `$1${HIDDEN}`],
-  // Written apart, and names that say so only here.
-  [/(?<![\w-])(api key[^\S\r\n]*[:=][^\S\r\n]*)(?!\(hidden\))[^\s,;}\])]+/gi, `$1${HIDDEN}`],
-  [/(?<![\w-])((?:jwt|sig|[\w-]{0,40}signature)=)(?!\(hidden\))[^&\s"'`<>;]{6,}/gi, `$1${HIDDEN}`],
-  // A session by its number, and a sign-in without the name of its header.
-  [/(?<![\w-])((?:[\w-]{0,40}sess(?:ion[-_]?)?(?:id)?|sid)=)(?!\(hidden\))[^&\s"'`<>;]{6,}/gi, `$1${HIDDEN}`],
-  [/\b(Basic\s+)(?=[A-Za-z0-9+/]*(?:[a-z][A-Z]|\d|={1,2}(?![\w=])))[A-Za-z0-9+/]{8,}={0,2}/g, `$1${HIDDEN}`],
-  [/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g, `$1${HIDDEN}`],
-  [/\b(bearer\s+)(?=[\w.~+/=-]*\d)[\w.~+/=-]{16,}/gi, `$1${HIDDEN}`]
-]
 
 // A field named like a secret, up to the quote or bracket that opens its value: in JSON, in JSON inside JSON (backslashes before its
 // quotes) and in what util.inspect prints (`Map(1) {`).
@@ -229,7 +170,7 @@ function hideInEntry (text) {
     out = out.replace(EXTENSION_LINE, (line) => line.replace(/https?:(?:\\{0,16}\/){2}(?:[^\s"'`<>\\]|\\+\/)+/gi, (address) => shownExtension(address.replace(/\\+\//g, '/'))))
     out = out.replace(...MAGNET_RULE)
   }
-  if (hasName) for (const [find, put, needed] of RULES) if (!needed || needed.test(text)) out = out.replace(find, put)
+  if (hasName) for (const { find, put, needed } of RULES) if (!needed || needed.test(text)) out = out.replace(find, put)
   return hasAddress ? hideUrlPathKeys(hideQueryKeys(out.replace(...HEX_RULE), HIDDEN), HIDDEN) : out
 }
 

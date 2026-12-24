@@ -872,6 +872,7 @@ await check('upstream-first gateway with instant local emergency outage fallback
 
 // —— An upstream index that answers exactly what each test tells it to ——
 const askRank = (base, path, resolution) => fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1, mediaStatus: 'RELEASING', prefs: { resolution } }) }).then((res) => res.text())
+const askRankOf = (base, episode) => fetch(`${base}/rank`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode }) }).then((res) => res.text())
 const many = (title) => ({ ...listOf(title), sections: { recommended: Array.from({ length: 12 }, (_, i) => ({ title: `${title} ${i}`, hash: String(i).padStart(40, 'a') })) } })
 async function withUpstream (reply, run, opts = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-sync-'))
@@ -1485,10 +1486,13 @@ await check('one title the server is long in finding does not leave it out for t
     isSlow = false
     assert.ok((await get(3)).includes('theirs'))
     isSlow = true
-    srv.writeCached(7, 4, listOf('ours'))
+    for (const ep of [4, 5, 6]) srv.writeCached(7, ep, listOf('ours'))
     await get(4)
-    await get(4)
-    assert.equal(srv.getStatus().upstream.status, 'degraded', 'two in a row are')
+    await askRankOf(base, 4)
+    await Promise.all([get(4), askRankOf(base, 4)])
+    assert.equal(srv.getStatus().upstream.status, 'ok', 'the same one again')
+    await get(5)
+    assert.equal(srv.getStatus().upstream.status, 'degraded', 'another one is')
   }, { upstreamTimeoutMs: 500 })
 })
 
@@ -1529,6 +1533,21 @@ await check('what a server sends that is no list goes nowhere', async () => {
       srv.purgeData()
     }
   }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') })
+})
+
+await check('no answer anyone can ask for shows an address with a key in it', async () => {
+  const address = 'https://private.example/KEYkey12/sources.json'
+  const manifest = { id: 'finder', main: 'https://private.example/KEYkey12/finder.js', settings: [{ key: 'indexUrl', default: 'https://private.example/KEYkey12' }, { key: 'sourcesUrl', default: address, placeholder: address }, { key: 'help', default: 'https://raw.githubusercontent.com/a/b/help.json' }], setup: { localIndex: { indexSetting: 'indexUrl', sourcesUrl: address } } }
+  await withUpstream((req, res) => { res.statusCode = 404; res.end() }, async ({ base, srv }) => {
+    srv.setUpstreamUrl('https://private.example/KEYkey12')
+    for (const path of ['/health.json', '/healthz', '/site.json', '/index.json', '/latest.json', '/', '/sync/delta.ndjson?since=0', '/nothing']) {
+      const text = await (await fetch(`${base}${path}`, { headers: { origin: 'null' } })).text()
+      assert.equal(text.includes('KEYkey12'), false, path)
+    }
+    const entry = (await (await fetch(`${base}/index.json`, { headers: { origin: 'null' } })).json())[0]
+    assert.deepEqual([entry.id, entry.settings[2].default], ['finder', 'https://raw.githubusercontent.com/a/b/help.json'])
+    assert.ok((await (await fetch(`${base}/index.json`)).text()).includes('KEYkey12'), 'a device of the owner gets all of it')
+  }, { getExtensionSnapshot: () => ({ manifest, indexSetting: 'indexUrl' }) })
 })
 
 await check('a connection lost right behind the list changes nothing', async () => {

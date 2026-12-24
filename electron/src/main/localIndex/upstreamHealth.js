@@ -1,0 +1,162 @@
+import { createHash } from 'node:crypto'
+
+/** How long an address it keeps refusing is still counted on to bring new episodes. */
+const REFUSAL_GRACE_MS = 30 * 60_000
+/** After so long without an answer this device looks for new episodes itself. */
+const OUTAGE_TAKEOVER_MS = 6 * 3600_000
+/** One slow title is forgotten after this. */
+const SLOW_MEMORY_MS = 10 * 60_000
+
+/**
+ * The index answers a missing episode with JSON; the gate in front of it answers a wrong private address with a bare 404.
+ * Without this the app took a changed address for "nothing found" and quietly served ever older data.
+ * @param {Response | null | undefined} res
+ */
+export function isRefusedAddress (res) {
+  const type = String(res?.headers?.get?.('content-type') || '')
+  // A page with a sign-in form instead of an answer is a gate as well, whatever status it comes with.
+  if (res?.ok && /\bhtml\b/i.test(type)) return true
+  return res?.status === 401 || res?.status === 403 || (res?.status === 404 && !/\bjson\b/i.test(type))
+}
+
+/**
+ * What is known of the private index server: whether it can be asked now, and whether it can be counted on. All of it in one place:
+ *
+ * | what happened                                          | status            | asked again            |
+ * | ------------------------------------------------------ | ----------------- | ---------------------- |
+ * | an answer (`ok`)                                       | ok                | at once                |
+ * | no connection, 5xx, 429 (`down`)                       | degraded          | after the pause        |
+ * | no answer in time, one title (`silent`)                | as it was         | at once                |
+ * | no answer in time, a second title (`silent`)           | degraded          | after the pause        |
+ * | refused, never worked (`refused`)                      | refused           | after the pause        |
+ * | refused, has worked (`refused`)                        | degraded          | after the pause        |
+ * | refused again after the pause                          | refused           | after the pause        |
+ * | a page for an answer, has worked (`refused`)           | degraded          | after the pause        |
+ *
+ * A refusal is only taken back by an answer, not by a lost connection. What an address no longer in use said changes nothing.
+ *
+ * @param {{
+ *   nowFn: () => number,
+ *   pauseMs: number,
+ *   getUrl: () => string,
+ *   isActive: () => boolean,
+ *   memory: { address: any, lastSyncAt: number },
+ *   save: () => void,
+ *   onChange: () => void
+ * }} o `memory` is kept over a restart, `save` writes it down
+ */
+export function createUpstreamHealth ({ nowFn, pauseMs, getUrl, isActive, memory, save, onChange }) {
+  let pausedUntil = 0
+  /** @type {{ title: string, at: number } | null} the one title that got no answer in time */
+  let slow = null
+
+  /** What is known of the address in use. The address is a key, so only its fingerprint is written down. */
+  function address () {
+    const id = createHash('sha256').update(getUrl()).digest('hex').slice(0, 16)
+    if (memory.address?.id !== id) {
+      memory.lastSyncAt = 0 // the last sync was with another address, or with another key at the same server
+      memory.address = { id, worked: false, refused: false, refusedSince: 0, downSince: 0 }
+    }
+    return memory.address
+  }
+
+  /** Before the server is asked in this session: an address it refused last time is still refused. */
+  const first = () => (!isActive() ? 'off' : address().refused ? 'refused' : 'ready')
+  let status = first()
+
+  function ok (asked) {
+    if (asked !== getUrl()) return
+    pausedUntil = 0
+    slow = null
+    const known = address()
+    if (!known.worked || known.refusedSince || known.downSince) {
+      Object.assign(known, { worked: true, refused: false, refusedSince: 0, downSince: 0 })
+      save()
+    }
+    if (status === 'ok') return
+    status = 'ok'
+    onChange()
+  }
+
+  function down (asked) {
+    if (asked !== getUrl()) return
+    pausedUntil = nowFn() + pauseMs
+    if (status !== 'refused') status = 'degraded'
+    const known = address()
+    if (!known.downSince) {
+      known.downSince = nowFn()
+      save()
+    }
+    onChange()
+  }
+
+  /**
+   * No answer. In time: that can be one title the server has to look for first, however often it is asked for, and what was asked at
+   * the same moment. A server known to work is only left out once another title gets none either.
+   * @param {unknown} err @param {string} title @param {number} askedAt
+   */
+  function silent (asked, err, title, askedAt) {
+    if (asked !== getUrl()) return
+    const known = address()
+    if (/** @type {any} */ (err)?.name === 'TimeoutError' && known.worked && !known.downSince) {
+      if (!slow || nowFn() - slow.at > SLOW_MEMORY_MS) slow = { title, at: nowFn() }
+      if (slow.title === title || askedAt <= slow.at) return
+    }
+    down(asked)
+  }
+
+  /** @param {Response} res the answer it was refused with */
+  function refused (asked, res) {
+    if (asked !== getUrl()) return { ok: false, degraded: true }
+    const known = address()
+    // A page in place of an answer, from an address that has worked: the network asks for a sign-in (a hotel, a train), not the server.
+    if (known.worked && res?.ok) {
+      down(asked)
+      return { ok: false, degraded: true }
+    }
+    const isAgain = known.refusedSince > 0 && nowFn() - known.refusedSince >= pauseMs
+    if (!known.refusedSince) {
+      known.refusedSince = nowFn()
+      save()
+    }
+    pausedUntil = nowFn() + pauseMs
+    if (status !== 'refused') status = known.worked && !isAgain ? 'degraded' : 'refused'
+    if (status === 'refused' && !known.refused) {
+      known.refused = true
+      memory.lastSyncAt = 0 // today's sync no longer says that all is well
+      save()
+    }
+    onChange()
+    return { ok: false, degraded: true, refused: true }
+  }
+
+  const isPaused = () => nowFn() < pausedUntil
+  const isDownForLong = () => address().downSince > 0 && nowFn() - address().downSince >= OUTAGE_TAKEOVER_MS
+
+  return {
+    ok,
+    down,
+    silent,
+    refused,
+    isPaused,
+    isRefused: () => status === 'refused',
+    /** Another address, or the same one given again: asked at once. */
+    reset () {
+      pausedUntil = 0
+      slow = null
+      status = first()
+    },
+    /** The server is away for a while. A refused address or one silent for hours does not just pass: then the local lists must keep renewing. */
+    inOutage: () => isActive() && status !== 'refused' && isPaused() && !isDownForLong(),
+    /**
+     * Whether new episodes come from the server, so this device need not look for them itself. An address it keeps refusing brings
+     * none, nor does one that has not answered for hours; one refusal or a short outage passes and is no reason to rebuild days of
+     * lists here.
+     */
+    bringsEpisodes: () => isActive() && !isDownForLong() && (status !== 'refused' || nowFn() - address().refusedSince < REFUSAL_GRACE_MS),
+    shown: () => ({
+      status: !isActive() ? 'off' : (status !== 'refused' && isPaused() ? 'degraded' : status),
+      degradedUntil: isPaused() ? new Date(pausedUntil).toISOString() : null
+    })
+  }
+}

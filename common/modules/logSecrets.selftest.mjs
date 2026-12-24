@@ -6,6 +6,7 @@ import { inspect } from 'node:util'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { tokenNote, hideTokens, hideTokensInMessage } from './logSecrets.js'
+import { RULES } from './logRules.js'
 
 let passed = 0
 const ok = (name, fn) => { fn(); passed++; console.log(`  ok ${name}`) }
@@ -346,6 +347,16 @@ ok('no secret shows in any way of writing it, whatever signs are in it, and what
     }
     assert.equal(inspect(hideTokensInMessage({ data: [one, list] }).data, { depth: 9 }).includes('PLAIN'), /^(auth|pass)$/.test(name), name) // "auths" and "passs" are no such names
   }
+})
+
+ok('every rule hides the example it is for, and none of them is needless', () => {
+  for (let i = 0; i < RULES.length; i++) {
+    const { name, example, key = 'PLAIN' } = RULES[i]
+    assert.equal(hideTokens(example).includes(key), false, name)
+    const [taken] = RULES.splice(i, 1)
+    try { assert.ok(hideTokens(example).includes(key), `${name}: hidden without it as well`) } finally { RULES.splice(i, 0, taken) }
+  }
+  assert.equal(new Set(RULES.map((rule) => rule.name)).size, RULES.length)
 })
 
 console.log(`logSecrets selftest: ${passed} passed`)

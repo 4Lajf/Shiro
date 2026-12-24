@@ -1,0 +1,128 @@
+/**
+ * What is known of the private index server (upstreamHealth.js), one happening after another.
+ * Run: node --experimental-default-type=module electron/src/main/localIndex/upstreamHealth.selftest.mjs
+ */
+import assert from 'node:assert/strict'
+import { createUpstreamHealth, isRefusedAddress } from './upstreamHealth.js'
+
+const MINUTE = 60_000
+const answer = (status, type) => new Response(status === 204 ? null : 'x', { status, headers: type ? { 'content-type': type } : {} })
+const late = Object.assign(new Error('late'), { name: 'TimeoutError' })
+
+function make ({ url = 'https://index.example/key', memory = { address: null, lastSyncAt: 1 } } = {}) {
+  const o = { url, now: 1_000_000, saves: 0, changes: 0, memory }
+  o.health = createUpstreamHealth({ nowFn: () => o.now, pauseMs: MINUTE, getUrl: () => o.url, isActive: () => !!o.url, memory, save: () => { o.saves++ }, onChange: () => { o.changes++ } })
+  o.is = (status, paused, why) => assert.deepEqual([o.health.shown().status, o.health.isPaused()], [status, paused], why)
+  return o
+}
+
+for (const [status, type, refused] of [[200, 'application/json', false], [200, 'text/html; charset=utf-8', true], [401, '', true], [403, 'application/json', true], [404, 'application/json', false], [404, '', true], [404, 'text/plain', true], [500, 'text/html', false], [429, '', false]]) assert.equal(isRefusedAddress(answer(status, type)), refused, `${status} ${type}`)
+assert.equal(isRefusedAddress(null), false)
+
+{ // answers and outages
+  const o = make()
+  o.is('ready', false)
+  o.health.down(o.url)
+  o.is('degraded', true)
+  assert.equal(o.health.inOutage(), true)
+  o.now += MINUTE
+  assert.equal(o.health.isPaused(), false, 'asked again after the pause')
+  o.health.ok(o.url)
+  o.is('ok', false)
+  const { changes, saves } = o
+  o.health.ok(o.url)
+  assert.deepEqual([o.changes, o.saves], [changes, saves], 'nothing new, nothing written')
+}
+{ // hours without an answer
+  const o = make()
+  o.health.ok(o.url)
+  o.health.down(o.url)
+  assert.equal(o.health.bringsEpisodes(), true)
+  o.now += 6 * 60 * MINUTE
+  o.health.down(o.url)
+  assert.deepEqual([o.health.bringsEpisodes(), o.health.inOutage()], [false, false], 'then this device looks itself')
+}
+{ // a refusal
+  const o = make()
+  assert.equal(o.health.refused(o.url, answer(403)).refused, true)
+  o.is('refused', true, 'never worked: at once')
+  assert.equal(o.health.bringsEpisodes(), true, 'one can pass')
+  o.now += 31 * MINUTE
+  assert.equal(o.health.bringsEpisodes(), false)
+  o.health.down(o.url)
+  assert.equal(o.health.shown().status, 'refused', 'a lost connection takes no refusal back')
+  assert.equal(make({ memory: o.memory }).health.shown().status, 'refused', 'still known after a restart')
+  o.health.ok(o.url)
+  o.is('ok', false)
+  assert.equal(make({ memory: o.memory }).health.shown().status, 'ready')
+}
+{ // an address that has worked gets a second try
+  const o = make()
+  o.health.ok(o.url)
+  o.memory.lastSyncAt = 5
+  o.health.refused(o.url, answer(403))
+  o.is('degraded', true)
+  o.now += MINUTE / 2
+  o.health.refused(o.url, answer(403))
+  o.is('degraded', true, 'too soon to count')
+  assert.equal(o.memory.lastSyncAt, 5)
+  o.now += MINUTE
+  o.health.refused(o.url, answer(403))
+  o.is('refused', true)
+  assert.equal(o.memory.lastSyncAt, 0)
+}
+{ // the sign-in page of a network
+  const o = make()
+  o.health.ok(o.url)
+  for (let i = 0; i < 5; i++) {
+    o.health.refused(o.url, answer(200, 'text/html'))
+    assert.equal(o.health.shown().status, 'degraded')
+    o.now += 2 * MINUTE
+  }
+}
+{ // slow titles
+  const o = make()
+  o.health.silent(o.url, late, '7:1', o.now)
+  o.is('degraded', true, 'never worked: no time to lose')
+  o.health.ok(o.url)
+  for (let i = 0; i < 4; i++) {
+    const askedAt = o.now
+    o.now += 3500
+    o.health.silent(o.url, late, '7:1', askedAt)
+  }
+  o.is('ok', false, 'the same title, however often')
+  o.health.ok(o.url)
+  const together = o.now
+  o.now += 3500
+  for (const title of ['7:1', '7:2', '7:3']) o.health.silent(o.url, late, title, together)
+  o.is('ok', false, 'several asked for at once')
+  o.now += 1
+  const askedAt = o.now
+  o.now += 3500
+  o.health.silent(o.url, late, '7:2', askedAt)
+  o.is('degraded', true, 'another one later')
+  o.health.ok(o.url)
+  o.health.silent(o.url, late, '7:1', o.now)
+  o.now += 11 * MINUTE
+  o.health.silent(o.url, late, '7:2', o.now)
+  o.is('ok', false, 'the first was long ago')
+  o.health.silent(o.url, new TypeError('fetch failed'), '7:1', o.now)
+  o.is('degraded', true, 'no connection counts at once')
+}
+{ // an address no longer in use, another one, none at all
+  const o = make()
+  o.health.ok(o.url)
+  const before = o.url
+  o.url = 'https://index.example/other'
+  o.health.reset()
+  o.memory.lastSyncAt = 5
+  for (const say of [() => o.health.down(before), () => o.health.ok(before), () => o.health.silent(before, late, '7:1', o.now), () => o.health.refused(before, answer(403))]) say()
+  o.is('ready', false)
+  assert.equal(JSON.stringify(o.memory).includes('key'), false, 'the address itself is never written down')
+  o.url = ''
+  o.health.reset()
+  o.is('off', false)
+  assert.deepEqual([o.health.inOutage(), o.health.bringsEpisodes()], [false, false])
+}
+
+console.log('upstreamHealth selftest passed')

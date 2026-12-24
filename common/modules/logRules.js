@@ -1,0 +1,227 @@
+/**
+ * The rules logSecrets.js goes by for keys and passwords in a line of text, in the order they are used. (Fields in JSON and lists are
+ * read by a parser there, addresses by urlSecrets.js, and what the settings hold is cut out word for word.)
+ *
+ * Each has an example it is needed for: logSecrets.selftest.mjs takes the rules away one by one and sees the example leak its key. So a
+ * rule that has become needless shows, and one that is changed is tried on what it is for. Pure, nothing but patterns.
+ */
+import { SECRET_WORD, SECRET_WHOLE_WORD, INNER_QUOTE } from './urlSecrets.js'
+
+export const HIDDEN = '(hidden)'
+// Names are looked at up to a length, or a long line of the same word would take the app minutes.
+export const SECRET_NAME = `(?:[\\w-]{0,64}${SECRET_WORD}[\\w-]{0,64}|${SECRET_WHOLE_WORD})`
+
+// What stands for "nothing here" or was hidden already.
+const NO_VALUE = '(?!\\\\*["\'`]|[{[]|\\(hidden\\)|(?:undefined|null|true|false)(?:$|[\\s,;}\\])]))'
+
+// What a rule needs to be there at all, where that is less common than the words of HAS_NAME.
+const HEADERS = /authorization|cookie|x-/i
+const PASSWORDS = /passw|passphrase/i
+const INDEXES = /index/i
+
+/**
+ * @typedef {{ name: string, find: RegExp, put: string, needed?: RegExp, example: string, key?: string }} LogRule
+ * `needed`: what has to be in the text at all. `key`: what must not be left of the example, "PLAIN" unless it says otherwise.
+ */
+
+/** @type {LogRule[]} */
+export const RULES = [
+  // The two lines older versions wrote, whatever the tokens looked like.
+  {
+    name: 'old lines about MyAnimeList\'s tokens',
+    find: /((?:refresh authorization token|updated to token)\s+)\S+(\s+with the refresh token\s+)\S+/gi,
+    put: `$1${HIDDEN}$2${HIDDEN}`,
+    example: 'updated to token PLAIN with the refresh token PLAIN'
+  },
+  // A sign-in token in its usual form: three dot-joined runs starting "eyJ" (AniList, MyAnimeList access tokens).
+  {
+    name: 'sign-in token by its form',
+    find: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
+    put: HIDDEN,
+    example: 'got eyJPLAINabcdef.eyJzdWIiOiIx.SflKxwRJSMeK'
+  },
+  // MyAnimeList's refresh token: a long run of hex digits starting "def50".
+  {
+    name: 'MyAnimeList\'s refresh token by its form',
+    find: /\bdef50[0-9a-f]{60,}/gi,
+    put: HIDDEN,
+    example: `got def50${'a1b2c3'.repeat(11)}`,
+    key: 'a1b2c3'
+  },
+  // Shiru remote host / companion bearer tokens and derived WoL relay tokens.
+  // without a capital or digit it is a name, like shiru-anime-extensions
+  {
+    name: 'token of the PC host',
+    find: /\bshiru-(?=[\w-]*[A-Z\d])[A-Za-z0-9_-]{20,}/g,
+    put: HIDDEN,
+    example: 'got shiru-PLAIN0123456789abcdef'
+  },
+  {
+    name: 'token to wake the PC',
+    find: /\bwol-[0-9a-f]{32,}\b/gi,
+    put: HIDDEN,
+    example: `got wol-${'a1b2c3d4'.repeat(4)}`,
+    key: 'a1b2c3'
+  },
+  // Request headers that sign in, as they stand in a request: up to the end of the line. (In quotes they are fields like those above.)
+  {
+    name: 'header, to the end of the line',
+    find: /(?<![\w-])((?:(?:[\w-]{0,40}-)?authorization|(?:set-)?cookie|x-[\w-]{0,40}(?:key|token|auth))[^\S\r\n]*[:=][^\S\r\n]*)(?!\\*["'`]|[{[]|\(hidden\))[^\s][^\r\n]*/gi,
+    put: `$1${HIDDEN}`,
+    needed: HEADERS,
+    example: 'Cookie: a=1; PLAIN'
+  },
+  // Of one that starts with a bracket the first part was hidden as a list.
+  {
+    name: 'header that starts with a bracket',
+    find: /(?<![\w-])((?:(?:[\w-]{0,40}-)?authorization|(?:set-)?cookie|x-[\w-]{0,40}(?:key|token|auth))[^\S\r\n]*[:=][^\S\r\n]*\(hidden\))[^\S\r\n]+[^\s,}\])][^\r\n]*/gi,
+    put: '$1',
+    needed: HEADERS,
+    example: 'Cookie: [1] PLAIN'
+  },
+  // Of such a line only the first part can stand in quotes (`Cookie: "a"=b; c`). In an object a comma or bracket follows.
+  {
+    name: 'header that starts in quotes',
+    find: /(?<![\w-])((?:(?:[\w-]{0,40}-)?authorization|(?:set-)?cookie|x-[\w-]{0,40}(?:key|token|auth))[^\S\r\n]*[:=][^\S\r\n]*["'`](?:\(hidden\))?["'`])[^\S\r\n]*[^\s,}\])][^\r\n]*/gi,
+    put: '$1',
+    needed: HEADERS,
+    example: 'Cookie="a"=b, PLAIN'
+  },
+  // Likewise what follows such a quote without a space: `password: "a"b`.
+  {
+    name: 'what stands right behind a quoted value',
+    find: new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*[:=][^\\S\\r\\n]*["'\`]\\(hidden\\)["'\`])[^\\s,;}\\])"'\`\\\\<>&][^\\s,;}\\])]*`, 'gi'),
+    put: '$1',
+    example: 'token: "a"PLAIN'
+  },
+  // A token, key or password written as name=value. ("name": "value" is read by hideFields.)
+  {
+    name: 'name=value',
+    find: new RegExp(`(?<![\\w-])(${SECRET_NAME}|[\\w-]{0,64}[_-]pass)=(?!>)(?!\\(hidden\\))(?:[^&\\s"'\`<>]|${INNER_QUOTE})+`, 'gi'),
+    put: `$1=${HIDDEN}`,
+    example: 'token=PLAIN'
+  },
+  // The same percent-encoded: such a value ends at an "&" or "#" encoded as many times as its "=".
+  {
+    name: 'name=value, encoded',
+    find: new RegExp(`(?<![\\w-])((?:${SECRET_NAME}|[\\w-]{0,64}[_-]pass)%((?:25)*)3D)(?:(?!%\\2(?:26|23))(?:[^&\\s"'\`<>]|${INNER_QUOTE}))+`, 'gi'),
+    put: `$1${HIDDEN}`,
+    example: 'token%3DPLAIN'
+  },
+  // A password can be several words, with commas: up to the end of the line.
+  {
+    name: 'password of several words',
+    find: new RegExp(`(?<![\\w-])([\\w-]{0,64}(?:passw|passphrase)[\\w-]{0,64}(?:[^\\S\\r\\n]*:|[^\\S\\r\\n]+=(?=[^\\S\\r\\n]))[^\\S\\r\\n]*)${NO_VALUE}[^\\s][^\\r\\n]*`, 'gi'),
+    put: `$1${HIDDEN}`,
+    needed: PASSWORDS,
+    example: 'password: a, PLAIN'
+  },
+  // The address of a search index: any path of it can be the key (see isPrivateAddress).
+  {
+    name: 'search index address',
+    find: /(?<![\w-])([\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]?\s*(?:[=-]>|[:=,])\s*\\{0,16}["'`]?https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/[^\s"'`\\,;}](?:[^\s"'`,;}\\]|\\+\/|[,;}](?=[^\s"'`]))*/gi,
+    put: `$1/${HIDDEN}`,
+    needed: INDEXES,
+    example: 'indexUrl: https://a.example/PLAIN'
+  },
+  {
+    name: 'search index address, encoded',
+    find: /(?<![\w-])([\w-]{0,64}index[\w-]{0,64}(?:=|%(?:25)*3D)https?%(?:25)*3A(?:%(?:25)*2F){2}(?:[^%\s"'`&]|%(?:25)*(?:3A|40|5B|5D))+%(?:25)*2F)[^\s"'`&]+/gi,
+    put: `$1${HIDDEN}`,
+    needed: INDEXES,
+    example: 'indexUrl=https%3A%2F%2Fa.example%2FPLAIN'
+  },
+  {
+    name: 'search index address beside its name',
+    find: /(?<![\w-])((?:name|key|id|header)\\{0,16}["'`]?\s{0,8}:\s{0,8}\\{0,16}["'`][\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]\s{0,8},[^{}[\]\r\n]{0,200}?value\\{0,16}["'`]?\s{0,8}:\s{0,8}\\{0,16}["'`]https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/(?:[^\s"'`\\]|\\+\/)+/gi,
+    put: `$1/${HIDDEN}`,
+    needed: INDEXES,
+    example: '{"name":"indexUrl","value":"https://a.example/PLAIN"}'
+  },
+  // A field written as a line of settings: `apiKey: value`, `password = value`. Of a "token" also a word can be said ("token: received").
+  {
+    name: 'name: value',
+    find: new RegExp(`(?<![\\w-])((?:[\\w-]{0,64}(?:passw|passphrase|passkey|secret|pwd|credential|code_verifier|key)[\\w-]{0,64}|pin|pass|auth)(?<=${SECRET_NAME})[^\\S\\r\\n]*(?:[=-]>|[:=])[^\\S\\r\\n]*)${NO_VALUE}\\S*[^\\s,;}\\])]`, 'gi'),
+    put: `$1${HIDDEN}`,
+    example: 'apiKey: PLAIN'
+  },
+  // The other words of a password of which one was hidden, up to the next name with a value or the end of the line.
+  {
+    name: 'further words of a password',
+    find: new RegExp(`(?<![\\w-])([\\w-]{0,64}(?:passw|passphrase)[\\w-]{0,64}[^\\S\\r\\n]*[:=][^\\S\\r\\n]*\\(hidden\\))(?:[^\\S\\r\\n]+(?![\\w-]{1,64}[:=])[^\\s}\\])]+)+`, 'gi'),
+    put: '$1',
+    needed: PASSWORDS,
+    example: 'password=a, PLAIN'
+  },
+  // One of digits only, which JSON writes without quotes.
+  {
+    name: 'number as a password',
+    find: /(?<![\w-])((?:pin|[\w-]{0,64}(?:passw|pwd|pair(?:ing)?[-_]?code)[\w-]{0,64})\\{0,16}["'`]?\s*[:=]\s*)\d+/gi,
+    put: `$1${HIDDEN}`,
+    example: '{"pin":123456}',
+    key: '123456'
+  },
+  {
+    name: 'name: value that looks like a key',
+    find: new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*(?:[=-]>|[:=])[^\\S\\r\\n]*)(?=[^\\s"',;}]{0,200}[\\d_]|[^\\s"',;}]{20})[^\\s"',;{}()[\\]]{8,}`, 'gi'),
+    put: `$1${HIDDEN}`,
+    example: 'token: PLAIN12345'
+  },
+  // On a command line, in the sign-in of a news server, and as XML.
+  {
+    name: 'option on a command line',
+    find: new RegExp(`(--?${SECRET_NAME}[^\\S\\r\\n]+)(?!-)(?:"[^"\\r\\n]*"|'[^'\\r\\n]*'|[^\\s])+`, 'gi'),
+    put: `$1${HIDDEN}`,
+    example: 'run --token PLAIN'
+  },
+  {
+    name: 'sign-in of a news server',
+    find: /(\bAUTHINFO\s+(?:USER|PASS)\s+)[^\r\n]+/gi,
+    put: `$1${HIDDEN}`,
+    example: 'AUTHINFO PASS PLAIN'
+  },
+  {
+    name: 'XML',
+    find: new RegExp(`(<${SECRET_NAME}(?:\\s[^<>]{0,200})?>)[^<]+`, 'gi'),
+    put: `$1${HIDDEN}`,
+    example: '<apikey>PLAIN</apikey>'
+  },
+  // Written apart, and names that say so only here.
+  {
+    name: 'api key written apart',
+    find: /(?<![\w-])(api key[^\S\r\n]*[:=][^\S\r\n]*)(?!\(hidden\))[^\s,;}\])]+/gi,
+    put: `$1${HIDDEN}`,
+    example: 'api key: PLAIN'
+  },
+  {
+    name: 'signature',
+    find: /(?<![\w-])((?:jwt|sig|[\w-]{0,40}signature)=)(?!\(hidden\))[^&\s"'`<>;]{6,}/gi,
+    put: `$1${HIDDEN}`,
+    example: 'signature=PLAIN12'
+  },
+  // A session by its number, and a sign-in without the name of its header.
+  {
+    name: 'session',
+    find: /(?<![\w-])((?:[\w-]{0,40}sess(?:ion[-_]?)?(?:id)?|sid)=)(?!\(hidden\))[^&\s"'`<>;]{6,}/gi,
+    put: `$1${HIDDEN}`,
+    example: 'sessionid=PLAIN12'
+  },
+  {
+    name: 'Basic without its header',
+    find: /\b(Basic\s+)(?=[A-Za-z0-9+/]*(?:[a-z][A-Z]|\d|={1,2}(?![\w=])))[A-Za-z0-9+/]{8,}={0,2}/g,
+    put: `$1${HIDDEN}`,
+    example: 'sent Basic PLAINplain12'
+  },
+  {
+    name: 'Bearer without its header',
+    find: /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g,
+    put: `$1${HIDDEN}`,
+    example: 'sent Bearer PLAINplain'
+  },
+  {
+    name: 'bearer in small letters',
+    find: /\b(bearer\s+)(?=[\w.~+/=-]*\d)[\w.~+/=-]{16,}/gi,
+    put: `$1${HIDDEN}`,
+    example: 'sent bearer PLAINplainplain12'
+  }
+]
