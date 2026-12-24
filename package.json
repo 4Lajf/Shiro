@@ -27,6 +27,7 @@
     "test:e2e:app": "node --experimental-default-type=module scripts/e2e-app-electron.mjs",
     "test:e2e:external": "node --experimental-default-type=module scripts/e2e-external-services-electron.mjs",
     "test:e2e": "pnpm test:e2e:sync && pnpm test:e2e:app && pnpm test:e2e:external",
+    "test:device": "node scripts/android-device-check.mjs",
     "test:hardware": "node scripts/hardware-release-smoke.mjs",
     "test": "pnpm test:seasonal && pnpm test:catalog-reference && pnpm test:verified-selection && pnpm test:autograb-delivery && pnpm test:providers && pnpm test:modules && pnpm test:modules-2 && pnpm test:modules-3 && pnpm test:modules-4 && pnpm test:sync && pnpm test:e2e-offline"
   },
