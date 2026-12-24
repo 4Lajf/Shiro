@@ -86,8 +86,10 @@
   onDestroy(keepSettingsOutOfLog(appSettings, localIndexStatus))
   onMount(() => {
     const lost = takeLostKeys()
-    if (lost.extensions.length) setTimeout(() => toast.warning(lost.extensions.length === 1 ? `${lost.extensions[0]} needs its key again` : `Need their keys again: ${lost.extensions.join(', ')}`, { description: 'The backup holds other settings, so keys saved here were not carried over. Enter them again in Settings, Extensions.', duration: 15_000 }), 1500)
-    if (lost.usenet) setTimeout(() => toast.warning('Usenet needs its sign-in again', { description: 'The backup names a different server, so what was saved here was not carried over. Enter it again in Settings, Seasonal.', duration: 15_000 }), 1500)
+    // They stay until they are read: on a TV another message can stand in front of them.
+    const say = (title, where) => setTimeout(() => toast.warning(title, { description: `Passwords and keys are not carried over by a backup. Enter them again in Settings, ${where}.`, duration: Infinity, action: { label: 'OK', onClick: () => {} } }), 1500)
+    if (lost.extensions.length) say(lost.extensions.length === 1 ? `${lost.extensions[0]} needs its key again` : `Need their keys again: ${lost.extensions.join(', ')}`, 'Extensions')
+    if (lost.usenet) say('Usenet needs its sign-in again', 'Seasonal')
     initPhoneLayoutSync()
     enableHistory()
     COMMON.windowReady()
