@@ -11,7 +11,8 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -131,7 +132,8 @@ assert.ok(graphFiles.length >= 10, `expected >= 10 files in Android Node import 
 const offenders = []
 const unguardedNewRegExpOffenders = []
 const unicodePropRe = /\\[pP]\{[^}]+\}/
-const newRegExpUnicodeRe = /new\s+RegExp\s*\([^)]*\\\\[pP]\{[^}]+\}/
+// In a text as well, wherever it becomes a RegExp: put together from a constant it stands in another line.
+const unicodePropTextRe = /\\\\[pP]\{/
 for (const file of graphFiles) {
   const raw = fs.readFileSync(file, 'utf8')
   const stripped = stripCommentsAndStrings(raw)
@@ -141,10 +143,10 @@ for (const file of graphFiles) {
     if (unicodePropRe.test(strippedLines[idx])) {
       offenders.push(`${path.relative(ROOT, file)}:${idx + 1}: ${(rawLines[idx] || '').trim().slice(0, 120)}`)
     }
-    // Also guard dynamic `new RegExp('...\\p{...}', 'u')` calls so they are never unguarded at runtime on Android.
-    if (newRegExpUnicodeRe.test(rawLines[idx] || '')) {
+    // Also guard texts for `new RegExp('...\\p{...}', 'u')` so they are never unguarded at runtime on Android.
+    if (unicodePropTextRe.test((rawLines[idx] || '').replace(/^\s*(?:\/\/|\*).*/, ''))) {
       const contextWindow = rawLines.slice(Math.max(0, idx - 6), idx + 1).join('\n')
-      const isGuarded = /\btry\s*\{/.test(contextWindow) || /!SUPPORTS\.isAndroid\b/.test(contextWindow)
+      const isGuarded = /\btry\s*\{/.test(contextWindow) || /\.includes\('\\\\p\{'\)/.test(rawLines[idx]) || /!SUPPORTS\.isAndroid\b/.test(contextWindow)
       if (!isGuarded) {
         unguardedNewRegExpOffenders.push(`${path.relative(ROOT, file)}:${idx + 1}: ${(rawLines[idx] || '').trim().slice(0, 120)}`)
       }
@@ -153,6 +155,16 @@ for (const file of graphFiles) {
 }
 assert.deepEqual(offenders, [], `Regex literal Unicode property escapes crash Android nodejs-mobile (--without-intl) at parse time:\n${offenders.join('\n')}`)
 assert.deepEqual(unguardedNewRegExpOffenders, [], `Unguarded new RegExp('\\p{...}') throws at runtime on Android nodejs-mobile (--without-intl):\n${unguardedNewRegExpOffenders.join('\n')}`)
+
+// The very modules in a Node like the one there: whatever they do when they are loaded has to work without ICU as well. (The bundle that
+// goes into an APK is started the same way before each build, see android-node-bundle-check.mjs.)
+{
+  const loadable = graphFiles.filter((file) => /[\\/](?:common[\\/]modules|client[\\/]lib|localIndex)[\\/]/.test(file) || /background[\\/]localIndex\.js$/.test(file))
+  assert.ok(loadable.length >= 20, `${loadable.length} modules of the Android engine`)
+  const script = `for (const file of ${JSON.stringify(loadable.map((file) => pathToFileURL(file).href))}) await import(file)\nprocess.exit(0)`
+  const { status, stderr } = spawnSync(process.execPath, ['--require', path.join(ROOT, 'scripts/android-node-like.cjs'), '--import', './scripts/shiru-node-hooks.mjs', '--experimental-default-type=module', '--input-type=module', '-e', script], { cwd: ROOT, encoding: 'utf8' })
+  assert.equal(status, 0, `A module of the Android engine cannot be loaded there:\n${(stderr.match(/^\w*Error.*$/m) || [stderr.slice(-800)])[0]}`)
+}
 
 // 2. Android static shortcuts match Gradle applicationId & debug applicationIdSuffix.
 const gradleSrc = fs.readFileSync(path.join(ROOT, 'capacitor/android/app/build.gradle'), 'utf8')

@@ -124,6 +124,7 @@ if (has('--debug') || isRelease) {
     run(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['-C', 'capacitor', 'build:web'], root, capEnv)
     run(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['-C', 'capacitor', 'exec', 'cap', 'sync', 'android'], root, capEnv)
   }
+  run(process.execPath, [path.join(root, 'scripts/android-node-bundle-check.mjs')]) // an app that ends at its start is not worth an APK
   run(gradleBin, [isRelease ? 'assembleRelease' : 'assembleDebug', '--no-daemon'], androidDir, capEnv)
 }
 
