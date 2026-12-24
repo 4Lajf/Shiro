@@ -86,6 +86,7 @@ export const isPartOnly = (list) => (list.hasOnlyPart && !list.foundHereAt) || u
  * | the server's      | the server, the same one        | what there is; once a day it is noted that the server still has it           |
  * | the server's      | the server, an earlier one      | what there is                                                                |
  * | the server's      | the server, a later or undated  | what comes, with what was found here in the last 7 days                      |
+ * | another server's  | the server                      | what comes, with what was found here in the last 7 days                      |
  * | one found here    | the server, an earlier, no more | what there is, with what only the server has                                 |
  * | one found here    | the server, any other           | what comes, with what was found here in the last 7 days                      |
  * | any               | the server, some of a search    | what there is, with what only that has; it is no later for it                |
@@ -100,9 +101,10 @@ export const isPartOnly = (list) => (list.hasOnlyPart && !list.foundHereAt) || u
  * @typedef {{ json: string, gz: Buffer, builtAt: string, cacheSource: string, outdated?: boolean, isPart?: boolean, triedAt?: number, kept?: boolean }} Entry
  * `outdated`: it stands in for one that has to be built. `isPart`: all there is of it is some of a search that was lost. `triedAt`: when nothing was found last, so it was left as it is. `kept`:
  * what was brought was not saved.
- * @param {{ dataDir: string, seedStore: any, nowFn: () => number, getTrackers: () => string[], log: (...args: any[]) => void, memoryMb?: number }} o
+ * @param {{ dataDir: string, seedStore: any, nowFn: () => number, getTrackers: () => string[], log: (...args: any[]) => void, getServerSince?: () => number, memoryMb?: number }} o
+ *   `getServerSince`: since when the private server in use is that one
  */
-export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, memoryMb = MAX_MEMORY_MB }) {
+export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, getServerSince = () => 0, memoryMb = MAX_MEMORY_MB }) {
   const root = path.join(dataDir, 'anilist')
   /** @type {Map<string, Entry>} the last one used comes last */
   const mem = new Map()
@@ -207,6 +209,9 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
     return entry
   }
 
+  /** Whether what it has from a server came from the one that was used before. */
+  const isOfOtherServer = (list) => !!list.serverBuiltAt && Date.parse(list.serverSaidAt || list.serverBuiltAt) < getServerSince()
+
   const isEmpty = (entry) => countReleases(JSON.parse(entry.json)) === 0
 
   /** A list as it is sent, without saving it. @returns {Entry} */
@@ -308,7 +313,12 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
       if (!own) return save(id, ep, payload, { fromUpstream: true, resolution })
       const list = JSON.parse(own.json)
       const theirs = payload?.undated ? NaN : Date.parse(String(payload?.builtAt || ''))
-      if (theirs && theirs === Date.parse(list.serverBuiltAt || '') && !list.hasOnlyPart && !join(list, payload).hasNew) {
+      const isFromHere = !list.serverBuiltAt
+      // Dates only say which is later of what one server built: a list from the server before this one, or some of a lost search, gives way.
+      const isWholeOfServer = !isFromHere && !list.hasOnlyPart && !isOfOtherServer(list)
+      const builtMs = Date.parse(list.serverBuiltAt || own.builtAt)
+
+      if (isWholeOfServer && theirs === builtMs && !join(list, payload).hasNew) {
         // The very list that is here. Its file is only touched to say that the server still has it, and keeps its time: it is not new to anyone.
         if (nowFn() - Date.parse(list.serverSaidAt || '') < DAY_MS) return { ...own, kept: true }
         const file = fileOf(id, ep, resolution)
@@ -318,18 +328,18 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
         try { fs.utimesSync(file, atime, mtime) } catch {}
         return { ...saved, kept: true }
       }
+      if (isWholeOfServer && !list.undated && Math.min(theirs, nowFn()) < builtMs) return { ...own, kept: true } // an earlier one
+
       const here = foundHereIn(list)
-      // One without a date says nothing about its age: it only takes the place of another such, and any list takes its place.
-      // What of it is the server's is as old as the server says, whenever something from here was put in.
-      // What the server says now is its list, dated or not: it only counts as older than one from here.
-      const isNewer = !list.undated && (!theirs ? !list.serverBuiltAt : Date.parse(list.serverBuiltAt || own.builtAt) > Math.min(theirs, nowFn()))
-      if (isNewer && list.serverBuiltAt && !list.hasOnlyPart) return { ...own, kept: true }
-      if (isNewer && !list.hasOnlyPart && countReleases(list) >= countReleases(payload)) {
+      // Without a date the server's says nothing about its age: it counts as earlier than one from here.
+      const isEarlier = !list.undated && (!theirs || Math.min(theirs, nowFn()) < builtMs)
+      if (isFromHere && isEarlier && countReleases(list) >= countReleases(payload)) {
         const { joined, hasNew } = join(list, payload)
         // Also when it has nothing new, the server has it as well: a later look here that finds less does not take that away.
         const saved = save(id, ep, { ...joined, builtAt: own.builtAt }, { fromUpstream: true, resolution, serverBuiltAt: payload.builtAt || own.builtAt, ...here })
         return hasNew ? saved : { ...saved, kept: true }
       }
+
       const foundHere = new Set(here?.foundHere)
       const joined = here ? join(payload, list, { isWanted: (identity) => foundHere.has(identity), isLater: !(Date.parse(here.foundHereAt) <= theirs) }).joined : payload
       return save(id, ep, joined, { fromUpstream: true, resolution, ...here })
@@ -346,13 +356,13 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
       if (!own) return writeOrGive(id, ep, { ...part, builtAt: undefined }, { fromUpstream: true, resolution, hasOnlyPart: true })
       const list = JSON.parse(own.json)
       const { joined } = join(list, part, { isLater: true })
-      const isAllFromHere = !list.serverBuiltAt
+      const isNoneOfServer = !list.serverBuiltAt || isOfOtherServer(list)
       return writeOrGive(id, ep, { ...joined, builtAt: list.undated ? undefined : own.builtAt }, {
         fromUpstream: true,
         resolution,
-        serverBuiltAt: isAllFromHere ? new Date(nowFn()).toISOString() : list.serverBuiltAt,
+        serverBuiltAt: isNoneOfServer ? new Date(nowFn()).toISOString() : list.serverBuiltAt,
         serverSaidAt: new Date(nowFn()).toISOString(),
-        hasOnlyPart: isAllFromHere || list.hasOnlyPart || undefined,
+        hasOnlyPart: isNoneOfServer || list.hasOnlyPart || undefined,
         ...(foundHereIn(list) || {})
       })
     },

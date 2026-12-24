@@ -357,7 +357,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     seedEpisodes: seedStore.count
   }
 
-  const lists = createListStore({ dataDir, seedStore, nowFn, getTrackers: () => manifestTrackers, log, memoryMb: opts.memoryMb })
+  const lists = createListStore({ dataDir, seedStore, nowFn, getTrackers: () => manifestTrackers, log, getServerSince: () => upstream.since(), memoryMb: opts.memoryMb })
 
   async function refreshManifestTrackers () {
     if (!sourcesUrl) return
@@ -786,6 +786,8 @@ export function createEmbeddedLocalIndexServer (opts) {
     }
   }
 
+  /** An answer of a server no longer in use is given to whoever asked, but not saved. */
+  const turnOf = (asked, turn) => (asked === upstreamUrl ? turn : -1)
   const isTooLate = (err) => err?.name === 'TimeoutError'
 
   async function fetchUpstreamRank (id, ep, { cachedOnly = false, status = '', resolution = '' } = {}) {
@@ -813,7 +815,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (isList(body)) {
           upstream.ok(asked)
           if (!countReleases(body)) return { ok: false, miss: true } // it has found nothing: then this device looks
-          const saved = lists.keepNewer(id, ep, body, { resolution, asked: from })
+          const saved = lists.keepNewer(id, ep, body, { resolution, asked: turnOf(asked, from) })
           return {
             ok: true,
             entry: { ...saved, cacheSource: 'upstream' },
@@ -863,7 +865,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (isList(body)) {
           upstream.ok(asked)
           if (!countReleases(body)) return { ok: false, miss: true } // it has found nothing: then this device looks
-          const saved = lists.keepNewer(id, ep, body, { resolution, asked: from })
+          const saved = lists.keepNewer(id, ep, body, { resolution, asked: turnOf(asked, from) })
           return { ok: true, entry: { ...saved, cacheSource: 'upstream' } }
         }
         return { ok: false, miss: true }
@@ -1113,7 +1115,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     const title = `${id}:${ep}`
     let hasConnected = false
     const from = lists.turn()
-    const save = (list) => JSON.parse(lists.keepNewer(id, ep, list, { resolution, asked: from }).json)
+    const save = (list) => JSON.parse(lists.keepNewer(id, ep, list, { resolution, asked: turnOf(asked, from) }).json)
     const own = lists.read(id, ep, resolution)
     /** @type {any} the saved list the server shows while it looks for a newer one; if it never gets done, that was its answer */
     let shown = null
@@ -1192,7 +1194,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       const { _swrStale, ...list } = shown
       save(list)
     }
-    if (part) lists.addPart(id, ep, part, { resolution, asked: from })
+    if (part) lists.addPart(id, ep, part, { resolution, asked: turnOf(asked, from) })
     // With its saved list the server has answered. With only some of a search this device looks as well, for the two to be compared.
     if (!shown) return { isDone, isPartSaved: !!part }
     const saved = lists.read(id, ep, resolution)

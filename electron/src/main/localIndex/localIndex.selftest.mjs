@@ -1840,6 +1840,35 @@ await check('nor do two that have each other for their server, or more in a ring
   }, counted), counted), counted)
 })
 
+await check('with another server, its lists take the place of those from the one before, however old they are', async () => {
+  const day = 86400_000
+  const of = (names, days) => ({ ...listOf('x'), builtAt: new Date(Date.now() - days * day).toISOString(), sections: { recommended: names.map((hash) => ({ hash, title: hash })), raw: [] } })
+  const send = (list) => (req, res) => res.end(req.url.includes('/sync/') ? `${JSON.stringify({ type: 'ep', id: 7, ep: 1, mtimeMs: 5, payload: list })}\n${doneLine(5, false)}\n` : req.url.includes('/stream') ? `${JSON.stringify({ type: 'done', list })}\n` : JSON.stringify(list))
+  const later = { nowFn: () => Date.now() + shift }
+  let shift = 0
+  for (const open of [({ base }) => fetch(`${base}/anime/anilist/7/1.rank.json`).then((res) => res.text()), ({ base }) => askRankOf(base, 1), ({ base }) => askRankStream(base, 1), ({ srv }) => srv.syncDelta({ force: true })]) {
+    await withUpstream(send(of(['b1', 'b2', 'b3'], 10)), async (b) => withUpstream(send(of(['a1', 'a2', 'a3', 'a4'], 1)), async ({ srv, base }) => {
+      const titles = () => JSON.parse(srv.readCached(7, 1).json).sections.recommended.map((one) => one.title).join()
+      await open({ srv, base })
+      assert.equal(titles(), 'a1,a2,a3,a4')
+      shift += 1000
+      srv.setUpstreamUrl(`${b.server}/other-path`)
+      await open({ srv, base })
+      assert.equal(titles(), 'b1,b2,b3')
+    }, later))
+  }
+  // What the one before still had to say is not saved as if it were from the new one.
+  let letGo = null
+  await withUpstream((req, res) => { letGo = () => send(of(['a1'], 1))(req, res) }, async ({ srv, base }) => {
+    const asked = askRankOf(base, 1)
+    while (!letGo) await new Promise((resolve) => setTimeout(resolve, 5))
+    srv.setUpstreamUrl('http://127.0.0.1:9/other')
+    letGo()
+    assert.ok((await asked).includes('a1'))
+    assert.equal(srv.readCached(7, 1), null)
+  })
+})
+
 await check('a title the server cannot look up does not keep it from being asked for others', async () => {
   const each = { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') }
   const ways = (base) => [(ep) => fetch(`${base}/anime/anilist/7/${ep}.rank.json`).then((res) => res.text()), (ep) => askRankOf(base, ep), (ep) => askRankStream(base, ep)]

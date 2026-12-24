@@ -55,7 +55,7 @@ export function createUpstreamHealth ({ nowFn, pauseMs, getUrl, isActive, memory
     const id = createHash('sha256').update(getUrl()).digest('hex').slice(0, 16)
     if (memory.address?.id !== id) {
       memory.lastSyncAt = 0 // the last sync was with another address, or with another key at the same server
-      memory.address = { id, worked: false, refused: false, refusedSince: 0, downSince: 0 }
+      memory.address = { id, since: nowFn(), worked: false, refused: false, refusedSince: 0, downSince: 0 }
     }
     return memory.address
   }
@@ -135,6 +135,8 @@ export function createUpstreamHealth ({ nowFn, pauseMs, getUrl, isActive, memory
   const isDownForLong = () => address().downSince > 0 && nowFn() - address().downSince >= OUTAGE_TAKEOVER_MS
 
   return {
+    /** Since when this address is in use: what was brought before came from another. */
+    since: () => (isActive() ? address().since || 0 : 0),
     ok,
     down,
     failed,

@@ -231,6 +231,19 @@ try {
     assert.deepEqual([titleOf(o.store.read(7, 1, '720')), o.store.read(7, 1, '720').outdated], ['usual, more 0', true])
     assert.equal(o.open().stats.cachedFiles, 2)
   }
+  { // some of a search from another server than the list that is here
+    const o = make()
+    let since = 0
+    const store = createListStore({ dataDir: o.dir, seedStore: { ready: false }, nowFn: () => o.now, getTrackers: () => [], log: () => {}, getServerSince: () => since })
+    const at = (ms) => new Date(o.now + ms).toISOString()
+    store.keepNewer(7, 1, list('A', 3, at(-MINUTE)))
+    o.now += MINUTE
+    since = o.now
+    const part = { ...list('B', 5), sections: { recommended: [{ hash: 'new' }], raw: [] } }
+    assert.deepEqual([JSON.parse(store.addPart(7, 1, part).json).sections.recommended.length, store.read(7, 1).isPart], [4, true])
+    assert.equal(titleOf(store.keepNewer(7, 1, list('B', 2, at(-9 * 24 * 60 * MINUTE)))), 'B 0', 'and any whole list of that one is better')
+    assert.equal(store.keepNewer(7, 1, list('B, before', 9, at(-10 * 24 * 60 * MINUTE))).kept, true, 'of the same one the later stays')
+  }
   { // thousands of releases on both sides
     const o = make()
     const many = (from) => ({ sections: { recommended: [{ hash: 'first' }], raw: Array.from({ length: 20_000 }, (_, i) => ({ hash: String(from + i) })) } })
