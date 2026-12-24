@@ -117,6 +117,28 @@ for (const line of ['Cześć. Gość. Kość. Radość. Dość. Złość.', Arra
 for (const line of ['Będziemy tam. Będziesz?', 'Wszędzie tu byl spokój. Będziemy czekac.', 'BĘDZIE DOBRZE', 'Moja ręka!', 'Ręce do góry!', 'Mordercę!', 'Będę tam jutro.', 'Zaraz będę!', 'Idę na lekcję.', 'Skończ to.', 'Tańcz!', 'KOŃCZ']) for (const label of ['windows-1250', 'iso-8859-2']) assert.equal(decodeSubtitleBytes(encode(srt(line), label)), srt(line), `${label}: ${line}`)
 for (const line of ['Être prêt pour la fête.', 'La pêche, même en forêt.', 'EMPÊCHEZ-LE !', 'El niño soñó. Mañana.', '¡SEÑOR! ¡AÑO NUEVO!', 'Três meses em português.', 'Você tem razão.', 'Ele lê muito.', 'Mercê de Deus.', 'Dê um passo.', 'Ele não crê.', 'O bebê dorme.', 'Lê isto!', 'Ele\\Nlê muito.', 'Quero que ele me\\Ndê um beijo.', 'Je pêche. Quel évêché !']) assert.equal(decodeSubtitleBytes(encode(srt(line), 'windows-1252')), srt(line), line)
 
+// Every country, language and currency with a letter of its own that Node has a name for, as a file of one line.
+{
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+  const pairs = [...letters].flatMap((a) => [...letters].map((b) => a + b))
+  const codes = { region: pairs, language: pairs.map((pair) => pair.toLowerCase()), currency: Intl.supportedValuesOf('currency') }
+  const wrong = []
+  let tried = 0
+  for (const [language, label] of [['pl', 'windows-1250'], ['pl', 'iso-8859-2'], ['fr', 'windows-1252'], ['pt', 'windows-1252'], ['pt-PT', 'windows-1252'], ['es', 'windows-1252'], ['da', 'windows-1252'], ['nl', 'windows-1252'], ['is', 'windows-1252'], ['ca', 'windows-1252']]) {
+    const names = new Set(Object.entries(codes).flatMap(([type, list]) => { const name = new Intl.DisplayNames([language], { type, fallback: 'none' }); return list.map((code) => name.of(code)).filter((one) => /[^\0-\x7f]/.test(one || '')) }))
+    for (const name of names) {
+      let bytes
+      try { bytes = encode(srt(name), label) } catch { continue } // it has a letter this encoding does not
+      tried++
+      if (decodeSubtitleBytes(bytes) !== srt(name)) wrong.push(`${language} ${label} ${name}`)
+    }
+  }
+  assert.ok(tried > 1000)
+  assert.deepEqual(wrong, ['fr windows-1252 Viêt Nam', 'pt-PT windows-1252 Niuê'])
+}
+for (const line of ['To jest następny odcinek.', 'Znasz ten język?', 'Często tu bywam.', 'Zęby!', 'Tędy!', 'Dobry sprzęt.', 'Dostęp i wstęp.', 'Po węgiersku.', 'Węgiel.', 'Chętnie.', 'We wnętrzu.', 'Ostry zakręt!', 'Klęska.', 'żona i żaba']) for (const label of ['windows-1250', 'iso-8859-2']) assert.equal(decodeSubtitleBytes(encode(srt(line), label)), srt(line), `${label}: ${line}`)
+for (const line of ['Une crêpe, une guêpe.', 'Un arrêt, une enquête.', 'Honnête, le hêtre.', 'Bêbado três vezes.', 'Êxito!', '¿ese es tu hermano?', '¿y ahora qué, niño?']) assert.equal(decodeSubtitleBytes(encode(srt(line), 'windows-1252')), srt(line), line)
+
 // A damaged file with one endless run of such bytes takes no longer than reading it does.
 for (const byte of [0xb3, 0xe6, 0xd3, 0x80, 0xc5]) {
   const damagedFile = new Uint8Array(4_000_000).fill(byte)

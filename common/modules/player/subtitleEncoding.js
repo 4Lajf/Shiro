@@ -118,6 +118,7 @@ export function decodeSubtitleBytes (input) {
   const has = (list, byte) => list.indexOf(byte) !== -1
   // Below 0xC0 only these can be Polish letters; the rest there are quotes, dashes, © and the like and say nothing.
   const lowLetters = [0xa3, 0xaf, 0xb3, 0xbf, 0xb9, 0x9c, 0x9f, 0xa5, 0x8c, 0x8f, 0xb1, 0xb6, 0xbc, 0xa1, 0xa6, 0xac]
+  const hasQuestionMark = (from) => bytes.subarray(from, from + 400).indexOf(0x3f) !== -1
   let accented = 0
   let cyrillic = 0
   let cyrillicInRow = 0
@@ -147,10 +148,12 @@ export function decodeSubtitleBytes (input) {
       const isPortuguese = (byte === 0xea || byte === 0xca) && /voc$|qu$|v$|cr$|beb$|(?:^|[^a-z\x80-\xff])(?:[ld]|merc)$/.test(lettersBefore)
       // Nor does any other have ię inside a word (więc, piękny), but for Portuguese before n (ciência).
       const isMiddle = (byte === 0xea || byte === 0xca) && (before | 0x20) === 0x69 && isLatin(after) && !has([0x6e, 0x6d], after | 0x20)
-      // Nor ę before dz, k or c but for ch (będzie, ręka, ręce; pêche), nor ń before a consonant (końcu, tańczy): a Spanish ñ has a vowel behind it.
+      // Nor ę between these letters: French has ê in être, même, pêche, rêve, crêpe, Portuguese in três, bêbado, êxito. (język, będzie, ręce,
+      // często, następny, zęby, sprzęt, chętnie, wnętrze, skręt). Nor ń before a consonant (końcu, tańczy): a Spanish ñ has a vowel behind it.
       const next = after | 0x20
+      const around = `${lettersBefore.slice(-2)}ê${String.fromCharCode(after, bytes[i + 2] || 0, bytes[i + 3] || 0).toLowerCase()}`
       const isBefore = byte === 0xea || byte === 0xca
-        ? next === 0x6b || (next === 0x63 && (bytes[i + 2] | 0x20) !== 0x68) || (next === 0x64 && (bytes[i + 2] | 0x20) === 0x7a)
+        ? /ê(?:[gkzd]|c[^h]|s[tk]|t[ln])|[^ru]êp|[^b]êb|(?:[zj]|[kt]r)êt|nêtrz/.test(around)
         : (byte === 0xf1 || byte === 0xd1) && isLatin(after) && !has([0x61, 0x65, 0x69, 0x6f, 0x75, 0x79], next)
       const known = !isDanish && !isPortuguese && has([0xea, 0xe6, 0xca, 0xc6, 0xf1, 0xd1], byte) && ((endsWord && !startsWord) || isMiddle || isBefore || (has([0xea, 0xe6, 0xca, 0xc6], byte) && (has([0xf3, 0xd3], before) || has([0xf3, 0xd3], after)))) // no other language has ó beside ę or ć; French, Danish and Spanish do not end words in ê, æ or ñ
       for (const label of Object.keys(fits)) { fits[label]++; if (known) sure[label]++ }
@@ -158,7 +161,7 @@ export function decodeSubtitleBytes (input) {
       const besidePolish = byte === 0xa3 && [before, after].some((one) => has([0xb9, 0x9c, 0x9f, 0xbf, 0xb1, 0xb6, 0xbc, 0xa5, 0x8c, 0x8f, 0xaf, 0xa1, 0xa6, 0xac], one)) // Łą, ŁĄ or ĄŁ, not £5
       if ((byte === 0xbf && startsWord && isUpper(after)) || (byte === 0xa3 && !isLetter(after) && !isLetter(before) && !besidePolish)) continue
       if (byte === 0xb3 && endsWord && (before === 0x6d || before === 0x4d || (has([0x78, 0x79, 0x6e, 0x72, 0x61, 0x62], before) && !isLetter(bytes[i - 2] || 0)))) continue // m³, x³
-      for (const label of Object.keys(fits)) { fits[label]++; if (besidePolish || (byte === 0xb3 && besideLetter) || (byte === 0xbf && (isLetter(before) || (after === 0x65 && !isLetter(bytes[i + 2] || 0)))) || ((byte === 0xa3 || byte === 0xaf) && (isLetter(after) || (isLetter(before) && !(after >= 0x30 && after <= 0x39))))) sure[label]++ } // £ stands before a number, and "że" is no Spanish word after ¿
+      for (const label of Object.keys(fits)) { fits[label]++; if (besidePolish || (byte === 0xb3 && besideLetter) || (byte === 0xbf && (isLetter(before) || (after === 0x65 && !isLetter(bytes[i + 2] || 0)) || !hasQuestionMark(i))) || ((byte === 0xa3 || byte === 0xaf) && (isLetter(after) || (isLetter(before) && !(after >= 0x30 && after <= 0x39))))) sure[label]++ } // £ stands before a number, and "że" is no Spanish word after ¿, nor is a question without its end
     } else if (has([0xb9, 0x9c, 0x9f, 0xa5, 0x8c, 0x8f], byte)) { // ą ś ź Ą Ś Ź
       fits['windows-1250']++
       const french = (byte === 0x9c || byte === 0x8c) && has([0x75, 0x55, 0x69, 0x49, 0x64, 0x44], after) // cœur, œil, œdème
