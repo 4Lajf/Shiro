@@ -665,6 +665,12 @@ export async function applyExtensionSetup ({
     return { ok: true, status: localIndexStatus.value }
   }
 
+  // First of all, so that a refused address changes nothing.
+  const customUrl = spec?.localIndex?.indexSetting ? String(fieldValues?.[spec.localIndex.indexSetting] || '').trim() : ''
+  if (customUrl && LOCAL_INDEX.supported && !usableIndexUrl(customUrl)) {
+    return { ok: false, error: 'This server address cannot be used. It has to start with https://, or with http:// for a device in your own network, and have no name, password or "?" in it.', status: prevStatus }
+  }
+
   if (typeof useRemoteIndex === 'boolean' && settings.value?.remoteServer) {
     settings.update((val) => ({
       ...val,
@@ -675,10 +681,6 @@ export async function applyExtensionSetup ({
     }))
   }
 
-  const customUrl = spec?.localIndex?.indexSetting ? String(fieldValues?.[spec.localIndex.indexSetting] || '').trim() : ''
-  if (customUrl && LOCAL_INDEX.supported && !usableIndexUrl(customUrl)) {
-    return { ok: false, error: 'This server address cannot be used. It has to start with https://, or with http:// for a device in your own network, and have no name, password or "?" in it.', status: prevStatus }
-  }
   const effectiveUseRemoteIndex = typeof useRemoteIndex === 'boolean' ? useRemoteIndex : shouldUsePairedRemoteIndex()
   const effectiveEnableLocal = (enableLocalIndex || Boolean(customUrl && LOCAL_INDEX.supported)) && !(effectiveUseRemoteIndex && !customUrl)
 
