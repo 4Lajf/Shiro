@@ -1453,13 +1453,13 @@ await check('while the server is at work on a list, the one from here is shown',
   await withUpstream((req, res) => {
     const steps = setInterval(() => res.write('{"type":"progress","progress":0.2}\n'), 50)
     res.on('close', () => clearInterval(steps))
-    setTimeout(() => res.end(`${JSON.stringify({ type: 'done', list: { sections: { ...listOf('theirs').sections, batch: null }, builtAt: new Date().toISOString() } })}\n`), 500)
+    setTimeout(() => res.end(`${JSON.stringify({ type: 'done', list: { sections: { ...listOf('theirs').sections, batch: null }, builtAt: new Date().toISOString() } })}\n`), 2000)
   }, async ({ srv, base }) => {
     srv.writeCached(7, 1, listOf('ours', new Date(Date.now() - 86400_000).toISOString()), { fromUpstream: true })
     const lines = (await askRank(base, '/rank/stream', '1080')).trim().split('\n').map((line) => JSON.parse(line)).filter((line) => line.type !== 'progress')
     assert.deepEqual(lines.map((line) => [line.type, line.stale === true, line.list.sections.recommended[0].title]), [['partial', true, 'ours'], ['done', false, 'theirs']])
     assert.equal('batch' in lines[1].list.sections, false)
-  }, { streamFirstMs: 150 })
+  }, { streamFirstMs: 800 })
 })
 
 await check('the list from here never takes the place of one the server has shown', async () => {
@@ -1467,11 +1467,11 @@ await check('the list from here never takes the place of one the server has show
   for (const isDone of [false, true]) {
     await withUpstream((req, res) => {
       res.write(`${JSON.stringify(isDone ? { type: 'done', list: theirs('new') } : { type: 'partial', list: theirs('part') })}\n`)
-      setTimeout(() => res.end(isDone ? '' : `${JSON.stringify({ type: 'done', list: theirs('new') })}\n`), 400)
+      setTimeout(() => res.end(isDone ? '' : `${JSON.stringify({ type: 'done', list: theirs('new') })}\n`), 1800)
     }, async ({ srv, base }) => {
       srv.writeCached(7, 1, listOf('ours', new Date(Date.now() - 86400_000).toISOString()), { fromUpstream: true })
       assert.equal((await askRank(base, '/rank/stream', '1080')).includes('ours'), false)
-    }, { streamFirstMs: 150 })
+    }, { streamFirstMs: 800 })
   }
 })
 
@@ -1803,7 +1803,7 @@ await check('a server at work on a list gets its time, and is not taken for one 
     res.setHeader('content-type', 'application/x-ndjson')
     const steps = setInterval(() => res.write('{"type":"progress","progress":0.2}\n'), 100)
     res.on('close', () => clearInterval(steps))
-    if (!isEndless) setTimeout(() => res.end(`${JSON.stringify({ type: 'done', list: listOf('theirs', new Date().toISOString()) })}\n`), 700)
+    if (!isEndless) setTimeout(() => res.end(`${JSON.stringify({ type: 'done', list: listOf('theirs', new Date().toISOString()) })}\n`), 1800)
     else setTimeout(() => clearInterval(steps), 250)
   }, async ({ srv, base }) => {
     srv.writeCached(7, 1, listOf('ours', new Date(Date.now() - 86400_000).toISOString()), { fromUpstream: true })
@@ -1812,7 +1812,7 @@ await check('a server at work on a list gets its time, and is not taken for one 
     const answer = await askRank(base, '/rank/stream', '1080')
     assert.ok(answer.includes('"done"'), answer)
     assert.notEqual(srv.getStatus().upstream.status, 'degraded')
-  }, { streamFirstMs: 300, streamIdleMs: 300 })
+  }, { streamFirstMs: 900, streamIdleMs: 900 })
   await withUpstream(() => {}, async ({ srv, base }) => {
     srv.writeCached(7, 1, listOf('ours'))
     assert.ok((await askRank(base, '/rank/stream', '1080')).includes('ours'))
