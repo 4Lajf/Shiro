@@ -1041,6 +1041,7 @@ await check('opening an episode never puts an older list of the server over a ne
 
 await check('a list without a date only takes the place of another without one, and an older server that answers is no longer refused', async () => {
   let text = 'first'
+  let lost = false
   let status = 200
   await withUpstream((req, res) => {
     res.setHeader('content-type', status === 403 ? 'text/html' : 'application/json')
@@ -1056,10 +1057,15 @@ await check('a list without a date only takes the place of another without one, 
     status = 403
     for (let i = 0; i < 2; i++) { await srv.syncDelta({ force: true }); later += 5 * 60_000 }
     assert.equal(srv.getStatus().upstream.status, 'refused')
+    lost = true
+    await open(3)
+    await srv.syncDelta({ force: true })
+    assert.equal(srv.getStatus().upstream.status, 'refused', 'a lost connection does not make the address good again')
+    lost = false
     status = 200
     await srv.syncDelta({ force: true })
     assert.equal(srv.getStatus().upstream.status, 'ok')
-  }, { nowFn: () => Date.now() + later })
+  }, { nowFn: () => Date.now() + later, fetchImpl: (url, init) => { if (lost) throw new TypeError('fetch failed'); return fetch(url, init) } })
 })
 
 await check('new episodes are looked for on this device once the server keeps refusing its address, and only until it is back', async () => {

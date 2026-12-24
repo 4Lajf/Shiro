@@ -102,7 +102,7 @@ export function decodeSubtitleBytes (input) {
     } else if (byte === 0xb3 || byte === 0xa3 || byte === 0xbf || byte === 0xaf) { // ł Ł ż Ż, or ³ £ ¿ ¯
       if ((byte === 0xbf && startsWord && isUpper(after)) || (byte === 0xa3 && !isLetter(after) && !isLetter(before))) continue
       if (byte === 0xb3 && endsWord && (before === 0x6d || before === 0x4d)) continue // m³
-      for (const label of Object.keys(fits)) { fits[label]++; if ((byte === 0xb3 && inWord) || (byte === 0xbf && (isLatin(before) || (after === 0x65 && !isLetter(bytes[i + 2] || 0)))) || ((byte === 0xa3 || byte === 0xaf) && (isLetter(after) || (isLetter(before) && !(after >= 0x30 && after <= 0x39))))) sure[label]++ } // £ stands before a number, and "że" is no Spanish word after ¿
+      for (const label of Object.keys(fits)) { fits[label]++; if ((byte === 0xb3 && besideLetter) || (byte === 0xbf && (isLetter(before) || (after === 0x65 && !isLetter(bytes[i + 2] || 0)))) || ((byte === 0xa3 || byte === 0xaf) && (isLetter(after) || (isLetter(before) && !(after >= 0x30 && after <= 0x39))))) sure[label]++ } // £ stands before a number, and "że" is no Spanish word after ¿
     } else if (has([0xb9, 0x9c, 0x9f, 0xa5, 0x8c, 0x8f], byte)) { // ą ś ź Ą Ś Ź
       fits['windows-1250']++
       const french = (byte === 0x9c || byte === 0x8c) && has([0x75, 0x55, 0x69, 0x49, 0x64, 0x44], after) // cœur, œil, œdème

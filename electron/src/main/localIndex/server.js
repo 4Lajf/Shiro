@@ -329,7 +329,7 @@ export function createEmbeddedLocalIndexServer (opts) {
 
   function markUpstreamDown () {
     upstreamDownUntil = nowFn() + upstreamCooldownMs
-    upstreamStatus = 'degraded'
+    if (upstreamStatus !== 'refused') upstreamStatus = 'degraded' // only an answer takes a refusal back, not a lost connection
     const address = knownAddress()
     if (!address.downSince) {
       address.downSince = nowFn()
@@ -1082,6 +1082,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         const decoder = new TextDecoder()
         try {
           for await (const chunk of res.body) text += decoder.decode(chunk, { stream: true })
+          text += decoder.decode()
         } catch {
           broken = true
         }
