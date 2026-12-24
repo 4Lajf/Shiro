@@ -43,9 +43,9 @@ const RULES = [
   [new RegExp(`(${SECRET_FIELD}\\s*:\\s*")(?!\\[redacted\\])(?:[^"\\\\]|\\\\(?:[^]|$))*("|$)`, 'gi'), `$1${HIDDEN}$2`],
   [new RegExp(`(${SECRET_FIELD}\\s*:\\s*')(?!\\[redacted\\])(?:[^'\\\\]|\\\\(?:[^]|$))*('|$)`, 'gi'), `$1${HIDDEN}$2`],
   // The same inside a JSON text that is itself a value: {\"apiKey\":\"...\"}.
-  [new RegExp(`((?<!\\\\)(\\\\{1,16})["'](?:[\\w-]{0,64}${SECRET_WORD}[\\w-]{0,64}|pass|x-(?:[\\w-]{0,40}-)?auth)\\2["']\\s*:\\s*\\2["'])(?:(?!(?<!\\\\)\\2["']).)+`, 'gi'), `$1${HIDDEN}`],
+  [new RegExp(`((?<!\\\\)(\\\\{1,16})["'](?:[\\w-]{0,64}${SECRET_WORD}[\\w-]{0,64}|pass|x-(?:[\\w-]{0,40}-)?(?:auth|key))\\2["']\\s*:\\s*\\2["'])(?:(?!(?<!\\\\)\\2["']).)+`, 'gi'), `$1${HIDDEN}`],
   // Request headers that sign in.
-  [/\b((?:proxy-)?authorization["']?\s*[:=]\s*["']?(?:(?:basic|bearer|digest|token)\s+)?)(?!\[redacted\])[^\s"',}]+/gi, `$1${HIDDEN}`],
+  [/\b((?:proxy-)?authorization["']?\s*[:=]\s*["']?)(?!\[redacted\])(?:digest\s[^\r\n]*|[A-Za-z][\w-]{0,30} +[^\s"',}]+|[^\s"',}]+)/gi, `$1${HIDDEN}`],
   [/\b((?:set-)?cookie["']?\s*:\s*["']?|x-[\w-]{0,40}(?:key|token|auth)["']?\s*:\s*["']?)[^\r\n"'}]+/gi, `$1${HIDDEN}`],
   [/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g, `$1${HIDDEN}`],
   [/\b(bearer\s+)(?=[\w.~+/=-]*\d)[\w.~+/=-]{16,}/gi, `$1${HIDDEN}`]
@@ -120,7 +120,7 @@ function scrubLogPart (part, seen = new Map()) {
   }
   if (typeof Headers === 'function' && part instanceof Headers) return scrubLogPart(Object.fromEntries(part), seen)
   // A secret can be a text or a whole list of them (a password for each server); a number or a yes says nothing.
-  const holdsText = (value) => (typeof value === 'string' ? value.length > 0 : !!value && typeof value === 'object' && Object.keys(value).length > 0)
+  const holdsText = (value) => (typeof value === 'string' ? value.length > 0 : !!value && typeof value === 'object' && (value.size ?? Object.keys(value).length) > 0)
   const field = (key, value) => (isSecretLogKey(key) && holdsText(value)) ? HIDDEN : scrubLogPart(value, seen)
   let changed = false
   const note = (next, value) => { if (next !== value) changed = true; return next }
@@ -130,8 +130,9 @@ function scrubLogPart (part, seen = new Map()) {
     seen.set(part, out)
     out.name = part.name
     if (typeof part.stack === 'string') out.stack = note(hideTokens(part.stack), part.stack)
+    if (Array.isArray(part.errors)) out.errors = note(scrubLogPart(part.errors, seen), part.errors) // of an AggregateError, not listed by Object.entries
     if (part.cause !== undefined) out.cause = note(scrubLogPart(part.cause, seen), part.cause)
-    for (const [key, value] of Object.entries(part)) if (key !== 'cause' && key !== 'name') out[key] = note(field(key, value), value)
+    for (const [key, value] of Object.entries(part)) if (key !== 'cause' && key !== 'name' && key !== 'errors') out[key] = note(field(key, value), value)
   } else if (part instanceof Map) {
     seen.set(part, out = new Map())
     for (const [key, value] of part) out.set(note(scrubLogPart(key, seen), key), note(field(key, value), value))

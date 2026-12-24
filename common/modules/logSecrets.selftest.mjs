@@ -217,6 +217,11 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
     const shown = hideTokens(text)
     assert.ok(!shown.includes('PLAIN') && shown.includes('kept'), shown)
   }
+  for (const header of ['Authorization: ApiKey PLAIN123', 'Authorization: Digest username="PLAIN", response="PLAIN"', 'authorization=Custom-Scheme PLAIN-abc.def', '{\\"x-custom-key\\":\\"PLAIN\\"}', 'Authorization: Bearer PLAIN']) assert.equal(hideTokens(header).includes('PLAIN'), false, header)
+  const many = new AggregateError([new Error(`GET ${address}`)], 'all failed')
+  const [oneOfMany, inMap] = hideTokensInMessage({ data: [many, { serverPasswords: new Map([['host', 'PLAIN']]), tokens: new Set(['PLAIN']) }] }).data
+  assert.equal(oneOfMany.errors[0].message.includes(key), false)
+  assert.equal(inspect(inMap).includes('PLAIN'), false)
   // Brackets and quotes inside the passwords of a list, lists in lists, and one that was cut.
   const listed = { a: 'kept', serverPasswords: { one: 'x}PLAIN', two: ['{PLAIN', ']"PLAIN\\'], three: { deep: "it's PLAIN" } }, z: 'kept' }
   for (const text of [JSON.stringify(listed), JSON.stringify(JSON.stringify(listed)), JSON.stringify(JSON.stringify(JSON.stringify(listed))), inspect(listed, { depth: 5 })]) {
