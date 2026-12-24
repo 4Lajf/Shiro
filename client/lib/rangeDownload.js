@@ -16,7 +16,8 @@ async function writeAll (fh, chunk, position) {
 }
 
 /** Whether a size can be that of a file a list has with another: such lists are a little off, more so for small files. */
-export const isAboutSize = (size, listed) => !listed || Math.abs(size - listed) <= Math.max(listed * 0.01, Math.min(4096, listed * 0.1))
+export const isAboutSize = (size, listed) => !listed || Math.abs(size - listed) <= offBy(listed)
+const offBy = (listed) => Math.max(listed * 0.01, Math.min(4096, listed * 0.1))
 
 /**
  * Brings a file onto the disk, in one part or several at once. A part whose connection is lost goes on from where it was, for as long as
@@ -129,7 +130,10 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
           await tryLater(res.status)
           continue
         }
-        if (res.status === 200 && at && askedForMore === at) break // it knows no parts, so there is no more to be learned
+        if (res.status === 200 && at && askedForMore === at) {
+          const told = sizeOf(res)
+          if (!told || told === at) break // it knows no parts, so there is no more to be learned
+        }
         if (res.status === 200 && (isOnly || !at)) {
           const told = sizeOf(res)
           if (isOnly && told) size = to = told
@@ -163,6 +167,7 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
           await writeAll(fh, chunk, at)
           at += chunk.byteLength
           onBytes(chunk.byteLength)
+          if (to === Infinity && about && at > about + offBy(about)) throw new Error(`More than ${at} bytes for a file of ${about}`)
           lastByte = Date.now()
           if (at > furthest) {
             furthest = at

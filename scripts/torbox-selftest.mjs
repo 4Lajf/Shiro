@@ -514,6 +514,29 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
         // A small file, further off from the list.
         answer = (req, res, range) => { res.writeHead(range ? 416 : 200); res.end(range || req.method === 'HEAD' ? '' : small.subarray(0, 2100)) }
         assert.equal((await get('small-untold', { totalSize: 2000 })).bytes, 2100)
+        // Asked for more it sends all of it again, and this time says how much that is; or a page.
+        for (const isPage of [false, true]) {
+          let gets = 0
+          answer = (req, res) => {
+            if (req.method === 'HEAD') { res.writeHead(200); return res.end() }
+            if (!gets++) { res.writeHead(200); return res.end(small.subarray(0, 298_500)) }
+            res.writeHead(200, isPage ? { 'content-type': 'text/html' } : { 'content-length': small.length })
+            res.end(isPage ? '<p>later</p>' : small)
+          }
+          const name = `all-again-${isPage}`
+          if (isPage) await assert.rejects(get(name, { totalSize: small.length }), /a page in place/)
+          else { await get(name, { totalSize: small.length }); assert.ok(readFileSync(join(dir, name)).equals(small)) }
+        }
+        // One that goes on and on is not written to the end.
+        let sent = 0
+        answer = (req, res) => {
+          res.writeHead(200)
+          if (req.method === 'HEAD') return res.end()
+          const more = () => { while (!res.destroyed && sent < 60_000_000 && res.write(small)) sent += small.length; if (res.destroyed || sent >= 60_000_000) res.end(); else { sent += small.length; res.once('drain', more) } }
+          more()
+        }
+        await assert.rejects(get('endless', { totalSize: 10_000 }), /More than/)
+        assert.ok(sent < 30_000_000, `${sent} bytes`)
         // Nor can it be asked for more: then that is all.
         let gets = 0
         answer = (req, res) => { if (req.method !== 'HEAD') gets++; res.writeHead(200); res.end(req.method === 'HEAD' ? '' : small) }
