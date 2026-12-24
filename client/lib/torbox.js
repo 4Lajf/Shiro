@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { lstatSync, readFileSync } from 'node:fs'
+import { lstatSync } from 'node:fs'
 import { link, mkdir, open, rename, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
 import { diskPath } from './torrentFiles.js'
@@ -631,18 +631,44 @@ async function publishWithoutReplacing (partPath, destPath) {
 /**
  * A torrent that was stopped leaves files in their full size with nothing where a piece is missing. TorBox tells the sum of most files;
  * without one, a stretch of zeros is such a hole: no font or subtitles start with four or end with sixteen, and a piece is no smaller than 16 KB (a font can have 4 KB of them).
- * @param {Buffer} data
+ * Read bit by bit: a sound track is a companion too, and nothing else would get its turn while hundreds of MB are gone through.
+ * @param {string} path
  * @param {string} [md5]
  */
-function isWhole (data, md5) {
-  if (/^[\da-f]{32}$/i.test(String(md5 || ''))) return createHash('md5').update(data).digest('hex') === String(md5).toLowerCase()
+async function isWhole (path, md5) {
+  const sum = /^[\da-f]{32}$/i.test(String(md5 || '')) ? createHash('md5') : null
   const isEmpty = (part) => part.every((byte) => byte === 0)
-  if (isEmpty(data.subarray(0, 4)) || (data.length >= 16 && isEmpty(data.subarray(-16)))) return false
-  for (let at = 0, inRow = 0; at + 4096 <= data.length; at += 4096) {
-    inRow = isEmpty(data.subarray(at, at + 4096)) ? inRow + 1 : 0
-    if (inRow === 3) return false
+  const file = await open(path, 'r')
+  try {
+    const { size } = await file.stat()
+    const block = Buffer.allocUnsafe(1024 * 1024)
+    let inRow = 0
+    for (let from = 0; from < size;) {
+      let length = 0
+      while (length < block.length) {
+        const { bytesRead } = await file.read(block, length, block.length - length, from + length)
+        if (!bytesRead) break
+        length += bytesRead
+      }
+      if (!length) return false // it got shorter meanwhile
+      const data = block.subarray(0, length)
+      if (sum) sum.update(data)
+      else {
+        if (!from && isEmpty(data.subarray(0, 4))) return false
+        for (let at = 0; at + 4096 <= length; at += 4096) {
+          inRow = isEmpty(data.subarray(at, at + 4096)) ? inRow + 1 : 0
+          if (inRow === 3) return false
+        }
+      }
+      from += length
+    }
+    if (sum) return sum.digest('hex') === String(md5).toLowerCase()
+    if (size < 16) return size > 0
+    const { bytesRead } = await file.read(block, 0, 16, size - 16)
+    return !isEmpty(block.subarray(0, bytesRead))
+  } finally {
+    await file.close()
   }
-  return true
 }
 
 /**
@@ -655,21 +681,22 @@ function isWhole (data, md5) {
  * @param {number[]} indexes
  * @param {string} folder
  * @param {{ companions?: Set<number> }} [o] the indexes that only accompany the episode
- * @returns {Array<{ idx: number, f: any, destPath: string, isThere: boolean }>}
+ * @returns {Promise<Array<{ idx: number, f: any, destPath: string, isThere: boolean }>>}
  */
-export function torboxWritePlaces (files, indexes, folder, { companions = new Set() } = {}) {
-  const isThere = (idx, path) => {
+export async function torboxWritePlaces (files, indexes, folder, { companions = new Set() } = {}) {
+  const isThere = async (idx, path) => {
     if (!path || !companions.has(idx) || !(files[idx].size > 0)) return false
     try {
       const found = lstatSync(path)
-      return found.isFile() && isAboutSize(found.size, files[idx].size) && isWhole(readFileSync(path), files[idx].md5)
+      return found.isFile() && isAboutSize(found.size, files[idx].size) && await isWhole(path, files[idx].md5)
     } catch { return false }
   }
   const paths = indexes.map((idx) => diskPath(folder, files[idx].path))
   if (!paths.length || paths.some((path) => !path)) throw new Error('A TorBox file has no safe place on disk')
   if (new Set(paths.map((path) => path.toLowerCase())).size !== paths.length || refusedWritePlaces(paths, folder).length) throw new Error('A TorBox file would land on a place that is taken')
   // Only now is anything read there: a place behind an alias is none of ours.
-  const places = indexes.map((idx, i) => ({ idx, f: files[idx], destPath: paths[i], isThere: isThere(idx, paths[i]) }))
+  const places = []
+  for (const [i, idx] of indexes.entries()) places.push({ idx, f: files[idx], destPath: paths[i], isThere: await isThere(idx, paths[i]) })
   if (places.some((place) => !place.isThere && lstatSync(place.destPath, { throwIfNoEntry: false }))) throw new Error('A TorBox file would land on a place that is taken')
   return places
 }

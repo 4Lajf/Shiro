@@ -725,42 +725,56 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
   const dir = mkdtempSync(join(tmpdir(), 'shiru-torbox-places-'))
   try {
     const files = [{ path: 'Show/Ep01.mkv' }, { path: 'Show/Ep02.mkv' }, { path: '../outside.mkv' }, { path: 'show/ep01.mkv' }]
-    assert.deepEqual(torboxWritePlaces(files, [0, 1], dir).map((place) => place.destPath), [join(dir, 'Show', 'Ep01.mkv'), join(dir, 'Show', 'Ep02.mkv')])
-    assert.throws(() => torboxWritePlaces(files, [], dir))
-    assert.throws(() => torboxWritePlaces(files, [0, 2], dir), /no safe place/)
-    assert.throws(() => torboxWritePlaces(files, [0, 3], dir), /taken/, 'two files of one release on one place')
+    assert.deepEqual((await torboxWritePlaces(files, [0, 1], dir)).map((place) => place.destPath), [join(dir, 'Show', 'Ep01.mkv'), join(dir, 'Show', 'Ep02.mkv')])
+    await assert.rejects(() => torboxWritePlaces(files, [], dir))
+    await assert.rejects(() => torboxWritePlaces(files, [0, 2], dir), /no safe place/)
+    await assert.rejects(() => torboxWritePlaces(files, [0, 3], dir), /taken/, 'two files of one release on one place')
     mkdirSync(join(dir, 'shiru-cache'))
-    assert.throws(() => torboxWritePlaces([{ path: 'shiru-cache/Ep01.mkv' }], [0], dir), /taken/, 'the app\'s own folder is closed to it')
+    await assert.rejects(() => torboxWritePlaces([{ path: 'shiru-cache/Ep01.mkv' }], [0], dir), /taken/, 'the app\'s own folder is closed to it')
     mkdirSync(join(dir, 'Show'))
     writeFileSync(join(dir, 'Show', 'Ep02.mkv'), 'another release')
-    assert.throws(() => torboxWritePlaces(files, [0, 1], dir), /taken/, 'a file that is already there is never written over')
+    await assert.rejects(() => torboxWritePlaces(files, [0, 1], dir), /taken/, 'a file that is already there is never written over')
     assert.equal(readFileSync(join(dir, 'Show', 'Ep02.mkv'), 'utf8'), 'another release')
-    assert.equal(torboxWritePlaces(files, [0], dir).length, 1)
+    assert.equal((await torboxWritePlaces(files, [0], dir)).length, 1)
     // The next episode of a pack: its shared font is there already. Only a companion in exactly its size is taken for that.
     const pack = [{ path: 'Pack/Ep02.mkv', size: 9 }, { path: 'Pack/Fonts/a.ttf', size: 4 }]
     mkdirSync(join(dir, 'Pack', 'Fonts'), { recursive: true })
     writeFileSync(join(dir, 'Pack', 'Fonts', 'a.ttf'), 'font')
     const companions = new Set([1])
-    assert.deepEqual(torboxWritePlaces(pack, [0, 1], dir, { companions }).map((place) => place.isThere), [false, true])
-    assert.throws(() => torboxWritePlaces(pack, [0, 1], dir), /taken/, 'not when it is what was asked for')
+    assert.deepEqual((await torboxWritePlaces(pack, [0, 1], dir, { companions })).map((place) => place.isThere), [false, true])
+    await assert.rejects(() => torboxWritePlaces(pack, [0, 1], dir), /taken/, 'not when it is what was asked for')
     writeFileSync(join(dir, 'Pack', 'Fonts', 'a.ttf'), 'another font')
-    assert.throws(() => torboxWritePlaces(pack, [0, 1], dir, { companions }), /taken/, 'not in another size')
+    await assert.rejects(() => torboxWritePlaces(pack, [0, 1], dir, { companions }), /taken/, 'not in another size')
     writeFileSync(join(dir, 'Pack', 'Fonts', 'c.ttf'), Buffer.alloc(50_000, 7))
-    assert.deepEqual(torboxWritePlaces([pack[0], { path: 'Pack/Fonts/c.ttf', size: 50_100 }], [0, 1], dir, { companions }).map((place) => place.isThere), [false, true], 'the list can be a little off here too')
+    assert.deepEqual((await torboxWritePlaces([pack[0], { path: 'Pack/Fonts/c.ttf', size: 50_100 }], [0, 1], dir, { companions })).map((place) => place.isThere), [false, true], 'the list can be a little off here too')
     // A torrent that was stopped leaves the full size with holes in it.
     const font = Buffer.from(Array.from({ length: 40_000 }, (_, i) => 1 + i % 255))
-    const isThere = (data, md5) => {
+    const isThere = async (data, md5) => {
       writeFileSync(join(dir, 'Pack', 'Fonts', 'b.ttf'), data)
-      try { return torboxWritePlaces([pack[0], { path: 'Pack/Fonts/b.ttf', size: data.length, md5 }], [0, 1], dir, { companions })[1].isThere } catch { return false }
+      try { return (await torboxWritePlaces([pack[0], { path: 'Pack/Fonts/b.ttf', size: data.length, md5 }], [0, 1], dir, { companions }))[1].isThere } catch { return false }
     }
     const sum = createHash('md5').update(font).digest('hex')
-    assert.deepEqual([isThere(font), isThere(font, sum), isThere(font, sum.toUpperCase()), isThere(font, 'f'.repeat(32))], [true, true, true, false])
-    for (const [from, to] of [[0, 9000], [16_384, 32_768], [17_000, 33_384], [39_000, 40_000], [0, 40_000]]) assert.equal(isThere(Buffer.from(font).fill(0, from, to)), false, `a hole from ${from}`)
-    assert.equal(isThere(Buffer.from(font).fill(0, 5, 6), sum), false)
-    assert.equal(isThere(Buffer.from(font).fill(0, 8192, 13_000)), true, 'a font can have some zeros of its own')
+    assert.deepEqual([await isThere(font), await isThere(font, sum), await isThere(font, sum.toUpperCase()), await isThere(font, 'f'.repeat(32))], [true, true, true, false])
+    for (const [from, to] of [[0, 9000], [16_384, 32_768], [17_000, 33_384], [39_000, 40_000], [0, 40_000]]) assert.equal(await isThere(Buffer.from(font).fill(0, from, to)), false, `a hole from ${from}`)
+    assert.equal(await isThere(Buffer.from(font).fill(0, 5, 6), sum), false)
+    assert.equal(await isThere(Buffer.from(font).fill(0, 8192, 13_000)), true, 'a font can have some zeros of its own')
+    // A sound track as large as this is gone through without holding up everything else, and a hole is found wherever it lies.
+    const track = Buffer.alloc(120_000_000, 7)
+    const trackSum = createHash('md5').update(track).digest('hex')
+    writeFileSync(join(dir, 'Pack', 'Fonts', 'd.mka'), track)
+    const whole = (md5) => torboxWritePlaces([pack[0], { path: 'Pack/Fonts/d.mka', size: track.length, md5 }], [0, 1], dir, { companions }).then((places) => places[1].isThere, () => false)
+    let turns = 0
+    let isChecking = true
+    const turn = () => { turns++; if (isChecking) setImmediate(turn) }
+    setImmediate(turn)
+    assert.deepEqual([await whole(trackSum), await whole()], [true, true])
+    isChecking = false
+    assert.ok(turns > 100, `everything else got ${turns} turns`)
+    writeFileSync(join(dir, 'Pack', 'Fonts', 'd.mka'), track.fill(0, 1024 * 1024 * 3 - 8192, 1024 * 1024 * 3 + 8192))
+    assert.deepEqual([await whole(trackSum), await whole()], [false, false], 'also where two pieces of it meet')
     writeFileSync(join(dir, 'Pack', 'Fonts', 'a.ttf'), 'font')
     writeFileSync(join(dir, 'Pack', 'Ep02.mkv'), 'nine byte')
-    assert.throws(() => torboxWritePlaces(pack, [0, 1], dir, { companions }), /taken/, 'a video is always checked by the torrent engine')
+    await assert.rejects(() => torboxWritePlaces(pack, [0, 1], dir, { companions }), /taken/, 'a video is always checked by the torrent engine')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
