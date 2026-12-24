@@ -496,8 +496,8 @@ export function createEmbeddedLocalIndexServer (opts) {
   const cameThrough = new AsyncLocalStorage()
   const askServer = (url, init) => fetchImpl(url, { ...init, headers: { ...init.headers, 'x-shiru-index': [...(cameThrough.getStore() || []), instanceId].join(',') } })
 
-  /** In a short outage a list from here is shown as it is, unless it is only some of what the server was finding when it was lost. */
-  const isGoodInOutage = (entry) => upstream.inOutage() && !entry.isPart
+  /** In a short outage a list from here is shown as it is, unless it is only some of what the server was finding when it was lost, or has nothing in it. */
+  const isGoodInOutage = (entry) => upstream.inOutage() && !entry.isPart && !lists.isEmpty(entry)
 
   function entryAgeMs (entry) {
     const ts = Date.parse(String(entry?.builtAt || ''))
@@ -1100,7 +1100,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     // longer. Each line gives it more time.
     const limit = silenceLimit(90_000)
     // It can be at work for long: whoever waits sees the list from here meanwhile.
-    const showOwn = own && !fresh
+    const showOwn = own && !fresh && !lists.isEmpty(own)
       ? setTimeout(() => writeLine({ type: 'partial', list: { ...JSON.parse(own.json), _swrStale: true }, stale: true }), streamFirstMs)
       : null
 
@@ -1135,8 +1135,8 @@ export function createEmbeddedLocalIndexServer (opts) {
         signal: limit.signal
       })
       hasConnected = true
-      if (res.status === 404 && isRefusedAddress(res)) {
-        // It can also be a server that knows no live search: a plain question for the list tells the two apart.
+      if (res.status === 404) {
+        // Refused, or a server that knows no live search: a plain question for the list tells the two apart.
         const plain = await fetchUpstreamRank(id, ep, { resolution })
         if (plain.ok) {
           writeLine({ type: 'done', list: JSON.parse(plain.entry.json) })
@@ -1212,7 +1212,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     if (/^(?:cross|same)-site$/.test(String(req?.headers?.['sec-fetch-site'] || '')) && req.headers['sec-fetch-mode'] !== 'cors') return true
     // At an address in the network a browser leaves that out, but mostly names the page. One that hides both can start a search this way
     // without seeing anything of it; asking for more would shut out the devices and extensions there are.
-    const [page, pageHost] = /^\w+:\/\/([^/]*)/.exec(String(req?.headers?.referer || '')) || []
+    const [page, pageHost] = /^[a-z][\w+.-]*:\/\/([^/]*)/i.exec(String(req?.headers?.referer || '')) || []
     if (page && pageHost !== req.headers.host && !isOwnOrigin(page)) return true
     let name = ''
     try { name = new URL(`http://${req?.headers?.host || 'localhost'}`).hostname.toLowerCase().replace(/\.$/, '') } catch { return true }
@@ -1502,7 +1502,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             // Stale-while-revalidate: deliver cached results immediately, then rebuild in the
             // background and send the complete refreshed list in one atomic update if the client
             // stays connected long enough (and always persist to disk for next time).
-            writeLine({ type: 'partial', list: { ...cachedList, _swrStale: true }, stale: true })
+            if (!lists.isEmpty(cached)) writeLine({ type: 'partial', list: { ...cachedList, _swrStale: true }, stale: true })
             try {
               // Always resolve media authoritatively via resolveMedia(id) to prevent cache poisoning.
               const refreshed = await buildEpisode(id, ep, {

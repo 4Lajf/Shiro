@@ -2202,7 +2202,7 @@ await check('no answer anyone can ask for shows an address with a key in it', as
     // As a picture or a link on another site: no origin, but the browser says so. The app's own window and an address typed in by hand differ.
     const asked = (headers) => new Promise((resolve, reject) => http.get(`${base}/anime/anilist/7/1.rank.json`, { headers }, (res) => { res.resume(); resolve(res.statusCode) }).on('error', reject))
     for (const [site, mode, status] of [['cross-site', 'no-cors', 403], ['same-site', 'no-cors', 403], ['cross-site', 'navigate', 403], ['cross-site', 'cors', 200], ['none', 'navigate', 200]]) assert.equal(await asked({ 'sec-fetch-site': site, 'sec-fetch-mode': mode }), status, `${site} ${mode}`)
-    for (const [referer, status] of [['https://evil.example/', 403], ['http://192.168.1.9/x', 403], ['https://localhost/', 200], ['http://192.168.1.5:8787/index.json', 200], ['', 200]]) assert.equal(await asked({ host: '192.168.1.5:8787', referer }), status, referer)
+    for (const [referer, status] of [['https://evil.example/', 403], ['chrome-extension://evilid/p', 403], ['http://192.168.1.9/x', 403], ['https://localhost/', 200], ['http://192.168.1.5:8787/index.json', 200], ['', 200]]) assert.equal(await asked({ host: '192.168.1.5:8787', referer }), status, referer)
     for (const [host, status] of [['mypc', 200], ['mypc.fritz.box:8787', 200], ['mypc.localdomain', 200], ['mypc.lan.', 200], ['mypc.tail1.ts.net', 200], ['fritz.box.evil.example', 403], ['evilts.net', 403], ['evillocal.example', 403]]) assert.equal(await asked({ host }), status, host)
     for (const path of ['/rank', '/rank/stream', '/requests']) assert.equal((await fetch(`${base}${path}`, { method: 'POST', headers: { origin: 'null', 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1 }) })).status, 403, path)
     for (const path of ['/index.json', '/site.json', '/sources/finder.js']) assert.equal((await fetch(`${base}${path}`, { headers: { origin: 'null' } })).status, 403, path)
@@ -2468,6 +2468,27 @@ await check('a refused private address is reported, and local results are still 
     assert.equal(srv.getStatus().upstream.status, 'ok')
     assert.equal((await srv.syncDelta()).skipped, 'unsupported')
   })
+})
+
+await check('a server without a live search is asked for its list, and a list with nothing in it is not shown while it looks', async () => {
+  const ours = { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') }
+  let later = 0
+  await withUpstream((req, res) => {
+    const isLive = req.url.includes('/rank/stream')
+    res.writeHead(isLive ? 404 : 200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify(isLive ? { error: 'not found' } : listOf('theirs')))
+  }, async ({ base }) => {
+    const text = await askRankStream(base, 1)
+    assert.deepEqual([text.includes('theirs'), text.includes('ours')], [true, false])
+  }, ours)
+  // One that says it is at work, and one that says nothing: then this device looks.
+  for (const isAtWork of [true, false]) await withUpstream((req, res) => { if (isAtWork) res.write('{"type":"progress"}\n'); setTimeout(() => res.end(`${JSON.stringify({ type: 'done', list: listOf('theirs') })}\n`), 400) }, async ({ srv, base }) => {
+    later = 0
+    srv.writeCached(7, 1, { sections: { recommended: [], raw: [] } })
+    later = 30 * 86400_000 // long enough to look again
+    const text = await askRankStream(base, 1)
+    assert.deepEqual([text.includes('theirs'), text.includes('ours'), text.includes('"partial"')], [isAtWork, !isAtWork, false], text)
+  }, { streamFirstMs: 100, streamIdleMs: 5000, nowFn: () => Date.now() + later, ...ours })
 })
 
 await check('episodes saved in the same millisecond all reach the other side', async () => {
