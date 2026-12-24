@@ -34,13 +34,16 @@ const RULES = [
   [/\bwol-[0-9a-f]{32,}\b/gi, HIDDEN],
   // The addresses in a magnet link (trackers, web seeds, sources): percent-encoded, any of them can carry the viewer's own key.
   [/([?&](?:tr|ws|as|xs)(?:\.\d+)?=)[^&\s"'<>\\]+/gi, `$1${HIDDEN}`],
-  // A token, key or password written as name=value. ("name": "value" is read by hideFields.)
-  [/(?<![\w-])([\w-]{0,64}(?:token|secret|passkey|passphrase|[_-]pass|(?:api|auth|rss)[-_]?key|code_verifier|password|passwd)|pass)=[^&\s"'<>]+/gi, `$1=${HIDDEN}`],
-  // The same percent-encoded: such a value ends at an "&" or "#" encoded as many times as its "=".
-  [/(?<![\w-])([\w-]{0,64}(?:token|secret|passkey|passphrase|torrent_pass|(?:api|auth|rss)[-_]?key|code_verifier|password|passwd)%((?:25)*)3D)(?:(?!%\2(?:26|23))[^&\s"'<>])+/gi, `$1${HIDDEN}`],
   // Request headers that sign in, as they stand in a request: up to the end of the line. (In quotes they are fields like those above.)
-  [/(?<![\w-])((?:(?:[\w-]{0,40}-)?authorization|(?:set-)?cookie|x-[\w-]{0,40}(?:key|token|auth))[^\S\r\n]*[:=][^\S\r\n]*)(?!["'\\{[]|\(hidden\))[^\s][^\r\n]*/gi, `$1${HIDDEN}`],
-  // A field written as a line of settings: `apiKey: value`, `apiKey = value`. A word ("token: received") is none.
+  [/(?<![\w-])((?:(?:[\w-]{0,40}-)?authorization|(?:set-)?cookie|x-[\w-]{0,40}(?:key|token|auth))[^\S\r\n]*[:=][^\S\r\n]*)(?!\\*["']|[{[]|\(hidden\))[^\s][^\r\n]*/gi, `$1${HIDDEN}`],
+  // Of such a line only the first part can stand in quotes (`Cookie: "a"=b; c`). In an object a comma or bracket follows.
+  [/(?<![\w-])((?:(?:[\w-]{0,40}-)?authorization|(?:set-)?cookie|x-[\w-]{0,40}(?:key|token|auth))[^\S\r\n]*[:=][^\S\r\n]*["']\(hidden\)["'])[^\S\r\n]*[^\s,}\])][^\r\n]*/gi, '$1'],
+  // A token, key or password written as name=value. ("name": "value" is read by hideFields.)
+  [new RegExp(`(?<![\\w-])(${SECRET_NAME}|[\\w-]{0,64}[_-]pass)=[^&\\s"'<>{[(]+`, 'gi'), `$1=${HIDDEN}`],
+  // The same percent-encoded: such a value ends at an "&" or "#" encoded as many times as its "=".
+  [new RegExp(`(?<![\\w-])((?:[\\w-]{0,64}${SECRET_WORD}|[\\w-]{0,64}[_-]pass)%((?:25)*)3D)(?:(?!%\\2(?:26|23))[^&\\s"'<>])+`, 'gi'), `$1${HIDDEN}`],
+  // A field written as a line of settings: `apiKey: value`, `password = value`. Of a "token" also a word can be said ("token: received").
+  [new RegExp(`(?<![\\w-])((?:[\\w-]{0,64}(?:passw|passphrase|passkey|secret|pwd|credential|code_verifier|key)[\\w-]{0,64}|pin)(?<=${SECRET_NAME})[^\\S\\r\\n]*[:=][^\\S\\r\\n]*)(?!\\\\*["']|[{[(]|(?:undefined|null|true|false)\\b)\\S*[^\\s,;}\\])]`, 'gi'), `$1${HIDDEN}`],
   [new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*[:=][^\\S\\r\\n]*)(?=[^\\s"',;}]{0,200}\\d)[^\\s"',;{}()[\\]]{8,}`, 'gi'), `$1${HIDDEN}`],
   [/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g, `$1${HIDDEN}`],
   [/\b(bearer\s+)(?=[\w.~+/=-]*\d)[\w.~+/=-]{16,}/gi, `$1${HIDDEN}`]
@@ -159,9 +162,9 @@ function scrubLogPart (part, seen = new Map(), depth = 0) {
   } else {
     const proto = Object.getPrototypeOf(part)
     const isPlain = proto === Object.prototype || proto === null
-    // An object of a class: what the log prints of it, three levels deep. Bytes and parts of a page say nothing.
+    // An object of a class: its fields as a plain object, never a copy that has the class but not what the class keeps inside.
     if (!isPlain && (depth > 3 || ArrayBuffer.isView(part) || part instanceof Date || part instanceof Promise || (typeof Node === 'function' && part instanceof Node) || Object.keys(part).length > 200)) return part
-    seen.set(part, out = isPlain ? {} : Object.create(proto))
+    seen.set(part, out = {})
     for (const [key, value] of Object.entries(part)) out[note(hideTokens(key), key)] = note(field(key, value), value)
   }
   if (!changed) seen.set(part, part)
@@ -173,6 +176,11 @@ function scrubLogPart (part, seen = new Map(), depth = 0) {
  * @param {{ data?: unknown[] } | null | undefined} message
  */
 export function hideTokensInMessage (message) {
-  if (message && Array.isArray(message.data)) message.data = message.data.map((part) => scrubLogPart(part))
+  if (message && Array.isArray(message.data)) {
+    message.data = message.data.map((part) => {
+      // Some objects cannot even be looked at. A line about them is not worth an error in whoever logged it.
+      try { return scrubLogPart(part) } catch { return '(unreadable)' }
+    })
+  }
   return message
 }

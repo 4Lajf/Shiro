@@ -222,16 +222,23 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
   const [oneOfMany, inMap] = hideTokensInMessage({ data: [many, { serverPasswords: new Map([['host', 'PLAIN']]), tokens: new Set(['PLAIN']) }] }).data
   assert.equal(oneOfMany.errors[0].message.includes(key), false)
   assert.equal(inspect(inMap).includes('PLAIN'), false)
-  for (const header of ['Authorization: OAuth oauth_consumer_key="PLAIN", oauth_token="PLAIN"', 'Authorization: AWS4-HMAC-SHA256 Credential=PLAIN, Signature=PLAIN', "Cookie: session=PLAIN; note='PLAIN'", '{"x-custom-auth": "pre\'PLAIN"}', '{"pwd":"PLAIN","accessKey":"PLAIN","privateKey":"PLAIN","auth":"PLAIN","pin":"PLAIN"}', 'socks5://me:PLAIN@proxy.example:1080', 'X-Emby-Authorization: MediaBrowser Client="a", Token="PLAIN"', 'apiKey: PLAINvalue1', 'apiKey = PLAINvalue1', 'apiKey="PLAIN"', 'https://hooks.example.org/PLAINa8Kd93jfQ2xLm0Z/x', 'nntps://me:PLAIN@news.example']) {
+  for (const header of ['Authorization: OAuth oauth_consumer_key="PLAIN", oauth_token="PLAIN"', 'Authorization: AWS4-HMAC-SHA256 Credential=PLAIN, Signature=PLAIN', "Cookie: session=PLAIN; note='PLAIN'", '{"x-custom-auth": "pre\'PLAIN"}', '{"pwd":"PLAIN","accessKey":"PLAIN","privateKey":"PLAIN","auth":"PLAIN","pin":"PLAIN"}', 'socks5://me:PLAIN@proxy.example:1080', 'X-Emby-Authorization: MediaBrowser Client="a", Token="PLAIN"', 'apiKey: PLAINvalue1', 'password: PLAIN', 'secret = PLAIN{x}', 'userPassword: a(PLAIN)b', 'pin: PLAIN', 'Api-Key: PLAIN', 'apiKey = PLAINvalue1', 'apiKey="PLAIN"', '{"code_verifier":"PLAIN"}', 'pwd=PLAIN&a=1', 'access_key=PLAIN&a=1', 'x-api-key="PLAIN"', 'authorization="Basic PLAIN"', 'Set-Cookie: "session"=PLAIN; Path=/', 'Authorization: "Basic" PLAIN', 'X-Api-Key: \\PLAIN', 'my_pass%3DPLAIN', 'https://hooks.example.org/PLAINa8Kd93jfQ2xLm0Z/x', 'nntps://me:PLAIN@news.example']) {
     const shown = hideTokens(`GET /\n${header}\nAccept: kept`)
     assert.ok(!shown.includes('PLAIN') && shown.endsWith('\nAccept: kept'), shown)
   }
   class Session { constructor () { this.token = 'PLAIN'; this.at = { url: address }; this.name = 'kept' } }
   const [ofClass, asked] = hideTokensInMessage({ data: [new Session(), new Request('https://a.example/', { headers: { authorization: 'Basic PLAIN' } })] }).data
-  assert.ok(ofClass instanceof Session && ofClass.name === 'kept' && !inspect([ofClass, asked], { depth: 9 }).match(/PLAIN|k3Yq8Z/))
+  assert.ok(ofClass.name === 'kept' && !inspect([ofClass, asked], { depth: 9 }).match(/PLAIN|k3Yq8Z/))
+  // Classes that would not survive being copied.
+  const own = (object) => Object.defineProperty(object, 'token', { value: 'PLAIN', enumerable: true, configurable: true, writable: true })
+  class GetterOnly { get token () { return 'x' } }
+  class WithSetter { #inside = 'a'; set token (value) { this.#inside = value } get shown () { return this.#inside } }
+  const odd = hideTokensInMessage({ data: [own(new GetterOnly()), own(new WithSetter()), own(new Response('ok')), new Proxy({}, { ownKeys () { throw new Error('no') } })] }).data
+  assert.equal(inspect(odd).includes('PLAIN'), false)
+  assert.equal(odd[3], '(unreadable)')
   const bytes = new Uint8Array(3)
   assert.equal(hideTokensInMessage({ data: [bytes] }).data[0], bytes)
-  for (const line of ['token: received, 32 characters', 'missing token: 3 tries', 'https://a.example/SousouNoFrierenS02E05']) assert.equal(hideTokens(line), line)
+  for (const line of ['{ password: undefined, apiKey: null, a: 1 }', 'token: none', 'keyboard: qwerty', 'token: received, 32 characters', 'missing token: 3 tries', 'https://a.example/SousouNoFrierenS02E05']) assert.equal(hideTokens(line), line)
   // The saved log is one long text: a list that does not close takes its own entry with it, not the rest of the file.
   const saved = hideTokens('[2026-12-24 01:00:00] {"tokens":["PLAIN\n[2026-12-24 01:00:01] kept\n[2026-12-24 01:00:02] tokens: [it\'s PLAIN]\n[2026-12-24 01:00:03] missing token:\n[2026-12-24 01:00:04] kept')
   assert.ok(!saved.includes('PLAIN') && saved.match(/kept/g).length === 2 && saved.match(/\[2026/g).length === 5, saved)

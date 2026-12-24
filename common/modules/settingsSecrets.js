@@ -144,8 +144,13 @@ const isOwnDeviceAddress = (value) => /^https?:\/\/(?:127\.0\.0\.1|localhost|\[:
  * index of the device it was made on.
  */
 function keepOwnAddresses (out, local, extraSecretKeys, extKey) {
+  const isPrivate = (key, entry) => isPrivateAddress(key, entry) || shownName(entry) !== entry
+  // With another server beside it a private address stays behind, like the keys.
+  const moved = Object.entries(local).some(([key, entry]) => typeof entry === 'string' && entry && !isSecretKey(key) && isAddressField(key, entry) && Object.hasOwn(out, key) &&
+    normalizeComparableAddress(out[key]) !== normalizeComparableAddress(entry) && !(isPrivate(key, entry) && isOwnDeviceAddress(out[key])))
   for (const [key, entry] of Object.entries(local)) {
     if (typeof entry !== 'string' || !entry || isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || !isAddressField(key, entry)) continue
+    if (moved && isPrivate(key, entry)) continue
     if (!Object.hasOwn(out, key) || (isPrivateAddress(key, entry) && isOwnDeviceAddress(out[key]))) out[key] = entry
   }
 }
