@@ -506,6 +506,9 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.equal(hideTokens('kEy12345 alone, shows2026 too'), '(hidden) alone, shows2026 too')
   assert.ok(privateTexts({ extensionsNew: { finder: { settings: { extraHeader: 'X-Api-Key: MyShortKey99' } } } }).includes('MyShortKey99'))
   assert.equal(makeBackup({ extensionsNew: { finder: { settings: { indexUrl: 'http://127.0.0.1:8787/local' } } } }).keysLeftOut, undefined, 'the index of this device is no key')
+  assert.deepEqual([...privateAddressTexts('https://priv.example/k9Xp3Lm7Qa2W.json'), ...privateAddressTexts('https://priv.example/sources.json'), ...privateAddressTexts('https://priv.example/list/extension-index.min.json')], ['https://priv.example/k9Xp3Lm7Qa2W', 'https://priv.example/list'])
+  rememberPrivate(privateAddressTexts('https://priv.example/k9Xp3Lm7Qa2W.json'))
+  assert.equal(hideTokens('fetching https://priv.example/k9Xp3Lm7Qa2W.json failed'), 'fetching https://priv.example/(hidden).json failed')
   // What an extension says is no key is none, whatever it looks like; without a word it is kept out, to be safe.
   const profile = { extensionsNew: { finder: { settings: { profile: '550e8400-e29b-41d4-a716-446655440000', titleKey: 'anime2026season4', apiKey: 'PLAIN-1' } } } }
   const words = collectExtensionSecretKeys({ finder: { settings: [{ key: 'profile', type: 'text', secret: false }, { key: 'titleKey', type: 'text', secret: false }, { key: 'apiKey', type: 'text' }] } })

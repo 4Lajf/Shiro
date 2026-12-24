@@ -415,7 +415,8 @@ export function privateAddressTexts (address) {
   try { used = new URL(String(address).trim()).href } catch {}
   return [...new Set([String(address ?? ''), used].flatMap((one) => {
     const [, host, whole] = /^\s*https?:\/\/(?:[^/?#\s]*@)?([^/?#\s]+?)(?::(?:443|80))?(\/[^?#\s]*)/i.exec(one) || []
-    const path = whole?.replace(/\/[^/]*\.(?:json|m?js|cjs|txt|xml|html?|zst|gz|zip)$/i, '').replace(/\/+$/, '')
+    // The name of a file says nothing, unless it is the key itself.
+    const path = whole?.replace(/\/([^/]*)\.(?:json|m?js|cjs|txt|xml|html?|zst|gz|zip)$/i, (_, file) => (isMadeOfWords(file) ? '' : `/${file}`)).replace(/\/+$/, '')
     return path && !PUBLIC_HOSTS.test(host) ? [`https://${host}${path}`] : []
   }))]
 }
