@@ -1907,6 +1907,61 @@ await check('what waits to be built is built after the index has started again',
   }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => { if (!letGo) await new Promise((resolve) => { letGo = resolve }); return listOf('ours') } })
 })
 
+await check('a look for a newer list that fails or finds no room can be asked for again at once, one that is done holds for ten minutes', async () => {
+  let version = 1
+  let mode = 'works'
+  let later = 0
+  const held = []
+  await withUpstream(() => {}, async ({ srv, base }) => {
+    srv.setUpstreamUrl('')
+    const ask = async (fresh, episode = 1) => { const res = await fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode, fresh }) }); const text = await res.text(); return res.status === 200 ? JSON.parse(text.trim().split('\n').at(-1)).list.sections.recommended[0].title : res.status }
+    assert.equal(await ask(false), 'v1')
+    version = 2
+    mode = 'fails'
+    assert.equal(await ask(true), 'v1')
+    mode = 'works'
+    assert.equal(await ask(true), 'v2', 'after a failure')
+    version = 3
+    assert.equal(await ask(true), 'v2', 'not again right after it was done')
+    later = 11 * 60_000
+    mode = 'waits'
+    const others = [11, 12, 13, 14, 15, 16, 17, 18].map((episode) => ask(false, episode))
+    while (held.length < 8) await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(await ask(true), 429)
+    mode = 'works'
+    for (const letGo of held) letGo()
+    await Promise.all(others)
+    assert.equal(await ask(true), 'v3', 'after there was no room')
+    // The queue: what it takes it builds, and what it does not take it does not say it took.
+    const request = async (episode, fresh = false) => { const res = await fetch(`${base}/requests`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode, fresh }) }); return [res.status, await res.json()] }
+    const [status, answer] = await request(1, true)
+    assert.deepEqual([status, answer.cached, answer.queued], [200, true, undefined], 'made anew a moment ago')
+    mode = 'waits'
+    held.length = 0
+    let last = 0
+    for (let episode = 100; last !== 429 && episode < 300; episode++) [last] = await request(episode, true)
+    assert.equal(last, 429)
+    assert.equal((await request(999, true))[0], 429)
+    mode = 'works'
+    held[0]()
+    for (let i = 0; i < 200 && !srv.readCached(7, 120); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal((await request(999, true))[1].queued, true)
+    for (let i = 0; i < 200 && !srv.readCached(7, 999); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.ok(srv.readCached(7, 999))
+    // Cleared while one is being built: whoever asks then gets one of their own, and that is kept.
+    mode = 'waits'
+    held.length = 0
+    const before = ask(false, 50)
+    while (!held.length) await new Promise((resolve) => setTimeout(resolve, 5))
+    srv.purgeData()
+    mode = 'works'
+    assert.equal(await ask(false, 50), 'v3')
+    assert.ok(srv.readCached(7, 50))
+    held[0]()
+    await before
+  }, { nowFn: () => Date.now() + later, resolveMedia: async (id) => ({ id }), buildMiss: async () => { if (mode === 'fails') throw new Error('no answer'); if (mode === 'waits') await new Promise((resolve) => held.push(resolve)); return listOf(`v${version}`) } })
+})
+
 await check('a title the server cannot look up does not keep it from being asked for others', async () => {
   const each = { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') }
   const ways = (base) => [(ep) => fetch(`${base}/anime/anilist/7/${ep}.rank.json`).then((res) => res.text()), (ep) => askRankOf(base, ep), (ep) => askRankStream(base, ep)]

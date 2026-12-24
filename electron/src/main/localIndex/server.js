@@ -333,7 +333,22 @@ export function createEmbeddedLocalIndexServer (opts) {
   const mediaCache = new Map()
   const inflight = new Map()
   const inflightSubs = new Map()
-  const lastRevalidateAt = new Map()
+  /** What is being built, also when everything was cleared in between: that is another list then. */
+  const buildKeyOf = (id, ep, resolution) => `${lists.turn()}:${id}:${ep}:${resolution}`
+  // When a list was last made anew, and when that last failed. It is not done again right away, but after a failure whoever asks may.
+  const REFRESHED_FOR_MS = 10 * 60_000
+  const FAILED_FOR_MS = 60_000
+  const refreshedAt = new Map()
+  const failedAt = new Map()
+  const episodeKey = (id, ep, resolution) => `${id}:${ep}:${resolutionOf(resolution)}`
+  const isWithin = (times, key, ms) => times.has(key) && nowFn() - times.get(key) < ms
+  function noteRefresh (key, isDone) {
+    const times = isDone ? refreshedAt : failedAt
+    times.delete(key)
+    times.set(key, nowFn())
+    if (isDone) failedAt.delete(key)
+    if (times.size > 500) times.delete(times.keys().next().value)
+  }
   const anilistState = { blockedUntil: 0 }
   /** @type {Map<string, { id: number, ep: number, airingAt: number, media: any }>} */
   const recentScheduled = new Map()
@@ -462,7 +477,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   }
 
   async function buildEpisode (id, ep, { media = null, resolution = '1080', fresh = false, onProgress = null, onPartial = null } = {}) {
-    const key = `${id}:${ep}:${resolution}`
+    const key = buildKeyOf(id, ep, resolution)
     if (!fresh) {
       const existing = lists.read(id, ep, resolution)
       if (existing && (!existing.outdated || typeof opts.buildMiss !== 'function')) return existing
@@ -506,7 +521,13 @@ export function createEmbeddedLocalIndexServer (opts) {
       })
       if (!payload || !payload.sections) return null
       return lists.keepBuilt(id, ep, payload, { resolution, asked })
-    })().finally(() => {
+    })().then((entry) => {
+      if (fresh) noteRefresh(episodeKey(id, ep, resolution), !!entry)
+      return entry
+    }, (err) => {
+      if (fresh) noteRefresh(episodeKey(id, ep, resolution), false)
+      throw err
+    }).finally(() => {
       inflight.delete(key)
       inflightSubs.delete(key)
     })
@@ -575,22 +596,20 @@ export function createEmbeddedLocalIndexServer (opts) {
     return isOwnOrigin(origin) ? { 'access-control-allow-origin': origin, vary: 'Origin' } : {}
   }
 
-  function enqueue (id, ep, { media = null, fresh = false, resolution = '' } = {}) {
+  /**
+   * @param {{ media?: any, fresh?: boolean, resolution?: string, isAsked?: boolean }} [o] `isAsked`: someone waits for it, so a failure
+   *   a moment ago is no reason to leave it
+   * @returns {'queued' | 'waiting' | 'recent' | 'full'} `waiting`: it is in the queue or being built already
+   */
+  function enqueue (id, ep, { media = null, fresh = false, resolution = '', isAsked = false } = {}) {
     const wanted = resolutionOf(resolution)
-    const key = `${id}:${ep}:${wanted}`
-    if (fresh) {
-      const now = nowFn()
-      const last = lastRevalidateAt.get(key) || 0
-      if (now - last < 10 * 60_000) return false
-      lastRevalidateAt.delete(key)
-      lastRevalidateAt.set(key, now)
-      if (lastRevalidateAt.size > 500) lastRevalidateAt.delete(lastRevalidateAt.keys().next().value)
-    }
-    if (queue.some((q) => q.id === id && q.ep === ep && q.resolution === wanted)) return false
-    if (queue.length >= MAX_QUEUE_LENGTH) return false
+    const key = episodeKey(id, ep, wanted)
+    if (queue.some((q) => q.id === id && q.ep === ep && q.resolution === wanted) || inflight.has(buildKeyOf(id, ep, wanted))) return 'waiting'
+    if (fresh && (isWithin(refreshedAt, key, REFRESHED_FOR_MS) || (!isAsked && isWithin(failedAt, key, FAILED_FOR_MS)))) return 'recent'
+    if (queue.length >= MAX_QUEUE_LENGTH) return 'full'
     queue.push({ id, ep, media, fresh, resolution: wanted })
     drainQueue()
-    return true
+    return 'queued'
   }
 
   async function drainQueue () {
@@ -1461,7 +1480,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             return sendJson(req, res, 404, { error: 'cache miss', cachedOnly: true })
           }
           const wanted = resolution || '1080'
-          const buildKey = `${id}:${ep}:${wanted}`
+          const buildKey = buildKeyOf(id, ep, wanted)
           if (!inflight.has(buildKey) && inflight.size >= 8) {
             return sendJson(req, res, 429, { error: 'too many concurrent builds', retryAfterSeconds: 5 })
           }
@@ -1485,19 +1504,8 @@ export function createEmbeddedLocalIndexServer (opts) {
         const mediaStatus = body?.mediaStatus || body?.query?.media?.status || ''
         if (!Number.isSafeInteger(id) || id <= 0) return sendJson(req, res, 400, { error: 'anilistId required' })
         if (ep == null) return sendJson(req, res, 400, { error: 'valid episode required' })
-        const buildKey = `${id}:${ep}:${resolution}`
-        if (fresh) {
-          const epKey = `${id}:${ep}:${resolutionOf(resolution)}`
-          const now = nowFn()
-          const last = lastRevalidateAt.get(epKey) || 0
-          if (now - last < 10 * 60_000 && lists.read(id, ep, resolution)) {
-            fresh = false
-          } else if (now - last >= 10 * 60_000) {
-            lastRevalidateAt.delete(epKey)
-            lastRevalidateAt.set(epKey, now)
-            if (lastRevalidateAt.size > 500) lastRevalidateAt.delete(lastRevalidateAt.keys().next().value)
-          }
-        }
+        const buildKey = buildKeyOf(id, ep, resolution)
+        if (fresh && isWithin(refreshedAt, episodeKey(id, ep, resolution), REFRESHED_FOR_MS) && lists.read(id, ep, resolution)) fresh = false
         const isFull = () => !inflight.has(buildKey) && inflight.size >= 8
         const asksServer = hasActiveUpstream() && !upstream.isPaused()
         if (!asksServer && isFull() && (fresh || !lists.read(id, ep, resolution))) {
@@ -1517,7 +1525,10 @@ export function createEmbeddedLocalIndexServer (opts) {
           }
         }
         const search = asksServer ? await joinLiveSearch({ id, ep, resolution, fresh, body, writeLine }) : null
-        if (search?.isDone) return res.end()
+        if (search?.isDone) {
+          if (fresh) noteRefresh(episodeKey(id, ep, resolution), true)
+          return res.end()
+        }
         if (!fresh && !search?.isPartSaved) {
           let cached = null
           let cachedList = null
@@ -1603,7 +1614,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           const served = emergency ? { ...localHit, cacheSource: 'emergency-fallback' } : localHit
           return sendCached(req, res, served, { 'x-local-stale': stale ? '1' : '0' })
         }
-        const buildKey = `${id}:${ep}:${resolution}`
+        const buildKey = buildKeyOf(id, ep, resolution)
         if (!inflight.has(buildKey) && inflight.size >= 8) {
           return sendJson(req, res, 429, { error: 'too many concurrent builds', retryAfterSeconds: 5 })
         }
@@ -1627,8 +1638,10 @@ export function createEmbeddedLocalIndexServer (opts) {
           const cached = lists.read(id, ep)
           if (cached) return sendJson(req, res, 200, { cached: true, episode: JSON.parse(cached.json) })
         }
-        const queued = enqueue(id, ep, { fresh })
-        if (!queued && queue.length >= MAX_QUEUE_LENGTH) {
+        const queued = enqueue(id, ep, { fresh, isAsked: true })
+        const recent = queued === 'recent' && lists.read(id, ep)
+        if (recent) return sendJson(req, res, 200, { cached: true, episode: JSON.parse(recent.json) })
+        if (queued === 'full') {
           return sendJson(req, res, 429, { error: 'build queue is full', retryAfterSeconds: 10 })
         }
         return sendJson(req, res, 202, {
