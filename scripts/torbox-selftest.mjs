@@ -367,6 +367,18 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
     await assert.rejects(cut.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, 'cut.mkv'), totalSize: 1000, streams: 1 }), /ended early/)
     const longer = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async () => new Response(new ReadableStream({ start (c) { c.enqueue(new Uint8Array(600)); c.close() } }), { headers: { 'content-length': '1000' } }) })
     await assert.rejects(longer.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, 'cut.mkv'), totalSize: 500, streams: 1 }), /ended early/)
+    // The list can be a little off either way: the server of the file knows better.
+    const real = Buffer.alloc(17_000_000, 5)
+    const exact = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async (_url, init = {}) => {
+      const [, from, to] = /bytes=(\d+)-(\d+)/.exec(init.headers?.Range || '') || []
+      if (from === undefined) return new Response(init.method === 'HEAD' ? null : real, { headers: { 'content-length': String(real.length), 'accept-ranges': 'bytes' } })
+      if (Number(from) >= real.length) return new Response('', { status: 416 })
+      return new Response(real.subarray(Number(from), Number(to) + 1), { status: 206 })
+    } })
+    for (const [streams, listed] of [[8, real.length + 1], [8, real.length + 100_000], [8, real.length - 5], [1, real.length + 1]]) {
+      const destPath = join(dir, `listed-${streams}-${listed}.mkv`)
+      assert.equal((await exact.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath, totalSize: listed, streams })).bytes, real.length)
+    }
     const placeholder = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async (_url, init = {}) => new Response(init.method === 'HEAD' ? null : 'try again later', { headers: { 'content-length': '15', 'accept-ranges': 'bytes' } }) })
     await assert.rejects(placeholder.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, 'cut.mkv'), totalSize: 1_400_000, streams: 8 }), /ended early/)
     assert.equal(existsSync(join(dir, 'cut.mkv')), false, 'half a film is not a film')

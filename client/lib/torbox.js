@@ -526,7 +526,7 @@ export class TorBoxClient {
       }
       if (probeRes?.ok) {
         const cl = Number(probeRes.headers.get('content-length'))
-        if (Number.isFinite(cl) && cl > 0 && !probeRes.headers.get('content-encoding')) expectedSize = Math.max(expectedSize, cl)
+        if (Number.isFinite(cl) && cl > 0 && !probeRes.headers.get('content-encoding')) expectedSize = sizeToExpect(expectedSize, cl)
         const ar = String(probeRes.headers.get('accept-ranges') || '').toLowerCase()
         supportsRange = ar.includes('bytes')
       }
@@ -619,7 +619,7 @@ export class TorBoxClient {
         }
         if (!res.ok || !res.body) throw new Error(`CDN download failed (${res.status})`)
         const cl = Number(res.headers.get('content-length'))
-        if (Number.isFinite(cl) && cl > 0 && !res.headers.get('content-encoding')) expectedSize = Math.max(expectedSize || 0, cl)
+        if (Number.isFinite(cl) && cl > 0 && !res.headers.get('content-encoding')) expectedSize = sizeToExpect(expectedSize, cl)
 
         const ws = createWriteStream(partPath)
         const reader = res.body.getReader()
@@ -660,6 +660,9 @@ export class TorBoxClient {
     }
   }
 }
+
+/** The size the file's own server tells is right, also when the list is a little off. One far too small is that of a page in its place. */
+const sizeToExpect = (listed, told) => (told > listed * 0.99 ? told : listed)
 
 /** Places a TorBox download is writing right now, folded. */
 const placesInUse = new Set()
