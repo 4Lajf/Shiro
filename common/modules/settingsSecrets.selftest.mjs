@@ -481,6 +481,8 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   const pages = ['https://someone.github.io/anime-sources/index.json', 'https://someone.github.io/manga-sources/index.json', 'https://priv.example/one/index.json', 'https://priv.example/two/index.json']
   assert.deepEqual(pages.map((one) => shownApart(one, pages)), [pages[0], pages[1], 'https://priv.example/(hidden)/index.json', 'https://priv.example/(hidden)/index.json (2)'])
   assert.deepEqual(privateTexts({ seasonal: { usenet: { clientUrl: 'http://admin:PLAIN%2Dpw1@127.0.0.1:8080' } }, extensionsNew: { 'https://priv.example/index.json?token=PLAINkey22/finder': { enabled: true, settings: {} } } }).sort(), ['PLAIN%2Dpw1', 'PLAIN-pw1', 'PLAINkey22'])
+  keepLocalSecrets({ extensionsNew: {} }, JSON.parse('{"extensionsNew":{"__proto__":{"settings":{"apiKey":"PLAIN"}}}}'))
+  assert.equal({}.settings, undefined, 'nothing gets into every object')
   // What an extension says is no key is none, whatever it looks like; without a word it is kept out, to be safe.
   const profile = { extensionsNew: { finder: { settings: { profile: '550e8400-e29b-41d4-a716-446655440000', titleKey: 'anime2026season4', apiKey: 'PLAIN-1' } } } }
   const words = collectExtensionSecretKeys({ finder: { settings: [{ key: 'profile', type: 'text', secret: false }, { key: 'titleKey', type: 'text', secret: false }, { key: 'apiKey', type: 'text' }] } })

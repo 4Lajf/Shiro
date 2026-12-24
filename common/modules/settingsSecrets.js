@@ -368,6 +368,7 @@ function restore (out, local, extraSecretKeys = null, path = [], withServerMoved
   if (extKey) keepOwnAddresses(out, local, extraSecretKeys, path, withServerMoved)
   const addrChanged = withServerMoved || containerAddressChanged(out, local, extraSecretKeys, path)
   for (const [key, entry] of Object.entries(local)) {
+    if (key === '__proto__') continue // no setting, see copy
     if (isLeftOut(key, path)) {
       if (!Object.hasOwn(out, key)) out[key] = structuredClone(entry)
     } else if (!isExtensionList(path) && isSecretField(key, local, extraSecretKeys, extKey)) {

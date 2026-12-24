@@ -58,9 +58,8 @@
   import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
   import { isAuthorized } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
-  import { addressHost, hasKeyInAddress } from '@/modules/urlSecrets.js'
+  import { addressHost, hasKeyInAddress, shownApart } from '@/modules/urlSecrets.js'
   import { privateField } from '@/modules/privateField.js'
-  import { shownApart } from '@/modules/urlSecrets.js'
   import { localIndexStatus, localIndexProgress, openExtensionSetup, retryLocalIndexDownload, usesPairedIndex } from '@/modules/extensions/localIndex.js'
   import { updatingExtensionCount } from '@/modules/extensions/extensionQuestions.js'
   export let settings
