@@ -47,6 +47,8 @@ globalThis.__paired = {
   cache: { getEntry: () => ({ ext: extension }), cachedEntry: async () => 'code' }
 }
 
+/** Waits for what comes of something by way of a module that is loaded first: that takes as long as it takes. */
+const until = async (isSo) => { for (const end = Date.now() + 10_000; !isSo() && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 5)) }
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)) }
 const { initLocalIndexBridge, ensureAutoLocalIndex, usesPairedIndex, localIndexStatus } = await import('./localIndex.js')
 await initLocalIndexBridge()
@@ -78,13 +80,13 @@ check('after an earlier version')
 network.set('offline')
 const before = syncs
 network.set('online')
-await settle()
+await until(() => syncs > before)
 assert.deepEqual([syncs - before, forced], [1, true])
 // On mobile data only when that was not done today.
 globalThis.__paired.isMetered = true
 network.set('offline')
 network.set('online')
-await settle()
+await until(() => syncs > before + 1)
 assert.deepEqual([syncs - before, forced], [2, false])
 globalThis.__paired.isMetered = false
 
