@@ -55,6 +55,14 @@ export function hideQueryKeys (text, put) {
     .replace(QUERY_VALUE, (all, start, value) => (looksLikeKey(value) ? start + put : all))
 }
 
+/** What stands in the query of an address under the name of a key, as it is written there and as it is meant. @param {string} address @returns {string[]} */
+export function queryKeys (address) {
+  return [...address.matchAll(QUERY_SECRET)].flatMap(([all, plain, encoded]) => {
+    const value = all.slice((plain || encoded).length)
+    try { return [...new Set([value, decodeURIComponent(value)])] } catch { return [value] }
+  })
+}
+
 /**
  * Random keys mix letters, digits and capitals all along; titles in an address are words split by dashes, so a shorter key counts
  * only without any or when it changes all the time. A plain 40-digit hash is a public torrent id.

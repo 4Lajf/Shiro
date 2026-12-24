@@ -1,7 +1,7 @@
 import { hideTokens, hideByRules } from './logSecrets.js'
 import { isAddressName, isOwnAddressName, isAddressSetting, namesServer } from './serverNames.js'
 export { shownExtension } from './urlSecrets.js'
-import { PUBLIC_HOSTS, hasOddPart, oddValues, hideOddValues, shownExtension, hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG, looksLikeKey, isMadeOfWords } from './urlSecrets.js'
+import { PUBLIC_HOSTS, hasOddPart, oddValues, queryKeys, hideOddValues, shownExtension, hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG, looksLikeKey, isMadeOfWords } from './urlSecrets.js'
 
 /**
  * Passwords and keys kept inside the settings object: the Usenet provider's sign-in, the download client's key and user
@@ -183,6 +183,7 @@ export const DEVICE_LOCAL_SETTINGS_KEYS = [
  * @returns {any}
  */
 export function makeBackup (settings, extraSecretKeys = null) {
+  if (!isPlainObject(settings)) return {}
   const extensions = Object.entries(settings?.extensionsNew || {}).filter(([name, entry]) => keysIn(entry?.settings, extraSecretKeys, name).length).map(([name]) => name)
   const backup = withoutSecrets(settings, extraSecretKeys)
   for (const key of DEVICE_LOCAL_SETTINGS_KEYS) delete backup[key]
@@ -404,7 +405,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
     if (typeof value === 'string') {
       if (isPrivateAddress(key, value) || hasOddPart(value)) addAddress(value)
       if (isGuessed(path.at(-1), extraSecretKeys, extensionAt(path))) for (const one of keysByLooks(value)) add(one)
-      if (/^\s*https?:\/\//i.test(value)) for (const one of oddValues(value)) add(one)
+      if (/^\s*https?:\/\//i.test(value)) for (const one of [...oddValues(value), ...queryKeys(value).filter((key) => !/^[a-z]{1,8}$/.test(key))]) add(one) // a short word would be cut out of everything
     } else if (Array.isArray(value)) {
       if (extensionAt(path) && isSecretPair(value)) addAll(value[1])
       else for (const entry of value) walk(entry, path, key)
