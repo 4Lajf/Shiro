@@ -980,6 +980,63 @@ await check('a connection that drops or stalls in the middle keeps what arrived,
   }
 })
 
+await check('a slow sync is no outage as long as lists keep coming, and is given up once they do not', async () => {
+  let stalls = false
+  let later = 0
+  await withUpstream((req, res) => {
+    if (!req.url.includes('/sync/')) return res.end(JSON.stringify(listOf('theirs')))
+    let ep = Math.floor(sinceOf(req.url) / 1000)
+    const next = () => {
+      if (res.destroyed) return
+      ep++
+      if (stalls ? ep % 10 === 5 : ep === 12) return stalls ? undefined : res.end(doneLine(11_000, false))
+      res.write(`${epLine(ep, ep * 1000)}\n`)
+      setTimeout(next, 150)
+    }
+    next()
+  }, async ({ srv, base }) => {
+    const slow = await srv.syncDelta({ force: true })
+    assert.deepEqual([slow.ok, slow.synced], [true, 11], 'longer than it may be silent for')
+    stalls = true
+    const stalled = await srv.syncDelta({ force: true })
+    assert.deepEqual([stalled.ok, stalled.synced > 0], [false, true])
+    assert.equal(srv.getStatus().upstream.status, 'ok')
+    assert.ok((await askRankOf(base, 99)).includes('theirs'), 'it is asked for other lists all the same')
+    const { cursorMs } = srv.getStatus().deltaSync
+    assert.ok(cursorMs > 11_000)
+  }, { syncIdleMs: 700, nowFn: () => Date.now() + later })
+  // One that brings nothing at all is away.
+  await withUpstream((req, res) => { res.write('\n') }, async ({ srv }) => {
+    assert.equal((await srv.syncDelta({ force: true })).ok, false)
+    assert.equal(srv.getStatus().upstream.status, 'degraded')
+  }, { syncIdleMs: 300 })
+})
+
+await check('a page of lists is sent as it is read, and no longer than someone takes it', async () => {
+  await withUpstream(() => {}, async ({ srv, base }) => {
+    const big = { ...listOf('x'), noise: Array.from({ length: 20_000 }, () => Math.random().toString(36)) }
+    for (let ep = 1; ep <= 40; ep++) srv.writeCached(7, ep, big)
+    for (const encoding of ['identity', 'gzip']) {
+      const res = await fetch(`${base}/sync/delta.ndjson?since=0`, { headers: { 'accept-encoding': encoding } })
+      assert.equal(res.headers.get('content-encoding'), encoding === 'gzip' ? 'gzip' : null)
+      const lines = (await res.text()).trim().split('\n').map((line) => JSON.parse(line))
+      assert.deepEqual([lines.length, lines.at(-1).type, lines.at(-1).count], [41, 'done', 40])
+    }
+    const read = fs.readFileSync
+    let files = 0
+    fs.readFileSync = (...args) => { if (/rank\.json\.gz$/.test(String(args[0]))) files++; return read(...args) }
+    try {
+      const leaves = new AbortController()
+      const res = await fetch(`${base}/sync/delta.ndjson?since=0`, { signal: leaves.signal, headers: { 'accept-encoding': 'identity' } })
+      await res.body.getReader().read()
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      leaves.abort()
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      assert.ok(files > 0 && files < 40, `${files} files read`)
+    } finally { fs.readFileSync = read }
+  })
+})
+
 await check('a very old index catches up over several looks instead of stopping for a day', async () => {
   const last = 7
   await withUpstream((req, res) => {
@@ -2019,12 +2076,13 @@ await check('a page with a sign-in form is a refusal, not an outage', async () =
   }
 })
 
-await check('a server lost after the first page or in the middle of one counts as down', async () => {
-  for (const cut of [() => { throw new Error('ECONNRESET') }, () => new Response(epLine(2, 2000) + '\n{"type":"ep","bro'), () => new Response(epLine(2, 2000) + '\n'), () => new Response(new ReadableStream({ start (c) { c.enqueue(new TextEncoder().encode(epLine(2, 2000) + '\n')); setTimeout(() => c.error(new Error('ECONNRESET')), 5) } }))]) {
+await check('a server lost after the first page counts as down, one lost after it brought lists is asked again; the sync is not done either way', async () => {
+  for (const [status, cut] of [['degraded', () => { throw new Error('ECONNRESET') }], ['degraded', () => new Response('{"type":"ep","bro')], ...[() => new Response(epLine(2, 2000) + '\n{"type":"ep","bro'), () => new Response(epLine(2, 2000) + '\n'), () => new Response(new ReadableStream({ start (c) { c.enqueue(new TextEncoder().encode(epLine(2, 2000) + '\n')); setTimeout(() => c.error(new Error('ECONNRESET')), 5) } }))].map((cut) => ['ok', cut])]) {
     await withUpstream(() => {}, async ({ srv }) => {
       assert.equal((await srv.syncDelta()).ok, false)
       const { upstream, deltaSync } = srv.getStatus()
-      assert.equal(upstream.status, 'degraded')
+      assert.equal(upstream.status, status)
+      assert.equal(deltaSync.lastSyncAt, null)
       assert.ok(deltaSync.totalSynced >= 1, 'what arrived is counted')
     }, { fetchImpl: async (url) => (sinceOf(String(url)) ? cut() : new Response([epLine(1, 1000), doneLine(1000, true)].join('\n'))) })
   }

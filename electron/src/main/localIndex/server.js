@@ -14,8 +14,11 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { randomUUID } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { createListStore, isPartOnly, isList, countReleases, resolutionOf, ANY } from './listStore.js'
 import { createUpstreamHealth, isRefusedAddress } from './upstreamHealth.js'
+import { silenceLimit, linesOf } from './streamLines.js'
 import { shownExtension } from '../../../../common/modules/urlSecrets.js'
 import { openSeedStore, importSeed, compactLegacySeed, cleanupOrphanedSeedTemps, purgeSeedDir, getDirectoryDiskBytes, normalizeSeedUrl, fetchSeedChecked } from './seedStore.js'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls, isTailscaleIPv4 } from './network.js'
@@ -206,6 +209,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   const upstreamTimeoutMs = Math.max(500, Number(opts.upstreamTimeoutMs ?? 3500))
   const streamFirstMs = Number(opts.streamFirstMs ?? Math.max(upstreamTimeoutMs, 4500))
   const streamIdleMs = Number(opts.streamIdleMs ?? 20_000)
+  const syncIdleMs = Number(opts.syncIdleMs ?? 30_000)
   const upstreamCooldownMs = Math.max(1000, Number(opts.upstreamCooldownMs ?? 60_000))
   const refreshMinutes = opts.refreshMinutes !== undefined ? Number(opts.refreshMinutes) : 3
   const catchupMaxDays = Math.max(1, Number(opts.catchupMaxDays ?? 30))
@@ -887,6 +891,9 @@ export function createEmbeddedLocalIndexServer (opts) {
     deltaSyncRunning = false
   }
 
+  /** For so long a sync goes on at most; the next one starts where it ended. */
+  const SYNC_MAX_MS = 20 * 60_000
+
   async function syncDeltaFromUpstream ({ force = false, maxPages = 10, limit = 250 } = {}) {
     if (!hasActiveUpstream()) return { skipped: 'no-upstream', synced: 0 }
     if (deltaSyncRunning) return { skipped: 'already-running', synced: 0 }
@@ -910,6 +917,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     const asked = upstreamUrl
     const turn = syncTurn
     const dropped = () => turn !== syncTurn
+    const patience = silenceLimit(SYNC_MAX_MS)
     try {
       let cursor = Math.max(0, Number(deltaSyncState.cursorMs) || 0)
       const safeLimit = Math.max(1, Math.min(500, Number(limit) || 250))
@@ -917,10 +925,12 @@ export function createEmbeddedLocalIndexServer (opts) {
 
       for (let p = 0; p < safeMaxPages; p++) {
         answered = false
+        patience.waitFor(syncIdleMs)
         const res = await askServer(`${asked}/sync/delta.ndjson?since=${cursor}&limit=${safeLimit}`, {
           headers: { accept: 'application/x-ndjson, text/plain, */*' },
-          signal: AbortSignal.timeout(30_000)
+          signal: patience.signal
         })
+        patience.pause()
         if (dropped()) return { skipped: 'stopped', synced }
         answered = res.status < 500 && res.status !== 429
         if (!res.ok || isRefusedAddress(res)) {
@@ -950,23 +960,15 @@ export function createEmbeddedLocalIndexServer (opts) {
           }
           throw new Error(`Upstream delta HTTP ${res.status}`)
         }
-        // Read piece by piece: when the connection drops or takes too long, what arrived until then is kept.
-        let text = ''
+        // Line by line, as they come: a phone has no room for a whole page. When the connection drops, what arrived until then is kept.
         let broken = false
-        const decoder = new TextDecoder()
-        try {
-          for await (const chunk of res.body) text += decoder.decode(chunk, { stream: true })
-          text += decoder.decode()
-        } catch {
-          broken = true
-        }
-        if (dropped()) return { skipped: 'stopped', synced }
-        if (broken) answered = false // the connection was lost on the way
+        let hasBrought = false
         pages++
         let hasMore = false
         let complete = false
         let nextSince = cursor
-        for (const rawLine of text.split('\n')) {
+        for await (const rawLine of linesOf(res.body, patience, syncIdleMs, () => { broken = true })) {
+          if (dropped()) return { skipped: 'stopped', synced }
           const line = rawLine.trim()
           if (!line) continue
           // Unpacking and writing a page of lists takes about a second: let the window and requests in between.
@@ -979,14 +981,15 @@ export function createEmbeddedLocalIndexServer (opts) {
             const id = Number(msg.id)
             const ep = Number(msg.ep)
             const mt = Number(msg.mtimeMs) || 0
-            if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(ep) && ep > 0 && isList(msg.payload) && !countReleases(msg.payload)) {
-              if (mt > nextSince) nextSince = mt // nothing found there is nothing to keep
-            } else if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(ep) && ep > 0 && isList(msg.payload)) {
+            if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(ep) || ep <= 0 || !isList(msg.payload)) continue
+            if (!hasBrought) upstream.ok(asked) // a server that brings lists works, also when its page never comes to an end
+            hasBrought = true
+            if (countReleases(msg.payload)) { // nothing found there is nothing to keep
               // A list without a date is as old as its file.
               const dated = Date.parse(String(msg.payload.builtAt || '')) || !mt ? msg.payload : { ...msg.payload, builtAt: new Date(mt).toISOString() }
               if (!lists.keepNewer(id, ep, dated, { mustSave: true }).kept) synced++
-              if (mt > nextSince) nextSince = mt
             }
+            if (mt > nextSince) nextSince = mt
           } else if (msg?.type === 'done') {
             complete = true
             hasMore = msg.hasMore === true
@@ -994,6 +997,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             if (ns > nextSince) nextSince = ns
           }
         }
+        if (dropped()) return { skipped: 'stopped', synced }
         // The cursor is a time and episodes can share one, so after a break the last time is asked for again.
         if (broken || !complete) nextSince = Math.max(cursor, nextSince - 1)
         if (nextSince > cursor) {
@@ -1005,7 +1009,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           throw new Error('Upstream delta did not advance')
         }
         if (broken || !complete) {
-          answered = false // also when the connection was closed without a word
+          answered = hasBrought // it may have been closed without a word
           throw new Error('Upstream delta was cut short')
         }
         moreWaiting = hasMore
@@ -1039,6 +1043,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       log('additive delta sync failed:', deltaSyncState.lastError)
       return { ok: false, synced, error: deltaSyncState.lastError }
     } finally {
+      patience.pause()
       if (!dropped()) deltaSyncRunning = false
       emitStatus()
     }
@@ -1120,13 +1125,7 @@ export function createEmbeddedLocalIndexServer (opts) {
 
     // The server says at once that it is at work, so silence means that something hangs; whoever asks for a fresh look waits a little
     // longer. Each line gives it more time.
-    const limit = new AbortController()
-    const until = Date.now() + 90_000 // real time, like the timers
-    let timer = null
-    const waitFor = (ms) => {
-      clearTimeout(timer)
-      timer = setTimeout(() => limit.abort(new DOMException('No answer in time', 'TimeoutError')), Math.max(0, Math.min(ms, until - Date.now())))
-    }
+    const limit = silenceLimit(90_000)
     // It can be at work for long: whoever waits sees the list from here meanwhile.
     const showOwn = own && !fresh
       ? setTimeout(() => writeLine({ type: 'partial', list: { ...JSON.parse(own.json), _swrStale: true }, stale: true }), streamFirstMs)
@@ -1137,7 +1136,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       try { msg = JSON.parse(line) } catch {}
       if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return
       heard = true
-      waitFor(streamIdleMs)
+      limit.waitFor(streamIdleMs)
       // It has nothing for this episode or could not finish: what this device finds is sent instead, not both.
       if (isList(msg.list)) upstream.ok(asked) // not before: a page or a broken answer comes with "200 OK" as well
       const hasFound = isList(msg.list) && countReleases(msg.list) > 0
@@ -1155,7 +1154,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     }
 
     try {
-      waitFor(!upstream.isDoubtful() && (!own || fresh) ? streamFirstMs * 2 : streamFirstMs)
+      limit.waitFor(!upstream.isDoubtful() && (!own || fresh) ? streamFirstMs * 2 : streamFirstMs)
       const res = await askServer(`${asked}/rank/stream`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/x-ndjson, application/json' },
@@ -1193,7 +1192,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         else upstream.down(asked)
       }
     } finally {
-      clearTimeout(timer)
+      limit.pause()
       clearTimeout(showOwn)
     }
     if (isDone) return { isDone }
@@ -1390,40 +1389,31 @@ export function createEmbeddedLocalIndexServer (opts) {
         while (end > 0 && end < items.length && items[end].mtimeMs === items[end - 1].mtimeMs) end++
         const hasMore = items.length > end
         const batch = items.slice(0, end)
-        const lines = []
-        let nextSince = since
-        for (const it of batch) {
-          if (it.mtimeMs > nextSince) nextSince = it.mtimeMs // an unreadable file is passed over, never waited on
-          try {
-            const raw = zlib.gunzipSync(fs.readFileSync(it.file)).toString('utf8')
-            const payload = JSON.parse(raw)
-            if (!payload || !payload.sections || isPartOnly(payload)) continue // some of a lost search is not a list for others
-            lines.push(JSON.stringify({ type: 'ep', id: it.id, ep: it.ep, mtimeMs: it.mtimeMs, payload }))
-          } catch {}
+        // Sent as it is read: a whole page would hold up the window for seconds, and whoever asks would take the silence for an outage.
+        const page = async function * () {
+          let nextSince = since
+          let count = 0
+          for (const it of batch) {
+            if (it.mtimeMs > nextSince) nextSince = it.mtimeMs // an unreadable file is passed over, never waited on
+            let payload = null
+            try { payload = JSON.parse(zlib.gunzipSync(fs.readFileSync(it.file)).toString('utf8')) } catch {}
+            if (!payload?.sections || isPartOnly(payload)) continue // some of a lost search is not a list for others
+            count++
+            yield `${JSON.stringify({ type: 'ep', id: it.id, ep: it.ep, mtimeMs: it.mtimeMs, payload })}\n`
+            await new Promise((r) => setImmediate(r))
+          }
+          yield `${JSON.stringify({ type: 'done', serverTime: nowFn(), since, nextSince, hasMore, count })}\n`
         }
-        lines.push(JSON.stringify({
-          type: 'done',
-          serverTime: nowFn(),
-          since,
-          nextSince,
-          hasMore,
-          count: lines.length
-        }))
-        const bodyBuf = Buffer.from(lines.join('\n') + '\n', 'utf8')
         const wantsGz = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))
-        const headers = {
+        res.writeHead(200, {
           'content-type': 'application/x-ndjson; charset=utf-8',
           'cache-control': 'no-store',
           ...corsHeadersFor(req),
-          'x-content-type-options': 'nosniff'
-        }
-        if (wantsGz && bodyBuf.length > 512) {
-          headers['content-encoding'] = 'gzip'
-          res.writeHead(200, headers)
-          return res.end(zlib.gzipSync(bodyBuf))
-        }
-        res.writeHead(200, headers)
-        return res.end(bodyBuf)
+          'x-content-type-options': 'nosniff',
+          ...(wantsGz ? { 'content-encoding': 'gzip' } : {})
+        })
+        const steps = [Readable.from(page()), ...(wantsGz ? [zlib.createGzip()] : []), res]
+        return await pipeline(steps).catch(() => {}) // whoever asked has left
       }
 
       const ALLOWED_RESOLUTIONS = new Set(['', '2160', '1080', '720', '540', '480', '360'])

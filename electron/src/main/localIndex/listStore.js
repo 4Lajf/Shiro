@@ -80,6 +80,23 @@ export const isPartOnly = (list) => (list.hasOnlyPart && !list.foundHereAt) || u
  * Which of two lists is kept is decided here and nowhere else: the one with more in it or the later one, and what only the other has is
  * put in. Of an older list of the server only what this device had found itself is, the server has dropped the rest.
  *
+ * | there is          | comes from                      | what is kept                                                                 |
+ * | ----------------- | ------------------------------- | ---------------------------------------------------------------------------- |
+ * | nothing           | anyone                          | what comes                                                                   |
+ * | the server's      | the server, the same one        | what there is; once a day it is noted that the server still has it           |
+ * | the server's      | the server, an earlier one      | what there is                                                                |
+ * | the server's      | the server, a later or undated  | what comes, with what was found here in the last 7 days                      |
+ * | one found here    | the server, an earlier, no more | what there is, with what only the server has                                 |
+ * | one found here    | the server, any other           | what comes, with what was found here in the last 7 days                      |
+ * | any               | the server, some of a search    | what there is, with what only that has; it is no later for it                |
+ * | the server's      | found here                      | both together for 7 days after the server gave it, the one with more in front |
+ * | one found here    | found here                      | what comes                                                                   |
+ * | one with releases | found here: nothing             | what there is; it is noted that it was looked for                            |
+ *
+ * What a saved list says of itself, besides its releases: `builtAt` (when the one in front was built), `undated` (the server did not say),
+ * `serverBuiltAt` and `serverSaidAt` (when the server built its part, and when it last gave it), `foundHere` and `foundHereAt` (which
+ * releases this device found itself, and when), `hasOnlyPart` (of the server's there is only some of a lost search).
+ *
  * @typedef {{ json: string, gz: Buffer, builtAt: string, cacheSource: string, outdated?: boolean, isPart?: boolean, triedAt?: number, kept?: boolean }} Entry
  * `outdated`: it stands in for one that has to be built. `isPart`: all there is of it is some of a search that was lost. `triedAt`: when nothing was found last, so it was left as it is. `kept`:
  * what was brought was not saved.
