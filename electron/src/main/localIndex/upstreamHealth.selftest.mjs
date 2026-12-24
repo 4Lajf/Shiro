@@ -43,6 +43,17 @@ assert.equal(isRefusedAddress(null), false)
   o.health.down(o.url)
   assert.deepEqual([o.health.bringsEpisodes(), o.health.inOutage()], [false, false], 'then this device looks itself')
 }
+{ // a clock that was ahead and is right again
+  const o = make()
+  o.now += 200 * 24 * 60 * MINUTE
+  o.health.ok(o.url)
+  o.health.refused(o.url, answer(403))
+  o.now -= 200 * 24 * 60 * MINUTE
+  assert.equal(o.health.isPaused(), false, 'it is not left out until then')
+  assert.ok(o.health.since() <= o.now)
+  o.now += 24 * 60 * MINUTE
+  assert.equal(o.health.bringsEpisodes(), false, 'refused for a day by now')
+}
 { // a server that knows no sync
   const o = make()
   o.health.ok(o.url)

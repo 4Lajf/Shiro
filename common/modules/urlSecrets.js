@@ -156,6 +156,9 @@ export const hasOddValue = (text) => oddValues(text).some((value) => !isMadeOfWo
 export const hasKeyInServer = (text) => keysInServer(text).length > 0
 export const keysInServer = (text) => [...text.matchAll(/https?:\/\/(?:[^/?#\s@]*@)?([^/?#\s:]+)/gi)].flatMap(([, host]) => (PUBLIC_HOSTS.test(host) ? [] : host.split('.').flatMap(keysByLooks)))
 
+/** The name of a server without the part of it that is a key. @param {string} host */
+export const shownHost = (host) => host.split('.').map((part) => (keysByLooks(part).length ? '(hidden)' : part)).join('.')
+
 /**
  * Whether a part of a path is what no word would look like. Before the ending of a file it takes more: names of files are odd at times.
  * @param {string} part

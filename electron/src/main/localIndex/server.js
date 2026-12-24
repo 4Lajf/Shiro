@@ -20,9 +20,12 @@ import { createListStore, isPartOnly, isList, countReleases, resolutionOf, ANY }
 import { createUpstreamHealth, isRefusedAddress } from './upstreamHealth.js'
 import { silenceLimit, linesOf } from './streamLines.js'
 import { OWN_NETWORK_NAME, usableIndexUrl } from '../../../../common/modules/homeNames.js'
+import { shownHost } from '../../../../common/modules/urlSecrets.js'
 import { openSeedStore, importSeed, compactLegacySeed, cleanupOrphanedSeedTemps, purgeSeedDir, getDirectoryDiskBytes, normalizeSeedUrl, fetchSeedChecked } from './seedStore.js'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls } from './network.js'
 import { listenHttpServer, closeHttpServer } from '../lib/httpServer.js'
+
+const DAY_MS = 86400_000
 
 /** @see usableIndexUrl */
 export const sanitizeUpstreamIndexUrl = usableIndexUrl
@@ -283,6 +286,9 @@ export function createEmbeddedLocalIndexServer (opts) {
     onChange: () => emitStatus()
   })
 
+  /** Whether something was done at most so long ago. A time still to come was written down by a clock that was wrong and says nothing. */
+  const isRecent = (at, ms) => at > 0 && nowFn() >= at && nowFn() - at < ms
+
   const mediaCache = new Map()
   const inflight = new Map()
   const inflightSubs = new Map()
@@ -294,7 +300,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   const refreshedAt = new Map()
   const failedAt = new Map()
   const episodeKey = (id, ep, resolution) => `${id}:${ep}:${resolutionOf(resolution)}`
-  const isWithin = (times, key, ms) => times.has(key) && nowFn() - times.get(key) < ms
+  const isWithin = (times, key, ms) => isRecent(times.get(key), ms)
   function noteRefresh (key, isDone) {
     const times = isDone ? refreshedAt : failedAt
     times.delete(key)
@@ -386,7 +392,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       },
       upstream: {
         configured: hasActiveUpstream(),
-        host: getUpstreamHost(),
+        host: shownHost(getUpstreamHost()),
         ...upstream.shown()
       },
       deltaSync: {
@@ -502,14 +508,14 @@ export function createEmbeddedLocalIndexServer (opts) {
   function entryAgeMs (entry) {
     const ts = Date.parse(String(entry?.builtAt || ''))
     if (!Number.isFinite(ts) || ts <= 0) return Infinity
-    return Math.max(0, nowFn() - ts)
+    return nowFn() - ts < -DAY_MS ? Infinity : Math.max(0, nowFn() - ts) // the server's clock can be a little ahead
   }
 
   function isEntryStale (entry, mediaStatus = '') {
     if (!entry) return false
     // Looked for a while ago without finding anything: not again at once.
-    if (entry.isPart) return !(entry.triedAt && nowFn() - entry.triedAt < emptyRetryMinutes * 60_000)
-    if (entry.triedAt && nowFn() - entry.triedAt < hotRecheckMinutes * 60_000) return false
+    if (entry.isPart) return !isRecent(entry.triedAt, emptyRetryMinutes * 60_000)
+    if (isRecent(entry.triedAt, hotRecheckMinutes * 60_000)) return false
     if (entry.outdated) return true
     const status = String(mediaStatus || '').toUpperCase()
     if (entry.cacheSource === 'seed' && status !== 'RELEASING') {
@@ -605,6 +611,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       const nowSec = Math.floor(nowMs / 1000)
       const floorSec = nowSec - catchupMaxDays * 86400
 
+      if (catchupState.lastCatchupAt > nowSec + DAY_MS / 1000) catchupState.lastCatchupAt = 0 // from a clock that was wrong
       let cursorSec = Number(catchupState.lastCatchupAt) || 0
       if (!cursorSec) {
         const seedTs = seedStore.meta?.generatedAt ? Math.floor(Date.parse(seedStore.meta.generatedAt) / 1000) : 0
@@ -864,14 +871,13 @@ export function createEmbeddedLocalIndexServer (opts) {
   async function syncDeltaFromUpstream ({ force = false, maxPages = 10, limit = 250 } = {}) {
     if (!hasActiveUpstream()) return { skipped: 'no-upstream', synced: 0 }
     if (deltaSyncRunning) return { skipped: 'already-running', synced: 0 }
-    const now = nowFn()
     const curHost = getUpstreamHost()
     // (Another address at the same server starts over as well, see upstreamHealth.js.)
     if (deltaSyncState.upstreamHost && deltaSyncState.upstreamHost !== curHost) {
       deltaSyncState.cursorMs = 0
       deltaSyncState.lastSyncAt = 0
     }
-    if (!force && deltaSyncState.lastSyncAt > 0 && (now - deltaSyncState.lastSyncAt) < deltaSyncIntervalMs) {
+    if (!force && isRecent(deltaSyncState.lastSyncAt, deltaSyncIntervalMs)) {
       return { skipped: 'fresh', synced: 0, lastSyncAt: deltaSyncState.lastSyncAt }
     }
 
@@ -887,6 +893,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     const patience = silenceLimit(SYNC_MAX_MS)
     try {
       let cursor = Math.max(0, Number(deltaSyncState.cursorMs) || 0)
+      let kept = cursor // where the next sync starts
       const safeLimit = Math.max(1, Math.min(500, Number(limit) || 250))
       const safeMaxPages = Math.max(1, Math.min(25, Number(maxPages) || 10))
 
@@ -928,6 +935,15 @@ export function createEmbeddedLocalIndexServer (opts) {
           }
           throw new Error(`Upstream delta HTTP ${res.status}`)
         }
+        // By the server's own clock, which its times come from. A file from the future comes along, but what is new until then is not
+        // to be missed for it, so the next sync does not start there.
+        const latest = (Date.parse(res.headers?.get?.('date') || '') || nowFn()) + DAY_MS
+        if (kept > latest) { // written down by an earlier version
+          await res.body?.cancel?.().catch(() => {})
+          cursor = kept = deltaSyncState.cursorMs = 0
+          moreWaiting = true
+          continue
+        }
         // Line by line, as they come: a phone has no room for a whole page. When the connection drops, what arrived until then is kept.
         let broken = false
         let hasBrought = false
@@ -935,6 +951,11 @@ export function createEmbeddedLocalIndexServer (opts) {
         let hasMore = false
         let complete = false
         let nextSince = cursor
+        let nextKept = kept
+        const goOnFrom = (at) => {
+          if (at > nextSince) nextSince = at
+          if (at > nextKept && at <= latest) nextKept = at
+        }
         for await (const rawLine of linesOf(res.body, patience, syncIdleMs, () => { broken = true })) {
           if (dropped()) return { skipped: 'stopped', synced }
           const line = rawLine.trim()
@@ -955,29 +976,30 @@ export function createEmbeddedLocalIndexServer (opts) {
             hasBrought = true
             if (countReleases(msg.payload)) { // nothing found there is nothing to keep
               // A list without a date is as old as its file.
-              const dated = Date.parse(String(msg.payload.builtAt || '')) || !mt ? msg.payload : { ...msg.payload, builtAt: new Date(mt).toISOString() }
+              const dated = Date.parse(String(msg.payload.builtAt || '')) || !(mt > 0 && mt <= latest) ? msg.payload : { ...msg.payload, builtAt: new Date(mt).toISOString() }
               if (!lists.keepNewer(id, ep, dated, { mustSave: true }).kept) synced++
             }
-            if (mt > nextSince) nextSince = mt
+            goOnFrom(mt)
           } else if (msg?.type === 'done') {
             complete = true
             hasMore = msg.hasMore === true
-            const ns = Number(msg.nextSince) || 0
-            if (ns > nextSince) nextSince = ns
+            goOnFrom(Number(msg.nextSince) || 0)
             break // it can leave the connection open
           }
         }
         if (dropped()) return { skipped: 'stopped', synced }
         // The cursor is a time and episodes can share one, so after a break the last time is asked for again.
-        if (broken || !complete) nextSince = Math.max(cursor, nextSince - 1)
-        if (nextSince > cursor) {
-          cursor = nextSince
-          deltaSyncState.cursorMs = cursor
+        if (broken || !complete) {
+          nextSince = Math.max(cursor, nextSince - 1)
+          nextKept = Math.max(kept, nextKept - 1)
+        }
+        if (nextKept > kept) {
+          kept = deltaSyncState.cursorMs = nextKept
           deltaSyncState.upstreamHost = curHost
           saveDeltaSyncState(deltaSyncState)
-        } else if (hasMore) {
-          throw new Error('Upstream delta did not advance')
         }
+        if (nextSince > cursor) cursor = nextSince
+        else if (hasMore) throw new Error('Upstream delta did not advance')
         if (broken || !complete) {
           answered = hasBrought // it may have been closed without a word
           throw new Error('Upstream delta was cut short')

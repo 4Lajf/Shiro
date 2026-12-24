@@ -420,7 +420,7 @@ function restore (out, local, extraSecretKeys = null, path = [], withServerMoved
 
 /**
  * A private address as the log can show it: "https://", the server and the path, without the name of a file at its end, for what lies
- * beside that file. As it was typed, and as an address is written once it is in use.
+ * beside that file. As it was typed, and as an address is written once it is in use. Also the part of the server's name that is a key.
  * @param {unknown} address
  * @returns {string[]}
  */
@@ -431,7 +431,7 @@ export function privateAddressTexts (address) {
     const [, host, whole] = /^\s*https?:\/\/(?:[^/?#\s]*@)?([^/?#\s]+?)(?::(?:443|80))?(\/[^?#\s]*)/i.exec(one) || []
     // The name of a file says nothing, unless it is the key itself.
     const path = whole?.replace(/\/([^/]*)\.(?:json|m?js|cjs|txt|xml|html?|zst|gz|zip)$/i, (_, file) => (isMadeOfWords(file) ? '' : `/${file}`)).replace(/\/+$/, '')
-    return path && !PUBLIC_HOSTS.test(host) ? [`https://${host}${path}`] : []
+    return host && !PUBLIC_HOSTS.test(host) ? [...(path ? [`https://${host}${path}`] : []), ...keysInServer(one)] : []
   }))]
 }
 

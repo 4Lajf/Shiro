@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import http from 'node:http'
 import zlib from 'node:zlib'
 import crypto from 'node:crypto'
@@ -238,6 +239,7 @@ await check('catchupSweep holds cursor when worker is not ready, then backfills 
   const nowSec = 1_800_000_000
   let workerReady = false
   let builtCalls = 0
+  let ahead = 200 * 86400
   const srv = createEmbeddedLocalIndexServer({
     dataDir: path.join(tmp, 'cache'),
     seedDir: path.join(tmp, 'seed'),
@@ -246,7 +248,7 @@ await check('catchupSweep holds cursor when worker is not ready, then backfills 
     autoCatchup: true,
     refreshMinutes: 0,
     yieldMs: 0,
-    nowFn: () => nowSec * 1000,
+    nowFn: () => (nowSec + ahead) * 1000,
     fetchImpl: async () => new Response(JSON.stringify({
       data: {
         Page: {
@@ -272,6 +274,13 @@ await check('catchupSweep holds cursor when worker is not ready, then backfills 
 
   try {
     await srv.start()
+    // The clock was wrong for a while: what it wrote down does not count once it is right again.
+    workerReady = true
+    assert.equal((await srv.catchupSweep()).lastCatchupAt, nowSec + ahead)
+    ahead = 0
+    workerReady = false
+    fs.rmSync(path.join(tmp, 'cache', 'anilist'), { recursive: true, force: true })
+    builtCalls = 0
     const first = await srv.catchupSweep()
     assert.equal(first.built, 0)
     assert.equal(first.lastCatchupAt, 0, 'cursor must not advance while worker is unavailable')
@@ -2467,6 +2476,53 @@ await check('a refused private address is reported, and local results are still 
     await fetch(`${base}/anime/anilist/7/1.rank.json?cachedOnly=1`)
     assert.equal(srv.getStatus().upstream.status, 'ok')
     assert.equal((await srv.syncDelta()).skipped, 'unsupported')
+  })
+})
+
+await check('no time from the future keeps new episodes away: not of a file at the server, nor of a clock that was wrong', async () => {
+  const YEAR = 365 * 86400_000
+  const start = Date.now() - 3600_000
+  const files = [[1, start], [2, start + YEAR]]
+  const sends = (req, res) => {
+    const since = Number(new URL(req.url, 'http://x').searchParams.get('since'))
+    const news = files.filter(([, at]) => at > since).sort((a, b) => a[1] - b[1])
+    res.end([...news.map(([ep, at]) => epLine(ep, at)), doneLine(Math.max(since, ...news.map(([, at]) => at)), false)].join('\n') + '\n')
+  }
+  await withUpstream(sends, async ({ srv }) => {
+    assert.equal((await srv.syncDelta({ force: true })).synced, 2)
+    files.push([3, start + 1000], [4, start + 2000])
+    assert.equal((await srv.syncDelta({ force: true })).ok, true)
+    assert.ok(srv.readCached(7, 3) && srv.readCached(7, 4))
+  })
+  let shift = 200 * 86400_000
+  await withUpstream(sends, async ({ srv, asked, tmp }) => {
+    await srv.syncDelta()
+    shift = 0
+    const before = asked.length
+    assert.equal((await srv.syncDelta()).ok, true, 'a day that is still to come was no sync')
+    assert.ok(asked.length > before)
+    assert.equal((await srv.syncDelta()).skipped, 'fresh')
+    assert.ok(JSON.parse(fs.readFileSync(path.join(tmp, 'cache', 'delta-sync-state.json'), 'utf8')).cursorMs <= Date.now())
+  }, { nowFn: () => Date.now() + shift })
+  // What an earlier version wrote down.
+  const old = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-ahead-'))
+  try {
+    await withUpstream(sends, async ({ server }) => {
+      const host = new URL(server).host
+      const address = { id: createHash('sha256').update(`${server}/private-path`).digest('hex').slice(0, 16), since: 1, worked: true, refused: false, refusedSince: 0, downSince: 0 }
+      fs.writeFileSync(path.join(old, 'delta-sync-state.json'), JSON.stringify({ cursorMs: start + YEAR, lastSyncAt: 0, upstreamHost: host, address }))
+      const srv = createEmbeddedLocalIndexServer({ dataDir: old, seedDir: path.join(old, 'seed'), port: await freePort(), upstreamUrl: `${server}/private-path`, autoCatchup: false, autoDeltaSync: false, yieldMs: 0 })
+      try {
+        await srv.start()
+        await srv.syncDelta({ force: true })
+        assert.ok(srv.readCached(7, 3))
+      } finally { await srv.destroy() }
+    })
+  } finally { fs.rmSync(old, { recursive: true, force: true }) }
+  // A time that is none does not end the sync.
+  await withUpstream((req, res) => res.end(`${JSON.stringify({ type: 'ep', id: 7, ep: 1, mtimeMs: 9e15, payload: { ...listOf('ep 1'), builtAt: 'never' } })}\n${epLine(2, 5000)}\n${doneLine(5000, false)}\n`), async ({ srv }) => {
+    const { ok, synced } = await srv.syncDelta({ force: true })
+    assert.deepEqual([ok, synced], [true, 2])
   })
 })
 

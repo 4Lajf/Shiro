@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { DEFAULT_SEASONAL } from './seasonal/defaults.js'
 import { privateField } from './privateField.js'
-import { hasKeyInAddress, hasOddPart, shownApart } from './urlSecrets.js'
+import { shownHost, hasKeyInAddress, hasOddPart, shownApart } from './urlSecrets.js'
 import { hideTokens, hideTokensInFile, rememberPrivate } from './logSecrets.js'
 import { makeBackup, missingKeys, withoutOwnIndex, privateTexts, privateAddressTexts, shownExtension, extensionsWithoutKeys, isUsenetWithoutKeys, hideSecrets, withoutSecrets, keepLocalSecrets, isSecretKey, collectExtensionSecretKeys } from './settingsSecrets.js'
 
@@ -507,6 +507,10 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.ok(privateTexts({ extensionsNew: { finder: { settings: { extraHeader: 'X-Api-Key: MyShortKey99' } } } }).includes('MyShortKey99'))
   assert.equal(makeBackup({ extensionsNew: { finder: { settings: { indexUrl: 'http://127.0.0.1:8787/local' } } } }).keysLeftOut, undefined, 'the index of this device is no key')
   assert.deepEqual([...privateAddressTexts('https://priv.example/k9Xp3Lm7Qa2W.json'), ...privateAddressTexts('https://priv.example/sources.json'), ...privateAddressTexts('https://priv.example/list/extension-index.min.json')], ['https://priv.example/k9Xp3Lm7Qa2W', 'https://priv.example/list'])
+  // Or a part of the server's name: the settings of the index on this device have no other place for it.
+  rememberPrivate(privateAddressTexts('https://d8mgj0k99jqqegzq.priv.example'))
+  assert.equal(hideTokens('getaddrinfo ENOTFOUND d8mgj0k99jqqegzq.priv.example').includes('d8mgj0k9'), false)
+  assert.deepEqual(['d8mgj0k99jqqegzq.priv.example:8443', 'index.example.org'].map(shownHost), ['(hidden).priv.example:8443', 'index.example.org'])
   rememberPrivate(privateAddressTexts('https://priv.example/k9Xp3Lm7Qa2W.json'))
   assert.equal(hideTokens('fetching https://priv.example/k9Xp3Lm7Qa2W.json failed'), 'fetching https://priv.example/(hidden).json failed')
   // What an extension says is no key is none, whatever it looks like; without a word it is kept out, to be safe.

@@ -58,6 +58,8 @@ export function createUpstreamHealth ({ nowFn, pauseMs, getUrl, isActive, memory
       if (memory.address) memory.cursorMs = 0 // and what it brought says nothing of what this one has
       memory.address = { id, since: nowFn(), worked: false, refused: false, refusedSince: 0, downSince: 0 }
     }
+    // A clock that was ahead and is right again: what it wrote down did not happen in the future.
+    for (const at of ['since', 'refusedSince', 'downSince']) if (memory.address[at] > nowFn()) memory.address[at] = nowFn()
     return memory.address
   }
 
@@ -140,7 +142,7 @@ export function createUpstreamHealth ({ nowFn, pauseMs, getUrl, isActive, memory
     onChange()
   }
 
-  const isPaused = () => nowFn() < pausedUntil
+  const isPaused = () => nowFn() < pausedUntil && pausedUntil - nowFn() <= pauseMs // longer than that and the clock was set back
   const isDownForLong = () => address().downSince > 0 && nowFn() - address().downSince >= OUTAGE_TAKEOVER_MS
 
   return {
