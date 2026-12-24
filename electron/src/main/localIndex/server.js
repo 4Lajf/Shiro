@@ -539,7 +539,8 @@ export function createEmbeddedLocalIndexServer (opts) {
   function keepNewer (id, ep, payload) {
     const own = fs.existsSync(rankFilePath(id, ep)) ? readCached(id, ep) : null
     const theirs = Date.parse(String(payload?.builtAt || ''))
-    if (own && theirs && Date.parse(own.builtAt) > Math.min(theirs, nowFn())) return { ...own, kept: true }
+    // One without a date says nothing about its age; it only takes the place of another such.
+    if (own && (theirs ? Date.parse(own.builtAt) > Math.min(theirs, nowFn()) : !JSON.parse(own.json).undated)) return { ...own, kept: true }
     return writeCached(id, ep, payload, { fromUpstream: true })
   }
 
@@ -553,7 +554,8 @@ export function createEmbeddedLocalIndexServer (opts) {
       ...payload,
       anilistId: id,
       episode: ep,
-      builtAt: new Date(upstreamBuiltMs > 0 ? Math.min(upstreamBuiltMs, nowFn()) : nowFn()).toISOString()
+      builtAt: new Date(upstreamBuiltMs > 0 ? Math.min(upstreamBuiltMs, nowFn()) : nowFn()).toISOString(),
+      ...(fromUpstream && !(upstreamBuiltMs > 0) ? { undated: true } : {})
     }
     const json = JSON.stringify(wrapped)
     const gz = zlib.gzipSync(Buffer.from(json, 'utf8'))
@@ -1051,6 +1053,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           }
           if (res.status === 404) {
             // Older upstream server without /sync/delta.ndjson support; stay quiet and wait for next cycle.
+            markUpstreamOk()
             deltaSyncState.lastSyncAt = nowFn()
             deltaSyncState.lastCount = 0
             deltaSyncState.lastError = null

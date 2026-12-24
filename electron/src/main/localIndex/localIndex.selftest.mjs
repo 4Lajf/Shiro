@@ -1021,6 +1021,7 @@ await check('a list this device built later than the server is not replaced by t
   })
 })
 
+let later = 0
 await check('opening an episode never puts an older list of the server over a newer one built here', async () => {
   const older = { ...listOf('from the server'), builtAt: new Date(Date.now() - 7 * 86400_000).toISOString() }
   const answer = (req, res) => {
@@ -1036,6 +1037,29 @@ await check('opening an episode never puts an older list of the server over a ne
       assert.ok(srv.readCached(7, 1).json.includes('built here'))
     })
   }
+})
+
+await check('a list without a date only takes the place of another without one, and an older server that answers is no longer refused', async () => {
+  let text = 'first'
+  let status = 200
+  await withUpstream((req, res) => {
+    res.setHeader('content-type', status === 403 ? 'text/html' : 'application/json')
+    res.statusCode = req.url.includes('/sync/') ? (status === 403 ? 403 : 404) : status
+    res.end(JSON.stringify({ ...listOf(text), builtAt: undefined }))
+  }, async ({ srv, base }) => {
+    const open = async (ep) => (await (await fetch(`${base}/anime/anilist/7/${ep}.rank.json`)).text())
+    srv.writeCached(7, 1, listOf('built here'))
+    assert.ok((await open(1)).includes('built here'))
+    assert.ok((await open(2)).includes('first'))
+    text = 'second'
+    assert.ok((await open(2)).includes('second'))
+    status = 403
+    for (let i = 0; i < 2; i++) { await srv.syncDelta({ force: true }); later += 5 * 60_000 }
+    assert.equal(srv.getStatus().upstream.status, 'refused')
+    status = 200
+    await srv.syncDelta({ force: true })
+    assert.equal(srv.getStatus().upstream.status, 'ok')
+  }, { nowFn: () => Date.now() + later })
 })
 
 await check('new episodes are looked for on this device once the server keeps refusing its address, and only until it is back', async () => {
