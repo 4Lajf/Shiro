@@ -619,7 +619,7 @@ export class TorBoxClient {
         }
         if (!res.ok || !res.body) throw new Error(`CDN download failed (${res.status})`)
         const cl = Number(res.headers.get('content-length'))
-        if (Number.isFinite(cl) && cl > 0 && !expectedSize) expectedSize = cl
+        if (Number.isFinite(cl) && cl > 0 && !res.headers.get('content-encoding')) expectedSize = Math.max(expectedSize || 0, cl)
 
         const ws = createWriteStream(partPath)
         const reader = res.body.getReader()

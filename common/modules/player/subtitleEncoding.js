@@ -39,14 +39,14 @@ export function decodeSubtitleBytes (input) {
     if (known[known.length - 1] === 'sign') return /[a-z]/i.test(before) && !/[a-z0-9]/i.test(after)
     return sameCase(after) && (/[A-Z]/.test(before + after) || first === 0xd3)
   }
-  for (let i = 0; i < utf8.length && good <= damaged; i++) {
+  for (let i = 0; i < utf8.length && (!good || good < damaged); i++) {
     if (utf8.charCodeAt(i) < 0x80 || utf8[i] === '\ufffd') continue
     const end = i + (utf8.codePointAt(i) > 0xffff ? 2 : 1)
     if (isPolish(i, end, utf8.slice(i, end))) byChance++
     else good++
     i = end - 1
   }
-  if (good > damaged || (!damaged && !byChance)) return utf8
+  if ((good && good >= damaged) || (!damaged && !byChance)) return utf8
 
   let high = 0
   for (const byte of bytes) if (byte > 0x7f) high++
@@ -101,7 +101,7 @@ export function decodeSubtitleBytes (input) {
       for (const label of Object.keys(fits)) { fits[label]++; if (known) sure[label]++ }
     } else if (byte === 0xb3 || byte === 0xa3 || byte === 0xbf || byte === 0xaf) { // ł Ł ż Ż, or ³ £ ¿ ¯
       if ((byte === 0xbf && startsWord && isUpper(after)) || (byte === 0xa3 && !isLetter(after) && !isLetter(before))) continue
-      if (byte === 0xb3 && endsWord && (before === 0x6d || before === 0x4d)) continue // m³
+      if (byte === 0xb3 && endsWord && (before === 0x6d || before === 0x4d || (has([0x78, 0x79, 0x6e, 0x72, 0x61, 0x62], before) && !isLetter(bytes[i - 2] || 0)))) continue // m³, x³
       for (const label of Object.keys(fits)) { fits[label]++; if ((byte === 0xb3 && besideLetter) || (byte === 0xbf && (isLetter(before) || (after === 0x65 && !isLetter(bytes[i + 2] || 0)))) || ((byte === 0xa3 || byte === 0xaf) && (isLetter(after) || (isLetter(before) && !(after >= 0x30 && after <= 0x39))))) sure[label]++ } // £ stands before a number, and "że" is no Spanish word after ¿
     } else if (has([0xb9, 0x9c, 0x9f, 0xa5, 0x8c, 0x8f], byte)) { // ą ś ź Ą Ś Ź
       fits['windows-1250']++

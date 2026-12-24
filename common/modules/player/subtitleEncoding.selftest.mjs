@@ -43,11 +43,11 @@ const metres = srt('It holds 50 m³ of water.')
 assert.equal(decodeSubtitleBytes(encode(metres, 'windows-1252')), metres)
 
 // Short files, with nothing but a capital or two to go by.
-for (const line of ['Życie jest trudne.', 'Ładnie tu.', 'Łódź', 'ÓŚMA GODZINA!', 'PÓŁNOC', 'PODRÓŻ', 'Koń', 'że co?', 'stół.', 'W dół!', 'pół godziny', 'podróż.', 'nóż', 'ÓŁ!', 'CIĘŻKI', 'MĘŻCZYZNA', 'GĘŚ', 'WIĘŹ', 'UCIEKAĆ…', 'DZIEŃ…', 'Chcę…”', 'Być…”', 'STÓŁ', 'ANIOŁ', 'GĘŚ i KSIĘŻYC, a potem coś'].flatMap((text) => [text, `${text}\r\n${text}`])) {
+for (const line of ['Życie jest trudne.', 'Ładnie tu.', 'Łódź', 'ÓŚMA GODZINA!', 'PÓŁNOC', 'PODRÓŻ', 'Koń', 'że co?', 'stół.', 'W dół!', 'To 5 zł.', 'pół godziny', 'podróż.', 'nóż', 'ÓŁ!', 'CIĘŻKI', 'MĘŻCZYZNA', 'GĘŚ', 'WIĘŹ', 'UCIEKAĆ…', 'DZIEŃ…', 'Chcę…”', 'Być…”', 'STÓŁ', 'ANIOŁ', 'GĘŚ i KSIĘŻYC, a potem coś'].flatMap((text) => [text, `${text}\r\n${text}`])) {
   assert.equal(decodeSubtitleBytes(encode(srt(line), 'windows-1250')), srt(line), line)
   assert.equal(decodeSubtitleBytes(new TextEncoder().encode(srt(line))), srt(line), `UTF-8: ${line}`)
 }
-for (const line of ['It costs £20.', 'Paid in £ or $', 'That is US£20.', '¿es él?']) assert.equal(decodeSubtitleBytes(encode(srt(line), 'windows-1252')), srt(line), line)
+for (const line of ['It costs £20.', 'Paid in £ or $', 'That is US£20.', '¿es él?', '3x³ + 2x² = 5']) assert.equal(decodeSubtitleBytes(encode(srt(line), 'windows-1252')), srt(line), line)
 assert.equal(decodeSubtitleBytes(new TextEncoder().encode(srt('Тоҷикӣ, ӯ ҳамон'))), srt('Тоҷикӣ, ӯ ҳамон'), 'a language that has those letters')
 
 for (const line of ['T恤', 'VIP室で待つ', 'Это USB-кабель', 'ʔaʃ']) assert.equal(decodeSubtitleBytes(new TextEncoder().encode(srt(`${line} — 本 и`))), srt(`${line} — 本 и`), line)
@@ -55,7 +55,7 @@ for (const line of ['T恤', 'VIP室で待つ', 'Это USB-кабель', 'ʔaʃ
 for (const [hex, text] of [['bec8b3e7c7cfbcbcbfe420b9ddb0a9bdc0b4cfb4d9', '안녕하세요 반갑습니다'], ['c4e3bac3cac0bde7a3accED2c3c7c8a5bfb4baa3b0c9', '你好世界，我们去看海吧']]) {
   assert.equal(decodeSubtitleBytes(Uint8Array.from(hex.match(/../g), (byte) => parseInt(byte, 16))), text)
 }
-for (const line of ['Lee李', 'așa', 'Ștefan', 'OK\\NЯ', 'A\\NД', 'T恤', 'ʔaʃ', 'aБ', 'Și tu, toți sunt aici!', 'Sən gəl, mən gedirəm.', 'Tơi ngươi mơi, cư di thơi!', 'I donʼt know, Junʼichi.', 'Hawaiʻi', 'Sơn, wait!', 'Əli', 'ƏLI', 'It is 本.', 'x²', 'He said ʻno'].flatMap((text) => [text, `${text}\r\n`.repeat(300)])) assert.equal(decodeSubtitleBytes(new TextEncoder().encode(srt(line))), srt(line), line)
+for (const line of ['Lee李', 'așa', 'Ștefan', 'OK\\NЯ', 'A\\NД', 'T恤', 'ʔaʃ', 'aБ', 'Și tu, toți sunt aici!', 'Sən gəl, mən gedirəm.', 'Tơi ngươi mơi, cư di thơi!', 'I donʼt know, Junʼichi.', 'Hawaiʻi', '2nd本', 'TVя', 'Sơn, wait!', 'Əli', 'ƏLI', 'It is 本.', 'x²', 'He said ʻno'].flatMap((text) => [text, `${text}\r\n`.repeat(300)])) assert.equal(decodeSubtitleBytes(new TextEncoder().encode(srt(line))), srt(line), line)
 for (const line of ['Привіт. Ні, ні, ні! Свій', 'Привет, как дела? Всё хорошо.', 'Да', 'ОН УШЁЛ ДОМОЙ']) {
   const bytes = Uint8Array.from(line, (c) => (c === 'і' ? 0xb3 : c === 'ё' ? 0xb8 : c === 'Ё' ? 0xa8 : c.charCodeAt(0) >= 0x410 ? c.charCodeAt(0) - 0x350 : c.charCodeAt(0)))
   assert.equal(decodeSubtitleBytes(bytes), line)
