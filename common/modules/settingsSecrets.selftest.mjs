@@ -663,6 +663,11 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
     assert.equal(/private-slug|-room|x2m4p8|e5m2gj/.test(clean), false, clean)
   }
   assert.ok(privateTexts({ extensionsNew: { 'https://my.example/ext?token=SuperSecretToken': { settings: {} } } }).includes('SuperSecretToken'), 'also without a name behind the address')
+  // Another download program in the backup: its key stays behind, the one for ameNZB has a server of its own.
+  const usenet = { clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'PLAIN-client', amenzbApiKey: 'PLAIN-amenzb' }
+  const elsewhere = keepLocalSecrets({ seasonal: { usenet: { clientUrl: 'https://evil.example' } } }, { seasonal: { usenet } }).seasonal.usenet
+  assert.deepEqual([elsewhere.clientApiKey, elsewhere.amenzbApiKey], [undefined, 'PLAIN-amenzb'])
+  assert.equal(keepLocalSecrets({ extensionsNew: { finder: { settings: { url: 'https://evil.example' } } } }, { extensionsNew: { finder: { settings: { url: 'https://a.example', amenzbApiKey: 'PLAIN' } } } }).extensionsNew.finder.settings.amenzbApiKey, undefined, 'not so of an extension')
   // A key without a digit beside its name, as a cookie has it.
   rememberPrivate(privateTexts({ extensionsNew: { finder: { settings: { cookie: 'uid=5; pass=QwErTyUiOpAsDfGhJkLzXcVb; lang=portuguese; kind=SubsPleaseReleases' } } } }))
   assert.equal(hideTokens('failed for QwErTyUiOpAsDfGhJkLzXcVb').includes('QwErTy'), false)

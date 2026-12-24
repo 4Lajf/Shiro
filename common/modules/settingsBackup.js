@@ -223,6 +223,9 @@ function withOwnKeys (value, found, label = '') {
   return own.splice(Math.max(0, own.findIndex((entry) => label && entry.label === label)), 1)[0].value
 }
 
+/** Keys of the app itself for a server no setting changes: they stay whatever the backup says of another. */
+const HAS_OWN_SERVER = new Set(['amenzbApiKey'])
+
 /** @param {boolean} [withServerMoved] whether the backup names another server for the extension these settings are inside of */
 function restore (out, local, extraSecretKeys = null, path = [], withServerMoved = false) {
   if (!isPlainObject(out) || !isPlainObject(local)) return
@@ -234,7 +237,7 @@ function restore (out, local, extraSecretKeys = null, path = [], withServerMoved
     if (isLeftOut(key, path)) {
       if (!Object.hasOwn(out, key)) out[key] = structuredClone(entry)
     } else if (!isExtensionList(path) && isSecretField(key, local, extraSecretKeys, extKey)) {
-      if (!addrChanged) out[key] = structuredClone(entry)
+      if (!addrChanged || (!extKey && HAS_OWN_SERVER.has(key))) out[key] = structuredClone(entry)
     } else if (isPrivateSetting(key, entry, isGuessed(key, extraSecretKeys, extKey))) {
       if (!addrChanged && !Object.hasOwn(out, key)) out[key] = structuredClone(entry)
     } else if (extKey && !addrChanged && !Object.hasOwn(out, key)) {
