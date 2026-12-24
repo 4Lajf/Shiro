@@ -1253,18 +1253,12 @@ export function createEmbeddedLocalIndexServer (opts) {
       }
 
       if (req.method === 'GET' && parts.length === 1 && (parts[0] === 'health.json' || parts[0] === 'healthz')) {
+        const about = { ok: true, mode: 'shiru-embedded' }
+        // A page from anywhere learns no more than that: the rest tells of the owner's network, servers and folders.
+        if (isStranger(req)) return sendJson(req, res, 200, about)
         const status = getStatus()
-        // Never tell a page from anywhere about the owner's network.
-        const safeStatus = isStranger(req)
-          ? { ...status, tailscaleIp: null, tailscaleInterface: null, tailscaleUrl: null, lanIp: null, lanUrl: null, lastError: null, upstream: { ...status.upstream, host: '' }, deltaSync: { ...status.deltaSync, lastError: null } }
-          : status
-        return sendJson(req, res, 200, {
-          ok: true,
-          mode: 'shiru-embedded',
-          ...safeStatus,
-          // Where the snapshot came from is nobody else's: that address can hold a key.
-          seedMeta: safeStatus.seedMeta && { ...safeStatus.seedMeta, seedUrl: undefined }
-        })
+        // Where the snapshot came from is nobody else's: that address can hold a key.
+        return sendJson(req, res, 200, { ...about, ...status, seedMeta: status.seedMeta && { ...status.seedMeta, seedUrl: undefined } })
       }
 
       // All the rest is for the owner's devices: the extension with its private addresses, what was looked for here, searches to be done.

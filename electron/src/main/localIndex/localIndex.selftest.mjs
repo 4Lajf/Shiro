@@ -1462,7 +1462,7 @@ await check('a list that cannot be saved is given all the same, and a sync does 
     const errorOf = async (headers) => { const status = await (await fetch(`${base}/health.json`, { headers })).json(); return [status.lastError, status.deltaSync.lastError].filter(Boolean).join() }
     await srv.syncDelta({ force: true })
     assert.ok((await errorOf({})).includes('anilist'))
-    assert.equal(await errorOf({ origin: 'null' }), '', 'a folder on this device is not for a page from anywhere')
+    assert.deepEqual(await (await fetch(`${base}/health.json`, { headers: { origin: 'null' } })).json(), { ok: true, mode: 'shiru-embedded' }, 'a folder on this device is not for a page from anywhere, nor is anything else')
     for (const open of [() => askRank(base, '/rank', '1080'), () => askRank(base, '/rank/stream', '1080'), () => fetch(`${base}/anime/anilist/7/2.rank.json`).then((res) => res.text())]) assert.ok((await open()).includes('theirs'))
     assert.equal(srv.getStatus().upstream.status, 'ok')
     srv.setUpstreamUrl('')
