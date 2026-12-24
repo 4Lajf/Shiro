@@ -99,7 +99,9 @@ export function decodeSubtitleBytes (input) {
     if (bytes[i - 1] > 0x7f || bytes[i + 1] > 0x7f) sideBySide++
     if (byte >= 0xa1 && byte <= 0xbf && cyrillicLow.indexOf(byte) === -1) between++
   }
-  if (seen >= 12 && sideBySide > seen * 0.85 && between > seen * 0.05) {
+  // Where nearly every run of them reads as Polish letters (Cześć, Gość), that is what they are.
+  const isMostlyPolish = unsure > (good + bad + unsure) * 0.9
+  if (!isMostlyPolish && seen >= 12 && sideBySide > seen * 0.85 && between > seen * 0.05) {
     for (const [label, letters] of [['euc-kr', /[\uac00-\ud7a3]/g], ['gbk', /[\u4e00-\u9fff\u3000-\u303f\uff01-\uff5e]/g]]) {
       try {
         const text = new TextDecoder(label, { fatal: true }).decode(bytes)

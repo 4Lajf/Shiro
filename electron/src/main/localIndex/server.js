@@ -12,6 +12,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
+import { randomUUID } from 'node:crypto'
 import { createListStore, isList, countReleases, resolutionOf, ANY } from './listStore.js'
 import { createUpstreamHealth, isRefusedAddress } from './upstreamHealth.js'
 import { shownExtension } from '../../../../common/modules/urlSecrets.js'
@@ -507,6 +508,13 @@ export function createEmbeddedLocalIndexServer (opts) {
     return job
   }
 
+  /** Asks the private server, and says who asks: its address can be one of this very device. */
+  const instanceId = randomUUID()
+  const askServer = (url, init) => fetchImpl(url, { ...init, headers: { ...init.headers, 'x-shiru-index': instanceId } })
+
+  /** In a short outage a list from here is shown as it is, unless it is only some of what the server was finding when it was lost. */
+  const isGoodInOutage = (entry) => upstream.inOutage() && !entry.isPart
+
   function entryAgeMs (entry) {
     const ts = Date.parse(String(entry?.builtAt || ''))
     if (!Number.isFinite(ts) || ts <= 0) return Infinity
@@ -516,6 +524,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   function isEntryStale (entry, mediaStatus = '') {
     if (!entry) return false
     // Looked for a while ago without finding anything: not again at once.
+    if (entry.isPart) return !(entry.triedAt && nowFn() - entry.triedAt < emptyRetryMinutes * 60_000)
     if (entry.triedAt && nowFn() - entry.triedAt < hotRecheckMinutes * 60_000) return false
     if (entry.outdated) return true
     const status = String(mediaStatus || '').toUpperCase()
@@ -780,7 +789,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     if (resolution && resolution !== ANY) params.set('resolution', resolution)
     const qs = params.toString() ? `?${params.toString()}` : ''
     try {
-      const res = await fetchImpl(`${asked}/anime/anilist/${id}/${ep}.rank.json${qs}`, {
+      const res = await askServer(`${asked}/anime/anilist/${id}/${ep}.rank.json${qs}`, {
         headers: { accept: 'application/json' },
         signal: AbortSignal.timeout(upstreamTimeoutMs)
       })
@@ -822,7 +831,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     const askedAt = nowFn()
     const timeoutMs = hasLocalFallback || upstream.isDoubtful() ? upstreamTimeoutMs : Math.max(upstreamTimeoutMs, 20_000)
     try {
-      const res = await fetchImpl(`${asked}/rank`, {
+      const res = await askServer(`${asked}/rank`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
         body: JSON.stringify({ anilistId: id, episode: ep, prefs: { resolution: resolution === ANY ? '' : resolution }, mediaStatus }),
@@ -893,7 +902,7 @@ export function createEmbeddedLocalIndexServer (opts) {
 
       for (let p = 0; p < safeMaxPages; p++) {
         answered = false
-        const res = await fetchImpl(`${asked}/sync/delta.ndjson?since=${cursor}&limit=${safeLimit}`, {
+        const res = await askServer(`${asked}/sync/delta.ndjson?since=${cursor}&limit=${safeLimit}`, {
           headers: { accept: 'application/x-ndjson, text/plain, */*' },
           signal: AbortSignal.timeout(30_000)
         })
@@ -904,7 +913,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           let noSync = false
           if (res.status === 404 && isRefusedAddress(res)) {
             answered = false
-            const list = await fetchImpl(`${asked}/anime/anilist/1/1.rank.json?cachedOnly=1`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(upstreamTimeoutMs) })
+            const list = await askServer(`${asked}/anime/anilist/1/1.rank.json?cachedOnly=1`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(upstreamTimeoutMs) })
             if (dropped()) return { skipped: 'stopped', synced }
             answered = list.status < 500 && list.status !== 429
             if (!answered) throw new Error(`Upstream HTTP ${list.status}`) // busy or down: it said nothing about what it knows
@@ -1130,7 +1139,7 @@ export function createEmbeddedLocalIndexServer (opts) {
 
     try {
       waitFor(!upstream.isDoubtful() && (!own || fresh) ? streamFirstMs * 2 : streamFirstMs)
-      const res = await fetchImpl(`${asked}/rank/stream`, {
+      const res = await askServer(`${asked}/rank/stream`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/x-ndjson, application/json' },
         body: JSON.stringify(body),
@@ -1206,6 +1215,8 @@ export function createEmbeddedLocalIndexServer (opts) {
     try {
       const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`)
       const parts = url.pathname.split('/').filter(Boolean)
+      // The address of the private server leads back here, by another name of this device: there is nothing to be had.
+      if (req.headers['x-shiru-index'] === instanceId) return sendJson(req, res, 404, { error: 'this index asked itself' })
 
       if (req.method === 'OPTIONS') {
         res.writeHead(204, {
@@ -1392,7 +1403,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           const cached = lists.read(id, ep, resolution)
           if (cached) {
             const ageSec = Math.round(entryAgeMs(cached) / 1000)
-            const emergency = Boolean(upstreamResult?.degraded) && upstream.inOutage()
+            const emergency = Boolean(upstreamResult?.degraded) && isGoodInOutage(cached)
             const stale = emergency ? false : isEntryStale(cached, mediaStatus)
             if (stale && !cachedOnly && url.searchParams.get('noRevalidate') !== '1') {
               enqueue(id, ep, { fresh: true, resolution })
@@ -1475,7 +1486,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             cachedList = null
           }
           if (cached && cachedList) {
-            const emergency = upstream.inOutage()
+            const emergency = isGoodInOutage(cached)
             const stale = !emergency && swr && typeof opts.buildMiss === 'function' && isEntryStale(cached, mediaStatus) && !isFull()
             if (!stale) {
               writeLine({ type: 'done', list: cachedList })
@@ -1543,7 +1554,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           if (up.ok && up.entry) return sendCached(req, res, up.entry, { 'x-local-stale': '0' })
         }
         if (localHit) {
-          const emergency = upstream.inOutage()
+          const emergency = isGoodInOutage(localHit)
           const stale = emergency ? false : isEntryStale(localHit, mediaStatus)
           if (stale) enqueue(id, ep, { fresh: true, resolution })
           const served = emergency ? { ...localHit, cacheSource: 'emergency-fallback' } : localHit

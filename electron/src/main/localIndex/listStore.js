@@ -58,13 +58,16 @@ function join (list, other, { isWanted = () => true, isLater = false } = {}) {
   return { joined: { ...list, sections }, hasNew }
 }
 
+/** Once this device has looked as well, a list is as good as it gets here. */
+const isPartOnly = (list) => (list.hasOnlyPart && !list.foundHereAt) || undefined
+
 /**
  * The release lists on this device: a file for each episode and resolution, the last ones used in memory, and the snapshot behind them.
  * Which of two lists is kept is decided here and nowhere else: the one with more in it or the later one, and what only the other has is
  * put in. Of an older list of the server only what this device had found itself is, the server has dropped the rest.
  *
- * @typedef {{ json: string, gz: Buffer, builtAt: string, cacheSource: string, outdated?: boolean, triedAt?: number, kept?: boolean }} Entry
- * `outdated`: it stands in for one that has to be built. `triedAt`: when nothing was found last, so it was left as it is. `kept`:
+ * @typedef {{ json: string, gz: Buffer, builtAt: string, cacheSource: string, outdated?: boolean, isPart?: boolean, triedAt?: number, kept?: boolean }} Entry
+ * `outdated`: it stands in for one that has to be built. `isPart`: all there is of it is some of a search that was lost. `triedAt`: when nothing was found last, so it was left as it is. `kept`:
  * what was brought was not saved.
  * @param {{ dataDir: string, seedStore: any, nowFn: () => number, getTrackers: () => string[], log: (...args: any[]) => void, memoryMb?: number }} o
  */
@@ -124,8 +127,9 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
       const json = zlib.gunzipSync(gz).toString('utf8')
       // The file's own time is when it was saved here; a list taken from another index can have been built long before.
       const savedMs = fs.statSync(file).mtimeMs
-      const builtMs = Date.parse(String(JSON.parse(json)?.builtAt || ''))
-      return { json, gz, builtAt: new Date(builtMs > 0 ? Math.min(builtMs, savedMs) : savedMs).toISOString(), cacheSource: 'hit' }
+      const list = JSON.parse(json)
+      const builtMs = Date.parse(String(list?.builtAt || ''))
+      return { json, gz, builtAt: new Date(builtMs > 0 ? Math.min(builtMs, savedMs) : savedMs).toISOString(), cacheSource: 'hit', isPart: isPartOnly(list) }
     } catch { return null }
   }
 
@@ -183,9 +187,10 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
   /**
    * @param {{ fromUpstream?: boolean, resolution?: string, serverBuiltAt?: string, serverSaidAt?: string, foundHere?: string[], foundHereAt?: string, hasOnlyPart?: boolean }} [o]
    *   `fromUpstream`: the list was built elsewhere, so it keeps the time it was built there. Stamping it with the download time made
-   *   week-old lists count as fresh once the upstream was gone. `serverBuiltAt`: when the server built what is in it from there, `serverSaidAt`: when it was
-   *   brought here.   *   `foundHere`: which of its releases this device has found itself, and when; without either they all are. `hasOnlyPart`: of the
-   *   server's there is only some of a search that was lost, so any list of the server's is better.
+   *   week-old lists count as fresh once the upstream was gone.
+   *   `serverBuiltAt`: when the server built what is in it from there. `serverSaidAt`: when that was brought here.
+   *   `foundHere`: which of its releases this device has found itself, and when; without either they all are.
+   *   `hasOnlyPart`: of the server's there is only some of a search that was lost, so any list of the server's is better.
    * @returns {Entry}
    */
   function write (id, ep, payload, { fromUpstream = false, resolution = '', serverBuiltAt = undefined, serverSaidAt = undefined, foundHere = undefined, foundHereAt = undefined, hasOnlyPart = undefined } = {}) {
@@ -220,7 +225,7 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
     fs.writeFileSync(tmp, gz)
     fs.renameSync(tmp, file)
     /** @type {Entry} */
-    const entry = { json, gz, builtAt: wrapped.builtAt, cacheSource: 'built' }
+    const entry = { json, gz, builtAt: wrapped.builtAt, cacheSource: 'built', isPart: isPartOnly(wrapped) }
     for (const key of [...mem.keys()]) if (key === `${id}:${ep}` || key.startsWith(`${id}:${ep}:`)) forgetOne(key)
     triedInVain.delete(`${id}:${ep}:${wanted}`)
     remember(`${id}:${ep}:${wanted}`, entry)
@@ -266,6 +271,7 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
      */
     keepNewer (id, ep, payload, { resolution = '', asked = turn, mustSave = false } = {}) {
       if (asked !== turn) return unsaved(id, ep, payload)
+      if (payload.hasOnlyPart) return this.addPart(id, ep, payload, { resolution, asked }) // the server is an index like this one, and lost its own server
       const save = mustSave ? write : writeOrGive
       const own = readFile(fileOf(id, ep, resolution))
       if (!own) return save(id, ep, payload, { fromUpstream: true, resolution })

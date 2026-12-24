@@ -126,7 +126,7 @@ export const RULES = [
   // The address of a search index: any path of it can be the key (see isPrivateAddress).
   {
     name: 'search index address',
-    find: /(?<![\w-])([\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]?\s*(?:[=-]>|[:=,])\s*\\{0,16}["'`]?https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/[^\s"'`\\,;}](?:[^\s"'`,;}\\]|\\+\/|[,;}](?=[^\s"'`]))*/gi,
+    find: /(?<![\w-])([\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]?(?:\s*(?:[=-]>|[:=,])\s*|[^\S\r\n]+)\\{0,16}["'`]?https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/[^\s"'`\\,;}](?:[^\s"'`,;}\\]|\\+\/|[,;}](?=[^\s"'`]))*/gi,
     put: `$1/${HIDDEN}`,
     needed: INDEXES,
     example: 'indexUrl: https://a.example/PLAIN'

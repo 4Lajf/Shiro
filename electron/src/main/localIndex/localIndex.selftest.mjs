@@ -1721,6 +1721,48 @@ await check('and is what the search ends with when nothing is found here', async
   }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => null })
 })
 
+await check('some of a lost search is not shown for a whole list while the server is away, on this device or the next one', async () => {
+  let builds = 0
+  let finds = false
+  let later = 0
+  const build = { nowFn: () => Date.now() + later, resolveMedia: async (id) => ({ id }), buildMiss: async () => { builds++; return finds ? many('ours') : null } }
+  await withUpstream((req, res) => {
+    if (later) return res.destroy()
+    res.write(`${JSON.stringify({ type: 'partial', list: listOf('theirs') })}\n`)
+    setTimeout(() => res.destroy(), 50)
+  }, async ({ srv, base }) => {
+    const ended = async (at) => JSON.parse((await askRankStream(at, 1)).trim().split('\n').at(-1))
+    assert.equal((await ended(base)).list.sections.recommended.length, 1)
+    // Another index that has this one for its server.
+    await withUpstream(() => {}, async ({ srv: next, base: nextBase }) => {
+      next.setUpstreamUrl(base)
+      await ended(nextBase)
+      assert.equal(JSON.parse(next.readCached(7, 1).json).hasOnlyPart, true)
+    }, { nowFn: build.nowFn, resolveMedia: build.resolveMedia, buildMiss: async () => null })
+    later = 1000
+    finds = true
+    for (const open of [() => ended(base), async () => (await fetch(`${base}/anime/anilist/7/1.rank.json`)).headers.get('x-local-stale')]) {
+      builds = 0
+      const answer = await open()
+      if (answer.list) assert.deepEqual([answer.list.sections.recommended.length > 10, builds], [true, 1])
+      else assert.equal(answer, '0', 'this device has looked by now')
+    }
+    assert.equal(srv.readCached(7, 1).isPart, undefined)
+  }, build)
+})
+
+await check('an index whose private server is this very device by another name does not ask itself on and on', async () => {
+  let asked = 0
+  await withUpstream(() => {}, async ({ srv, base }) => {
+    srv.setUpstreamUrl(base.replace('127.0.0.1', '127.0.0.2'))
+    for (const open of [() => fetch(`${base}/anime/anilist/7/1.rank.json`).then((res) => res.text()), () => askRankOf(base, 2), () => askRankStream(base, 3)]) {
+      asked = 0
+      assert.ok((await open()).includes('ours'))
+      assert.ok(asked <= 2, `${asked} questions`)
+    }
+  }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours'), fetchImpl: (url, init) => { asked++; return fetch(String(url).replace('127.0.0.2', '127.0.0.1'), init) } })
+})
+
 await check('a server that knows no live search is asked for the list instead, and one that refuses is still found out', async () => {
   let refuses = false
   await withUpstream((req, res) => {

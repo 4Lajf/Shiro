@@ -112,6 +112,7 @@ for (const odd of ['DZIEŃ\u00a0DOBRY!', 'MOŻE BYĆ\u00a0GORZEJ!', 'TO PAŃŚKI
 
 for (const line of ['Paciência!', 'CIÊNCIA', 'Você sabe?', 'O que você quer?', 'Eu amo você.', 'POR QUÊ?', 'Ele vê.', 'Et træ og et knæ.', 'I læ.', 'FRØ OG TRÆ']) assert.equal(decodeSubtitleBytes(encode(srt(line), 'windows-1252')), srt(line), line)
 
+for (const line of ['Cześć. Gość. Kość. Radość. Dość. Złość.', Array(6).fill('Cześć').join('\r\n')]) for (const label of ['windows-1250', 'iso-8859-2']) assert.equal(decodeSubtitleBytes(encode(srt(line), label)), srt(line), `${label}: ${line}`)
 // A damaged file with one endless run of such bytes takes no longer than reading it does.
 for (const byte of [0xb3, 0xe6, 0xd3, 0x80, 0xc5]) {
   const damagedFile = new Uint8Array(4_000_000).fill(byte)
