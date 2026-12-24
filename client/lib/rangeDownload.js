@@ -47,13 +47,14 @@ const offBy = (listed) => Math.max(listed * 0.01, Math.min(4096, listed * 0.1))
  *   signal?: AbortSignal,
  *   retryMs?: number,
  *   silenceMs?: number,
- *   stallMs?: number
+ *   stallMs?: number,
+ *   startMs?: number
  * }} o `size`: as the server says it, 0 when it has not yet. `about`: what a list says, which can be a little off: then the file ends where
  *   its server ends it. `sizeOf`: what an answer with the whole file says of its size, 0 for nothing; throws when it is something else.
  *   `onBytes`: less than none when it had to start again.
  * @returns {Promise<number>} how many bytes there are
  */
-export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, about = 0, parts = 1, sizeOf, onBytes = () => {}, signal, retryMs = 1000, silenceMs = SILENCE_MS, stallMs = STALL_MS }) {
+export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, about = 0, parts = 1, sizeOf, onBytes = () => {}, signal, retryMs = 1000, silenceMs = SILENCE_MS, stallMs = STALL_MS, startMs = START_MS }) {
   let link = url
   /** @type {Promise<void> | null} parts that are refused together need one new link */
   let renewing = null
@@ -78,7 +79,7 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
   const requests = new Set()
   // Of all parts together: a browser asks for only some of them at once, so one can wait long for its turn while others go on.
   const watch = setInterval(() => {
-    if (Date.now() - Math.max(lastByte, lastCut) < silenceMs) return
+    if (Date.now() - Math.max(lastByte, lastCut) < (hasStarted ? silenceMs : Math.min(silenceMs, startMs))) return
     lastCut = Date.now()
     for (const request of requests) request.abort()
   }, Math.min(1000, silenceMs / 4))
@@ -100,7 +101,7 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
     let endings = 0
     const tryLater = async (why) => {
       stopIfEnded()
-      if (Date.now() - lastGain >= (hasStarted ? stallMs : Math.min(stallMs, START_MS))) throw new Error(`Download ended early at byte ${at}${Number.isFinite(to) ? ` of ${to}` : ''}: ${why}`)
+      if (Date.now() - lastGain >= (hasStarted ? stallMs : Math.min(stallMs, startMs))) throw new Error(`Download ended early at byte ${at}${Number.isFinite(to) ? ` of ${to}` : ''}: ${why}`)
       onBytes(0) // whoever watches sees that nothing comes
       await pause(Math.min(retryMs * 2 ** tries++, MAX_PAUSE_MS))
     }

@@ -119,7 +119,7 @@ export class TorBoxClient {
    *   now?: () => number,
    *   dlUrlTtlMs?: number,
    *   checkCachedTtlMs?: number,
-   *   patience?: { headMs?: number, retryMs?: number, silenceMs?: number, stallMs?: number }
+   *   patience?: { headMs?: number, retryMs?: number, silenceMs?: number, stallMs?: number, startMs?: number }
    * }} [opts]
    */
   constructor ({
@@ -663,14 +663,11 @@ export function torboxWritePlaces (files, indexes, folder, { companions = new Se
       return found.isFile() && isAboutSize(found.size, files[idx].size) && isWhole(readFileSync(path), files[idx].md5)
     } catch { return false }
   }
-  const places = indexes.map((idx) => {
-    const destPath = diskPath(folder, files[idx].path)
-    return { idx, f: files[idx], destPath, isThere: isThere(idx, destPath) }
-  })
-  const paths = places.map((place) => place.destPath)
+  const paths = indexes.map((idx) => diskPath(folder, files[idx].path))
   if (!paths.length || paths.some((path) => !path)) throw new Error('A TorBox file has no safe place on disk')
-  if (new Set(paths.map((path) => path.toLowerCase())).size !== paths.length || refusedWritePlaces(paths, folder).length || places.some((place) => !place.isThere && lstatSync(place.destPath, { throwIfNoEntry: false }))) {
-    throw new Error('A TorBox file would land on a place that is taken')
-  }
+  if (new Set(paths.map((path) => path.toLowerCase())).size !== paths.length || refusedWritePlaces(paths, folder).length) throw new Error('A TorBox file would land on a place that is taken')
+  // Only now is anything read there: a place behind an alias is none of ours.
+  const places = indexes.map((idx, i) => ({ idx, f: files[idx], destPath: paths[i], isThere: isThere(idx, paths[i]) }))
+  if (places.some((place) => !place.isThere && lstatSync(place.destPath, { throwIfNoEntry: false }))) throw new Error('A TorBox file would land on a place that is taken')
   return places
 }

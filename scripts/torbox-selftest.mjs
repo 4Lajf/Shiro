@@ -565,6 +565,11 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
         await assert.rejects(get('unknown', { totalSize: 0 }), /how large/)
         answer = (req, res) => { res.writeHead(200, { 'content-length': 2060 }); res.end(req.method === 'HEAD' ? '' : small.subarray(0, 2060)) }
         assert.equal((await get('small-off', { totalSize: 2000 })).bytes, 2060, 'a small file can be further off')
+        // Nothing at all comes: before the first byte that is given up sooner, as it may be there another way.
+        answer = (req, res) => { if (req.method === 'HEAD') heads.parts(res) }
+        const since = Date.now()
+        await assert.rejects(get('never', { patience: { retryMs: 5, startMs: 300, silenceMs: 5000, stallMs: 5000 } }), /ended early/)
+        assert.ok(Date.now() - since < 2500)
         // Links that have run out: the parts share one new link, and one that stays refused is not asked for on and on.
         let links = 0
         answer = (req, res, range) => {
