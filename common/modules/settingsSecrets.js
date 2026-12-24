@@ -159,16 +159,18 @@ const ADDRESS_KEY_PATTERN = /url|host|endpoint|server|origin|domain/i
 // A word that names no server however it is read: letters and digits without a dot, unless `fetch` would take the number for an address
 // (0x5db8d822, 1566824482); a number with a dot (1.5GB, H.265, v1.2); a time or a ratio (22:00, 16:9);
 // names to fill in ({title}.{episode}); words in brackets or with a slash between them ([SubsPlease], BD/WEB, 100%).
-const PLAIN_WORD = /^(?!localhost$|0x[\da-f]*$|\d{8,}$)[\p{L}\p{M}\p{N}_+-]*(?:\/[\p{L}\p{M}\p{N}_+-]+|%)?$|^[a-z]{0,2}\d{0,4}\.\d{1,3}[a-z]{0,3}$|^\d{1,2}:\d{1,2}$|^(?:\{\w+\}[._-]?)+$/iu
+const PLAIN_WORD = /^(?!(?:localhost|0x[\da-f]*|\d{8,})(?:[/%]|$))[\p{L}\p{M}\p{N}_+-]*(?:\/[\p{L}\p{M}\p{N}_+-]+|%)?$|^[a-z]{0,2}\d{0,4}\.\d{1,3}[a-z]{0,3}$|^\d{1,2}:\d{1,2}$|^(?:\{\w+\}[._-]?)+$/iu
 /** Whether a text can name a server. There are too many ways to write one, so whatever is not surely something else counts. @param {string} text */
 const namesServer = (text) => text.normalize('NFKC').split(/[\s,;|]+/).some((word) => !PLAIN_WORD.test(word) && !word.split(/[[\](){}"'*!]+/).every((part) => PLAIN_WORD.test(part)))
 const isAddressName = (name) => ADDRESS_KEYS.has(name) || ADDRESS_KEY_PATTERN.test(name)
-/** The same of anything a setting can be, names inside it included. */
-const holdsServer = (value) => (typeof value === 'string'
-  ? namesServer(value)
-  : !!value && typeof value === 'object' && Object.entries(value).some(([name, entry]) => namesServer(name) || (isAddressName(name) && isSet(entry)) || holdsServer(entry)))
+/** The same of anything a setting can be, names inside it included. @param {unknown} value @param {unknown} [other] what stands in its place on the other side */
+const holdsServer = (value, other) => {
+  if (typeof value === 'string') return namesServer(value)
+  if (typeof value === 'number') return typeof other !== 'number' && namesServer(String(value)) // a size stays a size, a text that turns into 1566824482 does not
+  return !!value && typeof value === 'object' && Object.entries(value).some(([name, entry]) => namesServer(name) || (isAddressName(name) && isSet(entry)) || holdsServer(entry, other?.[name]))
+}
 /** In an extension's settings, whatever it calls them: what can name a server counts as an address under any name. */
-const isAddressField = (key, ...values) => isAddressName(key) || values.some(holdsServer)
+const isAddressField = (key, value, other) => isAddressName(key) || holdsServer(value, other) || holdsServer(other, value)
 
 /** Two addresses, or lists of them, compared without their keys: a backup has none. */
 function normalizeComparableAddress (value, extraSecretKeys, path) {
