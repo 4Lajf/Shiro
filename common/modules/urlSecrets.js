@@ -96,7 +96,7 @@ export const SECRET_WHOLE_WORD = '(?:' + PASS_NAME + '|auth|pin|(?:client[-_]?)?
 export const SECRET_IN_LOG = '(?:jwt|sig|hmac|t?otp|[\\w-]{0,40}signature|[\\w-]{0,40}sess(?:ion)?[-_]?id|sid|auth[-_]?code|cf_clearance)'
 
 /** Servers anyone can read from: nothing in an address there is a key by itself. */
-export const PUBLIC_HOSTS = /^(?:(?:raw|gist)\.githubusercontent\.com|(?:gist\.)?github\.com|gitlab\.com|codeberg\.org|cdn\.jsdelivr\.net|esm\.sh|unpkg\.com)$/i
+export const PUBLIC_HOSTS = /^(?:(?:raw|gist)\.githubusercontent\.com|(?:gist\.)?github\.com|gitlab\.com|codeberg\.org|cdn\.jsdelivr\.net|esm\.sh|unpkg\.com|[\w-]+\.git(?:hub|lab)\.io)$/i
 
 /**
  * The address an extension came from, where nothing secret may show: on a server of someone's own, every part of it but the name of
@@ -114,6 +114,13 @@ export function shownExtension (address, isEntry = false) {
   const isName = (isEntry && isDeeper) || (/\.\w{1,5}\W*$/.test(last) && !new RegExp(SECRET_WORD, 'i').test(last))
   if (!isName) return `${server}/(hidden)`
   return isDeeper ? `${server}/(hidden)/${last}` : hideOddValues(shown, '(hidden)')
+}
+
+/** The same, where several stand in one list: those that would look alike are counted. @param {string} address @param {string[]} all */
+export function shownApart (address, all) {
+  const shown = shownExtension(address)
+  const alike = [...new Set(all)].filter((one) => shownExtension(one) === shown)
+  return alike.length > 1 && alike.indexOf(address) > 0 ? `${shown} (${alike.indexOf(address) + 1})` : shown
 }
 
 // Not what is looked for in a feed: a title can have a year in it.

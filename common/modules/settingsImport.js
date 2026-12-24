@@ -1,6 +1,7 @@
 import { cache, caches } from '@/modules/cache.js'
+import { LOCAL_INDEX } from '@/modules/bridge.js'
 import { defaults as defaultSettings } from '@/modules/util.js'
-import { DEVICE_LOCAL_SETTINGS_KEYS, keepLocalSecrets, collectExtensionSecretKeys, extensionsWithoutKeys, isUsenetWithoutKeys, missingKeys, shownExtension } from '@/modules/settingsSecrets.js'
+import { DEVICE_LOCAL_SETTINGS_KEYS, keepLocalSecrets, collectExtensionSecretKeys, extensionsWithoutKeys, isUsenetWithoutKeys, missingKeys, withoutOwnIndex, shownExtension } from '@/modules/settingsSecrets.js'
 import { VALID_PRESET_THEMES } from '@/modules/themes.js'
 
 const VALID_LOGO_LANG = new Set(['japanese', 'english'])
@@ -23,7 +24,8 @@ export async function applyImportedSettingsBackup (imported, { reload = true } =
     throw new Error('Invalid settings backup')
   }
   const localSettings = cache.getEntry(caches.GENERAL, 'settings') || {}
-  const { keysLeftOut, ...sanitized } = imported
+  const { keysLeftOut, ...given } = imported
+  const sanitized = withoutOwnIndex(given)
   if ('rssFeedsNew' in sanitized && !isTupleList(sanitized.rssFeedsNew)) delete sanitized.rssFeedsNew
   if ('customSections' in sanitized && !isTupleList(sanitized.customSections)) delete sanitized.customSections
   if ('homeSections' in sanitized && !isTupleList(sanitized.homeSections)) delete sanitized.homeSections
@@ -51,7 +53,8 @@ export async function applyImportedSettingsBackup (imported, { reload = true } =
   // Also the ones only the backup knew: its keys are never taken.
   const ours = localSettings.extensionsNew || {}
   const others = { extensionsNew: Object.fromEntries(Object.entries(sanitized.extensionsNew || {}).filter(([name]) => !Object.hasOwn(ours, name))) }
-  const missing = missingKeys(merged, keysLeftOut, getExtensionSecretKeys())
+  const index = await Promise.resolve(LOCAL_INDEX.getStatus?.()).catch(() => null)
+  const missing = missingKeys(merged, keysLeftOut, getExtensionSecretKeys(), index?.config)
   const withoutKeys = new Set([...missing.extensions, ...[localSettings, others].flatMap((before) => extensionsWithoutKeys(merged, before, getExtensionSecretKeys()))])
   const lost = { extensions: [...withoutKeys].map((name) => extensionLabel(name)), usenet: missing.usenet || isUsenetWithoutKeys(merged, localSettings), app: missing.app.map((key) => APP_KEYS[key]).filter(Boolean) }
   try { if (lost.extensions.length || lost.usenet || lost.app.length) sessionStorage.setItem(LOST_KEYS, JSON.stringify(lost)) } catch {}

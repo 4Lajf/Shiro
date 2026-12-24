@@ -178,28 +178,45 @@ export const DEVICE_LOCAL_SETTINGS_KEYS = [
   'screenshotFolder', 'remoteServer', 'doHURL', 'enableDoH', 'customCSS'
 ]
 
+/** The same settings, but for the addresses of the index on this very device, which are nothing on another. */
+export function withoutOwnIndex (settings) {
+  if (!isPlainObject(settings?.extensionsNew)) return settings
+  const isOwn = ([key, value]) => /index/i.test(key) && typeof value === 'string' && isOwnDeviceAddress(value)
+  return { ...settings, extensionsNew: Object.fromEntries(Object.entries(settings.extensionsNew).map(([name, entry]) => [name, isPlainObject(entry?.settings) ? { ...entry, settings: Object.fromEntries(Object.entries(entry.settings).filter((one) => !isOwn(one))) } : entry])) }
+}
+
 /**
  * A settings backup: the settings without their secrets, and in which places there were some, for a device that never had them.
+ * @param {any} settings
+ * @param {any} [extraSecretKeys]
+ * @param {{ extensionKey?: string, remoteIndexUrl?: string } | null} [index] the private server behind the index of this device, which only
+ *   that index knows, and whose extension it is
  * @returns {any}
  */
-export function makeBackup (settings, extraSecretKeys = null) {
+export function makeBackup (settings, extraSecretKeys = null, index = null) {
   if (!isPlainObject(settings)) return {}
   const extensions = Object.entries(settings?.extensionsNew || {}).filter(([name, entry]) => keysIn(entry?.settings, extraSecretKeys, name).length).map(([name]) => name)
-  const backup = withoutSecrets(settings, extraSecretKeys)
+  const backup = withoutSecrets(withoutOwnIndex(settings), extraSecretKeys)
   for (const key of DEVICE_LOCAL_SETTINGS_KEYS) delete backup[key]
   const keysLeftOut = { extensions: extensions.filter((name) => Object.hasOwn(backup.extensionsNew || {}, name)), usenet: keysIn(settings?.seasonal?.usenet, null, null).length > 0, app: Object.keys(settings || {}).filter((key) => isSecretKey(key) && isSet(settings[key])) }
-  return keysLeftOut.extensions.length || keysLeftOut.usenet || keysLeftOut.app.length ? { ...backup, keysLeftOut } : backup
+  if (index?.remoteIndexUrl && Object.hasOwn(backup.extensionsNew || {}, index.extensionKey)) keysLeftOut.index = index.extensionKey
+  return keysLeftOut.extensions.length || keysLeftOut.usenet || keysLeftOut.app.length || keysLeftOut.index ? { ...backup, keysLeftOut } : backup
 }
 
 /**
  * Which extensions, whether Usenet, and which settings of the app itself had keys when the backup was made and have none now that it is loaded.
  * @param {any} merged
  * @param {any} keysLeftOut what the backup says of it, if anything
+ * @param {any} [extraSecretKeys]
+ * @param {{ remoteIndexUrl?: string } | null} [index] the index of this device
  */
-export function missingKeys (merged, keysLeftOut, extraSecretKeys = null) {
+export function missingKeys (merged, keysLeftOut, extraSecretKeys = null, index = null) {
   const names = Array.isArray(keysLeftOut?.extensions) ? keysLeftOut.extensions.filter((name) => typeof name === 'string') : []
   return {
-    extensions: names.filter((name) => Object.hasOwn(merged?.extensionsNew || {}, name) && !keysIn(merged.extensionsNew[name]?.settings, extraSecretKeys, name).length),
+    extensions: [...new Set([
+      ...names.filter((name) => Object.hasOwn(merged?.extensionsNew || {}, name) && !keysIn(merged.extensionsNew[name]?.settings, extraSecretKeys, name).length),
+      ...(typeof keysLeftOut?.index === 'string' && !index?.remoteIndexUrl && Object.hasOwn(merged?.extensionsNew || {}, keysLeftOut.index) && !Object.entries(merged.extensionsNew[keysLeftOut.index]?.settings || {}).some(([key, value]) => isIndexAddress(key, value)) ? [keysLeftOut.index] : [])
+    ])],
     usenet: keysLeftOut?.usenet === true && !keysIn(merged?.seasonal?.usenet, null, null).length,
     app: Array.isArray(keysLeftOut?.app) ? keysLeftOut.app.filter((key) => typeof key === 'string' && isSecretKey(key) && !isSet(merged?.[key])) : []
   }

@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { DEFAULT_SEASONAL } from './seasonal/defaults.js'
 import { privateField } from './privateField.js'
-import { hasKeyInAddress, hasOddPart } from './urlSecrets.js'
+import { hasKeyInAddress, hasOddPart, shownApart } from './urlSecrets.js'
 import { hideTokens, hideTokensInFile, rememberPrivate } from './logSecrets.js'
-import { makeBackup, missingKeys, privateTexts, privateAddressTexts, shownExtension, extensionsWithoutKeys, isUsenetWithoutKeys, hideSecrets, withoutSecrets, keepLocalSecrets, isSecretKey, collectExtensionSecretKeys } from './settingsSecrets.js'
+import { makeBackup, missingKeys, withoutOwnIndex, privateTexts, privateAddressTexts, shownExtension, extensionsWithoutKeys, isUsenetWithoutKeys, hideSecrets, withoutSecrets, keepLocalSecrets, isSecretKey, collectExtensionSecretKeys } from './settingsSecrets.js'
 
 // A settings object as this device holds it: every secret filled with a value that must never leave the app.
 const secrets = ['SECRET-syncplay', 'SECRET-extension', 'SECRET-client-key', 'SECRET-client-user', 'SECRET-amenzb', 'SECRET-provider-user', 'SECRET-provider-pass']
@@ -468,6 +468,18 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.deepEqual(makeBackup({ theme: 'dark', doHURL: 'https://dns.example/a1b2c3', torrentPathNew: 'C:\\Users\\Someone\\Videos', libraryFolders: ['D:\\x'], remoteServer: { url: 'http://192.168.1.5:8789', token: 'PLAIN' } }), { theme: 'dark' }, 'what is of this device alone stays on it')
   assert.deepEqual([makeBackup(undefined), makeBackup(null)], [{}, {}])
   assert.deepEqual(privateTexts({ rssFeedsNew: [['A', 'https://t.example/rss?passkey=abcdefghijklmnopqrst&cat=1'], ['B', 'https://t.example/rss?apikey=aB3xY7z'], ['C', 'https://t.example/rss?token=a%2Bb%2Fcdefgh&q=english']] }).sort(), ['a%2Bb%2Fcdefgh', 'a+b/cdefgh', 'aB3xY7z', 'abcdefghijklmnopqrst'])
+  // A private server behind the index of this device: only that index knows it, so the backup says that there is one. And the address of
+  // the index on this very device is nothing on another.
+  const behind = { extensionsNew: { finder: { settings: { indexUrl: 'http://127.0.0.1:8787', mode: 'fast' } } } }
+  const config = { extensionKey: 'finder', remoteIndexUrl: 'https://idx.example/PLAINkey' }
+  const saved = makeBackup(behind, null, config)
+  assert.deepEqual(saved, { extensionsNew: { finder: { settings: { mode: 'fast' } } }, keysLeftOut: { extensions: [], usenet: false, app: [], index: 'finder' } })
+  assert.deepEqual(missingKeys(keepLocalSecrets(saved, {}), saved.keysLeftOut).extensions, ['finder'])
+  assert.deepEqual(missingKeys(keepLocalSecrets(saved, behind), saved.keysLeftOut, null, config).extensions, [], 'not where it still is')
+  assert.deepEqual(keepLocalSecrets(withoutOwnIndex(behind), { extensionsNew: { finder: { settings: { indexUrl: 'http://127.0.0.1:9000', apiKey: 'OWN' } } } }).extensionsNew.finder.settings, { mode: 'fast', indexUrl: 'http://127.0.0.1:9000', apiKey: 'OWN' }, 'nor does it cost a key')
+  assert.equal(makeBackup(behind).keysLeftOut, undefined)
+  const pages = ['https://someone.github.io/anime-sources/index.json', 'https://someone.github.io/manga-sources/index.json', 'https://priv.example/one/index.json', 'https://priv.example/two/index.json']
+  assert.deepEqual(pages.map((one) => shownApart(one, pages)), [pages[0], pages[1], 'https://priv.example/(hidden)/index.json', 'https://priv.example/(hidden)/index.json (2)'])
   // What an extension says is no key is none, whatever it looks like; without a word it is kept out, to be safe.
   const profile = { extensionsNew: { finder: { settings: { profile: '550e8400-e29b-41d4-a716-446655440000', titleKey: 'anime2026season4', apiKey: 'PLAIN-1' } } } }
   const words = collectExtensionSecretKeys({ finder: { settings: [{ key: 'profile', type: 'text', secret: false }, { key: 'titleKey', type: 'text', secret: false }, { key: 'apiKey', type: 'text' }] } })

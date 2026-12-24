@@ -60,7 +60,7 @@
   import { SUPPORTS } from '@/modules/support.js'
   import { addressHost, hasKeyInAddress } from '@/modules/urlSecrets.js'
   import { privateField } from '@/modules/privateField.js'
-  import { shownExtension } from '@/modules/settingsSecrets.js'
+  import { shownApart } from '@/modules/urlSecrets.js'
   import { localIndexStatus, localIndexProgress, openExtensionSetup, retryLocalIndexDownload, usesPairedIndex } from '@/modules/extensions/localIndex.js'
   import { updatingExtensionCount } from '@/modules/extensions/extensionQuestions.js'
   export let settings
@@ -178,6 +178,8 @@
 
   let copiedSource = ''
   let copiedTimer = null
+  $: installedSources = Object.values(availableExtensions || {}).map(({ update, locale }) => locale || [update].flat()[0])
+
   function sourceCopyValue(source) {
     if (!source) return ''
     if (source.startsWith('extension://')) {
@@ -593,11 +595,11 @@
             type='button'
             data-focus-tier='row'
             class='source-path-btn font-weight-semi-bold ml-5 mr-5 font-scale-18'
-            use:hoverTip={`Copy ${shownExtension(sourceCopyValue(sourcePath))}`}
-            aria-label={`Copy ${shownExtension(sourceCopyValue(sourcePath))}`}
+            use:hoverTip={`Copy ${shownApart(sourceCopyValue(sourcePath), installedSources.map(sourceCopyValue))}`}
+            aria-label={`Copy ${shownApart(sourceCopyValue(sourcePath), installedSources.map(sourceCopyValue))}`}
             use:click={() => copySourcePath(sourcePath)}
           >
-            <span class='overflow-hidden text-truncate'>{shownExtension(sourcePath).replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
+            <span class='overflow-hidden text-truncate'>{shownApart(sourcePath, installedSources).replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
             <span class='source-copy-icon flex-shrink-0' class:copied={copiedSource === sourcePath} aria-hidden='true'>
               {#if copiedSource === sourcePath}
                 <Check size='1.6rem' />
@@ -634,11 +636,11 @@
             type='button'
             data-focus-tier='row'
             class='source-path-btn font-weight-semi-bold ml-5 mr-5 font-scale-18'
-            use:hoverTip={`Copy ${shownExtension(sourceCopyValue(sourceUrl))}`}
-            aria-label={`Copy ${shownExtension(sourceCopyValue(sourceUrl))}`}
+            use:hoverTip={`Copy ${shownApart(sourceCopyValue(sourceUrl), addedSources.map(sourceCopyValue))}`}
+            aria-label={`Copy ${shownApart(sourceCopyValue(sourceUrl), addedSources.map(sourceCopyValue))}`}
             use:click={() => copySourcePath(sourceUrl)}
           >
-            <span class='overflow-hidden text-truncate'>{shownExtension(sourceUrl).replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
+            <span class='overflow-hidden text-truncate'>{shownApart(sourceUrl, addedSources).replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
             <span class='source-copy-icon flex-shrink-0' class:copied={copiedSource === sourceUrl} aria-hidden='true'>
               {#if copiedSource === sourceUrl}
                 <Check size='1.6rem' />
@@ -683,11 +685,11 @@
                 type='button'
                 data-focus-tier='row'
                 class='source-path-btn font-weight-semi-bold ml-5 mr-5 font-scale-18'
-                use:hoverTip={`Copy ${shownExtension(sourceCopyValue(source))}`}
-                aria-label={`Copy ${shownExtension(sourceCopyValue(source))}`}
+                use:hoverTip={`Copy ${shownApart(sourceCopyValue(source), missingSources.map(sourceCopyValue))}`}
+                aria-label={`Copy ${shownApart(sourceCopyValue(source), missingSources.map(sourceCopyValue))}`}
                 use:click={() => copySourcePath(source)}
               >
-                <span class='overflow-hidden text-truncate'>{shownExtension(source).replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
+                <span class='overflow-hidden text-truncate'>{shownApart(source, missingSources).replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
                 <span class='source-copy-icon flex-shrink-0' class:copied={copiedSource === source} aria-hidden='true'>
                   {#if copiedSource === source}
                     <Check size='1.6rem' />

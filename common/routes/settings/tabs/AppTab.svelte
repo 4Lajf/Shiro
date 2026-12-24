@@ -5,10 +5,12 @@
   import { COMMON, ELECTRON, TORRENT } from '@/modules/bridge.js'
   import { makeBackup } from '@/modules/settingsSecrets.js'
   import { applyImportedSettingsBackup, getExtensionSecretKeys } from '@/modules/settingsImport.js'
+  import { localIndexStatus } from '@/modules/extensions/localIndex.js'
   import { openTvDropModal } from '@/modules/remoteServer/tvCast.js'
   import { toast } from 'svelte-sonner'
 
   const getExtSecrets = () => getExtensionSecretKeys()
+  const backupNow = () => makeBackup(cache.getEntry(caches.GENERAL, 'settings'), getExtSecrets(), localIndexStatus.value?.config)
 
   async function applyImportedSettingsObj (imported) {
     return applyImportedSettingsBackup(imported, { reload: true })
@@ -27,9 +29,9 @@
     }
   }
 
-  async function exportSettingsFile (extSecrets) {
+  async function exportSettingsFile () {
     try {
-      const data = JSON.stringify(makeBackup(cache.getEntry(caches.GENERAL, 'settings'), extSecrets), null, 2) + '\n'
+      const data = JSON.stringify(backupNow(), null, 2) + '\n'
       const filename = `shiru-settings-${new Date().toISOString().slice(0, 10)}.json`
       if (SUPPORTS.isAndroid) {
         const fsMod = await import('@capacitor/filesystem')
@@ -326,17 +328,17 @@
     {#if !SUPPORTS.isTV}
       <input type='file' accept='.json,application/json' class='d-none' bind:this={settingsFileInput} on:change={importSettingsFile} />
       <div class='backup-btn-row'>
-        <button use:click={() => exportSettingsFile(getExtSecrets())} class='ui-btn ui-btn-primary' type='button'><span class='text-truncate'>Export .json</span></button>
+        <button use:click={() => exportSettingsFile()} class='ui-btn ui-btn-primary' type='button'><span class='text-truncate'>Export .json</span></button>
         <button on:click={() => settingsFileInput?.click()} class='ui-btn ui-btn-primary' type='button'><span class='text-truncate'>Import .json</span></button>
       </div>
       <div class='backup-btn-row'>
-        <button use:click={() => copyToClipboard(JSON.stringify(makeBackup(cache.getEntry(caches.GENERAL, 'settings'), getExtSecrets())), 'settings')} class='ui-btn ui-btn-quiet' type='button'><span class='text-truncate'>Copy backup</span></button>
+        <button use:click={() => copyToClipboard(JSON.stringify(backupNow()), 'settings')} class='ui-btn ui-btn-quiet' type='button'><span class='text-truncate'>Copy backup</span></button>
         <button use:click={importSettings} class='ui-btn ui-btn-quiet' type='button'><span class='text-truncate'>Paste backup</span></button>
       </div>
     {:else}
       <div class='backup-btn-row'>
         {#if !SUPPORTS.isWebOS}
-          <button use:click={() => exportSettingsFile(getExtSecrets())} class='ui-btn ui-btn-primary' type='button'><span class='text-truncate'>Export .json</span></button>
+          <button use:click={() => exportSettingsFile()} class='ui-btn ui-btn-primary' type='button'><span class='text-truncate'>Export .json</span></button>
         {/if}
         <button use:click={() => openTvDropModal({ mode: 'all' })} class='ui-btn ui-btn-primary' type='button'><span class='text-truncate'>Send from Phone / PC</span></button>
       </div>
