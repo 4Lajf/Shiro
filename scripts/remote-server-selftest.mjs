@@ -29,7 +29,7 @@ import {
 import { encodeQrMatrix, qrSvgDataUri } from '../common/modules/remoteServer/qr.js'
 import { createTouchGestureHandler } from '../common/modules/player/touchGestures.js'
 import { hideSecrets, withoutSecrets, keepLocalSecrets } from '../common/modules/settingsSecrets.js'
-import { createRemoteHostServer } from '../electron/src/main/remoteHost/server.js'
+import { createRemoteHostServer, deriveIndexProxyToken } from '../electron/src/main/remoteHost/server.js'
 import { createLanDiscoveryResponder, probeLanDiscovery } from '../electron/src/main/remoteHost/discovery.js'
 
 let passed = 0
@@ -1587,6 +1587,35 @@ await check('Lightweight standby wake helper reports appState=standby, authentic
     if (fullHost) await fullHost.destroy().catch(() => {})
     if (ctrl) await ctrl.destroy().catch(() => {})
     fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+await check('a question an index asks through this PC that leads back to it comes to an end', async () => {
+  const { createEmbeddedLocalIndexServer } = await import('../electron/src/main/localIndex/server.js')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-index-ring-'))
+  let asked = 0
+  const index = createEmbeddedLocalIndexServer({
+    dataDir: path.join(tmp, 'cache'),
+    seedDir: path.join(tmp, 'seed'),
+    port: await new Promise((resolve) => { const probe = http.createServer().listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)) }) }),
+    autoCatchup: false,
+    autoDeltaSync: false,
+    resolveMedia: async (id) => ({ id }),
+    buildMiss: async () => ({ sections: { recommended: [{ hash: 'a'.repeat(40), title: 'ours' }] } }),
+    fetchImpl: (url, init) => { asked++; return fetch(url, init) }
+  })
+  const { localUrl } = await index.start()
+  const host = createRemoteHostServer({ port: 0, exposeMode: 'local', serverName: 'Ring', token: 'tok-ring', enableDiscovery: false, getLocalIndexUrl: () => localUrl })
+  try {
+    const { localUrl: base } = await host.start()
+    index.setUpstreamUrl(`${base}/remote/v1/index/${deriveIndexProxyToken('tok-ring')}`)
+    const list = await (await fetch(`${localUrl}/anime/anilist/7/1.rank.json`)).text()
+    assert.ok(list.includes('ours'))
+    assert.equal(asked, 1)
+  } finally {
+    await index.destroy()
+    await host.destroy()
+    fs.rmSync(tmp, { recursive: true, force: true })
   }
 })
 
