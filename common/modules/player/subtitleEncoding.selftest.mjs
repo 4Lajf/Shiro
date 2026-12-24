@@ -48,7 +48,7 @@ const metres = srt('It holds 50 m³ of water.')
 assert.equal(decodeSubtitleBytes(encode(metres, 'windows-1252')), metres)
 
 // Short files, with nothing but a capital or two to go by.
-for (const line of ['Życie jest trudne.', 'Ładnie tu.', 'Łódź', 'ÓŚMA GODZINA!', 'PÓŁNOC', 'PODRÓŻ', 'Koń', 'że co?', 'stół.', 'W dół!', 'To 5 zł.', 'pół godziny', 'podróż.', 'nóż', 'ÓŁ!', 'CIĘŻKI', 'MĘŻCZYZNA', 'GĘŚ', 'WIĘŹ', 'UCIEKAĆ…', 'DZIEŃ…', 'Chcę…”', 'Być…”', 'STÓŁ', 'ANIOŁ', 'ŻÓŁTY', 'TO ŻÓŁW!', 'BYĆ…”', 'DZIEŃ…”', 'PIĘŚĆ', 'WĘŻA I ŻÓŁWIA', 'GĘŚ i KSIĘŻYC, a potem coś'].flatMap((text) => [text, `${text}\r\n${text}`])) {
+for (const line of ['Życie jest trudne.', 'Ładnie tu.', 'Łódź', 'ÓŚMA GODZINA!', 'PÓŁNOC', 'PODRÓŻ', 'Koń', 'że co?', 'stół.', 'W dół!', 'To 5 zł.', 'pół godziny', 'podróż.', 'nóż', 'ÓŁ!', 'CIĘŻKI', 'MĘŻCZYZNA', 'GĘŚ', 'WIĘŹ', 'UCIEKAĆ…', 'DZIEŃ…', 'Chcę…”', 'Być…”', 'STÓŁ', 'ANIOŁ', 'Wróćmy do domu.', 'Róbcie, wróćcie', 'ŻÓŁTY', 'TO ŻÓŁW!', 'BYĆ…”', 'DZIEŃ…”', 'PIĘŚĆ', 'WĘŻA I ŻÓŁWIA', 'GĘŚ i KSIĘŻYC, a potem coś'].flatMap((text) => [text, `${text}\r\n${text}`])) {
   assert.equal(decodeSubtitleBytes(encode(srt(line), 'windows-1250')), srt(line), line)
   assert.equal(decodeSubtitleBytes(new TextEncoder().encode(srt(line))), srt(line), `UTF-8: ${line}`)
 }
