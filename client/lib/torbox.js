@@ -526,7 +526,7 @@ export class TorBoxClient {
       }
       if (probeRes?.ok) {
         const cl = Number(probeRes.headers.get('content-length'))
-        if (Number.isFinite(cl) && cl > 0) expectedSize = cl
+        if (Number.isFinite(cl) && cl > 0 && !probeRes.headers.get('content-encoding')) expectedSize = Math.max(expectedSize, cl)
         const ar = String(probeRes.headers.get('accept-ranges') || '').toLowerCase()
         supportsRange = ar.includes('bytes')
       }
