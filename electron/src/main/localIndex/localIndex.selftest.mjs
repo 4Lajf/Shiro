@@ -874,6 +874,7 @@ await check('upstream-first gateway with instant local emergency outage fallback
 const askRank = (base, path, resolution) => fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1, mediaStatus: 'RELEASING', prefs: { resolution } }) }).then((res) => res.text())
 const askRankOf = (base, episode) => fetch(`${base}/rank`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode }) }).then((res) => res.text())
 const askRankStream = (base, episode) => fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode }) }).then((res) => res.text())
+let purge = () => {}
 const many = (title) => ({ ...listOf(title), sections: { recommended: Array.from({ length: 12 }, (_, i) => ({ title: `${title} ${i}`, hash: String(i).padStart(40, 'a') })) } })
 async function withUpstream (reply, run, opts = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-sync-'))
@@ -1702,6 +1703,25 @@ await check('a server that knows no live search is asked for the list instead, a
     await askRankStream(base, 4)
     assert.equal(srv.getStatus().upstream.status, 'degraded')
   }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') })
+})
+
+await check('cleared in the middle of a look for new episodes, the device does not remember it as done', async () => {
+  const airedAt = Math.floor(Date.now() / 1000) - 3600
+  await withUpstream(() => {}, async ({ srv, tmp }) => {
+    purge = () => srv.purgeData()
+    await srv.catchupSweep()
+    assert.equal(fs.existsSync(path.join(tmp, 'cache', 'catchup-state.json')), false)
+    assert.equal(srv.getStatus().catchup.lastCatchupAt, null)
+    purge = () => {}
+    await srv.catchupSweep()
+    assert.ok(srv.getStatus().catchup.lastCatchupAt)
+  }, {
+    upstreamUrl: '',
+    autoCatchup: true,
+    resolveMedia: async (id) => ({ id }),
+    buildMiss: async () => { purge(); return listOf('found') },
+    fetchImpl: async () => new Response(JSON.stringify({ data: { Page: { pageInfo: { hasNextPage: false }, airingSchedules: [{ airingAt: airedAt, episode: 1, media: { id: 7 } }] } } }), { headers: { 'content-type': 'application/json' } })
+  })
 })
 
 await check('a live search is over with its last line, also when the connection stays open', async () => {

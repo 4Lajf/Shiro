@@ -9,7 +9,8 @@ import path from 'node:path'
 import { createListStore, isList, countReleases, resolutionOf, ANY } from './listStore.js'
 
 const MINUTE = 60_000
-const list = (title, count = 1, builtAt) => ({ builtAt, sections: { recommended: Array.from({ length: count }, (_, i) => ({ title: `${title} ${i}` })), raw: [] } })
+// Lists of the same releases, told apart by the title of the first one.
+const list = (title, count = 1, builtAt) => ({ builtAt, sections: { recommended: Array.from({ length: count }, (_, i) => ({ hash: String(i), title: `${title} ${i}` })), raw: [] } })
 const titleOf = (entry) => JSON.parse(entry.json).sections.recommended[0]?.title
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-list-store-'))
@@ -69,6 +70,24 @@ try {
     assert.equal(titleOf(o.store.keepBuilt(7, 2, list('few here', 1))), 'few here 0', 'after a week without the server as well')
     o.now += MINUTE
     assert.equal(titleOf(o.store.keepNewer(7, 1, list('more there', 4, at(30)))), 'more there 0', 'little found here is not better')
+  }
+  { // what is new here is added to what the server found
+    const o = make()
+    const of = (...hashes) => ({ sections: { recommended: hashes.map((hash) => ({ hash, title: hash })), raw: [] } })
+    const saved = () => JSON.parse(o.store.read(7, 1).json).sections.recommended.map((one) => one.hash).join('')
+    o.store.keepNewer(7, 1, of('A', 'B', 'C', 'D'))
+    o.now += 5 * 60 * MINUTE
+    o.store.keepBuilt(7, 1, of('A', 'n', 'D'))
+    assert.equal(saved(), 'AnBCD')
+    o.store.keepBuilt(7, 1, of('m', 'a'))
+    assert.equal(saved(), 'mAnBCD', 'however it writes a hash')
+    const { builtAt } = o.store.read(7, 1)
+    o.now += MINUTE
+    o.store.keepBuilt(7, 1, of('C'))
+    assert.deepEqual([saved(), o.store.read(7, 1).builtAt], ['mAnBCD', builtAt], 'nothing new, nothing written')
+    o.now += 8 * 24 * 60 * MINUTE
+    o.store.keepBuilt(7, 1, of('x'))
+    assert.equal(saved(), 'x', 'the week counts from what the server said')
   }
   { // nothing found
     const o = make()

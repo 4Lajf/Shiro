@@ -4,8 +4,8 @@ import { createHash } from 'node:crypto'
 const REFUSAL_GRACE_MS = 30 * 60_000
 /** After so long without an answer this device looks for new episodes itself. */
 const OUTAGE_TAKEOVER_MS = 6 * 3600_000
-/** One slow title is forgotten after this. */
-const SLOW_MEMORY_MS = 10 * 60_000
+/** One slow title is forgotten after this: longer than an episode, or a server that hangs would never be noticed while watching. */
+const SLOW_MEMORY_MS = 60 * 60_000
 
 /**
  * The index answers a missing episode with JSON; the gate in front of it answers a wrong private address with a bare 404.
@@ -27,7 +27,7 @@ export function isRefusedAddress (res) {
  * | an answer (`ok`)                                       | ok                | at once                |
  * | no connection, 5xx, 429 (`down`)                       | degraded          | after the pause        |
  * | no answer in time, one title (`silent`)                | as it was         | at once                |
- * | no answer in time, a second title (`silent`)           | degraded          | after the pause        |
+ * | the same for a second title within an hour             | degraded          | after the pause        |
  * | refused, never worked (`refused`)                      | refused           | after the pause        |
  * | refused, has worked (`refused`)                        | degraded          | after the pause        |
  * | refused again after the pause                          | refused           | after the pause        |

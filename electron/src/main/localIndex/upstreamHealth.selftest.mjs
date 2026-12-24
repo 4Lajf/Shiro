@@ -105,7 +105,7 @@ assert.equal(isRefusedAddress(null), false)
   o.is('degraded', true, 'another one later')
   o.health.ok(o.url)
   o.health.silent(o.url, late, '7:1', o.now)
-  o.now += 11 * MINUTE
+  o.now += 61 * MINUTE
   o.health.silent(o.url, late, '7:2', o.now)
   o.is('ok', false, 'the first was long ago')
   o.health.silent(o.url, new TypeError('fetch failed'), '7:1', o.now)

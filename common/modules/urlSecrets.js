@@ -77,7 +77,7 @@ export function hideUrlPathKeys (text, put = '(hidden)') {
 /** The part of a field's name that says it holds a password or key: one list for the settings and the log. For use inside a RegExp. */
 export const SECRET_WORD = '(?:token|secret|passkey|passw|passphrase|torrent_pass|code_verifier|pair(?:ing)?[-_]?code|pwd|cookie|authorization|credential|' + NAMED_KEY + '[-_]?key)'
 /** Names that say so only when they are the whole name. */
-export const SECRET_WHOLE_WORD = '(?:pass|auth|pin|x-(?:[\\w-]{0,40}-)?(?:auth|key))'
+export const SECRET_WHOLE_WORD = '(?:pass|auth|pin|(?:client[-_]?)?user[-_]?name|x-(?:[\\w-]{0,40}-)?(?:auth|key))'
 
 /** Whether an address has a part that no word would look like (`/rss/Kq7ZpW3x`). @param {string} value */
 export const hasOddPart = (value) => /^\s*https?:\/\/[^/?#\s]+\/(?:[^?#\s]*\/)?(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{6,}(?:[/?#]|\s*$)/i.test(value)

@@ -52,7 +52,7 @@ export const RULES = [
   // without a capital or digit it is a name, like shiru-anime-extensions
   {
     name: 'token of the PC host',
-    find: /\bshiru-(?=[\w-]*[A-Z\d])[A-Za-z0-9_-]{20,}/g,
+    find: /\bshiru-(?=[\w-]{0,64}[A-Z\d])[A-Za-z0-9_-]{20,}/g,
     put: HIDDEN,
     example: 'got shiru-PLAIN0123456789abcdef'
   },

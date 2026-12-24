@@ -157,7 +157,7 @@ export function hideTokens (text) {
 }
 
 // Most lines of a log hold nothing the rules look for. A look for the words they all need costs a fraction of trying each one.
-const HAS_NAME = /token|secret|pass|pwd|verifier|pair|cookie|auth|credential|key|pin|x-|index|jwt|sig|sess|sid|basic|bearer|eyJ|def50|shiru-|wol-/i
+const HAS_NAME = /token|user.?name|secret|pass|pwd|verifier|pair|cookie|auth|credential|key|pin|x-|index|jwt|sig|sess|sid|basic|bearer|eyJ|def50|shiru-|wol-/i
 const HAS_ADDRESS = /:\\{0,16}\/|%(?:25)*3A|[?&#]|%(?:25)*(?:3F|26|23)|remote/i
 const NEXT_ENTRIES = /(?<=\n)(?=\[?\d{4}-\d\d-\d\d)/
 

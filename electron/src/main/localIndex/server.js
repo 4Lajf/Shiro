@@ -604,6 +604,9 @@ export function createEmbeddedLocalIndexServer (opts) {
     if (catchupRunning) return { built: 0, discovered: 0, skipped: 'already running' }
     catchupRunning = true
     catchupPending = 0
+    const turn = lists.turn()
+    /** Stopped, or everything was cleared: what is not done by now is not remembered as done. */
+    const isOver = () => !running || turn !== lists.turn()
     if (hasActiveUpstream() && autoDeltaSync && nowFn() - askedAgainAt >= FULL_RECHECK_DISCOVERY_MS) {
       askedAgainAt = nowFn()
       // No use so far: ask once more before doing the server's work.
@@ -641,7 +644,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       const seen = new Set()
       let discoveryTruncated = false
       for (let page = 1; page <= catchupMaxPages; page++) {
-        if (!running) { discoveryTruncated = true; break }
+        if (isOver()) { discoveryTruncated = true; break }
         try {
           const data = await queryAniList(ANILIST_AIRING_SCHEDULE_QUERY, { page, perPage: 50, from: fromSec, to: nowSec }, fetchImpl, anilistState, nowFn)
           const pageObj = data?.Page
@@ -705,7 +708,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       let allBuildsOk = true
       let serverIsBack = false
       for (const item of scheduled) {
-        if (!running) break
+        if (isOver()) break
         if (upstream.bringsEpisodes()) { serverIsBack = true; break }
         catchupPending = Math.max(0, catchupPending - 1)
         const ageMs = lists.sinceLookedFor(item.id, item.ep)
@@ -742,6 +745,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           if (yieldMs > 0) await new Promise((r) => setTimeout(r, yieldMs))
         }
 
+        if (isOver()) break
         // Advance cursor monotonically only while every preceding episode succeeded; if the
         // worker wasn't ready yet, hold the cursor so the next sweep retries losslessly.
         if (allBuildsOk && item.airingAt > catchupState.lastCatchupAt) {
@@ -750,6 +754,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         }
       }
 
+      if (isOver()) return { built, discovered, skipped: 'stopped' }
       if (discoveryOk && !discoveryTruncated && allBuildsOk && running && !serverIsBack && nowSec > catchupState.lastCatchupAt) {
         catchupState.lastCatchupAt = nowSec
       }
@@ -772,7 +777,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     const params = new URLSearchParams()
     if (cachedOnly) params.set('cachedOnly', '1')
     if (status) params.set('status', status)
-    if (resolution) params.set('resolution', resolution)
+    if (resolution && resolution !== ANY) params.set('resolution', resolution)
     const qs = params.toString() ? `?${params.toString()}` : ''
     try {
       const res = await fetchImpl(`${asked}/anime/anilist/${id}/${ep}.rank.json${qs}`, {
