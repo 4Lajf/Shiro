@@ -2543,7 +2543,8 @@ await check('no time from the future keeps new episodes away: not of a file at t
       const srv = createEmbeddedLocalIndexServer({ dataDir: old, seedDir: path.join(old, 'seed'), port: await freePort(), upstreamUrl: `${server}/private-path`, autoCatchup: false, autoDeltaSync: false, yieldMs: 0 })
       try {
         await srv.start()
-        await srv.syncDelta({ force: true })
+        const { pages } = await srv.syncDelta({ force: true, maxPages: 1 })
+        assert.equal(pages, 1)
         assert.ok(srv.readCached(7, 3))
       } finally { await srv.destroy() }
     })
@@ -2553,6 +2554,24 @@ await check('no time from the future keeps new episodes away: not of a file at t
     const { ok, synced } = await srv.syncDelta({ force: true })
     assert.deepEqual([ok, synced], [true, 2])
   })
+})
+
+await check('a server without a live search that says its list is old: this device looks, and the list is shown once', async () => {
+  const urls = []
+  for (const [ageMs, swr] of [[10 * 60_000, true], [20 * 86400_000, true], [10 * 60_000, false]]) {
+    await withUpstream((req, res) => {
+      urls.push(req.url)
+      const isLive = req.url.includes('/rank/stream')
+      res.writeHead(isLive ? 404 : 200, { 'content-type': 'application/json', 'x-local-stale': '1' })
+      res.end(JSON.stringify(isLive ? { error: 'not found' } : listOf('theirs', new Date(Date.now() - ageMs).toISOString())))
+    }, async ({ base }) => {
+      const text = await fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1, swr, mediaStatus: 'RELEASING' }) }).then((res) => res.text())
+      const lines = text.trim().split('\n').map((line) => JSON.parse(line)).filter((line) => line.list)
+      assert.deepEqual(lines.map((line) => line.type), ['partial', 'done'], `${ageMs} ${swr}`)
+      assert.equal(JSON.stringify(lines[1]).includes('ours'), swr, `${ageMs} ${swr}`)
+    }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') })
+  }
+  assert.ok(urls.some((url) => url.includes('status=RELEASING')))
 })
 
 await check('however often the connection is lost, a sync brings every episode in the end', async () => {

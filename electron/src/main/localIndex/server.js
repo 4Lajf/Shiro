@@ -942,7 +942,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (kept > latest) { // written down by an earlier version
           await res.body?.cancel?.().catch(() => {})
           cursor = kept = deltaSyncState.cursorMs = 0
-          moreWaiting = true
+          p-- // that was no page
           continue
         }
         // Line by line, as they come: a phone has no room for a whole page. When the connection drops, what arrived until then is kept.
@@ -1118,6 +1118,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     let part = null
     let isDone = false
     let isNew = false
+    let isOld = false
     let gaveUp = false
     let heard = false
 
@@ -1162,10 +1163,11 @@ export function createEmbeddedLocalIndexServer (opts) {
       hasConnected = true
       if (res.status === 404) {
         // Refused, or a server that knows no live search: a plain question for the list tells the two apart.
-        const plain = await fetchUpstreamRank(id, ep, { resolution })
+        const plain = await fetchUpstreamRank(id, ep, { resolution, status: body?.mediaStatus || body?.query?.media?.status || '' })
         if (plain.ok) {
           // For whoever wants a newer one, or when the server says itself that it is old, this device looks as well.
           isDone = !fresh && !plain.stale
+          isOld = !isDone
           writeLine(isDone ? { type: 'done', list: JSON.parse(plain.entry.json) } : { type: 'partial', list: { ...JSON.parse(plain.entry.json), _swrStale: true }, stale: true })
         }
       } else if (isRefusedAddress(res)) upstream.refused(asked, res)
@@ -1194,13 +1196,13 @@ export function createEmbeddedLocalIndexServer (opts) {
     if (part) lists.addPart(id, ep, part, { resolution, asked: turnOf(asked, from) })
     // With its saved list the server has answered. With only some of a search this device looks as well, for the two to be compared.
     // Nor is that an answer for whoever asked for a newer one.
-    if (!shown || fresh) return { isDone, isPartSaved: !!part }
+    if (!shown || fresh) return { isDone, isPartSaved: !!part, isOld }
     const saved = lists.read(id, ep, resolution)
     writeLine({ type: 'done', list: saved ? JSON.parse(saved.json) : shown })
     return { isDone: true }
   }
 
-  /** @type {Map<string, { writers: Set<(line: any) => void>, list: any, progress: any, result: Promise<{ isDone: boolean, isNew?: boolean, isPartSaved?: boolean }> | null }>} */
+  /** @type {Map<string, { writers: Set<(line: any) => void>, list: any, progress: any, result: Promise<{ isDone: boolean, isNew?: boolean, isPartSaved?: boolean, isOld?: boolean }> | null }>} `isOld`: a list was shown and a newer one is wanted */
   const liveSearches = new Map()
 
   /**
@@ -1508,7 +1510,8 @@ export function createEmbeddedLocalIndexServer (opts) {
           if (fresh && search.isNew) noteRefresh(episodeKey(id, ep, resolution), true)
           return res.end()
         }
-        if (!fresh && !search?.isPartSaved) {
+        const looksHere = !!search?.isPartSaved || (!!search?.isOld && swr && typeof opts.buildMiss === 'function')
+        if (!fresh && !looksHere) {
           let cached = null
           let cachedList = null
           try {
@@ -1557,7 +1560,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           const built = await buildEpisode(id, ep, {
             media: null,
             resolution,
-            fresh: fresh || !!search?.isPartSaved,
+            fresh: fresh || looksHere,
             onProgress: (evt) => writeLine({ type: 'progress', ...evt }),
             onPartial: (list) => writeLine({ type: 'partial', list })
           })
