@@ -110,7 +110,7 @@ const shownName = (name) => hideUrlPathKeys(scrubUrlText(name, '(hidden)'))
 const GIST_ID = /^(https:\/\/gist\.github(?:usercontent)?\.com\/(?:[\w-]+\/)?)[0-9a-f]{32}(?=\/|$)/i
 const withoutGistId = (value) => (typeof value === 'string' ? value.replace(GIST_ID, '$1gist') : value)
 /** Without the extension's own name behind it. @param {string} name */
-const addressOf = (name) => name.replace(/\/[^/]*$/, '')
+const addressOf = (name) => name.replace(/\/[^/?#]*$/, '')
 const isPublic = (address) => PUBLIC_HOSTS.test(addressHost(address))
 const isPrivateName = (name) => {
   const rest = withoutGistId(name)

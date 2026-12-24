@@ -662,6 +662,7 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
     const clean = hideTokens(`GET ${address} and ${address}/file, then ${address.split('/').find((part) => /^k\dx/.test(part))}`)
     assert.equal(/private-slug|-room|x2m4p8|e5m2gj/.test(clean), false, clean)
   }
+  assert.ok(privateTexts({ extensionsNew: { 'https://my.example/ext?token=SuperSecretToken': { settings: {} } } }).includes('SuperSecretToken'), 'also without a name behind the address')
   // A key without a digit beside its name, as a cookie has it.
   rememberPrivate(privateTexts({ extensionsNew: { finder: { settings: { cookie: 'uid=5; pass=QwErTyUiOpAsDfGhJkLzXcVb; lang=portuguese; kind=SubsPleaseReleases' } } } }))
   assert.equal(hideTokens('failed for QwErTyUiOpAsDfGhJkLzXcVb').includes('QwErTy'), false)
