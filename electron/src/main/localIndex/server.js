@@ -18,7 +18,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { createListStore, isPartOnly, isList, countReleases, resolutionOf, ANY } from './listStore.js'
 import { createUpstreamHealth, isRefusedAddress } from './upstreamHealth.js'
-import { silenceLimit, linesOf, MAX_LINE } from './streamLines.js'
+import { silenceLimit, linesOf } from './streamLines.js'
 import { shownExtension } from '../../../../common/modules/urlSecrets.js'
 import { openSeedStore, importSeed, compactLegacySeed, cleanupOrphanedSeedTemps, purgeSeedDir, getDirectoryDiskBytes, normalizeSeedUrl, fetchSeedChecked } from './seedStore.js'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls, isTailscaleIPv4 } from './network.js'
@@ -1172,26 +1172,17 @@ export function createEmbeddedLocalIndexServer (opts) {
       } else if (isRefusedAddress(res)) upstream.refused(asked, res)
       else if (res.status >= 500 || res.status === 429) upstream.failed(asked, title, askedAt)
       else if (res.ok && res.body) {
-        const decoder = new TextDecoder()
-        let rest = ''
-        reading: for await (const chunk of res.body) {
-          const lines = (rest + decoder.decode(chunk, { stream: true })).split('\n')
-          rest = lines.pop() || ''
-          if (rest.length > MAX_LINE) throw new Error('The index server sent a line without an end')
-          for (const line of lines) {
-            take(line)
-            if (isDone || gaveUp) break reading // it can leave the connection open
-          }
+        let isCut = false
+        for await (const line of linesOf(res.body, limit, 0, () => { isCut = true })) {
+          take(line)
+          if (isDone || gaveUp) break // it can leave the connection open
         }
-        if (!isDone && !gaveUp) take(rest)
-        if (!isDone && !gaveUp && !shown) upstream.failed(asked, title, askedAt) // it broke off before the list was there
+        // It broke off before the list was there. One that is slow but at work is not down.
+        if (!isDone && !gaveUp && !shown && !(isCut && heard && limit.signal.aborted)) upstream.failed(asked, title, askedAt)
       }
     } catch (err) {
-      // Lost only after a list was there, it has answered; and one that is slow but at work is not down.
-      if (!isDone && !shown && !(heard && limit.signal.aborted)) {
-        if (hasConnected || isTooLate(err)) upstream.failed(asked, title, askedAt)
-        else upstream.down(asked)
-      }
+      if (hasConnected || isTooLate(err)) upstream.failed(asked, title, askedAt)
+      else upstream.down(asked)
     } finally {
       limit.pause()
       clearTimeout(showOwn)

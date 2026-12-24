@@ -1,5 +1,5 @@
 /** No list comes near this: a line that goes on for longer is not one, and would take all the memory there is. */
-export const MAX_LINE = 32e6
+const MAX_LINE = 32e6
 
 /**
  * For answers that come bit by bit and can take minutes: given up when nothing comes for a while, not after a fixed time.
@@ -29,7 +29,7 @@ export function silenceLimit (totalMs) {
  * The lines of an answer as they come, so that no more than one has to be kept. The time taken to deal with one does not count as silence.
  * @param {AsyncIterable<Uint8Array>} body
  * @param {ReturnType<typeof silenceLimit>} limit
- * @param {number} idleMs
+ * @param {number} idleMs how long it may be silent; 0 when whoever takes the lines sees to that
  * @param {() => void} onCut the connection was lost on the way; what came of the last line is not given then
  */
 export async function * linesOf (body, limit, idleMs, onCut, maxLine = MAX_LINE) {
@@ -38,9 +38,9 @@ export async function * linesOf (body, limit, idleMs, onCut, maxLine = MAX_LINE)
   let pieces = []
   let length = 0
   try {
-    limit.waitFor(idleMs)
+    if (idleMs) limit.waitFor(idleMs)
     for await (const chunk of body) {
-      limit.pause()
+      if (idleMs) limit.pause()
       const [first, ...others] = decoder.decode(chunk, { stream: true }).split('\n')
       pieces.push(first)
       length += first.length
@@ -52,7 +52,7 @@ export async function * linesOf (body, limit, idleMs, onCut, maxLine = MAX_LINE)
         pieces = [rest]
         length = rest.length
       }
-      limit.waitFor(idleMs)
+      if (idleMs) limit.waitFor(idleMs)
       limit.signal.throwIfAborted()
     }
   } catch {
