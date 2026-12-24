@@ -222,15 +222,16 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
   }
 
   /**
-   * @param {{ fromUpstream?: boolean, resolution?: string, serverBuiltAt?: string, serverSaidAt?: string, foundHere?: string[], foundHereAt?: string, hasOnlyPart?: boolean }} [o]
+   * @param {{ fromUpstream?: boolean, resolution?: string, serverBuiltAt?: string, serverSaidAt?: string, foundHere?: string[], foundHereAt?: string, hasOnlyPart?: boolean, isNews?: boolean }} [o]
    *   `fromUpstream`: the list was built elsewhere, so it keeps the time it was built there. Stamping it with the download time made
    *   week-old lists count as fresh once the upstream was gone.
    *   `serverBuiltAt`: when the server built what is in it from there. `serverSaidAt`: when that was brought here.
    *   `foundHere`: which of its releases this device has found itself, and when; without either they all are.
+   *   `isNews`: there are releases in it that were not there; else it is only noted who has it.
    *   `hasOnlyPart`: of the server's there is only some of a search that was lost, so any list of the server's is better.
    * @returns {Entry}
    */
-  function write (id, ep, payload, { fromUpstream = false, resolution = '', serverBuiltAt = undefined, serverSaidAt = undefined, foundHere = undefined, foundHereAt = undefined, hasOnlyPart = undefined } = {}) {
+  function write (id, ep, payload, { fromUpstream = false, resolution = '', serverBuiltAt = undefined, serverSaidAt = undefined, foundHere = undefined, foundHereAt = undefined, hasOnlyPart = undefined, isNews = true } = {}) {
     const wanted = resolutionOf(resolution)
     const theirMs = fromUpstream ? Date.parse(String(payload?.builtAt || '')) : NaN
     const wrapped = {
@@ -267,8 +268,9 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
     triedInVain.delete(`${id}:${ep}:${wanted}`)
     remember(`${id}:${ep}:${wanted}`, entry)
     if (wanted === '1080') remember(`${id}:${ep}`, entry)
-    stats.builtCount++
     if (!existed) stats.cachedFiles++
+    if (!isNews) return entry
+    stats.builtCount++
     const top = wrapped?.sections?.recommended?.[0] || null
     recentEvents.unshift({ anilistId: id, episode: ep, at: wrapped.builtAt, count: wrapped?.sections?.raw?.length || 0, topTitle: top?.displayName || top?.title || null })
     if (recentEvents.length > 100) recentEvents.length = 100
@@ -327,7 +329,7 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
         const file = fileOf(id, ep, resolution)
         const { atime, mtime } = fs.statSync(file)
         const { undated, ...same } = list
-        const saved = save(id, ep, { ...same, builtAt: own.builtAt }, { ...same, fromUpstream: true, resolution, serverSaidAt: undefined })
+        const saved = save(id, ep, { ...same, builtAt: own.builtAt }, { ...same, fromUpstream: true, resolution, serverSaidAt: undefined, isNews: false })
         try { fs.utimesSync(file, atime, mtime) } catch {}
         return { ...saved, kept: true }
       }
@@ -338,7 +340,7 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
       if (isFromHere && isEarlier && countReleases(list) >= countReleases(payload)) {
         const { joined, hasNew } = join(list, payload)
         // Also when it has nothing new, the server has it as well: a later look here that finds less does not take that away.
-        const saved = save(id, ep, { ...joined, builtAt: own.builtAt }, { fromUpstream: true, resolution, serverBuiltAt: payload.builtAt || own.builtAt, ...here })
+        const saved = save(id, ep, { ...joined, builtAt: own.builtAt }, { fromUpstream: true, resolution, serverBuiltAt: payload.builtAt || own.builtAt, ...here, isNews: hasNew })
         return hasNew ? saved : { ...saved, kept: true }
       }
 
@@ -389,7 +391,7 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
         const { joined, hasNew } = join(list, payload, { isLater: true })
         if (hasNew) return writeOrGive(id, ep, joined, o)
         // Nothing new, but this device has found these as well: they stay should the server drop them. The list is as old as it was.
-        have = writeOrGive(id, ep, { ...joined, builtAt: own.builtAt }, { ...o, fromUpstream: true })
+        have = writeOrGive(id, ep, { ...joined, builtAt: own.builtAt }, { ...o, fromUpstream: true, isNews: false })
       } else {
         have = read(id, ep, resolution)
         if (!have || isEmpty(have)) return writeOrGive(id, ep, payload, { resolution })

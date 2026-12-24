@@ -264,6 +264,15 @@ try {
     const { sections } = JSON.parse(o.store.keepBuilt(7, 1, of('ac', 'abcd')).json)
     assert.deepEqual([sections.recommended, sections.raw].map((some) => some.map((one) => one.hash).sort().join('')), ['abc', 'abcd'])
   }
+  { // that the server still has a list is noted, but no news
+    const o = make()
+    const same = list('same', 2, new Date(o.now).toISOString())
+    for (let day = 0; day < 4; day++) { o.store.keepNewer(7, 1, same); o.now += 25 * 60 * MINUTE }
+    assert.deepEqual([o.store.recentEvents.length, o.store.stats.builtCount], [1, 1])
+    o.store.keepNewer(7, 1, list('later', 3, new Date(o.now).toISOString()))
+    o.store.keepBuilt(7, 1, list('here', 2))
+    assert.deepEqual([o.store.recentEvents.length, o.store.stats.builtCount], [2, 2], 'nor that this device found some of the same')
+  }
   { // thousands of releases on both sides
     const o = make()
     const many = (from) => ({ sections: { recommended: [{ hash: 'first' }], raw: Array.from({ length: 20_000 }, (_, i) => ({ hash: String(from + i) })) } })
