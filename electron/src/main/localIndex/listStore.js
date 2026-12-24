@@ -6,7 +6,8 @@ import zlib from 'node:zlib'
 const MAX_IN_MEMORY = 500
 const MAX_MEMORY_MB = 96
 /** For so long after it was brought here, however old it was then, what the server has found is kept beside what is found here, and the other way round. */
-const TRUST_SERVER_MS = 7 * 86400_000
+const DAY_MS = 86400_000
+const TRUST_SERVER_MS = 7 * DAY_MS
 
 /** The viewer wants no resolution before others. (Nothing said at all is 1080p, which lists are sorted for unless someone asks otherwise.) */
 export const ANY = 'any'
@@ -58,8 +59,8 @@ function join (list, other, { isWanted = () => true, isLater = false } = {}) {
   return { joined: { ...list, sections }, hasNew }
 }
 
-/** Once this device has looked as well, a list is as good as it gets here. */
-const isPartOnly = (list) => (list.hasOnlyPart && !list.foundHereAt) || undefined
+/** Whether all there is of a list is some of a search that was lost. Once the device that has it has looked itself, it is as good as it gets there. */
+export const isPartOnly = (list) => (list.hasOnlyPart && !list.foundHereAt) || undefined
 
 /**
  * The release lists on this device: a file for each episode and resolution, the last ones used in memory, and the snapshot behind them.
@@ -271,12 +272,22 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
      */
     keepNewer (id, ep, payload, { resolution = '', asked = turn, mustSave = false } = {}) {
       if (asked !== turn) return unsaved(id, ep, payload)
-      if (payload.hasOnlyPart) return this.addPart(id, ep, payload, { resolution, asked }) // the server is an index like this one, and lost its own server
+      if (isPartOnly(payload)) return this.addPart(id, ep, payload, { resolution, asked }) // the server is an index like this one, and lost its own server
       const save = mustSave ? write : writeOrGive
       const own = readFile(fileOf(id, ep, resolution))
       if (!own) return save(id, ep, payload, { fromUpstream: true, resolution })
       const list = JSON.parse(own.json)
       const theirs = payload?.undated ? NaN : Date.parse(String(payload?.builtAt || ''))
+      if (theirs && theirs === Date.parse(list.serverBuiltAt || '') && !list.hasOnlyPart && !join(list, payload).hasNew) {
+        // The very list that is here. Its file is only touched to say that the server still has it, and keeps its time: it is not new to anyone.
+        if (nowFn() - Date.parse(list.serverSaidAt || '') < DAY_MS) return { ...own, kept: true }
+        const file = fileOf(id, ep, resolution)
+        const { atime, mtime } = fs.statSync(file)
+        const { undated, ...same } = list
+        const saved = save(id, ep, { ...same, builtAt: own.builtAt }, { ...same, fromUpstream: true, resolution, serverSaidAt: undefined })
+        try { fs.utimesSync(file, atime, mtime) } catch {}
+        return { ...saved, kept: true }
+      }
       const here = foundHereIn(list)
       // One without a date says nothing about its age: it only takes the place of another such, and any list takes its place.
       // What of it is the server's is as old as the server says, whenever something from here was put in.

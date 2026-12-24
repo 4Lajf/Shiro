@@ -822,8 +822,9 @@ await check('upstream-first gateway with instant local emergency outage fallback
     // 2. Additive delta sync pulls remaining episode(s) in one request and advances cursor
     const sync1 = await localSrv.syncDelta({ force: true })
     assert.equal(sync1.ok, true)
-    assert.equal(sync1.synced, 2, 'initial additive sync pulls both cached upstream episodes')
-    assert.ok(localSrv.getStatus().deltaSync.totalSynced >= 2)
+    assert.equal(sync1.synced, 1, 'the one that was not here yet')
+    for (const ep of [1, 2]) assert.ok(localSrv.readCached(154587, ep))
+    assert.equal(localSrv.getStatus().deltaSync.totalSynced, 1)
     assert.ok(localSrv.getStatus().deltaSync.lastSyncAt)
 
     // Subsequent non-forced sync within 24h is skipped cleanly
@@ -1690,7 +1691,6 @@ await check('what the server had found before it was lost is not thrown away', a
       assert.equal(lines.at(-1).type, 'done')
       assert.ok(JSON.stringify(lines.at(-1)).includes(count === 7 ? 'theirs 6' : 'ours'), wanted)
       assert.ok(srv.readCached(7, 1).json.includes(count === 7 ? 'theirs 6' : 'ours'))
-      assert.equal((await (await fetch(`${base}/sync/delta.ndjson?since=0`)).text()).includes('"ep"'), false, 'nor passed on as a whole list')
     }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => (count === 7 ? listOf('ours') : many('ours')) })
   }
 })
@@ -1718,6 +1718,7 @@ await check('and is what the search ends with when nothing is found here', async
   }, async ({ base }) => {
     const lines = (await askRankStream(base, 1)).trim().split('\n').map((line) => JSON.parse(line))
     assert.deepEqual([lines.at(-1).type, lines.at(-1).list.sections.recommended[0].title], ['done', 'theirs'])
+    assert.equal((await (await fetch(`${base}/sync/delta.ndjson?since=0`)).text()).includes('"ep"'), false, 'but not passed on as a whole list')
   }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => null })
 })
 
@@ -1761,6 +1762,40 @@ await check('an index whose private server is this very device by another name d
       assert.ok(asked <= 2, `${asked} questions`)
     }
   }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours'), fetchImpl: (url, init) => { asked++; return fetch(String(url).replace('127.0.0.2', '127.0.0.1'), init) } })
+})
+
+await check('nor do two that have each other for their server, or more in a ring', async () => {
+  const each = { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') }
+  let asked = 0
+  const counted = { ...each, fetchImpl: (url, init) => { asked++; return fetch(url, init) } }
+  await withUpstream(() => {}, async (a) => withUpstream(() => {}, async (b) => withUpstream(() => {}, async (c) => {
+    for (const ring of [[a, b], [a, b, c]]) {
+      ring.forEach(({ srv }, i) => srv.setUpstreamUrl(ring[(i + 1) % ring.length].base))
+      for (const open of [() => fetch(`${a.base}/anime/anilist/7/1.rank.json`).then((res) => res.text()), () => askRankOf(a.base, 2), () => askRankStream(a.base, 3)]) {
+        asked = 0
+        assert.ok((await open()).includes('ours'))
+        assert.ok(asked <= 2 * ring.length, `${asked} questions among ${ring.length}`)
+        for (const { srv } of ring) srv.purgeData()
+      }
+    }
+  }, counted), counted), counted)
+})
+
+await check('what this device has found after a lost search is a list for others', async () => {
+  let isLost = true
+  await withUpstream((req, res) => {
+    if (!isLost) return res.destroy()
+    res.write(`${JSON.stringify({ type: 'partial', list: listOf('theirs') })}\n`)
+    setTimeout(() => res.destroy(), 50)
+  }, async ({ base }) => {
+    await askRankStream(base, 1)
+    await withUpstream(() => {}, async ({ srv: next }) => {
+      next.setUpstreamUrl(base)
+      assert.equal((await next.syncDelta({ force: true })).synced, 1)
+      assert.deepEqual([next.readCached(7, 1).isPart, JSON.parse(next.readCached(7, 1).json).sections.recommended.length > 10], [undefined, true])
+      assert.equal((await next.syncDelta({ force: true })).synced, 0)
+    })
+  }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => many('ours') })
 })
 
 await check('a server that knows no live search is asked for the list instead, and one that refuses is still found out', async () => {

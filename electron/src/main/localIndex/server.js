@@ -13,7 +13,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { randomUUID } from 'node:crypto'
-import { createListStore, isList, countReleases, resolutionOf, ANY } from './listStore.js'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { createListStore, isPartOnly, isList, countReleases, resolutionOf, ANY } from './listStore.js'
 import { createUpstreamHealth, isRefusedAddress } from './upstreamHealth.js'
 import { shownExtension } from '../../../../common/modules/urlSecrets.js'
 import { openSeedStore, importSeed, compactLegacySeed, cleanupOrphanedSeedTemps, purgeSeedDir, getDirectoryDiskBytes, normalizeSeedUrl, fetchSeedChecked } from './seedStore.js'
@@ -508,9 +509,13 @@ export function createEmbeddedLocalIndexServer (opts) {
     return job
   }
 
-  /** Asks the private server, and says who asks: its address can be one of this very device. */
+  /**
+   * The private server can be an index like this one with a server of its own, and in the end this very device. So a question says which
+   * indexes it has come through, and one that comes round again is not passed on.
+   */
   const instanceId = randomUUID()
-  const askServer = (url, init) => fetchImpl(url, { ...init, headers: { ...init.headers, 'x-shiru-index': instanceId } })
+  const cameThrough = new AsyncLocalStorage()
+  const askServer = (url, init) => fetchImpl(url, { ...init, headers: { ...init.headers, 'x-shiru-index': [...(cameThrough.getStore() || []), instanceId].join(',') } })
 
   /** In a short outage a list from here is shown as it is, unless it is only some of what the server was finding when it was lost. */
   const isGoodInOutage = (entry) => upstream.inOutage() && !entry.isPart
@@ -1211,12 +1216,17 @@ export function createEmbeddedLocalIndexServer (opts) {
     return `${proto}://${safeHost}`
   }
 
-  async function handleRequest (req, res) {
+  function handleRequest (req, res) {
+    const through = String(req.headers['x-shiru-index'] || '').split(',').map((id) => id.trim()).filter((id) => /^[\da-f-]{36}$/.test(id))
+    return cameThrough.run(through, () => answerRequest(req, res, through))
+  }
+
+  async function answerRequest (req, res, through) {
     try {
       const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`)
       const parts = url.pathname.split('/').filter(Boolean)
-      // The address of the private server leads back here, by another name of this device: there is nothing to be had.
-      if (req.headers['x-shiru-index'] === instanceId) return sendJson(req, res, 404, { error: 'this index asked itself' })
+      // It has been here before, or on the way for longer than anyone sets up on purpose: there is nothing more to be had.
+      if (through.includes(instanceId) || through.length > 4) return sendJson(req, res, 404, { error: 'this index asked itself' })
 
       if (req.method === 'OPTIONS') {
         res.writeHead(204, {
@@ -1344,7 +1354,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           try {
             const raw = zlib.gunzipSync(fs.readFileSync(it.file)).toString('utf8')
             const payload = JSON.parse(raw)
-            if (!payload || !payload.sections || payload.hasOnlyPart) continue // some of a lost search is not a list for others
+            if (!payload || !payload.sections || isPartOnly(payload)) continue // some of a lost search is not a list for others
             lines.push(JSON.stringify({ type: 'ep', id: it.id, ep: it.ep, mtimeMs: it.mtimeMs, payload }))
           } catch {}
         }

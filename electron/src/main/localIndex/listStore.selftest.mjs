@@ -117,6 +117,21 @@ try {
     fresh.now += HOUR
     fresh.store.keepNewer(7, 1, shared(9, [], new Date(fresh.now).toISOString()))
     assert.equal(seedersOf(), 9)
+    // The same list again is not new: not to this device, nor to one that asks for what has changed.
+    const again = make()
+    const same = () => of('ABC', new Date(o.now - 900 * HOUR).toISOString())
+    const timeOf = () => fs.statSync(path.join(again.dir, 'anilist', '7', '1.rank.json.gz')).mtimeMs
+    again.store.keepNewer(7, 1, same())
+    const file = path.join(again.dir, 'anilist', '7', '1.rank.json.gz')
+    fs.utimesSync(file, new Date(again.now), new Date(again.now))
+    const before = timeOf()
+    for (let day = 0; day < 9; day++) {
+      again.now += 24 * HOUR
+      assert.equal(again.store.keepNewer(7, 1, same()).kept, true)
+      assert.equal(timeOf(), before)
+    }
+    again.store.keepBuilt(7, 1, of('n'))
+    assert.equal(hashesIn(again.store.read(7, 1).json).join(''), 'nABC', 'but the server has said so till now')
     // A server that dates nothing is heard again after an outage.
     const without = make()
     without.store.keepNewer(7, 1, of('AB'))

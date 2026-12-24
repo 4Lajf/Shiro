@@ -1095,6 +1095,7 @@ export function createRemoteHostServer (opts = {}) {
       if (method === 'POST' && req.headers['content-type']) {
         headers['content-type'] = req.headers['content-type']
       }
+      if (req.headers['x-shiru-index']) headers['x-shiru-index'] = String(req.headers['x-shiru-index']) // which indexes it has come through
 
       const forward = (bodyBuf = null) => {
         if (bodyBuf) headers['content-length'] = String(bodyBuf.length)
