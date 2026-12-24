@@ -406,6 +406,15 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   const names = { extensionsNew: { finder: { settings: { user_pass: 'PLAIN-1', rpcPass: 'PLAIN-2', passcode: 'PLAIN-3', pinCode: 'PLAIN-4', bypass: 'kept' } } } }
   for (const shown of [withoutSecrets(names), hideSecrets(names)]) assert.deepEqual([JSON.stringify(shown).includes('PLAIN'), shown.extensionsNew.finder.settings.bypass], [false, 'kept'])
   assert.equal(privateTexts(names).filter((text) => text.startsWith('PLAIN')).length, 4)
+  // Whatever an extension calls its key, said to be one or not; and names that only end in the word.
+  const filled = (names, value) => ({ extensionsNew: { finder: { settings: Object.fromEntries(names.map((name, i) => [name, `${value}-${i}`])) } } })
+  const keys = ['torboxKey', 'rdKey', 'licenseKey', 'nzb_key', 'debrid-key', 'key', 'API Key', 'KEY']
+  for (const shown of [withoutSecrets(filled(keys, 'PLAIN')), hideSecrets(filled(keys, 'PLAIN'))]) assert.equal(JSON.stringify(shown).includes('PLAIN'), false, JSON.stringify(shown))
+  assert.equal(privateTexts(filled(keys, 'PLAIN')).length, keys.length)
+  assert.deepEqual(keepLocalSecrets(withoutSecrets(filled(keys, 'PLAIN')), filled(keys, 'PLAIN')), filled(keys, 'PLAIN'), 'and they are back on the device they are from')
+  const others = { ...filled(['sortKey', 'group_key', 'hotkey', 'monkey', 'keyword', 'keys'], 'kept'), sorting: { key: 'kept', sortKey: 'kept' } }
+  others.extensionsNew.finder.settings.headers = [{ key: 'quality', value: 'kept' }]
+  assert.deepEqual(withoutSecrets(others), others)
   // The key of such an address by itself, without the server beside it. Words of a path are no key.
   rememberPrivate(['https://alone.example/k3Yq8Zt1WmP0aB7cD4eF/anime-extensions', 'https://alone.example/abcdefghIJKLMNOPqrst'])
   for (const line of ['GET /k3Yq8Zt1WmP0aB7cD4eF/rank/stream 502', 'got k3Yq8Zt1WmP0aB7cD4eF', JSON.stringify({ hostname: 'x', path: '/k3Yq8Zt1WmP0aB7cD4eF/rank' }), 'GET /abcdefghIJKLMNOPqrst/rank']) assert.ok(!/k3Yq8|IJKLM/.test(hideTokens(line)), line)

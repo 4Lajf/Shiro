@@ -76,6 +76,20 @@ function isExtraSecret (key, extraSecretKeys, extKey) {
   return false
 }
 
+/** What an extension asks for as some key ("torboxKey", "license_key", "API Key"), but for the ones that are none. @param {string} name */
+const isKeyByName = (name) => (/(?:^|[-_ ])key$/i.test(name) || /[a-z\d]Key$/.test(name)) && !/(?:sort|order|group|hot|shortcut|cache|public|primary|map)[-_ ]?key$/i.test(name)
+
+/**
+ * Whether a field holds a password or key: by its name, or because its extension says so.
+ * @param {string} key
+ * @param {any} container what the field is in: in one that lists a name and its value, "key" is the name
+ * @param {Set<string> | Map<string, Set<string>> | null} extraSecretKeys
+ * @param {string | null} extKey whose settings they are, if an extension's
+ */
+function isSecretField (key, container, extraSecretKeys, extKey) {
+  return isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || (!!extKey && isKeyByName(key) && !(/^key$/i.test(key) && Object.hasOwn(container, 'value')))
+}
+
 /** Whether the names at this place are extensions, not settings: `gh:someone/token-tools` is no token. @param {string[]} path */
 const isExtensionList = (path) => path.length === 1 && path[0] === 'extensionsNew'
 /** Whose settings these are, however deep in them. @param {string[]} path */
@@ -118,7 +132,7 @@ function copy (value, onSecret, onText, extraSecretKeys = null, showName = null,
       let name = shown // two from one server look alike
       for (let n = 2; showName && Object.hasOwn(out, name); n++) name = `${shown} (${n})`
       if (showName) out[name] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
-    } else if (!isExtension && (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey))) onSecret(out, key, entry, false)
+    } else if (!isExtension && isSecretField(key, value, extraSecretKeys, extKey)) onSecret(out, key, entry, false)
     else if (!(path.length === 0 && key === 'customCSS') && isPrivateSetting(key, showName ? entry : withoutGistId(entry), !!extKey)) onSecret(out, key, entry, true)
     else out[key] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
   }
@@ -187,7 +201,7 @@ function keepOwnAddresses (out, local, extraSecretKeys, path, withServerMoved) {
   // With another server beside it a private address stays behind, like the keys.
   const moved = withServerMoved || containerAddressChanged(out, local, extraSecretKeys, path, (key) => !Object.hasOwn(out, key) || isBuiltIn(key))
   for (const [key, entry] of Object.entries(local)) {
-    if (!isSet(entry) || isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || !isAddressSetting(key, entry)) continue
+    if (!isSet(entry) || isSecretField(key, local, extraSecretKeys, extKey) || !isAddressSetting(key, entry)) continue
     if (moved && isPrivate(key, entry)) continue
     if (!Object.hasOwn(out, key) || isBuiltIn(key)) out[key] = moved ? withoutKeys(entry, extraSecretKeys, [...path, key]) : structuredClone(entry)
   }
@@ -199,7 +213,7 @@ function containerAddressChanged (out, local, extraSecretKeys, path, isKept = ()
   const comparable = (container, key) => normalizeComparableAddress(container[key], extraSecretKeys, [...path, key])
   const keys = new Set([...Object.keys(local), ...Object.keys(out)])
   for (const key of keys) {
-    if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || isKept(key)) continue
+    if (isSecretField(key, { ...local, ...out }, extraSecretKeys, extKey) || isKept(key)) continue
     if (extKey && Object.hasOwn(local, key) !== Object.hasOwn(out, key) && namesServer(key)) return true
     if (extKey && !isAddressName(key) && isPlainObject(local[key]) && isPlainObject(out[key])) {
       if (containerAddressChanged(out[key], local[key], extraSecretKeys, [...path, key])) return true
@@ -234,7 +248,7 @@ function hasAnySecret (obj, extraSecretKeys = null, path = []) {
   if (Object.keys(obj).some((name) => isLeftOut(name, path))) return true
   const extKey = extensionAt(path)
   for (const [key, entry] of Object.entries(obj)) {
-    if (!isExtensionList(path) && (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey))) {
+    if (!isExtensionList(path) && isSecretField(key, obj, extraSecretKeys, extKey)) {
       if (isSet(entry)) return true
     } else if (isPrivateSetting(key, entry, !!extKey)) {
       return true
@@ -283,7 +297,7 @@ function restore (out, local, extraSecretKeys = null, path = [], withServerMoved
   for (const [key, entry] of Object.entries(local)) {
     if (isLeftOut(key, path)) {
       if (!Object.hasOwn(out, key)) out[key] = structuredClone(entry)
-    } else if (!isExtensionList(path) && (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey))) {
+    } else if (!isExtensionList(path) && isSecretField(key, local, extraSecretKeys, extKey)) {
       if (!addrChanged) out[key] = entry
     } else if (isPrivateSetting(key, entry, !!extKey)) {
       if (!addrChanged && !Object.hasOwn(out, key)) out[key] = structuredClone(entry)
@@ -346,7 +360,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
         if (isExtensionList(path)) {
           if (shownExtension(name, true) !== name) addAddress(name.replace(/\/[^/]*$/, ''))
           walk(entry, [...path, name])
-        } else if (isSecretKey(name) || isExtraSecret(name, extraSecretKeys, extensionAt(path))) {
+        } else if (isSecretField(name, value, extraSecretKeys, extensionAt(path))) {
           if (!/user(?:[-_]?name)?$/i.test(name)) addAll(entry) // a user name can be any word; beside its field's name the rules hide it
         }
         else walk(entry, [...path, name], /index/i.test(key) ? key : name)
@@ -389,7 +403,7 @@ function keysIn (value, extraSecretKeys, extKey) {
   if (typeof value === 'string') return scrubUrlText(value, '') === value ? [] : [value]
   if (Array.isArray(value)) return value.flatMap((entry) => keysIn(entry, extraSecretKeys, extKey))
   if (!isPlainObject(value)) return []
-  return Object.entries(value).flatMap(([key, entry]) => (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || isPrivateSetting(key, entry, !!extKey)
+  return Object.entries(value).flatMap(([key, entry]) => (isSecretField(key, value, extraSecretKeys, extKey) || isPrivateSetting(key, entry, !!extKey)
     ? (isSet(entry) ? [`${key}: ${JSON.stringify(entry)}`] : [])
     : keysIn(entry, extraSecretKeys, extKey)))
 }

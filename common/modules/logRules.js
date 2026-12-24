@@ -5,11 +5,11 @@
  * Each has an example it is needed for: logSecrets.selftest.mjs takes the rules away one by one and sees the example leak its key. So a
  * rule that has become needless shows, and one that is changed is tried on what it is for. Pure, nothing but patterns.
  */
-import { SECRET_WORD, SECRET_WHOLE_WORD, PASS_NAME, INNER_QUOTE } from './urlSecrets.js'
+import { SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG, PASS_NAME, INNER_QUOTE } from './urlSecrets.js'
 
 export const HIDDEN = '(hidden)'
 // Names are looked at up to a length, or a long line of the same word would take the app minutes.
-export const SECRET_NAME = `(?:[\\w-]{0,64}${SECRET_WORD}[\\w-]{0,64}|${SECRET_WHOLE_WORD})`
+export const SECRET_NAME = `(?:[\\w-]{0,64}${SECRET_WORD}[\\w-]{0,64}|${SECRET_WHOLE_WORD}|${SECRET_IN_LOG})`
 
 // What stands for "nothing here" or was hidden already.
 const NO_VALUE = '(?!\\\\*["\'`]|[{[]|\\(hidden\\)|(?:undefined|null|true|false)(?:$|[\\s,;}\\])]))'
@@ -201,18 +201,12 @@ export const RULES = [
     put: `$1${HIDDEN}`,
     example: 'api key: PLAIN'
   },
-  {
-    name: 'signature or code for one use',
-    find: /(?<![\w-])((?:jwt|sig|hmac|t?otp|[\w-]{0,40}signature)=)(?!\(hidden\))[^&\s"'`<>;]{6,}/gi,
-    put: `$1${HIDDEN}`,
-    example: 'signature=PLAIN12'
-  },
   // A session by its number, and a sign-in without the name of its header.
   {
     name: 'session',
-    find: /(?<![\w-])((?:[\w-]{0,40}sess(?:ion[-_]?)?(?:id)?|sid)=)(?!\(hidden\))[^&\s"'`<>;]{6,}/gi,
+    find: /(?<![\w-])([\w-]{0,40}sess(?:ion)?=)(?!\(hidden\))[^&\s"'`<>;]{6,}/gi,
     put: `$1${HIDDEN}`,
-    example: 'sessionid=PLAIN12'
+    example: 'session=PLAIN12'
   },
   {
     name: 'Basic without its header',

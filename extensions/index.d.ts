@@ -56,7 +56,7 @@ interface BaseSourceSetting {
 
 export interface TextSetting extends BaseSourceSetting {
     type: 'text'
-    secret?: boolean // If true, the input will be masked e.g. for API keys or passwords
+    secret?: boolean // For API keys and passwords. If true, the input is masked and the value stays out of settings backups, bug reports and the log. Names such as `apiKey`, `torboxKey` or `password` are kept out of those anyway.
     default?: string // Max 100 characters.
     required?: boolean // If true, will display a visual indicator that the input is required.
     placeholder?: string // Example text shown inside the input when empty. Max 120 characters.

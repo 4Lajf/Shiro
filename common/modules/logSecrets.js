@@ -7,7 +7,7 @@
  * version already wrote. Passwords and keys kept in the settings are handled by settingsSecrets.js. Pure.
  */
 import { HIDDEN, RULES, SECRET_NAME } from './logRules.js'
-import { PUBLIC_HOSTS, shownExtension, hideUrlPathKeys, hideQueryKeys, hideSignIn, isPrivateAddress, isIndexAddress, shownAddress, SECRET_WORD, SECRET_WHOLE_WORD } from './urlSecrets.js'
+import { PUBLIC_HOSTS, shownExtension, hideUrlPathKeys, hideQueryKeys, hideSignIn, isPrivateAddress, isIndexAddress, shownAddress, SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG } from './urlSecrets.js'
 
 /**
  * What a log line may say about a token: whether one is there and how long it is. Never any part of it.
@@ -17,7 +17,7 @@ export function tokenNote (token) {
   return typeof token === 'string' && token.length ? `received, ${token.length} characters` : 'none'
 }
 
-const SECRET_NAME_RX = new RegExp(`${SECRET_WORD}|^${SECRET_WHOLE_WORD}$`, 'i')
+const SECRET_NAME_RX = new RegExp(`${SECRET_WORD}|^(?:${SECRET_WHOLE_WORD}|${SECRET_IN_LOG})$`, 'i')
 const isSecretLogKey = (key) => typeof key === 'string' && SECRET_NAME_RX.test(key)
 
 // The addresses in a magnet link (trackers, web seeds, sources): percent-encoded, any of them can carry the viewer's own key.
@@ -159,7 +159,7 @@ export function hideTokens (text) {
 }
 
 // Most lines of a log hold nothing the rules look for. A look for the words they all need costs a fraction of trying each one.
-const HAS_NAME = /token|user.?name|secret|pass|pwd|verifier|pair|cookie|auth|credential|key|pin|x-|index|jwt|sig|hmac|otp|sess|sid|basic|bearer|eyJ|def50|shiru-|wol-/i
+const HAS_NAME = /token|user.?name|secret|pass|pwd|verifier|pair|cookie|auth|credential|key|pin|x-|index|jwt|sig|hmac|otp|sess|sid|basic|bearer|eyJ|def50|cf_|shiru-|wol-/i
 const HAS_ADDRESS = /:\\{0,16}\/|%(?:25)*3A|[?&#]|%(?:25)*(?:3F|26|23)|remote/i
 const NEXT_ENTRIES = /(?<=\n)(?=\[?\d{4}-\d\d-\d\d)/
 

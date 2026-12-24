@@ -10,6 +10,9 @@ const SEGMENT = /(?<!(?::|%(?:25)*3A)\\{0,16}(?:\/|%(?:25)*2F)\\{0,16})(\/|%(?:2
 // What a tracker has right before "/announce" is the viewer's passkey, also a short one or one that looks like a torrent id.
 const PASSKEY = /(?<!(?::|%(?:25)*3A)\\{0,16}(?:\/|%(?:25)*2F)\\{0,16})(\/|%(?:25)*2F)(?:[A-Za-z0-9_-]{16,}|(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{8,15})(?=(?:\\{0,16}\/|%(?:25)*2F)announce)/gi
 
+// Some have it behind "announce", as another part of the path or in the query under any name.
+const ANNOUNCE_KEY = /(announce(?:\.php)?(?:\\{0,16}\/|%(?:25)*2F)|(?<=announce[^\s"'<>`]{0,300}(?:[?&]|%(?:25)*(?:3F|26)))[\w.-]{1,64}(?:=|%(?:25)*3D))(?:[A-Za-z0-9_-]{16,}|(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{8,15})(?![\w%-])/gi
+
 /** An apostrophe or backquote inside a value, not the one that closes the text the value stands in: that one has an end after it. */
 export const INNER_QUOTE = "(?:['`](?!['`)]{0,16}\\)\\.\\w{1,30}\\()(?=[^\\s,;)}\\]\"'`<>]|['`)]{1,16}[\\w%.(!*~$+/-])|\"(?=[^\\s,;:)}\\]\"'`<>\\\\]))"
 
@@ -71,7 +74,7 @@ function looksLikeKey (segment) {
  * @param {string} [put] what stands in place of the key
  */
 export function hideUrlPathKeys (text, put = '(hidden)') {
-  return text.replace(HOST_KEY, `$1${put}`).replace(LINK, (url) => /^https?:\/\/s\d\.anilist\.co\//i.test(url) ? url : url.replace(PASSKEY, `$1${put}`).replace(SEGMENT, (all, slash, segment) => (looksLikeKey(segment) ? slash + put : all)))
+  return text.replace(HOST_KEY, `$1${put}`).replace(LINK, (url) => /^https?:\/\/s\d\.anilist\.co\//i.test(url) ? url : url.replace(PASSKEY, `$1${put}`).replace(ANNOUNCE_KEY, `$1${put}`).replace(SEGMENT, (all, slash, segment) => (looksLikeKey(segment) ? slash + put : all)))
 }
 
 /** The part of a field's name that says it holds a password or key: one list for the settings and the log. For use inside a RegExp. */
@@ -80,6 +83,9 @@ export const SECRET_WORD = '(?:token|secret|passkey|passw|passphrase|passcode|pi
 export const PASS_NAME = '[\\w-]{0,64}(?<!by|com|over|sur|tres|under)pass'
 /** Names that say so only when they are the whole name. */
 export const SECRET_WHOLE_WORD = '(?:' + PASS_NAME + '|auth|pin|(?:client[-_]?)?user[-_]?name|x-(?:[\\w-]{0,40}-)?(?:auth|key))'
+
+/** Names of what is only of use for a while, or proves something. Settings have none of these; the log hides them. */
+export const SECRET_IN_LOG = '(?:jwt|sig|hmac|t?otp|[\\w-]{0,40}signature|[\\w-]{0,40}sess(?:ion)?[-_]?id|sid|auth[-_]?code|cf_clearance)'
 
 /** Servers anyone can read from: nothing in an address there is a key by itself. */
 export const PUBLIC_HOSTS = /^(?:(?:raw|gist)\.githubusercontent\.com|(?:gist\.)?github\.com|gitlab\.com|codeberg\.org|cdn\.jsdelivr\.net|esm\.sh|unpkg\.com)$/i
