@@ -1078,6 +1078,35 @@ await check('a list without a date only takes the place of another without one, 
   }, { nowFn: () => Date.now() + later, fetchImpl: (url, init) => { if (lost) throw new TypeError('fetch failed'); return fetch(url, init) } })
 })
 
+await check('what little was found in an outage gives way to the fuller list once the server is back', async () => {
+  const release = (n) => ({ key: `torrent:${n}`, hash: String(n).padStart(40, '0'), title: `release ${n}` })
+  const full = { ...listOf('x'), builtAt: new Date(Date.now() - 10 * 86400_000).toISOString(), sections: { recommended: Array.from({ length: 40 }, (_, n) => release(n)), raw: [] } }
+  for (const found of [0, 2]) {
+    await withUpstream((req, res) => { res.setHeader('content-type', 'application/json'); res.end(req.url.includes('/rank/stream') ? JSON.stringify({ type: 'done', list: full }) + '\n' : JSON.stringify(full)) }, async ({ srv, base }) => {
+      const few = () => srv.writeCached(7, 1, { ...listOf('x'), sections: { recommended: Array.from({ length: found }, (_, n) => release(n)), raw: [release(1), release(2)] } })
+      few()
+      assert.equal((await (await fetch(`${base}/anime/anilist/7/1.rank.json`)).json()).sections.recommended.length, 40)
+      srv.purgeData()
+      few()
+      const streamed = await (await fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1 }) })).text()
+      assert.equal(JSON.parse(streamed.trim().split('\n').at(-1)).list.sections.recommended.length, 40)
+    })
+  }
+})
+
+await check('a late answer of the old address says nothing about the new one', async () => {
+  let letGo
+  const held = new Promise((resolve) => { letGo = resolve })
+  await withUpstream(() => {}, async ({ srv, base }) => {
+    const slow = fetch(`${base}/anime/anilist/7/1.rank.json?cachedOnly=1`)
+    await new Promise((r) => setTimeout(r, 50))
+    srv.setUpstreamUrl('https://new.example/path')
+    letGo()
+    await slow
+    assert.equal(srv.getStatus().upstream.status, 'ready')
+  }, { fetchImpl: async () => { await held; return new Response('', { status: 404, headers: { 'content-type': 'text/html' } }) } })
+})
+
 await check('new episodes are looked for on this device once the server keeps refusing its address, and only until it is back', async () => {
   let refuse = false
   let later = 0

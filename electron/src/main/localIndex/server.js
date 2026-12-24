@@ -321,7 +321,8 @@ export function createEmbeddedLocalIndexServer (opts) {
     return deltaSyncState.address
   }
 
-  function markUpstreamOk () {
+  function markUpstreamOk (asked) {
+    if (asked !== upstreamUrl) return // the answer of an address no longer in use
     upstreamDownUntil = 0
     const address = knownAddress()
     if (!address.worked || address.refusedSince || address.downSince) {
@@ -336,7 +337,8 @@ export function createEmbeddedLocalIndexServer (opts) {
     emitStatus()
   }
 
-  function markUpstreamDown () {
+  function markUpstreamDown (asked) {
+    if (asked !== upstreamUrl) return // the answer of an address no longer in use
     upstreamDownUntil = nowFn() + upstreamCooldownMs
     if (upstreamStatus !== 'refused') upstreamStatus = 'degraded' // only an answer takes a refusal back, not a lost connection
     const address = knownAddress()
@@ -366,7 +368,8 @@ export function createEmbeddedLocalIndexServer (opts) {
     return hasActiveUpstream() && !isDownForLong() && (upstreamStatus !== 'refused' || nowFn() - knownAddress().refusedSince < REFUSAL_GRACE_MS)
   }
 
-  function markUpstreamRefused () {
+  function markUpstreamRefused (asked) {
+    if (asked !== upstreamUrl) return { ok: false, degraded: true } // the answer of an address no longer in use
     const address = knownAddress()
     const again = address.refusedSince > 0 && nowFn() - address.refusedSince >= upstreamCooldownMs
     if (!address.refusedSince) {
@@ -566,12 +569,21 @@ export function createEmbeddedLocalIndexServer (opts) {
     return null
   }
 
-  /** Saves a list from the server, unless this device built a newer one while the server was away: then that one is given back. */
+  const countReleases = (payload) => Object.entries(payload?.sections || {}).reduce((sum, [name, list]) => sum + (name !== 'raw' && Array.isArray(list) ? list.length : 0), 0)
+
+  /**
+   * Saves a list from the server, unless this device built a newer one while the server was away: then that one is given back. What
+   * could be found here in an outage can be little or nothing, so a newer list with fewer releases does not count as better.
+   */
   function keepNewer (id, ep, payload) {
     const own = fs.existsSync(rankFilePath(id, ep)) ? readCached(id, ep) : null
     const theirs = payload?.undated ? NaN : Date.parse(String(payload?.builtAt || ''))
-    // One without a date says nothing about its age: it only takes the place of another such, and any list takes its place.
-    if (own && (!theirs || Date.parse(own.builtAt) > Math.min(theirs, nowFn())) && !JSON.parse(own.json).undated) return { ...own, kept: true }
+    if (own) {
+      const list = JSON.parse(own.json)
+      // One without a date says nothing about its age: it only takes the place of another such, and any list takes its place.
+      const isNewer = !list.undated && (!theirs || Date.parse(own.builtAt) > Math.min(theirs, nowFn()))
+      if (isNewer && countReleases(list) >= countReleases(payload)) return { ...own, kept: true }
+    }
     return writeCached(id, ep, payload, { fromUpstream: true })
   }
 
@@ -956,20 +968,21 @@ export function createEmbeddedLocalIndexServer (opts) {
   async function fetchUpstreamRank (id, ep, { cachedOnly = false, status = '', resolution = '' } = {}) {
     if (!hasActiveUpstream()) return { ok: false, skipped: true }
     if (nowFn() < upstreamDownUntil) return { ok: false, degraded: true }
+    const asked = upstreamUrl
     const params = new URLSearchParams()
     if (cachedOnly) params.set('cachedOnly', '1')
     if (status) params.set('status', status)
     if (resolution) params.set('resolution', resolution)
     const qs = params.toString() ? `?${params.toString()}` : ''
     try {
-      const res = await fetchImpl(`${upstreamUrl}/anime/anilist/${id}/${ep}.rank.json${qs}`, {
+      const res = await fetchImpl(`${asked}/anime/anilist/${id}/${ep}.rank.json${qs}`, {
         headers: { accept: 'application/json' },
         signal: AbortSignal.timeout(upstreamTimeoutMs)
       })
       if (res.ok) {
         const body = await res.json()
         if (body && body.sections && typeof body.sections === 'object') {
-          markUpstreamOk()
+          markUpstreamOk(asked)
           const saved = keepNewer(id, ep, body)
           return {
             ok: true,
@@ -979,18 +992,18 @@ export function createEmbeddedLocalIndexServer (opts) {
         }
         return { ok: false, miss: true }
       }
-      if (isRefusedAddress(res)) return markUpstreamRefused()
+      if (isRefusedAddress(res)) return markUpstreamRefused(asked)
       if (res.status === 404) {
-        markUpstreamOk()
+        markUpstreamOk(asked)
         return { ok: false, miss: true }
       }
       if (res.status >= 500 || res.status === 429) {
-        markUpstreamDown()
+        markUpstreamDown(asked)
         return { ok: false, degraded: true, status: res.status }
       }
       return { ok: false, status: res.status }
     } catch (err) {
-      markUpstreamDown()
+      markUpstreamDown(asked)
       return { ok: false, degraded: true, error: String(err?.message || err) }
     }
   }
@@ -998,9 +1011,10 @@ export function createEmbeddedLocalIndexServer (opts) {
   async function fetchUpstreamPostRank (id, ep, { resolution = '1080', mediaStatus = '', hasLocalFallback = false } = {}) {
     if (!hasActiveUpstream()) return { ok: false, skipped: true }
     if (nowFn() < upstreamDownUntil) return { ok: false, degraded: true }
+    const asked = upstreamUrl
     const timeoutMs = hasLocalFallback ? upstreamTimeoutMs : Math.max(upstreamTimeoutMs, 20_000)
     try {
-      const res = await fetchImpl(`${upstreamUrl}/rank`, {
+      const res = await fetchImpl(`${asked}/rank`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
         body: JSON.stringify({ anilistId: id, episode: ep, prefs: { resolution }, mediaStatus }),
@@ -1009,24 +1023,24 @@ export function createEmbeddedLocalIndexServer (opts) {
       if (res.ok) {
         const body = await res.json()
         if (body && body.sections && typeof body.sections === 'object') {
-          markUpstreamOk()
+          markUpstreamOk(asked)
           const saved = keepNewer(id, ep, body)
           return { ok: true, entry: { ...saved, cacheSource: 'upstream' } }
         }
         return { ok: false, miss: true }
       }
-      if (isRefusedAddress(res)) return markUpstreamRefused()
+      if (isRefusedAddress(res)) return markUpstreamRefused(asked)
       if (res.status === 404) {
-        markUpstreamOk()
+        markUpstreamOk(asked)
         return { ok: false, miss: true }
       }
       if (res.status >= 500 || res.status === 429) {
-        markUpstreamDown()
+        markUpstreamDown(asked)
         return { ok: false, degraded: true }
       }
       return { ok: false }
     } catch (err) {
-      markUpstreamDown()
+      markUpstreamDown(asked)
       return { ok: false, degraded: true, error: String(err?.message || err) }
     }
   }
@@ -1057,6 +1071,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     let pages = 0
     let moreWaiting = false
     let answered = false // the server is there, whatever it says
+    const asked = upstreamUrl
     const turn = syncTurn
     const dropped = () => turn !== syncTurn
     try {
@@ -1065,7 +1080,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       const safeMaxPages = Math.max(1, Math.min(25, Number(maxPages) || 10))
 
       for (let p = 0; p < safeMaxPages; p++) {
-        const res = await fetchImpl(`${upstreamUrl}/sync/delta.ndjson?since=${cursor}&limit=${safeLimit}`, {
+        const res = await fetchImpl(`${asked}/sync/delta.ndjson?since=${cursor}&limit=${safeLimit}`, {
           headers: { accept: 'application/x-ndjson, text/plain, */*' },
           signal: AbortSignal.timeout(30_000)
         })
@@ -1073,12 +1088,12 @@ export function createEmbeddedLocalIndexServer (opts) {
         answered = res.status < 500 && res.status !== 429
         if (!res.ok) {
           if (isRefusedAddress(res)) {
-            markUpstreamRefused()
+            markUpstreamRefused(asked)
             throw new Error(upstreamStatus === 'refused' ? 'The index server did not accept this address' : `Upstream delta HTTP ${res.status}`)
           }
           if (res.status === 404) {
             // Older upstream server without /sync/delta.ndjson support; stay quiet and wait for next cycle.
-            markUpstreamOk()
+            markUpstreamOk(asked)
             deltaSyncState.lastSyncAt = nowFn()
             deltaSyncState.lastCount = 0
             deltaSyncState.lastError = null
@@ -1149,7 +1164,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (dropped()) return { skipped: 'stopped', synced }
       }
 
-      markUpstreamOk()
+      markUpstreamOk(asked)
       // With pages still waiting the day is not done: the next hourly look goes on from the saved cursor.
       deltaSyncState.lastSyncAt = moreWaiting ? 0 : nowFn()
       if (!moreWaiting && nowFn() / 1000 > catchupState.lastCatchupAt) {
@@ -1166,7 +1181,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       return { ok: true, synced, pages, moreWaiting, cursorMs: deltaSyncState.cursorMs }
     } catch (err) {
       if (dropped()) return { skipped: 'stopped', synced }
-      if (!answered) markUpstreamDown()
+      if (!answered) markUpstreamDown(asked)
       deltaSyncState.lastSyncAt = 0 // not done, also when it was asked for by hand on a day already done
       deltaSyncState.lastError = String(err?.message || err)
       saveDeltaSyncState(deltaSyncState)
@@ -1499,15 +1514,16 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (hasActiveUpstream() && nowFn() >= upstreamDownUntil) {
           const localForTimeout = readCached(id, ep, resolution)
           const streamTimeoutMs = localForTimeout ? Math.max(upstreamTimeoutMs, 4500) : 45_000
+          const asked = upstreamUrl
           try {
-            const upRes = await fetchImpl(`${upstreamUrl}/rank/stream`, {
+            const upRes = await fetchImpl(`${asked}/rank/stream`, {
               method: 'POST',
               headers: { 'content-type': 'application/json', accept: 'application/x-ndjson, application/json' },
               body: JSON.stringify(body),
               signal: AbortSignal.timeout(streamTimeoutMs)
             })
             if (upRes.ok && upRes.body) {
-              markUpstreamOk()
+              markUpstreamOk(asked)
               const reader = upRes.body.getReader()
               const dec = new TextDecoder()
               let buf = ''
@@ -1544,12 +1560,12 @@ export function createEmbeddedLocalIndexServer (opts) {
               }
               if (gotDone) return res.end()
             } else if (isRefusedAddress(upRes)) {
-              markUpstreamRefused()
+              markUpstreamRefused(asked)
             } else if (upRes.status >= 500 || upRes.status === 429) {
-              markUpstreamDown()
+              markUpstreamDown(asked)
             }
           } catch {
-            markUpstreamDown()
+            markUpstreamDown(asked)
           }
         }
         if (!fresh) {
