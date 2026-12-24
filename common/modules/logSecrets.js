@@ -143,9 +143,34 @@ const INDEX_IN_LIST = /(https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/[^\s
 
 // The list of extensions or the search index on a server of someone's own: anything before the names they always use can be the key.
 const SLASH = '(?:\\\\{0,16}/|%(?:25)*2F)'
-const EXTENSION_LIST = new RegExp(`(https?(?::|%(?:25)*3A)${SLASH}{2}([^\\s"'\`<>\\\\/?#%]+)(?:%(?:25)*3A\\d+)?)((?:${SLASH}[^\\s"'\`<>\\\\/?#%]+)+)(?=${SLASH}(?:(?:index|sources|manifest|health)\\.json|rank(?:${SLASH}stream)?(?![\\w.-])|sync${SLASH}delta|anime${SLASH}anilist${SLASH}))`, 'gi')
+const EXTENSION_LIST = new RegExp(`(https?(?::|%(?:25)*3A)${SLASH}{2}([^\\s"'\`<>\\\\/?#%]+)(?:%(?:25)*3A\\d+)?)((?:${SLASH}[^\\s"'\`<>\\\\/?#%]+)+)(?=${SLASH}(?:(?:index|sources|manifest|health|site|latest)\\.json|requests(?![\\w.-])|seed[\\w-]{0,40}\\.|rank(?:${SLASH}stream)?(?![\\w.-])|sync${SLASH}delta|anime${SLASH}anilist${SLASH}))`, 'gi')
 // What stands beside the address of an extension or the list it came from, in the words of extensions/manager.js.
 const EXTENSION_LINE = /(?:extension|manifest|repository|load source|occurred loading)[^\r\n]{0,400}\S{0,2000}/gi
+
+const known = new Set()
+/** @type {RegExp | null} */
+let knownPattern = null
+
+/**
+ * Keys and private addresses known word for word (settingsSecrets.js `privateTexts`), which no rule has to recognise. Those from before
+ * a change stay known: the log can still show them. A text with a slash is a server and what follows it.
+ * @param {unknown} texts
+ */
+export function rememberPrivate (texts) {
+  if (!Array.isArray(texts)) return
+  for (const text of texts.slice(0, 500)) {
+    if (typeof text !== 'string' || text.length < 6 || text.length > 4000) continue
+    known.delete(text)
+    known.add(text)
+    if (known.size > 500) known.delete(known.values().next().value)
+  }
+  const escape = (text) => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
+  const written = [...known].flatMap((text) => {
+    const slashed = escape(text).replaceAll(':', '(?::|%(?:25)*3A)').replaceAll('/', SLASH)
+    return [...new Set([slashed, ...(/^[\w./:-]*$/.test(text) ? [] : [JSON.stringify(text).slice(1, -1), encodeURIComponent(text)].map(escape))])]
+  })
+  knownPattern = written.length ? new RegExp(written.sort((a, b) => b.length - a.length).join('|'), 'g') : null
+}
 
 /**
  * The same text with every token, key or password value it shows replaced by "(hidden)".
@@ -155,7 +180,9 @@ const EXTENSION_LINE = /(?:extension|manifest|repository|load source|occurred lo
  */
 export function hideTokens (text) {
   if (typeof text !== 'string' || !text) return text
-  let out = hideFields(hideFields(hideFields(hideSignIn(text, `${HIDDEN}@`)), PAIR_START), NAMED_START)
+  // Of an address the server stays. (The first slash can be written "\\/" or "%2F".)
+  const given = knownPattern ? text.replace(knownPattern, (all) => (/^([\w.-]+(?:(?::|%(?:25)*3A)\d+)?)(?:\\{0,16}\/|%(?:25)*2F)/i.exec(all)?.[0] || '') + HIDDEN) : text
+  let out = hideFields(hideFields(hideFields(hideSignIn(given, `${HIDDEN}@`)), PAIR_START), NAMED_START)
   out = hideFields(out, INDEX_START, (list) => list.replace(INDEX_IN_LIST, `$1/${HIDDEN}`))
   out = out.replace(VALUE_FIRST, `$1${HIDDEN}`)
   out = out.replace(EXTENSION_LIST, (all, server, host) => (PUBLIC_HOSTS.test(host) ? all : `${server}/${HIDDEN}`))

@@ -802,7 +802,7 @@ export async function importSeed ({
   }
 
   const t0 = Date.now()
-  log(`downloading seed from ${safeSeedUrl} ...`)
+  log(`downloading seed from ${new URL(safeSeedUrl).host} ...`) // its path can hold a key
   const res = await fetchSeedChecked(safeSeedUrl, { signal: combineSignal(1800_000) }, fetchImpl)
   if (!res.ok || !res.body) throw new Error(`Index download failed: HTTP ${res.status}`)
 

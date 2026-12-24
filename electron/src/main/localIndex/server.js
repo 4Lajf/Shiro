@@ -192,6 +192,8 @@ export function createEmbeddedLocalIndexServer (opts) {
   const autoDeltaSync = opts.autoDeltaSync !== false
   const deltaSyncIntervalMs = Math.max(60_000, Number(opts.deltaSyncIntervalHours ?? 24) * 3600_000)
   const upstreamTimeoutMs = Math.max(500, Number(opts.upstreamTimeoutMs ?? 3500))
+  const streamFirstMs = Number(opts.streamFirstMs ?? Math.max(upstreamTimeoutMs, 4500))
+  const streamIdleMs = Number(opts.streamIdleMs ?? 20_000)
   const upstreamCooldownMs = Math.max(1000, Number(opts.upstreamCooldownMs ?? 60_000))
   const refreshMinutes = opts.refreshMinutes !== undefined ? Number(opts.refreshMinutes) : 3
   const catchupMaxDays = Math.max(1, Number(opts.catchupMaxDays ?? 30))
@@ -1593,7 +1595,16 @@ export function createEmbeddedLocalIndexServer (opts) {
         }
         if (hasActiveUpstream() && nowFn() >= upstreamDownUntil) {
           const localForTimeout = readCached(id, ep, resolution)
-          const streamTimeoutMs = localForTimeout ? Math.max(upstreamTimeoutMs, 4500) : 45_000
+          // With a list here the server has to say something soon; whoever asks for a fresh look waits longer. Each line it sends gives it more time.
+          const firstMs = !localForTimeout ? 45_000 : fresh ? Math.max(streamFirstMs, 15_000) : streamFirstMs
+          const until = Date.now() + 90_000
+          const limit = new AbortController()
+          let timer = null
+          let heard = false
+          const waitFor = (ms) => {
+            clearTimeout(timer)
+            timer = setTimeout(() => limit.abort(), Math.max(0, Math.min(ms, until - Date.now())))
+          }
           const from = clearings
           const asked = upstreamUrl
           // A server that shows its saved list and never gets done with a newer one has answered all the same.
@@ -1606,11 +1617,12 @@ export function createEmbeddedLocalIndexServer (opts) {
             return true
           }
           try {
+            waitFor(firstMs)
             const upRes = await fetchImpl(`${asked}/rank/stream`, {
               method: 'POST',
               headers: { 'content-type': 'application/json', accept: 'application/x-ndjson, application/json' },
               body: JSON.stringify(body),
-              signal: AbortSignal.timeout(streamTimeoutMs)
+              signal: limit.signal
             })
             if (upRes.ok && !isRefusedAddress(upRes) && upRes.body) {
               const reader = upRes.body.getReader()
@@ -1622,6 +1634,8 @@ export function createEmbeddedLocalIndexServer (opts) {
                 if (!line) return
                 try {
                   const msg = JSON.parse(line)
+                  heard = true
+                  waitFor(streamIdleMs)
                   // It has nothing for this episode or could not finish: what this device finds is sent instead, not both.
                   if (msg?.type === 'error' || (msg?.type === 'done' && !msg.list?.sections)) { gaveUp = true; return }
                   if (msg?.list?.sections) markUpstreamOk(asked) // not before: a page or a broken answer comes with "200 OK" as well
@@ -1653,7 +1667,9 @@ export function createEmbeddedLocalIndexServer (opts) {
             }
           } catch {
             if (endWithShown()) return
-            markUpstreamDown(asked)
+            if (!(heard && limit.signal.aborted)) markUpstreamDown(asked) // one that is slow but at work is not down
+          } finally {
+            clearTimeout(timer)
           }
         }
         if (!fresh) {

@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import { DEFAULT_SEASONAL } from './seasonal/defaults.js'
 import { privateField } from './privateField.js'
 import { hasKeyInAddress } from './urlSecrets.js'
-import { shownExtension, extensionsWithoutKeys, isUsenetWithoutKeys, hideSecrets, withoutSecrets, keepLocalSecrets, isSecretKey, collectExtensionSecretKeys } from './settingsSecrets.js'
+import { hideTokens, rememberPrivate } from './logSecrets.js'
+import { privateTexts, shownExtension, extensionsWithoutKeys, isUsenetWithoutKeys, hideSecrets, withoutSecrets, keepLocalSecrets, isSecretKey, collectExtensionSecretKeys } from './settingsSecrets.js'
 
 // A settings object as this device holds it: every secret filled with a value that must never leave the app.
 const secrets = ['SECRET-syncplay', 'SECRET-extension', 'SECRET-client-key', 'SECRET-client-user', 'SECRET-amenzb', 'SECRET-provider-user', 'SECRET-provider-pass']
@@ -348,5 +349,27 @@ assert.equal(JSON.stringify(hideSecrets(styled)).includes(KEY), false)
 assert.equal(shownExtension('https://index.example.org/my-word'), 'https://index.example.org/(hidden)')
 assert.equal(shownExtension('https://index.example.org/my-word/finder'), 'https://index.example.org/(hidden)/finder')
 for (const name of ['gh:someone/extensions/finder', 'https://raw.githubusercontent.com/a/b/main/index.json', 'https://a.example/index.json']) assert.equal(shownExtension(name), name)
+
+{
+  // What the settings hold is cut out of the log word for word, however plain it looks and wherever it stands.
+  const own = {
+    volume: 1,
+    seasonal: { usenet: { clientUrl: 'http://127.0.0.1:8080', pass: 'horse"battery', user: 'me' } },
+    trackers: ['https://t.example/a1b2c3d4e5f6a7b8c9d0e1f2/announce'],
+    extensionsNew: {
+      'https://my.example:8443/word/finder': { settings: { indexUrl: 'https://index.example/short/', apiKey: 'plainword', lang: 'polish', list: [['X-Api-Key', 'otherword']], indexUrls: { a: 'https://second.example/tiny' } } },
+      'gh:someone/else/finder': { settings: { webhook: 'plain text' } }
+    }
+  }
+  const texts = privateTexts(own)
+  assert.deepEqual(texts.sort(), ['horse"battery', 'index.example/short', 'my.example:8443/word', 'otherword', 'plainword', 'second.example/tiny', 't.example/a1b2c3d4e5f6a7b8c9d0e1f2/announce'].sort())
+  rememberPrivate(texts)
+  for (const line of ['got plainword', 'at https://index.example/short/x.json and', encodeURIComponent('https://my.example:8443/word/y'), JSON.stringify({ a: 'horse"battery' }), 'https:\\/\\/second.example\\/tiny', 'x otherword y']) assert.equal(/plainword|otherword|short|word|battery|tiny/.test(hideTokens(line)), false, hideTokens(line))
+  assert.equal(hideTokens('at https://index.example/short/x.json and'), 'at https://index.example/(hidden)/x.json and')
+  assert.equal(hideTokens('https://index.example/other polish'), 'https://index.example/other polish')
+  rememberPrivate('nothing')
+  rememberPrivate([null, 7, 'abc', 'a.*b(c+'])
+  assert.equal(hideTokens('abc a.*b(c+ aXXbc'), 'abc (hidden) aXXbc')
+}
 
 console.log('settingsSecrets selftest passed')

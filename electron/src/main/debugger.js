@@ -3,7 +3,7 @@ import os from 'node:os'
 import { app, ipcMain } from 'electron'
 import log from 'electron-log'
 import { autoUpdater } from 'electron-updater'
-import { hideTokens, hideTokensInMessage } from '@/modules/logSecrets.js'
+import { hideTokens, hideTokensInMessage, rememberPrivate } from '@/modules/logSecrets.js'
 
 // Use Electron 45+'s single-object `console-message` listener instead of electron-log's
 // deprecated multi-arg `spyRendererConsole`, and ignore internal DevTools frontend noise.
@@ -38,6 +38,7 @@ log.errorHandler.startCatching({
 export default class Debug {
   constructor () {
     ipcMain.handle('common:resetLog', async () => ({ success: await log.transports.file.getFile().clear() }))
+    ipcMain.on('common:hideInLog', (_event, texts) => rememberPrivate(texts))
     ipcMain.handle('common:getDeviceInfo', async () => {
       const { model = 'Unknown', speed = 0 } = os.cpus()[0] || {}
       return {

@@ -1,7 +1,7 @@
 import { SecureLogger, enableWebviewListener } from 'cordova-plugin-secure-logger'
 import { Device } from '@capacitor/device'
 import { ipcWire } from './ipc.js'
-import { hideTokens } from '@/modules/logSecrets.js'
+import { hideTokens, rememberPrivate } from '@/modules/logSecrets.js'
 
 const _console = { ...console }
 const escape = String.fromCharCode(27)
@@ -35,6 +35,7 @@ SecureLogger.configure({
 export default class Debug {
   constructor () {
     ipcWire.handle('common:resetLog', async () => ({ success: await SecureLogger.clearCache() }))
+    ipcWire.on('common:hideInLog', (_event, texts) => rememberPrivate(texts))
     ipcWire.handle('common:getDeviceInfo', async () => {
       const [info, battery] = await Promise.all([Device.getInfo(), Device.getBatteryInfo(), Device.getId()])
       return {

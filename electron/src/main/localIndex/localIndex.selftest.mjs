@@ -1441,6 +1441,29 @@ await check('a server without sync that refused for a while is known again witho
   })
 })
 
+await check('a server at work on a list gets its time, and is not taken for one that is down', async () => {
+  let isEndless = false
+  await withUpstream((req, res) => {
+    res.setHeader('content-type', 'application/x-ndjson')
+    const steps = setInterval(() => res.write('{"type":"progress","progress":0.2}\n'), 100)
+    res.on('close', () => clearInterval(steps))
+    if (!isEndless) setTimeout(() => res.end(`${JSON.stringify({ type: 'done', list: listOf('theirs', new Date().toISOString()) })}\n`), 700)
+    else setTimeout(() => clearInterval(steps), 250)
+  }, async ({ srv, base }) => {
+    srv.writeCached(7, 1, listOf('ours', new Date(Date.now() - 86400_000).toISOString()), { fromUpstream: true })
+    assert.ok((await askRank(base, '/rank/stream', '1080')).includes('theirs'))
+    isEndless = true
+    const answer = await askRank(base, '/rank/stream', '1080')
+    assert.ok(answer.includes('"done"'), answer)
+    assert.notEqual(srv.getStatus().upstream.status, 'degraded')
+  }, { streamFirstMs: 300, streamIdleMs: 300 })
+  await withUpstream(() => {}, async ({ srv, base }) => {
+    srv.writeCached(7, 1, listOf('ours'))
+    assert.ok((await askRank(base, '/rank/stream', '1080')).includes('ours'))
+    assert.equal(srv.getStatus().upstream.status, 'degraded', 'one that says nothing at all is')
+  }, { streamFirstMs: 200 })
+})
+
 await check('the same address given again does not stop a sync', async () => {
   let port = 0
   let letGo

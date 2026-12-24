@@ -393,6 +393,7 @@ window.common = {
   getDeviceInfo: async () => ipcWire.invoke('common:getDeviceInfo'),
   exportLog: async () => ipcWire.invoke('common:exportLog'),
   resetLog: async () => ipcWire.invoke('common:resetLog'),
+  hideInLog: (texts) => ipcWire.send('common:hideInLog', texts),
   notify: (opts) => ipcWire.send('common:notify', opts),
   windowReady: () => ipcWire.send('common:windowReady'),
   openURI: async (uri) => {

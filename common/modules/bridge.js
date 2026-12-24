@@ -67,6 +67,8 @@ const commonDefaults = {
   getDeviceInfo: noopAsyncVoid,
   exportLog: noopAsyncVoid,
   resetLog: noopAsyncVoid,
+  /** Keys and private addresses from the settings the log never shows (`logPrivacy.js`). */
+  hideInLog: noopVoid,
   notify: noopVoid,
   windowReady: noopVoid,
   openURI: noopAsyncVoid,

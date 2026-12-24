@@ -332,6 +332,7 @@ contextBridge.exposeInMainWorld('common', {
   getDeviceInfo: () => ipcRenderer.invoke('common:getDeviceInfo'),
   exportLog: () => ipcRenderer.invoke('common:exportLog'),
   resetLog: () => ipcRenderer.invoke('common:resetLog'),
+  hideInLog: (texts) => ipcRenderer.send('common:hideInLog', texts),
   notify: (opts) => ipcRenderer.send('common:notify', opts),
   windowReady: () => ipcRenderer.send('common:windowReady'),
   openURI: (uri) => ipcRenderer.invoke('common:openURI', uri),

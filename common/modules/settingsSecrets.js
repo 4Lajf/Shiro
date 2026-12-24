@@ -1,6 +1,6 @@
 import { hideTokens } from './logSecrets.js'
 export { shownExtension } from './urlSecrets.js'
-import { shownExtension, hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD } from './urlSecrets.js'
+import { PUBLIC_HOSTS, shownExtension, hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD } from './urlSecrets.js'
 
 /**
  * Passwords and keys kept inside the settings object: the Usenet provider's sign-in, the download client's key and user
@@ -343,6 +343,44 @@ function restore (out, local, extraSecretKeys = null, path = [], withServerMoved
       out[key] = isOwnList ? structuredClone(entry) : withOwnKeys(out[key], ownKeyedTexts(entry))
     }
   }
+}
+
+/**
+ * Every key and private address in the settings, word for word, for the log to cut out: a secret as it is, an address as its server
+ * and path ("index.example/key").
+ * @param {any} settings
+ * @returns {string[]}
+ */
+export function privateTexts (settings, extraSecretKeys = null) {
+  const found = new Set()
+  const add = (text) => { if (text.length >= 6) found.add(text) }
+  const addAddress = (address) => {
+    const [, host, path] = /^\s*https?:\/\/(?:[^/?#\s]*@)?([^/?#\s]+)(\/[^?#\s]*)/i.exec(address) || []
+    if (path && /[^/]/.test(path) && !PUBLIC_HOSTS.test(host)) add(host + path.replace(/\/+$/, ''))
+  }
+  const addAll = (value) => {
+    if (typeof value === 'string' || typeof value === 'number') add(String(value).trim())
+    else if (value && typeof value === 'object') for (const entry of Object.values(value)) addAll(entry)
+  }
+  const walk = (value, path, key = '') => {
+    if (typeof value === 'string') {
+      if (isIndexAddress(key, value) || isPrivateAddress(key, value)) addAddress(value)
+    } else if (Array.isArray(value)) {
+      if (extensionAt(path) && isSecretPair(value)) addAll(value[1])
+      else for (const entry of value) walk(entry, path, key)
+    } else if (isPlainObject(value)) {
+      if (extensionAt(path) && isSecretPair(value)) addAll(value.value)
+      for (const [name, entry] of Object.entries(value)) {
+        if (isExtensionList(path)) {
+          if (shownExtension(name) !== name) addAddress(name.replace(/\/[^/]*$/, ''))
+          walk(entry, [...path, name])
+        } else if (isSecretKey(name) || isExtraSecret(name, extraSecretKeys, extensionAt(path))) addAll(entry)
+        else walk(entry, [...path, name], /index/i.test(key) ? key : name)
+      }
+    }
+  }
+  walk(settings, [])
+  return [...found]
 }
 
 /**
