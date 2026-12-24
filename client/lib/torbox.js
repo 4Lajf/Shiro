@@ -572,7 +572,6 @@ export class TorBoxClient {
           parts: useParallel ? Math.min(Math.max(2, Math.floor(streams)), 12) : 1,
           refuse: (res) => refusePage(res, destPath),
           sizeOf: (res) => {
-            refusePage(res, destPath)
             toldSize = sizeTold(listedSize, res)
             return toldSize
           },

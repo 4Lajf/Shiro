@@ -144,16 +144,17 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
           await tryLater(res.status)
           continue
         }
-        if (res.status === 200 && isOnly && !about && res.headers.get('content-length') === '0') break // an empty file is one as well
+        if (res.status === 200 || res.status === 206) refuse(res)
+        if (res.status === 200 && isOnly && !furthest && !about && res.headers.get('content-length') === '0') break // an empty file is one as well
         if (res.status === 200 && (isOnly || !at)) {
           const told = sizeOf(res)
+          if (!isOnly && told && told !== size) throw new Error('The server sent another file')
           if (isOnly && told) size = to = told
           else if (isOnly) to = size || Infinity // what was said of the size before still holds
           if (at > from) await fh.truncate(0) // it can be shorter this time
           onBytes(from - at)
           at = from
         } else if (res.status === 206) {
-          refuse(res)
           // The header is not always there to be seen; what it says has to be right.
           const [, first, all] = /^bytes (\d+)-\d+\/(\d+|\*)/.exec(res.headers.get('content-range') || '') || []
           const told = Number(all) || 0

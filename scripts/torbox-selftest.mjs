@@ -588,6 +588,24 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
         // An empty file, as some releases have beside the film.
         answer = (req, res) => { res.writeHead(200, { 'content-length': 0 }); res.end() }
         assert.deepEqual([(await get('empty', { totalSize: 0 })).bytes, readFileSync(join(dir, 'empty')).length], [0, 0])
+        // Empty is only what never had anything in it, and a page is a page without a word on it as well.
+        let turn = 0
+        answer = (req, res) => {
+          if (req.method === 'HEAD') { res.writeHead(200); return res.end() }
+          if (turn++) { res.writeHead(200, { 'content-length': 0 }); return res.end() }
+          res.writeHead(200)
+          res.write(data.subarray(0, 500), () => setTimeout(() => res.destroy(), 20))
+        }
+        await assert.rejects(get('cut-then-empty', { totalSize: 0 }), /how large|ended early/)
+        answer = (req, res) => { res.writeHead(200, { 'content-type': 'text/html', 'content-length': 0 }); res.end() }
+        await assert.rejects(get('empty-page', { totalSize: 0, streams: 1 }), /a page in place/)
+        // One of several parts that gets all of a file, but of another one.
+        answer = (req, res, range) => {
+          if (req.method === 'HEAD') return heads.parts(res)
+          if (!Number(range[1])) return send(res, Buffer.alloc(data.length + 1000))
+          send(res, partOf(range).part, { status: 206 })
+        }
+        await assert.rejects(get('other-first'), /another file/)
         // Links that have run out: the parts share one new link, and one that stays refused is not asked for on and on.
         let links = 0
         answer = (req, res, range) => {
