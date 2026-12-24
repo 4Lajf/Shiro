@@ -759,6 +759,35 @@ await check('chunked zstd v2 seed leaves no uncompressed JSONL, auto-compacts le
   }
 })
 
+await check('a snapshot in the old format answers while it is packed anew, and when that fails until another is here', async () => {
+  const { buildAnswersIndex } = await import('./seedStore.js')
+  const makeTemp = fs.mkdtempSync
+  for (const isFailing of [false, true]) {
+    const tmp = makeTemp(path.join(os.tmpdir(), 'shiru-local-index-old-'))
+    const seedDir = path.join(tmp, 'seed')
+    const answers = path.join(seedDir, 'live', 'serve', 'live', 'episode-answers.jsonl')
+    fs.mkdirSync(path.dirname(answers), { recursive: true })
+    fs.writeFileSync(answers, JSON.stringify({ anilistId: 100, episode: 2, at: '2026-12-10T00:00:00.000Z', rows: [{ btih: 'd'.repeat(40), name: '[SubsPlease] Show A - 02 (1080p).mkv', seeders: 40, size: 1 }], answer: { pick: { winner: null, ranked: [] } } }) + '\n')
+    await buildAnswersIndex(answers, path.join(seedDir, 'answers.idx.json'))
+    fs.writeFileSync(path.join(seedDir, 'seed-meta.json'), JSON.stringify({ sha256: 'a'.repeat(64), episodesIndexed: 1 }))
+    let askedFor = 0
+    const srv = createEmbeddedLocalIndexServer({ dataDir: path.join(tmp, 'cache'), seedDir, port: await freePort(), autoCatchup: false, fetchImpl: async () => { askedFor++; assert.ok(srv.readCached(100, 2), 'during the download'); return new Response('', { status: 503 }) } })
+    if (isFailing) fs.mkdtempSync = (prefix, ...rest) => { if (String(prefix).includes('seed-stage-compact')) throw new Error('ENOSPC'); return makeTemp(prefix, ...rest) }
+    try {
+      assert.ok(srv.readCached(100, 2))
+      const seen = []
+      await srv.downloadAndImportSeed({ seedUrl: 'http://127.0.0.1:9/seed.tar.zst', onProgress: (p) => { if (p) seen.push(srv.getStatus().seedReady) } }).catch(() => {})
+      assert.ok(seen.length && seen.every(Boolean), 'all the while')
+      assert.ok(srv.readCached(100, 2), 'and afterwards')
+      assert.deepEqual([askedFor > 0, srv.getStatus().seedFormat === 'v2-blocks'], [isFailing, !isFailing])
+    } finally {
+      fs.mkdtempSync = makeTemp
+      await srv.destroy()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  }
+})
+
 await check('upstream-first gateway with instant local emergency outage fallback and 24h additive delta sync', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-upstream-'))
   const upCache = path.join(tmp, 'up-cache')

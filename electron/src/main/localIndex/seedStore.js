@@ -605,8 +605,9 @@ export function createStreamingBlockPacker (blocksPath, indexPath, { onProgress 
 /**
  * Compact an existing legacy unpacked `live/serve/live/episode-answers.jsonl` seed into chunked
  * zstd blocks (`answers.blocks.zst` + `answers.blocks.idx.zst`) and delete the ~600 MB raw file.
+ * `beforeReplace`: called once all of it is packed; until then the old one answers, also when this fails.
  */
-export async function compactLegacySeed (seedDir, { onProgress = null, signal = null, log = () => {} } = {}) {
+export async function compactLegacySeed (seedDir, { onProgress = null, signal = null, beforeReplace = null, log = () => {} } = {}) {
   const dir = path.resolve(seedDir)
   const legacyAnswers = path.join(dir, ...ANSWERS_REL.split('/'))
   const blocksFile = path.join(dir, BLOCKS_FILE)
@@ -632,6 +633,7 @@ export async function compactLegacySeed (seedDir, { onProgress = null, signal = 
       packer.write(chunk)
     }
     const stats = await packer.end()
+    beforeReplace?.()
     fs.renameSync(stagedBlocks, blocksFile)
     fs.renameSync(stagedIndex, blocksIndexFile)
     let prevMeta = {}
@@ -774,8 +776,7 @@ export async function importSeed ({
       if (!remoteMeta?.sha256 || localMeta?.sha256 === remoteMeta.sha256) {
         if (!hasV2 && hasLegacy) {
           // Existing matching legacy unpacked seed: compact in-place to save ~600 MB without re-downloading.
-          beforeReplace?.()
-          const compacted = await compactLegacySeed(dir, { onProgress, signal, log })
+          const compacted = await compactLegacySeed(dir, { onProgress, signal, beforeReplace, log })
           if (compacted?.compacted) {
             onProgress?.({
               phase: 'ready',

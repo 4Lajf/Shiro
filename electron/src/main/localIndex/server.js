@@ -1751,7 +1751,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   let compactInFlight = null
   function maybeCompactLegacySeed () {
     if (compactInFlight || seedImporting || !seedStore.hasLegacyUnpacked) return
-    compactInFlight = compactLegacySeed(seedDir, { log })
+    compactInFlight = compactLegacySeed(seedDir, { beforeReplace: () => seedStore.close(), log })
       .then((res) => {
         if (res?.compacted) {
           seedStore.reload()
@@ -1760,7 +1760,10 @@ export function createEmbeddedLocalIndexServer (opts) {
           emitStatus()
         }
       })
-      .catch((err) => log('legacy seed compaction failed:', err?.message || err))
+      .catch((err) => {
+        log('legacy seed compaction failed:', err?.message || err)
+        seedStore.reload()
+      })
       .finally(() => { compactInFlight = null })
   }
 
