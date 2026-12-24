@@ -484,6 +484,25 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           const { bytes } = await get(name, { totalSize: data.length + off })
           assert.deepEqual([bytes, isWholeAt(name)], [data.length, true], name)
         }
+        // The size is known from before, the answer says nothing of it and ends too early, as if it were whole.
+        const small = data.subarray(0, 300_000)
+        for (const totalSize of [small.length, 0]) {
+          for (const early of [298_500, 90_000]) {
+            let gets = 0
+            answer = (req, res, range) => {
+              if (req.method === 'HEAD') { res.writeHead(200, { 'content-length': small.length }); return res.end() }
+              if (range) { const from = Number(range[1]); res.writeHead(206, { 'content-range': `bytes ${from}-${small.length - 1}/${small.length}` }); return res.end(small.subarray(from)) }
+              gets++
+              res.writeHead(200)
+              res.end(small.subarray(0, early))
+            }
+            const name = `early-${early}-${totalSize}`
+            await get(name, { totalSize })
+            assert.deepEqual([gets, readFileSync(join(dir, name)).equals(small)], [1, true], name)
+          }
+        }
+        answer = (req, res) => { res.writeHead(200, { 'content-length': 2060 }); res.end(req.method === 'HEAD' ? '' : small.subarray(0, 2060)) }
+        assert.equal((await get('small-off', { totalSize: 2000 })).bytes, 2060, 'a small file can be further off')
         // Links that have run out: the parts share one new link, and one that stays refused is not asked for on and on.
         let links = 0
         answer = (req, res, range) => {

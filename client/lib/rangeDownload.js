@@ -15,6 +15,9 @@ async function writeAll (fh, chunk, position) {
   }
 }
 
+/** Whether a size can be that of a file a list has with another: such lists are a little off, more so for small files. */
+export const isAboutSize = (size, listed) => !listed || Math.abs(size - listed) <= Math.max(listed * 0.01, Math.min(4096, listed * 0.1))
+
 /**
  * Brings a file onto the disk, in one part or several at once. A part whose connection is lost goes on from where it was, for as long as
  * the download as a whole gets any further. An answer that is not the file, or not the part asked for, ends it at once.
@@ -129,17 +132,15 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
         }
         if (res.status === 200 && (isOnly || !at)) {
           const told = sizeOf(res)
-          if (isOnly) {
-            size = told
-            to = told || Infinity
-          }
+          if (isOnly && told) size = to = told
+          else if (isOnly) to = size || Infinity // what was said of the size before still holds
           onBytes(from - at)
           at = from
         } else if (res.status === 206) {
           // The header is not always there to be seen; what it says has to be right.
           const [, first, all] = /^bytes (\d+)-\d+\/(\d+|\*)/.exec(res.headers.get('content-range') || '') || []
           const told = Number(all) || 0
-          if ((first && Number(first) !== at) || (told && (size ? told !== size : !fits(told)))) throw new Error('The server sent another part of the file')
+          if ((first && Number(first) !== at) || (told && (size ? told !== size : !isAboutSize(told, about)))) throw new Error('The server sent another part of the file')
           if (isOnly && told) size = to = told
         } else if (res.status === 416 && isOnly && !size && at && fits(at)) break
         else throw new Error(`CDN download failed (${res.status})`)

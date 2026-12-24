@@ -3,7 +3,7 @@ import { lstatSync, readFileSync } from 'node:fs'
 import { link, mkdir, open, rename, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
 import { diskPath } from './torrentFiles.js'
-import { downloadRanges } from './rangeDownload.js'
+import { downloadRanges, isAboutSize } from './rangeDownload.js'
 import { refusedWritePlaces } from './writePlaces.js'
 
 export const TORBOX_API_BASE = 'https://api.torbox.app/v1/api'
@@ -600,7 +600,7 @@ export class TorBoxClient {
 /** The size the file's own server tells, 0 for none. It is right, also when the list is a little off; one far too small or too large is not that of the file. */
 function sizeTold (listed, res) {
   const told = res.headers.get('content-encoding') ? 0 : Math.max(0, Number(res.headers.get('content-length')) || 0)
-  if (listed > 0 && told > 0 && Math.abs(told - listed) > listed * 0.01) throw new Error(`TorBox sends ${told} bytes for a file of ${listed}`)
+  if (told > 0 && !isAboutSize(told, listed)) throw new Error(`TorBox sends ${told} bytes for a file of ${listed}`)
   return told
 }
 
