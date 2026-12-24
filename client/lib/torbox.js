@@ -587,7 +587,12 @@ export class TorBoxClient {
               if (!reader) throw new Error('CDN response had no readable stream')
               try {
                 while (true) {
-                  const { done, value } = await reader.read()
+                  let part = null
+                  try { part = await reader.read() } catch (err) {
+                    if (signal?.aborted) throw err
+                    break // the connection was lost: it goes on from here
+                  }
+                  const { done, value } = part
                   if (done) break
                   if (!value || !value.byteLength) continue
                   const remaining = end - cursor + 1
@@ -672,9 +677,9 @@ function sizeToExpect (listed, told) {
   return told > listed * 0.99 ? told : listed
 }
 
-/** A page with a message in place of the file comes with "200 OK" as well. */
+/** A page or a message in place of the file comes with "200 OK" as well. No video, subtitles or font is called any of these. */
 function refusePage (res, destPath) {
-  if (/\bhtml\b/i.test(res.headers.get('content-type') || '') && !/\.html?$/i.test(destPath)) throw new Error('TorBox sends a page in place of the file')
+  if (/\b(?:html|json|problem)\b/i.test(res.headers.get('content-type') || '') && !/\.(?:html?|json)$/i.test(destPath)) throw new Error('TorBox sends a page in place of the file')
 }
 
 /** Places a TorBox download is writing right now, folded. */

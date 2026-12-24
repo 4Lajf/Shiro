@@ -374,6 +374,26 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
       const page = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async (_url, init = {}) => new Response(init.method === 'HEAD' ? null : '<html>come back later</html>', { headers: { 'content-type': 'text/html; charset=utf-8' } }) })
       await assert.rejects(page.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, 'cut.ass'), totalSize, streams }), /a page in place/)
     }
+    for (const [name, type, body] of [['cut.mkv', 'application/json', '{"success":false}'], ['cut.srt', 'application/problem+json', '{}']]) {
+      const message = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async () => new Response(body, { headers: { 'content-type': type } }) })
+      await assert.rejects(message.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, name), totalSize: 0, streams: 1 }), /a page in place/)
+    }
+    // A part whose connection is lost goes on from where it was, but not for ever.
+    for (const [losses, isDone] of [[1, true], [Infinity, false]]) {
+      const data = Buffer.from(Array.from({ length: 17_000_000 }, (_, i) => i % 251))
+      let left = losses
+      const flaky = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async (_url, init = {}) => {
+        const [, from, to] = /bytes=(\d+)-(\d+)/.exec(init.headers?.Range || '') || []
+        if (from === undefined) return new Response(null, { headers: { 'content-length': String(data.length), 'accept-ranges': 'bytes' } })
+        const part = data.subarray(Number(from), Number(to) + 1)
+        if (left-- <= 0) return new Response(part, { status: 206 })
+        let sent = false
+        return new Response(new ReadableStream({ pull (c) { if (sent) c.error(new TypeError('terminated')); else { sent = true; c.enqueue(new Uint8Array(part.subarray(0, 1000))) } } }), { status: 206 })
+      } })
+      const destPath = join(dir, 'flaky.mkv')
+      const get = flaky.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath, totalSize: data.length, streams: 8 })
+      if (isDone) { await get; assert.ok(readFileSync(destPath).equals(data)); rmSync(destPath) } else await assert.rejects(get, /Short Range read/)
+    }
     // A disk without room for the end of a file, whether it says so or just takes less: nothing is taken for finished.
     const probe = await open(join(dir, 'probe'), 'w')
     const handles = Object.getPrototypeOf(probe)
