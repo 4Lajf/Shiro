@@ -347,7 +347,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
           if (shownExtension(name, true) !== name) addAddress(name.replace(/\/[^/]*$/, ''))
           walk(entry, [...path, name])
         } else if (isSecretKey(name) || isExtraSecret(name, extraSecretKeys, extensionAt(path))) {
-          if (!/user/i.test(name)) addAll(entry) // a user name can be any word; beside its field's name the rules hide it
+          if (!/user(?:[-_]?name)?$/i.test(name)) addAll(entry) // a user name can be any word; beside its field's name the rules hide it
         }
         else walk(entry, [...path, name], /index/i.test(key) ? key : name)
       }

@@ -403,6 +403,9 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.equal(hideTokens('GET https://priv.example/abc1234/finder.js 500'), 'GET https://priv.example/(hidden)/finder.js 500')
   assert.equal(hideTokens('abc1234 and https://other.example/abc1234x'), 'abc1234 and https://other.example/abc1234x')
   assert.deepEqual(privateAddressTexts(''), [])
+  const names = { extensionsNew: { finder: { settings: { user_pass: 'PLAIN-1', rpcPass: 'PLAIN-2', passcode: 'PLAIN-3', pinCode: 'PLAIN-4', bypass: 'kept' } } } }
+  for (const shown of [withoutSecrets(names), hideSecrets(names)]) assert.deepEqual([JSON.stringify(shown).includes('PLAIN'), shown.extensionsNew.finder.settings.bypass], [false, 'kept'])
+  assert.equal(privateTexts(names).filter((text) => text.startsWith('PLAIN')).length, 4)
   // The key of such an address by itself, without the server beside it. Words of a path are no key.
   rememberPrivate(['https://alone.example/k3Yq8Zt1WmP0aB7cD4eF/anime-extensions', 'https://alone.example/abcdefghIJKLMNOPqrst'])
   for (const line of ['GET /k3Yq8Zt1WmP0aB7cD4eF/rank/stream 502', 'got k3Yq8Zt1WmP0aB7cD4eF', JSON.stringify({ hostname: 'x', path: '/k3Yq8Zt1WmP0aB7cD4eF/rank' }), 'GET /abcdefghIJKLMNOPqrst/rank']) assert.ok(!/k3Yq8|IJKLM/.test(hideTokens(line)), line)

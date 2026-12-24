@@ -5,7 +5,7 @@
  * Each has an example it is needed for: logSecrets.selftest.mjs takes the rules away one by one and sees the example leak its key. So a
  * rule that has become needless shows, and one that is changed is tried on what it is for. Pure, nothing but patterns.
  */
-import { SECRET_WORD, SECRET_WHOLE_WORD, INNER_QUOTE } from './urlSecrets.js'
+import { SECRET_WORD, SECRET_WHOLE_WORD, PASS_NAME, INNER_QUOTE } from './urlSecrets.js'
 
 export const HIDDEN = '(hidden)'
 // Names are looked at up to a length, or a long line of the same word would take the app minutes.
@@ -98,14 +98,14 @@ export const RULES = [
   // A token, key or password written as name=value. ("name": "value" is read by hideFields.)
   {
     name: 'name=value',
-    find: new RegExp(`(?<![\\w-])((?:${SECRET_NAME}|[\\w-]{0,64}[_-]pass)(?:\\[[\\w-]{0,20}\\])?)=(?!>)(?!\\(hidden\\))(?:[^&\\s"'\`<>]|${INNER_QUOTE})+`, 'gi'),
+    find: new RegExp(`(?<![\\w-])(${SECRET_NAME}(?:\\[[\\w-]{0,20}\\])?)=(?!>)(?!\\(hidden\\))(?:[^&\\s"'\`<>]|${INNER_QUOTE})+`, 'gi'),
     put: `$1=${HIDDEN}`,
     example: 'token=PLAIN'
   },
   // The same percent-encoded: such a value ends at an "&" or "#" encoded as many times as its "=".
   {
     name: 'name=value, encoded',
-    find: new RegExp(`(?<![\\w-])((?:${SECRET_NAME}|[\\w-]{0,64}[_-]pass)%((?:25)*)3D)(?:(?!%\\2(?:26|23))(?:[^&\\s"'\`<>]|${INNER_QUOTE}))+`, 'gi'),
+    find: new RegExp(`(?<![\\w-])(${SECRET_NAME}%((?:25)*)3D)(?:(?!%\\2(?:26|23))(?:[^&\\s"'\`<>]|${INNER_QUOTE}))+`, 'gi'),
     put: `$1${HIDDEN}`,
     example: 'token%3DPLAIN'
   },
@@ -149,7 +149,7 @@ export const RULES = [
   // A field written as a line of settings: `apiKey: value`, `password = value`. Of a "token" also a word can be said ("token: received").
   {
     name: 'name: value',
-    find: new RegExp(`(?<![\\w-])((?:[\\w-]{0,64}(?:passw|passphrase|passkey|secret|pwd|credential|code_verifier|key)[\\w-]{0,64}|pin|pass|auth)(?<=${SECRET_NAME})[^\\S\\r\\n]*(?:[=-]>|[:=])[^\\S\\r\\n]*)${NO_VALUE}\\S*[^\\s,;}\\])]`, 'gi'),
+    find: new RegExp(`(?<![\\w-])((?:[\\w-]{0,64}(?:passw|passphrase|passkey|passcode|pin[-_]?code|secret|pwd|credential|code_verifier|key)[\\w-]{0,64}|pin|${PASS_NAME}|auth)(?<=${SECRET_NAME})[^\\S\\r\\n]*(?:[=-]>|[:=])[^\\S\\r\\n]*)${NO_VALUE}\\S*[^\\s,;}\\])]`, 'gi'),
     put: `$1${HIDDEN}`,
     example: 'apiKey: PLAIN'
   },
