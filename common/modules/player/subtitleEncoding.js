@@ -143,7 +143,7 @@ export function decodeSubtitleBytes (input) {
       // Danish and Norwegian end words in æ behind a consonant (træ, knæ), Polish ones end in ć there only in "śmierć" and the like.
       const isDanish = (byte === 0xe6 || byte === 0xc6) && has([0x62, 0x64, 0x66, 0x67, 0x68, 0x6b, 0x6c, 0x6d, 0x6e, 0x70, 0x72, 0x73, 0x74, 0x76], before | 0x20) && !((before | 0x20) === 0x72 && (bytes[i - 2] | 0x20) === 0x65)
       // Portuguese does in ê behind "voc", "qu", "cr", "beb" and v, and in "lê", "dê" and "mercê", where no Polish word has ę.
-      const lettersBefore = String.fromCharCode(bytes[i - 5] || 0, bytes[i - 4] || 0, bytes[i - 3] || 0, bytes[i - 2] || 0, bytes[i - 1] || 0).toLowerCase()
+      const lettersBefore = String.fromCharCode(bytes[i - 5] || 0, bytes[i - 4] || 0, bytes[i - 3] || 0, bytes[i - 2] || 0, bytes[i - 1] || 0).toLowerCase().replace(/^.*\\[nh]/, ' ')
       const isPortuguese = (byte === 0xea || byte === 0xca) && /voc$|qu$|v$|cr$|beb$|(?:^|[^a-z\x80-\xff])(?:[ld]|merc)$/.test(lettersBefore)
       // Nor does any other have ię inside a word (więc, piękny), but for Portuguese before n (ciência).
       const isMiddle = (byte === 0xea || byte === 0xca) && (before | 0x20) === 0x69 && isLatin(after) && !has([0x6e, 0x6d], after | 0x20)
