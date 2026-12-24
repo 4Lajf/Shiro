@@ -131,7 +131,7 @@ export function isMadeOfWords (text) {
  * @param {string} value
  */
 export function hasOddPart (value) {
-  const [, host, path] = /^\s*(?:https?:\/\/)?([^/?#\s@]{1,253})\/([^?#\s]*)(?:[?#]\S*)?\s*$/i.exec(value) || []
+  const [, host, path] = /^\s*(?:https?:\/\/)?(?:[^/?#\s]*@)?([^/?#\s@]{1,253})\/([^?#\s]*)(?:[?#]\S*)?\s*$/i.exec(value) || []
   return !!host && /.\../.test(host) && !PUBLIC_HOSTS.test(host) && path.split('/').some((part) => /^(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{6,}$/i.test(part) && !isMadeOfWords(part))
 }
 

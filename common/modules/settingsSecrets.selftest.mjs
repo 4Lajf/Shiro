@@ -436,8 +436,13 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.deepEqual(Object.values(withoutSecrets(older).extensionsNew)[0].settings, {})
   const mine = { extensionsNew: { 'https://priv.example/Kq7ZpW3xYt9b/finder': { enabled: true, settings: { indexUrl: 'https://own.example/Zt4RmN8vLq2c', apiKey: 'OWN-key-1' } } } }
   assert.equal(JSON.stringify(keepLocalSecrets(older, mine)).includes('idx.example'), false, 'a device with its own keeps its own')
+  for (const address of ['https://john.doe:pw@a.example/x/Kq7ZpW3x', 'https://john:pw@a.example/x/Kq7ZpW3x', 'john.doe@a.example/x/Kq7ZpW3x']) {
+    const signedIn = { extensionsNew: { finder: { settings: { feed: address } } } }
+    for (const shown of [withoutSecrets(signedIn), hideSecrets(signedIn)]) assert.equal(JSON.stringify(shown).includes('Kq7Z'), false, address)
+    assert.ok(!address.startsWith('http') || privateTexts(signedIn).some((text) => text.includes('Kq7ZpW3x')), address)
+  }
   const from = performance.now()
-  privateTexts({ extensionsNew: { finder: { settings: { filter: 'a.'.repeat(60_000) } } } })
+  privateTexts({ extensionsNew: { finder: { settings: { filter: 'a.'.repeat(60_000), other: 'a@'.repeat(60_000) } } } })
   assert.ok(performance.now() - from < 1500, 'however long a text is')
   // Whatever a backup does not name stays as it is here, also what was taken for a key when it was made. (Not beside another server.)
   const of = (settings) => ({ extensionsNew: { finder: { settings } } })
