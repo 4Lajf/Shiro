@@ -495,6 +495,15 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
     assert.deepEqual(keepLocalSecrets(makeBackup(shows), shows), shows)
     assert.ok(performance.now() - from < 3000, `${Math.round(performance.now() - from)} ms`)
   }
+  for (const name of ['toString', 'constructor', 'valueOf', 'hasOwnProperty']) {
+    const given = { extensionsNew: { finder: { settings: { [name]: 'a' } } } }
+    assert.deepEqual(keepLocalSecrets(given, { extensionsNew: { finder: { settings: { apiKey: 'OWN' } } } }).extensionsNew.finder.settings, { [name]: 'a', apiKey: 'OWN' }, name)
+  }
+  const plainOnes = { extensionsNew: { finder: { settings: { maxTokens: 5, cookieConsent: true, tokenizer: 'simple', tokenLimit: 100 } } } }
+  assert.deepEqual(makeBackup(plainOnes), plainOnes)
+  assert.deepEqual(makeBackup({ extensionsNew: { finder: { settings: { pin: 1234, apiKey: 12345678 } } } }).extensionsNew.finder.settings, {})
+  rememberPrivate(privateAddressTexts('https://my.example:8443/shows2026/kEy12345'))
+  assert.equal(hideTokens('kEy12345 alone, shows2026 too'), '(hidden) alone, shows2026 too')
   // What an extension says is no key is none, whatever it looks like; without a word it is kept out, to be safe.
   const profile = { extensionsNew: { finder: { settings: { profile: '550e8400-e29b-41d4-a716-446655440000', titleKey: 'anime2026season4', apiKey: 'PLAIN-1' } } } }
   const words = collectExtensionSecretKeys({ finder: { settings: [{ key: 'profile', type: 'text', secret: false }, { key: 'titleKey', type: 'text', secret: false }, { key: 'apiKey', type: 'text' }] } })

@@ -7,7 +7,7 @@
  * version already wrote. Passwords and keys kept in the settings are handled by settingsSecrets.js. Pure.
  */
 import { HIDDEN, RULES, SECRET_NAME } from './logRules.js'
-import { PUBLIC_HOSTS, shownExtension, hideUrlPathKeys, hideQueryKeys, hideSignIn, isPrivateAddress, isIndexAddress, shownAddress, SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG } from './urlSecrets.js'
+import { PUBLIC_HOSTS, shownExtension, hideUrlPathKeys, hideQueryKeys, hideSignIn, isPrivateAddress, isIndexAddress, shownAddress, SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG, isMadeOfWords } from './urlSecrets.js'
 
 /**
  * What a log line may say about a token: whether one is there and how long it is. Never any part of it.
@@ -131,7 +131,7 @@ export function rememberPrivate (texts) {
     paths.set(host, [...(paths.get(host) || []), path.join('/')])
   }
   // A part of such a path that is a key by its looks is one without its server as well.
-  const parts = [...paths.values()].flat().flatMap((path) => path.split('/')).filter((part) => /^[\w-]{12,}$/.test(part) && (/\d/.test(part) ? /[a-z]/i.test(part) : /[a-z][A-Z]/.test(part)))
+  const parts = [...paths.values()].flat().flatMap((path) => path.split('/')).filter((part) => /^[\w-]{8,}$/.test(part) && (/\d/.test(part) ? /[a-z]/i.test(part) : /[a-z][A-Z]/.test(part)) && (part.length >= 12 || !isMadeOfWords(part)))
   patterns = {
     keys: oneOf([...new Set([...[...known].filter((text) => !isAddress(text)), ...parts])].flatMap((text) => [...new Set([quoted(text), escape(JSON.stringify(text).slice(1, -1)), asForm(text)])]), 'g'),
     addresses: [...paths].map(([host, list]) => {

@@ -97,7 +97,12 @@ const isGuessed = (key, extraSecretKeys, extKey) => !!extKey && saidOf(key, extr
  * @param {string | null} extKey whose settings they are, if an extension's
  */
 function isSecretField (key, container, extraSecretKeys, extKey) {
-  return saidOf(key, extraSecretKeys, extKey) ?? (isSecretKey(key) || (!!extKey && isKeyByName(key, container)))
+  const said = saidOf(key, extraSecretKeys, extKey)
+  if (said !== undefined) return said
+  // A yes is no key, nor is a number, unless its name says that it is one: `maxTokens: 5`, `cookieConsent: true`.
+  const value = own(container, key)
+  if (extKey && (typeof value === 'boolean' || (typeof value === 'number' && !/pin|passw|pwd|code|(?:key|token)$/i.test(key)))) return false
+  return isSecretKey(key) || (!!extKey && isKeyByName(key, container))
 }
 
 /** Whether the names at this place are extensions, not settings: `gh:someone/token-tools` is no token. @param {string[]} path */
@@ -270,7 +275,7 @@ function keepOwnAddresses (out, local, extraSecretKeys, path, withServerMoved) {
     const text = typeof entry === 'string' ? entry : JSON.stringify(entry ?? '')
     return isPrivateSetting(key, entry, true) || shownName(text) !== text
   }
-  const isBuiltIn = (key) => isPrivate(key, local[key]) && isOwnDeviceAddress(out[key])
+  const isBuiltIn = (key) => isPrivate(key, own(local, key)) && isOwnDeviceAddress(own(out, key))
   // With another server beside it a private address stays behind, like the keys.
   const moved = withServerMoved || containerAddressChanged(out, local, extraSecretKeys, path, (key) => !Object.hasOwn(out, key) || isBuiltIn(key))
   for (const [key, entry] of Object.entries(local)) {
@@ -280,27 +285,31 @@ function keepOwnAddresses (out, local, extraSecretKeys, path, withServerMoved) {
   }
 }
 
+/** What a field holds, not what every object has under names like "constructor". */
+const own = (container, key) => (Object.hasOwn(container, key) ? container[key] : undefined)
+
 /** @param {(key: string) => boolean} [isKept] fields that are no change, whatever they hold */
 function containerAddressChanged (out, local, extraSecretKeys, path, isKept = () => false) {
   const extKey = extensionAt(path)
-  const comparable = (container, key) => normalizeComparableAddress(container[key], extraSecretKeys, [...path, key])
+  const comparable = (container, key) => normalizeComparableAddress(own(container, key), extraSecretKeys, [...path, key])
   const both = { ...local, ...out } // once: there can be thousands of shows in one
   for (const key of Object.keys(both)) {
+    const [here, there] = [own(local, key), own(out, key)]
     if (isSecretField(key, both, extraSecretKeys, extKey) || isKept(key)) continue
     if (extKey && Object.hasOwn(local, key) !== Object.hasOwn(out, key) && namesServer(key)) return true
-    if (extKey && !isAddressName(key) && isPlainObject(local[key]) && isPlainObject(out[key])) {
-      if (containerAddressChanged(out[key], local[key], extraSecretKeys, [...path, key])) return true
+    if (extKey && !isAddressName(key) && isPlainObject(here) && isPlainObject(there)) {
+      if (containerAddressChanged(there, here, extraSecretKeys, [...path, key])) return true
       continue
     }
     if (key === 'tls') { // not said is on
       if ((local.tls ?? true) !== (out.tls ?? true)) return true
       continue
     }
-    const isAddr = isOwnAddressName(key) || (extKey && isAddressSetting(key, local[key], out[key]))
+    const isAddr = isOwnAddressName(key) || (extKey && isAddressSetting(key, here, there))
     if (!isAddr) continue
     const inLocal = Object.hasOwn(local, key)
     const inOut = Object.hasOwn(out, key)
-    if (!inOut && isPrivateSetting(key, local[key], isGuessed(key, extraSecretKeys, extKey))) continue // left out of the backup on purpose, not changed
+    if (!inOut && isPrivateSetting(key, here, isGuessed(key, extraSecretKeys, extKey))) continue // left out of the backup on purpose, not changed
     if (inLocal && inOut) {
       if (comparable(out, key) !== comparable(local, key)) {
         return true
