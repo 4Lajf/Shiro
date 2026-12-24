@@ -1285,7 +1285,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         // Never leak private LAN/Tailscale topology to cross-origin sandboxed/null-origin pages.
         const origin = String(req?.headers?.origin || '').trim()
         const safeStatus = origin === 'null'
-          ? { ...status, tailscaleIp: null, tailscaleInterface: null, tailscaleUrl: null, lanIp: null, lanUrl: null }
+          ? { ...status, tailscaleIp: null, tailscaleInterface: null, tailscaleUrl: null, lanIp: null, lanUrl: null, upstream: { ...status.upstream, host: '' } }
           : status
         return sendJson(req, res, 200, {
           ok: true,
@@ -1542,10 +1542,11 @@ export function createEmbeddedLocalIndexServer (opts) {
             : null
           const waitFor = (ms) => {
             clearTimeout(timer)
-            timer = setTimeout(() => limit.abort(), Math.max(0, Math.min(ms, until - Date.now())))
+            timer = setTimeout(() => limit.abort(new DOMException('No answer in time', 'TimeoutError')), Math.max(0, Math.min(ms, until - Date.now())))
           }
           const from = clearings
           const asked = upstreamUrl
+          const askedAt = nowFn()
           // A server that shows its saved list and never gets done with a newer one has answered all the same.
           let shown = null
           let gotDone = false
@@ -1606,10 +1607,10 @@ export function createEmbeddedLocalIndexServer (opts) {
             } else if (upRes.status >= 500 || upRes.status === 429) {
               upstream.down(asked)
             }
-          } catch {
+          } catch (err) {
             if (gotDone) return res.end() // lost only after the list was there
             if (endWithShown()) return
-            if (!(heard && limit.signal.aborted)) upstream.down(asked) // one that is slow but at work is not down
+            if (!(heard && limit.signal.aborted)) upstream.silent(asked, err, `${id}:${ep}`, askedAt) // one that is slow but at work is not down
           } finally {
             clearTimeout(timer)
             clearTimeout(showOwn)

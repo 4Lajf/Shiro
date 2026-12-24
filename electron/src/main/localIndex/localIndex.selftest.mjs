@@ -873,6 +873,7 @@ await check('upstream-first gateway with instant local emergency outage fallback
 // —— An upstream index that answers exactly what each test tells it to ——
 const askRank = (base, path, resolution) => fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1, mediaStatus: 'RELEASING', prefs: { resolution } }) }).then((res) => res.text())
 const askRankOf = (base, episode) => fetch(`${base}/rank`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode }) }).then((res) => res.text())
+const askRankStream = (base, episode) => fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode }) }).then((res) => res.text())
 const many = (title) => ({ ...listOf(title), sections: { recommended: Array.from({ length: 12 }, (_, i) => ({ title: `${title} ${i}`, hash: String(i).padStart(40, 'a') })) } })
 async function withUpstream (reply, run, opts = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-sync-'))
@@ -1491,9 +1492,11 @@ await check('one title the server is long in finding does not leave it out for t
     await askRankOf(base, 4)
     await Promise.all([get(4), askRankOf(base, 4)])
     assert.equal(srv.getStatus().upstream.status, 'ok', 'the same one again')
-    await get(5)
+    await askRankStream(base, 4)
+    assert.equal(srv.getStatus().upstream.status, 'ok', 'nor in a live search')
+    await askRankStream(base, 5)
     assert.equal(srv.getStatus().upstream.status, 'degraded', 'another one is')
-  }, { upstreamTimeoutMs: 500 })
+  }, { upstreamTimeoutMs: 500, streamFirstMs: 300 })
 })
 
 await check('a page from the network in place of an answer does not make a known address a refused one', async () => {
@@ -1542,7 +1545,7 @@ await check('no answer anyone can ask for shows an address with a key in it', as
     srv.setUpstreamUrl('https://private.example/KEYkey12')
     for (const path of ['/health.json', '/healthz', '/site.json', '/index.json', '/latest.json', '/', '/sync/delta.ndjson?since=0', '/nothing']) {
       const text = await (await fetch(`${base}${path}`, { headers: { origin: 'null' } })).text()
-      assert.equal(text.includes('KEYkey12'), false, path)
+      assert.equal(/KEYkey12|private\.example/.test(text), false, path)
     }
     const entry = (await (await fetch(`${base}/index.json`, { headers: { origin: 'null' } })).json())[0]
     assert.deepEqual([entry.id, entry.settings[2].default], ['finder', 'https://raw.githubusercontent.com/a/b/help.json'])

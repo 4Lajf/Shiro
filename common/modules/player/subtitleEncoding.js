@@ -18,7 +18,7 @@ export function decodeSubtitleBytes (input) {
 
   // UTF-8, also with a few damaged bytes (a file cut in the middle of a letter): only those are lost then.
   const utf8 = read('utf-8')
-  const damaged = (utf8.match(/\ufffd/g) || []).length
+  const damaged = utf8.indexOf('\ufffd') !== -1
   // Neighbours in a file of Windows-1250 or ISO-8859-2 can happen to be UTF-8 too ("MĘŻCZYZNA", "Gęś…", "ć…”"), and nearly every file has
   // some that are not. So each run of bytes above 7F is looked at by itself: one that reads as Polish letters where they stand says
   // nothing, any other either is UTF-8 or is not.
@@ -64,7 +64,7 @@ export function decodeSubtitleBytes (input) {
     if (bytes[i] < 0x80) continue
     let end = i
     while (end < bytes.length && bytes[end] >= 0x80) end++
-    const text = loose.decode(bytes.subarray(i, end))
+    const text = loose.decode(bytes.subarray(i, Math.min(end, i + 3000)))
     const lost = text.split('\ufffd').length - 1
     if (isPolishRun(i, end)) {
       unsure++

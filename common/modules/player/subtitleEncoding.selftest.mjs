@@ -115,9 +115,10 @@ for (const line of ['Et træ og et knæ.', 'I læ.', 'FRØ OG TRÆ']) assert.equ
 // A damaged file with one endless run of such bytes takes no longer than reading it does.
 for (const byte of [0xb3, 0xe6, 0xd3, 0x80, 0xc5]) {
   const damagedFile = new Uint8Array(4_000_000).fill(byte)
-  const from = performance.now()
+  const from = process.cpuUsage() // the time it works, not the time that passes on a busy machine
   decodeSubtitleBytes(damagedFile)
-  assert.ok(performance.now() - from < 3000, `${byte}: ${Math.round(performance.now() - from)} ms`)
+  const { user, system } = process.cpuUsage(from)
+  assert.ok(user + system < 3_000_000, `${byte}: ${Math.round((user + system) / 1000)} ms`)
 }
 
 console.log('subtitleEncoding selftest passed')
