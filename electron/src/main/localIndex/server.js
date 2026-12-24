@@ -317,7 +317,10 @@ export function createEmbeddedLocalIndexServer (opts) {
   /** What is known of the address in use, kept over a restart. The address is a key, so only its fingerprint is written down. */
   function knownAddress () {
     const id = createHash('sha256').update(upstreamUrl).digest('hex').slice(0, 16)
-    if (deltaSyncState.address?.id !== id) deltaSyncState.address = { id, worked: false, refused: false, refusedSince: 0, downSince: 0 }
+    if (deltaSyncState.address?.id !== id) {
+      deltaSyncState.lastSyncAt = 0 // the last sync was with another address, or with another key at the same server
+      deltaSyncState.address = { id, worked: false, refused: false, refusedSince: 0, downSince: 0 }
+    }
     return deltaSyncState.address
   }
 
@@ -402,6 +405,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   const recentScheduled = new Map()
   let lastFullRecheckDiscoveryAt = 0
   const FULL_RECHECK_DISCOVERY_MS = 30 * 60_000
+  let askedAgainAt = 0 // when a server that is of no use was last asked whether it is back
   const REFUSAL_GRACE_MS = 30 * 60_000
   const OUTAGE_TAKEOVER_MS = 6 * 3600_000
   const queue = []
@@ -794,7 +798,8 @@ export function createEmbeddedLocalIndexServer (opts) {
     if (catchupRunning) return { built: 0, discovered: 0, skipped: 'already running' }
     catchupRunning = true
     catchupPending = 0
-    if (hasActiveUpstream() && autoDeltaSync) {
+    if (hasActiveUpstream() && autoDeltaSync && nowFn() - askedAgainAt >= FULL_RECHECK_DISCOVERY_MS) {
+      askedAgainAt = nowFn()
       // No use so far: ask once more before doing the server's work.
       await syncDeltaFromUpstream({ force: true }).catch(() => {})
       if (serverBringsEpisodes()) { catchupRunning = false; return { built: 0, discovered: 0, skipped: 'disabled' } }

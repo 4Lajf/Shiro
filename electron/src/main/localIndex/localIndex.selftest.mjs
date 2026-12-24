@@ -887,7 +887,7 @@ async function withUpstream (reply, run, opts = {}) {
   })
   try {
     const st = await srv.start()
-    await run({ srv, base: st.localUrl, asked, tmp })
+    await run({ srv, base: st.localUrl, asked, tmp, server: `http://127.0.0.1:${up.address().port}` })
   } finally {
     await srv.destroy()
     up.closeAllConnections?.()
@@ -1094,6 +1094,24 @@ await check('what little was found in an outage gives way to the fuller list onc
   }
 })
 
+await check('another key at the same server is tried at once, and one that is no use is not asked every few minutes', async () => {
+  later = 0
+  await withUpstream((req, res) => { if (req.url.startsWith('/private-path')) res.end(doneLine(0, false)); else { res.statusCode = 403; res.end() } }, async ({ srv, asked, server }) => {
+    assert.equal((await srv.syncDelta()).ok, true)
+    assert.equal((await srv.syncDelta()).skipped, 'fresh')
+    srv.setUpstreamUrl(`${server}/other-key`)
+    assert.equal((await srv.syncDelta()).ok, false)
+    assert.equal(srv.getStatus().upstream.status, 'refused')
+    later = 40 * 60_000
+    const before = asked.length
+    for (let i = 0; i < 5; i++) { await srv.catchupSweep(); later += 3 * 60_000 }
+    assert.equal(asked.length - before, 1)
+  }, {
+    autoCatchup: true, autoDeltaSync: true, refreshMinutes: 0, nowFn: () => Date.now() + later, buildMiss: async () => listOf('new'),
+    fetchImpl: async (url, init) => (/anilist\.co/i.test(String(url)) ? new Response(JSON.stringify({ data: { Page: { pageInfo: { hasNextPage: false }, airingSchedules: [] } } }), { headers: { 'content-type': 'application/json' } }) : fetch(url, init))
+  })
+})
+
 await check('a late answer of the old address says nothing about the new one', async () => {
   let letGo
   const held = new Promise((resolve) => { letGo = resolve })
@@ -1167,6 +1185,7 @@ await check('a server silent for hours is not waited for: this device renews its
     for (let i = 0; i < 100 && built < 2; i++) await new Promise((r) => setTimeout(r, 10))
     assert.equal(built, 2, 'the new episode and the old list')
     down = false
+    later += 31 * 60_000
     assert.equal((await srv.catchupSweep()).skipped, 'disabled', 'it answers again')
     assert.equal(srv.getStatus().upstream.status, 'ok')
   }, {

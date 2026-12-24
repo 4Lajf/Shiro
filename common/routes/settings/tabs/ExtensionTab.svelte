@@ -361,9 +361,10 @@
                 {@const configuredIdxUrl = String(settings.extensionsNew?.[key]?.settings?.[liSpec.indexSetting] || '').trim()}
                 {@const usingPairedPc = shouldUsePairedRemoteIndex(settings)}
                 {@const usingCustomServer = Boolean(configuredIdxUrl && (isExplicitExternalIndexUrl(configuredIdxUrl, li.config?.remoteIndexUrl) || (!isOwnLocalIndexUrl(configuredIdxUrl, li.port || li.config?.port || liSpec.defaultPort || 8787) && !isManagedRemoteIndexUrl(configuredIdxUrl))))}
+                {@const liRefused = li.running && !li.seedImporting && li.upstream?.status === 'refused' && !usingCustomServer && (!usingPairedPc || isOwnLocalIndexUrl(configuredIdxUrl, li.port || li.config?.port || liSpec.defaultPort || 8787))}
                 {#if liForExt || usingPairedPc}
                   {@const liPct = Math.max(0, Math.min(100, Math.round(Number($localIndexProgress?.percent) || 0)))}
-                  {@const liHasErr = !usingCustomServer && !usingPairedPc && (li.portInUse || Boolean(!li.seedReady && !li.seedImporting && li.lastError))}
+                  {@const liHasErr = liRefused || (!usingCustomServer && !usingPairedPc && (li.portInUse || Boolean(!li.seedReady && !li.seedImporting && li.lastError)))}
                   <div class='local-index-bar'>
                     <div class='local-index-main'>
                       {#if liHasErr}
@@ -372,12 +373,12 @@
                       <span class='local-index-text'>
                         {#if usingCustomServer}
                           <span class='local-index-primary'>Search index</span> · external ({addressHost(configuredIdxUrl)})
+                        {:else if liRefused}
+                          <span class='local-index-primary'>Search index</span> · {li.upstream.host} no longer accepts this address
                         {:else if usingPairedPc}
                           <span class='local-index-primary'>Search index</span> · {$remoteHostIndexUrl ? ($remoteServerLabel || 'Shiru PC') : `${$remoteServerLabel || 'Shiru PC'} offline`}
                         {:else if li.seedImporting}
                           <span class='local-index-primary'>{$localIndexProgress?.message || 'Downloading search index'}</span>{#if liPct > 0} · {liPct}%{/if}
-                        {:else if li.running && li.upstream?.status === 'refused'}
-                          <span class='local-index-primary'>Search index</span> · {li.upstream.host} no longer accepts this address
                         {:else if li.running && li.seedReady}
                           <span class='local-index-primary'>Search index</span> · {Number(li.seedEpisodes || 0).toLocaleString()} episodes
                         {:else if li.running}
@@ -402,7 +403,7 @@
                       {/if}
                     </div>
                     <div class='local-index-actions'>
-                      {#if liHasErr && !li.seedImporting}
+                      {#if liHasErr && !liRefused && !li.seedImporting}
                         <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm local-index-btn' use:click={() => retryLocalIndexDownload()}>
                           <span>Retry</span>
                         </button>
