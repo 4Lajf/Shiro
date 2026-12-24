@@ -83,7 +83,7 @@ const extSecretKeys = collectExtensionSecretKeys({
   ext1: { settings: [{ key: 'privateCode', secret: true }, { key: 'publicFlag', secret: false }] }
 })
 assert.equal(extSecretKeys.get('ext1')?.get('privateCode'), true)
-assert.equal(extSecretKeys.get('ext1')?.has('publicFlag'), false)
+assert.equal(extSecretKeys.get('ext1')?.get('publicFlag'), false)
 const withUrlSecret = {
   rssFeedsNew: [['Show', 'https://tracker.example/rss?passkey=SECRET-passkey-123&cat=1']],
   extensionsNew: {
@@ -460,6 +460,13 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.deepEqual(missingKeys(keepLocalSecrets(backup, whole), keysLeftOut), { extensions: [], usenet: false })
   assert.deepEqual(makeBackup({ theme: 'dark' }), { theme: 'dark' })
   for (const odd of [undefined, 'x', { extensions: [null, 'gone'] }]) assert.deepEqual(missingKeys(backup, odd), { extensions: [], usenet: false })
+  // What an extension says is no key is none, whatever it looks like; without a word it is kept out, to be safe.
+  const profile = { extensionsNew: { finder: { settings: { profile: '550e8400-e29b-41d4-a716-446655440000', titleKey: 'anime2026season4', apiKey: 'PLAIN-1' } } } }
+  const words = collectExtensionSecretKeys({ finder: { settings: [{ key: 'profile', type: 'text', secret: false }, { key: 'titleKey', type: 'text', secret: false }, { key: 'apiKey', type: 'text' }] } })
+  const { profile: id, titleKey } = profile.extensionsNew.finder.settings
+  assert.deepEqual(makeBackup(profile, words), { extensionsNew: { finder: { settings: { profile: id, titleKey } } }, keysLeftOut: { extensions: ['finder'], usenet: false } })
+  assert.deepEqual(privateTexts(profile, words), ['PLAIN-1'])
+  assert.deepEqual(makeBackup(profile).extensionsNew.finder.settings, {})
   // Whatever a backup does not name stays as it is here, also what was taken for a key when it was made. (Not beside another server.)
   const of = (settings) => ({ extensionsNew: { finder: { settings } } })
   const hadKey = withoutSecrets(of({ filter: 'q8Jd3kLm9Xz2Vb7N', url: 'https://one.example' }))

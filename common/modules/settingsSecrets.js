@@ -52,8 +52,8 @@ function scrubUrlText (text, queryReplacement) {
 }
 
 /**
- * What extensions say of their own settings in their manifests: true for a field with `secret: true`, false for one that is a choice
- * (a list, a switch), which is no key whatever it is called. Of the others there is nothing here, they are told by their name and value.
+ * What extensions say of their own settings in their manifests: true for a field with `secret: true`, false for one with
+ * `secret: false` and for a choice (a list, a switch), which is no key whatever it is called. Of the others there is nothing here, they are told by their name and value.
  * @param {Record<string, any> | null | undefined} manifest
  * @returns {Map<string, Map<string, boolean>>}
  */
@@ -66,7 +66,7 @@ export function collectExtensionSecretKeys (manifest) {
     for (const field of ext.settings) {
       if (typeof field?.key !== 'string' || !field.key) continue
       if (field.secret) said.set(field.key.slice(0, 100), true)
-      else if (/^(?:toggle|dropdown|multiselect)$/.test(field.type)) said.set(field.key.slice(0, 100), false)
+      else if (field.secret === false || /^(?:toggle|dropdown|multiselect)$/.test(field.type)) said.set(field.key.slice(0, 100), false)
     }
     if (said.size) map.set(extKey, said)
   }
@@ -85,6 +85,9 @@ const isKeyByName = (key, container) => {
   const value = container[key]
   return KEY_NAME.test(key) && (typeof value === 'string' || (!!value && typeof value === 'object')) && !(/^key$/i.test(key) && Object.hasOwn(container, 'value'))
 }
+
+/** Whether what a field of an extension holds is looked at for keys: not when the extension says that it holds none. */
+const isGuessed = (key, extraSecretKeys, extKey) => !!extKey && saidOf(key, extraSecretKeys, extKey) !== false
 
 /**
  * Whether a field holds a password or key: because its extension says so, or by its name.
@@ -140,7 +143,7 @@ function copy (value, onSecret, onText, extraSecretKeys = null, showName = null,
       for (let n = 2; showName && Object.hasOwn(out, name); n++) name = `${shown} (${n})`
       if (showName) out[name] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
     } else if (!isExtension && isSecretField(key, value, extraSecretKeys, extKey)) onSecret(out, key, entry, false)
-    else if (!(path.length === 0 && key === 'customCSS') && isPrivateSetting(key, showName ? entry : withoutGistId(entry), !!extKey)) onSecret(out, key, entry, true)
+    else if (!(path.length === 0 && key === 'customCSS') && isPrivateSetting(key, showName ? entry : withoutGistId(entry), isGuessed(key, extraSecretKeys, extKey))) onSecret(out, key, entry, true)
     else out[key] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
   }
   return out
@@ -267,7 +270,7 @@ function containerAddressChanged (out, local, extraSecretKeys, path, isKept = ()
     if (!isAddr) continue
     const inLocal = Object.hasOwn(local, key)
     const inOut = Object.hasOwn(out, key)
-    if (!inOut && isPrivateSetting(key, local[key], !!extKey)) continue // left out of the backup on purpose, not changed
+    if (!inOut && isPrivateSetting(key, local[key], isGuessed(key, extraSecretKeys, extKey))) continue // left out of the backup on purpose, not changed
     if (inLocal && inOut) {
       if (comparable(out, key) !== comparable(local, key)) {
         return true
@@ -290,7 +293,7 @@ function hasAnySecret (obj, extraSecretKeys = null, path = []) {
   for (const [key, entry] of Object.entries(obj)) {
     if (!isExtensionList(path) && isSecretField(key, obj, extraSecretKeys, extKey)) {
       if (isSet(entry)) return true
-    } else if (isPrivateSetting(key, entry, !!extKey)) {
+    } else if (isPrivateSetting(key, entry, isGuessed(key, extraSecretKeys, extKey))) {
       return true
     } else if (isPlainObject(entry) && hasAnySecret(entry, extraSecretKeys, [...path, key])) {
       return true
@@ -339,7 +342,7 @@ function restore (out, local, extraSecretKeys = null, path = [], withServerMoved
       if (!Object.hasOwn(out, key)) out[key] = structuredClone(entry)
     } else if (!isExtensionList(path) && isSecretField(key, local, extraSecretKeys, extKey)) {
       if (!addrChanged) out[key] = entry
-    } else if (isPrivateSetting(key, entry, !!extKey)) {
+    } else if (isPrivateSetting(key, entry, isGuessed(key, extraSecretKeys, extKey))) {
       if (!addrChanged && !Object.hasOwn(out, key)) out[key] = structuredClone(entry)
     } else if (extKey && !addrChanged && !Object.hasOwn(out, key)) {
       out[key] = structuredClone(entry) // the backup says nothing of it: it was not there yet, or was taken for a key
@@ -392,7 +395,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
   const walk = (value, path, key = '') => {
     if (typeof value === 'string') {
       if (isPrivateAddress(key, value) || hasOddPart(value)) addAddress(value)
-      if (extensionAt(path)) for (const one of keysByLooks(value)) add(one)
+      if (isGuessed(path.at(-1), extraSecretKeys, extensionAt(path))) for (const one of keysByLooks(value)) add(one)
       if (/^\s*https?:\/\//i.test(value)) for (const one of oddValues(value)) add(one)
     } else if (Array.isArray(value)) {
       if (extensionAt(path) && isSecretPair(value)) addAll(value[1])
@@ -448,7 +451,7 @@ function keysIn (value, extraSecretKeys, extKey) {
   if (typeof value === 'string') return scrubUrlText(value, '') === value ? [] : [value]
   if (Array.isArray(value)) return value.flatMap((entry) => keysIn(entry, extraSecretKeys, extKey))
   if (!isPlainObject(value)) return []
-  return Object.entries(value).flatMap(([key, entry]) => (isSecretField(key, value, extraSecretKeys, extKey) || isPrivateSetting(key, entry, !!extKey)
+  return Object.entries(value).flatMap(([key, entry]) => (isSecretField(key, value, extraSecretKeys, extKey) || isPrivateSetting(key, entry, isGuessed(key, extraSecretKeys, extKey))
     ? (isSet(entry) ? [`${key}: ${JSON.stringify(entry)}`] : [])
     : keysIn(entry, extraSecretKeys, extKey)))
 }
