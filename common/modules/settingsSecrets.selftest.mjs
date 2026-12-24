@@ -455,16 +455,19 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   // A backup says where keys are missing, for a device that never had them; nothing of the keys themselves.
   const whole = { theme: 'dark', seasonal: { usenet: { host: 'news.example', pass: 'PLAIN-news' } }, extensionsNew: { finder: { settings: { apiKey: 'PLAIN-1', mode: 'fast' } }, plain: { settings: { mode: 'slow' } } } }
   const { keysLeftOut, ...backup } = JSON.parse(JSON.stringify(makeBackup(whole)))
-  assert.deepEqual([backup, keysLeftOut], [withoutSecrets(whole), { extensions: ['finder'], usenet: true }])
-  assert.deepEqual(missingKeys(keepLocalSecrets(backup, {}), keysLeftOut), { extensions: ['finder'], usenet: true })
-  assert.deepEqual(missingKeys(keepLocalSecrets(backup, whole), keysLeftOut), { extensions: [], usenet: false })
-  assert.deepEqual(makeBackup({ theme: 'dark' }), { theme: 'dark' })
-  for (const odd of [undefined, 'x', { extensions: [null, 'gone'] }]) assert.deepEqual(missingKeys(backup, odd), { extensions: [], usenet: false })
+  assert.deepEqual([backup, keysLeftOut], [withoutSecrets(whole), { extensions: ['finder'], usenet: true, app: [] }])
+  assert.deepEqual(missingKeys(keepLocalSecrets(backup, {}), keysLeftOut), { extensions: ['finder'], usenet: true, app: [] })
+  assert.deepEqual(missingKeys(keepLocalSecrets(backup, whole), keysLeftOut), { extensions: [], usenet: false, app: [] })
+  assert.deepEqual(makeBackup({ theme: 'dark', torboxApiKey: '', syncplayServerPasswords: {} }), { theme: 'dark' })
+  const app = makeBackup({ theme: 'dark', torboxApiKey: 'PLAIN-1', syncplayServerPasswords: { host: 'PLAIN-2' }, jimakuApiKey: '' })
+  assert.deepEqual([JSON.stringify(app).includes('PLAIN'), app.keysLeftOut.app], [false, ['torboxApiKey', 'syncplayServerPasswords']])
+  assert.deepEqual(missingKeys({ theme: 'dark', torboxApiKey: 'OWN' }, app.keysLeftOut).app, ['syncplayServerPasswords'])
+  for (const odd of [undefined, 'x', { extensions: [null, 'gone'] }]) assert.deepEqual(missingKeys(backup, odd), { extensions: [], usenet: false, app: [] })
   // What an extension says is no key is none, whatever it looks like; without a word it is kept out, to be safe.
   const profile = { extensionsNew: { finder: { settings: { profile: '550e8400-e29b-41d4-a716-446655440000', titleKey: 'anime2026season4', apiKey: 'PLAIN-1' } } } }
   const words = collectExtensionSecretKeys({ finder: { settings: [{ key: 'profile', type: 'text', secret: false }, { key: 'titleKey', type: 'text', secret: false }, { key: 'apiKey', type: 'text' }] } })
   const { profile: id, titleKey } = profile.extensionsNew.finder.settings
-  assert.deepEqual(makeBackup(profile, words), { extensionsNew: { finder: { settings: { profile: id, titleKey } } }, keysLeftOut: { extensions: ['finder'], usenet: false } })
+  assert.deepEqual(makeBackup(profile, words), { extensionsNew: { finder: { settings: { profile: id, titleKey } } }, keysLeftOut: { extensions: ['finder'], usenet: false, app: [] } })
   assert.deepEqual(privateTexts(profile, words), ['PLAIN-1'])
   assert.deepEqual(makeBackup(profile).extensionsNew.finder.settings, {})
   // Whatever a backup does not name stays as it is here, also what was taken for a key when it was made. (Not beside another server.)
@@ -472,6 +475,8 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   const hadKey = withoutSecrets(of({ filter: 'q8Jd3kLm9Xz2Vb7N', url: 'https://one.example' }))
   assert.deepEqual(keepLocalSecrets(hadKey, of({ filter: 'AV1', url: 'https://one.example', added: 5 })), of({ filter: 'AV1', url: 'https://one.example', added: 5 }))
   assert.deepEqual(keepLocalSecrets(of({ url: 'https://two.example' }), of({ filter: 'AV1', url: 'https://one.example' })), of({ url: 'https://two.example' }))
+  rememberPrivate(['https://[fd7a:115c:a1e0::1]:8787/myshortkey', 'https://[fd7a::2]/othershort'])
+  for (const url of ['http://[fd7a:115c:a1e0::1]:8787/myshortkey/rank', 'https://[fd7a::2]/othershort/rank']) for (const line of [url, encodeURIComponent(url), encodeURIComponent(encodeURIComponent(url))]) assert.equal(/short/.test(hideTokens(line)), false, line)
   // The key of such an address by itself, without the server beside it. Words of a path are no key.
   rememberPrivate(['https://alone.example/k3Yq8Zt1WmP0aB7cD4eF/anime-extensions', 'https://alone.example/abcdefghIJKLMNOPqrst'])
   for (const line of ['GET /k3Yq8Zt1WmP0aB7cD4eF/rank/stream 502', 'got k3Yq8Zt1WmP0aB7cD4eF', JSON.stringify({ hostname: 'x', path: '/k3Yq8Zt1WmP0aB7cD4eF/rank' }), 'GET /abcdefghIJKLMNOPqrst/rank']) assert.ok(!/k3Yq8|IJKLM/.test(hideTokens(line)), line)

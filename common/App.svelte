@@ -87,9 +87,10 @@
   onMount(() => {
     const lost = takeLostKeys()
     // They stay until they are read: on a TV another message can stand in front of them.
-    const say = (title, where) => setTimeout(() => toast.warning(title, { description: `Passwords and keys are not carried over by a backup. Enter them again in Settings, ${where}.`, duration: Infinity, action: { label: 'OK', onClick: () => {} } }), 1500)
-    if (lost.extensions.length) say(lost.extensions.length === 1 ? `${lost.extensions[0]} needs its key again` : `Need their keys again: ${lost.extensions.join(', ')}`, 'Extensions')
-    if (lost.usenet) say('Usenet needs its sign-in again', 'Seasonal')
+    const say = (title, where) => setTimeout(() => toast.warning(title, { description: `Passwords and keys are not carried over by a backup. Enter them again in Settings${where}.`, duration: Infinity, action: { label: 'OK', onClick: () => {} } }), 1500)
+    if (lost.extensions.length) say(lost.extensions.length === 1 ? `${lost.extensions[0]} needs its key again` : `Need their keys again: ${lost.extensions.join(', ')}`, ', Extensions')
+    if (lost.usenet) say('Usenet needs its sign-in again', ', Seasonal')
+    if (lost.app.length) say(lost.app.length === 1 ? `${lost.app[0]} needs its key again` : `Need their keys again: ${lost.app.join(', ')}`, '')
     initPhoneLayoutSync()
     enableHistory()
     COMMON.windowReady()

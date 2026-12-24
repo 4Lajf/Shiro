@@ -179,12 +179,12 @@ export function withoutSecrets (settings, extraSecretKeys = null) {
 export function makeBackup (settings, extraSecretKeys = null) {
   const extensions = Object.entries(settings?.extensionsNew || {}).filter(([name, entry]) => keysIn(entry?.settings, extraSecretKeys, name).length).map(([name]) => name)
   const backup = withoutSecrets(settings, extraSecretKeys)
-  const keysLeftOut = { extensions: extensions.filter((name) => Object.hasOwn(backup.extensionsNew || {}, name)), usenet: keysIn(settings?.seasonal?.usenet, null, null).length > 0 }
-  return keysLeftOut.extensions.length || keysLeftOut.usenet ? { ...backup, keysLeftOut } : backup
+  const keysLeftOut = { extensions: extensions.filter((name) => Object.hasOwn(backup.extensionsNew || {}, name)), usenet: keysIn(settings?.seasonal?.usenet, null, null).length > 0, app: Object.keys(settings || {}).filter((key) => isSecretKey(key) && isSet(settings[key])) }
+  return keysLeftOut.extensions.length || keysLeftOut.usenet || keysLeftOut.app.length ? { ...backup, keysLeftOut } : backup
 }
 
 /**
- * Which extensions, and whether Usenet, had keys when the backup was made and have none now that it is loaded.
+ * Which extensions, whether Usenet, and which settings of the app itself had keys when the backup was made and have none now that it is loaded.
  * @param {any} merged
  * @param {any} keysLeftOut what the backup says of it, if anything
  */
@@ -192,7 +192,8 @@ export function missingKeys (merged, keysLeftOut, extraSecretKeys = null) {
   const names = Array.isArray(keysLeftOut?.extensions) ? keysLeftOut.extensions.filter((name) => typeof name === 'string') : []
   return {
     extensions: names.filter((name) => Object.hasOwn(merged?.extensionsNew || {}, name) && !keysIn(merged.extensionsNew[name]?.settings, extraSecretKeys, name).length),
-    usenet: keysLeftOut?.usenet === true && !keysIn(merged?.seasonal?.usenet, null, null).length
+    usenet: keysLeftOut?.usenet === true && !keysIn(merged?.seasonal?.usenet, null, null).length,
+    app: Array.isArray(keysLeftOut?.app) ? keysLeftOut.app.filter((key) => typeof key === 'string' && isSecretKey(key) && !isSet(merged?.[key])) : []
   }
 }
 
