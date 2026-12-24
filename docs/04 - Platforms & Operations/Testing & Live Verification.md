@@ -2,14 +2,14 @@
 title: "Testing & Live Verification"
 chapter: "04 - Platforms & Operations"
 status: active
-updated: "2026-12-23"
+updated: "2026-12-24"
 ---
 
 > [[Shiru Wiki]] › **Platforms & Operations** › Testing & Live Verification
 
 # Shiru Testing & Live Verification Matrix
 
-> **Last updated:** 2026-12-23 (local Warsaw time)
+> **Last updated:** 2026-12-24 (local Warsaw time)
 > **Scope:** Concise current verification status across **PC (Windows Electron + `libmpv`)**, **Physical Phone (POCO X6 Pro)**, **Physical Android TV (Xiaomi MiTV)**, and automated suites. Detailed Dec 17-18 per-suite run logs are archived in [[Hardware Verification Log 2026-12]].
 
 ---
