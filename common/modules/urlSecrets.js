@@ -30,10 +30,12 @@ const HOST_KEY = /((?:\/|%(?:25)*2F)remote(?:\\?\/|%(?:25)*2F)v1(?:\\?\/|%(?:25)
  * A key in the query of an address, whatever the site calls it (`apikey`, `authkey`, `torrent_pass`, `rsskey`, `access_token`),
  * also inside an encoded address.
  */
+/** An apostrophe inside a value (addresses may hold one as it is), not the one that closes the text the address stands in. */
+export const INNER_QUOTE = "'(?=[\\w%.(!*~-])"
 const NAMED_KEY = '(?:api|auth|rss|access|private|user|torrent|feed|session|download|client|app|security|site)'
-const KEY_NAME = `(?:[\\w.-]{0,64}(?:passkey|passwd|password|token|secret|auth|code_verifier|${NAMED_KEY}[_.-]?key)|(?:[\\w.-]{0,64}[_.-])?(?:pass|key)|(?:[\\w.-]{0,64}[_.-])?(?:sig(?:nature)?|credential|passphrase|session|sid)|(?:(?:[\\w.-]{0,64}[_.-])?(?:auth|authorization|access|device|user|invite|login|verification|pair(?:ing)?)[_.-]?)?code)`
+const KEY_NAME = `(?:[\\w.-]{0,64}(?:passkey|passwd|password|pwd|authorization|cookie|token|secret|auth|code_verifier|${NAMED_KEY}[_.-]?key)|(?:[\\w.-]{0,64}[_.-])?(?:pass|key)|(?:[\\w.-]{0,64}[_.-])?(?:sig(?:nature)?|credential|passphrase|session|sid)|(?:(?:[\\w.-]{0,64}[_.-])?(?:auth|authorization|access|device|user|invite|login|verification|pair(?:ing)?)[_.-]?)?code)`
 // A plain value goes on to the next "&", with any "%26" in it. An encoded one ends at an "&" encoded as many times as itself.
-const QUERY_SECRET = new RegExp(`([?&#]${KEY_NAME}(?:=|%3D))[^&#\\s"'<>]+|(%(?<deep>(?:25)*)(?:3F|26|23)${KEY_NAME}%\\k<deep>3D)(?:(?!%\\k<deep>26)[^&#\\s"'<>])+`, 'gi')
+const QUERY_SECRET = new RegExp(`([?&#]${KEY_NAME}(?:=|%3D))(?:[^&#\\s"'<>]|${INNER_QUOTE})+|(%(?<deep>(?:25)*)(?:3F|26|23)${KEY_NAME}%\\k<deep>3D)(?:(?!%\\k<deep>26)(?:[^&#\\s"'<>]|${INNER_QUOTE}))+`, 'gi')
 
 // A site can call its key anything (Newznab feeds: `r=`), so a value that looks like one counts whatever its name, unless that name
 // says it is something to look for.

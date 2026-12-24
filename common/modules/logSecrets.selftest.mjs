@@ -222,7 +222,7 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
   const [oneOfMany, inMap] = hideTokensInMessage({ data: [many, { serverPasswords: new Map([['host', 'PLAIN']]), tokens: new Set(['PLAIN']) }] }).data
   assert.equal(oneOfMany.errors[0].message.includes(key), false)
   assert.equal(inspect(inMap).includes('PLAIN'), false)
-  for (const header of ['Authorization: OAuth oauth_consumer_key="PLAIN", oauth_token="PLAIN"', 'Authorization: AWS4-HMAC-SHA256 Credential=PLAIN, Signature=PLAIN', "Cookie: session=PLAIN; note='PLAIN'", '{"x-custom-auth": "pre\'PLAIN"}', '{"pwd":"PLAIN","accessKey":"PLAIN","privateKey":"PLAIN","auth":"PLAIN","pin":"PLAIN"}', 'socks5://me:PLAIN@proxy.example:1080', 'X-Emby-Authorization: MediaBrowser Client="a", Token="PLAIN"', 'apiKey: PLAINvalue1', 'password: PLAIN', 'secret = PLAIN{x}', 'userPassword: a(PLAIN)b', 'pin: PLAIN', 'Api-Key: PLAIN', 'apiKey = PLAINvalue1', 'apiKey="PLAIN"', '{"code_verifier":"PLAIN"}', 'pwd=PLAIN&a=1', 'access_key=PLAIN&a=1', 'x-api-key="PLAIN"', 'authorization="Basic PLAIN"', 'Set-Cookie: "session"=PLAIN; Path=/', 'Authorization: "Basic" PLAIN', 'X-Api-Key: \\PLAIN', 'my_pass%3DPLAIN', 'password%3DPLAIN', 'a%26passwd%3DPLAIN', 'password=a(PLAIN)b', 'password=(PLAIN', 'token=a{PLAIN', 'X-Custom-Secret: PLAIN', 'https://hooks.example.org/PLAINa8Kd93jfQ2xLm0Z/x', 'nntps://me:PLAIN@news.example']) {
+  for (const header of ['Authorization: OAuth oauth_consumer_key="PLAIN", oauth_token="PLAIN"', 'Authorization: AWS4-HMAC-SHA256 Credential=PLAIN, Signature=PLAIN', "Cookie: session=PLAIN; note='PLAIN'", '{"x-custom-auth": "pre\'PLAIN"}', '{"pwd":"PLAIN","accessKey":"PLAIN","privateKey":"PLAIN","auth":"PLAIN","pin":"PLAIN"}', 'socks5://me:PLAIN@proxy.example:1080', 'X-Emby-Authorization: MediaBrowser Client="a", Token="PLAIN"', 'apiKey: PLAINvalue1', 'password: PLAIN', 'secret = PLAIN{x}', 'userPassword: a(PLAIN)b', 'pin: PLAIN', 'Api-Key: PLAIN', 'apiKey = PLAINvalue1', 'apiKey="PLAIN"', '{"code_verifier":"PLAIN"}', 'pwd=PLAIN&a=1', 'access_key=PLAIN&a=1', 'x-api-key="PLAIN"', 'authorization="Basic PLAIN"', 'Set-Cookie: "session"=PLAIN; Path=/', 'Authorization: "Basic" PLAIN', 'X-Api-Key: \\PLAIN', 'my_pass%3DPLAIN', "https://t.example/a?token=PLAIN'PLAIN&z=1", 'https://t.example/a?pwd=PLAIN', '{ auth: `PLAIN\'"PLAIN`, a: 1 }', '{ tokens: [ `PLAIN\'"`, \'PLAIN\' ] }', 'password%3DPLAIN', 'a%26passwd%3DPLAIN', 'password=a(PLAIN)b', 'password=(PLAIN', 'token=a{PLAIN', 'X-Custom-Secret: PLAIN', 'https://hooks.example.org/PLAINa8Kd93jfQ2xLm0Z/x', 'nntps://me:PLAIN@news.example']) {
     const shown = hideTokens(`GET /\n${header}\nAccept: kept`)
     assert.ok(!shown.includes('PLAIN') && shown.endsWith('\nAccept: kept'), shown)
   }
@@ -290,6 +290,26 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
     'https://example.org/re-zero-kara-hajimeru-isekai-seikatsu-3rd-season-part-2/watch',
     `https://cache.example/torrent/${'a1b2c3d4e5'.repeat(4)}`
   ]) assert.equal(hideTokens(line), line)
+})
+
+ok('no secret shows in any way of writing it, whatever signs are in it, and what stands beside it stays', () => {
+  let seed = 11 // the same tries every run
+  const rnd = (k) => (seed = (seed * 48271) % 2147483647) % k
+  const pick = (list) => list[rnd(list.length)]
+  const names = ['token', 'apiKey', 'api_key', 'password', 'userPassword', 'passwd', 'pass', 'secret', 'access_token', 'authkey', 'rsskey', 'torrent_pass', 'passkey', 'code_verifier', 'pwd', 'auth', 'private_key']
+  const signs = ['"', "'", '`', '\\', '{', '}', '[', ']', '(', ')', ',', ':', '=', '&', '%', '#', '@', '/', ' ', 'é', '+', '.', '-', ';', '\n']
+  const value = (without = '') => Array.from({ length: rnd(6) }, () => pick(signs)).filter((sign) => !without.includes(sign)).reduce((text, sign) => `${text}${sign}PLAIN`, 'PLAIN')
+  for (let i = 0; i < 1500; i++) {
+    const name = pick(names)
+    const one = { a: 1, [name]: value(), z: 'KEPT' }
+    const list = { [`${name}s`]: { h: value(), i: [value()] }, z: 'KEPT' }
+    const url = `https://t.example/a?b=1&${name}=${encodeURIComponent(value())}&z=KEPT`
+    for (const text of [JSON.stringify(one), JSON.stringify(JSON.stringify(one)), inspect(one), url, encodeURIComponent(url), `run ${name}=${value(' \n"\'&;,(){}[]\\`')}\nKEPT`, ...(/^(auth|pass)$/.test(name) ? [] : [JSON.stringify(list), inspect(list)])]) {
+      const shown = hideTokens(text)
+      assert.ok(!shown.includes('PLAIN') && shown.includes('KEPT'), `${text}\n-> ${shown}`)
+    }
+    assert.equal(inspect(hideTokensInMessage({ data: [one, list] }).data, { depth: 9 }).includes('PLAIN'), /^(auth|pass)$/.test(name), name) // "auths" and "passs" are no such names
+  }
 })
 
 console.log(`logSecrets selftest: ${passed} passed`)
