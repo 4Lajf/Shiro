@@ -577,39 +577,54 @@ export function createEmbeddedLocalIndexServer (opts) {
 
   const countReleases = (payload) => Object.entries(payload?.sections || {}).reduce((sum, [name, list]) => sum + (name !== 'raw' && Array.isArray(list) ? list.length : 0), 0)
 
+  /** A list as it is sent, without saving it. */
+  function unsaved (id, ep, payload) {
+    const json = JSON.stringify({ ...payload, anilistId: id, episode: ep })
+    return { json, gz: zlib.gzipSync(Buffer.from(json, 'utf8')), builtAt: new Date(Date.parse(String(payload?.builtAt || '')) || nowFn()).toISOString(), kept: true }
+  }
+
+  /** The resolution a list is sorted for. One that does not say is for 1080p, or for whoever did not ask for any. */
+  const resolutionOf = (value) => String(value || '').replace(/p$/i, '').trim() || '1080'
+
+  /** Counts how often everything was cleared: an answer to a question from before is not saved any more. */
+  let clearings = 0
+
   /**
    * Saves a list from the server, unless this device built a newer one while the server was away: then that one is given back. What
-   * could be found here in an outage can be little or nothing, so a newer list with fewer releases does not count as better. Lists are
-   * built here for 1080p: whoever asked for another resolution gets the server's answer, only what is saved stays.
+   * could be found here in an outage can be little or nothing, so a newer list with fewer releases does not count as better. There
+   * is one saved list for an episode: a list for another resolution than the one asked for is never given back, and one for 1080p
+   * is not replaced by another either while it is the newer one.
    */
-  function keepNewer (id, ep, payload, resolution = '') {
+  function keepNewer (id, ep, payload, { resolution = '', asked = clearings } = {}) {
+    if (asked !== clearings) return unsaved(id, ep, payload)
     const own = fs.existsSync(rankFilePath(id, ep)) ? readCached(id, ep) : null
     const theirs = payload?.undated ? NaN : Date.parse(String(payload?.builtAt || ''))
+    const wanted = resolutionOf(resolution)
     if (own) {
       const list = JSON.parse(own.json)
       // One without a date says nothing about its age: it only takes the place of another such, and any list takes its place.
       const isNewer = !list.undated && (!theirs || Date.parse(own.builtAt) > Math.min(theirs, nowFn()))
       if (isNewer && countReleases(list) >= countReleases(payload)) {
-        if (/^(?:1080p?)?$/i.test(String(resolution || '').trim())) return { ...own, kept: true }
-        const json = JSON.stringify({ ...payload, anilistId: id, episode: ep })
-        return { json, gz: zlib.gzipSync(Buffer.from(json, 'utf8')), builtAt: new Date(theirs || nowFn()).toISOString(), kept: true }
+        if (resolutionOf(list.resolution) === wanted) return { ...own, kept: true }
+        if (wanted !== '1080') return unsaved(id, ep, payload)
       }
     }
-    return writeCached(id, ep, payload, { fromUpstream: true })
+    return writeCached(id, ep, payload, { fromUpstream: true, resolution })
   }
 
   /**
    * @param {{ fromUpstream?: boolean }} [o] `fromUpstream`: the list was built elsewhere, so it keeps the time it was built
    *   there. Stamping it with the download time made week-old lists count as fresh once the upstream was gone.
    */
-  function writeCached (id, ep, payload, { fromUpstream = false } = {}) {
+  function writeCached (id, ep, payload, { fromUpstream = false, resolution = '' } = {}) {
     const upstreamBuiltMs = fromUpstream ? Date.parse(String(payload?.builtAt || '')) : NaN
     const wrapped = {
       ...payload,
       anilistId: id,
       episode: ep,
       builtAt: new Date(upstreamBuiltMs > 0 ? Math.min(upstreamBuiltMs, nowFn()) : nowFn()).toISOString(),
-      ...(fromUpstream && !(upstreamBuiltMs > 0) ? { undated: true } : {})
+      ...(fromUpstream && !(upstreamBuiltMs > 0) ? { undated: true } : {}),
+      ...(resolutionOf(resolution) !== '1080' ? { resolution: resolutionOf(resolution) } : {})
     }
     const json = JSON.stringify(wrapped)
     const gz = zlib.gzipSync(Buffer.from(json, 'utf8'))
@@ -692,6 +707,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       }
     }
 
+    const asked = clearings
     const job = (async () => {
       notify('progress', { progress: 0.06, stage: 'Loading episode info…' })
       const m = media || await resolveMedia(id)
@@ -706,7 +722,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         onPartial: (list) => notify('partial', list)
       })
       if (!payload || !payload.sections) return null
-      return writeCached(id, ep, payload)
+      return asked === clearings ? writeCached(id, ep, payload, { resolution }) : unsaved(id, ep, payload)
     })().finally(() => {
       inflight.delete(key)
       inflightSubs.delete(key)
@@ -981,6 +997,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     if (!hasActiveUpstream()) return { ok: false, skipped: true }
     if (nowFn() < upstreamDownUntil) return { ok: false, degraded: true }
     const asked = upstreamUrl
+    const from = clearings
     const params = new URLSearchParams()
     if (cachedOnly) params.set('cachedOnly', '1')
     if (status) params.set('status', status)
@@ -996,7 +1013,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         const body = await res.json()
         if (body && body.sections && typeof body.sections === 'object') {
           markUpstreamOk(asked)
-          const saved = keepNewer(id, ep, body, resolution)
+          const saved = keepNewer(id, ep, body, { resolution, asked: from })
           return {
             ok: true,
             entry: { ...saved, cacheSource: 'upstream' },
@@ -1024,6 +1041,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     if (!hasActiveUpstream()) return { ok: false, skipped: true }
     if (nowFn() < upstreamDownUntil) return { ok: false, degraded: true }
     const asked = upstreamUrl
+    const from = clearings
     const timeoutMs = hasLocalFallback ? upstreamTimeoutMs : Math.max(upstreamTimeoutMs, 20_000)
     try {
       const res = await fetchImpl(`${asked}/rank`, {
@@ -1037,7 +1055,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         const body = await res.json()
         if (body && body.sections && typeof body.sections === 'object') {
           markUpstreamOk(asked)
-          const saved = keepNewer(id, ep, body, resolution)
+          const saved = keepNewer(id, ep, body, { resolution, asked: from })
           return { ok: true, entry: { ...saved, cacheSource: 'upstream' } }
         }
         return { ok: false, miss: true }
@@ -1100,7 +1118,11 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (dropped()) return { skipped: 'stopped', synced }
         answered = res.status < 500 && res.status !== 429
         if (!res.ok || isRefusedAddress(res)) {
-          if (isRefusedAddress(res)) {
+          // Where lists have just been answered, a bare 404 can also mean a server that knows no sync: a list tells the two apart.
+          const noSync = res.status === 404 && isRefusedAddress(res) && upstreamStatus === 'ok' &&
+            !isRefusedAddress(await fetchImpl(`${asked}/anime/anilist/1/1.rank.json?cachedOnly=1`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(upstreamTimeoutMs) }))
+          if (dropped()) return { skipped: 'stopped', synced }
+          if (isRefusedAddress(res) && !noSync) {
             markUpstreamRefused(asked)
             throw new Error(upstreamStatus === 'refused' ? 'The index server did not accept this address' : `Upstream delta HTTP ${res.status}`)
           }
@@ -1529,6 +1551,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (hasActiveUpstream() && nowFn() >= upstreamDownUntil) {
           const localForTimeout = readCached(id, ep, resolution)
           const streamTimeoutMs = localForTimeout ? Math.max(upstreamTimeoutMs, 4500) : 45_000
+          const from = clearings
           const asked = upstreamUrl
           try {
             const upRes = await fetchImpl(`${asked}/rank/stream`, {
@@ -1556,7 +1579,7 @@ export function createEmbeddedLocalIndexServer (opts) {
                     const msg = JSON.parse(line)
                     if (msg?.type === 'done' && msg.list?.sections) {
                       gotDone = true
-                      msg.list = JSON.parse(keepNewer(id, ep, msg.list, resolution).json)
+                      msg.list = JSON.parse(keepNewer(id, ep, msg.list, { resolution, asked: from }).json)
                     }
                     writeLine(msg)
                   } catch {}
@@ -1568,7 +1591,7 @@ export function createEmbeddedLocalIndexServer (opts) {
                   const msg = JSON.parse(tail)
                   if (msg?.type === 'done' && msg.list?.sections) {
                     gotDone = true
-                    msg.list = JSON.parse(keepNewer(id, ep, msg.list, resolution).json)
+                    msg.list = JSON.parse(keepNewer(id, ep, msg.list, { resolution, asked: from }).json)
                   }
                   writeLine(msg)
                 } catch {}
@@ -1829,6 +1852,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   function purgeData ({ includeCache = true } = {}) {
     cancelSeedImport()
     dropRunningSync()
+    clearings++
     seedStore.close()
     purgeSeedDir(seedDir)
     cleanupOrphanedSeedTemps(dataDir)

@@ -1124,6 +1124,60 @@ await check('another resolution comes from the server even where the newer list 
   }
 })
 
+await check('and a list saved for another resolution is not given to whoever asks for 1080p', async () => {
+  const answers = { 720: { ...listOf('server 720'), builtAt: new Date(Date.now() - 1000).toISOString() }, 1080: { ...listOf('server 1080'), builtAt: new Date(Date.now() - 86400_000).toISOString() } }
+  const post = (base, path, resolution) => fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1, prefs: { resolution } }) }).then((res) => res.text())
+  for (const path of ['/rank', '/rank/stream']) {
+    let down = false
+    await withUpstream(() => {}, async ({ srv, base }) => {
+      await post(base, path, '720')
+      assert.ok((await post(base, path, '1080')).includes('server 1080'), path)
+      srv.purgeData()
+      down = true
+      assert.ok((await post(base, path, '720')).includes('built 720'))
+      down = false
+      later += 10 * 60_000
+      assert.ok((await post(base, path, '1080')).includes('server 1080'), `${path} after an outage`)
+    }, {
+      nowFn: () => Date.now() + later,
+      resolveMedia: async (id) => ({ id }),
+      buildMiss: async ({ resolution }) => listOf(`built ${resolution}`),
+      fetchImpl: async (url, init) => {
+        if (down) throw new TypeError('fetch failed')
+        const list = answers[JSON.parse(init.body).prefs.resolution]
+        return new Response(String(url).includes('/rank/stream') ? JSON.stringify({ type: 'done', list }) + '\n' : JSON.stringify(list), { headers: { 'content-type': 'application/json' } })
+      }
+    })
+  }
+})
+
+await check('an answer that comes after everything was cleared is not saved', async () => {
+  let letGo
+  const held = new Promise((resolve) => { letGo = resolve })
+  await withUpstream(() => {}, async ({ srv, base, tmp }) => {
+    const asked = fetch(`${base}/anime/anilist/7/1.rank.json`).then((res) => res.text())
+    await new Promise((r) => setTimeout(r, 50))
+    srv.purgeData()
+    letGo()
+    assert.ok((await asked).includes('late'))
+    assert.equal(fs.existsSync(path.join(tmp, 'cache', 'anilist')), false)
+  }, { fetchImpl: async () => { await held; return new Response(JSON.stringify(listOf('late')), { headers: { 'content-type': 'application/json' } }) } })
+})
+
+await check('a server that knows lists but no sync is not taken for one that refuses', async () => {
+  let knows = true
+  await withUpstream((req, res) => {
+    if (knows && req.url.includes('/anime/')) { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(listOf('x'))) } else { res.statusCode = 404; res.end('not here') }
+  }, async ({ srv, base }) => {
+    await (await fetch(`${base}/anime/anilist/7/1.rank.json`)).text()
+    assert.equal((await srv.syncDelta({ force: true })).skipped, 'unsupported')
+    assert.equal(srv.getStatus().upstream.status, 'ok')
+    knows = false
+    assert.equal((await srv.syncDelta({ force: true })).ok, false)
+    assert.equal(srv.getStatus().upstream.status, 'degraded', 'nor is a refusal overlooked')
+  })
+})
+
 await check('a page with a sign-in form is a refusal, not an outage', async () => {
   for (const ask of [({ srv }) => srv.syncDelta(), ({ base }) => fetch(`${base}/anime/anilist/7/1.rank.json?cachedOnly=1`), ({ base }) => fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1 }) }).then((res) => res.text())]) {
     await withUpstream((req, res) => { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end('<form>sign in</form>') }, async (o) => {
