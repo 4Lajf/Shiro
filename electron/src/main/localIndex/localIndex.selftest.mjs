@@ -1151,6 +1151,38 @@ await check('and a list saved for another resolution is not given to whoever ask
   }
 })
 
+await check('a list for another resolution never takes the place of the one for 1080p, on this device or a paired one', async () => {
+  const at = Date.now()
+  await withUpstream((req, res) => {
+    const resolution = new URL(req.url, 'http://x').searchParams.get('resolution') || '1080'
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify({ ...listOf(`server ${resolution}`), builtAt: new Date(at - (resolution === '720' ? 1000 : 60_000)).toISOString() }))
+  }, async ({ base }) => {
+    const get = (ep, query) => fetch(`${base}/anime/anilist/7/${ep}.rank.json?${query}`).then((res) => res.text())
+    await get(1, 'resolution=1080')
+    assert.ok((await get(1, 'resolution=720')).includes('server 720'))
+    assert.ok((await get(1, 'resolution=1080&noUpstream=1')).includes('server 1080'))
+    await get(2, 'resolution=720')
+    const passedOn = await (await fetch(`${base}/sync/delta.ndjson?since=0`)).text()
+    assert.ok(passedOn.includes('server 1080') && !passedOn.includes('server 720'))
+  })
+})
+
+await check('a download that takes too long is a failure, one that was cancelled is none', async () => {
+  let fail
+  await withUpstream(() => {}, async ({ srv }) => {
+    const phases = []
+    const download = () => srv.downloadAndImportSeed({ seedUrl: 'https://1.1.1.1/index.zst', seedMetaUrl: 'https://1.1.1.1/meta.json', onProgress: (progress) => phases.push(progress?.phase) }).catch(() => {})
+    fail = () => new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+    await download()
+    assert.equal(phases.at(-1), 'error')
+    assert.match(srv.getStatus().lastError, /too long/)
+    fail = () => new DOMException('This operation was aborted', 'AbortError')
+    await download()
+    assert.equal(srv.getStatus().lastError, null)
+  }, { fetchImpl: async () => { throw fail() } })
+})
+
 await check('an answer that comes after everything was cleared is not saved', async () => {
   let letGo
   const held = new Promise((resolve) => { letGo = resolve })

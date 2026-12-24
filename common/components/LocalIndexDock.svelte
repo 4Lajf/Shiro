@@ -12,7 +12,7 @@
   import { phoneLayout } from '@/modules/layout.js'
   import { settings } from '@/modules/settings.js'
   import { isOwnLocalIndexUrl, isExplicitExternalIndexUrl, isManagedRemoteIndexUrl } from '@/modules/extensions/extensionSetup.js'
-  import { localIndexStatus, localIndexProgress, retryLocalIndexDownload, shouldUsePairedRemoteIndex } from '@/modules/extensions/localIndex.js'
+  import { localIndexStatus, localIndexProgress, retryLocalIndexDownload, usesPairedIndex } from '@/modules/extensions/localIndex.js'
 
   let dismissedPhase = ''
   let retrying = false
@@ -23,7 +23,7 @@
   $: ownerKey = status?.config?.extensionKey || ''
   $: ownerIdxSetting = status?.config?.indexSetting || 'indexUrl'
   $: ownerIdxUrl = ownerKey ? String($settings.extensionsNew?.[ownerKey]?.settings?.[ownerIdxSetting] || '').trim() : ''
-  $: hasCustomServer = Boolean(ownerIdxUrl && (isExplicitExternalIndexUrl(ownerIdxUrl, status?.config?.remoteIndexUrl) || !isOwnLocalIndexUrl(ownerIdxUrl, status?.port || status?.config?.port || 8787))) || isManagedRemoteIndexUrl(ownerIdxUrl) || shouldUsePairedRemoteIndex($settings)
+  $: hasCustomServer = Boolean(ownerIdxUrl && (isExplicitExternalIndexUrl(ownerIdxUrl, status?.config?.remoteIndexUrl) || !isOwnLocalIndexUrl(ownerIdxUrl, status?.port || status?.config?.port || 8787))) || isManagedRemoteIndexUrl(ownerIdxUrl) || usesPairedIndex($settings, status)
   $: isActive = !hasCustomServer && Boolean(
     status?.seedImporting ||
     phase === 'meta' ||

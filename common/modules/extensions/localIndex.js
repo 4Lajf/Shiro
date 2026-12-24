@@ -37,6 +37,17 @@ export function shouldUsePairedRemoteIndex (s = settings.value) {
   return Boolean(remoteServerConfigured(rs) && isShiruCompanionMode(rs?.mode) && rs?.useRemoteIndex === true)
 }
 
+/**
+ * Whether this device really searches the paired PC's index: with a private server of its own set, it keeps an index of its own in
+ * front of that server, also while paired.
+ *
+ * @param {any} s the settings
+ * @param {any} status of the embedded index
+ */
+export function usesPairedIndex (s, status) {
+  return shouldUsePairedRemoteIndex(s) && !status?.config?.remoteIndexUrl
+}
+
 /** @type {import('simple-store-svelte').Writable<any>} */
 export const localIndexStatus = writable({
   supported: !!LOCAL_INDEX.supported,
@@ -568,8 +579,7 @@ export async function initLocalIndexBridge () {
 
     watchMissingIndex({
       network: networkStatus,
-      // With a private server set this device keeps an index of its own, also while paired.
-      isReady: () => Boolean(localIndexStatus.value?.seedReady) || (shouldUsePairedRemoteIndex() && !localIndexStatus.value?.config?.remoteIndexUrl),
+      isReady: () => Boolean(localIndexStatus.value?.seedReady) || usesPairedIndex(settings.value, localIndexStatus.value),
       isBusy: () => Boolean(localIndexStatus.value?.seedImporting),
       failedDownloads: () => failedSeedDownloads,
       download: ({ networkBack }) => {

@@ -61,7 +61,7 @@
   import { addressHost, isPrivateAddress } from '@/modules/urlSecrets.js'
   import { privateField } from '@/modules/privateField.js'
   import { hideTokens } from '@/modules/logSecrets.js'
-  import { localIndexStatus, localIndexProgress, openExtensionSetup, retryLocalIndexDownload, shouldUsePairedRemoteIndex } from '@/modules/extensions/localIndex.js'
+  import { localIndexStatus, localIndexProgress, openExtensionSetup, retryLocalIndexDownload, usesPairedIndex } from '@/modules/extensions/localIndex.js'
   import { updatingExtensionCount } from '@/modules/extensions/extensionQuestions.js'
   export let settings
   export let simple = false
@@ -359,7 +359,7 @@
                 {@const liSpec = getExtensionSetupSpec(extension).localIndex}
                 {@const liForExt = !li.config?.extensionKey || li.config.extensionKey === key}
                 {@const configuredIdxUrl = String(settings.extensionsNew?.[key]?.settings?.[liSpec.indexSetting] || '').trim()}
-                {@const usingPairedPc = shouldUsePairedRemoteIndex(settings)}
+                {@const usingPairedPc = usesPairedIndex(settings, li)}
                 {@const usingCustomServer = Boolean(configuredIdxUrl && (isExplicitExternalIndexUrl(configuredIdxUrl, li.config?.remoteIndexUrl) || (!isOwnLocalIndexUrl(configuredIdxUrl, li.port || li.config?.port || liSpec.defaultPort || 8787) && !isManagedRemoteIndexUrl(configuredIdxUrl))))}
                 {@const liRefused = li.running && !li.seedImporting && li.upstream?.status === 'refused' && !usingCustomServer && (!usingPairedPc || isOwnLocalIndexUrl(configuredIdxUrl, li.port || li.config?.port || liSpec.defaultPort || 8787))}
                 {#if liForExt || usingPairedPc}

@@ -592,8 +592,8 @@ export function createEmbeddedLocalIndexServer (opts) {
   /**
    * Saves a list from the server, unless this device built a newer one while the server was away: then that one is given back. What
    * could be found here in an outage can be little or nothing, so a newer list with fewer releases does not count as better. There
-   * is one saved list for an episode: a list for another resolution than the one asked for is never given back, and one for 1080p
-   * is not replaced by another either while it is the newer one.
+   * is one saved list for an episode: a list for another resolution than the one asked for is never given back, and one for 1080p,
+   * which paired devices get too, is not replaced by a list for another.
    */
   function keepNewer (id, ep, payload, { resolution = '', asked = clearings } = {}) {
     if (asked !== clearings) return unsaved(id, ep, payload)
@@ -606,8 +606,8 @@ export function createEmbeddedLocalIndexServer (opts) {
       const isNewer = !list.undated && (!theirs || Date.parse(own.builtAt) > Math.min(theirs, nowFn()))
       if (isNewer && countReleases(list) >= countReleases(payload)) {
         if (resolutionOf(list.resolution) === wanted) return { ...own, kept: true }
-        if (wanted !== '1080') return unsaved(id, ep, payload)
       }
+      if (wanted !== '1080' && resolutionOf(list.resolution) === '1080') return unsaved(id, ep, payload)
     }
     return writeCached(id, ep, payload, { fromUpstream: true, resolution })
   }
@@ -1425,7 +1425,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           try {
             const raw = zlib.gunzipSync(fs.readFileSync(it.file)).toString('utf8')
             const payload = JSON.parse(raw)
-            if (!payload || !payload.sections) continue
+            if (!payload || !payload.sections || payload.resolution) continue // sorted for another resolution than everyone's
             lines.push(JSON.stringify({ type: 'ep', id: it.id, ep: it.ep, mtimeMs: it.mtimeMs, payload }))
           } catch {}
         }
@@ -1811,8 +1811,10 @@ export function createEmbeddedLocalIndexServer (opts) {
       // Re-open previous seed if import failed or was cancelled.
       seedStore.reload()
       stats.seedEpisodes = seedStore.count
-      const msg = String(err?.message || err)
-      const cancelled = Boolean(importAbort?.signal?.aborted) || err?.name === 'AbortError' || /\b(?:abort(?:ed)?|cancel(?:led|ed)?)\b/i.test(msg)
+      const msg = err?.name === 'TimeoutError' ? 'The server took too long to answer' : String(err?.message || err)
+      // A server that is too slow is a failure, though its error speaks of an abort as well.
+      const timedOut = err?.name === 'TimeoutError'
+      const cancelled = Boolean(importAbort?.signal?.aborted) || (!timedOut && (err?.name === 'AbortError' || /\b(?:abort(?:ed)?|cancel(?:led|ed)?)\b/i.test(msg)))
       if (cancelled) {
         lastError = null
         importProgress = null
