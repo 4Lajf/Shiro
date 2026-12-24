@@ -12,6 +12,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
+import { createListStore, isList, countReleases, resolutionOf, ANY } from './listStore.js'
 import { createUpstreamHealth, isRefusedAddress } from './upstreamHealth.js'
 import { shownExtension } from '../../../../common/modules/urlSecrets.js'
 import { openSeedStore, importSeed, compactLegacySeed, cleanupOrphanedSeedTemps, purgeSeedDir, getDirectoryDiskBytes, normalizeSeedUrl, fetchSeedChecked } from './seedStore.js'
@@ -322,7 +323,6 @@ export function createEmbeddedLocalIndexServer (opts) {
     onChange: () => emitStatus()
   })
 
-  const mem = new Map()
   const mediaCache = new Map()
   const inflight = new Map()
   const inflightSubs = new Map()
@@ -338,7 +338,6 @@ export function createEmbeddedLocalIndexServer (opts) {
   let catchupStartTimer = null
   let catchupInterval = null
   let tailscaleWatchTimer = null
-  const recentEvents = []
 
   let portInUse = false
   let lastError = null
@@ -349,38 +348,10 @@ export function createEmbeddedLocalIndexServer (opts) {
 
   const stats = {
     startedAt: null,
-    cachedFiles: 0,
-    seedEpisodes: seedStore.count,
-    builtCount: 0,
-    memHits: 0,
-    diskHits: 0,
-    seedHits: 0,
-    misses: 0
+    seedEpisodes: seedStore.count
   }
 
-  /** The viewer wants no resolution before others. (Nothing said at all is 1080p, which lists are sorted for unless someone asks otherwise.) */
-  const ANY = 'any'
-  const resolutionOf = (value) => (value === ANY ? ANY : /^(\d{3,4})p?$/i.exec(String(value || '').trim())?.[1] || '1080')
-
-  /** Each resolution has a list of its own. The one for 1080p has the plain name, and only that one is passed on to other devices. */
-  function rankFilePath (id, ep, resolution = '') {
-    const wanted = resolutionOf(resolution)
-    return path.join(dataDir, 'anilist', String(id), wanted === '1080' ? `${ep}.rank.json.gz` : `${ep}.rank.${wanted}.json.gz`)
-  }
-
-  function countDiskFiles () {
-    let n = 0
-    const root = path.join(dataDir, 'anilist')
-    if (!fs.existsSync(root)) return 0
-    for (const d of fs.readdirSync(root, { withFileTypes: true })) {
-      if (!d.isDirectory()) continue
-      for (const f of fs.readdirSync(path.join(root, d.name))) {
-        if (/\.rank\.(?:\w+\.)?json\.gz$/.test(f)) n++
-      }
-    }
-    return n
-  }
-  stats.cachedFiles = countDiskFiles()
+  const lists = createListStore({ dataDir, seedStore, nowFn, getTrackers: () => manifestTrackers, log })
 
   async function refreshManifestTrackers () {
     if (!sourcesUrl) return
@@ -422,12 +393,12 @@ export function createEmbeddedLocalIndexServer (opts) {
       seedDiskBytes: getDirectoryDiskBytes(seedDir),
       seedMeta: seedStore.meta || null,
       importProgress,
-      cachedFiles: stats.cachedFiles,
-      builtCount: stats.builtCount,
-      memHits: stats.memHits,
-      diskHits: stats.diskHits,
-      seedHits: stats.seedHits,
-      misses: stats.misses,
+      cachedFiles: lists.stats.cachedFiles,
+      builtCount: lists.stats.builtCount,
+      memHits: lists.stats.memHits,
+      diskHits: lists.stats.diskHits,
+      seedHits: lists.stats.seedHits,
+      misses: lists.stats.misses,
       portInUse,
       lastError,
       catchup: {
@@ -460,168 +431,6 @@ export function createEmbeddedLocalIndexServer (opts) {
     try { opts.onStatusChange?.(getStatus()) } catch {}
   }
 
-  /** @param {string} file */
-  function readSaved (file) {
-    try {
-      const gz = fs.readFileSync(file)
-      const json = zlib.gunzipSync(gz).toString('utf8')
-      // The file's own time is when it was saved here; a list taken from another index can have been built long before.
-      const savedMs = fs.statSync(file).mtimeMs
-      const list = JSON.parse(json)
-      const builtMs = Date.parse(String(list?.builtAt || ''))
-      return { json, gz, builtAt: new Date(builtMs > 0 ? Math.min(builtMs, savedMs) : savedMs).toISOString(), cacheSource: 'hit' }
-    } catch { return null }
-  }
-
-  /** What is saved for a resolution. The usual list is better than none, and there at once. */
-  function readSavedFor (id, ep, resolution) {
-    const usual = () => readSaved(rankFilePath(id, ep))
-    const own = resolutionOf(resolution) === '1080' ? null : readSaved(rankFilePath(id, ep, resolution))
-    // New episodes are looked for in the usual list only: without a list of its own, or when more was found since then, it is shown until
-    // that one is built (again).
-    const other = usual()
-    if (!own) return other && resolutionOf(resolution) !== '1080' ? { ...other, outdated: true } : other
-    if (!other || Date.parse(other.builtAt) <= Date.parse(own.builtAt)) return own
-    const list = JSON.parse(own.json)
-    // There can always be fewer of one resolution: more is only what was not there yet when this list was built.
-    const hasMore = countReleases(JSON.parse(other.json)) > Math.max(countReleases(list), Number(list.usualReleases) || 0)
-    return hasMore ? { ...other, outdated: true } : own
-  }
-
-  function readCached (id, ep, resolution = '') {
-    const resTag = String(resolution || '').replace(/p$/i, '').trim()
-    const key = resTag ? `${id}:${ep}:${resTag}` : `${id}:${ep}`
-    const hit = mem.get(key)
-    if (hit) {
-      // Refresh LRU recency on hit so hot episodes are not evicted ahead of cold ones.
-      mem.delete(key)
-      mem.set(key, hit)
-      stats.memHits++
-      return hit
-    }
-    const saved = readSavedFor(id, ep, resTag)
-    if (saved) {
-      mem.set(key, saved)
-      if (mem.size > 500) mem.delete(mem.keys().next().value)
-      stats.diskHits++
-      return saved
-    }
-    if (seedStore.ready) {
-      const payload = seedStore.getRankPayload(id, ep, { trackers: manifestTrackers, resolution: resTag === ANY ? '' : resTag })
-      if (payload) {
-        const wrapped = { ...payload, anilistId: id, episode: ep, builtAt: payload.seededAt || new Date().toISOString() }
-        const json = JSON.stringify(wrapped)
-        const gz = zlib.gzipSync(Buffer.from(json, 'utf8'))
-        const entry = { json, gz, builtAt: wrapped.builtAt, cacheSource: 'seed' }
-        mem.set(key, entry)
-        if (mem.size > 500) mem.delete(mem.keys().next().value)
-        stats.seedHits++
-        return entry
-      }
-    }
-    stats.misses++
-    return null
-  }
-
-  /** What the private server sends is only used and passed on when it has the shape of a list. A section it names but leaves empty is dropped. */
-  function isList (list) {
-    if (!list?.sections || typeof list.sections !== 'object' || Array.isArray(list.sections)) return false
-    for (const [name, section] of Object.entries(list.sections)) if (section == null) delete list.sections[name]
-    const sections = Object.values(list.sections)
-    return sections.length > 0 && sections.every((section) => Array.isArray(section) && section.every((release) => !!release && typeof release === 'object'))
-  }
-
-  const countReleases = (payload) => Object.entries(payload?.sections || {}).reduce((sum, [name, list]) => sum + (name !== 'raw' && Array.isArray(list) ? list.length : 0), 0)
-
-  /** A list as it is sent, without saving it. */
-  function unsaved (id, ep, payload) {
-    const json = JSON.stringify({ ...payload, anilistId: id, episode: ep })
-    return { json, gz: zlib.gzipSync(Buffer.from(json, 'utf8')), builtAt: new Date(Date.parse(String(payload?.builtAt || '')) || nowFn()).toISOString(), kept: true }
-  }
-
-  /** Counts how often everything was cleared: an answer to a question from before is not saved any more. */
-  let clearings = 0
-
-  /**
-   * Saves a list from the server, unless this device built a newer one while the server was away: then that one is given back. What
-   * could be found here in an outage can be little or nothing, so a newer list with fewer releases does not count as better.
-   */
-  function keepNewer (id, ep, payload, { resolution = '', asked = clearings, mustSave = false } = {}) {
-    if (asked !== clearings) return unsaved(id, ep, payload)
-    const better = countReleases(payload) ? null : fullerThanNothing(id, ep, resolution)
-    if (better) return { ...better, kept: true }
-    const own = readSaved(rankFilePath(id, ep, resolution))
-    const theirs = payload?.undated ? NaN : Date.parse(String(payload?.builtAt || ''))
-    if (own) {
-      const list = JSON.parse(own.json)
-      // One without a date says nothing about its age: it only takes the place of another such, and any list takes its place.
-      const isNewer = !list.undated && (!theirs || Date.parse(own.builtAt) > Math.min(theirs, nowFn()))
-      if (isNewer && countReleases(list) >= countReleases(payload)) return { ...own, kept: true }
-    }
-    return mustSave ? writeCached(id, ep, payload, { fromUpstream: true, resolution }) : saveOrGive(id, ep, payload, { fromUpstream: true, resolution })
-  }
-
-  /** The list this device has, when there is anything in it: one with nothing found does not take its place, wherever that was looked for. */
-  function fullerThanNothing (id, ep, resolution) {
-    const have = readCached(id, ep, resolution)
-    return have && countReleases(JSON.parse(have.json)) > 0 ? have : null
-  }
-
-  /** A full disk or a locked folder is no reason to keep a list from whoever asked for it. */
-  function saveOrGive (id, ep, payload, o) {
-    try { return writeCached(id, ep, payload, o) } catch (err) {
-      log('could not save a list:', err?.code || err?.message || err)
-      return unsaved(id, ep, payload)
-    }
-  }
-
-  /**
-   * @param {{ fromUpstream?: boolean }} [o] `fromUpstream`: the list was built elsewhere, so it keeps the time it was built
-   *   there. Stamping it with the download time made week-old lists count as fresh once the upstream was gone.
-   */
-  function writeCached (id, ep, payload, { fromUpstream = false, resolution = '' } = {}) {
-    const upstreamBuiltMs = fromUpstream ? Date.parse(String(payload?.builtAt || '')) : NaN
-    const wrapped = {
-      ...payload,
-      anilistId: id,
-      episode: ep,
-      builtAt: new Date(upstreamBuiltMs > 0 ? Math.min(upstreamBuiltMs, nowFn()) : nowFn()).toISOString(),
-      ...(fromUpstream && !(upstreamBuiltMs > 0) ? { undated: true } : {})
-    }
-    if (resolutionOf(resolution) !== '1080') {
-      const usual = readSaved(rankFilePath(id, ep))
-      wrapped.usualReleases = usual ? countReleases(JSON.parse(usual.json)) : 0
-    }
-    const json = JSON.stringify(wrapped)
-    const gz = zlib.gzipSync(Buffer.from(json, 'utf8'))
-    const file = rankFilePath(id, ep, resolution)
-    const existed = fs.existsSync(file)
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-    const tmp = `${file}.tmp.${process.pid}`
-    fs.writeFileSync(tmp, gz)
-    fs.renameSync(tmp, file)
-    const entry = { json, gz, builtAt: wrapped.builtAt, cacheSource: 'built' }
-    const prefix = `${id}:${ep}:`
-    for (const k of [...mem.keys()]) {
-      if (k === `${id}:${ep}` || k.startsWith(prefix)) mem.delete(k)
-    }
-    mem.set(`${id}:${ep}:${resolutionOf(resolution)}`, entry)
-    if (resolutionOf(resolution) === '1080') mem.set(`${id}:${ep}`, entry)
-    if (mem.size > 500) mem.delete(mem.keys().next().value)
-    stats.builtCount++
-    if (!existed) stats.cachedFiles++
-    const top = wrapped?.sections?.recommended?.[0] || null
-    recentEvents.unshift({
-      anilistId: id,
-      episode: ep,
-      at: wrapped.builtAt,
-      count: wrapped?.sections?.raw?.length || 0,
-      topTitle: top?.displayName || top?.title || null
-    })
-    if (recentEvents.length > 100) recentEvents.length = 100
-    return entry
-  }
-
   async function resolveMedia (id) {
     const now = nowFn()
     const hit = mediaCache.get(id)
@@ -648,7 +457,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   async function buildEpisode (id, ep, { media = null, resolution = '1080', fresh = false, onProgress = null, onPartial = null } = {}) {
     const key = `${id}:${ep}:${resolution}`
     if (!fresh) {
-      const existing = readCached(id, ep, resolution)
+      const existing = lists.read(id, ep, resolution)
       if (existing && (!existing.outdated || typeof opts.buildMiss !== 'function')) return existing
     }
     if (typeof opts.buildMiss !== 'function') return null
@@ -674,7 +483,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       }
     }
 
-    const asked = clearings
+    const asked = lists.turn()
     const job = (async () => {
       notify('progress', { progress: 0.06, stage: 'Loading episode info…' })
       const m = media || await resolveMedia(id)
@@ -689,8 +498,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         onPartial: (list) => notify('partial', list)
       })
       if (!payload || !payload.sections) return null
-      if (asked !== clearings) return unsaved(id, ep, payload)
-      return (!countReleases(payload) && fullerThanNothing(id, ep, resolution)) || saveOrGive(id, ep, payload, { resolution })
+      return lists.keepBuilt(id, ep, payload, { resolution, asked })
     })().finally(() => {
       inflight.delete(key)
       inflightSubs.delete(key)
@@ -707,6 +515,8 @@ export function createEmbeddedLocalIndexServer (opts) {
 
   function isEntryStale (entry, mediaStatus = '') {
     if (!entry) return false
+    // Looked for a while ago without finding anything: not again at once.
+    if (entry.triedAt && nowFn() - entry.triedAt < hotRecheckMinutes * 60_000) return false
     if (entry.outdated) return true
     const status = String(mediaStatus || '').toUpperCase()
     if (entry.cacheSource === 'seed' && status !== 'RELEASING') {
@@ -714,6 +524,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       return entryAgeMs(entry) >= staleSeedFinishedDays * 86400_000
     }
     const ageMs = entryAgeMs(entry)
+    if (lists.isEmpty(entry)) return ageMs >= EMPTY_LIST_MS
     const thresholdMs = status === 'RELEASING'
       ? staleAiringHours * 3600_000
       : staleFinishedDays * 86400_000
@@ -721,6 +532,8 @@ export function createEmbeddedLocalIndexServer (opts) {
   }
 
   const MAX_QUEUE_LENGTH = 64
+  /** A list with nothing in it is looked for again after this, whoever asks. */
+  const EMPTY_LIST_MS = 30 * 60_000
 
   function parseEpisodeParam (raw) {
     if (raw == null || raw === '') return 1
@@ -889,38 +702,25 @@ export function createEmbeddedLocalIndexServer (opts) {
       const hotFromSec = hotWindowHours > 0 ? (nowSec - hotWindowHours * 3600) : nowSec
       const recheckMinAgeMs = recheckMinAgeHours * 3600_000
 
-      const cachedHasReleases = (id, ep, file) => {
-        try {
-          const hit = mem.get(`${id}:${ep}`)
-          const raw = hit ? hit.json : zlib.gunzipSync(fs.readFileSync(file)).toString('utf8')
-          const parsed = JSON.parse(raw)
-          return (parsed?.sections?.recommended?.length || 0) > 0 || (parsed?.sections?.usenet?.length || 0) > 0
-        } catch {
-          return false
-        }
-      }
-
       let allBuildsOk = true
       let serverIsBack = false
       for (const item of scheduled) {
         if (!running) break
         if (upstream.bringsEpisodes()) { serverIsBack = true; break }
         catchupPending = Math.max(0, catchupPending - 1)
-        const file = rankFilePath(item.id, item.ep)
-        const exists = fs.existsSync(file)
-        // Counted from when it was built: one that came from the server can have been old already.
-        const ageMs = exists ? (nowFn() - Math.min(fs.statSync(file).mtimeMs, Date.parse(readCached(item.id, item.ep)?.builtAt) || Infinity)) : Infinity
+        const ageMs = lists.sinceLookedFor(item.id, item.ep)
         const isNewSinceCursor = item.airingAt > cursorSec
         const inHotWindow = item.airingAt >= hotFromSec
         const inRecheckWindow = item.airingAt >= recheckFromSec
 
         let shouldBuild = false
-        if (!exists) {
+        if (ageMs === null) {
           shouldBuild = true
         } else if (isNewSinceCursor && ageMs >= minFreshMs) {
           shouldBuild = true
         } else if (inHotWindow) {
-          const hasRel = cachedHasReleases(item.id, item.ep, file)
+          const { recommended, usenet } = JSON.parse(lists.read(item.id, item.ep)?.json || '{}').sections || {}
+          const hasRel = recommended?.length > 0 || usenet?.length > 0
           if (!hasRel && ageMs >= emptyRetryMs) shouldBuild = true
           else if (hasRel && ageMs >= hotRecheckMs) shouldBuild = true
         } else if (inRecheckWindow && ageMs >= recheckMinAgeMs) {
@@ -967,7 +767,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     if (!hasActiveUpstream()) return { ok: false, skipped: true }
     if (upstream.isPaused()) return { ok: false, degraded: true }
     const asked = upstreamUrl
-    const from = clearings
+    const from = lists.turn()
     const askedAt = nowFn()
     const params = new URLSearchParams()
     if (cachedOnly) params.set('cachedOnly', '1')
@@ -985,7 +785,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (isList(body)) {
           upstream.ok(asked)
           if (!countReleases(body)) return { ok: false, miss: true } // it has found nothing: then this device looks
-          const saved = keepNewer(id, ep, body, { resolution, asked: from })
+          const saved = lists.keepNewer(id, ep, body, { resolution, asked: from })
           return {
             ok: true,
             entry: { ...saved, cacheSource: 'upstream' },
@@ -1013,7 +813,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     if (!hasActiveUpstream()) return { ok: false, skipped: true }
     if (upstream.isPaused()) return { ok: false, degraded: true }
     const asked = upstreamUrl
-    const from = clearings
+    const from = lists.turn()
     const askedAt = nowFn()
     const timeoutMs = hasLocalFallback || upstream.isDoubtful() ? upstreamTimeoutMs : Math.max(upstreamTimeoutMs, 20_000)
     try {
@@ -1029,7 +829,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (isList(body)) {
           upstream.ok(asked)
           if (!countReleases(body)) return { ok: false, miss: true } // it has found nothing: then this device looks
-          const saved = keepNewer(id, ep, body, { resolution, asked: from })
+          const saved = lists.keepNewer(id, ep, body, { resolution, asked: from })
           return { ok: true, entry: { ...saved, cacheSource: 'upstream' } }
         }
         return { ok: false, miss: true }
@@ -1156,7 +956,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             } else if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(ep) && ep > 0 && isList(msg.payload)) {
               // A list without a date is as old as its file.
               const dated = Date.parse(String(msg.payload.builtAt || '')) || !mt ? msg.payload : { ...msg.payload, builtAt: new Date(mt).toISOString() }
-              if (!keepNewer(id, ep, dated, { mustSave: true }).kept) synced++
+              if (!lists.keepNewer(id, ep, dated, { mustSave: true }).kept) synced++
               if (mt > nextSince) nextSince = mt
             }
           } else if (msg?.type === 'done') {
@@ -1276,9 +1076,9 @@ export function createEmbeddedLocalIndexServer (opts) {
   async function relayLiveSearch ({ id, ep, resolution, fresh, body, writeLine }) {
     const asked = upstreamUrl
     const askedAt = nowFn()
-    const from = clearings
-    const save = (list) => JSON.parse(keepNewer(id, ep, list, { resolution, asked: from }).json)
-    const own = readCached(id, ep, resolution)
+    const from = lists.turn()
+    const save = (list) => JSON.parse(lists.keepNewer(id, ep, list, { resolution, asked: from }).json)
+    const own = lists.read(id, ep, resolution)
     /** @type {any} the saved list the server shows while it looks for a newer one; if it never gets done, that was its answer */
     let shown = null
     let isDone = false
@@ -1469,7 +1269,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       }
 
       if (req.method === 'GET' && parts.length === 1 && parts[0] === 'latest.json') {
-        return sendJson(req, res, 200, { updatedAt: catchupState.lastCatchupRunAt || stats.startedAt, events: recentEvents })
+        return sendJson(req, res, 200, { updatedAt: catchupState.lastCatchupRunAt || stats.startedAt, events: lists.recentEvents })
       }
 
       if (req.method === 'GET' && parts.length === 2 && parts[0] === 'sync' && parts[1] === 'delta.ndjson') {
@@ -1566,7 +1366,7 @@ export function createEmbeddedLocalIndexServer (opts) {
               })
             }
           }
-          const cached = readCached(id, ep, resolution)
+          const cached = lists.read(id, ep, resolution)
           if (cached) {
             const ageSec = Math.round(entryAgeMs(cached) / 1000)
             const emergency = Boolean(upstreamResult?.degraded) && upstream.inOutage()
@@ -1613,7 +1413,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           const epKey = `${id}:${ep}:${resolutionOf(resolution)}`
           const now = nowFn()
           const last = lastRevalidateAt.get(epKey) || 0
-          if (now - last < 10 * 60_000 && readCached(id, ep, resolution)) {
+          if (now - last < 10 * 60_000 && lists.read(id, ep, resolution)) {
             fresh = false
           } else if (now - last >= 10 * 60_000) {
             lastRevalidateAt.delete(epKey)
@@ -1621,7 +1421,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             if (lastRevalidateAt.size > 500) lastRevalidateAt.delete(lastRevalidateAt.keys().next().value)
           }
         }
-        if (!inflight.has(buildKey) && inflight.size >= 8 && (fresh || !readCached(id, ep, resolution))) {
+        if (!inflight.has(buildKey) && inflight.size >= 8 && (fresh || !lists.read(id, ep, resolution))) {
           return sendJson(req, res, 429, { error: 'too many concurrent builds', retryAfterSeconds: 5 })
         }
         res.writeHead(200, {
@@ -1642,7 +1442,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           let cached = null
           let cachedList = null
           try {
-            cached = readCached(id, ep, resolution)
+            cached = lists.read(id, ep, resolution)
             if (cached) cachedList = JSON.parse(cached.json)
           } catch {
             cached = null
@@ -1702,7 +1502,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         const mediaStatus = body?.mediaStatus || body?.query?.media?.status || ''
         if (!Number.isSafeInteger(id) || id <= 0) return sendJson(req, res, 400, { error: 'anilistId required' })
         if (ep == null) return sendJson(req, res, 400, { error: 'valid episode required' })
-        const localHit = readCached(id, ep, resolution)
+        const localHit = lists.read(id, ep, resolution)
         if (hasActiveUpstream()) {
           const up = await fetchUpstreamPostRank(id, ep, { resolution, mediaStatus, hasLocalFallback: Boolean(localHit) })
           if (up.ok && up.entry) return sendCached(req, res, up.entry, { 'x-local-stale': '0' })
@@ -1735,7 +1535,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (!Number.isSafeInteger(id) || id <= 0) return sendJson(req, res, 400, { error: 'anilistId required' })
         if (ep == null) return sendJson(req, res, 400, { error: 'valid episode required' })
         if (!fresh) {
-          const cached = readCached(id, ep)
+          const cached = lists.read(id, ep)
           if (cached) return sendJson(req, res, 200, { cached: true, episode: JSON.parse(cached.json) })
         }
         const queued = enqueue(id, ep, { fresh })
@@ -1832,7 +1632,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       })
       seedStore.reload()
       stats.seedEpisodes = seedStore.count
-      mem.clear()
+      lists.forget()
       if (ready) report(ready)
       else emitStatus()
       return res
@@ -1875,7 +1675,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (res?.compacted) {
           seedStore.reload()
           stats.seedEpisodes = seedStore.count
-          mem.clear()
+          lists.forget()
           emitStatus()
         }
       })
@@ -1886,13 +1686,11 @@ export function createEmbeddedLocalIndexServer (opts) {
   function purgeData ({ includeCache = true } = {}) {
     cancelSeedImport()
     dropRunningSync()
-    clearings++
     seedStore.close()
     purgeSeedDir(seedDir)
     cleanupOrphanedSeedTemps(dataDir)
-    mem.clear()
+    lists.clear({ files: includeCache })
     if (includeCache) {
-      try { fs.rmSync(path.join(dataDir, 'anilist'), { recursive: true, force: true }) } catch {}
       try { fs.rmSync(catchupStatePath, { force: true }) } catch {}
       try { fs.rmSync(deltaSyncStatePath, { force: true }) } catch {}
       catchupState.lastCatchupAt = 0
@@ -1906,7 +1704,6 @@ export function createEmbeddedLocalIndexServer (opts) {
       deltaSyncState.upstreamHost = ''
       deltaSyncState.address = null
       upstream.reset()
-      stats.cachedFiles = 0
     }
     stats.seedEpisodes = 0
     importProgress = null
@@ -2012,7 +1809,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     tailscaleServer = null
     attachedTailscaleIp = null
     for (const s of active) await closeServer(s)
-    mem.clear()
+    lists.forget()
     emitStatus()
   }
 
@@ -2028,8 +1825,8 @@ export function createEmbeddedLocalIndexServer (opts) {
     destroy,
     purgeData,
     getStatus,
-    readCached,
-    writeCached,
+    readCached: lists.read,
+    writeCached: lists.write,
     buildEpisode,
     catchupSweep,
     syncDelta: syncDeltaFromUpstream,

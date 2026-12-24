@@ -1,0 +1,107 @@
+/**
+ * The release lists on this device (listStore.js): which of two is kept, what stays in memory, what is remembered of a look in vain.
+ * Run: node --experimental-default-type=module electron/src/main/localIndex/listStore.selftest.mjs
+ */
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createListStore, isList, countReleases, resolutionOf, ANY } from './listStore.js'
+
+const MINUTE = 60_000
+const list = (title, count = 1, builtAt) => ({ builtAt, sections: { recommended: Array.from({ length: count }, (_, i) => ({ title: `${title} ${i}` })), raw: [] } })
+const titleOf = (entry) => JSON.parse(entry.json).sections.recommended[0]?.title
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-list-store-'))
+let number = 0
+function make ({ snapshot = null } = {}) {
+  const o = { now: Date.now(), logs: [], dir: path.join(tmp, String(number++)) }
+  o.open = () => createListStore({ dataDir: o.dir, seedStore: { ready: !!snapshot, getRankPayload: () => snapshot }, nowFn: () => o.now, getTrackers: () => [], log: (...args) => o.logs.push(args.join(' ')) })
+  o.store = o.open()
+  return o
+}
+
+try {
+  assert.deepEqual([resolutionOf('720p'), resolutionOf(''), resolutionOf(undefined), resolutionOf(ANY), resolutionOf('x')], ['720', '1080', '1080', ANY, '1080'])
+  for (const bad of [null, {}, { sections: null }, { sections: [] }, { sections: {} }, { sections: { a: 'x' } }, { sections: { a: [null] } }, { sections: { a: null } }]) assert.equal(isList(bad), false, JSON.stringify(bad))
+  const odd = { sections: { recommended: [], batch: null } }
+  assert.deepEqual([isList(odd), odd.sections, countReleases({ sections: { raw: [1, 2], usenet: [1] } })], [true, { recommended: [] }, 1])
+
+  { // no more in memory than there is room for, however they get there
+    const { store } = make()
+    for (let ep = 1; ep <= 700; ep++) store.write(7, ep, list('x'))
+    const { memHits } = store.stats
+    for (let ep = 1; ep <= 700; ep++) store.read(7, ep)
+    assert.ok(store.stats.memHits - memHits <= 500, 'those from before are read from their files')
+    for (let round = 0; round < 2; round++) for (let ep = 201; ep <= 700; ep++) store.read(7, ep)
+    const before = store.stats.diskHits
+    for (let ep = 201; ep <= 700; ep++) store.read(7, ep)
+    assert.equal(store.stats.diskHits, before, 'and five hundred fit')
+    store.read(7, 1)
+    store.read(7, 201)
+    assert.equal(store.stats.diskHits, before + 2, 'the one used longest ago makes room')
+  }
+  { // which of two is kept
+    const o = make()
+    const at = (minutesAgo) => new Date(o.now - minutesAgo * MINUTE).toISOString()
+    o.store.keepNewer(7, 1, list('theirs', 3, at(60)))
+    o.store.keepBuilt(7, 1, list('ours', 5))
+    assert.equal(titleOf(o.store.keepNewer(7, 1, list('older', 4, at(30)))), 'ours 0')
+    o.now += MINUTE
+    assert.equal(titleOf(o.store.keepNewer(7, 1, list('newer', 2, at(0)))), 'newer 0')
+    assert.equal(titleOf(o.store.keepBuilt(7, 1, list('few here', 1))), 'few here 0')
+    o.now += MINUTE
+    assert.equal(titleOf(o.store.keepNewer(7, 1, list('more there', 4, at(30)))), 'more there 0', 'little found here is not better')
+  }
+  { // nothing found
+    const o = make()
+    assert.equal(o.store.sinceLookedFor(7, 1), null)
+    o.store.keepBuilt(7, 1, list('', 0))
+    assert.equal(o.store.isEmpty(o.store.read(7, 1)), true, 'is an answer where there was none')
+    o.store.write(7, 1, list('ours', 2))
+    o.now += 90 * MINUTE
+    assert.ok(o.store.sinceLookedFor(7, 1) >= 90 * MINUTE)
+    assert.equal(titleOf(o.store.keepBuilt(7, 1, list('', 0))), 'ours 0')
+    assert.ok(o.store.sinceLookedFor(7, 1) < MINUTE, 'but it has been looked for')
+    assert.equal(o.store.read(7, 1).triedAt, o.now)
+    o.store.forget()
+    assert.equal(o.store.read(7, 1).triedAt, o.now, 'also when it is read from its file')
+    o.store.write(7, 1, list('found', 3))
+    assert.equal(o.store.read(7, 1).triedAt, undefined)
+    const seeded = make({ snapshot: { sections: { recommended: [{ title: 'snapshot 0' }] } } })
+    assert.equal(titleOf(seeded.store.keepBuilt(7, 1, list('', 0))), 'snapshot 0', 'nor does it hide the snapshot')
+  }
+  { // resolutions
+    const o = make()
+    o.store.write(7, 1, list('usual', 5))
+    assert.deepEqual([titleOf(o.store.read(7, 1, '720')), o.store.read(7, 1, '720').outdated], ['usual 0', true])
+    o.now += MINUTE
+    o.store.write(7, 1, list('few 720', 2), { resolution: '720' })
+    o.now += MINUTE
+    o.store.write(7, 1, list('usual again', 5))
+    assert.equal(titleOf(o.store.read(7, 1, '720')), 'few 720 0')
+    o.now += MINUTE
+    o.store.write(7, 1, list('usual, more', 6))
+    assert.deepEqual([titleOf(o.store.read(7, 1, '720')), o.store.read(7, 1, '720').outdated], ['usual, more 0', true])
+    assert.equal(o.open().stats.cachedFiles, 2)
+  }
+  { // cleared meanwhile, and a folder that cannot be written to
+    const o = make()
+    const asked = o.store.turn()
+    o.store.write(7, 1, list('x'))
+    o.store.clear({ files: true })
+    assert.deepEqual([o.store.read(7, 1), o.store.stats.cachedFiles], [null, 0])
+    assert.equal(o.store.keepNewer(7, 1, list('late'), { asked }).kept, true)
+    assert.equal(o.store.keepBuilt(7, 1, list('late'), { asked }).kept, true)
+    assert.equal(o.store.read(7, 1), null)
+    fs.mkdirSync(o.dir, { recursive: true })
+    fs.writeFileSync(path.join(o.dir, 'anilist'), 'in the way')
+    assert.equal(titleOf(o.store.keepBuilt(7, 1, list('given'))), 'given 0')
+    assert.equal(o.logs.length, 1)
+    assert.throws(() => o.store.keepNewer(7, 1, list('x'), { mustSave: true }))
+  }
+} finally {
+  fs.rmSync(tmp, { recursive: true, force: true })
+}
+
+console.log('listStore selftest passed')

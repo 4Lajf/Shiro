@@ -1594,6 +1594,48 @@ await check('a server known to be silent is not waited for long', async () => {
   }, { nowFn: () => Date.now() + later, streamFirstMs: 200, upstreamTimeoutMs: 500, resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours'), fetchImpl: (url, init) => (String(url).includes('/sync/') ? Promise.reject(new TypeError('fetch failed')) : fetch(url, init)) })
 })
 
+await check('sources that find nothing for a while are not asked again at every look for new episodes', async () => {
+  let now = Date.now()
+  let builds = 0
+  let hasFound = false
+  const airedAt = Math.floor(now / 1000) - 20 * 3600
+  await withUpstream(() => {}, async ({ srv, base }) => {
+    for (let ep = 1; ep <= 5; ep++) srv.writeCached(7, ep, listOf('ours', new Date(now - 7 * 3600_000).toISOString()), { fromUpstream: true })
+    const sweeps = []
+    for (let i = 0; i < 6; i++) {
+      builds = 0
+      await srv.catchupSweep()
+      sweeps.push(builds)
+      now += 3 * 60_000
+    }
+    assert.deepEqual(sweeps, [5, 0, 0, 0, 0, 0])
+    now += 6 * 3600_000
+    builds = 0
+    hasFound = true
+    await srv.catchupSweep()
+    assert.equal(builds, 5, 'but again after a while')
+    // The same when a viewer asks for an old list.
+    hasFound = false
+    srv.writeCached(7, 9, listOf('ours', new Date(now - 5 * 86400_000).toISOString()), { fromUpstream: true })
+    builds = 0
+    for (let i = 0; i < 3; i++) assert.ok((await fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 9, mediaStatus: 'RELEASING' }) }).then((res) => res.text())).includes('ours'))
+    assert.equal(builds, 1)
+    // And a list with nothing in it does not count as an answer for days.
+    await askRankOf(base, 11)
+    hasFound = true
+    assert.ok(!(await askRankStream(base, 11)).includes('found'))
+    now += 31 * 60_000
+    assert.ok((await askRankStream(base, 11)).includes('found'))
+  }, {
+    upstreamUrl: '',
+    autoCatchup: true,
+    nowFn: () => now,
+    resolveMedia: async (id) => ({ id }),
+    buildMiss: async () => { builds++; return hasFound ? listOf('found') : { ...listOf('x'), sections: { recommended: [], usenet: [] } } },
+    fetchImpl: async () => new Response(JSON.stringify({ data: { Page: { pageInfo: { hasNextPage: false }, airingSchedules: [1, 2, 3, 4, 5].map((episode) => ({ airingAt: airedAt, episode, media: { id: 7 } })) } } }), { headers: { 'content-type': 'application/json' } })
+  })
+})
+
 await check('a live search is over with its last line, also when the connection stays open', async () => {
   for (const last of [{ type: 'done', list: listOf('theirs') }, { type: 'error', error: 'x' }]) {
     await withUpstream((req, res) => { res.write(`${JSON.stringify(last)}\n`) }, async ({ base }) => {
