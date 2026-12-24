@@ -5,7 +5,7 @@ import zlib from 'node:zlib'
 /** How many lists are kept in memory, and how much room they may take: one has a third of a megabyte on average. */
 const MAX_IN_MEMORY = 500
 const MAX_MEMORY_MB = 96
-/** For so long a list from the server is not replaced by one from here with fewer releases, only added to. */
+/** For so long what the server has found is kept beside what is found here, and the other way round. */
 const TRUST_SERVER_MS = 7 * 86400_000
 
 /** The viewer wants no resolution before others. (Nothing said at all is 1080p, which lists are sorted for unless someone asks otherwise.) */
@@ -24,34 +24,40 @@ export const countReleases = (payload) => Object.entries(payload?.sections || {}
 
 const identityOf = (release) => String(release.hash || release.key || release.link || release.title || '').toLowerCase()
 
+const identitiesIn = (list) => new Set(Object.values(list.sections || {}).flatMap((releases) => (Array.isArray(releases) ? releases : [])).map(identityOf))
+
 /**
- * What the server found, with the releases only this device has found since put in: each behind the one it stands behind in the list from
- * here, or first. Null when there is none the server did not know.
+ * One list with the releases only the other has put in: each behind the one it stands behind there, or first. Null when it has none.
+ * @param {any} list
+ * @param {any} other
+ * @param {(identity: string) => boolean} [isWanted] which of the other's count
  */
-function withNewReleases (theirs, ours) {
-  const known = new Set(Object.values(theirs.sections).flat().filter(Boolean).map(identityOf))
-  const sections = { ...theirs.sections }
+function withNewReleases (list, other, isWanted = () => true) {
+  const known = identitiesIn(list)
+  const sections = { ...list.sections }
   let hasNew = false
-  for (const [name, releases] of Object.entries(ours.sections || {})) {
+  for (const [name, releases] of Object.entries(other.sections || {})) {
     if (!Array.isArray(releases)) continue
     const merged = [...(sections[name] || [])]
     let at = 0
     for (const release of releases) {
-      const stands = merged.findIndex((one) => identityOf(one) === identityOf(release))
+      const identity = identityOf(release)
+      const stands = merged.findIndex((one) => identityOf(one) === identity)
       if (stands !== -1) at = stands + 1
-      else if (!known.has(identityOf(release))) {
+      else if (!known.has(identity) && isWanted(identity)) {
         merged.splice(at++, 0, release)
         if (name !== 'raw') hasNew = true
       }
     }
     sections[name] = merged
   }
-  return hasNew ? { ...theirs, sections } : null
+  return hasNew ? { ...list, sections } : null
 }
 
 /**
  * The release lists on this device: a file for each episode and resolution, the last ones used in memory, and the snapshot behind them.
- * Which of two lists is kept is decided here and nowhere else.
+ * Which of two lists is kept is decided here and nowhere else: the one with more in it or the later one, and what only the other has is
+ * put in. Of an older list of the server only what this device had found itself is, the server has dropped the rest.
  *
  * @typedef {{ json: string, gz: Buffer, builtAt: string, cacheSource: string, outdated?: boolean, triedAt?: number, kept?: boolean }} Entry
  * `outdated`: it stands in for one that has to be built. `triedAt`: when nothing was found last, so it was left as it is. `kept`:
@@ -162,12 +168,13 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
   }
 
   /**
-   * @param {{ fromUpstream?: boolean, resolution?: string, serverBuiltAt?: string }} [o] `serverBuiltAt`: when the server built what most
-   *   of it is from. `fromUpstream`: the list was built elsewhere, so it keeps the time it
-   *   was built there. Stamping it with the download time made week-old lists count as fresh once the upstream was gone.
+   * @param {{ fromUpstream?: boolean, resolution?: string, serverBuiltAt?: string, foundHere?: string[], foundHereAt?: string }} [o]
+   *   `fromUpstream`: the list was built elsewhere, so it keeps the time it was built there. Stamping it with the download time made
+   *   week-old lists count as fresh once the upstream was gone. `serverBuiltAt`: when the server built what is in it from there.
+   *   `foundHere`: which of its releases this device has found itself, and when; without either they all are.
    * @returns {Entry}
    */
-  function write (id, ep, payload, { fromUpstream = false, resolution = '', serverBuiltAt = undefined } = {}) {
+  function write (id, ep, payload, { fromUpstream = false, resolution = '', serverBuiltAt = undefined, foundHere = undefined, foundHereAt = undefined } = {}) {
     const wanted = resolutionOf(resolution)
     const theirMs = fromUpstream ? Date.parse(String(payload?.builtAt || '')) : NaN
     const wrapped = {
@@ -175,10 +182,12 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
       anilistId: id,
       episode: ep,
       builtAt: new Date(theirMs > 0 ? Math.min(theirMs, nowFn()) : nowFn()).toISOString(),
-      ...(fromUpstream && !(theirMs > 0) ? { undated: true } : {}),
-      serverBuiltAt
+      undated: (fromUpstream && !(theirMs > 0)) || undefined,
+      serverBuiltAt,
+      foundHere,
+      foundHereAt
     }
-    if (fromUpstream) wrapped.serverBuiltAt = wrapped.builtAt
+    if (fromUpstream && !serverBuiltAt) wrapped.serverBuiltAt = wrapped.builtAt
     if (wanted !== '1080') {
       const usual = readFile(fileOf(id, ep))
       wrapped.usualReleases = usual ? countReleases(JSON.parse(usual.json)) : 0
@@ -205,6 +214,13 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
     return entry
   }
 
+  /** What this device has found itself of a saved list, not too long ago. A list without a word about it is all from here or all from there. */
+  function foundHereIn (list) {
+    const foundHereAt = list.foundHereAt || (list.serverBuiltAt ? '' : list.builtAt)
+    if (!(nowFn() - Date.parse(foundHereAt || '') < TRUST_SERVER_MS)) return null
+    return { foundHere: list.foundHere || [...identitiesIn(list)], foundHereAt }
+  }
+
   /** A full disk or a locked folder is no reason to keep a list from whoever asked for it. @returns {Entry} */
   function writeOrGive (id, ep, payload, o) {
     try { return write(id, ep, payload, o) } catch (err) {
@@ -223,39 +239,55 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
     turn: () => turn,
 
     /**
-     * Saves a list with releases in it from the server, unless this device built a newer one while the server was away: then that one is
-     * given back. What could be found here in an outage can be little, so a newer list with fewer releases does not count as better.
+     * Saves a list with releases in it from the server, unless there is a later one of the server's. One this device built later, while the
+     * server was away, stays in front when it has as many; what could be found here in an outage can be little.
      * @param {{ resolution?: string, asked?: number, mustSave?: boolean }} [o] `asked`: the turn it was asked for in. `mustSave`: a list
      *   that cannot be saved is an error.
      * @returns {Entry}
      */
     keepNewer (id, ep, payload, { resolution = '', asked = turn, mustSave = false } = {}) {
       if (asked !== turn) return unsaved(id, ep, payload)
+      const save = mustSave ? write : writeOrGive
       const own = readFile(fileOf(id, ep, resolution))
+      if (!own) return save(id, ep, payload, { fromUpstream: true, resolution })
+      const list = JSON.parse(own.json)
       const theirs = payload?.undated ? NaN : Date.parse(String(payload?.builtAt || ''))
-      if (own) {
-        const list = JSON.parse(own.json)
-        // One without a date says nothing about its age: it only takes the place of another such, and any list takes its place.
-        const isNewer = !list.undated && (!theirs || Date.parse(own.builtAt) > Math.min(theirs, nowFn()))
-        if (isNewer && countReleases(list) >= countReleases(payload)) return { ...own, kept: true }
+      const here = foundHereIn(list)
+      // One without a date says nothing about its age: it only takes the place of another such, and any list takes its place.
+      // What of it is the server's is as old as the server says, whenever something from here was put in.
+      const isNewer = !list.undated && (!theirs || Date.parse(list.serverBuiltAt || own.builtAt) > Math.min(theirs, nowFn()))
+      if (isNewer && list.serverBuiltAt) return { ...own, kept: true }
+      if (isNewer && countReleases(list) >= countReleases(payload)) {
+        const both = withNewReleases(list, payload)
+        // Also when it has nothing new, the server has it as well: a later look here that finds less does not take that away.
+        const saved = save(id, ep, { ...(both || list), builtAt: own.builtAt }, { fromUpstream: true, resolution, serverBuiltAt: payload.builtAt || own.builtAt, ...here })
+        return both ? saved : { ...saved, kept: true }
       }
-      return (mustSave ? write : writeOrGive)(id, ep, payload, { fromUpstream: true, resolution })
+      const both = here && withNewReleases(payload, list, (identity) => here.foundHere.includes(identity))
+      return save(id, ep, both || payload, { fromUpstream: true, resolution, ...here })
     },
 
     /**
-     * Saves what this device has found. Nothing does not take the place of something. Nor does little that of what the server found not
-     * long ago, which knows more sources: what is new in it is added there. Where nothing is saved, it is remembered that it was looked for.
+     * Saves what this device has found. Nothing does not take the place of something; what the server found not long ago stays with it.
+     * Where nothing is saved, it is remembered that it was looked for.
      * @returns {Entry}
      */
     keepBuilt (id, ep, payload, { resolution = '', asked = turn } = {}) {
       if (asked !== turn) return unsaved(id, ep, payload)
       const found = countReleases(payload)
-      const have = read(id, ep, resolution)
+      let have = read(id, ep, resolution)
       const list = have && !(have.outdated && found) ? JSON.parse(have.json) : null
-      const isBetter = !!list && countReleases(list) > found && (!found || nowFn() - Date.parse(list.serverBuiltAt || '') < TRUST_SERVER_MS)
-      if (!isBetter) return writeOrGive(id, ep, payload, { resolution })
-      const both = found ? withNewReleases(list, payload) : null
-      if (both) return writeOrGive(id, ep, both, { resolution, serverBuiltAt: list.serverBuiltAt })
+      const hasServers = !!list && nowFn() - Date.parse(list.serverBuiltAt || '') < TRUST_SERVER_MS
+      if (found && !hasServers) return writeOrGive(id, ep, payload, { resolution })
+      if (!found && (!list || !countReleases(list))) return writeOrGive(id, ep, payload, { resolution })
+      if (found) {
+        const foundHere = [...new Set([...(foundHereIn(list)?.foundHere || []), ...identitiesIn(payload)])]
+        const o = { resolution, serverBuiltAt: list.serverBuiltAt, foundHere, foundHereAt: new Date(nowFn()).toISOString() }
+        const both = countReleases(list) > found ? withNewReleases(list, payload) : withNewReleases(payload, list) || payload
+        if (both) return writeOrGive(id, ep, both, o)
+        // Nothing new, but this device has found these as well: they stay should the server drop them. The list is as old as it was.
+        have = writeOrGive(id, ep, { ...list, builtAt: have.builtAt }, { ...o, fromUpstream: true })
+      }
       have.triedAt = nowFn()
       const key = `${id}:${ep}:${resolutionOf(resolution)}`
       triedInVain.delete(key)

@@ -54,40 +54,80 @@ try {
     for (let i = 0; i < 3; i++) store.read(7, 5)
     assert.equal(store.stats.memHits - memHits, 3, 'and all of the room is there again')
   }
-  { // which of two is kept
+  { // which of two is kept, and what of the other is put in
+    const HOUR = 60 * MINUTE
+    const of = (hashes, builtAt) => ({ builtAt, sections: { recommended: [...hashes].map((hash) => ({ hash, title: hash })), raw: [] } })
+    // Each step: hours later, who found it ("server" or "here"), what, how many hours ago the server built it, and what is saved then.
+    const cases = {
+      'a later list of the server takes the place of its own': [[0, 'server', 'ABC', 0, 'ABC'], [2, 'server', 'AB', 1, 'AB']],
+      'an older one does not': [[0, 'server', 'ABC', 0, 'ABC'], [1, 'server', 'AB', 5, 'ABC']],
+      'nor when it is longer': [[0, 'server', 'AB', 0, 'AB'], [1, 'server', 'ABCD', 5, 'AB']],
+      'what the server has as well stays when a look here finds less': [[0, 'here', 'ABx', 0, 'ABx'], [1, 'server', 'A', 5, 'ABx'], [1, 'here', 'n', 0, 'nABx']],
+      'what is found here is added to it': [[0, 'server', 'ABCD', 0, 'ABCD'], [5, 'here', 'AnD', 0, 'AnBCD'], [1, 'here', 'ma', 0, 'mAnBCD'], [1, 'here', 'C', 0, 'mAnBCD']],
+      'also when there is as much or more of it': [[0, 'server', 'ABC', 0, 'ABC'], [1, 'here', 'xy', 0, 'xyABC'], [0, 'server', 'ABC', 0, 'xyABC'], [1, 'here', 'xyzwvu', 0, 'xyABCzwvu']],
+      'and stays when the server is back with an older, longer list': [[0, 'here', 'nx', 0, 'nx'], [1, 'server', 'ABCx', 2, 'nABCx']],
+      'or a shorter one': [[0, 'here', 'nx', 0, 'nx'], [1, 'server', 'A', 2, 'Anx']],
+      'or a later one': [[0, 'here', 'nx', 0, 'nx'], [3, 'server', 'ABx', 1, 'nABx'], [1, 'server', 'ABCx', 0, 'nABCx'], [1, 'server', 'nAB', 0, 'nABx']],
+      'the server drops what it had found, not what this device has': [[0, 'server', 'ABC', 0, 'ABC'], [1, 'here', 'An', 0, 'AnBC'], [1, 'server', 'B', 0, 'AnB']],
+      'also when both had it at first': [[0, 'server', 'ABC', 0, 'ABC'], [1, 'here', 'B', 0, 'ABC'], [1, 'server', 'D', 0, 'BD']],
+      'whoever was first': [[0, 'here', 'A', 0, 'A'], [1, 'server', 'AB', 0, 'AB'], [1, 'server', 'C', 0, 'AC']],
+      'after a week without a word nothing is kept of either': [[0, 'server', 'ABC', 0, 'ABC'], [8 * 24, 'here', 'x', 0, 'x'], [8 * 24, 'server', 'AB', 0, 'AB']],
+      'a list from here takes the place of one from here': [[0, 'here', 'xyz', 0, 'xyz'], [1, 'here', 'y', 0, 'y']]
+    }
+    for (const [name, steps] of Object.entries(cases)) {
+      const o = make()
+      for (const [later, who, hashes, ago, saved] of steps) {
+        o.now += later * HOUR
+        if (who === 'server') o.store.keepNewer(7, 1, of(hashes, new Date(o.now - ago * HOUR).toISOString()))
+        else o.store.keepBuilt(7, 1, of(hashes))
+        assert.equal(JSON.parse(o.store.read(7, 1).json).sections.recommended.map((one) => one.hash).join(''), saved, name)
+      }
+    }
+    // A list without a date gets one with what is found here, and is no longer replaced by any other.
     const o = make()
-    const at = (minutesAgo) => new Date(o.now - minutesAgo * MINUTE).toISOString()
-    o.store.keepNewer(7, 1, list('theirs', 3, at(60)))
-    o.store.keepBuilt(7, 1, list('ours', 5))
-    assert.equal(titleOf(o.store.keepNewer(7, 1, list('older', 4, at(30)))), 'ours 0')
-    o.now += MINUTE
-    assert.equal(titleOf(o.store.keepNewer(7, 1, list('newer', 2, at(0)))), 'newer 0')
-    assert.equal(titleOf(o.store.keepBuilt(7, 1, list('few here', 1))), 'newer 0', 'the server knows more')
-    assert.ok(o.store.sinceLookedFor(7, 1) < MINUTE)
-    assert.equal(titleOf(o.store.keepBuilt(7, 1, list('as many here', 2))), 'as many here 0')
-    assert.equal(titleOf(o.store.keepBuilt(7, 1, list('few here', 1))), 'few here 0', 'one from here is replaced by a later one')
-    o.store.keepNewer(7, 2, list('theirs', 40, at(8 * 24 * 60)))
-    assert.equal(titleOf(o.store.keepBuilt(7, 2, list('few here', 1))), 'few here 0', 'after a week without the server as well')
-    o.now += MINUTE
-    assert.equal(titleOf(o.store.keepNewer(7, 1, list('more there', 4, at(30)))), 'more there 0', 'little found here is not better')
-  }
-  { // what is new here is added to what the server found
-    const o = make()
-    const of = (...hashes) => ({ sections: { recommended: hashes.map((hash) => ({ hash, title: hash })), raw: [] } })
-    const saved = () => JSON.parse(o.store.read(7, 1).json).sections.recommended.map((one) => one.hash).join('')
-    o.store.keepNewer(7, 1, of('A', 'B', 'C', 'D'))
-    o.now += 5 * 60 * MINUTE
-    o.store.keepBuilt(7, 1, of('A', 'n', 'D'))
-    assert.equal(saved(), 'AnBCD')
-    o.store.keepBuilt(7, 1, of('m', 'a'))
-    assert.equal(saved(), 'mAnBCD', 'however it writes a hash')
+    o.store.keepNewer(7, 1, of('ABC'))
+    assert.equal(JSON.parse(o.store.read(7, 1).json).undated, true)
+    o.now += HOUR
+    o.store.keepBuilt(7, 1, of('n'))
+    assert.equal(JSON.parse(o.store.read(7, 1).json).undated, undefined)
+    assert.equal(o.store.keepNewer(7, 1, of('AB', new Date(o.now - 5 * HOUR).toISOString())).kept, true)
+    // Nothing new: nothing is written, but it was looked for.
     const { builtAt } = o.store.read(7, 1)
-    o.now += MINUTE
-    o.store.keepBuilt(7, 1, of('C'))
-    assert.deepEqual([saved(), o.store.read(7, 1).builtAt], ['mAnBCD', builtAt], 'nothing new, nothing written')
-    o.now += 8 * 24 * 60 * MINUTE
-    o.store.keepBuilt(7, 1, of('x'))
-    assert.equal(saved(), 'x', 'the week counts from what the server said')
+    o.now += HOUR
+    o.store.keepBuilt(7, 1, of('B'))
+    assert.deepEqual([o.store.read(7, 1).builtAt, o.store.sinceLookedFor(7, 1)], [builtAt, 0])
+  }
+  { // whatever comes in whatever order: nothing twice, and nothing lost of what the server found last or this device since it knows the server's
+    const HOUR = 60 * MINUTE
+    let seed = 9
+    const random = (below) => (seed = (seed * 48271) % 2147483647) % below
+    const o = make()
+    o.now -= 20 * 24 * HOUR
+    for (let ep = 1; ep <= 250; ep++) {
+      const steps = []
+      let here = new Set()
+      let server = null
+      for (let step = 0; step < 6; step++) {
+        o.now += (1 + random(20)) * HOUR
+        const hashes = [...new Set(Array.from({ length: random(6) }, () => 'abcdefgh'[random(8)]))]
+        const found = (builtAt) => ({ builtAt, sections: { recommended: hashes.map((hash) => ({ hash })), raw: [] } })
+        if (random(2)) {
+          o.store.keepBuilt(7, ep, found())
+          if (!server && hashes.length) here = new Set()
+          for (const hash of hashes) here.add(hash)
+          steps.push(`here ${hashes.join('')}`)
+        } else if (hashes.length) {
+          const built = o.now - random(12) * HOUR - random(3000) * 1000
+          o.store.keepNewer(7, ep, found(new Date(built).toISOString()))
+          if (!server || built > server.built) server = { built, hashes }
+          steps.push(`server ${hashes.join('')} ${Math.round((o.now - built) / MINUTE)} min ago`)
+        }
+        const saved = JSON.parse(o.store.read(7, ep)?.json || '{"sections":{"recommended":[]}}').sections.recommended.map((one) => one.hash)
+        assert.equal(new Set(saved).size, saved.length, steps.join(', '))
+        if (server) for (const hash of [...server.hashes, ...here]) assert.ok(saved.includes(hash), `${hash} of ${steps.join(', ')} is not in ${saved.join('')}`)
+      }
+      o.now -= 6 * 11 * HOUR
+    }
   }
   { // nothing found
     const o = make()

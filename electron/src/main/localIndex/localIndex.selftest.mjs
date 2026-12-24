@@ -1397,6 +1397,10 @@ await check('a list that cannot be saved is given all the same, and a sync does 
   }, async ({ srv, base, tmp }) => {
     fs.mkdirSync(path.join(tmp, 'cache'), { recursive: true })
     fs.writeFileSync(path.join(tmp, 'cache', 'anilist'), 'in the way')
+    const errorOf = async (headers) => { const status = await (await fetch(`${base}/health.json`, { headers })).json(); return [status.lastError, status.deltaSync.lastError].filter(Boolean).join() }
+    await srv.syncDelta({ force: true })
+    assert.ok((await errorOf({})).includes('anilist'))
+    assert.equal(await errorOf({ origin: 'null' }), '', 'a folder on this device is not for a page from anywhere')
     for (const open of [() => askRank(base, '/rank', '1080'), () => askRank(base, '/rank/stream', '1080'), () => fetch(`${base}/anime/anilist/7/2.rank.json`).then((res) => res.text())]) assert.ok((await open()).includes('theirs'))
     assert.equal(srv.getStatus().upstream.status, 'ok')
     srv.setUpstreamUrl('')
@@ -1690,17 +1694,28 @@ await check('what the server had found before it was lost is not thrown away', a
   }
 })
 
+await check('and is what the search ends with when nothing is found here', async () => {
+  await withUpstream((req, res) => {
+    res.write(`${JSON.stringify({ type: 'partial', list: listOf('theirs') })}\n`)
+    setTimeout(() => res.destroy(), 50)
+  }, async ({ base }) => {
+    const lines = (await askRankStream(base, 1)).trim().split('\n').map((line) => JSON.parse(line))
+    assert.deepEqual([lines.at(-1).type, lines.at(-1).list.sections.recommended[0].title], ['done', 'theirs'])
+  }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => null })
+})
+
 await check('a server that knows no live search is asked for the list instead, and one that refuses is still found out', async () => {
   let refuses = false
   await withUpstream((req, res) => {
-    if (refuses || req.url.includes('/rank/stream')) { res.statusCode = 404; return res.end('not here') }
+    if (refuses || req.method === 'POST') { res.statusCode = 404; return res.end('not here') }
     res.setHeader('content-type', 'application/json')
     res.end(JSON.stringify(listOf('theirs')))
   }, async ({ srv, base }) => {
     for (const ep of [1, 2, 3]) assert.ok((await askRankStream(base, ep)).includes('theirs'))
+    for (const ep of [4, 5]) assert.ok((await askRankOf(base, ep)).includes('theirs'))
     assert.equal(srv.getStatus().upstream.status, 'ok')
     refuses = true
-    await askRankStream(base, 4)
+    await askRankStream(base, 6)
     assert.equal(srv.getStatus().upstream.status, 'degraded')
   }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') })
 })

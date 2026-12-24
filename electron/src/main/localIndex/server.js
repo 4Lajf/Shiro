@@ -828,6 +828,8 @@ export function createEmbeddedLocalIndexServer (opts) {
         body: JSON.stringify({ anilistId: id, episode: ep, prefs: { resolution: resolution === ANY ? '' : resolution }, mediaStatus }),
         signal: AbortSignal.timeout(timeoutMs)
       })
+      // It can be a server that does not know this way to ask: the plain one tells whether the address is refused.
+      if (res.status === 404 && isRefusedAddress(res)) return fetchUpstreamRank(id, ep, { status: mediaStatus, resolution })
       if (isRefusedAddress(res)) return upstream.refused(asked, res)
       if (res.ok) {
         const body = await res.json()
@@ -1215,7 +1217,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         const status = getStatus()
         // Never tell a page from anywhere about the owner's network.
         const safeStatus = isStranger(req)
-          ? { ...status, tailscaleIp: null, tailscaleInterface: null, tailscaleUrl: null, lanIp: null, lanUrl: null, upstream: { ...status.upstream, host: '' } }
+          ? { ...status, tailscaleIp: null, tailscaleInterface: null, tailscaleUrl: null, lanIp: null, lanUrl: null, lastError: null, upstream: { ...status.upstream, host: '' }, deltaSync: { ...status.deltaSync, lastError: null } }
           : status
         return sendJson(req, res, 200, {
           ok: true,
@@ -1495,9 +1497,13 @@ export function createEmbeddedLocalIndexServer (opts) {
             return res.end()
           }
         }
-        if (isFull()) { // the server had nothing, and here there is no room now
+        /** The search ends with what there is: what the server had found before it was lost, for one. */
+        const sendSaved = (error) => {
           const saved = lists.read(id, ep, resolution)
-          writeLine(saved ? { type: 'done', list: JSON.parse(saved.json) } : { type: 'error', error: 'too many concurrent builds' })
+          writeLine(saved && !lists.isEmpty(saved) ? { type: 'done', list: JSON.parse(saved.json) } : { type: 'error', error })
+        }
+        if (isFull()) { // the server had nothing, and here there is no room now
+          sendSaved('too many concurrent builds')
           return res.end()
         }
         try {
@@ -1509,9 +1515,9 @@ export function createEmbeddedLocalIndexServer (opts) {
             onPartial: (list) => writeLine({ type: 'partial', list })
           })
           if (built) writeLine({ type: 'done', list: JSON.parse(built.json) })
-          else writeLine({ type: 'error', error: 'no results' })
+          else sendSaved('no results')
         } catch (err) {
-          writeLine({ type: 'error', error: String(err?.message || err) })
+          sendSaved(String(err?.message || err))
         }
         return res.end()
       }
