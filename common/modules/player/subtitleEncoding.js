@@ -15,6 +15,10 @@ export function decodeSubtitleBytes (input) {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return read('utf-16le', 2)
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return read('utf-16be', 2)
 
+  // Below 0xC0 only these can be Polish letters (in Windows-1250 or ISO-8859-2), and these the signs that stand beside them.
+  const lowLetters = [0xa3, 0xaf, 0xb3, 0xbf, 0xb9, 0x9c, 0x9f, 0xa5, 0x8c, 0x8f, 0xb1, 0xb6, 0xbc, 0xa1, 0xa6, 0xac]
+  const lowSigns = [0x82, 0x84, 0x85, 0x91, 0x92, 0x93, 0x94, 0x96, 0x97, 0xa0, 0xab, 0xbb]
+
   // UTF-8, also with a few damaged bytes (a file cut in the middle of a letter): only those are lost then.
   const utf8 = read('utf-8')
   const damaged = (utf8.match(/\ufffd/g) || []).length
@@ -26,8 +30,10 @@ export function decodeSubtitleBytes (input) {
   for (let i = 0; i < signs.length; i++) {
     const code = signs[i].codePointAt(0)
     if (code < 0x80 || code === 0xfffd) continue
-    const otherScript = (code >= 0x180 && code <= 0x2bf) || (code >= 0x400 && code <= 0x4ff) || (code >= 0x6000 && code <= 0x6fff) || (code >= 0xa000 && code <= 0xafff) || code >= 0x40000
-    if (otherScript && (/[a-z]/i.test(signs[i - 1] || '') || /[a-z]/i.test(signs[i + 1] || ''))) byChance++
+    // What Ć Ę Ń Ó ć ę ń ó start as UTF-8, followed by nothing but Polish letters, quotes and dashes.
+    const otherScript = (code >= 0x180 && code <= 0x1bf) || (code >= 0x280 && code <= 0x2bf) || (code >= 0x440 && code <= 0x47f) || (code >= 0x4c0 && code <= 0x4ff) || (code >= 0x6000 && code <= 0x6fff) || (code >= 0xa000 && code <= 0xafff) || code >= 0x40000
+    const polishBytes = otherScript && new TextEncoder().encode(signs[i]).slice(1).every((byte) => lowLetters.indexOf(byte) !== -1 || lowSigns.indexOf(byte) !== -1)
+    if (polishBytes && (/[a-z]/i.test(signs[i - 1] || '') || /[a-z]/i.test(signs[i + 1] || ''))) byChance++
     else good++
   }
   if (good > damaged || (!damaged && !byChance)) return utf8
@@ -40,8 +46,9 @@ export function decodeSubtitleBytes (input) {
     if (/[\u3040-\u30ff]/.test(text) && (text.match(/[\u3000-\u30ff\u4e00-\u9fff\uff01-\uff5e]/g) || []).length * 3 > high) return text
   } catch {}
 
-  // Korean and Chinese pair their bytes; the second one is often between A1 and BF, where Cyrillic text has next to nothing.
-  if (high >= 12 && bytes.filter((byte) => byte >= 0xa1 && byte <= 0xbf).length > high * 0.1) {
+  // Korean and Chinese pair their bytes; the second one is often between A1 and BF, where Cyrillic text has only і ї є ґ ё.
+  const cyrillicLow = [0xa1, 0xa2, 0xa5, 0xa8, 0xaa, 0xaf, 0xb2, 0xb3, 0xb4, 0xb8, 0xba, 0xbf]
+  if (high >= 12 && bytes.filter((byte) => byte >= 0xa1 && byte <= 0xbf && cyrillicLow.indexOf(byte) === -1).length > high * 0.05) {
     for (const [label, letters] of [['euc-kr', /[\uac00-\ud7a3]/g], ['gbk', /[\u4e00-\u9fff\u3000-\u303f\uff01-\uff5e]/g]]) {
       try {
         const text = new TextDecoder(label, { fatal: true }).decode(bytes)
@@ -56,8 +63,6 @@ export function decodeSubtitleBytes (input) {
   const isUpper = (byte) => byte >= 0x41 && byte <= 0x5a
   const isLetter = (byte) => isLatin(byte) || byte >= 0xc0
   const has = (list, byte) => list.indexOf(byte) !== -1
-  // Below 0xC0 only these can be Polish letters; the rest there are quotes, dashes, © and the like and say nothing.
-  const lowLetters = [0xa3, 0xaf, 0xb3, 0xbf, 0xb9, 0x9c, 0x9f, 0xa5, 0x8c, 0x8f, 0xb1, 0xb6, 0xbc, 0xa1, 0xa6, 0xac]
   let accented = 0
   let cyrillic = 0
   let cyrillicInRow = 0

@@ -55,8 +55,9 @@ for (const line of ['T恤', 'VIP室で待つ', 'Это USB-кабель', 'ʔaʃ
 for (const [hex, text] of [['bec8b3e7c7cfbcbcbfe420b9ddb0a9bdc0b4cfb4d9', '안녕하세요 반갑습니다'], ['c4e3bac3cac0bde7a3accED2c3c7c8a5bfb4baa3b0c9', '你好世界，我们去看海吧']]) {
   assert.equal(decodeSubtitleBytes(Uint8Array.from(hex.match(/../g), (byte) => parseInt(byte, 16))), text)
 }
-for (const line of ['Привет, как дела? Всё хорошо.', 'Да', 'ОН УШЁЛ ДОМОЙ']) {
-  const bytes = Uint8Array.from(line, (c) => (c === 'ё' ? 0xb8 : c === 'Ё' ? 0xa8 : c.charCodeAt(0) >= 0x410 ? c.charCodeAt(0) - 0x350 : c.charCodeAt(0)))
+for (const line of ['Lee李', 'așa', 'Ștefan']) assert.equal(decodeSubtitleBytes(new TextEncoder().encode(srt(line))), srt(line), line)
+for (const line of ['Привіт. Ні, ні, ні! Свій', 'Привет, как дела? Всё хорошо.', 'Да', 'ОН УШЁЛ ДОМОЙ']) {
+  const bytes = Uint8Array.from(line, (c) => (c === 'і' ? 0xb3 : c === 'ё' ? 0xb8 : c === 'Ё' ? 0xa8 : c.charCodeAt(0) >= 0x410 ? c.charCodeAt(0) - 0x350 : c.charCodeAt(0)))
   assert.equal(decodeSubtitleBytes(bytes), line)
 }
 
