@@ -935,15 +935,12 @@ export function createEmbeddedLocalIndexServer (opts) {
         let hasMore = false
         let complete = false
         let nextSince = cursor
-        let lines = 0
         for (const rawLine of text.split('\n')) {
           const line = rawLine.trim()
           if (!line) continue
           // Unpacking and writing a page of lists takes about a second: let the window and requests in between.
-          if (++lines % 10 === 0) {
-            await new Promise((r) => setImmediate(r))
-            if (dropped()) return { skipped: 'stopped', synced }
-          }
+          await new Promise((r) => setImmediate(r))
+          if (dropped()) return { skipped: 'stopped', synced }
           let msg
           // A line that cannot be read is where the download broke off: nothing after it is counted as received.
           try { msg = JSON.parse(line) } catch { broken = true; break }
@@ -1071,7 +1068,8 @@ export function createEmbeddedLocalIndexServer (opts) {
    * A live search at the private server, passed on line by line. It goes on when the viewer has left: what it finds is saved for the
    * next time.
    * @param {{ id: number, ep: number, resolution: string, fresh: boolean, body: any, writeLine: (line: any) => void }} o
-   * @returns {Promise<boolean>} whether the finished list was sent; if not, this device has to find one
+   * @returns {Promise<{ isDone: boolean, isPartSaved?: boolean }>} whether the finished list was sent; if not, this device has to find
+   *   one. `isPartSaved`: the server had found some before it was lost, they are saved for the two to be compared.
    */
   async function relayLiveSearch ({ id, ep, resolution, fresh, body, writeLine }) {
     const asked = upstreamUrl
@@ -1081,11 +1079,14 @@ export function createEmbeddedLocalIndexServer (opts) {
     const own = lists.read(id, ep, resolution)
     /** @type {any} the saved list the server shows while it looks for a newer one; if it never gets done, that was its answer */
     let shown = null
+    /** @type {any} what it has found so far in a search that is not over */
+    let part = null
     let isDone = false
     let gaveUp = false
     let heard = false
 
-    // With a list here the server has to say something soon; whoever asks for a fresh look waits longer. Each line gives it more time.
+    // The server says at once that it is at work, so silence means that something hangs; whoever asks for a fresh look waits a little
+    // longer. Each line gives it more time.
     const limit = new AbortController()
     const until = Date.now() + 90_000 // real time, like the timers
     let timer = null
@@ -1113,19 +1114,29 @@ export function createEmbeddedLocalIndexServer (opts) {
       if (msg.type === 'done') {
         isDone = true
         msg.list = save(msg.list)
-      } else if (msg.stale && msg.list) shown = msg.list
+      } else if (msg.list) {
+        if (msg.stale) shown = msg.list
+        else part = msg.list
+      }
       writeLine(msg)
     }
 
     try {
-      waitFor(upstream.isDoubtful() ? streamFirstMs : !own ? 45_000 : fresh ? Math.max(streamFirstMs, 15_000) : streamFirstMs)
+      waitFor(!upstream.isDoubtful() && (!own || fresh) ? streamFirstMs * 2 : streamFirstMs)
       const res = await fetchImpl(`${asked}/rank/stream`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/x-ndjson, application/json' },
         body: JSON.stringify(body),
         signal: limit.signal
       })
-      if (isRefusedAddress(res)) upstream.refused(asked, res)
+      if (res.status === 404 && isRefusedAddress(res)) {
+        // It can also be a server that knows no live search: a plain question for the list tells the two apart.
+        const plain = await fetchUpstreamRank(id, ep, { resolution })
+        if (plain.ok) {
+          writeLine({ type: 'done', list: JSON.parse(plain.entry.json) })
+          isDone = true
+        }
+      } else if (isRefusedAddress(res)) upstream.refused(asked, res)
       else if (res.status >= 500 || res.status === 429) upstream.down(asked)
       else if (res.ok && res.body) {
         const decoder = new TextDecoder()
@@ -1153,7 +1164,9 @@ export function createEmbeddedLocalIndexServer (opts) {
       writeLine({ type: 'done', list: save(list) })
       isDone = true
     }
-    return isDone
+    if (isDone || !part) return { isDone }
+    save(part)
+    return { isDone, isPartSaved: true }
   }
 
   /**
@@ -1439,8 +1452,9 @@ export function createEmbeddedLocalIndexServer (opts) {
             try { res.write(JSON.stringify(obj) + '\n') } catch {}
           }
         }
-        if (asksServer && await relayLiveSearch({ id, ep, resolution, fresh, body, writeLine })) return res.end()
-        if (!fresh) {
+        const search = asksServer ? await relayLiveSearch({ id, ep, resolution, fresh, body, writeLine }) : null
+        if (search?.isDone) return res.end()
+        if (!fresh && !search?.isPartSaved) {
           let cached = null
           let cachedList = null
           try {
@@ -1485,7 +1499,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           const built = await buildEpisode(id, ep, {
             media: null,
             resolution,
-            fresh,
+            fresh: fresh || !!search?.isPartSaved,
             onProgress: (evt) => writeLine({ type: 'progress', ...evt }),
             onPartial: (list) => writeLine({ type: 'partial', list })
           })

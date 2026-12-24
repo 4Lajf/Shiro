@@ -1660,6 +1660,50 @@ await check('no more than eight lists are built at once when the server fails, a
   }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => { most = Math.max(most, ++running); await held; running--; return listOf('ours') } })
 })
 
+await check('a server that takes the question and says nothing holds up a search for seconds, not for most of a minute', async () => {
+  await withUpstream((req, res) => {
+    if (req.url.includes('/rank/stream')) return
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify(listOf('theirs')))
+  }, async ({ srv, base }) => {
+    await (await fetch(`${base}/anime/anilist/7/1.rank.json`)).text()
+    const from = Date.now()
+    assert.ok((await askRankStream(base, 2)).includes('ours'))
+    assert.ok(Date.now() - from < 3000)
+    assert.equal(srv.getStatus().upstream.status, 'ok')
+  }, { streamFirstMs: 300, resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') })
+})
+
+await check('what the server had found before it was lost is not thrown away', async () => {
+  const some = (count) => ({ sections: { recommended: Array.from({ length: count }, (_, i) => ({ title: `theirs ${i}` })) } })
+  for (const [count, wanted] of [[7, 'theirs 6'], [1, 'ours 11']]) {
+    await withUpstream((req, res) => {
+      res.write(`${JSON.stringify({ type: 'partial', list: some(count) })}\n`)
+      setTimeout(() => res.destroy(), 50)
+    }, async ({ srv, base }) => {
+      const lines = (await askRankStream(base, 1)).trim().split('\n').map((line) => JSON.parse(line))
+      assert.equal(lines.at(-1).type, 'done')
+      assert.ok(JSON.stringify(lines.at(-1)).includes(count === 7 ? 'theirs 6' : 'ours'), wanted)
+      assert.ok(srv.readCached(7, 1).json.includes(count === 7 ? 'theirs 6' : 'ours'))
+    }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => (count === 7 ? listOf('ours') : many('ours')) })
+  }
+})
+
+await check('a server that knows no live search is asked for the list instead, and one that refuses is still found out', async () => {
+  let refuses = false
+  await withUpstream((req, res) => {
+    if (refuses || req.url.includes('/rank/stream')) { res.statusCode = 404; return res.end('not here') }
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify(listOf('theirs')))
+  }, async ({ srv, base }) => {
+    for (const ep of [1, 2, 3]) assert.ok((await askRankStream(base, ep)).includes('theirs'))
+    assert.equal(srv.getStatus().upstream.status, 'ok')
+    refuses = true
+    await askRankStream(base, 4)
+    assert.equal(srv.getStatus().upstream.status, 'degraded')
+  }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') })
+})
+
 await check('a live search is over with its last line, also when the connection stays open', async () => {
   for (const last of [{ type: 'done', list: listOf('theirs') }, { type: 'error', error: 'x' }]) {
     await withUpstream((req, res) => { res.write(`${JSON.stringify(last)}\n`) }, async ({ base }) => {
