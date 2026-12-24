@@ -373,9 +373,10 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
       try {
         let subText = ''
         if (typeof ANDROID?.mediaServerFetch === 'function') {
-          const nativeSub = await ANDROID.mediaServerFetch({ url: subUrl, method: 'GET', headers: subHeaders, timeoutMs: 15_000 })
+          const nativeSub = await ANDROID.mediaServerFetch({ url: subUrl, method: 'GET', headers: subHeaders, timeoutMs: 15_000, bytes: true })
           if (!nativeSub?.ok) continue
-          subText = typeof nativeSub.text === 'string' ? nativeSub.text : ''
+          // Bytes, so that old encodings can be told apart; a text would already have lost their letters.
+          subText = typeof nativeSub.base64 === 'string' ? decodeSubtitleBytes(Uint8Array.from(atob(nativeSub.base64), (c) => c.charCodeAt(0))) : (nativeSub.text || '')
         } else {
           const subRes = await fetch(subUrl, { headers: subHeaders, signal: controller.signal })
           if (!subRes.ok) continue

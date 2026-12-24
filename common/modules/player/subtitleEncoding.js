@@ -19,37 +19,59 @@ export function decodeSubtitleBytes (input) {
   // UTF-8, also with a few damaged bytes (a file cut in the middle of a letter): only those are lost then.
   const utf8 = read('utf-8')
   const damaged = (utf8.match(/\ufffd/g) || []).length
-  // Neighbours in a Windows-1250 file can happen to be UTF-8 too, for a sign of another script: capitals inside a word in capitals
-  // ("MĘŻCZYZNA", "ÓŁ") and a letter with the signs that end a line ("ć…”"). Only what reads as such Polish speaks against UTF-8.
+  // Neighbours in a file of Windows-1250 or ISO-8859-2 can happen to be UTF-8 too ("MĘŻCZYZNA", "Gęś…", "ć…”"), and nearly every file has
+  // some that are not. So each run of bytes above 7F is looked at by itself: one that reads as Polish letters where they stand says
+  // nothing, any other either is UTF-8 or is not.
+  const alphabets = [
+    { small: [0xb9, 0xe6, 0xea, 0xb3, 0xf1, 0xf3, 0x9c, 0x9f, 0xbf], large: [0xa5, 0xc6, 0xca, 0xa3, 0xd1, 0xd3, 0x8c, 0x8f, 0xaf], open: [0x85, 0x96, 0x97], close: [0x92, 0x94, 0xbb] },
+    { small: [0xb1, 0xe6, 0xea, 0xb3, 0xf1, 0xf3, 0xb6, 0xbc, 0xbf], large: [0xa1, 0xc6, 0xca, 0xa3, 0xd1, 0xd3, 0xa6, 0xac, 0xaf], open: [], close: [0xbb] }
+  ]
+  const names = 'ąćęłńóśźż'
+  // Which of these letters follow each other in Polish words.
+  const pairs = 'żó żą żę łą łę łó ół óż óź óś óć ęż ęź ęś ęć ść źć źń śń żń śł źł żł łć łż ąż ąź ąś ąć'.split(' ')
+  const isPolishRun = (from, to) => alphabets.some(({ small, large, open, close }) => {
+    const at = (i) => String.fromCharCode(bytes[i] || 0)
+    const before = at(from - 2) === '\\' ? '' : at(from - 1) // the N of an .ass line break is no letter
+    let word = ''
+    let sizes = /[a-z]/i.test(before) ? (/[a-z]/.test(before) ? 'a' : 'A') : ''
+    let i = from
+    for (; i < to; i++) {
+      const low = small.indexOf(bytes[i])
+      const up = large.indexOf(bytes[i])
+      if (low === -1 && up === -1) break
+      word += names[low === -1 ? up : low]
+      sizes += low === -1 ? 'A' : 'a'
+    }
+    if (!word) return false
+    for (let k = 1; k < word.length; k++) if (pairs.indexOf(word.slice(k - 1, k + 1)) === -1) return false
+    if (word.length < 3 && !/[a-z]/i.test(before + at(to)) && word !== 'ół') return false // stands alone and is no word
+    const signsFrom = i
+    if (i < to && open.indexOf(bytes[i]) !== -1) i++
+    while (i < to && close.indexOf(bytes[i]) !== -1) i++
+    if (i < to) return false
+    if (signsFrom < to) return !/[a-z0-9]/i.test(at(to)) && /^(?:A?a*|A+)$/.test(sizes)
+    if (/[a-z]/i.test(at(to))) sizes += /[a-z]/.test(at(to)) ? 'a' : 'A'
+    return /^(?:A?a*|A+)$/.test(sizes)
+  })
+  const loose = new TextDecoder('utf-8')
   let good = 0
-  let byChance = 0
-  const isPolish = (at, end, sign) => {
-    const before = utf8[at - 2] === '\\' ? '' : utf8[at - 1] || '' // the N of an .ass line break is no letter
-    const after = utf8[end] || ''
-    const [first, ...rest] = new TextEncoder().encode(sign)
-    const upper = [0xc6, 0xca, 0xd1, 0xd3].indexOf(first) !== -1 // Ć Ę Ń Ó
-    if (!upper && [0xe6, 0xea, 0xf1, 0xf3].indexOf(first) === -1) return false // ć ę ń ó
-    const letters = first === 0xca || first === 0xd3 ? [0x8c, 0x8f, 0xa3, 0xa6, 0xac, 0xaf] : [] // Ę and Ó stand before Ś Ź Ł Ż, no other pair does
-    // … – — or a closing quote behind a capital; of the two signs behind a small letter the second closes a quote.
-    const closing = [0x92, 0x94, 0xbb]
-    const signs = [0x85, 0x96, 0x97, ...closing]
-    const known = rest.map((byte, at) => (letters.indexOf(byte) !== -1 ? 'letter' : (at ? closing : signs).indexOf(byte) !== -1 ? 'sign' : ''))
-    if (known.indexOf('') !== -1) return false
-    if (/[^\x00-\x7f\ufffd]/.test(before + after)) return false
-    const sameCase = (near) => !/[a-z]/i.test(near) || (upper ? /[A-Z]/ : /[a-z]/).test(near)
-    if (!sameCase(before)) return false
-    if (known[known.length - 1] === 'sign') return /[a-z]/i.test(before) && !/[a-z0-9]/i.test(after)
-    return sameCase(after) && (/[A-Z]/.test(before + after) || first === 0xd3)
+  let bad = 0
+  let unsure = 0
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] < 0x80) continue
+    let end = i
+    while (end < bytes.length && bytes[end] >= 0x80) end++
+    if (isPolishRun(i, end)) unsure++
+    else {
+      const text = loose.decode(bytes.subarray(i, end))
+      const lost = text.split('\ufffd').length - 1
+      if (Array.from(text).length > lost * 2) good++
+      else bad++
+      if (good && !damaged) return utf8
+    }
+    i = end
   }
-  for (let i = 0; i < utf8.length && (!good || good < damaged); i++) {
-    if (utf8.charCodeAt(i) < 0x80 || utf8[i] === '\ufffd') continue
-    const end = i + (utf8.codePointAt(i) > 0xffff ? 2 : 1)
-    // Beside a damaged sign it says nothing: both can come from three Polish letters in a row ("ŻÓŁ").
-    if (isPolish(i, end, utf8.slice(i, end))) byChance++
-    else if (utf8[i - 1] !== '\ufffd' && utf8[end] !== '\ufffd') good++
-    i = end - 1
-  }
-  if ((good && good >= damaged) || (!damaged && !byChance)) return utf8
+  if ((good && good >= bad) || (!damaged && !unsure)) return utf8
 
   let high = 0
   for (const byte of bytes) if (byte > 0x7f) high++

@@ -593,7 +593,7 @@ public class RemoteDiscovery extends Plugin {
 
   /**
    * Native CORS-free HTTP(S) fetch for user-configured LAN/NAS media servers
-   * (Jellyfin, Emby, Plex, WebDAV PROPFIND, HTTP Directory).
+   * (Jellyfin, Emby, Plex, WebDAV PROPFIND, HTTP Directory). With `bytes` the body comes as `base64` instead of `text`.
    */
   @PluginMethod
   public void mediaServerFetch(PluginCall call) {
@@ -603,6 +603,7 @@ public class RemoteDiscovery extends Plugin {
     final String body = call.getString("body", "");
     final int timeoutMs = Math.max(1000, Math.min(30_000, call.getInt("timeoutMs", 12_000)));
     final int maxBytes = 16 * 1024 * 1024;
+    final boolean wantBytes = Boolean.TRUE.equals(call.getBoolean("bytes", false));
 
     if (!method.equals("GET") && !method.equals("POST") && !method.equals("HEAD") && !method.equals("OPTIONS") && !method.equals("PROPFIND")) {
       call.resolve(new JSObject().put("ok", false).put("status", 0).put("error", "Unsupported HTTP method"));
@@ -676,7 +677,7 @@ public class RemoteDiscovery extends Plugin {
                 baos.write(buf, 0, n);
               }
               try { in.close(); } catch (Exception ignored) {}
-              text = new String(baos.toByteArray(), StandardCharsets.UTF_8);
+              text = wantBytes ? Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP) : new String(baos.toByteArray(), StandardCharsets.UTF_8);
             }
           }
           call.resolve(new JSObject()
@@ -684,7 +685,7 @@ public class RemoteDiscovery extends Plugin {
               .put("status", status)
               .put("statusText", conn.getResponseMessage() != null ? conn.getResponseMessage() : "")
               .put("headers", respHeaders)
-              .put("text", text));
+              .put(wantBytes ? "base64" : "text", text));
         } finally {
           if (conn != null) {
             try { conn.disconnect(); } catch (Exception ignored) {}
