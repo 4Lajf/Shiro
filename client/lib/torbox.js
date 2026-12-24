@@ -125,6 +125,7 @@ export class TorBoxClient {
     apiBase = TORBOX_API_BASE,
     fetchImpl = globalThis.fetch,
     now = () => Date.now(),
+    retryMs = 1000,
     dlUrlTtlMs = TORBOX_DL_URL_TTL_MS,
     checkCachedTtlMs = TORBOX_CHECK_CACHED_TTL_MS
   } = {}) {
@@ -135,6 +136,7 @@ export class TorBoxClient {
       ? (...args) => rawFetch(...args)
       : (...args) => globalThis.fetch(...args)
     this.now = now
+    this.retryMs = retryMs
     this.dlUrlTtlMs = Math.max(60_000, Number(dlUrlTtlMs) || TORBOX_DL_URL_TTL_MS)
     this.checkCachedTtlMs = Math.max(5_000, Number(checkCachedTtlMs) || TORBOX_CHECK_CACHED_TTL_MS)
 
@@ -566,17 +568,33 @@ export class TorBoxClient {
           await Promise.all(ranges.map(async ({ start, end }) => {
             let cursor = start
             let attempt = 0
+            let from = start
+            // The connection was lost, or the server is busy: it goes on from here a little later. Three times without getting any further is enough.
+            const tryAgain = async (why) => {
+              if (signal?.aborted) throw new Error('Download aborted')
+              attempt = cursor - from >= 65_536 ? 1 : attempt + 1
+              from = cursor
+              if (attempt > 3) throw new Error(`Short Range read at byte ${cursor}/${end}: ${why}`)
+              await new Promise((resolve) => setTimeout(resolve, this.retryMs * attempt))
+            }
             while (cursor <= end) {
               if (signal?.aborted) throw new Error('Download aborted')
-              let res = await this.fetchImpl(url, {
-                headers: { Range: `bytes=${cursor}-${end}` },
-                signal
-              })
-              if ((res.status === 403 || res.status === 410) && attempt < 1) {
+              let res = null
+              try {
+                res = await this.fetchImpl(url, { headers: { Range: `bytes=${cursor}-${end}` }, signal })
+              } catch (err) {
+                await tryAgain(err?.message || err)
+                continue
+              }
+              if (res.status >= 500 || res.status === 429) {
+                await tryAgain(res.status)
+                continue
+              }
+              if ((res.status === 403 || res.status === 410) && attempt < 3) {
                 const refreshed = await getUrl(true)
                 if (refreshed) {
                   url = refreshed
-                  attempt++
+                  await tryAgain(res.status)
                   continue
                 }
               }
@@ -606,10 +624,7 @@ export class TorBoxClient {
               } finally {
                 try { reader.releaseLock() } catch {}
               }
-              if (cursor <= end) {
-                attempt++
-                if (attempt > 2) throw new Error(`Short Range read at byte ${cursor}/${end}`)
-              }
+              if (cursor <= end) await tryAgain('it ended early')
             }
           }))
           await fh.close() // a disk can also say here that it had no room
