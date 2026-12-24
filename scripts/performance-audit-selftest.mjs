@@ -462,7 +462,7 @@ const { listVideoFiles } = await import('../electron/src/main/libraryFs.js')
   const discord = read('electron/src/main/discord.js')
   assert.match(discord, /if \(this\.enableRPC === 'disabled' \|\| this\.discord\?\.isConnected\) return/, 'A2: Discord stops login retry loop when disabled or already connected')
 
-  const localIdx = read('electron/src/main/localIndex/server.js')
+  const localIdx = read('electron/src/main/localIndex/listStore.js')
   assert.match(localIdx, /if \(!existed\) stats\.cachedFiles\+\+/, 'localIndex writeCached updates cachedFiles count incrementally instead of rescanning disk')
 }
 
