@@ -6,7 +6,7 @@
 // A key stands behind a slash, but not behind the two before the server: a long server name is no key.
 // An address inside another one is percent-encoded (once or more), and JSON may write its slashes as "\/".
 const LINK = /(?:https?|wss?|udp)(?::|%(?:25)*3A)(?:\\?\/|%(?:25)*2F){2}[^\s"'<>`]+/gi
-const SEGMENT = /(?<!(?::|%(?:25)*3A)\\?(?:\/|%(?:25)*2F)\\?)(\/|%(?:25)*2F)([A-Za-z0-9_-]{24,})(?![A-Za-z0-9_-])/gi
+const SEGMENT = /(?<!(?::|%(?:25)*3A)\\?(?:\/|%(?:25)*2F)\\?)(\/|%(?:25)*2F)([A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])/gi
 // What a tracker has right before "/announce" is the viewer's passkey, also a short one or one that looks like a torrent id.
 const PASSKEY = /(?<!(?::|%(?:25)*3A)\\?(?:\/|%(?:25)*2F)\\?)(\/|%(?:25)*2F)(?:[A-Za-z0-9_-]{16,}|(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{8,15})(?=(?:\\?\/|%(?:25)*2F)announce)/gi
 
@@ -57,7 +57,7 @@ function looksLikeKey (segment) {
   const turnsIn = (text) => (text.match(/[a-z](?=[A-Z\d])|[A-Z](?=\d)|\d(?=[A-Za-z])/g) || []).length
   const turns = turnsIn(segment)
   // What a release name has of digits between letters says nothing: S03E05, 1080p, x265, 2nd, v2.
-  if (segment.length < 32) return /^(?=.*\d)(?=.*[a-z])[a-z\d]+$/i.test(segment) || (/[A-Z]/.test(segment) && turnsIn(segment.replace(/s\d{1,2}(?:e\d{1,4})?|\d{3,4}p|[xh]26[45]|\d+(?:st|nd|rd|th)|v\d/gi, '')) >= 3)
+  if (segment.length < 32) return (segment.length >= 24 && /^(?=.*\d)(?=.*[a-z])[a-z\d]+$/i.test(segment)) || /^(?=.*\d)(?=.*[a-f])[\da-f]+$/i.test(segment) || (/[A-Z]/.test(segment) && turnsIn(segment.replace(/s\d{1,2}(?:e\d{1,4})?|\d{3,4}p|[xh]26[45]|\d+(?:st|nd|rd|th)|v\d/gi, '')) >= 3)
   if (/^[0-9a-f]{40}$/i.test(segment)) return false
   if (segment.split(/[-_]+/).some((run) => run.length >= 12 && /\d/.test(run) && /[a-z]/i.test(run))) return true
   return turns >= 4

@@ -39,14 +39,16 @@ const RULES = [
   // The same percent-encoded: such a value ends at an "&" or "#" encoded as many times as its "=".
   [/(?<![\w-])([\w-]{0,64}(?:token|secret|passkey|passphrase|torrent_pass|(?:api|auth|rss)[-_]?key|code_verifier|password|passwd)%((?:25)*)3D)(?:(?!%\2(?:26|23))[^&\s"'<>])+/gi, `$1${HIDDEN}`],
   // Request headers that sign in, as they stand in a request: up to the end of the line. (In quotes they are fields like those above.)
-  [/(?<![\w-])((?:(?:proxy-)?authorization|(?:set-)?cookie|x-[\w-]{0,40}(?:key|token|auth))[^\S\r\n]*[:=][^\S\r\n]*)(?!["'\\{[]|\(hidden\))[^\s][^\r\n]*/gi, `$1${HIDDEN}`],
+  [/(?<![\w-])((?:(?:[\w-]{0,40}-)?authorization|(?:set-)?cookie|x-[\w-]{0,40}(?:key|token|auth))[^\S\r\n]*[:=][^\S\r\n]*)(?!["'\\{[]|\(hidden\))[^\s][^\r\n]*/gi, `$1${HIDDEN}`],
+  // A field written as a line of settings: `apiKey: value`, `apiKey = value`. A word ("token: received") is none.
+  [new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*[:=][^\\S\\r\\n]*)(?=[^\\s"',;}]{0,200}\\d)[^\\s"',;{}()[\\]]{8,}`, 'gi'), `$1${HIDDEN}`],
   [/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g, `$1${HIDDEN}`],
   [/\b(bearer\s+)(?=[\w.~+/=-]*\d)[\w.~+/=-]{16,}/gi, `$1${HIDDEN}`]
 ]
 
 // A field named like a secret, up to the quote or bracket that opens its value: in JSON, in JSON inside JSON (backslashes before its
 // quotes) and in what util.inspect prints (`Map(1) {`).
-const FIELD_START = new RegExp(`(?<![\\w-])${SECRET_NAME}(?![\\w-])\\\\{0,16}["']?\\s*:(?:\\s*(\\\\{0,16})(["'])|[^\\S\\r\\n]*(?:[A-Z]\\w{0,40}(?:\\(\\d{1,9}\\))? ?)?(?=[{[]))`, 'gi')
+const FIELD_START = new RegExp(`(?<![\\w-])${SECRET_NAME}(?![\\w-])\\\\{0,16}["']?\\s*[:=](?:\\s*(\\\\{0,16})(["'])|[^\\S\\r\\n]*(?:[A-Z]\\w{0,40}(?:\\(\\d{1,9}\\))? ?)?(?=[{[]))`, 'gi')
 const NEXT_ENTRY = /\r?\n(?=\[?\d{4}-\d\d-\d\d)/g
 
 /**
@@ -57,12 +59,11 @@ const NEXT_ENTRY = /\r?\n(?=\[?\d{4}-\d\d-\d\d)/g
  * @param {number} from
  * @param {string} quote the sign the text was opened with, empty for a list
  * @param {number} level how many backslashes stood before it
+ * @param {number} last where the entry ends
  */
-function endOfValue (text, from, quote, level) {
+function endOfValue (text, from, quote, level, last) {
   const isList = !quote
   let depth = 0
-  NEXT_ENTRY.lastIndex = from
-  const last = NEXT_ENTRY.exec(text)?.index ?? text.length
   for (let i = from; i < last; i++) {
     const start = i
     while (text[i] === '\\') i++
@@ -83,11 +84,16 @@ function endOfValue (text, from, quote, level) {
 function hideFields (text) {
   let out = ''
   let done = 0
+  let last = -1
   for (FIELD_START.lastIndex = 0; ;) {
     const found = FIELD_START.exec(text)
     if (!found) return out + text.slice(done)
     const from = found.index + found[0].length
-    const end = endOfValue(text, from, found[2] || '', (found[1] || '').length)
+    if (from > last) {
+      NEXT_ENTRY.lastIndex = from
+      last = NEXT_ENTRY.exec(text)?.index ?? text.length
+    }
+    const end = endOfValue(text, from, found[2] || '', (found[1] || '').length, last)
     const value = text.slice(from, end)
     const saysNothing = found[2] ? !value || value === '[redacted]' : value.length <= 2
     out += text.slice(done, from) + (saysNothing ? value : HIDDEN)

@@ -204,7 +204,7 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
   }
   for (const cut of ['{"password":"PLAIN and cut', '{"password":"PLAIN\\', '{"password":"PLAIN\\\nPLAIN"}', "{ password: 'PLAIN\\"]) assert.equal(hideTokens(cut).includes('PLAIN'), false, cut)
   // No line, however long and odd, holds the app up.
-  for (const piece of ['x-', 'token', '"token', '?key', '%25', '\\"token', 'https://a', 'key=', "'pass", 'bearer ', '\\\\', 'cookie', '/a1', 'eyJa.', 'token:{', '"tokens":[', 'token%3D', 'token:{}']) {
+  for (const piece of ['x-', 'token', '"token', '?key', '%25', '\\"token', 'https://a', 'key=', "'pass", 'bearer ', '\\\\', 'cookie', '/a1', 'eyJa.', 'token:{', '"tokens":[', 'token%3D', 'token:{}', '"token":"a",']) {
     const from = performance.now()
     hideTokens(piece.repeat(Math.ceil(100_000 / piece.length)))
     assert.ok(performance.now() - from < 1500, `${piece} took ${Math.round(performance.now() - from)} ms`)
@@ -222,7 +222,7 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
   const [oneOfMany, inMap] = hideTokensInMessage({ data: [many, { serverPasswords: new Map([['host', 'PLAIN']]), tokens: new Set(['PLAIN']) }] }).data
   assert.equal(oneOfMany.errors[0].message.includes(key), false)
   assert.equal(inspect(inMap).includes('PLAIN'), false)
-  for (const header of ['Authorization: OAuth oauth_consumer_key="PLAIN", oauth_token="PLAIN"', 'Authorization: AWS4-HMAC-SHA256 Credential=PLAIN, Signature=PLAIN', "Cookie: session=PLAIN; note='PLAIN'", '{"x-custom-auth": "pre\'PLAIN"}', '{"pwd":"PLAIN","accessKey":"PLAIN","privateKey":"PLAIN","auth":"PLAIN","pin":"PLAIN"}', 'socks5://me:PLAIN@proxy.example:1080', 'nntps://me:PLAIN@news.example']) {
+  for (const header of ['Authorization: OAuth oauth_consumer_key="PLAIN", oauth_token="PLAIN"', 'Authorization: AWS4-HMAC-SHA256 Credential=PLAIN, Signature=PLAIN', "Cookie: session=PLAIN; note='PLAIN'", '{"x-custom-auth": "pre\'PLAIN"}', '{"pwd":"PLAIN","accessKey":"PLAIN","privateKey":"PLAIN","auth":"PLAIN","pin":"PLAIN"}', 'socks5://me:PLAIN@proxy.example:1080', 'X-Emby-Authorization: MediaBrowser Client="a", Token="PLAIN"', 'apiKey: PLAINvalue1', 'apiKey = PLAINvalue1', 'apiKey="PLAIN"', 'https://hooks.example.org/PLAINa8Kd93jfQ2xLm0Z/x', 'nntps://me:PLAIN@news.example']) {
     const shown = hideTokens(`GET /\n${header}\nAccept: kept`)
     assert.ok(!shown.includes('PLAIN') && shown.endsWith('\nAccept: kept'), shown)
   }
@@ -231,6 +231,7 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
   assert.ok(ofClass instanceof Session && ofClass.name === 'kept' && !inspect([ofClass, asked], { depth: 9 }).match(/PLAIN|k3Yq8Z/))
   const bytes = new Uint8Array(3)
   assert.equal(hideTokensInMessage({ data: [bytes] }).data[0], bytes)
+  for (const line of ['token: received, 32 characters', 'missing token: 3 tries', 'https://a.example/SousouNoFrierenS02E05']) assert.equal(hideTokens(line), line)
   // The saved log is one long text: a list that does not close takes its own entry with it, not the rest of the file.
   const saved = hideTokens('[2026-12-24 01:00:00] {"tokens":["PLAIN\n[2026-12-24 01:00:01] kept\n[2026-12-24 01:00:02] tokens: [it\'s PLAIN]\n[2026-12-24 01:00:03] missing token:\n[2026-12-24 01:00:04] kept')
   assert.ok(!saved.includes('PLAIN') && saved.match(/kept/g).length === 2 && saved.match(/\[2026/g).length === 5, saved)
