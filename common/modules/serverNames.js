@@ -14,7 +14,17 @@ export const isAddressName = (name) => ADDRESS_KEYS.has(name) || ADDRESS_KEY_PAT
 /** The same for the app's own settings, whose names are known. @param {string} name */
 export const isOwnAddressName = (name) => ADDRESS_KEYS.has(name)
 
-const WORD = '[\\p{L}\\p{M}\\p{N}_+-]'
+// Node in the Android app is built without ICU and knows no \p{...}: there it is the letters of most languages, and a word of another
+// one counts as a server, which is the safe side.
+const LETTERS = (() => {
+  try {
+    new RegExp('\\p{L}', 'u') // eslint-disable-line no-new
+    return '\\p{L}\\p{M}\\p{N}'
+  } catch {
+    return 'a-zA-Z0-9\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u024F\\u0300-\\u036F\\u0370-\\u03FF\\u0400-\\u04FF\\u0590-\\u05FF\\u0600-\\u06FF\\u0900-\\u097F\\u0E00-\\u0E7F\\u1E00-\\u1EFF\\u3040-\\u30FF\\u3400-\\u9FFF\\uAC00-\\uD7AF'
+  }
+})()
+const WORD = `[${LETTERS}_+-]`
 /** `localhost`, or a number `fetch` takes for an address: 0x5db8d822, 1566824482. */
 const HOST_ALONE = '(?:localhost|0x[\\da-f]*|\\d{8,})(?:[/%.:]|$)'
 

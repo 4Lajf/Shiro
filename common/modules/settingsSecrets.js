@@ -3,10 +3,10 @@
  * backup holds: settingsBackup.js.
  */
 import { hideTokens } from './logSecrets.js'
-import { PUBLIC_HOSTS, oddPlaces, oddKeys, hideOddPlaces, keysByLooks, queryKeys, shownExtension, isPrivateAddress, shownAddress, isMadeOfWords } from './urlSecrets.js'
+import { privateAddressTexts, PUBLIC_HOSTS, oddPlaces, oddKeys, hideOddPlaces, keysByLooks, queryKeys, shownExtension, isPrivateAddress, shownAddress, isMadeOfWords } from './urlSecrets.js'
 import { isPlainObject, isSet, isSecretPair, hasTokenInText, isGuessed, isSecretField, isExtensionList, extensionAt, shownName, addressOf, isPublic, copy, isPlainWord } from './settingsKeys.js'
 
-export { shownExtension } from './urlSecrets.js'
+export { shownExtension, privateAddressTexts } from './urlSecrets.js'
 export { isSecretKey, collectExtensionSecretKeys } from './settingsKeys.js'
 export { withoutSecrets, DEVICE_LOCAL_SETTINGS_KEYS, withoutOwnIndex, makeBackup, missingKeys, keepLocalSecrets, extensionsWithoutKeys, isUsenetWithoutKeys } from './settingsBackup.js'
 
@@ -23,23 +23,6 @@ export function hideSecrets (settings, extraSecretKeys = null) {
     extraSecretKeys,
     shownName
   )
-}
-
-/**
- * A private address as the log can show it: "https://", the server and the path, without the name of a file at its end, for what lies
- * beside that file. As it was typed, and as an address is written once it is in use. Also the part of the server's name that is a key.
- * @param {unknown} address
- * @returns {string[]}
- */
-export function privateAddressTexts (address) {
-  let used = ''
-  try { used = new URL(String(address).trim()).href } catch {}
-  return [...new Set([String(address ?? ''), used].flatMap((one) => {
-    const [, host, whole] = /^\s*https?:\/\/(?:[^/?#\s]*@)?([^/?#\s]+?)(?::(?:443|80))?(\/[^?#\s]*)/i.exec(one) || []
-    // The name of a file says nothing, unless it is the key itself.
-    const path = whole?.replace(/\/([^/]*)\.(?:json|m?js|cjs|txt|xml|html?|zst|gz|zip)$/i, (_, file) => (isMadeOfWords(file) ? '' : `/${file}`)).replace(/\/+$/, '')
-    return host && !PUBLIC_HOSTS.test(host) ? [...(path ? [`https://${host}${path}`] : []), ...oddPlaces(one).filter(({ where }) => where === 'server').flatMap(({ keys }) => keys)] : []
-  }))]
 }
 
 /** The password before the server of an address, as it is written there and as it is meant. @param {string} address @returns {string[]} */

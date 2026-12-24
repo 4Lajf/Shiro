@@ -6,7 +6,7 @@ import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode } from '../../
 import { normalizeSeedUrl } from '../../../electron/src/main/localIndex/seedStore.js'
 import { readJsonSafe, writeJsonAtomic } from '../../../electron/src/main/atomicJson.js'
 import { hideTokens, rememberPrivate } from '../../../common/modules/logSecrets.js'
-import { privateAddressTexts } from '../../../common/modules/settingsSecrets.js'
+import { privateAddressTexts } from '../../../common/modules/urlSecrets.js'
 
 const DEFAULT_CONFIG = Object.freeze({
   enabled: false,

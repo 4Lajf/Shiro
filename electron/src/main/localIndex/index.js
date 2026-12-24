@@ -7,7 +7,7 @@ import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode } from './netw
 import { normalizeSeedUrl } from './seedStore.js'
 import { readJsonSafe, writeJsonAtomic } from '../atomicJson.js'
 import { rememberPrivate } from '@/modules/logSecrets.js'
-import { privateAddressTexts } from '@/modules/settingsSecrets.js'
+import { privateAddressTexts } from '@/modules/urlSecrets.js'
 
 const DEFAULT_CONFIG = Object.freeze({
   enabled: false,
