@@ -122,9 +122,10 @@ export const hideOddValues = (address, put) => address.replace(ODD_VALUE, `$1${p
  * @param {string} text
  */
 export function isMadeOfWords (text) {
-  const LETTERS = '(?:[A-Z]{0,14}[a-z]{0,14}|(?:[A-Z][a-z]{2,14}){2,4})'
-  return text.split(/[-_.+=/]+/).every((part) => new RegExp(`^(?:\\d+|\\d{0,4}${LETTERS}|${LETTERS}\\d{0,4}|v\\d+[a-z]*\\d*|S\\d{1,2}(?:E\\d{1,4})?(?:v\\d)?)$`).test(part))
+  return text.split(/[-_.+=/]+/).every((part) => WORD.test(part))
 }
+const LETTERS = '(?:[A-Z]{0,14}[a-z]{0,14}|(?:[A-Z][a-z]{2,14}){2,4})'
+const WORD = new RegExp(`^(?:\\d+|\\d{0,4}${LETTERS}|${LETTERS}\\d{0,4}|v\\d+[a-z]*\\d*|S\\d{1,2}(?:E\\d{1,4})?(?:v\\d)?)$`)
 
 /**
  * Whether an address has a part that no word would look like (`https://a.example/rss/Kq7ZpW3x`), on a server not everyone reads from.

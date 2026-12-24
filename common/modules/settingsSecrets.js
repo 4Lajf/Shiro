@@ -27,7 +27,7 @@ const isSet = (value) => value != null && value !== '' && !(typeof value === 'ob
  * @param {unknown} value
  * @param {boolean} ofExtension
  */
-const isPrivateSetting = (key, value, ofExtension) => isPrivateAddress(key, value) || (ofExtension && typeof value === 'string' && (hasTokenInText(value) || hasOddPart(value) || isKeyItself(value))) ||
+const isPrivateSetting = (key, value, ofExtension) => isPrivateAddress(key, value) || (ofExtension && typeof value === 'string' && (hasTokenInText(value) || hasOddPart(value) || keysByLooks(value).length > 0)) ||
   (ofExtension && !!value && typeof value === 'object' && (isSecretPair(value) || Object.values(value).some((entry) => isIndexAddress(key, entry) || isPrivateSetting(key, entry, true))))
 
 /** A name and its value apart, the way request headers are listed: ['X-Api-Key', '...'] or { name: 'X-Api-Key', value: '...' }. */
@@ -35,12 +35,11 @@ const isSecretPair = (value) => (Array.isArray(value)
   ? value.length === 2 && typeof value[0] === 'string' && isSecretKey(value[0].trim()) && isSet(value[1])
   : isSet(value.value) && [value.name, value.key, value.id, value.header].some((name) => typeof name === 'string' && isSecretKey(name.trim())))
 
-/** A value that is a key by its looks, whatever its field is called. @param {string} value */
-const isKeyItself = (value) => {
-  const text = value.trim()
+/** What of a value is a key by its looks, whatever its field is called: several can stand in one ("key1, key2", "name:key"). Addresses have rules of their own. @param {string} value */
+const keysByLooks = (value) => value.replace(/https?:\/\/[^\s"'<>#,;|]+/gi, ' ').split(/[^\w+/=.-]+/).filter((text) => {
   if (!/^[\w+/=.-]{16,}$/.test(text) || /^[\da-f]{40}$/i.test(text) || isMadeOfWords(text)) return false // 40 hex digits are a torrent's public id
   return looksLikeKey(text.replace(/[+/=.]/g, '_')) || (/^[a-z\d]+$/i.test(text) && (text.match(/[a-z](?=\d)|\d(?=[a-z])/gi) || []).length >= 3)
-}
+})
 
 /** A key written into a text beside its name, such as a request header (`X-Api-Key: ...`). Addresses have rules of their own. @param {string} text */
 function hasTokenInText (text) {
@@ -393,7 +392,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
   const walk = (value, path, key = '') => {
     if (typeof value === 'string') {
       if (isPrivateAddress(key, value) || hasOddPart(value)) addAddress(value)
-      if (extensionAt(path) && isKeyItself(value)) add(value.trim())
+      if (extensionAt(path)) for (const one of keysByLooks(value)) add(one)
       if (/^\s*https?:\/\//i.test(value)) for (const one of oddValues(value)) add(one)
     } else if (Array.isArray(value)) {
       if (extensionAt(path) && isSecretPair(value)) addAll(value[1])

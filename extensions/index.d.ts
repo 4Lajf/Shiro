@@ -56,7 +56,7 @@ interface BaseSourceSetting {
 
 export interface TextSetting extends BaseSourceSetting {
     type: 'text'
-    secret?: boolean // For API keys and passwords. If true, the input is masked and the value stays out of settings backups, bug reports and the log. A field named like one (`apiKey`, `password`) or holding a random value of 16 characters or more is kept out of those anyway; a shorter one is not.
+    secret?: boolean // For API keys and passwords. If true, the input is masked and the value stays out of settings backups, bug reports and the log. A field named like one (`apiKey`, `password`) or holding a random value of 16 characters or more, also several of them or one beside a name, is kept out of those anyway as a rule; a shorter one is not. Only `secret: true` is certain.
     default?: string // Max 100 characters.
     required?: boolean // If true, will display a visual indicator that the input is required.
     placeholder?: string // Example text shown inside the input when empty. Max 120 characters.

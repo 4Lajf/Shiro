@@ -425,7 +425,15 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.deepEqual(withoutSecrets(choices, said).extensionsNew.finder.settings, { titleKey: 'romaji', providerKey: ['nyaa'] })
   assert.deepEqual(privateTexts(choices, said), ['PLAIN-1'], 'a plain word is not cut out of the whole log')
   for (const key of ['q8Jd3kLm9Xz2Vb7N', 'k3j9x2m7q1w8e5r4', '0f1e2d3c4b5a69788796']) assert.equal(/access|login|mode/.test(JSON.stringify(withoutSecrets({ extensionsNew: { finder: { settings: { access: key, login: key, mode: key } } } }))), false, key)
-  const plain = { extensionsNew: { finder: { settings: { a: 'https://api.example.org/anime2026/rss', b: 'https://nyaa.si/user/subsplease1', c: 'https://api.example.org/v1beta2', d: 'https://a.example/season-2/1080p', e: 'SubsPlease-1080p-HEVC', f: 'preferdualaudio2', g: '1a2b3c4d5e'.repeat(4), h: 'fansubgroupname1080p', i: 'HEVC-10bit-AAC2-DDP5', j: 'x265-10bit-FLAC2.0-BD1080', k: 'x264-1080p-AAC2', l: 'S01E01-S01E12-v2', m: 'SubsPlease-S01E02v2-1080p-WEBRip-H264' } } } }
+  for (const key of ['k3Yq8Zt1WmP0aB7cD4eF6gH9jK2lM5nO_rS-uVxXyZ1', '0f1e2d3c4b5a69788796a5b4c3d2e1f0']) {
+    for (const value of [`${key},Zt4RmN8vLq2cKd7Wp5Xs`, `${key}, second`, `one;${key}`, `a ${key}`, `anna:${key}`, `https://i.example/#${key}`, `my key is "${key}"\nand no other`]) {
+      const several = { extensionsNew: { finder: { settings: { accounts: value } } } }
+      for (const shown of [withoutSecrets(several), hideSecrets(several)]) assert.equal(JSON.stringify(shown).includes(key), false, value)
+      rememberPrivate(privateTexts(several))
+      assert.equal(hideTokens(`got ${key} back`), 'got (hidden) back')
+    }
+  }
+  const plain = { extensionsNew: { finder: { settings: { n: 'SubsPlease, Erai-raws; HEVC-10bit | WEB-DL.1080p', o: 'Prefer BD releases with FLAC2.0 audio: 1080p, then 720p', a: 'https://api.example.org/anime2026/rss', b: 'https://nyaa.si/user/subsplease1', c: 'https://api.example.org/v1beta2', d: 'https://a.example/season-2/1080p', e: 'SubsPlease-1080p-HEVC', f: 'preferdualaudio2', g: '1a2b3c4d5e'.repeat(4), h: 'fansubgroupname1080p', i: 'HEVC-10bit-AAC2-DDP5', j: 'x265-10bit-FLAC2.0-BD1080', k: 'x264-1080p-AAC2', l: 'S01E01-S01E12-v2', m: 'SubsPlease-S01E02v2-1080p-WEBRip-H264' } } } }
   assert.deepEqual(withoutSecrets(plain), plain, 'words are kept')
   // A backup from before private addresses were left out, on a device that has none of it: the addresses are taken, the keys are not.
   const older = { extensionsNew: { 'https://priv.example/Kq7ZpW3xYt9b/finder': { enabled: true, settings: { indexUrl: 'https://idx.example/Kq7ZpW3xYt9b', sourcesUrl: 'https://my.example/word', mirrors: ['https://a.example/Kq7ZpW3xYt9b'], apiKey: 'PLAIN-1', mode: 'q8Jd3kLm9Xz2Vb7N' } } } }
