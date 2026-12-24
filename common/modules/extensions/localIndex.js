@@ -583,10 +583,15 @@ export async function initLocalIndexBridge () {
 
     // Back from a time without a network, the private server is asked at once instead of at the next hourly look.
     let wasOffline = false
-    networkStatus.subscribe((value) => {
+    networkStatus.subscribe(async (value) => {
       const isBack = wasOffline && value !== 'offline'
       wasOffline = value === 'offline'
-      if (isBack && localIndexStatus.value?.running && localIndexStatus.value?.config?.remoteIndexUrl) LOCAL_INDEX.syncDelta?.({ force: true }).catch(() => {})
+      if (!isBack || !localIndexStatus.value?.running || !localIndexStatus.value?.config?.remoteIndexUrl) return
+      try {
+        // On mobile data once a day is enough, however often it comes and goes.
+        const { isMeteredCellularAsync } = await import('@/modules/cellularGuard.js')
+        await LOCAL_INDEX.syncDelta?.({ force: !(SUPPORTS.isAndroid && await isMeteredCellularAsync()) })
+      } catch {}
     })
 
     watchMissingIndex({

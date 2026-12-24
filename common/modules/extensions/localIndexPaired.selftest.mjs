@@ -18,7 +18,7 @@ const stubs = {
   '@/modules/cache.js': source('export const caches = { EXTENSIONS: 1 }; export const cache = globalThis.__paired.cache'),
   '@/modules/extensions/manager.js': source(`${store} export const extensionManager = globalThis.__paired.manager = { activeWorkers: make({}), updateExtensionSettings: async () => {} }`),
   '@/modules/networking.js': source(`${store} export const status = globalThis.__paired.network = make('online')`),
-  '@/modules/cellularGuard.js': source('export const isMeteredCellularAsync = async () => false'),
+  '@/modules/cellularGuard.js': source('export const isMeteredCellularAsync = async () => !!globalThis.__paired.isMetered'),
   '@/modules/remoteServer/client.js': source(`${store} export const remoteHostIndexUrl = globalThis.__paired.pc = make('')`),
   '@/modules/remoteServer/protocol.js': source('export const isShiruCompanionMode = () => true; export const remoteServerConfigured = () => true'),
   comlink: source('export const proxy = (fn) => fn')
@@ -28,6 +28,7 @@ register(source(`const stubs = ${JSON.stringify(stubs)}; export async function r
 const config = { enabled: true, extensionKey: 'ext', indexSetting: 'indexUrl', port: 8787, exposeMode: 'local', sourcesUrl: 'https://files.example/sources.json', remoteIndexUrl: PRIVATE }
 const purged = []
 let syncs = 0
+let forced = null
 const status = () => ({ config: { ...config }, running: config.enabled, port: 8787, localUrl: OWN, seedReady: true, seedImporting: false })
 const extension = { id: 'ext', version: '1', settings: [{ key: 'indexUrl', type: 'text' }, { key: 'sourcesUrl', type: 'text', default: config.sourcesUrl }], setup: { localIndex: { indexSetting: 'indexUrl', sourcesSetting: 'sourcesUrl', defaultPort: 8787 } } }
 globalThis.__paired = {
@@ -40,7 +41,7 @@ globalThis.__paired = {
     onBuildRequest () {},
     syncExtension: async () => true,
     stop: async () => status(),
-    syncDelta: async () => { syncs++; return { synced: 0 } },
+    syncDelta: async ({ force }) => { syncs++; forced = force; return { synced: 0 } },
     configure: async (next) => { if (next.purgeSeed) purged.push(next); Object.assign(config, { enabled: next.enabled, remoteIndexUrl: next.remoteIndexUrl }); return status() }
   },
   cache: { getEntry: () => ({ ext: extension }), cachedEntry: async () => 'code' }
@@ -78,7 +79,14 @@ network.set('offline')
 const before = syncs
 network.set('online')
 await settle()
-assert.equal(syncs - before, 1)
+assert.deepEqual([syncs - before, forced], [1, true])
+// On mobile data only when that was not done today.
+globalThis.__paired.isMetered = true
+network.set('offline')
+network.set('online')
+await settle()
+assert.deepEqual([syncs - before, forced], [2, false])
+globalThis.__paired.isMetered = false
 
 // Without a private server the PC's index is used, as chosen.
 config.remoteIndexUrl = ''
