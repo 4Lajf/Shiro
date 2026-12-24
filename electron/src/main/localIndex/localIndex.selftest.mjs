@@ -1182,6 +1182,7 @@ await check('nor does one built here, and what the sorting found stays in the li
     srv.purgeData()
     await ask('720')
     assert.deepEqual(JSON.parse(srv.readCached(7, 1).json).resolution, { relaxed: false, matched: 1, wanted: '1080' }, 'also in one saved for another resolution')
+    assert.ok((await ask('1080')).includes('built 1080'), 'which is no answer to whoever asks for 1080p')
   }, { upstreamUrl: '', resolveMedia: async (id) => ({ id, status: 'RELEASING' }), buildMiss: async ({ resolution }) => { built++; return listOf(`built ${resolution}`) } })
 })
 
@@ -1208,7 +1209,12 @@ await check('a download that takes too long is a failure, one that was cancelled
     await download()
     assert.equal(phases.at(-1), 'error')
     assert.match(srv.getStatus().lastError, /too long/)
-    fail = () => new DOMException('This operation was aborted', 'AbortError')
+    // What node's own http client makes of a time that ran out.
+    fail = () => Object.assign(new Error('The operation was aborted', { cause: new DOMException('timed out', 'TimeoutError') }), { name: 'AbortError', code: 'ABORT_ERR' })
+    phases.length = 0
+    await download()
+    assert.equal(phases.at(-1), 'error')
+    fail = () => { srv.cancelSeedImport(); return new DOMException('This operation was aborted', 'AbortError') }
     await download()
     assert.equal(srv.getStatus().lastError, null)
   }, { fetchImpl: async () => { throw fail() } })
@@ -1225,6 +1231,21 @@ await check('an answer that comes after everything was cleared is not saved', as
     assert.ok((await asked).includes('late'))
     assert.equal(fs.existsSync(path.join(tmp, 'cache', 'anilist')), false)
   }, { fetchImpl: async () => { await held; return new Response(JSON.stringify(listOf('late')), { headers: { 'content-type': 'application/json' } }) } })
+})
+
+await check('nor before any list was asked for, and a stream that breaks off counts as an outage', async () => {
+  await withUpstream((req, res) => {
+    if (req.url.includes('/sync/')) { res.statusCode = 404; return res.end('not here') }
+    res.setHeader('content-type', 'application/json')
+    if (req.url.includes('/rank/stream')) return res.end('{"type":"progress","progress":0.2}\n')
+    res.statusCode = 404
+    res.end('{"error":"none"}')
+  }, async ({ srv, base }) => {
+    assert.equal((await srv.syncDelta({ force: true })).skipped, 'unsupported')
+    assert.equal(srv.getStatus().upstream.status, 'ok')
+    await (await fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1 }) })).text()
+    assert.equal(srv.getStatus().upstream.status, 'degraded')
+  }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('x') })
 })
 
 await check('a server that knows lists but no sync is not taken for one that refuses', async () => {

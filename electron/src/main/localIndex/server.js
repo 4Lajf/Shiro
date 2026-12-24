@@ -550,7 +550,10 @@ export function createEmbeddedLocalIndexServer (opts) {
         const json = zlib.gunzipSync(gz).toString('utf8')
         // The file's own time is when it was saved here; a list taken from another index can have been built long before.
         const savedMs = fs.statSync(file).mtimeMs
-        const builtMs = Date.parse(String(JSON.parse(json)?.builtAt || ''))
+        const list = JSON.parse(json)
+        // Saved for another resolution, it is no answer to whoever names one: that one is looked for or built.
+        if (resTag && list?.savedFor && list.savedFor !== resTag) throw new Error('saved for another resolution')
+        const builtMs = Date.parse(String(list?.builtAt || ''))
         const entry = { json, gz, builtAt: new Date(builtMs > 0 ? Math.min(builtMs, savedMs) : savedMs).toISOString(), cacheSource: 'hit' }
         mem.set(key, entry)
         if (mem.size > 500) mem.delete(mem.keys().next().value)
@@ -684,7 +687,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   async function buildEpisode (id, ep, { media = null, resolution = '1080', fresh = false, onProgress = null, onPartial = null } = {}) {
     const key = `${id}:${ep}:${resolution}`
     if (!fresh) {
-      const existing = readCached(id, ep)
+      const existing = readCached(id, ep, resolution)
       if (existing) return existing
     }
     if (typeof opts.buildMiss !== 'function') return null
@@ -1127,8 +1130,8 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (dropped()) return { skipped: 'stopped', synced }
         answered = res.status < 500 && res.status !== 429
         if (!res.ok || isRefusedAddress(res)) {
-          // Where lists have just been answered, a bare 404 can also mean a server that knows no sync: a list tells the two apart.
-          const noSync = res.status === 404 && isRefusedAddress(res) && upstreamStatus === 'ok' &&
+          // Unless the address was refused before, a bare 404 can also mean a server that knows no sync: a list tells the two apart.
+          const noSync = res.status === 404 && isRefusedAddress(res) && upstreamStatus !== 'refused' &&
             !isRefusedAddress(await fetchImpl(`${asked}/anime/anilist/1/1.rank.json?cachedOnly=1`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(upstreamTimeoutMs) }))
           if (dropped()) return { skipped: 'stopped', synced }
           if (isRefusedAddress(res) && !noSync) {
@@ -1609,6 +1612,7 @@ export function createEmbeddedLocalIndexServer (opts) {
                 } catch {}
               }
               if (gotDone) return res.end()
+              markUpstreamDown(asked) // it broke off before the list was there
             } else if (isRefusedAddress(upRes)) {
               markUpstreamRefused(asked)
             } else if (upRes.status >= 500 || upRes.status === 429) {
@@ -1820,10 +1824,10 @@ export function createEmbeddedLocalIndexServer (opts) {
       // Re-open previous seed if import failed or was cancelled.
       seedStore.reload()
       stats.seedEpisodes = seedStore.count
-      const msg = err?.name === 'TimeoutError' ? 'The server took too long to answer' : String(err?.message || err)
-      // A server that is too slow is a failure, though its error speaks of an abort as well.
-      const timedOut = err?.name === 'TimeoutError'
-      const cancelled = Boolean(importAbort?.signal?.aborted) || (!timedOut && (err?.name === 'AbortError' || /\b(?:abort(?:ed)?|cancel(?:led|ed)?)\b/i.test(msg)))
+      // Cancelled is only what was cancelled here. A server that is too slow ends in an abort as well, and that is a failure.
+      const cancelled = Boolean(importAbort?.signal?.aborted)
+      const tooSlow = [err?.name, err?.cause?.name].some((name) => name === 'TimeoutError' || name === 'AbortError')
+      const msg = tooSlow ? 'The server took too long to answer' : String(err?.message || err)
       if (cancelled) {
         lastError = null
         importProgress = null
