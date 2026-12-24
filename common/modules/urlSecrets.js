@@ -139,7 +139,7 @@ export function shownApart (address, all) {
 }
 
 // An address, also one of several in a text.
-const ADDRESS = /https?:\/\/(?:(?![,;|]\s{0,8}https?:)[^\s"'<>`])+/gi
+const ADDRESS = /(?:https?|wss?|udp):\/\/(?:(?![,;|]\s{0,8}(?:https?|wss?|udp):)[^\s"'<>`])+/gi
 // Not what is looked for in a feed: a title can have a year in it.
 const SEARCHED = /^(?:q|s|query|search|term|title|name|keywords?|filter)$/i
 
@@ -149,7 +149,7 @@ function oddIn (part, shortest, isWide = false) {
   try { for (let n = 0; n < 3 && text.includes('%'); n++) text = decodeURIComponent(text) } catch {}
   // Before the ending of a file it takes more: names of files are odd at times.
   const isFile = /\.[a-z][a-z\d]{0,4}$/i.test(text)
-  return text.split(/[^\w-]+/).filter((piece) => piece.length >= (isFile ? 8 : shortest) && /\d/.test(piece) && /[a-z]/i.test(piece) && (isWide || !isMadeOfWords(piece)) &&
+  return text.split(/[^\w-]+/).filter((piece) => piece.length >= (isFile ? 8 : shortest) && /[a-z]/i.test(piece) && (/\d/.test(piece) || (piece.length >= 12 && /[a-z][A-Z]/.test(piece))) && (isWide || !isMadeOfWords(piece)) &&
     (!isFile || (piece.match(/[a-z](?=[A-Z\d])|[A-Z](?=\d)|\d(?=[A-Za-z])/g) || []).length >= 3))
 }
 
@@ -161,7 +161,7 @@ function oddIn (part, shortest, isWide = false) {
  * @returns {Array<{ where: 'server' | 'path' | 'query' | 'fragment', raw: string, keys: string[] }>} `raw`: the whole part as it is written there
  */
 function placesIn (address, isWide) {
-  const [, host = '', path = '', query = '', fragment = ''] = /^https?:\/\/(?:[^/?#]*@)?([^/?#]*)([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/i.exec(address) || []
+  const [, host = '', path = '', query = '', fragment = ''] = /^[a-z]+:\/\/(?:[^/?#]*@)?([^/?#]*)([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/i.exec(address) || []
   const server = host.replace(/:\d*$/, '')
   const values = query.split('&').map((pair) => [pair.slice(0, Math.max(0, pair.indexOf('='))), pair.slice(pair.indexOf('=') + 1)]).filter(([name]) => !SEARCHED.test(name))
   const places = values.map(([, raw]) => ({ where: 'query', raw, keys: oddIn(raw, 8, isWide).filter((key) => !/^[\da-f]{40}$/i.test(key)) })) // 40 hex digits are a torrent's public id

@@ -374,13 +374,13 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
       'gh:someone/else/finder': { settings: { webhook: 'plain text' } }
     }
   }
-  assert.deepEqual(privateTexts({ rssFeedsNew: [['A', 'https://t.example/rss/Kq7ZpW3x'], ['B', 'https://subsplease.example/rss']], extensionsNew: { finder: { settings: { hook: 'https://hooks.example/a1B2c3D4e5F6g7' } } } }), ['https://t.example/rss/Kq7ZpW3x', 'https://hooks.example/a1B2c3D4e5F6g7'])
+  assert.deepEqual(privateTexts({ rssFeedsNew: [['A', 'https://t.example/rss/Kq7ZpW3x'], ['B', 'https://subsplease.example/rss']], extensionsNew: { finder: { settings: { hook: 'https://hooks.example/a1B2c3D4e5F6g7' } } } }), ['https://t.example/rss/Kq7ZpW3x', 'Kq7ZpW3x', 'https://hooks.example/a1B2c3D4e5F6g7', 'a1B2c3D4e5F6g7'])
   const oddly = { rssFeedsNew: [['A', 'https://t.example/f?u=1&r=PLAINa8Kd93jfQ2x&q=frieren2023&cat=1080p']] }
   assert.deepEqual(privateTexts(oddly), ['PLAINa8Kd93jfQ2x'])
   assert.equal(hideSecrets(oddly).rssFeedsNew[0][1], 'https://t.example/f?u=1&r=(hidden)&q=frieren2023&cat=1080p')
   assert.deepEqual(withoutSecrets(oddly), oddly, 'a restored feed works')
   const texts = privateTexts(own)
-  assert.deepEqual(texts.sort(), ['horse"battery', 'https://index.example/short', 'https://my.example:8443/word', 'otherword', 'plainword', 'https://second.example/tiny', 'https://t.example/a1b2c3d4e5f6a7b8c9d0e1f2/announce'].sort())
+  assert.deepEqual(texts.sort(), ['horse"battery', 'https://index.example/short', 'https://my.example:8443/word', 'otherword', 'plainword', 'https://second.example/tiny', 'https://t.example/a1b2c3d4e5f6a7b8c9d0e1f2/announce', 'a1b2c3d4e5f6a7b8c9d0e1f2'].sort())
   rememberPrivate(texts)
   for (const line of ['got plainword', 'at https://index.example/short/x.json and', encodeURIComponent('https://my.example:8443/word/y'), JSON.stringify({ a: 'horse"battery' }), 'https:\\/\\/second.example\\/tiny', 'x otherword y']) assert.equal(/plainword|otherword|short|word|battery|tiny/.test(hideTokens(line)), false, hideTokens(line))
   assert.equal(hideTokens('at https://index.example/short/x.json and'), 'at https://index.example/(hidden)/x.json and')
@@ -574,6 +574,10 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
     'in encoded JSON': (one) => ({ feedUrl: `https://idx.example/${encodeURIComponent(JSON.stringify({ rd: one }))}/rss` }),
     'behind "#"': (one) => ({ feedUrl: `https://idx.example/rss.json#${one}` }),
     'as all of the query': (one) => ({ feedUrl: `https://idx.example/rss?${one}` }),
+    'in the path of a live address': (one) => ({ server: `wss://idx.example/${one}/ws` }),
+    'in the query of a live address': (one) => ({ server: `wss://idx.example/ws?t=${one}` }),
+    'in the path of a tracker': (one) => ({ tracker: `udp://idx.example:80/${one}/x` }),
+    'in an address without its beginning': (one) => ({ host: `idx.example/${one}/x` }),
     'in the second of two': (one) => ({ urls: `https://a.example/rss, https://b.example/${one}/rss` }),
     'before the server': (one) => ({ feedUrl: `https://me:${one}@idx.example/rss` }),
     'in a list': (one) => ({ feeds: [`https://idx.example/rss?r=${one}`, 'https://b.example/rss'] }),
@@ -672,6 +676,11 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   rememberPrivate(privateTexts({ extensionsNew: { finder: { settings: { cookie: 'uid=5; pass=QwErTyUiOpAsDfGhJkLzXcVb; lang=portuguese; kind=SubsPleaseReleases' } } } }))
   assert.equal(hideTokens('failed for QwErTyUiOpAsDfGhJkLzXcVb').includes('QwErTy'), false)
   assert.equal(hideTokens('looked for portuguese SubsPleaseReleases'), 'looked for portuguese SubsPleaseReleases')
+  // Typed without its beginning, which the extension puts before it: known by itself, wherever it turns up.
+  rememberPrivate(privateTexts({ extensionsNew: { finder: { settings: { host: 'a.example/0f3a9c1b7d', live: 'wss://a.example/0e3a9c1b7d2e4a68/ws' } } } }))
+  for (const line of ['GET https://a.example/0f3a9c1b7d/list', 'path /0f3a9c1b7d/list', 'open wss://a.example/0e3a9c1b7d2e4a68/ws', 'key 0e3a9c1b7d2e4a68']) assert.equal(/0[ef]3a9c/.test(hideTokens(line)), false, line)
+  // One without a digit goes by its capitals.
+  assert.deepEqual(makeBackup({ extensionsNew: { finder: { settings: { feed: 'https://a.example/QwErTyUiOpAsDfGh/rss' } } } }).extensionsNew.finder.settings, {})
   // Words there are no keys.
   const plain = { extensionsNew: { finder: { settings: { a: 'https://b.example/rss?user=subsplease1&res=1080p&c=1_2', b: 'https://some-long-server-name.example.org/anime', c: `https://b.example/x?h=${'a1'.repeat(20)}`, d: 'https://list.example/?from=winter2026' } } } }
   assert.deepEqual(makeBackup(plain), plain)

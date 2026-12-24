@@ -59,8 +59,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
       for (const one of passwordsIn(value)) add(one)
       const places = oddPlaces(value, true)
       if (isPrivateAddress(key, value) || places.some(({ where }) => where === 'path')) addAddress(value)
-      // A whole part of the path is known by that address already.
-      for (const { where, raw, keys } of places) for (const one of keys) if (where !== 'path' || one !== raw) add(one)
+      for (const { keys } of places) for (const one of keys) add(one)
       if (isGuessed(path.at(-1), extraSecretKeys, extensionAt(path))) {
         if (hasTokenInText(value)) addAll(value) // "X-Api-Key: <key>"
         for (const one of keysByLooks(value)) add(one)
