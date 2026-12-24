@@ -26,7 +26,7 @@ const isSet = (value) => value != null && value !== '' && !(typeof value === 'ob
  * @param {unknown} value
  * @param {boolean} ofExtension
  */
-const isPrivateSetting = (key, value, ofExtension) => isPrivateAddress(key, value) || (ofExtension && typeof value === 'string' && hasTokenInText(value)) ||
+const isPrivateSetting = (key, value, ofExtension) => isPrivateAddress(key, value) || (ofExtension && typeof value === 'string' && (hasTokenInText(value) || hasOddPart(value))) ||
   (ofExtension && !!value && typeof value === 'object' && (isSecretPair(value) || Object.values(value).some((entry) => isIndexAddress(key, entry) || isPrivateSetting(key, entry, true))))
 
 /** A name and its value apart, the way request headers are listed: ['X-Api-Key', '...'] or { name: 'X-Api-Key', value: '...' }. */
@@ -249,6 +249,10 @@ function containerAddressChanged (out, local, extraSecretKeys, path, isKept = ()
     if (extKey && Object.hasOwn(local, key) !== Object.hasOwn(out, key) && namesServer(key)) return true
     if (extKey && !isAddressName(key) && isPlainObject(local[key]) && isPlainObject(out[key])) {
       if (containerAddressChanged(out[key], local[key], extraSecretKeys, [...path, key])) return true
+      continue
+    }
+    if (key === 'tls') { // not said is on
+      if ((local.tls ?? true) !== (out.tls ?? true)) return true
       continue
     }
     const isAddr = ADDRESS_KEYS.has(key) || (extKey && isAddressField(key, local[key], out[key]))

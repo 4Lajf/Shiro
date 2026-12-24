@@ -1166,14 +1166,17 @@ export function createEmbeddedLocalIndexServer (opts) {
       clearTimeout(timer)
       clearTimeout(showOwn)
     }
-    if (!isDone && shown) {
+    if (isDone) return { isDone }
+    if (shown) {
       const { _swrStale, ...list } = shown
-      writeLine({ type: 'done', list: save(list) })
-      isDone = true
+      save(list)
     }
-    if (isDone || !part) return { isDone }
-    save(part)
-    return { isDone, isPartSaved: true }
+    if (part) lists.addPart(id, ep, part, { resolution, asked: from })
+    // With its saved list the server has answered. With only some of a search this device looks as well, for the two to be compared.
+    if (!shown) return { isDone, isPartSaved: !!part }
+    const saved = lists.read(id, ep, resolution)
+    writeLine({ type: 'done', list: saved ? JSON.parse(saved.json) : shown })
+    return { isDone: true }
   }
 
   /**

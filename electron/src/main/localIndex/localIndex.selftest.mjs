@@ -1694,6 +1694,22 @@ await check('what the server had found before it was lost is not thrown away', a
   }
 })
 
+await check('also when there is a list of the server already, and a part is never taken for all of it', async () => {
+  const of = (hashes, builtAt) => ({ builtAt, sections: { recommended: [...hashes].map((hash) => ({ hash, title: hash })) } })
+  const saved = (srv) => JSON.parse(srv.readCached(7, 1).json).sections.recommended.map((one) => one.hash).join('')
+  for (const [name, before, dated, here, wanted] of [['nothing found here', [], false, '', 'Nabcd'], ['something', [], false, 'h', 'hNabcd'], ['a part with a date', [], true, '', 'Nabcd'], ['its saved list first', [{ type: 'partial', stale: true }], false, 'h', 'Nabcd']]) {
+    await withUpstream((req, res) => {
+      for (const line of before) res.write(`${JSON.stringify({ ...line, list: of('ab', new Date(Date.now() - 3600_000).toISOString()) })}\n`)
+      res.write(`${JSON.stringify({ type: 'partial', list: of('Na', dated ? new Date().toISOString() : undefined) })}\n`)
+      setTimeout(() => res.destroy(), 50)
+    }, async ({ srv, base }) => {
+      srv.writeCached(7, 1, of('abcd', new Date(Date.now() - (before.length ? 60_000 : 86400_000)).toISOString()), { fromUpstream: true })
+      const last = JSON.parse((await fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1, fresh: true }) }).then((res) => res.text())).trim().split('\n').at(-1))
+      assert.deepEqual([last.type, last.list.sections.recommended.map((one) => one.hash).join(''), saved(srv)], ['done', wanted, wanted], name)
+    }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => of(here) })
+  }
+})
+
 await check('and is what the search ends with when nothing is found here', async () => {
   await withUpstream((req, res) => {
     res.write(`${JSON.stringify({ type: 'partial', list: listOf('theirs') })}\n`)

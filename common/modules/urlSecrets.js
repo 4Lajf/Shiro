@@ -79,9 +79,6 @@ export const SECRET_WORD = '(?:token|secret|passkey|passw|passphrase|torrent_pas
 /** Names that say so only when they are the whole name. */
 export const SECRET_WHOLE_WORD = '(?:pass|auth|pin|(?:client[-_]?)?user[-_]?name|x-(?:[\\w-]{0,40}-)?(?:auth|key))'
 
-/** Whether an address has a part that no word would look like (`/rss/Kq7ZpW3x`). @param {string} value */
-export const hasOddPart = (value) => /^\s*https?:\/\/[^/?#\s]+\/(?:[^?#\s]*\/)?(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{6,}(?:[/?#]|\s*$)/i.test(value)
-
 /** Servers anyone can read from: nothing in an address there is a key by itself. */
 export const PUBLIC_HOSTS = /^(?:(?:raw|gist)\.githubusercontent\.com|(?:gist\.)?github\.com|gitlab\.com|codeberg\.org|cdn\.jsdelivr\.net|esm\.sh|unpkg\.com)$/i
 
@@ -101,6 +98,15 @@ export function shownExtension (address, isEntry = false) {
   const isName = (isEntry && isDeeper) || (/\.\w{1,5}\W*$/.test(last) && !new RegExp(SECRET_WORD, 'i').test(last))
   if (!isName) return `${server}/(hidden)`
   return isDeeper ? `${server}/(hidden)/${last}` : shown
+}
+
+/**
+ * Whether an address has a part that no word would look like (`https://a.example/rss/Kq7ZpW3x`), on a server not everyone reads from.
+ * @param {string} value
+ */
+export function hasOddPart (value) {
+  const [, host, path] = /^\s*(?:https?:\/\/)?([^/?#\s@]+\.[^/?#\s]+)\/([^?#\s]*)(?:[?#]\S*)?\s*$/i.exec(value) || []
+  return !!host && !PUBLIC_HOSTS.test(host) && path.split('/').some((part) => /^(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{6,}$/i.test(part))
 }
 
 /** @param {unknown} value */

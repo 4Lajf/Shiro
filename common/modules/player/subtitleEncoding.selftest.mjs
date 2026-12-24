@@ -27,7 +27,7 @@ for (const [text, label] of [['Où êtes-vous ? Ça va, très bien, à bientôt.
 // The body of a real .ass file is mostly plain letters, whatever its language; short lines carry few accents to go by.
 const ass = (line) => `[Script Info]\r\nTitle: Default Aegisub file\r\nScriptType: v4.00+\r\n[V4+ Styles]\r\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic\r\nStyle: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0\r\n[Events]\r\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\nDialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{\\i1}${line}{\\i0}\r\n`
 for (const [label, ...lines] of [
-  ['windows-1250', 'Nie chcę.', 'Być może.', 'że też', 'ŻÓŁĆ! UCIEKAĆ!', 'Łąka', 'Łśnić!', 'Łżesz!', 'ZACZĘŁO SIĘ!', 'WZIĘŁA TO!', 'ŻÓŁĆ! WZIĘŁA!', 'ŁŻESZ!', 'ŁĄKA!', 'ŁŚNIĆ!', 'WZIĄŁ', 'KŁÓĆ', 'DZIEŃ\u00a0DOBRY!', 'DZIEŃ\u00a01', 'Śmierć.', 'To ćwierć', 'ŚMIERĆ', 'TO SIĘ\u00a0UDA!', 'Hej\\Nżółw\\Nłódź', 'Dziś świętujemy, księżniczko'],
+  ['windows-1250', 'Nie chcę.', 'Być może.', 'że też', 'ŻÓŁĆ! UCIEKAĆ!', 'Łąka', 'Łśnić!', 'Łżesz!', 'ZACZĘŁO SIĘ!', 'WZIĘŁA TO!', 'ŻÓŁĆ! WZIĘŁA!', 'ŁŻESZ!', 'ŁĄKA!', 'ŁŚNIĆ!', 'WZIĄŁ', 'KŁÓĆ', 'DZIEŃ\u00a0DOBRY!', 'DZIEŃ\u00a01', 'Śmierć.', 'Więc?', 'PIĘKNY', 'To ćwierć', 'ŚMIERĆ', 'TO SIĘ\u00a0UDA!', 'Hej\\Nżółw\\Nłódź', 'Dziś świętujemy, księżniczko'],
   ['iso-8859-2', 'Są źli na coś.', 'Zażółć gęślą jaźń'],
   ['windows-1252', 'That costs £50. Señor, a piñata!', '¿Cómo? ¡Niño! ¡Atención!', '¿Sí?\\N¿Cómo?', 'Peut-être mon cœur...', 'Ma sœur et ton œil, la fenêtre', 'è vero, perché, più', 'Atenção! Coração!', 'Schöne Grüße', 'være så god, blåbærsyltetøy'],
   ['windows-1251', 'Привет, как дела? Всё хорошо, спасибо!', 'Да.\\NПривет\\NНет', 'Я и ты']
@@ -110,7 +110,7 @@ for (const odd of ['DZIEŃ\u00a0DOBRY!', 'MOŻE BYĆ\u00a0GORZEJ!', 'TO PAŃŚKI
   assert.equal(decodeSubtitleBytes(encode(long, label)), long, `${label}: ${odd}`)
 }
 
-for (const line of ['Você sabe?', 'O que você quer?', 'Eu amo você.', 'POR QUÊ?', 'Ele vê.', 'Et træ og et knæ.', 'I læ.', 'FRØ OG TRÆ']) assert.equal(decodeSubtitleBytes(encode(srt(line), 'windows-1252')), srt(line), line)
+for (const line of ['Paciência!', 'CIÊNCIA', 'Você sabe?', 'O que você quer?', 'Eu amo você.', 'POR QUÊ?', 'Ele vê.', 'Et træ og et knæ.', 'I læ.', 'FRØ OG TRÆ']) assert.equal(decodeSubtitleBytes(encode(srt(line), 'windows-1252')), srt(line), line)
 
 // A damaged file with one endless run of such bytes takes no longer than reading it does.
 for (const byte of [0xb3, 0xe6, 0xd3, 0x80, 0xc5]) {

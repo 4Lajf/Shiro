@@ -12,6 +12,7 @@ import { createListStore, isList, countReleases, resolutionOf, ANY } from './lis
 const MINUTE = 60_000
 // Lists of the same releases, told apart by the title of the first one.
 const list = (title, count = 1, builtAt) => ({ builtAt, sections: { recommended: Array.from({ length: count }, (_, i) => ({ hash: String(i), title: `${title} ${i}` })), raw: [] } })
+const hashesIn = (json) => JSON.parse(json || '{"sections":{"recommended":[]}}').sections.recommended.map((one) => one.hash)
 const titleOf = (entry) => JSON.parse(entry.json).sections.recommended[0]?.title
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-list-store-'))
@@ -85,6 +86,13 @@ try {
         assert.equal(JSON.parse(o.store.read(7, 1).json).sections.recommended.map((one) => one.hash).join(''), saved, name)
       }
     }
+    // Some of a lost search does not pass for the server's list, however old that is.
+    const lost = make()
+    lost.store.keepBuilt(7, 1, of('nx'))
+    lost.now += HOUR
+    lost.store.addPart(7, 1, of('S'))
+    lost.store.keepNewer(7, 1, of('ABCD', new Date(lost.now - 30 * 24 * HOUR).toISOString()))
+    assert.equal(hashesIn(lost.store.read(7, 1).json).sort().join(''), 'ABCDnx')
     // A list without a date gets one with what is found here, and is no longer replaced by any other.
     const o = make()
     o.store.keepNewer(7, 1, of('ABC'))
@@ -133,7 +141,14 @@ try {
         o.now += (1 + random(20)) * HOUR
         const hashes = [...new Set(Array.from({ length: random(6) }, () => 'abcdefgh'[random(8)]))]
         const found = (builtAt) => ({ builtAt, sections: { recommended: hashes.map((hash) => ({ hash })), raw: [] } })
-        if (random(2)) {
+        const before = hashesIn(readOwn(o, ep, resolution))
+        if (hashes.length && random(5) === 0) {
+          // Some of a search that was lost: all of it is there, nothing goes, and it stays till the server or this device says more.
+          o.store.addPart(7, ep, found(), { resolution })
+          const after = hashesIn(readOwn(o, ep, resolution))
+          steps.push(`part ${hashes.join('')}`)
+          for (const hash of [...before, ...hashes]) assert.ok(after.includes(hash), `${hash} of ${steps.join(', ')} is not in ${after.join('')}`)
+        } else if (random(2)) {
           o.store.keepBuilt(7, ep, found(), { resolution })
           if (!server && hashes.length) here = new Set()
           for (const hash of hashes) here.add(hash)
@@ -147,7 +162,7 @@ try {
         // A longer usual list can stand in for this one meanwhile.
         if (ep % 3 === 0) o.store.write(7, ep, { sections: { recommended: Array.from({ length: 9 }, (_, i) => ({ hash: `usual ${i}` })) } }, { resolution: ep % 4 > 1 ? '' : '480' })
         o.store.forget()
-        const saved = JSON.parse(readOwn(o, ep, resolution) || '{"sections":{"recommended":[]}}').sections.recommended.map((one) => one.hash)
+        const saved = hashesIn(readOwn(o, ep, resolution))
         assert.equal(new Set(saved).size, saved.length, steps.join(', '))
         if (server) for (const hash of [...server.hashes, ...here]) assert.ok(saved.includes(hash), `${hash} of ${steps.join(', ')} is not in ${saved.join('')}`)
       }

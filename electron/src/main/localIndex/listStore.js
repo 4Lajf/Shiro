@@ -181,13 +181,14 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
   }
 
   /**
-   * @param {{ fromUpstream?: boolean, resolution?: string, serverBuiltAt?: string, foundHere?: string[], foundHereAt?: string }} [o]
+   * @param {{ fromUpstream?: boolean, resolution?: string, serverBuiltAt?: string, foundHere?: string[], foundHereAt?: string, hasOnlyPart?: boolean }} [o]
    *   `fromUpstream`: the list was built elsewhere, so it keeps the time it was built there. Stamping it with the download time made
    *   week-old lists count as fresh once the upstream was gone. `serverBuiltAt`: when the server built what is in it from there.
-   *   `foundHere`: which of its releases this device has found itself, and when; without either they all are.
+   *   `foundHere`: which of its releases this device has found itself, and when; without either they all are. `hasOnlyPart`: of the
+   *   server's there is only some of a search that was lost, so any list of the server's is better.
    * @returns {Entry}
    */
-  function write (id, ep, payload, { fromUpstream = false, resolution = '', serverBuiltAt = undefined, foundHere = undefined, foundHereAt = undefined } = {}) {
+  function write (id, ep, payload, { fromUpstream = false, resolution = '', serverBuiltAt = undefined, foundHere = undefined, foundHereAt = undefined, hasOnlyPart = undefined } = {}) {
     const wanted = resolutionOf(resolution)
     const theirMs = fromUpstream ? Date.parse(String(payload?.builtAt || '')) : NaN
     const wrapped = {
@@ -198,7 +199,8 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
       undated: (fromUpstream && !(theirMs > 0)) || undefined,
       serverBuiltAt,
       foundHere,
-      foundHereAt
+      foundHereAt,
+      hasOnlyPart
     }
     if (fromUpstream && !serverBuiltAt) wrapped.serverBuiltAt = wrapped.builtAt
     if (wanted !== '1080') {
@@ -269,8 +271,8 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
       // One without a date says nothing about its age: it only takes the place of another such, and any list takes its place.
       // What of it is the server's is as old as the server says, whenever something from here was put in.
       const isNewer = !list.undated && (!theirs || Date.parse(list.serverBuiltAt || own.builtAt) > Math.min(theirs, nowFn()))
-      if (isNewer && list.serverBuiltAt) return { ...own, kept: true }
-      if (isNewer && countReleases(list) >= countReleases(payload)) {
+      if (isNewer && list.serverBuiltAt && !list.hasOnlyPart) return { ...own, kept: true }
+      if (isNewer && !list.hasOnlyPart && countReleases(list) >= countReleases(payload)) {
         const { joined, hasNew } = join(list, payload)
         // Also when it has nothing new, the server has it as well: a later look here that finds less does not take that away.
         const saved = save(id, ep, { ...joined, builtAt: own.builtAt }, { fromUpstream: true, resolution, serverBuiltAt: payload.builtAt || own.builtAt, ...here })
@@ -278,6 +280,27 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
       }
       const joined = here ? join(payload, list, { isWanted: (identity) => here.foundHere.includes(identity), isLater: Date.parse(here.foundHereAt) > theirs }).joined : payload
       return save(id, ep, joined, { fromUpstream: true, resolution, ...here })
+    },
+
+    /**
+     * What the server had found before a search was lost: it is put into the list there is, and never taken for all of it.
+     * @param {{ resolution?: string, asked?: number }} [o]
+     * @returns {Entry}
+     */
+    addPart (id, ep, part, { resolution = '', asked = turn } = {}) {
+      if (asked !== turn) return unsaved(id, ep, part)
+      const own = readFile(fileOf(id, ep, resolution))
+      if (!own) return writeOrGive(id, ep, { ...part, builtAt: undefined }, { fromUpstream: true, resolution, hasOnlyPart: true })
+      const list = JSON.parse(own.json)
+      const { joined } = join(list, part, { isLater: true })
+      const isAllFromHere = !list.serverBuiltAt
+      return writeOrGive(id, ep, { ...joined, builtAt: list.undated ? undefined : own.builtAt }, {
+        fromUpstream: true,
+        resolution,
+        serverBuiltAt: isAllFromHere ? new Date(nowFn()).toISOString() : list.serverBuiltAt,
+        hasOnlyPart: isAllFromHere || list.hasOnlyPart || undefined,
+        ...(foundHereIn(list) || {})
+      })
     },
 
     /**
@@ -295,7 +318,7 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
         const list = own && JSON.parse(own.json)
         if (!list || !(nowFn() - Date.parse(list.serverBuiltAt || '') < TRUST_SERVER_MS)) return writeOrGive(id, ep, payload, { resolution })
         const foundHere = [...new Set([...(foundHereIn(list)?.foundHere || []), ...identitiesIn(payload)])]
-        const o = { resolution, serverBuiltAt: list.serverBuiltAt, foundHere, foundHereAt: new Date(nowFn()).toISOString() }
+        const o = { resolution, serverBuiltAt: list.serverBuiltAt, foundHere, foundHereAt: new Date(nowFn()).toISOString(), hasOnlyPart: list.hasOnlyPart }
         if (countReleases(list) <= found) return writeOrGive(id, ep, join(payload, list).joined, o)
         const { joined, hasNew } = join(list, payload, { isLater: true })
         if (hasNew) return writeOrGive(id, ep, joined, o)

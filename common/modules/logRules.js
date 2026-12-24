@@ -108,6 +108,13 @@ export const RULES = [
     put: `$1${HIDDEN}`,
     example: 'token%3DPLAIN'
   },
+  // A field of JSON that stands encoded in an address.
+  {
+    name: 'field of JSON, encoded',
+    find: new RegExp(`(%(?:25)*22(?:${SECRET_NAME})%(?:25)*22(?:%(?:25)*20)*%(?:25)*3A(?:%(?:25)*20)*%(?:25)*22)(?:(?!%(?:25)*22)[^&\\s"'<>])+`, 'gi'),
+    put: `$1${HIDDEN}`,
+    example: encodeURIComponent('{"apiKey":"PLAIN"}')
+  },
   // A password can be several words, with commas: up to the end of the line.
   {
     name: 'password of several words',

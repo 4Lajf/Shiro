@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { DEFAULT_SEASONAL } from './seasonal/defaults.js'
 import { privateField } from './privateField.js'
-import { hasKeyInAddress } from './urlSecrets.js'
+import { hasKeyInAddress, hasOddPart } from './urlSecrets.js'
 import { hideTokens, hideTokensInFile, rememberPrivate } from './logSecrets.js'
 import { privateTexts, privateAddressTexts, shownExtension, extensionsWithoutKeys, isUsenetWithoutKeys, hideSecrets, withoutSecrets, keepLocalSecrets, isSecretKey, collectExtensionSecretKeys } from './settingsSecrets.js'
 
@@ -249,7 +249,7 @@ assert.equal(hideSecrets({ indexUrl: 'https://index.example.org/short, https://i
   }
   assert.deepEqual(Object.values(hideSecrets({ extensionsNew: { 'https://my.example/PLAIN1/index.json': { a: 1 }, 'https://my.example/PLAIN2/index.json': { a: 2 } } }).extensionsNew), [{ a: 1 }, { a: 2 }])
   assert.equal(hideSecrets({ note: 'X-Api-Key: PLAIN1x' }).note, 'X-Api-Key: (hidden)')
-  for (const settings of [nested, { main: { site: 'https://good.example', apiKey: 'PLAIN' } }, { list: [{ url: 'https://good.example', apiKey: 'PLAIN' }], apiKey: 'PLAIN' }, { indexUrls: ['https://index.example/PLAIN'], apiKey: 'PLAIN' }, { indexes: { a: 'https://index.example/PLAIN' } }]) {
+  for (const settings of [nested, { main: { site: 'https://good.example', apiKey: 'PLAIN' } }, { list: [{ url: 'https://good.example', apiKey: 'PLAIN' }], apiKey: 'PLAIN' }, { indexUrls: ['https://index.example/PLAIN'], apiKey: 'PLAIN' }, { indexes: { a: 'https://index.example/PLAIN' } }, { feed: 'https://a.example/f/PLAINa8Kd93/rss', apiKey: 'PLAIN' }, { feed: 'a.example/PLAINa8Kd93' }, { feeds: ['https://a.example/PLAINa8Kd93?x=1'] }]) {
     assert.equal(JSON.stringify([withoutSecrets(set(settings)), hideSecrets(set(settings))]).includes('PLAIN'), false, JSON.stringify(settings))
     assert.deepEqual(keepLocalSecrets(withoutSecrets(set(settings)), set(settings)), set(settings))
     assert.deepEqual(extensionsWithoutKeys(keepLocalSecrets(withoutSecrets(set(settings)), set(settings)), set(settings)), [])
@@ -264,6 +264,10 @@ assert.equal(hideSecrets({ indexUrl: 'https://index.example.org/short, https://i
   assert.deepEqual(extensionsWithoutKeys(keepLocalSecrets(withoutSecrets(mine), mine), mine), [])
   for (const own of [{ serverUrl: 'https://good.example', ...hidden }, { serverUrl: 'https://good.example', main: { apiKey: 'PLAIN' } }, { serverUrl: 'https://good.example', list: [{ url: 'https://good.example', apiKey: 'PLAIN' }] }, { serverUrl: 'https://good.example', feedUrl: 'https://feed.example/?apikey=PLAIN' }, { serverUrl: 'https://good.example', indexUrls: { primary: 'https://index.example/PLAIN' } }]) assert.deepEqual(extensionsWithoutKeys(keepLocalSecrets(other, set(own)), set(own)), ['finder'], JSON.stringify(own))
   const usenet = (clientUrl, keys = {}) => ({ seasonal: { usenet: { clientUrl, host: 'news.example', ...keys } } })
+  for (const [mine, theirs, isKept] of [[undefined, false, false], [true, false, false], [undefined, true, true], [true, undefined, true], [false, false, true]]) {
+    const with_ = (tls, keys) => ({ seasonal: { usenet: { host: 'news.example', ...(tls === undefined ? {} : { tls }), ...keys } } })
+    assert.equal(keepLocalSecrets(with_(theirs), with_(mine, { pass: 'PLAIN' })).seasonal.usenet.pass, isKept ? 'PLAIN' : undefined, `${mine} ${theirs}`)
+  }
   const signedIn = usenet('http://127.0.0.1:8080', { clientApiKey: 'PLAIN', user: 'me', pass: 'PLAIN' })
   assert.equal(isUsenetWithoutKeys(keepLocalSecrets(usenet('http://other.example'), signedIn), signedIn), true)
   assert.equal(isUsenetWithoutKeys(keepLocalSecrets(withoutSecrets(signedIn), signedIn), signedIn), false)
@@ -352,6 +356,7 @@ for (const [address, isPrivate] of [['https://me:PASS-word@t.example/rss', true]
 const styled = { customCSS: `.a { background: url(https://i.example/${KEY}.png) }` }
 assert.deepEqual(withoutSecrets(styled), styled, 'a picture in the viewer\'s own styles does not cost them all')
 assert.equal(JSON.stringify(hideSecrets(styled)).includes(KEY), false)
+for (const [address, isOdd] of [['https://raw.githubusercontent.com/user1name/repo/main/x.json', false], ['https://a.example/anime/list', false], ['https://a.example/v2/list', false], ['https://a.example/x/Kq7ZpW3x/', true], ['text about a.example/Kq7ZpW3x', false]]) assert.equal(hasOddPart(address), isOdd, address)
 assert.equal(shownExtension('https://index.example.org/my-word'), 'https://index.example.org/(hidden)')
 for (const address of ['https://index.example.org/my-word/finder', 'https://index.example.org/v1/my_secret_token', 'https://index.example.org/v1/api_token.json']) assert.equal(shownExtension(address), 'https://index.example.org/(hidden)')
 assert.equal(shownExtension('https://index.example.org/my-word/index.json'), 'https://index.example.org/(hidden)/index.json')
