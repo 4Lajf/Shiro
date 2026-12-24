@@ -444,6 +444,32 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           await assert.rejects(get(name, { totalSize, streams: 1 }), undefined, name)
           assert.equal(existsSync(join(dir, name)), false, name)
         }
+        // It goes over to another file of the same size on the way: the sum TorBox tells of the file shows it.
+        {
+          const md5 = createHash('md5').update(data).digest('hex')
+          const another = Buffer.alloc(data.length, 9)
+          let asked = 0
+          const client = new TorBoxClient({ apiKey: 'tb-secret-key-123456', patience: { retryMs: 5, stallMs: 1500 } })
+          const load = (name, sum) => client.downloadFileToDisk({ getUrl: async () => url, destPath: join(dir, name), totalSize: data.length, md5: sum, streams: 8 })
+          const serve = (whichOf) => (req, res) => {
+            const range = /bytes=(\d+)-(\d+)/.exec(req.headers.range || '')
+            if (!range) { res.writeHead(200, { 'content-length': data.length, 'accept-ranges': 'bytes' }); return res.end() }
+            send(res, whichOf(asked++).subarray(Number(range[1]), Number(range[2]) + 1), { status: 206 })
+          }
+          answer = serve((n) => (n < 4 ? data : another))
+          await assert.rejects(load('swapped', md5), /another file/)
+          assert.deepEqual([existsSync(join(dir, 'swapped')), existsSync(join(dir, 'swapped.shiru-tb.part'))], [false, false])
+          asked = 0
+          answer = serve((n) => (n === 3 ? another : data))
+          await load('swapped-for-once', md5.toUpperCase())
+          assert.deepEqual([isWholeAt('swapped-for-once'), asked], [true, 16])
+          // The same file each time is the one there is: then the sum is wrong, which is found out once.
+          asked = 0
+          answer = serve(() => data)
+          await load('wrong-sum', 'f'.repeat(32))
+          await load('wrong-sum-2', 'e'.repeat(32))
+          assert.deepEqual([isWholeAt('wrong-sum'), isWholeAt('wrong-sum-2'), asked], [true, true, 24])
+        }
         // An answer that is of no use is let go before the pause, not after it.
         {
           let closedAfter = Infinity

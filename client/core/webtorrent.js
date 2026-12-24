@@ -3112,6 +3112,7 @@ export default class TorrentClient extends WebTorrent {
             getUrl: (forceRefresh) => this.torbox.requestDownloadUrl(item.kind, item.itemId, f.id, { forceRefresh }),
             destPath,
             totalSize: f.size,
+            md5: f.md5,
             signal: controller.signal,
             onProgress: ({ downloaded, total, speed }) => {
               const tf = fakeTorrent.files[idx]

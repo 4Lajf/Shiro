@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { lstatSync } from 'node:fs'
+import { createReadStream, lstatSync } from 'node:fs'
 import { link, mkdir, open, rename, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
 import { diskPath } from './torrentFiles.js'
@@ -111,6 +111,9 @@ function withTimeoutSignal (ms, parentSignal) {
 }
 
 export class TorBoxClient {
+  /** Found out once that what TorBox says of a file is not its sum: they are not gone by any more. */
+  #areSumsWrong = false
+
   /**
    * @param {{
    *   apiKey?: string,
@@ -487,6 +490,7 @@ export class TorBoxClient {
    *   getUrl: (forceRefresh?: boolean) => Promise<string | null>,
    *   destPath: string,
    *   totalSize?: number,
+   *   md5?: string,
    *   streams?: number,
    *   signal?: AbortSignal,
    *   onProgress?: (info: { downloaded: number, total: number, speed: number }) => void
@@ -496,6 +500,7 @@ export class TorBoxClient {
     getUrl,
     destPath,
     totalSize = 0,
+    md5 = '',
     streams = TORBOX_DOWNLOAD_STREAMS,
     signal,
     onProgress
@@ -504,13 +509,13 @@ export class TorBoxClient {
     if (placesInUse.has(place)) throw new Error('Another TorBox download is writing this file')
     placesInUse.add(place)
     try {
-      return await this.#writeFile({ getUrl, destPath, totalSize, streams, signal, onProgress })
+      return await this.#writeFile({ getUrl, destPath, totalSize, md5, streams, signal, onProgress })
     } finally {
       placesInUse.delete(place)
     }
   }
 
-  async #writeFile ({ getUrl, destPath, totalSize, streams, signal, onProgress }) {
+  async #writeFile ({ getUrl, destPath, totalSize, md5, streams, signal, onProgress }) {
     let url = await getUrl(false)
     if (!url) throw new Error('Could not obtain TorBox download URL')
 
@@ -560,34 +565,49 @@ export class TorBoxClient {
     try {
       // One left from an earlier time can be a second name of a finished film (see publishWithoutReplacing): never written into.
       await unlink(partPath).catch((err) => { if (err?.code !== 'ENOENT') throw err })
-      const fh = await open(partPath, 'wx')
-      try {
-        await downloadRanges({
-          fetchImpl: this.fetchImpl,
-          url,
-          getNewUrl: () => getUrl(true),
-          fh,
-          size: toldSize,
-          about: listedSize,
-          parts: useParallel ? Math.min(Math.max(2, Math.floor(streams)), 12) : 1,
-          refuse: (res) => refusePage(res, destPath),
-          sizeOf: (res) => {
-            toldSize = sizeTold(listedSize, res)
-            return toldSize
-          },
-          onBytes: (count) => {
-            downloaded += count
-            emitProgress(false)
-          },
-          signal,
-          ...this.patience
-        })
-        await fh.close() // a disk can also say here that it had no room
-      } finally {
-        await fh.close().catch(() => {})
+      const load = async (flags) => {
+        const fh = await open(partPath, flags)
+        try {
+          await downloadRanges({
+            fetchImpl: this.fetchImpl,
+            url,
+            getNewUrl: () => getUrl(true),
+            fh,
+            size: toldSize,
+            about: listedSize,
+            parts: useParallel ? Math.min(Math.max(2, Math.floor(streams)), 12) : 1,
+            refuse: (res) => refusePage(res, destPath),
+            sizeOf: (res) => {
+              toldSize = sizeTold(listedSize, res)
+              return toldSize
+            },
+            onBytes: (count) => {
+              downloaded += count
+              emitProgress(false)
+            },
+            signal,
+            ...this.patience
+          })
+          await fh.close() // a disk can also say here that it had no room
+        } finally {
+          await fh.close().catch(() => {})
+        }
+        const { size } = await stat(partPath)
+        if (size !== downloaded) throw new Error(`Only ${size} of ${downloaded} bytes are on the disk`)
       }
-      const { size } = await stat(partPath)
-      if (size !== downloaded) throw new Error(`Only ${size} of ${downloaded} bytes are on the disk`)
+      await load('wx')
+      // In its full size it can still be of two files, when the server went over to another one on the way.
+      if (/^[\da-f]{32}$/i.test(String(md5)) && !this.#areSumsWrong) {
+        const first = await sumOf(partPath, signal)
+        if (first !== String(md5).toLowerCase()) {
+          downloaded = 0
+          await load('w')
+          const second = await sumOf(partPath, signal)
+          // The very same twice is what the server has: then it is the sum that is wrong, and most likely not only this one.
+          if (second === first) this.#areSumsWrong = true
+          else if (second !== String(md5).toLowerCase()) throw new Error('The server sent another file')
+        }
+      }
       await publishWithoutReplacing(partPath, destPath)
       toldSize = downloaded
       emitProgress(true)
@@ -626,6 +646,13 @@ async function publishWithoutReplacing (partPath, destPath) {
     return rename(partPath, destPath)
   }
   await unlink(partPath).catch(() => {})
+}
+
+/** @param {string} path @param {AbortSignal} [signal] */
+async function sumOf (path, signal) {
+  const sum = createHash('md5')
+  for await (const part of createReadStream(path, { highWaterMark: 1024 * 1024, signal })) sum.update(part)
+  return sum.digest('hex')
 }
 
 /**
