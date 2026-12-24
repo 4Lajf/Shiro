@@ -1073,10 +1073,10 @@ export function createEmbeddedLocalIndexServer (opts) {
     let bytes = 0
     for await (const chunk of req) {
       bytes += chunk.length
-      if (bytes > 65536) throw new Error('body too large')
+      if (bytes > 65536) throw Object.assign(new Error('body too large'), { status: 413 })
       chunks.push(chunk)
     }
-    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+    try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') } catch { throw Object.assign(new Error('the body is no JSON'), { status: 400 }) }
   }
 
   /**
@@ -1246,7 +1246,8 @@ export function createEmbeddedLocalIndexServer (opts) {
 
   async function answerRequest (req, res, through) {
     try {
-      const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`)
+      let url
+      try { url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`) } catch { return sendJson(req, res, 400, { error: 'no such address' }) }
       const parts = url.pathname.split('/').filter(Boolean)
       // It has been here before, or on the way for longer than anyone sets up on purpose: there is nothing more to be had.
       if (through.includes(instanceId) || through.length > 4) return sendJson(req, res, 404, { error: 'this index asked itself' })
@@ -1623,7 +1624,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         try { res.end() } catch {}
         return
       }
-      return sendJson(req, res, 500, { error: String(err?.message || err) })
+      return sendJson(req, res, err?.status === 400 || err?.status === 413 ? err.status : 500, { error: String(err?.message || err) })
     }
   }
 

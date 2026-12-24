@@ -1994,6 +1994,15 @@ await check('a look for a newer list that fails or finds no room can be asked fo
   }, { nowFn: () => Date.now() + later, resolveMedia: async (id) => ({ id }), buildMiss: async () => { if (mode === 'fails') throw new Error('no answer'); if (mode === 'waits') await new Promise((resolve) => held.push(resolve)); return listOf(`v${version}`) } })
 })
 
+await check('a question that makes no sense is a fault of whoever asks', async () => {
+  await withUpstream(() => {}, async ({ base }) => {
+    const post = (body) => fetch(`${base}/rank`, { method: 'POST', headers: { 'content-type': 'application/json' }, body }).then((res) => res.status)
+    assert.deepEqual([await post('{bad'), await post(`{"a":"${'x'.repeat(70_000)}"}`)], [400, 413])
+    const { hostname, port } = new URL(base)
+    assert.equal(await new Promise((resolve, reject) => http.get({ hostname, port, path: '//' }, (res) => { res.resume(); resolve(res.statusCode) }).on('error', reject)), 400)
+  })
+})
+
 await check('a title the server cannot look up does not keep it from being asked for others', async () => {
   const each = { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') }
   const ways = (base) => [(ep) => fetch(`${base}/anime/anilist/7/${ep}.rank.json`).then((res) => res.text()), (ep) => askRankOf(base, ep), (ep) => askRankStream(base, ep)]
