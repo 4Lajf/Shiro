@@ -284,9 +284,9 @@ function keepOwnAddresses (out, local, extraSecretKeys, path, withServerMoved) {
 function containerAddressChanged (out, local, extraSecretKeys, path, isKept = () => false) {
   const extKey = extensionAt(path)
   const comparable = (container, key) => normalizeComparableAddress(container[key], extraSecretKeys, [...path, key])
-  const keys = new Set([...Object.keys(local), ...Object.keys(out)])
-  for (const key of keys) {
-    if (isSecretField(key, { ...local, ...out }, extraSecretKeys, extKey) || isKept(key)) continue
+  const both = { ...local, ...out } // once: there can be thousands of shows in one
+  for (const key of Object.keys(both)) {
+    if (isSecretField(key, both, extraSecretKeys, extKey) || isKept(key)) continue
     if (extKey && Object.hasOwn(local, key) !== Object.hasOwn(out, key) && namesServer(key)) return true
     if (extKey && !isAddressName(key) && isPlainObject(local[key]) && isPlainObject(out[key])) {
       if (containerAddressChanged(out[key], local[key], extraSecretKeys, [...path, key])) return true
@@ -427,8 +427,12 @@ export function privateTexts (settings, extraSecretKeys = null) {
   const add = (text) => { if (text.length >= 6) found.add(text) }
   const addAddress = (address) => { for (const one of privateAddressTexts(address)) add(one) }
   const addAll = (value) => {
-    if (typeof value === 'string' || typeof value === 'number') add(String(value).trim())
-    else if (value && typeof value === 'object') for (const entry of Object.values(value)) addAll(entry)
+    if (typeof value === 'string' || typeof value === 'number') {
+      add(String(value).trim())
+      // What is only a part of it is the key: "Bearer <key>", "uid=5; pass=<key>", "name:<key>".
+      for (const part of String(value).split(/[\s;,:=]+/)) if (/^(?=.*\d)(?=.*[a-z])\S{8,}$/i.test(part)) add(part)
+      for (const one of keysByLooks(String(value))) add(one)
+    } else if (value && typeof value === 'object') for (const entry of Object.values(value)) addAll(entry)
   }
   const walk = (value, path, key = '') => {
     if (typeof value === 'string') {

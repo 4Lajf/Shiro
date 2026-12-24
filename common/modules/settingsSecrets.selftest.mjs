@@ -483,6 +483,18 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.deepEqual(privateTexts({ seasonal: { usenet: { clientUrl: 'http://admin:PLAIN%2Dpw1@127.0.0.1:8080' } }, extensionsNew: { 'https://priv.example/index.json?token=PLAINkey22/finder': { enabled: true, settings: {} } } }).sort(), ['PLAIN%2Dpw1', 'PLAIN-pw1', 'PLAINkey22'])
   keepLocalSecrets({ extensionsNew: {} }, JSON.parse('{"extensionsNew":{"__proto__":{"settings":{"apiKey":"PLAIN"}}}}'))
   assert.equal({}.settings, undefined, 'nothing gets into every object')
+  {
+    const key = 'k3Yq8Zt1WmP0'
+    for (const settings of [{ Authorization: `Bearer ${key}` }, { headers: { Authorization: `Bearer ${key}` } }, { headers: [['Authorization', `Bearer ${key}`]] }, { headers: [{ name: 'Cookie', value: `uid=5; pass=${key}` }] }, { cookie: `uid=5; pass=${key}` }, { apiKey: `user:${key}` }]) {
+      assert.ok(privateTexts({ extensionsNew: { finder: { settings } } }).includes(key), JSON.stringify(settings))
+    }
+    assert.deepEqual(privateTexts({ extensionsNew: { finder: { settings: { password: 'correct horse battery' } } } }), ['correct horse battery'], 'words of a password are no key by themselves')
+    // A show with its own sound and subtitles has a place of its own there: thousands of them take no longer each.
+    const shows = { showTrackPrefs: Object.fromEntries(Array.from({ length: 4000 }, (_, i) => [i, { audio: 'jpn', subtitle: 'eng' }])) }
+    const from = performance.now()
+    assert.deepEqual(keepLocalSecrets(makeBackup(shows), shows), shows)
+    assert.ok(performance.now() - from < 3000, `${Math.round(performance.now() - from)} ms`)
+  }
   // What an extension says is no key is none, whatever it looks like; without a word it is kept out, to be safe.
   const profile = { extensionsNew: { finder: { settings: { profile: '550e8400-e29b-41d4-a716-446655440000', titleKey: 'anime2026season4', apiKey: 'PLAIN-1' } } } }
   const words = collectExtensionSecretKeys({ finder: { settings: [{ key: 'profile', type: 'text', secret: false }, { key: 'titleKey', type: 'text', secret: false }, { key: 'apiKey', type: 'text' }] } })
