@@ -82,7 +82,7 @@ def check_active_docs(root: Path = REPO_ROOT) -> tuple[list[str], int]:
         rel = rel_posix(p, root)
         raw = p.read_text(encoding='utf-8')
         # Backticked repo paths & Obsidian wikilinks (outside fenced code blocks)
-        clean = RE_FENCE.sub('', raw)
+        clean = RE_FENCE.sub(lambda m: '\n' * m.group(0).count('\n'), raw)  # as many lines as there were
         for lineno, line in enumerate(clean.splitlines(), 1):
             for m in RE_BACKTICK.finditer(line):
                 cand = m.group(1).strip()

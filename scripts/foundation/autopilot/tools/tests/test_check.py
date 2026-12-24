@@ -41,6 +41,12 @@ class FoundationCheckTest(unittest.TestCase):
         self.assertTrue(any('MISSING PATH' in e and 'docs/00 - Start/Gone.md' in e for e in errors), errors)
         self.assertTrue(any('BROKEN WIKILINK' in e and '[[Missing Page]]' in e for e in errors), errors)
 
+    def test_names_the_line_also_behind_a_block_of_code(self):
+        self.write_rules('one\n```js\na\nb\n```\nsix\n`common/does-not-exist.js`\n')
+        errors, _ = foundation_check.check_active_docs(self.root)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn('Active Owner Rules.md:7 ->', errors[0])
+
     def test_catches_broken_canvas_file(self):
         (self.root / 'docs' / 'Map.canvas').write_text('{"nodes":[{"type":"file","file":"docs/Gone.md"},{"type":"text","text":"`R999`"}]}', encoding='utf-8')
         errors, _ = foundation_check.check_active_docs(self.root)
