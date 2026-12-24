@@ -534,14 +534,16 @@ export async function initLocalIndexBridge () {
       if (status && typeof status === 'object') {
         localIndexStatus.set(status)
         if (status.importProgress !== undefined) localIndexProgress.set(status.importProgress)
-        if (!status.seedReady && !status.seedImporting && status.lastError && status.config?.extensionKey) {
-          lastAutoSeedFailureAt.set(status.config.extensionKey, Date.now())
-        }
       }
     })
     LOCAL_INDEX.onProgress((progress) => {
       localIndexProgress.set(progress)
-      if (progress?.phase === 'error') failedSeedDownloads++
+      // Only the failure itself counts: the status repeats the last error every few minutes.
+      if (progress?.phase === 'error') {
+        failedSeedDownloads++
+        const key = localIndexStatus.value?.config?.extensionKey
+        if (key) lastAutoSeedFailureAt.set(key, Date.now())
+      }
     })
     LOCAL_INDEX.onBuildRequest((req) => {
       handleBuildRequest(req)
