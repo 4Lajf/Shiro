@@ -41,19 +41,32 @@ function join (list, other, { isWanted = () => true, isLater = false } = {}) {
   let hasNew = false
   for (const [name, releases] of Object.entries(other.sections || {})) {
     if (!Array.isArray(releases)) continue
-    const merged = [...(sections[name] || [])]
-    let at = 0
+    // A chain, for a release to be found and put in without going through all of them: there can be thousands.
+    /** @typedef {{ release: any, next: Link | null }} Link */
+    /** @type {Link} */
+    const start = { release: null, next: null }
+    /** @type {Map<string, Link>} */
+    const links = new Map()
+    let at = start
+    const putIn = (release, identity) => {
+      at = at.next = { release, next: at.next }
+      if (!links.has(identity)) links.set(identity, at)
+    }
+    for (const release of sections[name] || []) putIn(release, identityOf(release))
+    at = start
     for (const release of releases) {
       const identity = identityOf(release)
-      const stands = merged.findIndex((one) => identityOf(one) === identity)
-      if (stands !== -1) {
-        at = stands + 1
-        if (isLater) merged[stands] = release
+      const stands = links.get(identity)
+      if (stands) {
+        at = stands
+        if (isLater) at.release = release
       } else if (!known.has(identity) && isWanted(identity)) {
-        merged.splice(at++, 0, release)
+        putIn(release, identity)
         if (name !== 'raw') hasNew = true
       }
     }
+    const merged = []
+    for (let link = start.next; link; link = link.next) merged.push(link.release)
     sections[name] = merged
   }
   return { joined: { ...list, sections }, hasNew }
@@ -300,7 +313,8 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
         const saved = save(id, ep, { ...joined, builtAt: own.builtAt }, { fromUpstream: true, resolution, serverBuiltAt: payload.builtAt || own.builtAt, ...here })
         return hasNew ? saved : { ...saved, kept: true }
       }
-      const joined = here ? join(payload, list, { isWanted: (identity) => here.foundHere.includes(identity), isLater: !(Date.parse(here.foundHereAt) <= theirs) }).joined : payload
+      const foundHere = new Set(here?.foundHere)
+      const joined = here ? join(payload, list, { isWanted: (identity) => foundHere.has(identity), isLater: !(Date.parse(here.foundHereAt) <= theirs) }).joined : payload
       return save(id, ep, joined, { fromUpstream: true, resolution, ...here })
     },
 

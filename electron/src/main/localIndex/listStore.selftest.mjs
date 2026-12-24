@@ -231,6 +231,15 @@ try {
     assert.deepEqual([titleOf(o.store.read(7, 1, '720')), o.store.read(7, 1, '720').outdated], ['usual, more 0', true])
     assert.equal(o.open().stats.cachedFiles, 2)
   }
+  { // thousands of releases on both sides
+    const o = make()
+    const many = (from) => ({ sections: { recommended: [{ hash: 'first' }], raw: Array.from({ length: 20_000 }, (_, i) => ({ hash: String(from + i) })) } })
+    o.store.write(7, 1, many(0), { fromUpstream: true })
+    const { user } = process.cpuUsage()
+    const { raw } = JSON.parse(o.store.keepBuilt(7, 1, many(10_000)).json).sections
+    assert.ok(process.cpuUsage().user - user < 4_000_000, 'each is found without going through the others')
+    assert.deepEqual([raw.length, new Set(raw.map((one) => one.hash)).size], [30_000, 30_000])
+  }
   { // cleared meanwhile, and a folder that cannot be written to
     const o = make()
     const asked = o.store.turn()
