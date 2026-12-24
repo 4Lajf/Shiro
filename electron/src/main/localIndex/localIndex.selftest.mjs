@@ -1112,6 +1112,27 @@ await check('another key at the same server is tried at once, and one that is no
   })
 })
 
+await check('another resolution comes from the server even where the newer list of this device is kept', async () => {
+  const other = { ...listOf('720p from the server'), builtAt: new Date(Date.now() - 86400_000).toISOString() }
+  const post = (path) => (base) => fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1, prefs: { resolution: '720' } }) })
+  for (const open of [(base) => fetch(`${base}/anime/anilist/7/1.rank.json?resolution=720`), post('/rank'), post('/rank/stream')]) {
+    await withUpstream((req, res) => { res.setHeader('content-type', 'application/json'); res.end(req.url.includes('/rank/stream') ? JSON.stringify({ type: 'done', list: other }) + '\n' : JSON.stringify(other)) }, async ({ srv, base }) => {
+      srv.writeCached(7, 1, listOf('built here'))
+      assert.ok((await (await open(base)).text()).includes('720p from the server'))
+      assert.ok(srv.readCached(7, 1).json.includes('built here'))
+    })
+  }
+})
+
+await check('a page with a sign-in form is a refusal, not an outage', async () => {
+  for (const ask of [({ srv }) => srv.syncDelta(), ({ base }) => fetch(`${base}/anime/anilist/7/1.rank.json?cachedOnly=1`), ({ base }) => fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1 }) }).then((res) => res.text())]) {
+    await withUpstream((req, res) => { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end('<form>sign in</form>') }, async (o) => {
+      await ask(o)
+      assert.equal(o.srv.getStatus().upstream.status, 'refused')
+    }, { buildMiss: async () => listOf('new') })
+  }
+})
+
 await check('a late answer of the old address says nothing about the new one', async () => {
   let letGo
   const held = new Promise((resolve) => { letGo = resolve })

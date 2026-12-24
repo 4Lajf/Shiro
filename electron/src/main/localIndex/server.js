@@ -304,6 +304,8 @@ export function createEmbeddedLocalIndexServer (opts) {
    * Without this the app took a changed address for "nothing found" and quietly served ever older data.
    */
   function isRefusedAddress (res) {
+    // A page with a sign-in form instead of an answer is a gate as well, whatever status it comes with.
+    if (res?.ok && /\bhtml\b/i.test(String(res.headers?.get?.('content-type') || ''))) return true
     return res?.status === 401 || res?.status === 403 ||
       (res?.status === 404 && !/\bjson\b/i.test(String(res.headers?.get?.('content-type') || '')))
   }
@@ -577,16 +579,21 @@ export function createEmbeddedLocalIndexServer (opts) {
 
   /**
    * Saves a list from the server, unless this device built a newer one while the server was away: then that one is given back. What
-   * could be found here in an outage can be little or nothing, so a newer list with fewer releases does not count as better.
+   * could be found here in an outage can be little or nothing, so a newer list with fewer releases does not count as better. Lists are
+   * built here for 1080p: whoever asked for another resolution gets the server's answer, only what is saved stays.
    */
-  function keepNewer (id, ep, payload) {
+  function keepNewer (id, ep, payload, resolution = '') {
     const own = fs.existsSync(rankFilePath(id, ep)) ? readCached(id, ep) : null
     const theirs = payload?.undated ? NaN : Date.parse(String(payload?.builtAt || ''))
     if (own) {
       const list = JSON.parse(own.json)
       // One without a date says nothing about its age: it only takes the place of another such, and any list takes its place.
       const isNewer = !list.undated && (!theirs || Date.parse(own.builtAt) > Math.min(theirs, nowFn()))
-      if (isNewer && countReleases(list) >= countReleases(payload)) return { ...own, kept: true }
+      if (isNewer && countReleases(list) >= countReleases(payload)) {
+        if (/^(?:1080p?)?$/i.test(String(resolution || '').trim())) return { ...own, kept: true }
+        const json = JSON.stringify({ ...payload, anilistId: id, episode: ep })
+        return { json, gz: zlib.gzipSync(Buffer.from(json, 'utf8')), builtAt: new Date(theirs || nowFn()).toISOString(), kept: true }
+      }
     }
     return writeCached(id, ep, payload, { fromUpstream: true })
   }
@@ -984,11 +991,12 @@ export function createEmbeddedLocalIndexServer (opts) {
         headers: { accept: 'application/json' },
         signal: AbortSignal.timeout(upstreamTimeoutMs)
       })
+      if (isRefusedAddress(res)) return markUpstreamRefused(asked)
       if (res.ok) {
         const body = await res.json()
         if (body && body.sections && typeof body.sections === 'object') {
           markUpstreamOk(asked)
-          const saved = keepNewer(id, ep, body)
+          const saved = keepNewer(id, ep, body, resolution)
           return {
             ok: true,
             entry: { ...saved, cacheSource: 'upstream' },
@@ -997,7 +1005,6 @@ export function createEmbeddedLocalIndexServer (opts) {
         }
         return { ok: false, miss: true }
       }
-      if (isRefusedAddress(res)) return markUpstreamRefused(asked)
       if (res.status === 404) {
         markUpstreamOk(asked)
         return { ok: false, miss: true }
@@ -1025,16 +1032,16 @@ export function createEmbeddedLocalIndexServer (opts) {
         body: JSON.stringify({ anilistId: id, episode: ep, prefs: { resolution }, mediaStatus }),
         signal: AbortSignal.timeout(timeoutMs)
       })
+      if (isRefusedAddress(res)) return markUpstreamRefused(asked)
       if (res.ok) {
         const body = await res.json()
         if (body && body.sections && typeof body.sections === 'object') {
           markUpstreamOk(asked)
-          const saved = keepNewer(id, ep, body)
+          const saved = keepNewer(id, ep, body, resolution)
           return { ok: true, entry: { ...saved, cacheSource: 'upstream' } }
         }
         return { ok: false, miss: true }
       }
-      if (isRefusedAddress(res)) return markUpstreamRefused(asked)
       if (res.status === 404) {
         markUpstreamOk(asked)
         return { ok: false, miss: true }
@@ -1091,7 +1098,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         })
         if (dropped()) return { skipped: 'stopped', synced }
         answered = res.status < 500 && res.status !== 429
-        if (!res.ok) {
+        if (!res.ok || isRefusedAddress(res)) {
           if (isRefusedAddress(res)) {
             markUpstreamRefused(asked)
             throw new Error(upstreamStatus === 'refused' ? 'The index server did not accept this address' : `Upstream delta HTTP ${res.status}`)
@@ -1527,7 +1534,7 @@ export function createEmbeddedLocalIndexServer (opts) {
               body: JSON.stringify(body),
               signal: AbortSignal.timeout(streamTimeoutMs)
             })
-            if (upRes.ok && upRes.body) {
+            if (upRes.ok && !isRefusedAddress(upRes) && upRes.body) {
               markUpstreamOk(asked)
               const reader = upRes.body.getReader()
               const dec = new TextDecoder()
@@ -1546,7 +1553,7 @@ export function createEmbeddedLocalIndexServer (opts) {
                     const msg = JSON.parse(line)
                     if (msg?.type === 'done' && msg.list?.sections) {
                       gotDone = true
-                      msg.list = JSON.parse(keepNewer(id, ep, msg.list).json)
+                      msg.list = JSON.parse(keepNewer(id, ep, msg.list, resolution).json)
                     }
                     writeLine(msg)
                   } catch {}
@@ -1558,7 +1565,7 @@ export function createEmbeddedLocalIndexServer (opts) {
                   const msg = JSON.parse(tail)
                   if (msg?.type === 'done' && msg.list?.sections) {
                     gotDone = true
-                    msg.list = JSON.parse(keepNewer(id, ep, msg.list).json)
+                    msg.list = JSON.parse(keepNewer(id, ep, msg.list, resolution).json)
                   }
                   writeLine(msg)
                 } catch {}
