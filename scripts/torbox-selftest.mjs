@@ -511,6 +511,9 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
         }
         await get('near-end', { totalSize: 300_900 })
         assert.ok(readFileSync(join(dir, 'near-end')).equals(small))
+        // A small file, further off from the list.
+        answer = (req, res, range) => { res.writeHead(range ? 416 : 200); res.end(range || req.method === 'HEAD' ? '' : small.subarray(0, 2100)) }
+        assert.equal((await get('small-untold', { totalSize: 2000 })).bytes, 2100)
         // Nor can it be asked for more: then that is all.
         let gets = 0
         answer = (req, res) => { if (req.method !== 'HEAD') gets++; res.writeHead(200); res.end(req.method === 'HEAD' ? '' : small) }

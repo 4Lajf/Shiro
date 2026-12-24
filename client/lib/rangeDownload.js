@@ -81,8 +81,6 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
     for (const request of requests) request.abort()
   }, Math.min(1000, silenceMs / 4))
 
-  const fits = (count) => !about || Math.abs(count - about) <= about * 0.01
-
   const pause = (ms) => new Promise((resolve) => {
     const done = () => { clearTimeout(timer); ends.signal.removeEventListener('abort', done); resolve(undefined) }
     const timer = setTimeout(done, ms)
@@ -144,7 +142,7 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
           const told = Number(all) || 0
           if ((first && Number(first) !== at) || (told && (size ? told !== size : !isAboutSize(told, about)))) throw new Error('The server sent another part of the file')
           if (isOnly && told) size = to = told
-        } else if (res.status === 416 && isOnly && !size && at && fits(at)) {
+        } else if (res.status === 416 && isOnly && !size && at && isAboutSize(at, about)) {
           const all = Number(/^bytes \*\/(\d+)/.exec(res.headers.get('content-range') || '')?.[1]) || at
           if (all !== at) throw new Error('The server sent another part of the file')
           break
@@ -181,7 +179,7 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
         request.abort() // what is left of the answer is not waited for
       }
       if (to === Infinity && !isLost && !about) throw new Error('Nothing says how large the file is') // it may just have been cut
-      if (to === Infinity && !isLost && fits(at)) {
+      if (to === Infinity && !isLost && isAboutSize(at, about)) {
         if (askedForMore === at) break
         askedForMore = at // the connection can have ended in the middle as if that were all
         continue
