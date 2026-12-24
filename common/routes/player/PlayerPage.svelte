@@ -2018,11 +2018,11 @@
   // False on devices whose graphics chip cannot run picture filters (32-bit TVs); the native player decides, and ignores
   // them there. Those TVs also decode in software only, so there is nothing to choose in "Decoding".
   let pictureFiltersSupported = !SUPPORTS.isTV // on a TV not offered before the player has answered
-  function refreshPlayerShaderInventory () {
+  function refreshPlayerShaderInventory (isAgain = false) {
     MPV.listShaders().then((res) => {
       pictureFiltersSupported = res?.supported === true
       customShaderCount = Array.isArray(res?.customShaders) ? res.customShaders.length : 0
-    }).catch(() => {})
+    }).catch(() => { if (!isAgain) setTimeout(() => refreshPlayerShaderInventory(true), 2000) })
   }
   $: if ($page === page.PLAYER) refreshPlayerShaderInventory()
   $: playerShaderMenuPresets = getVisibleShaderPresets({
