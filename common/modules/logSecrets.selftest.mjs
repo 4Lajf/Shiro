@@ -231,6 +231,9 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
   }
   class Session { constructor () { this.token = 'PLAIN'; this.at = { url: address }; this.name = 'kept' } }
   const [ofClass, asked] = hideTokensInMessage({ data: [new Session(), new Request('https://a.example/', { headers: { authorization: 'Basic PLAIN' } })] }).data
+  class Wide { constructor () { for (let i = 0; i < 300; i++) this[`f${i}`] = i; this.password = 'PLAIN' } }
+  const deep = inspect(hideTokensInMessage({ data: [{ a: { b: { c: { d: new Session() } } } }, new Wide(), { at: new Date(0) }] }).data, { depth: 9 })
+  assert.ok(!/PLAIN|k3Yq8Z/.test(deep) && deep.includes('[Session]') && deep.includes('[Wide]') && deep.includes('1970'), deep.slice(0, 300))
   assert.ok(ofClass.name === 'kept' && !inspect([ofClass, asked], { depth: 9 }).match(/PLAIN|k3Yq8Z/))
   // Classes that would not survive being copied.
   const own = (object) => Object.defineProperty(object, 'token', { value: 'PLAIN', enumerable: true, configurable: true, writable: true })

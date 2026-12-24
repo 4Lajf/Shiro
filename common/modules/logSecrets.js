@@ -256,7 +256,9 @@ function scrubLogPart (part, seen = new Map(), depth = 0, index = '') {
     const proto = Object.getPrototypeOf(part)
     const isPlain = proto === Object.prototype || proto === null
     // An object of a class: its fields as a plain object, never a copy that has the class but not what the class keeps inside.
-    if (!isPlain && (depth > 3 || ArrayBuffer.isView(part) || part instanceof Date || part instanceof Promise || (typeof Node === 'function' && part instanceof Node) || Object.keys(part).length > 200)) return part
+    if (!isPlain && (ArrayBuffer.isView(part) || part instanceof Date || part instanceof Promise || (typeof Node === 'function' && part instanceof Node))) return part
+    // Deep inside, or with hundreds of fields, it is too much to go through; as it is it could show anything.
+    if (!isPlain && (depth > 3 || Object.keys(part).length > 200)) return `[${part.constructor?.name || 'object'}]`
     seen.set(part, out = {})
     const named = [part.name, part.key, part.id, part.header].find((name) => isSecretLogKey(name) || (typeof name === 'string' && INDEX_NAME.test(name))) // { name: 'password', value: '...' }
     for (const [key, value] of Object.entries(part)) out[note(hideTokens(key), key)] = note(field(named && key === 'value' ? named : key, value), value)
