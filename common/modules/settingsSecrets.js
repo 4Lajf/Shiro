@@ -72,9 +72,10 @@ function shownExtension (name) {
   const shown = shownName(name)
   const [, server, host, path] = /^(https?:\/\/([^/?#]+))\/([^?#]*)/i.exec(shown) || []
   if (!host || PUBLIC_HOSTS.test(host)) return shown
-  const parts = path.split('/').filter(Boolean)
-  if (parts.length > 1) return `${server}/(hidden)/${parts.at(-1)}`
-  return parts.length && isSecretKey(parts[0]) ? `${server}/(hidden)` : shown
+  const parts = path.split('/')
+  const last = parts.pop()
+  if (parts.some(Boolean)) return `${server}/(hidden)/${last}`
+  return isSecretKey(last) ? `${server}/(hidden)` : shown
 }
 
 /**
@@ -151,13 +152,20 @@ export function keepLocalSecrets (imported, local, extraSecretKeys = null) {
 
 const ADDRESS_KEYS = new Set(['url', 'fallbackUrl', 'wakeUrl', 'host', 'port', 'clientUrl', 'tls'])
 const ADDRESS_KEY_PATTERN = /url|host|endpoint|server|origin|domain/i
-/** Whether a text can name a server: with any scheme or none, by name, number or [IPv6], with a sign-in, port, path or query. @param {string} text */
+/** Whether a text can name a server, read the way `new URL` and `fetch` read it: any scheme or none, slashes either way. @param {string} text */
 function namesServer (text) {
-  if (/^\s*(?:[a-z][\w+.-]*:)?\/\//i.test(text)) return true
-  const [, host, port] = /^\s*(?:[^\s/@]+@)?(\[[\da-f:.%]+\]|[^\s/:?#@]+)(:\d{1,5})?(?:[/?#]\S*)?\s*$/i.exec(text) || []
-  return Boolean(host) && (Boolean(port) || host[0] === '[' || /^localhost$/i.test(host) || (host.includes('.') && !/^[\d.]+$/.test(host)) || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host))
+  const plain = text.trim()
+  if (/:\/\/|^(?:https?|wss?|ftp):|^[\\/]{2}/i.test(plain)) return true
+  if (!plain || (/^[\d.]+$/.test(plain) && !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(plain))) return false // a number, not a server
+  try {
+    const { hostname, port } = new URL(`https://${plain}`)
+    return Boolean(port) || /[.:]|^localhost$/i.test(hostname) || /^[^/?#]*:443(?:[/?#]|$)/.test(plain)
+  } catch { return false }
 }
-const holdsServer = (value) => (typeof value === 'string' ? namesServer(value) : !!value && typeof value === 'object' && Object.values(value).some(holdsServer))
+/** The same of anything a setting can be, names inside it included. */
+const holdsServer = (value) => (typeof value === 'string'
+  ? namesServer(value)
+  : !!value && typeof value === 'object' && Object.entries(value).some(([name, entry]) => namesServer(name) || holdsServer(entry)))
 /** In an extension's settings, whatever it calls them: what can name a server counts as an address under any name. */
 const isAddressField = (key, ...values) => ADDRESS_KEY_PATTERN.test(key) || values.some(holdsServer)
 
