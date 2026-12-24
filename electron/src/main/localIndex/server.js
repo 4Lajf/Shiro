@@ -1360,7 +1360,9 @@ export function createEmbeddedLocalIndexServer (opts) {
         return sendJson(req, res, 200, {
           ok: true,
           mode: 'shiru-embedded',
-          ...safeStatus
+          ...safeStatus,
+          // Where the snapshot came from is nobody else's: that address can hold a key.
+          seedMeta: safeStatus.seedMeta && { ...safeStatus.seedMeta, seedUrl: undefined }
         })
       }
 

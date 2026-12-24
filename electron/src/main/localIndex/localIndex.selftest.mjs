@@ -184,6 +184,7 @@ await check('embedded server imports zstd seed, serves <5ms seed hits, rewrites 
     assert.ok(phases.includes('meta') && phases.includes('indexing') && phases.includes('ready'), `expected progress phases, got ${phases.join(',')}`)
 
     const health = await (await fetch(`http://127.0.0.1:${port}/health.json`)).json()
+    assert.ok(health.seedMeta && !JSON.stringify(health).includes('seedUrl'), 'where the snapshot came from stays on this device')
     assert.equal(health.ok, true)
     assert.equal(health.seedReady, true)
     assert.equal(health.seedEpisodes, 2)

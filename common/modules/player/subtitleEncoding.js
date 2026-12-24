@@ -138,7 +138,9 @@ export function decodeSubtitleBytes (input) {
     const inWord = isLatin(before) || isLatin(after)
     const besideLetter = isLetter(before) || isLetter(after)
     if (has([0xea, 0xe6, 0xf1, 0xf3, 0xc6, 0xca, 0xd1, 0xd3], byte)) { // ę ć ń ó, the same in both encodings
-      const known = has([0xea, 0xe6, 0xca, 0xc6, 0xf1, 0xd1], byte) && ((endsWord && !startsWord) || (has([0xea, 0xe6, 0xca, 0xc6], byte) && (has([0xf3, 0xd3], before) || has([0xf3, 0xd3], after)))) // no other language has ó beside ę or ć; French, Danish and Spanish do not end words in ê, æ or ñ
+      // Danish and Norwegian end words in æ behind a consonant (træ, knæ), Polish ones end in ć there only in "śmierć" and the like.
+      const isDanish = (byte === 0xe6 || byte === 0xc6) && has([0x62, 0x64, 0x66, 0x67, 0x68, 0x6b, 0x6c, 0x6d, 0x6e, 0x70, 0x72, 0x73, 0x74, 0x76], before | 0x20) && !((before | 0x20) === 0x72 && (bytes[i - 2] | 0x20) === 0x65)
+      const known = !isDanish && has([0xea, 0xe6, 0xca, 0xc6, 0xf1, 0xd1], byte) && ((endsWord && !startsWord) || (has([0xea, 0xe6, 0xca, 0xc6], byte) && (has([0xf3, 0xd3], before) || has([0xf3, 0xd3], after)))) // no other language has ó beside ę or ć; French, Danish and Spanish do not end words in ê, æ or ñ
       for (const label of Object.keys(fits)) { fits[label]++; if (known) sure[label]++ }
     } else if (byte === 0xb3 || byte === 0xa3 || byte === 0xbf || byte === 0xaf) { // ł Ł ż Ż, or ³ £ ¿ ¯
       const besidePolish = byte === 0xa3 && [before, after].some((one) => has([0xb9, 0x9c, 0x9f, 0xbf, 0xb1, 0xb6, 0xbc, 0xa5, 0x8c, 0x8f, 0xaf, 0xa1, 0xa6, 0xac], one)) // Łą, ŁĄ or ĄŁ, not £5
