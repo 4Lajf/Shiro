@@ -42,6 +42,7 @@ const offBy = (listed) => Math.max(listed * 0.01, Math.min(4096, listed * 0.1))
  *   size: number,
  *   about?: number,
  *   parts?: number,
+ *   refuse?: (res: Response) => void,
  *   sizeOf: (res: Response) => number,
  *   onBytes?: (count: number) => void,
  *   signal?: AbortSignal,
@@ -50,11 +51,11 @@ const offBy = (listed) => Math.max(listed * 0.01, Math.min(4096, listed * 0.1))
  *   stallMs?: number,
  *   startMs?: number
  * }} o `size`: as the server says it, 0 when it has not yet. `about`: what a list says, which can be a little off: then the file ends where
- *   its server ends it. `sizeOf`: what an answer with the whole file says of its size, 0 for nothing; throws when it is something else.
+ *   its server ends it. `refuse`: throws when an answer is not of this file. `sizeOf`: what an answer with the whole file says of its size, 0 for nothing; throws when it is something else.
  *   `onBytes`: less than none when it had to start again.
  * @returns {Promise<number>} how many bytes there are
  */
-export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, about = 0, parts = 1, sizeOf, onBytes = () => {}, signal, retryMs = 1000, silenceMs = SILENCE_MS, stallMs = STALL_MS, startMs = START_MS }) {
+export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, about = 0, parts = 1, refuse = () => {}, sizeOf, onBytes = () => {}, signal, retryMs = 1000, silenceMs = SILENCE_MS, stallMs = STALL_MS, startMs = START_MS }) {
   let link = url
   /** @type {Promise<void> | null} parts that are refused together need one new link */
   let renewing = null
@@ -141,6 +142,7 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
           onBytes(from - at)
           at = from
         } else if (res.status === 206) {
+          refuse(res)
           // The header is not always there to be seen; what it says has to be right.
           const [, first, all] = /^bytes (\d+)-\d+\/(\d+|\*)/.exec(res.headers.get('content-range') || '') || []
           const told = Number(all) || 0

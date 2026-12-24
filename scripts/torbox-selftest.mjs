@@ -585,7 +585,8 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
         for (const [name, wrong] of Object.entries({
           'other-part': (res, range) => { const { part } = partOf(range); send(res, part, { status: 206, headers: { 'content-range': `bytes 0-${part.length - 1}/${data.length}` } }) },
           'other-file': (res, range) => { const { part, headers } = partOf(range); send(res, part, { status: 206, headers: { 'content-range': headers['content-range'].replace(/\d+$/, '99') } }) },
-          gone: (res) => { res.writeHead(404); res.end() }
+          gone: (res) => { res.writeHead(404); res.end() },
+          page: (res, range) => { const { part, headers } = partOf(range); send(res, part, { status: 206, headers: { ...headers, 'content-type': 'text/html' } }) }
         })) {
           answer = (req, res, range) => {
             if (req.method === 'HEAD') return heads.parts(res)
@@ -594,7 +595,7 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
             res.write('x') // and it stays open
           }
           const from = Date.now()
-          await assert.rejects(get(name), /another part|404/)
+          await assert.rejects(get(name), /another part|404|a page in place/)
           assert.ok(Date.now() - from < 1000, name)
           assert.equal(existsSync(join(dir, `${name}.shiru-tb.part`)), false)
           for (let i = 0; i < 50 && atWork; i++) await new Promise((resolve) => setTimeout(resolve, 20))
