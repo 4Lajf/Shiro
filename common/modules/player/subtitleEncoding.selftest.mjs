@@ -27,7 +27,7 @@ for (const [text, label] of [['Où êtes-vous ? Ça va, très bien, à bientôt.
 // The body of a real .ass file is mostly plain letters, whatever its language; short lines carry few accents to go by.
 const ass = (line) => `[Script Info]\r\nTitle: Default Aegisub file\r\nScriptType: v4.00+\r\n[V4+ Styles]\r\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic\r\nStyle: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0\r\n[Events]\r\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\nDialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{\\i1}${line}{\\i0}\r\n`
 for (const [label, ...lines] of [
-  ['windows-1250', 'Nie chcę.', 'Być może.', 'że też', 'ŻÓŁĆ! UCIEKAĆ!', 'Łąka', 'Łśnić!', 'Łżesz!', 'ZACZĘŁO SIĘ!', 'WZIĘŁA TO!', 'ŻÓŁĆ! WZIĘŁA!', 'ŁŻESZ!', 'ŁĄKA!', 'ŁŚNIĆ!', 'Hej\\Nżółw\\Nłódź', 'Dziś świętujemy, księżniczko'],
+  ['windows-1250', 'Nie chcę.', 'Być może.', 'że też', 'ŻÓŁĆ! UCIEKAĆ!', 'Łąka', 'Łśnić!', 'Łżesz!', 'ZACZĘŁO SIĘ!', 'WZIĘŁA TO!', 'ŻÓŁĆ! WZIĘŁA!', 'ŁŻESZ!', 'ŁĄKA!', 'ŁŚNIĆ!', 'WZIĄŁ', 'KŁÓĆ', 'DZIEŃ\u00a0DOBRY!', 'TO SIĘ\u00a0UDA!', 'Hej\\Nżółw\\Nłódź', 'Dziś świętujemy, księżniczko'],
   ['iso-8859-2', 'Są źli na coś.', 'Zażółć gęślą jaźń'],
   ['windows-1252', 'That costs £50. Señor, a piñata!', '¿Cómo? ¡Niño! ¡Atención!', '¿Sí?\\N¿Cómo?', 'Peut-être mon cœur...', 'Ma sœur et ton œil, la fenêtre', 'è vero, perché, più', 'Atenção! Coração!', 'Schöne Grüße', 'være så god, blåbærsyltetøy'],
   ['windows-1251', 'Привет, как дела? Всё хорошо, спасибо!', 'Да.\\NПривет\\NНет', 'Я и ты']
@@ -103,5 +103,11 @@ const source = /const decodeSubtitleBytes = (function[\s\S]*?\n?\});\n/.exec(pag
 assert.ok(source, 'the page has the decoder')
 assert.equal(new Function(`return ${source}`)()(encode(polish, 'windows-1250')), polish)
 assert.ok(page.includes('decodeSubtitleBytes(await chosenSub.arrayBuffer())'), 'and uses it')
+
+// One pair of bytes that happens to be UTF-8 does not make a file of a hundred Polish lines one.
+for (const odd of ['DZIEŃ\u00a0DOBRY!', 'MOŻE BYĆ\u00a0GORZEJ!', 'TO PAŃŚKI DOM']) for (const label of ['windows-1250', 'iso-8859-2']) {
+  const long = srt([...Array(100).fill('Zażółć gęślą jaźń, nie mogę uwierzyć!'), odd].join('\r\n'))
+  assert.equal(decodeSubtitleBytes(encode(long, label)), long, `${label}: ${odd}`)
+}
 
 console.log('subtitleEncoding selftest passed')

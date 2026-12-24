@@ -48,6 +48,7 @@ export function decodeSubtitleBytes (input) {
     const signsFrom = i
     if (i < to && open.indexOf(bytes[i]) !== -1) i++
     while (i < to && close.indexOf(bytes[i]) !== -1) i++
+    if (i === to - 1 && bytes[i] === 0xa0 && /[a-z]/i.test(at(to))) return /^(?:A?a*|A+)$/.test(sizes) // a space that keeps two words on one line
     if (i < to) return false
     if (signsFrom < to) return !/[a-z0-9]/i.test(at(to)) && /^(?:A?a*|A+)$/.test(sizes)
     if (/[a-z]/i.test(at(to))) sizes += /[a-z]/.test(at(to)) ? 'a' : 'A'
@@ -57,22 +58,25 @@ export function decodeSubtitleBytes (input) {
   let good = 0
   let bad = 0
   let unsure = 0
+  let broken = 0 // of the unsure ones, those that are no UTF-8: a file full of them is not saved by one that happens to be
   // A few thousand letters tell as much as all of a big file, which a TV would take many seconds to go through.
   for (let i = 0; i < bytes.length && good + bad + unsure < 3000; i++) {
     if (bytes[i] < 0x80) continue
     let end = i
     while (end < bytes.length && bytes[end] >= 0x80) end++
-    if (isPolishRun(i, end)) unsure++
-    else {
-      const text = loose.decode(bytes.subarray(i, end))
-      const lost = text.split('\ufffd').length - 1
+    const text = loose.decode(bytes.subarray(i, end))
+    const lost = text.split('\ufffd').length - 1
+    if (isPolishRun(i, end)) {
+      unsure++
+      if (lost) broken++
+    } else {
       if (Array.from(text).length > lost * 2) good++
       else bad++
       if (good && !damaged) return utf8
     }
     i = end
   }
-  if ((good && good >= bad) || (!damaged && !unsure)) return utf8
+  if ((good && good >= bad + broken) || (!damaged && !unsure)) return utf8
 
   let high = 0
   for (const byte of bytes) if (byte > 0x7f) high++
@@ -129,18 +133,18 @@ export function decodeSubtitleBytes (input) {
     if (byte >= 0xc0) {
       cyrillic++
       if (before >= 0xc0 || after >= 0xc0) cyrillicInRow++
-      if (isLatin(before) || isLatin(after)) besideLatin++
     }
+    if (isLatin(before) || isLatin(after)) besideLatin++
     const inWord = isLatin(before) || isLatin(after)
     const besideLetter = isLetter(before) || isLetter(after)
     if (has([0xea, 0xe6, 0xf1, 0xf3, 0xc6, 0xca, 0xd1, 0xd3], byte)) { // ę ć ń ó, the same in both encodings
       const known = has([0xea, 0xe6, 0xca, 0xc6, 0xf1, 0xd1], byte) && ((endsWord && !startsWord) || (has([0xea, 0xe6, 0xca, 0xc6], byte) && (has([0xf3, 0xd3], before) || has([0xf3, 0xd3], after)))) // no other language has ó beside ę or ć; French, Danish and Spanish do not end words in ê, æ or ñ
       for (const label of Object.keys(fits)) { fits[label]++; if (known) sure[label]++ }
     } else if (byte === 0xb3 || byte === 0xa3 || byte === 0xbf || byte === 0xaf) { // ł Ł ż Ż, or ³ £ ¿ ¯
-      const startsPolish = byte === 0xa3 && has([0xb9, 0x9c, 0x9f, 0xbf, 0xb1, 0xb6, 0xbc, 0xa5, 0x8c, 0x8f, 0xaf, 0xa1, 0xa6, 0xac], after) // Łą or ŁĄ, not £5
-      if ((byte === 0xbf && startsWord && isUpper(after)) || (byte === 0xa3 && !isLetter(after) && !isLetter(before) && !startsPolish)) continue
+      const besidePolish = byte === 0xa3 && [before, after].some((one) => has([0xb9, 0x9c, 0x9f, 0xbf, 0xb1, 0xb6, 0xbc, 0xa5, 0x8c, 0x8f, 0xaf, 0xa1, 0xa6, 0xac], one)) // Łą, ŁĄ or ĄŁ, not £5
+      if ((byte === 0xbf && startsWord && isUpper(after)) || (byte === 0xa3 && !isLetter(after) && !isLetter(before) && !besidePolish)) continue
       if (byte === 0xb3 && endsWord && (before === 0x6d || before === 0x4d || (has([0x78, 0x79, 0x6e, 0x72, 0x61, 0x62], before) && !isLetter(bytes[i - 2] || 0)))) continue // m³, x³
-      for (const label of Object.keys(fits)) { fits[label]++; if (startsPolish || (byte === 0xb3 && besideLetter) || (byte === 0xbf && (isLetter(before) || (after === 0x65 && !isLetter(bytes[i + 2] || 0)))) || ((byte === 0xa3 || byte === 0xaf) && (isLetter(after) || (isLetter(before) && !(after >= 0x30 && after <= 0x39))))) sure[label]++ } // £ stands before a number, and "że" is no Spanish word after ¿
+      for (const label of Object.keys(fits)) { fits[label]++; if (besidePolish || (byte === 0xb3 && besideLetter) || (byte === 0xbf && (isLetter(before) || (after === 0x65 && !isLetter(bytes[i + 2] || 0)))) || ((byte === 0xa3 || byte === 0xaf) && (isLetter(after) || (isLetter(before) && !(after >= 0x30 && after <= 0x39))))) sure[label]++ } // £ stands before a number, and "że" is no Spanish word after ¿
     } else if (has([0xb9, 0x9c, 0x9f, 0xa5, 0x8c, 0x8f], byte)) { // ą ś ź Ą Ś Ź
       fits['windows-1250']++
       const french = (byte === 0x9c || byte === 0x8c) && has([0x75, 0x55, 0x69, 0x49, 0x64, 0x44], after) // cœur, œil, œdème

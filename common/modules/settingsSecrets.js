@@ -192,10 +192,11 @@ const isNumeric = (value) => typeof value === 'number' || (typeof value === 'str
 const isAddressName = (name) => ADDRESS_KEYS.has(name) || ADDRESS_KEY_PATTERN.test(name) || /(?:^|[_-])port$|[a-z\d]Port$/.test(name) // apiPort, not support
 /** The same of anything a setting can be, names inside it included. @param {unknown} value @param {unknown} [other] what stands in its place on the other side */
 const holdsServer = (value, other) => {
-  // A size stays a size. A text or nothing that turns into 1566824482 or 93.123 does not: `fetch` takes them for addresses.
+  // A size stays a size of about that order. A text, nothing or a small number that turns into 1566824482 or 93.123 does not: `fetch` takes them for addresses.
   if (isNumeric(value)) {
     const number = Number(String(value).normalize('NFKC'))
-    return !isNumeric(other) && (number >= 2 ** 24 || (number >= 1 && !Number.isInteger(number)))
+    if (number < 1 || (number < 2 ** 24 && Number.isInteger(number))) return false
+    return !isNumeric(other) || Number(String(other).normalize('NFKC')) * 16 < number
   }
   if (typeof value === 'string') return namesServer(value, other)
   return !!value && typeof value === 'object' && Object.entries(value).some(([name, entry]) => namesServer(name) || (isAddressName(name) && isSet(entry)) || holdsServer(entry, other?.[name]))
@@ -244,6 +245,11 @@ function containerAddressChanged (out, local, extraSecretKeys, path, isKept = ()
   const keys = new Set([...Object.keys(local), ...Object.keys(out)])
   for (const key of keys) {
     if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || isKept(key)) continue
+    if (extKey && Object.hasOwn(local, key) !== Object.hasOwn(out, key) && namesServer(key)) return true
+    if (extKey && !isAddressName(key) && isPlainObject(local[key]) && isPlainObject(out[key])) {
+      if (containerAddressChanged(out[key], local[key], extraSecretKeys, [...path, key])) return true
+      continue
+    }
     const isAddr = ADDRESS_KEYS.has(key) || (extKey && isAddressField(key, local[key], out[key]))
     if (!isAddr) continue
     const inLocal = Object.hasOwn(local, key)

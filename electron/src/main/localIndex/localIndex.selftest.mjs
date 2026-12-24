@@ -1369,7 +1369,7 @@ await check('a server that knows lists but no sync is not taken for one that ref
 })
 
 await check('a server too busy or gone when asked for a list has not said that it knows no sync', async () => {
-  for (const [name, answer] of [['down', (res) => { res.statusCode = 503; res.end('{}') }], ['busy', (res) => { res.statusCode = 429; res.end('{}') }], ['gone', (res) => res.destroy()]]) {
+  for (const [name, answer, status = 'degraded'] of [['no list', (res) => { res.setHeader('content-type', 'application/json'); res.end('{"error":"invalid key"}') }, 'refused'], ['down', (res) => { res.statusCode = 503; res.end('{}') }], ['busy', (res) => { res.statusCode = 429; res.end('{}') }], ['gone', (res) => res.destroy()]]) {
     let isAsked = false
     await withUpstream((req, res) => {
       if (req.url.includes('/anime/')) { isAsked = true; return answer(res) }
@@ -1380,7 +1380,7 @@ await check('a server too busy or gone when asked for a list has not said that i
       assert.ok(isAsked, name)
       assert.equal(result.ok, false, name)
       assert.equal(result.skipped, undefined, name)
-      assert.equal(srv.getStatus().upstream.status, 'degraded', name)
+      assert.equal(srv.getStatus().upstream.status, status, name)
     })
   }
 })

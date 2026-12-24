@@ -83,6 +83,8 @@ const FIELD_START = new RegExp(`(?<![\\w-])${SECRET_NAME}(?![\\w-])\\\\{0,16}["'
 const PAIR_START = new RegExp(`\\[\\s{0,8}\\\\{0,16}["'\`]${SECRET_NAME}\\\\{0,16}["'\`]\\s{0,8},\\s{0,8}(\\\\{0,16})(["'\`])`, 'gi')
 // The same as two fields: {"name":"password","value":"..."}.
 const NAMED_START = new RegExp(`(?<![\\w-])(?:name|key|id)\\\\{0,16}["'\`]?\\s{0,8}:\\s{0,8}\\\\{0,16}["'\`]${SECRET_NAME}\\\\{0,16}["'\`]\\s{0,8},\\s{0,8}\\\\{0,16}["'\`]?value\\\\{0,16}["'\`]?\\s{0,8}:\\s{0,8}(\\\\{0,16})(["'\`])`, 'gi')
+// And the other way round: {"value":"...","name":"password"}.
+const VALUE_FIRST = new RegExp(`((?<![\\w-])value\\\\{0,16}["'\`]?\\s{0,8}:\\s{0,8}(\\\\{0,16}["'\`]))(?:(?!\\2\\s{0,8}[,}])[^\\r\\n]){1,2000}(?=\\2\\s{0,8},\\s{0,8}\\\\{0,16}["'\`]?(?:name|key|id|header)\\\\{0,16}["'\`]?\\s{0,8}:\\s{0,8}\\\\{0,16}["'\`]${SECRET_NAME}\\\\{0,16}["'\`])`, 'gi')
 const NEXT_ENTRY = /\r?\n(?=\[?\d{4}-\d\d-\d\d)/g
 
 /**
@@ -155,6 +157,7 @@ export function hideTokens (text) {
   if (typeof text !== 'string' || !text) return text
   let out = hideFields(hideFields(hideFields(hideSignIn(text, `${HIDDEN}@`)), PAIR_START), NAMED_START)
   out = hideFields(out, INDEX_START, (list) => list.replace(INDEX_IN_LIST, `$1/${HIDDEN}`))
+  out = out.replace(VALUE_FIRST, `$1${HIDDEN}`)
   out = out.replace(EXTENSION_LIST, (all, server, host) => (PUBLIC_HOSTS.test(host) ? all : `${server}/${HIDDEN}`))
   out = out.replace(EXTENSION_LINE, (line) => line.replace(/https?:\/\/[^\s"'`<>\\]+/gi, shownExtension))
   for (const [find, put] of RULES) out = out.replace(find, put)
@@ -213,7 +216,7 @@ function scrubLogPart (part, seen = new Map(), depth = 0, index = '') {
     // An object of a class: its fields as a plain object, never a copy that has the class but not what the class keeps inside.
     if (!isPlain && (depth > 3 || ArrayBuffer.isView(part) || part instanceof Date || part instanceof Promise || (typeof Node === 'function' && part instanceof Node) || Object.keys(part).length > 200)) return part
     seen.set(part, out = {})
-    const named = [part.name, part.key, part.id].find((name) => isSecretLogKey(name)) // { name: 'password', value: '...' }
+    const named = [part.name, part.key, part.id, part.header].find((name) => isSecretLogKey(name)) // { name: 'password', value: '...' }
     for (const [key, value] of Object.entries(part)) out[note(hideTokens(key), key)] = note(field(named && key === 'value' ? named : key, value), value)
   }
   if (!changed) seen.set(part, part)

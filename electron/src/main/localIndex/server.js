@@ -1158,7 +1158,8 @@ export function createEmbeddedLocalIndexServer (opts) {
             if (dropped()) return { skipped: 'stopped', synced }
             answered = list.status < 500 && list.status !== 429
             if (!answered) throw new Error(`Upstream HTTP ${list.status}`) // busy or down: it said nothing about what it knows
-            noSync = (list.ok || list.status === 404) && !isRefusedAddress(list)
+            const isList = async () => !!(await list.json().catch(() => null))?.sections
+            noSync = !isRefusedAddress(list) && (list.status === 404 || (list.ok && await isList()))
           }
           if (isRefusedAddress(res) && !noSync) {
             markUpstreamRefused(asked)
@@ -2062,7 +2063,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     setUpstreamUrl (next) {
       const before = upstreamUrl
       upstreamUrl = sanitizeUpstreamIndexUrl(next)
-      if (upstreamUrl !== before) dropRunningSync() // the same address given again is no reason to stop
+      if (upstreamUrl !== before) dropRunningSync() // the same address given again is no reason to stop, only to ask at once
       upstreamDownUntil = 0
       upstreamStatus = firstStatus()
       scheduleCatchupTimers()
