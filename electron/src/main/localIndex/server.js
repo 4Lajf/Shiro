@@ -550,12 +550,9 @@ export function createEmbeddedLocalIndexServer (opts) {
     /^(?:capacitor|ionic):\/\/localhost$/i.test(origin) ||
     /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(origin)
 
-  /** The app on an LG TV is a page from a file as well, and Chromium there may say "null" for it. No page can say that it is on such a TV. */
-  const isOwnTv = (req, origin) => origin === 'null' && /\bWeb0S\b/.test(String(req?.headers?.['user-agent'] || ''))
-
   function corsHeadersFor (req) {
     const origin = String(req?.headers?.origin || '').trim()
-    return isOwnOrigin(origin) || isOwnTv(req, origin) ? { 'access-control-allow-origin': origin, vary: 'Origin' } : {}
+    return isOwnOrigin(origin) ? { 'access-control-allow-origin': origin, vary: 'Origin' } : {}
   }
 
   /**
@@ -1238,7 +1235,7 @@ export function createEmbeddedLocalIndexServer (opts) {
    */
   function isStranger (req) {
     const origin = String(req?.headers?.origin || '').trim()
-    if (origin && !isOwnOrigin(origin) && !isOwnTv(req, origin)) return true
+    if (origin && !isOwnOrigin(origin)) return true
     // A picture or a link on another site brings no origin. What the app's own page and its workers ask for is always "cors" (measured).
     if (/^(?:cross|same)-site$/.test(String(req?.headers?.['sec-fetch-site'] || '')) && req.headers['sec-fetch-mode'] !== 'cors') return true
     // At an address in the network a browser leaves that out, but mostly names the page. One that hides both can start a search this way
