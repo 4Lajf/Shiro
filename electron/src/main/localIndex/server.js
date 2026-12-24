@@ -565,20 +565,13 @@ export function createEmbeddedLocalIndexServer (opts) {
     return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1'
   }
 
+  const isOwnOrigin = (origin) => origin === 'file://' || // not "null": the app's own pages and workers send none, a frame in a sandbox on any site sends that
+    /^(?:capacitor|ionic):\/\/localhost$/i.test(origin) ||
+    /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(origin)
+
   function corsHeadersFor (req) {
     const origin = String(req?.headers?.origin || '').trim()
-    if (!origin) return {}
-    if (
-      origin === 'file://' || // not "null": the app's own pages and workers send none, a frame in a sandbox on any site sends that
-      /^(?:capacitor|ionic):\/\/localhost$/i.test(origin) ||
-      /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(origin)
-    ) {
-      return {
-        'access-control-allow-origin': origin,
-        vary: 'Origin'
-      }
-    }
-    return {}
+    return isOwnOrigin(origin) ? { 'access-control-allow-origin': origin, vary: 'Origin' } : {}
   }
 
   function enqueue (id, ep, { media = null, fresh = false, resolution = '' } = {}) {
@@ -1233,9 +1226,14 @@ export function createEmbeddedLocalIndexServer (opts) {
    * The owner's devices ask by an address, a name in their network or Tailscale's.
    */
   function isStranger (req) {
-    if (String(req?.headers?.origin || '').trim() && !corsHeadersFor(req)['access-control-allow-origin']) return true
+    const origin = String(req?.headers?.origin || '').trim()
+    if (origin && !isOwnOrigin(origin)) return true
     // A picture or a link on another site brings no origin. What the app's own page and its workers ask for is always "cors" (measured).
     if (/^(?:cross|same)-site$/.test(String(req?.headers?.['sec-fetch-site'] || '')) && req.headers['sec-fetch-mode'] !== 'cors') return true
+    // At an address in the network a browser leaves that out, but mostly names the page. One that hides both can start a search this way
+    // without seeing anything of it; asking for more would shut out the devices and extensions there are.
+    const [page, pageHost] = /^\w+:\/\/([^/]*)/.exec(String(req?.headers?.referer || '')) || []
+    if (page && pageHost !== req.headers.host && !isOwnOrigin(page)) return true
     let name = ''
     try { name = new URL(`http://${req?.headers?.host || 'localhost'}`).hostname.toLowerCase().replace(/\.$/, '') } catch { return true }
     const isAddress = name.startsWith('[') || /^\d+(?:\.\d+){3}$/.test(name)

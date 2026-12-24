@@ -2055,6 +2055,7 @@ await check('no answer anyone can ask for shows an address with a key in it', as
     // As a picture or a link on another site: no origin, but the browser says so. The app's own window and an address typed in by hand differ.
     const asked = (headers) => new Promise((resolve, reject) => http.get(`${base}/anime/anilist/7/1.rank.json`, { headers }, (res) => { res.resume(); resolve(res.statusCode) }).on('error', reject))
     for (const [site, mode, status] of [['cross-site', 'no-cors', 403], ['same-site', 'no-cors', 403], ['cross-site', 'navigate', 403], ['cross-site', 'cors', 200], ['none', 'navigate', 200]]) assert.equal(await asked({ 'sec-fetch-site': site, 'sec-fetch-mode': mode }), status, `${site} ${mode}`)
+    for (const [referer, status] of [['https://evil.example/', 403], ['http://192.168.1.9/x', 403], ['https://localhost/', 200], ['http://192.168.1.5:8787/index.json', 200], ['', 200]]) assert.equal(await asked({ host: '192.168.1.5:8787', referer }), status, referer)
     for (const path of ['/rank', '/rank/stream', '/requests']) assert.equal((await fetch(`${base}${path}`, { method: 'POST', headers: { origin: 'null', 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1 }) })).status, 403, path)
     const entry = (await (await fetch(`${base}/index.json`, { headers: { origin: 'null' } })).json())[0]
     assert.deepEqual([entry.id, entry.settings[2].default], ['finder', 'https://raw.githubusercontent.com/a/b/help.json'])
