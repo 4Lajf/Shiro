@@ -1052,13 +1052,19 @@ await check('new episodes are looked for on this device once the server keeps re
     assert.equal((await srv.catchupSweep()).skipped, 'disabled')
     refuse = true
     await srv.syncDelta({ force: true })
+    assert.equal(srv.getStatus().upstream.status, 'degraded', 'an address that worked is not called refused after one answer')
     assert.equal((await srv.catchupSweep()).skipped, 'disabled', 'one refusal is no reason yet')
+    later = 2 * 60_000
+    await srv.syncDelta({ force: true })
+    assert.equal(srv.getStatus().upstream.status, 'refused')
+    assert.equal((await srv.catchupSweep()).skipped, 'disabled')
     later = 31 * 60_000
     refuse = false
     assert.equal((await srv.catchupSweep()).skipped, 'disabled', 'the server is asked once more first')
     refuse = true
     await srv.syncDelta({ force: true })
     later = 62 * 60_000
+    await srv.syncDelta({ force: true })
     assert.equal(srv.getStatus().catchup.enabled, true)
     assert.equal((await srv.catchupSweep()).built, 3, 'it stops where the server came back')
     assert.equal(srv.getStatus().catchup.enabled, false)
@@ -1069,6 +1075,37 @@ await check('new episodes are looked for on this device once the server keeps re
     nowFn: () => Date.now() + later,
     fetchImpl: async (url, init) => (/anilist\.co/i.test(String(url)) ? new Response(JSON.stringify(schedule), { status: 200, headers: { 'content-type': 'application/json' } }) : fetch(url, init)),
     buildMiss: async () => { if (++built === 3) { refuse = false; await server.syncDelta({ force: true }) } return listOf('new') }
+  })
+})
+
+await check('how long an address has been refused is remembered over a restart, and never the address itself', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-refused-'))
+  let later = 0
+  const session = async (port, run) => {
+    const srv = createEmbeddedLocalIndexServer({ dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), port, upstreamUrl: 'http://127.0.0.1:9/private-path', autoCatchup: true, refreshMinutes: 0, autoDeltaSync: true, yieldMs: 0, nowFn: () => Date.now() + later, fetchImpl: async (url) => (/anilist\.co/i.test(String(url)) ? new Response(JSON.stringify({ data: { Page: { pageInfo: { hasNextPage: false }, airingSchedules: [] } } }), { headers: { 'content-type': 'application/json' } }) : new Response('', { status: 403 })), buildMiss: async () => listOf('new') })
+    try { await srv.start(); await run(srv) } finally { await srv.destroy() }
+  }
+  try {
+    await session(await freePort(), async (srv) => { await srv.syncDelta({ force: true }); assert.equal((await srv.catchupSweep()).skipped, 'disabled') })
+    assert.equal(fs.readFileSync(path.join(tmp, 'cache', 'delta-sync-state.json'), 'utf8').includes('private-path'), false)
+    later = 86400_000
+    await session(await freePort(), async (srv) => { await srv.syncDelta({ force: true }); assert.notEqual((await srv.catchupSweep()).skipped, 'disabled') })
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
+})
+
+await check('switching the index off and clearing it in the middle of a sync leaves no trace of that sync', async () => {
+  let cut = null
+  await withUpstream((req, res, asked) => {
+    const since = sinceOf(req.url)
+    if (cut && since > 0) { const now = cut; cut = null; now(); setTimeout(() => res.end([epLine(2, 2000), doneLine(2000, true)].join('\n')), 30); return }
+    const next = Math.min(3, Math.floor(since / 1000) + 1)
+    res.end([epLine(next, next * 1000), doneLine(next * 1000, next < 3)].join('\n'))
+  }, async ({ srv }) => {
+    cut = () => { srv.stop(); srv.purgeData() }
+    assert.equal((await srv.syncDelta()).skipped, 'stopped')
+    await srv.start()
+    assert.equal((await srv.syncDelta()).synced, 3)
+    for (const ep of [1, 2, 3]) assert.ok(srv.readCached(7, ep), `episode ${ep}`)
   })
 })
 

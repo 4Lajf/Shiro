@@ -12,6 +12,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
+import { createHash } from 'node:crypto'
 import { openSeedStore, importSeed, compactLegacySeed, cleanupOrphanedSeedTemps, purgeSeedDir, getDirectoryDiskBytes, normalizeSeedUrl, fetchSeedChecked } from './seedStore.js'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls, isTailscaleIPv4 } from './network.js'
 import { listenHttpServer, closeHttpServer } from '../lib/httpServer.js'
@@ -257,12 +258,13 @@ export function createEmbeddedLocalIndexServer (opts) {
             totalSynced: Number(parsed.totalSynced) || 0,
             lastCount: Number(parsed.lastCount) || 0,
             lastError: parsed.lastError || null,
-            upstreamHost: String(parsed.upstreamHost || '')
+            upstreamHost: String(parsed.upstreamHost || ''),
+            address: parsed.address && typeof parsed.address === 'object' ? parsed.address : null
           }
         }
       }
     } catch {}
-    return { cursorMs: 0, lastSyncAt: 0, totalSynced: 0, lastCount: 0, lastError: null, upstreamHost: '' }
+    return { cursorMs: 0, lastSyncAt: 0, totalSynced: 0, lastCount: 0, lastError: null, upstreamHost: '', address: null }
   }
   function saveDeltaSyncState (state) {
     try {
@@ -304,10 +306,21 @@ export function createEmbeddedLocalIndexServer (opts) {
       (res?.status === 404 && !/\bjson\b/i.test(String(res.headers?.get?.('content-type') || '')))
   }
 
-  let refusedSince = 0
+  /** What is known of the address in use, kept over a restart. The address is a key, so only its fingerprint is written down. */
+  function knownAddress () {
+    const id = createHash('sha256').update(upstreamUrl).digest('hex').slice(0, 16)
+    if (deltaSyncState.address?.id !== id) deltaSyncState.address = { id, worked: false, refusedSince: 0 }
+    return deltaSyncState.address
+  }
 
   function markUpstreamOk () {
     upstreamDownUntil = 0
+    const address = knownAddress()
+    if (!address.worked || address.refusedSince) {
+      address.worked = true
+      address.refusedSince = 0
+      saveDeltaSyncState(deltaSyncState)
+    }
     if (upstreamStatus === 'ok') return
     upstreamStatus = 'ok'
     emitStatus()
@@ -323,13 +336,19 @@ export function createEmbeddedLocalIndexServer (opts) {
    * none; one refusal can be a passing block and is no reason to rebuild days of lists here.
    */
   function serverBringsEpisodes () {
-    return hasActiveUpstream() && (upstreamStatus !== 'refused' || nowFn() - refusedSince < REFUSAL_GRACE_MS)
+    return hasActiveUpstream() && (upstreamStatus !== 'refused' || nowFn() - knownAddress().refusedSince < REFUSAL_GRACE_MS)
   }
 
   function markUpstreamRefused () {
+    const address = knownAddress()
+    const again = address.refusedSince > 0 && nowFn() - address.refusedSince >= upstreamCooldownMs
+    if (!address.refusedSince) {
+      address.refusedSince = nowFn()
+      saveDeltaSyncState(deltaSyncState)
+    }
     upstreamDownUntil = nowFn() + upstreamCooldownMs
-    if (upstreamStatus !== 'refused') refusedSince = nowFn()
-    upstreamStatus = 'refused'
+    // An address that has worked is given a second try before the screen calls it refused; until then it counts as an outage.
+    if (upstreamStatus !== 'refused') upstreamStatus = address.worked && !again ? 'degraded' : 'refused'
     emitStatus()
     return { ok: false, degraded: true, refused: true }
   }
@@ -987,6 +1006,13 @@ export function createEmbeddedLocalIndexServer (opts) {
     }
   }
 
+  /** What a running sync still has to bring is not wanted any more: it writes and remembers nothing from here on. */
+  let syncTurn = 0
+  function dropRunningSync () {
+    syncTurn++
+    deltaSyncRunning = false
+  }
+
   async function syncDeltaFromUpstream ({ force = false, maxPages = 10, limit = 250 } = {}) {
     if (!hasActiveUpstream()) return { skipped: 'no-upstream', synced: 0 }
     if (deltaSyncRunning) return { skipped: 'already-running', synced: 0 }
@@ -1005,6 +1031,8 @@ export function createEmbeddedLocalIndexServer (opts) {
     let synced = 0
     let pages = 0
     let moreWaiting = false
+    const turn = syncTurn
+    const dropped = () => turn !== syncTurn
     try {
       let cursor = Math.max(0, Number(deltaSyncState.cursorMs) || 0)
       const safeLimit = Math.max(1, Math.min(500, Number(limit) || 250))
@@ -1015,10 +1043,11 @@ export function createEmbeddedLocalIndexServer (opts) {
           headers: { accept: 'application/x-ndjson, text/plain, */*' },
           signal: AbortSignal.timeout(30_000)
         })
+        if (dropped()) return { skipped: 'stopped', synced }
         if (!res.ok) {
           if (isRefusedAddress(res)) {
             markUpstreamRefused()
-            throw new Error('The index server did not accept this address')
+            throw new Error(upstreamStatus === 'refused' ? 'The index server did not accept this address' : `Upstream delta HTTP ${res.status}`)
           }
           if (res.status === 404) {
             // Older upstream server without /sync/delta.ndjson support; stay quiet and wait for next cycle.
@@ -1040,6 +1069,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         } catch {
           broken = true
         }
+        if (dropped()) return { skipped: 'stopped', synced }
         pages++
         let hasMore = false
         let complete = false
@@ -1051,7 +1081,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           // Unpacking and writing a page of lists takes about a second: let the window and requests in between.
           if (++lines % 10 === 0) {
             await new Promise((r) => setImmediate(r))
-            if (!running) { broken = true; break }
+            if (dropped()) return { skipped: 'stopped', synced }
           }
           let msg
           // A line that cannot be read is where the download broke off: nothing after it is counted as received.
@@ -1087,6 +1117,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         moreWaiting = hasMore
         if (!hasMore) break
         if (yieldMs > 0) await new Promise((r) => setTimeout(r, Math.min(yieldMs, 150)))
+        if (dropped()) return { skipped: 'stopped', synced }
       }
 
       markUpstreamOk()
@@ -1105,13 +1136,14 @@ export function createEmbeddedLocalIndexServer (opts) {
       if (synced > 0) log(`additive delta sync complete: +${synced} episodes (${pages} page${pages === 1 ? '' : 's'})`)
       return { ok: true, synced, pages, moreWaiting, cursorMs: deltaSyncState.cursorMs }
     } catch (err) {
+      if (dropped()) return { skipped: 'stopped', synced }
       deltaSyncState.lastSyncAt = 0 // not done, also when it was asked for by hand on a day already done
       deltaSyncState.lastError = String(err?.message || err)
       saveDeltaSyncState(deltaSyncState)
       log('additive delta sync failed:', deltaSyncState.lastError)
       return { ok: false, synced, error: deltaSyncState.lastError }
     } finally {
-      deltaSyncRunning = false
+      if (!dropped()) deltaSyncRunning = false
       emitStatus()
     }
   }
@@ -1739,6 +1771,7 @@ export function createEmbeddedLocalIndexServer (opts) {
 
   function purgeData ({ includeCache = true } = {}) {
     cancelSeedImport()
+    dropRunningSync()
     seedStore.close()
     purgeSeedDir(seedDir)
     cleanupOrphanedSeedTemps(dataDir)
@@ -1756,6 +1789,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       deltaSyncState.lastCount = 0
       deltaSyncState.lastError = null
       deltaSyncState.upstreamHost = ''
+      deltaSyncState.address = null
       stats.cachedFiles = 0
     }
     stats.seedEpisodes = 0
@@ -1852,6 +1886,7 @@ export function createEmbeddedLocalIndexServer (opts) {
 
   async function stop () {
     running = false
+    dropRunningSync()
     if (catchupStartTimer) { clearTimeout(catchupStartTimer); catchupStartTimer = null }
     if (catchupInterval) { clearInterval(catchupInterval); catchupInterval = null }
     if (deltaSyncStartTimer) { clearTimeout(deltaSyncStartTimer); deltaSyncStartTimer = null }
@@ -1891,6 +1926,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       manifestTrackersAt = 0
     },
     setUpstreamUrl (next) {
+      dropRunningSync()
       upstreamUrl = sanitizeUpstreamIndexUrl(next)
       upstreamDownUntil = 0
       upstreamStatus = hasActiveUpstream() ? 'ready' : 'off'
