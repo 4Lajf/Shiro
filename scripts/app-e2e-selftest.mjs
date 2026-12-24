@@ -947,7 +947,7 @@ await test('6. All sibling-thread current regressions: TV MpvPlayer.kt (Bugs #6-
   assert.match(mpvKt, /HandlerThread\("ShiruMpvCmd"\)/, 'All libmpv JNI calls serialize on dedicated HandlerThread (Bugs #9/#10)')
   assert.match(mpvKt, /PixelCopy/, 'Android API 24+ screenshots use off-UI-thread PixelCopy first (Bugs #6/#8)')
   assert.match(mpvKt, /"opensles,audiotrack"/, 'Android TV audio avoids AudioTrack spin-loop via opensles,audiotrack (Bug #11)')
-  assert.match(mpvKt, /if \(isTelevisionDevice\(\) && !Process\.is64Bit\(\)\) return "no"/, '32-bit Android TV defaults to software decode (Bug #12)')
+  assert.match(mpvKt, /if \(drawsStraightToScreen\(\)\) return "no"/, '32-bit Android TV defaults to software decode (Bug #12)')
   assert.match(mpvKt, /"vd-lavc-threads",\s*if \(isTelevisionDevice\(\) && !Process\.is64Bit\(\)\) "4"/, '32-bit Android TV uses 4 software decode threads')
 
   // TV & Cross-Device Test Coverage: Full-Screen Physical TV Remote & Direct Release Cast
