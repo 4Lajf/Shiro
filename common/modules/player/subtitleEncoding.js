@@ -54,6 +54,17 @@ export function decodeSubtitleBytes (input) {
     if (/[a-z]/i.test(at(to))) sizes += /[a-z]/.test(at(to)) ? 'a' : 'A'
     return /^(?:A?a*|A+)$/.test(sizes)
   })
+  // A capital of Windows-1252 with a sign behind it ("CAFÉ…", "Ó’Brien") or a small letter with two ("café…”") can be UTF-8 as well: for a
+  // letter of another alphabet or a rare one of ours, which does not stand beside a plain letter. That says nothing either.
+  const isWesternRun = (from, to) => {
+    const lead = bytes[from]
+    const isLatinAt = (i) => /[a-z]/i.test(String.fromCharCode(bytes[i] || 0)) && !(bytes[i - 1] === 0x5c && i < from)
+    for (let i = from + 1; i < to; i++) if ([0x85, 0x92, 0x94, 0x96, 0x97].indexOf(bytes[i]) === -1) return false
+    if (to - from === 3) return lead >= 0xe1 && lead <= 0xef && bytes[from + 1] === 0x85 && isLatinAt(from - 1)
+    if (to - from !== 2) return false
+    if (lead >= 0xd0 && lead <= 0xdf) return isLatinAt(from - 1) || isLatinAt(to)
+    return lead >= 0xc8 && lead <= 0xcf && !isLatinAt(to) && (/[A-Z]/.test(String.fromCharCode(bytes[from - 1] || 0)) && isLatinAt(from - 1) || (lead <= 0xcb && bytes[from + 1] === 0x85))
+  }
   const loose = new TextDecoder('utf-8')
   let good = 0
   let bad = 0
@@ -66,7 +77,7 @@ export function decodeSubtitleBytes (input) {
     while (end < bytes.length && bytes[end] >= 0x80) end++
     const text = loose.decode(bytes.subarray(i, Math.min(end, i + 3000)))
     const lost = text.split('\ufffd').length - 1
-    if (isPolishRun(i, end)) {
+    if (isPolishRun(i, end) || isWesternRun(i, end)) {
       unsure++
       if (lost) broken++
     } else {

@@ -139,6 +139,10 @@ for (const line of ['Être prêt pour la fête.', 'La pêche, même en forêt.',
 for (const line of ['To jest następny odcinek.', 'Znasz ten język?', 'Często tu bywam.', 'Zęby!', 'Tędy!', 'Dobry sprzęt.', 'Dostęp i wstęp.', 'Po węgiersku.', 'Węgiel.', 'Chętnie.', 'We wnętrzu.', 'Ostry zakręt!', 'Klęska.', 'żona i żaba']) for (const label of ['windows-1250', 'iso-8859-2']) assert.equal(decodeSubtitleBytes(encode(srt(line), label)), srt(line), `${label}: ${line}`)
 for (const line of ['Une crêpe, une guêpe.', 'Un arrêt, une enquête.', 'Honnête, le hêtre.', 'Bêbado três vezes.', 'Êxito!', '¿ese es tu hermano?', '¿y ahora qué, niño?']) assert.equal(decodeSubtitleBytes(encode(srt(line), 'windows-1252')), srt(line), line)
 
+// A letter and the sign behind it can be UTF-8 for a letter of another alphabet, in a file with little else to go by.
+for (const line of ['LE CAFÉ…', 'LE CAFÉ…\r\nVoilà.', 'Señor Ó’Brien', '“OLÉ”', 'É…', 'Au café…”', 'JAMÁS… ¿QUÉ?', 'DÉJÀ VU…']) assert.equal(decodeSubtitleBytes(encode(srt(line), 'windows-1252')), srt(line), line)
+for (const line of ['Nǐ hǎo, wǒ ài nǐ.', 'wǒ', 'Δt = 5', 'xΔ', 'Да.', 'В', 'я', 'ה', 'ɔ', 'Ɔ', 'Bɔkina Faso', '酔', 'Åse, Òscar, Ôter, Örjan', 'SMÅ', 'Ē', 'ą', 'Œuvre', 'Ŕ', '3×4']) assert.equal(decodeSubtitleBytes(new TextEncoder().encode(srt(line))), srt(line), line)
+
 // A damaged file with one endless run of such bytes takes no longer than reading it does.
 for (const byte of [0xb3, 0xe6, 0xd3, 0x80, 0xc5]) {
   const damagedFile = new Uint8Array(4_000_000).fill(byte)
