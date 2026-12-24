@@ -154,13 +154,16 @@ const ADDRESS_KEYS = new Set(['url', 'fallbackUrl', 'wakeUrl', 'host', 'port', '
 const ADDRESS_KEY_PATTERN = /url|host|endpoint|server|origin|domain/i
 /** Whether a text can name a server, read the way `new URL` and `fetch` read it: any scheme or none, slashes either way. @param {string} text */
 function namesServer (text) {
-  const plain = text.trim()
-  if (/:\/\/|^(?:https?|wss?|ftp):|^[\\/]{2}/i.test(plain)) return true
-  if (!plain || (/^[\d.]+$/.test(plain) && !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(plain))) return false // a number, not a server
-  try {
-    const { hostname, port } = new URL(`https://${plain}`)
-    return Boolean(port) || /[.:]|^localhost$/i.test(hostname) || /^[^/?#]*:443(?:[/?#]|$)/.test(plain)
-  } catch { return false }
+  if (/:\/\/|^\s*(?:(?:https?|wss?|ftp):|[\\/]{2})/i.test(text)) return true
+  if (/\[[\da-f.]*:[\da-f:.]*\]/i.test(text)) return true // IPv6
+  return text.split(/[\s,;|"'<>()[\]{}]+/).some((word) => {
+    try {
+      const { hostname, port } = new URL(`https://${word.replace(/^[\w-]+=/, '')}`)
+      if (port || /^localhost$/i.test(hostname) || /^[^/?#]+:443(?:[/?#]|$)/.test(word)) return true
+      if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(hostname)) return /(?:^|@)(?:\d{1,3}\.){3}\d{1,3}/.test(word) // not 1.5, which reads as 1.0.0.5
+      return /^(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+(?:[a-z]{2,}|xn--[a-z\d-]+)\.?$/i.test(hostname) // "good.example", not "1.5GB"
+    } catch { return false }
+  })
 }
 /** The same of anything a setting can be, names inside it included. */
 const holdsServer = (value) => (typeof value === 'string'
@@ -289,4 +292,17 @@ function restore (out, local, extraSecretKeys = null, path = []) {
       out[key] = withOwnKeys(out[key], ownKeyedTexts(entry))
     }
   }
+}
+
+/**
+ * The extensions whose keys on this device did not come back with a backup, because it names another server for them.
+ * @param {any} merged the settings after the backup was loaded
+ * @param {any} local the ones before
+ * @returns {string[]}
+ */
+export function extensionsWithoutKeys (merged, local, extraSecretKeys = null) {
+  return Object.entries(local?.extensionsNew || {}).filter(([name, entry]) => {
+    const now = merged?.extensionsNew?.[name]?.settings
+    return now && Object.entries(entry?.settings || {}).some(([key, value]) => (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, name)) && isSet(value) && !isSet(now[key]))
+  }).map(([name]) => name)
 }

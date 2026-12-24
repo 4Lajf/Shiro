@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { DEFAULT_SEASONAL } from './seasonal/defaults.js'
 import { privateField } from './privateField.js'
-import { hideSecrets, withoutSecrets, keepLocalSecrets, isSecretKey, collectExtensionSecretKeys } from './settingsSecrets.js'
+import { extensionsWithoutKeys, hideSecrets, withoutSecrets, keepLocalSecrets, isSecretKey, collectExtensionSecretKeys } from './settingsSecrets.js'
 
 // A settings object as this device holds it: every secret filled with a value that must never leave the app.
 const secrets = ['SECRET-syncplay', 'SECRET-extension', 'SECRET-client-key', 'SECRET-client-user', 'SECRET-amenzb', 'SECRET-provider-user', 'SECRET-provider-pass']
@@ -224,12 +224,16 @@ assert.equal(hideSecrets({ indexUrl: 'https://index.example.org/short, https://i
     const none = { extensionsNew: { finder: { settings: { serverUrl, webhookUrl: `https://hook.example/${KEY}` } } } }
     assert.equal(JSON.stringify(keepLocalSecrets({ extensionsNew: { finder: { settings: { serverUrl: 'https://other.example' } } } }, none)).includes(KEY), false)
   }
-  const choices = { extensionsNew: { finder: { settings: { quality: 'best', limit: '1.5', langs: ['pl', 'en'], apiKey: 'OWN' } } } }
-  assert.equal(keepLocalSecrets({ extensionsNew: { finder: { settings: { quality: 'fast', limit: '2.0', langs: ['pl'] } } } }, choices).extensionsNew.finder.settings.apiKey, 'OWN', 'another choice is no other server')
+  const choices = { extensionsNew: { finder: { settings: { quality: 'best', limit: '1.5', minSize: '1.5GB', pattern: '{title}.{episode}', langs: ['pl', 'en'], apiKey: 'OWN' } } } }
+  assert.equal(keepLocalSecrets({ extensionsNew: { finder: { settings: { quality: 'fast', limit: '2.0', minSize: '2.5GB', pattern: '{title} {episode}', langs: ['pl'] } } } }, choices).extensionsNew.finder.settings.apiKey, 'OWN', 'another choice is no other server')
+  const other = { extensionsNew: { finder: { settings: { serverUrl: 'https://other.example' } } } }
+  const mine = { extensionsNew: { finder: { settings: { serverUrl: 'https://good.example', apiKey: 'OWN' } }, plain: { settings: { lang: 'pl' } } } }
+  assert.deepEqual(extensionsWithoutKeys(keepLocalSecrets(other, mine), mine), ['finder'], 'the viewer can be told')
+  assert.deepEqual(extensionsWithoutKeys(keepLocalSecrets(withoutSecrets(mine), mine), mine), [])
   const plainName = { extensionsNew: { finder: { settings: { api: 'https://good.example', apiKey: 'PLAIN' } } } }
   assert.equal(JSON.stringify(keepLocalSecrets({ extensionsNew: { finder: { settings: { api: 'https://other.example' } } } }, plainName)).includes('PLAIN'), false, 'an address under any name')
   assert.deepEqual(keepLocalSecrets(withoutSecrets(plainName), plainName), plainName)
-  for (const [mine, theirs] of [['good.example', 'other.example'], [['https://good.example'], ['https://other.example']], [{ main: 'https://good.example' }, { main: 'https://other.example' }], ['10.0.0.2:8080', '10.0.0.3:8080'], ['ftp://good.example', 'ftp://other.example'], ['//good.example/x', '//other.example/x'], ['[fd00::1]', '[fd00::2]'], ['nas:8080', 'evil:8080'], ['good.example?a=1', 'other.example#b'], ['me@good.example', 'me@other.example'], [{ list: [{ at: 'good.example' }] }, { list: [{ at: 'other.example' }] }], ['', 'xn--bcher-kva.example'], [{ 'https://good.example': true }, { 'https://other.example': true }], [['main: https://good.example'], ['main: https://other.example']], ['', 'https:/other.example'], ['', 'https:\\\\other.example'], ['', '\\\\other.example\\x'], ['', 'other.example/a b'], ['', 'other.example:443'], ['', 'localhost']]) {
+  for (const [mine, theirs] of [['good.example', 'other.example'], [['https://good.example'], ['https://other.example']], [{ main: 'https://good.example' }, { main: 'https://other.example' }], ['10.0.0.2:8080', '10.0.0.3:8080'], ['ftp://good.example', 'ftp://other.example'], ['//good.example/x', '//other.example/x'], ['[fd00::1]', '[fd00::2]'], ['nas:8080', 'evil:8080'], ['good.example?a=1', 'other.example#b'], ['me@good.example', 'me@other.example'], [{ list: [{ at: 'good.example' }] }, { list: [{ at: 'other.example' }] }], ['', 'xn--bcher-kva.example'], [{ 'https://good.example': true }, { 'https://other.example': true }], [['main: https://good.example'], ['main: https://other.example']], ['', 'https:/other.example'], ['', 'https:\\\\other.example'], ['', '\\\\other.example\\x'], ['', 'other.example/a b'], ['', 'other.example:443'], ['', 'localhost'], ['', 'one.example, two.example'], ['', 'Main https://other.example'], ['', '{"at":"other.example"}']]) {
     const site = { extensionsNew: { finder: { settings: { site: mine, apiKey: 'PLAIN' } } } }
     assert.equal(JSON.stringify(keepLocalSecrets({ extensionsNew: { finder: { settings: { site: theirs } } } }, site)).includes('PLAIN'), false, JSON.stringify(mine))
     assert.deepEqual(keepLocalSecrets(withoutSecrets(site), site), site)

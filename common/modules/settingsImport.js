@@ -1,6 +1,6 @@
 import { cache, caches } from '@/modules/cache.js'
 import { defaults as defaultSettings } from '@/modules/util.js'
-import { keepLocalSecrets, collectExtensionSecretKeys } from '@/modules/settingsSecrets.js'
+import { keepLocalSecrets, collectExtensionSecretKeys, extensionsWithoutKeys } from '@/modules/settingsSecrets.js'
 import { VALID_PRESET_THEMES } from '@/modules/themes.js'
 
 const VALID_LOGO_LANG = new Set(['japanese', 'english'])
@@ -52,8 +52,21 @@ export async function applyImportedSettingsBackup (imported, { reload = true } =
   }
   const merged = keepLocalSecrets(sanitized, localSettings, getExtensionSecretKeys())
   await cache.write(caches.GENERAL, 'settings', merged)
+  const lost = extensionsWithoutKeys(merged, localSettings, getExtensionSecretKeys()).length
+  try { if (lost) sessionStorage.setItem(LOST_KEYS, String(lost)) } catch {}
   if (reload && typeof location !== 'undefined' && typeof location.reload === 'function') {
     location.reload()
   }
   return merged
+}
+
+const LOST_KEYS = 'extensionKeysNotRestored'
+
+/** After the reload that follows a loaded backup: how many extensions need their keys again. Says so once. */
+export function takeLostExtensionKeys () {
+  try {
+    const lost = Number(sessionStorage.getItem(LOST_KEYS)) || 0
+    sessionStorage.removeItem(LOST_KEYS)
+    return lost
+  } catch { return 0 }
 }
