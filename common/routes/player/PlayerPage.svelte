@@ -71,6 +71,7 @@
   import { phoneLayout } from '@/modules/layout.js'
   import { ELECTRON, ANDROID, TORRENT, MPV } from '@/modules/bridge.js'
   import { getShaderPreset, getVisibleShaderPresets, isAdvancedShaderPreset, normalizeShaderPresetId } from '@/modules/player/shaders.js'
+  import { askForFilters } from '@/modules/player/pictureFilters.js'
   import { unload, loadedTorrent, completedTorrents, seedingTorrents } from '@/modules/torrent.js'
   import { Settings, Gauge, Timer, X, Minus, Captions, CaptionsOff, CircleHelp, Contrast, FastForward, Keyboard, EllipsisVertical, SquareArrowOutUpRight, List, Eye, FilePlus2, ListMusic, ListVideo, Maximize, Minimize, Pause, PictureInPicture, PictureInPicture2, Play, Proportions, RefreshCcw, Rewind, RotateCcw, RotateCw, ScreenShare, SkipBack, SkipForward, Volume1, Volume2, VolumeX, SlidersVertical, SquarePen, Milestone, ClockArrowDown, ClockArrowUp, Info, Check, CheckCircle2, XCircle, FolderOpen, Library, PanelRight, Film, Search, UserPlus, Tv, Moon, Lock, Unlock, Sparkles, Cpu, Send, Star, ListOrdered, Headphones, Sun, Wand2, Copy, Camera, ArrowLeft, ArrowRight, TriangleAlert } from 'lucide-svelte'
   import Debug from 'debug'
@@ -2018,11 +2019,12 @@
   // False on devices whose graphics chip cannot run picture filters (32-bit TVs); the native player decides, and ignores
   // them there. Those TVs also decode in software only, so there is nothing to choose in "Decoding".
   let pictureFiltersSupported = !SUPPORTS.isTV // on a TV not offered before the player has answered
-  function refreshPlayerShaderInventory (isAgain = false) {
-    MPV.listShaders().then((res) => {
+  function refreshPlayerShaderInventory () {
+    askForFilters(MPV.listShaders).then((res) => {
+      if (!res) return
       pictureFiltersSupported = res?.supported === true
       customShaderCount = Array.isArray(res?.customShaders) ? res.customShaders.length : 0
-    }).catch(() => { if (!isAgain) setTimeout(() => refreshPlayerShaderInventory(true), 2000) })
+    })
   }
   $: if ($page === page.PLAYER) refreshPlayerShaderInventory()
   $: playerShaderMenuPresets = getVisibleShaderPresets({

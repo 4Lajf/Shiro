@@ -15,6 +15,7 @@
     isAdvancedShaderPreset,
     normalizeShaderPresetId
   } from '@/modules/player/shaders.js'
+  import { askForFilters } from '@/modules/player/pictureFilters.js'
   import { writable } from 'simple-store-svelte'
   import { Eraser, Download, FolderOpen, Upload, Trash2, ArrowUp, ArrowDown, RotateCcw, Search, QrCode } from 'lucide-svelte'
   import { openTvDropModal } from '@/modules/remoteServer/tvCast.js'
@@ -239,16 +240,13 @@
   $: previewSubBottomPct = Math.max(4, Math.min(82, (100 - previewSubPos) * 0.78 + 6))
 
   async function refreshShaderInventory () {
-    try {
-      const res = await MPV.listShaders()
-      if (res && typeof res === 'object') {
-        pictureFiltersSupported = res.supported === true
-        shaderInventory = {
-          supported: !!res.supported,
-          customShaders: Array.isArray(res.customShaders) ? res.customShaders : []
-        }
-      }
-    } catch {}
+    const res = await askForFilters(MPV.listShaders)
+    if (!res || typeof res !== 'object') return
+    pictureFiltersSupported = res.supported === true
+    shaderInventory = {
+      supported: !!res.supported,
+      customShaders: Array.isArray(res.customShaders) ? res.customShaders : []
+    }
   }
 
   async function importCustomShadersDesktop () {
