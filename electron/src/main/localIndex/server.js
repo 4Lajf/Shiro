@@ -551,13 +551,14 @@ export function createEmbeddedLocalIndexServer (opts) {
     } catch { return null }
   }
 
-  /** What is saved for a resolution. Without a list for it the usual one is better than none, and there at once. */
+  /** What is saved for a resolution. The usual list is better than none, and there at once. */
   function readSavedFor (id, ep, resolution) {
     const usual = () => readSaved(rankFilePath(id, ep))
     const own = resolutionOf(resolution) === '1080' ? null : readSaved(rankFilePath(id, ep, resolution))
-    if (!own) return usual()
-    // New episodes are looked for in the usual list only: one that has found more since then is shown until this one is built again.
+    // New episodes are looked for in the usual list only: without a list of its own, or when more was found since then, it is shown until
+    // that one is built (again).
     const other = usual()
+    if (!own) return other && resolutionOf(resolution) !== '1080' ? { ...other, outdated: true } : other
     const hasMore = other && Date.parse(other.builtAt) > Date.parse(own.builtAt) && countReleases(JSON.parse(other.json)) > countReleases(JSON.parse(own.json))
     return hasMore ? { ...other, outdated: true } : own
   }
@@ -651,7 +652,8 @@ export function createEmbeddedLocalIndexServer (opts) {
     for (const k of [...mem.keys()]) {
       if (k === `${id}:${ep}` || k.startsWith(prefix)) mem.delete(k)
     }
-    mem.set(resolutionOf(resolution) === '1080' ? `${id}:${ep}` : `${id}:${ep}:${resolutionOf(resolution)}`, entry)
+    mem.set(`${id}:${ep}:${resolutionOf(resolution)}`, entry)
+    if (resolutionOf(resolution) === '1080') mem.set(`${id}:${ep}`, entry)
     if (mem.size > 500) mem.delete(mem.keys().next().value)
     stats.builtCount++
     if (!existed) stats.cachedFiles++
@@ -1644,7 +1646,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           }
           if (cached && cachedList) {
             const emergency = inOutage()
-            const stale = !emergency && swr && typeof opts.buildMiss === 'function' && isEntryStale(cached, mediaStatus)
+            const stale = !emergency && swr && typeof opts.buildMiss === 'function' && isEntryStale(cached, mediaStatus) && (inflight.has(buildKey) || inflight.size < 8)
             if (!stale) {
               writeLine({ type: 'done', list: cachedList })
               return res.end()

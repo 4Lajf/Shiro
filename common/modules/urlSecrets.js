@@ -103,6 +103,11 @@ export function isIndexAddress (key, value) {
   return INDEX_ADDRESS.test(key) && /^https?:\/\/[^/?#]+\/[^/?#]/i.test(String(value ?? '').trim())
 }
 
+/** Whether an address shows a key wherever it is: in its path, its query or before the server. @param {string} key @param {unknown} value */
+export function hasKeyInAddress (key, value) {
+  return isPrivateAddress(key, value) || (typeof value === 'string' && (hideSignIn(value, '') !== value || hideQueryKeys(value, '') !== value))
+}
+
 /** The server of an address and nothing else of it: no sign-in, path or query. @param {unknown} url */
 export function addressHost (url) {
   try { return new URL(String(url).trim()).host } catch { return '' }

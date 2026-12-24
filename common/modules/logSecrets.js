@@ -52,7 +52,7 @@ const RULES = [
   // A password can be several words, with commas: up to the end of the line.
   [new RegExp(`(?<![\\w-])([\\w-]{0,64}(?:passw|passphrase)[\\w-]{0,64}(?:[^\\S\\r\\n]*:|[^\\S\\r\\n]+=(?=[^\\S\\r\\n]))[^\\S\\r\\n]*)${NO_VALUE}[^\\s][^\\r\\n]*`, 'gi'), `$1${HIDDEN}`],
   // The address of a search index: any path of it can be the key (see isPrivateAddress).
-  [/(?<![\w-])([\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]?\s*[:=,]\s*\\{0,16}["'`]?https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/[^\s"'`\\,;}](?:[^\s"'`,;}\\]|\\+\/|[,;}](?=[^\s"'`]))*/gi, `$1/${HIDDEN}`],
+  [/(?<![\w-])([\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]?\s*(?:[=-]>|[:=,])\s*\\{0,16}["'`]?https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/[^\s"'`\\,;}](?:[^\s"'`,;}\\]|\\+\/|[,;}](?=[^\s"'`]))*/gi, `$1/${HIDDEN}`],
   [/(?<![\w-])([\w-]{0,64}index[\w-]{0,64}(?:=|%(?:25)*3D)https?%(?:25)*3A(?:%(?:25)*2F){2}(?:[^%\s"'`&]|%(?:25)*(?:3A|40|5B|5D))+%(?:25)*2F)[^\s"'`&]+/gi, `$1${HIDDEN}`],
   // A field written as a line of settings: `apiKey: value`, `password = value`. Of a "token" also a word can be said ("token: received").
   [new RegExp(`(?<![\\w-])((?:[\\w-]{0,64}(?:passw|passphrase|passkey|secret|pwd|credential|code_verifier|key)[\\w-]{0,64}|pin|pass|auth)(?<=${SECRET_NAME})[^\\S\\r\\n]*(?:[=-]>|[:=])[^\\S\\r\\n]*)${NO_VALUE}\\S*[^\\s,;}\\])]`, 'gi'), `$1${HIDDEN}`],
@@ -111,8 +111,8 @@ function endOfValue (text, from, quote, level, last) {
   return last
 }
 
-/** Fields that hold a secret or a whole list of them: "password":"...", {"serverPasswords":{"host":"..."}}. @param {string} text @param {RegExp} start what opens such a value */
-function hideFields (text, start = FIELD_START) {
+/** Fields that hold a secret or a whole list of them: "password":"...", {"serverPasswords":{"host":"..."}}. @param {string} text @param {RegExp} start what opens such a value @param {(value: string) => string} put what stands in its place */
+function hideFields (text, start = FIELD_START, put = () => HIDDEN) {
   let out = ''
   let done = 0
   let last = -1
@@ -127,13 +127,13 @@ function hideFields (text, start = FIELD_START) {
     const end = endOfValue(text, from, found[2] || '', (found[1] || '').length, last)
     const value = text.slice(from, end)
     const saysNothing = found[2] ? !value || value === '[redacted]' : value.length <= 2
-    out += text.slice(done, from) + (saysNothing ? value : HIDDEN)
+    out += text.slice(done, from) + (saysNothing ? value : put(value))
     done = start.lastIndex = Math.max(end, from)
   }
 }
 
-// A list of search index addresses: of each only its server.
-const INDEX_LIST = /(?<![\w-])[\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]?\s{0,8}[:=]\s{0,8}\[[^\]\r\n]*/gi
+// A list or an object of search index addresses: of each only its server.
+const INDEX_START = /(?<![\w-])[\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]?\s{0,8}(?:=>|[:=])\s{0,8}(?:[A-Z]\w{0,40}(?:\(\d{1,9}\))? )?(?=[{[])/gi
 const INDEX_IN_LIST = /(https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/[^\s"'`\\,](?:[^\s"'`\\]|\\+\/)*/gi
 
 /**
@@ -145,7 +145,7 @@ const INDEX_IN_LIST = /(https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/[^\s
 export function hideTokens (text) {
   if (typeof text !== 'string' || !text) return text
   let out = hideFields(hideFields(hideFields(hideSignIn(text, `${HIDDEN}@`)), PAIR_START), NAMED_START)
-  out = out.replace(INDEX_LIST, (list) => list.replace(INDEX_IN_LIST, `$1/${HIDDEN}`))
+  out = hideFields(out, INDEX_START, (list) => list.replace(INDEX_IN_LIST, `$1/${HIDDEN}`))
   for (const [find, put] of RULES) out = out.replace(find, put)
   return /** @type {any} */ (hideUrlPathKeys(hideQueryKeys(out, HIDDEN), HIDDEN))
 }
@@ -154,8 +154,10 @@ export function hideTokens (text) {
  * @param {unknown} part
  * @param {Map<object, unknown>} seen what each object already met reads as in the clean copy, so one met twice is clean both times
  * @param {number} depth how deep in the message we are
+ * @param {string} index the name of the search index field it is inside of: of an address there only the server is shown
  */
-function scrubLogPart (part, seen = new Map(), depth = 0) {
+function scrubLogPart (part, seen = new Map(), depth = 0, index = '') {
+  if ((typeof part === 'string' || part instanceof URL) && isIndexAddress(index, part)) return shownAddress(part)
   if (typeof part === 'string') return hideTokens(part)
   if (!part || typeof part !== 'object') return part
   if (seen.has(part)) return seen.get(part)
@@ -167,18 +169,12 @@ function scrubLogPart (part, seen = new Map(), depth = 0) {
     const clean = hideTokens(`?${part}`).slice(1)
     return clean === String(part) ? part : clean
   }
-  if (typeof Headers === 'function' && part instanceof Headers) return scrubLogPart(Object.fromEntries(part), seen, depth)
-  if (typeof Request === 'function' && part instanceof Request) return scrubLogPart({ method: part.method, url: part.url, headers: Object.fromEntries(part.headers) }, seen, depth)
-  if (typeof Response === 'function' && part instanceof Response) return scrubLogPart({ status: part.status, statusText: part.statusText, url: part.url, headers: Object.fromEntries(part.headers) }, seen, depth)
+  if (typeof Headers === 'function' && part instanceof Headers) return scrubLogPart(Object.fromEntries(part), seen, depth, index)
+  if (typeof Request === 'function' && part instanceof Request) return scrubLogPart({ method: part.method, url: part.url, headers: Object.fromEntries(part.headers) }, seen, depth, index)
+  if (typeof Response === 'function' && part instanceof Response) return scrubLogPart({ status: part.status, statusText: part.statusText, url: part.url, headers: Object.fromEntries(part.headers) }, seen, depth, index)
   // A secret can be a text or a whole list of them (a password for each server); a yes or a count says nothing.
   const holdsText = (value) => (typeof value === 'string' ? value.length > 0 : value instanceof URL || (!!value && typeof value === 'object' && (value.size ?? Object.keys(value).length) > 0))
-  const field = (key, value) => (isSecretLogKey(key) && (holdsText(value) || (typeof value === 'number' && /^pin$|passw|pwd/i.test(key)))) ? HIDDEN : indexField(key, value) ?? scrubLogPart(value, seen, depth + 1)
-  // Of the address of a search index only the server, also in a list of them.
-  const indexField = (key, value) => {
-    if (typeof key !== 'string') return undefined
-    if (typeof value === 'string' || value instanceof URL) return isIndexAddress(key, value) ? shownAddress(value) : undefined
-    return Array.isArray(value) && value.some((entry) => isIndexAddress(key, entry)) ? value.map((entry) => indexField(key, entry) ?? scrubLogPart(entry, seen, depth + 1)) : undefined
-  }
+  const field = (key, value) => (isSecretLogKey(key) && (holdsText(value) || (typeof value === 'number' && /^pin$|passw|pwd/i.test(key)))) ? HIDDEN : typeof key === 'string' && !index && /index/i.test(key) ? scrubLogPart(value, new Map(), depth + 1, key) : scrubLogPart(value, seen, depth + 1, index)
   let changed = false
   const note = (next, value) => { if (next !== value) changed = true; return next }
   let out
@@ -187,19 +183,19 @@ function scrubLogPart (part, seen = new Map(), depth = 0) {
     seen.set(part, out)
     out.name = part.name
     if (typeof part.stack === 'string') out.stack = note(hideTokens(part.stack), part.stack)
-    if (Array.isArray(part.errors)) out.errors = note(scrubLogPart(part.errors, seen, depth + 1), part.errors) // of an AggregateError, not listed by Object.entries
-    if (part.cause !== undefined) out.cause = note(scrubLogPart(part.cause, seen, depth + 1), part.cause)
+    if (Array.isArray(part.errors)) out.errors = note(scrubLogPart(part.errors, seen, depth + 1, index), part.errors) // of an AggregateError, not listed by Object.entries
+    if (part.cause !== undefined) out.cause = note(scrubLogPart(part.cause, seen, depth + 1, index), part.cause)
     for (const [key, value] of Object.entries(part)) if (key !== 'cause' && key !== 'name' && key !== 'errors') out[note(hideTokens(key), key)] = note(field(key, value), value)
   } else if (part instanceof Map) {
     seen.set(part, out = new Map())
-    for (const [key, value] of part) out.set(note(scrubLogPart(key, seen, depth + 1), key), note(field(key, value), value))
+    for (const [key, value] of part) out.set(note(scrubLogPart(key, seen, depth + 1, index), key), note(field(key, value), value))
   } else if (part instanceof Set) {
     seen.set(part, out = new Set())
-    for (const value of part) out.add(note(scrubLogPart(value, seen, depth + 1), value))
+    for (const value of part) out.add(note(scrubLogPart(value, seen, depth + 1, index), value))
   } else if (Array.isArray(part)) {
     seen.set(part, out = [])
     const isPair = part.length === 2 && typeof part[0] === 'string' && (isSecretLogKey(part[0]) || isPrivateAddress(part[0], String(part[1]))) // a header as fetch and Map write it
-    for (const [i, value] of part.entries()) out.push(note(isPair && i === 1 ? field(part[0], value) : scrubLogPart(value, seen, depth + 1), value))
+    for (const [i, value] of part.entries()) out.push(note(isPair && i === 1 ? field(part[0], value) : scrubLogPart(value, seen, depth + 1, index), value))
   } else {
     const proto = Object.getPrototypeOf(part)
     const isPlain = proto === Object.prototype || proto === null

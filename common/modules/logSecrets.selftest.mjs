@@ -241,6 +241,13 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
   assert.deepEqual(digits, { pin: '(hidden)', password: '(hidden)', tokenCount: 3, passkey: '(hidden)' })
   for (const length of [16, 32, 40, 48, 64]) for (const line of [`request to https://srv.example/${'a1b2c3d4'.repeat(8).slice(0, length)}/health.json failed`]) assert.equal(hideTokens(line), 'request to https://srv.example/(hidden)/health.json failed')
   for (const line of [`https://nyaa.example/torrent/${'a1b2c3d4e5'.repeat(4)}.torrent`, 'Basic information', 'basic settings', 'residence=abcdefgh']) assert.equal(hideTokens(line), line)
+  const indexes = { indexUrls: ['https://a.example/PLAIN', 'https://b.example/PLAIN'], indexes: { main: 'https://c.example/PLAIN', more: [{ at: 'https://d.example/PLAIN' }] }, home: 'https://e.example/kept' }
+  indexes.self = indexes
+  indexes.indexes.up = indexes
+  const plainIndexes = { indexUrls: indexes.indexUrls, indexes: { main: indexes.indexes.main, more: indexes.indexes.more }, home: indexes.home }
+  for (const shown of [inspect(hideTokensInMessage({ data: [{ first: indexes.indexes.more, ...indexes }, new Map(Object.entries(plainIndexes))] }).data, { depth: 9 }), ...[JSON.stringify(plainIndexes), JSON.stringify(plainIndexes, null, 2), JSON.stringify(JSON.stringify(plainIndexes)), inspect(plainIndexes, { depth: 9, breakLength: 20 }), inspect(new Map(Object.entries({ ...plainIndexes, indexUrl: 'https://f.example/PLAIN' })), { depth: 9 })].map(hideTokens)]) {
+    assert.ok(!shown.replace(/first: \[[^\]]*\]/, '').includes('PLAIN') && shown.includes('https://e.example/kept'), shown)
+  }
   assert.equal(hideTokens('pairingCode: 481516'), 'pairingCode: (hidden)')
   for (const text of ['{"pin": 123456, "other": 1}', '{\\"password\\":123456}']) assert.equal(hideTokens(text).includes('123456'), false)
   const named3 = hideTokensInMessage({ data: [Object.assign(new Error('fail'), { [address]: 1 })] }).data[0]

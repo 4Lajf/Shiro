@@ -79,7 +79,7 @@ const isPrivateName = (name) => {
 }
 
 /** An extension in a report: from a server of someone's own, every part of the address but the last can be the key. @param {string} name */
-function shownExtension (name) {
+export function shownExtension (name) {
   const shown = shownName(name)
   const [, server, host, path] = /^(https?:\/\/([^/?#]+))\/([^?#]*)/i.exec(shown) || []
   if (!host || PUBLIC_HOSTS.test(host)) return shown
@@ -158,16 +158,17 @@ const ADDRESS_KEYS = new Set(['url', 'fallbackUrl', 'wakeUrl', 'host', 'port', '
 const ADDRESS_KEY_PATTERN = /url|host|endpoint|server|origin|domain/i
 // A word that names no server however it is read: letters and digits without a dot, unless `fetch` would take the number for an address
 // (0x5db8d822, 1566824482); a number with a dot (1.5GB, H.265, v1.2); a time or a ratio (22:00, 16:9);
-// names to fill in ({title}.{episode}).
-const PLAIN_WORD = /^(?!localhost$|0x[\da-f]*$|\d{8,}$)[\p{L}\p{M}\p{N}_+-]*$|^[a-z]{0,2}\d{0,4}\.\d{1,3}[a-z]{0,3}$|^\d{1,2}:\d{1,2}$|^(?:\{\w+\}[._-]?)+$/iu
+// names to fill in ({title}.{episode}); words in brackets or with a slash between them ([SubsPlease], BD/WEB, 100%).
+const PLAIN_WORD = /^(?!localhost$|0x[\da-f]*$|\d{8,}$)[\p{L}\p{M}\p{N}_+-]*(?:\/[\p{L}\p{M}\p{N}_+-]+|%)?$|^[a-z]{0,2}\d{0,4}\.\d{1,3}[a-z]{0,3}$|^\d{1,2}:\d{1,2}$|^(?:\{\w+\}[._-]?)+$/iu
 /** Whether a text can name a server. There are too many ways to write one, so whatever is not surely something else counts. @param {string} text */
-const namesServer = (text) => text.normalize('NFKC').split(/[\s,;|]+/).some((word) => !PLAIN_WORD.test(word))
+const namesServer = (text) => text.normalize('NFKC').split(/[\s,;|]+/).some((word) => !PLAIN_WORD.test(word) && !word.split(/[[\](){}"'*!]+/).every((part) => PLAIN_WORD.test(part)))
+const isAddressName = (name) => ADDRESS_KEYS.has(name) || ADDRESS_KEY_PATTERN.test(name)
 /** The same of anything a setting can be, names inside it included. */
 const holdsServer = (value) => (typeof value === 'string'
   ? namesServer(value)
-  : value >= 2 ** 24 || !!value && typeof value === 'object' && Object.entries(value).some(([name, entry]) => namesServer(name) || holdsServer(entry)))
+  : !!value && typeof value === 'object' && Object.entries(value).some(([name, entry]) => namesServer(name) || (isAddressName(name) && isSet(entry)) || holdsServer(entry)))
 /** In an extension's settings, whatever it calls them: what can name a server counts as an address under any name. */
-const isAddressField = (key, ...values) => ADDRESS_KEY_PATTERN.test(key) || values.some(holdsServer)
+const isAddressField = (key, ...values) => isAddressName(key) || values.some(holdsServer)
 
 /** Two addresses, or lists of them, compared without their keys: a backup has none. */
 function normalizeComparableAddress (value, extraSecretKeys, path) {
@@ -197,7 +198,7 @@ function keepOwnAddresses (out, local, extraSecretKeys, path, withServerMoved) {
   // With another server beside it a private address stays behind, like the keys.
   const moved = withServerMoved || containerAddressChanged(out, local, extraSecretKeys, path, (key) => !Object.hasOwn(out, key) || isBuiltIn(key))
   for (const [key, entry] of Object.entries(local)) {
-    if (!isSet(entry) || isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || !(ADDRESS_KEYS.has(key) || isAddressField(key, entry))) continue
+    if (!isSet(entry) || isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || !isAddressField(key, entry)) continue
     if (moved && isPrivate(key, entry)) continue
     if (!Object.hasOwn(out, key) || isBuiltIn(key)) out[key] = moved ? withoutKeys(entry, extraSecretKeys, [...path, key]) : structuredClone(entry)
   }
@@ -324,8 +325,19 @@ export function isUsenetWithoutKeys (merged, local) {
 }
 
 function isAnyLost (before, after, extraSecretKeys = null, extKey = null) {
-  return isPlainObject(before) && Object.entries(before).some(([key, value]) => (
-    isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || isPrivateSetting(key, value, !!extKey)
-      ? isSet(value) && !isSet(after?.[key])
-      : isAnyLost(value, after?.[key], extraSecretKeys, extKey)))
+  const left = keysIn(after, extraSecretKeys, extKey)
+  return keysIn(before, extraSecretKeys, extKey).some((key) => {
+    const at = left.indexOf(key)
+    if (at !== -1) left.splice(at, 1)
+    return at === -1
+  })
+}
+
+/** Every key in some settings, however deep: secret fields, private addresses and addresses with a key in them. */
+function keysIn (value, extraSecretKeys, extKey, name = '') {
+  if (typeof value === 'string' && (scrubUrlText(value, '') !== value || isPrivateSetting(name, value, !!extKey))) return [value]
+  if (!value || typeof value !== 'object') return []
+  return Object.entries(value).flatMap(([key, entry]) => (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)
+    ? (isSet(entry) ? [`${key}: ${JSON.stringify(entry)}`] : [])
+    : keysIn(entry, extraSecretKeys, extKey, Array.isArray(value) ? name : key)))
 }

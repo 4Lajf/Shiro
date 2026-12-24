@@ -5,7 +5,7 @@
    * (progress renders in LocalIndexDock), so this modal stays focused on search defaults
    * and optional network / custom-server overrides.
    */
-  import { isPrivateAddress } from '@/modules/urlSecrets.js'
+  import { hasKeyInAddress } from '@/modules/urlSecrets.js'
   import { privateField } from '@/modules/privateField.js'
   import { onDestroy } from 'svelte'
   import { smoothSlide as slide } from '@/modules/motion.js'
@@ -298,7 +298,7 @@
               </div>
             {:else if field.type === 'text'}
               <input
-                use:privateField={!!field.secret || isPrivateAddress(field.key, fieldValues[field.key])}
+                use:privateField={!!field.secret || hasKeyInAddress(field.key, fieldValues[field.key])}
                 class='ui-input setup-text-input'
                 placeholder={field.placeholder || ''}
                 disabled={busy}
@@ -484,7 +484,7 @@
                       </div>
                     {:else if field.type === 'text'}
                       <input
-                        use:privateField={!!field.secret || isPrivateAddress(field.key, fieldValues[field.key])}
+                        use:privateField={!!field.secret || hasKeyInAddress(field.key, fieldValues[field.key])}
                         class='ui-input setup-text-input'
                         placeholder={field.placeholder || ''}
                         disabled={busy}

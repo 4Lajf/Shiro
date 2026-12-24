@@ -1214,6 +1214,41 @@ await check('a list for another resolution that grew old is the one that is buil
   }, { upstreamUrl: '', resolveMedia: async (id) => ({ id, status: 'RELEASING' }), buildMiss: async ({ resolution }) => { built.push(resolution); return listOf(`built ${resolution}`) } })
 })
 
+await check('the usual list stands in for another resolution only until that one is built', async () => {
+  const built = []
+  await withUpstream(() => {}, async ({ srv, base }) => {
+    srv.writeCached(7, 1, listOf('usual'))
+    const lines = (await askRank(base, '/rank/stream', '720')).trim().split('\n').map((line) => JSON.parse(line))
+    assert.deepEqual(lines.map((line) => [line.type, line.list.sections.recommended[0].title]), [['partial', 'usual'], ['done', 'built 720']])
+    assert.ok((await askRank(base, '/rank/stream', '1080')).includes('usual'))
+    assert.deepEqual(built, ['720'])
+    const hits = srv.getStatus().memHits
+    srv.writeCached(7, 2, listOf('kept in memory'), { resolution: '1080' })
+    srv.readCached(7, 2, '1080')
+    srv.readCached(7, 2)
+    assert.equal(srv.getStatus().memHits, hits + 2)
+    // Asked for afresh in one resolution, another can be asked for afresh as well.
+    for (const resolution of ['1080', '720']) await fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 3, fresh: true, prefs: { resolution } }) }).then((res) => res.text())
+    assert.deepEqual(built, ['720', '1080', '720'])
+  }, { upstreamUrl: '', resolveMedia: async (id) => ({ id, status: 'RELEASING' }), buildMiss: async ({ resolution }) => { built.push(resolution); return listOf(`built ${resolution}`) } })
+})
+
+await check('nor are more than eight old lists built again at once: the others are shown as they are', async () => {
+  let letGo
+  const held = new Promise((resolve) => { letGo = resolve })
+  let running = 0
+  await withUpstream(() => {}, async ({ srv, base }) => {
+    for (let ep = 1; ep <= 10; ep++) srv.writeCached(7, ep, listOf('old one', new Date(Date.now() - 5 * 86400_000).toISOString()), { fromUpstream: true })
+    const asked = Array.from({ length: 10 }, (_, i) => fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: i + 1, mediaStatus: 'RELEASING' }) }).then((res) => res.text()))
+    await new Promise((r) => setTimeout(r, 300))
+    assert.equal(running, 8)
+    letGo()
+    const answers = await Promise.all(asked)
+    assert.equal(answers.filter((text) => text.includes('built new')).length, 8)
+    assert.equal(answers.filter((text) => text.includes('old one') && text.includes('"done"')).length, 10)
+  }, { upstreamUrl: '', resolveMedia: async (id) => ({ id, status: 'RELEASING' }), buildMiss: async () => { running++; await held; return listOf('built new') } })
+})
+
 await check('a list for no resolution in particular is not passed on as the one for 1080p', async () => {
   const built = []
   await withUpstream(() => {}, async ({ base }) => {

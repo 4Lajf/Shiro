@@ -27,7 +27,7 @@ for (const [text, label] of [['Où êtes-vous ? Ça va, très bien, à bientôt.
 // The body of a real .ass file is mostly plain letters, whatever its language; short lines carry few accents to go by.
 const ass = (line) => `[Script Info]\r\nTitle: Default Aegisub file\r\nScriptType: v4.00+\r\n[V4+ Styles]\r\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic\r\nStyle: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0\r\n[Events]\r\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\nDialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{\\i1}${line}{\\i0}\r\n`
 for (const [label, ...lines] of [
-  ['windows-1250', 'Nie chcę.', 'Być może.', 'że też', 'ŻÓŁĆ! UCIEKAĆ!', 'Hej\\Nżółw\\Nłódź', 'Dziś świętujemy, księżniczko'],
+  ['windows-1250', 'Nie chcę.', 'Być może.', 'że też', 'ŻÓŁĆ! UCIEKAĆ!', 'Łąka', 'Łśnić!', 'Łżesz!', 'Hej\\Nżółw\\Nłódź', 'Dziś świętujemy, księżniczko'],
   ['iso-8859-2', 'Są źli na coś.', 'Zażółć gęślą jaźń'],
   ['windows-1252', 'That costs £50. Señor, a piñata!', '¿Cómo? ¡Niño! ¡Atención!', '¿Sí?\\N¿Cómo?', 'Peut-être mon cœur...', 'Ma sœur et ton œil, la fenêtre', 'è vero, perché, più', 'Atenção! Coração!', 'Schöne Grüße', 'være så god, blåbærsyltetøy'],
   ['windows-1251', 'Привет, как дела? Всё хорошо, спасибо!', 'Да.\\NПривет\\NНет', 'Я и ты']
