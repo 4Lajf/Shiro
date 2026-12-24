@@ -30,14 +30,16 @@ const RULES = [
   // MyAnimeList's refresh token: a long run of hex digits starting "def50".
   [/\bdef50[0-9a-f]{60,}/gi, HIDDEN],
   // Shiru remote host / companion bearer tokens and derived WoL relay tokens.
-  [/\bshiru-[A-Za-z0-9_-]{20,}\b/g, HIDDEN],
+  [/\bshiru-(?=[\w-]*[A-Z\d])[A-Za-z0-9_-]{20,}/g, HIDDEN], // without a capital or digit it is a name, like shiru-anime-extensions
   [/\bwol-[0-9a-f]{32,}\b/gi, HIDDEN],
   // The addresses in a magnet link (trackers, web seeds, sources): percent-encoded, any of them can carry the viewer's own key.
   [/([?&](?:tr|ws|as|xs)(?:\.\d+)?=)[^&\s"'<>\\]+/gi, `$1${HIDDEN}`],
   // Request headers that sign in, as they stand in a request: up to the end of the line. (In quotes they are fields like those above.)
   [/(?<![\w-])((?:(?:[\w-]{0,40}-)?authorization|(?:set-)?cookie|x-[\w-]{0,40}(?:key|token|auth))[^\S\r\n]*[:=][^\S\r\n]*)(?!\\*["'`]|[{[]|\(hidden\))[^\s][^\r\n]*/gi, `$1${HIDDEN}`],
   // Of such a line only the first part can stand in quotes (`Cookie: "a"=b; c`). In an object a comma or bracket follows.
-  [/(?<![\w-])((?:(?:[\w-]{0,40}-)?authorization|(?:set-)?cookie|x-[\w-]{0,40}(?:key|token|auth))[^\S\r\n]*[:=][^\S\r\n]*["']\(hidden\)["'])[^\S\r\n]*[^\s,}\])][^\r\n]*/gi, '$1'],
+  [/(?<![\w-])((?:(?:[\w-]{0,40}-)?authorization|(?:set-)?cookie|x-[\w-]{0,40}(?:key|token|auth))[^\S\r\n]*[:=][^\S\r\n]*["'`]\(hidden\)["'`])[^\S\r\n]*[^\s,}\])][^\r\n]*/gi, '$1'],
+  // Likewise what follows such a quote without a space: `password: "a"b`.
+  [new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*[:=][^\\S\\r\\n]*["'\`]\\(hidden\\)["'\`])[^\\s,;}\\])"'\`\\\\<>&][^\\s,;}\\])]*`, 'gi'), '$1'],
   // A token, key or password written as name=value. ("name": "value" is read by hideFields.)
   [new RegExp(`(?<![\\w-])(${SECRET_NAME}|[\\w-]{0,64}[_-]pass)=(?!\\(hidden\\))(?:[^&\\s"'<>]|${INNER_QUOTE})+`, 'gi'), `$1=${HIDDEN}`],
   // The same percent-encoded: such a value ends at an "&" or "#" encoded as many times as its "=".

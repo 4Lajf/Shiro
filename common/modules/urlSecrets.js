@@ -31,7 +31,7 @@ const HOST_KEY = /((?:\/|%(?:25)*2F)remote(?:\\?\/|%(?:25)*2F)v1(?:\\?\/|%(?:25)
  * also inside an encoded address.
  */
 /** An apostrophe inside a value (addresses may hold one as it is), not the one that closes the text the address stands in. */
-export const INNER_QUOTE = "'(?=[\\w%.(!*~-])"
+export const INNER_QUOTE = "'(?=[')]{0,16}[\\w%.(!*~-])"
 const NAMED_KEY = '(?:api|auth|rss|access|private|user|torrent|feed|session|download|client|app|security|site)'
 const KEY_NAME = `(?:[\\w.-]{0,64}(?:passkey|passwd|password|pwd|authorization|cookie|token|secret|auth|code_verifier|${NAMED_KEY}[_.-]?key)|(?:[\\w.-]{0,64}[_.-])?(?:pass|key)|(?:[\\w.-]{0,64}[_.-])?(?:sig(?:nature)?|credential|passphrase|session|sid)|(?:(?:[\\w.-]{0,64}[_.-])?(?:auth|authorization|access|device|user|invite|login|verification|pair(?:ing)?)[_.-]?)?code)`
 // A plain value goes on to the next "&", with any "%26" in it. An encoded one ends at an "&" encoded as many times as itself.
@@ -70,7 +70,7 @@ function looksLikeKey (segment) {
  * @param {string} [put] what stands in place of the key
  */
 export function hideUrlPathKeys (text, put = '(hidden)') {
-  return text.replace(LINK, (url) => url.replace(PASSKEY, `$1${put}`).replace(HOST_KEY, `$1${put}`).replace(SEGMENT, (all, slash, segment) => (looksLikeKey(segment) ? slash + put : all)))
+  return text.replace(HOST_KEY, `$1${put}`).replace(LINK, (url) => url.replace(PASSKEY, `$1${put}`).replace(SEGMENT, (all, slash, segment) => (looksLikeKey(segment) ? slash + put : all)))
 }
 
 /** The part of a field's name that says it holds a password or key: one list for the settings and the log. For use inside a RegExp. */
