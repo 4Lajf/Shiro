@@ -159,6 +159,21 @@ class MpvPlayer : Plugin(), MPV.EventObserver {
         @JvmStatic
         fun drawsStraightToScreen(isTelevision: Boolean, is64Bit: Boolean): Boolean = isTelevision && !is64Bit
 
+        /** The mpv options that follow from it. Set after all others, so that none of those takes them back. */
+        @JvmStatic
+        fun pictureOptions(isStraight: Boolean): Map<String, String> = if (!isStraight) mapOf("tone-mapping" to "bt.2390") else mapOf(
+            "gpu-dumb-mode" to "yes",
+            // Direct drawing cannot take 10-bit frames, and mpv's own fallback (RGB on the CPU) runs at
+            // about 2 fps for 1080p. Dropping to 8-bit YUV with the quick converter runs close to full speed.
+            "vf" to "format=yuv420p",
+            "sws-fast" to "yes",
+            "sws-scaler" to "fast-bilinear"
+        )
+
+        /** Whether a saved setting of the picture is used there: those that need an intermediate texture are not. */
+        @JvmStatic
+        fun takesPictureSetting(name: String, isStraight: Boolean): Boolean = !isStraight || name !in PICTURE_FILTERS
+
         @JvmStatic
         fun is51ChannelSpec(channels: String?, channelCount: Int): Boolean {
             val layout = channels?.trim()?.lowercase(Locale.ROOT).orEmpty()
@@ -931,14 +946,6 @@ vec4 hook() {
         player.setOptionString("force-window", "no")
         player.setOptionString("gpu-context", "android")
         player.setOptionString("opengl-es", "yes")
-        if (drawsStraightToScreen()) {
-            player.setOptionString("gpu-dumb-mode", "yes")
-            // Direct drawing cannot take 10-bit frames, and mpv's own fallback (RGB on the CPU) runs at
-            // about 2 fps for 1080p. Dropping to 8-bit YUV with the quick converter runs close to full speed.
-            player.setOptionString("vf", "format=yuv420p")
-            player.setOptionString("sws-fast", "yes")
-            player.setOptionString("sws-scaler", "fast-bilinear")
-        }
         player.setOptionString("hwdec", defaultHwdecMode())
         player.setOptionString("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1")
         // On Android TV (notably MediaTek ARM32 Android 11), mpv's ao/audiotrack enters a 100% CPU
@@ -962,7 +969,6 @@ vec4 hook() {
         player.setOptionString("sub-auto", "no")
         player.setOptionString("sub-ass-override", "no")
         player.setOptionString("sub-font", "Roboto Medium")
-        if (!drawsStraightToScreen()) player.setOptionString("tone-mapping", "bt.2390")
         player.setOptionString("hdr-compute-peak", "no")
         player.setOptionString("deband", "no")
         player.setOptionString("cache", "yes")
@@ -976,6 +982,7 @@ vec4 hook() {
             "stream-lavf-o",
             "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=15"
         )
+        for ((name, value) in pictureOptions(drawsStraightToScreen())) player.setOptionString(name, value)
 
         player.addObserver(this)
         player.observeProperty("time-pos", MPV.mpvFormat.MPV_FORMAT_DOUBLE)
@@ -1627,7 +1634,7 @@ vec4 hook() {
                     synchronized(mpvLock) {
                         val player = if (destroyed) null else mpv
                         if (player != null) {
-                            if (name in PICTURE_FILTERS && drawsStraightToScreen()) return@synchronized
+                            if (!takesPictureSetting(name, drawsStraightToScreen())) return@synchronized
                             if (name == "shiru-shader-preset") {
                                 applyAndroidShaderPreset(player, raw)
                                 return@synchronized

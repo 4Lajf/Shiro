@@ -204,9 +204,9 @@ assert.match(capApp, /if\s*\(SUPPORTS\.isTV\)\s*\{\s*ipcWire\.once\(['"]common:w
 assert.match(capPreload, /^import '\.\/webviewPolyfills\.js'/, 'capacitor preload.js must install WebView polyfills as its first import')
 assert.match(capMain, /^import '\.\.\/preload\/webviewPolyfills\.js'/, 'capacitor main.js must install WebView polyfills as its first import')
 assert.match(mpvKt, /if\s*\(isTelevisionDevice\(\)\)\s*return/, 'MpvPlayer.kt must skip non-seamless Android 11 Surface.setFrameRate on TV devices')
-assert.match(mpvKt, /if\s*\(drawsStraightToScreen\(\)\)\s*\{\s*player\.setOptionString\("gpu-dumb-mode",\s*"yes"\)[\s\S]{0,400}?setOptionString\("vf",\s*"format=yuv420p"\)/, 'MpvPlayer.kt must draw film frames straight to the screen on 32-bit TVs (intermediate textures crash their GPU and freeze the whole app) and hand it 8-bit frames (10-bit falls to about 2 fps)')
+assert.match(mpvKt, /in pictureOptions\(drawsStraightToScreen\(\)\)\) player\.setOptionString\(name, value\)\s*player\.addObserver/, 'MpvPlayer.kt must set the picture options of 32-bit TVs after all others (what they are: MpvDirectDrawTest)')
 assert.match(mpvKt, /\.put\("supported",\s*!drawsStraightToScreen\(\)\)/, 'MpvPlayer.kt must report picture filters as unsupported where they cannot run')
-assert.match(mpvKt, /if\s*\(name in PICTURE_FILTERS && drawsStraightToScreen\(\)\)\s*return@synchronized/, 'MpvPlayer.kt must ignore saved picture filters where they cannot run')
+assert.match(mpvKt, /if\s*\(!takesPictureSetting\(name, drawsStraightToScreen\(\)\)\)\s*return@synchronized/, 'MpvPlayer.kt must ignore saved picture filters where they cannot run')
 const w2gPageSrc = fs.readFileSync(path.join(ROOT, 'common/routes/w2g/WatchTogetherPage.svelte'), 'utf8')
 assert.match(w2gPageSrc, /ensureTorrentEngineStarted[\s\S]{0,220}openDirectStream/, 'WatchTogetherPage must wake dormant Android TV nodejs-mobile via ensureTorrentEngineStarted before openDirectStream')
 
