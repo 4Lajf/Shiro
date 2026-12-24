@@ -3,7 +3,7 @@
   import { cache, caches } from '@/modules/cache.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { COMMON, ELECTRON, TORRENT } from '@/modules/bridge.js'
-  import { withoutSecrets } from '@/modules/settingsSecrets.js'
+  import { makeBackup } from '@/modules/settingsSecrets.js'
   import { applyImportedSettingsBackup, getExtensionSecretKeys } from '@/modules/settingsImport.js'
   import { openTvDropModal } from '@/modules/remoteServer/tvCast.js'
   import { toast } from 'svelte-sonner'
@@ -29,7 +29,7 @@
 
   async function exportSettingsFile (extSecrets) {
     try {
-      const data = JSON.stringify(withoutSecrets(cache.getEntry(caches.GENERAL, 'settings'), extSecrets), null, 2) + '\n'
+      const data = JSON.stringify(makeBackup(cache.getEntry(caches.GENERAL, 'settings'), extSecrets), null, 2) + '\n'
       const filename = `shiru-settings-${new Date().toISOString().slice(0, 10)}.json`
       if (SUPPORTS.isAndroid) {
         const fsMod = await import('@capacitor/filesystem')
@@ -330,7 +330,7 @@
         <button on:click={() => settingsFileInput?.click()} class='ui-btn ui-btn-primary' type='button'><span class='text-truncate'>Import .json</span></button>
       </div>
       <div class='backup-btn-row'>
-        <button use:click={() => copyToClipboard(JSON.stringify(withoutSecrets(cache.getEntry(caches.GENERAL, 'settings'), getExtSecrets())), 'settings')} class='ui-btn ui-btn-quiet' type='button'><span class='text-truncate'>Copy backup</span></button>
+        <button use:click={() => copyToClipboard(JSON.stringify(makeBackup(cache.getEntry(caches.GENERAL, 'settings'), getExtSecrets())), 'settings')} class='ui-btn ui-btn-quiet' type='button'><span class='text-truncate'>Copy backup</span></button>
         <button use:click={importSettings} class='ui-btn ui-btn-quiet' type='button'><span class='text-truncate'>Paste backup</span></button>
       </div>
     {:else}

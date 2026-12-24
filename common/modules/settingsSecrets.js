@@ -171,6 +171,30 @@ export function withoutSecrets (settings, extraSecretKeys = null) {
 }
 
 /**
+ * A settings backup: the settings without their secrets, and in which places there were some, for a device that never had them.
+ * @returns {any}
+ */
+export function makeBackup (settings, extraSecretKeys = null) {
+  const extensions = Object.entries(settings?.extensionsNew || {}).filter(([name, entry]) => keysIn(entry?.settings, extraSecretKeys, name).length).map(([name]) => name)
+  const backup = withoutSecrets(settings, extraSecretKeys)
+  const keysLeftOut = { extensions: extensions.filter((name) => Object.hasOwn(backup.extensionsNew || {}, name)), usenet: keysIn(settings?.seasonal?.usenet, null, null).length > 0 }
+  return keysLeftOut.extensions.length || keysLeftOut.usenet ? { ...backup, keysLeftOut } : backup
+}
+
+/**
+ * Which extensions, and whether Usenet, had keys when the backup was made and have none now that it is loaded.
+ * @param {any} merged
+ * @param {any} keysLeftOut what the backup says of it, if anything
+ */
+export function missingKeys (merged, keysLeftOut, extraSecretKeys = null) {
+  const names = Array.isArray(keysLeftOut?.extensions) ? keysLeftOut.extensions.filter((name) => typeof name === 'string') : []
+  return {
+    extensions: names.filter((name) => Object.hasOwn(merged?.extensionsNew || {}, name) && !keysIn(merged.extensionsNew[name]?.settings, extraSecretKeys, name).length),
+    usenet: keysLeftOut?.usenet === true && !keysIn(merged?.seasonal?.usenet, null, null).length
+  }
+}
+
+/**
  * For loading a backup: the backup's settings, with this device's own secrets put back in their places. A secret field of the
  * pasted text is never taken. Query parameters inside user-supplied URLs (such as RSS/tracker lists) are left intact on
  * import so backups don't lose non-secret URL parameters.

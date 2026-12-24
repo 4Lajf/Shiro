@@ -4,7 +4,7 @@ import { DEFAULT_SEASONAL } from './seasonal/defaults.js'
 import { privateField } from './privateField.js'
 import { hasKeyInAddress, hasOddPart } from './urlSecrets.js'
 import { hideTokens, hideTokensInFile, rememberPrivate } from './logSecrets.js'
-import { privateTexts, privateAddressTexts, shownExtension, extensionsWithoutKeys, isUsenetWithoutKeys, hideSecrets, withoutSecrets, keepLocalSecrets, isSecretKey, collectExtensionSecretKeys } from './settingsSecrets.js'
+import { makeBackup, missingKeys, privateTexts, privateAddressTexts, shownExtension, extensionsWithoutKeys, isUsenetWithoutKeys, hideSecrets, withoutSecrets, keepLocalSecrets, isSecretKey, collectExtensionSecretKeys } from './settingsSecrets.js'
 
 // A settings object as this device holds it: every secret filled with a value that must never leave the app.
 const secrets = ['SECRET-syncplay', 'SECRET-extension', 'SECRET-client-key', 'SECRET-client-user', 'SECRET-amenzb', 'SECRET-provider-user', 'SECRET-provider-pass']
@@ -444,6 +444,14 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   const from = performance.now()
   privateTexts({ extensionsNew: { finder: { settings: { filter: 'a.'.repeat(60_000), other: 'a@'.repeat(60_000) } } } })
   assert.ok(performance.now() - from < 1500, 'however long a text is')
+  // A backup says where keys are missing, for a device that never had them; nothing of the keys themselves.
+  const whole = { theme: 'dark', seasonal: { usenet: { host: 'news.example', pass: 'PLAIN-news' } }, extensionsNew: { finder: { settings: { apiKey: 'PLAIN-1', mode: 'fast' } }, plain: { settings: { mode: 'slow' } } } }
+  const { keysLeftOut, ...backup } = JSON.parse(JSON.stringify(makeBackup(whole)))
+  assert.deepEqual([backup, keysLeftOut], [withoutSecrets(whole), { extensions: ['finder'], usenet: true }])
+  assert.deepEqual(missingKeys(keepLocalSecrets(backup, {}), keysLeftOut), { extensions: ['finder'], usenet: true })
+  assert.deepEqual(missingKeys(keepLocalSecrets(backup, whole), keysLeftOut), { extensions: [], usenet: false })
+  assert.deepEqual(makeBackup({ theme: 'dark' }), { theme: 'dark' })
+  for (const odd of [undefined, 'x', { extensions: [null, 'gone'] }]) assert.deepEqual(missingKeys(backup, odd), { extensions: [], usenet: false })
   // Whatever a backup does not name stays as it is here, also what was taken for a key when it was made. (Not beside another server.)
   const of = (settings) => ({ extensionsNew: { finder: { settings } } })
   const hadKey = withoutSecrets(of({ filter: 'q8Jd3kLm9Xz2Vb7N', url: 'https://one.example' }))
