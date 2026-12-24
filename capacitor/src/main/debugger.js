@@ -1,7 +1,7 @@
 import { SecureLogger, enableWebviewListener } from 'cordova-plugin-secure-logger'
 import { Device } from '@capacitor/device'
 import { ipcWire } from './ipc.js'
-import { hideTokens, rememberPrivate } from '@/modules/logSecrets.js'
+import { hideTokens, hideTokensInFile, rememberPrivate } from '@/modules/logSecrets.js'
 
 const _console = { ...console }
 const escape = String.fromCharCode(27)
@@ -48,6 +48,6 @@ export default class Debug {
 
   async getLogContents() {
     const blob = await SecureLogger.getCacheBlob()
-    return hideTokens(new TextDecoder().decode(blob)) // "Save Log": also cleans lines an older version wrote
+    return hideTokensInFile(new TextDecoder().decode(blob)) // "Save Log": also cleans lines an older version wrote
   }
 }

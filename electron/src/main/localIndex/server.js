@@ -603,6 +603,10 @@ export function createEmbeddedLocalIndexServer (opts) {
     return null
   }
 
+  /** What the private server sends is only used and passed on when it has the shape of a list. */
+  const isList = (list) => !!list?.sections && typeof list.sections === 'object' && !Array.isArray(list.sections) &&
+    Object.values(list.sections).every((section) => Array.isArray(section) && section.every((release) => !!release && typeof release === 'object'))
+
   const countReleases = (payload) => Object.entries(payload?.sections || {}).reduce((sum, [name, list]) => sum + (name !== 'raw' && Array.isArray(list) ? list.length : 0), 0)
 
   /** A list as it is sent, without saving it. */
@@ -1045,7 +1049,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       if (isRefusedAddress(res)) return markUpstreamRefused(asked)
       if (res.ok) {
         const body = await res.json()
-        if (body && body.sections && typeof body.sections === 'object') {
+        if (isList(body)) {
           markUpstreamOk(asked)
           const saved = keepNewer(id, ep, body, { resolution, asked: from })
           return {
@@ -1087,7 +1091,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       if (isRefusedAddress(res)) return markUpstreamRefused(asked)
       if (res.ok) {
         const body = await res.json()
-        if (body && body.sections && typeof body.sections === 'object') {
+        if (isList(body)) {
           markUpstreamOk(asked)
           const saved = keepNewer(id, ep, body, { resolution, asked: from })
           return { ok: true, entry: { ...saved, cacheSource: 'upstream' } }
@@ -1121,6 +1125,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     if (deltaSyncRunning) return { skipped: 'already-running', synced: 0 }
     const now = nowFn()
     const curHost = getUpstreamHost()
+    // By the server, not the whole address: a new key for the same index is no reason to fetch everything again.
     if (deltaSyncState.upstreamHost && deltaSyncState.upstreamHost !== curHost) {
       deltaSyncState.cursorMs = 0
       deltaSyncState.lastSyncAt = 0
@@ -1160,8 +1165,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             if (dropped()) return { skipped: 'stopped', synced }
             answered = list.status < 500 && list.status !== 429
             if (!answered) throw new Error(`Upstream HTTP ${list.status}`) // busy or down: it said nothing about what it knows
-            const isList = async () => !!(await list.json().catch(() => null))?.sections
-            noSync = !isRefusedAddress(list) && (list.status === 404 || (list.ok && await isList()))
+            noSync = !isRefusedAddress(list) && (list.status === 404 || (list.ok && isList(await list.json().catch(() => null))))
           }
           if (isRefusedAddress(res) && !noSync) {
             markUpstreamRefused(asked)
@@ -1211,7 +1215,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             const id = Number(msg.id)
             const ep = Number(msg.ep)
             const mt = Number(msg.mtimeMs) || 0
-            if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(ep) && ep > 0 && msg.payload?.sections && typeof msg.payload.sections === 'object') {
+            if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(ep) && ep > 0 && isList(msg.payload)) {
               // A list without a date is as old as its file.
               const dated = Date.parse(String(msg.payload.builtAt || '')) || !mt ? msg.payload : { ...msg.payload, builtAt: new Date(mt).toISOString() }
               if (!keepNewer(id, ep, dated, { mustSave: true }).kept) synced++
@@ -1636,15 +1640,17 @@ export function createEmbeddedLocalIndexServer (opts) {
                 if (!line) return
                 try {
                   const msg = JSON.parse(line)
+                  if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return
                   heard = true
                   waitFor(streamIdleMs)
                   // It has nothing for this episode or could not finish: what this device finds is sent instead, not both.
-                  if (msg?.type === 'error' || (msg?.type === 'done' && !msg.list?.sections)) { gaveUp = true; return }
-                  if (msg?.list?.sections) markUpstreamOk(asked) // not before: a page or a broken answer comes with "200 OK" as well
-                  if (msg?.type === 'done') {
+                  if (msg.type === 'error' || (msg.type === 'done' && !isList(msg.list))) { gaveUp = true; return }
+                  if (msg.list && !isList(msg.list)) return
+                  if (msg.list) markUpstreamOk(asked) // not before: a page or a broken answer comes with "200 OK" as well
+                  if (msg.type === 'done') {
                     gotDone = true
                     msg.list = JSON.parse(keepNewer(id, ep, msg.list, { resolution, asked: from }).json)
-                  } else if (msg?.type === 'partial' && msg.stale && msg.list?.sections) shown = msg.list
+                  } else if (msg.type === 'partial' && msg.stale && msg.list) shown = msg.list
                   writeLine(msg)
                 } catch {}
               }

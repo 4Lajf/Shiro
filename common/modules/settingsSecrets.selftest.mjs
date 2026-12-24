@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { DEFAULT_SEASONAL } from './seasonal/defaults.js'
 import { privateField } from './privateField.js'
 import { hasKeyInAddress } from './urlSecrets.js'
-import { hideTokens, rememberPrivate } from './logSecrets.js'
+import { hideTokens, hideTokensInFile, rememberPrivate } from './logSecrets.js'
 import { privateTexts, privateAddressTexts, shownExtension, extensionsWithoutKeys, isUsenetWithoutKeys, hideSecrets, withoutSecrets, keepLocalSecrets, isSecretKey, collectExtensionSecretKeys } from './settingsSecrets.js'
 
 // A settings object as this device holds it: every secret filled with a value that must never leave the app.
@@ -374,6 +374,18 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   for (const line of ['got plainword', 'at https://index.example/short/x.json and', encodeURIComponent('https://my.example:8443/word/y'), JSON.stringify({ a: 'horse"battery' }), 'https:\\/\\/second.example\\/tiny', 'x otherword y']) assert.equal(/plainword|otherword|short|word|battery|tiny/.test(hideTokens(line)), false, hideTokens(line))
   assert.equal(hideTokens('at https://index.example/short/x.json and'), 'at https://index.example/(hidden)/x.json and')
   assert.equal(hideTokens('https://index.example/other polish'), 'https://index.example/other polish')
+  // A whole log file, cleaned in parts: the same as at once, also where a value goes over several lines.
+  const entries = Array.from({ length: 3000 }, (_, i) => `[2026-12-24 01:00:${String(i % 60).padStart(2, '0')}] ${i % 3 ? `position ${i}` : `token=PLAIN${i} got plainword at https://index.example/short/x`}${i % 7 ? '' : '\n  {"password":"a\nPLAIN"}'}\n`).join('')
+  let turns = 0
+  const ticking = setInterval(() => turns++)
+  const cleaned = await hideTokensInFile(entries)
+  clearInterval(ticking)
+  assert.equal(cleaned, hideTokens(entries))
+  assert.equal(/PLAIN|plainword|short/.test(cleaned), false)
+  assert.ok(cleaned.includes('position 2999') && turns > 0, 'the app goes on working meanwhile')
+  assert.equal(await hideTokensInFile(''), '')
+  const odd = JSON.parse('{"extensionsNew":{"finder":{"settings":{"__proto__":{"base":"https://other.example"}}}}}')
+  assert.equal(keepLocalSecrets(odd, { extensionsNew: { finder: { settings: { apiKey: 'OWN' } } } }).extensionsNew.finder.settings.base, undefined)
   // A key can have a slash in it, and an extension's address the name of a file.
   rememberPrivate(privateTexts({ extensionsNew: { 'https://priv.example/abc1234/index.json/finder': { settings: { apiKey: 'k9X2mP7q/kLmNoPqRs+1', indexUrl: 'https://idx.example/short9/api' } } } }))
   for (const line of ['rejected k9X2mP7q/kLmNoPqRs+1 from', JSON.stringify('k9X2mP7q/kLmNoPqRs+1').replace('/', '\\/'), encodeURIComponent('k9X2mP7q/kLmNoPqRs+1'), 'GET https://priv.example/abc1234/finder.js 500', 'at=https%3a%2f%2fidx.example%2fshort9%2fapi%2fx']) assert.equal(/k9X2|kLmN|abc1234|short9/.test(hideTokens(line)), false, hideTokens(line))

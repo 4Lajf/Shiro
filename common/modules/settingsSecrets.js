@@ -109,6 +109,7 @@ function copy (value, onSecret, onText, extraSecretKeys = null, showName = null,
   const extKey = extensionAt(path)
   const out = {}
   for (const [key, entry] of Object.entries(value)) {
+    if (key === '__proto__') continue // no setting, and set as one it would show up in every other
     // First of all the name: an address with "token=" in it would pass for the name of a secret field and be written out.
     const isExtension = isExtensionList(path)
     const shown = showName && (isExtension ? shownExtension(key, true) : showName(key))

@@ -1442,6 +1442,25 @@ await check('a server without sync that refused for a while is known again witho
   })
 })
 
+await check('what a server sends that is no list goes nowhere', async () => {
+  const bad = [{ sections: { recommended: 'x' } }, { sections: { recommended: [null] } }, { sections: [] }, { sections: 'x' }, null]
+  let list = null
+  await withUpstream((req, res) => {
+    if (req.url.includes('/sync/')) return res.end(`${JSON.stringify({ type: 'ep', id: 7, ep: 1, mtimeMs: 5, payload: list })}\n${doneLine(5, false)}\n`)
+    if (req.url.includes('/rank/stream')) return res.end(`null\n1\n"x"\n{"message":"hi"}\n${JSON.stringify({ type: 'partial', list })}\n${JSON.stringify({ type: 'done', list })}\n`)
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify(list))
+  }, async ({ srv, base }) => {
+    for (list of bad) {
+      const lines = (await askRank(base, '/rank/stream', '1080')).trim().split('\n').map((line) => JSON.parse(line))
+      assert.ok(lines.every((line) => typeof line?.type === 'string' && (!line.list || line.list.sections.recommended[0].title === 'ours')), JSON.stringify(lines))
+      assert.ok((await askRank(base, '/rank', '1080')).includes('ours'))
+      assert.equal((await srv.syncDelta({ force: true })).synced, 0)
+      srv.purgeData()
+    }
+  }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') })
+})
+
 await check('a connection lost right behind the list changes nothing', async () => {
   for (const before of ['', `${JSON.stringify({ type: 'partial', stale: true, list: listOf('older') })}\n`]) {
     await withUpstream((req, res) => {
