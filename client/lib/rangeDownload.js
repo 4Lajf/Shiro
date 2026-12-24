@@ -150,6 +150,7 @@ async function download ({ fetchImpl, url, getNewUrl, fh, size, about = 0, parts
           await tryLater(err?.message || err)
           continue
         }
+        if (!res.ok && res.status !== 416) request.abort() // what it says beside that is not waited for, least of all while pausing
         if (res.status === 403 || res.status === 410) {
           if (++refusals > 3) throw new Error(`CDN download failed (${res.status})`)
           await renewLink(asked).catch(() => {})

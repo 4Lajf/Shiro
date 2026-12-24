@@ -444,6 +444,21 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           await assert.rejects(get(name, { totalSize, streams: 1 }), undefined, name)
           assert.equal(existsSync(join(dir, name)), false, name)
         }
+        // An answer that is of no use is let go before the pause, not after it.
+        {
+          let closedAfter = Infinity
+          let asked = 0
+          answer = (req, res) => {
+            if (req.method === 'HEAD') { res.writeHead(503); return res.end() }
+            if (asked++) return send(res, data.subarray(0, 50_000))
+            const from = Date.now()
+            res.on('close', () => { closedAfter = Date.now() - from })
+            res.writeHead(503)
+            res.write('busy')
+          }
+          await get('let-go', { totalSize: 50_000, streams: 1, patience: { retryMs: 3000, stallMs: 20_000 } })
+          assert.ok(closedAfter < 2500, `${closedAfter} ms`)
+        }
         // One that says it sends parts and sends all of it each time.
         answer = (req, res) => { res.writeHead(200, { 'content-length': data.length, 'accept-ranges': 'bytes' }); res.end(req.method === 'HEAD' ? '' : data) }
         assert.equal((await get('no-parts-after-all')).bytes, data.length)
