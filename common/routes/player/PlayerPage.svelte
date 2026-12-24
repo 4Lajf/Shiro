@@ -1836,6 +1836,7 @@
   }
 
   function cycleToneMapping () {
+    if (!pictureFiltersSupported) return
     const order = ['auto', 'bt.2446a', 'spline', 'reinhard', 'clip']
     const next = order[(order.indexOf($settings.playerToneMapping || 'auto') + 1) % order.length]
     $settings.playerToneMapping = next
@@ -2016,7 +2017,7 @@
   let customShaderCount = 0
   // False on devices whose graphics chip cannot run picture filters (32-bit TVs); the native player decides, and ignores
   // them there. Those TVs also decode in software only, so there is nothing to choose in "Decoding".
-  let pictureFiltersSupported = true
+  let pictureFiltersSupported = !SUPPORTS.isTV // on a TV not offered before the player has answered
   function refreshPlayerShaderInventory () {
     MPV.listShaders().then((res) => {
       pictureFiltersSupported = res?.supported !== false

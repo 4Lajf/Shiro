@@ -211,7 +211,7 @@
     supported: false,
     customShaders: []
   }
-  let pictureFiltersSupported = true
+  let pictureFiltersSupported = !SUPPORTS.isTV // on a TV not offered before the player has answered
   let shaderBusy = false
   let glslFileInput = null
 
