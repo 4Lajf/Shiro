@@ -16,28 +16,33 @@ export function decodeSubtitleBytes (input) {
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return read('utf-16be', 2)
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return read('utf-8')
 
-  // Below 0xC0 only these can be Polish letters (in Windows-1250 or ISO-8859-2), and these the signs that stand beside them.
-  const lowLetters = [0xa3, 0xaf, 0xb3, 0xbf, 0xb9, 0x9c, 0x9f, 0xa5, 0x8c, 0x8f, 0xb1, 0xb6, 0xbc, 0xa1, 0xa6, 0xac]
-  const lowSigns = [0x82, 0x84, 0x85, 0x91, 0x92, 0x93, 0x94, 0x96, 0x97, 0xa0, 0xab, 0xbb]
-
   // UTF-8, also with a few damaged bytes (a file cut in the middle of a letter): only those are lost then.
   const utf8 = read('utf-8')
   const damaged = (utf8.match(/\ufffd/g) || []).length
-  // Neighbours in a Windows-1250 file ("ÓŁ", "ĘŻ", "ć…") can happen to be UTF-8 too, for a sign of another script. Such a sign right
-  // beside a Latin letter speaks against UTF-8, the others for it.
+  // Neighbours in a Windows-1250 file can happen to be UTF-8 too, for a sign of another script: capitals inside a word in capitals
+  // ("MĘŻCZYZNA", "ÓŁ") and a letter with the signs that end a line ("ć…”"). Only what reads as such Polish speaks against UTF-8.
   let good = 0
   let byChance = 0
-  const isLatinAt = (at) => /[a-z]/i.test(utf8[at] || '') && !(utf8[at - 1] === '\\' && /[Nnh]/.test(utf8[at])) // not the N of an .ass line break
+  const isPolish = (at, end, sign) => {
+    const before = utf8[at - 2] === '\\' ? '' : utf8[at - 1] || '' // the N of an .ass line break is no letter
+    const after = utf8[end] || ''
+    const [first, ...rest] = new TextEncoder().encode(sign)
+    const upper = [0xc6, 0xca, 0xd1, 0xd3].indexOf(first) !== -1 // Ć Ę Ń Ó
+    if (!upper && [0xe6, 0xea, 0xf1, 0xf3].indexOf(first) === -1) return false // ć ę ń ó
+    const letters = first === 0xca || first === 0xd3 ? [0x8c, 0x8f, 0xa3, 0xa6, 0xac, 0xaf] : [] // Ę and Ó stand before Ś Ź Ł Ż, no other pair does
+    const signs = [0x82, 0x84, 0x85, 0x91, 0x92, 0x93, 0x94, 0x96, 0x97, 0xa0, 0xab, 0xbb]
+    const known = rest.map((byte) => (letters.indexOf(byte) !== -1 ? 'letter' : signs.indexOf(byte) !== -1 ? 'sign' : ''))
+    if (known.indexOf('') !== -1) return false
+    if (/[^\x00-\x7f]/.test(before + after)) return false
+    const sameCase = (near) => !/[a-z]/i.test(near) || (upper ? /[A-Z]/ : /[a-z]/).test(near)
+    if (!sameCase(before)) return false
+    if (known[known.length - 1] === 'sign') return /[a-z]/i.test(before) && !/[a-z0-9]/i.test(after)
+    return sameCase(after) && (/[A-Z]/.test(before + after) || first === 0xd3)
+  }
   for (let i = 0; i < utf8.length && good <= damaged; i++) {
     if (utf8.charCodeAt(i) < 0x80 || utf8[i] === '\ufffd') continue
-    const code = utf8.codePointAt(i)
-    const end = code > 0xffff ? i + 2 : i + 1
-    // What Ć Ę Ń Ó ć ę ń ó start as UTF-8, followed by nothing but Polish letters, quotes and dashes.
-    const rare = code >= 0x4c0 && code <= 0x4ff
-    const otherScript = (code >= 0x180 && code <= 0x1bf) || (code >= 0x280 && code <= 0x2bf) || (code >= 0x440 && code <= 0x47f) || rare || (code >= 0x6000 && code <= 0x6fff) || (code >= 0xa000 && code <= 0xafff) || code >= 0x40000
-    const polishBytes = otherScript && new TextEncoder().encode(utf8.slice(i, end)).slice(1).every((byte) => lowLetters.indexOf(byte) !== -1 || lowSigns.indexOf(byte) !== -1)
-    const alone = !(utf8.charCodeAt(i - 1) >= 0x80) && !(utf8.charCodeAt(end) >= 0x80)
-    if (polishBytes && (isLatinAt(i - 1) || isLatinAt(end) || (rare && alone))) byChance++
+    const end = i + (utf8.codePointAt(i) > 0xffff ? 2 : 1)
+    if (isPolish(i, end, utf8.slice(i, end))) byChance++
     else good++
     i = end - 1
   }
@@ -68,6 +73,8 @@ export function decodeSubtitleBytes (input) {
   const isUpper = (byte) => byte >= 0x41 && byte <= 0x5a
   const isLetter = (byte) => isLatin(byte) || byte >= 0xc0
   const has = (list, byte) => list.indexOf(byte) !== -1
+  // Below 0xC0 only these can be Polish letters; the rest there are quotes, dashes, © and the like and say nothing.
+  const lowLetters = [0xa3, 0xaf, 0xb3, 0xbf, 0xb9, 0x9c, 0x9f, 0xa5, 0x8c, 0x8f, 0xb1, 0xb6, 0xbc, 0xa1, 0xa6, 0xac]
   let accented = 0
   let cyrillic = 0
   let cyrillicInRow = 0
