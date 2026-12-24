@@ -1,5 +1,6 @@
-import { createWriteStream, lstatSync } from 'node:fs'
-import { link, mkdir, open, rename, unlink } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { lstatSync, readFileSync } from 'node:fs'
+import { link, mkdir, open, rename, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
 import { diskPath } from './torrentFiles.js'
 import { refusedWritePlaces } from './writePlaces.js'
@@ -590,7 +591,7 @@ export class TorBoxClient {
                   if (!value || !value.byteLength) continue
                   const remaining = end - cursor + 1
                   const chunk = value.byteLength > remaining ? value.subarray(0, remaining) : value
-                  await fh.write(chunk, 0, chunk.byteLength, cursor)
+                  await writeAll(fh, chunk, cursor)
                   cursor += chunk.byteLength
                   downloaded += chunk.byteLength
                   emitProgress(false)
@@ -605,6 +606,7 @@ export class TorBoxClient {
               }
             }
           }))
+          await fh.close() // a disk can also say here that it had no room
         } finally {
           await fh.close().catch(() => {})
         }
@@ -621,7 +623,7 @@ export class TorBoxClient {
         const cl = Number(res.headers.get('content-length'))
         if (Number.isFinite(cl) && cl > 0 && !res.headers.get('content-encoding')) expectedSize = sizeToExpect(expectedSize, cl)
 
-        const ws = createWriteStream(partPath)
+        const fh = await open(partPath, 'w')
         const reader = res.body.getReader()
         try {
           while (true) {
@@ -629,28 +631,20 @@ export class TorBoxClient {
             const { done, value } = await reader.read()
             if (done) break
             if (!value || !value.byteLength) continue
-            if (!ws.write(value)) {
-              await new Promise((resolve, reject) => {
-                ws.once('drain', resolve)
-                ws.once('error', reject)
-              })
-            }
+            await writeAll(fh, value, downloaded)
             downloaded += value.byteLength
             emitProgress(false)
           }
-          await new Promise((resolve, reject) => {
-            ws.end(() => resolve())
-            ws.once('error', reject)
-          })
-        } catch (err) {
-          ws.destroy()
-          throw err
+          await fh.close()
         } finally {
+          await fh.close().catch(() => {})
           try { reader.releaseLock() } catch {}
         }
       }
 
       if (expectedSize > 0 && downloaded < expectedSize) throw new Error(`Download ended early: ${downloaded} of ${expectedSize} bytes`)
+      const { size } = await stat(partPath)
+      if (size !== downloaded) throw new Error(`Only ${size} of ${downloaded} bytes are on the disk`)
       await publishWithoutReplacing(partPath, destPath)
       emitProgress(true)
       return { destPath, bytes: downloaded }
@@ -658,6 +652,15 @@ export class TorBoxClient {
       await unlink(partPath).catch(() => {})
       throw err
     }
+  }
+}
+
+/** A disk that is nearly full can take only some of what it is given, without an error. */
+async function writeAll (fh, chunk, position) {
+  for (let done = 0; done < chunk.byteLength;) {
+    const { bytesWritten } = await fh.write(chunk, done, chunk.byteLength - done, position + done)
+    if (!bytesWritten) throw new Error('The disk takes no more')
+    done += bytesWritten
   }
 }
 
@@ -682,10 +685,24 @@ async function publishWithoutReplacing (partPath, destPath) {
 }
 
 /**
+ * A torrent that was stopped leaves files in their full size with nothing where a piece is missing. TorBox tells the sum of most files;
+ * without one, a stretch of zeros is such a hole: no font or subtitles start with four, end with sixteen or have a block of them.
+ * @param {Buffer} data
+ * @param {string} [md5]
+ */
+function isWhole (data, md5) {
+  if (/^[\da-f]{32}$/i.test(String(md5 || ''))) return createHash('md5').update(data).digest('hex') === String(md5).toLowerCase()
+  const isEmpty = (part) => part.every((byte) => byte === 0)
+  if (isEmpty(data.subarray(0, 4)) || (data.length >= 16 && isEmpty(data.subarray(-16)))) return false
+  for (let at = 0; at + 4096 <= data.length; at += 4096) if (isEmpty(data.subarray(at, at + 4096))) return false
+  return true
+}
+
+/**
  * Where the chosen files of a TorBox release go, under the same rules as a torrent's own files: never into the app's folders,
  * never through an alias, never over a file that is already there. When one place is refused the whole release is left to the
  * torrent engine, which checks what is on disk and gives a clashing release its own folder. The one exception: a companion (a
- * font, subtitles) that lies there in exactly its size came with an earlier episode of the same pack and is left as it is. Not so
+ * font, subtitles) that lies there whole came with an earlier episode of the same pack and is left as it is. Not so
  * a video: a torrent takes its full size on disk before it is whole, and only the torrent engine can tell the two apart.
  * @param {Array<{ path: string }>} files
  * @param {number[]} indexes
@@ -698,7 +715,7 @@ export function torboxWritePlaces (files, indexes, folder, { companions = new Se
     if (!path || !companions.has(idx) || !(files[idx].size > 0)) return false
     try {
       const found = lstatSync(path)
-      return found.isFile() && found.size === files[idx].size
+      return found.isFile() && found.size === files[idx].size && isWhole(readFileSync(path), files[idx].md5)
     } catch { return false }
   }
   const places = indexes.map((idx) => {

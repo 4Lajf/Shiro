@@ -6,7 +6,9 @@
 //
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/torbox-selftest.mjs
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { TorBoxClient, extractInfoHashFromText, torboxWritePlaces, TORBOX_DL_URL_TTL_MS } from '../client/lib/torbox.js'
@@ -367,6 +369,31 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
     await assert.rejects(cut.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, 'cut.mkv'), totalSize: 1000, streams: 1 }), /ended early/)
     const longer = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async () => new Response(new ReadableStream({ start (c) { c.enqueue(new Uint8Array(600)); c.close() } }), { headers: { 'content-length': '1000' } }) })
     await assert.rejects(longer.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, 'cut.mkv'), totalSize: 500, streams: 1 }), /ended early/)
+    // A disk without room for the end of a file, whether it says so or just takes less: nothing is taken for finished.
+    const probe = await open(join(dir, 'probe'), 'w')
+    const handles = Object.getPrototypeOf(probe)
+    await probe.close()
+    const { write } = handles
+    for (const [streams, size] of [[1, 40_000], [1, 5000], [8, 17_000_000]]) {
+      for (const full of [() => { throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }) }, async () => ({ bytesWritten: 0 })]) {
+        const data = Buffer.alloc(size, 7)
+        const room = size - 1000
+        handles.write = async function (chunk, from, length, position) {
+          const fits = Math.min(length, room - position)
+          return fits > 0 ? write.call(this, chunk, from, fits, position) : full()
+        }
+        try {
+          const client = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async (_url, init = {}) => {
+            const [, from, to] = /bytes=(\d+)-(\d+)/.exec(init.headers?.Range || '') || []
+            if (from !== undefined) return new Response(data.subarray(Number(from), Number(to) + 1), { status: 206 })
+            return new Response(init.method === 'HEAD' ? null : data, { headers: { 'content-length': String(size), 'accept-ranges': 'bytes' } })
+          } })
+          const destPath = join(dir, 'full.mkv')
+          await assert.rejects(client.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath, totalSize: size, streams }), /ENOSPC|disk/)
+          assert.equal(existsSync(destPath) || existsSync(`${destPath}.shiru-tb.part`), false)
+        } finally { handles.write = write }
+      }
+    }
     // The list can be a little off either way: the server of the file knows better.
     const real = Buffer.alloc(17_000_000, 5)
     const exact = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async (_url, init = {}) => {
@@ -424,6 +451,16 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
     assert.throws(() => torboxWritePlaces(pack, [0, 1], dir), /taken/, 'not when it is what was asked for')
     writeFileSync(join(dir, 'Pack', 'Fonts', 'a.ttf'), 'another font')
     assert.throws(() => torboxWritePlaces(pack, [0, 1], dir, { companions }), /taken/, 'not in another size')
+    // A torrent that was stopped leaves the full size with holes in it.
+    const font = Buffer.from(Array.from({ length: 40_000 }, (_, i) => 1 + i % 255))
+    const isThere = (data, md5) => {
+      writeFileSync(join(dir, 'Pack', 'Fonts', 'b.ttf'), data)
+      try { return torboxWritePlaces([pack[0], { path: 'Pack/Fonts/b.ttf', size: data.length, md5 }], [0, 1], dir, { companions })[1].isThere } catch { return false }
+    }
+    const sum = createHash('md5').update(font).digest('hex')
+    assert.deepEqual([isThere(font), isThere(font, sum), isThere(font, sum.toUpperCase()), isThere(font, 'f'.repeat(32))], [true, true, true, false])
+    for (const [from, to] of [[0, 9000], [16_384, 32_768], [39_000, 40_000], [0, 40_000]]) assert.equal(isThere(Buffer.from(font).fill(0, from, to)), false, `a hole from ${from}`)
+    assert.equal(isThere(Buffer.from(font).fill(0, 5, 6), sum), false)
     writeFileSync(join(dir, 'Pack', 'Fonts', 'a.ttf'), 'font')
     writeFileSync(join(dir, 'Pack', 'Ep02.mkv'), 'nine byte')
     assert.throws(() => torboxWritePlaces(pack, [0, 1], dir, { companions }), /taken/, 'a video is always checked by the torrent engine')
