@@ -56,6 +56,8 @@ export function namesServer (text, other) {
 
 const numberIn = (value) => (typeof value === 'number' ? value : typeof value === 'string' && /^\s*\d+(?:\.\d+)?\s*$/.test(value.normalize('NFKC')) ? Number(value.normalize('NFKC')) : NaN)
 
+const decimalsOf = (value) => /\.(\d+)\s*$/.exec(String(value ?? '').normalize('NFKC'))?.[1].length || 0
+
 /**
  * The same of anything a setting can be, names inside it included.
  * @param {unknown} value
@@ -67,6 +69,8 @@ function holdsServer (value, other) {
     if (number < 1 || (number < 2 ** 24 && Number.isInteger(number))) return false // no address anyone can have
     // A size stays a size of about that order. A text, nothing or a small number that turns into 1566824482 or 93.123 does not.
     const before = numberIn(other)
+    // Nor does a short number get a long tail: 18.1234567 is 18.18.214.135 for `fetch`. (A ratio like 1.7777778 had one before.)
+    if (decimalsOf(value) > 3 && decimalsOf(other) <= 3) return true
     return Number.isNaN(before) || (number >= 32 && before * 16 < number)
   }
   if (typeof value === 'string') return namesServer(value, other)
