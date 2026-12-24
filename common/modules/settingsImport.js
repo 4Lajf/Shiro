@@ -1,5 +1,6 @@
 import { cache, caches } from '@/modules/cache.js'
 import { LOCAL_INDEX } from '@/modules/bridge.js'
+import { SUPPORTS } from '@/modules/support.js'
 import { defaults as defaultSettings } from '@/modules/util.js'
 import { DEVICE_LOCAL_SETTINGS_KEYS, keepLocalSecrets, collectExtensionSecretKeys, extensionsWithoutKeys, isUsenetWithoutKeys, missingKeys, withoutOwnIndex, shownExtension } from '@/modules/settingsSecrets.js'
 import { VALID_PRESET_THEMES } from '@/modules/themes.js'
@@ -56,7 +57,11 @@ export async function applyImportedSettingsBackup (imported, { reload = true } =
   const index = await Promise.resolve(LOCAL_INDEX.getStatus?.()).catch(() => null)
   const missing = missingKeys(merged, keysLeftOut, getExtensionSecretKeys(), index?.config)
   const withoutKeys = new Set([...missing.extensions, ...[localSettings, others].flatMap((before) => extensionsWithoutKeys(merged, before, getExtensionSecretKeys()))])
-  const lost = { extensions: [...withoutKeys].map((name) => extensionLabel(name)), usenet: missing.usenet || isUsenetWithoutKeys(merged, localSettings), app: missing.app.map((key) => APP_KEYS[key]).filter(Boolean) }
+  const lost = {
+    extensions: [...withoutKeys].map((name) => extensionLabel(name)),
+    usenet: !LACKS_PC_PARTS && (missing.usenet || isUsenetWithoutKeys(merged, localSettings)),
+    app: missing.app.filter((key) => !(LACKS_PC_PARTS && key === 'syncplayServerPasswords')).map((key) => APP_KEYS[key]).filter(Boolean)
+  }
   try { if (lost.extensions.length || lost.usenet || lost.app.length) sessionStorage.setItem(LOST_KEYS, JSON.stringify(lost)) } catch {}
   if (reload && typeof location !== 'undefined' && typeof location.reload === 'function') {
     location.reload()
@@ -71,6 +76,8 @@ export function extensionLabel (key, sources = cache.getEntry(caches.EXTENSIONS,
 }
 
 const LOST_KEYS = 'keysNotRestored'
+/** Usenet and Syncplay are only on the PC: elsewhere there is no place to enter their keys, so nobody is asked to. */
+const LACKS_PC_PARTS = SUPPORTS.isAndroid || SUPPORTS.isWebOS
 /** What the viewer knows the services as that the app itself has keys for. */
 const APP_KEYS = { torboxApiKey: 'TorBox', jimakuApiKey: 'Jimaku', subdlApiKey: 'SubDL', syncplayServerPasswords: 'Syncplay' }
 

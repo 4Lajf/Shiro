@@ -1,0 +1,31 @@
+// Loading a backup on another kind of device: who is said to need a key there. The module with a stand-in for the app around it.
+//
+// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/settingsImport.selftest.mjs
+import assert from 'node:assert/strict'
+import { register } from 'node:module'
+import { makeBackup } from './settingsSecrets.js'
+
+const source = (code) => `data:text/javascript,${encodeURIComponent(code)}`
+const stubs = {
+  '@/modules/cache.js': source('export const caches = { GENERAL: 1, EXTENSIONS: 2 }; export const cache = globalThis.__device.cache'),
+  '@/modules/util.js': source('export const defaults = {}'),
+  '@/modules/bridge.js': source('export const LOCAL_INDEX = {}'),
+  '@/modules/themes.js': source('export const VALID_PRESET_THEMES = new Set()'),
+  '@/modules/support.js': source('export const SUPPORTS = globalThis.__device.supports')
+}
+register(source(`const stubs = ${JSON.stringify(stubs)}; export async function resolve (name, context, next) { const at = new URL(context.parentURL || 'file:///').search; if (stubs[name]) return { shortCircuit: true, url: stubs[name] + '%0A//' + at.slice(1) }; return next(name, context) }`))
+
+const onThePc = { theme: 'dark', torboxApiKey: 'PLAIN-1', syncplayServerPasswords: { host: 'PLAIN-2' }, seasonal: { usenet: { clientApiKey: 'PLAIN-3' } }, extensionsNew: { 'gh:a/finder': { settings: { apiKey: 'PLAIN-4' } } } }
+for (const [device, supports, usenet, app] of [['PC', {}, true, ['TorBox', 'Syncplay']], ['phone or TV', { isAndroid: true }, false, ['TorBox']], ['webOS', { isWebOS: true }, false, ['TorBox']]]) {
+  const kept = new Map()
+  let written = null
+  globalThis.sessionStorage = { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: (key) => kept.delete(key) }
+  globalThis.__device = { supports, cache: { getEntry: () => ({}), write: async (_, __, value) => { written = value } } }
+  const { applyImportedSettingsBackup, takeLostKeys } = await import(`./settingsImport.js?${encodeURIComponent(device)}`)
+  await applyImportedSettingsBackup(JSON.parse(JSON.stringify(makeBackup(onThePc))), { reload: false })
+  assert.deepEqual(takeLostKeys(), { extensions: ['finder'], usenet, app }, device)
+  assert.deepEqual(takeLostKeys(), { extensions: [], usenet: false, app: [] }, 'said once')
+  assert.equal(JSON.stringify(written).includes('PLAIN') || 'keysLeftOut' in written, false)
+}
+
+console.log('settingsImport selftest passed')
