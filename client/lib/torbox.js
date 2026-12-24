@@ -526,6 +526,7 @@ export class TorBoxClient {
         }
       }
       if (probeRes?.ok) {
+        refusePage(probeRes, destPath)
         const cl = Number(probeRes.headers.get('content-length'))
         if (Number.isFinite(cl) && cl > 0 && !probeRes.headers.get('content-encoding')) expectedSize = sizeToExpect(expectedSize, cl)
         const ar = String(probeRes.headers.get('accept-ranges') || '').toLowerCase()
@@ -620,6 +621,7 @@ export class TorBoxClient {
           }
         }
         if (!res.ok || !res.body) throw new Error(`CDN download failed (${res.status})`)
+        refusePage(res, destPath)
         const cl = Number(res.headers.get('content-length'))
         if (Number.isFinite(cl) && cl > 0 && !res.headers.get('content-encoding')) expectedSize = sizeToExpect(expectedSize, cl)
 
@@ -664,8 +666,16 @@ async function writeAll (fh, chunk, position) {
   }
 }
 
-/** The size the file's own server tells is right, also when the list is a little off. One far too small is that of a page in its place. */
-const sizeToExpect = (listed, told) => (told > listed * 0.99 ? told : listed)
+/** The size the file's own server tells is right, also when the list is a little off. One far too small or too large is not that of the file. */
+function sizeToExpect (listed, told) {
+  if (listed > 0 && told > listed * 1.01) throw new Error(`TorBox sends ${told} bytes for a file of ${listed}`)
+  return told > listed * 0.99 ? told : listed
+}
+
+/** A page with a message in place of the file comes with "200 OK" as well. */
+function refusePage (res, destPath) {
+  if (/\bhtml\b/i.test(res.headers.get('content-type') || '') && !/\.html?$/i.test(destPath)) throw new Error('TorBox sends a page in place of the file')
+}
 
 /** Places a TorBox download is writing right now, folded. */
 const placesInUse = new Set()

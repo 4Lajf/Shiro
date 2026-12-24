@@ -368,7 +368,12 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
     const cut = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async () => new Response(new ReadableStream({ start (c) { c.enqueue(new Uint8Array(2)); c.close() } })) })
     await assert.rejects(cut.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, 'cut.mkv'), totalSize: 1000, streams: 1 }), /ended early/)
     const longer = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async () => new Response(new ReadableStream({ start (c) { c.enqueue(new Uint8Array(600)); c.close() } }), { headers: { 'content-length': '1000' } }) })
-    await assert.rejects(longer.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, 'cut.mkv'), totalSize: 500, streams: 1 }), /ended early/)
+    await assert.rejects(longer.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, 'cut.mkv'), totalSize: 995, streams: 1 }), /ended early/)
+    await assert.rejects(longer.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, 'cut.mkv'), totalSize: 500, streams: 1 }), /bytes for a file of/)
+    for (const [streams, totalSize] of [[1, 300], [8, 300], [1, 0]]) {
+      const page = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async (_url, init = {}) => new Response(init.method === 'HEAD' ? null : '<html>come back later</html>', { headers: { 'content-type': 'text/html; charset=utf-8' } }) })
+      await assert.rejects(page.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, 'cut.ass'), totalSize, streams }), /a page in place/)
+    }
     // A disk without room for the end of a file, whether it says so or just takes less: nothing is taken for finished.
     const probe = await open(join(dir, 'probe'), 'w')
     const handles = Object.getPrototypeOf(probe)
