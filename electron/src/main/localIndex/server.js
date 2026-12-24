@@ -278,6 +278,8 @@ export function createEmbeddedLocalIndexServer (opts) {
   let deltaSyncStartTimer = null
   let deltaSyncInterval = null
   let upstreamDownUntil = 0
+  let running = false
+  let boundPort = port
   let upstreamStatus = firstStatus()
 
   function getUpstreamHost (raw = upstreamUrl) {
@@ -406,8 +408,6 @@ export function createEmbeddedLocalIndexServer (opts) {
   let tailscaleWatchTimer = null
   const recentEvents = []
 
-  let running = false
-  let boundPort = port
   let portInUse = false
   let lastError = null
   /** @type {http.Server[]} */
@@ -569,7 +569,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   /** Saves a list from the server, unless this device built a newer one while the server was away: then that one is given back. */
   function keepNewer (id, ep, payload) {
     const own = fs.existsSync(rankFilePath(id, ep)) ? readCached(id, ep) : null
-    const theirs = Date.parse(String(payload?.builtAt || ''))
+    const theirs = payload?.undated ? NaN : Date.parse(String(payload?.builtAt || ''))
     // One without a date says nothing about its age: it only takes the place of another such, and any list takes its place.
     if (own && (!theirs || Date.parse(own.builtAt) > Math.min(theirs, nowFn())) && !JSON.parse(own.json).undated) return { ...own, kept: true }
     return writeCached(id, ep, payload, { fromUpstream: true })
@@ -1816,6 +1816,8 @@ export function createEmbeddedLocalIndexServer (opts) {
       deltaSyncState.lastError = null
       deltaSyncState.upstreamHost = ''
       deltaSyncState.address = null
+      upstreamDownUntil = 0
+      upstreamStatus = firstStatus()
       stats.cachedFiles = 0
     }
     stats.seedEpisodes = 0

@@ -1043,11 +1043,12 @@ await check('a list without a date only takes the place of another without one, 
   let text = 'first'
   let lost = false
   let builtAt
+  let more = {}
   let status = 200
   await withUpstream((req, res) => {
     res.setHeader('content-type', status === 403 ? 'text/html' : 'application/json')
     res.statusCode = req.url.includes('/sync/') ? (status === 403 ? 403 : 404) : status
-    res.end(JSON.stringify({ ...listOf(text), builtAt }))
+    res.end(JSON.stringify({ ...listOf(text), builtAt, ...more }))
   }, async ({ srv, base }) => {
     const open = async (ep) => (await (await fetch(`${base}/anime/anilist/7/${ep}.rank.json`)).text())
     srv.writeCached(7, 1, listOf('built here'))
@@ -1055,6 +1056,10 @@ await check('a list without a date only takes the place of another without one, 
     assert.ok((await open(2)).includes('first'))
     text = 'second'
     assert.ok((await open(2)).includes('second'))
+    text = 'passed on'
+    more = { undated: true, builtAt: new Date(Date.now() + later).toISOString() }
+    assert.ok((await open(1)).includes('built here'), 'nor one that another index saved without a date')
+    more = {}
     text = 'dated'
     builtAt = new Date(Date.now() - 60_000).toISOString()
     assert.ok((await open(2)).includes('dated'), 'one with a date takes its place')
@@ -1156,6 +1161,13 @@ await check('how long an address has been refused is remembered over a restart, 
     await session(await freePort(), async (srv) => {
       assert.equal(srv.getStatus().upstream.status, 'refused', 'known before the server is asked')
       assert.notEqual((await srv.catchupSweep()).skipped, 'disabled')
+      const mine = `http://127.0.0.1:${srv.getStatus().port}`
+      srv.setUpstreamUrl(mine)
+      assert.equal(srv.getStatus().upstream.status, 'off', 'its own address is no server')
+      srv.setUpstreamUrl('http://127.0.0.1:9/private-path')
+      assert.equal(srv.getStatus().upstream.status, 'refused')
+      srv.purgeData()
+      assert.equal(srv.getStatus().upstream.status, 'ready', 'cleared means nothing is known')
     })
   } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
 })
