@@ -3,6 +3,7 @@ import { lstatSync, readFileSync } from 'node:fs'
 import { link, mkdir, open, rename, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
 import { diskPath } from './torrentFiles.js'
+import { downloadRanges } from './rangeDownload.js'
 import { refusedWritePlaces } from './writePlaces.js'
 
 export const TORBOX_API_BASE = 'https://api.torbox.app/v1/api'
@@ -117,7 +118,8 @@ export class TorBoxClient {
    *   fetchImpl?: typeof fetch,
    *   now?: () => number,
    *   dlUrlTtlMs?: number,
-   *   checkCachedTtlMs?: number
+   *   checkCachedTtlMs?: number,
+   *   patience?: { retryMs?: number, silenceMs?: number, stallMs?: number }
    * }} [opts]
    */
   constructor ({
@@ -125,7 +127,7 @@ export class TorBoxClient {
     apiBase = TORBOX_API_BASE,
     fetchImpl = globalThis.fetch,
     now = () => Date.now(),
-    retryMs = 1000,
+    patience = {},
     dlUrlTtlMs = TORBOX_DL_URL_TTL_MS,
     checkCachedTtlMs = TORBOX_CHECK_CACHED_TTL_MS
   } = {}) {
@@ -136,7 +138,7 @@ export class TorBoxClient {
       ? (...args) => rawFetch(...args)
       : (...args) => globalThis.fetch(...args)
     this.now = now
-    this.retryMs = retryMs
+    this.patience = patience
     this.dlUrlTtlMs = Math.max(60_000, Number(dlUrlTtlMs) || TORBOX_DL_URL_TTL_MS)
     this.checkCachedTtlMs = Math.max(5_000, Number(checkCachedTtlMs) || TORBOX_CHECK_CACHED_TTL_MS)
 
@@ -529,8 +531,7 @@ export class TorBoxClient {
       }
       if (probeRes?.ok) {
         refusePage(probeRes, destPath)
-        const cl = Number(probeRes.headers.get('content-length'))
-        if (Number.isFinite(cl) && cl > 0 && !probeRes.headers.get('content-encoding')) expectedSize = sizeToExpect(expectedSize, cl)
+        expectedSize = sizeToExpect(expectedSize, probeRes)
         const ar = String(probeRes.headers.get('accept-ranges') || '').toLowerCase()
         supportsRange = ar.includes('bytes')
       }
@@ -552,119 +553,31 @@ export class TorBoxClient {
     }
 
     try {
-      if (useParallel) {
-        const workerCount = Math.min(Math.max(2, Math.floor(streams)), 12)
-        const sliceSize = Math.ceil(expectedSize / workerCount)
-        const fh = await open(partPath, 'w')
-        try {
-          const ranges = []
-          for (let i = 0; i < workerCount; i++) {
-            const start = i * sliceSize
-            if (start >= expectedSize) break
-            const end = Math.min(expectedSize - 1, start + sliceSize - 1)
-            ranges.push({ start, end })
-          }
-
-          await Promise.all(ranges.map(async ({ start, end }) => {
-            let cursor = start
-            let attempt = 0
-            let from = start
-            // The connection was lost, or the server is busy: it goes on from here a little later. Three times without getting any further is enough.
-            const tryAgain = async (why) => {
-              if (signal?.aborted) throw new Error('Download aborted')
-              attempt = cursor - from >= 65_536 ? 1 : attempt + 1
-              from = cursor
-              if (attempt > 3) throw new Error(`Short Range read at byte ${cursor}/${end}: ${why}`)
-              await new Promise((resolve) => setTimeout(resolve, this.retryMs * attempt))
-            }
-            while (cursor <= end) {
-              if (signal?.aborted) throw new Error('Download aborted')
-              let res = null
-              try {
-                res = await this.fetchImpl(url, { headers: { Range: `bytes=${cursor}-${end}` }, signal })
-              } catch (err) {
-                await tryAgain(err?.message || err)
-                continue
-              }
-              if (res.status >= 500 || res.status === 429) {
-                await tryAgain(res.status)
-                continue
-              }
-              if ((res.status === 403 || res.status === 410) && attempt < 3) {
-                const refreshed = await getUrl(true)
-                if (refreshed) {
-                  url = refreshed
-                  await tryAgain(res.status)
-                  continue
-                }
-              }
-              if (res.status !== 206 && !(res.status === 200 && cursor === 0)) {
-                throw new Error(`CDN Range request failed (${res.status})`)
-              }
-              const reader = res.body?.getReader?.()
-              if (!reader) throw new Error('CDN response had no readable stream')
-              try {
-                while (true) {
-                  let part = null
-                  try { part = await reader.read() } catch (err) {
-                    if (signal?.aborted) throw err
-                    break // the connection was lost: it goes on from here
-                  }
-                  const { done, value } = part
-                  if (done) break
-                  if (!value || !value.byteLength) continue
-                  const remaining = end - cursor + 1
-                  const chunk = value.byteLength > remaining ? value.subarray(0, remaining) : value
-                  await writeAll(fh, chunk, cursor)
-                  cursor += chunk.byteLength
-                  downloaded += chunk.byteLength
-                  emitProgress(false)
-                  if (cursor > end) break
-                }
-              } finally {
-                try { reader.releaseLock() } catch {}
-              }
-              if (cursor <= end) await tryAgain('it ended early')
-            }
-          }))
-          await fh.close() // a disk can also say here that it had no room
-        } finally {
-          await fh.close().catch(() => {})
-        }
-      } else {
-        let res = await this.fetchImpl(url, { signal })
-        if (res.status === 403 || res.status === 410) {
-          const refreshed = await getUrl(true)
-          if (refreshed) {
-            url = refreshed
-            res = await this.fetchImpl(url, { signal })
-          }
-        }
-        if (!res.ok || !res.body) throw new Error(`CDN download failed (${res.status})`)
-        refusePage(res, destPath)
-        const cl = Number(res.headers.get('content-length'))
-        if (Number.isFinite(cl) && cl > 0 && !res.headers.get('content-encoding')) expectedSize = sizeToExpect(expectedSize, cl)
-
-        const fh = await open(partPath, 'w')
-        const reader = res.body.getReader()
-        try {
-          while (true) {
-            if (signal?.aborted) throw new Error('Download aborted')
-            const { done, value } = await reader.read()
-            if (done) break
-            if (!value || !value.byteLength) continue
-            await writeAll(fh, value, downloaded)
-            downloaded += value.byteLength
+      const fh = await open(partPath, 'w')
+      try {
+        await downloadRanges({
+          fetchImpl: this.fetchImpl,
+          url,
+          getNewUrl: () => getUrl(true),
+          fh,
+          size: expectedSize,
+          parts: useParallel ? Math.min(Math.max(2, Math.floor(streams)), 12) : 1,
+          sizeOf: (res) => {
+            refusePage(res, destPath)
+            expectedSize = sizeToExpect(expectedSize, res)
+            return expectedSize
+          },
+          onBytes: (count) => {
+            downloaded += count
             emitProgress(false)
-          }
-          await fh.close()
-        } finally {
-          await fh.close().catch(() => {})
-          try { reader.releaseLock() } catch {}
-        }
+          },
+          signal,
+          ...this.patience
+        })
+        await fh.close() // a disk can also say here that it had no room
+      } finally {
+        await fh.close().catch(() => {})
       }
-
-      if (expectedSize > 0 && downloaded < expectedSize) throw new Error(`Download ended early: ${downloaded} of ${expectedSize} bytes`)
       const { size } = await stat(partPath)
       if (size !== downloaded) throw new Error(`Only ${size} of ${downloaded} bytes are on the disk`)
       await publishWithoutReplacing(partPath, destPath)
@@ -677,19 +590,11 @@ export class TorBoxClient {
   }
 }
 
-/** A disk that is nearly full can take only some of what it is given, without an error. */
-async function writeAll (fh, chunk, position) {
-  for (let done = 0; done < chunk.byteLength;) {
-    const { bytesWritten } = await fh.write(chunk, done, chunk.byteLength - done, position + done)
-    if (!bytesWritten) throw new Error('The disk takes no more')
-    done += bytesWritten
-  }
-}
-
 /** The size the file's own server tells is right, also when the list is a little off. One far too small or too large is not that of the file. */
-function sizeToExpect (listed, told) {
-  if (listed > 0 && told > listed * 1.01) throw new Error(`TorBox sends ${told} bytes for a file of ${listed}`)
-  return told > listed * 0.99 ? told : listed
+function sizeToExpect (listed, res) {
+  const told = res.headers.get('content-encoding') ? 0 : Math.max(0, Number(res.headers.get('content-length')) || 0)
+  if (listed > 0 && told > 0 && Math.abs(told - listed) > listed * 0.01) throw new Error(`TorBox sends ${told} bytes for a file of ${listed}`)
+  return told || listed
 }
 
 /** A page or a message in place of the file comes with "200 OK" as well. No video, subtitles or font is called any of these. */

@@ -1,0 +1,181 @@
+/** For so long nothing at all may come before the requests under way are given up for new ones: a connection can die without a word. */
+const SILENCE_MS = 60_000
+/** For so long a download goes on without getting any further: a router that restarts, a computer moved to another network. */
+const STALL_MS = 5 * 60_000
+/** Less before the first byte: what does not start may be there another way. */
+const START_MS = 20_000
+const MAX_PAUSE_MS = 15_000
+
+/** A disk that is nearly full can take only some of what it is given, without an error. */
+async function writeAll (fh, chunk, position) {
+  for (let done = 0; done < chunk.byteLength;) {
+    const { bytesWritten } = await fh.write(chunk, done, chunk.byteLength - done, position + done)
+    if (!bytesWritten) throw new Error('The disk takes no more')
+    done += bytesWritten
+  }
+}
+
+/**
+ * Brings a file onto the disk, in one part or several at once. A part whose connection is lost goes on from where it was, for as long as
+ * the download as a whole gets any further. An answer that is not the file, or not the part asked for, ends it at once.
+ *
+ * | what came                                    | what is done                                            |
+ * | -------------------------------------------- | ------------------------------------------------------- |
+ * | the part asked for                           | written                                                 |
+ * | nothing, a lost connection, 5xx, 408, 429    | asked again a little later, from where it was           |
+ * | 403, 410                                     | asked again by a new link, three times                  |
+ * | all of the file in place of a part           | one part: from the start again; one of several: an end  |
+ * | another part, or one of a file of other size | an end                                                  |
+ * | any other status                             | an end                                                  |
+ *
+ * @param {{
+ *   fetchImpl: typeof fetch,
+ *   url: string,
+ *   getNewUrl: () => Promise<string | null>,
+ *   fh: import('node:fs/promises').FileHandle,
+ *   size: number,
+ *   parts?: number,
+ *   sizeOf: (res: Response) => number,
+ *   onBytes?: (count: number) => void,
+ *   signal?: AbortSignal,
+ *   retryMs?: number,
+ *   silenceMs?: number,
+ *   stallMs?: number
+ * }} o `size`: 0 when it is not known. `sizeOf`: what an answer with the whole file says of its size; throws when it is something else.
+ *   `onBytes`: less than none when it had to start again.
+ * @returns {Promise<number>} how many bytes there are
+ */
+export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, parts = 1, sizeOf, onBytes = () => {}, signal, retryMs = 1000, silenceMs = SILENCE_MS, stallMs = STALL_MS }) {
+  let link = url
+  /** @type {Promise<void> | null} parts that are refused together need one new link */
+  let renewing = null
+  const renewLink = (refused) => {
+    if (link !== refused) return Promise.resolve()
+    renewing ||= getNewUrl().then((next) => { if (next) link = next }).finally(() => { renewing = null })
+    return renewing
+  }
+
+  const ends = new AbortController()
+  const end = () => ends.abort(signal?.reason)
+  if (signal?.aborted) end()
+  else signal?.addEventListener('abort', end, { once: true })
+  const stopIfEnded = () => { if (ends.signal.aborted) throw new Error('Download aborted') }
+
+  let lastGain = Date.now()
+  let hasStarted = false
+  let lastCut = 0
+  /** @type {Set<AbortController>} */
+  const requests = new Set()
+  // Of all parts together: a browser asks for only some of them at once, so one can wait long for its turn while others go on.
+  const watch = setInterval(() => {
+    if (Date.now() - Math.max(lastGain, lastCut) < silenceMs) return
+    lastCut = Date.now()
+    for (const request of requests) request.abort()
+  }, Math.min(1000, silenceMs / 4))
+
+  const pause = (ms) => new Promise((resolve) => {
+    const done = () => { clearTimeout(timer); ends.signal.removeEventListener('abort', done); resolve(undefined) }
+    const timer = setTimeout(done, ms)
+    ends.signal.addEventListener('abort', done, { once: true })
+  })
+
+  /** @param {number} from @param {number} to behind the last byte; endless when the size is not known */
+  async function getPart (from, to) {
+    const isOnly = parts === 1
+    let at = from
+    let furthest = from
+    let tries = 0
+    let refusals = 0
+    const tryLater = async (why) => {
+      stopIfEnded()
+      if (Date.now() - lastGain >= (hasStarted ? stallMs : Math.min(stallMs, START_MS))) throw new Error(`Download ended early at byte ${at}${Number.isFinite(to) ? ` of ${to}` : ''}: ${why}`)
+      onBytes(0) // whoever watches sees that nothing comes
+      await pause(Math.min(retryMs * 2 ** tries++, MAX_PAUSE_MS))
+    }
+    while (at < to) {
+      stopIfEnded()
+      const asked = link
+      const request = new AbortController()
+      const stop = () => request.abort()
+      ends.signal.addEventListener('abort', stop, { once: true })
+      requests.add(request)
+      let reader = null
+      let why = 'the connection was lost'
+      let isLost = false
+      try {
+        let res = null
+        try {
+          res = await fetchImpl(asked, { ...(isOnly && !at ? {} : { headers: { Range: `bytes=${at}-${Number.isFinite(to) ? to - 1 : ''}` } }), signal: request.signal })
+        } catch (err) {
+          await tryLater(err?.message || err)
+          continue
+        }
+        if (res.status === 403 || res.status === 410) {
+          if (++refusals > 3) throw new Error(`CDN download failed (${res.status})`)
+          await renewLink(asked).catch(() => {})
+          if (link === asked) await tryLater(res.status)
+          continue
+        }
+        if (res.status >= 500 || res.status === 429 || res.status === 408) {
+          await tryLater(res.status)
+          continue
+        }
+        if (res.status === 200 && (isOnly || !at)) {
+          const told = sizeOf(res)
+          if (isOnly && told) to = told
+          onBytes(from - at)
+          at = from
+        } else if (res.status === 206) {
+          // The header is not always there to be seen; what it says has to be right.
+          const [, first, all] = /^bytes (\d+)-\d+\/(\d+|\*)/.exec(res.headers.get('content-range') || '') || []
+          if ((first && Number(first) !== at) || (size && Number(all) && Number(all) !== size)) throw new Error('The server sent another part of the file')
+        } else throw new Error(`CDN download failed (${res.status})`)
+
+        reader = res.body?.getReader?.()
+        if (!reader) throw new Error('CDN response had no readable stream')
+        while (at < to) {
+          let next = null
+          try { next = await reader.read() } catch (err) {
+            isLost = true
+            why = String(err?.message || err)
+            break
+          }
+          if (next.done) break
+          if (!next.value?.byteLength) continue
+          const chunk = next.value.byteLength > to - at ? next.value.subarray(0, to - at) : next.value
+          await writeAll(fh, chunk, at)
+          at += chunk.byteLength
+          onBytes(chunk.byteLength)
+          if (at > furthest) {
+            furthest = at
+            lastGain = Date.now()
+            hasStarted = true
+            tries = 0
+            refusals = 0
+          }
+        }
+      } finally {
+        requests.delete(request)
+        ends.signal.removeEventListener('abort', stop)
+        reader?.cancel().catch(() => {})
+        request.abort() // what is left of the answer is not waited for
+      }
+      if (to === Infinity && !isLost) break
+      if (at < to) await tryLater(isLost ? why : 'it ended early')
+    }
+    return at - from
+  }
+
+  const slice = Math.ceil(size / parts)
+  const jobs = parts === 1 ? [getPart(0, size || Infinity)] : Array.from({ length: parts }, (_, i) => getPart(i * slice, Math.min(size, (i + 1) * slice)))
+  try {
+    return (await Promise.all(jobs)).reduce((sum, count) => sum + count, 0)
+  } catch (err) {
+    ends.abort()
+    await Promise.allSettled(jobs) // none of them writes to a file that is closed by then
+    throw err
+  } finally {
+    clearInterval(watch)
+    signal?.removeEventListener('abort', end)
+  }
+}

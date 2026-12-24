@@ -7,6 +7,7 @@
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/torbox-selftest.mjs
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import http from 'node:http'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -365,9 +366,10 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
     let letGo
     const held = new Promise((resolve) => { letGo = resolve })
     const client = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async () => { await held; return new Response('from torbox') } })
-    const cut = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async () => new Response(new ReadableStream({ start (c) { c.enqueue(new Uint8Array(2)); c.close() } })) })
+    const patience = { retryMs: 1, stallMs: 60 }
+    const cut = new TorBoxClient({ apiKey: 'tb-secret-key-123456', patience, fetchImpl: async () => new Response(new ReadableStream({ start (c) { c.enqueue(new Uint8Array(2)); c.close() } })) })
     await assert.rejects(cut.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, 'cut.mkv'), totalSize: 1000, streams: 1 }), /ended early/)
-    const longer = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async () => new Response(new ReadableStream({ start (c) { c.enqueue(new Uint8Array(600)); c.close() } }), { headers: { 'content-length': '1000' } }) })
+    const longer = new TorBoxClient({ apiKey: 'tb-secret-key-123456', patience, fetchImpl: async () => new Response(new ReadableStream({ start (c) { c.enqueue(new Uint8Array(600)); c.close() } }), { headers: { 'content-length': '1000' } }) })
     await assert.rejects(longer.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, 'cut.mkv'), totalSize: 995, streams: 1 }), /ended early/)
     await assert.rejects(longer.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, 'cut.mkv'), totalSize: 500, streams: 1 }), /bytes for a file of/)
     for (const [streams, totalSize] of [[1, 300], [8, 300], [1, 0]]) {
@@ -380,9 +382,9 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
     }
     // A part whose connection is lost goes on from where it was, but not for ever.
     for (const [losses, isDone, isRefused] of [[1, true], [30, true], [2, true, true], [Infinity, false, true]]) {
-      const data = Buffer.from(Array.from({ length: 17_000_000 }, (_, i) => i % 251))
+      const data = Buffer.alloc(17_000_000).map((_, i) => i % 251)
       let left = losses
-      const flaky = new TorBoxClient({ apiKey: 'tb-secret-key-123456', retryMs: 1, fetchImpl: async (_url, init = {}) => {
+      const flaky = new TorBoxClient({ apiKey: 'tb-secret-key-123456', patience, fetchImpl: async (_url, init = {}) => {
         const [, from, to] = /bytes=(\d+)-(\d+)/.exec(init.headers?.Range || '') || []
         if (from === undefined) return new Response(null, { headers: { 'content-length': String(data.length), 'accept-ranges': 'bytes' } })
         const part = data.subarray(Number(from), Number(to) + 1)
@@ -394,7 +396,98 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
       } })
       const destPath = join(dir, 'flaky.mkv')
       const get = flaky.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath, totalSize: data.length, streams: 8 })
-      if (isDone) { await get; assert.ok(readFileSync(destPath).equals(data)); rmSync(destPath) } else await assert.rejects(get, /Short Range read/)
+      if (isDone) { await get; assert.ok(readFileSync(destPath).equals(data)); rmSync(destPath) } else await assert.rejects(get, /ended early/)
+    }
+    // One part or several, with or without a word about its size, by a real server: whatever is lost on the way, the file is whole.
+    {
+      const data = Buffer.alloc(17_500_000).map((_, i) => (i * 7) % 253)
+      let answer = null
+      let atWork = 0
+      const host = http.createServer((req, res) => { atWork++; res.on('close', () => atWork--); answer(req, res, req.method === 'HEAD' ? null : /bytes=(\d+)-(\d*)/.exec(req.headers.range || '')) })
+      await new Promise((resolve) => host.listen(0, '127.0.0.1', resolve))
+      const url = `http://127.0.0.1:${host.address().port}/f`
+      const send = (res, part, { headers = {}, status = 200, cutAt = Infinity } = {}) => {
+        res.writeHead(status, { 'content-length': part.length, ...headers })
+        if (cutAt >= part.length) return res.end(part)
+        res.write(part.subarray(0, cutAt), () => setTimeout(() => res.destroy(), 5))
+      }
+      const partOf = (range, size = data.length) => { const from = Number(range[1]); const to = range[2] ? Number(range[2]) : size - 1; return { part: data.subarray(from, to + 1), headers: { 'content-range': `bytes ${from}-${to}/${size}` } } }
+      const get = (name, { totalSize = data.length, streams = 8, patience: own = { retryMs: 5, stallMs: 1500 }, signal = undefined, getUrl = async () => url } = {}) => new TorBoxClient({ apiKey: 'tb-secret-key-123456', patience: own }).downloadFileToDisk({ getUrl, destPath: join(dir, name), totalSize, streams, signal })
+      const isWholeAt = (name) => readFileSync(join(dir, name)).equals(data)
+      try {
+        let cuts = 0
+        const flaky = (head) => (req, res, range) => {
+          if (req.method === 'HEAD') return head(res)
+          const cutAt = cuts++ < 12 ? 700_000 : Infinity
+          if (!range) return send(res, data, { cutAt })
+          const { part, headers } = partOf(range)
+          send(res, part, { status: 206, headers, cutAt })
+        }
+        const heads = { parts: (res) => { res.writeHead(200, { 'content-length': data.length, 'accept-ranges': 'bytes' }); res.end() }, 'no-head': (res) => { res.writeHead(503); res.end() }, 'no-ranges': (res) => { res.writeHead(200, { 'content-length': data.length }); res.end() } }
+        for (const [name, head] of Object.entries(heads)) {
+          cuts = 0
+          answer = flaky(head)
+          await get(name)
+          assert.ok(cuts > 12 && isWholeAt(name), name)
+        }
+        // A server that knows no parts starts from the beginning.
+        cuts = 0
+        answer = (req, res) => send(res, data, { cutAt: req.method !== 'HEAD' && cuts++ < 2 ? 5_000_000 : Infinity })
+        assert.equal((await get('again', { streams: 1, totalSize: 0 })).bytes, data.length)
+        assert.ok(isWholeAt('again'))
+        // Away for longer than a few tries, and a connection that dies without a word.
+        let back = Date.now() + 700
+        answer = (req, res, range) => {
+          if (req.method === 'HEAD') return heads.parts(res)
+          const { part, headers } = partOf(range)
+          if (Date.now() > back) return send(res, part, { status: 206, headers })
+          if (part.length % 2) return res.destroy()
+          res.writeHead(206, { ...headers, 'content-length': part.length })
+          res.write(part.subarray(0, 1000)) // and nothing more
+        }
+        await get('away', { patience: { retryMs: 5, silenceMs: 200, stallMs: 5000 } })
+        assert.ok(isWholeAt('away'))
+        // Links that have run out: the parts share one new link, and one that stays refused is not asked for on and on.
+        let links = 0
+        answer = (req, res, range) => {
+          if (req.method === 'HEAD') return heads.parts(res)
+          if (!req.url.endsWith('?new')) { res.writeHead(403); return res.end() }
+          const { part, headers } = partOf(range)
+          send(res, part, { status: 206, headers })
+        }
+        await get('links', { getUrl: async (isNew) => { if (isNew) links++; return isNew ? `${url}?new` : url } })
+        assert.deepEqual([links, isWholeAt('links')], [1, true])
+        await assert.rejects(get('refused', { getUrl: async () => url }), /403/)
+        // What is not the part asked for ends it at once, and nothing is left open.
+        for (const [name, wrong] of Object.entries({
+          'other-part': (res, range) => { const { part } = partOf(range); send(res, part, { status: 206, headers: { 'content-range': `bytes 0-${part.length - 1}/${data.length}` } }) },
+          'other-file': (res, range) => { const { part, headers } = partOf(range); send(res, part, { status: 206, headers: { 'content-range': headers['content-range'].replace(/\d+$/, '99') } }) },
+          gone: (res) => { res.writeHead(404); res.end() }
+        })) {
+          answer = (req, res, range) => {
+            if (req.method === 'HEAD') return heads.parts(res)
+            if (Number(range[1])) return wrong(res, range)
+            res.writeHead(206, { 'content-length': 1e6 })
+            res.write('x') // and it stays open
+          }
+          const from = Date.now()
+          await assert.rejects(get(name), /another part|404/)
+          assert.ok(Date.now() - from < 1000, name)
+          assert.equal(existsSync(join(dir, `${name}.shiru-tb.part`)), false)
+          for (let i = 0; i < 50 && atWork; i++) await new Promise((resolve) => setTimeout(resolve, 20))
+          assert.equal(atWork, 0, `${name}: the other parts are not left open`)
+        }
+        // Stopped by the viewer in the middle of a pause.
+        answer = (req, res) => { if (req.method === 'HEAD') return heads.parts(res); res.writeHead(503); res.end() }
+        const stop = new AbortController()
+        setTimeout(() => stop.abort(), 100)
+        const from = Date.now()
+        await assert.rejects(get('stopped', { signal: stop.signal, patience: { retryMs: 5000 } }), /abort/i)
+        assert.ok(Date.now() - from < 2000)
+      } finally {
+        host.closeAllConnections()
+        await new Promise((resolve) => host.close(resolve))
+      }
     }
     // A disk without room for the end of a file, whether it says so or just takes less: nothing is taken for finished.
     const probe = await open(join(dir, 'probe'), 'w')
@@ -434,7 +527,7 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
       assert.equal((await exact.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath, totalSize: listed, streams })).bytes, real.length)
     }
     const placeholder = new TorBoxClient({ apiKey: 'tb-secret-key-123456', fetchImpl: async (_url, init = {}) => new Response(init.method === 'HEAD' ? null : 'try again later', { headers: { 'content-length': '15', 'accept-ranges': 'bytes' } }) })
-    await assert.rejects(placeholder.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, 'cut.mkv'), totalSize: 1_400_000, streams: 8 }), /ended early/)
+    await assert.rejects(placeholder.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, 'cut.mkv'), totalSize: 1_400_000, streams: 8 }), /15 bytes for a file of/)
     assert.equal(existsSync(join(dir, 'cut.mkv')), false, 'half a film is not a film')
     const get = (path) => client.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: path, streams: 1 })
     const first = get(destPath).then(() => 'written', (err) => err.message)
