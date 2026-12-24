@@ -583,7 +583,10 @@ export function createEmbeddedLocalIndexServer (opts) {
     return { json, gz: zlib.gzipSync(Buffer.from(json, 'utf8')), builtAt: new Date(Date.parse(String(payload?.builtAt || '')) || nowFn()).toISOString(), kept: true }
   }
 
-  /** The resolution a list is sorted for. One that does not say is for 1080p, or for whoever did not ask for any. */
+  /**
+   * The resolution a list is sorted for. One that does not say is for 1080p, or for whoever did not ask for any. A saved list says so in
+   * `savedFor`: its own `resolution` is what the sorting found ({ relaxed, matched, wanted }) and belongs to the release window.
+   */
   const resolutionOf = (value) => String(value || '').replace(/p$/i, '').trim() || '1080'
 
   /** Counts how often everything was cleared: an answer to a question from before is not saved any more. */
@@ -605,9 +608,9 @@ export function createEmbeddedLocalIndexServer (opts) {
       // One without a date says nothing about its age: it only takes the place of another such, and any list takes its place.
       const isNewer = !list.undated && (!theirs || Date.parse(own.builtAt) > Math.min(theirs, nowFn()))
       if (isNewer && countReleases(list) >= countReleases(payload)) {
-        if (resolutionOf(list.resolution) === wanted) return { ...own, kept: true }
+        if (resolutionOf(list.savedFor) === wanted) return { ...own, kept: true }
       }
-      if (wanted !== '1080' && resolutionOf(list.resolution) === '1080') return unsaved(id, ep, payload)
+      if (wanted !== '1080' && resolutionOf(list.savedFor) === '1080') return unsaved(id, ep, payload)
     }
     return writeCached(id, ep, payload, { fromUpstream: true, resolution })
   }
@@ -624,7 +627,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       episode: ep,
       builtAt: new Date(upstreamBuiltMs > 0 ? Math.min(upstreamBuiltMs, nowFn()) : nowFn()).toISOString(),
       ...(fromUpstream && !(upstreamBuiltMs > 0) ? { undated: true } : {}),
-      ...(resolutionOf(resolution) !== '1080' ? { resolution: resolutionOf(resolution) } : {})
+      savedFor: resolutionOf(resolution) !== '1080' ? resolutionOf(resolution) : undefined
     }
     const json = JSON.stringify(wrapped)
     const gz = zlib.gzipSync(Buffer.from(json, 'utf8'))
@@ -722,7 +725,13 @@ export function createEmbeddedLocalIndexServer (opts) {
         onPartial: (list) => notify('partial', list)
       })
       if (!payload || !payload.sections) return null
-      return asked === clearings ? writeCached(id, ep, payload, { resolution }) : unsaved(id, ep, payload)
+      if (asked !== clearings) return unsaved(id, ep, payload)
+      const own = resolutionOf(resolution) !== '1080' && fs.existsSync(rankFilePath(id, ep)) ? readCached(id, ep) : null
+      if (own && resolutionOf(JSON.parse(own.json).savedFor) === '1080') {
+        if (isEntryStale(own, m.status)) enqueue(id, ep, { media: m, fresh: true }) // the saved one gets its turn right after
+        return unsaved(id, ep, payload)
+      }
+      return writeCached(id, ep, payload, { resolution })
     })().finally(() => {
       inflight.delete(key)
       inflightSubs.delete(key)
@@ -1425,7 +1434,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           try {
             const raw = zlib.gunzipSync(fs.readFileSync(it.file)).toString('utf8')
             const payload = JSON.parse(raw)
-            if (!payload || !payload.sections || payload.resolution) continue // sorted for another resolution than everyone's
+            if (!payload || !payload.sections || payload.savedFor) continue // sorted for another resolution than everyone's
             lines.push(JSON.stringify({ type: 'ep', id: it.id, ep: it.ep, mtimeMs: it.mtimeMs, payload }))
           } catch {}
         }

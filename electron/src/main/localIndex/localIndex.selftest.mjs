@@ -895,7 +895,8 @@ async function withUpstream (reply, run, opts = {}) {
     fs.rmSync(tmp, { recursive: true, force: true })
   }
 }
-const listOf = (title, builtAt) => ({ builtAt, sections: { recommended: [{ hash: 'a'.repeat(40), title }], raw: [] } })
+// In the shape lists really have (SeedStore.getRankPayload, the extension's matcher): `resolution` is what the sorting found.
+const listOf = (title, builtAt) => ({ builtAt, sections: { recommended: [{ hash: 'a'.repeat(40), title }], unconfirmed: [], usenet: [], private: [], foreign: [], possible: [], unseeded: [], raw: [] }, autoplay: null, hiddenRevisions: 0, resolution: { relaxed: false, matched: 1, wanted: '1080' } })
 const epLine = (ep, mtimeMs, builtAt = new Date(mtimeMs).toISOString()) => JSON.stringify({ type: 'ep', id: 7, ep, mtimeMs, payload: listOf(`ep ${ep}`, builtAt) })
 const doneLine = (nextSince, hasMore) => JSON.stringify({ type: 'done', nextSince, hasMore })
 const sinceOf = (url) => Number(new URL(url, 'http://x').searchParams.get('since'))
@@ -1166,6 +1167,36 @@ await check('a list for another resolution never takes the place of the one for 
     const passedOn = await (await fetch(`${base}/sync/delta.ndjson?since=0`)).text()
     assert.ok(passedOn.includes('server 1080') && !passedOn.includes('server 720'))
   })
+})
+
+await check('nor does one built here, and what the sorting found stays in the list', async () => {
+  let built = 0
+  await withUpstream(() => {}, async ({ srv, base }) => {
+    srv.writeCached(7, 1, listOf('old 1080', new Date(Date.now() - 5 * 86400_000).toISOString()), { fromUpstream: true })
+    const ask = (resolution) => fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1, mediaStatus: 'RELEASING', prefs: { resolution } }) }).then((res) => res.text())
+    assert.ok((await ask('720')).includes('built 720'))
+    for (let i = 0; i < 100 && built < 2; i++) await new Promise((r) => setTimeout(r, 10))
+    const saved = JSON.parse(srv.readCached(7, 1).json)
+    assert.equal(saved.sections.recommended[0].title, 'built 1080', 'the saved list is renewed as well')
+    assert.deepEqual(saved.resolution, { relaxed: false, matched: 1, wanted: '1080' })
+    srv.purgeData()
+    await ask('720')
+    assert.deepEqual(JSON.parse(srv.readCached(7, 1).json).resolution, { relaxed: false, matched: 1, wanted: '1080' }, 'also in one saved for another resolution')
+  }, { upstreamUrl: '', resolveMedia: async (id) => ({ id, status: 'RELEASING' }), buildMiss: async ({ resolution }) => { built++; return listOf(`built ${resolution}`) } })
+})
+
+await check('lists travel from one device to the next', async () => {
+  const from = { srv: null }
+  await withUpstream(() => {}, async ({ srv, base }) => {
+    from.srv = srv
+    for (const ep of [1, 2, 3]) srv.writeCached(7, ep, listOf(`ep ${ep}`))
+    await withUpstream(() => {}, async ({ srv: other }) => {
+      other.setUpstreamUrl(base)
+      const sync = await other.syncDelta()
+      assert.deepEqual([sync.ok, sync.synced], [true, 3])
+      assert.deepEqual(JSON.parse(other.readCached(7, 2).json).resolution, { relaxed: false, matched: 1, wanted: '1080' })
+    })
+  }, { upstreamUrl: '' })
 })
 
 await check('a download that takes too long is a failure, one that was cancelled is none', async () => {
