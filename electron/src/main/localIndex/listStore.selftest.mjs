@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import zlib from 'node:zlib'
 import { createListStore, isList, countReleases, resolutionOf, ANY } from './listStore.js'
 
 const MINUTE = 60_000
@@ -16,7 +17,8 @@ const titleOf = (entry) => JSON.parse(entry.json).sections.recommended[0]?.title
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-list-store-'))
 let number = 0
 function make ({ snapshot = null, memoryMb = undefined } = {}) {
-  const o = { now: Date.now(), logs: [], dir: path.join(tmp, String(number++)) }
+  // Some time ago: a list is never younger than its file, and that has the real time.
+  const o = { now: Date.now() - 60 * 24 * 60 * MINUTE, logs: [], dir: path.join(tmp, String(number++)) }
   o.open = () => createListStore({ dataDir: o.dir, seedStore: { ready: !!snapshot, getRankPayload: () => snapshot }, nowFn: () => o.now, getTrackers: () => [], log: (...args) => o.logs.push(args.join(' ')), memoryMb })
   o.store = o.open()
   return o
@@ -63,7 +65,7 @@ try {
       'an older one does not': [[0, 'server', 'ABC', 0, 'ABC'], [1, 'server', 'AB', 5, 'ABC']],
       'nor when it is longer': [[0, 'server', 'AB', 0, 'AB'], [1, 'server', 'ABCD', 5, 'AB']],
       'what the server has as well stays when a look here finds less': [[0, 'here', 'ABx', 0, 'ABx'], [1, 'server', 'A', 5, 'ABx'], [1, 'here', 'n', 0, 'nABx']],
-      'what is found here is added to it': [[0, 'server', 'ABCD', 0, 'ABCD'], [5, 'here', 'AnD', 0, 'AnBCD'], [1, 'here', 'ma', 0, 'mAnBCD'], [1, 'here', 'C', 0, 'mAnBCD']],
+      'what is found here is added to it': [[0, 'server', 'ABCD', 0, 'ABCD'], [5, 'here', 'AnD', 0, 'AnBCD'], [1, 'here', 'ma', 0, 'manBCD'], [1, 'here', 'C', 0, 'manBCD']],
       'also when there is as much or more of it': [[0, 'server', 'ABC', 0, 'ABC'], [1, 'here', 'xy', 0, 'xyABC'], [0, 'server', 'ABC', 0, 'xyABC'], [1, 'here', 'xyzwvu', 0, 'xyABCzwvu']],
       'and stays when the server is back with an older, longer list': [[0, 'here', 'nx', 0, 'nx'], [1, 'server', 'ABCx', 2, 'nABCx']],
       'or a shorter one': [[0, 'here', 'nx', 0, 'nx'], [1, 'server', 'A', 2, 'Anx']],
@@ -91,11 +93,30 @@ try {
     o.store.keepBuilt(7, 1, of('n'))
     assert.equal(JSON.parse(o.store.read(7, 1).json).undated, undefined)
     assert.equal(o.store.keepNewer(7, 1, of('AB', new Date(o.now - 5 * HOUR).toISOString())).kept, true)
+    // Of a release both have, the later look knows better.
+    const fresh = make()
+    const shared = (seeders, extra, builtAt) => ({ builtAt, sections: { recommended: [{ hash: 'A', seeders }, ...extra] } })
+    const seedersOf = () => JSON.parse(fresh.store.read(7, 1).json).sections.recommended.find((one) => one.hash === 'A').seeders
+    fresh.store.keepNewer(7, 1, shared(5, [{ hash: 'B' }, { hash: 'C' }], new Date(fresh.now - HOUR).toISOString()))
+    for (const [seeders, extra] of [[900, [{ hash: 'n' }]], [800, []]]) {
+      fresh.now += HOUR
+      fresh.store.keepBuilt(7, 1, shared(seeders, extra))
+      assert.equal(seedersOf(), seeders)
+    }
+    fresh.store.keepNewer(7, 1, shared(7, [], new Date(fresh.now - HOUR / 2).toISOString()))
+    assert.equal(seedersOf(), 800, 'what was found here half an hour later')
+    fresh.now += HOUR
+    fresh.store.keepNewer(7, 1, shared(9, [], new Date(fresh.now).toISOString()))
+    assert.equal(seedersOf(), 9)
     // Nothing new: nothing is written, but it was looked for.
     const { builtAt } = o.store.read(7, 1)
     o.now += HOUR
     o.store.keepBuilt(7, 1, of('B'))
     assert.deepEqual([o.store.read(7, 1).builtAt, o.store.sinceLookedFor(7, 1)], [builtAt, 0])
+  }
+  const readOwn = (o, ep, resolution) => {
+    const wanted = resolutionOf(resolution)
+    try { return zlib.gunzipSync(fs.readFileSync(path.join(o.dir, 'anilist', '7', `${ep}.rank.${wanted === '1080' ? '' : `${wanted}.`}json.gz`))).toString() } catch { return '' }
   }
   { // whatever comes in whatever order: nothing twice, and nothing lost of what the server found last or this device since it knows the server's
     const HOUR = 60 * MINUTE
@@ -103,7 +124,8 @@ try {
     const random = (below) => (seed = (seed * 48271) % 2147483647) % below
     const o = make()
     o.now -= 20 * 24 * HOUR
-    for (let ep = 1; ep <= 250; ep++) {
+    for (let ep = 1; ep <= 400; ep++) {
+      const resolution = ['', '1080', '720', ANY][ep % 4]
       const steps = []
       let here = new Set()
       let server = null
@@ -112,17 +134,20 @@ try {
         const hashes = [...new Set(Array.from({ length: random(6) }, () => 'abcdefgh'[random(8)]))]
         const found = (builtAt) => ({ builtAt, sections: { recommended: hashes.map((hash) => ({ hash })), raw: [] } })
         if (random(2)) {
-          o.store.keepBuilt(7, ep, found())
+          o.store.keepBuilt(7, ep, found(), { resolution })
           if (!server && hashes.length) here = new Set()
           for (const hash of hashes) here.add(hash)
           steps.push(`here ${hashes.join('')}`)
         } else if (hashes.length) {
           const built = o.now - random(12) * HOUR - random(3000) * 1000
-          o.store.keepNewer(7, ep, found(new Date(built).toISOString()))
+          o.store.keepNewer(7, ep, found(new Date(built).toISOString()), { resolution })
           if (!server || built > server.built) server = { built, hashes }
           steps.push(`server ${hashes.join('')} ${Math.round((o.now - built) / MINUTE)} min ago`)
         }
-        const saved = JSON.parse(o.store.read(7, ep)?.json || '{"sections":{"recommended":[]}}').sections.recommended.map((one) => one.hash)
+        // A longer usual list can stand in for this one meanwhile.
+        if (ep % 3 === 0) o.store.write(7, ep, { sections: { recommended: Array.from({ length: 9 }, (_, i) => ({ hash: `usual ${i}` })) } }, { resolution: ep % 4 > 1 ? '' : '480' })
+        o.store.forget()
+        const saved = JSON.parse(readOwn(o, ep, resolution) || '{"sections":{"recommended":[]}}').sections.recommended.map((one) => one.hash)
         assert.equal(new Set(saved).size, saved.length, steps.join(', '))
         if (server) for (const hash of [...server.hashes, ...here]) assert.ok(saved.includes(hash), `${hash} of ${steps.join(', ')} is not in ${saved.join('')}`)
       }

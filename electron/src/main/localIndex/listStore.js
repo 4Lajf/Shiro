@@ -27,12 +27,14 @@ const identityOf = (release) => String(release.hash || release.key || release.li
 const identitiesIn = (list) => new Set(Object.values(list.sections || {}).flatMap((releases) => (Array.isArray(releases) ? releases : [])).map(identityOf))
 
 /**
- * One list with the releases only the other has put in: each behind the one it stands behind there, or first. Null when it has none.
+ * One list with the releases only the other has put in: each behind the one it stands behind there, or first.
  * @param {any} list
  * @param {any} other
- * @param {(identity: string) => boolean} [isWanted] which of the other's count
+ * @param {{ isWanted?: (identity: string) => boolean, isLater?: boolean }} [o] `isWanted`: which of the other's count. `isLater`: the
+ *   other was built later, so of a release both have it knows better how many share it.
+ * @returns {{ joined: any, hasNew: boolean }}
  */
-function withNewReleases (list, other, isWanted = () => true) {
+function join (list, other, { isWanted = () => true, isLater = false } = {}) {
   const known = identitiesIn(list)
   const sections = { ...list.sections }
   let hasNew = false
@@ -43,15 +45,17 @@ function withNewReleases (list, other, isWanted = () => true) {
     for (const release of releases) {
       const identity = identityOf(release)
       const stands = merged.findIndex((one) => identityOf(one) === identity)
-      if (stands !== -1) at = stands + 1
-      else if (!known.has(identity) && isWanted(identity)) {
+      if (stands !== -1) {
+        at = stands + 1
+        if (isLater) merged[stands] = release
+      } else if (!known.has(identity) && isWanted(identity)) {
         merged.splice(at++, 0, release)
         if (name !== 'raw') hasNew = true
       }
     }
     sections[name] = merged
   }
-  return hasNew ? { ...list, sections } : null
+  return { joined: { ...list, sections }, hasNew }
 }
 
 /**
@@ -75,19 +79,28 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
   const stats = { cachedFiles: 0, builtCount: 0, memHits: 0, diskHits: 0, seedHits: 0, misses: 0 }
   let turn = 0
 
-  const sizeOf = (entry) => (entry ? entry.json.length + entry.gz.length : 0)
+  /** @type {Map<Entry, number>} under how many keys each is: the usual list is under two, and takes its room once */
+  const keysOf = new Map()
+  const sizeOf = (entry) => entry.json.length + entry.gz.length
   function forgetOne (key) {
-    memBytes -= sizeOf(mem.get(key))
+    const entry = mem.get(key)
+    if (!entry) return
     mem.delete(key)
+    const others = (keysOf.get(entry) || 1) - 1
+    if (others) return keysOf.set(entry, others)
+    keysOf.delete(entry)
+    memBytes -= sizeOf(entry)
   }
   function remember (key, entry) {
     forgetOne(key)
     mem.set(key, entry)
-    memBytes += sizeOf(entry)
+    if (!keysOf.has(entry)) memBytes += sizeOf(entry)
+    keysOf.set(entry, (keysOf.get(entry) || 0) + 1)
     while (mem.size > 1 && (mem.size > MAX_IN_MEMORY || memBytes > memoryMb * 1e6)) forgetOne(mem.keys().next().value)
   }
   function forgetAll () {
     mem.clear()
+    keysOf.clear()
     memBytes = 0
   }
 
@@ -258,13 +271,13 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
       const isNewer = !list.undated && (!theirs || Date.parse(list.serverBuiltAt || own.builtAt) > Math.min(theirs, nowFn()))
       if (isNewer && list.serverBuiltAt) return { ...own, kept: true }
       if (isNewer && countReleases(list) >= countReleases(payload)) {
-        const both = withNewReleases(list, payload)
+        const { joined, hasNew } = join(list, payload)
         // Also when it has nothing new, the server has it as well: a later look here that finds less does not take that away.
-        const saved = save(id, ep, { ...(both || list), builtAt: own.builtAt }, { fromUpstream: true, resolution, serverBuiltAt: payload.builtAt || own.builtAt, ...here })
-        return both ? saved : { ...saved, kept: true }
+        const saved = save(id, ep, { ...joined, builtAt: own.builtAt }, { fromUpstream: true, resolution, serverBuiltAt: payload.builtAt || own.builtAt, ...here })
+        return hasNew ? saved : { ...saved, kept: true }
       }
-      const both = here && withNewReleases(payload, list, (identity) => here.foundHere.includes(identity))
-      return save(id, ep, both || payload, { fromUpstream: true, resolution, ...here })
+      const joined = here ? join(payload, list, { isWanted: (identity) => here.foundHere.includes(identity), isLater: Date.parse(here.foundHereAt) > theirs }).joined : payload
+      return save(id, ep, joined, { fromUpstream: true, resolution, ...here })
     },
 
     /**
@@ -275,18 +288,22 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
     keepBuilt (id, ep, payload, { resolution = '', asked = turn } = {}) {
       if (asked !== turn) return unsaved(id, ep, payload)
       const found = countReleases(payload)
-      let have = read(id, ep, resolution)
-      const list = have && !(have.outdated && found) ? JSON.parse(have.json) : null
-      const hasServers = !!list && nowFn() - Date.parse(list.serverBuiltAt || '') < TRUST_SERVER_MS
-      if (found && !hasServers) return writeOrGive(id, ep, payload, { resolution })
-      if (!found && (!list || !countReleases(list))) return writeOrGive(id, ep, payload, { resolution })
+      let have = null
       if (found) {
+        // The one of this very resolution: another list can stand in for it, but takes no part in this.
+        const own = readFile(fileOf(id, ep, resolution))
+        const list = own && JSON.parse(own.json)
+        if (!list || !(nowFn() - Date.parse(list.serverBuiltAt || '') < TRUST_SERVER_MS)) return writeOrGive(id, ep, payload, { resolution })
         const foundHere = [...new Set([...(foundHereIn(list)?.foundHere || []), ...identitiesIn(payload)])]
         const o = { resolution, serverBuiltAt: list.serverBuiltAt, foundHere, foundHereAt: new Date(nowFn()).toISOString() }
-        const both = countReleases(list) > found ? withNewReleases(list, payload) : withNewReleases(payload, list) || payload
-        if (both) return writeOrGive(id, ep, both, o)
+        if (countReleases(list) <= found) return writeOrGive(id, ep, join(payload, list).joined, o)
+        const { joined, hasNew } = join(list, payload, { isLater: true })
+        if (hasNew) return writeOrGive(id, ep, joined, o)
         // Nothing new, but this device has found these as well: they stay should the server drop them. The list is as old as it was.
-        have = writeOrGive(id, ep, { ...list, builtAt: have.builtAt }, { ...o, fromUpstream: true })
+        have = writeOrGive(id, ep, { ...joined, builtAt: own.builtAt }, { ...o, fromUpstream: true })
+      } else {
+        have = read(id, ep, resolution)
+        if (!have || isEmpty(have)) return writeOrGive(id, ep, payload, { resolution })
       }
       have.triedAt = nowFn()
       const key = `${id}:${ep}:${resolutionOf(resolution)}`
