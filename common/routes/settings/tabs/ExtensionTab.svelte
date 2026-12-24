@@ -58,7 +58,7 @@
   import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
   import { isAuthorized } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
-  import { addressHost, hasKeyInAddress, shownApart } from '@/modules/urlSecrets.js'
+  import { addressHost, hasKeyInAddress, shownApart, shownHost } from '@/modules/urlSecrets.js'
   import { privateField } from '@/modules/privateField.js'
   import { localIndexStatus, localIndexProgress, openExtensionSetup, retryLocalIndexDownload, usesPairedIndex } from '@/modules/extensions/localIndex.js'
   import { updatingExtensionCount } from '@/modules/extensions/extensionQuestions.js'
@@ -374,7 +374,7 @@
                       {/if}
                       <span class='local-index-text'>
                         {#if usingCustomServer}
-                          <span class='local-index-primary'>Search index</span> · external{addressHost(configuredIdxUrl) ? ` (${addressHost(configuredIdxUrl)})` : ''}
+                          <span class='local-index-primary'>Search index</span> · external{addressHost(configuredIdxUrl) ? ` (${shownHost(addressHost(configuredIdxUrl))})` : ''}
                         {:else if liRefused}
                           <span class='local-index-primary'>Search index</span> · {li.upstream.host} does not accept this address
                         {:else if liBehind}

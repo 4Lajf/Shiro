@@ -13,6 +13,7 @@ import crypto from 'node:crypto'
 import { Readable } from 'node:stream'
 import { assertPublicHttpUrl } from '../extensionFetch.js'
 import { HEX40_CI as HEX40 } from '../../../../common/modules/lib/hash.js'
+import { shownHost } from '../../../../common/modules/urlSecrets.js'
 
 const ANSWERS_REL = 'live/serve/live/episode-answers.jsonl'
 const BLOCKS_FILE = 'answers.blocks.zst'
@@ -803,7 +804,7 @@ export async function importSeed ({
   }
 
   const t0 = Date.now()
-  log(`downloading seed from ${new URL(safeSeedUrl).host} ...`) // its path can hold a key
+  log(`downloading seed from ${shownHost(new URL(safeSeedUrl).host)} ...`) // its path can hold a key
   const res = await fetchSeedChecked(safeSeedUrl, { signal: combineSignal(1800_000) }, fetchImpl)
   if (!res.ok || !res.body) throw new Error(`Index download failed: HTTP ${res.status}`)
 

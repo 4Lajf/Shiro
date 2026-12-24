@@ -656,6 +656,12 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.deepEqual([missingOn(onPc, { extensionKey: 'finder', remoteIndexUrl: 'https://idx.example/my-secret-key' }), missingOn(onPc, { extensionKey: 'finder' }), missingOn(onPc, { extensionKey: 'other', remoteIndexUrl: 'https://idx.example/x' }), missingOn({}, null), missingOn(onTv, null)], [[], ['finder'], ['finder'], ['finder'], []])
   const withBoth = makeBackup({ extensionsNew: { finder: { settings: { indexUrl: 'https://idx.example/my-secret-key', apiKey: 'PLAIN' } } } })
   assert.deepEqual(missingKeys(keepLocalSecrets(withBoth, onPc), withBoth.keysLeftOut, null, { extensionKey: 'finder', remoteIndexUrl: 'https://idx.example/x' }).extensions, ['finder'], 'its other key is still missing')
+  // An address of several parts goes as a whole, whichever of them looks like a key, and that one also by itself.
+  for (const address of ['https://idx.example/k9x2m4p8q1/private-slug', 'https://idx.example/my-room/k7x2m4p8q3', 'https://e5m2gj0k99jqqegz.idx.example/other-room/k8x2m4p8q5']) {
+    rememberPrivate(privateAddressTexts(address))
+    const clean = hideTokens(`GET ${address} and ${address}/file, then ${address.split('/').find((part) => /^k\dx/.test(part))}`)
+    assert.equal(/private-slug|-room|x2m4p8|e5m2gj/.test(clean), false, clean)
+  }
   // A key without a digit beside its name, as a cookie has it.
   rememberPrivate(privateTexts({ extensionsNew: { finder: { settings: { cookie: 'uid=5; pass=QwErTyUiOpAsDfGhJkLzXcVb; lang=portuguese; kind=SubsPleaseReleases' } } } }))
   assert.equal(hideTokens('failed for QwErTyUiOpAsDfGhJkLzXcVb').includes('QwErTy'), false)

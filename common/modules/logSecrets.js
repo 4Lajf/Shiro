@@ -152,11 +152,12 @@ export function rememberPrivate (texts) {
 export function hideTokens (text) {
   if (typeof text !== 'string' || !text) return text
   let out = /** @type {string} */ (text)
-  if (patterns.keys) out = out.replace(patterns.keys, HIDDEN)
+  // Whole addresses before the keys in them: without its key an address is not known again, and the rest of it would stay.
   if (patterns.addresses.length) {
     const small = out.toLowerCase() // a look for the server's name first: there can be many
     for (const { name, find } of patterns.addresses) if (name.startsWith('[') || small.includes(name)) out = out.replace(find, HIDDEN)
   }
+  if (patterns.keys) out = out.replace(patterns.keys, HIDDEN)
   return /** @type {any} */ (hideByRules(out))
 }
 
