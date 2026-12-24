@@ -12,7 +12,7 @@ const PASSKEY = /(?<!(?::|%(?:25)*3A)\\?(?:\/|%(?:25)*2F)\\?)(\/|%(?:25)*2F)(?:[
 
 // The name and password before the server of an address (`https://name:password@host`), up to the last "@" before the path. As
 // with keys below, an encoded address ends them with an "@" encoded as many times as itself; in a plain one "%40" is part of them.
-const SCHEME = '(?:https?|wss?|ftp|udp)'
+const SCHEME = '(?<![\\w+.-])[a-z][\\w+.-]{1,15}'
 const SIGN_IN = new RegExp(`(${SCHEME}:(?:\\\\?/){2})[^/\\\\?#\\s"'<>]+@|(${SCHEME}%(?<deep>(?:25)*)3A(?:%\\k<deep>2F){2})(?:(?!%\\k<deep>(?:2F|3F))[^/&\\s"'<>])+%\\k<deep>40`, 'gi')
 
 /**
@@ -24,15 +24,16 @@ export function hideSignIn (text, put) {
 }
 
 // What the PC host gives out: the page to send files to the TV and the index address of a paired device.
-const HOST_KEY = /((?:\/|%(?:25)*2F)remote(?:\/|%(?:25)*2F)v1(?:\/|%(?:25)*2F)(?:drop|index)(?:\/|%(?:25)*2F))[A-Za-z0-9_-]{16,}/gi
+const HOST_KEY = /((?:\/|%(?:25)*2F)remote(?:\\?\/|%(?:25)*2F)v1(?:\\?\/|%(?:25)*2F)(?:drop|index)(?:\\?\/|%(?:25)*2F))[A-Za-z0-9_-]{16,}/gi
 
 /**
  * A key in the query of an address, whatever the site calls it (`apikey`, `authkey`, `torrent_pass`, `rsskey`, `access_token`),
  * also inside an encoded address.
  */
-const KEY_NAME = '(?:[\\w.-]{0,64}(?:passkey|passwd|password|token|secret|auth|code_verifier|(?:api|auth|rss|access|private|user|torrent|feed|session|download|client|app|security|site)[_.-]?key)|(?:[\\w.-]{0,64}[_.-])?(?:pass|key)|(?:[\\w.-]{0,64}[_.-])?(?:sig(?:nature)?|credential|passphrase|session|sid)|(?:(?:[\\w.-]{0,64}[_.-])?(?:auth|authorization|access|device|user|invite|login|verification|pair(?:ing)?)[_.-]?)?code)'
+const NAMED_KEY = '(?:api|auth|rss|access|private|user|torrent|feed|session|download|client|app|security|site)'
+const KEY_NAME = `(?:[\\w.-]{0,64}(?:passkey|passwd|password|token|secret|auth|code_verifier|${NAMED_KEY}[_.-]?key)|(?:[\\w.-]{0,64}[_.-])?(?:pass|key)|(?:[\\w.-]{0,64}[_.-])?(?:sig(?:nature)?|credential|passphrase|session|sid)|(?:(?:[\\w.-]{0,64}[_.-])?(?:auth|authorization|access|device|user|invite|login|verification|pair(?:ing)?)[_.-]?)?code)`
 // A plain value goes on to the next "&", with any "%26" in it. An encoded one ends at an "&" encoded as many times as itself.
-const QUERY_SECRET = new RegExp(`([?&]${KEY_NAME}(?:=|%3D))[^&#\\s"'<>]+|(%(?<deep>(?:25)*)(?:3F|26)${KEY_NAME}%\\k<deep>3D)(?:(?!%\\k<deep>26)[^&#\\s"'<>])+`, 'gi')
+const QUERY_SECRET = new RegExp(`([?&#]${KEY_NAME}(?:=|%3D))[^&#\\s"'<>]+|(%(?<deep>(?:25)*)(?:3F|26|23)${KEY_NAME}%\\k<deep>3D)(?:(?!%\\k<deep>26)[^&#\\s"'<>])+`, 'gi')
 
 // A site can call its key anything (Newznab feeds: `r=`), so a value that looks like one counts whatever its name, unless that name
 // says it is something to look for.
@@ -53,8 +54,10 @@ export function hideQueryKeys (text, put) {
  * only without any or when it changes all the time. A plain 40-digit hash is a public torrent id.
  */
 function looksLikeKey (segment) {
-  const turns = (segment.match(/[a-z](?=[A-Z\d])|[A-Z](?=\d)|\d(?=[A-Za-z])/g) || []).length
-  if (segment.length < 32) return /^(?=.*\d)(?=.*[a-z])[a-z\d]+$/i.test(segment) || (turns >= 6 && /[A-Z]/.test(segment))
+  const turnsIn = (text) => (text.match(/[a-z](?=[A-Z\d])|[A-Z](?=\d)|\d(?=[A-Za-z])/g) || []).length
+  const turns = turnsIn(segment)
+  // What a release name has of digits between letters says nothing: S03E05, 1080p, x265, 2nd, v2.
+  if (segment.length < 32) return /^(?=.*\d)(?=.*[a-z])[a-z\d]+$/i.test(segment) || (/[A-Z]/.test(segment) && turnsIn(segment.replace(/s\d{1,2}(?:e\d{1,4})?|\d{3,4}p|[xh]26[45]|\d+(?:st|nd|rd|th)|v\d/gi, '')) >= 3)
   if (/^[0-9a-f]{40}$/i.test(segment)) return false
   if (segment.split(/[-_]+/).some((run) => run.length >= 12 && /\d/.test(run) && /[a-z]/i.test(run))) return true
   return turns >= 4
@@ -69,7 +72,9 @@ export function hideUrlPathKeys (text, put = '(hidden)') {
 }
 
 /** The part of a field's name that says it holds a password or key: one list for the settings and the log. For use inside a RegExp. */
-export const SECRET_WORD = '(?:token|secret|passkey|passw|passphrase|torrent_pass|cookie|authorization|credential|(?:api|auth|rss)[-_]?key)'
+export const SECRET_WORD = '(?:token|secret|passkey|passw|passphrase|torrent_pass|pwd|cookie|authorization|credential|' + NAMED_KEY + '[-_]?key)'
+/** Names that say so only when they are the whole name. */
+export const SECRET_WHOLE_WORD = '(?:pass|auth|pin|x-(?:[\\w-]{0,40}-)?(?:auth|key))'
 
 /** @param {unknown} value */
 export function hasUrlPathKey (value) {

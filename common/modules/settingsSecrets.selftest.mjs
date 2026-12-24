@@ -188,7 +188,7 @@ assert.equal(hideSecrets({ indexUrl: 'https://index.example.org/short, https://i
 {
   // Loading this device's own backup changes nothing, whatever a private site calls the key.
   const own = {
-    rssFeedsNew: [['Private', 'https://t.example/feed?authkey=A1&t=search'], ['Other', 'https://t.example/feed?torrent_pass=B2'], ['Two', 'https://t.example/feed?torrent_pass=C3'], ['Newznab', 'https://n.example/rss?t=5070&r=E5e5E5e5E5e5E5e5E5e5E5e5E5e5E5e5'], ['Open', 'https://o.example/rss?q=key'], ['Mail', 'https://o.example?to=me@b.example']],
+    rssFeedsNew: [['Private', 'https://t.example/feed?authkey=A1&t=search'], ['Other', 'https://t.example/feed?torrent_pass=B2'], ['Two', 'https://t.example/feed?torrent_pass=C3'], ['Newznab', 'https://n.example/rss?t=5070&r=E5e5E5e5E5e5E5e5E5e5E5e5E5e5E5e5'], ['Part', 'https://t.example/feed#access_token=A1x'], ['Open', 'https://o.example/rss?q=key'], ['Mail', 'https://o.example?to=me@b.example']],
     trackers: ['https://t.example/announce?passkey=D4', 'udp://o.example:80/announce'], feed: 'https://t.example/one?rsskey=E5'
   }
   const backup = withoutSecrets(own)
@@ -200,7 +200,7 @@ assert.equal(hideSecrets({ indexUrl: 'https://index.example.org/short, https://i
   assert.equal(JSON.stringify(elsewhere.rssFeedsNew).includes('A1'), false, 'a key only goes back to its own address')
 }
 {
-  const own = { extensionsNew: { finder: { settings: { cookie: 'uid=1; pass=PLAIN', authorization: 'Bearer PLAIN', lang: 'pl' } } }, rssFeedsNew: [['Feed', 'https://o.example/rss?lang_code=pl&q=a']] }
+  const own = { extensionsNew: { finder: { settings: { cookie: 'uid=1; pass=PLAIN', authorization: 'Bearer PLAIN', pwd: 'PLAIN', auth: 'PLAIN', accessKey: 'PLAIN', privateKey: 'PLAIN', pin: 'PLAIN', lang: 'pl' } } }, rssFeedsNew: [['Feed', 'https://o.example/rss?lang_code=pl&q=a']] }
   assert.equal(/PLAIN/.test(JSON.stringify([hideSecrets(own), withoutSecrets(own)])), false)
   assert.deepEqual(withoutSecrets(own).rssFeedsNew, own.rssFeedsNew, 'an ordinary parameter stays')
   assert.deepEqual(keepLocalSecrets(withoutSecrets(own), own), own)

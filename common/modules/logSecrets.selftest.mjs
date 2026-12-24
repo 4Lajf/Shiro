@@ -222,6 +222,23 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
   const [oneOfMany, inMap] = hideTokensInMessage({ data: [many, { serverPasswords: new Map([['host', 'PLAIN']]), tokens: new Set(['PLAIN']) }] }).data
   assert.equal(oneOfMany.errors[0].message.includes(key), false)
   assert.equal(inspect(inMap).includes('PLAIN'), false)
+  for (const header of ['Authorization: OAuth oauth_consumer_key="PLAIN", oauth_token="PLAIN"', 'Authorization: AWS4-HMAC-SHA256 Credential=PLAIN, Signature=PLAIN', "Cookie: session=PLAIN; note='PLAIN'", '{"x-custom-auth": "pre\'PLAIN"}', '{"pwd":"PLAIN","accessKey":"PLAIN","privateKey":"PLAIN","auth":"PLAIN","pin":"PLAIN"}', 'socks5://me:PLAIN@proxy.example:1080', 'nntps://me:PLAIN@news.example']) {
+    const shown = hideTokens(`GET /\n${header}\nAccept: kept`)
+    assert.ok(!shown.includes('PLAIN') && shown.endsWith('\nAccept: kept'), shown)
+  }
+  class Session { constructor () { this.token = 'PLAIN'; this.at = { url: address }; this.name = 'kept' } }
+  const [ofClass, asked] = hideTokensInMessage({ data: [new Session(), new Request('https://a.example/', { headers: { authorization: 'Basic PLAIN' } })] }).data
+  assert.ok(ofClass instanceof Session && ofClass.name === 'kept' && !inspect([ofClass, asked], { depth: 9 }).match(/PLAIN|k3Yq8Z/))
+  const bytes = new Uint8Array(3)
+  assert.equal(hideTokensInMessage({ data: [bytes] }).data[0], bytes)
+  // The saved log is one long text: a list that does not close takes its own entry with it, not the rest of the file.
+  const saved = hideTokens('[2026-12-24 01:00:00] {"tokens":["PLAIN\n[2026-12-24 01:00:01] kept\n[2026-12-24 01:00:02] tokens: [it\'s PLAIN]\n[2026-12-24 01:00:03] missing token:\n[2026-12-24 01:00:04] kept')
+  assert.ok(!saved.includes('PLAIN') && saved.match(/kept/g).length === 2 && saved.match(/\[2026/g).length === 5, saved)
+  for (const text of [inspect({ serverPasswords: new Map([['host', 'PLAIN']]), tokens: new Set(['PLAIN']), a: 'kept' }), JSON.stringify({ headers: { 'X-Custom-Key': 'aa"PLAIN', Accept: 'kept' } }), 'x-custom-key=PLAIN&foo=bar\nkept', 'https://t.example/feed#access_token=PLAIN and kept', JSON.stringify(JSON.stringify({ apiKey: 'PLAIN\\', next: 'kept' })), JSON.stringify({ apiKey: 'PLAIN\\', next: 'kept' })]) {
+    const shown = hideTokens(text)
+    assert.ok(!shown.includes('PLAIN') && shown.includes('kept'), shown)
+  }
+  assert.equal(hideTokens(JSON.stringify(JSON.stringify({ apiKey: 'PLAIN\\', next: 'kept' }))), JSON.stringify(JSON.stringify({ apiKey: '(hidden)', next: 'kept' })), 'the field after it stays whole')
   // Brackets and quotes inside the passwords of a list, lists in lists, and one that was cut.
   const listed = { a: 'kept', serverPasswords: { one: 'x}PLAIN', two: ['{PLAIN', ']"PLAIN\\'], three: { deep: "it's PLAIN" } }, z: 'kept' }
   for (const text of [JSON.stringify(listed), JSON.stringify(JSON.stringify(listed)), JSON.stringify(JSON.stringify(JSON.stringify(listed))), inspect(listed, { depth: 5 })]) {
@@ -255,9 +272,10 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
   for (let i = 0; i < 2000; i++) {
     const made = createHash('sha256').update(`drop ${i}`).digest().subarray(0, 18).toString('base64url')
     assert.equal(hideTokens(`http://192.168.1.5:8789/remote/v1/drop/${made}/send`).includes(made), false, made)
+    assert.equal(hideTokens(`http:\\/\\/192.168.1.5:8789\\/remote\\/v1\\/drop\\/${made}`).includes(made), false, made)
     if (hideTokens(`https://hooks.example.org/${made}`).includes(made)) short++
   }
-  assert.ok(short <= 100, `${short} of 2000 short keys were shown`)
+  assert.ok(short <= 10, `${short} of 2000 short keys were shown`)
   assert.equal(hideTokens('https://a.example/Re-Zero-S03E05-1080p-x265'), 'https://a.example/Re-Zero-S03E05-1080p-x265') // the same 20000 every run
   for (const line of [
     'https://myanimelist.net/anime/52991/Sousou_no_Frieren_Beyond_Journeys_End_2nd_Season',

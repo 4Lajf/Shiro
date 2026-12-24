@@ -6,7 +6,7 @@
  * line on its way into the log file passes `hideTokens`; and so does the text "Save Log" writes, which also cleans lines an older
  * version already wrote. Passwords and keys kept in the settings are handled by settingsSecrets.js. Pure.
  */
-import { hideUrlPathKeys, hideQueryKeys, hideSignIn, SECRET_WORD } from './urlSecrets.js'
+import { hideUrlPathKeys, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD } from './urlSecrets.js'
 
 /**
  * What a log line may say about a token: whether one is there and how long it is. Never any part of it.
@@ -17,12 +17,10 @@ export function tokenNote (token) {
 }
 
 const HIDDEN = '(hidden)'
-const SECRET_FIELD_KEY_RX = /^(?:pass|password|passwd|passkey|secret|token|apikey|api_key|access_token|refresh_token|id_token|code_verifier|client_secret)$/i
-const SECRET_FIELD_SUBSTR_RX = new RegExp(SECRET_WORD, 'i')
 // Names are looked at up to a length, or a long line of the same word would take the app minutes.
-const SECRET_FIELD = `(?:["'](?=[A-Za-z0-9_-]{0,64}(?:${SECRET_WORD}|pass["']))[A-Za-z0-9_-]{1,128}["']|(?<![A-Za-z0-9_-])(?:[A-Za-z0-9_-]{0,64}${SECRET_WORD}[A-Za-z0-9_-]{0,64}|pass))`
-const SECRET_HEADER_RX = /^x-[\w-]{0,40}(?:key|token|auth)$/i
-const isSecretLogKey = (key) => typeof key === 'string' && (SECRET_FIELD_KEY_RX.test(key) || SECRET_FIELD_SUBSTR_RX.test(key) || SECRET_HEADER_RX.test(key))
+const SECRET_NAME = `(?:[\\w-]{0,64}${SECRET_WORD}[\\w-]{0,64}|${SECRET_WHOLE_WORD})`
+const SECRET_NAME_RX = new RegExp(`${SECRET_WORD}|^${SECRET_WHOLE_WORD}$`, 'i')
+const isSecretLogKey = (key) => typeof key === 'string' && SECRET_NAME_RX.test(key)
 
 const RULES = [
   // The two lines older versions wrote, whatever the tokens looked like.
@@ -36,56 +34,64 @@ const RULES = [
   [/\bwol-[0-9a-f]{32,}\b/gi, HIDDEN],
   // The addresses in a magnet link (trackers, web seeds, sources): percent-encoded, any of them can carry the viewer's own key.
   [/([?&](?:tr|ws|as|xs)(?:\.\d+)?=)[^&\s"'<>\\]+/gi, `$1${HIDDEN}`],
-  // A token, key or password written as name=value or "name":"value" / name: 'value' (JSON or util.inspect).
+  // A token, key or password written as name=value. ("name": "value" is read by hideFields.)
   [/(?<![\w-])([\w-]{0,64}(?:token|secret|passkey|passphrase|[_-]pass|(?:api|auth|rss)[-_]?key|code_verifier|password|passwd)|pass)=[^&\s"'<>]+/gi, `$1=${HIDDEN}`],
   // The same percent-encoded: such a value ends at an "&" or "#" encoded as many times as its "=".
   [/(?<![\w-])([\w-]{0,64}(?:token|secret|passkey|passphrase|torrent_pass|(?:api|auth|rss)[-_]?key|code_verifier|password|passwd)%((?:25)*)3D)(?:(?!%\2(?:26|23))[^&\s"'<>])+/gi, `$1${HIDDEN}`],
-  [new RegExp(`(${SECRET_FIELD}\\s*:\\s*")(?!\\[redacted\\])(?:[^"\\\\]|\\\\(?:[^]|$))*("|$)`, 'gi'), `$1${HIDDEN}$2`],
-  [new RegExp(`(${SECRET_FIELD}\\s*:\\s*')(?!\\[redacted\\])(?:[^'\\\\]|\\\\(?:[^]|$))*('|$)`, 'gi'), `$1${HIDDEN}$2`],
-  // The same inside a JSON text that is itself a value: {\"apiKey\":\"...\"}.
-  [new RegExp(`((?<!\\\\)(\\\\{1,16})["'](?:[\\w-]{0,64}${SECRET_WORD}[\\w-]{0,64}|pass|x-(?:[\\w-]{0,40}-)?(?:auth|key))\\2["']\\s*:\\s*\\2["'])(?:(?!(?<!\\\\)\\2["']).)+`, 'gi'), `$1${HIDDEN}`],
-  // Request headers that sign in.
-  [/\b((?:proxy-)?authorization["']?\s*[:=]\s*["']?)(?!\[redacted\])(?:digest\s[^\r\n]*|[A-Za-z][\w-]{0,30} +[^\s"',}]+|[^\s"',}]+)/gi, `$1${HIDDEN}`],
-  [/\b((?:set-)?cookie["']?\s*:\s*["']?|x-[\w-]{0,40}(?:key|token|auth)["']?\s*:\s*["']?)[^\r\n"'}]+/gi, `$1${HIDDEN}`],
+  // Request headers that sign in, as they stand in a request: up to the end of the line. (In quotes they are fields like those above.)
+  [/(?<![\w-])((?:(?:proxy-)?authorization|(?:set-)?cookie|x-[\w-]{0,40}(?:key|token|auth))[^\S\r\n]*[:=][^\S\r\n]*)(?!["'\\{[]|\(hidden\))[^\s][^\r\n]*/gi, `$1${HIDDEN}`],
   [/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g, `$1${HIDDEN}`],
   [/\b(bearer\s+)(?=[\w.~+/=-]*\d)[\w.~+/=-]{16,}/gi, `$1${HIDDEN}`]
 ]
 
-const LIST_START = new RegExp(`(?<![\\w-])[\\w-]{0,64}${SECRET_WORD}[\\w-]{0,64}\\\\{0,16}["']?\\s*:\\s*(?=[{[])`, 'gi')
+// A field named like a secret, up to the quote or bracket that opens its value: in JSON, in JSON inside JSON (backslashes before its
+// quotes) and in what util.inspect prints (`Map(1) {`).
+const FIELD_START = new RegExp(`(?<![\\w-])${SECRET_NAME}(?![\\w-])\\\\{0,16}["']?\\s*:(?:\\s*(\\\\{0,16})(["'])|[^\\S\\r\\n]*(?:[A-Z]\\w{0,40}(?:\\(\\d{1,9}\\))? ?)?(?=[{[]))`, 'gi')
+const NEXT_ENTRY = /\r?\n(?=\[?\d{4}-\d\d-\d\d)/g
 
 /**
- * Where the list that opens at `from` closes. Brackets inside its texts do not count, in JSON, in JSON inside JSON (its quotes have
- * backslashes before them) and in what util.inspect prints. One that never closes goes on to the end.
+ * Where a value ends that starts at `from`: a text at its closing quote, a list behind its last bracket. Quotes that belong to the
+ * text have more backslashes before them than the one that opened it, and brackets inside texts do not count. A value that never
+ * ends goes on to the next line that starts with a date (the next entry of a saved log), or to the end.
  * @param {string} text
  * @param {number} from
+ * @param {string} quote the sign the text was opened with, empty for a list
+ * @param {number} level how many backslashes stood before it
  */
-function endOfList (text, from) {
+function endOfValue (text, from, quote, level) {
+  const isList = !quote
   let depth = 0
-  let quote = '' // the sign the text we are in was opened with
-  let level = 0 // and how many backslashes stood before it
-  for (let i = from; i < text.length; i++) {
-    let slashes = 0
-    while (text[i] === '\\') { slashes++; i++ }
+  NEXT_ENTRY.lastIndex = from
+  const last = NEXT_ENTRY.exec(text)?.index ?? text.length
+  for (let i = from; i < last; i++) {
+    const start = i
+    while (text[i] === '\\') i++
+    const slashes = i - start
     const sign = text[i]
     if (sign === '"' || sign === "'") {
-      if (!quote) { quote = sign; level = slashes } else if (sign === quote && slashes % (2 * (level + 1)) === level) quote = ''
+      if (!quote) { quote = sign; level = slashes } else if (sign === quote && slashes % (2 * (level + 1)) === level) {
+        if (!isList) return i - level
+        quote = ''
+      }
     } else if (!quote && (sign === '{' || sign === '[')) depth++
     else if (!quote && (sign === '}' || sign === ']') && --depth === 0) return i + 1
   }
-  return text.length
+  return last
 }
 
-/** A whole list of secrets: {"serverPasswords":{"host":"..."}}. @param {string} text */
-function hideLists (text) {
+/** Fields that hold a secret or a whole list of them: "password":"...", {"serverPasswords":{"host":"..."}}. @param {string} text */
+function hideFields (text) {
   let out = ''
   let done = 0
-  for (LIST_START.lastIndex = 0; ;) {
-    const found = LIST_START.exec(text)
+  for (FIELD_START.lastIndex = 0; ;) {
+    const found = FIELD_START.exec(text)
     if (!found) return out + text.slice(done)
     const from = found.index + found[0].length
-    const end = endOfList(text, from)
-    out += text.slice(done, from) + (end - from > 2 ? HIDDEN : text.slice(from, end))
-    done = LIST_START.lastIndex = end
+    const end = endOfValue(text, from, found[2] || '', (found[1] || '').length)
+    const value = text.slice(from, end)
+    const saysNothing = found[2] ? !value || value === '[redacted]' : value.length <= 2
+    out += text.slice(done, from) + (saysNothing ? value : HIDDEN)
+    done = FIELD_START.lastIndex = Math.max(end, from)
   }
 }
 
@@ -97,7 +103,7 @@ function hideLists (text) {
  */
 export function hideTokens (text) {
   if (typeof text !== 'string' || !text) return text
-  let out = hideLists(hideSignIn(text, `${HIDDEN}@`))
+  let out = hideFields(hideSignIn(text, `${HIDDEN}@`))
   for (const [find, put] of RULES) out = out.replace(find, put)
   return /** @type {any} */ (hideUrlPathKeys(hideQueryKeys(out, HIDDEN), HIDDEN))
 }
@@ -105,8 +111,9 @@ export function hideTokens (text) {
 /**
  * @param {unknown} part
  * @param {Map<object, unknown>} seen what each object already met reads as in the clean copy, so one met twice is clean both times
+ * @param {number} depth how deep in the message we are
  */
-function scrubLogPart (part, seen = new Map()) {
+function scrubLogPart (part, seen = new Map(), depth = 0) {
   if (typeof part === 'string') return hideTokens(part)
   if (!part || typeof part !== 'object') return part
   if (seen.has(part)) return seen.get(part)
@@ -118,10 +125,11 @@ function scrubLogPart (part, seen = new Map()) {
     const clean = hideTokens(`?${part}`).slice(1)
     return clean === String(part) ? part : clean
   }
-  if (typeof Headers === 'function' && part instanceof Headers) return scrubLogPart(Object.fromEntries(part), seen)
+  if (typeof Headers === 'function' && part instanceof Headers) return scrubLogPart(Object.fromEntries(part), seen, depth)
+  if (typeof Request === 'function' && part instanceof Request) return scrubLogPart({ method: part.method, url: part.url, headers: Object.fromEntries(part.headers) }, seen, depth)
   // A secret can be a text or a whole list of them (a password for each server); a number or a yes says nothing.
   const holdsText = (value) => (typeof value === 'string' ? value.length > 0 : !!value && typeof value === 'object' && (value.size ?? Object.keys(value).length) > 0)
-  const field = (key, value) => (isSecretLogKey(key) && holdsText(value)) ? HIDDEN : scrubLogPart(value, seen)
+  const field = (key, value) => (isSecretLogKey(key) && holdsText(value)) ? HIDDEN : scrubLogPart(value, seen, depth + 1)
   let changed = false
   const note = (next, value) => { if (next !== value) changed = true; return next }
   let out
@@ -130,22 +138,24 @@ function scrubLogPart (part, seen = new Map()) {
     seen.set(part, out)
     out.name = part.name
     if (typeof part.stack === 'string') out.stack = note(hideTokens(part.stack), part.stack)
-    if (Array.isArray(part.errors)) out.errors = note(scrubLogPart(part.errors, seen), part.errors) // of an AggregateError, not listed by Object.entries
-    if (part.cause !== undefined) out.cause = note(scrubLogPart(part.cause, seen), part.cause)
+    if (Array.isArray(part.errors)) out.errors = note(scrubLogPart(part.errors, seen, depth + 1), part.errors) // of an AggregateError, not listed by Object.entries
+    if (part.cause !== undefined) out.cause = note(scrubLogPart(part.cause, seen, depth + 1), part.cause)
     for (const [key, value] of Object.entries(part)) if (key !== 'cause' && key !== 'name' && key !== 'errors') out[key] = note(field(key, value), value)
   } else if (part instanceof Map) {
     seen.set(part, out = new Map())
-    for (const [key, value] of part) out.set(note(scrubLogPart(key, seen), key), note(field(key, value), value))
+    for (const [key, value] of part) out.set(note(scrubLogPart(key, seen, depth + 1), key), note(field(key, value), value))
   } else if (part instanceof Set) {
     seen.set(part, out = new Set())
-    for (const value of part) out.add(note(scrubLogPart(value, seen), value))
+    for (const value of part) out.add(note(scrubLogPart(value, seen, depth + 1), value))
   } else if (Array.isArray(part)) {
     seen.set(part, out = [])
-    for (const value of part) out.push(note(scrubLogPart(value, seen), value))
+    for (const value of part) out.push(note(scrubLogPart(value, seen, depth + 1), value))
   } else {
     const proto = Object.getPrototypeOf(part)
-    if (proto !== Object.prototype && proto !== null) return part
-    seen.set(part, out = {})
+    const isPlain = proto === Object.prototype || proto === null
+    // An object of a class: what the log prints of it, three levels deep. Bytes and parts of a page say nothing.
+    if (!isPlain && (depth > 3 || ArrayBuffer.isView(part) || part instanceof Date || part instanceof Promise || (typeof Node === 'function' && part instanceof Node) || Object.keys(part).length > 200)) return part
+    seen.set(part, out = isPlain ? {} : Object.create(proto))
     for (const [key, value] of Object.entries(part)) out[note(hideTokens(key), key)] = note(field(key, value), value)
   }
   if (!changed) seen.set(part, part)
