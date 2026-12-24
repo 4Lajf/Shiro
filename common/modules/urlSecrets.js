@@ -11,7 +11,7 @@ const SEGMENT = /(?<!(?::|%(?:25)*3A)\\?(?:\/|%(?:25)*2F)\\?)(\/|%(?:25)*2F)([A-
 const PASSKEY = /(?<!(?::|%(?:25)*3A)\\?(?:\/|%(?:25)*2F)\\?)(\/|%(?:25)*2F)(?:[A-Za-z0-9_-]{16,}|(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{8,15})(?=(?:\\?\/|%(?:25)*2F)announce)/gi
 
 /** An apostrophe or backquote inside a value, not the one that closes the text the value stands in: that one has an end after it. */
-export const INNER_QUOTE = "['`](?!['`)]{0,16}\\)\\.\\w{1,30}\\()(?=[^\\s,;)}\\]\"'`<>]|['`)]{1,16}[\\w%.(!*~$+/-])"
+export const INNER_QUOTE = "[\"'`](?!['`)]{0,16}\\)\\.\\w{1,30}\\()(?=[^\\s,;:)}\\]\"'`<>\\\\]|['`)]{1,16}[\\w%.(!*~$+/-])"
 
 // The name and password before the server of an address (`https://name:password@host`), up to the last "@" before the path. As
 // with keys below, an encoded address ends them with an "@" encoded as many times as itself; in a plain one "%40" is part of them.

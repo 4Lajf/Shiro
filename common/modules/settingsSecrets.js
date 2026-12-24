@@ -70,9 +70,11 @@ const isPrivateName = (name) => {
 /** An extension in a report: from a server of someone's own, every part of the address but the last can be the key. @param {string} name */
 function shownExtension (name) {
   const shown = shownName(name)
-  const [, start, host, rest] = /^(https?:\/\/)([^/?#]+)\/(?:[^?#]*\/)?([^/?#]*)/i.exec(shown) || []
-  if (!host || PUBLIC_HOSTS.test(host) || !new RegExp(`^${start}${host.replace(/[.[\]]/g, '\\$&')}/[^/?#]+/`, 'i').test(shown)) return shown
-  return `${start}${host}/(hidden)/${rest}`
+  const [, server, host, path] = /^(https?:\/\/([^/?#]+))\/([^?#]*)/i.exec(shown) || []
+  if (!host || PUBLIC_HOSTS.test(host)) return shown
+  const parts = path.split('/').filter(Boolean)
+  if (parts.length > 1) return `${server}/(hidden)/${parts.at(-1)}`
+  return parts.length && isSecretKey(parts[0]) ? `${server}/(hidden)` : shown
 }
 
 /**
