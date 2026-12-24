@@ -672,7 +672,7 @@ async function publishWithoutReplacing (partPath, destPath) {
   try {
     await link(partPath, destPath)
   } catch (err) {
-    if (err?.code === 'EEXIST' || existsSync(destPath)) throw new Error('A file is already at this place')
+    if (err?.code === 'EEXIST' || lstatSync(destPath, { throwIfNoEntry: false })) throw new Error('A file is already at this place')
     return rename(partPath, destPath)
   }
   await unlink(partPath).catch(() => {})

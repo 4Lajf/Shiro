@@ -182,7 +182,7 @@ function namesServer (text) {
   return [plain, plain.replace(/[\t\r\n]/g, '')].some((one) => one.split(/[\s,;|]+/).some((word) => !isPlainWord(word) && !word.split(/[[\](){}"'*!<>=?&#~$^@]+/).every(isPlainWord)))
 }
 const isNumeric = (value) => typeof value === 'number' || (typeof value === 'string' && /^\s*\d+(?:\.\d+)?\s*$/.test(value.normalize('NFKC')))
-const isAddressName = (name) => ADDRESS_KEYS.has(name) || ADDRESS_KEY_PATTERN.test(name)
+const isAddressName = (name) => ADDRESS_KEYS.has(name) || ADDRESS_KEY_PATTERN.test(name) || /(?:^|[_-])port$|[a-z\d]Port$/.test(name) // apiPort, not support
 /** The same of anything a setting can be, names inside it included. @param {unknown} value @param {unknown} [other] what stands in its place on the other side */
 const holdsServer = (value, other) => {
   // A size stays a size. A text or nothing that turns into 1566824482 or 93.123 does not: `fetch` takes them for addresses.
@@ -365,5 +365,5 @@ function keysIn (value, extraSecretKeys, extKey, name = '') {
   if (!value || typeof value !== 'object') return []
   return Object.entries(value).flatMap(([key, entry]) => (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)
     ? (isSet(entry) ? [`${key}: ${JSON.stringify(entry)}`] : [])
-    : keysIn(entry, extraSecretKeys, extKey, Array.isArray(value) ? name : key)))
+    : keysIn(entry, extraSecretKeys, extKey, Array.isArray(value) || /index/i.test(name) ? name : key)))
 }

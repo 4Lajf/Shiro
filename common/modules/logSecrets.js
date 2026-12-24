@@ -59,7 +59,7 @@ const RULES = [
   // The other words of a password of which one was hidden, up to the next name with a value or the end of the line.
   [new RegExp(`(?<![\\w-])([\\w-]{0,64}(?:passw|passphrase)[\\w-]{0,64}[^\\S\\r\\n]*[:=][^\\S\\r\\n]*\\(hidden\\))(?:[^\\S\\r\\n]+(?![\\w-]{1,64}[:=])[^\\s}\\])]+)+`, 'gi'), '$1'],
   // One of digits only, which JSON writes without quotes.
-  [/(?<![\w-])((?:pin|[\w-]{0,64}(?:passw|pwd|pair(?:ing)?[-_]?code)[\w-]{0,64})\\{0,16}["'`]?\s*:\s*)\d+/gi, `$1${HIDDEN}`],
+  [/(?<![\w-])((?:pin|[\w-]{0,64}(?:passw|pwd|pair(?:ing)?[-_]?code)[\w-]{0,64})\\{0,16}["'`]?\s*[:=]\s*)\d+/gi, `$1${HIDDEN}`],
   [new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*(?:[=-]>|[:=])[^\\S\\r\\n]*)(?=[^\\s"',;}]{0,200}[\\d_]|[^\\s"',;}]{20})[^\\s"',;{}()[\\]]{8,}`, 'gi'), `$1${HIDDEN}`],
   // On a command line, in the sign-in of a news server, and as XML.
   [new RegExp(`(--?${SECRET_NAME}[^\\S\\r\\n]+)(?!-)(?:"[^"\\r\\n]*"|'[^'\\r\\n]*'|[^\\s])+`, 'gi'), `$1${HIDDEN}`],
@@ -140,7 +140,7 @@ const INDEX_START = /(?<![\w-])[\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]?\s{0,8}(
 const INDEX_IN_LIST = /(https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/[^\s"'`\\,](?:[^\s"'`\\]|\\+\/)*/gi
 
 // The list of extensions on a server of someone's own: anything before the name of its file can be the key.
-const EXTENSION_LIST = /(https?:(?:\\?\/){2}([^\s"'`<>\\/?#]+))((?:\\?\/[^\s"'`<>\\/?#]+)+)(?=\\?\/(?:index|sources|manifest)\.json)/gi
+const EXTENSION_LIST = /(https?:(?:\\{0,16}\/){2}([^\s"'`<>\\/?#]+))((?:\\{0,16}\/[^\s"'`<>\\/?#]+)+)(?=\\{0,16}\/(?:index|sources|manifest)\.json)/gi
 
 /**
  * The same text with every token, key or password value it shows replaced by "(hidden)".
@@ -181,7 +181,7 @@ function scrubLogPart (part, seen = new Map(), depth = 0, index = '') {
   if (typeof Response === 'function' && part instanceof Response) return scrubLogPart({ status: part.status, statusText: part.statusText, url: part.url, headers: Object.fromEntries(part.headers) }, seen, depth, index)
   // A secret can be a text or a whole list of them (a password for each server); a yes or a count says nothing.
   const holdsText = (value) => (typeof value === 'string' ? value.length > 0 : value instanceof URL || (!!value && typeof value === 'object' && (value.size ?? Object.keys(value).length) > 0))
-  const field = (key, value) => (isSecretLogKey(key) && (holdsText(value) || (typeof value === 'number' && /^pin$|passw|pwd/i.test(key)))) ? HIDDEN : typeof key === 'string' && !index && /index/i.test(key) ? scrubLogPart(value, new Map(), depth + 1, key) : scrubLogPart(value, seen, depth + 1, index)
+  const field = (key, value) => (isSecretLogKey(key) && (holdsText(value) || (typeof value === 'number' && /^pin$|passw|pwd|pair(?:ing)?[-_]?code/i.test(key)))) ? HIDDEN : typeof key === 'string' && !index && /index/i.test(key) ? scrubLogPart(value, new Map(), depth + 1, key) : scrubLogPart(value, seen, depth + 1, index)
   let changed = false
   const note = (next, value) => { if (next !== value) changed = true; return next }
   let out

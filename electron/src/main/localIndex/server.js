@@ -696,7 +696,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     const key = `${id}:${ep}:${resolution}`
     if (!fresh) {
       const existing = readCached(id, ep, resolution)
-      if (existing) return existing
+      if (existing && (!existing.outdated || typeof opts.buildMiss !== 'function')) return existing
     }
     if (typeof opts.buildMiss !== 'function') return null
 
@@ -1135,9 +1135,9 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (dropped()) return { skipped: 'stopped', synced }
         answered = res.status < 500 && res.status !== 429
         if (!res.ok || isRefusedAddress(res)) {
-          // Unless the address was refused before, a bare 404 can also mean a server that knows no sync: a list tells the two apart.
+          // A bare 404 can also mean a server that knows no sync: a list tells the two apart.
           let noSync = false
-          if (res.status === 404 && isRefusedAddress(res) && upstreamStatus !== 'refused') {
+          if (res.status === 404 && isRefusedAddress(res)) {
             answered = false
             const list = await fetchImpl(`${asked}/anime/anilist/1/1.rank.json?cachedOnly=1`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(upstreamTimeoutMs) })
             if (dropped()) return { skipped: 'stopped', synced }
@@ -1597,44 +1597,39 @@ export function createEmbeddedLocalIndexServer (opts) {
               signal: AbortSignal.timeout(streamTimeoutMs)
             })
             if (upRes.ok && !isRefusedAddress(upRes) && upRes.body) {
-              markUpstreamOk(asked)
               const reader = upRes.body.getReader()
               const dec = new TextDecoder()
               let buf = ''
               let gotDone = false
+              let gaveUp = false
+              const take = (line) => {
+                if (!line) return
+                try {
+                  const msg = JSON.parse(line)
+                  // It has nothing for this episode or could not finish: what this device finds is sent instead, not both.
+                  if (msg?.type === 'error') { gaveUp = true; return }
+                  if (msg?.list?.sections) markUpstreamOk(asked) // not before: a page or a broken answer comes with "200 OK" as well
+                  if (msg?.type === 'done' && msg.list?.sections) {
+                    gotDone = true
+                    msg.list = JSON.parse(keepNewer(id, ep, msg.list, { resolution, asked: from }).json)
+                  } else if (msg?.type === 'partial' && msg.stale && msg.list?.sections) shown = msg.list
+                  writeLine(msg)
+                } catch {}
+              }
               while (true) {
                 const { value, done } = await reader.read()
                 if (done) break
                 buf += dec.decode(value, { stream: true })
                 let nl
                 while ((nl = buf.indexOf('\n')) !== -1) {
-                  const line = buf.slice(0, nl).trim()
+                  take(buf.slice(0, nl).trim())
                   buf = buf.slice(nl + 1)
-                  if (!line) continue
-                  try {
-                    const msg = JSON.parse(line)
-                    if (msg?.type === 'done' && msg.list?.sections) {
-                      gotDone = true
-                      msg.list = JSON.parse(keepNewer(id, ep, msg.list, { resolution, asked: from }).json)
-                    } else if (msg?.type === 'partial' && msg.stale && msg.list?.sections) shown = msg.list
-                    writeLine(msg)
-                  } catch {}
                 }
               }
-              const tail = buf.trim()
-              if (tail) {
-                try {
-                  const msg = JSON.parse(tail)
-                  if (msg?.type === 'done' && msg.list?.sections) {
-                    gotDone = true
-                    msg.list = JSON.parse(keepNewer(id, ep, msg.list, { resolution, asked: from }).json)
-                  }
-                  writeLine(msg)
-                } catch {}
-              }
+              take(buf.trim())
               if (gotDone) return res.end()
               if (endWithShown()) return
-              markUpstreamDown(asked) // it broke off before the list was there
+              if (!gaveUp) markUpstreamDown(asked) // it broke off before the list was there
             } else if (isRefusedAddress(upRes)) {
               markUpstreamRefused(asked)
             } else if (upRes.status >= 500 || upRes.status === 429) {

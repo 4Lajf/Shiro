@@ -1372,6 +1372,37 @@ await check('a server too busy or gone when asked for a list has not said that i
   }
 })
 
+await check('a server that gives up on a list says nothing about the address, and only what is found here is sent', async () => {
+  let refuses = true
+  await withUpstream((req, res) => {
+    if (refuses) { res.statusCode = 403; return res.end() }
+    res.setHeader('content-type', 'application/x-ndjson')
+    res.end('{"type":"error","error":"gave up"}\n')
+  }, async ({ srv, base }) => {
+    for (let i = 0; i < 3; i++) await srv.syncDelta({ force: true })
+    assert.equal(srv.getStatus().upstream.status, 'refused')
+    refuses = false
+    const lines = (await askRank(base, '/rank/stream', '1080')).trim().split('\n').map((line) => JSON.parse(line).type)
+    assert.deepEqual([lines.includes('error'), lines.at(-1)], [false, 'done'])
+    assert.equal(srv.getStatus().upstream.status, 'refused')
+  }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') })
+})
+
+await check('a server without sync that refused for a while is known again without opening an episode', async () => {
+  let refuses = true
+  await withUpstream((req, res) => {
+    res.statusCode = refuses ? 403 : 404
+    if (!refuses && req.url.includes('/anime/')) res.setHeader('content-type', 'application/json')
+    res.end('{}')
+  }, async ({ srv }) => {
+    for (let i = 0; i < 3; i++) await srv.syncDelta({ force: true })
+    assert.equal(srv.getStatus().upstream.status, 'refused')
+    refuses = false
+    assert.equal((await srv.syncDelta({ force: true })).skipped, 'unsupported')
+    assert.equal(srv.getStatus().upstream.status, 'ok')
+  })
+})
+
 await check('the same address given again does not stop a sync', async () => {
   let port = 0
   let letGo

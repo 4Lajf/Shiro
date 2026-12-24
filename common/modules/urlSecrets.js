@@ -5,10 +5,10 @@
  */
 // A key stands behind a slash, but not behind the two before the server: a long server name is no key.
 // An address inside another one is percent-encoded (once or more), and JSON may write its slashes as "\/".
-const LINK = /(?:https?|wss?|udp)(?::|%(?:25)*3A)(?:\\?\/|%(?:25)*2F){2}[^\s"'<>`]+/gi
-const SEGMENT = /(?<!(?::|%(?:25)*3A)\\?(?:\/|%(?:25)*2F)\\?)(\/|%(?:25)*2F)([A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])/gi
+const LINK = /(?:https?|wss?|udp)(?::|%(?:25)*3A)(?:\\{0,16}\/|%(?:25)*2F){2}[^\s"'<>`]+/gi
+const SEGMENT = /(?<!(?::|%(?:25)*3A)\\{0,16}(?:\/|%(?:25)*2F)\\{0,16})(\/|%(?:25)*2F)([A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])/gi
 // What a tracker has right before "/announce" is the viewer's passkey, also a short one or one that looks like a torrent id.
-const PASSKEY = /(?<!(?::|%(?:25)*3A)\\?(?:\/|%(?:25)*2F)\\?)(\/|%(?:25)*2F)(?:[A-Za-z0-9_-]{16,}|(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{8,15})(?=(?:\\?\/|%(?:25)*2F)announce)/gi
+const PASSKEY = /(?<!(?::|%(?:25)*3A)\\{0,16}(?:\/|%(?:25)*2F)\\{0,16})(\/|%(?:25)*2F)(?:[A-Za-z0-9_-]{16,}|(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{8,15})(?=(?:\\{0,16}\/|%(?:25)*2F)announce)/gi
 
 /** An apostrophe or backquote inside a value, not the one that closes the text the value stands in: that one has an end after it. */
 export const INNER_QUOTE = "(?:['`](?!['`)]{0,16}\\)\\.\\w{1,30}\\()(?=[^\\s,;)}\\]\"'`<>]|['`)]{1,16}[\\w%.(!*~$+/-])|\"(?=[^\\s,;:)}\\]\"'`<>\\\\]))"
@@ -16,7 +16,7 @@ export const INNER_QUOTE = "(?:['`](?!['`)]{0,16}\\)\\.\\w{1,30}\\()(?=[^\\s,;)}
 // The name and password before the server of an address (`https://name:password@host`), up to the last "@" before the path. As
 // with keys below, an encoded address ends them with an "@" encoded as many times as itself; in a plain one "%40" is part of them.
 const SCHEME = '(?<![\\w+.-])[a-z][\\w+.-]{1,15}'
-const SIGN_IN = new RegExp(`(${SCHEME}:(?:\\\\?/){2})(?:[^/\\\\?#\\s"'\`<>]|${INNER_QUOTE})+@|(${SCHEME}%(?<deep>(?:25)*)3A(?:%\\k<deep>2F){2})(?:(?!%\\k<deep>(?:2F|3F|23))(?:[^/&\\s"'\`<>]|${INNER_QUOTE}))+%\\k<deep>40`, 'gi')
+const SIGN_IN = new RegExp(`(${SCHEME}:(?:\\\\{0,16}/){2})(?:[^/\\\\?#\\s"'\`<>]|${INNER_QUOTE})+@|(${SCHEME}%(?<deep>(?:25)*)3A(?:%\\k<deep>2F){2})(?:(?!%\\k<deep>(?:2F|3F|23))(?:[^/&\\s"'\`<>]|${INNER_QUOTE}))+%\\k<deep>40`, 'gi')
 
 /**
  * @param {string} text
@@ -27,7 +27,7 @@ export function hideSignIn (text, put) {
 }
 
 // What the PC host gives out: the page to send files to the TV and the index address of a paired device.
-const HOST_KEY = /((?:\/|%(?:25)*2F)remote(?:\\?\/|%(?:25)*2F)v1(?:\\?\/|%(?:25)*2F)(?:drop|index)(?:\\?\/|%(?:25)*2F))[A-Za-z0-9_-]{16,}/gi
+const HOST_KEY = /((?:\/|%(?:25)*2F)remote(?:\\{0,16}\/|%(?:25)*2F)v1(?:\\{0,16}\/|%(?:25)*2F)(?:drop|index)(?:\\{0,16}\/|%(?:25)*2F))[A-Za-z0-9_-]{16,}/gi
 
 /**
  * A key in the query of an address, whatever the site calls it (`apikey`, `authkey`, `torrent_pass`, `rsskey`, `access_token`),
