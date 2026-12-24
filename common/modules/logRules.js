@@ -12,7 +12,7 @@ export const HIDDEN = '(hidden)'
 export const SECRET_NAME = `(?:[\\w-]{0,64}${SECRET_WORD}[\\w-]{0,64}|${SECRET_WHOLE_WORD}|${SECRET_IN_LOG})`
 
 // What stands for "nothing here" or was hidden already.
-const NO_VALUE = '(?!\\\\*["\'`]|[{[]|\\(hidden\\)|(?:undefined|null|true|false)(?:$|[\\s,;}\\])]))'
+const NO_VALUE = '(?!\\\\*["\'`]|[{[]|(?:\\w{1,40}\\(\\d{1,9}\\) )?\\(hidden\\)|(?:undefined|null|true|false)(?:$|[\\s,;}\\])]))'
 
 // What a rule needs to be there at all, where that is less common than the words of HAS_NAME.
 const HEADERS = /authorization|cookie|x-/i

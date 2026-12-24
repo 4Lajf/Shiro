@@ -159,6 +159,7 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
     assert.equal(shown.includes(key), false, shown)
     assert.ok(shown.includes('health.json'), 'the rest of the address stays readable')
   }
+  assert.ok(hideTokens("{ syncplayServerPasswords: Map(1) { 'sync.pl:8997' => 'PLAIN' }, ok: 'yes' }").endsWith("(hidden), ok: 'yes' }"))
   for (const line of ['signature: ok', 'https://t.example/announce/', 'https://t.example/announcements/show-2', 'bypass: yes', '{"compass":"north"}', 'passed: 12', 'postcode=12']) assert.equal(hideTokens(line), line)
   assert.equal(hideTokens('https://t.example/rss?lang_code=pl&postcode=1'), 'https://t.example/rss?lang_code=pl&postcode=1')
   for (const line of ['https://t.example/?page=rss&q=SousouNoFrieren2ndSeason1080p', 'https://t.example/rss?bypass=1&hotkey=abc', 'https://t.example/tracker/announce']) assert.equal(hideTokens(line), line)
