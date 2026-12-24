@@ -11,7 +11,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 async function read (body, { totalMs = 5000, idleMs = 1000, maxLine = undefined, each = async () => {} } = {}) {
   const limit = silenceLimit(totalMs)
   const o = { lines: [], isCut: false, limit }
-  for await (const line of linesOf(body, limit, idleMs, () => { o.isCut = true }, maxLine)) { o.lines.push(line); await each() }
+  for await (const line of linesOf(body, limit, idleMs, () => { o.isCut = true }, { maxLine })) { o.lines.push(line); await each() }
   return o
 }
 const from = async function * (...chunks) { for (const chunk of chunks) yield typeof chunk === 'string' ? bytes.encode(chunk) : chunk }

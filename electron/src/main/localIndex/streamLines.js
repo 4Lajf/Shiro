@@ -32,7 +32,7 @@ export function silenceLimit (totalMs) {
  * @param {number} idleMs how long it may be silent; 0 when whoever takes the lines sees to that
  * @param {() => void} onCut the connection was lost on the way; what came of the last line is not given then
  */
-export async function * linesOf (body, limit, idleMs, onCut, maxLine = MAX_LINE) {
+export async function * linesOf (body, limit, idleMs, onCut, { maxLine = MAX_LINE, onChunk = () => {} } = {}) {
   const decoder = new TextDecoder()
   /** @type {string[]} the pieces of a line that has not ended yet */
   let pieces = []
@@ -41,6 +41,7 @@ export async function * linesOf (body, limit, idleMs, onCut, maxLine = MAX_LINE)
     if (idleMs) limit.waitFor(idleMs)
     for await (const chunk of body) {
       if (idleMs) limit.pause()
+      onChunk() // a long line can take a while on a slow connection
       const [first, ...others] = decoder.decode(chunk, { stream: true }).split('\n')
       pieces.push(first)
       length += first.length

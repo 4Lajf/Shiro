@@ -1121,8 +1121,9 @@ export function createEmbeddedLocalIndexServer (opts) {
    * A live search at the private server, passed on line by line. It goes on when the viewer has left: what it finds is saved for the
    * next time.
    * @param {{ id: number, ep: number, resolution: string, fresh: boolean, body: any, writeLine: (line: any) => void }} o
-   * @returns {Promise<{ isDone: boolean, isPartSaved?: boolean }>} whether the finished list was sent; if not, this device has to find
-   *   one. `isPartSaved`: the server had found some before it was lost, they are saved for the two to be compared.
+   * @returns {Promise<{ isDone: boolean, isNew?: boolean, isPartSaved?: boolean }>} whether the finished list was sent; if not, this
+   *   device has to find one. `isNew`: the server has looked for it now, it is no list that was there.
+   *   `isPartSaved`: the server had found some before it was lost, they are saved for the two to be compared.
    */
   async function relayLiveSearch ({ id, ep, resolution, fresh, body, writeLine }) {
     const asked = upstreamUrl
@@ -1137,6 +1138,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     /** @type {any} what it has found so far in a search that is not over */
     let part = null
     let isDone = false
+    let isNew = false
     let gaveUp = false
     let heard = false
 
@@ -1161,7 +1163,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       if (msg.list && !hasFound) return
       if (hasFound) clearTimeout(showOwn)
       if (msg.type === 'done') {
-        isDone = true
+        isDone = isNew = true
         msg.list = save(msg.list)
       } else if (msg.list) {
         if (msg.stale) shown = msg.list
@@ -1190,7 +1192,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       else if (res.status >= 500 || res.status === 429) upstream.failed(asked, title, askedAt)
       else if (res.ok && res.body) {
         let isCut = false
-        for await (const line of linesOf(res.body, limit, 0, () => { isCut = true })) {
+        for await (const line of linesOf(res.body, limit, 0, () => { isCut = true }, { onChunk: () => limit.waitFor(streamIdleMs) })) {
           take(line)
           if (isDone || gaveUp) break // it can leave the connection open
         }
@@ -1204,20 +1206,21 @@ export function createEmbeddedLocalIndexServer (opts) {
       limit.pause()
       clearTimeout(showOwn)
     }
-    if (isDone) return { isDone }
+    if (isDone) return { isDone, isNew }
     if (shown) {
       const { _swrStale, ...list } = shown
       save(list)
     }
     if (part) lists.addPart(id, ep, part, { resolution, asked: turnOf(asked, from) })
     // With its saved list the server has answered. With only some of a search this device looks as well, for the two to be compared.
-    if (!shown) return { isDone, isPartSaved: !!part }
+    // Nor is that an answer for whoever asked for a newer one.
+    if (!shown || fresh) return { isDone, isPartSaved: !!part }
     const saved = lists.read(id, ep, resolution)
     writeLine({ type: 'done', list: saved ? JSON.parse(saved.json) : shown })
     return { isDone: true }
   }
 
-  /** @type {Map<string, { writers: Set<(line: any) => void>, list: any, progress: any, result: Promise<{ isDone: boolean, isPartSaved?: boolean }> | null }>} */
+  /** @type {Map<string, { writers: Set<(line: any) => void>, list: any, progress: any, result: Promise<{ isDone: boolean, isNew?: boolean, isPartSaved?: boolean }> | null }>} */
   const liveSearches = new Map()
 
   /**
@@ -1526,7 +1529,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         }
         const search = asksServer ? await joinLiveSearch({ id, ep, resolution, fresh, body, writeLine }) : null
         if (search?.isDone) {
-          if (fresh) noteRefresh(episodeKey(id, ep, resolution), true)
+          if (fresh && search.isNew) noteRefresh(episodeKey(id, ep, resolution), true)
           return res.end()
         }
         if (!fresh && !search?.isPartSaved) {
@@ -1792,6 +1795,8 @@ export function createEmbeddedLocalIndexServer (opts) {
     purgeSeedDir(seedDir)
     cleanupOrphanedSeedTemps(dataDir)
     lists.clear({ files: includeCache })
+    refreshedAt.clear()
+    failedAt.clear()
     if (includeCache) {
       try { fs.rmSync(catchupStatePath, { force: true }) } catch {}
       try { fs.rmSync(deltaSyncStatePath, { force: true }) } catch {}

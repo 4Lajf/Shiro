@@ -1759,7 +1759,7 @@ await check('what the server had found before it was lost is not thrown away', a
 await check('also when there is a list of the server already, and a part is never taken for all of it', async () => {
   const of = (hashes, builtAt) => ({ builtAt, sections: { recommended: [...hashes].map((hash) => ({ hash, title: hash })) } })
   const saved = (srv) => JSON.parse(srv.readCached(7, 1).json).sections.recommended.map((one) => one.hash).join('')
-  for (const [name, before, dated, here, wanted] of [['nothing found here', [], false, '', 'Nabcd'], ['something', [], false, 'h', 'hNabcd'], ['a part with a date', [], true, '', 'Nabcd'], ['its saved list first', [{ type: 'partial', stale: true }], false, 'h', 'Nabcd']]) {
+  for (const [name, before, dated, here, wanted] of [['nothing found here', [], false, '', 'Nabcd'], ['something', [], false, 'h', 'hNabcd'], ['a part with a date', [], true, '', 'Nabcd'], ['its saved list first', [{ type: 'partial', stale: true }], false, 'h', 'hNabcd']]) {
     await withUpstream((req, res) => {
       for (const line of before) res.write(`${JSON.stringify({ ...line, list: of('ab', new Date(Date.now() - 3600_000).toISOString()) })}\n`)
       res.write(`${JSON.stringify({ type: 'partial', list: of('Na', dated ? new Date().toISOString() : undefined) })}\n`)
@@ -1907,6 +1907,32 @@ await check('what waits to be built is built after the index has started again',
   }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => { if (!letGo) await new Promise((resolve) => { letGo = resolve }); return listOf('ours') } })
 })
 
+await check('a server that only shows its old list and is gone has not refreshed it: this device looks', async () => {
+  let built = 0
+  let isGone = false
+  await withUpstream((req, res) => {
+    if (isGone) return res.destroy()
+    res.write(JSON.stringify({ type: 'partial', stale: true, list: listOf('old', new Date(Date.now() - 3600_000).toISOString()) }) + '\n')
+    setTimeout(() => res.destroy(), 30)
+  }, async ({ base }) => {
+    const ask = async () => { const res = await fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1, fresh: true }) }); return JSON.parse((await res.text()).trim().split('\n').at(-1)).list.sections.recommended.map((one) => one.title).join() }
+    assert.deepEqual([await ask(), built], ['new 1', 1])
+    isGone = true
+    assert.deepEqual([await ask(), built], ['new 1', 1], 'made here a moment ago')
+  }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => ({ ...listOf(`new ${++built}`), builtAt: new Date().toISOString() }) })
+})
+
+await check('a long line that comes slowly is waited for as long as it comes', async () => {
+  const line = `${JSON.stringify({ type: 'done', list: listOf('theirs') })}\n`
+  await withUpstream((req, res) => {
+    let at = 0
+    const more = () => { if (at >= line.length) return res.end(); res.write(line.slice(at, at += Math.ceil(line.length / 12))); setTimeout(more, 60) }
+    more()
+  }, async ({ base }) => {
+    assert.ok((await askRankStream(base, 1)).includes('theirs'))
+  }, { streamIdleMs: 300, streamFirstMs: 200, resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') })
+})
+
 await check('a look for a newer list that fails or finds no room can be asked for again at once, one that is done holds for ten minutes', async () => {
   let version = 1
   let mode = 'works'
@@ -1959,6 +1985,12 @@ await check('a look for a newer list that fails or finds no room can be asked fo
     assert.ok(srv.readCached(7, 50))
     held[0]()
     await before
+    // Nor does it say of a list that is gone that it was made a moment ago.
+    await ask(true, 50)
+    srv.purgeData()
+    assert.equal((await request(50, true))[1].queue.position, 0)
+    for (let i = 0; i < 100 && !srv.readCached(7, 50); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.ok(srv.readCached(7, 50))
   }, { nowFn: () => Date.now() + later, resolveMedia: async (id) => ({ id }), buildMiss: async () => { if (mode === 'fails') throw new Error('no answer'); if (mode === 'waits') await new Promise((resolve) => held.push(resolve)); return listOf(`v${version}`) } })
 })
 
