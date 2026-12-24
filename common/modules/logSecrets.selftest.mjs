@@ -60,6 +60,7 @@ ok('a token, key or password is hidden in whatever line shows it', () => {
     assert.ok(!clean.includes(secret), line.slice(0, 40))
     assert.ok(clean.includes('(hidden)'))
   }
+  assert.equal(hideTokens("apiKey => 'aB3dE5fG7hJ9kL1mN2pQ', lang => 'pl'"), "apiKey => '(hidden)', lang => 'pl'")
   assert.equal(hideTokens('GET https://x.example/api?t=get&apikey=abc123&id=5'), 'GET https://x.example/api?t=get&apikey=(hidden)&id=5', 'the rest of the line stays')
 })
 

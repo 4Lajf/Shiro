@@ -149,7 +149,7 @@ export const RULES = [
   // A field written as a line of settings: `apiKey: value`, `password = value`. Of a "token" also a word can be said ("token: received").
   {
     name: 'name: value',
-    find: new RegExp(`(?<![\\w-])((?:[\\w-]{0,64}(?:passw|passphrase|passkey|passcode|pin[-_]?code|secret|pwd|credential|code_verifier|key)[\\w-]{0,64}|pin|${PASS_NAME}|auth)(?<=${SECRET_NAME})(?:[^\\S\\r\\n]{1,8}is)?[^\\S\\r\\n]*(?:[=-]>|[:=])[^\\S\\r\\n]*)${NO_VALUE}\\S*[^\\s,;}\\])]`, 'gi'),
+    find: new RegExp(`(?<![\\w-])((?:[\\w-]{0,64}(?:passw|passphrase|passkey|passcode|pin[-_]?code|secret|pwd|credential|code_verifier|key)[\\w-]{0,64}|pin|${PASS_NAME}|auth)(?<=${SECRET_NAME})(?:[^\\S\\r\\n]{1,8}is)?[^\\S\\r\\n]*(?:[=-]>|[:=](?!>))[^\\S\\r\\n]*)${NO_VALUE}\\S*[^\\s,;}\\])]`, 'gi'),
     put: `$1${HIDDEN}`,
     example: 'apiKey: PLAIN'
   },
