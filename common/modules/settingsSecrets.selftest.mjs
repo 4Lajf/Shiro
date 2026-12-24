@@ -224,10 +224,12 @@ assert.equal(hideSecrets({ indexUrl: 'https://index.example.org/short, https://i
     const none = { extensionsNew: { finder: { settings: { serverUrl, webhookUrl: `https://hook.example/${KEY}` } } } }
     assert.equal(JSON.stringify(keepLocalSecrets({ extensionsNew: { finder: { settings: { serverUrl: 'https://other.example' } } } }, none)).includes(KEY), false)
   }
+  const choices = { extensionsNew: { finder: { settings: { quality: 'best', limit: '1.5', langs: ['pl', 'en'], apiKey: 'OWN' } } } }
+  assert.equal(keepLocalSecrets({ extensionsNew: { finder: { settings: { quality: 'fast', limit: '2.0', langs: ['pl'] } } } }, choices).extensionsNew.finder.settings.apiKey, 'OWN', 'another choice is no other server')
   const plainName = { extensionsNew: { finder: { settings: { api: 'https://good.example', apiKey: 'PLAIN' } } } }
   assert.equal(JSON.stringify(keepLocalSecrets({ extensionsNew: { finder: { settings: { api: 'https://other.example' } } } }, plainName)).includes('PLAIN'), false, 'an address under any name')
   assert.deepEqual(keepLocalSecrets(withoutSecrets(plainName), plainName), plainName)
-  for (const [mine, theirs] of [['good.example', 'other.example'], [['https://good.example'], ['https://other.example']], [{ main: 'https://good.example' }, { main: 'https://other.example' }], ['10.0.0.2:8080', '10.0.0.3:8080']]) {
+  for (const [mine, theirs] of [['good.example', 'other.example'], [['https://good.example'], ['https://other.example']], [{ main: 'https://good.example' }, { main: 'https://other.example' }], ['10.0.0.2:8080', '10.0.0.3:8080'], ['ftp://good.example', 'ftp://other.example'], ['//good.example/x', '//other.example/x'], ['[fd00::1]', '[fd00::2]'], ['nas:8080', 'evil:8080'], ['good.example?a=1', 'other.example#b'], ['me@good.example', 'me@other.example'], [{ list: [{ at: 'good.example' }] }, { list: [{ at: 'other.example' }] }], ['', 'xn--bcher-kva.example']]) {
     const site = { extensionsNew: { finder: { settings: { site: mine, apiKey: 'PLAIN' } } } }
     assert.equal(JSON.stringify(keepLocalSecrets({ extensionsNew: { finder: { settings: { site: theirs } } } }, site)).includes('PLAIN'), false, JSON.stringify(mine))
     assert.deepEqual(keepLocalSecrets(withoutSecrets(site), site), site)
