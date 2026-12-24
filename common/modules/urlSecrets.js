@@ -8,7 +8,7 @@
 const LINK = /(?:https?|wss?|udp)(?::|%(?:25)*3A)(?:\\?\/|%(?:25)*2F){2}[^\s"'<>`]+/gi
 const SEGMENT = /(?<!(?::|%(?:25)*3A)\\?(?:\/|%(?:25)*2F)\\?)(\/|%(?:25)*2F)([A-Za-z0-9_-]{24,})(?![A-Za-z0-9_-])/gi
 // What a tracker has right before "/announce" is the viewer's passkey, also a short one or one that looks like a torrent id.
-const PASSKEY = /(?<!(?::|%(?:25)*3A)\\?(?:\/|%(?:25)*2F)\\?)(\/|%(?:25)*2F)[A-Za-z0-9_-]{16,}(?=(?:\\?\/|%(?:25)*2F)announce)/gi
+const PASSKEY = /(?<!(?::|%(?:25)*3A)\\?(?:\/|%(?:25)*2F)\\?)(\/|%(?:25)*2F)(?:[A-Za-z0-9_-]{16,}|(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{8,15})(?=(?:\\?\/|%(?:25)*2F)announce)/gi
 
 // The name and password before the server of an address (`https://name:password@host`), up to the last "@" before the path. As
 // with keys below, an encoded address ends them with an "@" encoded as many times as itself; in a plain one "%40" is part of them.
@@ -27,12 +27,13 @@ export function hideSignIn (text, put) {
  * A key in the query of an address, whatever the site calls it (`apikey`, `authkey`, `torrent_pass`, `rsskey`, `access_token`),
  * also inside an encoded address.
  */
-const KEY_NAME = '(?:[\\w.-]{0,64}(?:pass|passkey|passwd|password|token|secret|key|auth)|(?:[\\w.-]{0,64}[_.-])?(?:sig(?:nature)?|credential|passphrase|session|sid)|(?:(?:[\\w.-]{0,64}[_.-])?(?:auth|authorization|access|device|user|invite|login|verification|pair(?:ing)?)[_.-]?)?code)'
+const KEY_NAME = '(?:[\\w.-]{0,64}(?:passkey|passwd|password|token|secret|auth|code_verifier|(?:api|auth|rss|access|private|user|torrent|feed|session|download|client|app|security|site)[_.-]?key)|(?:[\\w.-]{0,64}[_.-])?(?:pass|key)|(?:[\\w.-]{0,64}[_.-])?(?:sig(?:nature)?|credential|passphrase|session|sid)|(?:(?:[\\w.-]{0,64}[_.-])?(?:auth|authorization|access|device|user|invite|login|verification|pair(?:ing)?)[_.-]?)?code)'
 // A plain value goes on to the next "&", with any "%26" in it. An encoded one ends at an "&" encoded as many times as itself.
 const QUERY_SECRET = new RegExp(`([?&]${KEY_NAME}(?:=|%3D))[^&#\\s"'<>]+|(%(?<deep>(?:25)*)(?:3F|26)${KEY_NAME}%\\k<deep>3D)(?:(?!%\\k<deep>26)[^&#\\s"'<>])+`, 'gi')
 
-// A site can call its key anything (Newznab feeds: `r=`), so a value that looks like one counts whatever its name.
-const QUERY_VALUE = /((?:[?&]|%(?:25)*(?:3F|26))[\w.-]{1,64}(?:=|%(?:25)*3D))([A-Za-z0-9_-]{24,})(?![A-Za-z0-9_-])/gi
+// A site can call its key anything (Newznab feeds: `r=`), so a value that looks like one counts whatever its name, unless that name
+// says it is something to look for.
+const QUERY_VALUE = /((?:[?&]|%(?:25)*(?:3F|26))(?!(?:q|s|query|search|term|title|name|keywords?|filter)(?:=|%))[\w.-]{1,64}(?:=|%(?:25)*3D))([A-Za-z0-9_-]{24,})(?![A-Za-z0-9_-])/gi
 
 /**
  * @param {string} text

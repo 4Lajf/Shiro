@@ -2,6 +2,7 @@
 // real log library with the app's hook on it.
 // Run: node --experimental-default-type=module common/modules/logSecrets.selftest.mjs
 import { createHash } from 'node:crypto'
+import { inspect } from 'node:util'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { tokenNote, hideTokens, hideTokensInMessage } from './logSecrets.js'
@@ -158,13 +159,14 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
     assert.ok(shown.includes('health.json'), 'the rest of the address stays readable')
   }
   assert.equal(hideTokens('https://t.example/rss?lang_code=pl&postcode=1'), 'https://t.example/rss?lang_code=pl&postcode=1')
+  for (const line of ['https://t.example/?page=rss&q=SousouNoFrieren2ndSeason1080p', 'https://t.example/rss?bypass=1&hotkey=abc', 'https://t.example/tracker/announce']) assert.equal(hideTokens(line), line)
   for (const name of ['authkey', 'torrent_pass', 'rsskey', 'auth_token', 'sig', 'code', 'auth_code', 'access_code', 'device_code', 'user-code', 'inviteCode']) {
     for (const line of [`https://t.example/rss?t=1&${name}=OWNkey9&q=show`, encodeURIComponent(`https://t.example/rss?t=1&${name}=OWNkey9&q=show`)]) {
       const shown = hideTokens(line)
       assert.ok(!shown.includes('OWNkey9') && /q(=|%3D)show/.test(shown), shown)
     }
   }
-  for (const passkey of ['a1b2c3d4e5f6a7b8c9d0e1f2', 'b'.repeat(40), 'abcdefghijklmnopqrstuvwx']) assert.equal(hideTokens(`https://t.example/${passkey}/announce`), 'https://t.example/(hidden)/announce')
+  for (const passkey of ['a1b2c3d4e5f6a7b8c9d0e1f2', 'b'.repeat(40), 'abcdefghijklmnopqrstuvwx', 'a1b2c3d4']) assert.equal(hideTokens(`https://t.example/${passkey}/announce`), 'https://t.example/(hidden)/announce')
   assert.equal(hideTokens('udp://tracker.opentrackr.org:1337/announce?keywords=one'), 'udp://tracker.opentrackr.org:1337/announce?keywords=one')
   // Not only texts are logged.
   const address = `https://index.example.org/${key}/x`
@@ -202,7 +204,7 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
   }
   for (const cut of ['{"password":"PLAIN and cut', '{"password":"PLAIN\\', '{"password":"PLAIN\\\nPLAIN"}', "{ password: 'PLAIN\\"]) assert.equal(hideTokens(cut).includes('PLAIN'), false, cut)
   // No line, however long and odd, holds the app up.
-  for (const piece of ['x-', 'token', '"token', '?key', '%25', '\\"token', 'https://a', 'key=', "'pass", 'bearer ', '\\\\', 'cookie', '/a1', 'eyJa.']) {
+  for (const piece of ['x-', 'token', '"token', '?key', '%25', '\\"token', 'https://a', 'key=', "'pass", 'bearer ', '\\\\', 'cookie', '/a1', 'eyJa.', 'token:{', '"tokens":[', 'token%3D', 'token:{}']) {
     const from = performance.now()
     hideTokens(piece.repeat(Math.ceil(100_000 / piece.length)))
     assert.ok(performance.now() - from < 1500, `${piece} took ${Math.round(performance.now() - from)} ms`)
@@ -212,6 +214,18 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
   assert.ok(!/PLAIN/.test(JSON.stringify([cleanRequest, headers, String(query)])) && cleanRequest.headers.Accept === 'kept' && headers.accept === 'kept' && String(query).includes('q=kept') && cleanRequest.tokenCount === 3)
   assert.equal(String(named2), 'q=kept')
   for (const text of [JSON.stringify(request), JSON.stringify(JSON.stringify(request)), "{ serverPasswords: { 'host.example:8999': 'PLAIN' }, x: 'kept' }", 'authkey=PLAIN torrent_pass=PLAIN token=PLAIN rsskey=PLAIN kept', '{\\"pass\\":\\"PLAIN\\",\\"a\\":\\"kept\\"}']) {
+    const shown = hideTokens(text)
+    assert.ok(!shown.includes('PLAIN') && shown.includes('kept'), shown)
+  }
+  // Brackets and quotes inside the passwords of a list, lists in lists, and one that was cut.
+  const listed = { a: 'kept', serverPasswords: { one: 'x}PLAIN', two: ['{PLAIN', ']"PLAIN\\'], three: { deep: "it's PLAIN" } }, z: 'kept' }
+  for (const text of [JSON.stringify(listed), JSON.stringify(JSON.stringify(listed)), JSON.stringify(JSON.stringify(JSON.stringify(listed))), inspect(listed, { depth: 5 })]) {
+    const shown = hideTokens(text)
+    assert.ok(!shown.includes('PLAIN') && shown.match(/kept/g).length === 2, shown)
+  }
+  assert.equal(hideTokens('{"serverPasswords":{"one":"PLAIN","two":"PL').includes('PL'), false)
+  assert.equal(hideTokens('{"serverPasswords":{},"a":1}'), '{"serverPasswords":{},"a":1}')
+  for (const text of ['x%23access_token%3DPLAIN%26a%3Dkept', 'refresh_token%3DPLAIN%26a%3Dkept', 'https%3A%2F%2Fa.example%2F%3Fa%3D1%26code_verifier%3DPLAIN%26a%3Dkept', '%2523access_token%253DPLAIN%2526a%253Dkept']) {
     const shown = hideTokens(text)
     assert.ok(!shown.includes('PLAIN') && shown.includes('kept'), shown)
   }

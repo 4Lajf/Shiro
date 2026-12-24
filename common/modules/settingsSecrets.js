@@ -127,6 +127,8 @@ export function keepLocalSecrets (imported, local, extraSecretKeys = null) {
 
 const ADDRESS_KEYS = new Set(['url', 'fallbackUrl', 'wakeUrl', 'host', 'port', 'clientUrl', 'tls'])
 const ADDRESS_KEY_PATTERN = /url|host|endpoint|server|origin|domain/i
+/** In an extension's settings, whatever it calls them: a web address counts as one under any name. */
+const isAddressField = (key, ...values) => ADDRESS_KEY_PATTERN.test(key) || values.some((value) => typeof value === 'string' && /^\s*https?:\/\//i.test(value))
 
 function normalizeComparableAddress (value) {
   if (typeof value === 'string') return scrubUrlText(value.trim(), '')
@@ -143,7 +145,7 @@ const isOwnDeviceAddress = (value) => /^https?:\/\/(?:127\.0\.0\.1|localhost|\[:
  */
 function keepOwnAddresses (out, local, extraSecretKeys, extKey) {
   for (const [key, entry] of Object.entries(local)) {
-    if (typeof entry !== 'string' || !entry || isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || !ADDRESS_KEY_PATTERN.test(key)) continue
+    if (typeof entry !== 'string' || !entry || isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || !isAddressField(key, entry)) continue
     if (!Object.hasOwn(out, key) || (isPrivateAddress(key, entry) && isOwnDeviceAddress(out[key]))) out[key] = entry
   }
 }
@@ -152,7 +154,7 @@ function containerAddressChanged (out, local, extraSecretKeys, extKey) {
   const keys = new Set([...Object.keys(local), ...Object.keys(out)])
   for (const key of keys) {
     if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)) continue
-    const isAddr = ADDRESS_KEYS.has(key) || (extKey && ADDRESS_KEY_PATTERN.test(key))
+    const isAddr = ADDRESS_KEYS.has(key) || (extKey && isAddressField(key, local[key], out[key]))
     if (!isAddr) continue
     const inLocal = Object.hasOwn(local, key)
     const inOut = Object.hasOwn(out, key)

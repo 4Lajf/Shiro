@@ -211,6 +211,9 @@ assert.equal(hideSecrets({ indexUrl: 'https://index.example.org/short, https://i
   const own = { extensionsNew: { finder: { settings: { serverUrl: 'https://good.example', webhookUrl: 'https://good.example/hook' } } } }
   const moved = keepLocalSecrets({ extensionsNew: { finder: { settings: { serverUrl: 'https://other.example' } } } }, own, declared)
   assert.deepEqual(moved.extensionsNew.finder.settings, { serverUrl: 'https://other.example' })
+  const plainName = { extensionsNew: { finder: { settings: { api: 'https://good.example', apiKey: 'PLAIN' } } } }
+  assert.equal(JSON.stringify(keepLocalSecrets({ extensionsNew: { finder: { settings: { api: 'https://other.example' } } } }, plainName)).includes('PLAIN'), false, 'an address under any name')
+  assert.deepEqual(keepLocalSecrets(withoutSecrets(plainName), plainName), plainName)
   assert.deepEqual(keepLocalSecrets(withoutSecrets(own, declared), own, declared), own)
 }
 {

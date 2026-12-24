@@ -38,10 +38,10 @@ const RULES = [
   [/([?&](?:tr|ws|as|xs)(?:\.\d+)?=)[^&\s"'<>\\]+/gi, `$1${HIDDEN}`],
   // A token, key or password written as name=value or "name":"value" / name: 'value' (JSON or util.inspect).
   [/(?<![\w-])([\w-]{0,64}(?:token|secret|passkey|passphrase|torrent_pass|(?:api|auth|rss)[-_]?key)|code_verifier|password|passwd|pass)=[^&\s"'<>]+/gi, `$1=${HIDDEN}`],
+  // The same percent-encoded: such a value ends at an "&" or "#" encoded as many times as its "=".
+  [/(?<![\w-])([\w-]{0,64}(?:token|secret|passkey|passphrase|torrent_pass|(?:api|auth|rss)[-_]?key|code_verifier|password|passwd)%((?:25)*)3D)(?:(?!%\2(?:26|23))[^&\s"'<>])+/gi, `$1${HIDDEN}`],
   [new RegExp(`(${SECRET_FIELD}\\s*:\\s*")(?!\\[redacted\\])(?:[^"\\\\]|\\\\(?:[^]|$))*("|$)`, 'gi'), `$1${HIDDEN}$2`],
   [new RegExp(`(${SECRET_FIELD}\\s*:\\s*')(?!\\[redacted\\])(?:[^'\\\\]|\\\\(?:[^]|$))*('|$)`, 'gi'), `$1${HIDDEN}$2`],
-  // A whole list of them: {"serverPasswords":{"host":"..."}}.
-  [new RegExp(`((?<![\\w-])[\\w-]{0,64}${SECRET_WORD}[\\w-]{0,64}\\\\{0,16}["']?\\s*:\\s*)(?:\\{[^{}]+\\}|\\[[^[\\]]+\\])`, 'gi'), `$1${HIDDEN}`],
   // The same inside a JSON text that is itself a value: {\"apiKey\":\"...\"}.
   [new RegExp(`((?<!\\\\)(\\\\{1,16})["'](?:[\\w-]{0,64}${SECRET_WORD}[\\w-]{0,64}|pass|x-(?:[\\w-]{0,40}-)?auth)\\2["']\\s*:\\s*\\2["'])(?:(?!(?<!\\\\)\\2["']).)+`, 'gi'), `$1${HIDDEN}`],
   // Request headers that sign in.
@@ -51,6 +51,44 @@ const RULES = [
   [/\b(bearer\s+)(?=[\w.~+/=-]*\d)[\w.~+/=-]{16,}/gi, `$1${HIDDEN}`]
 ]
 
+const LIST_START = new RegExp(`(?<![\\w-])[\\w-]{0,64}${SECRET_WORD}[\\w-]{0,64}\\\\{0,16}["']?\\s*:\\s*(?=[{[])`, 'gi')
+
+/**
+ * Where the list that opens at `from` closes. Brackets inside its texts do not count, in JSON, in JSON inside JSON (its quotes have
+ * backslashes before them) and in what util.inspect prints. One that never closes goes on to the end.
+ * @param {string} text
+ * @param {number} from
+ */
+function endOfList (text, from) {
+  let depth = 0
+  let quote = '' // the sign the text we are in was opened with
+  let level = 0 // and how many backslashes stood before it
+  for (let i = from; i < text.length; i++) {
+    let slashes = 0
+    while (text[i] === '\\') { slashes++; i++ }
+    const sign = text[i]
+    if (sign === '"' || sign === "'") {
+      if (!quote) { quote = sign; level = slashes } else if (sign === quote && slashes % (2 * (level + 1)) === level) quote = ''
+    } else if (!quote && (sign === '{' || sign === '[')) depth++
+    else if (!quote && (sign === '}' || sign === ']') && --depth === 0) return i + 1
+  }
+  return text.length
+}
+
+/** A whole list of secrets: {"serverPasswords":{"host":"..."}}. @param {string} text */
+function hideLists (text) {
+  let out = ''
+  let done = 0
+  for (LIST_START.lastIndex = 0; ;) {
+    const found = LIST_START.exec(text)
+    if (!found) return out + text.slice(done)
+    const from = found.index + found[0].length
+    const end = endOfList(text, from)
+    out += text.slice(done, from) + (end - from > 2 ? HIDDEN : text.slice(from, end))
+    done = LIST_START.lastIndex = end
+  }
+}
+
 /**
  * The same text with every token, key or password value it shows replaced by "(hidden)".
  * @template T
@@ -59,7 +97,7 @@ const RULES = [
  */
 export function hideTokens (text) {
   if (typeof text !== 'string' || !text) return text
-  let out = hideSignIn(text, `${HIDDEN}@`)
+  let out = hideLists(hideSignIn(text, `${HIDDEN}@`))
   for (const [find, put] of RULES) out = out.replace(find, put)
   return /** @type {any} */ (hideUrlPathKeys(hideQueryKeys(out, HIDDEN), HIDDEN))
 }
