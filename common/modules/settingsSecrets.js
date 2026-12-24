@@ -150,10 +150,13 @@ export function keepLocalSecrets (imported, local, extraSecretKeys = null) {
 const ADDRESS_KEYS = new Set(['url', 'fallbackUrl', 'wakeUrl', 'host', 'port', 'clientUrl', 'tls'])
 const ADDRESS_KEY_PATTERN = /url|host|endpoint|server|origin|domain/i
 /** In an extension's settings, whatever it calls them: a web address counts as one under any name. */
-const isAddressField = (key, ...values) => ADDRESS_KEY_PATTERN.test(key) || values.some((value) => typeof value === 'string' && /^\s*https?:\/\//i.test(value))
+const isAddressField = (key, ...values) => ADDRESS_KEY_PATTERN.test(key) || values.some((value) => (value && typeof value === 'object'
+  ? /:\/\//.test(JSON.stringify(value))
+  : typeof value === 'string' && /^\s*(?:https?:\/\/|(?:[a-z\d-]+\.)+[a-z]{2,}(?::\d+)?(?:\/|\s*$)|\d{1,3}(?:\.\d{1,3}){3})/i.test(value)))
 
 function normalizeComparableAddress (value) {
   if (typeof value === 'string') return scrubUrlText(value.trim(), '')
+  if (value && typeof value === 'object') return scrubUrlText(JSON.stringify(value), '')
   return value
 }
 

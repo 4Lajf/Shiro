@@ -60,6 +60,10 @@ const RULES = [
   // One of digits only, which JSON writes without quotes.
   [/(?<![\w-])((?:pin|[\w-]{0,64}(?:passw|pwd)[\w-]{0,64})\\{0,16}["'`]?\s*:\s*)\d+/gi, `$1${HIDDEN}`],
   [new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*[:=][^\\S\\r\\n]*)(?=[^\\s"',;}]{0,200}[\\d_]|[^\\s"',;}]{20})[^\\s"',;{}()[\\]]{8,}`, 'gi'), `$1${HIDDEN}`],
+  // On a command line, in the sign-in of a news server, and as XML.
+  [new RegExp(`(--?${SECRET_NAME}[^\\S\\r\\n]+)(?!-)[^\\s]+`, 'gi'), `$1${HIDDEN}`],
+  [/(\bAUTHINFO\s+(?:USER|PASS)\s+)\S+/gi, `$1${HIDDEN}`],
+  [new RegExp(`(<${SECRET_NAME}(?:\\s[^<>]{0,200})?>)[^<]+`, 'gi'), `$1${HIDDEN}`],
   [/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g, `$1${HIDDEN}`],
   [/\b(bearer\s+)(?=[\w.~+/=-]*\d)[\w.~+/=-]{16,}/gi, `$1${HIDDEN}`]
 ]
