@@ -6,12 +6,12 @@
  */
 export function privateField (node, isPrivate) {
   let hide = isPrivate
-  const apply = () => { if (node.ownerDocument.activeElement !== node) node.type = hide ? 'password' : 'text' }
+  const apply = () => { node.type = hide ? 'password' : 'text' }
   apply()
-  node.addEventListener('blur', apply)
+  node.addEventListener('blur', apply) // also when the whole window is left, while the page still calls the field active
   return {
     /** @param {boolean} next */
-    update (next) { hide = next; apply() },
+    update (next) { hide = next; if (node.ownerDocument.activeElement !== node) apply() },
     destroy () { node.removeEventListener('blur', apply) }
   }
 }

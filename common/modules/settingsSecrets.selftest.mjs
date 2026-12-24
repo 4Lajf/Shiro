@@ -231,8 +231,7 @@ assert.equal(hideSecrets({ indexUrl: 'https://index.example.org/short, https://i
   doc.activeElement = node
   field.update(true)
   assert.equal(node.type, 'text')
-  doc.activeElement = null
-  node.dispatchEvent(new Event('blur'))
+  node.dispatchEvent(new Event('blur')) // the window is left: the field is still the active one
   assert.equal(node.type, 'password')
 }
 // An extension is filed under the address it came from: from a private server, the name of the entry holds the key.

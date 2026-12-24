@@ -22,6 +22,9 @@ const SECRET_NAME = `(?:[\\w-]{0,64}${SECRET_WORD}[\\w-]{0,64}|${SECRET_WHOLE_WO
 const SECRET_NAME_RX = new RegExp(`${SECRET_WORD}|^${SECRET_WHOLE_WORD}$`, 'i')
 const isSecretLogKey = (key) => typeof key === 'string' && SECRET_NAME_RX.test(key)
 
+// What stands for "nothing here" or was hidden already.
+const NO_VALUE = '(?!\\\\*["\'`]|[{[]|\\(hidden\\)|(?:undefined|null|true|false)(?:$|[\\s,;}\\])]))'
+
 const RULES = [
   // The two lines older versions wrote, whatever the tokens looked like.
   [/((?:refresh authorization token|updated to token)\s+)\S+(\s+with the refresh token\s+)\S+/gi, `$1${HIDDEN}$2${HIDDEN}`],
@@ -37,15 +40,19 @@ const RULES = [
   // Request headers that sign in, as they stand in a request: up to the end of the line. (In quotes they are fields like those above.)
   [/(?<![\w-])((?:(?:[\w-]{0,40}-)?authorization|(?:set-)?cookie|x-[\w-]{0,40}(?:key|token|auth))[^\S\r\n]*[:=][^\S\r\n]*)(?!\\*["'`]|[{[]|\(hidden\))[^\s][^\r\n]*/gi, `$1${HIDDEN}`],
   // Of such a line only the first part can stand in quotes (`Cookie: "a"=b; c`). In an object a comma or bracket follows.
-  [/(?<![\w-])((?:(?:[\w-]{0,40}-)?authorization|(?:set-)?cookie|x-[\w-]{0,40}(?:key|token|auth))[^\S\r\n]*[:=][^\S\r\n]*["'`]\(hidden\)["'`])[^\S\r\n]*[^\s,}\])][^\r\n]*/gi, '$1'],
+  [/(?<![\w-])((?:(?:[\w-]{0,40}-)?authorization|(?:set-)?cookie|x-[\w-]{0,40}(?:key|token|auth))[^\S\r\n]*[:=][^\S\r\n]*["'`](?:\(hidden\))?["'`])[^\S\r\n]*[^\s,}\])][^\r\n]*/gi, '$1'],
   // Likewise what follows such a quote without a space: `password: "a"b`.
   [new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*[:=][^\\S\\r\\n]*["'\`]\\(hidden\\)["'\`])[^\\s,;}\\])"'\`\\\\<>&][^\\s,;}\\])]*`, 'gi'), '$1'],
   // A token, key or password written as name=value. ("name": "value" is read by hideFields.)
-  [new RegExp(`(?<![\\w-])(${SECRET_NAME}|[\\w-]{0,64}[_-]pass)=(?!\\(hidden\\))(?:[^&\\s"'<>]|${INNER_QUOTE})+`, 'gi'), `$1=${HIDDEN}`],
+  [new RegExp(`(?<![\\w-])(${SECRET_NAME}|[\\w-]{0,64}[_-]pass)=(?!\\(hidden\\))(?:[^&\\s"'\`<>]|${INNER_QUOTE})+`, 'gi'), `$1=${HIDDEN}`],
   // The same percent-encoded: such a value ends at an "&" or "#" encoded as many times as its "=".
-  [new RegExp(`(?<![\\w-])((?:${SECRET_NAME}|[\\w-]{0,64}[_-]pass)%((?:25)*)3D)(?:(?!%\\2(?:26|23))(?:[^&\\s"'<>]|${INNER_QUOTE}))+`, 'gi'), `$1${HIDDEN}`],
+  [new RegExp(`(?<![\\w-])((?:${SECRET_NAME}|[\\w-]{0,64}[_-]pass)%((?:25)*)3D)(?:(?!%\\2(?:26|23))(?:[^&\\s"'\`<>]|${INNER_QUOTE}))+`, 'gi'), `$1${HIDDEN}`],
   // A field written as a line of settings: `apiKey: value`, `password = value`. Of a "token" also a word can be said ("token: received").
-  [new RegExp(`(?<![\\w-])((?:[\\w-]{0,64}(?:passw|passphrase|passkey|secret|pwd|credential|code_verifier|key)[\\w-]{0,64}|pin)(?<=${SECRET_NAME})[^\\S\\r\\n]*[:=][^\\S\\r\\n]*)(?!\\\\*["'\`]|[{[(]|(?:undefined|null|true|false)\\b)\\S*[^\\s,;}\\])]`, 'gi'), `$1${HIDDEN}`],
+  [new RegExp(`(?<![\\w-])((?:[\\w-]{0,64}(?:passw|passphrase|passkey|secret|pwd|credential|code_verifier|key)[\\w-]{0,64}|pin|pass|auth)(?<=${SECRET_NAME})[^\\S\\r\\n]*[:=][^\\S\\r\\n]*)${NO_VALUE}\\S*[^\\s,;}\\])]`, 'gi'), `$1${HIDDEN}`],
+  // A password can be several words: up to the end of the line or of its part.
+  [new RegExp(`(?<![\\w-])([\\w-]{0,64}(?:passw|passphrase)[\\w-]{0,64}[^\\S\\r\\n]*:[^\\S\\r\\n]*\\(hidden\\))(?: [^\\s,;}\\])]+)+`, 'gi'), '$1'],
+  // One of digits only, which JSON writes without quotes.
+  [/(?<![\w-])((?:pin|[\w-]{0,64}(?:passw|pwd)[\w-]{0,64})\\{0,16}["'`]?\s*:\s*)\d+/gi, `$1${HIDDEN}`],
   [new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*[:=][^\\S\\r\\n]*)(?=[^\\s"',;}]{0,200}\\d)[^\\s"',;{}()[\\]]{8,}`, 'gi'), `$1${HIDDEN}`],
   [/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g, `$1${HIDDEN}`],
   [/\b(bearer\s+)(?=[\w.~+/=-]*\d)[\w.~+/=-]{16,}/gi, `$1${HIDDEN}`]
@@ -138,9 +145,9 @@ function scrubLogPart (part, seen = new Map(), depth = 0) {
   }
   if (typeof Headers === 'function' && part instanceof Headers) return scrubLogPart(Object.fromEntries(part), seen, depth)
   if (typeof Request === 'function' && part instanceof Request) return scrubLogPart({ method: part.method, url: part.url, headers: Object.fromEntries(part.headers) }, seen, depth)
-  // A secret can be a text or a whole list of them (a password for each server); a number or a yes says nothing.
-  const holdsText = (value) => (typeof value === 'string' ? value.length > 0 : !!value && typeof value === 'object' && (value.size ?? Object.keys(value).length) > 0)
-  const field = (key, value) => (isSecretLogKey(key) && holdsText(value)) ? HIDDEN : scrubLogPart(value, seen, depth + 1)
+  // A secret can be a text or a whole list of them (a password for each server); a yes or a count says nothing.
+  const holdsText = (value) => (typeof value === 'string' ? value.length > 0 : value instanceof URL || (!!value && typeof value === 'object' && (value.size ?? Object.keys(value).length) > 0))
+  const field = (key, value) => (isSecretLogKey(key) && (holdsText(value) || (typeof value === 'number' && /^pin$|passw|pwd/i.test(key)))) ? HIDDEN : scrubLogPart(value, seen, depth + 1)
   let changed = false
   const note = (next, value) => { if (next !== value) changed = true; return next }
   let out
@@ -151,7 +158,7 @@ function scrubLogPart (part, seen = new Map(), depth = 0) {
     if (typeof part.stack === 'string') out.stack = note(hideTokens(part.stack), part.stack)
     if (Array.isArray(part.errors)) out.errors = note(scrubLogPart(part.errors, seen, depth + 1), part.errors) // of an AggregateError, not listed by Object.entries
     if (part.cause !== undefined) out.cause = note(scrubLogPart(part.cause, seen, depth + 1), part.cause)
-    for (const [key, value] of Object.entries(part)) if (key !== 'cause' && key !== 'name' && key !== 'errors') out[key] = note(field(key, value), value)
+    for (const [key, value] of Object.entries(part)) if (key !== 'cause' && key !== 'name' && key !== 'errors') out[note(hideTokens(key), key)] = note(field(key, value), value)
   } else if (part instanceof Map) {
     seen.set(part, out = new Map())
     for (const [key, value] of part) out.set(note(scrubLogPart(key, seen, depth + 1), key), note(field(key, value), value))
