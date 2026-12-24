@@ -82,6 +82,21 @@ export const SECRET_WHOLE_WORD = '(?:pass|auth|pin|x-(?:[\\w-]{0,40}-)?(?:auth|k
 /** Servers anyone can read from: nothing in an address there is a key by itself. */
 export const PUBLIC_HOSTS = /^(?:(?:raw|gist)\.githubusercontent\.com|(?:gist\.)?github\.com|gitlab\.com|codeberg\.org|cdn\.jsdelivr\.net|esm\.sh|unpkg\.com)$/i
 
+/**
+ * The address an extension came from, where nothing secret may show: on a server of someone's own, every part of it but the name of
+ * the file can be the key.
+ * @param {string} address
+ */
+export function shownExtension (address) {
+  const shown = hideUrlPathKeys(hideQueryKeys(hideSignIn(address, ''), '(hidden)'))
+  const [, server, host, path] = /^(https?:\/\/([^/?#]+))\/([^?#]*)/i.exec(shown) || []
+  if (!host || !path || PUBLIC_HOSTS.test(host)) return shown
+  const parts = path.split('/')
+  const last = parts.pop()
+  if (parts.some(Boolean)) return `${server}/(hidden)/${last}`
+  return /\.\w{1,5}\W*$/.test(last) && !new RegExp(SECRET_WORD, 'i').test(last) ? shown : `${server}/(hidden)`
+}
+
 /** @param {unknown} value */
 export function hasUrlPathKey (value) {
   return typeof value === 'string' && hideUrlPathKeys(value) !== value

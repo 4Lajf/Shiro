@@ -333,6 +333,10 @@ assert.equal(taken.extensionsNew.finder.settings.indexUrl, 'https://other.exampl
 assert.equal(taken.extensionsNew.finder.settings.apiKey, undefined, 'and never gets this device\'s keys')
 
 for (const [address, isPrivate] of [['https://me:PASS-word@t.example/rss', true], ['https://t.example/rss?apikey=OWN-key', true], ['https://t.example/rss?page=2', false], ['', false], [undefined, false]]) assert.equal(hasKeyInAddress('feedUrl', address), isPrivate, String(address))
+const styled = { customCSS: `.a { background: url(https://i.example/${KEY}.png) }` }
+assert.deepEqual(withoutSecrets(styled), styled, 'a picture in the viewer\'s own styles does not cost them all')
+assert.equal(JSON.stringify(hideSecrets(styled)).includes(KEY), false)
+assert.equal(shownExtension('https://index.example.org/my-word'), 'https://index.example.org/(hidden)')
 assert.equal(shownExtension('https://index.example.org/my-word/finder'), 'https://index.example.org/(hidden)/finder')
 for (const name of ['gh:someone/extensions/finder', 'https://raw.githubusercontent.com/a/b/main/index.json', 'https://a.example/index.json']) assert.equal(shownExtension(name), name)
 

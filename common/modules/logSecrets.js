@@ -6,7 +6,7 @@
  * line on its way into the log file passes `hideTokens`; and so does the text "Save Log" writes, which also cleans lines an older
  * version already wrote. Passwords and keys kept in the settings are handled by settingsSecrets.js. Pure.
  */
-import { PUBLIC_HOSTS, hideUrlPathKeys, hideQueryKeys, hideSignIn, isPrivateAddress, isIndexAddress, shownAddress, SECRET_WORD, SECRET_WHOLE_WORD, INNER_QUOTE } from './urlSecrets.js'
+import { PUBLIC_HOSTS, shownExtension, hideUrlPathKeys, hideQueryKeys, hideSignIn, isPrivateAddress, isIndexAddress, shownAddress, SECRET_WORD, SECRET_WHOLE_WORD, INNER_QUOTE } from './urlSecrets.js'
 
 /**
  * What a log line may say about a token: whether one is there and how long it is. Never any part of it.
@@ -139,8 +139,10 @@ function hideFields (text, start = FIELD_START, put = () => HIDDEN) {
 const INDEX_START = /(?<![\w-])[\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]?\s{0,8}(?:=>|[:=])\s{0,8}(?:[A-Z]\w{0,40}(?:\(\d{1,9}\))? )?(?=[{[])/gi
 const INDEX_IN_LIST = /(https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/[^\s"'`\\,](?:[^\s"'`\\]|\\+\/)*/gi
 
-// The list of extensions on a server of someone's own: anything before the name of its file can be the key.
-const EXTENSION_LIST = /(https?:(?:\\{0,16}\/){2}([^\s"'`<>\\/?#]+))((?:\\{0,16}\/[^\s"'`<>\\/?#]+)+)(?=\\{0,16}\/(?:index|sources|manifest)\.json)/gi
+// The list of extensions or the search index on a server of someone's own: anything before the names they always use can be the key.
+const EXTENSION_LIST = /(https?:(?:\\{0,16}\/){2}([^\s"'`<>\\/?#]+))((?:\\{0,16}\/[^\s"'`<>\\/?#]+)+)(?=\\{0,16}\/(?:(?:index|sources|manifest|health)\.json|rank(?:\\{0,16}\/stream)?(?![\w.-])|sync\\{0,16}\/delta|anime\\{0,16}\/anilist\\{0,16}\/))/gi
+// What stands beside the address of an extension or the list it came from, in the words of extensions/manager.js.
+const EXTENSION_LINE = /(?:extension|manifest|repository|load source|occurred loading)[^\r\n]{0,400}\S{0,2000}/gi
 
 /**
  * The same text with every token, key or password value it shows replaced by "(hidden)".
@@ -153,6 +155,7 @@ export function hideTokens (text) {
   let out = hideFields(hideFields(hideFields(hideSignIn(text, `${HIDDEN}@`)), PAIR_START), NAMED_START)
   out = hideFields(out, INDEX_START, (list) => list.replace(INDEX_IN_LIST, `$1/${HIDDEN}`))
   out = out.replace(EXTENSION_LIST, (all, server, host) => (PUBLIC_HOSTS.test(host) ? all : `${server}/${HIDDEN}`))
+  out = out.replace(EXTENSION_LINE, (line) => line.replace(/https?:\/\/[^\s"'`<>\\]+/gi, shownExtension))
   for (const [find, put] of RULES) out = out.replace(find, put)
   return /** @type {any} */ (hideUrlPathKeys(hideQueryKeys(out, HIDDEN), HIDDEN))
 }

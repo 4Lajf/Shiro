@@ -50,6 +50,16 @@ export default class Debug {
   }
 
   async getLogContents() {
-    return hideTokens(await readFile(log.transports.file.getFile().path, 'utf8')) // "Save Log": also cleans lines an older version wrote
+    // "Save Log": also cleans lines an older version wrote. Part by part, each from the start of an entry, so the windows go on working.
+    const text = await readFile(log.transports.file.getFile().path, 'utf8')
+    let clean = ''
+    for (let from = 0; from < text.length;) {
+      const next = text.indexOf('\n[20', from + 200_000)
+      const to = next === -1 ? text.length : next + 1
+      clean += hideTokens(text.slice(from, to))
+      from = to
+      await new Promise((resolve) => setImmediate(resolve))
+    }
+    return clean
   }
 }

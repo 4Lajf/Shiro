@@ -1372,12 +1372,34 @@ await check('a server too busy or gone when asked for a list has not said that i
   }
 })
 
+await check('a list that cannot be saved is given all the same, and a sync does not count it as brought', async () => {
+  await withUpstream((req, res) => {
+    if (req.url.includes('/sync/')) return res.end(`${epLine(9, 5)}\n${doneLine(5, false)}\n`)
+    res.setHeader('content-type', 'application/json')
+    res.end(req.url.includes('/rank/stream') ? `${JSON.stringify({ type: 'done', list: listOf('theirs') })}\n` : JSON.stringify(listOf('theirs')))
+  }, async ({ srv, base, tmp }) => {
+    fs.mkdirSync(path.join(tmp, 'cache'), { recursive: true })
+    fs.writeFileSync(path.join(tmp, 'cache', 'anilist'), 'in the way')
+    for (const open of [() => askRank(base, '/rank', '1080'), () => askRank(base, '/rank/stream', '1080'), () => fetch(`${base}/anime/anilist/7/2.rank.json`).then((res) => res.text())]) assert.ok((await open()).includes('theirs'))
+    assert.equal(srv.getStatus().upstream.status, 'ok')
+    srv.setUpstreamUrl('')
+    assert.ok((await askRank(base, '/rank', '1080')).includes('ours'))
+  }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') })
+  await withUpstream((req, res) => res.end(`${epLine(9, 5)}\n${doneLine(5, false)}\n`), async ({ srv, tmp }) => {
+    fs.mkdirSync(path.join(tmp, 'cache'), { recursive: true })
+    fs.writeFileSync(path.join(tmp, 'cache', 'anilist'), 'in the way')
+    assert.equal((await srv.syncDelta({ force: true })).ok, false)
+    assert.equal(srv.getStatus().deltaSync.cursorMs, 0)
+  })
+})
+
 await check('a server that gives up on a list says nothing about the address, and only what is found here is sent', async () => {
   let refuses = true
+  let asksAgain = false
   await withUpstream((req, res) => {
     if (refuses) { res.statusCode = 403; return res.end() }
     res.setHeader('content-type', 'application/x-ndjson')
-    res.end('{"type":"error","error":"gave up"}\n')
+    res.end(asksAgain ? '{"type":"done","list":null}\n' : '{"type":"error","error":"gave up"}\n')
   }, async ({ srv, base }) => {
     for (let i = 0; i < 3; i++) await srv.syncDelta({ force: true })
     assert.equal(srv.getStatus().upstream.status, 'refused')
@@ -1385,6 +1407,9 @@ await check('a server that gives up on a list says nothing about the address, an
     const lines = (await askRank(base, '/rank/stream', '1080')).trim().split('\n').map((line) => JSON.parse(line).type)
     assert.deepEqual([lines.includes('error'), lines.at(-1)], [false, 'done'])
     assert.equal(srv.getStatus().upstream.status, 'refused')
+    asksAgain = true
+    srv.purgeData()
+    assert.equal((await askRank(base, '/rank/stream', '1080')).match(/"type":"done"/g).length, 1)
   }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') })
 })
 

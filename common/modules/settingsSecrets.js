@@ -1,5 +1,6 @@
 import { hideTokens } from './logSecrets.js'
-import { PUBLIC_HOSTS, hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD } from './urlSecrets.js'
+export { shownExtension } from './urlSecrets.js'
+import { shownExtension, hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD } from './urlSecrets.js'
 
 /**
  * Passwords and keys kept inside the settings object: the Usenet provider's sign-in, the download client's key and user
@@ -84,17 +85,6 @@ const isPrivateName = (name) => {
   return shownName(rest) !== rest
 }
 
-/** An extension in a report: from a server of someone's own, every part of the address but the last can be the key. @param {string} name */
-export function shownExtension (name) {
-  const shown = shownName(name)
-  const [, server, host, path] = /^(https?:\/\/([^/?#]+))\/([^?#]*)/i.exec(shown) || []
-  if (!host || PUBLIC_HOSTS.test(host)) return shown
-  const parts = path.split('/')
-  const last = parts.pop()
-  if (parts.some(Boolean)) return `${server}/(hidden)/${last}`
-  return isSecretKey(last) ? `${server}/(hidden)` : shown
-}
-
 /**
  * Whether an entry is left out of a backup for its name. An extension from a server of someone's own stays, its address is needed to
  * have it again, unless that address speaks of a secret or holds what looks like a key.
@@ -120,7 +110,7 @@ function copy (value, onSecret, onText, extraSecretKeys = null, showName = null,
     if (showName ? shown !== key : isLeftOut(key, path)) {
       if (showName) out[shown] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
     } else if (!isExtension && (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey))) onSecret(out, key, entry, false)
-    else if (isPrivateSetting(key, showName ? entry : withoutGistId(entry), !!extKey)) onSecret(out, key, entry, true)
+    else if (!(path.length === 0 && key === 'customCSS') && isPrivateSetting(key, showName ? entry : withoutGistId(entry), !!extKey)) onSecret(out, key, entry, true)
     else out[key] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
   }
   return out

@@ -52,24 +52,27 @@ export async function applyImportedSettingsBackup (imported, { reload = true } =
   }
   const merged = keepLocalSecrets(sanitized, localSettings, getExtensionSecretKeys())
   await cache.write(caches.GENERAL, 'settings', merged)
-  const lost = { extensions: extensionsWithoutKeys(merged, localSettings, getExtensionSecretKeys()).length, usenet: isUsenetWithoutKeys(merged, localSettings) }
-  try { if (lost.extensions || lost.usenet) sessionStorage.setItem(LOST_KEYS, JSON.stringify(lost)) } catch {}
+  const lost = { extensions: extensionsWithoutKeys(merged, localSettings, getExtensionSecretKeys()).map(extensionLabel), usenet: isUsenetWithoutKeys(merged, localSettings) }
+  try { if (lost.extensions.length || lost.usenet) sessionStorage.setItem(LOST_KEYS, JSON.stringify(lost)) } catch {}
   if (reload && typeof location !== 'undefined' && typeof location.reload === 'function') {
     location.reload()
   }
   return merged
 }
 
+/** What the viewer knows an extension as. Its key is the address it came from. @param {string} key */
+const extensionLabel = (key) => String(cache.getEntry(caches.EXTENSIONS, 'extensionSources')?.[key]?.name || key.split('/').pop()).slice(0, 60)
+
 const LOST_KEYS = 'keysNotRestored'
 
 /**
- * After the reload that follows a loaded backup: how many extensions need their keys again, and whether Usenet does. Says so once.
- * @returns {{ extensions: number, usenet: boolean }}
+ * After the reload that follows a loaded backup: which extensions need their keys again, and whether Usenet does. Says so once.
+ * @returns {{ extensions: string[], usenet: boolean }}
  */
 export function takeLostKeys () {
   try {
     const lost = JSON.parse(sessionStorage.getItem(LOST_KEYS) || '{}')
     sessionStorage.removeItem(LOST_KEYS)
-    return { extensions: Number(lost.extensions) || 0, usenet: lost.usenet === true }
-  } catch { return { extensions: 0, usenet: false } }
+    return { extensions: Array.isArray(lost.extensions) ? lost.extensions.map(String) : [], usenet: lost.usenet === true }
+  } catch { return { extensions: [], usenet: false } }
 }

@@ -613,7 +613,7 @@ export function createEmbeddedLocalIndexServer (opts) {
    * Saves a list from the server, unless this device built a newer one while the server was away: then that one is given back. What
    * could be found here in an outage can be little or nothing, so a newer list with fewer releases does not count as better.
    */
-  function keepNewer (id, ep, payload, { resolution = '', asked = clearings } = {}) {
+  function keepNewer (id, ep, payload, { resolution = '', asked = clearings, mustSave = false } = {}) {
     if (asked !== clearings) return unsaved(id, ep, payload)
     const own = readSaved(rankFilePath(id, ep, resolution))
     const theirs = payload?.undated ? NaN : Date.parse(String(payload?.builtAt || ''))
@@ -623,7 +623,15 @@ export function createEmbeddedLocalIndexServer (opts) {
       const isNewer = !list.undated && (!theirs || Date.parse(own.builtAt) > Math.min(theirs, nowFn()))
       if (isNewer && countReleases(list) >= countReleases(payload)) return { ...own, kept: true }
     }
-    return writeCached(id, ep, payload, { fromUpstream: true, resolution })
+    return mustSave ? writeCached(id, ep, payload, { fromUpstream: true, resolution }) : saveOrGive(id, ep, payload, { fromUpstream: true, resolution })
+  }
+
+  /** A full disk or a locked folder is no reason to keep a list from whoever asked for it. */
+  function saveOrGive (id, ep, payload, o) {
+    try { return writeCached(id, ep, payload, o) } catch (err) {
+      log('could not save a list:', err?.code || err?.message || err)
+      return unsaved(id, ep, payload)
+    }
   }
 
   /**
@@ -737,7 +745,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       })
       if (!payload || !payload.sections) return null
       if (asked !== clearings) return unsaved(id, ep, payload)
-      return writeCached(id, ep, payload, { resolution })
+      return saveOrGive(id, ep, payload, { resolution })
     })().finally(() => {
       inflight.delete(key)
       inflightSubs.delete(key)
@@ -1196,7 +1204,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(ep) && ep > 0 && msg.payload?.sections && typeof msg.payload.sections === 'object') {
               // A list without a date is as old as its file.
               const dated = Date.parse(String(msg.payload.builtAt || '')) || !mt ? msg.payload : { ...msg.payload, builtAt: new Date(mt).toISOString() }
-              if (!keepNewer(id, ep, dated).kept) synced++
+              if (!keepNewer(id, ep, dated, { mustSave: true }).kept) synced++
               if (mt > nextSince) nextSince = mt
             }
           } else if (msg?.type === 'done') {
@@ -1607,9 +1615,9 @@ export function createEmbeddedLocalIndexServer (opts) {
                 try {
                   const msg = JSON.parse(line)
                   // It has nothing for this episode or could not finish: what this device finds is sent instead, not both.
-                  if (msg?.type === 'error') { gaveUp = true; return }
+                  if (msg?.type === 'error' || (msg?.type === 'done' && !msg.list?.sections)) { gaveUp = true; return }
                   if (msg?.list?.sections) markUpstreamOk(asked) // not before: a page or a broken answer comes with "200 OK" as well
-                  if (msg?.type === 'done' && msg.list?.sections) {
+                  if (msg?.type === 'done') {
                     gotDone = true
                     msg.list = JSON.parse(keepNewer(id, ep, msg.list, { resolution, asked: from }).json)
                   } else if (msg?.type === 'partial' && msg.stale && msg.list?.sections) shown = msg.list
