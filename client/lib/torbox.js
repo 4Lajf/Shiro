@@ -558,7 +558,9 @@ export class TorBoxClient {
     }
 
     try {
-      const fh = await open(partPath, 'w')
+      // One left from an earlier time can be a second name of a finished film (see publishWithoutReplacing): never written into.
+      await unlink(partPath).catch((err) => { if (err?.code !== 'ENOENT') throw err })
+      const fh = await open(partPath, 'wx')
       try {
         await downloadRanges({
           fetchImpl: this.fetchImpl,

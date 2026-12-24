@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import http from 'node:http'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -612,6 +612,16 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
         host.closeAllConnections()
         await new Promise((resolve) => host.close(resolve))
       }
+    }
+    // The unfinished file of an earlier time, left as a second name of the film that was finished then and has been moved since.
+    {
+      const film = Buffer.alloc(50_000, 9)
+      writeFileSync(join(dir, 'moved.mkv'), film)
+      linkSync(join(dir, 'moved.mkv'), join(dir, 'again.mkv.shiru-tb.part'))
+      const client = new TorBoxClient({ apiKey: 'tb-secret-key-123456', patience, fetchImpl: async () => new Response('short', { headers: { 'content-length': '5' } }) })
+      await client.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, 'again.mkv'), totalSize: 5, streams: 1 })
+      assert.ok(readFileSync(join(dir, 'moved.mkv')).equals(film), 'the moved film is as it was')
+      assert.equal(readFileSync(join(dir, 'again.mkv'), 'utf8'), 'short')
     }
     // A disk without room for the end of a file, whether it says so or just takes less: nothing is taken for finished.
     const probe = await open(join(dir, 'probe'), 'w')
