@@ -82,7 +82,7 @@ assert.deepEqual([...new Set([...appKeys, ...seasonalKeys].filter(isSecretKey))]
 const extSecretKeys = collectExtensionSecretKeys({
   ext1: { settings: [{ key: 'privateCode', secret: true }, { key: 'publicFlag', secret: false }] }
 })
-assert.equal(extSecretKeys.get('ext1')?.has('privateCode'), true)
+assert.equal(extSecretKeys.get('ext1')?.get('privateCode'), true)
 assert.equal(extSecretKeys.get('ext1')?.has('publicFlag'), false)
 const withUrlSecret = {
   rssFeedsNew: [['Show', 'https://tracker.example/rss?passkey=SECRET-passkey-123&cat=1']],
@@ -408,13 +408,22 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.equal(privateTexts(names).filter((text) => text.startsWith('PLAIN')).length, 4)
   // Whatever an extension calls its key, said to be one or not; and names that only end in the word.
   const filled = (names, value) => ({ extensionsNew: { finder: { settings: Object.fromEntries(names.map((name, i) => [name, `${value}-${i}`])) } } })
-  const keys = ['torboxKey', 'rdKey', 'licenseKey', 'nzb_key', 'debrid-key', 'key', 'API Key', 'KEY']
+  const keys = ['torboxKey', 'rdKey', 'licenseKey', 'nzb_key', 'debrid-key', 'key', 'API Key', 'KEY', 'torboxkey', 'RDKEY', 'key1', 'keys', 'keyTorbox', 'authHeader', 'bearer', 'jwt', 'sid', 'sessionId', 'signature', 'otp', 'hmac']
   for (const shown of [withoutSecrets(filled(keys, 'PLAIN')), hideSecrets(filled(keys, 'PLAIN'))]) assert.equal(JSON.stringify(shown).includes('PLAIN'), false, JSON.stringify(shown))
   assert.equal(privateTexts(filled(keys, 'PLAIN')).length, keys.length)
   assert.deepEqual(keepLocalSecrets(withoutSecrets(filled(keys, 'PLAIN')), filled(keys, 'PLAIN')), filled(keys, 'PLAIN'), 'and they are back on the device they are from')
-  const others = { ...filled(['sortKey', 'group_key', 'hotkey', 'monkey', 'keyword', 'keys'], 'kept'), sorting: { key: 'kept', sortKey: 'kept' } }
+  const others = { ...filled(['sortKey', 'group_key', 'hotkey', 'monkey', 'keyword', 'keyboard', 'author', 'inside', 'design'], 'kept'), sorting: { key: 'kept', sortKey: 'kept' } }
+  Object.assign(others.extensionsNew.finder.settings, { useKey: true, keyCount: 3, release: 'Show.S01E02.1080p.WEB-DL.x265-GROUP', hash: 'a'.repeat(40) })
   others.extensionsNew.finder.settings.headers = [{ key: 'quality', value: 'kept' }]
   assert.deepEqual(withoutSecrets(others), others)
+  // A key by its looks, in a field that says nothing. And a choice from a list is none, whatever it is called.
+  const keyLike = { extensionsNew: { finder: { settings: { debrid: 'Zq81kfPLw03nXx7Ab2Qe4Rt6', code: 'q8Jd+3kLm9/Xz2Vb7Nw5Rt1==' } } } }
+  for (const shown of [withoutSecrets(keyLike), hideSecrets(keyLike)]) assert.equal(/Zq81|q8Jd/.test(JSON.stringify(shown)), false, JSON.stringify(shown))
+  assert.equal(privateTexts(keyLike).length, 2)
+  const choices = { extensionsNew: { finder: { settings: { titleKey: 'romaji', providerKey: ['nyaa'], token: 'PLAIN-1', typedKey: 'english' } } } }
+  const said = collectExtensionSecretKeys({ finder: { settings: [{ key: 'titleKey', type: 'dropdown' }, { key: 'providerKey', type: 'multiselect' }, { key: 'token', type: 'text' }, { key: 'typedKey', type: 'text' }] } })
+  assert.deepEqual(withoutSecrets(choices, said).extensionsNew.finder.settings, { titleKey: 'romaji', providerKey: ['nyaa'] })
+  assert.deepEqual(privateTexts(choices, said), ['PLAIN-1'], 'a plain word is not cut out of the whole log')
   // The key of such an address by itself, without the server beside it. Words of a path are no key.
   rememberPrivate(['https://alone.example/k3Yq8Zt1WmP0aB7cD4eF/anime-extensions', 'https://alone.example/abcdefghIJKLMNOPqrst'])
   for (const line of ['GET /k3Yq8Zt1WmP0aB7cD4eF/rank/stream 502', 'got k3Yq8Zt1WmP0aB7cD4eF', JSON.stringify({ hostname: 'x', path: '/k3Yq8Zt1WmP0aB7cD4eF/rank' }), 'GET /abcdefghIJKLMNOPqrst/rank']) assert.ok(!/k3Yq8|IJKLM/.test(hideTokens(line)), line)

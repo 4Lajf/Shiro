@@ -1,7 +1,7 @@
 import { hideTokens, hideByRules } from './logSecrets.js'
 import { isAddressName, isOwnAddressName, isAddressSetting, namesServer } from './serverNames.js'
 export { shownExtension } from './urlSecrets.js'
-import { PUBLIC_HOSTS, hasOddPart, oddValues, hideOddValues, shownExtension, hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD } from './urlSecrets.js'
+import { PUBLIC_HOSTS, hasOddPart, oddValues, hideOddValues, shownExtension, hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG, looksLikeKey } from './urlSecrets.js'
 
 /**
  * Passwords and keys kept inside the settings object: the Usenet provider's sign-in, the download client's key and user
@@ -27,13 +27,16 @@ const isSet = (value) => value != null && value !== '' && !(typeof value === 'ob
  * @param {unknown} value
  * @param {boolean} ofExtension
  */
-const isPrivateSetting = (key, value, ofExtension) => isPrivateAddress(key, value) || (ofExtension && typeof value === 'string' && (hasTokenInText(value) || hasOddPart(value))) ||
+const isPrivateSetting = (key, value, ofExtension) => isPrivateAddress(key, value) || (ofExtension && typeof value === 'string' && (hasTokenInText(value) || hasOddPart(value) || isKeyItself(value))) ||
   (ofExtension && !!value && typeof value === 'object' && (isSecretPair(value) || Object.values(value).some((entry) => isIndexAddress(key, entry) || isPrivateSetting(key, entry, true))))
 
 /** A name and its value apart, the way request headers are listed: ['X-Api-Key', '...'] or { name: 'X-Api-Key', value: '...' }. */
 const isSecretPair = (value) => (Array.isArray(value)
   ? value.length === 2 && typeof value[0] === 'string' && isSecretKey(value[0].trim()) && isSet(value[1])
   : isSet(value.value) && [value.name, value.key, value.id, value.header].some((name) => typeof name === 'string' && isSecretKey(name.trim())))
+
+/** A value that is a key by its looks, whatever its field is called. @param {string} value */
+const isKeyItself = (value) => /^\s*[\w+/=.-]{20,}\s*$/.test(value) && looksLikeKey(value.trim().replace(/[+/=.]/g, '_'))
 
 /** A key written into a text beside its name, such as a request header (`X-Api-Key: ...`). Addresses have rules of their own. @param {string} text */
 function hasTokenInText (text) {
@@ -46,48 +49,49 @@ function scrubUrlText (text, queryReplacement) {
 }
 
 /**
- * Collects per-extension secret field keys declared with `secret: true` in cached extension manifests.
+ * What extensions say of their own settings in their manifests: true for a field with `secret: true`, false for one that is a choice
+ * (a list, a switch), which is no key whatever it is called. Of the others there is nothing here, they are told by their name and value.
  * @param {Record<string, any> | null | undefined} manifest
- * @returns {Map<string, Set<string>>}
+ * @returns {Map<string, Map<string, boolean>>}
  */
 export function collectExtensionSecretKeys (manifest) {
   const map = new Map()
   if (!isPlainObject(manifest)) return map
   for (const [extKey, ext] of Object.entries(manifest)) {
     if (!Array.isArray(ext?.settings)) continue
+    const said = new Map()
     for (const field of ext.settings) {
-      if (field?.secret && typeof field.key === 'string' && field.key) {
-        let set = map.get(extKey)
-        if (!set) {
-          set = new Set()
-          map.set(extKey, set)
-        }
-        set.add(field.key.slice(0, 100))
-      }
+      if (typeof field?.key !== 'string' || !field.key) continue
+      if (field.secret) said.set(field.key.slice(0, 100), true)
+      else if (/^(?:toggle|dropdown|multiselect)$/.test(field.type)) said.set(field.key.slice(0, 100), false)
     }
+    if (said.size) map.set(extKey, said)
   }
   return map
 }
 
-function isExtraSecret (key, extraSecretKeys, extKey) {
-  if (!extraSecretKeys) return false
-  if (extraSecretKeys instanceof Set) return extraSecretKeys.has(key)
-  if (extraSecretKeys instanceof Map && extKey) return extraSecretKeys.get(extKey)?.has(key) || false
-  return false
+/** What the extension says of a field, if anything. @returns {boolean | undefined} */
+function saidOf (key, extraSecretKeys, extKey) {
+  const said = extraSecretKeys instanceof Map ? (extKey ? extraSecretKeys.get(extKey) : null) : extraSecretKeys
+  return said instanceof Map ? said.get(key) : (said?.has?.(key) || undefined)
 }
 
-/** What an extension asks for as some key ("torboxKey", "license_key", "API Key"), but for the ones that are none. @param {string} name */
-const isKeyByName = (name) => (/(?:^|[-_ ])key$/i.test(name) || /[a-z\d]Key$/.test(name)) && !/(?:sort|order|group|hot|shortcut|cache|public|primary|map)[-_ ]?key$/i.test(name)
+// Whatever an extension calls its key: "torboxkey", "keys", "authHeader". Not "hotkey", "sortKey", "keyword" or "author".
+const KEY_NAME = new RegExp(`(?<!mon|hot|tur|don|joc|whis|(?:sort|order|group|short|shortcut|cache|public|primary|map)[-_ ]?)key(?!words?|board|frame|note)|auth(?!or(?!iz))|bearer|^${SECRET_IN_LOG}$`, 'i')
+const isKeyByName = (key, container) => {
+  const value = container[key]
+  return KEY_NAME.test(key) && (typeof value === 'string' || (!!value && typeof value === 'object')) && !(/^key$/i.test(key) && Object.hasOwn(container, 'value'))
+}
 
 /**
- * Whether a field holds a password or key: by its name, or because its extension says so.
+ * Whether a field holds a password or key: because its extension says so, or by its name.
  * @param {string} key
  * @param {any} container what the field is in: in one that lists a name and its value, "key" is the name
- * @param {Set<string> | Map<string, Set<string>> | null} extraSecretKeys
+ * @param {Set<string> | Map<string, Set<string> | Map<string, boolean>> | null} extraSecretKeys
  * @param {string | null} extKey whose settings they are, if an extension's
  */
 function isSecretField (key, container, extraSecretKeys, extKey) {
-  return isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || (!!extKey && isKeyByName(key) && !(/^key$/i.test(key) && Object.hasOwn(container, 'value')))
+  return saidOf(key, extraSecretKeys, extKey) ?? (isSecretKey(key) || (!!extKey && isKeyByName(key, container)))
 }
 
 /** Whether the names at this place are extensions, not settings: `gh:someone/token-tools` is no token. @param {string[]} path */
@@ -350,6 +354,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
   const walk = (value, path, key = '') => {
     if (typeof value === 'string') {
       if (isPrivateAddress(key, value) || hasOddPart(value)) addAddress(value)
+      if (extensionAt(path) && isKeyItself(value)) add(value.trim())
       if (/^\s*https?:\/\//i.test(value)) for (const one of oddValues(value)) add(one)
     } else if (Array.isArray(value)) {
       if (extensionAt(path) && isSecretPair(value)) addAll(value[1])
@@ -361,7 +366,9 @@ export function privateTexts (settings, extraSecretKeys = null) {
           if (shownExtension(name, true) !== name) addAddress(name.replace(/\/[^/]*$/, ''))
           walk(entry, [...path, name])
         } else if (isSecretField(name, value, extraSecretKeys, extensionAt(path))) {
-          if (!/user(?:[-_]?name)?$/i.test(name)) addAll(entry) // a user name can be any word; beside its field's name the rules hide it
+          // A user name can be any word; beside its field's name the rules hide it. So can what only may be a key (`titleKey: 'romaji'`).
+          const isWord = !isSecretKey(name) && !saidOf(name, extraSecretKeys, extensionAt(path)) && /^(?:[a-z]{1,11}|\d{3,4}p)$/i.test(String(entry).trim())
+          if (!/user(?:[-_]?name)?$/i.test(name) && !isWord) addAll(entry)
         }
         else walk(entry, [...path, name], /index/i.test(key) ? key : name)
       }

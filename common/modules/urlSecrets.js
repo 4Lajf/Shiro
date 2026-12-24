@@ -59,7 +59,7 @@ export function hideQueryKeys (text, put) {
  * Random keys mix letters, digits and capitals all along; titles in an address are words split by dashes, so a shorter key counts
  * only without any or when it changes all the time. A plain 40-digit hash is a public torrent id.
  */
-function looksLikeKey (segment) {
+export function looksLikeKey (segment) {
   const turnsIn = (text) => (text.match(/[a-z](?=[A-Z\d])|[A-Z](?=\d)|\d(?=[A-Za-z])/g) || []).length
   // What a release name has of digits between letters says nothing: S03E05, 1080p, x265, 2nd, v2.
   const turns = turnsIn(segment.replace(/(?<![A-Za-z\d])(?:s\d{1,2}(?:e\d{1,4})?|\d{3,4}p|[xh]26[45]|\d+(?:st|nd|rd|th)|v\d)(?![A-Za-z\d])/gi, ''))
