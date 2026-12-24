@@ -409,8 +409,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
           walk(entry, [...path, name])
         } else if (isSecretField(name, value, extraSecretKeys, extensionAt(path))) {
           // A user name can be any word; beside its field's name the rules hide it. So can what only may be a key (`titleKey: 'romaji'`).
-          const isWord = !isSecretKey(name) && !saidOf(name, extraSecretKeys, extensionAt(path)) && /^(?:[a-z]{1,11}|\d{3,4}p)$/i.test(String(entry).trim())
-          if (!/user(?:[-_]?name)?$/i.test(name) && !isWord) addAll(entry)
+          if (!/user(?:[-_]?name)?$/i.test(name) && !isPlainWord(name, entry, extraSecretKeys, extensionAt(path))) addAll(entry)
         }
         else walk(entry, [...path, name], /index/i.test(key) ? key : name)
       }
@@ -447,12 +446,15 @@ function isAnyLost (before, after, extraSecretKeys = null, extKey = null) {
   })
 }
 
+/** Whether a field that only may hold a key by its name has a word in it that is none: `titleKey: 'romaji'`, `auth_mode: 'none'`. */
+const isPlainWord = (key, value, extraSecretKeys, extKey) => !!extKey && !isSecretKey(key) && !saidOf(key, extraSecretKeys, extKey) && /^(?:[a-z]{1,11}|\d{3,4}p)$/i.test(String(value).trim())
+
 /** Every key in some settings, however deep: secret fields, what is private as a whole and addresses with a key in them. */
 function keysIn (value, extraSecretKeys, extKey) {
   if (typeof value === 'string') return scrubUrlText(value, '') === value ? [] : [value]
   if (Array.isArray(value)) return value.flatMap((entry) => keysIn(entry, extraSecretKeys, extKey))
   if (!isPlainObject(value)) return []
   return Object.entries(value).flatMap(([key, entry]) => (isSecretField(key, value, extraSecretKeys, extKey) || isPrivateSetting(key, entry, isGuessed(key, extraSecretKeys, extKey))
-    ? (isSet(entry) ? [`${key}: ${JSON.stringify(entry)}`] : [])
+    ? (isSet(entry) && !isPlainWord(key, entry, extraSecretKeys, extKey) ? [`${key}: ${JSON.stringify(entry)}`] : [])
     : keysIn(entry, extraSecretKeys, extKey)))
 }

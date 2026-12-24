@@ -463,6 +463,8 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.deepEqual([JSON.stringify(app).includes('PLAIN'), app.keysLeftOut.app], [false, ['torboxApiKey', 'syncplayServerPasswords']])
   assert.deepEqual(missingKeys({ theme: 'dark', torboxApiKey: 'OWN' }, app.keysLeftOut).app, ['syncplayServerPasswords'])
   for (const odd of [undefined, 'x', { extensions: [null, 'gone'] }]) assert.deepEqual(missingKeys(backup, odd), { extensions: [], usenet: false, app: [] })
+  assert.equal(makeBackup({ extensionsNew: { finder: { settings: { titleKey: 'romaji', auth_mode: 'none', q: '1080p' } } } }).keysLeftOut, undefined, 'a word was no key, so none is missing')
+  assert.ok(makeBackup({ extensionsNew: { finder: { settings: { apiKey: 'romaji' } } } }).keysLeftOut)
   // What an extension says is no key is none, whatever it looks like; without a word it is kept out, to be safe.
   const profile = { extensionsNew: { finder: { settings: { profile: '550e8400-e29b-41d4-a716-446655440000', titleKey: 'anime2026season4', apiKey: 'PLAIN-1' } } } }
   const words = collectExtensionSecretKeys({ finder: { settings: [{ key: 'profile', type: 'text', secret: false }, { key: 'titleKey', type: 'text', secret: false }, { key: 'apiKey', type: 'text' }] } })
