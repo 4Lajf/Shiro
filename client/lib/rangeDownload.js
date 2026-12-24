@@ -61,6 +61,8 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, par
   else signal?.addEventListener('abort', end, { once: true })
   const stopIfEnded = () => { if (ends.signal.aborted) throw new Error('Download aborted') }
 
+  /** When anything came last, and when the download last got further than it had been: from the start again nothing is gained for a while. */
+  let lastByte = Date.now()
   let lastGain = Date.now()
   let hasStarted = false
   let lastCut = 0
@@ -68,7 +70,7 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, par
   const requests = new Set()
   // Of all parts together: a browser asks for only some of them at once, so one can wait long for its turn while others go on.
   const watch = setInterval(() => {
-    if (Date.now() - Math.max(lastGain, lastCut) < silenceMs) return
+    if (Date.now() - Math.max(lastByte, lastCut) < silenceMs) return
     lastCut = Date.now()
     for (const request of requests) request.abort()
   }, Math.min(1000, silenceMs / 4))
@@ -122,7 +124,7 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, par
         }
         if (res.status === 200 && (isOnly || !at)) {
           const told = sizeOf(res)
-          if (isOnly && told) to = told
+          if (isOnly && told) size = to = told
           onBytes(from - at)
           at = from
         } else if (res.status === 206) {
@@ -146,6 +148,7 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, par
           await writeAll(fh, chunk, at)
           at += chunk.byteLength
           onBytes(chunk.byteLength)
+          lastByte = Date.now()
           if (at > furthest) {
             furthest = at
             lastGain = Date.now()

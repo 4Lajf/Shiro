@@ -119,7 +119,7 @@ export class TorBoxClient {
    *   now?: () => number,
    *   dlUrlTtlMs?: number,
    *   checkCachedTtlMs?: number,
-   *   patience?: { retryMs?: number, silenceMs?: number, stallMs?: number }
+   *   patience?: { headMs?: number, retryMs?: number, silenceMs?: number, stallMs?: number }
    * }} [opts]
    */
   constructor ({
@@ -520,13 +520,17 @@ export class TorBoxClient {
     // Probe Range capability & authoritative size (also catches stale CDN links immediately).
     let expectedSize = Math.max(0, Math.floor(Number(totalSize) || 0))
     let supportsRange = false
+    const ask = async () => {
+      const limit = withTimeoutSignal(this.patience.headMs ?? 10_000, signal) // without an answer it is downloaded in one part
+      try { return await this.fetchImpl(url, { method: 'HEAD', signal: limit.signal }) } catch { return null } finally { limit.cleanup() }
+    }
     if (streams > 1) {
-      let probeRes = await this.fetchImpl(url, { method: 'HEAD', signal }).catch(() => null)
+      let probeRes = await ask()
       if (probeRes && (probeRes.status === 403 || probeRes.status === 410)) {
         const refreshed = await getUrl(true)
         if (refreshed) {
           url = refreshed
-          probeRes = await this.fetchImpl(url, { method: 'HEAD', signal }).catch(() => null)
+          probeRes = await ask()
         }
       }
       if (probeRes?.ok) {

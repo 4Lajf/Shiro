@@ -447,6 +447,26 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
         }
         await get('away', { patience: { retryMs: 5, silenceMs: 200, stallMs: 5000 } })
         assert.ok(isWholeAt('away'))
+        // One that says nothing when asked for the size only.
+        answer = (req, res, range) => { if (req.method !== 'HEAD') send(res, range ? partOf(range).part : data, range ? { status: 206, headers: partOf(range).headers } : {}) }
+        await get('silent-head', { patience: { headMs: 100, retryMs: 5, stallMs: 1500 } })
+        assert.ok(isWholeAt('silent-head'))
+        // From the start again, slowly: what was there before is no gain, but it is no silence either.
+        cuts = 0
+        answer = (req, res) => {
+          if (cuts++ < 1) return send(res, data, { cutAt: 15_000_000 })
+          res.writeHead(200, { 'content-length': data.length })
+          let at = 0
+          const more = () => { if (at >= data.length) return res.end(); res.write(data.subarray(at, at += 1_000_000)); setTimeout(more, 40) }
+          more()
+        }
+        await get('slow-again', { streams: 1, patience: { retryMs: 5, silenceMs: 200, stallMs: 300 } })
+        assert.deepEqual([cuts, isWholeAt('slow-again')], [2, true])
+        // The list a little off, no answer about the size, and a connection lost: the first answer told the size.
+        cuts = 0
+        answer = flaky(heads['no-head'])
+        await get('list-off', { totalSize: data.length - 3000 })
+        assert.ok(cuts > 12 && isWholeAt('list-off'))
         // Links that have run out: the parts share one new link, and one that stays refused is not asked for on and on.
         let links = 0
         answer = (req, res, range) => {
