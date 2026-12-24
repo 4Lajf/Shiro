@@ -245,7 +245,7 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
       hasOnlyPart
     }
     if (fromUpstream) {
-      wrapped.serverBuiltAt ||= wrapped.builtAt
+      wrapped.serverBuiltAt ||= theirMs > 0 ? new Date(theirMs).toISOString() : wrapped.builtAt // as the server says it, also when the clock here is behind
       wrapped.serverSaidAt ||= new Date(nowFn()).toISOString()
     }
     if (wanted !== '1080') {
@@ -316,9 +316,9 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
       const isFromHere = !list.serverBuiltAt
       // Dates only say which is later of what one server built: a list from the server before this one, or some of a lost search, gives way.
       const isWholeOfServer = !isFromHere && !list.hasOnlyPart && !isOfOtherServer(list)
-      const builtMs = Date.parse(list.serverBuiltAt || own.builtAt)
+      const builtMs = isFromHere ? Date.parse(own.builtAt) : Math.min(Date.parse(list.serverBuiltAt), Date.parse(list.serverSaidAt) || Infinity)
 
-      if (isWholeOfServer && theirs === builtMs && !join(list, payload).hasNew) {
+      if (isWholeOfServer && theirs === Date.parse(list.serverBuiltAt) && !join(list, payload).hasNew) {
         // The very list that is here. Its file is only touched to say that the server still has it, and keeps its time: it is not new to anyone.
         if (nowFn() - Date.parse(list.serverSaidAt || '') < DAY_MS) return { ...own, kept: true }
         const file = fileOf(id, ep, resolution)

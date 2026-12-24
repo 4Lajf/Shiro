@@ -231,6 +231,18 @@ try {
     assert.deepEqual([titleOf(o.store.read(7, 1, '720')), o.store.read(7, 1, '720').outdated], ['usual, more 0', true])
     assert.equal(o.open().stats.cachedFiles, 2)
   }
+  { // a clock that is behind the server's: the same list is still the same, and a later one is still later
+    const o = make()
+    const at = (minutes) => new Date(o.now + minutes * MINUTE).toISOString()
+    const first = list('first', 2, at(10))
+    assert.deepEqual([1, 2, 3].map(() => { o.now += 1000; return !!o.store.keepNewer(7, 1, first).kept }), [false, true, true])
+    o.now += MINUTE
+    assert.equal(titleOf(o.store.keepNewer(7, 1, list('later', 2, at(10)))), 'later 0')
+    // One the server dated years ahead does not stay for years once its clock is right.
+    o.store.keepNewer(7, 2, list('from 2099', 2, '2099-01-01T00:00:00.000Z'))
+    o.now += MINUTE
+    assert.equal(titleOf(o.store.keepNewer(7, 2, list('right', 2, at(0)))), 'right 0')
+  }
   { // some of a search from another server than the list that is here
     const o = make()
     let since = 0
