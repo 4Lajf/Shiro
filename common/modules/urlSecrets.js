@@ -10,10 +10,13 @@ const SEGMENT = /(?<!(?::|%(?:25)*3A)\\?(?:\/|%(?:25)*2F)\\?)(\/|%(?:25)*2F)([A-
 // What a tracker has right before "/announce" is the viewer's passkey, also a short one or one that looks like a torrent id.
 const PASSKEY = /(?<!(?::|%(?:25)*3A)\\?(?:\/|%(?:25)*2F)\\?)(\/|%(?:25)*2F)(?:[A-Za-z0-9_-]{16,}|(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{8,15})(?=(?:\\?\/|%(?:25)*2F)announce)/gi
 
+/** An apostrophe or backquote inside a value, not the one that closes the text the value stands in: that one has an end after it. */
+export const INNER_QUOTE = "['`](?=[^\\s,;)}\\]\"'`<>]|['`)]{1,16}[\\w%.(!*~$+/-])"
+
 // The name and password before the server of an address (`https://name:password@host`), up to the last "@" before the path. As
 // with keys below, an encoded address ends them with an "@" encoded as many times as itself; in a plain one "%40" is part of them.
 const SCHEME = '(?<![\\w+.-])[a-z][\\w+.-]{1,15}'
-const SIGN_IN = new RegExp(`(${SCHEME}:(?:\\\\?/){2})[^/\\\\?#\\s"'\`<>]+@|(${SCHEME}%(?<deep>(?:25)*)3A(?:%\\k<deep>2F){2})(?:(?!%\\k<deep>(?:2F|3F|23))[^/&\\s"'\`<>])+%\\k<deep>40`, 'gi')
+const SIGN_IN = new RegExp(`(${SCHEME}:(?:\\\\?/){2})(?:[^/\\\\?#\\s"'\`<>]|${INNER_QUOTE})+@|(${SCHEME}%(?<deep>(?:25)*)3A(?:%\\k<deep>2F){2})(?:(?!%\\k<deep>(?:2F|3F|23))(?:[^/&\\s"'\`<>]|${INNER_QUOTE}))+%\\k<deep>40`, 'gi')
 
 /**
  * @param {string} text
@@ -30,8 +33,6 @@ const HOST_KEY = /((?:\/|%(?:25)*2F)remote(?:\\?\/|%(?:25)*2F)v1(?:\\?\/|%(?:25)
  * A key in the query of an address, whatever the site calls it (`apikey`, `authkey`, `torrent_pass`, `rsskey`, `access_token`),
  * also inside an encoded address.
  */
-/** An apostrophe inside a value (addresses may hold one as it is), not the one that closes the text the address stands in. */
-export const INNER_QUOTE = "['`](?=['`)]{0,16}[\\w%.(!*~-])"
 const NAMED_KEY = '(?:api|auth|rss|access|private|user|torrent|feed|session|download|client|app|security|site)'
 const KEY_NAME = `(?:[\\w.-]{0,64}(?:passkey|passwd|password|pwd|authorization|cookie|token|secret|auth|code_verifier|${NAMED_KEY}[_.-]?key)|(?:[\\w.-]{0,64}[_.-])?(?:pass|key)|(?:[\\w.-]{0,64}[_.-])?(?:sig(?:nature)?|credential|passphrase|session|sid)|(?:(?:[\\w.-]{0,64}[_.-])?(?:auth|authorization|access|device|user|invite|login|verification|pair(?:ing)?)[_.-]?)?code)`
 // A plain value goes on to the next "&", with any "%26" in it. An encoded one ends at an "&" encoded as many times as itself.
