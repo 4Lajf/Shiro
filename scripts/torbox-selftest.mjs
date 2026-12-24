@@ -597,6 +597,9 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           res.write(data.subarray(0, 500), () => setTimeout(() => res.destroy(), 20))
         }
         await assert.rejects(get('cut-then-empty', { totalSize: 0 }), /how large|ended early/)
+        turn = 0
+        answer = (req, res) => { if (req.method === 'HEAD' || turn++) return send(res, small); res.writeHead(200, { 'content-length': 0 }); res.end() }
+        for (const streams of [1, 8]) { turn = 0; await get(`empty-once-${streams}`, { totalSize: 0, streams }); assert.ok(readFileSync(join(dir, `empty-once-${streams}`)).equals(small)) }
         answer = (req, res) => { res.writeHead(200, { 'content-type': 'text/html', 'content-length': 0 }); res.end() }
         await assert.rejects(get('empty-page', { totalSize: 0, streams: 1 }), /a page in place/)
         // One of several parts that gets all of a file, but of another one.

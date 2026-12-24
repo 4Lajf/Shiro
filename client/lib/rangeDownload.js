@@ -109,6 +109,7 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
     let refusals = 0
     let askedForMore = -1
     let endings = 0
+    let isEmpty = false
     const tryLater = async (why) => {
       stopIfEnded()
       leaveOutSleep()
@@ -145,7 +146,11 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
           continue
         }
         if (res.status === 200 || res.status === 206) refuse(res)
-        if (res.status === 200 && isOnly && !furthest && !about && res.headers.get('content-length') === '0') break // an empty file is one as well
+        if (res.status === 200 && isOnly && !furthest && !about && !size && res.headers.get('content-length') === '0') {
+          if (isEmpty) break // an empty file is one as well, when it is said twice
+          isEmpty = true
+          continue
+        }
         if (res.status === 200 && (isOnly || !at)) {
           const told = sizeOf(res)
           if (!isOnly && told && told !== size) throw new Error('The server sent another file')
