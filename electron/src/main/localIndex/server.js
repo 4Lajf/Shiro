@@ -1539,7 +1539,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           const epKey = `${id}:${ep}`
           const now = nowFn()
           const last = lastRevalidateAt.get(epKey) || 0
-          if (now - last < 10 * 60_000 && readCached(id, ep)) {
+          if (now - last < 10 * 60_000 && readCached(id, ep, resolution)) {
             fresh = false
           } else if (now - last >= 10 * 60_000) {
             lastRevalidateAt.delete(epKey)
@@ -1547,7 +1547,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             if (lastRevalidateAt.size > 500) lastRevalidateAt.delete(lastRevalidateAt.keys().next().value)
           }
         }
-        if (!inflight.has(buildKey) && inflight.size >= 8 && (fresh || !readCached(id, ep))) {
+        if (!inflight.has(buildKey) && inflight.size >= 8 && (fresh || !readCached(id, ep, resolution))) {
           return sendJson(req, res, 429, { error: 'too many concurrent builds', retryAfterSeconds: 5 })
         }
         res.writeHead(200, {

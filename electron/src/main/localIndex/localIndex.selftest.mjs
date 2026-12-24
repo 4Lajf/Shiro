@@ -1186,6 +1186,23 @@ await check('nor does one built here, and what the sorting found stays in the li
   }, { upstreamUrl: '', resolveMedia: async (id) => ({ id, status: 'RELEASING' }), buildMiss: async ({ resolution }) => { built++; return listOf(`built ${resolution}`) } })
 })
 
+await check('no more than eight lists are built at once, also where only one for another resolution is saved', async () => {
+  let letGo
+  const held = new Promise((resolve) => { letGo = resolve })
+  let running = 0
+  await withUpstream(() => {}, async ({ srv, base }) => {
+    for (let ep = 1; ep <= 10; ep++) srv.writeCached(7, ep, listOf('saved'), { resolution: '720' })
+    const asked = Array.from({ length: 10 }, (_, i) => fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: i + 1 }) }))
+    for (let i = 0; i < 100 && running < 8; i++) await new Promise((r) => setTimeout(r, 10))
+    await new Promise((r) => setTimeout(r, 100))
+    assert.equal(running, 8)
+    letGo()
+    const answers = await Promise.all(asked)
+    assert.equal(answers.filter((res) => res.status === 429).length, 2)
+    await Promise.all(answers.map((res) => res.text()))
+  }, { upstreamUrl: '', resolveMedia: async (id) => ({ id }), buildMiss: async () => { running++; await held; return listOf('built') } })
+})
+
 await check('lists travel from one device to the next', async () => {
   const from = { srv: null }
   await withUpstream(() => {}, async ({ srv, base }) => {
