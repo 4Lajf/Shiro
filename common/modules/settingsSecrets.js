@@ -36,7 +36,11 @@ const isSecretPair = (value) => (Array.isArray(value)
   : isSet(value.value) && [value.name, value.key, value.id, value.header].some((name) => typeof name === 'string' && isSecretKey(name.trim())))
 
 /** A value that is a key by its looks, whatever its field is called. @param {string} value */
-const isKeyItself = (value) => /^\s*[\w+/=.-]{20,}\s*$/.test(value) && looksLikeKey(value.trim().replace(/[+/=.]/g, '_'))
+const isKeyItself = (value) => {
+  const text = value.trim()
+  if (!/^[\w+/=.-]{16,}$/.test(text) || /^[\da-f]{40}$/i.test(text)) return false // 40 hex digits are a torrent's public id
+  return looksLikeKey(text.replace(/[+/=.]/g, '_')) || (/^[a-z\d]+$/i.test(text) && (text.match(/[a-z](?=\d)|\d(?=[a-z])/gi) || []).length >= 3)
+}
 
 /** A key written into a text beside its name, such as a request header (`X-Api-Key: ...`). Addresses have rules of their own. @param {string} text */
 function hasTokenInText (text) {

@@ -424,7 +424,8 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   const said = collectExtensionSecretKeys({ finder: { settings: [{ key: 'titleKey', type: 'dropdown' }, { key: 'providerKey', type: 'multiselect' }, { key: 'token', type: 'text' }, { key: 'typedKey', type: 'text' }] } })
   assert.deepEqual(withoutSecrets(choices, said).extensionsNew.finder.settings, { titleKey: 'romaji', providerKey: ['nyaa'] })
   assert.deepEqual(privateTexts(choices, said), ['PLAIN-1'], 'a plain word is not cut out of the whole log')
-  const plain = { extensionsNew: { finder: { settings: { a: 'https://api.example.org/anime2026/rss', b: 'https://nyaa.si/user/subsplease1', c: 'https://api.example.org/v1beta2', d: 'https://a.example/season-2/1080p' } } } }
+  for (const key of ['q8Jd3kLm9Xz2Vb7N', 'k3j9x2m7q1w8e5r4', '0f1e2d3c4b5a69788796']) assert.equal(/access|login|mode/.test(JSON.stringify(withoutSecrets({ extensionsNew: { finder: { settings: { access: key, login: key, mode: key } } } }))), false, key)
+  const plain = { extensionsNew: { finder: { settings: { a: 'https://api.example.org/anime2026/rss', b: 'https://nyaa.si/user/subsplease1', c: 'https://api.example.org/v1beta2', d: 'https://a.example/season-2/1080p', e: 'SubsPlease-1080p-HEVC', f: 'preferdualaudio2', g: '1a2b3c4d5e'.repeat(4), h: 'fansubgroupname1080p' } } } }
   assert.deepEqual(withoutSecrets(plain), plain, 'an address of words is kept')
   // The key of such an address by itself, without the server beside it. Words of a path are no key.
   rememberPrivate(['https://alone.example/k3Yq8Zt1WmP0aB7cD4eF/anime-extensions', 'https://alone.example/abcdefghIJKLMNOPqrst'])
