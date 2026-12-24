@@ -21,7 +21,9 @@ export function silenceLimit (totalMs) {
       timer = setTimeout(giveUp, Math.max(0, Math.min(ms, left)))
     },
     /** It is not the server that is waited for now. */
-    pause
+    pause,
+    /** All the time there was is used up, also when it went on bringing something. */
+    isOver: () => Date.now() >= until
   }
 }
 

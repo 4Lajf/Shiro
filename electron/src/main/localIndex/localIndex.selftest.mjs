@@ -1994,6 +1994,24 @@ await check('a look for a newer list that fails or finds no room can be asked fo
   }, { nowFn: () => Date.now() + later, resolveMedia: async (id) => ({ id }), buildMiss: async () => { if (mode === 'fails') throw new Error('no answer'); if (mode === 'waits') await new Promise((resolve) => held.push(resolve)); return listOf(`v${version}`) } })
 })
 
+await check('a server that says it is at work and goes silent has failed, and one asked again too soon is not asked for a new look', async () => {
+  const bodies = []
+  await withUpstream((req, res) => {
+    res.write('{"type":"progress","progress":0.1}\n')
+  }, async ({ srv, base }) => {
+    await askRankStream(base, 1)
+    assert.equal(srv.getStatus().upstream.status, 'degraded')
+  }, { streamFirstMs: 150, streamIdleMs: 150, resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') })
+  await withUpstream((req, res) => {
+    let text = ''
+    req.on('data', (chunk) => { text += chunk })
+    req.on('end', () => { bodies.push(JSON.parse(text || '{}').fresh); res.end(`${JSON.stringify({ type: 'done', list: listOf('theirs') })}\n`) })
+  }, async ({ base }) => {
+    for (let i = 0; i < 2; i++) await (await fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1, fresh: true }) })).text()
+    assert.deepEqual(bodies, [true, false])
+  })
+})
+
 await check('a question that makes no sense is a fault of whoever asks', async () => {
   await withUpstream(() => {}, async ({ base }) => {
     const post = (body) => fetch(`${base}/rank`, { method: 'POST', headers: { 'content-type': 'application/json' }, body }).then((res) => res.status)

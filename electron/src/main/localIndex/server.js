@@ -1158,8 +1158,8 @@ export function createEmbeddedLocalIndexServer (opts) {
           take(line)
           if (isDone || gaveUp) break // it can leave the connection open
         }
-        // It broke off before the list was there. One that is slow but at work is not down.
-        if (!isDone && !gaveUp && !shown && !(isCut && heard && limit.signal.aborted)) upstream.failed(asked, title, askedAt)
+        // It broke off before the list was there, or went silent. One that is at work all the time but takes too long is not down.
+        if (!isDone && !gaveUp && !shown && !(isCut && heard && limit.isOver())) upstream.failed(asked, title, askedAt)
       }
     } catch (err) {
       if (hasConnected || isTooLate(err)) upstream.failed(asked, title, askedAt)
@@ -1490,7 +1490,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             try { res.write(JSON.stringify(obj) + '\n') } catch {}
           }
         }
-        const search = asksServer ? await joinLiveSearch({ id, ep, resolution, fresh, body, writeLine }) : null
+        const search = asksServer ? await joinLiveSearch({ id, ep, resolution, fresh, body: { ...body, fresh }, writeLine }) : null
         if (search?.isDone) {
           if (fresh && search.isNew) noteRefresh(episodeKey(id, ep, resolution), true)
           return res.end()

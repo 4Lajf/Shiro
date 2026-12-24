@@ -57,6 +57,17 @@ assert.equal(isRefusedAddress(null), false)
   o.health.knowsSync(o.url, true)
   assert.deepEqual([o.health.bringsEpisodes(), o.saves - saves], [true, 1])
 }
+{ // one refusal of a server that has worked, and nobody asks again
+  const o = make()
+  o.health.ok(o.url)
+  o.health.refused(o.url, answer(403))
+  o.now += 29 * MINUTE
+  assert.equal(o.health.bringsEpisodes(), true)
+  o.now += 2 * MINUTE
+  assert.equal(o.health.bringsEpisodes(), false, 'it has not taken it back, so this device looks')
+  o.health.ok(o.url)
+  assert.equal(o.health.bringsEpisodes(), true)
+}
 { // a refusal
   const o = make()
   assert.equal(o.health.refused(o.url, answer(403)).refused, true)

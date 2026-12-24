@@ -168,7 +168,7 @@ export function createUpstreamHealth ({ nowFn, pauseMs, getUrl, isActive, memory
      * none, nor does one that has not answered for hours; one refusal or a short outage passes and is no reason to rebuild days of
      * lists here.
      */
-    bringsEpisodes: () => isActive() && !address().hasNoSync && !isDownForLong() && (status !== 'refused' || nowFn() - address().refusedSince < REFUSAL_GRACE_MS),
+    bringsEpisodes: () => isActive() && !address().hasNoSync && !isDownForLong() && !(address().refusedSince > 0 && nowFn() - address().refusedSince >= REFUSAL_GRACE_MS),
     shown: () => ({
       status: !isActive() ? 'off' : (status !== 'refused' && isPaused() ? 'degraded' : status),
       degradedUntil: isPaused() ? new Date(pausedUntil).toISOString() : null
