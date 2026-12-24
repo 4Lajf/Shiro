@@ -39,6 +39,7 @@ async function check (name, fn) {
   console.log(`  ok - ${name}`)
 }
 
+/** One of its own for each server: 0 means the usual one there, which Shiru itself or its helper can be using on this PC. */
 async function freePort () {
   return new Promise((resolve, reject) => {
     const s = http.createServer()
@@ -382,7 +383,7 @@ await check('live Shiru PC Remote Host supports SSE /events, /profile sync, /dev
   let deletedPaths = []
   let hostProfileUpdates = []
   const srv = createRemoteHostServer({
-    port: 0,
+    port: await freePort(),
     exposeMode: 'local',
     serverName: 'TestHostV2',
     token: 'tok-v2-secret',
@@ -754,7 +755,7 @@ await check('audit regressions: setToken closes SSE, updateConfig preserves SSE,
   })
   assert.deepEqual(plan.plan.map((e) => e.path), ['C:\\Anime\\Old.mkv'], 'only genuinely old non-active file is planned')
 
-  const srv = createRemoteHostServer({ port: 0, exposeMode: 'local', serverName: 'AuditHost', token: 'tok-initial', enableDiscovery: false })
+  const srv = createRemoteHostServer({ port: await freePort(), exposeMode: 'local', serverName: 'AuditHost', token: 'tok-initial', enableDiscovery: false })
   try {
     const st = await srv.start()
     const base = st.localUrl
@@ -980,7 +981,7 @@ await check('B5-10: ffmpeg -protocol_whitelist file precedes -i in transcode arg
 await check('PC Remote Host serves authenticated /remote/v1/accounts for TV pairing-only OAuth and TV blocks external web links', async () => {
   const { createRemoteHostServer } = await import('../electron/src/main/remoteHost/server.js')
   const srv = createRemoteHostServer({
-    port: 0,
+    port: await freePort(),
     exposeMode: 'local',
     serverName: 'TestAccountsHost',
     token: 'tok-acct-secret',
@@ -1238,7 +1239,7 @@ await check('PC Remote Host supports QR companion drop sessions, cast addSubtitl
   const proxyRequests = []
 
   const host = createRemoteHostServer({
-    port: 0,
+    port: await freePort(),
     exposeMode: 'local',
     serverName: 'Drop Host PC',
     token: 'tok-drop-secret',
@@ -1597,7 +1598,7 @@ await check('a question an index asks through this PC that leads back to it come
   const index = createEmbeddedLocalIndexServer({
     dataDir: path.join(tmp, 'cache'),
     seedDir: path.join(tmp, 'seed'),
-    port: await new Promise((resolve) => { const probe = http.createServer().listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)) }) }),
+    port: await freePort(),
     autoCatchup: false,
     autoDeltaSync: false,
     resolveMedia: async (id) => ({ id }),
@@ -1605,7 +1606,7 @@ await check('a question an index asks through this PC that leads back to it come
     fetchImpl: (url, init) => { asked++; return fetch(url, init) }
   })
   const { localUrl } = await index.start()
-  const host = createRemoteHostServer({ port: 0, exposeMode: 'local', serverName: 'Ring', token: 'tok-ring', enableDiscovery: false, getLocalIndexUrl: () => localUrl })
+  const host = createRemoteHostServer({ port: await freePort(), exposeMode: 'local', serverName: 'Ring', token: 'tok-ring', enableDiscovery: false, getLocalIndexUrl: () => localUrl })
   try {
     const { localUrl: base } = await host.start()
     index.setUpstreamUrl(`${base}/remote/v1/index/${deriveIndexProxyToken('tok-ring')}`)

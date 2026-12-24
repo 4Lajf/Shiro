@@ -8,8 +8,12 @@
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+
+/** 0 means the usual port of the PC host, which Shiru itself or its helper can be using on this PC. */
+const freePort = () => new Promise((resolve) => { const probe = http.createServer().listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)) }) })
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 
@@ -140,7 +144,7 @@ await check('Remote Host enforces auth on /probe, /embedded-sub, and /attachment
 
   const host = createRemoteHostServer({
     token: 'test-token-webos',
-    port: 0,
+    port: await freePort(),
     exposeMode: 'local',
     serverName: 'TestPC',
     getAllowedRoots: () => [tmpDir]
