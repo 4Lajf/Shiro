@@ -76,6 +76,14 @@ function shownExtension (name) {
 }
 
 /**
+ * Whether an entry is left out of a backup for its name. An extension from a server of someone's own stays, its address is needed to
+ * have it again, unless that address speaks of a secret or holds what looks like a key.
+ * @param {string} name
+ * @param {string[]} path
+ */
+const isLeftOut = (name, path) => isPrivateName(name) || (isExtensionList(path) && isSecretKey(name) && shownExtension(name) !== name)
+
+/**
  * @param {((name: string) => string) | null} showName an extension is filed under the address it came from, and that address can
  *   hold a key too: what such an entry is called in the copy, or null to leave the entry out
  */
@@ -89,7 +97,7 @@ function copy (value, onSecret, onText, extraSecretKeys = null, showName = null,
     // First of all the name: an address with "token=" in it would pass for the name of a secret field and be written out.
     const isExtension = isExtensionList(path)
     const shown = showName && (isExtension ? shownExtension(key) : showName(key))
-    if (showName ? shown !== key : isPrivateName(key)) {
+    if (showName ? shown !== key : isLeftOut(key, path)) {
       if (showName) out[shown] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
     } else if (!isExtension && (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey))) onSecret(out, key, entry, false)
     else if (isPrivateAddress(key, showName ? entry : withoutGistId(entry))) onSecret(out, key, entry, true)
@@ -195,7 +203,7 @@ function containerAddressChanged (out, local, extraSecretKeys, extKey) {
 
 function hasAnySecret (obj, extraSecretKeys = null, path = []) {
   if (!isPlainObject(obj)) return false
-  if (Object.keys(obj).some(isPrivateName)) return true
+  if (Object.keys(obj).some((name) => isLeftOut(name, path))) return true
   const extKey = path.length === 3 && path[0] === 'extensionsNew' && path[2] === 'settings' ? path[1] : null
   for (const [key, entry] of Object.entries(obj)) {
     if (!isExtensionList(path) && (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey))) {
@@ -244,7 +252,7 @@ function restore (out, local, extraSecretKeys = null, path = []) {
   if (extKey) keepOwnAddresses(out, local, extraSecretKeys, extKey)
   const addrChanged = containerAddressChanged(out, local, extraSecretKeys, extKey)
   for (const [key, entry] of Object.entries(local)) {
-    if (isPrivateName(key)) {
+    if (isLeftOut(key, path)) {
       if (!Object.hasOwn(out, key)) out[key] = structuredClone(entry)
     } else if (!isExtensionList(path) && (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey))) {
       if (!addrChanged) out[key] = entry

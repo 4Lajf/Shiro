@@ -231,6 +231,9 @@ assert.equal(hideSecrets({ indexUrl: 'https://index.example.org/short, https://i
   const own = { extensionsNew: { 'gh:someone/token-tools/finder': { enabled: true, settings: { lang: 'pl', apiKey: 'PLAIN' } }, 'https://index.example.org/my-secret-word/finder': { enabled: true, settings: {} } } }
   const backup = withoutSecrets(own)
   assert.deepEqual(backup.extensionsNew['gh:someone/token-tools/finder'], { enabled: true, settings: { lang: 'pl' } })
+  assert.equal(JSON.stringify(backup).includes('my-secret-word'), false)
+  const plain = { extensionsNew: { 'https://tools.example.org/shiru/finder': { enabled: true, settings: {} } } }
+  assert.deepEqual(withoutSecrets(plain), plain, 'without its address it could not be had again')
   assert.deepEqual(keepLocalSecrets(backup, own), own)
   assert.equal(keepLocalSecrets({ extensionsNew: { 'gh:someone/token-tools/finder': { enabled: false, settings: {} } } }, own).extensionsNew['gh:someone/token-tools/finder'].enabled, false, 'what the backup says of it counts')
   assert.deepEqual(Object.keys(hideSecrets(own).extensionsNew), ['gh:someone/token-tools/finder', 'https://index.example.org/(hidden)/finder'])
