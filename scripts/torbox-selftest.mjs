@@ -459,6 +459,13 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           answer = serve((n) => (n < 4 ? data : another))
           await assert.rejects(load('swapped', md5), /another file/)
           assert.deepEqual([existsSync(join(dir, 'swapped')), existsSync(join(dir, 'swapped.shiru-tb.part'))], [false, false])
+          // Its size stands only in the answer to HEAD: that is still known when it has to come a second time.
+          for (const [name, whole, listed] of [['told-by-head', data.subarray(0, 50_000), 0], ['told-by-head-large', data, data.length]]) {
+            const other = new TorBoxClient({ apiKey: 'tb-secret-key-123456', patience: { retryMs: 5, stallMs: 1500 } })
+            answer = (req, res) => { res.writeHead(200, req.method === 'HEAD' ? { 'content-length': whole.length, 'accept-ranges': 'bytes' } : {}); res.end(req.method === 'HEAD' ? '' : whole) }
+            await other.downloadFileToDisk({ getUrl: async () => url, destPath: join(dir, name), totalSize: listed, md5: 'f'.repeat(32), streams: 8 })
+            assert.ok(readFileSync(join(dir, name)).equals(whole), name)
+          }
           asked = 0
           answer = serve((n) => (n === 3 ? another : data))
           await load('swapped-for-once', md5.toUpperCase())

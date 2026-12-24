@@ -581,8 +581,9 @@ export class TorBoxClient {
             parts: useParallel ? Math.min(Math.max(2, Math.floor(streams)), 12) : 1,
             refuse: (res) => refusePage(res, destPath),
             sizeOf: (res) => {
-              toldSize = sizeTold(listedSize, res)
-              return toldSize
+              const told = sizeTold(listedSize, res)
+              if (told) toldSize = told // what was said before still holds for an answer that says nothing of it
+              return told
             },
             onBytes: (count) => {
               downloaded += count
