@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { DEFAULT_SEASONAL } from './seasonal/defaults.js'
 import { privateField } from './privateField.js'
-import { extensionsWithoutKeys, hideSecrets, withoutSecrets, keepLocalSecrets, isSecretKey, collectExtensionSecretKeys } from './settingsSecrets.js'
+import { extensionsWithoutKeys, isUsenetWithoutKeys, hideSecrets, withoutSecrets, keepLocalSecrets, isSecretKey, collectExtensionSecretKeys } from './settingsSecrets.js'
 
 // A settings object as this device holds it: every secret filled with a value that must never leave the app.
 const secrets = ['SECRET-syncplay', 'SECRET-extension', 'SECRET-client-key', 'SECRET-client-user', 'SECRET-amenzb', 'SECRET-provider-user', 'SECRET-provider-pass']
@@ -246,6 +246,11 @@ assert.equal(hideSecrets({ indexUrl: 'https://index.example.org/short, https://i
   assert.deepEqual(extensionsWithoutKeys(keepLocalSecrets(other, mine), mine), ['finder'], 'the viewer can be told')
   assert.deepEqual(extensionsWithoutKeys(keepLocalSecrets(withoutSecrets(mine), mine), mine), [])
   for (const own of [{ serverUrl: 'https://good.example', ...hidden }, { serverUrl: 'https://good.example', main: { apiKey: 'PLAIN' } }]) assert.deepEqual(extensionsWithoutKeys(keepLocalSecrets(other, set(own)), set(own)), ['finder'], JSON.stringify(own))
+  const usenet = (clientUrl, keys = {}) => ({ seasonal: { usenet: { clientUrl, host: 'news.example', ...keys } } })
+  const signedIn = usenet('http://127.0.0.1:8080', { clientApiKey: 'PLAIN', user: 'me', pass: 'PLAIN' })
+  assert.equal(isUsenetWithoutKeys(keepLocalSecrets(usenet('http://other.example'), signedIn), signedIn), true)
+  assert.equal(isUsenetWithoutKeys(keepLocalSecrets(withoutSecrets(signedIn), signedIn), signedIn), false)
+  assert.equal(isUsenetWithoutKeys(keepLocalSecrets({ volume: 1 }, signedIn), signedIn), false)
   const plainName = { extensionsNew: { finder: { settings: { api: 'https://good.example', apiKey: 'PLAIN' } } } }
   assert.equal(JSON.stringify(keepLocalSecrets({ extensionsNew: { finder: { settings: { api: 'https://other.example' } } } }, plainName)).includes('PLAIN'), false, 'an address under any name')
   assert.deepEqual(keepLocalSecrets(withoutSecrets(plainName), plainName), plainName)

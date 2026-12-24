@@ -1185,6 +1185,48 @@ await check('nor does one built here, and what the sorting found stays in the li
   }, { upstreamUrl: '', resolveMedia: async (id) => ({ id, status: 'RELEASING' }), buildMiss: async ({ resolution }) => listOf(`built ${resolution}`) })
 })
 
+const askRank = (base, path, resolution) => fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1, mediaStatus: 'RELEASING', prefs: { resolution } }) }).then((res) => res.text())
+const many = (title) => ({ ...listOf(title), sections: { recommended: Array.from({ length: 12 }, (_, i) => ({ title: `${title} ${i}`, hash: String(i).padStart(40, 'a') })) } })
+
+await check('what was found for 1080p since then is shown for another resolution too, and its own list is built again', async () => {
+  for (const open of [(base) => askRank(base, '/rank', '720'), (base) => fetch(`${base}/anime/anilist/7/1.rank.json?resolution=720`).then((res) => res.text())]) {
+    const built = []
+    await withUpstream(() => {}, async ({ srv, base }) => {
+      srv.writeCached(7, 1, listOf('early 720', new Date(Date.now() - 7 * 3600_000).toISOString()), { fromUpstream: true, resolution: '720' })
+      srv.writeCached(7, 1, many('later 1080'))
+      assert.ok((await open(base)).includes('later 1080 11'))
+      for (let i = 0; i < 100 && !(await open(base)).includes('built 720 11'); i++) await new Promise((r) => setTimeout(r, 10))
+      assert.ok((await open(base)).includes('built 720 11'))
+      assert.deepEqual(built, ['720'])
+      srv.writeCached(7, 1, listOf('little 1080'))
+      assert.ok((await open(base)).includes('built 720 11'), 'a later one with less in it changes nothing')
+    }, { upstreamUrl: '', resolveMedia: async (id) => ({ id, status: 'RELEASING' }), buildMiss: async ({ resolution }) => { built.push(resolution); return many(`built ${resolution}`) } })
+  }
+})
+
+await check('a list for another resolution that grew old is the one that is built again', async () => {
+  const built = []
+  await withUpstream(() => {}, async ({ srv, base }) => {
+    srv.writeCached(7, 1, listOf('old 720', new Date(Date.now() - 5 * 86400_000).toISOString()), { fromUpstream: true, resolution: '720' })
+    assert.ok((await askRank(base, '/rank', '720')).includes('old 720'))
+    for (let i = 0; i < 100 && !built.length; i++) await new Promise((r) => setTimeout(r, 10))
+    assert.deepEqual(built, ['720'])
+  }, { upstreamUrl: '', resolveMedia: async (id) => ({ id, status: 'RELEASING' }), buildMiss: async ({ resolution }) => { built.push(resolution); return listOf(`built ${resolution}`) } })
+})
+
+await check('a list for no resolution in particular is not passed on as the one for 1080p', async () => {
+  const built = []
+  await withUpstream(() => {}, async ({ base }) => {
+    for (const path of ['/rank', '/rank/stream']) {
+      assert.ok((await askRank(base, path, '')).includes('built <>'))
+      assert.equal((await (await fetch(`${base}/sync/delta.ndjson?since=0`)).text()).includes('built <>'), false)
+    }
+    assert.ok((await askRank(base, '/rank', '1080')).includes('built <1080>'))
+    assert.ok((await askRank(base, '/rank', '')).includes('built <>'))
+    assert.deepEqual(built, ['', '1080'])
+  }, { upstreamUrl: '', resolveMedia: async (id) => ({ id, status: 'RELEASING' }), buildMiss: async ({ resolution }) => { built.push(resolution); return listOf(`built <${resolution}>`) } })
+})
+
 await check('no more than eight lists are built at once, also where only one for another resolution is saved', async () => {
   let letGo
   const held = new Promise((resolve) => { letGo = resolve })

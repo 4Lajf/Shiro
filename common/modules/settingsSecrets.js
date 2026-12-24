@@ -314,8 +314,18 @@ function restore (out, local, extraSecretKeys = null, path = [], withServerMoved
 export function extensionsWithoutKeys (merged, local, extraSecretKeys = null) {
   return Object.entries(local?.extensionsNew || {}).filter(([name, entry]) => {
     const now = merged?.extensionsNew?.[name]?.settings
-    const isLost = (before, after) => isPlainObject(before) && Object.entries(before).some(([key, value]) => (
-      isSecretKey(key) || isExtraSecret(key, extraSecretKeys, name) || isPrivateSetting(key, value, true) ? isSet(value) && !isSet(after?.[key]) : isLost(value, after?.[key])))
-    return now && isLost(entry?.settings, now)
+    return now && isAnyLost(entry?.settings, now, extraSecretKeys, name)
   }).map(([name]) => name)
+}
+
+/** Whether the same happened to the sign-in of the Usenet provider or its download program. */
+export function isUsenetWithoutKeys (merged, local) {
+  return isAnyLost(local?.seasonal?.usenet, merged?.seasonal?.usenet)
+}
+
+function isAnyLost (before, after, extraSecretKeys = null, extKey = null) {
+  return isPlainObject(before) && Object.entries(before).some(([key, value]) => (
+    isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || isPrivateSetting(key, value, !!extKey)
+      ? isSet(value) && !isSet(after?.[key])
+      : isAnyLost(value, after?.[key], extraSecretKeys, extKey)))
 }

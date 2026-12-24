@@ -1,6 +1,6 @@
 import { cache, caches } from '@/modules/cache.js'
 import { defaults as defaultSettings } from '@/modules/util.js'
-import { keepLocalSecrets, collectExtensionSecretKeys, extensionsWithoutKeys } from '@/modules/settingsSecrets.js'
+import { keepLocalSecrets, collectExtensionSecretKeys, extensionsWithoutKeys, isUsenetWithoutKeys } from '@/modules/settingsSecrets.js'
 import { VALID_PRESET_THEMES } from '@/modules/themes.js'
 
 const VALID_LOGO_LANG = new Set(['japanese', 'english'])
@@ -52,21 +52,24 @@ export async function applyImportedSettingsBackup (imported, { reload = true } =
   }
   const merged = keepLocalSecrets(sanitized, localSettings, getExtensionSecretKeys())
   await cache.write(caches.GENERAL, 'settings', merged)
-  const lost = extensionsWithoutKeys(merged, localSettings, getExtensionSecretKeys()).length
-  try { if (lost) sessionStorage.setItem(LOST_KEYS, String(lost)) } catch {}
+  const lost = { extensions: extensionsWithoutKeys(merged, localSettings, getExtensionSecretKeys()).length, usenet: isUsenetWithoutKeys(merged, localSettings) }
+  try { if (lost.extensions || lost.usenet) sessionStorage.setItem(LOST_KEYS, JSON.stringify(lost)) } catch {}
   if (reload && typeof location !== 'undefined' && typeof location.reload === 'function') {
     location.reload()
   }
   return merged
 }
 
-const LOST_KEYS = 'extensionKeysNotRestored'
+const LOST_KEYS = 'keysNotRestored'
 
-/** After the reload that follows a loaded backup: how many extensions need their keys again. Says so once. */
-export function takeLostExtensionKeys () {
+/**
+ * After the reload that follows a loaded backup: how many extensions need their keys again, and whether Usenet does. Says so once.
+ * @returns {{ extensions: number, usenet: boolean }}
+ */
+export function takeLostKeys () {
   try {
-    const lost = Number(sessionStorage.getItem(LOST_KEYS)) || 0
+    const lost = JSON.parse(sessionStorage.getItem(LOST_KEYS) || '{}')
     sessionStorage.removeItem(LOST_KEYS)
-    return lost
-  } catch { return 0 }
+    return { extensions: Number(lost.extensions) || 0, usenet: lost.usenet === true }
+  } catch { return { extensions: 0, usenet: false } }
 }

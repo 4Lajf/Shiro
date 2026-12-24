@@ -435,8 +435,9 @@ export function createEmbeddedLocalIndexServer (opts) {
     misses: 0
   }
 
-  /** `1080p` and no wish at all are the same: that is what lists are sorted for unless someone asks otherwise. */
-  const resolutionOf = (value) => /^(\d{3,4})p?$/i.exec(String(value || '').trim())?.[1] || '1080'
+  /** The viewer wants no resolution before others. (Nothing said at all is 1080p, which lists are sorted for unless someone asks otherwise.) */
+  const ANY = 'any'
+  const resolutionOf = (value) => (value === ANY ? ANY : /^(\d{3,4})p?$/i.exec(String(value || '').trim())?.[1] || '1080')
 
   /** Each resolution has a list of its own. The one for 1080p has the plain name, and only that one is passed on to other devices. */
   function rankFilePath (id, ep, resolution = '') {
@@ -451,7 +452,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     for (const d of fs.readdirSync(root, { withFileTypes: true })) {
       if (!d.isDirectory()) continue
       for (const f of fs.readdirSync(path.join(root, d.name))) {
-        if (/\.rank\.(?:\d+\.)?json\.gz$/.test(f)) n++
+        if (/\.rank\.(?:\w+\.)?json\.gz$/.test(f)) n++
       }
     }
     return n
@@ -537,6 +538,30 @@ export function createEmbeddedLocalIndexServer (opts) {
     try { opts.onStatusChange?.(getStatus()) } catch {}
   }
 
+  /** @param {string} file */
+  function readSaved (file) {
+    try {
+      const gz = fs.readFileSync(file)
+      const json = zlib.gunzipSync(gz).toString('utf8')
+      // The file's own time is when it was saved here; a list taken from another index can have been built long before.
+      const savedMs = fs.statSync(file).mtimeMs
+      const list = JSON.parse(json)
+      const builtMs = Date.parse(String(list?.builtAt || ''))
+      return { json, gz, builtAt: new Date(builtMs > 0 ? Math.min(builtMs, savedMs) : savedMs).toISOString(), cacheSource: 'hit' }
+    } catch { return null }
+  }
+
+  /** What is saved for a resolution. Without a list for it the usual one is better than none, and there at once. */
+  function readSavedFor (id, ep, resolution) {
+    const usual = () => readSaved(rankFilePath(id, ep))
+    const own = resolutionOf(resolution) === '1080' ? null : readSaved(rankFilePath(id, ep, resolution))
+    if (!own) return usual()
+    // New episodes are looked for in the usual list only: one that has found more since then is shown until this one is built again.
+    const other = usual()
+    const hasMore = other && Date.parse(other.builtAt) > Date.parse(own.builtAt) && countReleases(JSON.parse(other.json)) > countReleases(JSON.parse(own.json))
+    return hasMore ? { ...other, outdated: true } : own
+  }
+
   function readCached (id, ep, resolution = '') {
     const resTag = String(resolution || '').replace(/p$/i, '').trim()
     const key = resTag ? `${id}:${ep}:${resTag}` : `${id}:${ep}`
@@ -548,25 +573,15 @@ export function createEmbeddedLocalIndexServer (opts) {
       stats.memHits++
       return hit
     }
-    // Without a list for that resolution the usual one is better than none, and there at once.
-    const file = [rankFilePath(id, ep, resTag), rankFilePath(id, ep)].find((name) => fs.existsSync(name))
-    if (file) {
-      try {
-        const gz = fs.readFileSync(file)
-        const json = zlib.gunzipSync(gz).toString('utf8')
-        // The file's own time is when it was saved here; a list taken from another index can have been built long before.
-        const savedMs = fs.statSync(file).mtimeMs
-        const list = JSON.parse(json)
-        const builtMs = Date.parse(String(list?.builtAt || ''))
-        const entry = { json, gz, builtAt: new Date(builtMs > 0 ? Math.min(builtMs, savedMs) : savedMs).toISOString(), cacheSource: 'hit' }
-        mem.set(key, entry)
-        if (mem.size > 500) mem.delete(mem.keys().next().value)
-        stats.diskHits++
-        return entry
-      } catch {}
+    const saved = readSavedFor(id, ep, resTag)
+    if (saved) {
+      mem.set(key, saved)
+      if (mem.size > 500) mem.delete(mem.keys().next().value)
+      stats.diskHits++
+      return saved
     }
     if (seedStore.ready) {
-      const payload = seedStore.getRankPayload(id, ep, { trackers: manifestTrackers, resolution: resTag })
+      const payload = seedStore.getRankPayload(id, ep, { trackers: manifestTrackers, resolution: resTag === ANY ? '' : resTag })
       if (payload) {
         const wrapped = { ...payload, anilistId: id, episode: ep, builtAt: payload.seededAt || new Date().toISOString() }
         const json = JSON.stringify(wrapped)
@@ -599,7 +614,7 @@ export function createEmbeddedLocalIndexServer (opts) {
    */
   function keepNewer (id, ep, payload, { resolution = '', asked = clearings } = {}) {
     if (asked !== clearings) return unsaved(id, ep, payload)
-    const own = fs.existsSync(rankFilePath(id, ep, resolution)) ? readCached(id, ep, resolution) : null
+    const own = readSaved(rankFilePath(id, ep, resolution))
     const theirs = payload?.undated ? NaN : Date.parse(String(payload?.builtAt || ''))
     if (own) {
       const list = JSON.parse(own.json)
@@ -713,7 +728,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         anilistId: id,
         episode: ep,
         media: m,
-        resolution,
+        resolution: resolution === ANY ? '' : resolution,
         fresh,
         onProgress: (evt) => notify('progress', evt),
         onPartial: (list) => notify('partial', list)
@@ -737,6 +752,7 @@ export function createEmbeddedLocalIndexServer (opts) {
 
   function isEntryStale (entry, mediaStatus = '') {
     if (!entry) return false
+    if (entry.outdated) return true
     const status = String(mediaStatus || '').toUpperCase()
     if (entry.cacheSource === 'seed' && status !== 'RELEASING') {
       if (!(staleSeedFinishedDays > 0)) return false
@@ -780,8 +796,9 @@ export function createEmbeddedLocalIndexServer (opts) {
     return {}
   }
 
-  function enqueue (id, ep, { media = null, fresh = false } = {}) {
-    const key = `${id}:${ep}`
+  function enqueue (id, ep, { media = null, fresh = false, resolution = '' } = {}) {
+    const wanted = resolutionOf(resolution)
+    const key = `${id}:${ep}:${wanted}`
     if (fresh) {
       const now = nowFn()
       const last = lastRevalidateAt.get(key) || 0
@@ -790,9 +807,9 @@ export function createEmbeddedLocalIndexServer (opts) {
       lastRevalidateAt.set(key, now)
       if (lastRevalidateAt.size > 500) lastRevalidateAt.delete(lastRevalidateAt.keys().next().value)
     }
-    if (queue.some((q) => q.id === id && q.ep === ep)) return false
+    if (queue.some((q) => q.id === id && q.ep === ep && q.resolution === wanted)) return false
     if (queue.length >= MAX_QUEUE_LENGTH) return false
-    queue.push({ id, ep, media, fresh })
+    queue.push({ id, ep, media, fresh, resolution: wanted })
     drainQueue()
     return true
   }
@@ -804,7 +821,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       while (queue.length && running) {
         const item = queue.shift()
         try {
-          await buildEpisode(item.id, item.ep, { media: item.media, fresh: item.fresh === true })
+          await buildEpisode(item.id, item.ep, { media: item.media, fresh: item.fresh === true, resolution: item.resolution })
         } catch (err) {
           lastError = String(err?.message || err)
         }
@@ -1045,7 +1062,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       const res = await fetchImpl(`${asked}/rank`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify({ anilistId: id, episode: ep, prefs: { resolution }, mediaStatus }),
+        body: JSON.stringify({ anilistId: id, episode: ep, prefs: { resolution: resolution === ANY ? '' : resolution }, mediaStatus }),
         signal: AbortSignal.timeout(timeoutMs)
       })
       if (isRefusedAddress(res)) return markUpstreamRefused(asked)
@@ -1491,7 +1508,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             const emergency = Boolean(upstreamResult?.degraded) && inOutage()
             const stale = emergency ? false : isEntryStale(cached, mediaStatus)
             if (stale && !cachedOnly && url.searchParams.get('noRevalidate') !== '1') {
-              enqueue(id, ep, { fresh: true })
+              enqueue(id, ep, { fresh: true, resolution })
             }
             const served = emergency ? { ...cached, cacheSource: 'emergency-fallback' } : cached
             return sendCached(req, res, served, {
@@ -1521,7 +1538,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         const body = await readBody(req)
         const id = Number(body?.anilistId)
         const ep = parseEpisodeParam(body?.episode)
-        const resolution = body?.prefs?.resolution === '' ? '' : parseResolution(body?.prefs?.resolution, '1080')
+        const resolution = body?.prefs?.resolution === '' ? ANY : parseResolution(body?.prefs?.resolution, '1080')
         let fresh = body?.fresh === true
         const swr = body?.swr !== false
         const mediaStatus = body?.mediaStatus || body?.query?.media?.status || ''
@@ -1529,7 +1546,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (ep == null) return sendJson(req, res, 400, { error: 'valid episode required' })
         const buildKey = `${id}:${ep}:${resolution}`
         if (fresh) {
-          const epKey = `${id}:${ep}`
+          const epKey = `${id}:${ep}:${resolutionOf(resolution)}`
           const now = nowFn()
           const last = lastRevalidateAt.get(epKey) || 0
           if (now - last < 10 * 60_000 && readCached(id, ep, resolution)) {
@@ -1675,7 +1692,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         const body = await readBody(req)
         const id = Number(body?.anilistId)
         const ep = parseEpisodeParam(body?.episode)
-        const resolution = body?.prefs?.resolution === '' ? '' : parseResolution(body?.prefs?.resolution, '1080')
+        const resolution = body?.prefs?.resolution === '' ? ANY : parseResolution(body?.prefs?.resolution, '1080')
         const mediaStatus = body?.mediaStatus || body?.query?.media?.status || ''
         if (!Number.isSafeInteger(id) || id <= 0) return sendJson(req, res, 400, { error: 'anilistId required' })
         if (ep == null) return sendJson(req, res, 400, { error: 'valid episode required' })
@@ -1687,7 +1704,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (localHit) {
           const emergency = inOutage()
           const stale = emergency ? false : isEntryStale(localHit, mediaStatus)
-          if (stale) enqueue(id, ep, { fresh: true })
+          if (stale) enqueue(id, ep, { fresh: true, resolution })
           const served = emergency ? { ...localHit, cacheSource: 'emergency-fallback' } : localHit
           return sendCached(req, res, served, { 'x-local-stale': stale ? '1' : '0' })
         }

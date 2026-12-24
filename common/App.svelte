@@ -43,7 +43,7 @@
   import { startDecisionQueue } from '@/modules/seasonal/grab/decisionQueue.js'
   import { status } from '@/modules/networking.js'
   import { Toaster, toast } from 'svelte-sonner'
-  import { takeLostExtensionKeys } from '@/modules/settingsImport.js'
+  import { takeLostKeys } from '@/modules/settingsImport.js'
   import { onMount, onDestroy } from 'svelte'
   import { initGamepadNavigation } from '@/modules/lib/gamepadNavigate.js'
   import { focusPageEntry } from '@/modules/lib/dpadNavigate.js'
@@ -82,8 +82,9 @@
 
   let stopGamepadNav = null
   onMount(() => {
-    const lost = takeLostExtensionKeys()
-    if (lost) setTimeout(() => toast.warning(lost === 1 ? 'One extension needs its key again' : `${lost} extensions need their keys again`, { description: 'The backup names a different server. Enter the key again in Settings, Extensions.', duration: 15_000 }), 1500)
+    const lost = takeLostKeys()
+    if (lost.extensions) setTimeout(() => toast.warning(lost.extensions === 1 ? 'One extension needs its key again' : `${lost.extensions} extensions need their keys again`, { description: 'The backup names a different server. Enter the key again in Settings, Extensions.', duration: 15_000 }), 1500)
+    if (lost.usenet) setTimeout(() => toast.warning('Usenet needs its sign-in again', { description: 'The backup names a different server. Enter the passwords and keys again in Settings, Seasonal.', duration: 15_000 }), 1500)
     initPhoneLayoutSync()
     enableHistory()
     COMMON.windowReady()
