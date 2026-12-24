@@ -1234,6 +1234,8 @@ export function createEmbeddedLocalIndexServer (opts) {
    */
   function isStranger (req) {
     if (String(req?.headers?.origin || '').trim() && !corsHeadersFor(req)['access-control-allow-origin']) return true
+    // A picture or a link on another site brings no origin. What the app's own page and its workers ask for is always "cors" (measured).
+    if (/^(?:cross|same)-site$/.test(String(req?.headers?.['sec-fetch-site'] || '')) && req.headers['sec-fetch-mode'] !== 'cors') return true
     let name = ''
     try { name = new URL(`http://${req?.headers?.host || 'localhost'}`).hostname.toLowerCase().replace(/\.$/, '') } catch { return true }
     const isAddress = name.startsWith('[') || /^\d+(?:\.\d+){3}$/.test(name)
