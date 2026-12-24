@@ -6,7 +6,7 @@
  * line on its way into the log file passes `hideTokens`; and so does the text "Save Log" writes, which also cleans lines an older
  * version already wrote. Passwords and keys kept in the settings are handled by settingsSecrets.js. Pure.
  */
-import { hideUrlPathKeys, hideQueryKeys, hideSignIn, isPrivateAddress, SECRET_WORD, SECRET_WHOLE_WORD, INNER_QUOTE } from './urlSecrets.js'
+import { hideUrlPathKeys, hideQueryKeys, hideSignIn, isPrivateAddress, isIndexAddress, shownAddress, SECRET_WORD, SECRET_WHOLE_WORD, INNER_QUOTE } from './urlSecrets.js'
 
 /**
  * What a log line may say about a token: whether one is there and how long it is. Never any part of it.
@@ -62,8 +62,8 @@ const RULES = [
   [/(?<![\w-])((?:pin|[\w-]{0,64}(?:passw|pwd)[\w-]{0,64})\\{0,16}["'`]?\s*:\s*)\d+/gi, `$1${HIDDEN}`],
   [new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*(?:=>|[:=])[^\\S\\r\\n]*)(?=[^\\s"',;}]{0,200}[\\d_]|[^\\s"',;}]{20})[^\\s"',;{}()[\\]]{8,}`, 'gi'), `$1${HIDDEN}`],
   // On a command line, in the sign-in of a news server, and as XML.
-  [new RegExp(`(--?${SECRET_NAME}[^\\S\\r\\n]+)(?!-)[^\\s]+`, 'gi'), `$1${HIDDEN}`],
-  [/(\bAUTHINFO\s+(?:USER|PASS)\s+)\S+/gi, `$1${HIDDEN}`],
+  [new RegExp(`(--?${SECRET_NAME}[^\\S\\r\\n]+)(?!-)(?:"[^"\\r\\n]*"|'[^'\\r\\n]*'|[^\\s])+`, 'gi'), `$1${HIDDEN}`],
+  [/(\bAUTHINFO\s+(?:USER|PASS)\s+)[^\r\n]+/gi, `$1${HIDDEN}`],
   [new RegExp(`(<${SECRET_NAME}(?:\\s[^<>]{0,200})?>)[^<]+`, 'gi'), `$1${HIDDEN}`],
   [/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g, `$1${HIDDEN}`],
   [/\b(bearer\s+)(?=[\w.~+/=-]*\d)[\w.~+/=-]{16,}/gi, `$1${HIDDEN}`]
@@ -128,6 +128,10 @@ function hideFields (text, start = FIELD_START) {
   }
 }
 
+// A list of search index addresses: of each only its server.
+const INDEX_LIST = /(?<![\w-])[\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]?\s{0,8}[:=]\s{0,8}\[[^\]\r\n]*/gi
+const INDEX_IN_LIST = /(https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/[^\s"'`\\,](?:[^\s"'`\\]|\\+\/)*/gi
+
 /**
  * The same text with every token, key or password value it shows replaced by "(hidden)".
  * @template T
@@ -137,6 +141,7 @@ function hideFields (text, start = FIELD_START) {
 export function hideTokens (text) {
   if (typeof text !== 'string' || !text) return text
   let out = hideFields(hideFields(hideFields(hideSignIn(text, `${HIDDEN}@`)), PAIR_START), NAMED_START)
+  out = out.replace(INDEX_LIST, (list) => list.replace(INDEX_IN_LIST, `$1/${HIDDEN}`))
   for (const [find, put] of RULES) out = out.replace(find, put)
   return /** @type {any} */ (hideUrlPathKeys(hideQueryKeys(out, HIDDEN), HIDDEN))
 }
@@ -163,7 +168,13 @@ function scrubLogPart (part, seen = new Map(), depth = 0) {
   if (typeof Response === 'function' && part instanceof Response) return scrubLogPart({ status: part.status, statusText: part.statusText, url: part.url, headers: Object.fromEntries(part.headers) }, seen, depth)
   // A secret can be a text or a whole list of them (a password for each server); a yes or a count says nothing.
   const holdsText = (value) => (typeof value === 'string' ? value.length > 0 : value instanceof URL || (!!value && typeof value === 'object' && (value.size ?? Object.keys(value).length) > 0))
-  const field = (key, value) => (isSecretLogKey(key) && (holdsText(value) || (typeof value === 'number' && /^pin$|passw|pwd/i.test(key)))) ? HIDDEN : (typeof value === 'string' || value instanceof URL) && isPrivateAddress(key, String(value)) ? hideTokens(`index: ${value}`).slice(7) : scrubLogPart(value, seen, depth + 1)
+  const field = (key, value) => (isSecretLogKey(key) && (holdsText(value) || (typeof value === 'number' && /^pin$|passw|pwd/i.test(key)))) ? HIDDEN : indexField(key, value) ?? scrubLogPart(value, seen, depth + 1)
+  // Of the address of a search index only the server, also in a list of them.
+  const indexField = (key, value) => {
+    if (typeof key !== 'string') return undefined
+    if (typeof value === 'string' || value instanceof URL) return isIndexAddress(key, value) ? shownAddress(value) : undefined
+    return Array.isArray(value) && value.some((entry) => isIndexAddress(key, entry)) ? value.map((entry) => indexField(key, entry) ?? scrubLogPart(entry, seen, depth + 1)) : undefined
+  }
   let changed = false
   const note = (next, value) => { if (next !== value) changed = true; return next }
   let out

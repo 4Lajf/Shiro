@@ -1117,9 +1117,15 @@ export function createEmbeddedLocalIndexServer (opts) {
         answered = res.status < 500 && res.status !== 429
         if (!res.ok || isRefusedAddress(res)) {
           // Unless the address was refused before, a bare 404 can also mean a server that knows no sync: a list tells the two apart.
-          const noSync = res.status === 404 && isRefusedAddress(res) && upstreamStatus !== 'refused' &&
-            !isRefusedAddress(await fetchImpl(`${asked}/anime/anilist/1/1.rank.json?cachedOnly=1`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(upstreamTimeoutMs) }))
-          if (dropped()) return { skipped: 'stopped', synced }
+          let noSync = false
+          if (res.status === 404 && isRefusedAddress(res) && upstreamStatus !== 'refused') {
+            answered = false
+            const list = await fetchImpl(`${asked}/anime/anilist/1/1.rank.json?cachedOnly=1`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(upstreamTimeoutMs) })
+            if (dropped()) return { skipped: 'stopped', synced }
+            answered = list.status < 500 && list.status !== 429
+            if (!answered) throw new Error(`Upstream HTTP ${list.status}`) // busy or down: it said nothing about what it knows
+            noSync = (list.ok || list.status === 404) && !isRefusedAddress(list)
+          }
           if (isRefusedAddress(res) && !noSync) {
             markUpstreamRefused(asked)
             throw new Error(upstreamStatus === 'refused' ? 'The index server did not accept this address' : `Upstream delta HTTP ${res.status}`)

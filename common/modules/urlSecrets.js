@@ -95,11 +95,22 @@ const INDEX_ADDRESS = /index/i
  */
 export function isPrivateAddress (key, value) {
   if (typeof value !== 'string') return false
-  if (hasUrlPathKey(value)) return true
-  return INDEX_ADDRESS.test(key) && /^https?:\/\/[^/?#]+\/[^/?#]/i.test(value.trim())
+  return hasUrlPathKey(value) || isIndexAddress(key, value)
+}
+
+/** Whether it is the address of an index with anything behind the server. @param {string} key @param {unknown} value */
+export function isIndexAddress (key, value) {
+  return INDEX_ADDRESS.test(key) && /^https?:\/\/[^/?#]+\/[^/?#]/i.test(String(value ?? '').trim())
 }
 
 /** The server of an address and nothing else of it: no sign-in, path or query. @param {unknown} url */
 export function addressHost (url) {
   try { return new URL(String(url).trim()).host } catch { return '' }
+}
+
+/** Of a private address only its server, and nothing at all when anything else stands beside it. @param {unknown} address */
+export function shownAddress (address) {
+  const scheme = /^\s*(https?):\/\/\S+\s*$/i.exec(String(address))?.[1]
+  const host = scheme && addressHost(address)
+  return host ? `${scheme}://${host}/(hidden)` : '(hidden)'
 }

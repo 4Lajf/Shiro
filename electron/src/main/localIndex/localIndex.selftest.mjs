@@ -1278,6 +1278,23 @@ await check('a server that knows lists but no sync is not taken for one that ref
   })
 })
 
+await check('a server too busy or gone when asked for a list has not said that it knows no sync', async () => {
+  for (const [name, answer] of [['down', (res) => { res.statusCode = 503; res.end('{}') }], ['busy', (res) => { res.statusCode = 429; res.end('{}') }], ['gone', (res) => res.destroy()]]) {
+    let isAsked = false
+    await withUpstream((req, res) => {
+      if (req.url.includes('/anime/')) { isAsked = true; return answer(res) }
+      res.statusCode = 404
+      res.end('not here')
+    }, async ({ srv }) => {
+      const result = await srv.syncDelta({ force: true })
+      assert.ok(isAsked, name)
+      assert.equal(result.ok, false, name)
+      assert.equal(result.skipped, undefined, name)
+      assert.equal(srv.getStatus().upstream.status, 'degraded', name)
+    })
+  }
+})
+
 await check('a page with a sign-in form is a refusal, not an outage', async () => {
   for (const ask of [({ srv }) => srv.syncDelta(), ({ base }) => fetch(`${base}/anime/anilist/7/1.rank.json?cachedOnly=1`), ({ base }) => fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1 }) }).then((res) => res.text())]) {
     await withUpstream((req, res) => { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end('<form>sign in</form>') }, async (o) => {

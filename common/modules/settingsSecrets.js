@@ -1,4 +1,4 @@
-import { hideUrlPathKeys, isPrivateAddress, addressHost, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD } from './urlSecrets.js'
+import { hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD } from './urlSecrets.js'
 
 /**
  * Passwords and keys kept inside the settings object: the Usenet provider's sign-in, the download client's key and user
@@ -17,6 +17,15 @@ export function isSecretKey (key) {
 
 const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value)
 const isSet = (value) => value != null && value !== '' && !(typeof value === 'object' && !Object.keys(value).length)
+
+/**
+ * Whether a setting holds a private address. In an extension's settings it can also be a list or an object of them (`indexUrls: [...]`).
+ * @param {string} key
+ * @param {unknown} value
+ * @param {boolean} ofExtension
+ */
+const isPrivateSetting = (key, value, ofExtension) => isPrivateAddress(key, value) ||
+  (ofExtension && !!value && typeof value === 'object' && Object.values(value).some((entry) => isIndexAddress(key, entry) || isPrivateSetting(key, entry, typeof entry === 'object')))
 
 function scrubUrlText (text, queryReplacement) {
   return hideQueryKeys(hideSignIn(text, ''), queryReplacement)
@@ -55,6 +64,8 @@ function isExtraSecret (key, extraSecretKeys, extKey) {
 
 /** Whether the names at this place are extensions, not settings: `gh:someone/token-tools` is no token. @param {string[]} path */
 const isExtensionList = (path) => path.length === 1 && path[0] === 'extensionsNew'
+/** Whose settings these are, however deep in them. @param {string[]} path */
+const extensionAt = (path) => (path[0] === 'extensionsNew' && path[2] === 'settings' ? path[1] : null)
 const PUBLIC_HOSTS = /^(?:(?:raw|gist)\.githubusercontent\.com|(?:gist\.)?github\.com|gitlab\.com|codeberg\.org|cdn\.jsdelivr\.net|esm\.sh|unpkg\.com)$/i
 
 /** What an entry is called where nothing secret may show: its name can be an address with a key or a sign-in in it. @param {string} name */
@@ -94,7 +105,7 @@ function copy (value, onSecret, onText, extraSecretKeys = null, showName = null,
   if (Array.isArray(value)) return value.map((entry) => copy(entry, onSecret, onText, extraSecretKeys, showName, path))
   if (typeof value === 'string') return onText(value)
   if (!isPlainObject(value)) return value
-  const extKey = path.length === 3 && path[0] === 'extensionsNew' && path[2] === 'settings' ? path[1] : null
+  const extKey = extensionAt(path)
   const out = {}
   for (const [key, entry] of Object.entries(value)) {
     // First of all the name: an address with "token=" in it would pass for the name of a secret field and be written out.
@@ -103,17 +114,10 @@ function copy (value, onSecret, onText, extraSecretKeys = null, showName = null,
     if (showName ? shown !== key : isLeftOut(key, path)) {
       if (showName) out[shown] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
     } else if (!isExtension && (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey))) onSecret(out, key, entry, false)
-    else if (isPrivateAddress(key, showName ? entry : withoutGistId(entry))) onSecret(out, key, entry, true)
+    else if (isPrivateSetting(key, showName ? entry : withoutGistId(entry), !!extKey)) onSecret(out, key, entry, true)
     else out[key] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
   }
   return out
-}
-
-/** Of a private address only its server, and nothing at all when anything else stands beside it. @param {string} entry */
-function shownAddress (entry) {
-  const scheme = /^\s*(https?):\/\/\S+\s*$/i.exec(entry)?.[1]
-  const host = scheme && addressHost(entry)
-  return host ? `${scheme}://${host}/(hidden)` : '(hidden)'
 }
 
 /**
@@ -152,70 +156,74 @@ export function keepLocalSecrets (imported, local, extraSecretKeys = null) {
 
 const ADDRESS_KEYS = new Set(['url', 'fallbackUrl', 'wakeUrl', 'host', 'port', 'clientUrl', 'tls'])
 const ADDRESS_KEY_PATTERN = /url|host|endpoint|server|origin|domain/i
-/** Whether a text can name a server, read the way `new URL` and `fetch` read it: any scheme or none, slashes either way. @param {string} text */
-function namesServer (text) {
-  if (/:\/\/|^\s*(?:(?:https?|wss?|ftp):|[\\/]{2})/i.test(text)) return true
-  if (/\[[\da-f.]*:[\da-f:.]*\]/i.test(text)) return true // IPv6
-  return text.split(/[\s,;|"'<>()[\]{}]+/).some((word) => {
-    try {
-      const { hostname, port } = new URL(`https://${word.replace(/^[\w-]+=/, '')}`)
-      if (port || /^localhost$/i.test(hostname) || /^[^/?#]+:443(?:[/?#]|$)/.test(word)) return true
-      if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(hostname)) return /(?:^|@)(?:\d{1,3}\.){3}\d{1,3}/.test(word) // not 1.5, which reads as 1.0.0.5
-      return /^(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+(?:[a-z]{2,}|xn--[a-z\d-]+)\.?$/i.test(hostname) // "good.example", not "1.5GB"
-    } catch { return false }
-  })
-}
+// A word that names no server however it is read: letters and digits without a dot, unless `fetch` would take the number for an address
+// (0x5db8d822, 1566824482); a number with a dot (1.5GB, H.265, v1.2); a time or a ratio (22:00, 16:9);
+// names to fill in ({title}.{episode}).
+const PLAIN_WORD = /^(?!localhost$|0x[\da-f]*$|\d{8,}$)[\p{L}\p{M}\p{N}_+-]*$|^[a-z]{0,2}\d{0,4}\.\d{1,3}[a-z]{0,3}$|^\d{1,2}:\d{1,2}$|^(?:\{\w+\}[._-]?)+$/iu
+/** Whether a text can name a server. There are too many ways to write one, so whatever is not surely something else counts. @param {string} text */
+const namesServer = (text) => text.normalize('NFKC').split(/[\s,;|]+/).some((word) => !PLAIN_WORD.test(word))
 /** The same of anything a setting can be, names inside it included. */
 const holdsServer = (value) => (typeof value === 'string'
   ? namesServer(value)
-  : !!value && typeof value === 'object' && Object.entries(value).some(([name, entry]) => namesServer(name) || holdsServer(entry)))
+  : value >= 2 ** 24 || !!value && typeof value === 'object' && Object.entries(value).some(([name, entry]) => namesServer(name) || holdsServer(entry)))
 /** In an extension's settings, whatever it calls them: what can name a server counts as an address under any name. */
 const isAddressField = (key, ...values) => ADDRESS_KEY_PATTERN.test(key) || values.some(holdsServer)
 
-function normalizeComparableAddress (value) {
+/** Two addresses, or lists of them, compared without their keys: a backup has none. */
+function normalizeComparableAddress (value, extraSecretKeys, path) {
   if (typeof value === 'string') return scrubUrlText(value.trim(), '')
-  if (value && typeof value === 'object') return scrubUrlText(JSON.stringify(value), '')
+  if (value && typeof value === 'object') return JSON.stringify(withoutKeys(value, extraSecretKeys, path))
   return value
 }
 
 /** An address of this very device: right on the one that wrote the backup, meaningless on another. @param {unknown} value */
 const isOwnDeviceAddress = (value) => /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?:[:/]|$)/i.test(String(value ?? '').trim())
 
+/** What a backup would have of it. */
+const withoutKeys = (value, extraSecretKeys, path) => copy(value, () => {}, (text) => scrubUrlText(text, ''), extraSecretKeys, null, path)
+
 /**
  * An extension's addresses, before its keys are looked at. One the backup does not name (left out as private, or never set there)
  * is no other server: this device keeps its own. The same goes for a private address the backup would replace with the built-in
  * index of the device it was made on.
  */
-function keepOwnAddresses (out, local, extraSecretKeys, extKey) {
-  const isPrivate = (key, entry) => isPrivateAddress(key, entry) || shownName(entry) !== entry
+function keepOwnAddresses (out, local, extraSecretKeys, path, withServerMoved) {
+  const extKey = extensionAt(path)
+  const isPrivate = (key, entry) => {
+    const text = typeof entry === 'string' ? entry : JSON.stringify(entry ?? '')
+    return isPrivateSetting(key, entry, true) || shownName(text) !== text
+  }
+  const isBuiltIn = (key) => isPrivate(key, local[key]) && isOwnDeviceAddress(out[key])
   // With another server beside it a private address stays behind, like the keys.
-  const moved = Object.entries(out).some(([key, entry]) => typeof entry === 'string' && entry && !isSecretKey(key) && isAddressField(key, entry, local[key]) &&
-    normalizeComparableAddress(entry) !== normalizeComparableAddress(local[key]) && !(isPrivate(key, String(local[key] ?? '')) && isOwnDeviceAddress(entry)))
+  const moved = withServerMoved || containerAddressChanged(out, local, extraSecretKeys, path, (key) => !Object.hasOwn(out, key) || isBuiltIn(key))
   for (const [key, entry] of Object.entries(local)) {
-    if (typeof entry !== 'string' || !entry || isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || !isAddressField(key, entry)) continue
+    if (!isSet(entry) || isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || !(ADDRESS_KEYS.has(key) || isAddressField(key, entry))) continue
     if (moved && isPrivate(key, entry)) continue
-    if (!Object.hasOwn(out, key) || (isPrivateAddress(key, entry) && isOwnDeviceAddress(out[key]))) out[key] = entry
+    if (!Object.hasOwn(out, key) || isBuiltIn(key)) out[key] = moved ? withoutKeys(entry, extraSecretKeys, [...path, key]) : structuredClone(entry)
   }
 }
 
-function containerAddressChanged (out, local, extraSecretKeys, extKey) {
+/** @param {(key: string) => boolean} [isKept] fields that are no change, whatever they hold */
+function containerAddressChanged (out, local, extraSecretKeys, path, isKept = () => false) {
+  const extKey = extensionAt(path)
+  const comparable = (container, key) => normalizeComparableAddress(container[key], extraSecretKeys, [...path, key])
   const keys = new Set([...Object.keys(local), ...Object.keys(out)])
   for (const key of keys) {
-    if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)) continue
+    if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey) || isKept(key)) continue
     const isAddr = ADDRESS_KEYS.has(key) || (extKey && isAddressField(key, local[key], out[key]))
     if (!isAddr) continue
     const inLocal = Object.hasOwn(local, key)
     const inOut = Object.hasOwn(out, key)
-    if (!inOut && isPrivateAddress(key, local[key])) continue // left out of the backup on purpose, not changed
+    if (!inOut && isPrivateSetting(key, local[key], !!extKey)) continue // left out of the backup on purpose, not changed
     if (inLocal && inOut) {
-      if (normalizeComparableAddress(out[key]) !== normalizeComparableAddress(local[key])) {
+      if (comparable(out, key) !== comparable(local, key)) {
         return true
       }
     } else if (!inLocal && inOut) {
-      const val = normalizeComparableAddress(out[key])
+      const val = comparable(out, key)
       if (val !== '' && val != null && val !== false) return true
     } else if (inLocal && !inOut) {
-      const val = normalizeComparableAddress(local[key])
+      const val = comparable(local, key)
       if (val !== '' && val != null && val !== false) return true
     }
   }
@@ -225,11 +233,11 @@ function containerAddressChanged (out, local, extraSecretKeys, extKey) {
 function hasAnySecret (obj, extraSecretKeys = null, path = []) {
   if (!isPlainObject(obj)) return false
   if (Object.keys(obj).some((name) => isLeftOut(name, path))) return true
-  const extKey = path.length === 3 && path[0] === 'extensionsNew' && path[2] === 'settings' ? path[1] : null
+  const extKey = extensionAt(path)
   for (const [key, entry] of Object.entries(obj)) {
     if (!isExtensionList(path) && (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey))) {
       if (isSet(entry)) return true
-    } else if (isPrivateAddress(key, entry)) {
+    } else if (isPrivateSetting(key, entry, !!extKey)) {
       return true
     } else if (isPlainObject(entry) && hasAnySecret(entry, extraSecretKeys, [...path, key])) {
       return true
@@ -267,35 +275,38 @@ function withOwnKeys (value, found, label = '') {
   return own.splice(Math.max(0, own.findIndex((entry) => label && entry.label === label)), 1)[0].value
 }
 
-function restore (out, local, extraSecretKeys = null, path = []) {
+/** @param {boolean} [withServerMoved] whether the backup names another server for the extension these settings are inside of */
+function restore (out, local, extraSecretKeys = null, path = [], withServerMoved = false) {
   if (!isPlainObject(out) || !isPlainObject(local)) return
-  const extKey = path.length === 3 && path[0] === 'extensionsNew' && path[2] === 'settings' ? path[1] : null
-  if (extKey) keepOwnAddresses(out, local, extraSecretKeys, extKey)
-  const addrChanged = containerAddressChanged(out, local, extraSecretKeys, extKey)
+  const extKey = extensionAt(path)
+  if (extKey) keepOwnAddresses(out, local, extraSecretKeys, path, withServerMoved)
+  const addrChanged = withServerMoved || containerAddressChanged(out, local, extraSecretKeys, path)
   for (const [key, entry] of Object.entries(local)) {
     if (isLeftOut(key, path)) {
       if (!Object.hasOwn(out, key)) out[key] = structuredClone(entry)
     } else if (!isExtensionList(path) && (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey))) {
       if (!addrChanged) out[key] = entry
-    } else if (isPrivateAddress(key, entry)) {
-      if (!addrChanged && !Object.hasOwn(out, key)) out[key] = entry
+    } else if (isPrivateSetting(key, entry, !!extKey)) {
+      if (!addrChanged && !Object.hasOwn(out, key)) out[key] = structuredClone(entry)
     } else if (isPlainObject(entry)) {
       if (!isPlainObject(out[key])) {
         // Partial backup omitted a section that holds local secrets: preserve the local section as-is.
         if (hasAnySecret(entry, extraSecretKeys, [...path, key])) {
-          out[key] = structuredClone ? structuredClone(entry) : JSON.parse(JSON.stringify(entry))
+          out[key] = extKey && addrChanged ? withoutKeys(entry, extraSecretKeys, [...path, key]) : structuredClone(entry)
         }
       } else {
-        restore(out[key], entry, extraSecretKeys, [...path, key])
+        restore(out[key], entry, extraSecretKeys, [...path, key], !!extKey && addrChanged)
       }
     } else if (Object.hasOwn(out, key) && !(extKey && addrChanged)) { // with another server beside them an extension's keys stay behind
-      out[key] = withOwnKeys(out[key], ownKeyedTexts(entry))
+      // A list with keys inside its entries comes back whole, when it is the one the backup was made of.
+      const isOwnList = extKey && Array.isArray(entry) && JSON.stringify(out[key]) === JSON.stringify(withoutKeys(entry, extraSecretKeys, [...path, key]))
+      out[key] = isOwnList ? structuredClone(entry) : withOwnKeys(out[key], ownKeyedTexts(entry))
     }
   }
 }
 
 /**
- * The extensions whose keys on this device did not come back with a backup, because it names another server for them.
+ * The extensions whose keys or private addresses on this device did not come back with a backup, because it names another server for them.
  * @param {any} merged the settings after the backup was loaded
  * @param {any} local the ones before
  * @returns {string[]}
@@ -303,6 +314,8 @@ function restore (out, local, extraSecretKeys = null, path = []) {
 export function extensionsWithoutKeys (merged, local, extraSecretKeys = null) {
   return Object.entries(local?.extensionsNew || {}).filter(([name, entry]) => {
     const now = merged?.extensionsNew?.[name]?.settings
-    return now && Object.entries(entry?.settings || {}).some(([key, value]) => (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, name)) && isSet(value) && !isSet(now[key]))
+    const isLost = (before, after) => isPlainObject(before) && Object.entries(before).some(([key, value]) => (
+      isSecretKey(key) || isExtraSecret(key, extraSecretKeys, name) || isPrivateSetting(key, value, true) ? isSet(value) && !isSet(after?.[key]) : isLost(value, after?.[key])))
+    return now && isLost(entry?.settings, now)
   }).map(([name]) => name)
 }
