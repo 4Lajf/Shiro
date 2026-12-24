@@ -86,11 +86,9 @@
   onDestroy(keepSettingsOutOfLog(appSettings, localIndexStatus))
   onMount(() => {
     const lost = takeLostKeys()
-    // They stay until they are read: on a TV another message can stand in front of them.
-    const say = (title, where) => setTimeout(() => toast.warning(title, { description: `Passwords and keys are not carried over by a backup. Enter them again in Settings${where}.`, duration: Infinity, action: { label: 'OK', onClick: () => {} } }), 1500)
-    if (lost.extensions.length) say(lost.extensions.length === 1 ? `${lost.extensions[0]} needs its key again` : `Need their keys again: ${lost.extensions.join(', ')}`, ', Extensions')
-    if (lost.usenet) say('Usenet needs its sign-in again', ', Seasonal')
-    if (lost.app.length) say(lost.app.length === 1 ? `${lost.app[0]} needs its key again` : `Need their keys again: ${lost.app.join(', ')}`, '')
+    // One message for all of them, there for a minute: another can stand in front of it, and a TV remote does not get to its button.
+    const missing = [...lost.extensions, ...(lost.usenet ? ['Usenet'] : []), ...lost.app]
+    if (missing.length) setTimeout(() => toast.warning(missing.length === 1 ? `${missing[0]} needs its key again` : `Need their keys again: ${missing.join(', ')}`, { description: 'Passwords and keys are not carried over by a backup. Enter them again in Settings.', duration: 60_000 }), 1500)
     initPhoneLayoutSync()
     enableHistory()
     COMMON.windowReady()
