@@ -4,7 +4,7 @@ import { DEFAULT_SEASONAL } from './seasonal/defaults.js'
 import { privateField } from './privateField.js'
 import { hasKeyInAddress } from './urlSecrets.js'
 import { hideTokens, rememberPrivate } from './logSecrets.js'
-import { privateTexts, shownExtension, extensionsWithoutKeys, isUsenetWithoutKeys, hideSecrets, withoutSecrets, keepLocalSecrets, isSecretKey, collectExtensionSecretKeys } from './settingsSecrets.js'
+import { privateTexts, privateAddressTexts, shownExtension, extensionsWithoutKeys, isUsenetWithoutKeys, hideSecrets, withoutSecrets, keepLocalSecrets, isSecretKey, collectExtensionSecretKeys } from './settingsSecrets.js'
 
 // A settings object as this device holds it: every secret filled with a value that must never leave the app.
 const secrets = ['SECRET-syncplay', 'SECRET-extension', 'SECRET-client-key', 'SECRET-client-user', 'SECRET-amenzb', 'SECRET-provider-user', 'SECRET-provider-pass']
@@ -369,11 +369,17 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
     }
   }
   const texts = privateTexts(own)
-  assert.deepEqual(texts.sort(), ['horse"battery', 'index.example/short', 'my.example:8443/word', 'otherword', 'plainword', 'second.example/tiny', 't.example/a1b2c3d4e5f6a7b8c9d0e1f2/announce'].sort())
+  assert.deepEqual(texts.sort(), ['horse"battery', 'https://index.example/short', 'https://my.example:8443/word', 'otherword', 'plainword', 'https://second.example/tiny', 'https://t.example/a1b2c3d4e5f6a7b8c9d0e1f2/announce'].sort())
   rememberPrivate(texts)
   for (const line of ['got plainword', 'at https://index.example/short/x.json and', encodeURIComponent('https://my.example:8443/word/y'), JSON.stringify({ a: 'horse"battery' }), 'https:\\/\\/second.example\\/tiny', 'x otherword y']) assert.equal(/plainword|otherword|short|word|battery|tiny/.test(hideTokens(line)), false, hideTokens(line))
   assert.equal(hideTokens('at https://index.example/short/x.json and'), 'at https://index.example/(hidden)/x.json and')
   assert.equal(hideTokens('https://index.example/other polish'), 'https://index.example/other polish')
+  // A key can have a slash in it, and an extension's address the name of a file.
+  rememberPrivate(privateTexts({ extensionsNew: { 'https://priv.example/abc1234/index.json/finder': { settings: { apiKey: 'k9X2mP7q/kLmNoPqRs+1', indexUrl: 'https://idx.example/short9/api' } } } }))
+  for (const line of ['rejected k9X2mP7q/kLmNoPqRs+1 from', JSON.stringify('k9X2mP7q/kLmNoPqRs+1').replace('/', '\\/'), encodeURIComponent('k9X2mP7q/kLmNoPqRs+1'), 'GET https://priv.example/abc1234/finder.js 500', 'at=https%3a%2f%2fidx.example%2fshort9%2fapi%2fx']) assert.equal(/k9X2|kLmN|abc1234|short9/.test(hideTokens(line)), false, hideTokens(line))
+  assert.equal(hideTokens('GET https://priv.example/abc1234/finder.js 500'), 'GET https://priv.example/(hidden)/finder.js 500')
+  assert.equal(hideTokens('abc1234 and https://other.example/abc1234x'), 'abc1234 and https://other.example/abc1234x')
+  assert.deepEqual(privateAddressTexts(''), [])
   const wide = { seasonal: { usenet: { user: 'english', pass: 'spanish' } }, extensionsNew: { finder: { settings: { indexUrl: 'https://Index.Example.com:443/kot7/ą/', language: 'spanish', subtitles: 'english' } } } }
   const before = withoutSecrets(wide)
   rememberPrivate(privateTexts(wide))
@@ -382,7 +388,7 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.equal(hideTokens('Loaded english subtitles'), 'Loaded english subtitles')
   for (const address of ['https://index.example.com/kot7/%C4%85/x', 'https://INDEX.example.com:443/kot7/%C4%85', 'https://index.example.com/kot7/ą/']) assert.equal(/kot7/.test(hideTokens(`fetch at '${address}' failed`)), false, hideTokens(address))
   rememberPrivate('nothing')
-  rememberPrivate([null, 7, 'abc', 'a.*b(c+'])
+  rememberPrivate([null, 7, 'abc', 'a.*b(c+', 'half \ud800 sign'])
   assert.equal(hideTokens('abc a.*b(c+ aXXbc'), 'abc (hidden) aXXbc')
 }
 

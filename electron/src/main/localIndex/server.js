@@ -1597,7 +1597,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           const localForTimeout = readCached(id, ep, resolution)
           // With a list here the server has to say something soon; whoever asks for a fresh look waits longer. Each line it sends gives it more time.
           const firstMs = !localForTimeout ? 45_000 : fresh ? Math.max(streamFirstMs, 15_000) : streamFirstMs
-          const until = Date.now() + 90_000
+          const until = Date.now() + 90_000 // real time, like the timers
           const limit = new AbortController()
           let timer = null
           let heard = false

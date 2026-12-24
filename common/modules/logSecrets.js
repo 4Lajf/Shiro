@@ -149,13 +149,13 @@ const EXTENSION_LIST = new RegExp(`(https?(?::|%(?:25)*3A)${SLASH}{2}([^\\s"'\`<
 const EXTENSION_LINE = /(?:extension|manifest|repository|load source|occurred loading)[^\r\n]{0,400}\S{0,2000}/gi
 
 const known = new Set()
-/** @type {RegExp | null} */
-let knownPattern = null
+/** @type {{ keys: RegExp | null, addresses: RegExp | null }} */
+let patterns = { keys: null, addresses: null }
 
 /**
  * Keys and private addresses known word for word (settingsSecrets.js `privateTexts`), which no rule has to recognise. Those from before
- * a change stay known: the log can still show them. A text with a slash is a server and what follows it.
- * @param {unknown} texts
+ * a change stay known: the log can still show them.
+ * @param {unknown} texts an address starts with "https://"; its server stays readable. Anything else goes as a whole.
  */
 export function rememberPrivate (texts) {
   if (!Array.isArray(texts)) return
@@ -166,12 +166,19 @@ export function rememberPrivate (texts) {
     if (known.size > 500) known.delete(known.values().next().value)
   }
   const escape = (text) => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
-  const written = [...known].flatMap((text) => {
-    // A server is written with its usual port or without.
-    const slashed = escape(text).replaceAll(':', '(?::|%(?:25)*3A)').replace('/', text.split('/')[0].includes(':') ? '/' : '(?:(?::|%(?:25)*3A)(?:443|80))?/').replaceAll('/', SLASH)
-    return [...new Set([slashed, ...(/^[\w./:-]*$/.test(text) ? [] : [JSON.stringify(text).slice(1, -1), encodeURIComponent(text)].map(escape))])]
-  })
-  knownPattern = written.length ? new RegExp(written.sort((a, b) => b.length - a.length).join('|'), 'gi') : null
+  const COLON = '(?::|%(?:25)*3A)'
+  const encoded = (text) => escape(encodeURIComponent(text.toWellFormed?.() ?? text.replace(/[\ud800-\udfff]/g, ''))).replace(/%([\dA-F]{2})/g, '%(?:25)*$1')
+  const oneOf = (list, flags) => (list.length ? new RegExp(list.sort((a, b) => b.length - a.length).join('|'), flags) : null)
+  const isAddress = (text) => /^https:\/\/[^/]+\/./.test(text)
+  patterns = {
+    keys: oneOf([...known].filter((text) => !isAddress(text)).flatMap((text) => [...new Set([escape(text).replaceAll('/', '\\\\{0,16}/'), escape(JSON.stringify(text).slice(1, -1)), encoded(text)])]), 'g'),
+    addresses: oneOf([...known].filter(isAddress).map((text) => {
+      const [host, ...path] = text.slice(8).split('/')
+      // A server is written with its usual port or without.
+      const server = escape(host).replaceAll(':', COLON) + (host.includes(':') ? '' : `(?:${COLON}(?:443|80))?`)
+      return `(?<=(?:^|[^\\w.-]|%(?:25)*2F)${server}${SLASH})(?:${[...new Set([escape(path.join('/')).replaceAll('/', SLASH), encoded(path.join('/'))])].join('|')})(?![\\w-])`
+    }), 'gi')
+  }
 }
 
 /**
@@ -182,8 +189,10 @@ export function rememberPrivate (texts) {
  */
 export function hideTokens (text) {
   if (typeof text !== 'string' || !text) return text
-  // Of an address the server stays. (The first slash can be written "\\/" or "%2F".)
-  return /** @type {any} */ (hideByRules(knownPattern ? text.replace(knownPattern, (all) => (/^([\w.-]+(?:(?::|%(?:25)*3A)\d+)?)(?:\\{0,16}\/|%(?:25)*2F)/i.exec(all)?.[0] || '') + HIDDEN) : text))
+  let out = /** @type {string} */ (text)
+  if (patterns.keys) out = out.replace(patterns.keys, HIDDEN)
+  if (patterns.addresses) out = out.replace(patterns.addresses, HIDDEN)
+  return /** @type {any} */ (hideByRules(out))
 }
 
 /** What the rules alone make of it, whatever the settings of this device hold. @param {string} text @returns {string} */

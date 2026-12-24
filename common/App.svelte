@@ -45,6 +45,7 @@
   import { Toaster, toast } from 'svelte-sonner'
   import { takeLostKeys } from '@/modules/settingsImport.js'
   import { keepSettingsOutOfLog } from '@/modules/logPrivacy.js'
+  import { localIndexStatus } from '@/modules/extensions/localIndex.js'
   import { onMount, onDestroy } from 'svelte'
   import { initGamepadNavigation } from '@/modules/lib/gamepadNavigate.js'
   import { focusPageEntry } from '@/modules/lib/dpadNavigate.js'
@@ -82,7 +83,7 @@
   }
 
   let stopGamepadNav = null
-  onDestroy(keepSettingsOutOfLog(appSettings))
+  onDestroy(keepSettingsOutOfLog(appSettings, localIndexStatus))
   onMount(() => {
     const lost = takeLostKeys()
     if (lost.extensions.length) setTimeout(() => toast.warning(lost.extensions.length === 1 ? `${lost.extensions[0]} needs its key again` : `Need their keys again: ${lost.extensions.join(', ')}`, { description: 'The backup holds other settings, so keys saved here were not carried over. Enter them again in Settings, Extensions.', duration: 15_000 }), 1500)

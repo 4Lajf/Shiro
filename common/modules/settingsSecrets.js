@@ -346,23 +346,30 @@ function restore (out, local, extraSecretKeys = null, path = [], withServerMoved
 }
 
 /**
- * Every key and private address in the settings, word for word, for the log to cut out: a secret as it is, an address as its server
- * and path ("index.example/key").
+ * A private address as the log can show it: "https://", the server and the path, without the name of a file at its end, for what lies
+ * beside that file. As it was typed, and as an address is written once it is in use.
+ * @param {unknown} address
+ * @returns {string[]}
+ */
+export function privateAddressTexts (address) {
+  let used = ''
+  try { used = new URL(String(address).trim()).href } catch {}
+  return [...new Set([String(address ?? ''), used].flatMap((one) => {
+    const [, host, whole] = /^\s*https?:\/\/(?:[^/?#\s]*@)?([^/?#\s]+?)(?::(?:443|80))?(\/[^?#\s]*)/i.exec(one) || []
+    const path = whole?.replace(/\/[^/]*\.\w{1,5}$/, '').replace(/\/+$/, '')
+    return path && !PUBLIC_HOSTS.test(host) ? [`https://${host}${path}`] : []
+  }))]
+}
+
+/**
+ * Every key and private address in the settings, word for word, for the log to cut out (logSecrets.js `rememberPrivate`).
  * @param {any} settings
  * @returns {string[]}
  */
 export function privateTexts (settings, extraSecretKeys = null) {
   const found = new Set()
   const add = (text) => { if (text.length >= 6) found.add(text) }
-  const addAddress = (address) => {
-    // As it was typed, and as an address is written once it is in use.
-    let used = ''
-    try { used = new URL(address.trim()).href } catch {}
-    for (const one of [address, used]) {
-      const [, host, path] = /^\s*https?:\/\/(?:[^/?#\s]*@)?([^/?#\s]+?)(?::(?:443|80))?(\/[^?#\s]*)/i.exec(one) || []
-      if (path && /[^/]/.test(path) && !PUBLIC_HOSTS.test(host)) add(host + path.replace(/\/+$/, ''))
-    }
-  }
+  const addAddress = (address) => { for (const one of privateAddressTexts(address)) add(one) }
   const addAll = (value) => {
     if (typeof value === 'string' || typeof value === 'number') add(String(value).trim())
     else if (value && typeof value === 'object') for (const entry of Object.values(value)) addAll(entry)

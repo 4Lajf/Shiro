@@ -6,6 +6,8 @@ import { createEmbeddedLocalIndexServer, sanitizeUpstreamIndexUrl } from './serv
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode } from './network.js'
 import { normalizeSeedUrl } from './seedStore.js'
 import { readJsonSafe, writeJsonAtomic } from '../atomicJson.js'
+import { rememberPrivate } from '@/modules/logSecrets.js'
+import { privateAddressTexts } from '@/modules/settingsSecrets.js'
 
 const DEFAULT_CONFIG = Object.freeze({
   enabled: false,
@@ -50,6 +52,8 @@ export function attachLocalIndex (appCtx) {
   config.exposeMode = sanitizeExposeMode(config.exposeMode)
   config.sourcesUrl = normalizeSeedUrl(config.sourcesUrl)
   config.remoteIndexUrl = sanitizeExternalIndexUrl(config.remoteIndexUrl)
+  // Known to the log before the window is there to tell it (logPrivacy.js).
+  rememberPrivate([config.remoteIndexUrl, config.sourcesUrl].flatMap(privateAddressTexts))
 
   let extensionSnapshot = readJsonSafe(snapshotPath) || null
 
