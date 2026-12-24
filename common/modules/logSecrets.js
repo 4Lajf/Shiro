@@ -47,10 +47,12 @@ const RULES = [
   [new RegExp(`(?<![\\w-])(${SECRET_NAME}|[\\w-]{0,64}[_-]pass)=(?!\\(hidden\\))(?:[^&\\s"'\`<>]|${INNER_QUOTE})+`, 'gi'), `$1=${HIDDEN}`],
   // The same percent-encoded: such a value ends at an "&" or "#" encoded as many times as its "=".
   [new RegExp(`(?<![\\w-])((?:${SECRET_NAME}|[\\w-]{0,64}[_-]pass)%((?:25)*)3D)(?:(?!%\\2(?:26|23))(?:[^&\\s"'\`<>]|${INNER_QUOTE}))+`, 'gi'), `$1${HIDDEN}`],
+  // A password can be several words, with commas: up to the end of the line.
+  [new RegExp(`(?<![\\w-])([\\w-]{0,64}(?:passw|passphrase)[\\w-]{0,64}(?::| = )[^\\S\\r\\n]*)${NO_VALUE}[^\\s][^\\r\\n]*`, 'gi'), `$1${HIDDEN}`],
+  // A name and its value as a pair: ["authorization", "Basic ..."].
+  [new RegExp(`(\\[\\s{0,8}(\\\\{0,16}["'\`])${SECRET_NAME}\\2\\s{0,8},\\s{0,8}(\\\\{0,16}["'\`]))(?:(?!\\3\\s{0,8}[\\],]).)+`, 'gi'), `$1${HIDDEN}`],
   // A field written as a line of settings: `apiKey: value`, `password = value`. Of a "token" also a word can be said ("token: received").
   [new RegExp(`(?<![\\w-])((?:[\\w-]{0,64}(?:passw|passphrase|passkey|secret|pwd|credential|code_verifier|key)[\\w-]{0,64}|pin|pass|auth)(?<=${SECRET_NAME})[^\\S\\r\\n]*[:=][^\\S\\r\\n]*)${NO_VALUE}\\S*[^\\s,;}\\])]`, 'gi'), `$1${HIDDEN}`],
-  // A password can be several words: up to the end of the line or of its part.
-  [new RegExp(`(?<![\\w-])([\\w-]{0,64}(?:passw|passphrase)[\\w-]{0,64}[^\\S\\r\\n]*:[^\\S\\r\\n]*\\(hidden\\))(?: [^\\s,;}\\])]+)+`, 'gi'), '$1'],
   // One of digits only, which JSON writes without quotes.
   [/(?<![\w-])((?:pin|[\w-]{0,64}(?:passw|pwd)[\w-]{0,64})\\{0,16}["'`]?\s*:\s*)\d+/gi, `$1${HIDDEN}`],
   [new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*[:=][^\\S\\r\\n]*)(?=[^\\s"',;}]{0,200}\\d)[^\\s"',;{}()[\\]]{8,}`, 'gi'), `$1${HIDDEN}`],
@@ -167,7 +169,8 @@ function scrubLogPart (part, seen = new Map(), depth = 0) {
     for (const value of part) out.add(note(scrubLogPart(value, seen, depth + 1), value))
   } else if (Array.isArray(part)) {
     seen.set(part, out = [])
-    for (const value of part) out.push(note(scrubLogPart(value, seen, depth + 1), value))
+    const isPair = part.length === 2 && isSecretLogKey(part[0]) // a header as fetch and Map write it
+    for (const [i, value] of part.entries()) out.push(note(isPair && i === 1 ? field(part[0], value) : scrubLogPart(value, seen, depth + 1), value))
   } else {
     const proto = Object.getPrototypeOf(part)
     const isPlain = proto === Object.prototype || proto === null

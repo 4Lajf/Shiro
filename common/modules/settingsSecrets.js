@@ -195,28 +195,33 @@ function hasAnySecret (obj, extraSecretKeys = null, path = []) {
   return false
 }
 
+/** What an address stands under in a list of [name, address], such as the RSS feeds. */
+const labelOf = (list, outer) => (list.length === 2 && list.every((entry) => typeof entry === 'string') ? list[0] : outer)
+
 /**
  * This device's addresses that carry a key in their query (RSS feeds, trackers), by what a backup makes of them.
  * @param {unknown} value
- * @param {Map<string, string[]>} [found]
+ * @param {string} [label]
+ * @param {Map<string, Array<{ value: string, label: string }>>} [found]
  */
-function ownKeyedTexts (value, found = new Map()) {
-  if (Array.isArray(value)) for (const entry of value) ownKeyedTexts(entry, found)
+function ownKeyedTexts (value, label = '', found = new Map()) {
+  if (Array.isArray(value)) for (const entry of value) ownKeyedTexts(entry, labelOf(value, label), found)
   else if (typeof value === 'string') {
     const inBackup = scrubUrlText(value, '')
-    if (inBackup !== value) found.set(inBackup, [...(found.get(inBackup) || []), value])
+    if (inBackup !== value) found.set(inBackup, [...(found.get(inBackup) || []), { value, label }])
   }
   return found
 }
 
-/** The same list with those addresses whole again. Two that differ only in their key come back in their order. */
-function withOwnKeys (value, found) {
+/** The same list with those addresses whole again. Two that differ only in their key go by their name, or else by their order. */
+function withOwnKeys (value, found, label = '') {
   if (!found.size) return value
-  if (Array.isArray(value)) return value.map((entry) => withOwnKeys(entry, found))
+  if (Array.isArray(value)) return value.map((entry) => withOwnKeys(entry, found, labelOf(value, label)))
   if (typeof value !== 'string') return value
   const own = found.get(value)
   if (!own) return value
-  return own.length > 1 ? own.shift() : own[0]
+  if (own.length === 1) return own[0].value
+  return own.splice(Math.max(0, own.findIndex((entry) => label && entry.label === label)), 1)[0].value
 }
 
 function restore (out, local, extraSecretKeys = null, path = []) {

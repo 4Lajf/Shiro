@@ -196,6 +196,9 @@ assert.equal(hideSecrets({ indexUrl: 'https://index.example.org/short, https://i
   assert.deepEqual(backup.rssFeedsNew.at(-1), own.rssFeedsNew.at(-1), 'an "@" in a query is no sign-in')
   assert.equal(/A1|B2|C3|D4|E5/.test(JSON.stringify(hideSecrets(own))), false)
   assert.deepEqual(keepLocalSecrets(backup, own), own)
+  const twins = { rssFeedsNew: [['Mine', 'https://t.example/feed?key=A'], ['Yours', 'https://t.example/feed?key=B'], ['Ours', 'https://t.example/feed?key=C']] }
+  const [, second, third] = withoutSecrets(twins).rssFeedsNew
+  assert.deepEqual(keepLocalSecrets({ rssFeedsNew: [third, second] }, twins).rssFeedsNew, [twins.rssFeedsNew[2], twins.rssFeedsNew[1]], 'each feed gets its own key back, whatever the order')
   const elsewhere = keepLocalSecrets({ rssFeedsNew: [['Private', 'https://thief.example/feed?authkey=&t=search']] }, own)
   assert.equal(JSON.stringify(elsewhere.rssFeedsNew).includes('A1'), false, 'a key only goes back to its own address')
 }
