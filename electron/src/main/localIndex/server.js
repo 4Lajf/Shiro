@@ -569,8 +569,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     const origin = String(req?.headers?.origin || '').trim()
     if (!origin) return {}
     if (
-      origin === 'file://' ||
-      origin === 'null' ||
+      origin === 'file://' || // not "null": the app's own pages and workers send none, a frame in a sandbox on any site sends that
       /^(?:capacitor|ionic):\/\/localhost$/i.test(origin) ||
       /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(origin)
     ) {
@@ -1230,11 +1229,11 @@ export function createEmbeddedLocalIndexServer (opts) {
   }
 
   /**
-   * Whether the one who asks may be a page from anywhere: one in a sandbox, or one whose own name was made to lead to this device.
+   * Whether the one who asks may be a page from anywhere: one that says it is from elsewhere, or whose own name was made to lead here.
    * The owner's devices ask by an address, a name in their network or Tailscale's.
    */
   function isStranger (req) {
-    if (String(req?.headers?.origin || '').trim() === 'null') return true
+    if (String(req?.headers?.origin || '').trim() && !corsHeadersFor(req)['access-control-allow-origin']) return true
     let name = ''
     try { name = new URL(`http://${req?.headers?.host || 'localhost'}`).hostname.toLowerCase().replace(/\.$/, '') } catch { return true }
     const isAddress = name.startsWith('[') || /^\d+(?:\.\d+){3}$/.test(name)
@@ -1347,6 +1346,9 @@ export function createEmbeddedLocalIndexServer (opts) {
           return res.end(buf)
         }
       }
+
+      // From here on it is what was looked for on this device, and searches to be done.
+      if (isStranger(req)) return sendJson(req, res, 403, { error: 'not for pages from elsewhere' })
 
       if (req.method === 'GET' && parts.length === 1 && parts[0] === 'latest.json') {
         return sendJson(req, res, 200, { updatedAt: catchupState.lastCatchupRunAt || stats.startedAt, events: lists.recentEvents })

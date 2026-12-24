@@ -2042,6 +2042,17 @@ await check('no answer anyone can ask for shows an address with a key in it', as
     const ask = (host, path) => new Promise((resolve, reject) => http.get(`${base}${path}`, { headers: { host } }, (res) => { let text = ''; res.on('data', (part) => { text += part }); res.on('end', () => resolve(text)) }).on('error', reject))
     for (const host of ['evil.example', 'evil.example:8787', '127.0.0.1.evil.example']) for (const path of ['/index.json', '/health.json']) assert.equal(/KEYkey12|private\.example/.test(await ask(host, path)), false, `${host}${path}`)
     for (const host of ['127.0.0.1:8787', 'localhost:8787', '[::1]:8787', '192.168.1.5:8787', 'my-pc:8787', 'my-pc.tail1234.ts.net', 'my-pc.local']) assert.ok((await ask(host, '/index.json')).includes('KEYkey12'), host)
+    // Nor what was looked for here, nor a search: to neither of the two.
+    srv.writeCached(7, 1, listOf('seen here'))
+    for (const path of ['/latest.json', '/sync/delta.ndjson?since=0', '/anime/anilist/7/1.rank.json']) {
+      for (const origin of ['null', 'https://evil.example']) {
+        const res = await fetch(`${base}${path}`, { headers: { origin } })
+        assert.deepEqual([res.status, res.headers.get('access-control-allow-origin')], [403, null], `${origin} ${path}`)
+      }
+      assert.ok((await ask('evil.example', path)).includes('elsewhere'), path)
+      for (const origin of [undefined, 'file://', 'https://localhost', 'http://localhost:5000']) assert.ok(/"?7"?/.test(await (await fetch(`${base}${path}`, { headers: origin ? { origin } : {} })).text()), `${origin} ${path}`)
+    }
+    for (const path of ['/rank', '/rank/stream', '/requests']) assert.equal((await fetch(`${base}${path}`, { method: 'POST', headers: { origin: 'null', 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1 }) })).status, 403, path)
     const entry = (await (await fetch(`${base}/index.json`, { headers: { origin: 'null' } })).json())[0]
     assert.deepEqual([entry.id, entry.settings[2].default], ['finder', 'https://raw.githubusercontent.com/a/b/help.json'])
     assert.ok((await (await fetch(`${base}/index.json`)).text()).includes('KEYkey12'), 'a device of the owner gets all of it')
