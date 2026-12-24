@@ -61,9 +61,11 @@ export async function applyImportedSettingsBackup (imported, { reload = true } =
     extensions: [...withoutKeys].map((name) => extensionLabel(name)),
     unnamed: missing.unnamed,
     usenet: !LACKS_PC_PARTS && (missing.usenet || isUsenetWithoutKeys(merged, localSettings)),
-    app: missing.app.filter((key) => !(LACKS_PC_PARTS && key === 'syncplayServerPasswords')).map((key) => APP_KEYS[key]).filter(Boolean)
+    app: missing.app.filter((key) => !(LACKS_PC_PARTS && key === 'syncplayServerPasswords')).map((key) => APP_KEYS[key]).filter(Boolean),
+    feeds: missing.feeds,
+    trackers: missing.trackers
   }
-  try { if (lost.extensions.length || lost.usenet || lost.app.length || lost.unnamed) sessionStorage.setItem(LOST_KEYS, JSON.stringify(lost)) } catch {}
+  try { if (lost.extensions.length || lost.usenet || lost.app.length || lost.unnamed || lost.feeds || lost.trackers) sessionStorage.setItem(LOST_KEYS, JSON.stringify(lost)) } catch {}
   if (reload && typeof location !== 'undefined' && typeof location.reload === 'function') {
     location.reload()
   }
@@ -83,24 +85,25 @@ const LACKS_PC_PARTS = SUPPORTS.isAndroid || SUPPORTS.isWebOS
 const APP_KEYS = { torboxApiKey: 'TorBox', jimakuApiKey: 'Jimaku', subdlApiKey: 'SubDL', syncplayServerPasswords: 'Syncplay' }
 
 /** What the viewer is told of it, in one message: nothing when nothing is missing. @param {ReturnType<typeof takeLostKeys>} lost */
-export function lostKeysMessage ({ extensions, usenet, app, unnamed }) {
-  const names = [...extensions, ...(usenet ? ['Usenet'] : []), ...app]
+export function lostKeysMessage ({ extensions, usenet, app, unnamed, feeds, trackers }) {
+  const lists = [...(feeds ? [feeds === 1 ? 'An RSS feed' : `${feeds} RSS feeds`] : []), ...(trackers ? [trackers === 1 ? 'A tracker' : `${trackers} trackers`] : [])]
+  const names = [...extensions, ...(usenet ? ['Usenet'] : []), ...app, ...lists]
   const again = unnamed === 1 ? 'An extension has to be added again' : `${unnamed} extensions have to be added again`
   if (!names.length) return unnamed ? { title: again, description: 'Private addresses are not carried over by a backup. Add extensions in Settings, Extensions.' } : { title: '', description: '' }
   return {
-    title: names.length === 1 ? `${names[0]} needs its key again` : `Need their keys again: ${names.join(', ')}`,
+    title: names.length > 1 ? `Need their keys again: ${names.join(', ').replace(/(^|, )An? (?=RSS feed|tracker)/g, '$11 ')}` : (feeds > 1 || trackers > 1) ? `${names[0]} need their keys again` : `${names[0]} needs its key again`,
     description: `Passwords, keys and private addresses are not carried over by a backup. Enter them again in Settings.${unnamed ? ` ${again}.` : ''}`
   }
 }
 
 /**
- * After the reload that follows a loaded backup: which extensions need their keys again, and whether Usenet does. Says so once.
- * @returns {{ extensions: string[], usenet: boolean, app: string[], unnamed: number }} `unnamed`: extensions that have to be added again, their address was a key
+ * After the reload that follows a loaded backup: which extensions need their keys again, whether Usenet does, and how many feeds and trackers. Says so once.
+ * @returns {{ extensions: string[], usenet: boolean, app: string[], unnamed: number, feeds: number, trackers: number }} `unnamed`: extensions that have to be added again, their address was a key
  */
 export function takeLostKeys () {
   try {
     const lost = JSON.parse(sessionStorage.getItem(LOST_KEYS) || '{}')
     sessionStorage.removeItem(LOST_KEYS)
-    return { extensions: Array.isArray(lost.extensions) ? lost.extensions.map(String) : [], usenet: lost.usenet === true, app: Array.isArray(lost.app) ? lost.app.map(String) : [], unnamed: Number(lost.unnamed) || 0 }
-  } catch { return { extensions: [], usenet: false, app: [], unnamed: 0 } }
+    return { extensions: Array.isArray(lost.extensions) ? lost.extensions.map(String) : [], usenet: lost.usenet === true, app: Array.isArray(lost.app) ? lost.app.map(String) : [], unnamed: Number(lost.unnamed) || 0, feeds: Number(lost.feeds) || 0, trackers: Number(lost.trackers) || 0 }
+  } catch { return { extensions: [], usenet: false, app: [], unnamed: 0, feeds: 0, trackers: 0 } }
 }

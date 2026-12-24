@@ -456,13 +456,13 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   const whole = { theme: 'dark', seasonal: { usenet: { host: 'news.example', pass: 'PLAIN-news' } }, extensionsNew: { finder: { settings: { apiKey: 'PLAIN-1', mode: 'fast' } }, plain: { settings: { mode: 'slow' } } } }
   const { keysLeftOut, ...backup } = JSON.parse(JSON.stringify(makeBackup(whole)))
   assert.deepEqual([backup, keysLeftOut], [withoutSecrets(whole), { extensions: ['finder'], usenet: true, app: [] }])
-  assert.deepEqual(missingKeys(keepLocalSecrets(backup, {}), keysLeftOut), { extensions: ['finder'], usenet: true, app: [], unnamed: 0 })
-  assert.deepEqual(missingKeys(keepLocalSecrets(backup, whole), keysLeftOut), { extensions: [], usenet: false, app: [], unnamed: 0 })
+  assert.deepEqual(missingKeys(keepLocalSecrets(backup, {}), keysLeftOut), { extensions: ['finder'], usenet: true, app: [], unnamed: 0, feeds: 0, trackers: 0 })
+  assert.deepEqual(missingKeys(keepLocalSecrets(backup, whole), keysLeftOut), { extensions: [], usenet: false, app: [], unnamed: 0, feeds: 0, trackers: 0 })
   assert.deepEqual(makeBackup({ theme: 'dark', torboxApiKey: '', syncplayServerPasswords: {} }), { theme: 'dark' })
   const app = makeBackup({ theme: 'dark', torboxApiKey: 'PLAIN-1', syncplayServerPasswords: { host: 'PLAIN-2' }, jimakuApiKey: '' })
   assert.deepEqual([JSON.stringify(app).includes('PLAIN'), app.keysLeftOut.app], [false, ['torboxApiKey', 'syncplayServerPasswords']])
   assert.deepEqual(missingKeys({ theme: 'dark', torboxApiKey: 'OWN' }, app.keysLeftOut).app, ['syncplayServerPasswords'])
-  for (const odd of [undefined, 'x', { extensions: [null, 'gone'] }]) assert.deepEqual(missingKeys(backup, odd), { extensions: [], usenet: false, app: [], unnamed: 0 })
+  for (const odd of [undefined, 'x', { extensions: [null, 'gone'] }]) assert.deepEqual(missingKeys(backup, odd), { extensions: [], usenet: false, app: [], unnamed: 0, feeds: 0, trackers: 0 })
   assert.equal(makeBackup({ extensionsNew: { finder: { settings: { titleKey: 'romaji', auth_mode: 'none', q: '1080p' } } } }).keysLeftOut, undefined, 'a word was no key, so none is missing')
   assert.ok(makeBackup({ extensionsNew: { finder: { settings: { apiKey: 'romaji' } } } }).keysLeftOut)
   assert.deepEqual(makeBackup({ theme: 'dark', doHURL: 'https://dns.example/a1b2c3', torrentPathNew: 'C:\\Users\\Someone\\Videos', libraryFolders: ['D:\\x'], remoteServer: { url: 'http://192.168.1.5:8789', token: 'PLAIN' } }), { theme: 'dark' }, 'what is of this device alone stays on it')
@@ -552,4 +552,48 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.equal(hideTokens('abc a.*b(c+ aXXbc'), 'abc (hidden) aXXbc')
 }
 
+{
+  // The same key in every place an extension can have it: the backup, the report and the log all leave it out, but for what is said here.
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+  let seed = 7
+  const pick = (from) => from[(seed = (seed * 48271) % 2147483647) % from.length]
+  const key = (length, from = letters) => { for (;;) { const one = Array.from({ length }, () => pick(from)).join(''); if ((one.match(/[a-z](?=\d)|\d(?=[a-z])/gi) || []).length >= 4) return one } }
+  const places = {
+    'under a name of its own in the query': (one) => ({ feedUrl: `https://idx.example/rss?t=5070&i=1234&r=${one}` }),
+    'under a known name in the query': (one) => ({ feedUrl: `https://idx.example/rss?apikey=${one}&t=5070` }),
+    'in the path': (one) => ({ feedUrl: `https://idx.example/${one}/rss` }),
+    'before the server': (one) => ({ feedUrl: `https://me:${one}@idx.example/rss` }),
+    'in a list': (one) => ({ feeds: [`https://idx.example/rss?r=${one}`, 'https://b.example/rss'] }),
+    'beside its name': (one) => ({ header: `X-Api-Key: ${one}` }),
+    'in a field for keys': (one) => ({ apiKey: one }),
+    'by itself': (one) => one.length >= 16 && { note: one },
+    'as the server': (one) => (one.length >= 16 && { feedUrl: `https://${one}.my.example/x` })
+  }
+  for (const [place, make] of Object.entries(places)) {
+    for (const length of [10, 16, 20, 23, 24, 32]) {
+      for (let n = 0; n < 40; n++) {
+        const one = key(length, place === 'as the server' ? letters.slice(26) : letters)
+        const settings = make(one)
+        if (!settings) continue
+        const all = { extensionsNew: { finder: { settings } } }
+        const where = `${place}, ${length}: ${one}`
+        const backup = makeBackup(all)
+        assert.equal(JSON.stringify(backup).includes(one), false, `backup, ${where}`)
+        assert.deepEqual(backup.keysLeftOut?.extensions, ['finder'], `said, ${where}`)
+        assert.equal(JSON.stringify(hideSecrets(all)).includes(one), false, `report, ${where}`)
+        assert.ok(privateTexts(all).some((text) => text.includes(one)), `log, ${where}`)
+        assert.deepEqual(keepLocalSecrets(JSON.parse(JSON.stringify(backup)), all).extensionsNew, all.extensionsNew, `back, ${where}`)
+      }
+    }
+  }
+  // Words there are no keys.
+  const plain = { extensionsNew: { finder: { settings: { a: 'https://b.example/rss?user=subsplease1&res=1080p&c=1_2', b: 'https://some-long-server-name.example.org/anime', c: `https://b.example/x?h=${'a1'.repeat(20)}`, d: 'https://list.example/?from=winter2026' } } } }
+  assert.deepEqual(makeBackup(plain), plain)
+  // A feed or tracker that comes back without its key is counted, one that has it here is not.
+  const lists = { rssFeedsNew: [['A', 'https://n.example/rss?r=E5e5E5e5E5e5E5e5E5e5E5e5E5e5E5e5'], ['B', 'https://n.example/rss?apikey=PLAIN'], ['C', 'https://n.example/rss?q=a']], trackers: ['https://t.example/announce?passkey=PLAIN', 'udp://o.example/announce'] }
+  const saved = JSON.parse(JSON.stringify(makeBackup(lists)))
+  assert.equal(/PLAIN|E5e5/.test(JSON.stringify(saved)), false)
+  const counts = (local) => { const { feeds, trackers } = missingKeys(keepLocalSecrets(saved, local), saved.keysLeftOut); return [feeds, trackers] }
+  assert.deepEqual([counts({}), counts(lists), counts({ trackers: lists.trackers })], [[2, 1], [0, 0], [2, 0]])
+}
 console.log('settingsSecrets selftest passed')

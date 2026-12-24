@@ -27,7 +27,7 @@ const isSet = (value) => value != null && value !== '' && !(typeof value === 'ob
  * @param {unknown} value
  * @param {boolean} ofExtension
  */
-const isPrivateSetting = (key, value, ofExtension) => isPrivateAddress(key, value) || (ofExtension && typeof value === 'string' && (hasTokenInText(value) || hasOddPart(value) || keysByLooks(value).length > 0)) ||
+const isPrivateSetting = (key, value, ofExtension) => isPrivateAddress(key, value) || (ofExtension && typeof value === 'string' && (hasTokenInText(value) || hasOddPart(value) || hasOddValue(value) || hasKeyInServer(value) || keysByLooks(value).length > 0)) ||
   (ofExtension && !!value && typeof value === 'object' && (isSecretPair(value) || Object.values(value).some((entry) => isIndexAddress(key, entry) || isPrivateSetting(key, entry, true))))
 
 /** A name and its value apart, the way request headers are listed: ['X-Api-Key', '...'] or { name: 'X-Api-Key', value: '...' }. */
@@ -40,6 +40,13 @@ const keysByLooks = (value) => value.replace(/https?:\/\/[^\s"'<>#,;|]+/gi, ' ')
   if (!/^[\w+/=.-]{16,}$/.test(text) || /^[\da-f]{40}$/i.test(text) || isMadeOfWords(text)) return false // 40 hex digits are a torrent's public id
   return looksLikeKey(text.replace(/[+/=.]/g, '_')) || (/^[a-z\d]+$/i.test(text) && (text.match(/[a-z](?=\d)|\d(?=[a-z])/gi) || []).length >= 3)
 })
+
+/** Whether the query of an address has what no word would look like, whatever it is called there (Newznab: `r=`). @param {string} text */
+const hasOddValue = (text) => oddValues(text).some((value) => !isMadeOfWords(value) && !/^[\da-f]{40}$/i.test(value))
+
+/** Whether the name of a server is the key: `https://<key>.example.org/`. @param {string} text */
+const hasKeyInServer = (text) => keysInServer(text).length > 0
+const keysInServer = (text) => [...text.matchAll(/https?:\/\/(?:[^/?#\s@]*@)?([^/?#\s:]+)/gi)].flatMap(([, host]) => (PUBLIC_HOSTS.test(host) ? [] : host.split('.').flatMap(keysByLooks)))
 
 /** A key written into a text beside its name, such as a request header (`X-Api-Key: ...`). Addresses have rules of their own. @param {string} text */
 function hasTokenInText (text) {
@@ -148,7 +155,7 @@ function copy (value, onSecret, onText, extraSecretKeys = null, showName = null,
       for (let n = 2; showName && Object.hasOwn(out, name); n++) name = `${shown} (${n})`
       if (showName) out[name] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
     } else if (!isExtension && isSecretField(key, value, extraSecretKeys, extKey)) onSecret(out, key, entry, false)
-    else if (!(path.length === 0 && key === 'customCSS') && isPrivateSetting(key, showName ? entry : withoutGistId(entry), isGuessed(key, extraSecretKeys, extKey))) onSecret(out, key, entry, true)
+    else if (!(path.length === 0 && key === 'customCSS') && isPrivateSetting(key, showName ? entry : withoutGistId(entry), isGuessed(key, extraSecretKeys, extKey))) onSecret(out, key, entry, !(typeof entry === 'string' && hasKeyInServer(entry)))
     else out[key] = copy(entry, onSecret, onText, extraSecretKeys, showName, [...path, key])
   }
   return out
@@ -209,11 +216,15 @@ export function makeBackup (settings, extraSecretKeys = null, index = null) {
   const unnamed = Object.keys(settings.extensionsNew || {}).filter((name) => isLeftOut(name, ['extensionsNew'])).length
   if (unnamed) keysLeftOut.unnamed = unnamed
   if (index?.remoteIndexUrl && Object.hasOwn(backup.extensionsNew || {}, index.extensionKey)) keysLeftOut.index = index.extensionKey
-  return keysLeftOut.extensions.length || keysLeftOut.usenet || keysLeftOut.app.length || keysLeftOut.index || unnamed ? { ...backup, keysLeftOut } : backup
+  // Feeds and trackers stay, but for the keys in their query: as they stand in the backup, so that one without its key is known again.
+  const [feeds, trackers] = [settings.rssFeedsNew, settings.trackers].map((list) => [...ownKeyedTexts(list).keys()])
+  if (feeds.length) keysLeftOut.feeds = feeds
+  if (trackers.length) keysLeftOut.trackers = trackers
+  return feeds.length || trackers.length || keysLeftOut.extensions.length || keysLeftOut.usenet || keysLeftOut.app.length || keysLeftOut.index || unnamed ? { ...backup, keysLeftOut } : backup
 }
 
 /**
- * Which extensions, whether Usenet, and which settings of the app itself had keys when the backup was made and have none now that it is loaded.
+ * Which extensions, whether Usenet, how many feeds and trackers, and which settings of the app itself had keys when the backup was made and have none now that it is loaded.
  * @param {any} merged
  * @param {any} keysLeftOut what the backup says of it, if anything
  * @param {any} [extraSecretKeys]
@@ -228,8 +239,17 @@ export function missingKeys (merged, keysLeftOut, extraSecretKeys = null, index 
     ])],
     unnamed: Math.max(0, (Number(keysLeftOut?.unnamed) || 0) - Object.keys(merged?.extensionsNew || {}).filter((name) => isLeftOut(name, ['extensionsNew'])).length),
     usenet: keysLeftOut?.usenet === true && !keysIn(merged?.seasonal?.usenet, null, null).length,
-    app: Array.isArray(keysLeftOut?.app) ? keysLeftOut.app.filter((key) => typeof key === 'string' && isSecretKey(key) && !isSet(merged?.[key])) : []
+    app: Array.isArray(keysLeftOut?.app) ? keysLeftOut.app.filter((key) => typeof key === 'string' && isSecretKey(key) && !isSet(merged?.[key])) : [],
+    feeds: countOf(merged?.rssFeedsNew, keysLeftOut?.feeds),
+    trackers: countOf(merged?.trackers, keysLeftOut?.trackers)
   }
+}
+
+/** How many of a list, or of the lists in it, are one of these texts. */
+function countOf (list, texts) {
+  if (!Array.isArray(list) || !Array.isArray(texts)) return 0
+  const known = new Set(texts)
+  return list.flat().filter((entry) => typeof entry === 'string' && known.has(entry)).length
 }
 
 /**
@@ -451,7 +471,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
       if (isPrivateAddress(key, value) || hasOddPart(value)) addAddress(value)
       if (isGuessed(path.at(-1), extraSecretKeys, extensionAt(path))) {
         if (hasTokenInText(value)) addAll(value) // "X-Api-Key: <key>"
-        for (const one of keysByLooks(value)) add(one)
+        for (const one of [...keysByLooks(value), ...keysInServer(value)]) add(one)
       }
       if (/^\s*https?:\/\//i.test(value)) for (const one of [...oddValues(value), ...queryKeys(value).filter((key) => !/^[a-z]{1,8}$/.test(key))]) add(one) // a short word would be cut out of everything
     } else if (Array.isArray(value)) {
