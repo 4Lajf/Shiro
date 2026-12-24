@@ -782,12 +782,16 @@ export function createEmbeddedLocalIndexServer (opts) {
     }
   }
 
+  const isTooLate = (err) => err?.name === 'TimeoutError'
+
   async function fetchUpstreamRank (id, ep, { cachedOnly = false, status = '', resolution = '' } = {}) {
     if (!hasActiveUpstream()) return { ok: false, skipped: true }
     if (upstream.isPaused()) return { ok: false, degraded: true }
     const asked = upstreamUrl
     const from = lists.turn()
     const askedAt = nowFn()
+    const title = `${id}:${ep}`
+    let hasConnected = false
     const params = new URLSearchParams()
     if (cachedOnly) params.set('cachedOnly', '1')
     if (status) params.set('status', status)
@@ -798,6 +802,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         headers: { accept: 'application/json' },
         signal: AbortSignal.timeout(upstreamTimeoutMs)
       })
+      hasConnected = true
       if (isRefusedAddress(res)) return upstream.refused(asked, res)
       if (res.ok) {
         const body = await res.json()
@@ -818,12 +823,13 @@ export function createEmbeddedLocalIndexServer (opts) {
         return { ok: false, miss: true }
       }
       if (res.status >= 500 || res.status === 429) {
-        upstream.down(asked)
+        upstream.failed(asked, title, askedAt)
         return { ok: false, degraded: true, status: res.status }
       }
       return { ok: false, status: res.status }
     } catch (err) {
-      upstream.silent(asked, err, `${id}:${ep}`, askedAt)
+      if (hasConnected || isTooLate(err)) upstream.failed(asked, title, askedAt)
+      else upstream.down(asked)
       return { ok: false, degraded: true, error: String(err?.message || err) }
     }
   }
@@ -834,6 +840,8 @@ export function createEmbeddedLocalIndexServer (opts) {
     const asked = upstreamUrl
     const from = lists.turn()
     const askedAt = nowFn()
+    const title = `${id}:${ep}`
+    let hasConnected = false
     const timeoutMs = hasLocalFallback || upstream.isDoubtful() ? upstreamTimeoutMs : Math.max(upstreamTimeoutMs, 20_000)
     try {
       const res = await askServer(`${asked}/rank`, {
@@ -842,6 +850,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         body: JSON.stringify({ anilistId: id, episode: ep, prefs: { resolution: resolution === ANY ? '' : resolution }, mediaStatus }),
         signal: AbortSignal.timeout(timeoutMs)
       })
+      hasConnected = true
       // It can be a server that does not know this way to ask: the plain one tells whether the address is refused.
       if (res.status === 404 && isRefusedAddress(res)) return fetchUpstreamRank(id, ep, { status: mediaStatus, resolution })
       if (isRefusedAddress(res)) return upstream.refused(asked, res)
@@ -860,12 +869,13 @@ export function createEmbeddedLocalIndexServer (opts) {
         return { ok: false, miss: true }
       }
       if (res.status >= 500 || res.status === 429) {
-        upstream.down(asked)
+        upstream.failed(asked, title, askedAt)
         return { ok: false, degraded: true }
       }
       return { ok: false }
     } catch (err) {
-      upstream.silent(asked, err, `${id}:${ep}`, askedAt)
+      if (hasConnected || isTooLate(err)) upstream.failed(asked, title, askedAt)
+      else upstream.down(asked)
       return { ok: false, degraded: true, error: String(err?.message || err) }
     }
   }
@@ -1095,6 +1105,8 @@ export function createEmbeddedLocalIndexServer (opts) {
   async function relayLiveSearch ({ id, ep, resolution, fresh, body, writeLine }) {
     const asked = upstreamUrl
     const askedAt = nowFn()
+    const title = `${id}:${ep}`
+    let hasConnected = false
     const from = lists.turn()
     const save = (list) => JSON.parse(lists.keepNewer(id, ep, list, { resolution, asked: from }).json)
     const own = lists.read(id, ep, resolution)
@@ -1150,6 +1162,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         body: JSON.stringify(body),
         signal: limit.signal
       })
+      hasConnected = true
       if (res.status === 404 && isRefusedAddress(res)) {
         // It can also be a server that knows no live search: a plain question for the list tells the two apart.
         const plain = await fetchUpstreamRank(id, ep, { resolution })
@@ -1158,7 +1171,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           isDone = true
         }
       } else if (isRefusedAddress(res)) upstream.refused(asked, res)
-      else if (res.status >= 500 || res.status === 429) upstream.down(asked)
+      else if (res.status >= 500 || res.status === 429) upstream.failed(asked, title, askedAt)
       else if (res.ok && res.body) {
         const decoder = new TextDecoder()
         let rest = ''
@@ -1171,11 +1184,14 @@ export function createEmbeddedLocalIndexServer (opts) {
           }
         }
         if (!isDone && !gaveUp) take(rest)
-        if (!isDone && !gaveUp && !shown) upstream.down(asked) // it broke off before the list was there
+        if (!isDone && !gaveUp && !shown) upstream.failed(asked, title, askedAt) // it broke off before the list was there
       }
     } catch (err) {
       // Lost only after a list was there, it has answered; and one that is slow but at work is not down.
-      if (!isDone && !shown && !(heard && limit.signal.aborted)) upstream.silent(asked, err, `${id}:${ep}`, askedAt)
+      if (!isDone && !shown && !(heard && limit.signal.aborted)) {
+        if (hasConnected || isTooLate(err)) upstream.failed(asked, title, askedAt)
+        else upstream.down(asked)
+      }
     } finally {
       clearTimeout(timer)
       clearTimeout(showOwn)
@@ -1191,6 +1207,33 @@ export function createEmbeddedLocalIndexServer (opts) {
     const saved = lists.read(id, ep, resolution)
     writeLine({ type: 'done', list: saved ? JSON.parse(saved.json) : shown })
     return { isDone: true }
+  }
+
+  /** @type {Map<string, { writers: Set<(line: any) => void>, list: any, progress: any, result: Promise<{ isDone: boolean, isPartSaved?: boolean }> | null }>} */
+  const liveSearches = new Map()
+
+  /**
+   * Whoever asks the very same while the server is at work joins that search, and first gets what it has said last.
+   * One that came here by way of other indexes is a search of its own: two that wait for each other would never end.
+   * @param {Parameters<typeof relayLiveSearch>[0]} o
+   */
+  function joinLiveSearch (o) {
+    const key = JSON.stringify([upstreamUrl, lists.turn(), cameThrough.getStore(), o.id, o.ep, o.resolution, o.fresh, o.body])
+    const running = liveSearches.get(key)
+    if (running) {
+      for (const line of [running.progress, running.list]) if (line) o.writeLine(line)
+      running.writers.add(o.writeLine)
+      return running.result
+    }
+    /** @type {NonNullable<typeof running>} */
+    const search = { writers: new Set([o.writeLine]), list: null, progress: null, result: null }
+    liveSearches.set(key, search)
+    const writeLine = (line) => {
+      search[line.list ? 'list' : 'progress'] = line
+      for (const write of search.writers) write(line)
+    }
+    search.result = relayLiveSearch({ ...o, writeLine }).finally(() => liveSearches.delete(key))
+    return search.result
   }
 
   /**
@@ -1483,7 +1526,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             try { res.write(JSON.stringify(obj) + '\n') } catch {}
           }
         }
-        const search = asksServer ? await relayLiveSearch({ id, ep, resolution, fresh, body, writeLine }) : null
+        const search = asksServer ? await joinLiveSearch({ id, ep, resolution, fresh, body, writeLine }) : null
         if (search?.isDone) return res.end()
         if (!fresh && !search?.isPartSaved) {
           let cached = null

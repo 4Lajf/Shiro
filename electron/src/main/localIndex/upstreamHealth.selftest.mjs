@@ -7,7 +7,6 @@ import { createUpstreamHealth, isRefusedAddress } from './upstreamHealth.js'
 
 const MINUTE = 60_000
 const answer = (status, type) => new Response(status === 204 ? null : 'x', { status, headers: type ? { 'content-type': type } : {} })
-const late = Object.assign(new Error('late'), { name: 'TimeoutError' })
 
 function make ({ url = 'https://index.example/key', memory = { address: null, lastSyncAt: 1 } } = {}) {
   const o = { url, now: 1_000_000, saves: 0, changes: 0, memory }
@@ -82,33 +81,33 @@ assert.equal(isRefusedAddress(null), false)
     o.now += 2 * MINUTE
   }
 }
-{ // slow titles
+{ // titles it gave no list for
   const o = make()
-  o.health.silent(o.url, late, '7:1', o.now)
+  o.health.failed(o.url, '7:1', o.now)
   o.is('degraded', true, 'never worked: no time to lose')
   o.health.ok(o.url)
   for (let i = 0; i < 4; i++) {
     const askedAt = o.now
     o.now += 3500
-    o.health.silent(o.url, late, '7:1', askedAt)
+    o.health.failed(o.url, '7:1', askedAt)
   }
   o.is('ok', false, 'the same title, however often')
   o.health.ok(o.url)
   const together = o.now
   o.now += 3500
-  for (const title of ['7:1', '7:2', '7:3']) o.health.silent(o.url, late, title, together)
+  for (const title of ['7:1', '7:2', '7:3']) o.health.failed(o.url, title, together)
   o.is('ok', false, 'several asked for at once')
   o.now += 1
   const askedAt = o.now
   o.now += 3500
-  o.health.silent(o.url, late, '7:2', askedAt)
+  o.health.failed(o.url, '7:2', askedAt)
   o.is('degraded', true, 'another one later')
   o.health.ok(o.url)
-  o.health.silent(o.url, late, '7:1', o.now)
+  o.health.failed(o.url, '7:1', o.now)
   o.now += 61 * MINUTE
-  o.health.silent(o.url, late, '7:2', o.now)
+  o.health.failed(o.url, '7:2', o.now)
   o.is('ok', false, 'the first was long ago')
-  o.health.silent(o.url, new TypeError('fetch failed'), '7:1', o.now)
+  o.health.down(o.url)
   o.is('degraded', true, 'no connection counts at once')
 }
 { // an address no longer in use, another one, none at all
@@ -118,7 +117,7 @@ assert.equal(isRefusedAddress(null), false)
   o.url = 'https://index.example/other'
   o.health.reset()
   o.memory.lastSyncAt = 5
-  for (const say of [() => o.health.down(before), () => o.health.ok(before), () => o.health.silent(before, late, '7:1', o.now), () => o.health.refused(before, answer(403))]) say()
+  for (const say of [() => o.health.down(before), () => o.health.ok(before), () => o.health.failed(before, '7:1', o.now), () => o.health.refused(before, answer(403))]) say()
   o.is('ready', false)
   assert.equal(JSON.stringify(o.memory).includes('key'), false, 'the address itself is never written down')
   o.url = ''

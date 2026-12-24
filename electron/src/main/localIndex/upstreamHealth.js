@@ -4,8 +4,8 @@ import { createHash } from 'node:crypto'
 const REFUSAL_GRACE_MS = 30 * 60_000
 /** After so long without an answer this device looks for new episodes itself. */
 const OUTAGE_TAKEOVER_MS = 6 * 3600_000
-/** One slow title is forgotten after this: longer than an episode, or a server that hangs would never be noticed while watching. */
-const SLOW_MEMORY_MS = 60 * 60_000
+/** One failed title is forgotten after this: longer than an episode, or a server that hangs would never be noticed while watching. */
+const FAILED_MEMORY_MS = 60 * 60_000
 
 /**
  * The index answers a missing episode with JSON; the gate in front of it answers a wrong private address with a bare 404.
@@ -25,15 +25,15 @@ export function isRefusedAddress (res) {
  * | what happened                                          | status            | asked again            |
  * | ------------------------------------------------------ | ----------------- | ---------------------- |
  * | an answer (`ok`)                                       | ok                | at once                |
- * | no connection, 5xx, 429 (`down`)                       | degraded          | after the pause        |
- * | no answer in time, one title (`silent`)                | as it was         | at once                |
+ * | no connection (`down`)                                 | degraded          | after the pause        |
+ * | one title: no answer in time, 5xx, 429 (`failed`)      | as it was         | at once                |
  * | the same for a second title within an hour             | degraded          | after the pause        |
  * | refused, never worked (`refused`)                      | refused           | after the pause        |
  * | refused, has worked (`refused`)                        | degraded          | after the pause        |
  * | refused again after the pause                          | refused           | after the pause        |
  * | a page for an answer, has worked (`refused`)           | degraded          | after the pause        |
  *
- * A refusal is only taken back by an answer, not by a lost connection. What an address no longer in use said changes nothing.
+ * A server that never worked, or is known to be down, is given no second title. A refusal is only taken back by an answer, not by a lost connection. What an address no longer in use said changes nothing.
  *
  * @param {{
  *   nowFn: () => number,
@@ -47,8 +47,8 @@ export function isRefusedAddress (res) {
  */
 export function createUpstreamHealth ({ nowFn, pauseMs, getUrl, isActive, memory, save, onChange }) {
   let pausedUntil = 0
-  /** @type {{ title: string, at: number } | null} the one title that got no answer in time */
-  let slow = null
+  /** @type {{ title: string, at: number } | null} the one title that got no answer, or an error */
+  let failure = null
 
   /** What is known of the address in use. The address is a key, so only its fingerprint is written down. */
   function address () {
@@ -67,7 +67,7 @@ export function createUpstreamHealth ({ nowFn, pauseMs, getUrl, isActive, memory
   function ok (asked) {
     if (asked !== getUrl()) return
     pausedUntil = 0
-    slow = null
+    failure = null
     const known = address()
     if (!known.worked || known.refusedSince || known.downSince) {
       Object.assign(known, { worked: true, refused: false, refusedSince: 0, downSince: 0 })
@@ -91,16 +91,17 @@ export function createUpstreamHealth ({ nowFn, pauseMs, getUrl, isActive, memory
   }
 
   /**
-   * No answer. In time: that can be one title the server has to look for first, however often it is asked for, and what was asked at
-   * the same moment. A server known to work is only left out once another title gets none either.
-   * @param {unknown} err @param {string} title @param {number} askedAt
+   * No list for a title: an error, or no answer in time. That can be the one title, which the server has to look for first or cannot
+   * look up now, however often it is asked for, and what was asked at the same moment. A server known to work is only left out once
+   * another title gets none either.
+   * @param {string} title @param {number} askedAt
    */
-  function silent (asked, err, title, askedAt) {
+  function failed (asked, title, askedAt) {
     if (asked !== getUrl()) return
     const known = address()
-    if (/** @type {any} */ (err)?.name === 'TimeoutError' && known.worked && !known.downSince) {
-      if (!slow || nowFn() - slow.at > SLOW_MEMORY_MS) slow = { title, at: nowFn() }
-      if (slow.title === title || askedAt <= slow.at) return
+    if (known.worked && !known.downSince) {
+      if (!failure || nowFn() - failure.at > FAILED_MEMORY_MS) failure = { title, at: nowFn() }
+      if (failure.title === title || askedAt <= failure.at) return
     }
     down(asked)
   }
@@ -136,7 +137,7 @@ export function createUpstreamHealth ({ nowFn, pauseMs, getUrl, isActive, memory
   return {
     ok,
     down,
-    silent,
+    failed,
     refused,
     isPaused,
     isRefused: () => status === 'refused',
@@ -145,7 +146,7 @@ export function createUpstreamHealth ({ nowFn, pauseMs, getUrl, isActive, memory
     /** Another address, or the same one given again: asked at once. */
     reset () {
       pausedUntil = 0
-      slow = null
+      failure = null
       status = first()
     },
     /** The server is away for a while. A refused address or one silent for hours does not just pass: then the local lists must keep renewing. */

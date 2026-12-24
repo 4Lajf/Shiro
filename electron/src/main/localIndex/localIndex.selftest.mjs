@@ -1354,7 +1354,9 @@ await check('nor before any list was asked for, and a stream that breaks off cou
   }, async ({ srv, base }) => {
     assert.equal((await srv.syncDelta({ force: true })).skipped, 'unsupported')
     assert.equal(srv.getStatus().upstream.status, 'ok')
-    await (await fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1 }) })).text()
+    await askRankStream(base, 1)
+    assert.equal(srv.getStatus().upstream.status, 'ok', 'one title says little')
+    await askRankStream(base, 2)
     assert.equal(srv.getStatus().upstream.status, 'degraded')
   }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('x') })
 })
@@ -1779,6 +1781,84 @@ await check('nor do two that have each other for their server, or more in a ring
       }
     }
   }, counted), counted), counted)
+})
+
+await check('a title the server cannot look up does not keep it from being asked for others', async () => {
+  const each = { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') }
+  const ways = (base) => [(ep) => fetch(`${base}/anime/anilist/7/${ep}.rank.json`).then((res) => res.text()), (ep) => askRankOf(base, ep), (ep) => askRankStream(base, ep)]
+  for (const fail of [(res) => { res.statusCode = 500; res.end('{}') }, (res) => { res.statusCode = 429; res.end('{}') }, (res) => { res.write('{"sections"'); setTimeout(() => res.destroy(), 30) }]) {
+    for (const way of [0, 1, 2]) {
+      let isDown = false
+      await withUpstream((req, res) => {
+        let body = ''
+        req.on('data', (chunk) => { body += chunk })
+        req.on('end', () => {
+          if (isDown || req.url.includes('/7/5.rank') || body.includes('"episode":5')) return fail(res)
+          res.end(req.url.includes('/stream') ? `${JSON.stringify({ type: 'done', list: listOf('theirs') })}\n` : JSON.stringify(listOf('theirs')))
+        })
+      }, async ({ srv, base }) => {
+        const open = ways(base)[way]
+        assert.ok((await open(1)).includes('theirs'))
+        assert.ok((await open(5)).includes('ours'))
+        assert.ok((await open(5)).includes('ours'), 'however often')
+        assert.equal(srv.getStatus().upstream.status, 'ok')
+        assert.ok((await open(2)).includes('theirs'))
+        isDown = true
+        await open(3)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        await open(4)
+        assert.equal(srv.getStatus().upstream.status, 'degraded', 'a second one in a row is no accident')
+      }, each)
+    }
+  }
+  // The same with a real index for a server: the one of its titles AniList says nothing about now.
+  await withUpstream(() => {}, async (pc) => withUpstream(() => {}, async (phone) => {
+    phone.srv.setUpstreamUrl(pc.base)
+    pc.srv.setUpstreamUrl('')
+    for (const ep of [1, 2]) pc.srv.writeCached(7, ep, listOf('from the PC'))
+    assert.ok((await askRankOf(phone.base, 1)).includes('from the PC'))
+    assert.ok((await askRankOf(phone.base, 5)).includes('ours'))
+    assert.ok((await askRankOf(phone.base, 2)).includes('from the PC'))
+  }, each), { ...each, resolveMedia: async () => { throw new Error('AniList HTTP 429') } })
+})
+
+await check('who asks for the same live search as someone else gets that one, from where it is', async () => {
+  let finish = null
+  const searches = () => asks.length
+  const asks = []
+  await withUpstream((req, res) => {
+    asks.push(req.headers['x-shiru-index'])
+    res.write(`${JSON.stringify({ type: 'progress', progress: 0.2 })}\n${JSON.stringify({ type: 'partial', list: listOf('some') })}\n`)
+    finish = () => res.end(`${JSON.stringify({ type: 'done', list: listOf('theirs') })}\n`)
+  }, async ({ base }) => {
+    const until = async (is) => { for (let i = 0; i < 400 && !is(); i++) await new Promise((resolve) => setTimeout(resolve, 5)) }
+    const many = Array.from({ length: 12 }, () => askRankStream(base, 1))
+    await until(() => finish)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const leaves = new AbortController()
+    const left = fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1 }), signal: leaves.signal }).then((res) => res.text()).catch(() => 'left')
+    const late = askRankStream(base, 1)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    leaves.abort()
+    assert.equal(await left, 'left')
+    assert.equal(searches(), 1)
+    finish()
+    for (const text of [...await Promise.all(many), await late]) {
+      const lines = text.trim().split('\n').map((line) => JSON.parse(line))
+      assert.deepEqual(lines.map((line) => line.type), ['progress', 'partial', 'done'])
+      assert.equal(lines[2].list.sections.recommended[0].title, 'theirs')
+    }
+    finish = null
+    const next = [askRankStream(base, 1), askRankStream(base, 2)]
+    await until(() => searches() === 3)
+    assert.equal(searches(), 3, 'one that is over is not joined, nor is that of another episode')
+    // One that has come through another index is not joined: they could be waiting for each other.
+    const other = 'a'.repeat(8) + '-0000-4000-8000-000000000000'
+    const passedOn = fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-shiru-index': other }, body: JSON.stringify({ anilistId: 7, episode: 1 }) }).then((res) => res.text())
+    await until(() => searches() === 4)
+    assert.ok(asks[3]?.startsWith(other))
+    void Promise.allSettled([...next, passedOn])
+  })
 })
 
 await check('what this device has found after a lost search is a list for others', async () => {
