@@ -467,6 +467,23 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
         answer = flaky(heads['no-head'])
         await get('list-off', { totalSize: data.length - 3000 })
         assert.ok(cuts > 12 && isWholeAt('list-off'))
+        // No word about the size: the file ends where its server ends it, not where the list says. Also after a lost connection.
+        for (const [name, off, cutAt, headers] of [['untold-less', -3, Infinity], ['untold-more', 3, Infinity], ['untold-cut', -3, 5_000_000], ['untold-cut-more', 3, 5_000_000], ['untold-at-end', 3, data.length], ['untold-bare', -3, 5_000_000, 'none']]) {
+          let asked = 0
+          answer = (req, res, range) => {
+            if (req.method === 'HEAD') { res.writeHead(200, { 'accept-ranges': 'bytes' }); return res.end() }
+            if (range) {
+              if (Number(range[1]) >= data.length) { res.writeHead(416); return res.end() }
+              const { part, headers: told } = partOf(range)
+              res.writeHead(206, headers === 'none' ? {} : told)
+              return res.end(part)
+            }
+            res.writeHead(200)
+            res.write(data.subarray(0, cutAt), () => { if (asked++ || cutAt === Infinity) res.end(); else setTimeout(() => res.destroy(), 20) })
+          }
+          const { bytes } = await get(name, { totalSize: data.length + off })
+          assert.deepEqual([bytes, isWholeAt(name)], [data.length, true], name)
+        }
         // Links that have run out: the parts share one new link, and one that stays refused is not asked for on and on.
         let links = 0
         answer = (req, res, range) => {

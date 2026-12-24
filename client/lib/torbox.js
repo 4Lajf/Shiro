@@ -518,7 +518,8 @@ export class TorBoxClient {
     const partPath = `${destPath}.shiru-tb.part`
 
     // Probe Range capability & authoritative size (also catches stale CDN links immediately).
-    let expectedSize = Math.max(0, Math.floor(Number(totalSize) || 0))
+    const listedSize = Math.max(0, Math.floor(Number(totalSize) || 0))
+    let toldSize = 0
     let supportsRange = false
     const ask = async () => {
       const limit = withTimeoutSignal(this.patience.headMs ?? 10_000, signal) // without an answer it is downloaded in one part
@@ -535,13 +536,13 @@ export class TorBoxClient {
       }
       if (probeRes?.ok) {
         refusePage(probeRes, destPath)
-        expectedSize = sizeToExpect(expectedSize, probeRes)
+        toldSize = sizeTold(listedSize, probeRes)
         const ar = String(probeRes.headers.get('accept-ranges') || '').toLowerCase()
         supportsRange = ar.includes('bytes')
       }
     }
 
-    const useParallel = supportsRange && expectedSize >= TORBOX_MIN_PARALLEL_BYTES && streams > 1
+    const useParallel = supportsRange && toldSize >= TORBOX_MIN_PARALLEL_BYTES && streams > 1
     let downloaded = 0
     let lastReportAt = this.now()
     let lastReportBytes = 0
@@ -553,7 +554,7 @@ export class TorBoxClient {
       const speed = dt > 0.05 ? Math.max(0, Math.round((downloaded - lastReportBytes) / dt)) : 0
       lastReportAt = now
       lastReportBytes = downloaded
-      onProgress({ downloaded, total: expectedSize || downloaded, speed })
+      onProgress({ downloaded, total: Math.max(toldSize || listedSize, downloaded), speed })
     }
 
     try {
@@ -564,12 +565,13 @@ export class TorBoxClient {
           url,
           getNewUrl: () => getUrl(true),
           fh,
-          size: expectedSize,
+          size: toldSize,
+          about: listedSize,
           parts: useParallel ? Math.min(Math.max(2, Math.floor(streams)), 12) : 1,
           sizeOf: (res) => {
             refusePage(res, destPath)
-            expectedSize = sizeToExpect(expectedSize, res)
-            return expectedSize
+            toldSize = sizeTold(listedSize, res)
+            return toldSize
           },
           onBytes: (count) => {
             downloaded += count
@@ -585,6 +587,7 @@ export class TorBoxClient {
       const { size } = await stat(partPath)
       if (size !== downloaded) throw new Error(`Only ${size} of ${downloaded} bytes are on the disk`)
       await publishWithoutReplacing(partPath, destPath)
+      toldSize = downloaded
       emitProgress(true)
       return { destPath, bytes: downloaded }
     } catch (err) {
@@ -594,11 +597,11 @@ export class TorBoxClient {
   }
 }
 
-/** The size the file's own server tells is right, also when the list is a little off. One far too small or too large is not that of the file. */
-function sizeToExpect (listed, res) {
+/** The size the file's own server tells, 0 for none. It is right, also when the list is a little off; one far too small or too large is not that of the file. */
+function sizeTold (listed, res) {
   const told = res.headers.get('content-encoding') ? 0 : Math.max(0, Number(res.headers.get('content-length')) || 0)
   if (listed > 0 && told > 0 && Math.abs(told - listed) > listed * 0.01) throw new Error(`TorBox sends ${told} bytes for a file of ${listed}`)
-  return told || listed
+  return told
 }
 
 /** A page or a message in place of the file comes with "200 OK" as well. No video, subtitles or font is called any of these. */

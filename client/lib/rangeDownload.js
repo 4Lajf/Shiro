@@ -25,6 +25,7 @@ async function writeAll (fh, chunk, position) {
  * | nothing, a lost connection, 5xx, 408, 429    | asked again a little later, from where it was           |
  * | 403, 410                                     | asked again by a new link, three times                  |
  * | all of the file in place of a part           | one part: from the start again; one of several: an end  |
+ * | 416 where the file seems to end              | it is whole                                             |
  * | another part, or one of a file of other size | an end                                                  |
  * | any other status                             | an end                                                  |
  *
@@ -34,6 +35,7 @@ async function writeAll (fh, chunk, position) {
  *   getNewUrl: () => Promise<string | null>,
  *   fh: import('node:fs/promises').FileHandle,
  *   size: number,
+ *   about?: number,
  *   parts?: number,
  *   sizeOf: (res: Response) => number,
  *   onBytes?: (count: number) => void,
@@ -41,11 +43,12 @@ async function writeAll (fh, chunk, position) {
  *   retryMs?: number,
  *   silenceMs?: number,
  *   stallMs?: number
- * }} o `size`: 0 when it is not known. `sizeOf`: what an answer with the whole file says of its size; throws when it is something else.
+ * }} o `size`: as the server says it, 0 when it has not yet. `about`: what a list says, which can be a little off: then the file ends where
+ *   its server ends it. `sizeOf`: what an answer with the whole file says of its size, 0 for nothing; throws when it is something else.
  *   `onBytes`: less than none when it had to start again.
  * @returns {Promise<number>} how many bytes there are
  */
-export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, parts = 1, sizeOf, onBytes = () => {}, signal, retryMs = 1000, silenceMs = SILENCE_MS, stallMs = STALL_MS }) {
+export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, about = 0, parts = 1, sizeOf, onBytes = () => {}, signal, retryMs = 1000, silenceMs = SILENCE_MS, stallMs = STALL_MS }) {
   let link = url
   /** @type {Promise<void> | null} parts that are refused together need one new link */
   let renewing = null
@@ -74,6 +77,8 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, par
     lastCut = Date.now()
     for (const request of requests) request.abort()
   }, Math.min(1000, silenceMs / 4))
+
+  const fits = (count) => !about || Math.abs(count - about) <= about * 0.01
 
   const pause = (ms) => new Promise((resolve) => {
     const done = () => { clearTimeout(timer); ends.signal.removeEventListener('abort', done); resolve(undefined) }
@@ -124,14 +129,20 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, par
         }
         if (res.status === 200 && (isOnly || !at)) {
           const told = sizeOf(res)
-          if (isOnly && told) size = to = told
+          if (isOnly) {
+            size = told
+            to = told || Infinity
+          }
           onBytes(from - at)
           at = from
         } else if (res.status === 206) {
           // The header is not always there to be seen; what it says has to be right.
           const [, first, all] = /^bytes (\d+)-\d+\/(\d+|\*)/.exec(res.headers.get('content-range') || '') || []
-          if ((first && Number(first) !== at) || (size && Number(all) && Number(all) !== size)) throw new Error('The server sent another part of the file')
-        } else throw new Error(`CDN download failed (${res.status})`)
+          const told = Number(all) || 0
+          if ((first && Number(first) !== at) || (told && (size ? told !== size : !fits(told)))) throw new Error('The server sent another part of the file')
+          if (isOnly && told) size = to = told
+        } else if (res.status === 416 && isOnly && !size && at && fits(at)) break
+        else throw new Error(`CDN download failed (${res.status})`)
 
         reader = res.body?.getReader?.()
         if (!reader) throw new Error('CDN response had no readable stream')
@@ -163,7 +174,7 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, par
         reader?.cancel().catch(() => {})
         request.abort() // what is left of the answer is not waited for
       }
-      if (to === Infinity && !isLost) break
+      if (to === Infinity && !isLost && fits(at)) break
       if (at < to) await tryLater(isLost ? why : 'it ended early')
     }
     return at - from
