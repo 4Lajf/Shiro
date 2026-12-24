@@ -1,7 +1,7 @@
 import { hideTokens, hideByRules } from './logSecrets.js'
 import { isAddressName, isOwnAddressName, isAddressSetting, namesServer } from './serverNames.js'
 export { shownExtension } from './urlSecrets.js'
-import { PUBLIC_HOSTS, addressHost, hasOddPart, hasOddValue, hasKeyInServer, keysInServer, keysByLooks, oddValues, queryKeys, hideOddValues, shownExtension, hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG, looksLikeKey, isMadeOfWords } from './urlSecrets.js'
+import { PUBLIC_HOSTS, addressHost, oddPlaces, oddKeys, hideOddPlaces, keysByLooks, queryKeys, shownExtension, hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG, looksLikeKey, isMadeOfWords } from './urlSecrets.js'
 
 /**
  * Passwords and keys kept inside the settings object: the Usenet provider's sign-in, the download client's key and user
@@ -27,7 +27,7 @@ const isSet = (value) => value != null && value !== '' && !(typeof value === 'ob
  * @param {unknown} value
  * @param {boolean} ofExtension
  */
-const isPrivateSetting = (key, value, ofExtension) => isPrivateAddress(key, value) || (ofExtension && typeof value === 'string' && (hasTokenInText(value) || hasOddPart(value) || hasOddValue(value) || hasKeyInServer(value) || keysByLooks(value).length > 0)) ||
+const isPrivateSetting = (key, value, ofExtension) => isPrivateAddress(key, value) || (ofExtension && typeof value === 'string' && (hasTokenInText(value) || oddKeys(value).length > 0 || keysByLooks(value).length > 0)) ||
   (ofExtension && !!value && typeof value === 'object' && (isSecretPair(value) || Object.values(value).some((entry) => isIndexAddress(key, entry) || isPrivateSetting(key, entry, true))))
 
 /** A name and its value apart, the way request headers are listed: ['X-Api-Key', '...'] or { name: 'X-Api-Key', value: '...' }. */
@@ -109,6 +109,8 @@ const shownName = (name) => hideUrlPathKeys(scrubUrlText(name, '(hidden)'))
 // The id of a gist an extension came from is how the viewer's own backup finds it again. Reports and logs still hide it.
 const GIST_ID = /^(https:\/\/gist\.github(?:usercontent)?\.com\/(?:[\w-]+\/)?)[0-9a-f]{32}(?=\/|$)/i
 const withoutGistId = (value) => (typeof value === 'string' ? value.replace(GIST_ID, '$1gist') : value)
+/** Without the extension's own name behind it. @param {string} name */
+const addressOf = (name) => name.replace(/\/[^/]*$/, '')
 const isPublic = (address) => PUBLIC_HOSTS.test(addressHost(address))
 const isPrivateName = (name) => {
   const rest = withoutGistId(name)
@@ -121,7 +123,7 @@ const isPrivateName = (name) => {
  * @param {string} name
  * @param {string[]} path
  */
-const isLeftOut = (name, path) => isPrivateName(name) || (isExtensionList(path) && ((isSecretKey(name) && shownExtension(name, true) !== name) || hasOddPart(withoutGistId(name)) || hasKeyInServer(name) || (hasOddValue(name) && !isPublic(name))))
+const isLeftOut = (name, path) => isPrivateName(name) || (isExtensionList(path) && ((isSecretKey(name) && shownExtension(name, true) !== name) || (!isPublic(name) && oddKeys(addressOf(name)).length > 0)))
 
 /**
  * @param {((name: string) => string) | null} showName an extension is filed under the address it came from, and that address can
@@ -158,7 +160,7 @@ export function hideSecrets (settings, extraSecretKeys = null) {
     settings,
     // Of a private address the server stays readable; a field that is a secret by name shows nothing at all.
     (out, key, entry, isAddress) => { out[key] = isAddress ? shownAddress(entry) : (isSet(entry) ? '(hidden)' : entry) },
-    (text) => (hasOddPart(text) ? shownAddress(text) : hideTokens(hideOddValues(shownName(text), '(hidden)'))),
+    (text) => hideTokens(hideOddPlaces(shownName(text), '(hidden)')),
     extraSecretKeys,
     shownName
   )
@@ -431,7 +433,7 @@ export function privateAddressTexts (address) {
     const [, host, whole] = /^\s*https?:\/\/(?:[^/?#\s]*@)?([^/?#\s]+?)(?::(?:443|80))?(\/[^?#\s]*)/i.exec(one) || []
     // The name of a file says nothing, unless it is the key itself.
     const path = whole?.replace(/\/([^/]*)\.(?:json|m?js|cjs|txt|xml|html?|zst|gz|zip)$/i, (_, file) => (isMadeOfWords(file) ? '' : `/${file}`)).replace(/\/+$/, '')
-    return host && !PUBLIC_HOSTS.test(host) ? [...(path ? [`https://${host}${path}`] : []), ...keysInServer(one)] : []
+    return host && !PUBLIC_HOSTS.test(host) ? [...(path ? [`https://${host}${path}`] : []), ...oddPlaces(one).filter(({ where }) => where === 'server').flatMap(({ keys }) => keys)] : []
   }))]
 }
 
@@ -457,7 +459,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
       add(String(value).trim())
       if (isAddress(value)) { // it can be asked for with something else behind it
         addAddress(value)
-        for (const one of [...oddValues(value), ...queryKeys(value)]) add(one)
+        for (const one of [...oddKeys(value, true), ...queryKeys(value)]) add(one)
       }
       // What is only a part of it is the key: "Bearer <key>", "uid=5; pass=<key>", "name:<key>".
       for (const part of String(value).split(/[\s;,:=]+/)) if (/^(?=.*\d)(?=.*[a-z])\S{8,}$/i.test(part)) add(part)
@@ -467,12 +469,15 @@ export function privateTexts (settings, extraSecretKeys = null) {
   const walk = (value, path, key = '') => {
     if (typeof value === 'string') {
       for (const one of passwordsIn(value)) add(one)
-      if (isPrivateAddress(key, value) || hasOddPart(value)) addAddress(value)
+      const places = oddPlaces(value, true)
+      if (isPrivateAddress(key, value) || places.some(({ where }) => where === 'path')) addAddress(value)
+      // A whole part of the path is known by that address already.
+      for (const { where, raw, keys } of places) for (const one of keys) if (where !== 'path' || one !== raw) add(one)
       if (isGuessed(path.at(-1), extraSecretKeys, extensionAt(path))) {
         if (hasTokenInText(value)) addAll(value) // "X-Api-Key: <key>"
-        for (const one of [...keysByLooks(value), ...keysInServer(value)]) add(one)
+        for (const one of keysByLooks(value)) add(one)
       }
-      if (/^\s*https?:\/\//i.test(value)) for (const one of [...oddValues(value), ...queryKeys(value).filter((key) => !/^[a-z]{1,8}$/.test(key))]) add(one) // a short word would be cut out of everything
+      if (/^\s*https?:\/\//i.test(value)) for (const one of queryKeys(value).filter((key) => !/^[a-z]{1,8}$/.test(key))) add(one) // a short word would be cut out of everything
     } else if (Array.isArray(value)) {
       if (extensionAt(path) && isSecretPair(value)) addAll(value[1])
       else for (const entry of value) walk(entry, path, key)
@@ -481,8 +486,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
       for (const [name, entry] of Object.entries(value)) {
         if (isExtensionList(path)) {
           if (shownExtension(name, true) !== name) addAddress(name.replace(/(\/\/[^/]+\/.+)\/[^/]*$/, '$1'))
-          const address = name.replace(/\/[^/]*$/, '')
-          for (const one of [...passwordsIn(name), ...queryKeys(address), ...keysInServer(name), ...(isPublic(name) ? [] : oddValues(address))]) add(one)
+          for (const one of [...passwordsIn(name), ...queryKeys(addressOf(name)), ...(isPublic(name) ? [] : oddKeys(addressOf(name), true))]) add(one)
           walk(entry, [...path, name])
         } else if (isSecretField(name, value, extraSecretKeys, extensionAt(path))) {
           // A user name can be any word; beside its field's name the rules hide it. So can what only may be a key (`titleKey: 'romaji'`).

@@ -7,6 +7,8 @@
 // An address inside another one is percent-encoded (once or more), and JSON may write its slashes as "\/".
 const LINK = /(?:https?|wss?|udp)(?::|%(?:25)*3A)(?:\\{0,16}\/|%(?:25)*2F){2}[^\s"'<>`]+/gi
 const SEGMENT = /(?<!(?::|%(?:25)*3A)\\{0,16}(?:\/|%(?:25)*2F)\\{0,16})(\/|%(?:25)*2F)([A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])/gi
+// The same beside another sign in a part of the path, or behind "#": "realdebrid=<key>", "user:<key>", "%7C<key>".
+const IN_SEGMENT = /([=:~@.|,;!$*()+#]|%(?!(?:25)*2F)(?:25)*[\dA-F]{2})([A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])/gi
 // What a tracker has right before "/announce" is the viewer's passkey, also a short one or one that looks like a torrent id.
 const PASSKEY = /(?<!(?::|%(?:25)*3A)\\{0,16}(?:\/|%(?:25)*2F)\\{0,16})(\/|%(?:25)*2F)(?:[A-Za-z0-9_-]{16,}|(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{8,15})(?=(?:\\{0,16}\/|%(?:25)*2F)announce)/gi
 
@@ -77,12 +79,24 @@ export function looksLikeKey (segment) {
   return turns >= 4
 }
 
+const SERVER = /^[a-z]+(?::|%(?:25)*3A)(?:\\{0,16}\/|%(?:25)*2F){2}(?:(?!%(?:25)*(?:2F|3F|23))[^/?#\\])*/i
+/** An address with something done to what is behind its server, but for the query, where other rules hold. @param {string} url @param {(part: string) => string} change */
+function outsideQuery (url, change) {
+  const [server = ''] = SERVER.exec(url) || []
+  const rest = url.slice(server.length)
+  const at = rest.search(/\?|%(?:25)*3F/i)
+  if (at === -1) return server + change(rest)
+  const end = rest.indexOf('#', at)
+  return server + change(rest.slice(0, at)) + (end === -1 ? rest.slice(at) : rest.slice(at, end) + change(rest.slice(end)))
+}
+
 /**
  * @param {string} text
  * @param {string} [put] what stands in place of the key
  */
 export function hideUrlPathKeys (text, put = '(hidden)') {
-  return text.replace(HOST_KEY, `$1${put}`).replace(LINK, (url) => /^https?:\/\/s\d\.anilist\.co\//i.test(url) ? url : url.replace(PASSKEY, `$1${put}`).replace(ANNOUNCE_KEY, `$1${put}`).replace(SEGMENT, (all, slash, segment) => (looksLikeKey(segment) ? slash + put : all)))
+  const hideKey = (all, before, segment) => (looksLikeKey(segment) ? before + put : all)
+  return text.replace(HOST_KEY, `$1${put}`).replace(LINK, (url) => /^https?:\/\/s\d\.anilist\.co\//i.test(url) ? url : outsideQuery(url, (part) => part.replace(IN_SEGMENT, hideKey)).replace(PASSKEY, `$1${put}`).replace(ANNOUNCE_KEY, `$1${put}`).replace(SEGMENT, hideKey))
 }
 
 /** The part of a field's name that says it holds a password or key: one list for the settings and the log. For use inside a RegExp. */
@@ -107,14 +121,14 @@ export const PUBLIC_HOSTS = /^(?:(?:raw|gist)\.githubusercontent\.com|(?:gist\.)
 export function shownExtension (address, isEntry = false) {
   const shown = hideUrlPathKeys(hideQueryKeys(hideSignIn(address, ''), '(hidden)'))
   const [, server, host, path] = /^(https?:\/\/([^/?#]+))\/([^?#]*)/i.exec(shown) || []
-  if (hasKeyInServer(address)) return shownAddress(address)
+  if (host && shownHost(host) !== host) return shownAddress(address)
   if (!host || !path || PUBLIC_HOSTS.test(host)) return shown
   const parts = path.split('/')
   const last = parts.pop()
   const isDeeper = parts.some(Boolean)
-  const isName = (isEntry && isDeeper) || (/\.\w{1,5}\W*$/.test(last) && !new RegExp(SECRET_WORD, 'i').test(last) && !isOddPart(last))
+  const isName = (isEntry && isDeeper) || (/\.\w{1,5}\W*$/.test(last) && !new RegExp(SECRET_WORD, 'i').test(last) && !oddIn(last, 6).length)
   if (!isName) return `${server}/(hidden)`
-  return isDeeper ? `${server}/(hidden)/${last}` : hideOddValues(shown, '(hidden)')
+  return isDeeper ? `${server}/(hidden)/${last}` : hideOddPlaces(shown, '(hidden)')
 }
 
 /** The same, where several stand in one list: those that would look alike are counted. @param {string} address @param {string[]} all */
@@ -124,13 +138,50 @@ export function shownApart (address, all) {
   return alike.length > 1 && alike.indexOf(address) > 0 ? `${shown} (${alike.indexOf(address) + 1})` : shown
 }
 
+// An address, also one of several in a text.
+const ADDRESS = /https?:\/\/(?:(?![,;|]\s{0,8}https?:)[^\s"'<>`])+/gi
 // Not what is looked for in a feed: a title can have a year in it.
-const ODD_VALUE = /([?&](?!(?:q|s|query|search|term|title|name|keywords?|filter)=)[\w.-]{1,64}=)((?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{8,})(?![\w-])/gi
+const SEARCHED = /^(?:q|s|query|search|term|title|name|keywords?|filter)$/i
 
-/** What stands in the query of an address and no word would look like, whatever it is called there. @param {string} address @returns {string[]} */
-export const oddValues = (address) => [...address.matchAll(ODD_VALUE)].map(([, , value]) => value)
-/** The same address without them. @param {string} address @param {string} put */
-export const hideOddValues = (address, put) => address.replace(ODD_VALUE, `$1${put}`)
+/** What of one part of an address no word would look like, whatever stands around it ("realdebrid=<key>", "user:<key>", "v1.<key>", "%7B...%7D"). */
+function oddIn (part, shortest, isWide = false) {
+  let text = part
+  try { for (let n = 0; n < 3 && text.includes('%'); n++) text = decodeURIComponent(text) } catch {}
+  // Before the ending of a file it takes more: names of files are odd at times.
+  const isFile = /\.[a-z][a-z\d]{0,4}$/i.test(text)
+  return text.split(/[^\w-]+/).filter((piece) => piece.length >= (isFile ? 8 : shortest) && /\d/.test(piece) && /[a-z]/i.test(piece) && (isWide || !isMadeOfWords(piece)) &&
+    (!isFile || (piece.match(/[a-z](?=[A-Z\d])|[A-Z](?=\d)|\d(?=[A-Za-z])/g) || []).length >= 3))
+}
+
+/**
+ * Where in an address a key stands by its looks. The one place that takes an address apart, for the backup, the report, the log and what
+ * is shown: each part of the server's name, of the path, of the query and what is behind "#" is looked at by itself.
+ * @param {string} address
+ * @param {boolean} isWide a word with a number in the query counts as well (`k=mysecret123`): for what only is shown, where nothing is lost by it
+ * @returns {Array<{ where: 'server' | 'path' | 'query' | 'fragment', raw: string, keys: string[] }>} `raw`: the whole part as it is written there
+ */
+function placesIn (address, isWide) {
+  const [, host = '', path = '', query = '', fragment = ''] = /^https?:\/\/(?:[^/?#]*@)?([^/?#]*)([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/i.exec(address) || []
+  const server = host.replace(/:\d*$/, '')
+  const values = query.split('&').map((pair) => [pair.slice(0, Math.max(0, pair.indexOf('='))), pair.slice(pair.indexOf('=') + 1)]).filter(([name]) => !SEARCHED.test(name))
+  const places = values.map(([, raw]) => ({ where: 'query', raw, keys: oddIn(raw, 8, isWide).filter((key) => !/^[\da-f]{40}$/i.test(key)) })) // 40 hex digits are a torrent's public id
+  if (!PUBLIC_HOSTS.test(server)) {
+    places.push(...server.split('.').map((raw) => ({ where: 'server', raw, keys: keysByLooks(raw) })))
+    places.push(...path.split('/').map((raw) => ({ where: 'path', raw, keys: oddIn(raw, 6) })), { where: 'fragment', raw: fragment, keys: oddIn(fragment, 6) })
+  }
+  return places.filter(({ keys }) => keys.length)
+}
+
+/** The same of every address in a text, or of a text that is one without "https://". @param {string} text @param {boolean} [isWide] */
+export function oddPlaces (text, isWide = false) {
+  const [, server = ''] = /^\s*([^/?#\s]{1,300})\/\S*\s*$/.exec(text) || []
+  const addresses = text.match(ADDRESS) || (/.\../.test(server) ? [`https://${text.trim()}`] : [])
+  return addresses.flatMap((address) => placesIn(address, isWide))
+}
+/** @param {string} text @param {boolean} [isWide] */
+export const oddKeys = (text, isWide = false) => oddPlaces(text, isWide).flatMap(({ keys }) => keys)
+/** The same text without them. @param {string} text @param {string} put */
+export const hideOddPlaces = (text, put) => text.replace(ADDRESS, (address) => placesIn(address, true).reduce((left, { raw }) => left.split(raw).join(put), address))
 
 /**
  * Whether a text is words and numbers, as names and what is looked for in releases are: "anime2026", "v1beta2", "HEVC-10bit-AAC2-DDP5",
@@ -149,35 +200,8 @@ export const keysByLooks = (value) => value.replace(/https?:\/\/[^\s"'<>#,;|]+/g
   return looksLikeKey(text.replace(/[+/=.]/g, '_')) || (/^[a-z\d]+$/i.test(text) && (text.match(/[a-z](?=\d)|\d(?=[a-z])/gi) || []).length >= 3)
 })
 
-/** Whether the query of an address has what no word would look like, whatever it is called there (Newznab: `r=`). @param {string} text */
-export const hasOddValue = (text) => oddValues(text).some((value) => !isMadeOfWords(value) && !/^[\da-f]{40}$/i.test(value))
-
-/** Whether the name of a server is the key: `https://<key>.example.org/`. @param {string} text */
-export const hasKeyInServer = (text) => keysInServer(text).length > 0
-export const keysInServer = (text) => [...text.matchAll(/https?:\/\/(?:[^/?#\s@]*@)?([^/?#\s:]+)/gi)].flatMap(([, host]) => (PUBLIC_HOSTS.test(host) ? [] : host.split('.').flatMap(keysByLooks)))
-
 /** The name of a server without the part of it that is a key. @param {string} host */
 export const shownHost = (host) => host.split('.').map((part) => (keysByLooks(part).length ? '(hidden)' : part)).join('.')
-
-/**
- * Whether a part of a path is what no word would look like. Before the ending of a file it takes more: names of files are odd at times.
- * @param {string} part
- */
-export function isOddPart (part) {
-  const [, name] = /^([\w-]{8,})(?:\.\w{1,5}){1,2}$/.exec(part) || []
-  if (name && (name.match(/[a-z](?=[A-Z\d])|[A-Z](?=\d)|\d(?=[A-Za-z])/g) || []).length < 3) return false
-  const text = name || part
-  return /^(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{6,}$/i.test(text) && !isMadeOfWords(text)
-}
-
-/**
- * Whether an address has a part that no word would look like (`https://a.example/rss/Kq7ZpW3x`), on a server not everyone reads from.
- * @param {string} value
- */
-export function hasOddPart (value) {
-  const [, host, path] = /^\s*(?:https?:\/\/)?(?:[^/?#\s]*@)?([^/?#\s@]{1,253})\/([^?#\s]*)(?:[?#]\S*)?\s*$/i.exec(value) || []
-  return !!host && /.\../.test(host) && !PUBLIC_HOSTS.test(host) && path.split('/').some(isOddPart)
-}
 
 /** @param {unknown} value */
 export function hasUrlPathKey (value) {
@@ -219,5 +243,5 @@ export function addressHost (url) {
 export function shownAddress (address) {
   const scheme = /^\s*(https?):\/\/\S+\s*$/i.exec(String(address))?.[1]
   const host = scheme && addressHost(address)
-  return host && !hasKeyInServer(`${scheme}://${host}`) ? `${scheme}://${host}/(hidden)` : '(hidden)'
+  return host && shownHost(host) === host ? `${scheme}://${host}/(hidden)` : '(hidden)'
 }

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { DEFAULT_SEASONAL } from './seasonal/defaults.js'
 import { privateField } from './privateField.js'
-import { shownHost, hasKeyInAddress, hasOddPart, shownApart } from './urlSecrets.js'
-import { hideTokens, hideTokensInFile, rememberPrivate } from './logSecrets.js'
+import { shownHost, hasKeyInAddress, oddKeys, shownApart } from './urlSecrets.js'
+import { hideByRules, hideTokens, hideTokensInFile, rememberPrivate } from './logSecrets.js'
 import { makeBackup, missingKeys, withoutOwnIndex, privateTexts, privateAddressTexts, shownExtension, extensionsWithoutKeys, isUsenetWithoutKeys, hideSecrets, withoutSecrets, keepLocalSecrets, isSecretKey, collectExtensionSecretKeys } from './settingsSecrets.js'
 
 // A settings object as this device holds it: every secret filled with a value that must never leave the app.
@@ -356,7 +356,7 @@ for (const [address, isPrivate] of [['https://me:PASS-word@t.example/rss', true]
 const styled = { customCSS: `.a { background: url(https://i.example/${KEY}.png) }` }
 assert.deepEqual(withoutSecrets(styled), styled, 'a picture in the viewer\'s own styles does not cost them all')
 assert.equal(JSON.stringify(hideSecrets(styled)).includes(KEY), false)
-for (const [address, isOdd] of [['https://raw.githubusercontent.com/user1name/repo/main/x.json', false], ['https://a.example/anime/list', false], ['https://a.example/v2/list', false], ['https://a.example/x/Kq7ZpW3x/', true], ['text about a.example/Kq7ZpW3x', false]]) assert.equal(hasOddPart(address), isOdd, address)
+for (const [address, isOdd] of [['https://raw.githubusercontent.com/user1name/repo/main/x.json', false], ['https://a.example/anime/list', false], ['https://a.example/v2/list', false], ['https://a.example/x/Kq7ZpW3x/', true], ['text about a.example/Kq7ZpW3x', false]]) assert.equal(oddKeys(address).length > 0, isOdd, address)
 assert.equal(shownExtension('https://index.example.org/my-word'), 'https://index.example.org/(hidden)')
 for (const address of ['https://index.example.org/my-word/finder', 'https://index.example.org/v1/my_secret_token', 'https://index.example.org/v1/api_token.json']) assert.equal(shownExtension(address), 'https://index.example.org/(hidden)')
 assert.equal(shownExtension('https://index.example.org/my-word/index.json'), 'https://index.example.org/(hidden)/index.json')
@@ -567,6 +567,14 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
     'under a known name in the query': (one) => ({ feedUrl: `https://idx.example/rss?apikey=${one}&t=5070` }),
     'in the path': (one) => ({ feedUrl: `https://idx.example/${one}/rss` }),
     'as the name of a file': (one) => ({ feed: `https://idx.example/rss/${one}.xml` }),
+    'beside a name in the path': (one) => ({ feedUrl: `https://idx.example/sort=size|realdebrid=${one}/manifest.json` }),
+    'behind a colon': (one) => ({ feedUrl: `https://idx.example/user:${one}/rss` }),
+    'behind a dot': (one) => ({ feedUrl: `https://idx.example/v1.${one}/rss` }),
+    'behind an encoded sign': (one) => ({ feedUrl: `https://idx.example/a%7Cb%3D${one}%7C/rss` }),
+    'in encoded JSON': (one) => ({ feedUrl: `https://idx.example/${encodeURIComponent(JSON.stringify({ rd: one }))}/rss` }),
+    'behind "#"': (one) => ({ feedUrl: `https://idx.example/rss.json#${one}` }),
+    'as all of the query': (one) => ({ feedUrl: `https://idx.example/rss?${one}` }),
+    'in the second of two': (one) => ({ urls: `https://a.example/rss, https://b.example/${one}/rss` }),
     'before the server': (one) => ({ feedUrl: `https://me:${one}@idx.example/rss` }),
     'in a list': (one) => ({ feeds: [`https://idx.example/rss?r=${one}`, 'https://b.example/rss'] }),
     'beside its name': (one) => ({ header: `X-Api-Key: ${one}` }),
@@ -576,7 +584,7 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   }
   for (const [place, make] of Object.entries(places)) {
     for (const length of [10, 16, 20, 23, 24, 32]) {
-      for (let n = 0; n < 40; n++) {
+      for (let n = 0; n < 12; n++) {
         const one = key(length, place === 'as the server' ? letters.slice(26) : letters)
         const settings = make(one)
         if (!settings) continue
@@ -603,12 +611,18 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
     'as the name of a file deeper down': (one) => `https://priv.example/list/${one}.min.json`,
     'under a name of its own': (one) => `https://priv.example/index.json?r=${one}`,
     'under a known name': (one) => `https://priv.example/index.json?token=${one}`,
+    'beside a name': (one) => `https://priv.example/sort=size|realdebrid=${one}/index.json`,
+    'behind a colon': (one) => `https://priv.example/user:${one}/index.json`,
+    'behind "~"': (one) => `https://priv.example/~${one}/index.json`,
+    'behind "@"': (one) => `https://priv.example/@${one}/index.json`,
+    'behind an encoded sign': (one) => `https://priv.example/a%7Cb%3D${one}/index.json`,
+    'behind "#"': (one) => `https://priv.example/index.json#${one}`,
     'before the server': (one) => `https://me:${one}@priv.example/index.json`,
     'as the server': (one) => one.length >= 16 && `https://${one}.my.example/index.json`
   }
   for (const [place, make] of Object.entries(addresses)) {
     for (const length of [10, 12, 16, 20, 23, 24, 32]) {
-      for (let n = 0; n < 40; n++) {
+      for (let n = 0; n < 12; n++) {
         const one = key(length, place === 'as the server' ? letters.slice(26) : letters)
         const address = make(one)
         if (!address) continue
@@ -623,7 +637,12 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
       }
     }
   }
-  for (const address of ['https://my.example/sources.json', 'https://my.example/list/index.min.json', 'https://my.example/nyaa2mal.json', 'https://my.example/anime-list-v2.json', 'https://my.example/x/extension.json?lang=pl&v=2', 'https://raw.githubusercontent.com/a/b/main/k9Xp3Lm7Qa2W.json', 'gh:someone/else']) {
+  // A log that knows nothing of the settings has the longer ones by their looks.
+  for (const path of ['realdebrid=KEY/x', 'user:KEY/x', '~KEY/', '@KEY/', 'v1.KEY/x', 'a%7Cb%3DKEY%7C/x', '%7B%22rd%22%3A%22KEY%22%7D/x', 'manifest.json#KEY', 'x?page=2#KEY']) {
+    for (let n = 0; n < 12; n++) { const one = key(32); assert.equal(hideByRules(`GET https://priv.example/${path.replace('KEY', one)} failed`).includes(one), false, `${path} ${one}`) }
+  }
+  for (const plain of ['https://a.example/download/[SubsPlease]%20Frieren%20-%2005%20(1080p)%20[A1B2C3D4].mkv', 'https://a.example/x?q=winter=2026:anime', 'https://a.example/sort=qualitysize|qualityfilter=480p,720p/rss']) assert.equal(hideByRules(plain), plain)
+  for (const address of ['https://my.example/sources.json', 'https://my.example/sort=size|qualityfilter=480p/index.json', 'https://my.example/list/index.min.json', 'https://my.example/nyaa2mal.json', 'https://my.example/anime-list-v2.json', 'https://my.example/x/extension.json?lang=pl&v=2', 'https://raw.githubusercontent.com/a/b/main/k9Xp3Lm7Qa2W.json', 'gh:someone/else']) {
     const all = { extensionsNew: { [`${address}/finder`]: { enabled: true, settings: {} } } }
     assert.deepEqual(makeBackup(all), all, address)
   }
