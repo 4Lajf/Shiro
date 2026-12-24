@@ -1161,8 +1161,9 @@ export function createEmbeddedLocalIndexServer (opts) {
         // Refused, or a server that knows no live search: a plain question for the list tells the two apart.
         const plain = await fetchUpstreamRank(id, ep, { resolution })
         if (plain.ok) {
-          writeLine({ type: 'done', list: JSON.parse(plain.entry.json) })
-          isDone = true
+          // For whoever wants a newer one, or when the server says itself that it is old, this device looks as well.
+          isDone = !fresh && !plain.stale
+          writeLine(isDone ? { type: 'done', list: JSON.parse(plain.entry.json) } : { type: 'partial', list: { ...JSON.parse(plain.entry.json), _swrStale: true }, stale: true })
         }
       } else if (isRefusedAddress(res)) upstream.refused(asked, res)
       else if (res.status >= 500 || res.status === 429) upstream.failed(asked, title, askedAt)

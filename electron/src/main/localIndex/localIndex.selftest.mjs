@@ -2526,6 +2526,26 @@ await check('no time from the future keeps new episodes away: not of a file at t
   })
 })
 
+await check('however often the connection is lost, a sync brings every episode in the end', async () => {
+  let seed = 11
+  const random = (below) => (seed = (seed * 48271) % 2147483647) % below
+  const files = Array.from({ length: 24 }, (_, i) => [i + 1, 1_700_000_000_000 + Math.floor(i / 6) * 1000]) // six share a time each
+  for (let round = 0; round < 8; round++) await withUpstream((req, res) => {
+    const since = Number(new URL(req.url, 'http://x').searchParams.get('since'))
+    const news = files.filter(([, at]) => at > since)
+    if (random(4) === 0) { res.statusCode = 503; return res.end() }
+    const text = [...news.map(([ep, at]) => epLine(ep, at)), doneLine(Math.max(since, ...news.map(([, at]) => at)), false)].join('\n') + '\n'
+    if (random(6) === 0) return res.end(text)
+    res.writeHead(200)
+    res.write(text.slice(0, 1 + random(text.length)), () => setTimeout(() => res.destroy(), 2))
+  }, async ({ srv }) => {
+    let isDone = false
+    for (let n = 0; n < 60 && !isDone; n++) isDone = (await srv.syncDelta({ force: true })).ok === true
+    assert.ok(isDone)
+    assert.deepEqual(files.filter(([ep]) => !srv.readCached(7, ep)), [])
+  }, { upstreamCooldownMs: 0 })
+})
+
 await check('a server without a live search is asked for its list, and a list with nothing in it is not shown while it looks', async () => {
   const ours = { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') }
   let later = 0
@@ -2536,6 +2556,10 @@ await check('a server without a live search is asked for its list, and a list wi
   }, async ({ base }) => {
     const text = await askRankStream(base, 1)
     assert.deepEqual([text.includes('theirs'), text.includes('ours')], [true, false])
+    // For whoever wants a newer one that is no answer: this device looks as well.
+    const lines = (await fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 2, fresh: true }) }).then((res) => res.text())).trim().split('\n').map((line) => JSON.parse(line))
+    assert.ok(lines.some((line) => line.type === 'partial' && JSON.stringify(line).includes('theirs')))
+    assert.deepEqual([lines.at(-1).type, JSON.stringify(lines.at(-1)).includes('ours')], ['done', true])
   }, ours)
   // One that says it is at work, and one that says nothing: then this device looks.
   for (const isAtWork of [true, false]) await withUpstream((req, res) => { if (isAtWork) res.write('{"type":"progress"}\n'); setTimeout(() => res.end(`${JSON.stringify({ type: 'done', list: listOf('theirs') })}\n`), 400) }, async ({ srv, base }) => {
