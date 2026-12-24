@@ -228,7 +228,7 @@ assert.equal(hideSecrets({ indexUrl: 'https://index.example.org/short, https://i
   }
   const choices = { extensionsNew: { finder: { settings: { quality: 'best', limit: '1.5', minSize: '1.5GB', pattern: '{title}.{episode}', langs: ['pl', 'en'], apiKey: 'OWN' } } } }
   assert.equal(keepLocalSecrets({ extensionsNew: { finder: { settings: { quality: 'fast', limit: '2.0', minSize: '2.5GB', pattern: '{title} {episode}', langs: ['pl'] } } } }, choices).extensionsNew.finder.settings.apiKey, 'OWN', 'another choice is no other server')
-  for (const [mine, theirs] of [['16:9', '4:3'], ['22:00', '7:30'], ['H.265', 'H.264'], ['v1.2', 'v2.0'], ['1.5x', '2.0x'], [0.123456, 0.5], [1080, 720], ['[SubsPlease]', '[Erai-raws]'], ['1080p (HEVC)', '720p (AVC)'], ['BD/WEB', 'WEB'], ['50%', '70%'], ['movie:yes', 'movie:no'], ['v0.1.2', 'v1.2.3'], ['seeders>5', 'seeders>10'], ['C:\\Anime', 'D:\\My.Anime'], ['#ff0000', '#00ff00'], ['.srt, .ass', '*.vtt'], ['1.5', '7.1'], [{ note: 'a', url: 'https://good.example' }, { note: 'b', url: 'https://good.example' }], ['Mozilla/5.0 (Windows NT 10.0; x64) Chrome/120.0.0.0', 'Mozilla/5.1 (X11; NT 10.0) Safari/537.36'], ['Accept: application/json', 'Accept: text/plain'], ['Hello, world!', 'Hi: there'], ['2.0, 5.1', '7.1, 2.0'], ['a=b&c=d', 'a=c'], ['one\ntwo', 'three'], ['5.1ch', '2.0ch'], ['12:30-14:00', '7:05'], ['/anime/new', 'anime/old/'], ['2000000000', '4000000000'], [2_000_000_000, 4_000_000_000], [{ groups: ['[A]'], size: 5e8 }, { groups: ['[B]'], size: 6e8 }], ['Polski, angielski', 'Zażółć gęślą'], [['pl'], ['en', 'ja']]]) {
+  for (const [mine, theirs] of [['16:9', '4:3'], ['22:00', '7:30'], ['H.265', 'H.264'], ['v1.2', 'v2.0'], ['1.5x', '2.0x'], [0.123456, 0.5], [1080, 720], ['[SubsPlease]', '[Erai-raws]'], ['1080p (HEVC)', '720p (AVC)'], ['BD/WEB', 'WEB'], ['50%', '70%'], ['movie:yes', 'movie:no'], ['v0.1.2', 'v1.2.3'], ['seeders>5', 'seeders>10'], ['C:\\Anime', 'D:\\My.Anime'], ['#ff0000', '#00ff00'], ['.srt, .ass', '*.vtt'], ['1.5', '7.1'], [0, 7.5], ['0', '7.5'], [{ note: 'a', url: 'https://good.example' }, { note: 'b', url: 'https://good.example' }], ['Mozilla/5.0 (Windows NT 10.0; x64) Chrome/120.0.0.0', 'Mozilla/5.1 (X11; NT 10.0) Safari/537.36'], ['Accept: application/json', 'Accept: text/plain'], ['Hello, world!', 'Hi: there'], ['2.0, 5.1', '7.1, 2.0'], ['a=b&c=d', 'a=c'], ['one\ntwo', 'three'], ['5.1ch', '2.0ch'], ['12:30-14:00', '7:05'], ['/anime/new', 'anime/old/'], ['2000000000', '4000000000'], [2_000_000_000, 4_000_000_000], [{ groups: ['[A]'], size: 5e8 }, { groups: ['[B]'], size: 6e8 }], ['Polski, angielski', 'Zażółć gęślą'], [['pl'], ['en', 'ja']]]) {
     const set = (format, keys = {}) => ({ extensionsNew: { finder: { settings: { format, ...keys } } } })
     assert.deepEqual(keepLocalSecrets(set(theirs), set(mine, { apiKey: 'OWN' })), set(theirs, { apiKey: 'OWN' }), `${mine} is no server`)
   }
@@ -303,6 +303,11 @@ assert.equal(hideSecrets({ indexUrl: 'https://index.example.org/short, https://i
   doc.activeElement = node
   field.update(true)
   assert.equal(node.type, 'text')
+  doc.hasFocus = () => false
+  field.update(true) // told only after the window was left
+  assert.equal(node.type, 'password')
+  doc.hasFocus = () => true
+  node.type = 'text'
   node.dispatchEvent(new Event('blur')) // the window is left: the field is still the active one
   assert.equal(node.type, 'password')
 }
@@ -347,7 +352,9 @@ const styled = { customCSS: `.a { background: url(https://i.example/${KEY}.png) 
 assert.deepEqual(withoutSecrets(styled), styled, 'a picture in the viewer\'s own styles does not cost them all')
 assert.equal(JSON.stringify(hideSecrets(styled)).includes(KEY), false)
 assert.equal(shownExtension('https://index.example.org/my-word'), 'https://index.example.org/(hidden)')
-assert.equal(shownExtension('https://index.example.org/my-word/finder'), 'https://index.example.org/(hidden)/finder')
+for (const address of ['https://index.example.org/my-word/finder', 'https://index.example.org/v1/my_secret_token', 'https://index.example.org/v1/api_token.json']) assert.equal(shownExtension(address), 'https://index.example.org/(hidden)')
+assert.equal(shownExtension('https://index.example.org/my-word/index.json'), 'https://index.example.org/(hidden)/index.json')
+assert.equal(shownExtension('https://index.example.org/my-word/finder', true), 'https://index.example.org/(hidden)/finder', 'the extension itself has a name')
 for (const name of ['gh:someone/extensions/finder', 'https://raw.githubusercontent.com/a/b/main/index.json', 'https://a.example/index.json']) assert.equal(shownExtension(name), name)
 
 {

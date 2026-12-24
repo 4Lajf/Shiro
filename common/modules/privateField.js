@@ -11,7 +11,7 @@ export function privateField (node, isPrivate) {
   node.addEventListener('blur', apply) // also when the whole window is left, while the page still calls the field active
   return {
     /** @param {boolean} next */
-    update (next) { hide = next; if (node.ownerDocument.activeElement !== node) apply() },
+    update (next) { hide = next; if (node.ownerDocument.activeElement !== node || node.ownerDocument.hasFocus?.() === false) apply() },
     destroy () { node.removeEventListener('blur', apply) }
   }
 }

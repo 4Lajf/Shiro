@@ -86,15 +86,18 @@ export const PUBLIC_HOSTS = /^(?:(?:raw|gist)\.githubusercontent\.com|(?:gist\.)
  * The address an extension came from, where nothing secret may show: on a server of someone's own, every part of it but the name of
  * the file can be the key.
  * @param {string} address
+ * @param {boolean} [isEntry] it is what an extension is filed under: the address with the extension's own name behind it
  */
-export function shownExtension (address) {
+export function shownExtension (address, isEntry = false) {
   const shown = hideUrlPathKeys(hideQueryKeys(hideSignIn(address, ''), '(hidden)'))
   const [, server, host, path] = /^(https?:\/\/([^/?#]+))\/([^?#]*)/i.exec(shown) || []
   if (!host || !path || PUBLIC_HOSTS.test(host)) return shown
   const parts = path.split('/')
   const last = parts.pop()
-  if (parts.some(Boolean)) return `${server}/(hidden)/${last}`
-  return /\.\w{1,5}\W*$/.test(last) && !new RegExp(SECRET_WORD, 'i').test(last) ? shown : `${server}/(hidden)`
+  const isDeeper = parts.some(Boolean)
+  const isName = (isEntry && isDeeper) || (/\.\w{1,5}\W*$/.test(last) && !new RegExp(SECRET_WORD, 'i').test(last))
+  if (!isName) return `${server}/(hidden)`
+  return isDeeper ? `${server}/(hidden)/${last}` : shown
 }
 
 /** @param {unknown} value */

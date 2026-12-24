@@ -1441,6 +1441,19 @@ await check('a server without sync that refused for a while is known again witho
   })
 })
 
+await check('a connection lost right behind the list changes nothing', async () => {
+  for (const before of ['', `${JSON.stringify({ type: 'partial', stale: true, list: listOf('older') })}\n`]) {
+    await withUpstream((req, res) => {
+      res.setHeader('content-type', 'application/x-ndjson')
+      res.write(`${before}${JSON.stringify({ type: 'done', list: listOf('theirs') })}\n`)
+      setTimeout(() => res.destroy(), 50)
+    }, async ({ srv, base }) => {
+      assert.equal((await askRank(base, '/rank/stream', '1080')).match(/"type":"done"/g).length, 1)
+      assert.equal(srv.getStatus().upstream.status, 'ok')
+    }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') })
+  }
+})
+
 await check('a server at work on a list gets its time, and is not taken for one that is down', async () => {
   let isEndless = false
   await withUpstream((req, res) => {

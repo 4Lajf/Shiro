@@ -28,7 +28,7 @@ export function decodeSubtitleBytes (input) {
   ]
   const names = 'ąćęłńóśźż'
   // Which of these letters follow each other in Polish words.
-  const pairs = 'żó żą żę łą łę łó ół ęł ął óż óź óś óć ęż ęź ęś ęć ść źć źń śń żń śł źł żł łć łż ąż ąź ąś ąć'.split(' ')
+  const pairs = 'żó żą żę łą łę łó ół ęł ął ńś óż óź óś óć ęż ęź ęś ęć ść źć źń śń żń śł źł żł łć łż ąż ąź ąś ąć'.split(' ')
   const isPolishRun = (from, to) => alphabets.some(({ small, large, open, close }) => {
     const at = (i) => String.fromCharCode(bytes[i] || 0)
     const before = at(from - 2) === '\\' ? '' : at(from - 1) // the N of an .ass line break is no letter
@@ -48,7 +48,7 @@ export function decodeSubtitleBytes (input) {
     const signsFrom = i
     if (i < to && open.indexOf(bytes[i]) !== -1) i++
     while (i < to && close.indexOf(bytes[i]) !== -1) i++
-    if (i === to - 1 && bytes[i] === 0xa0 && /[a-z]/i.test(at(to))) return /^(?:A?a*|A+)$/.test(sizes) // a space that keeps two words on one line
+    if (i === to - 1 && bytes[i] === 0xa0 && /[a-z0-9]/i.test(at(to))) return /^(?:A?a*|A+)$/.test(sizes) // a space that keeps two words on one line
     if (i < to) return false
     if (signsFrom < to) return !/[a-z0-9]/i.test(at(to)) && /^(?:A?a*|A+)$/.test(sizes)
     if (/[a-z]/i.test(at(to))) sizes += /[a-z]/.test(at(to)) ? 'a' : 'A'

@@ -1,6 +1,6 @@
 import { cache, caches } from '@/modules/cache.js'
 import { defaults as defaultSettings } from '@/modules/util.js'
-import { keepLocalSecrets, collectExtensionSecretKeys, extensionsWithoutKeys, isUsenetWithoutKeys } from '@/modules/settingsSecrets.js'
+import { keepLocalSecrets, collectExtensionSecretKeys, extensionsWithoutKeys, isUsenetWithoutKeys, shownExtension } from '@/modules/settingsSecrets.js'
 import { VALID_PRESET_THEMES } from '@/modules/themes.js'
 
 const VALID_LOGO_LANG = new Set(['japanese', 'english'])
@@ -61,7 +61,10 @@ export async function applyImportedSettingsBackup (imported, { reload = true } =
 }
 
 /** What the viewer knows an extension as. Its key is the address it came from. @param {string} key */
-const extensionLabel = (key) => String(cache.getEntry(caches.EXTENSIONS, 'extensionSources')?.[key]?.name || key.split('/').pop()).slice(0, 60)
+export function extensionLabel (key, sources = cache.getEntry(caches.EXTENSIONS, 'extensionSources')) {
+  const name = sources?.[key]?.name || shownExtension(key, true).replace(/[?#].*$/, '').split('/').pop()
+  return !name || name.includes('(hidden)') ? 'An extension' : String(name).slice(0, 60)
+}
 
 const LOST_KEYS = 'keysNotRestored'
 

@@ -54,6 +54,7 @@ const RULES = [
   // The address of a search index: any path of it can be the key (see isPrivateAddress).
   [/(?<![\w-])([\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]?\s*(?:[=-]>|[:=,])\s*\\{0,16}["'`]?https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/[^\s"'`\\,;}](?:[^\s"'`,;}\\]|\\+\/|[,;}](?=[^\s"'`]))*/gi, `$1/${HIDDEN}`],
   [/(?<![\w-])([\w-]{0,64}index[\w-]{0,64}(?:=|%(?:25)*3D)https?%(?:25)*3A(?:%(?:25)*2F){2}(?:[^%\s"'`&]|%(?:25)*(?:3A|40|5B|5D))+%(?:25)*2F)[^\s"'`&]+/gi, `$1${HIDDEN}`],
+  [/(?<![\w-])((?:name|key|id|header)\\{0,16}["'`]?\s{0,8}:\s{0,8}\\{0,16}["'`][\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]\s{0,8},[^{}[\]\r\n]{0,200}?value\\{0,16}["'`]?\s{0,8}:\s{0,8}\\{0,16}["'`]https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/(?:[^\s"'`\\]|\\+\/)+/gi, `$1/${HIDDEN}`],
   // A field written as a line of settings: `apiKey: value`, `password = value`. Of a "token" also a word can be said ("token: received").
   [new RegExp(`(?<![\\w-])((?:[\\w-]{0,64}(?:passw|passphrase|passkey|secret|pwd|credential|code_verifier|key)[\\w-]{0,64}|pin|pass|auth)(?<=${SECRET_NAME})[^\\S\\r\\n]*(?:[=-]>|[:=])[^\\S\\r\\n]*)${NO_VALUE}\\S*[^\\s,;}\\])]`, 'gi'), `$1${HIDDEN}`],
   // The other words of a password of which one was hidden, up to the next name with a value or the end of the line.
@@ -82,9 +83,9 @@ const FIELD_START = new RegExp(`(?<![\\w-])${SECRET_NAME}(?![\\w-])\\\\{0,16}["'
 // A name and its value as a pair: ["authorization", "Basic ..."], the way headers are listed.
 const PAIR_START = new RegExp(`\\[\\s{0,8}\\\\{0,16}["'\`]${SECRET_NAME}\\\\{0,16}["'\`]\\s{0,8},\\s{0,8}(\\\\{0,16})(["'\`])`, 'gi')
 // The same as two fields: {"name":"password","value":"..."}.
-const NAMED_START = new RegExp(`(?<![\\w-])(?:name|key|id)\\\\{0,16}["'\`]?\\s{0,8}:\\s{0,8}\\\\{0,16}["'\`]${SECRET_NAME}\\\\{0,16}["'\`]\\s{0,8},\\s{0,8}\\\\{0,16}["'\`]?value\\\\{0,16}["'\`]?\\s{0,8}:\\s{0,8}(\\\\{0,16})(["'\`])`, 'gi')
+const NAMED_START = new RegExp(`(?<![\\w-])(?:name|key|id|header)\\\\{0,16}["'\`]?\\s{0,8}:\\s{0,8}\\\\{0,16}["'\`]${SECRET_NAME}\\\\{0,16}["'\`]\\s{0,8},(?:[^{}[\\]\\r\\n]{0,200}?,)?\\s{0,8}\\\\{0,16}["'\`]?value\\\\{0,16}["'\`]?\\s{0,8}:\\s{0,8}(\\\\{0,16})(["'\`])`, 'gi')
 // And the other way round: {"value":"...","name":"password"}.
-const VALUE_FIRST = new RegExp(`((?<![\\w-])value\\\\{0,16}["'\`]?\\s{0,8}:\\s{0,8}(\\\\{0,16}["'\`]))(?:(?!\\2\\s{0,8}[,}])[^\\r\\n]){1,2000}(?=\\2\\s{0,8},\\s{0,8}\\\\{0,16}["'\`]?(?:name|key|id|header)\\\\{0,16}["'\`]?\\s{0,8}:\\s{0,8}\\\\{0,16}["'\`]${SECRET_NAME}\\\\{0,16}["'\`])`, 'gi')
+const VALUE_FIRST = new RegExp(`((?<![\\w-])value\\\\{0,16}["'\`]?\\s{0,8}:\\s{0,8}(\\\\{0,16}["'\`]))(?:(?!\\2\\s{0,8}[,}])[^\\r\\n]){1,2000}(?=\\2\\s{0,8},(?:[^{}[\\]\\r\\n]{0,200}?,)?\\s{0,8}\\\\{0,16}["'\`]?(?:name|key|id|header)\\\\{0,16}["'\`]?\\s{0,8}:\\s{0,8}\\\\{0,16}["'\`]${SECRET_NAME}\\\\{0,16}["'\`])`, 'gi')
 const NEXT_ENTRY = /\r?\n(?=\[?\d{4}-\d\d-\d\d)/g
 
 /**
@@ -143,7 +144,7 @@ const INDEX_IN_LIST = /(https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/[^\s
 
 // The list of extensions or the search index on a server of someone's own: anything before the names they always use can be the key.
 const SLASH = '(?:\\\\{0,16}/|%(?:25)*2F)'
-const EXTENSION_LIST = new RegExp(`(https?(?::|%(?:25)*3A)${SLASH}{2}([^\\s"'\`<>\\\\/?#%]+)(?:%(?:25)*3A\\d+)?)((?:${SLASH}[^\\s"'\`<>\\\\/?#%]+)+)(?=${SLASH}(?:(?:index|sources|manifest|health|site|latest)\\.json|requests(?![\\w.-])|seed[\\w-]{0,40}\\.|rank(?:${SLASH}stream)?(?![\\w.-])|sync${SLASH}delta|anime${SLASH}anilist${SLASH}))`, 'gi')
+const EXTENSION_LIST = new RegExp(`(https?(?::|%(?:25)*3A)${SLASH}{2}([^\\s"'\`<>\\\\/?#%]+)(?:%(?:25)*3A\\d+)?)((?:${SLASH}[^\\s"'\`<>\\\\/?#%]+)+)(?=${SLASH}(?:(?:index|sources|manifest|health|site|latest)\\.json|(?:requests|healthz)(?![\\w.-])|sources${SLASH}|seed[\\w-]{0,40}\\.|rank(?:${SLASH}stream)?(?![\\w.-])|sync${SLASH}delta|anime${SLASH}anilist${SLASH}))`, 'gi')
 // What stands beside the address of an extension or the list it came from, in the words of extensions/manager.js.
 const EXTENSION_LINE = /(?:extension|manifest|repository|load source|occurred loading)[^\r\n]{0,400}\S{0,2000}/gi
 
@@ -186,7 +187,7 @@ export function hideTokens (text) {
   out = hideFields(out, INDEX_START, (list) => list.replace(INDEX_IN_LIST, `$1/${HIDDEN}`))
   out = out.replace(VALUE_FIRST, `$1${HIDDEN}`)
   out = out.replace(EXTENSION_LIST, (all, server, host) => (PUBLIC_HOSTS.test(host) ? all : `${server}/${HIDDEN}`))
-  out = out.replace(EXTENSION_LINE, (line) => line.replace(/https?:\/\/[^\s"'`<>\\]+/gi, shownExtension))
+  out = out.replace(EXTENSION_LINE, (line) => line.replace(/https?:(?:\\{0,16}\/){2}(?:[^\s"'`<>\\]|\\+\/)+/gi, (address) => shownExtension(address.replace(/\\+\//g, '/'))))
   for (const [find, put] of RULES) out = out.replace(find, put)
   return /** @type {any} */ (hideUrlPathKeys(hideQueryKeys(out, HIDDEN), HIDDEN))
 }
@@ -243,7 +244,7 @@ function scrubLogPart (part, seen = new Map(), depth = 0, index = '') {
     // An object of a class: its fields as a plain object, never a copy that has the class but not what the class keeps inside.
     if (!isPlain && (depth > 3 || ArrayBuffer.isView(part) || part instanceof Date || part instanceof Promise || (typeof Node === 'function' && part instanceof Node) || Object.keys(part).length > 200)) return part
     seen.set(part, out = {})
-    const named = [part.name, part.key, part.id, part.header].find((name) => isSecretLogKey(name)) // { name: 'password', value: '...' }
+    const named = [part.name, part.key, part.id, part.header].find((name) => isSecretLogKey(name) || (typeof name === 'string' && /index/i.test(name))) // { name: 'password', value: '...' }
     for (const [key, value] of Object.entries(part)) out[note(hideTokens(key), key)] = note(field(named && key === 'value' ? named : key, value), value)
   }
   if (!changed) seen.set(part, part)

@@ -1609,6 +1609,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           const asked = upstreamUrl
           // A server that shows its saved list and never gets done with a newer one has answered all the same.
           let shown = null
+          let gotDone = false
           const endWithShown = () => {
             if (!shown) return false
             const { _swrStale, ...list } = shown
@@ -1628,7 +1629,6 @@ export function createEmbeddedLocalIndexServer (opts) {
               const reader = upRes.body.getReader()
               const dec = new TextDecoder()
               let buf = ''
-              let gotDone = false
               let gaveUp = false
               const take = (line) => {
                 if (!line) return
@@ -1666,6 +1666,7 @@ export function createEmbeddedLocalIndexServer (opts) {
               markUpstreamDown(asked)
             }
           } catch {
+            if (gotDone) return res.end() // lost only after the list was there
             if (endWithShown()) return
             if (!(heard && limit.signal.aborted)) markUpstreamDown(asked) // one that is slow but at work is not down
           } finally {

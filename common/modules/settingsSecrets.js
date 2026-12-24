@@ -96,7 +96,7 @@ const isPrivateName = (name) => {
  * @param {string} name
  * @param {string[]} path
  */
-const isLeftOut = (name, path) => isPrivateName(name) || (isExtensionList(path) && isSecretKey(name) && shownExtension(name) !== name)
+const isLeftOut = (name, path) => isPrivateName(name) || (isExtensionList(path) && isSecretKey(name) && shownExtension(name, true) !== name)
 
 /**
  * @param {((name: string) => string) | null} showName an extension is filed under the address it came from, and that address can
@@ -111,7 +111,7 @@ function copy (value, onSecret, onText, extraSecretKeys = null, showName = null,
   for (const [key, entry] of Object.entries(value)) {
     // First of all the name: an address with "token=" in it would pass for the name of a secret field and be written out.
     const isExtension = isExtensionList(path)
-    const shown = showName && (isExtension ? shownExtension(key) : showName(key))
+    const shown = showName && (isExtension ? shownExtension(key, true) : showName(key))
     if (showName ? shown !== key : isLeftOut(key, path)) {
       let name = shown // two from one server look alike
       for (let n = 2; showName && Object.hasOwn(out, name); n++) name = `${shown} (${n})`
@@ -196,7 +196,7 @@ const holdsServer = (value, other) => {
   if (isNumeric(value)) {
     const number = Number(String(value).normalize('NFKC'))
     if (number < 1 || (number < 2 ** 24 && Number.isInteger(number))) return false
-    return !isNumeric(other) || Number(String(other).normalize('NFKC')) * 16 < number
+    return !isNumeric(other) || (number >= 32 && Number(String(other).normalize('NFKC')) * 16 < number)
   }
   if (typeof value === 'string') return namesServer(value, other)
   return !!value && typeof value === 'object' && Object.entries(value).some(([name, entry]) => namesServer(name) || (isAddressName(name) && isSet(entry)) || holdsServer(entry, other?.[name]))
@@ -372,7 +372,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
       if (extensionAt(path) && isSecretPair(value)) addAll(value.value)
       for (const [name, entry] of Object.entries(value)) {
         if (isExtensionList(path)) {
-          if (shownExtension(name) !== name) addAddress(name.replace(/\/[^/]*$/, ''))
+          if (shownExtension(name, true) !== name) addAddress(name.replace(/\/[^/]*$/, ''))
           walk(entry, [...path, name])
         } else if (isSecretKey(name) || isExtraSecret(name, extraSecretKeys, extensionAt(path))) addAll(entry)
         else walk(entry, [...path, name], /index/i.test(key) ? key : name)

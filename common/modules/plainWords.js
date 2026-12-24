@@ -47,7 +47,7 @@ export function plainErrorDescription (description, error) {
 const ERROR_TITLES = /** @type {Array<[RegExp, string | ((m: RegExpMatchArray) => string)]>} */ ([
   [/^Failed to fetch Source$/i, 'This source could not be loaded'],
   [/^Failed to load source$/i, 'This source could not be loaded'],
-  [/^Failed to load extension (.+)$/i, (m) => `The extension ${shownExtension(m[1])} could not be loaded`], // named by its address, which can hold a key,
+  [/^Failed to load extension (.+)$/i, (m) => `The extension ${shownExtension(m[1], true)} could not be loaded`], // named by its address, which can hold a key,
   [/^Failed to fetch Extension$/i, 'An extension could not be downloaded'],
   [/^Failed to Update Extensions$/i, 'Extensions could not be updated'],
   [/^Invalid extension format$/i, 'This is not a valid extension'],
