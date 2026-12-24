@@ -142,15 +142,15 @@ export function decodeSubtitleBytes (input) {
     if (has([0xea, 0xe6, 0xf1, 0xf3, 0xc6, 0xca, 0xd1, 0xd3], byte)) { // ę ć ń ó, the same in both encodings
       // Danish and Norwegian end words in æ behind a consonant (træ, knæ), Polish ones end in ć there only in "śmierć" and the like.
       const isDanish = (byte === 0xe6 || byte === 0xc6) && has([0x62, 0x64, 0x66, 0x67, 0x68, 0x6b, 0x6c, 0x6d, 0x6e, 0x70, 0x72, 0x73, 0x74, 0x76], before | 0x20) && !((before | 0x20) === 0x72 && (bytes[i - 2] | 0x20) === 0x65)
-      // Portuguese does in ê behind "voc", "qu" and v (você, quê, vê), where no Polish word has ę.
-      const lettersBefore = String.fromCharCode(bytes[i - 3] || 0, bytes[i - 2] || 0, bytes[i - 1] || 0).toLowerCase()
-      const isPortuguese = (byte === 0xea || byte === 0xca) && /voc$|qu$|v$/.test(lettersBefore)
+      // Portuguese does in ê behind "voc", "qu", "cr", "beb" and v, and in "lê", "dê" and "mercê", where no Polish word has ę.
+      const lettersBefore = String.fromCharCode(bytes[i - 5] || 0, bytes[i - 4] || 0, bytes[i - 3] || 0, bytes[i - 2] || 0, bytes[i - 1] || 0).toLowerCase()
+      const isPortuguese = (byte === 0xea || byte === 0xca) && /voc$|qu$|v$|cr$|beb$|(?:^|[^a-z])(?:[ld]|merc)$/.test(lettersBefore)
       // Nor does any other have ię inside a word (więc, piękny), but for Portuguese before n (ciência).
       const isMiddle = (byte === 0xea || byte === 0xca) && (before | 0x20) === 0x69 && isLatin(after) && !has([0x6e, 0x6d], after | 0x20)
-      // Nor ę before dz or k (będzie, ręka), nor ń before a consonant (końcu, tańczy): a Spanish ñ has a vowel behind it.
+      // Nor ę before dz, k or c but for ch (będzie, ręka, ręce; pêche), nor ń before a consonant (końcu, tańczy): a Spanish ñ has a vowel behind it.
       const next = after | 0x20
       const isBefore = byte === 0xea || byte === 0xca
-        ? next === 0x6b || (next === 0x64 && (bytes[i + 2] | 0x20) === 0x7a)
+        ? next === 0x6b || (next === 0x63 && (bytes[i + 2] | 0x20) !== 0x68) || (next === 0x64 && (bytes[i + 2] | 0x20) === 0x7a)
         : (byte === 0xf1 || byte === 0xd1) && isLatin(after) && !has([0x61, 0x65, 0x69, 0x6f, 0x75, 0x79], next)
       const known = !isDanish && !isPortuguese && has([0xea, 0xe6, 0xca, 0xc6, 0xf1, 0xd1], byte) && ((endsWord && !startsWord) || isMiddle || isBefore || (has([0xea, 0xe6, 0xca, 0xc6], byte) && (has([0xf3, 0xd3], before) || has([0xf3, 0xd3], after)))) // no other language has ó beside ę or ć; French, Danish and Spanish do not end words in ê, æ or ñ
       for (const label of Object.keys(fits)) { fits[label]++; if (known) sure[label]++ }
