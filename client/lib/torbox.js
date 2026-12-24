@@ -1,4 +1,4 @@
-import { createWriteStream, existsSync, lstatSync } from 'node:fs'
+import { createWriteStream, lstatSync } from 'node:fs'
 import { link, mkdir, open, rename, unlink } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
 import { diskPath } from './torrentFiles.js'

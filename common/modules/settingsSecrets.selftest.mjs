@@ -374,6 +374,13 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   for (const line of ['got plainword', 'at https://index.example/short/x.json and', encodeURIComponent('https://my.example:8443/word/y'), JSON.stringify({ a: 'horse"battery' }), 'https:\\/\\/second.example\\/tiny', 'x otherword y']) assert.equal(/plainword|otherword|short|word|battery|tiny/.test(hideTokens(line)), false, hideTokens(line))
   assert.equal(hideTokens('at https://index.example/short/x.json and'), 'at https://index.example/(hidden)/x.json and')
   assert.equal(hideTokens('https://index.example/other polish'), 'https://index.example/other polish')
+  const wide = { seasonal: { usenet: { user: 'english', pass: 'spanish' } }, extensionsNew: { finder: { settings: { indexUrl: 'https://Index.Example.com:443/kot7/ą/', language: 'spanish', subtitles: 'english' } } } }
+  const before = withoutSecrets(wide)
+  rememberPrivate(privateTexts(wide))
+  assert.deepEqual(withoutSecrets(wide), before, 'what the log knows changes no backup')
+  assert.deepEqual(keepLocalSecrets(before, wide), wide)
+  assert.equal(hideTokens('Loaded english subtitles'), 'Loaded english subtitles')
+  for (const address of ['https://index.example.com/kot7/%C4%85/x', 'https://INDEX.example.com:443/kot7/%C4%85', 'https://index.example.com/kot7/ą/']) assert.equal(/kot7/.test(hideTokens(`fetch at '${address}' failed`)), false, hideTokens(address))
   rememberPrivate('nothing')
   rememberPrivate([null, 7, 'abc', 'a.*b(c+'])
   assert.equal(hideTokens('abc a.*b(c+ aXXbc'), 'abc (hidden) aXXbc')

@@ -167,10 +167,11 @@ export function rememberPrivate (texts) {
   }
   const escape = (text) => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
   const written = [...known].flatMap((text) => {
-    const slashed = escape(text).replaceAll(':', '(?::|%(?:25)*3A)').replaceAll('/', SLASH)
+    // A server is written with its usual port or without.
+    const slashed = escape(text).replaceAll(':', '(?::|%(?:25)*3A)').replace('/', text.split('/')[0].includes(':') ? '/' : '(?:(?::|%(?:25)*3A)(?:443|80))?/').replaceAll('/', SLASH)
     return [...new Set([slashed, ...(/^[\w./:-]*$/.test(text) ? [] : [JSON.stringify(text).slice(1, -1), encodeURIComponent(text)].map(escape))])]
   })
-  knownPattern = written.length ? new RegExp(written.sort((a, b) => b.length - a.length).join('|'), 'g') : null
+  knownPattern = written.length ? new RegExp(written.sort((a, b) => b.length - a.length).join('|'), 'gi') : null
 }
 
 /**
@@ -182,8 +183,12 @@ export function rememberPrivate (texts) {
 export function hideTokens (text) {
   if (typeof text !== 'string' || !text) return text
   // Of an address the server stays. (The first slash can be written "\\/" or "%2F".)
-  const given = knownPattern ? text.replace(knownPattern, (all) => (/^([\w.-]+(?:(?::|%(?:25)*3A)\d+)?)(?:\\{0,16}\/|%(?:25)*2F)/i.exec(all)?.[0] || '') + HIDDEN) : text
-  let out = hideFields(hideFields(hideFields(hideSignIn(given, `${HIDDEN}@`)), PAIR_START), NAMED_START)
+  return /** @type {any} */ (hideByRules(knownPattern ? text.replace(knownPattern, (all) => (/^([\w.-]+(?:(?::|%(?:25)*3A)\d+)?)(?:\\{0,16}\/|%(?:25)*2F)/i.exec(all)?.[0] || '') + HIDDEN) : text))
+}
+
+/** What the rules alone make of it, whatever the settings of this device hold. @param {string} text @returns {string} */
+export function hideByRules (text) {
+  let out = hideFields(hideFields(hideFields(hideSignIn(text, `${HIDDEN}@`)), PAIR_START), NAMED_START)
   out = hideFields(out, INDEX_START, (list) => list.replace(INDEX_IN_LIST, `$1/${HIDDEN}`))
   out = out.replace(VALUE_FIRST, `$1${HIDDEN}`)
   out = out.replace(EXTENSION_LIST, (all, server, host) => (PUBLIC_HOSTS.test(host) ? all : `${server}/${HIDDEN}`))

@@ -1,4 +1,4 @@
-import { hideTokens } from './logSecrets.js'
+import { hideTokens, hideByRules } from './logSecrets.js'
 export { shownExtension } from './urlSecrets.js'
 import { PUBLIC_HOSTS, shownExtension, hideUrlPathKeys, isPrivateAddress, isIndexAddress, shownAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD } from './urlSecrets.js'
 
@@ -37,7 +37,7 @@ const isSecretPair = (value) => (Array.isArray(value)
 /** A key written into a text beside its name, such as a request header (`X-Api-Key: ...`). Addresses have rules of their own. @param {string} text */
 function hasTokenInText (text) {
   const rest = text.replace(/https?:\/\/\S+/gi, 'address')
-  return hideTokens(rest) !== rest
+  return hideByRules(rest) !== rest // not by what the log was told: a backup would depend on it
 }
 
 function scrubUrlText (text, queryReplacement) {
@@ -355,8 +355,13 @@ export function privateTexts (settings, extraSecretKeys = null) {
   const found = new Set()
   const add = (text) => { if (text.length >= 6) found.add(text) }
   const addAddress = (address) => {
-    const [, host, path] = /^\s*https?:\/\/(?:[^/?#\s]*@)?([^/?#\s]+)(\/[^?#\s]*)/i.exec(address) || []
-    if (path && /[^/]/.test(path) && !PUBLIC_HOSTS.test(host)) add(host + path.replace(/\/+$/, ''))
+    // As it was typed, and as an address is written once it is in use.
+    let used = ''
+    try { used = new URL(address.trim()).href } catch {}
+    for (const one of [address, used]) {
+      const [, host, path] = /^\s*https?:\/\/(?:[^/?#\s]*@)?([^/?#\s]+?)(?::(?:443|80))?(\/[^?#\s]*)/i.exec(one) || []
+      if (path && /[^/]/.test(path) && !PUBLIC_HOSTS.test(host)) add(host + path.replace(/\/+$/, ''))
+    }
   }
   const addAll = (value) => {
     if (typeof value === 'string' || typeof value === 'number') add(String(value).trim())
@@ -374,7 +379,9 @@ export function privateTexts (settings, extraSecretKeys = null) {
         if (isExtensionList(path)) {
           if (shownExtension(name, true) !== name) addAddress(name.replace(/\/[^/]*$/, ''))
           walk(entry, [...path, name])
-        } else if (isSecretKey(name) || isExtraSecret(name, extraSecretKeys, extensionAt(path))) addAll(entry)
+        } else if (isSecretKey(name) || isExtraSecret(name, extraSecretKeys, extensionAt(path))) {
+          if (!/user/i.test(name)) addAll(entry) // a user name can be any word; beside its field's name the rules hide it
+        }
         else walk(entry, [...path, name], /index/i.test(key) ? key : name)
       }
     }
