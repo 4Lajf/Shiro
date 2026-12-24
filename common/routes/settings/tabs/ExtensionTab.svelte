@@ -178,7 +178,7 @@
 
   let copiedSource = ''
   let copiedTimer = null
-  $: installedSources = Object.values(availableExtensions || {}).map(({ update, locale }) => locale || [update].flat()[0])
+  $: installedSources = Object.values(availableExtensions || {}).map(({ update, locale }) => locale || [update].flat()[0]).filter(Boolean)
 
   function sourceCopyValue(source) {
     if (!source) return ''
