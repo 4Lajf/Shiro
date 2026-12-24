@@ -48,9 +48,13 @@ export async function * linesOf (body, limit, idleMs, onCut, maxLine = MAX_LINE)
       if (others.length) {
         const rest = others.pop() || ''
         yield pieces.join('')
-        yield * others
+        for (const line of others) {
+          if (line.length > maxLine) return onCut()
+          yield line
+        }
         pieces = [rest]
         length = rest.length
+        if (length > maxLine) return onCut()
       }
       if (idleMs) limit.waitFor(idleMs)
       limit.signal.throwIfAborted()

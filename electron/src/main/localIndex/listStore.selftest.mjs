@@ -256,6 +256,14 @@ try {
     assert.equal(titleOf(store.keepNewer(7, 1, list('B', 2, at(-9 * 24 * 60 * MINUTE)))), 'B 0', 'and any whole list of that one is better')
     assert.equal(store.keepNewer(7, 1, list('B, before', 9, at(-10 * 24 * 60 * MINUTE))).kept, true, 'of the same one the later stays')
   }
+  { // a release one has only among all of them is shown when the other shows it
+    const o = make()
+    const of = (shown, all) => ({ builtAt: new Date(o.now).toISOString(), sections: { recommended: [...shown].map((hash) => ({ hash })), raw: [...all].map((hash) => ({ hash })) } })
+    o.store.keepNewer(7, 1, of('ab', 'abc'))
+    o.now += MINUTE
+    const { sections } = JSON.parse(o.store.keepBuilt(7, 1, of('ac', 'acd')).json)
+    assert.deepEqual([sections.recommended, sections.raw].map((some) => some.map((one) => one.hash).sort().join('')), ['abc', 'abcd'])
+  }
   { // thousands of releases on both sides
     const o = make()
     const many = (from) => ({ sections: { recommended: [{ hash: 'first' }], raw: Array.from({ length: 20_000 }, (_, i) => ({ hash: String(from + i) })) } })

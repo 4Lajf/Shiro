@@ -36,7 +36,8 @@ const identitiesIn = (list) => new Set(Object.values(list.sections || {}).flatMa
  * @returns {{ joined: any, hasNew: boolean }}
  */
 function join (list, other, { isWanted = () => true, isLater = false } = {}) {
-  const known = identitiesIn(list)
+  // The raw section is all of them once more, for whoever wants to see them: being there does not put a release before the viewer.
+  const known = identitiesIn({ sections: { ...list.sections, raw: [] } })
   const sections = { ...list.sections }
   let hasNew = false
   for (const [name, releases] of Object.entries(other.sections || {})) {
@@ -60,7 +61,7 @@ function join (list, other, { isWanted = () => true, isLater = false } = {}) {
       if (stands) {
         at = stands
         if (isLater) at.release = release
-      } else if (!known.has(identity) && isWanted(identity)) {
+      } else if ((name === 'raw' || !known.has(identity)) && isWanted(identity)) {
         putIn(release, identity)
         if (name !== 'raw') hasNew = true
       }

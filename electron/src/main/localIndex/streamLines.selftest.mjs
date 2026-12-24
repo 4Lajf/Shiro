@@ -37,6 +37,10 @@ const from = async function * (...chunks) { for (const chunk of chunks) yield ty
   const { lines, isCut } = await read((async function * () { yield bytes.encode('a\n'); for (;;) { sent++; yield bytes.encode('x'.repeat(100)) } })(), { maxLine: 1000 })
   assert.deepEqual([lines, isCut, sent], [['a'], true, 11])
 }
+for (const text of [`ok\n${'x'.repeat(250)}\n`, `ok\n${'x'.repeat(250)}`]) { // also when all of it comes at once
+  const { lines, isCut } = await read(from(text), { maxLine: 100 })
+  assert.deepEqual([lines, isCut], [['ok'], true])
+}
 { // always something there to read: it ends all the same
   const started = Date.now()
   const { isCut, limit } = await read((async function * () { for (;;) yield bytes.encode('a\n') })(), { totalMs: 100 })
