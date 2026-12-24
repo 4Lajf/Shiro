@@ -142,6 +142,7 @@ export function attachLocalIndex (appCtx) {
       const safe = normalizeSeedUrl(payload.sourcesUrl)
       if (safe && safe !== config.sourcesUrl) {
         config.sourcesUrl = safe
+        rememberPrivate(privateAddressTexts(safe))
         server.setSourcesUrl(safe)
         try { writePrettyJson(configPath, config) } catch {}
       }

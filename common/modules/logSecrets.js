@@ -86,8 +86,10 @@ function hideFields (text, start = FIELD_START, put = () => HIDDEN) {
   }
 }
 
+/** Where a search index is, or where it is found (`sourcesUrl`, see isIndexAddress). */
+const INDEX_NAME = /index|^sources?url$/i
 // A list or an object of search index addresses: of each only its server.
-const INDEX_START = /(?<![\w-])[\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]?\s{0,8}(?:=>|[:=])\s{0,8}(?:[A-Z]\w{0,40}(?:\(\d{1,9}\))? )?(?=[{[])/gi
+const INDEX_START = /(?<![\w-])(?:[\w-]{0,64}index[\w-]{0,64}|sources?url)\\{0,16}["'`]?\s{0,8}(?:=>|[:=])\s{0,8}(?:[A-Z]\w{0,40}(?:\(\d{1,9}\))? )?(?=[{[])/gi
 const INDEX_IN_LIST = /(https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/[^\s"'`\\,](?:[^\s"'`\\]|\\+\/)*/gi
 
 // The list of extensions or the search index on a server of someone's own: anything before the names they always use can be the key.
@@ -159,7 +161,7 @@ export function hideTokens (text) {
 }
 
 // Most lines of a log hold nothing the rules look for. A look for the words they all need costs a fraction of trying each one.
-const HAS_NAME = /token|user.?name|secret|pass|pwd|verifier|pair|cookie|auth|credential|key|pin|x-|index|jwt|sig|hmac|otp|sess|sid|basic|bearer|eyJ|def50|cf_|shiru-|wol-/i
+const HAS_NAME = /token|user.?name|secret|pass|pwd|verifier|pair|cookie|auth|credential|key|pin|x-|index|sources?url|jwt|sig|hmac|otp|sess|sid|basic|bearer|eyJ|def50|cf_|shiru-|wol-/i
 const HAS_ADDRESS = /:\\{0,16}\/|%(?:25)*3A|[?&#]|%(?:25)*(?:3F|26|23)|remote/i
 const NEXT_ENTRIES = /(?<=\n)(?=\[?\d{4}-\d\d-\d\d)/
 
@@ -228,7 +230,7 @@ function scrubLogPart (part, seen = new Map(), depth = 0, index = '') {
   if (typeof Response === 'function' && part instanceof Response) return scrubLogPart({ status: part.status, statusText: part.statusText, url: part.url, headers: Object.fromEntries(part.headers) }, seen, depth, index)
   // A secret can be a text or a whole list of them (a password for each server); a yes or a count says nothing.
   const holdsText = (value) => (typeof value === 'string' ? value.length > 0 : value instanceof URL || (!!value && typeof value === 'object' && (value.size ?? Object.keys(value).length) > 0))
-  const field = (key, value) => (isSecretLogKey(key) && (holdsText(value) || (typeof value === 'number' && /^pin$|passw|pwd|pair(?:ing)?[-_]?code/i.test(key)))) ? HIDDEN : typeof key === 'string' && !index && /index/i.test(key) ? scrubLogPart(value, new Map(), depth + 1, key) : scrubLogPart(value, seen, depth + 1, index)
+  const field = (key, value) => (isSecretLogKey(key) && (holdsText(value) || (typeof value === 'number' && /^pin$|passw|pwd|pair(?:ing)?[-_]?code/i.test(key)))) ? HIDDEN : typeof key === 'string' && !index && INDEX_NAME.test(key) ? scrubLogPart(value, new Map(), depth + 1, key) : scrubLogPart(value, seen, depth + 1, index)
   let changed = false
   const note = (next, value) => { if (next !== value) changed = true; return next }
   let out
@@ -256,7 +258,7 @@ function scrubLogPart (part, seen = new Map(), depth = 0, index = '') {
     // An object of a class: its fields as a plain object, never a copy that has the class but not what the class keeps inside.
     if (!isPlain && (depth > 3 || ArrayBuffer.isView(part) || part instanceof Date || part instanceof Promise || (typeof Node === 'function' && part instanceof Node) || Object.keys(part).length > 200)) return part
     seen.set(part, out = {})
-    const named = [part.name, part.key, part.id, part.header].find((name) => isSecretLogKey(name) || (typeof name === 'string' && /index/i.test(name))) // { name: 'password', value: '...' }
+    const named = [part.name, part.key, part.id, part.header].find((name) => isSecretLogKey(name) || (typeof name === 'string' && INDEX_NAME.test(name))) // { name: 'password', value: '...' }
     for (const [key, value] of Object.entries(part)) out[note(hideTokens(key), key)] = note(field(named && key === 'value' ? named : key, value), value)
   }
   if (!changed) seen.set(part, part)

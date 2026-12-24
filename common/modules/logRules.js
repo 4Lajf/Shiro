@@ -17,7 +17,7 @@ const NO_VALUE = '(?!\\\\*["\'`]|[{[]|\\(hidden\\)|(?:undefined|null|true|false)
 // What a rule needs to be there at all, where that is less common than the words of HAS_NAME.
 const HEADERS = /authorization|cookie|x-/i
 const PASSWORDS = /passw|passphrase/i
-const INDEXES = /index/i
+const INDEXES = /index|sources?url/i
 
 /**
  * @typedef {{ name: string, find: RegExp, put: string, needed?: RegExp, example: string, key?: string }} LogRule
@@ -127,21 +127,21 @@ export const RULES = [
   // The address of a search index: any path of it can be the key (see isPrivateAddress).
   {
     name: 'search index address',
-    find: /(?<![\w-])([\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]?(?:\s*(?:[=-]>|[:=,])\s*|[^\S\r\n]+)\\{0,16}["'`]?https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/[^\s"'`\\,;}](?:[^\s"'`,;}\\]|\\+\/|[,;}](?=[^\s"'`]))*/gi,
+    find: /(?<![\w-])((?:[\w-]{0,64}index[\w-]{0,64}|sources?url)\\{0,16}["'`]?(?:\s*(?:[=-]>|[:=,])\s*|[^\S\r\n]+)\\{0,16}["'`]?https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/[^\s"'`\\,;}](?:[^\s"'`,;}\\]|\\+\/|[,;}](?=[^\s"'`]))*/gi,
     put: `$1/${HIDDEN}`,
     needed: INDEXES,
     example: 'indexUrl: https://a.example/PLAIN'
   },
   {
     name: 'search index address, encoded',
-    find: /(?<![\w-])([\w-]{0,64}index[\w-]{0,64}(?:=|%(?:25)*3D)https?%(?:25)*3A(?:%(?:25)*2F){2}(?:[^%\s"'`&]|%(?:25)*(?:3A|40|5B|5D))+%(?:25)*2F)[^\s"'`&]+/gi,
+    find: /(?<![\w-])((?:[\w-]{0,64}index[\w-]{0,64}|sources?url)(?:=|%(?:25)*3D)https?%(?:25)*3A(?:%(?:25)*2F){2}(?:[^%\s"'`&]|%(?:25)*(?:3A|40|5B|5D))+%(?:25)*2F)[^\s"'`&]+/gi,
     put: `$1${HIDDEN}`,
     needed: INDEXES,
     example: 'indexUrl=https%3A%2F%2Fa.example%2FPLAIN'
   },
   {
     name: 'search index address beside its name',
-    find: /(?<![\w-])((?:name|key|id|header)\\{0,16}["'`]?\s{0,8}:\s{0,8}\\{0,16}["'`][\w-]{0,64}index[\w-]{0,64}\\{0,16}["'`]\s{0,8},[^{}[\]\r\n]{0,200}?value\\{0,16}["'`]?\s{0,8}:\s{0,8}\\{0,16}["'`]https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/(?:[^\s"'`\\]|\\+\/)+/gi,
+    find: /(?<![\w-])((?:name|key|id|header)\\{0,16}["'`]?\s{0,8}:\s{0,8}\\{0,16}["'`](?:[\w-]{0,64}index[\w-]{0,64}|sources?url)\\{0,16}["'`]\s{0,8},[^{}[\]\r\n]{0,200}?value\\{0,16}["'`]?\s{0,8}:\s{0,8}\\{0,16}["'`]https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/(?:[^\s"'`\\]|\\+\/)+/gi,
     put: `$1/${HIDDEN}`,
     needed: INDEXES,
     example: '{"name":"indexUrl","value":"https://a.example/PLAIN"}'
