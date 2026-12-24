@@ -29,7 +29,8 @@ const offBy = (listed) => Math.max(listed * 0.01, Math.min(4096, listed * 0.1))
  * | the part asked for                           | written                                                 |
  * | nothing, a lost connection, 5xx, 408, 429    | asked again a little later, from where it was           |
  * | 403, 410                                     | asked again by a new link, three times                  |
- * | all of the file in place of a part           | one part: from the start again; one of several: an end  |
+ * | all of the file in place of a part           | one part: from the start again; one of several: all of   |
+ * |                                              | it again as one part                                    |
  * | an end, with no word about the size          | asked for more: 416 or nothing means it is whole, all   |
  * |                                              | of it again is read again and has to end there too      |
  * | another part, or one of a file of other size | an end                                                  |
@@ -56,7 +57,21 @@ const offBy = (listed) => Math.max(listed * 0.01, Math.min(4096, listed * 0.1))
  *   `onBytes`: less than none when it had to start again.
  * @returns {Promise<number>} how many bytes there are
  */
-export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, about = 0, parts = 1, refuse = () => {}, sizeOf, onBytes = () => {}, signal, retryMs = 1000, silenceMs = SILENCE_MS, stallMs = STALL_MS, startMs = START_MS }) {
+export async function downloadRanges (o) {
+  let written = 0
+  const onBytes = (count) => { written += count; o.onBytes?.(count) }
+  try { return await download({ ...o, onBytes }) } catch (err) {
+    if (!(err instanceof NoParts)) throw err
+    // It said that it sends parts and sends all of it each time: then all of it is taken as one.
+    await o.fh.truncate(0)
+    onBytes(-written)
+    return download({ ...o, onBytes, parts: 1 })
+  }
+}
+
+class NoParts extends Error {}
+
+async function download ({ fetchImpl, url, getNewUrl, fh, size, about = 0, parts = 1, refuse = () => {}, sizeOf, onBytes = () => {}, signal, retryMs = 1000, silenceMs = SILENCE_MS, stallMs = STALL_MS, startMs = START_MS }) {
   let link = url
   /** @type {Promise<void> | null} parts that are refused together need one new link */
   let renewing = null
@@ -169,7 +184,8 @@ export async function downloadRanges ({ fetchImpl, url, getNewUrl, fh, size, abo
           const [, all] = /^bytes \*\/(\d+)/.exec(res.headers.get('content-range') || '') || []
           if (all && Number(all) !== at) throw new Error('The server sent another part of the file')
           break
-        } else throw new Error(`CDN download failed (${res.status})`)
+        } else if (res.status === 200 && (sizeOf(res) || size) === size) throw new NoParts('The server sends no parts')
+        else throw new Error(`CDN download failed (${res.status})`)
 
         reader = res.body?.getReader?.()
         if (!reader) throw new Error('CDN response had no readable stream')

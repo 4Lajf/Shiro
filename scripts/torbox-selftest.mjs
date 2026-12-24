@@ -431,6 +431,10 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           await get(name)
           assert.ok(cuts > 12 && isWholeAt(name), name)
         }
+        // One that says it sends parts and sends all of it each time.
+        answer = (req, res) => { res.writeHead(200, { 'content-length': data.length, 'accept-ranges': 'bytes' }); res.end(req.method === 'HEAD' ? '' : data) }
+        assert.equal((await get('no-parts-after-all')).bytes, data.length)
+        assert.ok(isWholeAt('no-parts-after-all'))
         // A server that knows no parts starts from the beginning.
         cuts = 0
         answer = (req, res) => send(res, data, { cutAt: req.method !== 'HEAD' && cuts++ < 2 ? 5_000_000 : Infinity })
