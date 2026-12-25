@@ -720,8 +720,11 @@ export async function initLocalIndexBridge () {
   if (LOCAL_INDEX.supported) {
     LOCAL_INDEX.onStatus((status) => {
       if (status && typeof status === 'object') {
+        // Its port was taken and is free again: the extension asks this index again.
+        const isBack = status.running && localIndexStatus.value?.portInUse && !localIndexStatus.value.running
         localIndexStatus.set(status)
         if (status.importProgress !== undefined) localIndexProgress.set(status.importProgress)
+        if (isBack) startForOthers().catch(() => {})
       }
     })
     LOCAL_INDEX.onProgress((progress) => {

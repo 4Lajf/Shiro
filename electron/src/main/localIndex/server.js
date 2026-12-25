@@ -1862,7 +1862,13 @@ export function createEmbeddedLocalIndexServer (opts) {
     })
   }
 
+  const portRetryMs = Number(opts.portRetryMs) || 60_000
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let portRetry = null
+  const stopRetry = () => { if (portRetry) clearTimeout(portRetry); portRetry = null }
+
   async function open () {
+    stopRetry()
     if (running) await close()
     portInUse = false
     lastError = null
@@ -1908,6 +1914,9 @@ export function createEmbeddedLocalIndexServer (opts) {
       attachedTailscaleIp = null
       running = false
       if (err?.code === 'EADDRINUSE') {
+        // The other program may only be there for a while.
+        portRetry = setTimeout(() => { inTurn(() => (running || !portRetry ? undefined : open())).catch(() => {}) }, portRetryMs)
+        portRetry.unref?.()
         portInUse = true
         lastError = `Port ${port} is already in use by another process.`
       } else {
@@ -1921,6 +1930,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   const stop = () => inTurn(close)
 
   async function close () {
+    stopRetry()
     running = false
     dropRunningSync()
     if (catchupStartTimer) { clearTimeout(catchupStartTimer); catchupStartTimer = null }

@@ -361,7 +361,8 @@
                 {@const liForExt = !li.config?.extensionKey || li.config.extensionKey === key}
                 {@const configuredIdxUrl = String(settings.extensionsNew?.[key]?.settings?.[liSpec.indexSetting] || '').trim()}
                 {@const usingPairedPc = usesPairedIndex(settings, li)}
-                {@const usingCustomServer = Boolean(configuredIdxUrl && (isExplicitExternalIndexUrl(configuredIdxUrl, li.config?.remoteIndexUrl) || (!isOwnLocalIndexUrl(configuredIdxUrl, li.port || li.config?.port || liSpec.defaultPort || 8787) && !isManagedRemoteIndexUrl(configuredIdxUrl))))}
+                {@const isStandingIn = !li.running && li.portInUse && configuredIdxUrl === li.config?.remoteIndexUrl}
+                {@const usingCustomServer = !isStandingIn && Boolean(configuredIdxUrl && (isExplicitExternalIndexUrl(configuredIdxUrl, li.config?.remoteIndexUrl) || (!isOwnLocalIndexUrl(configuredIdxUrl, li.port || li.config?.port || liSpec.defaultPort || 8787) && !isManagedRemoteIndexUrl(configuredIdxUrl))))}
                 {@const liRefused = li.running && !li.seedImporting && li.upstream?.status === 'refused' && !usingCustomServer && (!usingPairedPc || isOwnLocalIndexUrl(configuredIdxUrl, li.port || li.config?.port || liSpec.defaultPort || 8787))}
                 {@const liBehind = li.running && !li.seedImporting && !liRefused && li.upstream?.isBehind === true && !usingCustomServer && !usingPairedPc}
                 {#if liForExt || usingPairedPc}

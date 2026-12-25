@@ -27,13 +27,13 @@ const make = (id) => ({ id, version: '1', settings: [{ key: 'indexUrl', type: 't
 const extensions = { a: make('a'), 'new/a': make('a'), b: make('b'), c: { ...make('c'), settings: [{ key: 'releaseIndexUrl', type: 'text' }], setup: { localIndex: { indexSetting: 'releaseIndexUrl', defaultPort: 8787 } } } }
 const config = { enabled: false, extensionKey: 'gone', indexSetting: 'indexUrl', port: 8787, exposeMode: 'local', sourcesUrl: '', remoteIndexUrl: PRIVATE } // as an earlier version left it
 let isPortTaken = false
-const status = () => ({ config: { ...config }, running: config.enabled && !isPortTaken, port: 8787, localUrl: OWN, seedReady: true, seedImporting: false })
+const status = () => ({ config: { ...config }, running: config.enabled && !isPortTaken, portInUse: config.enabled && isPortTaken, port: 8787, localUrl: OWN, seedReady: true, seedImporting: false })
 globalThis.__paired = {
   start: { remoteServer: {}, extensionsNew: { b: { enabled: true, setupDone: true, settings: { indexUrl: OWN } } } },
   bridge: {
     supported: true,
     getStatus: async () => { calls++; return status() },
-    onStatus () {},
+    onStatus (fn) { tell ||= fn },
     onProgress () {},
     onBuildRequest () {},
     syncExtension: async () => true,
@@ -53,6 +53,8 @@ const settle = async () => {
   }
 }
 let calls = 0
+/** What the index says of itself. */
+let tell = null
 const { initLocalIndexBridge, ensureAutoLocalIndex, applyExtensionSetup, indexAddressFor, localIndexStatus, retryLocalIndexDownload } = await import('./localIndex.js')
 const { settings } = globalThis.__paired
 const at = (key) => settings.value.extensionsNew[key]?.settings.indexUrl
@@ -168,9 +170,10 @@ for (const enabled of [false, true]) {
 // Another program has the port at the next start: the extension asks its private server itself, until the index runs again.
 await set({ a: { enabled: true, setupDone: true, settings: { indexUrl: PRIVATE } } })
 await ensureAutoLocalIndex('a', extensions.a)
-for (const isTaken of [true, false]) {
+for (const [isTaken, isSaid] of [[true, false], [false, false], [true, false], [false, true]]) {
   isPortTaken = isTaken
-  await ensureAutoLocalIndex('a', extensions.a)
+  if (isSaid) tell(status()) // free again, by itself
+  else await ensureAutoLocalIndex('a', extensions.a)
   await settle()
   assert.equal(at('a'), isTaken ? PRIVATE : OWN)
   has(PRIVATE, 'a')

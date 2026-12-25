@@ -2868,7 +2868,7 @@ await check('started twice at once it runs, and stopped while it starts it is of
 
 await check('the status names no private address and no server with a key in its name when one fails', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-lidx-err-'))
-  const port = await freePort()
+  let port = await freePort()
   const [files, index] = ['aB3dE6fG9hJ2kL5mN8pQ', 'xY9zW8vU7tS6rQ5pO4nM']
   const fetchImpl = async (url) => { throw new Error(`getaddrinfo ENOTFOUND ${new URL(url).hostname} (${url})`) }
   const make = () => createEmbeddedLocalIndexServer({ dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), port, autoCatchup: false, fetchImpl, sourcesUrl: `https://${files}.invalid/PLAIN/sources.json`, upstreamUrl: `https://${index}.invalid/PLAIN-path`, log: () => {} })
@@ -2884,6 +2884,7 @@ await check('the status names no private address and no server with a key in its
     await server.destroy()
     const file = path.join(tmp, 'cache', 'delta-sync-state.json')
     fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), lastError: `failed https://${index}.invalid/PLAIN-path/sync` }))
+    port = await freePort() // another one, or a connection to the first is taken up again
     server = make()
     await server.start({ port })
     await look()
@@ -2910,6 +2911,29 @@ await check('an episode that could not be written down is built again when it is
     assert.equal(await ask(), 202)
     for (let n = 0; n < 200 && !server.readCached(42, 1); n++) await new Promise((resolve) => setTimeout(resolve, 10))
     assert.deepEqual([builds, !!server.readCached(42, 1), await ask()], [2, true, 200])
+  } finally {
+    await server.destroy()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+await check('a port that was taken is tried again until it is free, and not once the index is switched off', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-lidx-port-'))
+  const server = createEmbeddedLocalIndexServer({ dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), autoCatchup: false, log: () => {}, portRetryMs: 30 })
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  try {
+    for (const isStopped of [false, true]) {
+      const other = http.createServer().listen(0, '127.0.0.1')
+      await new Promise((resolve) => other.once('listening', resolve))
+      await assert.rejects(server.start({ port: other.address().port }))
+      await wait(100)
+      assert.deepEqual([server.getStatus().running, server.getStatus().portInUse], [false, true])
+      if (isStopped) await server.stop()
+      await new Promise((resolve) => other.close(resolve))
+      for (let n = 0; n < (isStopped ? 20 : 300) && !server.getStatus().running; n++) await wait(10)
+      assert.equal(server.getStatus().running, !isStopped)
+      await server.stop()
+    }
   } finally {
     await server.destroy()
     fs.rmSync(tmp, { recursive: true, force: true })
