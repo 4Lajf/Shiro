@@ -164,7 +164,7 @@ export const RULES = [
   // One of digits only, which JSON writes without quotes. What a device is paired with, or a PIN, stands in sentences as well.
   {
     name: 'number as a password',
-    find: /(?<![\w-])(?:((?:pin|[\w-]{0,64}(?:passw|pwd|pair(?:ing)?[-_]?code)[\w-]{0,64})\\{0,16}["'`]?\s*[:=]\s*)\d+|((?:pin|[\w-]{0,64}pair(?:ing)?[ _-]?code)[^\w\r\n]{1,24}(?:(?:is|was)[^\w\r\n]{1,12})?)\d{4,8}(?!\d))/gi,
+    find: /(?<![\w-])(?:((?:pin|[\w-]{0,64}(?:passw|pwd|pair(?:ing)?[-_]?code)[\w-]{0,64})\\{0,16}["'`]?\s*[:=]\s*)\d+|((?:pin|[\w-]{0,64}pair(?:ing)?[ _-]?code)[^\w\r\n]{1,24}(?:(?:is|was)[^\w\r\n]{1,12})?)(?:\d{4,8}|\d{3}[ -]\d{3})(?!\d))/gi,
     put: `$1$2${HIDDEN}`,
     example: '{"pin":123456}',
     key: '123456'
