@@ -344,10 +344,10 @@
   $: canReportWrong = ($wrongEpisodeChanged, !!(infoHash && resolvedId && $mediaCache[resolvedId] && reportEpisode != null && !markedWrong(infoHash, resolvedId, reportEpisode)))
   // An episode with two downloads at once (the first kept nothing for three minutes, besideRace.js): each row says why.
   $: besideLine = BESIDE_WORDS[besideRole(infoHash, $grabQueue)] || ''
-  $: statusLabel = completed
-    ? (data.away
-      ? (data.away === 'held' ? 'File in use by another program' : 'Folder not found')
-      : data.missing_pieces
+  $: statusLabel = data.away
+    ? (data.away === 'held' ? 'File in use by another program' : 'Folder not found')
+    : completed
+    ? (data.missing_pieces
       ? 'Incomplete: parts are missing'
       : isPausedState
         ? 'Paused'

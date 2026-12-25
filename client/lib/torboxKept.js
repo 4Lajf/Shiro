@@ -167,9 +167,13 @@ export default class TorboxKept {
     }, true)
   }
 
-  /** Something of a release was asked for: remembered until it is there, or left to somebody else. @param {string} hash @param {About} about @param {Request} request */
-  ask (hash, about, request) {
+  /**
+   * Something of a release was asked for: remembered until it is there, or left to somebody else.
+   * @param {string} hash @param {About} about @param {Request} request @param {() => boolean} [isWanted] asked when it is its turn
+   */
+  ask (hash, about, request, isWanted = () => true) {
     return this.inTurn((list) => {
+      if (!isWanted()) return
       const { requests = [] } = list.asked[hash] || {}
       list.asked[hash] = { ...about, requests: [...without(requests, [request]), request] }
     }, true)
@@ -240,6 +244,11 @@ export default class TorboxKept {
   /** @returns {Promise<string[]>} */
   hashes () {
     return this.inTurn((list) => [...new Set([...Object.keys(list.releases), ...Object.keys(list.asked)])])
+  }
+
+  /** Whether a file is known to have come from TorBox for a release. @param {string} hash @param {string} place @param {number} length */
+  holds (hash, place, length) {
+    return !!this.at.list?.releases[String(hash).toLowerCase()]?.files.some((file) => file.length === length && placeOf(file) === String(place).toLowerCase())
   }
 
   /** The files of the releases, and those that are being written, for a new download that names one of them (heldFiles.js). */

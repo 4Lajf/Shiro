@@ -218,9 +218,13 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
       const first = Math.floor(file.offset / this.chunkLength)
       const last = file.length ? Math.floor((file.offset + file.length - 1) / this.chunkLength) : first - 1
       const pieces = []
+      // One that came whole from TorBox for this very release: the pieces it shares with a neighbour that is not there yet cannot be checked,
+      // and are no sign of somebody else's file.
+      const isFromTorbox = !!this.torrent?.client?.torboxKept?.holds?.(this.torrent.infoHash, file.path, file.length)
       for (let index = first; index <= last; index++) {
         const from = Math.max(0, index * this.chunkLength - file.offset)
-        pieces.push({ from, to: Math.min(file.length, (index + 1) * this.chunkLength - file.offset), held: held(index) })
+        const isShared = index * this.chunkLength < file.offset || (index + 1) * this.chunkLength > file.offset + file.length
+        pieces.push({ from, to: Math.min(file.length, (index + 1) * this.chunkLength - file.offset), held: held(index) || (isFromTorbox && isShared) })
       }
       if (!await fitsRelease(file.path, { length: file.length, pieces })) return this.moveAside()
     }

@@ -149,16 +149,18 @@ async function fabricateFinished (dir, count, label, entriesDir = dir, onDisk = 
 
 /**
  * A pack that TorBox has: a server that sends its files, and engines that ask it. `pace.ms` is how long it takes over each 100 KB: slow
- * (`SLOW_MS`) where something has to happen while a file loads, so that a busy machine does not miss that while.
+ * (`SLOW_MS`) where something has to happen while a file loads, so that a busy machine does not miss that while. `pace.fails`: the files
+ * it has not, by number. @param {string[]} [fileNames]
  * @param {string} name
  */
 const SLOW_MS = 400
-async function torboxRelease (name) {
-  const pace = { ms: 40 }
-  const release = await seedPack(name)
+async function torboxRelease (name, fileNames) {
+  const pace = { ms: 40, fails: [] }
+  const release = await seedPack(name, fileNames)
   const names = release.paths.map(name => path.basename(name))
   const asked = []
   const server = createServer((req, res) => {
+    if (pace.fails.includes(Number(req.url.slice(1)))) return res.writeHead(404).end()
     const content = release.content[names[Number(req.url.slice(1))]]
     const [, from = 0, to = content.length - 1] = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '')?.map(one => (one ? Number(one) || 0 : undefined)) || []
     res.writeHead(req.headers.range ? 206 : 200, { 'accept-ranges': 'bytes', 'content-length': to - from + 1, ...(req.headers.range ? { 'content-range': `bytes ${from}-${to}/${content.length}` } : {}) })
@@ -1887,6 +1889,18 @@ const scenarios = {
     await without.send({ episodes: [1] })
     assert.deepEqual([without.worker.torrents.length, (await askedOf(without)).length, without.worker._torboxStages.size], [1, 0, 0])
     await without.destroy()
+    // Removed while it is looked at whether it is here already: it does not come back.
+    const early = await makeBoxed('handed-early')
+    const { _hasLocalCopy } = early.worker
+    let look
+    early.worker._hasLocalCopy = async function (...args) { await new Promise(resolve => { look = resolve }); return _hasLocalCopy.apply(this, args) }
+    const wanted = early.send({ episodes: [1] })
+    await until(() => look, 'it is looked for')
+    await early.worker.handleMessage({ data: { type: 'untrack', data: release.infoHash } })
+    look()
+    await wanted
+    assert.deepEqual([(await askedOf(early)).length, early.messages.some(message => message.type === 'staging'), early.worker.torrents.length], [0, false, 0])
+    await early.destroy()
     // Its place is taken by another file.
     const taken = await makeBoxed('handed-taken')
     await mkdir(path.dirname(path.join(taken.dir, release.paths[0])), { recursive: true })
@@ -1895,6 +1909,73 @@ const scenarios = {
     await until(() => taken.worker.torrents.length === 1, 'it is handed over')
     await settled(taken)
     await taken.destroy()
+
+    // TorBox fails in the middle: the torrent goes on in the same folder with what is there, and all of it can be deleted.
+    const goOn = async (made, { release, numbers }) => {
+      await until(() => made.worker.torrents[0]?.ready, 'the torrent engine goes on')
+      const [torrent] = made.worker.torrents
+      connect(torrent)
+      await until(() => numbers.every(n => torrent.files[n - 1].done), 'the rest comes')
+      assert.equal(torrent.path, made.dir, 'in the same folder')
+      for (const n of numbers) assert.ok(await made.isThere(n), `file ${n} is whole`)
+      await made.worker.handleMessage({ data: { type: 'untrack', data: release.infoHash } })
+      assert.deepEqual(readdirSync(made.dir).filter(name => name !== 'shiru-cache'), [], 'nothing is left')
+      await made.destroy()
+    }
+    const failing = await torboxRelease('Failing')
+    failing.pace.fails = [1]
+    const half = await failing.makeBoxed('handed-half')
+    await half.worker.handleMessage({ data: { type: 'stage', data: { id: failing.release.torrentFile, hash: failing.release.infoHash, episodes: [1, 2] } } })
+    await goOn(half, { release: failing.release, numbers: [1, 2] })
+    const beside = await torboxRelease('Beside', ['Beside - 01.ass', 'Beside - 01.mkv'])
+    beside.pace.fails = [1]
+    const companion = await beside.makeBoxed('handed-companion')
+    await companion.send({ episodes: [1] })
+    await goOn(companion, { release: beside.release, numbers: [1, 2] })
+    // Another episode of a release that came from TorBox before, and TorBox is no longer there.
+    failing.pace.fails = []
+    const first = await failing.makeBoxed('handed-first')
+    await first.send({ episodes: [1] })
+    await until(() => first.messages.some(message => message.type === 'completed') && !first.worker._torboxStages.size, 'the first is finished')
+    first.worker.torbox.isConfigured = () => false
+    await first.send({ episodes: [2] })
+    await goOn(first, { release: failing.release, numbers: [1, 2] })
+
+    // Switched off while an episode loads: the next one waits for it, two downloads of one release are never beside each other.
+    failing.pace.ms = SLOW_MS
+    const off = await failing.makeBoxed('handed-off')
+    await off.send({ episodes: [1] })
+    await until(() => off.listed()?.downloaded > 0, 'it loads')
+    off.worker.torbox.isConfigured = () => false
+    await off.send({ episodes: [2] })
+    assert.equal(off.worker.torrents.length, 0)
+    failing.pace.ms = 40
+    await goOn(off, { release: failing.release, numbers: [1, 2] })
+
+    // The torrent has an entry of its own, and something of the release was still to come from TorBox when the app was closed.
+    const both = await failing.makeBoxed('handed-both')
+    both.worker.torbox.isConfigured = () => false
+    await both.send({ episodes: [1] })
+    await until(() => both.worker.torrents[0]?.ready, 'the torrent is there')
+    await both.worker.torboxKept.ask(failing.release.infoHash, { name: 'Failing', magnetURI: '', addedAt: 1 }, both.worker._savedRequest([failing.release.torrentFile, , , , '', [2], undefined], failing.release.infoHash))
+    await both.destroy()
+    const after = await failing.makeBoxed('handed-both')
+    await after.worker.handleMessage({ data: { type: 'stage_all', data: [failing.release.infoHash] } })
+    await goOn(after, { release: failing.release, numbers: [1, 2] })
+
+    // Removed and asked for again in the same moment, and asked for and removed: what was said last counts.
+    const quick = await failing.makeBoxed('handed-quick')
+    await quick.send({ episodes: [1] })
+    await until(() => quick.messages.some(message => message.type === 'completed') && !quick.worker._torboxStages.size, 'it is finished')
+    const untrack = () => quick.worker.handleMessage({ data: { type: 'untrack', data: failing.release.infoHash } })
+    await Promise.all([untrack(), quick.send({ episodes: [1] })])
+    await until(async () => await quick.isThere(1) && !quick.worker._torboxStages.size, 'it is there again')
+    assert.ok(quick.messages.findLastIndex(message => message.type === 'staging') > quick.messages.findLastIndex(message => message.type === 'untrack'), 'and on the list')
+    await untrack()
+    await Promise.all([quick.send({ episodes: [2] }), untrack()])
+    await pause(500)
+    assert.deepEqual([await quick.isThere(2), quick.worker._torboxStages.size, quick.worker.torrents.length], [false, 0, 0])
+    await quick.destroy()
   },
 
   // Two releases that name the same file, asked for at once: the second one took the unfinished file of the first for its own and removed it.
