@@ -44,7 +44,7 @@ globalThis.__paired = {
 }
 
 const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 1)) }
-const { initLocalIndexBridge, ensureAutoLocalIndex, applyExtensionSetup, localIndexStatus } = await import('./localIndex.js')
+const { initLocalIndexBridge, ensureAutoLocalIndex, applyExtensionSetup, indexAddressFor, localIndexStatus } = await import('./localIndex.js')
 const { settings } = globalThis.__paired
 const at = (key) => settings.value.extensionsNew[key]?.settings.indexUrl
 const set = async (extensionsNew) => { settings.update((value) => ({ ...value, extensionsNew })); await settle() }
@@ -65,6 +65,16 @@ await set({ ...settings.value.extensionsNew, b: { enabled: true, setupDone: true
 await ensureAutoLocalIndex('b', extensions.b)
 has(PRIVATE, 'a', 'another one that is switched on takes nothing from it')
 
+assert.deepEqual([indexAddressFor('b', '', config), indexAddressFor('b', OWN, config), indexAddressFor('b', 'https://typed.example/x', config)], ['', '', 'https://typed.example/x'], 'nor does the window for setting it up show it')
+assert.equal(indexAddressFor('a', at('a'), config), PRIVATE)
+await applyExtensionSetup({ key: 'b', extension: extensions.b, fieldValues: { indexUrl: indexAddressFor('b', at('b'), config) }, enableLocalIndex: true })
+has(PRIVATE, 'a', 'set up without a change, it leaves the index to the one it is there for')
+assert.equal(JSON.stringify(settings.value.extensionsNew.b).includes('example.org'), false)
+// One that was there first and asked the index does not go on asking it with that server behind it.
+await set({ ...settings.value.extensionsNew, b: { enabled: true, setupDone: true, settings: { indexUrl: OWN } } })
+await ensureAutoLocalIndex('a', extensions.a)
+assert.deepEqual([at('a'), at('b')], [OWN, ''])
+
 // An update gives it another key.
 const { a, ...rest } = settings.value.extensionsNew
 await set({ ...rest, a2: a })
@@ -74,9 +84,9 @@ assert.equal(at('a2'), OWN)
 
 // Switched off it has its address itself, and on again it stands behind the index.
 await set({ ...settings.value.extensionsNew, a2: { ...settings.value.extensionsNew.a2, enabled: false } })
-assert.deepEqual([at('a2'), config.remoteIndexUrl, config.enabled], [PRIVATE, '', false])
-await ensureAutoLocalIndex('b', extensions.b)
-has('', 'b')
+assert.equal(at('a2'), PRIVATE)
+has('', 'b', 'the other one has the index now')
+assert.deepEqual([at('b'), config.enabled], [OWN, true])
 await set({ ...settings.value.extensionsNew, a2: { ...settings.value.extensionsNew.a2, enabled: true } })
 await ensureAutoLocalIndex('a2', extensions.a2)
 has(PRIVATE, 'a2')
@@ -86,11 +96,15 @@ await applyExtensionSetup({ key: 'b', extension: extensions.b, fieldValues: { in
 has('https://other.example/key', 'b')
 assert.equal(at('a2'), PRIVATE)
 
-// Removed, and nothing of it is left.
+// Removed, nothing of it is left, and the first has the index again.
 const { b, ...left } = settings.value.extensionsNew
 await set(left)
-assert.equal(config.remoteIndexUrl, '')
+has(PRIVATE, 'a2')
+assert.equal(at('a2'), OWN)
 assert.equal(JSON.stringify([config, localIndexStatus.value]).includes('other.example'), false)
+
+await set({})
+assert.deepEqual([config.remoteIndexUrl, config.enabled], ['', false], 'nor of that one, when it goes as well')
 
 console.log('localIndexOwner selftest passed')
 process.exit(0)

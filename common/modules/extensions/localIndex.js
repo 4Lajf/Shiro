@@ -108,6 +108,42 @@ function ownsPrivateServer (key, config) {
   return !extensions[config.extensionKey] && isOwnLocalIndexUrl(extensions[key]?.settings?.[config.indexSetting || 'indexUrl'], config.port || 8787)
 }
 
+/** Whether the index is there for the private server of another extension that is on: it is left at that then. */
+const isTakenFor = (key, config) => !!config?.remoteIndexUrl && !ownsPrivateServer(key, config) && settings.value.extensionsNew?.[config.extensionKey]?.enabled === true
+
+/**
+ * What the setup window has in the field for the address: the one typed, and that of the private server in place of this index's own. The
+ * one place that gives that address out, and only to the extension it belongs to.
+ * @param {string} key
+ * @param {unknown} typed
+ * @param {any} config
+ */
+export function indexAddressFor (key, typed, config) {
+  const has = String(typed || '').trim()
+  const own = ownsPrivateServer(key, config) ? String(config?.remoteIndexUrl || '').trim() : ''
+  if (!has) return own
+  const isOfApp = /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(has) || isManagedRemoteIndexUrl(has)
+  return isOfApp && !isExplicitExternalIndexUrl(has, own) ? own : has
+}
+
+/** With a private server behind it the index is there for that extension alone: no other one asks it any more. @param {any} status */
+async function leaveIndexToOwner (status) {
+  const { extensionKey: owner, indexSetting = 'indexUrl', remoteIndexUrl, port } = status?.config || {}
+  if (!remoteIndexUrl || !status.running) return
+  const others = Object.entries(settings.value.extensionsNew || {}).filter(([key, entry]) => key !== owner && isOwnLocalIndexUrl(entry?.settings?.[indexSetting], status.port || port)).map(([key]) => key)
+  if (!others.length) return
+  settings.update((val) => ({ ...val, extensionsNew: { ...val.extensionsNew, ...Object.fromEntries(others.map((key) => [key, { ...val.extensionsNew[key], settings: { ...val.extensionsNew[key].settings, [indexSetting]: '' } }])) } }))
+  for (const key of others) await extensionManager.updateExtensionSettings(key)
+}
+
+/** Those that are on and can use the index, once it is free again. */
+async function startForOthers () {
+  const available = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
+  for (const [key, entry] of Object.entries(settings.value.extensionsNew || {})) {
+    if (entry?.enabled && available[key] && getExtensionSetupSpec(available[key])?.localIndex) await ensureAutoLocalIndex(key, available[key])
+  }
+}
+
 /** Gives an extension the address of its private server back, before the index is used for another one or stopped. @param {any} status */
 async function givePrivateServerBack (status) {
   const { extensionKey: key, indexSetting = 'indexUrl', remoteIndexUrl: address, port } = status?.config || {}
@@ -164,7 +200,10 @@ export async function ensureAutoLocalIndex (key, extension, { forceSeed = false 
     const existingIdx = String(currentEntry.settings?.[idxKey] || '').trim()
     const isOwner = ownsPrivateServer(key, cfg)
     // Another extension that is on has its private server behind the index: it is left at that, and this one asks as it is set up.
-    if (!isOwner && cfg.remoteIndexUrl && settings.value.extensionsNew?.[cfg.extensionKey]?.enabled) return st
+    if (isTakenFor(key, cfg)) {
+      await leaveIndexToOwner(st)
+      return st
+    }
     if (!isOwner && cfg.remoteIndexUrl) await givePrivateServerBack(st)
     const configuredExternal = isOwner ? String(cfg.remoteIndexUrl || '').trim() : ''
     const explicitExternalMatch = isExplicitExternalIndexUrl(existingIdx, configuredExternal)
@@ -328,6 +367,7 @@ export async function ensureAutoLocalIndex (key, extension, { forceSeed = false 
         return val
       })
       if (wired) await extensionManager.updateExtensionSettings(key)
+      await leaveIndexToOwner(nextStatus)
     }
     return nextStatus
   } catch (err) {
@@ -554,8 +594,8 @@ export async function initLocalIndexBridge () {
     const config = localIndexStatus.value?.config
     if (!config?.extensionKey || settings.value.extensionsNew?.[config.extensionKey]) return
     if (Object.keys(settings.value.extensionsNew || {}).some((key) => ownsPrivateServer(key, config))) return
-    if (config.remoteIndexUrl) forgetServerOfRemoved().catch(() => {})
-    else if (localIndexStatus.value.running || localIndexStatus.value.seedImporting) stopLocalIndexAndUnwire().catch(() => {})
+    if (config.remoteIndexUrl) forgetServerOfRemoved().then(startForOthers).catch(() => {})
+    else if (localIndexStatus.value.running || localIndexStatus.value.seedImporting) stopLocalIndexAndUnwire().then(startForOthers).catch(() => {})
   }
   settings.subscribe((val) => {
     const extMap = val?.extensionsNew || {}
@@ -565,7 +605,7 @@ export async function initLocalIndexBridge () {
         // R3/R432: when the extension that owns the embedded local index is disabled/removed, stop the server.
         const ownerKey = localIndexStatus.value?.config?.extensionKey
         if (LOCAL_INDEX.supported && extMap[key] && ownerKey && ownerKey === key && (localIndexStatus.value?.running || localIndexStatus.value?.seedImporting)) {
-          stopLocalIndexAndUnwire().catch(() => {})
+          stopLocalIndexAndUnwire().then(startForOthers).catch(() => {})
         }
       }
     }
@@ -734,10 +774,12 @@ export async function applyExtensionSetup ({
   }
 
   const effectiveUseRemoteIndex = typeof useRemoteIndex === 'boolean' ? useRemoteIndex : shouldUsePairedRemoteIndex()
-  const effectiveEnableLocal = (enableLocalIndex || Boolean(customUrl && LOCAL_INDEX.supported)) && !(effectiveUseRemoteIndex && !customUrl)
+  // Without a server of its own it takes nothing from another one that has.
+  const isTaken = !customUrl && isTakenFor(key, prevStatus?.config)
+  const effectiveEnableLocal = !isTaken && (enableLocalIndex || Boolean(customUrl && LOCAL_INDEX.supported)) && !(effectiveUseRemoteIndex && !customUrl)
 
   let nextStatus = prevStatus
-  if (LOCAL_INDEX.supported && spec?.localIndex) {
+  if (LOCAL_INDEX.supported && spec?.localIndex && !isTaken) {
     const sourcesKey = spec.localIndex.sourcesSetting
     const sourcesDefault = (extension.settings || []).find((s) => s?.key === sourcesKey)?.default || spec.localIndex.sourcesUrl || ''
     const sourcesUrl = String(fieldValues?.[sourcesKey] ?? currentEntry.settings?.[sourcesKey] ?? sourcesDefault ?? '').trim()
@@ -806,6 +848,7 @@ export async function applyExtensionSetup ({
   }))
   await extensionManager.updateExtensionSettings(key)
 
+  if (serverOk) await leaveIndexToOwner(nextStatus)
   return {
     ok: serverOk && !nextStatus?.error,
     error: nextStatus?.error || null,

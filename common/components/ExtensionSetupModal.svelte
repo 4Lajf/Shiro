@@ -18,9 +18,7 @@
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import {
     getExtensionSetupSpec,
-    normalizeLocalIndexPort,
-    isExplicitExternalIndexUrl,
-    isManagedRemoteIndexUrl
+    normalizeLocalIndexPort
   } from '@/modules/extensions/extensionSetup.js'
   import { isShiruCompanionMode, remoteServerConfigured } from '@/modules/remoteServer/protocol.js'
   import { remoteServerLabel } from '@/modules/remoteServer/client.js'
@@ -28,6 +26,7 @@
     extensionSetupRequest,
     closeExtensionSetup,
     localIndexStatus,
+    indexAddressFor,
     applyExtensionSetup
   } from '@/modules/extensions/localIndex.js'
 
@@ -102,14 +101,7 @@
     const cachedCfg = (localIndexStatus.value || {}).config || {}
     if (setupSpec.localIndex?.indexSetting) {
       const idxKey = setupSpec.localIndex.indexSetting
-      const existingIdx = String(nextFields[idxKey] || '').trim()
-      const configuredRemote = String(cachedCfg.remoteIndexUrl || '').trim()
-      const isExplicitExternal = isExplicitExternalIndexUrl(existingIdx, configuredRemote)
-      if (existingIdx && !isExplicitExternal && (/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(existingIdx) || isManagedRemoteIndexUrl(existingIdx))) {
-        nextFields[idxKey] = configuredRemote || ''
-      } else if (!existingIdx && configuredRemote) {
-        nextFields[idxKey] = configuredRemote
-      }
+      nextFields[idxKey] = indexAddressFor(key, nextFields[idxKey], cachedCfg)
     }
     fieldValues = nextFields
     const rs = settings.value.remoteServer || {}
@@ -131,9 +123,7 @@
         const cfg = st?.config || {}
         exposeMode = cfg.exposeMode || 'local'
         port = normalizeLocalIndexPort(cfg.port, setupSpec.localIndex.defaultPort)
-        if (setupSpec.localIndex.indexSetting && cfg.remoteIndexUrl && !String(fieldValues[setupSpec.localIndex.indexSetting] || '').trim()) {
-          fieldValues = { ...fieldValues, [setupSpec.localIndex.indexSetting]: cfg.remoteIndexUrl }
-        }
+        if (setupSpec.localIndex.indexSetting) fieldValues = { ...fieldValues, [setupSpec.localIndex.indexSetting]: indexAddressFor(key, fieldValues[setupSpec.localIndex.indexSetting], cfg) }
         const effectiveCustomSet = Boolean(setupSpec.localIndex.indexSetting && String(fieldValues[setupSpec.localIndex.indexSetting] || '').trim())
         showAdvanced = !!(req?.manual && (exposeMode !== 'local' || port !== setupSpec.localIndex.defaultPort || effectiveCustomSet))
       } catch {
