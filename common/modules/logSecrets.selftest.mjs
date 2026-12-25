@@ -49,6 +49,8 @@ ok('a token, key or password is hidden in whatever line shows it', () => {
     [`GET https://indexer.example/api?t=get&id=5&apikey=0123456789abcdef0123 failed`, '0123456789abcdef0123'],
     [`nntp login password=hunter2hunter2 refused`, 'hunter2hunter2'],
     ['the password is: hunter2hunter2', 'hunter2hunter2'],
+    ['pairing code 482913 accepted', '482913'],
+    ['PIN is 4829', '4829'],
     [`token in the open ${ACCESS} mid-line`, ACCESS],
     [`refresh token alone ${REFRESH}`, REFRESH],
     ['remote token shiru-AbCdEf0123456789_xyz12345 leaked', 'shiru-AbCdEf0123456789_xyz12345'],
