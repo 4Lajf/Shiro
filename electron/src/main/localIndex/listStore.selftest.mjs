@@ -293,6 +293,17 @@ try {
       assert.ok(!kept && late.sections.recommended.every((one) => hashesIn(json).includes(one.hash)), order.join())
     }
   }
+  { // an earlier and shorter one with a date does not take the place of one without, whatever was found here in between
+    const shape = (names, raw, builtAt) => ({ builtAt, sections: { recommended: [...names].map((hash) => ({ hash })), raw: [...raw].map((hash) => ({ hash })) } })
+    for (const [server, here, older] of [[['ABC', 'ABCXYZ'], ['n', 'n1234'], 'A'], [['ABCDE', ''], ['ABn', ''], 'ABC']]) {
+      const o = make()
+      o.store.keepNewer(7, 1, shape(...server))
+      o.now += 60 * MINUTE
+      o.store.keepBuilt(7, 1, shape(...here))
+      const { kept, json } = o.store.keepNewer(7, 1, shape(older, older, new Date(o.now - 300 * MINUTE).toISOString()))
+      assert.ok(kept && [...server[0]].every((hash) => JSON.parse(json).sections.recommended.some((one) => one.hash === hash)), older)
+    }
+  }
   { // with a clock that is behind, an earlier list of the server is still the earlier one
     const o = make()
     const at = (minutes) => new Date(o.now + minutes * MINUTE).toISOString()

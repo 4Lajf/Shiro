@@ -31,6 +31,9 @@ const identityOf = (release) => String(release.hash || release.key || release.li
 
 const identitiesIn = (list) => new Set(Object.values(list.sections || {}).flatMap((releases) => (Array.isArray(releases) ? releases : [])).map(identityOf))
 
+/** Those a viewer is shown: the raw section is all of them once more. */
+const shownIn = (list) => identitiesIn({ sections: { ...list.sections, raw: [] } })
+
 /**
  * One list with the releases only the other has put in: each behind the one it stands behind there, or first.
  * @param {any} list
@@ -41,7 +44,7 @@ const identitiesIn = (list) => new Set(Object.values(list.sections || {}).flatMa
  */
 function join (list, other, { isWanted = () => true, isLater = false } = {}) {
   // The raw section is all of them once more, for whoever wants to see them: being there does not put a release before the viewer.
-  const known = identitiesIn({ sections: { ...list.sections, raw: [] } })
+  const known = shownIn(list)
   const sections = { ...list.sections }
   let hasNew = false
   for (const [name, releases] of Object.entries(other.sections || {})) {
@@ -326,7 +329,9 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
       const here = foundHereIn(list)
       const builtMs = isFromHere ? Date.parse(own.builtAt) : saneDate(Date.parse(list.serverBuiltAt), Date.parse(list.serverSaidAt))
       // One the server gave no date for was built before it was brought here. What was built before that as well only takes its place when it is no shorter.
-      const isShorter = list.serverBuiltAt === NO_DATE && theirs < Date.parse(list.serverSaidAt) && countReleases(payload) < countReleases(list) - (here?.foundHere.length || 0)
+      // Counted are those that were not found here: of one that was, nobody knows whether the server had it as well.
+      const ofServer = (one) => [...shownIn(one)].filter((identity) => !here?.foundHere.includes(identity)).length
+      const isShorter = list.serverBuiltAt === NO_DATE && theirs < Date.parse(list.serverSaidAt) && ofServer(payload) < ofServer(list)
 
       const isSame = !isFromHere && !list.hasOnlyPart && theirs === Date.parse(list.serverBuiltAt) && !join(list, payload).hasNew
       if (isSame && (isWholeOfServer || !join(payload, list, { isWanted: (identity) => !here?.foundHere.includes(identity) }).hasNew)) {

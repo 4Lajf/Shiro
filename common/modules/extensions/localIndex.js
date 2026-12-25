@@ -607,7 +607,7 @@ export async function initLocalIndexBridge () {
         lastEnabled.delete(key)
         // R3/R432: when the extension that owns the embedded local index is disabled/removed, stop the server.
         const ownerKey = localIndexStatus.value?.config?.extensionKey
-        if (LOCAL_INDEX.supported && extMap[key] && ownerKey && ownerKey === key && (localIndexStatus.value?.running || localIndexStatus.value?.seedImporting)) {
+        if (LOCAL_INDEX.supported && extMap[key] && ownerKey && ownerKey === key && (localIndexStatus.value?.running || localIndexStatus.value?.seedImporting || localIndexStatus.value?.config?.enabled || localIndexStatus.value?.config?.remoteIndexUrl)) {
           stopLocalIndexAndUnwire().then(startForOthers).catch(() => {})
         }
       }

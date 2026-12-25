@@ -27,7 +27,8 @@ register(source(`const stubs = ${JSON.stringify(stubs)}; export async function r
 const make = (id) => ({ id, version: '1', settings: [{ key: 'indexUrl', type: 'text' }], setup: { localIndex: { indexSetting: 'indexUrl', defaultPort: 8787 } } })
 const extensions = { a: make('a'), a2: make('a'), b: make('b'), c: { ...make('c'), settings: [{ key: 'releaseIndexUrl', type: 'text' }], setup: { localIndex: { indexSetting: 'releaseIndexUrl', defaultPort: 8787 } } } }
 const config = { enabled: false, extensionKey: 'gone', indexSetting: 'indexUrl', port: 8787, exposeMode: 'local', sourcesUrl: '', remoteIndexUrl: PRIVATE } // as an earlier version left it
-const status = () => ({ config: { ...config }, running: config.enabled, port: 8787, localUrl: OWN, seedReady: true, seedImporting: false })
+let isPortTaken = false
+const status = () => ({ config: { ...config }, running: config.enabled && !isPortTaken, port: 8787, localUrl: OWN, seedReady: true, seedImporting: false })
 globalThis.__paired = {
   start: { remoteServer: {}, extensionsNew: { b: { enabled: true, setupDone: true, settings: {} } } },
   bridge: {
@@ -90,6 +91,17 @@ assert.equal(at('a2'), PRIVATE)
 has('', 'b', 'the other one has the index now')
 assert.deepEqual([at('b'), config.enabled], [OWN, true])
 await set({ ...settings.value.extensionsNew, a2: { ...settings.value.extensionsNew.a2, enabled: true } })
+await ensureAutoLocalIndex('a2', extensions.a2)
+has(PRIVATE, 'a2')
+
+// Switched off while the index cannot run, for another program has its port: it does not come up by itself at the next start.
+isPortTaken = true
+await set({ ...settings.value.extensionsNew, b: { ...settings.value.extensionsNew.b, enabled: false } })
+localIndexStatus.set(status())
+await set({ ...settings.value.extensionsNew, a2: { ...settings.value.extensionsNew.a2, enabled: false } })
+assert.deepEqual([at('a2'), config.remoteIndexUrl, config.enabled], [PRIVATE, '', false])
+isPortTaken = false
+await set({ ...settings.value.extensionsNew, a2: { ...settings.value.extensionsNew.a2, enabled: true }, b: { ...settings.value.extensionsNew.b, enabled: true } })
 await ensureAutoLocalIndex('a2', extensions.a2)
 has(PRIVATE, 'a2')
 

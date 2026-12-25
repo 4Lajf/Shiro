@@ -1253,7 +1253,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     let name = ''
     try { name = new URL(`http://${req?.headers?.host || 'localhost'}`).hostname.toLowerCase().replace(/\.$/, '') } catch { return true }
     const isAddress = name.startsWith('[') || /^\d+(?:\.\d+){3}$/.test(name)
-    return !isAddress && name.includes('.') && !OWN_NETWORK_NAME.test(name) && !name.endsWith('.ts.net')
+    return !isAddress && name.includes('.') && !OWN_NETWORK_NAME.test(name) && !/[a-z\d]\.ts\.net$/.test(name)
   }
 
   function requestOrigin (req) {

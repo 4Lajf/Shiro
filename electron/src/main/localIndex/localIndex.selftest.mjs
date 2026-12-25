@@ -2244,7 +2244,7 @@ await check('no answer anyone can ask for shows an address with a key in it', as
     assert.equal(await asked({ origin: 'null', 'user-agent': 'Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 Chrome/79.0.3945.79 Safari/537.36' }), 403)
     for (const [origin, status] of [['https://localhost', 200], ['http://localhost:5000', 200], ['http://localhost:5002', 200], ['http://localhost:3000', 403], ['http://127.0.0.1:5500', 403], ['http://localhost:50001', 403]]) assert.equal(await asked({ origin }), status, `another program's page: ${origin}`)
     for (const [referer, status] of [['https://evil.example/', 403], ['chrome-extension://evilid/p', 403], ['http://192.168.1.9/x', 403], ['https://localhost/', 200], ['http://192.168.1.5:8787/index.json', 200], ['', 200]]) assert.equal(await asked({ host: '192.168.1.5:8787', referer }), status, referer)
-    for (const [host, status] of [['mypc', 200], ['mypc.fritz.box:8787', 200], ['mypc.localdomain', 200], ['mypc.lan.', 200], ['mypc.tail1.ts.net', 200], ['fritz.box.evil.example', 403], ['evilts.net', 403], ['evillocal.example', 403]]) assert.equal(await asked({ host }), status, host)
+    for (const [host, status] of [['mypc', 200], ['mypc.fritz.box:8787', 200], ['mypc.localdomain', 200], ['mypc.lan.', 200], ['mypc.tail1.ts.net', 200], ['fritz.box.evil.example', 403], ['evilts.net', 403], ['.ts.net', 403], ['evillocal.example', 403]]) assert.equal(await asked({ host }), status, host)
     for (const path of ['/rank', '/rank/stream', '/requests']) assert.equal((await fetch(`${base}${path}`, { method: 'POST', headers: { origin: 'null', 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1 }) })).status, 403, path)
     for (const path of ['/index.json', '/site.json', '/sources/finder.js']) assert.equal((await fetch(`${base}${path}`, { headers: { origin: 'null' } })).status, 403, path)
     assert.equal((await fetch(`${base}/sources/finder.js`)).status, 200)
@@ -2646,7 +2646,8 @@ await check('whatever a server says, after hours without new episodes from it th
         now += HOUR
         await srv.syncDelta()
         now += HOUR / 12
-        if (isAsked) await askRankOf(base, 1000 + hour)
+        // A connection that was idle for a while can be closed at that very moment: a browser asks again then.
+        if (isAsked) await askRankOf(base, 1000 + hour).catch(() => askRankOf(base, 1000 + hour))
         sweeps++
         await srv.catchupSweep()
       }
