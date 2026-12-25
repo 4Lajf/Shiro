@@ -30,8 +30,12 @@ export const isPrivateSetting = (key, value, ofExtension) => isPrivateAddress(ke
 
 /** A name and its value apart, the way request headers are listed: ['X-Api-Key', '...'] or { name: 'X-Api-Key', value: '...' }. */
 export const isSecretPair = (value) => (Array.isArray(value)
-  ? value.length === 2 && typeof value[0] === 'string' && isSecretKey(value[0].trim()) && isSet(value[1])
-  : isSet(value.value) && [value.name, value.key, value.id, value.header].some((name) => typeof name === 'string' && isSecretKey(name.trim())))
+  ? value.length === 2 && isKeyBeside(value[0], value[1])
+  : [value.name, value.key, value.id, value.header].some((name) => isKeyBeside(name, value.value)))
+
+/** The names that make a field a key make one of the value beside them too (`isSecretField`). */
+const isKeyBeside = (name, value) => typeof name === 'string' && isSet(value) && (isSecretKey(name.trim()) ||
+  (KEY_NAME.test(name.trim()) && (typeof value === 'object' || (typeof value === 'string' && !CHOICE.test(value.trim())))))
 
 /** A key written into a text beside its name, such as a request header (`X-Api-Key: ...`). Addresses have rules of their own. @param {string} text */
 export function hasTokenInText (text) {

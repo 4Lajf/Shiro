@@ -503,6 +503,13 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
     for (const line of [`POST ${address} 500`, JSON.stringify({ at: address }), `at=${encodeURIComponent(address)}&n=1`, String(new URLSearchParams({ at: address })), `asked ${new URL(address)}`, `POST ${signedIn}`, `at=${encodeURIComponent(signedIn)}`]) assert.equal(hideTokens(line).includes(word), false, `${line} -> ${hideTokens(line)}`)
   }
   assert.ok(privateTexts({ trackers: ['udp://t.example:1337/announce?passkey=mysecretwordonly'] }).includes('mysecretwordonly'), 'of any kind of address')
+  // A name beside its value says as much as the name of a field.
+  for (const name of ['bearer', 'login', 'key', 'torboxkey', 'X-Api-Key', 'jwt']) {
+    for (const headers of [[[name, 'PLAIN-short']], [{ name, value: 'PLAIN-short' }], { list: [{ key: name, value: 'PLAIN-short' }] }]) {
+      assert.equal(JSON.stringify(withoutSecrets({ extensionsNew: { finder: { settings: { headers } } } })).includes('PLAIN'), false, `${name}: ${JSON.stringify(headers)}`)
+    }
+  }
+  for (const headers of [[['accept', 'text/plain']], [{ name: 'login', value: 'basic' }], [['sortKey', 'title']], ['hotkey', 'KeyF']]) assert.deepEqual(withoutSecrets({ extensionsNew: { finder: { settings: { headers } } } }).extensionsNew.finder.settings.headers, headers)
   // A path that is put behind the server's name and loses its "/" makes another server of it: the key stays behind.
   {
     const of = (suffix, apiKey) => ({ extensionsNew: { finder: { settings: { suffix, apiKey } } } })
