@@ -95,6 +95,29 @@ export function closeExtensionSetup () {
   extensionSetupRequest.set(null)
 }
 
+/** Every key there was since the start, and for each one that came the ones of the same extension that went in that step. */
+const seenKeys = new Set()
+/** @type {Map<string, Set<string>>} */
+const cameFor = new Map()
+let lastKeys = []
+const idOf = (key) => key.slice(key.lastIndexOf('/') + 1)
+
+/** An update that gives an extension another key moves its settings along in one step: that is how the two are told from two extensions. */
+function noteKeys (extensions) {
+  const keys = Object.keys(extensions)
+  const gone = lastKeys.filter((key) => !extensions[key])
+  for (const key of keys) {
+    if (lastKeys.includes(key)) continue
+    const before = gone.filter((one) => idOf(one) === idOf(key))
+    cameFor.set(key, new Set(before.flatMap((one) => [one, ...(cameFor.get(one) || [])])))
+  }
+  for (const key of keys) seenKeys.add(key)
+  lastKeys = keys
+}
+
+/** Whether `key` is what an update made of the extension that had the key `owner`. Of an update before this start only the id tells. */
+const isSameUpdated = (key, owner) => idOf(key) === idOf(owner) && (seenKeys.has(owner) ? !!cameFor.get(key)?.has(owner) : true)
+
 /**
  * The index on this device asks one private server, that of one extension (`config.extensionKey`), and keeps its address itself: the
  * extension then only has the address of this index. That address is a key and stays that extension's own. Whether it is the one with this
@@ -105,7 +128,7 @@ export function closeExtensionSetup () {
 function ownsPrivateServer (key, config) {
   const extensions = settings.value.extensionsNew || {}
   if (!config?.extensionKey || config.extensionKey === key) return true
-  return !extensions[config.extensionKey] && isOwnLocalIndexUrl(extensions[key]?.settings?.[config.indexSetting || 'indexUrl'], config.port || 8787)
+  return !extensions[config.extensionKey] && isSameUpdated(key, config.extensionKey) && isOwnLocalIndexUrl(extensions[key]?.settings?.[config.indexSetting || 'indexUrl'], config.port || 8787)
 }
 
 /** Whether the index is there for the private server of another extension that is on: it is left at that then. */
@@ -129,7 +152,7 @@ export function indexAddressFor (key, typed, config) {
 /** With a private server behind it the index is there for that extension alone: no other one asks it any more. @param {any} status */
 async function leaveIndexToOwner (status) {
   const { extensionKey: owner, remoteIndexUrl, port } = status?.config || {}
-  if (!remoteIndexUrl || !status.running) return
+  if (!remoteIndexUrl) return
   const available = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
   /** Each calls the setting what it likes. @type {Array<[string, string]>} */
   const others = Object.keys(settings.value.extensionsNew || {}).filter((key) => key !== owner).map((key) => /** @type {[string, string]} */ ([key, getExtensionIndexSettingKey(available[key]) || 'indexUrl']))
@@ -370,8 +393,8 @@ export async function ensureAutoLocalIndex (key, extension, { forceSeed = false 
         return val
       })
       if (wired) await extensionManager.updateExtensionSettings(key)
-      await leaveIndexToOwner(nextStatus)
     }
+    await leaveIndexToOwner(nextStatus)
     return nextStatus
   } catch (err) {
     debug('ensureAutoLocalIndex failed:', err)
@@ -592,16 +615,25 @@ export async function initLocalIndexBridge () {
       .map(([k]) => k)
   )
   let lastUsePairedRemote = shouldUsePairedRemoteIndex(settings.value)
-  /** The same when it was removed. An update that gives it another key moves its settings along in one step: then it is still there. */
-  const stopForRemoved = () => {
+  let isLeaving = false
+  /** The same when it was removed, unless an update gave it another key. */
+  const stopForRemoved = async () => {
     const config = localIndexStatus.value?.config
-    if (!config?.extensionKey || settings.value.extensionsNew?.[config.extensionKey]) return
+    if (isLeaving || !config?.extensionKey || settings.value.extensionsNew?.[config.extensionKey]) return
     if (Object.keys(settings.value.extensionsNew || {}).some((key) => ownsPrivateServer(key, config))) return
-    if (config.remoteIndexUrl) forgetServerOfRemoved().then(startForOthers).catch(() => {})
-    else if (localIndexStatus.value.running || localIndexStatus.value.seedImporting || config.enabled) stopLocalIndexAndUnwire().then(startForOthers).catch(() => {})
+    if (!config.remoteIndexUrl && !localIndexStatus.value.running && !localIndexStatus.value.seedImporting && !config.enabled) return
+    isLeaving = true
+    try {
+      if (config.remoteIndexUrl) await forgetServerOfRemoved()
+      await startForOthers() // one that asked it as well goes on with what is there
+      if (localIndexStatus.value?.config?.extensionKey === config.extensionKey && localIndexStatus.value.config.enabled) await stopLocalIndexAndUnwire()
+    } finally {
+      isLeaving = false
+    }
   }
   settings.subscribe((val) => {
     const extMap = val?.extensionsNew || {}
+    noteKeys(extMap)
     for (const key of [...lastEnabled]) {
       if (!extMap[key]?.enabled) {
         lastEnabled.delete(key)
@@ -612,7 +644,7 @@ export async function initLocalIndexBridge () {
         }
       }
     }
-    if (LOCAL_INDEX.supported) stopForRemoved()
+    if (LOCAL_INDEX.supported) stopForRemoved().catch(() => {})
     for (const [key, state] of Object.entries(extMap)) {
       if (state?.enabled && !lastEnabled.has(key)) {
         lastEnabled.add(key)
@@ -851,7 +883,7 @@ export async function applyExtensionSetup ({
   }))
   await extensionManager.updateExtensionSettings(key)
 
-  if (serverOk) await leaveIndexToOwner(nextStatus)
+  await leaveIndexToOwner(nextStatus)
   return {
     ok: serverOk && !nextStatus?.error,
     error: nextStatus?.error || null,

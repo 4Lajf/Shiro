@@ -25,12 +25,12 @@ const stubs = {
 register(source(`const stubs = ${JSON.stringify(stubs)}; export async function resolve (name, context, next) { return stubs[name] ? { shortCircuit: true, url: stubs[name] } : next(name, context) }`))
 
 const make = (id) => ({ id, version: '1', settings: [{ key: 'indexUrl', type: 'text' }], setup: { localIndex: { indexSetting: 'indexUrl', defaultPort: 8787 } } })
-const extensions = { a: make('a'), a2: make('a'), b: make('b'), c: { ...make('c'), settings: [{ key: 'releaseIndexUrl', type: 'text' }], setup: { localIndex: { indexSetting: 'releaseIndexUrl', defaultPort: 8787 } } } }
+const extensions = { a: make('a'), 'new/a': make('a'), b: make('b'), c: { ...make('c'), settings: [{ key: 'releaseIndexUrl', type: 'text' }], setup: { localIndex: { indexSetting: 'releaseIndexUrl', defaultPort: 8787 } } } }
 const config = { enabled: false, extensionKey: 'gone', indexSetting: 'indexUrl', port: 8787, exposeMode: 'local', sourcesUrl: '', remoteIndexUrl: PRIVATE } // as an earlier version left it
 let isPortTaken = false
 const status = () => ({ config: { ...config }, running: config.enabled && !isPortTaken, port: 8787, localUrl: OWN, seedReady: true, seedImporting: false })
 globalThis.__paired = {
-  start: { remoteServer: {}, extensionsNew: { b: { enabled: true, setupDone: true, settings: {} } } },
+  start: { remoteServer: {}, extensionsNew: { b: { enabled: true, setupDone: true, settings: { indexUrl: OWN } } } },
   bridge: {
     supported: true,
     getStatus: async () => status(),
@@ -80,41 +80,41 @@ await set(withoutC)
 
 // An update gives it another key.
 const { a, ...rest } = settings.value.extensionsNew
-await set({ ...rest, a2: a })
-await ensureAutoLocalIndex('a2', extensions.a2)
-has(PRIVATE, 'a2', 'it is still the same extension')
-assert.equal(at('a2'), OWN)
+await set({ ...rest, 'new/a': a })
+await ensureAutoLocalIndex('new/a', extensions['new/a'])
+has(PRIVATE, 'new/a', 'it is still the same extension')
+assert.equal(at('new/a'), OWN)
 
 // Switched off it has its address itself, and on again it stands behind the index.
-await set({ ...settings.value.extensionsNew, a2: { ...settings.value.extensionsNew.a2, enabled: false } })
-assert.equal(at('a2'), PRIVATE)
+await set({ ...settings.value.extensionsNew, 'new/a': { ...settings.value.extensionsNew['new/a'], enabled: false } })
+assert.equal(at('new/a'), PRIVATE)
 has('', 'b', 'the other one has the index now')
 assert.deepEqual([at('b'), config.enabled], [OWN, true])
-await set({ ...settings.value.extensionsNew, a2: { ...settings.value.extensionsNew.a2, enabled: true } })
-await ensureAutoLocalIndex('a2', extensions.a2)
-has(PRIVATE, 'a2')
+await set({ ...settings.value.extensionsNew, 'new/a': { ...settings.value.extensionsNew['new/a'], enabled: true } })
+await ensureAutoLocalIndex('new/a', extensions['new/a'])
+has(PRIVATE, 'new/a')
 
 // Switched off while the index cannot run, for another program has its port: it does not come up by itself at the next start.
 isPortTaken = true
 await set({ ...settings.value.extensionsNew, b: { ...settings.value.extensionsNew.b, enabled: false } })
 localIndexStatus.set(status())
-await set({ ...settings.value.extensionsNew, a2: { ...settings.value.extensionsNew.a2, enabled: false } })
-assert.deepEqual([at('a2'), config.remoteIndexUrl, config.enabled], [PRIVATE, '', false])
+await set({ ...settings.value.extensionsNew, 'new/a': { ...settings.value.extensionsNew['new/a'], enabled: false } })
+assert.deepEqual([at('new/a'), config.remoteIndexUrl, config.enabled], [PRIVATE, '', false])
 isPortTaken = false
-await set({ ...settings.value.extensionsNew, a2: { ...settings.value.extensionsNew.a2, enabled: true }, b: { ...settings.value.extensionsNew.b, enabled: true } })
-await ensureAutoLocalIndex('a2', extensions.a2)
-has(PRIVATE, 'a2')
+await set({ ...settings.value.extensionsNew, 'new/a': { ...settings.value.extensionsNew['new/a'], enabled: true }, b: { ...settings.value.extensionsNew.b, enabled: true } })
+await ensureAutoLocalIndex('new/a', extensions['new/a'])
+has(PRIVATE, 'new/a')
 
 // The viewer sets up the other one with a server as well: only one can stand behind the index, the first keeps its address.
 await applyExtensionSetup({ key: 'b', extension: extensions.b, fieldValues: { indexUrl: 'https://other.example/key' }, enableLocalIndex: true })
 has('https://other.example/key', 'b')
-assert.equal(at('a2'), PRIVATE)
+assert.equal(at('new/a'), PRIVATE)
 
 // Removed, nothing of it is left, and the first has the index again.
 const { b, ...left } = settings.value.extensionsNew
 await set(left)
-has(PRIVATE, 'a2')
-assert.equal(at('a2'), OWN)
+has(PRIVATE, 'new/a')
+assert.equal(at('new/a'), OWN)
 assert.equal(JSON.stringify([config, localIndexStatus.value]).includes('other.example'), false)
 
 await set({})
@@ -127,6 +127,46 @@ localIndexStatus.set(status())
 assert.equal(config.enabled, true)
 await set({})
 assert.equal(config.enabled, false)
+
+isPortTaken = false
+
+// Removed while another one still has the address of the index in its settings, switched off or on: that one is no heir.
+for (const enabled of [false, true]) {
+  await set({ a: { enabled: true, setupDone: true, settings: { indexUrl: PRIVATE } } })
+  await ensureAutoLocalIndex('a', extensions.a)
+  has(PRIVATE, 'a')
+  const other = enabled ? 'new/a' : 'b' // of the same name even, from another source
+  await set({ ...settings.value.extensionsNew, [other]: { enabled, setupDone: true, settings: { indexUrl: OWN } } })
+  const { a: gone, ...stay } = settings.value.extensionsNew
+  assert.equal(indexAddressFor(other, OWN, { ...config }), '')
+  await set({ ...stay, [other]: { ...stay[other], settings: { indexUrl: OWN } } })
+  assert.deepEqual([config.remoteIndexUrl, config.enabled, indexAddressFor(other, OWN, { ...config, extensionKey: 'a', remoteIndexUrl: PRIVATE })], ['', enabled, ''])
+  await set({})
+}
+
+// While another program has the port, no other one is left with the address of the index either.
+isPortTaken = true
+await set({ a: { enabled: true, setupDone: true, settings: { indexUrl: PRIVATE } }, b: { enabled: false, setupDone: true, settings: { indexUrl: OWN } } })
+await ensureAutoLocalIndex('a', extensions.a)
+assert.deepEqual([config.remoteIndexUrl, at('b')], [PRIVATE, ''])
+await set({})
+isPortTaken = false
+
+// Two that ask the same index without a private server: when the one it was started for goes, the other goes on with what is there.
+await set({ a: { enabled: true, setupDone: true, settings: {} } })
+await ensureAutoLocalIndex('a', extensions.a)
+await set({ ...settings.value.extensionsNew, b: { enabled: true, setupDone: true, settings: { indexUrl: OWN } } })
+await ensureAutoLocalIndex('a', extensions.a)
+has('', 'a')
+let purges = 0
+const { configure } = globalThis.__paired.bridge
+globalThis.__paired.bridge.configure = (next) => { if (next.purgeSeed) purges++; return configure(next) }
+const { a: first, ...second } = settings.value.extensionsNew
+await set(second)
+has('', 'b')
+assert.deepEqual([config.enabled, purges, at('b')], [true, 0, OWN], 'its list is not thrown away and fetched again')
+await set({})
+assert.deepEqual([config.enabled, purges], [false, 1])
 
 console.log('localIndexOwner selftest passed')
 process.exit(0)
