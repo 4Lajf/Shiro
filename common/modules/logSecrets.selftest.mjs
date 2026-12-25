@@ -104,6 +104,8 @@ ok('a key said in a sentence is hidden, and what is said about one stays', () =>
   for (const line of ['Password is hunter2secret', 'password was hunter2secret.', 'password is "hunter2secret"', 'token is hunter2secret', 'apiKey is \'hunter2secret\'', 'the passkey is hunter2secret, sent']) assert.equal(hideTokens(line).includes('hunter2'), false, line)
   assert.equal(hideTokens('password is "only words"'), 'password is "(hidden)"')
   for (const line of ['password "hunter2secret" rejected', 'the api_key \'hunter2secret\' is old']) assert.equal(hideTokens(line).includes('hunter2'), false, line)
+  for (const line of [`headers.set('X-Api-Key', 'hunter2secret')`, 'localStorage.setItem("token", "hunter2secret")', `setApiKey('hunter2secret')`]) assert.equal(hideTokens(line).includes('hunter2'), false, line)
+  assert.equal(hideTokens(`t('title', 'hunter2secret')`), `t('title', 'hunter2secret')`)
   for (const line of ['token "auth" missing', 'password is wrong', 'token is expired', 'The API key is required for this source', 'token was rejected (401)', 'password is not set, code 40012']) assert.equal(hideTokens(line), line)
 })
 
