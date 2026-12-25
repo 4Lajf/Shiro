@@ -163,7 +163,7 @@ export function keysIn (value, extraSecretKeys, extKey) {
   if (typeof value === 'string') return scrubUrlText(value, '') === value ? [] : [value]
   if (Array.isArray(value)) return value.flatMap((entry) => keysIn(entry, extraSecretKeys, extKey))
   if (!isPlainObject(value)) return []
-  return Object.entries(value).flatMap(([key, entry]) => (isSecretField(key, value, extraSecretKeys, extKey) || isPrivateSetting(key, entry, isGuessed(key, extraSecretKeys, extKey))
+  return Object.entries(value).flatMap(([key, entry]) => isPrivateName(key) ? [key] : (isSecretField(key, value, extraSecretKeys, extKey) || isPrivateSetting(key, entry, isGuessed(key, extraSecretKeys, extKey))
     ? (isSet(entry) && !isPlainWord(key, entry, extraSecretKeys, extKey) ? [`${key}: ${JSON.stringify(entry)}`] : [])
     : keysIn(entry, extraSecretKeys, extKey)))
 }

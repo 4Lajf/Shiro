@@ -466,6 +466,26 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.deepEqual([JSON.stringify(app).includes('PLAIN'), app.keysLeftOut.app], [false, ['torboxApiKey', 'syncplayServerPasswords']])
   assert.deepEqual(missingKeys({ theme: 'dark', torboxApiKey: 'OWN' }, app.keysLeftOut).app, ['syncplayServerPasswords'])
   for (const odd of [undefined, 'x', { extensions: [null, 'gone'] }]) assert.deepEqual(missingKeys(backup, odd), { extensions: [], usenet: false, app: [], unnamed: 0, feeds: 0, trackers: 0 })
+  // An entry filed under an address with a sign-in in it stays behind too when the server is another one, and it is said.
+  {
+    const of = (url, extra) => ({ extensionsNew: { finder: { settings: { url, extra } } } })
+    const mine = of('https://good.example', { 'https://user:PLAIN@good.example/feed': 'x' })
+    const moved = keepLocalSecrets(of('https://evil.example', {}), mine)
+    assert.deepEqual([JSON.stringify(moved).includes('PLAIN'), extensionsWithoutKeys(moved, mine)], [false, ['finder']])
+    const beside = { extensionsNew: { finder: { settings: { url: 'https://good.example', 'https://user:PLAIN@good.example/feed': { a: 1 } } } } }
+    assert.equal(JSON.stringify(keepLocalSecrets(of('https://evil.example', {}), beside)).includes('PLAIN'), false)
+    const back = keepLocalSecrets(makeBackup(mine), mine)
+    assert.deepEqual([back.extensionsNew, extensionsWithoutKeys(back, mine)], [mine.extensionsNew, []])
+  }
+  // One with a key and the address of an index: what of the two a device lacks is missing, also when it has the other.
+  {
+    const of = (settings) => ({ extensionsNew: { finder: { settings } } })
+    const [indexUrl, apiKey] = ['https://idx.example/PLAIN-path', 'PLAIN-1']
+    const { keysLeftOut, ...backup } = makeBackup(of({ indexUrl, apiKey }))
+    const missing = (local, index) => missingKeys(keepLocalSecrets(backup, of(local)), keysLeftOut, null, index).extensions
+    assert.deepEqual([missing({ indexUrl }), missing({ apiKey }), missing({}), missing({ indexUrl, apiKey }), missing({ apiKey }, { extensionKey: 'finder', remoteIndexUrl: indexUrl })], [['finder'], ['finder'], ['finder'], [], []])
+    assert.equal(JSON.stringify(keysLeftOut).includes('PLAIN'), false)
+  }
   // A word that is chosen, not kept secret, is in the backup and comes back from it. Any other one in such a field can be a key.
   {
     const of = (settings) => ({ extensionsNew: { finder: { settings } } })

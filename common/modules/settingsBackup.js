@@ -38,11 +38,12 @@ export function makeBackup (settings, extraSecretKeys = null, index = null) {
   if (!isPlainObject(settings)) return {}
   const carried = withoutOwnIndex(settings)
   const backup = withoutSecrets(carried, extraSecretKeys)
+  const besideIndex = (name, entry) => keysIn(Object.fromEntries(Object.entries(entry.settings).filter(([key, value]) => !isIndexAddress(key, value))), extraSecretKeys, name)
   const withKeys = Object.entries(carried.extensionsNew || {}).filter(([name, entry]) => Object.hasOwn(backup.extensionsNew, name) && keysIn(entry?.settings, extraSecretKeys, name).length)
   // Where the address of the index is all there is, a device can have that behind an index of its own.
   const behind = index?.remoteIndexUrl && Object.hasOwn(backup.extensionsNew || {}, index.extensionKey)
     ? index.extensionKey
-    : withKeys.find(([name, { settings }]) => !keysIn(Object.fromEntries(Object.entries(settings).filter(([key, value]) => !isIndexAddress(key, value))), extraSecretKeys, name).length)?.[0]
+    : withKeys.find(([name, entry]) => !besideIndex(name, entry).length)?.[0]
   const extensions = withKeys.map(([name]) => name).filter((name) => name !== behind || index?.remoteIndexUrl)
   for (const key of DEVICE_LOCAL_SETTINGS_KEYS) delete backup[key]
   const keysLeftOut = { extensions, usenet: keysIn(settings?.seasonal?.usenet, null, null).length > 0, app: Object.keys(settings || {}).filter((key) => isSecretKey(key) && isSet(settings[key])) }
@@ -50,6 +51,9 @@ export function makeBackup (settings, extraSecretKeys = null, index = null) {
   const unnamed = Object.keys(settings.extensionsNew || {}).filter((name) => isLeftOut(name, ['extensionsNew'])).length
   if (unnamed) keysLeftOut.unnamed = unnamed
   if (behind) keysLeftOut.index = behind
+  // Those with both: one of the two on another device says nothing of the other.
+  const withBoth = withKeys.filter(([name, entry]) => name !== behind && besideIndex(name, entry).length && Object.entries(entry.settings).some(([key, value]) => isIndexAddress(key, value))).map(([name]) => name)
+  if (withBoth.length) keysLeftOut.withBoth = withBoth
   // Feeds and trackers stay, but for the keys in their query: as they stand in the backup, so that one without its key is known again.
   const [feeds, trackers] = [settings.rssFeedsNew, settings.trackers].map((list) => [...ownKeyedTexts(list).keys()])
   if (feeds.length) keysLeftOut.feeds = feeds
@@ -67,15 +71,18 @@ export function makeBackup (settings, extraSecretKeys = null, index = null) {
 export function missingKeys (merged, keysLeftOut, extraSecretKeys = null, index = null) {
   const foreign = withoutOwnIndex(merged) // the index of this very device is no key
   // One that had keys beside the address of its index lacks them also where that address is.
-  const keysOf = (name) => {
+  const withBoth = Array.isArray(keysLeftOut?.withBoth) ? keysLeftOut.withBoth : []
+  const hasIndex = (name) => (index?.remoteIndexUrl && (index.extensionKey ?? name) === name) || Object.entries(foreign.extensionsNew[name]?.settings || {}).some(([key, value]) => isIndexAddress(key, value))
+  const hasKeys = (name) => {
     const entries = Object.entries(foreign.extensionsNew[name]?.settings || {})
-    return keysIn(Object.fromEntries(name === keysLeftOut?.index ? entries.filter(([key, value]) => !isIndexAddress(key, value)) : entries), extraSecretKeys, name)
+    const isBoth = withBoth.includes(name)
+    return keysIn(Object.fromEntries(isBoth || name === keysLeftOut?.index ? entries.filter(([key, value]) => !isIndexAddress(key, value)) : entries), extraSecretKeys, name).length > 0 && (!isBoth || hasIndex(name))
   }
   const names = Array.isArray(keysLeftOut?.extensions) ? keysLeftOut.extensions.filter((name) => typeof name === 'string') : []
   return {
     extensions: [...new Set([
-      ...names.filter((name) => Object.hasOwn(merged?.extensionsNew || {}, name) && !keysOf(name).length),
-      ...(typeof keysLeftOut?.index === 'string' && !(index?.remoteIndexUrl && (index.extensionKey ?? keysLeftOut.index) === keysLeftOut.index) && Object.hasOwn(merged?.extensionsNew || {}, keysLeftOut.index) && !Object.entries(foreign.extensionsNew[keysLeftOut.index]?.settings || {}).some(([key, value]) => isIndexAddress(key, value)) ? [keysLeftOut.index] : [])
+      ...names.filter((name) => Object.hasOwn(merged?.extensionsNew || {}, name) && !hasKeys(name)),
+      ...(typeof keysLeftOut?.index === 'string' && Object.hasOwn(merged?.extensionsNew || {}, keysLeftOut.index) && !hasIndex(keysLeftOut.index) ? [keysLeftOut.index] : [])
     ])],
     unnamed: Math.max(0, (Number(keysLeftOut?.unnamed) || 0) - Object.keys(merged?.extensionsNew || {}).filter((name) => isLeftOut(name, ['extensionsNew'])).length),
     usenet: keysLeftOut?.usenet === true && !keysIn(merged?.seasonal?.usenet, null, null).length,
@@ -140,7 +147,7 @@ function keepOwnAddresses (out, local, extraSecretKeys, path, withServerMoved) {
   // With another server beside it a private address stays behind, like the keys.
   const moved = withServerMoved || containerAddressChanged(out, local, extraSecretKeys, path, (key) => !Object.hasOwn(out, key) || isBuiltIn(key))
   for (const [key, entry] of Object.entries(local)) {
-    if (!isSet(entry) || isSecretField(key, local, extraSecretKeys, extKey) || !isAddressSetting(key, entry)) continue
+    if (!isSet(entry) || isLeftOut(key, path) || isSecretField(key, local, extraSecretKeys, extKey) || !isAddressSetting(key, entry)) continue
     if (moved && isPrivate(key, entry)) continue
     if (!Object.hasOwn(out, key) || isBuiltIn(key)) out[key] = moved ? withoutKeys(entry, extraSecretKeys, [...path, key]) : structuredClone(entry)
   }
@@ -154,6 +161,7 @@ function containerAddressChanged (out, local, extraSecretKeys, path, isKept = ()
   for (const key of Object.keys(both)) {
     const [here, there] = [own(local, key), own(out, key)]
     if (isSecretField(key, both, extraSecretKeys, extKey) || isKept(key)) continue
+    if (!Object.hasOwn(out, key) && isLeftOut(key, path)) continue // a backup never has it
     if (extKey && Object.hasOwn(local, key) !== Object.hasOwn(out, key) && namesServer(key)) return true
     if (extKey && !isAddressName(key) && isPlainObject(here) && isPlainObject(there)) {
       if (containerAddressChanged(there, here, extraSecretKeys, [...path, key])) return true
@@ -240,7 +248,7 @@ function restore (out, local, extraSecretKeys = null, path = [], withServerMoved
   for (const [key, entry] of Object.entries(local)) {
     if (key === '__proto__') continue // no setting, see copy
     if (isLeftOut(key, path)) {
-      if (!Object.hasOwn(out, key)) out[key] = structuredClone(entry)
+      if (!Object.hasOwn(out, key) && !(extKey && addrChanged)) out[key] = structuredClone(entry)
     } else if (!isExtensionList(path) && isSecretField(key, local, extraSecretKeys, extKey)) {
       if (!addrChanged || (!extKey && HAS_OWN_SERVER.has(key))) out[key] = structuredClone(entry)
     } else if (isPrivateSetting(key, entry, isGuessed(key, extraSecretKeys, extKey))) {
