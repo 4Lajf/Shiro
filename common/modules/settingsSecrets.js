@@ -45,6 +45,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
   const addAll = (value) => {
     if (typeof value === 'string' || typeof value === 'number') {
       add(String(value).trim())
+      for (const one of passwordsIn(String(value))) add(one)
       if (isAddress(value)) { // it can be asked for with something else behind it
         addAddress(value)
         for (const one of [...oddKeys(value, true), ...queryKeys(value)]) add(one)

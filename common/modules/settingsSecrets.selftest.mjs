@@ -41,6 +41,9 @@ assert.equal(shown.torrentPathNew, 'D:/Anime')
 assert.equal(hideSecrets({ seasonal: DEFAULT_SEASONAL }).seasonal.usenet.amenzbApiKey, '')
 assert.deepEqual(hideSecrets({ syncplayServerPasswords: {} }).syncplayServerPasswords, {})
 
+// The password of an address in a field that is a secret by name is known by itself as well.
+assert.ok(privateTexts({ extensionsNew: { ext: { settings: { apiKey: 'https://alice:mywordpass@my.example/path' } } } }).includes('mywordpass'))
+
 // A backup: the secrets are left out, and nothing else is.
 const backup = withoutSecrets(local)
 for (const secret of secrets) assert.equal(JSON.stringify(backup).includes(secret), false, secret)
