@@ -3,10 +3,10 @@
  * closing): a TV offers none until it knows.
  * @template {{ supported?: boolean }} T
  * @param {() => Promise<T>} list
- * @param {number} [waitMs]
+ * @param {{ waitMs?: number, signal?: AbortSignal }} [o] `signal`: nobody waits for the answer any more
  * @returns {Promise<T | null>}
  */
-export async function askForFilters (list, waitMs = 2000) {
+export async function askForFilters (list, { waitMs = 2000, signal } = {}) {
   const ask = async () => {
     try {
       const answer = await list()
@@ -16,8 +16,9 @@ export async function askForFilters (list, waitMs = 2000) {
   // A player that is still busy with a film can need a while.
   for (const times of [1, 4, 10]) {
     const answer = await ask()
+    if (signal?.aborted) return null
     if (answer) return answer
     await new Promise((resolve) => setTimeout(resolve, waitMs * times))
   }
-  return ask()
+  return signal?.aborted ? null : ask()
 }

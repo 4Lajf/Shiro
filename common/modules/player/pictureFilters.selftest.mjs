@@ -6,8 +6,17 @@ const none = { ok: false, supported: false }
 const closing = { ok: false, error: 'Player shutting down' }
 for (const [answers, asked, answer] of [[[filters], 1, filters], [[none], 1, none], [[null, filters], 2, filters], [[closing, filters], 2, filters], [[null, closing, null, filters], 4, filters], [[null, null], 4, null], [[closing, closing], 4, null]]) {
   let count = 0
-  assert.equal(await askForFilters(async () => { const one = answers[count++]; if (!one) throw new Error('busy'); return one }, 1), answer)
+  assert.equal(await askForFilters(async () => { const one = answers[count++]; if (!one) throw new Error('busy'); return one }, { waitMs: 1 }), answer)
   assert.equal(count, asked)
+}
+
+// Nobody waits any more: it is not asked again, and an answer that still comes is of no use.
+for (const late of [closing, filters]) {
+  const left = new AbortController()
+  let count = 0
+  assert.equal(await askForFilters(async () => { count++; left.abort(); return late }, { waitMs: 1, signal: left.signal }), null)
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.equal(count, 1)
 }
 
 console.log('pictureFilters selftest passed')

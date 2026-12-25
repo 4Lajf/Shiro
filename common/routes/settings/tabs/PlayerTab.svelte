@@ -239,8 +239,13 @@
   $: previewSubPos = Math.max(0, Math.min(100, Math.round(Number(settings.subtitlePos ?? 100))))
   $: previewSubBottomPct = Math.max(4, Math.min(82, (100 - previewSubPos) * 0.78 + 6))
 
+  /** @type {AbortController | null} */
+  let filtersAsked = null
+  onDestroy(() => filtersAsked?.abort())
   async function refreshShaderInventory () {
-    const res = await askForFilters(MPV.listShaders)
+    filtersAsked?.abort()
+    filtersAsked = new AbortController()
+    const res = await askForFilters(MPV.listShaders, { signal: filtersAsked.signal })
     if (!res || typeof res !== 'object') return
     pictureFiltersSupported = res.supported === true
     shaderInventory = {
