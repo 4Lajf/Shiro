@@ -100,6 +100,12 @@ ok('the hook cleans the texts of one log message and keeps its other parts', () 
   assert.ok(!JSON.stringify(msg2.data[1]).includes(ACCESS))
 })
 
+ok('a key said in a sentence is hidden, and what is said about one stays', () => {
+  for (const line of ['Password is hunter2secret', 'password was hunter2secret.', 'password is "hunter2secret"', 'token is hunter2secret', 'apiKey is \'hunter2secret\'', 'the passkey is hunter2secret, sent']) assert.equal(hideTokens(line).includes('hunter2'), false, line)
+  assert.equal(hideTokens('password is "only words"'), 'password is "(hidden)"')
+  for (const line of ['password is wrong', 'token is expired', 'The API key is required for this source', 'token was rejected (401)', 'password is not set, code 40012']) assert.equal(hideTokens(line), line)
+})
+
 // The app's log library itself (its Node build), with the hook attached the way electron/src/main/debugger.js attaches it.
 ok('with the hook on the real log library, a line that prints a token is written without it', () => {
   const require = createRequire(new URL('../../electron/package.json', import.meta.url))

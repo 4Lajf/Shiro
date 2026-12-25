@@ -133,6 +133,13 @@ export const RULES = [
     needed: PASSWORDS,
     example: 'password: a, PLAIN'
   },
+  // Said in a sentence: in quotes any value, else one with a digit in it. ("password is wrong", "token is expired")
+  {
+    name: 'name is value',
+    find: new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]{1,8}(?:is|was)[^\\S\\r\\n]{1,8})(?:(\\\\{0,16}["'\`])(?!\\(hidden\\))[^"'\`\\\\\\r\\n]+|(?=[^\\s\\d]{0,64}\\d)[^\\s"'\`]{6,})`, 'gi'),
+    put: `$1$2${HIDDEN}`,
+    example: 'Password is PLAIN-1'
+  },
   // The address of a search index: any path of it can be the key (see isPrivateAddress).
   {
     name: 'search index address',
