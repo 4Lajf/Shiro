@@ -18,7 +18,7 @@ const READY_WITHIN_MS = 30_000
 export async function checkAndroidNodeBundle (dir) {
   // One written out in the code is read by this Node before anything can be put in its way, and it may stand in what came with a package.
   for (const file of fs.readdirSync(dir).filter((name) => name.endsWith('.js'))) {
-    const [found] = /(?<![\\\w])\\[pP]\{[\w=]{1,40}\}/.exec(fs.readFileSync(path.join(dir, file), 'utf8').replace(/^\s*(?:\/\/|\*).*$/gm, '').replace(/\\\\/g, '__')) || []
+    const [found] = /\\[pP]\{[\w=]{1,40}\}/.exec(fs.readFileSync(path.join(dir, file), 'utf8').replace(/^\s*(?:\/\/|\*).*$/gm, '').replace(/\\\\/g, '__')) || []
     if (found) return `${file} has ${found} in a pattern`
   }
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-android-node-'))
