@@ -159,8 +159,8 @@ export function copy (value, onSecret, onText, extraSecretKeys = null, showName 
   return out
 }
 
-/** Whether a field that only may hold a key by its name has a word in it that is none: `titleKey: 'romaji'`, `auth_mode: 'none'`. */
-export const isPlainWord = (key, value, extraSecretKeys, extKey) => !!extKey && !isSecretKey(key) && !saidOf(key, extraSecretKeys, extKey) && /^(?:[a-z]{1,11}|\d{3,4}p)$/i.test(String(value).trim())
+/** Whether a field that only may hold a key by its name has a word in it that is none: `titleKey: 'romaji'`, `authMode: 'oauth2'`, `keyLanguage: 'pt-BR'`. */
+export const isPlainWord = (key, value, extraSecretKeys, extKey) => !!extKey && !isSecretKey(key) && !saidOf(key, extraSecretKeys, extKey) && /^(?:[a-z]{1,11}|\d{3,4}p|oauth[12]?|[a-z]{2,3}[-_][a-z]{2,4})$/i.test(String(value).trim())
 
 /** Every key in some settings, however deep: secret fields, what is private as a whole and addresses with a key in them. */
 export function keysIn (value, extraSecretKeys, extKey) {

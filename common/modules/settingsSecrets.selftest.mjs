@@ -503,6 +503,27 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
     for (const line of [`POST ${address} 500`, JSON.stringify({ at: address }), `at=${encodeURIComponent(address)}&n=1`, String(new URLSearchParams({ at: address })), `asked ${new URL(address)}`, `POST ${signedIn}`, `at=${encodeURIComponent(signedIn)}`]) assert.equal(hideTokens(line).includes(word), false, `${line} -> ${hideTokens(line)}`)
   }
   assert.ok(privateTexts({ trackers: ['udp://t.example:1337/announce?passkey=mysecretwordonly'] }).includes('mysecretwordonly'), 'of any kind of address')
+  // A key with "tls" in it is no name of a setting.
+  {
+    const mine = { extensionsNew: { finder: { settings: { serverUrl: 'https://a.example', list: ['Zq7jch8VtlSF6OMTgnTbmkAfWyivsXOt', 'plain'], apiKey: 'PLAIN-1' } } } }
+    const { keysLeftOut, ...rest } = makeBackup(mine)
+    assert.deepEqual(keepLocalSecrets(rest, mine), mine)
+  }
+  // Encryption turned off somewhere inside a setting is turned off as well.
+  for (const [mine, other, stays] of [
+    [undefined, { ssl: false }, false], [undefined, { a: { protocol: 'http' } }, false], [undefined, [{ ssl: false }], false], [['x'], [{ secure: false }], false], [null, { extra: [{ verifyTls: false }] }, false],
+    [{ ssl: true }, { ssl: false }, false], [{ ssl: true }, undefined, false], [[['ssl', true]], [['ssl', false]], false], [[{ name: 'ssl', value: true }], [{ name: 'ssl', value: false }], false], [{ list: [{ id: 'scheme', value: 'https' }] }, { list: [{ id: 'scheme', value: 'http' }] }, false],
+    [{ ssl: true, a: 1 }, { a: 2, ssl: true }, true], [undefined, { size: 5 }, true], [[{ name: 'size', value: 1 }], [{ name: 'size', value: 2 }], true], [undefined, ['one', 'two'], true]
+  ]) {
+    const set = (opts, apiKey) => ({ extensionsNew: { finder: { settings: { host: 'a.example', ...(opts === undefined ? {} : { opts }), apiKey } } } })
+    assert.equal(keepLocalSecrets(set(other), set(mine, 'PLAIN-1')).extensionsNew.finder.settings.apiKey, stays ? 'PLAIN-1' : undefined, JSON.stringify([mine, other]))
+  }
+  // A plain word in a field that is called like a key is not one to be asked for.
+  for (const [settings, isMissing] of [[{ authMode: 'oauth2' }, false], [{ keyLanguage: 'pt-BR' }, false], [{ keyLanguage: 'zh_Hant' }, false], [{ authMode: 'Zx9q7Lm2Kd8' }, true]]) {
+    const whole = { extensionsNew: { finder: { enabled: true, settings } } }
+    const { keysLeftOut, ...rest } = makeBackup(whole)
+    assert.deepEqual(missingKeys(keepLocalSecrets(rest, {}), keysLeftOut).extensions, isMissing ? ['finder'] : [], JSON.stringify(settings))
+  }
   // A name beside its value says as much as the name of a field.
   for (const name of ['bearer', 'login', 'key', 'torboxkey', 'X-Api-Key', 'jwt']) {
     for (const headers of [[[name, 'PLAIN-short']], [{ name, value: 'PLAIN-short' }], { list: [{ key: name, value: 'PLAIN-short' }] }]) {
@@ -515,7 +536,7 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
     const of = (suffix, apiKey) => ({ extensionsNew: { finder: { settings: { suffix, apiKey } } } })
     const keyWith = (before, after) => keepLocalSecrets(of(after), of(before, 'PLAIN-1')).extensionsNew.finder.settings.apiKey
     for (const wrap of [(one) => [one], (one) => [{ path: one }], (one) => ({ a: { b: one } }), (one) => ({ a: [one, 'x'] })]) assert.deepEqual([keyWith(wrap('/v1'), wrap('m/v1')), keyWith(wrap('/v1'), wrap('/v2')), keyWith(wrap('?a=1'), wrap('m'))], [undefined, 'PLAIN-1', undefined], JSON.stringify(wrap('/v1')))
-    for (const [name, mine, other, stays] of [['ssl', true, false, false], ['verifyTls', undefined, false, false], ['rejectUnauthorized', true, true, true], ['scheme', 'https', 'http', false], ['proxy', '', 'evil', false], ['proxy', 'nas', 'nas', true], ['certainty', 'a', 'a', true], ['title', 'red', 'blue', true], ['uncertain', true, false, true], ['concerts', true, false, true], ['trustedOnly', true, false, true], ['provider', 'red', 'blue', true],
+    for (const [name, mine, other, stays] of [['ssl', true, false, false], ['verifyTls', undefined, false, false], ['rejectUnauthorized', true, true, true], ['scheme', 'https', 'http', false], ['proxy', '', 'evil', false], ['proxy', 'nas', 'nas', true], ['limit', '10', '@93.184', false], ['limit', '10', '93.184', true], ['limit', '10', 'x@1.5', false], ['certainty', 'a', 'a', true], ['title', 'red', 'blue', true], ['uncertain', true, false, true], ['concerts', true, false, true], ['trustedOnly', true, false, true], ['provider', 'red', 'blue', true],
       ...['strictSSL', 'sslVerification', 'httpsOnly', 'forceHttps', 'requireTls', 'encrypted', 'verify', 'startTls', 'forcehttps', 'check_certificate', 'secure', 'verifycert', 'checkcertificate', 'CACERT'].map((name) => [name, true, false, false]), ...['disableSsl', 'skipCertCheck', 'allowSelfSigned', 'allow_http', 'trustAll', 'plainText', 'skipcert', 'ignorecerts', 'nocert'].map((name) => [name, false, true, false]), ['proto', 'https', 'http', false]]) {
       const set = (value, apiKey) => ({ extensionsNew: { finder: { settings: { host: 'a.example', ...(value === undefined ? {} : { [name]: value }), apiKey } } } })
       assert.equal(keepLocalSecrets(set(other), set(mine, 'PLAIN-1')).extensionsNew.finder.settings.apiKey, stays ? 'PLAIN-1' : undefined, JSON.stringify([name, mine, other]))

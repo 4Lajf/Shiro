@@ -68,10 +68,12 @@ function isVersion (word, besideNumbers) {
 export function namesServer (text, other) {
   const besideNumbers = typeof other === 'number' || (typeof other === 'string' && /(?<![\w.])\d+(?:\.\d+)?x?(?![\w.])/.test(other))
   const isPlain = (word) => PLAIN_WORD.test(word) || isVersion(word, besideNumbers)
+  // Put behind an address, "@" makes a sign-in of what stood there and a server of what follows, also of a number.
+  const isPlainPart = (word) => (word.includes('@') ? (part) => PLAIN_WORD.test(part) || isVersion(part, false) : isPlain)
   // As `fetch` reads it: other ways to write a letter, digit or dot are the plain one, line breaks and tabs do not count.
   const read = text.normalize('NFKC')
   return [read, read.replace(/[\t\r\n]/g, '')].some((one) => one.split(/[\s,;|]+/)
-    .some((word) => !isPlain(word) && !word.split(/[[\](){}"'*!<>=?&#~$^@]+/).every(isPlain)))
+    .some((word) => !isPlain(word) && !word.split(/[[\](){}"'*!<>=?&#~$^@]+/).every(isPlainPart(word))))
 }
 
 const numberIn = (value) => (typeof value === 'number' ? value : typeof value === 'string' && /^\s*\d+(?:\.\d+)?\s*$/.test(value.normalize('NFKC')) ? Number(value.normalize('NFKC')) : NaN)

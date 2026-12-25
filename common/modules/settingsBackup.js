@@ -157,6 +157,29 @@ function keepOwnAddresses (out, local, extraSecretKeys, path, withServerMoved) {
   }
 }
 
+/**
+ * What a setting says of how safely a server is spoken to, however deep in it: `{ opts: { ssl: false } }`, `[{ name: 'ssl', value: false }]`,
+ * `[['ssl', false]]`. As one text, to be compared.
+ * @param {string} name @param {unknown} value
+ * @returns {string}
+ */
+function safetyIn (name, value) {
+  const found = []
+  const look = (name, value) => {
+    if (typeof name === 'string' && isSafetyName(name.trim())) {
+      if (value !== undefined && !(name.trim() === 'tls' && value === true)) found.push(`${name.trim()}: ${JSON.stringify(value)}`)
+    } else if (Array.isArray(value)) {
+      if (value.length === 2 && typeof value[0] === 'string') look(value[0], value[1])
+      else for (const one of value) look('', one)
+    } else if (isPlainObject(value)) {
+      for (const said of [value.name, value.key, value.id, value.header]) if (typeof said === 'string' && isSafetyName(said.trim())) look(said, value.value)
+      for (const [key, one] of Object.entries(value)) look(key, one)
+    }
+  }
+  look(name, value)
+  return found.sort().join('\n')
+}
+
 /** @param {(key: string) => boolean} [isKept] fields that are no change, whatever they hold */
 function containerAddressChanged (out, local, extraSecretKeys, path, isKept = () => false) {
   const extKey = extensionAt(path)
@@ -167,6 +190,9 @@ function containerAddressChanged (out, local, extraSecretKeys, path, isKept = ()
     if (isSecretField(key, both, extraSecretKeys, extKey) || isKept(key)) continue
     if (!Object.hasOwn(out, key) && isLeftOut(key, path)) continue // a backup never has it
     if (extKey && Object.hasOwn(local, key) !== Object.hasOwn(out, key) && namesServer(key)) return true
+    const plain = (value) => (value && typeof value === 'object' ? withoutKeys(value, extraSecretKeys, [...path, key]) : value) // a backup has no keys to compare
+    const isLeftOutAsKey = !Object.hasOwn(out, key) && isPrivateSetting(key, here, isGuessed(key, extraSecretKeys, extKey)) // on purpose, not changed
+    if (extKey && key !== 'tls' && !isLeftOutAsKey && safetyIn(key, plain(here)) !== safetyIn(key, plain(there))) return true
     if (extKey && !isAddressName(key) && isPlainObject(here) && isPlainObject(there)) {
       if (containerAddressChanged(there, here, extraSecretKeys, [...path, key])) return true
       continue
@@ -175,12 +201,11 @@ function containerAddressChanged (out, local, extraSecretKeys, path, isKept = ()
       if ((comparable(local, key) ?? true) !== (comparable(out, key) ?? true)) return true
       continue
     }
-    if (extKey && isSafetyName(key) && comparable(local, key) !== comparable(out, key)) return true
     const isAddr = isOwnAddressName(key) || (extKey && (isAddressSetting(key, here, there) || losesItsSlash(here, there)))
     if (!isAddr) continue
     const inLocal = Object.hasOwn(local, key)
     const inOut = Object.hasOwn(out, key)
-    if (!inOut && isPrivateSetting(key, here, isGuessed(key, extraSecretKeys, extKey))) continue // left out of the backup on purpose, not changed
+    if (isLeftOutAsKey) continue
     if (inLocal && inOut) {
       if (comparable(out, key) !== comparable(local, key)) {
         return true
