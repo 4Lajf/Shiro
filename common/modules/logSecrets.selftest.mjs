@@ -389,7 +389,9 @@ ok('a key by the name a tool gives it is hidden without knowing the settings', (
 ok('a key that comes as a part of its own behind its name is hidden, and what is said of it stays', () => {
   const clean = (...data) => hideTokensInMessage({ data }).data
   for (const name of ['apiKey:', 'the api_key =', 'password: ', 'Authorization:']) assert.deepEqual(clean(name, 'Zx9PLAINq7Lm2Kd8', 'and more'), [name, '(hidden)', 'and more'])
-  for (const line of [['token:', 'received, 40 characters'], ['title:', 'Zx9PLAINq7Lm2Kd8'], ['apiKey', 'is missing'], ['count:', 5]]) assert.deepEqual(clean(...line), line)
+  for (const [name, value] of [['pin:', 482913], ['pairing code:', 482913], ['the password:', 987654], ['apiKey:', ['alpha12345', 'beta67890']], ['passwords:', { one: 'alpha12345' }]]) assert.deepEqual(clean(name, value), [name, '(hidden)'], name)
+  for (const line of ['userpw: mysecret', 'dbpw: mysecret', 'user_pw: mysecret', 'pw: mysecret']) assert.equal(hideTokens(line).includes('mysecret'), false, line)
+  for (const line of [['episode:', 12], ['files:', ['a.mkv']], ['tokens left:', { count: 5 }], ['token:', 'received, 40 characters'], ['title:', 'Zx9PLAINq7Lm2Kd8'], ['apiKey', 'is missing'], ['count:', 5]]) assert.deepEqual(clean(...line), line)
 })
 
 ok('a private address is known as people write it as well', () => {

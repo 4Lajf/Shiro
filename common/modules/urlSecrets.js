@@ -103,8 +103,10 @@ export function hideUrlPathKeys (text, put = '(hidden)') {
 export const SECRET_WORD = '(?:token(?!i[sz])|secret|passkey|passw|passphrase|passcode|pin[-_]?code|torrent_pass|code_verifier|pair(?:ing)?[-_]?code|pwd|cookie|authorization|credential|auth[-_]?header|' + NAMED_KEY + '[-_]?key)'
 /** "pass", "userPass", "user_pass", but not "bypass" or "passed". */
 export const PASS_NAME = '[\\w-]{0,64}(?<!by|com|over|sur|tres|under)pass'
+/** "pw", "user_pw", "loginPw", but not "spw". */
+export const PW_NAME = '(?:[\\w-]{0,40}[_-]|user|login|admin|my|db)?pw'
 /** Names that say so only when they are the whole name. */
-export const SECRET_WHOLE_WORD = '(?:' + PASS_NAME + '|(?:[\\w-]{0,40}[_-]|user|login|admin|my|db)?pw|sess(?:ion)?|auth|pin|(?:client[-_]?)?user[-_]?name|x-(?:[\\w-]{0,40}-)?(?:auth|key))'
+export const SECRET_WHOLE_WORD = '(?:' + PASS_NAME + '|' + PW_NAME + '|sess(?:ion)?|auth|pin|(?:client[-_]?)?user[-_]?name|x-(?:[\\w-]{0,40}-)?(?:auth|key))'
 
 /** Names of what is only of use for a while, or proves something. Settings have none of these; the log hides them. */
 export const SECRET_IN_LOG = '(?:jwt|sig|hmac|t?otp|[\\w-]{0,40}signature|[\\w-]{0,40}sess(?:ion)?[-_]?id|sid|auth[-_]?code|cf_clearance)'

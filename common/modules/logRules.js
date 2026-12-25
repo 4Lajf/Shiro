@@ -5,7 +5,7 @@
  * Each has an example it is needed for: logSecrets.selftest.mjs takes the rules away one by one and sees the example leak its key. So a
  * rule that has become needless shows, and one that is changed is tried on what it is for. Pure, nothing but patterns.
  */
-import { SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG, PASS_NAME, INNER_QUOTE } from './urlSecrets.js'
+import { SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG, PASS_NAME, PW_NAME, INNER_QUOTE } from './urlSecrets.js'
 
 export const HIDDEN = '(hidden)'
 // Names are looked at up to a length, or a long line of the same word would take the app minutes.
@@ -186,7 +186,7 @@ export const RULES = [
   // A field written as a line of settings: `apiKey: value`, `password = value`. Of a "token" also a word can be said ("token: received").
   {
     name: 'name: value',
-    find: new RegExp(`(?<![\\w-])((?:[\\w-]{0,64}(?:passw|passphrase|passkey|passcode|pin[-_]?code|secret|pwd|credential|code_verifier|key)[\\w-]{0,64}|pin|(?:[\\w-]{0,40}[_-])?pw|${PASS_NAME}|auth)(?<=${SECRET_NAME})(?:[^\\S\\r\\n]{1,8}is)?[^\\S\\r\\n]*(?:[=-]>|[:=](?!>))[^\\S\\r\\n]*)${NO_VALUE}\\S*[^\\s,;}\\])]`, 'gi'),
+    find: new RegExp(`(?<![\\w-])((?:[\\w-]{0,64}(?:passw|passphrase|passkey|passcode|pin[-_]?code|secret|pwd|credential|code_verifier|key)[\\w-]{0,64}|pin|${PW_NAME}|${PASS_NAME}|auth)(?<=${SECRET_NAME})(?:[^\\S\\r\\n]{1,8}is)?[^\\S\\r\\n]*(?:[=-]>|[:=](?!>))[^\\S\\r\\n]*)${NO_VALUE}\\S*[^\\s,;}\\])]`, 'gi'),
     put: `$1${HIDDEN}`,
     example: 'apiKey: PLAIN'
   },

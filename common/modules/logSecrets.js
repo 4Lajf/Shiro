@@ -299,8 +299,11 @@ export function hideTokensInMessage (message) {
       // Some objects cannot even be looked at. A line about them is not worth an error in whoever logged it.
       try {
         const clean = scrubLogPart(part)
-        // `log('apiKey:', key)`: read as the one line it becomes.
-        return typeof clean === 'string' && clean && /[:=]\s*$/.test(name) && !hideTokens(`${name.trimEnd()} ${clean}`).endsWith(clean) ? HIDDEN : clean
+        // `log('apiKey:', key)`: read as the one line it becomes, or as the field it would be of an object.
+        if (!/[:=]\s*$/.test(name)) return clean
+        if ((typeof clean === 'string' && clean) || typeof clean === 'number') return hideTokens(`${name.trimEnd()} ${clean}`).endsWith(String(clean)) ? clean : HIDDEN
+        const [, field] = /([\w-]+)["'`]?\s*[:=]\s*$/.exec(name) || []
+        return field && clean && typeof clean === 'object' && scrubLogPart({ [field]: clean })[field] === HIDDEN ? HIDDEN : clean
       } catch { return '(unreadable)' }
     })
   }
