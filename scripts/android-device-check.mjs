@@ -139,7 +139,7 @@ try {
     const { running, port, error } = await index('getStatus')
     const health = adb('shell', `echo -e 'GET /health.json HTTP/1.0\\r\\n\\r\\n' | nc -w 5 127.0.0.1 ${port}`)
     if (!running || !/"mode":"shiru-embedded"/.test(health)) throw new Error(`The index does not answer on port ${port}: ${error || health.slice(0, 200)}`)
-  } finally { if (!before.running) await index('configure', { ...before.config, enabled: false, downloadSeed: false }) }
+  } finally { if (!before.running) await index('configure', { ...before.config, enabled: before.config?.enabled === true, downloadSeed: false }) }
   passed('the search index answers')
 
   // As a viewer does it who pastes a link in the app. The engine leaves out trackers in a home
