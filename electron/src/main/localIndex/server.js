@@ -1846,15 +1846,18 @@ export function createEmbeddedLocalIndexServer (opts) {
   }
 
   async function start (overrides = {}) {
-    if (overrides.port !== undefined) port = sanitizePort(overrides.port, port)
-    if (overrides.exposeMode !== undefined) exposeMode = sanitizeExposeMode(overrides.exposeMode)
+    // What it asks is set at once, like by the functions for it; where it listens only once it is its turn.
     if (overrides.sourcesUrl !== undefined) sourcesUrl = normalizeSeedUrl(overrides.sourcesUrl)
     if (overrides.upstreamUrl !== undefined) {
       upstreamUrl = sanitizeUpstreamIndexUrl(overrides.upstreamUrl)
       upstream.reset()
     }
 
-    return inTurn(open)
+    return inTurn(() => {
+      if (overrides.port !== undefined) port = sanitizePort(overrides.port, port)
+      if (overrides.exposeMode !== undefined) exposeMode = sanitizeExposeMode(overrides.exposeMode)
+      return open()
+    })
   }
 
   async function open () {

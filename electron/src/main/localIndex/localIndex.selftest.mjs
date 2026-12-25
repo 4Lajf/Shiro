@@ -2854,6 +2854,12 @@ await check('started twice at once it runs, and stopped while it starts it is of
     await server.stop()
     await started
     assert.deepEqual([server.getStatus().running, await answers()], [false, false])
+    // Another place asked for meanwhile is no matter of the first.
+    const other = http.createServer().listen(0, '127.0.0.1')
+    await new Promise((resolve) => other.once('listening', resolve))
+    const [first, second] = await Promise.allSettled([server.start({ port: other.address().port }), server.start({ port })])
+    assert.deepEqual([first.reason?.code, second.status, await answers()], ['EADDRINUSE', 'fulfilled', true])
+    await new Promise((resolve) => other.close(resolve))
   } finally {
     await server.destroy()
     fs.rmSync(tmp, { recursive: true, force: true })
