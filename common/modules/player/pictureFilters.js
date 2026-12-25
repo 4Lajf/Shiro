@@ -1,5 +1,5 @@
 /**
- * Asks the player which picture filters this device can run, once more when the first answer is an error or does not say (a player that is
+ * Asks the player which picture filters this device can run, again when the answer is an error or does not say (a player that is
  * closing): a TV offers none until it knows.
  * @template {{ supported?: boolean }} T
  * @param {() => Promise<T>} list
@@ -13,8 +13,11 @@ export async function askForFilters (list, waitMs = 2000) {
       return typeof answer?.supported === 'boolean' ? answer : null
     } catch { return null }
   }
-  const first = await ask()
-  if (first) return first
-  await new Promise((resolve) => setTimeout(resolve, waitMs))
+  // A player that is still busy with a film can need a while.
+  for (const times of [1, 4, 10]) {
+    const answer = await ask()
+    if (answer) return answer
+    await new Promise((resolve) => setTimeout(resolve, waitMs * times))
+  }
   return ask()
 }

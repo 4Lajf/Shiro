@@ -2967,7 +2967,7 @@ export default class TorrentClient extends WebTorrent {
   /**
    * Fast-path local download via TorBox CDN (cached torrent first, optional AnimeTosho NZB -> TorBox Pro Usenet second).
    * Selects only the wanted episode file(s), blocks dangerous files, downloads directly at full line speed
-   * using 4 parallel Range streams with atomic `.part` rename, and falls back transparently to WebTorrent on miss/error.
+   * using several parallel Range streams with atomic `.part` rename, and falls back transparently to WebTorrent on miss/error.
    */
   async tryStageTorboxDownload (torrentID, infoHash, isPrivate, cache, downloadPath, episodes, stageOpts) {
     if (this.destroyed || !this._torboxReady() || isPrivate || !infoHash) return false
