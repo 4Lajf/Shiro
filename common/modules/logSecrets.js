@@ -98,6 +98,8 @@ const EXTENSION_LIST = new RegExp(`(https?(?::|%(?:25)*3A)${SLASH}{2}([^\\s"'\`<
 // What stands beside the address of an extension or the list it came from, in the words of extensions/manager.js.
 const EXTENSION_LINE = /(?:extension|manifest|repository|load source|occurred loading)[^\r\n]{0,400}\S{0,2000}/gi
 
+/** So many private trackers and feeds nobody has; a line of the log is looked through for all of them. */
+const KNOWN_MOST = 2000
 const known = new Set()
 /** @type {{ keys: RegExp | null, addresses: Array<{ name: string, find: RegExp }> }} */
 let patterns = { keys: null, addresses: [] }
@@ -109,11 +111,11 @@ let patterns = { keys: null, addresses: [] }
  */
 export function rememberPrivate (texts) {
   if (!Array.isArray(texts)) return
-  for (const text of texts.slice(0, 500)) {
+  for (const text of texts.slice(0, KNOWN_MOST)) {
     if (typeof text !== 'string' || text.length < 6 || text.length > 4000) continue
     known.delete(text)
     known.add(text)
-    if (known.size > 500) known.delete(known.values().next().value)
+    if (known.size > KNOWN_MOST) known.delete(known.values().next().value)
   }
   const escape = (text) => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
   const COLON = '(?::|%(?:25)*3A)'

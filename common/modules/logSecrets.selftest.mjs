@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { inspect } from 'node:util'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { tokenNote, hideTokens, hideTokensInMessage } from './logSecrets.js'
+import { tokenNote, hideTokens, hideTokensInMessage, rememberPrivate } from './logSecrets.js'
 import { RULES } from './logRules.js'
 
 let passed = 0
@@ -369,6 +369,13 @@ ok('no secret shows in any way of writing it, whatever signs are in it, and what
     }
     assert.equal(inspect(hideTokensInMessage({ data: [one, list] }).data, { depth: 9 }).includes('PLAIN'), /^(auth|pass)$/.test(name), name) // "auths" and "passs" are no such names
   }
+})
+
+ok('a list of several hundred private trackers and feeds is known whole', () => {
+  const keys = Array.from({ length: 1200 }, (_, i) => `own${i}key${i * 7919}`)
+  rememberPrivate(keys)
+  const text = keys.join(' | ')
+  assert.equal(/own\d+key/.test(hideTokens(text)), false)
 })
 
 ok('a pairing code or PIN is hidden however it stands beside its name', () => {
