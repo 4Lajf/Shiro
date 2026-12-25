@@ -12,12 +12,11 @@ const source = (code) => `data:text/javascript,${encodeURIComponent(code)}`
 const store = 'const make = (value) => { const fns = new Set(); return { get value () { return value }, set (next) { value = next; for (const fn of fns) fn(value) }, update (fn) { this.set(fn(value)) }, subscribe (fn) { fns.add(fn); fn(value); return () => fns.delete(fn) } } };'
 const stubs = {
   '@/modules/bridge.js': source('export const LOCAL_INDEX = globalThis.__paired.bridge'),
-  '@/modules/support.js': source('export const SUPPORTS = { isAndroid: true }'),
+  '@/modules/support.js': source('export const SUPPORTS = {}'),
   '@/modules/settings.js': source(`${store} export const settings = globalThis.__paired.settings = make(globalThis.__paired.start)`),
   '@/modules/cache.js': source('export const caches = { EXTENSIONS: 1 }; export const cache = globalThis.__paired.cache'),
   '@/modules/extensions/manager.js': source(`${store} export const extensionManager = globalThis.__paired.manager = { activeWorkers: make({}), updateExtensionSettings: async () => {} }`),
   '@/modules/networking.js': source(`${store} export const status = globalThis.__paired.network = make('online')`),
-  '@/modules/cellularGuard.js': source('export const isMeteredCellularAsync = async () => !!globalThis.__paired.isMetered'),
   '@/modules/remoteServer/client.js': source(`${store} export const remoteHostIndexUrl = globalThis.__paired.pc = make('')`),
   '@/modules/remoteServer/protocol.js': source('export const isShiruCompanionMode = () => false; export const remoteServerConfigured = () => false'),
   comlink: source('export const proxy = (fn) => fn')
@@ -44,7 +43,7 @@ globalThis.__paired = {
   cache: { getEntry: () => extensions, cachedEntry: async () => 'code' }
 }
 
-/** Until nothing has changed and nothing was asked for a while. */
+/** Until nothing has changed and nothing was asked for a while. (On a PC: on a phone a module is loaded in between, and that takes as long as it likes.) */
 const settle = async () => {
   for (let same = 0, last = ''; same < 5;) {
     await new Promise((resolve) => setTimeout(resolve, 1))
@@ -54,7 +53,6 @@ const settle = async () => {
   }
 }
 let calls = 0
-await import('@/modules/cellularGuard.js') // loading it takes a while of its own
 const { initLocalIndexBridge, ensureAutoLocalIndex, applyExtensionSetup, indexAddressFor, localIndexStatus } = await import('./localIndex.js')
 const { settings } = globalThis.__paired
 const at = (key) => settings.value.extensionsNew[key]?.settings.indexUrl
