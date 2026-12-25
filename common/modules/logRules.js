@@ -212,10 +212,17 @@ export const RULES = [
     put: `$1${HIDDEN}`,
     example: 'token: PLAIN12345'
   },
+  // Of letters alone it is no word when small and capital ones are mixed. (A rule that sees no difference between them finds it.)
+  {
+    name: 'name: letters that look like a key',
+    find: new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*(?:[=-]>|[:=])[^\\S\\r\\n]*)([a-z-]{12,19})(?![\\w-])`, 'gi'),
+    put: (all, name, value) => /[a-z]/.test(value) && /.[A-Z]/.test(value) ? `${name}${HIDDEN}` : all,
+    example: 'token: abcPLAINxyzq'
+  },
   // On a command line, in the sign-in of a news server, and as XML.
   {
     name: 'option on a command line',
-    find: new RegExp(`(--?${SECRET_NAME}[^\\S\\r\\n]+)(?!-)(?:"[^"\\r\\n]*"|'[^'\\r\\n]*'|[^\\s])+`, 'gi'),
+    find: new RegExp(`(--?${SECRET_NAME}[^\\S\\r\\n]+)(?!--?[a-z][a-z-]{0,30}(?:[=\\s]|$))(?:"[^"\\r\\n]*"|'[^'\\r\\n]*'|[^\\s])+`, 'gi'),
     put: `$1${HIDDEN}`,
     example: 'run --token PLAIN'
   },
