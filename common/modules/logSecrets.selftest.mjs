@@ -371,6 +371,13 @@ ok('no secret shows in any way of writing it, whatever signs are in it, and what
   }
 })
 
+ok('a key by the name a tool gives it is hidden without knowing the settings', () => {
+  for (const name of ['nzbkey', 'nzb_key', 'torboxkey', 'torboxKey', 'jackettkey', 'indexerKey', 'licenseKey', 'authHeader', 'debrid-key']) {
+    for (const line of [`${name}=PLAINabcdefgh1234567`, `${name}: PLAINabcdefgh1234567`, `{"${name}":"PLAINabcdefgh1234567"}`, `https://a.example/x?${name}=PLAINabcdefgh1234567&b=1`]) assert.equal(hideTokens(line).includes('PLAIN'), false, line)
+  }
+  for (const line of ['hotkey: Ctrl+K', 'sortKey: title', 'extensionKey: gh:someone/finder', 'cacheKey=shows-2026']) assert.equal(hideTokens(line), line)
+})
+
 ok('a list of several hundred private trackers and feeds is known whole', () => {
   const keys = Array.from({ length: 1200 }, (_, i) => `own${i}key${i * 7919}`)
   rememberPrivate(keys)

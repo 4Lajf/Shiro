@@ -38,7 +38,7 @@ const HOST_KEY = /((?:\/|%(?:25)*2F)remote(?:\\{0,16}\/|%(?:25)*2F)v1(?:\\{0,16}
  * A key in the query of an address, whatever the site calls it (`apikey`, `authkey`, `torrent_pass`, `rsskey`, `access_token`),
  * also inside an encoded address.
  */
-const NAMED_KEY = '(?:api|encryption|signing|master|auth|rss|access|private|user|torrent|feed|session|download|client|app|security|site)'
+const NAMED_KEY = '(?:api|encryption|signing|master|auth|rss|access|private|user|torrent|feed|session|download|client|app|security|site|nzb|torbox|debrid|jackett|prowlarr|indexer|licen[cs]e)'
 const KEY_NAME = `(?:[\\w.-]{0,64}(?:passkey|passwd|password|pwd|authorization|cookie|token|secret|auth|code_verifier|${NAMED_KEY}[_.-]?key)|(?:[\\w.-]{0,64}[_.-])?(?:pass|key)|(?:[\\w.-]{0,64}[_.-])?(?:sig(?:nature)?|credential|passphrase|session|sid)|(?:(?:[\\w.-]{0,64}[_.-])?(?:auth|authorization|access|device|user|invite|login|verification|pair(?:ing)?)[_.-]?)?code)`
 // A plain value goes on to the next "&", with any "%26" in it. An encoded one ends at an "&" encoded as many times as itself.
 const QUERY_SECRET = new RegExp(`([?&#]${KEY_NAME}(?:=|%3D))(?:[^&#\\s"'\`<>]|${INNER_QUOTE})+|(%(?<deep>(?:25)*)(?:3F|26|23)${KEY_NAME}%\\k<deep>3D)(?:(?!%\\k<deep>26)(?:[^&#\\s"'\`<>]|${INNER_QUOTE}))+`, 'gi')
@@ -100,7 +100,7 @@ export function hideUrlPathKeys (text, put = '(hidden)') {
 }
 
 /** The part of a field's name that says it holds a password or key: one list for the settings and the log. For use inside a RegExp. */
-export const SECRET_WORD = '(?:token(?!i[sz])|secret|passkey|passw|passphrase|passcode|pin[-_]?code|torrent_pass|code_verifier|pair(?:ing)?[-_]?code|pwd|cookie|authorization|credential|' + NAMED_KEY + '[-_]?key)'
+export const SECRET_WORD = '(?:token(?!i[sz])|secret|passkey|passw|passphrase|passcode|pin[-_]?code|torrent_pass|code_verifier|pair(?:ing)?[-_]?code|pwd|cookie|authorization|credential|auth[-_]?header|' + NAMED_KEY + '[-_]?key)'
 /** "pass", "userPass", "user_pass", but not "bypass" or "passed". */
 export const PASS_NAME = '[\\w-]{0,64}(?<!by|com|over|sur|tres|under)pass'
 /** Names that say so only when they are the whole name. */
