@@ -1381,6 +1381,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         const limit = Math.max(1, Math.min(500, Number.isFinite(limitRaw) ? Math.floor(limitRaw) : 250))
         const root = path.join(dataDir, 'anilist')
         const items = []
+        let looked = 0
         if (fs.existsSync(root)) {
           for (const d of fs.readdirSync(root, { withFileTypes: true })) {
             if (!d.isDirectory()) continue
@@ -1392,6 +1393,7 @@ export function createEmbeddedLocalIndexServer (opts) {
               if (!m) continue
               const ep = Number(m[1])
               if (!Number.isSafeInteger(ep) || ep <= 0) continue
+              if (++looked % 100 === 0) await new Promise((r) => setImmediate(r)) // the window has its turn in between
               const full = path.join(dirPath, f)
               let mtimeMs = 0
               try { mtimeMs = Math.floor(fs.statSync(full).mtimeMs) } catch { continue }

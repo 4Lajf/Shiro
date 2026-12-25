@@ -2940,4 +2940,32 @@ await check('a port that was taken is tried again until it is free, and not once
   }
 })
 
+await check('a page of a sync leaves the window its turn while the saved lists are looked through', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-lidx-walk-'))
+  const port = await freePort()
+  const server = createEmbeddedLocalIndexServer({ dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), port, autoCatchup: false, log: () => {} })
+  const { statSync } = fs
+  let inRow = 0
+  let most = 0
+  let isOver = false
+  const turn = () => { inRow = 0; if (!isOver) setImmediate(turn) }
+  try {
+    for (let id = 1; id <= 60; id++) {
+      fs.mkdirSync(path.join(tmp, 'cache', 'anilist', String(id)), { recursive: true })
+      for (let ep = 1; ep <= 10; ep++) fs.writeFileSync(path.join(tmp, 'cache', 'anilist', String(id), `${ep}.rank.json.gz`), '')
+    }
+    await server.start({ port })
+    fs.statSync = (...args) => { most = Math.max(most, ++inRow); return statSync(...args) }
+    setImmediate(turn)
+    const text = await (await fetch(`http://127.0.0.1:${port}/sync/delta.ndjson?since=${Date.now() + 86_400_000}`)).text()
+    assert.match(text, /"type":"done"/)
+    assert.ok(most > 50 && most <= 120, `${most} files in one go`)
+  } finally {
+    isOver = true
+    fs.statSync = statSync
+    await server.destroy()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
 console.log(`localIndex.selftest: ${passed}/${passed} passed`)
