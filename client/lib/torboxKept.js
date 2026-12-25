@@ -263,8 +263,12 @@ export default class TorboxKept {
     const videos = files.filter((file) => videoRx.test(file.path))
     const states = await Promise.all((videos.length ? videos : files).map((file) => this.stateOf(file)))
     if (!asked && states.every((state) => state === 'gone')) {
-      await this.take(hash)
-      return null
+      // Unless something came, or was asked for, while the disk was looked at.
+      const isForgotten = await this.inTurn((list) => {
+        if (list.releases[hash] !== one || list.asked[hash]) return false
+        return delete list.releases[hash]
+      }, true)
+      return isForgotten ? null : this.row(hash)
     }
     const isAway = states.length > 0 && !states.includes('there') && states.includes('away')
     const isWhole = isAway || (await Promise.all(files.map((file) => filesOnDisk(file.folder, [file], [0])))).every(Boolean)

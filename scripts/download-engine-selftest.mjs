@@ -1955,8 +1955,16 @@ const scenarios = {
     await finished(damaged)
     await damaged.destroy()
     assert.deepEqual([readFileSync(`${place}.damaged`, 'utf8'), listed()], [text.slice(0, -20), [other.infoHash]])
-    // What was asked for just before the end is written too.
     const { default: TorboxKept } = await import('../client/lib/torboxKept.js')
+    // Asked for again while it is seen that its file is gone: what was asked for stays.
+    const again = new TorboxKept({ downloadRoots: () => [root] }, path.join(root, 'again-data'))
+    const about = { name: 'Again', magnetURI: '', addedAt: 1 }
+    await again.add('f'.repeat(40), about, [{ folder: root, path: 'gone.mkv', length: 1 }], () => true)
+    const row = again.row('f'.repeat(40))
+    await again.ask('f'.repeat(40), about, { magnet: 'magnet:?x', downloadPath: '', episodes: null, stageOpts: null })
+    assert.deepEqual([(await row)?.incomplete, (await again.requests('f'.repeat(40))).length], [true, 1])
+    again.close()
+    // What was asked for just before the end is written too.
     const late = path.join(root, 'late-data')
     const kept = new TorboxKept({ downloadRoots: () => [] }, late)
     kept.ask('e'.repeat(40), { name: 'Late', magnetURI: '', addedAt: 1 }, { magnet: 'magnet:?x', downloadPath: '', episodes: null, stageOpts: null })
