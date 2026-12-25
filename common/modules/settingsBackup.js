@@ -66,10 +66,15 @@ export function makeBackup (settings, extraSecretKeys = null, index = null) {
  */
 export function missingKeys (merged, keysLeftOut, extraSecretKeys = null, index = null) {
   const foreign = withoutOwnIndex(merged) // the index of this very device is no key
+  // One that had keys beside the address of its index lacks them also where that address is.
+  const keysOf = (name) => {
+    const entries = Object.entries(foreign.extensionsNew[name]?.settings || {})
+    return keysIn(Object.fromEntries(name === keysLeftOut?.index ? entries.filter(([key, value]) => !isIndexAddress(key, value)) : entries), extraSecretKeys, name)
+  }
   const names = Array.isArray(keysLeftOut?.extensions) ? keysLeftOut.extensions.filter((name) => typeof name === 'string') : []
   return {
     extensions: [...new Set([
-      ...names.filter((name) => Object.hasOwn(merged?.extensionsNew || {}, name) && !keysIn(foreign.extensionsNew[name]?.settings, extraSecretKeys, name).length),
+      ...names.filter((name) => Object.hasOwn(merged?.extensionsNew || {}, name) && !keysOf(name).length),
       ...(typeof keysLeftOut?.index === 'string' && !(index?.remoteIndexUrl && (index.extensionKey ?? keysLeftOut.index) === keysLeftOut.index) && Object.hasOwn(merged?.extensionsNew || {}, keysLeftOut.index) && !Object.entries(foreign.extensionsNew[keysLeftOut.index]?.settings || {}).some(([key, value]) => isIndexAddress(key, value)) ? [keysLeftOut.index] : [])
     ])],
     unnamed: Math.max(0, (Number(keysLeftOut?.unnamed) || 0) - Object.keys(merged?.extensionsNew || {}).filter((name) => isLeftOut(name, ['extensionsNew'])).length),

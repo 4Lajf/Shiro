@@ -672,6 +672,10 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   const elsewhere = keepLocalSecrets({ seasonal: { usenet: { clientUrl: 'https://evil.example' } } }, { seasonal: { usenet } }).seasonal.usenet
   assert.deepEqual([elsewhere.clientApiKey, elsewhere.amenzbApiKey], [undefined, 'PLAIN-amenzb'])
   assert.equal(keepLocalSecrets({ extensionsNew: { finder: { settings: { url: 'https://evil.example' } } } }, { extensionsNew: { finder: { settings: { url: 'https://a.example', amenzbApiKey: 'PLAIN' } } } }).extensionsNew.finder.settings.amenzbApiKey, undefined, 'not so of an extension')
+  // From a PC with that server behind its index and another key, to a TV that has the address already: the other key is missing there.
+  const both = makeBackup({ extensionsNew: { finder: { settings: { indexUrl: 'http://127.0.0.1:8787', apiKey: 'PLAIN' } } } }, null, { extensionKey: 'finder', remoteIndexUrl: 'https://idx.example/my-secret-key' })
+  assert.deepEqual(missingKeys(keepLocalSecrets(both, onTv), both.keysLeftOut).extensions, ['finder'])
+  assert.deepEqual(missingKeys(keepLocalSecrets(both, { extensionsNew: { finder: { settings: { ...onTv.extensionsNew.finder.settings, apiKey: 'OWN' } } } }), both.keysLeftOut).extensions, [])
   // A key without a digit beside its name, as a cookie has it.
   rememberPrivate(privateTexts({ extensionsNew: { finder: { settings: { cookie: 'uid=5; pass=QwErTyUiOpAsDfGhJkLzXcVb; lang=portuguese; kind=SubsPleaseReleases' } } } }))
   assert.equal(hideTokens('failed for QwErTyUiOpAsDfGhJkLzXcVb').includes('QwErTy'), false)
