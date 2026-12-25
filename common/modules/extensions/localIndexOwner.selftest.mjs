@@ -53,7 +53,7 @@ const settle = async () => {
   }
 }
 let calls = 0
-const { initLocalIndexBridge, ensureAutoLocalIndex, applyExtensionSetup, indexAddressFor, localIndexStatus } = await import('./localIndex.js')
+const { initLocalIndexBridge, ensureAutoLocalIndex, applyExtensionSetup, indexAddressFor, localIndexStatus, retryLocalIndexDownload } = await import('./localIndex.js')
 const { settings } = globalThis.__paired
 const at = (key) => settings.value.extensionsNew[key]?.settings.indexUrl
 const set = async (extensionsNew) => { settings.update((value) => ({ ...value, extensionsNew })); await settle() }
@@ -149,6 +149,19 @@ for (const enabled of [false, true]) {
   assert.equal(indexAddressFor(other, OWN, { ...config }), '')
   await set({ ...stay, [other]: { ...stay[other], settings: { indexUrl: OWN } } })
   assert.deepEqual([config.remoteIndexUrl, config.enabled, indexAddressFor(other, OWN, { ...config, extensionKey: 'a', remoteIndexUrl: PRIVATE })], ['', enabled, ''])
+  await set({})
+}
+
+// Loaded again by hand after an update gave it another key.
+{
+  await set({ a: { enabled: true, setupDone: true, settings: {} } })
+  await ensureAutoLocalIndex('a', extensions.a)
+  settings.update((value) => ({ ...value, extensionsNew: { 'new/a': value.extensionsNew.a } }))
+  const { a } = extensions
+  delete extensions.a
+  await retryLocalIndexDownload()
+  has('', 'new/a')
+  extensions.a = a
   await set({})
 }
 

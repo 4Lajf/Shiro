@@ -439,7 +439,7 @@ async function startIndexFor (key, extension, spec, forceSeed) {
 export async function retryLocalIndexDownload () {
   const available = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
   const extMap = settings.value.extensionsNew || {}
-  const targetKey = localIndexStatus.value?.config?.extensionKey ||
+  const targetKey = ownerOf(localIndexStatus.value?.config) ||
     Object.keys(available).find((k) => extMap[k]?.enabled && getExtensionSetupSpec(available[k])?.localIndex)
   if (!targetKey || !available[targetKey]) return null
   return ensureAutoLocalIndex(targetKey, available[targetKey], { forceSeed: true })
