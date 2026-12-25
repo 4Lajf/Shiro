@@ -573,8 +573,8 @@ export default class App {
             this.torrentPortRequestHeartbeatDispatched = true
             ipcMain.on('torrentRequest', onTorrentRequest)
             const payload = settings && typeof settings === 'object'
-              ? { ...settings, _mainAllowlist: libraryFs.getWebTorrentAllowlist() }
-              : { _mainAllowlist: libraryFs.getWebTorrentAllowlist() }
+              ? { ...settings, _mainAllowlist: libraryFs.getWebTorrentAllowlist(), _dataFolder: app.getPath('userData') }
+              : { _mainAllowlist: libraryFs.getWebTorrentAllowlist(), _dataFolder: app.getPath('userData') }
             background.postMessage('main-heartbeat', payload)
           }
           timeout = setTimeout(() => fail(new Error('WebTorrent heartbeat timeout: background window did not start')), 20_000)

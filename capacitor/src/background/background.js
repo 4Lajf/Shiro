@@ -58,7 +58,7 @@ channel.on('port-init', async() => {
     clearInterval(heartbeatId)
     await destroy()
     const { default: TorrentClient } = await import('webtorrent-client')
-    client = new TorrentClient(channel, storageQuota, 'node', { ...settings, torrentPathNew: (settings.torrentPathNew || env.TMPDIR), TMPDIR: env.TMPDIR })
+    client = new TorrentClient(channel, storageQuota, 'node', { ...settings, torrentPathNew: (settings.torrentPathNew || env.TMPDIR), TMPDIR: env.TMPDIR }, undefined, null, getDataPath())
   })
 })
 

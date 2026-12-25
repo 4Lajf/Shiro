@@ -741,13 +741,15 @@ async function isWhole (path, md5) {
  * @param {Array<{ path: string }>} files
  * @param {number[]} indexes
  * @param {string} folder
- * @param {{ companions?: Set<number>, isSumWrong?: (md5: string) => boolean }} [o] `companions`: the indexes that only accompany the episode.
+ * @param {{ companions?: Set<number>, isSumWrong?: (md5: string) => boolean, isKept?: (path: string) => Promise<boolean> }} [o] `companions`: the indexes that only accompany the episode.
+ *   `isKept`: whether the file there came whole from TorBox, for this release (torboxKept.js).
  *   `isSumWrong`: whether a sum is known not to be that of its file (see TorBoxClient)
  * @returns {Promise<Array<{ idx: number, f: any, destPath: string, isThere: boolean, isUnsure: boolean }>>} `isUnsure`: one lies there whole, but
  *   is not what the sum says: then either of the two is wrong (see TorBoxClient `checkInPlace`)
  */
-export async function torboxWritePlaces (files, indexes, folder, { companions = new Set(), isSumWrong = () => false } = {}) {
+export async function torboxWritePlaces (files, indexes, folder, { companions = new Set(), isSumWrong = () => false, isKept = async () => false } = {}) {
   const isThere = async (idx, path) => {
+    if (path && await isKept(path)) return true
     if (!path || !companions.has(idx) || !(files[idx].size > 0)) return false
     try {
       const found = lstatSync(path)

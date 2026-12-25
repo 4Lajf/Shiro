@@ -141,6 +141,8 @@ export function knownHolders (client, ownHash) {
     ])]
     holders.push({ hash, name: row.name, tops, layout: () => layoutOfRecord(path.join(client.torrentPath || row.folder, CACHE_FOLDER_NAME), hash, row.folder) })
   }
+  // What came from TorBox has no pieces to compare. The torrent of that very release goes on with the files.
+  for (const one of client?.torboxKept?.holders() || []) if (one.hash !== ownHash && !loaded.has(one.hash)) holders.push({ ...one, layout: () => null })
   return holders
 }
 
