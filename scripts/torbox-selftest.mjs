@@ -478,6 +478,11 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           asked = 0
           answer = serve((n) => (n < 4 ? data : another))
           await assert.rejects(load('swapped-after-a-wrong-sum', md5), /another file/)
+          // A link that ran out is not asked again when the file is loaded once more.
+          let old = 0
+          answer = (req, res) => { if (req.url.includes('fresh')) return send(res, data); old++; res.writeHead(403); res.end() }
+          await new TorBoxClient({ apiKey: 'tb-secret-key-123456', patience: { retryMs: 5, stallMs: 1500 } }).downloadFileToDisk({ getUrl: async (isNew) => (isNew ? `${url}?fresh` : url), destPath: join(dir, 'ran-out'), totalSize: data.length, md5: wrong(7), streams: 1 })
+          assert.deepEqual([old, isWholeAt('ran-out')], [1, true])
           // After a restart nothing is known of that sum. What lies there is held against what the server sends.
           const again = new TorBoxClient({ apiKey: 'tb-secret-key-123456', patience: { retryMs: 5, stallMs: 1500 } })
           const inPlace = (name) => again.checkInPlace({ getUrl: async () => url, destPath: join(dir, name), totalSize: data.length, md5: wrong(1) })

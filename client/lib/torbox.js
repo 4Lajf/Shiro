@@ -594,7 +594,11 @@ export class TorBoxClient {
           await downloadRanges({
             fetchImpl: this.fetchImpl,
             url,
-            getNewUrl: () => getUrl(true),
+            getNewUrl: async () => {
+              const fresh = await getUrl(true)
+              if (fresh) url = fresh // also for the next time it is loaded
+              return fresh
+            },
             fh,
             size: toldSize,
             about: listedSize,
