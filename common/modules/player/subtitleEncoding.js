@@ -77,7 +77,8 @@ export function decodeSubtitleBytes (input) {
     while (end < bytes.length && bytes[end] >= 0x80) end++
     const text = loose.decode(bytes.subarray(i, Math.min(end, i + 3000)))
     const lost = text.split('\ufffd').length - 1
-    if (isPolishRun(i, end) || isWesternRun(i, end)) {
+    // "Ні", "Ді", "Лі" of Windows-1251 are each a sign that no subtitles are written with.
+    if (isPolishRun(i, end) || isWesternRun(i, end) || /^[\u0133\u02f3\u0333\u0373]$/.test(text)) {
       unsure++
       if (lost) broken++
     } else {

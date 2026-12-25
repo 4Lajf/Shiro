@@ -144,6 +144,7 @@ for (const line of ['LE CAFÉ…', 'LE CAFÉ…\r\nVoilà.', 'Señor Ó’Brien'
 for (const line of ['Nǐ hǎo, wǒ ài nǐ.', 'wǒ', 'Δt = 5', 'xΔ', 'Да.', 'В', 'я', 'ה', 'ɔ', 'Ɔ', 'Bɔkina Faso', '酔', 'Åse, Òscar, Ôter, Örjan', 'SMÅ', 'Ē', 'ą', 'Œuvre', 'Ŕ', '3×4']) assert.equal(decodeSubtitleBytes(new TextEncoder().encode(srt(line))), srt(line), line)
 
 for (const line of ['Öö on pikk.', 'Ää, ei!', 'Åå nei!', 'Öö. Ää. Üü.', 'Area:\\Nx³', 'x³\\Ny³']) assert.equal(decodeSubtitleBytes(encode(srt(line), 'windows-1252')), srt(line), line)
+for (const line of ['Ні.\\NТак.', 'Так. Ні.', 'Ні!\\NҐанок', 'Добре.\\NЛі?', 'Ні, дякую.']) assert.equal(decodeSubtitleBytes(encode(srt(line), 'windows-1251')), srt(line), line)
 for (const line of ['Да.', 'Нет, я не хочу.', 'Ну да!', 'Что?', 'Он там.', 'И всё?']) assert.equal(decodeSubtitleBytes(encode(srt(line), 'windows-1251')), srt(line), line)
 
 // A damaged file with one endless run of such bytes takes no longer than reading it does.
