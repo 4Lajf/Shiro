@@ -153,14 +153,6 @@ export const RULES = [
     put: `$1${HIDDEN}`,
     example: 'apiKey: PLAIN'
   },
-  // The digits a device is paired with, or a PIN, as a sentence has them.
-  {
-    name: 'pairing code in a sentence',
-    find: /(?<![\w-])((?:pair(?:ing)?[\s_-]?code|pin)(?:\s{1,4}is)?\s{1,4}["'`]?)\d{4,8}(?!\d)/gi,
-    put: `$1${HIDDEN}`,
-    example: 'pairing code 482913',
-    key: '482913'
-  },
   // The other words of a password of which one was hidden, up to the next name with a value or the end of the line.
   {
     name: 'further words of a password',
@@ -169,11 +161,11 @@ export const RULES = [
     needed: PASSWORDS,
     example: 'password=a, PLAIN'
   },
-  // One of digits only, which JSON writes without quotes.
+  // One of digits only, which JSON writes without quotes. What a device is paired with, or a PIN, stands in sentences as well.
   {
     name: 'number as a password',
-    find: /(?<![\w-])((?:pin|[\w-]{0,64}(?:passw|pwd|pair(?:ing)?[\s_-]?code)[\w-]{0,64})\\{0,16}["'`]?\s*[:=]\s*)\d+/gi,
-    put: `$1${HIDDEN}`,
+    find: /(?<![\w-])(?:((?:pin|[\w-]{0,64}(?:passw|pwd|pair(?:ing)?[-_]?code)[\w-]{0,64})\\{0,16}["'`]?\s*[:=]\s*)\d+|((?:pin|[\w-]{0,64}pair(?:ing)?[ _-]?code)[^\w\r\n]{1,24}(?:(?:is|was)[^\w\r\n]{1,12})?)\d{4,8}(?!\d))/gi,
+    put: `$1$2${HIDDEN}`,
     example: '{"pin":123456}',
     key: '123456'
   },
