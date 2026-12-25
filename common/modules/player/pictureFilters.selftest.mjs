@@ -19,4 +19,13 @@ for (const late of [closing, filters]) {
   assert.equal(count, 1)
 }
 
+{ // Also while it waits to ask again: at once.
+  const left = new AbortController()
+  let count = 0
+  const from = Date.now()
+  setTimeout(() => left.abort(), 20)
+  assert.equal(await askForFilters(async () => { count++; return closing }, { waitMs: 5000, signal: left.signal }), null)
+  assert.deepEqual([count, Date.now() - from < 2000], [1, true])
+}
+
 console.log('pictureFilters selftest passed')

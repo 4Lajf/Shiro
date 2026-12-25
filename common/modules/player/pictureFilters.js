@@ -18,7 +18,12 @@ export async function askForFilters (list, { waitMs = 2000, signal } = {}) {
     const answer = await ask()
     if (signal?.aborted) return null
     if (answer) return answer
-    await new Promise((resolve) => setTimeout(resolve, waitMs * times))
+    await new Promise((resolve) => {
+      const done = () => { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve(undefined) }
+      const timer = setTimeout(done, waitMs * times)
+      signal?.addEventListener('abort', done, { once: true })
+    })
+    if (signal?.aborted) return null
   }
-  return signal?.aborted ? null : ask()
+  return ask()
 }

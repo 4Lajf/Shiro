@@ -2021,7 +2021,8 @@
   let pictureFiltersSupported = !SUPPORTS.isTV // on a TV not offered before the player has answered
   /** @type {AbortController | null} */
   let filtersAsked = null
-  onDestroy(() => filtersAsked?.abort())
+  const stopAskingForFilters = () => filtersAsked?.abort()
+  onDestroy(stopAskingForFilters)
   function refreshPlayerShaderInventory () {
     filtersAsked?.abort()
     filtersAsked = new AbortController()
@@ -2031,7 +2032,9 @@
       customShaderCount = Array.isArray(res?.customShaders) ? res.customShaders.length : 0
     })
   }
+  // The player stays there behind the other pages.
   $: if ($page === page.PLAYER) refreshPlayerShaderInventory()
+  else stopAskingForFilters()
   $: playerShaderMenuPresets = getVisibleShaderPresets({
     showAdvanced: Boolean($settings.playerShaderAdvanced || isAdvancedShaderPreset($settings.playerShaderPreset)),
     hasCustomShaders: customShaderCount > 0 || ($settings.playerShaderPreset === 'custom')
