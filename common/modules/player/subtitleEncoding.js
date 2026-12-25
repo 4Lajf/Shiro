@@ -172,7 +172,7 @@ export function decodeSubtitleBytes (input) {
     } else if (byte === 0xb3 || byte === 0xa3 || byte === 0xbf || byte === 0xaf) { // ł Ł ż Ż, or ³ £ ¿ ¯
       const besidePolish = byte === 0xa3 && [before, after].some((one) => has([0xb9, 0x9c, 0x9f, 0xbf, 0xb1, 0xb6, 0xbc, 0xa5, 0x8c, 0x8f, 0xaf, 0xa1, 0xa6, 0xac], one)) // Łą, ŁĄ or ĄŁ, not £5
       if ((byte === 0xbf && startsWord && isUpper(after)) || (byte === 0xa3 && !isLetter(after) && !isLetter(before) && !besidePolish)) continue
-      if (byte === 0xb3 && endsWord && (before === 0x6d || before === 0x4d || (has([0x78, 0x79, 0x6e, 0x72, 0x61, 0x62], before) && (!isLetter(bytes[i - 2] || 0) || bytes[i - 3] === 0x5c)))) continue // m³, x³, also behind the \N of an .ass file
+      if (byte === 0xb3 && endsWord && (before === 0x6d || before === 0x4d || (has([0x78, 0x79, 0x6e, 0x72, 0x61, 0x62], before) && (!(isLetter(bytes[i - 2] || 0) || has(lowLetters, bytes[i - 2])) || bytes[i - 3] === 0x5c)))) continue // m³, x³, also behind the \N of an .ass file, but not wołał
       for (const label of Object.keys(fits)) { fits[label]++; if (besidePolish || (byte === 0xb3 && besideLetter) || (byte === 0xbf && (isLetter(before) || (after === 0x65 && !isLetter(bytes[i + 2] || 0)) || !hasQuestionMark(i))) || ((byte === 0xa3 || byte === 0xaf) && (isLetter(after) || (isLetter(before) && !(after >= 0x30 && after <= 0x39))))) sure[label]++ } // £ stands before a number, and "że" is no Spanish word after ¿, nor is a question without its end
     } else if (has([0xb9, 0x9c, 0x9f, 0xa5, 0x8c, 0x8f], byte)) { // ą ś ź Ą Ś Ź
       fits['windows-1250']++

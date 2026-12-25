@@ -155,6 +155,13 @@ for (const byte of [0xb3, 0xe6, 0xd3, 0x80, 0xc5]) {
   assert.ok(user + system < 3_000_000, `${byte}: ${Math.round((user + system) / 1000)} ms`)
 }
 
+// "wołał" ends as x³ does, with a letter before it that only the old encodings have there.
+{
+  const letters = { ł: 0xb3, ę: 0xea, ż: 0xbf } // the same in both
+  for (const text of ['Wołał cię.', 'Posłał go.', 'To działał system.', 'Leżał tam.']) assert.equal(decodeSubtitleBytes(Uint8Array.from([...text].map((one) => letters[one] ?? one.charCodeAt(0)))), text)
+}
+assert.equal(decodeSubtitleBytes(Uint8Array.from([...'Vol: 5x\xb3 + a\xb3'].map((one) => one.charCodeAt(0)))), 'Vol: 5x³ + a³')
+
 // From the engine on Android to the page they go through JSON, and are the same there.
 {
   const { packSubtitle, unpackSubtitle } = await import('./subtitleOverJson.js')
