@@ -110,6 +110,11 @@ ok('what holds a key without showing it, and a code of digits, is hidden under t
   const [shown] = hideTokensInMessage({ data: [{ auth: new Headers({ 'x-own': 'PLAIN-1' }), password: new Error('PLAIN-2'), token: new Request('https://a.example/', { headers: { 'x-own': 'PLAIN-3' } }), pinCode: 123456, passcode: 654321, pin_code: 111222, count: 5 }] }).data
   assert.deepEqual(shown, { auth: '(hidden)', password: '(hidden)', token: '(hidden)', pinCode: '(hidden)', passcode: '(hidden)', pin_code: '(hidden)', count: 5 })
   assert.equal(/\d/.test(hideTokens('{"pinCode":123456,"passcode":654321}')), false)
+  class Own { #key; constructor (key) { this.#key = key } toJSON () { return this.#key } [Symbol.for('nodejs.util.inspect.custom')] () { return this.#key } }
+  const when = new Date(0)
+  const cleaned = hideTokensInMessage({ data: [{ token: new Own('PLAIN-4'), nested: { secret: new Own('PLAIN-5') }, password: {}, tokens: [], tokenTime: when }] }).data
+  assert.equal(`${JSON.stringify(cleaned)}${inspect(cleaned, { depth: 5 })}`.includes('PLAIN'), false)
+  assert.deepEqual([cleaned[0].password, cleaned[0].tokens, cleaned[0].tokenTime], [{}, [], when], 'an empty one says that there is none')
 })
 
 // The app's log library itself (its Node build), with the hook attached the way electron/src/main/debugger.js attaches it.
