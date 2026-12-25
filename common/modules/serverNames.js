@@ -16,8 +16,8 @@ export const isAddressName = (name) => ADDRESS_KEYS.has(name) || ADDRESS_KEY_PAT
  * any word of the name (`strictSSL`, `skipCertCheck`, `proto`): the worst is a key to be entered again.
  * @param {string} name
  */
-export const isSafetyName = (name) => /ssl|tls|http|encrypt|insecure|self[-_]?signed|unauthori[sz]ed|plain[-_]?text/i.test(name) ||
-  name.replace(/([a-z\d])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/).some((word) => /^(?:cert.*|secured?|proto(?:col)?|scheme|verify|verification|validate|trust|unsafe)$/.test(word))
+export const isSafetyName = (name) => /ssl|tls|http|encrypt|insecure|self[-_]?signed|unauthori[sz]ed|plain[-_]?text|(?<!con)cert(?!ain)/i.test(name) ||
+  name.replace(/([a-z\d])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/).some((word) => /^(?:secured?|proto(?:col)?|scheme|verify|verification|validate|trust|unsafe)$/.test(word))
 /** The same for the app's own settings, whose names are known. @param {string} name */
 export const isOwnAddressName = (name) => ADDRESS_KEYS.has(name)
 
