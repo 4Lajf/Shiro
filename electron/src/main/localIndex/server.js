@@ -886,7 +886,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   }
 
   /** For so long a sync goes on at most; the next one starts where it ended. */
-  const SYNC_MAX_MS = 20 * 60_000
+  const SYNC_MAX_MS = Number(opts.syncMaxMs) || 20 * 60_000
 
   async function syncDeltaFromUpstream ({ force = false, maxPages = 10, limit = 250 } = {}) {
     if (!hasActiveUpstream()) return { skipped: 'no-upstream', synced: 0 }
@@ -1051,7 +1051,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     } catch (err) {
       if (dropped()) return { skipped: 'stopped', synced }
       if (!answered) upstream.down(asked)
-      upstream.synced(asked, false)
+      upstream.synced(asked, synced > 0 && patience.isOver()) // over a slow connection it brings as much as the time allows, and goes on from there
       deltaSyncState.totalSynced += synced
       deltaSyncState.lastSyncAt = 0 // not done, also when it was asked for by hand on a day already done
       deltaSyncState.lastError = errorText(err)

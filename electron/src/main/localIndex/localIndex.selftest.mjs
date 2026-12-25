@@ -2998,4 +2998,22 @@ await check('a sync with a silent server ends at once when the index is stopped 
   }
 })
 
+await check('a sync that brings as much as its time allows over a slow connection does not count as none', async () => {
+  let now = Date.parse('2026-12-25T10:00:00Z')
+  for (const isBringing of [true, false]) {
+    await withUpstream((req, res) => {
+      let ep = Math.floor(sinceOf(req.url) / 1000)
+      const drip = setInterval(() => { res.write(isBringing ? `${epLine(++ep, ep * 1000)}\n` : ' ') }, 40)
+      res.on('close', () => clearInterval(drip))
+    }, async ({ srv }) => {
+      for (let round = 0; round < 2; round++) {
+        const { ok, synced } = await srv.syncDelta({ force: true })
+        assert.deepEqual([ok, synced > 0], [false, isBringing])
+        now += 7 * 3600_000
+      }
+      assert.equal(srv.getStatus().upstream.isBehind, !isBringing)
+    }, { nowFn: () => now, syncMaxMs: 500 })
+  }
+})
+
 console.log(`localIndex.selftest: ${passed}/${passed} passed`)
