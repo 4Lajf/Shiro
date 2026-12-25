@@ -96,6 +96,39 @@ export function closeExtensionSetup () {
 }
 
 /**
+ * The index on this device asks one private server, that of one extension (`config.extensionKey`), and keeps its address itself: the
+ * extension then only has the address of this index. That address is a key and stays that extension's own. Whether it is the one with this
+ * key: also when it was given another key by an update, which moves its settings along.
+ * @param {string} key
+ * @param {any} config
+ */
+function ownsPrivateServer (key, config) {
+  const extensions = settings.value.extensionsNew || {}
+  if (!config?.extensionKey || config.extensionKey === key) return true
+  return !extensions[config.extensionKey] && isOwnLocalIndexUrl(extensions[key]?.settings?.[config.indexSetting || 'indexUrl'], config.port || 8787)
+}
+
+/** Gives an extension the address of its private server back, before the index is used for another one or stopped. @param {any} status */
+async function givePrivateServerBack (status) {
+  const { extensionKey: key, indexSetting = 'indexUrl', remoteIndexUrl: address, port } = status?.config || {}
+  const entry = key && settings.value.extensionsNew?.[key]
+  const has = String(entry?.settings?.[indexSetting] || '').trim()
+  if (!entry || (has && !isOwnLocalIndexUrl(has, status.port || port))) return
+  if (has === (address || '')) return
+  settings.update((val) => ({ ...val, extensionsNew: { ...val.extensionsNew, [key]: { ...val.extensionsNew[key], settings: { ...val.extensionsNew[key].settings, [indexSetting]: address || '' } } } }))
+  await extensionManager.updateExtensionSettings(key)
+}
+
+/** The address of a private server whose extension is gone is of use to nobody. */
+async function forgetServerOfRemoved () {
+  const config = localIndexStatus.value?.config
+  if (!config?.remoteIndexUrl || !config.extensionKey || settings.value.extensionsNew?.[config.extensionKey]) return
+  if (Object.keys(settings.value.extensionsNew || {}).some((key) => ownsPrivateServer(key, config))) return
+  const status = await LOCAL_INDEX.configure({ enabled: false, purgeSeed: true, remoteIndexUrl: '', downloadSeed: false }).catch(() => null)
+  if (status && typeof status === 'object') localIndexStatus.set(status)
+}
+
+/**
  * Automatically start the embedded local index server, begin background seed download if needed,
  * and wire loopback `indexUrl` (preserving any explicit custom remote server URL) so search
  * relies on the local index first and only falls back to live search when something goes wrong.
@@ -129,7 +162,11 @@ export async function ensureAutoLocalIndex (key, extension, { forceSeed = false 
     const currentEntry = settings.value.extensionsNew?.[key] || { enabled: true, settings: {} }
     const idxKey = spec.localIndex.indexSetting
     const existingIdx = String(currentEntry.settings?.[idxKey] || '').trim()
-    const configuredExternal = String(cfg.remoteIndexUrl || '').trim()
+    const isOwner = ownsPrivateServer(key, cfg)
+    // Another extension that is on has its private server behind the index: it is left at that, and this one asks as it is set up.
+    if (!isOwner && cfg.remoteIndexUrl && settings.value.extensionsNew?.[cfg.extensionKey]?.enabled) return st
+    if (!isOwner && cfg.remoteIndexUrl) await givePrivateServerBack(st)
+    const configuredExternal = isOwner ? String(cfg.remoteIndexUrl || '').trim() : ''
     const explicitExternalMatch = isExplicitExternalIndexUrl(existingIdx, configuredExternal)
     // The private server is remembered in the index's own settings: an address the paired PC gave out never speaks against it.
     const configDrivenExternal = Boolean((!existingIdx || isOwnLocalIndexUrl(existingIdx, cfg.port || safePort) || isManagedRemoteIndexUrl(existingIdx)) && configuredExternal)
@@ -512,6 +549,14 @@ export async function initLocalIndexBridge () {
       .map(([k]) => k)
   )
   let lastUsePairedRemote = shouldUsePairedRemoteIndex(settings.value)
+  /** The same when it was removed. An update that gives it another key moves its settings along in one step: then it is still there. */
+  const stopForRemoved = () => {
+    const config = localIndexStatus.value?.config
+    if (!config?.extensionKey || settings.value.extensionsNew?.[config.extensionKey]) return
+    if (Object.keys(settings.value.extensionsNew || {}).some((key) => ownsPrivateServer(key, config))) return
+    if (config.remoteIndexUrl) forgetServerOfRemoved().catch(() => {})
+    else if (localIndexStatus.value.running || localIndexStatus.value.seedImporting) stopLocalIndexAndUnwire().catch(() => {})
+  }
   settings.subscribe((val) => {
     const extMap = val?.extensionsNew || {}
     for (const key of [...lastEnabled]) {
@@ -519,11 +564,12 @@ export async function initLocalIndexBridge () {
         lastEnabled.delete(key)
         // R3/R432: when the extension that owns the embedded local index is disabled/removed, stop the server.
         const ownerKey = localIndexStatus.value?.config?.extensionKey
-        if (LOCAL_INDEX.supported && ownerKey && ownerKey === key && (localIndexStatus.value?.running || localIndexStatus.value?.seedImporting)) {
+        if (LOCAL_INDEX.supported && extMap[key] && ownerKey && ownerKey === key && (localIndexStatus.value?.running || localIndexStatus.value?.seedImporting)) {
           stopLocalIndexAndUnwire().catch(() => {})
         }
       }
     }
+    if (LOCAL_INDEX.supported) stopForRemoved()
     for (const [key, state] of Object.entries(extMap)) {
       if (state?.enabled && !lastEnabled.has(key)) {
         lastEnabled.add(key)
@@ -569,6 +615,7 @@ export async function initLocalIndexBridge () {
       if (st && typeof st === 'object') {
         localIndexStatus.set(st)
         if (st.importProgress) localIndexProgress.set(st.importProgress)
+        await forgetServerOfRemoved() // an earlier version kept it
       }
     } catch (err) {
       debug('failed to fetch initial local index status:', err)
@@ -707,6 +754,7 @@ export async function applyExtensionSetup ({
       } catch {}
     }
 
+    if (!ownsPrivateServer(key, prevStatus?.config)) await givePrivateServerBack(prevStatus)
     nextStatus = await LOCAL_INDEX.configure({
       enabled: !!effectiveEnableLocal,
       purgeSeed: !effectiveEnableLocal,
@@ -766,31 +814,12 @@ export async function applyExtensionSetup ({
 }
 
 /**
- * Stop the embedded local index and cleanly clear auto-wired loopback `indexUrl` on its extension.
+ * Stop the embedded local index. Its extension has the address of its private server again instead of that of this index, or none.
  */
 export async function stopLocalIndexAndUnwire () {
   if (!LOCAL_INDEX.supported) return null
-  const prev = localIndexStatus.value
-  const key = prev?.config?.extensionKey || ''
-  const indexSetting = prev?.config?.indexSetting || 'indexUrl'
-  const prevPort = prev?.port || prev?.config?.port
-  const st = await LOCAL_INDEX.stop({ purgeSeed: true })
+  await givePrivateServerBack(localIndexStatus.value)
+  const st = await LOCAL_INDEX.configure({ enabled: false, purgeSeed: true, remoteIndexUrl: '', downloadSeed: false })
   if (st) localIndexStatus.set(st)
-  if (key && settings.value.extensionsNew?.[key]) {
-    const entry = settings.value.extensionsNew[key]
-    if (isOwnLocalIndexUrl(entry.settings?.[indexSetting], prevPort)) {
-      settings.update((val) => ({
-        ...val,
-        extensionsNew: {
-          ...val.extensionsNew,
-          [key]: {
-            ...entry,
-            settings: { ...entry.settings, [indexSetting]: '' }
-          }
-        }
-      }))
-      await extensionManager.updateExtensionSettings(key)
-    }
-  }
   return st
 }
