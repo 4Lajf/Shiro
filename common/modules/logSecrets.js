@@ -111,8 +111,9 @@ let patterns = { keys: null, addresses: [] }
  */
 export function rememberPrivate (texts) {
   if (!Array.isArray(texts)) return
-  for (const text of texts.slice(0, KNOWN_MOST)) {
-    if (typeof text !== 'string' || text.length < 6 || text.length > 4000) continue
+  for (const one of texts.slice(0, KNOWN_MOST)) {
+    if (typeof one !== 'string' || one.length < 6 || one.length > 4000) continue
+    const text = one.replace(/^http(?=:\/\/[^/]+\/.)/i, 'https') // an address is looked for with either
     known.delete(text)
     known.add(text)
     if (known.size > KNOWN_MOST) known.delete(known.values().next().value)

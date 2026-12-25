@@ -51,7 +51,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
         for (const one of [...oddKeys(value, true), ...queryKeys(value)]) add(one)
       }
       // What is only a part of it is the key: "Bearer <key>", "uid=5; pass=<key>", "name:<key>".
-      for (const part of String(value).split(/[\s;,:=]+/)) if (/^(?=.*\d)(?=.*[a-z])\S{8,}$/i.test(part) || (part.length >= 16 && !isMadeOfWords(part))) add(part)
+      for (const part of String(value).split(/[\s;,:=]+/)) if (!part.startsWith('//') && (/^(?=.*\d)(?=.*[a-z])\S{8,}$/i.test(part) || (part.length >= 16 && !isMadeOfWords(part)))) add(part)
       for (const one of keysByLooks(String(value))) add(one)
     } else if (value && typeof value === 'object') for (const entry of Object.values(value)) addAll(entry)
   }
