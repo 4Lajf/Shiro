@@ -187,7 +187,7 @@ export const RULES = [
   // One that starts with a digit, which JSON writes without quotes when it is only digits.
   {
     name: 'number as a password',
-    find: /(?<![\w-])((?:pin|[\w-]{0,64}(?:passw|pwd|pair(?:ing)?[-_]?code)[\w-]{0,64})\\{0,16}["'`]?(?:\s{1,4}is)?\s*[:=]\s*)\d[^\s,;}\])"'`\\]*/gi,
+    find: /(?<![\w-])((?:pin|[\w-]{0,64}(?:passw|passcode|pin[-_]?code|pwd|pair(?:ing)?[-_]?code)[\w-]{0,64})\\{0,16}["'`]?(?:\s{1,4}is)?\s*[:=]\s*)\d[^\s,;}\])"'`\\]*/gi,
     put: `$1${HIDDEN}`,
     example: '{"pwd":123456}',
     key: '123456'

@@ -106,6 +106,12 @@ ok('a key said in a sentence is hidden, and what is said about one stays', () =>
   for (const line of ['password is wrong', 'token is expired', 'The API key is required for this source', 'token was rejected (401)', 'password is not set, code 40012']) assert.equal(hideTokens(line), line)
 })
 
+ok('what holds a key without showing it, and a code of digits, is hidden under the name of a key', () => {
+  const [shown] = hideTokensInMessage({ data: [{ auth: new Headers({ 'x-own': 'PLAIN-1' }), password: new Error('PLAIN-2'), token: new Request('https://a.example/', { headers: { 'x-own': 'PLAIN-3' } }), pinCode: 123456, passcode: 654321, pin_code: 111222, count: 5 }] }).data
+  assert.deepEqual(shown, { auth: '(hidden)', password: '(hidden)', token: '(hidden)', pinCode: '(hidden)', passcode: '(hidden)', pin_code: '(hidden)', count: 5 })
+  assert.equal(/\d/.test(hideTokens('{"pinCode":123456,"passcode":654321}')), false)
+})
+
 // The app's log library itself (its Node build), with the hook attached the way electron/src/main/debugger.js attaches it.
 ok('with the hook on the real log library, a line that prints a token is written without it', () => {
   const require = createRequire(new URL('../../electron/package.json', import.meta.url))

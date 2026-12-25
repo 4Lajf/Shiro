@@ -230,9 +230,10 @@ function scrubLogPart (part, seen = new Map(), depth = 0, index = '') {
   if (typeof Headers === 'function' && part instanceof Headers) return scrubLogPart(Object.fromEntries(part), seen, depth, index)
   if (typeof Request === 'function' && part instanceof Request) return scrubLogPart({ method: part.method, url: part.url, headers: Object.fromEntries(part.headers) }, seen, depth, index)
   if (typeof Response === 'function' && part instanceof Response) return scrubLogPart({ status: part.status, statusText: part.statusText, url: part.url, headers: Object.fromEntries(part.headers) }, seen, depth, index)
-  // A secret can be a text or a whole list of them (a password for each server); a yes or a count says nothing.
-  const holdsText = (value) => (typeof value === 'string' ? value.length > 0 : value instanceof URL || (!!value && typeof value === 'object' && (value.size ?? Object.keys(value).length) > 0))
-  const field = (key, value) => (isSecretLogKey(key) && (holdsText(value) || (typeof value === 'number' && /^pin$|passw|pwd|pair(?:ing)?[-_]?code/i.test(key)))) ? HIDDEN : typeof key === 'string' && !index && INDEX_NAME.test(key) ? scrubLogPart(value, new Map(), depth + 1, key) : scrubLogPart(value, seen, depth + 1, index)
+  // A secret can be a text or a whole list of them (a password for each server); a yes or a count says nothing. Some keep what they hold to themselves.
+  const isClosed = (value) => value instanceof URL || value instanceof Error || [globalThis.Headers, globalThis.Request, globalThis.Response].some((kind) => typeof kind === 'function' && value instanceof kind)
+  const holdsText = (value) => (typeof value === 'string' ? value.length > 0 : isClosed(value) || (!!value && typeof value === 'object' && (value.size ?? Object.keys(value).length) > 0))
+  const field = (key, value) => (isSecretLogKey(key) && (holdsText(value) || (typeof value === 'number' && /^pin$|pin[-_]?code|passw|passcode|pwd|pair(?:ing)?[-_]?code/i.test(key)))) ? HIDDEN : typeof key === 'string' && !index && INDEX_NAME.test(key) ? scrubLogPart(value, new Map(), depth + 1, key) : scrubLogPart(value, seen, depth + 1, index)
   let changed = false
   const note = (next, value) => { if (next !== value) changed = true; return next }
   let out
