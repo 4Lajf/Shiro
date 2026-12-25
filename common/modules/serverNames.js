@@ -111,6 +111,6 @@ const textsIn = (value) => (typeof value === 'string' ? [value] : value && typeo
  * @param {unknown} after
  */
 export function losesItsSlash (before, after) {
-  const texts = textsIn(before)
-  return texts.some((text) => /^\s*[/?#]/.test(text)) && textsIn(after).some((text) => /^\s*[^\s/?#.]/.test(text) && !texts.includes(text))
+  const [texts, now] = [textsIn(before), textsIn(after)]
+  return texts.some((text) => /^\s*[/?#]/.test(text) && !now.includes(text)) && now.some((text) => /^\s*[^\s/?#.]/.test(text) && !texts.includes(text))
 }
