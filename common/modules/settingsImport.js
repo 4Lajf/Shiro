@@ -72,10 +72,11 @@ export async function applyImportedSettingsBackup (imported, { reload = true } =
   return merged
 }
 
+const NAMELESS = 'An extension'
 /** What the viewer knows an extension as. Its key is the address it came from. @param {string} key */
 export function extensionLabel (key, sources = cache.getEntry(caches.EXTENSIONS, 'extensionSources')) {
   const name = sources?.[key]?.name || shownExtension(key, true).replace(/[?#].*$/, '').split('/').pop()
-  return !name || name.includes('(hidden)') ? 'An extension' : String(name).slice(0, 60)
+  return !name || name.includes('(hidden)') ? NAMELESS : String(name).slice(0, 60)
 }
 
 const LOST_KEYS = 'keysNotRestored'
@@ -87,11 +88,14 @@ const APP_KEYS = { torboxApiKey: 'TorBox', jimakuApiKey: 'Jimaku', subdlApiKey: 
 /** What the viewer is told of it, in one message: nothing when nothing is missing. @param {ReturnType<typeof takeLostKeys>} lost */
 export function lostKeysMessage ({ extensions, usenet, app, unnamed, feeds, trackers }) {
   const lists = [...(feeds ? [feeds === 1 ? 'An RSS feed' : `${feeds} RSS feeds`] : []), ...(trackers ? [trackers === 1 ? 'A tracker' : `${trackers} trackers`] : [])]
-  const names = [...extensions, ...(usenet ? ['Usenet'] : []), ...app, ...lists]
+  // Those without a name anyone would know are counted, as feeds are.
+  const nameless = extensions.filter((name) => name === NAMELESS).length
+  const named = [...extensions.filter((name) => name !== NAMELESS), ...(nameless ? [nameless === 1 ? NAMELESS : `${nameless} extensions`] : [])]
+  const names = [...named, ...(usenet ? ['Usenet'] : []), ...app, ...lists]
   const again = unnamed === 1 ? 'An extension has to be added again' : `${unnamed} extensions have to be added again`
   if (!names.length) return unnamed ? { title: again, description: 'Private addresses are not carried over by a backup. Add extensions in Settings, Extensions.' } : { title: '', description: '' }
   return {
-    title: names.length > 1 ? `Need their keys again: ${names.join(', ').replace(/(^|, )An? (?=RSS feed|tracker)/g, '$11 ')}` : (feeds > 1 || trackers > 1) ? `${names[0]} need their keys again` : `${names[0]} needs its key again`,
+    title: names.length > 1 ? `Need their keys again: ${names.join(', ').replace(/(^|, )An? (?=RSS feed|tracker|extension)/g, '$11 ')}` : (feeds > 1 || trackers > 1 || nameless > 1) ? `${names[0]} need their keys again` : `${names[0]} needs its key again`,
     description: `Passwords, keys and private addresses are not carried over by a backup. Enter them again in Settings.${unnamed ? ` ${again}.` : ''}`
   }
 }

@@ -38,6 +38,9 @@ for (const [device, supports, usenet, app] of [['PC', {}, true, ['TorBox', 'Sync
   assert.equal(lostKeysMessage({ ...none, trackers: 2 }).title, '2 trackers need their keys again')
   assert.equal(lostKeysMessage({ ...none, app: ['TorBox'], feeds: 1, trackers: 1 }).title, 'Need their keys again: TorBox, 1 RSS feed, 1 tracker')
   assert.equal(lostKeysMessage({ ...none, feeds: 1, trackers: 1 }).title, 'Need their keys again: 1 RSS feed, 1 tracker')
+  assert.equal(lostKeysMessage({ ...none, extensions: ['An extension'] }).title, 'An extension needs its key again')
+  assert.equal(lostKeysMessage({ ...none, extensions: ['An extension', 'An extension'] }).title, '2 extensions need their keys again')
+  assert.equal(lostKeysMessage({ ...none, extensions: ['An extension', 'Finder'] }).title, 'Need their keys again: Finder, 1 extension')
   const both = lostKeysMessage({ extensions: ['Finder'], usenet: false, app: ['TorBox'], unnamed: 1 })
   assert.deepEqual([both.title, both.description.endsWith('An extension has to be added again.')], ['Need their keys again: Finder, TorBox', true])
 }
