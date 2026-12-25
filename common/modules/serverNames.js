@@ -28,14 +28,16 @@ const WORD = `[${LETTERS}_+-]`
 /** `localhost`, or a number `fetch` takes for an address: 0x5db8d822, 1566824482. */
 const HOST_ALONE = '(?:localhost|0x[\\da-f]*|\\d{8,})(?:[/%.:]|$)'
 
+const FILE_ENDING = 'srt|ass|ssa|vtt|sub|sup|idx|mk[vas]|mp[34]|m4[av]|avi|webm|m2ts|ts|flac|aac|opus|ogg|wav|jpe?g|png|webp|gif|json|js|txt|nfo|xml|html?|rss|torrent|nzb|rar|7z'
+
 /** Forms of a word that names no server, each with some it is for. Letters and digits without a dot can only be a name in one's own network. */
 export const PLAIN_FORMS = [
   { form: `(?!//|/${HOST_ALONE}|${HOST_ALONE})/?${WORD}*(?:/${WORD}+)*[/%.]?`, examples: ['', 'best', 'Zażółć', '1080p', '50%', 'BD/WEB', '/anime/new', 'etc.'] },
-  { form: `(?!.*//|${HOST_ALONE})${WORD}+/[^\\\\:@]*`, examples: ['Mozilla/5.0', 'text/plain'] },
+  { form: `(?!.*//|${HOST_ALONE})${WORD}+/(?:\\d+(?:\\.\\d+)*[\\w+-]*|${WORD}+(?:/${WORD}+)*(?:\\.(?:${FILE_ENDING}))?)?`, examples: ['Mozilla/5.0', 'text/plain', 'anime/list.json'] },
   { form: '\\d{1,2}(?:[:-]\\d{1,2}){1,3}', examples: ['22:00', '16:9', '12:30-14:00'] },
   { form: `(?!(?:https?|wss?|ftp):|${HOST_ALONE})${WORD}+:(?:(?!\\d)${WORD}+)?`, examples: ['movie:yes', 'Accept:'] },
   // Not any word behind a dot: put behind `https://api.example.co`, ".com" is another server.
-  { form: '\\.(?:\\d+|srt|ass|ssa|vtt|sub|sup|idx|mk[vas]|mp[34]|m4[av]|avi|webm|m2ts|ts|flac|aac|opus|ogg|wav|jpe?g|png|webp|gif|json|js|txt|nfo|xml|html?|rss|torrent|nzb|rar|7z)', examples: ['.srt', '.5'] },
+  { form: `\\.(?:\\d+|${FILE_ENDING})`, examples: ['.srt', '.5'] },
   { form: '(?:\\{\\w+\\}[._-]?)+', examples: ['{title}.{episode}'] },
   { form: '[a-z]:[\\\\/].*', examples: ['C:\\My.Anime'] }
 ]

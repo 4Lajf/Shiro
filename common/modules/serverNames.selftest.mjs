@@ -10,7 +10,7 @@ for (const { form, examples } of PLAIN_FORMS) for (const example of examples) {
   assert.equal(namesServer(example), false, example)
 }
 for (const text of ['1.5GB', 'H.265', 'v0.1.2', '[SubsPlease]', 'seeders>5', '#ff0000', '*.mkv, .ass', 'one two', 'a=b&c=d', 'Mozilla/5.0 (X11; x64) Chrome/120.0.0.0']) assert.equal(namesServer(text), false, text)
-for (const text of ['a.example', 'https:a', '//a', 'a:80', 'localhost', '0x5db8d822', '1566824482/x', '/1566824482', '1.5', '[fd00::1]', 'a\n.example', 'a.\texample', 'a\u3002example', '\uFF11\uFF15\uFF16\uFF16\uFF18\uFF12\uFF14\uFF14\uFF18\uFF12', 'other%2eexample', 'me@a.example', 'Dr.STONE', '.com', '.evil', '.zip', '{host}.evil']) assert.equal(namesServer(text), true, text)
+for (const text of ['a.example', 'https:a', '//a', 'a:80', 'localhost', '0x5db8d822', '1566824482/x', '/1566824482', '1.5', '[fd00::1]', 'a\n.example', 'a.\texample', 'a\u3002example', '\uFF11\uFF15\uFF16\uFF16\uFF18\uFF12\uFF14\uFF14\uFF18\uFF12', 'other%2eexample', 'me@a.example', 'Dr.STONE', '.com', 'foo/evil.example', 'a/b?next=evil.com', 'foo/1.evil', '.evil', '.zip', '{host}.evil']) assert.equal(namesServer(text), true, text)
 
 for (const [name, isPart] of [['indexUrl', true], ['host', true], ['apiPort', true], ['proxy_port', true], ['support', false], ['export', false], ['quality', false]]) assert.equal(isAddressName(name), isPart, name)
 for (const [value, other, isAddress] of [
