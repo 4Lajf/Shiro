@@ -81,6 +81,9 @@ const isKeyByName = (key, container) => {
   return KEY_NAME.test(key) && (typeof value === 'string' || (!!value && typeof value === 'object')) && !(/^key$/i.test(key) && Object.hasOwn(container, 'value'))
 }
 
+/** What is chosen, not kept secret: nobody has one of these for a key. */
+const CHOICE = /^(?:none|off|on|yes|no|auto|automatic|default|any|all|basic|digest|bearer|header|query|cookie|anonymous|guest|public|private|manual|title|name|date|size|seeders|english|romaji|native|japanese|asc|desc|\d{3,4}p)$/i
+
 /** Whether what a field of an extension holds is looked at for keys: not when the extension says that it holds none. */
 export const isGuessed = (key, extraSecretKeys, extKey) => !!extKey && saidOf(key, extraSecretKeys, extKey) !== false
 
@@ -97,7 +100,7 @@ export function isSecretField (key, container, extraSecretKeys, extKey) {
   // A yes is no key, nor is a number, unless its name says that it is one: `maxTokens: 5`, `cookieConsent: true`.
   const value = own(container, key)
   if (extKey && (typeof value === 'boolean' || (typeof value === 'number' && !/pin|passw|pwd|code|(?:key|token)$/i.test(key)))) return false
-  return isSecretKey(key) || (!!extKey && isKeyByName(key, container))
+  return isSecretKey(key) || (!!extKey && isKeyByName(key, container) && !(typeof value === 'string' && CHOICE.test(value.trim())))
 }
 
 /** Whether the names at this place are extensions, not settings: `gh:someone/token-tools` is no token. @param {string[]} path */

@@ -425,7 +425,7 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.equal(privateTexts(keyLike).length, 2)
   const choices = { extensionsNew: { finder: { settings: { titleKey: 'romaji', providerKey: ['nyaa'], token: 'PLAIN-1', typedKey: 'english' } } } }
   const said = collectExtensionSecretKeys({ finder: { settings: [{ key: 'titleKey', type: 'dropdown' }, { key: 'providerKey', type: 'multiselect' }, { key: 'token', type: 'text' }, { key: 'typedKey', type: 'text' }] } })
-  assert.deepEqual(withoutSecrets(choices, said).extensionsNew.finder.settings, { titleKey: 'romaji', providerKey: ['nyaa'] })
+  assert.deepEqual(withoutSecrets(choices, said).extensionsNew.finder.settings, { titleKey: 'romaji', providerKey: ['nyaa'], typedKey: 'english' })
   assert.deepEqual(privateTexts(choices, said), ['PLAIN-1'], 'a plain word is not cut out of the whole log')
   for (const key of ['q8Jd3kLm9Xz2Vb7N', 'k3j9x2m7q1w8e5r4', '0f1e2d3c4b5a69788796']) assert.equal(/access|login|mode/.test(JSON.stringify(withoutSecrets({ extensionsNew: { finder: { settings: { access: key, login: key, mode: key } } } }))), false, key)
   for (const key of ['k3Yq8Zt1WmP0aB7cD4eF6gH9jK2lM5nO_rS-uVxXyZ1', '0f1e2d3c4b5a69788796a5b4c3d2e1f0']) {
@@ -466,6 +466,15 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.deepEqual([JSON.stringify(app).includes('PLAIN'), app.keysLeftOut.app], [false, ['torboxApiKey', 'syncplayServerPasswords']])
   assert.deepEqual(missingKeys({ theme: 'dark', torboxApiKey: 'OWN' }, app.keysLeftOut).app, ['syncplayServerPasswords'])
   for (const odd of [undefined, 'x', { extensions: [null, 'gone'] }]) assert.deepEqual(missingKeys(backup, odd), { extensions: [], usenet: false, app: [], unnamed: 0, feeds: 0, trackers: 0 })
+  // A word that is chosen, not kept secret, is in the backup and comes back from it. Any other one in such a field can be a key.
+  {
+    const of = (settings) => ({ extensionsNew: { finder: { settings } } })
+    const chosen = of({ titleKey: 'english', authMode: 'none', login: 'auto', quality: '720p' })
+    assert.deepEqual(makeBackup(chosen), chosen)
+    assert.deepEqual(keepLocalSecrets(chosen, of({ titleKey: 'romaji', authMode: 'none', login: 'auto', quality: '720p' })), chosen)
+    assert.deepEqual(keepLocalSecrets(chosen, of({ login: 'hunter', quality: '720p' })).extensionsNew.finder.settings.login, 'hunter', 'a key of this device stays')
+    assert.deepEqual(withoutSecrets(of({ login: 'hunter', password: 'none', apiKey: 'auto' })), of({}))
+  }
   assert.equal(makeBackup({ extensionsNew: { finder: { settings: { titleKey: 'romaji', auth_mode: 'none', q: '1080p' } } } }).keysLeftOut, undefined, 'a word was no key, so none is missing')
   assert.ok(makeBackup({ extensionsNew: { finder: { settings: { apiKey: 'romaji' } } } }).keysLeftOut)
   assert.deepEqual(makeBackup({ theme: 'dark', doHURL: 'https://dns.example/a1b2c3', torrentPathNew: 'C:\\Users\\Someone\\Videos', libraryFolders: ['D:\\x'], remoteServer: { url: 'http://192.168.1.5:8789', token: 'PLAIN' } }), { theme: 'dark' }, 'what is of this device alone stays on it')
