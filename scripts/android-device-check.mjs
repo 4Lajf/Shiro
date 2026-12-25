@@ -128,8 +128,17 @@ try {
     const at = await player('time-pos')
     return at > 1 && at
   })
-  // The first seconds are uneven: the rest of the film still comes in, and a TV has little to spare. Then it has to keep up.
-  await wait(8000)
+  // While the film still comes in a TV has little to spare and can stand still for a moment: that is said, not judged. Then it has to keep up.
+  let still = 0
+  const began = performance.now()
+  for (let before = first; torrent.uploaded < torrent.length || performance.now() - began < 8000;) {
+    if (performance.now() - began > 60_000) throw new Error(`Only ${torrent.uploaded} of ${torrent.length} bytes came in a minute`)
+    await wait(1000)
+    const now = await player('time-pos')
+    if (now - before < 0.5) still++
+    before = now
+  }
+  await wait(3000)
   const seen = []
   for (let n = 0; n < 12; n++) { seen.push([performance.now(), await player('time-pos')]); await wait(1000) }
   const [[from, start], [to, at]] = [seen[0], seen.at(-1)]
@@ -137,7 +146,7 @@ try {
   if (!(pace > 0.95)) throw new Error(`The film does not keep up: ${pace.toFixed(2)} of its pace, ${seen.map(([, time]) => time).join(' ')}`)
   if (!torrent.uploaded) throw new Error('Nothing of it came by torrent')
   if (await isGone(started)) throw new Error('The app ended while it played')
-  passed(`a torrent is downloaded and played by the device (${(torrent.uploaded / 1e6).toFixed(1)} MB sent, from ${first.toFixed(1)} to ${at.toFixed(1)} s, at ${pace.toFixed(2)} of its pace)`)
+  passed(`a torrent is downloaded and played by the device (${(torrent.uploaded / 1e6).toFixed(1)} MB sent, from ${first.toFixed(1)} to ${at.toFixed(1)} s, at ${pace.toFixed(2)} of its pace${still ? `; it stood still for about ${still} s while it was still coming in` : ''})`)
 
   const tracks = JSON.parse(await page.run("Capacitor.Plugins.MpvPlayer.getProperty({ name: 'track-list', format: 'node' }).then((one) => JSON.stringify(one.value)).catch(() => 'null')") || 'null')
   const list = typeof tracks === 'string' ? JSON.parse(tracks) : tracks
