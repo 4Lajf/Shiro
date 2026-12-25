@@ -66,7 +66,8 @@ async function connect () {
 const player = (name) => page.run(`Capacitor.Plugins.MpvPlayer.getProperty({ name: ${JSON.stringify(name)} }).then((one) => one.value).catch(() => null)`)
 /** Takes what the app remembers of the test film out of its memory: how far it was watched, and what it was to tell a PC of it. */
 const forget = (title) => page.run(`(async () => {
-  const about = (one) => (JSON.stringify(one) || '').includes(${JSON.stringify(title)})
+  const names = ${JSON.stringify([title, title.replaceAll(' ', '+'), encodeURIComponent(title)])} // as it stands in a link as well
+  const about = (one) => names.some((name) => (JSON.stringify(one) || '').includes(name))
   const done = (request) => new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = reject })
   let count = 0
   for (const { name } of await indexedDB.databases()) {
