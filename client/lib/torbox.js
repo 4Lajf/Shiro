@@ -525,11 +525,17 @@ export class TorBoxClient {
    */
   async checkInPlace ({ getUrl, destPath, totalSize, md5, signal }) {
     const again = `${destPath}.shiru-tb.again`
-    await unlink(again).catch(() => {}) // from a time that was cut short
+    const place = resolve(destPath).toLowerCase()
+    if (placesInUse.has(place)) throw new Error('Another TorBox download is writing this file')
+    placesInUse.add(place)
     try {
+      await unlink(again).catch(() => {}) // from a time that was cut short
       await this.downloadFileToDisk({ getUrl, destPath: again, totalSize, md5, signal })
       if (await sumOf(again, signal) !== await sumOf(destPath, signal)) throw new Error('A TorBox file would land on a place that is taken')
-    } finally { await unlink(again).catch(() => {}) }
+    } finally {
+      await unlink(again).catch(() => {})
+      placesInUse.delete(place)
+    }
   }
 
   async #writeFile ({ getUrl, destPath, totalSize, md5, streams, signal, onProgress }) {

@@ -485,6 +485,13 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           answer = serve(() => data)
           await inPlace('wrong-1')
           await assert.rejects(inPlace('other-in-place'), /taken/)
+          // Two at once do not take each other's copy away: the second comes when that of the first is there.
+          const first = inPlace('wrong-1')
+          const isCopied = () => existsSync(join(dir, 'wrong-1.shiru-tb.again'))
+          for (let n = 0; n < 5000 && !isCopied(); n++) await new Promise((resolve) => setImmediate(resolve))
+          assert.ok(isCopied())
+          await assert.rejects(inPlace('wrong-1'), /writing this file/)
+          await first
           assert.deepEqual([isWholeAt('wrong-1'), readFileSync(join(dir, 'other-in-place')).equals(another), readdirSync(dir).filter((name) => name.includes('.shiru-tb.'))], [true, true, []])
           // When none of them is right no more files are loaded twice, until one is right again.
           answer = serve(() => data)
