@@ -37,15 +37,21 @@ function makeSeedTarZst (lines) {
   return zlib.zstdCompressSync(tar)
 }
 
+/**
+ * One that is free, each only once, and of a row that hardly any other test running now has: of those the system hands out to every
+ * program that asks for any, another one can have it a moment later.
+ */
+let nextPort = 20_000 + (process.pid % 290) * 100
 async function freePort () {
-  return new Promise((resolve, reject) => {
-    const s = http.createServer()
-    s.listen(0, '127.0.0.1', () => {
-      const p = s.address().port
-      s.close(() => resolve(p))
+  for (;;) {
+    const port = nextPort++
+    const isFree = await new Promise((resolve) => {
+      const server = http.createServer()
+      server.once('error', () => resolve(false))
+      server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)))
     })
-    s.on('error', reject)
-  })
+    if (isFree) return port
+  }
 }
 
 let passed = 0
@@ -1003,7 +1009,7 @@ await check('a connection that drops or stalls in the middle keeps what arrived,
       if (packed) { res.setHeader('content-encoding', 'gzip'); out.pipe(res) }
       out.write(left.slice(0, 2).join('\n') + '\n{"type":"ep","id":7,"ep":3,"pay')
       if (packed) out.flush()
-      setTimeout(() => res.destroy(), 150)
+      setTimeout(() => res.destroy(), 700)
     }, async ({ srv, asked }) => {
       const first = await srv.syncDelta()
       assert.deepEqual([first.ok, first.synced], [false, 2], packed ? 'gzipped' : 'plain')
@@ -2242,7 +2248,7 @@ await check('no answer anyone can ask for shows an address with a key in it', as
     for (const [site, mode, status] of [['cross-site', 'no-cors', 403], ['same-site', 'no-cors', 403], ['cross-site', 'navigate', 403], ['cross-site', 'cors', 200], ['none', 'navigate', 200]]) assert.equal(await asked({ 'sec-fetch-site': site, 'sec-fetch-mode': mode }), status, `${site} ${mode}`)
     // "null" is any page in a frame of its own, also in the browser of a TV: the name of a browser opens nothing.
     assert.equal(await asked({ origin: 'null', 'user-agent': 'Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 Chrome/79.0.3945.79 Safari/537.36' }), 403)
-    for (const [origin, status] of [['https://localhost', 200], ['http://localhost:5000', 403], ['http://localhost:5002', 403], ['http://localhost:3000', 403], ['http://127.0.0.1:5500', 403], ['http://localhost:50001', 403]]) assert.equal(await asked({ origin }), status, `another program's page: ${origin}`)
+    for (const [origin, status] of [['https://localhost', 200], ['http://localhost', 403], ['http://localhost:5000', 403], ['http://localhost:5002', 403], ['http://localhost:3000', 403], ['http://127.0.0.1:5500', 403], ['http://localhost:50001', 403]]) assert.equal(await asked({ origin }), status, `another program's page: ${origin}`)
     for (const [referer, status] of [['https://evil.example/', 403], ['chrome-extension://evilid/p', 403], ['http://192.168.1.9/x', 403], ['https://localhost/', 200], ['http://192.168.1.5:8787/index.json', 200], ['', 200]]) assert.equal(await asked({ host: '192.168.1.5:8787', referer }), status, referer)
     for (const [host, status] of [['mypc', 200], ['mypc.fritz.box:8787', 200], ['mypc.localdomain', 200], ['mypc.lan.', 200], ['mypc.tail1.ts.net', 200], ['fritz.box.evil.example', 403], ['evilts.net', 403], ['.ts.net', 403], ['evillocal.example', 403]]) assert.equal(await asked({ host }), status, host)
     for (const path of ['/rank', '/rank/stream', '/requests']) assert.equal((await fetch(`${base}${path}`, { method: 'POST', headers: { origin: 'null', 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1 }) })).status, 403, path)
@@ -2964,6 +2970,30 @@ await check('a page of a sync leaves the window its turn while the saved lists a
     isOver = true
     fs.statSync = statSync
     await server.destroy()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+await check('a sync with a silent server ends at once when the index is stopped or given another server', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-lidx-drop-'))
+  let open = 0
+  const silent = http.createServer((req, res) => { open++; res.on('close', () => { open-- }) }).listen(0, '127.0.0.1')
+  await new Promise((resolve) => silent.once('listening', resolve))
+  const server = createEmbeddedLocalIndexServer({ dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), port: await freePort(), autoCatchup: false, log: () => {}, upstreamUrl: `http://127.0.0.1:${silent.address().port}/key` })
+  const until = async (isSo) => { for (let n = 0; n < 300 && !isSo(); n++) await new Promise((resolve) => setTimeout(resolve, 10)); return isSo() }
+  try {
+    for (const drop of [() => server.setUpstreamUrl(`http://127.0.0.1:${silent.address().port}/other`), () => server.stop()]) {
+      await server.start()
+      const sync = server.syncDelta({ force: true })
+      assert.ok(await until(() => open > 0))
+      await drop()
+      assert.ok(await until(() => open === 0), 'the connection is let go')
+      assert.equal((await sync).skipped, 'stopped')
+    }
+  } finally {
+    await server.destroy()
+    silent.closeAllConnections()
+    await new Promise((resolve) => silent.close(resolve))
     fs.rmSync(tmp, { recursive: true, force: true })
   }
 })

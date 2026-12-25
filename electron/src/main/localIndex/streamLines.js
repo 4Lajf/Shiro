@@ -22,6 +22,8 @@ export function silenceLimit (totalMs) {
     },
     /** It is not the server that is waited for now. */
     pause,
+    /** Nobody waits for it any more. */
+    giveUp,
     /** All the time there was is used up, also when it went on bringing something. */
     isOver: () => Date.now() >= until
   }

@@ -560,7 +560,7 @@ export function createEmbeddedLocalIndexServer (opts) {
 
   const isOwnOrigin = (origin) => origin === 'file://' || // not "null": the app's own pages and workers send none, a frame in a sandbox on any site sends that
     /^(?:capacitor|ionic):\/\/localhost$/i.test(origin) ||
-    /^https?:\/\/localhost$/i.test(origin) || DEV_PAGE.test(origin)
+    /^https:\/\/localhost$/i.test(origin) || DEV_PAGE.test(origin)
 
   function corsHeadersFor (req) {
     const origin = String(req?.headers?.origin || '').trim()
@@ -876,8 +876,12 @@ export function createEmbeddedLocalIndexServer (opts) {
 
   /** What a running sync still has to bring is not wanted any more: it writes and remembers nothing from here on. */
   let syncTurn = 0
+  /** @type {ReturnType<typeof silenceLimit> | null} */
+  let syncPatience = null
   function dropRunningSync () {
     syncTurn++
+    syncPatience?.giveUp()
+    syncPatience = null
     deltaSyncRunning = false
   }
 
@@ -906,7 +910,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     const asked = upstreamUrl
     const turn = syncTurn
     const dropped = () => turn !== syncTurn
-    const patience = silenceLimit(SYNC_MAX_MS)
+    const patience = syncPatience = silenceLimit(SYNC_MAX_MS)
     try {
       let cursor = Math.max(0, Number(deltaSyncState.cursorMs) || 0)
       let kept = cursor // where the next sync starts
