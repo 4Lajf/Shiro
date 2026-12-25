@@ -383,6 +383,17 @@ ok('a key by the name a tool gives it is hidden without knowing the settings', (
   for (const line of ['hotkey: Ctrl+K', 'sortKey: title', 'extensionKey: gh:someone/finder', 'cacheKey=shows-2026']) assert.equal(hideTokens(line), line)
 })
 
+ok('a key that comes as a part of its own behind its name is hidden, and what is said of it stays', () => {
+  const clean = (...data) => hideTokensInMessage({ data }).data
+  for (const name of ['apiKey:', 'the api_key =', 'password: ', 'Authorization:']) assert.deepEqual(clean(name, 'Zx9PLAINq7Lm2Kd8', 'and more'), [name, '(hidden)', 'and more'])
+  for (const line of [['token:', 'received, 40 characters'], ['title:', 'Zx9PLAINq7Lm2Kd8'], ['apiKey', 'is missing'], ['count:', 5]]) assert.deepEqual(clean(...line), line)
+})
+
+ok('a private address is known as people write it as well', () => {
+  rememberPrivate(['https://odd.example/Secret%20Folder/x'])
+  for (const line of ['at https://odd.example/Secret Folder/x now', 'at https://odd.example/Secret%20Folder/x now']) assert.equal(hideTokens(line).includes('Folder'), false, hideTokens(line))
+})
+
 ok('a list of several hundred private trackers and feeds is known whole', () => {
   const keys = Array.from({ length: 1200 }, (_, i) => `own${i}key${i * 7919}`)
   rememberPrivate(keys)

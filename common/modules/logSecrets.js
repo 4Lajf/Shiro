@@ -129,8 +129,11 @@ export function rememberPrivate (texts) {
   /** @type {Map<string, string[]>} the paths known of each server */
   const paths = new Map()
   for (const text of [...known].filter(isAddress)) {
-    const [host, ...path] = text.slice(8).split('/')
-    paths.set(host, [...(paths.get(host) || []), path.join('/')])
+    const [host, ...rest] = text.slice(8).split('/')
+    const path = rest.join('/')
+    let plain = path // as people write it: "Secret Folder" for "Secret%20Folder"
+    try { plain = decodeURIComponent(path) } catch {}
+    paths.set(host, [...(paths.get(host) || []), ...new Set([path, plain])])
   }
   // A part of such a path that is a key by its looks is one without its server as well. A long one with a digit is taken for one also when
   // it is made of words ("MySecretFolder99"); one of words alone ("ReleaseMatcher") would be cut out of every line about it.
@@ -279,9 +282,16 @@ function scrubLogPart (part, seen = new Map(), depth = 0, index = '') {
  */
 export function hideTokensInMessage (message) {
   if (message && Array.isArray(message.data)) {
+    let before = ''
     message.data = message.data.map((part) => {
+      const name = before
+      before = typeof part === 'string' ? part : ''
       // Some objects cannot even be looked at. A line about them is not worth an error in whoever logged it.
-      try { return scrubLogPart(part) } catch { return '(unreadable)' }
+      try {
+        const clean = scrubLogPart(part)
+        // `log('apiKey:', key)`: read as the one line it becomes.
+        return typeof clean === 'string' && clean && /[:=]\s*$/.test(name) && !hideTokens(`${name.trimEnd()} ${clean}`).endsWith(clean) ? HIDDEN : clean
+      } catch { return '(unreadable)' }
     })
   }
   return message
