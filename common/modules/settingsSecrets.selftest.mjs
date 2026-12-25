@@ -676,6 +676,9 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   const both = makeBackup({ extensionsNew: { finder: { settings: { indexUrl: 'http://127.0.0.1:8787', apiKey: 'PLAIN' } } } }, null, { extensionKey: 'finder', remoteIndexUrl: 'https://idx.example/my-secret-key' })
   assert.deepEqual(missingKeys(keepLocalSecrets(both, onTv), both.keysLeftOut).extensions, ['finder'])
   assert.deepEqual(missingKeys(keepLocalSecrets(both, { extensionsNew: { finder: { settings: { ...onTv.extensionsNew.finder.settings, apiKey: 'OWN' } } } }), both.keysLeftOut).extensions, [])
+  rememberPrivate(privateAddressTexts('https://words.example/MySecretFolder99/ReleaseMatcher/index.json'))
+  assert.equal(hideTokens('opened MySecretFolder99 for ReleaseMatcher'), 'opened (hidden) for ReleaseMatcher')
+  assert.equal(/MySecret|ReleaseM/.test(hideTokens('GET https://words.example/MySecretFolder99/ReleaseMatcher/x')), false)
   // A key without a digit beside its name, as a cookie has it.
   rememberPrivate(privateTexts({ extensionsNew: { finder: { settings: { cookie: 'uid=5; pass=QwErTyUiOpAsDfGhJkLzXcVb; lang=portuguese; kind=SubsPleaseReleases' } } } }))
   assert.equal(hideTokens('failed for QwErTyUiOpAsDfGhJkLzXcVb').includes('QwErTy'), false)

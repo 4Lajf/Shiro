@@ -130,8 +130,9 @@ export function rememberPrivate (texts) {
     const [host, ...path] = text.slice(8).split('/')
     paths.set(host, [...(paths.get(host) || []), path.join('/')])
   }
-  // A part of such a path that is a key by its looks is one without its server as well.
-  const parts = [...paths.values()].flat().flatMap((path) => path.split('/')).filter((part) => /^[\w-]{8,}$/.test(part) && (/\d/.test(part) ? /[a-z]/i.test(part) : /[a-z][A-Z]/.test(part)) && !isMadeOfWords(part))
+  // A part of such a path that is a key by its looks is one without its server as well. A long one with a digit is taken for one also when
+  // it is made of words ("MySecretFolder99"); one of words alone ("ReleaseMatcher") would be cut out of every line about it.
+  const parts = [...paths.values()].flat().flatMap((path) => path.split('/')).filter((part) => /^[\w-]{8,}$/.test(part) && (/\d/.test(part) ? /[a-z]/i.test(part) && (part.length >= 12 || !isMadeOfWords(part)) : /[a-z][A-Z]/.test(part) && !isMadeOfWords(part)))
   patterns = {
     keys: oneOf([...new Set([...[...known].filter((text) => !isAddress(text)), ...parts])].flatMap((text) => [...new Set([quoted(text), escape(JSON.stringify(text).slice(1, -1)), asForm(text)])]), 'g'),
     addresses: [...paths].map(([host, list]) => {
