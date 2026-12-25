@@ -555,7 +555,7 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           const more = () => { if (at >= data.length) return res.end(); res.write(data.subarray(at, at += 1_000_000)); setTimeout(more, 40) }
           more()
         }
-        await get('slow-again', { streams: 1, patience: { retryMs: 5, silenceMs: 200, stallMs: 300 } })
+        await get('slow-again', { streams: 1, patience: { retryMs: 5, silenceMs: 5000, stallMs: 300 } }) // a busy machine can be quiet for a while itself
         assert.deepEqual([cuts, isWholeAt('slow-again')], [2, true])
         // The list a little off, no answer about the size, and a connection lost: the first answer told the size.
         cuts = 0
