@@ -54,6 +54,8 @@ export function makeBackup (settings, extraSecretKeys = null, index = null) {
   // Those with both: one of the two on another device says nothing of the other.
   const withBoth = withKeys.filter(([name, entry]) => name !== behind && besideIndex(name, entry).length && Object.entries(entry.settings).some(([key, value]) => isIndexAddress(key, value))).map(([name]) => name)
   if (withBoth.length) keysLeftOut.withBoth = withBoth
+  const indexOnly = withKeys.filter(([name, entry]) => name !== behind && !besideIndex(name, entry).length).map(([name]) => name)
+  if (indexOnly.length) keysLeftOut.indexOnly = indexOnly
   // Feeds and trackers stay, but for the keys in their query: as they stand in the backup, so that one without its key is known again.
   const [feeds, trackers] = [settings.rssFeedsNew, settings.trackers].map((list) => [...ownKeyedTexts(list).keys()])
   if (feeds.length) keysLeftOut.feeds = feeds
@@ -72,8 +74,10 @@ export function missingKeys (merged, keysLeftOut, extraSecretKeys = null, index 
   const foreign = withoutOwnIndex(merged) // the index of this very device is no key
   // One that had keys beside the address of its index lacks them also where that address is.
   const withBoth = Array.isArray(keysLeftOut?.withBoth) ? keysLeftOut.withBoth : []
-  const hasIndex = (name) => (index?.remoteIndexUrl && (index.extensionKey ?? name) === name) || Object.entries(foreign.extensionsNew[name]?.settings || {}).some(([key, value]) => isIndexAddress(key, value))
+  const hasIndex = (name) => (index?.remoteIndexUrl && (index.extensionKey || name) === name) || Object.entries(foreign.extensionsNew[name]?.settings || {}).some(([key, value]) => isIndexAddress(key, value))
+  const indexOnly = Array.isArray(keysLeftOut?.indexOnly) ? keysLeftOut.indexOnly : []
   const hasKeys = (name) => {
+    if (indexOnly.includes(name)) return hasIndex(name)
     const entries = Object.entries(foreign.extensionsNew[name]?.settings || {})
     const isBoth = withBoth.includes(name)
     return keysIn(Object.fromEntries(isBoth || name === keysLeftOut?.index ? entries.filter(([key, value]) => !isIndexAddress(key, value)) : entries), extraSecretKeys, name).length > 0 && (!isBoth || hasIndex(name))

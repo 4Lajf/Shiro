@@ -486,6 +486,17 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
     assert.deepEqual([missing({ indexUrl }), missing({ apiKey }), missing({}), missing({ indexUrl, apiKey }), missing({ apiKey }, { extensionKey: 'finder', remoteIndexUrl: indexUrl })], [['finder'], ['finder'], ['finder'], [], []])
     assert.equal(JSON.stringify(keysLeftOut).includes('PLAIN'), false)
   }
+  // Two with nothing but the address of an index, from a TV: on a PC either can have it behind an index of its own.
+  {
+    const of = (one, two) => ({ extensionsNew: { one: { settings: { indexUrl: one } }, two: { settings: { indexUrl: two } } } })
+    const [first, second, here] = ['https://a.example/PLAIN-1', 'https://b.example/PLAIN-2', 'http://127.0.0.1:8787']
+    const { keysLeftOut, ...backup } = makeBackup(of(first, second))
+    const missing = (local, index) => missingKeys(keepLocalSecrets(backup, local), keysLeftOut, null, index).extensions.sort()
+    assert.deepEqual([
+      missing(of(first, here), { extensionKey: 'two', remoteIndexUrl: second }), missing(of(here, second), { extensionKey: 'one', remoteIndexUrl: first }),
+      missing(of(first, here), null), missing(of(here, second), null), missing(of(here, second), { extensionKey: '', remoteIndexUrl: first })
+    ], [[], [], ['two'], ['one'], []])
+  }
   // A word that is chosen, not kept secret, is in the backup and comes back from it. Any other one in such a field can be a key.
   {
     const of = (settings) => ({ extensionsNew: { finder: { settings } } })
