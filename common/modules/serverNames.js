@@ -11,8 +11,13 @@ const ADDRESS_KEY_PATTERN = /url|host|endpoint|server|origin|domain|proxy/i
 
 /** Whether a setting is part of an address by its name. @param {string} name */
 export const isAddressName = (name) => ADDRESS_KEYS.has(name) || ADDRESS_KEY_PATTERN.test(name) || /(?:^|[_-])port$|[a-z\d]Port$/.test(name) // apiPort, not support
-/** Settings that say how safely a server is spoken to: a key that goes along with "ssl: false" can be read on the way. @param {string} name */
-export const isSafetyName = (name) => /^(?:(?:use|verify|allow|enable|check|ignore|skip|no)?[-_]?(?:tls|ssl|https|certs?|certificates?|insecure)(?:[-_]?(?:verify|enabled|errors?|mode))?|rejectUnauthorized|insecure|secure|scheme|protocol)$/i.test(name)
+/**
+ * Settings that say how safely a server is spoken to: a key that goes along with "ssl: false" can be read on the way. Taken widely, by
+ * any word of the name (`strictSSL`, `skipCertCheck`, `proto`): the worst is a key to be entered again.
+ * @param {string} name
+ */
+export const isSafetyName = (name) => /ssl|tls|http|encrypt|insecure|self[-_]?signed|unauthori[sz]ed|plain[-_]?text/i.test(name) ||
+  name.replace(/([a-z\d])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/).some((word) => /^(?:cert.*|secured?|proto(?:col)?|scheme|verify|verification|validate|trust|unsafe)$/.test(word))
 /** The same for the app's own settings, whose names are known. @param {string} name */
 export const isOwnAddressName = (name) => ADDRESS_KEYS.has(name)
 
