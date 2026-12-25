@@ -232,6 +232,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           return {
             cursorMs: Number(parsed.cursorMs) || 0,
             lastSyncAt: Number(parsed.lastSyncAt) || 0,
+            broughtAt: Number(parsed.broughtAt) || 0,
             totalSynced: Number(parsed.totalSynced) || 0,
             lastCount: Number(parsed.lastCount) || 0,
             lastError: parsed.lastError ? errorText(parsed.lastError) : null,
@@ -241,7 +242,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         }
       }
     } catch {}
-    return { cursorMs: 0, lastSyncAt: 0, totalSynced: 0, lastCount: 0, lastError: null, upstreamHost: '', address: null }
+    return { cursorMs: 0, lastSyncAt: 0, broughtAt: 0, totalSynced: 0, lastCount: 0, lastError: null, upstreamHost: '', address: null }
   }
   /** What went wrong, for the status anyone in the home network can read: of an address only its server, and that without a key in its name. */
   const errorText = (err) => String(err?.message || err).replace(/https?:\/\/(?:[^\s/?#"'<>()@]*@)?([^\s/?#"'<>()]+)[^\s"'<>()]*/gi, '$1').replace(/[\w-]+(?:\.[\w-]+)+/g, shownHost)
@@ -801,7 +802,8 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (isList(body)) {
           upstream.ok(asked)
           if (!countReleases(body)) return { ok: false, miss: true } // it has found nothing: then this device looks
-          const saved = lists.keepNewer(id, ep, body, { resolution, asked: turnOf(asked, from) })
+          // Asked this way for none in particular, a server gives the one for its usual resolution.
+          const saved = lists.keepNewer(id, ep, body, { resolution: resolution === ANY ? '' : resolution, asked: turnOf(asked, from) })
           return {
             ok: true,
             entry: { ...saved, cacheSource: 'upstream' },
@@ -897,7 +899,9 @@ export function createEmbeddedLocalIndexServer (opts) {
       deltaSyncState.cursorMs = 0
       deltaSyncState.lastSyncAt = 0
     }
-    if (!force && isRecent(deltaSyncState.lastSyncAt, deltaSyncIntervalMs)) {
+    // With pages still waiting it goes on every hour. Not on a phone, where that can be mobile data: there it brings some once a day, and
+    // the rest when it is told that it may (`force`).
+    if (!force && (isRecent(deltaSyncState.lastSyncAt, deltaSyncIntervalMs) || (opts.syncsOnceADay === true && isRecent(deltaSyncState.broughtAt, deltaSyncIntervalMs)))) {
       return { skipped: 'fresh', synced: 0, lastSyncAt: deltaSyncState.lastSyncAt }
     }
 
@@ -1041,6 +1045,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         catchupState.lastCatchupAt = Math.floor(nowFn() / 1000)
         saveCatchupState(catchupState)
       }
+      if (synced > 0) deltaSyncState.broughtAt = nowFn()
       deltaSyncState.lastCount = synced
       deltaSyncState.totalSynced += synced
       deltaSyncState.lastError = null
@@ -1052,6 +1057,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       if (dropped()) return { skipped: 'stopped', synced }
       if (!answered) upstream.down(asked)
       upstream.synced(asked, synced > 0 && patience.isOver()) // over a slow connection it brings as much as the time allows, and goes on from there
+      if (synced > 0) deltaSyncState.broughtAt = nowFn()
       deltaSyncState.totalSynced += synced
       deltaSyncState.lastSyncAt = 0 // not done, also when it was asked for by hand on a day already done
       deltaSyncState.lastError = errorText(err)

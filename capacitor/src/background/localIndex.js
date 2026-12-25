@@ -103,6 +103,7 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
     upstreamUrl: config.remoteIndexUrl,
     autoCatchup: config.autoCatchup === true,
     memoryMb: 24, // a phone has less to spare than a PC
+    syncsOnceADay: true,
     getExtensionSnapshot: () => extensionSnapshot,
     buildMiss: requestMissBuild,
     onStatusChange: (status) => {

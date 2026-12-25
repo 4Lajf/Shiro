@@ -3037,4 +3037,24 @@ await check('a search that fails says so without the address and key in its erro
   }
 })
 
+await check('with a long way to catch up a phone syncs once a day unless it is told to go on, a PC every time', async () => {
+  let now = Date.parse('2026-12-25T10:00:00Z')
+  for (const syncsOnceADay of [true, false]) {
+    await withUpstream((req, res) => { // as many pages as anyone asks for
+      const since = sinceOf(req.url)
+      res.end(`${epLine(since / 1000 + 1, since + 1000)}\n${doneLine(since + 1000, true)}`)
+    }, async ({ srv }) => {
+      const brings = async (force) => (await srv.syncDelta({ force })).synced > 0
+      const seen = [await brings(false)]
+      now += 3600_000
+      seen.push(await brings(false), await brings(true))
+      now += 3600_000
+      seen.push(await brings(false))
+      now += 25 * 3600_000
+      seen.push(await brings(false))
+      assert.deepEqual(seen, [true, !syncsOnceADay, true, !syncsOnceADay, true])
+    }, { nowFn: () => now, syncsOnceADay })
+  }
+})
+
 console.log(`localIndex.selftest: ${passed}/${passed} passed`)
