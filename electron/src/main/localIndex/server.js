@@ -1058,7 +1058,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       if (dropped()) return { skipped: 'stopped', synced }
       if (!answered) upstream.down(asked)
       upstream.synced(asked, synced > 0 && patience.isOver()) // over a slow connection it brings as much as the time allows, and goes on from there
-      if (synced > 0) deltaSyncState.broughtAt = nowFn()
+      if (synced > 0 && patience.isOver()) deltaSyncState.broughtAt = nowFn() // one that broke off is tried again within the hour
       deltaSyncState.totalSynced += synced
       deltaSyncState.lastSyncAt = 0 // not done, also when it was asked for by hand on a day already done
       deltaSyncState.lastError = errorText(err)

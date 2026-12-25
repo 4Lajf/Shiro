@@ -3066,6 +3066,20 @@ await check('with a long way to catch up a phone syncs once a day unless it is t
   }
 })
 
+await check('a phone whose sync broke off tries again within the hour', async () => {
+  let now = Date.parse('2026-12-25T10:00:00Z')
+  await withUpstream((req, res, asked) => {
+    const since = sinceOf(req.url)
+    res.end(`${epLine(asked.length, since + 1000)}\n${asked.length > 1 ? `${doneLine(since + 1000, false)}\n` : ''}`)
+  }, async ({ srv }) => {
+    const first = await srv.syncDelta({ force: false })
+    assert.deepEqual([first.ok, first.synced], [false, 1])
+    now += 3600_000 + 1
+    const second = await srv.syncDelta({ force: false })
+    assert.deepEqual([second.ok, second.synced], [true, 1])
+  }, { nowFn: () => now, syncsOnceADay: true })
+})
+
 await check('a phone with nothing left, or with another address, does not wait for the next day to sync', async () => {
   const pages = (req, res) => { // each address has episodes of its own
     const since = sinceOf(req.url)
