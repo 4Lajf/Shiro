@@ -11,12 +11,12 @@ for (const [answers, asked, answer] of [[[filters], 1, filters], [[none], 1, non
 }
 
 // Nobody waits any more: it is not asked again, and an answer that still comes is of no use.
-for (const late of [closing, filters]) {
+for (const late of [closing, filters]) for (const nth of [1, 2, 3, 4]) {
   const left = new AbortController()
   let count = 0
-  assert.equal(await askForFilters(async () => { count++; left.abort(); return late }, { waitMs: 1, signal: left.signal }), null)
-  await new Promise((resolve) => setTimeout(resolve, 40))
-  assert.equal(count, 1)
+  assert.equal(await askForFilters(async () => { if (++count < nth) return closing; left.abort(); return late }, { waitMs: 1, signal: left.signal }), null)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(count, nth)
 }
 
 { // Also while it waits to ask again: at once.

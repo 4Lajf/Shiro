@@ -25,5 +25,6 @@ export async function askForFilters (list, { waitMs = 2000, signal } = {}) {
     })
     if (signal?.aborted) return null
   }
-  return ask()
+  const answer = await ask()
+  return signal?.aborted ? null : answer
 }
