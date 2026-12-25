@@ -3,7 +3,7 @@
   import { cache, caches } from '@/modules/cache.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { COMMON, ELECTRON, TORRENT } from '@/modules/bridge.js'
-  import { makeBackup } from '@/modules/settingsSecrets.js'
+  import { hideSecrets, makeBackup } from '@/modules/settingsSecrets.js'
   import { applyImportedSettingsBackup, getExtensionSecretKeys } from '@/modules/settingsImport.js'
   import { localIndexStatus } from '@/modules/extensions/localIndex.js'
   import { openTvDropModal } from '@/modules/remoteServer/tvCast.js'
