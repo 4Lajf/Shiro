@@ -193,7 +193,7 @@ export function attachLocalIndex (appCtx) {
       try {
         await server.start({ port: config.port, exposeMode: config.exposeMode, sourcesUrl: config.sourcesUrl, upstreamUrl: config.remoteIndexUrl })
       } catch (err) {
-        return { ...fullStatus(), error: String(err?.message || err) }
+        return { ...fullStatus(), error: server.getStatus().lastError || String(err?.message || err) }
       }
     }
 
