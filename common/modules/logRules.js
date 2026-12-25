@@ -133,6 +133,13 @@ export const RULES = [
     needed: PASSWORDS,
     example: 'password: a, PLAIN'
   },
+  // As it stands in code: `setApiKey('...')`.
+  {
+    name: 'name("value")',
+    find: new RegExp(`(?<![\\w-])(${SECRET_NAME}\\(\\s{0,8}\\\\{0,16}["'\`])(?!\\(hidden\\))[^"'\`\\\\\\r\\n]{6,}(?=\\\\{0,16}["'\`])`, 'gi'),
+    put: `$1${HIDDEN}`,
+    example: "setApiKey('PLAIN-1')"
+  },
   // In quotes right behind the name: `password "..." rejected`.
   {
     name: 'name "value"',
