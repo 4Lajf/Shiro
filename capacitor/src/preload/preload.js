@@ -9,6 +9,7 @@ import { development, keyboardVisible } from '../main/util.js'
 import { SUPPORTS } from '../main/support.js'
 import { ExtensionApprovals, FileManager, MediaSession, MpvPlayer, QrScanner, RemoteDiscovery, TvChannels } from '../main/plugin.js'
 import { ipcWire } from '../main/ipc.js'
+import { unpackSubtitle } from '../../../common/modules/player/subtitleOverJson.js'
 import { stageMessage } from '../../../common/modules/stageMessage.js'
 import { parseMalTrailers } from '../../../common/modules/anime/showVideos.js'
 import { parseMalEpisodePage, MAL_EPISODES_PER_PAGE } from '../../../common/modules/anime/malEpisodePage.js'
@@ -243,7 +244,7 @@ window.torrent = {
   reannounce: (hash) => send('reannounce', hash),
   onStats: (callback) => addListener('activity', callback),
   onFiles: (callback) => addListener('files', callback),
-  onSubtitles: (cbFiles) => addListener('subtitleFile', cbFiles),
+  onSubtitles: (cbFiles) => addListener('subtitleFile', (file) => cbFiles(unpackSubtitle(file))),
   offSubtitles: () => { listeners['subtitleFile'] = [] },
   onProgress: (callback) => addListener('progress', callback),
   onCurrentStats: (callback) => addListener('stats', callback),

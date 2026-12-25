@@ -4165,6 +4165,7 @@
       if (destroyed || !subFile?.data) return
       try {
         const content = typeof subFile.data === 'string' ? subFile.data : decodeSubtitleBytes(subFile.data)
+        if (!content.trim()) return
         const item = { content, name: subFile.name || 'Subtitle.ass' }
         if (engine.ready) {
           engine.addExternalSubtitle(item, false).catch(() => {})

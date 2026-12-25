@@ -2,6 +2,7 @@ import { channel, getDataPath } from 'bridge'
 import { statfs } from 'fs/promises'
 import { env, stdout, stderr } from 'node:process'
 import { attachCapacitorLocalIndex } from './localIndex.js'
+import { packSubtitle } from '../../../common/modules/player/subtitleOverJson.js'
 
 async function storageQuota (directory) {
   const { bsize, bavail } = await statfs(directory)
@@ -40,7 +41,7 @@ channel.on('port-init', async() => {
   const port = {
     onmessage: _ => {},
     postMessage: data => {
-      channel.send('ipc', { data })
+      channel.send('ipc', { data: packSubtitle(data) })
     }
   }
   channel.on('ipc', a => port.onmessage(a))

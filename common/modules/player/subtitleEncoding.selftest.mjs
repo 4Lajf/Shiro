@@ -155,4 +155,17 @@ for (const byte of [0xb3, 0xe6, 0xd3, 0x80, 0xc5]) {
   assert.ok(user + system < 3_000_000, `${byte}: ${Math.round((user + system) / 1000)} ms`)
 }
 
+// From the engine on Android to the page they go through JSON, and are the same there.
+{
+  const { packSubtitle, unpackSubtitle } = await import('./subtitleOverJson.js')
+  const old = Uint8Array.from([0, 90, 97, 0xbf, 0xf3, 0xb3, 0xe6, 10, 0]).subarray(1, 8) // a part of a larger piece of memory, as Node reads files
+  const message = { type: 'subtitleFile', data: { name: 'film.srt', data: old } }
+  const there = unpackSubtitle(JSON.parse(JSON.stringify(packSubtitle(message))).data)
+  assert.deepEqual([there.name, there.data instanceof Uint8Array, [...there.data], decodeSubtitleBytes(there.data)], ['film.srt', true, [...old], 'Zażółć\n'])
+  assert.equal(decodeSubtitleBytes(JSON.parse(JSON.stringify(message)).data.data), '', 'as they are they do not arrive')
+  const other = { type: 'files', data: [{ name: 'a' }] }
+  assert.equal(packSubtitle(other), other)
+  assert.deepEqual(unpackSubtitle({ name: 'a.srt', data: old }), { name: 'a.srt', data: old })
+}
+
 console.log('subtitleEncoding selftest passed')

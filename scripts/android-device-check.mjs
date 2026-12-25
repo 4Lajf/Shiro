@@ -27,6 +27,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const until = async (what, ms, look) => { for (const end = Date.now() + ms; Date.now() < end; await wait(500)) { const seen = await look(); if (seen) return seen } throw new Error(`Not within ${Math.round(ms / 1000)} s: ${what}`) }
 const pid = () => { try { return adb('shell', 'pidof', PACKAGE).trim() } catch { return '' } }
 const NAME = `Shiru engine check - 0${1 + Date.now() % 9}.mkv`
+const SUBTITLE = 'Zażółć gęślą jaźń'
 const FOLDER = path.join(os.tmpdir(), 'shiru-device-check')
 
 if (/active=true/.test(adb('shell', 'dumpsys media_session'))) { console.error('Something is played there: nothing was done.'); process.exit(3) }
@@ -62,13 +63,21 @@ const passed = (what) => console.log(`  ok - ${what}`)
 try {
   fs.rmSync(FOLDER, { recursive: true, force: true })
   fs.mkdirSync(FOLDER, { recursive: true })
-  const film = path.join(FOLDER, NAME)
+  const share = path.join(FOLDER, path.parse(NAME).name)
+  fs.mkdirSync(share)
+  const film = path.join(share, NAME)
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=24', '-f', 'lavfi', '-i', 'sine=frequency=330', '-t', '90', '-c:v', 'libx264', '-preset', 'veryfast', '-b:v', '4M', '-pix_fmt', 'yuv420p', '-g', '48', '-c:a', 'aac', film])
+
+  // Beside it as most Polish subtitles are saved, in Windows-1250.
+  const letters = { ą: 0xb9, ć: 0xe6, ę: 0xea, ł: 0xb3, ń: 0xf1, ó: 0xf3, ś: 0x9c, ź: 0x9f, ż: 0xbf }
+  const time = (s) => `00:${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')},000`
+  const lines = Array.from({ length: 18 }, (_, i) => `${i + 1}\r\n${time(i * 5)} --> ${time(i * 5 + 5)}\r\n${SUBTITLE}\r\n\r\n`).join('')
+  fs.writeFileSync(film.replace(/mkv$/, 'srt'), Buffer.from([...lines].map((one) => letters[one] ?? one.charCodeAt(0))))
 
   const { default: WebTorrent } = await import(pathToFileURL(path.join(root, 'client/node_modules/webtorrent/index.js')).href)
   const address = /inet (\d+(?:\.\d+){3}).* (?:wlan|eth)/.exec(adb('shell', 'ip -4 addr'))?.[1] || device.split(':')[0]
   seeder = new WebTorrent({ dht: false, lsd: false, utp: false, secure: 0 }) // the engine on Android takes plain connections only
-  const torrent = await new Promise((resolve) => seeder.seed(film, { announce: [], name: NAME }, resolve))
+  const torrent = await new Promise((resolve) => seeder.seed(share, { announce: [] }, resolve))
 
   adb('shell', 'logcat', '-c')
   adb('shell', 'am', 'force-stop', PACKAGE)
@@ -126,6 +135,15 @@ try {
   if (pid() !== started) throw new Error('The app ended while it played')
   passed(`a torrent is downloaded and played by the device (${(torrent.uploaded / 1e6).toFixed(1)} MB sent, from ${first.toFixed(1)} to ${at.toFixed(1)} s, at ${pace.toFixed(2)} of its pace)`)
 
+  const tracks = JSON.parse(await page.run("Capacitor.Plugins.MpvPlayer.getProperty({ name: 'track-list', format: 'node' }).then((one) => JSON.stringify(one.value)).catch(() => 'null')") || 'null')
+  const list = typeof tracks === 'string' ? JSON.parse(tracks) : tracks
+  const beside = list?.find?.((one) => one.type === 'sub' && one.external)
+  if (!beside) throw new Error(`The subtitles beside the film did not come: ${JSON.stringify(list)?.slice(0, 400)}`)
+  await page.run(`Capacitor.Plugins.MpvPlayer.setProperty({ name: 'sid', value: ${Number(beside.id)} }).then(() => 1, String)`)
+  const shown = await until('the subtitles on the screen', 10_000, () => player('sub-text'))
+  if (shown.trim() !== SUBTITLE) throw new Error(`The subtitles are not read right: ${JSON.stringify(shown)}`)
+  passed(`subtitles beside the film, in an old Polish encoding: ${shown.trim()}`)
+
   const faults = (adb('shell', 'logcat', '-d').match(/GPU fault/g) || []).length
   if (faults || page.errors.length) throw new Error(`${faults} faults of the picture chip, errors of the page: ${page.errors.join(' | ')}`)
   passed('no fault of the picture chip, no error of the page')
@@ -139,7 +157,7 @@ try {
   try { console.error(adb('shell', 'logcat', '-d').split('\n').filter((line) => /SyntaxError|E nodejs|FATAL EXCEPTION|GPU fault/.test(line)).slice(-12).map((line) => line.slice(0, 300)).join('\n')) } catch {}
 } finally {
   page?.close()
-  for (const clean of [() => adb('forward', '--remove', 'tcp:19222'), () => adb('shell', 'am', 'force-stop', PACKAGE), () => leftBehind && adb('shell', `run-as ${PACKAGE} sh -c 'cd cache && rm -rf "${NAME}" shiru-cache/${leftBehind}'`), () => adb('shell', 'am', 'start', '-n', `${PACKAGE}/watch.shiru.MainActivity`)]) try { clean() } catch {}
+  for (const clean of [() => adb('forward', '--remove', 'tcp:19222'), () => adb('shell', 'am', 'force-stop', PACKAGE), () => leftBehind && adb('shell', `run-as ${PACKAGE} sh -c 'cd cache && rm -rf "${path.parse(NAME).name}" shiru-cache/${leftBehind}'`), () => adb('shell', 'am', 'start', '-n', `${PACKAGE}/watch.shiru.MainActivity`)]) try { clean() } catch {}
   await new Promise((resolve) => (seeder ? seeder.destroy(resolve) : resolve()))
   fs.rmSync(FOLDER, { recursive: true, force: true, maxRetries: 5 })
 }
