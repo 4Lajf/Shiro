@@ -40,7 +40,7 @@ function passwordsIn (address) {
 export function privateTexts (settings, extraSecretKeys = null) {
   const found = new Set()
   const add = (text) => { if (text.length >= 6) found.add(text) }
-  const isAddress = (value) => /^\s*https?:\/\//i.test(String(value))
+  const isAddress = (value) => /^\s*(?:https?|wss?):\/\//i.test(String(value))
   const addAddress = (address) => { for (const one of privateAddressTexts(address)) add(one) }
   const addAll = (value) => {
     if (typeof value === 'string' || typeof value === 'number') {
@@ -51,7 +51,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
         for (const one of [...oddKeys(value, true), ...queryKeys(value)]) add(one)
       }
       // What is only a part of it is the key: "Bearer <key>", "uid=5; pass=<key>", "name:<key>".
-      for (const part of String(value).split(/[\s;,:=]+/)) if (!part.startsWith('//') && (/^(?=.*\d)(?=.*[a-z])\S{8,}$/i.test(part) || (part.length >= 16 && !isMadeOfWords(part)))) add(part)
+      for (const part of String(value).split(/[\s;,:=]+/)) if (!(isAddress(value) && /^\/\/|@/.test(part)) && (/^(?=.*\d)(?=.*[a-z])\S{8,}$/i.test(part) || (part.length >= 16 && !isMadeOfWords(part)))) add(part)
       for (const one of keysByLooks(String(value))) add(one)
     } else if (value && typeof value === 'object') for (const entry of Object.values(value)) addAll(entry)
   }
@@ -65,7 +65,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
         if (hasTokenInText(value)) addAll(value) // "X-Api-Key: <key>"
         for (const one of keysByLooks(value)) add(one)
       }
-      if (/^\s*https?:\/\//i.test(value)) for (const one of queryKeys(value).filter((key) => !/^[a-z]{1,8}$/.test(key))) add(one) // a short word would be cut out of everything
+      if (/^\s*[a-z][\w+.-]*:\/\//i.test(value)) for (const one of queryKeys(value).filter((key) => !/^[a-z]{1,8}$/.test(key))) add(one) // a short word would be cut out of everything
     } else if (Array.isArray(value)) {
       if (extensionAt(path) && isSecretPair(value)) addAll(value[1])
       else for (const entry of value) walk(entry, path, key)

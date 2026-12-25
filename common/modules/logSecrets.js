@@ -111,9 +111,11 @@ let patterns = { keys: null, addresses: [] }
  */
 export function rememberPrivate (texts) {
   if (!Array.isArray(texts)) return
-  for (const one of texts.slice(0, KNOWN_MOST)) {
-    if (typeof one !== 'string' || one.length < 6 || one.length > 4000) continue
-    const text = one.replace(/^http(?=:\/\/[^/]+\/.)/i, 'https') // an address is looked for with either
+  // "https://a.example?key" is asked for with a "/" before the question mark.
+  const withSlash = (text) => (/^[a-z]+:\/\/[^/?#]+[?#]/i.test(text) ? [text, text.replace(/(?=[?#])/, '/')] : [text])
+  for (const one of texts.slice(0, KNOWN_MOST).flatMap((text) => (typeof text === 'string' ? withSlash(text) : []))) {
+    if (one.length < 6 || one.length > 4000) continue
+    const text = one.replace(/^(?:https?|wss?)(?=:\/\/[^/]+\/.)/i, 'https') // an address is looked for with any of them
     known.delete(text)
     known.add(text)
     if (known.size > KNOWN_MOST) known.delete(known.values().next().value)
@@ -123,29 +125,36 @@ export function rememberPrivate (texts) {
   const encoded = (text) => escape(encodeURIComponent(text.toWellFormed?.() ?? text.replace(/[\ud800-\udfff]/g, ''))).replace(/%([\dA-F]{2})/g, (_, hex) => `%(?:25)*${hex.replace(/[A-F]/g, (one) => `[${one}${one.toLowerCase()}]`)}`)
   // As a form is sent: a space is "+", and a few more signs are encoded.
   const asForm = (text) => encoded(text).replace(/%\(\?:25\)\*20/g, '(?:\\+|%(?:25)*20)').replace(/!|'|~|\\\(|\\\)|\\\*/g, (sign) => `(?:${sign}|%(?:25)*${sign.slice(-1).charCodeAt(0).toString(16).replace(/[a-f]/g, (one) => `[${one}${one.toUpperCase()}]`)})`)
-  const oneOf = (list, flags) => (list.length ? new RegExp(list.sort((a, b) => b.length - a.length).join('|'), flags) : null)
+  /** In every way they are written. The longest text first, or a part of it is cut out and the rest is not known again. */
+  const oneOf = (texts, ways) => [...new Set([...new Set(texts)].sort((a, b) => b.length - a.length).flatMap(ways))].join('|')
   const isAddress = (text) => /^https:\/\/[^/]+\/./.test(text)
   // A quote or backslash has more backslashes before it the deeper the JSON it stands in.
   const quoted = (text) => escape(text).replaceAll('\\\\', '\\\\{1,16}').replace(/["'/]/g, (sign) => `\\\\{0,16}${sign}`)
   /** @type {Map<string, string[]>} the paths known of each server */
   const paths = new Map()
   for (const text of [...known].filter(isAddress)) {
-    const [host, ...rest] = text.slice(8).split('/')
+    const [server, ...rest] = text.slice(8).split('/')
+    const host = server.replace(/:(?:443|80)$/, '')
     const path = rest.join('/')
-    let plain = path // as people write it: "Secret Folder" for "Secret%20Folder"
-    try { plain = decodeURIComponent(path) } catch {}
-    paths.set(host, [...(paths.get(host) || []), ...new Set([path, plain])])
+    // As people write it as well ("Secret Folder" for "Secret%20Folder"), and as it is asked for.
+    const ways = [path]
+    try { ways.push(decodeURIComponent(path)) } catch {}
+    try { const { pathname, search, hash } = new URL(text); ways.push(`${pathname}${search}${hash}`.slice(1), `${pathname}${search}`.slice(1)) } catch {}
+    paths.set(host, [...(paths.get(host) || []), ...ways.filter(Boolean)])
   }
   // A part of such a path that is a key by its looks is one without its server as well. A long one with a digit is taken for one also when
   // it is made of words ("MySecretFolder99"); one of words alone ("ReleaseMatcher") would be cut out of every line about it.
   const parts = [...paths.values()].flat().flatMap((path) => path.split('/')).filter((part) => /^[\w-]{8,}$/.test(part) && (/\d/.test(part) ? /[a-z]/i.test(part) && (part.length >= 12 || !isMadeOfWords(part)) : /[a-z][A-Z]/.test(part) && !isMadeOfWords(part)))
+  const words = [...[...known].filter((text) => !isAddress(text)), ...parts]
+  // What stands right behind a private path is a part of it: its query, and what comes behind "#".
+  const BEHIND_PATH = '(?:[?#][^\\s"\'`<>\\\\]*|%(?:25)*(?:3F|23)[^\\s"\'`<>&\\\\]*)?'
   patterns = {
-    keys: oneOf([...new Set([...[...known].filter((text) => !isAddress(text)), ...parts])].flatMap((text) => [...new Set([quoted(text), escape(JSON.stringify(text).slice(1, -1)), asForm(text)])]), 'g'),
+    keys: words.length ? new RegExp(oneOf(words, (text) => [quoted(text), escape(JSON.stringify(text).slice(1, -1)), asForm(text)]), 'g') : null,
     addresses: [...paths].map(([host, list]) => {
       // A server is written with its usual port or without.
       const server = escape(host).replaceAll(':', COLON).replaceAll('\\[', '(?:\\[|%(?:25)*5B)').replaceAll('\\]', '(?:\\]|%(?:25)*5D)') + (/:\d+$/.test(host) ? '' : `(?:${COLON}(?:443|80))?`)
-      const written = [...new Set(list.flatMap((path) => [escape(path).replaceAll('/', SLASH), encoded(path)]))].sort((a, b) => b.length - a.length)
-      return { name: host.replace(/:\d+$/, '').toLowerCase(), find: new RegExp(`(?<=(?:^|[^\\w.-]|%(?:25)*2F)${server}${SLASH})(?:${written.join('|')})(?![\\w-])`, 'gi') }
+      const written = oneOf(list, (path) => [escape(path).replaceAll('/', SLASH), encoded(path), asForm(path)])
+      return { name: host.replace(/:\d+$/, '').toLowerCase(), find: new RegExp(`(?<=(?:^|[^\\w.-]|%(?:25)*(?:2F|40))${server}(?:${SLASH}|(?=[?#]|%(?:25)*(?:3F|23))))(?:${written})(?![\\w-])${BEHIND_PATH}`, 'gi') }
     })
   }
 }

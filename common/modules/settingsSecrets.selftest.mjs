@@ -495,12 +495,14 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   }
   // Of an address that is a secret as a whole nothing but the server is in the log, however it begins and whatever its parameters are called.
   let tried = 0
-  for (const rest of ['/hook?a=WORD', '/a/b/WORD', '/?WORD', '/x?a=1&b=WORD#WORD']) for (const server of ['192.168.1.5:8080', 'hook.example', '[fd00::1]:81']) for (const scheme of ['http', 'https', 'HTTP']) {
-    const word = `plain${'abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz'.slice(tried++ % 40).slice(0, 6)}` // another one each time: what was known once stays known
+  for (const rest of ['/hook?a=WORD', '/a/b/WORD', '/?WORD', '/x?a=1&b=WORD#WORD', '?b=WORD', '/WORD!/x', '/x#WORD']) for (const server of ['192.168.1.5:8080', 'hook.example', '[fd00::1]:81']) for (const scheme of ['http', 'https', 'HTTP']) {
+    const word = `plain${'abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz'.slice(tried++ % 44).slice(0, 3 + Math.floor(tried / 44) * 2)}xy` // another one each time: what was known once stays known
     const address = `${scheme}://${server}${rest}`.replaceAll('WORD', word)
     rememberPrivate(privateTexts({ extensionsNew: { finder: { settings: { webhookUrl: address } } } }, new Map([['finder', new Map([['webhookUrl', true]])]])))
-    for (const line of [`POST ${address} 500`, JSON.stringify({ at: address }), `at=${encodeURIComponent(address)}&n=1`]) assert.equal(hideTokens(line).includes(word), false, `${line} -> ${hideTokens(line)}`)
+    const signedIn = address.replace('://', '://anna:PLAINpass@')
+    for (const line of [`POST ${address} 500`, JSON.stringify({ at: address }), `at=${encodeURIComponent(address)}&n=1`, String(new URLSearchParams({ at: address })), `asked ${new URL(address)}`, `POST ${signedIn}`, `at=${encodeURIComponent(signedIn)}`]) assert.equal(hideTokens(line).includes(word), false, `${line} -> ${hideTokens(line)}`)
   }
+  assert.ok(privateTexts({ trackers: ['udp://t.example:1337/announce?passkey=mysecretwordonly'] }).includes('mysecretwordonly'), 'of any kind of address')
   // Two with nothing but the address of an index, from a TV: on a PC either can have it behind an index of its own.
   {
     const of = (one, two) => ({ extensionsNew: { one: { settings: { indexUrl: one } }, two: { settings: { indexUrl: two } } } })
