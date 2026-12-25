@@ -2235,14 +2235,14 @@ await check('no answer anyone can ask for shows an address with a key in it', as
         assert.deepEqual([res.status, res.headers.get('access-control-allow-origin')], [403, null], `${origin} ${path}`)
       }
       assert.ok((await ask('evil.example', path)).includes('elsewhere'), path)
-      for (const origin of [undefined, 'file://', 'https://localhost', 'http://localhost:5000']) assert.ok(/"?7"?/.test(await (await fetch(`${base}${path}`, { headers: origin ? { origin } : {} })).text()), `${origin} ${path}`)
+      for (const origin of [undefined, 'file://', 'https://localhost']) assert.ok(/"?7"?/.test(await (await fetch(`${base}${path}`, { headers: origin ? { origin } : {} })).text()), `${origin} ${path}`)
     }
     // As a picture or a link on another site: no origin, but the browser says so. The app's own window and an address typed in by hand differ.
     const asked = (headers) => new Promise((resolve, reject) => http.get(`${base}/anime/anilist/7/1.rank.json`, { headers }, (res) => { res.resume(); resolve(res.statusCode) }).on('error', reject))
     for (const [site, mode, status] of [['cross-site', 'no-cors', 403], ['same-site', 'no-cors', 403], ['cross-site', 'navigate', 403], ['cross-site', 'cors', 200], ['none', 'navigate', 200]]) assert.equal(await asked({ 'sec-fetch-site': site, 'sec-fetch-mode': mode }), status, `${site} ${mode}`)
     // "null" is any page in a frame of its own, also in the browser of a TV: the name of a browser opens nothing.
     assert.equal(await asked({ origin: 'null', 'user-agent': 'Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 Chrome/79.0.3945.79 Safari/537.36' }), 403)
-    for (const [origin, status] of [['https://localhost', 200], ['http://localhost:5000', 200], ['http://localhost:5002', 200], ['http://localhost:3000', 403], ['http://127.0.0.1:5500', 403], ['http://localhost:50001', 403]]) assert.equal(await asked({ origin }), status, `another program's page: ${origin}`)
+    for (const [origin, status] of [['https://localhost', 200], ['http://localhost:5000', 403], ['http://localhost:5002', 403], ['http://localhost:3000', 403], ['http://127.0.0.1:5500', 403], ['http://localhost:50001', 403]]) assert.equal(await asked({ origin }), status, `another program's page: ${origin}`)
     for (const [referer, status] of [['https://evil.example/', 403], ['chrome-extension://evilid/p', 403], ['http://192.168.1.9/x', 403], ['https://localhost/', 200], ['http://192.168.1.5:8787/index.json', 200], ['', 200]]) assert.equal(await asked({ host: '192.168.1.5:8787', referer }), status, referer)
     for (const [host, status] of [['mypc', 200], ['mypc.fritz.box:8787', 200], ['mypc.localdomain', 200], ['mypc.lan.', 200], ['mypc.tail1.ts.net', 200], ['fritz.box.evil.example', 403], ['evilts.net', 403], ['.ts.net', 403], ['evillocal.example', 403]]) assert.equal(await asked({ host }), status, host)
     for (const path of ['/rank', '/rank/stream', '/requests']) assert.equal((await fetch(`${base}${path}`, { method: 'POST', headers: { origin: 'null', 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1 }) })).status, 403, path)
@@ -2575,6 +2575,39 @@ await check('a server without a live search that says its list is old: this devi
     }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') })
   }
   assert.ok(urls.some((url) => url.includes('status=RELEASING')))
+})
+
+await check('the page of the app while it is worked on is its own only then', async () => {
+  for (const isDevelopment of [true, undefined]) await withUpstream(() => {}, async ({ base }) => {
+    const seen = []
+    for (const origin of ['http://localhost:5000', 'http://127.0.0.1:5002', 'http://localhost:3000']) seen.push((await fetch(`${base}/latest.json`, { headers: { origin } })).status)
+    assert.deepEqual(seen, isDevelopment ? [200, 200, 403] : [403, 403, 403])
+  }, { upstreamUrl: '', isDevelopment })
+})
+
+await check('a list that comes slowly is waited for, a server that goes silent in the middle is not', async () => {
+  for (const isSilent of [false, true]) {
+    const list = { ...listOf('theirs'), note: 'x'.repeat(40_000) }
+    await withUpstream((req, res) => {
+      const text = req.url.includes('/rank/stream') ? '' : JSON.stringify(list)
+      res.writeHead(text ? 200 : 404, { 'content-type': 'application/json' })
+      if (!text) return res.end('{}')
+      let at = 0
+      const next = () => {
+        if (res.destroyed || (isSilent && at > 20_000)) return
+        res.write(text.slice(at, at += 4000))
+        if (at >= text.length) res.end()
+        else setTimeout(next, 150)
+      }
+      next()
+    }, async ({ srv, base }) => {
+      const from = Date.now()
+      const texts = [await fetch(`${base}/anime/anilist/7/2.rank.json`).then((res) => res.text()), await askRank(base, '/rank', '1080')]
+      assert.deepEqual(texts.map((text) => text.includes('theirs')), [!isSilent, !isSilent], `silent: ${isSilent}`)
+      if (!isSilent) assert.ok(Date.now() - from > 1500, 'longer than it may be silent for')
+      assert.equal(srv.getStatus().upstream.status === 'ok', !isSilent)
+    }, { upstreamTimeoutMs: 700, resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') })
+  }
 })
 
 await check('an error with a long page leaves no connection open', async () => {

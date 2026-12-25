@@ -6,6 +6,7 @@ import { createEmbeddedLocalIndexServer, sanitizeUpstreamIndexUrl } from './serv
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode } from './network.js'
 import { normalizeSeedUrl } from './seedStore.js'
 import { readJsonSafe, writeJsonAtomic } from '../atomicJson.js'
+import { isDev } from '../userDataInit.js'
 import { rememberPrivate } from '@/modules/logSecrets.js'
 import { privateAddressTexts } from '@/modules/urlSecrets.js'
 
@@ -90,6 +91,7 @@ export function attachLocalIndex (appCtx) {
   }
 
   const server = createEmbeddedLocalIndexServer({
+    isDevelopment: isDev,
     dataDir: cacheDir,
     seedDir,
     port: config.port,

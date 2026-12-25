@@ -28,6 +28,29 @@ export function silenceLimit (totalMs) {
 }
 
 /**
+ * All of an answer, however long it takes on a slow connection, as long as something of it keeps coming.
+ * @param {Response} res
+ * @param {ReturnType<typeof silenceLimit>} limit
+ * @param {number} idleMs how long it may be silent
+ * @returns {Promise<any>}
+ */
+export async function jsonOf (res, limit, idleMs) {
+  if (!res.body?.[Symbol.asyncIterator]) return res.json()
+  const decoder = new TextDecoder()
+  let text = ''
+  limit.waitFor(idleMs)
+  try {
+    for await (const chunk of res.body) {
+      limit.waitFor(idleMs)
+      text += decoder.decode(chunk, { stream: true })
+      if (text.length > MAX_LINE) throw new Error('The answer is too long')
+    }
+    limit.signal.throwIfAborted()
+  } finally { limit.pause() }
+  return JSON.parse(text + decoder.decode())
+}
+
+/**
  * The lines of an answer as they come, so that no more than one has to be kept. The time taken to deal with one does not count as silence.
  * @param {AsyncIterable<Uint8Array>} body
  * @param {ReturnType<typeof silenceLimit>} limit

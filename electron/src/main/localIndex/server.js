@@ -18,7 +18,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { createListStore, isPartOnly, isList, countReleases, resolutionOf, ANY } from './listStore.js'
 import { createUpstreamHealth, isRefusedAddress } from './upstreamHealth.js'
-import { silenceLimit, linesOf } from './streamLines.js'
+import { silenceLimit, linesOf, jsonOf } from './streamLines.js'
 import { OWN_NETWORK_NAME, usableIndexUrl } from '../../../../common/modules/homeNames.js'
 import { shownHost } from '../../../../common/modules/urlSecrets.js'
 import { openSeedStore, importSeed, compactLegacySeed, cleanupOrphanedSeedTemps, purgeSeedDir, getDirectoryDiskBytes, normalizeSeedUrl, fetchSeedChecked } from './seedStore.js'
@@ -164,6 +164,8 @@ export function createEmbeddedLocalIndexServer (opts) {
   const autoDeltaSync = opts.autoDeltaSync !== false
   const deltaSyncIntervalMs = Math.max(60_000, Number(opts.deltaSyncIntervalHours ?? 24) * 3600_000)
   const upstreamTimeoutMs = Math.max(500, Number(opts.upstreamTimeoutMs ?? 3500))
+  /** For so long a list may take that keeps coming on a slow connection: silence is what tells that a server is gone. */
+  const SLOW_LIST_MS = 60_000
   const streamFirstMs = Number(opts.streamFirstMs ?? Math.max(upstreamTimeoutMs, 4500))
   const streamIdleMs = Number(opts.streamIdleMs ?? 20_000)
   const syncIdleMs = Number(opts.syncIdleMs ?? 30_000)
@@ -552,7 +554,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   }
 
   /** The app's page while it is worked on (the three webpack.config.cjs). Another program's page on this device is a stranger as well. */
-  const DEV_PAGE = new RegExp(`^https?://(?:localhost|127\\.0\\.0\\.1):(?:500[0-2]|${Number(process.env.SHIRU_DEV_PORT) || 5000})$`, 'i')
+  const DEV_PAGE = opts.isDevelopment !== true ? /^(?!)/ : new RegExp(`^https?://(?:localhost|127\\.0\\.0\\.1):(?:500[0-2]|${Number(process.env.SHIRU_DEV_PORT) || 5000})$`, 'i')
 
   const isOwnOrigin = (origin) => origin === 'file://' || // not "null": the app's own pages and workers send none, a frame in a sandbox on any site sends that
     /^(?:capacitor|ionic):\/\/localhost$/i.test(origin) ||
@@ -783,15 +785,17 @@ export function createEmbeddedLocalIndexServer (opts) {
     if (status) params.set('status', status)
     if (resolution && resolution !== ANY) params.set('resolution', resolution)
     const qs = params.toString() ? `?${params.toString()}` : ''
+    const limit = silenceLimit(SLOW_LIST_MS)
+    limit.waitFor(upstreamTimeoutMs)
     try {
       const res = await askServer(`${asked}/anime/anilist/${id}/${ep}.rank.json${qs}`, {
         headers: { accept: 'application/json' },
-        signal: AbortSignal.timeout(upstreamTimeoutMs)
+        signal: limit.signal
       })
       hasConnected = true
       if (isRefusedAddress(res)) return upstream.refused(asked, res)
       if (res.ok) {
-        const body = await res.json()
+        const body = await jsonOf(res, limit, upstreamTimeoutMs)
         if (isList(body)) {
           upstream.ok(asked)
           if (!countReleases(body)) return { ok: false, miss: true } // it has found nothing: then this device looks
@@ -817,7 +821,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       if (hasConnected || isTooLate(err)) upstream.failed(asked, title, askedAt)
       else upstream.down(asked)
       return { ok: false, degraded: true, error: String(err?.message || err) }
-    }
+    } finally { limit.pause() }
   }
 
   async function fetchUpstreamPostRank (id, ep, { resolution = '1080', mediaStatus = '', hasLocalFallback = false } = {}) {
@@ -829,19 +833,21 @@ export function createEmbeddedLocalIndexServer (opts) {
     const title = `${id}:${ep}`
     let hasConnected = false
     const timeoutMs = hasLocalFallback || upstream.isDoubtful() ? upstreamTimeoutMs : Math.max(upstreamTimeoutMs, 20_000)
+    const limit = silenceLimit(Math.max(SLOW_LIST_MS, timeoutMs))
+    limit.waitFor(timeoutMs)
     try {
       const res = await askServer(`${asked}/rank`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
         body: JSON.stringify({ anilistId: id, episode: ep, prefs: { resolution: resolution === ANY ? '' : resolution }, mediaStatus }),
-        signal: AbortSignal.timeout(timeoutMs)
+        signal: limit.signal
       })
       hasConnected = true
       // It can be a server that does not know this way to ask: the plain one tells whether the address is refused.
       if (res.status === 404 && isRefusedAddress(res)) return fetchUpstreamRank(id, ep, { status: mediaStatus, resolution })
       if (isRefusedAddress(res)) return upstream.refused(asked, res)
       if (res.ok) {
-        const body = await res.json()
+        const body = await jsonOf(res, limit, upstreamTimeoutMs)
         if (isList(body)) {
           upstream.ok(asked)
           if (!countReleases(body)) return { ok: false, miss: true } // it has found nothing: then this device looks
@@ -863,7 +869,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       if (hasConnected || isTooLate(err)) upstream.failed(asked, title, askedAt)
       else upstream.down(asked)
       return { ok: false, degraded: true, error: String(err?.message || err) }
-    }
+    } finally { limit.pause() }
   }
 
   /** What a running sync still has to bring is not wanted any more: it writes and remembers nothing from here on. */

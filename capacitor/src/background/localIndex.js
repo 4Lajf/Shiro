@@ -94,6 +94,7 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
   }
 
   const server = createEmbeddedLocalIndexServer({
+    isDevelopment: process.env.NODE_ENV === 'development', // written in by webpack
     dataDir: cacheDir,
     seedDir,
     port: config.port,
