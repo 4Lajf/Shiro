@@ -504,7 +504,7 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           assert.deepEqual([isWholeAt('wrong-1'), readFileSync(join(dir, 'other-in-place')).equals(another), readdirSync(dir).filter((name) => name.includes('.shiru-tb.'))], [true, true, []])
           // When none of them is right no more files are loaded twice, until one is right again.
           answer = serve(() => data)
-          assert.deepEqual([await times('wrong-2', wrong(2)), await times('wrong-3', wrong(3)), await times('wrong-4', wrong(4)), await times('right', md5), await times('wrong-5', wrong(5))], [2, 2, 1, 1, 2])
+          assert.deepEqual([await times('wrong-2', wrong(2)), await times('wrong-3', wrong(3)), await times('wrong-4', wrong(4)), Number(client.isSumWrong(md5)), await times('right', md5), await times('wrong-5', wrong(5))], [2, 2, 1, 0, 1, 2])
         }
         // An answer that is of no use is let go before the pause, not after it.
         {

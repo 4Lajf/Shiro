@@ -114,8 +114,8 @@ export class TorBoxClient {
   /** Sums TorBox told that are not those of its files, and how many of them came in a row: after a few no file is loaded twice for one. */
   #wrongSums = new Set()
   #wrongInRow = 0
-  /** @param {string} md5 */
-  isSumWrong (md5) { return this.#wrongInRow >= 3 || this.#wrongSums.has(String(md5).toLowerCase()) }
+  /** Known to be, that is: of one not seen yet nothing is known, however many others were. @param {string} md5 */
+  isSumWrong (md5) { return this.#wrongSums.has(String(md5).toLowerCase()) }
 
   /**
    * @param {{
