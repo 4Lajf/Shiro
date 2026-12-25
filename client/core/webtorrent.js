@@ -3109,7 +3109,10 @@ export default class TorrentClient extends WebTorrent {
         const urlOf = (f) => (forceRefresh) => this.torbox.requestDownloadUrl(item.kind, item.itemId, f.id, { forceRefresh })
         // Before anything large: when one of them is something else, the release goes to the torrent engine as a whole.
         for (const { f, destPath, isUnsure } of resolvedDestinations) {
-          if (isUnsure) await this.torbox.checkInPlace({ getUrl: urlOf(f), destPath, totalSize: f.size, md5: f.md5, signal: controller.signal })
+          if (!isUnsure) continue
+          await this.torbox.checkInPlace({ getUrl: urlOf(f), destPath, totalSize: f.size, md5: f.md5, signal: controller.signal })
+          completedPaths.add(destPath)
+          updateStats(0)
         }
         for (const { idx, f, destPath, isThere, isUnsure } of resolvedDestinations) {
           if (controller.signal.aborted || this.destroyed) return
