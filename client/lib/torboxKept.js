@@ -56,13 +56,16 @@ export default class TorboxKept {
     this.inTurn(() => {}).catch(() => {})
   }
 
-  /** Nothing is written for this engine any more. */
+  /** The engine is done with it. What was asked for until now is still written. */
   close () {
     if (this.isClosed) return
     this.isClosed = true
-    if (--this.at.engines) return
-    clearTimeout(this.at.timer)
-    if (shared.get(this.dataFolder) === this.at) shared.delete(this.dataFolder)
+    const { at } = this
+    at.last.then(() => {
+      if (--at.engines) return
+      clearTimeout(at.timer)
+      if (shared.get(this.dataFolder) === at) shared.delete(this.dataFolder)
+    })
   }
 
   /** Until every change asked for so far is written. */

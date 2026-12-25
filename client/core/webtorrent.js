@@ -3096,8 +3096,6 @@ export default class TorrentClient extends WebTorrent {
     let isTaken = false
     try {
       isTaken = await this._startTorboxStage(stageEntry, hash, request)
-      // The whole of what was asked for is remembered, until it is there.
-      if (isTaken && !stageEntry.isAnswered && !stageEntry.controller.signal.aborted) await this.torboxKept.ask(hash, stageEntry.about, this._savedRequest(request, hash))
     } finally {
       if (!isTaken) this._endTorboxStage(hash, stageEntry)
     }
@@ -3129,8 +3127,12 @@ export default class TorrentClient extends WebTorrent {
 
   async _stageByTorrent (request, hash) {
     const [torrentID, , , cache, downloadPath, episodes, stageOpts] = request
-    await this.addTorrent(torrentID, cache, false, false, downloadPath, episodes, stageOpts)
-    if (!this.destroyed) await this.torboxKept.answered(hash, [this._savedRequest(request, hash)]) // the torrent has an entry of its own
+    try {
+      await this.addTorrent(torrentID, cache, false, false, downloadPath, episodes, stageOpts)
+    } finally {
+      // The torrent has an entry of its own. One that could not be added is said to be, and not tried at every start.
+      if (!this.destroyed) await this.torboxKept.answered(hash, [this._savedRequest(request, hash)])
+    }
   }
 
   /** @returns {Promise<boolean>} whether TorBox has it, or it was removed again meanwhile */
@@ -3192,6 +3194,9 @@ export default class TorrentClient extends WebTorrent {
     }
     this.dispatch('staging', hash)
     this.reportSoon()
+    // Remembered until it is there or somebody else has it, and before anything of that can happen.
+    await this.torboxKept.ask(hash, stageEntry.about, this._savedRequest(request, hash))
+    if (controller.signal.aborted) return true
 
     // Run download asynchronously so IPC message loop stays responsive.
     stageEntry.done = (async () => {
@@ -3348,7 +3353,6 @@ export default class TorrentClient extends WebTorrent {
         // With another episode of it that came before.
         await this.torboxKept.add(hash, { name: item.name, magnetURI, addedAt, all: item.files.map(({ path, size }) => ({ path, length: size })) }, stageEntry.written, () => !controller.signal.aborted)
         if (controller.signal.aborted || this.destroyed) return
-        stageEntry.isAnswered = true
         await this.torboxKept.answered(hash, [this._savedRequest(request, hash)])
         const row = await this.torboxRow(hash)
         if (controller.signal.aborted || this.destroyed) return

@@ -99,4 +99,16 @@ assert.ok(finished > RUNS / 4, `${finished} finished`)
   assert.deepEqual([links, asked.lastIndexOf('old') < asked.indexOf('new'), got.length, got.every(([at, byte]) => file[at] === byte)], [1, true, SIZE, true])
 }
 
+// A read that does not end when its request is stopped: the download is over all the same.
+{
+  const stuck = { getReader: () => ({ read: () => new Promise(() => {}), cancel: async () => {} }) }
+  const stop = new AbortController()
+  const load = (fetchImpl, signal) => downloadRanges({ fetchImpl, url: 'u', getNewUrl: async () => 'u', fh: { write: async (_, __, length) => ({ bytesWritten: length }), truncate: async () => {} }, size: SIZE, parts: 2, sizeOf: (res) => Number(res.headers.get('content-length')), retryMs: 1, signal })
+  const inTime = (job) => Promise.race([job.then(() => 'done', () => 'failed'), new Promise((resolve) => setTimeout(resolve, 5_000, 'never ends'))])
+  const partOf = (from) => ({ status: 206, ok: true, headers: new Headers({ 'content-range': `bytes ${from}-${SIZE - 1}/${SIZE}` }), body: stuck })
+  assert.equal(await inTime(load(async (url, asked) => /=0-/.test(asked.headers.Range) ? partOf(0) : { status: 404, ok: false, headers: new Headers(), body: null })), 'failed', 'when another part cannot be had')
+  setTimeout(() => stop.abort(new Error('stopped')), 50)
+  assert.equal(await inTime(load(async (url, asked) => partOf(Number(/=(\d+)/.exec(asked.headers.Range)[1])), stop.signal)), 'failed', 'when it is stopped')
+}
+
 console.log(`range download selftest passed (${finished} of ${RUNS} finished, each of them right)`)

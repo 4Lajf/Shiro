@@ -1848,6 +1848,33 @@ const scenarios = {
     await online.destroy()
   },
 
+  // What TorBox cannot give is left to the torrent engine, and is then no longer waited for from TorBox: it came back at every start.
+  async 'torbox-hands-over' () {
+    const { release, makeBoxed } = await torboxRelease('Handed')
+    const askedOf = made => made.worker.torboxKept.requests(release.infoHash)
+    const settled = made => until(async () => !made.worker._torboxStages.size && !(await askedOf(made)).length, 'it is not waited for any more', 20_000)
+    // An episode that is not in the release, with a torrent engine that has it at once, and one that fails.
+    for (const [label, addTorrent] of [['at-once', async () => {}], ['fails', async () => { throw new Error('No room') }]]) {
+      const made = await makeBoxed(`handed-${label}`)
+      const given = []
+      made.worker.addTorrent = async (...args) => { given.push(args); return addTorrent() }
+      await made.send({ episodes: [99] })
+      await until(() => given.length === 1, 'it is handed over')
+      await pause(300)
+      await settled(made)
+      assert.equal(await made.worker.torboxRow(release.infoHash), null, label)
+      await made.destroy()
+    }
+    // Its place is taken by another file.
+    const taken = await makeBoxed('handed-taken')
+    await mkdir(path.dirname(path.join(taken.dir, release.paths[0])), { recursive: true })
+    await writeFile(path.join(taken.dir, release.paths[0]), 'another')
+    await taken.send({ episodes: [1] })
+    await until(() => taken.worker.torrents.length === 1, 'it is handed over')
+    await settled(taken)
+    await taken.destroy()
+  },
+
   // Two releases that name the same file, asked for at once: the second one took the unfinished file of the first for its own and removed it.
   async 'torbox-same-place-twice' () {
     const first = await torboxRelease('Twice')
@@ -1928,6 +1955,13 @@ const scenarios = {
     await finished(damaged)
     await damaged.destroy()
     assert.deepEqual([readFileSync(`${place}.damaged`, 'utf8'), listed()], [text.slice(0, -20), [other.infoHash]])
+    // What was asked for just before the end is written too.
+    const { default: TorboxKept } = await import('../client/lib/torboxKept.js')
+    const late = path.join(root, 'late-data')
+    const kept = new TorboxKept({ downloadRoots: () => [] }, late)
+    kept.ask('e'.repeat(40), { name: 'Late', magnetURI: '', addedAt: 1 }, { magnet: 'magnet:?x', downloadPath: '', episodes: null, stageOpts: null })
+    kept.close()
+    await until(() => existsSync(path.join(late, 'shiru-cache', 'torbox.json')) && Object.keys(JSON.parse(readFileSync(path.join(late, 'shiru-cache', 'torbox.json'), 'utf8')).asked).length === 1, 'it is written')
     // One entry that is none does not take the others with it.
     const odd = JSON.parse(readFileSync(place, 'utf8'))
     Object.assign(odd.releases, { ['a'.repeat(40)]: null, ['b'.repeat(40)]: { files: 'x' }, ['c'.repeat(40)]: { files: [null, { folder: 1 }] } })

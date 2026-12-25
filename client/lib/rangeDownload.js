@@ -193,9 +193,16 @@ async function download ({ fetchImpl, url, getNewUrl, fh, size, about = 0, parts
 
         reader = res.body?.getReader?.()
         if (!reader) throw new Error('CDN response had no readable stream')
+        // A read does not always end with its request: once that is stopped, nothing more is waited for.
+        const readNext = () => new Promise((resolve, reject) => {
+          const giveUp = () => reject(request.signal.reason || new Error('Stopped'))
+          if (request.signal.aborted) return giveUp()
+          request.signal.addEventListener('abort', giveUp, { once: true })
+          reader.read().then(resolve, reject).finally(() => request.signal.removeEventListener('abort', giveUp))
+        })
         while (at < to) {
           let next = null
-          try { next = await reader.read() } catch (err) {
+          try { next = await readNext() } catch (err) {
             isLost = true
             why = String(err?.message || err)
             break
