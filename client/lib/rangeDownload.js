@@ -65,11 +65,14 @@ export async function downloadRanges (o) {
     // It said that it sends parts and sends all of it each time: then all of it is taken as one.
     await o.fh.truncate(0)
     onBytes(-written)
-    return download({ ...o, onBytes, parts: 1 })
+    return download({ ...o, url: err.link, onBytes, parts: 1 })
   }
 }
 
-class NoParts extends Error {}
+class NoParts extends Error {
+  /** @param {string} link the one that is good at the moment */
+  constructor (link) { super('The server sends no parts'); this.link = link }
+}
 
 async function download ({ fetchImpl, url, getNewUrl, fh, size, about = 0, parts = 1, refuse = () => {}, sizeOf, onBytes = () => {}, signal, retryMs = 1000, silenceMs = SILENCE_MS, stallMs = STALL_MS, startMs = START_MS }) {
   let link = url
@@ -185,7 +188,7 @@ async function download ({ fetchImpl, url, getNewUrl, fh, size, about = 0, parts
           const [, all] = /^bytes \*\/(\d+)/.exec(res.headers.get('content-range') || '') || []
           if (all && Number(all) !== at) throw new Error('The server sent another part of the file')
           break
-        } else if (res.status === 200 && (sizeOf(res) || size) === size) throw new NoParts('The server sends no parts')
+        } else if (res.status === 200 && (sizeOf(res) || size) === size) throw new NoParts(link)
         else throw new Error(`CDN download failed (${res.status})`)
 
         reader = res.body?.getReader?.()

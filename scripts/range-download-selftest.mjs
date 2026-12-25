@@ -80,4 +80,23 @@ for (let run = 0; run < RUNS; run++) {
   assert.ok(bytes === SIZE && Buffer.from(written).equals(Buffer.from(file)), `download ${run}: ${bytes} bytes`)
 }
 assert.ok(finished > RUNS / 4, `${finished} finished`)
+// A link that ran out, and behind the new one a server that sends no parts: the old link is not asked again.
+{
+  const asked = []
+  const got = []
+  const fh = { write: async (chunk, from, length, at) => { got.push(...Array.from({ length }, (_, n) => [at + n, chunk[from + n]])); return { bytesWritten: length } }, truncate: async () => { got.length = 0 } }
+  let links = 0
+  await downloadRanges({
+    fetchImpl: async (url) => { asked.push(url); return url === 'old' ? answer('', 410) : answer(file, 200, { 'content-length': String(SIZE) }) },
+    url: 'old',
+    getNewUrl: async () => { links++; return 'new' },
+    fh,
+    size: SIZE,
+    parts: 4,
+    sizeOf: (res) => Number(res.headers.get('content-length')),
+    retryMs: 1
+  })
+  assert.deepEqual([links, asked.lastIndexOf('old') < asked.indexOf('new'), got.length, got.every(([at, byte]) => file[at] === byte)], [1, true, SIZE, true])
+}
+
 console.log(`range download selftest passed (${finished} of ${RUNS} finished, each of them right)`)
