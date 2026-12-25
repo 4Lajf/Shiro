@@ -1620,4 +1620,17 @@ await check('a question an index asks through this PC that leads back to it come
   }
 })
 
+await ok('a private server with a key in its path is not given out in place of an index that does not run', async () => {
+  let url = ''
+  const host = createRemoteHostServer({ port: await freePort(), exposeMode: 'local', serverName: 'Path', token: 'tok-path', enableDiscovery: false, getLocalIndexUrl: () => url })
+  try {
+    const { localUrl: base } = await host.start()
+    const say = async () => (await (await fetch(`${base}/remote/v1/status`, { headers: { authorization: 'Bearer tok-path' } })).text())
+    url = 'http://127.0.0.1:8787'
+    assert.match(await say(), /"available":true/)
+    url = 'http://127.0.0.1:8787/PLAIN'
+    assert.equal(/"available":true|PLAIN|remote\/v1\/index/.test(await say()), false)
+  } finally { await host.destroy() }
+})
+
 console.log(`remote-server selftest: ${passed}/${passed} passed`)

@@ -1066,6 +1066,7 @@ export function createRemoteHostServer (opts = {}) {
       if (u.protocol !== 'http:') return ''
       const isLoopback = u.hostname === '127.0.0.1' || u.hostname === 'localhost'
       if (!isLoopback && !isTailscaleIPv4(u.hostname)) return ''
+      if (u.pathname !== '/') return '' // a private server with a key in its path, while the index here is not running: without the path it answers nothing
       return u.origin
     } catch {
       return ''
