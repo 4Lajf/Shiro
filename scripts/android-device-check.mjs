@@ -37,8 +37,8 @@ const SUBTITLE = 'Zażółć gęślą jaźń'
 const FOLDER = path.join(os.tmpdir(), 'shiru-device-check')
 
 if (/active=true/.test(adb('shell', 'dumpsys media_session'))) { console.error('Something is played there: nothing was done.'); process.exit(3) }
-const idleMs = Number(/mLastUserActivityTime=\d+ \((\d+) ms ago\)/.exec(adb('shell', 'dumpsys power'))?.[1] || Infinity)
-if (idleMs < 600_000 && !process.argv.includes('--mine')) { console.error(`Somebody used it ${Math.round(idleMs / 1000)} s ago: nothing was done.`); process.exit(3) }
+const idleMs = Number(/mLastUserActivityTime=\d+ \((\d+) ms ago\)/.exec(adb('shell', 'dumpsys power'))?.[1] ?? NaN)
+if (!(idleMs >= 600_000) && !process.argv.includes('--mine')) { console.error(`${idleMs >= 0 ? `Somebody used it ${Math.round(idleMs / 1000)} s ago` : 'It does not say when it was last used'}: nothing was done.`); process.exit(3) }
 
 let page = null
 let seeder = null
