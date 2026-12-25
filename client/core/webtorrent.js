@@ -453,7 +453,7 @@ export default class TorrentClient extends WebTorrent {
         },
         // A finished download being loaded to be shared keeps its row among the finished ones.
         staging: [
-          ...Array.from(this._torboxStages.values(), (entry) => entry.stats),
+          ...Array.from(this._torboxStages.values(), (entry) => entry.stats).filter(Boolean), // none yet while TorBox is asked for it
           ...this.torrents.filter(torrent => torrent.staging && !torrent._restoringFinished).map(torrent => {
           const wires = countWires(torrent.wires)
           return {
@@ -2968,11 +2968,55 @@ export default class TorrentClient extends WebTorrent {
    * Fast-path local download via TorBox CDN (cached torrent first, optional AnimeTosho NZB -> TorBox Pro Usenet second).
    * Selects only the wanted episode file(s), blocks dangerous files, downloads directly at full line speed
    * using several parallel Range streams with atomic `.part` rename, and falls back transparently to WebTorrent on miss/error.
+   *
+   * One release is downloaded once at a time: its place is taken before TorBox is asked anything. Another episode of it waits for its
+   * turn, and the same one asked for twice is one download.
    */
   async tryStageTorboxDownload (torrentID, infoHash, isPrivate, cache, downloadPath, episodes, stageOpts) {
     if (this.destroyed || !this._torboxReady() || isPrivate || !infoHash) return false
     const hash = String(infoHash).toLowerCase()
-    if (this._torboxStages.has(hash)) return true
+    const request = [torrentID, infoHash, isPrivate, cache, downloadPath, episodes, stageOpts]
+    const { seasonalProofSessionId, seasonalProofRunId, unattended, ...wanted } = stageOpts || {} // who asks makes no other download
+    const asked = JSON.stringify([downloadPath || '', episodes ?? null, wanted])
+    const running = this._torboxStages.get(hash)
+    if (running) {
+      if (!running.asked.has(asked)) {
+        running.asked.add(asked)
+        running.waiting.push(request)
+      }
+      return true
+    }
+    const stageEntry = { controller: new AbortController(), stats: null, asked: new Set([asked]), waiting: [] }
+    this._torboxStages.set(hash, stageEntry)
+    let isTaken = false
+    try {
+      isTaken = await this._startTorboxStage(stageEntry, hash, request)
+    } finally {
+      if (!isTaken) this._endTorboxStage(hash, stageEntry)
+    }
+    return isTaken
+  }
+
+  /** The place of a release is free again, unless it was removed and another download has it by now. What waited behind it is next. */
+  _endTorboxStage (hash, stageEntry) {
+    if (this._torboxStages.get(hash) !== stageEntry) return
+    this._torboxStages.delete(hash)
+    if (this.destroyed) return
+    for (const request of stageEntry.waiting) {
+      this.tryStageTorboxDownload(...request)
+        .then((isTaken) => isTaken || this._stageByTorrent(request))
+        .catch((e) => this.dispatchError(e))
+    }
+  }
+
+  _stageByTorrent ([torrentID, , , cache, downloadPath, episodes, stageOpts]) {
+    return this.addTorrent(torrentID, cache, false, false, downloadPath, episodes, stageOpts)
+  }
+
+  /** @returns {Promise<boolean>} whether TorBox has it, or it was removed again meanwhile */
+  async _startTorboxStage (stageEntry, hash, request) {
+    const [torrentID, , isPrivate, cache, downloadPath, episodes, stageOpts] = request
+    const { controller } = stageEntry
     if (await this._hasLocalCopy(hash, cache)) return false
 
     const rawPath = (typeof downloadPath === 'string' && downloadPath.trim())
@@ -2993,42 +3037,38 @@ export default class TorrentClient extends WebTorrent {
       const tosho = await this.torbox.lookupAnimeToshoNzb(hash).catch(() => null)
       hasUsenetCandidate = Boolean(tosho?.nzbUrl)
     }
+    if (controller.signal.aborted) return true
     if (!item && !hasUsenetCandidate) return false
 
-    const controller = new AbortController()
     const addedAt = Date.now()
     const magnetURI = magnet || `magnet:?xt=urn:btih:${hash}`
-    const stageEntry = {
-      controller,
-      stats: {
-        infoHash: hash,
-        name: item?.name || hash,
-        size: item?.size || 0,
-        staging: true,
-        torbox: true,
-        priority: 'normal',
-        priorityPaused: false,
-        waiting: false,
-        numSeeders: 1,
-        totalSeeders: 1,
-        numLeechers: 0,
-        totalLeechers: 0,
-        numPeers: 1,
-        downloadSpeed: 0,
-        uploadSpeed: 0,
-        magnetURI,
-        addedAt,
-        date: new Date(addedAt).toUTCString(),
-        ratio: 0,
-        progress: 0,
-        downloaded: 0,
-        episodes: [],
-        activePaths: [],
-        incompletePaths: [],
-        otherFiles: []
-      }
+    stageEntry.stats = {
+      infoHash: hash,
+      name: item?.name || hash,
+      size: item?.size || 0,
+      staging: true,
+      torbox: true,
+      priority: 'normal',
+      priorityPaused: false,
+      waiting: false,
+      numSeeders: 1,
+      totalSeeders: 1,
+      numLeechers: 0,
+      totalLeechers: 0,
+      numPeers: 1,
+      downloadSpeed: 0,
+      uploadSpeed: 0,
+      magnetURI,
+      addedAt,
+      date: new Date(addedAt).toUTCString(),
+      ratio: 0,
+      progress: 0,
+      downloaded: 0,
+      episodes: [],
+      activePaths: [],
+      incompletePaths: [],
+      otherFiles: []
     }
-    this._torboxStages.set(hash, stageEntry)
     this.dispatch('staging', hash)
     this.reportSoon()
 
@@ -3168,7 +3208,6 @@ export default class TorrentClient extends WebTorrent {
           }
         }
 
-        this._torboxStages.delete(hash)
         const completedStats = {
           infoHash: hash,
           name: item.name,
@@ -3184,15 +3223,17 @@ export default class TorrentClient extends WebTorrent {
         this.completed = Array.from(new Map([...(this.completed || []), completedStats].map(row => [row.infoHash, row])).values())
         debug(`TorBox download completed for ${hash} (${resolvedDestinations.length} file(s))`)
         this.dispatch('completed', completedStats)
+        this._endTorboxStage(hash, stageEntry)
         this.reportSoon()
       } catch (err) {
         const aborted = controller.signal.aborted || this.destroyed
-        if (this._torboxStages.get(hash) === stageEntry) this._torboxStages.delete(hash) // removed and added again meanwhile, it is another one's
+        // Seamless fallback to WebTorrent P2P if TorBox CDN/Usenet failed: for this one and what waited behind it.
+        const requests = [request, ...stageEntry.waiting.splice(0)]
+        this._endTorboxStage(hash, stageEntry)
         this.reportSoon()
         if (aborted) return
         debug(`TorBox stage fallback to P2P for ${hash}:`, err?.message || err)
-        // Seamless fallback to WebTorrent P2P if TorBox CDN/Usenet failed.
-        this.addTorrent(torrentID, cache, false, false, downloadPath, episodes, stageOpts).catch((e) => this.dispatchError(e))
+        for (const one of requests) await this._stageByTorrent(one).catch((e) => this.dispatchError(e))
       }
     })()
 
