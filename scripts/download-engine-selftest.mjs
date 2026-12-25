@@ -1805,6 +1805,49 @@ const scenarios = {
     await beside.destroy()
   },
 
+  // An episode that came from TorBox was fetched from there again when it was played, and without TorBox or a connection not played at all.
+  async 'torbox-plays-from-disk' () {
+    const { release, asked, makeBoxed } = await torboxRelease('Played')
+    const one = await makeBoxed('played')
+    await one.send({ episodes: [2] })
+    await until(() => one.messages.some(message => message.type === 'completed') && !one.worker._torboxStages.size, 'it is finished')
+    await writeFile(path.join(one.dir, release.paths[1].replace('.mkv', '.pl.srt')), '1')
+    await one.destroy()
+    const before = asked.length
+    const filesOf = made => made.messages.filter(message => message.type === 'files' && message.data?.length).at(-1)?.data
+    const play = (made, episodes) => made.worker.handleMessage({ data: { type: 'torrent', data: { id: release.torrentFile, hash: release.infoHash, ...(episodes ? { wanted: { episodes } } : {}) } } })
+    const bytesOf = async url => Buffer.from(await (await fetch(url)).arrayBuffer())
+
+    for (const episodes of [[2], null]) {
+      const offline = makeWorker({ dir: one.dir }) // without TorBox
+      await play(offline, episodes)
+      const files = filesOf(offline)
+      assert.deepEqual(files?.map(file => [file.path.replaceAll('\\', '/'), file.infoHash]), [[release.paths[1].replaceAll('\\', '/'), release.infoHash]])
+      assert.ok((await bytesOf(files[0].url)).equals(release.content[path.basename(release.paths[1])]))
+      assert.equal(offline.worker.torrents.length, 0)
+      await offline.worker.handleMessage({ data: { type: 'current', data: { current: files[0] } } })
+      await until(() => offline.messages.some(message => message.type === 'subtitleFile'), 'the subtitles beside it are given')
+      await offline.destroy()
+    }
+    // The one that is there does not pass for another.
+    const wrong = makeWorker({ dir: one.dir })
+    await play(wrong, [1])
+    assert.equal(filesOf(wrong)?.some(file => file.torboxStream) ?? false, false)
+    assert.equal(wrong.worker.torrents.length, 1, 'that one is left to the torrent engine')
+    await wrong.destroy()
+
+    // Another episode of it comes from TorBox, and the one that is there is still from the disk.
+    const online = await makeBoxed('played')
+    await play(online, [1])
+    const files = filesOf(online)
+    assert.equal(files.length, 3)
+    assert.ok((await bytesOf(files[1].url)).equals(release.content[path.basename(release.paths[1])]))
+    assert.equal(asked.length, before, 'nothing was asked for yet')
+    assert.ok((await bytesOf(files[0].url)).equals(release.content[path.basename(release.paths[0])]))
+    assert.deepEqual(asked.slice(before), [0])
+    await online.destroy()
+  },
+
   // Two releases that name the same file, asked for at once: the second one took the unfinished file of the first for its own and removed it.
   async 'torbox-same-place-twice' () {
     const first = await torboxRelease('Twice')
@@ -1885,6 +1928,19 @@ const scenarios = {
     await finished(damaged)
     await damaged.destroy()
     assert.deepEqual([readFileSync(`${place}.damaged`, 'utf8'), listed()], [text.slice(0, -20), [other.infoHash]])
+    // One entry that is none does not take the others with it.
+    const odd = JSON.parse(readFileSync(place, 'utf8'))
+    Object.assign(odd.releases, { ['a'.repeat(40)]: null, ['b'.repeat(40)]: { files: 'x' }, ['c'.repeat(40)]: { files: [null, { folder: 1 }] } })
+    await writeFile(place, JSON.stringify({ ...odd, asked: { ['d'.repeat(40)]: { requests: null } }, unfinished: [null, 'x'] }))
+    const partly = await makeOther('listed')
+    await partly.worker.handleMessage({ data: { type: 'complete_all', data: [other.infoHash, 'a'.repeat(40)] } })
+    assert.deepEqual([partly.messages.filter(message => message.type === 'completedStats').at(-1).data.map(row => row.infoHash), untracked(partly)], [[other.infoHash], ['a'.repeat(40)]])
+    await partly.destroy()
+    assert.deepEqual([listed(), JSON.parse(readFileSync(`${place}.damaged`, 'utf8')).unfinished], [[other.infoHash], [null, 'x']])
+
+    // Asked for by a torrent file, it is asked for again with that file's trackers.
+    const tracked = await seedSingle('Tracked', ['http://127.0.0.1:9/announce'])
+    assert.equal(partly.worker._savedRequest([tracked.torrentFile], tracked.infoHash).magnet, `magnet:?xt=urn:btih:${tracked.infoHash}&tr=${encodeURIComponent('http://127.0.0.1:9/announce')}`)
   },
 
   // A magnet closed before anyone sent its data was forgotten at the next start.

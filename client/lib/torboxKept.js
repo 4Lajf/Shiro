@@ -34,7 +34,8 @@ const shared = new Map()
  * @typedef {{ folder: string, path: string }} OneFile `path` as the release names it, under `folder`
  * @typedef {OneFile & { length: number }} KeptFile
  * @typedef {OneFile & { hash: string }} UnfinishedFile whose it is
- * @typedef {{ name: string, magnetURI: string, addedAt: number }} About
+ * @typedef {{ name: string, magnetURI: string, addedAt: number, all?: Array<{ path: string, length: number }> }} About `all`: every file of the release, also those
+ *   that were not asked for
  * @typedef {{ magnet: string, downloadPath: string, episodes: any, stageOpts: any }} Request
  * @typedef {{ releases: Record<string, About & { files: KeptFile[] }>, asked: Record<string, About & { requests: Request[] }>, unfinished: UnfinishedFile[] }} List
  * @typedef {{ list: List | null, isRead: boolean, last: Promise<any>, timer: any, wait: number, engines: number }} Shared `last`: one change or look at a time
@@ -106,34 +107,35 @@ export default class TorboxKept {
     const { at } = this
     const isFirst = !at.list
     at.list ||= { releases: {}, asked: {}, unfinished: [] }
-    let saved = {}
+    let saved = readable({})
+    let isWhole = true
     if (this.store) {
       let place = ''
       try {
         place = join(await this.store.cacheFolder, KEPT_KEY)
         const text = await (isFirst ? onceFree(() => readFile(place, 'utf8')) : readFile(place, 'utf8'))
         try {
-          saved = JSON.parse(text)
-          if (!saved || typeof saved !== 'object') throw new Error('Not a list')
+          const said = JSON.parse(text)
+          saved = readable(said)
+          if (JSON.stringify(saved) !== JSON.stringify(said)) throw new Error('Not all of it is a list')
         } catch {
-          saved = {}
           await onceFree(() => rename(place, `${place}.damaged`)) // not written over: something can still be read out of it by hand
+          isWhole = false
         }
       } catch (error) {
         if (error?.code !== 'ENOENT') return
       }
     }
     const { list } = at
-    for (const [hash, one] of Object.entries(saved.releases || {})) list.releases[hash] = { ...one, ...list.releases[hash], files: joined(one.files, list.releases[hash]?.files) }
-    for (const [hash, one] of Object.entries(saved.asked || {})) {
+    for (const [hash, one] of Object.entries(saved.releases)) list.releases[hash] = { ...one, ...list.releases[hash], files: joined(one.files, list.releases[hash]?.files) }
+    for (const [hash, one] of Object.entries(saved.asked)) {
       const { requests = [] } = list.asked[hash] || {}
       list.asked[hash] = { ...one, ...list.asked[hash], requests: [...without(one.requests, requests), ...requests] }
     }
     at.isRead = true
-    const left = without(saved.unfinished || [], list.unfinished)
-    if (!left.length) return
+    const left = without(saved.unfinished, list.unfinished)
     list.unfinished.push(...await this.removeUnfinished(left))
-    await this.save()
+    if (left.length || !isWhole) await this.save()
   }
 
   /** @param {UnfinishedFile[]} files @returns {Promise<UnfinishedFile[]>} those that could not be removed, or looked at, this time */
@@ -211,6 +213,19 @@ export default class TorboxKept {
     }
   }
 
+  /**
+   * The videos of a release that are there whole, to be played, and every file it has.
+   * @param {string} hash
+   * @returns {Promise<{ name: string, videos: Array<{ name: string, path: string, size: number, place: string }>, all: Array<{ path: string, length: number }> }>}
+   */
+  async toPlay (hash) {
+    const one = await this.inTurn((list) => list.releases[hash])
+    const files = (one?.files || []).filter((file) => videoRx.test(file.path))
+    const there = await Promise.all(files.map((file) => filesOnDisk(file.folder, [file], [0])))
+    const videos = files.filter((_, index) => there[index]).map(({ folder, path, length }) => ({ name: path.split(/[\\/]/).pop(), path, size: length, place: diskPath(folder, path) }))
+    return { name: one?.name || '', videos, all: one?.all || [] }
+  }
+
   /** Take a release off the list. @param {string} hash @returns {Promise<KeptFile[]>} its files, which stay where they are */
   async take (hash) {
     const files = await this.inTurn((list) => list.releases[hash] || list.asked[hash] ? list.releases[hash]?.files || [] : null)
@@ -265,6 +280,22 @@ export default class TorboxKept {
       ...(asked ? {} : { torbox: true }), // nothing to go on with, and nothing to share
       otherFiles: []
     }
+  }
+}
+
+/** What of a list is in the form it is written in. One entry that is not does not take the others with it. @param {any} said @returns {List} */
+function readable (said) {
+  const isObject = (one) => !!one && typeof one === 'object' && !Array.isArray(one)
+  const isFile = (file) => isObject(file) && typeof file.folder === 'string' && typeof file.path === 'string'
+  const entries = (of, part, isOne) => Object.fromEntries(Object.entries(isObject(of) ? of : {})
+    .map(([hash, one]) => [hash, isObject(one) && Array.isArray(one[part]) ? { ...one, [part]: one[part].filter(isOne) } : null])
+    .filter(([, one]) => one?.[part].length))
+  const releases = entries(said?.releases, 'files', isFile)
+  for (const one of Object.values(releases)) if (one.all && !(Array.isArray(one.all) && one.all.every((file) => typeof file?.path === 'string'))) delete one.all
+  return {
+    releases,
+    asked: entries(said?.asked, 'requests', (one) => isObject(one) && typeof one.magnet === 'string'),
+    unfinished: (Array.isArray(said?.unfinished) ? said.unfinished : []).filter(isFile)
   }
 }
 

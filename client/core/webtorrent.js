@@ -28,6 +28,7 @@ import { placeState, readSavedEntry, awayNotice } from '@client/lib/placeState.j
 /** How often a download the app paused for lack of space is looked at again while the app runs. */
 export const NO_SPACE_RECHECK_MS = 5 * 60_000
 import Debug from 'debug'
+import bencode from 'bencode'
 import { TRACKER_ATTEMPT_MS, TRACKER_OUTAGE_COOLDOWN_MS, trackerHealth, trackerKey } from '@/modules/seasonal/grab/trackerHealth.js'
 const debug = Debug('torrent:worker')
 
@@ -124,6 +125,19 @@ function seasonalDeliveryIntent (episodes, opts = {}) {
 function playRequest (episodes, opts) {
   const { targetMediaId, targetEpisode, mediaId, anilistId, episode, nextEpisode, _seasonalProofBinding, ...asked } = opts || {}
   return seasonalDeliveryIntent(episodes, asked)
+}
+
+/** A magnet for a release: the one it was asked for by, or of its torrent file the hash and the trackers. @param {any} torrentID @param {string} hash */
+function magnetFor (torrentID, hash) {
+  if (typeof torrentID === 'string' && /^magnet:/i.test(torrentID)) return torrentID
+  let trackers = []
+  if (torrentID instanceof Uint8Array) {
+    try {
+      const { announce, 'announce-list': lists } = bencode.decode(torrentID)
+      trackers = [...new Set([announce, ...(lists || []).flat(2)].filter(Boolean).map(cacheText))]
+    } catch {}
+  }
+  return `magnet:?xt=urn:btih:${hash}${trackers.map((url) => `&tr=${encodeURIComponent(url)}`).join('')}`
 }
 
 /** Text comes back from the torrent cache as bytes (its format has no text type): text again, at any depth. */
@@ -2000,6 +2014,11 @@ export default class TorrentClient extends WebTorrent {
               this.currentLocalUrl = entry.url
               if (data.data.external && (SUPPORTS.isAndroid || this.player)) {
                 this.dispatch('externalReady')
+              } else if (entry.file.localFile) { // its subtitles came with it
+                findSiblingSubtitles(entry.file.path).then((subs) => {
+                  if (this.destroyed || this.currentFile !== entry.file) return
+                  for (const sub of subs) this.dispatch('subtitleFile', sub)
+                }).catch(() => {})
               }
               break
             }
@@ -2945,12 +2964,22 @@ export default class TorrentClient extends WebTorrent {
    * resolves CDN URLs lazily (cached 2h), and falls back cleanly to WebTorrent on miss/error.
    */
   async tryOpenTorboxStream (torrentID, infoHash, isPrivate, cache, asked) {
-    if (this.destroyed || !this._torboxReady() || isPrivate || !infoHash) return false
+    if (this.destroyed || isPrivate || !infoHash) return false
     if (await this._hasLocalCopy(infoHash, cache)) return false
+    // What came from TorBox before is played from the disk: nobody is asked for it, and it needs no connection.
+    const { name, videos: kept, all } = await this.torboxKept.toPlay(String(infoHash).toLowerCase())
+    const intent = playRequest(asked?.episodes, asked)
+    // The very files that would be chosen in the whole release: of a pack one episode is there, and it must not pass for another.
+    const wanted = wantedFiles(all, { intents: intent ? [intent] : [] }).wanted
+    const isEnough = wanted.size > 0 && [...wanted].every((index) => kept.some((one) => one.path === all[index].path))
+    const onDisk = { infoHash: String(infoHash).toLowerCase(), name, size: 0, files: kept }
+    if (!isEnough && !this._torboxReady() && (intent || !kept.length)) return false
 
     const openSeq = (this._localOpenSeq = (this._localOpenSeq || 0) + 1)
     try {
-      const item = await this.torbox.resolveCachedTorrent({ infoHash, isPrivate })
+      const item = isEnough || !this._torboxReady()
+        ? onDisk
+        : await this.torbox.resolveCachedTorrent({ infoHash, isPrivate }).catch((err) => { if (intent) throw err }) || (intent ? null : onDisk)
       if (!item || !Array.isArray(item.files) || !item.files.length) return false
       if (this.destroyed || this._localOpenSeq !== openSeq) return true
 
@@ -2987,6 +3016,8 @@ export default class TorrentClient extends WebTorrent {
 
       const remoteFiles = videoEntries.map(({ f }) => {
         const fileHash = fileHashFor(item.infoHash, f.name, f.size)
+        const here = kept.find((one) => one.path === f.path)
+        if (here) return Object.assign(new LocalDiskFile({ path: here.place, name: f.name, size: here.size }), { infoHash: item.infoHash, fileHash })
         return new RemoteHttpFile({
           name: f.name,
           path: f.path,
@@ -3004,14 +3035,15 @@ export default class TorrentClient extends WebTorrent {
       const fileMap = new Map()
       const dispatched = remoteFiles.map((rf, i) => {
         const url = urls[i]
-        fileMap.set(rf.path, { file: rf, url })
+        const { path } = videoEntries[i].f // in the release, also for one that is played from the disk
+        fileMap.set(path, { file: rf, url })
         return {
           torboxStream: true,
           infoHash: rf.infoHash,
           fileHash: rf.fileHash,
           torrent_name: item.name,
           name: rf.name,
-          path: rf.path,
+          path,
           size: rf.size,
           length: rf.size,
           type: rf.type,
@@ -3084,11 +3116,11 @@ export default class TorrentClient extends WebTorrent {
     }
   }
 
-  /** A request as it is written down: a torrent file is asked for by its hash, and who asked for a proof in this run is not the next one. */
+  /** A request as it is written down: a torrent file is asked for by its magnet, and who asked for a proof in this run is not the next one. */
   _savedRequest ([torrentID, , , , downloadPath, episodes, stageOpts], hash) {
     const { seasonalProofSessionId, seasonalProofRunId, ...wanted } = stageOpts || {}
     return {
-      magnet: typeof torrentID === 'string' && /^magnet:/i.test(torrentID) ? torrentID : `magnet:?xt=urn:btih:${hash}`,
+      magnet: magnetFor(torrentID, hash),
       downloadPath: downloadPath || '',
       episodes: episodes ?? null,
       stageOpts: Object.keys(wanted).length ? wanted : null
@@ -3314,7 +3346,7 @@ export default class TorrentClient extends WebTorrent {
         }
 
         // With another episode of it that came before.
-        await this.torboxKept.add(hash, { name: item.name, magnetURI, addedAt }, stageEntry.written, () => !controller.signal.aborted)
+        await this.torboxKept.add(hash, { name: item.name, magnetURI, addedAt, all: item.files.map(({ path, size }) => ({ path, length: size })) }, stageEntry.written, () => !controller.signal.aborted)
         if (controller.signal.aborted || this.destroyed) return
         stageEntry.isAnswered = true
         await this.torboxKept.answered(hash, [this._savedRequest(request, hash)])
@@ -3336,7 +3368,7 @@ export default class TorrentClient extends WebTorrent {
       } finally {
         // The app is closed: the episodes that are whole are kept, and what only goes with one that is not is no use.
         if (stageEntry.isClosing && stageEntry.written.length) {
-          if (stageEntry.written.some((file) => videoRx.test(file.path))) await this.torboxKept.add(hash, { name: item.name, magnetURI, addedAt }, stageEntry.written, () => true).catch(() => {})
+          if (stageEntry.written.some((file) => videoRx.test(file.path))) await this.torboxKept.add(hash, { name: item.name, magnetURI, addedAt, all: item.files.map(({ path, size }) => ({ path, length: size })) }, stageEntry.written, () => true).catch(() => {})
           else await removeKeptFiles(stageEntry.written)
         }
       }
