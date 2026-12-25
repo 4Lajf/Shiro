@@ -4,6 +4,7 @@ import { randomBytes } from 'crypto'
 import parseTorrent from 'parse-torrent'
 import bencode from 'bencode'
 import { protectWritePlace } from './writePlaces.js'
+import { onceFree } from './busyFiles.js'
 
 function resolveSafeKeyPath (baseDir, key) {
   if (typeof key !== 'string' || !key || key === '.' || key === '..' || key.includes('/') || key.includes('\\') || key.includes('\0')) {
@@ -39,7 +40,7 @@ export default class Cache {
     try {
       const target = resolveSafeKeyPath(await this.cacheFolder, key)
       if (!target) return null
-      const data = await readFile(target)
+      const data = await onceFree(() => readFile(target))
       if (!data.length) return null
       const parsed = await parseTorrent(data)
       const customFields = {}
@@ -63,7 +64,7 @@ export default class Cache {
     try {
       const target = resolveSafeKeyPath(await this.cacheFolder, key)
       if (!target) return null
-      const data = await readFile(target, 'utf8')
+      const data = await onceFree(() => readFile(target, 'utf8'))
       return data.length ? JSON.parse(data) : null
     } catch {
       return null
@@ -88,7 +89,7 @@ export default class Cache {
       const tmp = `${target}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`
       try {
         await writeFile(tmp, buffer, { mode: 0o666 })
-        await rename(tmp, target)
+        await onceFree(() => rename(tmp, target))
       } catch (error) {
         await unlink(tmp).catch(() => {})
         console.debug(error)

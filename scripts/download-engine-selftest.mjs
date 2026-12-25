@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, lstat, stat, rename, utimes, appendFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, lstat, stat, rename, utimes, appendFile, chmod } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { register } from 'node:module'
@@ -858,6 +858,74 @@ const scenarios = {
     await gone.send('complete_all', [question.infoHash])
     await until(() => untracked(gone.messages).includes(question.infoHash), 'a download whose file is gone leaves the lists')
     await gone.destroy()
+  },
+
+  // A virus scan or a backup holds a file for a moment, also right at the start: every open of it fails until it lets go. A finished
+  // download was then taken for a damaged one: it left the finished list and was fetched again. (A file that may only be read gives
+  // the same answer on Windows, where this can happen.)
+  async 'held-file-stays-finished' () {
+    if (process.platform !== 'win32') return
+    const untracked = messages => messages.filter(message => message.type === 'untrack').map(message => message.data)
+    const dir = path.join(root, 'held-file')
+    const [release] = await fabricateFinished(dir, 1, 'Held')
+    const entry = path.join(dir, 'shiru-cache', release.infoHash)
+    const start = async (list = 'seed_all') => {
+      const made = makeWorker({ dir })
+      await made.send(list, [release.infoHash])
+      return made
+    }
+    const shared = made => made.worker.torrents.some(torrent => torrent.infoHash === release.infoHash && torrent.seeding)
+
+    // Held for the first moment only.
+    await chmod(release.file, 0o444)
+    const moment = await start()
+    await until(() => moment.worker.torrents.length === 1, 'it is being loaded')
+    await pause(400)
+    await chmod(release.file, 0o666)
+    await until(() => shared(moment), 'it is shared once its file is free')
+    assert.equal(finishedRows(moment.messages).length, 1)
+    assert.ok(!moment.messages.some(message => message.type === 'staging'), 'and was never a download again')
+    await moment.destroy()
+
+    // Held all the time: it stays listed as it is, and the next start shares it.
+    await chmod(release.file, 0o444)
+    const held = await start()
+    await until(() => finishedRows(held.messages)[0]?.away, 'it is listed and marked')
+    await pause(500)
+    assert.deepEqual(finishedRows(held.messages).map(row => row.away), ['held'], 'it keeps its row, which says why')
+    assert.equal(held.worker.torrents.length, 0, 'and is not loaded')
+    assert.ok(!held.messages.some(message => message.type === 'staging'))
+    await held.destroy()
+    await chmod(release.file, 0o666)
+    const free = await start()
+    await until(() => shared(free), 'with its file free it is shared again')
+
+    // The same for the saved entry: what is to be remembered is written once the entry is free, not lost.
+    await chmod(entry, 0o444)
+    const pausing = free.send('pause', release.infoHash)
+    await pause(300)
+    await chmod(entry, 0o666)
+    await pausing
+    await until(async () => (await new Cache(dir).get(release.infoHash))?.paused, 'the pause is written down')
+    await free.destroy()
+
+    // And a saved entry that could not be read at first is not a deleted one.
+    for (const list of ['seed_all', 'stage_all', 'complete_all']) {
+      const made = makeWorker({ dir: path.join(root, `held-${list}`) })
+      const { get } = made.worker.torrentCache
+      const cache = await new Cache(dir).get(release.infoHash)
+      await made.worker.torrentCache.set(release.infoHash, { info: { name: release.name, length: release.content.length, 'piece length': PIECE, pieces: Buffer.concat(cache.pieces.map(piece => Buffer.from(piece, 'hex'))) }, _bitfield: Buffer.from(cache._bitfield) })
+      let first = true
+      made.worker.torrentCache.get = function (key) {
+        if (!first) return get.call(this, key)
+        first = false
+        return Promise.resolve(null)
+      }
+      await made.send(list, [release.infoHash])
+      assert.equal(first, false)
+      assert.deepEqual(untracked(made.messages), [], `${list}: it does not leave the lists`)
+      await made.destroy()
+    }
   },
 
   // App start with 30 finished downloads and a seeding limit of 2: exactly the two newest are loaded and announced. The other

@@ -165,7 +165,7 @@ export default class FinishedShelf {
       const cache = await client.torrentCache.get(hash)
       if (!cache?.infoHash) {
         // No saved entry because its folder cannot be reached (placeState.js): kept, asked again at the next start.
-        if (await savedEntryState(client.torrentCache, hash) === 'away') client.noteAway?.(hash)
+        if (await savedEntryState(client.torrentCache, hash) !== 'gone') client.noteAway?.(hash)
         else client.dispatch('untrack', hash)
         continue
       }
@@ -353,6 +353,14 @@ export default class FinishedShelf {
     return client.torrents.find(torrent => torrent.infoHash === hash && !torrent.destroyed) || null
   }
 
+  /** Another program holds its files, so nothing can be read of it: it leaves the engine, and its row and its saved entry stay as they are until the next start. */
+  async setAway (torrent) {
+    const row = this.rows.get(torrent.infoHash)
+    if (row) row.away = 'held'
+    await this.client.unloadTorrent(torrent)
+    this.client.reportSoon()
+  }
+
   /** Take a finished download out of the engine; its row and its files stay. */
   async shelve (torrent) {
     if (torrent._removal || torrent.destroyed) return
@@ -429,7 +437,7 @@ export default class FinishedShelf {
           stopped: true,
           // Not shared because the limit's places went to rarer downloads (the card says so); a paused one or one queued to load is not.
           stoppedByLimit: !row.paused && !row.away && !this.shared.has(hash) && Number(this.client.settings.seedingLimit) > 0,
-          ...(row.away ? { away: true } : {})
+          ...(row.away ? { away: row.away } : {})
         })
       }
     }

@@ -346,7 +346,7 @@
   $: besideLine = BESIDE_WORDS[besideRole(infoHash, $grabQueue)] || ''
   $: statusLabel = completed
     ? (data.away
-      ? 'Folder not found'
+      ? (data.away === 'held' ? 'File in use by another program' : 'Folder not found')
       : data.missing_pieces
       ? 'Incomplete: parts are missing'
       : isPausedState

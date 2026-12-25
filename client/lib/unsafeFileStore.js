@@ -3,6 +3,7 @@ import { basename, dirname } from 'node:path'
 import FSChunkStore from 'fs-chunk-store'
 import { dangerousTorrentFileIndexes, isDangerousTorrentFileName } from '../../common/modules/torrentSafety.js'
 import { keepSmallOnDisk } from './sparseFiles.js'
+import { isBusy } from './busyFiles.js'
 import { refusedWritePlaces } from './writePlaces.js'
 import { settleFolder, existingFileLook, fitsRelease, freeSeparateFolder, storePaths } from './heldFiles.js'
 
@@ -20,6 +21,10 @@ export function storePathNamesStream (storePath, platform = process.platform) {
   const rest = String(storePath || '').replace(/^(?:[\\/]{2}[?.][\\/])?[A-Za-z]:/, '')
   return (rest.split(/[\\/]/).pop() || '').includes(':')
 }
+
+/** For so long a file another program holds is asked for again, and how often. */
+const HELD_MAX_MS = 2_000
+const HELD_RETRY_MS = 100
 
 /**
  * The chunk store every worker torrent writes through: fs-chunk-store with the files Shiru never downloads
@@ -134,6 +139,24 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
   }
 
   /**
+   * Read a piece. The engine takes any failed read for a damaged piece and fetches it again, so a file that another program holds for a
+   * moment is waited for. One held for longer is said to be (`_filesHeld`), and is asked for once a piece from then on.
+   */
+  get (index, opts, cb) {
+    if (typeof opts === 'function') return this.get(index, null, opts)
+    super.get(index, opts, (err, buf) => {
+      if (!err) this.heldSince = 0
+      if (!isBusy(err) || this.closed) return cb(err, buf)
+      // The library opens a file once, and after a failure answers "Not opened" for good.
+      for (const { file } of this.chunkMap[index] || []) file.open((_, opened) => { if (opened && !opened.opened && !opened._queued?.length) opened._needsOpen = true })
+      this.heldSince ||= Date.now()
+      if (Date.now() - this.heldSince < HELD_MAX_MS) return void setTimeout(() => this.get(index, opts, cb), HELD_RETRY_MS)
+      if (this.torrent) this.torrent._filesHeld = true
+      cb(err)
+    })
+  }
+
+  /**
    * Whether the kept slices of a guarded piece read back whole from disk.
    * @param {number} index
    * @param {(err: Error | null, whole?: boolean) => void} cb
@@ -144,7 +167,7 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
     if (!pending) return queueMicrotask(() => cb(null, false))
     let failed = false
     for (const target of targets) {
-      super.get(index, { offset: target.from, length: target.to - target.from }, (err, buf) => {
+      this.get(index, { offset: target.from, length: target.to - target.from }, (err, buf) => {
         if (failed) return
         if (err || buf?.length !== target.to - target.from) { failed = true; return cb(null, false) }
         if (--pending === 0) cb(null, true)

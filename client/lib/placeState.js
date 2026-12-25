@@ -31,7 +31,7 @@
  *
  * Tests: scripts/download-engine-selftest.mjs "folder-away-at-start" and "cleaned-name-is-there".
  */
-import { access, stat, lstat, realpath } from 'fs/promises'
+import { access, stat, lstat, realpath, readFile } from 'fs/promises'
 import { join, dirname, basename, resolve, sep } from 'path'
 import { storePaths } from './heldFiles.js'
 import { sanitizeWebTorrentPath } from './torrentFiles.js'
@@ -147,7 +147,8 @@ function insideOne (dir, roots, platform = process.platform) {
 /**
  * The state of a download's saved entry (client/lib/torrentcache.js keeps one file per download, named by its hash, in the
  * `shiru-cache` folder inside the download folder). An entry that is there but cannot be read as a torrent is 'gone': nothing
- * could ever be loaded from it.
+ * could ever be loaded from it. One that another program holds is 'away'. Asked after a read brought nothing, so 'there' means that
+ * it can be read by now: only 'gone' takes a download off the lists.
  * @param {{ cacheFolder: Promise<string>, get: (key: string) => Promise<any> }} cache the worker's `torrentCache`
  * @param {string} hash
  * @param {{ accessImpl?: (path: string) => Promise<any> }} [o]
@@ -162,7 +163,13 @@ export async function savedEntryState (cache, hash, o = {}) {
   }
   const state = await placeState(folder, hash, o)
   if (state !== 'there') return state
-  return (await cache.get(hash))?.infoHash ? 'there' : 'gone'
+  if ((await cache.get(hash))?.infoHash) return 'there'
+  try {
+    await readFile(join(folder, hash))
+    return 'gone'
+  } catch (error) {
+    return NOT_THERE.has(error?.code) ? 'gone' : 'away'
+  }
 }
 
 /**
