@@ -2841,4 +2841,23 @@ await check('the old index answers while a new one downloads, and survives a bro
   }
 })
 
+await check('started twice at once it runs, and stopped while it starts it is off', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-lidx-turn-'))
+  const port = await freePort()
+  const server = createEmbeddedLocalIndexServer({ dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), port, autoCatchup: false, log: () => {} })
+  const answers = () => fetch(`http://127.0.0.1:${port}/healthz`).then((res) => res.ok, () => false)
+  try {
+    await Promise.all([server.start({ port }), server.start({ port })])
+    assert.deepEqual([server.getStatus().running, server.getStatus().portInUse, server.getStatus().lastError, await answers()], [true, false, null, true])
+    await server.stop()
+    const started = server.start({ port })
+    await server.stop()
+    await started
+    assert.deepEqual([server.getStatus().running, await answers()], [false, false])
+  } finally {
+    await server.destroy()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
 console.log(`localIndex.selftest: ${passed}/${passed} passed`)

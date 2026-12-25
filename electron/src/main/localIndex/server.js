@@ -1837,6 +1837,14 @@ export function createEmbeddedLocalIndexServer (opts) {
     deltaSyncInterval.unref?.()
   }
 
+  /** Starting and stopping, one after the other: two at once would each close what the other one opened. */
+  let lastTurn = Promise.resolve()
+  function inTurn (change) {
+    const done = lastTurn.then(change)
+    lastTurn = done.then(() => {}, () => {})
+    return done
+  }
+
   async function start (overrides = {}) {
     if (overrides.port !== undefined) port = sanitizePort(overrides.port, port)
     if (overrides.exposeMode !== undefined) exposeMode = sanitizeExposeMode(overrides.exposeMode)
@@ -1846,7 +1854,11 @@ export function createEmbeddedLocalIndexServer (opts) {
       upstream.reset()
     }
 
-    if (running) await stop()
+    return inTurn(open)
+  }
+
+  async function open () {
+    if (running) await close()
     portInUse = false
     lastError = null
 
@@ -1901,7 +1913,9 @@ export function createEmbeddedLocalIndexServer (opts) {
     }
   }
 
-  async function stop () {
+  const stop = () => inTurn(close)
+
+  async function close () {
     running = false
     dropRunningSync()
     if (catchupStartTimer) { clearTimeout(catchupStartTimer); catchupStartTimer = null }
