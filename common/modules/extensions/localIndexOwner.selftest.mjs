@@ -25,7 +25,7 @@ const stubs = {
 register(source(`const stubs = ${JSON.stringify(stubs)}; export async function resolve (name, context, next) { return stubs[name] ? { shortCircuit: true, url: stubs[name] } : next(name, context) }`))
 
 const make = (id) => ({ id, version: '1', settings: [{ key: 'indexUrl', type: 'text' }], setup: { localIndex: { indexSetting: 'indexUrl', defaultPort: 8787 } } })
-const extensions = { a: make('a'), a2: make('a'), b: make('b') }
+const extensions = { a: make('a'), a2: make('a'), b: make('b'), c: { ...make('c'), settings: [{ key: 'releaseIndexUrl', type: 'text' }], setup: { localIndex: { indexSetting: 'releaseIndexUrl', defaultPort: 8787 } } } }
 const config = { enabled: false, extensionKey: 'gone', indexSetting: 'indexUrl', port: 8787, exposeMode: 'local', sourcesUrl: '', remoteIndexUrl: PRIVATE } // as an earlier version left it
 const status = () => ({ config: { ...config }, running: config.enabled, port: 8787, localUrl: OWN, seedReady: true, seedImporting: false })
 globalThis.__paired = {
@@ -71,9 +71,11 @@ await applyExtensionSetup({ key: 'b', extension: extensions.b, fieldValues: { in
 has(PRIVATE, 'a', 'set up without a change, it leaves the index to the one it is there for')
 assert.equal(JSON.stringify(settings.value.extensionsNew.b).includes('example.org'), false)
 // One that was there first and asked the index does not go on asking it with that server behind it.
-await set({ ...settings.value.extensionsNew, b: { enabled: true, setupDone: true, settings: { indexUrl: OWN } } })
+await set({ ...settings.value.extensionsNew, b: { enabled: true, setupDone: true, settings: { indexUrl: OWN } }, c: { enabled: true, setupDone: true, settings: { releaseIndexUrl: OWN } } })
 await ensureAutoLocalIndex('a', extensions.a)
-assert.deepEqual([at('a'), at('b')], [OWN, ''])
+assert.deepEqual([at('a'), at('b'), settings.value.extensionsNew.c.settings.releaseIndexUrl], [OWN, '', ''], 'whatever it calls the setting')
+const { c, ...withoutC } = settings.value.extensionsNew
+await set(withoutC)
 
 // An update gives it another key.
 const { a, ...rest } = settings.value.extensionsNew

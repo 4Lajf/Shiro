@@ -128,12 +128,15 @@ export function indexAddressFor (key, typed, config) {
 
 /** With a private server behind it the index is there for that extension alone: no other one asks it any more. @param {any} status */
 async function leaveIndexToOwner (status) {
-  const { extensionKey: owner, indexSetting = 'indexUrl', remoteIndexUrl, port } = status?.config || {}
+  const { extensionKey: owner, remoteIndexUrl, port } = status?.config || {}
   if (!remoteIndexUrl || !status.running) return
-  const others = Object.entries(settings.value.extensionsNew || {}).filter(([key, entry]) => key !== owner && isOwnLocalIndexUrl(entry?.settings?.[indexSetting], status.port || port)).map(([key]) => key)
+  const available = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
+  /** Each calls the setting what it likes. @type {Array<[string, string]>} */
+  const others = Object.keys(settings.value.extensionsNew || {}).filter((key) => key !== owner).map((key) => /** @type {[string, string]} */ ([key, getExtensionIndexSettingKey(available[key]) || 'indexUrl']))
+    .filter(([key, name]) => isOwnLocalIndexUrl(settings.value.extensionsNew[key]?.settings?.[name], status.port || port))
   if (!others.length) return
-  settings.update((val) => ({ ...val, extensionsNew: { ...val.extensionsNew, ...Object.fromEntries(others.map((key) => [key, { ...val.extensionsNew[key], settings: { ...val.extensionsNew[key].settings, [indexSetting]: '' } }])) } }))
-  for (const key of others) await extensionManager.updateExtensionSettings(key)
+  settings.update((val) => ({ ...val, extensionsNew: { ...val.extensionsNew, ...Object.fromEntries(others.map(([key, name]) => [key, { ...val.extensionsNew[key], settings: { ...val.extensionsNew[key].settings, [name]: '' } }])) } }))
+  for (const [key] of others) await extensionManager.updateExtensionSettings(key)
 }
 
 /** Those that are on and can use the index, once it is free again. */
