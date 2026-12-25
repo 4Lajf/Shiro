@@ -51,6 +51,7 @@ ok('a token, key or password is hidden in whatever line shows it', () => {
     ['the password is: hunter2hunter2', 'hunter2hunter2'],
     ['pairing code 482913 accepted', '482913'],
     ['PIN is 4829', '4829'],
+    ['pairing code: 482913', '482913'],
     [`token in the open ${ACCESS} mid-line`, ACCESS],
     [`refresh token alone ${REFRESH}`, REFRESH],
     ['remote token shiru-AbCdEf0123456789_xyz12345 leaked', 'shiru-AbCdEf0123456789_xyz12345'],
