@@ -803,4 +803,30 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   const counts = (local) => { const { feeds, trackers } = missingKeys(keepLocalSecrets(saved, local), saved.keysLeftOut); return [feeds, trackers] }
   assert.deepEqual([counts({}), counts(lists), counts({ trackers: lists.trackers })], [[2, 1], [0, 0], [2, 0]])
 }
+// Whatever an extension calls its settings and keeps in them: a backup has no key in it, and on the device that wrote it everything is as
+// it was. The names are put together of the words that the rules look for.
+{
+  let seed = 25
+  const random = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+  const pick = (list) => list[Math.floor(random() * list.length)]
+  const SIGNS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+  const WORDS = ['http', 'https', 'ssl', 'tls', 'proxy', 'url', 'server', 'host', 'scheme', 'verify', 'cert', 'port', 'api', 'base', 'mode', 'key', 'auth', 'token', 'user', 'feed', 'index', 'list', 'title', 'login', 'name', 'value']
+  let keys = []
+  const key = () => { keys.push(`Zq7${Array.from({ length: 29 }, () => pick(SIGNS)).join('')}`); return keys.at(-1) }
+  const name = () => { const words = Array.from({ length: 1 + Math.floor(random() * 3) }, () => pick(WORDS)); return random() < 0.5 ? words.map((word, i) => (i ? word[0].toUpperCase() + word.slice(1) : word)).join('') : words.join(pick(['_', '-', ''])) }
+  const value = (depth) => pick([
+    key, () => `http://user:${key()}@a.example:8080`, () => `https://a.example/rss?apikey=${key()}`, () => `https://a.example/${key()}/manifest.json`, () => 'https://a.example/v1', () => 'http', () => 'english', () => true, () => false, () => 8080, () => '',
+    ...(depth ? [() => settingsOf(1 + Math.floor(random() * 3), depth - 1), () => [value(depth - 1), value(depth - 1)], () => [{ name: name(), value: value(depth - 1) }], () => [[name(), value(depth - 1)]]] : [])
+  ])()
+  const settingsOf = (count, depth) => Object.fromEntries(Array.from({ length: count }, () => [name(), value(depth)]))
+  const sorted = (one) => (Array.isArray(one) ? one.map(sorted) : one && typeof one === 'object' ? Object.fromEntries(Object.keys(one).sort().map((part) => [part, sorted(one[part])])) : one)
+  for (let n = 0; n < 1500; n++) {
+    keys = []
+    const local = { extensionsNew: { finder: { enabled: true, settings: { serverUrl: 'https://a.example', apiKey: key(), ...settingsOf(1 + Math.floor(random() * 4), 2) } } } }
+    const { keysLeftOut, ...backup } = JSON.parse(JSON.stringify(makeBackup(local)))
+    const shown = JSON.stringify(backup)
+    for (const one of keys) assert.ok(!shown.includes(one), `in the backup: ${JSON.stringify(local)}`)
+    assert.deepEqual(sorted(keepLocalSecrets(backup, structuredClone(local))), sorted(local))
+  }
+}
 console.log('settingsSecrets selftest passed')

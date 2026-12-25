@@ -190,8 +190,10 @@ function containerAddressChanged (out, local, extraSecretKeys, path, isKept = ()
     if (isSecretField(key, both, extraSecretKeys, extKey) || isKept(key)) continue
     if (!Object.hasOwn(out, key) && isLeftOut(key, path)) continue // a backup never has it
     if (extKey && Object.hasOwn(local, key) !== Object.hasOwn(out, key) && namesServer(key)) return true
-    const plain = (value) => (value && typeof value === 'object' ? withoutKeys(value, extraSecretKeys, [...path, key]) : value) // a backup has no keys to compare
-    const isLeftOutAsKey = !Object.hasOwn(out, key) && isPrivateSetting(key, here, isGuessed(key, extraSecretKeys, extKey)) // on purpose, not changed
+    // A backup has no keys to compare, in an address neither.
+    const plain = (value) => (value && typeof value === 'object' ? withoutKeys(value, extraSecretKeys, [...path, key]) : normalizeComparableAddress(value))
+    // On purpose, not changed. ("key" beside a "value" is a name, and without it, when that was left out, a key.)
+    const isLeftOutAsKey = !Object.hasOwn(out, key) && (isPrivateSetting(key, here, isGuessed(key, extraSecretKeys, extKey)) || isSecretField(key, { [key]: here }, extraSecretKeys, extKey))
     if (extKey && key !== 'tls' && !isLeftOutAsKey && safetyIn(key, plain(here)) !== safetyIn(key, plain(there))) return true
     if (extKey && !isAddressName(key) && isPlainObject(here) && isPlainObject(there)) {
       if (containerAddressChanged(there, here, extraSecretKeys, [...path, key])) return true
