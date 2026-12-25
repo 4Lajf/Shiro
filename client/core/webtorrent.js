@@ -23,7 +23,7 @@ import Cache from '@client/lib/torrentcache.js'
 import { removeTorrentFiles, filesOnDisk, diskPath } from '@client/lib/torrentFiles.js'
 import FinishedShelf from '@client/lib/finishedShelf.js'
 import DiskProof from '@client/lib/diskProof.js'
-import { placeState, insideOne, readSavedEntry, awayNotice } from '@client/lib/placeState.js'
+import { placeState, readSavedEntry, awayNotice } from '@client/lib/placeState.js'
 
 /** How often a download the app paused for lack of space is looked at again while the app runs. */
 export const NO_SPACE_RECHECK_MS = 5 * 60_000
@@ -325,8 +325,8 @@ export default class TorrentClient extends WebTorrent {
     this.downloadRoots = () => [this.torrentPath, TMP, this.settings?.seasonal?.downloadPath, ...this.stagedInto].filter(folder => typeof folder === 'string' && folder)
     let held = 0
     // What came from TorBox: there is no torrent of it, so its files are written down by themselves (torboxKept.js).
-    // Its list lies in the download folder, where others may write: only a folder the app downloads into is ever looked at for it.
-    this.torboxKept = new TorboxKept(this, (folder) => insideOne(folder, this.downloadRoots()) || (!!this._mainAllowlist && this._isAllowedDownloadDir(folder)))
+    // Its list lies in the download folder, where others may write: only a folder the app may download into is ever looked at for it.
+    this.torboxKept = new TorboxKept(this, () => this._mainAllowlist ? this._allowedRoots() : this.downloadRoots())
     this.noteAway = (hash, state = 'away') => {
       if (!hash || this.away.has(hash)) return
       this.away.add(hash)
@@ -574,13 +574,17 @@ export default class TorrentClient extends WebTorrent {
     return allowed ? resolvePath(clean) : ''
   }
 
+  /** The folders the main process lets this one write into. */
+  _allowedRoots () {
+    return [TMP, ...(this._mainAllowlist?.roots || [])].filter(Boolean)
+  }
+
   _isAllowedDownloadDir (raw) {
     const clean = typeof raw === 'string' ? raw.trim() : ''
     if (!clean) return false
     if (!this._mainAllowlist) return true
     const target = this._normFsPath(clean)
-    const roots = [TMP, ...(this._mainAllowlist.roots || [])].filter(Boolean)
-    return roots.some((root) => {
+    return this._allowedRoots().some((root) => {
       const r = this._normFsPath(root)
       if (target === r) return true
       const prefix = r.endsWith(pathSep) ? r : r + pathSep

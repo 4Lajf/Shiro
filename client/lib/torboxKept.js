@@ -1,7 +1,7 @@
-import { join, basename, dirname } from 'path'
-import { readFile } from 'fs/promises'
+import { join, basename, dirname, relative, resolve, sep } from 'path'
+import { lstat, readFile } from 'fs/promises'
 import { onceFree } from './busyFiles.js'
-import { placeState } from './placeState.js'
+import { insideOne, placeState } from './placeState.js'
 import { diskPath, filesOnDisk, removeTorrentFiles } from './torrentFiles.js'
 import { videoRx } from '@/modules/util.js'
 
@@ -23,11 +23,11 @@ const UNFINISHED = /\.shiru-tb\.(?:part|again)$/
 export default class TorboxKept {
   /**
    * @param {{ torrentCache: any, downloadRoots: () => string[] }} client the torrent worker
-   * @param {(folder: string) => boolean} isOurs whether the app downloads into a folder; asked before anything there is looked at
+   * @param {() => string[]} roots the folders the app may download into
    */
-  constructor (client, isOurs) {
+  constructor (client, roots) {
     this.client = client
-    this.isOurs = isOurs
+    this.roots = roots
     /** @type {{ releases: Record<string, KeptRelease>, unfinished: UnfinishedFile[] } | null} */
     this.list = null
     /** The folder of saved entries it was read from; the viewer can choose another one. */
@@ -86,9 +86,29 @@ export default class TorboxKept {
     return still
   }
 
+  /**
+   * Whether a folder is one the app may download into, or is really inside one: a link on the way down can lead anywhere. Judged by its name
+   * first, so nothing outside is looked at. The folder the viewer chose may itself be a link.
+   * @param {string} folder
+   */
+  async isOurs (folder) {
+    const root = this.roots().filter((one) => insideOne(folder, [one])).sort((a, b) => resolve(b).length - resolve(a).length)[0]
+    if (!root) return false
+    let at = resolve(root)
+    for (const part of relative(at, resolve(folder)).split(sep).filter(Boolean)) {
+      at = join(at, part)
+      try {
+        if ((await lstat(at)).isSymbolicLink()) return false
+      } catch (error) {
+        return error?.code === 'ENOENT' // nothing further down can be there
+      }
+    }
+    return true
+  }
+
   /** @param {{ folder: string, path: string }} file @returns {Promise<'there' | 'gone' | 'away'>} */
   async stateOf ({ folder, path }) {
-    if (!this.isOurs(folder)) return 'away'
+    if (!await this.isOurs(folder)) return 'away'
     const place = diskPath(folder, path)
     return place ? placeState(dirname(place), basename(place), { roots: this.client.downloadRoots() }) : 'gone'
   }
@@ -98,7 +118,7 @@ export default class TorboxKept {
     const failed = []
     for (const folder of new Set(files.map((file) => file.folder))) {
       const own = files.filter((file) => file.folder === folder)
-      failed.push(...(this.isOurs(folder) ? (await onceFreed(() => removeTorrentFiles(folder, own))).failed : own.map((file) => file.path)))
+      failed.push(...(await this.isOurs(folder) ? (await onceFreed(() => removeTorrentFiles(folder, own))).failed : own.map((file) => file.path)))
     }
     return failed
   }
@@ -157,7 +177,7 @@ export default class TorboxKept {
       return null
     }
     const isAway = !states.includes('there')
-    const isWhole = isAway || (await Promise.all(one.files.map((file) => this.isOurs(file.folder) && filesOnDisk(file.folder, [file], [0])))).every(Boolean)
+    const isWhole = isAway || (await Promise.all(one.files.map(async (file) => await this.isOurs(file.folder) && filesOnDisk(file.folder, [file], [0])))).every(Boolean)
     return {
       infoHash: hash,
       name: one.name,
