@@ -33,18 +33,28 @@ globalThis.__paired = {
   start: { remoteServer: {}, extensionsNew: { b: { enabled: true, setupDone: true, settings: { indexUrl: OWN } } } },
   bridge: {
     supported: true,
-    getStatus: async () => status(),
+    getStatus: async () => { calls++; return status() },
     onStatus () {},
     onProgress () {},
     onBuildRequest () {},
     syncExtension: async () => true,
     syncDelta: async () => ({ synced: 0 }),
-    configure: async (next) => { for (const key of ['enabled', 'remoteIndexUrl', 'extensionKey']) if (next[key] !== undefined) config[key] = next[key]; return status() }
+    configure: async (next) => { calls++; for (const key of ['enabled', 'remoteIndexUrl', 'extensionKey']) if (next[key] !== undefined) config[key] = next[key]; return status() }
   },
   cache: { getEntry: () => extensions, cachedEntry: async () => 'code' }
 }
 
-const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 1)) }
+/** Until nothing has changed and nothing was asked for a while. */
+const settle = async () => {
+  for (let same = 0, last = ''; same < 5;) {
+    await new Promise((resolve) => setTimeout(resolve, 1))
+    const now = JSON.stringify([config, settings.value, calls])
+    same = now === last ? same + 1 : 0
+    last = now
+  }
+}
+let calls = 0
+await import('@/modules/cellularGuard.js') // loading it takes a while of its own
 const { initLocalIndexBridge, ensureAutoLocalIndex, applyExtensionSetup, indexAddressFor, localIndexStatus } = await import('./localIndex.js')
 const { settings } = globalThis.__paired
 const at = (key) => settings.value.extensionsNew[key]?.settings.indexUrl
@@ -167,6 +177,72 @@ has('', 'b')
 assert.deepEqual([config.enabled, purges, at('b')], [true, 0, OWN], 'its list is not thrown away and fetched again')
 await set({})
 assert.deepEqual([config.enabled, purges], [false, 1])
+
+
+// Both at once, as at the start of the app: in either order the private server stays, behind the index and with its extension.
+{
+  const { getStatus, configure } = globalThis.__paired.bridge
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 3))
+  Object.assign(globalThis.__paired.bridge, { getStatus: async () => { const now = await getStatus(); await wait(); return now }, configure: async (next) => { await wait(); const now = await configure(next); await wait(); return now } })
+  for (const order of [['a', 'b'], ['b', 'a']]) {
+    await set({ a: { enabled: false, setupDone: true, settings: { indexUrl: PRIVATE } }, b: { enabled: false, setupDone: true, settings: {} } })
+    const { a, b } = settings.value.extensionsNew
+    settings.update((value) => ({ ...value, extensionsNew: { a: { ...a, enabled: true }, b: { ...b, enabled: true } } }))
+    await Promise.all(order.map((key) => ensureAutoLocalIndex(key, extensions[key])))
+    await settle()
+    has(PRIVATE, 'a', order.join())
+    assert.deepEqual([at('a'), at('b') || ''], [OWN, ''])
+    await set({})
+    assert.deepEqual([config.remoteIndexUrl, config.enabled], ['', false])
+  }
+  // Given another key by an update, and before it is started again switched off, or another one started first.
+  for (const isOff of [true, false]) {
+    await set({ a: { enabled: true, setupDone: true, settings: { indexUrl: PRIVATE } }, b: { enabled: !isOff, setupDone: true, settings: {} } })
+    has(PRIVATE, 'a')
+    const { a, b } = settings.value.extensionsNew
+    settings.update((value) => ({ ...value, extensionsNew: { b, 'new/a': a } }))
+    if (isOff) settings.update((value) => ({ ...value, extensionsNew: { b, 'new/a': { ...a, enabled: false } } }))
+    else await ensureAutoLocalIndex('b', extensions.b)
+    await settle()
+    assert.deepEqual([config.remoteIndexUrl, config.enabled, at('new/a'), at('b') || ''], isOff ? ['', false, PRIVATE, ''] : [PRIVATE, true, OWN, ''])
+    await set({})
+  }
+  // Set up while an update gives it another key, or while it is removed: the answers go to the new one, and the old one does not come back.
+  for (const isRemoved of [false, true]) {
+    await set({ a: { enabled: true, setupDone: true, settings: {} } })
+    const { a } = settings.value.extensionsNew
+    const saved = applyExtensionSetup({ key: 'a', extension: extensions.a, fieldValues: { indexUrl: PRIVATE }, enableLocalIndex: true })
+    while (config.remoteIndexUrl !== PRIVATE) await new Promise((resolve) => setTimeout(resolve, 1))
+    settings.update((value) => ({ ...value, extensionsNew: isRemoved ? {} : { 'new/a': a } }))
+    await saved
+    await settle()
+    assert.deepEqual([Object.keys(settings.value.extensionsNew), at('new/a'), config.remoteIndexUrl, config.enabled], isRemoved ? [[], undefined, '', false] : [['new/a'], OWN, PRIVATE, true])
+    await set({})
+  }
+  // Set up and switched off at once, right after another one was: it is off in the end.
+  await set({ a: { enabled: true, setupDone: true, settings: {} }, b: { enabled: true, setupDone: true, settings: {} } })
+  {
+    const { a, b } = settings.value.extensionsNew
+    settings.update((value) => ({ ...value, extensionsNew: { a, b: { ...b, enabled: false } } }))
+    const saved = applyExtensionSetup({ key: 'a', extension: extensions.a, fieldValues: { indexUrl: PRIVATE }, enableLocalIndex: true })
+    settings.update((value) => ({ ...value, extensionsNew: { ...value.extensionsNew, a: { ...a, enabled: false } } }))
+    await saved
+    await settle()
+    assert.deepEqual([config.enabled, config.remoteIndexUrl, at('a')], [false, '', PRIVATE])
+    await set({})
+  }
+  // Switched off or removed while it is still being started: the index does not stay on for nobody.
+  for (const next of [{ a: { enabled: false, setupDone: true, settings: { indexUrl: PRIVATE } } }, {}]) {
+    settings.update((value) => ({ ...value, extensionsNew: { a: { enabled: true, setupDone: true, settings: { indexUrl: PRIVATE } } } }))
+    const started = ensureAutoLocalIndex('a', extensions.a)
+    while (!config.enabled) await new Promise((resolve) => setTimeout(resolve, 1))
+    settings.update((value) => ({ ...value, extensionsNew: next }))
+    await started
+    await settle()
+    assert.deepEqual([config.enabled, config.remoteIndexUrl, at('a')], [false, '', next.a && PRIVATE])
+    await set({})
+  }
+}
 
 console.log('localIndexOwner selftest passed')
 process.exit(0)
