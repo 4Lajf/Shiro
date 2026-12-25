@@ -370,7 +370,7 @@ ok('a pairing code or PIN is hidden however it stands beside its name', () => {
 
 ok('a password that starts with digits is hidden to its end', () => {
   for (const name of ['password', 'userPassword', 'passwd', 'passphrase', 'pwd', 'pin', 'pairing_code', 'pairingCode']) {
-    for (const between of ['=', ': ', ' = ', ':', '":"', '": "', '="', ' is: ']) for (const value of ['12PLAIN', '1PLAIN', '12.PLAIN', '12@PLAIN', '1-PLAIN', '123-456-PLAIN', '482913PLAIN', '482913-PLAIN']) {
+    for (const between of ['=', ': ', ' = ', ':', '":"', '": "', '="', ' is: ']) for (const value of ['12PLAIN', '1PLAIN', '12.PLAIN', '12@PLAIN', '1-PLAIN', '123-456-PLAIN', '482913PLAIN', '482913-PLAIN', '1234!PLAIN', '1234/PLAIN', '1234~PLAIN', '1234=PLAIN', '1234?PLAIN', '1234:PLAIN', '1234|PLAIN', '482-913/PLAIN', '1234.PLAIN']) {
       const line = `${name}${between}${value}${between.endsWith('"') ? '"' : ''}`
       assert.equal(hideTokens(line).includes('PLAIN'), false, line)
     }

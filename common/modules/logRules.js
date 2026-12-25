@@ -99,7 +99,7 @@ export const RULES = [
   // value, which end at the space between them; and only when there is nothing else to it, for those know better about the rest.
   {
     name: 'pairing code',
-    find: /(?<![\w-])((?:pin|[\w-]{0,64}pair(?:ing)?[ _-]?code)[^\w\r\n]{1,24}(?:(?:is|was)[^\w\r\n]{1,12})?)(?:\d{4,8}|\d{3}[ -]\d{3})(?![\w@#$%^&*+-]|\.\w)/gi,
+    find: /(?<![\w-])((?:pin|[\w-]{0,64}pair(?:ing)?[ _-]?code)[^\w\r\n]{1,24}(?:(?:is|was)[^\w\r\n]{1,12})?)(?:\d{4,8}|\d{3}[ -]\d{3})(?=[.,;:!?]?(?:[\s"'`)\]}\\]|$))/gi,
     put: `$1${HIDDEN}`,
     example: 'pairing code: 482 913',
     key: '913'
