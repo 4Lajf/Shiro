@@ -2862,7 +2862,7 @@ export default class TorrentClient extends WebTorrent {
       entry.controller.abort(new Error('Worker destroyed'))
     }
     const flushAll = Promise.allSettled([
-      ...stages.map((entry) => entry.done),
+      Promise.allSettled(stages.map((entry) => entry.done)).then(() => this.torboxKept.settled()),
       ...this.torrents.filter((t) => !t.destroyed && t.infoHash).map((t) => this.saveTorrent(t)),
       Promise.resolve(this.finished.destroy()),
       Promise.resolve(this.saveDHT())
@@ -3163,7 +3163,6 @@ export default class TorrentClient extends WebTorrent {
 
     // Run download asynchronously so IPC message loop stays responsive.
     stageEntry.done = (async () => {
-      const unfinished = []
       try {
         if (!item && hasUsenetCandidate) {
           item = await this.torbox.resolveUsenetViaAnimeTosho(hash, {
@@ -3243,16 +3242,16 @@ export default class TorrentClient extends WebTorrent {
         for (const place of resolvedDestinations) if (place.isThere) completedPaths.add(place.destPath)
         updateStats(0)
 
-        for (const { f, isThere, isUnsure } of resolvedDestinations) {
-          const names = isUnsure ? ['.shiru-tb.again', '.shiru-tb.again.shiru-tb.part'] : isThere ? [] : ['.shiru-tb.part']
-          unfinished.push(...names.map((end) => ({ folder: targetDir, path: `${f.path}${end}` })))
+        // What is written is known from when the place is taken to when it is left: not before, another release may be writing there.
+        const noted = (f, ends) => {
+          const files = ends.map((end) => ({ hash, folder: targetDir, path: `${f.path}${end}` }))
+          return { onTaken: () => this.torboxKept.writing(files), onLeft: () => this.torboxKept.written(files).catch(() => {}) }
         }
-        await this.torboxKept.writing(unfinished)
         const urlOf = (f) => (forceRefresh) => this.torbox.requestDownloadUrl(item.kind, item.itemId, f.id, { forceRefresh })
         // Before anything large: when one of them is something else, the release goes to the torrent engine as a whole.
         for (const { f, destPath, isUnsure } of resolvedDestinations) {
           if (!isUnsure) continue
-          await this.torbox.checkInPlace({ getUrl: urlOf(f), destPath, totalSize: f.size, md5: f.md5, signal: controller.signal })
+          await this.torbox.checkInPlace({ getUrl: urlOf(f), destPath, totalSize: f.size, md5: f.md5, signal: controller.signal, ...noted(f, ['.shiru-tb.again', '.shiru-tb.again.shiru-tb.part']) })
           completedPaths.add(destPath)
           updateStats(0)
         }
@@ -3265,6 +3264,7 @@ export default class TorrentClient extends WebTorrent {
               totalSize: f.size,
               md5: f.md5,
               signal: controller.signal,
+              ...noted(f, ['.shiru-tb.part']),
               onProgress: ({ downloaded, total, speed }) => {
                 const tf = fakeTorrent.files[idx]
                 if (tf) {
@@ -3334,7 +3334,6 @@ export default class TorrentClient extends WebTorrent {
         debug(`TorBox stage fallback to P2P for ${hash}:`, err?.message || err)
         for (const one of requests) await this._stageByTorrent(one, hash).catch((e) => this.dispatchError(e))
       } finally {
-        if (unfinished.length) await this.torboxKept.written(unfinished).catch(() => {})
         // The app is closed: the episodes that are whole are kept, and what only goes with one that is not is no use.
         if (stageEntry.isClosing && stageEntry.written.length) {
           if (stageEntry.written.some((file) => videoRx.test(file.path))) await this.torboxKept.add(hash, { name: item.name, magnetURI, addedAt }, stageEntry.written, () => true).catch(() => {})

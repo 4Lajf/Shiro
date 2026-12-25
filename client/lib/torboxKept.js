@@ -33,9 +33,10 @@ const shared = new Map()
  *
  * @typedef {{ folder: string, path: string }} OneFile `path` as the release names it, under `folder`
  * @typedef {OneFile & { length: number }} KeptFile
+ * @typedef {OneFile & { hash: string }} UnfinishedFile whose it is
  * @typedef {{ name: string, magnetURI: string, addedAt: number }} About
  * @typedef {{ magnet: string, downloadPath: string, episodes: any, stageOpts: any }} Request
- * @typedef {{ releases: Record<string, About & { files: KeptFile[] }>, asked: Record<string, About & { requests: Request[] }>, unfinished: OneFile[] }} List
+ * @typedef {{ releases: Record<string, About & { files: KeptFile[] }>, asked: Record<string, About & { requests: Request[] }>, unfinished: UnfinishedFile[] }} List
  * @typedef {{ list: List | null, isRead: boolean, last: Promise<any>, timer: any, wait: number, engines: number }} Shared `last`: one change or look at a time
  */
 export default class TorboxKept {
@@ -61,6 +62,11 @@ export default class TorboxKept {
     if (--this.at.engines) return
     clearTimeout(this.at.timer)
     if (shared.get(this.dataFolder) === this.at) shared.delete(this.dataFolder)
+  }
+
+  /** Until every change asked for so far is written. */
+  settled () {
+    return this.at.last
   }
 
   /** Whether there is a list that cannot be read right now. */
@@ -130,7 +136,7 @@ export default class TorboxKept {
     await this.save()
   }
 
-  /** @param {OneFile[]} files @returns {Promise<OneFile[]>} those that could not be removed, or looked at, this time */
+  /** @param {UnfinishedFile[]} files @returns {Promise<UnfinishedFile[]>} those that could not be removed, or looked at, this time */
   async removeUnfinished (files) {
     const still = []
     for (const file of files) if (await this.stateOf(file) === 'away' || (await removeKeptFiles([file])).length) still.push(file)
@@ -143,12 +149,12 @@ export default class TorboxKept {
     return place ? placeState(dirname(place), basename(place), { roots: [...this.client.downloadRoots(), folder] }) : 'gone'
   }
 
-  /** The files that are about to be written, until `written` says that this is over. @param {OneFile[]} files */
+  /** The files that are about to be written, until `written` says that this is over. @param {UnfinishedFile[]} files */
   writing (files) {
     return this.inTurn((list) => { list.unfinished = [...without(list.unfinished, files), ...files] }, true)
   }
 
-  /** @param {OneFile[]} files */
+  /** @param {UnfinishedFile[]} files */
   written (files) {
     return this.inTurn(async (list) => {
       const still = await this.removeUnfinished(files)
@@ -217,9 +223,14 @@ export default class TorboxKept {
     return this.inTurn((list) => [...new Set([...Object.keys(list.releases), ...Object.keys(list.asked)])])
   }
 
-  /** The files of the releases, for a new download that names one of them (heldFiles.js). */
+  /** The files of the releases, and those that are being written, for a new download that names one of them (heldFiles.js). */
   holders () {
-    return Object.entries(this.at.list?.releases || {}).map(([hash, { name, files }]) => ({ hash, name, paths: files.map((file) => diskPath(file.folder, file.path)).filter(Boolean) }))
+    const { releases = {}, unfinished = [] } = this.at.list || {}
+    const pathsOf = (files) => files.map((file) => diskPath(file.folder, file.path)).filter(Boolean)
+    return [
+      ...Object.entries(releases).map(([hash, { name, files }]) => ({ hash, name, paths: pathsOf(files) })),
+      ...unfinished.map(({ hash, folder, path }) => ({ hash, name: basename(path), paths: pathsOf([{ folder, path: path.replace(/(?:\.shiru-tb\.(?:again|part))+$/, '') }]) }))
+    ]
   }
 
   /**

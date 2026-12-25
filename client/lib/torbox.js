@@ -496,8 +496,10 @@ export class TorBoxClient {
    *   md5?: string,
    *   streams?: number,
    *   signal?: AbortSignal,
-   *   onProgress?: (info: { downloaded: number, total: number, speed: number }) => void
-   * }} opts
+   *   onProgress?: (info: { downloaded: number, total: number, speed: number }) => void,
+   *   onTaken?: () => Promise<any>,
+   *   onLeft?: () => Promise<any>
+   * }} opts `onTaken`: the place is this download's from here, until `onLeft`
    */
   async downloadFileToDisk ({
     getUrl,
@@ -506,14 +508,18 @@ export class TorBoxClient {
     md5 = '',
     streams = TORBOX_DOWNLOAD_STREAMS,
     signal,
-    onProgress
+    onProgress,
+    onTaken,
+    onLeft
   }) {
     const place = resolve(destPath).toLowerCase()
     if (placesInUse.has(place)) throw new Error('Another TorBox download is writing this file')
     placesInUse.add(place)
     try {
+      await onTaken?.()
       return await this.#writeFile({ getUrl, destPath, totalSize, md5, streams, signal, onProgress })
     } finally {
+      await onLeft?.()
       placesInUse.delete(place)
     }
   }
@@ -521,19 +527,21 @@ export class TorBoxClient {
   /**
    * A companion that lies there whole and is not what its sum says: it is the server's all the same when that sends the very same, for then
    * the sum is wrong. Otherwise the place is taken by something else.
-   * @param {{ getUrl: (forceRefresh?: boolean) => Promise<string | null>, destPath: string, totalSize?: number, md5?: string, signal?: AbortSignal }} o
+   * @param {{ getUrl: (forceRefresh?: boolean) => Promise<string | null>, destPath: string, totalSize?: number, md5?: string, signal?: AbortSignal, onTaken?: () => Promise<any>, onLeft?: () => Promise<any> }} o
    */
-  async checkInPlace ({ getUrl, destPath, totalSize, md5, signal }) {
+  async checkInPlace ({ getUrl, destPath, totalSize, md5, signal, onTaken, onLeft }) {
     const again = `${destPath}.shiru-tb.again`
     const place = resolve(destPath).toLowerCase()
     if (placesInUse.has(place)) throw new Error('Another TorBox download is writing this file')
     placesInUse.add(place)
     try {
+      await onTaken?.()
       await unlink(again).catch(() => {}) // from a time that was cut short
       await this.downloadFileToDisk({ getUrl, destPath: again, totalSize, md5, signal })
       if (await sumOf(again, signal) !== await sumOf(destPath, signal)) throw new Error('A TorBox file would land on a place that is taken')
     } finally {
       await unlink(again).catch(() => {})
+      await onLeft?.()
       placesInUse.delete(place)
     }
   }
