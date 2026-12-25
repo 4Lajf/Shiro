@@ -267,5 +267,15 @@ assert.deepEqual([config.enabled, purges], [false, 1])
   }
 }
 
+// At the start of the app the extension of the index can be gone or off, by a backup that was loaded: it does not stay on.
+for (const [n, [extensionsNew, remoteIndexUrl]] of [[{}, ''], [{ a: { enabled: false, setupDone: true, settings: { indexUrl: OWN } } }, PRIVATE], [{ b: { enabled: true, setupDone: true, settings: {} } }, '']].entries()) {
+  await set(extensionsNew)
+  Object.assign(config, { enabled: true, extensionKey: 'a', remoteIndexUrl })
+  const { initLocalIndexBridge } = await import(`./localIndex.js?start=${n}`)
+  await initLocalIndexBridge()
+  await settle()
+  assert.deepEqual([config.enabled, config.remoteIndexUrl, config.extensionKey, at('a')], [[false, '', 'a', undefined], [false, '', 'a', PRIVATE], [true, '', 'b', undefined]][n])
+}
+
 console.log('localIndexOwner selftest passed')
 process.exit(0)

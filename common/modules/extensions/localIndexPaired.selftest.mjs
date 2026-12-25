@@ -118,5 +118,24 @@ assert.equal(asks(), PC)
   assert.deepEqual([asks(), config.remoteIndexUrl], [typed, ''], 'it stays with the extension as it was typed')
 }
 
+// The viewer goes over to the PC's index right while the own one is being started: it does not stay on.
+{
+  await new Promise((resolve) => setTimeout(resolve, 1600)) // until the look the app takes shortly after its start is over, which would put it right here
+  const { configure } = globalThis.__paired.bridge
+  const choose = (useRemoteIndex, indexUrl = asks()) => settings.update((value) => ({ ...value, remoteServer: { ...value.remoteServer, useRemoteIndex }, extensionsNew: { ext: { ...value.extensionsNew.ext, settings: { indexUrl } } } }))
+  Object.assign(config, { enabled: false, remoteIndexUrl: '' })
+  pc.set(PC)
+  let changed = false
+  globalThis.__paired.bridge.configure = async (next) => {
+    if (next.enabled && !changed) { changed = true; choose(true) }
+    return configure(next)
+  }
+  choose(false, '')
+  await ensureAutoLocalIndex('ext', extension)
+  await until(() => changed && !config.enabled && asks() === PC)
+  assert.deepEqual([changed, config.enabled, asks()], [true, false, PC])
+  globalThis.__paired.bridge.configure = configure
+}
+
 console.log('localIndexPaired selftest passed')
 process.exit(0)

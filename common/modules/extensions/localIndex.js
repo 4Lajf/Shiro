@@ -81,7 +81,8 @@ export const extensionSetupRequest = writable(null)
 let initialized = false
 const promptedThisSession = new Set()
 const pendingEnablePromptKeys = new Set()
-const autoStartInFlight = new Set()
+/** Those that wait for their turn to be started: asked for again meanwhile, it is that one start. */
+const waitingStarts = new Map()
 const lastAutoSeedFailureAt = new Map()
 const AUTO_SEED_RETRY_BACKOFF_MS = 5 * 60_000
 let failedSeedDownloads = 0
@@ -232,10 +233,15 @@ export async function ensureAutoLocalIndex (key, extension, { forceSeed = false 
   const spec = getExtensionSetupSpec(extension)
   if (!spec?.localIndex) return null
   if (!settings.value.extensionsNew?.[key]?.enabled) return null
-  if (autoStartInFlight.has(key) && !forceSeed) return localIndexStatus.value
-
-  autoStartInFlight.add(key)
-  return inTurn(() => startIndexFor(key, extension, spec, forceSeed)).finally(() => autoStartInFlight.delete(key))
+  // One that runs already may have looked at the settings before they changed: then it takes another.
+  const waiting = waitingStarts.get(key)
+  if (waiting && !forceSeed) return waiting
+  const start = inTurn(() => {
+    if (waitingStarts.get(key) === start) waitingStarts.delete(key)
+    return startIndexFor(key, extension, spec, forceSeed)
+  })
+  waitingStarts.set(key, start)
+  return start
 }
 
 /** @param {string} key @param {any} extension @param {any} spec @param {boolean} forceSeed */
@@ -736,7 +742,9 @@ export async function initLocalIndexBridge () {
       if (st && typeof st === 'object') {
         localIndexStatus.set(st)
         if (st.importProgress) localIndexProgress.set(st.importProgress)
-        await inTurn(forgetServerOfRemoved) // an earlier version kept it
+        // Its extension can be gone or off since the last time, by a backup that was loaded.
+        if (st.config?.extensionKey) left.add(st.config.extensionKey)
+        await stopForLeft()
       }
     } catch (err) {
       debug('failed to fetch initial local index status:', err)
