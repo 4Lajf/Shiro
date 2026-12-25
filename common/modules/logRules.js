@@ -95,6 +95,15 @@ export const RULES = [
     put: '$1',
     example: 'token: "a"PLAIN'
   },
+  // One of digits only, which JSON writes without quotes. What a device is paired with, or a PIN, stands in sentences as well, and the app
+  // writes it in two halves. Before the rules for any value, which end at the space between them.
+  {
+    name: 'number as a password',
+    find: /(?<![\w-])(?:((?:pin|[\w-]{0,64}(?:passw|pwd|pair(?:ing)?[-_]?code)[\w-]{0,64})\\{0,16}["'`]?\s*[:=]\s*)\d+(?:[ -]\d{3}(?!\d))?|((?:pin|[\w-]{0,64}pair(?:ing)?[ _-]?code)[^\w\r\n]{1,24}(?:(?:is|was)[^\w\r\n]{1,12})?)(?:\d{4,8}|\d{3}[ -]\d{3})(?!\d))/gi,
+    put: `$1$2${HIDDEN}`,
+    example: '{"pin":123456}',
+    key: '123456'
+  },
   // A token, key or password written as name=value. ("name": "value" is read by hideFields.)
   {
     name: 'name=value',
@@ -133,6 +142,13 @@ export const RULES = [
     example: 'indexUrl: https://a.example/PLAIN'
   },
   {
+    name: 'search index address before its name',
+    find: /((?<![\w-])value\\{0,16}["'`]?\s{0,8}:\s{0,8}\\{0,16}["'`]https?:(?:\\{0,16}\/){2}[^\s"'`\\/?#,;}]+)\\{0,16}\/(?:[^\s"'`\\]|\\+\/)+(?=\\{0,16}["'`]\s{0,8},[^{}[\]\r\n]{0,200}?(?:name|key|id|header)\\{0,16}["'`]?\s{0,8}:\s{0,8}\\{0,16}["'`](?:[\w-]{0,64}index[\w-]{0,64}|sources?url)\\{0,16}["'`])/gi,
+    put: `$1/${HIDDEN}`,
+    needed: INDEXES,
+    example: '{"value":"https://a.example/PLAIN","name":"indexUrl"}'
+  },
+  {
     name: 'search index address, encoded',
     find: /(?<![\w-])((?:[\w-]{0,64}index[\w-]{0,64}|sources?url)(?:=|%(?:25)*3D)https?%(?:25)*3A(?:%(?:25)*2F){2}(?:[^%\s"'`&]|%(?:25)*(?:3A|40|5B|5D))+%(?:25)*2F)[^\s"'`&]+/gi,
     put: `$1${HIDDEN}`,
@@ -160,14 +176,6 @@ export const RULES = [
     put: '$1',
     needed: PASSWORDS,
     example: 'password=a, PLAIN'
-  },
-  // One of digits only, which JSON writes without quotes. What a device is paired with, or a PIN, stands in sentences as well.
-  {
-    name: 'number as a password',
-    find: /(?<![\w-])(?:((?:pin|[\w-]{0,64}(?:passw|pwd|pair(?:ing)?[-_]?code)[\w-]{0,64})\\{0,16}["'`]?\s*[:=]\s*)\d+|((?:pin|[\w-]{0,64}pair(?:ing)?[ _-]?code)[^\w\r\n]{1,24}(?:(?:is|was)[^\w\r\n]{1,12})?)(?:\d{4,8}|\d{3}[ -]\d{3})(?!\d))/gi,
-    put: `$1$2${HIDDEN}`,
-    example: '{"pin":123456}',
-    key: '123456'
   },
   {
     name: 'name: value that looks like a key',

@@ -362,6 +362,7 @@ ok('no secret shows in any way of writing it, whatever signs are in it, and what
 ok('a pairing code or PIN is hidden however it stands beside its name', () => {
   for (const name of ['pairing code', 'Pairing-Code', 'pair_code', 'pairingCode', 'pin', 'PIN']) {
     for (const between of [' ', ': ', ':', '=', ' = ', ' is ', ' is: ', ' was ', ', ', ': "', ":'", "='", ' "', '": "', '":', '\\":\\"', ' => ', ' -> ']) assert.equal(hideTokens(`got ${name}${between}482913 now`).includes('482913'), false, `${name}${between}`)
+    for (const between of [' ', ': ', ':', '=', ' = ', ' is ', ': "', '": "', '":']) for (const gap of [' ', '-']) assert.equal(/482|913/.test(hideTokens(`got ${name}${between}482${gap}913 now`)), false, `${name}${between} in halves`)
   }
   for (const line of ['pairing code (482913)', 'Pairing code: "482 913"', 'pairing code 482-913']) assert.equal(/482|913/.test(hideTokens(line)), false, line)
   for (const plain of ['pin 5 to the top', 'pinned 482913', 'port 482913', 'error code: 4040', 'spin 4829']) assert.equal(hideTokens(plain), plain)
