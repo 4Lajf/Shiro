@@ -507,6 +507,11 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   {
     const of = (suffix, apiKey) => ({ extensionsNew: { finder: { settings: { suffix, apiKey } } } })
     const keyWith = (before, after) => keepLocalSecrets(of(after), of(before, 'PLAIN-1')).extensionsNew.finder.settings.apiKey
+    for (const wrap of [(one) => [one], (one) => [{ path: one }], (one) => ({ a: { b: one } }), (one) => ({ a: [one, 'x'] })]) assert.deepEqual([keyWith(wrap('/v1'), wrap('m/v1')), keyWith(wrap('/v1'), wrap('/v2')), keyWith(wrap('?a=1'), wrap('m'))], [undefined, 'PLAIN-1', undefined], JSON.stringify(wrap('/v1')))
+    for (const [tls, other, stays] of [[{ ca: 'x' }, { ca: 'x' }, true], [['a'], ['a'], true], [{ ca: 'x' }, { ca: 'y' }, false], [true, undefined, true], [true, false, false]]) {
+      const set = (value, apiKey) => ({ extensionsNew: { finder: { settings: { host: 'a.example', ...(value === undefined ? {} : { tls: value }), apiKey } } } })
+      assert.equal(keepLocalSecrets(set(other), set(tls, 'PLAIN-1')).extensionsNew.finder.settings.apiKey, stays ? 'PLAIN-1' : undefined, JSON.stringify([tls, other]))
+    }
     assert.deepEqual([keyWith('/v1', 'm/v1'), keyWith('/v1', '/v2'), keyWith('v1', '/v1'), keyWith('/v1', '/v1')], [undefined, 'PLAIN-1', 'PLAIN-1', 'PLAIN-1'])
   }
   // Two with nothing but the address of an index, from a TV: on a PC either can have it behind an index of its own.

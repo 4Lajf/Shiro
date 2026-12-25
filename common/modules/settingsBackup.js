@@ -172,7 +172,7 @@ function containerAddressChanged (out, local, extraSecretKeys, path, isKept = ()
       continue
     }
     if (key === 'tls') { // not said is on
-      if ((local.tls ?? true) !== (out.tls ?? true)) return true
+      if ((comparable(local, key) ?? true) !== (comparable(out, key) ?? true)) return true
       continue
     }
     const isAddr = isOwnAddressName(key) || (extKey && (isAddressSetting(key, here, there) || losesItsSlash(here, there)))

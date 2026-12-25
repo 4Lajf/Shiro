@@ -38,6 +38,6 @@ for (const [value, before, isServer] of [['18.1234567', 0, true], ['20.1234567',
 for (const [text, isServer] of [['[12:34:56:78:90:12:34:56]', true], ['12:30:15', false], ['12:30-14:00', false]]) assert.equal(isAddressSetting('setting', text, ''), isServer, text)
 
 // A path put behind a server: without its first "/" it makes another server of it.
-for (const [before, after, isServer] of [['/v1', 'm/v1', true], ['/v1', 'm', true], ['/v1', '/v2', false], ['/v1', '', false], ['v1', '/v1', false], ['/v1', '?v=2', false], ['v1', 'v2', false], ['fast', 'slow', false]]) assert.equal(losesItsSlash(before, after), isServer, `${before} -> ${after}`)
+for (const [before, after, isServer] of [['/v1', 'm/v1', true], ['/v1', 'm', true], ['/v1', '/v2', false], ['/v1', '', false], ['v1', '/v1', false], ['/v1', '?v=2', false], ['?lang=en', 'm/v1', true], ['#a', 'm', true], [['/v1'], ['m/v1'], true], [[{ path: '/v1' }], [{ path: 'm/v1' }], true], [['/v1', 'x'], ['x', '/v2'], false], [['pl'], ['en'], false], ['v1', 'v2', false], ['fast', 'slow', false]]) assert.equal(losesItsSlash(before, after), isServer, JSON.stringify([before, after]))
 
 console.log(`serverNames selftest passed (${real} random addresses)`)

@@ -101,9 +101,16 @@ function holdsServer (value, other) {
  */
 export const isAddressSetting = (name, value, other) => isAddressName(name) || holdsServer(value, other) || holdsServer(other, value)
 
+/** Every text in a value, however deep. @param {unknown} value @returns {string[]} */
+const textsIn = (value) => (typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(textsIn) : [])
+
 /**
- * Whether a path that begins with "/" no longer does: put behind `https://api.good.co`, "m/v1" is another server. (What begins with a dot: PLAIN_FORMS.)
+ * Whether what is put behind the name of a server can become a part of that name: a path or query that no longer begins with "/", "?" or
+ * "#". Behind `https://api.good.co`, "m/v1" is another server. (What begins with a dot: PLAIN_FORMS.) The same in lists of them.
  * @param {unknown} before
  * @param {unknown} after
  */
-export const losesItsSlash = (before, after) => typeof before === 'string' && typeof after === 'string' && /^\s*\//.test(before) && /^\s*[^\s/?#.]/.test(after)
+export function losesItsSlash (before, after) {
+  const texts = textsIn(before)
+  return texts.some((text) => /^\s*[/?#]/.test(text)) && textsIn(after).some((text) => /^\s*[^\s/?#.]/.test(text) && !texts.includes(text))
+}
