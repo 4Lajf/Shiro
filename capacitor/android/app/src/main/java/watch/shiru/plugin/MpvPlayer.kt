@@ -1792,6 +1792,8 @@ vec4 hook() {
                     val lower = safeName.lowercase()
                     if (ALLOWED_SUB_EXTS.none { lower.endsWith(it) }) safeName = "$safeName.ass"
                     val subDir = File(context.cacheDir, "shiru-subs").apply { mkdirs() }
+                    // The player only needs those of the film that is on. Nobody else clears the older ones away.
+                    subDir.listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 86_400_000L) it.delete() }
                     val file = File(subDir, "${UUID.randomUUID()}-$safeName")
                     file.writeText(content, Charsets.UTF_8)
                     val title = safeName.substringBeforeLast('.')
