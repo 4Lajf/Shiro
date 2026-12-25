@@ -39,7 +39,7 @@ const HOST_KEY = /((?:\/|%(?:25)*2F)remote(?:\\{0,16}\/|%(?:25)*2F)v1(?:\\{0,16}
  * also inside an encoded address.
  */
 const NAMED_KEY = '(?:api|encryption|signing|master|auth|rss|access|private|user|torrent|feed|session|download|client|app|security|site|nzb|torbox|debrid|jackett|prowlarr|indexer|licen[cs]e)'
-const KEY_NAME = `(?:[\\w.-]{0,64}(?:passkey|passwd|password|pwd|authorization|cookie|token|secret|auth|code_verifier|${NAMED_KEY}[_.-]?key)|(?:[\\w.-]{0,64}[_.-])?(?:pass|key)|(?:[\\w.-]{0,64}[_.-])?(?:sig(?:nature)?|credential|passphrase|session|sid)|(?:(?:[\\w.-]{0,64}[_.-])?(?:auth|authorization|access|device|user|invite|login|verification|pair(?:ing)?)[_.-]?)?code)`
+const KEY_NAME = `(?:[\\w.-]{0,64}(?:passkey|passwd|password|pwd|authorization|cookie|token|secret|auth|code_verifier|${NAMED_KEY}[_.-]?key)|(?:[\\w.-]{0,64}[_.-])?(?:pass|pw|key)|(?:[\\w.-]{0,64}[_.-])?(?:sig(?:nature)?|credential|passphrase|session|sid)|(?:(?:[\\w.-]{0,64}[_.-])?(?:auth|authorization|access|device|user|invite|login|verification|pair(?:ing)?)[_.-]?)?code)`
 // A plain value goes on to the next "&", with any "%26" in it. An encoded one ends at an "&" encoded as many times as itself.
 const QUERY_SECRET = new RegExp(`([?&#]${KEY_NAME}(?:=|%3D))(?:[^&#\\s"'\`<>]|${INNER_QUOTE})+|(%(?<deep>(?:25)*)(?:3F|26|23)${KEY_NAME}%\\k<deep>3D)(?:(?!%\\k<deep>26)(?:[^&#\\s"'\`<>]|${INNER_QUOTE}))+`, 'gi')
 
@@ -104,7 +104,7 @@ export const SECRET_WORD = '(?:token(?!i[sz])|secret|passkey|passw|passphrase|pa
 /** "pass", "userPass", "user_pass", but not "bypass" or "passed". */
 export const PASS_NAME = '[\\w-]{0,64}(?<!by|com|over|sur|tres|under)pass'
 /** Names that say so only when they are the whole name. */
-export const SECRET_WHOLE_WORD = '(?:' + PASS_NAME + '|auth|pin|(?:client[-_]?)?user[-_]?name|x-(?:[\\w-]{0,40}-)?(?:auth|key))'
+export const SECRET_WHOLE_WORD = '(?:' + PASS_NAME + '|(?:[\\w-]{0,40}[_-]|user|login|admin|my|db)?pw|sess(?:ion)?|auth|pin|(?:client[-_]?)?user[-_]?name|x-(?:[\\w-]{0,40}-)?(?:auth|key))'
 
 /** Names of what is only of use for a while, or proves something. Settings have none of these; the log hides them. */
 export const SECRET_IN_LOG = '(?:jwt|sig|hmac|t?otp|[\\w-]{0,40}signature|[\\w-]{0,40}sess(?:ion)?[-_]?id|sid|auth[-_]?code|cf_clearance)'

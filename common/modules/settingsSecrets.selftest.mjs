@@ -514,6 +514,7 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
     }
     assert.deepEqual([keyWith('/v1', 'm/v1'), keyWith('/v1', '/v2'), keyWith('v1', '/v1'), keyWith('/v1', '/v1')], [undefined, 'PLAIN-1', 'PLAIN-1', 'PLAIN-1'])
   }
+  for (const [name, isKey] of [['pw', true], ['user_pw', true], ['loginPw', true], ['session', true], ['sess', true], ['spw', false], ['sessions', false], ['code', false]]) assert.equal(isSecretKey(name), isKey, name)
   // Two with nothing but the address of an index, from a TV: on a PC either can have it behind an index of its own.
   {
     const of = (one, two) => ({ extensionsNew: { one: { settings: { indexUrl: one } }, two: { settings: { indexUrl: two } } } })
