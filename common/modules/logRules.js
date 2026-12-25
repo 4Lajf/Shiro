@@ -241,9 +241,15 @@ export const RULES = [
   // Written apart, and names that say so only here.
   {
     name: 'api key written apart',
-    find: /(?<![\w-])(api key[^\S\r\n]*[:=][^\S\r\n]*)(?!\(hidden\))[^\s,;}\])]+/gi,
+    find: /(?<![\w-])((?:(?:api|secret|access|private|license) key|bearer)[^\S\r\n]*[:=][^\S\r\n]*)(?!\(hidden\))[^\s,;}\])]+/gi,
     put: `$1${HIDDEN}`,
     example: 'api key: PLAIN'
+  },
+  {
+    name: 'api key in a sentence',
+    find: /(?<![\w-])((?:api|secret|access|private|license) key[^\S\r\n]+(?:is[^\S\r\n]+)?["'`]?)(?=[^\s"'`]{0,200}\d|[^\s"'`]{20})[^\s"'`,;}\])]{8,}/gi,
+    put: `$1${HIDDEN}`,
+    example: 'API key is PLAIN12345'
   },
   // A session by its number, and a sign-in without the name of its header.
   {

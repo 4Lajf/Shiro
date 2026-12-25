@@ -392,7 +392,8 @@ ok('a key that comes as a part of its own behind its name is hidden, and what is
   for (const [name, value] of [['pin:', 482913], ['pairing code:', 482913], ['the password:', 987654], ['apiKey:', ['alpha12345', 'beta67890']], ['passwords:', { one: 'alpha12345' }]]) assert.deepEqual(clean(name, value), [name, '(hidden)'], name)
   for (const line of ['userpw: mysecret', 'dbpw: mysecret', 'user_pw: mysecret', 'pw: mysecret']) assert.equal(hideTokens(line).includes('mysecret'), false, line)
   for (const line of ['token: qWeRtYuIoPaS', 'access_token=abcdefghiJKLmno', 'jwt: AbCdEf-GhIjKlMn', '--api-key -Zx9q_Lm2Kd8Tr4', '--token -4fQ']) assert.ok(/^(?:token: |access_token=|jwt: |--api-key |--token )\(hidden\)$/.test(hideTokens(line)), hideTokens(line))
-  for (const line of ['token: Unauthorized', 'token: expired-already', 'token: unauthorized', '--token --verbose', 'run --token -v --key-file']) assert.equal(hideTokens(line), line)
+  for (const line of ['API key is Zx9q7Lm2Kd8Tr4Vb6Np1', 'Api Key "Zx9q7Lm2Kd8Tr4Vb6Np1"', 'secret key: Zx9q7Lm2Kd8Tr4Vb6Np1', 'Bearer: Zx9q7Lm2Kd8Tr4Vb6Np1']) assert.equal(hideTokens(line).includes('Zx9q'), false, line)
+  for (const line of ['The API key is missing', 'API key not set for the 2nd server', 'Api Key "torbox"', 'access key denied', 'token: Unauthorized', 'token: expired-already', 'token: unauthorized', '--token --verbose', 'run --token -v --key-file']) assert.equal(hideTokens(line), line)
   for (const line of [['episode:', 12], ['files:', ['a.mkv']], ['tokens left:', { count: 5 }], ['token:', 'received, 40 characters'], ['title:', 'Zx9PLAINq7Lm2Kd8'], ['apiKey', 'is missing'], ['count:', 5]]) assert.deepEqual(clean(...line), line)
 })
 
