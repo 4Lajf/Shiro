@@ -2342,7 +2342,8 @@ export default class TorrentClient extends WebTorrent {
             if (magnet) await this.addTorrent(magnet, { ...cache, paused: 0, cachedAt: Date.now() })
             else this.dispatch('untrack', hash)
           }
-          else if (!cache && state !== 'gone') this.dispatchError(`This download can't be resumed now: ${state === 'held' ? 'another program is using its files' : "its folder can't be reached"}.`)
+          else if (state === 'held') this.dispatchError("This download can't be resumed now: another program is using its files.")
+          else if (state === 'away') this.dispatchError("This download can't be resumed now: its folder can't be reached.")
           else this.dispatch('untrack', hash)
         }
         break
