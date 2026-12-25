@@ -2242,6 +2242,7 @@ await check('no answer anyone can ask for shows an address with a key in it', as
     for (const [site, mode, status] of [['cross-site', 'no-cors', 403], ['same-site', 'no-cors', 403], ['cross-site', 'navigate', 403], ['cross-site', 'cors', 200], ['none', 'navigate', 200]]) assert.equal(await asked({ 'sec-fetch-site': site, 'sec-fetch-mode': mode }), status, `${site} ${mode}`)
     // "null" is any page in a frame of its own, also in the browser of a TV: the name of a browser opens nothing.
     assert.equal(await asked({ origin: 'null', 'user-agent': 'Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 Chrome/79.0.3945.79 Safari/537.36' }), 403)
+    for (const [origin, status] of [['https://localhost', 200], ['http://localhost:5000', 200], ['http://localhost:5002', 200], ['http://localhost:3000', 403], ['http://127.0.0.1:5500', 403], ['http://localhost:50001', 403]]) assert.equal(await asked({ origin }), status, `another program's page: ${origin}`)
     for (const [referer, status] of [['https://evil.example/', 403], ['chrome-extension://evilid/p', 403], ['http://192.168.1.9/x', 403], ['https://localhost/', 200], ['http://192.168.1.5:8787/index.json', 200], ['', 200]]) assert.equal(await asked({ host: '192.168.1.5:8787', referer }), status, referer)
     for (const [host, status] of [['mypc', 200], ['mypc.fritz.box:8787', 200], ['mypc.localdomain', 200], ['mypc.lan.', 200], ['mypc.tail1.ts.net', 200], ['fritz.box.evil.example', 403], ['evilts.net', 403], ['evillocal.example', 403]]) assert.equal(await asked({ host }), status, host)
     for (const path of ['/rank', '/rank/stream', '/requests']) assert.equal((await fetch(`${base}${path}`, { method: 'POST', headers: { origin: 'null', 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 7, episode: 1 }) })).status, 403, path)
@@ -2574,6 +2575,31 @@ await check('a server without a live search that says its list is old: this devi
     }, { resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') })
   }
   assert.ok(urls.some((url) => url.includes('status=RELEASING')))
+})
+
+await check('an error with a long page leaves no connection open', async () => {
+  for (const [status, type] of [[503, 'text/html'], [200, 'text/html'], [403, 'text/html'], [404, 'application/json']]) {
+    const open = new Set()
+    let asked = 0
+    await withUpstream((req, res) => {
+      asked++
+      open.add(req.socket)
+      req.socket.once('close', () => open.delete(req.socket))
+      res.writeHead(status, { 'content-type': type })
+      res.end(Buffer.alloc(2_000_000, 'x'))
+    }, async ({ srv, base, server }) => {
+      for (const ask of [(n) => askRankStream(base, n), (n) => askRankOf(base, 10 + n), () => srv.syncDelta({ force: true })]) {
+        for (let n = 1; n <= 4; n++) {
+          await ask(n)
+          srv.setUpstreamUrl(`${server}/private-path`) // asked again at once
+        }
+        // By and by they are closed anyway: it has to be at once. One is kept for the next question.
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        assert.ok(asked >= 4 && open.size <= 1, `${status} ${type} ${ask}: ${open.size} open after ${asked}`)
+        asked = 0
+      }
+    }, { upstreamCooldownMs: 0, resolveMedia: async (id) => ({ id }), buildMiss: async () => listOf('ours') })
+  }
 })
 
 await check('however often the connection is lost, a sync brings every episode in the end', async () => {

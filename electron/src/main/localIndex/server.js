@@ -500,7 +500,12 @@ export function createEmbeddedLocalIndexServer (opts) {
    */
   const instanceId = randomUUID()
   const cameThrough = new AsyncLocalStorage()
-  const askServer = (url, init) => fetchImpl(url, { ...init, headers: { ...init.headers, 'x-shiru-index': [...(cameThrough.getStore() || []), instanceId].join(',') } })
+  const askServer = async (url, init) => {
+    const res = await fetchImpl(url, { ...init, headers: { ...init.headers, 'x-shiru-index': [...(cameThrough.getStore() || []), instanceId].join(',') } })
+    // Of a refusal or an error only its status is looked at: a long page left unread would keep the connection open.
+    if (!res.ok || isRefusedAddress(res)) res.body?.cancel?.().catch(() => {})
+    return res
+  }
 
   /** In a short outage a list from here is shown as it is, unless it is only some of what the server was finding when it was lost, or has nothing in it. */
   const isGoodInOutage = (entry) => upstream.inOutage() && !entry.isPart && !lists.isEmpty(entry)
@@ -546,9 +551,12 @@ export function createEmbeddedLocalIndexServer (opts) {
     return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1'
   }
 
+  /** The app's page while it is worked on (the three webpack.config.cjs). Another program's page on this device is a stranger as well. */
+  const DEV_PAGE = new RegExp(`^https?://(?:localhost|127\\.0\\.0\\.1):(?:500[0-2]|${Number(process.env.SHIRU_DEV_PORT) || 5000})$`, 'i')
+
   const isOwnOrigin = (origin) => origin === 'file://' || // not "null": the app's own pages and workers send none, a frame in a sandbox on any site sends that
     /^(?:capacitor|ionic):\/\/localhost$/i.test(origin) ||
-    /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(origin)
+    /^https?:\/\/localhost$/i.test(origin) || DEV_PAGE.test(origin)
 
   function corsHeadersFor (req) {
     const origin = String(req?.headers?.origin || '').trim()
