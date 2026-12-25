@@ -359,7 +359,7 @@
               {#if getExtensionSetupSpec(extension)?.localIndex && $localIndexStatus?.supported && enabled}
                 {@const li = $localIndexStatus}
                 {@const liSpec = getExtensionSetupSpec(extension).localIndex}
-                {@const liForExt = !li.config?.extensionKey || li.config.extensionKey === key}
+                {@const liForExt = !li.config?.extensionKey || li.config.extensionKey === key || !settings.extensionsNew[li.config.extensionKey]}
                 {@const configuredIdxUrl = String(settings.extensionsNew?.[key]?.settings?.[liSpec.indexSetting] || '').trim()}
                 {@const usingPairedPc = usesPairedIndex(settings, li)}
                 {@const isStandingIn = !li.running && li.portInUse && Boolean(usableIndexUrl(li.config?.remoteIndexUrl)) && usableIndexUrl(configuredIdxUrl) === usableIndexUrl(li.config?.remoteIndexUrl)}

@@ -38,7 +38,7 @@ log.errorHandler.startCatching({
 export default class Debug {
   constructor () {
     ipcMain.handle('common:resetLog', async () => ({ success: await log.transports.file.getFile().clear() }))
-    ipcMain.on('common:hideInLog', (_event, texts) => rememberPrivate(texts))
+    ipcMain.on('common:hideInLog', (event, texts) => { if (event.senderFrame && !event.senderFrame.parent) rememberPrivate(texts) }) // not from a frame inside the page
     ipcMain.handle('common:getDeviceInfo', async () => {
       const { model = 'Unknown', speed = 0 } = os.cpus()[0] || {}
       return {

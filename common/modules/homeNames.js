@@ -8,6 +8,8 @@ export const OWN_NETWORK_NAME = /(^|\.)(localhost|local|localdomain|internal|int
  */
 export function isHomeHost (hostname) {
   const name = String(hostname || '').trim().replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase()
+  const [, high, low] = /^::ffff:([\da-f]{1,4}):([\da-f]{1,4})$/.exec(name) || [] // an IPv4 address written as one of IPv6
+  if (high) return isHomeHost([high, low].flatMap((part) => [parseInt(part, 16) >> 8, parseInt(part, 16) & 255]).join('.'))
   if (name.includes(':')) return name === '::1' || /^(?:f[cd][\da-f]{2}|fe[89ab][\da-f]):/.test(name)
   const [, a, b] = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(name)?.map(Number) || []
   if (a !== undefined) return a === 10 || a === 127 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254)

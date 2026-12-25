@@ -3,6 +3,7 @@
  * Run: node --experimental-default-type=module common/modules/serverNames.selftest.mjs
  */
 import assert from 'node:assert/strict'
+import { usableIndexUrl } from './homeNames.js'
 import { PLAIN_FORMS, isAddressName, isAddressSetting, losesItsSlash, namesServer } from './serverNames.js'
 
 for (const { form, examples } of PLAIN_FORMS) for (const example of examples) {
@@ -39,5 +40,8 @@ for (const [text, isServer] of [['[12:34:56:78:90:12:34:56]', true], ['12:30:15'
 
 // A path put behind a server: without its first "/" it makes another server of it.
 for (const [before, after, isServer] of [['/v1', 'm/v1', true], ['/v1', 'm', true], ['/v1', '/v2', false], ['/v1', '', false], ['v1', '/v1', false], ['/v1', '?v=2', false], ['?lang=en', 'm/v1', true], ['#a', 'm', true], [['/v1'], ['m/v1'], true], [[{ path: '/v1' }], [{ path: 'm/v1' }], true], [['/v1', 'x'], ['x', '/v2'], false], [['pl'], ['en'], false], [['/CAM/i'], ['/CAM/i', 'TS'], false], [['#dub'], ['#dub', 'multi'], false], [['/v1', 'pl'], ['/v1', 'en'], false], ['v1', 'v2', false], ['fast', 'slow', false]]) assert.equal(losesItsSlash(before, after), isServer, JSON.stringify([before, after]))
+
+// A server at home, however its address is written.
+for (const [address, isUsed] of [['http://[::ffff:127.0.0.1]:8787', true], ['http://[::ffff:192.168.1.1]', true], ['http://[::ffff:8.8.8.8]', false], ['http://192.168.1.1:8787', true], ['http://8.8.8.8', false], ['http://[fe80::1]', true], ['http://[2001:db8::1]', false]]) assert.equal(!!usableIndexUrl(address), isUsed, address)
 
 console.log(`serverNames selftest passed (${real} random addresses)`)
