@@ -1620,7 +1620,7 @@ await check('a question an index asks through this PC that leads back to it come
   }
 })
 
-await ok('a private server with a key in its path is not given out in place of an index that does not run', async () => {
+await check('a private server with a key in its path is not given out in place of an index that does not run', async () => {
   let url = ''
   const host = createRemoteHostServer({ port: await freePort(), exposeMode: 'local', serverName: 'Path', token: 'tok-path', enableDiscovery: false, getLocalIndexUrl: () => url })
   try {
