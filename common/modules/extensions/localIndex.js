@@ -427,7 +427,7 @@ async function startIndexFor (key, extension, spec, forceSeed) {
         return val
       })
       if (wired) await extensionManager.updateExtensionSettings(key)
-    }
+    } else if (hasCustomRemoteServer && nextStatus && !nextStatus.running) await givePrivateServerBack(nextStatus) // it can ask that one itself
     await leaveIndexToOwner(nextStatus)
     return nextStatus
   } catch (err) {
@@ -541,9 +541,13 @@ export async function checkPendingExtensionSetup (preferredKey = '', { onEnable 
         trackedKeys.push(key)
       }
       try {
-        const fresh = await LOCAL_INDEX.getStatus()
+        // In its turn, or an answer from before a change could take the place of the one after it.
+        const fresh = await inTurn(async () => {
+          const now = await LOCAL_INDEX.getStatus()
+          if (now && typeof now === 'object') localIndexStatus.set(now)
+          return now
+        })
         if (fresh && typeof fresh === 'object') {
-          localIndexStatus.set(fresh)
           if (fresh.importProgress) localIndexProgress.set(fresh.importProgress)
           st = fresh
         }

@@ -154,6 +154,18 @@ for (const enabled of [false, true]) {
   await set({})
 }
 
+// Another program has the port at the next start: the extension asks its private server itself, until the index runs again.
+await set({ a: { enabled: true, setupDone: true, settings: { indexUrl: PRIVATE } } })
+await ensureAutoLocalIndex('a', extensions.a)
+for (const isTaken of [true, false]) {
+  isPortTaken = isTaken
+  await ensureAutoLocalIndex('a', extensions.a)
+  await settle()
+  assert.equal(at('a'), isTaken ? PRIVATE : OWN)
+  has(PRIVATE, 'a')
+}
+await set({})
+
 // While another program has the port, no other one is left with the address of the index either.
 isPortTaken = true
 await set({ a: { enabled: true, setupDone: true, settings: { indexUrl: PRIVATE } }, b: { enabled: false, setupDone: true, settings: { indexUrl: OWN } } })
