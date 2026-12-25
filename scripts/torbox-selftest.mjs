@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import http from 'node:http'
-import { linkSync, mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, existsSync, writeFileSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -478,6 +478,14 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           asked = 0
           answer = serve((n) => (n < 4 ? data : another))
           await assert.rejects(load('swapped-after-a-wrong-sum', md5), /another file/)
+          // After a restart nothing is known of that sum. What lies there is held against what the server sends.
+          const again = new TorBoxClient({ apiKey: 'tb-secret-key-123456', patience: { retryMs: 5, stallMs: 1500 } })
+          const inPlace = (name) => again.checkInPlace({ getUrl: async () => url, destPath: join(dir, name), totalSize: data.length, md5: wrong(1) })
+          writeFileSync(join(dir, 'other-in-place'), another)
+          answer = serve(() => data)
+          await inPlace('wrong-1')
+          await assert.rejects(inPlace('other-in-place'), /taken/)
+          assert.deepEqual([isWholeAt('wrong-1'), readFileSync(join(dir, 'other-in-place')).equals(another), readdirSync(dir).filter((name) => name.includes('.shiru-tb.'))], [true, true, []])
           // When none of them is right no more files are loaded twice, until one is right again.
           answer = serve(() => data)
           assert.deepEqual([await times('wrong-2', wrong(2)), await times('wrong-3', wrong(3)), await times('wrong-4', wrong(4)), await times('right', md5), await times('wrong-5', wrong(5))], [2, 2, 1, 1, 2])
@@ -829,6 +837,7 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
     const sum = createHash('md5').update(font).digest('hex')
     writeFileSync(join(dir, 'Pack', 'Fonts', 'b.ttf'), font)
     assert.equal((await torboxWritePlaces([pack[0], { path: 'Pack/Fonts/b.ttf', size: font.length, md5: 'f'.repeat(32) }], [0, 1], dir, { companions, isSumWrong: (md5) => md5 === 'f'.repeat(32) }))[1].isThere, true, 'a sum known to be wrong is not gone by')
+    assert.deepEqual(await torboxWritePlaces([pack[0], { path: 'Pack/Fonts/b.ttf', size: font.length, md5: 'f'.repeat(32) }], [0, 1], dir, { companions }).then(([, { isThere, isUnsure }]) => [isThere, isUnsure]), [false, true], 'one of the two is wrong')
     assert.deepEqual([await isThere(font), await isThere(font, sum), await isThere(font, sum.toUpperCase()), await isThere(font, 'f'.repeat(32))], [true, true, true, false])
     for (const [from, to] of [[0, 9000], [16_384, 32_768], [17_000, 33_384], [39_000, 40_000], [0, 40_000]]) assert.equal(await isThere(Buffer.from(font).fill(0, from, to)), false, `a hole from ${from}`)
     assert.equal(await isThere(Buffer.from(font).fill(0, 5, 6), sum), false)

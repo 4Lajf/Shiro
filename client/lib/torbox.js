@@ -115,7 +115,7 @@ export class TorBoxClient {
   #wrongSums = new Set()
   #wrongInRow = 0
   /** @param {string} md5 */
-  isSumWrong (md5) { return this.#wrongSums.has(String(md5).toLowerCase()) }
+  isSumWrong (md5) { return this.#wrongInRow >= 3 || this.#wrongSums.has(String(md5).toLowerCase()) }
 
   /**
    * @param {{
@@ -518,6 +518,20 @@ export class TorBoxClient {
     }
   }
 
+  /**
+   * A companion that lies there whole and is not what its sum says: it is the server's all the same when that sends the very same, for then
+   * the sum is wrong. Otherwise the place is taken by something else.
+   * @param {{ getUrl: (forceRefresh?: boolean) => Promise<string | null>, destPath: string, totalSize?: number, md5?: string, signal?: AbortSignal }} o
+   */
+  async checkInPlace ({ getUrl, destPath, totalSize, md5, signal }) {
+    const again = `${destPath}.shiru-tb.again`
+    await unlink(again).catch(() => {}) // from a time that was cut short
+    try {
+      await this.downloadFileToDisk({ getUrl, destPath: again, totalSize, md5, signal })
+      if (await sumOf(again, signal) !== await sumOf(destPath, signal)) throw new Error('A TorBox file would land on a place that is taken')
+    } finally { await unlink(again).catch(() => {}) }
+  }
+
   async #writeFile ({ getUrl, destPath, totalSize, md5, streams, signal, onProgress }) {
     let url = await getUrl(false)
     if (!url) throw new Error('Could not obtain TorBox download URL')
@@ -602,7 +616,7 @@ export class TorBoxClient {
       await load('wx')
       // In its full size it can still be of two files, when the server went over to another one on the way.
       const told = String(md5).toLowerCase()
-      if (/^[\da-f]{32}$/.test(told) && !this.isSumWrong(told)) {
+      if (/^[\da-f]{32}$/.test(told) && !this.#wrongSums.has(told)) {
         const first = await sumOf(partPath, signal)
         let last = first
         if (first !== told && this.#wrongInRow < 3) {
@@ -719,22 +733,29 @@ async function isWhole (path, md5) {
  * @param {string} folder
  * @param {{ companions?: Set<number>, isSumWrong?: (md5: string) => boolean }} [o] `companions`: the indexes that only accompany the episode.
  *   `isSumWrong`: whether a sum is known not to be that of its file (see TorBoxClient)
- * @returns {Promise<Array<{ idx: number, f: any, destPath: string, isThere: boolean }>>}
+ * @returns {Promise<Array<{ idx: number, f: any, destPath: string, isThere: boolean, isUnsure: boolean }>>} `isUnsure`: one lies there whole, but
+ *   is not what the sum says: then either of the two is wrong (see TorBoxClient `checkInPlace`)
  */
 export async function torboxWritePlaces (files, indexes, folder, { companions = new Set(), isSumWrong = () => false } = {}) {
   const isThere = async (idx, path) => {
     if (!path || !companions.has(idx) || !(files[idx].size > 0)) return false
     try {
       const found = lstatSync(path)
-      return found.isFile() && isAboutSize(found.size, files[idx].size) && await isWhole(path, isSumWrong(files[idx].md5) ? '' : files[idx].md5)
+      if (!found.isFile() || !isAboutSize(found.size, files[idx].size)) return false
+      const md5 = isSumWrong(files[idx].md5) ? '' : files[idx].md5
+      return await isWhole(path, md5) || (md5 && await isWhole(path) ? 'unsure' : false)
     } catch { return false }
+  }
+  const lookAt = async (idx, path) => {
+    const seen = await isThere(idx, path)
+    return { isThere: seen === true, isUnsure: seen === 'unsure' }
   }
   const paths = indexes.map((idx) => diskPath(folder, files[idx].path))
   if (!paths.length || paths.some((path) => !path)) throw new Error('A TorBox file has no safe place on disk')
   if (new Set(paths.map((path) => path.toLowerCase())).size !== paths.length || refusedWritePlaces(paths, folder).length) throw new Error('A TorBox file would land on a place that is taken')
   // Only now is anything read there: a place behind an alias is none of ours.
   const places = []
-  for (const [i, idx] of indexes.entries()) places.push({ idx, f: files[idx], destPath: paths[i], isThere: await isThere(idx, paths[i]) })
-  if (places.some((place) => !place.isThere && lstatSync(place.destPath, { throwIfNoEntry: false }))) throw new Error('A TorBox file would land on a place that is taken')
+  for (const [i, idx] of indexes.entries()) places.push({ idx, f: files[idx], destPath: paths[i], ...await lookAt(idx, paths[i]) })
+  if (places.some((place) => !place.isThere && !place.isUnsure && lstatSync(place.destPath, { throwIfNoEntry: false }))) throw new Error('A TorBox file would land on a place that is taken')
   return places
 }
