@@ -295,11 +295,11 @@ try {
   }
   { // an earlier and shorter one with a date does not take the place of one without, whatever was found here in between
     const shape = (names, raw, builtAt) => ({ builtAt, sections: { recommended: [...names].map((hash) => ({ hash })), raw: [...raw].map((hash) => ({ hash })) } })
-    for (const [server, here, older] of [[['ABC', 'ABCXYZ'], ['n', 'n1234'], 'A'], [['ABCDE', ''], ['ABn', ''], 'ABC']]) {
+    for (const [server, here, older] of [[['ABC', 'ABCXYZ'], ['n', 'n1234'], 'A'], [['ABCDE', ''], ['ABn', ''], 'ABC'], [['ABC', 'ABC'], null, 'A'], [['ABC', 'ABC'], ['A', 'A'], 'A']]) {
       const o = make()
       o.store.keepNewer(7, 1, shape(...server))
       o.now += 60 * MINUTE
-      o.store.keepBuilt(7, 1, shape(...here))
+      if (here) o.store.keepBuilt(7, 1, shape(...here))
       const { kept, json } = o.store.keepNewer(7, 1, shape(older, older, new Date(o.now - 300 * MINUTE).toISOString()))
       assert.ok(kept && [...server[0]].every((hash) => JSON.parse(json).sections.recommended.some((one) => one.hash === hash)), older)
     }

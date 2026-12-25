@@ -119,6 +119,14 @@ assert.equal(JSON.stringify([config, localIndexStatus.value]).includes('other.ex
 
 await set({})
 assert.deepEqual([config.remoteIndexUrl, config.enabled], ['', false], 'nor of that one, when it goes as well')
+// Removed while another program has the port, one without a private server: it is off as well.
+await set({ b: { enabled: true, setupDone: true, settings: {} } })
+await ensureAutoLocalIndex('b', extensions.b)
+isPortTaken = true
+localIndexStatus.set(status())
+assert.equal(config.enabled, true)
+await set({})
+assert.equal(config.enabled, false)
 
 console.log('localIndexOwner selftest passed')
 process.exit(0)

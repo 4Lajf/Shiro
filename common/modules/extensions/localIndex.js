@@ -598,7 +598,7 @@ export async function initLocalIndexBridge () {
     if (!config?.extensionKey || settings.value.extensionsNew?.[config.extensionKey]) return
     if (Object.keys(settings.value.extensionsNew || {}).some((key) => ownsPrivateServer(key, config))) return
     if (config.remoteIndexUrl) forgetServerOfRemoved().then(startForOthers).catch(() => {})
-    else if (localIndexStatus.value.running || localIndexStatus.value.seedImporting) stopLocalIndexAndUnwire().then(startForOthers).catch(() => {})
+    else if (localIndexStatus.value.running || localIndexStatus.value.seedImporting || config.enabled) stopLocalIndexAndUnwire().then(startForOthers).catch(() => {})
   }
   settings.subscribe((val) => {
     const extMap = val?.extensionsNew || {}

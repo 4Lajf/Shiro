@@ -344,7 +344,7 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
         try { fs.utimesSync(file, atime, mtime) } catch {}
         return { ...saved, kept: true }
       }
-      if (isWholeOfServer && !list.undated && (isShorter || saneDate(theirs, nowFn()) < builtMs)) return { ...own, kept: true } // an earlier one
+      if (isWholeOfServer && (isShorter || (!list.undated && saneDate(theirs, nowFn()) < builtMs))) return { ...own, kept: true } // an earlier one
 
       // Without a date the server's says nothing about its age: it counts as earlier than one from here.
       const isEarlier = !list.undated && (!theirs || Math.min(theirs, nowFn()) < builtMs)
