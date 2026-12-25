@@ -7,10 +7,12 @@
 
 /** Settings that are part of an address whatever stands in them. */
 const ADDRESS_KEYS = new Set(['url', 'fallbackUrl', 'wakeUrl', 'host', 'port', 'clientUrl', 'tls'])
-const ADDRESS_KEY_PATTERN = /url|host|endpoint|server|origin|domain/i
+const ADDRESS_KEY_PATTERN = /url|host|endpoint|server|origin|domain|proxy/i
 
 /** Whether a setting is part of an address by its name. @param {string} name */
 export const isAddressName = (name) => ADDRESS_KEYS.has(name) || ADDRESS_KEY_PATTERN.test(name) || /(?:^|[_-])port$|[a-z\d]Port$/.test(name) // apiPort, not support
+/** Settings that say how safely a server is spoken to: a key that goes along with "ssl: false" can be read on the way. @param {string} name */
+export const isSafetyName = (name) => /^(?:(?:use|verify|allow|enable|check|ignore|skip|no)?[-_]?(?:tls|ssl|https|certs?|certificates?|insecure)(?:[-_]?(?:verify|enabled|errors?|mode))?|rejectUnauthorized|insecure|secure|scheme|protocol)$/i.test(name)
 /** The same for the app's own settings, whose names are known. @param {string} name */
 export const isOwnAddressName = (name) => ADDRESS_KEYS.has(name)
 

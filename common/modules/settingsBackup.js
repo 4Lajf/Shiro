@@ -1,7 +1,7 @@
 /**
  * A settings backup: what of the settings it holds, and how it is loaded on a device with keys of its own. What a key is: settingsKeys.js.
  */
-import { isAddressName, isOwnAddressName, isAddressSetting, losesItsSlash, namesServer } from './serverNames.js'
+import { isAddressName, isOwnAddressName, isAddressSetting, isSafetyName, losesItsSlash, namesServer } from './serverNames.js'
 import { isIndexAddress } from './urlSecrets.js'
 import { isSecretKey, isPlainObject, isSet, isPrivateSetting, scrubUrlText, own, isGuessed, isSecretField, isExtensionList, extensionAt, shownName, isLeftOut, copy, keysIn } from './settingsKeys.js'
 
@@ -175,6 +175,7 @@ function containerAddressChanged (out, local, extraSecretKeys, path, isKept = ()
       if ((comparable(local, key) ?? true) !== (comparable(out, key) ?? true)) return true
       continue
     }
+    if (extKey && isSafetyName(key) && comparable(local, key) !== comparable(out, key)) return true
     const isAddr = isOwnAddressName(key) || (extKey && (isAddressSetting(key, here, there) || losesItsSlash(here, there)))
     if (!isAddr) continue
     const inLocal = Object.hasOwn(local, key)

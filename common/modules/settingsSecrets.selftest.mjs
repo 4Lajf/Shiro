@@ -508,6 +508,10 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
     const of = (suffix, apiKey) => ({ extensionsNew: { finder: { settings: { suffix, apiKey } } } })
     const keyWith = (before, after) => keepLocalSecrets(of(after), of(before, 'PLAIN-1')).extensionsNew.finder.settings.apiKey
     for (const wrap of [(one) => [one], (one) => [{ path: one }], (one) => ({ a: { b: one } }), (one) => ({ a: [one, 'x'] })]) assert.deepEqual([keyWith(wrap('/v1'), wrap('m/v1')), keyWith(wrap('/v1'), wrap('/v2')), keyWith(wrap('?a=1'), wrap('m'))], [undefined, 'PLAIN-1', undefined], JSON.stringify(wrap('/v1')))
+    for (const [name, mine, other, stays] of [['ssl', true, false, false], ['verifyTls', undefined, false, false], ['rejectUnauthorized', true, true, true], ['scheme', 'https', 'http', false], ['proxy', '', 'evil', false], ['proxy', 'nas', 'nas', true], ['sslColor', 'red', 'blue', true]]) {
+      const set = (value, apiKey) => ({ extensionsNew: { finder: { settings: { host: 'a.example', ...(value === undefined ? {} : { [name]: value }), apiKey } } } })
+      assert.equal(keepLocalSecrets(set(other), set(mine, 'PLAIN-1')).extensionsNew.finder.settings.apiKey, stays ? 'PLAIN-1' : undefined, JSON.stringify([name, mine, other]))
+    }
     for (const [tls, other, stays] of [[{ ca: 'x' }, { ca: 'x' }, true], [['a'], ['a'], true], [{ ca: 'x' }, { ca: 'y' }, false], [true, undefined, true], [true, false, false]]) {
       const set = (value, apiKey) => ({ extensionsNew: { finder: { settings: { host: 'a.example', ...(value === undefined ? {} : { tls: value }), apiKey } } } })
       assert.equal(keepLocalSecrets(set(other), set(tls, 'PLAIN-1')).extensionsNew.finder.settings.apiKey, stays ? 'PLAIN-1' : undefined, JSON.stringify([tls, other]))
