@@ -131,7 +131,7 @@ export function rememberPrivate (texts) {
     paths.set(host, [...(paths.get(host) || []), path.join('/')])
   }
   // A part of such a path that is a key by its looks is one without its server as well.
-  const parts = [...paths.values()].flat().flatMap((path) => path.split('/')).filter((part) => /^[\w-]{8,}$/.test(part) && (/\d/.test(part) ? /[a-z]/i.test(part) : /[a-z][A-Z]/.test(part)) && (part.length >= 12 || !isMadeOfWords(part)))
+  const parts = [...paths.values()].flat().flatMap((path) => path.split('/')).filter((part) => /^[\w-]{8,}$/.test(part) && (/\d/.test(part) ? /[a-z]/i.test(part) : /[a-z][A-Z]/.test(part)) && !isMadeOfWords(part))
   patterns = {
     keys: oneOf([...new Set([...[...known].filter((text) => !isAddress(text)), ...parts])].flatMap((text) => [...new Set([quoted(text), escape(JSON.stringify(text).slice(1, -1)), asForm(text)])]), 'g'),
     addresses: [...paths].map(([host, list]) => {

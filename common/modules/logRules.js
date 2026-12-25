@@ -95,14 +95,14 @@ export const RULES = [
     put: '$1',
     example: 'token: "a"PLAIN'
   },
-  // One of digits only, which JSON writes without quotes. What a device is paired with, or a PIN, stands in sentences as well, and the app
-  // writes it in two halves. Before the rules for any value, which end at the space between them.
+  // What a device is paired with, or a PIN: it stands in sentences as well, and the app writes it in two halves. Before the rules for any
+  // value, which end at the space between them; and only when there is nothing else to it, for those know better about the rest.
   {
-    name: 'number as a password',
-    find: /(?<![\w-])(?:((?:pin|[\w-]{0,64}(?:passw|pwd|pair(?:ing)?[-_]?code)[\w-]{0,64})\\{0,16}["'`]?\s*[:=]\s*)\d+(?:[ -]\d{3}(?!\d))?|((?:pin|[\w-]{0,64}pair(?:ing)?[ _-]?code)[^\w\r\n]{1,24}(?:(?:is|was)[^\w\r\n]{1,12})?)(?:\d{4,8}|\d{3}[ -]\d{3})(?!\d))/gi,
-    put: `$1$2${HIDDEN}`,
-    example: '{"pin":123456}',
-    key: '123456'
+    name: 'pairing code',
+    find: /(?<![\w-])((?:pin|[\w-]{0,64}pair(?:ing)?[ _-]?code)[^\w\r\n]{1,24}(?:(?:is|was)[^\w\r\n]{1,12})?)(?:\d{4,8}|\d{3}[ -]\d{3})(?![\w@#$%^&*+-]|\.\w)/gi,
+    put: `$1${HIDDEN}`,
+    example: 'pairing code: 482 913',
+    key: '913'
   },
   // A token, key or password written as name=value. ("name": "value" is read by hideFields.)
   {
@@ -128,7 +128,7 @@ export const RULES = [
   // A password can be several words, with commas: up to the end of the line.
   {
     name: 'password of several words',
-    find: new RegExp(`(?<![\\w-])([\\w-]{0,64}(?:passw|passphrase)[\\w-]{0,64}(?:[^\\S\\r\\n]*:|[^\\S\\r\\n]+=(?=[^\\S\\r\\n]))[^\\S\\r\\n]*)${NO_VALUE}[^\\s][^\\r\\n]*`, 'gi'),
+    find: new RegExp(`(?<![\\w-])([\\w-]{0,64}(?:passw|passphrase)[\\w-]{0,64}(?:[^\\S\\r\\n]{1,8}is)?(?:[^\\S\\r\\n]*:|[^\\S\\r\\n]+=(?=[^\\S\\r\\n]))[^\\S\\r\\n]*)${NO_VALUE}[^\\s][^\\r\\n]*`, 'gi'),
     put: `$1${HIDDEN}`,
     needed: PASSWORDS,
     example: 'password: a, PLAIN'
@@ -176,6 +176,14 @@ export const RULES = [
     put: '$1',
     needed: PASSWORDS,
     example: 'password=a, PLAIN'
+  },
+  // One that starts with a digit, which JSON writes without quotes when it is only digits.
+  {
+    name: 'number as a password',
+    find: /(?<![\w-])((?:pin|[\w-]{0,64}(?:passw|pwd|pair(?:ing)?[-_]?code)[\w-]{0,64})\\{0,16}["'`]?(?:\s{1,4}is)?\s*[:=]\s*)\d[^\s,;}\])"'`\\]*/gi,
+    put: `$1${HIDDEN}`,
+    example: '{"pwd":123456}',
+    key: '123456'
   },
   {
     name: 'name: value that looks like a key',

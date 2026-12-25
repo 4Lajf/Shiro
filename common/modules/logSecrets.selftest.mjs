@@ -368,6 +368,17 @@ ok('a pairing code or PIN is hidden however it stands beside its name', () => {
   for (const plain of ['pin 5 to the top', 'pinned 482913', 'port 482913', 'error code: 4040', 'spin 4829']) assert.equal(hideTokens(plain), plain)
 })
 
+ok('a password that starts with digits is hidden to its end', () => {
+  for (const name of ['password', 'userPassword', 'passwd', 'passphrase', 'pwd', 'pin', 'pairing_code', 'pairingCode']) {
+    for (const between of ['=', ': ', ' = ', ':', '":"', '": "', '="', ' is: ']) for (const value of ['12PLAIN', '1PLAIN', '12.PLAIN', '12@PLAIN', '1-PLAIN', '123-456-PLAIN', '482913PLAIN', '482913-PLAIN']) {
+      const line = `${name}${between}${value}${between.endsWith('"') ? '"' : ''}`
+      assert.equal(hideTokens(line).includes('PLAIN'), false, line)
+    }
+  }
+  // Several words, where only a password can be that.
+  for (const line of ['password: 12, PLAIN', 'password: 12 PLAIN', 'password: 123 456PLAIN', 'password is: 482 PLAIN', 'password = 12, PLAIN', '{"pwd":"12, PLAIN"}', '{"pin":"482 PLAIN"}']) assert.equal(hideTokens(line).includes('PLAIN'), false, line)
+})
+
 ok('every rule hides the example it is for, and none of them is needless', () => {
   for (let i = 0; i < RULES.length; i++) {
     const { name, example, key = 'PLAIN' } = RULES[i]
