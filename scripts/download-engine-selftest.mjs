@@ -1789,6 +1789,59 @@ const scenarios = {
     await beside.destroy()
   },
 
+  // A backup or a virus scan has the list of TorBox files at the start: it was taken for an empty one, its downloads left the app's lists,
+  // and the next download wrote a new list over it. (A folder in its place cannot be read either.)
+  async 'torbox-list-is-held' () {
+    const { release, makeBoxed } = await torboxRelease('Listed')
+    const { release: other, makeBoxed: makeOther } = await torboxRelease('Other')
+    const untracked = made => made.messages.filter(message => message.type === 'untrack').map(message => message.data)
+    const finished = made => until(() => made.messages.some(message => message.type === 'completed') && !made.worker._torboxStages.size, 'it is finished')
+    const one = await makeBoxed('listed')
+    await one.send({ episodes: [1] })
+    await finished(one)
+    await one.destroy()
+    const place = path.join(`${one.dir}-data`, 'shiru-cache', 'torbox.json')
+    const listed = () => Object.keys(JSON.parse(readFileSync(place, 'utf8')).releases).sort()
+    assert.deepEqual(listed(), [release.infoHash])
+
+    await rename(place, `${place}.held`)
+    await mkdir(place)
+    const held = await makeOther('listed')
+    for (const type of ['complete_all', 'stage_all', 'seed_all']) await held.worker.handleMessage({ data: { type, data: [release.infoHash] } })
+    assert.deepEqual(untracked(held), [], 'nothing leaves the lists')
+    await until(() => held.messages.some(message => message.type === 'info' && /another program is using its files/.test(String(message.data))), 'the viewer is told')
+    await held.send({ episodes: [1] }) // another release comes meanwhile
+    await finished(held)
+    await rm(place, { recursive: true })
+    await rename(`${place}.held`, place)
+    await until(() => listed().length === 2, 'once it can be read, both are in it')
+    await held.worker.handleMessage({ data: { type: 'complete_all', data: [release.infoHash, other.infoHash] } })
+    assert.deepEqual(held.messages.filter(message => message.type === 'completedStats').at(-1).data.map(row => row.infoHash).sort(), [release.infoHash, other.infoHash].sort())
+    await held.destroy()
+
+    // The next engine begins while the one before is still closing: neither writes over what the other knows.
+    const closing = await makeBoxed('listed')
+    await closing.send({ episodes: [2] })
+    await until(() => closing.listed()?.downloaded > 0, 'it loads')
+    const ended = closing.destroy()
+    const begun = await makeOther('listed')
+    await begun.send({ episodes: [2] })
+    await finished(begun)
+    await ended
+    await begun.destroy()
+    const both = JSON.parse(readFileSync(place, 'utf8'))
+    assert.deepEqual([both.releases[release.infoHash].files.length, both.asked[release.infoHash]?.requests.length, both.releases[other.infoHash].files.length], [1, 1, 2])
+
+    // A damaged one is laid aside, not written over.
+    const text = readFileSync(place, 'utf8')
+    await writeFile(place, text.slice(0, -20))
+    const damaged = await makeOther('listed')
+    await damaged.send({ episodes: [3] })
+    await finished(damaged)
+    await damaged.destroy()
+    assert.deepEqual([readFileSync(`${place}.damaged`, 'utf8'), listed()], [text.slice(0, -20), [other.infoHash]])
+  },
+
   // A magnet closed before anyone sent its data was forgotten at the next start.
   async 'magnet-without-data-comes-back' () {
     const release = await seedPack('Pending')

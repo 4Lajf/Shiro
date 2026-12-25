@@ -167,7 +167,7 @@ export default class FinishedShelf {
         // No saved entry because its folder cannot be reached (placeState.js): kept, asked again at the next start.
         const kept = await client.torboxRow?.(hash)
         if (kept) client.listCompleted(kept)
-        else if (state !== 'gone') client.noteAway?.(hash, state)
+        else if ((client.orHeld?.(state) ?? state) !== 'gone') client.noteAway?.(hash, client.orHeld?.(state) ?? state)
         else client.dispatch('untrack', hash)
         continue
       }

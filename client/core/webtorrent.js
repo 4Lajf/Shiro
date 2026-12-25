@@ -2222,7 +2222,7 @@ export default class TorrentClient extends WebTorrent {
           else if (pending) this.addTorrent(pending.pendingMagnet, pending)
           else if (kept) this.listCompleted(kept)
           // Its saved entry cannot be read because its folder cannot be reached: kept, and asked again at the next start.
-          else if (!cache && state !== 'gone') this.noteAway(hash, state)
+          else if (!cache && this.orHeld(state) !== 'gone') this.noteAway(hash, this.orHeld(state))
           else this.dispatch('untrack', hash)
         }
         debug('Loaded staging torrents:', JSON.stringify(data.data))
@@ -2239,7 +2239,7 @@ export default class TorrentClient extends WebTorrent {
             if (pending) return this.pendingRow(pending)
             const kept = await this.torboxRow(hash)
             if (kept) return kept
-            if (state !== 'gone') this.noteAway(hash, state)
+            if (this.orHeld(state) !== 'gone') this.noteAway(hash, this.orHeld(state))
             else this.dispatch('untrack', hash)
             return null
           }
@@ -2356,7 +2356,7 @@ export default class TorrentClient extends WebTorrent {
           if (cache?.info) await this.addTorrent(cache, { ...cache, paused: 0, cachedAt: Date.now() })
           else if (pending) await this.addTorrent(pending.pendingMagnet, { ...pending, paused: 0, cachedAt: Date.now() })
           else if (kept) this.listCompleted(kept) // there is no torrent to go on with
-          else if (state === 'held') this.dispatchError("This download can't be resumed now: another program is using its files.")
+          else if (!cache && this.orHeld(state) === 'held') this.dispatchError("This download can't be resumed now: another program is using its files.")
           else if (state === 'away') this.dispatchError("This download can't be resumed now: its folder can't be reached.")
           else this.dispatch('untrack', hash)
         }
@@ -2528,6 +2528,11 @@ export default class TorrentClient extends WebTorrent {
   /** The row of what came from TorBox, for a release that has no saved entry. @param {string} hash */
   torboxRow (hash) {
     return this.torboxKept.row(String(hash || '').toLowerCase())
+  }
+
+  /** Nothing is gone while the list of what came from TorBox cannot be read: it may be in there. @param {string} state */
+  orHeld (state) {
+    return state === 'gone' && this.torboxKept.isHeld ? 'held' : state
   }
 
   /** Ask again for what was on its way from TorBox when the app was closed. @param {string} infoHash @returns {Promise<boolean>} whether there was something */
@@ -2863,6 +2868,7 @@ export default class TorrentClient extends WebTorrent {
       Promise.resolve(this.saveDHT())
     ])
     const finalize = () => {
+      this.torboxKept.close()
       for (const entry of this._torboxStages.values()) {
         try { entry.controller.abort(new Error('Worker destroyed')) } catch {}
       }

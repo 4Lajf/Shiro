@@ -26,7 +26,7 @@ export default class Cache {
     const targetPath = join(torrentPath, 'shiru-cache')
     protectWritePlace(targetPath) // No release writes into it, wherever the release itself is written (writePlaces.js).
     this.cacheFolder = mkdir(targetPath, { recursive: true }).then(() => targetPath)
-    /** @type {Map<string, Promise<void>>} */
+    /** @type {Map<string, Promise<boolean>>} */
     this._writeLocks = new Map()
   }
 
@@ -94,28 +94,30 @@ export default class Cache {
    * @param {string} key - The key (filename) to write.
    * @param {Object} value - The value to encode and store.
    * @param {boolean} bencoded - Whether the data should be bencoded or not, bencode is used by default.
-   * @returns {Promise<void>}
+   * @returns {Promise<boolean>} Whether it is on disk.
    */
   async set(key, value, bencoded = true) {
     const buffer = bencoded ? bencode.encode(value) : Buffer.from(JSON.stringify(value))
-    if (!buffer.length) return
+    if (!buffer.length) return false
     const dir = await this.cacheFolder
     const target = resolveSafeKeyPath(dir, key)
-    if (!target) return
+    if (!target) return false
     const prev = this._writeLocks.get(key) || Promise.resolve()
     const next = prev.catch(() => {}).then(async () => {
       const tmp = `${target}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`
       try {
         await writeFile(tmp, buffer, { mode: 0o666 })
         await onceFree(() => rename(tmp, target))
+        return true
       } catch (error) {
         await unlink(tmp).catch(() => {})
         console.debug(error)
+        return false
       }
     })
     this._writeLocks.set(key, next)
     try {
-      await next
+      return await next
     } finally {
       if (this._writeLocks.get(key) === next) this._writeLocks.delete(key)
     }

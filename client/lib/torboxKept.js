@@ -1,11 +1,22 @@
-import { basename, dirname } from 'path'
-import { lstat } from 'fs/promises'
+import { basename, dirname, join } from 'path'
+import { lstat, readFile, rename } from 'fs/promises'
+import { onceFree } from './busyFiles.js'
 import { placeState } from './placeState.js'
 import { diskPath, filesOnDisk, removeTorrentFiles } from './torrentFiles.js'
 import Cache from './torrentcache.js'
 import { videoRx } from '@/modules/util.js'
 
 const KEPT_KEY = 'torbox.json'
+/** A list that could not be written is tried again after so long, each time after twice as long, up to so long. */
+const RETRY_MS = 2_000
+const RETRY_MAX_MS = 5 * 60_000
+
+/**
+ * The list of each data folder that an engine has open. An engine that is restarted can still be closing its files when the next one begins:
+ * both have the one list, so neither writes over what the other knows.
+ * @type {Map<string, Shared>}
+ */
+const shared = new Map()
 
 /**
  * What came from TorBox and is on disk, and what was asked for and is not there yet. There is no torrent and so no saved entry of it
@@ -15,6 +26,9 @@ const KEPT_KEY = 'torbox.json'
  * One small file among the app's own data, not in the download folder as the saved entries are: files are deleted for what it says, so nobody
  * else may write it, and it stays the same when the viewer chooses another download folder. Without such a place it lasts as long as the app runs.
  *
+ * A list that is there and cannot be read (another program has the file) is not an empty one: what comes meanwhile is added to it once it can
+ * be, and until then nothing is known to be gone (`isHeld`).
+ *
  * `unfinished` are the files being written right now: one still there at the next start was left by a program that was closed in the middle.
  *
  * @typedef {{ folder: string, path: string }} OneFile `path` as the release names it, under `folder`
@@ -22,6 +36,7 @@ const KEPT_KEY = 'torbox.json'
  * @typedef {{ name: string, magnetURI: string, addedAt: number }} About
  * @typedef {{ magnet: string, downloadPath: string, episodes: any, stageOpts: any }} Request
  * @typedef {{ releases: Record<string, About & { files: KeptFile[] }>, asked: Record<string, About & { requests: Request[] }>, unfinished: OneFile[] }} List
+ * @typedef {{ list: List | null, isRead: boolean, last: Promise<any>, timer: any, wait: number, engines: number }} Shared `last`: one change or look at a time
  */
 export default class TorboxKept {
   /**
@@ -31,32 +46,88 @@ export default class TorboxKept {
   constructor (client, dataFolder) {
     this.client = client
     this.store = dataFolder ? new Cache(dataFolder) : null
-    /** @type {List | null} */
-    this.list = null
-    /** One change or look at a time. @type {Promise<any>} */
-    this.last = Promise.resolve()
+    this.dataFolder = dataFolder
+    /** @type {Shared} */
+    this.at = (dataFolder && shared.get(dataFolder)) || { list: null, isRead: false, last: Promise.resolve(), timer: null, wait: RETRY_MS, engines: 0 }
+    this.at.engines++
+    if (dataFolder) shared.set(dataFolder, this.at)
     this.inTurn(() => {}).catch(() => {})
+  }
+
+  /** Nothing is written for this engine any more. */
+  close () {
+    if (this.isClosed) return
+    this.isClosed = true
+    if (--this.at.engines) return
+    clearTimeout(this.at.timer)
+    if (shared.get(this.dataFolder) === this.at) shared.delete(this.dataFolder)
+  }
+
+  /** Whether there is a list that cannot be read right now. */
+  get isHeld () {
+    return !this.at.isRead
   }
 
   /** @template T @param {(list: List) => T | Promise<T>} run @param {boolean} [saves] @returns {Promise<T>} */
   inTurn (run, saves = false) {
-    const next = this.last.then(async () => {
-      if (!this.list) await this.read()
-      const result = await run(this.list)
-      if (saves) await this.store?.set(KEPT_KEY, this.list, false)
+    const { at } = this
+    const next = at.last.then(async () => {
+      if (!at.isRead) await this.read()
+      const result = await run(at.list)
+      if (saves) await this.save()
       return result
     })
-    this.last = next.catch(() => {})
+    at.last = next.catch(() => {})
     return next
   }
 
-  async read () {
-    const { releases, asked, unfinished } = (await this.store?.getJSON(KEPT_KEY)) || {}
-    this.list = { releases: releases || {}, asked: asked || {}, unfinished: [] }
-    if (unfinished?.length) {
-      this.list.unfinished = await this.removeUnfinished(unfinished)
-      await this.store.set(KEPT_KEY, this.list, false)
+  async save () {
+    const { at } = this
+    if (!this.store || !at.engines) return
+    if (at.isRead && await this.store.set(KEPT_KEY, at.list, false).catch(() => false)) {
+      at.wait = RETRY_MS
+      return
     }
+    at.timer ||= setTimeout(() => {
+      at.timer = null
+      at.wait = Math.min(at.wait * 2, RETRY_MAX_MS)
+      this.inTurn(() => {}, true).catch(() => {})
+    }, at.wait)
+    at.timer.unref?.()
+  }
+
+  async read () {
+    const { at } = this
+    const isFirst = !at.list
+    at.list ||= { releases: {}, asked: {}, unfinished: [] }
+    let saved = {}
+    if (this.store) {
+      let place = ''
+      try {
+        place = join(await this.store.cacheFolder, KEPT_KEY)
+        const text = await (isFirst ? onceFree(() => readFile(place, 'utf8')) : readFile(place, 'utf8'))
+        try {
+          saved = JSON.parse(text)
+          if (!saved || typeof saved !== 'object') throw new Error('Not a list')
+        } catch {
+          saved = {}
+          await onceFree(() => rename(place, `${place}.damaged`)) // not written over: something can still be read out of it by hand
+        }
+      } catch (error) {
+        if (error?.code !== 'ENOENT') return
+      }
+    }
+    const { list } = at
+    for (const [hash, one] of Object.entries(saved.releases || {})) list.releases[hash] = { ...one, ...list.releases[hash], files: joined(one.files, list.releases[hash]?.files) }
+    for (const [hash, one] of Object.entries(saved.asked || {})) {
+      const { requests = [] } = list.asked[hash] || {}
+      list.asked[hash] = { ...one, ...list.asked[hash], requests: [...without(one.requests, requests), ...requests] }
+    }
+    at.isRead = true
+    const left = without(saved.unfinished || [], list.unfinished)
+    if (!left.length) return
+    list.unfinished.push(...await this.removeUnfinished(left))
+    await this.save()
   }
 
   /** @param {OneFile[]} files @returns {Promise<OneFile[]>} those that could not be removed, or looked at, this time */
@@ -115,8 +186,8 @@ export default class TorboxKept {
   add (hash, about, files, isWanted) {
     return this.inTurn((list) => {
       if (!isWanted()) return
-      const all = new Map([...(list.releases[hash]?.files || []), ...files].map((file) => [placeOf(file), file]))
-      if (all.size) list.releases[hash] = { ...about, files: [...all.values()] }
+      const all = joined(list.releases[hash]?.files, files)
+      if (all.length) list.releases[hash] = { ...about, files: all }
     }, true)
   }
 
@@ -148,7 +219,7 @@ export default class TorboxKept {
 
   /** The files of the releases, for a new download that names one of them (heldFiles.js). */
   holders () {
-    return Object.entries(this.list?.releases || {}).map(([hash, { name, files }]) => ({ hash, name, paths: files.map((file) => diskPath(file.folder, file.path)).filter(Boolean) }))
+    return Object.entries(this.at.list?.releases || {}).map(([hash, { name, files }]) => ({ hash, name, paths: files.map((file) => diskPath(file.folder, file.path)).filter(Boolean) }))
   }
 
   /**
@@ -188,6 +259,9 @@ export default class TorboxKept {
 
 /** @param {OneFile} file */
 const placeOf = (file) => String(diskPath(file.folder, file.path)).toLowerCase()
+
+/** Files of two lists, each place once. @param {KeptFile[]} [files] @param {KeptFile[]} [newer] */
+const joined = (files = [], newer = []) => [...new Map([...files, ...newer].map((file) => [placeOf(file), file])).values()]
 
 /** @template T @param {T[]} list @param {T[]} taken @returns {T[]} */
 function without (list, taken) {
