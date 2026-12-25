@@ -681,6 +681,15 @@ await check('Android localIndex defaults autoCatchup: false and setAutoCatchup t
     const st2 = sent.find((m) => m.ev === 'localIndex:res' && m.payload?.reqId === 'r2')?.payload?.result
     assert.equal(st2?.config?.autoCatchup, true, 'explicit configure({ autoCatchup: true }) still works')
     assert.equal(st2?.catchup?.enabled, true, 'setAutoCatchup propagates to server status')
+
+    // The code of one extension is never given out for another whose own is not there.
+    const saved = () => JSON.parse(fs.readFileSync(path.join(localDir, 'extension-snapshot.json'), 'utf8'))
+    const sync = (extensionKey, code) => reqHandler({ reqId: extensionKey, method: 'syncExtension', payload: { extensionKey, manifest: { id: extensionKey }, ...(code ? { code } : {}) } })
+    await sync('one', 'code of one')
+    await sync('one')
+    assert.equal(saved().code, 'code of one')
+    await sync('two')
+    assert.deepEqual([saved().extensionKey, saved().code], ['two', null])
   } finally {
     await ctrl.destroy()
     fs.rmSync(tmp, { recursive: true, force: true })
@@ -3054,6 +3063,33 @@ await check('with a long way to catch up a phone syncs once a day unless it is t
       seen.push(await brings(false))
       assert.deepEqual(seen, [true, !syncsOnceADay, true, !syncsOnceADay, true])
     }, { nowFn: () => now, syncsOnceADay })
+  }
+})
+
+await check('a phone with nothing left, or with another address, does not wait for the next day to sync', async () => {
+  const pages = (req, res) => { // each address has episodes of its own
+    const since = sinceOf(req.url)
+    const first = req.url.startsWith('/second') ? 100 : req.url.startsWith('/third') ? 200 : 1
+    res.end(`${epLine(since / 1000 + first, since + 1000)}\n${doneLine(since + 1000, true)}`)
+  }
+  const other = http.createServer(pages)
+  await new Promise((resolve) => other.listen(0, '127.0.0.1', resolve))
+  try {
+    await withUpstream(pages, async ({ srv, server }) => {
+      const brings = async () => (await srv.syncDelta({ force: false })).synced > 0
+      assert.deepEqual([await brings(), await brings()], [true, false])
+      for (const [what, change] of [
+        ['emptied', () => srv.purgeData()],
+        ['another key at the same server', () => srv.setUpstreamUrl(`${server}/second-path`)],
+        ['another server', () => srv.setUpstreamUrl(`http://127.0.0.1:${other.address().port}/third-path`)]
+      ]) {
+        await change()
+        assert.deepEqual([await brings(), await brings()], [true, false], what)
+      }
+    }, { syncsOnceADay: true })
+  } finally {
+    other.closeAllConnections?.()
+    await new Promise((resolve) => other.close(resolve))
   }
 })
 

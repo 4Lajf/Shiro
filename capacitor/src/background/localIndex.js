@@ -136,11 +136,12 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
           ? payload.indexSetting.trim()
           : (config.indexSetting || 'indexUrl')
         if (manifest) {
+          const extensionKey = String(payload.extensionKey || config.extensionKey || '')
           extensionSnapshot = {
-            extensionKey: String(payload.extensionKey || config.extensionKey || ''),
+            extensionKey,
             indexSetting,
             manifest,
-            code: code || extensionSnapshot?.code || null
+            code: code || (extensionSnapshot?.extensionKey === extensionKey && extensionSnapshot.code) || null // never that of another one
           }
           try { writePrettyJson(snapshotPath, extensionSnapshot) } catch {}
         }

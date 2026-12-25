@@ -132,11 +132,12 @@ export function attachLocalIndex (appCtx) {
     const code = typeof payload.code === 'string' && payload.code.trim() ? payload.code : null
     const indexSetting = typeof payload.indexSetting === 'string' && payload.indexSetting.trim() ? payload.indexSetting.trim() : (config.indexSetting || 'indexUrl')
     if (manifest) {
+      const extensionKey = String(payload.extensionKey || config.extensionKey || '')
       extensionSnapshot = {
-        extensionKey: String(payload.extensionKey || config.extensionKey || ''),
+        extensionKey,
         indexSetting,
         manifest,
-        code: code || extensionSnapshot?.code || null
+        code: code || (extensionSnapshot?.extensionKey === extensionKey && extensionSnapshot.code) || null // never that of another one
       }
       try { writePrettyJson(snapshotPath, extensionSnapshot) } catch {}
     }

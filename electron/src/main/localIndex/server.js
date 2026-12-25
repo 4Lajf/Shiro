@@ -898,6 +898,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     if (deltaSyncState.upstreamHost && deltaSyncState.upstreamHost !== curHost) {
       deltaSyncState.cursorMs = 0
       deltaSyncState.lastSyncAt = 0
+      deltaSyncState.broughtAt = 0
     }
     // With pages still waiting it goes on every hour. Not on a phone, where that can be mobile data: there it brings some once a day, and
     // the rest when it is told that it may (`force`).
@@ -1816,6 +1817,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       catchupState.caughtUpTotal = 0
       deltaSyncState.cursorMs = 0
       deltaSyncState.lastSyncAt = 0
+      deltaSyncState.broughtAt = 0
       deltaSyncState.totalSynced = 0
       deltaSyncState.lastCount = 0
       deltaSyncState.lastError = null
