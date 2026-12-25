@@ -658,7 +658,7 @@ function sizeTold (listed, res) {
 
 /** A page or a message in place of the file comes with "200 OK" as well. No video, subtitles or font is called any of these. */
 function refusePage (res, destPath) {
-  if (/\b(?:html|json|problem)\b/i.test(res.headers.get('content-type') || '') && !/\.(?:html?|json)$/i.test(destPath)) throw new Error('TorBox sends a page in place of the file')
+  if (/\b(?:html|json|problem)\b/i.test(res.headers.get('content-type') || '') && !/\.(?:html?|json)(?:\.shiru-tb\.again)?$/i.test(destPath)) throw new Error('TorBox sends a page in place of the file')
 }
 
 /** Places a TorBox download is writing right now, folded. */

@@ -485,6 +485,10 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           answer = serve(() => data)
           await inPlace('wrong-1')
           await assert.rejects(inPlace('other-in-place'), /taken/)
+          writeFileSync(join(dir, 'chapters.json'), data)
+          answer = (req, res) => { res.setHeader('content-type', 'application/json'); serve(() => data)(req, res) }
+          await inPlace('chapters.json') // no page in place of the file: it is one
+          answer = serve(() => data)
           // Two at once do not take each other's copy away: the second comes when that of the first is there.
           const first = inPlace('wrong-1')
           const isCopied = () => existsSync(join(dir, 'wrong-1.shiru-tb.again'))
