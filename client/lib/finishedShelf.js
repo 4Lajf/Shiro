@@ -165,7 +165,9 @@ export default class FinishedShelf {
       const { entry: cache, state } = await readSavedEntry(client.torrentCache, hash)
       if (!cache) {
         // No saved entry because its folder cannot be reached (placeState.js): kept, asked again at the next start.
-        if (state !== 'gone') client.noteAway?.(hash, state)
+        const kept = await client.torboxRow?.(hash)
+        if (kept) client.listCompleted(kept)
+        else if (state !== 'gone') client.noteAway?.(hash, state)
         else client.dispatch('untrack', hash)
         continue
       }

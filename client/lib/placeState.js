@@ -149,10 +149,11 @@ function insideOne (dir, roots, platform = process.platform) {
  * inside the download folder), or why there is none to be had: 'gone', 'away' as above, or 'held' when another program holds it. An
  * entry that is there but cannot be read as a torrent is 'gone': nothing could ever be loaded from it. Only 'gone' takes a download
  * off the lists.
- * @param {{ cacheFolder: Promise<string>, get: (key: string) => Promise<any> }} cache the worker's `torrentCache`
+ * @param {{ cacheFolder: Promise<string>, get: (key: string) => Promise<any>, getPending?: (key: string) => Promise<any> }} cache the worker's `torrentCache`
  * @param {string} hash
  * @param {{ accessImpl?: (path: string) => Promise<any> }} [o]
- * @returns {Promise<{ entry: any, state: 'there' | 'gone' | 'away' | 'held' }>} `entry` only with 'there'
+ * @returns {Promise<{ entry: any, pending?: any, state: 'there' | 'gone' | 'away' | 'held' }>} `entry` only with 'there', or `pending`: a
+ *   magnet whose data never came
  */
 export async function readSavedEntry (cache, hash, o = {}) {
   const none = (state) => ({ entry: null, state })
@@ -168,6 +169,8 @@ export async function readSavedEntry (cache, hash, o = {}) {
   if (state !== 'there') return none(state)
   entry = await cache.get(hash) // another program may have let go of it by now
   if (entry?.infoHash) return { entry, state: 'there' }
+  const pending = await cache.getPending?.(hash)
+  if (pending) return { entry: null, pending, state: 'there' }
   try {
     await readFile(join(folder, hash))
     return none('gone')

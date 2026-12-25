@@ -55,6 +55,24 @@ export default class Cache {
   }
 
   /**
+   * The entry of a magnet that was closed before its data came (`savePendingTorrent`). There is no torrent in it yet, so `get` knows nothing of it.
+   * @param {string} key - The key (filename) to read.
+   * @returns {Promise<Object|null>} Stored fields with the magnet and the hash as text, or null when it is no such entry.
+   */
+  async getPending(key) {
+    if (!key) return null
+    try {
+      const target = resolveSafeKeyPath(await this.cacheFolder, key)
+      if (!target) return null
+      const entry = bencode.decode(await onceFree(() => readFile(target)))
+      if (entry?.info || !entry?.pendingMagnet) return null
+      return { ...entry, pendingMagnet: Buffer.from(entry.pendingMagnet).toString('utf8'), infoHash: key }
+    } catch {
+      return null
+    }
+  }
+
+  /**
    * Reads a plain JSON entry by key, for values that aren't torrents and so can't go through `get`.
    * @param {string} key - The key (filename) to read.
    * @returns {Promise<any|null>} Parsed value, or null if missing/unreadable/corrupt.

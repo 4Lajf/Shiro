@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, lstat, stat, rename, utimes, appendFile, chmod } from 'node:fs/promises'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { register } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -144,6 +144,41 @@ async function fabricateFinished (dir, count, label, entriesDir = dir, onDisk = 
     made.push({ infoHash, name, content, file: path.join(dir, onDisk(name)) })
   }
   return made
+}
+
+/** A pack that TorBox has: a server that sends its files, and engines that ask it. @param {string} name */
+async function torboxRelease (name) {
+  const release = await seedPack(name)
+  const names = release.paths.map(name => path.basename(name))
+  const asked = []
+  const server = createServer((req, res) => {
+    const content = release.content[names[Number(req.url.slice(1))]]
+    const [, from = 0, to = content.length - 1] = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '')?.map(one => (one ? Number(one) || 0 : undefined)) || []
+    res.writeHead(req.headers.range ? 206 : 200, { 'accept-ranges': 'bytes', 'content-length': to - from + 1, ...(req.headers.range ? { 'content-range': `bytes ${from}-${to}/${content.length}` } : {}) })
+    if (req.method === 'HEAD') return res.end()
+    // In pieces, so that there is a while in which it loads.
+    let at = from
+    const more = setInterval(() => { res.write(content.subarray(at, Math.min(to + 1, at + 100_000))); at += 100_000; if (at > to) { clearInterval(more); res.end() } }, 40)
+    res.on('close', () => clearInterval(more))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  clients.set(server, () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve) }))
+  const makeBoxed = async (label, opts = {}) => {
+    const dir = path.join(root, label)
+    await mkdir(dir, { recursive: true })
+    const made = makeWorker({ dir, ...opts })
+    Object.assign(made.worker.torbox, {
+      isConfigured: () => true,
+      resolveCachedTorrent: async () => { await pause(60); return { kind: 'torrent', itemId: 1, infoHash: release.infoHash, name: release.name, size: 1, files: release.paths.map((file, id) => ({ id, name: names[id], path: file.replaceAll('\\', '/'), size: release.content[names[id]].length, md5: '' })) } },
+      lookupAnimeToshoNzb: async () => null,
+      requestDownloadUrl: async (kind, itemId, id) => { asked.push(id); return `http://127.0.0.1:${server.address().port}/${id}` }
+    })
+    const send = data => made.send('stage', { id: release.torrentFile, hash: release.infoHash, ...data })
+    const listed = () => made.worker._torboxStages.get(release.infoHash)?.stats
+    const isThere = async n => { const file = path.join(dir, release.paths[n - 1]); return existsSync(file) && (await readFile(file)).equals(release.content[names[n - 1]]) }
+    return { ...made, dir, send, listed, isThere }
+  }
+  return { release, asked, makeBoxed }
 }
 
 /** A tracker on this machine that remembers every announce it gets, by info hash. */
@@ -1540,37 +1575,7 @@ const scenarios = {
   // From TorBox a release is downloaded once at a time, whatever is asked for meanwhile: the same again, another episode, or the release
   // anew right after it was removed. The list shows what is going on, and nothing of it goes to the torrent engine.
   async 'torbox-one-release-at-a-time' () {
-    const release = await seedPack('Boxed')
-    const names = release.paths.map(name => path.basename(name))
-    const asked = []
-    const server = createServer((req, res) => {
-      const content = release.content[names[Number(req.url.slice(1))]]
-      const [, from = 0, to = content.length - 1] = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '')?.map(one => (one ? Number(one) || 0 : undefined)) || []
-      res.writeHead(req.headers.range ? 206 : 200, { 'accept-ranges': 'bytes', 'content-length': to - from + 1, ...(req.headers.range ? { 'content-range': `bytes ${from}-${to}/${content.length}` } : {}) })
-      if (req.method === 'HEAD') return res.end()
-      // In pieces, so that there is a while in which it loads.
-      let at = from
-      const more = setInterval(() => { res.write(content.subarray(at, Math.min(to + 1, at + 100_000))); at += 100_000; if (at > to) { clearInterval(more); res.end() } }, 40)
-      res.on('close', () => clearInterval(more))
-    })
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-    clients.set(server, () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve) }))
-    const makeBoxed = async (label) => {
-      const dir = path.join(root, label)
-      await mkdir(dir, { recursive: true })
-      const made = makeWorker({ dir })
-      Object.assign(made.worker.torbox, {
-        isConfigured: () => true,
-        resolveCachedTorrent: async () => { await pause(60); return { kind: 'torrent', itemId: 1, infoHash: release.infoHash, name: release.name, size: 1, files: release.paths.map((file, id) => ({ id, name: names[id], path: file.replaceAll('\\', '/'), size: release.content[names[id]].length, md5: '' })) } },
-        lookupAnimeToshoNzb: async () => null,
-        requestDownloadUrl: async (kind, itemId, id) => { asked.push(id); return `http://127.0.0.1:${server.address().port}/${id}` }
-      })
-      const send = data => made.send('stage', { id: release.torrentFile, hash: release.infoHash, ...data })
-      const listed = () => made.worker._torboxStages.get(release.infoHash)?.stats
-      const isThere = async n => { const file = path.join(dir, release.paths[n - 1]); return existsSync(file) && (await readFile(file)).equals(release.content[names[n - 1]]) }
-      return { ...made, dir, send, listed, isThere }
-    }
-
+    const { release, asked, makeBoxed } = await torboxRelease('Boxed')
     const one = await makeBoxed('boxed-one')
     await Promise.all([one.send({ episodes: [1] }), one.send({ episodes: [1] }), pause(10).then(() => one.send({ episodes: [2] }))])
     await until(() => one.listed(), 'the first episode is on the list')
@@ -1602,6 +1607,147 @@ const scenarios = {
     await stage
     await pause(200)
     assert.deepEqual([asked.length, again.worker._torboxStages.size, again.worker.torrents.length], [before, 0, 0])
+    await again.destroy()
+  },
+
+  // What came from TorBox has no torrent and no saved entry: after a restart it was off the list, and "Delete the file" deleted nothing
+  // and said nothing.
+  async 'torbox-is-kept' () {
+    const { release, makeBoxed } = await torboxRelease('Kept')
+    const sizes = release.paths.map(name => release.content[path.basename(name)].length)
+    const completed = made => made.messages.filter(message => message.type === 'completed').at(-1)?.data
+    const untracked = made => made.messages.filter(message => message.type === 'untrack').map(message => message.data)
+    const errors = made => made.messages.filter(message => message.type === 'error').map(message => String(message.data?.message || message.data))
+    const listOf = dir => JSON.parse(readFileSync(path.join(dir, 'shiru-cache', 'torbox.json'), 'utf8'))
+    const parts = dir => readdirSync(dir, { recursive: true }).filter(name => name.includes('.shiru-tb.'))
+    const quiet = made => until(() => !made.worker._torboxStages.size, 'nothing is on the way')
+
+    const one = await makeBoxed('kept')
+    await one.send({ episodes: [1] })
+    await until(() => completed(one)?.size === sizes[0], 'the first episode is finished')
+    await one.send({ episodes: [2] })
+    await until(() => completed(one)?.size === sizes[0] + sizes[1], 'with the second one the row is of both')
+    await quiet(one)
+    await one.destroy()
+    assert.deepEqual(listOf(one.dir).unfinished, [])
+
+    // Whichever list the app remembers it in, it is there after a restart.
+    for (const list of ['complete_all', 'stage_all', 'seed_all']) {
+      const again = await makeBoxed('kept')
+      await again.worker.handleMessage({ data: { type: list, data: [release.infoHash] } })
+      const rows = again.messages.filter(message => message.type === 'completedStats').at(-1)?.data || [completed(again)]
+      assert.deepEqual(rows.map(row => [row.infoHash, row.name, row.size, row.progress, row.incomplete]), [[release.infoHash, 'Kept', sizes[0] + sizes[1], 1, false]], list)
+      assert.deepEqual(untracked(again), [], list)
+      await again.destroy()
+    }
+
+    // Asked to go on with it, the engine has no torrent for that: the row stays. A rescan finds it too, and an episode that is gone is said to be.
+    const rescan = await makeBoxed('kept')
+    await rescan.worker.handleMessage({ data: { type: 'resume', data: release.infoHash } })
+    assert.equal(completed(rescan)?.incomplete, false)
+    rescan.worker.completed = []
+    await rm(path.join(rescan.dir, release.paths[1]))
+    await rescan.worker.handleMessage({ data: { type: 'rescan' } })
+    assert.deepEqual([completed(rescan).incomplete, completed(rescan).missing_pieces, rescan.worker.torrents.length, untracked(rescan)], [true, true, 0, []])
+
+    // "Delete the file" deletes what came, and nothing else that is there.
+    const other = path.join(rescan.dir, path.dirname(release.paths[0]), 'mine.txt')
+    await writeFile(other, 'mine')
+    await rescan.worker.handleMessage({ data: { type: 'untrack', data: release.infoHash } })
+    assert.deepEqual([await rescan.isThere(1), existsSync(other), errors(rescan), listOf(rescan.dir).releases], [false, true, [], {}])
+    await rescan.destroy()
+
+    // Taken off the list without deleting, the files stay. Deleted by hand, it leaves the list.
+    const stays = await makeBoxed('kept-stays')
+    await stays.send({ episodes: [1] })
+    await until(() => completed(stays), 'it is finished')
+    await stays.worker.handleMessage({ data: { type: 'untrack', data: { hash: release.infoHash, destroyStore: false } } })
+    assert.deepEqual([await stays.isThere(1), listOf(stays.dir).releases], [true, {}])
+    await stays.destroy()
+    const gone = await makeBoxed('kept-gone')
+    await gone.send({ episodes: [1] })
+    await until(() => completed(gone), 'it is finished')
+    await quiet(gone)
+    await rm(path.join(gone.dir, release.paths[0]))
+    await gone.worker.handleMessage({ data: { type: 'complete_all', data: [release.infoHash] } })
+    assert.deepEqual([untracked(gone), listOf(gone.dir).releases], [[release.infoHash], {}])
+    // A finished one of which nothing is known any more: that nothing was deleted is said.
+    gone.worker.completed = [{ infoHash: release.infoHash, name: 'Kept', progress: 1 }]
+    await gone.worker.handleMessage({ data: { type: 'untrack', data: release.infoHash } })
+    assert.match(errors(gone).join(), /could not be deleted: it is not known which ones/)
+    await gone.destroy()
+
+    // Closed, or removed, in the middle: the unfinished file goes. One that a killed app left goes at the next start.
+    const closed = await makeBoxed('kept-closed')
+    await closed.send({ episodes: [1] })
+    await until(() => closed.listed()?.downloaded > 0, 'it loads')
+    assert.equal(parts(closed.dir).length, 1)
+    await closed.destroy()
+    assert.deepEqual(parts(closed.dir), [], 'nothing unfinished is there once the engine says that it is closed')
+    const half = await makeBoxed('kept-half')
+    await half.send({ episodes: [1, 2] })
+    await until(async () => await half.isThere(1) && !(await half.isThere(2)), 'the first of two is there')
+    await half.destroy()
+    const rest = await makeBoxed('kept-half')
+    await rest.worker.handleMessage({ data: { type: 'stage_all', data: [release.infoHash] } })
+    assert.deepEqual([completed(rest)?.size, completed(rest)?.incomplete, parts(rest.dir), untracked(rest)], [sizes[0], false, [], []], 'what was whole is kept')
+    await rest.destroy()
+    const removed = await makeBoxed('kept-removed')
+    await removed.send({ episodes: [1] })
+    await until(() => removed.listed()?.downloaded > 0, 'it loads')
+    await removed.worker.handleMessage({ data: { type: 'untrack', data: release.infoHash } })
+    assert.deepEqual([parts(removed.dir), await removed.isThere(1)], [[], false])
+    await removed.destroy()
+    const left = path.join(closed.dir, 'Show.mkv.shiru-tb.part')
+    const foreign = path.join(closed.dir, 'Show.mkv')
+    for (const file of [left, foreign]) await writeFile(file, 'some of it')
+    await writeFile(path.join(closed.dir, 'shiru-cache', 'torbox.json'), JSON.stringify({ releases: {}, unfinished: [left, foreign] }))
+    const next = await makeBoxed('kept-closed')
+    await next.worker.handleMessage({ data: { type: 'complete_all', data: [release.infoHash] } })
+    assert.deepEqual([existsSync(left), existsSync(foreign)], [false, true], 'only what is called as an unfinished file is')
+    await next.destroy()
+
+    // Another download folder: what came before is known there too.
+    const moving = await makeBoxed('kept-moving')
+    await moving.send({ episodes: [1] })
+    await until(() => completed(moving), 'it is finished')
+    await quiet(moving)
+    const [saved] = await fabricateFinished(moving.dir, 1, 'Saved')
+    const to = path.join(root, 'kept-moved')
+    await mkdir(to)
+    await moving.worker.handleMessage({ data: { type: 'updateSettings', data: { ...moving.worker.settings, torrentPathNew: to } } })
+    await moving.destroy()
+    const moved = makeWorker({ dir: to })
+    await moved.send('complete_all', [release.infoHash, saved.infoHash])
+    assert.deepEqual(moved.messages.filter(message => message.type === 'completedStats').at(-1).data.map(row => [row.infoHash, row.incomplete]).sort(), [[release.infoHash, false], [saved.infoHash, false]].sort())
+    assert.deepEqual(untracked(moved), [])
+    await moved.destroy()
+  },
+
+  // A magnet closed before anyone sent its data was forgotten at the next start.
+  async 'magnet-without-data-comes-back' () {
+    const release = await seedPack('Pending')
+    const dir = path.join(root, 'pending')
+    const magnet = `magnet:?xt=urn:btih:${release.infoHash}&dn=Pending`
+    const first = makeWorker({ dir })
+    first.send('stage', { id: magnet, hash: release.infoHash, episodes: [2] })
+    await until(async () => await new Cache(dir).getPending(release.infoHash), 'it is written down')
+    await first.destroy()
+
+    // While downloads do not start with the app it is a row that can be resumed.
+    const waits = makeWorker({ dir })
+    await waits.send('complete_all', [release.infoHash])
+    assert.deepEqual(waits.messages.filter(message => message.type === 'completedStats').at(-1).data.map(row => [row.infoHash, row.name, row.incomplete, row.progress]), [[release.infoHash, 'Pending', true, 0]])
+    await waits.destroy()
+
+    const again = makeWorker({ dir })
+    await again.send('stage_all', [release.infoHash])
+    await until(() => again.worker.torrents.length === 1, 'it is asked for again')
+    assert.equal(again.messages.some(message => message.type === 'untrack'), false)
+    connect(again.worker.torrents[0])
+    const torrent = await again.loaded(release)
+    await until(() => torrent.files[1].done, 'once somebody has it, it is downloaded')
+    assert.ok(untouched(torrent.files[2]), 'the episode it was asked for, not the whole release')
     await again.destroy()
   },
 

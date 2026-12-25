@@ -282,7 +282,7 @@
   // A paused or unfinished download can always be resumed: it is a download, and the seeding limit is about sharing. (Walk
   // 2026-11-10: a profile from the old build with Persist Files off, a limit of 5, three finished downloads and one downloading
   // offered no Resume for its paused download, in the menu or on the row.) "Start Seeding" for a finished row is as it was.
-  $: canResume = !!infoHash && (completed ? (data.incomplete || data.paused) || (!disableRescan && settings.value.seedingLimit !== 1) : !!data.paused)
+  $: canResume = !!infoHash && !data.torbox && (completed ? (data.incomplete || data.paused) || (!disableRescan && settings.value.seedingLimit !== 1) : !!data.paused)
   // A finished download that is listed but not loaded in the engine (the seeding limit gave its place to rarer ones, or it waits
   // its turn after start) shares nothing, so it offers no Pause, Stop Seeding or Reannounce (engine walk 2026-11-10, #215).
   $: notLoaded = !!data.stopped

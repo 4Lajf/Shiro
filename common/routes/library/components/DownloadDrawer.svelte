@@ -360,7 +360,7 @@
     return !completed && !!data?.infoHash && !data.paused && !data.stopped
   }
   function canResumeEntry ({ data, completed }) {
-    return !!data?.infoHash && (completed ? (data.incomplete || data.paused) || (!disableRescan && settings.value.seedingLimit !== 1) : !!data.paused)
+    return !!data?.infoHash && !data.torbox && (completed ? (data.incomplete || data.paused) || (!disableRescan && settings.value.seedingLimit !== 1) : !!data.paused)
   }
   function canStopSharingEntry ({ data, current, completed }) {
     return !completed && !current && !data?.stopped && data?.progress === 1 && settings.value.torrentPersist && !!data?.infoHash
