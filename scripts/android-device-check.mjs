@@ -30,7 +30,9 @@ const pids = () => { try { return adb('shell', 'pidof', PACKAGE).trim().split(/\
 const pid = () => pids()[0] || ''
 /** Asked more than once: a busy device can fail to answer, and for a moment a second process can go by the same name. */
 const isGone = async (id) => { for (let n = 0; n < 5; n++) { if (pids().includes(id)) return false; await wait(1000) } return true }
-const NAME = `Shiru engine check - 0${1 + Date.now() % 9}.mkv`
+// Another one each time, or the app goes on where it left the film the last time, and waits there to be asked.
+const TITLE = `Shiru engine check ${Date.now().toString(36)}`
+const NAME = `${TITLE} - 01.mkv`
 const SUBTITLE = 'Zażółć gęślą jaźń'
 const FOLDER = path.join(os.tmpdir(), 'shiru-device-check')
 
@@ -62,6 +64,30 @@ async function connect () {
   return { errors, run: async (expression) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }))?.result?.value, close: () => ws.close() }
 }
 const player = (name) => page.run(`Capacitor.Plugins.MpvPlayer.getProperty({ name: ${JSON.stringify(name)} }).then((one) => one.value).catch(() => null)`)
+/** Takes what the app remembers of the test film out of its memory: how far it was watched, and what it was to tell a PC of it. */
+const forget = (title) => page.run(`(async () => {
+  const about = (one) => (JSON.stringify(one) || '').includes(${JSON.stringify(title)})
+  const done = (request) => new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = reject })
+  let count = 0
+  for (const { name } of await indexedDB.databases()) {
+    const db = await done(indexedDB.open(name))
+    for (const store of db.objectStoreNames) {
+      for (const key of await done(db.transaction(store).objectStore(store).getAllKeys())) {
+        const objects = db.transaction(store, 'readwrite').objectStore(store)
+        const record = await done(objects.get(key))
+        if (about(key)) { objects.delete(key); count++; continue }
+        if (!about(record)) continue
+        const { value } = record
+        if (Array.isArray(value)) record.value = value.filter((one) => !about(one))
+        else if (value && typeof value === 'object') { for (const [part, one] of Object.entries(value)) if (about(one) || about(part)) delete value[part] } else continue
+        await done(objects.keyPath ? objects.put(record) : objects.put(record, key))
+        count++
+      }
+    }
+    db.close()
+  }
+  return count
+})()`)
 const passed = (what) => console.log(`  ok - ${what}`)
 
 try {
@@ -125,8 +151,8 @@ try {
     if (!torrent.numPeers) for (const port of ports()) torrent.addPeer(`${address}:${port}`)
     // It is no show the app knows, so it asks.
     await page.run("[...document.querySelectorAll('button, [role=button]')].find((one) => one.textContent.trim() === 'Watch anyway')?.click(); 1")
-    const at = await player('time-pos')
-    return at > 1 && at
+    const [at, isPaused] = [await player('time-pos'), await player('pause')]
+    return at > 1 && isPaused === false && at
   })
   // While the film still comes in a TV has little to spare and can stand still for a moment: that is said, not judged. Then it has to keep up.
   let still = 0
@@ -175,6 +201,17 @@ try {
 } finally {
   page?.close()
   for (const clean of [() => adb('forward', '--remove', 'tcp:19222'), () => adb('shell', 'am', 'force-stop', PACKAGE), () => leftBehind && adb('shell', `run-as ${PACKAGE} sh -c 'cd cache && rm -rf "${path.parse(NAME).name}" shiru-cache/${leftBehind} shiru-subs/*"${path.parse(NAME).name}"*'`), () => adb('shell', 'am', 'start', '-n', `${PACKAGE}/watch.shiru.MainActivity`)]) try { clean() } catch {}
+  // The app writes down where a film was when it is left, so its memory is only cleared in a new one, that is ended at once.
+  if (leftBehind) try {
+    await until('the start of the app', 20_000, pid)
+    page = await connect()
+    await until('the interface', 60_000, () => page.run("document.querySelectorAll('button, [tabindex]').length > 5"))
+    await forget(TITLE)
+    page.close()
+    adb('forward', '--remove', 'tcp:19222')
+    adb('shell', 'am', 'force-stop', PACKAGE)
+    adb('shell', 'am', 'start', '-n', `${PACKAGE}/watch.shiru.MainActivity`)
+  } catch (err) { console.error(`What the app remembers of "${TITLE}" is still there: ${err?.message || err}`) }
   await new Promise((resolve) => (seeder ? seeder.destroy(resolve) : resolve()))
   fs.rmSync(FOLDER, { recursive: true, force: true, maxRetries: 5 })
 }
