@@ -133,6 +133,13 @@ export const RULES = [
     needed: PASSWORDS,
     example: 'password: a, PLAIN'
   },
+  // In quotes right behind the name: `password "..." rejected`.
+  {
+    name: 'name "value"',
+    find: new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]{1,8}\\\\{0,16}["'\`])(?!\\(hidden\\))[^"'\`\\\\\\r\\n]{6,}(?=\\\\{0,16}["'\`])`, 'gi'),
+    put: `$1${HIDDEN}`,
+    example: 'password "PLAIN-1" rejected'
+  },
   // Said in a sentence: in quotes any value, else one with a digit in it. ("password is wrong", "token is expired")
   {
     name: 'name is value',
