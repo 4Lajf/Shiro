@@ -3187,7 +3187,7 @@ export default class TorrentClient extends WebTorrent {
         this.reportSoon()
       } catch (err) {
         const aborted = controller.signal.aborted || this.destroyed
-        this._torboxStages.delete(hash)
+        if (this._torboxStages.get(hash) === stageEntry) this._torboxStages.delete(hash) // removed and added again meanwhile, it is another one's
         this.reportSoon()
         if (aborted) return
         debug(`TorBox stage fallback to P2P for ${hash}:`, err?.message || err)
