@@ -234,7 +234,7 @@ export function createEmbeddedLocalIndexServer (opts) {
             lastSyncAt: Number(parsed.lastSyncAt) || 0,
             totalSynced: Number(parsed.totalSynced) || 0,
             lastCount: Number(parsed.lastCount) || 0,
-            lastError: parsed.lastError || null,
+            lastError: parsed.lastError ? errorText(parsed.lastError) : null,
             upstreamHost: String(parsed.upstreamHost || ''),
             address: parsed.address && typeof parsed.address === 'object' ? parsed.address : null
           }
@@ -243,6 +243,8 @@ export function createEmbeddedLocalIndexServer (opts) {
     } catch {}
     return { cursorMs: 0, lastSyncAt: 0, totalSynced: 0, lastCount: 0, lastError: null, upstreamHost: '', address: null }
   }
+  /** What went wrong, for the status anyone in the home network can read: of an address only its server, and that without a key in its name. */
+  const errorText = (err) => String(err?.message || err).replace(/https?:\/\/(?:[^\s/?#"'<>()@]*@)?([^\s/?#"'<>()]+)[^\s"'<>()]*/gi, '$1').replace(/[\w-]+(?:\.[\w-]+)+/g, shownHost)
   function saveDeltaSyncState (state) {
     try {
       const tmp = `${deltaSyncStatePath}.tmp.${process.pid}`
@@ -574,7 +576,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     const wanted = resolutionOf(resolution)
     const key = episodeKey(id, ep, wanted)
     if (queue.some((q) => q.id === id && q.ep === ep && q.resolution === wanted) || inflight.has(buildKeyOf(id, ep, wanted))) return 'waiting'
-    if (fresh && (isWithin(refreshedAt, key, REFRESHED_FOR_MS) || (!isAsked && isWithin(failedAt, key, FAILED_FOR_MS)))) return 'recent'
+    if (fresh && ((isWithin(refreshedAt, key, REFRESHED_FOR_MS) && lists.read(id, ep, wanted)) || (!isAsked && isWithin(failedAt, key, FAILED_FOR_MS)))) return 'recent'
     if (queue.length >= MAX_QUEUE_LENGTH) return 'full'
     queue.push({ id, ep, media, fresh, resolution: wanted })
     drainQueue()
@@ -590,7 +592,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         try {
           await buildEpisode(item.id, item.ep, { media: item.media, fresh: item.fresh === true, resolution: item.resolution })
         } catch (err) {
-          lastError = String(err?.message || err)
+          lastError = errorText(err)
         }
       }
     } finally {
@@ -1048,7 +1050,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       upstream.synced(asked, false)
       deltaSyncState.totalSynced += synced
       deltaSyncState.lastSyncAt = 0 // not done, also when it was asked for by hand on a day already done
-      deltaSyncState.lastError = String(err?.message || err)
+      deltaSyncState.lastError = errorText(err)
       saveDeltaSyncState(deltaSyncState)
       log('additive delta sync failed:', deltaSyncState.lastError)
       return { ok: false, synced, error: deltaSyncState.lastError }
@@ -1749,7 +1751,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         emitStatus()
         return { skipped: true, cancelled: true }
       }
-      lastError = msg
+      lastError = errorText(msg)
       report({ phase: 'error', percent: 0, message: lastError })
       throw err
     } finally {
@@ -1909,7 +1911,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         portInUse = true
         lastError = `Port ${port} is already in use by another process.`
       } else {
-        lastError = String(err?.message || err)
+        lastError = errorText(err)
       }
       emitStatus()
       throw err

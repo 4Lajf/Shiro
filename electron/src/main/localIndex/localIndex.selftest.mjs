@@ -2866,4 +2866,54 @@ await check('started twice at once it runs, and stopped while it starts it is of
   }
 })
 
+await check('the status names no private address and no server with a key in its name when one fails', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-lidx-err-'))
+  const port = await freePort()
+  const [files, index] = ['aB3dE6fG9hJ2kL5mN8pQ', 'xY9zW8vU7tS6rQ5pO4nM']
+  const fetchImpl = async (url) => { throw new Error(`getaddrinfo ENOTFOUND ${new URL(url).hostname} (${url})`) }
+  const make = () => createEmbeddedLocalIndexServer({ dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), port, autoCatchup: false, fetchImpl, sourcesUrl: `https://${files}.invalid/PLAIN/sources.json`, upstreamUrl: `https://${index}.invalid/PLAIN-path`, log: () => {} })
+  let server = make()
+  const look = async () => { const text = await (await fetch(`http://127.0.0.1:${port}/health.json`)).text(); assert.equal(new RegExp(`PLAIN|${files}|${index}`, 'i').test(text), false, text); return JSON.parse(text) }
+  try {
+    await server.start({ port })
+    await server.downloadAndImportSeed().catch(() => {})
+    await server.syncDelta({ force: true })
+    const { lastError, deltaSync } = await look()
+    for (const text of [lastError, deltaSync.lastError]) assert.match(text, /\(hidden\)\.invalid/)
+    // One an earlier version has written down.
+    await server.destroy()
+    const file = path.join(tmp, 'cache', 'delta-sync-state.json')
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), lastError: `failed https://${index}.invalid/PLAIN-path/sync` }))
+    server = make()
+    await server.start({ port })
+    await look()
+  } finally {
+    await server.destroy()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+await check('an episode that could not be written down is built again when it is asked for', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-lidx-unsaved-'))
+  const port = await freePort()
+  let builds = 0
+  const server = createEmbeddedLocalIndexServer({ dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), port, autoCatchup: false, log: () => {}, fetchImpl: async () => new Response(JSON.stringify({ data: { Media: { id: 42, title: { romaji: 'Show' }, status: 'RELEASING' } } })), buildMiss: async () => { builds++; return { sections: { recommended: [{ hash: 'a'.repeat(40), title: 'Show - 01' }] } } } })
+  try {
+    await server.start({ port })
+    const folder = path.join(tmp, 'cache', 'anilist', '42')
+    fs.mkdirSync(path.dirname(folder), { recursive: true })
+    fs.writeFileSync(folder, 'in the way')
+    await server.buildEpisode(42, 1, { fresh: true })
+    assert.equal(server.readCached(42, 1), null)
+    fs.rmSync(folder)
+    const ask = async () => (await fetch(`http://127.0.0.1:${port}/requests`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 42, episode: 1, fresh: true }) })).status
+    assert.equal(await ask(), 202)
+    for (let n = 0; n < 200 && !server.readCached(42, 1); n++) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.deepEqual([builds, !!server.readCached(42, 1), await ask()], [2, true, 200])
+  } finally {
+    await server.destroy()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
 console.log(`localIndex.selftest: ${passed}/${passed} passed`)
