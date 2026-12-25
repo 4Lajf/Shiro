@@ -3016,4 +3016,25 @@ await check('a sync that brings as much as its time allows over a slow connectio
   }
 })
 
+await check('a search that fails says so without the address and key in its error', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-lidx-say-'))
+  const port = await freePort()
+  const server = createEmbeddedLocalIndexServer({
+    dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), port, autoCatchup: false, log: () => {},
+    fetchImpl: async () => new Response(JSON.stringify({ data: { Media: { id: 42, title: { romaji: 'Show' }, status: 'RELEASING' } } })),
+    buildMiss: async () => { throw new Error('failed https://site.example/PLAIN-path/api?apikey=PLAIN-key') }
+  })
+  try {
+    await server.start({ port })
+    const body = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ anilistId: 42, episode: 1 }) }
+    for (const [at, init] of [['/anime/anilist/42/1.rank.json'], ['/rank', body], ['/rank/stream', body]]) {
+      const text = await (await fetch(`http://127.0.0.1:${port}${at}`, init)).text()
+      assert.ok(text.includes('failed site.example') && !text.includes('PLAIN'), `${at}: ${text}`)
+    }
+  } finally {
+    await server.destroy()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
 console.log(`localIndex.selftest: ${passed}/${passed} passed`)

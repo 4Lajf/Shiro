@@ -822,7 +822,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     } catch (err) {
       if (hasConnected || isTooLate(err)) upstream.failed(asked, title, askedAt)
       else upstream.down(asked)
-      return { ok: false, degraded: true, error: String(err?.message || err) }
+      return { ok: false, degraded: true, error: errorText(err) }
     } finally { limit.pause() }
   }
 
@@ -870,7 +870,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     } catch (err) {
       if (hasConnected || isTooLate(err)) upstream.failed(asked, title, askedAt)
       else upstream.down(asked)
-      return { ok: false, degraded: true, error: String(err?.message || err) }
+      return { ok: false, degraded: true, error: errorText(err) }
     } finally { limit.pause() }
   }
 
@@ -1589,7 +1589,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           if (built) writeLine({ type: 'done', list: JSON.parse(built.json) })
           else sendSaved('no results')
         } catch (err) {
-          sendSaved(String(err?.message || err))
+          sendSaved(errorText(err))
         }
         return res.end()
       }
@@ -1662,7 +1662,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         try { res.end() } catch {}
         return
       }
-      return sendJson(req, res, err?.status === 400 || err?.status === 413 ? err.status : 500, { error: String(err?.message || err) })
+      return sendJson(req, res, err?.status === 400 || err?.status === 413 ? err.status : 500, { error: errorText(err) })
     }
   }
 
