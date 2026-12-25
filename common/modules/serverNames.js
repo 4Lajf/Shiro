@@ -100,3 +100,10 @@ function holdsServer (value, other) {
  * @param {unknown} [other] what stands in its place on the other side
  */
 export const isAddressSetting = (name, value, other) => isAddressName(name) || holdsServer(value, other) || holdsServer(other, value)
+
+/**
+ * Whether a path that begins with "/" no longer does: put behind `https://api.good.co`, "m/v1" is another server. (What begins with a dot: PLAIN_FORMS.)
+ * @param {unknown} before
+ * @param {unknown} after
+ */
+export const losesItsSlash = (before, after) => typeof before === 'string' && typeof after === 'string' && /^\s*\//.test(before) && /^\s*[^\s/?#.]/.test(after)

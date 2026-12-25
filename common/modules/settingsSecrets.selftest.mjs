@@ -231,7 +231,7 @@ assert.equal(hideSecrets({ indexUrl: 'https://index.example.org/short, https://i
   }
   const choices = { extensionsNew: { finder: { settings: { quality: 'best', limit: '1.5', minSize: '1.5GB', pattern: '{title}.{episode}', langs: ['pl', 'en'], apiKey: 'OWN' } } } }
   assert.equal(keepLocalSecrets({ extensionsNew: { finder: { settings: { quality: 'fast', limit: '2.0', minSize: '2.5GB', pattern: '{title} {episode}', langs: ['pl'] } } } }, choices).extensionsNew.finder.settings.apiKey, 'OWN', 'another choice is no other server')
-  for (const [mine, theirs] of [['16:9', '4:3'], ['22:00', '7:30'], ['H.265', 'H.264'], ['v1.2', 'v2.0'], ['1.5x', '2.0x'], [0.123456, 0.5], [1080, 720], ['[SubsPlease]', '[Erai-raws]'], ['1080p (HEVC)', '720p (AVC)'], ['BD/WEB', 'WEB'], ['50%', '70%'], ['movie:yes', 'movie:no'], ['v0.1.2', 'v1.2.3'], ['seeders>5', 'seeders>10'], ['C:\\Anime', 'D:\\My.Anime'], ['#ff0000', '#00ff00'], ['.srt, .ass', '*.vtt'], ['1.5', '7.1'], [0, 7.5], ['0', '7.5'], [{ note: 'a', url: 'https://good.example' }, { note: 'b', url: 'https://good.example' }], ['Mozilla/5.0 (Windows NT 10.0; x64) Chrome/120.0.0.0', 'Mozilla/5.1 (X11; NT 10.0) Safari/537.36'], ['Accept: application/json', 'Accept: text/plain'], ['Hello, world!', 'Hi: there'], ['2.0, 5.1', '7.1, 2.0'], ['a=b&c=d', 'a=c'], ['one\ntwo', 'three'], ['5.1ch', '2.0ch'], ['12:30-14:00', '7:05'], ['/anime/new', 'anime/old/'], ['2000000000', '4000000000'], [2_000_000_000, 4_000_000_000], [{ groups: ['[A]'], size: 5e8 }, { groups: ['[B]'], size: 6e8 }], ['Polski, angielski', 'Zażółć gęślą'], [['pl'], ['en', 'ja']]]) {
+  for (const [mine, theirs] of [['16:9', '4:3'], ['22:00', '7:30'], ['H.265', 'H.264'], ['v1.2', 'v2.0'], ['1.5x', '2.0x'], [0.123456, 0.5], [1080, 720], ['[SubsPlease]', '[Erai-raws]'], ['1080p (HEVC)', '720p (AVC)'], ['BD/WEB', 'WEB'], ['50%', '70%'], ['movie:yes', 'movie:no'], ['v0.1.2', 'v1.2.3'], ['seeders>5', 'seeders>10'], ['C:\\Anime', 'D:\\My.Anime'], ['#ff0000', '#00ff00'], ['.srt, .ass', '*.vtt'], ['1.5', '7.1'], [0, 7.5], ['0', '7.5'], [{ note: 'a', url: 'https://good.example' }, { note: 'b', url: 'https://good.example' }], ['Mozilla/5.0 (Windows NT 10.0; x64) Chrome/120.0.0.0', 'Mozilla/5.1 (X11; NT 10.0) Safari/537.36'], ['Accept: application/json', 'Accept: text/plain'], ['Hello, world!', 'Hi: there'], ['2.0, 5.1', '7.1, 2.0'], ['a=b&c=d', 'a=c'], ['one\ntwo', 'three'], ['5.1ch', '2.0ch'], ['12:30-14:00', '7:05'], ['/anime/new', '/anime/old/'], ['2000000000', '4000000000'], [2_000_000_000, 4_000_000_000], [{ groups: ['[A]'], size: 5e8 }, { groups: ['[B]'], size: 6e8 }], ['Polski, angielski', 'Zażółć gęślą'], [['pl'], ['en', 'ja']]]) {
     const set = (format, keys = {}) => ({ extensionsNew: { finder: { settings: { format, ...keys } } } })
     assert.deepEqual(keepLocalSecrets(set(theirs), set(mine, { apiKey: 'OWN' })), set(theirs, { apiKey: 'OWN' }), `${mine} is no server`)
   }
@@ -503,6 +503,12 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
     for (const line of [`POST ${address} 500`, JSON.stringify({ at: address }), `at=${encodeURIComponent(address)}&n=1`, String(new URLSearchParams({ at: address })), `asked ${new URL(address)}`, `POST ${signedIn}`, `at=${encodeURIComponent(signedIn)}`]) assert.equal(hideTokens(line).includes(word), false, `${line} -> ${hideTokens(line)}`)
   }
   assert.ok(privateTexts({ trackers: ['udp://t.example:1337/announce?passkey=mysecretwordonly'] }).includes('mysecretwordonly'), 'of any kind of address')
+  // A path that is put behind the server's name and loses its "/" makes another server of it: the key stays behind.
+  {
+    const of = (suffix, apiKey) => ({ extensionsNew: { finder: { settings: { suffix, apiKey } } } })
+    const keyWith = (before, after) => keepLocalSecrets(of(after), of(before, 'PLAIN-1')).extensionsNew.finder.settings.apiKey
+    assert.deepEqual([keyWith('/v1', 'm/v1'), keyWith('/v1', '/v2'), keyWith('v1', '/v1'), keyWith('/v1', '/v1')], [undefined, 'PLAIN-1', 'PLAIN-1', 'PLAIN-1'])
+  }
   // Two with nothing but the address of an index, from a TV: on a PC either can have it behind an index of its own.
   {
     const of = (one, two) => ({ extensionsNew: { one: { settings: { indexUrl: one } }, two: { settings: { indexUrl: two } } } })

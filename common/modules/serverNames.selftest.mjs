@@ -3,7 +3,7 @@
  * Run: node --experimental-default-type=module common/modules/serverNames.selftest.mjs
  */
 import assert from 'node:assert/strict'
-import { PLAIN_FORMS, isAddressName, isAddressSetting, namesServer } from './serverNames.js'
+import { PLAIN_FORMS, isAddressName, isAddressSetting, losesItsSlash, namesServer } from './serverNames.js'
 
 for (const { form, examples } of PLAIN_FORMS) for (const example of examples) {
   assert.ok(new RegExp(`^(?:${form})$`, 'iu').test(example), `${form} is for "${example}"`)
@@ -36,5 +36,8 @@ for (let i = 0; i < 60_000; i++) {
 assert.ok(real > 200)
 for (const [value, before, isServer] of [['18.1234567', 0, true], ['20.1234567', '1.5', true], [18.1234567, 2, true], [1.7777778, 1.3333333, false], ['1.85', '1.5', false], [0.123456, 0.5, false], [2, 1, false], ['93.12056610', 25, true], ['1572395042', 500_000_000, true], [2_000_000_000, 500_000_000, false], [2 ** 30, 2 ** 29, false], [1080, 720, false]]) assert.equal(isAddressSetting('scale', value, before), isServer, `${value} for ${before}`)
 for (const [text, isServer] of [['[12:34:56:78:90:12:34:56]', true], ['12:30:15', false], ['12:30-14:00', false]]) assert.equal(isAddressSetting('setting', text, ''), isServer, text)
+
+// A path put behind a server: without its first "/" it makes another server of it.
+for (const [before, after, isServer] of [['/v1', 'm/v1', true], ['/v1', 'm', true], ['/v1', '/v2', false], ['/v1', '', false], ['v1', '/v1', false], ['/v1', '?v=2', false], ['v1', 'v2', false], ['fast', 'slow', false]]) assert.equal(losesItsSlash(before, after), isServer, `${before} -> ${after}`)
 
 console.log(`serverNames selftest passed (${real} random addresses)`)
