@@ -1865,6 +1865,28 @@ const scenarios = {
       assert.equal(await made.worker.torboxRow(release.infoHash), null, label)
       await made.destroy()
     }
+    // TorBox takes its time to answer: what was asked for is on the list at once, and still there when the app was closed meanwhile.
+    const slow = await makeBoxed('handed-slow')
+    let answer
+    slow.worker.torbox.resolveCachedTorrent = () => new Promise(resolve => { answer = resolve })
+    const asking = slow.send({ episodes: [1] })
+    await until(() => slow.listed(), 'it is listed')
+    assert.deepEqual([slow.listed().name, slow.messages.some(message => message.type === 'staging')], [release.name, true])
+    await until(() => answer, 'TorBox is asked')
+    const closing = slow.destroy()
+    answer(null)
+    await closing
+    await asking
+    const later = await makeBoxed('handed-slow')
+    await later.worker.handleMessage({ data: { type: 'stage_all', data: [release.infoHash] } })
+    await until(async () => await later.isThere(1) && !(await askedOf(later)).length, 'it goes on after a restart')
+    await later.destroy()
+    // It has it not: the torrent engine takes over, and nothing is left to wait for.
+    const without = await makeBoxed('handed-without')
+    without.worker.torbox.resolveCachedTorrent = async () => null
+    await without.send({ episodes: [1] })
+    assert.deepEqual([without.worker.torrents.length, (await askedOf(without)).length, without.worker._torboxStages.size], [1, 0, 0])
+    await without.destroy()
     // Its place is taken by another file.
     const taken = await makeBoxed('handed-taken')
     await mkdir(path.dirname(path.join(taken.dir, release.paths[0])), { recursive: true })

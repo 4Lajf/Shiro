@@ -176,8 +176,9 @@ export default class TorboxKept {
   }
 
   /** @param {string} hash @param {Request[]} requests */
-  answered (hash, requests) {
-    return this.inTurn((list) => {
+  async answered (hash, requests) {
+    if (!(await this.requests(hash)).length) return // most releases never are at TorBox
+    await this.inTurn((list) => {
       const left = without(list.asked[hash]?.requests || [], requests)
       if (left.length) list.asked[hash].requests = left
       else delete list.asked[hash]

@@ -4,6 +4,7 @@ import { link, mkdir, open, rename, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
 import { diskPath } from './torrentFiles.js'
 import { downloadRanges, isAboutSize } from './rangeDownload.js'
+import { onceFree } from './busyFiles.js'
 import { refusedWritePlaces } from './writePlaces.js'
 
 export const TORBOX_API_BASE = 'https://api.torbox.app/v1/api'
@@ -595,9 +596,9 @@ export class TorBoxClient {
 
     try {
       // One left from an earlier time can be a second name of a finished film (see publishWithoutReplacing): never written into.
-      await unlink(partPath).catch((err) => { if (err?.code !== 'ENOENT') throw err })
+      await onceFree(() => unlink(partPath)).catch((err) => { if (err?.code !== 'ENOENT') throw err })
       const load = async (flags) => {
-        const fh = await open(partPath, flags)
+        const fh = await onceFree(() => open(partPath, flags))
         try {
           await downloadRanges({
             fetchImpl: this.fetchImpl,
@@ -650,7 +651,7 @@ export class TorBoxClient {
           this.#wrongInRow++
         }
       }
-      await publishWithoutReplacing(partPath, destPath)
+      await publish(partPath, destPath)
       toldSize = downloaded
       emitProgress(true)
       return { destPath, bytes: downloaded }
@@ -673,6 +674,9 @@ function refusePage (res, destPath) {
   if (/\b(?:html|json|problem)\b/i.test(res.headers.get('content-type') || '') && !/\.(?:html?|json)(?:\.shiru-tb\.again)?$/i.test(destPath)) throw new Error('TorBox sends a page in place of the file')
 }
 
+/** Files that were just written are often held by a virus scan: that is no reason to throw a whole download away. */
+const publish = (partPath, destPath) => onceFree(() => publishWithoutReplacing(partPath, destPath))
+
 /** Places a TorBox download is writing right now, folded. */
 const placesInUse = new Set()
 
@@ -691,11 +695,11 @@ async function publishWithoutReplacing (partPath, destPath) {
 }
 
 /** @param {string} path @param {AbortSignal} [signal] */
-async function sumOf (path, signal) {
+const sumOf = (path, signal) => onceFree(async () => {
   const sum = createHash('md5')
   for await (const part of createReadStream(path, { highWaterMark: 1024 * 1024, signal })) sum.update(part)
   return sum.digest('hex')
-}
+})
 
 /**
  * A torrent that was stopped leaves files in their full size with nothing where a piece is missing. TorBox tells the sum of most files;

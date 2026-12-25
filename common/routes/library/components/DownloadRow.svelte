@@ -286,9 +286,9 @@
   // A finished download that is listed but not loaded in the engine (the seeding limit gave its place to rarer ones, or it waits
   // its turn after start) shares nothing, so it offers no Pause, Stop Seeding or Reannounce (engine walk 2026-11-10, #215).
   $: notLoaded = !!data.stopped
-  $: canPause = !completed && !!infoHash && !data.paused && !notLoaded
+  $: canPause = !completed && !!infoHash && !data.paused && !notLoaded && !data.torbox
   $: currentPriority = data.priority || 'normal'
-  $: canSetPriority = !completed && !!infoHash && (data.progress ?? 0) < 1
+  $: canSetPriority = !completed && !!infoHash && !data.torbox && (data.progress ?? 0) < 1
   $: menuItems = [
     ...(canPause ? [{ label: data.progress === 1 ? WORDS.pauseSharing : 'Pause Download', close: true, onSelect: () => pauseTorrent() }] : []),
     ...(canResume ? [{ label: isPausedState ? 'Resume' : WORDS.startSharing, close: true, onSelect: () => resumeTorrent() }] : []),
@@ -315,7 +315,7 @@
     ...(infoHash ? [{ label: 'Delete the file', danger: true, close: true, onSelect: () => removeFromDisk() }] : []),
     { type: 'separator' },
     ...(resolvedId && $mediaCache[resolvedId] ? [{ label: "Open the show's page", close: true, onSelect: () => viewMedia() }] : []),
-    ...(!completed && !notLoaded && infoHash ? [{ label: WORDS.lookAgain, close: true, onSelect: () => reannounce(infoHash) }] : []),
+    ...(!completed && !notLoaded && infoHash && !data.torbox ? [{ label: WORDS.lookAgain, close: true, onSelect: () => reannounce(infoHash) }] : []),
     ...(data.magnetURI ? [{ label: 'Copy download link', close: true, onSelect: () => copyToClipboard(data.magnetURI, 'download link') }] : [])
   ].filter((item, i, arr) => !(item.type === 'separator' && (i === 0 || i === arr.length - 1 || arr[i - 1]?.type === 'separator')))
 
@@ -676,7 +676,7 @@
             {:else}
               <span class='episode-drop-spacer'></span>
             {/if}
-            {#if row.wanted && !completed && row.index != null}
+            {#if row.wanted && !completed && !data.torbox && row.index != null}
               <button
                 type='button'
                 class='ui-btn ui-btn-danger-quiet ui-btn-icon episode-drop'
@@ -690,7 +690,7 @@
               <span class='episode-drop-spacer'></span>
             {/if}
             <!-- A video of the release that was left out (another episode of a pack): one click brings it in. -->
-            {#if !row.wanted && row.index != null && infoHash}
+            {#if !row.wanted && row.index != null && infoHash && !data.torbox}
               <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm episode-bring' use:click={() => bringFile(infoHash, row.index)}>{OTHER_FILES_WORDS.bring}</button>
             {/if}
           </li>

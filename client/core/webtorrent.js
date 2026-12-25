@@ -140,6 +140,15 @@ function magnetFor (torrentID, hash) {
   return `magnet:?xt=urn:btih:${hash}${trackers.map((url) => `&tr=${encodeURIComponent(url)}`).join('')}`
 }
 
+/** What a release is called by what it was asked for by, before anybody has said more of it. @param {any} torrentID @returns {string} */
+function nameFor (torrentID) {
+  try {
+    if (typeof torrentID === 'string') return new URL(torrentID).searchParams.get('dn') || ''
+    const { info } = bencode.decode(torrentID)
+    return cacheText(info['name.utf-8'] || info.name) || ''
+  } catch { return '' }
+}
+
 /** Text comes back from the torrent cache as bytes (its format has no text type): text again, at any depth. */
 function cacheText (value) {
   if (value instanceof Uint8Array) return new TextDecoder().decode(value)
@@ -2207,10 +2216,9 @@ export default class TorrentClient extends WebTorrent {
           const expectedInfoHash = normalizeTorrentInfoHash(hash)
           const resolvedHash = expectedInfoHash || inspected.infoHash || (await getInfoHash(torrentID)) || ''
           const cache = await this.torrentCache.get(resolvedHash || hash)
-          if (await this.tryStageTorboxDownload(torrentID, resolvedHash || cache?.infoHash || '', inspected.isPrivate, cache, downloadPath, episodes, stageOpts)) {
-            break
-          }
-          await this.addTorrent(torrentID, cache, false, false, downloadPath, episodes, stageOpts)
+          const request = [torrentID, resolvedHash || cache?.infoHash || '', inspected.isPrivate, cache, downloadPath, episodes, stageOpts]
+          if (await this.tryStageTorboxDownload(...request)) break
+          await this._stageByTorrent(request, String(request[1]).toLowerCase())
         } catch (e) {
           this.dispatchError(e)
         }
@@ -2577,9 +2585,7 @@ export default class TorrentClient extends WebTorrent {
   /** The row of a magnet whose data never came, while downloads are not started with the app: it can be resumed. */
   pendingRow (pending) {
     const addedAt = Number(pending.cachedAt) || 0
-    let name = ''
-    try { name = new URL(pending.pendingMagnet).searchParams.get('dn') || '' } catch {}
-    return { infoHash: pending.infoHash, name: name || pending.infoHash, size: 0, progress: 0, magnetURI: pending.pendingMagnet, addedAt, date: new Date(addedAt || Date.now()).toUTCString(), incomplete: true, otherFiles: [] }
+    return { infoHash: pending.infoHash, name: nameFor(pending.pendingMagnet) || pending.infoHash, size: 0, progress: 0, magnetURI: pending.pendingMagnet, addedAt, date: new Date(addedAt || Date.now()).toUTCString(), incomplete: true, otherFiles: [] }
   }
 
   /**
@@ -3147,28 +3153,15 @@ export default class TorrentClient extends WebTorrent {
     const targetDir = rawPath ? this._resolveAllowedDownloadDir(rawPath, this.torrentPath || undefined) : (this.torrentPath || undefined)
     if (!targetDir) return false
 
-    const magnet = typeof torrentID === 'string' && /^magnet:/i.test(torrentID) ? torrentID : undefined
-
-    // Step 1: instant check for TorBox torrent cache hit (fast, single API call).
-    let item = await this.torbox.resolveCachedTorrent({ infoHash: hash, isPrivate }).catch(() => null)
-    const useUsenet = !item && this.settings?.torboxUseUsenet !== false
-
-    // Step 2: if not cached on TorBox torrent cloud, check if AnimeTosho has an NZB before taking over staging.
-    let hasUsenetCandidate = false
-    if (!item && useUsenet) {
-      const tosho = await this.torbox.lookupAnimeToshoNzb(hash).catch(() => null)
-      hasUsenetCandidate = Boolean(tosho?.nzbUrl)
-    }
-    if (controller.signal.aborted) return true
-    if (!item && !hasUsenetCandidate) return false
-
+    // Listed, and remembered, before TorBox is asked: with a slow answer that takes most of a minute, and the app can be closed meanwhile.
     const addedAt = Date.now()
-    const magnetURI = magnet || `magnet:?xt=urn:btih:${hash}`
-    stageEntry.about = { name: item?.name || hash, magnetURI, addedAt }
+    const magnetURI = typeof torrentID === 'string' && /^magnet:/i.test(torrentID) ? torrentID : `magnet:?xt=urn:btih:${hash}`
+    const name = nameFor(torrentID) || cache?.name || hash
+    stageEntry.about = { name, magnetURI, addedAt }
     stageEntry.stats = {
       infoHash: hash,
-      name: item?.name || hash,
-      size: item?.size || 0,
+      name,
+      size: 0,
       staging: true,
       torbox: true,
       priority: 'normal',
@@ -3194,9 +3187,25 @@ export default class TorrentClient extends WebTorrent {
     }
     this.dispatch('staging', hash)
     this.reportSoon()
-    // Remembered until it is there or somebody else has it, and before anything of that can happen.
     await this.torboxKept.ask(hash, stageEntry.about, this._savedRequest(request, hash))
     if (controller.signal.aborted) return true
+
+    // Step 1: instant check for TorBox torrent cache hit (fast, single API call).
+    let item = await this.torbox.resolveCachedTorrent({ infoHash: hash, isPrivate }).catch(() => null)
+    const useUsenet = !item && this.settings?.torboxUseUsenet !== false
+
+    // Step 2: if not cached on TorBox torrent cloud, check if AnimeTosho has an NZB before taking over staging.
+    let hasUsenetCandidate = false
+    if (!item && useUsenet) {
+      const tosho = await this.torbox.lookupAnimeToshoNzb(hash).catch(() => null)
+      hasUsenetCandidate = Boolean(tosho?.nzbUrl)
+    }
+    if (controller.signal.aborted) return true
+    if (!item && !hasUsenetCandidate) return false
+    if (item) {
+      stageEntry.stats = { ...stageEntry.stats, name: item.name || name, size: item.size || 0 }
+      this.reportSoon()
+    }
 
     // Run download asynchronously so IPC message loop stays responsive.
     stageEntry.done = (async () => {

@@ -357,7 +357,7 @@
   }
 
   function canPauseEntry ({ data, completed }) {
-    return !completed && !!data?.infoHash && !data.paused && !data.stopped
+    return !completed && !!data?.infoHash && !data.paused && !data.stopped && !data.torbox
   }
   function canResumeEntry ({ data, completed }) {
     return !!data?.infoHash && !data.torbox && (completed ? (data.incomplete || data.paused) || (!disableRescan && settings.value.seedingLimit !== 1) : !!data.paused)
@@ -366,10 +366,10 @@
     return !completed && !current && !data?.stopped && data?.progress === 1 && settings.value.torrentPersist && !!data?.infoHash
   }
   function canSetPriorityEntry ({ data, completed }) {
-    return !completed && !!data?.infoHash && (data.progress ?? 0) < 1
+    return !completed && !!data?.infoHash && !data.torbox && (data.progress ?? 0) < 1
   }
   function canReannounceEntry ({ data, completed }) {
-    return !completed && !data?.stopped && !!data?.infoHash
+    return !completed && !data?.stopped && !!data?.infoHash && !data.torbox
   }
 
   $: pausableSelected = selectedEntries.filter(canPauseEntry)
