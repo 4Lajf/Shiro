@@ -44,7 +44,7 @@ export function makeBackup (settings, extraSecretKeys = null, index = null) {
   const behind = index?.remoteIndexUrl && Object.hasOwn(backup.extensionsNew || {}, index.extensionKey)
     ? index.extensionKey
     : withKeys.find(([name, entry]) => !besideIndex(name, entry).length)?.[0]
-  const extensions = withKeys.map(([name]) => name).filter((name) => name !== behind || index?.remoteIndexUrl)
+  const extensions = withKeys.filter(([name, entry]) => name !== behind || besideIndex(name, entry).length).map(([name]) => name)
   for (const key of DEVICE_LOCAL_SETTINGS_KEYS) delete backup[key]
   const keysLeftOut = { extensions, usenet: keysIn(settings?.seasonal?.usenet, null, null).length > 0, app: Object.keys(settings || {}).filter((key) => isSecretKey(key) && isSet(settings[key])) }
   // An extension whose own address is a key cannot be named there: only how many there are is said.

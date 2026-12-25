@@ -486,6 +486,13 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
     assert.deepEqual([missing({ indexUrl }), missing({ apiKey }), missing({}), missing({ indexUrl, apiKey }), missing({ apiKey }, { extensionKey: 'finder', remoteIndexUrl: indexUrl })], [['finder'], ['finder'], ['finder'], [], []])
     assert.equal(JSON.stringify(keysLeftOut).includes('PLAIN'), false)
   }
+  // One whose private server stands behind the index, and that asks it itself at the moment or has the list of its sources there: nothing is missing here.
+  for (const settings of [{ indexUrl: 'https://idx.example/PLAIN-path' }, { indexUrl: 'http://127.0.0.1:8787', sourcesUrl: 'https://idx.example/PLAIN-path/sources.json' }]) {
+    const mine = { extensionsNew: { finder: { settings } } }
+    const index = { extensionKey: 'finder', remoteIndexUrl: 'https://idx.example/PLAIN-path' }
+    const { keysLeftOut, ...backup } = makeBackup(mine, null, index)
+    assert.deepEqual([keysLeftOut.index, missingKeys(keepLocalSecrets(backup, mine), keysLeftOut, null, index).extensions, missingKeys(keepLocalSecrets(backup, {}), keysLeftOut).extensions], ['finder', [], ['finder']])
+  }
   // Two with nothing but the address of an index, from a TV: on a PC either can have it behind an index of its own.
   {
     const of = (one, two) => ({ extensionsNew: { one: { settings: { indexUrl: one } }, two: { settings: { indexUrl: two } } } })
