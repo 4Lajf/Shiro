@@ -145,38 +145,48 @@ function insideOne (dir, roots, platform = process.platform) {
 }
 
 /**
- * The state of a download's saved entry (client/lib/torrentcache.js keeps one file per download, named by its hash, in the
- * `shiru-cache` folder inside the download folder). An entry that is there but cannot be read as a torrent is 'gone': nothing
- * could ever be loaded from it. One that another program holds is 'away'. Asked after a read brought nothing, so 'there' means that
- * it can be read by now: only 'gone' takes a download off the lists.
+ * A download's saved entry (client/lib/torrentcache.js keeps one file per download, named by its hash, in the `shiru-cache` folder
+ * inside the download folder), or why there is none to be had: 'gone', 'away' as above, or 'held' when another program holds it. An
+ * entry that is there but cannot be read as a torrent is 'gone': nothing could ever be loaded from it. Only 'gone' takes a download
+ * off the lists.
  * @param {{ cacheFolder: Promise<string>, get: (key: string) => Promise<any> }} cache the worker's `torrentCache`
  * @param {string} hash
  * @param {{ accessImpl?: (path: string) => Promise<any> }} [o]
- * @returns {Promise<'there' | 'gone' | 'away'>}
+ * @returns {Promise<{ entry: any, state: 'there' | 'gone' | 'away' | 'held' }>} `entry` only with 'there'
  */
-export async function savedEntryState (cache, hash, o = {}) {
+export async function readSavedEntry (cache, hash, o = {}) {
+  const none = (state) => ({ entry: null, state })
+  let entry = await cache.get(hash)
+  if (entry?.infoHash) return { entry, state: 'there' }
   let folder
   try {
     folder = await cache.cacheFolder
   } catch {
-    return 'away' // the folder of saved entries could not even be made: its drive is not there
+    return none('away') // the folder of saved entries could not even be made: its drive is not there
   }
   const state = await placeState(folder, hash, o)
-  if (state !== 'there') return state
-  if ((await cache.get(hash))?.infoHash) return 'there'
+  if (state !== 'there') return none(state)
+  entry = await cache.get(hash) // another program may have let go of it by now
+  if (entry?.infoHash) return { entry, state: 'there' }
   try {
     await readFile(join(folder, hash))
-    return 'gone'
+    return none('gone')
   } catch (error) {
-    return NOT_THERE.has(error?.code) ? 'gone' : 'away'
+    return none(NOT_THERE.has(error?.code) ? 'gone' : 'held')
   }
 }
 
 /**
- * What the viewer is told, once per start, when downloads are not listed because their folder cannot be reached.
- * @param {number} count
+ * What the viewer is told, once per start, when downloads are not listed because their folder cannot be reached, or another program
+ * holds what is saved of them.
+ * @param {number} count @param {number} [held] how many of them are held
  */
-export function awayNotice (count) {
+export function awayNotice (count, held = 0) {
+  if (held) {
+    return count === 1
+      ? "1 download isn't listed: another program is using its files. It will be back the next time Shiru starts."
+      : `${count} downloads aren't listed: their files can't be read right now. They will be back when they can be read again.`
+  }
   return count === 1
     ? "1 download isn't listed: its folder can't be reached. It will be back when the folder can be reached again."
     : `${count} downloads aren't listed: their folder can't be reached. They will be back when the folder can be reached again.`

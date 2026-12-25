@@ -19,6 +19,7 @@ import WebTorrent from '../client/node_modules/webtorrent/index.js'
 register(new URL('./torrent-worker-node-hook.mjs', import.meta.url))
 const { default: TorrentClient } = await import('../client/core/webtorrent.js')
 const { default: Cache } = await import('../client/lib/torrentcache.js')
+const { readSavedEntry } = await import('../client/lib/placeState.js')
 
 const root = await mkdtemp(path.join(tmpdir(), 'shiru-engine-test-'))
 const localOnly = { dht: false, tracker: false, lsd: false, utp: false, natUpnp: false, natPmp: false }
@@ -911,8 +912,10 @@ const scenarios = {
 
     // And a saved entry that could not be read at first is not a deleted one.
     for (const list of ['seed_all', 'stage_all', 'complete_all']) {
+      await mkdir(path.join(root, `held-${list}`))
       const made = makeWorker({ dir: path.join(root, `held-${list}`) })
       const { get } = made.worker.torrentCache
+      await writeFile(path.join(root, `held-${list}`, release.name), release.content)
       const cache = await new Cache(dir).get(release.infoHash)
       await made.worker.torrentCache.set(release.infoHash, { info: { name: release.name, length: release.content.length, 'piece length': PIECE, pieces: Buffer.concat(cache.pieces.map(piece => Buffer.from(piece, 'hex'))) }, _bitfield: Buffer.from(cache._bitfield) })
       let first = true
@@ -924,8 +927,25 @@ const scenarios = {
       await made.send(list, [release.infoHash])
       assert.equal(first, false)
       assert.deepEqual(untracked(made.messages), [], `${list}: it does not leave the lists`)
+      // Readable a moment later, it is listed like any other.
+      await until(() => list === 'stage_all' ? made.worker.torrents.length === 1 : list === 'seed_all' ? finishedRows(made.messages).length === 1 : made.messages.some(message => message.type === 'completedStats' && message.data.length === 1), `${list}: it is listed`)
+      assert.ok(!made.messages.some(message => message.type === 'away'), `${list}: and is not away`)
       await made.destroy()
     }
+
+    // Held for longer: kept for the next start, and the viewer is told what is the matter.
+    const kept = makeWorker({ dir: path.join(root, 'held-long') })
+    await kept.worker.torrentCache.set(release.infoHash, { any: 1 })
+    const { state } = await readSavedEntry({ cacheFolder: kept.worker.torrentCache.cacheFolder, get: async () => null }, release.infoHash)
+    assert.equal(state, 'gone', 'what can be read and is no torrent is gone')
+    // A folder in its place cannot be read either (EISDIR), and says nothing about the entry.
+    await mkdir(path.join(root, 'held-long', 'shiru-cache', 'e'.repeat(40)))
+    await kept.send('stage_all', ['e'.repeat(40)])
+    await until(() => kept.messages.some(message => message.type === 'info' && /another program is using its files/.test(String(message.data))), 'the viewer is told')
+    assert.deepEqual(untracked(kept.messages), [])
+    await kept.send('resume', 'e'.repeat(40))
+    assert.ok(kept.messages.some(message => message.type === 'error' && /another program is using its files/.test(JSON.stringify(message.data))), 'also when it is to be resumed')
+    await kept.destroy()
   },
 
   // App start with 30 finished downloads and a seeding limit of 2: exactly the two newest are loaded and announced. The other

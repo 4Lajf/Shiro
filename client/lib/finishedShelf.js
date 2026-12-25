@@ -1,7 +1,7 @@
 import Debug from 'debug'
 import { wantedProgress } from '@/modules/torrentSelection.js'
 import { removeTorrentFiles } from '@client/lib/torrentFiles.js'
-import { placeState, savedEntryState } from '@client/lib/placeState.js'
+import { placeState, readSavedEntry } from '@client/lib/placeState.js'
 
 const debug = Debug('torrent:finished')
 
@@ -162,10 +162,10 @@ export default class FinishedShelf {
     // Not in the summary (the first start after an update, or the file was lost): read from the torrent's saved entry, once.
     for (const hash of unknown) {
       if (client.destroyed) return
-      const cache = await client.torrentCache.get(hash)
-      if (!cache?.infoHash) {
+      const { entry: cache, state } = await readSavedEntry(client.torrentCache, hash)
+      if (!cache) {
         // No saved entry because its folder cannot be reached (placeState.js): kept, asked again at the next start.
-        if (await savedEntryState(client.torrentCache, hash) !== 'gone') client.noteAway?.(hash)
+        if (state !== 'gone') client.noteAway?.(hash, state)
         else client.dispatch('untrack', hash)
         continue
       }

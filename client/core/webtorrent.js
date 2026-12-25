@@ -22,7 +22,7 @@ import Cache from '@client/lib/torrentcache.js'
 import { removeTorrentFiles, filesOnDisk, diskPath } from '@client/lib/torrentFiles.js'
 import FinishedShelf from '@client/lib/finishedShelf.js'
 import DiskProof from '@client/lib/diskProof.js'
-import { placeState, savedEntryState, awayNotice } from '@client/lib/placeState.js'
+import { placeState, readSavedEntry, awayNotice } from '@client/lib/placeState.js'
 
 /** How often a download the app paused for lack of space is looked at again while the app runs. */
 export const NO_SPACE_RECHECK_MS = 5 * 60_000
@@ -322,16 +322,18 @@ export default class TorrentClient extends WebTorrent {
     // under one of these is gone (deleted, or never made), not away (placeState.js).
     this.stagedInto = new Set()
     this.downloadRoots = () => [this.torrentPath, TMP, this.settings?.seasonal?.downloadPath, ...this.stagedInto].filter(folder => typeof folder === 'string' && folder)
-    this.noteAway = (hash) => {
+    let held = 0
+    this.noteAway = (hash, state = 'away') => {
       if (!hash || this.away.has(hash)) return
       this.away.add(hash)
+      if (state === 'held') held++
       this.dispatch('away', [...this.away])
       if (this._awaySaid) return
       clearTimeout(this._awayTimer)
       this._awayTimer = setTimeout(() => {
         if (this.destroyed) return
         this._awaySaid = true
-        this.dispatch('info', awayNotice(this.away.size))
+        this.dispatch('info', awayNotice(this.away.size, held))
       }, 1_000)
       this._awayTimer.unref?.()
     }
@@ -2200,7 +2202,7 @@ export default class TorrentClient extends WebTorrent {
         break
       } case 'stage_all': {
         for (const hash of data.data) {
-          const cache = await this.torrentCache.get(hash)
+          const { entry: cache, state } = await readSavedEntry(this.torrentCache, hash)
           if (cache?.info) this.addTorrent(cache, cache)
           else if (cache?.pendingMagnet) {
             const magnet = cacheText(cache.pendingMagnet)
@@ -2208,7 +2210,7 @@ export default class TorrentClient extends WebTorrent {
             else this.dispatch('untrack', hash)
           }
           // Its saved entry cannot be read because its folder cannot be reached: kept, and asked again at the next start.
-          else if (await savedEntryState(this.torrentCache, hash) !== 'gone') this.noteAway(hash)
+          else if (!cache && state !== 'gone') this.noteAway(hash, state)
           else this.dispatch('untrack', hash)
         }
         debug('Loaded staging torrents:', JSON.stringify(data.data))
@@ -2220,9 +2222,9 @@ export default class TorrentClient extends WebTorrent {
         break
       } case 'complete_all': {
         const stats = await Promise.all(data.data.map(async (hash) => {
-          const cache = await this.torrentCache.get(hash)
-          if (!cache?.infoHash) {
-            if (await savedEntryState(this.torrentCache, hash) !== 'gone') this.noteAway(hash)
+          const { entry: cache, state } = await readSavedEntry(this.torrentCache, hash)
+          if (!cache) {
+            if (state !== 'gone') this.noteAway(hash, state)
             else this.dispatch('untrack', hash)
             return null
           }
@@ -2332,7 +2334,7 @@ export default class TorrentClient extends WebTorrent {
           // Not loaded (past the seeding limit, or the app started without loading its downloads): load it again.
           this.finished.pin(hash)
           this.finished.setPaused(hash, false)
-          const cache = await this.torrentCache.get(hash)
+          const { entry: cache, state } = await readSavedEntry(this.torrentCache, hash)
           // It counts as added now, so a seeding limit lets it share.
           if (cache?.info) await this.addTorrent(cache, { ...cache, paused: 0, cachedAt: Date.now() })
           else if (cache?.pendingMagnet) {
@@ -2340,7 +2342,7 @@ export default class TorrentClient extends WebTorrent {
             if (magnet) await this.addTorrent(magnet, { ...cache, paused: 0, cachedAt: Date.now() })
             else this.dispatch('untrack', hash)
           }
-          else if (await savedEntryState(this.torrentCache, hash) !== 'gone') this.dispatchError("This download can't be resumed now: its folder can't be reached.")
+          else if (!cache && state !== 'gone') this.dispatchError(`This download can't be resumed now: ${state === 'held' ? 'another program is using its files' : "its folder can't be reached"}.`)
           else this.dispatch('untrack', hash)
         }
         break
