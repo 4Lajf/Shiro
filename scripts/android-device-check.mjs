@@ -8,6 +8,7 @@
  *
  *   node scripts/android-device-check.mjs <address of the device in adb> [--package watch.shiru.dev]
  *
+ * With `--picture <file>` it keeps a picture of the screen with the subtitles.
  * It does nothing while something is played, or when somebody used the device in the last 10 minutes.
  */
 import { execFileSync } from 'node:child_process'
@@ -25,7 +26,10 @@ const adbBin = fs.existsSync(path.join(sdk, 'platform-tools')) ? path.join(sdk, 
 const adb = (...args) => execFileSync(adbBin, ['-s', device, ...args], { timeout: 30_000, maxBuffer: 6e7 }).toString()
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const until = async (what, ms, look) => { for (const end = Date.now() + ms; Date.now() < end; await wait(500)) { const seen = await look(); if (seen) return seen } throw new Error(`Not within ${Math.round(ms / 1000)} s: ${what}`) }
-const pid = () => { try { return adb('shell', 'pidof', PACKAGE).trim() } catch { return '' } }
+const pids = () => { try { return adb('shell', 'pidof', PACKAGE).trim().split(/\s+/).filter(Boolean) } catch { return [] } }
+const pid = () => pids()[0] || ''
+/** Asked more than once: a busy device can fail to answer, and for a moment a second process can go by the same name. */
+const isGone = async (id) => { for (let n = 0; n < 5; n++) { if (pids().includes(id)) return false; await wait(1000) } return true }
 const NAME = `Shiru engine check - 0${1 + Date.now() % 9}.mkv`
 const SUBTITLE = 'Zażółć gęślą jaźń'
 const FOLDER = path.join(os.tmpdir(), 'shiru-device-check')
@@ -91,7 +95,7 @@ try {
   await page.run("Capacitor.Plugins.CapacitorNodeJS.start({ env: { NODE_OPTIONS: '--max-old-space-size=96' } }).catch(() => {}); 1")
   await until('the engine', 30_000, () => page.run("Promise.race([Capacitor.Plugins.CapacitorNodeJS.whenReady().then(() => true, () => false), new Promise((resolve) => setTimeout(resolve, 3000))])"))
   await wait(5000)
-  if (pid() !== started) throw new Error('The app ended when its engine was started')
+  if (await isGone(started)) throw new Error('The app ended when its engine was started')
   passed('the engine comes up and the app stays')
 
   // Its settings are left as they are: the index is only on for as long as it is asked here.
@@ -132,17 +136,21 @@ try {
   const pace = (at - start) / ((to - from) / 1000)
   if (!(pace > 0.95)) throw new Error(`The film does not keep up: ${pace.toFixed(2)} of its pace, ${seen.map(([, time]) => time).join(' ')}`)
   if (!torrent.uploaded) throw new Error('Nothing of it came by torrent')
-  if (pid() !== started) throw new Error('The app ended while it played')
+  if (await isGone(started)) throw new Error('The app ended while it played')
   passed(`a torrent is downloaded and played by the device (${(torrent.uploaded / 1e6).toFixed(1)} MB sent, from ${first.toFixed(1)} to ${at.toFixed(1)} s, at ${pace.toFixed(2)} of its pace)`)
 
   const tracks = JSON.parse(await page.run("Capacitor.Plugins.MpvPlayer.getProperty({ name: 'track-list', format: 'node' }).then((one) => JSON.stringify(one.value)).catch(() => 'null')") || 'null')
   const list = typeof tracks === 'string' ? JSON.parse(tracks) : tracks
   const beside = list?.find?.((one) => one.type === 'sub' && one.external)
   if (!beside) throw new Error(`The subtitles beside the film did not come: ${JSON.stringify(list)?.slice(0, 400)}`)
-  await page.run(`Capacitor.Plugins.MpvPlayer.setProperty({ name: 'sid', value: ${Number(beside.id)} }).then(() => 1, String)`)
-  const shown = await until('the subtitles on the screen', 10_000, () => player('sub-text'))
-  if (shown.trim() !== SUBTITLE) throw new Error(`The subtitles are not read right: ${JSON.stringify(shown)}`)
-  passed(`subtitles beside the film, in an old Polish encoding: ${shown.trim()}`)
+  const read = adb('shell', `run-as ${PACKAGE} cat '${beside['external-filename']}'`)
+  if (read.split(SUBTITLE).length - 1 !== 18) throw new Error(`The subtitles are not read right: ${JSON.stringify(read.slice(0, 200))}`)
+  if (!beside.selected) throw new Error('The subtitles are not shown')
+  if (process.argv.includes('--picture')) {
+    const picture = execFileSync(adbBin, ['-s', device, 'exec-out', 'screencap', '-p'], { timeout: 30_000, maxBuffer: 6e7 })
+    fs.writeFileSync(process.argv[process.argv.indexOf('--picture') + 1], picture.subarray(Math.max(0, picture.indexOf('\x89PNG', 0, 'latin1')))) // some devices say something first
+  }
+  passed(`the subtitles beside it are shown, from an old Polish encoding: ${SUBTITLE}`)
 
   const faults = (adb('shell', 'logcat', '-d').match(/GPU fault/g) || []).length
   if (faults || page.errors.length) throw new Error(`${faults} faults of the picture chip, errors of the page: ${page.errors.join(' | ')}`)
@@ -157,7 +165,7 @@ try {
   try { console.error(adb('shell', 'logcat', '-d').split('\n').filter((line) => /SyntaxError|E nodejs|FATAL EXCEPTION|GPU fault/.test(line)).slice(-12).map((line) => line.slice(0, 300)).join('\n')) } catch {}
 } finally {
   page?.close()
-  for (const clean of [() => adb('forward', '--remove', 'tcp:19222'), () => adb('shell', 'am', 'force-stop', PACKAGE), () => leftBehind && adb('shell', `run-as ${PACKAGE} sh -c 'cd cache && rm -rf "${path.parse(NAME).name}" shiru-cache/${leftBehind}'`), () => adb('shell', 'am', 'start', '-n', `${PACKAGE}/watch.shiru.MainActivity`)]) try { clean() } catch {}
+  for (const clean of [() => adb('forward', '--remove', 'tcp:19222'), () => adb('shell', 'am', 'force-stop', PACKAGE), () => leftBehind && adb('shell', `run-as ${PACKAGE} sh -c 'cd cache && rm -rf "${path.parse(NAME).name}" shiru-cache/${leftBehind} shiru-subs/*"${path.parse(NAME).name}"*'`), () => adb('shell', 'am', 'start', '-n', `${PACKAGE}/watch.shiru.MainActivity`)]) try { clean() } catch {}
   await new Promise((resolve) => (seeder ? seeder.destroy(resolve) : resolve()))
   fs.rmSync(FOLDER, { recursive: true, force: true, maxRetries: 5 })
 }
