@@ -10,6 +10,8 @@ const VALID_CHINESE_ANIME = new Set(['all', 'popular', 'hide'])
 const isTupleList = (v) => Array.isArray(v) && v.every((entry) => Array.isArray(entry) && typeof entry[0] === 'string')
 const isStringList = (v) => Array.isArray(v) && v.every((entry) => typeof entry === 'string')
 
+const INDEX_MS = 1500
+
 export function getExtensionSecretKeys () {
   return collectExtensionSecretKeys(cache.getEntry(caches.EXTENSIONS, 'extensionSources'))
 }
@@ -24,6 +26,8 @@ export async function applyImportedSettingsBackup (imported, { reload = true } =
   if (!imported || typeof imported !== 'object' || Array.isArray(imported)) {
     throw new Error('Invalid settings backup')
   }
+  // Asked first, and not for long: from here to the reload nothing may wait, or a setting changed meanwhile would write the old ones over the backup.
+  const index = await Promise.race([Promise.resolve(LOCAL_INDEX.getStatus?.()).catch(() => null), new Promise((resolve) => setTimeout(resolve, INDEX_MS, null))])
   const localSettings = cache.getEntry(caches.GENERAL, 'settings') || {}
   const { keysLeftOut, ...given } = imported
   const sanitized = withoutOwnIndex(given)
@@ -50,11 +54,9 @@ export async function applyImportedSettingsBackup (imported, { reload = true } =
     else delete sanitized[localKey]
   }
   const merged = keepLocalSecrets(sanitized, localSettings, getExtensionSecretKeys())
-  await cache.write(caches.GENERAL, 'settings', merged)
   // Also the ones only the backup knew: its keys are never taken.
   const ours = localSettings.extensionsNew || {}
   const others = { extensionsNew: Object.fromEntries(Object.entries(sanitized.extensionsNew || {}).filter(([name]) => !Object.hasOwn(ours, name))) }
-  const index = await Promise.resolve(LOCAL_INDEX.getStatus?.()).catch(() => null)
   const missing = missingKeys(merged, keysLeftOut, getExtensionSecretKeys(), index?.config)
   const withoutKeys = new Set([...missing.extensions, ...[localSettings, others].flatMap((before) => extensionsWithoutKeys(merged, before, getExtensionSecretKeys()))])
   const lost = {
@@ -65,6 +67,7 @@ export async function applyImportedSettingsBackup (imported, { reload = true } =
     feeds: missing.feeds,
     trackers: missing.trackers
   }
+  await cache.write(caches.GENERAL, 'settings', merged)
   try { if (lost.extensions.length || lost.usenet || lost.app.length || lost.unnamed || lost.feeds || lost.trackers) sessionStorage.setItem(LOST_KEYS, JSON.stringify(lost)) } catch {}
   if (reload && typeof location !== 'undefined' && typeof location.reload === 'function') {
     location.reload()

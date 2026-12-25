@@ -9,7 +9,7 @@ const source = (code) => `data:text/javascript,${encodeURIComponent(code)}`
 const stubs = {
   '@/modules/cache.js': source('export const caches = { GENERAL: 1, EXTENSIONS: 2 }; export const cache = globalThis.__device.cache'),
   '@/modules/util.js': source('export const defaults = {}'),
-  '@/modules/bridge.js': source('export const LOCAL_INDEX = {}'),
+  '@/modules/bridge.js': source('export const LOCAL_INDEX = { getStatus: () => globalThis.__device.askIndex?.() }'),
   '@/modules/themes.js': source('export const VALID_PRESET_THEMES = new Set()'),
   '@/modules/support.js': source('export const SUPPORTS = globalThis.__device.supports')
 }
@@ -27,6 +27,22 @@ for (const [device, supports, usenet, app] of [['PC', {}, true, ['TorBox', 'Sync
   assert.deepEqual(takeLostKeys(), { extensions: [], usenet: false, app: [], unnamed: 0, feeds: 0, trackers: 0 }, 'said once')
   assert.equal(JSON.stringify(written).includes('PLAIN') || JSON.stringify(written).includes('k3Yq') || 'keysLeftOut' in written, false)
 }
+
+// An index that takes its time, or never answers: until the reload the app goes on with its old settings and writes all of them with
+// every change. The backup comes after the last of these.
+for (const [n, askIndex] of [() => new Promise((resolve) => setTimeout(resolve, 300, { config: {} })), () => new Promise(() => {}), () => Promise.reject(new Error('gone'))].entries()) {
+  let stored = { theme: 'light' }
+  let reloaded = 0
+  globalThis.__device = { supports: {}, askIndex, cache: { getEntry: (_, key) => (key === 'settings' ? stored : null), write: async (_, __, value) => { stored = value } } }
+  const { applyImportedSettingsBackup } = await import(`./settingsImport.js?slow-${n}`)
+  globalThis.location = { reload () { reloaded++; clearInterval(change) } }
+  const change = setInterval(() => { stored = { theme: 'light', volume: Math.random() } }, 50)
+  const from = Date.now()
+  await Promise.race([applyImportedSettingsBackup({ theme: 'dark' }), new Promise((resolve) => setTimeout(resolve, 5000))])
+  clearInterval(change)
+  assert.deepEqual([stored.theme, reloaded, Date.now() - from < 4500], ['dark', 1, true])
+}
+delete globalThis.location
 
 {
   const { lostKeysMessage } = await import('./settingsImport.js?message')
