@@ -13,7 +13,7 @@ import UnsafeFileGuardStore from '@client/lib/unsafeFileStore.js'
 import { openStreamServer, streamAddress, STREAM_HOST } from '@client/lib/streamServer.js'
 import { LocalDiskFile, LocalFileServer, RemoteHttpFile, VirtualDirectFile, findSiblingSubtitles } from '@client/lib/localFileServer.js'
 import { TorBoxClient, torboxWritePlaces } from '@client/lib/torbox.js'
-import TorboxKept, { removeKeptFiles } from '@client/lib/torboxKept.js'
+import TorboxKept from '@client/lib/torboxKept.js'
 import { normalizeTorrentInfoHash, validateAutoGrabStagePayload } from '@/modules/seasonal/grab/torrentPayload.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { spawn } from 'node:child_process'
@@ -23,7 +23,7 @@ import Cache from '@client/lib/torrentcache.js'
 import { removeTorrentFiles, filesOnDisk, diskPath } from '@client/lib/torrentFiles.js'
 import FinishedShelf from '@client/lib/finishedShelf.js'
 import DiskProof from '@client/lib/diskProof.js'
-import { placeState, readSavedEntry, awayNotice } from '@client/lib/placeState.js'
+import { placeState, insideOne, readSavedEntry, awayNotice } from '@client/lib/placeState.js'
 
 /** How often a download the app paused for lack of space is looked at again while the app runs. */
 export const NO_SPACE_RECHECK_MS = 5 * 60_000
@@ -325,7 +325,8 @@ export default class TorrentClient extends WebTorrent {
     this.downloadRoots = () => [this.torrentPath, TMP, this.settings?.seasonal?.downloadPath, ...this.stagedInto].filter(folder => typeof folder === 'string' && folder)
     let held = 0
     // What came from TorBox: there is no torrent of it, so its files are written down by themselves (torboxKept.js).
-    this.torboxKept = new TorboxKept(this)
+    // Its list lies in the download folder, where others may write: only a folder the app downloads into is ever looked at for it.
+    this.torboxKept = new TorboxKept(this, (folder) => insideOne(folder, this.downloadRoots()) || (!!this._mainAllowlist && this._isAllowedDownloadDir(folder)))
     this.noteAway = (hash, state = 'away') => {
       if (!hash || this.away.has(hash)) return
       this.away.add(hash)
@@ -2578,9 +2579,9 @@ export default class TorrentClient extends WebTorrent {
       this.completed = (this.completed || []).filter(torrent => torrent.infoHash !== hash)
     }
     if (destroyStore && (active || listed || kept.length)) {
-      const failed = [...(active || listed ? (await removeTorrentFiles(folder, files)).failed : []), ...await removeKeptFiles(kept)]
+      const failed = [...(active || listed ? (await removeTorrentFiles(folder, files)).failed : []), ...await this.torboxKept.removeFiles(kept)]
       if (listed && !files?.length && !kept.length && row?.progress !== 0) this.dispatchError(`Some files of ${name || row?.name || 'this download'} could not be deleted: it is not known which ones they are. Delete them from the download folder.`)
-      if (failed.length) this.dispatchError(`Some files of ${name || 'this download'} could not be deleted. Close anything that has them open, then delete them from the download folder.`)
+      if (failed.length) this.dispatchError(`Some files of ${name || row?.name || 'this download'} could not be deleted. Close anything that has them open, then delete them from the download folder.`)
     }
   }
 
@@ -3194,9 +3195,9 @@ export default class TorrentClient extends WebTorrent {
         for (const place of resolvedDestinations) if (place.isThere) completedPaths.add(place.destPath)
         updateStats(0)
 
-        for (const { destPath, isThere, isUnsure } of resolvedDestinations) {
-          if (isUnsure) unfinished.push(`${destPath}.shiru-tb.again`, `${destPath}.shiru-tb.again.shiru-tb.part`)
-          else if (!isThere) unfinished.push(`${destPath}.shiru-tb.part`)
+        for (const { f, isThere, isUnsure } of resolvedDestinations) {
+          const names = isUnsure ? ['.shiru-tb.again', '.shiru-tb.again.shiru-tb.part'] : isThere ? [] : ['.shiru-tb.part']
+          unfinished.push(...names.map((end) => ({ folder: targetDir, path: `${f.path}${end}` })))
         }
         await this.torboxKept.writing(unfinished)
         const urlOf = (f) => (forceRefresh) => this.torbox.requestDownloadUrl(item.kind, item.itemId, f.id, { forceRefresh })
@@ -3286,7 +3287,7 @@ export default class TorrentClient extends WebTorrent {
         // The app is closed: the episodes that are whole are kept, and what only goes with one that is not is no use.
         if (stageEntry.isClosing && stageEntry.written.length) {
           if (stageEntry.written.some((file) => videoRx.test(file.path))) await this.torboxKept.add(hash, { name: item.name, magnetURI, addedAt }, stageEntry.written, () => true).catch(() => {})
-          else await removeKeptFiles(stageEntry.written)
+          else await this.torboxKept.removeFiles(stageEntry.written)
         }
       }
     })()

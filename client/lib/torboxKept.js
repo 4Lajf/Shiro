@@ -1,5 +1,5 @@
 import { join, basename, dirname } from 'path'
-import { lstat, readFile, unlink } from 'fs/promises'
+import { readFile } from 'fs/promises'
 import { onceFree } from './busyFiles.js'
 import { placeState } from './placeState.js'
 import { diskPath, filesOnDisk, removeTorrentFiles } from './torrentFiles.js'
@@ -13,16 +13,22 @@ const UNFINISHED = /\.shiru-tb\.(?:part|again)$/
  * What came from TorBox and is on disk. There is no torrent and so no saved entry of it (torrentcache.js): without this list nobody knew
  * after a restart that it was downloaded, and "Delete the file" had no files to delete. One small file, in the folder of saved entries:
  * `releases` by info hash, and `unfinished`, the files being written right now. One that is still there at the next start was left by a
- * program that was closed in the middle, and is removed.
+ * program that was closed in the middle, and is removed. The list is no proof that a file is the app's to delete: only one in a folder the
+ * app downloads into is touched, and never through a link (`removeTorrentFiles`).
  *
  * @typedef {{ folder: string, path: string, length: number }} KeptFile `path` as the release names it, under `folder`
+ * @typedef {{ folder: string, path: string }} UnfinishedFile
  * @typedef {{ name: string, magnetURI: string, addedAt: number, files: KeptFile[] }} KeptRelease
  */
 export default class TorboxKept {
-  /** @param {{ torrentCache: any, downloadRoots: () => string[] }} client the torrent worker */
-  constructor (client) {
+  /**
+   * @param {{ torrentCache: any, downloadRoots: () => string[] }} client the torrent worker
+   * @param {(folder: string) => boolean} isOurs whether the app downloads into a folder; asked before anything there is looked at
+   */
+  constructor (client, isOurs) {
     this.client = client
-    /** @type {{ releases: Record<string, KeptRelease>, unfinished: string[] } | null} */
+    this.isOurs = isOurs
+    /** @type {{ releases: Record<string, KeptRelease>, unfinished: UnfinishedFile[] } | null} */
     this.list = null
     /** The folder of saved entries it was read from; the viewer can choose another one. */
     this.from = null
@@ -30,7 +36,7 @@ export default class TorboxKept {
     this.last = Promise.resolve()
   }
 
-  /** @template T @param {(list: { releases: Record<string, KeptRelease>, unfinished: string[] }) => T | Promise<T>} run @param {boolean} [saves] @returns {Promise<T>} */
+  /** @template T @param {(list: { releases: Record<string, KeptRelease>, unfinished: UnfinishedFile[] }) => T | Promise<T>} run @param {boolean} [saves] @returns {Promise<T>} */
   inTurn (run, saves = false) {
     const next = this.last.then(async () => {
       const isRead = await this.read()
@@ -54,45 +60,59 @@ export default class TorboxKept {
     } catch (error) {
       isRead = error instanceof SyntaxError || error?.code === 'ENOENT'
     }
+    const isFile = (file) => typeof file?.folder === 'string' && typeof file.path === 'string'
     const releases = {}
     for (const [hash, one] of Object.entries(saved?.releases || {})) {
-      const files = (Array.isArray(one?.files) ? one.files : []).filter((file) => typeof file?.folder === 'string' && typeof file.path === 'string')
+      const files = (Array.isArray(one?.files) ? one.files : []).filter(isFile)
       if (files.length) releases[hash] = { name: String(one.name || hash), magnetURI: String(one.magnetURI || ''), addedAt: Number(one.addedAt) || 0, files }
     }
-    const left = (Array.isArray(saved?.unfinished) ? saved.unfinished : []).filter((path) => typeof path === 'string' && UNFINISHED.test(path))
+    const left = (Array.isArray(saved?.unfinished) ? saved.unfinished : []).filter((file) => isFile(file) && UNFINISHED.test(file.path))
     this.list = { releases: { ...releases, ...before?.releases }, unfinished: before?.unfinished || [] }
     if (isRead) this.from = cache
     if (left.length) {
-      const still = await this.removeUnfinished(left.filter((path) => !this.list.unfinished.includes(path)))
+      const still = await this.removeUnfinished(left.filter((file) => !this.list.unfinished.some((one) => isSame(one, file))))
       this.list.unfinished.push(...still)
       if (isRead) await cache.set(KEPT_KEY, this.list, false)
     }
     return isRead
   }
 
-  /** @param {string[]} paths @returns {Promise<string[]>} those that could not be removed, or looked at, this time */
-  async removeUnfinished (paths) {
+  /** @param {UnfinishedFile[]} files @returns {Promise<UnfinishedFile[]>} those that could not be removed, or looked at, this time */
+  async removeUnfinished (files) {
     const still = []
-    for (const path of paths) {
-      try {
-        if ((await lstat(path)).isFile()) await onceFree(() => unlink(path))
-      } catch (error) {
-        if (error?.code !== 'ENOENT' || await placeState(dirname(path), basename(path), { roots: this.client.downloadRoots() }) === 'away') still.push(path)
-      }
+    for (const file of files) {
+      if (await this.stateOf(file) === 'away' || (await this.removeFiles([file])).length) still.push(file)
     }
     return still
   }
 
-  /** The files that are about to be written, until `written` says that this is over. @param {string[]} paths */
-  writing (paths) {
-    return this.inTurn((list) => { list.unfinished = [...new Set([...list.unfinished, ...paths])] }, true)
+  /** @param {{ folder: string, path: string }} file @returns {Promise<'there' | 'gone' | 'away'>} */
+  async stateOf ({ folder, path }) {
+    if (!this.isOurs(folder)) return 'away'
+    const place = diskPath(folder, path)
+    return place ? placeState(dirname(place), basename(place), { roots: this.client.downloadRoots() }) : 'gone'
   }
 
-  /** @param {string[]} paths */
-  written (paths) {
+  /** Delete files, and the folders they leave empty. @param {Array<{ folder: string, path: string }>} files @returns {Promise<string[]>} those that could not be deleted */
+  async removeFiles (files) {
+    const failed = []
+    for (const folder of new Set(files.map((file) => file.folder))) {
+      const own = files.filter((file) => file.folder === folder)
+      failed.push(...(this.isOurs(folder) ? (await onceFreed(() => removeTorrentFiles(folder, own))).failed : own.map((file) => file.path)))
+    }
+    return failed
+  }
+
+  /** The files that are about to be written, until `written` says that this is over. @param {UnfinishedFile[]} files */
+  writing (files) {
+    return this.inTurn((list) => { list.unfinished = [...list.unfinished.filter((one) => !files.some((file) => isSame(one, file))), ...files] }, true)
+  }
+
+  /** @param {UnfinishedFile[]} files */
+  written (files) {
     return this.inTurn(async (list) => {
-      const still = await this.removeUnfinished(paths)
-      list.unfinished = list.unfinished.filter((path) => !paths.includes(path) || still.includes(path))
+      const still = await this.removeUnfinished(files)
+      list.unfinished = [...list.unfinished.filter((one) => !files.some((file) => isSame(one, file))), ...still]
     }, true)
   }
 
@@ -131,16 +151,13 @@ export default class TorboxKept {
     const one = await this.inTurn((list) => list.releases[hash])
     if (!one) return null
     const videos = one.files.filter((file) => videoRx.test(file.path))
-    const states = await Promise.all((videos.length ? videos : one.files).map((file) => {
-      const place = diskPath(file.folder, file.path)
-      return place ? placeState(dirname(place), basename(place), { roots: this.client.downloadRoots() }) : 'gone'
-    }))
+    const states = await Promise.all((videos.length ? videos : one.files).map((file) => this.stateOf(file)))
     if (states.every((state) => state === 'gone')) {
       await this.take(hash)
       return null
     }
     const isAway = !states.includes('there')
-    const isWhole = isAway || (await Promise.all(one.files.map((file) => filesOnDisk(file.folder, [file], [0])))).every(Boolean)
+    const isWhole = isAway || (await Promise.all(one.files.map((file) => this.isOurs(file.folder) && filesOnDisk(file.folder, [file], [0])))).every(Boolean)
     return {
       infoHash: hash,
       name: one.name,
@@ -158,9 +175,15 @@ export default class TorboxKept {
   }
 }
 
-/** Delete files of a release that are kept by folder. @param {KeptFile[]} files @returns {Promise<string[]>} those that could not be deleted */
-export async function removeKeptFiles (files) {
-  const failed = []
-  for (const folder of new Set(files.map((file) => file.folder))) failed.push(...(await removeTorrentFiles(folder, files.filter((file) => file.folder === folder))).failed)
-  return failed
+/** @param {UnfinishedFile} one @param {UnfinishedFile} other */
+const isSame = (one, other) => one.folder === other.folder && one.path === other.path
+
+/** A file that was written a moment ago is often held by a virus scan: what could not be deleted is tried again. @param {() => Promise<{ failed: string[] }>} remove */
+async function onceFreed (remove) {
+  let result = await remove()
+  for (let n = 0; result.failed.length && n < 4; n++) {
+    await new Promise((resolve) => setTimeout(resolve, 100 * 2 ** n))
+    result = await remove()
+  }
+  return result
 }

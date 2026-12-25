@@ -1698,13 +1698,23 @@ const scenarios = {
     await removed.worker.handleMessage({ data: { type: 'untrack', data: release.infoHash } })
     assert.deepEqual([parts(removed.dir), await removed.isThere(1)], [[], false])
     await removed.destroy()
-    const left = path.join(closed.dir, 'Show.mkv.shiru-tb.part')
-    const foreign = path.join(closed.dir, 'Show.mkv')
-    for (const file of [left, foreign]) await writeFile(file, 'some of it')
-    await writeFile(path.join(closed.dir, 'shiru-cache', 'torbox.json'), JSON.stringify({ releases: {}, unfinished: [left, foreign] }))
+    const outside = path.join(root, 'outside')
+    for (const dir of [path.join(closed.dir, 'Show'), outside]) await mkdir(dir, { recursive: true })
+    const names = ['Show/Show.mkv.shiru-tb.part', 'Show/Show.mkv', '../outside/Show.mkv.shiru-tb.part']
+    const [left, whole, beyond] = names.map(name => path.join(closed.dir, name))
+    for (const file of [left, whole, beyond]) await writeFile(file, 'some of it')
+    // The list lies where others may write too: a file outside the download folders is not touched for it, whatever it says.
+    const foreign = '1'.repeat(40)
+    await writeFile(path.join(closed.dir, 'shiru-cache', 'torbox.json'), JSON.stringify({
+      releases: { [foreign]: { name: 'Foreign', magnetURI: '', addedAt: 1, files: [{ folder: outside, path: 'Show.mkv.shiru-tb.part', length: 10 }, { folder: closed.dir, path: '../outside/Show.mkv.shiru-tb.part', length: 10 }] } },
+      unfinished: [...names.map(name => ({ folder: closed.dir, path: name })), { folder: outside, path: 'Show.mkv.shiru-tb.part' }, 'x.shiru-tb.part', null]
+    }))
     const next = await makeBoxed('kept-closed')
-    await next.worker.handleMessage({ data: { type: 'complete_all', data: [release.infoHash] } })
-    assert.deepEqual([existsSync(left), existsSync(foreign)], [false, true], 'only what is called as an unfinished file is')
+    next.worker.downloadRoots = () => [next.dir]
+    await next.worker.handleMessage({ data: { type: 'complete_all', data: [foreign] } })
+    assert.deepEqual([existsSync(left), existsSync(whole), existsSync(beyond)], [false, true, true], 'only an unfinished file in the download folder goes')
+    await next.worker.handleMessage({ data: { type: 'untrack', data: foreign } })
+    assert.deepEqual([existsSync(beyond), /could not be deleted/.test(errors(next).join())], [true, true])
     await next.destroy()
 
     // Another download folder: what came before is known there too.

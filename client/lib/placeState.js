@@ -137,8 +137,8 @@ export async function placeState (folder, name, { roots = [], accessImpl = acces
   }
 }
 
-/** Whether `dir` is one of `roots` or lies inside one. Names compare without case on Windows. */
-function insideOne (dir, roots, platform = process.platform) {
+/** Whether `dir` is one of `roots` or lies inside one. Names compare without case on Windows. Nothing is looked at on disk. */
+export function insideOne (dir, roots, platform = process.platform) {
   const norm = (p) => { const r = resolve(String(p)); return platform === 'win32' ? r.toLowerCase() : r }
   const d = norm(dir)
   return (roots || []).filter(Boolean).some((root) => { const r = norm(root); return d === r || d.startsWith(r.endsWith(sep) ? r : r + sep) })
