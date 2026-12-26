@@ -5,7 +5,7 @@
  * Each has an example it is needed for: logSecrets.selftest.mjs takes the rules away one by one and sees the example leak its key. So a
  * rule that has become needless shows, and one that is changed is tried on what it is for. Pure, nothing but patterns.
  */
-import { SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG, PASS_NAME, PW_NAME, INNER_QUOTE } from './urlSecrets.js'
+import { SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG, PASS_NAME, PW_NAME, INNER_QUOTE, isMadeOfWords, keysByLooks } from './urlSecrets.js'
 
 export const HIDDEN = '(hidden)'
 // Names are looked at up to a length, or a long line of the same word would take the app minutes.
@@ -19,8 +19,17 @@ const HEADERS = /authorization|cookie|x-/i
 const PASSWORDS = /passw|passphrase/i
 const INDEXES = /index|sources?url/i
 
+/** Whether a word in the open is a password or key and none of the words a sentence goes on with: letters and digits (or other signs) mixed. */
+const isKeyInText = (word) => {
+  const text = word.replace(/[.,;:!?)\]}"'`]+$/, '')
+  return text.length >= 6 && !/^\d{4}-\d\d-\d\d|^\(hidden|:\/\//.test(text) && /[a-z]/i.test(text) && (/\d/.test(text) || /\w[&%$#!*^+]\w/.test(text)) && !isMadeOfWords(text)
+}
+const looksLikeOne = (text) => keysByLooks(text).length > 0
+// What is said of a password. Any other word behind "password is" is the password.
+const SAID = 'wrong|incorrect|invalid|not|no|missing|empty|required|needed|necessary|set|unset|expired|correct|right|ok|okay|fine|good|bad|valid|unknown|too|very|still|already|now|never|always|only|also|being|been|the|a|an|in|on|at|of|for|from|with|without|by|to|as|same|different|new|old|saved|stored|kept|hidden|sent|used|unused|checked|changed|rejected|refused|accepted|denied|asked|given|gone|lost|undefined|null|true|false|longer|shorter|short|long|protected|encrypted|optional|blank|present|there|here|this|that|what|weak|strong|removed|deleted|cleared|left|read|written|ready|received|loaded|available|unavailable|and|or|but'
+
 /**
- * @typedef {{ name: string, find: RegExp, put: string, needed?: RegExp, example: string, key?: string }} LogRule
+ * @typedef {{ name: string, find: RegExp, put: string | ((...found: string[]) => string), needed?: RegExp, example: string, key?: string }} LogRule
  * `needed`: what has to be in the text at all. `key`: what must not be left of the example, "PLAIN" unless it says otherwise.
  */
 
@@ -152,7 +161,7 @@ export const RULES = [
     name: 'name is value',
     find: new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]{1,8}(?:is|was)[^\\S\\r\\n]{1,8})(?:(\\\\{0,16}["'\`])(?!\\(hidden\\))[^"'\`\\\\\\r\\n]+|(?=[^\\s\\d]{0,64}\\d)[^\\s"'\`]{6,})`, 'gi'),
     put: `$1$2${HIDDEN}`,
-    example: 'Password is PLAIN-1'
+    example: 'token is PLAIN-1'
   },
   // The address of a search index: any path of it can be the key (see isPrivateAddress).
   {
@@ -275,5 +284,87 @@ export const RULES = [
     find: /\b(bearer\s+)(?=[\w.~+/=-]*\d)[\w.~+/=-]{16,}/gi,
     put: `$1${HIDDEN}`,
     example: 'sent bearer PLAINplainplain12'
+  },
+  // Said in the open, with nothing between the name and the value: `apikey <key>`, `pairing secret <key>`.
+  {
+    name: 'name value',
+    find: new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]{1,8})([^\\s"'\`<>()[\\]{}=:]{8,})(?![^\\s.,;)\\]}])`, 'gi'),
+    put: (all, name, value) => (isKeyInText(value) ? `${name}${HIDDEN}` : all),
+    example: 'apikey PLAIN4k9Xp3Lm7'
+  },
+  {
+    name: 'password is a word',
+    find: new RegExp(`(?<![\\w-])([\\w-]{0,64}(?:passw|passphrase)[\\w-]{0,64}[^\\S\\r\\n]{1,8}(?:is|was)[^\\S\\r\\n]{1,8})(?!(?:${SAID})(?![\\w-])|\\(hidden\\))[^\\s"'\`]{4,}`, 'gi'),
+    put: `$1${HIDDEN}`,
+    needed: PASSWORDS,
+    example: 'password is PLAINhunter'
+  },
+  // Of whom or for what it is: `password for <server> is <password>`, `token of <name>: <key>`.
+  {
+    name: 'password for something',
+    find: new RegExp(`(?<![\\w-])([\\w-]{0,64}(?:passw|passphrase)[\\w-]{0,64}[^\\S\\r\\n]{1,8}(?:for|of|to|at|on)[^\\S\\r\\n]{1,8}[^\\r\\n]{1,200}?(?::[^\\S\\r\\n]{1,8}|[^\\S\\r\\n]{1,8}(?:=|is|was)[^\\S\\r\\n]{1,8}))(?!(?:${SAID})(?![\\w-])|\\(hidden\\))[^\\s][^\\r\\n]*`, 'gi'),
+    put: `$1${HIDDEN}`,
+    needed: PASSWORDS,
+    example: 'password for a.example is PLAIN words'
+  },
+  {
+    name: 'key of something',
+    find: new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]{1,8}(?:for|of|to|at|on)[^\\S\\r\\n]{1,8}[^\\s]{1,200}?(?::[^\\S\\r\\n]{1,8}|[^\\S\\r\\n]{1,8}(?:=|is|was)[^\\S\\r\\n]{1,8}))([^\\s"'\`]{6,})`, 'gi'),
+    put: (all, name, value) => (isKeyInText(value) ? `${name}${HIDDEN}` : all),
+    example: 'token of bob is PLAIN4k9Xp3Lm7'
+  },
+  // In a line of its own under the name, as in YAML or a note.
+  {
+    name: 'value under its name',
+    find: new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*:?[^\\S\\r\\n]*\\r?\\n[^\\S\\r\\n]*(?:-[^\\S\\r\\n]+)?["'\`]?)([^\\s"'\`]{6,})(?=["'\`]?[^\\S\\r\\n]*(?:\\r?\\n|$))`, 'gi'),
+    put: (all, name, value) => (isKeyInText(value) ? `${name}${HIDDEN}` : all),
+    example: 'password\nPLAIN-4k9Xp3\n'
+  },
+  {
+    name: 'sign-in of curl',
+    find: /(?<=\bcurl\b[^\r\n]{0,2000}?\s)((?:-[a-z]{0,8}u|--(?:proxy-)?user)(?:=|[^\S\r\n]{0,8}))(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'=][^\s]*:[^\s]*)/gi,
+    put: `$1${HIDDEN}`,
+    needed: /curl/i,
+    example: 'curl -u bob:PLAIN https://a.example'
+  },
+  {
+    name: 'name:password of who signs in',
+    find: /(\b(?:log[- ]?[io]n|sign[- ]?in|auth\w{0,12})\b[^\r\n:]{0,60}\b(?:for|as|of|with|by)[^\S\r\n]{1,8}[^\s:/]{1,64}:)(?!\d{1,5}(?![\w&%$#!*^+-])|\/\/|\(hidden\))[^\s]{4,}/gi,
+    put: `$1${HIDDEN}`,
+    example: 'login failed for bob:PLAINword'
+  },
+  // In other languages people write in.
+  {
+    name: 'password in another language',
+    find: /((?:has[łl](?:o|a|em)|kennwort|contrase(?:ñ|n)a|senha|mot de passe|парол[ьяю])[^\S\r\n]*(?::|=|[^\S\r\n](?:to|jest|ist|es|é|est)[^\S\r\n])[^\S\r\n]*)(?!\(hidden\))[^\s][^\r\n]*/gi,
+    put: `$1${HIDDEN}`,
+    needed: /has[łl]|kennwort|contrase|senha|mot de passe|парол/i,
+    example: 'hasło: PLAIN słowo'
+  },
+  // What a call is given beside the key, or a key without quotes: `setApiKey(1, '<key>')`, `token: (<key>)`.
+  {
+    name: 'name(..., value)',
+    find: new RegExp(`(?<![\\w-])(${SECRET_NAME}(?:[^\\S\\r\\n]{0,8}[:=][^\\S\\r\\n]{0,8})?\\()([^()\\r\\n]{6,400})(?=\\))`, 'gi'),
+    put: (all, name, given) => name + given.replace(/(["'`])((?:(?!\1).){6,})\1/g, (quoted, sign, value) => (isKeyInText(value) || looksLikeOne(value) ? `${sign}${HIDDEN}${sign}` : quoted)).replace(/[\w+/=.-]{8,}/g, (word) => (isKeyInText(word) ? HIDDEN : word)),
+    example: "setApiKey(1, 'PLAIN4k9Xp3Lm7')"
+  },
+  {
+    name: 'XML attributes',
+    find: new RegExp(`((?<![\\w-])(?:name|key|id)=(["'])${SECRET_NAME}\\2[^<>\\r\\n]{0,200}?\\svalue=(["']))(?:(?!\\3)[^\\r\\n])+`, 'gi'),
+    put: `$1${HIDDEN}`,
+    example: '<add key="apikey" value="PLAIN"/>'
+  },
+  {
+    name: 'XML attributes, value first',
+    find: new RegExp(`((?<![\\w-])value=(["']))(?:(?!\\2)[^\\r\\n]){1,2000}(?=\\2[^<>\\r\\n]{0,200}?\\s(?:name|key|id)=(["'])${SECRET_NAME}\\3)`, 'gi'),
+    put: `$1${HIDDEN}`,
+    example: '<add value="PLAIN" key="apikey"/>'
+  },
+  // Names that mean many things: only what looks like a key is one.
+  {
+    name: 'key, code or protocol that looks like a key',
+    find: /(?<![\w-])((?:key|code|ticket|sec-websocket-protocol)\\{0,16}["'`]?[^\S\r\n]*[:=][^\S\r\n]*\\{0,16}["'`]?)([\w+/=.-]{16,})/gi,
+    put: (all, name, value) => (looksLikeOne(value) ? `${name}${HIDDEN}` : all),
+    example: 'key=PLAIN4k9Xp3Lm7Qa2W'
   }
 ]

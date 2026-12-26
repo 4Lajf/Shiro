@@ -851,4 +851,11 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   // A name and its value belong together: another name takes no key along.
   assert.equal(JSON.stringify(load({ header: { name: 'X-Mode' } }, { header: { name: 'X-Api-Key', value: KEY } })).includes(KEY), false)
 }
+// A short random key in a field whose name says nothing is left out as well; names, sizes, times and versions are not.
+{
+  const kept = (value) => Object.hasOwn(makeBackup({ extensionsNew: { finder: { settings: { note: value } } } }).extensionsNew.finder.settings, 'note')
+  assert.deepEqual(['x7Kq92Lm', 'k9Xp3Lm7Qa', 'ab12cd34ef', 'Q2w9Zk4Tb7Lm'].filter(kept), [])
+  const plain = ['HEVC10bit', 'subsplease1', '2026winter', 'Season2Part1', '1h30m20s', 'S01E02v2', 'x265', '1920x1080', 'WEBDL1080p', 'win11x64', 'v1beta2', 'pl', 'SubsPlease', '3232235777', '0x7f000001']
+  assert.deepEqual(plain.filter(kept), plain)
+}
 console.log('settingsSecrets selftest passed')

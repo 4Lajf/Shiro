@@ -176,4 +176,19 @@ assert.equal(decodeSubtitleBytes(Uint8Array.from([...'Vol: 5x\xb3 + a\xb3'].map(
   assert.deepEqual(unpackSubtitle({ name: 'a.srt', data: old }), { name: 'a.srt', data: old })
 }
 
+// Languages whose letters Windows-1252 has not, and the ones that have the same bytes for letters of their own.
+for (const [label, ...lines] of [
+  ['windows-1250', 'Děkuji ti, příteli.', 'Všechno bude v pořádku.', 'Můj bratr je silnější než ty.'],
+  ['windows-1250', 'Ďakujem ti, priateľ môj.', 'Prišiel som ťa zachrániť.', 'Žiadny problém.'],
+  ['windows-1250', 'Tűnj el innen, te őrült!', 'Köszönöm, barátom.', 'Erősebb vagyok, mint te.'],
+  ['windows-1250', 'Došao sam te spasiti.', 'Tko je taj čovjek?', 'Možeš li mi pomoći?'],
+  ['windows-1250', 'Aşteaptă-mă!', 'Mâine mergem la şcoală.', 'Mulţumesc, prietene.'],
+  ['windows-1254', 'Bunca zaman neredeydin?', 'Gitmemiz lazım, artık çok geç.', 'Ağabeyim senden daha güçlü.', 'Teşekkür ederim, arkadaşım.'],
+  ['windows-1252', 'Við verðum að fara, það er orðið seint.', 'Nýr dagur, ný ævintýri.', 'Þakka þér, bróðir minn.'],
+  ['windows-1252', 'Où êtes-vous ? Tu es sûr ?', 'Noël chez mon cœur', 'L’hôtel brûle, dépêche-toi !'],
+  ['windows-1252', 'Põe as mãos no chão!', 'É o 1º lugar, da 2ª vez.'],
+  ['windows-1252', 'Šokolaad ja žanr, öö ja õhtu.', 'Aitäh, sõber.'],
+  ['windows-1252', 'Han er stærkere end dig, søster!', 'Hvad gør du på gården?']
+]) { const text = lines.map(srt).join('\r\n'); assert.equal(decodeSubtitleBytes(encode(text, label)), text, lines[0]) }
+
 console.log('subtitleEncoding selftest passed')

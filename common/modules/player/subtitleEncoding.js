@@ -190,5 +190,26 @@ export function decodeSubtitleBytes (input) {
   const polish = fits['iso-8859-2'] > fits['windows-1250'] ? 'iso-8859-2' : 'windows-1250'
   // A few plain signs are enough when nearly every letter fits; many signs outweigh a foreign name in every fourth line.
   const share = sure[polish] >= accented * 0.2 ? 0.7 : 0.9
-  return read(sure[polish] > 0 && fits[polish] >= accented * share ? polish : 'windows-1252')
+  if (sure[polish] > 0 && fits[polish] >= accented * share) return read(polish)
+
+  // Of the other languages the ones whose letters Windows-1252 has not: told by letters that stand in one text only there.
+  const counts = new Array(256).fill(0)
+  let letters = 0
+  for (let i = 0; i < bytes.length && letters < 5000; i++) {
+    if (bytes[i] < 0x80) continue
+    counts[bytes[i]]++
+    if (bytes[i] >= 0xc0 || has([0x8a, 0x8e, 0x9a, 0x9e, 0xaa, 0xba], bytes[i])) letters++
+  }
+  // Each with its capital, which is 0x20 before it (0x10 for the ones below 0xC0).
+  const count = (...small) => small.reduce((sum, byte) => sum + counts[byte] + counts[byte - (byte < 0xc0 ? 0x10 : 0x20)], 0)
+  const few = letters * 0.02
+  // Turkish: \u0131 above all, with \u015f and \u011f. Icelandic has the same bytes for other letters, beside \u00e1, \u00ed, \u00f3, \u00fa and \u00e6; Czech \u00fd beside those too.
+  if (letters >= 4 && count(0xfd) >= letters * 0.15 && count(0xfd, 0xfe, 0xf0) >= letters * 0.25 && count(0xe1, 0xe9, 0xed, 0xf3, 0xfa, 0xe6) <= few) return read('windows-1254')
+  const caron = count(0x9a, 0x9e) // \u0161 \u017e
+  const acute = count(0xe1, 0xed, 0xfd, 0xfa)
+  const isCzech = (caron > 0 || (count(0xf8) > 0 && count(0xec, 0xe8) > 0)) && acute > 0 && count(0xec, 0xf8, 0xe8, 0xf9, 0x9a, 0x9e) >= letters * 0.15 && count(0xe0, 0xea, 0xe5, 0xe6, 0xe3, 0xf5) <= few
+  const isCroatian = caron > 0 && count(0xe8, 0xe6, 0xf0) > 0 && count(0x9a, 0x9e, 0xe8, 0xe6, 0xf0) >= letters * 0.9
+  const isHungarian = count(0xf5, 0xfb) > 0 && count(0xf6, 0xfc) > 0 && count(0xe1, 0xe9, 0xed) > 0 && count(0xe0, 0xe3, 0xe4, 0xe7, 0xe8, 0xea) <= few
+  const isRomanian = count(0xba, 0xfe) >= letters * 0.12 && count(0xe3) > 0 && count(0xe9, 0xe7, 0xf5, 0xf3, 0xf0) <= few
+  return read(isCzech || isCroatian || isHungarian || isRomanian ? 'windows-1250' : 'windows-1252')
 }

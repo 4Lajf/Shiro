@@ -7,7 +7,7 @@
  * version already wrote. Passwords and keys kept in the settings are handled by settingsSecrets.js. Pure.
  */
 import { HIDDEN, RULES, SECRET_NAME } from './logRules.js'
-import { PUBLIC_HOSTS, shownExtension, hideUrlPathKeys, hideQueryKeys, hideSignIn, isPrivateAddress, isIndexAddress, shownAddress, SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG, isMadeOfWords } from './urlSecrets.js'
+import { PUBLIC_HOSTS, shownExtension, hideUrlPathKeys, hideQueryKeys, hideSignIn, isPrivateAddress, isIndexAddress, shownAddress, SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG, isMadeOfWords, looksLikeKey } from './urlSecrets.js'
 
 /**
  * What a log line may say about a token: whether one is there and how long it is. Never any part of it.
@@ -24,6 +24,20 @@ const isSecretLogKey = (key) => typeof key === 'string' && SECRET_NAME_RX.test(k
 const MAGNET_RULE = [/([?&](?:tr|ws|as|xs)(?:\.\d+)?=)[^&\s"'<>\\]+/gi, `$1${HIDDEN}`]
 // A run of hex digits with more of an address behind it.
 const HEX_RULE = [/(?<=https?:(?:\\?\/){2}[^\s"'`<>]{1,300}\/)[\da-f]{16,}(?=\\?\/)/gi, HIDDEN]
+
+// Shorter keys than an address of the settings is searched for, where it is only the log that loses by it: in the path, in the query under
+// a name of its own, in a request without its server, and what a stream is sent to.
+const isShortKey = (text) => !/^[\da-f]{40}$/i.test(text) && looksLikeKey(text)
+const hideShort = (all, before, key) => (isShortKey(key) ? before + HIDDEN : all)
+const IN_ADDRESS = /(?:https?|wss?|udp):(?:\\{0,16}\/){2}[^\s"'<>`]+/gi
+const SHORT_PART = /(?<![:/\\]\\{0,16})(\/)([A-Za-z0-9_-]{16,19})(?![\w.%-])/g
+const SHORT_VALUE = /([?&](?!(?:q|s|query|search|term|title|name|keywords?|filter)=)[\w.-]{1,64}=)([A-Za-z0-9_-]{16,23})(?![\w-])/gi
+const REQUEST_LINE = /(\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)[^\S\r\n]{1,8})(\/[^\s"'`<>]+)/g
+const STREAM_KEY = /(\brtmps?:\/\/[^\s/"'`<>]+\/)[^\s"'`<>]+/gi
+const hideShortKeys = (text) => text
+  .replace(IN_ADDRESS, (address) => (/^https?:\/\/s\d\.anilist\.co\//i.test(address) ? address : address.replace(SHORT_PART, hideShort).replace(SHORT_VALUE, hideShort)))
+  .replace(REQUEST_LINE, (all, method, path) => method + path.replace(/(\/)([A-Za-z0-9_-]{16,})(?![\w.%-])/g, hideShort))
+  .replace(STREAM_KEY, `$1${HIDDEN}`)
 
 // A field named like a secret, up to the quote or bracket that opens its value: in JSON, in JSON inside JSON (backslashes before its
 // quotes) and in what util.inspect prints (`Map(1) {`).
@@ -178,8 +192,9 @@ export function hideTokens (text) {
 }
 
 // Most lines of a log hold nothing the rules look for. A look for the words they all need costs a fraction of trying each one.
-const HAS_NAME = /token|user.?name|secret|pass|pw|verifier|pair|cookie|auth|credential|key|pin|x-|index|sources?url|jwt|sig|hmac|otp|sess|sid|basic|bearer|eyJ|def50|cf_|shiru-|wol-/i
+const HAS_NAME = /token|user.?name|secret|pass|pw|verifier|pair|cookie|auth|credential|key|pin|x-|index|sources?url|jwt|sig|hmac|otp|sess|sid|basic|bearer|eyJ|def50|cf_|shiru-|wol-|(?:code|ticket)[\\"'`]{0,17}\s?[:=]|websocket|curl|(?:log[- ]?[io]n|sign[- ]?in).{0,80}:\S|has[łl][oae]|kennwort|contrase|senha|парол/i
 const HAS_ADDRESS = /:\\{0,16}\/|%(?:25)*3A|[?&#]|%(?:25)*(?:3F|26|23)|remote/i
+const HAS_REQUEST = /(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\s+\//
 const NEXT_ENTRIES = /(?<=\n)(?=\[?\d{4}-\d\d-\d\d)/
 
 /** What the rules alone make of it, whatever the settings of this device hold. @param {string} text @returns {string} */
@@ -202,8 +217,9 @@ function hideInEntry (text) {
     out = out.replace(EXTENSION_LINE, (line) => line.replace(/https?:(?:\\{0,16}\/){2}(?:[^\s"'`<>\\]|\\+\/)+/gi, (address) => shownExtension(address.replace(/\\+\//g, '/'))))
     out = out.replace(...MAGNET_RULE)
   }
-  if (hasName) for (const { find, put, needed } of RULES) if (!needed || needed.test(text)) out = out.replace(find, put)
-  return hasAddress ? hideUrlPathKeys(hideQueryKeys(out.replace(...HEX_RULE), HIDDEN), HIDDEN) : out
+  if (hasName) for (const { find, put, needed } of RULES) if (!needed || needed.test(text)) out = out.replace(find, /** @type {any} */ (put))
+  if (hasAddress) out = hideUrlPathKeys(hideQueryKeys(out.replace(...HEX_RULE), HIDDEN), HIDDEN)
+  return hasAddress || HAS_REQUEST.test(text) ? hideShortKeys(out) : out
 }
 
 /**

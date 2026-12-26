@@ -429,6 +429,22 @@ ok('a password that starts with digits is hidden to its end', () => {
   for (const line of ['password: 12, PLAIN', 'password: 12 PLAIN', 'password: 123 456PLAIN', 'password is: 482 PLAIN', 'password = 12, PLAIN', '{"pwd":"12, PLAIN"}', '{"pin":"482 PLAIN"}']) assert.equal(hideTokens(line).includes('PLAIN'), false, line)
 })
 
+ok('a key or password is hidden however a line says it, and what only sounds like one stays', () => {
+  const [K, H, P] = ['k9Xp3Lm7Qa2WzR5t', '0f3a9c1b7d2e4a68', 'Tr0ub4dor&3']
+  for (const line of [
+    `apikey ${K}`, `token ${K}`, `passkey ${K}, sent`, `pairing secret ${K}`, `token of bob is ${K}`, `curl -u bob:${P} https://a.example/x`, `curl -s --user "bob:${P}" https://a.example`,
+    `password\n${P}\n`, `apiKey:\n  ${K}`, `password for a.example is ${P}`, `password for a.example: ${P}`, `login failed for bob:${P}`, `hasło: ${P}`, `haslo to ${P}`, `PASS ${P}`,
+    `GET /${K}/rank`, `GET /${H}/rank HTTP/1.1`, `https://a.example/dl/${K}/file.mkv`, `https://a.example/x?ticket=${K}`, `code=${K}`, `key=${K}`, `{"key":"${K}"}`, `{\\"key\\":\\"${K}\\"}`,
+    `Sec-WebSocket-Protocol: ${K}`, `setApiKey(1, '${K}')`, `setApiKey(${K})`, `token: (${K})`, `<add key="apikey" value="${K}"/>`, `<add value="${K}" name="apikey"/>`, `rtmp://a.example/live/${K}`
+  ]) assert.equal([K, H, P].some((one) => hideTokens(line).includes(one)), false, line)
+  assert.equal(hideTokens('password is hunterhunter').includes('hunter'), false)
+  for (const line of [
+    'password is wrong', 'password for a.example is wrong', 'token of bob is expired', 'token refresh 2026-12-26T20:15:00', 'apikey missing', 'session restored', 'cookie banner closed', 'login failed for a.example:8080',
+    'curl exited with 7', 'PASS 12 of 12', 'tests PASS', 'code=ECONNREFUSED', 'code: 404', 'key=details_extra:154587', 'key: SubsPlease', 'setToken(value)', 'Sec-WebSocket-Protocol: graphql-ws',
+    'GET /remote/v1/library 200', 'https://a.example/anime/frieren-beyond-journeys/episode', 'https://a.example/x?page=2&lang=pl', `code=${'a1b2c3d4e5'.repeat(4)}`, 'password\nnext line of a note'
+  ]) assert.equal(hideTokens(line), line)
+})
+
 ok('every rule hides the example it is for, and none of them is needless', () => {
   for (let i = 0; i < RULES.length; i++) {
     const { name, example, key = 'PLAIN' } = RULES[i]
