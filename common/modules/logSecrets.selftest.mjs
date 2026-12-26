@@ -438,6 +438,8 @@ ok('a key or password is hidden however a line says it, and what only sounds lik
     `Sec-WebSocket-Protocol: ${K}`, `setApiKey(1, '${K}')`, `setApiKey(${K})`, `token: (${K})`, `<add key="apikey" value="${K}"/>`, `<add value="${K}" name="apikey"/>`, `rtmp://a.example/live/${K}`
   ]) assert.equal([K, H, P].some((one) => hideTokens(line).includes(one)), false, line)
   assert.equal(hideTokens('password is hunterhunter').includes('hunter'), false)
+  // What decides whether a rule is tried lets through all that the rule finds.
+  for (const line of [`password1:\n${K}`, `api_key_2\r\n  - "${K}"`, `password\n[${K}`, `code    = ${K}`, `ticket \t: ${K}`, `login to the server that was chosen before in the settings failed for ${'b'.repeat(64)}:${P}`, `sign-in ${'x'.repeat(50)} as ${'b'.repeat(60)}:${P}`]) assert.equal([K, P].some((one) => hideTokens(line).includes(one)), false, line)
   for (const line of [
     'password is wrong', 'password for a.example is wrong', 'token of bob is expired', 'token refresh 2026-12-26T20:15:00', 'apikey missing', 'session restored', 'cookie banner closed', 'login failed for a.example:8080',
     'curl exited with 7', 'PASS 12 of 12', 'tests PASS', 'code=ECONNREFUSED', 'code: 404', 'key=details_extra:154587', 'key: SubsPlease', 'setToken(value)', 'Sec-WebSocket-Protocol: graphql-ws',

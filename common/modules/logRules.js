@@ -30,7 +30,7 @@ const SAID = 'wrong|incorrect|invalid|not|no|missing|empty|required|needed|neces
 
 /**
  * @typedef {{ name: string, find: RegExp, put: string | ((...found: string[]) => string), needed?: RegExp, example: string, key?: string }} LogRule
- * `needed`: what has to be in the text at all. `key`: what must not be left of the example, "PLAIN" unless it says otherwise.
+ * `needed`: what has to be in the text at all, never less than what `find` takes. `key`: what must not be left of the example, "PLAIN" unless it says otherwise.
  */
 
 /** @type {LogRule[]} */
@@ -319,7 +319,7 @@ export const RULES = [
     name: 'value under its name',
     find: new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*:?[^\\S\\r\\n]*\\r?\\n[^\\S\\r\\n]*(?:-[^\\S\\r\\n]+)?["'\`]?)([^\\s"'\`]{6,})(?=["'\`]?[^\\S\\r\\n]*(?:\\r?\\n|$))`, 'gi'),
     put: (all, name, value) => (isKeyInText(value) ? `${name}${HIDDEN}` : all),
-    needed: /[a-z][^\S\r\n]*:?[^\S\r\n]*\r?\n[^\S\r\n]*["\'`-]?[^\s[]/i,
+    needed: /\n/,
     example: 'password\nPLAIN-4k9Xp3\n'
   },
   {
@@ -331,9 +331,9 @@ export const RULES = [
   },
   {
     name: 'name:password of who signs in',
-    find: /(\b(?:log[- ]?[io]n|sign[- ]?in|auth\w{0,12})\b[^\r\n:]{0,60}\b(?:for|as|of|with|by)[^\S\r\n]{1,8}[^\s:/]{1,64}:)(?!\d{1,5}(?![\w&%$#!*^+-])|\/\/|\(hidden\))[^\s]{4,}/gi,
+    find: /(\b(?:for|as|of|with|by)(?<=\b(?:log[- ]?[io]n|sign[- ]?in|auth\w{0,12})\b[^\r\n:]{0,160})[^\S\r\n]{1,8}[^\s:/]{1,64}:)(?!\d{1,5}(?![\w&%$#!*^+-])|\/\/|\(hidden\))[^\s]{4,}/gi,
     put: `$1${HIDDEN}`,
-    needed: /(?:log|sign|auth).{0,90}:\S/i,
+    needed: /\s(?:for|as|of|with|by)\s/i,
     example: 'login failed for bob:PLAINword'
   },
   // In other languages people write in.
