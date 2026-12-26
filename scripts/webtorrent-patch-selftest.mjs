@@ -83,7 +83,7 @@ if (WebTorrent.UTP_SUPPORT) {
   const dir = await mkdtemp(path.join(tmpdir(), 'shiru-patch-test-'))
   try {
     const content = Object.assign(Buffer.alloc(300_000, 7), { name: 'probe.bin' })
-    const seed = await new Promise(resolve => seeder.seed(content, { announce: [] }, resolve))
+    const seed = await new Promise(resolve => seeder.seed(content, { path: path.join(dir, 'seed'), announce: [] }, resolve))
     const torrent = await new Promise(resolve => leecher.add(seed.torrentFile, { path: dir, announce: [] }, resolve))
     const address = `127.0.0.1:${seeder.torrentPort}`
     const started = Date.now()
@@ -122,7 +122,7 @@ assert.ok(all.some(change => change.file === 'lib/torrent.js' && change.after.in
   const dir = await mkdtemp(path.join(tmpdir(), 'shiru-patch-test-'))
   try {
     const content = Object.assign(Buffer.alloc(100_000, 9), { name: 'private.bin' })
-    const made = await new Promise(resolve => maker.seed(content, { announce: [], private: true }, resolve))
+    const made = await new Promise(resolve => maker.seed(content, { path: path.join(dir, 'seed'), announce: [], private: true }, resolve))
     const torrent = await new Promise(resolve => client.add(made.torrentFile, { path: dir, announce: [] }, resolve))
     assert.equal(torrent.private, true)
     assert.ok(torrent.discovery && torrent.discovery.lsd === null && !torrent.discovery.dht, 'a private torrent has no local peer discovery and no DHT')
