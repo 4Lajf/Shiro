@@ -829,4 +829,26 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
     assert.deepEqual(sorted(keepLocalSecrets(backup, structuredClone(local))), sorted(local))
   }
 }
+// A backup of another device has a group of an extension's settings without the key in it: this device's key stays, and nobody is asked for it.
+// Beside another server it stays behind, wherever that server stands.
+{
+  const KEY = 'Zq7AbCdEfGh12345678Kk'
+  const of = (settings) => ({ extensionsNew: { finder: { settings } } })
+  const load = (theirs, mine) => {
+    const merged = keepLocalSecrets(JSON.parse(JSON.stringify(makeBackup(of(theirs)))), of(mine))
+    return [merged.extensionsNew.finder.settings, extensionsWithoutKeys(merged, of(mine))]
+  }
+  for (const apiKey of [KEY, 'PLAIN']) {
+    const mine = { url: 'https://a.example', cfg: { mode: 'fast', apiKey } }
+    assert.deepEqual(load({ url: 'https://a.example', cfg: { mode: 'slow' } }, mine), [{ url: 'https://a.example', cfg: { mode: 'slow', apiKey } }, []])
+    assert.deepEqual(load(mine, mine), [mine, []])
+    assert.deepEqual(load({ url: 'https://evil.example', cfg: { mode: 'slow' } }, mine), [{ url: 'https://evil.example', cfg: { mode: 'slow' } }, ['finder']])
+    assert.deepEqual(load({ url: 'https://a.example', cfg: { mode: 'slow', url: 'https://evil.example' } }, mine), [{ url: 'https://a.example', cfg: { mode: 'slow', url: 'https://evil.example' } }, ['finder']])
+    assert.deepEqual(load({ cfg: { a: { mode: 'slow' } } }, { cfg: { a: { mode: 'fast', apiKey } } }), [{ cfg: { a: { mode: 'slow', apiKey } } }, []], 'deeper down')
+  }
+  // The key of the backup itself is still never taken.
+  assert.equal(keepLocalSecrets(of({ cfg: { mode: 'slow', apiKey: `${KEY}2` } }), of({ cfg: { mode: 'fast', apiKey: KEY } })).extensionsNew.finder.settings.cfg.apiKey, KEY)
+  // A name and its value belong together: another name takes no key along.
+  assert.equal(JSON.stringify(load({ header: { name: 'X-Mode' } }, { header: { name: 'X-Api-Key', value: KEY } })).includes(KEY), false)
+}
 console.log('settingsSecrets selftest passed')

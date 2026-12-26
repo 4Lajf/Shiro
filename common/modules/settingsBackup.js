@@ -3,7 +3,7 @@
  */
 import { isAddressName, isOwnAddressName, isAddressSetting, isSafetyName, losesItsSlash, namesServer } from './serverNames.js'
 import { isIndexAddress } from './urlSecrets.js'
-import { isSecretKey, isPlainObject, isSet, isPrivateSetting, scrubUrlText, own, isGuessed, isSecretField, isExtensionList, extensionAt, shownName, isLeftOut, copy, keysIn } from './settingsKeys.js'
+import { isSecretKey, isPlainObject, isSet, isPrivateSetting, scrubUrlText, own, isGuessed, isSecretField, isExtensionList, extensionAt, shownName, isLeftOut, copy, keysIn, isKeyGroup } from './settingsKeys.js'
 
 /**
  * For a settings backup: the same settings with the secrets left out. Keys in the path of the viewer's own lists (trackers, RSS
@@ -285,6 +285,8 @@ function restore (out, local, extraSecretKeys = null, path = [], withServerMoved
       if (!addrChanged || (!extKey && HAS_OWN_SERVER.has(key))) out[key] = structuredClone(entry)
     } else if (isPrivateSetting(key, entry, isGuessed(key, extraSecretKeys, extKey))) {
       if (!addrChanged && !Object.hasOwn(out, key)) out[key] = structuredClone(entry)
+      // The backup has the group, of a device without that key: what it says counts, what it lacks stays.
+      else if (extKey && !addrChanged && isKeyGroup(entry) && isPlainObject(out[key])) restore(out[key], entry, extraSecretKeys, [...path, key])
     } else if (extKey && !addrChanged && !Object.hasOwn(out, key)) {
       out[key] = structuredClone(entry) // the backup says nothing of it: it was not there yet, or was taken for a key
     } else if (isPlainObject(entry)) {

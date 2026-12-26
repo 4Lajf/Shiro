@@ -162,12 +162,22 @@ export function copy (value, onSecret, onText, extraSecretKeys = null, showName 
 /** Whether a field that only may hold a key by its name has a word in it that is none: `titleKey: 'romaji'`, `authMode: 'oauth2'`, `keyLanguage: 'pt-BR'`. */
 export const isPlainWord = (key, value, extraSecretKeys, extKey) => !!extKey && !isSecretKey(key) && !saidOf(key, extraSecretKeys, extKey) && /^(?:[a-z]{1,11}|\d{3,4}p|oauth[12]?|[a-z]{2,3}[-_][a-z]{2,4})$/i.test(String(value).trim())
 
+/** Several settings under one name, a key among them: `{ mode: 'fast', apiKey: '...' }`. Not a name and its value. @param {unknown} value */
+export const isKeyGroup = (value) => isPlainObject(value) && !isSecretPair(value)
+
 /** Every key in some settings, however deep: secret fields, what is private as a whole and addresses with a key in them. */
 export function keysIn (value, extraSecretKeys, extKey) {
   if (typeof value === 'string') return scrubUrlText(value, '') === value ? [] : [value]
   if (Array.isArray(value)) return value.flatMap((entry) => keysIn(entry, extraSecretKeys, extKey))
   if (!isPlainObject(value)) return []
-  return Object.entries(value).flatMap(([key, entry]) => isPrivateName(key) ? [key] : (isSecretField(key, value, extraSecretKeys, extKey) || isPrivateSetting(key, entry, isGuessed(key, extraSecretKeys, extKey))
-    ? (isSet(entry) && !isPlainWord(key, entry, extraSecretKeys, extKey) ? [`${key}: ${JSON.stringify(entry)}`] : [])
-    : keysIn(entry, extraSecretKeys, extKey)))
+  return Object.entries(value).flatMap(([key, entry]) => {
+    if (isPrivateName(key)) return [key]
+    const whole = isSet(entry) && !isPlainWord(key, entry, extraSecretKeys, extKey) ? [`${key}: ${JSON.stringify(entry)}`] : []
+    if (isSecretField(key, value, extraSecretKeys, extKey)) return whole
+    const inside = () => keysIn(entry, extraSecretKeys, extKey)
+    if (!isPrivateSetting(key, entry, isGuessed(key, extraSecretKeys, extKey))) return inside()
+    // Of a group the keys alone: another setting beside them is no other key.
+    const own = isKeyGroup(entry) ? inside() : []
+    return own.length ? own : whole
+  })
 }
