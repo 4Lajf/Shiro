@@ -333,7 +333,7 @@ export const RULES = [
     name: 'name:password of who signs in',
     find: /(\b(?:for|as|of|with|by)(?<=\b(?:log[- ]?[io]n|sign[- ]?in|auth\w{0,12})\b[^\r\n:]{0,160})[^\S\r\n]{1,8}[^\s:/]{1,64}:)(?!\d{1,5}(?![\w&%$#!*^+-])|\/\/|\(hidden\))[^\s]{4,}/gi,
     put: `$1${HIDDEN}`,
-    needed: /\s(?:for|as|of|with|by)\s/i,
+    needed: /\b(?:for|as|of|with|by)\s/i,
     example: 'login failed for bob:PLAINword'
   },
   // In other languages people write in.
