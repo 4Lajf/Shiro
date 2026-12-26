@@ -3,7 +3,7 @@
  * backup holds: settingsBackup.js.
  */
 import { hideTokens } from './logSecrets.js'
-import { privateAddressTexts, PUBLIC_HOSTS, oddPlaces, oddKeys, hideOddPlaces, keysByLooks, queryKeys, shownExtension, isPrivateAddress, shownAddress, isMadeOfWords } from './urlSecrets.js'
+import { privateAddressTexts, PUBLIC_HOSTS, oddPlaces, oddKeys, hideOddPlaces, keysByLooks, keysInValue, queryKeys, shownExtension, isPrivateAddress, shownAddress, isMadeOfWords } from './urlSecrets.js'
 import { isPlainObject, isSet, isSecretPair, hasTokenInText, isGuessed, isSecretField, isExtensionList, extensionAt, shownName, addressOf, isPublic, copy, isPlainWord } from './settingsKeys.js'
 
 export { shownExtension, privateAddressTexts } from './urlSecrets.js'
@@ -63,7 +63,7 @@ export function privateTexts (settings, extraSecretKeys = null) {
       for (const { keys } of places) for (const one of keys) add(one)
       if (isGuessed(path.at(-1), extraSecretKeys, extensionAt(path))) {
         if (hasTokenInText(value)) addAll(value) // "X-Api-Key: <key>"
-        for (const one of keysByLooks(value)) add(one)
+        for (const one of keysInValue(value)) add(one)
       }
       if (/^\s*[a-z][\w+.-]*:\/\//i.test(value)) for (const one of queryKeys(value).filter((key) => !/^[a-z]{1,8}$/.test(key))) add(one) // a short word would be cut out of everything
     } else if (Array.isArray(value)) {

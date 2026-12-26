@@ -1,5 +1,5 @@
 import { hideByRules } from './logSecrets.js'
-import { PUBLIC_HOSTS, addressHost, oddKeys, keysByLooks, shownExtension, hideUrlPathKeys, isPrivateAddress, isIndexAddress, isShortKey, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG } from './urlSecrets.js'
+import { PUBLIC_HOSTS, addressHost, oddKeys, keysInValue, shownExtension, hideUrlPathKeys, isPrivateAddress, isIndexAddress, hideQueryKeys, hideSignIn, SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG } from './urlSecrets.js'
 
 /**
  * Passwords and keys kept inside the settings object: the Usenet provider's sign-in, the download client's key and user
@@ -25,7 +25,7 @@ export const isSet = (value) => value != null && value !== '' && !(typeof value 
  * @param {unknown} value
  * @param {boolean} ofExtension
  */
-export const isPrivateSetting = (key, value, ofExtension) => isPrivateAddress(key, value) || (ofExtension && typeof value === 'string' && (hasTokenInText(value) || oddKeys(value).length > 0 || keysByLooks(value).length > 0 || isShortKey(value.trim()))) ||
+export const isPrivateSetting = (key, value, ofExtension) => isPrivateAddress(key, value) || (ofExtension && typeof value === 'string' && (hasTokenInText(value) || oddKeys(value).length > 0 || keysInValue(value).length > 0)) ||
   (ofExtension && !!value && typeof value === 'object' && (isSecretPair(value) || Object.values(value).some((entry) => isIndexAddress(key, entry) || isPrivateSetting(key, entry, true))))
 
 /** A name and its value apart, the way request headers are listed: ['X-Api-Key', '...'] or { name: 'X-Api-Key', value: '...' }. */

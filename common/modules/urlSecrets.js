@@ -207,12 +207,15 @@ export const keysByLooks = (value) => value.replace(/https?:\/\/[^\s"'<>#,;|]+/g
  * changes. Not what a release name is made of ("HEVC10bit", "S01E02v2"), a time ("1h30m20s"), words ("Season2Part1") or an address in hex.
  * @param {string} value
  */
-export function isShortKey (value) {
+function isShortKey (value) {
   if (!/^[A-Za-z\d]{8,15}$/.test(value) || !/\d/.test(value) || !/[a-z]/i.test(value) || isMadeOfWords(value) || /^(?:0x[\da-f]+|(?:\d+[dhms])+|(?:[A-Z]?[a-z]{3,}\d{0,4})+)$/i.test(value) && !/[a-z][A-Z]{2}|[A-Z]{2}[a-z]/.test(value)) return false
   const rest = value.replace(/s\d{1,2}(?:e\d{1,4})?|\d{3,4}p|[xh]26[45]|\d{1,2}bit|(?:aac|flac|ddp|ac)\d|\d+(?:st|nd|rd|th)|v\d/gi, ' ')
   const turns = (rest.match(/[a-z](?=[A-Z\d])|[A-Z](?=\d)|\d(?=[A-Za-z])/g) || []).length
   return turns >= (/[a-z]/.test(rest) && /[A-Z]/.test(rest) ? 3 : 4)
 }
+
+/** What of a value in an extension's field is a key by its looks: the one list for a backup, a report and the log. @param {string} value */
+export const keysInValue = (value) => [...keysByLooks(value), ...(isShortKey(value.trim()) ? [value.trim()] : [])]
 
 /** The name of a server without the part of it that is a key. @param {string} host */
 export const shownHost = (host) => host.split('.').map((part) => (keysByLooks(part).length ? '(hidden)' : part)).join('.')

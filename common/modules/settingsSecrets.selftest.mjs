@@ -857,5 +857,14 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.deepEqual(['x7Kq92Lm', 'k9Xp3Lm7Qa', 'ab12cd34ef', 'Q2w9Zk4Tb7Lm'].filter(kept), [])
   const plain = ['HEVC10bit', 'subsplease1', '2026winter', 'Season2Part1', '1h30m20s', 'S01E02v2', 'x265', '1920x1080', 'WEBDL1080p', 'win11x64', 'v1beta2', 'pl', 'SubsPlease', '3232235777', '0x7f000001']
   assert.deepEqual(plain.filter(kept), plain)
+  // The report does not show it either, and the log knows it word for word, also one of a list.
+  for (const value of ['w8Kq92Lm', ['w8Kq92Lm']]) {
+    const all = { extensionsNew: { finder: { settings: { note: value } } } }
+    assert.equal(JSON.stringify(hideSecrets(all)).includes('w8Kq92Lm'), false)
+    assert.deepEqual(privateTexts(all), ['w8Kq92Lm'])
+  }
+  assert.equal(hideTokens('found w8Kq92Lm here').includes('w8Kq92Lm'), true)
+  rememberPrivate(privateTexts({ extensionsNew: { finder: { settings: { note: 'w8Kq92Lm' } } } }))
+  assert.equal(hideTokens('found w8Kq92Lm here'), 'found (hidden) here')
 }
 console.log('settingsSecrets selftest passed')

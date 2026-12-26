@@ -311,6 +311,7 @@ export const RULES = [
     name: 'key of something',
     find: new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]{1,8}(?:for|of|to|at|on)[^\\S\\r\\n]{1,8}[^\\s]{1,200}?(?::[^\\S\\r\\n]{1,8}|[^\\S\\r\\n]{1,8}(?:=|is|was)[^\\S\\r\\n]{1,8}))([^\\s"'\`]{6,})`, 'gi'),
     put: (all, name, value) => (isKeyInText(value) ? `${name}${HIDDEN}` : all),
+    needed: /\s(?:for|of|to|at|on)\s/i,
     example: 'token of bob is PLAIN4k9Xp3Lm7'
   },
   // In a line of its own under the name, as in YAML or a note.
@@ -318,6 +319,7 @@ export const RULES = [
     name: 'value under its name',
     find: new RegExp(`(?<![\\w-])(${SECRET_NAME}[^\\S\\r\\n]*:?[^\\S\\r\\n]*\\r?\\n[^\\S\\r\\n]*(?:-[^\\S\\r\\n]+)?["'\`]?)([^\\s"'\`]{6,})(?=["'\`]?[^\\S\\r\\n]*(?:\\r?\\n|$))`, 'gi'),
     put: (all, name, value) => (isKeyInText(value) ? `${name}${HIDDEN}` : all),
+    needed: /[a-z][^\S\r\n]*:?[^\S\r\n]*\r?\n[^\S\r\n]*["\'`-]?[^\s[]/i,
     example: 'password\nPLAIN-4k9Xp3\n'
   },
   {
@@ -331,6 +333,7 @@ export const RULES = [
     name: 'name:password of who signs in',
     find: /(\b(?:log[- ]?[io]n|sign[- ]?in|auth\w{0,12})\b[^\r\n:]{0,60}\b(?:for|as|of|with|by)[^\S\r\n]{1,8}[^\s:/]{1,64}:)(?!\d{1,5}(?![\w&%$#!*^+-])|\/\/|\(hidden\))[^\s]{4,}/gi,
     put: `$1${HIDDEN}`,
+    needed: /(?:log|sign|auth).{0,90}:\S/i,
     example: 'login failed for bob:PLAINword'
   },
   // In other languages people write in.
@@ -346,18 +349,21 @@ export const RULES = [
     name: 'name(..., value)',
     find: new RegExp(`(?<![\\w-])(${SECRET_NAME}(?:[^\\S\\r\\n]{0,8}[:=][^\\S\\r\\n]{0,8})?\\()([^()\\r\\n]{6,400})(?=\\))`, 'gi'),
     put: (all, name, given) => name + given.replace(/(["'`])((?:(?!\1).){6,})\1/g, (quoted, sign, value) => (isKeyInText(value) || looksLikeOne(value) ? `${sign}${HIDDEN}${sign}` : quoted)).replace(/[\w+/=.-]{8,}/g, (word) => (isKeyInText(word) ? HIDDEN : word)),
+    needed: /\([^()\r\n]{6}/,
     example: "setApiKey(1, 'PLAIN4k9Xp3Lm7')"
   },
   {
     name: 'XML attributes',
     find: new RegExp(`((?<![\\w-])(?:name|key|id)=(["'])${SECRET_NAME}\\2[^<>\\r\\n]{0,200}?\\svalue=(["']))(?:(?!\\3)[^\\r\\n])+`, 'gi'),
     put: `$1${HIDDEN}`,
+    needed: /value=/i,
     example: '<add key="apikey" value="PLAIN"/>'
   },
   {
     name: 'XML attributes, value first',
     find: new RegExp(`((?<![\\w-])value=(["']))(?:(?!\\2)[^\\r\\n]){1,2000}(?=\\2[^<>\\r\\n]{0,200}?\\s(?:name|key|id)=(["'])${SECRET_NAME}\\3)`, 'gi'),
     put: `$1${HIDDEN}`,
+    needed: /value=/i,
     example: '<add value="PLAIN" key="apikey"/>'
   },
   // Names that mean many things: only what looks like a key is one.
