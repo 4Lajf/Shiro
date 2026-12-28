@@ -2,7 +2,7 @@
 title: "Open Work"
 chapter: "05 - Rules & State"
 status: active
-updated: "2026-12-26"
+updated: "2026-12-28"
 ---
 
 > [[Shiru Wiki]] › **Rules & State** › Open Work
@@ -23,9 +23,9 @@ Active Shiru follow-ups waiting for owner input or hardware/release gates. Close
 - **An error while the search index waits for its first download is given to the settings page as it is** (`waitForSeed` in `electron/src/main/localIndex/index.js` and `capacitor/src/background/localIndex.js`), not cleaned of a private address like the others.
 - **An episode from TorBox is not confirmed again after a restart:** its row is there, but AutoGrab marks an episode as downloaded only when its file is compared with the pieces of the torrent (`client/lib/diskProof.js`), and TorBox gives none.
 - **Keys of RSS feeds and trackers stay in a settings backup when they stand in the path** (`https://tracker/<key>/announce`) or are short values of the query (`r=`, up to 23 signs): without them a loaded list would not work. The settings page says that keys are left out, so whoever passes a backup on gives these away. Wants a decision: leave them out and say so after loading, as for extensions, or ask when the backup is made.
-- **A file from TorBox can be put together of two:** only when TorBox tells no MD5 and the file on its server is replaced by another of the very same size while it loads. Several servers of one file can tell different `ETag`s, and the PC app is not shown that header at all, so it cannot be told apart safely (`client/lib/rangeDownload.js`).
-- **What the log and a backup cannot tell from a word:** a short key as the only part of an address (`https://server/<10 signs>`), a key as the name of a server, and in a backup a short key of small letters and few digits in an extension's field that says nothing of it. The key of an extension that marks its field with `secret: true` is always left out, and one that the settings hold is cut out of the log word for word.
-- **Old encodings that are still read wrong:** Greek, Arabic, Hebrew, Thai, KOI8-R, Big5, EUC-JP, and Czech, Slovak and Hungarian saved as ISO-8859-2; also very short files (up to about three lines) in the ones that are recognised.
+- **A file from TorBox without an MD5 is checked by samples only:** when it came in parts, eight places of 64 KB are held against what the server has then, and it is loaded once more if they differ (`client/lib/torbox.js`). Two files of the same size that are alike at all eight would still pass, and so would a file whose MD5 at TorBox is known to be wrong. Tried with a stand-in server, never with the real TorBox.
+- **What the log and a backup cannot tell from a word:** in the log about one in twenty random keys of 10 signs as a part of an address or the name of a server, one in ten of small letters and digits, mostly those with their digits at one end (`abcdefgh12`), and a short one of letters alone. In a backup about one in a hundred of 16 signs and about every third of 10, in an extension's field that says nothing of it. The key of an extension that marks its field with `secret: true` is always left out, and one that the settings hold is cut out of the log word for word.
+- **Old encodings that are still read wrong:** Thai, Big5 and EUC-JP; Greek and KOI8-R written in capitals only; also very short files (up to about three lines) in the ones that are recognised.
 - **The debug APK hardly fits on that TV:** 242 MB with the libraries of four processors; an install over it fails with less than about 700 MB free. With only `lib/armeabi-v7a` it is 62 MB. `scripts/android-deploy.mjs` could build it for the processor of the device.
 
 ---
