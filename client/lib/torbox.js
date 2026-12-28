@@ -18,6 +18,9 @@ export const TORBOX_ITEM_CACHE_TTL_MS = 10 * 60 * 1000
 export const TORBOX_DEFAULT_TIMEOUT_MS = 20_000
 export const TORBOX_DOWNLOAD_STREAMS = 8
 const TORBOX_MIN_PARALLEL_BYTES = 16 * 1024 * 1024
+/** At so many places, and so much at each, a file without a sum is held against what the server has. */
+const SAMPLES = 8
+const SAMPLE_BYTES = 64 * 1024
 
 const PLAN_LABELS = {
   0: 'Free',
@@ -547,6 +550,38 @@ export class TorBoxClient {
     }
   }
 
+  /**
+   * Whether the server sends the same at a few places all over the file as lies on the disk. When it went over to another file while this one
+   * was loaded, the first bytes of the parts are of the old one. A server that does not answer that says nothing against the file.
+   * @param {string} path @param {string} url @param {AbortSignal} [signal]
+   */
+  async #isStillTheSame (path, url, signal) {
+    const file = await open(path, 'r')
+    try {
+      const { size } = await file.stat()
+      if (!size) return true
+      const length = Math.min(SAMPLE_BYTES, size)
+      const places = [...new Set(Array.from({ length: SAMPLES }, (_, i) => Math.min(Math.ceil(size / SAMPLES) * i, size - length)))]
+      const answers = await Promise.all(places.map(async (from) => {
+        const limit = withTimeoutSignal(this.patience.headMs ?? 10_000, signal)
+        try {
+          const res = await this.fetchImpl(url, { headers: { Range: `bytes=${from}-${from + length - 1}` }, signal: limit.signal })
+          if (res.status !== 206) { res.body?.cancel().catch(() => {}); return true }
+          const now = Buffer.from(await res.arrayBuffer())
+          const [, first] = /^bytes (\d+)-/.exec(res.headers.get('content-range') || '') || []
+          if (now.length !== length || (first && Number(first) !== from)) return true
+          const here = Buffer.alloc(length)
+          await file.read(here, 0, length, from)
+          return here.equals(now)
+        } catch { return true } finally { limit.cleanup() }
+      }))
+      signal?.throwIfAborted()
+      return !answers.includes(false)
+    } finally {
+      await file.close()
+    }
+  }
+
   async #writeFile ({ getUrl, destPath, totalSize, md5, streams, signal, onProgress }) {
     let url = await getUrl(false)
     if (!url) throw new Error('Could not obtain TorBox download URL')
@@ -597,11 +632,17 @@ export class TorBoxClient {
     try {
       // One left from an earlier time can be a second name of a finished film (see publishWithoutReplacing): never written into.
       await onceFree(() => unlink(partPath)).catch((err) => { if (err?.code !== 'ENOENT') throw err })
+      let isInPieces = false // an answer with all of the file always starts it again, so only parts can be of two files
       const load = async (flags) => {
+        isInPieces = false
         const fh = await onceFree(() => open(partPath, flags))
         try {
           await downloadRanges({
-            fetchImpl: this.fetchImpl,
+            fetchImpl: async (...asked) => {
+              const res = await this.fetchImpl(...asked)
+              if (res.status === 206) isInPieces = true
+              return res
+            },
             url,
             getNewUrl: async () => {
               const fresh = await getUrl(true)
@@ -650,6 +691,11 @@ export class TorBoxClient {
           this.#wrongSums.add(told)
           this.#wrongInRow++
         }
+      } else if (!/^[\da-f]{32}$/.test(told) && isInPieces && !await this.#isStillTheSame(partPath, url, signal)) {
+        // Without a sum, what came in parts is held against what the server has now.
+        downloaded = 0
+        await load('w')
+        if (isInPieces && !await this.#isStillTheSame(partPath, url, signal)) throw new Error('The server sent another file')
       }
       await publish(partPath, destPath)
       toldSize = downloaded

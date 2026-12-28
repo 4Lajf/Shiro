@@ -263,7 +263,7 @@ assert.equal(extractInfoHashFromText('magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAA
         const range = init?.headers?.Range
         const m = /^bytes=(\d+)-(\d+)$/.exec(String(range || ''))
         if (m) {
-          rangeReqs++
+          if (Number(m[2]) - Number(m[1]) >= 1024 * 1024) rangeReqs++ // not the few looks at it once it is there
           const s = Number(m[1])
           const e = Math.min(big.length - 1, Number(m[2]))
           const slice = big.subarray(s, e + 1)
@@ -465,6 +465,39 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
             answer = (req, res) => { res.writeHead(200, req.method === 'HEAD' ? { 'content-length': whole.length, 'accept-ranges': 'bytes' } : {}); res.end(req.method === 'HEAD' ? '' : whole) }
             await other.downloadFileToDisk({ getUrl: async () => url, destPath: join(dir, name), totalSize: listed, md5: 'f'.repeat(32), streams: 8 })
             assert.ok(readFileSync(join(dir, name)).equals(whole), name)
+          }
+          // Without a sum the server's own bytes tell: replaced for good on the way, it is loaded once more and is the new one.
+          asked = 0
+          answer = serve((n) => (n < 4 ? data : another))
+          await load('swapped-without-sum')
+          assert.ok(readFileSync(join(dir, 'swapped-without-sum')).equals(another))
+          // Two servers that each have another one never give a file that is of both.
+          asked = 0
+          answer = serve((n) => (n % 16 < 8 && n % 2 ? another : data)) // of 16 requests 8 are the parts and 8 the looks at them
+          await assert.rejects(load('two-servers'), /another file/)
+          assert.deepEqual([existsSync(join(dir, 'two-servers')), existsSync(join(dir, 'two-servers.shiru-tb.part'))], [false, false])
+          // In one part, which was cut and goes on in the other file.
+          {
+            let gets = 0
+            const one = data.subarray(0, 900_000)
+            const two = Buffer.alloc(one.length, 9)
+            answer = (req, res, range) => {
+              if (req.method === 'HEAD') { res.writeHead(200, { 'content-length': one.length }); return res.end() }
+              const whole = gets++ ? two : one
+              if (!range) return send(res, whole, { cutAt: gets === 1 ? 300_000 : Infinity })
+              send(res, whole.subarray(Number(range[1]), range[2] ? Number(range[2]) + 1 : undefined), { status: 206 })
+            }
+            await get('one-part', { totalSize: one.length, streams: 1 })
+            assert.ok(readFileSync(join(dir, 'one-part')).equals(two))
+          }
+          // The same file all along is loaded once, also when the server does not answer that.
+          for (const isAnswered of [true, false]) {
+            asked = 0
+            let extra = 0
+            const plain = serve(() => data)
+            answer = (req, res, range) => { if (range && asked >= 8) { extra++; if (!isAnswered) { res.writeHead(503); return res.end() } } plain(req, res) }
+            await load(`never-swapped-${isAnswered}`)
+            assert.deepEqual([isWholeAt(`never-swapped-${isAnswered}`), extra], [true, 8])
           }
           asked = 0
           answer = serve((n) => (n === 3 ? another : data))
