@@ -203,10 +203,10 @@ for (const [labels, ...lines] of [
   [['windows-1251', 'koi8-u'], 'Привіт, як справи?', 'Я не знаю, що тут відбувається.', 'Дякую тобі, друже.'],
   [['windows-1251'], 'Здравей, как си?', 'Трябва да тръгваме веднага!', 'ТОВА Е КРАЯТ!'],
   [['windows-1251'], 'Морамо одмах да идемо!', 'Не знам шта се овде дешава.', 'Хвала ти, пријатељу.']
-]) for (const label of labels) for (const make of [srt, ass]) for (let at = 0; at < lines.length; at++) {
+]) for (const label of labels) for (const make of [srt, ass]) for (let at = 0, signs = new TextDecoder(label).decode(Uint8Array.from({ length: 256 }, (_, code) => code)); at < lines.length; at++) {
   const text = [lines[at], lines[(at + 1) % lines.length]].map(make).join('\r\n')
   // What an encoding lacks (a few signs of Arabic in ISO-8859-6) is left out of the text first.
-  const written = [...text].filter((ch) => { try { return encode(ch, label).length === 1 } catch { return false } }).join('')
+  const written = [...text].filter((ch) => signs.includes(ch)).join('')
   assert.equal(decodeSubtitleBytes(encode(written, label)), written, `${label}: ${lines[at]}`)
 }
 
