@@ -149,7 +149,7 @@ const resting = (el) => css(el) === '.t{display:contents}'
   pass(200)
   assert.equal(runs.length, 1)
   assert.deepEqual(last().keyframes.map((k) => k.transform), ['translate3d(0px, 0, 0)', 'translate3d(-104px, 0, 0)', 'translate3d(-104px, 0, 0)', 'translate3d(0px, 0, 0)'])
-  assert.ok(last().keyframes.every((k) => Object.keys(k).sort().join() === 'offset,transform'), 'only transform is animated')
+  assert.ok(last().keyframes.every((k) => Object.keys(k).sort().join() === 'easing,offset,transform'), 'only transform is animated')
   assert.match(css(el), /text-overflow:clip/)
   assert.match(css(el), /height:24px/)
   assert.equal(isOverflowing(Object.assign(el, { scrollWidth: 200 })), true, 'its tooltip still knows that it is cut')
@@ -174,7 +174,8 @@ const resting = (el) => css(el) === '.t{display:contents}'
   const el = text({ tall: 96, high: 48, style: two })
   const action = cutText(el)
   show(el); pass(1600)
-  assert.equal(last().keyframes[1].transform, 'translate3d(0, -48px, 0)')
+  // One whole line, a rest to read, the next one; the end rests and it goes back at once.
+  assert.deepEqual(last().keyframes.map((k) => k.transform), [0, -24, -24, -48, -48, 0].map((y) => `translate3d(0, ${y}px, 0)`).map((t) => t.replace('-0px', '0px')))
   assert.match(css(el), /height:48px!important;display:block!important;-webkit-line-clamp:none!important/)
   action.destroy()
   const one = text({ wide: 260, tall: 48, style: { whiteSpace: 'normal' } })

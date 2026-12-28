@@ -19,8 +19,9 @@ import { movingText } from './hoverTip.js'
 export const WAIT_MS = 1500
 /** One line moves this many times its own letter height each second, so short and long texts read at one speed. */
 const EM_PER_SECOND = 2.6
-/** Several lines move up at this pace. */
+/** Several lines: one more line each time this has passed, and how long its move takes. */
 const MS_PER_LINE = 1700
+const LINE_MOVE_MS = 450
 const BACK_FASTER = 2.5
 const SCROLL_QUIET_MS = 300
 /** How often a moving text is checked for a dialog, menu or player that came over it. */
@@ -48,27 +49,35 @@ export function cutKind (host, style) {
 }
 
 /**
- * One cycle: to the end, a rest there, and back.
+ * One cycle: to the end, a rest there, and back. One line glides; several lines go up one whole line at a time, so the lines are
+ * whole nearly all the time (a steady slide showed halves of two lines).
  * @param {'line' | 'lines'} kind
  * @param {number} distance in pixels
  * @param {any} style the element's computed style
  */
 export function cutCycle (kind, distance, style) {
   const size = px(style.fontSize) || 16
-  const there = kind === 'line'
-    ? distance / (size * EM_PER_SECOND) * 1000
-    : distance / (px(style.lineHeight) || size * 1.2) * MS_PER_LINE
-  const back = there / BACK_FASTER
-  const duration = there + WAIT_MS + back
   const at = (shift) => kind === 'line' ? `translate3d(${-shift}px, 0, 0)` : `translate3d(0, ${-shift}px, 0)`
+  /** @type {Array<{ time: number, shift: number, easing?: string }>} */
+  const stops = [{ time: 0, shift: 0 }]
+  let time = 0
+  if (kind === 'line') {
+    time = distance / (size * EM_PER_SECOND) * 1000
+    stops.push({ time, shift: distance })
+  } else {
+    const steps = Math.max(1, Math.round(distance / (px(style.lineHeight) || size * 1.2)))
+    for (let step = 1; step <= steps; step++) {
+      stops[stops.length - 1].easing = 'ease-in-out'
+      time += LINE_MOVE_MS
+      stops.push({ time, shift: distance * step / steps })
+      if (step < steps) stops.push({ time: time += MS_PER_LINE - LINE_MOVE_MS, shift: distance * step / steps })
+    }
+  }
+  const back = kind === 'line' ? time / BACK_FASTER : LINE_MOVE_MS
+  stops.push({ time: time += WAIT_MS, shift: distance, easing: 'ease-in-out' }, { time: time += back, shift: 0 })
   return {
-    duration,
-    keyframes: [
-      { transform: at(0), offset: 0 },
-      { transform: at(distance), offset: there / duration },
-      { transform: at(distance), offset: (there + WAIT_MS) / duration },
-      { transform: at(0), offset: 1 }
-    ]
+    duration: time,
+    keyframes: stops.map((stop) => ({ transform: at(stop.shift), offset: stop.time / time, easing: stop.easing || 'linear' }))
   }
 }
 

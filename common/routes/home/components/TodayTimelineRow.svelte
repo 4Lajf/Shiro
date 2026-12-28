@@ -423,7 +423,7 @@
                   class:pointer={!!onNextDay}
                   aria-hidden='true'
                   use:click={() => onNextDay?.()}
-                  use:cutText
+                  use:cutText={'.small-card-ct'}
                 >
                   {emptyTodayTitle}
                 </div>

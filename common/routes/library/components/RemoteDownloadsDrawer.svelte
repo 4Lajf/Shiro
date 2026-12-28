@@ -442,7 +442,7 @@
                       <div class='remote-row remote-dl-row'>
                         <div class='remote-row-info mw-0 flex-1'>
                           <div class='remote-dl-top'>
-                            <span class='remote-row-name text-truncate flex-1' use:cutText>Saving: {qInfo.title}</span>
+                            <span class='remote-row-name text-truncate flex-1' use:cutText={'.remote-dl-row'}>Saving: {qInfo.title}</span>
                             {#if qInfo.epLabel}
                               <span class='remote-row-ep flex-shrink-0'>{qInfo.epLabel}</span>
                             {/if}
@@ -480,7 +480,7 @@
                       <div class='remote-row remote-dl-row'>
                         <div class='remote-row-info mw-0 flex-1'>
                           <div class='remote-dl-top'>
-                            <span class='remote-row-name text-truncate flex-1' use:cutText>{dlInfo.title}</span>
+                            <span class='remote-row-name text-truncate flex-1' use:cutText={'.remote-dl-row'}>{dlInfo.title}</span>
                             {#if dlInfo.epLabel}
                               <span class='remote-row-ep flex-shrink-0'>{dlInfo.epLabel}</span>
                             {/if}

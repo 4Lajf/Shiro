@@ -626,7 +626,7 @@
         class:episode-title-empty={!episodeTitle}
         title={episodeTitle || undefined}
         data-tip-overflow
-        use:cutText
+        use:cutText={'.small-card-ct'}
       >
         {episodeTitle || '\u00a0'}
       </div>
@@ -766,14 +766,14 @@
                   {:else}
                     <!-- The group only when the file name doesn't already start with it (owner 2026-11-09: "Do not duplicate information"). -->
                     {#if grabEvent.group && !String(grabEvent.title || '').toLowerCase().includes(`[${String(grabEvent.group).toLowerCase()}]`)}
-                      <div class="grab-hover-meta" use:cutText>{grabEvent.group}</div>
+                      <div class="grab-hover-meta" use:cutText={'.small-card-ct'}>{grabEvent.group}</div>
                     {/if}
                   {/if}
                   {#if grabEvent.title}
-                    <div class="grab-hover-file" use:cutText>{grabEvent.title}</div>
+                    <div class="grab-hover-file" use:cutText={'.small-card-ct'}>{grabEvent.title}</div>
                   {/if}
                   {#if grabReason?.detailMessage && showFailActions}
-                    <div class="grab-hover-meta" use:cutText>{grabReason.detailMessage}</div>
+                    <div class="grab-hover-meta" use:cutText={'.small-card-ct'}>{grabReason.detailMessage}</div>
                   {/if}
                   {#if privateNote && !(grabReason?.code === 'private_tracker_only' && showFailActions)}
                     <div class="grab-hover-private">
@@ -893,7 +893,7 @@
       on:mousedown={handlePosterMouseDown}
       on:auxclick={handlePosterAuxClick}
       on:keydown={openFromKey}
-      use:cutText
+      use:cutText={'.small-card-ct'}
     >
       {anilistClient.title(media)}
     </div>
@@ -908,7 +908,7 @@
           {:else}
             <Monitor class="handoff-dev-icon flex-shrink-0" size="1.55rem" />
           {/if}
-          <span class="line-height-1 text-truncate" use:cutText>{handoff.deviceName}</span>
+          <span class="line-height-1 text-truncate" use:cutText={'.small-card-ct'}>{handoff.deviceName}</span>
         </div>
         <div class="d-flex align-items-center text-nowrap text-right flex-shrink-0 handoff-state">
           <span class="line-height-1">{handoff.paused ? 'Paused' : 'Playing'}</span>
