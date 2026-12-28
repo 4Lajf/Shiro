@@ -639,7 +639,7 @@
           title={anilistClient.title(currentStatic)}
           data-tip-overflow
           data-shiru-tip-place='top'
-          use:cutText={'.hero-content'}
+          use:cutText={'.hero-stagecol'}
         >
           {anilistClient.title(currentStatic)}
         </h1>

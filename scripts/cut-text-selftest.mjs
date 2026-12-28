@@ -311,6 +311,11 @@ const resting = (el) => css(el) === '.t{display:contents}'
   assert.equal(run.playState, 'idle', 'the card that lost the focus rests')
   pass(1600)
   assert.equal(last().keyframes[1].transform, 'translate3d(-120px, 0, 0)')
+  const next = text({ wide: 340, into: row })
+  onTv(next, '.row')
+  for (const seen of [...sizes().on]) sizes().call([{ target: seen }])
+  pass(1600)
+  assert.equal(last().keyframes[1].transform, 'translate3d(-140px, 0, 0)', 'a text that arrives in the focused row moves too')
 }
 
 Object.assign(globalThis, real)

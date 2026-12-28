@@ -330,12 +330,14 @@ function createMover () {
       plan()
     }, { threshold: [0, 0.98] })
 
+  const inFocus = (text, focus) => focus.contains(text.host) || text.host.contains(focus) || !!(text.row && text.host.closest(text.row)?.contains(focus))
+
   function followFocus () {
     const focus = document.activeElement
     const near = []
     if (focus && focus !== document.body) {
       for (const text of texts.values()) {
-        if (focus.contains(text.host) || text.host.contains(focus) || (text.row && text.host.closest(text.row)?.contains(focus))) near.push(text)
+        if (inFocus(text, focus)) near.push(text)
       }
     }
     const next = new Set(near.length > TV_CARD_TEXTS ? [] : near)
@@ -365,7 +367,8 @@ function createMover () {
     add (host, row) {
       texts.set(host, { host, row, kind: '', due: Infinity, size: [0, 0], run: null, box: null, sheet: null, distance: 0 })
       if (seen) seen.observe(host)
-      else if (document.activeElement?.contains(host)) followFocus()
+      // A text that arrives beside the focus, such as the banner's next show.
+      else if (document.activeElement && inFocus(texts.get(host), document.activeElement)) followFocus()
     },
     forget
   }
