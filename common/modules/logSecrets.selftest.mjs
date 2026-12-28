@@ -80,6 +80,28 @@ ok('ordinary lines are left exactly as they are', () => {
   for (const value of [null, undefined, 42, { access_token: 'x' }]) assert.equal(hideTokens(value), value, 'what is not a text is handed back')
 })
 
+ok('a key as the name of a server, or as a short part of an address, is hidden, and names of servers, words and titles stay', () => {
+  const shows = (alphabet, length, line) => {
+    let seen = 0
+    for (let i = 0; i < 1000; i++) {
+      const hash = createHash('sha256').update(`${length} ${i}`).digest()
+      const made = Array.from({ length }, (_, at) => alphabet[hash[at] % alphabet.length]).join('')
+      if (hideTokens(line(made)).includes(made)) seen++
+    }
+    return seen
+  }
+  const small = 'abcdefghijklmnopqrstuvwxyz0123456789'
+  const all = `${small}ABCDEFGHIJKLMNOPQRSTUVWXYZ`
+  const server = [(key) => `GET https://${key}.tunnel.example/x failed`, (key) => encodeURIComponent(`https://${key}.tunnel.example/x`), (key) => `https:\\/\\/a.${key}.example:8443\\/x`, (key) => `getaddrinfo ENOTFOUND ${key}.tunnel.example`, (key) => `{ hostname: '${key}.tunnel.example' }`]
+  for (const line of server) assert.ok(shows(small, 24, line) <= 2 && shows(small, 16, line) <= 30, line('KEY'))
+  // Of the short ones some are made like a word with a number, and nothing tells them from one.
+  for (const line of [(key) => `at https://server.example/${key}`, (key) => `https://server.example/${key}/rss: 404`, (key) => `https://server.example/${key}.`, (key) => `GET /${key} 404`]) assert.ok(shows(all, 10, line) <= 80 && shows(all, 16, line) <= 10, line('KEY'))
+  for (const line of [
+    'https://release-index.someone.workers.dev/health', 'https://store-012.wnam.tb-cdn.io/dld', 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx154587-qQTzQnEJJ3oB.jpg', 'getaddrinfo ENOTFOUND graphql.anilist.co',
+    'connect ECONNREFUSED 192.168.1.17:8789', 'https://a.example/api/getUserInfo', 'https://a.example/title/tt12345678', 'https://a.example/dr-stone-s3p2/episode-12', 'https://github.com/someone/shiru/commit/3cee3854', 'https://a.example/anime2026/Season2Part1'
+  ]) assert.equal(hideTokens(line), line)
+})
+
 ok('a long run of the same letters in an address takes no time', () => {
   const from = performance.now()
   for (const run of ['X', 'Is', 'Ok', 'Ab', 'Abc', 'aB', 'x9', 'Abc1', 'S01E02', '-', 'X-', 'a.', 'X.']) for (const end of ['b', 'bb', '1b', '!', '_9x']) for (const line of [(text) => `https://a.example/${text}`, (text) => `https://${text}.example/x`, (text) => `getaddrinfo ENOTFOUND ${text}`]) hideTokens(line(run.repeat(2000) + end))
@@ -413,28 +435,6 @@ ok('a list of several hundred private trackers and feeds is known whole', () => 
   rememberPrivate(keys)
   const text = keys.join(' | ')
   assert.equal(/own\d+key/.test(hideTokens(text)), false)
-})
-
-ok('a key as the name of a server, or as a short part of an address, is hidden, and names of servers, words and titles stay', () => {
-  const shows = (alphabet, length, line) => {
-    let seen = 0
-    for (let i = 0; i < 1000; i++) {
-      const hash = createHash('sha256').update(`${length} ${i}`).digest()
-      const made = Array.from({ length }, (_, at) => alphabet[hash[at] % alphabet.length]).join('')
-      if (hideTokens(line(made)).includes(made)) seen++
-    }
-    return seen
-  }
-  const small = 'abcdefghijklmnopqrstuvwxyz0123456789'
-  const all = `${small}ABCDEFGHIJKLMNOPQRSTUVWXYZ`
-  const server = [(key) => `GET https://${key}.tunnel.example/x failed`, (key) => encodeURIComponent(`https://${key}.tunnel.example/x`), (key) => `https:\\/\\/a.${key}.example:8443\\/x`, (key) => `getaddrinfo ENOTFOUND ${key}.tunnel.example`, (key) => `{ hostname: '${key}.tunnel.example' }`]
-  for (const line of server) assert.ok(shows(small, 24, line) <= 2 && shows(small, 16, line) <= 30, line('KEY'))
-  // Of the short ones some are made like a word with a number, and nothing tells them from one.
-  for (const line of [(key) => `at https://server.example/${key}`, (key) => `https://server.example/${key}/rss: 404`, (key) => `https://server.example/${key}.`, (key) => `GET /${key} 404`]) assert.ok(shows(all, 10, line) <= 80 && shows(all, 16, line) <= 10, line('KEY'))
-  for (const line of [
-    'https://release-index.someone.workers.dev/health', 'https://store-012.wnam.tb-cdn.io/dld', 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx154587-qQTzQnEJJ3oB.jpg', 'getaddrinfo ENOTFOUND graphql.anilist.co',
-    'connect ECONNREFUSED 192.168.1.17:8789', 'https://a.example/api/getUserInfo', 'https://a.example/title/tt12345678', 'https://a.example/dr-stone-s3p2/episode-12', 'https://github.com/someone/shiru/commit/3cee3854', 'https://a.example/anime2026/Season2Part1'
-  ]) assert.equal(hideTokens(line), line)
 })
 
 ok('a pairing code or PIN is hidden however it stands beside its name', () => {
