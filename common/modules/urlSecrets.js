@@ -214,8 +214,31 @@ function isShortKey (value) {
   return turns >= (/[a-z]/.test(rest) && /[A-Z]/.test(rest) ? 3 : 4)
 }
 
+// Names in small and large letters: "getURLs", "ReleaseMatcher", "iPhone".
+const CAMEL = /^[a-z]*(?:[A-Z][a-z]{2,}|(?:Is|Of|In|On|By|To|Id|Up|No|Tv|At|Ok|Ep)(?![a-z])|[A-Z]{1,6}(?![a-z]{2})s?)*$/
+/**
+ * Whether a part of an address with 8 signs or more is random: it changes between letters, digits and capitals where no word or number of
+ * a release does. For the log only, which loses little by one too many ("dQw4w9WgXcQ"); a backup goes by keysInValue. A key of small
+ * letters with its digits at one end ("abcdefgh12") cannot be told from a word.
+ * @param {string} part
+ */
+export function isRandomPart (part) {
+  const text = part.replace(/S\d{1,2}E\d{1,4}(?![A-Za-z\d])/g, '') // "SousouNoFrierenS02E05"
+  if (text.length < 8 || /^[\da-f]{40}$/i.test(text)) return false // 40 hex digits are a torrent's public id
+  const isRandom = (run) => (/\d/.test(run)
+    ? /[a-z]/i.test(run) && !isMadeOfWords(run) && !/^(?:[A-Z][a-z]{2,}\d{0,4})+$/.test(run) && // "Season2Part1"
+      (run.match(/[a-z](?=[A-Z\d])|[A-Z](?=\d)|\d(?=[A-Za-z])/g) || []).length >= 2
+    : !CAMEL.test(run))
+  const runs = text.split(/[-_]+/)
+  if (runs.length === 1) return isRandom(text)
+  // Words of a title stand between dashes as well ("dr-stone-s3p2"), so there a longer run or capitals and digits all along are needed.
+  return runs.some((run) => run.length >= 8 && isRandom(run)) || (/[A-Z]/.test(text) && /[a-z]/.test(text) && /\d/.test(text) && runs.filter((run) => run.length > 2 && isRandom(run)).length > 0)
+}
+
 /** What of a value in an extension's field is a key by its looks: the one list for a backup, a report and the log. @param {string} value */
-export const keysInValue = (value) => [...keysByLooks(value), ...(isShortKey(value.trim()) ? [value.trim()] : [])]
+export const keysInValue = (value) => [...new Set([...keysByLooks(value), ...longRandom(value), ...(isShortKey(value.trim()) ? [value.trim()] : [])])]
+// Random ones with a digit that change too seldom for keysByLooks, or spell something of a release by chance ("hxs2ZcppwfivIUBJ").
+const longRandom = (value) => value.replace(/https?:\/\/[^\s"'<>#,;|]+/gi, ' ').split(/[^\w-]+/).filter((text) => text.length >= 16 && /\d/.test(text) && isRandomPart(text.replace(/\d{3,4}p(?![A-Za-z\d])/g, '')))
 
 /** The name of a server without the part of it that is a key. @param {string} host */
 export const shownHost = (host) => host.split('.').map((part) => (keysByLooks(part).length ? '(hidden)' : part)).join('.')

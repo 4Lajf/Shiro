@@ -7,7 +7,7 @@
  * version already wrote. Passwords and keys kept in the settings are handled by settingsSecrets.js. Pure.
  */
 import { HIDDEN, RULES, SECRET_NAME } from './logRules.js'
-import { PUBLIC_HOSTS, shownExtension, hideUrlPathKeys, hideQueryKeys, hideSignIn, isPrivateAddress, isIndexAddress, shownAddress, SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG, isMadeOfWords, looksLikeKey } from './urlSecrets.js'
+import { PUBLIC_HOSTS, shownExtension, hideUrlPathKeys, hideQueryKeys, hideSignIn, isPrivateAddress, isIndexAddress, shownAddress, SECRET_WORD, SECRET_WHOLE_WORD, SECRET_IN_LOG, isMadeOfWords, looksLikeKey, keysByLooks, isRandomPart } from './urlSecrets.js'
 
 /**
  * What a log line may say about a token: whether one is there and how long it is. Never any part of it.
@@ -28,15 +28,21 @@ const HEX_RULE = [/(?<=https?:(?:\\?\/){2}[^\s"'`<>]{1,300}\/)[\da-f]{16,}(?=\\?
 // Shorter keys than an address of the settings is searched for, where it is only the log that loses by it: in the path, in the query under
 // a name of its own, in a request without its server, and what a stream is sent to.
 const isShortKey = (text) => !/^[\da-f]{40}$/i.test(text) && looksLikeKey(text)
-const hideShort = (all, before, key) => (isShortKey(key) ? before + HIDDEN : all)
+const hideShort = (all, before, key) => (key.length >= 16 && isShortKey(key) ? before + HIDDEN : all)
+const hidePart = (all, before, key) => ((key.length >= 16 && isShortKey(key)) || isRandomPart(key) || keysByLooks(key.replace(/S\d{1,2}E\d{1,4}$/, '')).length ? before + HIDDEN : all)
 const IN_ADDRESS = /(?:https?|wss?|udp):(?:\\{0,16}\/){2}[^\s"'<>`]+/gi
-const SHORT_PART = /(?<![:/\\]\\{0,16})(\/)([A-Za-z0-9_-]{16,19})(?![\w.%-])/g
+const SHORT_PART = /(?<![:/\\]\\{0,16})(\/)([A-Za-z0-9_-]{8,})(?![\w%-]|\.\w)/g
 const SHORT_VALUE = /([?&](?!(?:q|s|query|search|term|title|name|keywords?|filter)=)[\w.-]{1,64}=)([A-Za-z0-9_-]{16,23})(?![\w-])/gi
 const REQUEST_LINE = /(\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)[^\S\r\n]{1,8})(\/[^\s"'`<>]+)/g
+// The server of an address, also of an encoded one, and one that is named without an address when it cannot be found or reached.
+const SERVER_NAME = /((?:https?|wss?|udp)(?::|%(?:25)*3A)(?:\\{0,16}\/|%(?:25)*2F){2}(?:[^\s/@"'`<>\\]{0,300}@)?|(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|altnames: Host:|(?<![\w-])host(?:name)?["'`]?\s{0,4}[:=])\s{0,4}["'`]?)([\w-]{1,63}(?:\.[\w-]{1,63})+)/gi
+const HAS_SERVER_NAME = /\b(?:ENOTFOUND|EAI_AGAIN|ECONN|ETIMEDOUT|EHOSTUNREACH|host)/i
+const hideServerKeys = (all, before, host) => (PUBLIC_HOSTS.test(host) ? all : before + host.split('.').map((part) => (isRandomPart(part) || keysByLooks(part).length ? HIDDEN : part)).join('.'))
 const STREAM_KEY = /(\brtmps?:\/\/[^\s/"'`<>]+\/)[^\s"'`<>]+/gi
 const hideShortKeys = (text) => text
-  .replace(IN_ADDRESS, (address) => (/^https?:\/\/s\d\.anilist\.co\//i.test(address) ? address : address.replace(SHORT_PART, hideShort).replace(SHORT_VALUE, hideShort)))
-  .replace(REQUEST_LINE, (all, method, path) => method + path.replace(/(\/)([A-Za-z0-9_-]{16,})(?![\w.%-])/g, hideShort))
+  .replace(IN_ADDRESS, (address) => (/^https?:\/\/s\d\.anilist\.co\//i.test(address) ? address : address.replace(SHORT_PART, PUBLIC_HOSTS.test(/\/([^/?#\\]+)/.exec(address)?.[1] || '') ? hideShort : hidePart).replace(SHORT_VALUE, hideShort)))
+  .replace(SERVER_NAME, hideServerKeys)
+  .replace(REQUEST_LINE, (all, method, path) => method + path.replace(SHORT_PART, hidePart))
   .replace(STREAM_KEY, `$1${HIDDEN}`)
 
 // A field named like a secret, up to the quote or bracket that opens its value: in JSON, in JSON inside JSON (backslashes before its
@@ -219,7 +225,7 @@ function hideInEntry (text) {
   }
   if (hasName) for (const { find, put, needed } of RULES) if (!needed || needed.test(text)) out = out.replace(find, /** @type {any} */ (put))
   if (hasAddress) out = hideUrlPathKeys(hideQueryKeys(out.replace(...HEX_RULE), HIDDEN), HIDDEN)
-  return hasAddress || HAS_REQUEST.test(text) ? hideShortKeys(out) : out
+  return hasAddress || HAS_REQUEST.test(text) || HAS_SERVER_NAME.test(text) ? hideShortKeys(out) : out
 }
 
 /**

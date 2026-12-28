@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { DEFAULT_SEASONAL } from './seasonal/defaults.js'
 import { privateField } from './privateField.js'
@@ -404,7 +405,7 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   rememberPrivate(privateTexts({ extensionsNew: { 'https://priv.example/abc1234/index.json/finder': { settings: { apiKey: 'k9X2mP7q/kLmNoPqRs+1', indexUrl: 'https://idx.example/short9/api' } } } }))
   for (const line of ['rejected k9X2mP7q/kLmNoPqRs+1 from', JSON.stringify('k9X2mP7q/kLmNoPqRs+1').replace('/', '\\/'), encodeURIComponent('k9X2mP7q/kLmNoPqRs+1'), 'GET https://priv.example/abc1234/finder.js 500', 'at=https%3a%2f%2fidx.example%2fshort9%2fapi%2fx']) assert.equal(/k9X2|kLmN|abc1234|short9/.test(hideTokens(line)), false, hideTokens(line))
   assert.equal(hideTokens('GET https://priv.example/abc1234/finder.js 500'), 'GET https://priv.example/(hidden)/finder.js 500')
-  assert.equal(hideTokens('abc1234 and https://other.example/abc1234x'), 'abc1234 and https://other.example/abc1234x')
+  assert.equal(hideTokens('abc1234 and https://other.example/abc12345'), 'abc1234 and https://other.example/abc12345')
   assert.deepEqual(privateAddressTexts(''), [])
   const names = { extensionsNew: { finder: { settings: { user_pass: 'PLAIN-1', rpcPass: 'PLAIN-2', passcode: 'PLAIN-3', pinCode: 'PLAIN-4', bypass: 'kept' } } } }
   for (const shown of [withoutSecrets(names), hideSecrets(names)]) assert.deepEqual([JSON.stringify(shown).includes('PLAIN'), shown.extensionsNew.finder.settings.bypass], [false, 'kept'])
@@ -857,6 +858,17 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   assert.deepEqual(['x7Kq92Lm', 'k9Xp3Lm7Qa', 'ab12cd34ef', 'Q2w9Zk4Tb7Lm'].filter(kept), [])
   const plain = ['HEVC10bit', 'subsplease1', '2026winter', 'Season2Part1', '1h30m20s', 'S01E02v2', 'x265', '1920x1080', 'WEBDL1080p', 'win11x64', 'v1beta2', 'pl', 'SubsPlease', '3232235777', '0x7f000001']
   assert.deepEqual(plain.filter(kept), plain)
+  // Of 16 signs and more nearly none stays, whatever its letters are. (One of letters alone can be a name.)
+  for (const [alphabet, most] of [['abcdefghijklmnopqrstuvwxyz0123456789', 40], ['ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', 30]]) {
+    let left = 0
+    for (let i = 0; i < 2000; i++) {
+      const hash = createHash('sha256').update(`backup ${i}`).digest()
+      if (kept(Array.from({ length: 16 }, (_, at) => alphabet[hash[at] % alphabet.length]).join(''))) left++
+    }
+    assert.ok(left <= most, `${left} of 2000 keys stay in a backup`)
+  }
+  const names = ['SousouNoFrieren1080p', 'Jujutsu Kaisen S02E05', 'one-punch-man-3rd-season-2025', 'https://a.example/anime/frieren-2nd-season', '[SubsPlease] Frieren - 05 (1080p)']
+  assert.deepEqual(names.filter(kept), names)
   // The report does not show it either, and the log knows it word for word, also one of a list.
   for (const value of ['w8Kq92Lm', ['w8Kq92Lm']]) {
     const all = { extensionsNew: { finder: { settings: { note: value } } } }
