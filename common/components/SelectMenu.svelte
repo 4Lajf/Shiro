@@ -8,6 +8,7 @@
   import { popover } from '@/modules/lib/popover.js'
   import { hasNoHover } from '@/modules/lib/noHover.js'
   import { popoverPop } from '@/modules/motion.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** One choice out of a few: a field that opens a menu of the app's own, the chosen one ticked.
    * `variant='field'` matches modal editor fields (Scoring.svelte, 4.2rem tall, inheriting `--field-*`).
@@ -218,7 +219,7 @@
   use:focusWhenShown
   data-dpad-entry={autofocus ? '' : undefined}
 >
-  <span class='menu-value text-truncate'>{displayLabel}</span>
+  <span class='menu-value text-truncate' use:cutText>{displayLabel}</span>
   <span class='menu-chevron d-flex flex-shrink-0' aria-hidden='true'><ChevronDown size={variant === 'control' ? '1.5rem' : '1.7rem'} /></span>
 </button>
 {#if open}
@@ -249,7 +250,7 @@
       {#if filteredOptions.length}
         {#each filteredOptions as option, index (`${option.group || ''}:${String(option.value)}:${index}`)}
           {#if option.group && option.group !== filteredOptions[index - 1]?.group}
-            <div class='menu-group text-truncate' role='presentation'>{option.group}</div>
+            <div class='menu-group text-truncate' role='presentation' use:cutText>{option.group}</div>
           {/if}
           <button
             type='button'
@@ -266,7 +267,7 @@
             on:click={(e) => choose(option, { byPointer: e.detail !== 0 })}
             on:mouseenter={() => { if (!option.disabled) active = index }}
           >
-            <span class='menu-text text-truncate'>{option.label}</span>
+            <span class='menu-text text-truncate' use:cutText>{option.label}</span>
             <span class='menu-check d-flex flex-shrink-0' aria-hidden='true'>
               {#if option.value === value}<Check size='1.5rem' strokeWidth='2.75' />{/if}
             </span>

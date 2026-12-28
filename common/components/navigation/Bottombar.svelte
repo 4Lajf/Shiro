@@ -10,6 +10,7 @@
   import { LogIn, ChevronRight, Tv } from 'lucide-svelte'
   import { onlineTvDevices, tvRemoteOpen } from '@/modules/remoteServer/tvCast.js'
   import { createDragDismiss, dragBackdropOpacity } from '@/modules/lib/dragDismiss.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** @type {import('simple-store-svelte').Writable<string[]>} */
   const drawerItems = writable([])
@@ -112,7 +113,7 @@
           >
             <Tv size='20' class='phone-tv-icon' />
             <span class='phone-tv-label'>TV Remote</span>
-            <span class='phone-tv-badge'>{$onlineTvDevices[0]?.deviceName || 'TV'}</span>
+            <span class='phone-tv-badge' use:cutText>{$onlineTvDevices[0]?.deviceName || 'TV'}</span>
           </button>
         {/if}
         {#each phoneMenuItems as item (item)}

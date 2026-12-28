@@ -39,6 +39,7 @@
 </script>
 
 <script>
+  import { cutText } from '@/modules/lib/cutText.js'
   function close () {
     modal.close(modal.EPISODE_PICKER)
   }
@@ -115,9 +116,9 @@
     <div class='ep-picker-head d-flex align-items-start gap-10'>
       <div class='flex-1 mw-0'>
         <h3 class='mb-0 font-weight-semi-bold text-white font-size-18 line-height-1'>{target.heading || 'Which episode is this?'}</h3>
-        <p class='mb-0 mt-5 text-muted font-size-12 text-truncate' title={target.name} data-tip-overflow>{target.name}</p>
+        <p class='mb-0 mt-5 text-muted font-size-12 text-truncate' title={target.name} data-tip-overflow use:cutText>{target.name}</p>
         {#if media}
-          <p class='mb-0 text-muted font-size-12 text-truncate'>{anilistClient.title(media)}</p>
+          <p class='mb-0 text-muted font-size-12 text-truncate' use:cutText>{anilistClient.title(media)}</p>
         {/if}
       </div>
       <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon ml-auto flex-shrink-0 ep-close-btn' aria-label='Close' use:click={close}>
@@ -155,7 +156,7 @@
         </p>
       {/if}
       {#each choices.extras as extra (extra.mediaId)}
-        <p class='extra-heading mt-15 mb-5 text-muted font-size-12 text-truncate' title={`${extra.format}: ${extra.title}`} data-tip-overflow>{extra.format}: {extra.title}</p>
+        <p class='extra-heading mt-15 mb-5 text-muted font-size-12 text-truncate' title={`${extra.format}: ${extra.title}`} data-tip-overflow use:cutText>{extra.format}: {extra.title}</p>
         <div class='episode-grid'>
           {#each extra.choices as choice (choice.key)}
             <button

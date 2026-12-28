@@ -493,6 +493,7 @@
   import { releaseIndexManifest } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
+  import { cutText } from '@/modules/lib/cutText.js'
   /** @type {Result & { parseObject: AnitomyResult }} */
   export let result
 
@@ -759,12 +760,12 @@
     <div bind:this={menuEl} class='card-menu' class:phone-action-sheet={$phoneLayout} style={!$phoneLayout ? `left: ${menuX}px; top: ${menuY}px;` : ''} role='menu'>
       {#if isRemote}
         <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => play(result))}>
-          <span class='menu-item-text'>Stream from {result.source?.serverLabel || $remoteServerLabel || 'server'}</span>
+          <span class='menu-item-text' use:cutText>Stream from {result.source?.serverLabel || $remoteServerLabel || 'server'}</span>
           <span class='menu-gesture'>default</span>
         </button>
         {#if castToTv && !SUPPORTS.isTV}
           <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => castToTv(result))}>
-            <span class='menu-item-text'>Play on {tvTargetName || 'TV'}</span>
+            <span class='menu-item-text' use:cutText>Play on {tvTargetName || 'TV'}</span>
             <span class='menu-gesture'>TV</span>
           </button>
         {/if}
@@ -777,7 +778,7 @@
         </button>
         {#if castToTv && !SUPPORTS.isTV}
           <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => castToTv(result))}>
-            <span class='menu-item-text'>Play on {tvTargetName || 'TV'}</span>
+            <span class='menu-item-text' use:cutText>Play on {tvTargetName || 'TV'}</span>
             <span class='menu-gesture'>TV</span>
           </button>
         {/if}
@@ -787,7 +788,7 @@
            the menu offers offloading the download there. -->
       {#if hasTorrent && (!SUPPORTS.isTV || $remoteServerCanDownload)}
         <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => queue?.(result, 'torrent'))}>
-          <span class='menu-item-text'>{SUPPORTS.isTV ? `Download on ${$remoteServerLabel}` : 'Download (torrent)'}</span>
+          <span class='menu-item-text' use:cutText>{SUPPORTS.isTV ? `Download on ${$remoteServerLabel}` : 'Download (torrent)'}</span>
           {#if !SUPPORTS.isTV && clickAction === 'download' && defaultRoute === 'torrent'}<span class='menu-gesture'>default</span>{/if}
         </button>
       {/if}
@@ -800,7 +801,7 @@
       {#if hasNzb && postOf(result) && media?.id && Number(episode) > 0}<button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => notThisPost({ post: postOf(result), mediaId: media.id, episode: Number(episode) }))}><span class='menu-item-text'>{NOT_THIS_POST}</span></button>{/if}
       {#if openGroupEpisodes && !result.batch && groupName && groupName !== '–' && (!SUPPORTS.isTV || $remoteServerCanDownload)}
         <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => openGroupEpisodes?.(result, groupName))}>
-          <span class='menu-item-text'>All episodes from {groupName}…</span>
+          <span class='menu-item-text' use:cutText>All episodes from {groupName}…</span>
         </button>
       {/if}
       <div class='menu-sep' />
@@ -821,8 +822,8 @@
   <!-- One line of the "All releases" listing (ReleaseSearch's raw table): the release as its source lists it, no labels, so the
        name is the raw name. Click and right-click do what the card's do. -->
   <div class='raw-row tv-focus-flat' role='row' tabindex='0' class:raw-dead={(result.seeders != null && Number(result.seeders) === 0) || !!blocked} use:click={onCardActivate} on:contextmenu|preventDefault={openMenu} data-held-menu>
-    <span class='raw-cell raw-source'>{result.source?.remote ? result.source.name : (result.source?.managed ? (result.source.offline ? 'Offline' : 'This device') : (releaseHostLabel(result) || '–'))}</span>
-    <span class='raw-cell raw-name'>{result.title || ''}</span>
+    <span class='raw-cell raw-source' use:cutText>{result.source?.remote ? result.source.name : (result.source?.managed ? (result.source.offline ? 'Offline' : 'This device') : (releaseHostLabel(result) || '–'))}</span>
+    <span class='raw-cell raw-name' use:cutText>{result.title || ''}</span>
     <span class='raw-cell raw-num'>{result.size ? fastPrettyBytes(result.size) : '–'}</span>
     <span class='raw-cell raw-num' use:hoverTip={result.dateKnown !== false && result.date && Number.isFinite(new Date(result.date).getTime()) ? since(new Date(result.date)) : undefined}>{result.dateKnown === false ? '–' : rawDate(result.date) || '–'}</span>
     <span class='raw-cell raw-num raw-seed'>{rawCount(result.seeders)}</span>
@@ -901,7 +902,7 @@
         </button>
       {/if}
       <div class='font-size-22 font-weight-bold d-flex align-items-center mw-0 flex-shrink-1 group-name-wrap' class:text-warning-dim={errorType === 'warning'} class:text-danger-dim={errorType === 'error'}>
-        <span class='text-truncate'>
+        <span class='text-truncate' use:cutText>
           {#if type === 'error'}
             {result.source?.name || '–'}
           {:else}
@@ -988,12 +989,12 @@
       class:text-muted={type !== 'error'}
     >
       {#if type === 'error'}
-        <span class='overflow-hidden text-truncate' title={result.title} data-tip-overflow>{result.title}</span>
+        <span class='overflow-hidden text-truncate' title={result.title} data-tip-overflow use:cutText>{result.title}</span>
       {:else if result.served}
-        <span class='overflow-hidden text-truncate'>{result.served.displayName || '–'}</span>
+        <span class='overflow-hidden text-truncate' use:cutText>{result.served.displayName || '–'}</span>
       {:else}
         {#await simplifyFilename({ media, episode }, result.parseObject || {}) then fileName}
-          <span class='overflow-hidden text-truncate'>{fileName}</span>
+          <span class='overflow-hidden text-truncate' use:cutText>{fileName}</span>
         {/await}
       {/if}
     </div>

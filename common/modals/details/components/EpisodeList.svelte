@@ -113,6 +113,7 @@
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import MediaSourceBadge from '@/components/MediaSourceBadge.svelte'
   import { MoreHorizontal, ChevronLeft, ChevronRight, Play, ListVideo, CheckCheck } from 'lucide-svelte'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   export let media
 
@@ -722,7 +723,7 @@
                   </div>
                   <div class='ep-body'>
                     <div class='ep-head'>
-                      <div class='ep-title'>
+                      <div class='ep-title' use:cutText>
                         {#if media?.episodes !== 1 && (!resolvedTitle || !new RegExp(`(?<![\\d.])${episode}(?![\\d.])`).test(resolvedTitle))}<span class='ep-inline-num'>{episode}.</span> {/if}{resolvedTitle || `Episode ${episode}`}
                       </div>
                       {#if hasFiller}
@@ -820,7 +821,7 @@
                   {/if}
                   <div class='h-full w-full px-20 pt-15 d-flex flex-column mw-0'>
                     <div class='w-full d-flex flex-row mb-15'>
-                      <div class='text-white font-weight-bold font-size-16 overflow-hidden title'>
+                      <div class='text-white font-weight-bold font-size-16 overflow-hidden title' use:cutText>
                         {#if resolvedTitle && !new RegExp(`(?<![\\d.])${episode}(?![\\d.])`).test(resolvedTitle) && media?.episodes !== 1}<span class='ep-num'>{episode}.</span> {/if}{resolvedTitle || 'Episode ' + episode}
                       </div>
                       {#if length}

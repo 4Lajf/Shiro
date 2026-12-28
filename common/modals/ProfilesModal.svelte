@@ -112,6 +112,7 @@
   }
 </script>
 <script>
+  import { cutText } from '@/modules/lib/cutText.js'
   /**
    * Inline UI Kit seam (R339): renders the real Profiles / Sign-in modal full-stage with fixture accounts/warning and zero
    * OAuth launches or profile writes. The app leaves `kit` unset.
@@ -289,7 +290,7 @@
               <SmartImage class='h-100 w-100 rounded-circle' images={[viewer?.avatar?.large, viewer?.avatar?.medium, viewer?.picture, `./${getAvatar(viewer?.id)}`]} />
               <img class='tv-auth-badge rounded-circle' src={isAniProfile(entry.profile) ? './anilist_icon.png' : './myanimelist_icon.png'} alt='' />
             </div>
-            <div class='font-size-16 font-weight-bold text-truncate mw-150'>{viewer?.name || 'Profile'}</div>
+            <div class='font-size-16 font-weight-bold text-truncate mw-150' use:cutText>{viewer?.name || 'Profile'}</div>
             {#if entry.active}
               <span class='font-size-12 text-muted mt-2'>Current</span>
             {/if}

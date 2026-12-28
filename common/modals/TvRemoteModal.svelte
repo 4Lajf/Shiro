@@ -24,6 +24,7 @@
   } from '@/modules/remoteServer/tvCast.js'
   import OnlineSubtitleSearch from '@/components/OnlineSubtitleSearch.svelte'
   import { scrimFade, modalPop } from '@/modules/motion.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   let busy = false
   let refreshing = false
@@ -336,7 +337,7 @@
       <header class='rm-head'>
         <div class='rm-tv' aria-live='polite'>
           <span class='rm-led' data-state={connected ? 'on' : 'off'} aria-hidden='true' />
-          <span class='rm-tv-name'>{selectedTv?.deviceName || 'No TV connected'}</span>
+          <span class='rm-tv-name' use:cutText>{selectedTv?.deviceName || 'No TV connected'}</span>
         </div>
         {#if activeTab === 'subtitles'}
           <button
@@ -414,7 +415,7 @@
       {:else if activeTab === 'remote' && sendMedia}
         <button type='button' class='ui-btn ui-btn-quiet rm-context rm-send' disabled={busy} on:click={sendCurrentEpisode}>
           <Send size='16' strokeWidth='2.2' />
-          <span class='rm-send-label'>Send to TV: {sendTitle}{#if sendEp != null} · Ep {sendEp}{/if}</span>
+          <span class='rm-send-label' use:cutText>Send to TV: {sendTitle}{#if sendEp != null} · Ep {sendEp}{/if}</span>
         </button>
       {/if}
 
@@ -483,7 +484,7 @@
             {#if connected && liveHandoff?.title}
               <div class='rm-now-playing'>
                 <span class='rm-led' data-state='on' aria-hidden='true' />
-                <span class='rm-now-playing-text'>
+                <span class='rm-now-playing-text' use:cutText>
                   Playing on TV: {liveHandoff.title}{liveHandoff.episode != null ? ` · Ep ${liveHandoff.episode}` : ''}
                 </span>
               </div>

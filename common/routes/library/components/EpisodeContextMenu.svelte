@@ -11,6 +11,7 @@
   import { phoneLayout } from '@/modules/layout.js'
   import { remoteServerCanDownload, remoteServerLabel } from '@/modules/remoteServer/client.js'
   import BottomSheet from '@/components/BottomSheet.svelte'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** @type {number | null} */
   export let episode = null
@@ -186,7 +187,7 @@
            it offers downloading this episode to the PC or custom server. -->
       {#if !SUPPORTS.isTV || $remoteServerCanDownload}
         <button type='button' role='menuitem' class='card-menu-item' disabled={offline} on:click={() => { if (!offline) run('download') }}>
-          <Download size='1.8rem' class='menu-icon' /><span class='menu-item-text'>{SUPPORTS.isTV ? `Download episode ${episode} on ${$remoteServerLabel}` : `Download episode ${episode}`}</span>
+          <Download size='1.8rem' class='menu-icon' /><span class='menu-item-text' use:cutText>{SUPPORTS.isTV ? `Download episode ${episode} on ${$remoteServerLabel}` : `Download episode ${episode}`}</span>
           {#if offline}<span class='menu-gesture'>Offline</span>{:else if !SUPPORTS.isTV && label('download')}<span class='menu-gesture'>{label('download')}</span>{/if}
         </button>
       {/if}

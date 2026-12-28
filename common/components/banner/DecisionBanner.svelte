@@ -29,6 +29,7 @@
   import { retryGrab } from '@/modules/seasonal/grab/client.js'
   import { decisionQueue, dismissDecision, dismissAllDecisions, startDecisionQueue } from '@/modules/seasonal/grab/decisionQueue.js'
   import ErrorDetails from '@/components/ErrorDetails.svelte'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** @type {'inline' | 'floating' | 'bar'} */
   export let mode = 'bar'
@@ -375,12 +376,12 @@
                     <span class='decision-cover decision-cover-empty' aria-hidden='true' />
                   {/if}
                   <div class='row-text'>
-                    <div class='decision-title' class:expanded>{group.title}</div>
+                    <div class='decision-title' class:expanded use:cutText>{group.title}</div>
                     <div class='decision-sub'>
                       {#if group.epRange}
                         <span class='ep-chip'>{group.epRange}</span>
                       {/if}
-                      <span class='reason-inline'>{group.reasonSummary}</span>
+                      <span class='reason-inline' use:cutText>{group.reasonSummary}</span>
                     </div>
                   </div>
                   <ChevronDown size='1.5rem' class={expanded ? 'row-chevron open' : 'row-chevron'} />
@@ -535,7 +536,7 @@
         use:click={() => { open = !open }}
       >
         <span class='status-dot' aria-hidden='true' />
-        <span class='banner-label flex-1 text-truncate text-center'>
+        <span class='banner-label flex-1 text-truncate text-center' use:cutText>
           <strong class='banner-count'>{count}</strong>{` failed download${count === 1 ? '' : 's'}`}
         </span>
         <ChevronUp size='1.55rem' class={open ? 'banner-chevron flex-shrink-0 flipped' : 'banner-chevron flex-shrink-0'} />
@@ -552,7 +553,7 @@
         use:click={() => { open = !open }}
       >
         <span class='status-dot' aria-hidden='true' />
-        <span class='banner-label text-truncate'>
+        <span class='banner-label text-truncate' use:cutText>
           <strong class='banner-count'>{count}</strong>{` failed download${count === 1 ? '' : 's'}`}
         </span>
         <ChevronUp size='1.5rem' class={open ? 'banner-chevron flex-shrink-0 flipped' : 'banner-chevron flex-shrink-0'} />

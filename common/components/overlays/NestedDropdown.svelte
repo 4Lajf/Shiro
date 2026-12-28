@@ -5,6 +5,7 @@
   import { registerBackOverlay } from '@/modules/navigation.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { ChevronLeft, ChevronRight } from 'lucide-svelte'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /**
    * @typedef {Object} DropdownItem
@@ -719,7 +720,7 @@
             <ChevronLeft size={compact ? '1.8rem' : '2rem'} strokeWidth='2.5' />
           </button>
         {/if}
-        <span class='nd-title {compact ? `ml-5` : `font-size-18 ml-10`} font-weight-medium text-dropdown text-truncate flex-1 mw-0' style='transform: scaleY({headerHeight / HEADER_HEIGHT}); transform-origin: center center;'>{stack[headerDepth]?.label ?? title}</span>
+        <span class='nd-title {compact ? `ml-5` : `font-size-18 ml-10`} font-weight-medium text-dropdown text-truncate flex-1 mw-0' style='transform: scaleY({headerHeight / HEADER_HEIGHT}); transform-origin: center center;' use:cutText>{stack[headerDepth]?.label ?? title}</span>
       </div>
       <div class='nd-rule flex-shrink-0' style='opacity: {headerHeight / HEADER_HEIGHT};' />
       <div bind:this={portEl} class='nd-port mw-0' style='height: {listHeight > renderPanelHeight ? renderPanelHeight : listHeight}rem;'>
@@ -738,7 +739,7 @@
                             <svelte:component this={item.icon} size='2rem' strokeWidth='2' />
                           </span>
                         {/if}
-                        <span class='nd-label {compact ? `` : `font-size-16`} text-truncate mw-0' class:ml-10={!item.icon && !compact}>{item.label}</span>
+                        <span class='nd-label {compact ? `` : `font-size-16`} text-truncate mw-0' class:ml-10={!item.icon && !compact} use:cutText>{item.label}</span>
                       </span>
                     <input
                       class='nd-input font-size-14 text-right text-truncate'
@@ -780,11 +781,11 @@
                               <svelte:component this={item.icon} size={compact ? '1.8rem' : '2rem'} strokeWidth='2' />
                           </span>
                         {/if}
-                        <span class='nd-label {compact ? `` : `font-size-16`} text-dropdown text-truncate mw-0'>{item.label}</span>
+                        <span class='nd-label {compact ? `` : `font-size-16`} text-dropdown text-truncate mw-0' use:cutText>{item.label}</span>
                       </span>
                       <span class='nd-item-right d-flex align-items-center flex-shrink-0'>
                         {#if item.value !== undefined}
-                          <span class='nd-value {compact ? `` : `font-size-14`} text-nowrap text-truncate mw-0 {item.valueCSS ? item.valueCSS : ``}' class:text-muted={!item.valueCSS}>{item.value}</span>
+                          <span class='nd-value {compact ? `` : `font-size-14`} text-nowrap text-truncate mw-0 {item.valueCSS ? item.valueCSS : ``}' class:text-muted={!item.valueCSS} use:cutText>{item.value}</span>
                         {/if}
                         {#if item.children?.length}
                           <span class='nd-chevron d-flex align-items-center {item.valueCSS ? item.valueCSS : ``}' class:text-muted={!item.valueCSS} aria-hidden='true'>

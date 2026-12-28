@@ -42,6 +42,7 @@
     isBundledSubtitleFont,
     resolvePreviewFontFamily
   } from '@/modules/player/subtitleFonts.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   const debug = Debug('ui:playerTab')
 
@@ -747,7 +748,7 @@
         <div class='d-flex flex-column gap-5'>
           {#each androidFonts as f (f.name)}
             <div class='settings-subrow d-flex align-items-center justify-content-between gap-10 p-5 px-10'>
-              <div class='mw-0 text-truncate font-size-12'>
+              <div class='mw-0 text-truncate font-size-12' use:cutText>
                 <span class='font-weight-semi-bold'>{f.family}</span>
                 <span class='text-muted ml-5'>({f.name})</span>
               </div>
@@ -1121,11 +1122,11 @@
           <div class='custom-checkbox mw-0 flex-grow-1 d-flex align-items-center'>
             <input type='checkbox' id='custom-shader-{sh.name}' checked={enabled} on:change={(e) => toggleCustomShader(sh.name, e.currentTarget.checked)} />
             <label for='custom-shader-{sh.name}' class='mb-0 mw-0 flex-grow-1 pointer'>
-              <span class='font-size-13 font-weight-semi-bold text-truncate d-block'>
+              <span class='font-size-13 font-weight-semi-bold text-truncate d-block' use:cutText>
                 {#if enabled}<span class='text-muted mr-5 shader-order'>#{orderIdx + 1}</span>{/if}{sh.name}
               </span>
               {#if sh.desc}
-                <span class='font-size-12 text-muted text-truncate d-block'>{sh.desc}</span>
+                <span class='font-size-12 text-muted text-truncate d-block' use:cutText>{sh.desc}</span>
               {/if}
             </label>
           </div>

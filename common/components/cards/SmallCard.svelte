@@ -21,6 +21,7 @@
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { resolveDelayNotice, scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
   import { posterBannerLabel } from '@/modules/seasonal/delayNoticeCore.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** @type {import('@/modules/providers/anilist/al.d.ts').Media} */
   export let data
@@ -138,7 +139,7 @@
         <MediaSourceBadge mediaId={media?.id} variant='poster' />
       </div>
     </div>
-    <div class='text-white font-weight-bold font-size-16 title overflow-hidden' class:one-line={hasNote}>
+    <div class='text-white font-weight-bold font-size-16 title overflow-hidden' class:one-line={hasNote} use:cutText>
       {#if media.mediaListEntry?.status}
         <div style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle d-inline-flex overflow-hidden mr-5' title={listStatusName(media.mediaListEntry.status)} />
       {/if}

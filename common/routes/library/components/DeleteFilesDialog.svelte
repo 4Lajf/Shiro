@@ -8,6 +8,7 @@
   import { focusFirst } from '@/modules/lib/dialogActions.js'
   import BottomSheet from '@/components/BottomSheet.svelte'
   import DialogShell from '@/components/DialogShell.svelte'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** @type {Array<{ title: string, bytes: number }>} the shows, with what deleting frees for each */
   export let shows = []
@@ -84,7 +85,7 @@
       <div class='m-delete-list'>
         {#each shows.slice(0, SHOWN) as show}
           <div class='m-delete-row'>
-            <span class='m-delete-title'>{show.title}</span>
+            <span class='m-delete-title' use:cutText>{show.title}</span>
             <span class='m-delete-size'>{formatBytes(show.bytes)}</span>
           </div>
         {/each}
@@ -118,7 +119,7 @@
     {#if shows.length}
       <div class='show-list'>
         {#each shows.slice(0, SHOWN) as show}
-          <div class='show-line d-flex align-items-center'><span class='text-truncate flex-1 mw-0'>{show.title}</span><span class='show-size text-muted ml-15'>{formatBytes(show.bytes)}</span></div>
+          <div class='show-line d-flex align-items-center'><span class='text-truncate flex-1 mw-0' use:cutText>{show.title}</span><span class='show-size text-muted ml-15'>{formatBytes(show.bytes)}</span></div>
         {/each}
         {#if shows.length > SHOWN}
           <div class='show-more text-muted'>and {shows.length - SHOWN} more</div>

@@ -3,6 +3,7 @@
   import { Trash2, Server, MoreVertical } from 'lucide-svelte'
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   export let episode = 1
   export let title = ''
@@ -130,7 +131,7 @@
   >
     <div class='ep-num font-weight-bold'>{episode}</div>
     <div class='ep-body mw-0 flex-1'>
-      <div class='ep-title text-truncate' class:ep-title-missing={!title && !notAired}>
+      <div class='ep-title text-truncate' class:ep-title-missing={!title && !notAired} use:cutText>
         <!-- A row whose title no source has yet says so (owner 2026-11-09: "Display something if episodes titles are not avaliable"). -->
         {#if !blank}{title || (notAired ? '' : 'No title yet')}{/if}
       </div>

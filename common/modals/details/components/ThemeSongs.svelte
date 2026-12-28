@@ -7,6 +7,7 @@
   import { modal } from '@/modules/navigation.js'
   import { phoneLayout } from '@/modules/layout.js'
   import { showVideoExtras, videoSourcesFor } from '@/modules/anime/showVideoExtras.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /**
    * Embeddable AnimeThemes opening & ending credits:
@@ -229,7 +230,7 @@
                 {/if}
               </span>
               <span class='theme-line-1'>
-                <span class='song text-truncate' class:text-spoiler={locked && isSpoiler && hasSpoiler} title={!(locked && isSpoiler && hasSpoiler) ? (theme.songTitle || undefined) : undefined} data-tip-overflow>{theme.songTitle || theme.tag || theme.label}</span>
+                <span class='song text-truncate' class:text-spoiler={locked && isSpoiler && hasSpoiler} title={!(locked && isSpoiler && hasSpoiler) ? (theme.songTitle || undefined) : undefined} data-tip-overflow use:cutText>{theme.songTitle || theme.tag || theme.label}</span>
                 <span class='theme-right-top'>
                   {#if isSpoiler}
                     <span class='tag spoiler-tag'>Spoiler</span>
@@ -244,9 +245,9 @@
               </span>
               {#if theme.artistText || epText}
                 <span class='theme-line-2'>
-                  <span class='artist text-truncate' class:text-spoiler={locked && isSpoiler && hasSpoiler} title={!(locked && isSpoiler && hasSpoiler) ? (theme.artistText || undefined) : undefined} data-tip-overflow>{theme.artistText || ''}</span>
+                  <span class='artist text-truncate' class:text-spoiler={locked && isSpoiler && hasSpoiler} title={!(locked && isSpoiler && hasSpoiler) ? (theme.artistText || undefined) : undefined} data-tip-overflow use:cutText>{theme.artistText || ''}</span>
                   {#if epText}
-                    <span class='theme-ep-text text-truncate' title={`Episodes ${epText}`} aria-label={`Episodes ${epText}`}>
+                    <span class='theme-ep-text text-truncate' title={`Episodes ${epText}`} aria-label={`Episodes ${epText}`} use:cutText>
                       <span class='theme-ep-kicker'>EP</span> {epText}
                     </span>
                   {/if}

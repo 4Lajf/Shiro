@@ -14,6 +14,7 @@
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { getAvatar } from '@/modules/util.js'
   import { COMMON } from '@/modules/bridge.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   export let user = {}
   export let style = ''
@@ -269,9 +270,9 @@
             </div>
           {/if}
           <div class='who position-relative d-flex flex-column mw-0'>
-            <div class='name text-white text-truncate'>{user.name}</div>
+            <div class='name text-white text-truncate' use:cutText>{user.name}</div>
             {#if meta.length}
-              <div class='meta text-truncate'>{meta.join(' · ')}</div>
+              <div class='meta text-truncate' use:cutText>{meta.join(' · ')}</div>
             {/if}
             <div class='badges d-flex flex-wrap align-items-center'>
               <span class='status-inline text-nowrap' class:tinted={!!statusBadge.color} style:--status-color={statusBadge.color}>{#if statusBadge.color}<span class='status-dot' aria-hidden='true'></span>{/if}<span>{statusBadge.text}</span></span>
@@ -291,7 +292,7 @@
               {/each}
             </div>
             {#if cleanNote}
-              <div class='friend-note text-truncate' title={cleanNote}>{cleanNote}</div>
+              <div class='friend-note text-truncate' title={cleanNote} use:cutText>{cleanNote}</div>
             {/if}
           </div>
           {#if user.donatorBadge && user.donatorBadge !== 'Donator'}

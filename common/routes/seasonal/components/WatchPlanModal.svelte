@@ -55,6 +55,7 @@
     localDateKey,
     parseLocalDateKey
   } from '@/modules/seasonal/watchCalendarCore.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   const WEEKDAYS = [
     { n: 1, short: 'Mon', long: 'Monday' },
@@ -517,7 +518,7 @@
       <div class='plan-shell d-flex flex-column mw-0 flex-1 overflow-hidden' use:focusStart>
         <header class='plan-head d-flex align-items-center'>
           <span class='plan-head-icon d-flex flex-shrink-0' aria-hidden='true'><CalendarDays size='1.8rem' /></span>
-          <div class='plan-title text-truncate' title={!compact && media ? title : undefined} data-tip-overflow>
+          <div class='plan-title text-truncate' title={!compact && media ? title : undefined} data-tip-overflow use:cutText>
             {#if mode === 'move'}Move session{:else if mode === 'add-extra'}Extra session{:else if media}{title}{:else}Add to calendar{/if}
           </div>
           <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon plan-close flex-shrink-0' aria-label='Close' title='Close' on:click={close}><X size='1.7rem' strokeWidth='2.5' /></button>
@@ -525,7 +526,7 @@
 
         <div class='plan-body'>
           {#if compact}
-            <div class='plan-show-line text-truncate' title={title} data-tip-overflow>{title}</div>
+            <div class='plan-show-line text-truncate' title={title} data-tip-overflow use:cutText>{title}</div>
             <div class='plan-section'>
               <div class='plan-caption'>Day</div>
               <CalendarPicker label='Day' bind:value={date} wrong={occupied} />
@@ -576,7 +577,7 @@
                   <span class='pick-cover flex-shrink-0'>
                     <SmartImage class='w-full h-full' color={m.coverImage?.color || 'var(--tertiary-color)'} images={[m.coverImage?.medium || m.coverImage?.extraLarge, './no_image_cover.jpg']} />
                   </span>
-                  <span class='pick-title text-truncate'>{anilistClient.title(m) || m.title?.userPreferred || m.title?.romaji || ''}</span>
+                  <span class='pick-title text-truncate' use:cutText>{anilistClient.title(m) || m.title?.userPreferred || m.title?.romaji || ''}</span>
                 </button>
               {:else}
                 {#if query.trim().length >= 2}
@@ -659,7 +660,7 @@
                 {#if suggestions.length}
                   <div class='suggestions d-flex flex-wrap' role='group' aria-label='Used before'>
                     {#each suggestions as item (item.key)}
-                      <button type='button' class='ui-note-chip suggestion tv-focus-pill pointer' class:on={item.key === normalizeNoteKey(label)} aria-pressed={item.key === normalizeNoteKey(label)} style:--note-hue={item.hue.hex} on:click={() => { label = item.label }}><span class='text-truncate'>{item.label}</span></button>
+                      <button type='button' class='ui-note-chip suggestion tv-focus-pill pointer' class:on={item.key === normalizeNoteKey(label)} aria-pressed={item.key === normalizeNoteKey(label)} style:--note-hue={item.hue.hex} on:click={() => { label = item.label }}><span class='text-truncate' use:cutText>{item.label}</span></button>
                     {/each}
                   </div>
                 {/if}
@@ -697,7 +698,7 @@
             {#if mode === 'edit' && plan}
               <button type='button' class='ui-btn ui-btn-danger-quiet plan-btn' disabled={saving} on:click={removePlan}>Remove</button>
             {/if}
-            {#if blockedWhy}<span class='plan-why text-truncate'>{blockedWhy}</span>{/if}
+            {#if blockedWhy}<span class='plan-why text-truncate' use:cutText>{blockedWhy}</span>{/if}
             <button type='button' class='ui-btn ui-btn-quiet plan-btn ml-auto' disabled={saving} on:click={close}>Cancel</button>
             <button type='button' class='ui-btn ui-btn-primary plan-btn plan-save' disabled={!canSave} on:click={save}>Save</button>
           </footer>

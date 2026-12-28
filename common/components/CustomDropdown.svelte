@@ -4,6 +4,7 @@
   import { popover } from '@/modules/lib/popover.js'
   import { hasNoHover } from '@/modules/lib/noHover.js'
   import { popoverPop } from '@/modules/motion.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   export let id
   export let form = null
@@ -339,7 +340,7 @@
     on:focusout={focusLeft}
     data-option='search'
   >
-    <span class='dropdown-value text-truncate'>{selectedDisplay || placeholder}</span>
+    <span class='dropdown-value text-truncate' use:cutText>{selectedDisplay || placeholder}</span>
     <span class='dropdown-chevron d-flex align-items-center flex-shrink-0 pointer-events-none' class:open class:disabled aria-hidden='true'>
       <ChevronDown size='1.5rem' />
     </span>
@@ -371,7 +372,7 @@
         {#if hasResults}
           {#each sections as { header, start, options: sectionOptions }, sectionIndex (`${start}:${sectionIndex}`)}
             {#if sectionOptions.length > 0}
-              {#if header}<div class='menu-group text-truncate' role='presentation'>{header}</div>{/if}
+              {#if header}<div class='menu-group text-truncate' role='presentation' use:cutText>{header}</div>{/if}
               {#each sectionOptions as option, optionIndex (`${option}:${optionIndex}`)}
                 {@const isSelected = hasValue(value, option)}
                 {@const isAltSelected = hasValue(altValue, option)}
@@ -388,7 +389,7 @@
                   on:click={(e) => selectOption(option, { byPointer: e.detail !== 0 })}
                   on:contextmenu|preventDefault={() => toggleAltOption(option)}
                 >
-                  <span class='menu-text text-truncate'>{getOptionDisplay(option)}</span>
+                  <span class='menu-text text-truncate' use:cutText>{getOptionDisplay(option)}</span>
                   <span class='menu-check d-flex flex-shrink-0' aria-hidden='true'>
                     {#if isSelected}
                       <Check size='1.5rem' strokeWidth='2.75' />

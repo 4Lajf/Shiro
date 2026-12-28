@@ -40,6 +40,7 @@
     NOT_DOWNLOADED_BUTTON,
     FINDING_HOST
   } from '@/modules/lobbyHostWords.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** @type {import('@/modules/w2g/client.js').W2GCoreClient | null} */
   export let client = null
@@ -402,7 +403,7 @@
                   <span class='wt-avatar wt-avatar-fallback'>{initials(user)}</span>
                 {/if}
                 <div class='wt-member-info'>
-                  <span class='wt-member-name'>{user?.name || 'Anonymous'}</span>
+                  <span class='wt-member-name' use:cutText>{user?.name || 'Anonymous'}</span>
                   {#if isHost(peerId, hostChanges)}
                     <span class='wt-chip'>{HOST_MARK}</span>
                   {/if}

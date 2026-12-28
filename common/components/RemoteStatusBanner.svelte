@@ -12,6 +12,7 @@
     refreshRemoteLibrary
   } from '@/modules/remoteServer/client.js'
   import { remoteServerConfigured, remoteServerDisplayLabel } from '@/modules/remoteServer/protocol.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   let waking = false
   let startingApp = false
@@ -90,7 +91,7 @@
     <div class='remote-banner-copy'>
       <Play size='1.7rem' class='flex-shrink-0 text-success' />
       <div class='mw-0 flex-1'>
-        <div class='font-weight-bold font-size-14 text-truncate remote-banner-title'>{serverLabel} online · Shiru closed</div>
+        <div class='font-weight-bold font-size-14 text-truncate remote-banner-title' use:cutText={'.remote-status-banner'}>{serverLabel} online · Shiru closed</div>
       </div>
     </div>
     <div class='remote-banner-actions'>
@@ -108,7 +109,7 @@
     <div class='remote-banner-copy'>
       <Power size='1.8rem' class='flex-shrink-0 text-warning' />
       <div class='mw-0 flex-1'>
-        <div class='font-weight-bold font-size-14 text-truncate remote-banner-title'>{serverLabel} offline</div>
+        <div class='font-weight-bold font-size-14 text-truncate remote-banner-title' use:cutText={'.remote-status-banner'}>{serverLabel} offline</div>
       </div>
     </div>
     <div class='remote-banner-actions'>

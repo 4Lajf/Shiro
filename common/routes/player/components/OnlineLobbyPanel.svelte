@@ -49,6 +49,7 @@
     FINDING_HOST
   } from '@/modules/lobbyHostWords.js'
   import { SendHorizontal, DoorOpen, Link2, ExternalLink, X, FolderOpen, TriangleAlert, RefreshCcw, Library, Film, Play, Search } from 'lucide-svelte'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   export let open = false
   export let miniplayer = false
@@ -385,7 +386,7 @@
           <span class='ol-live-dot' class:is-connecting={transportMode !== 'server'} aria-hidden='true'></span>
           <span class='ol-title text-truncate'>Online lobby</span>
         </div>
-        <div class='ol-sub text-truncate' class:is-warn={transportMode !== 'server'}>{transportLabel}</div>
+        <div class='ol-sub text-truncate' class:is-warn={transportMode !== 'server'} use:cutText>{transportLabel}</div>
       </div>
       <div class='ol-head-actions'>
         <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon ol-icon-btn tv-focus-flat' title='Copy invite link' aria-label='Copy invite link' on:click={invite}>
@@ -437,11 +438,11 @@
             {#if filteredLibrary.length}
               {#each filteredLibrary as item (item.id)}
                 <button type='button' class='ol-lib-row tv-focus-flat' disabled={openingLocalFile} on:click={() => handleOpenCandidate(item)}>
-                  <span class='ol-lib-title text-truncate'>
+                  <span class='ol-lib-title text-truncate' use:cutText>
                     {#if item.title}{item.title}{#if item.episode != null} · Ep {item.episode}{/if}{:else}{item.name}{/if}
                   </span>
                   {#if item.title}
-                    <span class='ol-lib-sub text-truncate'>{item.name}</span>
+                    <span class='ol-lib-sub text-truncate' use:cutText>{item.name}</span>
                   {/if}
                 </button>
               {/each}
@@ -466,7 +467,7 @@
             {/if}
             <div class='ol-member-info'>
               <div class='ol-member-top'>
-                <span class='ol-member-name text-truncate'>{user?.name || 'Anonymous'}</span>
+                <span class='ol-member-name text-truncate' use:cutText>{user?.name || 'Anonymous'}</span>
                 {#if isHost(peerId, hostChanges)}
                   <span class='ol-chip'>{HOST_MARK}</span>
                 {/if}
@@ -475,7 +476,7 @@
                 {/if}
               </div>
               {#if pFile?.name}
-                <div class='ol-member-file text-truncate' title={pFile.name}>{pFile.name}</div>
+                <div class='ol-member-file text-truncate' title={pFile.name} use:cutText>{pFile.name}</div>
               {/if}
             </div>
             <div class='ol-member-actions'>
@@ -497,7 +498,7 @@
       <section class='ol-section ol-direct-box' aria-label='Direct file sharing'>
         <div class='ol-direct-row'>
           <div class='ol-direct-meta'>
-            <div class='ol-direct-name text-truncate' title={directStatus.file.name}>{directStatus.file.name}</div>
+            <div class='ol-direct-name text-truncate' title={directStatus.file.name} use:cutText>{directStatus.file.name}</div>
             <div class='ol-direct-state' class:is-ok={directStatus.state === 'connected' || directStatus.state === 'available' || (directStatus.role === 'host' && directStatus.connectedPeers > 0)} class:is-fail={directStatus.state === 'failed'}>
               {directPathLabel}
             </div>
@@ -537,7 +538,7 @@
       <section class='ol-section ol-direct-box' aria-label='Host media'>
         <div class='ol-direct-row'>
           <div class='ol-direct-meta'>
-            <div class='ol-direct-name text-truncate' title={hostPick.name || 'Host episode'}>{hostPick.name || 'Host episode'}</div>
+            <div class='ol-direct-name text-truncate' title={hostPick.name || 'Host episode'} use:cutText>{hostPick.name || 'Host episode'}</div>
             <div class='ol-direct-state is-ok'>Using your own copy</div>
           </div>
           <div class='ol-direct-actions'>
@@ -553,7 +554,7 @@
       <section class='ol-section ol-direct-box' aria-label='Matching local episode'>
         <div class='ol-direct-row'>
           <div class='ol-direct-meta'>
-            <div class='ol-direct-name text-truncate' title={localMatchForHost.candidate.name}>{localMatchForHost.candidate.name}</div>
+            <div class='ol-direct-name text-truncate' title={localMatchForHost.candidate.name} use:cutText>{localMatchForHost.candidate.name}</div>
             <div class='ol-direct-state is-ok'>Matching local copy found</div>
           </div>
           <div class='ol-direct-actions'>

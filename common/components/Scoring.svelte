@@ -15,6 +15,7 @@
   import SelectMenu from '@/components/SelectMenu.svelte'
   import Helper from '@/modules/providers/helper.js'
   import Debug from 'debug'
+  import { cutText } from '@/modules/lib/cutText.js'
   const debug = Debug('ui:scoring')
 
   /** @type {import('@/modules/providers/anilist/al.d.ts').Media} */
@@ -505,7 +506,7 @@
         <div class='field'>
           <div class='label d-flex align-items-center'>
             <label for={scoreFormat === 'POINT_5' || scoreFormat === 'POINT_3' ? undefined : 'le-score'}>Score</label>
-            <span class='label-note ml-auto text-truncate' class:set={scoreRaw > 0}>{scoreNote}</span>
+            <span class='label-note ml-auto text-truncate' class:set={scoreRaw > 0} use:cutText>{scoreNote}</span>
           </div>
           {#if scoreFormat === 'POINT_5'}
             <div class='marks d-flex align-items-center' role='group' aria-label='Score in stars'>
@@ -567,7 +568,7 @@
               <span class='tick d-flex align-items-center justify-content-center flex-shrink-0' aria-hidden='true'>
                 {#if list.enabled}<Check size='1.15rem' strokeWidth='3.5' />{/if}
               </span>
-              <span class='text-truncate' title={list.name} data-tip-overflow>{list.name}</span>
+              <span class='text-truncate' title={list.name} data-tip-overflow use:cutText>{list.name}</span>
             </button>
           {/each}
         </div>

@@ -86,6 +86,7 @@
     rememberInList,
     removeFromList
   } from '@/modules/syncplay/presets.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** Inside the Watch Together page (WatchTogether.svelte), which shows the title and the title-bar space. */
   export let bare = false
@@ -975,7 +976,7 @@
       {#if connected}
         <div class='room-identity flex-1 mw-0 d-flex flex-column'>
           <div class='room-title-row d-flex align-items-center flex-wrap'>
-            <span class='room-name font-weight-semi-bold text-truncate'>{$syncplayState.room}</span>
+            <span class='room-name font-weight-semi-bold text-truncate' use:cutText>{$syncplayState.room}</span>
             {#if $syncplayState.reconnecting}
               <span class='status-flag status-amber'>Reconnecting…</span>
             {:else}
@@ -986,7 +987,7 @@
             {/if}
           </div>
           <div class='room-submeta d-flex align-items-center flex-wrap text-muted font-size-12'>
-            <span class='text-truncate'>{formatServerHost($syncplayState.host, $syncplayState.port)}</span>
+            <span class='text-truncate' use:cutText>{formatServerHost($syncplayState.host, $syncplayState.port)}</span>
           </div>
         </div>
         <div class='room-actions d-flex align-items-center flex-wrap flex-shrink-0'>
@@ -1183,7 +1184,7 @@
             <div class='pane-head justify-content-between chat-pane-head'>
               <div class='d-flex align-items-center flex-wrap pane-head-left mw-0'>
                 {#if bare}
-                  <span class='pane-room-name text-truncate' title={$syncplayState.room}>{$syncplayState.room}</span>
+                  <span class='pane-room-name text-truncate' title={$syncplayState.room} use:cutText>{$syncplayState.room}</span>
                   {#if $syncplayState.reconnecting}
                     <span class='status-flag status-amber'>Reconnecting…</span>
                   {:else}
@@ -1193,7 +1194,7 @@
                     </span>
                   {/if}
                   {#if $syncplayState.host}
-                    <span class='meta-quiet text-truncate'>· {formatServerHost($syncplayState.host, $syncplayState.port)}</span>
+                    <span class='meta-quiet text-truncate' use:cutText>· {formatServerHost($syncplayState.host, $syncplayState.port)}</span>
                   {/if}
                 {:else}
                   <span>Chat &amp; log</span>
@@ -1275,7 +1276,7 @@
                   <div class='match-banner'>
                     <div class='match-copy'>
                       <div class='match-label'>{suggestedTarget.reason}</div>
-                      <div class='match-name text-truncate' title={suggestedTarget.candidate.name} data-tip-overflow>{suggestedTarget.candidate.name}</div>
+                      <div class='match-name text-truncate' title={suggestedTarget.candidate.name} data-tip-overflow use:cutText>{suggestedTarget.candidate.name}</div>
                     </div>
                     <button
                       type='button'
@@ -1291,9 +1292,9 @@
                 {#if ownFile || hasPlayableInShiru}
                   <div class='now-playing-info'>
                     {#if activeShowLabel}
-                      <div class='episode-show text-truncate'>{activeShowLabel}</div>
+                      <div class='episode-show text-truncate' use:cutText>{activeShowLabel}</div>
                     {/if}
-                    <div class='episode-filename text-truncate' title={ownFile || $nowPlaying?.parseObject?.file_name || $playerFiles?.[0]?.name || torrentName} data-tip-overflow>
+                    <div class='episode-filename text-truncate' title={ownFile || $nowPlaying?.parseObject?.file_name || $playerFiles?.[0]?.name || torrentName} data-tip-overflow use:cutText>
                       {ownFile || $nowPlaying?.parseObject?.file_name || $playerFiles?.[0]?.name || torrentName || 'Episode loaded'}
                     </div>
                     {#if ownDuration > 0}
@@ -1399,11 +1400,11 @@
                               disabled={openingVideo}
                               on:click={() => handleOpenCandidate(item)}
                             >
-                              <span class='picker-row-title text-truncate' title={item.title ? `${item.title}${item.episode != null ? ` · Ep ${item.episode}` : ''}` : item.name} data-tip-overflow>
+                              <span class='picker-row-title text-truncate' title={item.title ? `${item.title}${item.episode != null ? ` · Ep ${item.episode}` : ''}` : item.name} data-tip-overflow use:cutText>
                                 {#if item.title}{item.title}{#if item.episode != null} · Ep {item.episode}{/if}{:else}{item.name}{/if}
                               </span>
                               {#if item.title}
-                                <span class='picker-row-sub text-muted text-truncate' title={item.name} data-tip-overflow>{item.name}</span>
+                                <span class='picker-row-sub text-muted text-truncate' title={item.name} data-tip-overflow use:cutText>{item.name}</span>
                               {/if}
                             </button>
                             {#if playlistsEnabled && $syncplayState?.connected}
@@ -1457,7 +1458,7 @@
                       </span>
                       <div class='mw-0 flex-1'>
                         <div class='person-head d-flex align-items-center flex-wrap'>
-                          <span class='person-name font-weight-semi-bold text-truncate'>{user.name}</span>
+                          <span class='person-name font-weight-semi-bold text-truncate' use:cutText>{user.name}</span>
                           {#if user.name === $syncplayState?.username}<span class='meta-quiet'>You</span>{/if}
                           {#if user.controller}<span class='status-inline status-blue'>Operator</span>{/if}
                           {#if user.isReady === true}
@@ -1469,7 +1470,7 @@
                             <span class={mm.warn ? 'status-flag status-amber' : 'meta-quiet'}>{mm.text}</span>
                           {/if}
                         </div>
-                        <div class='person-file text-muted font-size-12 text-truncate' title={user.file || ''} data-tip-overflow>
+                        <div class='person-file text-muted font-size-12 text-truncate' title={user.file || ''} data-tip-overflow use:cutText>
                           {user.file || 'No episode open'}{#if user.size > 0} · {formatSize(user.size)}{/if}{#if user.duration > 0} · {formatClock(user.duration)}{/if}
                         </div>
                       </div>
@@ -1512,7 +1513,7 @@
                     {#each playlist as item, idx (`${idx}:${item}`)}
                       <div class='playlist-row d-flex align-items-center' class:active={idx === playlistIndex}>
                         <button type='button' class='playlist-select flex-1 mw-0 text-truncate' data-focus-tier='row' aria-current={idx === playlistIndex ? 'true' : undefined} disabled={!$syncplayState?.connected || !playlistsEnabled || openingVideo} on:click={() => selectPlaylistItem(idx)} title={item} data-tip-overflow>
-                          <span class='text-muted sp-idx-gap tabular-clock'>{idx + 1}.</span>{item}
+                          <span class='d-block text-truncate' use:cutText><span class='text-muted sp-idx-gap tabular-clock'>{idx + 1}.</span>{item}</span>
                         </button>
                         <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon text-muted flex-shrink-0 playlist-del' data-focus-tier='danger' title='Remove' aria-label='Remove' disabled={!$syncplayState?.connected || !playlistsEnabled || openingVideo} on:click={() => removePlaylistItem(idx)}>
                           <Trash2 size='1.3rem' />

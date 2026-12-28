@@ -13,6 +13,7 @@
   import { settings } from '@/modules/settings.js'
   import { isOwnLocalIndexUrl, isExplicitExternalIndexUrl, isManagedRemoteIndexUrl } from '@/modules/extensions/extensionSetup.js'
   import { localIndexStatus, localIndexProgress, retryLocalIndexDownload, usesPairedIndex } from '@/modules/extensions/localIndex.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   let dismissedPhase = ''
   let retrying = false
@@ -78,9 +79,9 @@
       <div class='li-dock-row'>
         {#if hasError}
           <TriangleAlert size='1.5rem' class='li-dock-err-icon flex-shrink-0' aria-hidden='true' />
-          <span class='li-dock-label text-truncate'>{errorText}</span>
+          <span class='li-dock-label text-truncate' use:cutText>{errorText}</span>
         {:else}
-          <span class='li-dock-label text-truncate'>{statusText}</span>
+          <span class='li-dock-label text-truncate' use:cutText>{statusText}</span>
           {#if percent > 0}
             <span class='li-dock-pct'>{percent}%</span>
           {/if}

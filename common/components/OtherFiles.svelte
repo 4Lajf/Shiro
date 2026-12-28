@@ -6,6 +6,7 @@
   import { fastPrettyBytes } from '@/modules/util.js'
   import { otherFileWords, moreFilesLine, OTHER_FILES_WORDS } from '@/modules/otherFilesWords.js'
   import { click } from '@/modules/lib/click.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** The engine's rows (`otherFiles` on a download row). @type {any[]} */
   export let files = []
@@ -37,7 +38,7 @@
       {#each files as file (file.index)}
         {@const words = otherFileWords(file)}
         <li class='other-row' class:left-out={words.muted}>
-          <span class='other-name' title={file.path || words.name} data-tip-overflow={!file.path || file.path === words.name ? '' : undefined}>{words.name}</span>
+          <span class='other-name' title={file.path || words.name} data-tip-overflow={!file.path || file.path === words.name ? '' : undefined} use:cutText>{words.name}</span>
           <span class='other-kind'>{words.kind}</span>
           <span class='other-size'>{file.size ? fastPrettyBytes(file.size) : '-'}</span>
           <span class='other-status'>{words.status}</span>

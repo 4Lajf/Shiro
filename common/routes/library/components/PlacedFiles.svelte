@@ -8,6 +8,7 @@
   import { giveBackFiles } from '@/modules/library/wrongShowFlow.js'
   import { fileName, placedCountLabel, placedUnderLine, MATCH_AGAIN } from '@/modules/library/wrongShow.js'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   // Read again whenever the Library's store changes (an answer, an undo, a scan).
   $: files = ($libraryDiskMap, filesMatchedByViewer())
@@ -23,8 +24,8 @@
       {#each files as file (file.path)}
         <div class='placed-row d-flex align-items-center'>
           <div class='flex-1 mw-0'>
-            <div class='text-white text-truncate' tabindex='0' use:hoverTip={file.path}>{fileName(file.path)}</div>
-            <div class='text-muted text-truncate'>{placedUnderLine({ showName: showName(file.mediaId, $mediaCache), episode: file.episode })}</div>
+            <div class='text-white text-truncate' tabindex='0' use:hoverTip={file.path} use:cutText>{fileName(file.path)}</div>
+            <div class='text-muted text-truncate' use:cutText>{placedUnderLine({ showName: showName(file.mediaId, $mediaCache), episode: file.episode })}</div>
           </div>
           <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm flex-shrink-0 ml-10' on:click={() => giveBackFiles([file.path])}>{MATCH_AGAIN}</button>
         </div>

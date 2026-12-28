@@ -35,6 +35,7 @@
     cancelAllOfflineDownloads,
     clearAllOfflineEpisodes
   } from '@/modules/remoteServer/offlineCache.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   const INITIAL_GROUP_LIMIT = 25
   const GROUP_STEP = 25
@@ -366,7 +367,7 @@
               <Server size='1.6rem' class='remote-host-icon flex-shrink-0' />
             {/if}
             <span class='remote-bar-title'>
-              <span class='remote-bar-name text-truncate'>{label}</span>
+              <span class='remote-bar-name text-truncate' use:cutText>{label}</span>
               <span
                 class='remote-status-dot'
                 class:is-online={connected}
@@ -374,7 +375,7 @@
                 class:is-away={away}
                 aria-label={statusText}
               />
-              <span class='remote-bar-summary'>
+              <span class='remote-bar-summary' use:cutText>
                 {#if !connected}
                   {#if offlineSavedList.length}
                     {offlineSavedList.length} offline
@@ -441,7 +442,7 @@
                       <div class='remote-row remote-dl-row'>
                         <div class='remote-row-info mw-0 flex-1'>
                           <div class='remote-dl-top'>
-                            <span class='remote-row-name text-truncate flex-1'>Saving: {qInfo.title}</span>
+                            <span class='remote-row-name text-truncate flex-1' use:cutText>Saving: {qInfo.title}</span>
                             {#if qInfo.epLabel}
                               <span class='remote-row-ep flex-shrink-0'>{qInfo.epLabel}</span>
                             {/if}
@@ -479,7 +480,7 @@
                       <div class='remote-row remote-dl-row'>
                         <div class='remote-row-info mw-0 flex-1'>
                           <div class='remote-dl-top'>
-                            <span class='remote-row-name text-truncate flex-1'>{dlInfo.title}</span>
+                            <span class='remote-row-name text-truncate flex-1' use:cutText>{dlInfo.title}</span>
                             {#if dlInfo.epLabel}
                               <span class='remote-row-ep flex-shrink-0'>{dlInfo.epLabel}</span>
                             {/if}
@@ -555,7 +556,7 @@
                           <div class='remote-row-wrap'>
                             <button data-focus-tier='row' type='button' class='remote-row remote-row-btn flex-1 mw-0' on:click={() => playSaved(ep)}>
                               <Play size='1.25rem' fill='currentColor' strokeWidth={0} class='remote-play-icon flex-shrink-0' />
-                              <span class='remote-row-name text-truncate flex-1'>{item.title}</span>
+                              <span class='remote-row-name text-truncate flex-1' use:cutText>{item.title}</span>
                               {#if item.epLabel}
                                 <span class='remote-row-ep flex-shrink-0'>{item.epLabel}</span>
                               {/if}
@@ -606,7 +607,7 @@
                               <span class='remote-group-chev flex-shrink-0 d-inline-flex' class:open={groupOpen} aria-hidden='true'>
                                 <ChevronRight size='1.5rem' />
                               </span>
-                              <span class='remote-row-name text-truncate flex-1'>{group.title}</span>
+                              <span class='remote-row-name text-truncate flex-1' use:cutText>{group.title}</span>
                               <span class='remote-row-ep flex-shrink-0'>{group.episodes.length} eps</span>
                             </button>
                             {#if groupOpen}
@@ -618,7 +619,7 @@
                                   <div class='remote-row-wrap'>
                                     <button data-focus-tier='row' type='button' class='remote-row remote-row-btn remote-ep-row flex-1 mw-0' on:click={() => playSaved(ep)}>
                                       <Play size='1.15rem' fill='currentColor' strokeWidth={0} class='remote-play-icon flex-shrink-0' />
-                                      <span class='remote-row-name text-truncate flex-1'>{item.epLabel || item.title}</span>
+                                      <span class='remote-row-name text-truncate flex-1' use:cutText>{item.epLabel || item.title}</span>
                                     </button>
                                     {#if canCacheOffline}
                                       <button data-focus-tier='pill'

@@ -16,6 +16,7 @@
     init(true)
 </script>
 <script>
+    import { cutText } from '@/modules/lib/cutText.js'
     export let file
     export let files
     export let playing = false
@@ -107,7 +108,7 @@
     </div>
     <div class='file-content z-10 flex-1 mw-0'>
         <div class='d-flex align-items-start gap-5'>
-            <p class='file-title overflow-hidden font-weight-bold my-0 flex-1 mw-0 {SUPPORTS.isAndroid ? `line-clamp-1` : `line-clamp-2`}'>{#if file?.media?.media}{anilistClient.title(file?.media.media)}{:else}{file?.media?.parseObject?.anime_title || file?.name || '-'}{/if}</p>
+            <p class='file-title overflow-hidden font-weight-bold my-0 flex-1 mw-0 {SUPPORTS.isAndroid ? `line-clamp-1` : `line-clamp-2`}' use:cutText>{#if file?.media?.media}{anilistClient.title(file?.media.media)}{:else}{file?.media?.parseObject?.anime_title || file?.name || '-'}{/if}</p>
             <div class='file-actions d-flex align-items-center flex-shrink-0'>
                 {#if showConfirm}
                   <button type='button' class='verify-btn ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon flex-shrink-0' title='Confirm match' aria-label='Confirm show' use:click={() => { prompt = false; verifySeries() } }><Check size='1.6rem' strokeWidth='2.5'/></button>
@@ -115,7 +116,7 @@
                 <button type='button' class='edit-btn ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon flex-shrink-0' title='Change show' aria-label='Change show' use:click={() => { prompt = false; fileEdit(file, files, file?.media?.media ? anilistClient.title(file?.media.media) : file?.media?.parseObject?.anime_title || '') } }><SquarePen size='1.55rem' strokeWidth='2.2'/></button>
             </div>
         </div>
-        <p class='file-name my-0 text-muted text-truncate' title={file?.name || undefined} data-tip-overflow>{file?.name || '-'}</p>
+        <p class='file-name my-0 text-muted text-truncate' title={file?.name || undefined} data-tip-overflow use:cutText>{file?.name || '-'}</p>
         <div class='d-flex align-items-center flex-wrap file-badges'>
             {#if playing}<span class='ui-chip file-chip file-chip-playing'>Now Playing</span>{/if}
             {#if file?.locked || file?.media?.locked}<span class='ui-chip file-chip file-chip-verified'>Set by you</span>{/if}

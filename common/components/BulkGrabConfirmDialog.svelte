@@ -15,6 +15,7 @@
   import { fastPrettyBytes } from '@/modules/util.js'
   import { focusFirst } from '@/modules/lib/dialogActions.js'
   import DialogShell from '@/components/DialogShell.svelte'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** @type {Set<string>} */
   let selectedKeys = new Set()
@@ -301,7 +302,7 @@
       <div class='folder-row'>
         <div class='folder-info'>
           <HardDrive size='1.4rem' class='flex-shrink-0 text-muted' />
-          <span class='folder-text' class:text-warn={liveDiskSpace?.isTemp}>
+          <span class='folder-text' class:text-warn={liveDiskSpace?.isTemp} use:cutText>
             {#if liveDiskSpace?.isTemp}
               Temporary folder (may be cleared)
             {:else if liveTargetFolder}
@@ -424,7 +425,7 @@
                 {/if}
                 <span class='episode-info'>
                   {#if !isShow}
-                    <span class='episode-title text-truncate'>{target.displayTitle || `#${target.anilistId}`}</span>
+                    <span class='episode-title text-truncate' use:cutText>{target.displayTitle || `#${target.anilistId}`}</span>
                   {/if}
                   <span class='episode-meta'>
                     <span class='episode-num' class:is-show-ep={isShow}>Episode {target.nextEpisode}</span>

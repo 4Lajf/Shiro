@@ -26,6 +26,7 @@
   import { modal } from '@/modules/navigation.js'
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
   import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
+  import { cutText } from '@/modules/lib/cutText.js'
   export let data
 
   let zeroEpisode = null
@@ -210,7 +211,7 @@
     </div>
     <div class='row pt-15'>
       <div class='col pr-10'>
-        <div class='text-white font-weight-bold font-size-16 title overflow-hidden' title={showTitle || undefined} data-tip-overflow>
+        <div class='text-white font-weight-bold font-size-16 title overflow-hidden' title={showTitle || undefined} data-tip-overflow use:cutText>
           {#if media?.mediaListEntry?.status}
             <div style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle d-inline-flex overflow-hidden mr-5' title={listStatusName(media.mediaListEntry.status)} />
           {/if}
@@ -218,7 +219,7 @@
         </div>
         <div class='ep-line d-flex align-items-center' class:has-note={hasNote}>
           <AnimeNoteBadge {media} compact bind:present={hasNote} />
-          <div class='font-size-12 title overflow-hidden' title={epTitle && !epTitleSpoiler ? epTitle : undefined} data-tip-overflow class:text-muted={!epTitleSpoiler} class:text-spoiler={epTitleSpoiler}>
+          <div class='font-size-12 title overflow-hidden' title={epTitle && !epTitleSpoiler ? epTitle : undefined} data-tip-overflow class:text-muted={!epTitleSpoiler} class:text-spoiler={epTitleSpoiler} use:cutText>
             {#if epTitle}
               {epTitle}
             {/if}

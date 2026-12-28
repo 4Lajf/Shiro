@@ -3,6 +3,7 @@
   import { Cast, X } from 'lucide-svelte'
   import { SUPPORTS } from '@/modules/support.js'
   import { tvRemoteOpen, tvCastBrowseMode, tvCastTargetId, onlineTvDevices } from '@/modules/remoteServer/tvCast.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   $: tv = ($onlineTvDevices || []).find((d) => d.deviceId === $tvCastTargetId) || $onlineTvDevices?.[0]
   $: show = !SUPPORTS.isTV && $tvCastBrowseMode && !!tv && !$tvRemoteOpen
@@ -12,7 +13,7 @@
   <div class='cast-bar-dock'>
     <div class='cast-bar' role='status' aria-live='polite' transition:fly|global={{ y: 12, duration: 180 }}>
       <Cast size='16' strokeWidth='2.2' class='flex-shrink-0' />
-      <span class='cast-bar-text'>Casting to <strong>{tv.deviceName}</strong></span>
+      <span class='cast-bar-text' use:cutText>Casting to <strong>{tv.deviceName}</strong></span>
       <button type='button' class='ui-btn ui-btn-quiet cast-bar-btn is-remote' title='Remote' on:click={() => tvRemoteOpen.set(true)}>Remote</button>
       <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon cast-bar-btn is-icon' title='Stop casting mode' aria-label='Stop casting mode' on:click={() => tvCastBrowseMode.set(false)}>
         <X size='16' strokeWidth='2.3' />

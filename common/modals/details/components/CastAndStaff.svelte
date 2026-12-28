@@ -7,6 +7,7 @@
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { COMMON } from '@/modules/bridge.js'
   import { resizeObserver } from '@/modules/util.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** The show's characters with their Japanese voices, and its staff, as AniList lists them: two-part cards (the character on the
    * left, the voice on the right), the first two rows at first and the rest behind "Show all". Clicking opens the person's
@@ -110,15 +111,15 @@
             <button data-focus-tier='row' type='button' class='half d-flex align-items-center text-left pointer' title={LINK_TITLE} use:click={() => open(edge.node)} on:contextmenu|preventDefault={() => copy(edge.node)}>
               <span class='face flex-shrink-0'><SmartImage class='w-full h-full cover-img' images={portrait(edge.node)} /></span>
               <span class='text'>
-                <span class='who'>{edge.node.name.full}</span>
-                <span class='role' title={tab === 'staff' ? edge.role : undefined} data-tip-overflow>{tab === 'characters' ? words(edge.role) : edge.role}</span>
+                <span class='who' use:cutText>{edge.node.name.full}</span>
+                <span class='role' title={tab === 'staff' ? edge.role : undefined} data-tip-overflow use:cutText>{tab === 'characters' ? words(edge.role) : edge.role}</span>
               </span>
             </button>
             {#if voice}
               <button data-focus-tier='row' type='button' class='half voice d-flex align-items-center text-right pointer' title={LINK_TITLE} use:click={() => open(voice)} on:contextmenu|preventDefault={() => copy(voice)}>
                 <span class='text'>
-                  <span class='who'>{voice.name?.full}</span>
-                  <span class='role'>{voice.languageV2 || 'Japanese'}</span>
+                  <span class='who' use:cutText>{voice.name?.full}</span>
+                  <span class='role' use:cutText>{voice.languageV2 || 'Japanese'}</span>
                 </span>
                 <span class='face flex-shrink-0'><SmartImage class='w-full h-full cover-img' images={portrait(voice)} /></span>
               </button>

@@ -154,6 +154,7 @@
   }
 </script>
 <script>
+  import { cutText } from '@/modules/lib/cutText.js'
   /** Remembers the status before an inline `+` auto-completed a show so an immediate `-` restores it cleanly within this instance. @type {Map<number | string, string>} */
   const preCompletedStatusByMedia = new Map()
   /**
@@ -1804,7 +1805,7 @@
                 class:active={deviceFilter === 'remote'}
                 aria-pressed={deviceFilter === 'remote'}
                 on:click={() => chooseDeviceFilter('remote')}
-              >{$remoteServerLabel || 'PC'}</button>
+              ><span class='d-block text-truncate' use:cutText>{$remoteServerLabel || 'PC'}</span></button>
             </div>
           </div>
         {/if}
@@ -2345,7 +2346,7 @@
               aria-pressed={deviceFilter === 'remote'}
               on:click={() => chooseDeviceFilter('remote')}
             >
-              <span class='m-sheet-chip-label text-truncate'>{$remoteServerLabel || 'PC'}</span>
+              <span class='m-sheet-chip-label text-truncate' use:cutText>{$remoteServerLabel || 'PC'}</span>
             </button>
           </div>
         </div>

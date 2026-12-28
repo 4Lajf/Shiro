@@ -5,6 +5,7 @@
   import { settings } from '@/modules/settings.js'
   import { phoneLayout } from '@/modules/layout.js'
   import { setStyle } from '@/modules/themes.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** Whether the controls sit behind a collapsible toggle row (Bottombar sheet/drawer) or always expanded (Sidebar panel). */
   export let foldable = false
@@ -73,7 +74,7 @@
       </span>
       <span class='quick-toggle-right'>
         {#if !open}
-          <span class='quick-summary'>{quickSummary}</span>
+          <span class='quick-summary' use:cutText>{quickSummary}</span>
         {/if}
         <ChevronDown size='16' class={open ? 'quick-chev open' : 'quick-chev'} />
       </span>

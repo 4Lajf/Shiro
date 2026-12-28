@@ -56,6 +56,7 @@
   const fetchedTitle = (row) => Promise.resolve(cache.requestMedia(row.anilistId)).then((media) => anilistClient.title(media) || 'A show (title not loaded)', () => 'A show (title not loaded)')
 </script>
 <script>
+  import { cutText } from '@/modules/lib/cutText.js'
   /** True only for the single app-level drawer mounted in App.svelte (not UI Kit copies). */
   export let appLevel = false
 
@@ -623,7 +624,7 @@
         <span class='drawer-chev-wrap mr-10 flex-shrink-0 d-inline-flex' class:rotated={expanded} aria-hidden='true'>
           <ChevronUp size='1.8rem' class='drawer-chevron text-muted' />
         </span>
-        <span class='drawer-label flex-1 font-weight-bold text-truncate'>
+        <span class='drawer-label flex-1 font-weight-bold text-truncate' use:cutText>
           {heading}
         </span>
       </button>
@@ -782,7 +783,7 @@
               {#each $bulkDownloadJobs as job (job.id)}
                 <div class='bulk-queue-row d-flex flex-wrap align-items-center justify-content-between' style='gap: 0.6rem;'>
                   <div class='d-flex flex-column mw-0 pr-10'>
-                    <span class='font-weight-semi-bold text-truncate'>Queueing {job.displayTitle}: {job.done} of {job.total}</span>
+                    <span class='font-weight-semi-bold text-truncate' use:cutText>Queueing {job.displayTitle}: {job.done} of {job.total}</span>
                     <span class='font-size-12 text-muted'>
                       {job.enqueued} started{#if job.failed > 0} · {job.failed} unavailable{/if}
                     </span>
@@ -825,7 +826,7 @@
               <div class='font-weight-semi-bold mb-5'>Still looking for</div>
               {#each $waitingShows as row (row.anilistId)}
                 <div class='d-flex align-items-center py-5'>
-                  <span class='flex-1 mw-0 text-truncate'>{#if knownTitle(row)}{knownTitle(row)}{:else}{#await fetchedTitle(row)}…{:then title}{title}{/await}{/if} · {episodesText(row.episodes)}</span>
+                  <span class='flex-1 mw-0 text-truncate' use:cutText>{#if knownTitle(row)}{knownTitle(row)}{:else}{#await fetchedTitle(row)}…{:then title}{title}{/await}{/if} · {episodesText(row.episodes)}</span>
                   <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm text-muted flex-shrink-0' use:click={() => removeWaitingShow(row.anilistId, row.episodes)}>Stop looking</button>
                 </div>
               {/each}

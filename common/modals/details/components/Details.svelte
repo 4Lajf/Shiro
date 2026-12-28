@@ -11,6 +11,7 @@
   import { smoothSlide as slide } from '@/modules/motion.js'
   import { windowsDate, humanDay, humanMonthDay } from '@/modules/humanDate.js'
   import { EyeOff, ChevronDown, Heart, Star, Users } from 'lucide-svelte'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** The show's facts, genres and tags in one panel under the hero: the headline stats bar (score, format, episodes/length,
    * status, popularity, favourites), the facts as equal cells across its whole width (a small label over the value: season,
@@ -472,11 +473,11 @@
                   {#if blurred}
                     <button data-focus-tier='pill' type='button' class='tag-row spoiler pointer' title='Spoiler tag' aria-label='Reveal spoiler tag' on:click={() => revealSpoiler(tag.name)}>
                       <EyeOff size='1.25rem' class='spoiler-icon' />
-                      <span class='tag-name text-spoiler'>{tag.name}</span>
+                      <span class='tag-name text-spoiler' use:cutText>{tag.name}</span>
                     </button>
                   {:else}
                     <div class='tag-row select-all' style='--share: {tag.rank ?? 0}%' title={spoiler ? 'Spoiler tag' : undefined}>
-                      <span class='tag-name'>{tag.name}</span>
+                      <span class='tag-name' use:cutText>{tag.name}</span>
                       {#if tag.rank != null}<span class='tag-share'>{tag.rank}%</span>{/if}
                     </div>
                   {/if}

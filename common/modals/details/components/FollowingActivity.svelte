@@ -12,6 +12,7 @@
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { since, getAvatar } from '@/modules/util.js'
   import { COMMON } from '@/modules/bridge.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /**
    * Chronological feed of what the people the viewer follows on AniList did with this show lately,
@@ -320,7 +321,7 @@
                     title={`${item.user.name}\n${LINK_TITLE}`}
                     use:click={() => copy(item.user.siteUrl)}
                     on:contextmenu|preventDefault={() => open(item.user.siteUrl)}
-                  >{item.user.name}</button>
+                  ><span class='d-block text-truncate' use:cutText>{item.user.name}</span></button>
                   <div class='row-trail flex-shrink-0'>
                     {#if mScore}
                       <span class='score-chip text-nowrap' title={`Rated ${mScore}`}>
@@ -339,10 +340,10 @@
                 </div>
                 <span class='status-col deed-col' class:tinted={!!actColor}>
                   {#if actColor}<span class='status-dot' aria-hidden='true'></span>{/if}
-                  <span class='text-truncate'>{deed(item)}{#if mDetail}<span class='deed-extra'> · {mDetail}</span>{/if}</span>
+                  <span class='text-truncate' use:cutText>{deed(item)}{#if mDetail}<span class='deed-extra'> · {mDetail}</span>{/if}</span>
                 </span>
                 {#if mNote}
-                  <div class='row-note text-truncate' title={mNote}>{mNote}</div>
+                  <div class='row-note text-truncate' title={mNote} use:cutText>{mNote}</div>
                 {/if}
               </div>
             </div>
