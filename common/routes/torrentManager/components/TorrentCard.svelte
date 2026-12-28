@@ -63,15 +63,15 @@
   <div class='d-flex flex-row w-full load-in mw-0'>
     <div class='p-5 ml-20 name mw-150 flex-1 w-auto d-flex flex-column'>
       {#if resolvedId && $mediaCache[resolvedId]}
-        <div class='font-weight-bold line-2 overflow-hidden d-flex align-items-center justify-content-center' title={`${anilistClient.title($mediaCache[resolvedId])}${(episode || episode === 0) ? ` Episode ${episode}` : ``}`} data-tip-overflow use:cutText>
+        <div class='font-weight-bold d-flex align-items-center mw-0'>
           {#if episodeRange || episode || episode === 0}
-            <span class='mr-2 d-inline-flex align-items-center justify-content-center align-middle bg-dark-very-light px-3 rounded mb-5' title={`Episode ${episodeRange || episode}`}><Clapperboard size='2rem' class='mr-5'/><span class='mt-2 mr-2'>{episodeRange || episode}</span></span>
+            <span class='mr-2 d-inline-flex align-items-center justify-content-center align-middle bg-dark-very-light px-3 rounded mb-5 flex-shrink-0' title={`Episode ${episodeRange || episode}`}><Clapperboard size='2rem' class='mr-5'/><span class='mt-2 mr-2'>{episodeRange || episode}</span></span>
           {:else if $mediaCache[resolvedId]?.format === 'MOVIE'}
-            <span class='mr-2 d-inline-flex align-items-center align-middle bg-dark-very-light px-3 py-3 rounded mb-5' title='Movie'><Projector size='2rem'/></span>
+            <span class='mr-2 d-inline-flex align-items-center align-middle bg-dark-very-light px-3 py-3 rounded mb-5 flex-shrink-0' title='Movie'><Projector size='2rem'/></span>
           {:else}
-            <span class='mr-2 d-inline-flex align-items-center align-middle bg-dark-very-light px-3 py-3 rounded mb-5' title='Batch'><Database size='2rem'/></span>
+            <span class='mr-2 d-inline-flex align-items-center align-middle bg-dark-very-light px-3 py-3 rounded mb-5 flex-shrink-0' title='Batch'><Database size='2rem'/></span>
           {/if}
-          <span>{anilistClient.title($mediaCache[resolvedId])}</span>
+          <span class='line-2 overflow-hidden flex-1 mw-0' title={`${anilistClient.title($mediaCache[resolvedId])}${(episode || episode === 0) ? ` Episode ${episode}` : ``}`} data-tip-overflow use:cutText>{anilistClient.title($mediaCache[resolvedId])}</span>
         </div>
       {/if}
       <div class='text-muted line-2 overflow-hidden' title={data.name && AnimeResolver.cleanFileName(data.name)} data-tip-overflow use:cutText>{(data.name && AnimeResolver.cleanFileName(data.name)) || '-'}</div>

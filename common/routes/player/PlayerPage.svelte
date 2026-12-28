@@ -4476,9 +4476,6 @@
           <h2 class='empty-drop-title'>
             {playerDragDepth > 0 ? 'Drop video file to play' : 'Open a video file'}
           </h2>
-          <p class='empty-drop-sub'>
-            Drop a video file here.
-          </p>
           <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
           <div class='empty-drop-actions' on:click|stopPropagation>
             <button type='button' class='ui-btn ui-btn-primary empty-btn' disabled={openingEmptyFile} on:click={handleEmptyPickVideo}>

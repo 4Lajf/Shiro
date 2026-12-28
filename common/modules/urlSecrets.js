@@ -242,7 +242,12 @@ export const keysInValue = (value) => [...new Set([...keysByLooks(value), ...lon
 const longRandom = (value) => value.replace(/https?:\/\/[^\s"'<>#,;|]+/gi, ' ').split(/[^\w-]+/).filter((text) => text.length >= 16 && /\d/.test(text) && isRandomPart(text.replace(/\d{3,4}p(?![A-Za-z\d])/g, '')))
 
 /** The name of a server without the part of it that is a key. @param {string} host */
-export const shownHost = (host) => host.split('.').map((part) => (keysByLooks(part).length ? '(hidden)' : part)).join('.')
+export const shownHost = (host) => {
+  const text = String(host || '')
+  if (!text || PUBLIC_HOSTS.test(text.replace(/:\d+$/, ''))) return text
+  const parts = text.split('.')
+  return parts.map((part, idx) => (parts.length > 1 && idx === parts.length - 1 ? part : (isRandomPart(part) || keysByLooks(part).length ? '(hidden)' : part))).join('.')
+}
 
 /** @param {unknown} value */
 export function hasUrlPathKey (value) {

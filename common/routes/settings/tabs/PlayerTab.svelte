@@ -668,7 +668,7 @@
   {#if !simple}
     <h4 class='mb-10 font-weight-bold'>Player</h4>
   {/if}
-  <SettingCard title='Use the miniplayer' description='Keep video playing in a corner window while browsing.'>
+  <SettingCard title='Use the miniplayer'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='miniplayer-disabled' checked={!$playPage} on:change={(e) => { $playPage = !e.currentTarget.checked }} />
       <label for='miniplayer-disabled'>{$playPage ? 'Off' : 'On'}</label>
@@ -771,7 +771,7 @@
 </SettingCard>
 {/if}
 {/if}
-<SettingCard title='Subtitle size' description='Default subtitle scale factor (also adjustable live in the player Subtitles menu).'>
+<SettingCard title='Subtitle size'>
   <SelectMenu
     variant='control'
     class='bg-dark mw-220 w-220'
@@ -781,7 +781,7 @@
   />
 </SettingCard>
 {#if !SUPPORTS.html5Player}
-<SettingCard title='Subtitle background box' description='Adds a dark backdrop behind subtitles for easier reading over bright scenes on TVs.'>
+<SettingCard title='Subtitle background box'>
   <SelectMenu
     variant='control'
     class='bg-dark mw-220 w-220'
@@ -801,7 +801,7 @@
 </SettingCard>
 {/if}
 {#if !simple}
-<SettingCard title='Subtitle vertical position' description='Move subtitles up or down on screen (100% is default bottom, lower values lift subtitles higher).'>
+<SettingCard title='Subtitle vertical position' description='100% is default bottom; lower values move subtitles up.'>
   <div class='sub-pos-row d-flex align-items-center mw-full w-300'>
     <input
       type='range'
@@ -869,7 +869,7 @@
     bind:value={settings.secondarySubPos}
   />
 </SettingCard>
-<SettingCard title='Dual subtitle styling' description='How the secondary subtitle track handles ASS fonts and styles.'>
+<SettingCard title='Dual subtitle styling'>
   <SelectMenu
     variant='control'
     class='bg-dark mw-full w-250'
@@ -883,7 +883,7 @@
 
 <h4 class='mb-10 font-weight-bold'>Playback</h4>
 {#if !SUPPORTS.html5Player}
-<SettingCard title='Night mode (volume leveling)' description='Makes quiet dialogue clearer and loud explosions or OPs softer, so you do not keep reaching for the remote.'>
+<SettingCard title='Night mode (volume leveling)' description='Levels quiet dialogue and loud scenes.'>
   <SelectMenu
     variant='control'
     class='bg-dark mw-full w-250'
@@ -899,7 +899,7 @@
   </div>
 </SettingCard>
 {#if !simple}
-<SettingCard title='Audio channel mix' description='Downmix 5.1 surround to Stereo (2.0) or Mono (great when using one earbud).'>
+<SettingCard title='Audio channel mix'>
   <SelectMenu
     variant='control'
     class='bg-dark mw-full w-250'
@@ -908,7 +908,7 @@
     bind:value={settings.playerAudioChannels}
   />
 </SettingCard>
-<SettingCard title='Audio equalizer preset' description='Quick tone presets for vocals, bass, or softer late-night listening.'>
+<SettingCard title='Audio equalizer preset'>
   <SelectMenu
     variant='control'
     class='bg-dark mw-full w-250'
@@ -920,7 +920,7 @@
 {/if}
 {/if}
 {#if !simple}
-<SettingCard title='Include subtitles in screenshots' description='When off, screenshots capture a clean frame without subtitles (you can also pick Clean Screenshot in the player menu).'>
+<SettingCard title='Include subtitles in screenshots' description='When off, screenshots capture a clean frame without subtitles.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='player-screenshot-subs' bind:checked={settings.screenshotIncludeSubs} />
     <label for='player-screenshot-subs'>{settings.screenshotIncludeSubs ? 'On' : 'Off'}</label>
@@ -929,7 +929,7 @@
 {#if !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
   <SettingCard
     title='Save screenshots to folder'
-    description='Automatically save PNG screenshots to disk (also receives screenshots taken from your paired TV or phone).'
+    description='Save PNG screenshots to disk, including ones from paired devices.'
     showBelow={Boolean(settings.screenshotSaveToDisk)}
   >
     <div class='custom-switch fit-content'>
@@ -951,7 +951,7 @@
     </div>
   </SettingCard>
 {/if}
-<SettingCard title='Zoom & aspect ratio' description='Fit to screen, crop edges to fill ultrawide displays, or stretch to a fixed ratio (also switchable live in the player).'>
+<SettingCard title='Zoom & aspect ratio'>
   <SelectMenu
     variant='control'
     class='bg-dark mw-220 w-220'
@@ -971,7 +971,7 @@
     bind:value={settings.playerHwdecMode}
   />
 </SettingCard>
-<SettingCard title='HDR tone-mapping' description='Controls how HDR anime is mapped onto SDR monitors and TVs (also switchable live in the player Picture & HDR menu).'>
+<SettingCard title='HDR tone-mapping'>
   <SelectMenu
     variant='control'
     class='bg-dark mw-full w-250'
@@ -1040,7 +1040,7 @@
 {/if}
 {/if}
 {#if !SUPPORTS.html5Player && pictureFiltersSupported}
-<SettingCard title='Picture enhancement' description='Make anime look sharper. Anime4K uses your graphics card; on TVs and phones, stick to Off or Light Sharpen. Saved per device.'>
+<SettingCard title='Picture enhancement' description='Saved per device. Anime4K uses the GPU.'>
   <SelectMenu
     variant='control'
     class='bg-dark w-full'
@@ -1149,7 +1149,7 @@
   </SettingCard>
 {/if}
 {#if SUPPORTS.isAndroid}
-  <SettingCard title='Match display refresh rate' description='Switches compatible Android 12+ TV and Android 11+ phone displays seamlessly to 23.976 / 24 fps to reduce playback judder.'>
+  <SettingCard title='Match display refresh rate' description='Matches display refresh rate to 24 fps video to reduce judder.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='player-match-fps' bind:checked={settings.playerMatchFrameRate} />
       <label for='player-match-fps'>{settings.playerMatchFrameRate ? 'On' : 'Off'}</label>
@@ -1276,7 +1276,7 @@
     </div>
   </SettingCard>
   {#if settings.clipRecorderEnabled}
-    <SettingCard title='Default clip format' description='MP4 works everywhere (Discord, phones, browsers).'>
+    <SettingCard title='Default clip format'>
       <SelectMenu
         variant='control'
         class='bg-dark mw-200 w-200'
@@ -1285,7 +1285,7 @@
         bind:value={settings.clipDefaultFormat}
       />
     </SettingCard>
-    <SettingCard title='Burn in subtitles by default' description='Include the active subtitle track directly in recorded clips and GIFs. You can still toggle this per clip.'>
+    <SettingCard title='Burn in subtitles by default'>
       <div class='custom-switch fit-content'>
         <input type='checkbox' id='player-clip-subs' bind:checked={settings.clipIncludeSubs} />
         <label for='player-clip-subs'>{settings.clipIncludeSubs !== false ? 'On' : 'Off'}</label>

@@ -64,7 +64,7 @@
   $: hasAdvancedSection = showLocalNetworkSection || visibleAdvancedFields.length > 0
   $: modalSubtitle = (() => {
     const raw = String(spec?.subtitle || '').trim()
-    if (!raw || /local index/i.test(raw)) return 'Choose your search defaults and optional network settings.'
+    if (!raw || /local index/i.test(raw)) return ''
     return raw
   })()
   $: status = $localIndexStatus
@@ -252,7 +252,9 @@
         {/if}
         <div>
           <h2 class='setup-title'>{spec.title}</h2>
-          <p class='setup-sub'>{modalSubtitle}</p>
+          {#if modalSubtitle}
+            <p class='setup-sub'>{modalSubtitle}</p>
+          {/if}
         </div>
       </div>
 
@@ -348,8 +350,6 @@
                 <span class='setup-adv-summary'>
                   {exposeMode === 'tailscale' ? 'Tailscale' : exposeMode === 'lan' ? 'LAN' : (SUPPORTS.isAndroid ? 'This device' : 'This PC')} · :{safePort}
                 </span>
-              {:else if !showAdvanced}
-                <span class='setup-adv-hint'>{showLocalNetworkSection ? 'Tailscale, LAN, port, custom server' : 'Custom server URL'}</span>
               {/if}
               <span class='setup-adv-chevron'>
                 {#if showAdvanced}
@@ -497,10 +497,7 @@
         {/if}
       </div>
 
-      <div class='setup-foot' class:setup-foot-end={Boolean(req?.manual)}>
-        {#if !req?.manual}
-          <span class='setup-hint'>You can change these anytime in Settings → Extensions.</span>
-        {/if}
+      <div class='setup-foot'>
         <div class='setup-actions'>
           <button
             type='button'
@@ -771,18 +768,11 @@
   .setup-foot {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
     flex-wrap: wrap;
     gap: calc(1.2 * var(--su));
     padding: calc(1.4 * var(--su)) calc(2.2 * var(--su)) calc(1.8 * var(--su));
     border-top: calc(0.1 * var(--su)) solid var(--hairline-subtle);
-  }
-  .setup-foot-end {
-    justify-content: flex-end;
-  }
-  .setup-hint {
-    font-size: calc(1.2 * var(--su));
-    color: var(--ink-muted);
   }
   .setup-actions {
     display: flex;

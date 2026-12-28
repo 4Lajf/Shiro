@@ -490,14 +490,20 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
             await get('one-part', { totalSize: one.length, streams: 1 })
             assert.ok(readFileSync(join(dir, 'one-part')).equals(two))
           }
-          // The same file all along is loaded once, also when the server does not answer that.
+          // The same file all along is loaded once when verified; when the server refuses verification probes (503), fail closed instead of publishing unverified bytes.
           for (const isAnswered of [true, false]) {
             asked = 0
             let extra = 0
             const plain = serve(() => data)
             answer = (req, res, range) => { if (range && asked >= 8) { extra++; if (!isAnswered) { res.writeHead(503); return res.end() } } plain(req, res) }
-            await load(`never-swapped-${isAnswered}`)
-            assert.deepEqual([isWholeAt(`never-swapped-${isAnswered}`), extra], [true, 8])
+            if (isAnswered) {
+              await load(`never-swapped-${isAnswered}`)
+              assert.deepEqual([isWholeAt(`never-swapped-${isAnswered}`), extra], [true, 8])
+            } else {
+              await assert.rejects(load(`never-swapped-${isAnswered}`), /verify|integrity/i)
+              assert.deepEqual([existsSync(join(dir, `never-swapped-${isAnswered}`)), existsSync(join(dir, `never-swapped-${isAnswered}.shiru-tb.part`))], [false, false])
+              assert.ok(extra >= 8, `verification probes ran and failed closed (${extra})`)
+            }
           }
           asked = 0
           answer = serve((n) => (n === 3 ? another : data))

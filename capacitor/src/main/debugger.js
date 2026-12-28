@@ -2,26 +2,9 @@ import { SecureLogger, enableWebviewListener } from 'cordova-plugin-secure-logge
 import { Device } from '@capacitor/device'
 import { ipcWire } from './ipc.js'
 import { hideTokens, hideTokensInFile, rememberPrivate } from '@/modules/logSecrets.js'
+import { installConsoleRedaction } from './consoleRedaction.js'
 
-const _console = { ...console }
-const escape = String.fromCharCode(27)
-const stripAnsi = str => str?.replace(new RegExp(`${escape}\\[[0-9;]*m`, 'g'), '')
-const safeStringify = (arg) => {
-  if (typeof arg === 'string') return arg
-  if (arg instanceof Error) return arg.stack || `${arg.name}: ${arg.message}`
-  try { return JSON.stringify(arg) } catch { return String(arg) }
-}
-const wrap = level => (...args) => {
-  const cleanLine = hideTokens(stripAnsi(args.map(safeStringify).join(' ')))
-  _console[level === 'info' ? 'log' : level](cleanLine)
-  try {
-    SecureLogger[level](level, cleanLine) // no token, key or password value in the log (common/modules/logSecrets.js)
-  } catch {}
-}
-console.log = wrap('info')
-console.debug = wrap('debug')
-console.warn = wrap('warn')
-console.error = wrap('error')
+installConsoleRedaction(console, SecureLogger, hideTokens)
 
 enableWebviewListener()
 SecureLogger.setEventCacheFlushInterval(1_000)

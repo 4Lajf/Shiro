@@ -365,7 +365,7 @@
       <div class='tv-pairing-box d-flex flex-column align-items-stretch text-left w-full'>
         <p class='font-size-13 text-muted mb-10'>
           {#if tvPairedPc}
-            Accounts on TV sync from your paired Shiru PC (no TV browser sign-in needed).
+            Accounts sync from your paired Shiru PC.
           {:else}
             Sign in to AniList or MyAnimeList on Shiru PC, then pair this TV to bring your accounts over.
           {/if}

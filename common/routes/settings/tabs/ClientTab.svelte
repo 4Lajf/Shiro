@@ -158,7 +158,7 @@
   <LibraryFoldersSetting bind:settings />
   {#if !simple && REMOTE_HOST.supported}
     <h4 class='mb-10 font-weight-bold'>Smart storage cleanup</h4>
-    <SettingCard title='Automatic library cleanup' description='Periodically remove old watched episodes or enforce a disk space cap so AutoGrab never fills your drive.'>
+    <SettingCard title='Automatic library cleanup' description='Automatically remove old watched episodes or enforce a disk space cap.'>
       <div class='custom-switch fit-content'>
         <input type='checkbox' id='storage-cleanup-enabled' bind:checked={settings.storageCleanupEnabled} />
         <label for='storage-cleanup-enabled'>{settings.storageCleanupEnabled ? 'On' : 'Off'}</label>
@@ -177,13 +177,13 @@
           <div class='input-group-append'><span class='input-group-text bg-dark'>days</span></div>
         </div>
       </SettingCard>
-      <SettingCard title='Protect favourite shows' description='Never auto-delete episodes belonging to shows marked as favourites.'>
+      <SettingCard title='Protect favourite shows'>
         <div class='custom-switch fit-content'>
           <input type='checkbox' id='storage-keep-favs' bind:checked={settings.storageKeepFavorites} />
           <label for='storage-keep-favs'>{settings.storageKeepFavorites ? 'On' : 'Off'}</label>
         </div>
       </SettingCard>
-      <SettingCard title='Run cleanup' description='Check how much space would be freed or run storage cleanup now.'>
+      <SettingCard title='Run cleanup'>
         <div class='cleanup-btn-row'>
           <button type='button' class='ui-btn ui-btn-quiet' disabled={cleanupBusy} on:click={() => handleStorageCleanup(true)}>Preview</button>
           <button type='button' class='ui-btn ui-btn-danger' disabled={cleanupBusy} on:click={() => handleStorageCleanup(false)}>
@@ -322,7 +322,7 @@
     </div>
   </SettingCard>
   {#if settings.enableDoH}
-    <SettingCard title='DNS over HTTPS address' description='The lookup service to use.'>
+    <SettingCard title='DNS over HTTPS address'>
       <input type='url' class='form-control bg-dark w-300 mw-full text-truncate' bind:value={settings.doHURL} placeholder={defaults.doHURL} />
     </SettingCard>
   {/if}

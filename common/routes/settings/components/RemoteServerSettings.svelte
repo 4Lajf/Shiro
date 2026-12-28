@@ -73,10 +73,10 @@
   function serverAddressDescription (mode) {
     switch (mode) {
       case 'jellyfin':
-      case 'emby': return 'Address of your Jellyfin or Emby server (usually port 8096).'
-      case 'plex': return 'Address of your Plex Media Server (usually port 32400).'
-      case 'webdav': return 'URL of your NAS WebDAV anime folder (works with Synology, QNAP, TrueNAS, Nextcloud, AList, rclone).'
-      case 'http-index': return 'URL of an HTTP/HTTPS directory listing containing your anime files (Nginx, Caddy, Apache, rclone).'
+      case 'emby': return 'Usually port 8096.'
+      case 'plex': return 'Usually port 32400.'
+      case 'webdav': return 'WebDAV anime folder URL.'
+      case 'http-index': return 'HTTP/HTTPS directory listing URL.'
       case 'custom':
       default: return ''
     }
@@ -620,12 +620,12 @@
 
 {#if REMOTE_HOST.supported && !SUPPORTS.isAndroid}
   <h4 class='mb-10 font-weight-bold' style='margin-top: 3rem;'>Share with TV & devices</h4>
-  <SettingCard title='Guided media server setup' description='Step-by-step setup to share this PC library, pair phones or TVs, and configure Wake-on-LAN.'>
+  <SettingCard title='Guided media server setup'>
     <button type='button' class='ui-btn ui-btn-primary' on:click={() => launchSetupWizard({ advanced: true, step: 'host_server' })}>
       <span class='text-truncate'>Open setup</span>
     </button>
   </SettingCard>
-  <SettingCard title='Accept TV downloads & stream library' description='Let a TV running Shiru send downloads to this PC and stream your saved episodes back over your home network or Tailscale.'>
+  <SettingCard title='Share library with TV & devices' description='Stream saved episodes to paired devices and accept downloads from them.'>
     <div class='custom-switch fit-content'>
       <input
         type='checkbox'
@@ -667,7 +667,7 @@
     </SettingCard>
 
     {#if !simple}
-    <SettingCard title='Server name and port' description='Name shown on your TV and the port this PC listens on (default 8789).'>
+    <SettingCard title='Server name and port'>
       <div class='control-stack'>
         <div class='name-port-row'>
           <input
@@ -689,7 +689,7 @@
     </SettingCard>
     {/if}
 
-    <SettingCard title='Address for your TV' description={host.running ? `Running · ${host.episodesCount} saved episode${host.episodesCount === 1 ? '' : 's'} ready to stream.` : (host.lastError || 'Not running.')}>
+    <SettingCard title='Server address' description={host.running ? `Running · ${host.episodesCount} saved episode${host.episodesCount === 1 ? '' : 's'} ready to stream.` : (host.lastError || 'Not running.')}>
       <div class='d-flex flex-column gap-10 mw-full w-400'>
         {#if host.lanUrl}
           <div class='remote-url-row'>
@@ -723,7 +723,7 @@
 
     <SettingCard
       title='Pair a TV or phone'
-      description='Create a one-time 6-digit code (valid 5 minutes) to connect a TV or phone without typing the access token.'
+      description='One-time 6-digit code valid for 5 minutes.'
       showBelow={Boolean(formattedPairingCode)}
     >
       <button type='button' class='ui-btn ui-btn-primary' disabled={hostBusy || !host.running} on:click={showNewPairingCode}>
@@ -756,7 +756,7 @@
     </SettingCard>
 
     {#if !simple}
-    <SettingCard title='Access token' description='Used internally by paired devices. Only needed if you set up a connection manually.'>
+    <SettingCard title='Access token' description='For manual connections only.'>
       <div class='remote-url-row'>
         <code class='remote-code text-truncate'>{showHostToken ? host.token : '••••••••••••••••••••••••'}</code>
         <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' aria-label={showHostToken ? 'Hide access token' : 'Show access token'} on:click={() => { showHostToken = !showHostToken }}>
@@ -771,7 +771,7 @@
       </div>
     </SettingCard>
 
-    <SettingCard title='Allow TV to delete saved episodes' description='Lets paired TV and mobile devices permanently remove watched episodes from this PC library.'>
+    <SettingCard title='Allow paired devices to delete episodes'>
       <div class='custom-switch fit-content'>
         <input type='checkbox' id='remote-host-allow-delete' checked={host?.config?.allowRemoteDelete !== false} disabled={hostBusy} on:change={toggleAllowRemoteDelete} />
         <label for='remote-host-allow-delete'>{host?.config?.allowRemoteDelete !== false ? 'On' : 'Off'}</label>
@@ -779,7 +779,7 @@
     </SettingCard>
     {/if}
 
-    <SettingCard title='Sync settings across paired devices' description='When enabled on this PC and paired devices, keeps viewing, player, and theme settings in sync. Folders, passwords, and server addresses always stay local.'>
+    <SettingCard title='Sync settings across paired devices' description='Syncs viewing, player, and theme settings. Folders and passwords stay local.'>
       <div class='custom-switch fit-content'>
         <input
           type='checkbox'
@@ -875,11 +875,9 @@
   <h4 class='mb-10 font-weight-bold'>Local network library sync</h4>
   <SettingCard
     title='Broadcast library updates on local network'
-    description={$lanSyncStatus.running
-      ? ($lanSyncStatus.peers.length
-          ? `Synced automatically with ${$lanSyncStatus.peers.map((p) => `${p.deviceName} (${p.deviceKind})`).join(' · ')}. Shares offline library, episode progress (episodes & minutes), and notes, never app settings.`
-          : 'Listening on your Wi-Fi / LAN. Automatically syncs offline library, episode progress (episodes & minutes), and notes with other Shiru devices, never app settings.')
-      : 'Automatically sync offline library, episode progress (episodes & minutes), and notes with other Shiru devices on the same network. App settings stay local to each device.'}
+    description={$lanSyncStatus.running && $lanSyncStatus.peers.length
+      ? `Synced with ${$lanSyncStatus.peers.map((p) => `${p.deviceName} (${p.deviceKind})`).join(' · ')}.`
+      : 'Syncs offline library, progress, and notes with Shiru devices on the same network.'}
   >
     <div class='d-flex flex-wrap align-items-center justify-content-end gap-10'>
       {#if settings.lanLibrarySync !== false}
@@ -902,7 +900,7 @@
 {/if}
 
 <h4 class='mb-10 font-weight-bold'>Remote media server &amp; NAS</h4>
-<SettingCard title='Connect to a PC, NAS, or media server' description='Stream episodes already saved on your Shiru PC, Jellyfin, Emby, Plex, WebDAV NAS, or HTTP directory.'>
+<SettingCard title='Connect to a PC, NAS, or media server' description='Stream episodes from a Shiru PC, Jellyfin, Emby, Plex, WebDAV, or HTTP server.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='remote-server-enabled' bind:checked={settings.remoteServer.enabled} />
     <label for='remote-server-enabled'>{settings.remoteServer.enabled ? 'On' : 'Off'}</label>
@@ -963,7 +961,7 @@
   </SettingCard>
 
   {#if !simple}
-  <SettingCard title='Away / Tailscale backup URL (optional)' description='Automatic failover address for the same PC or NAS when you are away from home Wi-Fi (filled in automatically when pairing if Tailscale is active).'>
+  <SettingCard title='Away / Tailscale backup URL (optional)' description='Backup address used when away from home Wi-Fi.'>
     <div class='d-flex flex-column gap-5 mw-full w-400'>
       <input
         type='url'
@@ -982,7 +980,7 @@
   </SettingCard>
 
   {#if settings.remoteServer.mode === 'pc'}
-    <SettingCard title='Wake-on-LAN MAC address' description='Filled in automatically when pairing with your PC so this device can wake your sleeping PC over home Wi-Fi.'>
+    <SettingCard title='Wake-on-LAN MAC address' description='Filled automatically on pairing for local Wake-on-LAN.'>
       <div class='d-flex input-action-row'>
         <input
           type='text'
@@ -1007,7 +1005,7 @@
     </SettingCard>
 
     {#if normalizeMacAddress(settings.remoteServer.mac) || normalizeWakeUrl(settings.remoteServer.wakeUrl)}
-      <SettingCard title='Auto-wake PC when opening Shiru' description='Automatically sends a Wake-on-LAN or Remote Wake signal on startup if your PC appears asleep.'>
+      <SettingCard title='Auto-wake PC when opening Shiru'>
         <div class='custom-switch fit-content'>
           <input type='checkbox' id='remote-auto-wake' bind:checked={settings.remoteServer.autoWakeOnOpen} />
           <label for='remote-auto-wake'>{settings.remoteServer.autoWakeOnOpen ? 'On' : 'Off'}</label>
@@ -1016,7 +1014,7 @@
     {/if}
 
     {#if SUPPORTS.isAndroid}
-      <SettingCard title={SUPPORTS.isTV ? 'Quick TV setup for away-from-home wake & Tailscale' : 'Quick phone setup for Tailscale & background sync'} description={deviceSetup.tailscaleConnected ? `Tailscale connected (${deviceSetup.tailscaleIp}).` : ''}>
+      <SettingCard title={SUPPORTS.isTV ? 'Tailscale & power' : 'Tailscale & background access'} description={deviceSetup.tailscaleConnected ? `Tailscale connected (${deviceSetup.tailscaleIp}).` : ''}>
         <div class='d-flex flex-wrap align-items-center gap-10 mw-full w-450'>
           <button type='button' class='ui-btn ui-btn-sm {deviceSetup.tailscaleConnected ? "ui-btn-quiet" : "ui-btn-primary"}' on:click={openAndroidTailscale}>
             {deviceSetup.tailscaleConnected ? 'Open Tailscale' : (deviceSetup.tailscaleInstalled ? 'Connect Tailscale' : 'Install Tailscale')}
@@ -1063,7 +1061,7 @@
   {/if}
 
   {#if settings.remoteServer.mode === 'pc'}
-    <SettingCard title='Pair with 6-digit code' description='Enter the code from "Show pairing code" on your PC.'>
+    <SettingCard title='Pair with 6-digit code'>
       <div class='control-stack'>
         <div class='d-flex input-action-row'>
           <input
@@ -1217,7 +1215,7 @@
     </div>
   </SettingCard>
 
-  <SettingCard title='Stream saved episodes from server' description='When an episode is already saved on your PC or NAS, play it straight from there instead of fetching from an external source.'>
+  <SettingCard title='Stream saved episodes from server' description='Play episodes already saved on your server instead of fetching externally.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='remote-prefer-stream' bind:checked={settings.remoteServer.preferRemoteStream} />
       <label for='remote-prefer-stream'>{settings.remoteServer.preferRemoteStream ? 'On' : 'Off'}</label>
@@ -1235,7 +1233,7 @@
       />
     </SettingCard>
 
-    <SettingCard title='Sync library & watch progress' description={$remoteEventsConnected ? 'Live updates active. Syncs your offline library, episode progress (episodes & timestamps), and notes with this server.' : 'Syncs your offline library, episode progress (episodes & timestamps), and notes with this server.'}>
+    <SettingCard title='Sync library & watch progress' description={$remoteEventsConnected ? 'Live updates active. Syncs offline library, progress, and notes.' : 'Syncs offline library, progress, and notes.'}>
       <div class='d-flex flex-column align-items-end gap-10'>
         <div class='d-flex align-items-center justify-content-end flex-wrap gap-10'>
           <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' disabled={syncingProfileBusy || !settings.remoteServer.token} on:click={handleSyncProfileNow}>
@@ -1262,7 +1260,7 @@
     </SettingCard>
 
     {#if !(REMOTE_HOST.supported && !SUPPORTS.isAndroid && host?.config?.enabled)}
-    <SettingCard title='Sync settings across paired devices' description='Keeps viewing languages, quality, player preferences, and theme synced with your paired devices. Machine folders and passwords stay local.'>
+    <SettingCard title='Sync settings across paired devices' description='Syncs viewing, player, and theme settings. Folders and passwords stay local.'>
       <div class='custom-switch fit-content'>
         <input
           type='checkbox'

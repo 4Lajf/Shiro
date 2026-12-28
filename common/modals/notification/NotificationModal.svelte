@@ -175,8 +175,7 @@
   {#if !$localNotifications?.length}
     <div class='notif-empty-wrap'>
       <div class='notif-empty'>
-        <div class='notif-empty-title'>No notifications yet.</div>
-        <p class='notif-empty-sub'>Choose which alerts to show.</p>
+        <div class='notif-empty-title mb-10'>No notifications yet.</div>
         <button type='button' class='ui-btn ui-btn-quiet notif-empty-btn' use:click={openNotificationSettings}>
           Notification settings
         </button>

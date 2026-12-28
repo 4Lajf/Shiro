@@ -235,7 +235,7 @@
   <h4 class='mb-10 font-weight-bold'>App</h4>
 {/if}
 
-<SettingCard title='Setup wizard' description='Re-launch the guided setup to configure viewing preferences, downloads, home media server, device pairing, and paired settings sync.'>
+<SettingCard title='Setup wizard'>
   <div class='d-inline-flex flex-column' style='gap: 0.5rem;'>
     <button type='button' use:click={() => launchSetupWizard()} class='ui-btn ui-btn-primary'>
       <span class='text-truncate'>Launch Setup</span>
@@ -268,7 +268,7 @@
 
 {#if !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
   {#if loginItem.supported}
-    <SettingCard title='Launch on system startup' description='Automatically start Shiru when you sign in to your PC so your TV and phone can always stream from it.'>
+    <SettingCard title='Launch on system startup'>
       <div class='custom-switch fit-content'>
         <input
           type='checkbox'
@@ -281,7 +281,7 @@
       </div>
     </SettingCard>
     {#if loginItem.openAtLogin}
-      <SettingCard title='Start minimized to system tray' description='Keep Shiru running quietly in the background when your PC starts.'>
+      <SettingCard title='Start minimized to system tray'>
         <div class='custom-switch fit-content'>
           <input
             type='checkbox'
@@ -295,7 +295,7 @@
       </SettingCard>
     {/if}
   {/if}
-  <SettingCard title='Exit action' description='What the close button does.'>
+  <SettingCard title='Exit action'>
     <SelectMenu variant='control' class='bg-dark mw-150 w-150' label='Exit action' options={CLOSE_ACTION_OPTIONS} bind:value={settings.closeAction} />
   </SettingCard>
 {/if}
@@ -303,7 +303,7 @@
 <LocalListCard />
 
 {#if !simple}
-<SettingCard title='Offline sync' description='Sync list changes made offline once you reconnect.'>
+<SettingCard title='Offline sync' description='Sync list changes when back online.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='offline-sync' bind:checked={settings.offlineSync} />
     <label for='offline-sync'>{settings.offlineSync ? 'On' : 'Off'}</label>
@@ -323,7 +323,7 @@
 
 <h4 class='mb-10 font-weight-bold'>Reset</h4>
 
-<SettingCard title='Settings backup' description='Passwords, keys and private addresses are left out of backups, importing keeps the ones on this device, and resetting to defaults keeps your downloads, offline sync queue, and paired media server connection.'>
+<SettingCard title='Settings backup' description='Passwords, keys, and private addresses are excluded. Resetting keeps downloads and server connections.'>
   <div class='d-inline-flex flex-column' style='gap: 0.5rem;'>
     {#if !SUPPORTS.isTV}
       <input type='file' accept='.json,application/json' class='d-none' bind:this={settingsFileInput} on:change={importSettingsFile} />
@@ -408,7 +408,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title='Logging levels' description='Choose which parts of the app write to the log.'>
+<SettingCard title='Logging levels'>
   <SelectMenu variant='control' class='bg-dark mw-150 w-150' label='Logging levels' options={DEBUG_OPTIONS} bind:value={$debugStore} />
 </SettingCard>
 

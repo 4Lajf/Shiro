@@ -90,23 +90,46 @@ function movingCss (kind, style) {
   return `:host{${height}${clamped}${nowrap}text-overflow:clip!important}.t{display:${kind === 'line' ? 'inline-block' : 'block'}}`
 }
 
+function hasVisibleFill (color) {
+  if (!color || color === 'transparent') return false
+  const rgba = /^rgba?\(([^)]+)\)$/i.exec(color.trim())
+  if (rgba) {
+    const parts = rgba[1].split(/[,\s/]+/).filter(Boolean)
+    if (parts.length >= 4 && parseFloat(parts[3]) === 0) return false
+  }
+  return true
+}
+
+function coversVisually (el, style) {
+  if (hasVisibleFill(style.backgroundColor)) return true
+  if (style.backgroundImage && style.backgroundImage !== 'none') return true
+  if (style.backdropFilter && style.backdropFilter !== 'none') return true
+  return el.tagName === 'IMG' || el.tagName === 'VIDEO' || el.tagName === 'CANVAS'
+}
+
 /** Something that is not part of the same card lies over the text, or the text is off the screen or faded out. */
 function outOfSight (host) {
+  if (host.isConnected === false) return true
   if (typeof host.checkVisibility === 'function') {
     if (!host.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return true
   } else {
     for (let el = host; el; el = el.parentElement) {
       const style = getComputedStyle(el)
-      if (style.opacity === '0' || style.visibility === 'hidden') return true
+      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || parseFloat(style.opacity) === 0) return true
     }
   }
   const box = host.getBoundingClientRect()
+  if (box.width <= 0 || box.height <= 0) return true
   const top = document.elementFromPoint(box.left + Math.min(box.width / 2, 24), box.top + box.height / 2)
   if (!top) return true
   let el = top
+  let opaque = false
   for (; el && !el.contains(host); el = el.parentElement) {
     if (/^(dialog|alertdialog|menu|listbox)$/.test(el.getAttribute('role') || '')) return true
-    if (/fixed|sticky/.test(getComputedStyle(el).position)) return true
+    const style = getComputedStyle(el)
+    if (/fixed|sticky/.test(style.position)) return true
+    if (coversVisually(el, style)) opaque = true
+    if (style.position === 'absolute' && opaque) return true
   }
   if (!el || el === document.body || el === document.documentElement) return el !== top
   return el !== top && el.matches(SHELL)
@@ -332,10 +355,9 @@ function createMover () {
 
   const inFocus = (text, focus) => focus.contains(text.host) || text.host.contains(focus) || !!(text.row && text.host.closest(text.row)?.contains(focus))
 
-  function followFocus () {
-    const focus = document.activeElement
+  function followFocus (focus = document.activeElement) {
     const near = []
-    if (focus && focus !== document.body) {
+    if (focus && focus !== document.body && focus !== document.documentElement) {
       for (const text of texts.values()) {
         if (inFocus(text, focus)) near.push(text)
       }
@@ -361,7 +383,15 @@ function createMover () {
   if (reduced.addEventListener) reduced.addEventListener('change', motionChanged)
   else reduced.addListener(motionChanged)
   document.fonts?.addEventListener?.('loadingdone', () => { for (const text of watched) changed.add(text); lookLater() })
-  if (onTv) document.addEventListener('focusin', followFocus)
+  if (onTv) {
+    document.addEventListener('focusin', () => followFocus(document.activeElement))
+    document.addEventListener('focusout', (event) => {
+      const nextTarget = event?.relatedTarget
+      if (!nextTarget || nextTarget === document.body || nextTarget === document.documentElement) followFocus(null)
+    })
+    window.addEventListener?.('blur', () => followFocus(null))
+    window.addEventListener?.('focus', () => followFocus(document.activeElement))
+  }
 
   return {
     add (host, row) {

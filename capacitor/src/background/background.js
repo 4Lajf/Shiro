@@ -2,6 +2,7 @@ import { channel, getDataPath } from 'bridge'
 import { statfs } from 'fs/promises'
 import { env, stdout, stderr } from 'node:process'
 import { attachCapacitorLocalIndex } from './localIndex.js'
+import { installRedactedStreamWriters } from './streamRedaction.js'
 import { packSubtitle } from '../../../common/modules/player/subtitleOverJson.js'
 
 async function storageQuota (directory) {
@@ -15,17 +16,13 @@ function setHeartBeat() {
   heartbeatId = setInterval(() => channel.send('webtorrent-heartbeat'), 500)
 }
 
-// Intercept stream writes in webtorrent.js and forward them over IPC for logging.
-const originalStderrWrite = stderr.write.bind(stderr)
-stderr.write = (data, ...args) => {
-  originalStderrWrite(data, ...args)
-  channel.send('torrent:log', { level: 'error', message: typeof data === 'string' ? data.trim() : data.toString().trim() })
-}
-const originalStdoutWrite = stdout.write.bind(stdout)
-stdout.write = (data, ...args) => {
-  originalStdoutWrite(data, ...args)
-  channel.send('torrent:log', { level: 'debug', message: typeof data === 'string' ? data.trim() : data.toString().trim() })
-}
+// Intercept stream writes in webtorrent.js, torbox.js, and localIndex.js, redacting
+// tokens before writing to Node stdout/stderr (Android logcat) and before IPC forwarding.
+installRedactedStreamWriters({
+  stdout,
+  stderr,
+  onLog: (level, message) => channel.send('torrent:log', { level, message })
+})
 
 // Embedded local search index server (persists in DATADIR/local-index across WebTorrent reloads and APK updates).
 attachCapacitorLocalIndex(channel, getDataPath)

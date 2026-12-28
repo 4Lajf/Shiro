@@ -6,6 +6,11 @@
  * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/cut-text-selftest.mjs
  */
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 // A clock the test moves on by hand.
 let time = 0
@@ -38,8 +43,11 @@ class Size extends Observer {}
 class Words extends Observer {}
 
 const listeners = {}
+const windowListeners = {}
 const listen = (name, fn) => { (listeners[name] ||= []).push(fn) }
+const listenWindow = (name, fn) => { (windowListeners[name] ||= []).push(fn) }
 const fire = (name, event = {}) => { for (const fn of listeners[name] || []) fn(event) }
+const fireWindow = (name, event = {}) => { for (const fn of windowListeners[name] || []) fn(event) }
 
 let runs = []
 class El {
@@ -65,6 +73,7 @@ let over = null
 let selection = null
 let reduced = false
 let motionChanged = null
+let probePoints = []
 Object.assign(globalThis, {
   setTimeout: later,
   clearTimeout: drop,
@@ -72,8 +81,11 @@ Object.assign(globalThis, {
   IntersectionObserver: Sight,
   ResizeObserver: Size,
   MutationObserver: Words,
-  getComputedStyle: (el) => ({ display: 'block', whiteSpace: 'nowrap', fontSize: '20px', lineHeight: '24px', height: '24px', paddingLeft: '0px', paddingRight: '0px', paddingTop: '0px', paddingBottom: '0px', position: 'static', opacity: '1', visibility: 'visible', ...el.style }),
-  window: { matchMedia: () => ({ get matches () { return reduced }, addEventListener: (_, fn) => { motionChanged = fn } }) },
+  getComputedStyle: (el) => ({ display: 'block', whiteSpace: 'nowrap', fontSize: '20px', lineHeight: '24px', height: '24px', paddingLeft: '0px', paddingRight: '0px', paddingTop: '0px', paddingBottom: '0px', position: 'static', opacity: '1', visibility: 'visible', backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', backdropFilter: 'none', ...el.style }),
+  window: {
+    matchMedia: () => ({ get matches () { return reduced }, addEventListener: (_, fn) => { motionChanged = fn } }),
+    addEventListener: listenWindow
+  },
   document: {
     body,
     documentElement: { classList: { contains: (name) => name === 'tv' && globalThis.__tv } },
@@ -81,7 +93,7 @@ Object.assign(globalThis, {
     activeElement: body,
     addEventListener: listen,
     createElement: (tag) => new El(tag),
-    elementFromPoint: () => over || card,
+    elementFromPoint: (x, y) => { probePoints.push([x, y]); return over || card },
     getSelection: () => selection,
     fonts: { addEventListener: (_, fn) => listen('fonts', fn) }
   }
@@ -316,8 +328,144 @@ const resting = (el) => css(el) === '.t{display:contents}'
   for (const seen of [...sizes().on]) sizes().call([{ target: seen }])
   pass(1600)
   assert.equal(last().keyframes[1].transform, 'translate3d(-140px, 0, 0)', 'a text that arrives in the focused row moves too')
+
+  // Forensic Bug 4: TV blur / focusout without a subsequent focusin must stop scrolling and release observers/timers.
+  {
+    const activeRun = last()
+    assert.equal(activeRun.playState, 'running')
+    document.activeElement = body
+    fire('focusout', { relatedTarget: null })
+    assert.equal(activeRun.playState, 'idle', 'focusout to null/body stops TV marquee')
+    assert.ok(resting(next), 'blurred TV text rests immediately')
+    assert.equal(sizes().on.has(next), false, 'blurred TV text is unwatched from ResizeObserver')
+    pass(3000)
+    assert.equal(jobs.length, 0, 'no timer leaks after TV focusout')
+
+    // Window blur while document.activeElement still points to the focused card must also stop scrolling.
+    over = null
+    focus(card)
+    pass(1600)
+    const cardRun = last()
+    assert.equal(cardRun.playState, 'running')
+    fireWindow('blur')
+    assert.equal(cardRun.playState, 'idle', 'window blur stops TV marquee even when activeElement stays on card')
+    assert.ok(resting(inCard))
+    pass(3000)
+    assert.equal(jobs.length, 0, 'no timer leaks while TV window is blurred')
+
+    // Regaining window focus resumes the still-focused card.
+    fireWindow('focus')
+    for (const seen of [...sizes().on]) sizes().call([{ target: seen }])
+    pass(1600)
+    assert.equal(last().playState, 'running', 'window focus resumes marquee on activeElement')
+    fireWindow('blur')
+  }
+}
+
+// Forensic Bug 2: WebView 80 (no checkVisibility) display:none / 0x0 rect must not probe elementFromPoint(0, 0) or animate.
+{
+  const nonTvSizes = Observer.all.find((o) => o instanceof Size)
+  const hiddenWrap = card.appendChild(new El('div'))
+  const el = text({ wide: 300, into: hiddenWrap })
+  const action = cutText(el)
+  sight().call([{ target: el, isIntersecting: true, intersectionRatio: 1 }])
+  if (nonTvSizes.on.has(el)) nonTvSizes.call([{ target: el }])
+  hiddenWrap.style = { display: 'none' }
+  el.clientWidth = el.offsetWidth = 0
+  el.clientHeight = el.offsetHeight = 0
+  probePoints = []
+  const before = runs.length
+  pass(2000)
+  assert.equal(runs.length, before, 'display:none element must not start moving')
+  assert.equal(probePoints.length, 0, 'WebView 80 display:none must not call elementFromPoint(0, 0)')
+
+  // If hidden via display:none mid-run, it must stop without probing (0, 0).
+  hiddenWrap.style = {}
+  el.clientWidth = el.offsetWidth = 200
+  el.clientHeight = el.offsetHeight = 24
+  nonTvSizes.call([{ target: el }])
+  pass(1600)
+  assert.equal(runs.length, before + 1)
+  const running = last()
+  hiddenWrap.style = { display: 'none' }
+  el.clientWidth = el.offsetWidth = 0
+  el.clientHeight = el.offsetHeight = 0
+  probePoints = []
+  pass(500)
+  assert.equal(running.playState, 'idle', 'display:none mid-run stops animation')
+  assert.equal(probePoints.length, 0, 'display:none mid-run must not probe elementFromPoint(0, 0)')
+  action.destroy()
+}
+
+// Forensic Bug 3: opaque position:absolute overlays inside the same non-SHELL container must block/stop cutText,
+// while transparent decorative overlays (like TorrentCard .card-highlight-overlay) must not block it.
+{
+  const nonTvSizes = Observer.all.find((o) => o instanceof Size)
+  const panel = body.appendChild(new El('div'))
+  const el = text({ wide: 300, into: panel })
+  const action = cutText(el)
+  sight().call([{ target: el, isIntersecting: true, intersectionRatio: 1 }])
+  if (nonTvSizes.on.has(el)) nonTvSizes.call([{ target: el }])
+
+  // Opaque absolute sibling inside the same container (e.g. SelectMenu dropdown / popover / scrim)
+  const absOverlay = panel.appendChild(new El('div'))
+  absOverlay.style = { position: 'absolute', backgroundColor: 'rgba(18, 21, 28, 0.96)' }
+  const before = runs.length
+  over = absOverlay
+  pass(2000)
+  assert.equal(runs.length, before, 'opaque position:absolute overlay must block cutText from starting')
+
+  // Transparent absolute wrapper containing an opaque child
+  const absWrap = panel.appendChild(new El('div'))
+  absWrap.style = { position: 'absolute', backgroundColor: 'rgba(0, 0, 0, 0)' }
+  const innerCard = absWrap.appendChild(new El('div'))
+  innerCard.style = { backgroundColor: 'rgb(24, 28, 36)' }
+  const innerText = innerCard.appendChild(new El('span'))
+  over = innerText
+  pass(2000)
+  assert.equal(runs.length, before, 'opaque child inside position:absolute wrapper must block cutText')
+
+  // Transparent border overlay inside the same card (like .card-highlight-overlay.bd-highlight) must NOT block cutText
+  const borderOverlay = panel.appendChild(new El('div'))
+  borderOverlay.style = { position: 'absolute', backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', backdropFilter: 'none' }
+  over = borderOverlay
+  pass(1600)
+  assert.equal(runs.length, before + 1, 'transparent position:absolute border overlay must not block cutText')
+
+  // Opaque position:absolute overlay appearing mid-run must stop the active marquee
+  over = absOverlay
+  pass(500)
+  assert.equal(last().playState, 'idle', 'opaque position:absolute overlay appearing mid-run stops cutText')
+  over = null
+  action.destroy()
+}
+
+// Forensic Bug 1: no Svelte template may place use:cutText directly on a flex/grid container (which cutKind always skips).
+{
+  const offenders = []
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (entry.name.endsWith('.svelte')) {
+        const src = fs.readFileSync(full, 'utf8')
+        const tagRx = /<[a-zA-Z][\w:-]*\b[^>]*\buse:cutText\b[^>]*>/g
+        for (const m of src.matchAll(tagRx)) {
+          const tag = m[0]
+          const cls = /\bclass\s*=\s*(?:'([^']*)'|"([^"]*)")/.exec(tag)
+          const classText = cls ? (cls[1] ?? cls[2] ?? '') : ''
+          if (/\bd-(?:inline-)?(?:flex|grid)\b/.test(classText)) {
+            const line = src.slice(0, m.index).split('\n').length
+            offenders.push(`${path.relative(ROOT, full)}:${line}`)
+          }
+        }
+      }
+    }
+  }
+  walk(path.join(ROOT, 'common'))
+  assert.deepEqual(offenders, [], `use:cutText on a flex/grid container is always a no-op (cutKind skips flex/grid): ${offenders.join(', ')}`)
 }
 
 Object.assign(globalThis, real)
-console.log('cut-text selftest: ok (cut or not, one and more lines, text and size, reduced motion, covered, TV focus, clean-up)')
+console.log('cut-text selftest: ok (cut or not, one and more lines, text and size, reduced motion, covered, absolute overlays, WebView 80 display:none, TV focus/blur, no flex hosts, clean-up)')
 process.exit(0)

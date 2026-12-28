@@ -20,7 +20,7 @@ import { createListStore, isPartOnly, isList, countReleases, resolutionOf, ANY }
 import { createUpstreamHealth, isRefusedAddress } from './upstreamHealth.js'
 import { silenceLimit, linesOf, jsonOf } from './streamLines.js'
 import { OWN_NETWORK_NAME, usableIndexUrl } from '../../../../common/modules/homeNames.js'
-import { shownHost } from '../../../../common/modules/urlSecrets.js'
+import { addressHost, shownHost } from '../../../../common/modules/urlSecrets.js'
 import { openSeedStore, importSeed, compactLegacySeed, cleanupOrphanedSeedTemps, purgeSeedDir, getDirectoryDiskBytes, normalizeSeedUrl, fetchSeedChecked } from './seedStore.js'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls } from './network.js'
 import { listenHttpServer, closeHttpServer } from '../lib/httpServer.js'
@@ -377,7 +377,14 @@ export function createEmbeddedLocalIndexServer (opts) {
       seedEpisodes: seedStore.count,
       seedFormat: seedStore.format || null,
       seedDiskBytes: getDirectoryDiskBytes(seedDir),
-      seedMeta: seedStore.meta || null,
+      seedMeta: seedStore.meta
+        ? {
+            ...seedStore.meta,
+            seedUrl: typeof seedStore.meta.seedUrl === 'string' && seedStore.meta.seedUrl
+              ? shownHost(addressHost(seedStore.meta.seedUrl) || seedStore.meta.seedUrl)
+              : seedStore.meta.seedUrl
+          }
+        : null,
       importProgress,
       cachedFiles: lists.stats.cachedFiles,
       builtCount: lists.stats.builtCount,

@@ -76,7 +76,7 @@
   <SelectMenu variant='control' class='bg-dark w-160 mw-full' label='Theme' options={THEME_OPTIONS} bind:value={settings.presetTheme} on:change={() => setStyle()} />
 </SettingCard>
 
-<SettingCard title='Scale' description='Size of text, buttons and everything else.'>
+<SettingCard title='Scale'>
   <div class='scale-row d-flex align-items-center mw-full'>
     <input class='scale-slider' type='range' id='ui-scale' aria-label='Interface scale' min='0.5' max='2' step='0.05' style='--range-pct: {Math.round(((settings.uiScale - 0.5) / 1.5) * 100)}%;' bind:value={settings.uiScale} on:change={() => setScale()}/>
     <span class='scale-val font-size-12 text-nowrap flex-shrink-0'>{Math.round(settings.uiScale * 100)}%</span>
@@ -84,7 +84,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title='Card type' description='Size of the show cards across the app.'>
+<SettingCard title='Card type'>
   <SelectMenu variant='control' class='bg-dark w-100 mw-full' label='Card type' options={CARD_OPTIONS} bind:value={settings.cards} />
 </SettingCard>
 
@@ -96,7 +96,7 @@
 </SettingCard>
 
 {#if !Helper.isAniAuth()}
-  <SettingCard title='Preferred title language' description='Which title each show is listed under.'>
+  <SettingCard title='Preferred title language'>
     <SelectMenu variant='control' class='bg-dark mw-150 w-150' label='Preferred title language' options={TITLE_LANG_OPTIONS} bind:value={settings.titleLang} />
   </SettingCard>
 {/if}
@@ -116,7 +116,7 @@
 </SettingCard>
 
 {#if !SUPPORTS.isTV}
-  <SettingCard title='Donate button' description={$phoneLayout ? 'Show the Donate button in the navigation menu.' : 'Show the Donate button in the sidebar.'}>
+  <SettingCard title='Donate button'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='donate' bind:checked={settings.donate} />
       <label for='donate'>{settings.donate ? 'On' : 'Off'}</label>
@@ -138,12 +138,12 @@
   <SelectMenu variant='control' class='bg-dark w-150 mw-full' label='Spoiler control' options={SPOILER_OPTIONS} bind:value={settings.spoilers} on:change={(event) => { if (event.detail === 'off') settings.spoilerStatus = [] }} />
 </SettingCard>
 {#if settings.spoilers !== 'off'}
-  <SettingCard title='Spoiler status' description='List statuses where spoilers are hidden.'>
+  <SettingCard title='Spoiler status'>
     <ChoiceChips label='Spoiler Status' options={listStatus.filter(option => option[1] !== 'COMPLETED').map(([label, value]) => ({ value, label }))} values={settings.spoilerStatus} on:change={(e) => { settings.spoilerStatus = e.detail }} />
   </SettingCard>
 {/if}
 
-<SettingCard title='Chinese anime' description='Choose which Chinese anime appear on the home screen. Popular only hides smaller releases while keeping widely followed shows. Shows on your list, Schedule, and Search are unaffected.'>
+<SettingCard title='Chinese anime' description='Popular only hides niche releases on Home. Your list, Schedule, and Search are unaffected.'>
   <SelectMenu variant='control' class='bg-dark w-150 mw-full' label='Chinese anime' options={CHINESE_ANIME_OPTIONS} bind:value={settings.chineseAnime} />
 </SettingCard>
 
@@ -151,7 +151,7 @@
   <SelectMenu variant='control' class='bg-dark w-100 mw-full' label='Adult content' options={ADULT_OPTIONS} bind:value={settings.adult} />
 </SettingCard>
 {#if settings.adult === 'hentai'}
-  <SettingCard title='Hentai banner' description='Show only hentai in the home page banner.'>
+  <SettingCard title='Hentai banner'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='hentai-banner' bind:checked={settings.hentaiBanner} />
       <label for='hentai-banner'>{settings.hentaiBanner ? 'On' : 'Off'}</label>
@@ -162,7 +162,7 @@
 {#if !simple}
 <h4 class='mb-10 font-weight-bold'>Accessibility</h4>
 
-<SettingCard title='Show labels' description='Show text names under icons and buttons across the app.'>
+<SettingCard title='Show labels'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='show-labels' bind:checked={settings.showLabels} on:change={() => setScale()} />
     <label for='show-labels'>{settings.showLabels ? 'On' : 'Off'}</label>
@@ -170,7 +170,7 @@
 </SettingCard>
 
 {#if !$phoneLayout}
-  <SettingCard title='Expandable sidebar' description='Let the sidebar widen to show page names.'>
+  <SettingCard title='Expandable sidebar'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='disable-sidebar' bind:checked={settings.expandingSidebar} />
       <label for='disable-sidebar'>{settings.expandingSidebar ? 'On' : 'Off'}</label>
@@ -189,7 +189,7 @@
 
 <h4 class='mb-10 font-weight-bold'>Notifications</h4>
 
-<SettingCard title='System notifications' description='Also show notifications in your system, not only in the app.'>
+<SettingCard title='System notifications'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='system-notify' bind:checked={settings.systemNotify} />
     <label for='system-notify'>{settings.systemNotify ? 'On' : 'Off'}</label>
@@ -263,7 +263,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title='Custom sections' description='Your own home sections, built from genres and tags.' stacked={true}>
+<SettingCard title='Custom sections' stacked={true}>
   <div class='custom-sections-wrap'>
     {#each settings.customSections as _, i}
       {#if i === 0}
@@ -297,7 +297,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title='Sections and order' description='Which sections the home screen shows, in this order.' stacked={true}>
+<SettingCard title='Sections and order' stacked={true}>
   <div class='position-relative'>
     <HomeSections bind:homeSections={settings.homeSections} />
   </div>
@@ -320,7 +320,7 @@
   </SettingCard>
 {/if}
 
-<SettingCard title='CSS variables' description='Your own colours and sizes, written as CSS variables.' stacked={true}>
+<SettingCard title='CSS variables' stacked={true}>
   <div class='d-flex flex-column align-items-start'>
     <textarea class='form-control w-md-500 w-full bg-dark' placeholder='--accent-color: #e5204c;' bind:value={$variables} />
     {#if !SUPPORTS.isAndroid}

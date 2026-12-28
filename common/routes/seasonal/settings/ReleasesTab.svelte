@@ -63,7 +63,6 @@
 {#if !simple}
   <h4 class="mb-10 font-weight-bold">Download choice</h4>
 {/if}
-<p class="text-muted mb-15 wm-1200">{KEEPS_DOWNLOAD_RECORDS ? 'Which download of an episode Shiru takes, for you or automatically, and the order downloads are listed in.' : 'Which release of an episode Shiru picks for you, and the order releases are listed in.'}</p>
 <SettingCard title="Preferred resolution">
   <SelectMenu
     variant="control"

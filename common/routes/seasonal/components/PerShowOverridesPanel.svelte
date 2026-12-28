@@ -288,7 +288,7 @@
   function saveRow () {
     const id = editingId === -1 ? Number(addIdDraft) : editingId
     if (!Number.isFinite(id) || id <= 0) {
-      toast.error('Enter the number at the end of the show’s AniList address')
+      toast.error('Enter a valid AniList ID')
       return
     }
     const entry = buildEntry()
@@ -493,7 +493,6 @@
       {:else if !rows.length}
         <div class="ov-empty-card">
           <div class="ov-empty-title">No search fixes yet</div>
-          <p class="ov-empty-sub">Search for an anime above to pin a release group, add alternate names, or fix episode numbering.</p>
         </div>
       {:else}
         <div class="ov-section-label">Saved fixes</div>
@@ -645,7 +644,7 @@
 
           {#if editingId === -1}
             <div class="ov-field">
-              <label class="ov-field-label" for="ov-id-new">Number at the end of the show's AniList address</label>
+              <label class="ov-field-label" for="ov-id-new">AniList ID</label>
               <input
                 id="ov-id-new"
                 class="ui-input ov-num-input"

@@ -161,10 +161,11 @@ assert.deepEqual(unguardedNewRegExpOffenders, [], `Unguarded new RegExp('\\p{...
 // The very modules in a Node like the one there: whatever they do when they are loaded has to work without ICU as well. (The bundle that
 // goes into an APK is started the same way before each build, see android-node-bundle-check.mjs.)
 {
-  const loadable = graphFiles.filter((file) => /[\\/](?:common[\\/]modules|client[\\/]lib|localIndex)[\\/]/.test(file) || /background[\\/]localIndex\.js$/.test(file))
+  const loadable = graphFiles.filter((file) => /[\\/](?:common[\\/]modules|client[\\/]lib|localIndex)[\\/]/.test(file) || /background[\\/](?:localIndex|streamRedaction)\.js$/.test(file))
   assert.ok(loadable.length >= 20, `${loadable.length} modules of the Android engine`)
   const script = `(await import('node:module')).register('${pathToFileURL(path.join(ROOT, 'scripts/torrent-worker-node-hook.mjs')).href}')\nfor (const file of ${JSON.stringify(loadable.map((file) => pathToFileURL(file).href))}) await import(file)\nprocess.exit(0)`
-  const { status, stderr } = spawnSync(process.execPath, ['--require', path.join(ROOT, 'scripts/android-node-like.cjs'), '--import', './scripts/shiru-node-hooks.mjs', '--experimental-default-type=module', '--input-type=module', '-e', script], { cwd: ROOT, encoding: 'utf8' })
+  const defaultModuleFlag = Number(process.versions.node.split('.')[0]) < 23 ? ['--experimental-default-type=module'] : []
+  const { status, stderr } = spawnSync(process.execPath, ['--require', path.join(ROOT, 'scripts/android-node-like.cjs'), '--import', './scripts/shiru-node-hooks.mjs', ...defaultModuleFlag, '--input-type=module', '-e', script], { cwd: ROOT, encoding: 'utf8' })
   assert.equal(status, 0, `A module of the Android engine cannot be loaded there:\n${(stderr.match(/^\w*Error.*$/m) || [stderr.slice(-800)])[0]}`)
 }
 

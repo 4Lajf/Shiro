@@ -223,32 +223,24 @@
     {
       id: 'viewing',
       label: 'Viewing',
-      railSub: 'Languages & content',
-      title: 'Viewing preferences',
-      subtitle: ''
+      title: 'Viewing preferences'
     },
     ...(showFolderRow || showAutoGrabRow
       ? [{
           id: 'downloads',
           label: 'Downloads',
-          railSub: showFolderRow && showAutoGrabRow ? 'Folder & auto-grab' : (showFolderRow ? 'Download folder' : 'Automatic downloads'),
-          title: showFolderRow ? 'Downloads & storage' : 'Automatic downloads',
-          subtitle: ''
+          title: showFolderRow ? 'Downloads & storage' : 'Automatic downloads'
         }]
       : []),
     {
       id: 'extras',
       label: hasDesktopExtras ? 'App & extras' : 'Appearance',
-      railSub: hasDesktopExtras ? 'Theme & features' : 'Color theme',
-      title: hasDesktopExtras ? 'Appearance & extras' : 'Appearance',
-      subtitle: ''
+      title: hasDesktopExtras ? 'Appearance & extras' : 'Appearance'
     },
     {
       id: 'advanced_gate',
       label: 'Advanced',
-      railSub: advancedExpanded ? 'Expanded below' : 'Media server & sync',
-      title: 'Home media server & devices',
-      subtitle: 'Optional setup for streaming across your PC, phone, TV, or NAS.'
+      title: 'Home media server & devices'
     }
   ]
 
@@ -259,25 +251,19 @@
             {
               id: 'host_server',
               label: 'Media server',
-              railSub: host?.config?.enabled ? 'Sharing active' : 'Host on this PC',
               title: 'Home media server',
-              subtitle: '',
               advanced: true
             },
             {
               id: 'pair_devices',
               label: 'Pair devices',
-              railSub: 'Code, QR & discovery',
               title: 'Discover & pair devices',
-              subtitle: 'Pair a phone or TV to this PC with a QR code or 6-digit code, or connect to another server.',
               advanced: true
             },
             {
               id: 'sync_wake',
               label: 'Sync & power',
-              railSub: 'Settings sync & WoL',
               title: 'Paired sync & wake-up',
-              subtitle: 'Choose what stays synced across paired devices and prepare Wake-on-LAN once.',
               advanced: true
             }
           ]
@@ -285,17 +271,13 @@
             {
               id: 'connect_server',
               label: 'Media server',
-              railSub: clientToken ? 'Server paired' : 'Discover & pair',
               title: 'Add a home media server',
-              subtitle: 'Discover your Shiru PC on Wi-Fi, scan a QR code, or enter an external server address.',
               advanced: true
             },
             {
               id: 'sync_stream',
               label: 'Sync & streaming',
-              railSub: 'Settings sync & offline',
               title: 'Sync & streaming preferences',
-              subtitle: '',
               advanced: true
             }
           ])
@@ -970,17 +952,10 @@
               </span>
               <span class='setup-step-meta'>
                 <span class='setup-step-name'>{step.label}</span>
-                <span class='setup-step-rail-sub'>{step.railSub}</span>
               </span>
             </button>
           {/each}
         </nav>
-
-        {#if !isRelaunch}
-          <div class='setup-rail-foot'>
-            <span class='setup-hint'>Re-launch anytime from Settings → App.</span>
-          </div>
-        {/if}
       </aside>
 
       <div class='setup-main'>
@@ -992,9 +967,6 @@
             </div>
           </div>
           <h3 class='setup-step-title'>{currentStep.title}</h3>
-          {#if currentStep.subtitle}
-            <p class='setup-step-sub'>{currentStep.subtitle}</p>
-          {/if}
         </div>
 
         <div class='setup-step-body' bind:this={stepBodyEl}>
@@ -1095,7 +1067,6 @@
               <div class='setup-tile setup-tile-span'>
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Chinese anime</div>
-                  <div class='setup-row-desc'>Popular only hides smaller releases from the home screen while keeping widely followed shows. Shows on your list, Schedule, and Search are unaffected.</div>
                 </div>
                 <div class='ui-seg setup-seg setup-seg-fill' role='radiogroup' aria-label='Chinese anime'>
                   {#each CHINESE_ANIME_OPTIONS as opt (opt.value)}
@@ -1121,7 +1092,7 @@
                       <div class='setup-path'>{chosenFolder}</div>
                     {:else}
                       <div class='setup-row-desc'>
-                        Using the temporary folder{#if tempFolderPath}&nbsp;(<span class='setup-path-inline'>{tempFolderPath}</span>){/if}. Your system may clear files here.
+                        Temporary folder{#if tempFolderPath}&nbsp;(<span class='setup-path-inline'>{tempFolderPath}</span>){/if}
                       </div>
                     {/if}
                   </div>
@@ -1141,7 +1112,6 @@
                 <div class='setup-card-row'>
                   <div class='setup-row-text'>
                     <div class='setup-row-title'>Automatic downloads</div>
-                    <div class='setup-row-desc'>Automatically grab new episodes for shows on your Watching list.</div>
                   </div>
                   <div class='ui-seg setup-seg' role='radiogroup' aria-label='Automatic downloads'>
                     <button
@@ -1201,7 +1171,6 @@
                   <div class='setup-card-group-row'>
                     <div class='setup-row-text'>
                       <div class='setup-row-title'>Launch on system startup</div>
-                      <div class='setup-row-desc'>Start Shiru when you sign in so your TV and phone can always stream from this PC.</div>
                     </div>
                     <div class='ui-seg setup-seg' role='radiogroup' aria-label='Launch on system startup'>
                       <button
@@ -1255,7 +1224,6 @@
                 <div class='setup-card-row'>
                   <div class='setup-row-text'>
                     <div class='setup-row-title'>Record anime clips &amp; GIFs</div>
-                    <div class='setup-row-desc'>Save MP4 clips and GIFs from the player. Automatically installs and updates the ~45 MB Clip Maker add-on while enabled.</div>
                   </div>
                   <div class='ui-seg setup-seg' role='radiogroup' aria-label='Record anime clips and GIFs'>
                     <button
@@ -1293,7 +1261,6 @@
                     <SlidersHorizontal size='1.7rem' />
                     <span class='setup-choice-title'>Keep it simple</span>
                   </div>
-                  <div class='setup-choice-desc'>Use Shiru on this device only.</div>
                 </button>
                 <button data-focus-tier='none'
                   type='button'
@@ -1307,11 +1274,6 @@
                     <Server size='1.7rem' />
                     <span class='setup-choice-title'>Configure advanced setup</span>
                   </div>
-                  <div class='setup-choice-desc'>
-                    {supportsHost
-                      ? 'Host a home media server, pair phones or TVs, sync settings, and configure Wake-on-LAN.'
-                      : 'Connect a home media server, sync paired settings, and configure offline streaming.'}
-                  </div>
                 </button>
               </div>
             </div>
@@ -1321,7 +1283,6 @@
                 <div class='setup-card-group-row'>
                   <div class='setup-row-text'>
                     <div class='setup-row-title'>Share library with TV &amp; phone</div>
-                    <div class='setup-row-desc'>Let your TV, phone, or browser stream episodes saved on this PC and send new downloads here.</div>
                   </div>
                   <div class='ui-seg setup-seg' role='radiogroup' aria-label='Share library with TV and phone'>
                     <button
@@ -1349,7 +1310,6 @@
                   <div class='setup-card-group-row setup-subrow'>
                     <div class='setup-row-text'>
                       <div class='setup-row-title'>Network access</div>
-                      <div class='setup-row-desc'>Home network allows Wi-Fi / LAN discovery; Tailscale works away from home.</div>
                     </div>
                     <div class='setup-inline-control'>
                       <SelectMenu
@@ -1388,7 +1348,6 @@
                   <div class='setup-card-group-row setup-subrow'>
                     <div class='setup-row-text'>
                       <div class='setup-row-title'>Allow paired devices to delete episodes</div>
-                      <div class='setup-row-desc'>Let your TV or phone clean up watched episode files stored on this PC.</div>
                     </div>
                     <div class='ui-seg setup-seg' role='radiogroup' aria-label='Allow paired devices to delete episodes'>
                       <button type='button' role='radio' aria-checked={!hostAllowDelete} class='ui-seg-btn seg-opt' class:active={!hostAllowDelete} disabled={hostBusy} on:click={() => toggleAllowDelete(false)}>Off</button>
@@ -1432,13 +1391,11 @@
                 <div class='setup-card-group-row'>
                   <div class='setup-row-text'>
                     <div class='setup-row-title'>Pair a phone or TV to this PC</div>
-                    <div class='setup-row-desc'>
-                      {#if host?.running}
-                        Generate a one-time 6-digit code and QR code. {onlineDeviceCount ? `${onlineDeviceCount} device${onlineDeviceCount === 1 ? '' : 's'} currently connected.` : 'No devices connected yet.'}
-                      {:else}
-                        Enable "Share library with TV &amp; phone" on the Media server step first to pair devices to this PC.
-                      {/if}
-                    </div>
+                    {#if host?.running && onlineDeviceCount}
+                      <div class='setup-row-desc'>{onlineDeviceCount} {onlineDeviceCount === 1 ? 'device' : 'devices'} connected</div>
+                    {:else if !host?.running}
+                      <div class='setup-row-desc'>Media server off</div>
+                    {/if}
                   </div>
                   <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' disabled={hostBusy || !host?.running} on:click={showNewPairingCode}>
                     <Tv size='1.45rem' />
@@ -1456,7 +1413,6 @@
                         <span class='setup-pair-code'>{formattedPairingCode}</span>
                         <span class='setup-row-desc setup-tabular'>Expires in {Math.floor(pairRemainingSec / 60)}:{String(pairRemainingSec % 60).padStart(2, '0')}</span>
                       </div>
-                      <div class='setup-row-desc'>Scan with Shiru on your phone, or type this 6-digit code on your Android TV.</div>
                       {#if pairingUri}
                         <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn mt-8' on:click={() => markCopied('pairUri', pairingUri, 'pairing link')}>
                           {#if copiedKey === 'pairUri'}<Check size='1.4rem' />{:else}<Copy size='1.4rem' />{/if}
@@ -1472,9 +1428,9 @@
                 <div class='setup-card-group-row'>
                   <div class='setup-row-text'>
                     <div class='setup-row-title'>Connect to another media server or NAS</div>
-                    <div class='setup-row-desc'>
-                      {clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim()) ? `Configured for ${clientUrl || 'remote server'}.` : 'Optional: connect this PC to another Shiru PC, Jellyfin, Emby, Plex, or WebDAV server.'}
-                    </div>
+                    {#if clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim())}
+                      <div class='setup-row-desc'>{clientUrl || 'Remote server configured'}</div>
+                    {/if}
                   </div>
                   <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' on:click={() => { showConnectOtherOnPc = !showConnectOtherOnPc }}>
                     <Link2 size='1.4rem' />
@@ -1546,7 +1502,6 @@
               <div class='setup-card-row'>
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Sync settings across paired devices</div>
-                  <div class='setup-row-desc'>Keep viewing languages, quality, player preferences, and theme synced across every paired device that enables this. Local folders and passwords never sync.</div>
                 </div>
                 <div class='ui-seg setup-seg' role='radiogroup' aria-label='Sync settings across paired devices'>
                   <button type='button' role='radio' aria-checked={!chosenSyncSettings} class='ui-seg-btn seg-opt' class:active={!chosenSyncSettings} on:click={() => { chosenSyncSettings = false }}>Off</button>
@@ -1557,7 +1512,6 @@
               <div class='setup-card-row'>
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Sync library &amp; watch progress</div>
-                  <div class='setup-row-desc'>Keep offline library lists, episode progress timestamps, and notes synced with paired devices.</div>
                 </div>
                 <div class='ui-seg setup-seg' role='radiogroup' aria-label='Sync library and watch progress'>
                   <button type='button' role='radio' aria-checked={!chosenSyncProfile} class='ui-seg-btn seg-opt' class:active={!chosenSyncProfile} on:click={() => { chosenSyncProfile = false }}>Off</button>
@@ -1568,7 +1522,6 @@
               <div class='setup-card-row'>
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Local network library sync</div>
-                  <div class='setup-row-desc'>Automatically sync your on-device library and progress with other Shiru devices on the same Wi-Fi without manual pairing.</div>
                 </div>
                 <div class='ui-seg setup-seg' role='radiogroup' aria-label='Local network library sync'>
                   <button type='button' role='radio' aria-checked={!chosenLanLibrarySync} class='ui-seg-btn seg-opt' class:active={!chosenLanLibrarySync} on:click={() => { chosenLanLibrarySync = false }}>Off</button>
@@ -1580,13 +1533,9 @@
                 <div class='setup-card-group-row'>
                   <div class='setup-row-text'>
                     <div class='setup-row-title'>Wake-on-LAN &amp; server power</div>
-                    <div class='setup-row-desc'>
-                      {#if wolStatus?.osReady}
-                        OS is ready for Wake-on-LAN{wolStatus.mac ? ` (${wolStatus.mac})` : ''}. Keep BIOS Wake on PCI-E enabled.
-                      {:else}
-                        Configure Wake-on-LAN once so your phone or TV can wake this PC from sleep whenever you open Shiru.
-                      {/if}
-                    </div>
+                    {#if wolStatus?.osReady}
+                      <div class='setup-row-desc'>Ready{wolStatus.mac ? ` (${wolStatus.mac})` : ''}</div>
+                    {/if}
                   </div>
                   <div class='setup-inline-actions'>
                     {#if wolStatus?.canAutoConfigure && !wolStatus?.osReady}
@@ -1704,23 +1653,17 @@
                     </div>
                   {/if}
 
-                  <div class='setup-connect-status'>
-                    <span class='setup-row-desc setup-connect-msg'>
-                      {#if clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim())}
-                        {clientState?.connected ? `Connected to ${clientState.serverName || 'server'}.` : 'Ready to connect.'}
-                      {:else if clientMode === 'pc'}
-                        Enter the 6-digit pairing code shown on your PC or server.
-                      {:else if clientMode === 'jellyfin' || clientMode === 'emby'}
-                        Sign in above to save a token automatically, or paste an API key later in Settings.
+                  {#if clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim())}
+                    <div class='setup-connect-status'>
+                      {#if clientState?.connected}
+                        <span class='setup-row-desc setup-connect-msg'>Connected to {clientState.serverName || 'server'}.</span>
                       {/if}
-                    </span>
-                    {#if clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim())}
                       <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn setup-test-btn' disabled={testingBusy} on:click={handleTestServer}>
                         <RefreshCw size='1.35rem' />
                         <span>{testingBusy ? 'Testing…' : 'Test connection'}</span>
                       </button>
-                    {/if}
-                  </div>
+                    </div>
+                  {/if}
                 </div>
               </div>
             </div>
@@ -1729,7 +1672,6 @@
               <div class='setup-card-row'>
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Sync settings across paired devices</div>
-                  <div class='setup-row-desc'>Keep viewing languages, quality, player preferences, and theme synced with your paired server and devices.</div>
                 </div>
                 <div class='ui-seg setup-seg' role='radiogroup' aria-label='Sync settings across paired devices'>
                   <button type='button' role='radio' aria-checked={!chosenSyncSettings} class='ui-seg-btn seg-opt' class:active={!chosenSyncSettings} on:click={() => { chosenSyncSettings = false }}>Off</button>
@@ -1740,7 +1682,6 @@
               <div class='setup-card-row'>
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Sync library &amp; watch progress</div>
-                  <div class='setup-row-desc'>Keep your offline library, episode progress, and notes synced with your paired server.</div>
                 </div>
                 <div class='ui-seg setup-seg' role='radiogroup' aria-label='Sync library and watch progress'>
                   <button type='button' role='radio' aria-checked={!chosenSyncProfile} class='ui-seg-btn seg-opt' class:active={!chosenSyncProfile} on:click={() => { chosenSyncProfile = false }}>Off</button>
@@ -1751,7 +1692,6 @@
               <div class='setup-card-row'>
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Local network library sync</div>
-                  <div class='setup-row-desc'>Automatically sync your on-device library and progress with other Shiru devices on the same Wi-Fi without manual pairing.</div>
                 </div>
                 <div class='ui-seg setup-seg' role='radiogroup' aria-label='Local network library sync'>
                   <button type='button' role='radio' aria-checked={!chosenLanLibrarySync} class='ui-seg-btn seg-opt' class:active={!chosenLanLibrarySync} on:click={() => { chosenLanLibrarySync = false }}>Off</button>
@@ -1762,7 +1702,6 @@
               <div class='setup-card-row'>
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Stream saved episodes from server</div>
-                  <div class='setup-row-desc'>Play episodes already saved on your PC or NAS instead of fetching from an external source.</div>
                 </div>
                 <div class='ui-seg setup-seg' role='radiogroup' aria-label='Stream saved episodes from server'>
                   <button type='button' role='radio' aria-checked={!chosenPreferRemoteStream} class='ui-seg-btn seg-opt' class:active={!chosenPreferRemoteStream} on:click={() => { chosenPreferRemoteStream = false }}>Off</button>
@@ -1773,7 +1712,6 @@
               <div class='setup-card-row'>
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Remote stream quality</div>
-                  <div class='setup-row-desc'>Auto uses direct play on Wi-Fi and 720p on mobile data when transcoding is available.</div>
                 </div>
                 <div class='setup-inline-control'>
                   <SelectMenu
@@ -1789,7 +1727,6 @@
               <div class='setup-card-row'>
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Auto-wake PC when opening Shiru</div>
-                  <div class='setup-row-desc'>Send a Wake-on-LAN signal automatically if your PC is asleep when you open the app.</div>
                 </div>
                 <div class='ui-seg setup-seg' role='radiogroup' aria-label='Auto-wake PC when opening Shiru'>
                   <button type='button' role='radio' aria-checked={!chosenAutoWakeOnOpen} class='ui-seg-btn seg-opt' class:active={!chosenAutoWakeOnOpen} on:click={() => { chosenAutoWakeOnOpen = false }}>Off</button>
@@ -1802,7 +1739,6 @@
                   <div class='setup-card-group-row'>
                     <div class='setup-row-text'>
                       <div class='setup-row-title'>Smart pre-fetch on Wi-Fi</div>
-                      <div class='setup-row-desc'>Automatically cache upcoming episodes from your PC on home Wi-Fi for offline commutes.</div>
                     </div>
                     <div class='ui-seg setup-seg' role='radiogroup' aria-label='Smart pre-fetch on Wi-Fi'>
                       <button type='button' role='radio' aria-checked={!chosenSmartPrefetch} class='ui-seg-btn seg-opt' class:active={!chosenSmartPrefetch} on:click={() => { chosenSmartPrefetch = false }}>Off</button>
@@ -1813,7 +1749,6 @@
                     <div class='setup-card-group-row setup-subrow'>
                       <div class='setup-row-text'>
                         <div class='setup-row-title'>Episodes to keep cached</div>
-                        <div class='setup-row-desc setup-tabular'>Storage cap: {chosenOfflineMaxGb} GB (oldest episodes prune automatically).</div>
                       </div>
                       <div class='setup-inline-control'>
                         <SelectMenu
@@ -1833,7 +1768,6 @@
                 <div class='setup-card-row'>
                   <div class='setup-row-text'>
                     <div class='setup-row-title'>TV Wake-on-LAN relay</div>
-                    <div class='setup-row-desc'>Let this always-on TV relay remote wake requests over Tailscale to wake your PC when you are away from home.</div>
                   </div>
                   <div class='ui-seg setup-seg' role='radiogroup' aria-label='TV Wake-on-LAN relay'>
                     <button type='button' role='radio' aria-checked={!chosenTvWolRelay} class='ui-seg-btn seg-opt' class:active={!chosenTvWolRelay} disabled={tvRelayBusy} on:click={() => toggleTvWolRelay(false)}>Off</button>

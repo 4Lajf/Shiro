@@ -5,6 +5,7 @@ const config = {
   appId: isDev ? 'watch.shiru.dev' : 'watch.shiru',
   appName: isDev ? 'Shiru (Debug)' : 'Shiru',
   webDir: 'build',
+  loggingBehavior: 'none',
   android: {
     // Capacitor would write every call to a plugin with all it is given to the system log of a debug build, and so the token of the PC host.
     loggingBehavior: 'none',

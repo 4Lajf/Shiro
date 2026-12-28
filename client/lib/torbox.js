@@ -551,32 +551,96 @@ export class TorBoxClient {
   }
 
   /**
-   * Whether the server sends the same at a few places all over the file as lies on the disk. When it went over to another file while this one
-   * was loaded, the first bytes of the parts are of the old one. A server that does not answer that says nothing against the file.
-   * @param {string} path @param {string} url @param {AbortSignal} [signal]
+   * Verify that the server still serves the same bytes at several offsets across the file as lie on disk.
+   * Refreshes expired URLs (403/410) once (deduped across parallel probes), retries a transient 5xx/network
+   * error once, and fails closed ('unverified') whenever any sample cannot be verified.
+   * @param {string} path
+   * @param {() => string} getCurrentUrl
+   * @param {(() => Promise<string | null>) | null} refreshUrl
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<'same' | 'mismatch' | 'unverified'>}
    */
-  async #isStillTheSame (path, url, signal) {
+  async #isStillTheSame (path, getCurrentUrl, refreshUrl, signal) {
     const file = await open(path, 'r')
     try {
       const { size } = await file.stat()
-      if (!size) return true
+      if (!size) return 'same'
       const length = Math.min(SAMPLE_BYTES, size)
       const places = [...new Set(Array.from({ length: SAMPLES }, (_, i) => Math.min(Math.ceil(size / SAMPLES) * i, size - length)))]
-      const answers = await Promise.all(places.map(async (from) => {
-        const limit = withTimeoutSignal(this.patience.headMs ?? 10_000, signal)
-        try {
-          const res = await this.fetchImpl(url, { headers: { Range: `bytes=${from}-${from + length - 1}` }, signal: limit.signal })
-          if (res.status !== 206) { res.body?.cancel().catch(() => {}); return true }
-          const now = Buffer.from(await res.arrayBuffer())
-          const [, first] = /^bytes (\d+)-/.exec(res.headers.get('content-range') || '') || []
-          if (now.length !== length || (first && Number(first) !== from)) return true
-          const here = Buffer.alloc(length)
-          await file.read(here, 0, length, from)
-          return here.equals(now)
-        } catch { return true } finally { limit.cleanup() }
-      }))
+
+      /** @type {Promise<string | null> | null} */
+      let refreshPromise = null
+      const refreshOnce = async (failedUrl) => {
+        if (!refreshUrl) return null
+        if (getCurrentUrl() !== failedUrl) return getCurrentUrl()
+        if (!refreshPromise) {
+          refreshPromise = Promise.resolve()
+            .then(() => refreshUrl())
+            .then((fresh) => (fresh && fresh !== failedUrl ? fresh : null))
+            .catch(() => null)
+        }
+        return refreshPromise
+      }
+
+      const retryDelayMs = Math.min(Math.max(0, Number(this.patience.retryMs ?? 250)), 500)
+
+      const probe = async (from) => {
+        let refreshed = false
+        let retriedTransient = false
+        for (;;) {
+          signal?.throwIfAborted()
+          const targetUrl = getCurrentUrl()
+          const limit = withTimeoutSignal(this.patience.headMs ?? 10_000, signal)
+          try {
+            const res = await this.fetchImpl(targetUrl, { headers: { Range: `bytes=${from}-${from + length - 1}` }, signal: limit.signal })
+            if (res.status === 403 || res.status === 410) {
+              res.body?.cancel().catch(() => {})
+              if (!refreshed) {
+                refreshed = true
+                const fresh = await refreshOnce(targetUrl)
+                if (fresh) continue
+              }
+              return 'unverified'
+            }
+            if (res.status >= 500 && res.status < 600 && !retriedTransient) {
+              res.body?.cancel().catch(() => {})
+              retriedTransient = true
+              if (retryDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, retryDelayMs))
+              continue
+            }
+            if (res.status !== 206) {
+              res.body?.cancel().catch(() => {})
+              return 'unverified'
+            }
+            const [, first] = /^bytes (\d+)-/.exec(res.headers.get('content-range') || '') || []
+            if (first && Number(first) !== from) {
+              res.body?.cancel().catch(() => {})
+              return 'unverified'
+            }
+            const now = await readExactBytes(res, length)
+            if (!now) return 'unverified'
+            const here = Buffer.alloc(length)
+            await file.read(here, 0, length, from)
+            return here.equals(now) ? 'same' : 'mismatch'
+          } catch (err) {
+            if (signal?.aborted) throw err
+            if (!retriedTransient) {
+              retriedTransient = true
+              if (retryDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, retryDelayMs))
+              continue
+            }
+            return 'unverified'
+          } finally {
+            limit.cleanup()
+          }
+        }
+      }
+
+      const answers = await Promise.all(places.map(probe))
       signal?.throwIfAborted()
-      return !answers.includes(false)
+      if (answers.includes('mismatch')) return 'mismatch'
+      if (answers.includes('unverified')) return 'unverified'
+      return 'same'
     } finally {
       await file.close()
     }
@@ -633,6 +697,11 @@ export class TorBoxClient {
       // One left from an earlier time can be a second name of a finished film (see publishWithoutReplacing): never written into.
       await onceFree(() => unlink(partPath)).catch((err) => { if (err?.code !== 'ENOENT') throw err })
       let isInPieces = false // an answer with all of the file always starts it again, so only parts can be of two files
+      const refreshDownloadUrl = async () => {
+        const fresh = await getUrl(true)
+        if (fresh) url = fresh // also for the next time it is loaded
+        return fresh
+      }
       const load = async (flags) => {
         isInPieces = false
         const fh = await onceFree(() => open(partPath, flags))
@@ -644,11 +713,7 @@ export class TorBoxClient {
               return res
             },
             url,
-            getNewUrl: async () => {
-              const fresh = await getUrl(true)
-              if (fresh) url = fresh // also for the next time it is loaded
-              return fresh
-            },
+            getNewUrl: refreshDownloadUrl,
             fh,
             size: toldSize,
             about: listedSize,
@@ -691,11 +756,19 @@ export class TorBoxClient {
           this.#wrongSums.add(told)
           this.#wrongInRow++
         }
-      } else if (!/^[\da-f]{32}$/.test(told) && isInPieces && !await this.#isStillTheSame(partPath, url, signal)) {
+      } else if (!/^[\da-f]{32}$/.test(told) && isInPieces) {
         // Without a sum, what came in parts is held against what the server has now.
-        downloaded = 0
-        await load('w')
-        if (isInPieces && !await this.#isStillTheSame(partPath, url, signal)) throw new Error('The server sent another file')
+        const firstCheck = await this.#isStillTheSame(partPath, () => url, refreshDownloadUrl, signal)
+        if (firstCheck === 'unverified') throw new Error('Could not verify TorBox file integrity')
+        if (firstCheck === 'mismatch') {
+          downloaded = 0
+          await load('w')
+          if (isInPieces) {
+            const secondCheck = await this.#isStillTheSame(partPath, () => url, refreshDownloadUrl, signal)
+            if (secondCheck === 'mismatch') throw new Error('The server sent another file')
+            if (secondCheck === 'unverified') throw new Error('Could not verify TorBox file integrity')
+          }
+        }
       }
       await publish(partPath, destPath)
       toldSize = downloaded
@@ -706,6 +779,28 @@ export class TorBoxClient {
       throw err
     }
   }
+}
+
+/** Read exactly `length` bytes from a Response body without buffering an unbounded tail, canceling the stream as soon as enough bytes arrive. */
+async function readExactBytes (res, length) {
+  if (!res.body) return null
+  const reader = res.body.getReader()
+  const out = Buffer.allocUnsafe(length)
+  let got = 0
+  try {
+    while (got < length) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value?.byteLength) continue
+      const take = Math.min(value.byteLength, length - got)
+      out.set(value.subarray(0, take), got)
+      got += take
+    }
+  } finally {
+    await reader.cancel().catch(() => {})
+    reader.releaseLock()
+  }
+  return got === length ? out : null
 }
 
 /** The size the file's own server tells, 0 for none. It is right, also when the list is a little off; one far too small or too large is not that of the file. */

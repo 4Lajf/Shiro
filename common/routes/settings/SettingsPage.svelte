@@ -353,8 +353,7 @@
           {/if}
         </div>
         <div class='d-none d-lg-block mt-auto settings-foot'>
-          <p class='text-muted px-20 py-10 m-0'>Some settings require a restart.</p>
-          <p class='text-muted px-20 m-0 mb-lg-20'>{version ? `v${version} ${semver.prerelease(version) ? `(Nightly)` : ``}` : ``} {platformMap[COMMON.getPlatformInfo().platform] || ''} {COMMON.getPlatformInfo().arch || ''} {capitalize(COMMON.getPlatformInfo().session) || ''}</p>
+          <p class='text-muted px-20 py-10 m-0 mb-lg-20'>{version ? `v${version} ${semver.prerelease(version) ? `(Nightly)` : ``}` : ``} {platformMap[COMMON.getPlatformInfo().platform] || ''} {COMMON.getPlatformInfo().arch || ''} {capitalize(COMMON.getPlatformInfo().session) || ''}</p>
         </div>
       </div>
     </div>

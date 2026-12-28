@@ -16,7 +16,6 @@
     Plus,
     Users,
     ClipboardPaste,
-    MessageSquare,
     Clock,
     RotateCcw
   } from 'lucide-svelte'
@@ -438,7 +437,6 @@
       <div class='wt-stage'>
         <header class='wt-stage-head'>
           <h2 class='wt-title wt-stage-title'>Watch Together</h2>
-          <p class='wt-stage-sub wt-muted'>Watch episodes in sync with friends.</p>
           {#if showSyncplayTab}
             <div class='ui-seg wt-segment' role='tablist' aria-label='Watch Together mode' data-dpad-tabs>
               {#each visibleKinds as item, index (item.id)}
@@ -481,7 +479,6 @@
                   <Users size='1.7rem' class='wt-card-icon' aria-hidden='true' />
                   <h3 class='wt-card-title'>Host a lobby</h3>
                 </div>
-                <p class='wt-card-desc wt-muted'>Starts a new room and copies your invite link.</p>
                 <button type='button' data-initial-focus class='ui-btn ui-btn-primary wt-cta wt-primary-btn wt-full-btn' on:click={onCreateLobby}>
                   <Plus size='1.2em' strokeWidth='2.4' /><span>Create lobby</span>
                 </button>
@@ -555,21 +552,6 @@
                         </button>
                       </div>
                     {/each}
-                  </div>
-                </section>
-              {:else}
-                <section class='wt-frame wt-section-card wt-steps-card' aria-label='How Watch Together works'>
-                  <div class='wt-step-row'>
-                    <span class='wt-step-icon' aria-hidden='true'><Link2 size='1.5rem' /></span>
-                    <span class='wt-step-text'>Share the invite link with friends</span>
-                  </div>
-                  <div class='wt-step-row'>
-                    <span class='wt-step-icon' aria-hidden='true'><Play size='1.5rem' /></span>
-                    <span class='wt-step-text'>Start any episode to sync playback</span>
-                  </div>
-                  <div class='wt-step-row'>
-                    <span class='wt-step-icon' aria-hidden='true'><MessageSquare size='1.5rem' /></span>
-                    <span class='wt-step-text'>Chat and controls live inside the player</span>
                   </div>
                 </section>
               {/if}
