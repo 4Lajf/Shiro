@@ -131,6 +131,39 @@ export function decodeSubtitleBytes (input) {
   // Below 0xC0 only these can be Polish letters; the rest there are quotes, dashes, © and the like and say nothing.
   const lowLetters = [0xa3, 0xaf, 0xb3, 0xbf, 0xb9, 0x9c, 0x9f, 0xa5, 0x8c, 0x8f, 0xb1, 0xb6, 0xbc, 0xa1, 0xa6, 0xac]
   const hasQuestionMark = (from) => bytes.subarray(from, from + 400).indexOf(0x3f) !== -1
+  // Greek, Hebrew, Arabic and KOI8-R have letters at the same bytes as Windows-1251. Each has something no text of that one has.
+  const otherAlphabet = () => {
+    const seenAt = new Array(256).fill(0)
+    const inside = new Array(256).fill(0) // with another letter behind it
+    const isOne = (byte) => byte >= 0xc0
+    let all = 0
+    let articles = 0
+    let articlesIso = 0
+    let accents = 0
+    for (let i = 0; i < bytes.length && all < 5000; i++) {
+      const byte = bytes[i]
+      if (!isOne(byte)) continue
+      all++
+      seenAt[byte]++
+      if (isOne(bytes[i + 1])) inside[byte]++
+      if (byte === 0xc7 && bytes[i + 1] === 0xe1) articles++
+      if (byte === 0xc7 && bytes[i + 1] === 0xe4) articlesIso++
+      if (byte >= 0xdc && byte <= 0xdf && (bytes[i - 1] >= 0xe1 || bytes[i + 1] >= 0xe1)) accents++ // \u03ac \u03ad \u03ae \u03af beside small letters
+    }
+    const sum = (list, from = seenAt) => list.reduce((total, byte) => total + from[byte], 0)
+    const range = (from, to) => { let total = 0; for (let byte = from; byte <= to; byte++) total += seenAt[byte]; return total }
+    // Hebrew has no capitals, and five letters that only end words; in Russian these are \u043a, \u043d, \u043f, \u0443 and \u0445, which stand anywhere.
+    const last = [0xea, 0xed, 0xef, 0xf3, 0xf5]
+    if (all >= 8 && range(0xe0, 0xfa) === all && sum(last) > 0 && sum(last, inside) === 0 && sum([0xe5, 0xe9]) >= all * 0.08) return 'windows-1255'
+    // Arabic: "al-" before every other word, and alef the most common letter. Seen as Russian that is "\u0417\u0431".
+    if (articles + articlesIso >= 2 && articles + articlesIso >= all * 0.015 && seenAt[0xc7] >= all * 0.08) return articles >= articlesIso ? 'windows-1256' : 'iso-8859-6'
+    // Greek: \u03c2 ends words and stands nowhere else (it is the Russian \u0442), and accented letters stand among the small ones.
+    if (accents >= 2 && accents >= all * 0.03 && inside[0xf2] === 0 && sum([0xe1, 0xef, 0xe9, 0xf4, 0xe5]) >= all * 0.2) return counted(0xb6) > counted(0xa2) ? 'iso-8859-7' : 'windows-1253'
+    // KOI8-R: small letters stand before the capitals, and the common ones (\u043e \u0435 \u0430 \u0438 \u0442 \u043d) are others than in a line of capitals.
+    if (range(0xc0, 0xdf) >= all * 0.6 && sum([0xcf, 0xc5, 0xc1, 0xc9, 0xd4, 0xce]) > sum([0xce, 0xc5, 0xc0, 0xc8, 0xd2, 0xcd]) * 1.2) return 'koi8-u'
+    return ''
+  }
+  const counted = (one) => { let total = 0; for (let i = 0; i < bytes.length; i++) if (bytes[i] === one && bytes[i + 1] >= 0xc0) total++; return total }
   let accented = 0
   let cyrillic = 0
   let cyrillicInRow = 0
@@ -186,11 +219,13 @@ export function decodeSubtitleBytes (input) {
     }
   }
   // Cyrillic letters stand beside each other and never beside a Latin one.
-  if (cyrillicInRow > 0 && cyrillic >= accented * 0.5 && besideLatin <= cyrillic * 0.1) return read('windows-1251')
+  if (cyrillicInRow > 0 && cyrillic >= accented * 0.5 && besideLatin <= cyrillic * 0.1) return read(otherAlphabet() || 'windows-1251')
   const polish = fits['iso-8859-2'] > fits['windows-1250'] ? 'iso-8859-2' : 'windows-1250'
   // A few plain signs are enough when nearly every letter fits; many signs outweigh a foreign name in every fourth line.
   const share = sure[polish] >= accented * 0.2 ? 0.7 : 0.9
-  if (sure[polish] > 0 && fits[polish] >= accented * share) return read(polish)
+  // Croatian and Slovene in ISO-8859-2 have \u0161 where Windows-1250 has \u0105, beside \u010d, \u017e and \u0111, and none of the Polish \u0142, \u0119, \u017c.
+  const isSouthern = bytes.some((byte) => has([0xbe, 0xae, 0xe8, 0xc8, 0xf0, 0xd0], byte)) && !bytes.some((byte) => has([0xb3, 0xa3, 0xea, 0xca, 0xbf, 0xaf], byte))
+  if (sure[polish] > 0 && fits[polish] >= accented * share && !isSouthern) return read(polish)
 
   // Of the other languages the ones whose letters Windows-1252 has not: told by letters that stand in one text only there.
   const counts = new Array(256).fill(0)
@@ -205,11 +240,13 @@ export function decodeSubtitleBytes (input) {
   const few = letters * 0.02
   // Turkish: \u0131 above all, with \u015f and \u011f. Icelandic has the same bytes for other letters, beside \u00e1, \u00ed, \u00f3, \u00fa and \u00e6; Czech \u00fd beside those too.
   if (letters >= 4 && count(0xfd) >= letters * 0.15 && count(0xfd, 0xfe, 0xf0) >= letters * 0.25 && count(0xe1, 0xe9, 0xed, 0xf3, 0xfa, 0xe6) <= few) return read('windows-1254')
-  const caron = count(0x9a, 0x9e) // \u0161 \u017e
+  // \u0161 \u017e \u0165 stand elsewhere in ISO-8859-2, which has no letters below A0 at all: there \u00b9 and \u00be are no signs beside letters.
+  const isIso = count(0x9a, 0x9e) + counts[0x9d] + counts[0x8d] === 0 && !counts.some((n, byte) => n && byte < 0xa0) && count(0xb9, 0xbe) > 0
+  const caron = isIso ? count(0xb9, 0xbe) : count(0x9a, 0x9e) // \u0161 \u017e
   const acute = count(0xe1, 0xed, 0xfd, 0xfa)
-  const isCzech = (caron > 0 || (count(0xf8) > 0 && count(0xec, 0xe8) > 0)) && acute > 0 && count(0xec, 0xf8, 0xe8, 0xf9, 0x9a, 0x9e) >= letters * 0.15 && count(0xe0, 0xea, 0xe5, 0xe6, 0xe3, 0xf5) <= few
-  const isCroatian = caron > 0 && count(0xe8, 0xe6, 0xf0) > 0 && count(0x9a, 0x9e, 0xe8, 0xe6, 0xf0) >= letters * 0.9
+  const isCzech = (caron > 0 || (count(0xf8) > 0 && count(0xec, 0xe8) > 0)) && acute > 0 && count(0xec, 0xf8, 0xe8, 0xf9) + caron >= letters * 0.15 && count(0xe0, 0xea, 0xe5, 0xe6, 0xe3, 0xf5) <= few
+  const isCroatian = caron > 0 && count(0xe8, 0xe6, 0xf0) > 0 && count(0xe8, 0xe6, 0xf0) + caron >= letters * 0.9
   const isHungarian = count(0xf5, 0xfb) > 0 && count(0xf6, 0xfc) > 0 && count(0xe1, 0xe9, 0xed) > 0 && count(0xe0, 0xe3, 0xe4, 0xe7, 0xe8, 0xea) <= few
   const isRomanian = count(0xba, 0xfe) >= letters * 0.12 && count(0xe3) > 0 && count(0xe9, 0xe7, 0xf5, 0xf3, 0xf0) <= few
-  return read(isCzech || isCroatian || isHungarian || isRomanian ? 'windows-1250' : 'windows-1252')
+  return read(isCzech || isCroatian || isHungarian || isRomanian ? (isIso && (isCzech || isCroatian) ? 'iso-8859-2' : 'windows-1250') : 'windows-1252')
 }

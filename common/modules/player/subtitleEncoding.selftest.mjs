@@ -191,4 +191,23 @@ for (const [label, ...lines] of [
   ['windows-1252', 'Han er stærkere end dig, søster!', 'Hvad gør du på gården?']
 ]) { const text = lines.map(srt).join('\r\n'); assert.equal(decodeSubtitleBytes(encode(text, label)), text, lines[0]) }
 
+// Alphabets that share their bytes with Windows-1251, and ISO-8859-2 of Czech, Slovak and Croatian. Two cues are enough; each start is tried.
+for (const [labels, ...lines] of [
+  [['windows-1250', 'iso-8859-2'], 'Děkuji ti, příteli.', 'Všechno bude v pořádku.', 'Můj bratr je silnější než ty.', 'Musíme okamžitě odejít!'],
+  [['windows-1250', 'iso-8859-2'], 'Ďakujem ti, priateľ môj, že si ma prišiel zachrániť.', 'Žiadny problém, všetko bude dobré.', 'Čo sa deje? Musíme ísť preč, už je príliš neskoro!'],
+  [['windows-1250', 'iso-8859-2'], 'Došao sam te spasiti, čovječe.', 'Možeš li mi pomoći?', 'Nećeš pobjeći! Što želiš?'],
+  [['windows-1253', 'iso-8859-7'], 'Καλημέρα, τι κάνεις;', 'Πρέπει να φύγουμε αμέσως!', 'Δεν ξέρω τι συμβαίνει εδώ.', 'Άκουσέ με, σε παρακαλώ.'],
+  [['windows-1255', 'iso-8859-8'], 'שלום, מה שלומך?', 'אנחנו חייבים ללכת עכשיו!', 'אני לא יודע מה קורה כאן.', 'לאן הם הולכים?'],
+  [['windows-1256', 'iso-8859-6'], 'يجب أن نذهب الآن إلى المدينة!', 'لا أعرف ما الذي يحدث هنا.', 'أين ذهب الناس في الصباح؟ البيت خال.'],
+  [['windows-1251', 'koi8-r'], 'Привет, как дела?', 'Нам нужно уходить прямо сейчас!', 'Я не знаю, что здесь происходит.', 'Куда они идут?'],
+  [['windows-1251', 'koi8-u'], 'Привіт, як справи?', 'Я не знаю, що тут відбувається.', 'Дякую тобі, друже.'],
+  [['windows-1251'], 'Здравей, как си?', 'Трябва да тръгваме веднага!', 'ТОВА Е КРАЯТ!'],
+  [['windows-1251'], 'Морамо одмах да идемо!', 'Не знам шта се овде дешава.', 'Хвала ти, пријатељу.']
+]) for (const label of labels) for (const make of [srt, ass]) for (let at = 0; at < lines.length; at++) {
+  const text = [lines[at], lines[(at + 1) % lines.length]].map(make).join('\r\n')
+  // What an encoding lacks (a few signs of Arabic in ISO-8859-6) is left out of the text first.
+  const written = [...text].filter((ch) => { try { return encode(ch, label).length === 1 } catch { return false } }).join('')
+  assert.equal(decodeSubtitleBytes(encode(written, label)), written, `${label}: ${lines[at]}`)
+}
+
 console.log('subtitleEncoding selftest passed')
