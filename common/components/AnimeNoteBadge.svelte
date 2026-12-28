@@ -6,6 +6,7 @@
   import { PencilLine, Plus } from 'lucide-svelte'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { notesVersion, liveNoteOf, parseAnimeNote, noteHueFor, openNoteEditor } from '@/modules/animeNotes.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** @type {any} */
   export let media = null
@@ -55,13 +56,13 @@
   {#if canEdit}
     <button data-focus-tier='pill' type='button' class='anime-note is-button' class:compact style:--note-hue={hue.hex} aria-label='Edit note: {parsed.label}' use:hoverTip={tip} on:click={press}>
       <span class='note-dot' aria-hidden='true'></span>
-      <span class='note-label' title={tip ? undefined : parsed.label} data-tip-overflow>{parsed.label}</span>
+      <span class='note-label' title={tip ? undefined : parsed.label} data-tip-overflow use:cutText>{parsed.label}</span>
       <PencilLine size={compact ? '1.1rem' : '1.2rem'} class='note-edit-icon' aria-hidden='true' />
     </button>
   {:else}
     <span class='anime-note' class:compact style:--note-hue={hue.hex} use:hoverTip={tip}>
       <span class='note-dot' aria-hidden='true'></span>
-      <span class='note-label' title={tip ? undefined : parsed.label} data-tip-overflow>{parsed.label}</span>
+      <span class='note-label' title={tip ? undefined : parsed.label} data-tip-overflow use:cutText>{parsed.label}</span>
     </span>
   {/if}
 {:else if showEmptyPrompt && canEdit}

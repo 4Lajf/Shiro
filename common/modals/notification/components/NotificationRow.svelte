@@ -12,6 +12,7 @@
   import { click, hoverExit, blurExit } from '@/modules/lib/click.js'
   import { getFlags } from '@/modules/notification/util.js'
   import { getHash } from '@/modules/anime/animehash.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** @type {number} */
   export let index = -1
@@ -106,12 +107,12 @@
   </div>
   <div class='notification-content mw-0 flex-1'>
     <div class='d-flex align-items-center title-line'>
-      <p class='notification-title text-truncate my-0'>{notification.title}</p>
+      <p class='notification-title text-truncate my-0' use:cutText>{notification.title}</p>
       {#each chips as c (c.text)}
         <span class='ui-chip chip chip-{c.chip} flex-shrink-0'>{c.text}</span>
       {/each}
     </div>
-    <p class='notification-message my-0'>{notification.message}</p>
+    <p class='notification-message my-0' use:cutText>{notification.message}</p>
   </div>
   <span class='notification-time flex-shrink-0'>{since(new Date(notification.timestamp * 1_000))}</span>
   <div class='actions position-relative d-flex align-items-center flex-shrink-0'>

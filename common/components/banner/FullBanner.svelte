@@ -17,6 +17,7 @@
   import { modal } from '@/modules/navigation.js'
   import { focusPageEntry } from '@/modules/lib/dpadNavigate.js'
   import { onDestroy, onMount, tick } from 'svelte'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   export let mediaList
   export let leadMediaId = null
@@ -638,6 +639,7 @@
           title={anilistClient.title(currentStatic)}
           data-tip-overflow
           data-shiru-tip-place='top'
+          use:cutText={'.hero-stagecol'}
         >
           {anilistClient.title(currentStatic)}
         </h1>

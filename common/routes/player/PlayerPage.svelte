@@ -75,6 +75,7 @@
   import { unload, loadedTorrent, completedTorrents, seedingTorrents } from '@/modules/torrent.js'
   import { Settings, Gauge, Timer, X, Minus, Captions, CaptionsOff, CircleHelp, Contrast, FastForward, Keyboard, EllipsisVertical, SquareArrowOutUpRight, List, Eye, FilePlus2, ListMusic, ListVideo, Maximize, Minimize, Pause, PictureInPicture, PictureInPicture2, Play, Proportions, RefreshCcw, Rewind, RotateCcw, RotateCw, ScreenShare, SkipBack, SkipForward, Volume1, Volume2, VolumeX, SlidersVertical, SquarePen, Milestone, ClockArrowDown, ClockArrowUp, Info, Check, CheckCircle2, XCircle, FolderOpen, Library, PanelRight, Film, Search, UserPlus, Tv, Moon, Lock, Unlock, Sparkles, Cpu, Send, Star, ListOrdered, Headphones, Sun, Wand2, Copy, Camera, ArrowLeft, ArrowRight, TriangleAlert } from 'lucide-svelte'
   import Debug from 'debug'
+  import { cutText } from '@/modules/lib/cutText.js'
   const debug = Debug('ui:player')
 
   const emit = createEventDispatcher()
@@ -4495,7 +4496,7 @@
             <div class='empty-peer-match' on:click|stopPropagation>
               <div class='empty-peer-copy'>
                 <span class='empty-peer-label'>{emptyPeerMatch.label}</span>
-                <span class='empty-peer-name text-truncate' title={emptyPeerMatch.candidate.name}>{emptyPeerMatch.candidate.name}</span>
+                <span class='empty-peer-name text-truncate' title={emptyPeerMatch.candidate.name} use:cutText>{emptyPeerMatch.candidate.name}</span>
               </div>
               <button type='button' class='ui-btn ui-btn-quiet empty-peer-btn' disabled={openingEmptyFile} on:click={() => handleEmptyOpenCandidate(emptyPeerMatch.candidate)}>
                 <Play size='1.35rem' /><span>Open</span>
@@ -4520,11 +4521,11 @@
                 {#if filteredEmptyLibrary.length}
                   {#each filteredEmptyLibrary as item (item.id)}
                     <button data-focus-tier='flat' type='button' class='empty-lib-row' disabled={openingEmptyFile} on:click={() => handleEmptyOpenCandidate(item)}>
-                      <span class='empty-lib-title text-truncate'>
+                      <span class='empty-lib-title text-truncate' use:cutText>
                         {#if item.title}{item.title}{#if item.episode != null} · Ep {item.episode}{/if}{:else}{item.name}{/if}
                       </span>
                       {#if item.title}
-                        <span class='empty-lib-sub text-truncate'>{item.name}</span>
+                        <span class='empty-lib-sub text-truncate' use:cutText>{item.name}</span>
                       {/if}
                     </button>
                   {/each}
@@ -4608,7 +4609,7 @@
             <div class='empty-peer-match'>
               <div class='empty-peer-copy'>
                 <span class='empty-peer-label'>{lobbyPeerMatch.label}</span>
-                <span class='empty-peer-name text-truncate' title={lobbyPeerMatch.candidate.name}>{lobbyPeerMatch.candidate.name}</span>
+                <span class='empty-peer-name text-truncate' title={lobbyPeerMatch.candidate.name} use:cutText>{lobbyPeerMatch.candidate.name}</span>
               </div>
               <button type='button' class='ui-btn ui-btn-primary empty-peer-btn' disabled={openingEmptyFile} on:click={() => handleEmptyOpenCandidate(lobbyPeerMatch.candidate)}>
                 <Play size='1.35rem' /><span>Use local copy</span>
@@ -4631,11 +4632,11 @@
                 {#if filteredEmptyLibrary.length}
                   {#each filteredEmptyLibrary as item (item.id)}
                     <button data-focus-tier='flat' type='button' class='empty-lib-row' disabled={openingEmptyFile} on:click={() => handleEmptyOpenCandidate(item)}>
-                      <span class='empty-lib-title text-truncate'>
+                      <span class='empty-lib-title text-truncate' use:cutText>
                         {#if item.title}{item.title}{#if item.episode != null} · Ep {item.episode}{/if}{:else}{item.name}{/if}
                       </span>
                       {#if item.title}
-                        <span class='empty-lib-sub text-truncate'>{item.name}</span>
+                        <span class='empty-lib-sub text-truncate' use:cutText>{item.name}</span>
                       {/if}
                     </button>
                   {/each}
@@ -4667,7 +4668,7 @@
           </button>
         {/if}
         <div class='mw-0 flex-1'>
-          <div class='font-weight-bold overflow-hidden text-truncate font-scale-23 native-show-title'>
+          <div class='font-weight-bold overflow-hidden text-truncate font-scale-23 native-show-title' use:cutText>
             {#if media?.title}
               {media?.title}
             {:else if media?.media?.title} <!-- useful when a torrent is EXTREMELY slow at loading... -->
@@ -4676,7 +4677,7 @@
               {AnimeResolver.cleanFileName(current?.name)}
             {/if}
           </div>
-          <div class='font-weight-normal overflow-hidden text-truncate text-muted font-scale-16 native-ep-sub'>
+          <div class='font-weight-normal overflow-hidden text-truncate text-muted font-scale-16 native-ep-sub' use:cutText>
             {#if (media?.episode === 0 || media?.episode) && media?.media?.episodes !== 1 && media?.media?.format !== 'MOVIE' && (!media?.episodeTitle || !new RegExp(`(?<![\\d.])${media.episode}(?![\\d.])`).test(media.episodeTitle))}
               {@const maxEpisodes = getMediaMaxEp(media.media) - (media.zeroEpisode ? 1 : 0)}
               Episode {media.episodeRange ? `${media.episodeRange.first} ~ ${media.episodeRange.last}` : media.episode}
@@ -4793,7 +4794,7 @@
     {#if upNextVisible && !miniplayer && hasNext}
       <div class='up-next-card position-absolute z-50 d-flex flex-column' in:popoverPop|global={{ duration: 200, y: 12 }} out:popoverPop|global={{ duration: 150, y: 12, out: true }} role='dialog' aria-label='Up Next'>
         <div class='font-size-12 text-muted font-weight-semi-bold'>Up Next in {upNextCountdown}s</div>
-        <div class='font-size-14 font-weight-bold text-white text-truncate'>
+        <div class='font-size-14 font-weight-bold text-white text-truncate' use:cutText>
           {media?.title || media?.media?.title?.userPreferred || 'Next Episode'}{#if media?.episode != null} · Ep {Number(lastEpisodePlaying(media)) + 1}{/if}
         </div>
         <div class='d-flex align-items-center' style='gap: 0.6rem;'>
@@ -4887,7 +4888,7 @@
   <div bind:this={bottomBarEl} class='bottom d-flex z-40 flex-column px-20' class:player-menu-open={playerMenuOpen} class:hidden={SUPPORTS.isAndroid && $pictureInPicture}>
     {#if !$settings.playerTitleTop}
       <div class='stats pl-5 d-title'>
-        <div class='font-weight-bold overflow-hidden text-truncate font-scale-23'>
+        <div class='font-weight-bold overflow-hidden text-truncate font-scale-23' use:cutText>
           {#if media?.title}
             {media?.title}
           {:else if media?.media?.title} <!-- useful when a torrent is EXTREMELY slow at loading... -->
@@ -4896,7 +4897,7 @@
             {AnimeResolver.cleanFileName(current?.name)}
           {/if}
         </div>
-        <div class='font-weight-normal overflow-hidden text-truncate text-muted font-scale-16'>
+        <div class='font-weight-normal overflow-hidden text-truncate text-muted font-scale-16' use:cutText>
           {#if (media?.episode === 0 || media?.episode) && media?.media?.episodes !== 1 && media?.media?.format !== 'MOVIE' && (!media?.episodeTitle || !new RegExp(`(?<![\\d.])${media.episode}(?![\\d.])`).test(media.episodeTitle))}
             {@const maxEpisodes = getMediaMaxEp(media.media) - (media.zeroEpisode ? 1 : 0)}
             Episode {media.episodeRange ? `${media.episodeRange.first} ~ ${media.episodeRange.last}` : media.episode}
@@ -5769,7 +5770,7 @@
       <div class='episode-drawer d-flex flex-column' in:drawerSlide|global={{ side: 'right', duration: 260 }} out:drawerSlide|global={{ side: 'right', duration: 200, out: true }}>
         <div class='episode-drawer-head d-flex align-items-center justify-content-between pb-10 mb-10'>
           <div class='mw-0'>
-            <strong class='font-size-16 text-white d-block text-truncate'>{media?.title || media?.media?.title?.userPreferred || (drawerTab === 'chapters' ? 'Chapters' : 'Episodes')}</strong>
+            <strong class='font-size-16 text-white d-block text-truncate'><span class='d-block text-truncate' use:cutText>{media?.title || media?.media?.title?.userPreferred || (drawerTab === 'chapters' ? 'Chapters' : 'Episodes')}</span></strong>
             <span class='font-size-12 text-muted'>
               {#if drawerTab === 'chapters'}
                 {orderedChapters.length} chapter{orderedChapters.length === 1 ? '' : 's'}
@@ -5806,7 +5807,7 @@
               >
                 <div class='ep-row-main d-flex align-items-center mw-0'>
                   <span class='ep-time flex-shrink-0'>{toTS(ch.startSec)}</span>
-                  <span class='ep-row-title text-truncate'>{ch.title}</span>
+                  <span class='ep-row-title text-truncate' use:cutText>{ch.title}</span>
                 </div>
                 {#if idx === activeChapterIndex}
                   <span class='ep-state ep-state-playing flex-shrink-0' aria-label='Current chapter'>
@@ -5827,7 +5828,7 @@
               >
                 <div class='ep-row-main d-flex align-items-center mw-0'>
                   <span class='ep-num flex-shrink-0'>{item.ep}</span>
-                  <span class='ep-row-title text-truncate'>{item.title}</span>
+                  <span class='ep-row-title text-truncate' use:cutText>{item.title}</span>
                 </div>
                 <div class='ep-row-meta d-flex align-items-center flex-shrink-0'>
                   {#if item.onPc}
@@ -5867,7 +5868,7 @@
             {/if}
             <div class='mw-0 flex-1'>
               <span class='pl-chip pl-chip-success font-size-12 px-10 py-5 mb-5 d-inline-flex'>Series Completed</span>
-              <h4 class='font-weight-bold text-white mb-0 text-truncate mw-full'>{anilistClient.title(media.media)}</h4>
+              <h4 class='font-weight-bold text-white mb-0 text-truncate mw-full' use:cutText>{anilistClient.title(media.media)}</h4>
             </div>
           </div>
           <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon flex-shrink-0' aria-label='Close rating screen' on:click={closeSeriesRatingScreen}>
@@ -5921,7 +5922,7 @@
               {/if}
               <div class='mw-0'>
                 <div class='font-size-11 text-muted font-weight-bold text-uppercase'>Up Next: Sequel</div>
-                <div class='font-size-14 font-weight-bold text-white text-truncate'>{anilistClient.title(nextSequelMedia)}</div>
+                <div class='font-size-14 font-weight-bold text-white text-truncate' use:cutText>{anilistClient.title(nextSequelMedia)}</div>
                 <div class='font-size-12 text-muted'>
                   {nextSequelMedia.format || 'ANIME'}{#if nextSequelMedia.episodes} · {nextSequelMedia.episodes} eps{/if}{#if nextSequelMedia.status === 'NOT_YET_RELEASED'} · Upcoming{/if}
                 </div>

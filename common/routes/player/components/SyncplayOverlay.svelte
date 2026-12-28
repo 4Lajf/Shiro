@@ -73,6 +73,7 @@
     stopUnlessArrow,
     markSidePanel
   } from '@/modules/player/sidePanel.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** `'osd'` renders compact video-stage notifications; `'panel'` renders the docked right-hand room panel. */
   export let mode = 'panel'
@@ -610,7 +611,7 @@
         <div class='sp-head-info'>
           <div class='sp-room-row'>
             <span class='sp-live-dot' class:reconnecting={!connected} aria-hidden='true'></span>
-            <span class='sp-room-name text-truncate' title={$syncplayState.room}>{$syncplayState.room}</span>
+            <span class='sp-room-name text-truncate' title={$syncplayState.room} use:cutText>{$syncplayState.room}</span>
           </div>
           <div class='sp-meta-row'>
             {#if !connected}
@@ -619,7 +620,7 @@
               <span class='sp-clock-chip tabular' class:playing={!$syncplayClock.paused}>
                 {$syncplayClock.paused ? 'Paused' : 'Playing'} · {formatDuration($syncplayClock.position) || '0:00'}
               </span>
-              <span class='text-truncate'>{formatServerHost($syncplayState.host, $syncplayState.port)}</span>
+              <span class='text-truncate' use:cutText>{formatServerHost($syncplayState.host, $syncplayState.port)}</span>
               {#if $syncplayState.tls}
                 <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
                 <span class='sp-lock' tabindex='0' use:hoverTip={'Encrypted connection'} aria-label='Encrypted connection'><Lock size='1.1rem' /></span>
@@ -725,7 +726,7 @@
         <div class='sp-match-banner'>
           <div class='sp-match-copy'>
             <div class='sp-match-label'>{drawerMatch.label}</div>
-            <div class='sp-match-name text-truncate' title={drawerMatch.candidate.name}>{drawerMatch.candidate.name}</div>
+            <div class='sp-match-name text-truncate' title={drawerMatch.candidate.name} use:cutText>{drawerMatch.candidate.name}</div>
           </div>
           <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm sp-match-btn tv-focus-flat' disabled={openingMatch} on:click={(e) => { blurPointer(e); openCandidate(drawerMatch.candidate) }}>
             <Play size='1.25rem' /><span>Open</span>
@@ -767,7 +768,7 @@
                     {/if}
                   </span>
                 {/if}
-                <span class='sp-member-name text-truncate' class:is-self={user.name === $syncplayState?.username}>{user.name}</span>
+                <span class='sp-member-name text-truncate' class:is-self={user.name === $syncplayState?.username} use:cutText>{user.name}</span>
                 {#if user.name === $syncplayState?.username}
                   <span class='sp-tag sp-tag-muted'>You</span>
                 {/if}
@@ -789,7 +790,7 @@
               </div>
               <div class='sp-member-file-row'>
                 {#if user.file}
-                  <span class='sp-member-filename text-truncate' title={user.file}>{user.file}</span>
+                  <span class='sp-member-filename text-truncate' title={user.file} use:cutText>{user.file}</span>
                   {#if sizeLabel || durLabel}
                     <span class='sp-member-specs tabular'>
                       {#if sizeLabel}{sizeLabel}{/if}{#if sizeLabel && durLabel} · {/if}{#if durLabel}{durLabel}{/if}
@@ -846,7 +847,7 @@
                         on:click={(e) => { blurPointer(e); selectDrawerPlaylistItem(idx) }}
                       >
                         <span class='sp-playlist-idx'>{idx + 1}.</span>
-                        <span class='text-truncate' title={item}>{item}</span>
+                        <span class='text-truncate' title={item} use:cutText>{item}</span>
                       </button>
                       <button
                         type='button'
@@ -910,11 +911,11 @@
             {#if filteredLibrary.length}
               {#each filteredLibrary as item (item.id)}
                 <button type='button' class='sp-lib-row tv-focus-flat' disabled={openingMatch} on:click={() => openCandidate(item)}>
-                  <span class='sp-lib-title text-truncate'>
+                  <span class='sp-lib-title text-truncate' use:cutText>
                     {#if item.title}{item.title}{#if item.episode != null} · Ep {item.episode}{/if}{:else}{item.name}{/if}
                   </span>
                   {#if item.title}
-                    <span class='sp-lib-sub text-truncate'>{item.name}</span>
+                    <span class='sp-lib-sub text-truncate' use:cutText>{item.name}</span>
                   {/if}
                 </button>
               {/each}

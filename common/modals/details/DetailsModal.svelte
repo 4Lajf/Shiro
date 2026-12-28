@@ -56,6 +56,7 @@
   import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
   import { toast } from 'svelte-sonner'
   import { Play, ArrowDown01, ArrowUp10, Download, ArrowRight, ArrowLeft, MoreHorizontal, ExternalLink, StickyNote, PencilLine, FileText, GitBranch, Sparkles, X } from 'lucide-svelte'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   $: view = $modal[modal.ANIME_DETAILS]?.data
   function close () {
@@ -804,9 +805,9 @@
               </div>
               <div class='hero-info pl-sm-20 ml-sm-20'>
                 <div class='identity'>
-                  <h1 class='font-weight-bold text-white select-all mb-0 font-scale-40 details-title' class:long-title={shownTitle?.length > 60} title={shownTitle} data-tip-overflow>{shownTitle}</h1>
+                  <h1 class='font-weight-bold text-white select-all mb-0 font-scale-40 details-title' class:long-title={shownTitle?.length > 60} title={shownTitle} data-tip-overflow use:cutText>{shownTitle}</h1>
                   {#if altTitle}
-                    <div class='alt-titles select-all' title={altTitle} data-tip-overflow>{altTitle}</div>
+                    <div class='alt-titles select-all' title={altTitle} data-tip-overflow use:cutText>{altTitle}</div>
                   {/if}
                 </div>
                 <div class='hero-actions'>
@@ -889,9 +890,9 @@
                     >
                       <span class='note-bar-icon d-inline-flex flex-shrink-0' aria-hidden='true'><StickyNote size='1.55rem' /></span>
                       <span class='note-bar-copy mw-0'>
-                        <span class='note-bar-label'>{parsedNote.label}</span>
+                        <span class='note-bar-label' use:cutText>{parsedNote.label}</span>
                         {#if noteDetailLine}
-                          <span class='note-bar-detail'>{noteDetailLine}</span>
+                          <span class='note-bar-detail' use:cutText>{noteDetailLine}</span>
                         {/if}
                       </span>
                       <span class='note-bar-edit d-inline-flex align-items-center flex-shrink-0' aria-hidden='true'><PencilLine size='1.35rem' /></span>
@@ -1032,7 +1033,7 @@
                               <span class='fg-status-pill {statusBadgeClass(node.listStatus)}'>{statusBadgeLabel(node.listStatus)}</span>
                             {/if}
                           </div>
-                          <div class='fg-title text-white font-weight-bold text-truncate' title={node.title}>{node.title}</div>
+                          <div class='fg-title text-white font-weight-bold text-truncate' title={node.title} use:cutText>{node.title}</div>
                           <div class='fg-sub text-muted'>
                             {formatMapShort[node.format] || node.format}{#if node.year} · {node.year}{/if}{#if node.episodes} · {node.episodes} ep{node.episodes === 1 ? '' : 's'}{/if}
                           </div>
@@ -1060,7 +1061,7 @@
                                   <span class='fg-status-pill {statusBadgeClass(node.listStatus)}'>{statusBadgeLabel(node.listStatus)}</span>
                                 {/if}
                               </div>
-                              <div class='fg-title text-white font-weight-bold text-truncate' title={node.title}>{node.title}</div>
+                              <div class='fg-title text-white font-weight-bold text-truncate' title={node.title} use:cutText>{node.title}</div>
                               <div class='fg-sub text-muted'>
                                 {formatMapShort[node.format] || node.format}{#if node.year} · {node.year}{/if}{#if node.episodes} · {node.episodes} ep{node.episodes === 1 ? '' : 's'}{/if}
                               </div>

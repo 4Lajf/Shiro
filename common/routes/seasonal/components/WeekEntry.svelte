@@ -9,6 +9,7 @@
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { settings } from '@/modules/settings.js'
   import { resolveDelayNotice, scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   const dubAiring = animeSchedule.dubAiring
   const subAiring = animeSchedule.subAiring
@@ -95,7 +96,7 @@
       <span class='clock'>{entry.clock}</span>
       <span class='ep'>Ep {entry.episode}{#if total}<span class='total'>{` / ${total}`}</span>{/if}</span>
     </div>
-    <div class='title' title={entry.title} data-tip-overflow>{entry.title}</div>
+    <div class='title' title={entry.title} data-tip-overflow use:cutText>{entry.title}</div>
     <AnimeNoteBadge media={entry.media} compact bind:present={hasNote} />
     {#if hasStatus}
       <div class='status'>
@@ -104,7 +105,7 @@
         {:else if delayed}
           <span class='chip chip-delayed rounded'>Delayed{soon ? ` · ${soon}` : ''}</span>
         {:else if soon}
-          <div class='soon'>{soon}</div>
+          <div class='soon' use:cutText>{soon}</div>
         {/if}
       </div>
     {/if}
@@ -206,8 +207,10 @@
   :global(:root.phone) .week-entry .clock {
     font-size: 13px;
   }
+  /* Where the time leaves no room, the episode number goes under it instead of being cut. */
   :global(:root.phone) .week-entry .meta {
     font-size: 12px;
+    flex-wrap: wrap;
   }
   :global(:root.phone) .week-entry .title {
     font-size: 13px;

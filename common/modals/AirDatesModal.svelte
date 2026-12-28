@@ -22,6 +22,7 @@
   import { airDateRows, airDateWords, rowToOpenOn } from '@/modules/seasonal/airDates.js'
   import { scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
   import { humanMonthDay, humanTime, humanWeekday } from '@/modules/humanDate.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** The time now, moved on twice a minute: the next episode's countdown counts down. */
   const minute = readable(Date.now(), (set) => {
@@ -152,8 +153,8 @@
           {/if}
         </div>
         <div class='mw-0 flex-1 ml-15'>
-          <div class='font-size-18 font-weight-semi-bold text-white text-truncate'>{anilistClient.title(displayMedia) || 'Air dates'}</div>
-          <div class='text-muted font-size-14 text-truncate air-summary'>
+          <div class='font-size-18 font-weight-semi-bold text-white text-truncate' use:cutText>{anilistClient.title(displayMedia) || 'Air dates'}</div>
+          <div class='text-muted font-size-14 text-truncate air-summary' use:cutText>
             Air dates{#if summary !== 'Air dates'}<span class='air-dot'>·</span>{summary}{/if}
           </div>
         </div>
@@ -179,7 +180,7 @@
                 <span class='air-node flex-shrink-0' aria-hidden='true'></span>
                 <span class='air-what flex-shrink-0'>{words.what}</span>
                 <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
-                <span class='air-day flex-1 mw-0 text-truncate' tabindex={$noHover ? 0 : undefined} title={words.countdown ? `${words.when} · ${words.countdown}` : words.when} data-tip-overflow>
+                <span class='air-day flex-1 mw-0 text-truncate' tabindex={$noHover ? 0 : undefined} title={words.countdown ? `${words.when} · ${words.countdown}` : words.when} data-tip-overflow use:cutText>
                   {dayShort(row.at)}{#if words.countdown}<span class='air-sep' aria-hidden='true'>·</span><span class='air-countdown'>{words.countdown}</span>{/if}
                 </span>
                 {#if !row.dateOnly}
@@ -189,7 +190,7 @@
               {#if row.reason || row.url}
                 <div class='air-note d-flex align-items-center justify-content-between'>
                   {#if row.reason}
-                    <span class='mw-0 text-truncate' title={row.reason} data-tip-overflow>{row.reason}</span>
+                    <span class='mw-0 text-truncate' title={row.reason} data-tip-overflow use:cutText>{row.reason}</span>
                   {:else}
                     <span></span>
                   {/if}
@@ -208,7 +209,7 @@
                 <span class='air-node flex-shrink-0' aria-hidden='true'></span>
                 <span class='air-what flex-shrink-0'>{words.what}</span>
                 <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
-                <span class='air-day flex-1 mw-0 text-truncate' tabindex={$noHover ? 0 : undefined} title={row.reason ? `${words.when} · ${row.reason}` : words.when} data-tip-overflow>
+                <span class='air-day flex-1 mw-0 text-truncate' tabindex={$noHover ? 0 : undefined} title={row.reason ? `${words.when} · ${row.reason}` : words.when} data-tip-overflow use:cutText>
                   {row.kind === 'none' ? dayShort(row.at) : words.when}{#if row.reason}<span class='air-break-sep' aria-hidden='true'>·</span><span class='air-break-reason'>{row.reason}</span>{/if}
                 </span>
                 {#if row.url}

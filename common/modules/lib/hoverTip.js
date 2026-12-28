@@ -510,6 +510,8 @@ const GLOBAL_TIP = 'data-shiru-global-tip'
 export const TITLE_STASH = 'data-shiru-tip'
 /** Marks a tip that only reveals truncated text: suppressed when the element's text already fits on screen. */
 export const OVERFLOW_TIP = 'data-tip-overflow'
+/** Cut texts that move right now (cutText.js): their scroll size says nothing about being cut. */
+export const movingText = new WeakSet()
 
 /**
  * Whether an element's text is visibly clipped horizontally (`text-truncate`) or vertically (`-webkit-line-clamp`).
@@ -518,6 +520,7 @@ export const OVERFLOW_TIP = 'data-tip-overflow'
  */
 export function isOverflowing (el) {
   if (!el) return false
+  if (movingText.has(el)) return true
   const sw = Number(el.scrollWidth) || 0
   const cw = Number(el.clientWidth) || 0
   const sh = Number(el.scrollHeight) || 0

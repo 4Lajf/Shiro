@@ -2,7 +2,7 @@
 title: "Design Canvas"
 chapter: "03 - Design System"
 status: active
-updated: "2026-12-20"
+updated: "2026-12-28"
 ---
 
 > [[Shiru Wiki]] › **Design System** › Design Canvas
@@ -72,6 +72,9 @@ Automated enforcement: `scripts/design-canvas-selftest.mjs` and `scripts/android
 
 - **Buttons:** `.ui-btn` + variant (`.ui-btn-primary`, `.ui-btn-quiet`, `.ui-btn-ghost`, `.ui-btn-danger`, `.ui-btn-danger-quiet`) + optional size (`.ui-btn-sm`, `.ui-btn-lg`, `.ui-btn-icon`, `.ui-btn-stack`). Customize geometry only via `--ui-btn-{height,px,min-width,gap,font-size,font-weight,radius}` — never override variant colors/hover/disabled in component `<style>`. Wrap icon+text labels in `<span>`, put `.position-absolute` on positioned children, use Svelte `{#if}` (not `d-none`), and never mix `gap-*` or `.text-dark` onto `.ui-btn`.
 - **Tabs, chips & dialogs:** `.ui-tab`, `.ui-seg` / `.ui-seg-btn`, `.ui-chip` / `.ui-chip-tinted` (`--chip-hue`), `.ui-note-chip` (`--note-hue`), `.ui-input`, `.ui-textarea`, `.ui-modal-layer`, `.ui-scrim`, `.ui-dialog`, `.ui-dialog-head`, `.ui-dialog-foot`, `.ui-quiet-scope` (Settings).
+- **Cut text moves (`R13`, `use:cutText` from `common/modules/lib/cutText.js`):** put the action on the element that cuts its text (`text-truncate`, `text-overflow` or `line-clamp`) when the cut part is information: titles, episode and file names, group and device names, status lines, notifications. One line glides to its end and back, several lines go up one whole line at a time, and only when the text is really cut. Phone and PC: while it is whole on the screen. TV: only in the focused card; when the focus sits on a button beside the text, name the row (`use:cutText={'.small-card-ct'}`).
+  - Not on synopses, text a tap opens in full, inputs, code, counters, dates, or fixed labels of buttons and chips (one that is cut is a layout fault).
+  - Only on `div`, `span`, `p` and headings (it uses a shadow root). Inside a `button`, `strong` or `li` put a `<span class='d-block text-truncate' use:cutText>`. Never write a second marquee.
 - **Focus-tier authoring rules:**
   1. New fill-only row `<button>`s must wear `data-focus-tier="row"` so Tier 1a never paints dark ink onto `0.20` row fills.
   2. Any `<button>` (including `.ui-btn`) with a direct colored text `<span class="badge">` child must wear `data-focus-tier="pill"` or `"flat"` (or wrap the badge).

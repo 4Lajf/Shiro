@@ -12,6 +12,7 @@
     searchOnlineSubtitlesWithMetadata,
     downloadOnlineSubtitleResult
   } from '@/modules/player/onlineSubtitles.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** @type {'player' | 'remote'} */
   export let mode = 'player'
@@ -478,6 +479,7 @@
               class='osub-row-name'
               id={nameId}
               title={!$phoneLayout ? fullName : undefined}
+              use:cutText
             >
               {#each tokenizeReleaseName(fullName) as part}{#if part.sep}<span class='osub-sep'>{part.text}</span>{#if part.brk}<wbr />{/if}{:else if part.brk}<wbr />{:else}{part.text}{/if}{/each}
             </div>

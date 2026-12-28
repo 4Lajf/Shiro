@@ -21,6 +21,7 @@
   import { filterVisibleTodayCards, filterUpcomingAiringCards } from '@/modules/seasonal/todayFilter.js'
   import MissedPosterCard from '@/routes/seasonal/components/MissedPosterCard.svelte'
   import SmallCardSk from '@/components/skeletons/SmallCardSk.svelte'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** @type {import('@/modules/seasonal/types.js').MissedCard[]} */
   export let todayCards = []
@@ -422,6 +423,7 @@
                   class:pointer={!!onNextDay}
                   aria-hidden='true'
                   use:click={() => onNextDay?.()}
+                  use:cutText={'.small-card-ct'}
                 >
                   {emptyTodayTitle}
                 </div>

@@ -180,6 +180,7 @@
   import { pickBestGroupRowForEpisode, collectGroupEpisodesFromList } from '@/modules/seasonal/grab/groupEpisodes.js'
   import { confirmDownloadPlan, needsPackConfirm } from '@/modules/seasonal/grab/bulkConfirm.js'
   import { gatherDownloadContext } from '@/modules/seasonal/grab/bulkQueue.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** @type {{ media: Media, episode?: number, autoplayBest?: boolean }} */
   export let search
@@ -2300,7 +2301,7 @@
   <!-- svelte-ignore a11y-no-static-element-interactions -->
   <div class='controls w-full bg-dark-light position-sticky top-0 z-10 pt-md-wh-20 pb-5 px-30 mb-10' on:pointerdown={onControlsPointerDown}>
     <div class='d-flex align-items-center release-header-row'>
-      <h3 class='mb-0 font-weight-bold text-white title mr-5 font-scale-40'>{anilistClient.title(search?.media)}</h3>
+      <h3 class='mb-0 font-weight-bold text-white title mr-5 font-scale-40' use:cutText>{anilistClient.title(search?.media)}</h3>
       <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon mt-20 ml-auto flex-shrink-0 release-close-btn' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='2.3'/></button>
       <div class='position-absolute top-0 left-0 w-full h-full z--1 pointer-events-none'>
         <div class='position-absolute w-full h-full overflow-hidden' >
@@ -2348,7 +2349,7 @@
             <NestedDropdown direction='bottom' panelHeightPadding={1.5} compact alignStart={true} items={sourceMenuItems}>
               <button data-focus-tier='flat' type='button' class='ui-btn ui-btn-quiet w-full control text-left pointer position-relative source-picker-btn' aria-label='Choose servers: {sourceTriggerTip}'>
                 <Server size='2.4rem' class='position-absolute z-10 text-muted pl-10 pointer-events-none' style='left: 0;' />
-                <span class='source-picker-label'>{sourceTriggerLabel}</span>
+                <span class='source-picker-label' use:cutText>{sourceTriggerLabel}</span>
                 <ChevronDown class='flex-shrink-0 text-muted' size='1.6rem' />
               </button>
             </NestedDropdown>
@@ -2424,12 +2425,12 @@
           <div class='tab-more' class:tab-overflowed={!moreItems.length}>
             {#if mobileToolbar}
               <button data-focus-tier='flat' type='button' class='ui-tab control pointer section-tab tab-more-btn' class:active={allTabsFolded} tabindex={moreItems.length ? 0 : -1} aria-haspopup='dialog' aria-expanded={moreSheetOpen} on:click={() => { if (moreItems.length) moreSheetOpen = true }}>
-                <span class='tab-more-label'>{allTabsFolded ? (activeTab?.label || 'More') : 'More'}</span>{#if allTabsFolded && activeTab}<span class='tab-count flex-shrink-0'>{activeTab.count}</span>{/if}<ChevronDown class='flex-shrink-0' size='1.6rem' />
+                <span class='tab-more-label' use:cutText>{allTabsFolded ? (activeTab?.label || 'More') : 'More'}</span>{#if allTabsFolded && activeTab}<span class='tab-count flex-shrink-0'>{activeTab.count}</span>{/if}<ChevronDown class='flex-shrink-0' size='1.6rem' />
               </button>
             {:else}
               <NestedDropdown direction={allTabsFolded ? 'bottom' : 'left'} panelHeightPadding={1.5} compact alignStart={true} items={moreItems}>
                 <button data-focus-tier='flat' type='button' class='ui-tab control pointer section-tab tab-more-btn' class:active={allTabsFolded} tabindex={moreItems.length ? 0 : -1}>
-                  <span class='tab-more-label'>{allTabsFolded ? (activeTab?.label || 'More') : 'More'}</span>{#if allTabsFolded && activeTab}<span class='tab-count flex-shrink-0'>{activeTab.count}</span>{/if}<ChevronDown class='flex-shrink-0' size='1.6rem' />
+                  <span class='tab-more-label' use:cutText>{allTabsFolded ? (activeTab?.label || 'More') : 'More'}</span>{#if allTabsFolded && activeTab}<span class='tab-count flex-shrink-0'>{activeTab.count}</span>{/if}<ChevronDown class='flex-shrink-0' size='1.6rem' />
                 </button>
               </NestedDropdown>
             {/if}
@@ -2461,7 +2462,7 @@
             </button>
             <button type='button' role='radio' aria-checked={$tvCastBrowseMode} class='ui-seg-btn dest-seg' class:active={$tvCastBrowseMode}
               use:hoverTip={`Play on ${tvTargetName || 'TV'}`} aria-label={tvTargetName || 'Shiru TV'} on:click={() => tvCastBrowseMode.set(true)}>
-              <Tv size='1.6rem' /><span class='dest-label'>{tvTargetName || 'Shiru TV'}</span>
+              <Tv size='1.6rem' /><span class='dest-label' use:cutText>{tvTargetName || 'Shiru TV'}</span>
             </button>
           </div>
         {/if}
@@ -2473,7 +2474,7 @@
             <NestedDropdown direction='left' panelHeightPadding={1.5} compact alignStart={true} items={sourceMenuItems}>
               <button data-focus-tier='flat' type='button' class='ui-btn ui-btn-quiet w-full control text-left pointer position-relative source-picker-btn' aria-label='Choose servers: {sourceTriggerTip}'>
                 <Server size='2.4rem' class='position-absolute z-10 text-muted pl-10 pointer-events-none' style='left: 0;' />
-                <span class='source-picker-label'>{sourceTriggerLabel}</span>
+                <span class='source-picker-label' use:cutText>{sourceTriggerLabel}</span>
                 <ChevronDown class='flex-shrink-0 text-muted' size='1.5rem' />
               </button>
             </NestedDropdown>
@@ -2578,7 +2579,7 @@
       <!-- The extensions' progress card's own look, with only its first line. -->
       <div class='ext-progress-banner d-flex align-items-center mb-10 px-15 py-10 font-size-13 text-light' role='status' aria-live='polite'>
         <Spinner size='1.4rem' class='mr-10 flex-shrink-0' />
-        <span class='text-truncate'>{fetchingBannerText}</span>
+        <span class='text-truncate' use:cutText>{fetchingBannerText}</span>
       </div>
     {/if}
     {#if stillLooking && !$results?.resolved}
@@ -2596,7 +2597,7 @@
         <div class='d-flex align-items-center justify-content-between font-size-13 mb-5'>
           <span class='d-flex align-items-center text-light text-truncate mr-10'>
             <Spinner size='1.4rem' class='mr-10 flex-shrink-0' />
-            <span class='text-truncate'>{stageLabel}</span>
+            <span class='text-truncate' use:cutText>{stageLabel}</span>
           </span>
           <span class='text-muted flex-shrink-0 ext-progress-meta'>
             {#if shownCount > 0}
@@ -2641,7 +2642,7 @@
     {#if privateNote && $results?.resolved && !lookupPrivate?.length}
       <div class='relax-note d-flex align-items-center mb-10 px-15 py-10 font-size-13' use:hoverTip={privateCopies.length > 1 ? privateCopies.map((r) => r.name).filter(Boolean).join('\n') : undefined}>
         <Lock size='1.6rem' class='mr-10 flex-shrink-0' />
-        <span class='text-truncate' title={privateCopies.length === 1 ? (privateCopies[0]?.name || undefined) : undefined} data-tip-overflow={privateCopies.length === 1 ? '' : undefined}>
+        <span class='text-truncate' title={privateCopies.length === 1 ? (privateCopies[0]?.name || undefined) : undefined} data-tip-overflow={privateCopies.length === 1 ? '' : undefined} use:cutText>
           {privateNote}{privateCopies[0]?.name ? `: ${privateCopies[0].name}` : ''}{privateCopies.length > 1 ? ` and ${privateCopies.length - 1} more` : ''}.
         </span>
       </div>
@@ -2791,7 +2792,7 @@
   >
     <div use:dialogBack={() => { mirrorFor = null }}>
       <div class='font-size-18 font-weight-semi-bold dialog-title mb-5'>Direct download</div>
-      <div class='font-size-13 text-muted text-truncate mb-15' title={mirrorFor.title} data-tip-overflow>{mirrorFor.title}</div>
+      <div class='font-size-13 text-muted text-truncate mb-15' title={mirrorFor.title} data-tip-overflow use:cutText>{mirrorFor.title}</div>
       <div class='mirror-warn d-flex align-items-start mb-15 font-size-13'>
         <AlertTriangle size='1.55rem' class='mirror-warn-icon flex-shrink-0' />
         <div class='mw-0'>
@@ -2806,8 +2807,8 @@
           {#each mirrors as m}
             <button data-focus-tier='flat' type='button' class='mirror-item' use:click={() => openExternal(m.url)}>
               <div class='d-flex flex-column mw-0 flex-1'>
-                <span class='font-weight-semi-bold text-white text-truncate'>{m.label}</span>
-                <span class='font-size-12 text-muted text-truncate'>{m.url}</span>
+                <span class='font-weight-semi-bold text-white text-truncate' use:cutText>{m.label}</span>
+                <span class='font-size-12 text-muted text-truncate' use:cutText>{m.url}</span>
               </div>
               <ExternalLink size='1.5rem' class='text-muted flex-shrink-0' />
             </button>
@@ -2866,7 +2867,7 @@
               />
               <label for='group-ep-{item.episode}' class='d-flex align-items-center mw-0 mb-0 pointer flex-grow-1' style='gap: 0.65rem;'>
                 <span class='ui-chip group-ep-badge rs-tabular flex-shrink-0'>Ep {item.episode}</span>
-                <span class='font-size-13 text-white text-truncate' title={item.result?.title || ''} data-tip-overflow>{item.result?.title || `Episode ${item.episode}`}</span>
+                <span class='font-size-13 text-white text-truncate' title={item.result?.title || ''} data-tip-overflow use:cutText>{item.result?.title || `Episode ${item.episode}`}</span>
               </label>
             </div>
             <div class='d-flex align-items-center flex-shrink-0 font-size-12 text-muted pl-10 rs-tabular' style='gap: 0.6rem;'>
@@ -2911,7 +2912,7 @@
           class:active
           on:click={(e) => { moreSheetOpen = false; selectTab(item.id, e) }}
         >
-          <span class='rs-sheet-label'>{item.label}</span>
+          <span class='rs-sheet-label' use:cutText>{item.label}</span>
           <span class='rs-sheet-right'>
             <span class='rs-sheet-count'>{item.count}</span>
             {#if active}<Check size='16' strokeWidth={2.4} />{/if}

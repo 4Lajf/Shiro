@@ -15,6 +15,7 @@
   } from '@/modules/remoteServer/tvCast.js'
   import { qrSvgDataUri } from '@/modules/remoteServer/qr.js'
   import DialogShell from '@/components/DialogShell.svelte'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   let shellEl = null
   let previousFocus = null
@@ -193,7 +194,7 @@
               {mode === 'subtitle' ? 'Send subtitles from phone or PC' : 'Send files or text from phone or PC'}
             </h3>
             {#if episodeLabel}
-              <p class='tvdrop-sub'>{episodeLabel}</p>
+              <p class='tvdrop-sub' use:cutText>{episodeLabel}</p>
             {/if}
           </div>
         </div>

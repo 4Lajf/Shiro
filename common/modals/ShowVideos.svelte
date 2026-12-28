@@ -11,6 +11,7 @@
   import { youTubeEmbedOrigin, youTubeFallback } from '@/modules/lib/youtube.js'
   import { modal, registerBackOverlay } from '@/modules/navigation.js'
   import { showVideoExtras, videoSourcesFor } from '@/modules/anime/showVideoExtras.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   // The info page's one video area: AniList's trailer, MyAnimeList's trailers, AnimeThemes openings & endings,
   // and the related music entries' videos, with a clean grouped 2-line switcher between them.
@@ -206,7 +207,7 @@
 <SoftModal class='pointer-events-none w-full scrollbar-none align-items-center mb-30' css={`top-0 left-0 position-fixed`} bind:showModal={$modal[modal.TRAILER]} shouldRender={true} {close} id={modal.TRAILER}>
   <div class='video-modal-frame pointer-events-auto w-full wm-calc overflow-hidden'>
   <div class='video-modal-head d-flex align-items-center w-full py-5'>
-    <span class='title ml-20 font-weight-bold text-white mr-10 font-scale-18 flex-shrink-1'>{anilistClient.title(staticMedia)}</span>
+    <span class='title ml-20 font-weight-bold text-white mr-10 font-scale-18 flex-shrink-1' use:cutText>{anilistClient.title(staticMedia)}</span>
     {#if sources.length > 1}
       <div class='d-flex align-items-center ml-auto mr-5 mw-0 video-select-wrap'>
         <button
@@ -219,10 +220,10 @@
         >
           {#if current?.source === 'animethemes'}
             <span class='trigger-tag flex-shrink-0'>{current.tag || current.label}</span>
-            <span class='trigger-label text-truncate mw-0'>{current.songTitle || current.tag || current.label}</span>
+            <span class='trigger-label text-truncate mw-0' use:cutText>{current.songTitle || current.tag || current.label}</span>
           {:else}
             <Play size='1.25rem' fill='currentColor' class='trigger-play flex-shrink-0' />
-            <span class='trigger-label text-truncate mw-0'>{current?.label || 'Video'}</span>
+            <span class='trigger-label text-truncate mw-0' use:cutText>{current?.label || 'Video'}</span>
           {/if}
           <ChevronDown size='1.45rem' class='trigger-chev flex-shrink-0' />
         </button>
@@ -316,9 +317,9 @@
               </span>
             {/if}
             <span class='vm-copy mw-0'>
-              <span class='vm-title text-truncate' class:text-spoiler={rowLocked && rowSpoiler && hasSpoiler}>{item.title}</span>
+              <span class='vm-title text-truncate' class:text-spoiler={rowLocked && rowSpoiler && hasSpoiler} use:cutText>{item.title}</span>
               {#if item.meta}
-                <span class='vm-sub text-truncate' class:text-spoiler={rowLocked && rowSpoiler && hasSpoiler}>{item.meta}</span>
+                <span class='vm-sub text-truncate' class:text-spoiler={rowLocked && rowSpoiler && hasSpoiler} use:cutText>{item.meta}</span>
               {/if}
             </span>
             <span class='vm-right flex-shrink-0'>
@@ -367,9 +368,9 @@
               </span>
             {/if}
             <span class='vm-copy mw-0'>
-              <span class='vm-title text-truncate' class:text-spoiler={rowLocked && rowSpoiler && hasSpoiler}>{item.title}</span>
+              <span class='vm-title text-truncate' class:text-spoiler={rowLocked && rowSpoiler && hasSpoiler} use:cutText>{item.title}</span>
               {#if item.meta}
-                <span class='vm-sub text-truncate' class:text-spoiler={rowLocked && rowSpoiler && hasSpoiler}>{item.meta}</span>
+                <span class='vm-sub text-truncate' class:text-spoiler={rowLocked && rowSpoiler && hasSpoiler} use:cutText>{item.meta}</span>
               {/if}
             </span>
             <span class='vm-right flex-shrink-0'>

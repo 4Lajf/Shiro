@@ -1,6 +1,7 @@
 <script>
   import { onDestroy } from 'svelte'
   import { ChevronDown, Trash2 } from 'lucide-svelte'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** @type {string} */
   export let id = ''
@@ -146,10 +147,10 @@
       {#each options as opt (`${opt.value}:${opt.custom ? 'c' : 'b'}`)}
         <div class="sp-combo-item">
           <button type="button" data-focus-tier="row" class="sp-combo-pick text-truncate" on:click={() => select(opt)}>
-            {opt.label}
+            <span class="d-block text-truncate" use:cutText>{opt.label}
             {#if !opt.custom && opt.label !== opt.value}
               <span class="text-muted font-size-11 ml-5">default</span>
-            {/if}
+            {/if}</span>
           </button>
           {#if opt.custom}
             <button

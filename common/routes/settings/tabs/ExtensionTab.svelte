@@ -63,6 +63,7 @@
   import { privateField } from '@/modules/privateField.js'
   import { localIndexStatus, localIndexProgress, openExtensionSetup, retryLocalIndexDownload, usesPairedIndex } from '@/modules/extensions/localIndex.js'
   import { updatingExtensionCount } from '@/modules/extensions/extensionQuestions.js'
+  import { cutText } from '@/modules/lib/cutText.js'
   export let settings
   export let simple = false
 
@@ -603,7 +604,7 @@
             aria-label={`Copy ${shownApart(sourceCopyValue(sourcePath), installedSources.map(sourceCopyValue))}`}
             use:click={() => copySourcePath(sourcePath)}
           >
-            <span class='overflow-hidden text-truncate'>{shownApart(sourcePath, installedSources).replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
+            <span class='overflow-hidden text-truncate' use:cutText>{shownApart(sourcePath, installedSources).replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
             <span class='source-copy-icon flex-shrink-0' class:copied={copiedSource === sourcePath} aria-hidden='true'>
               {#if copiedSource === sourcePath}
                 <Check size='1.6rem' />
@@ -644,7 +645,7 @@
             aria-label={`Copy ${shownApart(sourceCopyValue(sourceUrl), addedSources.map(sourceCopyValue))}`}
             use:click={() => copySourcePath(sourceUrl)}
           >
-            <span class='overflow-hidden text-truncate'>{shownApart(sourceUrl, addedSources).replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
+            <span class='overflow-hidden text-truncate' use:cutText>{shownApart(sourceUrl, addedSources).replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
             <span class='source-copy-icon flex-shrink-0' class:copied={copiedSource === sourceUrl} aria-hidden='true'>
               {#if copiedSource === sourceUrl}
                 <Check size='1.6rem' />
@@ -693,7 +694,7 @@
                 aria-label={`Copy ${shownApart(sourceCopyValue(source), missingSources.map(sourceCopyValue))}`}
                 use:click={() => copySourcePath(source)}
               >
-                <span class='overflow-hidden text-truncate'>{shownApart(source, missingSources).replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
+                <span class='overflow-hidden text-truncate' use:cutText>{shownApart(source, missingSources).replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
                 <span class='source-copy-icon flex-shrink-0' class:copied={copiedSource === source} aria-hidden='true'>
                   {#if copiedSource === source}
                     <Check size='1.6rem' />

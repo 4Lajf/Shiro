@@ -15,6 +15,7 @@
   import { modal } from '@/modules/navigation.js'
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
   import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** @type {import('@/modules/providers/anilist/al.d.ts').Media} */
   export let data
@@ -125,7 +126,7 @@
     </div>
     <div class='card-body-col'>
       <div class='card-head'>
-        <h5 class='m-0 title' title={titleText} data-tip-overflow>
+        <h5 class='m-0 title' title={titleText} data-tip-overflow use:cutText>
           {#if media.mediaListEntry?.status}
             <span style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle' title={listStatusName(media.mediaListEntry.status)} />
           {/if}{titleText}

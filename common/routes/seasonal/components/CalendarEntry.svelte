@@ -44,6 +44,7 @@
     removeWatchPlan,
     skipSession
   } from '@/modules/seasonal/watchCalendar.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   const dubAiring = animeSchedule.dubAiring
   const subAiring = animeSchedule.subAiring
@@ -312,7 +313,7 @@
       <span class='clock' class:anytime={entry.airsAtMs == null}>{clock}</span>
       {#if epLabel}<span class='ep' class:quiet={quietLabel}>{epLabel}</span>{/if}
     </div>
-    <div class='title' title={entry.title} data-tip-overflow>{entry.title}</div>
+    <div class='title' title={entry.title} data-tip-overflow use:cutText>{entry.title}</div>
     <AnimeNoteBadge media={media} compact bind:present={hasNote} />
     {#if hasStatus}
       <div class='status'>
@@ -321,7 +322,7 @@
         {:else if delayed}
           <span class='chip chip-delayed rounded'>Delayed</span>
         {:else}
-          <div class='soon' title={airsSoon.title || undefined}>{airsSoon.text}</div>
+          <div class='soon' title={airsSoon.title || undefined} use:cutText>{airsSoon.text}</div>
         {/if}
       </div>
     {/if}
@@ -387,8 +388,10 @@
   :global(:root.phone) .cal-entry .clock {
     font-size: 13px;
   }
+  /* Where the time leaves no room, the episode number goes under it instead of being cut. */
   :global(:root.phone) .cal-entry .meta {
     font-size: 12px;
+    flex-wrap: wrap;
   }
   :global(:root.phone) .cal-entry .title {
     font-size: 13px;

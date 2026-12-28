@@ -1,6 +1,7 @@
 <script>
   import { toTS, clamp } from '@/modules/util.js'
   import { createEventDispatcher } from 'svelte'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** @type {HTMLDivElement} */
   let seekbar = null
@@ -216,7 +217,7 @@
   <div class='hover-container position-absolute d-flex justify-content-center align-items-center pointer-events-none text-nowrap' style:--progress='{seek}%' style:--padding={getThumbnail && thumbnail ? '13rem' : '3.6rem'} aria-hidden='true'>
     <div class='tooltip-inner position-absolute d-flex flex-column align-items-center'>
       {#if getChapterTitleAtPosition(seek)}
-        <div class='tooltip-chapter text-truncate'>{getChapterTitleAtPosition(seek)}</div>
+        <div class='tooltip-chapter text-truncate' use:cutText>{getChapterTitleAtPosition(seek)}</div>
       {/if}
       {#if getThumbnail && thumbnail}
         <img class='thumbnail' src={thumbnail} alt='Preview thumbnail'/>

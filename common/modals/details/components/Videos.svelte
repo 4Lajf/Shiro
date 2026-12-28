@@ -11,6 +11,7 @@
   import { resizeObserver } from '@/modules/util.js'
   import { youTubeEmbedOrigin, youTubeFallback } from '@/modules/lib/youtube.js'
   import { showVideoExtras, videoSourcesFor } from '@/modules/anime/showVideoExtras.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** The show's playable videos on its page: one compact 16:9 player with flush rectangular tabs along its top edge
    * to switch between trailers, MAL PVs, embeddable AnimeThemes openings/endings, and YouTube music videos.
@@ -165,7 +166,7 @@
                     <Play size='1.1rem' fill='currentColor' />
                   {/if}
                 </span>
-                <span class='tab-label' title={!tabGuarded && !extraTitle ? source.label : undefined} data-tip-overflow>{source.label}</span>
+                <span class='tab-label' title={!tabGuarded && !extraTitle ? source.label : undefined} data-tip-overflow use:cutText>{source.label}</span>
               </button>
             {/each}
           </div>

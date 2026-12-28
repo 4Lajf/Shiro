@@ -16,6 +16,7 @@
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
   import MediaSourceBadge from '@/components/MediaSourceBadge.svelte'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   // Match PC EpisodeBar: per-episode cells up to 52 episodes, merged on-disk runs beyond that.
   const SEGMENT_MAX = 52
@@ -249,7 +250,7 @@
 
     <div class='m-body'>
       <div class='m-head'>
-        <h3 class='m-title'>{title}</h3>
+        <h3 class='m-title' use:cutText>{title}</h3>
         {#if !selectable && !unlinkedNote}
           <button
             type='button'
@@ -263,7 +264,7 @@
       </div>
 
       {#if unlinkedNote}
-        <div class='m-unlinked'>{unlinkedNote}</div>
+        <div class='m-unlinked' use:cutText>{unlinkedNote}</div>
       {:else}
         <div class='m-meta'>
           {#if formatLabel}<span class='m-meta-item'>{formatLabel}</span>{/if}

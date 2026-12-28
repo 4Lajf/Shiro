@@ -1071,6 +1071,10 @@ You ruled on all 27 on 2026-11-13; each point below ends with the number of your
 
 - **R21 (Always check, never guess):** *"can you actually ggo and see how it was like before and not just fucking guress"* / *"can you permeamently add yo your rules to also ways check and not guess"* (2026-12-20). Always inspect actual source files, git history, and live/computed state before diagnosing or editing — never guess.
 
+### 2026-12-28
+
+- **R13 (cut text moves):** *"scroll each text that goes out of bounds across the entire app but exclude the text for which it doesnt make sense"* (2026-12-28). Built as `use:cutText`; what is left out is listed in [[Design Canvas]] §3.
+
 ---
 
 | ← [[Open Work]] | [[Shiru Wiki\|Wiki Index]] | [[Shiru Wiki]] → |

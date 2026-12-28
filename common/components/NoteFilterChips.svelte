@@ -1,4 +1,5 @@
 <script>
+  import { cutText } from '@/modules/lib/cutText.js'
   // Shared note filter chips (Library & Schedule "My calendar"): renders either a horizontally scrollable bar
   // (desktop/TV) or wrapped mobile sheet chips (`variant === 'sheet'`), using NOTE_HUES borderless tints.
 
@@ -36,7 +37,7 @@
     {/if}
     {#each items as item (item.key)}
       <button type='button' class='m-sheet-chip' class:ui-note-chip={!!item.hue?.hex} class:tinted={!!item.hue?.hex} class:active={activeFilter === `label:${item.key}`} style:--note-hue={item.hue?.hex} aria-pressed={activeFilter === `label:${item.key}`} on:click={() => onSelect(`label:${item.key}`)}>
-        <span class='m-sheet-chip-label'>{item.label}</span>
+        <span class='m-sheet-chip-label' use:cutText>{item.label}</span>
         <span class='m-sheet-chip-count'>{item.count}</span>
       </button>
     {/each}
@@ -55,7 +56,7 @@
     {/if}
     {#each items as item (item.key)}
       <button data-focus-tier='pill' type='button' class='ui-note-chip note-chip tinted' class:on={activeFilter === `label:${item.key}`} style:--note-hue={item.hue?.hex} aria-pressed={activeFilter === `label:${item.key}`} on:click={() => onSelect(`label:${item.key}`)}>
-        <span class='note-chip-label text-truncate'>{item.label}</span><span class='note-chip-count'>{item.count}</span>
+        <span class='note-chip-label text-truncate' use:cutText>{item.label}</span><span class='note-chip-count'>{item.count}</span>
       </button>
     {/each}
     {#if showNoNote}

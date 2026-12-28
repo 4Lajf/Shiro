@@ -16,6 +16,7 @@
   import SelectMenu from '@/components/SelectMenu.svelte'
   // Android's first release has no automatic downloads, and nothing offers them there (owner R322): its own flag, as in Settings.
   import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   const NUMBERING_OPTIONS = [
     { value: '', label: 'Automatic' },
@@ -478,8 +479,8 @@
                 images={[item.coverImage?.medium, item.coverImage?.large, './no_image_cover.jpg']}
               />
               <div class="ov-pick-copy">
-                <div class="ov-pick-title text-truncate">{anilistClient.title(item) || item.title?.userPreferred || `#${item.id}`}</div>
-                <div class="ov-pick-meta text-truncate">
+                <div class="ov-pick-title text-truncate" use:cutText>{anilistClient.title(item) || item.title?.userPreferred || `#${item.id}`}</div>
+                <div class="ov-pick-meta text-truncate" use:cutText>
                   {[item.seasonYear || item.startDate?.year, item.format].filter(Boolean).join(' · ')}{#if hasSaved} · Saved{/if}
                 </div>
               </div>
@@ -503,8 +504,8 @@
                 <img class="ov-row-thumb" src={mediaCover(row.id)} alt="" loading="lazy" />
               {/if}
               <div class="min-w-0 flex-grow-1">
-                <div class="ov-row-title text-truncate">{displayName(row.id)}</div>
-                <div class="ov-row-summary text-muted text-truncate">
+                <div class="ov-row-title text-truncate" use:cutText>{displayName(row.id)}</div>
+                <div class="ov-row-summary text-muted text-truncate" use:cutText>
                   {rowSummary(row)}
                 </div>
               </div>
@@ -527,7 +528,7 @@
               images={[editingMedia.coverImage?.medium, editingMedia.coverImage?.large, './no_image_cover.jpg']}
             />
             <div class="ov-pick-copy">
-              <div class="ov-pick-title text-truncate">{anilistClient.title(editingMedia) || editingMedia.title?.userPreferred}</div>
+              <div class="ov-pick-title text-truncate" use:cutText>{anilistClient.title(editingMedia) || editingMedia.title?.userPreferred}</div>
               <div class="ov-pick-meta">AniList #{editingRealId}</div>
             </div>
           </div>

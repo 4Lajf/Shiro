@@ -41,6 +41,7 @@
   import { availableEpisodes, filesByMedia, torrentInfoForAllMedia, resolveNextPlayEpisode } from '@/modules/library/index.js'
   import { notesVersion, liveNoteOf, parseAnimeNote, getKnownNoteLabels, openNoteEditor, saveAnimeNote } from '@/modules/animeNotes.js'
   import { hasWatchPlan, openWatchPlanEditor } from '@/modules/seasonal/watchCalendarStore.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   /** How many notes used before the menu offers as one press each. */
   const QUICK_NOTES = 2
@@ -721,7 +722,7 @@
               <img src={media.coverImage.medium || media.coverImage.large} alt='' class='phone-sheet-poster' />
             {/if}
             <div class='phone-sheet-meta'>
-              <div class='phone-sheet-title'>{showName()}</div>
+              <div class='phone-sheet-title' use:cutText>{showName()}</div>
               {#if rows?.openEpisode != null}
                 <div class='phone-sheet-sub'>Episode {rows.openEpisode}{airedCount ? ` of ${airedCount}` : ''}</div>
               {:else if airedCount}
@@ -750,7 +751,7 @@
         {/if}
       {:else if SUPPORTS.isTV && media}
         <div class='tv-menu-header' aria-hidden='true'>
-          <div class='tv-menu-title'>{showName()}</div>
+          <div class='tv-menu-title' use:cutText>{showName()}</div>
           {#if menuProgress}
             <div class='mp-bar tv-mp-bar'>
               {#if menuProgress.wRatio > 0}<span class='mp-seg watched' style='width: {menuProgress.wRatio * 100}%'></span>{/if}
@@ -789,7 +790,7 @@
            Download entire anime, then "Find downloads" (disabled "Watch online" placeholder removed per R539). -->
       <button type='button' class='card-menu-item' on:click={streamBest} disabled={grabbing || rows.play.off}>
         <Play size='1.8rem' class='menu-icon' />
-        <span class='menu-item-text'>{rows.play.off && (rows.play.why === 'Completed' || rows.play.why === 'Caught up') ? 'Play next episode' : (rows.openEpisode != null ? `Play episode ${rows.openEpisode}` : 'Play the best one')}</span>
+        <span class='menu-item-text' use:cutText>{rows.play.off && (rows.play.why === 'Completed' || rows.play.why === 'Caught up') ? 'Play next episode' : (rows.openEpisode != null ? `Play episode ${rows.openEpisode}` : 'Play the best one')}</span>
         {#if rows.play.why}<span class='menu-gesture'>{rows.play.why}</span>{:else if !SUPPORTS.isTV && !$phoneLayout && gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
       </button>
       <!-- An Android TV streams and keeps nothing locally (owner rule R528); when a remote server is paired (item 2.51),
@@ -797,19 +798,19 @@
       {#if !SUPPORTS.isTV || $remoteServerCanDownload}
         <button type='button' class='card-menu-item' on:click={downloadBest} disabled={grabbing || rows.download.off}>
           <Download size='1.8rem' class='menu-icon' />
-          <span class='menu-item-text'>{SUPPORTS.isTV ? (rows.downloadEpisode != null ? `Download episode ${rows.downloadEpisode} on ${$remoteServerLabel}` : `Download on ${$remoteServerLabel}`) : (rows.downloadEpisode != null ? `Download episode ${rows.downloadEpisode}` : 'Download the best one')}</span>
+          <span class='menu-item-text' use:cutText>{SUPPORTS.isTV ? (rows.downloadEpisode != null ? `Download episode ${rows.downloadEpisode} on ${$remoteServerLabel}` : `Download on ${$remoteServerLabel}`) : (rows.downloadEpisode != null ? `Download episode ${rows.downloadEpisode}` : 'Download the best one')}</span>
           {#if rows.download.why}<span class='menu-gesture'>{rows.download.why}</span>{:else if !SUPPORTS.isTV && !$phoneLayout && gestures.download}<span class='menu-gesture'>{gestures.download}</span>{/if}
         </button>
         {#if !SUPPORTS.isTV || $remoteServerCanDownload}
           <button type='button' class='card-menu-item' on:click={downloadMissing} disabled={grabbing || rows.missing.off}>
             <Download size='1.8rem' class='menu-icon' />
-            <span class='menu-item-text'>{SUPPORTS.isTV ? `Download missing on ${$remoteServerLabel}` : 'Download missing episodes'}</span>
+            <span class='menu-item-text' use:cutText>{SUPPORTS.isTV ? `Download missing on ${$remoteServerLabel}` : 'Download missing episodes'}</span>
             {#if rows.missing.why}<span class='menu-gesture'>{rows.missing.why}</span>{/if}
           </button>
           {#if airedCount > 1}
             <button type='button' class='card-menu-item' on:click={downloadEntireAnime} disabled={grabbing || isOffline || !airedCount}>
               <Download size='1.8rem' class='menu-icon' />
-              <span class='menu-item-text'>{SUPPORTS.isTV ? `Download entire anime on ${$remoteServerLabel}` : 'Download entire anime'}</span>
+              <span class='menu-item-text' use:cutText>{SUPPORTS.isTV ? `Download entire anime on ${$remoteServerLabel}` : 'Download entire anime'}</span>
               {#if isOffline}<span class='menu-gesture'>Offline</span>{/if}
             </button>
           {/if}
@@ -817,7 +818,7 @@
       {/if}
       <button type='button' class='card-menu-item' on:click={() => search()} disabled={grabbing || rows.find.off}>
         <Search size='1.8rem' class='menu-icon' />
-        <span class='menu-item-text'>{rows.openEpisode != null ? `${SUPPORTS.isTV && !$remoteServerCanDownload ? 'Find releases' : 'Find downloads'} for episode ${rows.openEpisode}` : (SUPPORTS.isTV && !$remoteServerCanDownload ? 'Find releases' : 'Find downloads')}</span>
+        <span class='menu-item-text' use:cutText>{rows.openEpisode != null ? `${SUPPORTS.isTV && !$remoteServerCanDownload ? 'Find releases' : 'Find downloads'} for episode ${rows.openEpisode}` : (SUPPORTS.isTV && !$remoteServerCanDownload ? 'Find releases' : 'Find downloads')}</span>
         {#if rows.find.why}<span class='menu-gesture'>{rows.find.why}</span>{:else if !SUPPORTS.isTV && !$phoneLayout && gestures.search}<span class='menu-gesture'>{gestures.search}</span>{/if}
       </button>
       <div class='menu-sep'></div>
@@ -838,7 +839,7 @@
         {#if !noteNow}
           {#each quickNotes as item (item.key)}
             <button type='button' class='card-menu-item' on:click={() => quickNote(item.label)}>
-              <span class='menu-item-text'>Note: {shortNote(item.label)}</span>
+              <span class='menu-item-text' use:cutText>Note: {shortNote(item.label)}</span>
             </button>
           {/each}
         {/if}
@@ -866,7 +867,7 @@
            open a panel to find out what they are about to clear. -->
       {#if hasLearnedGroup}
         <button type='button' class='card-menu-item' on:click={resetGroupPreference}>
-          <span class='menu-item-text'>Stop preferring {groupPref.group}</span>
+          <span class='menu-item-text' use:cutText>Stop preferring {groupPref.group}</span>
         </button>
       {/if}
       {#if hasShowOverride}

@@ -42,6 +42,7 @@
   import { askConfirm } from '@/modules/confirmDialog.js'
   import { BESIDE_WORDS, besideRole } from '@/modules/seasonal/grab/besideRace.js'
   import { removedMarks, REMOVED_ROW_LINE, rowMarkedRemoved } from '@/modules/seasonal/grab/removedMarks.js'
+  import { cutText } from '@/modules/lib/cutText.js'
 
   export let data
   export let current = false
@@ -558,7 +559,7 @@
         <span class='ep-badge'><Database size='1.3rem' /></span>
       {/if}
     {/if}
-    <span class='row-name'>
+    <span class='row-name' use:cutText>
       {#if resolvedId && $mediaCache[resolvedId]}
         <span class='title-text'>{anilistClient.title($mediaCache[resolvedId])}</span>
         {#if data.name}<span class='file-text'>{AnimeResolver.cleanFileName(data.name)}</span>{/if}
@@ -579,7 +580,7 @@
          And it answers its own click and Enter with that reason, on a PC too (owner 2026-11-13: "Shown on click or press
          everywhere, like the countdown line"): the row around it does not open or close for that click (tipPress.js). -->
     <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
-    <span class='row-stat status' class:tells={!!notShared} title={notShared || undefined} tabindex={notShared ? 0 : undefined} data-tip-own-click={notShared ? '' : undefined}>{statusLabel}</span>
+    <span class='row-stat status' class:tells={!!notShared} title={notShared || undefined} tabindex={notShared ? 0 : undefined} data-tip-own-click={notShared ? '' : undefined} use:cutText>{statusLabel}</span>
     <span class='row-stat speed' class:dash-empty={downLabel === '-'}>{downLabel}</span>
     <span class='row-stat eta' class:dash-empty={etaLabel === '-'}>{etaLabel}</span>
     <!-- Keeps a click or Enter on these buttons from also unfolding the row. -->
@@ -639,7 +640,7 @@
       <ul class='episode-list'>
         {#each episodeRows as row (row.index != null ? `i${row.index}` : `h${row.fileHash}`)}
           <li class='episode-row' class:skipped={!row.wanted}>
-            <span class='episode-name' title={row.name} data-tip-overflow>{epLabel(row)}</span>
+            <span class='episode-name' title={row.name} data-tip-overflow use:cutText>{epLabel(row)}</span>
             <span class='episode-size text-muted'>{row.size ? formatBytes(row.size) : '-'}</span>
             <span class='episode-track'>
               <span class='episode-fill' class:done={row.done} style='width: {Math.round((row.wanted ? row.progress : 0) * 100)}%'></span>
