@@ -240,7 +240,7 @@ function createMover () {
     for (const { target } of entries) {
       const text = texts.get(target)
       if (!text || !watched.has(text)) continue
-      const size = [target.offsetWidth, target.offsetHeight]
+      const size = [text.host.offsetWidth, text.host.offsetHeight]
       if (text.run) {
         if (Math.abs(size[0] - text.size[0]) <= 1 && Math.abs(size[1] - text.size[1]) <= 1) continue
         rest(text)
