@@ -5,6 +5,7 @@
  *    bundle, because nodejs-mobile on Android is compiled `--without-intl` and crashes at parse time.
  * 2. Verifies Android static launcher shortcuts (`main` and `debug`) match the Gradle applicationId
  *    and applicationIdSuffix so shortcuts never silently dead-end on either release or debug APKs.
+ * 3. Has the installed Capacitor read the app's config: in no build may it log what plugins are called with (tokens are among it).
  *
  * Run: node --experimental-default-type=module scripts/android-guards-selftest.mjs
  */
@@ -12,6 +13,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -245,5 +247,19 @@ function scanCommonForLogicalAssign (dir) {
 }
 scanCommonForLogicalAssign(path.join(ROOT, 'common'))
 assert.deepEqual(logicalAssignOffenders, [], `ES2021 logical assignment (??=, ||=, &&=) fails to parse on Android WebView 80-84:\n${logicalAssignOffenders.join('\n')}`)
+
+// What Capacitor makes of the config of each kind of build, by the rule of the version that is installed (CapConfig.java).
+{
+  const capacitorRequire = createRequire(path.join(ROOT, 'capacitor', 'package.json'))
+  const rules = fs.readFileSync(path.join(path.dirname(capacitorRequire.resolve('@capacitor/android/package.json')), 'capacitor/src/main/java/com/getcapacitor/CapConfig.java'), 'utf8')
+  assert.match(rules, /"android\.loggingBehavior"/, 'Capacitor still has this setting')
+  const none = /LOG_BEHAVIOR_NONE = "(\w+)"/.exec(rules)?.[1]
+  assert.match(rules, /case LOG_BEHAVIOR_NONE:\s+loggingEnabled = false;/)
+  for (const env of [{ NODE_ENV: 'development' }, { NODE_ENV: 'development', CAP_BUNDLED: '1' }, { NODE_ENV: 'production' }, { NODE_ENV: 'production', CAP_BUNDLED: '1' }]) {
+    const { NODE_ENV, CAP_BUNDLED, ...rest } = process.env
+    const read = spawnSync(process.execPath, ['-p', "JSON.stringify(require('./capacitor.config.js'))"], { cwd: path.join(ROOT, 'capacitor'), env: { ...rest, ...env }, encoding: 'utf8' })
+    assert.equal(JSON.parse(read.stdout).android.loggingBehavior, none, `plugin calls are logged with ${JSON.stringify(env)}`)
+  }
+}
 
 console.log(`android-guards-selftest: ok (${graphFiles.length} graph files scanned, shortcuts ${releasePkg} / ${debugPkg}, phone isolation & TV/WebView-80 compat guards ok)`)
