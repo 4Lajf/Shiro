@@ -207,8 +207,10 @@
   :global(:root.phone) .week-entry .clock {
     font-size: 13px;
   }
+  /* Where the time leaves no room, the episode number goes under it instead of being cut. */
   :global(:root.phone) .week-entry .meta {
     font-size: 12px;
+    flex-wrap: wrap;
   }
   :global(:root.phone) .week-entry .title {
     font-size: 13px;

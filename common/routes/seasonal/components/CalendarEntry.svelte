@@ -388,8 +388,10 @@
   :global(:root.phone) .cal-entry .clock {
     font-size: 13px;
   }
+  /* Where the time leaves no room, the episode number goes under it instead of being cut. */
   :global(:root.phone) .cal-entry .meta {
     font-size: 12px;
+    flex-wrap: wrap;
   }
   :global(:root.phone) .cal-entry .title {
     font-size: 13px;
