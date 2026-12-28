@@ -80,6 +80,12 @@ ok('ordinary lines are left exactly as they are', () => {
   for (const value of [null, undefined, 42, { access_token: 'x' }]) assert.equal(hideTokens(value), value, 'what is not a text is handed back')
 })
 
+ok('a long run of the same letters in an address takes no time', () => {
+  const from = performance.now()
+  for (const run of ['X', 'Is', 'Ok', 'Ab', 'Abc', 'aB', 'x9', 'Abc1', 'S01E02', '-', 'X-', 'a.', 'X.']) for (const end of ['b', 'bb', '1b', '!', '_9x']) for (const line of [(text) => `https://a.example/${text}`, (text) => `https://${text}.example/x`, (text) => `getaddrinfo ENOTFOUND ${text}`]) hideTokens(line(run.repeat(2000) + end))
+  assert.ok(performance.now() - from < 5000, `${Math.round(performance.now() - from)} ms`)
+})
+
 ok('the hook cleans the texts of one log message and keeps its other parts', () => {
   const error = new Error('boom')
   error.stack = 'Error: boom\n    at run (app.js:1:1)' // not the folder the test runs in: its name can look like a key

@@ -214,8 +214,9 @@ function isShortKey (value) {
   return turns >= (/[a-z]/.test(rest) && /[A-Z]/.test(rest) ? 3 : 4)
 }
 
-// Names in small and large letters: "getURLs", "ReleaseMatcher", "iPhone".
-const CAMEL = /^[a-z]*(?:[A-Z][a-z]{2,}|(?:Is|Of|In|On|By|To|Id|Up|No|Tv|At|Ok|Ep)(?![a-z])|[A-Z]{1,6}(?![a-z]{2})s?)*$/
+// Names in small and large letters: "getURLs", "ReleaseMatcher", "iPhone". Each can be read in one way only (a run of capitals is taken
+// from its start), or a long one would take the app minutes.
+const CAMEL = /^[a-z]*(?:[A-Z][a-z]{2,}|(?:Of|In|On|By|To|Id|Up|No|Tv|At|Ok|Ep)(?![a-z])|(?<![A-Z])[A-Z]+(?![a-z]{2})s?)*$/
 /**
  * Whether a part of an address with 8 signs or more is random: it changes between letters, digits and capitals where no word or number of
  * a release does. For the log only, which loses little by one too many ("dQw4w9WgXcQ"); a backup goes by keysInValue. A key of small
