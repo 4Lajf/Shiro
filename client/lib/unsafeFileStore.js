@@ -75,7 +75,14 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
     }
     super(chunkLength, opts)
     this.torrent = opts.torrent || null
+    if (this.torrent) this.torrent._rawStore = this
     this.addedTo = addedTo || null
+    /** Read-priority I/O gate: caps concurrent disk writes so libuv's 4-thread pool never starves player reads. */
+    this._activeReads = 0
+    this._activeWrites = 0
+    this._pendingWrites = []
+    this._maxConcurrentWrites = Number(opts.maxConcurrentWrites) > 0 ? Number(opts.maxConcurrentWrites) : 2
+    this._ioListeners = new Set()
     /** @type {Error | null} Set when a file's place turned out wrong at its first write: nothing more is written. */
     this.stopped = null
     /** The release's files as it lists them (the paths in a folder of its own are worked out from these). */
@@ -139,19 +146,55 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
   }
 
   /**
+   * Subscribe to store read/write queue transitions (used by `streamPacing.js`).
+   * @param {(ev: { kind: string, ms?: number, activeReads: number, activeWrites: number, pendingWrites: number }) => void} listener
+   * @returns {() => void}
+   */
+  onIoState (listener) {
+    if (typeof listener !== 'function') return () => {}
+    this._ioListeners.add(listener)
+    return () => { this._ioListeners.delete(listener) }
+  }
+
+  _emitIoState (kind, ms) {
+    if (!this._ioListeners.size) return
+    const ev = { kind, ...(ms !== undefined ? { ms } : {}), activeReads: this._activeReads, activeWrites: this._activeWrites, pendingWrites: this._pendingWrites.length }
+    for (const fn of this._ioListeners) {
+      try { fn(ev) } catch {}
+    }
+  }
+
+  /**
    * Read a piece. The engine takes any failed read for a damaged piece and fetches it again, so a file that another program holds for a
    * moment is waited for. One held for longer is said to be (`_filesHeld`), and is asked for once a piece from then on.
    */
   get (index, opts, cb) {
     if (typeof opts === 'function') return this.get(index, null, opts)
+    this._activeReads++
+    const startedAt = performance.now()
+    let finished = false
+    const releaseRead = () => {
+      if (finished) return
+      finished = true
+      if (this._activeReads > 0) this._activeReads--
+      this._emitIoState('readDone', performance.now() - startedAt)
+      this._drainWrites()
+    }
     super.get(index, opts, (err, buf) => {
       if (!err) this.heldSince = 0
-      if (!isBusy(err) || this.closed) return cb(err, buf)
+      if (!isBusy(err) || this.closed) {
+        releaseRead()
+        return cb(err, buf)
+      }
       // The library opens a file once, and after a failure answers "Not opened" for good.
       for (const { file } of this.chunkMap[index] || []) file.open((_, opened) => { if (opened && !opened.opened && !opened._queued?.length) opened._needsOpen = true })
       this.heldSince ||= Date.now()
-      if (Date.now() - this.heldSince < HELD_MAX_MS) return void setTimeout(() => this.get(index, opts, cb), HELD_RETRY_MS)
+      if (Date.now() - this.heldSince < HELD_MAX_MS) {
+        releaseRead()
+        return void setTimeout(() => this.get(index, opts, cb), HELD_RETRY_MS)
+      }
       if (this.torrent) this.torrent._filesHeld = true
+      releaseRead()
       cb(err)
     })
   }
@@ -295,7 +338,51 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
 
   write (index, buf, cb) {
     if (typeof cb !== 'function') cb = () => {}
+    if (this.closed) return queueMicrotask(() => cb(new Error('Storage is closed')))
+    if (this._activeReads > 0 || this._activeWrites >= this._maxConcurrentWrites) {
+      this._pendingWrites.push({ index, buf, cb })
+      this._emitIoState('writeQueued')
+      return
+    }
+    this._dispatchWrite(index, buf, cb)
+  }
+
+  _drainWrites () {
+    while (!this.closed && this._activeReads === 0 && this._activeWrites < this._maxConcurrentWrites && this._pendingWrites.length > 0) {
+      const next = this._pendingWrites.shift()
+      this._dispatchWrite(next.index, next.buf, next.cb)
+    }
+  }
+
+  _flushClosedWrites () {
+    if (!this._pendingWrites.length) return
+    const queued = this._pendingWrites.splice(0)
+    const err = new Error('Storage is closed')
+    for (const item of queued) queueMicrotask(() => item.cb(err))
+  }
+
+  close (cb) {
+    this._flushClosedWrites()
+    return super.close(cb)
+  }
+
+  destroy (cb) {
+    this._flushClosedWrites()
+    return super.destroy(cb)
+  }
+
+  _dispatchWrite (index, buf, cb) {
+    this._activeWrites++
+    let released = false
+    const releaseWrite = () => {
+      if (released) return
+      released = true
+      if (this._activeWrites > 0) this._activeWrites--
+      this._emitIoState('writeDone')
+      this._drainWrites()
+    }
     const safeCb = (err) => {
+      releaseWrite()
       // Mid-download disk full: do NOT pass ENOSPC/EDQUOT to WebTorrent's store.put callback (which immediately calls
       // `torrent._destroy(err)`, wiping the download from UI and dropping its bitfield). Instead mark the piece
       // unverified and emit `noSpace` so TorrentClient cleanly pauses the torrent with `_noSpace = true`.

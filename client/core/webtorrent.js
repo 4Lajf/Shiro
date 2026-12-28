@@ -11,6 +11,7 @@ import { withoutRetiredTrackers } from '@/modules/retiredTrackers.js'
 import { dangerousTorrentFileIndexes, findDangerousTorrentFiles, formatDangerousFilesMessage, formatSkippedDangerousFilesMessage } from '@/modules/torrentSafety.js'
 import UnsafeFileGuardStore from '@client/lib/unsafeFileStore.js'
 import { openStreamServer, streamAddress, STREAM_HOST } from '@client/lib/streamServer.js'
+import { StreamPacer, paceTorrentUpdates } from '@client/lib/streamPacing.js'
 import { LocalDiskFile, LocalFileServer, RemoteHttpFile, VirtualDirectFile, findSiblingSubtitles } from '@client/lib/localFileServer.js'
 import { TorBoxClient, torboxWritePlaces } from '@client/lib/torbox.js'
 import TorboxKept, { removeKeptFiles } from '@client/lib/torboxKept.js'
@@ -557,9 +558,11 @@ export default class TorrentClient extends WebTorrent {
     this.intervals.add(spaceInterval)
     spaceInterval.unref?.()
 
+    this.streamPacer = serverMode === 'node' ? new StreamPacer(this, { userLimit: settings.downloadLimit }) : null
     const createServer = controller => {
       // On this computer only (127.0.0.1), for the app's own page and outside players: client/lib/streamServer.js (security audit 2026-11-11).
       this.server = openStreamServer(this, controller, serverMode)
+      if (serverMode === 'node') this.streamPacer?.attachServer(this.server)
     }
     if (controller) controller.then(createServer)
     else createServer()
@@ -974,6 +977,8 @@ export default class TorrentClient extends WebTorrent {
         : [...new Set([...own, ...fromSettings])], Date.now(), { keep: fromSettings }) // a host in the viewer's own list is never taken out
     })
     const torrent = await added
+    paceTorrentUpdates(torrent)
+    this.streamPacer?.watchTorrent(torrent)
     this.turnPeersAwayQuietly(torrent)
     torrent.current = current
     torrent.staging = !current
@@ -1977,7 +1982,8 @@ export default class TorrentClient extends WebTorrent {
       case 'updateSettings': {
         this.settings = { ...data.data }
         this.torbox?.setApiKey(this.settings.torboxApiKey || '')
-        this.throttleDownload(this.settings.downloadLimit)
+        if (this.streamPacer) this.streamPacer.setUserLimit(this.settings.downloadLimit)
+        else this.throttleDownload(this.settings.downloadLimit)
         this.throttleUpload(this.settings.uploadLimit)
         this.player = this._resolveAllowedPlayer(this.settings.playerPath)
         const defaultDir = (SUPPORTS.isAndroid ? this.TMPDIR : TMP) || ''
@@ -2898,6 +2904,7 @@ export default class TorrentClient extends WebTorrent {
       return
     }
     this._destroying = true
+    this.streamPacer?.destroy()
     clearTimeout(this._reportTimer)
     clearTimeout(this._awayTimer)
     if (this._onTorrentPort) {
