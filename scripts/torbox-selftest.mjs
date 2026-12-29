@@ -919,4 +919,105 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
   assert.match(drawerSrc, /resumablePausedStaging\s*=.*!t\.torbox/, 'Resume all must exclude TorBox staging rows')
 }
 
+// 9. TorBox restart disk confirmation (torboxKept proven entries + DiskProof.asked) and hashless magnet arrive/untrackOne race
+{
+  const { register } = await import('node:module')
+  register(new URL('./torrent-worker-node-hook.mjs', import.meta.url))
+  const { default: TorboxKept } = await import('../client/lib/torboxKept.js')
+  const { default: DiskProof } = await import('../client/lib/diskProof.js')
+  const { default: TorrentClient } = await import('../client/core/webtorrent.js')
+  const { statSync } = await import('node:fs')
+  const dir = mkdtempSync(join(tmpdir(), 'shiru-torbox-diskproof-'))
+  try {
+    const dlDir = join(dir, 'downloads')
+    const dataDir = join(dir, 'data')
+    mkdirSync(join(dlDir, 'Show'), { recursive: true })
+    mkdirSync(dataDir, { recursive: true })
+    const epFile = join(dlDir, 'Show', 'Ep01.mkv')
+    writeFileSync(epFile, Buffer.alloc(4096, 0x42))
+    const st = statSync(epFile)
+    const hash = 'c'.repeat(40)
+
+    const kept1 = new TorboxKept({ downloadRoots: () => [dlDir] }, dataDir)
+    await kept1.add(
+      hash,
+      { name: 'Show', magnetURI: `magnet:?xt=urn:btih:${hash}`, addedAt: Date.now() },
+      [{ folder: dlDir, path: 'Show/Ep01.mkv', length: st.size }],
+      () => true,
+      [{ targetMediaId: 12345, targetEpisode: 1, fileIndex: 0, filePath: 'Show/Ep01.mkv', fileHash: 'fh1', folder: dlDir, length: st.size, mtimeMs: st.mtimeMs }]
+    )
+    await kept1.settled()
+    kept1.close()
+
+    // Simulate a fresh restart: new TorboxKept reading torbox.json + DiskProof.asked()
+    const kept2 = new TorboxKept({ downloadRoots: () => [dlDir] }, dataDir)
+    const dispatched = []
+    const fakeClient = {
+      destroyed: false,
+      seasonalProofSessionId: 'sess-1',
+      torrents: [],
+      torrentCache: { get: async () => null },
+      torboxKept: kept2,
+      dispatch: (type, data) => dispatched.push({ type, data })
+    }
+    const proof = new DiskProof(fakeClient, {
+      intents: () => [],
+      cachedIntents: () => [],
+      token: (v) => String(v || '').trim()
+    })
+    await proof.asked({ hash, targetMediaId: 12345, targetEpisode: 1, seasonalProofSessionId: 'sess-1', seasonalProofRunId: 'run-1' })
+    const mapEvt = dispatched.find((e) => e.type === 'seasonalFileMappings')
+    const proofEvt = dispatched.find((e) => e.type === 'seasonalDiskProof')
+    assert.ok(mapEvt && mapEvt.data.mappings.length === 1 && mapEvt.data.mappings[0].filePath === 'Show/Ep01.mkv', 'TorBox restart emits seasonalFileMappings')
+    assert.equal(proofEvt?.data?.proven, true, 'TorBox episode confirmed on disk after restart')
+
+    // Fail closed if file is modified or deleted
+    dispatched.length = 0
+    writeFileSync(epFile, Buffer.alloc(128, 0x00))
+    await proof.asked({ hash, targetMediaId: 12345, targetEpisode: 1, seasonalProofSessionId: 'sess-1', seasonalProofRunId: 'run-2' })
+    assert.equal(dispatched.find((e) => e.type === 'seasonalDiskProof')?.data?.proven, false, 'modified TorBox file fails closed')
+    kept2.close()
+
+    // Hashless arrive() vs untrackOne() race + early-exit cleanup
+    let finishRemoval
+    const fakeEngine = {
+      _arrivals: new Set(),
+      _removals: new Map(),
+      _removedAt: new Map(),
+      _arrivalSeq: 0,
+      _untrackOne: () => new Promise((resolve) => { finishRemoval = resolve }),
+      arrive: TorrentClient.prototype.arrive,
+      untrackOne: TorrentClient.prototype.untrackOne
+    }
+    // Case A: removal already under way, then hashless arrival resolves to same hash -> waits for removal, then proceeds
+    const remA = fakeEngine.untrackOne(hash, false)
+    const arrA = fakeEngine.arrive('')
+    let aDone = false
+    const aPromise = arrA(hash).then((ok) => { aDone = true; return ok })
+    await new Promise((r) => setTimeout(r, 15))
+    assert.equal(aDone, false, 'hashless arrival waits for earlier in-flight removal of same hash')
+    finishRemoval()
+    await remA
+    assert.equal(await aPromise, true, 'hashless arrival proceeds once earlier removal completes')
+    assert.equal(fakeEngine._arrivals.size, 0)
+
+    // Case B: hashless arrival starts BEFORE untrackOne(hash) -> must be marked removed when hash resolves
+    const arrB = fakeEngine.arrive('')
+    const remB = fakeEngine.untrackOne(hash, false)
+    finishRemoval()
+    await remB
+    assert.equal(await arrB(hash), false, 'hashless arrival removed mid-flight must not add release')
+    assert.equal(fakeEngine._arrivals.size, 0)
+    assert.equal(fakeEngine._removedAt.size, 0)
+
+    // Case C: early-ending request cleans up immediately via done()
+    const arrC = fakeEngine.arrive('')
+    assert.equal(fakeEngine._arrivals.size, 1)
+    arrC.done()
+    assert.equal(fakeEngine._arrivals.size, 0, 'early-ending request never leaks in _arrivals')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 console.log('torbox selftest: ok')

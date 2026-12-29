@@ -18,6 +18,7 @@ export const POSSIBLY_INACCURATE_BADGE = Object.freeze({
   shared_relation_alias: 'Related show',
   // `listingRefusal` (pick.js): an adult tracker's row for a non-adult show that nothing proves, and an NZB nothing can read.
   adult_tracker_unproven: 'Show not confirmed',
+  name_unconfirmed: 'Show not confirmed',
   unread_delivery_unverified: 'Episode not confirmed',
   wrong_episode: 'Different episode',
   wrong_season: 'Different season',

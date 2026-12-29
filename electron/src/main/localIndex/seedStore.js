@@ -517,9 +517,9 @@ export function createStreamingBlockPacker (blocksPath, indexPath, { onProgress 
     const idM = /"anilistId":(\d+)/.exec(head)
     const epM = /"episode":(\d+)/.exec(head)
     if (!idM || !epM) return
-    // Skip records with no release rows AND no ranked picks (openSeedStore returns null for them anyway).
+    // Skip records with no release rows, no ranked picks, AND no possible rows (openSeedStore returns null for them anyway).
     const emptyRows = head.includes('"rows":[]')
-    if (emptyRows && !lineBuf.includes('"ranked":[{')) return
+    if (emptyRows && !lineBuf.includes('"ranked":[{') && !lineBuf.includes('"possible":[{')) return
     const key = `${idM[1]}:${epM[1]}`
     const copy = Buffer.from(lineBuf)
     pendingRecords.push({ key, buf: copy })
@@ -1109,6 +1109,12 @@ function seedRowToRankRow (row, idx, winnerHash, trackers = []) {
     ? row.labels
     : buildSeedLabels({ isWinner, isSeadex, isSeadexBest, remake, rawDisc })
 
+  const possibleReason = typeof row?.possibleReason === 'string' && row.possibleReason.trim()
+    ? row.possibleReason.trim()
+    : (typeof row?.reason === 'string' && row.reason.trim() ? row.reason.trim() : null)
+  const effectiveWinner = !possibleReason && isWinner
+  const effectiveLabels = possibleReason ? labels.filter((l) => l.text !== 'Best') : labels
+
   return {
     key,
     copyKey: null,
@@ -1127,12 +1133,12 @@ function seedRowToRankRow (row, idx, winnerHash, trackers = []) {
     uploaded,
     group,
     groupName: group,
-    type: isWinner && !isSeadex ? 'best' : 'alt',
-    cardType,
-    crown: isSeadexBest ? 'curatedBest' : (isWinner && !isSeadex ? 'best' : null),
+    type: effectiveWinner && !isSeadex ? 'best' : 'alt',
+    cardType: possibleReason ? 'default' : cardType,
+    crown: possibleReason ? null : (isSeadexBest ? 'curatedBest' : (effectiveWinner && !isSeadex ? 'best' : null)),
     ladderSection: row?.ladderSection || null,
     sectionLabel: null,
-    labels,
+    labels: effectiveLabels,
     terms,
     packSize,
     seedTier: kind === 'nzb' ? null : seedTierFor(seeders),
@@ -1144,7 +1150,7 @@ function seedRowToRankRow (row, idx, winnerHash, trackers = []) {
     trustedBy: isSeadex ? 'seadex' : (row?.trusted === true || row?.nyaaTrusted === true ? 'uploader' : null),
     remake,
     rawDisc,
-    possibleReason: null,
+    possibleReason,
     language: null,
     adult: false,
     _seedResolution: resolutionStr
@@ -1296,7 +1302,11 @@ export function openSeedStore (seedDir) {
     if (!rec) return null
     const baseRows = Array.isArray(rec.rows) ? rec.rows : []
     const pickRanked = Array.isArray(rec.answer?.pick?.ranked) ? rec.answer.pick.ranked : []
-    if (!baseRows.length && !pickRanked.length) return null
+    const basePossible = [
+      ...(Array.isArray(rec.possible) ? rec.possible : []),
+      ...(Array.isArray(rec.answer?.pick?.possible) ? rec.answer.pick.possible : [])
+    ]
+    if (!baseRows.length && !pickRanked.length && !basePossible.length) return null
 
     const byHash = new Map()
     const merged = []
@@ -1377,11 +1387,27 @@ export function openSeedStore (seedDir) {
       if (!r.seadexBest) r.crown = null
       r.labels = r.labels.filter((l) => l.text !== 'Best')
     }
+    const possibleSeen = new Set()
+    const possibleMapped = []
+    for (const r of basePossible) {
+      if (!r) continue
+      const h = String(r.btih || r.hash || '').toLowerCase()
+      if (HEX40.test(h)) {
+        if (byHash.has(h) || possibleSeen.has(h)) continue
+        possibleSeen.add(h)
+      }
+      const reason = typeof r.possibleReason === 'string' && r.possibleReason.trim()
+        ? r.possibleReason.trim()
+        : (typeof r.reason === 'string' && r.reason.trim() ? r.reason.trim() : 'name_unconfirmed')
+      possibleMapped.push(seedRowToRankRow({ ...r, possibleReason: reason }, merged.length + possibleMapped.length, '', trackers))
+    }
+
     const stripInternal = (r) => { const { _seedResolution, ...clean } = r; return clean }
     const cleanRecommended = allRecommended.map(stripInternal)
     const cleanUnseeded = unseeded.map(stripInternal)
     const cleanUsenet = usenet.map(stripInternal)
-    const cleanRaw = mapped.map(stripInternal)
+    const cleanPossible = possibleMapped.map(stripInternal)
+    const cleanRaw = [...mapped, ...possibleMapped].map(stripInternal)
     const autoplayRow = cleanRecommended[0] || cleanUnseeded[0] || null
 
     return {
@@ -1395,7 +1421,7 @@ export function openSeedStore (seedDir) {
         usenet: cleanUsenet,
         private: [],
         foreign: [],
-        possible: [],
+        possible: cleanPossible,
         unseeded: cleanUnseeded,
         raw: cleanRaw
       },

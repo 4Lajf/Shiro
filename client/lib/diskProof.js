@@ -290,6 +290,35 @@ export default class DiskProof {
   }
 
   /**
+   * Confirm a TorBox-downloaded episode on disk after a restart: TorBox releases have no torrent piece hashes, so we verify
+   * the plain file recorded in private `torbox.json` still exists with its exact byte length and unchanged mtime.
+   */
+  async proveTorbox (hash, target, binding) {
+    const client = this.client
+    if (!client.torboxKept?.provenFor) return false
+    const entry = await client.torboxKept.provenFor(hash, target)
+    if (!entry) return false
+    const hit = await resolveExistingDiskFile(entry.folder, entry.filePath)
+    if (!hit || hit.stats.size !== entry.length) return false
+    if (Number.isFinite(entry.mtimeMs) && Math.abs(hit.stats.mtimeMs - entry.mtimeMs) > 1000) return false
+    if (!client.destroyed) {
+      client.dispatch('seasonalFileMappings', {
+        infoHash: hash,
+        proofSessionId: binding.sessionId,
+        proofRunId: binding.runId,
+        mappings: [{
+          targetMediaId: entry.targetMediaId,
+          targetEpisode: entry.targetEpisode,
+          fileIndex: entry.fileIndex,
+          fileHash: String(entry.fileHash || ''),
+          filePath: entry.filePath
+        }]
+      })
+    }
+    return true
+  }
+
+  /**
    * The app asks whether one downloaded episode's file is on disk as its release says. Always answered (`seasonalDiskProof`),
    * after the proof itself (`seasonalFileMappings`) when there is one.
    * @param {{ hash?: string, targetMediaId?: number, targetEpisode?: number, seasonalProofSessionId?: string, seasonalProofRunId?: string }} data
@@ -305,6 +334,7 @@ export default class DiskProof {
         const torrent = await this.loaded(hash)
         const fromTorrent = torrent ? await this.proveLoaded(torrent, target, binding) : 'unbound'
         proven = fromTorrent === 'unbound' ? await this.proveSaved(hash, target, binding) : fromTorrent
+        if (!proven) proven = await this.proveTorbox(hash, target, binding)
       }
     } catch (error) {
       debug('confirming a downloaded episode from the disk failed', error)

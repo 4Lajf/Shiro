@@ -3118,4 +3118,51 @@ await check('scrubLocalIndexError strips private URLs and waitForSeed callers ne
   }
 })
 
+await check('seed snapshot possible rows (reason: name_unconfirmed) surface in sections.possible and never as autoplay', async () => {
+  const { openSeedStore, importSeed } = await import('./seedStore.js')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-seed-possible-'))
+  try {
+    const possibleHash = 'd'.repeat(40)
+    const seedBuf = makeSeedTarZst([
+      {
+        anilistId: 77701,
+        episode: 3,
+        at: '2026-12-29T12:00:00.000Z',
+        rows: [],
+        possible: [
+          {
+            btih: possibleHash,
+            name: '[Group] Ambiguous Title - 03 (1080p).mkv',
+            group: 'Group',
+            seeders: 18,
+            size: 900_000_000,
+            reason: 'name_unconfirmed'
+          }
+        ]
+      }
+    ])
+    await importSeed({
+      seedUrl: 'http://127.0.0.1:1/seed.tar.zst',
+      seedDir: path.join(tmp, 'store'),
+      fetchImpl: async () => new Response(seedBuf, { status: 200, headers: { 'content-length': String(seedBuf.length) } })
+    })
+    const store = openSeedStore(path.join(tmp, 'store'))
+    try {
+      const payload = store.getRankPayload(77701, 3)
+      assert.ok(payload, 'possible-only seed record must return a payload')
+      assert.equal(payload.sections.recommended.length, 0)
+      assert.equal(payload.sections.possible.length, 1)
+      assert.equal(payload.sections.possible[0].hash, possibleHash)
+      assert.equal(payload.sections.possible[0].possibleReason, 'name_unconfirmed')
+      assert.equal(payload.sections.possible[0].crown, null)
+      assert.equal(payload.sections.possible[0].labels.some((l) => l.text === 'Best'), false)
+      assert.equal(payload.autoplay, null, 'possible-only releases must never autoplay')
+    } finally {
+      store.close()
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
 console.log(`localIndex.selftest: ${passed}/${passed} passed`)

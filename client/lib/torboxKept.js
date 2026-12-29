@@ -130,7 +130,14 @@ export default class TorboxKept {
       }
     }
     const { list } = at
-    for (const [hash, one] of Object.entries(saved.releases)) list.releases[hash] = { ...one, ...list.releases[hash], files: joined(one.files, list.releases[hash]?.files) }
+    for (const [hash, one] of Object.entries(saved.releases)) {
+      list.releases[hash] = {
+        ...one,
+        ...list.releases[hash],
+        files: joined(one.files, list.releases[hash]?.files),
+        ...(one.proven?.length || list.releases[hash]?.proven?.length ? { proven: joinedProven(one.proven, list.releases[hash]?.proven) } : {})
+      }
+    }
     for (const [hash, one] of Object.entries(saved.asked)) {
       const { requests = [] } = list.asked[hash] || {}
       list.asked[hash] = { ...one, ...list.asked[hash], requests: [...without(one.requests, requests), ...requests] }
@@ -198,13 +205,26 @@ export default class TorboxKept {
    * More of a release is on disk.
    * @param {string} hash @param {About} about @param {KeptFile[]} files
    * @param {() => boolean} isWanted asked when it is its turn: it may have been removed meanwhile
+   * @param {Array<any>} [proven] seasonal episode file proofs confirmed when TorBox wrote them
    */
-  add (hash, about, files, isWanted) {
+  add (hash, about, files, isWanted, proven = []) {
     return this.inTurn((list) => {
       if (!isWanted()) return
-      const all = joined(list.releases[hash]?.files, files)
-      if (all.length) list.releases[hash] = { ...about, files: all }
+      const existing = list.releases[hash]
+      const all = joined(existing?.files, files)
+      const allProven = joinedProven(existing?.proven, proven)
+      if (all.length) list.releases[hash] = { ...about, files: all, ...(allProven.length ? { proven: allProven } : {}) }
     }, true)
+  }
+
+  /** Recorded seasonal episode proof for a TorBox release, or null when none was kept for that target. @param {string} hash @param {{ targetMediaId: number, targetEpisode: number }} target */
+  provenFor (hash, target) {
+    const key = String(hash || '').toLowerCase()
+    return this.inTurn((list) => {
+      const entries = list.releases[key]?.proven
+      if (!Array.isArray(entries)) return null
+      return entries.find((entry) => entry.targetMediaId === target.targetMediaId && entry.targetEpisode === target.targetEpisode) || null
+    })
   }
 
   /**
@@ -307,8 +327,16 @@ function readable (said) {
   const entries = (of, part, isOne) => Object.fromEntries(Object.entries(isObject(of) ? of : {})
     .map(([hash, one]) => [hash, isObject(one) && Array.isArray(one[part]) ? { ...one, [part]: one[part].filter(isOne) } : null])
     .filter(([, one]) => one?.[part].length))
+  const isProven = (entry) => isObject(entry) && Number.isSafeInteger(entry.targetMediaId) && Number.isFinite(Number(entry.targetEpisode)) && Number.isSafeInteger(entry.fileIndex) && typeof entry.filePath === 'string' && typeof entry.folder === 'string' && Number(entry.length) > 0
   const releases = entries(said?.releases, 'files', isFile)
-  for (const one of Object.values(releases)) if (one.all && !(Array.isArray(one.all) && one.all.every((file) => typeof file?.path === 'string'))) delete one.all
+  for (const one of Object.values(releases)) {
+    if (one.all && !(Array.isArray(one.all) && one.all.every((file) => typeof file?.path === 'string'))) delete one.all
+    if (one.proven) {
+      const valid = Array.isArray(one.proven) ? one.proven.filter(isProven) : []
+      if (valid.length) one.proven = valid
+      else delete one.proven
+    }
+  }
   return {
     releases,
     asked: entries(said?.asked, 'requests', (one) => isObject(one) && typeof one.magnet === 'string'),
@@ -321,6 +349,9 @@ const placeOf = (file) => String(diskPath(file.folder, file.path)).toLowerCase()
 
 /** Files of two lists, each place once. @param {KeptFile[]} [files] @param {KeptFile[]} [newer] */
 const joined = (files = [], newer = []) => [...new Map([...files, ...newer].map((file) => [placeOf(file), file])).values()]
+
+/** Proven TorBox episode entries of two lists, newest entry per (mediaId, episode). */
+const joinedProven = (prev = [], newer = []) => [...new Map([...(Array.isArray(prev) ? prev : []), ...(Array.isArray(newer) ? newer : [])].map((entry) => [`${entry.targetMediaId}:${entry.targetEpisode}`, entry])).values()]
 
 /** @template T @param {T[]} list @param {T[]} taken @returns {T[]} */
 function without (list, taken) {

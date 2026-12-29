@@ -19,7 +19,7 @@ import { normalizeTorrentInfoHash, validateAutoGrabStagePayload } from '@/module
 import { SUPPORTS } from '@/modules/support.js'
 import { spawn } from 'node:child_process'
 import { basename, dirname, parse as parsePath, resolve as resolvePath, sep as pathSep } from 'node:path'
-import { realpath, readdir, copyFile } from 'node:fs/promises'
+import { realpath, readdir, copyFile, lstat } from 'node:fs/promises'
 import Cache from '@client/lib/torrentcache.js'
 import { removeTorrentFiles, filesOnDisk, diskPath } from '@client/lib/torrentFiles.js'
 import FinishedShelf from '@client/lib/finishedShelf.js'
@@ -291,6 +291,8 @@ export default class TorrentClient extends WebTorrent {
   /** Requests that are not taken in yet, and removals under way by info hash (`arrive`). */
   _arrivals = new Set()
   _removals = new Map()
+  _removedAt = new Map()
+  _arrivalSeq = 0
   currentLocalUrl = ''
 
   /**
@@ -2175,35 +2177,35 @@ export default class TorrentClient extends WebTorrent {
       } case 'stage': {
         const hash = data.data && data.data.hash
         const arrival = this.arrive(hash)
-        const rawTorrentID = data.data && data.data.id
-        const downloadPath = data.data && data.data.path
-        if (typeof downloadPath === 'string' && downloadPath.trim()) {
-          if (!this._isAllowedDownloadDir(downloadPath)) {
-            this.dispatchError(new Error('Refused download folder outside authorized library roots'))
-            break
-          }
-          this.stagedInto.add(downloadPath)
-        }
-        const episodes = data.data && data.data.episodes
-        const fileIndexHints = normalizeFileIndexHints(data.data?.fileIndexHints)
-        const target = normalizeSeasonalTargetReference(data.data)
-        const seasonHint = Number(data.data?.seasonHint)
-        const seasonalProofSessionId = normalizedSeasonalProofToken(data.data?.seasonalProofSessionId)
-        const seasonalProofRunId = normalizedSeasonalProofToken(data.data?.seasonalProofRunId)
-        const hasProofRun = !!(seasonalProofSessionId && seasonalProofRunId)
-        // Started by the app itself (AutoGrab), not by the viewer: it lifts no drop the viewer made (`droppedAfterRequest`).
-        const unattended = data.data?.unattended === true
-        const stageOpts = data.data?.extrasTarget || fileIndexHints.length || target || hasProofRun || (Number.isFinite(seasonHint) && seasonHint > 0) || unattended
-          ? {
-              ...(unattended ? { unattended: true } : {}),
-              ...(data.data?.extrasTarget ? { extrasTarget: true, ...(data.data.extrasKind ? { extrasKind: data.data.extrasKind } : {}) } : {}),
-              ...(target || {}),
-              ...(Number.isFinite(seasonHint) && seasonHint > 0 ? { seasonHint } : {}),
-              ...(hasProofRun ? { seasonalProofSessionId, seasonalProofRunId } : {}),
-              ...(fileIndexHints.length ? { fileIndexHints } : {})
-            }
-          : undefined
         try {
+          const rawTorrentID = data.data && data.data.id
+          const downloadPath = data.data && data.data.path
+          if (typeof downloadPath === 'string' && downloadPath.trim()) {
+            if (!this._isAllowedDownloadDir(downloadPath)) {
+              this.dispatchError(new Error('Refused download folder outside authorized library roots'))
+              break
+            }
+            this.stagedInto.add(downloadPath)
+          }
+          const episodes = data.data && data.data.episodes
+          const fileIndexHints = normalizeFileIndexHints(data.data?.fileIndexHints)
+          const target = normalizeSeasonalTargetReference(data.data)
+          const seasonHint = Number(data.data?.seasonHint)
+          const seasonalProofSessionId = normalizedSeasonalProofToken(data.data?.seasonalProofSessionId)
+          const seasonalProofRunId = normalizedSeasonalProofToken(data.data?.seasonalProofRunId)
+          const hasProofRun = !!(seasonalProofSessionId && seasonalProofRunId)
+          // Started by the app itself (AutoGrab), not by the viewer: it lifts no drop the viewer made (`droppedAfterRequest`).
+          const unattended = data.data?.unattended === true
+          const stageOpts = data.data?.extrasTarget || fileIndexHints.length || target || hasProofRun || (Number.isFinite(seasonHint) && seasonHint > 0) || unattended
+            ? {
+                ...(unattended ? { unattended: true } : {}),
+                ...(data.data?.extrasTarget ? { extrasTarget: true, ...(data.data.extrasKind ? { extrasKind: data.data.extrasKind } : {}) } : {}),
+                ...(target || {}),
+                ...(Number.isFinite(seasonHint) && seasonHint > 0 ? { seasonHint } : {}),
+                ...(hasProofRun ? { seasonalProofSessionId, seasonalProofRunId } : {}),
+                ...(fileIndexHints.length ? { fileIndexHints } : {})
+              }
+            : undefined
           // Renderer-side AutoGrab normally verifies direct metadata before this port
           // boundary. Keep the same fail-closed check here as the final authority: a
           // compromised/stale renderer message must not make WebTorrent join a swarm whose
@@ -2226,12 +2228,14 @@ export default class TorrentClient extends WebTorrent {
           const expectedInfoHash = normalizeTorrentInfoHash(hash)
           const resolvedHash = expectedInfoHash || inspected.infoHash || (await getInfoHash(torrentID)) || ''
           const cache = await this.torrentCache.get(resolvedHash || hash)
-          if (!(await arrival())) break // removed again before it was taken in
+          if (!(await arrival(resolvedHash || cache?.infoHash || ''))) break // removed again before it was taken in
           const request = [torrentID, resolvedHash || cache?.infoHash || '', inspected.isPrivate, cache, downloadPath, episodes, stageOpts]
           if (await this.tryStageTorboxDownload(...request)) break
           await this._stageByTorrent(request, String(request[1]).toLowerCase())
         } catch (e) {
           this.dispatchError(e)
+        } finally {
+          arrival.done()
         }
         break
       } case 'complete': {
@@ -2573,20 +2577,40 @@ export default class TorrentClient extends WebTorrent {
 
   /**
    * A release is asked for: what is removed at that moment is the one that was there before, or this one, by which was said first.
+   * Handles requests whose info hash is only known after parsing (hashless magnets/links), and always cleans up via `done()`.
    * @param {unknown} infoHash
-   * @returns {() => Promise<boolean>} to be asked once it is known what is to be added: resolves when an earlier removal is over, with
-   *   whether it was not itself removed meanwhile
+   * @returns {((resolvedHash?: unknown) => Promise<boolean>) & { done: () => void }}
    */
   arrive (infoHash) {
     const hash = String(infoHash || '').toLowerCase()
-    const mine = { hash, isRemoved: false }
-    const earlier = this._removals.get(hash)
+    const seq = ++this._arrivalSeq
+    const mine = { hash, seq, isRemoved: false }
+    const earlier = hash ? this._removals.get(hash) : null
     this._arrivals.add(mine)
-    return async () => {
-      await earlier
-      this._arrivals.delete(mine)
-      return !mine.isRemoved
+    const done = () => {
+      if (this._arrivals.delete(mine) && !this._arrivals.size) this._removedAt.clear()
     }
+    const check = async (resolvedHash = '') => {
+      try {
+        const finalHash = String(resolvedHash || hash || '').toLowerCase()
+        let waitFor = earlier?.over || null
+        if (finalHash && !mine.hash) {
+          mine.hash = finalHash
+          if ((this._removedAt.get(finalHash) || 0) > mine.seq) {
+            mine.isRemoved = true
+          } else {
+            const activeRemoval = this._removals.get(finalHash)
+            if (activeRemoval && activeRemoval.seq < mine.seq) waitFor = activeRemoval.over
+          }
+        }
+        if (waitFor) await waitFor
+        return !mine.isRemoved
+      } finally {
+        done()
+      }
+    }
+    check.done = done
+    return check
   }
 
   /** Nothing is gone while the list of what came from TorBox cannot be read: it may be in there. @param {string} state */
@@ -2636,10 +2660,13 @@ export default class TorrentClient extends WebTorrent {
    */
   async untrackOne (hash, destroyStore) {
     const tbKey = String(hash || '').toLowerCase()
+    const seq = ++this._arrivalSeq
     for (const arrival of this._arrivals) if (arrival.hash === tbKey) arrival.isRemoved = true
+    if (tbKey && this._arrivals.size) this._removedAt.set(tbKey, seq)
     const removal = this._untrackOne(hash, destroyStore, tbKey)
-    const over = removal.catch(() => {}).finally(() => { if (this._removals.get(tbKey) === over) this._removals.delete(tbKey) })
-    this._removals.set(tbKey, over)
+    const entry = { seq, over: null }
+    entry.over = removal.catch(() => {}).finally(() => { if (this._removals.get(tbKey) === entry) this._removals.delete(tbKey) })
+    this._removals.set(tbKey, entry)
     return removal
   }
 
@@ -3392,10 +3419,11 @@ export default class TorrentClient extends WebTorrent {
 
         if (controller.signal.aborted || this.destroyed) return
 
-        // Emit seasonal proof mapping if AutoGrab bound a proof session/run to this stage.
+        // Emit seasonal proof mapping if AutoGrab bound a proof session/run to this stage, and record proven files for restart confirmation.
         const proofSessionId = normalizedSeasonalProofToken(stageOpts?.seasonalProofSessionId)
         const proofRunId = normalizedSeasonalProofToken(stageOpts?.seasonalProofRunId)
-        if (proofSessionId && proofRunId && proofSessionId === this.seasonalProofSessionId && intent) {
+        const provenForKept = []
+        if (intent) {
           const preliminary = servedTargetFileMappings(fakeTorrent.files, [intent], selectedSet)
           const mappings = preliminary
             .filter((m) => fakeTorrent.files[m.fileIndex]?.done)
@@ -3407,7 +3435,24 @@ export default class TorrentClient extends WebTorrent {
                 filePath: String(file.path || file.name || '')
               }
             })
-          if (mappings.length) {
+          for (const m of mappings) {
+            const place = diskPath(targetDir, m.filePath)
+            let stats = null
+            try { stats = place ? await lstat(place) : null } catch {}
+            if (stats?.isFile()) {
+              provenForKept.push({
+                targetMediaId: m.targetMediaId,
+                targetEpisode: m.targetEpisode,
+                fileIndex: m.fileIndex,
+                filePath: m.filePath,
+                fileHash: m.fileHash,
+                folder: targetDir,
+                length: stats.size,
+                mtimeMs: stats.mtimeMs
+              })
+            }
+          }
+          if (proofSessionId && proofRunId && proofSessionId === this.seasonalProofSessionId && mappings.length) {
             this.dispatch('seasonalFileMappings', {
               infoHash: hash,
               proofSessionId,
@@ -3418,7 +3463,7 @@ export default class TorrentClient extends WebTorrent {
         }
 
         // With another episode of it that came before.
-        await this.torboxKept.add(hash, { name: item.name, magnetURI, addedAt, all: item.files.map(({ path, size }) => ({ path, length: size })) }, stageEntry.written, () => !controller.signal.aborted)
+        await this.torboxKept.add(hash, { name: item.name, magnetURI, addedAt, all: item.files.map(({ path, size }) => ({ path, length: size })) }, stageEntry.written, () => !controller.signal.aborted, provenForKept)
         if (controller.signal.aborted || this.destroyed) return
         await this.torboxKept.answered(hash, [this._savedRequest(request, hash)])
         const row = await this.torboxRow(hash)
