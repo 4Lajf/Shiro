@@ -9,6 +9,7 @@ const maxEntries = 10000
 // The cache is structured as an array of objects with the following properties:
 // mediaId, episode, currentTime, safeduration, createdAt, updatedAt
 function read () {
+  if (!cache?.history) return []
   return cache.getEntry(caches.HISTORY, 'animeEpisodeProgress') || []
 }
 

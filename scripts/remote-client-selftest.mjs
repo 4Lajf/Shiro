@@ -33,6 +33,8 @@ if (typeof globalThis.document === 'undefined') {
   }
 }
 
+const { cacheReady } = await import('@/modules/cache.js')
+await cacheReady()
 const { settings } = await import('@/modules/settings.js')
 const { localList } = await import('@/modules/localList/index.js')
 const {

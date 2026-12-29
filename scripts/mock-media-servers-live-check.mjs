@@ -602,8 +602,9 @@ if (typeof globalThis.document === 'undefined') {
   }
 }
 
+const { cache, caches, cacheReady } = await import('@/modules/cache.js')
+await cacheReady()
 const { settings } = await import('@/modules/settings.js')
-const { cache, caches } = await import('@/modules/cache.js')
 const {
   autoDetectRemoteServer,
   signInJellyfinServer,
