@@ -913,4 +913,10 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
   }
 }
 
+{
+  const drawerSrc = read('common/routes/library/components/DownloadDrawer.svelte')
+  assert.match(drawerSrc, /pausableActiveStaging\s*=.*!t\.torbox/, 'Pause all must exclude TorBox staging rows')
+  assert.match(drawerSrc, /resumablePausedStaging\s*=.*!t\.torbox/, 'Resume all must exclude TorBox staging rows')
+}
+
 console.log('torbox selftest: ok')

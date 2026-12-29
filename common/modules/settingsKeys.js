@@ -139,7 +139,7 @@ export const isLeftOut = (name, path) => isPrivateName(name) || (isExtensionList
  */
 export function copy (value, onSecret, onText, extraSecretKeys = null, showName = null, path = []) {
   if (Array.isArray(value)) return value.map((entry) => copy(entry, onSecret, onText, extraSecretKeys, showName, path))
-  if (typeof value === 'string') return onText(value)
+  if (typeof value === 'string') return onText(value, path)
   if (!isPlainObject(value)) return value
   const extKey = extensionAt(path)
   const out = {}

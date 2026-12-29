@@ -61,12 +61,19 @@ android {
             }
         }
     }
+    def targetAbi = project.hasProperty('shiruAbi') ? project.property('shiruAbi').toString().trim() : ''
+    def isReleaseTask = gradle.startParameter.taskNames.any { it.contains("Release") }
     splits {
         abi {
-            enable gradle.startParameter.taskNames.any { it.contains("Release") } // https://stackoverflow.com/a/39950584
+            enable isReleaseTask || !targetAbi.isEmpty() // https://stackoverflow.com/a/39950584
             reset()
-            include "arm64-v8a", "armeabi-v7a", "x86_64"
-            universalApk true
+            if (!targetAbi.isEmpty() && !isReleaseTask) {
+                include targetAbi
+                universalApk false
+            } else {
+                include "arm64-v8a", "armeabi-v7a", "x86_64"
+                universalApk true
+            }
         }
     }
     packaging {

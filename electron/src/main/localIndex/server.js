@@ -30,6 +30,9 @@ const DAY_MS = 86400_000
 /** @see usableIndexUrl */
 export const sanitizeUpstreamIndexUrl = usableIndexUrl
 
+/** What went wrong, for status/settings replies: of an address only its server, and that without a key in its name. */
+export const scrubLocalIndexError = (err) => String(err?.message || err).replace(/https?:\/\/(?:[^\s/?#"'<>()@]*@)?([^\s/?#"'<>()]+)[^\s"'<>()]*/gi, '$1').replace(/[\w-]+(?:\.[\w-]+)+/g, shownHost)
+
 const ANILIST_ENDPOINT = 'https://graphql.anilist.co'
 const ANILIST_MEDIA_QUERY = `query ($id: Int) {
   Media(id: $id, type: ANIME) {
@@ -244,8 +247,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     } catch {}
     return { cursorMs: 0, lastSyncAt: 0, broughtAt: 0, totalSynced: 0, lastCount: 0, lastError: null, upstreamHost: '', address: null }
   }
-  /** What went wrong, for the status anyone in the home network can read: of an address only its server, and that without a key in its name. */
-  const errorText = (err) => String(err?.message || err).replace(/https?:\/\/(?:[^\s/?#"'<>()@]*@)?([^\s/?#"'<>()]+)[^\s"'<>()]*/gi, '$1').replace(/[\w-]+(?:\.[\w-]+)+/g, shownHost)
+  const errorText = scrubLocalIndexError
   function saveDeltaSyncState (state) {
     try {
       const tmp = `${deltaSyncStatePath}.tmp.${process.pid}`

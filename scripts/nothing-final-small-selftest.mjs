@@ -231,8 +231,9 @@ export async function resolve (specifier, context, next) {
   return resolved
 }`))
   const { default: Updater } = await import('../electron/src/main/updater.js')
+  const { makeUpdateGate } = await import('../electron/src/main/updateCheck.js')
   const sent = []
-  const app = new Updater({ webContents: { send: (name) => { sent.push(name) } } }, () => null)
+  const app = new Updater({ webContents: { send: (name) => { sent.push(name) } } }, () => null, makeUpdateGate({ keys: [] }))
   app.isManualInstall = false
   const emit = (name, ...args) => { for (const fn of handlers[name] || []) fn(...args) }
   emit('update-available', { version: '1.1.0' })

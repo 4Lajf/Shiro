@@ -27,6 +27,8 @@ if (has('--help') || has('-h') || argv.length === 0) {
   console.log(`Usage: node scripts/android-deploy.mjs [options]
   --debug                 Build debug APK (default unless --release)
   --release               Build signed release APKs (uses keystore.properties or SHIRU_KEYSTORE_* env)
+  --abi <abi|auto|universal> Build a single-ABI debug APK (arm64-v8a, armeabi-v7a, x86_64) to shrink ~242 MB down to ~62 MB; defaults to auto when --debug --install is used
+  --serial <serial>       Target a specific ADB device serial (passed as adb -s <serial>)
   --skip-web              Skip capacitor web build & cap sync
   --install               Install built APK onto connected ADB device/TV and launch Shiru
   --pair <ip:port> <code> Pair wireless ADB (Android 11+ Developer Options -> Wireless debugging)
@@ -117,7 +119,37 @@ if (has('--connect')) {
   run(adbBin, ['connect', target])
 }
 
+const VALID_ABIS = new Set(['arm64-v8a', 'armeabi-v7a', 'x86_64'])
+const explicitSerial = val('--serial') || (has('--connect') ? val('--connect') : '')
+const adbTargetArgs = explicitSerial ? ['-s', explicitSerial] : []
+
+function detectDeviceAbi () {
+  try {
+    const raw = execFileSync(adbBin, [...adbTargetArgs, 'shell', 'getprop', 'ro.product.cpu.abi'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    if (VALID_ABIS.has(raw)) return raw
+    const list = execFileSync(adbBin, [...adbTargetArgs, 'shell', 'getprop', 'ro.product.cpu.abilist'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().split(',').map((s) => s.trim())
+    return list.find((a) => VALID_ABIS.has(a)) || ''
+  } catch {
+    return ''
+  }
+}
+
 const isRelease = has('--release')
+const requestedAbi = val('--abi').trim()
+let targetDebugAbi = ''
+if (!isRelease && has('--debug')) {
+  if (requestedAbi && requestedAbi !== 'auto' && requestedAbi !== 'universal') {
+    if (!VALID_ABIS.has(requestedAbi)) {
+      console.error(`Unsupported --abi "${requestedAbi}". Expected one of: arm64-v8a, armeabi-v7a, x86_64, auto, universal`)
+      process.exit(1)
+    }
+    targetDebugAbi = requestedAbi
+  } else if (requestedAbi === 'auto' || (!requestedAbi && has('--install'))) {
+    targetDebugAbi = detectDeviceAbi()
+    if (targetDebugAbi) console.log(`Detected connected device ABI: ${targetDebugAbi} (building slim single-ABI debug APK)`)
+  }
+}
+
 if (has('--debug') || isRelease) {
   const capEnv = isRelease ? { NODE_ENV: 'production' } : { CAP_BUNDLED: '1' }
   if (!has('--skip-web')) {
@@ -125,26 +157,33 @@ if (has('--debug') || isRelease) {
     run(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['-C', 'capacitor', 'exec', 'cap', 'sync', 'android'], root, capEnv)
   }
   run(process.execPath, [path.join(root, 'scripts/android-node-bundle-check.mjs')]) // an app that ends at its start is not worth an APK
-  run(gradleBin, [isRelease ? 'assembleRelease' : 'assembleDebug', '--no-daemon'], androidDir, capEnv)
+  const gradleArgs = [isRelease ? 'assembleRelease' : 'assembleDebug', '--no-daemon']
+  if (!isRelease && targetDebugAbi) gradleArgs.push(`-PshiruAbi=${targetDebugAbi}`)
+  run(gradleBin, gradleArgs, androidDir, capEnv)
 }
 
 if (has('--install')) {
+  const detectedInstallAbi = targetDebugAbi || detectDeviceAbi()
   const apkCandidates = isRelease
     ? [
+        ...(detectedInstallAbi ? [path.join(androidDir, `app/build/outputs/apk/release/app-${detectedInstallAbi}-release.apk`)] : []),
         path.join(androidDir, 'app/build/outputs/apk/release/app-universal-release.apk'),
         path.join(androidDir, 'app/build/outputs/apk/release/app-arm64-v8a-release.apk'),
         path.join(androidDir, 'app/build/outputs/apk/release/app-release.apk')
       ]
-    : [path.join(androidDir, 'app/build/outputs/apk/debug/app-debug.apk')]
+    : [
+        ...(detectedInstallAbi ? [path.join(androidDir, `app/build/outputs/apk/debug/app-${detectedInstallAbi}-debug.apk`)] : []),
+        path.join(androidDir, 'app/build/outputs/apk/debug/app-debug.apk')
+      ]
   const apk = apkCandidates.find((p) => fs.existsSync(p))
   if (!apk) {
     console.error('No built APK found. Run with --debug or --release first.')
     process.exit(1)
   }
   console.log(`Installing ${apk}...`)
-  run(adbBin, ['install', '-r', apk])
+  run(adbBin, [...adbTargetArgs, 'install', '-r', apk])
   const pkg = isRelease ? 'watch.shiru' : 'watch.shiru.dev'
   try {
-    execFileSync(adbBin, ['shell', 'monkey', '-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1'], { env, stdio: 'inherit' })
+    execFileSync(adbBin, [...adbTargetArgs, 'shell', 'monkey', '-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1'], { env, stdio: 'inherit' })
   } catch {}
 }

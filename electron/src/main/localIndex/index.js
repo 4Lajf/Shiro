@@ -2,7 +2,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { app, ipcMain } from 'electron'
 import log from 'electron-log'
-import { createEmbeddedLocalIndexServer, sanitizeUpstreamIndexUrl } from './server.js'
+import { createEmbeddedLocalIndexServer, sanitizeUpstreamIndexUrl, scrubLocalIndexError } from './server.js'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode } from './network.js'
 import { normalizeSeedUrl } from './seedStore.js'
 import { readJsonSafe, writeJsonAtomic } from '../atomicJson.js'
@@ -194,7 +194,7 @@ export function attachLocalIndex (appCtx) {
       try {
         await server.start({ port: config.port, exposeMode: config.exposeMode, sourcesUrl: config.sourcesUrl, upstreamUrl: config.remoteIndexUrl })
       } catch (err) {
-        return { ...fullStatus(), error: server.getStatus().lastError || String(err?.message || err) }
+        return { ...fullStatus(), error: server.getStatus().lastError || scrubLocalIndexError(err) }
       }
     }
 
@@ -210,7 +210,7 @@ export function attachLocalIndex (appCtx) {
         try {
           await importJob
         } catch (err) {
-          return { ...fullStatus(), error: String(err?.message || err) }
+          return { ...fullStatus(), error: server.getStatus().lastError || scrubLocalIndexError(err) }
         }
       } else {
         importJob.catch((err) => log.warn('[local-index] seed download failed:', err?.message || err))
@@ -227,7 +227,7 @@ export function attachLocalIndex (appCtx) {
     try {
       await server.start({ port: config.port, exposeMode: config.exposeMode, sourcesUrl: config.sourcesUrl })
     } catch (err) {
-      return { ...fullStatus(), error: String(err?.message || err) }
+      return { ...fullStatus(), error: server.getStatus().lastError || scrubLocalIndexError(err) }
     }
     return fullStatus()
   })

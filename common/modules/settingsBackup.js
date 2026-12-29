@@ -2,15 +2,18 @@
  * A settings backup: what of the settings it holds, and how it is loaded on a device with keys of its own. What a key is: settingsKeys.js.
  */
 import { isAddressName, isOwnAddressName, isAddressSetting, isSafetyName, losesItsSlash, namesServer } from './serverNames.js'
-import { isIndexAddress } from './urlSecrets.js'
+import { isIndexAddress, hideBackupListKeys } from './urlSecrets.js'
 import { isSecretKey, isPlainObject, isSet, isPrivateSetting, scrubUrlText, own, isGuessed, isSecretField, isExtensionList, extensionAt, shownName, isLeftOut, copy, keysIn, isKeyGroup } from './settingsKeys.js'
 
+const isListPath = (path) => path[0] === 'rssFeedsNew' || path[0] === 'trackers'
+const scrubListUrlText = (text) => hideBackupListKeys(scrubUrlText(text, ''), '')
+
 /**
- * For a settings backup: the same settings with the secrets left out. Keys in the path of the viewer's own lists (trackers, RSS
- * feeds) stay: a restored list without them would not work.
+ * For a settings backup: the same settings with the secrets left out, including path passkeys and short query keys inside
+ * RSS feeds and trackers (`keysLeftOut.feeds` / `keysLeftOut.trackers` tell the viewer after loading on another device).
  */
 export function withoutSecrets (settings, extraSecretKeys = null) {
-  return copy(settings, () => {}, (text) => scrubUrlText(text, ''), extraSecretKeys)
+  return copy(settings, () => {}, (text, path) => (isListPath(path) ? scrubListUrlText(text) : scrubUrlText(text, '')), extraSecretKeys)
 }
 
 /** What is a matter of this device alone: loading a backup never changes it, so a backup does not carry it around either. */
@@ -56,8 +59,8 @@ export function makeBackup (settings, extraSecretKeys = null, index = null) {
   if (withBoth.length) keysLeftOut.withBoth = withBoth
   const indexOnly = withKeys.filter(([name, entry]) => name !== behind && !besideIndex(name, entry).length).map(([name]) => name)
   if (indexOnly.length) keysLeftOut.indexOnly = indexOnly
-  // Feeds and trackers stay, but for the keys in their query: as they stand in the backup, so that one without its key is known again.
-  const [feeds, trackers] = [settings.rssFeedsNew, settings.trackers].map((list) => [...ownKeyedTexts(list).keys()])
+  // Feeds and trackers stay, without their query or path keys: as they stand in the backup, so that one without its key is known again.
+  const [feeds, trackers] = [settings.rssFeedsNew, settings.trackers].map((list) => [...ownKeyedTexts(list, '', new Map(), scrubListUrlText).keys()])
   if (feeds.length) keysLeftOut.feeds = feeds
   if (trackers.length) keysLeftOut.trackers = trackers
   return feeds.length || trackers.length || keysLeftOut.extensions.length || keysLeftOut.usenet || keysLeftOut.app.length || keysLeftOut.index || unnamed ? { ...backup, keysLeftOut } : backup
@@ -248,10 +251,10 @@ const labelOf = (list, outer) => (list.length === 2 && list.every((entry) => typ
  * @param {string} [label]
  * @param {Map<string, Array<{ value: string, label: string }>>} [found]
  */
-function ownKeyedTexts (value, label = '', found = new Map()) {
-  if (Array.isArray(value)) for (const entry of value) ownKeyedTexts(entry, labelOf(value, label), found)
+function ownKeyedTexts (value, label = '', found = new Map(), scrub = (text) => scrubUrlText(text, '')) {
+  if (Array.isArray(value)) for (const entry of value) ownKeyedTexts(entry, labelOf(value, label), found, scrub)
   else if (typeof value === 'string') {
-    const inBackup = scrubUrlText(value, '')
+    const inBackup = scrub(value)
     if (inBackup !== value) found.set(inBackup, [...(found.get(inBackup) || []), { value, label }])
   }
   return found
@@ -301,7 +304,8 @@ function restore (out, local, extraSecretKeys = null, path = [], withServerMoved
     } else if (Object.hasOwn(out, key) && !(extKey && addrChanged)) { // with another server beside them an extension's keys stay behind
       // A list with keys inside its entries comes back whole, when it is the one the backup was made of.
       const isOwnList = extKey && Array.isArray(entry) && JSON.stringify(out[key]) === JSON.stringify(withoutKeys(entry, extraSecretKeys, [...path, key]))
-      out[key] = isOwnList ? structuredClone(entry) : withOwnKeys(out[key], ownKeyedTexts(entry))
+      const listScrub = (!path.length && (key === 'rssFeedsNew' || key === 'trackers')) ? scrubListUrlText : undefined
+      out[key] = isOwnList ? structuredClone(entry) : withOwnKeys(out[key], ownKeyedTexts(entry, '', new Map(), listScrub))
     }
   }
 }

@@ -86,8 +86,8 @@
     } catch {}
   }
 
-  $: pausableActiveStaging = ($stagingTorrents || []).filter((t) => t?.infoHash && !t.paused && (t.progress ?? 0) < 1)
-  $: resumablePausedStaging = ($stagingTorrents || []).filter((t) => t?.infoHash && t.paused && (t.progress ?? 0) < 1)
+  $: pausableActiveStaging = ($stagingTorrents || []).filter((t) => t?.infoHash && !t.paused && !t.torbox && (t.progress ?? 0) < 1)
+  $: resumablePausedStaging = ($stagingTorrents || []).filter((t) => t?.infoHash && t.paused && !t.torbox && (t.progress ?? 0) < 1)
   $: hasNoSpace = ($stagingTorrents || []).some((t) => t?.noSpace)
   $: hasBulkJobs = ($bulkDownloadJobs || []).length > 0
 

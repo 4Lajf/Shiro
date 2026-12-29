@@ -2,7 +2,7 @@
 title: "Current State"
 chapter: "05 - Rules & State"
 status: active
-updated: "2026-12-23"
+updated: "2026-12-29"
 ---
 
 > [[Shiru Wiki]] › **Rules & State** › Current State
@@ -18,7 +18,7 @@ Refreshed on **2026-12-19**, the local index and doc check parts on **2026-12-23
 - **Release sources & decommissioned hosted server (read in `common/modules/seasonal/grab/releaseIndexClient.js` and `common/modules/extensions/defaultSources.js`):** Hosted `anime.anithing.moe` is decommissioned (`RELEASE_INDEX_DEFAULT_URL = ''`). Fresh installs ship with zero pre-installed extensions; signed-in users are offered optional `gh:AitsukiNakuru67/shiru-extensions` via `ExtensionPromptModal`.
 - **Embedded local index (read in `electron/src/main/localIndex/server.js`, `capacitor/src/background/localIndex.js`, `common/modules/extensions/localIndex.js`, and `common/components/LocalIndexDock.svelte`):** PC and Android Phone search their own index by default; an optional private server is asked first and synced once a day.
 - **Design system & `.ui-btn*` migration (read in `common/styles/tokens.css`, `common/styles/primitives.css`, `common/styles/platforms.css`, and `scripts/design-canvas-selftest.mjs`):** Tokens, Dark/AMOLED themes, sharp `--media-radius: 0px`, `.ui-*` primitives, and unified TV/Gamepad/Phone focus rules are centralized in `common/styles/`. Active `.svelte` routes are migrated off legacy `.btn-primary`/`.btn-secondary`/`.btn-danger` (keeping `common/themes.css` untouched for `R6` upstream merge hygiene).
-- **Update signing status (read in `electron/src/main/updateKeys.js` and `docs/04 - Platforms & Operations/Update Signing.md`):** Ed25519 `.sig` + SHA-512 verification is implemented and tested on Electron and Android (`R19`), but `UPDATE_KEYS` is still empty until permanent keys are generated and `4Lajf/Shiru` publishes releases.
+- **Update signing status (read in `electron/src/main/updateKeys.js` and `docs/04 - Platforms & Operations/Update Signing.md`):** Ed25519 `.sig` + SHA-512 verification is active on Electron and Android (`R19`), with the owner's public key in `UPDATE_KEYS` and Android release keystore secrets configured on public `4Lajf/Shiru`.
 - **Live verification & automated suites (cited from `docs/04 - Platforms & Operations/Testing & Live Verification.md`):** Full 3-device live hardware verification (PC, POCO X6 Pro, Xiaomi MiTV) and automated suites (`pnpm test`, `pnpm test:e2e`, `:app:testDebugUnitTest`, `pnpm test:hardware`) are tracked in [[Testing & Live Verification]]; detailed Dec 17-18 logs live in [[Hardware Verification Log 2026-12]].
 
 ## Documentation & Governance

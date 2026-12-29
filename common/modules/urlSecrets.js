@@ -185,6 +185,14 @@ export const oddKeys = (text, isWide = false) => oddPlaces(text, isWide).flatMap
 /** The same text without them. @param {string} text @param {string} put */
 export const hideOddPlaces = (text, put) => text.replace(ADDRESS, (address) => placesIn(address, true).reduce((left, { raw }) => left.split(raw).join(put), address))
 
+/** Strips path, query, and fragment keys from user-supplied list URLs (RSS feeds, trackers) in backups without altering hostnames or ordinary parameters. */
+export const hideBackupListKeys = (text, put = '') => hideUrlPathKeys(text, put).replace(ADDRESS, (address) => {
+  const [server = ''] = SERVER.exec(address) || []
+  const rest = address.slice(server.length)
+  const places = placesIn(address, false).filter(({ where }) => where === 'path' || where === 'query' || where === 'fragment')
+  return server + places.reduce((left, { raw }) => left.split(raw).join(put), rest)
+})
+
 /**
  * Whether a text is words and numbers, as names and what is looked for in releases are: "anime2026", "v1beta2", "HEVC-10bit-AAC2-DDP5",
  * "SubsPlease-S01E02". A key changes between letters, digits and capitals inside its parts as well.

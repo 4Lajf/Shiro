@@ -7,7 +7,7 @@ import http from 'node:http'
 import zlib from 'node:zlib'
 import crypto from 'node:crypto'
 import { isTailscaleIPv4, detectNetworkAddresses } from './network.js'
-import { createEmbeddedLocalIndexServer } from './server.js'
+import { createEmbeddedLocalIndexServer, scrubLocalIndexError } from './server.js'
 
 function buildTarEntry (relPath, contentBuf) {
   const header = Buffer.alloc(512, 0)
@@ -3104,6 +3104,17 @@ await check('a phone with nothing left, or with another address, does not wait f
   } finally {
     other.closeAllConnections?.()
     await new Promise((resolve) => other.close(resolve))
+  }
+})
+
+await check('scrubLocalIndexError strips private URLs and waitForSeed callers never return raw errors', () => {
+  const scrubbed = scrubLocalIndexError(new Error('fetch failed for https://user:pw@k9x2m4p8q1r3s5t7.idx.example/secret-token/sources.json?key=abc'))
+  assert.equal(/user|pw|secret-token|k9x2m4p8q1|key=abc/.test(scrubbed), false, scrubbed)
+  assert.ok(scrubbed.includes('(hidden).idx.example'), scrubbed)
+  for (const rel of ['electron/src/main/localIndex/index.js', 'capacitor/src/background/localIndex.js']) {
+    const src = fs.readFileSync(path.resolve(import.meta.dirname, '../../../..', rel), 'utf8')
+    assert.ok(src.includes('scrubLocalIndexError'), `${rel} must import scrubLocalIndexError`)
+    assert.equal(/waitForSeed[\s\S]{0,240}error:\s*String\(err/.test(src), false, `${rel} waitForSeed must not return raw error`)
   }
 })
 

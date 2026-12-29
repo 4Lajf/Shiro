@@ -334,7 +334,8 @@ for (const address of ['https://ext.example/index.json?token=NAME-secret', 'http
   assert.deepEqual(keepLocalSecrets(withoutSecrets(own), own), own)
 }
 const feeds = { rssFeedsNew: [['New', `https://feeds.example/rss/${KEY}/feed`]] }
-assert.deepEqual(withoutSecrets(feeds), feeds, 'a backup restores working feeds')
+assert.equal(JSON.stringify(withoutSecrets(feeds)).includes(KEY), false, 'a backup strips path keys from feeds')
+assert.deepEqual(keepLocalSecrets(withoutSecrets(feeds), feeds), feeds, 'loading on the same device restores working feeds')
 assert.equal(JSON.stringify(hideSecrets(feeds)).includes(KEY), false, 'a report hides their keys')
 // The built-in index and a server without a path are ordinary addresses.
 const plain = { extensionsNew: { finder: { settings: { indexUrl: 'http://127.0.0.1:8787' } } }, releaseIndexUrl: 'https://index.example.org/' }
@@ -346,8 +347,9 @@ const indexBackup = withoutSecrets(withIndex)
 assert.equal(JSON.stringify(indexBackup).includes(KEY), false)
 assert.equal(indexBackup.extensionsNew.finder.settings.sourcesUrl, undefined, 'where the index is found is as private')
 assert.equal(withoutSecrets({ extensionsNew: { finder: { settings: { sourcesUrl: 'https://raw.githubusercontent.com/a/b/main/sources.json' } } } }).extensionsNew.finder.settings.sourcesUrl, 'https://raw.githubusercontent.com/a/b/main/sources.json')
-assert.deepEqual(indexBackup.trackers, withIndex.trackers, 'the viewer\'s own tracker list stays usable in their backup')
+assert.equal(JSON.stringify(indexBackup.trackers).includes('a1b2c3d4'), false, 'tracker path passkeys are left out of backups')
 const back = keepLocalSecrets(indexBackup, withIndex)
+assert.deepEqual(back.trackers, withIndex.trackers, 'loading on the same device restores tracker path passkeys')
 assert.equal(back.extensionsNew.finder.settings.indexUrl, privateUrl, 'the device keeps its own address')
 assert.equal(back.extensionsNew.finder.settings.apiKey, 'OWN-key', 'and the other keys beside it')
 const moved = structuredClone(indexBackup)
@@ -382,7 +384,8 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   const oddly = { rssFeedsNew: [['A', 'https://t.example/f?u=1&r=PLAINa8Kd93jfQ2x&q=frieren2023&cat=1080p']] }
   assert.deepEqual(privateTexts(oddly), ['PLAINa8Kd93jfQ2x'])
   assert.equal(hideSecrets(oddly).rssFeedsNew[0][1], 'https://t.example/f?u=1&r=(hidden)&q=frieren2023&cat=1080p')
-  assert.deepEqual(withoutSecrets(oddly), oddly, 'a restored feed works')
+  assert.equal(withoutSecrets(oddly).rssFeedsNew[0][1], 'https://t.example/f?u=1&r=&q=frieren2023&cat=1080p', 'short r= key is stripped from backups while ordinary params stay')
+  assert.deepEqual(keepLocalSecrets(withoutSecrets(oddly), oddly), oddly, 'loading on the same device restores the feed with its key')
   const texts = privateTexts(own)
   assert.deepEqual(texts.sort(), ['horse"battery', 'https://index.example/short', 'https://my.example:8443/word', 'otherword', 'plainword', 'https://second.example/tiny', 'https://t.example/a1b2c3d4e5f6a7b8c9d0e1f2/announce', 'a1b2c3d4e5f6a7b8c9d0e1f2'].sort())
   rememberPrivate(texts)
@@ -797,12 +800,31 @@ for (const name of ['gh:someone/extensions/finder', 'https://raw.githubuserconte
   // Words there are no keys.
   const plain = { extensionsNew: { finder: { settings: { a: 'https://b.example/rss?user=subsplease1&res=1080p&c=1_2', b: 'https://some-long-server-name.example.org/anime', c: `https://b.example/x?h=${'a1'.repeat(20)}`, d: 'https://list.example/?from=winter2026' } } } }
   assert.deepEqual(makeBackup(plain), plain)
-  // A feed or tracker that comes back without its key is counted, one that has it here is not.
-  const lists = { rssFeedsNew: [['A', 'https://n.example/rss?r=E5e5E5e5E5e5E5e5E5e5E5e5E5e5E5e5'], ['B', 'https://n.example/rss?apikey=PLAIN'], ['C', 'https://n.example/rss?q=a']], trackers: ['https://t.example/announce?passkey=PLAIN', 'udp://o.example/announce'] }
+  // A feed or tracker that comes back without its key is counted, one that has it here is not (including path passkeys & short r= query keys).
+  const lists = {
+    rssFeedsNew: [
+      ['A', 'https://n.example/rss?r=E5e5E5e5E5e5E5e5E5e5E5e5E5e5E5e5'],
+      ['B', 'https://n.example/rss?apikey=PLAIN'],
+      ['C', 'https://n.example/rss?q=a'],
+      ['D', 'https://n.example/rss?t=5070&r=a1b2c3d4e5f6'],
+      ['E', 'https://feed.example/k9x2m4p8q1/rss'],
+      ['F', 'https://o.example/rss?user=subsplease1&res=1080p&from=winter2026']
+    ],
+    trackers: [
+      'https://t.example/announce?passkey=PLAIN',
+      'https://tracker.example/a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4/announce',
+      'https://tracker.example/x7Kq92Lm12/announce',
+      'udp://o.example/announce'
+    ]
+  }
   const saved = JSON.parse(JSON.stringify(makeBackup(lists)))
-  assert.equal(/PLAIN|E5e5/.test(JSON.stringify(saved)), false)
+  assert.equal(/PLAIN|E5e5|a1b2c3d4|k9x2m4p8q1|x7Kq92Lm12/.test(JSON.stringify(saved)), false, JSON.stringify(saved))
+  assert.deepEqual(saved.rssFeedsNew[5], lists.rssFeedsNew[5], 'ordinary RSS query params stay intact')
+  assert.equal(saved.trackers[3], lists.trackers[3], 'public tracker stays intact')
+  const { keysLeftOut: _, ...savedBody } = saved
+  assert.deepEqual(keepLocalSecrets(savedBody, lists), lists, 'same device gets every feed & tracker key back intact')
   const counts = (local) => { const { feeds, trackers } = missingKeys(keepLocalSecrets(saved, local), saved.keysLeftOut); return [feeds, trackers] }
-  assert.deepEqual([counts({}), counts(lists), counts({ trackers: lists.trackers })], [[2, 1], [0, 0], [2, 0]])
+  assert.deepEqual([counts({}), counts(lists), counts({ trackers: lists.trackers })], [[4, 3], [0, 0], [4, 0]])
 }
 // Whatever an extension calls its settings and keeps in them: a backup has no key in it, and on the device that wrote it everything is as
 // it was. The names are put together of the words that the rules look for.

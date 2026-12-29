@@ -1,7 +1,7 @@
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { env } from 'node:process'
-import { createEmbeddedLocalIndexServer, sanitizeUpstreamIndexUrl } from '../../../electron/src/main/localIndex/server.js'
+import { createEmbeddedLocalIndexServer, sanitizeUpstreamIndexUrl, scrubLocalIndexError } from '../../../electron/src/main/localIndex/server.js'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode } from '../../../electron/src/main/localIndex/network.js'
 import { normalizeSeedUrl } from '../../../electron/src/main/localIndex/seedStore.js'
 import { readJsonSafe, writeJsonAtomic } from '../../../electron/src/main/atomicJson.js'
@@ -198,7 +198,7 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
           try {
             await server.start({ port: config.port, exposeMode: config.exposeMode, sourcesUrl: config.sourcesUrl, upstreamUrl: config.remoteIndexUrl })
           } catch (err) {
-            return { ...fullStatus(), error: server.getStatus().lastError || String(err?.message || err) }
+            return { ...fullStatus(), error: server.getStatus().lastError || scrubLocalIndexError(err) }
           }
         }
 
@@ -214,7 +214,7 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
             try {
               await importJob
             } catch (err) {
-              return { ...fullStatus(), error: String(err?.message || err) }
+              return { ...fullStatus(), error: server.getStatus().lastError || scrubLocalIndexError(err) }
             }
           } else {
             importJob.catch((err) => console.error('[local-index] seed download failed:', hideTokens(String(err?.message || err))))
@@ -230,7 +230,7 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
         try {
           await server.start({ port: config.port, exposeMode: config.exposeMode, sourcesUrl: config.sourcesUrl })
         } catch (err) {
-          return { ...fullStatus(), error: String(err?.message || err) }
+          return { ...fullStatus(), error: server.getStatus().lastError || scrubLocalIndexError(err) }
         }
         return fullStatus()
       }
@@ -259,7 +259,7 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
       const result = await handleMethod(req.method, req.payload)
       sendToRenderer('localIndex:res', { reqId, result })
     } catch (err) {
-      sendToRenderer('localIndex:res', { reqId, error: String(err?.message || err) })
+      sendToRenderer('localIndex:res', { reqId, error: scrubLocalIndexError(err) })
     }
   })
 

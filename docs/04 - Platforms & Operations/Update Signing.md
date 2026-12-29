@@ -2,7 +2,7 @@
 title: "Update Signing"
 chapter: "04 - Platforms & Operations"
 status: active
-updated: "2026-12-19"
+updated: "2026-12-29"
 ---
 
 > [[Shiru Wiki]] › **Platforms & Operations** › Update Signing
@@ -11,7 +11,7 @@ updated: "2026-12-19"
 
 Both **Windows Electron** (`electron-updater` + `electron/src/main/updateCheck.js`) and **Android** (`FileManager.hashDownloadedUpdate()` + `capacitor/src/main/updater.js`) verify downloaded releases against a free **Ed25519 `.sig` signature + SHA-512 hash** signed offline on the owner's PC (`R19`). Missing or invalid signatures delete the download and abort install.
 
-> **Current status:** Verification is **inactive** until at least one public key is committed in `electron/src/main/updateKeys.js` (`UPDATE_KEYS` is currently empty).
+> **Current status:** **Active** — `UPDATE_KEYS` in `electron/src/main/updateKeys.js` holds the owner's Ed25519 public key and Android release signing secrets (`SIGNING_KEY`, `ALIAS`, `KEY_STORE_PASSWORD`, `KEY_PASSWORD`) are configured on `4Lajf/Shiru`. Every published update asset requires a matching `.sig` signed offline before pressing Publish.
 
 ---
 
