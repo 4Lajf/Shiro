@@ -210,4 +210,58 @@ for (const [labels, ...lines] of [
   assert.equal(decodeSubtitleBytes(encode(written, label)), written, `${label}: ${lines[at]}`)
 }
 
+/** Bytes of a text in a two-byte legacy encoding (Big5, GBK, EUC-JP, EUC-KR, Shift_JIS), made from TextDecoder. */
+const multiTables = new Map()
+function encodeMulti (text, label) {
+  let table = multiTables.get(label)
+  if (!table) {
+    table = new Map()
+    const dec = new TextDecoder(label)
+    for (let i = 0; i < 128; i++) table.set(String.fromCharCode(i), [i])
+    for (let a = 0x81; a <= 0xfe; a++) {
+      for (let b = 0x40; b <= 0xfe; b++) {
+        if (b === 0x7f) continue
+        const ch = dec.decode(Uint8Array.of(a, b))
+        if (ch.length === 1 && ch !== '\ufffd' && !table.has(ch)) table.set(ch, [a, b])
+      }
+    }
+    multiTables.set(label, table)
+  }
+  const out = []
+  for (const ch of text) {
+    assert.ok(table.has(ch), `${label} has no ${ch}`)
+    out.push(...table.get(ch))
+  }
+  return Uint8Array.from(out)
+}
+
+// Thai (Windows-874), Big5, EUC-JP, short EUC-KR/GBK, all-caps Greek & KOI8-R/U, and single-line files across legacy encodings.
+for (const [label, ...lines] of [
+  ['big5', '你好世界，我們去看海吧！', '這到底是怎麼回事？我不知道。', '快點逃走！已經來不及了！', '謝謝你，我的朋友。', '不要放棄！', '你在說什麼？', '你好嗎？', '別走！'],
+  ['gbk', '你好世界，我们去看海吧！', '这到底是怎么回事？我不知道。', '快点逃走！已经来不及了！', '谢谢你，我的朋友。', '不要放弃！', '你在说什么？', '你好吗？', '别走！'],
+  ['euc-jp', 'こんにちは、世界！', '「魔法少女」の戦いが始まる！', '早く逃げろ！もう時間がない！', 'ありがとう、友達よ。', '大丈夫？', '行こう！', 'もう大丈夫だ。', '信じられない…'],
+  ['shift_jis', 'もう大丈夫だ。', '何をしているんだ？', 'みんな、行くぞ！', '信じられない…'],
+  ['euc-kr', '안녕하세요 반갑습니다', '빨리 도망쳐! 시간이 없어!', '고마워, 내 친구.', '미안해.', '괜찮아?', '포기하지 마!']
+]) for (const line of lines) for (const make of [srt, ass]) {
+  assert.equal(decodeSubtitleBytes(encodeMulti(make(line), label)), make(line), `${label}: ${line}`)
+}
+
+for (const [label, ...lines] of [
+  ['windows-874', 'สวัสดีครับ สบายดีไหม', 'เราต้องรีบไปเดี๋ยวนี้เลย', 'ฉันไม่รู้ว่าเกิดอะไรขึ้นที่นี่', 'ขอบคุณมากนะ เพื่อนรัก', 'ไปกันเถอะ!', 'คนดี', 'ไม่เป็นไร', 'เกิดอะไรขึ้น?', 'อย่ายอมแพ้นะ!', 'คุณกำลังพูดอะไรอยู่?'],
+  ['windows-1253', 'Άκουσέ με, σε παρακαλώ.', 'ΚΑΛΗΜΕΡΑ, ΤΙ ΚΑΝΕΙΣ;', 'ΠΡΕΠΕΙ ΝΑ ΦΥΓΟΥΜΕ ΑΜΕΣΩΣ!', 'ΔΕΝ ΞΕΡΩ ΤΙ ΣΥΜΒΑΙΝΕΙ ΕΔΩ!', 'ΟΧΙ, ΜΗΝ ΦΥΓΕΙΣ!', 'ΕΥΧΑΡΙΣΤΩ ΠΟΛΥ!', 'ΣΤΑΜΑΤΑ ΤΩΡΑ!'],
+  ['iso-8859-7', 'Άκουσέ με, σε παρακαλώ.', 'ΚΑΛΗΜΕΡΑ, ΤΙ ΚΑΝΕΙΣ;', 'ΠΡΕΠΕΙ ΝΑ ΦΥΓΟΥΜΕ ΑΜΕΣΩΣ!', 'ΟΧΙ, ΜΗΝ ΦΥΓΕΙΣ!', 'ΕΥΧΑΡΙΣΤΩ ΠΟΛΥ!'],
+  ['koi8-r', 'Привет, как дела?', 'Нам нужно уходить прямо сейчас!', 'привет, как дела?', 'нам нужно уходить прямо сейчас!', 'ПРИВЕТ, КАК ДЕЛА?', 'НАМ НУЖНО УХОДИТЬ ПРЯМО СЕЙЧАС!', 'ПОДОЖДИ МЕНЯ!', 'ЧТО ПРОИСХОДИТ?', 'ОСТАНОВИСЬ!'],
+  ['koi8-u', 'Привіт, як справи?', 'Дякую тобі, друже.', 'привіт, як справи?', 'ПРИВІТ, ЯК СПРАВИ?', 'ЩО ВІДБУВАЄТЬСЯ?', 'МИ ПОВИННІ ЙТИ!'],
+  ['windows-1251', 'ПРИВЕТ, КАК ДЕЛА?', 'НАМ НУЖНО УХОДИТЬ ПРЯМО СЕЙЧАС!', 'ЗДРАВЕЙ, КАК СИ?', 'ТРЯБВА ДА ТРЪГВАМЕ ВЕДНАГА!', 'МОРАМО ОДМАХ ДА ИДЕМО!', 'привет, как дела?', 'он ушёл домой.', 'где он?'],
+  ['windows-1250', 'Ďakujem ti, priateľ môj.', 'Žiadny problém.', 'Čo sa deje?', 'Došao sam te spasiti.', 'Tko je taj čovjek?', 'Tűnj el innen, te őrült!', 'Aşteaptă-mă!', 'Mâine mergem la şcoală.'],
+  ['iso-8859-2', 'Ďakujem ti, priateľ môj.', 'Žiadny problém.', 'Čo sa deje?', 'Došao sam te spasiti.', 'Tko je taj čovjek?', 'Možeš li mi pomoći?'],
+  ['windows-1254', 'Bunca zaman neredeydin?', 'Gitmemiz lazım, artık çok geç.', 'Ağabeyim senden daha güçlü.', 'Teşekkür ederim, arkadaşım.'],
+  ['windows-1256', 'يجب أن نذهب الآن إلى المدينة!', 'لا أعرف ما الذي يحدث هنا.', 'أين ذهب الناس في الصباح؟', 'مرحبا، كيف حالك؟'],
+  ['iso-8859-6', 'يجب أن نذهب الآن إلى المدينة!', 'لا أعرف ما الذي يحدث هنا.', 'أين ذهب الناس في الصباح؟'],
+  ['windows-1255', 'שלום, מה שלומך?', 'אנחנו חייבים ללכת עכשיו!', 'אני לא יודע מה קורה כאן.', 'לאן הם הולכים?'],
+  ['windows-1252', 'È vero!', 'Caffè e tè.', 'Aitäh, sõber.', 'Šokolaad ja žanr.', 'Við verðum að fara.', 'Þakka þér!', '10µm film', '«Bonjour»', '1¾ cups']
+]) for (const line of lines) for (const make of [srt, ass]) {
+  assert.equal(decodeSubtitleBytes(encode(make(line), label)), make(line), `${label}: ${line}`)
+}
+
 console.log('subtitleEncoding selftest passed')
