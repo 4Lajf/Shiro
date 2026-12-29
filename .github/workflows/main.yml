@@ -9,6 +9,9 @@ on:
         default: false
         type: boolean
 
+permissions:
+  contents: write
+
 env:
   NODE_VERSION: '24.15.0'
   PNPM_VERSION: '10.34.1'
@@ -44,6 +47,8 @@ jobs:
 
       - name: Build Electron Bundle & Run Real Electron + libmpv E2E
         run: |
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
+          pnpm -C electron exec install-electron
           pnpm -C electron run prepare:mpv
           pnpm -C electron run web:build
           pnpm test:e2e

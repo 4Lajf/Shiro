@@ -726,7 +726,7 @@ private:
                 Writer w;
                 w.u64(req_id);
                 w.i32(rc);
-                sendEvt(EVT_COMMAND_SYNC_RESULT, w);
+                sendMsg(EVT_COMMAND_SYNC_RESULT, w);
                 return true;
             }
 
