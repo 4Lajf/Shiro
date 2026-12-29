@@ -16,7 +16,7 @@ if (process.argv[2] === 'watcher') {
   setTimeout(() => process.exit(7), 60_000)
   process.send?.('ready')
 } else if (process.argv[2] === 'parent') {
-  const child = spawn(process.execPath, ['--experimental-default-type=module', self, 'watcher'], { detached: true, stdio: 'ignore' })
+  const child = spawn(process.execPath, [self, 'watcher'], { detached: true, stdio: 'ignore' })
   child.unref()
   console.log(child.pid)
   await sleep(800)
@@ -52,7 +52,7 @@ if (process.argv[2] === 'watcher') {
 
   // 4. for real: the watcher's parent ends, and the watcher is gone within 5 s (it would otherwise live 60 s)
   {
-    const parent = spawn(process.execPath, ['--experimental-default-type=module', self, 'parent'], { stdio: ['ignore', 'pipe', 'inherit'] })
+    const parent = spawn(process.execPath, [self, 'parent'], { stdio: ['ignore', 'pipe', 'inherit'] })
     let out = ''
     parent.stdout.on('data', (d) => { out += d })
     await new Promise((resolve) => parent.on('close', resolve))

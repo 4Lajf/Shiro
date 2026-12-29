@@ -25,8 +25,8 @@ if (!STAGE) {
   const self = fileURLToPath(import.meta.url)
   const hooks = pathToFileURL(join(root, 'scripts', 'shiru-node-hooks.mjs')).href
   const runs = [
-    { stage: 'core', args: ['--experimental-default-type=module', self] },
-    { stage: 'shell', args: ['--import', hooks, '--experimental-default-type=module', self] }
+    { stage: 'core', args: [self] },
+    { stage: 'shell', args: ['--import', hooks, self] }
   ]
   for (const run of runs) {
     const res = spawnSync(process.execPath, run.args, { cwd: root, stdio: 'inherit', env: { ...process.env, WC_STAGE: run.stage, TZ } })
