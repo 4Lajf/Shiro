@@ -31,7 +31,7 @@ python -I scripts/foundation/check.py
 python -B -m unittest discover -s scripts/foundation/autopilot/tools/tests
 ```
 
-Local runtime state (`scripts/foundation/autopilot/state/`) and optional machine-local overrides (`config.local.json` inside `scripts/foundation/autopilot/`) are gitignored.
+Local runtime state (`state/`) and optional machine-local overrides (`config.local.json`) inside `scripts/foundation/autopilot/` are gitignored.
 
 ## Recording a New Standing Product Rule
 
