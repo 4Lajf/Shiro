@@ -16,6 +16,7 @@ import '@/styles/primitives.css'
 import '@/styles/platforms.css'
 import '@/shiru.css'
 import { installTitleTips } from '@/modules/lib/hoverTip.js'
+import { installInputModality } from '@/modules/lib/dialogActions.js'
 import { ignoreInterruptedPlay } from '@/modules/lib/playInterrupted.js'
 import '@/modules/humanDateSetup.js' // dates and the clock by the viewer's hand-set Windows patterns, before anything is drawn
 
@@ -33,6 +34,8 @@ if (typeof document !== 'undefined') {
 
 // Native title tooltips are drawn as the app's styled tip instead (owner 2026-11-01).
 installTitleTips()
+// Track mouse/touch vs keyboard modality so pointer-opened dialogs never flash stray button focus rings.
+installInputModality()
 // A pause or a new file before playback starts is not an error (lib/playInterrupted.js).
 ignoreInterruptedPlay()
 

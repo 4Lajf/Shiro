@@ -12,6 +12,7 @@
   import { onlineTvDevices, tvRemoteOpen } from '@/modules/remoteServer/tvCast.js'
   import { createDragDismiss, dragBackdropOpacity } from '@/modules/lib/dragDismiss.js'
   import { cutText } from '@/modules/lib/cutText.js'
+  import { scrollFade } from '@/modules/lib/scrollFade.js'
 
   /** @type {import('simple-store-svelte').Writable<string[]>} */
   const drawerItems = writable([])
@@ -79,19 +80,23 @@
   role='dialog'
   aria-label='More'
 >
-  <div
-    class='drawer-handle-hit'
+  <button
+    type='button'
+    class='drawer-handle-hit not-reactive'
     tabindex='-1'
+    data-focus-tier='none'
+    aria-label='Close menu'
     on:touchstart|passive={onHandleTouchStart}
     on:touchmove|passive={onHandleTouchMove}
     on:touchend={onHandleTouchEnd}
     on:touchcancel={onHandleTouchEnd}
     use:click={onHandleClick}
   >
-    <div class='drawer-handle pointer' />
-  </div>
+    <span class='drawer-handle pointer' aria-hidden='true' />
+  </button>
   {#if $phoneLayout}
-    <div class='phone-sheet-scroll'>
+    <div class='phone-sheet-scroll-wrap'>
+    <div class='phone-sheet-scroll' use:scrollFade={{ active: $drawerOpen && $phoneLayout }}>
       <button type='button' class='phone-account-card' data-focus-tier='row' on:click={() => { closeDrawer(); modal.toggle(modal.PROFILE) }}>
         {#if phoneAvatar}
           <img src={phoneAvatar} alt='' class='phone-account-avatar' />
@@ -128,6 +133,7 @@
           <NavItem item='DONATE' size={'18px'} drawer={true} {closeDrawer} />
         </div>
       {/if}
+    </div>
     </div>
   {:else}
     <div class='overflow-y-auto vh-60 mx-15 pb-5'>
@@ -183,21 +189,25 @@
     transition: none !important;
   }
   .drawer-handle-hit {
+    width: 100%;
+    border: 0;
+    background: transparent;
     padding: 10px 0 10px;
     display: flex;
     justify-content: center;
     touch-action: none;
   }
   .drawer-handle {
+    display: block;
     width: 3.6rem;
     height: .4rem;
     border-radius: 0.4rem;
-    background: hsla(var(--white-color-hsl), 0.24);
+    background: var(--sheet-handle-bg);
   }
   .drawer.phone-more-sheet .drawer-handle {
-    width: 38px;
-    height: 4px;
-    background: hsla(var(--white-color-hsl), 0.24);
+    width: var(--sheet-handle-width, 38px);
+    height: var(--sheet-handle-height, 4px);
+    background: var(--sheet-handle-bg);
   }
   .drawer-backdrop {
     background: hsla(var(--black-color-hsl), 0.58);
@@ -228,6 +238,49 @@
     }
   }
 
+  .phone-sheet-scroll-wrap {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .phone-sheet-scroll-wrap::before,
+  .phone-sheet-scroll-wrap::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    z-index: 4;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.18s ease;
+  }
+  .phone-sheet-scroll-wrap::before {
+    top: 0;
+    height: min(36px, 16%);
+    background: linear-gradient(
+      0deg,
+      hsla(var(--dark-color-light-hsl), 0) 0%,
+      hsla(var(--dark-color-light-hsl), 0.35) 38%,
+      hsla(var(--dark-color-light-hsl), 0.82) 76%,
+      hsl(var(--dark-color-light-hsl)) 100%
+    );
+  }
+  .phone-sheet-scroll-wrap::after {
+    bottom: 0;
+    height: min(52px, 20%);
+    background: linear-gradient(
+      180deg,
+      hsla(var(--dark-color-light-hsl), 0) 0%,
+      hsla(var(--dark-color-light-hsl), 0.35) 38%,
+      hsla(var(--dark-color-light-hsl), 0.82) 76%,
+      hsl(var(--dark-color-light-hsl)) 100%
+    );
+  }
+  .phone-sheet-scroll-wrap[data-fade-top]::before,
+  .phone-sheet-scroll-wrap[data-fade-bottom]::after {
+    opacity: 1;
+  }
   .phone-sheet-scroll {
     max-height: min(74vh, calc(100vh - 80px));
     overflow-y: auto;
@@ -235,6 +288,8 @@
     touch-action: pan-y;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
+    scroll-padding-top: min(36px, 16%);
+    scroll-padding-bottom: min(52px, 20%);
     display: flex;
     flex-direction: column;
     gap: 10px;

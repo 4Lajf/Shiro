@@ -1827,9 +1827,27 @@
   transform: translate3d(1.8rem, -50%, 0) scale(1.16);
 }
 
-/* Phone 36px touch-floor clamps for .ui-* primitives (legacy .btn/.form-control stay in Section A above) */
+/* Phone 36px touch-floor clamps + invisible 44px ::after hit areas for .ui-* primitives (legacy .btn/.form-control stay in Section A above) */
 :root.phone:not(.tv) .ui-btn {
   min-height: max(36px, var(--phone-touch-min, 36px));
+}
+:root.phone:not(.tv) .ui-btn:not(.position-absolute):not(.position-fixed) {
+  position: relative;
+}
+:root.phone:not(.tv) .ui-btn:not(.position-absolute):not(.position-fixed):not(.ui-btn-link)::after {
+  content: '';
+  position: absolute;
+  top: min(0px, calc((100% - var(--touch-target, 44px)) / 2));
+  right: 0;
+  bottom: min(0px, calc((100% - var(--touch-target, 44px)) / 2));
+  left: 0;
+}
+:root.phone:not(.tv) .ui-btn.ui-btn-sm:not(.position-absolute):not(.position-fixed)::after,
+:root.phone:not(.tv) .ui-btn.ui-btn-icon:not(.position-absolute):not(.position-fixed)::after {
+  top: min(0px, calc((100% - var(--touch-target, 44px)) / 2));
+  right: min(0px, calc((100% - var(--touch-target, 44px)) / 2));
+  bottom: min(0px, calc((100% - var(--touch-target, 44px)) / 2));
+  left: min(0px, calc((100% - var(--touch-target, 44px)) / 2));
 }
 :root.phone:not(.tv) .ui-btn:not(.ui-btn-stack) {
   height: max(36px, var(--phone-touch-min, 36px), var(--ui-btn-height, var(--button-height)));

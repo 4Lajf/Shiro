@@ -1,5 +1,6 @@
 <script>
   import SceneShell from '../SceneShell.svelte'
+  import Spinner from '@/components/Spinner.svelte'
   import { NOTE_HUES } from '@/modules/animeNotesCore.js'
   import { Check, Plus, Trash2, X, Play, SlidersHorizontal, Sparkles } from 'lucide-svelte'
 
@@ -127,7 +128,11 @@
           </div>
           <div class='dc-row'>
             <button type='button' class='ui-btn ui-btn-primary' disabled>Primary disabled</button>
-            <button type='button' class='ui-btn ui-btn-quiet' disabled>Quiet disabled</button>
+            <button type='button' class='ui-btn ui-btn-quiet' aria-disabled='true' title='Sign in to sync your list'>Soft disabled</button>
+            <button type='button' class='ui-btn ui-btn-primary ui-btn-loading' aria-busy='true' aria-disabled='true'>
+              <span>Saving changes</span>
+              <span class='ui-btn-busy' aria-hidden='true'><Spinner size='1.4rem' /></span>
+            </button>
             <button type='button' class='ui-btn ui-btn-primary ui-btn-sm' on:click={() => noteAction('Small primary pressed')}>Small CTA</button>
             <button type='button' class='ui-btn ui-btn-quiet ui-btn-lg' on:click={() => noteAction('Large quiet pressed')}>Large quiet</button>
           </div>

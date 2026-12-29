@@ -412,11 +412,19 @@ export function dragScroll(node) {
   let suppressClick = false
   const controller = new AbortController()
   const opts = { signal: controller.signal }
-  node.addEventListener('pointerleave', () => {
-    if (dragging && activePointer) {
+  const cleanupDrag = () => {
+    if (dragging && activePointer != null) {
+      node.style.removeProperty('cursor')
       try { node.releasePointerCapture(activePointer) } catch {}
     }
     dragging = false
+    activePointer = null
+  }
+  node.addEventListener('pointerleave', cleanupDrag, opts)
+  node.addEventListener('pointercancel', cleanupDrag, opts)
+  node.addEventListener('lostpointercapture', cleanupDrag, opts)
+  node.addEventListener('dragstart', (e) => {
+    if (dragging) e.preventDefault()
   }, opts)
   node.addEventListener('click', (e) => {
     if (suppressClick) {
@@ -425,30 +433,22 @@ export function dragScroll(node) {
     }
     dragging = false
   }, opts)
-  node.addEventListener('mouseleave', () => dragging = false, opts)
+  node.addEventListener('mouseleave', cleanupDrag, opts)
   node.addEventListener('pointerdown', e => activePointer = e.pointerId, opts)
-  node.addEventListener('mouseup', () => {
-    if (dragging && activePointer) {
-      node.style.removeProperty('cursor')
-      try { node.releasePointerCapture(activePointer) } catch {}
-    }
-    dragging = false
-  }, opts)
+  node.addEventListener('mouseup', cleanupDrag, opts)
   node.addEventListener('pointerup', (e) => {
     if (dragging && dragged) {
       suppressClick = true
       e.stopPropagation()
       setTimeout(() => suppressClick = false).unref?.()
     }
-    if (dragging && activePointer) {
-      node.style.removeProperty('cursor')
-      try { node.releasePointerCapture(activePointer) } catch {}
-    }
-    dragging = false
+    cleanupDrag()
   }, opts)
   node.addEventListener('mousedown', e => {
+    if (e.button !== 0) return
     const target = e.target
     if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target.isContentEditable) return
+    if (target instanceof Element && target.closest('[role="dialog"], [role="menu"]')) return
     dragged = false
     dragging = true
     draggedX = 0
@@ -458,9 +458,8 @@ export function dragScroll(node) {
   }, opts)
   node.addEventListener('mousemove', e => {
     if (!dragging) return true
-    if (isMouseLeave(node, e.clientX, e.clientY)) {
-      if (activePointer) try { node.releasePointerCapture(activePointer) } catch {}
-      dragging = false
+    if ((e.buttons & 1) === 0 || isMouseLeave(node, e.clientX, e.clientY)) {
+      cleanupDrag()
       return true
     }
     draggedX += Math.abs(e.clientX - startX)
@@ -471,14 +470,16 @@ export function dragScroll(node) {
     node.style.cursor = 'grabbing'
     if (draggedX > threshold || draggedY > threshold) {
       dragged = true
-      try { node.setPointerCapture(activePointer) } catch {}
+      if (activePointer != null) {
+        try { node.setPointerCapture(activePointer) } catch {}
+      }
     }
   }, opts)
   function isMouseLeave(node, x, y) {
     const rect = node.getBoundingClientRect()
     return x < rect.left || x > rect.right || y < rect.top || y > rect.bottom
   }
-  return { destroy: () => controller.abort() }
+  return { destroy: () => { cleanupDrag(); controller.abort() } }
 }
 
 const DirectionKeyMap = { ArrowDown: 'down', ArrowUp: 'up', ArrowLeft: 'left', ArrowRight: 'right' }

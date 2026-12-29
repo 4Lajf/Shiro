@@ -22,6 +22,8 @@
   export let dialogEl = null
   /** @type {(e?: MouseEvent) => void} */
   export let onScrimClick = () => {}
+
+  let pressStartedOnScrim = false
 </script>
 
 <div
@@ -42,7 +44,12 @@
     aria-label={scrimLabel}
     in:scrimFade|global={{ duration: isKit ? 0 : 180 }}
     out:scrimFade|global={{ duration: isKit ? 0 : 140 }}
-    on:click={onScrimClick}
+    on:pointerdown={(e) => { pressStartedOnScrim = e.target === e.currentTarget }}
+    on:click={(e) => {
+      const fromScrim = pressStartedOnScrim
+      pressStartedOnScrim = false
+      if (fromScrim) onScrimClick(e)
+    }}
   ></button>
   <div
     class='dialog {dialogClass}'
@@ -54,11 +61,15 @@
     role='dialog'
     aria-modal='true'
     aria-label={ariaLabel}
+    tabindex='-1'
+    data-focus-keep-bg
     in:modalPop|global={{ duration: isKit ? 0 : (sheetOnPhone ? 210 : 200), sheetOnPhone }}
     out:modalPop|global={{ duration: isKit ? 0 : (sheetOnPhone ? 160 : 150), sheetOnPhone, out: true }}
   >
     {#if sheetOnPhone}
-      <div class='sheet-handle-row' aria-hidden='true'><span class='sheet-handle-pill'></span></div>
+      <button type='button' class='sheet-handle-row not-reactive' tabindex='-1' data-focus-tier='none' aria-label={scrimLabel} on:click={onScrimClick}>
+        <span class='sheet-handle-pill' aria-hidden='true'></span>
+      </button>
     {/if}
     <slot />
   </div>
@@ -99,8 +110,13 @@
     overflow-y: auto;
     padding: 2rem 2.2rem;
     background: var(--surface-card);
-    border: 1px solid var(--hairline-control);
-    border-radius: var(--radius-modal, 0.75rem);
+    border: var(--overlay-border);
+    border-radius: var(--overlay-radius, var(--radius-modal, 0.75rem));
+    box-shadow: var(--tip-shadow);
+    outline: none;
+  }
+  .dialog:focus {
+    outline: none;
     box-shadow: var(--tip-shadow);
   }
   .dialog.flex-col {
@@ -134,15 +150,20 @@
   }
   .sheet-handle-row {
     display: none;
+    width: 100%;
+    border: 0;
+    background: transparent;
     justify-content: center;
     padding: 0 0 12px;
     flex-shrink: 0;
+    cursor: pointer;
   }
   .sheet-handle-pill {
-    width: 36px;
-    height: 4px;
+    display: block;
+    width: var(--sheet-handle-width, 38px);
+    height: var(--sheet-handle-height, 4px);
     border-radius: 999px;
-    background: hsla(var(--white-color-hsl), 0.22);
+    background: var(--sheet-handle-bg);
   }
   :global(:root.phone:not(.tv)) .dialog-layer {
     padding: max(12px, var(--safe-area-top, 0px)) max(12px, var(--safe-area-right, 0px)) max(12px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) max(12px, var(--safe-area-left, 0px));
@@ -169,7 +190,7 @@
     width: 100%;
     max-width: 560px;
     max-height: calc(100vh - max(16px, var(--safe-area-top, 0px)));
-    border-radius: 14px 14px 0 0;
+    border-radius: var(--sheet-radius-top, 14px) var(--sheet-radius-top, 14px) 0 0;
     border-bottom: 0;
     padding: 10px max(16px, var(--safe-area-right, 0px)) max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) max(16px, var(--safe-area-left, 0px));
   }

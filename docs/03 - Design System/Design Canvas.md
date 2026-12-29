@@ -13,7 +13,7 @@ updated: "2026-12-29"
 
 Single visual reference across Desktop, Android Phone (`:root.phone`), and Android TV (`:root.tv`), in **Dark** and **AMOLED** (`:root[data-theme='default-amoled']`).
 Live preview: **UI Kit → Design canvas** (`common/routes/showcase/scenes/DesignCanvasScene.svelte`).
-Automated enforcement: `scripts/design-canvas-selftest.mjs` and `scripts/android-guards-selftest.mjs`.
+Automated enforcement: `scripts/design-canvas-selftest.mjs`, `scripts/android-guards-selftest.mjs`, and cross-repo token parity check `scripts/ui-parity-check.mjs` (against `lycoris-cafe-v2`).
 
 ---
 
@@ -49,6 +49,10 @@ Automated enforcement: `scripts/design-canvas-selftest.mjs` and `scripts/android
 | `var(--hairline-subtle)` / `var(--hairline-control)` / `var(--hairline-focus)` | `0.08` / `0.14` / `0.38` white hairlines | theme-derived |
 | `var(--ink-strong)` / `var(--ink-control)` / `var(--ink-body)` / `var(--ink-muted)` / `var(--ink-placeholder)` | `100%` / `90%` / `80%` / `60%` / `42%` white ink ladder (placeholder/disabled only for `42%`) | theme-derived |
 | `var(--ink-on-light)` / `var(--danger-ink)` | `#0e1015` ink on white CTAs / `hsl(352,90%,76%)` destructive text | theme-derived |
+| `var(--cta-bg)` / `var(--cta-bg-hover)` / `var(--cta-ink)` | Primary CTA fill, hover fill, and ink (routes `.ui-btn-primary`; white CTA in Shiru, shared token contract with `lycoris-cafe-v2`) | `var(--ink-strong)` / `86%` white / `#0e1015` |
+| `var(--nav-inactive-color)` | Inactive sidebar/rail icon & label ink (~7:1 contrast) | `var(--dm-muted-text-color)` |
+| `var(--overlay-border)` / `var(--overlay-radius)` / `var(--overlay-shadow)` | Modal & sheet frame hairline, radius (`0.75rem`), and elevation shadow | theme-derived |
+| `var(--sheet-radius-top)` / `var(--sheet-handle-bg)` / `var(--touch-target)` | Phone sheet top radius (`14px`), drag handle tint, and `44px` invisible hit-area floor | theme-derived |
 
 ### Geometry & Semantic Accents
 
@@ -70,8 +74,8 @@ Automated enforcement: `scripts/design-canvas-selftest.mjs` and `scripts/android
 
 ## 3. Shared Primitives & Focus Rules (`primitives.css` & `platforms.css`)
 
-- **Buttons:** `.ui-btn` + variant (`.ui-btn-primary`, `.ui-btn-quiet`, `.ui-btn-ghost`, `.ui-btn-danger`, `.ui-btn-danger-quiet`) + optional size (`.ui-btn-sm`, `.ui-btn-lg`, `.ui-btn-icon`, `.ui-btn-stack`). Customize geometry only via `--ui-btn-{height,px,min-width,gap,font-size,font-weight,radius}` — never override variant colors/hover/disabled in component `<style>`. Wrap icon+text labels in `<span>`, put `.position-absolute` on positioned children, use Svelte `{#if}` (not `d-none`), and never mix `gap-*` or `.text-dark` onto `.ui-btn`.
-- **Tabs, chips & dialogs:** `.ui-tab`, `.ui-seg` / `.ui-seg-btn`, `.ui-chip` / `.ui-chip-tinted` (`--chip-hue`), `.ui-note-chip` (`--note-hue`), `.ui-input`, `.ui-textarea`, `.ui-modal-layer`, `.ui-scrim`, `.ui-dialog`, `.ui-dialog-head`, `.ui-dialog-foot`, `.ui-quiet-scope` (Settings).
+- **Buttons:** `.ui-btn` + variant (`.ui-btn-primary`, `.ui-btn-quiet`, `.ui-btn-ghost`, `.ui-btn-danger`, `.ui-btn-danger-quiet`) + optional size (`.ui-btn-sm`, `.ui-btn-lg`, `.ui-btn-icon`, `.ui-btn-stack`) + optional `.ui-btn-loading` (hides label in-place with centered `.ui-btn-busy` overlay so width never jumps) and `aria-disabled="true"` soft-disabled state. Customize geometry only via `--ui-btn-{height,px,min-width,gap,font-size,font-weight,radius}` — never override variant colors/hover/disabled in component `<style>`. Wrap icon+text labels in `<span>`, put `.position-absolute` on positioned children, use Svelte `{#if}` (not `d-none`), and never mix `gap-*` or `.text-dark` onto `.ui-btn`.
+- **Tabs, chips, sheets & dialogs:** `.ui-tab`, `.ui-seg` / `.ui-seg-btn`, `.ui-chip` / `.ui-chip-tinted` (`--chip-hue`), `.ui-note-chip` (`--note-hue`), `.ui-input`, `.ui-textarea`, `.ui-modal-layer`, `.ui-scrim`, `.ui-dialog`, `.ui-dialog-head`, `.ui-dialog-foot`, `.ui-quiet-scope` (Settings). Scrollable phone sheets (`BottomSheet.svelte`, `Bottombar.svelte` More sheet) use `use:scrollFade` (`common/modules/lib/scrollFade.js`) for top/bottom overflow edge fades, and `DialogShell.svelte` / `dialogActions.js` track pointer-vs-keyboard modality (`installInputModality`) so mouse/touch opens land silently on the dialog panel instead of flashing a button focus ring.
 - **Cut text moves (`R13`, `use:cutText` from `common/modules/lib/cutText.js`):** put the action on the element that cuts its text (`text-truncate`, `text-overflow` or `line-clamp`) when the cut part is information: titles, episode and file names, group and device names, status lines, notifications. One line glides to its end and back, several lines go up one whole line at a time, and only when the text is really cut. Phone and PC: while it is whole on the screen. TV: only in the focused card; when the focus sits on a button beside the text, name the row (`use:cutText={'.remote-dl-row'}`).
   - **Never scroll text on:** the Home hero title (`FullBanner`), any poster card (`SmallCard`, `EpisodeCard`, `FullCard`, `MissedPosterCard`, `TodayTimelineRow`), Schedule show cards (`WeekEntry`, `CalendarEntry`), Search result posters, or Library show rows / mobile cards / details panel / episode rows (`LibraryShowCard`, `LibraryMobileCard`, `LibraryDetailsPanel`, `LibraryEpisodeCard`, `PlacedFiles`). Mark those card/row roots with `data-no-cut-text` so nested `AnimeNoteBadge` stays still while page-level status banners and tight controls (such as `RemoteStatusBanner`, `SelectMenu`, `CustomDropdown`, and `NoteFilterChips`) still scroll when truncated; portaled context menus (`ShowContextMenu` / `EpisodeContextMenu`) set `data-cut-text`. Also not on synopses, text a tap opens in full, inputs, code, counters, dates, or fixed labels of buttons and chips (one that is cut is a layout fault).
   - Only on `div`, `span`, `p` and headings (it uses a shadow root). Inside a `button`, `strong` or `li` put a `<span class='d-block text-truncate' use:cutText>`. Never write a second marquee.
@@ -80,7 +84,7 @@ Automated enforcement: `scripts/design-canvas-selftest.mjs` and `scripts/android
   2. Any `<button>` (including `.ui-btn`) with a direct colored text `<span class="badge">` child must wear `data-focus-tier="pill"` or `"flat"` (or wrap the badge).
   3. Never tag legacy `.btn` elements with `data-focus-tier="pill"|"flat"|"cta"` (or non-square `.btn*` with `data-focus-tier="danger"`).
 - **Android TV (`:root.tv`):** Primary CTAs rest translucent (`var(--tv-primary-rest-bg)`) and invert to `var(--white-color)` + `var(--tv-ink-focus)` + `var(--tv-shadow-pill)` on `:focus`; quiet buttons invert to `var(--tv-surface-focus)` (`var(--white-color)` in AMOLED) + `var(--tv-ink-focus)`; danger buttons invert to `var(--tv-danger-focus)` + `var(--white-color)`. Reuse `.tv-focus-pill`, `.tv-focus-flat`, `.tv-focus-cta`, `.tv-focus-danger`, `.tv-focus-input`, `.hover-fill`, `.hover-fill-soft`, and shared `.card-menu` / `.card-menu-item` with `common/modules/lib/contextMenu.js`.
-- **Android Phone (`:root.phone`):** Use `--phone-surface-1`, `--phone-surface-2`, `--phone-gutter` (`14px`), touch targets `>= var(--phone-touch-min, 36px)`, and safe-area tokens (`--safe-area-top`, `--safe-area-bottom`, `--safe-area-navigation-bottom`, `--safe-area-gesture-bottom`).
+- **Android Phone (`:root.phone`):** Use `--phone-surface-1`, `--phone-surface-2`, `--phone-gutter` (`14px`), `36px` visual button/input floor (`--phone-touch-min`) backed by systematic `44px` invisible `::after` hit areas (`--touch-target`) on `.ui-btn`, and safe-area tokens (`--safe-area-top`, `--safe-area-bottom`, `--safe-area-navigation-bottom`, `--safe-area-gesture-bottom`).
 - **WebView 80-110 safety (CI-enforced):**
   - Never put `:focus-visible` inside `:root.tv` (use `:focus`), and never mix `:focus-visible` with `:focus`/`:active`/base selectors in one comma list.
   - Guard `:has()` with `@supports selector(:has(*))`; never use unguarded `:is()`/`:where()` or `:not(a, b)` comma lists in Android/TV rules (chain `:not(a):not(b)`).
@@ -111,6 +115,7 @@ Automated enforcement: `scripts/design-canvas-selftest.mjs` and `scripts/android
 node --experimental-default-type=module scripts/svelte-compile-selftest.mjs
 node --experimental-default-type=module scripts/design-canvas-selftest.mjs
 node --experimental-default-type=module scripts/android-guards-selftest.mjs
+node --experimental-default-type=module scripts/ui-parity-check.mjs --optional
 ```
 
 ---

@@ -164,11 +164,20 @@
     margin-bottom: 2px;
   }
   :global(:root.phone) .home-section-title {
+    position: relative;
     --ui-btn-height: var(--phone-touch-min, 36px);
     --ui-btn-px: 0;
     font-size: 16px !important;
     line-height: 22px;
     color: hsla(var(--white-color-hsl), 0.92) !important;
+  }
+  :global(:root.phone) .home-section-title::after {
+    content: '';
+    position: absolute;
+    top: -4px;
+    right: 0;
+    bottom: -4px;
+    left: 0;
   }
   :global(:root.phone) .home-carousel-arrow {
     display: none !important;

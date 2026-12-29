@@ -1443,4 +1443,73 @@ assert.deepEqual(
   `Undefined utility classes referenced in active Svelte markup (define them in common/base.css or common/styles/primitives.css, or replace with existing tokens):\n  ${undefinedUtilityClasses.join('\n  ')}`
 )
 
-console.log(`design-canvas selftest: ok (8 permanent invariant groups / 13 sub-assertions, ${NOTE_HUES.length} note hues, ${DISCOVERY_FILES.length} discovery files, ${blockBProps.size} Block B derived tokens, ${parsedSvelteCache.size} AST-verified Svelte files)`)
+// ---------------------------------------------------------------------------
+// 12. Guardrail #9: AST interactive-control discipline (ported from lycoris-cafe-v2)
+//     Inspects classes attached directly to <button>, [role="button"|"tab"|"option"]
+//     to catch bespoke pill-shaped buttons or unguarded desktop :focus-visible ring erasure.
+// ---------------------------------------------------------------------------
+const PILL_RADIUS_RX = /(?<![0-9.])(?:(?:[2-9]\d|\d{3,})px|(?:1\.[5-9]|[2-9]|\d{2,})(?:\.\d+)?rem)\b|(?:^|\s)(?:50%|100%)(?:\s|;|$)/i
+// Explicitly allowlist Design Canvas §1 Rule 3 circular button exceptions (avatars, circular TV remote D-pad keys, hue swatches, drag handles).
+const ALLOWED_CIRCULAR_BUTTON_RX = /(?:avatar|rm-dir|rm-ok|rm-key|dpad|swatch|hue-dot|color-dot|grip|handle|dot|circle|indicator)/i
+const FOCUS_RING_ERASE_SUBJECT_RX = /(?:^|[\s,+>~])\.ui-btn(?:-[a-z-]+)?(?=$|[\s.:[#>,+~])/
+
+const astButtonPillViolations = []
+const astFocusRingEraseViolations = []
+
+for (const { rel, raw, ast } of parsedSvelteCache.values()) {
+  if (!ast.css) continue
+  const interactiveClasses = new Set()
+  walkAst(ast.html, (node) => {
+    if (node.type !== 'Element') return
+    const roleAttr = (node.attributes || []).find((a) => a.type === 'Attribute' && a.name === 'role')
+    const roleVal = roleAttr ? extractSvelteAttrTokens(roleAttr).join(' ') : ''
+    const isControl = node.name === 'button' || roleVal === 'button' || roleVal === 'tab' || roleVal === 'option'
+    if (!isControl) return
+    for (const attr of node.attributes || []) {
+      if (attr.type === 'Attribute' && attr.name === 'class') {
+        for (const tok of extractSvelteAttrTokens(attr)) if (tok) interactiveClasses.add(tok)
+      } else if (attr.type === 'Class' && attr.name) {
+        interactiveClasses.add(attr.name)
+      }
+    }
+  })
+  if (interactiveClasses.size === 0) continue
+
+  const styleRaw = raw.slice(ast.css.content.start, ast.css.content.end)
+  const lineOffset = raw.slice(0, ast.css.content.start).split('\n').length - 1
+  for (const r of parseCssRules(styleRaw, lineOffset)) {
+    for (const d of r.decls) {
+      if (d.prop === 'border-radius' && PILL_RADIUS_RX.test(d.val)) {
+        for (const sel of r.selectors) {
+          const subj = subjectCompound(stripNotClauses(sel))
+          if (/::(?:before|after)/.test(subj)) continue
+          const classes = [...subj.matchAll(/\.([a-zA-Z0-9_-]+)/g)].map((m) => m[1])
+          const isAstBtn = classes.some((c) => interactiveClasses.has(c))
+          if (isAstBtn && !ALLOWED_CIRCULAR_BUTTON_RX.test(subj)) {
+            astButtonPillViolations.push(`${rel}:${d.line} [${sel}] border-radius: ${d.val}`)
+          }
+        }
+      }
+      if (d.prop === 'box-shadow' && /^none$/i.test(d.val.trim())) {
+        for (const sel of r.selectors) {
+          if (/:focus\b|:disabled\b|:root[^\s>+~]*\.(?:phone|tv|gamepad-nav)\b/.test(sel)) continue
+          if (FOCUS_RING_ERASE_SUBJECT_RX.test(subjectCompound(stripNotClauses(sel)))) {
+            astFocusRingEraseViolations.push(`${rel}:${d.line} [${sel}] erases .ui-btn :focus-visible ring via box-shadow: none`)
+          }
+        }
+      }
+    }
+  }
+}
+assert.deepEqual(
+  astButtonPillViolations,
+  [],
+  `Guardrail #9: bespoke interactive buttons must use var(--base-border-radius, 0.4rem), not pill/circle radius:\n  ${astButtonPillViolations.join('\n  ')}`
+)
+assert.deepEqual(
+  astFocusRingEraseViolations,
+  [],
+  `Guardrail #9: Svelte styles must not erase desktop .ui-btn :focus-visible ring with unguarded box-shadow: none:\n  ${astFocusRingEraseViolations.join('\n  ')}`
+)
+
+console.log(`design-canvas selftest: ok (9 permanent invariant groups / 15 sub-assertions, ${NOTE_HUES.length} note hues, ${DISCOVERY_FILES.length} discovery files, ${blockBProps.size} Block B derived tokens, ${parsedSvelteCache.size} AST-verified Svelte files)`)

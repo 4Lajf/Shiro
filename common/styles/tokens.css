@@ -124,7 +124,6 @@
   --dm-badge-bg-color: transparent;
   --dm-badge-border-color: transparent;
   --dm-table-border-color: var(--gray-color-very-dim);
-  --nav-inactive-color: var(--gray-color-very-dim);
   --dm-code-bg-color: hsla(var(--black-color-hsl), 0.1);
   --dm-code-border-color: hsla(var(--black-color-hsl), 0.15);
   --accent-color: #e5204c;
@@ -238,8 +237,17 @@
   --note-hue-sage: #7ab38a;
   --note-hue-slate: #919eb0;
   --note-hue-default: var(--note-hue-slate);
+  --radius-card: 0.6rem;
   --radius-panel: 0.65rem;
   --radius-modal: 0.75rem;
+  --overlay-radius: var(--radius-modal);
+  --overlay-shadow: 0 1.4rem 4rem hsla(var(--black-color-hsl), 0.62);
+  --modal-backdrop-bg: hsla(var(--black-color-hsl), 0.85);
+  --sheet-backdrop-bg: hsla(var(--black-color-hsl), 0.62);
+  --sheet-radius-top: 14px;
+  --sheet-handle-width: 38px;
+  --sheet-handle-height: 4px;
+  --touch-target: 44px;
   --toast-edge: 0 0 0 0 transparent;
   --toast-shadow-alpha: 0.62;
   --z-sticky: 20;
@@ -250,6 +258,7 @@
   --z-tooltip: 100002;
   --surface-scrim: hsla(var(--black-color-hsl), 0.72);
   --ink-on-light: #0e1015;
+  --cta-ink: var(--ink-on-light);
   --dm-button-primary-bg-color: var(--primary-color);
   --dm-button-primary-bg-color-hover: var(--primary-color-light);
   --dm-input-invalid-border-color: var(--danger-fill);
@@ -273,6 +282,7 @@
   --dm-base-text-color: hsla(var(--white-color-hsl), 0.8);
   --dm-base-text-color-light: hsla(var(--white-color-hsl), 0.65);
   --dm-muted-text-color: hsla(var(--white-color-hsl), 0.6);
+  --nav-inactive-color: var(--dm-muted-text-color);
   --dm-text-color: var(--white-color);
   --dm-base-body-bg-color: var(--dark-color);
   --dm-horizontal-rule-color: hsla(var(--white-color-hsl), 0.05);
@@ -341,6 +351,8 @@
   --surface-subtle: hsla(var(--white-color-hsl), 0.07);
   --surface-subtle-hover: hsla(var(--white-color-hsl), 0.12);
   --ink-strong: var(--white-color);
+  --cta-bg: var(--ink-strong);
+  --cta-bg-hover: hsla(var(--white-color-hsl), 0.86);
   --ink-body: hsla(var(--white-color-hsl), 0.8);
   --ink-control: hsla(var(--white-color-hsl), 0.9);
   --ink-muted: hsla(var(--white-color-hsl), 0.6);
@@ -348,6 +360,8 @@
   --hairline-subtle: hsla(var(--white-color-hsl), 0.08);
   --hairline-control: hsla(var(--white-color-hsl), 0.14);
   --hairline-focus: hsla(var(--white-color-hsl), 0.38);
+  --overlay-border: 1px solid var(--hairline-control);
+  --sheet-handle-bg: hsla(var(--white-color-hsl), 0.24);
   --phone-bg: var(--dark-color);
   --phone-surface-1: var(--dark-color-light);
   --phone-surface-2: var(--dark-color-very-light);

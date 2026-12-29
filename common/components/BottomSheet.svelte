@@ -8,6 +8,7 @@
   import { escapePopover, closedPopover } from '@/modules/lib/popover.js'
   import { portal } from '@/modules/lib/contextMenu.js'
   import { createDragDismiss, dragBackdropOpacity } from '@/modules/lib/dragDismiss.js'
+  import { scrollFade } from '@/modules/lib/scrollFade.js'
 
   /** @type {boolean} */
   export let open = false
@@ -33,6 +34,7 @@
   let dragOffsetY = 0
   let dragging = false
   let unregBack = null
+  let pressStartedOnScrim = false
 
   function close () {
     dragging = false
@@ -223,7 +225,12 @@
       data-focus-tier='none'
       aria-label='Close sheet'
       style:opacity={dragOffsetY > 0 ? scrimOpacity : null}
-      on:click={(e) => { if (!closedPopover(e)) close() }}
+      on:pointerdown={(e) => { pressStartedOnScrim = e.target === e.currentTarget }}
+      on:click={(e) => {
+        const fromScrim = pressStartedOnScrim
+        pressStartedOnScrim = false
+        if (fromScrim && !closedPopover(e)) close()
+      }}
     ></button>
     <div
       bind:this={sheetEl}
@@ -245,16 +252,16 @@
         on:touchend={onHandleTouchEnd}
         on:touchcancel={onHandleTouchEnd}
       >
-        <div
-          class='bs-handle-hit'
-          role='button'
+        <button
+          type='button'
+          class='bs-handle-hit not-reactive'
           tabindex='-1'
+          data-focus-tier='none'
           aria-label='Drag down to close'
           on:click={onHandleClick}
-          on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onHandleClick() } }}
         >
-          <div class='bs-handle'></div>
-        </div>
+          <span class='bs-handle' aria-hidden='true'></span>
+        </button>
         {#if title || $$slots.header}
           <div class='bs-header'>
             {#if $$slots.header}
@@ -265,8 +272,10 @@
           </div>
         {/if}
       </div>
-      <div class='bs-body'>
-        <slot {close} />
+      <div class='bs-body-wrap'>
+        <div class='bs-body' use:scrollFade={{ active: shown }}>
+          <slot {close} />
+        </div>
       </div>
       {#if $$slots.footer}
         <div class='bs-footer'>
@@ -324,7 +333,7 @@
     display: flex;
     flex-direction: column;
     background: var(--phone-sheet, var(--dark-color-light));
-    border-radius: 14px 14px 0 0;
+    border-radius: var(--sheet-radius-top, 14px) var(--sheet-radius-top, 14px) 0 0;
     box-shadow: inset 0 1px 0 var(--phone-hairline, hsla(var(--white-color-hsl), 0.07)), 0 -10px 30px hsla(var(--black-color-hsl), 0.55);
     padding-left: max(0px, calc(var(--safe-area-left, 0px) - max(0px, 100vw - 520px) / 2));
     padding-right: max(0px, calc(max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px)) - max(0px, 100vw - 520px) / 2));
@@ -381,6 +390,8 @@
     width: 100%;
     min-height: 36px;
     padding: 10px 0 8px;
+    border: 0;
+    background: transparent;
     display: flex;
     justify-content: center;
     align-items: center;
@@ -389,10 +400,11 @@
     cursor: grab;
   }
   .bs-handle {
-    width: 38px;
-    height: 4px;
+    display: block;
+    width: var(--sheet-handle-width, 38px);
+    height: var(--sheet-handle-height, 4px);
     border-radius: 999px;
-    background: hsla(var(--white-color-hsl), 0.24);
+    background: var(--sheet-handle-bg);
   }
   .bs-header {
     padding: 2px 16px 8px;
@@ -406,6 +418,50 @@
     font-variant-numeric: tabular-nums;
     color: hsla(var(--white-color-hsl), 0.94);
   }
+  .bs-body-wrap {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .bs-body-wrap::before,
+  .bs-body-wrap::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    z-index: 4;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.18s ease;
+  }
+  .bs-body-wrap::before {
+    top: 0;
+    height: min(36px, 16%);
+    background: linear-gradient(
+      0deg,
+      hsla(var(--dark-color-light-hsl), 0) 0%,
+      hsla(var(--dark-color-light-hsl), 0.35) 38%,
+      hsla(var(--dark-color-light-hsl), 0.82) 76%,
+      hsl(var(--dark-color-light-hsl)) 100%
+    );
+  }
+  .bs-body-wrap::after {
+    bottom: 0;
+    height: min(52px, 20%);
+    background: linear-gradient(
+      180deg,
+      hsla(var(--dark-color-light-hsl), 0) 0%,
+      hsla(var(--dark-color-light-hsl), 0.35) 38%,
+      hsla(var(--dark-color-light-hsl), 0.82) 76%,
+      hsl(var(--dark-color-light-hsl)) 100%
+    );
+  }
+  .bs-body-wrap[data-fade-top]::before,
+  .bs-body-wrap[data-fade-bottom]::after {
+    opacity: 1;
+  }
   .bs-body {
     flex: 1 1 auto;
     min-height: 0;
@@ -413,6 +469,8 @@
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
     scrollbar-width: none;
+    scroll-padding-top: min(36px, 16%);
+    scroll-padding-bottom: min(52px, 20%);
     padding: 4px 16px 12px;
   }
   .bs-body::-webkit-scrollbar {

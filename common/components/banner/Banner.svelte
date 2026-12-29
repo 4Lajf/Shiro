@@ -57,7 +57,7 @@
     }
   }
   :global(:root.phone) .banner-shell {
-    height: 372px;
+    height: calc(404px + var(--safe-area-top, 0px));
   }
   @media (max-height: 500px) and (orientation: landscape) {
     :global(:root.phone) .banner-shell {

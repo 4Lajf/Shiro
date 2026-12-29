@@ -53,6 +53,32 @@
   opacity: 0.45;
   cursor: default;
 }
+.ui-btn[aria-disabled='true']:active {
+  transform: none;
+  filter: none;
+}
+.ui-btn.ui-btn-loading {
+  position: relative;
+  cursor: progress;
+}
+.ui-btn.ui-btn-loading[aria-disabled='true'] {
+  opacity: 1;
+}
+.ui-btn.ui-btn-loading > :not(.ui-btn-busy):not(.position-absolute) {
+  visibility: hidden;
+}
+.ui-btn-busy {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  margin-left: 0 !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
 
 /* Sizes (set --ui-btn-height hook only so Phone max(36px, ...) clamps stay intact) */
 .ui-btn-sm {
@@ -73,13 +99,13 @@
 /* Variants */
 .ui-btn-primary {
   --ui-btn-font-weight: 700;
-  background: var(--ink-strong);
-  color: var(--ink-on-light);
+  background: var(--cta-bg);
+  color: var(--cta-ink);
 }
 @media (hover: hover) {
   :root:not(.tv):not(.gamepad-nav) .ui-btn-primary:not(:disabled):not([aria-disabled='true']):hover {
-    background: hsla(var(--white-color-hsl), 0.86);
-    color: var(--ink-on-light);
+    background: var(--cta-bg-hover);
+    color: var(--cta-ink);
   }
 }
 .ui-btn-quiet {
