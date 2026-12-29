@@ -2366,7 +2366,7 @@
   function takePlayerScreenshot ({ includeSubs } = {}) {
     return screenshot(engine, {
       includeSubs,
-      title: media?.title || media?.media?.title?.userPreferred || AnimeResolver.cleanFileName(current?.name || '') || 'Shiru',
+      title: media?.title || media?.media?.title?.userPreferred || AnimeResolver.cleanFileName(current?.name || '') || 'Shiro',
       episode: media?.episode ?? null,
       timeSec: getEffectiveTime()
     })
@@ -2556,7 +2556,7 @@
       toast.error('End time must be after start time')
       return
     }
-    const rawTitle = media?.title || media?.media?.title?.userPreferred || AnimeResolver.cleanFileName(current?.name || '') || 'Shiru'
+    const rawTitle = media?.title || media?.media?.title?.userPreferred || AnimeResolver.cleanFileName(current?.name || '') || 'Shiro'
     const epTag = media?.episode != null ? ` Ep ${media.episode}` : ''
     const tsTag = toTS(start).replace(/:/g, '-')
     const filename = `${rawTitle}${epTag} ${tsTag}.${clipFormat}`
@@ -3691,7 +3691,7 @@
       active,
       playerOnScreen,
       playing: active && !isPaused,
-      title: np?.title || 'Shiru',
+      title: np?.title || 'Shiro',
       subtitle: np?.media?.format === 'MOVIE' && (np.media?.episodes ?? 0) <= 1 ? 'The Movie' : [np?.episode === 0 || np?.episode ? `Episode ${np.episode}${np.media?.episodes ? ` of ${np.media.episodes}` : ''}` : '', np?.episodeTitle].filter(Boolean).join(' - ') || 'Watching',
       artwork: np?.artwork || np?.thumbnail || '',
       position: liveTime,

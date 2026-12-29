@@ -8,7 +8,7 @@
  */
 import { updateWindowKit } from './updateWindow.js'
 
-const TEMP_FOLDER = 'C:\\Users\\Viewer\\AppData\\Local\\Temp\\shiru-downloads'
+const TEMP_FOLDER = 'C:\\Users\\Viewer\\AppData\\Local\\Temp\\shiro-downloads'
 const CHOSEN_FOLDER = 'D:\\Anime\\Downloads'
 
 const CLOSING = 'An extension can fetch anything from the network while it runs. Use it only if you trust where it comes from.'

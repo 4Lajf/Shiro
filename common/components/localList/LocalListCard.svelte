@@ -59,7 +59,7 @@
   async function exportXml () {
     const xml = exportLocalListToMalXml(localList.entries(), mediaCache.value || {})
     try {
-      const res = await downloadTextFile(`shiru-local-list-${new Date().toISOString().slice(0, 10)}.xml`, xml, 'application/xml')
+      const res = await downloadTextFile(`shiro-local-list-${new Date().toISOString().slice(0, 10)}.xml`, xml, 'application/xml')
       toast.success('Exported MAL XML', { description: `${entries.length} list entries saved (${res.location}).` })
     } catch (err) {
       toast.error('Export failed', { description: 'Could not save file on this device.', raw: err })
@@ -69,7 +69,7 @@
   async function exportJson () {
     const json = exportLocalListToJson(localList.entries(), mediaCache.value || {})
     try {
-      const res = await downloadTextFile(`shiru-local-list-${new Date().toISOString().slice(0, 10)}.json`, json, 'application/json')
+      const res = await downloadTextFile(`shiro-local-list-${new Date().toISOString().slice(0, 10)}.json`, json, 'application/json')
       toast.success('Exported Local List JSON', { description: `${entries.length} list entries saved (${res.location}).` })
     } catch (err) {
       toast.error('Export failed', { description: 'Could not save file on this device.', raw: err })

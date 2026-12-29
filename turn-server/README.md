@@ -1,4 +1,4 @@
-# Shiru TURN Relay (`coturn` + Go `shiru-turn`)
+# Shiro TURN Relay (`coturn` + Go `shiru-turn`)
 
 Production RFC 5766 TURN relay configurations for Watch Together direct arbitrary video file sharing:
 - **`turn-server/coturn/` (Primary Production — Native C `coturn`)**: Ultra-lean Docker deployment (`coturn/coturn:alpine`, `network_mode: host`, `2.0` CPU cap, `512m` RAM cap, 2 relay threads, `total-quota=512`, ports `49152-51152`, uncapped throughput `max-bps=0`/`bps-capacity=0`, full SSRF/LAN `denied-peer-ip` rules) deployed on `lycoris-new` (`13.140.153.84:3478`).

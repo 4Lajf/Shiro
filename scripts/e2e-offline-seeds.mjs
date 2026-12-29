@@ -499,7 +499,7 @@ export function startExternalMockServer ({ githubReleases = null } = {}) {
 
     if (url.pathname === '/github/releases') {
       return sendJson(200, githubReleases || [
-        { tag_name: 'v6.9.0', name: 'Shiru v6.9.0', published_at: '2026-12-10T10:00:00Z', body: '## External Services E2E\n- Browser OAuth & MAL empty-body DELETE fix', assets: [], html_url: 'https://github.com/4Lajf/Shiru/releases/tag/v6.9.0', prerelease: false }
+        { tag_name: 'v6.9.0', name: 'Shiro v6.9.0', published_at: '2026-12-10T10:00:00Z', body: '## External Services E2E\n- Browser OAuth & MAL empty-body DELETE fix', assets: [], html_url: 'https://github.com/4Lajf/Shiro/releases/tag/v6.9.0', prerelease: false }
       ])
     }
 

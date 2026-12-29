@@ -96,7 +96,7 @@ export default class App {
     else ipcWire.once('common:windowReady', () => setTimeout(() => SplashScreen.hide({ fadeOutDuration: 200 }), 150).unref?.()) // HACK: Prevents the window from being shown while it's still loading. This is nice for production as the window can't be moved without the elements being rendered.
 
     // On Android TV, defer spawning nodejs-mobile until a local torrent stream is actually requested so 1–2 GB RAM TV sticks
-    // keep ~50 MB of V8 heap free during cold boot and PC-paired remote streaming. Resolve loadingClient on windowReady so shiru://
+    // keep ~50 MB of V8 heap free during cold boot and PC-paired remote streaming. Resolve loadingClient on windowReady so shiro://
     // deep links and Android TV Watch Next intents never block waiting on Node.
     if (SUPPORTS.isTV) {
       ipcWire.once('common:windowReady', () => loadingClient.resolve())

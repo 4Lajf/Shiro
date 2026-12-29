@@ -8,7 +8,7 @@ import { webAddress, appLink, samePage } from '@/modules/outsideLinks.js'
 
 /**
  * The app's way to hand an address to the system. Only a web address (http or https) is opened; with `appLinks`, the app's own
- * `shiru://` links too (a notification's buttons). A file, a program or another scheme is never opened.
+ * `shiro://` links too (a notification's buttons). A file, a program or another scheme is never opened.
  * @param {{ openExternal: (url: string) => Promise<void> }} shell
  * @param {{ appLinks?: boolean }} [opts]
  * @returns {(uri: unknown) => Promise<boolean>} resolves true when the address was handed over
