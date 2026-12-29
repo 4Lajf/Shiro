@@ -110,7 +110,7 @@ jobs:
       - name: Build and Publish
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: pnpm --dir electron publish
+        run: pnpm --dir electron run publish
 
   release-android:
     needs: [test, prepare-release]
