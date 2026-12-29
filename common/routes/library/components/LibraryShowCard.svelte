@@ -25,7 +25,6 @@
   import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
   import MediaSourceBadge from '@/components/MediaSourceBadge.svelte'
   import EpisodeBar from './EpisodeBar.svelte'
-  import { cutText } from '@/modules/lib/cutText.js'
 
   /** @type {import('@/modules/library/types.js').LibraryCard} */
   export let card
@@ -241,6 +240,7 @@
 <!-- Div grid row (not <table>): table+component boundaries broke whole-row hitboxes. -->
 <div
   class='library-row'
+  data-no-cut-text
   class:selected
   class:has-downloads={!SUPPORTS.isTV && ((card?.onDisk || 0) > 0 || !!(offlineEpisodeSet && offlineEpisodeSet.size > 0))}
   role='button'
@@ -290,14 +290,14 @@
       </div>
       <div class='title-meta mw-0 flex-1'>
         <div class='title-line d-flex align-items-center mw-0'>
-          <div class='title font-weight-bold text-truncate' use:cutText>{title}</div>
+          <div class='title font-weight-bold text-truncate'>{title}</div>
           <AnimeNoteBadge {media} compact />
           <MediaSourceBadge mediaId={media?.id} variant='compact' includeLocal={false} class='flex-shrink-0' />
         </div>
         {#if unlinkedNote}
-          <div class='meta unlinked-note text-muted' use:cutText>{unlinkedNote}</div>
+          <div class='meta unlinked-note text-muted'>{unlinkedNote}</div>
         {:else}
-          <div class='meta text-muted text-truncate' use:cutText>
+          <div class='meta text-muted text-truncate'>
             <span>{formatMap[media?.format] || '-'}</span>
             {#if seasonLabel}
               <span class='dot'>·</span>

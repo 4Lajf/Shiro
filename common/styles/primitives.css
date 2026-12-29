@@ -28,6 +28,17 @@
 .ui-btn > :not(.position-absolute):not([hidden]):not(.d-none) ~ :not(.position-absolute):not([hidden]):not(.d-none) {
   margin-left: var(--ui-btn-gap, 0.55rem);
 }
+/* Optical vertical centering for Nunito Variable: cap-height sits slightly above the
+   geometric center of a `line-height: 1` inline box, so horizontal button icons are nudged
+   up slightly (`position: relative; top` avoids conflicting with SVG spin/scale transforms). */
+.ui-btn:not(.ui-btn-stack):not(.ui-btn-icon) > svg {
+  flex-shrink: 0;
+  position: relative;
+  top: -0.04em;
+}
+:root.tv .ui-btn:not(.ui-btn-stack):not(.ui-btn-icon) > svg {
+  top: -0.09em;
+}
 .ui-btn.ui-btn-stack {
   flex-direction: column;
   height: auto;
@@ -61,6 +72,7 @@
 
 /* Variants */
 .ui-btn-primary {
+  --ui-btn-font-weight: 700;
   background: var(--ink-strong);
   color: var(--ink-on-light);
 }

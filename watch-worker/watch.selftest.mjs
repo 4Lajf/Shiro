@@ -323,7 +323,7 @@ assert.equal(normalizeRoomId('zzzzzzzzzzzzzzzz'), '')
   }), authedEnv)
   assert.equal(wrongTok.status, 401)
 
-  // Query unlock (?token=...) sets HttpOnly Secure SameSite=Strict cookie and 302-redirects to /stats.
+  // Query unlock (?token=...) sets HttpOnly Secure SameSite=Lax cookie and 302-redirects to /stats.
   const qUnlock = await worker.fetch(new Request('https://watch.anithing.moe/stats?token=dash-secret-key-999'), authedEnv)
   assert.equal(qUnlock.status, 302)
   assert.equal(qUnlock.headers.get('location'), '/stats')
@@ -331,7 +331,7 @@ assert.equal(normalizeRoomId('zzzzzzzzzzzzzzzz'), '')
   assert.match(setCookie, /sid=dash-secret-key-999/)
   assert.match(setCookie, /HttpOnly/)
   assert.match(setCookie, /Secure/)
-  assert.match(setCookie, /SameSite=Strict/)
+  assert.match(setCookie, /SameSite=Lax/)
 
   // POST form unlock also works (tolerates pasting full unlock URL).
   const formUnlock = await worker.fetch(new Request('https://watch.anithing.moe/stats', {

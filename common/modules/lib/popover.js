@@ -2,6 +2,7 @@ import { chooseNext } from './dpadChoice.js'
 import { layerInfoOf, clippedBox } from './dpadNavigate.js'
 import { isElementShown } from './windowFocus.js'
 import { registerBackOverlay } from '@/modules/navigation.js'
+import { cutTextDisabled } from './cutText.js'
 
 /**
  * A panel that opens from a control (the list editor's calendar and its status menu): drawn at the top of the page so no window
@@ -206,6 +207,7 @@ export function popover (node, options) {
     el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
 
+  if (cutTextDisabled(current.anchor)) node.setAttribute('data-no-cut-text', '')
   document.body.appendChild(node)
   open.push(entry)
   const unregBack = registerBackOverlay(() => {

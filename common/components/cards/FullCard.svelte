@@ -15,7 +15,6 @@
   import { modal } from '@/modules/navigation.js'
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
   import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
-  import { cutText } from '@/modules/lib/cutText.js'
 
   /** @type {import('@/modules/providers/anilist/al.d.ts').Media} */
   export let data
@@ -113,7 +112,7 @@
 </script>
 
 {#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} />{/if}
-<div role='button' tabindex='0' class='d-flex px-md-15 px-sm-10 px-5 py-10 position-relative justify-content-center not-reactive full-card-ct' use:click={viewMedia} on:contextmenu|preventDefault={openMenu} data-held-menu>
+<div role='button' tabindex='0' data-no-cut-text class='d-flex px-md-15 px-sm-10 px-5 py-10 position-relative justify-content-center not-reactive full-card-ct' use:click={viewMedia} on:contextmenu|preventDefault={openMenu} data-held-menu>
   <div class='card load-in m-0 p-0 pointer full-card' class:airing={isAiring}>
     <div use:trackWidth class='poster-col position-relative flex-shrink-0'>
       <SmartImage class='cover-img w-full h-full' color={media.coverImage?.color || 'var(--tertiary-color)'} images={[media.coverImage?.extraLarge, media.coverImage?.medium, './no_image_cover.jpg']} />
@@ -126,7 +125,7 @@
     </div>
     <div class='card-body-col'>
       <div class='card-head'>
-        <h5 class='m-0 title' title={titleText} data-tip-overflow use:cutText>
+        <h5 class='m-0 title' title={titleText} data-tip-overflow>
           {#if media.mediaListEntry?.status}
             <span style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle' title={listStatusName(media.mediaListEntry.status)} />
           {/if}{titleText}

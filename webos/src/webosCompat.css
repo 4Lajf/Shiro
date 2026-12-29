@@ -108,6 +108,9 @@ body h6 {
 :root.webos-no-flex-gap .remote-bar > svg:first-child {
   margin-right: 0.55rem !important;
 }
+:root.webos-no-flex-gap .status-tab > .tab-count {
+  margin-left: 0.5rem !important;
+}
 
 /* Keep sidebar bottom item ("Sign in") comfortably inside shorter / TV overscan viewports */
 :root.webos .sidebar-menu {

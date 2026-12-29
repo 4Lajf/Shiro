@@ -16,7 +16,6 @@
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
   import MediaSourceBadge from '@/components/MediaSourceBadge.svelte'
-  import { cutText } from '@/modules/lib/cutText.js'
 
   // Match PC EpisodeBar: per-episode cells up to 52 episodes, merged on-disk runs beyond that.
   const SEGMENT_MAX = 52
@@ -222,7 +221,7 @@
     </ShowContextMenu>
   {/if}
 
-  <div class='m-card-main'>
+  <div class='m-card-main' data-no-cut-text>
     <!-- Flat sibling hit-surface button so inner action buttons are never nested inside role="button" and pressing +/- never flashes the card. -->
     <button data-focus-tier='row'
       type='button'
@@ -250,7 +249,7 @@
 
     <div class='m-body'>
       <div class='m-head'>
-        <h3 class='m-title' use:cutText>{title}</h3>
+        <h3 class='m-title'>{title}</h3>
         {#if !selectable && !unlinkedNote}
           <button
             type='button'
@@ -264,7 +263,7 @@
       </div>
 
       {#if unlinkedNote}
-        <div class='m-unlinked' use:cutText>{unlinkedNote}</div>
+        <div class='m-unlinked'>{unlinkedNote}</div>
       {:else}
         <div class='m-meta'>
           {#if formatLabel}<span class='m-meta-item'>{formatLabel}</span>{/if}
@@ -694,6 +693,8 @@
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
+    position: relative;
+    top: -0.04em;
   }
   .m-play-btn.is-ready .m-play-icon {
     color: var(--disk-color, var(--warning-color));

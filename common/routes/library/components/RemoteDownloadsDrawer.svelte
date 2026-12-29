@@ -1,6 +1,6 @@
 <script>
   import { onDestroy, tick } from 'svelte'
-  import { ChevronUp, ChevronRight, RefreshCw, Play, Pause, Monitor, Server, Download, Trash2, Check, Search, X } from 'lucide-svelte'
+  import { ChevronUp, ChevronRight, RefreshCw, Play, Pause, Power, Monitor, Server, Download, Trash2, Check, Search, X } from 'lucide-svelte'
   import Spinner from '@/components/Spinner.svelte'
   import { fastPrettyBytes } from '@/modules/util.js'
   import { formatBytes } from '@/modules/library/storage.js'
@@ -15,9 +15,12 @@
   import { SUPPORTS } from '@/modules/support.js'
   import { formatRemoteItem, groupRemoteEpisodes } from '@/modules/remoteServer/displayLabel.js'
   import {
+    remoteServerConfig,
     remoteServerEnabled,
     remoteServerLabel,
     remoteServerState,
+    remoteServerNetworkAccess,
+    remoteEventsConnected,
     remoteLibraryEpisodes,
     remoteActiveDownloads,
     refreshRemoteLibrary,
@@ -25,6 +28,8 @@
     deleteRemoteEpisode,
     controlRemoteDownload
   } from '@/modules/remoteServer/client.js'
+  import { remoteServerConfigured } from '@/modules/remoteServer/protocol.js'
+  import { startRemoteShiru, wakeRemoteHostPc } from '@/modules/remoteServer/wakeActions.js'
   import {
     isOfflineCacheSupported,
     offlineEpisodes,
@@ -43,6 +48,8 @@
 
   let expanded = false
   let refreshing = false
+  let startingApp = false
+  let waking = false
   let savedFilter = ''
   let groupLimit = INITIAL_GROUP_LIMIT
   /** @type {Record<string, boolean>} */
@@ -147,11 +154,17 @@
   $: label = $remoteServerLabel || 'PC'
   $: serverKind = $remoteServerState?.serverKind || ''
   $: isPcHost = !serverKind || serverKind === 'shiru-pc'
+  $: cfg = $remoteServerConfig
+  $: netAccess = $remoteServerNetworkAccess
+  $: configured = remoteServerConfigured(cfg)
+  $: canWakeNow = Boolean((cfg?.mac && netAccess?.canLocalWol) || (cfg?.wakeUrl && netAccess?.canRemoteWake))
   $: connected = $remoteServerState?.status === 'connected'
   $: standby = $remoteServerState?.status === 'standby'
   $: checking = $remoteServerState?.status === 'checking'
   $: away = $remoteServerState?.status === 'away'
   $: awayReason = $remoteServerState?.awayReason || ''
+  $: showStandbyAction = configured && !netAccess?.away && standby
+  $: showWakeAction = !showStandbyAction && configured && canWakeNow && !netAccess?.away && !away && ($remoteServerState?.status === 'error' || (checking && !$remoteEventsConnected))
   $: statusText = connected ? 'Online' : (standby ? 'Shiru closed' : (checking ? 'Connecting' : (away ? 'Not on Wi-Fi' : 'Offline')))
   $: canDeleteRemote = Boolean($remoteServerState?.capabilities?.delete)
   $: canControlDownloads = Boolean($remoteServerState?.capabilities?.downloadControl)
@@ -175,7 +188,7 @@
   $: showDrawer = $remoteServerEnabled && !hiddenRoute && (
     hasActiveTransfer ||
     expanded ||
-    (onLibrary && (!$phoneLayout || connected || offlineSavedList.length > 0))
+    (onLibrary && (!$phoneLayout || connected || showStandbyAction || showWakeAction || offlineSavedList.length > 0))
   )
   $: if (!showDrawer && expanded) {
     collapse()
@@ -341,6 +354,26 @@
     }
   }
 
+  async function handleStartShiru () {
+    if (startingApp) return
+    startingApp = true
+    try {
+      await startRemoteShiru()
+    } finally {
+      startingApp = false
+    }
+  }
+
+  async function handleWakePc () {
+    if (waking) return
+    waking = true
+    try {
+      await wakeRemoteHostPc(label)
+    } finally {
+      waking = false
+    }
+  }
+
   async function playSaved (ep) {
     const media = ep?.anilistId ? ($mediaCache?.[ep.anilistId] || null) : null
     expanded = false
@@ -371,13 +404,16 @@
               <span
                 class='remote-status-dot'
                 class:is-online={connected}
+                class:is-standby={standby}
                 class:is-checking={checking}
                 class:is-away={away}
                 aria-label={statusText}
               />
               <span class='remote-bar-summary' use:cutText>
                 {#if !connected}
-                  {#if offlineSavedList.length}
+                  {#if standby}
+                    Shiru closed{#if offlineSavedList.length} · {offlineSavedList.length} offline{/if}
+                  {:else if offlineSavedList.length}
                     {offlineSavedList.length} offline
                   {:else if away}
                     Not on Wi-Fi
@@ -397,6 +433,27 @@
               <ChevronUp size='1.8rem' />
             </span>
           </button>
+          {#if showStandbyAction}
+            <button data-focus-tier='cta'
+              type='button'
+              class='ui-btn ui-btn-primary ui-btn-sm remote-bar-power'
+              disabled={startingApp}
+              on:click={handleStartShiru}
+            >
+              <Play size='1.35rem' fill='currentColor' />
+              <span>{startingApp ? 'Starting…' : 'Start Shiru'}</span>
+            </button>
+          {:else if showWakeAction}
+            <button data-focus-tier='pill'
+              type='button'
+              class='ui-btn ui-btn-quiet ui-btn-sm remote-bar-power'
+              disabled={waking}
+              on:click={handleWakePc}
+            >
+              <Power size='1.35rem' />
+              <span>{waking ? 'Waking…' : 'Wake PC'}</span>
+            </button>
+          {/if}
           <button data-focus-tier='pill'
             type='button'
             class='ui-btn ui-btn-quiet ui-btn-icon remote-bar-refresh'
@@ -770,6 +827,9 @@
   .remote-status-dot.is-online {
     background: var(--completed-color);
   }
+  .remote-status-dot.is-standby {
+    background: var(--completed-color);
+  }
   .remote-status-dot.is-checking {
     background: var(--warning-color);
   }
@@ -789,6 +849,12 @@
   }
   .remote-bar-toggle:focus-visible {
     background: hsla(var(--white-color-hsl), 0.08);
+  }
+  .remote-bar-power {
+    flex-shrink: 0;
+    --ui-btn-height: 3.4rem;
+    --ui-btn-px: 1.15rem;
+    --ui-btn-gap: 0.45rem;
   }
   .remote-bar-refresh {
     position: relative;
@@ -1044,6 +1110,16 @@
   :global(:root.phone) .remote-status-dot {
     width: 7px;
     height: 7px;
+  }
+  :global(:root.phone) .remote-bar-power {
+    --ui-btn-height: var(--phone-touch-min, 36px);
+    --ui-btn-px: 10px;
+    --ui-btn-font-size: 12.5px;
+    --ui-btn-gap: 5px;
+  }
+  :global(:root.phone) .remote-bar-power :global(svg) {
+    width: 13px;
+    height: 13px;
   }
   :global(:root.phone) .remote-bar-refresh {
     --ui-btn-height: var(--phone-touch-min, 36px);

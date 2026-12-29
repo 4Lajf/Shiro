@@ -44,7 +44,6 @@
     removeWatchPlan,
     skipSession
   } from '@/modules/seasonal/watchCalendar.js'
-  import { cutText } from '@/modules/lib/cutText.js'
 
   const dubAiring = animeSchedule.dubAiring
   const subAiring = animeSchedule.subAiring
@@ -292,6 +291,7 @@
 {/if}
 <button data-focus-tier='pill'
   type='button'
+  data-no-cut-text
   class='cal-entry tv-focus-pill w-full text-left pointer'
   class:done={entry.dimmed}
   on:click={onClick}
@@ -313,7 +313,7 @@
       <span class='clock' class:anytime={entry.airsAtMs == null}>{clock}</span>
       {#if epLabel}<span class='ep' class:quiet={quietLabel}>{epLabel}</span>{/if}
     </div>
-    <div class='title' title={entry.title} data-tip-overflow use:cutText>{entry.title}</div>
+    <div class='title' title={entry.title} data-tip-overflow>{entry.title}</div>
     <AnimeNoteBadge media={media} compact bind:present={hasNote} />
     {#if hasStatus}
       <div class='status'>
@@ -322,7 +322,7 @@
         {:else if delayed}
           <span class='chip chip-delayed rounded'>Delayed</span>
         {:else}
-          <div class='soon' title={airsSoon.title || undefined} use:cutText>{airsSoon.text}</div>
+          <div class='soon' title={airsSoon.title || undefined}>{airsSoon.text}</div>
         {/if}
       </div>
     {/if}

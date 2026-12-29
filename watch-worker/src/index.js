@@ -230,7 +230,7 @@ const extractRawToken = (raw) => {
 }
 
 const makeStatsCookieHeader = (token, maxAge = STATS_COOKIE_MAX_AGE) =>
-  `${STATS_COOKIE_NAME}=${token}; HttpOnly; Secure; SameSite=Strict; Path=/stats; Max-Age=${maxAge}`
+  `${STATS_COOKIE_NAME}=${token}; HttpOnly; Secure; SameSite=Lax; Path=/stats; Max-Age=${maxAge}`
 
 const renderStatsLoginHtml = (invalid = false) => `<!doctype html>
 <html lang="en">

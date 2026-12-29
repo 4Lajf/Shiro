@@ -21,7 +21,6 @@
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { resolveDelayNotice, scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
   import { posterBannerLabel } from '@/modules/seasonal/delayNoticeCore.js'
-  import { cutText } from '@/modules/lib/cutText.js'
 
   /** @type {import('@/modules/providers/anilist/al.d.ts').Media} */
   export let data
@@ -107,7 +106,7 @@
 </script>
 
 {#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} />{/if}
-<div class='d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct zoom-hover' use:hoverClick={[viewMedia, setHoverState, openMenu]} data-held-menu>
+<div class='d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct zoom-hover' data-no-cut-text use:hoverClick={[viewMedia, setHoverState, openMenu]} data-held-menu>
   <div class='item load-in small-card d-flex flex-column pointer' class:airing={airingInfo?.episode.match(/came out/i)}>
     {#if airingInfo}
       {@const airingEpText = $phoneLayout ? compactAiringLabel(airingInfo.episode) : airingInfo.episode}
@@ -139,7 +138,7 @@
         <MediaSourceBadge mediaId={media?.id} variant='poster' />
       </div>
     </div>
-    <div class='text-white font-weight-bold font-size-16 title overflow-hidden' class:one-line={hasNote} use:cutText>
+    <div class='text-white font-weight-bold font-size-16 title overflow-hidden' class:one-line={hasNote}>
       {#if media.mediaListEntry?.status}
         <div style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle d-inline-flex overflow-hidden mr-5' title={listStatusName(media.mediaListEntry.status)} />
       {/if}

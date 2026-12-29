@@ -46,7 +46,6 @@
   import { decisionResolved } from '@/modules/seasonal/grab/pendingDecisions.js'
   import { seedingTorrents, completedTorrents, stagingTorrents } from '@/modules/torrent.js'
   import { toast } from 'svelte-sonner'
-  import { cutText } from '@/modules/lib/cutText.js'
 
   /** @type {import('@/modules/seasonal/types.js').MissedCard} */
   export let card
@@ -617,6 +616,7 @@
   class="d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct seasonal-card-ct"
   class:is-handoff={!!handoff}
   class:zoom-hover={!menuOpen && !grabHover}
+  data-no-cut-text
 >
   <div class="item load-in small-card d-flex flex-column">
     {#if previewMode === 'episode'}
@@ -626,7 +626,6 @@
         class:episode-title-empty={!episodeTitle}
         title={episodeTitle || undefined}
         data-tip-overflow
-        use:cutText={'.small-card-ct'}
       >
         {episodeTitle || '\u00a0'}
       </div>
@@ -766,14 +765,14 @@
                   {:else}
                     <!-- The group only when the file name doesn't already start with it (owner 2026-11-09: "Do not duplicate information"). -->
                     {#if grabEvent.group && !String(grabEvent.title || '').toLowerCase().includes(`[${String(grabEvent.group).toLowerCase()}]`)}
-                      <div class="grab-hover-meta" use:cutText={'.small-card-ct'}>{grabEvent.group}</div>
+                      <div class="grab-hover-meta">{grabEvent.group}</div>
                     {/if}
                   {/if}
                   {#if grabEvent.title}
-                    <div class="grab-hover-file" use:cutText={'.small-card-ct'}>{grabEvent.title}</div>
+                    <div class="grab-hover-file">{grabEvent.title}</div>
                   {/if}
                   {#if grabReason?.detailMessage && showFailActions}
-                    <div class="grab-hover-meta" use:cutText={'.small-card-ct'}>{grabReason.detailMessage}</div>
+                    <div class="grab-hover-meta">{grabReason.detailMessage}</div>
                   {/if}
                   {#if privateNote && !(grabReason?.code === 'private_tracker_only' && showFailActions)}
                     <div class="grab-hover-private">
@@ -893,7 +892,6 @@
       on:mousedown={handlePosterMouseDown}
       on:auxclick={handlePosterAuxClick}
       on:keydown={openFromKey}
-      use:cutText={'.small-card-ct'}
     >
       {anilistClient.title(media)}
     </div>
@@ -908,7 +906,7 @@
           {:else}
             <Monitor class="handoff-dev-icon flex-shrink-0" size="1.55rem" />
           {/if}
-          <span class="line-height-1 text-truncate" use:cutText={'.small-card-ct'}>{handoff.deviceName}</span>
+          <span class="line-height-1 text-truncate">{handoff.deviceName}</span>
         </div>
         <div class="d-flex align-items-center text-nowrap text-right flex-shrink-0 handoff-state">
           <span class="line-height-1">{handoff.paused ? 'Paused' : 'Playing'}</span>

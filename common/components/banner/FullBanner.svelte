@@ -17,7 +17,6 @@
   import { modal } from '@/modules/navigation.js'
   import { focusPageEntry } from '@/modules/lib/dpadNavigate.js'
   import { onDestroy, onMount, tick } from 'svelte'
-  import { cutText } from '@/modules/lib/cutText.js'
 
   export let mediaList
   export let leadMediaId = null
@@ -639,7 +638,6 @@
           title={anilistClient.title(currentStatic)}
           data-tip-overflow
           data-shiru-tip-place='top'
-          use:cutText={'.hero-stagecol'}
         >
           {anilistClient.title(currentStatic)}
         </h1>
@@ -679,7 +677,7 @@
           data-dpad-entry
           use:click={() => playMedia(currentStatic)}
         >
-          <Play size='2rem' fill='currentColor' />
+          <Play size='1.75rem' fill='currentColor' />
           <span>{actionLabel}</span>
         </button>
         <button data-focus-tier='pill'
@@ -1170,7 +1168,6 @@
     --ui-btn-px: 3rem;
     --ui-btn-gap: 1.2rem;
     --ui-btn-font-size: 1.85rem;
-    --ui-btn-font-weight: 600;
     letter-spacing: 0.005em;
   }
   .hero-btn-primary {
@@ -1566,7 +1563,6 @@
     --ui-btn-px: 12px;
     --ui-btn-gap: 6px;
     --ui-btn-font-size: 13px;
-    --ui-btn-font-weight: 600;
   }
   :global(:root.phone) .hero-btn :global(svg) {
     width: 14px !important;

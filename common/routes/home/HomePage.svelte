@@ -2,7 +2,6 @@
   import HomeSection from '@/routes/home/components/HomeSection.svelte'
   import ReleasesHomeSection from '@/routes/home/components/ReleasesHomeSection.svelte'
   import Banner from '@/components/banner/Banner.svelte'
-  import RemoteStatusBanner from '@/components/RemoteStatusBanner.svelte'
   import SeasonalSections from '@/routes/home/components/SeasonalSections.svelte'
   import Helper from '@/modules/providers/helper.js'
   import { anilistClient, currentSeason, currentYear } from '@/modules/providers/anilist/anilist.js'
@@ -103,9 +102,6 @@
 <div class='bg-dark h-full w-full overflow-y-scroll root overflow-x-hidden' bind:this={scroller} on:scroll={syncHeroOverlay}>
   <Banner data={$bannerData} leadMedia={heroCatchUpLead} />
   <div class='home-body'>
-    <div class='home-status-wrap px-20'>
-      <RemoteStatusBanner />
-    </div>
     <!-- One Home for everyone (owner 2026-11-10): the banner, adaptive top sections (Today / Continue Watching / New episodes), then discovery rows. -->
     <SeasonalSections hasReleases={hasSlottedReleases}>
       <svelte:fragment slot='releases'>
@@ -135,9 +131,5 @@
   /* Native Android TV: keep the lowest row comfortably clear of the bottom overscan & TvRemoteHint pill. */
   :global(:root.tv) .home-body {
     padding-bottom: 6.5rem;
-  }
-  :global(:root.phone) .home-status-wrap {
-    padding-left: var(--phone-gutter, 14px) !important;
-    padding-right: var(--phone-gutter, 14px) !important;
   }
 </style>

@@ -176,7 +176,7 @@
     </div>
   </BottomSheet>
 {:else if menuRendered}
-  <div class='menu-layer' class:menu-open={menuShown} bind:this={menuLayerEl} use:portal>
+  <div class='menu-layer' class:menu-open={menuShown} data-cut-text bind:this={menuLayerEl} use:portal>
     <button type='button' class='menu-backdrop not-reactive' aria-label='Close menu' on:click={close} on:contextmenu|preventDefault={close}></button>
     <div bind:this={menuEl} class='card-menu' style:left={`${menuX}px`} style:top={`${menuY}px`} role='menu'>
       <button type='button' role='menuitem' class='card-menu-item' disabled={offline} on:click={() => { if (!offline) run('torrentSearch') }}>

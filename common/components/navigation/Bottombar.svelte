@@ -2,6 +2,7 @@
   import NavItem from '@/components/navigation/components/NavItem.svelte'
   import NavBar from '@/components/navigation/components/NavBar.svelte'
   import QuickSettings from '@/components/navigation/components/QuickSettings.svelte'
+  import RemoteStatusBanner from '@/components/RemoteStatusBanner.svelte'
   import { drawerOpen, modal } from '@/modules/navigation.js'
   import { phoneLayout } from '@/modules/layout.js'
   import Helper from '@/modules/providers/helper.js'
@@ -103,6 +104,7 @@
         </div>
         <ChevronRight size='18' class='phone-account-chev' />
       </button>
+      <RemoteStatusBanner compact />
       <div class='phone-more-group'>
         {#if $onlineTvDevices.length}
           <button

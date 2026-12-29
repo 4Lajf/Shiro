@@ -1,31 +1,21 @@
 <script>
-  import { onDestroy } from 'svelte'
   import { Play, Power, RefreshCw } from 'lucide-svelte'
-  import { toast } from 'svelte-sonner'
   import {
     remoteServerConfig,
     remoteServerState,
     remoteServerNetworkAccess,
     remoteEventsConnected,
-    wakeRemotePc,
-    wakeRemoteApp,
     refreshRemoteLibrary
   } from '@/modules/remoteServer/client.js'
   import { remoteServerConfigured, remoteServerDisplayLabel } from '@/modules/remoteServer/protocol.js'
+  import { startRemoteShiru, wakeRemoteHostPc } from '@/modules/remoteServer/wakeActions.js'
   import { cutText } from '@/modules/lib/cutText.js'
+
+  /** Compact layout for Phone More sheet and Desktop/TV Quick Settings popover. */
+  export let compact = false
 
   let waking = false
   let startingApp = false
-  let wakeFollowupTimers = []
-
-  function clearWakeFollowups () {
-    for (const t of wakeFollowupTimers) clearTimeout(t)
-    wakeFollowupTimers = []
-  }
-
-  onDestroy(() => {
-    clearWakeFollowups()
-  })
 
   $: cfg = $remoteServerConfig
   $: st = $remoteServerState
@@ -35,13 +25,12 @@
   $: showStandbyBanner = configured && !netAccess?.away && st?.status === 'standby'
   $: showWakeBanner = !showStandbyBanner && configured && canWakeNow && !netAccess?.away && st?.status !== 'away' && (st?.status === 'error' || (st?.status === 'checking' && !$remoteEventsConnected))
   $: serverLabel = remoteServerDisplayLabel(cfg, st)
-  $: if (!showWakeBanner && wakeFollowupTimers.length) clearWakeFollowups()
 
   async function handleStartShiru () {
     if (startingApp) return
     startingApp = true
     try {
-      await wakeRemoteApp({ quiet: false, waitForReady: true })
+      await startRemoteShiru()
     } finally {
       startingApp = false
     }
@@ -51,35 +40,7 @@
     if (waking) return
     waking = true
     try {
-      const res = await wakeRemotePc()
-      if (res?.ok) {
-        clearWakeFollowups()
-        toast.success(`Wake signal sent to ${serverLabel}`, { description: 'Waiting for your PC to come online…' })
-        const checkAndAutoStart = async () => {
-          const check = await refreshRemoteLibrary({ quiet: true }).catch(() => null)
-          if (check?.standby || $remoteServerState?.status === 'standby') {
-            await wakeRemoteApp({ quiet: false, waitForReady: true }).catch(() => {})
-            return true
-          }
-          return Boolean(check?.ok || $remoteServerState?.status === 'connected')
-        }
-        const t1 = setTimeout(() => {
-          checkAndAutoStart().catch(() => {})
-        }, 4500)
-        const t2 = setTimeout(async () => {
-          wakeFollowupTimers = []
-          if ($remoteServerState?.status === 'connected') return
-          const ready = await checkAndAutoStart().catch(() => false)
-          if (!ready && $remoteServerState?.status !== 'connected' && $remoteServerState?.status !== 'standby') {
-            toast.info(`${serverLabel} did not wake up`, {
-              description: 'Check that Wake on LAN / Wake on PCI-E is enabled in your PC BIOS (often off by default, especially on laptops) and your PC is on Ethernet + AC power.'
-            })
-          }
-        }, 10_000)
-        wakeFollowupTimers = [t1, t2]
-      } else {
-        toast.error('Could not wake PC', { description: res?.error || 'Check Wake-on-LAN settings in Settings > Client.' })
-      }
+      await wakeRemoteHostPc(serverLabel)
     } finally {
       waking = false
     }
@@ -87,7 +48,7 @@
 </script>
 
 {#if showStandbyBanner}
-  <div class='remote-status-banner wake-banner' role='region' aria-label='Start Shiru on PC'>
+  <div class='remote-status-banner wake-banner' class:is-compact={compact} role='region' aria-label='Start Shiru on PC'>
     <div class='remote-banner-copy'>
       <Play size='1.7rem' class='flex-shrink-0 text-success' />
       <div class='mw-0 flex-1'>
@@ -96,7 +57,7 @@
     </div>
     <div class='remote-banner-actions'>
       <button type='button' class='ui-btn ui-btn-primary ui-btn-sm remote-banner-btn is-primary' disabled={startingApp} on:click={handleStartShiru}>
-        <Play size='1.35rem' />
+        <Play size='1.35rem' fill='currentColor' />
         <span>{startingApp ? 'Starting…' : 'Start Shiru'}</span>
       </button>
       <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon remote-banner-btn is-icon' title='Retry connection' aria-label='Retry connection' on:click={() => refreshRemoteLibrary({ quiet: false })}>
@@ -105,7 +66,7 @@
     </div>
   </div>
 {:else if showWakeBanner}
-  <div class='remote-status-banner wake-banner' role='region' aria-label='Wake PC'>
+  <div class='remote-status-banner wake-banner' class:is-compact={compact} role='region' aria-label='Wake PC'>
     <div class='remote-banner-copy'>
       <Power size='1.8rem' class='flex-shrink-0 text-warning' />
       <div class='mw-0 flex-1'>
@@ -140,6 +101,16 @@
   }
   .wake-banner {
     flex-wrap: nowrap;
+  }
+  .remote-status-banner.is-compact {
+    margin: 0;
+    padding: 0.75rem 1rem;
+    gap: 0.75rem;
+    background: var(--dark-color);
+    box-shadow: none;
+  }
+  .remote-status-banner.is-compact .remote-banner-title {
+    font-size: 1.3rem !important;
   }
   .remote-banner-copy {
     display: flex;
@@ -181,6 +152,10 @@
     background: var(--phone-surface-1, var(--dark-color-light));
     border: 0;
     box-shadow: none;
+  }
+  :global(:root.phone) .remote-status-banner.is-compact {
+    margin: 0;
+    background: var(--dark-color);
   }
   :global(:root.phone) .remote-banner-copy {
     gap: 10px;

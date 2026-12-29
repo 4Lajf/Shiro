@@ -469,10 +469,13 @@ async function main () {
     const afterEnhRect = await cdp.evBlock(`const r = document.querySelector('.nd-panel')?.getBoundingClientRect(); return r ? { w: Math.round(r.width), h: Math.round(r.height) } : null`)
     assert.deepEqual(afterEnhRect, beforeEnhRect, `Enhancement menu did not resize when enabling Anime4K: Auto (${JSON.stringify(beforeEnhRect)} -> ${JSON.stringify(afterEnhRect)})`)
     const pillStyle = await cdp.evBlock(`
-      const p = document.querySelector('.player-status-pills .status-pill');
-      return p ? { text: p.textContent.trim(), bg: getComputedStyle(p).backgroundColor } : null;
+      const p = document.querySelector('.native-top-pills .status-pill[title="Compare original"], .player-status-pills .status-pill[title="Compare original"], .native-top-pills .status-pill, .player-status-pills .status-pill');
+      return p ? { text: p.textContent.trim(), bg: getComputedStyle(p).backgroundColor, isNativeTop: p.classList.contains('native-top-chip') } : null;
     `)
-    assert.ok(pillStyle && pillStyle.bg === 'rgba(0, 0, 0, 0)', `Anime4K player bar button uses transparent player-bar style (got ${JSON.stringify(pillStyle)})`)
+    assert.ok(
+      pillStyle && (pillStyle.isNativeTop ? /^rgba\([^,]+,\s*[^,]+,\s*[^,]+,\s*0?\.\d+\)$/.test(pillStyle.bg) : pillStyle.bg === 'rgba(0, 0, 0, 0)'),
+      `Anime4K player status button uses expected HUD style (got ${JSON.stringify(pillStyle)})`
+    )
     // Reset Enhancement back to Off and close menu
     await cdp.clickText('.nd-panel .nd-item[aria-label="Off"]', 'Off')
     await cdp.pressKey('Escape', 'Escape', 27)
@@ -815,7 +818,10 @@ async function main () {
     assert.ok(watchedCheck.op <= 0.65, `Watched calendar card dimmed per R256 (opacity=${watchedCheck.op})`)
     assert.equal(watchedCheck.hasWatchedChip, false, 'R256: no permanent "Watched" chip on done calendar card')
     assert.equal(watchedCheck.hasUndo, true, 'Mark session watched offers Undo toast')
-    assert.ok(watchedCheck.undoStyle && watchedCheck.undoStyle.bg === 'rgb(255, 255, 255)' && watchedCheck.undoStyle.fw >= 600, `Undo toast button styled as crisp Design Canvas CTA (got ${JSON.stringify(watchedCheck.undoStyle)})`)
+    assert.ok(
+      watchedCheck.undoStyle && /^rgba\(255,\s*255,\s*255,\s*0?\.\d+\)$/.test(watchedCheck.undoStyle.bg) && watchedCheck.undoStyle.fw >= 600,
+      `Undo toast button styled as quiet Design Canvas toast CTA (got ${JSON.stringify(watchedCheck.undoStyle)})`
+    )
     await cdp.evBlock(`
       const undoBtn = [...document.querySelectorAll('[data-sonner-toast] button')].find(b => /^undo$/i.test((b.textContent || '').trim()));
       if (undoBtn) undoBtn.click();

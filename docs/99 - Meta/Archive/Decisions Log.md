@@ -1075,6 +1075,10 @@ You ruled on all 27 on 2026-11-13; each point below ends with the number of your
 
 - **R13 (cut text moves):** *"scroll each text that goes out of bounds across the entire app but exclude the text for which it doesnt make sense"* (2026-12-28). Built as `use:cutText`; what is left out is listed in [[Design Canvas]] §3.
 
+### 2026-12-29
+
+- **R13 (cut text exclusions):** *"actually dont scroll text on the main screen or on any posters and on schedule page also not and on search page not"* / *"dont scroll in library too"* / *"the shiru is closed message does niot scroll ... like i meant in tose placemes like that the scroll is most usefull"* (2026-12-29). Removed `use:cutText` from Home hero & posters, all poster cards, Schedule show cards, Search posters, and Library show rows / details / episodes, scoping `data-no-cut-text` to those cards/rows so status banners (`RemoteStatusBanner`) and truncated controls still scroll.
+
 ---
 
 | ← [[Open Work]] | [[Shiru Wiki\|Wiki Index]] | [[Shiru Wiki]] → |

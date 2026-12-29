@@ -25,7 +25,6 @@
   import { remoteServerEnabled, remoteServerCanDownload, remoteServerLabel, remoteEpisodesByMedia, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
   import { chooseDownloadTarget } from '@/modules/remoteServer/downloadTarget.js'
   import { offlineEpisodes, isOfflineCacheSupported } from '@/modules/remoteServer/offlineCache.js'
-  import RemoteStatusBanner from '@/components/RemoteStatusBanner.svelte'
   import BottomSheet from '@/components/BottomSheet.svelte'
   import NoteFilterChips from '@/components/NoteFilterChips.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
@@ -1918,7 +1917,6 @@
   {/if}
 
   <div class='content m-0 flex-1 overflow-hidden px-20 pb-20 d-flex flex-column min-h-0'>
-    <RemoteStatusBanner />
     {#if canAccessLibrary() && !SUPPORTS.isAndroid && !SUPPORTS.isTV && usesTemporaryFolder($appSettings)}
       <!-- No download folder chosen (desktop only, when viewing library): say where downloads go, that it is temporary, and offer the choice. -->
       <div class='temp-folder d-flex align-items-center justify-content-start flex-wrap text-muted font-size-13 mb-10'>

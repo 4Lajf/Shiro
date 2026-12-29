@@ -6,6 +6,7 @@
   import { phoneLayout } from '@/modules/layout.js'
   import { setStyle } from '@/modules/themes.js'
   import { cutText } from '@/modules/lib/cutText.js'
+  import RemoteStatusBanner from '@/components/RemoteStatusBanner.svelte'
 
   /** Whether the controls sit behind a collapsible toggle row (Bottombar sheet/drawer) or always expanded (Sidebar panel). */
   export let foldable = false
@@ -150,6 +151,7 @@
         <button type='button' role='radio' class='ui-seg-btn quick-seg-opt' class:active={amoled} aria-checked={amoled} on:click={() => setTheme('default-amoled')}>AMOLED</button>
       </div>
     </div>
+    <RemoteStatusBanner compact />
   </div>
 {/if}
 

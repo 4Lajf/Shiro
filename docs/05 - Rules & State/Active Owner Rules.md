@@ -2,7 +2,7 @@
 title: "Active Owner Rules"
 chapter: "05 - Rules & State"
 status: active
-updated: "2026-12-28"
+updated: "2026-12-29"
 ---
 
 > [[Shiru Wiki]] › **Rules & State** › Active Owner Rules
@@ -35,7 +35,7 @@ updated: "2026-12-28"
 ## 3. UI, Copy & Multi-Device UX
 
 - **R12 — Design system, plain copy & zero em dashes:** Follow [[Design Canvas]]. Plain lighter-fill highlights only (no coloured bars, underlines, or new glows; keep the original 4 glows). Zero em dashes (`—` / `&mdash;`) in user-facing copy (CI-enforced). Left-aligned modal/card headers. Poster overlay badges use Shiru's dark translucent style (`MediaSourceBadge` / `.behind-badge`). Plain viewer words and Windows custom date/time patterns — never jargon or raw ISO dates.
-- **R13 — Accessible tooltips & non-intrusive chrome:** Every hover tooltip must also open on click, long-press, or keyboard Enter/focus. Miniplayer never swallows clicks beneath it. A name, title or status line that is cut off moves so it can be read to its end (`use:cutText`, [[Design Canvas]] §3); long descriptions, text a tap opens in full, inputs and fixed button labels do not. Cross-device playback handoff pins as the #1 highlighted Continue Watching card (never inside the PC-offline status banner).
+- **R13 — Accessible tooltips & non-intrusive chrome:** Every hover tooltip must also open on click, long-press, or keyboard Enter/focus. Miniplayer never swallows clicks beneath it. A name, title or status line that is cut off moves so it can be read to its end (`use:cutText`, [[Design Canvas]] §3) — especially tight status banners like `RemoteStatusBanner` and truncated filter/dropdown controls — **except** on Home's hero title & posters, on any poster card, on Schedule show cards, on Search result posters, on Library show rows / details / episodes, or on long descriptions, text a tap opens in full, inputs, and fixed button labels. Cross-device playback handoff pins as the #1 highlighted Continue Watching card (never inside the PC-offline status banner).
 - **R14 — Minimal settings & no dead placeholders:** Do not add settings for internal knobs the app can get right by default, and do not keep disabled `"Watch online"` placeholders. On a fresh install one click on a show never starts playback, and no episode is downloaded unasked.
 - **R15 — Watch Together & Syncplay:** Keep both, Syncplay on PC only; Watch Together auto-downloads host-signed picks with ephemeral cleanup rather than prompting per host.
 

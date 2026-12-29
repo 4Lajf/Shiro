@@ -174,7 +174,7 @@
       <div class='note-shell d-flex flex-column mw-0 flex-1 overflow-hidden' use:focusStart>
         <header class='note-head d-flex align-items-center'>
           <span class='note-head-icon d-flex flex-shrink-0' aria-hidden='true'><StickyNote size='1.7rem' /></span>
-          <div class='note-title text-truncate' title={title} data-tip-overflow use:cutText>{title}</div>
+          <div class='note-title text-truncate' title={title} data-tip-overflow use:cutText={'.note-shell'}>{title}</div>
           <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon note-close flex-shrink-0' aria-label='Close' title='Close' on:click={close}><X size='1.65rem' strokeWidth='2.5' /></button>
         </header>
 

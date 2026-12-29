@@ -26,7 +26,6 @@
   import { modal } from '@/modules/navigation.js'
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
   import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
-  import { cutText } from '@/modules/lib/cutText.js'
   export let data
 
   let zeroEpisode = null
@@ -155,7 +154,7 @@
 </script>
 
 {#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} />{/if}
-<div bind:this={container} class='d-flex p-20 pb-10 position-relative episode-card zoom-hover' class:not-reactive={!$reactive} use:hoverClick={[setClickState, setHoverState, openMenu]} data-held-menu>
+<div bind:this={container} class='d-flex p-20 pb-10 position-relative episode-card zoom-hover' class:not-reactive={!$reactive} data-no-cut-text use:hoverClick={[setClickState, setHoverState, openMenu]} data-held-menu>
   <div class='item load-in d-flex flex-column h-full pointer content-visibility-auto' class:opacity-half={completed}>
     <div class='image h-200 w-full position-relative overflow-hidden d-flex justify-content-between align-items-end text-white'>
       <SmartImage class='cover-img w-full h-full position-absolute {!(data.episodeData?.image || media?.bannerImage) && media?.genres?.includes(`Hentai`) ? `cover-rotated cr-380` : ``}' color={media?.coverImage?.color || 'var(--tertiary-color)'} images={[episodeThumbnail, (!media ? './404_episode.jpg' : './no_image_episode.jpg')]}/>
@@ -211,7 +210,7 @@
     </div>
     <div class='row pt-15'>
       <div class='col pr-10'>
-        <div class='text-white font-weight-bold font-size-16 title overflow-hidden' title={showTitle || undefined} data-tip-overflow use:cutText>
+        <div class='text-white font-weight-bold font-size-16 title overflow-hidden' title={showTitle || undefined} data-tip-overflow>
           {#if media?.mediaListEntry?.status}
             <div style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle d-inline-flex overflow-hidden mr-5' title={listStatusName(media.mediaListEntry.status)} />
           {/if}
@@ -219,7 +218,7 @@
         </div>
         <div class='ep-line d-flex align-items-center' class:has-note={hasNote}>
           <AnimeNoteBadge {media} compact bind:present={hasNote} />
-          <div class='font-size-12 title overflow-hidden' title={epTitle && !epTitleSpoiler ? epTitle : undefined} data-tip-overflow class:text-muted={!epTitleSpoiler} class:text-spoiler={epTitleSpoiler} use:cutText>
+          <div class='font-size-12 title overflow-hidden' title={epTitle && !epTitleSpoiler ? epTitle : undefined} data-tip-overflow class:text-muted={!epTitleSpoiler} class:text-spoiler={epTitleSpoiler}>
             {#if epTitle}
               {epTitle}
             {/if}

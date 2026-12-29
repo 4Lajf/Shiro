@@ -36,7 +36,6 @@
   import EpisodeContextMenu from './EpisodeContextMenu.svelte'
   import { canCorrect, correctedByViewer, startWrongShow, matchAgain } from '@/modules/library/wrongShowFlow.js'
   import { downloadsOfEpisode, reportWrongEpisode } from '@/modules/library/wrongEpisodeFlow.js'
-  import { cutText } from '@/modules/lib/cutText.js'
 
   /** @type {import('@/modules/library/types.js').LibraryCard | null} */
   export let card = null
@@ -586,7 +585,7 @@
     Select a show
   </div>
 {:else}
-  <div class='details' class:drawer>
+  <div class='details' data-no-cut-text class:drawer>
     {#if drawer}
       <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon close-btn' aria-label='Close' on:click={onClose}>
         <X size='1.8rem' />
@@ -613,7 +612,7 @@
             />
           </div>
           <div class='hero-meta mw-0 flex-1'>
-            <h3 class='title m-0 text-white font-weight-bold font-size-20' use:cutText>{title}</h3>
+            <h3 class='title m-0 text-white font-weight-bold font-size-20'>{title}</h3>
             <div class='stats text-muted'>
               <span>{formatMap[media?.format] || '-'}</span>
               {#if media?.status}
@@ -651,7 +650,7 @@
           {#if !SUPPORTS.isTV || $remoteServerCanDownload}
           <button type='button' class='ui-btn ui-btn-quiet action-main action-secondary' disabled={offline} data-dpad-entry={drawer && primaryPlayDisabled && !offline ? '' : undefined} on:click={() => onDownload(card)}>
             <Download size='1.6rem' />
-            <span use:cutText>{SUPPORTS.isTV ? `Download on ${$remoteServerLabel}` : 'Download'}</span>
+            <span>{SUPPORTS.isTV ? `Download on ${$remoteServerLabel}` : 'Download'}</span>
           </button>
           {/if}
           {#if canSaveShowOffline}
@@ -705,7 +704,7 @@
               <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
               <span class='group-pref d-flex align-items-center ml-auto' tabindex={groupLineTip ? 0 : undefined} data-tip-own-click={groupLineTip ? '' : undefined} use:hoverTip={groupLineTip}>
                 <span class='text-muted'>From</span>
-                <strong class='group-pref-name text-truncate'><span class='d-block text-truncate' use:cutText>{groupPref.group}</span></strong>
+                <strong class='group-pref-name text-truncate'><span class='d-block text-truncate'>{groupPref.group}</span></strong>
                 {#if groupPref.source === 'learned'}
                   <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon text-muted group-pref-reset' title='Reset' aria-label='Forget this group' on:click={resetGroupPreference}>
                     <RotateCcw size='1.3rem' />

@@ -679,7 +679,7 @@
 </script>
 
 {#if menuRendered && rows}
-  <div class='menu-layer' class:menu-open={menuShown} class:phone-action-layer={$phoneLayout} bind:this={menuLayerEl} use:portal>
+  <div class='menu-layer' class:menu-open={menuShown} class:phone-action-layer={$phoneLayout} data-cut-text bind:this={menuLayerEl} use:portal>
     <button
       type='button'
       class='menu-backdrop not-reactive'
@@ -751,7 +751,7 @@
         {/if}
       {:else if SUPPORTS.isTV && media}
         <div class='tv-menu-header' aria-hidden='true'>
-          <div class='tv-menu-title' use:cutText>{showName()}</div>
+          <div class='tv-menu-title' use:cutText={'.card-menu'}>{showName()}</div>
           {#if menuProgress}
             <div class='mp-bar tv-mp-bar'>
               {#if menuProgress.wRatio > 0}<span class='mp-seg watched' style='width: {menuProgress.wRatio * 100}%'></span>{/if}

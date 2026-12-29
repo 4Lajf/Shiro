@@ -30,6 +30,12 @@ const GUARD_MS = 400
 const TV_CARD_TEXTS = 8
 const SHELL = '.router-slot, .content-wrapper, .page-wrapper'
 
+/** True when `host` sits inside a `data-no-cut-text` zone (unless a closer `data-cut-text` portal opts back in). */
+export function cutTextDisabled (host) {
+  const scope = host?.closest?.('[data-no-cut-text], [data-cut-text]')
+  return !!scope && scope.hasAttribute('data-no-cut-text')
+}
+
 const px = (value) => parseFloat(value) || 0
 
 /**
@@ -284,7 +290,7 @@ function createMover () {
   }
 
   function watch (text) {
-    if (watched.has(text)) return
+    if (watched.has(text) || cutTextDisabled(text.host)) return
     watched.add(text)
     text.due = Infinity
     text.size = [text.host.offsetWidth, text.host.offsetHeight]
@@ -381,6 +387,7 @@ let mover = null
  * @param {string} [row] on a TV the text also moves while the focus is in the nearest ancestor of this selector
  */
 export function cutText (host, row = '') {
+  if (cutTextDisabled(host)) return {}
   if (!mover) mover = createMover()
   mover.add(host, row)
   return { destroy: () => mover.forget(host) }

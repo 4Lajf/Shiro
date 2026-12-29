@@ -43,13 +43,20 @@ const fire = (name, event = {}) => { for (const fn of listeners[name] || []) fn(
 
 let runs = []
 class El {
-  constructor (tag = 'span') { this.tag = tag; this.kids = []; this.parentElement = null; this.style = {}; this.role = null }
+  constructor (tag = 'span') { this.tag = tag; this.kids = []; this.parentElement = null; this.style = {}; this.role = null; this.attrs = new Set() }
   get parentNode () { return this.parentElement }
   appendChild (kid) { this.kids.push(kid); kid.parentElement = this; return kid }
   contains (other) { for (let el = other; el; el = el.parentElement) if (el === this) return true; return false }
-  getAttribute (name) { return name === 'role' ? this.role : null }
-  matches (selector) { return selector.split(', ').includes(this.selector) }
-  closest (selector) { for (let el = this; el; el = el.parentElement) if (el.selector === selector) return el; return null }
+  getAttribute (name) { return name === 'role' ? this.role : (this.attrs.has(name) ? '' : null) }
+  hasAttribute (name) { return this.attrs.has(name) }
+  setAttribute (name) { this.attrs.add(name) }
+  matches (selector) {
+    return selector.split(',').map((s) => s.trim()).some((part) => {
+      if (part.startsWith('[') && part.endsWith(']')) return this.attrs.has(part.slice(1, -1))
+      return part === this.selector
+    })
+  }
+  closest (selector) { for (let el = this; el; el = el.parentElement) if (el.matches(selector)) return el; return null }
   getBoundingClientRect () { return { left: 0, top: 0, width: this.clientWidth || 0, height: this.clientHeight || 0 } }
   attachShadow () { this.shadowRoot = new El('root'); this.shadowRoot.parentElement = null; return this.shadowRoot }
   animate (keyframes, options) {
@@ -284,6 +291,31 @@ const resting = (el) => css(el) === '.t{display:contents}'
   pass(1000)
   assert.equal(jobs.length, 0)
   assert.ok(Observer.all.every((o) => !o.on.has(el)))
+}
+
+// No-scroll zones (`data-no-cut-text` on Home, posters, Schedule, Search): text stays still with no observers; a closer
+// `data-cut-text` portal (such as a context menu opened from a poster) opts back in.
+{
+  const zone = body.appendChild(new El('div'))
+  zone.setAttribute('data-no-cut-text')
+  const still = text({ wide: 320, into: zone })
+  const before = runs.length
+  const action = cutText(still)
+  assert.equal(sight().on.has(still), false, 'no observer attached inside data-no-cut-text')
+  pass(3000)
+  assert.equal(runs.length, before)
+  assert.equal(still.shadowRoot, undefined)
+  action.destroy?.()
+
+  const menu = zone.appendChild(new El('div'))
+  menu.setAttribute('data-cut-text')
+  const inMenu = text({ wide: 320, into: menu })
+  const menuAction = cutText(inMenu)
+  over = inMenu
+  show(inMenu); pass(1600)
+  assert.equal(runs.length, before + 1, 'a closer data-cut-text portal still moves')
+  over = null
+  menuAction.destroy()
 }
 
 // TV: only the focused card, or the row whose button has the focus. No text is watched before that.
