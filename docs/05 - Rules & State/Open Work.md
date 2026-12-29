@@ -14,7 +14,6 @@ Active Shiru follow-ups waiting for owner input or hardware/release gates. Close
 ## Open App Items
 
 - **Wake-on-LAN real S3 sleep test (hardware-gated):** Windows NIC `Ethernet 3` is armed and 102-byte UDP:9 magic packets from Phone and MiTV were confirmed ([[Testing & Live Verification]]); run a real PC S3 Sleep -> Wake + `powercfg /lastwake` check when convenient.
-- **First public release & live auto-update check (`R19`):** `electron/src/main/updateKeys.js` is populated, Android release keystore secrets are configured on public `4Lajf/Shiru`, and the first signed `v6.8.0-beta.2` release + live auto-update check are next.
 - **"Possible" releases from the index snapshot (optional):** the next published snapshot also carries releases whose name does not confirm the series (`possible`, reason `name_unconfirmed`); `electron/src/main/localIndex/seedStore.js` skips them. Show them in the "possible" section if wanted.
 - **A magnet or link added without its hash is not held against a removal of the same release under way** (`arrive` in `client/core/webtorrent.js`): the hash is only known a moment later. A request that ends early also stays in that list until the engine is restarted.
 - **An episode from TorBox is not confirmed again after a restart:** its row is there, but AutoGrab marks an episode as downloaded only when its file is compared with the pieces of the torrent (`client/lib/diskProof.js`), and TorBox gives none.

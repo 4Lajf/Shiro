@@ -3,6 +3,7 @@ productName: Shiru
 extraMetadata:
   _synopsis: &synopsis "A personal anime media server and library app."
   _description: &description "A personal anime media server and library app with AniList and MyAnimeList integration. Play local files, connect your home server, or plug in your own anime sources."
+generateUpdatesFilesForAllChannels: true
 publish:
   - provider: github
     owner: 4Lajf
