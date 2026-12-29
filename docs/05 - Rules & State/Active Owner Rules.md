@@ -5,9 +5,9 @@ status: active
 updated: "2026-12-29"
 ---
 
-> [[Shiru Wiki]] › **Rules & State** › Active Owner Rules
+> [[Shiro Wiki]] › **Rules & State** › Active Owner Rules
 
-# Shiru Standing Product Rules (`R1`-`R21`)
+# Shiro Standing Product Rules (`R1`-`R21`)
 
 **Only standing product and engineering invariants that must be constantly upheld on future edits.** One-off completed specs live in the code and selftests; historical verbatim quotes live in [[Decisions Log]]. `R` numbers in code comments and test names are the old archive numbers from that log, not the numbers on this page.
 
@@ -34,7 +34,7 @@ updated: "2026-12-29"
 
 ## 3. UI, Copy & Multi-Device UX
 
-- **R12 — Design system, plain copy & zero em dashes:** Follow [[Design Canvas]]. Plain lighter-fill highlights only (no coloured bars, underlines, or new glows; keep the original 4 glows). Zero em dashes (`—` / `&mdash;`) in user-facing copy (CI-enforced). Left-aligned modal/card headers. Poster overlay badges use Shiru's dark translucent style (`MediaSourceBadge` / `.behind-badge`). Plain viewer words and Windows custom date/time patterns — never jargon or raw ISO dates.
+- **R12 — Design system, plain copy & zero em dashes:** Follow [[Design Canvas]]. Plain lighter-fill highlights only (no coloured bars, underlines, or new glows; keep the original 4 glows). Zero em dashes (`—` / `&mdash;`) in user-facing copy (CI-enforced). Left-aligned modal/card headers. Poster overlay badges use Shiro's dark translucent style (`MediaSourceBadge` / `.behind-badge`). Plain viewer words and Windows custom date/time patterns — never jargon or raw ISO dates.
 - **R13 — Accessible tooltips & non-intrusive chrome:** Every hover tooltip must also open on click, long-press, or keyboard Enter/focus. Miniplayer never swallows clicks beneath it. A name, title or status line that is cut off moves so it can be read to its end (`use:cutText`, [[Design Canvas]] §3) — especially tight status banners like `RemoteStatusBanner` and truncated filter/dropdown controls — **except** on Home's hero title & posters, on any poster card, on Schedule show cards, on Search result posters, on Library show rows / details / episodes, or on long descriptions, text a tap opens in full, inputs, and fixed button labels. Cross-device playback handoff pins as the #1 highlighted Continue Watching card (never inside the PC-offline status banner).
 - **R14 — Minimal settings & no dead placeholders:** Do not add settings for internal knobs the app can get right by default, and do not keep disabled `"Watch online"` placeholders. On a fresh install one click on a show never starts playback, and no episode is downloaded unasked.
 - **R15 — Watch Together & Syncplay:** Keep both, Syncplay on PC only; Watch Together auto-downloads host-signed picks with ephemeral cleanup rather than prompting per host.
@@ -42,13 +42,13 @@ updated: "2026-12-29"
 ## 4. Platforms, Updates & Verification
 
 - **R16 — Active targets & parity:** Windows and Android (Phone + TV) are the active targets (Linux/macOS stay as-is until hardware-testable). Keep features consistent across platforms unless gated by `R11`, `R15`, `R17`, or `R18`.
-- **R17 — Android Phone:** No automatic downloads (switch hidden). When paired to a download-capable Shiru PC Remote Host, ask whether to download on PC or on the phone.
-- **R18 — Android TV:** **Stream-only by default** — no local downloads or Download UI unless paired with a Shiru PC Remote Host for offload.
+- **R17 — Android Phone:** No automatic downloads (switch hidden). When paired to a download-capable Shiro PC Remote Host, ask whether to download on PC or on the phone.
+- **R18 — Android TV:** **Stream-only by default** — no local downloads or Download UI unless paired with a Shiro PC Remote Host for offload.
 - **R19 — Free Ed25519 updates:** Zero paid certificates; Windows and Android updates both verify free Ed25519 `.sig` + SHA-512 hashes ([[Update Signing]]).
 - **R20 — Live verification & finalized-feature E2E:** Verify UI/cross-device changes live with real rendered screenshots on PC, Physical Phone, and Physical TV on the first pass (not boot-only checks). Write full multi-tier E2E only when a substantial new user-facing feature is confirmed finalized; keep guardrails lean and component-agnostic.
 - **R21 — Always check, never guess:** Before diagnosing, restoring, or editing behavior or UI, inspect the actual files, git history, and live/computed state first — never guess from memory or assumptions.
 
 ---
 
-| ← [[Windows Machine & Shell Pitfalls]] | [[Shiru Wiki\|Wiki Index]] | [[Current State]] → |
+| ← [[Windows Machine & Shell Pitfalls]] | [[Shiro Wiki\|Wiki Index]] | [[Current State]] → |
 | :--- | :---: | ---: |

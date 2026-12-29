@@ -1,5 +1,5 @@
 /**
- * Optional custom release-index source ("Shiru" source, off on fresh installs until a custom `releaseIndexUrl`
+ * Optional custom release-index source ("Shiro" source, off on fresh installs until a custom `releaseIndexUrl`
  * is configured in Settings -> Extensions).
  *
  * When configured, its list comes from the connected release index's `POST /rank` / `.list.json` answer

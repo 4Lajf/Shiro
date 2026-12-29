@@ -1,5 +1,5 @@
 /**
- * Local-file awareness: which list episodes are already on disk / in Shiru torrents.
+ * Local-file awareness: which list episodes are already on disk / in Shiro torrents.
  * Used by the poster progress bar (yellow = on disk unwatched), not permanent badges.
  */
 import { writable } from 'simple-store-svelte'

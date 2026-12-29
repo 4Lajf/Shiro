@@ -2,7 +2,7 @@
  * Always-on torrent content safety: reject torrents that include executables / scripts.
  */
 
-/** Extensions Shiru will never download (case-insensitive, no dot). */
+/** Extensions Shiro will never download (case-insensitive, no dot). */
 export const DANGEROUS_TORRENT_EXTENSIONS = Object.freeze([
   // Windows executables / installers / drivers
   'exe', 'msi', 'msp', 'mst', 'msu', 'com', 'scr', 'pif', 'cpl', 'msc',
@@ -151,7 +151,7 @@ export function findDangerousTorrentFiles (files) {
 }
 
 /**
- * Indexes of the files Shiru never downloads, in the torrent's own file order.
+ * Indexes of the files Shiro never downloads, in the torrent's own file order.
  * @param {Array<string | { path?: string, name?: string }>} files
  * @returns {number[]}
  */
@@ -170,7 +170,7 @@ export function formatSkippedDangerousFilesMessage (dangerousNames, max = 4) {
   const names = (dangerousNames || []).filter(Boolean)
   const shown = names.slice(0, max)
   const more = names.length > max ? ` (+${names.length - max} more)` : ''
-  return `Skipped unsafe files: ${shown.join(', ')}${more}. Shiru never downloads executables or scripts.`
+  return `Skipped unsafe files: ${shown.join(', ')}${more}. Shiro never downloads executables or scripts.`
 }
 
 /**
@@ -183,5 +183,5 @@ export function formatDangerousFilesMessage (dangerousNames, max = 4) {
   if (!names.length) return 'Blocked unsafe torrent (dangerous files detected).'
   const shown = names.slice(0, max)
   const more = names.length > max ? ` (+${names.length - max} more)` : ''
-  return `Blocked unsafe torrent: contains ${shown.join(', ')}${more}. Shiru never downloads executables or scripts.`
+  return `Blocked unsafe torrent: contains ${shown.join(', ')}${more}. Shiro never downloads executables or scripts.`
 }

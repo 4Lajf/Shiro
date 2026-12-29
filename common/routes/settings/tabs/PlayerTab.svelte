@@ -938,7 +938,7 @@
     </div>
     <div slot='below' class='below-path-bar'>
       <div class='path-box flex-1' class:unset={!settings.screenshotFolder}>
-        {settings.screenshotFolder || 'Default (Pictures/Shiru)'}
+        {settings.screenshotFolder || 'Default (Pictures/Shiro)'}
       </div>
       <div class='below-path-actions'>
         <button type='button' use:click={pickScreenshotFolder} class='ui-btn ui-btn-quiet'>
@@ -1058,7 +1058,7 @@
       <p class='shader-best'><span class='shader-best-label'>Best for:</span> {activeShaderPreset.bestFor}</p>
     </div>
     {#if SUPPORTS.isTV && activeShaderPreset.requiresAnime4K}
-      <div class='font-size-12 text-warning mt-5'>Not recommended on most TV chips. Shiru will fall back to Light Sharpen if frames drop.</div>
+      <div class='font-size-12 text-warning mt-5'>Not recommended on most TV chips. Shiro will fall back to Light Sharpen if frames drop.</div>
     {/if}
     {#if (activeShaderPreset.requiresAnime4K && !SUPPORTS.isTV) || !simple}
       <div class='shader-strip-controls'>

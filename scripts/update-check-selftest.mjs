@@ -1,4 +1,4 @@
-// The app's real updater (electron/src/main/updater.js) with Shiru's own update check (updateCheck.js) in it.
+// The app's real updater (electron/src/main/updater.js) with Shiro's own update check (updateCheck.js) in it.
 // With no key in the app an update goes exactly the way it went before the check existed. With keys, an installer is offered
 // and installed only with a true note beside it; anything else is deleted, never offered, never installed, and the viewer is
 // told once.
@@ -69,7 +69,7 @@ function setUp ({ gateKeys, notes = 'true' } = {}) {
   const closed = []
   const window = { webContents: { send: (...args) => sent.push(args) }, close: () => closed.push('main') }
   const folder = mkdtempSync(path.join(root, 'pending-'))
-  const name = 'win-Shiru-v6.5.0-installer.exe'
+  const name = 'win-Shiro-v6.5.0-installer.exe'
   const file = path.join(folder, name)
   const bytes = Buffer.from('installer ' + (++n))
   writeFileSync(file, bytes)
@@ -126,7 +126,7 @@ console.log('with keys in the app')
 await ok('an installer with a true note: offered and installed, its note asked for once', async () => {
   const made = setUp({ gateKeys: keys })
   await goesThrough(made)
-  assert.deepEqual(made.asked, [noteAddress('6.5.0', 'win-Shiru-v6.5.0-installer.exe')])
+  assert.deepEqual(made.asked, [noteAddress('6.5.0', 'win-Shiro-v6.5.0-installer.exe')])
 })
 
 /** Refused at download: deleted, never offered, never installed, the viewer told once, and not downloaded again. */
@@ -158,7 +158,7 @@ await ok('no note beside the installer: deleted, never offered, never installed'
 
 await ok('a note that is not ours: the same', async () => {
   const other = generateKeyPairSync('ed25519').privateKey
-  const lines = noteLines({ version: '6.5.0', file: 'win-Shiru-v6.5.0-installer.exe', size: 1, sha512: 'ab'.repeat(64) })
+  const lines = noteLines({ version: '6.5.0', file: 'win-Shiro-v6.5.0-installer.exe', size: 1, sha512: 'ab'.repeat(64) })
   await refusedAtDownload(setUp({ gateKeys: keys, notes: `${lines}---\n${sign(null, Buffer.from(lines), other).toString('base64')}\n` }), 'a stranger\'s note')
 })
 
@@ -195,7 +195,7 @@ await ok('where the app only opens the release page (macOS, Flatpak) nothing is 
   assert.equal(await updater.readyToInstall(), true)
   x.opened.length = 0
   updater.install(true)
-  assert.deepEqual(x.opened, ['https://github.com/4Lajf/Shiru/releases/latest'])
+  assert.deepEqual(x.opened, ['https://github.com/4Lajf/Shiro/releases/latest'])
   assert.deepEqual(asked, [])
 })
 

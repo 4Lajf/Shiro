@@ -1,4 +1,4 @@
-package watch.shiru;
+package watch.shiro;
 
 import android.app.SearchManager;
 import android.app.UiModeManager;
@@ -32,13 +32,13 @@ import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
-import watch.shiru.plugin.ExtensionApprovals;
-import watch.shiru.plugin.FileManager;
-import watch.shiru.plugin.MediaSession;
-import watch.shiru.plugin.MpvPlayer;
-import watch.shiru.plugin.QrScanner;
-import watch.shiru.plugin.RemoteDiscovery;
-import watch.shiru.plugin.TvChannels;
+import watch.shiro.plugin.ExtensionApprovals;
+import watch.shiro.plugin.FileManager;
+import watch.shiro.plugin.MediaSession;
+import watch.shiro.plugin.MpvPlayer;
+import watch.shiro.plugin.QrScanner;
+import watch.shiro.plugin.RemoteDiscovery;
+import watch.shiro.plugin.TvChannels;
 
 public class MainActivity extends BridgeActivity {
 
@@ -46,7 +46,7 @@ public class MainActivity extends BridgeActivity {
     if (intent != null && Intent.ACTION_SEARCH.equals(intent.getAction())) {
       String query = intent.getStringExtra(SearchManager.QUERY);
       if (query != null && !query.trim().isEmpty()) {
-        Intent viewIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("shiru://voice-search?q=" + Uri.encode(query.trim())));
+        Intent viewIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("shiro://voice-search?q=" + Uri.encode(query.trim())));
         viewIntent.setPackage(intent.getPackage());
         return viewIntent;
       }

@@ -19,7 +19,7 @@ const EXTENSION_APPROVAL_QUESTIONS = [
     id: 1,
     kind: 'loads',
     title: 'Sample Release Source loads more code',
-    description: `Shiru read this extension's code. It loads more code from cdn.example.invalid and esm.example.invalid every time it runs. ${CLOSING}`,
+    description: `Shiro read this extension's code. It loads more code from cdn.example.invalid and esm.example.invalid every time it runs. ${CLOSING}`,
     yes: 'Use it',
     no: "Don't use it"
   },
@@ -35,7 +35,7 @@ const EXTENSION_APPROVAL_QUESTIONS = [
     id: 3,
     kind: 'changed',
     title: 'Sample Mirror Extension changed',
-    description: `Its code is no longer what you added, and no update was announced. Shiru does not run the new code unless you say so. ${CLOSING}`,
+    description: `Its code is no longer what you added, and no update was announced. Shiro does not run the new code unless you say so. ${CLOSING}`,
     yes: 'Use the new code',
     no: 'Keep it out'
   }
@@ -232,7 +232,7 @@ export const INSTALLATION_SCREENS = [
     label: 'Update: installing',
     group: 'App updates',
     title: 'App update: applying installer (65%)',
-    when: 'Shown while the desktop update is actively installing before Shiru restarts.',
+    when: 'Shown while the desktop update is actively installing before Shiro restarts.',
     component: 'update',
     kit: () => updateWindowKit('updating')
   },

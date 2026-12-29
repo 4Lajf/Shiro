@@ -17,7 +17,7 @@ export function getExtensionSecretKeys () {
 }
 
 /**
- * Sanitize and merge an imported Shiru settings backup object into the local settings cache,
+ * Sanitize and merge an imported Shiro settings backup object into the local settings cache,
  * preserving device-local paths, remote pairing config, and local secrets.
  * @param {any} imported
  * @param {{ reload?: boolean }} [opts]

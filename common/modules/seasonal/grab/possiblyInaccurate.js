@@ -77,16 +77,16 @@ export function staleWhy (staleReason, lastSeenAt, today = new Date()) {
   const day = lastSeenDay(lastSeenAt, today)
   const said = staleSaid(String(staleReason || ''))
   if (!said) return day ? `Not found since ${day}` : ''
-  return day ? `Shiru chose this on ${day}. ${said}` : said
+  return day ? `Shiro chose this on ${day}. ${said}` : said
 }
 
 /** The sentence for a known `staleReason`, '' for any other. @param {string} why */
 function staleSaid (why) {
-  if (why.startsWith('still found, another copy')) return "It is still listed, but Shiru's latest search chose another download."
-  if (why.startsWith('still found, nothing')) return "It is still listed, but Shiru's latest search chose nothing for this episode."
+  if (why.startsWith('still found, another copy')) return "It is still listed, but Shiro's latest search chose another download."
+  if (why.startsWith('still found, nothing')) return "It is still listed, but Shiro's latest search chose nothing for this episode."
   if (why === 'refused: no_seeders') return 'At the latest search nobody was sharing it.'
-  if (why.startsWith('refused:')) return "Shiru's latest search did not accept it."
-  if (why.startsWith('tried, not delivered')) return "Shiru's latest search opened it and could not make sure it is this episode."
+  if (why.startsWith('refused:')) return "Shiro's latest search did not accept it."
+  if (why.startsWith('tried, not delivered')) return "Shiro's latest search opened it and could not make sure it is this episode."
   if (why === 'no longer found') return 'It was not found at the latest search.'
   return ''
 }

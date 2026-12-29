@@ -60,7 +60,7 @@ ipcMain.handle('common:getAppVersion', () => getAppVersion())
 // The app's one way to hand an address to the system: only a web address (http or https) is opened, never a file, a program or
 // another scheme (windowGuard.js; security audit 2026-11-11).
 export const openOutside = makeOpener(shell)
-// A notification's own buttons carry the app's `shiru://` links as well.
+// A notification's own buttons carry the app's `shiro://` links as well.
 export const openNotificationLink = makeOpener(shell, { appLinks: true })
 ipcMain.handle('common:openURI', (event, uri) => openOutside(uri))
 ipcMain.handle('electron:getAngle', () => sanitizeAngle(store.get('angle')))
@@ -91,13 +91,13 @@ app.setJumpList?.([
     items: [
       {
         type: 'task',
-        program: 'shiru://syncplay/',
+        program: 'shiro://syncplay/',
         title: 'Watch Together',
         description: 'Create a New Watch Together Lobby'
       },
       {
         type: 'task',
-        program: 'shiru://donate/',
+        program: 'shiro://donate/',
         title: 'Donate',
         description: 'Support This App'
       }

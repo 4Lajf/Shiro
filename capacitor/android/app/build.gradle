@@ -14,10 +14,10 @@ cleanVersions.each (code) -> {
 }
 
 android {
-    namespace = "watch.shiru"
+    namespace = "watch.shiro"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId = "watch.shiru"
+        applicationId = "watch.shiro"
         minSdk = rootProject.ext.minSdkVersion
         targetSdk = rootProject.ext.targetSdkVersion
         versionCode = verCode
@@ -39,12 +39,12 @@ android {
             def ksProps = new Properties()
             def ksFile = rootProject.file('keystore.properties')
             if (ksFile.exists()) ksProps.load(new FileInputStream(ksFile))
-            def storePath = System.getenv('SHIRU_KEYSTORE_PATH') ?: ksProps.getProperty('storeFile', '')
+            def storePath = System.getenv('SHIRO_KEYSTORE_PATH') ?: System.getenv('SHIRU_KEYSTORE_PATH') ?: ksProps.getProperty('storeFile', '')
             if (storePath) {
                 storeFile file(storePath)
-                storePassword System.getenv('SHIRU_KEYSTORE_PASSWORD') ?: ksProps.getProperty('storePassword', '')
-                keyAlias System.getenv('SHIRU_KEY_ALIAS') ?: ksProps.getProperty('keyAlias', '')
-                keyPassword System.getenv('SHIRU_KEY_PASSWORD') ?: ksProps.getProperty('keyPassword', '')
+                storePassword System.getenv('SHIRO_KEYSTORE_PASSWORD') ?: System.getenv('SHIRU_KEYSTORE_PASSWORD') ?: ksProps.getProperty('storePassword', '')
+                keyAlias System.getenv('SHIRO_KEY_ALIAS') ?: System.getenv('SHIRU_KEY_ALIAS') ?: ksProps.getProperty('keyAlias', '')
+                keyPassword System.getenv('SHIRO_KEY_PASSWORD') ?: System.getenv('SHIRU_KEY_PASSWORD') ?: ksProps.getProperty('keyPassword', '')
             }
         }
     }

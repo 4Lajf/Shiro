@@ -5,7 +5,7 @@ status: archived
 updated: "2026-12-19"
 ---
 
-> [[Shiru Wiki]] › **Meta & Archive** › Hardware Verification Log 2026-12
+> [[Shiro Wiki]] › **Meta & Archive** › Hardware Verification Log 2026-12
 
 > **Archived Hardware Run Diary (Dec 17-18, 2026)**
 > Agents: **do not load this file for routine tasks.** See [[Testing & Live Verification]] for the concise current verification matrix.
@@ -36,5 +36,5 @@ Archived detailed evidence from live runs on Windows Electron + `libmpv`, physic
 
 ---
 
-| ← [[Decisions Log]] | [[Shiru Wiki\|Wiki Index]] | [[Testing & Live Verification]] → |
+| ← [[Decisions Log]] | [[Shiro Wiki\|Wiki Index]] | [[Testing & Live Verification]] → |
 | :--- | :---: | ---: |

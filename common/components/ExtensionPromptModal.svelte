@@ -153,7 +153,7 @@
       <div class='font-size-18 font-weight-semi-bold dialog-title'>Add a media source extension?</div>
     </div>
     <div class='text-muted font-size-14 dialog-body'>
-      Shiru works with your local library, home media server, or optional plug-in anime sources. You do not have the optional anime source extension installed yet. Enable it now to search for episodes directly?
+      Shiro works with your local library, home media server, or optional plug-in anime sources. You do not have the optional anime source extension installed yet. Enable it now to search for episodes directly?
     </div>
     {#if errorMessage}
       <div class='ext-prompt-error font-size-13 mt-10'>{errorMessage}</div>

@@ -1,5 +1,5 @@
 /**
- * Renderer coordinator for Shiru PC's smart storage auto-cleanup rules.
+ * Renderer coordinator for Shiro PC's smart storage auto-cleanup rules.
  * Runs safely on desktop only (when `settings.storageCleanupEnabled` is on) and supports
  * dry-run preview & one-click manual cleanup from Settings → Client.
  */

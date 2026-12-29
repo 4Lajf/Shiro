@@ -152,12 +152,12 @@ try {
   await ok('the words', async () => {
     assert.equal(core.WRONG_EPISODE, 'Replace wrong episode')
     assert.equal(core.WRONG_EPISODE_HINT, 'Pauses & skips this release, then grabs another')
-    assert.equal(core.markedNote([6]), 'Marked as the wrong episode. Shiru will not take it for episode 6 again.')
-    assert.equal(core.markedNote([7, 6, 6]), 'Marked as the wrong episode. Shiru will not take it for episodes 6 and 7 again.')
+    assert.equal(core.markedNote([6]), 'Marked as the wrong episode. Shiro will not take it for episode 6 again.')
+    assert.equal(core.markedNote([7, 6, 6]), 'Marked as the wrong episode. Shiro will not take it for episodes 6 and 7 again.')
     assert.equal(core.markedNote([]), '')
     assert.equal(core.reportedLine('taking'), 'Getting another download. The wrong one is paused and stays in Downloads.')
     assert.equal(core.reportedLine('choose'), 'Choose another download. The wrong one is paused and stays in Downloads.')
-    assert.equal(core.reportedLine('none', { downloads: 2 }), 'No other download yet. Shiru keeps looking. The 2 wrong ones are paused and stay in Downloads.')
+    assert.equal(core.reportedLine('none', { downloads: 2 }), 'No other download yet. Shiro keeps looking. The 2 wrong ones are paused and stay in Downloads.')
     assert.equal(core.countsAgainLine(6), 'This download counts as episode 6 again.')
   })
 

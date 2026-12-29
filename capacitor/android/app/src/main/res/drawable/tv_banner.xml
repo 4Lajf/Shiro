@@ -5,13 +5,13 @@
             <size android:width="320dp" android:height="180dp" />
             <gradient
                 android:angle="135"
-                android:startColor="#17191c"
-                android:endColor="#252932" />
+                android:startColor="#121418"
+                android:endColor="#1F242D" />
         </shape>
     </item>
     <item
-        android:width="96dp"
-        android:height="96dp"
+        android:width="112dp"
+        android:height="112dp"
         android:gravity="center"
-        android:drawable="@drawable/ic_filled" />
+        android:drawable="@drawable/tv_banner_logo" />
 </layer-list>

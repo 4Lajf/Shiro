@@ -1,4 +1,4 @@
-// Comprehensive full-stack integration suite for EVERY external service Shiru talks to:
+// Comprehensive full-stack integration suite for EVERY external service Shiro talks to:
 // AniList GraphQL (add/edit/delete/favourite/queue/refusal/cache-key security),
 // MyAnimeList REST v2 + OAuth2 (add/edit/empty-body DELETE/401 refresh/pagination/queue),
 // Cross-profile sync + playback auto-update (Helper.updateEntry / Helper.entry / Helper.delete),
@@ -198,8 +198,8 @@ const srv = http.createServer(async (req, res) => {
   // --- GitHub Releases (Changelog / Updater) ---
   if (url.pathname === '/github/releases') {
     return sendJson(200, [
-      { tag_name: 'v6.9.0', published_at: '2026-12-10T10:00:00Z', body: '## Highlights\n- Browser OAuth', assets: [], html_url: 'https://github.com/4Lajf/Shiru/releases/tag/v6.9.0', prerelease: false },
-      { tag_name: 'v6.9.1-beta.1', published_at: '2026-12-10T12:00:00Z', body: 'Beta build', assets: [], html_url: 'https://github.com/4Lajf/Shiru/releases/tag/v6.9.1-beta.1', prerelease: true }
+      { tag_name: 'v6.9.0', published_at: '2026-12-10T10:00:00Z', body: '## Highlights\n- Browser OAuth', assets: [], html_url: 'https://github.com/4Lajf/Shiro/releases/tag/v6.9.0', prerelease: false },
+      { tag_name: 'v6.9.1-beta.1', published_at: '2026-12-10T12:00:00Z', body: 'Beta build', assets: [], html_url: 'https://github.com/4Lajf/Shiro/releases/tag/v6.9.1-beta.1', prerelease: true }
     ])
   }
 
@@ -711,10 +711,10 @@ try {
 
   // E4. Android Updater Core (GitHub Releases ABI picker + trusted URL check)
   const { isTrustedApkDownloadUrl, selectLatestGithubRelease } = await import(pathToFileURL(join(ROOT, 'capacitor', 'src', 'main', 'updaterCore.js')).href)
-  assert.equal(isTrustedApkDownloadUrl('https://github.com/4Lajf/Shiru/releases/download/v6.9.0/Shiru-arm64-v8a.apk'), true)
-  assert.equal(isTrustedApkDownloadUrl('https://evil.example.com/Shiru.apk'), false)
+  assert.equal(isTrustedApkDownloadUrl('https://github.com/4Lajf/Shiro/releases/download/v6.9.0/Shiro-arm64-v8a.apk'), true)
+  assert.equal(isTrustedApkDownloadUrl('https://evil.example.com/Shiro.apk'), false)
   const picked = selectLatestGithubRelease([
-    { tag_name: 'v6.9.0', prerelease: false, draft: false, html_url: 'https://github.com/4Lajf/Shiru/releases/tag/v6.9.0', assets: [{ name: 'Shiru-arm64-v8a.apk', browser_download_url: 'https://github.com/4Lajf/Shiru/releases/download/v6.9.0/Shiru-arm64-v8a.apk' }] }
+    { tag_name: 'v6.9.0', prerelease: false, draft: false, html_url: 'https://github.com/4Lajf/Shiro/releases/tag/v6.9.0', assets: [{ name: 'Shiro-arm64-v8a.apk', browser_download_url: 'https://github.com/4Lajf/Shiro/releases/download/v6.9.0/Shiro-arm64-v8a.apk' }] }
   ], { channel: 'stable', abi: 'arm64-v8a' })
   assert.equal(picked?.version, '6.9.0', 'Android updaterCore selected matching ABI APK from GitHub Releases')
 

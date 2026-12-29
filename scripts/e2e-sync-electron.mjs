@@ -20,7 +20,7 @@
  *      - 5x rapid `ArrowRight` burst -> 1 coalesced `player` frame, tight convergence.
  *      - 5x `.` frame-by-frame stepping -> exact paused-frame alignment.
  *
- * Run (after `pnpm --filter shiru web:build`):
+ * Run (after `pnpm --filter shiro web:build`):
  *   pnpm test:e2e:sync
  */
 import assert from 'node:assert/strict'
@@ -111,8 +111,8 @@ async function launchElectron ({ name, dir, libraryRoot, relayPort }) {
   mkdirSync(dir, { recursive: true })
   const persistPayload = JSON.stringify({ angle: 'default', libraryRoots: [libraryRoot] })
   writeFileSync(join(dir, 'persist.json'), persistPayload)
-  mkdirSync(join(dir, 'shiru'), { recursive: true })
-  writeFileSync(join(dir, 'shiru', 'persist.json'), persistPayload)
+  mkdirSync(join(dir, 'shiro'), { recursive: true })
+  writeFileSync(join(dir, 'shiro', 'persist.json'), persistPayload)
 
   const port = await freePort()
   const env = { ...process.env, APPDATA: dir, XDG_CONFIG_HOME: dir }
@@ -157,18 +157,18 @@ async function launchElectron ({ name, dir, libraryRoot, relayPort }) {
   // Wait briefly for FirstLaunchSetupModal if it appears asynchronously, and dismiss it cleanly.
   const dismissFirstLaunch = async () => {
     await cdp.evBlock(`
-      if (/welcome to shiru|quick setup/i.test(document.body.innerText || '')) {
+      if (/welcome to shiro|quick setup/i.test(document.body.innerText || '')) {
         const skip = [...document.querySelectorAll('button')].find(b => /^skip$/i.test((b.textContent || '').trim()) && b.getBoundingClientRect().width > 0);
         if (skip) skip.click();
       }
     `).catch(() => {})
   }
   await until(`${name} first-launch settled`, async () => {
-    const hasSetup = await cdp.ev(`/welcome to shiru|quick setup/i.test(document.body.innerText || '')`).catch(() => false)
+    const hasSetup = await cdp.ev(`/welcome to shiro|quick setup/i.test(document.body.innerText || '')`).catch(() => false)
     if (hasSetup) {
       await dismissFirstLaunch()
       await sleep(250)
-      return !(await cdp.ev(`/welcome to shiru|quick setup/i.test(document.body.innerText || '')`).catch(() => false))
+      return !(await cdp.ev(`/welcome to shiro|quick setup/i.test(document.body.innerText || '')`).catch(() => false))
     }
     return false
   }, 4500, 200).catch(() => {})
@@ -205,7 +205,7 @@ async function openVideoFullPlayer (cdp, videoPath, label) {
   await cdp.send('Page.bringToFront').catch(() => {})
   for (let i = 0; i < 8; i++) {
     await cdp.evBlock(`
-      if (/welcome to shiru|quick setup/i.test(document.body.innerText || '')) {
+      if (/welcome to shiro|quick setup/i.test(document.body.innerText || '')) {
         const skip = [...document.querySelectorAll('button')].find(b => /^skip$/i.test((b.textContent || '').trim()) && b.getBoundingClientRect().width > 0);
         if (skip) skip.click();
       }
@@ -230,7 +230,7 @@ async function openVideoFullPlayer (cdp, videoPath, label) {
   let lastFullSt = null
   await until(`${label} full player`, async () => {
     await cdp.evBlock(`
-      if (/welcome to shiru|quick setup/i.test(document.body.innerText || '')) {
+      if (/welcome to shiro|quick setup/i.test(document.body.innerText || '')) {
         const skip = [...document.querySelectorAll('button')].find(b => /^skip$/i.test((b.textContent || '').trim()) && b.getBoundingClientRect().width > 0);
         if (skip) skip.click();
       }
@@ -312,7 +312,7 @@ async function clickSidebarItem (cdp, labelText) {
 
 async function main () {
   assert.ok(existsSync(ELECTRON_EXE), `Electron binary missing at ${ELECTRON_EXE}`)
-  assert.ok(existsSync(ELECTRON_MAIN), `Electron build missing at ${ELECTRON_MAIN} (run: pnpm --filter shiru web:build)`)
+  assert.ok(existsSync(ELECTRON_MAIN), `Electron build missing at ${ELECTRON_MAIN} (run: pnpm --filter shiro web:build)`)
 
   const workDir = mkdtempSync(join(tmpdir(), 'shiru-e2e-sync-'))
   let spSrv, w2gSrv, app1, app2
@@ -522,7 +522,7 @@ async function main () {
     const inviteLink = await until('PC1 W2G invite link', async () => {
       await pc1.clickText('button', 'Copy invite').catch(() => {})
       const clip = await pc1.ev(`window.__e2eClip || ''`)
-      return (clip && /shiru:\/\/w2g\/|[a-f0-9]{24,}/i.test(clip)) ? clip.trim() : false
+      return (clip && /shiro:\/\/w2g\/|[a-f0-9]{24,}/i.test(clip)) ? clip.trim() : false
     }, 12000, 300)
 
     await clickSidebarItem(pc2, 'Lobby')

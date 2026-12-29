@@ -24,7 +24,7 @@ function safeJsonForScript (obj) {
     .replace(/\u2029/g, '\\u2029')
 }
 
-export function renderDropExpiredHtml ({ serverName = 'Shiru PC' } = {}) {
+export function renderDropExpiredHtml ({ serverName = 'Shiro PC' } = {}) {
   const safeServer = escapeHtml(serverName)
   return `<!doctype html>
 <html lang="en">
@@ -73,7 +73,7 @@ export function renderDropExpiredHtml ({ serverName = 'Shiru PC' } = {}) {
  */
 export function renderDropPageHtml (session = {}) {
   const deviceName = String(session.deviceName || 'TV').slice(0, 80)
-  const serverName = String(session.serverName || 'Shiru PC').slice(0, 80)
+  const serverName = String(session.serverName || 'Shiro PC').slice(0, 80)
   const episodeLabel = String(session.episodeLabel || '').slice(0, 160)
   const mode = session.mode === 'all' ? 'all' : 'subtitle'
   const canSaveSidecar = Boolean(session.episodeId)
@@ -93,7 +93,7 @@ export function renderDropPageHtml (session = {}) {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>Send to ${escapeHtml(deviceName)} · Shiru</title>
+<title>Send to ${escapeHtml(deviceName)} · Shiro</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -210,7 +210,7 @@ export function renderDropPageHtml (session = {}) {
       <div class="divider"></div>
       <h2 class="section-title">Settings backup</h2>
       <label class="dropzone" for="backup-file">
-        <strong id="backup-label">Choose shiru-settings.json</strong>
+        <strong id="backup-label">Choose shiro-settings.json</strong>
         <span id="backup-meta">.json backup</span>
       </label>
       <input id="backup-file" type="file" accept=".json,application/json" />
@@ -385,7 +385,7 @@ export function renderDropPageHtml (session = {}) {
     backupSend.disabled = true;
     try {
       const parsed = JSON.parse(await chosenBackup.text());
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid Shiru settings JSON file.');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid Shiro settings JSON file.');
       await postPayload({ kind: 'importConfig', settingsBackup: parsed });
       showStatus('Settings backup sent to ' + BOOT.deviceName + '.', true);
     } catch (err) {

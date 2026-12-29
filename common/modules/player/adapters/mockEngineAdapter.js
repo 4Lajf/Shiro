@@ -57,7 +57,7 @@ export class MockEngineAdapter extends BasePlayerEngine {
     this.#ctx.fillStyle = 'rgba(255,255,255,0.88)'
     this.#ctx.font = '600 36px sans-serif'
     this.#ctx.textAlign = 'center'
-    this.#ctx.fillText(this.#options.label || 'Shiru libmpv Preview', w / 2, h / 2 - 16)
+    this.#ctx.fillText(this.#options.label || 'Shiro libmpv Preview', w / 2, h / 2 - 16)
     this.#ctx.fillStyle = 'rgba(255,255,255,0.55)'
     this.#ctx.font = '500 22px monospace'
     this.#ctx.fillText(`${this.currentTime.toFixed(1)}s / ${this._duration.toFixed(1)}s`, w / 2, h / 2 + 28)

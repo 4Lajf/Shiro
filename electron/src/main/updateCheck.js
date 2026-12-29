@@ -34,7 +34,7 @@ export const UPDATE_REFUSED = 'This update could not be checked and was not inst
 /** A note is five short lines and a signature; anything longer is not one. */
 export const NOTE_LIMIT = 4096
 const NOTE_HEAD = 'shiru-update 1'
-const RELEASES = 'https://github.com/4Lajf/Shiru/releases/download'
+const RELEASES = 'https://github.com/4Lajf/Shiro/releases/download'
 /** Ed25519 public keys are 32 bytes; this is what stands before them in the standard wrapping Node reads. */
 const SPKI_HEAD = Buffer.from('302a300506032b6570032100', 'hex')
 

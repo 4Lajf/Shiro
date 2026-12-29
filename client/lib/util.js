@@ -131,7 +131,7 @@ async function pinnedTorrentHop (urlObj, pinnedAddress, maxBytes, timeoutMs = 15
       port: urlObj.port || (isHttps ? 443 : 80),
       path: `${urlObj.pathname}${urlObj.search}`,
       method: 'GET',
-      headers: { Host: urlObj.host, 'User-Agent': 'Shiru/1.0' },
+      headers: { Host: urlObj.host, 'User-Agent': 'Shiro/1.0' },
       ...(isHttps ? { servername: net.isIP(cleanHost) ? undefined : cleanHost } : {}),
       lookup: (_host, opts, cb) => {
         if (typeof opts === 'function') return opts(null, pinnedAddress, family)

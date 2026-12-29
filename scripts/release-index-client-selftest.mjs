@@ -261,7 +261,7 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.equal(client.status(T), 'ok')
   assert.deepEqual(releaseIndexSearchRows(T).map((r) => [r.infoHash[0], r.seeders]), [['a', null], ['b', null]], 'leads; the swarm is the walk\'s to measure')
   assert.ok(releaseIndexSearchRows(T).every((r) => !('idLead' in r)), 'no row carries the unread idLead flag')
-  // The built-in Shiru source reads them as the listing itself: no lead, the index's tracker count, Anime Tosho's listing.
+  // The built-in Shiro source reads them as the listing itself: no lead, the index's tracker count, Anime Tosho's listing.
   assert.deepEqual(releaseIndexSearchRows(T, { primary: true }).map((r) => [r.infoHash[0], r.seeders, r.animetoshoListed]),
     [['a', 14, true], ['b', null, undefined]])
   assert.ok(idx.calls.some((c) => c.url === 'https://index.test/latest.json'), 'the events file is read from the same base')
@@ -411,7 +411,7 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.equal(applySeederCheck({ infoHash: hex('a'), seeders: 40 }, { [hex('a')]: { seeders: 9, at: now } }, now).seeders, 40)
 }
 
-// 7b. The Shiru source switch off (owner 2026-11-04 15:45: "when the plugin is disalbed the entire app doesnt break"; the app relies on
+// 7b. The Shiro source switch off (owner 2026-11-04 15:45: "when the plugin is disalbed the entire app doesnt break"; the app relies on
 // the server for release search alone): no client and no request at all. No events file, no seeder sharing, no existence check,
 // no release rows. Turning it on connects; turning it off disconnects and drops the counts still queued.
 {

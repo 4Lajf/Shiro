@@ -1,19 +1,19 @@
 /**
- * Live local mock-server integration harness for ALL Shiru media server protocols:
+ * Live local mock-server integration harness for ALL Shiro media server protocols:
  *   1. Jellyfin       (real HTTP server: /System/Info/Public, /Users/AuthenticateByName, 403->/Users/Me, Items, Range video + ASS subs)
  *   2. Emby           (real HTTP server: /emby/... routes, auth, Items, Range video + SRT subs)
  *   3. Plex           (real HTTP server: /identity, X-Plex-Token, /library/sections, Range part stream + external subs)
  *   4. WebDAV NAS     (real HTTP server: OPTIONS, PROPFIND Depth 0/1 207 XML, Basic Auth, subfolder crawl, Range video + ASS sidecar)
  *   5. HTTP Directory (real HTTP server: Nginx/Apache HTML index with traps, subfolder crawl, Range video + SRT sidecar)
- *   6. Shiru Companion (real `electron/src/main/remoteHost/server.js` with 6-digit pairing & download capability)
+ *   6. Shiro Companion (real `electron/src/main/remoteHost/server.js` with 6-digit pairing & download capability)
  *
  * Modes:
  *   - Verification (default):
  *       node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/mock-media-servers-live-check.mjs
- *     Starts all 6 servers on loopback ports, runs real TCP end-to-end checks through Shiru's real
+ *     Starts all 6 servers on loopback ports, runs real TCP end-to-end checks through Shiro's real
  *     `client.js`, `adapters.js`, `mediaSources.js`, and Range video + subtitle streaming, then exits cleanly.
  *
- *   - Interactive serve mode (for clicking around in a running Shiru app):
+ *   - Interactive serve mode (for clicking around in a running Shiro app):
  *       node scripts/mock-media-servers-live-check.mjs --serve
  *     Leaves all 6 servers running on fixed localhost ports with a real ffmpeg-generated video clip
  *     and prints URLs, credentials, and a pairing code.
@@ -532,7 +532,7 @@ const shiruHost = createRemoteHostServer({
   port: shiruPort,
   exposeMode: 'local',
   enableDiscovery: false,
-  serverName: 'Mock Shiru PC'
+  serverName: 'Mock Shiro PC'
 })
 await shiruHost.start()
 const shiruEpPath = path.join(tmpDir, '[SubsPlease] Sousou no Frieren - 06 (1080p).mkv')
@@ -574,7 +574,7 @@ if (SERVE_MODE) {
   console.log(`       Basic Auth:  user=${dav.username}  pass=${dav.password}`)
   console.log(`  5. HTTP Directory ${urls.httpIndex}`)
   console.log(`       Auth:        none`)
-  console.log(`  6. Shiru PC       ${urls.shiru}`)
+  console.log(`  6. Shiro PC       ${urls.shiru}`)
   console.log(`       Pair code:   ${code}  (valid 30 min)\n`)
   process.on('SIGINT', async () => {
     await Promise.all([closeServer(jf.server), closeServer(em.server), closeServer(px.server), closeServer(dav.server), closeServer(httpIdx.server), shiruHost.destroy()])
@@ -585,7 +585,7 @@ if (SERVE_MODE) {
 }
 
 // ---------------------------------------------------------------------------
-// Live end-to-end verification through Shiru's real client & helper modules
+// Live end-to-end verification through Shiro's real client & helper modules
 // ---------------------------------------------------------------------------
 await import('fake-indexeddb/auto')
 if (typeof globalThis.window === 'object' && globalThis.window) {
@@ -679,7 +679,7 @@ function verifyUiDerivedState (expectedLabel, expectedEpNum, expectedCanDownload
 
   const modalOpts = buildModalServerOptions({
     remote: { enabled: true, label: remoteServerLabel.value, url: settings.value.remoteServer.url, hasEpisode: true },
-    shiru: { enabled: true, label: 'Shiru Index' }
+    shiru: { enabled: true, label: 'Shiro Index' }
   })
   assert.equal(modalOpts.length, 2)
   assert.equal(modalOpts[0].id, 'remote')
@@ -720,7 +720,7 @@ try {
     const dShiru = await autoDetectRemoteServer(urls.shiru)
     assert.equal(dShiru.ok, true)
     assert.equal(dShiru.mode, 'pc')
-    assert.equal(dShiru.serverName, 'Mock Shiru PC')
+    assert.equal(dShiru.serverName, 'Mock Shiro PC')
   })
 
   await check('Jellyfin: bad password fails, non-admin sign-in passes 403->/Users/Me, library + Range MP4 + ASS sub + download refused', async () => {
@@ -829,12 +829,12 @@ try {
     await verifyLiveRangeStreamAndSubtitles(remoteLibraryEpisodes.value[0], 'Mock NAS SRT subtitle works!')
   })
 
-  await check('Shiru Companion PC: 6-digit pairing unlocks remoteServerCanDownload=true + Range MP4 + ASS sub', async () => {
+  await check('Shiro Companion PC: 6-digit pairing unlocks remoteServerCanDownload=true + Range MP4 + ASS sub', async () => {
     const { code } = shiruHost.createPairingCode(60_000)
     const paired = await pairWithRemoteServer(urls.shiru, code)
-    assert.equal(paired.ok, true, `Shiru pairing failed: ${paired.error}`)
+    assert.equal(paired.ok, true, `Shiro pairing failed: ${paired.error}`)
 
-    verifyUiDerivedState('Mock Shiru PC', 6, true)
+    verifyUiDerivedState('Mock Shiro PC', 6, true)
 
     const ep = remoteLibraryEpisodes.value[0]
     const tok = settings.value.remoteServer.token

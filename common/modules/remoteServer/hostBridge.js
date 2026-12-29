@@ -1,9 +1,9 @@
 /**
- * Renderer-side bridge for Shiru PC acting as a Remote Companion Host (`REMOTE_HOST`).
+ * Renderer-side bridge for Shiro PC acting as a Remote Companion Host (`REMOTE_HOST`).
  *
  * - Syncs the PC's scanned library (`libraryDiskMap`) and active downloads (`stagingTorrents`)
  *   to the main-process HTTP server so a paired TV can browse and stream saved episodes.
- * - Accepts incoming remote download requests from a TV and hands them to Shiru's own
+ * - Accepts incoming remote download requests from a TV and hands them to Shiro's own
  *   `stage(...)` or AutoGrab `grabShow(...)` pipeline.
  */
 import { writable } from 'simple-store-svelte'
@@ -24,7 +24,7 @@ import Debug from 'debug'
 
 const debug = Debug('ui:remote-host')
 
-/** Live status of the embedded Shiru PC Remote Host server (Electron desktop only). */
+/** Live status of the embedded Shiro PC Remote Host server (Electron desktop only). */
 export const remoteHostStatus = writable({
   supported: false,
   running: false,

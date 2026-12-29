@@ -2,7 +2,7 @@
   /**
    * One app-level notice for every episode automatic downloads could not take.
    *
-   * Styled with Shiru's shared Design Canvas tokens (Dark & AMOLED reactive, outline-less
+   * Styled with Shiro's shared Design Canvas tokens (Dark & AMOLED reactive, outline-less
    * rounded-rectangle controls, plain lighter-fill highlights, crisp popover entrance without
    * bottom gradient fade overlays). Clicking any show unfolds full plain-language error details
    * and per-episode controls inline.

@@ -59,7 +59,7 @@
   async function confirmAnilist() {
     if (SUPPORTS.isTV) return
     if (!await askBeforeSignIn('AniList')) return
-    linkAccount(`https://anilist.co/api/v2/oauth/authorize?client_id=${atob('MjE3ODg=')}&response_type=token`) // Change redirect_url to shiru://alauth
+    linkAccount(`https://anilist.co/api/v2/oauth/authorize?client_id=${atob('NjIyNjI=')}&response_type=token`) // Change redirect_url to shiro://alauth
   }
 
   async function confirmMAL() {
@@ -70,7 +70,7 @@
     const payload = JSON.stringify({ v: challenge, exp: Date.now() + 10 * 60_000 })
     try { localStorage.setItem(`malOauth:${state}`, payload) } catch {}
     try { sessionStorage.setItem(state, challenge) } catch {}
-    linkAccount(`https://myanimelist.net/v1/oauth2/authorize?response_type=code&client_id=${clientID}&state=${state}&code_challenge=${challenge}&code_challenge_method=plain`) // Change redirect_url to shiru://malauth
+    linkAccount(`https://myanimelist.net/v1/oauth2/authorize?response_type=code&client_id=${clientID}&state=${state}&code_challenge=${challenge}&code_challenge_method=plain`) // Change redirect_url to shiro://malauth
   }
 
   function reauth(profile) {
@@ -93,7 +93,7 @@
       if (tokenUri) COMMON.handleProtocol(tokenUri)
       else {
         toast.info('Continue in your browser', {
-          description: 'Finish signing in there. Shiru will sign you in automatically when it redirects back.',
+          description: 'Finish signing in there. Shiro will sign you in automatically when it redirects back.',
           duration: 8_000
         })
       }
@@ -164,17 +164,17 @@
       const res = await syncRemoteAccounts({ autoReload: true })
       if (res?.ok) {
         if (res.changed) {
-          toast.success('Accounts synced from Shiru PC', {
+          toast.success('Accounts synced from Shiro PC', {
             description: `Loaded ${res.count} ${res.count === 1 ? 'profile' : 'profiles'} from your PC.`
           })
         } else {
           toast.info('Accounts already up to date', {
-            description: 'Your TV already matches the AniList / MyAnimeList accounts signed in on Shiru PC.'
+            description: 'Your TV already matches the AniList / MyAnimeList accounts signed in on Shiro PC.'
           })
         }
       } else {
         toast.error('Could not sync accounts', {
-          description: res?.error || 'Sign in to AniList or MyAnimeList on Shiru PC first.'
+          description: res?.error || 'Sign in to AniList or MyAnimeList on Shiro PC first.'
         })
       }
     } finally {
@@ -365,15 +365,15 @@
       <div class='tv-pairing-box d-flex flex-column align-items-stretch text-left w-full'>
         <p class='font-size-13 text-muted mb-10'>
           {#if tvPairedPc}
-            Accounts on TV sync from your paired Shiru PC (no TV browser sign-in needed).
+            Accounts on TV sync from your paired Shiro PC (no TV browser sign-in needed).
           {:else}
-            Sign in to AniList or MyAnimeList on Shiru PC, then pair this TV to bring your accounts over.
+            Sign in to AniList or MyAnimeList on Shiro PC, then pair this TV to bring your accounts over.
           {/if}
         </p>
         {#if tvPairedPc}
           <button type='button' class='ui-btn ui-btn-primary w-full mb-10 tv-pair-cta' style='--ui-btn-gap: 1rem;' data-dpad-entry disabled={syncingAccounts} use:click={handleSyncFromPc}>
             <RefreshCw size='1.6rem' />
-            <span>{syncingAccounts ? 'Syncing from PC...' : 'Sync accounts from Shiru PC'}</span>
+            <span>{syncingAccounts ? 'Syncing from PC...' : 'Sync accounts from Shiro PC'}</span>
           </button>
           <button type='button' class='ui-btn ui-btn-quiet w-full tv-pair-cta' style='--ui-btn-gap: 1rem;' use:click={openTvPairingSettings}>
             <Link2 size='1.6rem' />
@@ -382,7 +382,7 @@
         {:else}
           <button type='button' class='ui-btn ui-btn-primary w-full tv-pair-cta' style='--ui-btn-gap: 1rem;' data-dpad-entry use:click={openTvPairingSettings}>
             <Link2 size='1.6rem' />
-            <span>Pair with Shiru PC</span>
+            <span>Pair with Shiro PC</span>
           </button>
         {/if}
       </div>

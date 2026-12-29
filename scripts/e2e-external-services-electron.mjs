@@ -165,8 +165,8 @@ const workDir = mkdtempSync(join(tmpdir(), 'shiru-e2e-ext-'))
 const userDataDir = join(workDir, 'userdata')
 mkdirSync(userDataDir, { recursive: true })
 writeFileSync(join(userDataDir, 'persist.json'), JSON.stringify({ angle: 'default' }))
-mkdirSync(join(userDataDir, 'shiru'), { recursive: true })
-writeFileSync(join(userDataDir, 'shiru', 'persist.json'), JSON.stringify({ angle: 'default' }))
+mkdirSync(join(userDataDir, 'shiro'), { recursive: true })
+writeFileSync(join(userDataDir, 'shiro', 'persist.json'), JSON.stringify({ angle: 'default' }))
 
 let proc = null
 let cdp = null

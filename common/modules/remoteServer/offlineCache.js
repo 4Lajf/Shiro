@@ -1,5 +1,5 @@
 /**
- * Mobile Offline Cache — downloads already-saved episodes from the paired Shiru PC or
+ * Mobile Offline Cache — downloads already-saved episodes from the paired Shiro PC or
  * `anime-release-index` server over fast LAN/Tailscale HTTP into local Android storage
  * so phones/tablets can watch offline on commutes/flights with zero mobile torrenting.
  *

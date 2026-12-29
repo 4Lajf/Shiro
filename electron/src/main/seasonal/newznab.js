@@ -38,7 +38,7 @@ export const indexerBudget = createIndexerBudget({
 
 /** A request the day's budget refuses. */
 function dailyLimit (/** @type {string} */ indexer, /** @type {string} */ kind) {
-  const err = new Error(`${indexer} daily ${kind === 'nzb' ? 'NZB download' : 'API request'} limit reached; Shiru waits for 00:00 UTC`)
+  const err = new Error(`${indexer} daily ${kind === 'nzb' ? 'NZB download' : 'API request'} limit reached; Shiro waits for 00:00 UTC`)
   // @ts-ignore
   err.code = INDEXER_DAILY_LIMIT
   return err

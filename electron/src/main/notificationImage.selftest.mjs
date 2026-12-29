@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { notificationImageName } from './notificationImage.js'
 
-const dir = path.win32.resolve('C:\\Users\\viewer\\AppData\\Roaming\\Shiru\\Cache\\Image_Data')
+const dir = path.win32.resolve('C:\\Users\\viewer\\AppData\\Roaming\\Shiro\\Cache\\Image_Data')
 const cases = [
   ['https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21-abc.jpg', 21],
   ['https://img.example/a/..\\..\\..\\Startup\\run.png', 5],

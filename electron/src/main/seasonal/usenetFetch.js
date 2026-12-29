@@ -69,7 +69,7 @@ export const FAILURE_TEXT = {
   no_space: 'Not enough free space on the disk.',
   cannot_write: "The file couldn't be saved in the download folder.",
   connection: "The connection to your Usenet server dropped or couldn't be made.",
-  needs_extraction: 'This download is packed like a zip file, which Shiru cannot unpack.',
+  needs_extraction: 'This download is packed like a zip file, which Shiro cannot unpack.',
   bad_nzb: "This Usenet download couldn't be read.",
   aborted: 'Download cancelled.'
 }

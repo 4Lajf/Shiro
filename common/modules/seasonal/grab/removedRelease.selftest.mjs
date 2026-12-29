@@ -41,7 +41,7 @@ await ok('a held download whose release was removed is stopped once, and the vie
   assert.deepEqual(paused, [A])
   assert.equal(told.length, 1)
   assert.equal(told[0].title, 'A download was stopped')
-  assert.equal(told[0].description, '[Group] Show - 05 (1080p) was removed from Nyaa, so Shiru stopped downloading and sharing it. Its files are still on your disk; you can resume it from Downloads.')
+  assert.equal(told[0].description, '[Group] Show - 05 (1080p) was removed from Nyaa, so Shiro stopped downloading and sharing it. Its files are still on your disk; you can resume it from Downloads.')
   // A pack served for twelve episodes gives twelve entries with the same fingerprint: still one stop, one line.
   assert.equal(await watch.onRemoved(removedRelease(entry('release-removed', A, 'nyaa', 2))), 'already')
   assert.deepEqual(paused, [A])

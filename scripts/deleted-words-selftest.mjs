@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { deletedDescription } from '../common/modules/library/deletedWords.js'
 
-const NOT_AGAIN = 'Shiru will not download this episode again by itself. Download it yourself if you want it back.'
+const NOT_AGAIN = 'Shiro will not download this episode again by itself. Download it yourself if you want it back.'
 assert.equal(deletedDescription({ label: 'Episode 3 removed.', episodes: 1 }), `Episode 3 removed. ${NOT_AGAIN}`)
 assert.equal(deletedDescription({ label: 'Episode 3 removed.', episodes: 0 }), 'Episode 3 removed.')
 // A label without its own full stop still gets one, as before.

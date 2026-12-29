@@ -1,6 +1,6 @@
 /**
  * Live integration selftest for the real Remote Companion client (`common/modules/remoteServer/client.js`)
- * against a live loopback Shiru PC Remote Host (`electron/src/main/remoteHost/server.js`).
+ * against a live loopback Shiro PC Remote Host (`electron/src/main/remoteHost/server.js`).
  *
  * Covers H7:
  *  1. 6-digit pairing via `pairWithRemoteServer` & live `refreshRemoteLibrary`
@@ -121,7 +121,7 @@ const host = createRemoteHostServer({
   getLocalIndexUrl: () => mockIndexUrl,
   exposeMode: 'local',
   enableDiscovery: false,
-  serverName: 'Test Shiru PC',
+  serverName: 'Test Shiro PC',
   onProgressUpdate: (entries) => { lastProgressUpdate = entries },
   onProfileUpdate: (profile) => { lastProfileUpdate = profile }
 })
@@ -148,7 +148,7 @@ try {
     assert.match(code, /^\d{6}$/)
     const paired = await pairWithRemoteServer(baseUrl, code)
     assert.equal(paired.ok, true, `pairing failed: ${paired.error}`)
-    assert.equal(paired.serverName, 'Test Shiru PC')
+    assert.equal(paired.serverName, 'Test Shiro PC')
     assert.ok(settings.value?.remoteServer?.token?.length >= 16, 'pairing stores token in settings')
     assert.equal(settings.value.remoteServer.enabled, true)
     assert.equal(remoteLibraryEpisodes.value.length, 1)
@@ -287,7 +287,7 @@ try {
 
   await check('publishPlaybackHandoff and live SSE sendCastCommand deliver to connected TV device', async () => {
     const token = settings.value.remoteServer.token
-    // Open a real SSE listener acting as a paired Shiru TV so we verify end-to-end event delivery.
+    // Open a real SSE listener acting as a paired Shiro TV so we verify end-to-end event delivery.
     const sseAbort = new AbortController()
     const sseRes = await fetch(`${baseUrl}/remote/v1/events?deviceId=tv-test-1&deviceName=Living+Room+TV&deviceKind=tv`, {
       headers: { authorization: `Bearer ${token}` },

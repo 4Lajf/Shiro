@@ -563,7 +563,7 @@
             <div class="min-w-0">
               <div class="ov-field-label mb-0">Last used group</div>
               <div class="text-muted font-size-12">
-                Shiru keeps downloading this show from <strong>{learnedGroup.group}</strong>
+                Shiro keeps downloading this show from <strong>{learnedGroup.group}</strong>
                 {#if learnedGroup.episode}(since episode {learnedGroup.episode}){/if}.
                 {#if draftGroup.trim()}
                   The preferred group below wins over it.

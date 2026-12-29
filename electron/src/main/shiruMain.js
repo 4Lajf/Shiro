@@ -117,7 +117,7 @@ async function animeThemesQuery (site, externalId) {
     headers: {
       'content-type': 'application/json',
       accept: 'application/json',
-      'user-agent': 'Shiru (+https://github.com/RockinChaos/Shiru)'
+      'user-agent': 'Shiro (+https://github.com/4Lajf/Shiro)'
     },
     body: JSON.stringify({ query: ANIMETHEMES_GRAPHQL_QUERY, variables: { site, id: [externalId] } }),
     signal: AbortSignal.timeout(10_000)
@@ -160,7 +160,7 @@ ipcMain.handle('common:animeThemes', async (event, idAnilist, idMal) => {
       if (themes.length && validMal && themes.some((t) => !t.artistText)) {
         const anisongRows = await fetchAnisongDbSongs(validMal, {
           fetchImpl: electronNet.fetch.bind(electronNet),
-          extraHeaders: { 'user-agent': 'Shiru (+https://github.com/RockinChaos/Shiru)' }
+          extraHeaders: { 'user-agent': 'Shiro (+https://github.com/4Lajf/Shiro)' }
         })
         themes = enrichThemesWithAnisongDb(themes, anisongRows)
       }

@@ -1,5 +1,5 @@
 /**
- * The file types Shiru considers playable video for torrent selection and reporting.
+ * The file types Shiro considers playable video for torrent selection and reporting.
  *
  * This lives below UI/util modules so the pure episode selector, renderer client, and
  * benchmark can agree on one definition. A subtitle named `Show - 01.ass` must never

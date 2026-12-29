@@ -1,4 +1,4 @@
-package watch.shiru.plugin
+package watch.shiro.plugin
 
 import android.Manifest
 import android.app.Activity
@@ -15,7 +15,7 @@ import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 
 /**
- * Native Capacitor plugin for scanning Shiru PC pairing QR codes (`shiru://pair?...`) in-app.
+ * Native Capacitor plugin for scanning Shiro PC pairing QR codes (`shiro://pair?...`) in-app.
  */
 @CapacitorPlugin(
     name = "QrScanner",

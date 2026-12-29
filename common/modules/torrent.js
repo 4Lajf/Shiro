@@ -231,7 +231,7 @@ const engineConnect = makeEngineConnect({
     console.error('WebTorrent port has not connected yet; still trying')
     toast.error('Downloads are not ready yet', {
       id: ENGINE_NOTICE,
-      description: 'Shiru is still starting its downloader. If this stays, restart the app.',
+      description: 'Shiro is still starting its downloader. If this stays, restart the app.',
       duration: Infinity
     })
   },
@@ -255,7 +255,7 @@ function handleTorrentRequest (opts) {
       import('@/modules/confirmDialog.js').then(async ({ askConfirm }) => {
         const ok = await askConfirm({
           title: 'Open external media link?',
-          message: 'An external app opened a media link file in Shiru. Only add files from sources you trust.',
+          message: 'An external app opened a media link file in Shiro. Only add files from sources you trust.',
           confirmLabel: 'Add',
           cancelLabel: 'Cancel'
         })
@@ -269,7 +269,7 @@ function handleTorrentRequest (opts) {
   // The app's own notification button, with the fingerprint it was shown for: only that very release is added (linkDownload.js).
   if (opts.own) {
     return void ownDownload(opts.magnet, opts.own, { trackers: mergedTrackers(settings.value) })
-      .then((payload) => (payload ? add(payload) : toast.error("Shiru didn't add that download", { description: 'The link in the notification is not the download it was shown for.', duration: 10_000 })))
+      .then((payload) => (payload ? add(payload) : toast.error("Shiro didn't add that download", { description: 'The link in the notification is not the download it was shown for.', duration: 10_000 })))
       .catch((error) => debug('own download failed', error))
   }
   add(opts.magnet, null, null, null, opts.base64)
@@ -282,7 +282,7 @@ let tvOnRequestRegistered = false
 /**
  * Start the local WebTorrent engine if it is not already started.
  * On Desktop and Android Phone this runs automatically at boot.
- * On Android TV (R528: no local downloads, often 1–2 GB RAM sticks paired to Shiru PC), it stays dormant until a local torrent stream is requested.
+ * On Android TV (R528: no local downloads, often 1–2 GB RAM sticks paired to Shiro PC), it stays dormant until a local torrent stream is requested.
  */
 export function ensureTorrentEngineStarted () {
   if (engineStartPromise) return engineStartPromise
@@ -719,7 +719,7 @@ export async function unload(torrent, hash, force = false) {
   }
 }
 /**
- * Remove a torrent from Shiru's lists.
+ * Remove a torrent from Shiro's lists.
  * @param {string} hash
  * @param {{ destroyStore?: boolean }} [opts] `destroyStore: false` keeps downloaded files on disk.
  */

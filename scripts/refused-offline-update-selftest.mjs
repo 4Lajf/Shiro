@@ -148,7 +148,7 @@ await ok('the 7-day rule and the line the viewer reads', async () => {
   assert.equal(afterRefusal({ refusedSince: t0 }, t0 + REFUSED_KEEP_MS).drop, true)
   assert.equal(REFUSED_KEEP_MS, 7 * DAY)
   assert.deepEqual(droppedNotice({ site: 'AniList', type: 'entry', show: 'Frieren', episode: 5 }),
-    { title: 'Frieren', message: "Episode 5 could not be saved to AniList. Shiru tried for 7 days and stopped. Set it again on the show's page." })
+    { title: 'Frieren', message: "Episode 5 could not be saved to AniList. Shiro tried for 7 days and stopped. Set it again on the show's page." })
   assert.equal(droppedNotice({ site: 'MyAnimeList', type: 'entry', show: '', episode: 0 }).title, 'A show on your list')
   assert.match(droppedNotice({ site: 'MyAnimeList', type: 'entry', show: 'X', episode: 0 }).message, /^Episode 0 could not be saved to MyAnimeList\./)
   assert.match(droppedNotice({ site: 'AniList', type: 'delete', show: 'X' }).message, /^Removing it from your AniList list did not go through\./)

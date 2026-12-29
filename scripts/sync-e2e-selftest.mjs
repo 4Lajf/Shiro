@@ -1,5 +1,5 @@
 /**
- * Offline, Daytona-ready End-to-End regression suite for Shiru's Syncplay & Watch Together
+ * Offline, Daytona-ready End-to-End regression suite for Shiro's Syncplay & Watch Together
  * playback sync pipeline (zero internet access, zero Electron binary required).
  *
  * Exercises REAL production modules end-to-end across real loopback TCP (Syncplay) and

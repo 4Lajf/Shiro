@@ -1,12 +1,12 @@
 /**
- * Client-side Remote Companion store & HTTP actions for Shiru (TV, Mobile, or Desktop).
+ * Client-side Remote Companion store & HTTP actions for Shiro (TV, Mobile, or Desktop).
  *
  * Connects to EITHER:
- * - Shiru running on your PC (`serverKind: 'shiru-pc'`, paired by 6-digit code or Bearer token)
+ * - Shiro running on your PC (`serverKind: 'shiru-pc'`, paired by 6-digit code or Bearer token)
  * - A custom server built from the `anime-release-index` repo (`serverKind: 'anime-release-index'`, Bearer token)
  *
  * Lets a TV (which keeps nothing locally per R528) send downloads to your PC or custom server
- * and stream saved episodes back over LAN/Tailscale into Shiru's built-in or external player.
+ * and stream saved episodes back over LAN/Tailscale into Shiro's built-in or external player.
  */
 import { writable, derived } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
@@ -58,7 +58,7 @@ const debug = Debug('ui:remote-client')
 
 export const remoteServerConfig = derived(settings, ($s) => normalizeRemoteServerConfig($s?.remoteServer))
 export const remoteServerEnabled = derived(remoteServerConfig, ($cfg) => remoteServerConfigured($cfg))
-/** True only when the connected remote server speaks Shiru's companion protocol and can receive download jobs. */
+/** True only when the connected remote server speaks Shiro's companion protocol and can receive download jobs. */
 export const remoteServerCanDownload = derived(remoteServerConfig, ($cfg) => remoteServerConfigured($cfg) && isShiruCompanionMode($cfg.mode))
 
 export const remoteServerState = writable({
@@ -121,9 +121,9 @@ export const remoteServerActiveUrl = writable({ url: '', usingFallback: false })
 /** Latest active playback reported by another paired device for 1-tap Live Handoff ("Continue here"). */
 export const remoteHandoffState = writable(null)
 /**
- * Capability-scoped search index proxy URL served by the paired Shiru PC Remote Host
+ * Capability-scoped search index proxy URL served by the paired Shiro PC Remote Host
  * (`<activeBaseUrl>/remote/v1/index/<scopedToken>`), or `''` when unavailable / offline.
- * Used by Android TV (where embedded local index is off per R528) so Release Matcher queries Shiru on PC.
+ * Used by Android TV (where embedded local index is off per R528) so Release Matcher queries Shiro on PC.
  */
 export const remoteHostIndexUrl = writable('')
 
@@ -399,7 +399,7 @@ function getClientDeviceIdentity () {
     id = 'dev-shiru'
   }
   const kind = SUPPORTS.isTV ? 'tv' : (SUPPORTS.isAndroid ? 'mobile' : 'desktop')
-  const defaultName = kind === 'tv' ? 'Shiru TV' : (kind === 'mobile' ? 'Shiru Phone' : 'Shiru PC')
+  const defaultName = kind === 'tv' ? 'Shiro TV' : (kind === 'mobile' ? 'Shiro Phone' : 'Shiro PC')
   const name = String(settings.value?.remoteServer?.deviceName || defaultName).trim().slice(0, 80)
   return { deviceId: id, deviceName: name, deviceKind: kind }
 }
@@ -571,19 +571,19 @@ export async function syncRemoteProfile ({ push = false } = {}) {
 }
 
 /**
- * Pull AniList / MyAnimeList OAuth accounts from a paired Shiru PC (`GET /remote/v1/accounts`).
+ * Pull AniList / MyAnimeList OAuth accounts from a paired Shiro PC (`GET /remote/v1/accounts`).
  * Used on Android TV so OAuth sign-in happens strictly via PC pairing without opening a browser on the TV.
  * @param {{ autoReload?: boolean }} [opts]
  */
 export async function syncRemoteAccounts ({ autoReload = false } = {}) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (!remoteServerConfigured(cfg)) {
-    return { ok: false, error: 'Pair this TV with Shiru PC first.' }
+    return { ok: false, error: 'Pair this TV with Shiro PC first.' }
   }
   try {
     const { data } = await fetchRemoteJson(cfg, '/remote/v1/accounts', { token: cfg.token, timeoutMs: 7_000 })
     if (!data?.ok) {
-      return { ok: false, error: data?.error || 'Could not sync accounts from Shiru PC.' }
+      return { ok: false, error: data?.error || 'Could not sync accounts from Shiro PC.' }
     }
     const { applyRemoteAccountsSnapshot } = await import('@/modules/settings.js')
     if (typeof applyRemoteAccountsSnapshot !== 'function') {
@@ -663,7 +663,7 @@ export async function controlRemoteDownload (hash, action) {
 
 export async function uploadScreenshotToRemote ({ bytes, filename = '' } = {}) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
-  if (!remoteServerConfigured(cfg)) return { ok: false, error: 'Not connected to a Shiru PC' }
+  if (!remoteServerConfigured(cfg)) return { ok: false, error: 'Not connected to a Shiro PC' }
   if (!bytes?.byteLength) return { ok: false, error: 'Empty screenshot image' }
   try {
     const base64 = bytesToBase64(bytes)
@@ -760,7 +760,7 @@ export async function sendCastCommand ({ command, payload = {}, targetDeviceId =
 }
 
 /**
- * Create a short-lived QR companion drop session on the paired Shiru PC Remote Host
+ * Create a short-lived QR companion drop session on the paired Shiro PC Remote Host
  * so a phone or PC browser can upload custom subtitles, paste text, or send keys/files to this TV.
  */
 export async function createRemoteDropSession ({
@@ -771,7 +771,7 @@ export async function createRemoteDropSession ({
 } = {}) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (!remoteServerConfigured(cfg) || !isShiruCompanionMode(cfg.mode)) {
-    return { ok: false, error: 'Pair with Shiru PC in Settings > Remote Server first.' }
+    return { ok: false, error: 'Pair with Shiro PC in Settings > Remote Server first.' }
   }
   const ident = getClientDeviceIdentity()
   try {
@@ -823,13 +823,13 @@ function decodeBase64ToUint8Array (b64) {
 }
 
 /**
- * Proxy an online-subtitle HTTP GET through the paired Shiru PC Remote Host (`/remote/v1/subtitles/fetch`).
+ * Proxy an online-subtitle HTTP GET through the paired Shiro PC Remote Host (`/remote/v1/subtitles/fetch`).
  * Avoids browser CORS blocks on LG webOS TV and standalone WebViews for allowlisted subtitle hosts.
  */
 export async function proxyRemoteSubtitleFetch (url, init = {}) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (!remoteServerConfigured(cfg) || !isShiruCompanionMode(cfg.mode)) {
-    throw new Error('No paired Shiru PC host available for subtitle proxy')
+    throw new Error('No paired Shiro PC host available for subtitle proxy')
   }
   const { data } = await fetchRemoteJson(cfg, '/remote/v1/subtitles/fetch', {
     method: 'POST',
@@ -852,14 +852,14 @@ export async function proxyRemoteSubtitleFetch (url, init = {}) {
 }
 
 /**
- * Run PC-side `alass` / `ffsubsync` subtitle auto-sync for an episode currently streamed from Shiru PC.
+ * Run PC-side `alass` / `ffsubsync` subtitle auto-sync for an episode currently streamed from Shiro PC.
  */
 export async function syncRemoteEpisodeSubtitle (episodeId, { subtitleContent = '', subtitleName = 'Subtitle.ass' } = {}) {
   const epId = String(episodeId || '').trim()
   if (!epId) return { ok: false, error: 'Missing remote episode ID' }
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (!remoteServerConfigured(cfg) || !isShiruCompanionMode(cfg.mode)) {
-    return { ok: false, error: 'Remote subtitle auto-sync requires a paired Shiru PC host.' }
+    return { ok: false, error: 'Remote subtitle auto-sync requires a paired Shiro PC host.' }
   }
   try {
     const { data } = await fetchRemoteJson(cfg, `/remote/v1/stream/${encodeURIComponent(epId)}/sync-subtitle`, {
@@ -1296,7 +1296,7 @@ export async function flushRemoteProgressPush () {
 }
 
 /**
- * Discover Shiru PC Remote Hosts on the local Wi-Fi/LAN via native UDP broadcast (Android/Desktop)
+ * Discover Shiro PC Remote Hosts on the local Wi-Fi/LAN via native UDP broadcast (Android/Desktop)
  * plus a quick localhost probe when testing on the same machine.
  * @returns {Promise<Array<{ serverName: string, serverKind: string, port: number, url: string, tailscaleUrl?: string }>>}
  */
@@ -1306,7 +1306,7 @@ export async function discoverRemoteServers () {
     const url = normalizeServerUrl(item?.url)
     if (!url) return
     found.set(url, {
-      serverName: String(item.serverName || 'Shiru PC'),
+      serverName: String(item.serverName || 'Shiro PC'),
       serverKind: String(item.serverKind || 'shiru-pc'),
       port: Number(item.port) || 8789,
       url,
@@ -1341,9 +1341,9 @@ export async function discoverRemoteServers () {
 }
 
 /**
- * Wake the configured Shiru PC:
+ * Wake the configured Shiro PC:
  * 1) Sends a local LAN Wake-on-LAN UDP magic packet (works immediately on home Wi-Fi).
- * 2) If a Remote Wake URL / Webhook is configured (e.g. Shiru TV Tailscale relay, UpSnap,
+ * 2) If a Remote Wake URL / Webhook is configured (e.g. Shiro TV Tailscale relay, UpSnap,
  *    Home Assistant, or Shelly smart plug), triggers that URL too so waking works away from home.
  * @param {string} [macOverride]
  * @param {string} [wakeUrlOverride]
@@ -1399,7 +1399,7 @@ function isShiruWolRelayUrl (rawUrl) {
 /**
  * Send a Wake-on-LAN signal to wake a sleeping paired PC.
  * 1. If a MAC address is configured, broadcasts a UDP magic packet on the local LAN.
- * 2. If a Remote Wake URL is configured (e.g. a Shiru Android TV WoL relay over Tailscale,
+ * 2. If a Remote Wake URL is configured (e.g. a Shiro Android TV WoL relay over Tailscale,
  *    Home Assistant, or Shelly smart plug), triggers that URL too so waking works away from home.
  * @param {string} [macOverride]
  * @param {string} [wakeUrlOverride]
@@ -1449,7 +1449,7 @@ export async function wakeRemotePc (macOverride = '', wakeUrlOverride = '') {
     try {
       const headers = { 'content-type': 'application/json' }
       // Never send the PC's master API token to any wakeUrl; only send the domain-separated
-      // derived WoL relay token when talking to a local/Tailscale Shiru `/wake` relay.
+      // derived WoL relay token when talking to a local/Tailscale Shiro `/wake` relay.
       if (cfg.token && isShiruWolRelayUrl(wakeUrl)) {
         const relayTok = await deriveWolRelayToken(cfg.token)
         if (relayTok) headers.authorization = `Bearer ${relayTok}`
@@ -1514,7 +1514,7 @@ export async function wakeRemotePc (macOverride = '', wakeUrlOverride = '') {
 }
 
 /**
- * Handle a `shiru://pair?url=...&code=...` URI (from QR code scan or clipboard paste).
+ * Handle a `shiro://pair?url=...&code=...` URI (from QR code scan or clipboard paste).
  * Also captures optional `fallback` (Tailscale URL) and `mac` (Wake-on-LAN) parameters.
  * @param {string} uri
  */
@@ -1537,7 +1537,7 @@ export async function handlePairingLink (uri, { fromApp = false } = {}) {
       title: 'Pair with remote server?',
       message: replacing
         ? `This pairing code will replace your current remote server (${existing.serverName || existing.url}) with ${targetHost}${fallbackNote}. Pair with ${targetHost}?`
-        : `Pair Shiru with ${targetHost}${fallbackNote}? Only confirm if this is your own Shiru PC or trusted server.`,
+        : `Pair Shiro with ${targetHost}${fallbackNote}? Only confirm if this is your own Shiro PC or trusted server.`,
       confirmLabel: 'Pair',
       cancelLabel: 'Cancel'
     })
@@ -1636,7 +1636,7 @@ export async function probeRemoteServer (rawUrl) {
   if (!base) return { ok: false, error: 'Enter a valid http:// or https:// server address.' }
   try {
     const data = await fetchJson(`${base}/remote/v1/info`, { timeoutMs: 6_000 })
-    if (!data?.ok) return { ok: false, error: data?.error || 'Server did not answer as a Shiru remote host.' }
+    if (!data?.ok) return { ok: false, error: data?.error || 'Server did not answer as a Shiro remote host.' }
     return {
       ok: true,
       url: base,
@@ -1650,7 +1650,7 @@ export async function probeRemoteServer (rawUrl) {
 }
 
 /**
- * Exchange a 6-digit pairing code shown on Shiru PC for a persistent Bearer token.
+ * Exchange a 6-digit pairing code shown on Shiro PC for a persistent Bearer token.
  * Saves the paired server into `settings.remoteServer` and refreshes the remote library.
  * @param {string} rawUrl
  * @param {string} code
@@ -1742,7 +1742,7 @@ export async function pairWithRemoteServer (rawUrl, code, extra = {}) {
   if (SUPPORTS.isTV && data.serverKind === 'shiru-pc') {
     accountsSynced = await syncRemoteAccounts({ autoReload: false }).catch(() => null)
     if (accountsSynced?.ok && accountsSynced.changed) {
-      toast.success('Account synced from Shiru PC', {
+      toast.success('Account synced from Shiro PC', {
         description: `Signed in with ${accountsSynced.count} ${accountsSynced.count === 1 ? 'profile' : 'profiles'} from your PC.`
       })
       // Switching from signed-out ('default') to the newly synced per-user IndexedDB database
@@ -1826,7 +1826,7 @@ function persistExternalMatchCache () {
 
 /**
  * Resolve a show title or video filename/folder from an external NAS into `{ mediaId, episode }`,
- * backed by Shiru's AnimeResolver with a persistent cache so repeat refreshes cost zero lookups.
+ * backed by Shiro's AnimeResolver with a persistent cache so repeat refreshes cost zero lookups.
  */
 async function resolveExternalMediaEntry ({ title = '', filename = '', folder = '', episode = null } = {}) {
   loadExternalMatchCache()
@@ -1883,7 +1883,7 @@ async function resolveExternalMediaEntry ({ title = '', filename = '', folder = 
 }
 
 /**
- * Auto-detect which protocol (Shiru PC, Jellyfin, Emby, Plex, WebDAV, HTTP Directory) runs at `rawUrl`.
+ * Auto-detect which protocol (Shiro PC, Jellyfin, Emby, Plex, WebDAV, HTTP Directory) runs at `rawUrl`.
  * @param {string} rawUrl
  */
 export async function autoDetectRemoteServer (rawUrl) {
@@ -1922,7 +1922,7 @@ function setRemoteServerStandby (cfg, { serverName = '', serverKind = 'shiru-pc'
   const cleanName = String(serverName || cfg?.serverName || remoteServerState.value?.serverName || '')
   const cleanKind = String(serverKind || cfg?.serverKind || 'shiru-pc')
   const label = cleanName || remoteServerDisplayLabel(cfg, remoteServerState.value) || 'PC'
-  const msg = `${label} is online, but Shiru is closed.`
+  const msg = `${label} is online, but Shiro is closed.`
   if (usedBase) markActiveBaseUrl(cfg, usedBase)
   remoteHostIndexUrl.set('')
   remoteServerState.set({
@@ -1939,14 +1939,14 @@ function setRemoteServerStandby (cfg, { serverName = '', serverKind = 'shiru-pc'
 }
 
 /**
- * Ask the lightweight standby helper on Shiru PC (`POST /remote/v1/wake-app`) to launch Shiru minimized to tray,
+ * Ask the lightweight standby helper on Shiro PC (`POST /remote/v1/wake-app`) to launch Shiro minimized to tray,
  * then optionally poll until the full Remote Host binds and is ready for streaming / downloads.
  * @param {{ quiet?: boolean, waitForReady?: boolean, timeoutMs?: number }} [opts]
  */
 export async function wakeRemoteApp ({ quiet = false, waitForReady = true, timeoutMs = 18_000 } = {}) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (!remoteServerConfigured(cfg) || !isShiruCompanionMode(cfg.mode)) {
-    return { ok: false, error: 'No paired Shiru PC configured.' }
+    return { ok: false, error: 'No paired Shiro PC configured.' }
   }
   if (inFlightWakeApp) return inFlightWakeApp
   const label = remoteServerDisplayLabel(cfg, remoteServerState.value)
@@ -1958,17 +1958,17 @@ export async function wakeRemoteApp ({ quiet = false, waitForReady = true, timeo
         timeoutMs: 6_000
       })
       if (!data?.ok) {
-        const msg = data?.error || `Could not start Shiru on ${label}.`
-        if (!quiet) toast.error(`Could not start Shiru on ${label}`, { description: msg })
+        const msg = data?.error || `Could not start Shiro on ${label}.`
+        if (!quiet) toast.error(`Could not start Shiro on ${label}`, { description: msg })
         return { ok: false, error: msg }
       }
       if (!waitForReady) {
-        if (!quiet) toast.success(`Starting Shiru on ${label}…`)
+        if (!quiet) toast.success(`Starting Shiro on ${label}…`)
         return { ok: true, launching: true }
       }
-      remoteServerState.update((s) => ({ ...s, status: 'checking', awayReason: '', error: `Starting Shiru on ${label}…` }))
+      remoteServerState.update((s) => ({ ...s, status: 'checking', awayReason: '', error: `Starting Shiro on ${label}…` }))
       const deadline = Date.now() + Math.max(4_000, Number(timeoutMs) || 18_000)
-      // Give the helper ~600 ms to release port 8789 and spawn Shiru before first poll.
+      // Give the helper ~600 ms to release port 8789 and spawn Shiro before first poll.
       await new Promise((r) => setTimeout(r, 600))
       while (Date.now() < deadline) {
         try {
@@ -1987,8 +1987,8 @@ export async function wakeRemoteApp ({ quiet = false, waitForReady = true, timeo
         } catch {}
         await new Promise((r) => setTimeout(r, 700))
       }
-      const timeoutMsg = `Shiru is still starting on ${label}. Try again in a few seconds.`
-      if (!quiet) toast.info(`Starting Shiru on ${label}`, { description: timeoutMsg })
+      const timeoutMsg = `Shiro is still starting on ${label}. Try again in a few seconds.`
+      if (!quiet) toast.info(`Starting Shiro on ${label}`, { description: timeoutMsg })
       return { ok: false, launching: true, error: timeoutMsg }
     } catch (err) {
       const msg = err?.status === 401
@@ -1996,7 +1996,7 @@ export async function wakeRemoteApp ({ quiet = false, waitForReady = true, timeo
         : (err?.status === 404
             ? `Standby wake helper is not active on ${label}.`
             : String(err?.message || err))
-      if (!quiet) toast.error(`Could not start Shiru on ${label}`, { description: msg })
+      if (!quiet) toast.error(`Could not start Shiro on ${label}`, { description: msg })
       return { ok: false, error: msg }
     } finally {
       inFlightWakeApp = null
@@ -2256,7 +2256,7 @@ export async function refreshRemoteLibrary ({ quiet = true, force = false } = {}
       debug('refreshRemoteLibrary failed:', err?.message || err)
       if (err?.data?.appState === 'standby') {
         const msg = setRemoteServerStandby(cfg, { serverName: err.data.serverName })
-        if (!quiet) toast.info(`${remoteServerDisplayLabel(cfg, remoteServerState.value)} online`, { description: 'Shiru is closed on PC. Tap Start Shiru to open it.' })
+        if (!quiet) toast.info(`${remoteServerDisplayLabel(cfg, remoteServerState.value)} online`, { description: 'Shiro is closed on PC. Tap Start Shiro to open it.' })
         return { ok: false, standby: true, error: msg }
       }
       if (err?.status !== 401) {
@@ -2310,11 +2310,11 @@ export async function sendDownloadToRemote (payload, { quiet = false } = {}) {
   })
   try {
     if (remoteServerState.value?.status === 'standby') {
-      if (!quiet) toast.message(`Starting Shiru on ${label}…`)
+      if (!quiet) toast.message(`Starting Shiro on ${label}…`)
       const woke = await wakeRemoteApp({ quiet: true, waitForReady: true })
       if (!woke?.ok) {
-        if (!quiet) toast.error(`Could not start Shiru on ${label}`, { description: woke?.error })
-        return { ok: false, error: woke?.error || `Could not start Shiru on ${label}` }
+        if (!quiet) toast.error(`Could not start Shiro on ${label}`, { description: woke?.error })
+        return { ok: false, error: woke?.error || `Could not start Shiro on ${label}` }
       }
     }
     let res
@@ -2322,9 +2322,9 @@ export async function sendDownloadToRemote (payload, { quiet = false } = {}) {
       res = await postDownload()
     } catch (firstErr) {
       if (firstErr?.data?.appState === 'standby') {
-        if (!quiet) toast.message(`Starting Shiru on ${label}…`)
+        if (!quiet) toast.message(`Starting Shiro on ${label}…`)
         const woke = await wakeRemoteApp({ quiet: true, waitForReady: true })
-        if (!woke?.ok) throw new Error(woke?.error || `Could not start Shiru on ${label}`)
+        if (!woke?.ok) throw new Error(woke?.error || `Could not start Shiro on ${label}`)
         res = await postDownload()
       } else {
         throw firstErr
@@ -2346,7 +2346,7 @@ export async function sendDownloadToRemote (payload, { quiet = false } = {}) {
 }
 
 /**
- * Stream a saved episode from the configured remote server directly inside Shiru's player.
+ * Stream a saved episode from the configured remote server directly inside Shiro's player.
  * @param {any} remoteEp Entry from `remoteLibraryEpisodes`
  * @param {{ media?: any, episode?: number | null, navigate?: boolean }} [opts]
  */
@@ -2406,11 +2406,11 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
   }
   if (isShiruCompanionMode(cfg.mode) && remoteServerState.value?.status === 'standby') {
     const label = remoteServerDisplayLabel(cfg, remoteServerState.value)
-    toast.message(`Starting Shiru on ${label}…`)
+    toast.message(`Starting Shiro on ${label}…`)
     const woke = await wakeRemoteApp({ quiet: true, waitForReady: true })
     if (!woke?.ok) {
-      toast.error(`Could not start Shiru on ${label}`, { description: woke?.error })
-      return { ok: false, error: woke?.error || `Could not start Shiru on ${label}` }
+      toast.error(`Could not start Shiro on ${label}`, { description: woke?.error })
+      return { ok: false, error: woke?.error || `Could not start Shiro on ${label}` }
     }
   }
   const activeBase = getActiveBaseUrl(cfg)
@@ -2623,7 +2623,7 @@ export function initRemoteServerClient () {
     const companion = isShiruCompanionMode(cfg.mode)
     if (!companion) disconnectRemoteEvents()
     testRemoteServerConnection(cfg.url, cfg.token).then((res) => {
-      // Optional zero-friction auto-wake when Shiru opens and the PC is asleep (only when wake is reachable on this network).
+      // Optional zero-friction auto-wake when Shiro opens and the PC is asleep (only when wake is reachable on this network).
       if (allowAutoWake && companion && !res?.ok && !res?.away && cfg.autoWakeOnOpen) {
         const curAccess = evaluateRemoteNetworkAccess(cfg, remoteNetworkTransport.value)
         if (curAccess.canLocalWol || curAccess.canRemoteWake) {
@@ -2640,7 +2640,7 @@ export function initRemoteServerClient () {
       }
       connectRemoteEvents(cfg)
     }
-    // Fallback safety poll at 3 min (SSE delivers real-time updates in milliseconds for Shiru PC).
+    // Fallback safety poll at 3 min (SSE delivers real-time updates in milliseconds for Shiro PC).
     startPollingTimer()
   }
 
@@ -2800,7 +2800,7 @@ export function initRemoteServerClient () {
 
   // Android battery hygiene: pause SSE & background polling when app genuinely moves to background,
   // and immediately reconnect + sync when returning to foreground.
-  // Note: Android VIEW deep-links (e.g. `shiru://pair`) and camera QR scans can deliver a transient
+  // Note: Android VIEW deep-links (e.g. `shiro://pair`) and camera QR scans can deliver a transient
   // or out-of-order `appStateChange(false)` while the WebView is still visible in foreground, so we
   // confirm `document.visibilityState !== 'visible'` after a brief debounce and also recover on `visibilitychange`.
   let bgPauseTimer = null

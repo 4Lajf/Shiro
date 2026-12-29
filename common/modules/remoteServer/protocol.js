@@ -1,10 +1,10 @@
 /**
- * Pure protocol and URL helpers for Shiru's Remote Companion API (`/remote/v1/...`).
+ * Pure protocol and URL helpers for Shiro's Remote Companion API (`/remote/v1/...`).
  *
  * Shared by:
- * - Shiru PC as a Remote Host (`electron/src/main/remoteHost/server.js`)
+ * - Shiro PC as a Remote Host (`electron/src/main/remoteHost/server.js`)
  * - Custom servers built from `anime-release-index` (`src/live/remote-companion.mjs`)
- * - Shiru clients (Android TV, phones, desktop) sending downloads and streaming saved episodes back.
+ * - Shiro clients (Android TV, phones, desktop) sending downloads and streaming saved episodes back.
  *
  * Zero browser/Electron imports so it can be unit-tested directly in plain Node.
  */
@@ -25,7 +25,7 @@ export const REMOTE_SERVER_MODES = Object.freeze([
 const REMOTE_SERVER_MODE_SET = new Set(REMOTE_SERVER_MODES)
 const VALID_SERVER_KINDS = new Set(['shiru-pc', 'anime-release-index', 'jellyfin', 'emby', 'plex', 'webdav', 'http-index'])
 
-/** True when the mode speaks Shiru's own `/remote/v1/...` companion protocol. */
+/** True when the mode speaks Shiro's own `/remote/v1/...` companion protocol. */
 export function isShiruCompanionMode (mode) {
   return mode === 'pc' || mode === 'custom'
 }
@@ -210,7 +210,7 @@ export function remoteServerDisplayLabel (rawCfg, liveState = null) {
   const kind = liveState?.serverKind || cfg.serverKind || ''
   const name = shortDeviceLabel(liveState?.serverName || cfg.serverName || '')
   if (kind === 'shiru-pc' || cfg.mode === 'pc') {
-    return name && !/^shiru\b/i.test(name) ? name : 'PC'
+    return name && !/^(?:shiro|shiru)\b/i.test(name) ? name : 'PC'
   }
   if (name) return name
   if (cfg.mode === 'jellyfin' || kind === 'jellyfin') return 'Jellyfin'
@@ -327,7 +327,7 @@ export function buildRemoteSubtitleUrl (baseUrl, episodeId, subIndex, token) {
  * Build a JSON request body for `POST /remote/v1/downloads`.
  * Supports both:
  * - Specific release hand-over (magnet, torrent URL, base64 `.torrent`, hash, NZB URL, fileIndexHints)
- * - Auto-pick episode hand-over (`anilistId` + `episode`, letting Shiru PC or `anime-release-index` pick the best release).
+ * - Auto-pick episode hand-over (`anilistId` + `episode`, letting Shiro PC or `anime-release-index` pick the best release).
  *
  * @param {{
  *   media?: any,
@@ -462,7 +462,7 @@ export function findRemoteEpisode (episodes, anilistId, episode) {
 }
 
 /**
- * Build a `shiru://pair?url=...&code=...` pairing URI for QR codes and clipboard hand-off.
+ * Build a `shiro://pair?url=...&code=...` pairing URI for QR codes and clipboard hand-off.
  * Optionally includes `fallback` (Tailscale URL) and `mac` (Wake-on-LAN) for zero-typing setup.
  * @param {string} baseUrl
  * @param {string} code
@@ -473,7 +473,7 @@ export function buildPairingUri (baseUrl, code, extra = {}) {
   const base = normalizeServerUrl(baseUrl)
   const cleanCode = String(code || '').replace(/\s+/g, '')
   if (!base || !/^\d{6}$/.test(cleanCode)) return ''
-  let uri = `shiru://pair?url=${encodeURIComponent(base)}&code=${cleanCode}`
+  let uri = `shiro://pair?url=${encodeURIComponent(base)}&code=${cleanCode}`
   const fb = normalizeServerUrl(extra?.fallbackUrl)
   if (fb && fb !== base) uri += `&fallback=${encodeURIComponent(fb)}`
   const mac = normalizeMacAddress(extra?.mac)
@@ -482,13 +482,13 @@ export function buildPairingUri (baseUrl, code, extra = {}) {
 }
 
 /**
- * Parse a `shiru://pair?url=...&code=...` URI.
+ * Parse a `shiro://pair?url=...&code=...` URI.
  * @param {unknown} raw
  * @returns {{ url: string, code: string, fallbackUrl: string, mac: string } | null}
  */
 export function parsePairingUri (raw) {
   const text = String(raw || '').trim()
-  if (!/^shiru:\/\/pair\b/i.test(text)) return null
+  if (!/^shiro:\/\/pair\b/i.test(text)) return null
   try {
     const u = new URL(text)
     const url = normalizeServerUrl(u.searchParams.get('url'))
@@ -601,7 +601,7 @@ export function classifyRemoteHostReachability (rawUrl) {
 /**
  * Evaluate whether the configured remote server and wake targets are reachable on the current network transport.
  * When a phone is on cellular data (no Wi-Fi/Ethernet) and only LAN or inactive-Tailscale URLs are configured,
- * marks `away: true` so Shiru shows "Not on Wi-Fi" instead of falsely claiming the PC is offline.
+ * marks `away: true` so Shiro shows "Not on Wi-Fi" instead of falsely claiming the PC is offline.
  *
  * @param {unknown} rawCfg
  * @param {{

@@ -1,4 +1,4 @@
-// No link makes the app quit and install an update (security audit 2026-11-11, second pass, row 22): `shiru://update/` did, and
+// No link makes the app quit and install an update (security audit 2026-11-11, second pass, row 22): `shiro://update/` did, and
 // any web page can carry a link. The two link handlers (desktop and Android) are run here with stand-ins for their platforms.
 // Run: node --experimental-default-type=module scripts/update-link-selftest.mjs
 import assert from 'node:assert/strict'
@@ -49,7 +49,7 @@ register(data(`
   }
 `))
 
-const UPDATE_LINKS = ['shiru://update/', 'shiru://update/now', 'SHIRU://UPDATE/', 'shiru://update/?x=1']
+const UPDATE_LINKS = ['shiro://update/', 'shiro://update/now', 'SHIRO://UPDATE/', 'shiro://update/?x=1']
 
 await ok('desktop: an update link does nothing, however it arrives', async () => {
   const electron = await import(electronUrl)
@@ -68,9 +68,9 @@ await ok('desktop: an update link does nothing, however it arrives', async () =>
   }
   assert.deepEqual(sentToWindow, [], 'nothing is sent to the app\'s window either')
   // The links the app's own update notice carries still work.
-  electron.appEvents.get('open-url')({ preventDefault () {} }, 'shiru://show/')
+  electron.appEvents.get('open-url')({ preventDefault () {} }, 'shiro://show/')
   assert.deepEqual(electron.emitted, [['electron:showAndFocus']], 'the notice\'s "Update Now" brings the app forward')
-  electron.appEvents.get('open-url')({ preventDefault () {} }, 'shiru://changelog/')
+  electron.appEvents.get('open-url')({ preventDefault () {} }, 'shiro://changelog/')
   assert.equal(electron.opened.length, 1, '"What\'s New" opens the release notes')
   assert.ok(!electron.emitted.some(([channel]) => channel === 'common:quitAndInstall'))
 })
@@ -86,7 +86,7 @@ await ok('Android: an update link starts no update', async () => {
     ipc.listeners.get('common:handleProtocol')({}, link)
   }
   assert.deepEqual(ipc.sent, [], 'no message at all, so no install')
-  handler.handleProtocol('shiru://schedule/')
+  handler.handleProtocol('shiro://schedule/')
   assert.deepEqual(ipc.sent, [['common:onRequestPage', 'schedule']], 'other links still work')
 })
 

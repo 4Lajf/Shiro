@@ -1,5 +1,5 @@
 /**
- * Base class for Shiru's unified `libmpv` player engine adapters (Electron, Android, Mock).
+ * Base class for Shiro's unified `libmpv` player engine adapters (Electron, Android, Mock).
  *
  * Keeps synchronous live mirrors of playback state (`currentTime`, `duration`, `paused`, `ready`,
  * `tracks`, `chapters`) so Syncplay drift math, Svelte HUD reactivity, and scrobbling never block

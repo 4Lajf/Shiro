@@ -18,7 +18,7 @@ import { SUPPORTS } from './support.js'
 
 export default class App {
   protocol = new Protocol()
-  updater = new Updater('4Lajf', 'Shiru')
+  updater = new Updater('4Lajf', 'Shiro')
   debug = new Debug()
   dialog = new Dialog(this.debug)
 
@@ -221,8 +221,8 @@ export default class App {
       }
       if (url) {
         loadingClient.promise.then(() => {
-          // Route all internal shiru:// notification actions directly through Protocol (never navigate WebView to custom scheme or open external web links on TV).
-          if (/^shiru:\/\//i.test(url)) this.protocol.handleProtocol(url, true)
+          // Route all internal shiro:// notification actions directly through Protocol (never navigate WebView to custom scheme or open external web links on TV).
+          if (/^shiro:\/\//i.test(url)) this.protocol.handleProtocol(url, true)
           else if (!SUPPORTS.isTV && /^https?:\/\//i.test(url)) Browser.open({ url }).catch(() => {})
         }).catch(() => {})
       }

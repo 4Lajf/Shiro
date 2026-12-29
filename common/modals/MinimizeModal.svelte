@@ -62,7 +62,7 @@
       </button>
     </div>
     <p class='mt-0 mb-15 text-muted font-size-14 dialog-body'>
-      Minimizing keeps Shiru running in the {COMMON.getPlatformInfo().platform !== 'darwin' ? 'system tray' : 'dock and menu bar'} to keep getting notifications and keep sharing your downloads.
+      Minimizing keeps Shiro running in the {COMMON.getPlatformInfo().platform !== 'darwin' ? 'system tray' : 'dock and menu bar'} to keep getting notifications and keep sharing your downloads.
     </p>
     <div class='mb-20 d-flex flex-column align-items-start'>
       <div class='custom-switch fit-content'>

@@ -1,35 +1,35 @@
 <p align="center">
-	<a href="https://github.com/4Lajf/Shiru">
-		<img src="../.github/docs/assets/logo_filled.svg" width="400" alt="Shiru">
+	<a href="https://github.com/4Lajf/Shiro">
+		<img src="../.github/docs/assets/logo_filled.svg" width="400" alt="Shiro">
 	</a>
 </p>
 <h4 align="center"><b>A personal anime media server and library app with deep AniList & MyAnimeList integration. Plug in your own anime sources, stream from your home server, and track your collection in real time.</b></h4>
 
 <p align="center">
-  <a href="../docs/00%20-%20Start/Shiru%20Wiki.md">📚 Docs</a> •
+  <a href="../docs/00%20-%20Start/Shiro%20Wiki.md">📚 Docs</a> •
   <a href="#-key-features">✨ Features</a> •
   <a href="https://github.com/RockinChaos/Shiru/wiki/faq/">❓ Upstream FAQ</a> •
   <a href="#-building--development">🔧 Building & Development</a> •
-  <a href="https://github.com/4Lajf/Shiru/releases/latest/">⬇️ Download</a>
+  <a href="https://github.com/4Lajf/Shiro/releases/latest/">⬇️ Download</a>
 </p>
 <p align="center">
-  <a href="https://github.com/4Lajf/Shiru/releases/latest/"><img alt="Downloads" src="https://img.shields.io/github/downloads/4Lajf/Shiru/total?style=flat-square"></a>
-  <a href="https://github.com/4Lajf/Shiru/releases/latest/"><img alt="Latest Release" src="https://img.shields.io/github/v/release/4Lajf/Shiru?style=flat-square"></a>
-  <a href="https://github.com/4Lajf/Shiru/commits"><img alt="Last Commit" src="https://img.shields.io/github/last-commit/4Lajf/Shiru?style=flat-square"></a>
-  <a href="https://github.com/4Lajf/Shiru/stargazers"><img alt="Stargazers" src="https://img.shields.io/github/stars/4Lajf/Shiru?style=flat-square"></a>
-  <a href="../LICENSE"><img alt="License: GPLv3" src="https://img.shields.io/github/license/4Lajf/Shiru?style=flat-square"></a>
+  <a href="https://github.com/4Lajf/Shiro/releases/latest/"><img alt="Downloads" src="https://img.shields.io/github/downloads/4Lajf/Shiro/total?style=flat-square"></a>
+  <a href="https://github.com/4Lajf/Shiro/releases/latest/"><img alt="Latest Release" src="https://img.shields.io/github/v/release/4Lajf/Shiro?style=flat-square"></a>
+  <a href="https://github.com/4Lajf/Shiro/commits"><img alt="Last Commit" src="https://img.shields.io/github/last-commit/4Lajf/Shiro?style=flat-square"></a>
+  <a href="https://github.com/4Lajf/Shiro/stargazers"><img alt="Stargazers" src="https://img.shields.io/github/stars/4Lajf/Shiro?style=flat-square"></a>
+  <a href="../LICENSE"><img alt="License: GPLv3" src="https://img.shields.io/github/license/4Lajf/Shiro?style=flat-square"></a>
 </p>
 
 https://github.com/user-attachments/assets/3ff100f0-e008-4ff5-88f5-ad4290863f96
 
 ## 📃 **About**
 
-**Shiru** is a personal anime media server and library app built around speed, control, and seamless anime tracking across Desktop, Android, and Android TV. Play your local collection directly with `libmpv`, connect your home media server (Shiru PC, Jellyfin, Emby, Plex, NAS/WebDAV, or HTTP directory), or plug in your own optional anime source extensions.
+**Shiro** is a personal anime media server and library app built around speed, control, and seamless anime tracking across Desktop, Android, and Android TV. Play your local collection directly with `libmpv`, connect your home media server (Shiro PC, Jellyfin, Emby, Plex, NAS/WebDAV, or HTTP directory), or plug in your own optional anime source extensions.
 
 > [!IMPORTANT]
 > This application **does not host, distribute, or provide media content**.
 >
-> Shiru is intended solely as a **personal media library manager** for organizing, tracking, and playing content that you **legally own**. Users are responsible for ensuring that all media content used with this application has been **legally** obtained and that its use complies with all applicable **copyright laws**.
+> Shiro is intended solely as a **personal media library manager** for organizing, tracking, and playing content that you **legally own**. Users are responsible for ensuring that all media content used with this application has been **legally** obtained and that its use complies with all applicable **copyright laws**.
 
 ## 💻 Supported Platforms
 - 🪟 Windows (primary desktop release)
@@ -42,8 +42,8 @@ https://github.com/user-attachments/assets/3ff100f0-e008-4ff5-88f5-ad4290863f96
 - 📅 **My Calendar & Show Notes** - plan weekly or one-time watch sessions alongside the airing schedule, tag shows with colour-coded personal notes, and get session reminders on PC and Android Phone
 - 🎬 **Watch Together & Syncplay** - watch in sync with friends via low-latency Watch Together lobbies (with relay + WebRTC P2P fallback and direct file sharing) or connect to Syncplay servers on desktop
 - 📡 **PC Remote Companion, TV Casting & LAN Sync** - stream your PC library to Android Phone and Android TV (over Wi-Fi or Tailscale with offline caching and metered-network guards), cast directly from Phone to TV, and sync your local library, calendar, and notes across devices over LAN
-- 🌐 **Plug-in media sources & home server** - connect your own home media server (Shiru PC, Jellyfin, Emby, Plex, Komga, Kavita, WebDAV/NAS) or install optional extensions with local preference-based ranking and opt-in desktop automatic downloads
-- 🎤 **Dub-first support** - Shiru tracks both dub and sub release schedules independently, with a Prefer Dubs setting that hides series from continue watching until the next dubbed episode is available
+- 🌐 **Plug-in media sources & home server** - connect your own home media server (Shiro PC, Jellyfin, Emby, Plex, Komga, Kavita, WebDAV/NAS) or install optional extensions with local preference-based ranking and opt-in desktop automatic downloads
+- 🎤 **Dub-first support** - Shiro tracks both dub and sub release schedules independently, with a Prefer Dubs setting that hides series from continue watching until the next dubbed episode is available
 - 💬 **Unified `libmpv` playback & subtitles** - native `libmpv` on Windows and `mpv-android` on Android with softcoded/external subtitles (VTT, SSA, ASS, SRT, SUB, TXT), multi-source subtitle search, Anime4K shaders, A-B loop, and Clip/GIF recorder
 - 📱 **Android Phone & Android TV ready** - responsive mobile layout with native PiP and offline mode, plus a D-pad-first stream-only Android TV experience
 - 🎮 **Gamepad & customizable keybindings** - TV-style desktop gamepad navigation plus a drag-and-drop keybind editor
@@ -62,7 +62,7 @@ https://github.com/user-attachments/assets/3ff100f0-e008-4ff5-88f5-ad4290863f96
 - *Sequels You Missed* and *Stories You Missed* home sections to catch up on related entries
 
 ### 🎤 Dub & Sub Tracking
-Shiru has one of the most thorough dub tracking systems available. Each series independently tracks its sub and dub release schedules, with per-episode audio labels showing exactly what is available and when.
+Shiro has one of the most thorough dub tracking systems available. Each series independently tracks its sub and dub release schedules, with per-episode audio labels showing exactly what is available and when.
 
 - **Prefer Dubs** - a setting that hides series from continue watching if your progress matches the latest aired dub
 - **Dubbed Audio filter** - filters the search page to only show dubbed series, and toggles the airing schedule to show dub air times instead of sub air times for currently airing dubbed series
@@ -71,7 +71,7 @@ Shiru has one of the most thorough dub tracking systems available. Each series i
 - Audio labels on cards, episode lists, and the banner showing Dub, Sub, or Dual Audio status
 
 ### 🌐 Home Media Server & Plug-In Sources *(Optional)*
-Out of the box, Shiru ships with no pre-installed extensions and plays files from your local library or connected home media server. You can optionally connect your own media servers or install extensions for **legally owned** content.
+Out of the box, Shiro ships with no pre-installed extensions and plays files from your local library or connected home media server. You can optionally connect your own media servers or install extensions for **legally owned** content.
 
 - Built-in Home Media Server mode to stream your library across your PC, phone, and Android TV
 - Native adapters for Jellyfin, Emby, Plex, WebDAV/NAS, and HTTP directory libraries
@@ -143,9 +143,9 @@ All keybinds are fully customizable via drag-and-drop in the keybinds UI (`` ` `
 ## ⚙️ **Installation**
 
 ### 🖥️ Windows Installation:
-1. 🔗 Download from the [releases page](https://github.com/4Lajf/Shiru/releases/latest):
-   - **Installer:** `win-Shiru-vx.x.x-installer.exe`
-   - **Portable:** `win-Shiru-vx.x.x-portable.exe` *(No installation required, just run it)*
+1. 🔗 Download from the [releases page](https://github.com/4Lajf/Shiro/releases/latest):
+   - **Installer:** `win-Shiro-vx.x.x-installer.exe`
+   - **Portable:** `win-Shiro-vx.x.x-portable.exe` *(No installation required, just run it)*
 
 ## 🔧 Building & Development
 

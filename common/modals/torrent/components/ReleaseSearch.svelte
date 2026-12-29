@@ -291,7 +291,7 @@
 
   /**
    * The viewer's own copies of this episode in the torrent client (Completed, Seeding, Staging, Now Playing), as card rows. Both
-   * sources show them: the extensions' list lists them first, and the Shiru source's list puts them into the server's view
+   * sources show them: the extensions' list lists them first, and the Shiro source's list puts them into the server's view
    * (rankedModal.js `withLocalRows`).
    * @param {{ media?: any, episode?: number }} request
    */
@@ -419,7 +419,7 @@
    * server's. Owner 2026-11-12: the app is to order and filter the episode's published list for this viewer's settings itself
    * (the modal's resolution, the group the show was last taken in, the release last selected); until that is in, a list for
    * other settings than the published one's is asked from the server. When the server cannot answer the modal says so in plain
-   * words. Installed extensions run only while the Shiru source is off
+   * words. Installed extensions run only while the Shiro source is off
    * (sourceConflict.js) and list their rows as they came (extensionResults.js).
    */
   const rankMode = shiruSourceEnabled()
@@ -462,7 +462,7 @@
     queueLine = null
     ranked = null
     results.set({})
-    // The viewer's own copies, looked up while the server answers: shown as Shiru showed them, whatever the server says.
+    // The viewer's own copies, looked up while the server answers: shown as Shiro showed them, whatever the server says.
     const local = localRowsFor(request).catch((error) => { debug('local copies', error); return [] })
     const activeClient = indexClient || releaseIndexClient()
     let got
@@ -675,7 +675,7 @@
       ? {
           enabled: true,
           url: $settings.releaseIndexUrl || '',
-          label: indexClient ? 'Shiru Index' : ''
+          label: indexClient ? 'Shiro Index' : ''
         }
       : null,
     extensions: enabledExtList
@@ -1632,7 +1632,7 @@
     no_space: 'Not enough free space on the disk.',
     cannot_write: "The file couldn't be saved in the download folder.",
     connection: "The connection to your Usenet server dropped or couldn't be made.",
-    needs_extraction: 'This download is packed like a zip file, which Shiru cannot unpack.',
+    needs_extraction: 'This download is packed like a zip file, which Shiro cannot unpack.',
     bad_nzb: "This Usenet download couldn't be read."
   }
   /** The failures a download program (SABnzbd / NZBGet) gets past: it repairs damaged or missing parts and unpacks archives. */
@@ -2461,8 +2461,8 @@
               <MonitorSmartphone size='1.6rem' /><span class='dest-label'>This device</span>
             </button>
             <button type='button' role='radio' aria-checked={$tvCastBrowseMode} class='ui-seg-btn dest-seg' class:active={$tvCastBrowseMode}
-              use:hoverTip={`Play on ${tvTargetName || 'TV'}`} aria-label={tvTargetName || 'Shiru TV'} on:click={() => tvCastBrowseMode.set(true)}>
-              <Tv size='1.6rem' /><span class='dest-label' use:cutText>{tvTargetName || 'Shiru TV'}</span>
+              use:hoverTip={`Play on ${tvTargetName || 'TV'}`} aria-label={tvTargetName || 'Shiro TV'} on:click={() => tvCastBrowseMode.set(true)}>
+              <Tv size='1.6rem' /><span class='dest-label' use:cutText>{tvTargetName || 'Shiro TV'}</span>
             </button>
           </div>
         {/if}
@@ -2505,7 +2505,7 @@
             Usenet download didn't finish
           </div>
           <div class='text-muted'>
-            {DIRECT_FAILURE[directFailure.reason] || "Shiru couldn't download this one itself."}
+            {DIRECT_FAILURE[directFailure.reason] || "Shiro couldn't download this one itself."}
             {#if CLIENT_HELPS.has(directFailure.reason) && !directFailure.nzb}SABnzbd or NZBGet can finish it: set one up in Settings &rarr; Seasonal &rarr; Usenet.{/if}
           </div>
         </div>
@@ -2712,7 +2712,7 @@
         {/if}
       {/each}
     {:else if tab === 'private'}
-      <p class='section-note text-muted font-size-12 px-20 mb-10'>Only on private trackers. Shiru can't download these.</p>
+      <p class='section-note text-muted font-size-12 px-20 mb-10'>Only on private trackers. Shiro can't download these.</p>
       {#each filterResults(lookupPrivate, searchText) as result}
         <div class='unavailable'><TorrentCard {result} reason={{ badge: result.privateTracker, cls: 'chip-neutral' }} {play} {queue} openMirrors={null} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
       {/each}

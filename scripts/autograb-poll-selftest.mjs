@@ -348,9 +348,9 @@ await ok('/rank refused, busy, still looking or unreachable: nothing taken, own 
   // Busy (429 / 504) and still looking (503 lookingUp) each get their own plain reason, not "unavailable".
   const { reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
   const expectedLabel = {
-    index_busy: 'Search service busy. Shiru will try again.',
+    index_busy: 'Search service busy. Shiro will try again.',
     index_looking: 'Still looking for downloads',
-    index_unavailable: 'Search service unavailable. Shiru will try again.'
+    index_unavailable: 'Search service unavailable. Shiro will try again.'
   }
   for (const [rank, reason, wantRetryAfter] of [
     [{ status: 503, body: { error: 'refused' }, headers: { 'retry-after': '3600' } }, 'index_unavailable', undefined],
@@ -797,7 +797,7 @@ await ok('G7: a 503 "build loading" with retry-after 30 is busy and brings the n
   assert.equal(client.nextPollDelaySec(300, 2), 15, 'never under 15 s')
 })
 
-await ok('the Shiru source off (owner 2026-11-04 15:45): "Shiru\'s own search is turned off" on the record, and nothing asked or taken', async () => {
+await ok('the Shiro source off (owner 2026-11-04 15:45): "Shiro\'s own search is turned off" on the record, and nothing asked or taken', async () => {
   // The app settings client.js reads (the Node runs' stand-in for `@/modules/settings.js`).
   const { settings: appSettings } = await import('@/modules/settings.js')
   const { reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
@@ -815,7 +815,7 @@ await ok('the Shiru source off (owner 2026-11-04 15:45): "Shiru\'s own search is
     nothingSearched()
     // One plain sentence for the poster and the log (owner UI rules: no technical wording).
     const info = reasonInfo('needs_shiru_source')
-    assert.equal(info.label, "Shiru's own search is turned off")
+    assert.equal(info.label, "Shiro's own search is turned off")
     for (const text of [info.label, info.summary]) assert.doesNotMatch(text, /\b(index|server|API|HTTP|rank|request)\b/i, text)
     // Not a pending decision: the user turned it off.
     assert.deepEqual(pendingDecisions([{ ...row, updatedAt: 0 }], { now: Date.now() + 7 * 86400_000 }), [])
@@ -1126,7 +1126,7 @@ await ok('"Download missing episodes" looks at every show with an episode waitin
   assert.deepEqual(missingCheckWords({ ok: true, enqueued: 0, searched: 0, matched: 0, skipped: 0 }), { kind: 'message', text: 'No show on your list has an episode waiting.' })
   assert.deepEqual(missingCheckWords({ ok: true, enqueued: 0, searched: 2, skipped: 2 }), { kind: 'message', text: "Nothing new to download right now. Each show's card says why." })
   assert.equal(missingCheckWords({ ok: false, reason: 'unauthorized' }).kind, 'message')
-  assert.deepEqual(missingCheckWords({ ok: false, error: 'TypeError: x is undefined' }), { kind: 'error', text: 'Shiru could not check for missing episodes. Try again in a moment.' })
+  assert.deepEqual(missingCheckWords({ ok: false, error: 'TypeError: x is undefined' }), { kind: 'error', text: 'Shiro could not check for missing episodes. Try again in a moment.' })
   assert.equal(missingCheckWords(null).kind, 'error')
   assert.equal(client.DOWNLOADS_PER_CHECK, 8)
 })
@@ -1393,7 +1393,7 @@ await ok('the poll timer follows pollRetry.js: a failed check is tried again aft
   const { RETRY_SEC, RETRY_MAX } = await import('../common/modules/seasonal/grab/pollRetry.js')
   const { settings: appSettings } = await import('@/modules/settings.js')
   const { grabMeta } = client
-  // The Shiru source off: starting the client opens no event stream to the real server. It stays off: this is the file's last case.
+  // The Shiro source off: starting the client opens no event stream to the real server. It stays off: this is the file's last case.
   appSettings.value = { ...appSettings.value, extensionsNew: { ...(appSettings.value?.extensionsNew || {}), shiru: { enabled: false } } }
   // The poll timer is the one set for the moment grabMeta's nextPollAt names; it is fired here, not by the clock.
   const realSetTimeout = globalThis.setTimeout

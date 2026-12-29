@@ -1,6 +1,6 @@
 /**
- * Pure, import-free helpers for Shiru's in-app Anime Notes system.
- * In-app notes are kept locally in Shiru (`shiru-local-anime-notes`) and are strictly
+ * Pure, import-free helpers for Shiro's in-app Anime Notes system.
+ * In-app notes are kept locally in Shiro (`shiru-local-anime-notes`) and are strictly
  * separate from AniList `notes`, MyAnimeList `comments`, and LocalList list-entry `notes`.
  *
  * Plain text format:
@@ -11,7 +11,7 @@
 export const MAX_NOTE_LENGTH = 2000
 export const MAX_LABEL_LENGTH = 80
 
-/** Six calm, distinct accent hues aligned with Shiru's dark-UI palette for deterministic per-label note chips. */
+/** Six calm, distinct accent hues aligned with Shiro's dark-UI palette for deterministic per-label note chips. */
 export const NOTE_HUES = Object.freeze([
   Object.freeze({ name: 'violet', hex: '#9d8be0' }),
   Object.freeze({ name: 'rose', hex: '#d67a90' }),
@@ -79,7 +79,7 @@ export function parseAnimeNote (raw) {
 }
 
 /**
- * Compose a label and optional details back into clean plain text for Shiru's in-app notes.
+ * Compose a label and optional details back into clean plain text for Shiro's in-app notes.
  * @param {string} label
  * @param {string} [details]
  * @returns {string}

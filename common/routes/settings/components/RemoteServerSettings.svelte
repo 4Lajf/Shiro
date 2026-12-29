@@ -408,9 +408,9 @@
           toast.success(`Found ${list[0].serverName}`, { description: `Tap the chip below to switch to ${list[0].url} and re-pair.` })
         }
       } else if (list.length > 1) {
-        toast.success(`Found ${list.length} Shiru servers on your network`)
+        toast.success(`Found ${list.length} Shiro servers on your network`)
       } else {
-        toast.message('No Shiru PC found on Wi-Fi', {
+        toast.message('No Shiro PC found on Wi-Fi', {
           description: 'Make sure "Share with TV & devices" is enabled in Home network (LAN) mode on your PC.'
         })
       }
@@ -576,7 +576,7 @@
         })
       } else if (res.standby) {
         toast.info(`${res.data?.serverName || 'PC'} is online`, {
-          description: 'Shiru is closed on PC. Tap Start Shiru on PC to open it.'
+          description: 'Shiro is closed on PC. Tap Start Shiro on PC to open it.'
         })
       } else if (res.away) {
         toast.info('Not on home Wi-Fi', { description: res.error })
@@ -625,7 +625,7 @@
       <span class='text-truncate'>Open setup</span>
     </button>
   </SettingCard>
-  <SettingCard title='Accept TV downloads & stream library' description='Let a TV running Shiru send downloads to this PC and stream your saved episodes back over your home network or Tailscale.'>
+  <SettingCard title='Accept TV downloads & stream library' description='Let a TV running Shiro send downloads to this PC and stream your saved episodes back over your home network or Tailscale.'>
     <div class='custom-switch fit-content'>
       <input
         type='checkbox'
@@ -641,7 +641,7 @@
   {#if host?.config?.enabled}
     <SettingCard
       title='Standby wake helper'
-      description={`Keeps a lightweight background helper running when Shiru is closed so phones and TVs see this PC is online and can start Shiru remotely.${host?.standbyAlive ? ' Active.' : ''}`}
+      description={`Keeps a lightweight background helper running when Shiro is closed so phones and TVs see this PC is online and can start Shiro remotely.${host?.standbyAlive ? ' Active.' : ''}`}
     >
       <div class='custom-switch fit-content'>
         <input
@@ -673,7 +673,7 @@
           <input
             type='text'
             class='form-control bg-dark mw-0'
-            placeholder='Shiru PC'
+            placeholder='Shiro PC'
             bind:value={hostName}
             on:blur={applyHostConfig}
           />
@@ -745,9 +745,9 @@
         </div>
         {#if showPhoneQr && pairingQrSrc}
           <div class='pairing-qr-row'>
-            <img src={pairingQrSrc} alt='QR code to pair Shiru on your phone' class='pairing-qr-img' />
+            <img src={pairingQrSrc} alt='QR code to pair Shiro on your phone' class='pairing-qr-img' />
             <div class='font-size-13 text-muted'>
-              <div class='font-weight-semi-bold text-white mb-5'>Scan with Shiru on your phone</div>
+              <div class='font-weight-semi-bold text-white mb-5'>Scan with Shiro on your phone</div>
               <div>Open Settings → Client → Remote media server on your phone and tap Scan QR code.</div>
             </div>
           </div>
@@ -878,8 +878,8 @@
     description={$lanSyncStatus.running
       ? ($lanSyncStatus.peers.length
           ? `Synced automatically with ${$lanSyncStatus.peers.map((p) => `${p.deviceName} (${p.deviceKind})`).join(' · ')}. Shares offline library, episode progress (episodes & minutes), and notes, never app settings.`
-          : 'Listening on your Wi-Fi / LAN. Automatically syncs offline library, episode progress (episodes & minutes), and notes with other Shiru devices, never app settings.')
-      : 'Automatically sync offline library, episode progress (episodes & minutes), and notes with other Shiru devices on the same network. App settings stay local to each device.'}
+          : 'Listening on your Wi-Fi / LAN. Automatically syncs offline library, episode progress (episodes & minutes), and notes with other Shiro devices, never app settings.')
+      : 'Automatically sync offline library, episode progress (episodes & minutes), and notes with other Shiro devices on the same network. App settings stay local to each device.'}
   >
     <div class='d-flex flex-wrap align-items-center justify-content-end gap-10'>
       {#if settings.lanLibrarySync !== false}
@@ -902,7 +902,7 @@
 {/if}
 
 <h4 class='mb-10 font-weight-bold'>Remote media server &amp; NAS</h4>
-<SettingCard title='Connect to a PC, NAS, or media server' description='Stream episodes already saved on your Shiru PC, Jellyfin, Emby, Plex, WebDAV NAS, or HTTP directory.'>
+<SettingCard title='Connect to a PC, NAS, or media server' description='Stream episodes already saved on your Shiro PC, Jellyfin, Emby, Plex, WebDAV NAS, or HTTP directory.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='remote-server-enabled' bind:checked={settings.remoteServer.enabled} />
     <label for='remote-server-enabled'>{settings.remoteServer.enabled ? 'On' : 'Off'}</label>
@@ -997,7 +997,7 @@
       </div>
     </SettingCard>
 
-    <SettingCard title='Remote Wake URL (away from home, optional)' description='Optional Tailscale or HTTPS webhook (Shiru TV Relay, Home Assistant, UpSnap, or Shelly smart plug) called when waking your PC away from home Wi-Fi.'>
+    <SettingCard title='Remote Wake URL (away from home, optional)' description='Optional Tailscale or HTTPS webhook (Shiro TV Relay, Home Assistant, UpSnap, or Shelly smart plug) called when waking your PC away from home Wi-Fi.'>
       <input
         type='url'
         class='form-control bg-dark mw-full w-400 text-truncate'
@@ -1007,7 +1007,7 @@
     </SettingCard>
 
     {#if normalizeMacAddress(settings.remoteServer.mac) || normalizeWakeUrl(settings.remoteServer.wakeUrl)}
-      <SettingCard title='Auto-wake PC when opening Shiru' description='Automatically sends a Wake-on-LAN or Remote Wake signal on startup if your PC appears asleep.'>
+      <SettingCard title='Auto-wake PC when opening Shiro' description='Automatically sends a Wake-on-LAN or Remote Wake signal on startup if your PC appears asleep.'>
         <div class='custom-switch fit-content'>
           <input type='checkbox' id='remote-auto-wake' bind:checked={settings.remoteServer.autoWakeOnOpen} />
           <label for='remote-auto-wake'>{settings.remoteServer.autoWakeOnOpen ? 'On' : 'Off'}</label>
@@ -1189,7 +1189,7 @@
     description={clientState.status === 'connected'
       ? `Connected to ${clientState.serverName || 'remote server'} · ${clientState.counts.episodes} saved episode${clientState.counts.episodes === 1 ? '' : 's'}${clientState.counts.activeDownloads ? ` · ${clientState.counts.activeDownloads} downloading` : ''}.`
       : (clientState.status === 'standby'
-          ? `${clientState.serverName || 'PC'} is online · Shiru is closed.`
+          ? `${clientState.serverName || 'PC'} is online · Shiro is closed.`
           : (clientState.error || ''))}
   >
     <div class='control-stack'>
@@ -1206,7 +1206,7 @@
       {#if isCompanion && clientState.status === 'standby'}
         <button type='button' class='ui-btn ui-btn-primary' disabled={startingRemoteApp} on:click={handleStartRemoteApp}>
           <Power size='1.5rem' />
-          <span>{startingRemoteApp ? 'Starting Shiru…' : 'Start Shiru on PC'}</span>
+          <span>{startingRemoteApp ? 'Starting Shiro…' : 'Start Shiro on PC'}</span>
         </button>
       {:else if isCompanion && clientState.status === 'error' && ((normalizeMacAddress(settings.remoteServer.mac) && $remoteServerNetworkAccess.canLocalLanWol) || (normalizeWakeUrl(settings.remoteServer.wakeUrl) && $remoteServerNetworkAccess.canRemoteWake))}
         <button type='button' class='ui-btn ui-btn-primary' disabled={wakingBusy} on:click={handleWakePc}>
@@ -1225,7 +1225,7 @@
   </SettingCard>
 
   {#if isCompanion}
-    <SettingCard title='Remote stream quality' description={clientState.capabilities?.transcode ? 'Direct-play original videos on home Wi-Fi, or convert on the fly when on cellular / away via Tailscale.' : 'Uses direct play unless the Clip Maker add-on or a media encoder is installed on your Shiru PC or server for on-the-fly 720p/480p streaming.'}>
+    <SettingCard title='Remote stream quality' description={clientState.capabilities?.transcode ? 'Direct-play original videos on home Wi-Fi, or convert on the fly when on cellular / away via Tailscale.' : 'Uses direct play unless the Clip Maker add-on or a media encoder is installed on your Shiro PC or server for on-the-fly 720p/480p streaming.'}>
       <SelectMenu
         variant='control'
         class='bg-dark mw-full w-250'
@@ -1284,7 +1284,7 @@
   {/if}
 
   {#if SUPPORTS.isAndroid && !SUPPORTS.isTV}
-    <SettingCard title='Phone offline storage cap' description='Maximum space Shiru can use for saved offline episodes on this phone. Oldest saved episodes are pruned automatically when full.'>
+    <SettingCard title='Phone offline storage cap' description='Maximum space Shiro can use for saved offline episodes on this phone. Oldest saved episodes are pruned automatically when full.'>
       <div class='input-group w-150 mw-full'>
         <ClampedNumber bind:bindTo={settings.offlineMaxGb} min={1} max={100} class='form-control text-right bg-dark' />
         <div class='input-group-append'>

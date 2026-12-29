@@ -63,7 +63,7 @@
 {#if !simple}
   <h4 class="mb-10 font-weight-bold">Download choice</h4>
 {/if}
-<p class="text-muted mb-15 wm-1200">{KEEPS_DOWNLOAD_RECORDS ? 'Which download of an episode Shiru takes, for you or automatically, and the order downloads are listed in.' : 'Which release of an episode Shiru picks for you, and the order releases are listed in.'}</p>
+<p class="text-muted mb-15 wm-1200">{KEEPS_DOWNLOAD_RECORDS ? 'Which download of an episode Shiro takes, for you or automatically, and the order downloads are listed in.' : 'Which release of an episode Shiro picks for you, and the order releases are listed in.'}</p>
 <SettingCard title="Preferred resolution">
   <SelectMenu
     variant="control"
@@ -169,10 +169,10 @@
   <SettingCard
     title="Wait per group"
     description={settings.seasonal.groups.length > 1
-      ? `How long Shiru waits for one group before it also accepts the next. Now: ${settings.seasonal.groups[0]} first, then ${settings.seasonal.groups.slice(1).map((g, i) => `${g} after ${hours((i + 1) * step)}`).join(', ')}. If none of them uploads an episode, Shiru asks you to choose.`
+      ? `How long Shiro waits for one group before it also accepts the next. Now: ${settings.seasonal.groups[0]} first, then ${settings.seasonal.groups.slice(1).map((g, i) => `${g} after ${hours((i + 1) * step)}`).join(', ')}. If none of them uploads an episode, Shiro asks you to choose.`
       : settings.seasonal.groups.length === 1
-        ? `How long Shiru waits for one group before it also accepts the next. ${settings.seasonal.groups[0]} is the only group listed, so nothing else is downloaded.`
-        : 'How long Shiru waits for one group before it also accepts the next. No preferred groups are listed, so any group is used.'}
+        ? `How long Shiro waits for one group before it also accepts the next. ${settings.seasonal.groups[0]} is the only group listed, so nothing else is downloaded.`
+        : 'How long Shiro waits for one group before it also accepts the next. No preferred groups are listed, so any group is used.'}
   >
     <div class="input-group w-150 mw-full">
       <input
@@ -199,7 +199,7 @@
   </SettingCard>
 {/if}
 
-<SettingCard title="Blocked groups" description={KEEPS_DOWNLOAD_RECORDS ? 'Groups that automatic downloads never use, separated by commas. A group you chose for one show in Fix the search is still used for that show.' : 'Groups that Shiru avoids when picking releases, separated by commas. A group you chose for one show in Fix the search is still used for that show.'}>
+<SettingCard title="Blocked groups" description={KEEPS_DOWNLOAD_RECORDS ? 'Groups that automatic downloads never use, separated by commas. A group you chose for one show in Fix the search is still used for that show.' : 'Groups that Shiro avoids when picking releases, separated by commas. A group you chose for one show in Fix the search is still used for that show.'}>
   <input
     class="form-control bg-dark w-md-400 w-full"
     type="text"
@@ -220,7 +220,7 @@
 <!-- One trust setting (owner 2026-11-03: "only one level and one setting"): Nyaa's flag on the uploader, a release listed on SeaDex
      (owner 2026-11-06: "SeaDex is trusted (also make that clear in the trust settings)"), plus the groups the user adds by name
      ("a derived from name release group not like a trusted nyaa flag on an account"); safety checks run on all three. -->
-<SettingCard title="Trusted downloads" description={KEEPS_DOWNLOAD_RECORDS ? 'Trusted means the release is marked as trusted by your source, listed as curated, or matches a group name you add here. A group you add is matched by its name in the file name; safety checks run on every download. "Untrusted downloads" decides when automatic downloads take the rest.' : 'Trusted means the release is marked as trusted by your source, listed as curated, or matches a group name you add here. A group you add is matched by its name in the file name; safety checks run on every release. "Untrusted downloads" decides when Shiru picks the rest.'}>
+<SettingCard title="Trusted downloads" description={KEEPS_DOWNLOAD_RECORDS ? 'Trusted means the release is marked as trusted by your source, listed as curated, or matches a group name you add here. A group you add is matched by its name in the file name; safety checks run on every download. "Untrusted downloads" decides when automatic downloads take the rest.' : 'Trusted means the release is marked as trusted by your source, listed as curated, or matches a group name you add here. A group you add is matched by its name in the file name; safety checks run on every release. "Untrusted downloads" decides when Shiro picks the rest.'}>
   <div class="d-flex flex-column fields w-md-400 w-full">
     <div class="field">
       <label class="field-label mb-0" for="seasonal-trusted-groups">Trusted groups</label>

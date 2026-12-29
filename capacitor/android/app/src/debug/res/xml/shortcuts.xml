@@ -8,9 +8,9 @@
         android:shortcutLongLabel="@string/shortcut_schedule_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="watch.shiru.dev"
-            android:targetClass="watch.shiru.MainActivity"
-            android:data="shiru://shortcut/schedule" />
+            android:targetPackage="watch.shiro.dev"
+            android:targetClass="watch.shiro.MainActivity"
+            android:data="shiro://shortcut/schedule" />
     </shortcut>
     <shortcut
         android:shortcutId="shortcut_search"
@@ -20,9 +20,9 @@
         android:shortcutLongLabel="@string/shortcut_search_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="watch.shiru.dev"
-            android:targetClass="watch.shiru.MainActivity"
-            android:data="shiru://shortcut/search" />
+            android:targetPackage="watch.shiro.dev"
+            android:targetClass="watch.shiro.MainActivity"
+            android:data="shiro://shortcut/search" />
     </shortcut>
     <shortcut
         android:shortcutId="shortcut_library"
@@ -32,8 +32,8 @@
         android:shortcutLongLabel="@string/shortcut_library_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="watch.shiru.dev"
-            android:targetClass="watch.shiru.MainActivity"
-            android:data="shiru://shortcut/library" />
+            android:targetPackage="watch.shiro.dev"
+            android:targetClass="watch.shiro.MainActivity"
+            android:data="shiro://shortcut/library" />
     </shortcut>
 </shortcuts>

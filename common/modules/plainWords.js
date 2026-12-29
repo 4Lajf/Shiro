@@ -99,7 +99,7 @@ export const WORDS = Object.freeze({
   filterOrPaste: 'Filter, or paste a download link',
   scheduleNotLoaded: 'Schedule not loaded',
   dataMoveTitle: 'Moving your data',
-  dataMoveLine: 'Shiru is tidying up what it saved on this device. This only happens once.'
+  dataMoveLine: 'Shiro is tidying up what it saved on this device. This only happens once.'
 })
 /** Titles whose description is the code's own error text (manager.js passes error.message): the description is not shown. */
 const RAW_DESCRIPTION_TITLES = /^Unexpected error initializing extensions$/i
@@ -144,14 +144,14 @@ const TORRENT_NOTICES = /** @type {Array<[RegExp, string | ((m: RegExpMatchArray
   [/^Rescan complete: (\d+) missing torrents found, (\d+) removed/i, (m) => `Check done: ${m[1]} missing, ${m[2]} removed from the list.`],
   [/^A Magnet Link has been detected/i, 'Adding the download. Its files will show shortly.'],
   [/^Reannounce successful for (.+)$/i, (m) => `Looking again for people sharing ${m[1]}.`],
-  [/^Tracker \S+ is not answering, so its seeder counts are unknown for the next (\d+) minutes/i, (m) => `For the next ${m[1]} minutes Shiru cannot count how many people are sharing some downloads.`],
+  [/^Tracker \S+ is not answering, so its seeder counts are unknown for the next (\d+) minutes/i, (m) => `For the next ${m[1]} minutes Shiro cannot count how many people are sharing some downloads.`],
   [/^Failed to update seeder counts/i, 'Could not count who is sharing right now.'],
   [/^Availability Warning!/i, 'Few people are sharing this one, so it may pause to load while you watch.'],
   [/^This torrent is already queued and downloading in the background/i, 'This one is already downloading.'],
   // The safety notices are worded in torrentSafety.js, the server's file: said plainly here until its words change there.
   [/^Blocked unsafe torrent \(dangerous files detected\)/i, 'Blocked an unsafe download: it contains dangerous files.'],
-  [/^Blocked unsafe torrent: contains (.+)\. Shiru never downloads executables or scripts\.$/i, (m) => `Blocked an unsafe download: it contains ${m[1]}. Shiru never downloads programs or scripts.`],
-  [/^Skipped unsafe files: (.+)\. Shiru never downloads executables or scripts\.$/i, (m) => `Skipped unsafe files: ${m[1]}. Shiru never downloads programs or scripts.`]
+  [/^Blocked unsafe torrent: contains (.+)\. Shiro never downloads executables or scripts\.$/i, (m) => `Blocked an unsafe download: it contains ${m[1]}. Shiro never downloads programs or scripts.`],
+  [/^Skipped unsafe files: (.+)\. Shiro never downloads executables or scripts\.$/i, (m) => `Skipped unsafe files: ${m[1]}. Shiro never downloads programs or scripts.`]
 ])
 
 /**
@@ -231,14 +231,14 @@ export function plainSyncplayError (raw) {
  * @returns {string}
  */
 export function plainFileError (raw) {
-  if (/No playable files/i.test(String(raw || ''))) return 'This download has no video Shiru can play. Choose another one.'
-  return 'Shiru could not open this download. Try again, or choose another one.'
+  if (/No playable files/i.test(String(raw || ''))) return 'This download has no video Shiro can play. Choose another one.'
+  return 'Shiro could not open this download. Try again, or choose another one.'
 }
 
 /**
  * A message the app itself wrote, for the empty-state card (ErrorCard.svelte, upstream's): its sentences as a list, which the card
  * shows as written, the first one large and the rest under it, with no "Something went wrong." above. A plain string there is taken
- * for a library's or a source's raw text and gets `plainShownError` (2026-11-11: "Episode 5 airs Sat Nov 14 2026." and "Shiru
+ * for a library's or a source's raw text and gets `plainShownError` (2026-11-11: "Episode 5 airs Sat Nov 14 2026." and "Shiro
  * couldn't reach the release list..." were shown as "Something went wrong. Try again in a minute.").
  * @param {string | null | undefined} text
  * @returns {string[]}
@@ -290,7 +290,7 @@ export function plainShownError (raw) {
 /** The data-move screen's status lines (cache.js, upstream's), in plain words (Migration.svelte shows them). */
 const MIGRATION_LINES = /** @type {Array<[RegExp, string]>} */ ([
   [/^Preparing your data for migration/i, 'Getting ready...'],
-  [/^Migration complete/i, 'Done. Opening Shiru...'],
+  [/^Migration complete/i, 'Done. Opening Shiro...'],
   [/^Moving media library to shared storage/i, 'Moving your saved show details...'],
   [/^Cleaning up legacy settings/i, 'Tidying up old settings...'],
   [/^Reorganizing your search and query history/i, 'Tidying up your search history...'],

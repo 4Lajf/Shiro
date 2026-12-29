@@ -231,7 +231,7 @@
   <SelectMenu variant='control' class='bg-dark mw-220 w-220' label='Preferred audio' options={AUDIO_LANGUAGE_OPTIONS} bind:value={settings.audioLanguage} />
 </SettingCard>
 {#if !simple}
-<SettingCard title='Preferred source tags' description='Releases tagged with these streaming services (for example Crunchyroll) are preferred when Shiru chooses the best match.'>
+<SettingCard title='Preferred source tags' description='Releases tagged with these streaming services (for example Crunchyroll) are preferred when Shiro chooses the best match.'>
   <div class='d-flex flex-column' style='gap: 0.5rem;'>
     {#each settings.torrentProvider as _, i}
       <div class='input-group flex-nowrap mw-full'>
@@ -383,7 +383,7 @@
                         {:else if liBehind}
                           <span class='local-index-primary'>Search index</span> · no new episodes from {li.upstream.host}
                         {:else if usingPairedPc}
-                          <span class='local-index-primary'>Search index</span> · {$remoteHostIndexUrl ? ($remoteServerLabel || 'Shiru PC') : `${$remoteServerLabel || 'Shiru PC'} offline`}
+                          <span class='local-index-primary'>Search index</span> · {$remoteHostIndexUrl ? ($remoteServerLabel || 'Shiro PC') : `${$remoteServerLabel || 'Shiro PC'} offline`}
                         {:else if li.seedImporting}
                           <span class='local-index-primary'>{$localIndexProgress?.message || 'Downloading search index'}</span>{#if liPct > 0} · {liPct}%{/if}
                         {:else if li.running && li.seedReady}
@@ -432,7 +432,7 @@
                 {#if isManagedRemoteIndexUrl(configuredIdxUrl) || (configuredIdxUrl && configuredIdxUrl === $remoteHostIndexUrl)}
                   <div class='local-index-bar'>
                     <div class='local-index-main'>
-                      <span class='local-index-text'><span class='local-index-primary'>Search index</span> · {$remoteServerLabel || 'Shiru PC'}</span>
+                      <span class='local-index-text'><span class='local-index-primary'>Search index</span> · {$remoteServerLabel || 'Shiro PC'}</span>
                     </div>
                   </div>
                 {/if}

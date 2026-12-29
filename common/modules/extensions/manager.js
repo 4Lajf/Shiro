@@ -1038,7 +1038,7 @@ class ExtensionManager {
       if (loading?.source === source && loading.generation === generation && this.loadingExtensions.has(key)) return this.loadingExtensions.get(key)
       const loadingPromise = Promise.resolve().then(async () => {
         if (this.whenReady !== generation || !settings.value.extensionsNew[key]?.enabled) return
-        if (!(await import('./sourceConflict.js')).mayLoadExtension(key, settings.value)) return // owner R26: none beside Shiru's own source
+        if (!(await import('./sourceConflict.js')).mayLoadExtension(key, settings.value)) return // owner R26: none beside Shiro's own source
         if (!modules[key]) {
           const extension = extensions[key]
           let newCode = await getExtension(extension?.name || extension?.id, getMainUrls(extension))
@@ -1214,7 +1214,7 @@ class ExtensionManager {
     this.#lastUpdateCheckAt = Date.now()
     const extensionIds = Object.keys(currentExtensions || {})
     if (status.value === 'offline') return false
-    if (!(await import('./sourceConflict.js')).installedExtensionsMayRun(settings.value)) return false // owner R26: no site checked beside Shiru's own source
+    if (!(await import('./sourceConflict.js')).installedExtensionsMayRun(settings.value)) return false // owner R26: no site checked beside Shiro's own source
     try {
       // Check for source repository updates
       const repositoryUrls = Object.keys(repositorySources || {})
@@ -1512,7 +1512,7 @@ class ExtensionManager {
       bases.push(s)
     }
     // Prefer an enabled extension's explicitly configured indexUrl first so a user-configured
-    // standalone `anime-release-index` LAN server takes precedence over a paired Shiru PC proxy.
+    // standalone `anime-release-index` LAN server takes precedence over a paired Shiro PC proxy.
     const available = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
     const extMap = settings.value?.extensionsNew || {}
     for (const [extKey, entry] of Object.entries(extMap)) {
@@ -1549,7 +1549,7 @@ class ExtensionManager {
       }
 
       // Narrow, SSRF-safe bridge for the app's own configured LAN/Tailscale search index
-      // (Shiru PC scoped proxy or standalone anime-release-index server). Never follows
+      // (Shiro PC scoped proxy or standalone anime-release-index server). Never follows
       // redirects (`redirect: 'error'`) and caps body size at 10 MiB.
       const MAX_INDEX_FETCH_BYTES = 10 * 1024 * 1024
       const TIMEOUT_MS = 65_000

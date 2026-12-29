@@ -30,7 +30,7 @@
  *        prompt-free auto-download (`sawTrustPrompt: false`, `sawFolderPrompt: false`), ephemeral
  *        `w2gEphemeralDownloads` tracking, and `Create lobby` lowercase copy.
  *
- * Run (after `pnpm --filter shiru web:build`):
+ * Run (after `pnpm --filter shiro web:build`):
  *   pnpm test:e2e:app
  */
 import assert from 'node:assert/strict'
@@ -182,8 +182,8 @@ async function launchElectron ({ name, dir, libraryRoot, relayPort, skipFirstLau
   mkdirSync(dir, { recursive: true })
   const persistPayload = JSON.stringify({ angle: 'default', libraryRoots: [libraryRoot] })
   writeFileSync(join(dir, 'persist.json'), persistPayload)
-  mkdirSync(join(dir, 'shiru'), { recursive: true })
-  writeFileSync(join(dir, 'shiru', 'persist.json'), persistPayload)
+  mkdirSync(join(dir, 'shiro'), { recursive: true })
+  writeFileSync(join(dir, 'shiro', 'persist.json'), persistPayload)
 
   const port = await freePort()
   const env = { ...process.env, APPDATA: dir, XDG_CONFIG_HOME: dir }
@@ -228,7 +228,7 @@ async function launchElectron ({ name, dir, libraryRoot, relayPort, skipFirstLau
   await sleep(500)
   if (skipFirstLaunch) {
     await cdp.evBlock(`
-      if (/welcome to shiru|quick setup/i.test(document.body.innerText || '')) {
+      if (/welcome to shiro|quick setup/i.test(document.body.innerText || '')) {
         const skip = [...document.querySelectorAll('button')].find(b => /^skip$/i.test((b.textContent || '').trim()) && b.getBoundingClientRect().width > 0);
         if (skip) skip.click();
       }
@@ -274,7 +274,7 @@ async function clickSidebar (cdp, label) {
 
 async function main () {
   assert.ok(existsSync(ELECTRON_EXE), `Electron binary missing at ${ELECTRON_EXE}`)
-  assert.ok(existsSync(ELECTRON_MAIN), `Electron build missing at ${ELECTRON_MAIN} (run: pnpm --filter shiru web:build)`)
+  assert.ok(existsSync(ELECTRON_MAIN), `Electron build missing at ${ELECTRON_MAIN} (run: pnpm --filter shiro web:build)`)
 
   const workDir = mkdtempSync(join(tmpdir(), 'shiru-e2e-app-'))
   const dlDir1 = join(workDir, 'dl1')
@@ -293,11 +293,11 @@ async function main () {
     app1 = await launchElectron({ name: 'PC1', dir: join(workDir, 'pc1'), libraryRoot: dirname(videoPath), relayPort: relay.port, skipFirstLaunch: false })
     let cdp = app1.cdp
     const setupMetrics = await until('Windowed FirstLaunchSetupModal visible', () => cdp.evBlock(`
-      if (!/welcome to shiru|quick setup/i.test(document.body.innerText || '')) return null;
+      if (!/welcome to shiro|quick setup/i.test(document.body.innerText || '')) return null;
       const skipBtn = [...document.querySelectorAll('button')].find(b => /^skip$/i.test((b.textContent || '').trim()) && b.getBoundingClientRect().width > 0);
       if (!skipBtn) return null;
       const dlg = [...document.querySelectorAll('[role="dialog"], .setup-modal, .first-launch-modal, .modal-soft-dialog, .modal-content')]
-        .find(el => el.getBoundingClientRect().width > 200 && /welcome to shiru|quick setup/i.test(el.innerText || '')) || skipBtn.closest('[role="dialog"], .modal-soft-dialog, .modal-content, div');
+        .find(el => el.getBoundingClientRect().width > 200 && /welcome to shiro|quick setup/i.test(el.innerText || '')) || skipBtn.closest('[role="dialog"], .modal-soft-dialog, .modal-content, div');
       const r = dlg.getBoundingClientRect();
       const sr = skipBtn.getBoundingClientRect();
       return {
@@ -308,7 +308,7 @@ async function main () {
     assert.equal(setupMetrics.fitsViewport, true, 'FirstLaunchSetupModal fits inside windowed viewport')
     assert.equal(setupMetrics.skipVisible, true, 'FirstLaunchSetupModal Skip button visible')
     await cdp.clickText('button', 'Skip')
-    await until('FirstLaunch dismissed', () => cdp.ev(`!/welcome to shiru/i.test(document.body.innerText || '')`), 6000, 150)
+    await until('FirstLaunch dismissed', () => cdp.ev(`!/welcome to shiro/i.test(document.body.innerText || '')`), 6000, 150)
     console.log('PASS 1: Windowed FirstLaunchSetupModal sizing & Skip')
 
     // Seed offline library + loopback tracker + download folder and relaunch cleanly so MessagePort + localList + settings initialize fresh
@@ -894,7 +894,7 @@ async function main () {
     const inviteLink = await until('PC1 invite link', async () => {
       await cdp.clickText('button', 'Copy invite').catch(() => {})
       const clip = await cdp.ev(`window.__e2eClip || ''`)
-      return (clip && /shiru:\/\/w2g\/|[a-f0-9]{24,}/i.test(clip)) ? clip.trim() : false
+      return (clip && /shiro:\/\/w2g\/|[a-f0-9]{24,}/i.test(clip)) ? clip.trim() : false
     }, 12000, 300)
 
     await clickSidebar(cdp2, 'Lobby')
@@ -1347,7 +1347,7 @@ async function main () {
       return done
     }, 20000, 250)
     await sleep(400)
-    const wizardAfterReset = await cdp2.ev(`/welcome to shiru|get started/i.test(document.body.innerText || '') && !!document.querySelector('.first-launch, [aria-label*="Welcome"], .wizard')`)
+    const wizardAfterReset = await cdp2.ev(`/welcome to shiro|get started/i.test(document.body.innerText || '') && !!document.querySelector('.first-launch, [aria-label*="Welcome"], .wizard')`)
     assert.equal(wizardAfterReset, false, 'Reset to Defaults reload does NOT re-trigger onboarding wizard')
     const resetCheck = await cdp2.evBlock(`
       const dbs = await indexedDB.databases();

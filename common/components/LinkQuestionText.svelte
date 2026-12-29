@@ -11,7 +11,7 @@
   /** @type {{ short: string, full: string, shown: string }} */
   export let fingerprint
   /** The sentence after the code: where the request came from. @type {string} */
-  export let ending = 'A link outside Shiru asked to add it.'
+  export let ending = 'A link outside Shiro asked to add it.'
   /** A first sentence of the question's own, in place of the name (the lobby's "Alice is playing …."). @type {string} */
   export let lead = ''
   /** False leaves the code out (the lobby's question, unless "Show Error Details" is on). */

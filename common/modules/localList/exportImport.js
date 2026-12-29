@@ -1,5 +1,5 @@
 /**
- * Pure Local List Import & Export helpers (MyAnimeList XML and Shiru JSON).
+ * Pure Local List Import & Export helpers (MyAnimeList XML and Shiro JSON).
  * Zero browser/app imports so plain-Node selftests verify every parser/serializer directly.
  */
 
@@ -202,7 +202,7 @@ export function exportLocalListToJson (entries = [], mediaById = {}) {
 }
 
 /**
- * Parse a Shiru Local List JSON backup string into normalized import entries.
+ * Parse a Shiro Local List JSON backup string into normalized import entries.
  * @param {string} jsonText
  */
 export function parseLocalListJson (jsonText) {

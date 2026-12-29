@@ -76,7 +76,7 @@
     if (releaseTagInFlight.has(tag)) return releaseTagInFlight.get(tag)
     const job = (async () => {
       try {
-        const response = await fetch(`https://api.github.com/repos/4Lajf/Shiru/releases/tags/${encodeURIComponent(tag)}`, { signal: AbortSignal.timeout(10_000) })
+        const response = await fetch(`https://api.github.com/repos/4Lajf/Shiro/releases/tags/${encodeURIComponent(tag)}`, { signal: AbortSignal.timeout(10_000) })
         if (response.status === 404) {
           cacheReleaseTag(tag, null)
           return null

@@ -10,8 +10,8 @@
  */
 export function missingCheckWords (result, { limit = 8 } = {}) {
   if (!result || result.ok !== true) {
-    if (result?.reason === 'unauthorized') return { kind: 'message', text: 'Sign in to your list first: Shiru reads from it which episodes you have not watched.' }
-    return { kind: 'error', text: 'Shiru could not check for missing episodes. Try again in a moment.' }
+    if (result?.reason === 'unauthorized') return { kind: 'message', text: 'Sign in to your list first: Shiro reads from it which episodes you have not watched.' }
+    return { kind: 'error', text: 'Shiro could not check for missing episodes. Try again in a moment.' }
   }
   if (result.cancelled) return { kind: 'message', text: 'No downloads started.' }
   const started = Number(result.enqueued) || 0

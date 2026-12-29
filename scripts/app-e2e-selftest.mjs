@@ -493,7 +493,7 @@ await test('2. Live multi-peer LAN Library Sync over loopback UDP/HTTP: localLis
     // Verify UDP unicast fan-out fix in both PC (`service.js`) and Android (`RemoteDiscovery.java`)
     const lanServiceSrc = readRepo('electron/src/main/lanSync/service.js')
     assert.match(lanServiceSrc, /for\s*\(\s*const\s+peer\s+of\s+peers\.values\(\)\s*\)\s*\{\s*if\s*\(\s*peer\?\.ip\s*\)\s*sendUdpBuffer\(buf,\s*peer\.ip\)/s, 'PC LAN sync fans out small UDP deltas directly to known peer IPs')
-    const androidDiscoverySrc = readRepo('capacitor/android/app/src/main/java/watch/shiru/plugin/RemoteDiscovery.java')
+    const androidDiscoverySrc = readRepo('capacitor/android/app/src/main/java/watch/shiro/plugin/RemoteDiscovery.java')
     assert.match(androidDiscoverySrc, /sendLanSyncPacket\s*\(|sendUdpUnicast\s*\(|lanSyncPeers|knownPeers|peer/i, 'Android RemoteDiscovery supports direct LAN sync delivery')
 
     // Verify current setting key is `lanLibrarySync` (not stale `lanSyncEnabled`)
@@ -846,7 +846,7 @@ await test('5a. Design Token Consistency Audit: calm 6 NOTE_HUES, borderless whi
   const scoringSrc = readRepo('common/components/Scoring.svelte')
   assert.equal(/animeNotes\.js/.test(scoringSrc), false, 'Scoring list-entry notes do not mix with in-app animeNotes')
 
-  // Calendar primary CTAs use Shiru white borderless CTA (never Quartermoon blue btn-primary)
+  // Calendar primary CTAs use Shiro white borderless CTA (never Quartermoon blue btn-primary)
   const weekPage = readRepo('common/routes/seasonal/WeekSchedulePage.svelte')
   const weekScene = readRepo('common/routes/showcase/scenes/WeekScene.svelte')
   assert.equal(/(?<![-\w])btn-primary(?![-\w])/.test(weekPage), false, 'WeekSchedulePage has zero Quartermoon btn-primary')
@@ -879,7 +879,7 @@ await test('5b. Watch Together (CURRENT): zero host trust prompt, auto-add ephem
 
   // Lobby code parser handles full cryptographic creator codes
   const fullCode = 'a'.repeat(48)
-  assert.equal(typedLobbyCode(`shiru://w2g/${fullCode}`), fullCode)
+  assert.equal(typedLobbyCode(`shiro://w2g/${fullCode}`), fullCode)
 
   // TV software decode uses sub-frame 0.035s exact sync (keyframes + 0.4s ONLY when hardware decode is active)
   const playerSrc = readRepo('common/routes/player/PlayerPage.svelte')
@@ -943,7 +943,7 @@ await test('5c. Current UI fixes: DeleteFilesDialog clean copy, WatchPlanModal T
 // =====================================================================================================================
 await test('6. All sibling-thread current regressions: TV MpvPlayer.kt (Bugs #6-#12), Full-Screen TV Remote, Mobile ReleaseSearch, Library CTA, Popover, Bar Stats, Short W2G Notice', () => {
   // TV & Cross-Device Test Coverage: MpvPlayer.kt Bugs #6, #8, #9, #10, #11, #12
-  const mpvKt = readRepo('capacitor/android/app/src/main/java/watch/shiru/plugin/MpvPlayer.kt')
+  const mpvKt = readRepo('capacitor/android/app/src/main/java/watch/shiro/plugin/MpvPlayer.kt')
   assert.match(mpvKt, /HandlerThread\("ShiruMpvCmd"\)/, 'All libmpv JNI calls serialize on dedicated HandlerThread (Bugs #9/#10)')
   assert.match(mpvKt, /PixelCopy/, 'Android API 24+ screenshots use off-UI-thread PixelCopy first (Bugs #6/#8)')
   assert.match(mpvKt, /"opensles,audiotrack"/, 'Android TV audio avoids AudioTrack spin-loop via opensles,audiotrack (Bug #11)')

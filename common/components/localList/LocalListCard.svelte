@@ -130,7 +130,7 @@
         duration: 6_000
       })
     } catch (err) {
-      toast.error('Could not import list file', { description: 'Select a valid MAL XML or Shiru JSON export.', raw: err })
+      toast.error('Could not import list file', { description: 'Select a valid MAL XML or Shiro JSON export.', raw: err })
     } finally {
       importing = false
       if (event?.currentTarget) event.currentTarget.value = ''

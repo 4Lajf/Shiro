@@ -5,13 +5,13 @@ status: active
 updated: "2026-12-29"
 ---
 
-> [[Shiru Wiki]] › **Platforms & Operations** › Update Signing
+> [[Shiro Wiki]] › **Platforms & Operations** › Update Signing
 
 # Ed25519 Release Update Signing (`R19`)
 
 Both **Windows Electron** (`electron-updater` + `electron/src/main/updateCheck.js`) and **Android** (`FileManager.hashDownloadedUpdate()` + `capacitor/src/main/updater.js`) verify downloaded releases against a free **Ed25519 `.sig` signature + SHA-512 hash** signed offline on the owner's PC (`R19`). Missing or invalid signatures delete the download and abort install.
 
-> **Current status:** **Active** — `UPDATE_KEYS` in `electron/src/main/updateKeys.js` holds the owner's Ed25519 public key and Android release signing secrets (`SIGNING_KEY`, `ALIAS`, `KEY_STORE_PASSWORD`, `KEY_PASSWORD`) are configured on `4Lajf/Shiru`. Every published update asset requires a matching `.sig` signed offline before pressing Publish.
+> **Current status:** **Active** — `UPDATE_KEYS` in `electron/src/main/updateKeys.js` holds the owner's Ed25519 public key and Android release signing secrets (`SIGNING_KEY`, `ALIAS`, `KEY_STORE_PASSWORD`, `KEY_PASSWORD`) are configured on `4Lajf/Shiro`. Every published update asset requires a matching `.sig` signed offline before pressing Publish.
 
 ---
 
@@ -44,5 +44,5 @@ Paste both printed public-key lines into `UPDATE_KEYS` in `electron/src/main/upd
 
 ---
 
-| ← [[Testing & Live Verification]] | [[Shiru Wiki\|Wiki Index]] | [[Windows Machine & Shell Pitfalls]] → |
+| ← [[Testing & Live Verification]] | [[Shiro Wiki\|Wiki Index]] | [[Windows Machine & Shell Pitfalls]] → |
 | :--- | :---: | ---: |

@@ -8,7 +8,7 @@
 //   node scripts/sign-release.mjs <version> --key <key file> --dir <folder>    the files in a folder instead: a note is
 //                                                                              written beside each; nothing is uploaded
 //   --published    allow a release that is already published (notes are meant to be there before)
-//   --repo <owner/name>    another repository than 4Lajf/Shiru
+//   --repo <owner/name>    another repository than 4Lajf/Shiro
 //
 // A note is `<file's name>.sig`: the version, the file's name, size and SHA-512, signed (electron/src/main/updateCheck.js is
 // what reads it in the app). Update lists (.yml), .blockmap files and notes themselves get none.
@@ -24,7 +24,7 @@ const USAGE = 'usage: node scripts/sign-release.mjs <version> --key <key file> [
 const NO_NOTE = /\.(sig|ya?ml|blockmap)$/i
 
 function options (argv) {
-  const out = { version: '', key: '', dir: '', published: false, repo: '4Lajf/Shiru' }
+  const out = { version: '', key: '', dir: '', published: false, repo: '4Lajf/Shiro' }
   const rest = [...argv]
   while (rest.length) {
     const arg = rest.shift()

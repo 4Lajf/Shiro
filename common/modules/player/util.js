@@ -40,7 +40,7 @@ export function trackLabelAt (tracks, index, languageKey, nameKey) {
 }
 
 function buildScreenshotFilename (meta = {}) {
-  const rawTitle = String(meta?.title || 'Shiru').replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim().slice(0, 60) || 'Shiru'
+  const rawTitle = String(meta?.title || 'Shiro').replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim().slice(0, 60) || 'Shiro'
   const epPart = meta?.episode != null && meta.episode !== '' ? ` - Ep${String(meta.episode).padStart(2, '0')}` : ''
   const sec = Math.max(0, Math.floor(Number(meta?.timeSec) || 0))
   const m = Math.floor(sec / 60)
@@ -53,7 +53,7 @@ function buildScreenshotFilename (meta = {}) {
 /**
  * Capture a native full-resolution screenshot via `libmpv`:
  * - On Desktop: saves to the configured Screenshots folder (when enabled) and copies to clipboard.
- * - On Android TV / Phone paired to a Shiru PC: uploads the PNG directly to the PC's Screenshots folder.
+ * - On Android TV / Phone paired to a Shiro PC: uploads the PNG directly to the PC's Screenshots folder.
  * @param {import('./engine.js').BasePlayerEngine | null} engine
  * @param {{ includeSubs?: boolean, title?: string, episode?: number | string | null, timeSec?: number, sendToPc?: boolean }} [opts]
  */
@@ -83,7 +83,7 @@ export async function screenshot (engine, opts = {}) {
     }
     if (!bytes?.byteLength) throw new Error('empty frame')
 
-    // On Android / TV (or when explicitly requested), send directly to paired Shiru PC server.
+    // On Android / TV (or when explicitly requested), send directly to paired Shiro PC server.
     if (SUPPORTS.isAndroid || opts.sendToPc) {
       const { remoteServerEnabled, uploadScreenshotToRemote } = await import('@/modules/remoteServer/client.js')
       if (remoteServerEnabled.value) {
@@ -136,8 +136,8 @@ export async function screenshot (engine, opts = {}) {
     if (SUPPORTS.isAndroid) {
       toast.error('Screenshot failed', {
         description: SUPPORTS.isTV
-          ? 'Pair with a Shiru PC to save TV screenshots.'
-          : 'Could not save screenshot to Pictures/Shiru on this device.'
+          ? 'Pair with a Shiro PC to save TV screenshots.'
+          : 'Could not save screenshot to Pictures/Shiro on this device.'
       })
       return { ok: false }
     }
@@ -205,12 +205,12 @@ export function updateDiscordRPC (np, browsing, { hidden, safeduration, targetTi
     } else {
       activity.buttons = [
         ...(np.media?.id ? [{
-          label: 'Watch on Shiru',
-          url: `shiru://anime/${np.media.id}`
+          label: 'Watch on Shiro',
+          url: `shiro://anime/${np.media.id}`
         }] : []),
         {
-          label: 'Download Shiru',
-          url: 'https://github.com/4Lajf/Shiru/releases/latest'
+          label: 'Download Shiro',
+          url: 'https://github.com/4Lajf/Shiro/releases/latest'
         }
       ]
     }
@@ -221,14 +221,14 @@ export function updateDiscordRPC (np, browsing, { hidden, safeduration, targetTi
       state: 'Browsing',
       assets: {
         large_image: 'icon',
-        large_text: 'https://github.com/4Lajf/Shiru',
+        large_text: 'https://github.com/4Lajf/Shiro',
         small_image: 'searching',
-        small_text: 'Browsing anime on Shiru',
+        small_text: 'Browsing anime on Shiro',
       },
       buttons: [
         {
-          label: 'Download Shiru',
-          url: 'https://github.com/4Lajf/Shiru/releases/latest'
+          label: 'Download Shiro',
+          url: 'https://github.com/4Lajf/Shiro/releases/latest'
         }
       ],
       instance: true,

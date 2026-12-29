@@ -17,13 +17,13 @@ import { privatelyAvailableText } from './privateAvailability.js'
 /** Several codes say the same thing to a viewer: nothing found could be confirmed as this episode. */
 const NOT_CONFIRMED = {
   label: 'No download confirmed as this episode',
-  summary: 'Shiru could not make sure that any download it found is this episode, so it downloaded nothing.'
+  summary: 'Shiro could not make sure that any download it found is this episode, so it downloaded nothing.'
 }
 // The plain endings when nothing can be downloaded (design accepted 2026-11-10 23:08): the episode is waited for
 // (waitingEpisodes.js), so both say so.
 const NOT_FOUND = {
   label: 'Nobody has uploaded it yet',
-  summary: 'Nobody has uploaded this episode yet. Shiru keeps looking.'
+  summary: 'Nobody has uploaded this episode yet. Shiro keeps looking.'
 }
 
 /** @type {Record<string, ReasonInfo>} */
@@ -46,7 +46,7 @@ const REASONS = {
   // plain sentence in the app's own voice (R71), listed for the owner to correct.
   trusted_upload_expected: {
     label: 'New upload held back',
-    summary: "An upload under a known group's name came from an uploader the site does not mark as trusted, and the episode is less than 14 days old, so Shiru does not download it automatically yet."
+    summary: "An upload under a known group's name came from an uploader the site does not mark as trusted, and the episode is less than 14 days old, so Shiro does not download it automatically yet."
   },
   // The code is Nyaa's own flag name; the words say what the flag means.
   remake: {
@@ -79,11 +79,11 @@ const REASONS = {
   },
   derivative_work: {
     label: 'Only fan-made versions',
-    summary: 'What was found is a fan-made re-dub or a shortened parody version. Shiru never downloads those automatically.'
+    summary: 'What was found is a fan-made re-dub or a shortened parody version. Shiro never downloads those automatically.'
   },
   parse_failed: {
     label: 'File names unclear',
-    summary: 'Shiru could not tell the group or the episode number from the file names.'
+    summary: 'Shiro could not tell the group or the episode number from the file names.'
   },
   duplicate: {
     label: 'Already downloaded or queued',
@@ -97,7 +97,7 @@ const REASONS = {
   released_before_episode_aired: NOT_FOUND,
   no_match: {
     label: 'Nothing matched this episode',
-    summary: 'Shiru found uploads with a similar name, but none is this show and episode.'
+    summary: 'Shiro found uploads with a similar name, but none is this show and episode.'
   },
   foreign_only: {
     label: 'Nothing in English yet',
@@ -107,15 +107,15 @@ const REASONS = {
     label: 'Nobody online',
     // The release window adds how it arrives (by itself, or an Inbox note with automatic downloads off): this line is read where
     // that is not known.
-    summary: 'This episode was uploaded, but nobody who has it is online right now. Shiru keeps looking.'
+    summary: 'This episode was uploaded, but nobody who has it is online right now. Shiro keeps looking.'
   },
   verified_delivery_availability_unknown: {
     label: 'Seeders unknown',
-    summary: 'The right download was found, but Shiru could not check whether anyone who has it is online, so it did not download it.'
+    summary: 'The right download was found, but Shiro could not check whether anyone who has it is online, so it did not download it.'
   },
   stronger_release_pending: {
     label: 'Waiting to check a better download',
-    summary: 'A better download exists but could not be checked yet, so Shiru did not take a worse one.'
+    summary: 'A better download exists but could not be checked yet, so Shiro did not take a worse one.'
   },
   // Downloads were found, but none of their file lists has been read yet (open work 8.23; the server's p8-8-23 build). Words
   // proposed and accepted by a chat under R456 (21 Nov), listed for the owner to correct.
@@ -130,58 +130,58 @@ const REASONS = {
   size_band_exhausted: NOT_CONFIRMED,
   unread_delivery_unverified: {
     label: 'Usenet download not confirmed',
-    summary: 'The best download is on Usenet, and Shiru could not make sure it is this episode.'
+    summary: 'The best download is on Usenet, and Shiro could not make sure it is this episode.'
   },
   private_tracker_only: {
     label: 'Only on a private tracker',
-    summary: 'The only download is on a private tracker. Shiru never downloads from those.'
+    summary: 'The only download is on a private tracker. Shiro never downloads from those.'
   },
   // The episode only comes split into several part files (the server's `part_only_episode`, R464). The label is the owner's own
   // wording (R129, R464); the sentence was proposed and accepted under R456 (review-342), listed for the owner to correct.
   part_only_episode: {
     label: 'Download manually (not supported)',
-    summary: 'This episode only comes split into several parts, which Shiru does not handle.'
+    summary: 'This episode only comes split into several parts, which Shiro does not handle.'
   },
   nyaa_existence_unconfirmed: {
     label: 'Checking it is still on Nyaa',
-    summary: 'Shiru could not check that the best download is still on Nyaa, the site it was uploaded to, so nothing was downloaded yet.'
+    summary: 'Shiro could not check that the best download is still on Nyaa, the site it was uploaded to, so nothing was downloaded yet.'
   },
   nyaa_unavailable: {
-    label: 'Nyaa is not answering. Shiru will try again.',
-    summary: 'Nyaa, the site most episodes are uploaded to, did not answer, so Shiru did not choose from half a list.'
+    label: 'Nyaa is not answering. Shiro will try again.',
+    summary: 'Nyaa, the site most episodes are uploaded to, did not answer, so Shiro did not choose from half a list.'
   },
   nyaa_deleted: {
     label: 'Removed from Nyaa',
-    summary: 'Nyaa removed the best download. Shiru never downloads an upload the site removed.'
+    summary: 'Nyaa removed the best download. Shiro never downloads an upload the site removed.'
   },
   unsafe_torrent: {
     label: 'Unsafe files inside',
-    summary: 'This download contains files that could harm your computer, so Shiru did not download it.'
+    summary: 'This download contains files that could harm your computer, so Shiro did not download it.'
   },
 
   // The app could not ask, or cannot take what the server offers.
   index_unavailable: {
-    label: 'Search service unavailable. Shiru will try again.',
-    summary: 'Shiru could not connect to the search service, so it could not look for this episode this time.'
+    label: 'Search service unavailable. Shiro will try again.',
+    summary: 'Shiro could not connect to the search service, so it could not look for this episode this time.'
   },
   index_busy: {
-    label: 'Search service busy. Shiru will try again.',
-    summary: "Shiru's search service was busy, so it could not look for this episode this time."
+    label: 'Search service busy. Shiro will try again.',
+    summary: "Shiro's search service was busy, so it could not look for this episode this time."
   },
   index_looking: {
     label: 'Still looking for downloads',
-    summary: 'Shiru is still looking for downloads of this episode. It will try again.'
+    summary: 'Shiro is still looking for downloads of this episode. It will try again.'
   },
   needs_download_folder: {
     label: 'Waiting for you to choose where downloads go',
     summary: 'Automatic downloads start once you choose a download folder.'
   },
   needs_shiru_source: {
-    label: "Shiru's own search is turned off",
-    summary: "Automatic downloads use Shiru's own search, which is turned off in Settings → Extensions."
+    label: "Shiro's own search is turned off",
+    summary: "Automatic downloads use Shiro's own search, which is turned off in Settings → Extensions."
   },
   usenet_unnamed: {
-    label: 'Usenet download not ready. Shiru will try again.',
+    label: 'Usenet download not ready. Shiro will try again.',
     summary: 'The best download is on Usenet and is not ready yet.'
   },
   usenet_not_ready: {
@@ -194,7 +194,7 @@ const REASONS = {
   },
   nzb_failed: {
     label: 'Usenet download failed',
-    summary: 'Your Usenet app could not finish this download. Shiru takes another one when there is one.'
+    summary: 'Your Usenet app could not finish this download. Shiro takes another one when there is one.'
   },
   adult_blocked: {
     label: 'Adult content is off',
@@ -230,11 +230,11 @@ const REASONS = {
   // A download that kept nothing of its file for twelve minutes (statusBridge.js). Owner 2026-11-06: "dead swarm is too technical".
   dead_swarm: {
     label: 'Stuck: nobody who has it is online',
-    summary: 'Nothing arrived for 12 minutes, so Shiru stopped this download.'
+    summary: 'Nothing arrived for 12 minutes, so Shiro stopped this download.'
   },
   delivery_unverified: {
     label: 'Downloaded, but it may not be this episode',
-    summary: 'The download finished, but Shiru could not make sure any file in it is this episode.'
+    summary: 'The download finished, but Shiro could not make sure any file in it is this episode.'
   },
   paused: {
     label: 'Paused',
@@ -245,7 +245,7 @@ const REASONS = {
 /** A code with no words of its own (a new server code, an internal one) never shows as a code. */
 const UNKNOWN = {
   label: 'Could not download this episode',
-  summary: 'Shiru could not download this episode.'
+  summary: 'Shiro could not download this episode.'
 }
 
 /** Why a found release did not start downloading (`detail.cause` of `enqueue_failed`, written by enqueue.js). */
@@ -253,7 +253,7 @@ const UNKNOWN = {
 const ENQUEUE_CAUSES = {
   missing_candidate: {
     label: 'Nothing to download',
-    summary: 'Something went wrong inside Shiru: the download started with nothing chosen. Try again.'
+    summary: 'Something went wrong inside Shiro: the download started with nothing chosen. Try again.'
   },
   missing_torrent_id: {
     label: 'No download link',
@@ -261,7 +261,7 @@ const ENQUEUE_CAUSES = {
   },
   webtorrent_unavailable: {
     label: 'Downloader not ready',
-    summary: 'Shiru’s downloader had not started yet.'
+    summary: 'Shiro’s downloader had not started yet.'
   },
   stage_timeout: {
     label: 'Download did not appear',
@@ -273,7 +273,7 @@ const ENQUEUE_CAUSES = {
   },
   torrent_metadata_identity_failed: {
     label: 'Its files could not be checked',
-    summary: 'Shiru could not read the list of files in this download, so it did not download it.'
+    summary: 'Shiro could not read the list of files in this download, so it did not download it.'
   },
   usenet_disabled: {
     label: 'Usenet is off',
@@ -294,7 +294,7 @@ const ENQUEUE_CAUSES = {
   },
   usenet_post_unusable: {
     label: 'Usenet download incomplete',
-    summary: 'Parts of the Usenet download found for this episode are missing or damaged, or it is packed like a zip file. Shiru looks for another download.'
+    summary: 'Parts of the Usenet download found for this episode are missing or damaged, or it is packed like a zip file. Shiro looks for another download.'
   },
   usenet_not_saved: {
     label: 'Could not save the download',
@@ -302,7 +302,7 @@ const ENQUEUE_CAUSES = {
   },
   usenet_server_trouble: {
     label: 'Usenet server trouble',
-    summary: 'Your Usenet server could not be reached or refused the login. Shiru tries again at the next check.'
+    summary: 'Your Usenet server could not be reached or refused the login. Shiro tries again at the next check.'
   },
   usenet_not_set_up: {
     label: 'Usenet is not set up',
@@ -311,12 +311,12 @@ const ENQUEUE_CAUSES = {
   // The app's own stop at a Usenet site's allowance for the day (newznab.js `dailyLimit`); checked again by itself the next day.
   usenet_day_limit: {
     label: "Usenet site's limit for today reached",
-    summary: "Today's limit for that Usenet site is used up. Shiru tries again tomorrow."
+    summary: "Today's limit for that Usenet site is used up. Shiro tries again tomorrow."
   },
   // An automatic Usenet download the server proved no files for, whose post names no video (enqueue.js; nzbSelection.js).
   usenet_no_video: {
     label: 'No video in the Usenet download',
-    summary: 'The Usenet download found for this episode lists no video file, so Shiru did not download it by itself.'
+    summary: 'The Usenet download found for this episode lists no video file, so Shiro did not download it by itself.'
   }
 }
 
@@ -351,7 +351,7 @@ const DECISION_TEXT = {
   nyaa_unavailable: 'Nyaa did not answer',
   index_unavailable: 'The search service did not answer',
   index_busy: 'The search service was busy',
-  index_looking: 'Shiru was still looking for downloads',
+  index_looking: 'Shiro was still looking for downloads',
   usenet_unnamed: 'Usenet download was not ready',
   nyaa_existence_unconfirmed: 'Could not check it is still on Nyaa',
   delivery_unverified: 'Downloaded, but it may not be this episode'
@@ -369,13 +369,13 @@ export function decisionReasonText (code) {
 /** An automatic download whose release has several videos, none of which could be matched to the episode (torrentSelection.js). */
 export const NO_FILE_FOR_EPISODE = Object.freeze({
   label: 'Could not tell which file is the episode',
-  summary: 'Shiru could not tell which file of this download is the episode, so it downloaded nothing of it and looks for another one.'
+  summary: 'Shiro could not tell which file of this download is the episode, so it downloaded nothing of it and looks for another one.'
 })
 
 /** An automatic download that trickled for 12 minutes at a pace that would take over a day to finish (5.27, hashRematch.js). */
 export const TRICKLING_DOWNLOAD = Object.freeze({
   label: 'Too slow to finish',
-  summary: 'This download trickled for 12 minutes at a pace that would take over a day, so Shiru moved on to another release.'
+  summary: 'This download trickled for 12 minutes at a pace that would take over a day, so Shiro moved on to another release.'
 })
 
 /** @param {string} [cause] @returns {ReasonInfo} */

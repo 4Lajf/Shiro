@@ -266,8 +266,8 @@ const MAL_STATUSES = { finished_airing: 'FINISHED', currently_airing: 'RELEASING
 
 /** What the library says under a show it cannot link to AniList. */
 export const UNLINKED_NOTES = {
-  none: "Shiru can't find this show on AniList, so it can't look for its episodes.",
-  several: "This show matches more than one AniList show, so Shiru can't look for its episodes."
+  none: "Shiro can't find this show on AniList, so it can't look for its episodes.",
+  several: "This show matches more than one AniList show, so Shiro can't look for its episodes."
 }
 
 /**

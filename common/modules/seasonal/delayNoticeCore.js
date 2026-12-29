@@ -3,7 +3,7 @@
  *
  * The AniSchedule feed (RockinChaos/AniSchedule) carries delays only in its English-dub schedule (`delayedFrom`, `delayedUntil`,
  * `delayedIndefinitely`, from AnimeSchedule.net); its sub schedule comes from AniList, which has no delay flag. A dub's delay says
- * nothing about the Japanese broadcast, so it is shown only to a viewer who prefers dubs (`settings.preferDubs`), as stock Shiru reads
+ * nothing about the Japanese broadcast, so it is shown only to a viewer who prefers dubs (`settings.preferDubs`), as stock Shiro reads
  * the dub schedule only for its dub view (anime.js `airingAt`, `hideSubs`).
  *
  * Broadcast breaks (owner 2026-11-07: "show delays for anime like coming at all") show to every viewer when AniList moves the next

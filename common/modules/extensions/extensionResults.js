@@ -1,8 +1,8 @@
 /**
  * The installed extensions' rows in the torrent modal, while the custom release-index source is off (owner: "If the defualt
  * extension if off than the other extensions can do whatever they want"; they never run beside it, sourceConflict.js): merged when
- * two name the same release, parsed by Anitomy for the card, and listed as they came. No Shiru ranking, section, crown or verdict:
- * the Shiru source's list is the index server's (`POST /rank`, rankedModal.js).
+ * two name the same release, parsed by Anitomy for the card, and listed as they came. No Shiro ranking, section, crown or verdict:
+ * the Shiro source's list is the index server's (`POST /rank`, rankedModal.js).
  */
 import { dedupeResults } from './resultDedupe.js'
 import { cleanFileName } from '@/modules/anime/cleanFileName.js'

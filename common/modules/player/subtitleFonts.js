@@ -1,5 +1,5 @@
 /**
- * Curated open-source built-in subtitle fonts shipped with Shiru across
+ * Curated open-source built-in subtitle fonts shipped with Shiro across
  * Desktop (Electron + libmpv), Android Phone, and Android TV.
  *
  * All files live in `common/public/subtitle-fonts/` (single source of truth):

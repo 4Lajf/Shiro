@@ -1,6 +1,6 @@
-# Shiru: Start Here
+# Shiro: Start Here
 
-This repository is the **Shiru** anime player (Windows Electron + `libmpv`, Android Phone, and Android TV).
+This repository is the **Shiro** anime player (Windows Electron + `libmpv`, Android Phone, and Android TV).
 
 ## Read Only What Your Task Needs
 
@@ -8,7 +8,7 @@ This repository is the **Shiru** anime player (Windows Electron + `libmpv`, Andr
 | --- | --- |
 | Any UI (`common/**/*.svelte` or CSS) | **`docs/03 - Design System/Design Canvas.md`** (live preview: `common/routes/showcase/scenes/DesignCanvasScene.svelte`) |
 | Standing product & platform rules (`R1`-`R21`) | **`docs/05 - Rules & State/Active Owner Rules.md`** (single concise list of invariants that must stay true; never load `docs/99 - Meta/Archive/Decisions Log.md` for routine work) |
-| Project map, live state, open work, verification matrix | `docs/00 - Start/Shiru Wiki.md`, `docs/05 - Rules & State/Current State.md`, `docs/05 - Rules & State/Open Work.md`, `docs/04 - Platforms & Operations/Testing & Live Verification.md` |
+| Project map, live state, open work, verification matrix | `docs/00 - Start/Shiro Wiki.md`, `docs/05 - Rules & State/Current State.md`, `docs/05 - Rules & State/Open Work.md`, `docs/04 - Platforms & Operations/Testing & Live Verification.md` |
 | Windows PowerShell 5.1, Git Bash, junctions, Electron dev | `docs/04 - Platforms & Operations/Windows Machine & Shell Pitfalls.md` |
 
 ## Standing Working Rules (Owner's)

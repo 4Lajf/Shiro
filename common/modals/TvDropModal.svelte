@@ -68,7 +68,7 @@
 
     if (!$remoteServerEnabled) {
       loading = false
-      error = 'Pair this TV with Shiru PC in Settings > Remote Server to scan and send files from your phone.'
+      error = 'Pair this TV with Shiro PC in Settings > Remote Server to scan and send files from your phone.'
       return
     }
 
@@ -84,7 +84,7 @@
         return
       }
       if (!res?.ok || !res.url) {
-        error = res?.error || 'Could not start a phone upload link on Shiru PC.'
+        error = res?.error || 'Could not start a phone upload link on Shiro PC.'
         return
       }
       session = res
@@ -92,7 +92,7 @@
       updateCountdown()
       tickTimer = setInterval(updateCountdown, 1000)
     } catch (err) {
-      error = String(err?.message || err || 'Could not reach Shiru PC.')
+      error = String(err?.message || err || 'Could not reach Shiro PC.')
     } finally {
       loading = false
     }

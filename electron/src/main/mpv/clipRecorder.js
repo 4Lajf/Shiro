@@ -30,7 +30,7 @@ export function escapeFfmpegFilterPath (filePath) {
 export function sanitizeClipFilename (rawName = '', format = 'mp4') {
   const ext = ['mp4', 'webm', 'gif'].includes(String(format).toLowerCase()) ? String(format).toLowerCase() : 'mp4'
   const base = path.basename(String(rawName || '')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim()
-  const stem = base.replace(/\.(mp4|webm|gif|mkv)$/i, '').slice(0, 110) || `Shiru-Clip-${new Date().toISOString().replace(/[:.]/g, '-')}`
+  const stem = base.replace(/\.(mp4|webm|gif|mkv)$/i, '').slice(0, 110) || `Shiro-Clip-${new Date().toISOString().replace(/[:.]/g, '-')}`
   return `${stem}.${ext}`
 }
 
@@ -205,7 +205,7 @@ export async function exportAnimeClip (opts = {}) {
 
   const targetDir = (typeof opts.folder === 'string' && opts.folder.trim())
     ? path.resolve(opts.folder.trim())
-    : path.join(os.homedir(), 'Videos', 'Shiru Clips')
+    : path.join(os.homedir(), 'Videos', 'Shiro Clips')
   await fs.promises.mkdir(targetDir, { recursive: true })
 
   const safeName = sanitizeClipFilename(opts.filename || '', format)

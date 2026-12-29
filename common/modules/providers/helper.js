@@ -284,7 +284,7 @@ export default class Helper {
       debug(`Media viability: ${cachedMedia?.status}, is from failed resolve: ${failed}`)
       if (failed) {
         toast.error('Your progress was not saved', {
-          description: 'Shiru could not tell which show and episode this is. You can fix this in the File Manager.',
+          description: 'Shiro could not tell which show and episode this is. You can fix this in the File Manager.',
           duration: 9000
         })
         return

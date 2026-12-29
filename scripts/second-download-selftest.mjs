@@ -64,8 +64,8 @@ assert.equal(SECOND_AFTER_MS, 3 * MIN, 'three minutes')
   assert.equal(besideRole('B'.repeat(40), records), 'second')
   for (const h of ['c'.repeat(40), 'd'.repeat(40), 'e'.repeat(40), '', null]) assert.equal(besideRole(h, records), null, `one download, or none: ${h}`)
   assert.equal(besideRole('a'.repeat(40), null), null)
-  assert.match(BESIDE_WORDS.first, /^Nothing has arrived for 3 minutes, so Shiru is also trying another download of this episode\./)
-  assert.match(BESIDE_WORDS.second, /^Shiru started this download because nothing arrived from this episode's first one for 3 minutes\./)
+  assert.match(BESIDE_WORDS.first, /^Nothing has arrived for 3 minutes, so Shiro is also trying another download of this episode\./)
+  assert.match(BESIDE_WORDS.second, /^Shiro started this download because nothing arrived from this episode's first one for 3 minutes\./)
   for (const line of Object.values(BESIDE_WORDS)) assert.ok(line.endsWith('The first one to get data stays and the other is removed.'))
 }
 

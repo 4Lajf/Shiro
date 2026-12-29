@@ -56,8 +56,8 @@ export const EXPOSE_OPTIONS = Object.freeze([
 ])
 
 export const SERVER_MODE_OPTIONS = Object.freeze([
-  { value: 'pc', label: 'Shiru on PC' },
-  { value: 'custom', label: 'Custom Shiru Server' },
+  { value: 'pc', label: 'Shiro on PC' },
+  { value: 'custom', label: 'Custom Shiro Server' },
   { value: 'jellyfin', label: 'Jellyfin' },
   { value: 'emby', label: 'Emby' },
   { value: 'plex', label: 'Plex' },

@@ -4,6 +4,7 @@
  * it is stored (a user's own feed names among them).
  */
 const SHOWN = Object.freeze({
+  'New on Shiro': 'Newly uploaded episodes',
   'New on Shiru': 'Newly uploaded episodes',
   'Subbed Releases': 'New subtitled episodes',
   'Dubbed Releases': 'New dubbed episodes'

@@ -6,12 +6,12 @@ import { ipcWire } from './ipc.js'
 import { App as Capacitor } from '@capacitor/app'
 
 export default class Protocol {
-  // schema: shiru://key/value
+  // schema: shiro://key/value
   protocolMap = {
     alauth: token => this.sendToken(token),
     malauth: token => this.sendMalToken(token),
     anime: id => ipcWire.send('common:onRequestModal', 'anime_details', { id }),
-    // Bare `shiru://show/` simply focuses the running app (matching Electron, used by Update Now notification);
+    // Bare `shiro://show/` simply focuses the running app (matching Electron, used by Update Now notification);
     // only open anime details when an explicit numeric id is provided.
     show: id => {
       const clean = String(id || '').replace(/^\/+|\/+$/g, '').trim()
@@ -28,10 +28,10 @@ export default class Protocol {
     donate: () => { if (!SUPPORTS.isTV) Browser.open({ url: 'https://github.com/sponsors/RockinChaos/' }) },
     // No `update` link: a link (any web page can carry one) must not start an update. Updating is started from the app's own update
     // window only (security audit 2026-11-11, second pass, row 22).
-    changelog: () => { if (!SUPPORTS.isTV) Browser.open({ url: 'https://github.com/4Lajf/Shiru/releases/latest' }) }
+    changelog: () => { if (!SUPPORTS.isTV) Browser.open({ url: 'https://github.com/4Lajf/Shiro/releases/latest' }) }
   }
 
-  protocolRx = /^shiru:\/\/([a-z0-9]+)(?:\/(.*)|([?#].*))$/i
+  protocolRx = /^shiro:\/\/([a-z0-9]+)(?:\/(.*)|([?#].*))$/i
 
   windowReadyPromise = new Promise((resolve) => {
     if (typeof ipcWire.once === 'function') ipcWire.once('common:windowReady', resolve)
@@ -47,8 +47,8 @@ export default class Protocol {
   async dispatchIncomingUrl (url) {
     if (!url || typeof url !== 'string') return
     await Promise.all([loadingClient.promise, this.windowReadyPromise])
-    // A link that merely ends in .torrent (shiru://torrent/https://.../x.torrent) is a link, not a file to read (common/modules/ownLinks.js).
-    if ((!/^(magnet|shiru|https?):/i.test(url) && url.endsWith('.torrent')) || url.startsWith('content://') || url.startsWith('file://')) {
+    // A link that merely ends in .torrent (shiro://torrent/https://.../x.torrent) is a link, not a file to read (common/modules/ownLinks.js).
+    if ((!/^(magnet|shiro|https?):/i.test(url) && url.endsWith('.torrent')) || url.startsWith('content://') || url.startsWith('file://')) {
       await this.handleTorrentFile(url).catch(() => {})
     } else {
       this.handleProtocol(url)
@@ -85,7 +85,7 @@ export default class Protocol {
       try {
         const u = new URL(path)
         const host = (u.hostname || '').toLowerCase()
-        if (host === 'watch.shiru' || host.startsWith('watch.shiru.')) return
+        if (host === 'watch.shiro' || host.startsWith('watch.shiro.')) return
       } catch {
         return
       }
@@ -176,15 +176,15 @@ export default class Protocol {
       this.add(text, false, !fromApp)
       return
     }
-    // Handle QR/clipboard pairing links (`shiru://pair?url=...&code=123456`)
-    if (/^shiru:\/\/pair\b/i.test(String(text || '').trim())) {
+    // Handle QR/clipboard pairing links (`shiro://pair?url=...&code=123456`)
+    if (/^shiro:\/\/pair\b/i.test(String(text || '').trim())) {
       import('@/modules/remoteServer/client.js')
         .then(({ handlePairingLink }) => handlePairingLink(String(text).trim(), { fromApp }))
         .catch(() => {})
       return
     }
-    // Handle Android TV Voice Search (`shiru://voice-search?q=...`)
-    if (/^shiru:\/\/voice-search\b/i.test(String(text || '').trim())) {
+    // Handle Android TV Voice Search (`shiro://voice-search?q=...`)
+    if (/^shiro:\/\/voice-search\b/i.test(String(text || '').trim())) {
       try {
         const u = new URL(String(text).trim())
         const q = (u.searchParams.get('q') || '').trim()
@@ -201,22 +201,22 @@ export default class Protocol {
       } catch {}
       return
     }
-    // Handle Android launcher app-icon shortcuts (`shiru://shortcut/schedule|search|library`)
-    if (/^shiru:\/\/shortcut\//i.test(String(text || '').trim())) {
-      const action = String(text).trim().replace(/^shiru:\/\/shortcut\//i, '').split(/[/?#]/)[0].toLowerCase()
+    // Handle Android launcher app-icon shortcuts (`shiro://shortcut/schedule|search|library`)
+    if (/^shiro:\/\/shortcut\//i.test(String(text || '').trim())) {
+      const action = String(text).trim().replace(/^shiro:\/\/shortcut\//i, '').split(/[/?#]/)[0].toLowerCase()
       if (action === 'schedule') ipcWire.send('common:onRequestPage', 'schedule')
       else if (action === 'search') ipcWire.send('common:onRequestPage', 'search')
       else if (action === 'library') ipcWire.send('common:onRequestPage', 'torrent_manager')
       else ipcWire.send('common:onRequestPage', 'home')
       return
     }
-    // Handle Android TV Home deep links (`shiru://home`)
-    if (/^shiru:\/\/home(?:\/|\?|$)/i.test(String(text || '').trim())) {
+    // Handle Android TV Home deep links (`shiro://home`)
+    if (/^shiro:\/\/home(?:\/|\?|$)/i.test(String(text || '').trim())) {
       ipcWire.send('common:onRequestPage', 'home')
       return
     }
-    // Handle Android TV Watch Next deep links (`shiru://anime/154587?episode=3`)
-    if (/^shiru:\/\/anime\/\d+/i.test(String(text || '').trim())) {
+    // Handle Android TV Watch Next deep links (`shiro://anime/154587?episode=3`)
+    if (/^shiro:\/\/anime\/\d+/i.test(String(text || '').trim())) {
       try {
         const u = new URL(String(text).trim())
         const id = Number(u.pathname.replace(/^\/+/, '').split('/')[0])
@@ -233,7 +233,7 @@ export default class Protocol {
       } catch {}
     }
 
-    // Handle shiru:// scheme
+    // Handle shiro:// scheme
     const match = text.match(this.protocolRx)
     if (match) {
       const key = match[1].toLowerCase()

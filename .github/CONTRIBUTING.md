@@ -1,6 +1,6 @@
-# Contributing to Shiru
+# Contributing to Shiro
 
-Thanks for contributing to **Shiru** (Windows Electron + `libmpv`, Android Phone, and Android TV). Please keep changes focused, clean, and verified on the surfaces you touch.
+Thanks for contributing to **Shiro** (Windows Electron + `libmpv`, Android Phone, and Android TV). Please keep changes focused, clean, and verified on the surfaces you touch.
 
 ## Prerequisites
 
@@ -53,7 +53,7 @@ pnpm build:app          # build web + Android bundle
 
 ## Guidelines
 
-- Follow [Shiru Wiki](../docs/00%20-%20Start/Shiru%20Wiki.md), [Active Owner Rules](../docs/05%20-%20Rules%20%26%20State/Active%20Owner%20Rules.md), and [Design Canvas](../docs/03%20-%20Design%20System/Design%20Canvas.md).
+- Follow [Shiro Wiki](../docs/00%20-%20Start/Shiro%20Wiki.md), [Active Owner Rules](../docs/05%20-%20Rules%20%26%20State/Active%20Owner%20Rules.md), and [Design Canvas](../docs/03%20-%20Design%20System/Design%20Canvas.md).
 - Keep commits focused with conventional prefixes (`feat:`, `fix:`, `refactor:`, `docs:`, `chore:`).
-- Do not include or promote pirated content or copyrighted media; Shiru is a local-first personal library manager and media player.
+- Do not include or promote pirated content or copyrighted media; Shiro is a local-first personal library manager and media player.
 - By contributing, you agree to the [Code of Conduct](CODE_OF_CONDUCT.md) and the [GPLv3 License](../LICENSE).

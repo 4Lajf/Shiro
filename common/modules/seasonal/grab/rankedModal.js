@@ -18,15 +18,15 @@ import { HEX40 } from '../../lib/hash.js'
 
 /** The modal's plain words for a list the server could not give (no technical detail: owner, no technical tooltips). */
 export const RANK_OUTAGE_MESSAGES = Object.freeze({
-  refused: 'Shiru cannot look for episodes right now because the search service is unavailable. Try again later.',
-  busy: "Shiru's search service is busy right now. Try again in a moment.",
-  unreachable: 'Shiru could not connect to the search service. Check your internet connection and try again.',
+  refused: 'Shiro cannot look for episodes right now because the search service is unavailable. Try again later.',
+  busy: "Shiro's search service is busy right now. Try again in a moment.",
+  unreachable: 'Shiro could not connect to the search service. Check your internet connection and try again.',
   // Still no list after every ask (below): the line, and what to do.
-  looking: 'Shiru is still looking for downloads of this episode. Try again in a moment.'
+  looking: 'Shiro is still looking for downloads of this episode. Try again in a moment.'
 })
 
 /** Shown in the window while the server is still making the episode's list and the app is waiting to ask again. */
-export const RANK_LOOKING_LINE = 'Shiru is still looking for downloads of this episode.'
+export const RANK_LOOKING_LINE = 'Shiro is still looking for downloads of this episode.'
 /**
  * The episode's place in the search service's queue, under the looking line (R224 "return the queue information instantly"; the
  * words are a chat's, R458, listed for the owner to correct). `ahead`: the episodes before it (0: next); `waitSeconds`: the
@@ -36,7 +36,7 @@ export const RANK_LOOKING_LINE = 'Shiru is still looking for downloads of this e
 export function rankQueueLine (place) {
   const ahead = Number(place?.ahead)
   if (!Number.isSafeInteger(ahead) || ahead < 0) return null
-  const where = ahead === 0 ? 'Your episode is next in line at Shiru\'s search service.' : `${ahead} ${ahead === 1 ? 'episode is' : 'episodes are'} ahead of yours at Shiru's search service.`
+  const where = ahead === 0 ? 'Your episode is next in line at Shiro\'s search service.' : `${ahead} ${ahead === 1 ? 'episode is' : 'episodes are'} ahead of yours at Shiro's search service.`
   const seconds = Number(place?.waitSeconds)
   if (!Number.isFinite(seconds) || seconds <= 0) return where
   const minutes = Math.round(seconds / 60)

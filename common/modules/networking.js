@@ -78,7 +78,7 @@ window.fetch = async (...args) => {
   let [url, options = {}] = args
 
   // Do not intercept local/LAN/Tailscale/wasm/blob fetches, only public internet URLs.
-  // LAN/Tailscale peers (like a paired Shiru PC) must remain reachable even when internet
+  // LAN/Tailscale peers (like a paired Shiro PC) must remain reachable even when internet
   // pings fail (or Android backgrounded Doze briefly marked the app offline), and an offline
   // LAN peer must never trip global internet outage detection.
   const urlString = typeof url === 'string' ? url : url?.url ?? ''
@@ -226,13 +226,13 @@ export const isAnilistDown = newOutageChecker({
     if (hasAniListSession()) {
       return {
         title: 'AniList is not answering',
-        description: 'Shiru keeps trying.',
+        description: 'Shiro keeps trying.',
         duration: 45_000
       }
     }
     return {
       title: 'AniList Unavailable',
-      description: 'Public AniList access is limited. Sign in with AniList to keep loading shows; until then Shiru shows only what it already loaded.',
+      description: 'Public AniList access is limited. Sign in with AniList to keep loading shows; until then Shiro shows only what it already loaded.',
       duration: 60_000,
       class: 'toast-stacked',
       action: {

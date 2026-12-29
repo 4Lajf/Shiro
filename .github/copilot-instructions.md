@@ -1,4 +1,4 @@
-# Shiru Repository Instructions
+# Shiro Repository Instructions
 
 - Read `CLAUDE.md` for standing working rules and task routing, and `AGENTS.md` for UI verification and finalized-feature E2E tiers (`R20`).
 - **Before creating or editing any UI (`common/**/*.svelte` or CSS):** read `docs/03 - Design System/Design Canvas.md`.

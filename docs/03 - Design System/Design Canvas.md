@@ -5,9 +5,9 @@ status: active
 updated: "2026-12-29"
 ---
 
-> [[Shiru Wiki]] › **Design System** › Design Canvas
+> [[Shiro Wiki]] › **Design System** › Design Canvas
 
-# Shiru Shared Design Canvas
+# Shiro Shared Design Canvas
 
 **Read before creating or editing any `.svelte` component, modal, menu, overlay, or stylesheet under `common/`.**
 
@@ -49,7 +49,7 @@ Automated enforcement: `scripts/design-canvas-selftest.mjs`, `scripts/android-gu
 | `var(--hairline-subtle)` / `var(--hairline-control)` / `var(--hairline-focus)` | `0.08` / `0.14` / `0.38` white hairlines | theme-derived |
 | `var(--ink-strong)` / `var(--ink-control)` / `var(--ink-body)` / `var(--ink-muted)` / `var(--ink-placeholder)` | `100%` / `90%` / `80%` / `60%` / `42%` white ink ladder (placeholder/disabled only for `42%`) | theme-derived |
 | `var(--ink-on-light)` / `var(--danger-ink)` | `#0e1015` ink on white CTAs / `hsl(352,90%,76%)` destructive text | theme-derived |
-| `var(--cta-bg)` / `var(--cta-bg-hover)` / `var(--cta-ink)` | Primary CTA fill, hover fill, and ink (routes `.ui-btn-primary`; white CTA in Shiru, shared token contract with `lycoris-cafe-v2`) | `var(--ink-strong)` / `86%` white / `#0e1015` |
+| `var(--cta-bg)` / `var(--cta-bg-hover)` / `var(--cta-ink)` | Primary CTA fill, hover fill, and ink (routes `.ui-btn-primary`; white CTA in Shiro, shared token contract with `lycoris-cafe-v2`) | `var(--ink-strong)` / `86%` white / `#0e1015` |
 | `var(--nav-inactive-color)` | Inactive sidebar/rail icon & label ink (~7:1 contrast) | `var(--dm-muted-text-color)` |
 | `var(--overlay-border)` / `var(--overlay-radius)` / `var(--overlay-shadow)` | Modal & sheet frame hairline, radius (`0.75rem`), and elevation shadow | theme-derived |
 | `var(--sheet-radius-top)` / `var(--sheet-handle-bg)` / `var(--touch-target)` | Phone sheet top radius (`14px`), drag handle tint, and `44px` invisible hit-area floor | theme-derived |
@@ -120,5 +120,5 @@ node --experimental-default-type=module scripts/ui-parity-check.mjs --optional
 
 ---
 
-| ← [[Release Ranking & Playback]] | [[Shiru Wiki\|Wiki Index]] | [[Daytona & Foundation Tooling]] → |
+| ← [[Release Ranking & Playback]] | [[Shiro Wiki\|Wiki Index]] | [[Daytona & Foundation Tooling]] → |
 | :--- | :---: | ---: |

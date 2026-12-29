@@ -6,9 +6,9 @@
  * and/or Android TV connected via USB or Wireless ADB (`adb devices`).
  *
  * Usage:
- *   pnpm test:hardware                        # Test all currently connected ADB devices (installed watch.shiru.dev)
+ *   pnpm test:hardware                        # Test all currently connected ADB devices (installed watch.shiro.dev)
  *   pnpm test:hardware --build --install      # Rebuild production-bundled APK, install to each device, then verify
- *   pnpm test:hardware --pkg watch.shiru      # Verify signed release package instead of debug watch.shiru.dev
+ *   pnpm test:hardware --pkg watch.shiro      # Verify signed release package instead of debug watch.shiro.dev
  *   pnpm test:hardware --serial 192.168.1.17:5555
  *
  * Checks per physical device:
@@ -40,7 +40,7 @@ if (has('--help') || has('-h')) {
   console.log(`Usage: node scripts/hardware-release-smoke.mjs [options]
   --build             Rebuild production-bundled debug APK before testing
   --install           Install built APK onto each target device (auto-frees space via uninstall -k on low-storage TVs)
-  --pkg <id>          Android package ID (default: watch.shiru.dev)
+  --pkg <id>          Android package ID (default: watch.shiro.dev)
   --serial <id>       Test only one ADB serial (default: all online devices)`)
   process.exit(0)
 }
@@ -55,7 +55,7 @@ function resolveAdb () {
 }
 
 const ADB = resolveAdb()
-const PKG = val('--pkg', 'watch.shiru.dev')
+const PKG = val('--pkg', 'watch.shiro.dev')
 const APK_PATH = join(REPO_ROOT, 'capacitor', 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk')
 const SHOTS_ROOT = join(REPO_ROOT, '.local', 'hardware-smoke')
 
@@ -362,7 +362,7 @@ async function verifyDevice ({ serial, model }) {
 
     await navigate('Home')
     const logs = adb(serial, 'logcat', '-d')
-    const fatal = logs.split('\n').filter((l) => /ANR in watch\.shiru|FATAL EXCEPTION/i.test(l))
+    const fatal = logs.split('\n').filter((l) => /ANR in watch\.shiro|FATAL EXCEPTION/i.test(l))
     assert.equal(fatal.length, 0, `[${model}] ANR/Fatal in logcat: ${fatal.slice(0, 3).join('\n')}`)
     assert.equal(exceptions.length, 0, `[${model}] Uncaught JS exceptions: ${exceptions.join('; ')}`)
     console.log(`  PASS ${model} (${serial}): 0 ANRs, 0 JS exceptions, screenshots -> ${shotDir}`)

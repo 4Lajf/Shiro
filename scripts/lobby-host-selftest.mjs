@@ -179,7 +179,7 @@ await ok('whoever creates a lobby is its host; its code carries the creator\'s k
   assert.equal(host.client.isHost, true)
   assert.equal(host.client.code.length, 48)
   assert.equal(creatorOf(host.client.code), host.client.memberId)
-  assert.equal(host.client.inviteLink, `shiru://w2g/${host.client.code}`)
+  assert.equal(host.client.inviteLink, `shiro://w2g/${host.client.code}`)
   assert.equal(viewer.client.isHost, false)
   assert.equal(viewer.client.hostId, null, 'not known before anyone is reached')
   connect(host, viewer)
@@ -871,7 +871,7 @@ await ok('every member asks each connection "are you there" at the beat and answ
   host.client.destroy(); viewer.client.destroy()
 })
 
-// ---------- what three real copies of the app showed (Shiru UI's look of 2026-11-12; coordinator 18:07) ----------
+// ---------- what three real copies of the app showed (Shiro UI's look of 2026-11-12; coordinator 18:07) ----------
 await ok('a member that has just joined is told of no host change from before it joined, and its trust question names the host as the list does', async () => {
   reset()
   const creator = await member(undefined, { id: 'user-creator', name: 'Smoke' })

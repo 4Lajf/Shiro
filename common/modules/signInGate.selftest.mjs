@@ -1,5 +1,5 @@
 // A sign-in answer is taken only while a sign-in the viewer started in the app is waiting (security audit 2026-11-11, second
-// pass, row 34: a shiru://alauth/ link on a web page signed the viewer into the account it named).
+// pass, row 34: a shiro://alauth/ link on a web page signed the viewer into the account it named).
 // Run: node --experimental-default-type=module common/modules/signInGate.selftest.mjs
 import assert from 'node:assert/strict'
 import { makeSignInGate, SIGN_IN_WAIT_MS } from './signInGate.js'

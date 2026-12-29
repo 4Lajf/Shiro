@@ -46,7 +46,7 @@ const x = globalThis.__x = {
     deleteEntry: async (_cache, key) => { delete store[key] }
   },
   settings: {
-    // Shiru's own source switched off: installed extensions load only then (owner R26; sourceConflict.js `mayLoadExtension`).
+    // Shiro's own source switched off: installed extensions load only then (owner R26; sourceConflict.js `mayLoadExtension`).
     value: { extensionsNew: { shiru: { enabled: false } } },
     subscribe (fn) { fn(this.value); return () => {} },
     update (fn) { this.value = fn(this.value) }
@@ -90,8 +90,8 @@ globalThis.fetch = async (url) => {
 
 const { extensionManager } = await import('../common/modules/extensions/manager.js')
 // The manager keeps the switches in step with the stored extensions as it starts: the built-in source's switch is no installed
-// extension and stays (deleting it turned Shiru's own search back on for a viewer who had turned it off).
-assert.deepEqual(x.settings.value.extensionsNew.shiru, { enabled: false }, 'Shiru\'s own search stays off')
+// extension and stays (deleting it turned Shiro's own search back on for a viewer who had turned it off).
+assert.deepEqual(x.settings.value.extensionsNew.shiru, { enabled: false }, 'Shiro\'s own search stays off')
 const { codeFingerprint, createExtensionPins, remoteLoads, remoteLoadsSentence, asksAboutLoads, BUILDS_NOTE, CLOSING: CLOSING_SENTENCE } = await import('../common/modules/extensions/extensionPins.js')
 
 let passed = 0
@@ -235,7 +235,7 @@ await ok("the manager's own repair (a stored copy that is only a placeholder) do
 })
 
 const CLOSING = ' An extension can fetch anything from the network while it runs. Use it only if you trust where it comes from.'
-const LEAD = "Shiru read this extension's code. "
+const LEAD = "Shiro read this extension's code. "
 
 await ok('the reading of an extension\'s code: where it loads more code from, loads it works out as it runs, and ways it can build code', () => {
   const none = { count: 0, hosts: [], unnamed: 0, builds: 0 }
@@ -400,7 +400,7 @@ await ok('what is asked and what is only noted: loads from another place are ask
   assert.deepEqual(notes, [['k1', true]])
   assert.equal(await pins.checkedCode('k1', { name: 'Bundled' }, builder, {}), builder, 'the next start: the same')
   assert.deepEqual(put, [])
-  assert.equal(BUILDS_NOTE, 'Shiru read its code: it can build more code while it runs.')
+  assert.equal(BUILDS_NOTE, 'Shiro read its code: it can build more code while it runs.')
   // Plain code: noted as not building (a line from an older version goes away).
   await pins.checkedCode('k2', { name: 'Plain' }, 'export default class { v = 1 }', {})
   assert.deepEqual(notes.at(-1), ['k2', false])
@@ -409,7 +409,7 @@ await ok('what is asked and what is only noted: loads from another place are ask
   assert.equal(await pins.checkedCode('k3', { name: 'Loader' }, both, {}), null, 'it does not run before the answer')
   assert.equal(put.length, 1)
   assert.equal(put[0].title, 'Loader loads more code')
-  assert.equal(put[0].description, `Shiru read this extension's code. It loads more code from cdn.example every time it runs. ${CLOSING_SENTENCE}`)
+  assert.equal(put[0].description, `Shiro read this extension's code. It loads more code from cdn.example every time it runs. ${CLOSING_SENTENCE}`)
   assert.ok(!notes.some(([key]) => key === 'k3'))
   // Every question ends on what an extension can do: changed code in which nothing was found, and an update.
   assert.equal(await pins.checkedCode('k2', { name: 'Plain' }, 'export default class { v = 2 }', {}), null)

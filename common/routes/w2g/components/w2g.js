@@ -8,7 +8,7 @@ import Debug from 'debug'
 const debug = Debug('ui:w2g')
 
 /**
- * Shiru desktop & Android Watch Together lobby client.
+ * Shiro desktop & Android Watch Together lobby client.
  * Thin adapter over the shared runtime-agnostic `W2GCoreClient` (protocol v3).
  */
 export class W2GClient extends W2GCoreClient {
@@ -17,7 +17,7 @@ export class W2GClient extends W2GCoreClient {
     super(code, {
       getUser: () => Helper.getUser(),
       generateHex: generateRandomHexCode,
-      inviteBaseUrl: 'shiru://w2g/',
+      inviteBaseUrl: 'shiro://w2g/',
       onAddMagnet: (magnet) => addEphemeralW2G(magnet),
       showLinkQuestion,
       notify: (line, opts) => toast.message(line, opts),

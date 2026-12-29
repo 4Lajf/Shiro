@@ -15,7 +15,7 @@ import Debug from 'debug'
 const debug = Debug('ui:myanimelist')
 const trace = Debug('net:myanimelist')
 
-export const clientID = atob('YmI3ZGNlMzg4MWQ4MDNlNjU2YzQ1YWEzOWJkYTljY2M=') // app type MUST be set to other, do not generate a seed.
+export const clientID = atob('NzlmYzkzYWU3MTZjNjBmZjc1ZDczNDRkMTUwZTE4Mzk=') // app type MUST be set to other, do not generate a seed.
 
 const queryFields =  [
   'synopsis',

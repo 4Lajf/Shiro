@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { homeRowTitle } from './homeRowTitles.js'
 
 // The name releaseFeed.js stores the server feed row under (RELEASE_FEED_TITLE).
-const RELEASE_FEED_TITLE = 'New on Shiru'
+const RELEASE_FEED_TITLE = 'New on Shiro'
 
 assert.equal(homeRowTitle(RELEASE_FEED_TITLE), 'Newly uploaded episodes', 'the server feed row')
 assert.equal(homeRowTitle('Subbed Releases'), 'New subtitled episodes')

@@ -1,6 +1,6 @@
 /**
  * Runtime in-app Anime Notes coordinator built on top of `animeNotesCore.js`.
- * Keeps Shiru's short in-app show notes strictly separate from AniList `notes`,
+ * Keeps Shiro's short in-app show notes strictly separate from AniList `notes`,
  * MyAnimeList `comments`, and LocalList list-entry `notes`, with instant local persistence
  * and live UI reactivity across Home, Schedule, Library, Details, and ShowContextMenu.
  */
@@ -123,7 +123,7 @@ export function localNoteIds () {
 }
 
 /**
- * Gather all distinct in-app note labels saved in Shiru (never mixing AniList/MAL list notes).
+ * Gather all distinct in-app note labels saved in Shiro (never mixing AniList/MAL list notes).
  * @param {any[]} [extraEntries]
  * @param {{ limit?: number }} [opts]
  */
@@ -166,7 +166,7 @@ export function applyRemoteLocalNotes (incoming) {
 }
 
 /**
- * Save (or clear with `''`) a show's in-app note locally in Shiru.
+ * Save (or clear with `''`) a show's in-app note locally in Shiro.
  * Never alters AniList/MAL/LocalList list-entry notes or list status.
  * @param {any} media
  * @param {string} nextNoteText

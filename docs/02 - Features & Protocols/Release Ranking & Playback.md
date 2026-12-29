@@ -5,7 +5,7 @@ status: active
 updated: "2026-12-19"
 ---
 
-> [[Shiru Wiki]] › **Features & Protocols** › Release Ranking & Playback
+> [[Shiro Wiki]] › **Features & Protocols** › Release Ranking & Playback
 
 # Release Ranking, AutoGrab & Playback Pipeline
 
@@ -14,7 +14,7 @@ updated: "2026-12-19"
 
 ## End-to-End Architecture
 
-Shiru decouples **discovery** (opt-in extensions, local library files, or paired remote/NAS servers) from **ranking** (100% client-side pure JS) and **playback** (`libmpv` on Windows, `mpv-android` on Android Phone & TV).
+Shiro decouples **discovery** (opt-in extensions, local library files, or paired remote/NAS servers) from **ranking** (100% client-side pure JS) and **playback** (`libmpv` on Windows, `mpv-android` on Android Phone & TV).
 
 ```mermaid
 flowchart LR
@@ -33,9 +33,9 @@ flowchart LR
 - **Usenet (`electron/src/main/seasonal/`):** Desktop-only (`R11`) NNTP fetch (`nntp.js`, `usenetFetch.js`) and `PAR2` repair (`par2.js`).
 - **Native playback:**
   - **Windows Desktop:** Vendored zero-copy `vendor/electron-libmpv` (`sharedTexture`) controlled via `electron/src/main/mpv/controller.js`, with Anime4K, Quick Actions (`KeyQ`), A-B Loop (`KeyL`), Clip & GIF Recorder (`KeyR`), Desktop PiP, and Discord RPC.
-  - **Android Phone & TV:** Native `MpvPlayer.kt` (`capacitor/android/app/src/main/java/watch/shiru/plugin/MpvPlayer.kt`) with `mediacodec-copy` on Phone, `hwdec=no` + `vd-lavc-threads=4` stability on MiTV, frames drawn straight to the screen on 32-bit TVs (`drawsStraightToScreen()`: any intermediate GPU texture freezes the whole app there; 10-bit is converted to 8-bit, no picture filters or HDR tone mapping, and the UI does not offer them), native Android PiP, offline `ShiruOffline/` playback, and multi-source subtitle search (`common/modules/player/subtitleSearch.js`).
+  - **Android Phone & TV:** Native `MpvPlayer.kt` (`capacitor/android/app/src/main/java/watch/shiro/plugin/MpvPlayer.kt`) with `mediacodec-copy` on Phone, `hwdec=no` + `vd-lavc-threads=4` stability on MiTV, frames drawn straight to the screen on 32-bit TVs (`drawsStraightToScreen()`: any intermediate GPU texture freezes the whole app there; 10-bit is converted to 8-bit, no picture filters or HDR tone mapping, and the UI does not offer them), native Android PiP, offline `ShiruOffline/` playback, and multi-source subtitle search (`common/modules/player/subtitleSearch.js`).
 
 ---
 
-| ← [[Extension Release List Protocol]] | [[Shiru Wiki\|Wiki Index]] | [[Design Canvas]] → |
+| ← [[Extension Release List Protocol]] | [[Shiro Wiki\|Wiki Index]] | [[Design Canvas]] → |
 | :--- | :---: | ---: |

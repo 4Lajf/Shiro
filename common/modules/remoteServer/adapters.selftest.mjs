@@ -1,6 +1,6 @@
 /**
  * Selftest for `common/modules/remoteServer/adapters.js`:
- * - Auto-detection of Shiru PC, Jellyfin, Emby, Plex, WebDAV, and HTTP Directory servers
+ * - Auto-detection of Shiro PC, Jellyfin, Emby, Plex, WebDAV, and HTTP Directory servers
  * - Jellyfin/Emby sign-in, ProviderIds AniList mapping, title fallback, and external subtitle URLs
  * - Plex library sections, Guid AniList mapping, direct Part streaming, and external subtitles
  * - WebDAV XML 207 Multi-Status parsing, bounded recursive crawl, Basic Auth, and sibling subtitles

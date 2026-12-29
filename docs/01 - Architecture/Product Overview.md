@@ -5,12 +5,12 @@ status: active
 updated: "2026-12-19"
 ---
 
-> [[Shiru Wiki]] › **Architecture** › Product Overview
+> [[Shiro Wiki]] › **Architecture** › Product Overview
 
-# What Shiru Is
+# What Shiro Is
 
 > Local-first anime player across Windows (Electron + `libmpv`), Android Phone, and Android TV (`mpv-android`).
-> **Visual Map:** [[Shiru Architecture.canvas]] · **Normative Rules:** [[Active Owner Rules]] · **UI Spec:** [[Design Canvas]]
+> **Visual Map:** [[Shiro Architecture.canvas]] · **Normative Rules:** [[Active Owner Rules]] · **UI Spec:** [[Design Canvas]]
 
 ## Core Promise
 
@@ -28,5 +28,5 @@ updated: "2026-12-19"
 
 ---
 
-| ← [[Shiru Wiki]] | [[Shiru Wiki\|Wiki Index]] | [[Repository & Code Seams]] → |
+| ← [[Shiro Wiki]] | [[Shiro Wiki\|Wiki Index]] | [[Repository & Code Seams]] → |
 | :--- | :---: | ---: |

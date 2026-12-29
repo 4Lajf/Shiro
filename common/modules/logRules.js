@@ -58,7 +58,7 @@ export const RULES = [
     example: `got def50${'a1b2c3'.repeat(11)}`,
     key: 'a1b2c3'
   },
-  // Shiru remote host / companion bearer tokens and derived WoL relay tokens.
+  // Shiro remote host / companion bearer tokens and derived WoL relay tokens.
   // without a capital or digit it is a name, like shiru-anime-extensions
   {
     name: 'token of the PC host',

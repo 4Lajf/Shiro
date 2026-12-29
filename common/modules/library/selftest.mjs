@@ -668,12 +668,12 @@ ok('scan memory: after a scan the new no-match files are added, matched and dele
 {
   const { deletedDescription, notAgainLine } = await import('./deletedWords.js')
   assert.equal(notAgainLine(0), '')
-  assert.equal(notAgainLine(1), 'Shiru will not download this episode again by itself. Download it yourself if you want it back.')
-  assert.equal(notAgainLine(3), 'Shiru will not download these episodes again by itself. Download them yourself if you want them back.')
-  assert.equal(deletedDescription({ label: 'episode 3', episodes: 1 }), 'Episode 3. Shiru will not download this episode again by itself. Download it yourself if you want it back.')
+  assert.equal(notAgainLine(1), 'Shiro will not download this episode again by itself. Download it yourself if you want it back.')
+  assert.equal(notAgainLine(3), 'Shiro will not download these episodes again by itself. Download them yourself if you want them back.')
+  assert.equal(deletedDescription({ label: 'episode 3', episodes: 1 }), 'Episode 3. Shiro will not download this episode again by itself. Download it yourself if you want it back.')
   assert.equal(deletedDescription({ label: 'episode 3', episodes: 0 }), 'episode 3', 'nothing marked: as before')
   assert.equal(deletedDescription({ files: 2, episodes: 0 }), '2 files')
-  assert.equal(deletedDescription({ files: 1, episodes: 2 }), '1 file. Shiru will not download these episodes again by itself. Download them yourself if you want them back.')
+  assert.equal(deletedDescription({ files: 1, episodes: 2 }), '1 file. Shiro will not download these episodes again by itself. Download them yourself if you want them back.')
   assert.equal(deletedDescription({}), undefined)
   passed++
 }

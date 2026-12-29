@@ -53,9 +53,9 @@ body:
       label: Checklist
       description: Let's make sure this report is valid.
       options:
-        - label: I am using the latest build or [release](https://github.com/4Lajf/Shiru/releases) of this fork.
+        - label: I am using the latest build or [release](https://github.com/4Lajf/Shiro/releases) of this fork.
           required: false
-        - label: I have checked the [Shiru Wiki](https://github.com/4Lajf/Shiru/blob/master/docs/00%20-%20Start/Shiru%20Wiki.md) and the [issue tracker](https://github.com/4Lajf/Shiru/issues) and did not find an answer.
+        - label: I have checked the [Shiro Wiki](https://github.com/4Lajf/Shiro/blob/master/docs/00%20-%20Start/Shiro%20Wiki.md) and the [issue tracker](https://github.com/4Lajf/Shiro/issues) and did not find an answer.
           required: true
         - label: I ticked all of these boxes without actually reading them.
           required: false

@@ -1,4 +1,4 @@
-package watch.shiru;
+package watch.shiro;
 
 import android.view.InputDevice;
 import android.view.KeyCharacterMap;

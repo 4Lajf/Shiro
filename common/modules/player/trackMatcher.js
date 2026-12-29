@@ -1,6 +1,6 @@
 import { matchPhrase, capitalize } from '@/modules/util.js'
 
-// Maps ISO 639-1 / 639-2/T / 639-2/B codes to Shiru's canonical Settings language values.
+// Maps ISO 639-1 / 639-2/T / 639-2/B codes to Shiro's canonical Settings language values.
 const LANG_ALIASES = Object.freeze({
   en: 'eng',
   eng: 'eng',
@@ -90,7 +90,7 @@ const LANG_ALIASES = Object.freeze({
 const SIGNS_ONLY_RX = /\b(signs?(?:\s*[&/+]\s*songs?)?|songs?\s*only|forced|op\s*\/?\s*ed)\b/i
 
 /**
- * Normalize a language tag (e.g. `en-US`, `ja`, `deu`, `eng`) to Shiru's canonical 3-letter code.
+ * Normalize a language tag (e.g. `en-US`, `ja`, `deu`, `eng`) to Shiro's canonical 3-letter code.
  * @param {string | null | undefined} raw
  * @returns {string}
  */
@@ -147,7 +147,7 @@ export function normalizeMpvTrackList (rawList) {
 }
 
 /**
- * Normalize raw `mpv` `chapter-list` (`[{ title, time }]` in seconds) into Shiru `Chapters` ms intervals.
+ * Normalize raw `mpv` `chapter-list` (`[{ title, time }]` in seconds) into Shiro `Chapters` ms intervals.
  * @param {Array<{ title?: string, time?: number }> | null | undefined} rawChapters
  * @param {number} [durationSec]
  * @returns {Array<{ start: number, end: number, text: string }>}
@@ -216,7 +216,7 @@ export function pickPreferredAudioTrack (audioTracks, preferredLang, lastAudio =
 }
 
 /**
- * Format a subtitle track key compatible with Shiru's `lastSubtitle` per-show history cache.
+ * Format a subtitle track key compatible with Shiro's `lastSubtitle` per-show history cache.
  * @param {any} track
  * @param {Array<any>} allSubTracks
  * @returns {string}

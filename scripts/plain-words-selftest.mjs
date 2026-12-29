@@ -48,9 +48,9 @@ for (const text of ownErrors) {
 }
 // The safety notices are worded in the server's file (torrentSafety.js): the viewer reads them in the app's words, names kept.
 for (const [text, shown] of [
-  [formatDangerousFilesMessage(['setup.exe']), 'Blocked an unsafe download: it contains setup.exe. Shiru never downloads programs or scripts.'],
+  [formatDangerousFilesMessage(['setup.exe']), 'Blocked an unsafe download: it contains setup.exe. Shiro never downloads programs or scripts.'],
   [formatDangerousFilesMessage([]), 'Blocked an unsafe download: it contains dangerous files.'],
-  [formatSkippedDangerousFilesMessage(['run.bat']), 'Skipped unsafe files: run.bat. Shiru never downloads programs or scripts.']
+  [formatSkippedDangerousFilesMessage(['run.bat']), 'Skipped unsafe files: run.bat. Shiro never downloads programs or scripts.']
 ]) {
   for (const type of ['error', 'warn', 'info']) assert.deepEqual(plainTorrentNotice(type, text), { title: 'Downloads', description: shown }, text)
 }
@@ -67,12 +67,12 @@ for (const line of Object.values(RANK_OUTAGE_MESSAGES)) {
   // What went wrong before: the same text as a plain string is taken for raw text and replaced.
   assert.notEqual(plainShownError(line), line)
 }
-assert.deepEqual(ownLines('Shiru could not connect to the search service. Check your internet connection and try again.'), ['Shiru could not connect to the search service.', 'Check your internet connection and try again.'])
+assert.deepEqual(ownLines('Shiro could not connect to the search service. Check your internet connection and try again.'), ['Shiro could not connect to the search service.', 'Check your internet connection and try again.'])
 // The owner's own words for the three outages (2026-11-11): "the search service", never "the release list".
-assert.deepEqual([RANK_OUTAGE_MESSAGES.refused, RANK_OUTAGE_MESSAGES.busy, RANK_OUTAGE_MESSAGES.unreachable], ['Shiru cannot look for episodes right now because the search service is unavailable. Try again later.', "Shiru's search service is busy right now. Try again in a moment.", 'Shiru could not connect to the search service. Check your internet connection and try again.'])
+assert.deepEqual([RANK_OUTAGE_MESSAGES.refused, RANK_OUTAGE_MESSAGES.busy, RANK_OUTAGE_MESSAGES.unreachable], ['Shiro cannot look for episodes right now because the search service is unavailable. Try again later.', "Shiro's search service is busy right now. Try again in a moment.", 'Shiro could not connect to the search service. Check your internet connection and try again.'])
 // The fourth line is not an outage: the server is still making the list after every ask (2026-11-12).
 assert.deepEqual(Object.keys(RANK_OUTAGE_MESSAGES), ['refused', 'busy', 'unreachable', 'looking'])
-assert.equal(RANK_OUTAGE_MESSAGES.looking, 'Shiru is still looking for downloads of this episode. Try again in a moment.')
+assert.equal(RANK_OUTAGE_MESSAGES.looking, 'Shiro is still looking for downloads of this episode. Try again in a moment.')
 assert.deepEqual(ownLines(null), [])
 // A library's own error text never reaches the viewer as it is.
 assert.deepEqual(plainTorrentNotice('error', 'Error: ECONNRESET at TCP.onStreamRead'), { title: 'Downloads', description: 'A download ran into a problem. Open Downloads in the Library to see which one.' })
@@ -86,10 +86,10 @@ for (const raw of ['SABnzbd HTTP 401', 'SABnzbd HTTP 503', 'NZBGet HTTP 500', 'S
   assert.ok(line && !TECHNICAL.test(line) && !/nzb|sabnzbd|nzbget|url/i.test(line), `usenet "${raw}" -> "${line}"`)
 }
 // The app's own stop at a Usenet site's daily allowance is not the viewer's Usenet app refusing (half-built audit HB10).
-for (const raw of ['amenzb daily NZB download limit reached; Shiru waits for 00:00 UTC', 'amenzb daily API request limit reached; Shiru waits for 00:00 UTC']) {
+for (const raw of ['amenzb daily NZB download limit reached; Shiro waits for 00:00 UTC', 'amenzb daily API request limit reached; Shiro waits for 00:00 UTC']) {
   assert.equal(plainUsenetError(raw), "Today's limit for that Usenet site is used up. Try again tomorrow, or choose another download.")
 }
-assert.notEqual(plainUsenetError('SABnzbd rejected NZB'), plainUsenetError('amenzb daily NZB download limit reached; Shiru waits for 00:00 UTC'))
+assert.notEqual(plainUsenetError('SABnzbd rejected NZB'), plainUsenetError('amenzb daily NZB download limit reached; Shiro waits for 00:00 UTC'))
 for (const raw of ['Could not reach syncplay.pl:8997. Check firewall or try another server.', 'Could not reach a:1 (ETIMEDOUT). Port may be blocked.',
   'Syncplay handshake timed out (TLS/Hello)', 'Host is required', 'Room is required', 'Connection closed', 'read ECONNRESET']) {
   const line = plainSyncplayError(raw)

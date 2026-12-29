@@ -1,4 +1,4 @@
-// Shiru's own check of an update (updateCheck.js): an installer is taken only with a note signed by one of the app's keys
+// Shiro's own check of an update (updateCheck.js): an installer is taken only with a note signed by one of the app's keys
 // that names this version, this file, its size and its hash. With no key in the app the check is off and reads nothing.
 // Every key here is a throwaway made by this test; no real key is ever in a test.
 // Run: node --experimental-default-type=module electron/src/main/updateCheck.selftest.mjs
@@ -39,7 +39,7 @@ const stranger = throwawayKey()
 
 let n = 0
 /** An installer on disk and what a true note says of it. */
-function installer (name = 'win-Shiru-v6.5.0-installer.exe', bytes = Buffer.from('the installer ' + (++n))) {
+function installer (name = 'win-Shiro-v6.5.0-installer.exe', bytes = Buffer.from('the installer ' + (++n))) {
   const folder = mkdtempSync(path.join(root, 'pending-'))
   const file = path.join(folder, name)
   writeFileSync(file, bytes)
@@ -60,7 +60,7 @@ const keys = [everyday.publicText, spare.publicText]
 
 console.log('the note')
 await ok('a note is read back as written, and only in its exact form', () => {
-  const fields = { version: '6.5.0-beta.2', file: 'linux-Shiru-v6.5.0-beta.2.AppImage', size: 123456789, sha512: 'ab'.repeat(64) }
+  const fields = { version: '6.5.0-beta.2', file: 'linux-Shiro-v6.5.0-beta.2.AppImage', size: 123456789, sha512: 'ab'.repeat(64) }
   const text = everyday.note(fields)
   const read = parseNote(text)
   assert.deepEqual({ version: read.version, file: read.file, size: read.size, sha512: read.sha512 }, fields)
@@ -126,7 +126,7 @@ await ok('an installer with a true note passes, at download and again before the
   assert.equal(gate.active, true)
   assert.deepEqual(await gate.downloaded({ version: '6.5.0', downloadedFile: file }), { ok: true, checked: true })
   assert.deepEqual(await gate.beforeInstall(), { ok: true, checked: true })
-  assert.deepEqual(asked, ['https://github.com/4Lajf/Shiru/releases/download/v6.5.0/win-Shiru-v6.5.0-installer.exe.sig'])
+  assert.deepEqual(asked, ['https://github.com/4Lajf/Shiro/releases/download/v6.5.0/win-Shiro-v6.5.0-installer.exe.sig'])
   assert.deepEqual(removed, [])
   assert.ok(existsSync(file))
 })
@@ -179,8 +179,8 @@ await ok('an old signed installer offered as a new version: refused and deleted'
 })
 
 await ok('another file\'s note under this file\'s address: refused and deleted', async () => {
-  const other = installer('win-Shiru-v6.5.0-portable.exe')
-  const { file, name } = installer('win-Shiru-v6.5.0-installer.exe', Buffer.from('the same bytes'))
+  const other = installer('win-Shiro-v6.5.0-portable.exe')
+  const { file, name } = installer('win-Shiro-v6.5.0-installer.exe', Buffer.from('the same bytes'))
   writeFileSync(other.file, 'the same bytes')
   const otherFields = { ...other.fields, size: 14, sha512: createHash('sha512').update('the same bytes').digest('hex') }
   // Even with the very same bytes: the note names the portable file, and this is the installer.

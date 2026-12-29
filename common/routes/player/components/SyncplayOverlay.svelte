@@ -1108,7 +1108,7 @@
     color: var(--tertiary-color-very-light);
   }
 
-  /* --- Docked right-hand Syncplay room panel (aligned with Shiru's surface & hairline tokens) --- */
+  /* --- Docked right-hand Syncplay room panel (aligned with Shiro's surface & hairline tokens) --- */
   .sp-panel {
     width: 35rem;
     max-width: 42vw;

@@ -39,7 +39,7 @@ export function isHttpTorrentMetadataUrl (value) {
  * is contradictory evidence, not permission to guess a different swarm from a URL.
  *
  * This is intentionally hexadecimal-v1 only.  The direct metadata and worker guards bind
- * Shiru's AutoGrab path to the SHA-1 `info` dictionary, so base32 and v2-only magnets stay
+ * Shiro's AutoGrab path to the SHA-1 `info` dictionary, so base32 and v2-only magnets stay
  * unproven rather than being coerced through a lossy conversion.
  *
  * @param {import('./types.js').NyaaItem | any} item

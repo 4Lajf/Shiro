@@ -80,7 +80,7 @@ export function getExtensionSetupSpec (extension) {
 }
 
 /**
- * Determine whether Shiru should automatically open setup for an extension.
+ * Determine whether Shiro should automatically open setup for an extension.
  *
  * - Never opens for extensions without a `setup` block or when disabled.
  * - Extensions that declare a supported `localIndex` auto-download and wire their local index
@@ -112,7 +112,7 @@ export function shouldPromptExtensionSetup (extension, extensionState, options =
 }
 
 /**
- * True when `url` points to Shiru's own local loopback server (any port or the given port).
+ * True when `url` points to Shiro's own local loopback server (any port or the given port).
  * Used to avoid clobbering a user's manually configured remote server URL when turning off local index.
  *
  * @param {unknown} url
@@ -148,9 +148,9 @@ export function isExplicitExternalIndexUrl (url, remoteIndexUrl) {
 }
 
 /**
- * True when `url` is Shiru's auto-wired capability-scoped PC Remote Host index proxy URL
+ * True when `url` is Shiro's auto-wired capability-scoped PC Remote Host index proxy URL
  * (`http(s)://<pc-host>:<port>/remote/v1/index/<hex-token>`). Used on Android TV (where
- * embedded local index is off per R528) so Shiru can update or clear its managed proxy URL
+ * embedded local index is off per R528) so Shiro can update or clear its managed proxy URL
  * when the paired PC changes IP/Tailscale or goes offline, without ever touching a user's
  * manually entered custom external server URL.
  *
@@ -170,7 +170,7 @@ export function isManagedRemoteIndexUrl (url) {
 }
 
 /**
- * Return the `indexUrl`-like setting key for an extension that supports querying a Shiru
+ * Return the `indexUrl`-like setting key for an extension that supports querying a Shiro
  * search index server (either via `setup.localIndex.indexSetting` or an explicit `indexUrl`
  * entry in `extension.settings`, including older Release Matcher manifests like 1.2.69).
  *
@@ -187,7 +187,7 @@ export function getExtensionIndexSettingKey (extension) {
 
 /**
  * Strict SSRF-safe allowlist for extension worker fetches targeting a trusted local/LAN
- * Shiru search index (either the paired PC's `/remote/v1/index/<token>` proxy or a
+ * Shiro search index (either the paired PC's `/remote/v1/index/<token>` proxy or a
  * configured standalone `anime-release-index` server).
  *
  * Returns `true` ONLY when:
@@ -249,7 +249,7 @@ function isLoopbackHttpUrl (raw) {
 }
 
 /**
- * Map a non-loopback cleartext HTTP LAN/Tailscale index base URL (such as a paired Shiru PC
+ * Map a non-loopback cleartext HTTP LAN/Tailscale index base URL (such as a paired Shiro PC
  * `/remote/v1/index/<token>` proxy or LAN standalone `anime-release-index` server) onto the
  * virtual `http://shiru-remote-index.localhost` bridge origin when handing settings to an
  * extension worker. This satisfies extension URL validators that only allow HTTPS or

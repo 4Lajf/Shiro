@@ -5,7 +5,7 @@ import Debug from 'debug'
 const debug = Debug('ui:pip')
 
 /**
- * Picture-in-Picture controller for Shiru's unified `libmpv` player:
+ * Picture-in-Picture controller for Shiro's unified `libmpv` player:
  * - Desktop (Electron): captures the live `libmpv` `<canvas>` (which already includes libass subtitles
  *   and GPU debanding) via `canvas.captureStream(0)` + frame-synced `requestFrame()` into a hidden
  *   `<video>` passed to Chromium's `requestPictureInPicture()`.

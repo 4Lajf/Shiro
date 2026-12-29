@@ -62,7 +62,7 @@ export function createLanDiscoveryResponder (opts) {
           ok: true,
           protocol: 1,
           serverKind: info.serverKind || 'shiru-pc',
-          serverName: info.serverName || 'Shiru PC',
+          serverName: info.serverName || 'Shiro PC',
           port: info.port,
           url: info.url
         }), 'utf8')
@@ -123,7 +123,7 @@ export function probeLanDiscovery ({ port = DISCOVERY_PORT, timeoutMs = 1200, ta
         if (!data?.ok || !isPrivateLanOrLoopback(senderIp) || !Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return
         const safeUrl = `http://${senderIp}:${portNum}`
         found.set(safeUrl, {
-          serverName: String(data.serverName || 'Shiru PC').slice(0, 80),
+          serverName: String(data.serverName || 'Shiro PC').slice(0, 80),
           serverKind: String(data.serverKind || 'shiru-pc').slice(0, 40),
           port: portNum,
           url: safeUrl

@@ -128,7 +128,7 @@ export function markedNote (episodes = []) {
   const list = [...new Set(episodes.map(Number).filter((n) => Number.isFinite(n)))].sort((a, b) => a - b)
   if (!list.length) return ''
   const which = list.length === 1 ? `episode ${list[0]}` : `episodes ${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`
-  return `Marked as the wrong episode. Shiru will not take it for ${which} again.`
+  return `Marked as the wrong episode. Shiro will not take it for ${which} again.`
 }
 
 /**
@@ -140,7 +140,7 @@ export function reportedLine (outcome, { downloads = 1 } = {}) {
   const kept = downloads > 1 ? `The ${downloads} wrong ones are paused and stay in Downloads.` : 'The wrong one is paused and stays in Downloads.'
   if (outcome === 'taking') return `Getting another download. ${kept}`
   if (outcome === 'choose') return `Choose another download. ${kept}`
-  return `No other download yet. Shiru keeps looking. ${kept}`
+  return `No other download yet. Shiro keeps looking. ${kept}`
 }
 
 /** After the way back. @param {number} episode */

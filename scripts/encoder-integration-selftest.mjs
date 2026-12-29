@@ -35,7 +35,7 @@ try {
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
-    'Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Shiru Smoke Subtitle'
+    'Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Shiro Smoke Subtitle'
   ].join('\n'), 'utf8')
 
   const mkvWithSubs = path.join(tmp, 'with-subs.mkv')

@@ -1,5 +1,5 @@
 {
-  "name": "shiru",
+  "name": "shiro",
   "license": "GPL-3.0-or-later",
   "private": true,
   "packageManager": "pnpm@10.34.1+sha512.b58fbde6dca66a929538021581f648b4570b6ca19b18e7cbd7f2c07a7b24454155388dacdf08f2af3678e88a6d1fe04f9d609df24bf51735a060ea041b374ab7",
@@ -31,7 +31,7 @@
     "test:hardware": "node scripts/hardware-release-smoke.mjs",
     "test": "pnpm test:seasonal && pnpm test:catalog-reference && pnpm test:verified-selection && pnpm test:autograb-delivery && pnpm test:providers && pnpm test:modules && pnpm test:modules-2 && pnpm test:modules-3 && pnpm test:modules-4 && pnpm test:sync && pnpm test:e2e-offline"
   },
-  "homepage": "https://github.com/4Lajf/Shiru#readme",
+  "homepage": "https://github.com/4Lajf/Shiro#readme",
   "dependencies": {
     "copy-webpack-plugin": "^14.0.0",
     "cross-env": "^10.1.0",

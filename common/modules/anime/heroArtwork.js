@@ -1,5 +1,5 @@
 /**
- * Hero banner artwork (transparent show logo + 16:9 textless backdrop) for Shiru's Home hero.
+ * Hero banner artwork (transparent show logo + 16:9 textless backdrop) for Shiro's Home hero.
  *
  * Fallback chain:
  *   1. `https://artwork.anithing.moe/v2/images/tmdb?anilist_id=<id>` (first-party Cloudflare Worker: Fribb + TMDB `en`/`ja`/textless + seasonal title fallback)

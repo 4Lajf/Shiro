@@ -22,14 +22,14 @@ export default class Discord {
       state: 'Watching an episode',
       assets: {
         large_image: 'icon',
-        large_text: 'https://github.com/4Lajf/Shiru',
+        large_text: 'https://github.com/4Lajf/Shiro',
         small_image: 'sail',
-        small_text: 'Watching anime on Shiru'
+        small_text: 'Watching anime on Shiro'
       },
       buttons: [
         {
-          label: 'Download Shiru',
-          url: 'https://github.com/4Lajf/Shiru/releases/latest'
+          label: 'Download Shiro',
+          url: 'https://github.com/4Lajf/Shiro/releases/latest'
         }
       ],
       instance: true,
@@ -37,7 +37,7 @@ export default class Discord {
     }
   }
 
-  discord = new Client({ transport: { type: 'ipc' }, clientId: '1301772260780019742' })
+  discord = new Client({ transport: { type: 'ipc' }, clientId: '1587608412622164053' })
 
   /** @type {string} */
   enableRPC = 'disabled'

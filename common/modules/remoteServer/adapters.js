@@ -1,5 +1,5 @@
 /**
- * Multi-protocol NAS & Media Server adapters for Shiru.
+ * Multi-protocol NAS & Media Server adapters for Shiro.
  *
  * Lets anyone connect their existing home media server or NAS with zero extra server software:
  * - Jellyfin (`mode: 'jellyfin'`) — API key or username/password sign-in, ProviderIds + title matching, direct stream & external subs
@@ -16,7 +16,7 @@ import { normalizeServerUrl } from './protocol.js'
 const VIDEO_EXTS = new Set(['.mkv', '.mp4', '.webm', '.m4v', '.avi', '.mov', '.ts', '.m2ts', '.wmv', '.flv'])
 const SUB_EXTS = new Set(['.ass', '.ssa', '.srt', '.vtt'])
 
-const JELLYFIN_AUTH_HEADER = 'MediaBrowser Client="Shiru", Device="Shiru", DeviceId="shiru-media-client", Version="1.0.0"'
+const JELLYFIN_AUTH_HEADER = 'MediaBrowser Client="Shiro", Device="Shiro", DeviceId="shiro-media-client", Version="1.0.0"'
 const WEBDAV_PROPFIND_BODY = '<?xml version="1.0" encoding="utf-8"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getcontentlength/><D:getlastmodified/></D:prop></D:propfind>'
 
 /**
@@ -322,7 +322,7 @@ export async function detectServerProtocol (rawUrl, { requestFn = defaultRequest
   const base = normalizeServerUrl(rawUrl)
   if (!base) return { ok: false, error: 'Enter a valid http:// or https:// address first.' }
 
-  // 1. Shiru PC / anime-release-index (`/remote/v1/info`)
+  // 1. Shiro PC / anime-release-index (`/remote/v1/info`)
   try {
     const r = await requestFn(`${base}/remote/v1/info`, { method: 'GET', timeoutMs })
     if (r.ok && r.text) {
@@ -333,8 +333,8 @@ export async function detectServerProtocol (rawUrl, { requestFn = defaultRequest
           ok: true,
           mode,
           serverKind: json.serverKind || (mode === 'pc' ? 'shiru-pc' : 'anime-release-index'),
-          serverName: String(json.serverName || (mode === 'pc' ? 'Shiru PC' : 'Shiru Server')),
-          detail: mode === 'pc' ? 'Shiru PC companion server' : 'Shiru remote server'
+          serverName: String(json.serverName || (mode === 'pc' ? 'Shiro PC' : 'Shiro Server')),
+          detail: mode === 'pc' ? 'Shiro PC companion server' : 'Shiro remote server'
         }
       }
     }
@@ -536,7 +536,7 @@ export async function testJellyfin ({ baseUrl, mode = 'jellyfin', token = '', re
 }
 
 /**
- * Fetch episodes & movies from a Jellyfin or Emby server and map them to Shiru RemoteEpisode entries.
+ * Fetch episodes & movies from a Jellyfin or Emby server and map them to Shiro RemoteEpisode entries.
  *
  * @param {{
  *   baseUrl: string,
@@ -702,7 +702,7 @@ export async function testPlex ({ baseUrl, token = '', requestFn = defaultReques
 }
 
 /**
- * Fetch show episodes & movies from a Plex Media Server and map them to Shiru RemoteEpisode entries.
+ * Fetch show episodes & movies from a Plex Media Server and map them to Shiro RemoteEpisode entries.
  */
 export async function fetchPlexLibrary ({ baseUrl, token, requestFn = defaultRequestFn, resolveMedia = null } = {}) {
   const base = normalizeServerUrl(baseUrl)

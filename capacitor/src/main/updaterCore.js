@@ -94,7 +94,7 @@ export function selectLatestGithubRelease (releases = [], { channel = 'stable', 
 export const UPDATE_REFUSED = 'This update could not be checked and was not installed.'
 export const NOTE_LIMIT = 4096
 const NOTE_HEAD = 'shiru-update 1'
-const RELEASES = 'https://github.com/4Lajf/Shiru/releases/download'
+const RELEASES = 'https://github.com/4Lajf/Shiro/releases/download'
 
 export function noteLines ({ version, file, size, sha512 }) {
   return `${NOTE_HEAD}\nversion ${version}\nfile ${file}\nsize ${size}\nsha512 ${sha512}\n`

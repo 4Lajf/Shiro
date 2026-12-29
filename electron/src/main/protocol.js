@@ -10,7 +10,7 @@ import * as libraryFs from './libraryFs.js'
 const MAX_TORRENT_FILE_BYTES = 25 * 1024 * 1024
 
 function registerDefaultProtocols () {
-  // Never overwrite the OS shiru:// / magnet: handler from an isolated --user-data-dir / emulation / dev profile run
+  // Never overwrite the OS shiro:// / magnet: handler from an isolated --user-data-dir / emulation / dev profile run
   if (
     process.argv.some((arg) => typeof arg === 'string' && arg.startsWith('--user-data-dir='))
     || emulateMode
@@ -18,17 +18,17 @@ function registerDefaultProtocols () {
   ) return
   if (process.defaultApp) {
     if (process.argv.length >= 2) {
-      app.setAsDefaultProtocolClient('shiru', process.execPath, [path.resolve(process.argv[1])])
+      app.setAsDefaultProtocolClient('shiro', process.execPath, [path.resolve(process.argv[1])])
       app.setAsDefaultProtocolClient('magnet', process.execPath, [path.resolve(process.argv[1])])
     }
   } else {
-    app.setAsDefaultProtocolClient('shiru')
+    app.setAsDefaultProtocolClient('shiro')
     app.setAsDefaultProtocolClient('magnet')
   }
 }
 
 export default class Protocol {
-  // schema: shiru://key/value
+  // schema: shiro://key/value
   protocolMap = {
     alauth: token => this.sendToken(token),
     malauth: token => this.sendMalToken(token),
@@ -59,11 +59,11 @@ export default class Protocol {
     donate: () => shell.openExternal('https://github.com/sponsors/RockinChaos/'),
     // No `update` link: a link (any web page can carry one) must not make the app quit and install an update. Installing is started
     // from the app's own update window only (security audit 2026-11-11, second pass, row 22).
-    changelog: () => shell.openExternal('https://github.com/4Lajf/Shiru/releases/latest'),
+    changelog: () => shell.openExternal('https://github.com/4Lajf/Shiro/releases/latest'),
     show: () => ipcMain.emit('electron:showAndFocus')
   }
 
-  protocolRx = /^shiru:\/\/([a-z0-9]+)(?:\/(.*)|([?#].*))?$/i
+  protocolRx = /^shiro:\/\/([a-z0-9]+)(?:\/(.*)|([?#].*))?$/i
 
   /**
    * @param {import('electron').BrowserWindow} window
@@ -242,7 +242,7 @@ export default class Protocol {
       return
     }
 
-    // Handle shiru:// scheme
+    // Handle shiro:// scheme
     const match = text.match(this.protocolRx)
     if (match) {
       const key = match[1].toLowerCase()

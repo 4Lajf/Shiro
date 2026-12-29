@@ -1,4 +1,4 @@
-// The built-in Shiru source (shiruSource.js) and the index's rows AutoGrab's served path reads (client.js: the id file, then
+// The built-in Shiro source (shiruSource.js) and the index's rows AutoGrab's served path reads (client.js: the id file, then
 // `releaseIndexSearchRows(target, { primary: true })`): the release index's rows and nothing else (no fallback
 // search of the app's own), and the display helpers its rows feed.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/shiru-source-selftest.mjs
@@ -102,13 +102,13 @@ try {
     // 35 served stale rows still listed, where "Not found since" was false; no code or raw reason is ever shown (owner 2026-11-05).
     const day = lastSeenDay('2026-10-12T04:00:00Z')
     const why = (staleReason) => possiblyInaccurateWhy(STALE_REASON, [], { ...staleRow, staleReason })
-    assert.equal(why('still found, another copy was picked'), `Shiru chose this on ${day}. It is still listed, but Shiru's latest search chose another download.`)
-    assert.equal(why('still found, nothing was selected'), `Shiru chose this on ${day}. It is still listed, but Shiru's latest search chose nothing for this episode.`)
-    assert.equal(why('refused: no_seeders'), `Shiru chose this on ${day}. At the latest search nobody was sharing it.`)
-    assert.equal(why('refused: wrong_episode'), `Shiru chose this on ${day}. Shiru's latest search did not accept it.`)
-    assert.equal(why('tried, not delivered: enqueue_failed'), `Shiru chose this on ${day}. Shiru's latest search opened it and could not make sure it is this episode.`)
-    assert.equal(why('no longer found'), `Shiru chose this on ${day}. It was not found at the latest search.`)
-    assert.equal(why('not in the newest Shiru answer'), `Not found since ${day}`, 'an older reason keeps the older words')
+    assert.equal(why('still found, another copy was picked'), `Shiro chose this on ${day}. It is still listed, but Shiro's latest search chose another download.`)
+    assert.equal(why('still found, nothing was selected'), `Shiro chose this on ${day}. It is still listed, but Shiro's latest search chose nothing for this episode.`)
+    assert.equal(why('refused: no_seeders'), `Shiro chose this on ${day}. At the latest search nobody was sharing it.`)
+    assert.equal(why('refused: wrong_episode'), `Shiro chose this on ${day}. Shiro's latest search did not accept it.`)
+    assert.equal(why('tried, not delivered: enqueue_failed'), `Shiro chose this on ${day}. Shiro's latest search opened it and could not make sure it is this episode.`)
+    assert.equal(why('no longer found'), `Shiro chose this on ${day}. It was not found at the latest search.`)
+    assert.equal(why('not in the newest Shiro answer'), `Not found since ${day}`, 'an older reason keeps the older words')
     assert.equal(possiblyInaccurateWhy(STALE_REASON, [], { staleReason: 'refused: no_seeders' }), 'At the latest search nobody was sharing it.')
     for (const raw of ['refused: some_new_code', 'tried, not delivered: stage_timeout', 'something new']) assert.doesNotMatch(why(raw), /_|refused|tried, not|:/, raw)
   })
@@ -156,7 +156,7 @@ try {
     assert.deepEqual([king?.host, king?.nzb], ['nzbking', { indexer: 'nzbking', id: 'ab12' }], 'an NZBKing post is kept by identity like any served post')
   })
 
-  await ok('the server\'s "New on Shiru" row (an extra beside the user\'s RSS rows, scripts/rss-feeds-selftest.mjs): one card per episode, newest first', async () => {
+  await ok('the server\'s "New on Shiro" row (an extra beside the user\'s RSS rows, scripts/rss-feeds-selftest.mjs): one card per episode, newest first', async () => {
     const { createLeadStore, eventLead, feedEpisodes } = await import('../common/modules/seasonal/grab/releaseIndexEvents.js')
     let now = 1000
     const store = createLeadStore({ now: () => now })
@@ -184,14 +184,14 @@ try {
     const on = { releaseIndexUrl: 'https://index.test', extensionsNew: { shiru: { enabled: true }, 'ext/one': { enabled: false } } }
     const both = { releaseIndexUrl: 'https://index.test', extensionsNew: { shiru: { enabled: true }, 'ext/one': { enabled: true } } }
     const off = { releaseIndexUrl: 'https://index.test', extensionsNew: { shiru: { enabled: false }, 'ext/one': { enabled: true } } }
-    assert.equal(canEnableSource('ext/one', on).ok, false, 'an extension is refused while Shiru is on')
+    assert.equal(canEnableSource('ext/one', on).ok, false, 'an extension is refused while Shiro is on')
     assert.equal(canEnableSource('ext/one', on).blockedBy, 'shiru')
-    assert.equal(canEnableSource('shiru', off).ok, false, 'and Shiru is refused while an extension is on')
+    assert.equal(canEnableSource('shiru', off).ok, false, 'and Shiro is refused while an extension is on')
     assert.equal(canEnableSource('shiru', { extensionsNew: { shiru: { enabled: false } } }).ok, true)
     assert.equal(canEnableSource('ext/one', off).ok, true)
-    assert.deepEqual([installedExtensionsMayRun(on), installedExtensionsMayRun(both), installedExtensionsMayRun(off)], [false, false, true], 'a saved switch beside Shiru never runs')
+    assert.deepEqual([installedExtensionsMayRun(on), installedExtensionsMayRun(both), installedExtensionsMayRun(off)], [false, false, true], 'a saved switch beside Shiro never runs')
     assert.deepEqual(enabledInstalledExtensions(both), ['ext/one'])
-    // The modal with Shiru off: rows as they came, duplicates merged, no crown.
+    // The modal with Shiro off: rows as they came, duplicates merged, no crown.
     const rows = [{ title: '[B] Show - 05', hash: hex('b'), link: 'magnet:b', seeders: 1 }, { title: '[A] Show - 05', hash: hex('a'), link: 'magnet:a', seeders: 90 },
       { title: '[B] Show - 05', hash: hex('b'), link: 'magnet:b', seeders: 1 }]
     const list = extensionModalView(rows)

@@ -180,7 +180,7 @@ function createStandbyController (opts) {
     const meta = readJsonSafe(standbyPath) || {}
     const port = opts.portOverride !== undefined ? Number(opts.portOverride) : sanitizePort(cfg.port, 8789)
     const exposeMode = cfg.exposeMode === 'local' || cfg.exposeMode === 'tailscale' ? cfg.exposeMode : 'lan'
-    const serverName = String(cfg.serverName || os.hostname() || 'Shiru PC').trim().slice(0, 80)
+    const serverName = String(cfg.serverName || os.hostname() || 'Shiro PC').trim().slice(0, 80)
     const token = typeof cfg.token === 'string' ? cfg.token : ''
     const enabled = Boolean(cfg.enabled && cfg.standbyEnabled !== false && meta.enabled !== false && token)
     return { cfg, meta, port, exposeMode, serverName, token, enabled }
@@ -399,7 +399,7 @@ function createStandbyController (opts) {
         ok: false,
         appState: 'standby',
         serverName: st.serverName,
-        error: `${st.serverName} is online, but Shiru is closed.`
+        error: `${st.serverName} is online, but Shiro is closed.`
       })
       return
     }

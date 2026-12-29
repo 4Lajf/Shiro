@@ -165,7 +165,7 @@
   $: awayReason = $remoteServerState?.awayReason || ''
   $: showStandbyAction = configured && !netAccess?.away && standby
   $: showWakeAction = !showStandbyAction && configured && canWakeNow && !netAccess?.away && !away && ($remoteServerState?.status === 'error' || (checking && !$remoteEventsConnected))
-  $: statusText = connected ? 'Online' : (standby ? 'Shiru closed' : (checking ? 'Connecting' : (away ? 'Not on Wi-Fi' : 'Offline')))
+  $: statusText = connected ? 'Online' : (standby ? 'Shiro closed' : (checking ? 'Connecting' : (away ? 'Not on Wi-Fi' : 'Offline')))
   $: canDeleteRemote = Boolean($remoteServerState?.capabilities?.delete)
   $: canControlDownloads = Boolean($remoteServerState?.capabilities?.downloadControl)
   const canCacheOffline = isOfflineCacheSupported()
@@ -412,7 +412,7 @@
               <span class='remote-bar-summary' use:cutText>
                 {#if !connected}
                   {#if standby}
-                    Shiru closed{#if offlineSavedList.length} · {offlineSavedList.length} offline{/if}
+                    Shiro closed{#if offlineSavedList.length} · {offlineSavedList.length} offline{/if}
                   {:else if offlineSavedList.length}
                     {offlineSavedList.length} offline
                   {:else if away}
@@ -441,7 +441,7 @@
               on:click={handleStartShiru}
             >
               <Play size='1.35rem' fill='currentColor' />
-              <span>{startingApp ? 'Starting…' : 'Start Shiru'}</span>
+              <span>{startingApp ? 'Starting…' : 'Start Shiro'}</span>
             </button>
           {:else if showWakeAction}
             <button data-focus-tier='pill'
@@ -1078,7 +1078,7 @@
     font-size: 1.35rem;
     padding: 0.6rem 0.2rem;
   }
-  /* Phone adaptation: Shiru Dark/AMOLED tokens, flush single-line 40px rows, integer px typography, tabular numerals, reverse-landscape safe area. */
+  /* Phone adaptation: Shiro Dark/AMOLED tokens, flush single-line 40px rows, integer px typography, tabular numerals, reverse-landscape safe area. */
   :global(:root.phone) .remote-drawer {
     background: var(--phone-bg, var(--dark-color));
     border-top: 1px solid var(--phone-hairline, hsla(var(--white-color-hsl), 0.08));

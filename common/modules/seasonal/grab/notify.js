@@ -1,5 +1,5 @@
 /**
- * AutoGrab → Shiru notification bridge (grab complete / foreign-only miss).
+ * AutoGrab → Shiro notification bridge (grab complete / foreign-only miss).
  * Air reminders stay on stock animeschedule / Interface → releasesNotify.
  */
 import { queueNotification, notifyAtOnce } from '@/modules/notification/manager.js'
@@ -85,12 +85,12 @@ export async function notifyGrabReady (ev, opts = {}) {
     magnet: link,
     button: [
       // `hash`: the release's fingerprint, kept by the main process with the button's one-time pass (ownLinks.js); the system never sees it.
-      { text: 'Watch Now', activation: link ? `shiru://torrent/${link}` : `shiru://anime/${ev.anilistId}`, ...(link && ev.hash ? { hash: ev.hash } : {}) },
-      { text: 'View Anime', activation: `shiru://anime/${ev.anilistId}` }
+      { text: 'Watch Now', activation: link ? `shiro://torrent/${link}` : `shiro://anime/${ev.anilistId}`, ...(link && ev.hash ? { hash: ev.hash } : {}) },
+      { text: 'View Anime', activation: `shiro://anime/${ev.anilistId}` }
     ],
     activation: {
       type: 'protocol',
-      launch: `shiru://anime/${ev.anilistId}`
+      launch: `shiro://anime/${ev.anilistId}`
     }
   })
   debug('queued grab-ready notify', key)
@@ -120,12 +120,12 @@ export async function notifyCanDownload (ev) {
     format: media?.format,
     click_action: 'TORRENT',
     button: [
-      { text: 'Choose a download', activation: `shiru://search/${ev.anilistId}` },
-      { text: 'View Anime', activation: `shiru://anime/${ev.anilistId}` }
+      { text: 'Choose a download', activation: `shiro://search/${ev.anilistId}` },
+      { text: 'View Anime', activation: `shiro://anime/${ev.anilistId}` }
     ],
     activation: {
       type: 'protocol',
-      launch: `shiru://anime/${ev.anilistId}`
+      launch: `shiro://anime/${ev.anilistId}`
     }
   })
   debug('queued can-download notify', ev.anilistId, ev.episode)
@@ -177,12 +177,12 @@ export async function notifyForeignOnly (ev, opts = {}) {
     format: media?.format,
     click_action: 'TORRENT',
     button: [
-      { text: 'Choose a download', activation: `shiru://search/${ev.anilistId}` },
-      { text: 'View Anime', activation: `shiru://anime/${ev.anilistId}` }
+      { text: 'Choose a download', activation: `shiro://search/${ev.anilistId}` },
+      { text: 'View Anime', activation: `shiro://anime/${ev.anilistId}` }
     ],
     activation: {
       type: 'protocol',
-      launch: `shiru://search/${ev.anilistId}`
+      launch: `shiro://search/${ev.anilistId}`
     }
   })
   debug('queued foreign-only notify', key, ev.sampleTitle || '')
@@ -212,7 +212,7 @@ export async function notifyBacklogPaused ({ missingCount = 0, showCount = 0 } =
       click_action: 'HOME',
       activation: {
         type: 'protocol',
-        launch: 'shiru://home'
+        launch: 'shiro://home'
       }
     })
   } catch (e) {

@@ -58,7 +58,7 @@ assert.equal(isDangerousTorrentFileName('Show\\subs\\evil.ps1'), true, 'windows 
 assert.equal(isDangerousTorrentFileName('Watch me.lnk'), true, 'shortcut')
 
 // Deliberately allowed. `.iso` is excluded because Blu-ray remuxes use it, and archives
-// are allowed because Shiru never extracts them — neither is executed by the app.
+// are allowed because Shiro never extracts them — neither is executed by the app.
 assert.equal(isDangerousTorrentFileName('Show BD.iso'), false, 'iso stays allowed for remuxes')
 assert.equal(isDangerousTorrentFileName('Show extras.rar'), false, 'archives are not executed')
 assert.equal(isDangerousTorrentFileName('evil'), false, 'no extension is not executable')

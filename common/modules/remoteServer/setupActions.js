@@ -4,7 +4,7 @@ import { handlePairingLink } from '@/modules/remoteServer/client.js'
 import { autoConfigureWol } from '@/modules/remoteServer/hostBridge.js'
 
 /**
- * Launch the Android QR code scanner and apply a `shiru://pair` pairing link if scanned.
+ * Launch the Android QR code scanner and apply a `shiro://pair` pairing link if scanned.
  * @param {{ onPaired?: () => void }} [opts]
  * @returns {Promise<boolean>} true if a pairing link was processed
  */
@@ -15,12 +15,12 @@ export async function scanShiruPairingQr ({ onPaired } = {}) {
     if (res?.cancelled) return false
     const text = String(res?.content || '').trim()
     if (!text) return false
-    if (/^shiru:\/\/pair/i.test(text)) {
+    if (/^shiro:\/\/pair/i.test(text)) {
       await handlePairingLink(text, { fromApp: true })
       onPaired?.()
       return true
     }
-    toast.error('Not a Shiru pairing QR code', { description: text.slice(0, 80) })
+    toast.error('Not a Shiro pairing QR code', { description: text.slice(0, 80) })
     return false
   } catch (err) {
     toast.error('QR scan failed', { description: String(err?.message || err) })

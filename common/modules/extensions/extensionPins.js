@@ -151,7 +151,7 @@ export function remoteLoads (code) {
  * @param {ReturnType<typeof remoteLoads> | null | undefined} loads
  */
 export const asksAboutLoads = (loads) => !!(loads?.hosts?.length || loads?.unnamed)
-export const BUILDS_NOTE = 'Shiru read its code: it can build more code while it runs.'
+export const BUILDS_NOTE = 'Shiro read its code: it can build more code while it runs.'
 /** The closing sentence of every question about an extension's code. */
 export const CLOSING = 'An extension can fetch anything from the network while it runs. Use it only if you trust where it comes from.'
 
@@ -171,7 +171,7 @@ export function remoteLoadsSentence (loads) {
     // is long enough, and the building case is the line on the extension's card (`BUILDS_NOTE`).
     ...(loads.builds && !places.length ? ['It can build or load more code while it runs.'] : [])
   ]
-  return `Shiru read this extension's code. ${found.join(' ')} ${CLOSING}`
+  return `Shiro read this extension's code. ${found.join(' ')} ${CLOSING}`
 }
 
 /** What marks one version of an extension's description: its version, update addresses, and main code URLs. @param {any} config */
@@ -334,7 +334,7 @@ export function createExtensionPins ({ read, write, ask, updated, changed, note,
         ask({
           kind: 'changed',
           title: `${name} changed`,
-          description: ['Its code is no longer what you added, and no update was announced. Shiru does not run the new code unless you say so.', remoteLoadsSentence(loads) || CLOSING].join(' '),
+          description: ['Its code is no longer what you added, and no update was announced. Shiro does not run the new code unless you say so.', remoteLoadsSentence(loads) || CLOSING].join(' '),
           yes: 'Use the new code',
           no: 'Keep it out',
           onYes: () => {

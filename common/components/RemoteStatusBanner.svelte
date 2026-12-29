@@ -48,17 +48,17 @@
 </script>
 
 {#if showStandbyBanner}
-  <div class='remote-status-banner wake-banner' class:is-compact={compact} role='region' aria-label='Start Shiru on PC'>
+  <div class='remote-status-banner wake-banner' class:is-compact={compact} role='region' aria-label='Start Shiro on PC'>
     <div class='remote-banner-copy'>
       <Play size='1.7rem' class='flex-shrink-0 text-success' />
       <div class='mw-0 flex-1'>
-        <div class='font-weight-bold font-size-14 text-truncate remote-banner-title' use:cutText={'.remote-status-banner'}>{serverLabel} online · Shiru closed</div>
+        <div class='font-weight-bold font-size-14 text-truncate remote-banner-title' use:cutText={'.remote-status-banner'}>{serverLabel} online · Shiro closed</div>
       </div>
     </div>
     <div class='remote-banner-actions'>
       <button type='button' class='ui-btn ui-btn-primary ui-btn-sm remote-banner-btn is-primary' disabled={startingApp} on:click={handleStartShiru}>
         <Play size='1.35rem' fill='currentColor' />
-        <span>{startingApp ? 'Starting…' : 'Start Shiru'}</span>
+        <span>{startingApp ? 'Starting…' : 'Start Shiro'}</span>
       </button>
       <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon remote-banner-btn is-icon' title='Retry connection' aria-label='Retry connection' on:click={() => refreshRemoteLibrary({ quiet: false })}>
         <RefreshCw size='1.4rem' />

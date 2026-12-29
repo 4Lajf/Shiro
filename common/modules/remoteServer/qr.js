@@ -1,6 +1,6 @@
 /**
  * Zero-dependency ISO/IEC 18004 QR Code encoder (Byte mode, Error Correction Level M, Versions 1–10)
- * that returns a crisp monochrome SVG string for Shiru's TV/phone pairing links.
+ * that returns a crisp monochrome SVG string for Shiro's TV/phone pairing links.
  *
  * Pure ES module with zero DOM or Node dependencies so it works in browser, Electron, Capacitor, and Node selftests.
  */

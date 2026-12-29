@@ -569,8 +569,8 @@ private:
 
                 // Core embedded rendering, streaming resilience, and fast GPU-friendly defaults
                 // for smooth 4K 10-bit HDR on integrated GPUs (loaded before mpv.conf so users can override).
-                api_.set_option_string(mpv_, "title", "Shiru");
-                api_.set_option_string(mpv_, "audio-client-name", "Shiru");
+                api_.set_option_string(mpv_, "title", "Shiro");
+                api_.set_option_string(mpv_, "audio-client-name", "Shiro");
                 api_.set_option_string(mpv_, "video-timing-offset", "0");
                 api_.set_option_string(mpv_, "video-sync", "audio");
                 api_.set_option_string(mpv_, "hwdec", "vaapi,vaapi-copy,auto-copy");

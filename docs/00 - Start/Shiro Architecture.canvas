@@ -17,7 +17,7 @@
       "y": -580,
       "width": 320,
       "height": 210,
-      "text": "### AniList & MAL\n- AniList GraphQL primary lists & sync\n- System-browser OAuth (`shiru://`)\n- MAL pages backup when AniList is down\n- See [[Active Owner Rules]]"
+      "text": "### AniList & MAL\n- AniList GraphQL primary lists & sync\n- System-browser OAuth (`shiro://`)\n- MAL pages backup when AniList is down\n- See [[Active Owner Rules]]"
     },
     {
       "id": "ext-ext",
@@ -174,7 +174,7 @@
       "y": 780,
       "width": 500,
       "height": 200,
-      "text": "### Wiki Start & Governance\n- Hub: [[Shiru Wiki]] · Seams: [[Repository & Code Seams]]\n- Rules: [[Active Owner Rules]] · Archive: [[Decisions Log]]\n- Live state: [[Current State]] · Follow-ups: [[Open Work]]\n- Shell guide: [[Windows Machine & Shell Pitfalls]]"
+      "text": "### Wiki Start & Governance\n- Hub: [[Shiro Wiki]] · Seams: [[Repository & Code Seams]]\n- Rules: [[Active Owner Rules]] · Archive: [[Decisions Log]]\n- Live state: [[Current State]] · Follow-ups: [[Open Work]]\n- Shell guide: [[Windows Machine & Shell Pitfalls]]"
     }
   ],
   "edges": [

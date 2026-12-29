@@ -39,7 +39,7 @@ assert.equal(reasonLabel('toString'), UNKNOWN)
 
 // R464: an episode that only comes split into several parts (the server's `part_only_episode`) has its own words, not the fallback.
 assert.equal(reasonLabel('part_only_episode'), 'Download manually (not supported)')
-assert.equal(reasonInfo('part_only_episode').summary, 'This episode only comes split into several parts, which Shiru does not handle.')
+assert.equal(reasonInfo('part_only_episode').summary, 'This episode only comes split into several parts, which Shiro does not handle.')
 assert.equal(eventReasonInfo({ status: 'failed', reason: 'part_only_episode', detail: { served: true } }).label, 'Download manually (not supported)')
 {
   const { servedDeliveryFor } = await import('../common/modules/seasonal/grab/servedDelivery.js')
@@ -50,14 +50,14 @@ assert.equal(eventReasonInfo({ status: 'failed', reason: 'part_only_episode', de
 
 // 11.4: "still looking" (the server is making the episode's list) has its own words, distinct from "Search service busy".
 assert.equal(reasonLabel('index_looking'), 'Still looking for downloads')
-assert.equal(reasonInfo('index_looking').summary, 'Shiru is still looking for downloads of this episode. It will try again.')
-assert.equal(decisionReasonText('index_looking'), 'Shiru was still looking for downloads')
+assert.equal(reasonInfo('index_looking').summary, 'Shiro is still looking for downloads of this episode. It will try again.')
+assert.equal(decisionReasonText('index_looking'), 'Shiro was still looking for downloads')
 assert.equal(eventReasonInfo({ status: 'skipped', reason: 'index_looking', detail: { status: 'looking', transient: true } }).label, 'Still looking for downloads')
 assert.notEqual(reasonLabel('index_looking'), reasonLabel('index_busy'))
 
 // 4.4 (R456): an upload under a known group's name held back by the 14-day wait (the server's `trusted_upload_expected`) shows the same label as the server, not the fallback.
 assert.equal(reasonLabel('trusted_upload_expected'), 'New upload held back')
-assert.equal(reasonInfo('trusted_upload_expected').summary, "An upload under a known group's name came from an uploader the site does not mark as trusted, and the episode is less than 14 days old, so Shiru does not download it automatically yet.")
+assert.equal(reasonInfo('trusted_upload_expected').summary, "An upload under a known group's name came from an uploader the site does not mark as trusted, and the episode is less than 14 days old, so Shiro does not download it automatically yet.")
 assert.equal(decisionReasonText('trusted_upload_expected'), 'New upload held back')
 assert.equal(eventReasonInfo({ status: 'failed', reason: 'trusted_upload_expected', detail: { served: true } }).label, 'New upload held back')
 {

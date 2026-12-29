@@ -1,5 +1,5 @@
 [Unit]
-Description=Shiru Watch Together TURN relay (shiru-turn)
+Description=Shiro Watch Together TURN relay (shiru-turn)
 After=network-online.target
 Wants=network-online.target
 

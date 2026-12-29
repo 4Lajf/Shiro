@@ -1,4 +1,4 @@
-package watch.shiru.plugin;
+package watch.shiro.plugin;
 
 import android.app.Activity;
 import android.app.UiModeManager;
@@ -23,8 +23,8 @@ import androidx.core.content.pm.ShortcutInfoCompat;
 import androidx.core.content.pm.ShortcutManagerCompat;
 import androidx.core.graphics.drawable.IconCompat;
 
-import watch.shiru.MainActivity;
-import watch.shiru.R;
+import watch.shiro.MainActivity;
+import watch.shiro.R;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -291,7 +291,7 @@ public class RemoteDiscovery extends Plugin {
 
   private volatile boolean lanSyncRunning = false;
   private volatile String lanSyncDeviceId = "dev-android-" + UUID.randomUUID().toString().substring(0, 8);
-  private volatile String lanSyncDeviceName = "Shiru Android";
+  private volatile String lanSyncDeviceName = "Shiro Android";
   private volatile String lanSyncDeviceKind = "mobile";
   private volatile String lanSyncSnapshotJson = "{\"localList\":null,\"progress\":[],\"progressResets\":{}}";
   private volatile long lanSyncRevision = 0L;
@@ -1051,11 +1051,11 @@ public class RemoteDiscovery extends Plugin {
             String url = "http://" + host + ":" + port;
             if (!found.containsKey(url) && found.size() >= MAX_DISCOVERED_SERVERS) continue;
             JSObject entry = new JSObject();
-            String sName = obj.optString("serverName", "Shiru PC").trim();
+            String sName = obj.optString("serverName", "Shiro PC").trim();
             if (sName.length() > 80) sName = sName.substring(0, 80);
             String sKind = obj.optString("serverKind", "shiru-pc").trim();
             if (sKind.length() > 40) sKind = sKind.substring(0, 40);
-            entry.put("serverName", sName.isEmpty() ? "Shiru PC" : sName);
+            entry.put("serverName", sName.isEmpty() ? "Shiro PC" : sName);
             entry.put("serverKind", sKind.isEmpty() ? "shiru-pc" : sKind);
             entry.put("port", port);
             entry.put("url", url);
@@ -1605,7 +1605,7 @@ public class RemoteDiscovery extends Plugin {
       String longLabel = "Resume " + title + (episode > 0 ? (" Ep " + episode) : "");
       if (longLabel.length() > 40) longLabel = longLabel.substring(0, 39) + "...";
 
-      Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("shiru://anime/" + mediaId + "?episode=" + Math.max(0, episode)));
+      Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("shiro://anime/" + mediaId + "?episode=" + Math.max(0, episode)));
       intent.setClass(ctx, MainActivity.class);
       intent.setPackage(ctx.getPackageName());
 
@@ -1872,7 +1872,7 @@ public class RemoteDiscovery extends Plugin {
             if (peer == null && !senderId.isEmpty()) {
               peer = new LanPeer(
                   senderId,
-                  bodyObj.optString("deviceName", "Shiru Device"),
+                  bodyObj.optString("deviceName", "Shiro Device"),
                   bodyObj.optString("deviceKind", "desktop"),
                   remote.getHostAddress(),
                   0,
@@ -2034,7 +2034,7 @@ public class RemoteDiscovery extends Plugin {
               if (!packetId.isEmpty() && lanSyncMarkPacketSeen(packetId)) continue;
 
               String type = obj.optString("type", "");
-              String pName = obj.optString("deviceName", "Shiru Device").trim();
+              String pName = obj.optString("deviceName", "Shiro Device").trim();
               if (pName.length() > 80) pName = pName.substring(0, 80);
               String pKind = obj.optString("deviceKind", "desktop").trim().toLowerCase(Locale.ROOT);
               if (!"tv".equals(pKind) && !"mobile".equals(pKind) && !"desktop".equals(pKind)) pKind = "desktop";

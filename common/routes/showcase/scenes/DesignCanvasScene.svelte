@@ -218,7 +218,7 @@
         <div class='dc-grid-2'>
           <div class='dc-banner'>
             <div class='dc-banner-copy'>
-              <div class='dc-banner-title'>Shiru PC companion banner</div>
+              <div class='dc-banner-title'>Shiro PC companion banner</div>
               <div class='dc-swatch-note'>Uses --surface-card, .ui-btn-primary, and .ui-btn-quiet.ui-btn-icon.</div>
             </div>
             <div class='dc-row'>

@@ -1,4 +1,4 @@
-package watch.shiru;
+package watch.shiro;
 
 import org.junit.Test;
 

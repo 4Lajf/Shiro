@@ -61,7 +61,7 @@ async function fetchTextOnce (url, opts = {}) {
   if (publicOnly) {
     const res = await performExtensionFetch(url, {
       method: 'GET',
-      headers: { 'User-Agent': 'Shiru-Seasonal-AutoGrab/0.1', ...(opts.headers || {}) },
+      headers: { 'User-Agent': 'Shiro-Seasonal-AutoGrab/0.1', ...(opts.headers || {}) },
       timeoutMs,
       maxBodyBytes: maxResponseBytes
     }).catch((err) => {
@@ -78,7 +78,7 @@ async function fetchTextOnce (url, opts = {}) {
   for (let hop = 0; hop <= maxRedirects; hop++) {
     const result = await new Promise((resolve, reject) => {
       const request = net.request({ url: currentUrl, method: 'GET' })
-      request.setHeader('User-Agent', 'Shiru-Seasonal-AutoGrab/0.1')
+      request.setHeader('User-Agent', 'Shiro-Seasonal-AutoGrab/0.1')
       for (const [k, v] of Object.entries(opts.headers || {})) {
         request.setHeader(k, v)
       }
@@ -185,7 +185,7 @@ function fetchRawOnce (url, opts = {}) {
   const method = opts.method || 'GET'
   return new Promise((resolve, reject) => {
     const request = net.request({ url, method })
-    request.setHeader('User-Agent', 'Shiru-Seasonal-AutoGrab/0.1')
+    request.setHeader('User-Agent', 'Shiro-Seasonal-AutoGrab/0.1')
     for (const [k, v] of Object.entries(opts.headers || {})) {
       request.setHeader(k, v)
     }

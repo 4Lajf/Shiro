@@ -4,7 +4,7 @@
   import { popover } from '@/modules/lib/popover.js'
   import { popoverPop } from '@/modules/motion.js'
 
-  /** A 24-hour time field (`HH:MM`) with Shiru's own popover picker, replacing the native OS `<input type="time">`. */
+  /** A 24-hour time field (`HH:MM`) with Shiro's own popover picker, replacing the native OS `<input type="time">`. */
   export let value = '00:00'
   export let id = undefined
   export let label = 'Time'

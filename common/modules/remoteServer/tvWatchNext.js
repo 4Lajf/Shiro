@@ -1,5 +1,5 @@
 /**
- * Syncs Shiru's recent Continue Watching episodes to the Android TV / Google TV home screen
+ * Syncs Shiro's recent Continue Watching episodes to the Android TV / Google TV home screen
  * "Watch Next" row (`TvChannels.syncWatchNext`). Safe no-op on desktop and phones.
  */
 import { SUPPORTS } from '@/modules/support.js'
@@ -108,10 +108,10 @@ export function scheduleTvWatchNextSync () {
       const channelPrograms = buildPreviewChannelPrograms(remoteLibraryEpisodes.value || [], programs, cached)
       if (channelPrograms.length) {
         setHadPreviewChannelPrograms(true)
-        ANDROID.syncTvPreviewChannel(channelPrograms, 'Shiru: Library & Airing').catch(() => {})
+        ANDROID.syncTvPreviewChannel(channelPrograms, 'Shiro: Library & Airing').catch(() => {})
       } else if (hadPreviewChannelPrograms) {
         setHadPreviewChannelPrograms(false)
-        ANDROID.syncTvPreviewChannel([], 'Shiru: Library & Airing').catch(() => {})
+        ANDROID.syncTvPreviewChannel([], 'Shiro: Library & Airing').catch(() => {})
       }
     }
   }, 2000)

@@ -241,6 +241,8 @@ export class ElectronMpvController {
 
     this.#initialized = true
     try { this.#player.property('keep-open', 'yes') } catch {}
+    try { this.#player.property('title', 'Shiro') } catch {}
+    try { this.#player.property('audio-client-name', 'Shiro') } catch {}
     const bundledFontsDir = resolveBundledSubtitleFontsDir()
     if (bundledFontsDir) {
       try { this.#player.property('sub-fonts-dir', bundledFontsDir) } catch {}

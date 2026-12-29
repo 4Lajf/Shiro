@@ -201,7 +201,7 @@
 <h4 class="mb-10 font-weight-bold">Usenet</h4>
 <SettingCard
   title="Enable Usenet"
-  description="Optional external download network. With a Usenet provider filled in, Shiru downloads episodes itself; without one, they go to SABnzbd or NZBGet, which also handles repair and unpacking."
+  description="Optional external download network. With a Usenet provider filled in, Shiro downloads episodes itself; without one, they go to SABnzbd or NZBGet, which also handles repair and unpacking."
 >
   <div class="custom-switch fit-content">
     <input

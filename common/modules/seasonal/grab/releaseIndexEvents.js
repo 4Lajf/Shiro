@@ -1,6 +1,6 @@
 /**
  * The release index's instant events: its `latest.json` (the newest 200, re-read every few minutes) of releases the index's
- * precomputed Shiru judgement matched to a new episode of an airing show, minutes after the upload. Each event becomes a lead for
+ * precomputed Shiro judgement matched to a new episode of an airing show, minutes after the upload. Each event becomes a lead for
  * its (AniList id, episode): the same row `releaseIndexSearch.js` makes of the index's answers (an untrusted Nyaa row).
  *
  * The file carries every show (the request names none, so the index learns nothing about what this user watches); the app keeps

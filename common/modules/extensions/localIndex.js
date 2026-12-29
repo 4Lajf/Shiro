@@ -25,9 +25,9 @@ import Debug from 'debug'
 const debug = Debug('ui:local-index')
 
 /**
- * Whether this device should query the paired Shiru PC's search index proxy instead of running
+ * Whether this device should query the paired Shiro PC's search index proxy instead of running
  * its own embedded local index. Always true on devices without embedded index support (Android TV),
- * and opt-in on phones/desktops paired to a Shiru PC so the embedded local index stays active by
+ * and opt-in on phones/desktops paired to a Shiro PC so the embedded local index stays active by
  * default (working on 5G and serving as an emergency fallback during remote server outages).
  *
  * @param {any} [s]
@@ -595,7 +595,7 @@ export async function checkPendingExtensionSetup (preferredKey = '', { onEnable 
 
 /**
  * Automatically wire any enabled extension declaring `localIndex` metadata (such as Release Matcher)
- * to the paired Shiru PC's capability-scoped index proxy URL when PC is online (on Android TV per R528,
+ * to the paired Shiro PC's capability-scoped index proxy URL when PC is online (on Android TV per R528,
  * or on Android phones/laptops configured to use the paired PC's index), and clear our managed URL
  * when PC goes offline so the device falls back cleanly to direct lookup. Never touches a user's
  * manually configured external server URL, and never a device that keeps an index of its own in front of a private server.
@@ -801,7 +801,7 @@ export async function initLocalIndexBridge () {
     })
   } else {
     // Android TV (where embedded local index is off per R528): automatically query the paired
-    // Shiru PC's search index proxy whenever PC is online, and clear cleanly if PC goes offline.
+    // Shiro PC's search index proxy whenever PC is online, and clear cleanly if PC goes offline.
     remoteHostIndexUrl.subscribe((url) => {
       syncRemoteHostIndexForExtensions(url)
     })

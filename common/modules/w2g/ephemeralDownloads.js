@@ -17,7 +17,7 @@
 export const STORAGE_KEY = 'w2gEphemeralDownloads'
 /** Delete ephemeral W2G downloads 30 minutes after playback/lobby stops using them. */
 export const DEFAULT_EPHEMERAL_TTL_MS = 30 * 60 * 1000
-/** Periodic background sweep interval while Shiru is open (5 minutes). */
+/** Periodic background sweep interval while Shiro is open (5 minutes). */
 export const DEFAULT_SWEEP_INTERVAL_MS = 5 * 60 * 1000
 
 const HASH_RX = /^[a-f0-9]{40}$|^[a-z2-7]{32}$/i

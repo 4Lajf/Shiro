@@ -1,5 +1,5 @@
 /**
- * A download asked for by a link opened outside the app: a `magnet:` link on a web page, or `shiru://torrent/...` (security audit
+ * A download asked for by a link opened outside the app: a `magnet:` link on a web page, or `shiro://torrent/...` (security audit
  * 2026-11-11, row 9). Any page can carry such a link and one click was enough to add its torrent. Two rules:
  * - only a magnet link that names its torrent's fingerprint is accepted (never a web address, a local path or a bare word);
  * - what is added is a magnet built anew from that fingerprint, the name and the link's ordinary trackers (http, https, udp,
@@ -86,7 +86,7 @@ function ordinaryTrackers (magnet) {
 
 /**
  * The magnet link an outside link names, or null when it names anything else.
- * @param {unknown} text what arrived: a magnet link, or the part after `shiru://torrent/` (possibly percent-encoded)
+ * @param {unknown} text what arrived: a magnet link, or the part after `shiro://torrent/` (possibly percent-encoded)
  * @returns {{ magnet: string, hash: string, name: string } | null} `magnet`: the magnet to add, built anew; `hash`: the
  *   fingerprint in its 40-character form
  */
@@ -136,12 +136,12 @@ export function shortFingerprint (fingerprint) {
 export function askLinkDownload (text, { add, show, details = false }) {
   const link = linkedMagnet(text)
   if (!link) {
-    show.error?.("Shiru didn't add that link", { description: 'Only magnet links can be added from outside the app.', duration: 10_000 })
+    show.error?.("Shiro didn't add that link", { description: 'Only magnet links can be added from outside the app.', duration: 10_000 })
     return 'refused'
   }
   show('Add this download?', {
     // The code (the download's fingerprint) is what the download really is; the name is only what the link calls it.
-    description: `${link.name ? `${link.name}. ` : ''}Download code ${details ? link.hash : shortFingerprint(link.hash)}. A link outside Shiru asked to add it.`,
+    description: `${link.name ? `${link.name}. ` : ''}Download code ${details ? link.hash : shortFingerprint(link.hash)}. A link outside Shiro asked to add it.`,
     name: link.name,
     fingerprint: { short: shortFingerprint(link.hash), full: link.hash, shown: details ? link.hash : shortFingerprint(link.hash) },
     duration: 60_000,

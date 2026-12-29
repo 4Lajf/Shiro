@@ -1,9 +1,9 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Shiru</string>
-    <string name="title_activity_main">Shiru</string>
-    <string name="package_name">watch.shiru</string>
-    <string name="custom_url_scheme">watch.shiru</string>
+    <string name="app_name">Shiro</string>
+    <string name="title_activity_main">Shiro</string>
+    <string name="package_name">watch.shiro</string>
+    <string name="custom_url_scheme">watch.shiro</string>
     <string name="shortcut_schedule_short">Schedule</string>
     <string name="shortcut_schedule_long">Today\'s Airing Schedule</string>
     <string name="shortcut_search_short">Search</string>

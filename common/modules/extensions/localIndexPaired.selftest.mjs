@@ -1,4 +1,4 @@
-// A device paired to a Shiru PC that also has a private index server set: the PC coming and going, a reload of the extension and a restart
+// A device paired to a Shiro PC that also has a private index server set: the PC coming and going, a reload of the extension and a restart
 // never cost it that server's address or its own index, and it asks its own index all along. The page's module with a stand-in for the bridge.
 //
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/extensions/localIndexPaired.selftest.mjs

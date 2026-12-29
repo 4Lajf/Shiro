@@ -1,5 +1,5 @@
-appId: com.github.rockinchaos.shiru
-productName: Shiru
+appId: watch.shiro.app
+productName: Shiro
 extraMetadata:
   _synopsis: &synopsis "A personal anime media server and library app."
   _description: &description "A personal anime media server and library app with AniList and MyAnimeList integration. Play local files, connect your home server, or plug in your own anime sources."
@@ -7,20 +7,20 @@ generateUpdatesFilesForAllChannels: true
 publish:
   - provider: github
     owner: 4Lajf
-    repo: Shiru
+    repo: Shiro
 # Stock Electron is used directly because libmpv handles all episode video/audio decoding natively.
 # Before each packaging, scripts/beforePack.cjs verifies libmpv (mpv-checksums.json) by SHA-256
 # and fails the build on any mismatch or missing pin.
 beforePack: ./scripts/beforePack.cjs
 protocols:
-  name: shiru
+  name: shiro
   schemes:
-    - shiru
+    - shiro
     - magnet
 fileAssociations:
   - ext: torrent
     name: Torrent File
-    description: Open media link file with Shiru
+    description: Open media link file with Shiro
     role: Viewer
 files:
   - build/**/*
@@ -70,7 +70,7 @@ linux:
     entry:
       Comment: *description
       Keywords: anime
-      MimeType: x-scheme-handler/shiru;
+      MimeType: x-scheme-handler/shiro;
   target:
     - arch: x64
       target: AppImage
@@ -90,7 +90,7 @@ flatpak:
   desktop:
     entry:
       Keywords: anime
-      MimeType: x-scheme-handler/shiru;
+      MimeType: x-scheme-handler/shiro;
   finishArgs:
     - --socket=wayland
     - --socket=x11

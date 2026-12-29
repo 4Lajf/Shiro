@@ -1,6 +1,6 @@
 /**
  * A sign-in answer is taken only while a sign-in the viewer started in the app is waiting (security audit 2026-11-11, second
- * pass, row 34). The answer arrives as an app link (`shiru://alauth/…`, `shiru://malauth/…`), and any web page can carry such a
+ * pass, row 34). The answer arrives as an app link (`shiro://alauth/…`, `shiro://malauth/…`), and any web page can carry such a
  * link: one click signed the viewer into whatever AniList account the link named, and the app then wrote the viewer's watching
  * into a stranger's list.
  *

@@ -13,7 +13,7 @@ export const ANIME4K_RELEASE = Object.freeze({
 export const BUILTIN_GLSL_SHADERS = Object.freeze({
   'shiru-anime-fast.glsl': `//!HOOK LUMA
 //!BIND HOOKED
-//!DESC Shiru Light Sharpen v2
+//!DESC Shiro Light Sharpen v2
 vec4 hook() {
   float c = HOOKED_texOff(0).x;
   float n = HOOKED_texOff(vec2(0.0, -1.0)).x;
@@ -28,7 +28,7 @@ vec4 hook() {
 `,
   'shiru-anime-hq.glsl': `//!HOOK LUMA
 //!BIND HOOKED
-//!DESC Shiru Light Sharpen Plus v2
+//!DESC Shiro Light Sharpen Plus v2
 vec4 hook() {
   float c  = HOOKED_texOff(0).x;
   float n  = HOOKED_texOff(vec2(0.0, -1.0)).x;

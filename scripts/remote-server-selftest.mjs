@@ -1,8 +1,8 @@
 /**
- * End-to-end selftest for Shiru's Remote Companion (item 2.51 / R528):
+ * End-to-end selftest for Shiro's Remote Companion (item 2.51 / R528):
  * - Protocol helpers (`common/modules/remoteServer/protocol.js`)
  * - Secret scrubbing (`common/modules/settingsSecrets.js` hides `remoteServer.token`)
- * - Live Shiru PC Remote Host HTTP server (`electron/src/main/remoteHost/server.js`):
+ * - Live Shiro PC Remote Host HTTP server (`electron/src/main/remoteHost/server.js`):
  *   discovery, 6-digit one-time pairing + rate limit, Bearer auth, opaque library IDs (no disk path leaks),
  *   HTTP Range video streaming (200 / 206 / 416), sidecar subtitle streaming, and download hand-over.
  *
@@ -39,7 +39,7 @@ async function check (name, fn) {
   console.log(`  ok - ${name}`)
 }
 
-/** One of its own for each server: 0 means the usual one there, which Shiru itself or its helper can be using on this PC. */
+/** One of its own for each server: 0 means the usual one there, which Shiro itself or its helper can be using on this PC. */
 async function freePort () {
   return new Promise((resolve, reject) => {
     const s = http.createServer()
@@ -63,7 +63,7 @@ await check('protocol config, display labels, stream URLs, and episode span matc
   const cfg = normalizeRemoteServerConfig({ enabled: true, mode: 'custom', url: 'https://index.example.com/', token: 'tok123', serverName: 'Home NAS' })
   assert.equal(remoteServerConfigured(cfg), true)
   assert.equal(remoteServerDisplayLabel(cfg), 'Home NAS')
-  assert.equal(remoteServerDisplayLabel({ enabled: true, mode: 'pc', serverKind: 'shiru-pc', serverName: 'Shiru PC' }), 'PC')
+  assert.equal(remoteServerDisplayLabel({ enabled: true, mode: 'pc', serverKind: 'shiru-pc', serverName: 'Shiro PC' }), 'PC')
   assert.equal(buildRemoteStreamUrl(cfg.url, 'abc123', 'tok123'), 'https://index.example.com/remote/v1/stream/abc123?token=tok123')
   assert.equal(buildRemoteSubtitleUrl(cfg.url, 'abc123', 0, 'tok123'), 'https://index.example.com/remote/v1/stream/abc123/subtitles/0?token=tok123')
 
@@ -106,7 +106,7 @@ await check('settingsSecrets scrubs remoteServer.token from logs, exports, and i
   assert.equal(mergedRedirect.remoteServer.url, 'https://evil.test')
 })
 
-await check('live Shiru PC Remote Host server handles pairing, auth, library, Range streaming, sidecar subtitles, and download hand-over', async () => {
+await check('live Shiro PC Remote Host server handles pairing, auth, library, Range streaming, sidecar subtitles, and download hand-over', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-remote-host-test-'))
   const videoPath = path.join(tmp, '[SubsPlease] Frieren - 01 (1080p).mkv')
   const subPath = path.join(tmp, '[SubsPlease] Frieren - 01 (1080p).en.ass')
@@ -267,9 +267,9 @@ await check('live Shiru PC Remote Host server handles pairing, auth, library, Ra
 
 await check('QR pairing URI round-trip and SVG matrix encoding', () => {
   const uri = buildPairingUri('http://192.168.1.50:8789/', '482915')
-  assert.equal(uri, 'shiru://pair?url=http%3A%2F%2F192.168.1.50%3A8789&code=482915')
+  assert.equal(uri, 'shiro://pair?url=http%3A%2F%2F192.168.1.50%3A8789&code=482915')
   assert.deepEqual(parsePairingUri(uri), { url: 'http://192.168.1.50:8789', code: '482915', fallbackUrl: '', mac: '' })
-  assert.equal(parsePairingUri('shiru://pair?url=ftp://bad&code=123456'), null)
+  assert.equal(parsePairingUri('shiro://pair?url=ftp://bad&code=123456'), null)
 
   const matrix = encodeQrMatrix(uri)
   assert.ok(Array.isArray(matrix) && matrix.length >= 29 && matrix.length === matrix[0].length)
@@ -375,7 +375,7 @@ await check('mobile player touch gestures handle configurable double-tap seek (d
   g.destroy()
 })
 
-await check('live Shiru PC Remote Host supports SSE /events, /profile sync, /devices + /cast, and remote DELETE', async () => {
+await check('live Shiro PC Remote Host supports SSE /events, /profile sync, /devices + /cast, and remote DELETE', async () => {
   const { createRemoteHostServer } = await import('../electron/src/main/remoteHost/server.js')
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-remote-v2-'))
   const epPath = path.join(tmpDir, 'Frieren - 01.mkv')
@@ -823,23 +823,23 @@ await check('Android GitHub Releases updater picks best ABI/universal APK and re
   assert.equal(parseVersionFromTag('6.9.0-beta.1'), '6.9.0-beta.1')
 
   const assets = [
-    { name: 'Shiru-v6.9.0-debug.apk', browser_download_url: 'https://github.com/4Lajf/Shiru/releases/download/v6.9.0/Shiru-v6.9.0-debug.apk' },
-    { name: 'Shiru-v6.9.0-universal.apk', browser_download_url: 'https://github.com/4Lajf/Shiru/releases/download/v6.9.0/Shiru-v6.9.0-universal.apk' },
-    { name: 'Shiru-v6.9.0-arm64-v8a.apk', browser_download_url: 'https://github.com/4Lajf/Shiru/releases/download/v6.9.0/Shiru-v6.9.0-arm64-v8a.apk' }
+    { name: 'Shiro-v6.9.0-debug.apk', browser_download_url: 'https://github.com/4Lajf/Shiro/releases/download/v6.9.0/Shiro-v6.9.0-debug.apk' },
+    { name: 'Shiro-v6.9.0-universal.apk', browser_download_url: 'https://github.com/4Lajf/Shiro/releases/download/v6.9.0/Shiro-v6.9.0-universal.apk' },
+    { name: 'Shiro-v6.9.0-arm64-v8a.apk', browser_download_url: 'https://github.com/4Lajf/Shiro/releases/download/v6.9.0/Shiro-v6.9.0-arm64-v8a.apk' }
   ]
   assert.match(pickAndroidApkAsset(assets, 'arm64-v8a').name, /arm64-v8a/)
   assert.match(pickAndroidApkAsset(assets, 'x86_64').name, /universal/)
-  assert.equal(pickAndroidApkAsset([{ name: 'app-release.apk', browser_download_url: 'https://github.com/4Lajf/Shiru/releases/download/v6.9.0/app-release.apk' }], 'arm64-v8a').name, 'app-release.apk')
+  assert.equal(pickAndroidApkAsset([{ name: 'app-release.apk', browser_download_url: 'https://github.com/4Lajf/Shiro/releases/download/v6.9.0/app-release.apk' }], 'arm64-v8a').name, 'app-release.apk')
   // Reject untrusted hosts, plain HTTP, debug-only APKs, and mismatched-ABI APKs.
   assert.equal(pickAndroidApkAsset([{ name: 'app-release.apk', browser_download_url: 'https://example.com/app-release.apk' }], 'arm64-v8a'), null)
-  assert.equal(pickAndroidApkAsset([{ name: 'app-release.apk', browser_download_url: 'http://github.com/4Lajf/Shiru/releases/download/v6.9.0/app-release.apk' }], 'arm64-v8a'), null)
-  assert.equal(pickAndroidApkAsset([{ name: 'Shiru-v6.9.0-debug.apk', browser_download_url: 'https://github.com/4Lajf/Shiru/releases/download/v6.9.0/Shiru-v6.9.0-debug.apk' }], 'arm64-v8a'), null)
-  assert.equal(pickAndroidApkAsset([{ name: 'Shiru-v6.9.0-x86_64.apk', browser_download_url: 'https://github.com/4Lajf/Shiru/releases/download/v6.9.0/Shiru-v6.9.0-x86_64.apk' }], 'arm64-v8a'), null)
+  assert.equal(pickAndroidApkAsset([{ name: 'app-release.apk', browser_download_url: 'http://github.com/4Lajf/Shiro/releases/download/v6.9.0/app-release.apk' }], 'arm64-v8a'), null)
+  assert.equal(pickAndroidApkAsset([{ name: 'Shiro-v6.9.0-debug.apk', browser_download_url: 'https://github.com/4Lajf/Shiro/releases/download/v6.9.0/Shiro-v6.9.0-debug.apk' }], 'arm64-v8a'), null)
+  assert.equal(pickAndroidApkAsset([{ name: 'Shiro-v6.9.0-x86_64.apk', browser_download_url: 'https://github.com/4Lajf/Shiro/releases/download/v6.9.0/Shiro-v6.9.0-x86_64.apk' }], 'arm64-v8a'), null)
 
   const releases = [
-    { tag_name: 'v6.10.0-beta.1', prerelease: true, draft: false, html_url: 'https://github.com/4Lajf/Shiru/releases/tag/v6.10.0-beta.1', assets },
-    { tag_name: 'v6.9.0', prerelease: false, draft: false, html_url: 'https://github.com/4Lajf/Shiru/releases/tag/v6.9.0', assets },
-    { tag_name: 'v6.9.1', prerelease: false, draft: false, html_url: 'https://github.com/4Lajf/Shiru/releases/tag/v6.9.1', assets: [] } // no APK attached
+    { tag_name: 'v6.10.0-beta.1', prerelease: true, draft: false, html_url: 'https://github.com/4Lajf/Shiro/releases/tag/v6.10.0-beta.1', assets },
+    { tag_name: 'v6.9.0', prerelease: false, draft: false, html_url: 'https://github.com/4Lajf/Shiro/releases/tag/v6.9.0', assets },
+    { tag_name: 'v6.9.1', prerelease: false, draft: false, html_url: 'https://github.com/4Lajf/Shiro/releases/tag/v6.9.1', assets: [] } // no APK attached
   ]
   const stablePick = selectLatestGithubRelease(releases, { channel: 'stable', abi: 'arm64-v8a' })
   assert.equal(stablePick?.version, '6.9.0')
@@ -1026,7 +1026,7 @@ await check('PC Remote Host serves authenticated /remote/v1/accounts for TV pair
   const preloadSrc = fs.readFileSync(new URL('../capacitor/src/preload/preload.js', import.meta.url), 'utf8')
   assert.match(preloadSrc, /openURI:\s*async[\s\S]*?if\s*\(\s*SUPPORTS\.isTV\s*\)\s*return/, 'preload.openURI must no-op on TV')
   assert.match(preloadSrc, /linkAccount:\s*async[\s\S]*?if\s*\(\s*SUPPORTS\.isTV\s*\)\s*return\s+null/, 'preload.linkAccount must no-op on TV')
-  const mainActSrc = fs.readFileSync(new URL('../capacitor/android/app/src/main/java/watch/shiru/MainActivity.java', import.meta.url), 'utf8')
+  const mainActSrc = fs.readFileSync(new URL('../capacitor/android/app/src/main/java/watch/shiro/MainActivity.java', import.meta.url), 'utf8')
   assert.match(mainActSrc, /isBlockedTvExternalUrl/, 'MainActivity must block external HTTP(S) WebView navigation on TV')
   const profilesSrc = fs.readFileSync(new URL('../common/modals/ProfilesModal.svelte', import.meta.url), 'utf8')
   assert.match(profilesSrc, /isTvPairingAuth/, 'ProfilesModal must render pairing-only sign-in UI on TV')
@@ -1550,7 +1550,7 @@ await check('Lightweight standby wake helper reports appState=standby, authentic
     assert.equal(wakeRes.status, 202)
     assert.equal((await wakeRes.json()).launching, true)
     await new Promise((r) => setTimeout(r, 150))
-    assert.equal(spawnedCount, 1, 'wake-app spawned Shiru once')
+    assert.equal(spawnedCount, 1, 'wake-app spawned Shiro once')
     assert.equal(ctrl.getState().listening, false, 'standby released port immediately after wake-app')
 
     // 5. Full Remote Host binds the exact same port cleanly and reports appState=running
@@ -1577,7 +1577,7 @@ await check('Lightweight standby wake helper reports appState=standby, authentic
     })
     assert.equal(yieldRes.status, 200)
     await new Promise((r) => setTimeout(r, 120))
-    assert.equal(ctrl.getState().listening, false, 'yield released port for Shiru')
+    assert.equal(ctrl.getState().listening, false, 'yield released port for Shiro')
 
     await ctrl.startListening()
     const stopRes = await fetch(`${base}/remote/v1/_internal/shutdown`, { method: 'POST', headers: auth })

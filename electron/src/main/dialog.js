@@ -108,7 +108,7 @@ export default class Dialog {
         const log = await debug.getLogContents()
         const { filePath, canceled } = await dialog.showSaveDialog({
           title: 'Select export location for the log file',
-          defaultPath: `shiru-log-${new Date().toISOString().replace(/[:.]/g, '-')}.log`,
+          defaultPath: `shiro-log-${new Date().toISOString().replace(/[:.]/g, '-')}.log`,
           filters: [{ name: 'Log File', extensions: ['log'] }]
         })
         if (canceled || !filePath) return { error: false, cancelled: true }

@@ -1,4 +1,4 @@
-package watch.shiru.plugin
+package watch.shiro.plugin
 
 import android.app.Activity
 import android.app.ActivityManager
@@ -57,7 +57,7 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import `is`.xyz.mpv.MPV
 import `is`.xyz.mpv.MPVNode
 import `is`.xyz.mpv.Utils
-import watch.shiru.R
+import watch.shiro.R
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.ref.WeakReference
@@ -1970,12 +1970,12 @@ vec4 hook() {
     @PluginMethod
     fun saveScreenshot(call: PluginCall) {
         if (isTelevisionDevice()) {
-            call.resolve(JSObject().put("ok", false).put("error", "Pair with a Shiru PC to save TV screenshots."))
+            call.resolve(JSObject().put("ok", false).put("error", "Pair with a Shiro PC to save TV screenshots."))
             return
         }
         val b64 = call.getString("base64", "") ?: ""
-        val rawName = call.getString("filename", "Shiru-screenshot.png") ?: "Shiru-screenshot.png"
-        val safeName = File(rawName).name.replace(Regex("[^\\w.\\-()\\[\\] ]+"), "_").ifEmpty { "Shiru-screenshot.png" }
+        val rawName = call.getString("filename", "Shiro-screenshot.png") ?: "Shiro-screenshot.png"
+        val safeName = File(rawName).name.replace(Regex("[^\\w.\\-()\\[\\] ]+"), "_").ifEmpty { "Shiro-screenshot.png" }
         val finalName = if (safeName.lowercase().endsWith(".png")) safeName else "$safeName.png"
         if (b64.isEmpty()) {
             call.resolve(JSObject().put("ok", false).put("error", "Empty screenshot data"))
@@ -1988,7 +1988,7 @@ vec4 hook() {
                     val values = ContentValues().apply {
                         put(MediaStore.Images.Media.DISPLAY_NAME, finalName)
                         put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Shiru")
+                        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Shiro")
                         put(MediaStore.Images.Media.IS_PENDING, 1)
                     }
                     val resolver = context.contentResolver
@@ -2006,14 +2006,14 @@ vec4 hook() {
                         call.resolve(JSObject()
                             .put("ok", true)
                             .put("filename", finalName)
-                            .put("path", "Pictures/Shiru/$finalName"))
+                            .put("path", "Pictures/Shiro/$finalName"))
                     } catch (e: Exception) {
                         try { resolver.delete(uri, null, null) } catch (_: Exception) {}
                         throw e
                     }
                 } else {
                     @Suppress("DEPRECATION")
-                    val picDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Shiru")
+                    val picDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Shiro")
                     if (!picDir.exists()) picDir.mkdirs()
                     val outFile = File(picDir, finalName)
                     outFile.writeBytes(bytes)
@@ -2714,7 +2714,7 @@ vec4 hook() {
                     return@runOnShaderExecutor
                 }
                 if (safe.lowercase() in bundledSubtitleFontNames()) {
-                    call.resolve(buildFontInventory().put("ok", false).put("error", "This font is already built into Shiru"))
+                    call.resolve(buildFontInventory().put("ok", false).put("error", "This font is already built into Shiro"))
                     return@runOnShaderExecutor
                 }
                 File(subtitleFontsDir(), safe).writeBytes(bytes)

@@ -12,7 +12,7 @@ function lockdownWorker () {
   lockedDown = true
   // Lock down same-origin storage & cross-context channels (both own properties and prototype getters)
   // before any third-party extension module is imported so extension code running inside this Web Worker
-  // cannot read or tamper with Shiru's IndexedDB settings/caches.
+  // cannot read or tamper with Shiro's IndexedDB settings/caches.
   const BLOCKED_WORKER_APIS = [
     'indexedDB',
     'webkitIndexedDB',
@@ -99,7 +99,7 @@ function lockdownWorker () {
 }
 
 const lockdownReady = Promise.resolve()
-  .then(() => anitomyscript('[Shiru] Warmup - 01 [1080p].mkv'))
+  .then(() => anitomyscript('[Shiro] Warmup - 01 [1080p].mkv'))
   .catch(() => null)
   .finally(() => { lockdownWorker() })
 
@@ -279,7 +279,7 @@ class Worker {
 
   /**
    * Whether the loaded extension implements the optional structured `list(options)` method
-   * (returning a `.list.json` v2 or `RankResponse` for Shiru's local client-side ranker).
+   * (returning a `.list.json` v2 or `RankResponse` for Shiro's local client-side ranker).
    *
    * @returns {Promise<boolean>}
    */
@@ -386,7 +386,7 @@ class Worker {
  *   (CORS on public APIs, or Chromium Mixed-Content blocking cleartext LAN index URLs inside `blob:https://localhost`
  *   workers on Android), caching `parsed.origin` only after the bridged fetch succeeds.
  * - The main-thread bridge (`manager.js`) enforces strict public-only SSRF checks for general requests and a
- *   narrow path+origin allowlist for configured Shiru PC / standalone `anime-release-index` search endpoints.
+ *   narrow path+origin allowlist for configured Shiro PC / standalone `anime-release-index` search endpoints.
  * - Constructs a real Web Standard `Response` from either `body` (`Uint8Array`) or `text` (`string`).
  *
  * @param {typeof fetch} nativeFetch

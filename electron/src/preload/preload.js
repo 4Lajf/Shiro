@@ -453,7 +453,7 @@ if (_emulate) {
     onBackButton: (callback) => {
       if (typeof callback === 'function') _emulatedBackListeners.add(callback)
     },
-    toast: async (message) => { console.info(`[Shiru ${_emulate} toast]`, message) },
+    toast: async (message) => { console.info(`[Shiro ${_emulate} toast]`, message) },
     minimize: () => ipcRenderer.send('minimize'),
     exit: () => ipcRenderer.send('electron:Exit')
   })

@@ -134,7 +134,7 @@ export default class App {
         symbolColor: '#eee',
         height: 28
       } } : {}),
-    ...(instanceLabel ? { title: `Shiru (${instanceLabel})` } : {}),
+    ...(instanceLabel ? { title: `Shiro (${instanceLabel})` } : {}),
     backgroundColor: resolveThemeBackgroundHex(store.get('presetTheme')),
     autoHideMenuBar: true,
     webPreferences: {
@@ -446,7 +446,7 @@ export default class App {
     })
 
     if (process.platform === 'win32') {
-      app.setAppUserModelId('com.github.rockinchaos.shiru')
+      app.setAppUserModelId('watch.shiro.app')
       // this message usually fires in dev-mode from the parent process
       process.on('message', data => {
         if (data === 'graceful-exit') this.destroy()
@@ -472,8 +472,8 @@ export default class App {
     this.mainWindow.webContents.on('render-process-gone', async (e, { reason }) => {
       if (reason === 'crashed') {
         if (++crashcount > 10) {
-          await dialog.showMessageBox({ message: 'Shiru keeps closing unexpectedly.', title: 'Shiru', detail: 'It stopped several times in a row, so it will close now. The help page with fixes opens in your browser.', icon: '/renderer/public/icon_filled.png' })
-          shell.openExternal('https://github.com/4Lajf/Shiru#readme')
+          await dialog.showMessageBox({ message: 'Shiro keeps closing unexpectedly.', title: 'Shiro', detail: 'It stopped several times in a row, so it will close now. The help page with fixes opens in your browser.', icon: '/renderer/public/icon_filled.png' })
+          shell.openExternal('https://github.com/4Lajf/Shiro#readme')
         } else {
           app.relaunch()
         }
@@ -666,11 +666,11 @@ export default class App {
 
     // Open AniList / MyAnimeList OAuth in the user's real system browser so saved logins,
     // Google/Apple OAuth, and MAL's Google reCAPTCHA work natively; the redirect comes back
-    // via the registered `shiru://alauth` / `shiru://malauth` protocol handler (guarded by signInGate).
+    // via the registered `shiro://alauth` / `shiro://malauth` protocol handler (guarded by signInGate).
     // When running in an isolated profile (`--user-data-dir=`, `SHIRU_EMULATE=mobile|tv`, or dev `SHIRU_USER_DATA_DIR`),
-    // `registerDefaultProtocols()` skips touching the OS `shiru://` handler so another Shiru PC instance
+    // `registerDefaultProtocols()` skips touching the OS `shiro://` handler so another Shiro PC instance
     // would otherwise intercept the OS callback. Open an isolated in-app auth window that captures the
-    // `shiru://alauth` / `shiru://malauth` redirect and returns it directly to this window.
+    // `shiro://alauth` / `shiro://malauth` redirect and returns it directly to this window.
     ipcMain.handle('common:linkAccount', async (event, url) => {
       if (!fromMainApp(event)) {
         throw new Error('common:failedAccount')
@@ -720,9 +720,9 @@ export default class App {
         })
         const cleanUa = authWin.webContents.getUserAgent()
           .replace(/\s*Electron\/[^\s]+/gi, '')
-          .replace(/\s*Shiru\/[^\s]+/gi, '')
+          .replace(/\s*Shiro\/[^\s]+/gi, '')
         authWin.webContents.setUserAgent(cleanUa)
-        const callbackRx = /^shiru:\/\/(?:alauth|malauth)(?:[/?#]|$)/i
+        const callbackRx = /^shiro:\/\/(?:alauth|malauth)(?:[/?#]|$)/i
         const handleCallback = (e, targetUrl) => {
           if (typeof targetUrl === 'string' && callbackRx.test(targetUrl)) {
             e.preventDefault()
@@ -1041,7 +1041,7 @@ export default class App {
 
   createTray() {
     if (this.destroyed) return
-    this.tray.setToolTip(instanceLabel ? `Shiru (${instanceLabel})` : 'Shiru')
+    this.tray.setToolTip(instanceLabel ? `Shiro (${instanceLabel})` : 'Shiro')
     this.setTrayMenu()
     this.tray.on('click', () => this.showAndFocus())
   }
@@ -1056,7 +1056,7 @@ export default class App {
     const dlLabel = dlCount > 0
       ? `Downloads: ${dlCount} active${pausedCount > 0 ? ` (${pausedCount} paused)` : ''}`
       : 'Downloads: Idle'
-    const tooltipParts = [instanceLabel ? `Shiru (${instanceLabel})` : 'Shiru']
+    const tooltipParts = [instanceLabel ? `Shiro (${instanceLabel})` : 'Shiro']
     if (ts.remoteRunning) tooltipParts.push(`Remote Host (${ts.connectedDevices || 0} devices)`)
     if (dlCount > 0) tooltipParts.push(`${dlCount} downloads`)
     try { this.tray.setToolTip(tooltipParts.join(' | ')) } catch {}
@@ -1067,12 +1067,12 @@ export default class App {
     }
 
     this.tray.setContextMenu(Menu.buildFromTemplate([
-      { label: instanceLabel ? `Shiru (${instanceLabel})` : 'Shiru', enabled: false },
+      { label: instanceLabel ? `Shiro (${instanceLabel})` : 'Shiro', enabled: false },
       { label: remoteLabel, enabled: false },
       { label: dlLabel, enabled: false },
       ...(this.ready ? [
           { type: 'separator' },
-          { label: 'Show Shiru', click: () => this.showAndFocus() },
+          { label: 'Show Shiro', click: () => this.showAndFocus() },
           { label: 'Restore Window', click: () => this.restoreWindow() },
           ...(dlCount > 0 ? [
             { type: 'separator' },

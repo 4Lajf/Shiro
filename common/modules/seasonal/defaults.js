@@ -91,7 +91,7 @@ export const DEFAULT_SEASONAL = {
   catchUpSort: 'recent',
   /** Optional AutoGrab download folder; falls back to settings.torrentPathNew */
   downloadPath: '',
-  /** Queue Shiru notifications when a grab becomes ready */
+  /** Queue Shiro notifications when a grab becomes ready */
   grabNotify: true,
   /**
    * Usenet / NZB archives (optional): the NZBs Anime Tosho posts of a release, downloaded by a provider or a client.

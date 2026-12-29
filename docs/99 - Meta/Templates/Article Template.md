@@ -5,7 +5,7 @@ status: active
 updated: "{{date}}"
 ---
 
-> [[Shiru Wiki]] › **Chapter Name** › {{title}}
+> [[Shiro Wiki]] › **Chapter Name** › {{title}}
 
 # {{title}}
 
@@ -17,5 +17,5 @@ Brief summary of what this page covers and when to read it.
 
 ---
 
-| ← [[Previous]] | [[Shiru Wiki\|Wiki Index]] | [[Next]] → |
+| ← [[Previous]] | [[Shiro Wiki\|Wiki Index]] | [[Next]] → |
 | :--- | :---: | ---: |

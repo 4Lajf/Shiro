@@ -1,4 +1,4 @@
-// Selftest for desktop system-browser OAuth (AniList + MyAnimeList), flexible shiru:// protocol callback parsing,
+// Selftest for desktop system-browser OAuth (AniList + MyAnimeList), flexible shiro:// protocol callback parsing,
 // and null-userID safety in malClient when signed in only to AniList or signed out.
 // Run: node --experimental-default-type=module scripts/oauth-browser-and-mal-null-selftest.mjs
 import assert from 'node:assert/strict'
@@ -18,7 +18,7 @@ assert.ok(linkBlock.length > 0, 'common:linkAccount handler present in electron/
 assert.match(linkBlock, /allowedHosts\s*=\s*new Set\(\['anilist\.co',\s*'www\.anilist\.co',\s*'myanimelist\.net',\s*'www\.myanimelist\.net'\]\)/, 'allowlists AniList & MyAnimeList hosts')
 assert.match(linkBlock, /parsedUrl\.protocol\s*!==\s*'https:'/, 'enforces https:// only')
 assert.match(linkBlock, /shell\.openExternal\(parsedUrl\.toString\(\)\)/, 'opens OAuth in system browser via shell.openExternal')
-assert.match(linkBlock, /return null/, 'returns null so signInGate stays armed for shiru:// callback')
+assert.match(linkBlock, /return null/, 'returns null so signInGate stays armed for shiro:// callback')
 const openIdx = linkBlock.indexOf('shell.openExternal(')
 const bwIdx = linkBlock.indexOf('new BrowserWindow')
 if (bwIdx !== -1) {
@@ -29,21 +29,21 @@ if (bwIdx !== -1) {
   assert.match(linkBlock.slice(bwIdx), /nodeIntegration:\s*false/, 'isolated fallback auth BrowserWindow keeps nodeIntegration: false')
 }
 
-// 2. protocol.js protocolRx must accept both shiru://malauth/?code=... and shiru://malauth?code=... (and alauth with or without '/')
+// 2. protocol.js protocolRx must accept both shiro://malauth/?code=... and shiro://malauth?code=... (and alauth with or without '/')
 //    and must register OS protocols only inside Protocol's constructor (never at top-level import in secondary instances or --user-data-dir runs)
 const protoSrc = readFileSync(join(ROOT, 'electron', 'src', 'main', 'protocol.js'), 'utf8')
 assert.match(protoSrc, /function registerDefaultProtocols\s*\(\)/, 'protocol registration lives inside registerDefaultProtocols()')
-assert.match(protoSrc, /--user-data-dir=/, 'isolated --user-data-dir runs do not overwrite OS shiru:// handler')
+assert.match(protoSrc, /--user-data-dir=/, 'isolated --user-data-dir runs do not overwrite OS shiro:// handler')
 assert.match(protoSrc, /constructor\s*\(window\)\s*\{[\s\S]*?registerDefaultProtocols\(\)/, 'registerDefaultProtocols() runs only in primary instance Protocol constructor')
 const rxMatch = protoSrc.match(/protocolRx\s*=\s*(\/[^\r\n]+\/[gimsuy]*)/)
 assert.ok(rxMatch, 'protocolRx found in electron/src/main/protocol.js')
 const protocolRx = eval(rxMatch[1]) // eslint-disable-line no-eval
 for (const [url, expectedKey, expectedPayload] of [
-  ['shiru://malauth/?code=abc123&state=xyz789', 'malauth', '?code=abc123&state=xyz789'],
-  ['shiru://malauth?code=abc123&state=xyz789', 'malauth', '?code=abc123&state=xyz789'],
-  ['shiru://alauth/#access_token=tok1&token_type=Bearer', 'alauth', '#access_token=tok1&token_type=Bearer'],
-  ['shiru://alauth#access_token=tok1&token_type=Bearer', 'alauth', '#access_token=tok1&token_type=Bearer'],
-  ['shiru://w2g/deadbeef', 'w2g', 'deadbeef']
+  ['shiro://malauth/?code=abc123&state=xyz789', 'malauth', '?code=abc123&state=xyz789'],
+  ['shiro://malauth?code=abc123&state=xyz789', 'malauth', '?code=abc123&state=xyz789'],
+  ['shiro://alauth/#access_token=tok1&token_type=Bearer', 'alauth', '#access_token=tok1&token_type=Bearer'],
+  ['shiro://alauth#access_token=tok1&token_type=Bearer', 'alauth', '#access_token=tok1&token_type=Bearer'],
+  ['shiro://w2g/deadbeef', 'w2g', 'deadbeef']
 ]) {
   const m = url.match(protocolRx)
   assert.ok(m, `protocolRx matched ${url}`)

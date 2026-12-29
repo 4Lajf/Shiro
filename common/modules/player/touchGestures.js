@@ -1,5 +1,5 @@
 /**
- * Mobile touch gesture recognizer for Shiru's video player:
+ * Mobile touch gesture recognizer for Shiro's video player:
  * - Double-tap left / right side: seek -/+ configurable seconds (default 5s, accumulates on rapid taps)
  * - Vertical swipe on left half: brightness adjustment (0.25 .. 1.0)
  * - Vertical swipe on right half: volume delta adjustment

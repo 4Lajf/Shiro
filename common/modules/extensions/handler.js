@@ -74,7 +74,7 @@ export async function buildTorrentQueryOptions ({ media, episode, resolution = '
 
 /**
  * Lightweight check for whether at least one enabled installed torrent extension implements `list(query)`
- * (structured release lists for Shiru's local ranker / AutoGrab).
+ * (structured release lists for Shiro's local ranker / AutoGrab).
  */
 export async function hasEnabledListExtension () {
   if (!installedExtensionsMayRun()) return false
@@ -95,7 +95,7 @@ export async function hasEnabledListExtension () {
 
 /**
  * Query enabled installed extensions that implement the optional structured `list(query)` method
- * (returning a `.list.json` v2 or `RankResponse` for Shiru's local client-side ranker).
+ * (returning a `.list.json` v2 or `RankResponse` for Shiro's local client-side ranker).
  * Supports streaming approximate progress (`onProgress`) and partial ranked lists (`onPartial`)
  * while multi-source extensions are still fetching slower hosts.
  * Automatically runs native `TORRENT.scrape` on returned torrent hashes missing seeder counts when Auto-scrape is enabled.
@@ -180,7 +180,7 @@ export async function getExtensionListResults ({ media, episode, resolution = ''
 
 /**
  * The installed extensions' results for the torrent modal. They run only while the custom release-index source is off
- * (`installedExtensionsMayRun`, sourceConflict.js): the Shiru source's list is the index server's (`POST /rank`, rankedModal.js),
+ * (`installedExtensionsMayRun`, sourceConflict.js): the Shiro source's list is the index server's (`POST /rank`, rankedModal.js),
  * which the modal asks itself.
  * @param {{media: import('@/modules/providers/anilist/al.d.ts').Media, episode?: number, batch: boolean, movie: boolean, resolution: string}} opts
  * @returns {Promise<Map<string, { name: string, icon?: string, promise: Promise<any> }>>}

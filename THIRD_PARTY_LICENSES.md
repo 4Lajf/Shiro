@@ -1,14 +1,14 @@
 # Third-Party Licenses & Notices
 
-Shiru distributes and links against third-party open-source media libraries for its unified `libmpv` video playback engine.
+Shiro distributes and links against third-party open-source media libraries for its unified `libmpv` video playback engine.
 
-## Shiru
+## Shiro
 - License: **GPL-3.0-or-later** (compatible with GPLv2+ / GPLv3+ builds of `mpv` and `FFmpeg`).
 
 ## `electron-libmpv` (vendored in `vendor/electron-libmpv/`)
 - Upstream: https://github.com/REVENGE977/electron-libmpv
 - License: **MIT**
-- Modifications: Customized app identifier (`Shiru`), anime playback defaults (`volume-max=300`, `embeddedfonts=yes`, `sub-auto=no`, `cache=yes`), and synchronous `commandSync` binding.
+- Modifications: Customized app identifier (`Shiro`), anime playback defaults (`volume-max=300`, `embeddedfonts=yes`, `sub-auto=no`, `cache=yes`), and synchronous `commandSync` binding.
 
 ## `libmpv` (Desktop Windows / macOS / Linux)
 - Upstream: https://mpv.io / https://github.com/mpv-player/mpv

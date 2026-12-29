@@ -564,7 +564,7 @@ window.android = {
    * @returns {Promise<{ granted: boolean, error?: string | null }>} Resolves with granted `true` when access is granted, otherwise `false`.
    */
   requestFileAccess: async () => {
-    if ((await Filesystem.requestPermissions()).publicStorage !== 'granted') return { granted: false, error: 'Shiru is not allowed to read and write in the download folder. Close this message to open the permission screen.' }
+    if ((await Filesystem.requestPermissions()).publicStorage !== 'granted') return { granted: false, error: 'Shiro is not allowed to read and write in the download folder. Close this message to open the permission screen.' }
     else if (await FileManager.hasAllFilesAccess()) return { granted: true }
     try {
       await FileManager.requestAllFilesAccess()
@@ -576,7 +576,7 @@ window.android = {
         if (state.isActive) {
           listener.remove()
           if (await FileManager.hasAllFilesAccess()) resolve({ granted: true })
-          else resolve({ granted: false, error: 'To use another download folder, allow "All files access" for Shiru. Close this message to open that screen.' })
+          else resolve({ granted: false, error: 'To use another download folder, allow "All files access" for Shiro. Close this message to open that screen.' })
         }
       })
     })
@@ -682,7 +682,7 @@ window.android = {
         const id = idOf(item)
         if (seen.has(id)) continue
         seen.add(id)
-        const link = `shiru://anime/${Number(item.mediaId)}`
+        const link = `shiro://anime/${Number(item.mediaId)}`
         notifications.push({
           id,
           title: String(item.title || 'My calendar').slice(0, 100),
@@ -701,5 +701,5 @@ window.android = {
     }
   },
   syncTvWatchNext: (programs = []) => TvChannels.syncWatchNext(programs),
-  syncTvPreviewChannel: (programs = [], channelTitle = 'Shiru: Library & Airing') => TvChannels.syncPreviewChannel(programs, channelTitle)
+  syncTvPreviewChannel: (programs = [], channelTitle = 'Shiro: Library & Airing') => TvChannels.syncPreviewChannel(programs, channelTitle)
 }

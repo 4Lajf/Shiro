@@ -1,7 +1,7 @@
 /**
  * Delay notices for seasonal posters.
  *
- * Data sources: Shiru's AnimeSchedule feeds (`animeSchedule.dubAiring` / `subAiring`) for dub delays and the
+ * Data sources: Shiro's AnimeSchedule feeds (`animeSchedule.dubAiring` / `subAiring`) for dub delays and the
  * AniList entry's air times for broadcast breaks. The decision is in `delayNoticeCore.js`: a broadcast
  * break shows to everyone, a dub delay to a viewer who prefers dubs.
  */

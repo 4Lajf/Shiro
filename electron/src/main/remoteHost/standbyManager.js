@@ -7,9 +7,12 @@ import log from 'electron-log'
 import { readJsonSafe, writeJsonAtomic } from '../atomicJson.js'
 
 const WIN_RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
-const WIN_RUN_VALUE = 'ShiruStandby'
-const MAC_PLIST_NAME = 'com.github.rockinchaos.shiru.standby.plist'
-const LINUX_DESKTOP_NAME = 'shiru-standby.desktop'
+const WIN_RUN_VALUE = 'ShiroStandby'
+const LEGACY_WIN_RUN_VALUE = 'ShiruStandby'
+const MAC_PLIST_NAME = 'watch.shiro.standby.plist'
+const LEGACY_MAC_PLIST_NAME = 'com.github.rockinchaos.shiru.standby.plist'
+const LINUX_DESKTOP_NAME = 'shiro-standby.desktop'
+const LEGACY_LINUX_DESKTOP_NAME = 'shiru-standby.desktop'
 
 function isProcessAlive (pid) {
   const n = Number(pid)
@@ -101,6 +104,13 @@ export function syncStandbyAutoStart ({ enabled, rootDir, helperScriptPath }) {
   const execPath = process.execPath
   const scriptPath = helperScriptPath || resolveStandbyScriptPath()
   if (process.platform === 'win32') {
+    // Always remove any legacy ShiruStandby startup entry so an older standby helper never holds the Remote Host port.
+    try {
+      execFileSync('reg.exe', ['delete', WIN_RUN_KEY, '/v', LEGACY_WIN_RUN_VALUE, '/f'], {
+        stdio: 'ignore',
+        windowsHide: true
+      })
+    } catch {}
     const vbsPath = path.join(rootDir, 'standby-launch.vbs')
     if (enabled && execPath && scriptPath && fs.existsSync(scriptPath)) {
       try {
@@ -136,6 +146,10 @@ export function syncStandbyAutoStart ({ enabled, rootDir, helperScriptPath }) {
   }
 
   if (process.platform === 'darwin') {
+    try {
+      const legacyPlist = path.join(os.homedir(), 'Library', 'LaunchAgents', LEGACY_MAC_PLIST_NAME)
+      if (fs.existsSync(legacyPlist)) fs.unlinkSync(legacyPlist)
+    } catch {}
     const plistPath = path.join(os.homedir(), 'Library', 'LaunchAgents', MAC_PLIST_NAME)
     if (enabled && execPath && scriptPath && fs.existsSync(scriptPath)) {
       try {
@@ -145,7 +159,7 @@ export function syncStandbyAutoStart ({ enabled, rootDir, helperScriptPath }) {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>com.github.rockinchaos.shiru.standby</string>
+  <key>Label</key><string>watch.shiro.standby</string>
   <key>ProgramArguments</key>
   <array>
     <string>${xmlEsc(execPath)}</string>
@@ -170,6 +184,10 @@ export function syncStandbyAutoStart ({ enabled, rootDir, helperScriptPath }) {
   }
 
   if (process.platform === 'linux') {
+    try {
+      const legacyDesktop = path.join(os.homedir(), '.config', 'autostart', LEGACY_LINUX_DESKTOP_NAME)
+      if (fs.existsSync(legacyDesktop)) fs.unlinkSync(legacyDesktop)
+    } catch {}
     const desktopPath = path.join(os.homedir(), '.config', 'autostart', LINUX_DESKTOP_NAME)
     if (enabled && execPath && scriptPath && fs.existsSync(scriptPath)) {
       try {
@@ -177,7 +195,7 @@ export function syncStandbyAutoStart ({ enabled, rootDir, helperScriptPath }) {
         const desktop = [
           '[Desktop Entry]',
           'Type=Application',
-          'Name=Shiru Standby Helper',
+          'Name=Shiro Standby Helper',
           `Exec=env ELECTRON_RUN_AS_NODE=1 "${execPath}" "${scriptPath}" "${rootDir}"`,
           'Hidden=false',
           'NoDisplay=true',

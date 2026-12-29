@@ -1,9 +1,9 @@
 <script>
   /**
-   * Watch Together UI for Shiru desktop and Android.
+   * Watch Together UI for Shiro desktop and Android.
    *
    * Idle: one centred stage (title, Online lobby / Syncplay switch on desktop, one card) so a wide window shows it in the middle.
-   * In a session: Shiru's page toolbar (title, mode tabs, session actions) over full-width framed panes, as on Library and Schedule.
+   * In a session: Shiro's page toolbar (title, mode tabs, session actions) over full-width framed panes, as on Library and Schedule.
    * Colors are the app's theme tokens; the primary action is the app's white button.
    */
   import { onDestroy, tick } from 'svelte'
@@ -44,7 +44,7 @@
 
   /** @type {import('@/modules/w2g/client.js').W2GCoreClient | null} */
   export let client = null
-  /** Show the desktop-only Syncplay tab (Shiru desktop only). */
+  /** Show the desktop-only Syncplay tab (Shiro desktop only). */
   export let showSyncplayTab = false
   /** Active mode in the top toolbar. @type {'online' | 'syncplay'} */
   export let activeKind = 'online'
@@ -625,7 +625,7 @@
 </div>
 
 <style>
-  /* `--u` is one design unit (0.1rem). Colors come from Shiru's theme tokens (Dark and AMOLED). */
+  /* `--u` is one design unit (0.1rem). Colors come from Shiro's theme tokens (Dark and AMOLED). */
   .wt-root {
     --u: 0.1rem;
     --wt-canvas: var(--dark-color);
@@ -1138,7 +1138,7 @@
     .wt-card { padding: calc(var(--u) * 16) calc(var(--u) * 18); gap: calc(var(--u) * 10); }
   }
 
-  /* Match Shiru's global TV text-input focus spec (common/css.css) while preserving invalid cues.
+  /* Match Shiro's global TV text-input focus spec (common/css.css) while preserving invalid cues.
      Button/tab/segment TV focus is owned by .ui-btn* / .ui-tab / .ui-seg-btn in common/styles/platforms.css. */
   :global(:root.tv) .wt-members-pane .wt-tool-btn:focus,
   :global(:root.tv) .wt-members-pane .wt-icon-btn:focus,

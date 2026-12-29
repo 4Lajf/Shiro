@@ -325,7 +325,7 @@ export function sanitizeDownloadRequest (raw) {
 export function createRemoteHostServer (opts = {}) {
   let port = sanitizePort(opts.port, 8789)
   let exposeMode = sanitizeExposeMode(opts.exposeMode || 'lan')
-  let serverName = String(opts.serverName || os.hostname() || 'Shiru PC').trim().slice(0, 80)
+  let serverName = String(opts.serverName || os.hostname() || 'Shiro PC').trim().slice(0, 80)
   let token = String(opts.token || '').trim() || generateRemoteToken()
   let allowRemoteDelete = opts.allowRemoteDelete !== false
 
@@ -1443,7 +1443,7 @@ export function createRemoteHostServer (opts = {}) {
             return c.deviceKind === session.deviceKind
           })
           if (!delivered) {
-            return sendJson(req, res, 404, { ok: false, error: `${session.deviceName} is not connected right now. Keep Shiru open on your TV.` })
+            return sendJson(req, res, 404, { ok: false, error: `${session.deviceName} is not connected right now. Keep Shiro open on your TV.` })
           }
           return sendJson(req, res, 200, { ok: true, delivered, savedSidecar, id: castEvent.id })
         }
@@ -1653,7 +1653,7 @@ export function createRemoteHostServer (opts = {}) {
           return sendJson(req, res, 503, { ok: false, error: 'Too many active event streams' })
         }
         const deviceId = String(urlObj.searchParams.get('deviceId') || crypto.randomUUID()).trim().slice(0, 80)
-        const deviceName = String(urlObj.searchParams.get('deviceName') || 'Shiru Device').trim().slice(0, 80)
+        const deviceName = String(urlObj.searchParams.get('deviceName') || 'Shiro Device').trim().slice(0, 80)
         const rawKind = String(urlObj.searchParams.get('deviceKind') || 'mobile').trim().toLowerCase()
         const deviceKind = ['tv', 'mobile', 'desktop'].includes(rawKind) ? rawKind : 'mobile'
         const clientId = crypto.randomUUID()
@@ -1915,7 +1915,7 @@ export function createRemoteHostServer (opts = {}) {
           duration: Math.max(0, Number(body?.duration) || 0),
           paused: Boolean(body?.paused),
           deviceId: String(body?.deviceId || '').trim().slice(0, 80),
-          deviceName: String(body?.deviceName || 'Shiru Device').trim().slice(0, 80),
+          deviceName: String(body?.deviceName || 'Shiro Device').trim().slice(0, 80),
           deviceKind: String(body?.deviceKind || 'desktop').trim().slice(0, 24),
           updatedAt: nowFn()
         }

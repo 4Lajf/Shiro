@@ -82,7 +82,7 @@ export function registerSeasonalIpc (appCtx) {
         const { keep, refused } = nzbSelectionFor(nzbManifestFromXml(nzbContent, opts.name), opts.selection)
         if (refused && opts.selection?.automatic === true) return { ok: false, notAutomatic: true, error: 'This Usenet download names no video file, so it was not downloaded automatically.' }
         if (refused && (Array.isArray(opts.selection?.files) || opts.selection?.archive)) return { ok: false, error: 'The NZB no longer holds the files proven for this episode.' }
-        if (refused) return { ok: false, error: 'This Usenet download holds only programs or scripts, which Shiru never downloads.' }
+        if (refused) return { ok: false, error: 'This Usenet download holds only programs or scripts, which Shiro never downloads.' }
         if (keep) nzbContent = trimNzb(nzbContent, keep)
       }
       const result = await enqueueNzb({

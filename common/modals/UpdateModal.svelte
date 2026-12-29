@@ -126,11 +126,11 @@
             title: 'Update Available!',
             message: `An update to v${version}${semver.prerelease(version) ? ' (Nightly)' : ''} ${SUPPORTS.isAndroid || manualInstall ? 'is available for download and installation' : 'has been downloaded and is ready for installation'}.`,
             // 'Update Now' brings the app forward with its update window open; the update itself starts from that window's button. A link
-            // that installs (shiru://update/) no longer exists: any web page could carry it (security audit 2026-11-11, second pass, row 22).
-            button: [{ text: 'Update Now', activation: 'shiru://show/' }, { text: `What's New`, activation: 'shiru://changelog/' }],
+            // that installs (shiro://update/) no longer exists: any web page could carry it (security audit 2026-11-11, second pass, row 22).
+            button: [{ text: 'Update Now', activation: 'shiro://show/' }, { text: `What's New`, activation: 'shiro://changelog/' }],
             activation: {
               type: 'protocol',
-              launch: 'shiru://show/'
+              launch: 'shiro://show/'
             }
           })
         }
@@ -138,7 +138,7 @@
     }
   }
 
-  // An update that did not pass Shiru's own check (the main process, updateCheck.js) has been deleted there: nothing is ready or
+  // An update that did not pass Shiro's own check (the main process, updateCheck.js) has been deleted there: nothing is ready or
   // on its way any more, and the viewer reads the one sentence it sends. Other systems have no such event.
   const updateRefused = writable(null)
   COMMON.onUpdateRefused?.((sentence) => {
@@ -195,7 +195,7 @@
     if (updating || kit) return
     updating = true
     updatePromise = createDeferred()
-    const id = toast.loading(manualInstall ? 'Opening download page...' : SUPPORTS.isAndroid ? 'Downloading update...' : 'Preparing update...', { duration: Infinity, description: !manualInstall && !SUPPORTS.isAndroid ? 'Shiru will restart when ready.' : undefined })
+    const id = toast.loading(manualInstall ? 'Opening download page...' : SUPPORTS.isAndroid ? 'Downloading update...' : 'Preparing update...', { duration: Infinity, description: !manualInstall && !SUPPORTS.isAndroid ? 'Shiro will restart when ready.' : undefined })
     updatePromise.promise.then(() => {
       toast.success(manualInstall ? 'Download page opened' : 'Update complete', {
         id, duration: 6_000, description: manualInstall ? undefined : 'Restarting...'
@@ -228,7 +228,7 @@
     updatePromise.reject()
   })
 
-  const deliveryText = 'Delivered directly from GitHub releases. If you installed Shiru via F-Droid or IzzyOnDroid, updating here bypasses their screening.'
+  const deliveryText = 'Delivered directly from GitHub releases. If you installed Shiro via F-Droid or IzzyOnDroid, updating here bypasses their screening.'
 </script>
 
 <SoftModal class='update-popup m-0 d-flex flex-column' overflowY='auto' css='z-105 m-0 p-0 update-scrim' innerCss='m-0 p-0' sheetOnPhone={true} isKit={!!kit} showModal={kit ? true : $modal[modal.UPDATE_PROMPT]} close={() => close(false)} id={kit ? 'kit_update_prompt' : modal.UPDATE_PROMPT}>
@@ -291,7 +291,7 @@
               </div>
               {#if isLesser && !SUPPORTS.isTV}
                 <div class='notice-text mt-5'>
-                  Upgrading from an earlier version? <button data-focus-tier='pill' type='button' class='inline-link' on:click={() => COMMON.openURI('https://github.com/4Lajf/Shiru/releases')}>View previous releases</button>.
+                  Upgrading from an earlier version? <button data-focus-tier='pill' type='button' class='inline-link' on:click={() => COMMON.openURI('https://github.com/4Lajf/Shiro/releases')}>View previous releases</button>.
                 </div>
               {/if}
             </div>
@@ -302,7 +302,7 @@
             <div class='min-w-0'>
               <div class='notice-title'>Multiple versions behind</div>
               <div class='notice-text'>
-                Some intermediate updates are skipped here.{#if !SUPPORTS.isTV} <button data-focus-tier='pill' type='button' class='inline-link' on:click={() => COMMON.openURI('https://github.com/4Lajf/Shiru/releases')}>See all release notes</button>.{/if}
+                Some intermediate updates are skipped here.{#if !SUPPORTS.isTV} <button data-focus-tier='pill' type='button' class='inline-link' on:click={() => COMMON.openURI('https://github.com/4Lajf/Shiro/releases')}>See all release notes</button>.{/if}
               </div>
             </div>
           </div>
@@ -389,7 +389,7 @@
         {#if !view.manualInstall && view.android}
           Downloads the APK installer
         {:else if !view.manualInstall && view.updating}
-          Shiru will restart when ready
+          Shiro will restart when ready
         {:else if !view.manualInstall}
           Ready to install on restart
         {/if}

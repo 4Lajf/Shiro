@@ -274,7 +274,7 @@
     try {
       const parsed = JSON.parse(await file.text())
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        toast.error('Choose a valid Shiru settings .json backup file')
+        toast.error('Choose a valid Shiro settings .json backup file')
         return
       }
       const res = await castToTv('importConfig', { settingsBackup: parsed }, selectedId)
@@ -282,7 +282,7 @@
         toast.success(`Settings backup sent to ${selectedTv?.deviceName || 'TV'}`)
       }
     } catch {
-      toast.error('Choose a valid Shiru settings .json backup file')
+      toast.error('Choose a valid Shiro settings .json backup file')
     } finally {
       sendingDrop = false
     }
@@ -406,7 +406,7 @@
       {#if !connected}
         <div class='rm-context rm-empty'>
           <div class='rm-empty-copy'>
-            <div class='rm-empty-hint'>Open Shiru on your TV, then refresh.</div>
+            <div class='rm-empty-hint'>Open Shiro on your TV, then refresh.</div>
           </div>
           <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon rm-refresh' title='Refresh' aria-label='Refresh' disabled={refreshing} on:click={refresh}>
             <RefreshCw size='16' strokeWidth='2.2' />

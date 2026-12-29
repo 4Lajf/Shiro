@@ -9,8 +9,8 @@ export function notAgainLine (episodes) {
   const n = Number(episodes) || 0
   if (n <= 0) return ''
   return n === 1
-    ? 'Shiru will not download this episode again by itself. Download it yourself if you want it back.'
-    : 'Shiru will not download these episodes again by itself. Download them yourself if you want them back.'
+    ? 'Shiro will not download this episode again by itself. Download it yourself if you want it back.'
+    : 'Shiro will not download these episodes again by itself. Download them yourself if you want them back.'
 }
 
 /**

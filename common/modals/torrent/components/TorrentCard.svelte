@@ -599,7 +599,7 @@
 
   let scorePeek = false
   let cardHovered = false
-  // The score peek is the server's (the rows and the sum its list sorted by); an installed extension's row has no Shiru score.
+  // The score peek is the server's (the rows and the sum its list sorted by); an installed extension's row has no Shiro score.
   $: scoreTable = scorePeek && result?.served?.scoreBreakdown ? result.served.scoreBreakdown : { rows: [], total: 0 }
 
   function formatPoints (n) {
@@ -771,7 +771,7 @@
         {/if}
       {:else}
       {#if hasTorrent}
-        <!-- Plays in Shiru's player right away, downloading as it plays. -->
+        <!-- Plays in Shiro's player right away, downloading as it plays. -->
         <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => play(result))}>
           <span class='menu-item-text'>Play now</span>
           {#if clickAction === 'play'}<span class='menu-gesture'>default</span>{/if}

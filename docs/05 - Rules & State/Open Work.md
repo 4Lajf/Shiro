@@ -5,11 +5,11 @@ status: active
 updated: "2026-12-29"
 ---
 
-> [[Shiru Wiki]] › **Rules & State** › Open Work
+> [[Shiro Wiki]] › **Rules & State** › Open Work
 
 # Open Work
 
-Active Shiru follow-ups waiting for owner input or hardware/release gates. Closed items live in git history; full test coverage and deferred mock boundaries live in [[Testing & Live Verification]].
+Active Shiro follow-ups waiting for owner input or hardware/release gates. Closed items live in git history; full test coverage and deferred mock boundaries live in [[Testing & Live Verification]].
 
 ## Open App Items
 
@@ -19,5 +19,5 @@ Active Shiru follow-ups waiting for owner input or hardware/release gates. Close
 
 ---
 
-| ← [[Current State]] | [[Shiru Wiki\|Wiki Index]] | [[Decisions Log]] → |
+| ← [[Current State]] | [[Shiro Wiki\|Wiki Index]] | [[Decisions Log]] → |
 | :--- | :---: | ---: |

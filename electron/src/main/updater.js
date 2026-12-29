@@ -169,8 +169,8 @@ export default class Updater {
       })
       if (this.isManualInstall) {
         const url = semver.valid(this.latestVersion) && semver.prerelease(this.latestVersion)
-          ? `https://github.com/4Lajf/Shiru/releases/tag/v${this.latestVersion}`
-          : 'https://github.com/4Lajf/Shiru/releases/latest'
+          ? `https://github.com/4Lajf/Shiro/releases/tag/v${this.latestVersion}`
+          : 'https://github.com/4Lajf/Shiro/releases/latest'
         shell.openExternal(url)
       }
       this.hasUpdate = false

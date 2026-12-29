@@ -81,7 +81,7 @@ export function buildModalServerOptions ({ remote = null, shiru = null, extensio
 
   if (shiru?.enabled) {
     const host = hostLabelFromUrl(shiru.url)
-    const label = String(shiru.label || '').trim() || (host ? `Shiru (${host})` : 'Shiru Index')
+    const label = String(shiru.label || '').trim() || (host ? `Shiro (${host})` : 'Shiro Index')
     out.push({
       id: 'shiru',
       kind: 'index',

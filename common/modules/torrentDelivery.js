@@ -215,7 +215,7 @@ export function manualDeliveryOpts (search, opts) {
 
 /**
  * A release queued or played by hand from the search modal, with the delivery its /rank row carries (`row.delivery`:
- * Shiru's inspection of the row's file list against the episode, in answer.handoff's field names). Without it the
+ * Shiro's inspection of the row's file list against the episode, in answer.handoff's field names). Without it the
  * worker would pick a pack's files by name. Returns the stage's wanted episodes and options (the proven files as `fileIndexHints`, the
  * season and extras hints), and `paths` for playback (`servedPlaybackFile`); null when the row has no proven file.
  *

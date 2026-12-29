@@ -57,7 +57,7 @@ function setDefaults() {
   const feeds = Array.isArray(storedSettings?.rssFeedsNew) && storedSettings.rssFeedsNew.every(Array.isArray) ? storedSettings.rssFeedsNew : defaults.rssFeedsNew
   const custom = Array.isArray(storedSettings?.customSections) && storedSettings.customSections.every(Array.isArray) ? storedSettings.customSections : defaults.customSections
   scopedDefaults = {
-    homeSections: [...feeds.map(([title]) => [title, ['N/A'], ['N/A']]), ['New on Shiru', ['N/A'], ['N/A']], ...custom.map(([title]) => [title, 'TRENDING_DESC', ['TV', 'MOVIE']]), ['Subbed Releases', 'N/A', ['TV', 'MOVIE', 'OVA', 'ONA']], ['Dubbed Releases', 'N/A', ['TV', 'MOVIE', 'OVA', 'ONA']], ['Continue Watching', 'UPDATED_TIME_DESC', []], ['Sequels You Missed', 'POPULARITY_DESC', []], ['Planning List', 'POPULARITY_DESC', []], ['Popular This Season', 'N/A', ['TV', 'MOVIE']], ['Trending Now', 'N/A', ['TV', 'MOVIE']]]
+    homeSections: [...feeds.map(([title]) => [title, ['N/A'], ['N/A']]), ['New on Shiro', ['N/A'], ['N/A']], ...custom.map(([title]) => [title, 'TRENDING_DESC', ['TV', 'MOVIE']]), ['Subbed Releases', 'N/A', ['TV', 'MOVIE', 'OVA', 'ONA']], ['Dubbed Releases', 'N/A', ['TV', 'MOVIE', 'OVA', 'ONA']], ['Continue Watching', 'UPDATED_TIME_DESC', []], ['Sequels You Missed', 'POPULARITY_DESC', []], ['Planning List', 'POPULARITY_DESC', []], ['Popular This Season', 'N/A', ['TV', 'MOVIE']], ['Trending Now', 'N/A', ['TV', 'MOVIE']]]
   }
 }
 
@@ -133,7 +133,7 @@ window.addEventListener('paste', (event) => {
           event.preventDefault()
           handleMalToken(code, state)
         }
-      } else if (/^shiru:\/\/pair\b/i.test(text.trim())) {
+      } else if (/^shiro:\/\/pair\b/i.test(text.trim())) {
         event.preventDefault()
         import('@/modules/remoteServer/client.js').then(({ handlePairingLink }) => handlePairingLink(text.trim()))
       } else {
@@ -142,11 +142,11 @@ window.addEventListener('paste', (event) => {
         const anilistMatch = text.match(anilistRegex)
         const malMatch = text.match(malRegex)
         let protocol = text
-        if (anilistMatch || malMatch || text.match('shiru://')) event.preventDefault()
+        if (anilistMatch || malMatch || text.match('shiro://')) event.preventDefault()
         if (anilistMatch) {
-          protocol = `shiru://anime/${anilistMatch[1]}`
+          protocol = `shiro://anime/${anilistMatch[1]}`
         } else if (malMatch) {
-          protocol = `shiru://malanime/${malMatch[1]}`
+          protocol = `shiro://malanime/${malMatch[1]}`
         }
         COMMON.handleProtocol(protocol)
       }
@@ -162,7 +162,7 @@ COMMON.onProviderToken(signInGate.only((provider, opts) => {
   else debug(`onProviderToken: unknown provider ${provider}`)
 }, (provider) => {
   debug(`onProviderToken: no ${provider} sign-in was started here, dropped`)
-  toast.error("Shiru didn't sign in", { description: 'Start signing in from Profiles in the app, and finish within ten minutes.', duration: 10_000 })
+  toast.error("Shiro didn't sign in", { description: 'Start signing in from Profiles in the app, and finish within ten minutes.', duration: 10_000 })
 }))
 async function handleToken (token) {
   const { anilistClient } = await import('./providers/anilist/anilist.js')
@@ -467,7 +467,7 @@ export function buildLocalAccountsSnapshot () {
 }
 
 /**
- * Apply OAuth accounts synced from a paired Shiru PC onto this device (used for TV OAuth via pairing).
+ * Apply OAuth accounts synced from a paired Shiro PC onto this device (used for TV OAuth via pairing).
  * @param {any} snapshot
  * @returns {Promise<{ ok: boolean, count: number, changed: boolean, error?: string }>}
  */
@@ -482,7 +482,7 @@ export async function applyRemoteAccountsSnapshot (snapshot) {
     : []
   const primary = incomingAl || incomingMal || incomingExtra[0] || null
   if (!primary) {
-    return { ok: false, count: 0, changed: false, error: 'No AniList or MyAnimeList account is signed in on Shiru PC.' }
+    return { ok: false, count: 0, changed: false, error: 'No AniList or MyAnimeList account is signed in on Shiro PC.' }
   }
   const primaryKey = getProfileKey(primary)
   const secondary = []

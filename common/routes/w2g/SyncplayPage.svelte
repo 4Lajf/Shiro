@@ -216,7 +216,7 @@
     seedingTorrents: $seedingTorrents,
     mediaCache: $mediaCache
   })
-  // Never suggest re-opening the file that is already open in Shiru.
+  // Never suggest re-opening the file that is already open in Shiro.
   $: matchableLocalEpisodes = localEpisodes.filter((item) => item.name !== ownFile && (!activeLocalPath || item.path !== activeLocalPath))
   $: matchingLocalEpisodes = (() => {
     const q = libraryQuery.trim().toLowerCase()
@@ -798,12 +798,12 @@
     const text = String(joinText || '').trim()
     if (!text) {
       if (showInvalid) {
-        inviteError = 'Paste a shiru://syncplay/ link or server/room.'
+        inviteError = 'Paste a shiro://syncplay/ link or server/room.'
         inviteInputEl?.focus()
       }
       return
     }
-    const m = text.match(/shiru:\/\/syncplay\/(.+)/i)
+    const m = text.match(/shiro:\/\/syncplay\/(.+)/i)
     if (m) {
       const parsed = parseInviteQuery(m[1])
       if (parsed.host) {
@@ -828,7 +828,7 @@
       return
     }
     if (showInvalid) {
-      inviteError = 'Use a shiru://syncplay/ link or server/room.'
+      inviteError = 'Use a shiro://syncplay/ link or server/room.'
       inviteInputEl?.focus()
     }
   }
@@ -1254,7 +1254,7 @@
 
           <!-- Right column: Playback first, then People in room, then Shared playlist. -->
           <aside use:markSyncplaySide class='side-col sp-room-side d-flex flex-column min-h-0 overflow-y-auto'>
-            <!-- 1. Episode / Shiru Player Focal Card (sole solid primary CTA on screen) -->
+            <!-- 1. Episode / Shiro Player Focal Card (sole solid primary CTA on screen) -->
             <section class='frame episode-pane flex-shrink-0' class:drop-active={isDraggingRoom && !isDraggingPlaylist} aria-label='Your episode'>
               <div class='pane-head justify-content-between'>
                 <span>{isDraggingRoom && !isDraggingPlaylist ? 'Drop video to play' : 'Episode'}</span>

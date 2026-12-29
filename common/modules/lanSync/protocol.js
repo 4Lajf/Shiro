@@ -1,7 +1,7 @@
 /**
- * Pure protocol & CRDT/LWW merge helpers for Shiru's automatic LAN Library Sync (`SHIRU-LIBSYNC-V1`).
+ * Pure protocol & CRDT/LWW merge helpers for Shiro's automatic LAN Library Sync (`SHIRU-LIBSYNC-V1`).
  *
- * Syncs ONLY library data between Shiru devices on the same local network:
+ * Syncs ONLY library data between Shiro devices on the same local network:
  * - Offline / local library entries (shows, status, episode count progress, score, repeat, dates, custom lists, notes, deletions, clears, compact display metadata)
  * - Per-episode playback timestamps in seconds/minutes (`animeEpisodeProgress`)
  * - Per-show progress resets (`animeEpisodeProgressResets`)
@@ -232,7 +232,7 @@ export function sanitizeLocalNotes (raw) {
 }
 
 /**
- * Deterministic LWW merge for Shiru's local in-app anime notes (`shiru-local-anime-notes`).
+ * Deterministic LWW merge for Shiro's local in-app anime notes (`shiru-local-anime-notes`).
  * Empty `text: ''` with a newer `updatedAt` acts as a clear tombstone so cleared notes stay cleared across devices.
  * @param {any} prevRaw
  * @param {any} incomingRaw
@@ -459,7 +459,7 @@ export function mergeLibrarySyncPayloads (base, rawIncoming) {
   const calRes = mergeWatchCalendars(safeBase.watchCalendar, incoming.watchCalendar)
   if (calRes.changed) changed = true
 
-  // 5. Merge Shiru in-app anime notes (listed & unlisted shows)
+  // 5. Merge Shiro in-app anime notes (listed & unlisted shows)
   const notesRes = mergeLocalNotes(safeBase.localNotes, incoming.localNotes)
   if (notesRes.changed) changed = true
 
@@ -869,7 +869,7 @@ export function parseLanSyncPacket (raw) {
     const deviceId = typeof obj.deviceId === 'string' ? obj.deviceId.trim().slice(0, 80) : ''
     if (!deviceId) return null
     const packetId = typeof obj.packetId === 'string' ? obj.packetId.trim().slice(0, 64) : ''
-    const deviceName = typeof obj.deviceName === 'string' ? obj.deviceName.trim().slice(0, 80) : 'Shiru Device'
+    const deviceName = typeof obj.deviceName === 'string' ? obj.deviceName.trim().slice(0, 80) : 'Shiro Device'
     const rawKind = typeof obj.deviceKind === 'string' ? obj.deviceKind.trim().toLowerCase() : 'desktop'
     const deviceKind = rawKind === 'tv' || rawKind === 'mobile' || rawKind === 'desktop' ? rawKind : 'desktop'
     const syncPort = Number(obj.syncPort)

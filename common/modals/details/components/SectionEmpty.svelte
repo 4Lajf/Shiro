@@ -2,7 +2,7 @@
   /**
    * Quiet, consistent empty-state frame for anime details sections (Synopsis, Trailers & Videos,
    * Openings & Endings, Following Activity, Characters & Staff, Relations, Recommendations).
-   * Uses a recessed translucent well and subtle dashed hairline built on Shiru's Dark/AMOLED tokens
+   * Uses a recessed translucent well and subtle dashed hairline built on Shiro's Dark/AMOLED tokens
    * so empty slots stay calm and distinct from interactive content rows.
    */
   export let icon = null

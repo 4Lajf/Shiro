@@ -23,7 +23,7 @@ export async function tellDroppedUpdate (site, mutation) {
       iconXL: media?.coverImage?.extraLarge,
       timestamp: Math.floor(Date.now() / 1000),
       format: media?.format,
-      ...(anilistId ? { click_action: 'VIEW', button: [{ text: 'View Anime', activation: `shiru://anime/${anilistId}` }], activation: { type: 'protocol', launch: `shiru://anime/${anilistId}` } } : {})
+      ...(anilistId ? { click_action: 'VIEW', button: [{ text: 'View Anime', activation: `shiro://anime/${anilistId}` }], activation: { type: 'protocol', launch: `shiro://anime/${anilistId}` } } : {})
     })
   } catch {
     // The notice could not be made: the change is dropped all the same (it was refused for 7 days).

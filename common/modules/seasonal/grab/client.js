@@ -324,7 +324,7 @@ async function processTargetBody (target, settings, opts, stats) {
   target = { ...target, excludeNzbPosts: excludedNzbPosts }
 
   // When the custom release index source is off, allow an enabled installed `list(query)` extension to drive AutoGrab
-  // using Shiru's local `chooseExtensionListDownload` ranker; otherwise record that a release source is needed.
+  // using Shiro's local `chooseExtensionListDownload` ranker; otherwise record that a release source is needed.
   if (!shiruSourceEnabled()) {
     if (typeof document !== 'undefined') {
       try {
@@ -647,8 +647,8 @@ async function recordIndexUnavailable (target, stats, detail) {
 }
 
 /**
- * The Shiru source is off: AutoGrab cannot pick (the server is its only finder, owner 2026-11-03 "Finder only in the API"), so the
- * episode says so on its poster and in the log ("Shiru's own search is turned off", reasons.js), and the next check after it is turned back
+ * The Shiro source is off: AutoGrab cannot pick (the server is its only finder, owner 2026-11-03 "Finder only in the API"), so the
+ * episode says so on its poster and in the log ("Shiro's own search is turned off", reasons.js), and the next check after it is turned back
  * on picks as usual. Nothing else runs: no request, no search.
  * @param {any} target @param {any} stats
  */
@@ -1223,7 +1223,7 @@ export function startGrabClient () {
 
 /**
  * Optional custom release index (`releaseIndexClient.js`): connects to the viewer-configured `releaseIndexUrl`
- * (empty by default) for served answers and instant events. Turning the Shiru source off disconnects it,
+ * (empty by default) for served answers and instant events. Turning the Shiro source off disconnects it,
  * stops its background timers, and sends nothing.
  */
 function connectReleaseIndexEventStream () {

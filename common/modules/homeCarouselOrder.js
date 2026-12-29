@@ -2,7 +2,7 @@
  * Shuffled carousel ordering for discovery Home rows (`Sequels You Missed`, `Planning List`).
  *
  * Each app launch starts with a fresh random seed so the carousels open in a different order
- * every time Shiru starts, and a 6-hour rotation timer advances the seed while the app stays open.
+ * every time Shiro starts, and a 6-hour rotation timer advances the seed while the app stays open.
  */
 import { writable } from 'simple-store-svelte'
 

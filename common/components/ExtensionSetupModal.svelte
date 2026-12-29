@@ -50,7 +50,7 @@
   $: spec = getExtensionSetupSpec(extension)
   $: hasLocalIndex = !!spec?.localIndex && !!LOCAL_INDEX.supported
   $: pairedPcAvailable = Boolean(hasLocalIndex && remoteServerConfigured($settings.remoteServer) && isShiruCompanionMode($settings.remoteServer?.mode))
-  $: pairedPcLabel = $remoteServerLabel || $settings.remoteServer?.serverName || 'Shiru PC'
+  $: pairedPcLabel = $remoteServerLabel || $settings.remoteServer?.serverName || 'Shiro PC'
   $: visiblePrimaryFields = (spec?.fields || []).filter((f) => {
     if (!f || HIDDEN_TECH_KEYS.has(f.key)) return false
     if (f.key === 'amenzbApiKey' && fieldValues.enableUsenet === false) return false

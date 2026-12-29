@@ -58,7 +58,7 @@ assert.ok(notOnListLine('').startsWith('This show is not on your list.'))
 assert.equal(UNDO, 'Undo')
 
 // Said in the window before the answer, not only in a hover text (coordinator's wording).
-assert.equal(MOVE_NOTE, 'If you move or rename this file later, Shiru matches it again by itself.')
+assert.equal(MOVE_NOTE, 'If you move or rename this file later, Shiro matches it again by itself.')
 
 // The standing line for the files the viewer placed, and each file's line in its list.
 assert.equal(placedCountLabel(3), 'Files you placed yourself: 3')

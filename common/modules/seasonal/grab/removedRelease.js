@@ -41,7 +41,7 @@ export function removedReleaseNotice ({ name, site }) {
   const what = String(name || '').trim() || 'One of your downloads'
   return {
     title: 'A download was stopped',
-    description: `${what} was removed from ${siteName(site)}, so Shiru stopped downloading and sharing it. Its files are still on your disk; you can resume it from Downloads.`
+    description: `${what} was removed from ${siteName(site)}, so Shiro stopped downloading and sharing it. Its files are still on your disk; you can resume it from Downloads.`
   }
 }
 

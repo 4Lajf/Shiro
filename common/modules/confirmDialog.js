@@ -40,7 +40,7 @@ function showNext () {
 }
 
 /**
- * Ask the user a yes/no confirmation question using Shiru's own in-app dialog.
+ * Ask the user a yes/no confirmation question using Shiro's own in-app dialog.
  *
  * @param {{
  *   title: string,
@@ -84,7 +84,7 @@ export function askConfirm (opts) {
 }
 
 /**
- * Ask the user to pick between two concrete actions (plus Cancel) using Shiru's in-app dialog.
+ * Ask the user to pick between two concrete actions (plus Cancel) using Shiro's in-app dialog.
  * Returns `'primary'`, `'secondary'`, or `null` when cancelled/dismissed.
  *
  * @param {{

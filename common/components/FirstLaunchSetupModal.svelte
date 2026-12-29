@@ -287,7 +287,7 @@
               label: 'Media server',
               railSub: clientToken ? 'Server paired' : 'Discover & pair',
               title: 'Add a home media server',
-              subtitle: 'Discover your Shiru PC on Wi-Fi, scan a QR code, or enter an external server address.',
+              subtitle: 'Discover your Shiro PC on Wi-Fi, scan a QR code, or enter an external server address.',
               advanced: true
             },
             {
@@ -636,9 +636,9 @@
         pickDiscoveredServer(list[0])
         toast.success(`Found ${list[0].serverName}`, { description: list[0].url })
       } else if (list.length > 1) {
-        toast.success(`Found ${list.length} Shiru servers on your network`)
+        toast.success(`Found ${list.length} Shiro servers on your network`)
       } else {
-        toast.message('No Shiru server found on Wi-Fi', {
+        toast.message('No Shiro server found on Wi-Fi', {
           description: 'Enable "Share with TV & devices" in Home network (LAN) mode on your PC first.'
         })
       }
@@ -888,7 +888,7 @@
     }
     if (action === 'save' && showClipRecorderRow && chosenClipRecorder && !settings.value?.clipRecorderInstalled) {
       toast.message('Downloading Clip Maker add-on...', {
-        description: 'Shiru will keep it updated automatically. You can turn it off anytime in Settings → Player.'
+        description: 'Shiro will keep it updated automatically. You can turn it off anytime in Settings → Player.'
       })
       MPV.installClipEngine().then((res) => {
         if (res?.ok) {
@@ -937,12 +937,12 @@
 {#if open}
   <div class='setup-layer modal show' class:is-kit={isKit} data-theme-preview={chosenTheme} use:portal={!isKit}>
     <div class='ui-scrim setup-scrim' aria-hidden='true' in:scrimFade|global={{ duration: isKit ? 0 : 180 }} out:scrimFade|global={{ duration: isKit ? 0 : 140 }}></div>
-    <div class='setup-dialog' role='dialog' aria-modal='true' aria-label={isRelaunch ? 'Shiru Setup' : 'Welcome to Shiru'} in:modalPop|global={{ duration: isKit ? 0 : 210 }} out:modalPop|global={{ duration: isKit ? 0 : 150, out: true }}>
+    <div class='setup-dialog' role='dialog' aria-modal='true' aria-label={isRelaunch ? 'Shiro Setup' : 'Welcome to Shiro'} in:modalPop|global={{ duration: isKit ? 0 : 210 }} out:modalPop|global={{ duration: isKit ? 0 : 150, out: true }}>
       <aside class='setup-rail'>
         <div class='setup-brand'>
           <img class='setup-icon' src='./icon_filled.png' alt='' draggable='false' />
           <div class='setup-brand-text'>
-            <h2 class='setup-title'>{isRelaunch ? 'Shiru Setup' : 'Welcome to Shiru'}</h2>
+            <h2 class='setup-title'>{isRelaunch ? 'Shiro Setup' : 'Welcome to Shiro'}</h2>
           </div>
         </div>
 
@@ -1201,7 +1201,7 @@
                   <div class='setup-card-group-row'>
                     <div class='setup-row-text'>
                       <div class='setup-row-title'>Launch on system startup</div>
-                      <div class='setup-row-desc'>Start Shiru when you sign in so your TV and phone can always stream from this PC.</div>
+                      <div class='setup-row-desc'>Start Shiro when you sign in so your TV and phone can always stream from this PC.</div>
                     </div>
                     <div class='ui-seg setup-seg' role='radiogroup' aria-label='Launch on system startup'>
                       <button
@@ -1293,7 +1293,7 @@
                     <SlidersHorizontal size='1.7rem' />
                     <span class='setup-choice-title'>Keep it simple</span>
                   </div>
-                  <div class='setup-choice-desc'>Use Shiru on this device only.</div>
+                  <div class='setup-choice-desc'>Use Shiro on this device only.</div>
                 </button>
                 <button data-focus-tier='none'
                   type='button'
@@ -1371,7 +1371,7 @@
                       <input
                         type='text'
                         class='ui-input setup-input setup-input-name'
-                        placeholder='Shiru PC'
+                        placeholder='Shiro PC'
                         bind:value={hostName}
                         on:blur={applyHostConfig}
                       />
@@ -1449,14 +1449,14 @@
                 {#if formattedPairingCode}
                   <div class='setup-card-group-row setup-subrow setup-pair-display'>
                     {#if pairingQrSrc}
-                      <img src={pairingQrSrc} alt='QR code to pair Shiru' class='setup-qr-img' />
+                      <img src={pairingQrSrc} alt='QR code to pair Shiro' class='setup-qr-img' />
                     {/if}
                     <div class='setup-row-text'>
                       <div class='setup-code-row'>
                         <span class='setup-pair-code'>{formattedPairingCode}</span>
                         <span class='setup-row-desc setup-tabular'>Expires in {Math.floor(pairRemainingSec / 60)}:{String(pairRemainingSec % 60).padStart(2, '0')}</span>
                       </div>
-                      <div class='setup-row-desc'>Scan with Shiru on your phone, or type this 6-digit code on your Android TV.</div>
+                      <div class='setup-row-desc'>Scan with Shiro on your phone, or type this 6-digit code on your Android TV.</div>
                       {#if pairingUri}
                         <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn mt-8' on:click={() => markCopied('pairUri', pairingUri, 'pairing link')}>
                           {#if copiedKey === 'pairUri'}<Check size='1.4rem' />{:else}<Copy size='1.4rem' />{/if}
@@ -1473,7 +1473,7 @@
                   <div class='setup-row-text'>
                     <div class='setup-row-title'>Connect to another media server or NAS</div>
                     <div class='setup-row-desc'>
-                      {clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim()) ? `Configured for ${clientUrl || 'remote server'}.` : 'Optional: connect this PC to another Shiru PC, Jellyfin, Emby, Plex, or WebDAV server.'}
+                      {clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim()) ? `Configured for ${clientUrl || 'remote server'}.` : 'Optional: connect this PC to another Shiro PC, Jellyfin, Emby, Plex, or WebDAV server.'}
                     </div>
                   </div>
                   <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' on:click={() => { showConnectOtherOnPc = !showConnectOtherOnPc }}>
@@ -1568,7 +1568,7 @@
               <div class='setup-card-row'>
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Local network library sync</div>
-                  <div class='setup-row-desc'>Automatically sync your on-device library and progress with other Shiru devices on the same Wi-Fi without manual pairing.</div>
+                  <div class='setup-row-desc'>Automatically sync your on-device library and progress with other Shiro devices on the same Wi-Fi without manual pairing.</div>
                 </div>
                 <div class='ui-seg setup-seg' role='radiogroup' aria-label='Local network library sync'>
                   <button type='button' role='radio' aria-checked={!chosenLanLibrarySync} class='ui-seg-btn seg-opt' class:active={!chosenLanLibrarySync} on:click={() => { chosenLanLibrarySync = false }}>Off</button>
@@ -1584,7 +1584,7 @@
                       {#if wolStatus?.osReady}
                         OS is ready for Wake-on-LAN{wolStatus.mac ? ` (${wolStatus.mac})` : ''}. Keep BIOS Wake on PCI-E enabled.
                       {:else}
-                        Configure Wake-on-LAN once so your phone or TV can wake this PC from sleep whenever you open Shiru.
+                        Configure Wake-on-LAN once so your phone or TV can wake this PC from sleep whenever you open Shiro.
                       {/if}
                     </div>
                   </div>
@@ -1751,7 +1751,7 @@
               <div class='setup-card-row'>
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Local network library sync</div>
-                  <div class='setup-row-desc'>Automatically sync your on-device library and progress with other Shiru devices on the same Wi-Fi without manual pairing.</div>
+                  <div class='setup-row-desc'>Automatically sync your on-device library and progress with other Shiro devices on the same Wi-Fi without manual pairing.</div>
                 </div>
                 <div class='ui-seg setup-seg' role='radiogroup' aria-label='Local network library sync'>
                   <button type='button' role='radio' aria-checked={!chosenLanLibrarySync} class='ui-seg-btn seg-opt' class:active={!chosenLanLibrarySync} on:click={() => { chosenLanLibrarySync = false }}>Off</button>
@@ -1788,10 +1788,10 @@
 
               <div class='setup-card-row'>
                 <div class='setup-row-text'>
-                  <div class='setup-row-title'>Auto-wake PC when opening Shiru</div>
+                  <div class='setup-row-title'>Auto-wake PC when opening Shiro</div>
                   <div class='setup-row-desc'>Send a Wake-on-LAN signal automatically if your PC is asleep when you open the app.</div>
                 </div>
-                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Auto-wake PC when opening Shiru'>
+                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Auto-wake PC when opening Shiro'>
                   <button type='button' role='radio' aria-checked={!chosenAutoWakeOnOpen} class='ui-seg-btn seg-opt' class:active={!chosenAutoWakeOnOpen} on:click={() => { chosenAutoWakeOnOpen = false }}>Off</button>
                   <button type='button' role='radio' aria-checked={chosenAutoWakeOnOpen} class='ui-seg-btn seg-opt' class:active={chosenAutoWakeOnOpen} on:click={() => { chosenAutoWakeOnOpen = true }}>On</button>
                 </div>
@@ -2816,7 +2816,7 @@
       --ui-btn-font-size: 1.3rem;
     }
   }
-  /* Android Phone: full-window staged onboarding matching Shiru phone tokens. */
+  /* Android Phone: full-window staged onboarding matching Shiro phone tokens. */
   :global(:root.phone) .setup-layer {
     padding: 0 !important;
     background: var(--setup-bg);

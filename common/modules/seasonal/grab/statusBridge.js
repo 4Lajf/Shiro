@@ -1,5 +1,5 @@
 /**
- * Map Shiru torrent store activity → AutoGrab ledger statuses.
+ * Map Shiro torrent store activity → AutoGrab ledger statuses.
  * Torrent modules are imported lazily to avoid boot-time circular deps.
  */
 import { SEASONAL } from '@/modules/bridgeShiru.js'

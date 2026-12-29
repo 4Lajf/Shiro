@@ -3,7 +3,7 @@
  *
  * Extensions may optionally return either:
  *   1. A `.list.json` v2 payload (`{ v: 2, anilistId, episode, releases, facts?, proofs?, judgements?, downloadRows?, default? }`),
- *      which Shiru orders, sections, and filters locally via `orderListFile` + `listInOrder` + `rankedModalView` — giving local
+ *      which Shiro orders, sections, and filters locally via `orderListFile` + `listInOrder` + `rankedModalView` — giving local
  *      extensions the exact same quality/resolution re-ordering, crowns, sections, and AutoGrab picking as a remote index without
  *      requiring any central server.
  *   2. A pre-sectioned `RankResponse` (`{ sections: { recommended, ... } }`), rendered directly via `rankedModalView`.
@@ -43,7 +43,7 @@ export function isStructuredListPayload (payload) {
 
 /**
  * Collect unique 40-char torrent infoHashes from a structured list payload that do not yet have a numeric seeder count,
- * so Shiru's native torrent engine (`TORRENT.scrape`) can measure them on the user's machine (Web Workers cannot open UDP sockets).
+ * so Shiro's native torrent engine (`TORRENT.scrape`) can measure them on the user's machine (Web Workers cannot open UDP sockets).
  * @param {any} payload
  * @param {number} [limit]
  * @returns {string[]}

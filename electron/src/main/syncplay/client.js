@@ -191,7 +191,7 @@ export class SyncplayClient {
     const host = String(opts.host || '').trim()
     const port = opts.port == null || opts.port === '' ? 8997 : Number(opts.port)
     const room = String(opts.room || '').trim()
-    const username = String(opts.username || 'Shiru').trim() || 'Shiru'
+    const username = String(opts.username || 'Shiro').trim() || 'Shiro'
     const password = opts.password ? String(opts.password) : ''
 
     if (!host) return Promise.resolve({ ok: false, error: 'Host is required' })

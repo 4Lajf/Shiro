@@ -1,5 +1,5 @@
 /**
- * Enqueue AutoGrab candidates into Shiru's torrent stack (renderer-side).
+ * Enqueue AutoGrab candidates into Shiro's torrent stack (renderer-side).
  * Uses stock `stage()` — never a second WebTorrent client.
  * Torrent modules are imported lazily to avoid boot-time circular deps.
  */
@@ -87,7 +87,7 @@ function hashInTorrentCache (hash) {
 }
 
 /**
- * True only if Shiru has a strict child-file proof for this exact media+episode.
+ * True only if Shiro has a strict child-file proof for this exact media+episode.
  *
  * An info hash is a swarm identity, not a file identity: parent packs are routinely shared
  * by several episodes and extras. Treating an active same-hash torrent as already-local
@@ -166,7 +166,7 @@ async function waitUntilStaged (hash, api, timeoutMs = STAGE_WAIT_MS) {
 }
 
 /**
- * Stage the release the index server delivered (or POST /rank picked) into Shiru torrents, or SABnzbd/NZBGet for an NZB, and claim
+ * Stage the release the index server delivered (or POST /rank picked) into Shiro torrents, or SABnzbd/NZBGet for an NZB, and claim
  * the ledger on success. The server's hand-off is the plan: its episodes, season, extras and the files its walk proved
  * (`selectedFiles`); the app plans no delivery of its own.
  *

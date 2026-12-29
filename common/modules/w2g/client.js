@@ -5,7 +5,7 @@
  * and automatically falls back to `p2pt` (serverless WebRTC DataChannels over WebSocket signaling
  * trackers) only if the relay is unreachable. Uses `lobbyHost.js` (cryptographically signed host
  * authority, hand-overs, take-overs, and signed member messages) with zero Electron, torrent-engine,
- * or toast-library imports — so Shiru desktop, Android, and TV clients all join
+ * or toast-library imports — so Shiro desktop, Android, and TV clients all join
  * the exact same lobby room.
  */
 import P2PT from 'p2pt'
@@ -171,7 +171,7 @@ export class W2GCoreClient extends EventTarget {
   index = 0
   /** @type {{ magnet: string, hash: string } | null} */
   magnet = null
-  /** Latest signed pick from the host, for UI (e.g., web clients showing what a Shiru host started). */
+  /** Latest signed pick from the host, for UI (e.g., web clients showing what a Shiro host started). */
   hostPick = writable(null)
   /** Active host-shared arbitrary local file (direct P2P WebRTC stream), or null. */
   directFile = writable(null)
@@ -238,7 +238,7 @@ export class W2GCoreClient extends EventTarget {
   #selfShown
 
   get inviteLink () {
-    const base = this.#adapters.inviteBaseUrl ?? 'shiru://w2g/'
+    const base = this.#adapters.inviteBaseUrl ?? 'shiro://w2g/'
     return this.code ? `${base}${this.code}` : ''
   }
 

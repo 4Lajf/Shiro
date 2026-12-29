@@ -22,7 +22,7 @@ const MB = 1024 * 1024
 
 /**
  * Realistic per-episode size ranges (in bytes) for a standard 24-minute TV episode, matching
- * Shiru's 4 size bands in `ReleasesTab.svelte` / `releaseFacts.js`.
+ * Shiro's 4 size bands in `ReleasesTab.svelte` / `releaseFacts.js`.
  * Scaled proportionally by episode runtime (`clamp(duration, 1, 240) / 24`).
  */
 export const SIZE_BAND_ESTIMATES = Object.freeze({

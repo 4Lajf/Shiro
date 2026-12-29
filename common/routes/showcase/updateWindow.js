@@ -4,7 +4,7 @@
  * it is about is made up here: made-up versions and release notes, no real release.
  */
 
-const RELEASES = 'https://github.com/4Lajf/Shiru/releases'
+const RELEASES = 'https://github.com/4Lajf/Shiro/releases'
 const day = (daysAgo) => new Date(Date.now() - daysAgo * 86400_000).toISOString()
 
 /** A made-up release as the changelog lists it. @param {string} version @param {string} body */
@@ -38,7 +38,7 @@ const LONG_NOTES = [
   '## New Contributors',
   '- @example made their first contribution in #999',
   '',
-  '**Full Changelog**: https://github.com/4Lajf/Shiru/compare/v9.0.0...v9.1.0'
+  '**Full Changelog**: https://github.com/4Lajf/Shiro/compare/v9.0.0...v9.1.0'
 ].join('\n')
 
 /** The release notes of one made-up update. @param {string} version @param {Record<string, any>} [o] */

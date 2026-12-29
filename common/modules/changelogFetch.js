@@ -38,7 +38,7 @@ export function mapLogs (json) {
  */
 export function createChangelogFetcher ({
   fetchFn = globalThis.fetch,
-  url = 'https://api.github.com/repos/4Lajf/Shiru/releases',
+  url = 'https://api.github.com/repos/4Lajf/Shiro/releases',
   now = Date.now,
   cooldownMs = CHANGELOG_COOLDOWN_MS,
   notFoundCooldownMs = CHANGELOG_NOT_FOUND_COOLDOWN_MS,

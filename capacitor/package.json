@@ -6,7 +6,7 @@
     "build:native-win": "cd public\\nodejs && docker build --no-cache --build-context libnode=../../node_modules/capacitor-nodejs/android/libnode -t android-build:latest . && for %I in (.) do docker run --rm -v %~fI:/app/ -it android-build:latest /bin/bash /app/setup-deps.sh",
     "build:app": "cross-env NODE_ENV=production run-s build:native build:web && cross-env NODE_ENV=production cap sync android",
     "build:web": "webpack build",
-    "build:assets": "capacitor-assets generate --iconBackgroundColor #EBEBEB --iconBackgroundColorDark #EBEBEB --splashBackgroundColor #EBEBEB --splashBackgroundColorDark #EBEBEB --android --logoSplashScale 0.3",
+    "build:assets": "capacitor-assets generate --iconBackgroundColor #17191C --iconBackgroundColorDark #000000 --splashBackgroundColor #17191C --splashBackgroundColorDark #000000 --android --logoSplashScale 0.3",
     "dev:adb-port": "adb reverse tcp:5001 tcp:5001",
     "dev:android": "cap run android",
     "dev:android-port": "cap run android --forwardPorts 5001:5001",

@@ -1,13 +1,13 @@
 {
-  "name": "shiru",
+  "name": "shiro",
   "version": "6.8.0",
   "license": "GPL-3.0-or-later",
   "private": true,
   "author": "RockinChaos <RockinChaos@users.noreply.github.com>",
   "description": "A personal anime media server and library app with AniList and MyAnimeList integration. Play local files, connect your home server, or plug in your own anime sources.",
   "main": "build/main.js",
-  "homepage": "https://github.com/4Lajf/Shiru#readme",
-  "desktopName": "com.github.rockinchaos.shiru.desktop",
+  "homepage": "https://github.com/4Lajf/Shiro#readme",
+  "desktopName": "watch.shiro.app.desktop",
   "scripts": {
     "prepare:mpv": "node ./scripts/verifiedMpv.cjs",
     "start": "cross-env NODE_ENV=development webpack build && concurrently --kill-others \"pnpm run web:watch\" \"pnpm run electron:start\"",

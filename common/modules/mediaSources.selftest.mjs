@@ -1,6 +1,6 @@
 /**
  * Selftest for `common/modules/mediaSources.js`:
- * - Server option building for connected NAS/PC, Shiru index, and installed extensions
+ * - Server option building for connected NAS/PC, Shiro index, and installed extensions
  * - Multi-select toggle rules (never allows deselecting the last source)
  * - Compact toolbar labels and explicit "Fetching from <server>…" wording
  * - Remote episode modal row conversion
@@ -30,7 +30,7 @@ assert.equal(hostLabelFromUrl('http://192.168.1.50:8789/'), '192.168.1.50:8789')
 assert.equal(hostLabelFromUrl('ftp://nas.local'), '')
 assert.equal(hostLabelFromUrl(''), '')
 
-// 2. Building server options across remote NAS/PC, Shiru index, and extensions
+// 2. Building server options across remote NAS/PC, Shiro index, and extensions
 const options = buildModalServerOptions({
   remote: { enabled: true, label: 'My NAS', url: 'http://192.168.1.50:8789', hasEpisode: true, status: 'connected' },
   shiru: { enabled: false },

@@ -145,7 +145,7 @@ export function pendingDecisions (queue, opts) {
   for (const ev of Array.isArray(queue) ? queue : []) {
     if (!ev || ev.anilistId == null || ev.episode == null) continue
     if (!DECIDABLE.has(ev.status)) continue
-    // A paused download is a decision the user already made; so is turning the Shiru source off (AutoGrab cannot pick without it,
+    // A paused download is a decision the user already made; so is turning the Shiro source off (AutoGrab cannot pick without it,
     // and the poster already says so).
     if (ev.reason === 'paused' || ev.reason === 'needs_shiru_source' || ev.reason === 'needs_download_folder') continue
     if (stillHeld(ev, now)) continue

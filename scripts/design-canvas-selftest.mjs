@@ -1,5 +1,5 @@
 /**
- * Keeps Shiru's Shared Design Canvas (`docs/03 - Design System/Design Canvas.md`), live UI Kit scene
+ * Keeps Shiro's Shared Design Canvas (`docs/03 - Design System/Design Canvas.md`), live UI Kit scene
  * (`DesignCanvasScene.svelte`), model discovery entrypoints, and all 8 permanent
  * design-system invariant groups (13 sub-assertions, Blueprint §4.1 / R531) in sync.
  *
@@ -453,7 +453,7 @@ const DISCOVERY_FILES = [
   'CLAUDE.md',
   'AGENTS.md',
   '.github/copilot-instructions.md',
-  'docs/00 - Start/Shiru Wiki.md',
+  'docs/00 - Start/Shiro Wiki.md',
   'docs/05 - Rules & State/Active Owner Rules.md'
 ]
 for (const rel of DISCOVERY_FILES) {

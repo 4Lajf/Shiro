@@ -1,7 +1,7 @@
 /**
  * Standard Gamepad / Controller Navigation for Desktop, Phone & Android TV.
  * Polls `navigator.getGamepads()` ONLY while at least one gamepad is connected
- * (zero idle CPU overhead when no controller is attached), porting Shiru's exact
+ * (zero idle CPU overhead when no controller is attached), porting Shiro's exact
  * native Android TV spatial D-pad & remote control schema (D-pad / Left Stick,
  * fast-nav repeat glide, OK / Hold-OK context menu, Back / history fallback,
  * Menu / ContextMenu, Right Stick smooth scroll, and full player controls).
@@ -90,7 +90,7 @@ function isRawSonyDirectInput (gp) {
 
 /**
  * Pure button/axis state interpreter exported for deterministic unit testing.
- * Mirrors Shiru's Android TV remote schema across both menus and player.
+ * Mirrors Shiro's Android TV remote schema across both menus and player.
  * @param {{ id?: string, mapping?: string, buttons?: Array<{ pressed?: boolean, value?: number }>, axes?: number[] } | null} gp
  * @param {{ inPlayer?: boolean }} [ctx]
  * @returns {string[]} logical action keys currently pressed
@@ -285,7 +285,7 @@ function dispatchSyntheticKey (keyCode, type = 'keydown', { repeat = false, inPl
     }
   }
 
-  // Native TV Back behavior: if Escape wasn't consumed by a modal/menu/popover outside the player, run Shiru's Back handler.
+  // Native TV Back behavior: if Escape wasn't consumed by a modal/menu/popover outside the player, run Shiro's Back handler.
   if (type === 'keydown' && resolvedKey === 'Escape' && !inPlayer && !ev.defaultPrevented) {
     if (typeof onBack === 'function') onBack()
     else if (window.history.length > 1) window.history.back()

@@ -1,5 +1,5 @@
 /**
- * Target-aware Syncplay echo/loop guard for Shiru's libmpv player engine.
+ * Target-aware Syncplay echo/loop guard for Shiro's libmpv player engine.
  * Prevents slow remote seeks (including torrent streaming seeks), programmatic playback adjustments,
  * and seekbar scrubbing from echoing back to the Syncplay server as user-initiated seeks or pauses.
  */

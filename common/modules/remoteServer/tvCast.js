@@ -1,7 +1,7 @@
 /**
  * TV Cast & Phone-as-Remote coordinator.
  *
- * - On TV (or any connected Shiru client): listens for incoming `cast` commands over the
+ * - On TV (or any connected Shiro client): listens for incoming `cast` commands over the
  *   authenticated SSE channel (`/remote/v1/events`) and executes them (open show, play episode,
  *   search, play/pause/seek/volume/next/prev/stop).
  * - On Phone/PC: exposes helpers to open `TvRemoteModal`, list online TVs, and send commands.
@@ -684,7 +684,7 @@ export async function castReleaseToTv ({
  * @param {string} [targetDeviceId]
  */
 export async function castToTv (command, payload = {}, targetDeviceId = '') {
-  const fromDeviceName = settings.value?.remoteServer?.deviceName || 'Shiru Remote'
+  const fromDeviceName = settings.value?.remoteServer?.deviceName || 'Shiro Remote'
   const resolvedId = targetDeviceId || tvCastTargetId.value || ''
   const res = await sendCastCommand({
     command,
@@ -693,7 +693,7 @@ export async function castToTv (command, payload = {}, targetDeviceId = '') {
     ...(resolvedId ? { targetDeviceId: resolvedId } : { targetKind: 'tv' })
   })
   if (!res?.ok) {
-    toast.error('Could not reach TV', { description: res?.error || 'Make sure Shiru is open on your TV.' })
+    toast.error('Could not reach TV', { description: res?.error || 'Make sure Shiro is open on your TV.' })
   }
   return res
 }

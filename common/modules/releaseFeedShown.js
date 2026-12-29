@@ -1,5 +1,5 @@
 /**
- * Whether Home shows the server's "New on Shiru" row (releaseFeed.js): only while the Shiru source is on and the server's feed has
+ * Whether Home shows the server's "New on Shiro" row (releaseFeed.js): only while the Shiro source is on and the server's feed has
  * an episode in it. Otherwise there is no row and no empty header (owner 2026-11-05: "Yes, bring RSS back": the user's own RSS rows
  * are the home feed; the server's row is an extra). Kept apart from releaseFeed.js so it loads without the card builders.
  */
@@ -17,7 +17,7 @@ export function releaseFeedShown (value = settings.value, leads = currentLeads()
   return shiruSourceEnabled(value) && feedEpisodes(leads).length > 0
 }
 
-/** Whether the row shows now: follows the Shiru switch at once, and the feed whenever `refreshReleaseFeedShown` runs. */
+/** Whether the row shows now: follows the Shiro switch at once, and the feed whenever `refreshReleaseFeedShown` runs. */
 export const releaseFeedVisible = writable(false)
 
 /** @param {any[]} [leads] the index's leads (the event store's by default) */

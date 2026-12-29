@@ -367,7 +367,7 @@ try {
     // Only programs: nothing is handed over, and the answer says why.
     const only = await handedOf(['setup.exe', 'run.bat'])
     assert.equal(only.names, null)
-    assert.deepEqual(only.answer, { ok: false, error: 'This Usenet download holds only programs or scripts, which Shiru never downloads.' })
+    assert.deepEqual(only.answer, { ok: false, error: 'This Usenet download holds only programs or scripts, which Shiro never downloads.' })
     // A hand queue's episode whose names state no episode falls back to the whole post: without the program too.
     assert.deepEqual((await handedOf(['Show.mkv', 'setup.exe', 'Show.mkv.par2'], { episodes: [5] })).names, ['Show.mkv', 'Show.mkv.par2'])
   }

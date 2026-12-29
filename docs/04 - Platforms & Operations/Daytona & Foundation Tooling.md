@@ -5,7 +5,7 @@ status: active
 updated: "2026-12-19"
 ---
 
-> [[Shiru Wiki]] › **Platforms & Operations** › Daytona & Foundation Tooling
+> [[Shiro Wiki]] › **Platforms & Operations** › Daytona & Foundation Tooling
 
 # Daytona & Foundation Integrity Tooling
 
@@ -42,5 +42,5 @@ Only a real standing product/workflow invariant that must be constantly upheld i
 
 ---
 
-| ← [[Design Canvas]] | [[Shiru Wiki\|Wiki Index]] | [[Testing & Live Verification]] → |
+| ← [[Design Canvas]] | [[Shiro Wiki\|Wiki Index]] | [[Testing & Live Verification]] → |
 | :--- | :---: | ---: |

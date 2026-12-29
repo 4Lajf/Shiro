@@ -601,11 +601,11 @@
     if (!media?.id) return
     if (askedShow) {
       stopWhenAvailable(media.id)
-      toast.message(showName(), { description: 'Shiru stopped auto-downloading episodes of this show.' })
+      toast.message(showName(), { description: 'Shiro stopped auto-downloading episodes of this show.' })
     } else {
       // From the next episode not watched, else the next one to air.
       askWhenAvailable({ anilistId: media.id, episode: grabTargetEp ?? ((Number(card?.latestAired) || 0) + 1), title: anilistClient.title(media) || null })
-      toast.message(showName(), { description: 'Shiru will automatically download episodes of this show as they become available.' })
+      toast.message(showName(), { description: 'Shiro will automatically download episodes of this show as they become available.' })
     }
   }
 

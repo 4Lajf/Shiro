@@ -1,5 +1,5 @@
 /**
- * Verifies that Shiru has zero native OS tooltips and zero Quartermoon pseudo-tooltips left:
+ * Verifies that Shiro has zero native OS tooltips and zero Quartermoon pseudo-tooltips left:
  *  1. `common/main.js` installs `installTitleTips()` at startup.
  *  2. Zero `data-toggle="tooltip"` / `data-title=` Quartermoon tooltips or `<svg><title>` tags exist in `common/`.
  *  3. `absorbTitleElement` and `absorbTitlesInTree` eagerly strip every native `title` attribute (including nested
@@ -130,7 +130,7 @@ const justStripped = new WeakSet()
   assert.equal(svgTitle.removed, true)
   assert.equal(svg.getAttribute(TITLE_STASH), 'Play icon')
 
-  const docTitle = makeEl('title', {}, { textContent: 'Shiru' })
+  const docTitle = makeEl('title', {}, { textContent: 'Shiro' })
   const head = makeEl('head', {}, { children: [docTitle] })
   absorbTitlesInTree(head, { justStripped })
   assert.equal(docTitle.removed, false)

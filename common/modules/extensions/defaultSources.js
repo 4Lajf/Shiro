@@ -58,7 +58,7 @@ export function hasExtensionFromSource (extensionSources, sourceUrl) {
  * - Never shown while logged out.
  * - Shown after the user logs in for the first time, and on later sessions too if they still
  *   have not installed that extension yet.
- * - Suppressed once an extension from `sourceUrl` is installed, when Shiru's custom index source
+ * - Suppressed once an extension from `sourceUrl` is installed, when Shiro's custom index source
  *   is active (R26 conflict), while the first-launch wizard is open, while offline, or after the
  *   user dismissed it for the current session.
  *

@@ -1,5 +1,5 @@
 /**
- * End-to-end selftest for the Shiru-native Syncplay playback pipeline:
+ * End-to-end selftest for the Shiro-native Syncplay playback pipeline:
  * 1. LocalDiskFile + LocalFileServer: HTTP 200, 206 Range & RFC 9110 suffix range (`bytes=-N`),
  *    416 on invalid range (`bytes=-`), Host/Origin/token guards, sibling subtitle discovery.
  * 2. libraryFs video allowlist: registered roots (including Windows case & drive root) vs picked video files vs disallowed paths.

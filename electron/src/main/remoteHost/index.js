@@ -59,7 +59,7 @@ export function attachRemoteHost (appCtx) {
   }
   config.port = sanitizePort(config.port, 8789)
   config.exposeMode = sanitizeExposeMode(config.exposeMode || 'lan')
-  config.serverName = String(config.serverName || os.hostname() || 'Shiru PC').trim().slice(0, 80)
+  config.serverName = String(config.serverName || os.hostname() || 'Shiro PC').trim().slice(0, 80)
   if (!config.token || typeof config.token !== 'string') {
     config.token = generateRemoteToken()
     try { writePrettyJson(configPath, config) } catch {}
@@ -85,7 +85,7 @@ export function attachRemoteHost (appCtx) {
   async function forwardDownloadToRenderer (payload) {
     const wc = appCtx.mainWindow?.webContents
     if (!wc || wc.isDestroyed()) {
-      return { ok: false, statusCode: 503, error: 'Shiru desktop window is not ready' }
+      return { ok: false, statusCode: 503, error: 'Shiro desktop window is not ready' }
     }
     let nextPayload = payload
     // Resolve remote `.torrent` URLs in the main process using the SSRF-safe public-IP fetcher
@@ -110,7 +110,7 @@ export function attachRemoteHost (appCtx) {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         pendingDownloads.delete(jobId)
-        resolve({ ok: false, statusCode: 504, error: 'Timed out waiting for Shiru PC to accept the download' })
+        resolve({ ok: false, statusCode: 504, error: 'Timed out waiting for Shiro PC to accept the download' })
       }, 30_000)
       timer.unref?.()
       pendingDownloads.set(jobId, { resolve, timer })
@@ -118,7 +118,7 @@ export function attachRemoteHost (appCtx) {
       if (!sent) {
         clearTimeout(timer)
         pendingDownloads.delete(jobId)
-        resolve({ ok: false, statusCode: 503, error: 'Could not reach Shiru desktop renderer' })
+        resolve({ ok: false, statusCode: 503, error: 'Could not reach Shiro desktop renderer' })
       }
     })
   }
@@ -163,13 +163,13 @@ export function attachRemoteHost (appCtx) {
   function forwardDownloadActionToRenderer ({ hash, action }) {
     const wc = appCtx.mainWindow?.webContents
     if (!wc || wc.isDestroyed()) {
-      return Promise.resolve({ ok: false, statusCode: 503, error: 'Shiru desktop window is not ready' })
+      return Promise.resolve({ ok: false, statusCode: 503, error: 'Shiro desktop window is not ready' })
     }
     const jobId = crypto.randomUUID()
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         pendingDownloadActions.delete(jobId)
-        resolve({ ok: false, statusCode: 504, error: 'Timed out waiting for Shiru PC' })
+        resolve({ ok: false, statusCode: 504, error: 'Timed out waiting for Shiro PC' })
       }, 15_000)
       timer.unref?.()
       pendingDownloadActions.set(jobId, { resolve, timer })
@@ -177,7 +177,7 @@ export function attachRemoteHost (appCtx) {
       if (!sent) {
         clearTimeout(timer)
         pendingDownloadActions.delete(jobId)
-        resolve({ ok: false, statusCode: 503, error: 'Could not reach Shiru desktop renderer' })
+        resolve({ ok: false, statusCode: 503, error: 'Could not reach Shiro desktop renderer' })
       }
     })
   }
@@ -495,7 +495,7 @@ export function attachRemoteHost (appCtx) {
     if (!job) return
     clearTimeout(job.timer)
     pendingDownloads.delete(msg.jobId)
-    job.resolve(msg.result || { ok: false, error: 'Empty response from Shiru PC' })
+    job.resolve(msg.result || { ok: false, error: 'Empty response from Shiro PC' })
   })
 
   ipcMain.on('remoteHost:downloadActionResult', (event, msg) => {
@@ -504,7 +504,7 @@ export function attachRemoteHost (appCtx) {
     if (!job) return
     clearTimeout(job.timer)
     pendingDownloadActions.delete(msg.jobId)
-    job.resolve(msg.result || { ok: false, error: 'Empty response from Shiru PC' })
+    job.resolve(msg.result || { ok: false, error: 'Empty response from Shiro PC' })
   })
 
   const ALLOWED_PROXY_METHODS = new Set(['GET', 'HEAD', 'POST', 'PROPFIND', 'OPTIONS'])
@@ -598,12 +598,12 @@ export function attachRemoteHost (appCtx) {
     async destroy () {
       for (const [, job] of pendingDownloads) {
         clearTimeout(job.timer)
-        job.resolve({ ok: false, statusCode: 503, error: 'Shiru PC is closing' })
+        job.resolve({ ok: false, statusCode: 503, error: 'Shiro PC is closing' })
       }
       pendingDownloads.clear()
       for (const [, job] of pendingDownloadActions) {
         clearTimeout(job.timer)
-        job.resolve({ ok: false, statusCode: 503, error: 'Shiru PC is closing' })
+        job.resolve({ ok: false, statusCode: 503, error: 'Shiro PC is closing' })
       }
       pendingDownloadActions.clear()
       await server.destroy()

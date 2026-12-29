@@ -192,7 +192,7 @@
   }
 
   /**
-   * Host starts direct WebRTC streaming for the local video file they ALREADY have open in Shiru.
+   * Host starts direct WebRTC streaming for the local video file they ALREADY have open in Shiro.
    */
   export async function shareCurrentLocalVideoInLobby () {
     if (SUPPORTS.isAndroid) return { ok: false, error: 'Sharing local files is only available on desktop.' }
@@ -355,8 +355,8 @@
       debug(`reject: ${msg} peerVersion=${detail.peerVersion} hostVersion=${detail.hostVersion}`)
       toast.error(msg, {
         description: detail.isNewer
-          ? 'This lobby is on an older version of Shiru. Ask the host to update.'
-          : 'This lobby is on a newer version of Shiru. Update Shiru to join.',
+          ? 'This lobby is on an older version of Shiro. Ask the host to update.'
+          : 'This lobby is on a newer version of Shiro. Update Shiro to join.',
         duration: 30_000
       })
     })
@@ -394,7 +394,7 @@
     (title, opts = {}) => {
       askConfirm({
         title,
-        message: 'A link outside Shiru asked to join a Watch Together lobby.',
+        message: 'A link outside Shiro asked to join a Watch Together lobby.',
         confirmLabel: opts.action?.label || 'Join',
         cancelLabel: opts.cancel?.label || "Don't join"
       }).then((confirmed) => {

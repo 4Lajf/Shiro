@@ -15,7 +15,7 @@ const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i
 
 export function getDefaultClipsDir () {
   try {
-    return path.join(app.getPath('videos'), 'Shiru Clips')
+    return path.join(app.getPath('videos'), 'Shiro Clips')
   } catch {
     return path.join(app.getPath('userData'), 'clips')
   }
@@ -23,7 +23,7 @@ export function getDefaultClipsDir () {
 
 export function getDefaultScreenshotDir () {
   try {
-    return path.join(app.getPath('pictures'), 'Shiru')
+    return path.join(app.getPath('pictures'), 'Shiro')
   } catch {
     return path.join(app.getPath('userData'), 'screenshots')
   }
@@ -31,7 +31,7 @@ export function getDefaultScreenshotDir () {
 
 export function sanitizeScreenshotFilename (rawName = '') {
   const base = path.basename(String(rawName || '')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim()
-  let stem = base.replace(/\.(png|jpe?g|webp)$/i, '').replace(/[. ]+$/, '').slice(0, 120) || `Shiru-${new Date().toISOString().replace(/[:.]/g, '-')}`
+  let stem = base.replace(/\.(png|jpe?g|webp)$/i, '').replace(/[. ]+$/, '').slice(0, 120) || `Shiro-${new Date().toISOString().replace(/[:.]/g, '-')}`
   if (WINDOWS_RESERVED_STEM.test(stem)) stem = `_${stem}`
   const extMatch = base.match(/\.(png|jpe?g|webp)$/i)
   const ext = extMatch ? extMatch[0].toLowerCase() : '.png'

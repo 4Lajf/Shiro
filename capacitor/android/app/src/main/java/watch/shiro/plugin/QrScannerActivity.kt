@@ -1,4 +1,4 @@
-package watch.shiru.plugin
+package watch.shiro.plugin
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -89,7 +89,7 @@ class QrScannerActivity : Activity(), SurfaceHolder.Callback {
         root.addView(reticle)
 
         val label = TextView(this).apply {
-            text = "Point at the QR code in Shiru PC Settings"
+            text = "Point at the QR code in Shiro PC Settings"
             setTextColor(Color.WHITE)
             textSize = 15f
             gravity = android.view.Gravity.CENTER

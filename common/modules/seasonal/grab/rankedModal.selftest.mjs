@@ -95,7 +95,7 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
   assert.deepEqual(underTheirRelease([{ copyKey: 'x' }], []), [{ copyKey: 'x' }])
 }
 
-// 2. The viewer's own copies (the "Local (…)" rows: nothing Shiru showed may go away in rank mode): a copy of a
+// 2. The viewer's own copies (the "Local (…)" rows: nothing Shiro showed may go away in rank mode): a copy of a
 // listed release marks the server's row local wherever it is listed; an unlisted copy leads Recommended; nothing else moves.
 {
   const local = (c, name = 'Completed', extra = {}) => ({ title: `[Grp] Show - 04 [${c}]`, hash: hex(c), link: `magnet:?xt=urn:btih:${hex(c)}`, seeders: 0, accuracy: 'high', source: { managed: true, name: `Local (${name})` }, ...extra })
@@ -239,10 +239,10 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
 // The place in the search service's queue under the looking line (R224; the words are a chat's, R458).
 assert.equal(rankQueueLine(null), null, 'no place: no line')
 assert.equal(rankQueueLine({ ahead: -1, waitSeconds: 10 }), null)
-assert.equal(rankQueueLine({ ahead: 0, waitSeconds: null }), "Your episode is next in line at Shiru's search service.")
-assert.equal(rankQueueLine({ ahead: 1, waitSeconds: 30 }), "1 episode is ahead of yours at Shiru's search service. Less than a minute to go.")
-assert.equal(rankQueueLine({ ahead: 3, waitSeconds: 80 }), "3 episodes are ahead of yours at Shiru's search service. About 1 minute to go.")
-assert.equal(rankQueueLine({ ahead: 12, waitSeconds: 400 }), "12 episodes are ahead of yours at Shiru's search service. About 7 minutes to go.")
+assert.equal(rankQueueLine({ ahead: 0, waitSeconds: null }), "Your episode is next in line at Shiro's search service.")
+assert.equal(rankQueueLine({ ahead: 1, waitSeconds: 30 }), "1 episode is ahead of yours at Shiro's search service. Less than a minute to go.")
+assert.equal(rankQueueLine({ ahead: 3, waitSeconds: 80 }), "3 episodes are ahead of yours at Shiro's search service. About 1 minute to go.")
+assert.equal(rankQueueLine({ ahead: 12, waitSeconds: 400 }), "12 episodes are ahead of yours at Shiro's search service. About 7 minutes to go.")
 
 // Episode-selection speedups: .list.json 404 negative caching + in-flight dedupe, concurrent .rank.json + POST /rank for
 // non-default prefs, and warmEpisodeReleases sharing in-flight POST /rank with a subsequent click.

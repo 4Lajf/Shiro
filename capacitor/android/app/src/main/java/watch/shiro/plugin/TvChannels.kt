@@ -1,4 +1,4 @@
-package watch.shiru.plugin
+package watch.shiro.plugin
 
 import android.annotation.SuppressLint
 import android.content.ContentUris
@@ -21,8 +21,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
 /**
- * Publishes Shiru's Continue Watching episodes to the Android TV / Google TV home screen
- * "Watch Next" row (`TvContractCompat.WatchNextPrograms`) with `shiru://anime/<id>?episode=<ep>` deep links.
+ * Publishes Shiro's Continue Watching episodes to the Android TV / Google TV home screen
+ * "Watch Next" row (`TvContractCompat.WatchNextPrograms`) with `shiro://anime/<id>?episode=<ep>` deep links.
  * Safely no-ops on non-TV devices.
  */
 @CapacitorPlugin(name = "TvChannels")
@@ -103,7 +103,7 @@ class TvChannels : Plugin() {
                         .setTitle(title)
                         .setEpisodeNumber(episode)
                         .setInternalProviderId(internalId)
-                        .setIntentUri(Uri.parse("shiru://anime/$mediaId?episode=$episode"))
+                        .setIntentUri(Uri.parse("shiro://anime/$mediaId?episode=$episode"))
 
                     if (posterUrl.startsWith("http://") || posterUrl.startsWith("https://")) {
                         builder.setPosterArtUri(Uri.parse(posterUrl))
@@ -139,7 +139,7 @@ class TvChannels : Plugin() {
                     synced++
                 }
 
-                // Prune stale Watch Next tiles that are no longer in Shiru's Continue Watching list.
+                // Prune stale Watch Next tiles that are no longer in Shiro's Continue Watching list.
                 for ((provId, rowIds) in existingByInternalId) {
                     if (provId.startsWith("shiru:") && !seenInternalIds.contains(provId)) {
                         for (rowId in rowIds) {
@@ -162,14 +162,14 @@ class TvChannels : Plugin() {
     }
 
     /**
-     * Publishes a dedicated Shiru Home Screen Preview Channel row ("Shiru: Library & Airing")
+     * Publishes a dedicated Shiro Home Screen Preview Channel row ("Shiro: Library & Airing")
      * on Android TV / Google TV launchers alongside the system Watch Next row.
      */
     @SuppressLint("RestrictedApi")
     @PluginMethod
     fun syncPreviewChannel(call: PluginCall) {
         val items = call.getArray("programs")
-        val channelTitle = call.getString("channelTitle", "Shiru: Library & Airing") ?: "Shiru: Library & Airing"
+        val channelTitle = call.getString("channelTitle", "Shiro: Library & Airing") ?: "Shiro: Library & Airing"
         if (!isLeanbackDevice() || items == null) {
             call.resolve(JSObject().put("ok", false).put("supported", isLeanbackDevice()))
             return
@@ -204,7 +204,7 @@ class TvChannels : Plugin() {
                         .setType(TvContractCompat.Channels.TYPE_PREVIEW)
                         .setDisplayName(channelTitle)
                         .setInternalProviderId(internalChannelId)
-                        .setAppLinkIntentUri(Uri.parse("shiru://home"))
+                        .setAppLinkIntentUri(Uri.parse("shiro://home"))
                         .build()
                     val insertedUri = resolver.insert(TvContractCompat.Channels.CONTENT_URI, channel.toContentValues())
                     if (insertedUri != null) {
@@ -248,7 +248,7 @@ class TvChannels : Plugin() {
                         .setTitle(title)
                         .setEpisodeNumber(episode)
                         .setInternalProviderId("shiru-ch:$mediaId:$episode")
-                        .setIntentUri(Uri.parse("shiru://anime/$mediaId?episode=$episode"))
+                        .setIntentUri(Uri.parse("shiro://anime/$mediaId?episode=$episode"))
                         .setWeight(limit - i)
 
                     if (posterUrl.startsWith("http://") || posterUrl.startsWith("https://")) {

@@ -32,7 +32,7 @@
   async function exportSettingsFile () {
     try {
       const data = JSON.stringify(backupNow(), null, 2) + '\n'
-      const filename = `shiru-settings-${new Date().toISOString().slice(0, 10)}.json`
+      const filename = `shiro-settings-${new Date().toISOString().slice(0, 10)}.json`
       if (SUPPORTS.isAndroid) {
         const fsMod = await import('@capacitor/filesystem')
         const { Filesystem, Directory, Encoding } = fsMod
@@ -69,7 +69,7 @@
     } catch (error) {
       toast.error('Import failed', {
         raw: error,
-        description: 'Choose a valid Shiru settings .json backup file.',
+        description: 'Choose a valid Shiro settings .json backup file.',
         duration: 5_000
       })
     } finally {
@@ -268,7 +268,7 @@
 
 {#if !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
   {#if loginItem.supported}
-    <SettingCard title='Launch on system startup' description='Automatically start Shiru when you sign in to your PC so your TV and phone can always stream from it.'>
+    <SettingCard title='Launch on system startup' description='Automatically start Shiro when you sign in to your PC so your TV and phone can always stream from it.'>
       <div class='custom-switch fit-content'>
         <input
           type='checkbox'
@@ -281,7 +281,7 @@
       </div>
     </SettingCard>
     {#if loginItem.openAtLogin}
-      <SettingCard title='Start minimized to system tray' description='Keep Shiru running quietly in the background when your PC starts.'>
+      <SettingCard title='Start minimized to system tray' description='Keep Shiro running quietly in the background when your PC starts.'>
         <div class='custom-switch fit-content'>
           <input
             type='checkbox'

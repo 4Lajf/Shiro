@@ -23,7 +23,7 @@ export function is51ChannelSpec (channels, channelCount) {
 }
 
 /**
- * Check whether a normalized Shiru audio track or raw mpv track-list entry is a 5.1 surround track.
+ * Check whether a normalized Shiro audio track or raw mpv track-list entry is a 5.1 surround track.
  * @param {any} track
  * @returns {boolean}
  */

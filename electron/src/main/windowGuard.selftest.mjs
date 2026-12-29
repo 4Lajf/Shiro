@@ -30,10 +30,10 @@ function fakeShell () {
   return { opened, openExternal: async (url) => { opened.push(url) } }
 }
 
-const APP_PAGE = 'file:///C:/Program%20Files/Shiru/resources/app.asar/build/app.html'
+const APP_PAGE = 'file:///C:/Program%20Files/Shiro/resources/app.asar/build/app.html'
 const NOT_WEB = [
   'file:///C:/Windows/System32/calc.exe', 'C:\\Windows\\System32\\calc.exe', '\\\\evil.example\\share\\run.exe', 'javascript:alert(1)',
-  'ms-msdt:/id PCWDiagnostic', 'shiru://update/', 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567', 'data:text/html,<script>1</script>',
+  'ms-msdt:/id PCWDiagnostic', 'shiro://update/', 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567', 'data:text/html,<script>1</script>',
   'smb://evil.example/share', 'http://', '', null, undefined, 42, { href: 'https://example.com' }
 ]
 
@@ -49,11 +49,11 @@ await ok('the opener hands only web addresses to the system', async () => {
 await ok('a notification button may also carry the app\'s own link, and nothing more', async () => {
   const shell = fakeShell()
   const open = makeOpener(shell, { appLinks: true })
-  assert.equal(await open('shiru://anime/21'), true)
+  assert.equal(await open('shiro://anime/21'), true)
   assert.equal(await open('https://example.com/'), true)
   assert.equal(await open('file:///C:/Windows/System32/calc.exe'), false)
   assert.equal(await open('shiru-evil://anime/21'), false)
-  assert.deepEqual(shell.opened, ['shiru://anime/21', 'https://example.com/'])
+  assert.deepEqual(shell.opened, ['shiro://anime/21', 'https://example.com/'])
 })
 
 await ok('a failing system call is an answer, not a crash', async () => {
@@ -67,9 +67,9 @@ await ok('a link clicked in the main window never loads there; a web link goes t
   guardAppWindow(contents, (uri) => opened.push(uri))
   assert.equal(navigate(contents, 'will-navigate', 'https://evil.example/takeover.html'), true, 'a web page is stopped')
   assert.equal(navigate(contents, 'will-navigate', 'file:///C:/Users/me/Downloads/page.html'), true, 'another local page is stopped')
-  assert.equal(navigate(contents, 'will-navigate', 'file:///C:/Program%20Files/Shiru/resources/app.asar/build/background.html'), true, 'another page of the app is stopped')
+  assert.equal(navigate(contents, 'will-navigate', 'file:///C:/Program%20Files/Shiro/resources/app.asar/build/background.html'), true, 'another page of the app is stopped')
   assert.equal(navigate(contents, 'will-redirect', 'https://evil.example/redirected'), true, 'a redirect elsewhere is stopped')
-  assert.deepEqual(opened, ['https://evil.example/takeover.html', 'file:///C:/Users/me/Downloads/page.html', 'file:///C:/Program%20Files/Shiru/resources/app.asar/build/background.html', 'https://evil.example/redirected'],
+  assert.deepEqual(opened, ['https://evil.example/takeover.html', 'file:///C:/Users/me/Downloads/page.html', 'file:///C:/Program%20Files/Shiro/resources/app.asar/build/background.html', 'https://evil.example/redirected'],
     'each stopped address is offered to the checked opener, which opens only the web ones')
 })
 
@@ -114,10 +114,10 @@ await ok('no new window is ever opened; a web link asked for in a new window goe
 })
 
 await ok('the hidden engine window: nothing opens and nothing leaves its page', () => {
-  const contents = fakeWindow('file:///C:/Program%20Files/Shiru/resources/app.asar/build/background.html')
+  const contents = fakeWindow('file:///C:/Program%20Files/Shiro/resources/app.asar/build/background.html')
   guardAppWindow(contents)
   assert.equal(navigate(contents, 'will-navigate', 'https://evil.example/'), true)
-  assert.equal(navigate(contents, 'will-navigate', 'file:///C:/Program%20Files/Shiru/resources/app.asar/build/background.html'), false)
+  assert.equal(navigate(contents, 'will-navigate', 'file:///C:/Program%20Files/Shiro/resources/app.asar/build/background.html'), false)
   assert.deepEqual(contents.windowOpen({ url: 'https://evil.example/' }), { action: 'deny' })
 })
 
@@ -140,7 +140,7 @@ await ok('a description link keeps only a web address and opens outside the app'
   const web = fakeElement('A', { href: 'https://anilist.co/anime/1' })
   webLinksOnly(web)
   assert.deepEqual(Object.fromEntries(web.attrs), { href: 'https://anilist.co/anime/1', target: '_blank', rel: 'noopener noreferrer' })
-  for (const href of ['file:///C:/Windows/System32/calc.exe', '/relative/page.html', 'javascript:alert(1)', 'shiru://update/', 'magnet:?xt=urn:btih:abc', '#top']) {
+  for (const href of ['file:///C:/Windows/System32/calc.exe', '/relative/page.html', 'javascript:alert(1)', 'shiro://update/', 'magnet:?xt=urn:btih:abc', '#top']) {
     const link = fakeElement('a', { href, target: '_self' })
     webLinksOnly(link)
     assert.deepEqual(Object.fromEntries(link.attrs), {}, `no address is left for ${href}`)

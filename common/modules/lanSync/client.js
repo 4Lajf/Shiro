@@ -1,7 +1,7 @@
 /**
  * Renderer coordinator for Automatic LAN Library Sync (`SHIRU-LIBSYNC-V1`).
  *
- * Automatically broadcasts and receives ALL library state across Shiru devices on the same local network:
+ * Automatically broadcasts and receives ALL library state across Shiro devices on the same local network:
  * - Offline / local library entries (shows, status, episode progress, score, repeat, dates, custom lists, notes, deletions, clears)
  * - Per-episode playback timestamps in seconds/minutes (`animeEpisodeProgress`)
  * - Per-show progress resets (`animeEpisodeProgressResets`)
@@ -65,7 +65,7 @@ function getLanDeviceIdentity () {
     id = `dev-shiru-${Date.now().toString(36)}`
   }
   const kind = SUPPORTS.isTV ? 'tv' : (SUPPORTS.isAndroid ? 'mobile' : 'desktop')
-  const defaultName = kind === 'tv' ? 'Shiru TV' : (kind === 'mobile' ? 'Shiru Phone' : 'Shiru PC')
+  const defaultName = kind === 'tv' ? 'Shiro TV' : (kind === 'mobile' ? 'Shiro Phone' : 'Shiro PC')
   const name = String(settings.value?.remoteServer?.deviceName || defaultName).trim().slice(0, 80)
   return { deviceId: id, deviceName: name, deviceKind: kind }
 }
@@ -306,7 +306,7 @@ export function initLanLibrarySync () {
     calendarBroadcastTimer.unref?.()
   })
 
-  // Broadcast Shiru in-app anime notes (for both listed and unlisted shows)
+  // Broadcast Shiro in-app anime notes (for both listed and unlisted shows)
   onLocalNotesChange(({ source }) => {
     if (source !== 'local') {
       lastLocalNotesSnap = getLocalNotesSnapshot()

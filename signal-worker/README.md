@@ -13,4 +13,4 @@ Only relays WebRTC SDP offers and answers between peers in the same Watch Togeth
    ```
 3. Verify: `curl https://signal.anithing.moe/health` returns `{"ok":true,"service":"anithing-w2g-signal"}`.
 
-Shiru desktop and Android connect to the primary relay (`wss://watch.anithing.moe`) first and fall back to `wss://signal.anithing.moe` and public WebTorrent WSS trackers (`tracker.openwebtorrent.com`, `tracker.novage.com.ua`, `tracker.webtorrent.dev`) if unreachable.
+Shiro desktop and Android connect to the primary relay (`wss://watch.anithing.moe`) first and fall back to `wss://signal.anithing.moe` and public WebTorrent WSS trackers (`tracker.openwebtorrent.com`, `tracker.novage.com.ua`, `tracker.webtorrent.dev`) if unreachable.

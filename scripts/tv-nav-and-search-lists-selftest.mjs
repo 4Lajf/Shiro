@@ -42,7 +42,7 @@ assert.match(dpadSrc, /TEXT_INPUT_SELECTOR/, 'dpadNavigate must use broad TEXT_I
 assert.match(dpadSrc, /armTvDeferredEdit/, 'dpadNavigate must defer TV text input editing until explicit OK/click')
 
 // 3. MainActivity has native stuck-DPAD-arrow release safety net & TV remote GamepadList bypass
-const mainActSrc = read('capacitor/android/app/src/main/java/watch/shiru/MainActivity.java')
+const mainActSrc = read('capacitor/android/app/src/main/java/watch/shiro/MainActivity.java')
 assert.match(mainActSrc, /releaseStuckDpadArrows/, 'MainActivity must release stuck D-pad arrows on blur/pause/IME')
 assert.match(mainActSrc, /shouldSanitizeDpadKeyEvent/, 'MainActivity must sanitize TV remote D-pad KeyEvents so Chromium GamepadList cannot swallow them')
 

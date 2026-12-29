@@ -6,7 +6,7 @@
  * that of any torrent; there is nobody else to have it from.)
  * Run it for each version before it is used on a TV or phone:
  *
- *   node scripts/android-device-check.mjs <address of the device in adb> [--package watch.shiru.dev]
+ *   node scripts/android-device-check.mjs <address of the device in adb> [--package watch.shiro.dev]
  *
  * With `--picture <file>` it keeps a picture of the screen with the subtitles.
  * It does nothing while something is played, or when somebody used the device in the last 10 minutes.
@@ -19,7 +19,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const [device] = process.argv.slice(2)
-const PACKAGE = process.argv.includes('--package') ? process.argv[process.argv.indexOf('--package') + 1] : 'watch.shiru.dev'
+const PACKAGE = process.argv.includes('--package') ? process.argv[process.argv.indexOf('--package') + 1] : 'watch.shiro.dev'
 if (!device || device.startsWith('--')) { console.error('Usage: node scripts/android-device-check.mjs <address of the device in adb> [--package name]'); process.exit(2) }
 const sdk = process.env.ANDROID_HOME || path.join(process.env.LOCALAPPDATA || os.homedir(), 'Android/Sdk')
 const adbBin = fs.existsSync(path.join(sdk, 'platform-tools')) ? path.join(sdk, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb') : 'adb'
@@ -31,7 +31,7 @@ const pid = () => pids()[0] || ''
 /** Asked more than once: a busy device can fail to answer, and for a moment a second process can go by the same name. */
 const isGone = async (id) => { for (let n = 0; n < 5; n++) { if (pids().includes(id)) return false; await wait(1000) } return true }
 // Another one each time, or the app goes on where it left the film the last time, and waits there to be asked.
-const TITLE = `Shiru engine check ${Date.now().toString(36)}`
+const TITLE = `Shiro engine check ${Date.now().toString(36)}`
 const NAME = `${TITLE} - 01.mkv`
 const SUBTITLE = 'Zażółć gęślą jaźń'
 const FOLDER = path.join(os.tmpdir(), 'shiru-device-check')
@@ -112,7 +112,7 @@ try {
 
   adb('shell', 'logcat', '-c')
   adb('shell', 'am', 'force-stop', PACKAGE)
-  adb('shell', 'am', 'start', '-n', `${PACKAGE}/watch.shiru.MainActivity`)
+  adb('shell', 'am', 'start', '-n', `${PACKAGE}/watch.shiro.MainActivity`)
   await until('the start of the app', 20_000, pid)
   const started = pid()
   page = await connect()
@@ -201,7 +201,7 @@ try {
   try { console.error(adb('shell', 'logcat', '-d').split('\n').filter((line) => /SyntaxError|E nodejs|FATAL EXCEPTION|GPU fault/.test(line)).slice(-12).map((line) => line.slice(0, 300)).join('\n')) } catch {}
 } finally {
   page?.close()
-  for (const clean of [() => adb('forward', '--remove', 'tcp:19222'), () => adb('shell', 'am', 'force-stop', PACKAGE), () => leftBehind && adb('shell', `run-as ${PACKAGE} sh -c 'cd cache && rm -rf "${path.parse(NAME).name}" shiru-cache/${leftBehind} shiru-subs/*"${path.parse(NAME).name}"*'`), () => adb('shell', 'am', 'start', '-n', `${PACKAGE}/watch.shiru.MainActivity`)]) try { clean() } catch {}
+  for (const clean of [() => adb('forward', '--remove', 'tcp:19222'), () => adb('shell', 'am', 'force-stop', PACKAGE), () => leftBehind && adb('shell', `run-as ${PACKAGE} sh -c 'cd cache && rm -rf "${path.parse(NAME).name}" shiru-cache/${leftBehind} shiru-subs/*"${path.parse(NAME).name}"*'`), () => adb('shell', 'am', 'start', '-n', `${PACKAGE}/watch.shiro.MainActivity`)]) try { clean() } catch {}
   // The app writes down where a film was when it is left, so its memory is only cleared in a new one, that is ended at once.
   if (leftBehind) try {
     await until('the start of the app', 20_000, pid)
@@ -211,7 +211,7 @@ try {
     page.close()
     adb('forward', '--remove', 'tcp:19222')
     adb('shell', 'am', 'force-stop', PACKAGE)
-    adb('shell', 'am', 'start', '-n', `${PACKAGE}/watch.shiru.MainActivity`)
+    adb('shell', 'am', 'start', '-n', `${PACKAGE}/watch.shiro.MainActivity`)
   } catch (err) { console.error(`What the app remembers of "${TITLE}" is still there: ${err?.message || err}`) }
   await new Promise((resolve) => (seeder ? seeder.destroy(resolve) : resolve()))
   fs.rmSync(FOLDER, { recursive: true, force: true, maxRetries: 5 })

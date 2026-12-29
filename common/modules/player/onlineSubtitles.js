@@ -134,7 +134,7 @@ export async function searchOnlineSubtitlesWithMetadata ({
 }
 
 /**
- * Download an online subtitle result using Shiru's runtime CORS-safe fetch.
+ * Download an online subtitle result using Shiro's runtime CORS-safe fetch.
  * @param {any} item
  * @param {{ episode?: number | null, fetchImpl?: typeof fetch }} [opts]
  */

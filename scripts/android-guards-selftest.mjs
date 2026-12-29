@@ -210,7 +210,7 @@ assert.match(themesSrc, /:root\.phone(?::not\(\.tv\))?\s*\{/, 'common/styles/the
 const capConfig = fs.readFileSync(path.join(ROOT, 'capacitor/capacitor.config.js'), 'utf8')
 const capApp = fs.readFileSync(path.join(ROOT, 'capacitor/src/main/app.js'), 'utf8')
 const capPreload = fs.readFileSync(path.join(ROOT, 'capacitor/src/preload/preload.js'), 'utf8')
-const mpvKt = fs.readFileSync(path.join(ROOT, 'capacitor/android/app/src/main/java/watch/shiru/plugin/MpvPlayer.kt'), 'utf8')
+const mpvKt = fs.readFileSync(path.join(ROOT, 'capacitor/android/app/src/main/java/watch/shiro/plugin/MpvPlayer.kt'), 'utf8')
 assert.match(capConfig, /startMode:\s*['"]manual['"]/, 'capacitor.config.js must enable manual CapacitorNodeJS startup for lazy TV boot')
 assert.match(capApp, /--max-old-space-size=/, 'capacitor app.js must cap nodejs-mobile V8 heap via NODE_OPTIONS')
 assert.doesNotMatch(capApp, /await\s+NodeJS\.start\s*\(/, 'capacitor app.js must NOT await NodeJS.start() because CapacitorNodeJS resolves start() only after node::Start() exits')

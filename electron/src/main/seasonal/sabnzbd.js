@@ -63,7 +63,7 @@ async function enqueueSabnzbd (base, opts) {
     const boundary = '----ShiruNzb' + crypto.randomBytes(16).toString('hex')
     const body =
       `--${boundary}\r\n` +
-      `Content-Disposition: form-data; name="nzbfile"; filename="${(opts.name || 'shiru').replace(/[^\w.-]+/g, '_')}.nzb"\r\n` +
+      `Content-Disposition: form-data; name="nzbfile"; filename="${(opts.name || 'shiro').replace(/[^\w.-]+/g, '_')}.nzb"\r\n` +
       `Content-Type: application/x-nzb\r\n\r\n` +
       opts.nzbContent + `\r\n` +
       `--${boundary}--\r\n`
@@ -119,7 +119,7 @@ async function enqueueNzbGet (base, opts) {
     jsonrpc: '2.0',
     method: 'append',
     params: [
-      opts.name || 'shiru.nzb',
+      opts.name || 'shiro.nzb',
       b64,
       opts.category || '',
       0, // priority

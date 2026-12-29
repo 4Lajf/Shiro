@@ -127,7 +127,7 @@ export function createClipEngineManager ({
         emit({ state: 'downloading', percent: 0, downloadedBytes: 0, totalBytes: 0 })
 
         const res = await fetchImpl(asset.url, {
-          headers: { 'user-agent': 'Shiru-ClipMaker' },
+          headers: { 'user-agent': 'Shiro-ClipMaker' },
           redirect: 'follow',
           signal: controller.signal
         })

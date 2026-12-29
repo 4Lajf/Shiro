@@ -67,14 +67,14 @@ await ok('the lobby page\'s own field joins on a whole code, typed or pasted, an
   // While it is being typed there is no code yet: not at 16 characters (what the field took before), not one short.
   for (const part of [WHOLE.slice(0, 1), WHOLE.slice(0, 16), WHOLE.slice(0, 47), `${WHOLE}0`, '', null, undefined, 7]) assert.equal(typedLobbyCode(part), '', String(part))
   // The invite as the app copies it, and web invite links with `#/watch/`.
-  assert.equal(typedLobbyCode(`shiru://w2g/${WHOLE}`), WHOLE)
-  assert.equal(typedLobbyCode(`shiru://w2g/${WHOLE}/`), WHOLE)
+  assert.equal(typedLobbyCode(`shiro://w2g/${WHOLE}`), WHOLE)
+  assert.equal(typedLobbyCode(`shiro://w2g/${WHOLE}/`), WHOLE)
   assert.equal(typedLobbyCode(`https://watch.example.test/#/watch/${WHOLE}`), WHOLE)
   assert.equal(typedLobbyCode(`https://example.test/#/watch/${WHOLE}/`), WHOLE)
   // An invite from before hosts had keys: its code is given, so joining it says "Lobby is outdated" instead of nothing.
-  assert.equal(typedLobbyCode('shiru://w2g/0123456789abcdef'), '0123456789abcdef')
+  assert.equal(typedLobbyCode('shiro://w2g/0123456789abcdef'), '0123456789abcdef')
   // Not a lobby link.
-  for (const text of ['shiru://w2g/', 'shiru://w2g/../x', `https://example.com/${WHOLE}`, `${WHOLE} and more`]) assert.equal(typedLobbyCode(text), '', text)
+  for (const text of ['shiro://w2g/', 'shiro://w2g/../x', `https://example.com/${WHOLE}`, `${WHOLE} and more`]) assert.equal(typedLobbyCode(text), '', text)
 })
 
 await ok('a link with no lobby code joins nothing and says so', () => {
@@ -171,15 +171,15 @@ await ok('the main process marks a lobby invite the viewer pasted in the app, an
     return joined.length === 0 && shown.length === 1 && shown[0].title === 'Join this lobby?'
   }
 
-  electron.appEvents.get('open-url')({ preventDefault () {} }, `shiru://w2g/${CODE}`)
+  electron.appEvents.get('open-url')({ preventDefault () {} }, `shiro://w2g/${CODE}`)
   let got = take()
   assert.deepEqual(got, [[CODE, false]], 'a lobby link the system opened')
   assert.equal(asksFirst(got[0]), true, 'and the app asks before joining it')
-  electron.appEvents.get('second-instance')({}, ['shiru.exe', `shiru://w2g/${CODE}`])
+  electron.appEvents.get('second-instance')({}, ['shiru.exe', `shiro://w2g/${CODE}`])
   got = take()
   assert.deepEqual(got, [[CODE, false]], 'a second start with the link')
   assert.equal(asksFirst(got[0]), true)
-  electron.ipc.get('common:handleProtocol')({ sender: window.webContents, senderFrame: { parent: null } }, `shiru://w2g/${CODE}`)
+  electron.ipc.get('common:handleProtocol')({ sender: window.webContents, senderFrame: { parent: null } }, `shiro://w2g/${CODE}`)
   got = take()
   assert.deepEqual(got, [[CODE, true]], 'the viewer pasted it inside the app')
   assert.equal(asksFirst(got[0]), false, 'which joins without a question')

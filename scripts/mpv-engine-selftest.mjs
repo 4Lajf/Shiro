@@ -474,7 +474,7 @@ await engine.destroy()
   // Static guardrails: Anime4K is bundled by default with no download prompts or GitHub ZIP downloads
   const playerTabSrc = fs.readFileSync(new URL('../common/routes/settings/tabs/PlayerTab.svelte', import.meta.url), 'utf8')
   const playerPageSrc = fs.readFileSync(new URL('../common/routes/player/PlayerPage.svelte', import.meta.url), 'utf8')
-  const mpvKtSrc = fs.readFileSync(new URL('../capacitor/android/app/src/main/java/watch/shiru/plugin/MpvPlayer.kt', import.meta.url), 'utf8')
+  const mpvKtSrc = fs.readFileSync(new URL('../capacitor/android/app/src/main/java/watch/shiro/plugin/MpvPlayer.kt', import.meta.url), 'utf8')
   const electronShadersSrc = fs.readFileSync(new URL('../electron/src/main/mpv/shaders.js', import.meta.url), 'utf8')
   assert.doesNotMatch(playerTabSrc, /needs download|Download Anime4K|installAnime4K/i, 'PlayerTab must not prompt to download Anime4K')
   assert.doesNotMatch(playerPageSrc, /download Anime4K|needs Anime4K/i, 'PlayerPage must not prompt to download Anime4K')

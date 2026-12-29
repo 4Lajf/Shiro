@@ -228,14 +228,14 @@ export function recommendRemoteWakeStrategy (ctx = {}) {
     options.push({
       id: 'tv-relay',
       badge: 'Free ($0) when TV is awake',
-      title: 'Shiru TV Wake-on-LAN Relay over Tailscale',
-      detail: 'Install Tailscale on a wall-plugged Android TV and enable "Wake-on-LAN relay" in Shiru TV. Works great on dedicated TV boxes (Shield/Mi Box); built-in smart TVs (Xiaomi/TCL/Sony) may pause background apps during long overnight standby.'
+      title: 'Shiro TV Wake-on-LAN Relay over Tailscale',
+      detail: 'Install Tailscale on a wall-plugged Android TV and enable "Wake-on-LAN relay" in Shiro TV. Works great on dedicated TV boxes (Shield/Mi Box); built-in smart TVs (Xiaomi/TCL/Sony) may pause background apps during long overnight standby.'
     })
   } else {
     options.push({
       id: 'tv-relay',
       badge: router.kind === 'prosumer' ? 'Alternative ($0)' : 'Best $0 option',
-      title: 'Shiru TV / Always-on LAN Relay over Tailscale',
+      title: 'Shiro TV / Always-on LAN Relay over Tailscale',
       detail: tailscaleActive
         ? 'Tailscale is already active on this PC. Enable "Wake-on-LAN relay" on an always-on Android TV box (or Pi/Home Assistant) and paste its Tailscale URL into Remote Wake URL on your phone.'
         : 'Install Tailscale on this PC and an always-on Android TV box / Pi / Home Assistant, then enter its Remote Wake URL on your phone.'

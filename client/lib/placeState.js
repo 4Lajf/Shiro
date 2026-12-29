@@ -187,7 +187,7 @@ export async function readSavedEntry (cache, hash, o = {}) {
 export function awayNotice (count, held = 0) {
   if (held) {
     return count === 1
-      ? "1 download isn't listed: another program is using its files. It will be back the next time Shiru starts."
+      ? "1 download isn't listed: another program is using its files. It will be back the next time Shiro starts."
       : `${count} downloads aren't listed: their files can't be read right now. They will be back when they can be read again.`
   }
   return count === 1

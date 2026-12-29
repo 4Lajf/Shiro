@@ -15,11 +15,11 @@ export const MATCH_AGAIN = 'Match automatically again'
 export const WHICH_SHOW = 'Which show is this file?'
 export const WHICH_EPISODE = 'Which episode is this?'
 /** After the undo. */
-export const MATCHING_AGAIN = 'Shiru will match this file by itself again.'
+export const MATCHING_AGAIN = 'Shiro will match this file by itself again.'
 /** The button on the line after the answer. */
 export const UNDO = 'Undo'
 /** Said in the window before the answer: how long the answer holds (coordinator's wording, 2026-11-12). */
-export const MOVE_NOTE = 'If you move or rename this file later, Shiru matches it again by itself.'
+export const MOVE_NOTE = 'If you move or rename this file later, Shiro matches it again by itself.'
 
 /** The Library's standing line for the files the viewer placed. @param {number} count */
 export function placedCountLabel (count) {

@@ -42,7 +42,7 @@ ok('the two lines an older version wrote come out of "Save Log" without their to
 
 ok('a token, key or password is hidden in whatever line shows it', () => {
   const cases = [
-    [`shiru://alauth/#access_token=${ACCESS}&token_type=Bearer&expires_in=31536000`, ACCESS],
+    [`shiro://alauth/#access_token=${ACCESS}&token_type=Bearer&expires_in=31536000`, ACCESS],
     [`POST body refresh_token=${REFRESH}&grant_type=refresh_token`, REFRESH],
     [`{"token_type":"Bearer","access_token":"${ODD}","refresh_token":"${ODD}2"}`, ODD],
     [`headers: {"Authorization":"Bearer ${ODD}"}`, ODD],
@@ -162,7 +162,7 @@ ok('with the hook on the real log library, a line that prints a token is written
   logger.transports.capture = capture
   logger.hooks.push(hideTokensInMessage)
   logger.debug(`Successfully refreshed authorization token, updated to token ${ACCESS} with the refresh token ${REFRESH}`)
-  logger.info('answer', `shiru://alauth/#access_token=${ACCESS}&token_type=Bearer`)
+  logger.info('answer', `shiro://alauth/#access_token=${ACCESS}&token_type=Bearer`)
   assert.equal(written.length, 2)
   for (const line of written) for (const secret of [ACCESS, REFRESH]) assert.ok(!line.includes(secret))
   assert.equal(written[0], 'Successfully refreshed authorization token, updated to token (hidden) with the refresh token (hidden)')

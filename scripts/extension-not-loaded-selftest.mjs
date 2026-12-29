@@ -1,7 +1,7 @@
 /**
- * No installed extension is loaded (code fetched, worker started, site checked) while Shiru's own source is on (owner R26:
+ * No installed extension is loaded (code fetched, worker started, site checked) while Shiro's own source is on (owner R26:
  * "don't let any other extensions run while the default one is on"; open work 3.16: one left switched on from before was still
- * loaded and checked at every start). With Shiru's own source off, they load as before.
+ * loaded and checked at every start). With Shiro's own source off, they load as before.
  * - sourceConflict.js `mayLoadExtension`;
  * - manager.js `loadExtensions` asks it right after its own "switched on" check, before anything of the extension is fetched.
  *
@@ -16,11 +16,11 @@ const unset = { releaseIndexUrl: 'https://index.test', extensionsNew: { old: { e
 const off = { extensionsNew: { shiru: { enabled: false }, old: { enabled: true } } }
 const noUrl = { extensionsNew: { old: { enabled: true } } }
 
-assert.equal(mayLoadExtension('old', on), false, 'Shiru on: an extension switched on from before is not loaded')
-assert.equal(mayLoadExtension('old', unset), false, 'Shiru on with configured URL: not loaded either')
+assert.equal(mayLoadExtension('old', on), false, 'Shiro on: an extension switched on from before is not loaded')
+assert.equal(mayLoadExtension('old', unset), false, 'Shiro on with configured URL: not loaded either')
 assert.equal(mayLoadExtension('old', noUrl), true, 'No built-in URL configured: installed extensions load cleanly')
-assert.equal(mayLoadExtension('old', off), true, 'Shiru off: the others may do what they want (R26)')
-assert.equal(mayLoadExtension('shiru', on), true, "Shiru's own key is not an installed extension")
+assert.equal(mayLoadExtension('old', off), true, 'Shiro off: the others may do what they want (R26)')
+assert.equal(mayLoadExtension('shiru', on), true, "Shiro's own key is not an installed extension")
 
 const src = readFileSync(new URL('../common/modules/extensions/manager.js', import.meta.url), 'utf8')
 const at = src.indexOf('async loadExtensions(')

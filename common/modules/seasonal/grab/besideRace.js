@@ -131,8 +131,8 @@ export function withLost (ev, hash, now) {
  * episode are never unexplained (rules audit 2026-11-12).
  */
 export const BESIDE_WORDS = Object.freeze({
-  first: 'Nothing has arrived for 3 minutes, so Shiru is also trying another download of this episode. The first one to get data stays and the other is removed.',
-  second: "Shiru started this download because nothing arrived from this episode's first one for 3 minutes. The first one to get data stays and the other is removed."
+  first: 'Nothing has arrived for 3 minutes, so Shiro is also trying another download of this episode. The first one to get data stays and the other is removed.',
+  second: "Shiro started this download because nothing arrived from this episode's first one for 3 minutes. The first one to get data stays and the other is removed."
 })
 
 /**

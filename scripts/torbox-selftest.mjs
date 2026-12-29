@@ -2,7 +2,7 @@
 // - TorBoxClient 2h requestdl cache, concurrent dedup, forceRefresh, invalidation, batching, private bypass
 // - RemoteHttpFile + LocalFileServer.exposeMany HTTP 206 Range streaming, seeking, 403 refresh
 // - TorBoxClient.downloadFileToDisk parallel Range & single-stream byte integrity + abort cleanup
-// - Secret scrubbing & Shiru UI/bridge wiring checks
+// - Secret scrubbing & Shiro UI/bridge wiring checks
 //
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/torbox-selftest.mjs
 import assert from 'node:assert/strict'

@@ -159,7 +159,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   let exposeMode = sanitizeExposeMode(opts.exposeMode)
   let sourcesUrl = normalizeSeedUrl(opts.sourcesUrl || '')
   let upstreamUrl = sanitizeUpstreamIndexUrl(opts.upstreamUrl || '')
-  const siteName = String(opts.siteName || 'Shiru Local Index').trim()
+  const siteName = String(opts.siteName || 'Shiro Local Index').trim()
   // Low-friction local seed: finished seed entries serve permanently (`staleSeedFinishedDays = 0`),
   // while rolling-window background revalidation of older releases is handled by remote servers.
   // Callers (such as Android phones) can also pass `autoCatchup: false` to disable 3-min sweeps.

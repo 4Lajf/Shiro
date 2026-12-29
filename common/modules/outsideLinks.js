@@ -23,12 +23,12 @@ export function webAddress (uri) {
 }
 
 /**
- * One of the app's own links (`shiru://anime/123`), as its own notifications carry them, or ''.
+ * One of the app's own links (`shiro://anime/123`), as its own notifications carry them, or ''.
  * @param {unknown} uri
  * @returns {string}
  */
 export function appLink (uri) {
-  return typeof uri === 'string' && /^shiru:\/\/[a-z0-9]+\//i.test(uri.trim()) ? uri.trim() : ''
+  return typeof uri === 'string' && /^shiro:\/\/[a-z0-9]+\//i.test(uri.trim()) ? uri.trim() : ''
 }
 
 /**

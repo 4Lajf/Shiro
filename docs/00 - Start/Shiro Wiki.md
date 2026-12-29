@@ -1,17 +1,17 @@
 ---
-title: "Shiru Wiki"
+title: "Shiro Wiki"
 chapter: "00 - Start"
 status: active
 updated: "2026-12-19"
 ---
 
-# Shiru Wiki
+# Shiro Wiki
 
-Engineering and operations wiki for **Shiru** (Windows Electron + `libmpv`, Android Phone, and Android TV). Built for human browsing in Obsidian and low-bloat progressive loading by AI agents (`CLAUDE.md`, `AGENTS.md`, `.github/copilot-instructions.md`).
+Engineering and operations wiki for **Shiro** (Windows Electron + `libmpv`, Android Phone, and Android TV). Built for human browsing in Obsidian and low-bloat progressive loading by AI agents (`CLAUDE.md`, `AGENTS.md`, `.github/copilot-instructions.md`).
 
 ## Visual Maps (`.canvas`)
 
-- [[Shiru Architecture.canvas]] — Master topology (`common/`, `electron/`, `capacitor/`, embedded local index, `client/`, Cloudflare Workers, Go TURN, external APIs).
+- [[Shiro Architecture.canvas]] — Master topology (`common/`, `electron/`, `capacitor/`, embedded local index, `client/`, Cloudflare Workers, Go TURN, external APIs).
 - [[Media Sync & Networking.canvas]] — Watch Together relay + P2P + TURN, Syncplay, Remote Companion Host + Tailscale failover, LAN UDP 41236 CRDT sync, and 6 NAS adapters.
 - [[Release & Playback Pipeline.canvas]] — Extensions / Library / Remote → client-side local ranking → AutoGrab & safety → WebTorrent / Usenet → `libmpv` / `mpv-android`.
 

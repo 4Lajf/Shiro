@@ -1,4 +1,4 @@
-// The fixes Shiru carries for WebTorrent (patches/webtorrent@3.0.21.patch): the lock file names this exact patch, every change
+// The fixes Shiro carries for WebTorrent (patches/webtorrent@3.0.21.patch): the lock file names this exact patch, every change
 // in it fits the installed WebTorrent, and the peer fix does what it is there for.
 //
 // node scripts/webtorrent-patch-selftest.mjs
@@ -112,7 +112,7 @@ if (WebTorrent.UTP_SUPPORT) {
 }
 
 // A private torrent is kept out of local peer discovery, as WebTorrent itself keeps it out of the DHT and peer exchange.
-// (Shiru's worker gives it its own trackers only: scripts/download-engine-selftest.mjs, private-release-own-trackers-only.)
+// (Shiro's worker gives it its own trackers only: scripts/download-engine-selftest.mjs, private-release-own-trackers-only.)
 assert.ok(all.some(change => change.file === 'lib/torrent.js' && change.after.includes('lsd: !this.private && this.client.lsd')), 'the patch keeps a private torrent out of local peer discovery')
 {
   const quiet = { dht: false, tracker: false, utp: false, natUpnp: false, natPmp: false }

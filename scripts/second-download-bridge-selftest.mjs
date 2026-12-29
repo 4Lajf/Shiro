@@ -303,7 +303,7 @@ assert.deepEqual(removed, [], 'nothing left to remove')
   assert.deepEqual(globalThis.__paused, [])
   assert.deepEqual(gaveUp, [{ anilistId: 1, episode: 2 }], 'the next release is asked for at once')
   assert.deepEqual(asked, [], 'no second download beside a download that wants nothing')
-  assert.equal(eventReasonInfo(row()).summary, 'Shiru could not tell which file of this download is the episode, so it downloaded nothing of it and looks for another one.')
+  assert.equal(eventReasonInfo(row()).summary, 'Shiro could not tell which file of this download is the episode, so it downloaded nothing of it and looks for another one.')
   assert.equal(eventReasonInfo({ ...row(), detail: undefined }).summary, reasonInfo('dead_swarm').summary, 'a silent download keeps its own words')
   // Not this case: a file was chosen (by the viewer), one video only, the file list not known yet, or no such flag.
   assert.equal(wantsNoFile({ wholePackFallback: true, episodes: files(1) }), false)

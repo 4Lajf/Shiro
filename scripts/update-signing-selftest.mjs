@@ -122,10 +122,10 @@ await ok('no key is made on a build server, inside a repository, with a weak or 
 function release (name, version = '6.5.0') {
   const folder = path.join(root, name)
   mkdirSync(folder)
-  writeFileSync(path.join(folder, `win-Shiru-v${version}-installer.exe`), 'the Windows installer of ' + name)
-  writeFileSync(path.join(folder, `linux-Shiru-v${version}.AppImage`), 'the Linux app image of ' + name)
-  writeFileSync(path.join(folder, `win-Shiru-v${version}-installer.exe.blockmap`), 'block map')
-  writeFileSync(path.join(folder, 'latest.yml'), `version: ${version}\nfiles:\n  - url: win-Shiru-v${version}-installer.exe\n    sha512: x\n    size: 1\npath: win-Shiru-v${version}-installer.exe\n`)
+  writeFileSync(path.join(folder, `win-Shiro-v${version}-installer.exe`), 'the Windows installer of ' + name)
+  writeFileSync(path.join(folder, `linux-Shiro-v${version}.AppImage`), 'the Linux app image of ' + name)
+  writeFileSync(path.join(folder, `win-Shiro-v${version}-installer.exe.blockmap`), 'block map')
+  writeFileSync(path.join(folder, 'latest.yml'), `version: ${version}\nfiles:\n  - url: win-Shiro-v${version}-installer.exe\n    sha512: x\n    size: 1\npath: win-Shiro-v${version}-installer.exe\n`)
   return folder
 }
 /** The app's check with this public half in it, its notes read from the folder. */
@@ -136,11 +136,11 @@ await ok('each installer gets a note the app accepts; the update list and the bl
   const folder = release('release-1')
   const out = command('sign-release.mjs', ['6.5.0', '--key', keyFile, '--dir', folder], [PASS])
   assert.equal(out.code, 0, out.text)
-  assert.deepEqual(readdirSync(folder).filter((name) => name.endsWith('.sig')).sort(), ['linux-Shiru-v6.5.0.AppImage.sig', 'win-Shiru-v6.5.0-installer.exe.sig'])
+  assert.deepEqual(readdirSync(folder).filter((name) => name.endsWith('.sig')).sort(), ['linux-Shiro-v6.5.0.AppImage.sig', 'win-Shiro-v6.5.0-installer.exe.sig'])
   assert.match(out.text, /2 notes written beside the files/)
   assert.ok(out.text.includes(publicText), 'it says which key signed')
   assert.ok(!out.text.includes(PASS))
-  for (const name of ['win-Shiru-v6.5.0-installer.exe', 'linux-Shiru-v6.5.0.AppImage']) {
+  for (const name of ['win-Shiro-v6.5.0-installer.exe', 'linux-Shiro-v6.5.0.AppImage']) {
     const note = verifyNote(readFileSync(path.join(folder, name + '.sig'), 'utf8'), [publicText])
     assert.deepEqual([note.version, note.file], ['6.5.0', name])
     // The app's own check, as it runs after a download and before an install.
@@ -149,20 +149,20 @@ await ok('each installer gets a note the app accepts; the update list and the bl
     assert.equal((await gate.beforeInstall()).ok, true)
   }
   // The same file offered as another version, or changed after signing: the app says no.
-  assert.equal((await appGate(folder).downloaded({ version: '6.6.0', downloadedFile: path.join(folder, 'win-Shiru-v6.5.0-installer.exe') })).ok, false)
-  writeFileSync(path.join(folder, 'linux-Shiru-v6.5.0.AppImage'), 'changed after it was signed')
-  assert.equal((await appGate(folder).downloaded({ version: '6.5.0', downloadedFile: path.join(folder, 'linux-Shiru-v6.5.0.AppImage') })).ok, false)
+  assert.equal((await appGate(folder).downloaded({ version: '6.6.0', downloadedFile: path.join(folder, 'win-Shiro-v6.5.0-installer.exe') })).ok, false)
+  writeFileSync(path.join(folder, 'linux-Shiro-v6.5.0.AppImage'), 'changed after it was signed')
+  assert.equal((await appGate(folder).downloaded({ version: '6.5.0', downloadedFile: path.join(folder, 'linux-Shiro-v6.5.0.AppImage') })).ok, false)
   // An app that holds another key refuses these notes.
   const other = /^ {4}'([A-Za-z0-9+/]{43}=)',$/m.exec(command('update-key.mjs', ['show', path.join(keys, 'shiru-update-key-spare.pem')], [PASS + ' 2']).text)[1]
-  assert.equal((await appGate(folder, other).downloaded({ version: '6.5.0', downloadedFile: path.join(folder, 'win-Shiru-v6.5.0-installer.exe') })).ok, false)
+  assert.equal((await appGate(folder, other).downloaded({ version: '6.5.0', downloadedFile: path.join(folder, 'win-Shiro-v6.5.0-installer.exe') })).ok, false)
 })
 
 await ok('signing again writes the same notes and none for a note; "v6.5.0" is read as 6.5.0', () => {
   const folder = release('release-2')
   assert.equal(command('sign-release.mjs', ['v6.5.0', '--key', keyFile, '--dir', folder], [PASS]).code, 0)
-  const first = readFileSync(path.join(folder, 'win-Shiru-v6.5.0-installer.exe.sig'), 'utf8')
+  const first = readFileSync(path.join(folder, 'win-Shiro-v6.5.0-installer.exe.sig'), 'utf8')
   assert.equal(command('sign-release.mjs', ['6.5.0', '--dir', folder, '--key', keyFile], [PASS]).code, 0)
-  assert.equal(readFileSync(path.join(folder, 'win-Shiru-v6.5.0-installer.exe.sig'), 'utf8'), first)
+  assert.equal(readFileSync(path.join(folder, 'win-Shiro-v6.5.0-installer.exe.sig'), 'utf8'), first)
   assert.equal(readdirSync(folder).filter((name) => name.endsWith('.sig')).length, 2)
 })
 
@@ -187,7 +187,7 @@ await ok('nothing is signed with a wrong passphrase, on a build server, with a k
 
 await ok('Android updaterCore verifies the same Ed25519 .sig notes and SHA-512 hash as Electron', async () => {
   const folder = release('release-android')
-  const apkName = 'android-Shiru-v6.5.0-universal.apk'
+  const apkName = 'android-Shiro-v6.5.0-universal.apk'
   const apkPath = path.join(folder, apkName)
   const apkBody = Buffer.from('android apk payload for ' + apkName)
   writeFileSync(apkPath, apkBody)

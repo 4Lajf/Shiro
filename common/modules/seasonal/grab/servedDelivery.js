@@ -273,7 +273,7 @@ export function rankedDeliveryFor ({ body, answer = null, rows = [], allowAdult 
     return { decision: 'refuse', reason: 'usenet_unnamed', detail: { cause: 'ranked_usenet_unnamed', ranked: true, transient: true } }
   }
   if (!HEX40.test(hash) && !(usenet && nzbId)) {
-    // The server's pipeline delivered nothing with these preferences: its reason stands (Shiru's code).
+    // The server's pipeline delivered nothing with these preferences: its reason stands (Shiro's code).
     // With the server's own words for it when the pick carries them (`serverWords`): shown as the episode's own file's are.
     return { decision: 'refuse', reason: pick?.reason || 'no_match', detail: { cause: pick?.reason ?? null, ...serverWords(pick?.detail), ranked: true } }
   }

@@ -5,7 +5,7 @@ status: active
 updated: "2026-12-19"
 ---
 
-> [[Shiru Wiki]] › **Platforms & Operations** › Windows Machine & Shell Pitfalls
+> [[Shiro Wiki]] › **Platforms & Operations** › Windows Machine & Shell Pitfalls
 
 # Windows Machine & Shell Pitfalls
 
@@ -29,12 +29,12 @@ Recursive deletes (`Remove-Item -Recurse`, `rm -rf`, `git worktree remove --forc
 ## Electron, Worktrees & Heavy Local Jobs
 
 - **Isolated Electron profile:** Always pass `--user-data-dir=<temp-dir>` in tests — never open the owner's real profile.
-- **Protocol handlers:** Dev Electron launches can overwrite Windows `shiru://` and `magnet:` registry keys; export/restore them if launching dev builds outside isolated scripts.
+- **Protocol handlers:** Dev Electron launches can overwrite Windows `shiro://` and `magnet:` registry keys; export/restore them if launching dev builds outside isolated scripts.
 - **Worktree `node_modules` junction trap:** A worktree with junctioned `node_modules` can resolve `common/` from the main checkout during webpack builds — verify built bundles contain your edited symbol.
 - **One heavy local job at a time:** Full `pnpm test`, Svelte compiler selftests, webpack builds, and Electron E2E contend heavily on CPU/disk; run them sequentially rather than blaming flakiness.
 - **Import-verify ESM:** Check ES modules by importing (`node --import ./scripts/shiru-node-hooks.mjs -e "import('./path/mod.js')"`), not only `node --check`.
 
 ---
 
-| ← [[Update Signing]] | [[Shiru Wiki\|Wiki Index]] | [[Active Owner Rules]] → |
+| ← [[Update Signing]] | [[Shiro Wiki\|Wiki Index]] | [[Active Owner Rules]] → |
 | :--- | :---: | ---: |

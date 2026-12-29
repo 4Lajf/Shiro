@@ -228,7 +228,7 @@ export const TvChannels = {
       return { ok: false }
     }
   },
-  syncPreviewChannel: async (programs = [], channelTitle = 'Shiru: Library & Airing') => {
+  syncPreviewChannel: async (programs = [], channelTitle = 'Shiro: Library & Airing') => {
     try {
       return await TvChannelsPlugin.syncPreviewChannel({ programs, channelTitle })
     } catch {
@@ -270,7 +270,7 @@ export const MpvPlayer = {
     for (let i = 0; i < u8.length; i += 0x8000) {
       bin += String.fromCharCode(...u8.subarray(i, i + 0x8000))
     }
-    return MpvPlayerPlugin.saveScreenshot({ base64: btoa(bin), filename: opts?.filename || 'Shiru-screenshot.png' })
+    return MpvPlayerPlugin.saveScreenshot({ base64: btoa(bin), filename: opts?.filename || 'Shiro-screenshot.png' })
   },
   getThumbnail: async (opts = {}) => {
     const res = await MpvPlayerPlugin.getThumbnail(opts)

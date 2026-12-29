@@ -15,13 +15,13 @@ assert.equal(programFilesNote(['', 3, null]), null)
 
 // The served row of 3.14: two .bat files in a 59-file pack.
 const two = programFilesNote(['Show [BD]/Fonts/install.bat', 'Show [BD]/extras/run.BAT'])
-assert.equal(two.line, 'Has 2 program files (.bat). Shiru never downloads them.')
+assert.equal(two.line, 'Has 2 program files (.bat). Shiro never downloads them.')
 assert.equal(two.files, 'install.bat\nrun.BAT')
-assert.equal(programFilesNote(['setup.exe']).line, 'Has 1 program file (.exe). Shiru never downloads it.')
-assert.equal(programFilesNote(['a.exe', 'b.dll', 'c.bat', 'd.scr']).line, 'Has 4 program files (.bat, .dll, .exe, …). Shiru never downloads them.')
+assert.equal(programFilesNote(['setup.exe']).line, 'Has 1 program file (.exe). Shiro never downloads it.')
+assert.equal(programFilesNote(['a.exe', 'b.dll', 'c.bat', 'd.scr']).line, 'Has 4 program files (.bat, .dll, .exe, …). Shiro never downloads them.')
 const many = programFilesNote(Array.from({ length: 13 }, (_, i) => `f${i}.dll`))
 assert.ok(many.files.endsWith('…and 3 more') && many.files.split('\n').length === 11, many.files)
-assert.equal(programFilesNote(['README']).line, 'Has 1 program file. Shiru never downloads it.')
+assert.equal(programFilesNote(['README']).line, 'Has 1 program file. Shiro never downloads it.')
 
 // The card reads it from the row; the row carries the server's list as it came.
 const card = readFileSync(new URL('../common/modals/torrent/components/TorrentCard.svelte', import.meta.url), 'utf8')

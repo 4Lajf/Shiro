@@ -202,7 +202,7 @@ function createSections () {
 
       return section
     }),
-    // "New on Shiru": the index server's feed, an extra beside the user's own RSS rows (owner 2026-11-05: "Yes, bring RSS back")
+    // "New on Shiro": the index server's feed, an extra beside the user's own RSS rows (owner 2026-11-05: "Yes, bring RSS back")
     releaseFeedSection(hasNextPage),
     // official episode releases section
     ...['Dubbed Releases', 'Subbed Releases', ...(settings.value.adult === 'hentai' ? ['Hentai Releases'] : [])].map((title) => {

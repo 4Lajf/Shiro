@@ -6,7 +6,7 @@ const ASS_HEADER_RX = /^\uFEFF?\s*\[Script Info\]/im
 const REMOTE_STREAM_RX = /^(https?:\/\/[^/?#]+)\/remote\/v1\/stream\/([^/?#]+)(?:\/hls\/index\.m3u8)?$/i
 
 /**
- * Parse a Shiru PC Remote Host stream URL (`/remote/v1/stream/{episodeId}` or
+ * Parse a Shiro PC Remote Host stream URL (`/remote/v1/stream/{episodeId}` or
  * `/remote/v1/stream/{episodeId}/hls/index.m3u8`) and extract base URL, episode ID,
  * auth token (from `?token=` or `Authorization: Bearer ...`), and query options.
  * Pure helper exported for unit tests.
@@ -63,7 +63,7 @@ export function ensureHtml5HlsUrl (rawUrl, headers = null, overrides = {}) {
 }
 
 /**
- * Build an HTML5-playable `<video src>` URL, ensuring `?token=` is attached for Shiru Remote Host
+ * Build an HTML5-playable `<video src>` URL, ensuring `?token=` is attached for Shiro Remote Host
  * streams (because `<video>` cannot send custom `Authorization` headers) and forcing `format=mp4`
  * when server-side transcoding is active.
  */
@@ -280,7 +280,7 @@ function guessTrackName (name, fallback) {
  * HTML5 `<video>` + JASSUB (`libass` WASM) `PlayerEngine` adapter for LG webOS TV and browsers.
  *
  * Implements the same `BasePlayerEngine` contract as `ElectronMpvAdapter` and `AndroidMpvAdapter`:
- * - Direct play for browser/webOS-compatible streams + automatic fallback to Shiru PC's
+ * - Direct play for browser/webOS-compatible streams + automatic fallback to Shiro PC's
  *   fragmented MP4 transcode (`quality=tv-compat&format=mp4`) on unsupported anime MKV codecs.
  * - Automatic `/remote/v1/stream/{id}/probe` discovery of embedded audio tracks, embedded `.ass`/`.srt`
  *   subtitles, attached MKV fonts, and chapters.
@@ -571,7 +571,7 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
       if (this._destroyed || !this.#source) return
       const mediaErr = video.error
       const errCode = mediaErr?.code || 0
-      // Auto-fallback to Shiru PC's HLS (or fMP4) transcode if the original anime MKV fails to decode.
+      // Auto-fallback to Shiro PC's HLS (or fMP4) transcode if the original anime MKV fails to decode.
       if (
         this.#remoteInfo &&
         !this._isTranscodeStream &&
@@ -1053,7 +1053,7 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
       return
     }
 
-    // Server-side audio track selection via Shiru PC HLS (or fMP4) transcode.
+    // Server-side audio track selection via Shiro PC HLS (or fMP4) transcode.
     if (this.#remoteInfo) {
       const resumeAt = Math.max(0, Math.floor(this.currentTime))
       const quality = this._isTranscodeStream ? this.#activeQuality : 'tv-compat'

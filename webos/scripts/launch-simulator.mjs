@@ -110,7 +110,7 @@ const cleanEnv = { ...process.env }
 delete cleanEnv.ELECTRON_RUN_AS_NODE
 
 if (process.platform === 'win32' && exePath && fs.existsSync(exePath)) {
-  console.log(`Launching Shiru in LG webOS TV ${version} Simulator (${exePath})...`)
+  console.log(`Launching Shiro in LG webOS TV ${version} Simulator (${exePath})...`)
   const res = spawnSync(exePath, [BUILD_DIR, '{}'], {
     cwd: WEBOS_DIR,
     env: cleanEnv,
@@ -122,7 +122,7 @@ if (process.platform === 'win32' && exePath && fs.existsSync(exePath)) {
 const args = ['-s', version]
 if (simPath) args.push('-sp', simPath)
 args.push(BUILD_DIR)
-console.log(`Launching Shiru in LG webOS TV ${version} Simulator${simPath ? ` (${simPath})` : ''}...`)
+console.log(`Launching Shiro in LG webOS TV ${version} Simulator${simPath ? ` (${simPath})` : ''}...`)
 const res = spawnSync(aresBin, args, {
   cwd: WEBOS_DIR,
   env: cleanEnv,

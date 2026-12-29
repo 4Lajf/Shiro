@@ -1,4 +1,4 @@
-// Shiru's own bridges to the main process, beside upstream's (bridge.js): AutoGrab's seasonal queue and Syncplay. Each is the
+// Shiro's own bridges to the main process, beside upstream's (bridge.js): AutoGrab's seasonal queue and Syncplay. Each is the
 // preload's object when the app provides one (Electron), else a stand-in that does nothing (web, Android, tests).
 import { SUPPORTS } from '@/modules/support.js'
 

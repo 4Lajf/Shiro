@@ -54,7 +54,7 @@
       "y": 230,
       "width": 400,
       "height": 230,
-      "text": "### Android TV (`R18`)\n- Stream-only by default (no local downloads)\n- Pairs via `shiru://pair` + mDNS + Native SSE\n- Triggers `202 Accepted` download offload to PC\n- Uploads `PixelCopy` PNG + receives direct cast"
+      "text": "### Android TV (`R18`)\n- Stream-only by default (no local downloads)\n- Pairs via `shiro://pair` + mDNS + Native SSE\n- Triggers `202 Accepted` download offload to PC\n- Uploads `PixelCopy` PNG + receives direct cast"
     },
     {
       "id": "grp-pc",
@@ -63,7 +63,7 @@
       "y": -120,
       "width": 1120,
       "height": 620,
-      "label": "Shiru PC Sync Hub",
+      "label": "Shiro PC Sync Hub",
       "color": "6"
     },
     {

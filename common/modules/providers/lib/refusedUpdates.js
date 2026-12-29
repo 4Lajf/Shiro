@@ -74,7 +74,7 @@ export function afterRefusal (mutation, now = Date.now()) {
  */
 export function droppedNotice ({ site, type, show = null, episode = null }) {
   const title = String(show || '').trim() || 'A show on your list'
-  const tried = 'Shiru tried for 7 days and stopped.'
+  const tried = 'Shiro tried for 7 days and stopped.'
   if (type === 'delete') return { title, message: `Removing it from your ${site} list did not go through. ${tried}` }
   if (type === 'entry' && Number.isFinite(Number(episode)) && episode != null) {
     return { title, message: `Episode ${Number(episode)} could not be saved to ${site}. ${tried} Set it again on the show's page.` }

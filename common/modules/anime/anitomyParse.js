@@ -1,5 +1,5 @@
 /**
- * Shared Anitomy parse + Shiru corrections (extracted for AutoGrab + torrent UI parity).
+ * Shared Anitomy parse + Shiro corrections (extracted for AutoGrab + torrent UI parity).
  * Prefer importing this instead of duplicating season/year fixes.
  */
 import _anitomyscript from 'anitomyscript'

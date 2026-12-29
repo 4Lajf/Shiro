@@ -99,7 +99,7 @@ async function trustedDownloads () {
 /**
  * Start the catch-up checks, once: two minutes after start and then daily, each asking the server's existence check about
  * every held download (one at a time, 50 and then a rest). A check that left some out comes again in half an hour. With the
- * Shiru source off there is no client and nothing is asked.
+ * Shiro source off there is no client and nothing is asked.
  * @param {() => ({ existence: (btih: string, maxAgeSeconds?: number, o?: { unreached?: 'null' | 'throw' }) => Promise<any> } | null)} client the connected release index client, or null
  */
 export function startRemovedReleaseChecks (client) {

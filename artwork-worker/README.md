@@ -19,4 +19,4 @@ Responses match `api.ani.zip/v2/images/tmdb` 1:1 and are cached at Cloudflare's 
    - `curl https://artwork.anithing.moe/health` → `{"ok":true,"service":"anithing-artwork"}`
    - `curl "https://artwork.anithing.moe/v2/images/tmdb?anilist_id=154587"` → TMDB logos/backdrops JSON.
 
-Shiru's `common/modules/anime/heroArtwork.js` queries `https://artwork.anithing.moe/v2/images/tmdb` first and falls back to `https://api.ani.zip/v2/images/tmdb` and TVDB `getAniMappings` if unreachable.
+Shiro's `common/modules/anime/heroArtwork.js` queries `https://artwork.anithing.moe/v2/images/tmdb` first and falls back to `https://api.ani.zip/v2/images/tmdb` and TVDB `getAniMappings` if unreachable.

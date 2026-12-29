@@ -648,7 +648,7 @@
       --ui-btn-font-size: inherit;
     }
   }
-  /* Unified rounded-rectangle toolbar status control (matches Backlog Guard & Shiru chrome, no 999px pills). */
+  /* Unified rounded-rectangle toolbar status control (matches Backlog Guard & Shiro chrome, no 999px pills). */
   .toolbar-state {
     height: 2.8rem;
     padding: 0 0.9rem;
@@ -699,7 +699,7 @@
     background: var(--current-color);
   }
 
-  /* Backlog guard (Option 3: calm status dot in Shiru's dark chrome + anchored note popover) */
+  /* Backlog guard (Option 3: calm status dot in Shiro's dark chrome + anchored note popover) */
   .backlog-slot {
     position: relative;
     display: flex;

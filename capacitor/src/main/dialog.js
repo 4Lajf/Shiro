@@ -33,7 +33,7 @@ export default class Dialog {
     ipcWire.handle('common:exportLog', async () => {
       try {
         const log = await debug.getLogContents()
-        await window.cordova.plugins.saveDialog.saveFile(new Blob([log], { type: 'application/octet-stream' }), `shiru-log-${new Date().toISOString().replace(/[:.]/g, '-')}.log`)
+        await window.cordova.plugins.saveDialog.saveFile(new Blob([log], { type: 'application/octet-stream' }), `shiro-log-${new Date().toISOString().replace(/[:.]/g, '-')}.log`)
         return { error: false }
       } catch (error) {
         console.debug('Failed to export logs', error)

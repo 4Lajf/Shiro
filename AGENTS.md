@@ -1,6 +1,6 @@
-# Shiru Agent Instructions
+# Shiro Agent Instructions
 
-Follow `CLAUDE.md` for standing working rules and task routing. Use `docs/05 - Rules & State/Active Owner Rules.md` for standing product decisions, and `docs/00 - Start/Shiru Wiki.md` for architecture maps. Do not load `docs/99 - Meta/Archive/Decisions Log.md` for routine work.
+Follow `CLAUDE.md` for standing working rules and task routing. Use `docs/05 - Rules & State/Active Owner Rules.md` for standing product decisions, and `docs/00 - Start/Shiro Wiki.md` for architecture maps. Do not load `docs/99 - Meta/Archive/Decisions Log.md` for routine work.
 
 ## UI & Design System (Mandatory Before Any Frontend Edit)
 

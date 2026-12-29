@@ -26,11 +26,11 @@ const val = (flag) => {
 if (has('--help') || has('-h') || argv.length === 0) {
   console.log(`Usage: node scripts/android-deploy.mjs [options]
   --debug                 Build debug APK (default unless --release)
-  --release               Build signed release APKs (uses keystore.properties or SHIRU_KEYSTORE_* env)
+  --release               Build signed release APKs (uses keystore.properties or SHIRO_KEYSTORE_* env)
   --abi <abi|auto|universal> Build a single-ABI debug APK (arm64-v8a, armeabi-v7a, x86_64) to shrink ~242 MB down to ~62 MB; defaults to auto when --debug --install is used
   --serial <serial>       Target a specific ADB device serial (passed as adb -s <serial>)
   --skip-web              Skip capacitor web build & cap sync
-  --install               Install built APK onto connected ADB device/TV and launch Shiru
+  --install               Install built APK onto connected ADB device/TV and launch Shiro
   --pair <ip:port> <code> Pair wireless ADB (Android 11+ Developer Options -> Wireless debugging)
   --connect <ip:port>     Connect wireless ADB device/TV before installing
   --gen-keystore          Generate a local release keystore + gitignored keystore.properties`)
@@ -90,7 +90,7 @@ if (has('--gen-keystore')) {
       '-keyalg', 'RSA',
       '-keysize', '2048',
       '-validity', '10000',
-      '-dname', 'CN=Shiru, OU=Personal, O=Shiru, L=Local, ST=Local, C=US'
+      '-dname', 'CN=Shiro, OU=Personal, O=Shiro, L=Local, ST=Local, C=US'
     ], androidDir)
     const escapedPath = ksPath.replace(/\\/g, '\\\\').replace(/:/g, '\\:')
     fs.writeFileSync(propsPath, `storeFile=${escapedPath}\nstorePassword=${pass}\nkeyAlias=shiru\nkeyPassword=${pass}\n`, 'utf8')
@@ -182,7 +182,7 @@ if (has('--install')) {
   }
   console.log(`Installing ${apk}...`)
   run(adbBin, [...adbTargetArgs, 'install', '-r', apk])
-  const pkg = isRelease ? 'watch.shiru' : 'watch.shiru.dev'
+  const pkg = isRelease ? 'watch.shiro' : 'watch.shiro.dev'
   try {
     execFileSync(adbBin, [...adbTargetArgs, 'shell', 'monkey', '-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1'], { env, stdio: 'inherit' })
   } catch {}

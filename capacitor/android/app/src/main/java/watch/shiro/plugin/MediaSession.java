@@ -1,4 +1,4 @@
-package watch.shiru.plugin;
+package watch.shiro.plugin;
 
 import android.app.Activity;
 import android.app.Notification;
@@ -32,16 +32,16 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 
-import watch.shiru.MainActivity;
-import watch.shiru.R;
+import watch.shiro.MainActivity;
+import watch.shiro.R;
 
 @CapacitorPlugin(name = "MediaSession")
 public class MediaSession extends Plugin {
 
-  static final String ACTION_PLAY = "watch.shiru.action.MEDIA_PLAY";
-  static final String ACTION_PAUSE = "watch.shiru.action.MEDIA_PAUSE";
-  static final String ACTION_PREVIOUS = "watch.shiru.action.MEDIA_PREVIOUS";
-  static final String ACTION_NEXT = "watch.shiru.action.MEDIA_NEXT";
+  static final String ACTION_PLAY = "watch.shiro.action.MEDIA_PLAY";
+  static final String ACTION_PAUSE = "watch.shiro.action.MEDIA_PAUSE";
+  static final String ACTION_PREVIOUS = "watch.shiro.action.MEDIA_PREVIOUS";
+  static final String ACTION_NEXT = "watch.shiro.action.MEDIA_NEXT";
 
   private static final String CHANNEL_ID = "media-playback";
   private static final int SESSION_ID = 1002;
@@ -295,7 +295,7 @@ public class MediaSession extends Plugin {
   private PendingIntent createSessionActivity() {
     Intent intent = new Intent(getContext(), MainActivity.class)
         .setAction(Intent.ACTION_VIEW)
-        .setData(Uri.parse("shiru://player/"))
+        .setData(Uri.parse("shiro://player/"))
         .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
     return PendingIntent.getActivity(
         getContext(),

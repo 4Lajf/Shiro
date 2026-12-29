@@ -15,28 +15,28 @@ export const OTHER_FILES_WORDS = Object.freeze({
   notDownloaded: 'Not downloaded',
   // A release of several videos where no file could be matched to the asked episode: none is downloaded (owner: "by default you
   // should only download the episode"), and the row says what to do. The button it names is `bring`, on each video's row.
-  couldNotTell: 'Shiru could not tell which file is the episode you asked for, so it downloaded none of them. Find it in the list below and choose "Download this file too".',
+  couldNotTell: 'Shiro could not tell which file is the episode you asked for, so it downloaded none of them. Find it in the list below and choose "Download this file too".',
   downloaded: 'Downloaded',
-  blocked: 'Blocked: Shiru never downloads this kind of file',
+  blocked: 'Blocked: Shiro never downloads this kind of file',
   // An archive (.zip, .rar, .7z) can be brought in, after one plain question (owner 2026-11-11: other files come "with option to
   // bring them in too"; the app cannot look inside an archive, so it says so first).
-  archiveQuestion: "This is an archive. Shiru can't check what is inside it.",
+  archiveQuestion: "This is an archive. Shiro can't check what is inside it.",
   // Every other type outside pictures, plain text and media files is asked about the same way (security audit 2026-11-12). The
   // question names the file's type, as the archive's does (`fileQuestionFor`); these are its words for a file with no type in its name.
-  fileQuestion: "Shiru can't check what is inside this file.",
+  fileQuestion: "Shiro can't check what is inside this file.",
   archiveYes: 'Download it',
   archiveNo: "Don't download"
 })
 
 /**
  * The question for a file that is asked about first and is no archive: its type named, in the archive line's shape ("This is a
- * .pdf file. Shiru can't check what is inside it."). A booklet that comes with a release is the usual case: the bare "Shiru
+ * .pdf file. Shiro can't check what is inside it."). A booklet that comes with a release is the usual case: the bare "Shiro
  * can't check what is inside this file." read as a warning about that one file, when it is a plain fact about a kind of file.
  * @param {unknown} name the file's name
  */
 export function fileQuestionFor (name) {
   const type = /\.([a-z0-9]{1,8})$/i.exec(String(name ?? '').trim())?.[1]
-  return type ? `This is a .${type.toLowerCase()} file. Shiru can't check what is inside it.` : OTHER_FILES_WORDS.fileQuestion
+  return type ? `This is a .${type.toLowerCase()} file. Shiro can't check what is inside it.` : OTHER_FILES_WORDS.fileQuestion
 }
 
 /** Whether bringing this file in is asked about first: the engine reports it as `state: 'ask'` (or with an `ask` field). @param {any} row */

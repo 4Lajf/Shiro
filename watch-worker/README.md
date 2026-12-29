@@ -46,4 +46,4 @@ curl https://watch.anithing.moe/health
 # {"ok":true,"service":"anithing-w2g-watch","protocol":1}
 ```
 
-Shiru desktop and Android connect to `wss://watch.anithing.moe` by default and automatically fall back to peer-to-peer WebRTC (`wss://signal.anithing.moe` + public trackers) only if `watch.anithing.moe` is unreachable.
+Shiro desktop and Android connect to `wss://watch.anithing.moe` by default and automatically fall back to peer-to-peer WebRTC (`wss://signal.anithing.moe` + public trackers) only if `watch.anithing.moe` is unreachable.

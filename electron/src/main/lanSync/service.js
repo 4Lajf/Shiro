@@ -84,7 +84,7 @@ export function createLanSyncService (opts = {}) {
   const log = opts.log || (() => {})
 
   let deviceId = String(opts.deviceId || `dev-${crypto.randomBytes(6).toString('hex')}`).trim().slice(0, 80)
-  let deviceName = String(opts.deviceName || os.hostname() || 'Shiru PC').trim().slice(0, 80)
+  let deviceName = String(opts.deviceName || os.hostname() || 'Shiro PC').trim().slice(0, 80)
   let deviceKind = ['desktop', 'mobile', 'tv'].includes(opts.deviceKind) ? opts.deviceKind : 'desktop'
 
   let running = false

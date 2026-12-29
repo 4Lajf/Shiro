@@ -21,7 +21,7 @@ const kept = new Map()
  * @returns {Promise<ReturnType<typeof import('@/modules/torrentDelivery.js').rowDeliveryStage>>} null: no choice (not asked, not listed, no answer in time)
  */
 export function servedChoiceOf (search, hash) {
-  // No client: the Shiru source is off, and then the app asks the server nothing.
+  // No client: the Shiro source is off, and then the app asks the server nothing.
   const client = releaseIndexClient()
   if (!client || !canAskFor(search, hash)) return Promise.resolve(null)
   const anilistId = search.media.id

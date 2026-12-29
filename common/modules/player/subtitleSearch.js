@@ -1,5 +1,5 @@
 /**
- * Online anime subtitle search & download helper for Shiru's libmpv player.
+ * Online anime subtitle search & download helper for Shiro's libmpv player.
  * Supports anime-capable subtitle sources:
  * - AnimeTosho JSON feed (keyless; muxed English / multi-lang `.ass`/`.srt` fansub attachments)
  * - OpenSubtitles v3 (keyless; broad multi-language anime coverage via IMDb ID + season/episode, incl. Polish, Spanish, etc.)
@@ -19,7 +19,7 @@ const SUBDL_API_BASE = 'https://api.subdl.com/api/v1/subtitles'
 const SUBDL_DL_BASE = 'https://dl.subdl.com'
 
 /**
- * Canonical language table mapping Shiru's `settings.subtitleLanguage` codes
+ * Canonical language table mapping Shiro's `settings.subtitleLanguage` codes
  * to OpenSubtitles v3 (ISO-639-2), SubDL (2-letter/region), display tags, and common aliases.
  */
 const LANG_SPECS = [
@@ -72,7 +72,7 @@ for (const spec of LANG_SPECS) {
 }
 
 /**
- * Normalize any subtitle language code or name into Shiru's canonical spec.
+ * Normalize any subtitle language code or name into Shiro's canonical spec.
  * @param {string | null | undefined} raw
  */
 export function normalizeSubtitleLang (raw) {
@@ -316,7 +316,7 @@ export function parseAnimeToshoAttachments (entries = [], episode = null) {
 }
 
 /**
- * Normalize Jimaku file entries into Shiru subtitle search results, prioritizing the matching episode.
+ * Normalize Jimaku file entries into Shiro subtitle search results, prioritizing the matching episode.
  * @param {Array<any>} files
  * @param {number | null} [episode]
  */
@@ -414,7 +414,7 @@ export function parseOpenSubtitlesV3 (payload, { preferredLang = 'eng', episode 
 }
 
 /**
- * Parse SubDL API v1 subtitle results into Shiru subtitle search candidates.
+ * Parse SubDL API v1 subtitle results into Shiro subtitle search candidates.
  * @param {{ subtitles?: Array<any> } | Array<any>} payload
  * @param {{ preferredLang?: string, episode?: number | null, maxResults?: number }} [opts]
  */

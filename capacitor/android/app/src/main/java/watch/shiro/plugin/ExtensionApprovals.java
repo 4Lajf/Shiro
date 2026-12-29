@@ -1,4 +1,4 @@
-package watch.shiru.plugin;
+package watch.shiro.plugin;
 
 import android.content.Context;
 import android.content.SharedPreferences;

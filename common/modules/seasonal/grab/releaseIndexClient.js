@@ -16,7 +16,7 @@ import { writable } from 'simple-store-svelte'
 import { setReleaseIndexCandidateSource } from './releaseIndexSearch.js'
 import { connectReleaseIndexEvents } from './releaseIndexEvents.js'
 
-// Default custom release source URL: empty on a fresh install so Shiru connects to no release index
+// Default custom release source URL: empty on a fresh install so Shiro connects to no release index
 // until an optional custom `releaseIndexUrl` is configured (HTTPS or localhost only).
 export const RELEASE_INDEX_DEFAULT_URL = ''
 // How long one read of the index waits (a per-episode file, an existence check) before it counts as an outage.

@@ -1,5 +1,5 @@
 /**
- * The home screen's "New on Shiru" row: the index server's feed of releases its Shiru judgement matched to a new episode
+ * The home screen's "New on Shiro" row: the index server's feed of releases its Shiro judgement matched to a new episode
  * (`latest.json`, read by releaseIndexEvents.js). An extra beside the user's own RSS rows (rss.js, upstream's), which are the home
  * feed again (owner 2026-11-05: "Yes, bring RSS back"). sections.js adds it with one line (`releaseFeedSection`).
  *
@@ -19,7 +19,7 @@ import Debug from 'debug'
 const debug = Debug('ui:release-feed')
 
 /** Not "New Releases": that is the name a user's RSS feed gets by default (Settings → Interface → RSS Feeds → Add Feed). */
-export const RELEASE_FEED_TITLE = 'New on Shiru'
+export const RELEASE_FEED_TITLE = 'New on Shiro'
 
 /** A version of the feed: changes whenever a new episode arrives (the section's refresh compares it). */
 export function releaseFeedVersion () {
@@ -59,7 +59,7 @@ export function getReleaseFeed (page, perPage, setHasNext = () => {}, { homeRow 
 
 /**
  * The home section (sections.js `createSections`). The feed fills from the index's latest.json (read every few minutes); the row is
- * redrawn only when a new episode arrived. Home draws it through ReleaseFeedSection.svelte, which hides it while the Shiru source is
+ * redrawn only when a new episode arrived. Home draws it through ReleaseFeedSection.svelte, which hides it while the Shiro source is
  * off or the feed is empty (releaseFeedShown.js).
  * @param {import('simple-store-svelte').Writable<boolean>} hasNextPage sections.js's paging flag
  */

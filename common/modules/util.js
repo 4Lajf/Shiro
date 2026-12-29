@@ -915,9 +915,9 @@ export const defaults = {
   // Settings -> App -> Troubleshooting: the raw error under the app's own error lines, with a copy button (errorDetails.js).
   showErrorDetails: false,
   libraryFolders: [],
-  /** Automatically broadcast & sync library data (offline list, notes, episode progress in eps/minutes) with other Shiru devices on the same local network. App settings are never synced. */
+  /** Automatically broadcast & sync library data (offline list, notes, episode progress in eps/minutes) with other Shiro devices on the same local network. App settings are never synced. */
   lanLibrarySync: true,
-  /** Remote companion server (Shiru PC or custom anime-release-index server) for TV offload & LAN streaming (R528 / item 2.51). */
+  /** Remote companion server (Shiro PC or custom anime-release-index server) for TV offload & LAN streaming (R528 / item 2.51). */
   remoteServer: {
     enabled: false,
     mode: 'pc',

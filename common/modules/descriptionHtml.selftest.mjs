@@ -38,7 +38,7 @@ ok('a link keeps a web address and opens outside the app; any other address is t
     webLinksOnly(link)
     assert.deepEqual(link.held, { href: new URL(href).href, target: '_blank', rel: 'noopener noreferrer' }, href)
   }
-  for (const href of ['javascript:alert(1)', 'shiru://torrent/magnet:?xt=urn:btih:x', 'file:///C:/Windows/win.ini', 'data:text/html,<b>x</b>', 'magnet:?xt=urn:btih:x', 'ms-settings:', '', null]) {
+  for (const href of ['javascript:alert(1)', 'shiro://torrent/magnet:?xt=urn:btih:x', 'file:///C:/Windows/win.ini', 'data:text/html,<b>x</b>', 'magnet:?xt=urn:btih:x', 'ms-settings:', '', null]) {
     const link = element('a', { href, target: '_self' })
     webLinksOnly(link)
     assert.deepEqual(Object.keys(link.held), [], `${href}: no address and no target left`)

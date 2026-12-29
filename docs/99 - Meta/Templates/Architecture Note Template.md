@@ -5,11 +5,11 @@ status: active
 updated: "{{date}}"
 ---
 
-> [[Shiru Wiki]] › **Architecture** › {{title}}
+> [[Shiro Wiki]] › **Architecture** › {{title}}
 
 # {{title}}
 
-> **Visual Map:** [[Shiru Architecture.canvas]]
+> **Visual Map:** [[Shiro Architecture.canvas]]
 
 Concise architectural overview of this subsystem, its boundaries, and its runtime invariants.
 
@@ -29,5 +29,5 @@ flowchart LR
 
 ---
 
-| ← [[Previous]] | [[Shiru Wiki\|Wiki Index]] | [[Next]] → |
+| ← [[Previous]] | [[Shiro Wiki\|Wiki Index]] | [[Next]] → |
 | :--- | :---: | ---: |

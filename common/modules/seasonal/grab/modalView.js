@@ -180,7 +180,7 @@ export function releasePageUrl (row) {
 /**
  * The site a release is listed on, for the Raw list's Source column (owner 2026-11-03: "Shouldnt this like say nyaa or
  * animetosho"): the listing the row links to, Nyaa before Anime Tosho, `Usenet` for an NZB. Every row comes through the
- * built-in "Shiru" source, so that name only restates the obvious; it is the last fallback.
+ * built-in "Shiro" source, so that name only restates the obvious; it is the last fallback.
  * @param {any} row
  * @returns {string}
  */

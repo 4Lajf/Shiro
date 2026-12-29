@@ -1,5 +1,5 @@
 <script>
-  // App-wide confirmation dialog: replaces Electron/Chromium's native `window.confirm` with Shiru's own
+  // App-wide confirmation dialog: replaces Electron/Chromium's native `window.confirm` with Shiro's own
   // dialog matching DeleteFilesDialog and DownloadFolderDialog.
   import { confirmDialog, resolveConfirm } from '@/modules/confirmDialog.js'
   import { modal } from '@/modules/navigation.js'

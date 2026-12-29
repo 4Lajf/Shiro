@@ -1185,7 +1185,7 @@ function toastInfo (title, description) {
 }
 
 /**
- * Save a show's in-app note from the calendar. In-app notes are kept locally in Shiru,
+ * Save a show's in-app note from the calendar. In-app notes are kept locally in Shiro,
  * completely separate from AniList/MAL/LocalList list-entry notes, so saving never alters
  * remote list entries or blocks when offline.
  * @param {any} resolvedMedia @param {string} nextNote
@@ -1660,7 +1660,7 @@ function fireDesktopReminder (item) {
   const focused = typeof document !== 'undefined' && typeof document.hasFocus === 'function' && document.hasFocus()
   const systemOn = settings?.value?.systemNotify !== false
   if (!focused && systemOn && typeof bridge.COMMON?.notify === 'function') {
-    const link = `shiru://anime/${item.mediaId}`
+    const link = `shiro://anime/${item.mediaId}`
     try {
       bridge.COMMON.notify({
         id: item.mediaId,
@@ -1686,7 +1686,7 @@ function fireDesktopReminder (item) {
 }
 
 /**
- * A PC's reminder check (every 30 seconds while Shiru runs): each reminder whose time came and whose session has not been
+ * A PC's reminder check (every 30 seconds while Shiro runs): each reminder whose time came and whose session has not been
  * on for more than 5 minutes is shown once, remembered for 14 days.
  * @param {number} [nowMs]
  * @returns {number} how many were shown
@@ -1723,7 +1723,7 @@ export function checkDesktopReminders (nowMs = Date.now()) {
 let androidRescheduleTimer = null
 
 /**
- * A phone hands the next 7 days of reminders to Android, which shows them with Shiru closed. Every change that moves one
+ * A phone hands the next 7 days of reminders to Android, which shows them with Shiro closed. Every change that moves one
  * asks again (debounced); with system notifications off, the ones handed over before are taken back.
  */
 export function rescheduleAndroidReminders () {

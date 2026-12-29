@@ -275,7 +275,7 @@ ok('a release with no video is held the same way: its audio, subtitle and font f
 const numbered0 = () => ['Pack/Show - 01.mkv', 'Pack/Show - 02.mkv'].map((p) => file(p))
 
 ok('a named episode that no file name carries: NONE of the videos is taken and the download says so; a file that carries it, or a single video, is taken', () => {
-  // Owner: "by default you should only download the episode". What the download's row reads then: "Shiru could not tell which
+  // Owner: "by default you should only download the episode". What the download's row reads then: "Shiro could not tell which
   // file is the episode you asked for, so it downloaded none of them. Choose the file below."
   const pack = ['Pack/Opening Night.mkv', 'Pack/The Long Road.mkv', 'Pack/Farewell.mkv', 'Pack/notes.txt'].map((p) => file(p))
   const none = wantedFiles(pack, { intents: [{ wantedEpisodes: [2] }] })

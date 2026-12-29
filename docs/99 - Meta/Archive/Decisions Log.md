@@ -5,7 +5,7 @@ status: archived
 updated: "2026-12-19"
 ---
 
-> [[Shiru Wiki]] › **Meta & Archive** › Decisions Log
+> [[Shiro Wiki]] › **Meta & Archive** › Decisions Log
 
 > **Archived Historical Provenance Log (Verbatim `R1`-`R538` Archive)**
 > **Agents: DO NOT read this file for routine work (~278 KB / ~70k tokens).**
@@ -1081,5 +1081,5 @@ You ruled on all 27 on 2026-11-13; each point below ends with the number of your
 
 ---
 
-| ← [[Open Work]] | [[Shiru Wiki\|Wiki Index]] | [[Shiru Wiki]] → |
+| ← [[Open Work]] | [[Shiro Wiki\|Wiki Index]] | [[Shiro Wiki]] → |
 | :--- | :---: | ---: |

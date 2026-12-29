@@ -30,7 +30,7 @@ export const syncplayOsdEmitter = new EventTarget()
 /** Target-aware guard preventing slow remote seeks / audio nudges / scrubbing from echoing back. */
 export const syncplayGuard = createSyncGuard()
 
-/** One-shot Syncplay invite received from `shiru://syncplay/...` on any page; consumed by SyncplayPage. */
+/** One-shot Syncplay invite received from `shiro://syncplay/...` on any page; consumed by SyncplayPage. */
 export const pendingSyncplayInvite = writable(null)
 
 /** @type {import('simple-store-svelte').Writable<null | {
@@ -207,7 +207,7 @@ if (typeof COMMON.onLobbyInvite === 'function') {
       const serverLabel = parsed.host ? ` on ${parsed.host}` : ''
       const confirmed = await askConfirm({
         title: 'Join Syncplay room?',
-        message: `A link outside Shiru asked to join room "${parsed.room}"${serverLabel}.`,
+        message: `A link outside Shiro asked to join room "${parsed.room}"${serverLabel}.`,
         confirmLabel: 'Join',
         cancelLabel: "Don't join"
       })
@@ -250,7 +250,7 @@ export function defaultUsername () {
     settings.value.syncplayUsername ||
     user?.name ||
     user?.userPreferred ||
-    'Shiru'
+    'Shiro'
   )
 }
 
@@ -258,7 +258,7 @@ export function buildInviteLink ({ host, port, room }) {
   const q = new URLSearchParams()
   q.set('host', formatServerAddress(host, port || 8997))
   if (room) q.set('room', room)
-  return `shiru://syncplay/${q.toString()}`
+  return `shiro://syncplay/${q.toString()}`
 }
 
 /**
@@ -453,7 +453,7 @@ registerLeave('syncplay', async () => {
 })
 
 /**
- * Open an authorized local video file (Library folder or native file picker) inside Shiru's built-in player.
+ * Open an authorized local video file (Library folder or native file picker) inside Shiro's built-in player.
  * Never clears `mediaFiles` after IPC return (the worker replaces `files` atomically via MessagePort), so
  * a fast worker reply can never be wiped out into a blank screen, and Ready stays intact when switching episodes.
  * @param {string} filePath
@@ -495,7 +495,7 @@ export async function openLocalVideoInShiru (filePath, { navigate = true, media 
 }
 
 /**
- * Open the native OS video picker and play the selected video inside Shiru's built-in player.
+ * Open the native OS video picker and play the selected video inside Shiro's built-in player.
  * @param {{ navigate?: boolean, defaultPath?: string }} [opts]
  */
 export async function pickLocalVideoInShiru ({ navigate = true, defaultPath } = {}) {
@@ -507,7 +507,7 @@ export async function pickLocalVideoInShiru ({ navigate = true, defaultPath } = 
 }
 
 /**
- * Open a user-dropped video `File` directly inside Shiru's built-in player (trusted OS drop via preload `webUtils`).
+ * Open a user-dropped video `File` directly inside Shiro's built-in player (trusted OS drop via preload `webUtils`).
  * @param {File} file
  * @param {{ navigate?: boolean }} [opts]
  */
@@ -533,7 +533,7 @@ export async function openDroppedVideoInShiru (file, { navigate = true } = {}) {
 }
 
 /**
- * Play a local episode candidate (from `collectLocalEpisodes`) directly inside Shiru's player.
+ * Play a local episode candidate (from `collectLocalEpisodes`) directly inside Shiro's player.
  * @param {{ source: 'disk' | 'torrent', path?: string, infoHash?: string, fileHash?: string, media?: any, episode?: number | null }} candidate
  * @param {{ navigate?: boolean, noPicker?: boolean }} [opts]
  */

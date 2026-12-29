@@ -199,7 +199,7 @@
   onState={selectScreen}
 >
   <div class='install-stage' class:fullscreen use:portalWhen={fullscreen}>
-    <!-- Subtle Shiru desktop window backdrop behind modal scrims so elevation, shadows, and borders read at true contrast. -->
+    <!-- Subtle Shiro desktop window backdrop behind modal scrims so elevation, shadows, and borders read at true contrast. -->
     <div class='app-backdrop' class:android-frame={current.id === 'first-launch-android' || current.id === 'update-android'} aria-hidden='true'>
       <div class='backdrop-rail'>
         <div class='backdrop-logo'></div>
@@ -364,7 +364,7 @@
     z-index: 100020;
   }
 
-  /* Authentic Shiru window canvas behind modals */
+  /* Authentic Shiro window canvas behind modals */
   .app-backdrop {
     position: absolute;
     top: 0;
