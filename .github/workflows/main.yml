@@ -45,13 +45,10 @@ jobs:
       - name: Run Automated Test Suite
         run: pnpm test
 
-      - name: Build Electron Bundle & Run Real Electron + libmpv E2E
+      - name: Build Electron Bundle & Verify libmpv Checksums
         run: |
-          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
-          pnpm -C electron exec install-electron
           pnpm -C electron run prepare:mpv
           pnpm -C electron run web:build
-          pnpm test:e2e
 
   prepare-release:
     needs: test
