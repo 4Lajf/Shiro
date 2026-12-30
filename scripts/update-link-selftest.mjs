@@ -62,7 +62,7 @@ await ok('desktop: an update link does nothing, however it arrives', async () =>
     electron.ipc.get('common:handleProtocol')({}, link)
     assert.deepEqual(electron.emitted, [], `${link}, opened by the system or sent by the app, does nothing`)
     // A second start always brings the window forward; the link adds nothing to that.
-    electron.appEvents.get('second-instance')({}, ['shiru.exe', link])
+    electron.appEvents.get('second-instance')({}, ['shiro.exe', link])
     assert.deepEqual(electron.emitted, [['electron:showAndFocus']], `a second start with ${link} only shows the window`)
     electron.emitted.length = 0
   }

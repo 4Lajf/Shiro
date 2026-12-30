@@ -1,7 +1,7 @@
 // The UI Kit's Library scene (R339): each state's made-up lists give the state it names through the app's own list helpers
 // (lists.js: the tabs' counts and each tab's shows), every tab of the Library has a show in "Every tab" (so a tab added to the page
 // without a made-up show fails here), and the page takes the stand-in where it asks for the lists; the scene mounts the real page.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/ui-kit-library-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/ui-kit-library-selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { STATUSES, libraryTabCounts, mediaForLibraryTab } from '../common/modules/library/lists.js'

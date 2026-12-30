@@ -5,16 +5,16 @@ import path from 'node:path'
 import { UPDATE_KEYS } from './updateKeys.js'
 
 /**
- * Shiru's own check of an update, with no certificate (owner 2026-11-12: "can you do like hashing checking etc instead of
+ * Shiro's own check of an update, with no certificate (owner 2026-11-12: "can you do like hashing checking etc instead of
  * certificate").
  *
  * The update library checks a downloaded installer only against the hash written in the update list, and both come from
  * the same release page: whoever can replace the file can replace the list. So beside each installer the owner publishes
  * a short NOTE, `<installer's name>.sig`, signed on his own computer:
  *
- *   shiru-update 1
+ *   shiro-update 1
  *   version 6.5.0
- *   file win-Shiru-v6.5.0-installer.exe
+ *   file win-Shiro-v6.5.0-installer.exe
  *   size 104857600
  *   sha512 <128 hex digits>
  *   ---
@@ -33,7 +33,7 @@ export const UPDATE_REFUSED = 'This update could not be checked and was not inst
 
 /** A note is five short lines and a signature; anything longer is not one. */
 export const NOTE_LIMIT = 4096
-const NOTE_HEAD = 'shiru-update 1'
+const NOTE_HEAD = 'shiro-update 1'
 const RELEASES = 'https://github.com/4Lajf/Shiro/releases/download'
 /** Ed25519 public keys are 32 bytes; this is what stands before them in the standard wrapping Node reads. */
 const SPKI_HEAD = Buffer.from('302a300506032b6570032100', 'hex')
@@ -54,7 +54,7 @@ export function noteLines ({ version, file, size, sha512 }) {
  */
 export function parseNote (text) {
   if (typeof text !== 'string' || !text || Buffer.byteLength(text) > NOTE_LIMIT) return null
-  const m = /^shiru-update 1\nversion ([0-9A-Za-z.+-]{1,100})\nfile ([^\x00-\x1f\x7f/\\]{1,300})\nsize (0|[1-9][0-9]{0,15})\nsha512 ([0-9a-f]{128})\n---\n([A-Za-z0-9+/]{86}==)\n?$/.exec(text)
+  const m = /^shiro-update 1\nversion ([0-9A-Za-z.+-]{1,100})\nfile ([^\x00-\x1f\x7f/\\]{1,300})\nsize (0|[1-9][0-9]{0,15})\nsha512 ([0-9a-f]{128})\n---\n([A-Za-z0-9+/]{86}==)\n?$/.exec(text)
   if (!m) return null
   const [, version, file, size, sha512, signature] = m
   // A name is one file's name: no folder, no way up.

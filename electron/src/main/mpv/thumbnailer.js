@@ -17,7 +17,7 @@ function getThumbTmpDir () {
       return thumbTmpDirCache
     }
   } catch {}
-  thumbTmpDirCache = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-mpv-thumbs-'))
+  thumbTmpDirCache = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-mpv-thumbs-'))
   return thumbTmpDirCache
 }
 

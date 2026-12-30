@@ -554,7 +554,7 @@
       color: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 55%, hsl(var(--white-color-hsl)));
     }
   }
-  /* Missed: a soft fill of the danger colour, the app's high-contrast danger ink as text (shiru.css). */
+  /* Missed: a soft fill of the danger colour, the app's high-contrast danger ink as text (shiro.css). */
   .chip-missed {
     --chip: var(--danger-fill);
     color: var(--danger-ink);

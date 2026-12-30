@@ -29,10 +29,10 @@ assert.ok(tab.indexOf("id='player-pause'") < card, 'below Pause On Lost Focus')
 // when it opened by itself; a request the system refused is put back.
 // Chromium opens picture-in-picture only inside a user gesture: the desktop app's main process tells the page of its window's
 // blur/focus through executeJavaScript(..., true), so the handler runs as one (the page's own blur failed its look, L0527).
-assert.match(player, /<svelte:window on:shiru-window-focus=\{\(e\) => autoPopout\(e\.detail\)\} \/>/)
+assert.match(player, /<svelte:window on:shiro-window-focus=\{\(e\) => autoPopout\(e\.detail\)\} \/>/)
 assert.ok(!/<svelte:window on:blur=\{\(\) => autoPopout/.test(player), "not from the page's own blur")
 const main = read('electron/src/main/app.js')
-assert.match(main, /executeJavaScript\(`window\.dispatchEvent\(new CustomEvent\('shiru-window-focus', \{ detail: \$\{focused\} \}\)\)`, true\)/, 'run as a user gesture')
+assert.match(main, /executeJavaScript\(`window\.dispatchEvent\(new CustomEvent\('shiro-window-focus', \{ detail: \$\{focused\} \}\)\)`, true\)/, 'run as a user gesture')
 assert.match(main, /this\.mainWindow\.on\('blur', \(\) => windowFocus\(false\)\)/)
 assert.match(main, /this\.mainWindow\.on\('focus', \(\) => windowFocus\(true\)\)/)
 const fn = player.match(/function autoPopout \(focused\) \{.*\}\n/)?.[0] || ''

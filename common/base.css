@@ -1,9 +1,9 @@
 /* ==========================================================================
-   Shiru Base Stylesheet (replaces Quartermoon)
+   Shiro Base Stylesheet (replaces Quartermoon)
    Lean, dark-mode-first design tokens, reset, layout shell, flex-first
    controls, and compatible utility classes aligned with docs/03 - Design System/Design Canvas.md.
    Loaded first in common/main.js before css.css, themes.css, typography.css,
-   and shiru.css.
+   and shiro.css.
    ========================================================================== */
 
 :root {

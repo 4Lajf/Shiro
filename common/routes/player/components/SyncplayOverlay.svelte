@@ -18,8 +18,8 @@
     disconnectSyncplay,
     setSyncplayPlaylist,
     setSyncplayPlaylistIndex,
-    pickLocalVideoInShiru,
-    playEpisodeInShiru
+    pickLocalVideoInShiro,
+    playEpisodeInShiro
   } from '@/modules/syncplay/session.js'
   import {
     collectLocalEpisodes,
@@ -421,7 +421,7 @@
     if (openingMatch) return
     openingMatch = true
     try {
-      const res = await pickLocalVideoInShiru({ navigate: false })
+      const res = await pickLocalVideoInShiro({ navigate: false })
       if (!res?.ok && !res?.cancelled) {
         toast.error(res?.error || 'Could not open that video file')
       }
@@ -434,7 +434,7 @@
     if (!candidate || openingMatch) return
     openingMatch = true
     try {
-      const res = await playEpisodeInShiru(candidate, { navigate: false })
+      const res = await playEpisodeInShiro(candidate, { navigate: false })
       if (!res?.ok) toast.error(res?.error || 'Could not open episode')
       else showLibraryPicker = false
     } finally {

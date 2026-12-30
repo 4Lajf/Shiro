@@ -29,7 +29,7 @@ import java.util.concurrent.RejectedExecutionException
 class TvChannels : Plugin() {
 
     companion object {
-        private const val TAG = "ShiruTvChannels"
+        private const val TAG = "ShiroTvChannels"
     }
 
     private val executor = Executors.newSingleThreadExecutor()
@@ -93,7 +93,7 @@ class TvChannels : Plugin() {
                     val posterUrl = obj.optString("posterUrl", "").trim()
                     val currentTimeMs = obj.optLong("currentTimeMs", 0L).coerceAtLeast(0L)
                     val durationMs = obj.optLong("durationMs", 0L).coerceAtLeast(0L)
-                    val internalId = "shiru:$mediaId:$episode"
+                    val internalId = "shiro:$mediaId:$episode"
                     seenInternalIds.add(internalId)
 
                     val builder = WatchNextProgram.Builder()
@@ -141,7 +141,7 @@ class TvChannels : Plugin() {
 
                 // Prune stale Watch Next tiles that are no longer in Shiro's Continue Watching list.
                 for ((provId, rowIds) in existingByInternalId) {
-                    if (provId.startsWith("shiru:") && !seenInternalIds.contains(provId)) {
+                    if (provId.startsWith("shiro:") && !seenInternalIds.contains(provId)) {
                         for (rowId in rowIds) {
                             try {
                                 resolver.delete(TvContractCompat.buildWatchNextProgramUri(rowId), null, null)
@@ -179,7 +179,7 @@ class TvChannels : Plugin() {
             executor.execute {
                 try {
                     val resolver = context.contentResolver
-                val internalChannelId = "shiru:library-channel"
+                val internalChannelId = "shiro:library-channel"
                 var channelId = -1L
 
                 resolver.query(
@@ -247,7 +247,7 @@ class TvChannels : Plugin() {
                         .setType(TvContractCompat.PreviewPrograms.TYPE_TV_EPISODE)
                         .setTitle(title)
                         .setEpisodeNumber(episode)
-                        .setInternalProviderId("shiru-ch:$mediaId:$episode")
+                        .setInternalProviderId("shiro-ch:$mediaId:$episode")
                         .setIntentUri(Uri.parse("shiro://anime/$mediaId?episode=$episode"))
                         .setWeight(limit - i)
 

@@ -1,7 +1,7 @@
 /**
  * Selftest for bulk auto-download confirmation gate (`bulkConfirm.js`).
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/bulkConfirm.selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/bulkConfirm.selftest.mjs
  */
 import assert from 'node:assert/strict'
 import {

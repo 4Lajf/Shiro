@@ -9,7 +9,7 @@
  *
  * Modes:
  *   - Verification (default):
- *       node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/mock-media-servers-live-check.mjs
+ *       node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/mock-media-servers-live-check.mjs
  *     Starts all 6 servers on loopback ports, runs real TCP end-to-end checks through Shiro's real
  *     `client.js`, `adapters.js`, `mediaSources.js`, and Range video + subtitle streaming, then exits cleanly.
  *
@@ -505,7 +505,7 @@ function createMockHttpIndex ({ videoBuf }) {
 // ---------------------------------------------------------------------------
 // Main runner
 // ---------------------------------------------------------------------------
-const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-mock-nas-'))
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-mock-nas-'))
 const sample = buildSampleVideo(tmpDir)
 
 const jf = createMockJellyfinOrEmby({ kind: 'jellyfin', videoBuf: sample.buf })
@@ -522,26 +522,26 @@ const pxPort = await listenServer(px.server, SERVE_MODE ? 18240 : 0)
 const davPort = await listenServer(dav.server, SERVE_MODE ? 18005 : 0)
 const httpPort = await listenServer(httpIdx.server, SERVE_MODE ? 18080 : 0)
 
-let shiruPort = SERVE_MODE ? 18789 : 0
-if (!shiruPort) {
+let shiroPort = SERVE_MODE ? 18789 : 0
+if (!shiroPort) {
   const probe = http.createServer()
-  shiruPort = await listenServer(probe, 0)
+  shiroPort = await listenServer(probe, 0)
   await closeServer(probe)
 }
-const shiruHost = createRemoteHostServer({
-  port: shiruPort,
+const shiroHost = createRemoteHostServer({
+  port: shiroPort,
   exposeMode: 'local',
   enableDiscovery: false,
   serverName: 'Mock Shiro PC'
 })
-await shiruHost.start()
-const shiruEpPath = path.join(tmpDir, '[SubsPlease] Sousou no Frieren - 06 (1080p).mkv')
-fs.copyFileSync(sample.path, shiruEpPath)
+await shiroHost.start()
+const shiroEpPath = path.join(tmpDir, '[SubsPlease] Sousou no Frieren - 06 (1080p).mkv')
+fs.copyFileSync(sample.path, shiroEpPath)
 fs.writeFileSync(path.join(tmpDir, '[SubsPlease] Sousou no Frieren - 06 (1080p).en.ass'), SAMPLE_ASS)
-shiruHost.setLibrarySnapshot({
+shiroHost.setLibrarySnapshot({
   episodes: [{
-    path: shiruEpPath,
-    name: path.basename(shiruEpPath),
+    path: shiroEpPath,
+    name: path.basename(shiroEpPath),
     size: sample.buf.byteLength,
     mtime: Date.now(),
     anilistId: FRIEREN_ID,
@@ -557,11 +557,11 @@ const urls = {
   plex: `http://127.0.0.1:${pxPort}`,
   webdav: `http://127.0.0.1:${davPort}/anime`,
   httpIndex: `http://127.0.0.1:${httpPort}/anime/`,
-  shiru: `http://127.0.0.1:${shiruPort}`
+  shiro: `http://127.0.0.1:${shiroPort}`
 }
 
 if (SERVE_MODE) {
-  const { code } = shiruHost.createPairingCode(30 * 60_000)
+  const { code } = shiroHost.createPairingCode(30 * 60_000)
   console.log('\nMock media servers running (Ctrl+C to stop):')
   console.log(`  Video clip: ${sample.realVideo ? 'real 2s H.264/AAC MP4 via ffmpeg' : 'synthetic fallback'} (${sample.buf.byteLength} bytes)\n`)
   console.log(`  1. Jellyfin       ${urls.jellyfin}`)
@@ -574,10 +574,10 @@ if (SERVE_MODE) {
   console.log(`       Basic Auth:  user=${dav.username}  pass=${dav.password}`)
   console.log(`  5. HTTP Directory ${urls.httpIndex}`)
   console.log(`       Auth:        none`)
-  console.log(`  6. Shiro PC       ${urls.shiru}`)
+  console.log(`  6. Shiro PC       ${urls.shiro}`)
   console.log(`       Pair code:   ${code}  (valid 30 min)\n`)
   process.on('SIGINT', async () => {
-    await Promise.all([closeServer(jf.server), closeServer(em.server), closeServer(px.server), closeServer(dav.server), closeServer(httpIdx.server), shiruHost.destroy()])
+    await Promise.all([closeServer(jf.server), closeServer(em.server), closeServer(px.server), closeServer(dav.server), closeServer(httpIdx.server), shiroHost.destroy()])
     try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}
     process.exit(0)
   })
@@ -679,7 +679,7 @@ function verifyUiDerivedState (expectedLabel, expectedEpNum, expectedCanDownload
 
   const modalOpts = buildModalServerOptions({
     remote: { enabled: true, label: remoteServerLabel.value, url: settings.value.remoteServer.url, hasEpisode: true },
-    shiru: { enabled: true, label: 'Shiro Index' }
+    shiro: { enabled: true, label: 'Shiro Index' }
   })
   assert.equal(modalOpts.length, 2)
   assert.equal(modalOpts[0].id, 'remote')
@@ -717,10 +717,10 @@ try {
     assert.equal(dHttp.ok, true)
     assert.equal(dHttp.mode, 'http-index')
 
-    const dShiru = await autoDetectRemoteServer(urls.shiru)
-    assert.equal(dShiru.ok, true)
-    assert.equal(dShiru.mode, 'pc')
-    assert.equal(dShiru.serverName, 'Mock Shiro PC')
+    const dShiro = await autoDetectRemoteServer(urls.shiro)
+    assert.equal(dShiro.ok, true)
+    assert.equal(dShiro.mode, 'pc')
+    assert.equal(dShiro.serverName, 'Mock Shiro PC')
   })
 
   await check('Jellyfin: bad password fails, non-admin sign-in passes 403->/Users/Me, library + Range MP4 + ASS sub + download refused', async () => {
@@ -830,22 +830,22 @@ try {
   })
 
   await check('Shiro Companion PC: 6-digit pairing unlocks remoteServerCanDownload=true + Range MP4 + ASS sub', async () => {
-    const { code } = shiruHost.createPairingCode(60_000)
-    const paired = await pairWithRemoteServer(urls.shiru, code)
+    const { code } = shiroHost.createPairingCode(60_000)
+    const paired = await pairWithRemoteServer(urls.shiro, code)
     assert.equal(paired.ok, true, `Shiro pairing failed: ${paired.error}`)
 
     verifyUiDerivedState('Mock Shiro PC', 6, true)
 
     const ep = remoteLibraryEpisodes.value[0]
     const tok = settings.value.remoteServer.token
-    const streamRes = await fetch(`${urls.shiru}/remote/v1/stream/${encodeURIComponent(ep.id)}`, {
+    const streamRes = await fetch(`${urls.shiro}/remote/v1/stream/${encodeURIComponent(ep.id)}`, {
       headers: { Authorization: `Bearer ${tok}`, Range: 'bytes=0-511' }
     })
     assert.equal(streamRes.status, 206)
     const chunk = Buffer.from(await streamRes.arrayBuffer())
     assert.ok(chunk.equals(sample.buf.subarray(0, 512)))
 
-    const subRes = await fetch(`${urls.shiru}/remote/v1/stream/${encodeURIComponent(ep.id)}/subtitles/0`, {
+    const subRes = await fetch(`${urls.shiro}/remote/v1/stream/${encodeURIComponent(ep.id)}/subtitles/0`, {
       headers: { Authorization: `Bearer ${tok}` }
     })
     assert.equal(subRes.status, 200)
@@ -860,7 +860,7 @@ try {
     closeServer(px.server),
     closeServer(dav.server),
     closeServer(httpIdx.server),
-    shiruHost.destroy()
+    shiroHost.destroy()
   ])
   try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}
 }

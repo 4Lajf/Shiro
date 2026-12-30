@@ -1,5 +1,5 @@
 /**
- * Self-contained, zero-CDN HTML companion drop page served by Shiru PC's Remote Host
+ * Self-contained, zero-CDN HTML companion drop page served by Shiro PC's Remote Host
  * (`/remote/v1/drop/:dropToken`) so any phone (iOS/Android) or PC browser on the LAN can
  * send custom subtitles, text/URLs, API keys, settings backups, or Android TV fonts to a
  * paired Android TV or LG webOS TV after scanning a QR code.

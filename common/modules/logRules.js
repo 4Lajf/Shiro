@@ -59,12 +59,12 @@ export const RULES = [
     key: 'a1b2c3'
   },
   // Shiro remote host / companion bearer tokens and derived WoL relay tokens.
-  // without a capital or digit it is a name, like shiru-anime-extensions
+  // without a capital or digit it is a name, like shiro-anime-extensions
   {
     name: 'token of the PC host',
-    find: /\bshiru-(?=[\w-]{0,64}[A-Z\d])[A-Za-z0-9_-]{20,}/g,
+    find: /\bshiro-(?=[\w-]{0,64}[A-Z\d])[A-Za-z0-9_-]{20,}/g,
     put: HIDDEN,
-    example: 'got shiru-PLAIN0123456789abcdef'
+    example: 'got shiro-PLAIN0123456789abcdef'
   },
   {
     name: 'token to wake the PC',

@@ -23,10 +23,10 @@ export const REMOTE_SERVER_MODES = Object.freeze([
 ])
 
 const REMOTE_SERVER_MODE_SET = new Set(REMOTE_SERVER_MODES)
-const VALID_SERVER_KINDS = new Set(['shiru-pc', 'anime-release-index', 'jellyfin', 'emby', 'plex', 'webdav', 'http-index'])
+const VALID_SERVER_KINDS = new Set(['shiro-pc', 'anime-release-index', 'jellyfin', 'emby', 'plex', 'webdav', 'http-index'])
 
 /** True when the mode speaks Shiro's own `/remote/v1/...` companion protocol. */
-export function isShiruCompanionMode (mode) {
+export function isShiroCompanionMode (mode) {
   return mode === 'pc' || mode === 'custom'
 }
 
@@ -209,8 +209,8 @@ export function remoteServerDisplayLabel (rawCfg, liveState = null) {
   const cfg = normalizeRemoteServerConfig(rawCfg)
   const kind = liveState?.serverKind || cfg.serverKind || ''
   const name = shortDeviceLabel(liveState?.serverName || cfg.serverName || '')
-  if (kind === 'shiru-pc' || cfg.mode === 'pc') {
-    return name && !/^(?:shiro|shiru)\b/i.test(name) ? name : 'PC'
+  if (kind === 'shiro-pc' || cfg.mode === 'pc') {
+    return name && !/^shiro\b/i.test(name) ? name : 'PC'
   }
   if (name) return name
   if (cfg.mode === 'jellyfin' || kind === 'jellyfin') return 'Jellyfin'

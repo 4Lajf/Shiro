@@ -120,7 +120,7 @@ async function connectCDP (port, label) {
       const el = [...document.querySelectorAll('.sidebar .nav-link, .sidebar button, .sidebar a, .sidebar [role="button"], nav button, nav [role="button"]')].find((e) => {
         const r = e.getBoundingClientRect();
         if (r.width <= 0 || r.height <= 0) return false;
-        const t = (e.textContent || e.getAttribute('title') || e.getAttribute('aria-label') || e.getAttribute('data-shiru-tip') || '').trim().toLowerCase();
+        const t = (e.textContent || e.getAttribute('title') || e.getAttribute('aria-label') || e.getAttribute('data-shiro-tip') || '').trim().toLowerCase();
         return t === want || t.includes(want);
       });
       if (!el) return null;
@@ -161,7 +161,7 @@ const watchdog = setTimeout(() => {
   process.exit(3)
 }, 180_000)
 
-const workDir = mkdtempSync(join(tmpdir(), 'shiru-e2e-ext-'))
+const workDir = mkdtempSync(join(tmpdir(), 'shiro-e2e-ext-'))
 const userDataDir = join(workDir, 'userdata')
 mkdirSync(userDataDir, { recursive: true })
 writeFileSync(join(userDataDir, 'persist.json'), JSON.stringify({ angle: 'default' }))
@@ -197,7 +197,7 @@ try {
   await cdp.clickText('button', 'Skip').catch(() => {})
   const futureSec = Math.floor(Date.now() / 1000) + 86400 * 30
   await cdp.evBlock(`
-    localStorage.setItem('shiru-fork-notice-seen', '1');
+    localStorage.setItem('shiro-fork-notice-seen', '1');
     localStorage.setItem('ALviewer', JSON.stringify({
       token: 'e2e-al-token',
       expires_in: ${futureSec},
@@ -212,7 +212,7 @@ try {
       reauth: false,
       viewer: { data: { Viewer: { id: 6279862, name: 'MalE2E', picture: '' } } }
     }]));
-    const dbs = (await indexedDB.databases?.()) || [{ name: 'shiru-cache' }];
+    const dbs = (await indexedDB.databases?.()) || [{ name: 'shiro-cache' }];
     for (const info of dbs) {
       if (!info?.name) continue;
       await new Promise((resolve) => {
@@ -267,7 +267,7 @@ try {
       const opened = await until('ProfilesModal open attempt', () => cdp.ev(`!!document.querySelector('#profiles_modal.show')`), 2500, 150).catch(() => false)
       if (opened) return
     }
-    const diag = await cdp.evBlock(`return { modals: [...document.querySelectorAll('.modal.show')].map(m => m.id || m.className), navs: [...document.querySelectorAll('.sidebar .nav-link')].map(e => (e.textContent || e.getAttribute('title') || e.getAttribute('data-shiru-tip') || '').trim()) }`)
+    const diag = await cdp.evBlock(`return { modals: [...document.querySelectorAll('.modal.show')].map(m => m.id || m.className), navs: [...document.querySelectorAll('.sidebar .nav-link')].map(e => (e.textContent || e.getAttribute('title') || e.getAttribute('data-shiro-tip') || '').trim()) }`)
     throw new Error(`ProfilesModal did not open: ${JSON.stringify(diag)}`)
   }
 
@@ -303,7 +303,7 @@ try {
   // Click Favourite button inside the Edit menu -> verify real ToggleFavourite hit local server
   await cdp.clickSelector('.editor-card.scoring button:has(.favourite)')
   await until('ToggleFavourite sent to local AniList server', () => mock.state.toggleFavCalls === 1, 10000)
-  const favTitleAfter = await cdp.ev(`(() => { const b = document.querySelector('.editor-card.scoring button:has(.favourite)'); return b?.getAttribute('title') || b?.getAttribute('data-shiru-tip') || ''; })()`)
+  const favTitleAfter = await cdp.ev(`(() => { const b = document.querySelector('.editor-card.scoring button:has(.favourite)'); return b?.getAttribute('title') || b?.getAttribute('data-shiro-tip') || ''; })()`)
   assert.equal(favTitleAfter, 'Unfavourite', 'Favourite heart flipped to Unfavourite in UI')
   console.log('PASS 2: DetailsModal Following Activity + ToggleFavourite mutation (inside Edit menu) verified in live Electron GUI')
 

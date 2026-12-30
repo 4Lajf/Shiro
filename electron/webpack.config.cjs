@@ -35,7 +35,7 @@ const mode = process.env.NODE_ENV?.trim() || 'development'
 const commonConfig = require('common/webpack.config.cjs')
 
 const isServe = process.env.WEBPACK_SERVE === 'true'
-const devPort = Number(process.env.SHIRU_DEV_PORT) || 5000
+const devPort = Number(process.env.SHIRO_DEV_PORT) || 5000
 
 const backgroundConfig = {
   name: 'background',
@@ -113,7 +113,7 @@ const preloadConfig = {
   },
   mode,
   // Keep runtime `process.env.NODE_ENV` checks intact even after `web:build` (`NODE_ENV=production`)
-  // so dev launchers (`NODE_ENV=development`, `SHIRU_EMULATE=mobile|tv`) work without rebuilding preload.
+  // so dev launchers (`NODE_ENV=development`, `SHIRO_EMULATE=mobile|tv`) work without rebuilding preload.
   optimization: {
     nodeEnv: false
   },
@@ -145,7 +145,7 @@ const mainConfig = {
   ],
   mode,
   // Keep runtime `process.env.NODE_ENV` checks intact even after `web:build` (`NODE_ENV=production`)
-  // so dev launchers (`NODE_ENV=development`, `SHIRU_EMULATE=mobile|tv`) work without rebuilding main.
+  // so dev launchers (`NODE_ENV=development`, `SHIRO_EMULATE=mobile|tv`) work without rebuilding main.
   // Packaged production builds stay locked out of dev/emulation via `app.isPackaged`.
   optimization: {
     nodeEnv: false

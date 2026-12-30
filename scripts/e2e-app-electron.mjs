@@ -2,9 +2,9 @@
  * Comprehensive 100% Offline Full-App Electron GUI E2E Suite (`pnpm test:e2e:app`).
  *
  * Requires ZERO internet access:
- *   - Uses seeded offline `localList` (`shiru-local-list-v1`), local loopback HTTP BitTorrent
+ *   - Uses seeded offline `localList` (`shiro-local-list-v1`), local loopback HTTP BitTorrent
  *     tracker + `webtorrent` seeder (`127.0.0.1`), local loopback `watch-worker` WebSocket relay
- *     (`ws://127.0.0.1`), and a generated synthetic 24fps H.264 MKV via `ffmpeg` (or `SHIRU_E2E_VIDEO`).
+ *     (`ws://127.0.0.1`), and a generated synthetic 24fps H.264 MKV via `ffmpeg` (or `SHIRO_E2E_VIDEO`).
  *   - Asserts CURRENT app behavior (zero legacy assertions) and ZERO uncaught JS exceptions across
  *     every major GUI surface tested across PC, Phone, and TV threads:
  *     1. Windowed `FirstLaunchSetupModal` viewport fit + Skip dismissal.
@@ -260,7 +260,7 @@ async function clickSidebar (cdp, label) {
     const el = [...document.querySelectorAll('.sidebar .nav-link, .sidebar button, .sidebar a, .sidebar [role="button"], nav button, nav [role="button"]')].find(e => {
       const r = e.getBoundingClientRect();
       if (r.width <= 0 || r.height <= 0) return false;
-      const t = (e.textContent || e.getAttribute('title') || e.getAttribute('aria-label') || e.getAttribute('data-shiru-tip') || '').trim().toLowerCase();
+      const t = (e.textContent || e.getAttribute('title') || e.getAttribute('aria-label') || e.getAttribute('data-shiro-tip') || '').trim().toLowerCase();
       return t === want || t.includes(want);
     });
     if (!el) return null;
@@ -276,7 +276,7 @@ async function main () {
   assert.ok(existsSync(ELECTRON_EXE), `Electron binary missing at ${ELECTRON_EXE}`)
   assert.ok(existsSync(ELECTRON_MAIN), `Electron build missing at ${ELECTRON_MAIN} (run: pnpm --filter shiro web:build)`)
 
-  const workDir = mkdtempSync(join(tmpdir(), 'shiru-e2e-app-'))
+  const workDir = mkdtempSync(join(tmpdir(), 'shiro-e2e-app-'))
   const dlDir1 = join(workDir, 'dl1')
   const dlDir2 = join(workDir, 'dl2')
   mkdirSync(dlDir1, { recursive: true })
@@ -323,18 +323,18 @@ async function main () {
       enableExternal: false,
       lanLibrarySync: false
     })
-    await cdp.ev(`localStorage.getItem('shiru.localList')?.length > 50`)
+    await cdp.ev(`localStorage.getItem('shiro.localList')?.length > 50`)
     await sleep(900)
     await app1.stop()
     app1 = await launchElectron({ name: 'PC1', dir: join(workDir, 'pc1'), libraryRoot: dirname(videoPath), relayPort: relay.port, skipFirstLaunch: true })
     cdp = app1.cdp
     await until('PC1 relaunched', () => cdp.ev(`document.querySelectorAll('.sidebar .nav-link').length > 2`).catch(() => false), 25000, 250)
     // Belt-and-suspenders: ensure seeded localList (with Frieren's list-entry note) persisted across Chromium LevelDB flush before PASS 5/6
-    const hasLocalList = await cdp.ev(`(() => { try { return JSON.parse(localStorage.getItem('shiru.localList') || '{}')?.entries?.['154587']?.notes === 'With Sarah'; } catch { return false; } })()`).catch(() => false)
+    const hasLocalList = await cdp.ev(`(() => { try { return JSON.parse(localStorage.getItem('shiro.localList') || '{}')?.entries?.['154587']?.notes === 'With Sarah'; } catch { return false; } })()`).catch(() => false)
     if (!hasLocalList) {
       await seedOfflineLibrary(cdp)
       await cdp.ev(`location.reload()`).catch(() => {})
-      await until('PC1 reloaded with localList', () => cdp.ev(`(() => { try { return document.querySelectorAll('.sidebar .nav-link').length > 2 && JSON.parse(localStorage.getItem('shiru.localList') || '{}')?.entries?.['154587']?.notes === 'With Sarah'; } catch { return false; } })()`).catch(() => false), 15000, 250)
+      await until('PC1 reloaded with localList', () => cdp.ev(`(() => { try { return document.querySelectorAll('.sidebar .nav-link').length > 2 && JSON.parse(localStorage.getItem('shiro.localList') || '{}')?.entries?.['154587']?.notes === 'With Sarah'; } catch { return false; } })()`).catch(() => false), 15000, 250)
     }
     await sleep(500)
 
@@ -348,7 +348,7 @@ async function main () {
     await until('libmpv decoding', async () => {
       await cdp.clickText('button', 'Watch anyway').catch(() => {})
       const diag = await cdp.evBlock(`
-        const c = document.querySelector('#shiru-mpv-canvas');
+        const c = document.querySelector('#shiro-mpv-canvas');
         const r = c ? c.getBoundingClientRect() : null;
         let dur = null, mpvPath = null, idle = null, err = null;
         try {
@@ -364,7 +364,7 @@ async function main () {
 
     for (let i = 0; i < 4; i++) {
       const ci = await cdp.evBlock(`
-        const c = document.querySelector('#shiru-mpv-canvas');
+        const c = document.querySelector('#shiro-mpv-canvas');
         if (!c) return null;
         const r = c.getBoundingClientRect();
         return { w: Math.round(r.width), vw: window.innerWidth, x: Math.round(r.left + 24), y: Math.round(r.top + 24) };
@@ -629,8 +629,8 @@ async function main () {
         const dlg = document.querySelector('[role="dialog"][aria-label*="Note for"]');
         const inp = dlg?.querySelector('input[aria-label="Note"]');
         const btn = dlg ? [...dlg.querySelectorAll('button')].find(b => /^save$/i.test((b.textContent || '').trim())) : null;
-        const storedList = JSON.parse(localStorage.getItem('shiru.localList') || '{}')?.entries?.['154587']?.notes || '';
-        const storedLocal = JSON.parse(localStorage.getItem('shiru-local-anime-notes') || '{}')?.['154587']?.text || '';
+        const storedList = JSON.parse(localStorage.getItem('shiro.localList') || '{}')?.entries?.['154587']?.notes || '';
+        const storedLocal = JSON.parse(localStorage.getItem('shiro-local-anime-notes') || '{}')?.['154587']?.text || '';
         const bodyTxt = (document.body.innerText || '');
         return { open: !!dlg, aria: ${JSON.stringify(setVal.aria)}, storedList, storedLocal, hasText: /With Friends/i.test(bodyTxt) };
       `)
@@ -673,7 +673,7 @@ async function main () {
         ctaUsesBtnPrimary: cta ? cta.classList.contains('btn-primary') : true,
         toolbarAddHidden: !toolbarAdd,
         toolbarCopyHidden: !toolbarCopy,
-        persistedView: localStorage.getItem('shiru-schedule-view')
+        persistedView: localStorage.getItem('shiro-schedule-view')
       };
     `)
     assert.equal(emptyCheck.hasCta, true)
@@ -1009,7 +1009,7 @@ async function main () {
 
     // 9. Live Electron Remote Companion Host (real IPC + HTTP 401 gate + 6-digit PIN + 206 Range MKV stream + live SSE Cast + 202 offload) + LAN Sync bridge
     const remotePort = await freePort()
-    const hostStarted = await cdp.ev(`window.remoteHost.configure({ enabled: true, port: ${remotePort}, exposeMode: 'local', serverName: 'Shiru E2E PC' })`)
+    const hostStarted = await cdp.ev(`window.remoteHost.configure({ enabled: true, port: ${remotePort}, exposeMode: 'local', serverName: 'Shiro E2E PC' })`)
     assert.equal(hostStarted?.running, true, `Electron remoteHost started on ${remotePort}: ${JSON.stringify(hostStarted)}`)
     const baseUrl = `http://127.0.0.1:${remotePort}`
     const unauthRes = await fetch(`${baseUrl}/remote/v1/library`)
@@ -1025,7 +1025,7 @@ async function main () {
     })
     assert.equal(pairRes.status, 200, 'Pairing with live 6-digit PIN returns 200')
     const pairJson = await pairRes.json()
-    assert.ok(pairJson?.token && pairJson?.serverName === 'Shiru E2E PC', `Pair response includes Bearer token + serverName: ${JSON.stringify(pairJson)}`)
+    assert.ok(pairJson?.token && pairJson?.serverName === 'Shiro E2E PC', `Pair response includes Bearer token + serverName: ${JSON.stringify(pairJson)}`)
     const authHeaders = { authorization: `Bearer ${pairJson.token}` }
 
     await cdp.ev(`window.remoteHost.syncLibrary(${JSON.stringify({
@@ -1034,7 +1034,7 @@ async function main () {
         anilistId: 1,
         title: 'Cowboy Bebop',
         episode: 1,
-        fileName: 'shiru-e2e-app-24fps.mkv',
+        fileName: 'shiro-e2e-app-24fps.mkv',
         path: videoPath,
         size: 1024 * 64
       }]
@@ -1050,7 +1050,7 @@ async function main () {
     const subRes = await fetch(`${baseUrl}/remote/v1/stream/${encodeURIComponent(epEntry.id)}/subtitles/0`, { headers: authHeaders })
     assert.equal(subRes.status, 200, `Remote sidecar subtitle endpoint returns 200 (got ${subRes.status})`)
     const subText = await subRes.text()
-    assert.ok(subText.includes('[Script Info]') && subText.includes('Shiru E2E Remote Sidecar Subtitle'), 'Remote sidecar subtitle returns real .ass payload')
+    assert.ok(subText.includes('[Script Info]') && subText.includes('Shiro E2E Remote Sidecar Subtitle'), 'Remote sidecar subtitle returns real .ass payload')
 
     const rangeRes = await fetch(`${baseUrl}/remote/v1/stream/${encodeURIComponent(epEntry.id)}`, {
       headers: { ...authHeaders, range: 'bytes=0-4095' }

@@ -45,8 +45,8 @@ assert.equal(typeof bridge.watchLibraryFolders, 'function', 'the page can name t
 assert.equal(typeof bridge.onLibraryFoldersChanged, 'function', 'and can be told that something changed there')
 
 const main = serveLibraryWatch(ipcMain, { settleMs: 150, apartMs: 0 })
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-library-wire-'))
-const other = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-library-wire-'))
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-library-wire-'))
+const other = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-library-wire-'))
 try {
   let folders = [root]
   let settingsChanged = null

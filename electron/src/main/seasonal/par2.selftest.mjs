@@ -8,7 +8,7 @@
  * - usenetFetch.js end to end against the local stand-in server: a post with an article gone and its repair files lands as the
  *   posted file, byte for byte, and the repair files are not left behind; with too little repair data it fails as before.
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module electron/src/main/seasonal/par2.selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module electron/src/main/seasonal/par2.selftest.mjs
  */
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
@@ -22,7 +22,7 @@ import { yencPart, startFakeServer } from './nntpFake.testkit.mjs'
 let checks = 0
 const md5 = (b) => crypto.createHash('md5').update(b).digest()
 const dirs = []
-const folder = () => { const d = mkdtempSync(join(tmpdir(), 'shiru-par2-')); dirs.push(d); return d }
+const folder = () => { const d = mkdtempSync(join(tmpdir(), 'shiro-par2-')); dirs.push(d); return d }
 
 // ---- The specification's constants ----
 assert.deepEqual(constants(10), [2, 4, 16, 128, 256, 2048, 8192, 16384, 4107, 32856])

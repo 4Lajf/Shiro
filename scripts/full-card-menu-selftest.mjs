@@ -3,7 +3,7 @@
  * FullCard.svelte carries the seam SmallCard.svelte and EpisodeCard.svelte carry (the one show menu, its card from the show,
  * right-click opening it, linking a file keeping right-click as its pick), and still compiles.
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/full-card-menu-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/full-card-menu-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

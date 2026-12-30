@@ -29,7 +29,7 @@ async function ok (name, fn) {
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const root = mkdtempSync(path.join(tmpdir(), 'shiru-signing-'))
+const root = mkdtempSync(path.join(tmpdir(), 'shiro-signing-'))
 process.on('exit', () => rmSync(root, { recursive: true, force: true }))
 // The temporary folder is outside every repository, or (a home folder that once had "git init" run in it) inside one that was
 // never used.
@@ -57,7 +57,7 @@ function command (script, args, lines = [], env = {}) {
 const notDone = (out, pattern, why) => { assert.equal(out.code, 2, why + ': ' + out.text); assert.match(out.text, /NOT DONE: /); assert.match(out.text, pattern, why) }
 
 const keys = path.join(root, 'keys')
-const keyFile = path.join(keys, 'shiru-update-key-everyday.pem')
+const keyFile = path.join(keys, 'shiro-update-key-everyday.pem')
 let publicText = ''
 
 console.log('making a key')
@@ -77,7 +77,7 @@ await ok('a key file is made, protected by the passphrase, and its public half i
   // A second key (the spare) beside it, under its own name.
   const spare = command('update-key.mjs', ['new', keys, '--name', 'spare'], [PASS + ' 2', PASS + ' 2'])
   assert.equal(spare.code, 0, spare.text)
-  assert.ok(existsSync(path.join(keys, 'shiru-update-key-spare.pem')))
+  assert.ok(existsSync(path.join(keys, 'shiro-update-key-spare.pem')))
   assert.ok(!spare.text.includes(`'${publicText}',`), 'another key, another public half')
 })
 
@@ -108,7 +108,7 @@ await ok('no key is made on a build server, inside a repository, with a weak or 
   const made = command('update-key.mjs', ['new', path.join(home, 'Documents', 'keys')], [PASS, PASS])
   assert.equal(made.code, 0, made.text)
   assert.match(made.text, /is itself an empty git repository/)
-  assert.ok(existsSync(path.join(home, 'Documents', 'keys', 'shiru-update-key-everyday.pem')))
+  assert.ok(existsSync(path.join(home, 'Documents', 'keys', 'shiro-update-key-everyday.pem')))
   // The key that exists is kept as it is.
   const before = readFileSync(keyFile, 'utf8')
   notDone(command('update-key.mjs', ['new', keys], [PASS, PASS]), /never overwritten/, 'an existing key')
@@ -153,7 +153,7 @@ await ok('each installer gets a note the app accepts; the update list and the bl
   writeFileSync(path.join(folder, 'linux-Shiro-v6.5.0.AppImage'), 'changed after it was signed')
   assert.equal((await appGate(folder).downloaded({ version: '6.5.0', downloadedFile: path.join(folder, 'linux-Shiro-v6.5.0.AppImage') })).ok, false)
   // An app that holds another key refuses these notes.
-  const other = /^ {4}'([A-Za-z0-9+/]{43}=)',$/m.exec(command('update-key.mjs', ['show', path.join(keys, 'shiru-update-key-spare.pem')], [PASS + ' 2']).text)[1]
+  const other = /^ {4}'([A-Za-z0-9+/]{43}=)',$/m.exec(command('update-key.mjs', ['show', path.join(keys, 'shiro-update-key-spare.pem')], [PASS + ' 2']).text)[1]
   assert.equal((await appGate(folder, other).downloaded({ version: '6.5.0', downloadedFile: path.join(folder, 'win-Shiro-v6.5.0-installer.exe') })).ok, false)
 })
 
@@ -219,7 +219,7 @@ await ok('Android updaterCore verifies the same Ed25519 .sig notes and SHA-512 h
     fileName: apkName
   })
   assert.equal(wrongVersion.ok, false)
-  const other = /^ {4}'([A-Za-z0-9+/]{43}=)',$/m.exec(command('update-key.mjs', ['show', path.join(keys, 'shiru-update-key-spare.pem')], [PASS + ' 2']).text)[1]
+  const other = /^ {4}'([A-Za-z0-9+/]{43}=)',$/m.exec(command('update-key.mjs', ['show', path.join(keys, 'shiro-update-key-spare.pem')], [PASS + ' 2']).text)[1]
   const wrongKey = await androidGate(other).verifyDownloaded({
     version: '6.5.0',
     fileName: apkName

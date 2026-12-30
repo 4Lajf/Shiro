@@ -248,7 +248,7 @@ function pickOf (release, order) {
     ...(typeof release.displayName === 'string' && release.displayName ? { displayName: release.displayName } : {}),
     size: release.size ?? null,
     kind: nzb ? 'nzb' : 'torrent',
-    via: nzb ? 'usenet' : 'shiru',
+    via: nzb ? 'usenet' : 'shiro',
     ...(nzb ? { nzb: release.nzb ?? null, nzbSelectedFiles: files } : {}),
     ...(release.nyaa != null ? { nyaa: release.nyaa } : {}),
     ...(release.sukebei != null ? { sukebei: release.sukebei } : {}),

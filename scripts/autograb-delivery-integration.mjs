@@ -7,7 +7,7 @@ import path from 'node:path'
 import WebTorrent from '../client/node_modules/webtorrent/index.js'
 import { intentFileSelection, servedFileIndexHints, servedTargetFileMappings } from '../common/modules/torrentDelivery.js'
 
-const root = await mkdtemp(path.join(tmpdir(), 'shiru-delivery-test-'))
+const root = await mkdtemp(path.join(tmpdir(), 'shiro-delivery-test-'))
 const localOnly = { dht: false, tracker: false, lsd: false, utp: false, natUpnp: false, natPmp: false }
 const seeder = new WebTorrent(localOnly)
 const downloader = new WebTorrent(localOnly)
@@ -61,6 +61,6 @@ try {
   await Promise.all(clients.map(client => new Promise(resolve => client.destroy(resolve))))
   // Only the exact directory returned by mkdtemp; never a computed broad parent.
   assert.equal(path.dirname(root), path.resolve(tmpdir()))
-  assert.ok(path.basename(root).startsWith('shiru-delivery-test-'))
+  assert.ok(path.basename(root).startsWith('shiro-delivery-test-'))
   await rm(root, { recursive: true, force: true })
 }

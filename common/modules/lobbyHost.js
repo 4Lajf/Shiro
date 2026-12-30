@@ -150,24 +150,24 @@ export function creatorOf (code) {
 }
 
 // —— What is signed ——
-const proofText = (code, signerId, forId, nonce) => ['shiru-lobby', 'proof', code, signerId, forId, nonce].join('|')
+const proofText = (code, signerId, forId, nonce) => ['shiro-lobby', 'proof', code, signerId, forId, nonce].join('|')
 // A line a member says on one connection: to the member that connection proved to be (`forId`), for the fresh number that
 // member gave the connection, with a running number. Who it is said to is inside what is signed: a member picks the number it
 // states, so two members' numbers can be made equal, and without the name a line the host said to one would read as said to
 // the other (security audit 2026-11-12: a genuine "turned away" handed on to another viewer).
-const saidText = (code, signerId, forId, nonce, seq, what, words) => ['shiru-lobby', 'said', code, signerId, forId, nonce, seq, what, JSON.stringify(words)].join('|')
+const saidText = (code, signerId, forId, nonce, seq, what, words) => ['shiro-lobby', 'said', code, signerId, forId, nonce, seq, what, JSON.stringify(words)].join('|')
 // The fresh number of a hello, in the one form the app makes it (`random`): 32 hex letters. Nothing else is signed as one, so
 // no number can carry a "|" into a text this member signs.
 const isFreshNumber = (text) => typeof text === 'string' && text.length === 32 && [...text].every((letter) => '0123456789abcdef'.includes(letter))
 /** Longest line a member may say (its words as JSON). */
 export const MOST_SAID = 8192
-const listText = (code, list) => ['shiru-lobby', 'list', code, list.term, list.seq, JSON.stringify(list.members)].join('|')
-const pickText = (code, pick) => ['shiru-lobby', 'pick', code, pick.term, pick.seq, JSON.stringify(pick.magnet)].join('|')
+const listText = (code, list) => ['shiro-lobby', 'list', code, list.term, list.seq, JSON.stringify(list.members)].join('|')
+const pickText = (code, pick) => ['shiro-lobby', 'pick', code, pick.term, pick.seq, JSON.stringify(pick.magnet)].join('|')
 // A hand-over the host signs on its way out says so (`left`), inside what is signed: nobody else can add or remove the word.
-const handoverText = (code, link) => ['shiru-lobby', 'handover', code, link.term, link.to, ...(link.left === true ? ['left'] : [])].join('|')
+const handoverText = (code, link) => ['shiro-lobby', 'handover', code, link.term, link.to, ...(link.left === true ? ['left'] : [])].join('|')
 /** Why the host changed, from the link that changed it: handed over by choice, handed over on leaving, or taken over. */
 const whyOf = (link) => !link ? 'start' : link.kind === 'handover' ? (link.left === true ? 'left' : 'handover') : link.kind
-const takeoverText = (code, link) => ['shiru-lobby', 'takeover', code, link.term, link.list?.seq, link.list?.sig, link.by].join('|')
+const takeoverText = (code, link) => ['shiro-lobby', 'takeover', code, link.term, link.list?.seq, link.list?.sig, link.by].join('|')
 const wholeNumber = (value) => Number.isInteger(value) && value >= 1 && value < 1e9
 
 /**

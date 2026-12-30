@@ -105,7 +105,7 @@ const justStripped = new WeakSet()
   assert.equal(updated.text, 'Frieren\nClick to switch to Japanese logo')
   assert.equal(child.getAttribute(TITLE_STASH), 'Frieren\nClick to switch to Japanese logo')
 
-  // Clearing `title` to empty string clears `data-shiru-tip` instead of keeping stale text
+  // Clearing `title` to empty string clears `data-shiro-tip` instead of keeping stale text
   child.setAttribute('title', '')
   const cleared = absorbTitleElement(child, { justStripped, fromAttributeMutation: true })
   assert.equal(child.hasAttribute('title'), false)
@@ -113,7 +113,7 @@ const justStripped = new WeakSet()
   assert.equal(child.getAttribute(TITLE_STASH), null)
 }
 
-// 2b. <iframe> moves `title` to `aria-label` without stashing into `data-shiru-tip`
+// 2b. <iframe> moves `title` to `aria-label` without stashing into `data-shiro-tip`
 {
   const frame = makeEl('iframe', { title: 'Trailer Video' })
   absorbTitleElement(frame, { justStripped })

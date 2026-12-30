@@ -3,7 +3,7 @@
  * cut, how one and several lines move, a change of the text or the size, reduced motion, scrolling, something over the text, the TV's
  * focused card, and that nothing stays behind when the element goes away.
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/cut-text-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/cut-text-selftest.mjs
  */
 import assert from 'node:assert/strict'
 

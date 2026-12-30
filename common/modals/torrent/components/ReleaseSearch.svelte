@@ -11,7 +11,7 @@
   import { debounce, matchPhrase, fastPrettyBytes } from '@/modules/util.js'
   import { plainUsenetError, ownLines, WORDS } from '@/modules/plainWords.js'
   import { add, stage, ensureTorrentEngineStarted } from '@/modules/torrent.js'
-  import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
+  import { shiroSourceEnabled } from '@/modules/extensions/shiroSource.js'
   import { displayCardType, modalResolution, scrapeableHash, releasePageUrl, modalDeliveryRoute, readSeederChecks, saveSeederChecks, releaseHostLabel, rowMirrors } from '@/modules/seasonal/grab/modalView.js'
   import { loadRankedModal, rankedViewIsEmpty, withLocalRows, forgetLastUsedInPlace, RANK_LOOKING_LINE, rankQueueLine } from '@/modules/seasonal/grab/rankedModal.js'
   import { extensionModalView } from '@/modules/extensions/extensionResults.js'
@@ -133,7 +133,7 @@
   import { onDestroy, tick } from 'svelte'
   import { page, requestedSettingsTab, modal } from '@/modules/navigation.js'
   import { writable, readable } from 'simple-store-svelte'
-  import { SEASONAL } from '@/modules/bridgeShiru.js'
+  import { SEASONAL } from '@/modules/bridgeShiro.js'
   import { SUPPORTS } from '@/modules/support.js'
   import {
     remoteServerEnabled,
@@ -164,7 +164,7 @@
     promoteDownloadedModalRows
   } from '@/modules/mediaSources.js'
   import { offlineEpisodes } from '@/modules/remoteServer/offlineCache.js'
-  import { openLocalVideoInShiru } from '@/modules/syncplay/session.js'
+  import { openLocalVideoInShiro } from '@/modules/syncplay/session.js'
   import { grabQueue } from '@/modules/seasonal/grab/client.js'
   import { privatelyAvailableFor, privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'
   import {
@@ -422,7 +422,7 @@
    * words. Installed extensions run only while the Shiro source is off
    * (sourceConflict.js) and list their rows as they came (extensionResults.js).
    */
-  const rankMode = shiruSourceEnabled()
+  const rankMode = shiroSourceEnabled()
   /** @type {Awaited<ReturnType<typeof loadRankedModal>> | null} the latest list the server gave (or why it gave none) */
   let ranked = null
   let rankRun = 0
@@ -471,7 +471,7 @@
       const noExt = noExtensionSearchState({
         isLoggedIn: Boolean(isAuthorized()),
         hasDefaultInstalled: hasExtensionFromSource(cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}, ANIME_INDEX_EXTENSION_REPO),
-        shiruSourceActive: false
+        shiroSourceActive: false
       })
       got = { status: 'unreachable', noSourceConfigured: noExt.showActions, offerDefaultInstall: noExt.offerDefaultInstall, message: noExt.lines }
     } else {
@@ -671,7 +671,7 @@
           status: $remoteServerState?.status || ''
         }
       : null,
-    shiru: rankMode
+    shiro: rankMode
       ? {
           enabled: true,
           url: $settings.releaseIndexUrl || '',
@@ -683,17 +683,17 @@
 
   $: selectedSourceIds = resolveSelectedSourceIds(serverOptions, storedModalSources)
   $: remoteSourceSelected = selectedSourceIds.includes('remote')
-  $: shiruSourceSelected = selectedSourceIds.includes('shiru')
+  $: shiroSourceSelected = selectedSourceIds.includes('shiro')
   $: selectedExtKeys = serverOptions
     .filter((o) => o.kind === 'extension' && selectedSourceIds.includes(o.id))
     .map((o) => o.key)
-  $: internetSelected = rankMode ? shiruSourceSelected : selectedExtKeys.length > 0
-  $: internetSourceKey = rankMode ? (shiruSourceSelected ? 'shiru' : '') : selectedExtKeys.join('|')
+  $: internetSelected = rankMode ? shiroSourceSelected : selectedExtKeys.length > 0
+  $: internetSourceKey = rankMode ? (shiroSourceSelected ? 'shiro' : '') : selectedExtKeys.join('|')
 
   $: activeFetchingIds = $results?.resolved
     ? []
     : (rankMode
-        ? (shiruSourceSelected ? ['shiru'] : [])
+        ? (shiroSourceSelected ? ['shiro'] : [])
         : selectedExtKeys.map((k) => `ext:${k}`))
   $: fetchingBannerText = formatFetchingServers(serverOptions, activeFetchingIds)
   $: sourceTriggerLabel = formatSourceTriggerLabel(serverOptions, selectedSourceIds)
@@ -927,7 +927,7 @@
     if (key === lastModalFetchKey) return
     lastModalFetchKey = key
     if (rankMode) {
-      if (shiruSourceSelected) {
+      if (shiroSourceSelected) {
         rankList({ ...req }, resolution)
       } else {
         rankRun++
@@ -966,7 +966,7 @@
   $: noExtEmptyState = noExtensionSearchState({
     isLoggedIn: Boolean(isAuthorized()),
     hasDefaultInstalled: hasExtensionFromSource(($settings.extensionsNew, cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}), ANIME_INDEX_EXTENSION_REPO),
-    shiruSourceActive: rankMode
+    shiroSourceActive: rankMode
   })
   $: errors = !internetSelected
     ? (savedMediaRows.length
@@ -1157,7 +1157,7 @@
     { key: 'seeders', label: 'Seeders', num: true, width: 8 },
     { key: 'downloads', label: 'Times downloaded', num: true, width: 13 }
   ]
-  const RAW_WIDTHS_KEY = 'shiru.rawListColumns'
+  const RAW_WIDTHS_KEY = 'shiro.rawListColumns'
   /** @type {Record<string, number>} column widths the viewer dragged, remembered on this device */
   let rawWidths = {}
   try { rawWidths = JSON.parse(localStorage.getItem(RAW_WIDTHS_KEY) || '{}') || {} } catch { rawWidths = {} }
@@ -1381,7 +1381,7 @@
     if (result?.kind === 'localFile' && result?.localFilePath) {
       starting = true
       try {
-        const res = await openLocalVideoInShiru(result.localFilePath, { media: search?.media, episode: Number(search?.episode) || 1, navigate: true })
+        const res = await openLocalVideoInShiro(result.localFilePath, { media: search?.media, episode: Number(search?.episode) || 1, navigate: true })
         if (res?.ok) close()
         else if (!res?.cancelled) toast.error('Could not open local file', { description: res?.error || 'File may have been moved or deleted.' })
       } finally {
@@ -1446,7 +1446,7 @@
     if (result?.kind === 'localFile' && result?.localFilePath) {
       starting = true
       try {
-        const res = await openLocalVideoInShiru(result.localFilePath, { media: search?.media, episode: Number(search?.episode) || 1, navigate: true })
+        const res = await openLocalVideoInShiro(result.localFilePath, { media: search?.media, episode: Number(search?.episode) || 1, navigate: true })
         if (res?.ok) close()
         else if (!res?.cancelled) toast.error('Could not open local file', { description: res?.error || 'File may have been moved or deleted.' })
       } finally {
@@ -1887,7 +1887,7 @@
 
     try {
       const activeClient = indexClient || releaseIndexClient()
-      if (shiruSourceEnabled() && activeClient && search.media.id) {
+      if (shiroSourceEnabled() && activeClient && search.media.id) {
         const checks = readSeederChecks()
         const CONCURRENCY = 6
         for (let i = 0; i < targetEps.length; i += CONCURRENCY) {

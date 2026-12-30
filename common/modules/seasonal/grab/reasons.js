@@ -176,7 +176,7 @@ const REASONS = {
     label: 'Waiting for you to choose where downloads go',
     summary: 'Automatic downloads start once you choose a download folder.'
   },
-  needs_shiru_source: {
+  needs_shiro_source: {
     label: "Shiro's own search is turned off",
     summary: "Automatic downloads use Shiro's own search, which is turned off in Settings → Extensions."
   },

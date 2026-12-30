@@ -85,7 +85,7 @@ await check('detectNetworkAddresses picks Tailscale IPv4 and real LAN over Virtu
 })
 
 await check('embedded server imports zstd seed, serves <5ms seed hits, rewrites /index.json, and streams misses', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-test-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-local-index-test-'))
   const winnerHash = 'a'.repeat(40)
   const seedBuf = makeSeedTarZst([
     {
@@ -240,7 +240,7 @@ await check('embedded server imports zstd seed, serves <5ms seed hits, rewrites 
 })
 
 await check('catchupSweep holds cursor when worker is not ready, then backfills and persists to disk once ready', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-catchup-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-local-index-catchup-'))
   const port = await freePort()
   const nowSec = 1_800_000_000
   let workerReady = false
@@ -304,7 +304,7 @@ await check('catchupSweep holds cursor when worker is not ready, then backfills 
 })
 
 await check('catchupSweep fast-retries freshly aired episodes with 0 releases after 5 min', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-hot-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-local-index-hot-'))
   const port = await freePort()
   let nowSec = 1_800_000_000
   let attempt = 0
@@ -376,7 +376,7 @@ await check('catchupSweep fast-retries freshly aired episodes with 0 releases af
 })
 
 await check('stale-while-revalidate serves cached hit immediately with x-local-stale=1 and streams one atomic live update on /rank/stream', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-swr-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-local-index-swr-'))
   const port = await freePort()
   const nowMs = Date.parse('2026-12-20T12:00:00.000Z')
   let builds = 0
@@ -455,7 +455,7 @@ await check('stale-while-revalidate serves cached hit immediately with x-local-s
 })
 
 await check('seed hits enrich card metadata (labels, terms, seedTier, resolution filtering) and keep finished shows fresh without auto-scraping', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-seed-enrich-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-local-index-seed-enrich-'))
   const h1080 = '1'.repeat(40)
   const h720 = '2'.repeat(40)
   const seedBuf = makeSeedTarZst([
@@ -584,7 +584,7 @@ await check('seed hits enrich card metadata (labels, terms, seedTier, resolution
 })
 
 await check('seed parser never misclassifies title numbers (Kaiju No. 8 - 12, Steins;Gate 0 - 05) as batches and strips Best from unseeded rows', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-batch-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-local-index-batch-'))
   const hDeadWinner = '1'.repeat(40)
   const hLiveKaiju = '2'.repeat(40)
   const hLiveSteins = '3'.repeat(40)
@@ -658,7 +658,7 @@ await check('seed parser never misclassifies title numbers (Kaiju No. 8 - 12, St
 
 await check('Android localIndex defaults autoCatchup: false and setAutoCatchup toggles cleanly', async () => {
   const { attachCapacitorLocalIndex } = await import('../../../../capacitor/src/background/localIndex.js')
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-cap-local-index-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-cap-local-index-'))
   const localDir = path.join(tmp, 'local-index')
   fs.mkdirSync(localDir, { recursive: true })
   // Simulate legacy Android config that persisted `autoCatchup: true` before low-friction mobile default.
@@ -698,7 +698,7 @@ await check('Android localIndex defaults autoCatchup: false and setAutoCatchup t
 
 await check('chunked zstd v2 seed leaves no uncompressed JSONL, auto-compacts legacy seeds, and purges residual files on disable', async () => {
   const { openSeedStore, compactLegacySeed, cleanupOrphanedSeedTemps, getDirectoryDiskBytes } = await import('./seedStore.js')
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-v2-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-local-index-v2-'))
   const seedDir = path.join(tmp, 'seed')
   const cacheDir = path.join(tmp, 'cache')
   const h1 = 'd'.repeat(40)
@@ -778,7 +778,7 @@ await check('a snapshot in the old format answers while it is packed anew, and w
   const { buildAnswersIndex } = await import('./seedStore.js')
   const makeTemp = fs.mkdtempSync
   for (const isFailing of [false, true]) {
-    const tmp = makeTemp(path.join(os.tmpdir(), 'shiru-local-index-old-'))
+    const tmp = makeTemp(path.join(os.tmpdir(), 'shiro-local-index-old-'))
     const seedDir = path.join(tmp, 'seed')
     const answers = path.join(seedDir, 'live', 'serve', 'live', 'episode-answers.jsonl')
     fs.mkdirSync(path.dirname(answers), { recursive: true })
@@ -804,7 +804,7 @@ await check('a snapshot in the old format answers while it is packed anew, and w
 })
 
 await check('upstream-first gateway with instant local emergency outage fallback and 24h additive delta sync', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-upstream-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-local-index-upstream-'))
   const upCache = path.join(tmp, 'up-cache')
   const upSeed = path.join(tmp, 'up-seed')
   const locCache = path.join(tmp, 'loc-cache')
@@ -931,7 +931,7 @@ const askRankStream = (base, episode) => fetch(`${base}/rank/stream`, { method: 
 let purge = () => {}
 const many = (title) => ({ ...listOf(title), sections: { recommended: Array.from({ length: 12 }, (_, i) => ({ title: `${title} ${i}`, hash: String(i).padStart(40, 'a') })) } })
 async function withUpstream (reply, run, opts = {}) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-sync-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-local-index-sync-'))
   const asked = []
   const up = http.createServer((req, res) => { asked.push(req.url); reply(req, res, asked) })
   await new Promise((resolve) => up.listen(0, '127.0.0.1', resolve))
@@ -1520,7 +1520,7 @@ await check('a list that cannot be saved is given all the same, and a sync does 
     const errorOf = async (headers) => { const status = await (await fetch(`${base}/health.json`, { headers })).json(); return [status.lastError, status.deltaSync.lastError].filter(Boolean).join() }
     await srv.syncDelta({ force: true })
     assert.ok((await errorOf({})).includes('anilist'))
-    assert.deepEqual(await (await fetch(`${base}/health.json`, { headers: { origin: 'null' } })).json(), { ok: true, mode: 'shiru-embedded' }, 'a folder on this device is not for a page from anywhere, nor is anything else')
+    assert.deepEqual(await (await fetch(`${base}/health.json`, { headers: { origin: 'null' } })).json(), { ok: true, mode: 'shiro-embedded' }, 'a folder on this device is not for a page from anywhere, nor is anything else')
     for (const open of [() => askRank(base, '/rank', '1080'), () => askRank(base, '/rank/stream', '1080'), () => fetch(`${base}/anime/anilist/7/2.rank.json`).then((res) => res.text())]) assert.ok((await open()).includes('theirs'))
     assert.equal(srv.getStatus().upstream.status, 'ok')
     srv.setUpstreamUrl('')
@@ -2133,7 +2133,7 @@ await check('who asks for the same live search as someone else gets that one, fr
   const searches = () => asks.length
   const asks = []
   await withUpstream((req, res) => {
-    asks.push(req.headers['x-shiru-index'])
+    asks.push(req.headers['x-shiro-index'])
     res.write(`${JSON.stringify({ type: 'progress', progress: 0.2 })}\n${JSON.stringify({ type: 'partial', list: listOf('some') })}\n`)
     finish = () => res.end(`${JSON.stringify({ type: 'done', list: listOf('theirs') })}\n`)
   }, async ({ base }) => {
@@ -2160,7 +2160,7 @@ await check('who asks for the same live search as someone else gets that one, fr
     assert.equal(searches(), 3, 'one that is over is not joined, nor is that of another episode')
     // One that has come through another index is not joined: they could be waiting for each other.
     const other = 'a'.repeat(8) + '-0000-4000-8000-000000000000'
-    const passedOn = fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-shiru-index': other }, body: JSON.stringify({ anilistId: 7, episode: 1 }) }).then((res) => res.text())
+    const passedOn = fetch(`${base}/rank/stream`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-shiro-index': other }, body: JSON.stringify({ anilistId: 7, episode: 1 }) }).then((res) => res.text())
     await until(() => searches() === 4)
     assert.ok(asks[3]?.startsWith(other))
     void Promise.allSettled([...next, passedOn])
@@ -2442,7 +2442,7 @@ await check('a server silent for hours is not waited for: this device renews its
 })
 
 await check('how long an address has been refused is remembered over a restart, and never the address itself', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-refused-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-local-index-refused-'))
   let later = 0
   const session = async (port, run) => {
     const srv = createEmbeddedLocalIndexServer({ dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), port, upstreamUrl: 'http://127.0.0.1:9/private-path', autoCatchup: true, refreshMinutes: 0, autoDeltaSync: true, yieldMs: 0, nowFn: () => Date.now() + later, fetchImpl: async (url) => (/anilist\.co/i.test(String(url)) ? new Response(JSON.stringify({ data: { Page: { pageInfo: { hasNextPage: false }, airingSchedules: [] } } }), { headers: { 'content-type': 'application/json' } }) : new Response('', { status: 403 })), buildMiss: async () => listOf('new') })
@@ -2552,7 +2552,7 @@ await check('no time from the future keeps new episodes away: not of a file at t
     assert.ok(JSON.parse(fs.readFileSync(path.join(tmp, 'cache', 'delta-sync-state.json'), 'utf8')).cursorMs <= Date.now())
   }, { nowFn: () => Date.now() + shift })
   // What an earlier version wrote down.
-  const old = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-ahead-'))
+  const old = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-local-index-ahead-'))
   try {
     await withUpstream(sends, async ({ server }) => {
       const host = new URL(server).host
@@ -2767,7 +2767,7 @@ await check('a server without a live search is asked for its list, and a list wi
 })
 
 await check('episodes saved in the same millisecond all reach the other side', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-ties-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-local-index-ties-'))
   const srv = createEmbeddedLocalIndexServer({ dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), port: await freePort(), autoCatchup: false })
   try {
     const { localUrl } = await srv.start()
@@ -2793,7 +2793,7 @@ await check('episodes saved in the same millisecond all reach the other side', a
 })
 
 await check('a damaged file on the server is passed over, and a server that repeats itself is not asked again and again', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-damaged-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-local-index-damaged-'))
   const srv = createEmbeddedLocalIndexServer({ dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), port: await freePort(), autoCatchup: false })
   try {
     const { localUrl } = await srv.start()
@@ -2818,7 +2818,7 @@ await check('a damaged file on the server is passed over, and a server that repe
 })
 
 await check('the old index answers while a new one downloads, and survives a broken download', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-swap-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-local-index-swap-'))
   const row = { btih: 'b'.repeat(40), name: '[Group] Show - 01 [1080p].mkv', seeders: 5 }
   const seed = makeSeedTarZst([{ id: 7, ep: 1, anilistId: 7, episode: 1, rows: [row], answer: { pick: { ranked: [], winner: { hash: row.btih } } } }])
   let mode = 'good'
@@ -2857,7 +2857,7 @@ await check('the old index answers while a new one downloads, and survives a bro
 })
 
 await check('started twice at once it runs, and stopped while it starts it is off', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-lidx-turn-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-lidx-turn-'))
   const port = await freePort()
   const server = createEmbeddedLocalIndexServer({ dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), port, autoCatchup: false, log: () => {} })
   const answers = () => fetch(`http://127.0.0.1:${port}/healthz`).then((res) => res.ok, () => false)
@@ -2882,7 +2882,7 @@ await check('started twice at once it runs, and stopped while it starts it is of
 })
 
 await check('the status names no private address and no server with a key in its name when one fails', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-lidx-err-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-lidx-err-'))
   let port = await freePort()
   const [files, index] = ['aB3dE6fG9hJ2kL5mN8pQ', 'xY9zW8vU7tS6rQ5pO4nM']
   const fetchImpl = async (url) => { throw new Error(`getaddrinfo ENOTFOUND ${new URL(url).hostname} (${url})`) }
@@ -2910,7 +2910,7 @@ await check('the status names no private address and no server with a key in its
 })
 
 await check('an episode that could not be written down is built again when it is asked for', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-lidx-unsaved-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-lidx-unsaved-'))
   const port = await freePort()
   let builds = 0
   const server = createEmbeddedLocalIndexServer({ dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), port, autoCatchup: false, log: () => {}, fetchImpl: async () => new Response(JSON.stringify({ data: { Media: { id: 42, title: { romaji: 'Show' }, status: 'RELEASING' } } })), buildMiss: async () => { builds++; return { sections: { recommended: [{ hash: 'a'.repeat(40), title: 'Show - 01' }] } } } })
@@ -2933,7 +2933,7 @@ await check('an episode that could not be written down is built again when it is
 })
 
 await check('a port that was taken is tried again until it is free, and not once the index is switched off', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-lidx-port-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-lidx-port-'))
   const server = createEmbeddedLocalIndexServer({ dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), autoCatchup: false, log: () => {}, portRetryMs: 30 })
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   try {
@@ -2956,7 +2956,7 @@ await check('a port that was taken is tried again until it is free, and not once
 })
 
 await check('a page of a sync leaves the window its turn while the saved lists are looked through', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-lidx-walk-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-lidx-walk-'))
   const port = await freePort()
   const server = createEmbeddedLocalIndexServer({ dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), port, autoCatchup: false, log: () => {} })
   const { statSync } = fs
@@ -2984,7 +2984,7 @@ await check('a page of a sync leaves the window its turn while the saved lists a
 })
 
 await check('a sync with a silent server ends at once when the index is stopped or given another server', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-lidx-drop-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-lidx-drop-'))
   let open = 0
   const silent = http.createServer((req, res) => { open++; res.on('close', () => { open-- }) }).listen(0, '127.0.0.1')
   await new Promise((resolve) => silent.once('listening', resolve))
@@ -3026,7 +3026,7 @@ await check('a sync that brings as much as its time allows over a slow connectio
 })
 
 await check('a search that fails says so without the address and key in its error', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-lidx-say-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-lidx-say-'))
   const port = await freePort()
   const server = createEmbeddedLocalIndexServer({
     dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), port, autoCatchup: false, log: () => {},
@@ -3120,7 +3120,7 @@ await check('scrubLocalIndexError strips private URLs and waitForSeed callers ne
 
 await check('seed snapshot possible rows (reason: name_unconfirmed) surface in sections.possible and never as autoplay', async () => {
   const { openSeedStore, importSeed } = await import('./seedStore.js')
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-seed-possible-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-seed-possible-'))
   try {
     const possibleHash = 'd'.repeat(40)
     const seedBuf = makeSeedTarZst([

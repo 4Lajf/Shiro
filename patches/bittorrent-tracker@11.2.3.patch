@@ -11,7 +11,7 @@ index 43464e8eb2690965031e9899ea26668280f2753d..a1c008272bc2733cbcc5177e5c7d26c6
 +    try {
 +      data = new Uint8Array(await res.arrayBuffer())
 +    } catch (err) {
-+      // Shiru: a torrent removed while a tracker's answer was being read aborts the read (cleanup on destroy); that is no error.
++      // Shiro: a torrent removed while a tracker's answer was being read aborts the read (cleanup on destroy); that is no error.
 +      // Uncaught, it showed as one "AbortError: The user aborted a request" per tracker in the torrent worker.
 +      // The abort came from that cleanup, which already ran; any other failure still has its cleanup to run.
 +      if (controller) cleanup()

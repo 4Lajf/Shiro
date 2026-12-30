@@ -1,6 +1,6 @@
 // The app never asks Chromium to switch a sandbox off, on any system (sandboxSwitches.js). The second part loads the app's
 // real list (util.js) with a stand-in for Electron that keeps what the app sets, as Windows, Linux and macOS.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module electron/src/main/sandboxSwitches.selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module electron/src/main/sandboxSwitches.selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -20,7 +20,7 @@ assert.deepEqual(keepingTheSandbox([]), [])
 assert.deepEqual(keepingTheSandbox([['disable-features', 'no-sandbox']]), [['disable-features', 'no-sandbox']])
 
 // ---------- what the app sets ----------
-const profile = mkdtempSync(join(tmpdir(), 'shiru-switches-'))
+const profile = mkdtempSync(join(tmpdir(), 'shiro-switches-'))
 globalThis.__switches = { set: [], profile }
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const electron = stub(`const kept = globalThis.__switches

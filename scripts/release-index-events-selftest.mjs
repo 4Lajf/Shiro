@@ -19,7 +19,7 @@ const ev = (id, anilistId, episode, btih, extra = {}) => ({
   proof: { by: 'name' },
   via: 'instant',
   source: 'instant:nyaa',
-  shiru: { commit: 'c', identity: 'v' },
+  shiro: { commit: 'c', identity: 'v' },
   ...extra
 })
 // 2. Validation: a lead needs ids, a hash, a Nyaa id and a name.

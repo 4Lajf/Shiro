@@ -398,12 +398,12 @@ const ACTIVE_CSS_FILES = [
   'common/css.css',
   'common/typography.css',
   ...stylesDirFiles,
-  'common/shiru.css'
+  'common/shiro.css'
 ]
 
-const SHIRU_PALETTE_FILES = new Set([
+const SHIRO_PALETTE_FILES = new Set([
   ...stylesDirFiles.filter((f) => f !== 'common/styles/tokens.css' && f !== 'common/styles/themes.css'),
-  'common/shiru.css',
+  'common/shiro.css',
   'common/typography.css'
 ])
 
@@ -510,7 +510,7 @@ assert.deepEqual(
 const tokensCss = read('common/styles/tokens.css')
 const themesCss = read('common/styles/themes.css')
 const baseCss = read('common/base.css')
-const shiruCss = read('common/shiru.css')
+const shiroCss = read('common/shiro.css')
 const platformsCss = read('common/styles/platforms.css')
 const mainJs = read('common/main.js')
 
@@ -574,7 +574,7 @@ const expectedLayerImports = [
   '@/styles/themes.css',
   '@/styles/primitives.css',
   '@/styles/platforms.css',
-  '@/shiru.css'
+  '@/shiro.css'
 ]
 const mainCssImports = [...stripJsComments(mainJs).matchAll(/import\s+['"]([^'"]+\.css)['"]/g)].map((m) => m[1])
 assert.deepEqual(
@@ -612,7 +612,7 @@ assert.deepEqual(
   [],
   `Stylesheet imports outside common/main.js are forbidden (bypass canonical 8-layer CSS load order):\n  ${strayCssImportViolations.join('\n  ')}`
 )
-assert.doesNotMatch(shiruCss, /^\s*:root\s*\{/m, 'common/shiru.css must not declare :root tokens (owned by common/styles/tokens.css)')
+assert.doesNotMatch(shiroCss, /^\s*:root\s*\{/m, 'common/shiro.css must not declare :root tokens (owned by common/styles/tokens.css)')
 
 // Guardrail #1a (cont.): FULL Blueprint §4.1 #1a single-owner token enforcement across ALL active CSS and Svelte <style> blocks.
 const GUARDED_COLOR_TOKEN_RX = /^(?:--(?:dark-color|white-color|black-color|gray-color|base-white-color|base-black-color|dark-ink-text-color|dark-border-color|light-border-color|border-color-sp|sidebar-overlay-bg-color|accent-color|highlight-color|blue-color|green-color|yellow-color|red-color|primary-color|secondary-color|tertiary-color|quaternary-color|quinary-color|senary-color|septenary-color|octonary-color|denary-color|undenary-color|duodenary-color|quattuordenary-color|danger-|error-|success-|warning-|completed-|current-color|planning-color|paused-color|repeating-color|dropped-color|notify-color|disk-color|myanimelist-|anilist-|surface-|ink-|hairline-|note-hue-|tv-|phone-|tip-|ctx-menu-|skeleton-|text-color-on-|theme-color|dm-)|--[a-z0-9-]+-gradient$)/
@@ -724,7 +724,7 @@ assert.deepEqual(phoneDarkSeeds, phoneAmoledSeeds, 'Phone Dark and Phone AMOLED 
 
 const allThemeSeeds = new Set([...darkSeeds, ...amoledSeeds, ...phoneDarkSeeds, ...phoneAmoledSeeds])
 const rootVarDefs = new Map()
-for (const rel of ['common/base.css', 'common/css.css', 'common/styles/tokens.css', 'common/shiru.css']) {
+for (const rel of ['common/base.css', 'common/css.css', 'common/styles/tokens.css', 'common/shiro.css']) {
   for (const r of parseCssRules(read(rel))) {
     // Include both top-level and @media :root/html/body/[data-theme-preview] declarations so media-wrapped derived tokens cannot escape closure.
     if (targetsRootHtmlBodyOrPreview(r.selectors)) {
@@ -920,7 +920,7 @@ function auditCssRuleset (rel, cssText, lineOffset = 0) {
   const clean = stripCssComments(cssText)
   const rules = parseCssRules(cssText, lineOffset)
   const isTokenOwner = rel === 'common/styles/tokens.css' || rel === 'common/styles/themes.css'
-  const checkPalette = rel.endsWith('.svelte') || SHIRU_PALETTE_FILES.has(rel)
+  const checkPalette = rel.endsWith('.svelte') || SHIRO_PALETTE_FILES.has(rel)
 
   const cleanLines = clean.split('\n')
   for (let i = 0; i < cleanLines.length; i++) {

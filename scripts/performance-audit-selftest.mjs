@@ -1,4 +1,4 @@
-// node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/performance-audit-selftest.mjs
+// node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/performance-audit-selftest.mjs
 // Verifies the CPU & RAM performance audit optimizations across cache.js, animeprogress.js,
 // util.js (ResizeObserver pool & shared clocks), anitomyParse.js (LRU cache), libraryFs.js,
 // localIndex/server.js, Menubar.svelte, ShowContextMenu.svelte, SmartImage.svelte, PlayerPage.svelte,
@@ -332,7 +332,7 @@ const { anitomyscript } = await import('../common/modules/anime/anitomyParse.js'
 // 5. libraryFs.js: concurrent directory walk finds all nested video files.
 const { listVideoFiles } = await import('../electron/src/main/libraryFs.js')
 {
-  const tmp = await mkdtemp(path.join(os.tmpdir(), 'shiru-perf-lib-'))
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'shiro-perf-lib-'))
   try {
     await mkdir(path.join(tmp, 'ShowA', 'Season1'), { recursive: true })
     await mkdir(path.join(tmp, 'ShowB'), { recursive: true })
@@ -367,10 +367,10 @@ const { listVideoFiles } = await import('../electron/src/main/libraryFs.js')
   assert.match(smartImg, /decoding='async'/, 'SmartImage decodes images asynchronously off the main thread')
 
   const css = read('common/css.css')
-  const shiruCss = read('common/shiru.css')
-  const loadInStart = shiruCss.indexOf('.load-in {')
-  assert.ok(loadInStart >= 0, 'common/shiru.css must define .load-in')
-  const loadInBlock = shiruCss.slice(loadInStart, shiruCss.indexOf('}', loadInStart))
+  const shiroCss = read('common/shiro.css')
+  const loadInStart = shiroCss.indexOf('.load-in {')
+  assert.ok(loadInStart >= 0, 'common/shiro.css must define .load-in')
+  const loadInBlock = shiroCss.slice(loadInStart, shiroCss.indexOf('}', loadInStart))
   assert.ok(loadInBlock.length > 0, '.load-in block must be non-empty')
   assert.doesNotMatch(loadInBlock, /will-change:/, '.load-in does not permanently pin every card to its own GPU compositor layer')
 

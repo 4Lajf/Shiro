@@ -6,7 +6,7 @@
 //   - App.svelte, ExtensionTab.svelte, ReleaseSearch.svelte, ErrorCard.svelte, and handler.js wiring:
 //     no auto-seeding, post-login prompt mounted, logged-out search tells user they need an extension
 //     without directly pointing them to it.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/default-extension-sources-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/default-extension-sources-selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { register } from 'node:module'
@@ -144,7 +144,7 @@ await ok('pure helpers: source matching and post-login prompt gating', () => {
   // Suppressed while first-launch setup is open, offline, R26 custom source active, or dismissed this session.
   assert.equal(shouldPromptDefaultExtension({ isLoggedIn: true, extensionSources: {}, firstLaunchOpen: true }), false)
   assert.equal(shouldPromptDefaultExtension({ isLoggedIn: true, extensionSources: {}, offline: true }), false)
-  assert.equal(shouldPromptDefaultExtension({ isLoggedIn: true, extensionSources: {}, shiruSourceActive: true }), false)
+  assert.equal(shouldPromptDefaultExtension({ isLoggedIn: true, extensionSources: {}, shiroSourceActive: true }), false)
   assert.equal(shouldPromptDefaultExtension({ isLoggedIn: true, extensionSources: {}, dismissedThisSession: true }), false)
   // Shown again on next session/login if still not installed (dismissedThisSession resets per session).
   assert.equal(shouldPromptDefaultExtension({ isLoggedIn: true, extensionSources: {}, dismissedThisSession: false }), true)
@@ -158,18 +158,18 @@ await ok('pure helpers: source matching and post-login prompt gating', () => {
 })
 
 await ok('pure helper: logged-out search tells user they need an extension without pointing them to it', () => {
-  const loggedOut = noExtensionSearchState({ isLoggedIn: false, hasDefaultInstalled: false, shiruSourceActive: false })
+  const loggedOut = noExtensionSearchState({ isLoggedIn: false, hasDefaultInstalled: false, shiroSourceActive: false })
   assert.equal(loggedOut.showActions, false, 'no jump/install action buttons while logged out')
   assert.equal(loggedOut.offerDefaultInstall, false)
   const joinedOut = loggedOut.lines.join(' ')
   assert.match(joinedOut, /extension/i, 'tells user they need an extension')
-  assert.doesNotMatch(joinedOut, /Settings|shiru-extensions|Release Matcher|gh:|github/i, 'never points directly to the extension or Settings')
+  assert.doesNotMatch(joinedOut, /Settings|shir[uo]-extensions|Release Matcher|gh:|github/i, 'never points directly to the extension or Settings')
 
-  const loggedInFresh = noExtensionSearchState({ isLoggedIn: true, hasDefaultInstalled: false, shiruSourceActive: false })
+  const loggedInFresh = noExtensionSearchState({ isLoggedIn: true, hasDefaultInstalled: false, shiroSourceActive: false })
   assert.equal(loggedInFresh.showActions, true)
   assert.equal(loggedInFresh.offerDefaultInstall, true)
 
-  const loggedInInstalled = noExtensionSearchState({ isLoggedIn: true, hasDefaultInstalled: true, shiruSourceActive: false })
+  const loggedInInstalled = noExtensionSearchState({ isLoggedIn: true, hasDefaultInstalled: true, shiroSourceActive: false })
   assert.equal(loggedInInstalled.showActions, true)
   assert.equal(loggedInInstalled.offerDefaultInstall, false)
 })
@@ -204,7 +204,7 @@ await ok('installDefaultExtension respects offline and R26 custom-index conflict
   assert.equal(store.extensionSources?.[EXT_KEY], undefined)
 
   resetState()
-  x.settings.value = { releaseIndexUrl: 'https://index.test', extensionsNew: { shiru: { enabled: true } } }
+  x.settings.value = { releaseIndexUrl: 'https://index.test', extensionsNew: { shiro: { enabled: true } } }
   const conflictRes = await extensionManager.installDefaultExtension({ enable: true })
   assert.equal(conflictRes.ok, false)
   assert.deepEqual(x.fetched, [])

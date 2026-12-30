@@ -4,7 +4,7 @@
 // the file's own numbering; the app makes the catalogue span from the place and the count). Here: a server-shaped
 // delivery for each show goes the app's own way (the hand-over's file hints, the message to the engine, the files a target may
 // claim, the app's real store of proofs with its storage and download lists stood in for).
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/joined-files-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/joined-files-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 

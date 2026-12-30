@@ -1,7 +1,7 @@
 // An episode's published list laid out in one viewer's order (common/modules/seasonal/grab/orderedList.js): the order is indexes
 // into the file's releases plus the fields a setting can change; this lays it over the file in the shape the window and the
 // automatic download read. Owner 2026-11-12: "do re-ordering on the client".
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/ordered-list-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/ordered-list-selftest.mjs
 import assert from 'node:assert/strict'
 import { listInOrder, releasesOf, downloadFromChoice, downloadRowsOf, downloadRowsForResolution, ORDERED_SECTIONS } from '../common/modules/seasonal/grab/orderedList.js'
 import { rankedModalView } from '../common/modules/seasonal/grab/rankedModal.js'

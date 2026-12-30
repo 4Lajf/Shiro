@@ -2,7 +2,7 @@
 // and "Remove from disk" leave behind. A local swarm of synthetic bytes drives the real torrent worker (client/core/webtorrent.js)
 // through the same messages the app sends it. No public tracker, DHT, LSD, NAT mapping or media download.
 //
-// One scenario by name: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/download-engine-selftest.mjs <name>
+// One scenario by name: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/download-engine-selftest.mjs <name>
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
@@ -21,7 +21,7 @@ const { default: TorrentClient } = await import('../client/core/webtorrent.js')
 const { default: Cache } = await import('../client/lib/torrentcache.js')
 const { readSavedEntry } = await import('../client/lib/placeState.js')
 
-const root = await mkdtemp(path.join(tmpdir(), 'shiru-engine-test-'))
+const root = await mkdtemp(path.join(tmpdir(), 'shiro-engine-test-'))
 const localOnly = { dht: false, tracker: false, lsd: false, utp: false, natUpnp: false, natPmp: false }
 const seeder = new WebTorrent(localOnly)
 /** Each running client with its own way to shut down (the worker's `destroy` takes no callback). */
@@ -208,7 +208,7 @@ async function startTracker ({ interval } = {}) {
 /** The summary of finished downloads the worker keeps beside its saved entries, once it holds `count` rows. */
 const summarySaved = (dir, count) => {
   try {
-    return Object.keys(JSON.parse(readFileSync(path.join(dir, 'shiru-cache', 'finished.json'), 'utf8'))).length === count
+    return Object.keys(JSON.parse(readFileSync(path.join(dir, 'shiro-cache', 'finished.json'), 'utf8'))).length === count
   } catch {
     return false
   }
@@ -852,10 +852,10 @@ const scenarios = {
     await subGone.send('complete_all', [sub.infoHash])
     await until(() => untracked(subGone.messages).includes(sub.infoHash), 'a download whose own subfolder is missing under a reachable download folder leaves the lists')
     assert.ok(!subGone.messages.some(message => message.type === 'away'), 'it is not taken for away')
-    assert.ok(existsSync(path.join(settingsDir, 'shiru-cache', sub.infoHash)), 'its record is still there before a rescan')
+    assert.ok(existsSync(path.join(settingsDir, 'shiro-cache', sub.infoHash)), 'its record is still there before a rescan')
     await subGone.send('rescan')
     await until(() => subGone.messages.some(message => message.type === 'rescan_done'), 'the rescan ends')
-    assert.ok(!existsSync(path.join(settingsDir, 'shiru-cache', sub.infoHash)), 'and a rescan forgets its record')
+    assert.ok(!existsSync(path.join(settingsDir, 'shiro-cache', sub.infoHash)), 'and a rescan forgets its record')
     assert.ok(!existsSync(subDir), 'nothing was made in its place')
     await subGone.destroy()
   },
@@ -873,7 +873,7 @@ const scenarios = {
     assert.equal(path.basename(colon.file), 'Re Show - 01.mkv', 'on disk under the cleaned name')
     assert.equal(path.basename(question.file), 'Is It Wrong - 01.mkv')
     const hashes = [colon.infoHash, question.infoHash]
-    const entry = hash => path.join(dir, 'shiru-cache', hash)
+    const entry = hash => path.join(dir, 'shiro-cache', hash)
     const earlier = makeWorker({ dir })
     await earlier.send('seed_all', hashes)
     await until(() => summarySaved(dir, 2), 'the summary is saved')
@@ -913,7 +913,7 @@ const scenarios = {
     const untracked = messages => messages.filter(message => message.type === 'untrack').map(message => message.data)
     const dir = path.join(root, 'held-file')
     const [release] = await fabricateFinished(dir, 1, 'Held')
-    const entry = path.join(dir, 'shiru-cache', release.infoHash)
+    const entry = path.join(dir, 'shiro-cache', release.infoHash)
     const start = async (list = 'seed_all') => {
       const made = makeWorker({ dir })
       await made.send(list, [release.infoHash])
@@ -983,7 +983,7 @@ const scenarios = {
     const { state } = await readSavedEntry({ cacheFolder: kept.worker.torrentCache.cacheFolder, get: async () => null }, release.infoHash)
     assert.equal(state, 'gone', 'what can be read and is no torrent is gone')
     // A folder in its place cannot be read either (EISDIR), and says nothing about the entry.
-    await mkdir(path.join(root, 'held-long', 'shiru-cache', 'e'.repeat(40)))
+    await mkdir(path.join(root, 'held-long', 'shiro-cache', 'e'.repeat(40)))
     await kept.send('stage_all', ['e'.repeat(40)])
     await until(() => kept.messages.some(message => message.type === 'info' && /another program is using its files/.test(String(message.data))), 'the viewer is told')
     assert.deepEqual(untracked(kept.messages), [])
@@ -1053,7 +1053,7 @@ const scenarios = {
     await until(() => summarySaved(dir, 5), 'the summary is saved')
     await first.destroy()
     // The counts of an earlier run: 1, 14, 0, 1, and the newest never counted.
-    const summaryFile = path.join(dir, 'shiru-cache', 'finished.json')
+    const summaryFile = path.join(dir, 'shiro-cache', 'finished.json')
     const summary = JSON.parse(await readFile(summaryFile, 'utf8'))
     let clock = Date.now()
     for (const [release, others] of [[a, 1], [b, 14], [c, 0], [d, 1]]) Object.assign(summary[release.infoHash], { seeders: others, seedersAt: clock })
@@ -1261,7 +1261,7 @@ const scenarios = {
     await pause(6_000)
     assert.equal(held(), 1, 'paused, nothing more arrives')
     const savedPieces = async () => {
-      const entry = bencode.decode(await readFile(path.join(dir, 'shiru-cache', single.infoHash)))
+      const entry = bencode.decode(await readFile(path.join(dir, 'shiro-cache', single.infoHash)))
       let saved = 0
       for (const byte of entry._bitfield) for (let bits = byte; bits; bits >>= 1) saved += bits & 1
       return saved
@@ -1528,7 +1528,7 @@ const scenarios = {
     await second.destroy()
 
     // An entry as older versions saved it: the Settings list of that day mixed into the release's own.
-    const saved = path.join(dir, 'shiru-cache', secret.infoHash)
+    const saved = path.join(dir, 'shiro-cache', secret.infoHash)
     const entry = bencode.decode(await readFile(saved))
     entry['announce-list'] = [own.url, fromSettings.url].map(url => [Buffer.from(url)])
     await writeFile(saved, bencode.encode(entry))
@@ -1629,8 +1629,8 @@ const scenarios = {
     const completed = made => made.messages.filter(message => message.type === 'completed').at(-1)?.data
     const untracked = made => made.messages.filter(message => message.type === 'untrack').map(message => message.data)
     const errors = made => made.messages.filter(message => message.type === 'error').map(message => String(message.data?.message || message.data))
-    const listOf = dir => JSON.parse(readFileSync(path.join(`${dir}-data`, 'shiru-cache', 'torbox.json'), 'utf8'))
-    const parts = dir => readdirSync(dir, { recursive: true }).filter(name => name.includes('.shiru-tb.'))
+    const listOf = dir => JSON.parse(readFileSync(path.join(`${dir}-data`, 'shiro-cache', 'torbox.json'), 'utf8'))
+    const parts = dir => readdirSync(dir, { recursive: true }).filter(name => name.includes('.shiro-tb.'))
     const quiet = made => until(() => !made.worker._torboxStages.size, 'nothing is on the way')
 
     const one = await makeBoxed('kept')
@@ -1751,16 +1751,16 @@ const scenarios = {
     await removed.destroy()
     pace.ms = 40
     // A list in the download folder, where others may write, is nobody's.
-    const [left, whole] = ['Show/Show.mkv.shiru-tb.part', 'Show/Show.mkv'].map(name => path.join(closed.dir, name))
+    const [left, whole] = ['Show/Show.mkv.shiro-tb.part', 'Show/Show.mkv'].map(name => path.join(closed.dir, name))
     await mkdir(path.dirname(left), { recursive: true })
     for (const file of [left, whole]) await writeFile(file, 'some of it')
-    const unfinished = [{ folder: closed.dir, path: 'Show/Show.mkv.shiru-tb.part' }]
-    await writeFile(path.join(closed.dir, 'shiru-cache', 'torbox.json'), JSON.stringify({ unfinished }))
+    const unfinished = [{ folder: closed.dir, path: 'Show/Show.mkv.shiro-tb.part' }]
+    await writeFile(path.join(closed.dir, 'shiro-cache', 'torbox.json'), JSON.stringify({ unfinished }))
     const foreign = makeWorker({ dir: closed.dir })
     await foreign.worker.torboxKept.hashes()
     assert.ok(existsSync(left))
     await foreign.destroy()
-    await writeFile(path.join(`${closed.dir}-data`, 'shiru-cache', 'torbox.json'), JSON.stringify({ unfinished }))
+    await writeFile(path.join(`${closed.dir}-data`, 'shiro-cache', 'torbox.json'), JSON.stringify({ unfinished }))
     const next = makeWorker({ dir: closed.dir })
     await next.worker.torboxKept.hashes()
     assert.deepEqual([existsSync(left), existsSync(whole), listOf(closed.dir).unfinished], [false, true, []])
@@ -1919,7 +1919,7 @@ const scenarios = {
       assert.equal(torrent.path, made.dir, 'in the same folder')
       for (const n of numbers) assert.ok(await made.isThere(n), `file ${n} is whole`)
       await made.worker.handleMessage({ data: { type: 'untrack', data: release.infoHash } })
-      assert.deepEqual(readdirSync(made.dir).filter(name => name !== 'shiru-cache'), [], 'nothing is left')
+      assert.deepEqual(readdirSync(made.dir).filter(name => name !== 'shiro-cache'), [], 'nothing is left')
       await made.destroy()
     }
     const failing = await torboxRelease('Failing')
@@ -2017,7 +2017,7 @@ const scenarios = {
     await one.send({ episodes: [1] })
     await finished(one)
     await one.destroy()
-    const place = path.join(`${one.dir}-data`, 'shiru-cache', 'torbox.json')
+    const place = path.join(`${one.dir}-data`, 'shiro-cache', 'torbox.json')
     const listed = () => Object.keys(JSON.parse(readFileSync(place, 'utf8')).releases).sort()
     assert.deepEqual(listed(), [release.infoHash])
 
@@ -2072,7 +2072,7 @@ const scenarios = {
     const kept = new TorboxKept({ downloadRoots: () => [] }, late)
     kept.ask('e'.repeat(40), { name: 'Late', magnetURI: '', addedAt: 1 }, { magnet: 'magnet:?x', downloadPath: '', episodes: null, stageOpts: null })
     kept.close()
-    await until(() => existsSync(path.join(late, 'shiru-cache', 'torbox.json')) && Object.keys(JSON.parse(readFileSync(path.join(late, 'shiru-cache', 'torbox.json'), 'utf8')).asked).length === 1, 'it is written')
+    await until(() => existsSync(path.join(late, 'shiro-cache', 'torbox.json')) && Object.keys(JSON.parse(readFileSync(path.join(late, 'shiro-cache', 'torbox.json'), 'utf8')).asked).length === 1, 'it is written')
     // One entry that is none does not take the others with it.
     const odd = JSON.parse(readFileSync(place, 'utf8'))
     Object.assign(odd.releases, { ['a'.repeat(40)]: null, ['b'.repeat(40)]: { files: 'x' }, ['c'.repeat(40)]: { files: [null, { folder: 1 }] } })
@@ -2271,6 +2271,6 @@ try {
   await Promise.all([...clients.values()].map(destroy => destroy()))
   // Only the exact directory returned by mkdtemp; never a computed broad parent.
   assert.equal(path.dirname(root), path.resolve(tmpdir()))
-  assert.ok(path.basename(root).startsWith('shiru-engine-test-'))
+  assert.ok(path.basename(root).startsWith('shiro-engine-test-'))
   await rm(root, { recursive: true, force: true })
 }

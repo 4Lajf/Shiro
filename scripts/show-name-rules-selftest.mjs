@@ -1,7 +1,7 @@
 // The original app's per-show name rules (c44d11e2), taken only for the shows our general naming finds no show for.
 // Real release names (nyaa, read 18 Nov 13:15), each measured that day against AniList with the app's own resolver:
 // the rewritten names found no show before the rule and the right show with it; the untouched ones were already found.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/show-name-rules-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/show-name-rules-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 

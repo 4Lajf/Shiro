@@ -9,7 +9,7 @@ style.id = 'customThemes'
 append(document.head, style)
 
 export const VALID_PRESET_THEMES = new Set(['default-dark', 'default-amoled'])
-const THEME_STORAGE_KEY = 'shiru:presetTheme'
+const THEME_STORAGE_KEY = 'shiro:presetTheme'
 
 export const variables = writable(settings.value.customCSS || '')
 

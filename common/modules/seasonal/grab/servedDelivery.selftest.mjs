@@ -128,7 +128,7 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
     pageUrl: `https://nyaa.si/view/${c.charCodeAt(0)}`, host: 'nyaa', size: 5, episodesCovered: 1, seeders: 3, group: title.slice(1, title.indexOf(']')), stale: false, ...extra })
   const body = (pick, sections = {}) => ({ pick, sections: { recommended: [rankRow('a', rows[0].title), rankRow('b', rows[1].title)], usenet: [], private: [], foreign: [], possible: [],
     unseeded: [], unconfirmed: [], raw: [], ...sections } })
-  const pick = (c, extra = {}) => ({ btih: hex(c), pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent', selectedFiles: [{ index: 2, path: 'x.mkv' }], ...extra })
+  const pick = (c, extra = {}) => ({ btih: hex(c), pass: true, unknownSwarm: false, reason: null, via: 'shiro', kind: 'torrent', selectedFiles: [{ index: 2, path: 'x.mkv' }], ...extra })
 
   const other = rankedDeliveryFor({ body: body(pick('b')), answer, rows })
   assert.equal(other.decision, 'take')
@@ -168,7 +168,7 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
     row('e', '[Judas] Show Season 1 [1080p].mkv', { size: 12 * GB })]
   const rankRow = (r, extra = {}) => ({ key: `torrent:${r.infoHash}`, hash: r.infoHash, title: r.title, kind: 'torrent', host: 'nyaa', size: r.size, seeders: 3,
     group: r.title.slice(1, r.title.indexOf(']')), stale: false, ...extra })
-  const body = (r, extra) => ({ pick: { btih: r.infoHash, pass: true, reason: null, via: 'shiru', kind: 'torrent', selectedFiles: [] },
+  const body = (r, extra) => ({ pick: { btih: r.infoHash, pass: true, reason: null, via: 'shiro', kind: 'torrent', selectedFiles: [] },
     sections: { recommended: [rankRow(r, extra)] } })
   const take = (r, extra) => rankedDeliveryFor({ body: body(r, extra), answer: null, rows: listed })
 
@@ -323,7 +323,7 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   const filePick = {
     btih: hex('6'),
     pass: true,
-    via: 'shiru',
+    via: 'shiro',
     kind: 'torrent',
     nyaa: 1234,
     name: 'Information - 01.mkv',

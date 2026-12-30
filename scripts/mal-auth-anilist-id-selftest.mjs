@@ -15,7 +15,7 @@
  *   4. the library (cards, the torrent modal's POST /rank) holds the AniList media with MAL's progress; a row with no AniList entry,
  *      or with two, is shown with a note (owner 2026-11-06 "Show it, with a note"): id `mal-<MAL id>`, never a number.
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/mal-auth-anilist-id-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/mal-auth-anilist-id-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
@@ -121,7 +121,7 @@ const rankBody = (id) => ({
   autoplay: null,
   hiddenRevisions: 0,
   resolution: null,
-  shiru: { commit: 'c' },
+  shiro: { commit: 'c' },
   pick: null,
   sections: { recommended: [], usenet: [], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [] }
 })

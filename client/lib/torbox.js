@@ -74,7 +74,7 @@ function base32ToHex (b32) {
 }
 
 /**
- * Normalize a TorBox file list item into the shape Shiru's selection/player expects.
+ * Normalize a TorBox file list item into the shape Shiro's selection/player expects.
  * @param {any} raw
  */
 function normalizeTorboxFile (raw) {
@@ -534,7 +534,7 @@ export class TorBoxClient {
    * @param {{ getUrl: (forceRefresh?: boolean) => Promise<string | null>, destPath: string, totalSize?: number, md5?: string, signal?: AbortSignal, onTaken?: () => Promise<any>, onLeft?: () => Promise<any> }} o
    */
   async checkInPlace ({ getUrl, destPath, totalSize, md5, signal, onTaken, onLeft }) {
-    const again = `${destPath}.shiru-tb.again`
+    const again = `${destPath}.shiro-tb.again`
     const place = resolve(destPath).toLowerCase()
     if (placesInUse.has(place)) throw new Error('Another TorBox download is writing this file')
     placesInUse.add(place)
@@ -587,7 +587,7 @@ export class TorBoxClient {
     if (!url) throw new Error('Could not obtain TorBox download URL')
 
     await mkdir(dirname(destPath), { recursive: true })
-    const partPath = `${destPath}.shiru-tb.part`
+    const partPath = `${destPath}.shiro-tb.part`
 
     // Probe Range capability & authoritative size (also catches stale CDN links immediately).
     const listedSize = Math.max(0, Math.floor(Number(totalSize) || 0))
@@ -717,7 +717,7 @@ function sizeTold (listed, res) {
 
 /** A page or a message in place of the file comes with "200 OK" as well. No video, subtitles or font is called any of these. */
 function refusePage (res, destPath) {
-  if (/\b(?:html|json|problem)\b/i.test(res.headers.get('content-type') || '') && !/\.(?:html?|json)(?:\.shiru-tb\.again)?$/i.test(destPath)) throw new Error('TorBox sends a page in place of the file')
+  if (/\b(?:html|json|problem)\b/i.test(res.headers.get('content-type') || '') && !/\.(?:html?|json)(?:\.shiro-tb\.again)?$/i.test(destPath)) throw new Error('TorBox sends a page in place of the file')
 }
 
 /** Files that were just written are often held by a virus scan: that is no reason to throw a whole download away. */

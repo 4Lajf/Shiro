@@ -8,7 +8,7 @@
 // - each form is refused by name, is listed as blocked, cannot be brought in, and the app's store never opens it;
 // - a stream on a harmless file (`named.txt:x`) is never written or brought in on Windows either;
 // - the plain store really writes the file before the colon (the hazard, shown with a .txt), the app's store writes nothing of it.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/stream-names-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/stream-names-selftest.mjs
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -64,7 +64,7 @@ await ok('each stream form of a program is refused by name, listed as blocked, n
     for (const parts of forms(n)) {
       const label = JSON.stringify(parts)
       const files = await release(parts)
-      const plain = storeOf(FSChunkStore, files, path.join(tmpdir(), 'shiru-stream-names-never-written'))
+      const plain = storeOf(FSChunkStore, files, path.join(tmpdir(), 'shiro-stream-names-never-written'))
       // What the library would write to: a path whose last part still carries the colon, the program's name before it.
       assert.ok(new RegExp(`^evil\\.${ext}[. ]?:`, 'i').test(lastPart(plain.files[1].path)), `${label}: the store's path ends in ${lastPart(plain.files[1].path)}`)
       assert.equal(writtenFileName(files[1].path).toLowerCase(), n, label)
@@ -75,7 +75,7 @@ await ok('each stream form of a program is refused by name, listed as blocked, n
       assert.equal(bringInAnswer(files[1].path), 'no', label)
       assert.ok(!deliveredFiles(files, [0], { broughtIn: [1] }).has(1), `${label}: not held even when brought in`)
       assert.ok(!deliveredFiles(files, [0]).has(1), label)
-      const guarded = storeOf(UnsafeFileGuardStore, files, path.join(tmpdir(), 'shiru-stream-names-never-written'))
+      const guarded = storeOf(UnsafeFileGuardStore, files, path.join(tmpdir(), 'shiro-stream-names-never-written'))
       assert.deepEqual(guarded.refusedFileIndexes, [1], `${label}: the store refuses it`)
       assert.deepEqual(guarded.files.map((file) => lastPart(file.path)), [EP, EP2], `${label}: only the two episodes are the store's to write`)
       checked++
@@ -99,7 +99,7 @@ await ok('a stream on a harmless file: judged as that file, and on Windows never
     if (WINDOWS) {
       assert.equal(otherFileRows(files, [0]).rows.find((r) => r.index === 1).state, 'blocked', label)
       assert.ok(!deliveredFiles(files, [0], { broughtIn: [1] }).has(1), label)
-      assert.deepEqual(storeOf(UnsafeFileGuardStore, files, path.join(tmpdir(), 'shiru-stream-names-never-written')).refusedFileIndexes, [1], label)
+      assert.deepEqual(storeOf(UnsafeFileGuardStore, files, path.join(tmpdir(), 'shiro-stream-names-never-written')).refusedFileIndexes, [1], label)
     }
   }
   // The store's rule by itself: a colon in the LAST part of the path it made, after the drive letter.
@@ -123,7 +123,7 @@ await ok('a folder with a colon (a real release can have one): its files keep th
 
 if (WINDOWS) {
   await ok('on disk (Windows, text bytes): the plain store writes the file before the colon; the app\'s store writes nothing of it', async () => {
-    const root = mkdtempSync(path.join(tmpdir(), 'shiru-stream-names-'))
+    const root = mkdtempSync(path.join(tmpdir(), 'shiro-stream-names-'))
     try {
       // The hazard, with a text file: the library alone writes named.txt with the extra file's bytes.
       const text = await release(['named.txt::$DATA', ':'])
@@ -144,7 +144,7 @@ if (WINDOWS) {
         assert.ok(!written.some(([, bytes]) => bytes.includes('X')), `${name}: none of the extra file's bytes anywhere`)
       }
     } finally {
-      if (path.dirname(root) === path.resolve(tmpdir()) && path.basename(root).startsWith('shiru-stream-names-')) rmSync(root, { recursive: true, force: true })
+      if (path.dirname(root) === path.resolve(tmpdir()) && path.basename(root).startsWith('shiro-stream-names-')) rmSync(root, { recursive: true, force: true })
     }
   })
 } else {

@@ -3,7 +3,7 @@
 // covered the Download Location, the app's own folder and the Library Folders, and not that one).
 // The app's real scan (common/modules/library/scan.js), list (diskMap.js) and size (storage.js) run here; the disk, the settings
 // and AniList are stood in for. A file saved there is listed and counted, and stays listed with no download of it in the app.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/library-automatic-folder-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/library-automatic-folder-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 

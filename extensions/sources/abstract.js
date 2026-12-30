@@ -27,7 +27,7 @@ export default class AbstractSource {
   }
 
   /**
-   * Optional: return a structured release list (`.list.json` v2 or `RankResponse`) for Shiru's local ranker.
+   * Optional: return a structured release list (`.list.json` v2 or `RankResponse`) for Shiro's local ranker.
    * Return `null` (or omit) to use standard `single()` / `batch()` / `movie()` results.
    * @type {import('../').ListFunction}
    */

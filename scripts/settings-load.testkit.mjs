@@ -1,6 +1,6 @@
 // For tests: the real common/modules/settings.js loaded over what an install has stored. Its storage, cache.js, needs IndexedDB,
 // so an in-memory stand-in holds the stored settings; everything else of the load is the app's own code.
-// Needs the hooks: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module <test>
+// Needs the hooks: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module <test>
 import { register } from 'node:module'
 
 const BOX = '__settingsLoadTestCache'

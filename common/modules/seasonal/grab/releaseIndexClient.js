@@ -298,7 +298,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
   /**
    * The modal's list and AutoGrab's pick for the target's episode with one viewer's preferences (`POST /rank`,
    * `RankResponse`: `sections`, `pick`, `autoplay`, `hiddenRevisions`,
-   * `resolution`, `shiru`). Computed per request on the server, never stored there. Never rejects:
+   * `resolution`, `shiro`). Computed per request on the server, never stored there. Never rejects:
    *   200 `{ status: 'ok', body }`;
    *   404 `{ status: 'none' }`: the index has no grab target for the episode;
    *   503 `{ status: 'refused', retryAfterSeconds }`: the server's publish guard refuses to rank (retry-after an hour);
@@ -674,7 +674,7 @@ export function connectReleaseIndex ({ url, fetch: fetchImpl, wake, removed } = 
  * existence check, no release list). Called with every settings change; returns the client or null.
  * @param {{ enabled: boolean, url?: string | null, fetch?: typeof fetch, wake?: (t: { anilistId: number, episode: number }) => any }} o
  */
-export function followShiruSource ({ enabled, url, fetch: fetchImpl, wake, removed }) {
+export function followShiroSource ({ enabled, url, fetch: fetchImpl, wake, removed }) {
   if (!enabled) return connected || events ? connectReleaseIndex({ url: '' }) : null
   const base = releaseIndexBase(url)
   if (connected && base && base === connectedBase) return connected

@@ -4,7 +4,7 @@
  * one, so a fingerprint kept from when the row was first drawn named the wrong download; and a fingerprint in capitals was never
  * found among the marks, which are kept in small letters.
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/site-removed-line-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/site-removed-line-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

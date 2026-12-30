@@ -4,7 +4,7 @@
  * - `Html5PlayerAdapter` URL auth/fallback, SRT/VTT -> ASS & ASS -> WebVTT conversion, JASSUB lifecycle & timeOffset math, audio switching
  * - `webos/src/remoteKeys.js` LG remote keycode mapping & `appinfo.json` manifest invariants
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/webos-html5-player-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/webos-html5-player-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -136,7 +136,7 @@ await check('protocol URL helpers build authenticated fMP4, probe, embedded-sub,
 
 // 4. Live Remote Host route auth & probe response
 await check('Remote Host enforces auth on /probe, /embedded-sub, and /attachment and serves /probe JSON', async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-webos-test-'))
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-webos-test-'))
   const videoPath = path.join(tmpDir, 'Show - 01.mkv')
   const subPath = path.join(tmpDir, 'Show - 01.ass')
   fs.writeFileSync(videoPath, Buffer.from('not-a-real-mkv'))

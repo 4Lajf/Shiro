@@ -1,4 +1,4 @@
-// node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/date-patterns-selftest.mjs
+// node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/date-patterns-selftest.mjs
 // The main process's side of "dates and the clock follow the patterns set by hand in Windows" (electron/src/main/datePatterns.js;
 // owner 2026-11-13): the registry is read once at the start, the window is answered at once, a failed read or another system
 // gives nothing, and a look can stand in for the registry. No registry is read here: the read is a stand-in.
@@ -22,8 +22,8 @@ assert.equal(patternsFromOutput(''), null)
 // A value that did not come through as text is left out; the others stand.
 assert.deepEqual(patternsFromOutput(REG.replace('dddd, MMMM d, yyyy', 'yyyy�M�d�')), { am: 'AM', pm: 'PM', shortDate: 'yyyy-MM-dd', shortTime: 'HH:mm' })
 
-assert.deepEqual(patternsFromEnv({ SHIRU_DATE_PATTERNS: '{"shortDate":"d.M.yyyy"}' }), { shortDate: 'd.M.yyyy' })
-for (const bad of ['', 'nonsense', '[1]', '"x"', 'null']) assert.equal(patternsFromEnv({ SHIRU_DATE_PATTERNS: bad }), null, bad)
+assert.deepEqual(patternsFromEnv({ SHIRO_DATE_PATTERNS: '{"shortDate":"d.M.yyyy"}' }), { shortDate: 'd.M.yyyy' })
+for (const bad of ['', 'nonsense', '[1]', '"x"', 'null']) assert.equal(patternsFromEnv({ SHIRO_DATE_PATTERNS: bad }), null, bad)
 assert.equal(patternsFromEnv({}), null)
 
 /** A stand-in for ipcMain and for the window's asking. */
@@ -77,7 +77,7 @@ function served (options) {
 // A look's stand-in wins over the registry, on any system, and nothing is run.
 {
   let ran = 0
-  const ask = served({ platform: 'win32', env: { SHIRU_DATE_PATTERNS: '{"shortDate":"d.M.yyyy","shortTime":"h:mm tt"}' }, run: () => { ran++ }, runSync: () => { ran++; return '' } })
+  const ask = served({ platform: 'win32', env: { SHIRO_DATE_PATTERNS: '{"shortDate":"d.M.yyyy","shortTime":"h:mm tt"}' }, run: () => { ran++ }, runSync: () => { ran++; return '' } })
   assert.deepEqual(ask(), { shortDate: 'd.M.yyyy', shortTime: 'h:mm tt' })
   assert.equal(ran, 0)
 }

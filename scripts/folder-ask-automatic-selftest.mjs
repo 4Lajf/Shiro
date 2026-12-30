@@ -6,7 +6,7 @@
 // - an install that already downloads: it goes on, and the viewer is asked all the same;
 // - a folder chosen, the question answered, or AutoGrab's own folder set: nothing is asked;
 // - a question closed without an answer is not raised again in this run.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/folder-ask-automatic-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/folder-ask-automatic-selftest.mjs
 import assert from 'node:assert/strict'
 import { torrent, folder, sent, settle, MAGNET, search, setSettings, page, watchdog } from './stage-stand.mjs'
 

@@ -2,7 +2,7 @@
  * End-to-end selftest for:
  *  1. Offline library access without AniList/MAL sign-in (LibraryPage + loadLibraryLists + metadata fallback)
  *  2. Zero app-settings sync guarantee (settings are stripped and never overwritten across devices)
- *  3. Automatic LAN Library Sync (`SHIRU-LIBSYNC-V1`) across multiple live peers:
+ *  3. Automatic LAN Library Sync (`SHIRO-LIBSYNC-V1`) across multiple live peers:
  *     - Instant UDP multicast/broadcast delta for library entries (episodes, status, score, notes, meta)
  *     - Instant UDP broadcast for per-episode playback progress (minutes/seconds) & resets
  *     - Automatic HTTP snapshot convergence when a new peer joins the network later
@@ -11,7 +11,7 @@
  *  4. "My calendar" watch schedules (`watchCalendar`): validation, limits, tombstones, register merges, compact deltas,
  *     and live delivery between peers
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/lan-library-sync-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/lan-library-sync-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

@@ -1,7 +1,7 @@
 // Home's list rows (sections.js, upstream's lines) never read a list off an answer that has neither data nor an error: such an
 // answer reaches them as an error in the app's own words, and the card shows that line as written (audit 2026-11-11, item 4).
 // The rows are the real ones of sections.js, asking the real providers/helper.js `userLists` of a stand-in list site.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/user-list-answer-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/user-list-answer-selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { register } from 'node:module'

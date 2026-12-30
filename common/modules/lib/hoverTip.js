@@ -117,7 +117,7 @@ function isPhoneViewport () {
 /** Puts a touch popout above the anchor/finger so the hand never obstructs it. */
 function placeForTouch (tip, anchorEl, touchPoint = null) {
   if (!tip) return
-  tip.classList.add('shiru-hover-tip-touch')
+  tip.classList.add('shiro-hover-tip-touch')
   const box = tip.getBoundingClientRect()
   const anchorRect = anchorEl?.getBoundingClientRect ? anchorEl.getBoundingClientRect() : null
   const view = { width: window.innerWidth, height: window.innerHeight }
@@ -137,7 +137,7 @@ export function showTouchTip (anchorEl, text, { touchX = null, touchY = null, du
   hideTouchTip()
   hideHoverTips()
   const tip = document.createElement('div')
-  tip.className = 'shiru-hover-tip shiru-hover-tip-touch'
+  tip.className = 'shiro-hover-tip shiro-hover-tip-touch'
   tip.setAttribute('role', 'tooltip')
   tip.textContent = words
   document.body.appendChild(tip)
@@ -248,7 +248,7 @@ function focusedByKeys (target) {
  * One popover at a time (owner 2026-11-09: "Do not trigger popover when another popover exists like hovering over the error
  * icon"). A popover is an open menu, a hover card (`role="tooltip"` other than these tips) or anything marked `data-popover`.
  */
-const POPOVER = '[role="menu"], [role="tooltip"]:not(.shiru-hover-tip), [data-popover]'
+const POPOVER = '[role="menu"], [role="tooltip"]:not(.shiro-hover-tip), [data-popover]'
 
 /** Whether a popover other than these tips is on screen. */
 export function popoverOpen () {
@@ -262,7 +262,7 @@ function overPopover (target) {
 
 /** Removes every tip on screen, for a popover that is opening. */
 export function hideHoverTips () {
-  for (const tip of document.querySelectorAll('.shiru-hover-tip')) tip.remove()
+  for (const tip of document.querySelectorAll('.shiro-hover-tip')) tip.remove()
 }
 
 export function hoverTip (node, param) {
@@ -339,9 +339,9 @@ export function hoverTip (node, param) {
   function show (x, y) {
     if (!hasContent() || tip || popoverOpen()) return
     // A title tip drawn by `installTitleTips` gives way to this one.
-    for (const other of document.querySelectorAll('.shiru-hover-tip[data-shiru-global-tip]')) other.remove()
+    for (const other of document.querySelectorAll('.shiro-hover-tip[data-shiro-global-tip]')) other.remove()
     tip = document.createElement('div')
-    tip.className = 'shiru-hover-tip'
+    tip.className = 'shiro-hover-tip'
     tip.setAttribute('role', 'tooltip')
     fillTip(tip)
     document.body.appendChild(tip)
@@ -382,7 +382,7 @@ export function hoverTip (node, param) {
       if (!node.isConnected || !node.contains(document.activeElement)) return
       const anchor = onTV() ? (node.closest?.('.small-card-ct, .episode-card, .full-card-ct') ?? node) : node
       const rect = anchor.getBoundingClientRect()
-      const preferTop = onTV() && node.dataset?.shiruTipPlace === 'top'
+      const preferTop = onTV() && node.dataset?.shiroTipPlace === 'top'
       showFor(rect.left - GAP, rect.bottom, { touch: false })
       placeForFocus(tip, rect, GAP, preferTop)
     }
@@ -505,9 +505,9 @@ export function hoverTip (node, param) {
 }
 
 /** Marks a tip drawn by `installTitleTips`, so a `hoverTip` action's own tip can replace it. */
-const GLOBAL_TIP = 'data-shiru-global-tip'
+const GLOBAL_TIP = 'data-shiro-global-tip'
 /** Where a `title` goes once the native tooltip is taken away from it. */
-export const TITLE_STASH = 'data-shiru-tip'
+export const TITLE_STASH = 'data-shiro-tip'
 /** Marks a tip that only reveals truncated text: suppressed when the element's text already fits on screen. */
 export const OVERFLOW_TIP = 'data-tip-overflow'
 /** Cut texts that move right now (cutText.js): their scroll size says nothing about being cut. */
@@ -581,7 +581,7 @@ export function findTipOwner (target, { textOf, checkOverflow = isOverflowing } 
 
 /**
  * Strip a native `title` attribute (or `<svg><title>`) from an element so Chromium never renders an OS tooltip.
- * Moves tooltip text into `data-shiru-tip` for Shiru's in-app tooltip (or `aria-label` on `<iframe>` so embedded
+ * Moves tooltip text into `data-shiro-tip` for Shiro's in-app tooltip (or `aria-label` on `<iframe>` so embedded
  * frames do not pop a hover box over video content). Never touches `<head><title>`.
  * @param {any} el
  * @param {{ justStripped?: WeakSet<object> | null, onFocusStop?: ((el: any) => void) | null, fromAttributeMutation?: boolean }} [opts]
@@ -668,7 +668,7 @@ export function absorbTitlesInTree (root, opts = {}) {
  * tooltips from every point of the app").
  *
  * One delegated listener + MutationObserver for the whole document rather than an action on each element: every `title`
- * attribute (and `<svg><title>`) is stripped eagerly into `data-shiru-tip` on initial mount, subtree insertion, and
+ * attribute (and `<svg><title>`) is stripped eagerly into `data-shiro-tip` on initial mount, subtree insertion, and
  * reactive updates so Chromium never sees a live `title` attribute even when a click mutates `title` or opens a modal
  * underneath a stationary cursor. A `hoverTip` action's tip wins over this one.
  * @returns {() => void} uninstall
@@ -708,11 +708,11 @@ export function installTitleTips () {
     timer = null
     if (!owner || !owner.isConnected) return
     // An element's own hoverTip is up: it says more than a title does. Another popover is up: one at a time.
-    if (document.querySelector(`.shiru-hover-tip:not([${GLOBAL_TIP}])`) || popoverOpen()) return
+    if (document.querySelector(`.shiro-hover-tip:not([${GLOBAL_TIP}])`) || popoverOpen()) return
     const text = owner.getAttribute(TITLE_STASH)
     if (!text) return
     tip = document.createElement('div')
-    tip.className = 'shiru-hover-tip'
+    tip.className = 'shiro-hover-tip'
     tip.setAttribute('role', 'tooltip')
     tip.setAttribute(GLOBAL_TIP, '')
     // On a TV a key letter at the end is left out (review of 4 Dec).

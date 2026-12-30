@@ -1,7 +1,7 @@
 // Who started a download reaches the engine: the real common/modules/torrent.js stage() tells it when the app started the
 // download by itself (AutoGrab), and says nothing of the kind for one the viewer started. The engine needs that to lift a
 // viewer's dropped file only for a request by hand (scripts/download-engine-selftest.mjs "dropped-file-comes-back-by-hand").
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/stage-asked-by-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/stage-asked-by-selftest.mjs
 import assert from 'node:assert/strict'
 import { torrent, sent, settle, MAGNET, search, setSettings, watchdog } from './stage-stand.mjs'
 

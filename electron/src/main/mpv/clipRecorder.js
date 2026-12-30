@@ -219,7 +219,7 @@ export async function exportAnimeClip (opts = {}) {
   let tempSubDir = ''
   let externalSubPath = ''
   if (includeSubs && typeof opts.subtitleContent === 'string' && opts.subtitleContent.trim()) {
-    tempSubDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'shiru-clip-sub-'))
+    tempSubDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'shiro-clip-sub-'))
     const rawExt = path.extname(String(opts.subtitleName || 'sub.ass')).toLowerCase()
     const subExt = ['.ass', '.ssa', '.srt', '.vtt'].includes(rawExt) ? rawExt : '.ass'
     externalSubPath = path.join(tempSubDir, `sub${subExt}`)

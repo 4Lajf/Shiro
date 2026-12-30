@@ -463,7 +463,7 @@ window.common = {
   pickFile: async (title) => '', // Currently not used for Capacitor...
   pickFolder: async (title) => ipcWire.invoke('common:pickFolder'),
   linkAccount: async (uri) => {
-    // On Android TV, OAuth is only performed via Shiru PC pairing (never open an external browser).
+    // On Android TV, OAuth is only performed via Shiro PC pairing (never open an external browser).
     if (SUPPORTS.isTV) return null
     const raw = String(uri || '').trim()
     try {
@@ -648,9 +648,9 @@ window.android = {
     }
   },
   // "My calendar" session reminders (common/modules/seasonal/watchCalendar.js): the ones handed over before are taken back, then
-  // the next ones are scheduled with Android, so they show with Shiru closed. Each session keeps one id across reschedules.
+  // the next ones are scheduled with Android, so they show with Shiro closed. Each session keeps one id across reschedules.
   scheduleCalendarReminders: async (items = []) => {
-    const IDS_KEY = 'shiru-calendar-reminder-ids'
+    const IDS_KEY = 'shiro-calendar-reminder-ids'
     const idOf = (item) => {
       const text = `${item?.planId}:${item?.exKey}`
       let hash = 2166136261

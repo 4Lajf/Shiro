@@ -8,7 +8,7 @@
 
 import { shortDeviceLabel } from './remoteServer/protocol.js'
 
-export const MODAL_SOURCES_STORAGE_KEY = 'shiru.modalSelectedSources'
+export const MODAL_SOURCES_STORAGE_KEY = 'shiro.modalSelectedSources'
 
 /**
  * Extract a clean display host (no credentials, query, or path) from an HTTP(S) URL.
@@ -45,7 +45,7 @@ export function compactSourceLabel (label, maxLen = 18) {
  *
  * @param {{
  *   remote?: { enabled?: boolean, label?: string, url?: string, hasEpisode?: boolean, status?: string } | null,
- *   shiru?: { enabled?: boolean, url?: string, label?: string } | null,
+ *   shiro?: { enabled?: boolean, url?: string, label?: string } | null,
  *   extensions?: Array<{ key: string, name?: string, enabled?: boolean, isLocalIndex?: boolean, localIndexUrl?: string }> | null
  * }} input
  * @returns {Array<{
@@ -58,7 +58,7 @@ export function compactSourceLabel (label, maxLen = 18) {
  *   status?: string
  * }>}
  */
-export function buildModalServerOptions ({ remote = null, shiru = null, extensions = [] } = {}) {
+export function buildModalServerOptions ({ remote = null, shiro = null, extensions = [] } = {}) {
   const out = []
 
   if (remote?.enabled) {
@@ -79,11 +79,11 @@ export function buildModalServerOptions ({ remote = null, shiru = null, extensio
     })
   }
 
-  if (shiru?.enabled) {
-    const host = hostLabelFromUrl(shiru.url)
-    const label = String(shiru.label || '').trim() || (host ? `Shiro (${host})` : 'Shiro Index')
+  if (shiro?.enabled) {
+    const host = hostLabelFromUrl(shiro.url)
+    const label = String(shiro.label || '').trim() || (host ? `Shiro (${host})` : 'Shiro Index')
     out.push({
-      id: 'shiru',
+      id: 'shiro',
       kind: 'index',
       label,
       detail: host || 'Release index'

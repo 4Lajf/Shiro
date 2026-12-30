@@ -767,7 +767,7 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
   background: var(--tip-divider);
 }
 
-/* Replace Chromium's native blue search clear button and number spinners with Shiru's monochrome styling. */
+/* Replace Chromium's native blue search clear button and number spinners with Shiro's monochrome styling. */
 input[type='search']::-webkit-search-cancel-button {
   -webkit-appearance: none;
   appearance: none;
@@ -818,17 +818,17 @@ input[type='number']::-webkit-outer-spin-button {
   cursor: auto;
   user-select: none;
   transform-origin: top left;
-  animation: shiru-menu-in .14s cubic-bezier(.2, .8, .2, 1);
+  animation: shiro-menu-in .14s cubic-bezier(.2, .8, .2, 1);
 }
 .menu-panel[data-side='top'] {
   transform-origin: bottom left;
-  animation-name: shiru-menu-in-up;
+  animation-name: shiro-menu-in-up;
 }
-@keyframes shiru-menu-in {
+@keyframes shiro-menu-in {
   from { opacity: 0; transform: translateY(-.4rem) scale(.98); }
   to { opacity: 1; transform: none; }
 }
-@keyframes shiru-menu-in-up {
+@keyframes shiro-menu-in-up {
   from { opacity: 0; transform: translateY(.4rem) scale(.98); }
   to { opacity: 1; transform: none; }
 }

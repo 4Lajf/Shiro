@@ -8,7 +8,7 @@
  * Windows while the app runs shows at the app's next start. Not Windows, or the read failed: nothing, and the window goes by
  * the language and region as before. A value that did not come through as text (letters this read cannot carry) is left out.
  *
- * SHIRU_DATE_PATTERNS, a JSON object `{ shortDate, longDate, shortTime, am, pm }`, stands in for the registry: for a look that
+ * SHIRO_DATE_PATTERNS, a JSON object `{ shortDate, longDate, shortTime, am, pm }`, stands in for the registry: for a look that
  * has to see other patterns without changing anybody's Windows settings.
  */
 import { execFile, execFileSync } from 'node:child_process'
@@ -29,7 +29,7 @@ export function patternsFromOutput (out) {
 /** The stand-in from the environment, or null. @param {Record<string, string | undefined>} env */
 export function patternsFromEnv (env) {
   try {
-    const value = JSON.parse(env.SHIRU_DATE_PATTERNS || 'null')
+    const value = JSON.parse(env.SHIRO_DATE_PATTERNS || 'null')
     return value && typeof value === 'object' && !Array.isArray(value) ? value : null
   } catch (_) {
     return null

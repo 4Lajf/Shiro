@@ -7,11 +7,11 @@
  * `onMount`, beside `initLibrary()` / `initLanLibrarySync()`).
  *
  * Storage:
- * - `shiru-watch-calendar-v1`: `{ version: 1, plans, deleted }` (synced over LAN)
- * - `shiru-watch-calendar-seen-progress`: last list progress seen per account and schedule (this device only)
- * - `shiru-watch-calendar-seen-ratios`: furthest playback share seen per show and episode (this device only)
- * - `shiru-watch-calendar-zero-offsets`: whether a show numbers from Episode 0 (this device only)
- * - `shiru-watch-calendar-reminded-v1`: session reminders already shown on this PC (this device only)
+ * - `shiro-watch-calendar-v1`: `{ version: 1, plans, deleted }` (synced over LAN)
+ * - `shiro-watch-calendar-seen-progress`: last list progress seen per account and schedule (this device only)
+ * - `shiro-watch-calendar-seen-ratios`: furthest playback share seen per show and episode (this device only)
+ * - `shiro-watch-calendar-zero-offsets`: whether a show numbers from Episode 0 (this device only)
+ * - `shiro-watch-calendar-reminded-v1`: session reminders already shown on this PC (this device only)
  */
 import { toast } from 'svelte-sonner'
 import { cache, mediaCache } from '@/modules/cache.js'
@@ -76,10 +76,10 @@ import {
   MAX_EPISODES_PER_SESSION
 } from './watchCalendarCore.js'
 
-export const CALENDAR_KEY = 'shiru-watch-calendar-v1'
-export const SEEN_PROGRESS_KEY = 'shiru-watch-calendar-seen-progress'
-export const SEEN_RATIOS_KEY = 'shiru-watch-calendar-seen-ratios'
-export const ZERO_OFFSETS_KEY = 'shiru-watch-calendar-zero-offsets'
+export const CALENDAR_KEY = 'shiro-watch-calendar-v1'
+export const SEEN_PROGRESS_KEY = 'shiro-watch-calendar-seen-progress'
+export const SEEN_RATIOS_KEY = 'shiro-watch-calendar-seen-ratios'
+export const ZERO_OFFSETS_KEY = 'shiro-watch-calendar-zero-offsets'
 const ZERO_OFFSET_TTL_MS = 30 * 86_400_000
 const HYDRATE_RETRY_MS = 30 * 60_000
 const HYDRATE_BATCH = 50
@@ -1613,7 +1613,7 @@ calendarSyncBridge.bind({
 // Session reminders
 // ---------------------------------------------------------------------------------------------------------------------
 
-export const REMINDED_KEY = 'shiru-watch-calendar-reminded-v1'
+export const REMINDED_KEY = 'shiro-watch-calendar-reminded-v1'
 const REMINDED_TTL_MS = 14 * DAY_MS
 const DESKTOP_CHECK_MS = 30_000
 const ANDROID_RESCHEDULE_DEBOUNCE_MS = 1_500

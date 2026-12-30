@@ -1,8 +1,8 @@
 // Places a release must not write to inside the download folder (client/lib/writePlaces.js; security audit 2026-11-12, third
 // re-attack): the app's own cache folder, and on Windows anything that already exists there reached by its short name
-// ("SHIRU-~1" opens "shiru-cache"). Judged on disk, so this test writes into a temp download folder with the real libraries
+// ("SHIRO-~1" opens "shiro-cache"). Judged on disk, so this test writes into a temp download folder with the real libraries
 // (parse-torrent builds the paths, the app's store writes) and looks at what is there afterwards. Text bytes only.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/write-places-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/write-places-selftest.mjs
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, rmdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -17,10 +17,10 @@ import Cache from '../client/lib/torrentcache.js'
 let passed = 0
 const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
 const WINDOWS = process.platform === 'win32'
-/** File systems that take "Shiru-Cache" for "shiru-cache". */
+/** File systems that take "Shiro-Cache" for "shiro-cache". */
 const FOLDS_CASE = WINDOWS || process.platform === 'darwin'
 
-const root = mkdtempSync(path.join(tmpdir(), 'shiru-write-places-'))
+const root = mkdtempSync(path.join(tmpdir(), 'shiro-write-places-'))
 const downloads = path.join(root, 'downloads')
 const elsewhere = path.join(root, 'elsewhere')
 const cache = path.join(downloads, CACHE_FOLDER_NAME)
@@ -86,7 +86,7 @@ try {
   })
 
   await ok('a release named like the app\'s cache folder writes nothing there, however the name is spelled', async () => {
-    const spellings = [CACHE_FOLDER_NAME, ...(FOLDS_CASE ? ['Shiru-Cache', 'SHIRU-CACHE'] : []), ...(cacheShort ? [cacheShort, cacheShort.toLowerCase()] : [])]
+    const spellings = [CACHE_FOLDER_NAME, ...(FOLDS_CASE ? ['Shiro-Cache', 'SHIRO-CACHE'] : []), ...(cacheShort ? [cacheShort, cacheShort.toLowerCase()] : [])]
     for (const top of spellings) {
       const files = await release(top, [[RECORD], ['b'.repeat(40)], ['deep', 'c'.repeat(40)]])
       assert.deepEqual(await write(UnsafeFileGuardStore, files), [0, 1, 2], `${top}: every file refused`)
@@ -136,7 +136,7 @@ try {
   }
 
   await ok('a release written under a PARENT of the download folder (AutoGrab\'s own folder) is kept out of the cache the engine made', async () => {
-    // AutoGrab's folder is `root`, the download folder from Settings is `root/downloads`: the cache is "downloads/shiru-cache" from there.
+    // AutoGrab's folder is `root`, the download folder from Settings is `root/downloads`: the cache is "downloads/shiro-cache" from there.
     const top = path.basename(downloads)
     const files = await release(top, [[CACHE_FOLDER_NAME, RECORD], [CACHE_FOLDER_NAME, 'planted'], ['Show - 01.mkv']])
     const paths = files.map((file) => path.join(root, file.path))
@@ -152,7 +152,7 @@ try {
     assert.ok(existsSync(path.join(downloads, 'Show - 01.mkv')))
     // By another spelling of the way there too (letter case; on Windows the short name of the download folder or of the cache).
     const downloadsShort = shortNameOf(root, top)
-    for (const [first, second] of [...(FOLDS_CASE ? [[top.toUpperCase(), 'SHIRU-CACHE']] : []), ...(downloadsShort ? [[downloadsShort, CACHE_FOLDER_NAME]] : []), ...(cacheShort ? [[top, cacheShort]] : [])]) {
+    for (const [first, second] of [...(FOLDS_CASE ? [[top.toUpperCase(), 'SHIRO-CACHE']] : []), ...(downloadsShort ? [[downloadsShort, CACHE_FOLDER_NAME]] : []), ...(cacheShort ? [[top, cacheShort]] : [])]) {
       assert.deepEqual(await write(UnsafeFileGuardStore, await release(first, [[second, RECORD], [second, 'planted']]), root), [0, 1], `${first}/${second}`)
       assert.deepEqual(before().cache, untouched.cache, `${first}/${second}`)
     }
@@ -264,7 +264,7 @@ try {
   // Links first, each by itself and never followed; then the test's own folder.
   for (const link of links) { try { rmdirSync(link) } catch (_) {} }
   const leftLinks = existsSync(downloads) ? readdirSync(downloads, { withFileTypes: true }).filter((entry) => entry.isSymbolicLink()) : []
-  if (!leftLinks.length && path.dirname(root) === path.resolve(tmpdir()) && path.basename(root).startsWith('shiru-write-places-')) rmSync(root, { recursive: true, force: true })
+  if (!leftLinks.length && path.dirname(root) === path.resolve(tmpdir()) && path.basename(root).startsWith('shiro-write-places-')) rmSync(root, { recursive: true, force: true })
   else if (leftLinks.length) console.error(`left in place (a link is still inside): ${root}`)
 }
 process.exit(0)

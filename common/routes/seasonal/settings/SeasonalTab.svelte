@@ -20,7 +20,7 @@
   import { settings as settingsStore } from '@/modules/settings.js'
   import { DEFAULT_SEASONAL } from '@/modules/seasonal/defaults.js'
   import { COMMON } from '@/modules/bridge.js'
-  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
+  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiro.js'
   import { SUPPORTS } from '@/modules/support.js'
 
   /** @type {typeof import('@/modules/util.js').defaults & { seasonal?: import('@/modules/seasonal/types.js').SeasonalSettings }} */

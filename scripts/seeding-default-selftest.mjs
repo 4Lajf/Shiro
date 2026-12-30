@@ -2,7 +2,7 @@
 // of 10 Nov). The app's real defaults (common/modules/util.js) are read here once as on a PC and once as on Android: 10 on
 // both, with finished downloads kept (so the limit deletes nothing). An install that already exists keeps the limit it has
 // stored; only a stored "no limit" is moved to 10, once (settingsMoves.js).
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/seeding-default-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/seeding-default-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 import { applySettingsMoves, SETTINGS_MOVES_KEY } from '../common/modules/settingsMoves.js'

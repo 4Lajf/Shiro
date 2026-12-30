@@ -179,7 +179,7 @@ const stubPort = await freePort()
 const stub = spawn(process.execPath, [join(root, 'scripts/rank-stub-server.mjs'), '--port', String(stubPort)], { stdio: 'ignore' })
 children.push(stub)
 const debugPort = await freePort()
-profileDir = mkdtempSync(join(tmpdir(), 'shiru-smoke-'))
+profileDir = mkdtempSync(join(tmpdir(), 'shiro-smoke-'))
 const downloads = join(profileDir, 'downloads')
 mkdirSync(downloads)
 const smokeEnv = { ...process.env, NODE_ENV: 'production', NODE_PATH: [join(pkgRoot, 'electron/node_modules'), join(pkgRoot, 'node_modules')].join(process.platform === 'win32' ? ';' : ':') }
@@ -645,7 +645,7 @@ try {
     const done = (tx) => new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = () => reject(tx.error) })
     const now = Date.now()
     const shows = ${JSON.stringify(fixture)}
-    const shared = await req(indexedDB.open('shiru-shared'))
+    const shared = await req(indexedDB.open('shiro-shared'))
     const stx = shared.transaction(['medias'], 'readwrite')
     for (const m of Object.values(shows)) stx.objectStore('medias').put({ key: String(m.id), value: { ...m, cachedAt: now, expiry: now + 365 * 864e5 } })
     await done(stx); shared.close()

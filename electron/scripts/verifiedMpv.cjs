@@ -1,4 +1,4 @@
-// Pinned, SHA-256 verified libmpv runtime fetcher for Shiru Desktop.
+// Pinned, SHA-256 verified libmpv runtime fetcher for Shiro Desktop.
 // Never trusts an unpinned archive; extracts libmpv-2.dll into resources/mpv/<platform>-<arch>/ for both dev and packaging.
 const { createHash } = require('node:crypto')
 const { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, copyFileSync } = require('node:fs')
@@ -83,7 +83,7 @@ async function ensureVerifiedMpv ({ platformName, arch, cacheDir, outDir, pins =
   }
 
   if (!archiveVerified) {
-    const res = await fetchImpl(entry.url, { headers: { 'user-agent': 'shiru-build' } })
+    const res = await fetchImpl(entry.url, { headers: { 'user-agent': 'shiro-build' } })
     if (!res.ok || !res.body) throw new Error(`${entry.url} answered ${res.status}`)
     const part = `${archiveFile}.part`
     await pipeline(Readable.fromWeb(res.body), createWriteStream(part))
@@ -109,7 +109,7 @@ const ARCH = ['ia32', 'x64', 'armv7l', 'arm64', 'universal']
 async function beforePack (context) {
   const arch = typeof context.arch === 'number' ? ARCH[context.arch] : String(context.arch)
   const projectDir = context.packager.projectDir
-  const cacheDir = path.join(projectDir, 'node_modules', '.cache', 'shiru-mpv')
+  const cacheDir = path.join(projectDir, 'node_modules', '.cache', 'shiro-mpv')
   const outDir = path.join(projectDir, 'resources', 'mpv')
   for (const one of arch === 'universal' ? ['x64', 'arm64'] : [arch]) {
     await ensureVerifiedMpv({ platformName: context.electronPlatformName, arch: one, cacheDir, outDir })
@@ -118,7 +118,7 @@ async function beforePack (context) {
 
 if (require.main === module) {
   const projectDir = path.resolve(__dirname, '..')
-  const cacheDir = path.join(projectDir, 'node_modules', '.cache', 'shiru-mpv')
+  const cacheDir = path.join(projectDir, 'node_modules', '.cache', 'shiro-mpv')
   const outDir = path.join(projectDir, 'resources', 'mpv')
   ensureVerifiedMpv({ platformName: process.platform, arch: process.arch, cacheDir, outDir })
     .then((res) => {

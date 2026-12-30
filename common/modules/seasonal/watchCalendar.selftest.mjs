@@ -23,7 +23,7 @@ const TZ = 'Europe/Warsaw'
 
 if (!STAGE) {
   const self = fileURLToPath(import.meta.url)
-  const hooks = pathToFileURL(join(root, 'scripts', 'shiru-node-hooks.mjs')).href
+  const hooks = pathToFileURL(join(root, 'scripts', 'shiro-node-hooks.mjs')).href
   const runs = [
     { stage: 'core', args: [self] },
     { stage: 'shell', args: ['--import', hooks, self] }
@@ -737,7 +737,7 @@ export async function resolve (specifier, context, next) {
   const C = await import('./watchCalendarCore.js')
   const { at, basePlan } = fixtures(C)
   const seeded = basePlan({ id: 'local:555', mediaId: 555 })
-  globalThis.localStorage.setItem('shiru-watch-calendar-v1', JSON.stringify({ version: 1, plans: { [seeded.id]: seeded }, deleted: {} }))
+  globalThis.localStorage.setItem('shiro-watch-calendar-v1', JSON.stringify({ version: 1, plans: { [seeded.id]: seeded }, deleted: {} }))
 
   const W = await import('./watchCalendar.js')
   const S = await import('./watchCalendarStore.js')
@@ -746,7 +746,7 @@ export async function resolve (specifier, context, next) {
   const { localList } = await import('@/modules/localList/index.js')
   const { anilistClient } = await import('@/modules/providers/anilist/anilist.js')
   const { status } = await import('@/modules/networking.js')
-  const read = () => JSON.parse(globalThis.localStorage.getItem('shiru-watch-calendar-v1'))
+  const read = () => JSON.parse(globalThis.localStorage.getItem('shiro-watch-calendar-v1'))
   const changes = []
   W.onWatchCalendarChange((e) => changes.push(e.source))
 
@@ -996,7 +996,7 @@ export async function resolve (specifier, context, next) {
     globalThis.__wc.getAniMappings = async () => ({})
     globalThis.__wc.hasZeroEpisode = async () => null
     assert.equal(await W.ensureZeroOffsetForMedia(media), 0)
-    assert.equal(JSON.parse(globalThis.localStorage.getItem('shiru-watch-calendar-zero-offsets') || '{}')['303'], undefined, 'no mappings: not saved')
+    assert.equal(JSON.parse(globalThis.localStorage.getItem('shiro-watch-calendar-zero-offsets') || '{}')['303'], undefined, 'no mappings: not saved')
     globalThis.__wc.hasZeroEpisode = async () => [{ title: 'Prologue' }]
     assert.equal(await W.ensureZeroOffsetForMedia(media), 1)
     assert.equal(W.getZeroOffsetForMedia(303), 1)

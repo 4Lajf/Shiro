@@ -175,7 +175,7 @@ await ok('the main process marks a lobby invite the viewer pasted in the app, an
   let got = take()
   assert.deepEqual(got, [[CODE, false]], 'a lobby link the system opened')
   assert.equal(asksFirst(got[0]), true, 'and the app asks before joining it')
-  electron.appEvents.get('second-instance')({}, ['shiru.exe', `shiro://w2g/${CODE}`])
+  electron.appEvents.get('second-instance')({}, ['shiro.exe', `shiro://w2g/${CODE}`])
   got = take()
   assert.deepEqual(got, [[CODE, false]], 'a second start with the link')
   assert.equal(asksFirst(got[0]), true)

@@ -15,7 +15,7 @@ const list = (title, count = 1, builtAt) => ({ builtAt, sections: { recommended:
 const hashesIn = (json) => JSON.parse(json || '{"sections":{"recommended":[]}}').sections.recommended.map((one) => one.hash)
 const titleOf = (entry) => JSON.parse(entry.json).sections.recommended[0]?.title
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-list-store-'))
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-list-store-'))
 let number = 0
 function make ({ snapshot = null, memoryMb = undefined } = {}) {
   // Some time ago: a list is never younger than its file, and that has the real time.

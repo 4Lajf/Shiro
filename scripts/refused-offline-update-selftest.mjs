@@ -3,7 +3,7 @@
 // The real queue (common/modules/providers/lib/mutationqueue.js) with a made-up store and a site that refuses: no account, no
 // request. Before: the queue took "the send did not throw" for "sent" and removed the change; episodes watched offline never
 // reached the list.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/refused-offline-update-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/refused-offline-update-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 import { aniListTook, malTook, malRefused, afterRefusal, droppedNotice, REFUSED_KEEP_MS } from '../common/modules/providers/lib/refusedUpdates.js'

@@ -4,8 +4,8 @@ import { cacheReady } from '@/modules/cache.js'
 
 if (typeof window !== 'undefined') {
   // Register lazy JASSUB and hls.js loaders only in the webOS/browser bundle so Electron & Android builds carry zero extra bloat.
-  window.__SHIRU_LOAD_JASSUB__ = () => import('jassub')
-  window.__SHIRU_LOAD_HLS__ = () => import('hls.js')
+  window.__SHIRO_LOAD_JASSUB__ = () => import('jassub')
+  window.__SHIRO_LOAD_HLS__ = () => import('hls.js')
 }
 
 function getChromeMajor () {

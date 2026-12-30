@@ -3,7 +3,7 @@
 // written on 2026-11-10 as 0ddde5e60 and never reached a branch). The stand-in is still never stored, and it is still what a
 // row shows when nothing real is stored for it.
 // The app's own stored-answer module (common/modules/cache.js) over an in-memory IndexedDB.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/outage-stored-rows-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/outage-stored-rows-selftest.mjs
 import assert from 'node:assert/strict'
 import 'fake-indexeddb/auto'
 

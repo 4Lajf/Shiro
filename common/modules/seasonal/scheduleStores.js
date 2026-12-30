@@ -10,7 +10,7 @@ const debug = Debug('ui:seasonal:schedule')
 /** @typedef {'show' | 'hide' | 'all'} ScheduleListMode */
 /** @typedef {'airing' | 'calendar'} ScheduleView */
 
-const VIEW_KEY = 'shiru-schedule-view'
+const VIEW_KEY = 'shiro-schedule-view'
 
 function readStoredView () {
   try {

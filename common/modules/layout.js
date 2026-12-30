@@ -26,7 +26,7 @@ function matchesMobileViewport () {
 
 /**
  * True whenever the UI should render the mobile/phone presentation:
- * - Always true on real Android phones and `SHIRU_EMULATE=mobile` (`SUPPORTS.isPhone`).
+ * - Always true on real Android phones and `SHIRO_EMULATE=mobile` (`SUPPORTS.isPhone`).
  * - Always false on Android TV (`SUPPORTS.isTV` / `:root.tv`).
  * - True on Desktop/WebView whenever the viewport enters mobile width (`<= 768px`),
  *   so resizing into a mobile viewport renders the exact same UI as launching on mobile.

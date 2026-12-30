@@ -17,7 +17,7 @@ export const BUNDLED_SUBTITLE_FONTS = Object.freeze([
     id: 'roboto',
     label: 'Roboto',
     mpvFont: 'Roboto Medium',
-    cssFamily: 'ShiruSub-Roboto',
+    cssFamily: 'ShiroSub-Roboto',
     regularFile: 'Roboto-Medium.ttf',
     italicFile: 'Roboto-MediumItalic.ttf'
   }),
@@ -25,7 +25,7 @@ export const BUNDLED_SUBTITLE_FONTS = Object.freeze([
     id: 'gabarito',
     label: 'Gabarito',
     mpvFont: 'Gabarito Medium',
-    cssFamily: 'ShiruSub-Gabarito',
+    cssFamily: 'ShiroSub-Gabarito',
     regularFile: 'Gabarito-Medium.ttf',
     italicFile: null
   }),
@@ -33,7 +33,7 @@ export const BUNDLED_SUBTITLE_FONTS = Object.freeze([
     id: 'plus-jakarta-sans',
     label: 'Plus Jakarta Sans',
     mpvFont: 'Plus Jakarta Sans SemiBold',
-    cssFamily: 'ShiruSub-PlusJakartaSans',
+    cssFamily: 'ShiroSub-PlusJakartaSans',
     regularFile: 'PlusJakartaSans-SemiBold.ttf',
     italicFile: 'PlusJakartaSans-SemiBoldItalic.ttf'
   }),
@@ -41,7 +41,7 @@ export const BUNDLED_SUBTITLE_FONTS = Object.freeze([
     id: 'open-sans',
     label: 'Open Sans',
     mpvFont: 'Open Sans SemiBold',
-    cssFamily: 'ShiruSub-OpenSans',
+    cssFamily: 'ShiroSub-OpenSans',
     regularFile: 'OpenSans-SemiBold.ttf',
     italicFile: 'OpenSans-SemiBoldItalic.ttf'
   }),
@@ -49,7 +49,7 @@ export const BUNDLED_SUBTITLE_FONTS = Object.freeze([
     id: 'fira-sans',
     label: 'Fira Sans',
     mpvFont: 'Fira Sans Medium',
-    cssFamily: 'ShiruSub-FiraSans',
+    cssFamily: 'ShiroSub-FiraSans',
     regularFile: 'FiraSans-Medium.ttf',
     italicFile: 'FiraSans-MediumItalic.ttf'
   }),
@@ -57,7 +57,7 @@ export const BUNDLED_SUBTITLE_FONTS = Object.freeze([
     id: 'nunito',
     label: 'Nunito',
     mpvFont: 'Nunito SemiBold',
-    cssFamily: 'ShiruSub-Nunito',
+    cssFamily: 'ShiroSub-Nunito',
     regularFile: 'Nunito-SemiBold.ttf',
     italicFile: 'Nunito-SemiBoldItalic.ttf'
   }),
@@ -65,7 +65,7 @@ export const BUNDLED_SUBTITLE_FONTS = Object.freeze([
     id: 'atkinson-hyperlegible-next',
     label: 'Atkinson Hyperlegible Next',
     mpvFont: 'Atkinson Hyperlegible Next SemiBold',
-    cssFamily: 'ShiruSub-AtkinsonHyperlegibleNext',
+    cssFamily: 'ShiroSub-AtkinsonHyperlegibleNext',
     regularFile: 'AtkinsonHyperlegibleNext-SemiBold.ttf',
     italicFile: 'AtkinsonHyperlegibleNext-SemiBoldItalic.ttf'
   }),
@@ -73,7 +73,7 @@ export const BUNDLED_SUBTITLE_FONTS = Object.freeze([
     id: 'noto-sans',
     label: 'Noto Sans',
     mpvFont: 'Noto Sans SemiBold',
-    cssFamily: 'ShiruSub-NotoSans',
+    cssFamily: 'ShiroSub-NotoSans',
     regularFile: 'NotoSans-SemiBold.ttf',
     italicFile: 'NotoSans-SemiBoldItalic.ttf'
   })
@@ -179,7 +179,7 @@ export function resolvePreviewFontFamily ({ isAndroid = false, androidSubtitleFo
  */
 export function ensureBundledSubtitleFontStyles (doc = typeof document !== 'undefined' ? document : null) {
   if (!doc?.head) return
-  const styleId = 'shiru-bundled-subtitle-fonts'
+  const styleId = 'shiro-bundled-subtitle-fonts'
   if (doc.getElementById(styleId)) return
   const rules = []
   for (const font of BUNDLED_SUBTITLE_FONTS) {

@@ -500,7 +500,7 @@ export function openFocusedContextMenu () {
 }
 
 if (typeof window !== 'undefined') {
-  window.__shiruOpenContextMenu = openFocusedContextMenu
+  window.__shiroOpenContextMenu = openFocusedContextMenu
 }
 
 // hacky, but make sure keybinds system loads first so it can prevent this from running

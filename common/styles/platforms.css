@@ -250,7 +250,7 @@
   color: var(--tv-ink-focus) !important;
 }
 
-/* Relocated from shiru.css in Phase 2c now that .menu-panel base chrome lives in Layer 6 primitives.css */
+/* Relocated from shiro.css in Phase 2c now that .menu-panel base chrome lives in Layer 6 primitives.css */
 @media (pointer: coarse) {
   .menu-panel .menu-item {
     height: auto;
@@ -607,7 +607,7 @@
   box-shadow: 0 0 0 2px var(--hairline-focus), var(--toast-shadow) !important;
   outline: none !important;
 }
-:root.tv [data-shiru-tip-stop]:focus {
+:root.tv [data-shiro-tip-stop]:focus {
   background-color: var(--tv-fill-focus-fallback) !important;
   border-radius: var(--base-border-radius, 0.4rem);
   box-shadow: none !important;

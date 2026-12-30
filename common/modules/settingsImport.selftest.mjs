@@ -1,6 +1,6 @@
 // Loading a backup on another kind of device: who is said to need a key there. The module with a stand-in for the app around it.
 //
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/settingsImport.selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module common/modules/settingsImport.selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 import { makeBackup } from './settingsSecrets.js'

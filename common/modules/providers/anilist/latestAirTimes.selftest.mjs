@@ -1,4 +1,4 @@
-// node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/providers/anilist/latestAirTimes.selftest.mjs
+// node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module common/modules/providers/anilist/latestAirTimes.selftest.mjs
 // 7.14: a long-running show with no next date counts every aired episode, not only the 25 dates of AniList's first page.
 import assert from 'node:assert/strict'
 import { fillLatestAirTimes, withLatestAirTimes, latestAirTimesQuery, cutSchedules, mediasOf, SHOWS_PER_REQUEST } from './latestAirTimes.js'

@@ -26,7 +26,7 @@
       "y": -580,
       "width": 310,
       "height": 210,
-      "text": "### Go TURN (`turn-server/`)\n- Single-binary `shiru-turn` (RFC 5766)\n- Stateless HMAC-SHA1 shared with `watch-worker`\n- SSRF/LAN IP guard + 40 Mbps cap\n- Strict NAT / 5G CGNAT direct file relay"
+      "text": "### Go TURN (`turn-server/`)\n- Single-binary `shiro-turn` (RFC 5766)\n- Stateless HMAC-SHA1 shared with `watch-worker`\n- SSRF/LAN IP guard + 40 Mbps cap\n- Strict NAT / 5G CGNAT direct file relay"
     },
     {
       "id": "grp-endpoints",
@@ -45,7 +45,7 @@
       "y": -60,
       "width": 400,
       "height": 230,
-      "text": "### Android Phone\n- Full-screen `TvRemoteModal` + `Browse & Cast`\n- Save next 3 offline (`ShiruOffline/` + `.ass`)\n- Auto Tailscale failover when leaving Wi-Fi\n- Metered guard blocks cellular prefetch"
+      "text": "### Android Phone\n- Full-screen `TvRemoteModal` + `Browse & Cast`\n- Save next 3 offline (`ShiroOffline/` + `.ass`)\n- Auto Tailscale failover when leaving Wi-Fi\n- Metered guard blocks cellular prefetch"
     },
     {
       "id": "dev-tv",

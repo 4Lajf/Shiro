@@ -5,7 +5,7 @@
 // The app's real engine (client/core/webtorrent.js) and a release whose web seed is a server in this test: with web seeds
 // on, the engine asks that server within a moment of the release being added (shown first with the plain library); the
 // app's engine never does.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/web-seeds-off-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/web-seeds-off-selftest.mjs
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
@@ -24,7 +24,7 @@ let finished = false
 process.on('exit', () => { if (!finished) { console.error('web-seeds-off selftest: stopped before its end'); process.exitCode = 1 } })
 const timeout = setTimeout(() => { console.error('web-seeds-off selftest exceeded 2 minutes'); process.exit(1) }, 120_000)
 
-const root = mkdtempSync(path.join(tmpdir(), 'shiru-web-seeds-'))
+const root = mkdtempSync(path.join(tmpdir(), 'shiro-web-seeds-'))
 const asked = []
 const server = http.createServer((req, res) => { asked.push(req.url); res.statusCode = 404; res.end() })
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -75,6 +75,6 @@ try {
   worker.destroy()
   await Promise.race([gone, moment(10_000)])
   await new Promise((resolve) => server.close(resolve))
-  if (path.dirname(root) === path.resolve(tmpdir()) && path.basename(root).startsWith('shiru-web-seeds-')) rmSync(root, { recursive: true, force: true })
+  if (path.dirname(root) === path.resolve(tmpdir()) && path.basename(root).startsWith('shiro-web-seeds-')) rmSync(root, { recursive: true, force: true })
 }
 process.exit(process.exitCode || 0)

@@ -1,4 +1,4 @@
-# Shiru Watch Together — Production native C coturn config template
+# Shiro Watch Together — Production native C coturn config template
 # Replace __TURN_PUBLIC_IP__ (e.g. 13.140.153.84) and __TURN_SECRET__ (64-char hex matching watch-worker TURN_SECRET).
 # Ensure file permissions are 0600 owned by 65534:65534 (Alpine nobody:nogroup) when mounted into coturn/coturn:alpine.
 

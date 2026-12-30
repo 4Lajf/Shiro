@@ -54,7 +54,7 @@ ok('a token, key or password is hidden in whatever line shows it', () => {
     ['pairing code: 482913', '482913'],
     [`token in the open ${ACCESS} mid-line`, ACCESS],
     [`refresh token alone ${REFRESH}`, REFRESH],
-    ['remote token shiru-AbCdEf0123456789_xyz12345 leaked', 'shiru-AbCdEf0123456789_xyz12345'],
+    ['remote token shiro-AbCdEf0123456789_xyz12345 leaked', 'shiro-AbCdEf0123456789_xyz12345'],
     ['GET https://user:supersecret@tracker.example/rss?passkey=myPassKey999 failed', 'supersecret'],
     ['GET https://user:supersecret@tracker.example/rss?passkey=myPassKey999 failed', 'myPassKey999']
   ]
@@ -98,7 +98,7 @@ ok('a key as the name of a server, or as a short part of an address, is hidden, 
   for (const line of [(key) => `at https://server.example/${key}`, (key) => `https://server.example/${key}/rss: 404`, (key) => `https://server.example/${key}.`, (key) => `GET /${key} 404`]) assert.ok(shows(all, 10, line) <= 80 && shows(all, 16, line) <= 10, line('KEY'))
   for (const line of [
     'https://release-index.someone.workers.dev/health', 'https://store-012.wnam.tb-cdn.io/dld', 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx154587-qQTzQnEJJ3oB.jpg', 'getaddrinfo ENOTFOUND graphql.anilist.co',
-    'connect ECONNREFUSED 192.168.1.17:8789', 'https://a.example/api/getUserInfo', 'https://a.example/title/tt12345678', 'https://a.example/dr-stone-s3p2/episode-12', 'https://github.com/someone/shiru/commit/3cee3854', 'https://a.example/anime2026/Season2Part1'
+    'connect ECONNREFUSED 192.168.1.17:8789', 'https://a.example/api/getUserInfo', 'https://a.example/title/tt12345678', 'https://a.example/dr-stone-s3p2/episode-12', 'https://github.com/someone/shiro/commit/3cee3854', 'https://a.example/anime2026/Season2Part1'
   ]) assert.equal(hideTokens(line), line)
 })
 
@@ -330,7 +330,7 @@ ok('a key in the path of an address is hidden, ordinary addresses are not', () =
   assert.deepEqual(hideTokensInMessage({ data: [[{ name: 'password', value: 'PLAIN' }, { name: 'lang', value: 'pl' }]] }).data[0], [{ name: 'password', value: '(hidden)' }, { name: 'lang', value: 'pl' }])
   const bytes = new Uint8Array(3)
   assert.equal(hideTokensInMessage({ data: [bytes] }).data[0], bytes)
-  for (const line of ['{ password: undefined, apiKey: null, a: 1 }', 'token: none', 'keyboard: qwerty', 'gh:someone/shiru-anime-extensions-collection', 'token: received, 32 characters', 'missing token: 3 tries', 'https://a.example/SousouNoFrierenS02E05', encodeURIComponent('https://o.example#me@b.example')]) assert.equal(hideTokens(line), line)
+  for (const line of ['{ password: undefined, apiKey: null, a: 1 }', 'token: none', 'keyboard: qwerty', 'gh:someone/shiro-anime-extensions-collection', 'token: received, 32 characters', 'missing token: 3 tries', 'https://a.example/SousouNoFrierenS02E05', encodeURIComponent('https://o.example#me@b.example')]) assert.equal(hideTokens(line), line)
   // The saved log is one long text: a list that does not close takes its own entry with it, not the rest of the file.
   const saved = hideTokens('[2026-12-24 01:00:00] {"tokens":["PLAIN\n[2026-12-24 01:00:01] kept\n[2026-12-24 01:00:02] tokens: [it\'s PLAIN]\n[2026-12-24 01:00:03] missing token:\n[2026-12-24 01:00:04] kept')
   assert.ok(!saved.includes('PLAIN') && saved.match(/kept/g).length === 2 && saved.match(/\[2026/g).length === 5, saved)

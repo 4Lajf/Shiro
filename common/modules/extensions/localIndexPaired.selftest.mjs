@@ -1,7 +1,7 @@
 // A device paired to a Shiro PC that also has a private index server set: the PC coming and going, a reload of the extension and a restart
 // never cost it that server's address or its own index, and it asks its own index all along. The page's module with a stand-in for the bridge.
 //
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/extensions/localIndexPaired.selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module common/modules/extensions/localIndexPaired.selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 
@@ -20,7 +20,7 @@ const stubs = {
   '@/modules/networking.js': source(`${store} export const status = globalThis.__paired.network = make('online')`),
   '@/modules/cellularGuard.js': source('export const isMeteredCellularAsync = async () => !!globalThis.__paired.isMetered'),
   '@/modules/remoteServer/client.js': source(`${store} export const remoteHostIndexUrl = globalThis.__paired.pc = make('')`),
-  '@/modules/remoteServer/protocol.js': source('export const isShiruCompanionMode = () => true; export const remoteServerConfigured = () => true'),
+  '@/modules/remoteServer/protocol.js': source('export const isShiroCompanionMode = () => true; export const remoteServerConfigured = () => true'),
   comlink: source('export const proxy = (fn) => fn')
 }
 register(source(`const stubs = ${JSON.stringify(stubs)}; export async function resolve (name, context, next) { return stubs[name] ? { shortCircuit: true, url: stubs[name] } : next(name, context) }`))
@@ -32,7 +32,7 @@ let forced = null
 const status = () => ({ config: { ...config }, running: config.enabled, port: 8787, localUrl: OWN, seedReady: true, seedImporting: false })
 const extension = { id: 'ext', version: '1', settings: [{ key: 'indexUrl', type: 'text' }, { key: 'sourcesUrl', type: 'text', default: config.sourcesUrl }], setup: { localIndex: { indexSetting: 'indexUrl', sourcesSetting: 'sourcesUrl', defaultPort: 8787 } } }
 globalThis.__paired = {
-  start: { remoteServer: { url: 'http://192.168.1.5:8789', mode: 'shiru', useRemoteIndex: true }, extensionsNew: { ext: { enabled: true, setupDone: true, settings: { indexUrl: OWN } } } },
+  start: { remoteServer: { url: 'http://192.168.1.5:8789', mode: 'shiro', useRemoteIndex: true }, extensionsNew: { ext: { enabled: true, setupDone: true, settings: { indexUrl: OWN } } } },
   bridge: {
     supported: true,
     getStatus: async () => status(),

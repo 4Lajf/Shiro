@@ -3,7 +3,7 @@
 //     viewer stays, and a fresh install starts on the current defaults (a limit of 10: owner 2026-11-13);
 //   - an install that still holds "no limit" from the days it was the default starts with 10, once;
 //   - trackers that no longer exist are dropped from a saved tracker list.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/settings-load-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/settings-load-selftest.mjs
 import assert from 'node:assert/strict'
 import { loadSettings } from './settings-load.testkit.mjs'
 import { SETTINGS_MOVES_KEY } from '../common/modules/settingsMoves.js'

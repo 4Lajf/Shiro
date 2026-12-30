@@ -2,7 +2,7 @@
 // served row's own `nzbUrl` / `link`) and only the asked episode's files: the files the server proved for that post (the /rank pick,
 // else the served answer, as AutoGrab takes them), else that episode's files read off the post's names. AutoGrab's enqueue reads
 // the same link helper.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/nzbDelivery.selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/nzbDelivery.selftest.mjs
 import assert from 'node:assert/strict'
 import { nzbDownloadUrl, servedNzbSelection, handQueueNzbSelection, servedNzbSpan } from './nzbDelivery.js'
 import { nzbManifestFromXml, trimNzb, parseNzb, fileNameFromSubject } from './nzbManifest.js'
@@ -44,7 +44,7 @@ assert.equal(servedNzbSelection([]), null)
   const thisAnswer = answerOf({ indexer: 'animetosho', id: '777' }, ['[G] Show - 05.mkv', '[G] Show - 05.ass'])
   assert.deepEqual(handQueueNzbSelection({ item, episode: 5, search, pick: otherPick, answer: thisAnswer }), { files: ['[G] Show - 05.mkv', '[G] Show - 05.ass'], archive: false })
   // A torrent pick, a torrent answer: not this post's files.
-  const torrentPick = { btih: 'a'.repeat(40), via: 'shiru', kind: 'torrent', selectedFiles: [{ index: 0, path: 'x.mkv' }] }
+  const torrentPick = { btih: 'a'.repeat(40), via: 'shiro', kind: 'torrent', selectedFiles: [{ index: 0, path: 'x.mkv' }] }
   const torrentAnswer = { delivered: { hash: 'a'.repeat(40), via: 'torrent' }, selectedFiles: [{ index: 0, path: 'x.mkv' }] }
   assert.deepEqual(handQueueNzbSelection({ item, episode: 5, search, pick: torrentPick, answer: torrentAnswer }), { episodes: [5] })
   // Nothing proven for it: the asked episode by name, with the hand stage's hints.

@@ -486,7 +486,7 @@ function createFetchBridge(nativeFetch) {
       ? { method: init?.method || input.method, headers: init?.headers || input.headers, body: init?.body, signal: init?.signal || input.signal }
       : (init || {})
 
-    if (parsed.hostname === 'shiru-remote-index.localhost' || proxiedOrigins.has(parsed.origin)) {
+    if (parsed.hostname === 'shiro-remote-index.localhost' || proxiedOrigins.has(parsed.origin)) {
       return proxyFetch(urlStr, reqInit)
     }
 

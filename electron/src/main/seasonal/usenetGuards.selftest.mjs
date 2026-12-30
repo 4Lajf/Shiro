@@ -2,7 +2,7 @@
  * The built-in Usenet downloader against a hostile NZB (security audit 2026-11-11, second pass, row 27): a message id with a
  * line break is never sent to the provider, a file that comes to no name is refused, and a part that claims more than the post
  * holds is refused before anything is written there. A local fake server; no real provider.
- *   node --import ./scripts/shiru-node-hooks.mjs electron/src/main/seasonal/usenetGuards.selftest.mjs
+ *   node --import ./scripts/shiro-node-hooks.mjs electron/src/main/seasonal/usenetGuards.selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
@@ -14,7 +14,7 @@ import { makePost, startFakeServer, yencPart } from './nntpFake.testkit.mjs'
 
 let passed = 0
 const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
-const base = mkdtempSync(join(tmpdir(), 'shiru-usenet-guards-'))
+const base = mkdtempSync(join(tmpdir(), 'shiro-usenet-guards-'))
 /** Every file under a folder, with its size. @param {string} dir @returns {Array<[string, number]>} */
 const filesUnder = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? filesUnder(join(dir, e.name)) : [[join(dir, e.name), statSync(join(dir, e.name)).size]])
 const nzbOf = (name, segments) => `<?xml version="1.0" encoding="iso-8859-1" ?>
@@ -106,5 +106,5 @@ try {
   console.log(`usenetGuards selftest: ${passed} passed`)
 } finally {
   // Only the exact directory returned by mkdtemp.
-  if (dirname(base) === resolve(tmpdir()) && basename(base).startsWith('shiru-usenet-guards-')) rmSync(base, { recursive: true, force: true })
+  if (dirname(base) === resolve(tmpdir()) && basename(base).startsWith('shiro-usenet-guards-')) rmSync(base, { recursive: true, force: true })
 }

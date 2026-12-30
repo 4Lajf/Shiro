@@ -967,7 +967,7 @@ export default class TorrentClient extends WebTorrent {
     // torrent file or magnet, or as saved with it. Any release but a private one also asks the list from Settings.
     // A private release (its own flag says so) is announced to its own trackers only: its hash is never handed to the public
     // trackers from Settings. WebTorrent keeps it out of DHT and peer exchange by the same flag, and out of local peer
-    // discovery with Shiru's patch. A magnet does not carry the flag: until such a release has been saved once and is
+    // discovery with Shiro's patch. A magnet does not carry the flag: until such a release has been saved once and is
     // loaded from its entry, it is treated as any other.
     added.once('infoHash', () => {
       const fromSettings = this.settings.trackers || []
@@ -1880,7 +1880,7 @@ export default class TorrentClient extends WebTorrent {
     return paths
   }
 
-  /** Copy shiru-cache metadata entries when the viewer changes their download folder so prior downloads stay tracked. */
+  /** Copy shiro-cache metadata entries when the viewer changes their download folder so prior downloads stay tracked. */
   async migrateTorrentCache (fromCache, toCache) {
     try {
       const [from, to] = await Promise.all([fromCache.cacheFolder, toCache.cacheFolder])
@@ -1894,7 +1894,7 @@ export default class TorrentClient extends WebTorrent {
         await copyFile(src, dst, 1).catch(() => {}) // COPYFILE_EXCL = 1
       }
     } catch (e) {
-      debug('Migrating shiru-cache across folder change failed:', e?.message || e)
+      debug('Migrating shiro-cache across folder change failed:', e?.message || e)
     }
   }
 
@@ -2000,7 +2000,7 @@ export default class TorrentClient extends WebTorrent {
           this.torrentPath = nextPath
           this.torrentCache = nextCache
           if (this.diskProof) this.diskProof.memory = null
-          // Migrate existing shiru-cache records to the new folder so downloads in the previous folder
+          // Migrate existing shiro-cache records to the new folder so downloads in the previous folder
           // are never untracked on next restart, and re-bind live torrents to the new cache directory
           // while preserving each torrent's own `torrent.path` (stored in `downloadPath`).
           await this.migrateTorrentCache(prevCache, nextCache)
@@ -3382,7 +3382,7 @@ export default class TorrentClient extends WebTorrent {
         // Before anything large: when one of them is something else, the release goes to the torrent engine as a whole.
         for (const { f, destPath, isUnsure } of resolvedDestinations) {
           if (!isUnsure) continue
-          await this.torbox.checkInPlace({ getUrl: urlOf(f), destPath, totalSize: f.size, md5: f.md5, signal: controller.signal, ...noted(f, ['.shiru-tb.again', '.shiru-tb.again.shiru-tb.part']) })
+          await this.torbox.checkInPlace({ getUrl: urlOf(f), destPath, totalSize: f.size, md5: f.md5, signal: controller.signal, ...noted(f, ['.shiro-tb.again', '.shiro-tb.again.shiro-tb.part']) })
           completedPaths.add(destPath)
           updateStats(0)
         }
@@ -3395,7 +3395,7 @@ export default class TorrentClient extends WebTorrent {
               totalSize: f.size,
               md5: f.md5,
               signal: controller.signal,
-              ...noted(f, ['.shiru-tb.part']),
+              ...noted(f, ['.shiro-tb.part']),
               onProgress: ({ downloaded, total, speed }) => {
                 const tf = fakeTorrent.files[idx]
                 if (tf) {
@@ -3556,7 +3556,7 @@ export default class TorrentClient extends WebTorrent {
   }
 
   /**
-   * Open an authorized local video file from disk for native playback in Shiru's player
+   * Open an authorized local video file from disk for native playback in Shiro's player
    * (with HTTP Range streaming and sibling sidecar subtitles; MKV tracks/chapters/fonts are parsed natively by libmpv).
    * @param {{ path: string, name?: string, size: number }} fileInfo
    */

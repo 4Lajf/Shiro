@@ -1055,7 +1055,7 @@ export function orderListFile (file, viewer = {}) {
         ...(choice.pickRow.displayName ? { displayName: choice.pickRow.displayName } : {}),
         size: choice.pickRow.size ?? null,
         kind: choice.pickRow.kind === 'nzb' ? 'nzb' : 'torrent',
-        via: choice.pickRow.kind === 'nzb' ? 'usenet' : 'shiru',
+        via: choice.pickRow.kind === 'nzb' ? 'usenet' : 'shiro',
         ...(choice.pickRow.kind === 'nzb' ? { nzb: choice.pickRow.nzb ?? null, nzbSelectedFiles: choice.pickFiles || [] } : {}),
         selectedFiles: choice.pickFiles || []
       }

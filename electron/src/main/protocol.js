@@ -14,7 +14,7 @@ function registerDefaultProtocols () {
   if (
     process.argv.some((arg) => typeof arg === 'string' && arg.startsWith('--user-data-dir='))
     || emulateMode
-    || (development && (process.env.SHIRU_USER_DATA_DIR || '').trim())
+    || (development && (process.env.SHIRO_USER_DATA_DIR || '').trim())
   ) return
   if (process.defaultApp) {
     if (process.argv.length >= 2) {

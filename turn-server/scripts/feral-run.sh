@@ -1,9 +1,9 @@
 #!/bin/sh
-# Supervisor / cron-safe launcher for shiru-turn on Feral Hosting (no root required).
+# Supervisor / cron-safe launcher for shiro-turn on Feral Hosting (no root required).
 # Enforces single-core affinity (GOMAXPROCS=1, taskset -c 0) and lowest CPU priority (nice -n 19)
 # so it can never exceed 1 core on a shared slot.
 #
-# Config file: ~/.config/shiru-turn/env
+# Config file: ~/.config/shiro-turn/env
 #   TURN_SECRET="<shared-secret-matching-watch-worker>"
 #   TURN_PORT="38478"
 #   TURN_MIN_PORT="49152"
@@ -17,10 +17,10 @@
 
 set -eu
 
-BIN="${SHIRU_TURN_BIN:-$HOME/bin/shiru-turn}"
-ENV_FILE="${SHIRU_TURN_ENV:-$HOME/.config/shiru-turn/env}"
-PID_FILE="${SHIRU_TURN_PID:-$HOME/.config/shiru-turn/shiru-turn.pid}"
-LOG_FILE="${SHIRU_TURN_LOG:-$HOME/shiru-turn.log}"
+BIN="${SHIRO_TURN_BIN:-$HOME/bin/shiro-turn}"
+ENV_FILE="${SHIRO_TURN_ENV:-$HOME/.config/shiro-turn/env}"
+PID_FILE="${SHIRO_TURN_PID:-$HOME/.config/shiro-turn/shiro-turn.pid}"
+LOG_FILE="${SHIRO_TURN_LOG:-$HOME/shiro-turn.log}"
 
 is_running() {
   if [ ! -f "$PID_FILE" ]; then
@@ -32,7 +32,7 @@ is_running() {
 
 start_server() {
   if is_running; then
-    echo "shiru-turn is already running (pid $(cat "$PID_FILE"))"
+    echo "shiro-turn is already running (pid $(cat "$PID_FILE"))"
     return 0
   fi
   if [ ! -x "$BIN" ]; then
@@ -62,10 +62,10 @@ start_server() {
   echo "$pid" >"$PID_FILE"
   sleep 1
   if kill -0 "$pid" 2>/dev/null; then
-    echo "shiru-turn started (pid $pid, GOMAXPROCS=$GOMAXPROCS), logging to $LOG_FILE"
+    echo "shiro-turn started (pid $pid, GOMAXPROCS=$GOMAXPROCS), logging to $LOG_FILE"
   else
     rm -f "$PID_FILE"
-    echo "shiru-turn failed to start; check $LOG_FILE" >&2
+    echo "shiro-turn failed to start; check $LOG_FILE" >&2
     exit 1
   fi
 }
@@ -73,7 +73,7 @@ start_server() {
 stop_server() {
   if ! is_running; then
     rm -f "$PID_FILE"
-    echo "shiru-turn is not running"
+    echo "shiro-turn is not running"
     return 0
   fi
   pid="$(cat "$PID_FILE")"
@@ -88,7 +88,7 @@ stop_server() {
   done
   kill -9 "$pid" 2>/dev/null || true
   rm -f "$PID_FILE"
-  echo "shiru-turn stopped"
+  echo "shiro-turn stopped"
 }
 
 case "${1:-start}" in
@@ -98,9 +98,9 @@ case "${1:-start}" in
   restart) stop_server; start_server ;;
   status)
     if is_running; then
-      echo "shiru-turn running (pid $(cat "$PID_FILE"))"
+      echo "shiro-turn running (pid $(cat "$PID_FILE"))"
     else
-      echo "shiru-turn stopped"
+      echo "shiro-turn stopped"
       exit 1
     fi
     ;;

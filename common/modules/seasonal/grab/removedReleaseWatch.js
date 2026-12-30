@@ -53,7 +53,7 @@ export async function onRemovedRelease (removed) {
     // (preserving the hash so `stuck` excludes it) and trigger a replacement pick.
     try {
       const h = String(removed.btih).toLowerCase()
-      const { SEASONAL } = await import('@/modules/bridgeShiru.js')
+      const { SEASONAL } = await import('@/modules/bridgeShiro.js')
       const queue = await SEASONAL.getQueue()
       const matching = (Array.isArray(queue) ? queue : []).filter((row) =>
         String(row?.hash || '').toLowerCase() === h && ['queued', 'downloading'].includes(row?.status)
@@ -88,7 +88,7 @@ let timer = null
  */
 async function trustedDownloads () {
   try {
-    const { SEASONAL } = await import('@/modules/bridgeShiru.js')
+    const { SEASONAL } = await import('@/modules/bridgeShiro.js')
     const records = await SEASONAL.getQueue()
     return new Set((Array.isArray(records) ? records : []).filter((record) => record?.trusted === true && record.hash).map((record) => String(record.hash).toLowerCase()))
   } catch {

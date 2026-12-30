@@ -23,7 +23,7 @@
  *   3. Production wiring invariants in `PlayerPage.svelte` & `electron/src/main/syncplay/client.js`.
  *
  * Run:
- *   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/sync-e2e-selftest.mjs
+ *   node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/sync-e2e-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

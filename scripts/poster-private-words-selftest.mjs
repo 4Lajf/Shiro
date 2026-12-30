@@ -3,7 +3,7 @@
  * Compiles MissedPosterCard.svelte's mark the way the build does (svelte/compiler) and reads that the mark's element holds the note
  * as text, beside the lock, with the words of `privatelyAvailableNote` unchanged.
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/poster-private-words-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/poster-private-words-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

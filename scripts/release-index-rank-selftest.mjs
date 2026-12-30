@@ -1,6 +1,6 @@
 // The index server's POST /rank as the app asks it: the client's status mapping (it never rejects), and the
 // preferences built from the app's settings (rankPrefs.js), checked against the canonical server key contract.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/release-index-rank-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/release-index-rank-selftest.mjs
 import assert from 'node:assert/strict'
 import { createReleaseIndexClient, RELEASE_INDEX_RANK_TIMEOUT_MS } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { rankPrefsFor, lastUsedPref, excludeHashesPref, picksDifferently, PICK_PREF_KEYS, RANK_SIZE_BANDS, RANK_RESOLUTIONS } from '../common/modules/seasonal/grab/rankPrefs.js'
@@ -109,7 +109,7 @@ const check = (prefs) => {
     return new Response(body === undefined ? 'not json' : JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } })
   }
   const okBody = { anilistId: 70, episode: 5, sections: { recommended: [], usenet: [], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [] },
-    pick: { btih: null, pass: false, unknownSwarm: false, reason: 'no_match' }, autoplay: null, hiddenRevisions: 0, resolution: null, shiru: { commit: 'c' } }
+    pick: { btih: null, pass: false, unknownSwarm: false, reason: 'no_match' }, autoplay: null, hiddenRevisions: 0, resolution: null, shiro: { commit: 'c' } }
   const client = (fetch) => createReleaseIndexClient({ base: 'https://index.test', fetch })
   const T = { anilistId: 70, nextEpisode: 5 }
 

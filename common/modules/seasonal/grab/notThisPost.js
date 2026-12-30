@@ -4,7 +4,7 @@
  *
  * - The mark is this install's own: the post (`nzb:<site>:<id>`, the name every Usenet row carries, nzbJobRetry.js `postOf`) is
  *   never taken again for that episode of that show, by AutoGrab or by a download asked for by hand (client.js, beside the posts
- *   the viewer's Usenet app failed on). Kept in this install's storage (`shiru.notThisPost`), newest kept, at most
+ *   the viewer's Usenet app failed on). Kept in this install's storage (`shiro.notThisPost`), newest kept, at most
  *   `MAX_MARKS_PER_EPISODE` per episode and `MAX_EPISODES` episodes.
  * - The report tells the release server's log which post was marked as not which episode of which show, and the app's version.
  *   Nothing about the viewer is sent; the answer changes nothing here and a failure is not shown.
@@ -16,7 +16,7 @@ import { servedNzbIdentity } from './usenetIndexers.js'
 /** The menu entry's words (the task's own: "Not this Usenet post", R471). */
 export const NOT_THIS_POST = 'Not this Usenet post'
 
-const KEY = 'shiru.notThisPost'
+const KEY = 'shiro.notThisPost'
 export const MAX_MARKS_PER_EPISODE = 20
 export const MAX_EPISODES = 500
 

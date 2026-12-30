@@ -1,5 +1,5 @@
 /**
- * Smart storage auto-cleanup planner & executor for Shiru PC.
+ * Smart storage auto-cleanup planner & executor for Shiro PC.
  *
  * Safety invariants:
  * - NEVER deletes active downloads, currently playing files, or pinned/favorited shows (when `keepFavorites` is true).
@@ -95,7 +95,7 @@ export function planStorageCleanup (opts = {}) {
 }
 
 /**
- * Execute (or dry-run) a planned cleanup safely against Shiru's library path allowlist.
+ * Execute (or dry-run) a planned cleanup safely against Shiro's library path allowlist.
  * @param {{
  *   episodes: Array<any>,
  *   activePaths?: string[],

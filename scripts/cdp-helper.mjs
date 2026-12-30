@@ -54,7 +54,7 @@ async function waitForPageTarget (port, timeoutMs = 45_000) {
 export async function launch (buildDir, { cwd, env = {} } = {}) {
   const electronBin = require('electron')
   const port = await freePort()
-  const userDataDir = mkdtempSync(join(tmpdir(), 'shiru-cdp-profile-'))
+  const userDataDir = mkdtempSync(join(tmpdir(), 'shiro-cdp-profile-'))
   const child = spawn(
     electronBin,
     [resolve(buildDir), `--remote-debugging-port=${port}`, `--user-data-dir=${userDataDir}`],

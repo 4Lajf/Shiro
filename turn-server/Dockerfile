@@ -4,11 +4,11 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY main.go guard.go ./
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/shiru-turn .
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/shiro-turn .
 
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
-COPY --from=build /out/shiru-turn /shiru-turn
+COPY --from=build /out/shiro-turn /shiro-turn
 USER 65532:65532
 ENV GOMAXPROCS=1 \
     TURN_MAX_PROCS=1 \
@@ -19,4 +19,4 @@ ENV GOMAXPROCS=1 \
     TURN_MAX_MBPS=40 \
     TURN_MAX_ALLOCS=64 \
     TURN_REALM=watch.anithing.moe
-ENTRYPOINT ["/shiru-turn"]
+ENTRYPOINT ["/shiro-turn"]

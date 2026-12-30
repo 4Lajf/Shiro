@@ -8,7 +8,7 @@ import { autoConfigureWol } from '@/modules/remoteServer/hostBridge.js'
  * @param {{ onPaired?: () => void }} [opts]
  * @returns {Promise<boolean>} true if a pairing link was processed
  */
-export async function scanShiruPairingQr ({ onPaired } = {}) {
+export async function scanShiroPairingQr ({ onPaired } = {}) {
   if (typeof ANDROID.scanQrCode !== 'function') return false
   try {
     const res = await ANDROID.scanQrCode()

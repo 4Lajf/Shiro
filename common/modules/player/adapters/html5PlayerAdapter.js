@@ -366,7 +366,7 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
     const posOffsetPct = Math.max(-40, Math.min(20, (Number(this._subPos) || 100) - 100))
     const canvas = this.#jassub?._canvas || (typeof document !== 'undefined' ? this.#stageEl?.querySelector?.('canvas.JASSUB') : null)
     if (canvas && canvas.style) {
-      if (typeof canvas.style.setProperty === 'function') canvas.style.setProperty('--shiru-sub-offset', `${posOffsetPct}%`)
+      if (typeof canvas.style.setProperty === 'function') canvas.style.setProperty('--shiro-sub-offset', `${posOffsetPct}%`)
       else canvas.style.transform = posOffsetPct !== 0 ? `translateY(${posOffsetPct}%)` : ''
     }
   }
@@ -377,11 +377,11 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
     if (!containerEl || typeof document === 'undefined') return
 
     const stage = document.createElement('div')
-    stage.className = 'shiru-html5-stage'
+    stage.className = 'shiro-html5-stage'
     stage.style.cssText = 'position:absolute;top:0;right:0;bottom:0;left:0;width:100%;height:100%;background:#000;overflow:hidden;pointer-events:none;'
 
     const video = document.createElement('video')
-    video.className = 'shiru-html5-video'
+    video.className = 'shiro-html5-video'
     video.setAttribute('playsinline', '')
     video.setAttribute('webkit-playsinline', '')
     video.crossOrigin = 'anonymous'
@@ -650,8 +650,8 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
 
   async #loadHlsCtor () {
     if (this.#hlsFactory) return this.#hlsFactory
-    if (typeof globalThis.__SHIRU_LOAD_HLS__ === 'function') {
-      const mod = await globalThis.__SHIRU_LOAD_HLS__().catch(() => null)
+    if (typeof globalThis.__SHIRO_LOAD_HLS__ === 'function') {
+      const mod = await globalThis.__SHIRO_LOAD_HLS__().catch(() => null)
       return mod?.default || mod || null
     }
     return null
@@ -698,7 +698,7 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
           hls.on?.(MANIFEST_LOADED, (_evt, data) => {
             if (gen !== this.#loadGen || this._destroyed) return
             try {
-              const hdr = data?.networkDetails?.getResponseHeader?.('x-shiru-hls-session')
+              const hdr = data?.networkDetails?.getResponseHeader?.('x-shiro-hls-session')
               if (hdr) this.#activeHlsSessionId = String(hdr).trim()
             } catch {}
           })
@@ -1121,8 +1121,8 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
     try {
       if (this.#jassubFactory) {
         inst = await this.#jassubFactory(opts)
-      } else if (typeof globalThis.__SHIRU_LOAD_JASSUB__ === 'function') {
-        const mod = await globalThis.__SHIRU_LOAD_JASSUB__()
+      } else if (typeof globalThis.__SHIRO_LOAD_JASSUB__ === 'function') {
+        const mod = await globalThis.__SHIRO_LOAD_JASSUB__()
         const JASSUB = mod?.default || mod
         inst = new JASSUB(opts)
       } else {
@@ -1235,7 +1235,7 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
   #ensureSecondaryOverlay () {
     if (this.#secondarySubEl || !this.#stageEl || typeof document === 'undefined') return this.#secondarySubEl
     const el = document.createElement('div')
-    el.className = 'shiru-html5-secondary-sub'
+    el.className = 'shiro-html5-secondary-sub'
     el.style.position = 'absolute'
     el.style.left = '6%'
     el.style.right = '6%'

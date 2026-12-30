@@ -3,7 +3,7 @@
 // as what the server proved it to be when it is done, like an automatic download's (coordinator's ruling 2026-11-12: "it is the
 // server's statement, not the viewer's claim"). A row with no proven file is handed over as before: nothing is named.
 // Through the real common/modules/torrent.js stage() and torrentDelivery.js rowDeliveryStage(); the engine is stood in for.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/hand-pick-proof-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/hand-pick-proof-selftest.mjs
 import assert from 'node:assert/strict'
 import { torrent, sent, settle, MAGNET, setSettings, watchdog } from './stage-stand.mjs'
 import { rowDeliveryStage } from '../common/modules/torrentDelivery.js'

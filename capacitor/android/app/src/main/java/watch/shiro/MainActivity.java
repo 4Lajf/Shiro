@@ -134,7 +134,7 @@ public class MainActivity extends BridgeActivity {
     if (request == null || request.getUrl() == null) return false;
     String path = request.getUrl().getPath();
     if (path == null) return false;
-    // Shiru never uses Capacitor's unrestricted local-file/content HTTP proxy; block it for all contexts
+    // Shiro never uses Capacitor's unrestricted local-file/content HTTP proxy; block it for all contexts
     // so sandboxed extension Web Workers cannot read app-private SharedPreferences or WebView storage.
     if (path.startsWith(Bridge.CAPACITOR_FILE_START) || path.startsWith(Bridge.CAPACITOR_CONTENT_START)) {
       return true;
@@ -246,7 +246,7 @@ public class MainActivity extends BridgeActivity {
     if (b == null || b.getWebView() == null) return;
     b.getWebView().post(() ->
       b.getWebView().evaluateJavascript(
-        "(typeof window.__shiruOpenContextMenu === 'function' ? window.__shiruOpenContextMenu() : false)",
+        "(typeof window.__shiroOpenContextMenu === 'function' ? window.__shiroOpenContextMenu() : false)",
         value -> {
           // If the focused element has no context menu (e.g. Watch Now or a text input),
           // replay only if this press is still the latest generation (prevents double-fire

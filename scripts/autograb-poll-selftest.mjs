@@ -13,7 +13,7 @@
  * ledger, and the modules that reach the library, AniList or the torrent client (workQueue, listTargets, Helper, enqueue) are
  * stubbed through a resolve hook. IndexedDB is fake-indexeddb.
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/autograb-poll-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/autograb-poll-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
@@ -104,7 +104,7 @@ const SERVED = { v: 3, pass: true, kind: 'torrent', delivered: { hash: HASH_A, a
   handoff: { torrentUrl: 'https://nyaa.si/download/2104724.torrent', wantedEpisodes: [1], fileIndexHints: [], seasonHint: null, runtimeProof: null }, privatelyAvailable: [] }
 const rankRow = (r, extra = {}) => ({ key: `torrent:${r.btih}`, copyKey: null, hash: r.btih, title: r.name, displayName: r.name, kind: 'torrent', link: `https://nyaa.si/download/${r.nyaa}.torrent`,
   pageUrl: `https://nyaa.si/view/${r.nyaa}`, host: 'nyaa', size: r.size, episodesCovered: 1, seeders: 20, group: r.name.slice(1, r.name.indexOf(']')), stale: false, ...extra })
-const rankBody = (pick, extra = {}) => ({ anilistId: TARGET.anilistId, episode: 1, autoplay: null, hiddenRevisions: 0, resolution: null, shiru: { commit: 'c' }, pick,
+const rankBody = (pick, extra = {}) => ({ anilistId: TARGET.anilistId, episode: 1, autoplay: null, hiddenRevisions: 0, resolution: null, shiro: { commit: 'c' }, pick,
   sections: { recommended: RELEASES.map((r) => rankRow(r)), usenet: [], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [], ...extra } })
 const index = { answer: SERVED, rank: null, listFile: null, asked: [], requests: 0, existence: null, existenceAsked: [], releases: null }
 const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } })
@@ -143,7 +143,7 @@ const indexFetch = async (url, init = {}) => {
 // from it the way the app's own does (electron/src/main/seasonal/ipc.js). Before, a stand-in merged rows plainly and its
 // "seen" mark did nothing: a reason that the real record clears stayed, no release was marked tried by a download, none was
 // un-marked by a failure (half-built audit 2026-11-12, HB10). `ledger` is this test's handle on the real record.
-globalThis.__ledgerDir = mkdtempSync(join(tmpdir(), 'shiru-poll-ledger-'))
+globalThis.__ledgerDir = mkdtempSync(join(tmpdir(), 'shiro-poll-ledger-'))
 process.on('exit', () => { try { rmSync(globalThis.__ledgerDir, { recursive: true, force: true }) } catch {} })
 const real = await import('../electron/src/main/seasonal/ledger.js')
 const book = real.loadLedger()
@@ -290,7 +290,7 @@ await ok('settings that pick differently: POST /rank with them; its pick is take
   const before = getSeasonalSettings().resolution
   updateSeasonalSettings({ resolution: '720' })
   try {
-    freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_E, pass: true, unknownSwarm: false, reason: null, name: RELEASES[2].name, via: 'shiru', kind: 'torrent',
+    freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_E, pass: true, unknownSwarm: false, reason: null, name: RELEASES[2].name, via: 'shiro', kind: 'torrent',
       selectedFiles: [{ index: 0, path: '[Erai-raws] Boundary Show - 01 (720p).mkv' }] }) } })
     const out = await poll()
     assert.equal(out.ok, true, String(out.error))
@@ -311,13 +311,13 @@ await ok('settings that pick differently: POST /rank with them; its pick is take
 await ok('continuity on another listed group: POST /rank with lastUsed; a pick of the served release keeps its hand-off', async () => {
   rememberGroup(TARGET.anilistId, 'Erai-raws', 0, { resolution: '1080' })
   try {
-    freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent', selectedFiles: [] }) } })
+    freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiro', kind: 'torrent', selectedFiles: [] }) } })
     await poll()
     assert.deepEqual(index.asked[0].prefs.lastUsed, { group: 'Erai-raws', resolution: '1080' })
     assert.deepEqual(taken(), [HASH_B])
     assert.equal(globalThis.__enqueued[0].event.group, 'Erai-raws')
     // The same release the server delivered: its hand-off and proven files come along.
-    freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_A, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent', selectedFiles: [] }) } })
+    freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_A, pass: true, unknownSwarm: false, reason: null, via: 'shiro', kind: 'torrent', selectedFiles: [] }) } })
     await poll()
     assert.deepEqual(taken(), [HASH_A])
     assert.equal(globalThis.__enqueued[0].served.handoff.torrentUrl, SERVED.handoff.torrentUrl)
@@ -328,7 +328,7 @@ await ok('continuity on another listed group: POST /rank with lastUsed; a pick o
 })
 
 await ok('a release already tried: POST /rank with it excluded; a hand grab may take it again', async () => {
-  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent', selectedFiles: [] }) } })
+  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiro', kind: 'torrent', selectedFiles: [] }) } })
   ledger.seen.add(HASH_A)
   await poll()
   assert.deepEqual(index.asked[0].prefs.excludeHashes, [HASH_A])
@@ -402,11 +402,11 @@ await ok('the next poll reuses the /rank answer while the episode file and the p
 
 await ok('private-tracker-only and dangerous picks are refused (owner 2026-11-03, R32)', async () => {
   const priv = hex('9')
-  freshPoll({ answer: null, rank: { status: 200, body: rankBody({ btih: priv, pass: true, unknownSwarm: false, reason: null, name: 'x', via: 'shiru', kind: 'torrent' },
+  freshPoll({ answer: null, rank: { status: 200, body: rankBody({ btih: priv, pass: true, unknownSwarm: false, reason: null, name: 'x', via: 'shiro', kind: 'torrent' },
     { private: [{ key: `private:${priv}`, hash: priv, title: 'x', size: 1, episodes: [1], trackerHosts: ['example.org'], private: true }] }) } })
   await poll()
   assert.equal(ledger.grabs[`${TARGET.anilistId}:1`].reason, 'private_tracker_only')
-  freshPoll({ answer: null, rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent',
+  freshPoll({ answer: null, rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiro', kind: 'torrent',
     selectedFiles: [{ index: 0, path: 'Boundary Show - 01.mkv' }, { index: 1, path: 'Boundary Show - 01.exe' }] }) } })
   await poll()
   assert.equal(ledger.grabs[`${TARGET.anilistId}:1`].reason, 'unsafe_torrent')
@@ -423,13 +423,13 @@ await ok('a used-up dead-swarm cap: the automatic poll leaves the episode alone 
   assert.deepEqual(events, [], 'the held row is left as it is, for the banner')
   assert.deepEqual([index.asked, index.requests], [[], 0], 'nothing asked of the server')
   // Given up a day ago (owner 2026-11-11: "doing anything as final is scary"): the episode gets its tries again, its count from none.
-  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent' }) } })
+  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiro', kind: 'torrent' }) } })
   ledger.grabs[key] = { anilistId: TARGET.anilistId, episode: 1, status: 'skipped', reason: 'dead_swarm', deadRetries: 3, hash: hex('e'), updatedAt: Date.now() - 24 * 60 * 60_000 - 1_000 }
   const later = await poll()
   assert.equal(later.ok, true, String(later.error))
   assert.deepEqual([events[0]?.status, events[0]?.reason, events[0]?.deadRetries], ['failed', 'dead_swarm', 0], 'a day later the count starts over')
   assert.equal(taken().length, 1, 'and the episode is picked again by itself')
-  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent' }) } })
+  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiro', kind: 'torrent' }) } })
   ledger.grabs[key] = { anilistId: TARGET.anilistId, episode: 1, status: 'skipped', reason: 'dead_swarm', deadRetries: 3, updatedAt: Date.now() }
   const manual = await client.grabShow({ anilistId: TARGET.anilistId, episode: 1 })
   assert.equal(manual.ok, true, String(manual.error))
@@ -438,7 +438,7 @@ await ok('a used-up dead-swarm cap: the automatic poll leaves the episode alone 
 
 await ok('not wanted: the automatic poll leaves the episode alone; a hand grab takes it and makes it wanted again', async () => {
   const key = `${TARGET.anilistId}:1`
-  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent' }) } })
+  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiro', kind: 'torrent' }) } })
   ledger.declined = new Set([key])
   const out = await poll()
   assert.equal(out.ok, true, String(out.error))
@@ -524,7 +524,7 @@ await ok('whether the pick is still on Nyaa is read from the episode\'s own rows
 })
 
 await ok('a pick Nyaa confirmed deleted does not hold its episode: the next check asks /rank without it and takes its pick', async () => {
-  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent', selectedFiles: [] }) } })
+  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiro', kind: 'torrent', selectedFiles: [] }) } })
   index.existence = { [HASH_A]: { nyaa: 2104724, status: 'deleted', checkedAt: '2026-11-05T00:00:00Z' } }
   await poll()
   const row = ledger.grabs[`${TARGET.anilistId}:1`]
@@ -569,7 +569,7 @@ await ok('rows that say nothing about the pick: the server is asked (G3); gone i
 await ok('a POST /rank pick gets the same check (port audit 8 N2): gone from Nyaa is not taken; no tracker is asked', async () => {
   const before = getSeasonalSettings().resolution
   updateSeasonalSettings({ resolution: '720' })
-  const rank = { status: 200, body: rankBody({ btih: HASH_E, pass: true, unknownSwarm: false, reason: null, name: RELEASES[2].name, via: 'shiru', kind: 'torrent', selectedFiles: [] }) }
+  const rank = { status: 200, body: rankBody({ btih: HASH_E, pass: true, unknownSwarm: false, reason: null, name: RELEASES[2].name, via: 'shiro', kind: 'torrent', selectedFiles: [] }) }
   try {
     freshPoll({ rank })
     globalThis.__scraped = []
@@ -598,14 +598,14 @@ await ok('a POST /rank pick gets the same check (port audit 8 N2): gone from Nya
 await ok('a download that moved nothing: the next check asks for a pick without that release, also when the episode\'s rows do not list it', async () => {
   const outside = hex('d')
   // The stuck release is one of the episode's rows.
-  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent', selectedFiles: [] }) } })
+  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiro', kind: 'torrent', selectedFiles: [] }) } })
   ledger.grabs[`${TARGET.anilistId}:1`] = { anilistId: TARGET.anilistId, episode: 1, status: 'failed', reason: 'dead_swarm', deadRetries: 1, hash: HASH_A }
   ledger.seen.add(HASH_A)
   await poll()
   assert.deepEqual(index.asked[0].prefs.excludeHashes, [HASH_A])
   assert.deepEqual(taken(), [HASH_B], 'the next release is taken')
   // The stuck release came from POST /rank and is not among the episode's rows (the served one had been tried before it).
-  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent', selectedFiles: [] }) } })
+  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiro', kind: 'torrent', selectedFiles: [] }) } })
   ledger.grabs[`${TARGET.anilistId}:1`] = { anilistId: TARGET.anilistId, episode: 1, status: 'failed', reason: 'dead_swarm', deadRetries: 2, hash: outside }
   ledger.seen.add(HASH_A)
   ledger.seen.add(outside)
@@ -642,7 +642,7 @@ const servedNzb = (indexer, id) => ({
 const nzbSection = (indexer, id) => ({ key: `nzb:${indexer}:${id}`, kind: 'nzb', hash: HASH_S, title: NZB_NAME, nzb: { indexer, id }, size: 1_000_000_000 })
 const nzbPickOf = (indexer, id) => ({ btih: HASH_S, pass: true, unknownSwarm: false, reason: null, name: NZB_NAME, via: 'usenet', kind: 'nzb', nzb: { indexer, id }, nzbSelectedFiles: NZB_FILES })
 const nzbPick = (indexer, id) => ({ status: 200, body: rankBody(nzbPickOf(indexer, id), { usenet: [nzbSection(indexer, id)] }) })
-const torrentPick = { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, name: RELEASES[1].name, via: 'shiru', kind: 'torrent', selectedFiles: [] }) }
+const torrentPick = { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, name: RELEASES[1].name, via: 'shiro', kind: 'torrent', selectedFiles: [] }) }
 const enqueuedKinds = () => (globalThis.__enqueued || []).map((e) => `${e.item.kind || 'torrent'}:${e.item.infoHash}`)
 /** Usenet set up with a download client (and, when given, an ameNZB key) for `fn`, then the settings as they were. */
 async function withUsenet (extra, fn) {
@@ -803,18 +803,18 @@ await ok('the Shiro source off (owner 2026-11-04 15:45): "Shiro\'s own search is
   const { reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
   const { pendingDecisions } = await import('../common/modules/seasonal/grab/pendingDecisions.js')
   const before = appSettings.value
-  appSettings.value = { ...before, extensionsNew: { ...(before?.extensionsNew || {}), shiru: { enabled: false } } }
+  appSettings.value = { ...before, extensionsNew: { ...(before?.extensionsNew || {}), shiro: { enabled: false } } }
   try {
     // Even with a client still connected (the switch just flipped), AutoGrab asks it nothing.
     freshPoll()
     const out = await poll()
     assert.equal(out.ok, true, String(out.error))
     const row = ledger.grabs[`${TARGET.anilistId}:1`]
-    assert.deepEqual([row.status, row.reason], ['skipped', 'needs_shiru_source'])
+    assert.deepEqual([row.status, row.reason], ['skipped', 'needs_shiro_source'])
     assert.deepEqual([taken(), index.asked, index.requests], [[], [], 0], 'no release taken, no /rank, no request at all')
     nothingSearched()
     // One plain sentence for the poster and the log (owner UI rules: no technical wording).
-    const info = reasonInfo('needs_shiru_source')
+    const info = reasonInfo('needs_shiro_source')
     assert.equal(info.label, "Shiro's own search is turned off")
     for (const text of [info.label, info.summary]) assert.doesNotMatch(text, /\b(index|server|API|HTTP|rank|request)\b/i, text)
     // Not a pending decision: the user turned it off.
@@ -1185,7 +1185,7 @@ await ok('NZBGet is signed in to with the user name from the settings and the ke
 
 // —— A second download beside a silent one (besideRace.js; owner 2026-11-12 "yes": after three minutes with no byte the next
 //    download starts beside the silent one) ——
-const pickB = { btih: HASH_B, pass: true, unknownSwarm: false, reason: null, name: RELEASES[1].name, via: 'shiru', kind: 'torrent', selectedFiles: [{ index: 0, path: 'b.mkv' }] }
+const pickB = { btih: HASH_B, pass: true, unknownSwarm: false, reason: null, name: RELEASES[1].name, via: 'shiro', kind: 'torrent', selectedFiles: [{ index: 0, path: 'b.mkv' }] }
 const silentFirst = () => { ledger.grabs[`${TARGET.anilistId}:1`] = { anilistId: TARGET.anilistId, episode: 1, status: 'queued', hash: HASH_A, title: 'the first', group: 'Group', updatedAt: 5 } }
 
 await ok('a second download: the next pick is asked for without the silent one and without Usenet, started, and noted beside the episode\'s own download', async () => {
@@ -1220,7 +1220,7 @@ await ok('a second download: the next pick is asked for without the silent one a
 
 await ok('a second download: nothing else to take, the server out of reach, or only the same release again: noted once as "none", and nothing else on the record changes', async () => {
   for (const rank of [{ status: 404, body: { error: 'not found' } }, { status: 503, body: { error: 'refused' } }, { status: 200, body: rankBody({ btih: null, pass: false, unknownSwarm: false, reason: 'no_seeders' }) },
-    { status: 200, body: rankBody({ btih: HASH_A, pass: true, unknownSwarm: false, reason: null, name: RELEASES[0].name, via: 'shiru', kind: 'torrent', selectedFiles: [] }) }]) {
+    { status: 200, body: rankBody({ btih: HASH_A, pass: true, unknownSwarm: false, reason: null, name: RELEASES[0].name, via: 'shiro', kind: 'torrent', selectedFiles: [] }) }]) {
     freshPoll({ rank })
     silentFirst()
     await client.secondBeside({ anilistId: TARGET.anilistId, episode: 1, hash: HASH_A, kept: 77, since: 1234 })
@@ -1261,7 +1261,7 @@ await ok('an episode that is being downloaded is not taken again by a check; onc
   await poll()
   assert.deepEqual(taken(), [], 'nothing is taken for an episode whose download runs')
   assert.deepEqual(index.asked, [], 'and no pick is asked for it')
-  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_A, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent', selectedFiles: [] }) } })
+  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_A, pass: true, unknownSwarm: false, reason: null, via: 'shiro', kind: 'torrent', selectedFiles: [] }) } })
   await seasonal.upsertGrab({ anilistId: TARGET.anilistId, episode: 1, hash: HASH_B, status: 'downloading' })
   await seasonal.upsertGrab({ anilistId: TARGET.anilistId, episode: 1, hash: HASH_B, status: 'failed', reason: 'enqueue_failed' })
   await poll()
@@ -1276,7 +1276,7 @@ await ok('a release tried for another episode is not "tried" for this one', asyn
   assert.deepEqual(index.asked, [], 'the served release is taken as served: nothing is left out, no pick is asked')
   assert.deepEqual(taken(), [HASH_A])
   // Tried for this episode: left out, as the case further up shows with the test's own handle on the record.
-  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent', selectedFiles: [] }) } })
+  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiro', kind: 'torrent', selectedFiles: [] }) } })
   await seasonal.markSeen({ infoHash: HASH_A, anilistId: TARGET.anilistId, episode: 1 })
   await poll()
   assert.deepEqual(index.asked[0].prefs.excludeHashes, [HASH_A])
@@ -1299,7 +1299,7 @@ await ok('the record follows the app\'s own rules: a running download marks its 
 
 console.log('AutoGrab poll: one episode per show per check; the start\'s read and a server notice only report')
 // The server's pick for the show's episode, whatever this file's earlier scenarios left in the settings.
-const ROUND = { rank: { status: 200, body: rankBody({ btih: HASH_A, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent', selectedFiles: [] }) } }
+const ROUND = { rank: { status: 200, body: rankBody({ btih: HASH_A, pass: true, unknownSwarm: false, reason: null, via: 'shiro', kind: 'torrent', selectedFiles: [] }) } }
 
 await ok('a show given an episode waits for the next timed check: a second check right after takes nothing for it and asks the server nothing', async () => {
   freshPoll(ROUND)
@@ -1394,7 +1394,7 @@ await ok('the poll timer follows pollRetry.js: a failed check is tried again aft
   const { settings: appSettings } = await import('@/modules/settings.js')
   const { grabMeta } = client
   // The Shiro source off: starting the client opens no event stream to the real server. It stays off: this is the file's last case.
-  appSettings.value = { ...appSettings.value, extensionsNew: { ...(appSettings.value?.extensionsNew || {}), shiru: { enabled: false } } }
+  appSettings.value = { ...appSettings.value, extensionsNew: { ...(appSettings.value?.extensionsNew || {}), shiro: { enabled: false } } }
   // The poll timer is the one set for the moment grabMeta's nextPollAt names; it is fired here, not by the clock.
   const realSetTimeout = globalThis.setTimeout
   const realClearTimeout = globalThis.clearTimeout

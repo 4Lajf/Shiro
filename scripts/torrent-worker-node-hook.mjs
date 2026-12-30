@@ -1,7 +1,7 @@
 /**
  * Resolve hook that lets a selftest run the real torrent worker (`client/core/webtorrent.js`) under Node, with the aliases
  * electron/webpack.config.cjs gives it. NAT traversal resolves to nothing, so a local-swarm test never asks the router to
- * open a port. Register it after shiru-node-hooks.mjs: `register(new URL('./torrent-worker-node-hook.mjs', import.meta.url))`.
+ * open a port. Register it after shiro-node-hooks.mjs: `register(new URL('./torrent-worker-node-hook.mjs', import.meta.url))`.
  */
 const root = new URL('../', import.meta.url)
 

@@ -104,7 +104,7 @@ export async function filesOnDisk (folder, files, indexes) {
  *
  * Only the torrent's own file list is deleted, each as a plain file at its own path: nothing is removed recursively, a link is
  * never followed or removed, a folder that still holds anything else stays, and the download folder itself is never touched.
- * A dangerous file was never written by Shiru, so one found at its path is not Shiru's to delete.
+ * A dangerous file was never written by Shiro, so one found at its path is not Shiro's to delete.
  * @param {string} folder the download folder the torrent was saved in
  * @param {Array<{ path?: string }>} files the torrent's file list
  * @returns {Promise<{ removed: number, failed: string[] }>}

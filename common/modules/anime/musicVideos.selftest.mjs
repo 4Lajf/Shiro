@@ -1,7 +1,7 @@
 // Music videos on the info page (owner: "music is actually on the anime page in the trailers section at least thats how
 // anilist shows it"): a show's related MUSIC entries with a YouTube trailer are videos in the info page's switcher (showVideos.js
 // `musicVideos`), labelled by the entry's title, and they stay out of release search.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/anime/musicVideos.selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module common/modules/anime/musicVideos.selftest.mjs
 import assert from 'node:assert/strict'
 import { musicVideoLabel, musicVideos, showVideoSources } from './showVideos.js'
 import { queryObjects } from '../providers/anilist/mediaQuery.js'

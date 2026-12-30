@@ -1,5 +1,5 @@
 /**
- * First-party TMDB hero artwork proxy for Shiru (`https://artwork.anithing.moe`).
+ * First-party TMDB hero artwork proxy for Shiro (`https://artwork.anithing.moe`).
  *
  * Maps AniList IDs to TMDB via Fribb's `anime-list-mini.json` (with optional title+year TMDB
  * search fallback for brand-new seasonal anime), fetches `/images?include_image_language=en,ja,null`,

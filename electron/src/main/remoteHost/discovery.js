@@ -1,15 +1,15 @@
 /**
- * UDP LAN auto-discovery responder for Shiru PC Remote Host (port 41235).
+ * UDP LAN auto-discovery responder for Shiro PC Remote Host (port 41235).
  *
- * When a TV or phone on the same Wi-Fi/LAN sends a `SHIRU-DISCOVER-V1` UDP broadcast/datagram
- * to port 41235, Shiru PC answers directly to the sender with its server name, port, and LAN URL
+ * When a TV or phone on the same Wi-Fi/LAN sends a `SHIRO-DISCOVER-V1` UDP broadcast/datagram
+ * to port 41235, Shiro PC answers directly to the sender with its server name, port, and LAN URL
  * (zero secrets — pairing still requires the 6-digit one-time code or Bearer token).
  */
 import dgram from 'node:dgram'
 import { isPrivateLanOrLoopback } from '../../../../common/modules/lanSync/protocol.js'
 
 export const DISCOVERY_PORT = 41235
-export const DISCOVERY_MAGIC = 'SHIRU-DISCOVER-V1'
+export const DISCOVERY_MAGIC = 'SHIRO-DISCOVER-V1'
 
 /**
  * Create a UDP discovery responder bound to `0.0.0.0:41235` (with `reuseAddr: true`).
@@ -61,7 +61,7 @@ export function createLanDiscoveryResponder (opts) {
         const reply = Buffer.from(JSON.stringify({
           ok: true,
           protocol: 1,
-          serverKind: info.serverKind || 'shiru-pc',
+          serverKind: info.serverKind || 'shiro-pc',
           serverName: info.serverName || 'Shiro PC',
           port: info.port,
           url: info.url
@@ -124,7 +124,7 @@ export function probeLanDiscovery ({ port = DISCOVERY_PORT, timeoutMs = 1200, ta
         const safeUrl = `http://${senderIp}:${portNum}`
         found.set(safeUrl, {
           serverName: String(data.serverName || 'Shiro PC').slice(0, 80),
-          serverKind: String(data.serverKind || 'shiru-pc').slice(0, 40),
+          serverKind: String(data.serverKind || 'shiro-pc').slice(0, 40),
           port: portNum,
           url: safeUrl
         })

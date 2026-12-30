@@ -954,7 +954,7 @@
     gap: .8rem;
   }
 
-  /* `compact`: shares the app's context menu sizing (`common/shiru.css` --ctx-menu-*). */
+  /* `compact`: shares the app's context menu sizing (`common/shiro.css` --ctx-menu-*). */
   .nd-compact {
     border-radius: var(--ctx-menu-radius) !important;
   }

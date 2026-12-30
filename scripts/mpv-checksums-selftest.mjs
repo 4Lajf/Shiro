@@ -25,10 +25,10 @@ assert.match(win.url, /^https:\/\/github\.com\/shinchiro\/mpv-winbuild-cmake\/re
 assert.match(win.sha256, /^[0-9a-f]{64}$/i, 'SHA-256 must be 64 hex chars')
 assert.equal(win.library, 'libmpv-2.dll')
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-mpv-verify-'))
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-mpv-verify-'))
 try {
   // 1. sha256Of exact match
-  const payload = Buffer.from('shiru-libmpv-checksum-test')
+  const payload = Buffer.from('shiro-libmpv-checksum-test')
   const samplePath = path.join(tmp, 'sample.bin')
   fs.writeFileSync(samplePath, payload)
   const expected = crypto.createHash('sha256').update(payload).digest('hex')

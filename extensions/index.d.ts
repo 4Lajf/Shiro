@@ -145,9 +145,9 @@ export type SearchFunction = (query: TorrentQuery, options?: {
 }) => Promise<TorrentResult[]>
 
 /**
- * Optional structured release-list payload returned by `list(query)` for Shiru's local client-side ranker
+ * Optional structured release-list payload returned by `list(query)` for Shiro's local client-side ranker
  * (`common/modules/seasonal/grab/listOrderRules.js` / `rankedModal.js`).
- * Either a `.list.json` v2 payload (`{ v: 2, anilistId, episode, releases, ... }`) that Shiru orders and filters
+ * Either a `.list.json` v2 payload (`{ v: 2, anilistId, episode, releases, ... }`) that Shiro orders and filters
  * locally for the viewer's preferences, or a pre-sectioned `RankResponse` (`{ sections: { recommended, ... } }`).
  */
 export interface StructuredReleaseList {
@@ -187,7 +187,7 @@ export interface ListProgressEvent {
 
 export type ListFunction = (query: TorrentQuery, options?: {
     fresh?: boolean
-    /** Optional callback for streaming approximate search progress to Shiru's release window. */
+    /** Optional callback for streaming approximate search progress to Shiro's release window. */
     onProgress?: (event: ListProgressEvent) => void
     /** Optional callback for streaming partial ranked results while remaining sources are still loading. */
     onPartial?: (list: StructuredReleaseList) => void

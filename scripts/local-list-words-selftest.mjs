@@ -3,7 +3,7 @@
  * warning only when signing in from signed out with a list kept on this PC (Cancel keeps you signed out, Sign in goes on), the count
  * line, the delete, and the one-line seams in the original author's ProfilesModal.svelte and AppTab.svelte.
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/local-list-words-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/local-list-words-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

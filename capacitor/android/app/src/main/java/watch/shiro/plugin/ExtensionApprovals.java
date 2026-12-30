@@ -24,7 +24,7 @@ import java.util.Set;
 @CapacitorPlugin(name = "ExtensionApprovals")
 public class ExtensionApprovals extends Plugin {
 
-  private static final String PREFS_NAME = "shiru_extension_approvals";
+  private static final String PREFS_NAME = "shiro_extension_approvals";
   private static final String KEY_MOVED = "__moved__";
   private static final int MAX_ENTRIES = 2000;
   private static final int MAX_TEXT = 4096;

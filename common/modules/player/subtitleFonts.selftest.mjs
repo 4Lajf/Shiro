@@ -62,13 +62,13 @@ assert.equal(
 )
 
 // 4. Preview CSS font-family resolution.
-assert.equal(resolvePreviewFontFamily({ isAndroid: false, font: null }), "'ShiruSub-Roboto', sans-serif")
-assert.equal(resolvePreviewFontFamily({ isAndroid: false, font: desktopGabarito }), "'ShiruSub-Gabarito', sans-serif")
+assert.equal(resolvePreviewFontFamily({ isAndroid: false, font: null }), "'ShiroSub-Roboto', sans-serif")
+assert.equal(resolvePreviewFontFamily({ isAndroid: false, font: desktopGabarito }), "'ShiroSub-Gabarito', sans-serif")
 assert.equal(
   resolvePreviewFontFamily({ isAndroid: false, font: { name: 'Gilroy-SemiBold', family: 'Gilroy' } }),
   "'lfa-Gilroy-SemiBold', sans-serif"
 )
-assert.equal(resolvePreviewFontFamily({ isAndroid: true, androidSubtitleFont: 'Nunito SemiBold' }), "'ShiruSub-Nunito', sans-serif")
+assert.equal(resolvePreviewFontFamily({ isAndroid: true, androidSubtitleFont: 'Nunito SemiBold' }), "'ShiroSub-Nunito', sans-serif")
 assert.equal(resolvePreviewFontFamily({ isAndroid: true, androidSubtitleFont: 'Gilroy-SemiBold' }), 'sans-serif')
 
 console.log('subtitleFonts.selftest.mjs passed')

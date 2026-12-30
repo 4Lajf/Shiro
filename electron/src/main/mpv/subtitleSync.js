@@ -82,7 +82,7 @@ export async function autoSyncSubtitleContent ({ videoPath = '', subtitleContent
 
   const extMatch = String(subtitleName || '').match(/\.(ass|ssa|srt|vtt)$/i)
   const ext = extMatch ? extMatch[0].toLowerCase() : '.ass'
-  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'shiru-subsync-'))
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'shiro-subsync-'))
   const token = crypto.randomUUID()
   const inPath = path.join(tmpDir, `${token}-in${ext}`)
   const outPath = path.join(tmpDir, `${token}-out${ext}`)

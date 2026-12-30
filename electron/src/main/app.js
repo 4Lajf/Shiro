@@ -13,7 +13,7 @@ import electronShutdownHandler from '@paymoapp/electron-shutdown-handler'
 import { development, store, windowBounds, getWindowState, saveWindowState, getDefaultBounds, openOutside, openNotificationLink, sanitizePresetTheme, resolveThemeBackgroundHex } from './util.js'
 import { emulateMode, instanceLabel, noAutoDevTools } from './userDataInit.js'
 import { guardAppWindow } from './windowGuard.js'
-import { whenDevServerReady } from './shiruMain.js'
+import { whenDevServerReady } from './shiroMain.js'
 import Discord from './discord.js'
 import Protocol from './protocol.js'
 import Updater from './updater.js'
@@ -144,8 +144,8 @@ export default class App {
       backgroundThrottling: false,
       preload: join(__dirname, '/preload.js'),
       additionalArguments: [
-        ...(development ? ['--shiru-dev'] : []),
-        ...(emulateMode ? [`--shiru-emulate=${emulateMode}`] : [])
+        ...(development ? ['--shiro-dev'] : []),
+        ...(emulateMode ? [`--shiro-emulate=${emulateMode}`] : [])
       ]
     },
     icon: this.icon,
@@ -280,7 +280,7 @@ export default class App {
     const fromMainApp = (event) => !!this.mainWindow && !this.mainWindow.isDestroyed() && event.sender === this.mainWindow.webContents && !!event.senderFrame && event.senderFrame.parent === null
     registerExtensionApprovals({ ipcMain, folder: app.getPath('userData'), fromApp: fromMainApp })
     // Public-only CORS-free fetch proxy for extension workers in packaged production builds (webSecurity: true).
-    const extFetchSession = session.fromPartition('shiru-ext-fetch')
+    const extFetchSession = session.fromPartition('shiro-ext-fetch')
     const extLookupImpl = async (host) => {
       if (typeof electronNet.resolveHost === 'function') {
         const resolved = await electronNet.resolveHost(host)
@@ -333,7 +333,7 @@ export default class App {
     const windowFocus = (focused) => {
       const contents = this.mainWindow?.webContents
       if (!contents || contents.isDestroyed()) return
-      contents.executeJavaScript(`window.dispatchEvent(new CustomEvent('shiru-window-focus', { detail: ${focused} }))`, true).catch(() => {})
+      contents.executeJavaScript(`window.dispatchEvent(new CustomEvent('shiro-window-focus', { detail: ${focused} }))`, true).catch(() => {})
     }
     this.mainWindow.on('blur', () => windowFocus(false))
     this.mainWindow.on('focus', () => windowFocus(true))
@@ -667,7 +667,7 @@ export default class App {
     // Open AniList / MyAnimeList OAuth in the user's real system browser so saved logins,
     // Google/Apple OAuth, and MAL's Google reCAPTCHA work natively; the redirect comes back
     // via the registered `shiro://alauth` / `shiro://malauth` protocol handler (guarded by signInGate).
-    // When running in an isolated profile (`--user-data-dir=`, `SHIRU_EMULATE=mobile|tv`, or dev `SHIRU_USER_DATA_DIR`),
+    // When running in an isolated profile (`--user-data-dir=`, `SHIRO_EMULATE=mobile|tv`, or dev `SHIRO_USER_DATA_DIR`),
     // `registerDefaultProtocols()` skips touching the OS `shiro://` handler so another Shiro PC instance
     // would otherwise intercept the OS callback. Open an isolated in-app auth window that captures the
     // `shiro://alauth` / `shiro://malauth` redirect and returns it directly to this window.
@@ -688,7 +688,7 @@ export default class App {
       const isIsolatedProfile = Boolean(
         process.argv.some((arg) => typeof arg === 'string' && arg.startsWith('--user-data-dir='))
         || emulateMode
-        || (development && (process.env.SHIRU_USER_DATA_DIR || '').trim())
+        || (development && (process.env.SHIRO_USER_DATA_DIR || '').trim())
       )
       if (!isIsolatedProfile) {
         await shell.openExternal(parsedUrl.toString())
@@ -715,7 +715,7 @@ export default class App {
             nodeIntegration: false,
             contextIsolation: true,
             sandbox: true,
-            partition: 'persist:shiru-oauth'
+            partition: 'persist:shiro-oauth'
           }
         })
         const cleanUa = authWin.webContents.getUserAgent()
@@ -774,7 +774,7 @@ export default class App {
   workerExit = createWorkerExitRecord()
 
   pageUrl (file) {
-    const devPort = Number(process.env.SHIRU_DEV_PORT) || 5000
+    const devPort = Number(process.env.SHIRO_DEV_PORT) || 5000
     return development ? `http://localhost:${devPort}/${file}` : `file://${join(__dirname, `/${file}`)}`
   }
 

@@ -8,29 +8,29 @@ export const isDev = !app.isPackaged && process.env.NODE_ENV?.trim() === 'develo
 // Never active in packaged production builds.
 export const emulateMode = (() => {
   if (!isDev) return ''
-  const raw = (process.env.SHIRU_EMULATE || app.commandLine.getSwitchValue('emulate') || '').trim().toLowerCase()
+  const raw = (process.env.SHIRO_EMULATE || app.commandLine.getSwitchValue('emulate') || '').trim().toLowerCase()
   return raw === 'mobile' || raw === 'tv' ? raw : ''
 })()
 
 export const instanceLabel = (() => {
   if (!isDev) return ''
-  const explicit = (process.env.SHIRU_INSTANCE_LABEL || app.commandLine.getSwitchValue('instance-label') || '').trim()
+  const explicit = (process.env.SHIRO_INSTANCE_LABEL || app.commandLine.getSwitchValue('instance-label') || '').trim()
   if (explicit) return explicit
   if (emulateMode === 'mobile') return 'Mobile Emulation'
   if (emulateMode === 'tv') return 'TV Emulation'
   return ''
 })()
 
-export const noAutoDevTools = isDev && (process.env.SHIRU_NO_DEVTOOLS === '1' || app.commandLine.hasSwitch('no-devtools'))
+export const noAutoDevTools = isDev && (process.env.SHIRO_NO_DEVTOOLS === '1' || app.commandLine.hasSwitch('no-devtools'))
 
-// In development, allow launching isolated Shiru instances (Watch Together / Syncplay, Mobile, TV)
-// via `SHIRU_USER_DATA_DIR`, `--user-data-dir=...`, or `SHIRU_EMULATE=mobile|tv` before `util.js` opens persist.json or single-instance lock runs.
+// In development, allow launching isolated Shiro instances (Watch Together / Syncplay, Mobile, TV)
+// via `SHIRO_USER_DATA_DIR`, `--user-data-dir=...`, or `SHIRO_EMULATE=mobile|tv` before `util.js` opens persist.json or single-instance lock runs.
 if (isDev) {
-  if (emulateMode && !process.env.SHIRU_EMULATE) process.env.SHIRU_EMULATE = emulateMode
+  if (emulateMode && !process.env.SHIRO_EMULATE) process.env.SHIRO_EMULATE = emulateMode
 
-  const rawUserData = (process.env.SHIRU_USER_DATA_DIR || app.commandLine.getSwitchValue('user-data-dir') || '').trim()
+  const rawUserData = (process.env.SHIRO_USER_DATA_DIR || app.commandLine.getSwitchValue('user-data-dir') || '').trim()
   const customUserData = rawUserData && rawUserData !== 'undefined' && rawUserData !== 'null' ? rawUserData : ''
-  const targetUserData = customUserData || (emulateMode ? join(tmpdir(), `shiru-dev-${emulateMode}`) : '')
+  const targetUserData = customUserData || (emulateMode ? join(tmpdir(), `shiro-dev-${emulateMode}`) : '')
   if (targetUserData) app.setPath('userData', targetUserData)
 
   // Match real Android phone (`pointer: coarse`, `hover: none`) and Android TV (`hover: none`, `pointer: none`)

@@ -297,7 +297,7 @@ assert.equal(hideSecrets({ indexUrl: 'https://index.example.org/short, https://i
     assert.equal(/token|secret/.test(JSON.stringify([withoutSecrets(odd), hideSecrets(odd)])), false, name)
     assert.deepEqual(keepLocalSecrets(withoutSecrets(odd), odd), odd)
   }
-  const plain = { extensionsNew: { 'https://tools.example.org/shiru/finder': { enabled: true, settings: {} } } }
+  const plain = { extensionsNew: { 'https://tools.example.org/shiro/finder': { enabled: true, settings: {} } } }
   assert.deepEqual(withoutSecrets(plain), plain, 'without its address it could not be had again')
   assert.deepEqual(keepLocalSecrets(backup, own), own)
   assert.equal(keepLocalSecrets({ extensionsNew: { 'gh:someone/token-tools/finder': { enabled: false, settings: {} } } }, own).extensionsNew['gh:someone/token-tools/finder'].enabled, false, 'what the backup says of it counts')

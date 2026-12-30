@@ -1,7 +1,7 @@
 // The UI Kit's installation screens scene (R339): every installation, first-launch, folder, sign-in, extension-approval,
 // and update-install screen mounts the app's own real component through its zero-side-effect `kit` seam and supports
 // fullscreen inspection.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/ui-kit-installation-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/ui-kit-installation-selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync as readRaw } from 'node:fs'
 import { INSTALLATION_SCREENS, installationScreen } from '../common/routes/showcase/installationScreens.js'

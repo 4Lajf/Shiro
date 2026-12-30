@@ -27,7 +27,7 @@ const HELD_MAX_MS = 2_000
 const HELD_RETRY_MS = 100
 
 /**
- * The chunk store every worker torrent writes through: fs-chunk-store with the files Shiru never downloads
+ * The chunk store every worker torrent writes through: fs-chunk-store with the files Shiro never downloads
  * (`isDangerousTorrentFileName`) taken out of it.
  *
  * Deselecting a file is not enough on its own. A piece can span a file boundary, fs-chunk-store writes a piece into every file
@@ -397,7 +397,7 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
     if (this.closed) return queueMicrotask(() => safeCb(new Error('Storage is closed')))
     const expected = index === this.lastChunkIndex ? this.lastChunkLength : this.chunkLength
     if (buf.length !== expected) return queueMicrotask(() => safeCb(new Error('Chunk length must be ' + expected)))
-    // Only the slices of files Shiru keeps, each at its own range: never the whole piece into one file.
+    // Only the slices of files Shiro keeps, each at its own range: never the whole piece into one file.
     const targets = this.chunkMap[index].filter((target) => !this.refusedFiles.has(target.file))
     let pending = targets.length
     if (!pending) return queueMicrotask(() => safeCb(null))
@@ -417,7 +417,7 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
 }
 
 /**
- * The runs of `start..end` that hold some byte Shiru keeps.
+ * The runs of `start..end` that hold some byte Shiro keeps.
  * @param {number} start
  * @param {number} end
  * @param {Set<number>} refusedPieces
@@ -437,7 +437,7 @@ function keptRuns (start, end, refusedPieces) {
 }
 
 /**
- * Clip every selection of `torrent` to pieces holding some byte Shiru keeps, and count refused files as complete.
+ * Clip every selection of `torrent` to pieces holding some byte Shiro keeps, and count refused files as complete.
  * @param {any} torrent
  * @param {UnsafeFileGuardStore} store
  */

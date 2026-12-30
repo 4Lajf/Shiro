@@ -33,7 +33,7 @@ assert.equal(hostLabelFromUrl(''), '')
 // 2. Building server options across remote NAS/PC, Shiro index, and extensions
 const options = buildModalServerOptions({
   remote: { enabled: true, label: 'My NAS', url: 'http://192.168.1.50:8789', hasEpisode: true, status: 'connected' },
-  shiru: { enabled: false },
+  shiro: { enabled: false },
   extensions: [
     { key: 'gh:repo/anime-index', name: 'Anime Index', enabled: true, isLocalIndex: true, localIndexUrl: 'http://127.0.0.1:8787' },
     { key: 'gh:repo/nyaa', name: 'Nyaa', enabled: true },

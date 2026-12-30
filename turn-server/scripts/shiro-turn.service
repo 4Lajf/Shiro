@@ -1,5 +1,5 @@
 [Unit]
-Description=Shiro Watch Together TURN relay (shiru-turn)
+Description=Shiro Watch Together TURN relay (shiro-turn)
 After=network-online.target
 Wants=network-online.target
 
@@ -7,9 +7,9 @@ Wants=network-online.target
 Type=simple
 User=nobody
 Group=nogroup
-EnvironmentFile=/etc/shiru-turn/env
+EnvironmentFile=/etc/shiro-turn/env
 Environment=GOMAXPROCS=1
-ExecStart=/usr/local/bin/shiru-turn
+ExecStart=/usr/local/bin/shiro-turn
 Restart=always
 RestartSec=3
 Nice=10

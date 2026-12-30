@@ -5,7 +5,7 @@
  */
 import { writable } from 'simple-store-svelte'
 import { settings } from '@/modules/settings.js'
-import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
+import { shiroSourceEnabled } from '@/modules/extensions/shiroSource.js'
 import { releaseIndexEventStore } from '@/modules/seasonal/grab/releaseIndexClient.js'
 import { feedEpisodes } from '@/modules/seasonal/grab/releaseIndexEvents.js'
 
@@ -14,7 +14,7 @@ export const currentLeads = () => releaseIndexEventStore()?.recent?.() || []
 
 /** @param {any} [value] the app settings @param {any[]} [leads] the index's leads, newest first */
 export function releaseFeedShown (value = settings.value, leads = currentLeads()) {
-  return shiruSourceEnabled(value) && feedEpisodes(leads).length > 0
+  return shiroSourceEnabled(value) && feedEpisodes(leads).length > 0
 }
 
 /** Whether the row shows now: follows the Shiro switch at once, and the feed whenever `refreshReleaseFeedShown` runs. */

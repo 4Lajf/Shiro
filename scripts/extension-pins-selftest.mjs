@@ -1,7 +1,7 @@
 // An extension keeps to the code the viewer added (common/modules/extensions/extensionPins.js; security audit 2026-11-11, second
 // pass, row 26). The app's real extensions manager (manager.js) is driven here with stand-ins for the network, the storage, the
 // settings, the worker and the toast: what code a worker is started with, and what the viewer is asked, is what is checked.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/extension-pins-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/extension-pins-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 
@@ -47,7 +47,7 @@ const x = globalThis.__x = {
   },
   settings: {
     // Shiro's own source switched off: installed extensions load only then (owner R26; sourceConflict.js `mayLoadExtension`).
-    value: { extensionsNew: { shiru: { enabled: false } } },
+    value: { extensionsNew: { shiro: { enabled: false } } },
     subscribe (fn) { fn(this.value); return () => {} },
     update (fn) { this.value = fn(this.value) }
   }
@@ -91,7 +91,7 @@ globalThis.fetch = async (url) => {
 const { extensionManager } = await import('../common/modules/extensions/manager.js')
 // The manager keeps the switches in step with the stored extensions as it starts: the built-in source's switch is no installed
 // extension and stays (deleting it turned Shiro's own search back on for a viewer who had turned it off).
-assert.deepEqual(x.settings.value.extensionsNew.shiru, { enabled: false }, 'Shiro\'s own search stays off')
+assert.deepEqual(x.settings.value.extensionsNew.shiro, { enabled: false }, 'Shiro\'s own search stays off')
 const { codeFingerprint, createExtensionPins, remoteLoads, remoteLoadsSentence, asksAboutLoads, BUILDS_NOTE, CLOSING: CLOSING_SENTENCE } = await import('../common/modules/extensions/extensionPins.js')
 
 let passed = 0
@@ -116,7 +116,7 @@ const questions = () => x.toasts.splice(0).filter((t) => t.action)
 
 await ok('added by the viewer: its code runs and is pinned; the next start runs the stored copy and fetches no code', async () => {
   assert.equal(await extensionManager.addSource(SOURCE), undefined)
-  x.settings.update((value) => ({ ...value, extensionsNew: { shiru: { enabled: false }, [KEY]: { enabled: true, settings: {} } } }))
+  x.settings.update((value) => ({ ...value, extensionsNew: { shiro: { enabled: false }, [KEY]: { enabled: true, settings: {} } } }))
   await start()
   assert.deepEqual(ranWith(), ['export default class { v = 1 }'])
   assert.equal(store.extensionPins[KEY], await codeFingerprint('export default class { v = 1 }'))
@@ -456,7 +456,7 @@ await ok('the stored copy of an extension is held to its pin: a copy changed in 
   x.toasts.length = 0; x.runs.length = 0
   remote.version = '1.0.0'; remote.code = 'export default class { v = 1 }'
   await extensionManager.addSource(SOURCE)
-  x.settings.update((value) => ({ ...value, extensionsNew: { shiru: { enabled: false }, [KEY]: { enabled: true, settings: {} } } }))
+  x.settings.update((value) => ({ ...value, extensionsNew: { shiro: { enabled: false }, [KEY]: { enabled: true, settings: {} } } }))
   await start()
   assert.deepEqual(ranWith(), ['export default class { v = 1 }'])
   closed()
@@ -485,7 +485,7 @@ await ok('where the pins are out of an extension\'s reach: they are read from th
   const { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
   const pathOf = await import('node:path')
-  const folder = mkdtempSync(pathOf.join(tmpdir(), 'shiru-approvals-'))
+  const folder = mkdtempSync(pathOf.join(tmpdir(), 'shiro-approvals-'))
   try {
     // The main process's side, wired as the app wires it; `call` is the app's window asking, `stranger` anything else.
     const handlers = {}
@@ -553,7 +553,7 @@ await ok('where the pins are out of an extension\'s reach: they are read from th
     assert.equal(await pins.storedCode('u/new', { locale: 'extension://C:/mine' }, 'code b'), 'code b', 'the viewer\'s own file is not pinned')
     assert.deepEqual(asked, [])
   } finally {
-    if (pathOf.dirname(folder) === pathOf.resolve(tmpdir()) && pathOf.basename(folder).startsWith('shiru-approvals-')) rmSync(folder, { recursive: true, force: true })
+    if (pathOf.dirname(folder) === pathOf.resolve(tmpdir()) && pathOf.basename(folder).startsWith('shiro-approvals-')) rmSync(folder, { recursive: true, force: true })
   }
 })
 
@@ -567,7 +567,7 @@ await ok('periodic extension self-update check is bounded and removes nothing: a
   x.toasts.length = 0; x.runs.length = 0
   remote.version = '1.0.0'; remote.code = 'export default class { v = 1 }'
   await extensionManager.addSource(SOURCE)
-  x.settings.update((value) => ({ ...value, extensionsNew: { shiru: { enabled: false }, [KEY]: { enabled: true, settings: {} } } }))
+  x.settings.update((value) => ({ ...value, extensionsNew: { shiro: { enabled: false }, [KEY]: { enabled: true, settings: {} } } }))
   await start()
   assert.deepEqual(ranWith(), ['export default class { v = 1 }'])
   // Its address now lists another extension only.

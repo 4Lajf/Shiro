@@ -35,7 +35,7 @@ export {
   matchesNoteFilter
 }
 
-const LOCAL_NOTES_KEY = 'shiru-local-anime-notes'
+const LOCAL_NOTES_KEY = 'shiro-local-anime-notes'
 
 /** @returns {Record<string, { text: string, updatedAt: number }>} */
 function readLocalNotes () {

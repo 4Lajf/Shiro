@@ -72,8 +72,8 @@ import java.util.concurrent.TimeUnit
 class MpvPlayer : Plugin(), MPV.EventObserver {
 
     companion object {
-        private const val TAG = "ShiruMpv"
-        private const val THEME_PREFS_NAME = "shiru_theme"
+        private const val TAG = "ShiroMpv"
+        private const val THEME_PREFS_NAME = "shiro_theme"
         private const val THEME_PREFS_KEY = "preset_theme"
         const val DEFAULT_DARK_BG = 0xFF17191C.toInt()
         const val AMOLED_BG = 0xFF000000.toInt()
@@ -219,14 +219,14 @@ class MpvPlayer : Plugin(), MPV.EventObserver {
             "ab-loop-a", "ab-loop-b", "deband"
         )
         /** Settings that need intermediate textures or a hardware decoder; ignored where film is drawn straight to the screen. */
-        private val PICTURE_FILTERS = setOf("shiru-shader-preset", "shiru-tone-mapping", "deband", "shiru-hwdec-mode")
+        private val PICTURE_FILTERS = setOf("shiro-shader-preset", "shiro-tone-mapping", "deband", "shiro-hwdec-mode")
         private val ALLOWED_GET_PROPERTIES = ALLOWED_SET_PROPERTIES + setOf(
             "track-list", "chapter-list", "duration", "time-pos", "eof-reached",
             "video-params", "demuxer-cache-duration", "estimated-vf-fps", "container-fps"
         )
         private const val BUILTIN_FAST_GLSL = """//!HOOK LUMA
 //!BIND HOOKED
-//!DESC Shiru Light Sharpen v2
+//!DESC Shiro Light Sharpen v2
 vec4 hook() {
   float c = HOOKED_texOff(0).x;
   float n = HOOKED_texOff(vec2(0.0, -1.0)).x;
@@ -241,7 +241,7 @@ vec4 hook() {
 """
         private const val BUILTIN_HQ_GLSL = """//!HOOK LUMA
 //!BIND HOOKED
-//!DESC Shiru Light Sharpen Plus v2
+//!DESC Shiro Light Sharpen Plus v2
 vec4 hook() {
   float c  = HOOKED_texOff(0).x;
   float n  = HOOKED_texOff(vec2(0.0, -1.0)).x;
@@ -285,7 +285,7 @@ vec4 hook() {
     private val thumbExecutor = Executors.newSingleThreadExecutor()
     private val shaderExecutor = Executors.newSingleThreadExecutor()
     private val ioExecutor = Executors.newSingleThreadExecutor()
-    private val mpvCmdThread = HandlerThread("ShiruMpvCmd").apply {
+    private val mpvCmdThread = HandlerThread("ShiroMpvCmd").apply {
         isDaemon = true
         start()
     }
@@ -1599,7 +1599,7 @@ vec4 hook() {
         }
         val data = call.data
         val raw = data.opt("value")
-        if (name == "shiru-match-frame-rate") {
+        if (name == "shiro-match-frame-rate") {
             mainHandler.post {
                 matchFrameRateEnabled = (raw as? Boolean) ?: true
                 applySurfaceFrameRate(attachedSurface)
@@ -1607,7 +1607,7 @@ vec4 hook() {
             }
             return
         }
-        if (name == "shiru-auto-pip") {
+        if (name == "shiro-auto-pip") {
             mainHandler.post {
                 autoPiPEnabled = (raw as? Boolean) ?: false
                 updateAutoPiP(isPlaying)
@@ -1615,7 +1615,7 @@ vec4 hook() {
             }
             return
         }
-        if (name == "shiru-screen-brightness") {
+        if (name == "shiro-screen-brightness") {
             mainHandler.post {
                 val level = (raw as? Number)?.toFloat() ?: -1f
                 val act = activity
@@ -1635,11 +1635,11 @@ vec4 hook() {
                         val player = if (destroyed) null else mpv
                         if (player != null) {
                             if (!takesPictureSetting(name, drawsStraightToScreen())) return@synchronized
-                            if (name == "shiru-shader-preset") {
+                            if (name == "shiro-shader-preset") {
                                 applyAndroidShaderPreset(player, raw)
                                 return@synchronized
                             }
-                            if (name == "shiru-hwdec-mode") {
+                            if (name == "shiro-hwdec-mode") {
                                 val mode = raw?.toString()?.trim()?.lowercase() ?: "auto"
                                 val resolved = when (mode) {
                                     "software", "no" -> "no"
@@ -1650,7 +1650,7 @@ vec4 hook() {
                                 player.setPropertyString("hwdec", resolved)
                                 return@synchronized
                             }
-                            if (name == "shiru-video-eq") {
+                            if (name == "shiro-video-eq") {
                                 val eq = raw as? org.json.JSONObject
                                 if (eq != null) {
                                     if (eq.has("brightness")) player.setPropertyInt("brightness", eq.optInt("brightness", 0).coerceIn(-100, 100))
@@ -1660,24 +1660,24 @@ vec4 hook() {
                                 }
                                 return@synchronized
                             }
-                            if (name == "shiru-tone-mapping") {
+                            if (name == "shiro-tone-mapping") {
                                 val tm = raw?.toString() ?: "auto"
                                 val clean = if (tm in listOf("auto", "bt.2446a", "spline", "reinhard", "clip")) tm else "auto"
                                 player.setPropertyString("tone-mapping", clean)
                                 return@synchronized
                             }
-                            if (name == "shiru-audio-channels") {
+                            if (name == "shiro-audio-channels") {
                                 val ch = raw?.toString() ?: "auto"
                                 val clean = if (ch == "stereo" || ch == "mono") ch else "auto-safe"
                                 player.setPropertyString("audio-channels", clean)
                                 return@synchronized
                             }
-                            if (name == "shiru-audio-eq") {
+                            if (name == "shiro-audio-eq") {
                                 audioEqPreset = raw?.toString() ?: "flat"
                                 rebuildAudioFilterChain(player)
                                 return@synchronized
                             }
-                            if (name == "shiru-secondary-sub-style") {
+                            if (name == "shiro-secondary-sub-style") {
                                 val obj = raw as? org.json.JSONObject
                                 if (obj != null) {
                                     if (obj.has("pos")) {
@@ -1691,7 +1691,7 @@ vec4 hook() {
                                 }
                                 return@synchronized
                             }
-                            if (name == "shiru-audio-norm") {
+                            if (name == "shiro-audio-norm") {
                                 val obj = raw as? org.json.JSONObject
                                 audioNormMode = obj?.optString("mode", "off") ?: raw?.toString() ?: "off"
                                 audioDialogueBoost = obj?.optBoolean("dialogueBoost", false) ?: false
@@ -1791,7 +1791,7 @@ vec4 hook() {
                     var safeName = File(name).name.replace(Regex("[^\\w.\\-()\\[\\] ]+"), "_").ifEmpty { "Subtitle.ass" }
                     val lower = safeName.lowercase()
                     if (ALLOWED_SUB_EXTS.none { lower.endsWith(it) }) safeName = "$safeName.ass"
-                    val subDir = File(context.cacheDir, "shiru-subs").apply { mkdirs() }
+                    val subDir = File(context.cacheDir, "shiro-subs").apply { mkdirs() }
                     // The player only needs those of the film that is on. Nobody else clears the older ones away.
                     subDir.listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 86_400_000L) it.delete() }
                     val file = File(subDir, "${UUID.randomUUID()}-$safeName")
@@ -1908,7 +1908,7 @@ vec4 hook() {
                     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                     val copyLatch = CountDownLatch(1)
                     var copyResult = PixelCopy.ERROR_UNKNOWN
-                    val cbThread = android.os.HandlerThread("ShiruPixelCopy")
+                    val cbThread = android.os.HandlerThread("ShiroPixelCopy")
                     try {
                         cbThread.start()
                         val cbHandler = Handler(cbThread.looper)
@@ -1945,7 +1945,7 @@ vec4 hook() {
                     } finally {
                         cmdLatch.countDown()
                     }
-                }, "ShiruMpvShot")
+                }, "ShiroMpvShot")
                 worker.isDaemon = true
                 worker.start()
                 val finished = try { cmdLatch.await(4500, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { false }
@@ -1964,7 +1964,7 @@ vec4 hook() {
     }
 
     /**
-     * Saves PNG screenshot bytes to the device's Pictures/Shiru gallery on Android Phone
+     * Saves PNG screenshot bytes to the device's Pictures/Shiro gallery on Android Phone
      * via MediaStore (API 29+) or external Pictures directory (API < 29).
      */
     @PluginMethod
@@ -2439,8 +2439,8 @@ vec4 hook() {
 
     private fun ensureBuiltinShaderFile(name: String): File? {
         val src = when (name) {
-            "shiru-anime-fast.glsl" -> BUILTIN_FAST_GLSL
-            "shiru-anime-hq.glsl" -> BUILTIN_HQ_GLSL
+            "shiro-anime-fast.glsl" -> BUILTIN_FAST_GLSL
+            "shiro-anime-hq.glsl" -> BUILTIN_HQ_GLSL
             else -> return null
         }
         return try {
@@ -2524,7 +2524,7 @@ vec4 hook() {
             if (a4kArr != null && a4kArr.length() > 0) {
                 if (isLowMemoryOr32BitTv()) {
                     // Multi-pass Anime4K CNN shaders exhaust GPU memory on 32-bit TV chips; fall back safely to Light Sharpen.
-                    ensureBuiltinShaderFile("shiru-anime-fast.glsl")?.let { resolvedPaths.add(it.absolutePath) }
+                    ensureBuiltinShaderFile("shiro-anime-fast.glsl")?.let { resolvedPaths.add(it.absolutePath) }
                 } else {
                     ensureBundledAnime4K()
                     val a4kDir = shaderAnime4kDir()
@@ -2539,7 +2539,7 @@ vec4 hook() {
                     if (found.size == a4kArr.length()) {
                         resolvedPaths.addAll(found)
                     } else {
-                        ensureBuiltinShaderFile("shiru-anime-fast.glsl")?.let { resolvedPaths.add(it.absolutePath) }
+                        ensureBuiltinShaderFile("shiro-anime-fast.glsl")?.let { resolvedPaths.add(it.absolutePath) }
                     }
                 }
             }
@@ -2559,9 +2559,9 @@ vec4 hook() {
                 }
             }
         } else if (preset == "light-sharpen" || preset == "anime4k-fast" || preset == "sharpen") {
-            ensureBuiltinShaderFile("shiru-anime-fast.glsl")?.let { resolvedPaths.add(it.absolutePath) }
+            ensureBuiltinShaderFile("shiro-anime-fast.glsl")?.let { resolvedPaths.add(it.absolutePath) }
         } else if (preset == "anime4k-hq") {
-            ensureBuiltinShaderFile("shiru-anime-hq.glsl")?.let { resolvedPaths.add(it.absolutePath) }
+            ensureBuiltinShaderFile("shiro-anime-hq.glsl")?.let { resolvedPaths.add(it.absolutePath) }
         }
 
         player.setPropertyDouble("sharpen", sharpen)
@@ -2761,37 +2761,37 @@ vec4 hook() {
     }
 
     private fun rebuildAudioFilterChain(player: MPV) {
-        for (label in listOf("@shiru_eq", "@shiru_dialogue", "@shiru_norm", "@shiru_limiter")) {
+        for (label in listOf("@shiro_eq", "@shiro_dialogue", "@shiro_norm", "@shiro_limiter")) {
             try { player.command("af", "remove", label) } catch (_: Exception) {}
         }
         var hasBoost = false
         when (audioEqPreset) {
             "vocal" -> {
-                player.command("af", "add", "@shiru_eq:lavfi=[equalizer=f=250:width_type=o:width=1.5:g=-2,equalizer=f=1800:width_type=o:width=1.5:g=3.5,equalizer=f=3500:width_type=o:width=1.5:g=3]")
+                player.command("af", "add", "@shiro_eq:lavfi=[equalizer=f=250:width_type=o:width=1.5:g=-2,equalizer=f=1800:width_type=o:width=1.5:g=3.5,equalizer=f=3500:width_type=o:width=1.5:g=3]")
                 hasBoost = true
             }
             "bass" -> {
-                player.command("af", "add", "@shiru_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=5,equalizer=f=180:width_type=o:width=1.2:g=3]")
+                player.command("af", "add", "@shiro_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=5,equalizer=f=180:width_type=o:width=1.2:g=3]")
                 hasBoost = true
             }
             "cinema" -> {
-                player.command("af", "add", "@shiru_eq:lavfi=[equalizer=f=70:width_type=o:width=1.4:g=4,equalizer=f=1000:width_type=o:width=1.2:g=-1.5,equalizer=f=6000:width_type=o:width=1.5:g=3]")
+                player.command("af", "add", "@shiro_eq:lavfi=[equalizer=f=70:width_type=o:width=1.4:g=4,equalizer=f=1000:width_type=o:width=1.2:g=-1.5,equalizer=f=6000:width_type=o:width=1.5:g=3]")
                 hasBoost = true
             }
             "soft" -> {
-                player.command("af", "add", "@shiru_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=-3,equalizer=f=6000:width_type=o:width=1.5:g=-3.5]")
+                player.command("af", "add", "@shiro_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=-3,equalizer=f=6000:width_type=o:width=1.5:g=-3.5]")
             }
         }
         if (audioDialogueBoost && activeAudioIs51) {
-            player.command("af", "add", "@shiru_dialogue:lavfi=[equalizer=f=1500:width_type=o:width=2:g=3,equalizer=f=3000:width_type=o:width=1.5:g=2.5]")
+            player.command("af", "add", "@shiro_dialogue:lavfi=[equalizer=f=1500:width_type=o:width=2:g=3,equalizer=f=3000:width_type=o:width=1.5:g=2.5]")
             hasBoost = true
         }
         when (audioNormMode) {
-            "balanced" -> player.command("af", "add", "@shiru_norm:lavfi=[dynaudnorm=f=250:g=31:p=0.80:m=3:s=5]")
-            "night" -> player.command("af", "add", "@shiru_norm:lavfi=[acompressor=threshold=0.1:ratio=4:attack=10:release=250:makeup=2,dynaudnorm=f=150:g=15:p=0.60:m=5:s=12]")
+            "balanced" -> player.command("af", "add", "@shiro_norm:lavfi=[dynaudnorm=f=250:g=31:p=0.80:m=3:s=5]")
+            "night" -> player.command("af", "add", "@shiro_norm:lavfi=[acompressor=threshold=0.1:ratio=4:attack=10:release=250:makeup=2,dynaudnorm=f=150:g=15:p=0.60:m=5:s=12]")
         }
         if (hasBoost) {
-            try { player.command("af", "add", "@shiru_limiter:lavfi=[alimiter=limit=0.95:attack=5:release=50]") } catch (_: Exception) {}
+            try { player.command("af", "add", "@shiro_limiter:lavfi=[alimiter=limit=0.95:attack=5:release=50]") } catch (_: Exception) {}
         }
     }
 

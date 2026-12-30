@@ -1,6 +1,6 @@
 // A release started outside the release window (the download / watch icon, a feed notification's click) takes the server's file
 // choice when the episode's list has that release (common/modules/seasonal/grab/servedChoiceCore.js); else it starts as before.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/served-choice-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/served-choice-selftest.mjs
 import assert from 'node:assert/strict'
 import { deliveryOfHash, servedChoiceFor, canAskFor, SERVED_CHOICE_TIMEOUT_MS } from '../common/modules/seasonal/grab/servedChoiceCore.js'
 

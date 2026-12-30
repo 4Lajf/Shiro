@@ -4,7 +4,7 @@
 // every release feed (animeschedule.js checkManifestAndFeeds: force); a feed read the app aborts on going offline makes
 // feedChanged reject, and updateSections handed that rejection to a `.then` with no `.catch` (its try/catch only sees what is
 // thrown at once). This loads the real sections.js with the schedule module replaced by one whose feed read fails that way.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/offline-sections-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/offline-sections-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 

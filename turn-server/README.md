@@ -1,8 +1,8 @@
-# Shiro TURN Relay (`coturn` + Go `shiru-turn`)
+# Shiro TURN Relay (`coturn` + Go `shiro-turn`)
 
 Production RFC 5766 TURN relay configurations for Watch Together direct arbitrary video file sharing:
 - **`turn-server/coturn/` (Primary Production — Native C `coturn`)**: Ultra-lean Docker deployment (`coturn/coturn:alpine`, `network_mode: host`, `2.0` CPU cap, `512m` RAM cap, 2 relay threads, `total-quota=512`, ports `49152-51152`, uncapped throughput `max-bps=0`/`bps-capacity=0`, full SSRF/LAN `denied-peer-ip` rules) deployed on `lycoris-new` (`13.140.153.84:3478`).
-- **`turn-server/*.go` (Hardened Go `shiru-turn` Alternative)**: Self-contained static Go binary using [`pion/turn/v4`](https://github.com/pion/turn) with `GOMAXPROCS=1`, `128 MiB` memory limit, anti-scanner TCP/UDP guards, non-spinning bandwidth pacing, and SSRF filtering.
+- **`turn-server/*.go` (Hardened Go `shiro-turn` Alternative)**: Self-contained static Go binary using [`pion/turn/v4`](https://github.com/pion/turn) with `GOMAXPROCS=1`, `128 MiB` memory limit, anti-scanner TCP/UDP guards, non-spinning bandwidth pacing, and SSRF filtering.
 
 Both implement stateless HMAC-SHA1 `use-auth-secret` authentication matching [`watch-worker/src/index.js`](../watch-worker/src/index.js) byte-for-byte.
 
@@ -14,17 +14,17 @@ Native C `coturn` delivers maximum throughput per watt/CPU cycle (~3–5× lower
 
 ```bash
 # On the VPS (e.g. lycoris-new / 13.140.153.84):
-mkdir -p /opt/shiru-turn
-# Copy turn-server/coturn/docker-compose.yml -> /opt/shiru-turn/docker-compose.yml
-# Render turn-server/coturn/turnserver.conf.template -> /opt/shiru-turn/turnserver.conf
+mkdir -p /opt/shiro-turn
+# Copy turn-server/coturn/docker-compose.yml -> /opt/shiro-turn/docker-compose.yml
+# Render turn-server/coturn/turnserver.conf.template -> /opt/shiro-turn/turnserver.conf
 #   with __TURN_PUBLIC_IP__=13.140.153.84 and __TURN_SECRET__=<64-char hex>
-chown 65534:65534 /opt/shiru-turn/turnserver.conf && chmod 600 /opt/shiru-turn/turnserver.conf
-cd /opt/shiru-turn && docker compose up -d
+chown 65534:65534 /opt/shiro-turn/turnserver.conf && chmod 600 /opt/shiro-turn/turnserver.conf
+cd /opt/shiro-turn && docker compose up -d
 ```
 
 ---
 
-## Option 2: Hardened Go `shiru-turn` (Docker / Coolify / `systemd`)
+## Option 2: Hardened Go `shiro-turn` (Docker / Coolify / `systemd`)
 
 ### Lean Resource & DoS Protections
 - **Single-core & bounded RAM by default**: enforces `runtime.GOMAXPROCS(1)` (`TURN_MAX_PROCS=1`) and `debug.SetMemoryLimit(128 MiB)` (`TURN_MEM_LIMIT_MB=128`) inside the binary.
@@ -44,18 +44,18 @@ cd /opt/shiru-turn && docker compose up -d
 ### Via `systemd` (no Docker needed)
 ```bash
 node turn-server/scripts/build.mjs
-scp turn-server/dist/shiru-turn-linux-amd64 root@<vps>:/usr/local/bin/shiru-turn
-scp turn-server/scripts/shiru-turn.service root@<vps>:/etc/systemd/system/shiru-turn.service
-ssh root@<vps> 'chmod +x /usr/local/bin/shiru-turn && mkdir -p /etc/shiru-turn'
-# Create /etc/shiru-turn/env (chmod 600) with TURN_SECRET=... and TURN_PORT=3478
-ssh root@<vps> 'systemctl daemon-reload && systemctl enable --now shiru-turn'
+scp turn-server/dist/shiro-turn-linux-amd64 root@<vps>:/usr/local/bin/shiro-turn
+scp turn-server/scripts/shiro-turn.service root@<vps>:/etc/systemd/system/shiro-turn.service
+ssh root@<vps> 'chmod +x /usr/local/bin/shiro-turn && mkdir -p /etc/shiro-turn'
+# Create /etc/shiro-turn/env (chmod 600) with TURN_SECRET=... and TURN_PORT=3478
+ssh root@<vps> 'systemctl daemon-reload && systemctl enable --now shiro-turn'
 ```
 
 ---
 
 ## Option 3 (Primary Long-Term Architecture): Cloudflare Realtime TURN + `lycoris-new` Fallback
 
-`watch-worker/src/index.js` prefers **Cloudflare Realtime TURN** (`1,000 GB/month` free global Anycast, guarded by `CF_TURN_MONTHLY_CAP_GB=950` default) whenever configured, and **always appends `lycoris-new` `shiru-coturn` (`13.140.153.84:3478`) as automatic fallback** (and promotes it immediately if Cloudflare keys are unset, disabled, over cap, or return an error/timeout):
+`watch-worker/src/index.js` prefers **Cloudflare Realtime TURN** (`1,000 GB/month` free global Anycast, guarded by `CF_TURN_MONTHLY_CAP_GB=950` default) whenever configured, and **always appends `lycoris-new` `shiro-coturn` (`13.140.153.84:3478`) as automatic fallback** (and promotes it immediately if Cloudflare keys are unset, disabled, over cap, or return an error/timeout):
 1. In Cloudflare Dashboard → **Realtime → TURN Server → Add TURN Key**, copy the **Token ID** and **API Token**.
 2. Run inside `watch-worker/`:
    ```bash

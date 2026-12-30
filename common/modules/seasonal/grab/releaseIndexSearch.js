@@ -5,7 +5,7 @@
  * for The Throne 01`.
  *
  * A row is what the app shows and enqueues (name, hash, ids, seeder scrape). When a viewer configures an optional custom
- * release-index URL (`releaseIndexClient.js`), `shiruSource.js` reads its rows as the listing itself (`primary`), and
+ * release-index URL (`releaseIndexClient.js`), `shiroSource.js` reads its rows as the listing itself (`primary`), and
  * `releaseIndexEvents.js` adds live event rows beside it (`addReleaseIndexCandidateSource`).
  */
 
@@ -54,7 +54,7 @@ function sourceRows (target, fns = [source, ...extraSources]) {
  * NEW alone, an Anime Tosho id (`atId`): the id is what the existence check and the link read, the name is what the list
  * shows. None when nothing is connected, and none when the source fails.
  *
- * `primary`: the rows are the listing itself (the custom release-index source, `shiruSource.js`), not leads beside a search: the
+ * `primary`: the rows are the listing itself (the custom release-index source, `shiroSource.js`), not leads beside a search: the
  * index's tracker scrape as the seeder count, and a release the index found on Anime Tosho NEW marked as listed there (a listing
  * note, not a trust signal: trust is the server's).
  *

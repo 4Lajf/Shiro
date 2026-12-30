@@ -6,7 +6,7 @@
 // outside peer. It shows the hazard with the plain store first, then what each real case does: the same release added again,
 // the same content under another fingerprint, a re-release under the same name, a v2 with its own name, a batch that holds
 // an episode already downloaded alone.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/held-files-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/held-files-selftest.mjs
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
@@ -23,7 +23,7 @@ let passed = 0
 const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
 const FOLDS_CASE = process.platform === 'win32' || process.platform === 'darwin'
 const PIECE = 16 * 1024
-const root = mkdtempSync(path.join(tmpdir(), 'shiru-held-files-'))
+const root = mkdtempSync(path.join(tmpdir(), 'shiro-held-files-'))
 const downloads = path.join(root, 'downloads')
 mkdirSync(path.join(downloads, CACHE_FOLDER_NAME), { recursive: true })
 const localOnly = { dht: false, tracker: false, lsd: false, utp: false, natUpnp: false, natPmp: false }
@@ -372,6 +372,6 @@ try {
   const links = []
   const walk = (dir) => { for (const entry of readdirSync(dir, { withFileTypes: true })) { if (entry.isSymbolicLink()) links.push(entry.name); else if (entry.isDirectory()) walk(path.join(dir, entry.name)) } }
   if (existsSync(root)) walk(root)
-  if (!links.length && path.dirname(root) === path.resolve(tmpdir()) && path.basename(root).startsWith('shiru-held-files-')) rmSync(root, { recursive: true, force: true })
+  if (!links.length && path.dirname(root) === path.resolve(tmpdir()) && path.basename(root).startsWith('shiro-held-files-')) rmSync(root, { recursive: true, force: true })
 }
 process.exit(process.exitCode || 0)

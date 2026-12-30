@@ -17,7 +17,7 @@
 //
 // usage: node scripts/uikit-walk.mjs --build <development build dir> --shots <dir> [--max-presses 40] [--commit <sha>]
 //        [--scenes "<scene>,<scene>"]   only these scenes of the side list (a walk split into shorter runs)
-// It drives the build with the PC's look helper (handbook 04, job f): SHIRU_CDP=<file URL of cdp.mjs>, defaulting to
+// It drives the build with the PC's look helper (handbook 04, job f): SHIRO_CDP=<file URL of cdp.mjs>, defaulting to
 // `.local/scripts/cdp.mjs` (or `scripts/cdp-helper.mjs`). A look: run by the coordinator under the PC lock.
 import { existsSync, mkdirSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -26,7 +26,7 @@ import { pathToFileURL } from 'node:url'
 import { collectBoxes, pageSignature, repeatedIn, reportMarkdown } from '../common/routes/showcase/walkChecks.mjs'
 
 const localCdpPath = new URL('../.local/scripts/cdp.mjs', import.meta.url)
-const CDP = process.env.SHIRU_CDP || (existsSync(localCdpPath) ? pathToFileURL(localCdpPath).href : new URL('./cdp-helper.mjs', import.meta.url).href)
+const CDP = process.env.SHIRO_CDP || (existsSync(localCdpPath) ? pathToFileURL(localCdpPath).href : new URL('./cdp-helper.mjs', import.meta.url).href)
 const { launch, sleep, maxRunTime } = await import(CDP)
 
 // 45 minutes: with every scene reachable, the whole kit (15 scenes, up to 40 presses a state) took more than 20 (the look of 20 Nov
@@ -46,7 +46,7 @@ mkdirSync(SHOTS, { recursive: true })
 const out = { at: new Date().toString(), commit: arg('--commit', ''), scenes: [], repeated: [], silent: [], questions: [], notes: [] }
 const note = (s) => { out.notes.push(s); console.error(`note ${s}`) }
 // Its own temp folder: otherwise the download folder is D:\tmp\webtorrent, which holds real files on this PC (handbook 04 f, step 5).
-const OWN_TMP = mkdtempSync(join(tmpdir(), 'shiru-uikit-walk-'))
+const OWN_TMP = mkdtempSync(join(tmpdir(), 'shiro-uikit-walk-'))
 // NODE_ENV development: launch() sets production unless told, and the side bar shows the UI Kit only in development.
 const A = await launch(BUILD, { cwd: OWN_TMP, env: { TMP: OWN_TMP, TEMP: OWN_TMP, NODE_ENV: 'development' } })
 // A page question blocks the page: every press, picture and read after it gets no answer. Cancel it at once and list it.

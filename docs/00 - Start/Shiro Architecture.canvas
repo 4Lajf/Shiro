@@ -63,7 +63,7 @@
       "y": 230,
       "width": 400,
       "height": 230,
-      "text": "### Android Phone & TV (`capacitor/`)\n- Native `MpvPlayer.kt`, `RemoteDiscovery.java`, embedded `localIndex.js`\n- Phone: direct WebTorrent, PiP, `ShiruOffline/`\n- TV: stream-only (`R18`), D-pad, PC offload\n- See [[Testing & Live Verification]]"
+      "text": "### Android Phone & TV (`capacitor/`)\n- Native `MpvPlayer.kt`, `RemoteDiscovery.java`, embedded `localIndex.js`\n- Phone: direct WebTorrent, PiP, `ShiroOffline/`\n- TV: stream-only (`R18`), D-pad, PC offload\n- See [[Testing & Live Verification]]"
     },
     {
       "id": "grp-core",

@@ -57,7 +57,7 @@ async function world ({ sleptMs = Infinity } = {}) {
         member.got.push(message)
         if (message.kind === 'hello') {
           line = line.then(async () => {
-            const sig = await key.sign(`shiru-lobby|proof|${code}|${key.id}|${await memberId(message.key)}|${message.nonce}`)
+            const sig = await key.sign(`shiro-lobby|proof|${code}|${key.id}|${await memberId(message.key)}|${message.nonce}`)
             far.set(peer, { id: await memberId(message.key), nonce: message.nonce, sent: 0 })
             pending.push({ to: peer.other, from: peer.back, message: { kind: 'proof', sig } })
           })
@@ -67,7 +67,7 @@ async function world ({ sleptMs = Infinity } = {}) {
             const to = far.get(peer)
             if (!to) return
             const seq = ++to.sent
-            const sig = await key.sign(['shiru-lobby', 'said', code, key.id, to.id, to.nonce, seq, 'here', JSON.stringify(message.n)].join('|'))
+            const sig = await key.sign(['shiro-lobby', 'said', code, key.id, to.id, to.nonce, seq, 'here', JSON.stringify(message.n)].join('|'))
             pending.push({ to: peer.other, from: peer.back, message: { kind: 'said', what: 'here', words: message.n, seq, sig } })
           })
         }
@@ -81,7 +81,7 @@ async function world ({ sleptMs = Infinity } = {}) {
     /** A take-over of `term` signed by this member, on the chain and list it was last told. */
     member.takeOver = async (told = member.told()) => {
       const link = { kind: 'takeover', term: told.list.term, list: told.list, by: key.publicKey }
-      const sig = await key.sign(`shiru-lobby|takeover|${code}|${link.term}|${told.list.seq}|${told.list.sig}|${key.publicKey}`)
+      const sig = await key.sign(`shiro-lobby|takeover|${code}|${link.term}|${told.list.seq}|${told.list.sig}|${key.publicKey}`)
       return { creator: told.chain.creator, links: [...told.chain.links, { ...link, sig }] }
     }
     /** A list and a download this member signs as the host of `term`, numbered `seq`. */
@@ -89,8 +89,8 @@ async function world ({ sleptMs = Infinity } = {}) {
       const list = { kind: 'list', term, seq, members: [key.publicKey] }
       const pick = { kind: 'pick', term, seq, magnet }
       return {
-        list: { ...list, sig: await key.sign(`shiru-lobby|list|${code}|${term}|${seq}|${JSON.stringify(list.members)}`) },
-        pick: { ...pick, sig: await key.sign(`shiru-lobby|pick|${code}|${term}|${seq}|${JSON.stringify(magnet)}`) }
+        list: { ...list, sig: await key.sign(`shiro-lobby|list|${code}|${term}|${seq}|${JSON.stringify(list.members)}`) },
+        pick: { ...pick, sig: await key.sign(`shiro-lobby|pick|${code}|${term}|${seq}|${JSON.stringify(magnet)}`) }
       }
     }
     members.set(name, member)
@@ -221,14 +221,14 @@ await ok('an attacker in the lobby: host by saying so, a download of its own, a 
   // "I am the host": a chain that starts at the attacker's own key (it is not the key in the code).
   await say({ kind: 'state', chain: { creator: evil.key.publicKey, links: [] }, list: null, pick: null })
   // A hand-over to itself that the host never signed (signed by the attacker instead).
-  await say({ kind: 'state', chain: { creator: host.key.publicKey, links: [{ kind: 'handover', term: 1, to: evil.key.publicKey, sig: await evil.key.sign(`shiru-lobby|handover|${w.code}|1|${evil.key.publicKey}`) }] }, list: null, pick: null })
+  await say({ kind: 'state', chain: { creator: host.key.publicKey, links: [{ kind: 'handover', term: 1, to: evil.key.publicKey, sig: await evil.key.sign(`shiro-lobby|handover|${w.code}|1|${evil.key.publicKey}`) }] }, list: null, pick: null })
   // A download under the real chain, signed by the attacker; and with no signature at all.
   const fake = { kind: 'pick', term: 1, seq: 9, magnet: 'magnet:?xt=urn:btih:' + 'e'.repeat(40) }
-  await say({ kind: 'state', chain: { creator: host.key.publicKey, links: [] }, list: null, pick: { ...fake, sig: await evil.key.sign(`shiru-lobby|pick|${w.code}|1|9|${JSON.stringify(fake.magnet)}`) } })
+  await say({ kind: 'state', chain: { creator: host.key.publicKey, links: [] }, list: null, pick: { ...fake, sig: await evil.key.sign(`shiro-lobby|pick|${w.code}|1|9|${JSON.stringify(fake.magnet)}`) } })
   await say({ kind: 'state', chain: { creator: host.key.publicKey, links: [] }, list: null, pick: fake })
   // The host's own earlier download, sent again (a real signature, an old number).
   const old = { kind: 'pick', term: 1, seq: 1, magnet: 'magnet:?xt=urn:btih:' + '1'.repeat(40) }
-  await say({ kind: 'state', chain: { creator: host.key.publicKey, links: [] }, list: null, pick: { ...old, sig: await host.key.sign(`shiru-lobby|pick|${w.code}|1|1|${JSON.stringify(old.magnet)}`) } })
+  await say({ kind: 'state', chain: { creator: host.key.publicKey, links: [] }, list: null, pick: { ...old, sig: await host.key.sign(`shiro-lobby|pick|${w.code}|1|1|${JSON.stringify(old.magnet)}`) } })
   // Rubbish.
   for (const message of [null, 7, 'state', {}, { kind: 'state' }, { kind: 'state', chain: { creator: 'x', links: 'y' } }, { kind: 'state', chain: { creator: host.key.publicKey, links: [null] } }, { kind: 'proof' }, { kind: 'hello', key: 5 }]) await say(message)
   assert.equal(JSON.stringify([victim.hosts, victim.picks]), before, 'the victim\'s host and downloads are what they were')
@@ -273,7 +273,7 @@ await ok('the host hands the role on: the named member is the host for everyone,
   assert.deepEqual(b.picks.at(-1), { magnet: 'magnet:?xt=urn:btih:' + 'c'.repeat(40), hostId: c.key.id, term: 2, seq: 1 })
   // The old host's download from its own term, sent again: not this term's.
   const stale = { kind: 'pick', term: 1, seq: 5, magnet: 'magnet:?xt=urn:btih:' + 'd'.repeat(40) }
-  await w.inject(b, host, { kind: 'state', chain: null, list: null, pick: { ...stale, sig: await host.key.sign(`shiru-lobby|pick|${w.code}|1|5|${JSON.stringify(stale.magnet)}`) } })
+  await w.inject(b, host, { kind: 'state', chain: null, list: null, pick: { ...stale, sig: await host.key.sign(`shiro-lobby|pick|${w.code}|1|5|${JSON.stringify(stale.magnet)}`) } })
   await w.settle()
   assert.equal(b.picks.length, 1)
 })
@@ -386,7 +386,7 @@ await ok('a take-over while the host is there: members who see the host ignore i
   // The attacker is on the host's list (it joined), and signs a take-over as if the host had gone.
   const list = (await latestList(w, host))
   const link = { kind: 'takeover', term: 1, list, by: evil.key.publicKey }
-  const chain = { creator: host.key.publicKey, links: [{ ...link, sig: await evil.key.sign(`shiru-lobby|takeover|${w.code}|1|${list.seq}|${list.sig}|${evil.key.publicKey}`) }] }
+  const chain = { creator: host.key.publicKey, links: [{ ...link, sig: await evil.key.sign(`shiro-lobby|takeover|${w.code}|1|${list.seq}|${list.sig}|${evil.key.publicKey}`) }] }
   assert.ok(await chainHosts(w.code, chain), 'the take-over itself is well signed: only the moment is wrong')
   await w.inject(b, evil, { kind: 'state', chain, list: null, pick: null })
   await w.settle()
@@ -472,11 +472,11 @@ await ok('a newcomer is handed a made-up chain: it checks it back to its invite 
   // No chain passes that does not start at the key in the code, or whose links the right key did not sign.
   assert.equal(await chainHosts(w.code, { creator: stranger.publicKey, links: [] }), null)
   assert.equal(await chainHosts(w.code, { creator: host.key.publicKey, links: [{ kind: 'handover', term: 1, to: stranger.publicKey, sig: await stranger.sign('x') }] }), null)
-  assert.equal(await chainHosts(w.code, { creator: host.key.publicKey, links: [{ kind: 'handover', term: 2, to: stranger.publicKey, sig: await host.key.sign(`shiru-lobby|handover|${w.code}|2|${stranger.publicKey}`) }] }), null, 'a link for the wrong term')
+  assert.equal(await chainHosts(w.code, { creator: host.key.publicKey, links: [{ kind: 'handover', term: 2, to: stranger.publicKey, sig: await host.key.sign(`shiro-lobby|handover|${w.code}|2|${stranger.publicKey}`) }] }), null, 'a link for the wrong term')
   // A take-over by someone the host never listed.
   const list = await latestList(w, b)
   const link = { kind: 'takeover', term: 1, list, by: stranger.publicKey }
-  assert.equal(await chainHosts(w.code, { creator: host.key.publicKey, links: [{ ...link, sig: await stranger.sign(`shiru-lobby|takeover|${w.code}|1|${list.seq}|${list.sig}|${stranger.publicKey}`) }] }), null)
+  assert.equal(await chainHosts(w.code, { creator: host.key.publicKey, links: [{ ...link, sig: await stranger.sign(`shiro-lobby|takeover|${w.code}|1|${list.seq}|${list.sig}|${stranger.publicKey}`) }] }), null)
   // The same lobby's chain under another lobby's code.
   assert.equal(await chainHosts('f'.repeat(48), { creator: host.key.publicKey, links: [] }), null)
   assert.deepEqual(await chainHosts(w.code, { creator: host.key.publicKey, links: [] }), [host.key.publicKey])
@@ -697,7 +697,7 @@ await ok('the proof of a key counts for one connection: a member on two connecti
   const numberOnFirst = sent.find((entry) => entry.on === 'm1' && entry.message.kind === 'hello').message.nonce
   const otherKey = await makeMemberKey()
   const away = { reason: 'outdated_peer', peerVersion: 2, hostVersion: 3 }
-  const signedFor = async (...who) => ({ kind: 'said', what: 'reject', words: away, seq: 60, sig: await creatorKey.sign(['shiru-lobby', 'said', code, creatorKey.id, ...who, numberOnFirst, 60, 'reject', JSON.stringify(away)].join('|')) })
+  const signedFor = async (...who) => ({ kind: 'said', what: 'reject', words: away, seq: 60, sig: await creatorKey.sign(['shiro-lobby', 'said', code, creatorKey.id, ...who, numberOnFirst, 60, 'reject', JSON.stringify(away)].join('|')) })
   const taken = saidTo.member.length
   await member.receive(m1, await signedFor(otherKey.id))
   await member.receive(m1, await signedFor())
@@ -721,7 +721,7 @@ await ok('the proof of a key counts for one connection: a member on two connecti
   // it is not taken: a connection says nothing before it has proved its key.
   const helloOnThird = sent.find((entry) => entry.on === 'h3' && entry.message.kind === 'hello').message
   const words = 'Said too early.'
-  const early = { kind: 'said', what: 'message', words, seq: 1, sig: await memberKey.sign(['shiru-lobby', 'said', code, memberKey.id, creatorKey.id, helloOnThird.nonce, 1, 'message', JSON.stringify(words)].join('|')) }
+  const early = { kind: 'said', what: 'message', words, seq: 1, sig: await memberKey.sign(['shiro-lobby', 'said', code, memberKey.id, creatorKey.id, helloOnThird.nonce, 1, 'message', JSON.stringify(words)].join('|')) }
   await host.receive(h3, early)
   assert.deepEqual(saidTo.host, [], 'nothing was taken on it')
   assert.deepEqual(host.connectionsOf(memberKey.id), [h1, h2])

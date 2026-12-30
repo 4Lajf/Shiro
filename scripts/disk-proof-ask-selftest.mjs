@@ -3,7 +3,7 @@
 // look, and the next check handed the release over again (audit row A18, measured 2026-11-12). Now the tracker asks the engine to
 // read the file from the disk first (client/lib/diskProof.js) and leaves the record alone until it answers.
 // The engine's side is scripts/download-engine-selftest.mjs "restart-confirms-file-on-disk".
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/disk-proof-ask-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/disk-proof-ask-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 

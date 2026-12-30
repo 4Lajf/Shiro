@@ -105,7 +105,7 @@ module.exports = (parentDir, alias = {}, aliasFields = 'browser', filename = 'ap
 <meta charset='utf-8'>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#17191C">
-<script>(function(){try{if(localStorage.getItem('shiru:presetTheme')==='default-amoled'){document.documentElement.setAttribute('data-theme','default-amoled');var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content','#000000');}}catch(e){}})()</script>
+<script>(function(){try{if(localStorage.getItem('shiro:presetTheme')==='default-amoled'){document.documentElement.setAttribute('data-theme','default-amoled');var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content','#000000');}}catch(e){}})()</script>
 <title>Shiro</title>
 
 <link rel="preconnect" href="https://i.ytimg.com">

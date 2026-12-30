@@ -2,7 +2,7 @@
 // through its one seam, the `kit` input; the window reads its version, notes, platform and button state from that seam and nothing
 // else; with `kit` set it opens nothing of the app's, closes nothing and installs nothing; the app's own path is unchanged; and
 // the scene mounts the real window.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/ui-kit-update-window-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/ui-kit-update-window-selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync as readRaw } from 'node:fs'
 import { createRequire } from 'node:module'

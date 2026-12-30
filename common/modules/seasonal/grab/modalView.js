@@ -58,7 +58,7 @@ export function modalDeliveryRoute (row, opts = {}) {
 
 /** How long a seeder count the user checked by hand stands in for the listing's missing one. */
 export const SEEDER_CHECK_TTL_MS = 24 * 60 * 60 * 1000
-const SEEDER_CHECKS_KEY = 'shiru:seederChecks'
+const SEEDER_CHECKS_KEY = 'shiro:seederChecks'
 const SEEDER_CHECKS_CAP = 500
 
 /**

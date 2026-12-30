@@ -1,4 +1,4 @@
-// Makes a key for signing Shiru's updates, on the owner's own computer. See docs/04 - Platforms & Operations/Update Signing.md.
+// Makes a key for signing Shiro's updates, on the owner's own computer. See docs/04 - Platforms & Operations/Update Signing.md.
 //
 //   node scripts/update-key.mjs new <folder> [--name everyday]    a new key file in <folder>, and its public half printed
 //   node scripts/update-key.mjs show <key file>                   the public half of a key file, printed again
@@ -40,7 +40,7 @@ await run(async () => {
   refuseOnBuildServer()
   const folder = path.resolve(target)
   const caution = refuseInsideRepository(folder, 'That folder')
-  const file = path.join(folder, `shiru-update-key-${name}.pem`)
+  const file = path.join(folder, `shiro-update-key-${name}.pem`)
   if (existsSync(file)) throw new Refused(`${file} already exists. A key is never overwritten: choose another --name or another folder.`)
 
   const passphrase = await askHidden(`A passphrase for the new key (at least ${PASSPHRASE_MIN} characters; nothing you type is shown): `)
@@ -57,7 +57,7 @@ await run(async () => {
     '',
     `Made: ${file}`,
     '',
-    'This file and its passphrase are the private key. Whoever has both can sign an update every installed Shiru accepts.',
+    'This file and its passphrase are the private key. Whoever has both can sign an update every installed Shiro accepts.',
     'Lose either one and this key can never sign again. Keep a copy of the file somewhere that is not this computer,',
     'and never put it in a repository, a chat or a build server.',
     ...(caution ? [caution] : []),

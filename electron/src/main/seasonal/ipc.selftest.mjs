@@ -13,7 +13,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const userData = mkdtempSync(join(tmpdir(), 'shiru-ipc-selftest-'))
+const userData = mkdtempSync(join(tmpdir(), 'shiro-ipc-selftest-'))
 
 const electronStub = `
 import { EventEmitter } from 'node:events'

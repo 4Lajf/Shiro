@@ -144,17 +144,17 @@ body h6 {
  * while lifting bottom dialogue cleanly above the seekbar with zero aspect distortion. */
 :root.webos .player:not(.immersed) canvas.JASSUB {
   transform-origin: center top;
-  transform: translateY(var(--shiru-sub-offset, 0%)) scale(0.88);
+  transform: translateY(var(--shiro-sub-offset, 0%)) scale(0.88);
   transition: transform 0.18s ease;
 }
 :root.webos .player.immersed canvas.JASSUB {
   transform-origin: center top;
-  transform: translateY(var(--shiru-sub-offset, 0%)) scale(1);
+  transform: translateY(var(--shiro-sub-offset, 0%)) scale(1);
   transition: transform 0.18s ease;
 }
 
 /* Clean styled WebVTT `<track>` fallback on webOS 6.0 (Chrome 79) */
-video.shiru-html5-video::cue {
+video.shiro-html5-video::cue {
   color: #ffffff;
   background-color: rgba(0, 0, 0, 0.58);
   font-family: 'Nunito Variable', 'Roboto', sans-serif;

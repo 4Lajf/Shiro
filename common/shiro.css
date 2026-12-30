@@ -1,4 +1,4 @@
-/* Shiru's own styles over upstream's common/css.css (loaded after common/styles/* in main.js).
+/* Shiro's own styles over upstream's common/css.css (loaded after common/styles/* in main.js).
    Tokens live in common/styles/tokens.css & themes.css; utilities live in common/base.css. */
 
 
@@ -37,7 +37,7 @@
 /* Delayed hover tooltip (see modules/lib/hoverTip.js). Portaled to <body>, so it cannot
    live in a component's scoped styles. Explains something the user was not looking for,
    so it stays quiet: no arrow, no animation, and never intercepts the pointer. */
-.shiru-hover-tip {
+.shiro-hover-tip {
   position: fixed;
   z-index: 100002;
   max-width: 32rem;
@@ -51,32 +51,32 @@
   line-height: 1.35;
   white-space: pre-line;
   pointer-events: none;
-  animation: shiru-tip-in 0.11s ease;
+  animation: shiro-tip-in 0.11s ease;
 }
-@keyframes shiru-tip-in {
+@keyframes shiro-tip-in {
   from { opacity: 0; }
   to { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .shiru-hover-tip {
+  .shiro-hover-tip {
     animation: none;
   }
 }
-.shiru-hover-tip strong {
+.shiro-hover-tip strong {
   font-weight: 700;
   color: hsl(var(--white-color-hsl));
 }
-.shiru-hover-tip > div + div {
+.shiro-hover-tip > div + div {
   margin-top: 0.25rem;
 }
 /* The tip text was 11 pixels on a phone and 12 on a TV (review of 4 Dec). */
 @media (pointer: coarse) {
-  .shiru-hover-tip {
+  .shiro-hover-tip {
     font-size: 1.3rem;
   }
 }
-:root.phone .shiru-hover-tip,
-.shiru-hover-tip.shiru-hover-tip-touch {
+:root.phone .shiro-hover-tip,
+.shiro-hover-tip.shiro-hover-tip-touch {
   max-width: min(32rem, calc(100vw - 24px));
   padding: 0.75rem 1.15rem;
   border-radius: var(--base-border-radius, 0.4rem);
@@ -86,9 +86,9 @@
   color: hsl(var(--white-color-hsl));
   font-size: 1.35rem;
   line-height: 1.4;
-  animation: shiru-touch-tip-in 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: shiro-touch-tip-in 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
-@keyframes shiru-touch-tip-in {
+@keyframes shiro-touch-tip-in {
   from {
     opacity: 0;
     transform: translateY(4px);
@@ -99,12 +99,12 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  :root.phone .shiru-hover-tip,
-  .shiru-hover-tip.shiru-hover-tip-touch {
+  :root.phone .shiro-hover-tip,
+  .shiro-hover-tip.shiro-hover-tip-touch {
     animation: none;
   }
 }
-:root.tv .shiru-hover-tip {
+:root.tv .shiro-hover-tip {
   font-size: 1.5rem;
   padding: 0.65rem 1.15rem;
   border: var(--tip-border);
@@ -114,7 +114,7 @@
   animation: none !important;
 }
 @media (hover: none) and (pointer: none) {
-  .shiru-hover-tip {
+  .shiro-hover-tip {
     font-size: 1.4rem;
   }
 }

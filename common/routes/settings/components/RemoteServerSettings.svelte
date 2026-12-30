@@ -17,7 +17,7 @@
     regenerateRemoteToken,
     getWolStatus
   } from '@/modules/remoteServer/hostBridge.js'
-  import { scanShiruPairingQr, runAutoConfigureWol } from '@/modules/remoteServer/setupActions.js'
+  import { scanShiroPairingQr, runAutoConfigureWol } from '@/modules/remoteServer/setupActions.js'
   import {
     remoteServerState,
     remoteServerNetworkAccess,
@@ -44,7 +44,7 @@
     normalizeMacAddress,
     normalizeWakeUrl,
     buildPairingUri,
-    isShiruCompanionMode,
+    isShiroCompanionMode,
     modeSupportsBasicAuth
   } from '@/modules/remoteServer/protocol.js'
   import { qrSvgDataUri } from '@/modules/remoteServer/qr.js'
@@ -173,7 +173,7 @@
     if (scanningQrBusy) return
     scanningQrBusy = true
     try {
-      await scanShiruPairingQr()
+      await scanShiroPairingQr()
     } finally {
       scanningQrBusy = false
     }
@@ -910,7 +910,7 @@
 </SettingCard>
 
 {#if settings.remoteServer.enabled}
-  {@const isCompanion = isShiruCompanionMode(settings.remoteServer.mode)}
+  {@const isCompanion = isShiroCompanionMode(settings.remoteServer.mode)}
   {@const isJellyfinFamily = settings.remoteServer.mode === 'jellyfin' || settings.remoteServer.mode === 'emby'}
   {@const isBasicAuthMode = modeSupportsBasicAuth(settings.remoteServer.mode)}
   <SettingCard title='Server type'>

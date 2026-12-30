@@ -1,5 +1,5 @@
 /**
- * Load hook for webtorrent-patch-selftest.mjs: hands the selftest WebTorrent's files as Shiru's patch leaves them, also when
+ * Load hook for webtorrent-patch-selftest.mjs: hands the selftest WebTorrent's files as Shiro's patch leaves them, also when
  * the installed copy was installed before the patch changed (`pnpm install` applies the patch; a selftest never writes into
  * node_modules).
  */

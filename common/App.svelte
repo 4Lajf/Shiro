@@ -172,7 +172,7 @@
   <TvCastModeBar />
   <TvRemoteHint />
   <div class='overflow-hidden content-wrapper h-full d-flex flex-column' class:status-transition={$statusTransition} class:is-fullscreen={isFullscreen}>
-    <Toaster visibleToasts={2} position={$phoneLayout ? 'bottom-center' : 'top-right'} theme='dark' duration={$phoneLayout ? 4_000 : 10_000} closeButton={!$phoneLayout && !SUPPORTS.isTV} toastOptions={{class: `shiru-toast ${$page === page.SETTINGS && !SUPPORTS.isTV && !$phoneLayout ? 'mt-70 mt-lg-0' : ''} ${$page === page.PLAYER && isFullscreen && (!$modal || !modal.length) ? 'd-none' : ''}`}} />
+    <Toaster visibleToasts={2} position={$phoneLayout ? 'bottom-center' : 'top-right'} theme='dark' duration={$phoneLayout ? 4_000 : 10_000} closeButton={!$phoneLayout && !SUPPORTS.isTV} toastOptions={{class: `shiro-toast ${$page === page.SETTINGS && !SUPPORTS.isTV && !$phoneLayout ? 'mt-70 mt-lg-0' : ''} ${$page === page.PLAYER && isFullscreen && (!$modal || !modal.length) ? 'd-none' : ''}`}} />
     <DetailsModal />
     <TorrentModal />
     <OverridesModal />

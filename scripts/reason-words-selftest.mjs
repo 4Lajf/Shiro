@@ -5,7 +5,7 @@
  *   everything found was older, so the episode is not uploaded yet: "Nobody has uploaded it yet".
  * - 8.28: a code the server writes with the work it names (`wrong_sibling:5`) has the words of its own name.
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/reason-words-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/reason-words-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { reasonInfo, reasonLabel, decisionReasonText, eventReasonInfo } from '../common/modules/seasonal/grab/reasons.js'

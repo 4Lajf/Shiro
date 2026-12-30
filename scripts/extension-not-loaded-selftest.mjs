@@ -5,22 +5,22 @@
  * - sourceConflict.js `mayLoadExtension`;
  * - manager.js `loadExtensions` asks it right after its own "switched on" check, before anything of the extension is fetched.
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/extension-not-loaded-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/extension-not-loaded-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { mayLoadExtension } from '../common/modules/extensions/sourceConflict.js'
 
-const on = { releaseIndexUrl: 'https://index.test', extensionsNew: { shiru: { enabled: true }, old: { enabled: true } } }
+const on = { releaseIndexUrl: 'https://index.test', extensionsNew: { shiro: { enabled: true }, old: { enabled: true } } }
 const unset = { releaseIndexUrl: 'https://index.test', extensionsNew: { old: { enabled: true } } }
-const off = { extensionsNew: { shiru: { enabled: false }, old: { enabled: true } } }
+const off = { extensionsNew: { shiro: { enabled: false }, old: { enabled: true } } }
 const noUrl = { extensionsNew: { old: { enabled: true } } }
 
 assert.equal(mayLoadExtension('old', on), false, 'Shiro on: an extension switched on from before is not loaded')
 assert.equal(mayLoadExtension('old', unset), false, 'Shiro on with configured URL: not loaded either')
 assert.equal(mayLoadExtension('old', noUrl), true, 'No built-in URL configured: installed extensions load cleanly')
 assert.equal(mayLoadExtension('old', off), true, 'Shiro off: the others may do what they want (R26)')
-assert.equal(mayLoadExtension('shiru', on), true, "Shiro's own key is not an installed extension")
+assert.equal(mayLoadExtension('shiro', on), true, "Shiro's own key is not an installed extension")
 
 const src = readFileSync(new URL('../common/modules/extensions/manager.js', import.meta.url), 'utf8')
 const at = src.indexOf('async loadExtensions(')

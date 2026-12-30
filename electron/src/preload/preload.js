@@ -312,9 +312,9 @@ contextBridge.exposeInMainWorld('torrent', {
 })
 
 const _argv = Array.isArray(process.argv) ? process.argv : []
-const _isDev = _argv.includes('--shiru-dev')
+const _isDev = _argv.includes('--shiro-dev')
 const _rawEmulate = _isDev
-  ? String((_argv.find((a) => typeof a === 'string' && a.startsWith('--shiru-emulate=')) || '').slice('--shiru-emulate='.length)).trim().toLowerCase()
+  ? String((_argv.find((a) => typeof a === 'string' && a.startsWith('--shiro-emulate=')) || '').slice('--shiro-emulate='.length)).trim().toLowerCase()
   : ''
 const _emulate = (_rawEmulate === 'mobile' || _rawEmulate === 'tv') ? _rawEmulate : ''
 
@@ -752,8 +752,8 @@ ipcRenderer.on('mpv:swFrame', (_event, payload) => {
 
 contextBridge.exposeInMainWorld('mpv', {
   supported: true,
-  attachCanvas: (canvasId = 'shiru-mpv-canvas') => {
-    _mpvCanvasId = String(canvasId || 'shiru-mpv-canvas')
+  attachCanvas: (canvasId = 'shiro-mpv-canvas') => {
+    _mpvCanvasId = String(canvasId || 'shiro-mpv-canvas')
     _mpvCanvas = null
     _mpvCtx = null
     ipcRenderer.send('mpv:receiverReady', true)

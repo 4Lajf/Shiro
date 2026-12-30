@@ -1,5 +1,5 @@
 /**
- * On-demand, auto-updated Clip Maker add-on manager for Shiru Desktop (PC only).
+ * On-demand, auto-updated Clip Maker add-on manager for Shiro Desktop (PC only).
  * Downloads the platform-specific static media engine into `<userData>/tools/clip-engine/`
  * only when the user enables Clip & GIF Recording (during setup, in Settings, or on first clip),
  * keeps it updated automatically while enabled, and deletes it completely from disk when turned off.

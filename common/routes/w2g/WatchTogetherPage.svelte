@@ -21,7 +21,7 @@
     DIRECT_SHARE_NOTICE_TITLE,
     DIRECT_SHARE_NOTICE_BODY
   } from '@/modules/w2g/directShare.js'
-  import { pickLocalVideoInShiru, openDroppedVideoInShiru, playEpisodeInShiru } from '@/modules/syncplay/session.js'
+  import { pickLocalVideoInShiro, openDroppedVideoInShiro, playEpisodeInShiro } from '@/modules/syncplay/session.js'
   import { isSameEpisodeFile } from '@/modules/syncplay/episodeMatch.js'
   import Debug from 'debug'
   const debug = Debug('ui:w2g')
@@ -141,7 +141,7 @@
    */
   export async function openLocalVideoInLobby ({ navigate = true } = {}) {
     if (SUPPORTS.isAndroid) return { ok: false, error: 'Opening local files is only available on desktop.' }
-    const opened = await pickLocalVideoInShiru({ navigate })
+    const opened = await pickLocalVideoInShiro({ navigate })
     if (!opened?.ok) return opened
     if (state.value?.isHost) {
       if (directShare.status.value.role === 'host') {
@@ -160,7 +160,7 @@
    */
   export async function openDroppedVideoInLobby (file, { navigate = false } = {}) {
     if (SUPPORTS.isAndroid) return { ok: false, error: 'Dropping local files is only available on desktop.' }
-    const opened = await openDroppedVideoInShiru(file, { navigate })
+    const opened = await openDroppedVideoInShiro(file, { navigate })
     if (!opened?.ok) {
       if (opened?.error) toast.error(opened.error)
       return opened
@@ -175,7 +175,7 @@
    */
   export async function openLocalEpisodeInLobby (candidate, { navigate = false } = {}) {
     if (!candidate) return { ok: false, error: 'No episode selected.' }
-    const opened = await playEpisodeInShiru(candidate, { navigate })
+    const opened = await playEpisodeInShiro(candidate, { navigate })
     if (!opened?.ok) {
       if (opened?.error) toast.error(opened.error)
       return opened
@@ -249,7 +249,7 @@
       cancelLabel: 'Cancel'
     })
     if (!confirmed) return { ok: false, cancelled: true }
-    const opened = await pickLocalVideoInShiru({ navigate: true })
+    const opened = await pickLocalVideoInShiro({ navigate: true })
     if (!opened?.ok) return opened
     const localFile = await waitForLocalFileReady(opened.path)
     if (!localFile) {
@@ -277,7 +277,7 @@
     if (SUPPORTS.isAndroid) return { ok: false, error: 'Sharing local files is only available on desktop.' }
     if (!state.value?.isHost) return { ok: false, error: 'Only the lobby host can share a video file.' }
     // Open immediately within Electron preload's 5s trusted-drop window before showing the confirmation dialog.
-    const opened = await openDroppedVideoInShiru(file, { navigate: false })
+    const opened = await openDroppedVideoInShiro(file, { navigate: false })
     if (!opened?.ok) {
       if (opened?.error) toast.error(opened.error)
       return opened

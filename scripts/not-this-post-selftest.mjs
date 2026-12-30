@@ -7,7 +7,7 @@
  * - the release window's row menu has the entry for a Usenet row only (TorrentCard.svelte).
  * That AutoGrab skips a marked post is checked end to end in scripts/autograb-poll-selftest.mjs.
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/not-this-post-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/not-this-post-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -54,8 +54,8 @@ for (const bad of ['', 'animetosho:1', 'nzb:nowhere:1', 'nzb:animetosho:', null,
     assert.equal(markNotThisPost({ post: POST, mediaId: 21, episode: 3 }), true)
     assert.equal(markNotThisPost({ post: 'nope', mediaId: 21, episode: 3 }), false)
     assert.deepEqual(notThisPostsFor(21, 3), [POST])
-    assert.deepEqual([...store.keys()], ['shiru.notThisPost'])
-    store.set('shiru.notThisPost', '{broken')
+    assert.deepEqual([...store.keys()], ['shiro.notThisPost'])
+    store.set('shiro.notThisPost', '{broken')
     assert.deepEqual(notThisPostsFor(21, 3), [], 'a broken store reads as no marks')
   } finally {
     if (had) Object.defineProperty(globalThis, 'localStorage', had)

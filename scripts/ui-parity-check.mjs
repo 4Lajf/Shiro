@@ -1,5 +1,5 @@
 /**
- * Cross-repo Design System parity check between Shiru (`common/styles/`) and
+ * Cross-repo Design System parity check between Shiro (`common/styles/`) and
  * lycoris.cafe v2 (`src/lib/styles/`).
  *
  * Ensures both apps keep one shared surface, ink, hairline, status, AMOLED, toast,
@@ -13,7 +13,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const SHIRU_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
+const SHIRO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
 function parseArgs (argv) {
   let lycorisDir = process.env.LYCORIS_V2_DIR || null
@@ -26,7 +26,7 @@ function parseArgs (argv) {
   if (!lycorisDir) {
     const candidates = [
       join(homedir(), '.t3', 'projects', 'lycoris-cafe-v2'),
-      resolve(SHIRU_ROOT, '..', 'lycoris-cafe-v2')
+      resolve(SHIRO_ROOT, '..', 'lycoris-cafe-v2')
     ]
     lycorisDir = candidates.find((p) => existsSync(join(p, 'src/lib/styles/tokens.css'))) || null
   }
@@ -256,11 +256,11 @@ const SHARED_AMOLED_EXACT = [
 
 // 4. Intentional brand & platform deltas (must exist in BOTH repos so contract stays intact)
 const INTENTIONAL_DELTAS = [
-  { prop: '--cta-bg', reason: 'Shiru uses solid white CTAs; lycoris uses brand coral' },
-  { prop: '--cta-bg-hover', reason: 'Shiru dims white CTAs; lycoris hovers to sky blue' },
-  { prop: '--accent-color', reason: 'Shiru #e5204c vs lycoris #ee8585' },
-  { prop: '--tertiary-color', reason: 'Shiru blue hsl(217,77%,54%) vs lycoris sky #8ec3f4' },
-  { prop: '--touch-target', reason: 'Shiru fixed 44px vs lycoris scale-aware max(44px*min(1,scale), 4.4rem)' }
+  { prop: '--cta-bg', reason: 'Shiro uses solid white CTAs; lycoris uses brand coral' },
+  { prop: '--cta-bg-hover', reason: 'Shiro dims white CTAs; lycoris hovers to sky blue' },
+  { prop: '--accent-color', reason: 'Shiro #e5204c vs lycoris #ee8585' },
+  { prop: '--tertiary-color', reason: 'Shiro blue hsl(217,77%,54%) vs lycoris sky #8ec3f4' },
+  { prop: '--touch-target', reason: 'Shiro fixed 44px vs lycoris scale-aware max(44px*min(1,scale), 4.4rem)' }
 ]
 
 const { lycorisDir, optional } = parseArgs(process.argv.slice(2))
@@ -273,26 +273,26 @@ if (!lycorisDir || !existsSync(join(lycorisDir, 'src/lib/styles/tokens.css'))) {
   process.exit(1)
 }
 
-const shiruTokens = parseCustomProps(readFileSync(join(SHIRU_ROOT, 'common/styles/tokens.css'), 'utf8'))
-const shiruThemes = parseCustomProps(readFileSync(join(SHIRU_ROOT, 'common/styles/themes.css'), 'utf8'))
+const shiroTokens = parseCustomProps(readFileSync(join(SHIRO_ROOT, 'common/styles/tokens.css'), 'utf8'))
+const shiroThemes = parseCustomProps(readFileSync(join(SHIRO_ROOT, 'common/styles/themes.css'), 'utf8'))
 const lycTokens = parseCustomProps(readFileSync(join(lycorisDir, 'src/lib/styles/tokens.css'), 'utf8'))
 const lycThemes = parseCustomProps(readFileSync(join(lycorisDir, 'src/lib/styles/themes.css'), 'utf8'))
 
 const isTopRoot = (d) => d.at === '' && d.selector.split(',').map((s) => s.trim()).includes(':root')
 const isTvRoot = (d) => d.at === '' && d.selector.split(',').map((s) => s.trim()).includes(':root.tv')
 
-const shiruRootMap = collectMap(shiruTokens, isTopRoot)
+const shiroRootMap = collectMap(shiroTokens, isTopRoot)
 const lycRootMap = collectMap(lycTokens, isTopRoot)
-// Include --base-border-width fallback for Shiru's --overlay-border / --tip-border resolution
-if (!shiruRootMap.has('--base-border-width')) shiruRootMap.set('--base-border-width', '1px')
-if (!shiruRootMap.has('--dropdown-menu-border-width')) shiruRootMap.set('--dropdown-menu-border-width', '1px')
+// Include --base-border-width fallback for Shiro's --overlay-border / --tip-border resolution
+if (!shiroRootMap.has('--base-border-width')) shiroRootMap.set('--base-border-width', '1px')
+if (!shiroRootMap.has('--dropdown-menu-border-width')) shiroRootMap.set('--dropdown-menu-border-width', '1px')
 
-const shiruTvMap = new Map([...shiruRootMap, ...collectMap(shiruThemes, (d) => d.at === '' && d.selector.split(',').map((s) => s.trim()).some((s) => s === ':root.tv'))])
+const shiroTvMap = new Map([...shiroRootMap, ...collectMap(shiroThemes, (d) => d.at === '' && d.selector.split(',').map((s) => s.trim()).some((s) => s === ':root.tv'))])
 const lycTvMap = new Map([...lycRootMap, ...collectMap(lycTokens, isTvRoot)])
 
-const shiruAmoledMap = new Map([
-  ...shiruRootMap,
-  ...collectMap(shiruThemes, (d) => d.at === '' && d.selector.includes("data-theme='default-amoled'") && !d.selector.includes('.phone') && !d.selector.includes('.tv'))
+const shiroAmoledMap = new Map([
+  ...shiroRootMap,
+  ...collectMap(shiroThemes, (d) => d.at === '' && d.selector.includes("data-theme='default-amoled'") && !d.selector.includes('.phone') && !d.selector.includes('.tv'))
 ])
 const lycAmoledMap = new Map([
   ...lycRootMap,
@@ -305,25 +305,25 @@ function compareSet (label, props, sMap, lMap) {
   for (const prop of props) {
     const sv = resolveVal(sMap, prop)
     const lv = resolveVal(lMap, prop)
-    if (sv === null) drifts.push(`[${label}] ${prop}: missing in Shiru`)
+    if (sv === null) drifts.push(`[${label}] ${prop}: missing in Shiro`)
     else if (lv === null) drifts.push(`[${label}] ${prop}: missing in lycoris-cafe-v2`)
-    else if (sv !== lv) drifts.push(`[${label}] ${prop}: Shiru="${sv}" != lycoris="${lv}"`)
+    else if (sv !== lv) drifts.push(`[${label}] ${prop}: Shiro="${sv}" != lycoris="${lv}"`)
   }
 }
 
-compareSet('root', SHARED_ROOT_EXACT, shiruRootMap, lycRootMap)
-compareSet('tv', SHARED_TV_EXACT, shiruTvMap, lycTvMap)
-compareSet('amoled', SHARED_AMOLED_EXACT, shiruAmoledMap, lycAmoledMap)
+compareSet('root', SHARED_ROOT_EXACT, shiroRootMap, lycRootMap)
+compareSet('tv', SHARED_TV_EXACT, shiroTvMap, lycTvMap)
+compareSet('amoled', SHARED_AMOLED_EXACT, shiroAmoledMap, lycAmoledMap)
 
 for (const { prop } of INTENTIONAL_DELTAS) {
-  if (!shiruRootMap.has(prop)) drifts.push(`[delta-contract] ${prop}: missing in Shiru`)
+  if (!shiroRootMap.has(prop)) drifts.push(`[delta-contract] ${prop}: missing in Shiro`)
   if (!lycRootMap.has(prop)) drifts.push(`[delta-contract] ${prop}: missing in lycoris-cafe-v2`)
 }
 
 assert.deepEqual(
   drifts,
   [],
-  `UI token parity drift detected between Shiru and lycoris-cafe-v2:\n  ${drifts.join('\n  ')}`
+  `UI token parity drift detected between Shiro and lycoris-cafe-v2:\n  ${drifts.join('\n  ')}`
 )
 
 console.log(

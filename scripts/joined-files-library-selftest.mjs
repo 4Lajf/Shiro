@@ -3,7 +3,7 @@
 // listed as episode 2, so episode 2 counted as on this device and episodes 6 to 10, which the file holds, did not.
 // Here the app's real scan (common/modules/library/scan.js) and real store of proofs run with the disk, the settings and
 // AniList stood in for: a file the server proved is listed as what it was proved to be, and the Library counts every episode it holds.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/joined-files-library-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/joined-files-library-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 

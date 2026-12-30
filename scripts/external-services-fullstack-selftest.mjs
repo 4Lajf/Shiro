@@ -35,7 +35,7 @@ const malDb = new Map([
   [52991, { status: 'plan_to_watch', score: 0, num_episodes_watched: 0, is_rewatching: false, num_times_rewatched: 0, comments: '', updated_at: '2026-12-01T00:00:00+00:00' }]
 ])
 
-const FAKE_CLIP_BIN = Buffer.from('#!/bin/sh\necho shiru-fake-ffmpeg-ok\n')
+const FAKE_CLIP_BIN = Buffer.from('#!/bin/sh\necho shiro-fake-ffmpeg-ok\n')
 const FAKE_CLIP_GZ = zlib.gzipSync(FAKE_CLIP_BIN)
 const FAKE_CLIP_SHA256 = crypto.createHash('sha256').update(FAKE_CLIP_GZ).digest('hex')
 
@@ -619,7 +619,7 @@ try {
   console.log('PASS C: Changelog, Subtitle Search (AnimeTosho .net + Jimaku + gzip), AnimeThemes, MAL Scraper/Trailers, AniSkip Chapters, AniZip')
 
   // ---- TEST GROUP D: Clip Engine Manager Download + SHA-256 Verification + Uninstall ----
-  const clipDir = mkdtempSync(join(tmpdir(), 'shiru-clip-e2e-'))
+  const clipDir = mkdtempSync(join(tmpdir(), 'shiro-clip-e2e-'))
   try {
     const { createClipEngineManager } = await import(pathToFileURL(join(ROOT, 'electron', 'src', 'main', 'mpv', 'clipEngineManager.js')).href)
     const mgr = createClipEngineManager({

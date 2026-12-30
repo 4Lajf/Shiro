@@ -77,7 +77,7 @@ export async function saveScreenshotToDisk ({ bytes, base64, filename = '', fold
 }
 
 /**
- * Attach Shiru's main-process `libmpv` IPC handlers to the Electron `App` instance.
+ * Attach Shiro's main-process `libmpv` IPC handlers to the Electron `App` instance.
  * Every channel is strictly restricted to `mainWindow`'s top-level frame (`fromMainApp`).
  * @param {any} appInstance
  */
@@ -269,7 +269,7 @@ export function attachMpv (appInstance) {
       if (payload.subStreamIndex === undefined && Number.isInteger(mediaInfo.subStreamIndex)) {
         payload.subStreamIndex = mediaInfo.subStreamIndex
       }
-      // Restrict output directory to Shiru's clips folder or a registered library root.
+      // Restrict output directory to Shiro's clips folder or a registered library root.
       let safeFolder = getDefaultClipsDir()
       if (typeof payload.folder === 'string' && payload.folder.trim()) {
         const resolved = path.resolve(payload.folder.trim())

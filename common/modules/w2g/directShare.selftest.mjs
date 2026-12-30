@@ -8,7 +8,7 @@
  *   non-host forgery rejection, host stop cleanup, and instability notice copy.
  *
  * Run:
- *   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/w2g/directShare.selftest.mjs
+ *   node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module common/modules/w2g/directShare.selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -294,7 +294,7 @@ function makeMockRtcFactory () {
 
 // 4. Full end-to-end streaming test (both Desktop binary chunks and Android base64 chunks).
 async function runFullStreamTest ({ useBase64Chunks }) {
-  const dir = mkdtempSync(join(tmpdir(), 'shiru-direct-share-'))
+  const dir = mkdtempSync(join(tmpdir(), 'shiro-direct-share-'))
   const filePath = join(dir, 'Sample Movie (1080p).mkv')
   // ~700 KB deterministic binary payload so we span multiple 32 KB DataChannel frames and 512 KB blocks.
   const totalBytes = 700 * 1024 + 333
@@ -426,7 +426,7 @@ await runFullStreamTest({ useBase64Chunks: true })
 // 5. File-agnostic local copies: different releases sync without forced downloads/streams,
 //    while still keeping one-click access to the host's torrent or direct stream copy.
 async function runOwnCopyAndFileAgnosticTest () {
-  const dir = mkdtempSync(join(tmpdir(), 'shiru-own-copy-'))
+  const dir = mkdtempSync(join(tmpdir(), 'shiro-own-copy-'))
   const filePath = join(dir, '[SubsPlease] Frieren - 01 (1080p).mkv')
   const sourceBytes = Buffer.from('A'.repeat(16 * 1024))
   writeFileSync(filePath, sourceBytes)

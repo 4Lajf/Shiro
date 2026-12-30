@@ -36,8 +36,8 @@ const DEFAULT_CONFIG = Object.freeze({
 const writePrettyJson = (file, data) => writeJsonAtomic(file, data, { pretty: true })
 
 /**
- * Attach Shiru PC's Remote Companion server to the Electron App lifecycle.
- * Allows an Android TV (or phone) running Shiru to send downloads to this PC and stream saved episodes back.
+ * Attach Shiro PC's Remote Companion server to the Electron App lifecycle.
+ * Allows an Android TV (or phone) running Shiro to send downloads to this PC and stream saved episodes back.
  *
  * @param {import('../app.js').default} appCtx
  */

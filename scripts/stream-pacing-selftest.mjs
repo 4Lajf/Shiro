@@ -4,7 +4,7 @@
  * local HTTP playback (`127.0.0.1` -> libmpv) on slow-CPU / slow-eMMC devices (32-bit Android TV).
  *
  * Run:
- *   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/stream-pacing-selftest.mjs
+ *   node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/stream-pacing-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
@@ -32,7 +32,7 @@ async function test (name, fn) {
 
 // 1. UnsafeFileGuardStore: caps concurrent writes and gives reads priority ahead of queued writes.
 await test('UnsafeFileGuardStore caps concurrent writes and prioritizes reads over queued writes', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-io-gate-'))
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiro-io-gate-'))
   try {
     const pieceLen = 1024
     const torrent = { _wantedFileIndexes: new Set([0]) }
@@ -116,7 +116,7 @@ await test('UnsafeFileGuardStore caps concurrent writes and prioritizes reads ov
 
 // 2. UnsafeFileGuardStore: close() rejects queued pending writes cleanly instead of hanging.
 await test('UnsafeFileGuardStore close rejects queued writes cleanly', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-io-close-'))
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiro-io-close-'))
   try {
     const store = new UnsafeFileGuardStore(512, {
       path: dir,

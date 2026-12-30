@@ -26,7 +26,7 @@ Concise architecture map of `D:/Projekty/Shiru`. For owner rules see [[Active Ow
 | `webos/` | Stream-only LG webOS TV companion shell (`webos/README.md`, HTML5 `<video>` + JASSUB via `common/modules/player/adapters/html5PlayerAdapter.js`). |
 | `vendor/` | `electron-libmpv` vendored N-API native addon bridging `libmpv` into Electron `sharedTexture` zero-copy rendering. |
 | `watch-worker/`, `signal-worker/`, `artwork-worker/` | Cloudflare Workers for Watch Together relay (`wss://watch.anithing.moe`), WebRTC signaling, and artwork proxy. |
-| `turn-server/` | Production native C `coturn` Docker setup (`turn-server/coturn/`) plus hardened Go RFC 5766 TURN relay (`shiru-turn`) for Watch Together direct file sharing across strict NAT/CGNAT. |
+| `turn-server/` | Production native C `coturn` Docker setup (`turn-server/coturn/`) plus hardened Go RFC 5766 TURN relay (`shiro-turn`) for Watch Together direct file sharing across strict NAT/CGNAT. |
 | `extensions/` & `patches/` | Example source extension (`extensions/index.d.ts`, `extensions/sources/abstract.js`) and `pnpm` package patches. |
 | `scripts/` | Offline test suites (`pnpm test`), offline Electron + `libmpv` E2E (`scripts/e2e-app-electron.mjs`, `scripts/e2e-sync-electron.mjs`, `scripts/e2e-external-services-electron.mjs`), hardware smoke (`scripts/hardware-release-smoke.mjs`), update signing tools, and foundation check/Daytona tooling (`scripts/foundation/`). |
 | `docs/` | Obsidian documentation vault ([[Shiro Wiki]], `.canvas` maps, [[Design Canvas]], [[Active Owner Rules]], [[Testing & Live Verification]], [[Current State]], [[Open Work]]). |

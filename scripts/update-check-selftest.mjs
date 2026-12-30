@@ -4,7 +4,7 @@
 // told once.
 // Stand-ins: Electron, the update library (the test fires its events and counts what the updater asks of it) and the place
 // notes come from. Keys are throwaways made here.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/update-check-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/update-check-selftest.mjs
 import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { EventEmitter } from 'node:events'
@@ -52,7 +52,7 @@ async function ok (name, fn) {
   }
 }
 
-const root = mkdtempSync(path.join(tmpdir(), 'shiru-updater-'))
+const root = mkdtempSync(path.join(tmpdir(), 'shiro-updater-'))
 process.on('exit', () => rmSync(root, { recursive: true, force: true }))
 const { publicKey, privateKey } = generateKeyPairSync('ed25519')
 const keys = [publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64')]

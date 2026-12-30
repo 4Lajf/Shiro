@@ -2,7 +2,7 @@
  "_about": "The app's test commands and guard checks judged on the PC only (plan v10 part E): those whose verdict on a rented machine differed from the PC's on the same commit. boxq's apptest and guards kinds do not judge them; their results name them as owed on the PC, where the coordinator runs them under the PC lock. A command is named by its exact text (cmd), a guard by its name; each with why and the proof it came from.",
  "commands": [
   {
-   "cmd": "node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/stream-names-selftest.mjs",
+   "cmd": "node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/stream-names-selftest.mjs",
    "why": "its expectations follow the platform it runs on (WINDOWS = process.platform === 'win32'): on Linux the store keeps a Windows-style name 'D:\\Downloads/...named.txt:x' as a relative path and the check of it differs (725 checks pass on the PC; on a machine check 'named.txt:x' fails, 664 checks).",
    "proof": "boxq apptest job 813a988e204d0682 on 0ca25a241, 14 Nov 15:53 (test:autograb-delivery#3); PC D:/Projekty/Shiru/.local/parallel/partE/pc-steps-0ca25a24.json"
   }

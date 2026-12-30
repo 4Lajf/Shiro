@@ -27,7 +27,7 @@ export const ownsItsClick = (target) => !!target && typeof target.closest === 'f
 const NO_STOP = 'iframe, img, svg, video'
 
 /** Marks an element hoverTip.js put in the focus order (it had no `tabindex` of its own). */
-export const FOCUS_STOP = 'data-shiru-tip-stop'
+export const FOCUS_STOP = 'data-shiro-tip-stop'
 
 /** What a remote can stop on inside a titled wrapper: the controls (a label is only words) and anything placed in the focus order. */
 const INNER_STOPS = CONTROLS.split(',').map((s) => s.trim()).filter((s) => s !== 'label').concat('[tabindex]').join(', ')

@@ -1,7 +1,7 @@
 /**
  * Episodes that could not be got arrive by themselves. Owner 2026-11-10 22:35 (relayed by the coordinator): "that should like be the
  * default always you should always search for new episodes etc"; the coordinator's default #298: no button, no setting. Design
- * accepted 2026-11-10 23:08 (.local/shiru-ui/shiru-ui-design-waiting-for-release.md in the main checkout).
+ * accepted 2026-11-10 23:08 (.local/shiro-ui/shiro-ui-design-waiting-for-release.md in the main checkout).
  *
  * What is waited for:
  * - an episode whose release window was opened and offered nothing to download (nobody sharing it, or no release found): stored,

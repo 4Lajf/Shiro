@@ -11,7 +11,7 @@ import { extensionPins } from '@/modules/extensions/extensionPins.js'
 import { wrap } from 'comlink'
 import { parse } from 'tldts'
 import Debug from 'debug'
-import { SHIRU_SOURCE_KEY } from '@/modules/extensions/shiruSource.js'
+import { SHIRO_SOURCE_KEY } from '@/modules/extensions/shiroSource.js'
 import { isAllowedExtensionIndexRequest, getExtensionIndexSettingKey, toWorkerBridgedIndexUrl, resolveWorkerBridgedIndexUrl } from '@/modules/extensions/extensionSetup.js'
 import { remoteHostIndexUrl } from '@/modules/remoteServer/client.js'
 import {
@@ -481,7 +481,7 @@ class ExtensionManager {
       // Sync extensionsNew with shared database.
       const extensionsNew = value.extensionsNew || {}
       const toAdd = [...sourcesNew].filter(key => !(key in extensionsNew))
-      const toRemove = Object.keys(extensionsNew).filter(key => key !== SHIRU_SOURCE_KEY && !newSources[key]) // the built-in source's switch stays (shiruSource.js)
+      const toRemove = Object.keys(extensionsNew).filter(key => key !== SHIRO_SOURCE_KEY && !newSources[key]) // the built-in source's switch stays (shiroSource.js)
       if (toAdd.length || toRemove.length) {
         for (const key of toAdd) {
           const defaults = Object.fromEntries((newSources[key].settings || []).map(setting => [setting.key, setting.default ?? null]))
@@ -1475,7 +1475,7 @@ class ExtensionManager {
 
   /**
    * Prepare extension settings for delivery into a sandboxed worker: rewrites non-loopback
-   * cleartext HTTP LAN/Tailscale index URLs onto `http://shiru-remote-index.localhost` so
+   * cleartext HTTP LAN/Tailscale index URLs onto `http://shiro-remote-index.localhost` so
    * extension URL validators (including Release Matcher 1.2.69) accept them and route them
    * through `portMessage`'s SSRF-safe main-thread bridge.
    *

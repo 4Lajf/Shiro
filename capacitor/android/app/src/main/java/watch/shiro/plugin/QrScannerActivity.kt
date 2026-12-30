@@ -142,7 +142,7 @@ class QrScannerActivity : Activity(), SurfaceHolder.Callback {
 
     private fun startBackgroundThread() {
         if (bgThread != null) return
-        bgThread = HandlerThread("ShiruQrCamera").also { it.start() }
+        bgThread = HandlerThread("ShiroQrCamera").also { it.start() }
         bgHandler = Handler(bgThread!!.looper)
     }
 

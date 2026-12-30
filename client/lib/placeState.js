@@ -145,7 +145,7 @@ function insideOne (dir, roots, platform = process.platform) {
 }
 
 /**
- * A download's saved entry (client/lib/torrentcache.js keeps one file per download, named by its hash, in the `shiru-cache` folder
+ * A download's saved entry (client/lib/torrentcache.js keeps one file per download, named by its hash, in the `shiro-cache` folder
  * inside the download folder), or why there is none to be had: 'gone', 'away' as above, or 'held' when another program holds it. An
  * entry that is there but cannot be read as a torrent is 'gone': nothing could ever be loaded from it. Only 'gone' takes a download
  * off the lists.

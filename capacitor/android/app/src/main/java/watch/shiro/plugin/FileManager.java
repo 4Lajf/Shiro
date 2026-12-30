@@ -129,7 +129,7 @@ public class FileManager extends Plugin {
             .put("ok", false)
             .put("error", e.getMessage() != null ? e.getMessage() : "Failed to hash downloaded update"));
       }
-    }, "shiru-update-hash").start();
+    }, "shiro-update-hash").start();
   }
 
   private static File findLatestApk(File dir) {

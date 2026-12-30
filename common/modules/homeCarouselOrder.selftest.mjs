@@ -1,7 +1,7 @@
 /**
  * Selftest for Home carousel launch + 6-hour shuffling (`homeCarouselOrder.js`).
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/homeCarouselOrder.selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module common/modules/homeCarouselOrder.selftest.mjs
  */
 import assert from 'node:assert/strict'
 import {

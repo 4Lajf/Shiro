@@ -1,9 +1,9 @@
 /**
- * Embedded Remote Companion HTTP server for Shiru PC (runs inside Electron's main process).
+ * Embedded Remote Companion HTTP server for Shiro PC (runs inside Electron's main process).
  *
- * Implements the shared `/remote/v1/...` protocol so an Android TV (or phone) running Shiru can:
+ * Implements the shared `/remote/v1/...` protocol so an Android TV (or phone) running Shiro can:
  * - Discover & pair with this PC (one-time 6-digit pairing code or Bearer token)
- * - Send downloads to this PC's Shiru download engine (`POST /remote/v1/downloads`)
+ * - Send downloads to this PC's Shiro download engine (`POST /remote/v1/downloads`)
  * - Browse saved library episodes & active downloads (`GET /remote/v1/library`)
  * - Stream saved episodes back over LAN or Tailscale with full HTTP Range seeking (`GET /remote/v1/stream/{id}`)
  * - Fetch sidecar subtitles (`.ass`, `.ssa`, `.srt`, `.vtt`) beside a saved episode (`GET /remote/v1/stream/{id}/subtitles/{index}`)
@@ -174,7 +174,7 @@ export function sanitizeCompanionDropPayload (command, raw) {
 
 /** Generate a strong URL-safe Bearer token. */
 export function generateRemoteToken () {
-  return `shiru-${crypto.randomBytes(18).toString('base64url')}`
+  return `shiro-${crypto.randomBytes(18).toString('base64url')}`
 }
 
 /**
@@ -186,7 +186,7 @@ export function generateRemoteToken () {
 export function deriveIndexProxyToken (masterToken) {
   const key = String(masterToken || '').trim()
   if (!key) return ''
-  return crypto.createHmac('sha256', key).update('shiru-remote-index-v1').digest('hex').slice(0, 32)
+  return crypto.createHmac('sha256', key).update('shiro-remote-index-v1').digest('hex').slice(0, 32)
 }
 
 /**
@@ -197,7 +197,7 @@ export function deriveIndexProxyToken (masterToken) {
 export function deriveStreamToken (masterToken) {
   const key = String(masterToken || '').trim()
   if (!key) return ''
-  return crypto.createHmac('sha256', key).update('shiru-remote-stream-v1').digest('hex').slice(0, 32)
+  return crypto.createHmac('sha256', key).update('shiro-remote-stream-v1').digest('hex').slice(0, 32)
 }
 
 function isAllowedIndexProxyRequest (method, subPath) {
@@ -307,7 +307,7 @@ export function sanitizeDownloadRequest (raw) {
 }
 
 /**
- * Create Shiru PC's embedded Remote Companion HTTP server.
+ * Create Shiro PC's embedded Remote Companion HTTP server.
  * @param {{
  *   port?: number,
  *   exposeMode?: 'local' | 'tailscale' | 'lan',
@@ -783,7 +783,7 @@ export function createRemoteHostServer (opts = {}) {
       const st = getStatus()
       return {
         serverName: st.serverName,
-        serverKind: 'shiru-pc',
+        serverKind: 'shiro-pc',
         port: st.port,
         url: st.lanUrl || st.tailscaleUrl || st.localUrl
       }
@@ -1096,7 +1096,7 @@ export function createRemoteHostServer (opts = {}) {
       if (method === 'POST' && req.headers['content-type']) {
         headers['content-type'] = req.headers['content-type']
       }
-      if (req.headers['x-shiru-index']) headers['x-shiru-index'] = String(req.headers['x-shiru-index']) // which indexes it has come through
+      if (req.headers['x-shiro-index']) headers['x-shiro-index'] = String(req.headers['x-shiro-index']) // which indexes it has come through
 
       const forward = (bodyBuf = null) => {
         if (bodyBuf) headers['content-length'] = String(bodyBuf.length)
@@ -1282,7 +1282,7 @@ export function createRemoteHostServer (opts = {}) {
         return sendJson(req, res, 200, {
           ok: true,
           protocol: PROTOCOL_VERSION,
-          serverKind: 'shiru-pc',
+          serverKind: 'shiro-pc',
           serverName,
           appState: 'running',
           capabilities: {
@@ -1358,7 +1358,7 @@ export function createRemoteHostServer (opts = {}) {
         return sendJson(req, res, 200, {
           ok: true,
           protocol: PROTOCOL_VERSION,
-          serverKind: 'shiru-pc',
+          serverKind: 'shiro-pc',
           serverName,
           token,
           lanUrl: st.lanUrl || null,
@@ -1516,8 +1516,8 @@ export function createRemoteHostServer (opts = {}) {
               res.writeHead(200, {
                 'content-type': 'application/vnd.apple.mpegurl; charset=utf-8',
                 'cache-control': 'no-store',
-                'x-shiru-transcode': quality,
-                'x-shiru-format': 'hls'
+                'x-shiro-transcode': quality,
+                'x-shiro-format': 'hls'
               })
               res.end()
               return
@@ -1537,11 +1537,11 @@ export function createRemoteHostServer (opts = {}) {
               'content-type': 'application/vnd.apple.mpegurl; charset=utf-8',
               'content-length': buf.length,
               'cache-control': 'no-store',
-              'access-control-expose-headers': 'x-shiru-hls-session, x-shiru-format, x-shiru-encoder',
-              'x-shiru-transcode': hls.session.quality,
-              'x-shiru-format': 'hls',
-              'x-shiru-encoder': hls.session.encoder,
-              'x-shiru-hls-session': hls.session.sessionId
+              'access-control-expose-headers': 'x-shiro-hls-session, x-shiro-format, x-shiro-encoder',
+              'x-shiro-transcode': hls.session.quality,
+              'x-shiro-format': 'hls',
+              'x-shiro-encoder': hls.session.encoder,
+              'x-shiro-hls-session': hls.session.sessionId
             })
             res.end(buf)
             return
@@ -1673,7 +1673,7 @@ export function createRemoteHostServer (opts = {}) {
         writeSse(res, 'connected', {
           ok: true,
           serverName,
-          serverKind: 'shiru-pc',
+          serverKind: 'shiro-pc',
           deviceId,
           updatedAt: libraryUpdatedAt,
           localIndex: getLocalIndexDescriptor(),
@@ -1723,7 +1723,7 @@ export function createRemoteHostServer (opts = {}) {
         return sendJson(req, res, 200, {
           ok: true,
           protocol: PROTOCOL_VERSION,
-          serverKind: 'shiru-pc',
+          serverKind: 'shiro-pc',
           serverName,
           appState: 'running',
           lanUrl: st.lanUrl || null,

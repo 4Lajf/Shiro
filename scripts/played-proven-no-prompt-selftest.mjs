@@ -3,7 +3,7 @@
  * episode, and joined-file span before AnimeResolver runs, sets `seasonalRuntimeVerified: true` and `failed: false`,
  * and clears any stale `parseObject.failed`, so PlayerPage never triggers `resolvePrompt` (item 11.42).
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/played-proven-no-prompt-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/played-proven-no-prompt-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

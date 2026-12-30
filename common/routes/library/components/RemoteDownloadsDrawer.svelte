@@ -29,7 +29,7 @@
     controlRemoteDownload
   } from '@/modules/remoteServer/client.js'
   import { remoteServerConfigured } from '@/modules/remoteServer/protocol.js'
-  import { startRemoteShiru, wakeRemoteHostPc } from '@/modules/remoteServer/wakeActions.js'
+  import { startRemoteShiro, wakeRemoteHostPc } from '@/modules/remoteServer/wakeActions.js'
   import {
     isOfflineCacheSupported,
     offlineEpisodes,
@@ -153,7 +153,7 @@
 
   $: label = $remoteServerLabel || 'PC'
   $: serverKind = $remoteServerState?.serverKind || ''
-  $: isPcHost = !serverKind || serverKind === 'shiru-pc'
+  $: isPcHost = !serverKind || serverKind === 'shiro-pc'
   $: cfg = $remoteServerConfig
   $: netAccess = $remoteServerNetworkAccess
   $: configured = remoteServerConfigured(cfg)
@@ -354,11 +354,11 @@
     }
   }
 
-  async function handleStartShiru () {
+  async function handleStartShiro () {
     if (startingApp) return
     startingApp = true
     try {
-      await startRemoteShiru()
+      await startRemoteShiro()
     } finally {
       startingApp = false
     }
@@ -438,7 +438,7 @@
               type='button'
               class='ui-btn ui-btn-primary ui-btn-sm remote-bar-power'
               disabled={startingApp}
-              on:click={handleStartShiru}
+              on:click={handleStartShiro}
             >
               <Play size='1.35rem' fill='currentColor' />
               <span>{startingApp ? 'Starting…' : 'Start Shiro'}</span>

@@ -1,4 +1,4 @@
-module shiru-turn
+module shiro-turn
 
 go 1.24
 

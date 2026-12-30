@@ -19,7 +19,7 @@ import { writable } from 'simple-store-svelte'
 export const DIRECT_SHARE_NOTICE_TITLE = 'Direct file sharing is experimental'
 export const DIRECT_SHARE_NOTICE_BODY = 'Streaming a local file directly from the host can be unstable, buffer, or fail entirely depending on your network. Watching via a download or Syncplay with local files works more reliably.'
 
-export const DIRECT_SHARE_CHANNEL_LABEL = 'shiru-file'
+export const DIRECT_SHARE_CHANNEL_LABEL = 'shiro-file'
 export const MAX_DIRECT_SHARE_PEERS = 12
 export const MAX_READ_BLOCK_BYTES = 2 * 1024 * 1024
 export const DATA_CHANNEL_CHUNK_BYTES = 32 * 1024

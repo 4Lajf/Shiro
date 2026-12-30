@@ -42,7 +42,7 @@
   import Spinner from '@/components/Spinner.svelte'
   import Helper from '@/modules/providers/helper.js'
 
-  import { syncplayEmitter as w2gEmitter, syncplayState as state, syncplayGuard, reportLocalPlayer, forceReportPlaystate, reportPlayerPosition, reportFile, clearSyncplayFile, pushSyncplayOsd, setSyncplayReady, setSyncplayPlaylistIndex, playEpisodeInShiru, pickLocalVideoInShiru, openDroppedVideoInShiru, isLoadedTorrentComplete, setSyncplayPipActive, onSyncplayPlayerUnload } from '@/modules/syncplay/session.js'
+  import { syncplayEmitter as w2gEmitter, syncplayState as state, syncplayGuard, reportLocalPlayer, forceReportPlaystate, reportPlayerPosition, reportFile, clearSyncplayFile, pushSyncplayOsd, setSyncplayReady, setSyncplayPlaylistIndex, playEpisodeInShiro, pickLocalVideoInShiro, openDroppedVideoInShiro, isLoadedTorrentComplete, setSyncplayPipActive, onSyncplayPlayerUnload } from '@/modules/syncplay/session.js'
   import { createSyncGuard, EXPLICIT_REMOTE_SEEK_DELTA_SEC, computeDriftRateNudge } from '@/modules/syncplay/syncGuard.js'
   import { createLocalSyncController } from '@/modules/syncplay/localSyncController.js'
   import { collectLocalEpisodes, findBestLocalMatch, isSameEpisodeFile, decideNextPlaylistStep, decideMetadataSync } from '@/modules/syncplay/episodeMatch.js'
@@ -312,7 +312,7 @@
     if (openingEmptyFile) return
     openingEmptyFile = true
     try {
-      const res = await pickLocalVideoInShiru({ navigate: false })
+      const res = await pickLocalVideoInShiro({ navigate: false })
       if (!res?.ok && !res?.cancelled) toast.error(res?.error || 'Could not open video file')
     } finally {
       openingEmptyFile = false
@@ -325,7 +325,7 @@
     try {
       const res = lobbyActive
         ? await openLocalEpisodeInLobby(candidate, { navigate: false })
-        : await playEpisodeInShiru(candidate, { navigate: false })
+        : await playEpisodeInShiro(candidate, { navigate: false })
       if (!res?.ok && !lobbyActive) toast.error(res?.error || 'Could not open episode')
       if (res?.ok) emptyLibraryOpen = false
     } finally {
@@ -491,7 +491,7 @@
     followingPlaylistSwitch = true
     openingPlaylistTarget = detail.filename
     try {
-      const openRes = await playEpisodeInShiru(matched.candidate, { navigate: false, noPicker: true })
+      const openRes = await playEpisodeInShiro(matched.candidate, { navigate: false, noPicker: true })
       if (openRes?.ok) {
         pushSyncplayOsd(`${detail.user} switched to ${matched.candidate.name}`, 'file')
       } else {
@@ -868,7 +868,7 @@
   const thumbnails = new Thumbnails()
   const volume = new Volume()
 
-  // Keep native libmpv properties synced with Shiru reactive stores.
+  // Keep native libmpv properties synced with Shiro reactive stores.
   let compareOriginalShader = false
   let activeAudioNormEffective = 'off'
   let touchLocked = false
@@ -1444,7 +1444,7 @@
       return
     }
     if (syncplayActive) {
-      const res = await openDroppedVideoInShiru(videoFile, { navigate: false })
+      const res = await openDroppedVideoInShiro(videoFile, { navigate: false })
       if (!res?.ok) {
         toast.error(res?.error || 'Could not open dropped video file')
       }
@@ -2919,7 +2919,7 @@
           })
           const matched = findBestLocalMatch(step.targetName, catalog, 0, { minScore: 80 })
           if (matched?.candidate) {
-            const openRes = await playEpisodeInShiru(matched.candidate, { navigate: false, noPicker: true })
+            const openRes = await playEpisodeInShiro(matched.candidate, { navigate: false, noPicker: true })
             if (!openRes?.ok) {
               openingPlaylistTarget = ''
               pushSyncplayOsd(`Next playlist item: ${step.targetName} (open from Syncplay room)`, 'file')
@@ -4194,7 +4194,7 @@
       toast.success('Subtitles added')
     })
 
-    engineMountPromise = Promise.resolve(engine.mount(viewportEl, { canvasId: 'shiru-mpv-canvas' })).then(() => {
+    engineMountPromise = Promise.resolve(engine.mount(viewportEl, { canvasId: 'shiro-mpv-canvas' })).then(() => {
       if (destroyed) return
       engineMounted = true
       syncAndroidViewport()
@@ -4233,7 +4233,7 @@
       viewportResizeObserver = new ResizeObserver(() => syncAndroidViewport())
       viewportResizeObserver.observe(viewportEl)
     }
-    window.addEventListener('shiru-miniplayer-layout', syncAndroidViewport)
+    window.addEventListener('shiro-miniplayer-layout', syncAndroidViewport)
     window.addEventListener('resize', syncAndroidViewport)
 
     ANDROID.onAppStateChange?.(isActive => {
@@ -4391,7 +4391,7 @@
       TORRENT.offSubtitles?.()
       clipboardSubs.destroy()
       viewportResizeObserver?.disconnect()
-      window.removeEventListener('shiru-miniplayer-layout', syncAndroidViewport)
+      window.removeEventListener('shiro-miniplayer-layout', syncAndroidViewport)
       window.removeEventListener('resize', syncAndroidViewport)
       setAndroidNativeMiniClass(false)
       clearTimeout(gestureOsdTimer)
@@ -4406,7 +4406,7 @@
   })
 </script>
 
-<svelte:window on:shiru-window-focus={(e) => autoPopout(e.detail)} />
+<svelte:window on:shiro-window-focus={(e) => autoPopout(e.detail)} />
 <div class='player-workspace w-full h-full d-flex overflow-hidden position-relative' class:miniplayer>
 <div
   class='player flex-1 mw-0 h-full d-flex flex-column overflow-hidden position-relative'
@@ -4452,7 +4452,7 @@
     use:pictureInPicture={{ engine, paused }}
     use:holdSpeed={{ engine, src, externalPlayback: externalPlayback || syncplayActive, miniplayer }}
     use:thumbnails={{ engine, current, safeduration, externalPlayback, buffer }}>
-    <canvas id='shiru-mpv-canvas' class='mpv-canvas w-full h-full' class:d-none={SUPPORTS.isAndroid} />
+    <canvas id='shiro-mpv-canvas' class='mpv-canvas w-full h-full' class:d-none={SUPPORTS.isAndroid} />
   </div>
   {#if !miniplayer || !miniplayerShelved}
     <div class='buffering-position position-absolute top-0 left-0 w-full h-full d-flex align-items-center justify-content-center pointer-events-none z-10'>

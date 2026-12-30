@@ -1,5 +1,5 @@
 /**
- * Pure Node.js streaming seed importer and O(1) byte-offset lookup store for Shiru's embedded
+ * Pure Node.js streaming seed importer and O(1) byte-offset lookup store for Shiro's embedded
  * local index server. Uses Node 22+/24+ native `zlib.createZstdDecompress` and a minimal
  * streaming USTAR/GNU/PAX tar reader — zero external binaries, zero hardcoded remote URLs.
  */
@@ -900,7 +900,7 @@ export async function importSeed ({
     beforeReplace?.()
     fs.renameSync(stagedBlocksFile, blocksFile)
     fs.renameSync(stagedIndexFile, blocksIndexFile)
-    // Remove any legacy 600 MB unpacked files left over from an earlier Shiru version.
+    // Remove any legacy 600 MB unpacked files left over from an earlier Shiro version.
     cleanupLegacyUnpackedSeed(dir)
 
     const meta = {

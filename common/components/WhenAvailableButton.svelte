@@ -10,7 +10,7 @@
   import { askWhenAvailable, stopWhenAvailable } from '@/modules/seasonal/grab/whenAvailable.js'
   import { adultRefused } from '@/modules/seasonal/grab/waitingForRelease.js'
   import { click } from '@/modules/lib/click.js'
-  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
+  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiro.js'
 
   /** The show (AniList media). */
   export let media

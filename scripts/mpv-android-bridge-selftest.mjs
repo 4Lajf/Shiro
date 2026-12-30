@@ -5,7 +5,7 @@
  * - Verifies Kotlin plugin (`MpvPlayer.kt`), `MainActivity.java`, `build.gradle`,
  *   `capacitor/src/main/plugin.js`, and `capacitor/src/preload/preload.js` wiring
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/mpv-android-bridge-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/mpv-android-bridge-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

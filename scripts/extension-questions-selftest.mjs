@@ -120,7 +120,7 @@ await ok('the pop-up of a question is the stacked one: its text in full lines, t
   // Read as text: the app's module loads the pop-up library, which a plain node run cannot. Beside the text the long button labels
   // ("Use the new code") left it a word or two a line; the stacked pop-up's rules wrap the buttons under a text of full width.
   const module = readFileSync(new URL('../common/modules/extensions/extensionQuestions.js', import.meta.url), 'utf8')
-  const css = readFileSync(new URL('../common/shiru.css', import.meta.url), 'utf8')
+  const css = readFileSync(new URL('../common/shiro.css', import.meta.url), 'utf8')
   const name = module.match(/export const QUESTION_TOAST_CLASS = '([\w-]+)'/)?.[1]
   assert.equal(name, 'toast-stacked')
   assert.match(module, /toast\(title, \{[^}]*class: kind === 'update' \? 'toast-pair' : QUESTION_TOAST_CLASS,/)

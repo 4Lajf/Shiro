@@ -60,7 +60,7 @@ async function enqueueSabnzbd (base, opts) {
     params.set('name', opts.nzbUrl)
   } else if (opts.nzbContent) {
     // POST nzb as form field
-    const boundary = '----ShiruNzb' + crypto.randomBytes(16).toString('hex')
+    const boundary = '----ShiroNzb' + crypto.randomBytes(16).toString('hex')
     const body =
       `--${boundary}\r\n` +
       `Content-Disposition: form-data; name="nzbfile"; filename="${(opts.name || 'shiro').replace(/[^\w.-]+/g, '_')}.nzb"\r\n` +

@@ -15,7 +15,7 @@ export const WEBOS_KEYS = Object.freeze({
 })
 
 /**
- * Map an LG webOS hardware keyCode to a Shiru TV navigation or player transport action.
+ * Map an LG webOS hardware keyCode to a Shiro TV navigation or player transport action.
  * @param {number} keyCode
  * @param {{ inInput?: boolean, onPlayer?: boolean }} [ctx]
  * @returns {{ action: string, synthetic?: [string, string, number] } | null}

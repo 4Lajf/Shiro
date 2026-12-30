@@ -1,7 +1,7 @@
 // The hand-off of a picked release to the torrent engine or the Usenet client (common/modules/seasonal/grab/enqueue.js): what is
 // staged, and what the episode's row says afterwards. The engine, the ledger and the settings are stand-ins; the payload check
 // (torrentPayload.js) and the link rules (torrentId.js) are the real ones, over a real .torrent built here.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/enqueue-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/enqueue-selftest.mjs
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { register } from 'node:module'
@@ -12,7 +12,7 @@ const stubs = {
   '/common/modules/cache.js': stub('const t = globalThis.__t; export const cache = { getEntry: () => t.cached, getMedia: () => ({ id: 7 }), requestMedia: async () => ({ id: 7 }) }; export const caches = { GENERAL: "general" }'),
   '/common/modules/settings.js': stub('export const settings = { get value () { return { trackers: ["udp://tracker.example/announce"], torrentPathNew: globalThis.__t.appFolder } } }'),
   '/common/modules/bridge.js': stub('const t = globalThis.__t; export const TORRENT = t.bridge'),
-  '/common/modules/bridgeShiru.js': stub('const t = globalThis.__t; export const SEASONAL = t.seasonal'),
+  '/common/modules/bridgeShiro.js': stub('const t = globalThis.__t; export const SEASONAL = t.seasonal'),
   '/common/modules/seasonal/settings.js': stub('export const getSeasonalSettings = () => globalThis.__t.seasonalSettings'),
   '/common/modules/torrent.js': stub('const t = globalThis.__t; export const stage = (...a) => t.stage(...a); export const stagingTorrents = t.lists.staging, seedingTorrents = t.lists.seeding, completedTorrents = t.lists.completed, loadedTorrent = t.lists.loaded'),
   '/common/modules/anime/animehash.js': stub('export const getHash = (...a) => globalThis.__t.localHashes'),
@@ -28,7 +28,7 @@ const stubs = {
 register(stub(`
 const stubs = ${JSON.stringify(stubs)}
 export async function resolve (specifier, context, next) {
-  // The test hooks give every module their own stand-in for the settings (scripts/shiru-resolve-hook.mjs); this test needs its own.
+  // The test hooks give every module their own stand-in for the settings (scripts/shiro-resolve-hook.mjs); this test needs its own.
   if (specifier === '@/modules/settings.js') return { shortCircuit: true, url: stubs['/common/modules/settings.js'] }
   if (specifier === '@/modules/downloadFolder.js') return { shortCircuit: true, url: stubs['/common/modules/downloadFolder.js'] }
   const resolved = await next(specifier, context)

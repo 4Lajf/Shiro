@@ -1,12 +1,12 @@
-// The built-in Shiro source (shiruSource.js) and the index's rows AutoGrab's served path reads (client.js: the id file, then
+// The built-in Shiro source (shiroSource.js) and the index's rows AutoGrab's served path reads (client.js: the id file, then
 // `releaseIndexSearchRows(target, { primary: true })`): the release index's rows and nothing else (no fallback
 // search of the app's own), and the display helpers its rows feed.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/shiru-source-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/shiro-source-selftest.mjs
 import assert from 'node:assert/strict'
-import { SEASONAL } from '../common/modules/bridgeShiru.js'
+import { SEASONAL } from '../common/modules/bridgeShiro.js'
 import { connectReleaseIndex, releaseIndexClient } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { releaseIndexSearchRows } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
-import { shiruSourceEnabled, SHIRU_SOURCE_KEY } from '../common/modules/extensions/shiruSource.js'
+import { shiroSourceEnabled, SHIRO_SOURCE_KEY } from '../common/modules/extensions/shiroSource.js'
 import { possiblyInaccurateBadge, possiblyInaccurateTone, possiblyInaccurateWhy, lastSeenDay, STALE_REASON } from '../common/modules/seasonal/grab/possiblyInaccurate.js'
 
 let passed = 0
@@ -44,12 +44,12 @@ const answerFile = { episodes: { 5: { count: 1, releases: [{ btih: hex('f'), nam
 
 try {
   await ok('off by default with no releaseIndexUrl; on only when releaseIndexUrl is configured and not turned off', () => {
-    assert.equal(SHIRU_SOURCE_KEY, 'shiru')
-    assert.equal(shiruSourceEnabled({ extensionsNew: {} }), false)
-    assert.equal(shiruSourceEnabled({ releaseIndexUrl: '', extensionsNew: { shiru: { enabled: true } } }), false)
-    assert.equal(shiruSourceEnabled({ releaseIndexUrl: 'https://index.test', extensionsNew: {} }), true)
-    assert.equal(shiruSourceEnabled({ releaseIndexUrl: 'https://index.test', extensionsNew: { shiru: { enabled: true } } }), true)
-    assert.equal(shiruSourceEnabled({ releaseIndexUrl: 'https://index.test', extensionsNew: { shiru: { enabled: false } } }), false)
+    assert.equal(SHIRO_SOURCE_KEY, 'shiro')
+    assert.equal(shiroSourceEnabled({ extensionsNew: {} }), false)
+    assert.equal(shiroSourceEnabled({ releaseIndexUrl: '', extensionsNew: { shiro: { enabled: true } } }), false)
+    assert.equal(shiroSourceEnabled({ releaseIndexUrl: 'https://index.test', extensionsNew: {} }), true)
+    assert.equal(shiroSourceEnabled({ releaseIndexUrl: 'https://index.test', extensionsNew: { shiro: { enabled: true } } }), true)
+    assert.equal(shiroSourceEnabled({ releaseIndexUrl: 'https://index.test', extensionsNew: { shiro: { enabled: false } } }), false)
   })
 
   await ok('the index answered: its rows are the listing; the main process has no search to ask', async () => {
@@ -181,13 +181,13 @@ try {
   await ok('extensions (owner 2026-11-03): never beside the built-in source, either way; with it off their rows come unranked', async () => {
     const { canEnableSource, installedExtensionsMayRun, enabledInstalledExtensions } = await import('../common/modules/extensions/sourceConflict.js')
     const { extensionModalView } = await import('../common/modules/extensions/extensionResults.js')
-    const on = { releaseIndexUrl: 'https://index.test', extensionsNew: { shiru: { enabled: true }, 'ext/one': { enabled: false } } }
-    const both = { releaseIndexUrl: 'https://index.test', extensionsNew: { shiru: { enabled: true }, 'ext/one': { enabled: true } } }
-    const off = { releaseIndexUrl: 'https://index.test', extensionsNew: { shiru: { enabled: false }, 'ext/one': { enabled: true } } }
+    const on = { releaseIndexUrl: 'https://index.test', extensionsNew: { shiro: { enabled: true }, 'ext/one': { enabled: false } } }
+    const both = { releaseIndexUrl: 'https://index.test', extensionsNew: { shiro: { enabled: true }, 'ext/one': { enabled: true } } }
+    const off = { releaseIndexUrl: 'https://index.test', extensionsNew: { shiro: { enabled: false }, 'ext/one': { enabled: true } } }
     assert.equal(canEnableSource('ext/one', on).ok, false, 'an extension is refused while Shiro is on')
-    assert.equal(canEnableSource('ext/one', on).blockedBy, 'shiru')
-    assert.equal(canEnableSource('shiru', off).ok, false, 'and Shiro is refused while an extension is on')
-    assert.equal(canEnableSource('shiru', { extensionsNew: { shiru: { enabled: false } } }).ok, true)
+    assert.equal(canEnableSource('ext/one', on).blockedBy, 'shiro')
+    assert.equal(canEnableSource('shiro', off).ok, false, 'and Shiro is refused while an extension is on')
+    assert.equal(canEnableSource('shiro', { extensionsNew: { shiro: { enabled: false } } }).ok, true)
     assert.equal(canEnableSource('ext/one', off).ok, true)
     assert.deepEqual([installedExtensionsMayRun(on), installedExtensionsMayRun(both), installedExtensionsMayRun(off)], [false, false, true], 'a saved switch beside Shiro never runs')
     assert.deepEqual(enabledInstalledExtensions(both), ['ext/one'])
@@ -248,5 +248,5 @@ try {
   connectReleaseIndex({ url: '' })
 }
 
-console.log(`shiru source selftest ok (${passed} checks)`)
+console.log(`shiro source selftest ok (${passed} checks)`)
 process.exit(0)

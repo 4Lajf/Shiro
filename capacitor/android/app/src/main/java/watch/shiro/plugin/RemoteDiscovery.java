@@ -107,7 +107,7 @@ public class RemoteDiscovery extends Plugin {
   private static final int MAX_HEADER_LINE_BYTES = 4096;
   private static final int MAX_HEADER_COUNT = 64;
   private static final long MAX_REQUEST_MS = 5000L;
-  private static final byte[] DISCOVERY_PAYLOAD = "SHIRU-DISCOVER-V1".getBytes(StandardCharsets.UTF_8);
+  private static final byte[] DISCOVERY_PAYLOAD = "SHIRO-DISCOVER-V1".getBytes(StandardCharsets.UTF_8);
   private final ConcurrentHashMap<String, AtomicBoolean> activeOfflineDownloads = new ConcurrentHashMap<>();
   private static final int MAX_DISCOVERED_SERVERS = 32;
   private static final int MAX_EXTENSION_FETCH_BYTES = 10 * 1024 * 1024;
@@ -258,10 +258,10 @@ public class RemoteDiscovery extends Plugin {
     notifyListeners("networkTransportChanged", state);
   }
 
-  // Automatic LAN Library Sync (`SHIRU-LIBSYNC-V1`): zero-config UDP multicast/broadcast + private-LAN HTTP snapshot exchange.
+  // Automatic LAN Library Sync (`SHIRO-LIBSYNC-V1`): zero-config UDP multicast/broadcast + private-LAN HTTP snapshot exchange.
   private static final int LAN_SYNC_PORT = 41236;
   private static final String LAN_SYNC_MULTICAST = "239.255.77.88";
-  private static final String LAN_SYNC_MAGIC = "SHIRU-LIBSYNC-V1";
+  private static final String LAN_SYNC_MAGIC = "SHIRO-LIBSYNC-V1";
   private static final int LAN_SYNC_MAX_UDP_BYTES = 1200;
   private static final int LAN_SYNC_MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024;
   private static final long LAN_SYNC_PEER_TTL_MS = 95_000L;
@@ -699,7 +699,7 @@ public class RemoteDiscovery extends Plugin {
 
   /**
    * Streams an episode or subtitle directly from a configured remote server / NAS into app-private
-   * ShiruOffline/ storage without WebView CORS restrictions or base64 JS memory spikes.
+   * ShiroOffline/ storage without WebView CORS restrictions or base64 JS memory spikes.
    */
   @PluginMethod
   public void mediaServerDownloadFile(PluginCall call) {
@@ -709,7 +709,7 @@ public class RemoteDiscovery extends Plugin {
     final JSObject reqHeaders = call.getObject("headers");
     final long maxBytes = call.getLong("maxBytes", 0L);
 
-    if (rawUrl.isEmpty() || relativePath.isEmpty() || !relativePath.startsWith("ShiruOffline/") || relativePath.contains("..")) {
+    if (rawUrl.isEmpty() || relativePath.isEmpty() || !relativePath.startsWith("ShiroOffline/") || relativePath.contains("..")) {
       call.resolve(new JSObject().put("ok", false).put("error", "Invalid offline download path or URL"));
       return;
     }
@@ -731,7 +731,7 @@ public class RemoteDiscovery extends Plugin {
         }
         File baseDir = getContext().getFilesDir().getCanonicalFile();
         outFile = new File(baseDir, relativePath).getCanonicalFile();
-        File allowedRoot = new File(baseDir, "ShiruOffline").getCanonicalFile();
+        File allowedRoot = new File(baseDir, "ShiroOffline").getCanonicalFile();
         if (!outFile.getPath().startsWith(allowedRoot.getPath() + File.separator)) {
           call.resolve(new JSObject().put("ok", false).put("error", "Path escapes offline storage root"));
           return;
@@ -817,7 +817,7 @@ public class RemoteDiscovery extends Plugin {
           try { conn.disconnect(); } catch (Exception ignored) {}
         }
       }
-    }, "shiru-offline-dl").start();
+    }, "shiro-offline-dl").start();
   }
 
   @PluginMethod
@@ -1053,10 +1053,10 @@ public class RemoteDiscovery extends Plugin {
             JSObject entry = new JSObject();
             String sName = obj.optString("serverName", "Shiro PC").trim();
             if (sName.length() > 80) sName = sName.substring(0, 80);
-            String sKind = obj.optString("serverKind", "shiru-pc").trim();
+            String sKind = obj.optString("serverKind", "shiro-pc").trim();
             if (sKind.length() > 40) sKind = sKind.substring(0, 40);
             entry.put("serverName", sName.isEmpty() ? "Shiro PC" : sName);
-            entry.put("serverKind", sKind.isEmpty() ? "shiru-pc" : sKind);
+            entry.put("serverKind", sKind.isEmpty() ? "shiro-pc" : sKind);
             entry.put("port", port);
             entry.put("url", url);
             String tsUrl = obj.optString("tailscaleUrl", "").trim();
@@ -1420,7 +1420,7 @@ public class RemoteDiscovery extends Plugin {
               try { Thread.sleep(100L); } catch (InterruptedException ie) { break; }
             }
           }
-        }, "ShiruWolRelay");
+        }, "ShiroWolRelay");
         t.setDaemon(true);
         t.start();
         relayThread = t;
@@ -1980,7 +1980,7 @@ public class RemoteDiscovery extends Plugin {
         try {
           WifiManager wm = (WifiManager) getContext().getApplicationContext().getSystemService(Context.WIFI_SERVICE);
           if (wm != null) {
-            WifiManager.MulticastLock lock = wm.createMulticastLock("shiru-lan-sync");
+            WifiManager.MulticastLock lock = wm.createMulticastLock("shiro-lan-sync");
             lock.setReferenceCounted(false);
             lock.acquire();
             lanSyncMulticastLock = lock;
@@ -2010,7 +2010,7 @@ public class RemoteDiscovery extends Plugin {
               if (!lanSyncRunning) break;
             }
           }
-        }, "shiru-lansync-http");
+        }, "shiro-lansync-http");
         httpThread.setDaemon(true);
         httpThread.start();
 
@@ -2080,7 +2080,7 @@ public class RemoteDiscovery extends Plugin {
               if (!lanSyncRunning) break;
             }
           }
-        }, "shiru-lansync-udp");
+        }, "shiro-lansync-udp");
         udpThread.setDaemon(true);
         udpThread.start();
 
@@ -2308,7 +2308,7 @@ public class RemoteDiscovery extends Plugin {
         }
         if (sseConn == conn) sseConn = null;
       }
-    }, "ShiruRemoteSse");
+    }, "ShiroRemoteSse");
     t.setDaemon(true);
     sseThread = t;
     t.start();

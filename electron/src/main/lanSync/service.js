@@ -1,7 +1,7 @@
 /**
  * Zero-config LAN Library Sync service (Electron main process & Node).
  *
- * Automatically discovers Shiru devices on the same local network via UDP multicast + subnet broadcast
+ * Automatically discovers Shiro devices on the same local network via UDP multicast + subnet broadcast
  * (port 41236) and syncs ONLY library data (offline library entries, episode progress in episodes and
  * minutes/seconds, notes, deletions, clears, progress resets) over UDP deltas and ephemeral-port
  * private-LAN HTTP snapshots.

@@ -427,7 +427,7 @@ export class MpvAdapterBase extends BasePlayerEngine {
     const clean = ['off', 'balanced', 'night', 'auto-night'].includes(mode) ? mode : 'off'
     this._audioNormMode = clean
     const effective = resolveEffectiveAudioNorm(clean)
-    const rc = await MPV.setProperty('shiru-audio-norm', {
+    const rc = await MPV.setProperty('shiro-audio-norm', {
       mode: effective,
       dialogueBoost: Boolean(opts?.dialogueBoost)
     })
@@ -437,17 +437,17 @@ export class MpvAdapterBase extends BasePlayerEngine {
   async setHwdecMode (mode = 'auto') {
     const clean = mode === 'software' ? 'software' : 'auto'
     this._hwdecMode = clean
-    await MPV.setProperty('shiru-hwdec-mode', clean)
+    await MPV.setProperty('shiro-hwdec-mode', clean)
   }
 
   async setVideoEq (eq = {}) {
-    await MPV.setProperty('shiru-video-eq', eq)
+    await MPV.setProperty('shiro-video-eq', eq)
   }
 
   async setToneMapping (mode = 'auto') {
     const clean = ['auto', 'bt.2446a', 'spline', 'reinhard', 'clip'].includes(mode) ? mode : 'auto'
     this._toneMapping = clean
-    await MPV.setProperty('shiru-tone-mapping', clean)
+    await MPV.setProperty('shiro-tone-mapping', clean)
   }
 
   async frameStep (dir = 1) {
@@ -487,17 +487,17 @@ export class MpvAdapterBase extends BasePlayerEngine {
   async setAudioChannels (mode = 'auto') {
     const clean = ['auto', 'stereo', 'mono'].includes(mode) ? mode : 'auto'
     this._audioChannels = clean
-    await MPV.setProperty('shiru-audio-channels', clean)
+    await MPV.setProperty('shiro-audio-channels', clean)
   }
 
   async setAudioEq (preset = 'flat') {
     const clean = ['flat', 'vocal', 'bass', 'cinema', 'soft'].includes(preset) ? preset : 'flat'
     this._audioEq = clean
-    await MPV.setProperty('shiru-audio-eq', clean)
+    await MPV.setProperty('shiro-audio-eq', clean)
   }
 
   async setSecondarySubStyle (opts = {}) {
-    await MPV.setProperty('shiru-secondary-sub-style', opts || {})
+    await MPV.setProperty('shiro-secondary-sub-style', opts || {})
   }
 
   async getSubtitleText () {

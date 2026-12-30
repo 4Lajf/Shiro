@@ -10,7 +10,7 @@ const debug = Debug('ui:cache')
 const deepClone = rfdc({ proto: false, circles: false, ownProps: true })
 
 /** @type {string} */
-const SHARED_DB_NAME = 'shiru-shared'
+const SHARED_DB_NAME = 'shiro-shared'
 /** @type {Map<string, Promise<IDBDatabase>>} */
 const openDBs = new Map()
 /** @type {number} */

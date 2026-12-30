@@ -17,11 +17,11 @@ Both **Windows Electron** (`electron-updater` + `electron/src/main/updateCheck.j
 
 ## 1. One-Time Key Generation (Offline, Outside Any Repo)
 
-Pick a folder outside any project directory (e.g. `D:\Keys\shiru`) and generate an everyday key plus an offline spare (e.g. USB drive):
+Pick a folder outside any project directory (e.g. `D:\Keys\shiro`) and generate an everyday key plus an offline spare (e.g. USB drive):
 
 ```powershell
-node scripts/update-key.mjs new D:\Keys\shiru
-node scripts/update-key.mjs new E:\shiru-spare --name spare
+node scripts/update-key.mjs new D:\Keys\shiro
+node scripts/update-key.mjs new E:\shiro-spare --name spare
 ```
 
 Paste both printed public-key lines into `UPDATE_KEYS` in `electron/src/main/updateKeys.js` and commit. Use `node scripts/update-key.mjs show <key-file>` to reprint a public key later.
@@ -31,7 +31,7 @@ Paste both printed public-key lines into `UPDATE_KEYS` in `electron/src/main/upd
 1. Run the GitHub release workflow (`.github/workflows/main.yml`), which uploads installers/APKs to a **draft** release.
 2. Sign the draft assets locally using `gh` (authenticated via `gh auth login`):
    ```powershell
-   node scripts/sign-release.mjs <version> --key D:\Keys\shiru\shiru-update-key-everyday.pem
+   node scripts/sign-release.mjs <version> --key D:\Keys\shiro\shiro-update-key-everyday.pem
    ```
    (Use `--dir <folder>` to sign local files without GitHub upload, or `--published` if a release was published before `.sig` files were uploaded.)
 3. Press **Publish** on GitHub.

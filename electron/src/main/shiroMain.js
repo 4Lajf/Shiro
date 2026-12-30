@@ -1,4 +1,4 @@
-// Shiru's own main-process pieces, loaded by util.js (upstream's) with one import line: the wait for the development server, and the
+// Shiro's own main-process pieces, loaded by util.js (upstream's) with one import line: the wait for the development server, and the
 // readers of MyAnimeList's trailer and episode pages (common:malTrailers, common:malEpisodes).
 // Moved here as they were in util.js; their handlers register when util.js loads, as before.
 import { ipcMain, net as electronNet } from 'electron'
@@ -21,7 +21,7 @@ let devServerReady = null
 export function whenDevServerReady () {
   if (!development) return Promise.resolve()
   if (!devServerReady) {
-    const devPort = Number(process.env.SHIRU_DEV_PORT) || 5000
+    const devPort = Number(process.env.SHIRO_DEV_PORT) || 5000
     devServerReady = new Promise((resolve, reject) => {
       const deadline = Date.now() + 120_000
       const tryConnect = () => {

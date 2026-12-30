@@ -20,7 +20,7 @@ if (!bin) {
   process.exit(0)
 }
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-encoder-selftest-'))
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-encoder-selftest-'))
 try {
   const assPath = path.join(tmp, 'sample.ass')
   fs.writeFileSync(assPath, [

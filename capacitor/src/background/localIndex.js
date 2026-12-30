@@ -28,7 +28,7 @@ const writePrettyJson = (file, data) => writeJsonAtomic(file, data, { pretty: tr
 let attachedController = null
 
 /**
- * Attach Shiru's embedded local index server inside Android's nodejs-mobile background
+ * Attach Shiro's embedded local index server inside Android's nodejs-mobile background
  * process (`capacitor-nodejs`, Node 24) and expose RPC + push events over `bridge.channel`.
  *
  * @param {any} channel

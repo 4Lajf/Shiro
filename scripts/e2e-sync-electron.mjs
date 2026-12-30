@@ -7,7 +7,7 @@
  *     the real `createWatchRoomRouter()` from `watch-worker/src/index.js` and redirects
  *     `wss://watch.anithing.moe` -> `ws://127.0.0.1:<port>` inside both Electron windows.
  *   - Generates a tiny synthetic 24fps H.264 MKV test video on the fly with `ffmpeg`
- *     (or reuses `SHIRU_E2E_VIDEO` if set).
+ *     (or reuses `SHIRO_E2E_VIDEO` if set).
  *
  * Verifies with two real Electron + `libmpv` instances:
  *   1. Syncplay:
@@ -211,7 +211,7 @@ async function openVideoFullPlayer (cdp, videoPath, label) {
       }
     `).catch(() => {})
     const ci = await cdp.evBlock(`
-      const c = document.querySelector('#shiru-mpv-canvas');
+      const c = document.querySelector('#shiro-mpv-canvas');
       if (!c) return null;
       const r = c.getBoundingClientRect();
       return { w: Math.round(r.width), vw: window.innerWidth, x: Math.round(r.left + Math.min(24, r.width / 2)), y: Math.round(r.top + Math.min(24, r.height / 2)) };
@@ -240,7 +240,7 @@ async function openVideoFullPlayer (cdp, videoPath, label) {
       if (shelf) shelf.click();
     `).catch(() => {})
     const st = await cdp.evBlock(`
-      const c = document.querySelector('#shiru-mpv-canvas');
+      const c = document.querySelector('#shiro-mpv-canvas');
       const r = c?.getBoundingClientRect();
       return { w: Math.round(r?.width || 0), h: Math.round(r?.height || 0), x: Math.round(r?.left || 0), vw: window.innerWidth, hasMini: !!document.querySelector('.miniplayer'), modal: (document.querySelector('[role="dialog"], .modal-soft')?.textContent || '').slice(0, 80) };
     `)
@@ -314,10 +314,10 @@ async function main () {
   assert.ok(existsSync(ELECTRON_EXE), `Electron binary missing at ${ELECTRON_EXE}`)
   assert.ok(existsSync(ELECTRON_MAIN), `Electron build missing at ${ELECTRON_MAIN} (run: pnpm --filter shiro web:build)`)
 
-  const workDir = mkdtempSync(join(tmpdir(), 'shiru-e2e-sync-'))
+  const workDir = mkdtempSync(join(tmpdir(), 'shiro-e2e-sync-'))
   let spSrv, w2gSrv, app1, app2
   try {
-    const videoPath = ensureTestVideo(workDir, { filename: 'shiru-e2e-sync-24fps.mkv', durationSec: 60, withSidecarAss: false })
+    const videoPath = ensureTestVideo(workDir, { filename: 'shiro-e2e-sync-24fps.mkv', durationSec: 60, withSidecarAss: false })
     spSrv = await startLocalSyncplayServer()
     w2gSrv = await startLocalW2GRelayServer()
     console.log(`Offline E2E servers ready: Syncplay tcp://127.0.0.1:${spSrv.port}, W2G ws://127.0.0.1:${w2gSrv.port}`)
@@ -364,7 +364,7 @@ async function main () {
       }, 12000, 200)
       for (let i = 0; i < 4; i++) {
         const ci = await cdp.evBlock(`
-          const c = document.querySelector('#shiru-mpv-canvas');
+          const c = document.querySelector('#shiro-mpv-canvas');
           if (!c) return null;
           const r = c.getBoundingClientRect();
           return { x: Math.round(r.left + 24), y: Math.round(r.top + 24), w: r.width, vw: window.innerWidth };
@@ -541,7 +541,7 @@ async function main () {
     await sleep(2200)
     for (const c of [pc1, pc2]) {
       const ci = await c.evBlock(`
-        const el = document.querySelector('#shiru-mpv-canvas');
+        const el = document.querySelector('#shiro-mpv-canvas');
         if (!el) return null;
         const r = el.getBoundingClientRect();
         return { x: Math.round(r.left + 24), y: Math.round(r.top + 24), w: r.width, vw: window.innerWidth };

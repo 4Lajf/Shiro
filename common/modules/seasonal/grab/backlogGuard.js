@@ -1,6 +1,6 @@
 import { writable } from 'simple-store-svelte'
 import { cache, caches } from '@/modules/cache.js'
-import { SEASONAL } from '@/modules/bridgeShiru.js'
+import { SEASONAL } from '@/modules/bridgeShiro.js'
 import { airingWindowState, latestAiredEpisode } from './airing.js'
 import { isOnDisk } from './localDisk.js'
 import { getHash } from '@/modules/anime/animehash.js'

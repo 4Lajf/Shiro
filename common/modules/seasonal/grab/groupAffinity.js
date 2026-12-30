@@ -14,7 +14,7 @@ import { writable } from 'simple-store-svelte'
 import Debug from 'debug'
 const debug = Debug('ui:seasonal:groupAffinity')
 
-const KEY = 'shiru:lastGroupByMedia'
+const KEY = 'shiro:lastGroupByMedia'
 /** Bounded so a large library cannot grow this without limit; oldest entries drop first. */
 const MAX_ENTRIES = 500
 

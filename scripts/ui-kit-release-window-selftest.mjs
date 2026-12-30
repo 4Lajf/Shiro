@@ -1,7 +1,7 @@
 // The UI Kit's release window scene (R339): each state's stand-in answer goes through the app's own list loader
 // (rankedModal.js loadRankedModal) and gives the state it names; "Every list" fills every list the window shows, so a list added
 // to the window without a stand-in row fails here; and the window takes the stand-in at its list call.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/ui-kit-release-window-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/ui-kit-release-window-selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { loadRankedModal } from '../common/modules/seasonal/grab/rankedModal.js'

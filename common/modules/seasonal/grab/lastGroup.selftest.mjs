@@ -8,7 +8,7 @@
  * - A download by hand, a second download beside one, a show with no last group, an episode with no airing time: never held.
  * - The wait is never sent to the server (`rankPrefsFor` leaves `lastGroupWaitMins` out).
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/lastGroup.selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/lastGroup.selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { DEFAULT_SEASONAL } from '../defaults.js'

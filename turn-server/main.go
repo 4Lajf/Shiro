@@ -23,7 +23,7 @@ import (
 	"github.com/pion/turn/v4"
 )
 
-// ServerOptions configures one shiru-turn instance.
+// ServerOptions configures one shiro-turn instance.
 type ServerOptions struct {
 	ListenIP          string
 	PublicIP          string
@@ -378,7 +378,7 @@ func main() {
 		},
 	})
 	if err != nil {
-		log.Fatalf("failed to start shiru-turn: %v", err)
+		log.Fatalf("failed to start shiro-turn: %v", err)
 	}
 	defer running.Close()
 
@@ -387,7 +387,7 @@ func main() {
 		protoMode = "udp"
 	}
 	log.Printf(
-		"shiru-turn listening on %s %s (public=%s, relay=%d-%d, realm=%s, max=%.1fMbps, maxAllocs=%d, maxProcs=%d, memLimit=%dMiB, maxTCP=%d)",
+		"shiro-turn listening on %s %s (public=%s, relay=%d-%d, realm=%s, max=%.1fMbps, maxAllocs=%d, maxProcs=%d, memLimit=%dMiB, maxTCP=%d)",
 		protoMode,
 		running.UDPAddr.String(),
 		resolvedPub,
@@ -404,5 +404,5 @@ func main() {
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
 	<-sigs
-	log.Println("shiru-turn shutting down")
+	log.Println("shiro-turn shutting down")
 }

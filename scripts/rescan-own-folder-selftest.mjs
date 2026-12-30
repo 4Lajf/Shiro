@@ -5,7 +5,7 @@
 //
 // The app's real engine (client/core/webtorrent.js) on a temp download folder: saved records are written as the engine
 // writes them, a rescan is asked for as the app asks, and the folder is looked at afterwards. No network, no torrent added.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/rescan-own-folder-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/rescan-own-folder-selftest.mjs
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
@@ -23,7 +23,7 @@ let finished = false
 process.on('exit', () => { if (!finished) { console.error('rescan-own-folder selftest: stopped before its end'); process.exitCode = 1 } })
 const timeout = setTimeout(() => { console.error('rescan-own-folder selftest exceeded 2 minutes'); process.exit(1) }, 120_000)
 
-const root = mkdtempSync(path.join(tmpdir(), 'shiru-rescan-'))
+const root = mkdtempSync(path.join(tmpdir(), 'shiro-rescan-'))
 const downloads = path.join(root, 'downloads')
 const cache = path.join(downloads, CACHE_FOLDER_NAME)
 mkdirSync(cache, { recursive: true })
@@ -85,6 +85,6 @@ try {
   const gone = once(ipc, 'destroyed')
   worker.destroy()
   await Promise.race([gone, new Promise((resolve) => setTimeout(resolve, 10_000))])
-  if (path.dirname(root) === path.resolve(tmpdir()) && path.basename(root).startsWith('shiru-rescan-')) rmSync(root, { recursive: true, force: true })
+  if (path.dirname(root) === path.resolve(tmpdir()) && path.basename(root).startsWith('shiro-rescan-')) rmSync(root, { recursive: true, force: true })
 }
 process.exit(process.exitCode || 0)

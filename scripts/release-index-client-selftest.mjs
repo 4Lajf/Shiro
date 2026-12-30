@@ -1,8 +1,8 @@
 // The optional custom release index client (releaseIndexClient.js): asked first and never waited on, an outage counts as 0 rows,
 // the search hooks read its answer from memory, and the index's existence check stands in only when nyaa cannot answer.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/release-index-client-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/release-index-client-selftest.mjs
 import assert from 'node:assert/strict'
-import { createReleaseIndexClient, connectReleaseIndex, followShiruSource, releaseIndexBase, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL, releaseIndexManifest, connectedSourceTrackers } from '../common/modules/seasonal/grab/releaseIndexClient.js'
+import { createReleaseIndexClient, connectReleaseIndex, followShiroSource, releaseIndexBase, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL, releaseIndexManifest, connectedSourceTrackers } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { releaseIndexSearchRows } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
 import { applySeederCheck } from '../common/modules/seasonal/grab/modalView.js'
 
@@ -232,7 +232,7 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
     const asked = []
     const fetchSpy = async (url) => { asked.push(String(url)); return new Response('{}', { status: 200 }) }
     assert.equal(connectReleaseIndex({ url: 'http://index.test', fetch: fetchSpy }), null)
-    assert.equal(followShiruSource({ enabled: true, url: 'http://192.168.1.10:8787', fetch: fetchSpy }), null)
+    assert.equal(followShiroSource({ enabled: true, url: 'http://192.168.1.10:8787', fetch: fetchSpy }), null)
     assert.equal(releaseIndexClient(), null)
     await new Promise((resolve) => setTimeout(resolve, 20))
     assert.deepEqual(asked, [], 'nothing was asked over plain http')
@@ -417,7 +417,7 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
 {
   connectReleaseIndex({ url: '' })
   const idx = fakeIndex({ [P5]: { status: 200, body: ep5 }, '/latest.json': { status: 200, body: { lastId: 0, events: [] } } })
-  const off = (url = 'https://index.test') => followShiruSource({ enabled: false, url, fetch: idx.fetch })
+  const off = (url = 'https://index.test') => followShiroSource({ enabled: false, url, fetch: idx.fetch })
   assert.equal(off(), null)
   assert.equal(releaseIndexClient(), null, 'switch off at start: no client')
   assert.deepEqual(releaseIndexSearchRows(T), [])
@@ -425,9 +425,9 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.equal(idx.calls.length, 0, 'not one request with the switch off')
 
   // On: connected, the events file read; the same setting again keeps the same client.
-  const on = followShiruSource({ enabled: true, url: 'https://index.test/', fetch: idx.fetch })
+  const on = followShiroSource({ enabled: true, url: 'https://index.test/', fetch: idx.fetch })
   assert.ok(on && releaseIndexClient() === on)
-  assert.equal(followShiruSource({ enabled: true, url: 'https://index.test', fetch: idx.fetch }), on, 'an unrelated settings change does not reconnect')
+  assert.equal(followShiroSource({ enabled: true, url: 'https://index.test', fetch: idx.fetch }), on, 'an unrelated settings change does not reconnect')
   await settle()
   assert.ok(idx.calls.some((c) => c.url === 'https://index.test/latest.json'))
   // Off again: disconnected; nothing asked after turning it off.

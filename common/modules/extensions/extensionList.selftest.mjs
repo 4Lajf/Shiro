@@ -1,5 +1,5 @@
 // Selftest for neutral local ranking over structured release lists returned by installed extensions (`source.list(query)`).
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/extensions/extensionList.selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module common/modules/extensions/extensionList.selftest.mjs
 import assert from 'node:assert/strict'
 import {
   isListFilePayload,

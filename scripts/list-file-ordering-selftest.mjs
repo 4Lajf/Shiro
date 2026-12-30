@@ -15,7 +15,7 @@
  *  3. AutoGrab (`chooseListFileDownload` + `downloadFromChoice` + `rankedDeliveryFor`) picks directly from `.list.json` with ZERO
  *     `POST /rank` calls and ZERO network calls outside the release index URL.
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/list-file-ordering-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/list-file-ordering-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { createReleaseIndexClient, listFilePath, LIST_FILE_CACHE_TTL_MS } from '../common/modules/seasonal/grab/releaseIndexClient.js'

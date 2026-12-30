@@ -138,7 +138,7 @@ assert.equal(normalizeSeasonalTargetReference({ targetMediaId: 5 }), null)
 
   const fromPick = handQueueTorrentDelivery({
     result: { hash: HASH, delivery: null },
-    pick: { btih: HASH.toUpperCase(), via: 'shiru', kind: 'torrent', selectedFiles: [{ index: 2, path: 'Pack/Show - 05.mkv' }] },
+    pick: { btih: HASH.toUpperCase(), via: 'shiro', kind: 'torrent', selectedFiles: [{ index: 2, path: 'Pack/Show - 05.mkv' }] },
     episode: 5
   })
   assert.deepEqual(
@@ -149,7 +149,7 @@ assert.equal(normalizeSeasonalTargetReference({ targetMediaId: 5 }), null)
 
   const fromAnswer = handQueueTorrentDelivery({
     result: { hash: HASH, delivery: null },
-    pick: { btih: OTHER, via: 'shiru', kind: 'torrent', selectedFiles: [{ index: 0, path: 'Other.mkv' }] },
+    pick: { btih: OTHER, via: 'shiro', kind: 'torrent', selectedFiles: [{ index: 0, path: 'Other.mkv' }] },
     answer: {
       delivered: { hash: HASH, via: 'torrent' },
       selectedFiles: [{ index: 4, path: 'Pack/Show - 05.mkv' }],

@@ -27,7 +27,7 @@
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
   import { COMMON, ELECTRON, MPV, REMOTE_HOST, ANDROID } from '@/modules/bridge.js'
-  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
+  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiro.js'
   import { temporaryFolder } from '@/modules/downloadFolder.js'
   import { storedSeasonalSettings, updateSeasonalSettings } from '@/modules/seasonal/settings.js'
   import { scrimFade, modalPop } from '@/modules/motion.js'
@@ -40,7 +40,7 @@
     createRemotePairingCode,
     getWolStatus
   } from '@/modules/remoteServer/hostBridge.js'
-  import { scanShiruPairingQr, runAutoConfigureWol } from '@/modules/remoteServer/setupActions.js'
+  import { scanShiroPairingQr, runAutoConfigureWol } from '@/modules/remoteServer/setupActions.js'
   import {
     remoteServerState,
     remoteConnectedDevices,
@@ -651,7 +651,7 @@
     if (scanningQrBusy || kit || preview) return
     scanningQrBusy = true
     try {
-      await scanShiruPairingQr({
+      await scanShiroPairingQr({
         onPaired: () => {
           const rs = settings.value?.remoteServer || {}
           clientUrl = rs.url || clientUrl

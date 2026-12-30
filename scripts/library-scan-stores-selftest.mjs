@@ -2,7 +2,7 @@
 // that fails is that file's alone (open work 5.39: a file showed as on the device only when the whole scan had ended, and one
 // failed look-up ended the scan before what it had matched was stored). The real scan and list (diskMap.js) run; the disk, the
 // settings and AniList are stood in for.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/library-scan-stores-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/library-scan-stores-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 

@@ -1,6 +1,6 @@
 /**
  * Pure, import-free helpers for Shiro's in-app Anime Notes system.
- * In-app notes are kept locally in Shiro (`shiru-local-anime-notes`) and are strictly
+ * In-app notes are kept locally in Shiro (`shiro-local-anime-notes`) and are strictly
  * separate from AniList `notes`, MyAnimeList `comments`, and LocalList list-entry `notes`.
  *
  * Plain text format:

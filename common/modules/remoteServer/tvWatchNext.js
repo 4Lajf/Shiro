@@ -8,7 +8,7 @@ import { mediaCache } from '@/modules/cache.js'
 import { getAllAnimeProgress, onAnimeProgressSaved, onAnimeProgressMerged } from '@/modules/anime/animeprogress.js'
 import { remoteLibraryEpisodes } from './client.js'
 
-const PREVIEW_CHANNEL_STORAGE_KEY = 'shiru:tvHadPreviewChannelPrograms'
+const PREVIEW_CHANNEL_STORAGE_KEY = 'shiro:tvHadPreviewChannelPrograms'
 let initialized = false
 let syncTimer = null
 let hadPreviewChannelPrograms = (() => {

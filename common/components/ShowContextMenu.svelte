@@ -16,7 +16,7 @@
   import { localDiskMap, countBehindDisk, countOnDiskEpisodes, isOnDisk } from '@/modules/seasonal/grab/localDisk.js'
   import { libraryHasEpisode } from '@/modules/library/diskMap.js'
   import { waitingBehind } from '@/modules/seasonal/grab/grabBadge.js'
-  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
+  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiro.js'
   import { reasonLabel } from '@/modules/seasonal/grab/reasons.js'
   import { updateSeasonalSettings, seasonalSettings } from '@/modules/seasonal/settings.js'
   import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'

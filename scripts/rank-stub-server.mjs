@@ -41,7 +41,7 @@ createServer((req, res) => {
       if (!Number.isSafeInteger(b?.anilistId) || !Number.isSafeInteger(b?.episode)) return send(res, 400, { error: '{ anilistId, episode, prefs? }: positive whole numbers' })
       const status = FORCE ? Number(FORCE) : 200
       console.log(`[rank-stub] POST /rank ${b.anilistId}:${b.episode} prefs ${Object.keys(b.prefs || {}).join(',') || '-'} -> ${status === 200 ? (stubAnswer(b) ? 200 : 404) : status}`)
-      if (status === 503) return send(res, 503, { error: 'lists are ranked only by the Shiru pipeline on a published Shiru-pipeline build' }, { 'retry-after': '3600' })
+      if (status === 503) return send(res, 503, { error: 'lists are ranked only by the Shiro pipeline on a published Shiro-pipeline build' }, { 'retry-after': '3600' })
       if (status === 504) return send(res, 504, { error: 'ranking took longer than the cap', retryAfterSeconds: 30 }, { 'retry-after': '30' })
       const body = status === 404 ? null : stubAnswer(b)
       if (!body) return send(res, 404, { error: `no grab target for anilist ${b.anilistId} episode ${b.episode}` })

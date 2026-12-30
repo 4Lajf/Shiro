@@ -434,10 +434,10 @@
         if (safeName) rules.push(`@font-face { font-family: 'lfa-${safeName}'; src: local('${safeName}'); }`)
       }
     }
-    let style = document.getElementById('shiru-local-fonts-all')
+    let style = document.getElementById('shiro-local-fonts-all')
     if (!style) {
       style = document.createElement('style')
-      style.id = 'shiru-local-fonts-all'
+      style.id = 'shiro-local-fonts-all'
       document.head.appendChild(style)
     }
     style.textContent = rules.join('\n')
@@ -645,10 +645,10 @@
     window.addEventListener('keydown', handleKeybindCapture, true)
     if (settings.font && !isBundledSubtitleFont(settings.font) && (!settings.missingFont || !supportsLocalFonts)) removeFont()
     else if (settings.font?.name && !isBundledSubtitleFont(settings.font)) {
-      let style = document.getElementById('shiru-local-fonts-selected')
+      let style = document.getElementById('shiro-local-fonts-selected')
       if (!style) {
         style = document.createElement('style')
-        style.id = 'shiru-local-fonts-selected'
+        style.id = 'shiro-local-fonts-selected'
         document.head.appendChild(style)
       }
       const safeName = sanitizeCssFontName(settings.font.name)

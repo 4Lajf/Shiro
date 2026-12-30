@@ -6,7 +6,7 @@
  * has an account" (signed in: the account's; signed out: this device's).
  *
  * Signing in never deletes it: while signed in the account's client is used and this one is left as it was; after signing out it is
- * there again. Kept in this install's own storage (`shiru.localList`).
+ * there again. Kept in this install's own storage (`shiro.localList`).
  *
  * Signed out the app words scores on 10, as for MyAnimeList (`Helper.isAniAuth()` is false): they are kept as AniList's raw score on
  * 100. A delete without an AniList id names the show by its MyAnimeList id (Scoring.svelte): found through the app's show data.
@@ -16,7 +16,7 @@ import { isAuthorized } from '@/modules/settings.js'
 import { createLocalList, MAL_STATUS } from './localList.js'
 import { askBeforeSignIn as ask } from './words.js'
 
-const KEY = 'shiru.localList'
+const KEY = 'shiro.localList'
 
 export const localList = createLocalList({
   load: () => JSON.parse(globalThis.localStorage?.getItem(KEY) || 'null'),

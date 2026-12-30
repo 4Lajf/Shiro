@@ -22,7 +22,7 @@ async function ok (name, fn) {
   }
 }
 
-const root = mkdtempSync(path.join(tmpdir(), 'shiru-update-check-'))
+const root = mkdtempSync(path.join(tmpdir(), 'shiro-update-check-'))
 process.on('exit', () => rmSync(root, { recursive: true, force: true }))
 
 /** A throwaway key pair: the public half as the app holds it, and a signer. */
@@ -72,7 +72,7 @@ await ok('a note is read back as written, and only in its exact form', () => {
     ['a line missing', text.replace(/size [0-9]+\n/, '')],
     ['text after the signature', text + 'more\n'],
     ['text before the head', ' ' + text],
-    ['another head', text.replace('shiru-update 1', 'shiru-update 2')],
+    ['another head', text.replace('shiro-update 1', 'shiro-update 2')],
     ['a folder in the name', everyday.note({ ...fields, file: '../' + fields.file })],
     ['a Windows folder in the name', everyday.note({ ...fields, file: 'x\\' + fields.file })],
     ['a size that is no number', everyday.note({ ...fields, size: '12x' })],

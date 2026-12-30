@@ -253,9 +253,9 @@ export function streamTranscodedEpisode (req, res, filePath, { quality = '720p',
   res.writeHead(200, {
     'Content-Type': outFormat === 'mp4' ? 'video/mp4' : 'video/x-matroska',
     'Cache-Control': 'no-store',
-    'X-Shiru-Transcode': quality,
-    'X-Shiru-Format': outFormat,
-    'X-Shiru-Encoder': encoder
+    'X-Shiro-Transcode': quality,
+    'X-Shiro-Format': outFormat,
+    'X-Shiro-Encoder': encoder
   })
   if (req.method === 'HEAD') {
     res.end()
@@ -375,7 +375,7 @@ export async function cleanupOrphanHlsDirs () {
     const entries = await readdir(tmp, { withFileTypes: true })
     const activeDirs = new Set([...hlsSessionsById.values()].map((s) => path.basename(s.dir)))
     for (const ent of entries) {
-      if (!ent.isDirectory() || !ent.name.startsWith('shiru-hls-')) continue
+      if (!ent.isDirectory() || !ent.name.startsWith('shiro-hls-')) continue
       if (activeDirs.has(ent.name)) continue
       removeDirWithRetry(path.join(tmp, ent.name), 0)
     }
@@ -522,7 +522,7 @@ async function spawnHlsAttempt ({ bin, filePath, episodeId, key, quality, cleanS
   }
 
   const sessionId = crypto.randomBytes(10).toString('hex')
-  const dir = path.join(os.tmpdir(), `shiru-hls-${sessionId}`)
+  const dir = path.join(os.tmpdir(), `shiro-hls-${sessionId}`)
   await mkdir(dir, { recursive: true })
   const playlistPath = path.join(dir, 'index.m3u8')
   const segmentPattern = path.join(dir, 'seg_%05d.ts')
@@ -757,7 +757,7 @@ function runSpawnCapture (bin, args, { timeoutMs = 15_000, maxBytes = MAX_SUB_BY
 }
 
 /**
- * Normalize raw `ffprobe` JSON output into Shiru's HTML5/webOS media descriptor.
+ * Normalize raw `ffprobe` JSON output into Shiro's HTML5/webOS media descriptor.
  * Pure helper exported for unit tests.
  * @param {any} raw
  */
@@ -919,7 +919,7 @@ export async function extractEmbeddedAttachment (filePath, streamIndex, { ffmpeg
   const cached = lruGet(attachmentCache, key)
   if (cached) return cached
 
-  const tmpFile = path.join(os.tmpdir(), `shiru-font-${crypto.randomBytes(8).toString('hex')}.bin`)
+  const tmpFile = path.join(os.tmpdir(), `shiro-font-${crypto.randomBytes(8).toString('hex')}.bin`)
   try {
     // ffmpeg returns non-zero when no output file is specified even though `-dump_attachment` succeeded.
     await new Promise((resolve) => {

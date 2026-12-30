@@ -2,7 +2,7 @@
 // app's lists, pause and notice stood in for: a release counts as stopped, and the viewer is told, only once the lists show it
 // paused; one the engine never pauses is not written down as stopped (owner 2026-11-11: "doing anything as final is scary";
 // security audit 2026-11-12). The rule itself is tested in common/modules/seasonal/grab/removedRelease.selftest.mjs.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/removed-release-watch-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/removed-release-watch-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 
@@ -10,7 +10,7 @@ const watchdog = setTimeout(() => { console.error('removed-release-watch-selftes
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const stubs = {
   '/common/modules/torrent.js': stub('const s = globalThis.__lists; export const loadedTorrent = s.loaded, stagingTorrents = s.staging, seedingTorrents = s.seeding, completedTorrents = s.completed; export async function pause (hash) { globalThis.__pause(hash) }'),
-  '/common/modules/bridgeShiru.js': stub('export const SEASONAL = { getQueue: async () => globalThis.__records }')
+  '/common/modules/bridgeShiro.js': stub('export const SEASONAL = { getQueue: async () => globalThis.__records }')
 }
 register(stub(`
 const stubs = ${JSON.stringify(stubs)}

@@ -3,10 +3,10 @@ import path from 'node:path'
 
 /**
  * Places inside the download folder a release must not write to (security audit 2026-11-12, third re-attack):
- * - the app's own cache folder, which sits in the download folder (`shiru-cache`, torrentcache.js): a release could name its top
+ * - the app's own cache folder, which sits in the download folder (`shiro-cache`, torrentcache.js): a release could name its top
  *   folder like it and plant or replace the app's saved records;
  * - on Windows, anything that already exists there, reached by another spelling of its name. Windows keeps a short name beside
- *   a long one (`SHIRU-~1` for `shiru-cache`, `SHOW-0~1.MKV` for another download's `Show - 01 [1080p].mkv`), so a check of the
+ *   a long one (`SHIRO-~1` for `shiro-cache`, `SHOW-0~1.MKV` for another download's `Show - 01 [1080p].mkv`), so a check of the
  *   written text sees a different name while the system opens the same folder or file.
  * Both are judged by what is on disk, not by the text: the cache folder by real path (so its short name, another letter case
  * and a link to it are the same place), another spelling by the folder's own listing (a name that opens but is not listed is
@@ -14,7 +14,7 @@ import path from 'node:path'
  *
  * The cache folder is not only the one under the folder a release is written to. AutoGrab can have a folder of its own, and
  * when that is a parent of the download folder from Settings (D:\Anime and D:\Anime\Downloads) a release written under the
- * parent reaches the cache as "Downloads/shiru-cache/..." (security audit 2026-11-12, fourth pass). So the engine tells this
+ * parent reaches the cache as "Downloads/shiro-cache/..." (security audit 2026-11-12, fourth pass). So the engine tells this
  * module every cache folder it makes, by its whole path (`protectWritePlace`, called by torrentcache.js), and a release is
  * kept out of each of them wherever it is written from.
  *
@@ -28,7 +28,7 @@ import path from 'node:path'
  */
 
 /** The app's cache folder inside the download folder (torrentcache.js). */
-export const CACHE_FOLDER_NAME = 'shiru-cache'
+export const CACHE_FOLDER_NAME = 'shiro-cache'
 
 /** @type {Set<string>} The app's own folders no release writes into, by whole path: every cache folder the engine made. */
 const protectedPlaces = new Set()

@@ -1,7 +1,7 @@
 /**
  * AnimeThemes openings and endings (`graphql.animethemes.moe`): GraphQL query, video/entry selection, and parser.
  * Pure module (no Electron or DOM imports): used directly in the renderer when CORS is allowed (dev/web/Android)
- * and through the main process (`common:animeThemes` in `electron/src/main/shiruMain.js`) on `file://` desktop builds.
+ * and through the main process (`common:animeThemes` in `electron/src/main/shiroMain.js`) on `file://` desktop builds.
  */
 
 export const ANIMETHEMES_GRAPHQL_URL = 'https://graphql.animethemes.moe/'

@@ -11,11 +11,11 @@ import { cache } from '@/modules/cache.js'
 import { COMMON } from '@/modules/bridge.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import { getSeasonalSettings } from '../settings.js'
-import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
+import { shiroSourceEnabled } from '@/modules/extensions/shiroSource.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:bulkQueue')
-const STORAGE_KEY = 'shiru.bulkDownloadQueue'
+const STORAGE_KEY = 'shiro.bulkDownloadQueue'
 
 /**
  * @typedef {{
@@ -98,7 +98,7 @@ export async function gatherDownloadContext () {
     }
   } catch {}
 
-  let hasReleaseSource = shiruSourceEnabled()
+  let hasReleaseSource = shiroSourceEnabled()
   if (!hasReleaseSource && typeof document !== 'undefined') {
     try {
       const { hasEnabledListExtension } = await import('@/modules/extensions/handler.js')

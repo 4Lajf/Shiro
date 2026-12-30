@@ -63,7 +63,7 @@ await check('protocol config, display labels, stream URLs, and episode span matc
   const cfg = normalizeRemoteServerConfig({ enabled: true, mode: 'custom', url: 'https://index.example.com/', token: 'tok123', serverName: 'Home NAS' })
   assert.equal(remoteServerConfigured(cfg), true)
   assert.equal(remoteServerDisplayLabel(cfg), 'Home NAS')
-  assert.equal(remoteServerDisplayLabel({ enabled: true, mode: 'pc', serverKind: 'shiru-pc', serverName: 'Shiro PC' }), 'PC')
+  assert.equal(remoteServerDisplayLabel({ enabled: true, mode: 'pc', serverKind: 'shiro-pc', serverName: 'Shiro PC' }), 'PC')
   assert.equal(buildRemoteStreamUrl(cfg.url, 'abc123', 'tok123'), 'https://index.example.com/remote/v1/stream/abc123?token=tok123')
   assert.equal(buildRemoteSubtitleUrl(cfg.url, 'abc123', 0, 'tok123'), 'https://index.example.com/remote/v1/stream/abc123/subtitles/0?token=tok123')
 
@@ -91,13 +91,13 @@ await check('protocol config, display labels, stream URLs, and episode span matc
 })
 
 await check('settingsSecrets scrubs remoteServer.token from logs, exports, and imports', () => {
-  const local = { remoteServer: { enabled: true, mode: 'pc', url: 'http://192.168.1.50:8789', token: 'shiru-secret-token-xyz' } }
+  const local = { remoteServer: { enabled: true, mode: 'pc', url: 'http://192.168.1.50:8789', token: 'shiro-secret-token-xyz' } }
   assert.equal(hideSecrets(local).remoteServer.token, '(hidden)')
   assert.equal('token' in withoutSecrets(local).remoteServer, false)
   // Same URL: local token is preserved and any injected token in the backup is ignored.
   const sameUrlImport = { remoteServer: { enabled: true, mode: 'pc', url: 'http://192.168.1.50:8789', token: 'injected-token' } }
   const mergedSame = keepLocalSecrets(sameUrlImport, local)
-  assert.equal(mergedSame.remoteServer.token, 'shiru-secret-token-xyz')
+  assert.equal(mergedSame.remoteServer.token, 'shiro-secret-token-xyz')
   assert.equal(mergedSame.remoteServer.url, 'http://192.168.1.50:8789')
   // Redirected URL: local token must NOT be restored onto a different server origin (prevents credential exfiltration).
   const redirectedImport = { remoteServer: { enabled: true, mode: 'custom', url: 'https://evil.test', token: 'injected-token' } }
@@ -107,7 +107,7 @@ await check('settingsSecrets scrubs remoteServer.token from logs, exports, and i
 })
 
 await check('live Shiro PC Remote Host server handles pairing, auth, library, Range streaming, sidecar subtitles, and download hand-over', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-remote-host-test-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-remote-host-test-'))
   const videoPath = path.join(tmp, '[SubsPlease] Frieren - 01 (1080p).mkv')
   const subPath = path.join(tmp, '[SubsPlease] Frieren - 01 (1080p).en.ass')
   const videoBytes = Buffer.from('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ')
@@ -140,7 +140,7 @@ await check('live Shiro PC Remote Host server handles pairing, auth, library, Ra
     const infoRes = await fetch(`${base}/remote/v1/info`)
     assert.equal(infoRes.status, 200)
     const info = await infoRes.json()
-    assert.equal(info.serverKind, 'shiru-pc')
+    assert.equal(info.serverKind, 'shiro-pc')
     assert.equal(info.serverName, 'Living Room PC')
     assert.equal(info.capabilities.pairing, true)
 
@@ -166,7 +166,7 @@ await check('live Shiro PC Remote Host server handles pairing, auth, library, Ra
     })
     assert.equal(okPair.status, 200)
     const paired = await okPair.json()
-    assert.ok(paired.token && paired.token.startsWith('shiru-'))
+    assert.ok(paired.token && paired.token.startsWith('shiro-'))
 
     // Reusing the same pairing code fails immediately (single-use)
     const replayPair = await fetch(`${base}/remote/v1/pair`, {
@@ -281,13 +281,13 @@ await check('QR pairing URI round-trip and SVG matrix encoding', () => {
   assert.ok(svgUri.startsWith('data:image/svg+xml;utf8,'))
 })
 
-await check('UDP LAN auto-discovery responder answers SHIRU-DISCOVER-V1 probes', async () => {
+await check('UDP LAN auto-discovery responder answers SHIRO-DISCOVER-V1 probes', async () => {
   const testUdpPort = 41299
   const responder = createLanDiscoveryResponder({
     port: testUdpPort,
     getAnnouncement: () => ({
       serverName: 'Studio PC',
-      serverKind: 'shiru-pc',
+      serverKind: 'shiro-pc',
       port: 8789,
       url: 'http://192.168.1.42:8789',
       mac: 'AA:BB:CC:11:22:33'
@@ -377,7 +377,7 @@ await check('mobile player touch gestures handle configurable double-tap seek (d
 
 await check('live Shiro PC Remote Host supports SSE /events, /profile sync, /devices + /cast, and remote DELETE', async () => {
   const { createRemoteHostServer } = await import('../electron/src/main/remoteHost/server.js')
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-remote-v2-'))
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-remote-v2-'))
   const epPath = path.join(tmpDir, 'Frieren - 01.mkv')
   fs.writeFileSync(epPath, Buffer.from('0123456789abcdef'))
   let deletedPaths = []
@@ -541,7 +541,7 @@ await check('live Shiro PC Remote Host supports SSE /events, /profile sync, /dev
 
 await check('smart storage cleanup planner protects favourites/active files and enforces age + size cap', async () => {
   const { planStorageCleanup, executeStorageCleanup } = await import('../electron/src/main/storageCleanup.js')
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-cleanup-'))
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-cleanup-'))
   try {
     const GIB = 1024 * 1024 * 1024
     const now = Date.UTC(2026, 11, 5)
@@ -1232,7 +1232,7 @@ await check('PC Remote Host /remote/v1/profile merges and syncs watchCalendar an
 })
 
 await check('PC Remote Host supports QR companion drop sessions, cast addSubtitle/pasteText/importConfig, sidecar save, subtitle proxy allowlist, and remote subtitle auto-sync', async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-drop-test-'))
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-drop-test-'))
   const epPath = path.join(tmpDir, 'Frieren - 01.mkv')
   fs.writeFileSync(epPath, Buffer.from('fake-video-data'))
   const savedSidecars = []
@@ -1486,7 +1486,7 @@ await check('Lightweight standby wake helper reports appState=standby, authentic
   const { createRequire } = await import('node:module')
   const req = createRequire(import.meta.url)
   const { createStandbyController } = req('../electron/src/main/remoteHost/standbyWorker.cjs')
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-standby-test-'))
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-standby-test-'))
   let spawnedCount = 0
   let exited = false
   let ctrl = null
@@ -1593,7 +1593,7 @@ await check('Lightweight standby wake helper reports appState=standby, authentic
 
 await check('a question an index asks through this PC that leads back to it comes to an end', async () => {
   const { createEmbeddedLocalIndexServer } = await import('../electron/src/main/localIndex/server.js')
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-index-ring-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-index-ring-'))
   let asked = 0
   const index = createEmbeddedLocalIndexServer({
     dataDir: path.join(tmp, 'cache'),

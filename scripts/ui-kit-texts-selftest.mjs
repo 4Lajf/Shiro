@@ -4,7 +4,7 @@
  * with the code: other work changes pop-ups and hover texts and must not fail here (the review of 17 Nov 18:21). Also: every reason
  * code the poster mark can show is listed by reasons.js for the kit's reasons scene.
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/ui-kit-texts-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/ui-kit-texts-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'

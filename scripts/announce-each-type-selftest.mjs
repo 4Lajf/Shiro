@@ -2,7 +2,7 @@
 // the dub schedule had nothing new, the check stopped there and new subbed shows were never announced; the original app's
 // 6af60103 ("missed series announcements") turned that stop into "go on with the next kind". This loads the real module with
 // its neighbours replaced: no new dub show, one new sub show; the sub show must be announced.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/announce-each-type-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/announce-each-type-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 

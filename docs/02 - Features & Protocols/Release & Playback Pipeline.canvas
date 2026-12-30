@@ -63,7 +63,7 @@
       "y": 230,
       "width": 400,
       "height": 230,
-      "text": "### Local & Remote Files\n- Personal Library (`common/modules/library/`)\n- Paired Shiro PC Companion Host\n- 6 NAS backends & Phone `ShiruOffline/`\n- Works cleanly with 0 extensions enabled"
+      "text": "### Local & Remote Files\n- Personal Library (`common/modules/library/`)\n- Paired Shiro PC Companion Host\n- 6 NAS backends & Phone `ShiroOffline/`\n- Works cleanly with 0 extensions enabled"
     },
     {
       "id": "grp-engine",
@@ -165,7 +165,7 @@
       "y": 780,
       "width": 500,
       "height": 180,
-      "text": "### Android Phone\n- Direct `capacitor-nodejs` WebTorrent + `ShiruOffline/`\n- Asks PC vs Phone when paired (`R17`); no AutoGrab (`R17`)\n- Native PiP & Match Frame Rate (`R16`)"
+      "text": "### Android Phone\n- Direct `capacitor-nodejs` WebTorrent + `ShiroOffline/`\n- Asks PC vs Phone when paired (`R17`); no AutoGrab (`R17`)\n- Native PiP & Match Frame Rate (`R16`)"
     },
     {
       "id": "pol-tv",

@@ -98,12 +98,12 @@
   let layoutUntil = 0
   function notifyMiniplayerLayout (durationMs = 0) {
     if (!SUPPORTS.isAndroid) return
-    window.dispatchEvent(new Event('shiru-miniplayer-layout'))
+    window.dispatchEvent(new Event('shiro-miniplayer-layout'))
     if (durationMs > 0) {
       layoutUntil = Math.max(layoutUntil, performance.now() + durationMs)
       if (!layoutRaf) {
         const tick = () => {
-          window.dispatchEvent(new Event('shiru-miniplayer-layout'))
+          window.dispatchEvent(new Event('shiro-miniplayer-layout'))
           if (performance.now() < layoutUntil) {
             layoutRaf = requestAnimationFrame(tick)
           } else {

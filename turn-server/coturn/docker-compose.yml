@@ -1,7 +1,7 @@
 services:
-  shiru-coturn:
+  shiro-coturn:
     image: coturn/coturn:alpine
-    container_name: shiru-coturn
+    container_name: shiro-coturn
     restart: unless-stopped
     network_mode: host
     read_only: true

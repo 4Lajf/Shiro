@@ -11,7 +11,7 @@
  *   3. AutoGrab's work queue builds the same item from the cached list;
  *   and what is lost: a show the app never loaded is not found (search, id lookups) until AniList is back.
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/anilist-outage-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/anilist-outage-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
@@ -118,8 +118,8 @@ const RANK_BODY = {
   autoplay: null,
   hiddenRevisions: 0,
   resolution: null,
-  shiru: { commit: 'c' },
-  pick: { btih: hex('a'), pass: true, via: 'shiru', kind: 'torrent', selectedFiles: [] },
+  shiro: { commit: 'c' },
+  pick: { btih: hex('a'), pass: true, via: 'shiro', kind: 'torrent', selectedFiles: [] },
   sections: { recommended: [RANK_ROW], usenet: [], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [] }
 }
 

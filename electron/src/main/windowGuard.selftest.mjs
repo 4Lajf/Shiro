@@ -1,7 +1,7 @@
 /**
  * A clicked link never takes over an app window (security audit 2026-11-11, second pass, row 21). Runs the real guard, opener and
  * description rules against a stand-in window and shell:
- *   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module electron/src/main/windowGuard.selftest.mjs
+ *   node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module electron/src/main/windowGuard.selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
@@ -52,7 +52,7 @@ await ok('a notification button may also carry the app\'s own link, and nothing 
   assert.equal(await open('shiro://anime/21'), true)
   assert.equal(await open('https://example.com/'), true)
   assert.equal(await open('file:///C:/Windows/System32/calc.exe'), false)
-  assert.equal(await open('shiru-evil://anime/21'), false)
+  assert.equal(await open('shiro-evil://anime/21'), false)
   assert.deepEqual(shell.opened, ['shiro://anime/21', 'https://example.com/'])
 })
 

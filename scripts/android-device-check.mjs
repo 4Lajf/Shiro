@@ -34,7 +34,7 @@ const isGone = async (id) => { for (let n = 0; n < 5; n++) { if (pids().includes
 const TITLE = `Shiro engine check ${Date.now().toString(36)}`
 const NAME = `${TITLE} - 01.mkv`
 const SUBTITLE = 'Zażółć gęślą jaźń'
-const FOLDER = path.join(os.tmpdir(), 'shiru-device-check')
+const FOLDER = path.join(os.tmpdir(), 'shiro-device-check')
 
 if (/active=true/.test(adb('shell', 'dumpsys media_session'))) { console.error('Something is played there: nothing was done.'); process.exit(3) }
 const idleMs = Number(/mLastUserActivityTime=\d+ \((\d+) ms ago\)/.exec(adb('shell', 'dumpsys power'))?.[1] ?? NaN)
@@ -138,7 +138,7 @@ try {
   try {
     const { running, port, error } = await index('getStatus')
     const health = adb('shell', `echo -e 'GET /health.json HTTP/1.0\\r\\n\\r\\n' | nc -w 5 127.0.0.1 ${port}`)
-    if (!running || !/"mode":"shiru-embedded"/.test(health)) throw new Error(`The index does not answer on port ${port}: ${error || health.slice(0, 200)}`)
+    if (!running || !/"mode":"shiro-embedded"/.test(health)) throw new Error(`The index does not answer on port ${port}: ${error || health.slice(0, 200)}`)
   } finally { if (!before.running) await index('configure', { ...before.config, enabled: before.config?.enabled === true, downloadSeed: false }) }
   passed('the search index answers')
 
@@ -201,7 +201,7 @@ try {
   try { console.error(adb('shell', 'logcat', '-d').split('\n').filter((line) => /SyntaxError|E nodejs|FATAL EXCEPTION|GPU fault/.test(line)).slice(-12).map((line) => line.slice(0, 300)).join('\n')) } catch {}
 } finally {
   page?.close()
-  for (const clean of [() => adb('forward', '--remove', 'tcp:19222'), () => adb('shell', 'am', 'force-stop', PACKAGE), () => leftBehind && adb('shell', `run-as ${PACKAGE} sh -c 'cd cache && rm -rf "${path.parse(NAME).name}" shiru-cache/${leftBehind} shiru-subs/*"${path.parse(NAME).name}"*'`), () => adb('shell', 'am', 'start', '-n', `${PACKAGE}/watch.shiro.MainActivity`)]) try { clean() } catch {}
+  for (const clean of [() => adb('forward', '--remove', 'tcp:19222'), () => adb('shell', 'am', 'force-stop', PACKAGE), () => leftBehind && adb('shell', `run-as ${PACKAGE} sh -c 'cd cache && rm -rf "${path.parse(NAME).name}" shiro-cache/${leftBehind} shiro-subs/*"${path.parse(NAME).name}"*'`), () => adb('shell', 'am', 'start', '-n', `${PACKAGE}/watch.shiro.MainActivity`)]) try { clean() } catch {}
   // The app writes down where a film was when it is left, so its memory is only cleared in a new one, that is ended at once.
   if (leftBehind) try {
     await until('the start of the app', 20_000, pid)

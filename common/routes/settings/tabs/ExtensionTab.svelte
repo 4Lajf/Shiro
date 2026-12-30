@@ -56,7 +56,7 @@
   import { remoteServerLabel, remoteHostIndexUrl } from '@/modules/remoteServer/client.js'
   import { ANIME_INDEX_EXTENSION_REPO, hasExtensionFromSource } from '@/modules/extensions/defaultSources.js'
   import { openExtensionPrompt } from '@/modules/extensions/extensionPrompt.js'
-  import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
+  import { shiroSourceEnabled } from '@/modules/extensions/shiroSource.js'
   import { isAuthorized } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { addressHost, hasKeyInAddress, shownApart, shownHost } from '@/modules/urlSecrets.js'
@@ -544,14 +544,14 @@
         <div class='card m-0 p-20 mb-10 bg-dark-light border-0'>
           <div class='font-size-18 font-weight-bold mb-5'>No extensions installed</div>
           <div class='text-muted font-size-14 mb-15'>
-            {#if isAuthorized() && !shiruSourceEnabled(settings) && !hasExtensionFromSource(availableExtensions, ANIME_INDEX_EXTENSION_REPO)}
+            {#if isAuthorized() && !shiroSourceEnabled(settings) && !hasExtensionFromSource(availableExtensions, ANIME_INDEX_EXTENSION_REPO)}
               Add your own media source in the Sources tab, or enable the optional anime source extension.
             {:else}
               Plug in your own media source in the Sources tab to search for episodes.
             {/if}
           </div>
           <div class='d-flex flex-wrap align-items-center gap-10'>
-            {#if isAuthorized() && !shiruSourceEnabled(settings) && !hasExtensionFromSource(availableExtensions, ANIME_INDEX_EXTENSION_REPO)}
+            {#if isAuthorized() && !shiroSourceEnabled(settings) && !hasExtensionFromSource(availableExtensions, ANIME_INDEX_EXTENSION_REPO)}
               <button type='button' class='ui-btn ui-btn-primary' use:click={openExtensionPrompt}>Enable extension</button>
               <button type='button' class='ui-btn ui-btn-quiet' use:click={() => { mainTab = false; viewSettings = {} }}>Open Sources</button>
             {:else}

@@ -84,7 +84,7 @@
 <script>
   import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
   import { status as networkStatus } from '@/modules/networking.js'
-  import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
+  import { shiroSourceEnabled } from '@/modules/extensions/shiroSource.js'
   import { releaseIndexClient } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { warmEpisodeReleases } from '@/modules/seasonal/grab/rankedModal.js'
   import { since, monthDay, matchPhrase, capitalize } from '@/modules/util.js'
@@ -503,7 +503,7 @@
   let hoverWarmTimer = null
   function scheduleHoverWarm (episode, unreleased) {
     clearTimeout(hoverWarmTimer)
-    if (unreleased || !media?.id || episode < 1 || $networkStatus === 'offline' || !shiruSourceEnabled()) return
+    if (unreleased || !media?.id || episode < 1 || $networkStatus === 'offline' || !shiroSourceEnabled()) return
     const showId = media.id
     hoverWarmTimer = setTimeout(() => {
       warmEpisodeReleases({ client: releaseIndexClient(), anilistId: showId, episode, full: false })

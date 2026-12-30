@@ -15,7 +15,7 @@
   import { lastGroupFor, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   import SelectMenu from '@/components/SelectMenu.svelte'
   // Android's first release has no automatic downloads, and nothing offers them there (owner R322): its own flag, as in Settings.
-  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
+  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiro.js'
   import { cutText } from '@/modules/lib/cutText.js'
 
   const NUMBERING_OPTIONS = [

@@ -8,7 +8,7 @@
     refreshRemoteLibrary
   } from '@/modules/remoteServer/client.js'
   import { remoteServerConfigured, remoteServerDisplayLabel } from '@/modules/remoteServer/protocol.js'
-  import { startRemoteShiru, wakeRemoteHostPc } from '@/modules/remoteServer/wakeActions.js'
+  import { startRemoteShiro, wakeRemoteHostPc } from '@/modules/remoteServer/wakeActions.js'
   import { cutText } from '@/modules/lib/cutText.js'
 
   /** Compact layout for Phone More sheet and Desktop/TV Quick Settings popover. */
@@ -26,11 +26,11 @@
   $: showWakeBanner = !showStandbyBanner && configured && canWakeNow && !netAccess?.away && st?.status !== 'away' && (st?.status === 'error' || (st?.status === 'checking' && !$remoteEventsConnected))
   $: serverLabel = remoteServerDisplayLabel(cfg, st)
 
-  async function handleStartShiru () {
+  async function handleStartShiro () {
     if (startingApp) return
     startingApp = true
     try {
-      await startRemoteShiru()
+      await startRemoteShiro()
     } finally {
       startingApp = false
     }
@@ -56,7 +56,7 @@
       </div>
     </div>
     <div class='remote-banner-actions'>
-      <button type='button' class='ui-btn ui-btn-primary ui-btn-sm remote-banner-btn is-primary' disabled={startingApp} on:click={handleStartShiru}>
+      <button type='button' class='ui-btn ui-btn-primary ui-btn-sm remote-banner-btn is-primary' disabled={startingApp} on:click={handleStartShiro}>
         <Play size='1.35rem' fill='currentColor' />
         <span>{startingApp ? 'Starting…' : 'Start Shiro'}</span>
       </button>

@@ -1,5 +1,5 @@
 /**
- * Shared 100% Offline Loopback Seed & Fixture Helpers for Shiru Electron E2E & CDP Style-Diff Suites.
+ * Shared 100% Offline Loopback Seed & Fixture Helpers for Shiro Electron E2E & CDP Style-Diff Suites.
  *
  * Extracted from `e2e-app-electron.mjs`, `e2e-sync-electron.mjs`, and `e2e-external-services-electron.mjs`
  * so all real Electron GUI suites share identical zero-internet fixtures and `app.html`-filtered CDP attach.
@@ -56,11 +56,11 @@ export async function findAppCdpTarget (port, label = 'app') {
 }
 
 export function ensureTestVideo (workDir, {
-  filename = 'shiru-e2e-app-24fps.mkv',
+  filename = 'shiro-e2e-app-24fps.mkv',
   durationSec = 20,
   withSidecarAss = true
 } = {}) {
-  const envPath = process.env.SHIRU_E2E_VIDEO
+  const envPath = process.env.SHIRO_E2E_VIDEO
   const out = (envPath && existsSync(envPath)) ? envPath : join(workDir, filename)
   if (!existsSync(out)) {
     execFileSync('ffmpeg', [
@@ -77,7 +77,7 @@ export function ensureTestVideo (workDir, {
     if (!existsSync(assPath)) {
       writeFileSync(assPath, [
         '[Script Info]',
-        'Title: Shiru E2E Sidecar',
+        'Title: Shiro E2E Sidecar',
         'ScriptType: v4.00+',
         '',
         '[V4+ Styles]',
@@ -86,7 +86,7 @@ export function ensureTestVideo (workDir, {
         '',
         '[Events]',
         'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
-        'Dialogue: 0,0:00:00.00,0:00:15.00,Default,,0,0,0,,Shiru E2E Remote Sidecar Subtitle'
+        'Dialogue: 0,0:00:00.00,0:00:15.00,Default,,0,0,0,,Shiro E2E Remote Sidecar Subtitle'
       ].join('\n'), 'utf8')
     }
   }
@@ -639,9 +639,9 @@ export async function seedOfflineLibrary (cdp) {
     clearedAt: 0
   }
   await cdp.evBlock(`
-    localStorage.setItem('shiru.localList', ${JSON.stringify(JSON.stringify(payload))});
-    localStorage.removeItem('shiru-watch-calendar-v1');
-    localStorage.removeItem('shiru-schedule-view');
+    localStorage.setItem('shiro.localList', ${JSON.stringify(JSON.stringify(payload))});
+    localStorage.removeItem('shiro-watch-calendar-v1');
+    localStorage.removeItem('shiro-schedule-view');
   `)
 }
 

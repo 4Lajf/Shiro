@@ -2,7 +2,7 @@
 // row key, uncounted copies under their release, the autoplay row, "–"-able unknowns, hand checks on rows without a count, and the
 // modal's plain-words empty state for every status the client returns. Real answers: scripts/rank-stub.fixture.json.gz (index master
 // e2e96e4's own server, 2026-11-04).
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/rankedModal.selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/rankedModal.selftest.mjs
 import assert from 'node:assert/strict'
 import { postOf } from './nzbJobRetry.js'
 import { readFileSync } from 'node:fs'

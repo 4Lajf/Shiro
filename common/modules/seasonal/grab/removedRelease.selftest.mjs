@@ -1,6 +1,6 @@
 // The app stops downloading and sharing a release its site removed (removedRelease.js; security audit 2026-11-11, row 6), and the
 // server's change file reaches that through the app's own reader (releaseIndexEvents.js).
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/removedRelease.selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/removedRelease.selftest.mjs
 import assert from 'node:assert/strict'
 import { removedRelease, removedReleaseNotice, createRemovedReleaseWatch, storedHandled, storedPlace, pauseAndSee, CHECK_ROUND, NO_ANSWER_STOP } from './removedRelease.js'
 import { connectReleaseIndexEvents } from './releaseIndexEvents.js'

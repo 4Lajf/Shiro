@@ -1,4 +1,4 @@
-// Signs the files of a Shiru release with the owner's key, on the owner's own computer, BEFORE the release is published.
+// Signs the files of a Shiro release with the owner's key, on the owner's own computer, BEFORE the release is published.
 // See docs/04 - Platforms & Operations/Update Signing.md.
 //
 //   node scripts/sign-release.mjs <version> --key <key file>                    the draft release v<version> on GitHub:
@@ -89,7 +89,7 @@ await run(async () => {
 
   try {
     if (!folder) {
-      folder = downloaded = mkdtempSync(path.join(tmpdir(), 'shiru-sign-'))
+      folder = downloaded = mkdtempSync(path.join(tmpdir(), 'shiro-sign-'))
       console.log(`Downloading the files of ${tag} ...`)
       gh(['release', 'download', tag, '--repo', opts.repo, '--dir', folder], `Downloading the files of ${tag}`)
     }

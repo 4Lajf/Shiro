@@ -1,7 +1,7 @@
 // Two extensions and one index on this device: the private server of one is never asked for the other, and its address stays with the
 // extension it belongs to, through switching off, an update that gives it another key, and until it is removed.
 //
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/extensions/localIndexOwner.selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module common/modules/extensions/localIndexOwner.selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 
@@ -18,7 +18,7 @@ const stubs = {
   '@/modules/extensions/manager.js': source(`${store} export const extensionManager = globalThis.__paired.manager = { activeWorkers: make({}), updateExtensionSettings: async () => {} }`),
   '@/modules/networking.js': source(`${store} export const status = globalThis.__paired.network = make('online')`),
   '@/modules/remoteServer/client.js': source(`${store} export const remoteHostIndexUrl = globalThis.__paired.pc = make('')`),
-  '@/modules/remoteServer/protocol.js': source('export const isShiruCompanionMode = () => false; export const remoteServerConfigured = () => false'),
+  '@/modules/remoteServer/protocol.js': source('export const isShiroCompanionMode = () => false; export const remoteServerConfigured = () => false'),
   comlink: source('export const proxy = (fn) => fn')
 }
 register(source(`const stubs = ${JSON.stringify(stubs)}; export async function resolve (name, context, next) { return stubs[name] ? { shortCircuit: true, url: stubs[name] } : next(name, context) }`))

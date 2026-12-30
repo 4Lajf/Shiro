@@ -7,7 +7,7 @@
 // signatures) and the real question (lobbyAsks.js). Stand-ins: the peer network (a hub in this file joins the clients and lets
 // the test speak as a made-up member), the toast, and the torrent engine's `add`. The wait before a vanished host is replaced
 // is tested with a clock in common/modules/lobbyHost.selftest.mjs, not here.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/lobby-host-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/lobby-host-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 
@@ -258,11 +258,11 @@ await ok('a member cannot be the host by saying so, by naming a download, or by 
   evil.say({ type: 'host', payload: { kind: 'hello', key: key.publicKey, nonce: 'ab'.repeat(16) } })
   await until('the client answered the hello', () => evil.got.some((event) => event.type === 'host' && event.payload.kind === 'proof'))
   const mine = evil.got.find((event) => event.type === 'host' && event.payload.kind === 'hello').payload
-  evil.say({ type: 'host', payload: { kind: 'proof', sig: await key.sign(['shiru-lobby', 'proof', viewer.client.code, key.id, viewer.client.memberId, mine.nonce].join('|')) } })
+  evil.say({ type: 'host', payload: { kind: 'proof', sig: await key.sign(['shiro-lobby', 'proof', viewer.client.code, key.id, viewer.client.memberId, mine.nonce].join('|')) } })
   await sayAs(evil, viewer, key, 'init', { id: 'user-evil', isHost: true, version: 3 })
   await until('the stranger is a proven member (as itself)', () => viewer.client.memberIdOf(key.id) === key.id)
   const pick = { kind: 'pick', term: 1, seq: 99, magnet: EVIL.magnet }
-  const signedPick = { ...pick, sig: await key.sign(['shiru-lobby', 'pick', viewer.client.code, 1, 99, JSON.stringify(pick.magnet)].join('|')) }
+  const signedPick = { ...pick, sig: await key.sign(['shiro-lobby', 'pick', viewer.client.code, 1, 99, JSON.stringify(pick.magnet)].join('|')) }
   const real = evil.got.findLast((event) => event.type === 'host' && event.payload.kind === 'state').payload
   evil.say({ type: 'host', payload: { kind: 'state', chain: real.chain, list: real.list, pick: signedPick } })
   evil.say({ type: 'host', payload: { kind: 'state', chain: { creator: key.publicKey, links: [] }, list: null, pick: signedPick } })
@@ -371,7 +371,7 @@ function helloTo (made) { return made.got.find((event) => event.type === 'host' 
  * that connection, and numbered (lobbyHost.js `say`). `as`: the key that signs (a member can only sign with its own).
  */
 async function sayAs (made, to, key, what, words, { seq = (made.seq = (made.seq || 0) + 1), nonce = helloTo(made).nonce, forId = to.client.memberId } = {}) {
-  const sig = await key.sign(['shiru-lobby', 'said', to.client.code, key.id, forId, nonce, seq, what, JSON.stringify(words)].join('|'))
+  const sig = await key.sign(['shiro-lobby', 'said', to.client.code, key.id, forId, nonce, seq, what, JSON.stringify(words)].join('|'))
   const line = { kind: 'said', what, words, seq, sig }
   made.say({ type: 'host', payload: line })
   return line
@@ -383,7 +383,7 @@ async function sayAs (made, to, key, what, words, { seq = (made.seq = (made.seq 
 async function proveToAny (made, to, key, { number = 'ab'.repeat(16) } = {}) {
   made.say({ type: 'host', payload: { kind: 'hello', key: key.publicKey, nonce: number } })
   await until('the client answered the hello', () => made.got.some((event) => event.type === 'host' && event.payload.kind === 'proof'))
-  made.say({ type: 'host', payload: { kind: 'proof', sig: await key.sign(['shiru-lobby', 'proof', to.client.code, key.id, to.client.memberId, helloTo(made).nonce].join('|')) } })
+  made.say({ type: 'host', payload: { kind: 'proof', sig: await key.sign(['shiro-lobby', 'proof', to.client.code, key.id, to.client.memberId, helloTo(made).nonce].join('|')) } })
 }
 /** The same, and then its signed hello (this version; a name when given): it is a member of the lobby, listed under the id it proved. */
 async function proveTo (made, to, key, id = 'evil', name = undefined) {
@@ -404,9 +404,9 @@ await ok('a viewer who has just joined hears a member\'s take-over before the ho
   await until('the host lists the attacker', () => lastState()?.list?.members.includes(key.publicKey))
   const told = lastState()
   const link = { kind: 'takeover', term: 1, list: told.list, by: key.publicKey }
-  const chain = { creator: told.chain.creator, links: [{ ...link, sig: await key.sign(['shiru-lobby', 'takeover', code, 1, told.list.seq, told.list.sig, key.publicKey].join('|')) }] }
+  const chain = { creator: told.chain.creator, links: [{ ...link, sig: await key.sign(['shiro-lobby', 'takeover', code, 1, told.list.seq, told.list.sig, key.publicKey].join('|')) }] }
   const pick = { kind: 'pick', term: 2, seq: 999999999, magnet: EVIL.magnet }
-  const signedPick = { ...pick, sig: await key.sign(['shiru-lobby', 'pick', code, 2, pick.seq, JSON.stringify(pick.magnet)].join('|')) }
+  const signedPick = { ...pick, sig: await key.sign(['shiro-lobby', 'pick', code, 2, pick.seq, JSON.stringify(pick.magnet)].join('|')) }
   // The viewer joins and hears the attacker first. The host is in the lobby the whole time.
   const viewer = await member(code)
   const atViewer = stranger(viewer)

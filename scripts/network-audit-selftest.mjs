@@ -9,7 +9,7 @@
  *   5. MAL client: getUserLists coalesces concurrent requests; Retry-After parses numerically; invalid_token caps at 1 retry
  *   6. Local index server: 429 cooldown + incremental discovery avoids rescanning 48h on every 3-min sweep
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/network-audit-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/network-audit-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -633,7 +633,7 @@ await ok('episodes.js real limiter retries 502 with stale fallback (no rateLimit
 
 await ok('Local index catchupSweep uses incremental window, drops removed rows on full discovery, and honors AniList 429 cooldown', async () => {
   const { createEmbeddedLocalIndexServer } = await import('../electron/src/main/localIndex/server.js')
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-net-audit-'))
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-net-audit-'))
   try {
     let nowMs = Date.parse('2026-12-04T12:00:00Z')
     const seenFrom = []

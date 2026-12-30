@@ -6,7 +6,7 @@
 //
 // What this cannot show: anything on a phone. The engine itself, its messages over the phone's own wire, files and
 // permissions are not run here; only that the page registers everything on the surface Android really exposes.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/android-bridge-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/android-bridge-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 
@@ -121,7 +121,7 @@ assert.deepEqual(globalThis.__android.sent.findLast((message) => message.type ==
 // torrents to the engine, and their record went to a stand-in that keeps nothing. Now it is not started and reads as off.
 {
   assert.equal(globalThis.seasonal, undefined, 'the bridge of Android exposes no record of automatic downloads')
-  const { KEEPS_DOWNLOAD_RECORDS, SEASONAL } = await import('../common/modules/bridgeShiru.js')
+  const { KEEPS_DOWNLOAD_RECORDS, SEASONAL } = await import('../common/modules/bridgeShiro.js')
   assert.equal(KEEPS_DOWNLOAD_RECORDS, false)
   // What the client would do first when started (client.js `startGrabClient`): read the records and listen for changes.
   const askedOfRecords = []

@@ -116,7 +116,7 @@
   $: viewingActiveSession = viewingActiveOnline || viewingActiveSyncplay
 
   // --- Recent lobbies (persisted locally for 1-tap rejoin on mobile & desktop) ---
-  const RECENT_KEY = 'shiru:recentW2GLobbies'
+  const RECENT_KEY = 'shiro:recentW2GLobbies'
   /** @type {Array<{ code: string, role: 'hosted' | 'joined', at: number }>} */
   let recentLobbies = loadRecentLobbies()
 
@@ -948,7 +948,7 @@
     flex-shrink: 0;
   }
 
-  /* Active Online Lobby workspace: full-width so the 35rem right member column matches shiru.css's `right: 39rem` toast offset. */
+  /* Active Online Lobby workspace: full-width so the 35rem right member column matches shiro.css's `right: 39rem` toast offset. */
   .wt-content {
     flex: 1;
     min-height: 0;

@@ -26,7 +26,7 @@ import {
 } from './episodeMatch.js'
 import { createSyncGuard, EXPLICIT_REMOTE_SEEK_DELTA_SEC, computeDriftRateNudge } from './syncGuard.js'
 
-const tempDir = mkdtempSync(join(tmpdir(), 'shiru-syncplay-pipe-'))
+const tempDir = mkdtempSync(join(tmpdir(), 'shiro-syncplay-pipe-'))
 try {
   // --- 1. LocalDiskFile + LocalFileServer ---
   const payload = Buffer.from('0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ')
@@ -117,7 +117,7 @@ try {
     assert.equal(isAllowedVideoPath(mkvPath.toLowerCase()), true, 'Windows path comparison must be case-insensitive')
   }
 
-  const libSubdir = mkdtempSync(join(tmpdir(), 'shiru-syncplay-root-'))
+  const libSubdir = mkdtempSync(join(tmpdir(), 'shiro-syncplay-root-'))
   try {
     const libVid = join(libSubdir, 'Dungeon Meshi - 05.mkv')
     writeFileSync(libVid, 'video')

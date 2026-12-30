@@ -234,7 +234,7 @@ export function isAllowedExtensionIndexRequest (requestUrl, allowedBases, method
   return false
 }
 
-export const WORKER_INDEX_BRIDGE_HOST = 'shiru-remote-index.localhost'
+export const WORKER_INDEX_BRIDGE_HOST = 'shiro-remote-index.localhost'
 export const WORKER_INDEX_BRIDGE_ORIGIN = `http://${WORKER_INDEX_BRIDGE_HOST}`
 
 function isLoopbackHttpUrl (raw) {
@@ -251,7 +251,7 @@ function isLoopbackHttpUrl (raw) {
 /**
  * Map a non-loopback cleartext HTTP LAN/Tailscale index base URL (such as a paired Shiro PC
  * `/remote/v1/index/<token>` proxy or LAN standalone `anime-release-index` server) onto the
- * virtual `http://shiru-remote-index.localhost` bridge origin when handing settings to an
+ * virtual `http://shiro-remote-index.localhost` bridge origin when handing settings to an
  * extension worker. This satisfies extension URL validators that only allow HTTPS or
  * `*.localhost` over HTTP (e.g. Release Matcher 1.2.69) and avoids Android WebView Mixed-Content
  * blocks inside `blob:https://localhost` workers.
@@ -275,7 +275,7 @@ export function toWorkerBridgedIndexUrl (rawUrl) {
 
 /**
  * Resolve and authorize an extension worker fetch URL against configured local/LAN search index
- * bases. Rewrites virtual `http://shiru-remote-index.localhost/<subpath>` bridge requests back to
+ * bases. Rewrites virtual `http://shiro-remote-index.localhost/<subpath>` bridge requests back to
  * the real configured HTTP LAN/Tailscale index base, then validates the resolved target with
  * `isAllowedExtensionIndexRequest`. Returns the real target URL string when allowed, or `null`.
  *

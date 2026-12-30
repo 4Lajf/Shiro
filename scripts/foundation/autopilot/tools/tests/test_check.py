@@ -18,7 +18,7 @@ class FoundationCheckTest(unittest.TestCase):
         (self.root / 'docs' / '99 - Meta' / 'Archive').mkdir(parents=True)
         (self.root / 'common').mkdir(parents=True)
         (self.root / 'common' / 'real.js').write_text('export const ok = 1\n', encoding='utf-8')
-        (self.root / 'docs' / '00 - Start' / 'Shiru Wiki.md').write_text('# Shiru Wiki\n', encoding='utf-8')
+        (self.root / 'docs' / '00 - Start' / 'Shiro Wiki.md').write_text('# Shiro Wiki\n', encoding='utf-8')
         (self.root / 'CLAUDE.md').write_text('# Start\nSee `common/real.js` (`R1`).\n', encoding='utf-8')
 
     def tearDown(self):
@@ -28,13 +28,13 @@ class FoundationCheckTest(unittest.TestCase):
         (self.root / 'docs' / '05 - Rules & State' / 'Active Owner Rules.md').write_text(text, encoding='utf-8')
 
     def test_clean_repo_passes_whatever_the_wording(self):
-        self.write_rules('> [[Shiru Wiki]] | [[Shiru Wiki\\|Wiki Index]]\n- **R7 — One:** `common/real.js` (`R528`)\n' + 'x' * 50_000)
+        self.write_rules('> [[Shiro Wiki]] | [[Shiro Wiki\\|Wiki Index]]\n- **R7 — One:** `common/real.js` (`R528`)\n' + 'x' * 50_000)
         errors, count = foundation_check.check_active_docs(self.root)
         self.assertEqual(errors, [])
         self.assertEqual(count, 3)
 
     def test_catches_missing_path_and_broken_wikilink(self):
-        self.write_rules('`common/does-not-exist.js`, `docs/00 - Start/Gone.md`, `docs/00 - Start/Shiru Wiki.md`, `scripts/tool.mjs --flag` and [[Missing Page]]\n')
+        self.write_rules('`common/does-not-exist.js`, `docs/00 - Start/Gone.md`, `docs/00 - Start/Shiro Wiki.md`, `scripts/tool.mjs --flag` and [[Missing Page]]\n')
         errors, _ = foundation_check.check_active_docs(self.root)
         self.assertEqual(len(errors), 3, errors)
         self.assertTrue(any('MISSING PATH' in e and 'common/does-not-exist.js' in e for e in errors), errors)

@@ -2,7 +2,7 @@
 // tracker took "not in the lists" for "removed" and dropped the episode's record, so the episode was fetched a second time. Now the
 // engine names such downloads (torrent.js `awayTorrents`) and their records are left alone; a download that really is gone is still
 // dropped (owner 2026-11-11: "doing anything as final is scary maybe we should likmit those cases to minimum, across the whole app?").
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/away-download-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/away-download-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 

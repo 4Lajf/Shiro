@@ -19,7 +19,7 @@ remoteServerState.subscribe((st) => {
   }
 })
 
-export async function startRemoteShiru () {
+export async function startRemoteShiro () {
   await wakeRemoteApp({ quiet: false, waitForReady: true })
 }
 

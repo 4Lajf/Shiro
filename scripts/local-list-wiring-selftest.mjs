@@ -5,7 +5,7 @@
  * id (Scoring.svelte) removes it, progress after playing is saved there, and an empty list leaves the signed-out screens as they
  * were (`hasList` false) while a show can always be put on a list (`keepsList`).
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/local-list-wiring-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/local-list-wiring-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

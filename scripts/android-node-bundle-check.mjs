@@ -21,7 +21,7 @@ export async function checkAndroidNodeBundle (dir) {
     const [found] = /\\[pP]\{[\w=]{1,40}\}/.exec(fs.readFileSync(path.join(dir, file), 'utf8').replace(/^\s*(?:\/\/|\*).*$/gm, '').replace(/\\\\/g, '__')) || []
     if (found) return `${file} has ${found} in a pattern`
   }
-  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-android-node-'))
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-android-node-'))
   try {
     // Started in a folder of its own, so that whatever it writes stays out of the APK.
     const child = spawn(process.execPath, ['--require', path.join(root, 'scripts/android-node-like.cjs'), path.join(dir, 'index.js')], { cwd: data, env: { ...process.env, ANDROID_DATA_DIR: data, ANDROID_NODE_START: '1', TMPDIR: data, NODE_OPTIONS: '', NODE_PATH: '' }, stdio: ['ignore', 'ignore', 'pipe', 'ipc'] })

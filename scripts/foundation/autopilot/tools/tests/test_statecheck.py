@@ -18,7 +18,7 @@ import statecheck as sc  # noqa: E402
 
 PASS = [
     # a source in backticks
-    '- **Installer:** `D:/Projekty/shiru-e45/electron/dist/win-Shiru-v6.8.0-beta.2-installer.exe`, 152,818,311 bytes',
+    '- **Installer:** `D:/Projekty/shiro-e45/electron/dist/win-Shiro-v6.8.0-beta.2-installer.exe`, 152,818,311 bytes',
     # a time of reading
     '- **Nothing has been judged by this version yet** (read 08:38: the server\'s own re-judge counters stand at 0 for it).',
     '- **Freezes on this version (read 13 Nov 05:00):** 9 freezes of 1.1 to 2.5 s in the 5.5 hours after the start.',

@@ -11,7 +11,7 @@
 // - The second gone (removed by the viewer), the episode's record gone, the first finished, the tries used up, the first gone.
 // The episode's record here merges what is written into it and clears a reason that is not restated, as the app's own does
 // (electron/src/main/seasonal/ledger.js upsertGrab).
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/second-download-bridge-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/second-download-bridge-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 

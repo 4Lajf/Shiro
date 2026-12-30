@@ -19,7 +19,7 @@ patchedDependencies:
     hash: bf4d75980edcb02a75b239adcb24ef2d15e46bc139a2869fe0c66801237a4370
     path: patches/@xhayper__discord-rpc@1.3.4.patch
   bittorrent-tracker@11.2.3:
-    hash: f909a821968e685c85c36b99fbc6b9247f8ad99bf032dd1ac1f9fa0609f84dc5
+    hash: 8f36b44281a4db7d1bca39f13b232ec117d1fb7cd8dd8d3a03c0ff869e05a944
     path: patches/bittorrent-tracker@11.2.3.patch
   cordova-plugin-apkupdater:
     hash: 6efbafdbdca79d50b2e3016fca9da323ba046d9a6d8834571050e1827f587c37
@@ -40,7 +40,7 @@ patchedDependencies:
     hash: 3a3d8b54baae3a75396ed47adb7fff8893a0bad663add0224e69e2343c24df57
     path: patches/uint8-util@2.3.2.patch
   webtorrent@3.0.21:
-    hash: 2ba2c2bcd4d3cdbba0b7a93cb081ef01d9bbcc221dbf87a0f1e9f6c72db5a96d
+    hash: a2ff33ffe146e617e9e2d2f841a1363b5e649da18df8008c774720f8523b72ef
     path: patches/webtorrent@3.0.21.patch
 
 importers:
@@ -158,7 +158,7 @@ importers:
     dependencies:
       bittorrent-tracker:
         specifier: ^11.2.3
-        version: 11.2.3(patch_hash=f909a821968e685c85c36b99fbc6b9247f8ad99bf032dd1ac1f9fa0609f84dc5)
+        version: 11.2.3(patch_hash=8f36b44281a4db7d1bca39f13b232ec117d1fb7cd8dd8d3a03c0ff869e05a944)
       parse-torrent:
         specifier: ^11.0.21
         version: 11.0.21
@@ -167,7 +167,7 @@ importers:
         version: 2.3.2(patch_hash=3a3d8b54baae3a75396ed47adb7fff8893a0bad663add0224e69e2343c24df57)
       webtorrent:
         specifier: ^3.0.21
-        version: 3.0.21(patch_hash=2ba2c2bcd4d3cdbba0b7a93cb081ef01d9bbcc221dbf87a0f1e9f6c72db5a96d)(bare-url@2.4.3)
+        version: 3.0.21(patch_hash=a2ff33ffe146e617e9e2d2f841a1363b5e649da18df8008c774720f8523b72ef)(bare-url@2.4.3)
 
   common:
     dependencies:
@@ -191,7 +191,7 @@ importers:
         version: 4.4.2
       css-loader:
         specifier: ^7.1.4
-        version: 7.1.4(webpack@5.108.4(postcss@8.5.15)(webpack-cli@7.2.1(js-yaml@4.2.0)(json5@2.2.3)(webpack-dev-server@6.0.0)(webpack@5.108.4)))
+        version: 7.1.4(webpack@5.108.4(postcss@8.5.15)(webpack-cli@7.2.1))
       dompurify:
         specifier: ^3.4.17
         version: 3.4.17
@@ -7803,7 +7803,7 @@ snapshots:
       - react-native-b4a
       - supports-color
 
-  bittorrent-tracker@11.2.3(patch_hash=f909a821968e685c85c36b99fbc6b9247f8ad99bf032dd1ac1f9fa0609f84dc5):
+  bittorrent-tracker@11.2.3(patch_hash=8f36b44281a4db7d1bca39f13b232ec117d1fb7cd8dd8d3a03c0ff869e05a944):
     dependencies:
       '@thaunknown/simple-peer': 10.1.1
       '@thaunknown/simple-websocket': 9.1.4(bufferutil@4.1.0)(utf-8-validate@6.0.6)
@@ -8426,7 +8426,7 @@ snapshots:
     dependencies:
       type-fest: 1.4.0
 
-  css-loader@7.1.4(webpack@5.108.4(postcss@8.5.15)(webpack-cli@7.2.1(js-yaml@4.2.0)(json5@2.2.3)(webpack-dev-server@6.0.0)(webpack@5.108.4))):
+  css-loader@7.1.4(webpack@5.108.4(postcss@8.5.15)(webpack-cli@7.2.1)):
     dependencies:
       icss-utils: 5.1.0(postcss@8.5.15)
       postcss: 8.5.15
@@ -8437,7 +8437,7 @@ snapshots:
       postcss-value-parser: 4.2.0
       semver: 7.8.1
     optionalDependencies:
-      webpack: 5.108.4(postcss@8.5.15)(webpack-cli@7.2.1(js-yaml@4.2.0)(json5@2.2.3)(webpack-dev-server@6.0.0)(webpack@5.108.4))
+      webpack: 5.108.4(postcss@8.5.15)(webpack-cli@7.2.1)
 
   css-select@4.3.0:
     dependencies:
@@ -10146,13 +10146,13 @@ snapshots:
 
   minimist@1.2.8: {}
 
-  minimizer-webpack-plugin@5.6.1(postcss@8.5.15)(webpack@5.108.4(postcss@8.5.15)(webpack-cli@7.2.1(js-yaml@4.2.0)(json5@2.2.3)(webpack-dev-server@6.0.0)(webpack@5.108.4))):
+  minimizer-webpack-plugin@5.6.1(postcss@8.5.15)(webpack@5.108.4(postcss@8.5.15)(webpack-cli@7.2.1)):
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       jest-worker: 27.5.1
       schema-utils: 4.3.3
       terser: 5.48.0
-      webpack: 5.108.4(postcss@8.5.15)(webpack-cli@7.2.1(js-yaml@4.2.0)(json5@2.2.3)(webpack-dev-server@6.0.0)(webpack@5.108.4))
+      webpack: 5.108.4(postcss@8.5.15)(webpack-cli@7.2.1)
     optionalDependencies:
       postcss: 8.5.15
     optional: true
@@ -10517,7 +10517,7 @@ snapshots:
 
   p2pt@1.6.2:
     dependencies:
-      bittorrent-tracker: 11.2.3(patch_hash=f909a821968e685c85c36b99fbc6b9247f8ad99bf032dd1ac1f9fa0609f84dc5)
+      bittorrent-tracker: 11.2.3(patch_hash=8f36b44281a4db7d1bca39f13b232ec117d1fb7cd8dd8d3a03c0ff869e05a944)
       uint8-util: 2.3.2(patch_hash=3a3d8b54baae3a75396ed47adb7fff8893a0bad663add0224e69e2343c24df57)
     optionalDependencies:
       '@roamhq/wrtc': 0.9.1
@@ -11717,7 +11717,7 @@ snapshots:
     dependencies:
       bittorrent-dht: 11.0.12
       bittorrent-lsd: 2.0.3
-      bittorrent-tracker: 11.2.3(patch_hash=f909a821968e685c85c36b99fbc6b9247f8ad99bf032dd1ac1f9fa0609f84dc5)
+      bittorrent-tracker: 11.2.3(patch_hash=8f36b44281a4db7d1bca39f13b232ec117d1fb7cd8dd8d3a03c0ff869e05a944)
       debug: 4.4.3
       run-parallel: 1.2.0
     transitivePeerDependencies:
@@ -12038,7 +12038,7 @@ snapshots:
 
   webpack-sources@3.5.0: {}
 
-  webpack@5.108.4(postcss@8.5.15)(webpack-cli@7.2.1(js-yaml@4.2.0)(json5@2.2.3)(webpack-dev-server@6.0.0)(webpack@5.108.4)):
+  webpack@5.108.4(postcss@8.5.15)(webpack-cli@7.2.1):
     dependencies:
       '@types/estree': 1.0.9
       '@types/json-schema': 7.0.15
@@ -12056,7 +12056,7 @@ snapshots:
       graceful-fs: 4.2.11
       loader-runner: 4.3.2
       mime-db: 1.54.0
-      minimizer-webpack-plugin: 5.6.1(postcss@8.5.15)(webpack@5.108.4(postcss@8.5.15)(webpack-cli@7.2.1(js-yaml@4.2.0)(json5@2.2.3)(webpack-dev-server@6.0.0)(webpack@5.108.4)))
+      minimizer-webpack-plugin: 5.6.1(postcss@8.5.15)(webpack@5.108.4(postcss@8.5.15)(webpack-cli@7.2.1))
       neo-async: 2.6.2
       schema-utils: 4.3.3
       tapable: 2.3.3
@@ -12127,7 +12127,7 @@ snapshots:
     dependencies:
       node-datachannel: 0.32.3
 
-  webtorrent@3.0.21(patch_hash=2ba2c2bcd4d3cdbba0b7a93cb081ef01d9bbcc221dbf87a0f1e9f6c72db5a96d)(bare-url@2.4.3):
+  webtorrent@3.0.21(patch_hash=a2ff33ffe146e617e9e2d2f841a1363b5e649da18df8008c774720f8523b72ef)(bare-url@2.4.3):
     dependencies:
       '@silentbot1/nat-api': 0.4.9
       '@thaunknown/simple-peer': 10.1.2

@@ -1,5 +1,5 @@
 import { app, ipcMain, shell, screen } from 'electron'
-import './shiruMain.js'
+import './shiroMain.js'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 
@@ -30,7 +30,7 @@ const flags = [
   // ...(process.env.XDG_SESSION_TYPE?.toLowerCase() === 'wayland' ? [['in-process-gpu']] : []),
 
   // GPU / rendering pipeline overrides (behavior varies across hardware and driver versions)
-  // (Shiru: 'disable-gpu-sandbox' here and 'no-zygote' below are the original app's; neither is set: sandboxSwitches.js.)
+  // (Shiro: 'disable-gpu-sandbox' here and 'no-zygote' below are the original app's; neither is set: sandboxSwitches.js.)
   ['disable-gpu-sandbox'], ['disable-direct-composition-video-overlays'], ['double-buffer-compositing'], ['enable-zero-copy'], ['ignore-gpu-blocklist'], ['force_high_performance_gpu'],
   // Overlay behavior (generally safe, affects fullscreen layering behavior)
   ['enable-hardware-overlays', 'single-fullscreen,single-on-top,underlay'],

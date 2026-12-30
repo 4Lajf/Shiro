@@ -15,7 +15,7 @@ import { openStreamServer, streamAddress, streamOriginAllowed, STREAM_HOST } fro
 let passed = 0
 const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
 
-const dir = await mkdtemp(path.join(os.tmpdir(), 'shiru-stream-test-'))
+const dir = await mkdtemp(path.join(os.tmpdir(), 'shiro-stream-test-'))
 const client = new WebTorrent({ dht: false, tracker: false, lsd: false, utp: false, natUpnp: false, natPmp: false })
 client.on('error', (error) => { console.error(error); process.exitCode = 1 })
 const server = openStreamServer(client, undefined, 'node')

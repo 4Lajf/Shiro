@@ -1,5 +1,5 @@
 /**
- * Embedded local index HTTP server for Shiru (runs inside Electron's main process).
+ * Embedded local index HTTP server for Shiro (runs inside Electron's main process).
  *
  * - Serves pre-indexed seed episodes (< 5 ms via O(1) byte-offset lookup) and disk-cached builds.
  * - Delegates cache misses to the installed extension's sandboxed Web Worker via `buildMiss`
@@ -508,7 +508,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   const instanceId = randomUUID()
   const cameThrough = new AsyncLocalStorage()
   const askServer = async (url, init) => {
-    const res = await fetchImpl(url, { ...init, headers: { ...init.headers, 'x-shiru-index': [...(cameThrough.getStore() || []), instanceId].join(',') } })
+    const res = await fetchImpl(url, { ...init, headers: { ...init.headers, 'x-shiro-index': [...(cameThrough.getStore() || []), instanceId].join(',') } })
     // Of a refusal or an error only its status is looked at: a long page left unread would keep the connection open.
     if (!res.ok || isRefusedAddress(res)) res.body?.cancel?.().catch(() => {})
     return res
@@ -559,7 +559,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   }
 
   /** The app's page while it is worked on (the three webpack.config.cjs). Another program's page on this device is a stranger as well. */
-  const DEV_PAGE = opts.isDevelopment !== true ? /^(?!)/ : new RegExp(`^https?://(?:localhost|127\\.0\\.0\\.1):(?:500[0-2]|${Number(process.env.SHIRU_DEV_PORT) || 5000})$`, 'i')
+  const DEV_PAGE = opts.isDevelopment !== true ? /^(?!)/ : new RegExp(`^https?://(?:localhost|127\\.0\\.0\\.1):(?:500[0-2]|${Number(process.env.SHIRO_DEV_PORT) || 5000})$`, 'i')
 
   const isOwnOrigin = (origin) => origin === 'file://' || // not "null": the app's own pages and workers send none, a frame in a sandbox on any site sends that
     /^(?:capacitor|ionic):\/\/localhost$/i.test(origin) ||
@@ -1289,7 +1289,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   }
 
   function handleRequest (req, res) {
-    const through = String(req.headers['x-shiru-index'] || '').split(',').map((id) => id.trim()).filter((id) => /^[\da-f-]{36}$/.test(id))
+    const through = String(req.headers['x-shiro-index'] || '').split(',').map((id) => id.trim()).filter((id) => /^[\da-f-]{36}$/.test(id))
     return cameThrough.run(through, () => answerRequest(req, res, through))
   }
 
@@ -1311,7 +1311,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       }
 
       if (req.method === 'GET' && parts.length === 1 && (parts[0] === 'health.json' || parts[0] === 'healthz')) {
-        const about = { ok: true, mode: 'shiru-embedded' }
+        const about = { ok: true, mode: 'shiro-embedded' }
         // A page from anywhere learns no more than that: the rest tells of the owner's network, servers and folders.
         if (isStranger(req)) return sendJson(req, res, 200, about)
         const status = getStatus()
@@ -1665,7 +1665,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         })
       }
 
-      return sendJson(req, res, 404, { error: 'not found', mode: 'shiru-embedded' })
+      return sendJson(req, res, 404, { error: 'not found', mode: 'shiro-embedded' })
     } catch (err) {
       if (res.headersSent) {
         try { res.end() } catch {}

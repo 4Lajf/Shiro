@@ -207,7 +207,7 @@ async function verifyDevice ({ serial, model }) {
         if (e.closest('.drawer')) return false;
         const r = e.getBoundingClientRect();
         if (r.width <= 0 || r.height <= 0) return false;
-        const t = (e.textContent || e.getAttribute('title') || e.getAttribute('aria-label') || e.getAttribute('data-shiru-tip') || '').trim().toLowerCase();
+        const t = (e.textContent || e.getAttribute('title') || e.getAttribute('aria-label') || e.getAttribute('data-shiro-tip') || '').trim().toLowerCase();
         return wants.some(want => t === want || t.includes(want));
       });
       if (!el) return null;

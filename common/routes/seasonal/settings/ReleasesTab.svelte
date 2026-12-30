@@ -7,7 +7,7 @@
   import { settings as settingsStore } from '@/modules/settings.js'
   import { DEFAULT_SEASONAL } from '@/modules/seasonal/defaults.js'
   import { RESOLUTION_OPTIONS } from '@/modules/settingsOptions.js'
-  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
+  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiro.js'
 
   const SIZE_OPTIONS = [
     { value: 'standard', label: 'Standard, up to 1500 MB' },

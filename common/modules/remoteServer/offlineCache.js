@@ -18,7 +18,7 @@ import Debug from 'debug'
 
 const debug = Debug('ui:offline-cache')
 const CACHE_KEY = 'offlineRemoteEpisodes'
-const OFFLINE_DIR = 'ShiruOffline'
+const OFFLINE_DIR = 'ShiroOffline'
 const SAFE_EPISODE_ID_RX = /^[A-Za-z0-9_-]{1,128}$/
 const ALLOWED_VIDEO_EXTS = new Set(['.mkv', '.mp4', '.webm', '.avi', '.mov', '.m4v', '.ts'])
 const ALLOWED_SUB_EXTS = new Set(['ass', 'ssa', 'srt', 'vtt', 'sub'])

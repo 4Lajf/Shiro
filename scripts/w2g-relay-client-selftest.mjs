@@ -11,7 +11,7 @@
  *   4. Transient mid-session drop reconnects to the server without falling back to `p2pt`.
  *   5. Exhausted mid-session reconnects fall back cleanly to `p2pt`.
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/w2g-relay-client-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/w2g-relay-client-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { register } from 'node:module'

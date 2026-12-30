@@ -1,6 +1,6 @@
 /**
  * Plain words for messages the viewer sees (owner rule: no technical terms in anything a viewer reads; plain-words sweep
- * 2026-11-11, inventory .local/shiru-ui/shiru-ui-plain-words-inventory-2026-11-11.md in the main checkout). Upstream's files call
+ * 2026-11-11, inventory .local/shiro-ui/shiro-ui-plain-words-inventory-2026-11-11.md in the main checkout). Upstream's files call
  * these through one-line seams, so their own code stays as upstream wrote it; the raw text still goes to the debug log there.
  */
 

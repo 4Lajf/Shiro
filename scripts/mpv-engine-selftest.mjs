@@ -7,7 +7,7 @@
  * - `HoldSpeed` bound to `MockEngineAdapter`
  * - `MockEngineAdapter` full playback lifecycle (load, play, pause, seek, track switch, external sub, rate, stats, EOF)
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/mpv-engine-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/mpv-engine-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -481,7 +481,7 @@ await engine.destroy()
   assert.doesNotMatch(mpvKtSrc, /github\.com\/bloc97\/Anime4K|fun installAnime4K/i, 'MpvPlayer.kt must use bundled Anime4K with no download')
   assert.doesNotMatch(electronShadersSrc, /installAnime4K|removeAnime4K/i, 'Electron shader manager must use bundled Anime4K with no download')
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-shaders-test-'))
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-shaders-test-'))
   try {
     const mgr = createShaderManager(tmpDir, { bundledAnime4kDir: bundledDir })
     const inv = mgr.listShaders()
@@ -623,7 +623,7 @@ await engine.destroy()
     'linux-arm64': '754a678672298bc68156adff58aa7385a592c2b30b1d0ae8750c45c915c4bac0'
   })
   assert.equal(getPlatformClipAsset('sunos', 'sparc'), null)
-  const clipTmpDir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'shiru-clip-engine-test-'))
+  const clipTmpDir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'shiro-clip-engine-test-'))
   try {
     const fakeGz = zlibMod.gzipSync(Buffer.alloc(2048, 0x41))
     const fakeGzSha = cryptoMod.createHash('sha256').update(fakeGz).digest('hex')

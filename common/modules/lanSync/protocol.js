@@ -1,5 +1,5 @@
 /**
- * Pure protocol & CRDT/LWW merge helpers for Shiro's automatic LAN Library Sync (`SHIRU-LIBSYNC-V1`).
+ * Pure protocol & CRDT/LWW merge helpers for Shiro's automatic LAN Library Sync (`SHIRO-LIBSYNC-V1`).
  *
  * Syncs ONLY library data between Shiro devices on the same local network:
  * - Offline / local library entries (shows, status, episode count progress, score, repeat, dates, custom lists, notes, deletions, clears, compact display metadata)
@@ -17,7 +17,7 @@ import { VALID_LIST_STATUSES as VALID_STATUSES } from '../providers/statusMap.js
 
 export const LAN_SYNC_PORT = 41236
 export const LAN_SYNC_MULTICAST = '239.255.77.88'
-export const LAN_SYNC_MAGIC = 'SHIRU-LIBSYNC-V1'
+export const LAN_SYNC_MAGIC = 'SHIRO-LIBSYNC-V1'
 export const MAX_UDP_PACKET_BYTES = 1200
 export const MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
 export const MAX_PROGRESS_ENTRIES = 5000
@@ -232,7 +232,7 @@ export function sanitizeLocalNotes (raw) {
 }
 
 /**
- * Deterministic LWW merge for Shiro's local in-app anime notes (`shiru-local-anime-notes`).
+ * Deterministic LWW merge for Shiro's local in-app anime notes (`shiro-local-anime-notes`).
  * Empty `text: ''` with a newer `updatedAt` acts as a clear tombstone so cleared notes stay cleared across devices.
  * @param {any} prevRaw
  * @param {any} incomingRaw

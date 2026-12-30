@@ -80,7 +80,7 @@ if (WebTorrent.UTP_SUPPORT) {
   const quiet = { dht: false, lsd: false, tracker: false, natUpnp: false, natPmp: false }
   const seeder = new WebTorrent({ ...quiet, utp: false })
   const leecher = new WebTorrent({ ...quiet, utp: true })
-  const dir = await mkdtemp(path.join(tmpdir(), 'shiru-patch-test-'))
+  const dir = await mkdtemp(path.join(tmpdir(), 'shiro-patch-test-'))
   try {
     const content = Object.assign(Buffer.alloc(300_000, 7), { name: 'probe.bin' })
     const seed = await new Promise(resolve => seeder.seed(content, { path: path.join(dir, 'seed'), announce: [] }, resolve))
@@ -119,7 +119,7 @@ assert.ok(all.some(change => change.file === 'lib/torrent.js' && change.after.in
   const maker = new WebTorrent({ ...quiet, lsd: false })
   // Local peer discovery is on in this client; with the patch nothing of it starts for a private torrent.
   const client = new WebTorrent({ ...quiet, lsd: true })
-  const dir = await mkdtemp(path.join(tmpdir(), 'shiru-patch-test-'))
+  const dir = await mkdtemp(path.join(tmpdir(), 'shiro-patch-test-'))
   try {
     const content = Object.assign(Buffer.alloc(100_000, 9), { name: 'private.bin' })
     const made = await new Promise(resolve => maker.seed(content, { path: path.join(dir, 'seed'), announce: [], private: true }, resolve))

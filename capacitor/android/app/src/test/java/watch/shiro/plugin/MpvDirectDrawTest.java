@@ -25,7 +25,7 @@ public class MpvDirectDrawTest {
     assertEquals("yes", straight.get("gpu-dumb-mode"));
     assertEquals("format=yuv420p", straight.get("vf")); // 10-bit frames would run at about 2 fps
     assertFalse(straight.containsKey("tone-mapping"));
-    for (String name : new String[] {"shiru-shader-preset", "shiru-tone-mapping", "deband", "shiru-hwdec-mode"}) {
+    for (String name : new String[] {"shiro-shader-preset", "shiro-tone-mapping", "deband", "shiro-hwdec-mode"}) {
       assertFalse(name, MpvPlayer.takesPictureSetting(name, true));
       assertTrue(name, MpvPlayer.takesPictureSetting(name, false));
     }

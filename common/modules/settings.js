@@ -409,7 +409,7 @@ export async function swapProfiles(profile, newProfile) {
     try {
       const rs = settings.value?.remoteServer
       if (typeof sessionStorage !== 'undefined' && rs?.enabled && rs?.url) {
-        sessionStorage.setItem('shiru:remoteServerCarryover', JSON.stringify({
+        sessionStorage.setItem('shiro:remoteServerCarryover', JSON.stringify({
           remoteServer: rs,
           savedAt: Date.now()
         }))

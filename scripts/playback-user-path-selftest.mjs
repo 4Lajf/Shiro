@@ -1,7 +1,7 @@
 // Real user-path playback & release-chooser identification selftest.
 // Covers the exact real-world release where fansub spacing ("Daiseijo") differs from AniList's ("Dai Seijo"),
 // plus single-file / multi-file Release Chooser binding via `askedMedia` so "Couldn't identify this file" never pops.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/playback-user-path-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/playback-user-path-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 import { applyAskedMediaFallback, normalizeTitleCompact, titleMatchesMediaCompact, titleMatchesMediaCompactExact } from '../common/modules/anime/askedMediaFallback.js'
@@ -9,14 +9,14 @@ import { inferTrailingSceneGroup } from '../common/modules/anime/anitomyGroup.js
 
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const mpvCalls = []
-globalThis.__shiruTestMpvCalls = mpvCalls
+globalThis.__shiroTestMpvCalls = mpvCalls
 const stubs = {
   '/common/modules/cache.js': stub('export const caches = { GENERAL: "general" }; export const cache = { getMedia: () => null }; export const mediaCache = { value: {} }'),
   '/common/modules/providers/anilist/anilist.js': stub('export const anilistClient = { alSearchCompound: async () => [], searchIDSingle: async () => ({ data: { Media: null } }) }; export const getDistanceFromTitle = () => ({})'),
   '/common/modules/anime/anime.js': stub('export const anitomyscript = async () => []; export const hasZeroEpisode = async () => false'),
   '/common/modules/networking.js': stub('export const status = { value: "online" }'),
   '/common/modules/settings.js': stub('export const settings = { value: { playerChapterSkip: "embedded" } }'),
-  '/common/modules/bridge.js': stub('export const MPV = { setProperty: async (k, v) => { globalThis.__shiruTestMpvCalls.push([k, v]) } }; export const ANDROID = {}; export const ELECTRON = {}')
+  '/common/modules/bridge.js': stub('export const MPV = { setProperty: async (k, v) => { globalThis.__shiroTestMpvCalls.push([k, v]) } }; export const ANDROID = {}; export const ELECTRON = {}')
 }
 register(stub(`
 const stubs = ${JSON.stringify(stubs)}

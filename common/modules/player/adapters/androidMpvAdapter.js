@@ -77,7 +77,7 @@ export class AndroidMpvAdapter extends MpvAdapterBase {
 
   async setScreenBrightness (level) {
     const num = Number(level)
-    await MPV.setProperty('shiru-screen-brightness', Number.isFinite(num) ? num : -1)
+    await MPV.setProperty('shiro-screen-brightness', Number.isFinite(num) ? num : -1)
   }
 
   async setShaderPreset (preset = 'off', customShaders = [], opts = {}) {
@@ -87,7 +87,7 @@ export class AndroidMpvAdapter extends MpvAdapterBase {
     })
     const list = Array.isArray(customShaders) ? customShaders.filter((x) => typeof x === 'string' && x.trim()) : []
     this._shaderPreset = spec.preset.id
-    await MPV.setProperty('shiru-shader-preset', {
+    await MPV.setProperty('shiro-shader-preset', {
       preset: spec.preset.id,
       sharpen: spec.sharpen || 0,
       builtinFiles: spec.builtinFiles || [],
@@ -106,11 +106,11 @@ export class AndroidMpvAdapter extends MpvAdapterBase {
 
   async setMatchFrameRate (enabled) {
     this._matchFrameRate = !!enabled
-    await MPV.setProperty('shiru-match-frame-rate', !!enabled)
+    await MPV.setProperty('shiro-match-frame-rate', !!enabled)
   }
 
   async setAutoPiP (enabled) {
-    await MPV.setProperty('shiru-auto-pip', !!enabled)
+    await MPV.setProperty('shiro-auto-pip', !!enabled)
   }
 
   async enterPiP () {

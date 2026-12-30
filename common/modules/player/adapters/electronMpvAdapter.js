@@ -12,7 +12,7 @@ export class ElectronMpvAdapter extends MpvAdapterBase {
   #frameListeners = new Set()
   #lastWidth = 0
   #lastHeight = 0
-  #canvasId = 'shiru-mpv-canvas'
+  #canvasId = 'shiro-mpv-canvas'
   #mounted = false
 
   constructor (opts = {}) {
@@ -139,13 +139,13 @@ export class ElectronMpvAdapter extends MpvAdapterBase {
 
   async setSmoothMotion (enabled) {
     this._smoothMotion = !!enabled
-    await MPV.setProperty('shiru-smooth-motion', !!enabled)
+    await MPV.setProperty('shiro-smooth-motion', !!enabled)
   }
 
   async setAudioDevice (device = 'auto') {
     const clean = String(device || 'auto').trim() || 'auto'
     this._audioDevice = clean
-    await MPV.setProperty('shiru-audio-device', clean)
+    await MPV.setProperty('shiro-audio-device', clean)
   }
 
   async getAudioDevices () {
@@ -160,7 +160,7 @@ export class ElectronMpvAdapter extends MpvAdapterBase {
     })
     const list = Array.isArray(customShaders) ? customShaders.filter((x) => typeof x === 'string' && x.trim()) : []
     this._shaderPreset = spec.preset.id
-    await MPV.setProperty('shiru-shader-preset', {
+    await MPV.setProperty('shiro-shader-preset', {
       preset: spec.preset.id,
       customShaders: list,
       quality: spec.tier,

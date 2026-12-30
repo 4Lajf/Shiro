@@ -3,7 +3,7 @@
  * the last group (`lastGroupWait`), and the quiet hours. Not a judge: what the server ranks with is `rankPrefs.js`; this is what the app itself reads to ask (`lastUsed`), to state the
  * group on a poster (`groupTip.js`) and to stay quiet at night (`notify.js`, the poll).
  *
- * **Not a pure module.** `lastGroupFor` reads `localStorage`; Node selftests get it from `scripts/shiru-node-hooks.mjs`.
+ * **Not a pure module.** `lastGroupFor` reads `localStorage`; Node selftests get it from `scripts/shiro-node-hooks.mjs`.
  */
 import { lastGroupFor } from './groupAffinity.js'
 import { foldGroupFamily } from './groupFold.js'

@@ -32,7 +32,7 @@ Recursive deletes (`Remove-Item -Recurse`, `rm -rf`, `git worktree remove --forc
 - **Protocol handlers:** Dev Electron launches can overwrite Windows `shiro://` and `magnet:` registry keys; export/restore them if launching dev builds outside isolated scripts.
 - **Worktree `node_modules` junction trap:** A worktree with junctioned `node_modules` can resolve `common/` from the main checkout during webpack builds — verify built bundles contain your edited symbol.
 - **One heavy local job at a time:** Full `pnpm test`, Svelte compiler selftests, webpack builds, and Electron E2E contend heavily on CPU/disk; run them sequentially rather than blaming flakiness.
-- **Import-verify ESM:** Check ES modules by importing (`node --import ./scripts/shiru-node-hooks.mjs -e "import('./path/mod.js')"`), not only `node --check`.
+- **Import-verify ESM:** Check ES modules by importing (`node --import ./scripts/shiro-node-hooks.mjs -e "import('./path/mod.js')"`), not only `node --check`.
 
 ---
 

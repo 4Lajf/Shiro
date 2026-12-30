@@ -19,7 +19,7 @@ function privateTmpDir (subdir) {
     const base = app?.getPath?.('userData')
     if (base) return path.join(base, 'tmp', subdir)
   } catch {}
-  return fs.mkdtempSync(path.join(os.tmpdir(), `shiru-${subdir}-`))
+  return fs.mkdtempSync(path.join(os.tmpdir(), `shiro-${subdir}-`))
 }
 let subTmpDirCache = ''
 let shotTmpDirCache = ''
@@ -181,7 +181,7 @@ export class ElectronMpvController {
     try {
       shaderRoot = path.join(app.getPath('userData'), 'shaders')
     } catch {
-      shaderRoot = path.join(os.tmpdir(), 'shiru-mpv-shaders')
+      shaderRoot = path.join(os.tmpdir(), 'shiro-mpv-shaders')
     }
     const bundledAnime4kDir = resolveBundledAnime4kDir()
     this.shaderManager = createShaderManager(shaderRoot, { bundledAnime4kDir })
@@ -429,7 +429,7 @@ export class ElectronMpvController {
 
     let target = ''
     if (localPath && typeof localPath === 'string') {
-      // Enforce Shiru's existing Library/picker path allowlist before opening any disk file directly.
+      // Enforce Shiro's existing Library/picker path allowlist before opening any disk file directly.
       const check = await libraryFs.isAllowedVideoPathReal(localPath)
       if (this.#destroyed || !this.#player || loadSeq !== this.#loadSeq) {
         return { ok: false, code: 'cancelled', error: 'Load superseded' }
@@ -538,7 +538,7 @@ export class ElectronMpvController {
 
   setProperty (name, value) {
     if (!this.#player || !this.#initialized || !name) return -1
-    if (name === 'shiru-shader-preset') {
+    if (name === 'shiro-shader-preset') {
       if (value && typeof value === 'object') {
         return this.#applyShaderPreset(
           String(value.preset || 'off'),
@@ -548,17 +548,17 @@ export class ElectronMpvController {
       }
       return this.#applyShaderPreset(String(value || 'off'), [], {})
     }
-    if (name === 'shiru-audio-norm') {
+    if (name === 'shiro-audio-norm') {
       const cfg = (value && typeof value === 'object')
         ? { mode: String(value.mode || 'off'), dialogueBoost: Boolean(value.dialogueBoost) }
         : { mode: String(value || 'off'), dialogueBoost: false }
       return this.#applyAudioFilters(cfg)
     }
-    if (name === 'shiru-hwdec-mode') {
+    if (name === 'shiro-hwdec-mode') {
       const mode = String(value || 'auto')
       return this.#player.property('hwdec', mode === 'software' ? 'no' : 'auto-safe')
     }
-    if (name === 'shiru-smooth-motion') {
+    if (name === 'shiro-smooth-motion') {
       const enabled = Boolean(value)
       if (enabled) {
         this.#player.property('video-sync', 'display-resample')
@@ -570,7 +570,7 @@ export class ElectronMpvController {
       }
       return 0
     }
-    if (name === 'shiru-video-eq') {
+    if (name === 'shiro-video-eq') {
       const eq = value && typeof value === 'object' ? value : {}
       const clampEq = (v) => Math.max(-100, Math.min(100, Math.round(Number(v) || 0)))
       if (eq.brightness !== undefined) this.#player.property('brightness', clampEq(eq.brightness))
@@ -579,22 +579,22 @@ export class ElectronMpvController {
       if (eq.gamma !== undefined) this.#player.property('gamma', clampEq(eq.gamma))
       return 0
     }
-    if (name === 'shiru-tone-mapping') {
+    if (name === 'shiro-tone-mapping') {
       const mode = ['auto', 'bt.2446a', 'spline', 'reinhard', 'clip'].includes(String(value)) ? String(value) : 'auto'
       return this.#player.property('tone-mapping', mode)
     }
-    if (name === 'shiru-audio-device') {
+    if (name === 'shiro-audio-device') {
       const dev = String(value || 'auto').trim() || 'auto'
       return this.#player.property('audio-device', dev)
     }
-    if (name === 'shiru-audio-channels') {
+    if (name === 'shiro-audio-channels') {
       const ch = ['stereo', 'mono'].includes(String(value)) ? String(value) : 'auto-safe'
       return this.#player.property('audio-channels', ch)
     }
-    if (name === 'shiru-audio-eq') {
+    if (name === 'shiro-audio-eq') {
       return this.#applyAudioEqPreset(String(value || 'flat'))
     }
-    if (name === 'shiru-secondary-sub-style') {
+    if (name === 'shiro-secondary-sub-style') {
       const opts = value && typeof value === 'object' ? value : {}
       if (opts.pos !== undefined) {
         const rawPos = Number(opts.pos)
@@ -693,15 +693,15 @@ export class ElectronMpvController {
 
   #rebuildAudioFilterChain () {
     if (!this.#player || !this.#initialized) return -1
-    // Remove only Shiru's labeled filters so user/mpv filters stay intact, then rebuild in deterministic order with headroom limiter.
-    for (const label of ['@shiru_eq', '@shiru_dialogue', '@shiru_norm', '@shiru_limiter']) {
+    // Remove only Shiro's labeled filters so user/mpv filters stay intact, then rebuild in deterministic order with headroom limiter.
+    for (const label of ['@shiro_eq', '@shiro_dialogue', '@shiro_norm', '@shiro_limiter']) {
       try { this.#player.command('af', 'remove', label) } catch {}
     }
     const filters = {
-      vocal: '@shiru_eq:lavfi=[equalizer=f=250:width_type=o:width=1.5:g=-2,equalizer=f=1800:width_type=o:width=1.5:g=3.5,equalizer=f=3500:width_type=o:width=1.5:g=3]',
-      bass: '@shiru_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=5,equalizer=f=180:width_type=o:width=1.2:g=3]',
-      cinema: '@shiru_eq:lavfi=[equalizer=f=70:width_type=o:width=1.4:g=4,equalizer=f=1000:width_type=o:width=1.2:g=-1.5,equalizer=f=6000:width_type=o:width=1.5:g=3]',
-      soft: '@shiru_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=-3,equalizer=f=6000:width_type=o:width=1.5:g=-3.5]'
+      vocal: '@shiro_eq:lavfi=[equalizer=f=250:width_type=o:width=1.5:g=-2,equalizer=f=1800:width_type=o:width=1.5:g=3.5,equalizer=f=3500:width_type=o:width=1.5:g=3]',
+      bass: '@shiro_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=5,equalizer=f=180:width_type=o:width=1.2:g=3]',
+      cinema: '@shiro_eq:lavfi=[equalizer=f=70:width_type=o:width=1.4:g=4,equalizer=f=1000:width_type=o:width=1.2:g=-1.5,equalizer=f=6000:width_type=o:width=1.5:g=3]',
+      soft: '@shiro_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=-3,equalizer=f=6000:width_type=o:width=1.5:g=-3.5]'
     }
     let rc = 0
     let hasBoost = false
@@ -711,21 +711,21 @@ export class ElectronMpvController {
       if (this.#audioEqPreset !== 'soft') hasBoost = true
     }
     if (this.#audioNormCfg.dialogueBoost && this.#is51AudioTrack) {
-      const drc = this.#player.command('af', 'add', '@shiru_dialogue:lavfi=[equalizer=f=1500:width_type=o:width=2:g=3,equalizer=f=3000:width_type=o:width=1.5:g=2.5]')
+      const drc = this.#player.command('af', 'add', '@shiro_dialogue:lavfi=[equalizer=f=1500:width_type=o:width=2:g=3,equalizer=f=3000:width_type=o:width=1.5:g=2.5]')
       if (drc < 0) this.#log?.warn?.(`[mpv] dialogue boost filter failed to apply (rc=${drc})`)
       else hasBoost = true
     }
     if (this.#audioNormCfg.mode === 'balanced') {
-      const nrc = this.#player.command('af', 'add', '@shiru_norm:lavfi=[dynaudnorm=f=250:g=31:p=0.80:m=3:s=5]')
+      const nrc = this.#player.command('af', 'add', '@shiro_norm:lavfi=[dynaudnorm=f=250:g=31:p=0.80:m=3:s=5]')
       if (nrc < 0) this.#log?.warn?.(`[mpv] audio normalization filter failed to apply (mode=balanced, rc=${nrc})`)
       if (rc === 0) rc = nrc
     } else if (this.#audioNormCfg.mode === 'night') {
-      const nrc = this.#player.command('af', 'add', '@shiru_norm:lavfi=[acompressor=threshold=0.1:ratio=4:attack=10:release=250:makeup=2,dynaudnorm=f=150:g=15:p=0.60:m=5:s=12]')
+      const nrc = this.#player.command('af', 'add', '@shiro_norm:lavfi=[acompressor=threshold=0.1:ratio=4:attack=10:release=250:makeup=2,dynaudnorm=f=150:g=15:p=0.60:m=5:s=12]')
       if (nrc < 0) this.#log?.warn?.(`[mpv] audio normalization filter failed to apply (mode=night, rc=${nrc})`)
       if (rc === 0) rc = nrc
     }
     if (hasBoost) {
-      try { this.#player.command('af', 'add', '@shiru_limiter:lavfi=[alimiter=limit=0.95:attack=5:release=50]') } catch {}
+      try { this.#player.command('af', 'add', '@shiro_limiter:lavfi=[alimiter=limit=0.95:attack=5:release=50]') } catch {}
     }
     return rc
   }

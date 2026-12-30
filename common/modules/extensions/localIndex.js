@@ -19,7 +19,7 @@ import {
 import { watchMissingIndex } from '@/modules/extensions/missingIndexWatch.js'
 import { status as networkStatus } from '@/modules/networking.js'
 import { remoteHostIndexUrl } from '@/modules/remoteServer/client.js'
-import { isShiruCompanionMode, remoteServerConfigured } from '@/modules/remoteServer/protocol.js'
+import { isShiroCompanionMode, remoteServerConfigured } from '@/modules/remoteServer/protocol.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:local-index')
@@ -35,7 +35,7 @@ const debug = Debug('ui:local-index')
 export function shouldUsePairedRemoteIndex (s = settings.value) {
   if (!LOCAL_INDEX.supported) return true
   const rs = s?.remoteServer
-  return Boolean(remoteServerConfigured(rs) && isShiruCompanionMode(rs?.mode) && rs?.useRemoteIndex === true)
+  return Boolean(remoteServerConfigured(rs) && isShiroCompanionMode(rs?.mode) && rs?.useRemoteIndex === true)
 }
 
 /**

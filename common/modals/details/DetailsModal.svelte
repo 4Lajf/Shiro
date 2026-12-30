@@ -5,7 +5,7 @@
   import { settings } from '@/modules/settings.js'
   import { cache, caches, mediaCache, fromCache } from '@/modules/cache.js'
   import { status as networkStatus } from '@/modules/networking.js'
-  import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
+  import { shiroSourceEnabled } from '@/modules/extensions/shiroSource.js'
   import { releaseIndexClient } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { warmEpisodeReleases } from '@/modules/seasonal/grab/rankedModal.js'
   import { modalResolution, readSeederChecks } from '@/modules/seasonal/grab/modalView.js'
@@ -34,7 +34,7 @@
   import { askedFrom, coveredByList, WHEN_AVAILABLE_WORDS } from '@/modules/seasonal/grab/whenAvailableCore.js'
   import { askWhenAvailable, stopWhenAvailable } from '@/modules/seasonal/grab/whenAvailable.js'
   import { adultRefused } from '@/modules/seasonal/grab/waitingForRelease.js'
-  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
+  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiro.js'
   import { COMMON } from '@/modules/bridge.js'
   import SmallCard from '@/components/cards/SmallCard.svelte'
   import SmallCardSk from '@/components/skeletons/SmallCardSk.svelte'
@@ -125,7 +125,7 @@
     warmNextEpisode(staticMedia)
   }
   function warmNextEpisode (show) {
-    if (!show?.id || show.status === 'NOT_YET_RELEASED' || $networkStatus === 'offline' || !shiruSourceEnabled()) return
+    if (!show?.id || show.status === 'NOT_YET_RELEASED' || $networkStatus === 'offline' || !shiroSourceEnabled()) return
     const client = releaseIndexClient()
     if (!client) return
     const maxAired = getMediaMaxEp(show, true)

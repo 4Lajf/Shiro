@@ -6,7 +6,7 @@ import { writable } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
 import { createExtensionQuestions } from '@/modules/extensions/extensionQuestionsCore.js'
 
-/** The class of an extension question's pop-up: shiru.css's stacked pop-up, the text in full lines and the two buttons under it.
+/** The class of an extension question's pop-up: shiro.css's stacked pop-up, the text in full lines and the two buttons under it.
  * Beside the text, long labels ("Use the new code") left it a word or two a line (app-68's look, 20 Nov 02:18). */
 export const QUESTION_TOAST_CLASS = 'toast-stacked'
 

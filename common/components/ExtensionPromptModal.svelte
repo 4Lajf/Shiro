@@ -15,10 +15,10 @@
   import { cache, caches } from '@/modules/cache.js'
   import { status } from '@/modules/networking.js'
   import { SUPPORTS } from '@/modules/support.js'
-  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
+  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiro.js'
   import { shouldShowFirstLaunchSetup } from '@/modules/firstLaunchSetup.js'
   import { firstLaunchSetupOpen } from '@/modules/firstLaunchSetupTrigger.js'
-  import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
+  import { shiroSourceEnabled } from '@/modules/extensions/shiroSource.js'
   import { shouldPromptDefaultExtension } from '@/modules/extensions/defaultSources.js'
   import { extensionPromptRequest, closeExtensionPrompt } from '@/modules/extensions/extensionPrompt.js'
   import { extensionManager } from '@/modules/extensions/manager.js'
@@ -45,7 +45,7 @@
     const shouldShow = shouldPromptDefaultExtension({
       isLoggedIn: Boolean(isAuthorized()),
       extensionSources,
-      shiruSourceActive: shiruSourceEnabled(settings.value),
+      shiroSourceActive: shiroSourceEnabled(settings.value),
       firstLaunchOpen: firstLaunchPending,
       dismissedThisSession,
       offline: $status === 'offline'

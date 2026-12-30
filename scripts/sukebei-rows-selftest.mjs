@@ -2,7 +2,7 @@
 // `sukebei: <number>`, `nyaa: null`, source ['sukebei']. The app gives it Sukebei's links, never nyaa.si ones built from its
 // number, and with adult content off it is neither listed nor taken (owner rule: adult releases never reach a viewer who has adult
 // content off). A Nyaa row, an Anime Tosho row and a row with neither number are as they were.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/sukebei-rows-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/sukebei-rows-selftest.mjs
 import assert from 'node:assert/strict'
 import { sukebeiIdOf, sukebeiLinks, isSukebeiRow, isSukebeiUrl, isAdultRow, adultAllowed } from '../common/modules/seasonal/grab/sukebei.js'
 import { releaseIndexSearchRows, setReleaseIndexCandidateSource } from '../common/modules/seasonal/grab/releaseIndexSearch.js'

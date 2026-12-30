@@ -5,7 +5,7 @@
  * banner (delayNoticeCore.js), whose long banner has shorter wordings (shortWords.js) for a narrow card. And the scene is in the kit's
  * table, mounting the app's own grid.
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/poster-states-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/poster-states-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

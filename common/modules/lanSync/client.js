@@ -1,5 +1,5 @@
 /**
- * Renderer coordinator for Automatic LAN Library Sync (`SHIRU-LIBSYNC-V1`).
+ * Renderer coordinator for Automatic LAN Library Sync (`SHIRO-LIBSYNC-V1`).
  *
  * Automatically broadcasts and receives ALL library state across Shiro devices on the same local network:
  * - Offline / local library entries (shows, status, episode progress, score, repeat, dates, custom lists, notes, deletions, clears)
@@ -56,13 +56,13 @@ let bgPaused = false
 function getLanDeviceIdentity () {
   let id = ''
   try {
-    id = localStorage.getItem('shiru-remote-device-id') || ''
+    id = localStorage.getItem('shiro-remote-device-id') || ''
     if (!id) {
       id = `dev-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`
-      localStorage.setItem('shiru-remote-device-id', id)
+      localStorage.setItem('shiro-remote-device-id', id)
     }
   } catch {
-    id = `dev-shiru-${Date.now().toString(36)}`
+    id = `dev-shiro-${Date.now().toString(36)}`
   }
   const kind = SUPPORTS.isTV ? 'tv' : (SUPPORTS.isAndroid ? 'mobile' : 'desktop')
   const defaultName = kind === 'tv' ? 'Shiro TV' : (kind === 'mobile' ? 'Shiro Phone' : 'Shiro PC')

@@ -65,8 +65,8 @@ ok('listVideoFiles(["C:\\\\"]) does not register the whole drive as a delete roo
 })
 
 console.log('deleteFiles authorization')
-const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-'))
-const outsideRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-outside-'))
+const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'shiro-libfs-'))
+const outsideRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'shiro-libfs-outside-'))
 const insideFile = path.join(tmpRoot, 'inside.mkv')
 const outsideFile = path.join(outsideRoot, 'outside.mkv')
 await fs.writeFile(insideFile, 'x')
@@ -129,7 +129,7 @@ await okAsync('a file that is already gone counts as deleted', async () => {
 })
 
 await okAsync('read-only picked video files cannot be deleted via isAllowedDeletePathReal, and deleteFiles blocks non-video extensions', async () => {
-  const pickedDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-picked-'))
+  const pickedDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiro-libfs-picked-'))
   const pickedVideo = path.join(pickedDir, 'picked.mkv')
   const nonVideoInside = path.join(tmpRoot, 'notes.txt')
   await fs.writeFile(pickedVideo, 'x')
@@ -150,7 +150,7 @@ await okAsync('read-only picked video files cannot be deleted via isAllowedDelet
 })
 
 await okAsync('isAllowedExtensionPathReal allows only .js/.mjs/.json inside allowed roots', async () => {
-  const extDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-ext-root-'))
+  const extDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiro-ext-root-'))
   const goodJs = path.join(extDir, 'index.js')
   const badSecret = path.join(extDir, 'secret.env')
   const outsideJs = path.join(outsideRoot, 'outside.js')
@@ -174,9 +174,9 @@ await okAsync('isAllowedExtensionPathReal allows only .js/.mjs/.json inside allo
 })
 
 console.log('picked folders are kept between runs')
-const storeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-store-'))
-const laterRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-later-'))
-const savedRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-saved-'))
+const storeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiro-libfs-store-'))
+const laterRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'shiro-libfs-later-'))
+const savedRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'shiro-libfs-saved-'))
 const savedFile = path.join(savedRoot, 'saved.mkv')
 await fs.writeFile(savedFile, 'x')
 
@@ -199,8 +199,8 @@ await okAsync("a folder picked now is written to the store for the next run; the
 })
 
 await okAsync('picked extension folders are persisted and reloaded across restarts', async () => {
-  const persistedExtDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-ext-persist-'))
-  const preExistingExtDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-ext-reload-'))
+  const persistedExtDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiro-libfs-ext-persist-'))
+  const preExistingExtDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiro-libfs-ext-reload-'))
   try {
     // 1. Verify addExtensionRoots writes to the store
     libraryFs.addExtensionRoots([persistedExtDir])
@@ -221,7 +221,7 @@ await okAsync('picked extension folders are persisted and reloaded across restar
 // plugged in) and looked each one up again afterwards. Only a file gone from a folder that is there is gone.
 console.log('a file is forgotten only when it is gone from a folder that is there')
 await okAsync('there, gone, and not reachable', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-exists-'))
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiro-libfs-exists-'))
   const file = path.join(dir, 'Show - 01.mkv')
   await fs.writeFile(file, 'x')
   assert.equal(await libraryFs.pathExists(file), true, 'a file that is there')
@@ -236,7 +236,7 @@ await okAsync('there, gone, and not reachable', async () => {
 })
 
 await okAsync('B5-4: addAllowedPlayer registers local player, rejects UNC paths, and reloads from store', async () => {
-  const playerDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-player-'))
+  const playerDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiro-libfs-player-'))
   const playerBin = path.join(playerDir, 'mpv.exe')
   await fs.writeFile(playerBin, 'fake-bin')
   try {

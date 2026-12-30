@@ -19,7 +19,7 @@ function sanitizeShaderFilename (rawName) {
 }
 
 /**
- * Manage Shiru's built-in, bundled Anime4K v4.0.1, and custom user `.glsl` shaders in a single directory.
+ * Manage Shiro's built-in, bundled Anime4K v4.0.1, and custom user `.glsl` shaders in a single directory.
  * @param {string} rootDir
  * @param {{ bundledAnime4kDir?: string }} [options]
  */
@@ -131,7 +131,7 @@ export function createShaderManager (rootDir, { bundledAnime4kDir = '' } = {}) {
   }
 
   /**
-   * Import one or more `.glsl`/`.hook` files from disk into Shiru's custom shader directory.
+   * Import one or more `.glsl`/`.hook` files from disk into Shiro's custom shader directory.
    * @param {string[]} filePaths
    */
   function importShaderFiles (filePaths = []) {
@@ -226,7 +226,7 @@ export function createShaderManager (rootDir, { bundledAnime4kDir = '' } = {}) {
         return { presetId: preset.id, modeLabel: spec.modeLabel, sharpen: 0, files, missingAnime4K: false }
       }
       // Graceful fallback if bundled shaders are unavailable in a stripped environment.
-      const fallback = ensureBuiltinShader('shiru-anime-fast.glsl')
+      const fallback = ensureBuiltinShader('shiro-anime-fast.glsl')
       return {
         presetId: preset.id,
         modeLabel: 'Light Sharpen',

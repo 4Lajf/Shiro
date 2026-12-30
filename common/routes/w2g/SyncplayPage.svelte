@@ -68,9 +68,9 @@
     authenticateSyncplayController,
     setSyncplayPlaylist,
     setSyncplayPlaylistIndex,
-    pickLocalVideoInShiru,
-    openDroppedVideoInShiru,
-    playEpisodeInShiru
+    pickLocalVideoInShiro,
+    openDroppedVideoInShiro,
+    playEpisodeInShiro
   } from '@/modules/syncplay/session.js'
   import {
     collectLocalEpisodes,
@@ -180,7 +180,7 @@
     ($seedingTorrents || []).some((x) => x.infoHash === $loadedTorrent.infoHash && (x.done === true || Number(x.progress) >= 1))
   )
   $: torrentName = $loadedTorrent?.name || $loadedTorrent?.files?.[0]?.name || ''
-  $: hasPlayableInShiru = !!(ownFile || hasOpenLocalFile || (Array.isArray($playerFiles) && $playerFiles.length > 0))
+  $: hasPlayableInShiro = !!(ownFile || hasOpenLocalFile || (Array.isArray($playerFiles) && $playerFiles.length > 0))
   $: activeShowLabel = $nowPlaying?.title
     ? ($nowPlaying.episode != null ? `${$nowPlaying.title} · Ep ${$nowPlaying.episode}` : $nowPlaying.title)
     : ''
@@ -517,7 +517,7 @@
     if (openingVideo) return
     openingVideo = true
     try {
-      const res = await openDroppedVideoInShiru(videos[0], { navigate: true })
+      const res = await openDroppedVideoInShiro(videos[0], { navigate: true })
       if (!res?.ok) {
         toast.error(res?.error || 'Could not open dropped video file')
         return
@@ -570,7 +570,7 @@
     if (openingVideo) return
     openingVideo = true
     try {
-      const res = await pickLocalVideoInShiru({ navigate: true })
+      const res = await pickLocalVideoInShiro({ navigate: true })
       if (!res?.ok && !res?.cancelled) {
         toast.error(res?.error || 'Could not open that video file')
       }
@@ -583,7 +583,7 @@
     if (!candidate || openingVideo) return
     openingVideo = true
     try {
-      const res = await playEpisodeInShiru(candidate, { navigate: true })
+      const res = await playEpisodeInShiro(candidate, { navigate: true })
       if (!res?.ok) {
         toast.error(res?.error || 'Could not open episode')
         return
@@ -1289,7 +1289,7 @@
                   </div>
                 {/if}
 
-                {#if ownFile || hasPlayableInShiru}
+                {#if ownFile || hasPlayableInShiro}
                   <div class='now-playing-info'>
                     {#if activeShowLabel}
                       <div class='episode-show text-truncate' use:cutText>{activeShowLabel}</div>

@@ -3,7 +3,7 @@
  * managed rooms, shared playlists, continuous position tracking, OSD feed, and local playback).
  */
 import { writable } from 'simple-store-svelte'
-import { SYNCPLAY } from '@/modules/bridgeShiru.js'
+import { SYNCPLAY } from '@/modules/bridgeShiro.js'
 import { COMMON, TORRENT } from '@/modules/bridge.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { page, files as navFiles, registerPlayerKeepAlive } from '@/modules/navigation.js'
@@ -459,7 +459,7 @@ registerLeave('syncplay', async () => {
  * @param {string} filePath
  * @param {{ navigate?: boolean, media?: any, episode?: number | null, noPicker?: boolean }} [opts]
  */
-export async function openLocalVideoInShiru (filePath, { navigate = true, media = null, episode = null, noPicker = false } = {}) {
+export async function openLocalVideoInShiro (filePath, { navigate = true, media = null, episode = null, noPicker = false } = {}) {
   if (!filePath) return { ok: false, error: 'No video file selected' }
   try {
     await TORRENT.whenPortReady?.(5000)
@@ -498,12 +498,12 @@ export async function openLocalVideoInShiru (filePath, { navigate = true, media 
  * Open the native OS video picker and play the selected video inside Shiro's built-in player.
  * @param {{ navigate?: boolean, defaultPath?: string }} [opts]
  */
-export async function pickLocalVideoInShiru ({ navigate = true, defaultPath } = {}) {
+export async function pickLocalVideoInShiro ({ navigate = true, defaultPath } = {}) {
   const picked = await COMMON.pickVideoFile('Choose a video file for Syncplay', defaultPath)
   if (!picked || picked.cancelled || !picked.path) {
     return { ok: false, cancelled: true, error: picked?.error || '' }
   }
-  return openLocalVideoInShiru(picked.path, { navigate })
+  return openLocalVideoInShiro(picked.path, { navigate })
 }
 
 /**
@@ -511,7 +511,7 @@ export async function pickLocalVideoInShiru ({ navigate = true, defaultPath } = 
  * @param {File} file
  * @param {{ navigate?: boolean }} [opts]
  */
-export async function openDroppedVideoInShiru (file, { navigate = true } = {}) {
+export async function openDroppedVideoInShiro (file, { navigate = true } = {}) {
   if (!file) return { ok: false, error: 'No video file dropped' }
   try {
     await TORRENT.whenPortReady?.(5000)
@@ -537,10 +537,10 @@ export async function openDroppedVideoInShiru (file, { navigate = true } = {}) {
  * @param {{ source: 'disk' | 'torrent', path?: string, infoHash?: string, fileHash?: string, media?: any, episode?: number | null }} candidate
  * @param {{ navigate?: boolean, noPicker?: boolean }} [opts]
  */
-export async function playEpisodeInShiru (candidate, { navigate = true, noPicker = false } = {}) {
+export async function playEpisodeInShiro (candidate, { navigate = true, noPicker = false } = {}) {
   if (!candidate) return { ok: false, error: 'No episode selected' }
   if (candidate.source === 'disk' && candidate.path) {
-    return openLocalVideoInShiru(candidate.path, {
+    return openLocalVideoInShiro(candidate.path, {
       navigate,
       media: candidate.media || null,
       episode: candidate.episode ?? null,

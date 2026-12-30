@@ -43,7 +43,7 @@ const { default: TorrentClient } = await import('../client/core/webtorrent.js')
     { path: 'Show/evil.scr/:', length: 500 },
     { path: 'Show/aux.ass', length: 500 }
   ]
-  const store = new UnsafeFileGuardStore(16 * 1024, { files, path: path.join(tmpdir(), 'shiru-unsafe-name-test-never-written'), name: 'Show' })
+  const store = new UnsafeFileGuardStore(16 * 1024, { files, path: path.join(tmpdir(), 'shiro-unsafe-name-test-never-written'), name: 'Show' })
   assert.deepEqual(store.refusedFileIndexes, [1, 2, 4, 5, 6, 7], 'the hidden programs and the device name are refused')
   const written = store.files.map(file => path.basename(file.path))
   assert.deepEqual(written, ['Show - 01.mkv', 'What! - 01.ass'], 'only the video and the subtitle would be written, under their written names')
@@ -51,7 +51,7 @@ const { default: TorrentClient } = await import('../client/core/webtorrent.js')
 }
 
 // --- Local swarm -----------------------------------------------------------------------------------------------------------
-const root = await mkdtemp(path.join(tmpdir(), 'shiru-unsafe-file-test-'))
+const root = await mkdtemp(path.join(tmpdir(), 'shiro-unsafe-file-test-'))
 const localOnly = { dht: false, tracker: false, lsd: false, utp: false, natUpnp: false, natPmp: false }
 const seeder = new WebTorrent(localOnly)
 // Each running client with its own way to shut down (the worker's `destroy` takes no callback).
@@ -71,7 +71,7 @@ process.on('exit', () => {
 const timeout = setTimeout(() => rejectFailure(new Error('Unsafe file swarm test exceeded 3 minutes')), 180_000)
 
 // Dangerous bytes carry a marker no kept file contains, so a stray write anywhere on disk shows up as the marker.
-const MARKER = Buffer.from('SHIRU-DANGER-0xE')
+const MARKER = Buffer.from('SHIRO-DANGER-0xE')
 const danger = length => Buffer.alloc(length).fill(MARKER)
 const PIECE = 16 * 1024
 const layout = {
@@ -280,6 +280,6 @@ try {
   await Promise.all([...clients.values()].map(destroy => destroy()))
   // Only the exact directory returned by mkdtemp; never a computed broad parent.
   assert.equal(path.dirname(root), path.resolve(tmpdir()))
-  assert.ok(path.basename(root).startsWith('shiru-unsafe-file-test-'))
+  assert.ok(path.basename(root).startsWith('shiro-unsafe-file-test-'))
   await rm(root, { recursive: true, force: true })
 }

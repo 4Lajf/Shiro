@@ -26,7 +26,7 @@ const sanitizeExternalIndexUrl = sanitizeUpstreamIndexUrl
 const writePrettyJson = (file, data) => writeJsonAtomic(file, data, { pretty: true })
 
 /**
- * Attach Shiru's embedded local index server to the Electron App lifecycle and expose
+ * Attach Shiro's embedded local index server to the Electron App lifecycle and expose
  * main-window-only IPC handlers.
  *
  * @param {import('../app.js').default} appCtx

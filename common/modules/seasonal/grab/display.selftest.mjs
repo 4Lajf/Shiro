@@ -1,6 +1,6 @@
 // The display helpers kept when the finder moved to the index server: the release facts answer as the old variety.js did, plus the AutoGrab
 // preferences the app still reads itself (grabPrefs.js), its work items (workQueue.js `workTarget`) and the release line.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/display.selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/display.selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 import { bytesPerEpisode, sizeBand, sizeMeasuresOneFile, SIZE_BAND_NAMES } from './releaseFacts.js'

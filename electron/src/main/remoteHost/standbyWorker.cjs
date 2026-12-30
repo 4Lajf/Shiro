@@ -1,16 +1,16 @@
 'use strict'
 /**
- * Lightweight zero-Chromium standby helper for Shiru PC Remote Host.
+ * Lightweight zero-Chromium standby helper for Shiro PC Remote Host.
  *
- * Launched via `ELECTRON_RUN_AS_NODE=1 <Shiru.exe> remote-standby.cjs <remoteHostDir> [--watch-pid=<pid>]`.
+ * Launched via `ELECTRON_RUN_AS_NODE=1 <Shiro.exe> remote-standby.cjs <remoteHostDir> [--watch-pid=<pid>]`.
  *
  * Lifecycle:
- * - While Shiru is running: stays idle in watch mode (0% CPU, no open port) watching Shiru's PID.
- * - When Shiru exits: binds the configured Remote Host port (default 8789) and answers:
+ * - While Shiro is running: stays idle in watch mode (0% CPU, no open port) watching Shiro's PID.
+ * - When Shiro exits: binds the configured Remote Host port (default 8789) and answers:
  *     - `GET  /remote/v1/info`              (unauthenticated) -> `{ appState: "standby", capabilities: { wakeApp: true } }`
  *     - `GET  /remote/v1/status`            (Bearer auth)     -> `{ appState: "standby", capabilities: { wakeApp: true } }`
- *     - `POST /remote/v1/wake-app`          (Bearer auth)     -> releases port, spawns Shiru minimized to tray, watches PID
- *     - `POST /remote/v1/_internal/yield`   (loopback + auth) -> immediately releases port for manually-opened Shiru & watches PID
+ *     - `POST /remote/v1/wake-app`          (Bearer auth)     -> releases port, spawns Shiro minimized to tray, watches PID
+ *     - `POST /remote/v1/_internal/yield`   (loopback + auth) -> immediately releases port for manually-opened Shiro & watches PID
  *     - `POST /remote/v1/_internal/shutdown`(loopback + auth) -> closes port and exits cleanly
  */
 const http = require('node:http')
@@ -267,7 +267,7 @@ function createStandbyController (opts) {
       try {
         await startListening()
       } catch {
-        // Port may still be releasing or held by another Shiru instance; retry calmly.
+        // Port may still be releasing or held by another Shiro instance; retry calmly.
         watchTimer = setTimeout(poll, REBIND_RETRY_MS)
       }
     }
@@ -309,7 +309,7 @@ function createStandbyController (opts) {
       sendJson(res, 200, {
         ok: true,
         protocol: PROTOCOL_VERSION,
-        serverKind: 'shiru-pc',
+        serverKind: 'shiro-pc',
         serverName: st.serverName,
         appState: 'standby',
         capabilities: standbyCapabilities()
@@ -329,7 +329,7 @@ function createStandbyController (opts) {
       sendJson(res, 200, {
         ok: true,
         protocol: PROTOCOL_VERSION,
-        serverKind: 'shiru-pc',
+        serverKind: 'shiro-pc',
         serverName: st.serverName,
         appState: 'standby',
         capabilities: standbyCapabilities(),
@@ -338,7 +338,7 @@ function createStandbyController (opts) {
       return
     }
 
-    // 3. Internal loopback yield (Shiru opening manually takes over port 8789)
+    // 3. Internal loopback yield (Shiro opening manually takes over port 8789)
     if (req.method === 'POST' && pathname === '/remote/v1/_internal/yield') {
       if (!isLoopbackAddr(remoteAddr)) {
         sendJson(res, 403, { ok: false, error: 'Loopback only' })
@@ -368,7 +368,7 @@ function createStandbyController (opts) {
       return
     }
 
-    // 5. Authenticated remote wake-app: release port & launch Shiru minimized into tray
+    // 5. Authenticated remote wake-app: release port & launch Shiro minimized into tray
     if (req.method === 'POST' && pathname === '/remote/v1/wake-app') {
       if (!st.enabled) {
         sendJson(res, 503, { ok: false, error: 'Standby wake is disabled on PC' })
@@ -384,7 +384,7 @@ function createStandbyController (opts) {
       res.on('finish', () => {
         stopListening().then(() => {
           const spawnedPid = spawnAppFn(st.meta)
-          // Give Shiru a few seconds to start and claim the port before polling for exit.
+          // Give Shiro a few seconds to start and claim the port before polling for exit.
           enterWatchMode(spawnedPid || 0, 4_000)
         }).catch(() => {
           enterWatchMode(0, REBIND_RETRY_MS)
@@ -447,7 +447,7 @@ function createStandbyController (opts) {
       return await startListening()
     } catch (err) {
       if (err && err.code === 'EADDRINUSE') {
-        // Port is already held (likely by running Shiru or another standby helper).
+        // Port is already held (likely by running Shiro or another standby helper).
         // Check if another standby helper is already serving; if so exit cleanly so only 1 helper exists.
         const st = loadState()
         try {

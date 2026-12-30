@@ -1,4 +1,4 @@
-// node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/bulk-remove-selftest.mjs
+// node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/bulk-remove-selftest.mjs
 // Verifies batched bulk removal paths: ledger.declineGrabs (single disk write), libraryFs.deleteFiles (concurrent),
 // torrentFiles.removeTorrentFiles (concurrent), and torrentEpisodes forgetMany (single store write).
 import assert from 'node:assert/strict'
@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { register } from 'node:module'
 
-const dir = mkdtempSync(join(tmpdir(), 'shiru-bulk-remove-'))
+const dir = mkdtempSync(join(tmpdir(), 'shiro-bulk-remove-'))
 process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true }) } catch {} })
 globalThis.__bulkLedgerDir = join(dir, 'userData')
 

@@ -9,7 +9,7 @@
  *  4. Profile & signed-out `localList` sync (`syncRemoteProfile`)
  *  5. Live Cast command & Playback Handoff over `/remote/v1/handoff` & `/remote/v1/cast`
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/remote-client-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/remote-client-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -86,7 +86,7 @@ async function freePort () {
   })
 }
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-remote-client-test-'))
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-remote-client-test-'))
 const videoPath = path.join(tmp, '[SubsPlease] Frieren - 01 (1080p).mkv')
 fs.writeFileSync(videoPath, Buffer.from('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'))
 
@@ -100,7 +100,7 @@ const mockIndexServer = http.createServer((req, res) => {
   const u = new URL(req.url || '/', 'http://127.0.0.1')
   if (req.method === 'GET' && u.pathname === '/health.json') {
     res.writeHead(200, { 'content-type': 'application/json' })
-    return res.end(JSON.stringify({ ok: true, mode: 'shiru-embedded' }))
+    return res.end(JSON.stringify({ ok: true, mode: 'shiro-embedded' }))
   }
   if (req.method === 'GET' && u.pathname === '/anime/anilist/154587/1.json') {
     res.writeHead(200, { 'content-type': 'application/json', 'x-local-stale': '0', 'x-local-source': 'seed' })

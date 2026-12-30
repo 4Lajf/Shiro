@@ -3,7 +3,7 @@
  * numbers). DownloadRow.svelte's `trackerSeeders` is read out of the component and run here; the row's Seeders cell is checked
  * to use it and nothing else of the row.
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/seeders-dash-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/seeders-dash-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

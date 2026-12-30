@@ -151,7 +151,7 @@ func TestLiveTurnAllocationAndRelayUDP(t *testing.T) {
 		t.Fatalf("expected 1 active allocation, got %d", running.ActiveAlloc.Load())
 	}
 
-	payload := []byte("shiru-direct-video-chunk-0123456789")
+	payload := []byte("shiro-direct-video-chunk-0123456789")
 	if _, err := relayConn.WriteTo(payload, echoConn.LocalAddr()); err != nil {
 		t.Fatalf("relayConn.WriteTo failed: %v", err)
 	}

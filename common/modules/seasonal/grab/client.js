@@ -2,7 +2,7 @@ import { writable } from 'simple-store-svelte'
 import { cache } from '@/modules/cache.js'
 import { status as networkStatus } from '@/modules/networking.js'
 import { COMMON } from '@/modules/bridge.js'
-import { SEASONAL } from '@/modules/bridgeShiru.js'
+import { SEASONAL } from '@/modules/bridgeShiro.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { getSeasonalSettings, seasonalSettings } from '../settings.js'
 import { buildGrabWorkQueue } from './workQueue.js'
@@ -29,12 +29,12 @@ import { lostHashes } from './besideRace.js'
 import { rowStands } from './rowAge.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import { defaults as appDefaults } from '@/modules/util.js'
-import { followShiruSource, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
+import { followShiroSource, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
 import { servedPreflight } from './servedPreflight.js'
 import { usenetDownloadReady, nzbBlockedReason } from './usenetReady.js'
 import { nzbJobState, failedPostsOf, withFailedPost, postOf, handedOverJobs } from './nzbJobRetry.js'
 import { notThisPostsFor } from './notThisPost.js'
-import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
+import { shiroSourceEnabled } from '@/modules/extensions/shiroSource.js'
 import { startWaitingForRelease, onWaitedChange, catchUpWaiting, passedOver } from './waitingForRelease.js'
 import { backlogPause, isBacklogPaused, minAutoEpisode, checkAndPauseBacklog, resumeBacklogLatestOnly } from './backlogGuard.js'
 import { createByItself, lastEpisodeOfJustFinished } from './byItself.js'
@@ -325,7 +325,7 @@ async function processTargetBody (target, settings, opts, stats) {
 
   // When the custom release index source is off, allow an enabled installed `list(query)` extension to drive AutoGrab
   // using Shiro's local `chooseExtensionListDownload` ranker; otherwise record that a release source is needed.
-  if (!shiruSourceEnabled()) {
+  if (!shiroSourceEnabled()) {
     if (typeof document !== 'undefined') {
       try {
         const [{ getExtensionListResults }, { chooseExtensionListDownload }] = await Promise.all([
@@ -405,7 +405,7 @@ async function processTargetBody (target, settings, opts, stats) {
         debug('Extension list AutoGrab failed:', error)
       }
     }
-    return recordNeedsShiruSource(target, stats)
+    return recordNeedsShiroSource(target, stats)
   }
 
   if (stats.searched >= MAX_SEARCHES_PER_SWEEP) return
@@ -652,14 +652,14 @@ async function recordIndexUnavailable (target, stats, detail) {
  * on picks as usual. Nothing else runs: no request, no search.
  * @param {any} target @param {any} stats
  */
-async function recordNeedsShiruSource (target, stats) {
+async function recordNeedsShiroSource (target, stats) {
   if (target.beside) return
   stats.skipped++
   await SEASONAL.upsertGrab({
     anilistId: target.anilistId,
     episode: target.nextEpisode,
     status: 'skipped',
-    reason: 'needs_shiru_source',
+    reason: 'needs_shiro_source',
     displayTitle: target.displayTitle,
     cover: target.cover,
     ...airedAtField(target),
@@ -1229,7 +1229,7 @@ export function startGrabClient () {
 function connectReleaseIndexEventStream () {
   let watchModule = null
   appSettings.subscribe((s) => {
-    const connected = followShiruSource({ enabled: shiruSourceEnabled(s), url: s?.releaseIndexUrl ?? RELEASE_INDEX_DEFAULT_URL, wake: wakeForReleaseIndexEvent, removed: stopRemovedRelease })
+    const connected = followShiroSource({ enabled: shiroSourceEnabled(s), url: s?.releaseIndexUrl ?? RELEASE_INDEX_DEFAULT_URL, wake: wakeForReleaseIndexEvent, removed: stopRemovedRelease })
     if (connected) {
       // A release its site removed while the app was closed: asked about at start and once a day (removedReleaseWatch.js).
       import('./removedReleaseWatch.js').then((mod) => {

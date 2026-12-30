@@ -593,7 +593,7 @@
             <button data-focus-tier='none'
               type='button'
               class='hero-logo-hit not-reactive'
-              data-shiru-tip-place='top'
+              data-shiro-tip-place='top'
               aria-label={`Switch ${anilistClient.title(currentStatic)} logo to ${nextLogoLang === 'ja' ? 'Japanese' : 'English'}`}
               use:hoverTip={logoTooltip}
               use:click={toggleLogoLang}
@@ -616,7 +616,7 @@
             {#key logoUrl}
               <img
                 class='hero-logo cursor-default'
-                data-shiru-tip-place='top'
+                data-shiro-tip-place='top'
                 style='height: {logoHeightRem}rem;'
                 src={displayLogoSrc}
                 alt={anilistClient.title(currentStatic)}
@@ -637,7 +637,7 @@
           class='hero-title-fallback text-white'
           title={anilistClient.title(currentStatic)}
           data-tip-overflow
-          data-shiru-tip-place='top'
+          data-shiro-tip-place='top'
         >
           {anilistClient.title(currentStatic)}
         </h1>

@@ -1,5 +1,5 @@
 /**
- * The public halves of the keys Shiru's updates are signed with (owner 2026-11-12: "can you do like hashing checking etc
+ * The public halves of the keys Shiro's updates are signed with (owner 2026-11-12: "can you do like hashing checking etc
  * instead of certificate"). One text per key: what `node scripts/update-key.mjs new <folder>` prints. The private halves
  * are the owner's and are in no repository.
  *

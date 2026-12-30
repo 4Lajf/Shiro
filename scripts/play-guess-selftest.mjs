@@ -3,7 +3,7 @@
 // the app's storage and download lists stood in for): once the files are identified, a guess they refute is dropped and the
 // download no longer answers for that episode; a guess they do not refute stays.
 // The rule itself: common/modules/anime/playGuess.js, cases in scripts/nothing-final-small-selftest.mjs.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/play-guess-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/play-guess-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 

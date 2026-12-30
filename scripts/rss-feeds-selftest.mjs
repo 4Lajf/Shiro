@@ -1,7 +1,7 @@
 // The user's own RSS feeds are the home feed again (owner 2026-11-05: "Yes, bring RSS back"): a settings load keeps the saved
 // feeds, their notification statuses and the saved Home layout, and the server's extra row ("New on Shiro", releaseFeed.js)
 // shows only while the Shiro source is on and its feed holds an episode.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/rss-feeds-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/rss-feeds-selftest.mjs
 import assert from 'node:assert/strict'
 import { loadSettings } from './settings-load.testkit.mjs'
 
@@ -42,7 +42,7 @@ try {
     store.add(eventLead({ anilistId: 1, episode: 3, release: { btih: 'a'.repeat(40), name: '[G] Show - 03', nyaa: 5, uploaded: '2026-11-05T10:00:00Z' } }))
     const leads = store.recent()
     const on = { releaseIndexUrl: 'http://127.0.0.1:8787', extensionsNew: {} }
-    const off = { releaseIndexUrl: 'http://127.0.0.1:8787', extensionsNew: { shiru: { enabled: false } } }
+    const off = { releaseIndexUrl: 'http://127.0.0.1:8787', extensionsNew: { shiro: { enabled: false } } }
     assert.equal(releaseFeedShown(on, leads), true, 'source on, an episode in the feed: shown')
     assert.equal(releaseFeedShown(off, leads), false, 'Shiro source off: hidden, whatever the feed holds')
     assert.equal(releaseFeedShown(on, []), false, 'an empty feed: hidden (no empty header)')

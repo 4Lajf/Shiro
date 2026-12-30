@@ -63,7 +63,7 @@ assert.equal(realm.Object.hasOwn({}, 'toString'), false)
 assert.equal(vm.runInContext('[10, 20, 30].at(-1)', ctx), 30)
 assert.equal(vm.runInContext('[10, 20, 30].at(0)', ctx), 10)
 assert.equal(vm.runInContext('[10, 20, 30].at(5)', ctx), undefined)
-assert.equal(vm.runInContext('"shiru".at(-1)', ctx), 'u')
+assert.equal(vm.runInContext('"shiro".at(-1)', ctx), 'o')
 assert.equal(vm.runInContext('(new Uint8Array([4, 8, 15])).at(-1)', ctx), 15)
 
 // 3. findLast / findLastIndex

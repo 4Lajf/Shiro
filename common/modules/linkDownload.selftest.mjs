@@ -189,7 +189,7 @@ await ok('the main process marks a link from outside (opened by the system, a se
   assert.deepEqual(take(), [{ magnet: MAGNET, outside: true }], 'a shiro://torrent/ link the system opened')
   electron.appEvents.get('open-url')({ preventDefault () {} }, 'shiro://torrent/https://evil.example/x.torrent')
   assert.deepEqual(take(), [{ magnet: 'https://evil.example/x.torrent', outside: true }], 'whatever it names is marked, so the app refuses it')
-  electron.appEvents.get('second-instance')({}, ['shiru.exe', MAGNET])
+  electron.appEvents.get('second-instance')({}, ['shiro.exe', MAGNET])
   assert.deepEqual(take(), [{ magnet: MAGNET, outside: true }], 'a second start with the link')
   // The app's own request (the viewer pasted a magnet): not marked, added as before.
   electron.ipc.get('common:handleProtocol')({ sender: window.webContents, senderFrame: { parent: null } }, MAGNET)
@@ -211,7 +211,7 @@ await ok('the main process marks a link from outside (opened by the system, a se
     assert.ok(!JSON.stringify(shown).includes(link), `${kind} is not in what the system is given`)
     assert.equal(shown.button[1].activation, 'shiro://anime/4242', 'other buttons as they were')
     // The system opens the button's address (Windows starts the app a second time with it).
-    electron.appEvents.get('second-instance')({}, ['shiru.exe', shown.button[0].activation])
+    electron.appEvents.get('second-instance')({}, ['shiro.exe', shown.button[0].activation])
     assert.deepEqual(take(), [{ magnet: link }], `${kind}: added as the app's own, with no question and no refusal`)
     // A pass works once: the same address again opens the show's page and adds nothing.
     other.length = 0
@@ -234,7 +234,7 @@ await ok('the main process marks a link from outside (opened by the system, a se
   // file on this computer, the read failed without a word, and nothing was shown. It is a link: marked as from outside, so the
   // app refuses it and says so.
   for (const link of ['https://example.com/file.torrent', 'http://192.168.1.1/x.TORRENT', 'C:\\Users\\me\\secret.torrent', 'file:///C:/x.torrent']) {
-    electron.appEvents.get('second-instance')({}, ['shiru.exe', `shiro://torrent/${link}`])
+    electron.appEvents.get('second-instance')({}, ['shiro.exe', `shiro://torrent/${link}`])
     await new Promise((resolve) => setTimeout(resolve, 20))
     assert.deepEqual(take(), [{ magnet: link, outside: true }], link)
     const { show, shown } = display()
@@ -245,11 +245,11 @@ await ok('the main process marks a link from outside (opened by the system, a se
     isLocalTorrentFile('file:///C:/x.torrent'), isLocalTorrentFile('C:\\Users\\me\\Show - 01.torrent'), isLocalTorrentFile('/home/me/show.TORRENT'), isLocalTorrentFile('show.torrent'), isLocalTorrentFile('show.mkv'), isLocalTorrentFile(null)],
   [false, false, false, false, true, true, true, false, false])
   // A real .torrent file the viewer opens (a double click starts the app with its path): read and added as before.
-  const folder = mkdtempSync(join(tmpdir(), 'shiru-link-selftest-'))
+  const folder = mkdtempSync(join(tmpdir(), 'shiro-link-selftest-'))
   try {
     const file = join(folder, 'Show - 01.torrent')
     writeFileSync(file, Buffer.from('d4:infod6:lengthi1e4:name1:xee'))
-    electron.appEvents.get('second-instance')({}, ['shiru.exe', file])
+    electron.appEvents.get('second-instance')({}, ['shiro.exe', file])
     await new Promise((resolve) => setTimeout(resolve, 100))
     const opened = take()
     assert.equal(opened.length, 1)
@@ -264,7 +264,7 @@ await ok('the main process marks a link from outside (opened by the system, a se
   const ready = ownLinks.mark({ id: 4242, button: [{ text: 'Watch Now', activation: `shiro://torrent/${TORRENT_URL}`, hash: HASH.toUpperCase() }] })
   assert.deepEqual(Object.keys(ready.button[0]).sort(), ['activation', 'text'], 'the system is given the pass alone')
   assert.ok(!JSON.stringify(ready).toLowerCase().includes(HASH))
-  electron.appEvents.get('second-instance')({}, ['shiru.exe', ready.button[0].activation])
+  electron.appEvents.get('second-instance')({}, ['shiro.exe', ready.button[0].activation])
   assert.deepEqual(take(), [{ magnet: TORRENT_URL, own: HASH }])
 })
 

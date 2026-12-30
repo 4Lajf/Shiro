@@ -327,12 +327,12 @@ export async function detectServerProtocol (rawUrl, { requestFn = defaultRequest
     const r = await requestFn(`${base}/remote/v1/info`, { method: 'GET', timeoutMs })
     if (r.ok && r.text) {
       const json = JSON.parse(r.text)
-      if (json && (json.protocolVersion || json.serverKind === 'shiru-pc' || json.serverKind === 'anime-release-index')) {
-        const mode = json.serverKind === 'shiru-pc' ? 'pc' : 'custom'
+      if (json && (json.protocolVersion || json.serverKind === 'shiro-pc' || json.serverKind === 'anime-release-index')) {
+        const mode = json.serverKind === 'shiro-pc' ? 'pc' : 'custom'
         return {
           ok: true,
           mode,
-          serverKind: json.serverKind || (mode === 'pc' ? 'shiru-pc' : 'anime-release-index'),
+          serverKind: json.serverKind || (mode === 'pc' ? 'shiro-pc' : 'anime-release-index'),
           serverName: String(json.serverName || (mode === 'pc' ? 'Shiro PC' : 'Shiro Server')),
           detail: mode === 'pc' ? 'Shiro PC companion server' : 'Shiro remote server'
         }

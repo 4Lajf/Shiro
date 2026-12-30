@@ -2,7 +2,7 @@
  * Home rows keep their stored stale answers immediately when AniList refuses (HTTP 429 / 5xx / empty data),
  * instead of stalling for 3x61s Bottleneck retries or dropping cards to 0 (item 11.29).
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/home-stale-cache-429-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/home-stale-cache-429-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { register } from 'node:module'

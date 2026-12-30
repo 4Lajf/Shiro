@@ -4,33 +4,33 @@
  * they want"). Turning one on while the other side is on is refused with a conflict; the handler never asks an installed extension
  * while the built-in source is on (handler.js), whatever their saved switches say.
  */
-import { SHIRU_SOURCE_KEY, shiruSourceEnabled } from './shiruSource.js'
+import { SHIRO_SOURCE_KEY, shiroSourceEnabled } from './shiroSource.js'
 
 /** The installed extensions switched on, by key. @param {any} settings the app settings (`extensionsNew`) */
 export function enabledInstalledExtensions (settings) {
-  return Object.entries(settings?.extensionsNew || {}).filter(([key, value]) => key !== SHIRU_SOURCE_KEY && value?.enabled === true).map(([key]) => key)
+  return Object.entries(settings?.extensionsNew || {}).filter(([key, value]) => key !== SHIRO_SOURCE_KEY && value?.enabled === true).map(([key]) => key)
 }
 
 /**
  * Whether a source may be switched on now, and what stands in its way: the built-in source while any installed extension is on,
  * an installed extension while the built-in source is on.
  * @param {string} key @param {any} settings
- * @returns {{ ok: true } | { ok: false, blockedBy: 'shiru' | 'extensions', message: string }}
+ * @returns {{ ok: true } | { ok: false, blockedBy: 'shiro' | 'extensions', message: string }}
  */
 export function canEnableSource (key, settings) {
-  if (key === SHIRU_SOURCE_KEY) {
+  if (key === SHIRO_SOURCE_KEY) {
     return enabledInstalledExtensions(settings).length
       ? { ok: false, blockedBy: 'extensions', message: 'Turn off your other extensions first: Shiro\'s own search doesn\'t run beside them.' }
       : { ok: true }
   }
-  return shiruSourceEnabled(settings)
-    ? { ok: false, blockedBy: 'shiru', message: 'Turn off Shiro\'s own search first: other extensions don\'t run beside it.' }
+  return shiroSourceEnabled(settings)
+    ? { ok: false, blockedBy: 'shiro', message: 'Turn off Shiro\'s own search first: other extensions don\'t run beside it.' }
     : { ok: true }
 }
 
 /** Whether installed extensions may be asked at all: only while the built-in source is off. @param {any} [settings] */
 export function installedExtensionsMayRun (settings) {
-  return !shiruSourceEnabled(settings)
+  return !shiroSourceEnabled(settings)
 }
 
 /**
@@ -39,5 +39,5 @@ export function installedExtensionsMayRun (settings) {
  * at every start). The built-in source's own key is not an installed extension. @param {string} key @param {any} [settings]
  */
 export function mayLoadExtension (key, settings) {
-  return key === SHIRU_SOURCE_KEY || installedExtensionsMayRun(settings)
+  return key === SHIRO_SOURCE_KEY || installedExtensionsMayRun(settings)
 }

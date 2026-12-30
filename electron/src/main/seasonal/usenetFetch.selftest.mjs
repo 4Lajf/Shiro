@@ -1,6 +1,6 @@
 /**
  * Usenet download guards.
- *   node --import ./scripts/shiru-node-hooks.mjs electron/src/main/seasonal/usenetFetch.selftest.mjs
+ *   node --import ./scripts/shiro-node-hooks.mjs electron/src/main/seasonal/usenetFetch.selftest.mjs
  *
  * The alias hook is required: this module pulls the shared torrent-safety guard through
  * `@/`, which is the whole point — the NZB path and the torrent path must refuse exactly
@@ -87,7 +87,7 @@ assert.equal(unsafeFirst.reason, 'unsafe_file', 'refused before any connection, 
  * Real downloads against a local fake server (nntpFake.testkit.mjs; nothing leaves the machine). Every case runs in its own empty
  * folder, and a failed case must leave that folder empty: no finished file and no `.part`.
  */
-const base = mkdtempSync(join(tmpdir(), 'shiru-usenet-selftest-'))
+const base = mkdtempSync(join(tmpdir(), 'shiro-usenet-selftest-'))
 let caseNo = 0
 const folder = () => { const dir = join(base, `case${++caseNo}`); mkdirSync(dir); return dir }
 const release = makePost()

@@ -2,7 +2,7 @@
 // that file and sends the engine no episode number. Read off the names, episode 7 of a show released five to a file (Saiki K.,
 // Onipan!) is the file named 07, which holds episodes 31 to 35; the proven file is the one named 02.
 // Which file is known: scripts/joined-files-selftest.mjs (the app's real store of proofs). Here: what add() does with the answer.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/play-proven-file-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/play-proven-file-selftest.mjs
 import assert from 'node:assert/strict'
 import { torrent, settle, setSettings, watchdog } from './stage-stand.mjs'
 

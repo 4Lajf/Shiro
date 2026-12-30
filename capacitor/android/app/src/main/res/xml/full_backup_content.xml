@@ -2,5 +2,5 @@
 <full-backup-content>
     <exclude domain="root" path="app_webview" />
     <exclude domain="sharedpref" path="." />
-    <exclude domain="file" path="ShiruOffline" />
+    <exclude domain="file" path="ShiroOffline" />
 </full-backup-content>

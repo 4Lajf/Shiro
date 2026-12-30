@@ -65,7 +65,7 @@ export function hasExtensionFromSource (extensionSources, sourceUrl) {
  * @param {{
  *   isLoggedIn?: boolean,
  *   extensionSources?: Record<string, any> | null,
- *   shiruSourceActive?: boolean,
+ *   shiroSourceActive?: boolean,
  *   firstLaunchOpen?: boolean,
  *   dismissedThisSession?: boolean,
  *   offline?: boolean,
@@ -76,14 +76,14 @@ export function hasExtensionFromSource (extensionSources, sourceUrl) {
 export function shouldPromptDefaultExtension ({
   isLoggedIn = false,
   extensionSources = null,
-  shiruSourceActive = false,
+  shiroSourceActive = false,
   firstLaunchOpen = false,
   dismissedThisSession = false,
   offline = false,
   sourceUrl = ANIME_INDEX_EXTENSION_REPO
 } = {}) {
   if (!isLoggedIn) return false
-  if (shiruSourceActive) return false
+  if (shiroSourceActive) return false
   if (firstLaunchOpen) return false
   if (dismissedThisSession) return false
   if (offline) return false
@@ -98,10 +98,10 @@ export function shouldPromptDefaultExtension ({
  *   (no repository URL, no extension name, no "Open Extensions" button, no "Settings -> Extensions" pointer).
  * - Logged in: explains that no media source extension is active and enables direct actions.
  *
- * @param {{ isLoggedIn?: boolean, hasDefaultInstalled?: boolean, shiruSourceActive?: boolean }} [input]
+ * @param {{ isLoggedIn?: boolean, hasDefaultInstalled?: boolean, shiroSourceActive?: boolean }} [input]
  * @returns {{ lines: string[], showActions: boolean, offerDefaultInstall: boolean }}
  */
-export function noExtensionSearchState ({ isLoggedIn = false, hasDefaultInstalled = false, shiruSourceActive = false } = {}) {
+export function noExtensionSearchState ({ isLoggedIn = false, hasDefaultInstalled = false, shiroSourceActive = false } = {}) {
   if (!isLoggedIn) {
     return {
       lines: [
@@ -118,7 +118,7 @@ export function noExtensionSearchState ({ isLoggedIn = false, hasDefaultInstalle
       'Enable an extension to search for episodes, or play files from your local library or media server.'
     ],
     showActions: true,
-    offerDefaultInstall: !hasDefaultInstalled && !shiruSourceActive
+    offerDefaultInstall: !hasDefaultInstalled && !shiroSourceActive
   }
 }
 

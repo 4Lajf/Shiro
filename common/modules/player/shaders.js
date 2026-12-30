@@ -11,7 +11,7 @@ export const ANIME4K_RELEASE = Object.freeze({
 
 // Built-in lightweight zero-download mpv GLSL hook (works identically on OpenGL, gpu-next, PC, Android, and TV).
 export const BUILTIN_GLSL_SHADERS = Object.freeze({
-  'shiru-anime-fast.glsl': `//!HOOK LUMA
+  'shiro-anime-fast.glsl': `//!HOOK LUMA
 //!BIND HOOKED
 //!DESC Shiro Light Sharpen v2
 vec4 hook() {
@@ -26,7 +26,7 @@ vec4 hook() {
   return vec4(clamp(c + edge * strength, 0.0, 1.0), 0.0, 0.0, 1.0);
 }
 `,
-  'shiru-anime-hq.glsl': `//!HOOK LUMA
+  'shiro-anime-hq.glsl': `//!HOOK LUMA
 //!BIND HOOKED
 //!DESC Shiro Light Sharpen Plus v2
 vec4 hook() {
@@ -208,7 +208,7 @@ export const SHADER_PRESETS = Object.freeze([
     summary: 'Gentle edge crispness with minimal GPU usage.',
     bestFor: 'Safe on phones, Android TVs, and laptops.',
     sharpen: 0,
-    builtinFiles: ['shiru-anime-fast.glsl'],
+    builtinFiles: ['shiro-anime-fast.glsl'],
     anime4kFiles: []
   },
   {

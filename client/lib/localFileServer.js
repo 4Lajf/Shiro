@@ -431,7 +431,7 @@ export async function findSiblingSubtitles (videoPath) {
 }
 
 /**
- * Loopback-only HTTP Range server for playing one authorized local video file at a time inside Shiru.
+ * Loopback-only HTTP Range server for playing one authorized local video file at a time inside Shiro.
  */
 export class LocalFileServer {
   /** @type {import('node:http').Server | null} */

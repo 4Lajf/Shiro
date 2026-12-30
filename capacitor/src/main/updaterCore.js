@@ -93,7 +93,7 @@ export function selectLatestGithubRelease (releases = [], { channel = 'stable', 
 
 export const UPDATE_REFUSED = 'This update could not be checked and was not installed.'
 export const NOTE_LIMIT = 4096
-const NOTE_HEAD = 'shiru-update 1'
+const NOTE_HEAD = 'shiro-update 1'
 const RELEASES = 'https://github.com/4Lajf/Shiro/releases/download'
 
 export function noteLines ({ version, file, size, sha512 }) {
@@ -126,7 +126,7 @@ export function parseUpdateNote (text) {
   if (typeof text !== 'string' || !text) return null
   const encoded = new TextEncoder().encode(text)
   if (encoded.byteLength > NOTE_LIMIT) return null
-  const m = /^shiru-update 1\nversion ([0-9A-Za-z.+-]{1,100})\nfile ([^\x00-\x1f\x7f/\\]{1,300})\nsize (0|[1-9][0-9]{0,15})\nsha512 ([0-9a-f]{128})\n---\n([A-Za-z0-9+/]{86}==)\n?$/.exec(text)
+  const m = /^shiro-update 1\nversion ([0-9A-Za-z.+-]{1,100})\nfile ([^\x00-\x1f\x7f/\\]{1,300})\nsize (0|[1-9][0-9]{0,15})\nsha512 ([0-9a-f]{128})\n---\n([A-Za-z0-9+/]{86}==)\n?$/.exec(text)
   if (!m) return null
   const [, version, file, size, sha512, sigB64] = m
   if (file.includes('/') || file.includes('\\') || file === '.' || file === '..') return null

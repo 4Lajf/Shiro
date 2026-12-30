@@ -9,7 +9,7 @@
 // - Not for good (owner 2026-11-11: "doing anything as final is scary"): a given-up episode gets its tries again a day later, or at
 //   once when the server says there is something new for it; a download held back while an episode is watched is not stuck; and a
 //   download that arrives clears the count.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/stuck-download-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/stuck-download-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 

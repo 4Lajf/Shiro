@@ -26,7 +26,7 @@ export default class Updater {
    * Creates an updater instance and sets up listeners.
    * @param {import('electron').BrowserWindow} window Main application window
    * @param {() => import('electron').BrowserWindow} torrentWindow Function returning torrent window
-   * @param {ReturnType<typeof makeUpdateGate>} [gate] Shiru's own check of a downloaded update (updateCheck.js)
+   * @param {ReturnType<typeof makeUpdateGate>} [gate] Shiro's own check of a downloaded update (updateCheck.js)
    */
   constructor (window, torrentWindow, gate = makeUpdateGate()) {
     this.gate = gate
@@ -126,7 +126,7 @@ export default class Updater {
   }
 
   /**
-   * Whether Shiru's own check let the update through (updateCheck.js; always yes while the app holds no key). On a no the
+   * Whether Shiro's own check let the update through (updateCheck.js; always yes while the app holds no key). On a no the
    * check has already deleted the file: nothing is ready any more, and the viewer is told once.
    * @param {Promise<{ ok: boolean }>} answer
    * @returns {Promise<boolean>}

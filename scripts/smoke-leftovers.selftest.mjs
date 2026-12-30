@@ -22,7 +22,7 @@ if (process.argv[2] === 'idle') {
   await sleep(500)
   process.exit(0)
 } else {
-  const marker = `shiru-leftover-test-${process.pid}-${Date.now()}`
+  const marker = `shiro-leftover-test-${process.pid}-${Date.now()}`
   const parent = spawn(process.execPath, [self, 'parent', marker], { stdio: ['ignore', 'pipe', 'inherit'] })
   let out = ''
   parent.stdout.on('data', (d) => { out += d })

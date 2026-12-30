@@ -20,7 +20,7 @@
     getExtensionSetupSpec,
     normalizeLocalIndexPort
   } from '@/modules/extensions/extensionSetup.js'
-  import { isShiruCompanionMode, remoteServerConfigured } from '@/modules/remoteServer/protocol.js'
+  import { isShiroCompanionMode, remoteServerConfigured } from '@/modules/remoteServer/protocol.js'
   import { remoteServerLabel } from '@/modules/remoteServer/client.js'
   import {
     extensionSetupRequest,
@@ -49,7 +49,7 @@
   $: extension = req?.extension || null
   $: spec = getExtensionSetupSpec(extension)
   $: hasLocalIndex = !!spec?.localIndex && !!LOCAL_INDEX.supported
-  $: pairedPcAvailable = Boolean(hasLocalIndex && remoteServerConfigured($settings.remoteServer) && isShiruCompanionMode($settings.remoteServer?.mode))
+  $: pairedPcAvailable = Boolean(hasLocalIndex && remoteServerConfigured($settings.remoteServer) && isShiroCompanionMode($settings.remoteServer?.mode))
   $: pairedPcLabel = $remoteServerLabel || $settings.remoteServer?.serverName || 'Shiro PC'
   $: visiblePrimaryFields = (spec?.fields || []).filter((f) => {
     if (!f || HIDDEN_TECH_KEYS.has(f.key)) return false
@@ -105,7 +105,7 @@
     }
     fieldValues = nextFields
     const rs = settings.value.remoteServer || {}
-    useRemoteIndex = Boolean(setupSpec.localIndex && LOCAL_INDEX.supported && remoteServerConfigured(rs) && isShiruCompanionMode(rs.mode) && rs.useRemoteIndex === true)
+    useRemoteIndex = Boolean(setupSpec.localIndex && LOCAL_INDEX.supported && remoteServerConfigured(rs) && isShiroCompanionMode(rs.mode) && rs.useRemoteIndex === true)
 
     if (setupSpec.localIndex && LOCAL_INDEX.supported) {
       exposeMode = cachedCfg.exposeMode || 'local'

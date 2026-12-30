@@ -8,8 +8,8 @@ import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { makeLibraryWatch, MOST_WATCHED } from './libraryWatch.js'
 
-const A = path.resolve(os.tmpdir(), 'shiru-watch-a')
-const B = path.resolve(os.tmpdir(), 'shiru-watch-b')
+const A = path.resolve(os.tmpdir(), 'shiro-watch-a')
+const B = path.resolve(os.tmpdir(), 'shiro-watch-b')
 /**
  * The system, as the app uses it: node:fs `watch(folder, options, listener)` returning something with close and on, and
  * `stat(file)` answering with a size or failing for a file that is not there. `sizes` is what is on the disk.
@@ -173,13 +173,13 @@ async function toldOf (said, count) {
 {
   const s = system()
   const w = makeLibraryWatch({ onChange: () => {}, watch: s.watch, stat: s.stat })
-  assert.equal(w.set(Array.from({ length: MOST_WATCHED + 9 }, (_, i) => path.resolve(os.tmpdir(), 'shiru-watch-many-' + i))).length, MOST_WATCHED)
+  assert.equal(w.set(Array.from({ length: MOST_WATCHED + 9 }, (_, i) => path.resolve(os.tmpdir(), 'shiro-watch-many-' + i))).length, MOST_WATCHED)
   w.close()
 }
 // Once with the system's real watch and real files: a video saved into a real folder is told of when its writing ended; a
 // text file is not.
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-library-watch-'))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-library-watch-'))
   let said = 0
   const w = makeLibraryWatch({ onChange: () => said++, settleMs: 150, apartMs: 0 })
   try {

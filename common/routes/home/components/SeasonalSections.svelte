@@ -9,7 +9,7 @@
   import { settings } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
-  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
+  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiro.js'
   import Spinner from '@/components/Spinner.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
   import Helper from '@/modules/providers/helper.js'
@@ -91,7 +91,7 @@
   const signedIn = Helper.hasList()
 
   // The sign-in line can be put away for good; signing in stays in More, the Library and Settings.
-  const DISMISS_SIGN_IN_KEY = 'shiru:dismissHomeSignIn'
+  const DISMISS_SIGN_IN_KEY = 'shiro:dismissHomeSignIn'
   let signInDismissed = (() => {
     try { return localStorage.getItem(DISMISS_SIGN_IN_KEY) === '1' } catch { return false }
   })()

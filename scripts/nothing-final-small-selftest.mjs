@@ -5,7 +5,7 @@
 // Other rows of the same group are checked where their code already had a test: a queued record with no release
 // (scripts/away-download-selftest.mjs), the Mirrors button (scripts/mirrors-lookup-selftest.mjs), a drop lifted by a request
 // by hand (common/modules/torrentSelection.selftest.mjs).
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/nothing-final-small-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/nothing-final-small-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 import { storableAnswer, aniListNoAnswer, agedAnswers, agedNo, seenStamp, loadFailed, atMostEvery, nextUntold, unreadStoreGuard } from '../common/modules/notFinal.js'

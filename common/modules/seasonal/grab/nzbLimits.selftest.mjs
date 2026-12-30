@@ -1,7 +1,7 @@
 /**
  * An NZB is checked before the app reads it (nzbLimits.js; security audit 2026-11-11, second pass, row 27): what a posting program
  * writes passes, and a text made to keep the reader busy is refused in one pass, with no part of it read.
- *   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/nzbLimits.selftest.mjs
+ *   node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/nzbLimits.selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { nzbProblem, MAX_NZB_CHARS, MAX_NZB_FILES, MAX_NZB_SEGMENTS } from './nzbLimits.js'

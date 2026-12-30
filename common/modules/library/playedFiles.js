@@ -8,14 +8,14 @@
  *
  * Only the server's own statement on exactly one proven file is kept; a row with no proof, or several files, keeps nothing (as
  * before). Nothing here changes what is fetched, played or kept on disk. Kept in this install's storage
- * (`shiru.library.playedFiles`), newest 300.
+ * (`shiro.library.playedFiles`), newest 300.
  *
  * Selftest: scripts/played-file-in-library-selftest.mjs.
  */
 import { servedFileIndexHints } from '../torrentDelivery.js'
 import { provenSpan } from '../anime/joinedFile.js'
 
-const KEY = 'shiru.library.playedFiles'
+const KEY = 'shiro.library.playedFiles'
 const KEEP = 300
 
 /**

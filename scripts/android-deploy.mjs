@@ -75,7 +75,7 @@ function run (cmd, args, cwd = root, extraEnv = {}) {
 }
 
 if (has('--gen-keystore')) {
-  const ksPath = path.join(androidDir, 'shiru-release.keystore')
+  const ksPath = path.join(androidDir, 'shiro-release.keystore')
   const propsPath = path.join(androidDir, 'keystore.properties')
   if (fs.existsSync(ksPath)) {
     console.log(`Keystore already exists at ${ksPath}`)
@@ -86,14 +86,14 @@ if (has('--gen-keystore')) {
       '-keystore', ksPath,
       '-storepass', pass,
       '-keypass', pass,
-      '-alias', 'shiru',
+      '-alias', 'shiro',
       '-keyalg', 'RSA',
       '-keysize', '2048',
       '-validity', '10000',
       '-dname', 'CN=Shiro, OU=Personal, O=Shiro, L=Local, ST=Local, C=US'
     ], androidDir)
     const escapedPath = ksPath.replace(/\\/g, '\\\\').replace(/:/g, '\\:')
-    fs.writeFileSync(propsPath, `storeFile=${escapedPath}\nstorePassword=${pass}\nkeyAlias=shiru\nkeyPassword=${pass}\n`, 'utf8')
+    fs.writeFileSync(propsPath, `storeFile=${escapedPath}\nstorePassword=${pass}\nkeyAlias=shiro\nkeyPassword=${pass}\n`, 'utf8')
     console.log(`Generated release keystore and wrote gitignored ${propsPath}`)
   }
   if (!has('--debug') && !has('--release') && !has('--install')) process.exit(0)
@@ -158,7 +158,7 @@ if (has('--debug') || isRelease) {
   }
   run(process.execPath, [path.join(root, 'scripts/android-node-bundle-check.mjs')]) // an app that ends at its start is not worth an APK
   const gradleArgs = [isRelease ? 'assembleRelease' : 'assembleDebug', '--no-daemon']
-  if (!isRelease && targetDebugAbi) gradleArgs.push(`-PshiruAbi=${targetDebugAbi}`)
+  if (!isRelease && targetDebugAbi) gradleArgs.push(`-PshiroAbi=${targetDebugAbi}`)
   run(gradleBin, gradleArgs, androidDir, capEnv)
 }
 

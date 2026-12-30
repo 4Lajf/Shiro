@@ -6,7 +6,7 @@
 //     the next pick, and its file leaves the Library's list and is not listed as that episode by a later scan;
 //   - another episode's download, and the download's own stored record, are untouched;
 //   - taking the mark off puts everything back.
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/wrong-episode-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/wrong-episode-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 

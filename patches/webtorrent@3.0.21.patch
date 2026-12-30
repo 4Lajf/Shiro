@@ -6,7 +6,7 @@ index 5f04bca..2f43c73 100644
      }
  
      this._onUTPError = (err) => {
-+      // Shiru: when torrentPort is 0, TCP's ephemeral port may be blocked on UDP (e.g. Windows excluded ranges);
++      // Shiro: when torrentPort is 0, TCP's ephemeral port may be blocked on UDP (e.g. Windows excluded ranges);
 +      // retry uTP once on ephemeral port 0, else fall back to TCP without emitting a fatal client error (11.31).
 +      if (!this._client.listening && (err?.code === 'EACCES' || err?.code === 'EADDRINUSE')) {
 +        if (this._client.torrentPort === 0 && !this._utpBindRetried && this.utpServer) {
@@ -88,7 +88,7 @@ index 771a87fa5004f5ff82e9b5c3d9d8b0d70e110dbf..8aee94b5b184071778460d5989f3aeec
        port: this.client.torrentPort,
        userAgent: this.client.userAgent,
 -      lsd: this.client.lsd
-+      // Shiru: a private torrent is not announced on the local network either (as with the DHT above).
++      // Shiro: a private torrent is not announced on the local network either (as with the DHT above).
 +      lsd: !this.private && this.client.lsd
      })
  
@@ -106,7 +106,7 @@ index 771a87fa5004f5ff82e9b5c3d9d8b0d70e110dbf..8aee94b5b184071778460d5989f3aeec
      this._numPending += 1
      const donePending = once(() => { this._numPending -= 1 })
  
-+    // Shiru: a uTP try that never connects is followed by TCP at once (see the close handler below).
++    // Shiro: a uTP try that never connects is followed by TCP at once (see the close handler below).
 +    let utpNeverConnected = this.client.utp && peer.type === Peer.TYPE_UTP_OUTGOING
      conn.once('connect', () => {
        donePending()
@@ -118,7 +118,7 @@ index 771a87fa5004f5ff82e9b5c3d9d8b0d70e110dbf..8aee94b5b184071778460d5989f3aeec
      conn.on('close', () => {
        if (this.destroyed) return
  
-+      // Shiru: upstream tried uTP four times (5 s each, with waits of 1, 5 and 15 s) before TCP: 43 s to reach a peer
++      // Shiro: upstream tried uTP four times (5 s each, with waits of 1, 5 and 15 s) before TCP: 43 s to reach a peer
 +      // that only accepts TCP, and an address announced again between two tries started over with uTP. TCP now follows
 +      // the first uTP try that never connected, with the same count of tries.
 +      if (utpNeverConnected) {

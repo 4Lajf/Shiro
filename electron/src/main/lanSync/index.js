@@ -5,7 +5,7 @@ import { createLanSyncService } from './service.js'
 /**
  * Attach automatic LAN Library Sync to Electron's main process.
  * Broadcasts & receives library data (offline list, notes, episode progress in episodes & minutes/seconds)
- * across all Shiru devices on the same local network with zero manual pairing.
+ * across all Shiro devices on the same local network with zero manual pairing.
  *
  * @param {import('../app.js').default} appCtx
  */

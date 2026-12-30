@@ -31,7 +31,7 @@
  *      Simple/Advanced settings (`settingsView.js`), and windowed `FirstLaunchSetupModal`.
  *
  * Run:
- *   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/app-e2e-selftest.mjs
+ *   node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/app-e2e-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -396,7 +396,7 @@ await test('2. Live multi-peer LAN Library Sync over loopback UDP/HTTP: localLis
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        magic: 'SHIRU-LANSYNC-V1',
+        magic: 'SHIRO-LANSYNC-V1',
         deviceId: 'e2e-pc-a',
         deviceName: 'E2E PC',
         deviceKind: 'desktop',
@@ -422,7 +422,7 @@ await test('2. Live multi-peer LAN Library Sync over loopback UDP/HTTP: localLis
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        magic: 'SHIRU-LANSYNC-V1',
+        magic: 'SHIRO-LANSYNC-V1',
         deviceId: 'e2e-pc-a',
         revision: 2,
         snapshot: {
@@ -439,7 +439,7 @@ await test('2. Live multi-peer LAN Library Sync over loopback UDP/HTTP: localLis
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        magic: 'SHIRU-LANSYNC-V1',
+        magic: 'SHIRO-LANSYNC-V1',
         deviceId: 'e2e-pc-a',
         revision: 3,
         snapshot: dirty
@@ -510,10 +510,10 @@ await test('2. Live multi-peer LAN Library Sync over loopback UDP/HTTP: localLis
 // 3. LIVE REMOTE COMPANION SERVER + SSE TV CAST + TV->PC DOWNLOAD OFFLOAD + LOOPBACK NAS ADAPTERS
 // =====================================================================================================================
 await test('3a. Live Remote Host: 6-digit PIN pair, opaque IDs, 206 Range MKV + .ass, 202 TV->PC offload, live SSE TV Remote Cast', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-e2e-remote-'))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-e2e-remote-'))
   const videoPath = path.join(tmp, '[SubsPlease] Frieren - 01 (720p).mkv')
   const subPath = path.join(tmp, '[SubsPlease] Frieren - 01 (720p).en.ass')
-  const videoBytes = Buffer.from('SHIRU-E2E-MKV-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ')
+  const videoBytes = Buffer.from('SHIRO-E2E-MKV-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ')
   const subText = '[Script Info]\nTitle: English E2E\n'
   fs.writeFileSync(videoPath, videoBytes)
   fs.writeFileSync(subPath, subText)
@@ -558,7 +558,7 @@ await test('3a. Live Remote Host: 6-digit PIN pair, opaque IDs, 206 Range MKV + 
     })
     assert.equal(pairRes.status, 200)
     const { token } = await pairRes.json()
-    assert.ok(token.startsWith('shiru-'))
+    assert.ok(token.startsWith('shiro-'))
     assert.equal((await fetch(`${base}/remote/v1/pair`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -944,7 +944,7 @@ await test('5c. Current UI fixes: DeleteFilesDialog clean copy, WatchPlanModal T
 await test('6. All sibling-thread current regressions: TV MpvPlayer.kt (Bugs #6-#12), Full-Screen TV Remote, Mobile ReleaseSearch, Library CTA, Popover, Bar Stats, Short W2G Notice', () => {
   // TV & Cross-Device Test Coverage: MpvPlayer.kt Bugs #6, #8, #9, #10, #11, #12
   const mpvKt = readRepo('capacitor/android/app/src/main/java/watch/shiro/plugin/MpvPlayer.kt')
-  assert.match(mpvKt, /HandlerThread\("ShiruMpvCmd"\)/, 'All libmpv JNI calls serialize on dedicated HandlerThread (Bugs #9/#10)')
+  assert.match(mpvKt, /HandlerThread\("ShiroMpvCmd"\)/, 'All libmpv JNI calls serialize on dedicated HandlerThread (Bugs #9/#10)')
   assert.match(mpvKt, /PixelCopy/, 'Android API 24+ screenshots use off-UI-thread PixelCopy first (Bugs #6/#8)')
   assert.match(mpvKt, /"opensles,audiotrack"/, 'Android TV audio avoids AudioTrack spin-loop via opensles,audiotrack (Bug #11)')
   assert.match(mpvKt, /if \(drawsStraightToScreen\(\)\) return "no"/, '32-bit Android TV defaults to software decode (Bug #12)')

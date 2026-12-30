@@ -1,4 +1,4 @@
-// node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/confirm-dialog-selftest.mjs
+// node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/confirm-dialog-selftest.mjs
 // Verifies that no native Electron/browser `window.confirm` remains in app code and that the custom
 // in-app confirm dialog store (`confirmDialog.js`) queues, opens, resolves, and closes cleanly.
 import assert from 'node:assert/strict'

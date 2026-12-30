@@ -23,7 +23,7 @@ export default class Cache {
    * @param {string} torrentPath - Base path where the cache folder will be created, this SHOULD be where WebTorrent is storing its files!
    */
   constructor(torrentPath) {
-    const targetPath = join(torrentPath, 'shiru-cache')
+    const targetPath = join(torrentPath, 'shiro-cache')
     protectWritePlace(targetPath) // No release writes into it, wherever the release itself is written (writePlaces.js).
     this.cacheFolder = mkdir(targetPath, { recursive: true }).then(() => targetPath)
     /** @type {Map<string, Promise<boolean>>} */

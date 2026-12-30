@@ -108,7 +108,7 @@ export function exportLocalListToMalXml (entries = [], mediaById = {}) {
       `    <my_status>${escapeXml(malStatus)}</my_status>`,
       `    <my_times_watched>${repeat}</my_times_watched>`,
       `    <my_rewatching>${e.status === 'REPEATING' ? 1 : 0}</my_rewatching>`,
-      `    <shiru_anilist_id>${Number(e.mediaId) || 0}</shiru_anilist_id>`,
+      `    <shiro_anilist_id>${Number(e.mediaId) || 0}</shiro_anilist_id>`,
       '    <update_on_import>1</update_on_import>',
       '  </anime>'
     ].join('\n'))
@@ -151,7 +151,7 @@ export function parseMalXmlImport (xmlText) {
   while ((match = rx.exec(src)) !== null) {
     const block = match[1]
     const rawIdMal = Number(readXmlTag(block, 'series_animedb_id'))
-    const rawAniId = Number(readXmlTag(block, 'shiru_anilist_id'))
+    const rawAniId = Number(readXmlTag(block, 'shiro_anilist_id'))
     const idMal = Number.isSafeInteger(rawIdMal) && rawIdMal > 0 ? rawIdMal : null
     const mediaId = Number.isSafeInteger(rawAniId) && rawAniId > 0 ? rawAniId : null
     if (!idMal && !mediaId) continue
@@ -194,7 +194,7 @@ export function exportLocalListToJson (entries = [], mediaById = {}) {
       }
     })
   return JSON.stringify({
-    format: 'shiru-local-list',
+    format: 'shiro-local-list',
     version: 1,
     exportedAt: new Date().toISOString(),
     entries: list

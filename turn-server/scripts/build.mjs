@@ -1,5 +1,5 @@
 /**
- * Cross-compile `shiru-turn` as a single static Linux amd64 binary for Feral Hosting
+ * Cross-compile `shiro-turn` as a single static Linux amd64 binary for Feral Hosting
  * (`CGO_ENABLED=0 GOOS=linux GOARCH=amd64`).
  *
  * Usage:
@@ -15,7 +15,7 @@ const distDir = join(root, 'dist')
 mkdirSync(distDir, { recursive: true })
 
 const goBin = process.env.GO_BIN || 'go'
-const outFile = join(distDir, 'shiru-turn-linux-amd64')
+const outFile = join(distDir, 'shiro-turn-linux-amd64')
 
 console.log('Running Go unit tests...')
 execFileSync(goBin, ['test', '-v', './...'], { cwd: root, stdio: 'inherit' })

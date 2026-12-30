@@ -11,7 +11,7 @@
  * 6. `FinishedShelf` manual-resume pinning and `stoppedByLimit` accuracy (`finishedShelf.js`)
  * 7. `bulkQueue.js` persistence across reloads and cancellation
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/episode-downloader-audit-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/episode-downloader-audit-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -334,7 +334,7 @@ if (typeof globalThis.localStorage === 'undefined') {
 // ---------------------------------------------------------------------------
 {
   const { default: UnsafeFileGuardStore } = await import('../client/lib/unsafeFileStore.js')
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-enospc-'))
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-enospc-'))
   try {
     const fakeTorrent = new EventEmitter()
     let unverified = []

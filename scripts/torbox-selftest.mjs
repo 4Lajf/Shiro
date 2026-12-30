@@ -4,7 +4,7 @@
 // - TorBoxClient.downloadFileToDisk parallel Range & single-stream byte integrity + abort cleanup
 // - Secret scrubbing & Shiro UI/bridge wiring checks
 //
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/torbox-selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/torbox-selftest.mjs
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import http from 'node:http'
@@ -245,7 +245,7 @@ assert.equal(extractInfoHashFromText('magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAA
 
 // 6. downloadFileToDisk: parallel 4-stream Range download & single-stream fallback byte integrity
 {
-  const dir = mkdtempSync(join(tmpdir(), 'shiru-torbox-dl-'))
+  const dir = mkdtempSync(join(tmpdir(), 'shiro-torbox-dl-'))
   try {
     // 18 MB buffer (> 16 MB threshold to trigger parallel 4-stream Range downloader)
     const big = Buffer.alloc(18 * 1024 * 1024)
@@ -286,7 +286,7 @@ assert.equal(extractInfoHashFromText('magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAA
       onProgress: (p) => progressEvents.push(p)
     })
     assert.equal(rangeReqs, 4, 'used 4 parallel Range streams')
-    assert.equal(existsSync(`${outBig}.shiru-tb.part`), false, 'part file atomically renamed')
+    assert.equal(existsSync(`${outBig}.shiro-tb.part`), false, 'part file atomically renamed')
     const writtenBig = readFileSync(outBig)
     assert.equal(writtenBig.length, big.length)
     assert.equal(Buffer.compare(writtenBig, big), 0, 'parallel downloaded file matches byte-for-byte')
@@ -360,7 +360,7 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
 
 // A file that appears while the download runs is kept, and two downloads never write one file.
 {
-  const dir = mkdtempSync(join(tmpdir(), 'shiru-torbox-race-'))
+  const dir = mkdtempSync(join(tmpdir(), 'shiro-torbox-race-'))
   try {
     const destPath = join(dir, 'Ep01.mkv')
     let letGo
@@ -458,7 +458,7 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           }
           answer = serve((n) => (n < 4 ? data : another))
           await assert.rejects(load('swapped', md5), /another file/)
-          assert.deepEqual([existsSync(join(dir, 'swapped')), existsSync(join(dir, 'swapped.shiru-tb.part'))], [false, false])
+          assert.deepEqual([existsSync(join(dir, 'swapped')), existsSync(join(dir, 'swapped.shiro-tb.part'))], [false, false])
           // Its size stands only in the answer to HEAD: that is still known when it has to come a second time.
           for (const [name, whole, listed] of [['told-by-head', data.subarray(0, 50_000), 0], ['told-by-head-large', data, data.length]]) {
             const other = new TorBoxClient({ apiKey: 'tb-secret-key-123456', patience: { retryMs: 5, stallMs: 1500 } })
@@ -475,7 +475,7 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           asked = 0
           answer = serve((n) => (n % 16 < 8 && n % 2 ? another : data)) // of 16 requests 8 are the parts and 8 the looks at them
           await assert.rejects(load('two-servers'), /another file/)
-          assert.deepEqual([existsSync(join(dir, 'two-servers')), existsSync(join(dir, 'two-servers.shiru-tb.part'))], [false, false])
+          assert.deepEqual([existsSync(join(dir, 'two-servers')), existsSync(join(dir, 'two-servers.shiro-tb.part'))], [false, false])
           // In one part, which was cut and goes on in the other file.
           {
             let gets = 0
@@ -529,12 +529,12 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           answer = serve(() => data)
           // Two at once do not take each other's copy away: the second comes when that of the first is there.
           const first = inPlace('wrong-1')
-          const isCopied = () => existsSync(join(dir, 'wrong-1.shiru-tb.again'))
+          const isCopied = () => existsSync(join(dir, 'wrong-1.shiro-tb.again'))
           for (let n = 0; n < 5000 && !isCopied(); n++) await new Promise((resolve) => setImmediate(resolve))
           assert.ok(isCopied())
           await assert.rejects(inPlace('wrong-1'), /writing this file/)
           await first
-          assert.deepEqual([isWholeAt('wrong-1'), readFileSync(join(dir, 'other-in-place')).equals(another), readdirSync(dir).filter((name) => name.includes('.shiru-tb.'))], [true, true, []])
+          assert.deepEqual([isWholeAt('wrong-1'), readFileSync(join(dir, 'other-in-place')).equals(another), readdirSync(dir).filter((name) => name.includes('.shiro-tb.'))], [true, true, []])
           // When none of them is right no more files are loaded twice, until one is right again.
           answer = serve(() => data)
           assert.deepEqual([await times('wrong-2', wrong(2)), await times('wrong-3', wrong(3)), await times('wrong-4', wrong(4)), Number(client.isSumWrong(md5)), await times('right', md5), await times('wrong-5', wrong(5))], [2, 2, 1, 0, 1, 2])
@@ -767,7 +767,7 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           const from = Date.now()
           await assert.rejects(get(name), /another part|404|a page in place/)
           assert.ok(Date.now() - from < 1000, name)
-          assert.equal(existsSync(join(dir, `${name}.shiru-tb.part`)), false)
+          assert.equal(existsSync(join(dir, `${name}.shiro-tb.part`)), false)
           for (let i = 0; i < 50 && atWork; i++) await new Promise((resolve) => setTimeout(resolve, 20))
           assert.equal(atWork, 0, `${name}: the other parts are not left open`)
         }
@@ -787,7 +787,7 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
     {
       const film = Buffer.alloc(50_000, 9)
       writeFileSync(join(dir, 'moved.mkv'), film)
-      linkSync(join(dir, 'moved.mkv'), join(dir, 'again.mkv.shiru-tb.part'))
+      linkSync(join(dir, 'moved.mkv'), join(dir, 'again.mkv.shiro-tb.part'))
       const client = new TorBoxClient({ apiKey: 'tb-secret-key-123456', patience, fetchImpl: async () => new Response('short', { headers: { 'content-length': '5' } }) })
       await client.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath: join(dir, 'again.mkv'), totalSize: 5, streams: 1 })
       assert.ok(readFileSync(join(dir, 'moved.mkv')).equals(film), 'the moved film is as it was')
@@ -814,7 +814,7 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           } })
           const destPath = join(dir, 'full.mkv')
           await assert.rejects(client.downloadFileToDisk({ getUrl: async () => 'https://cdn.example/f', destPath, totalSize: size, streams }), /ENOSPC|disk/)
-          assert.equal(existsSync(destPath) || existsSync(`${destPath}.shiru-tb.part`), false)
+          assert.equal(existsSync(destPath) || existsSync(`${destPath}.shiro-tb.part`), false)
         } finally { handles.write = write }
       }
     }
@@ -840,11 +840,11 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
     letGo()
     assert.match(await first, /already at this place/)
     assert.equal(readFileSync(destPath, 'utf8'), 'the viewer\'s own file')
-    assert.equal(existsSync(`${destPath}.shiru-tb.part`), false)
+    assert.equal(existsSync(`${destPath}.shiro-tb.part`), false)
     rmSync(destPath)
     await get(destPath)
     assert.equal(readFileSync(destPath, 'utf8'), 'from torbox', 'the place is free again afterwards')
-    assert.equal(existsSync(`${destPath}.shiru-tb.part`), false)
+    assert.equal(existsSync(`${destPath}.shiro-tb.part`), false)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -852,15 +852,15 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
 
 // A TorBox release follows the same write rules as a torrent.
 {
-  const dir = mkdtempSync(join(tmpdir(), 'shiru-torbox-places-'))
+  const dir = mkdtempSync(join(tmpdir(), 'shiro-torbox-places-'))
   try {
     const files = [{ path: 'Show/Ep01.mkv' }, { path: 'Show/Ep02.mkv' }, { path: '../outside.mkv' }, { path: 'show/ep01.mkv' }]
     assert.deepEqual((await torboxWritePlaces(files, [0, 1], dir)).map((place) => place.destPath), [join(dir, 'Show', 'Ep01.mkv'), join(dir, 'Show', 'Ep02.mkv')])
     await assert.rejects(() => torboxWritePlaces(files, [], dir))
     await assert.rejects(() => torboxWritePlaces(files, [0, 2], dir), /no safe place/)
     await assert.rejects(() => torboxWritePlaces(files, [0, 3], dir), /taken/, 'two files of one release on one place')
-    mkdirSync(join(dir, 'shiru-cache'))
-    await assert.rejects(() => torboxWritePlaces([{ path: 'shiru-cache/Ep01.mkv' }], [0], dir), /taken/, 'the app\'s own folder is closed to it')
+    mkdirSync(join(dir, 'shiro-cache'))
+    await assert.rejects(() => torboxWritePlaces([{ path: 'shiro-cache/Ep01.mkv' }], [0], dir), /taken/, 'the app\'s own folder is closed to it')
     mkdirSync(join(dir, 'Show'))
     writeFileSync(join(dir, 'Show', 'Ep02.mkv'), 'another release')
     await assert.rejects(() => torboxWritePlaces(files, [0, 1], dir), /taken/, 'a file that is already there is never written over')
@@ -927,7 +927,7 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
   const { default: DiskProof } = await import('../client/lib/diskProof.js')
   const { default: TorrentClient } = await import('../client/core/webtorrent.js')
   const { statSync } = await import('node:fs')
-  const dir = mkdtempSync(join(tmpdir(), 'shiru-torbox-diskproof-'))
+  const dir = mkdtempSync(join(tmpdir(), 'shiro-torbox-diskproof-'))
   try {
     const dlDir = join(dir, 'downloads')
     const dataDir = join(dir, 'data')

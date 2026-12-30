@@ -1,7 +1,7 @@
 import { derived } from 'svelte/store'
 import { settings } from '@/modules/settings.js'
 import { DEFAULT_SEASONAL } from './defaults.js'
-import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
+import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiro.js'
 
 /**
  * The settings as they hold on this system: where no record of automatic downloads is kept (Android, the web page) they read

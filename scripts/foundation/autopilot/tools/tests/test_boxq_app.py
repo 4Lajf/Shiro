@@ -12,7 +12,7 @@ from boxq_fake import Base, SHA, TOOLS_SHA, boxq  # noqa: E402
 
 APP_SHA = '0ca25a241' + '7' * 31
 CMD_A = 'node --experimental-default-type=module scripts/a-selftest.mjs'
-CMD_B = 'node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/b-selftest.mjs'
+CMD_B = 'node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/b-selftest.mjs'
 CMD_WIN = 'node --experimental-default-type=module scripts/windows-paths-selftest.mjs'
 
 

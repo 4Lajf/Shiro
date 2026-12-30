@@ -2,7 +2,7 @@
 // electron/src/main/localIndex/index.js joins them, over six hours of a mocked clock. Each half passed its own test while together the
 // background look for new episodes kept the retry from ever coming.
 //
-// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/extensions/localIndexRetry.selftest.mjs
+// Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module common/modules/extensions/localIndexRetry.selftest.mjs
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -19,13 +19,13 @@ const stubs = {
   '@/modules/extensions/manager.js': source('export const extensionManager = { activeWorkers: { value: {}, subscribe: (fn) => { fn({ ext: 1 }); return () => {} } }, updateExtensionSettings: async () => {} }'),
   '@/modules/networking.js': source('export const status = { subscribe: (fn) => { fn("online"); return () => {} } }'),
   '@/modules/remoteServer/client.js': source('export const remoteHostIndexUrl = { value: "", subscribe: (fn) => { fn(""); return () => {} } }'),
-  '@/modules/remoteServer/protocol.js': source('export const isShiruCompanionMode = () => false; export const remoteServerConfigured = () => false'),
+  '@/modules/remoteServer/protocol.js': source('export const isShiroCompanionMode = () => false; export const remoteServerConfigured = () => false'),
   comlink: source('export const proxy = (fn) => fn')
 }
 register(source(`const stubs = ${JSON.stringify(stubs)}; export async function resolve (name, context, next) { return stubs[name] ? { shortCircuit: true, url: stubs[name] } : next(name, context) }`))
 
 const { createEmbeddedLocalIndexServer } = await import('../../../electron/src/main/localIndex/server.js')
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-index-retry-'))
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-index-retry-'))
 mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: Date.parse('2026-12-24T10:00:00Z') })
 const started = Date.now()
 const tries = []

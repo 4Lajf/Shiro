@@ -7,7 +7,7 @@
  *      and sets 5-minute cooldown so subsequent calls make 0 HTTP requests
  *   4. 429 with Retry-After sets global hold and falls back immediately when a stored copy exists
  *
- * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/anizip-mappings-selftest.mjs
+ * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/anizip-mappings-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import { register } from 'node:module'

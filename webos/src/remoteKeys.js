@@ -1,8 +1,8 @@
 /**
  * LG webOS Magic Remote & IR remote key handler.
  *
- * Maps LG-specific hardware keycodes to Shiru's existing TV navigation & player transport:
- * - 461 (LG Back / XF86Back) -> Shiru `triggerBackButton()` (falls back to `webOSSystem.platformBack()` at root)
+ * Maps LG-specific hardware keycodes to Shiro's existing TV navigation & player transport:
+ * - 461 (LG Back / XF86Back) -> Shiro `triggerBackButton()` (falls back to `webOSSystem.platformBack()` at root)
  * - 415 (Play), 19 (Pause), 413 (Stop), 412 (Rewind), 417 (FastForward) -> standard media/player keys
  * - `cursorStateChange` -> toggles `:root.webos-pointer` when LG Magic Remote cursor appears/disappears
  */
@@ -76,7 +76,7 @@ export function installWebOsRemoteKeys () {
     if (mapped.action === 'synthetic' && mapped.synthetic) {
       // Handle LG hardware transport keys directly on the active HTML5 <video> so they work even when a HUD button has focus.
       if (onPlayer) {
-        const video = document.querySelector('video.shiru-html5-video')
+        const video = document.querySelector('video.shiro-html5-video')
         if (video) {
           if (code === WEBOS_KEYS.PLAY) {
             if (video.paused) video.play().catch(() => {})
