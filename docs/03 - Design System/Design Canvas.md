@@ -2,7 +2,7 @@
 title: "Design Canvas"
 chapter: "03 - Design System"
 status: active
-updated: "2026-12-29"
+updated: "2026-12-30"
 ---
 
 > [[Shiro Wiki]] › **Design System** › Design Canvas
@@ -25,7 +25,7 @@ Automated enforcement: `scripts/design-canvas-selftest.mjs`, `scripts/android-gu
 3. **Sharp editorial media (`--media-radius: 0px`) vs rounded UI controls (`0.4rem`), never pill buttons:** Posters, cover art, episode rows, and thumbnails use `var(--media-radius, 0px)`. Interactive controls, inputs, and selects use `var(--base-border-radius, 0.4rem)` (`0.5rem` in larger modal footers). Reserve `999px` / `50%` strictly for progress tracks, toggle switches, status dots, avatars, drag handles, and circular D-pad keys.
 4. **Plain highlights only (`R12`):** Active/selected/hovered states get a plain lighter fill (`var(--gray-color-light)` or `var(--surface-subtle-hover)`), never coloured bars, underlines, rings, or new glows (leave the original author's 4 glows alone). Never add `:focus` outlines on desktop without `:focus-visible`.
 5. **Theme tokens only & strict Dark/AMOLED isolation — zero hardcoded dark hex/rgb surfaces:** Hardcoding `#12151c` or `rgba(20, 23, 30, ...)` breaks AMOLED true black (`--dark-color` = `0%`). Layer with `--dark-color*` / `--surface-*` tokens. **AMOLED contrast fixes belong strictly inside `:root[data-theme='default-amoled']` in `common/styles/themes.css`** — never change Dark theme's global dropdown/border tokens (`--dm-dropdown-menu-bg-color`, `--tip-border`, `--dm-{card,sidebar,navbar}-border-color`) in `common/styles/tokens.css`.
-6. **No em dashes in user-facing copy (`R12`, enforced by CI):** Never use `—` or `&mdash;` in UI text, headings, labels, tooltips, toasts, dialogs, or exports. Use periods, commas, colons, parentheses, `·`, or hyphens.
+6. **Plain, general copy & zero em dashes (`R12`, enforced by CI):** Keep all UI copy, placeholders, labels, descriptions, tooltips, toasts, dialogs, and exports plain and general — never expose technical/internal terms (protocols like HTTP/HTTPS/P2P, URL routes like `/f/`, tokens) or personal server/domain names (use generic examples like `example.com`). Never use `—` or `&mdash;` in user-facing text (use periods, commas, colons, parentheses, `·`, or hyphens).
 7. **Consistent left-aligned modal & card headers (`R12`):** Match `DialogShell.svelte`, `ConfirmDialog.svelte`, `AnimeNoteModal.svelte`, and `WatchPlanModal.svelte`. Never center a large standalone boxed icon above a centered modal/card heading (if using an icon, keep it `1.7rem`-`1.8rem` inline on the left).
 8. **Poster & artwork overlay badges match the dark frosted language (`R12`):** Badges, chips, and corner buttons over posters/thumbnails (`MediaSourceBadge.svelte`, `.behind-badge`, `.handoff-badge`, `.handoff-dismiss`) use `hsla(var(--dark-color-hsl), 0.84)` + `backdrop-filter: blur(4px)` on Desktop/Phone (solid `var(--dark-color)` with `backdrop-filter: none` on `:root.tv`), `0.45rem` inset, `2.2rem` (`22px` Phone) height, `0.4rem` corners, and white ink (`hsla(var(--white-color-hsl), 0.94)`).
    - Tint only semantic icons, timestamps, and progress bars (`var(--current-color)` watching/remote, `var(--completed-color)` offline, `var(--warning-color)` local/private). Never float loud solid-white sticker pills over poster artwork (reserve solid `var(--white-color)` for primary CTAs outside poster overlays).

@@ -1079,6 +1079,10 @@ You ruled on all 27 on 2026-11-13; each point below ends with the number of your
 
 - **R13 (cut text exclusions):** *"actually dont scroll text on the main screen or on any posters and on schedule page also not and on search page not"* / *"dont scroll in library too"* / *"the shiru is closed message does niot scroll ... like i meant in tose placemes like that the scroll is most usefull"* (2026-12-29). Removed `use:cutText` from Home hero & posters, all poster cards, Schedule show cards, Search posters, and Library show rows / details / episodes, scoping `data-no-cut-text` to those cards/rows so status banners (`RemoteStatusBanner`) and truncated controls still scroll.
 
+### 2026-12-30
+
+- **R12 (plain general copy, no technical or personal server leakage):** *"but like dont expose technical data and other stuff like feral server just make it general / and add the rule to the fleet to not slop the copy with technical/internal terms keep everything general"* (2026-12-30). Never expose technical/internal terms (protocols, URL routes, internal tokens) or personal domains/infrastructure names in user-facing UI copy or placeholders; keep copy plain and general, and enforce the same rule fleet-wide (`C:\.Projekty\.fleet`).
+
 ---
 
 | ← [[Open Work]] | [[Shiro Wiki\|Wiki Index]] | [[Shiro Wiki]] → |
