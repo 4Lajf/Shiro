@@ -11,6 +11,7 @@ const torrentDefaults = {
   scrape: noopAsyncVoid,
   torboxCheckCached: async () => ({}),
   torboxTestKey: async () => ({ ok: false, error: 'TorBox check unavailable' }),
+  relayTest: async () => ({ ok: false, error: 'Download server check unavailable' }),
   stream: noopVoid,
   stage: noopVoid,
   complete: noopVoid,

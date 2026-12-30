@@ -19,7 +19,7 @@ export function withoutSecrets (settings, extraSecretKeys = null) {
 /** What is a matter of this device alone: loading a backup never changes it, so a backup does not carry it around either. */
 export const DEVICE_LOCAL_SETTINGS_KEYS = [
   'playerPath', 'enableExternal', 'torrentPathNew', 'libraryFolders',
-  'screenshotFolder', 'remoteServer', 'doHURL', 'enableDoH', 'customCSS'
+  'screenshotFolder', 'remoteServer', 'relayServer', 'doHURL', 'enableDoH', 'customCSS'
 ]
 
 /** The same settings, but for the addresses of the index on this very device, which are nothing on another. */

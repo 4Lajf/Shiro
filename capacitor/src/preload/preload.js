@@ -227,6 +227,27 @@ window.torrent = {
       send('torbox_test_key', { id, apiKey: String(apiKey || '') })
     })
   },
+  relayTest: ({ url = '', token = '' } = {}) => {
+    return new Promise(resolve => {
+      const id = `relay-test-${Date.now()}-${Math.random().toString(36).slice(2)}`
+      let settled = false
+      const finish = result => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        listeners['relay_test_done'] = (listeners['relay_test_done'] || []).filter(fn => fn !== check)
+        resolve(result || { ok: false, error: 'Timed out waiting for download server' })
+      }
+      const timer = setTimeout(() => finish({ ok: false, error: 'Timed out waiting for download server' }), 20_000)
+      function check (detail) {
+        if (detail?.id !== id) return
+        finish(detail.result)
+      }
+      if (!listeners['relay_test_done']) listeners['relay_test_done'] = []
+      listeners['relay_test_done'].push(check)
+      send('relay_test', { id, url: String(url || ''), token: String(token || '') })
+    })
+  },
   stream: (id, hash, magnet, base64, wanted) => send('torrent', { id, hash, magnet, base64, wanted }),
   // The same message the desktop sends (common/modules/stageMessage.js): which episode it is for, the server's proven files
   // and the proof run were left out here, so the engine chose a pack's files by their names alone.

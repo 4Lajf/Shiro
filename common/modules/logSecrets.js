@@ -200,6 +200,7 @@ export function hideTokens (text) {
 // Most lines of a log hold nothing the rules look for. A look for the words they all need costs a fraction of trying each one.
 const HAS_NAME = /token|user.?name|secret|pass|pw|verifier|pair|cookie|auth|credential|key|pin|x-|index|sources?url|jwt|sig|hmac|otp|sess|sid|basic|bearer|eyJ|def50|cf_|shiro-|wol-|(?:code|ticket)[\\"'`]{0,17}\s*[:=]|websocket|curl|log[- ]?[io]n|sign[- ]?in|has[łl][oae]|kennwort|contrase|senha|парол/i
 const HAS_ADDRESS = /:\\{0,16}\/|%(?:25)*3A|[?&#]|%(?:25)*(?:3F|26|23)|remote/i
+const HAS_RELAY_PATH = /(?:\/|%(?:25)*2F)(?:api(?:\\{0,16}\/|%(?:25)*2F)[fs]|[fd])(?:\\{0,16}\/|%(?:25)*2F)/i
 const HAS_REQUEST = /(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\s+\//
 const NEXT_ENTRIES = /(?<=\n)(?=\[?\d{4}-\d\d-\d\d)/
 
@@ -225,6 +226,7 @@ function hideInEntry (text) {
   }
   if (hasName) for (const { find, put, needed } of RULES) if (!needed || needed.test(text)) out = out.replace(find, /** @type {any} */ (put))
   if (hasAddress) out = hideUrlPathKeys(hideQueryKeys(out.replace(...HEX_RULE), HIDDEN), HIDDEN)
+  else if (HAS_RELAY_PATH.test(out)) out = hideUrlPathKeys(out, HIDDEN)
   return hasAddress || HAS_REQUEST.test(text) || HAS_SERVER_NAME.test(text) ? hideShortKeys(out) : out
 }
 

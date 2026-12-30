@@ -222,7 +222,7 @@ try {
     assert.ok(lastProgressUpdate, 'host onProgressUpdate callback fired')
   })
 
-  await check('syncRemoteProfile syncs shared display/release settings by default and respects syncSettings: false opt-out', async () => {
+  await check('syncRemoteProfile keeps shared settings off by default and syncs them when syncSettings: true is enabled', async () => {
     localList.entry({ id: 154587, status: 'CURRENT', episode: 4, score: 90 })
     settings.value = {
       ...settings.value,
@@ -233,6 +233,16 @@ try {
       presetTheme: 'default-amoled',
       torrentPort: 45123,
       seasonal: { ...(settings.value.seasonal || {}), resolution: '1080', autoGrab: true, downloadPath: 'D:\\LocalOnly', perShow: { '154587': { whenAvailable: [5] } } }
+    }
+    const pushedDefaultOff = await syncRemoteProfile({ push: true })
+    assert.equal(pushedDefaultOff.ok, true)
+    assert.ok(lastProfileUpdate, 'host onProfileUpdate callback fired')
+    assert.equal(lastProfileUpdate.settings?.rssQuality, undefined, 'syncSettings defaults to off and must not push shared settings before opt-in')
+    assert.equal(lastProfileUpdate.localList?.entries?.['154587']?.progress, 4)
+
+    settings.value = {
+      ...settings.value,
+      remoteServer: { ...settings.value.remoteServer, syncSettings: true }
     }
     const pushed = await syncRemoteProfile({ push: true })
     assert.equal(pushed.ok, true)

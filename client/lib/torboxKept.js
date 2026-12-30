@@ -277,7 +277,7 @@ export default class TorboxKept {
     const pathsOf = (files) => files.map((file) => diskPath(file.folder, file.path)).filter(Boolean)
     return [
       ...Object.entries(releases).map(([hash, { name, files }]) => ({ hash, name, paths: pathsOf(files) })),
-      ...unfinished.map(({ hash, folder, path }) => ({ hash, name: basename(path), paths: pathsOf([{ folder, path: path.replace(/(?:\.shiro-tb\.(?:again|part))+$/, '') }]) }))
+      ...unfinished.map(({ hash, folder, path }) => ({ hash, name: basename(path), paths: pathsOf([{ folder, path: path.replace(/(?:\.shiro-(?:tb\.(?:again|part)|relay\.part))+$/, '') }]) }))
     ]
   }
 

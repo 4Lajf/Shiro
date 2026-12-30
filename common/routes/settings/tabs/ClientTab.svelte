@@ -4,9 +4,12 @@
   import { debounce, defaults, fastPrettyBytes } from '@/modules/util.js'
   import { COMMON, REMOTE_HOST, TORRENT } from '@/modules/bridge.js'
   import { toast } from 'svelte-sonner'
-  import { Eraser, Eye, EyeOff, Trash2, Zap } from 'lucide-svelte'
+  import { Eraser, Eye, EyeOff, Server, Trash2, Zap } from 'lucide-svelte'
+  import { DEFAULT_RELAY_SERVER_SETTINGS, isFullRelayInviteLink, parseRelayServerInput, plainRelayError } from '@/modules/relayServerConfig.js'
+  import { requestedSettingsTab } from '@/modules/navigation.js'
   import ConfirmButton from '@/components/inputs/ConfirmButton.svelte'
   import ClampedNumber from '@/components/inputs/ClampedNumber.svelte'
+  import SelectMenu from '@/components/SelectMenu.svelte'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
   import LibraryFoldersSetting from '@/routes/settings/components/LibraryFoldersSetting.svelte'
   import RemoteServerSettings from '@/routes/settings/components/RemoteServerSettings.svelte'
@@ -23,6 +26,136 @@
   let showTorboxKey = false
   let torboxTesting = false
   let torboxStatus = null
+
+  let showRelayToken = false
+  let relayTesting = false
+  let relayStatus = null
+
+  $: if (!settings.relayServer || typeof settings.relayServer !== 'object') {
+    settings.relayServer = { ...DEFAULT_RELAY_SERVER_SETTINGS }
+  }
+
+  function deriveDownloadMethod (s) {
+    const relayOn = Boolean(s?.relayServer?.enabled && (s?.relayServer?.url?.trim() || s?.relayServer?.token?.trim()))
+    const torboxOn = Boolean(s?.torboxEnabled !== false && s?.torboxApiKey?.trim())
+    if (relayOn && torboxOn) return 'both'
+    if (relayOn) return 'relay'
+    if (torboxOn) return 'torbox'
+    return 'direct'
+  }
+
+  let selectedMethod = deriveDownloadMethod(settings)
+  let userPickedMethod = false
+  let syncedSettingsRef = settings
+
+  $: if (settings !== syncedSettingsRef) {
+    syncedSettingsRef = settings
+    userPickedMethod = false
+    selectedMethod = deriveDownloadMethod(settings)
+  } else if (!userPickedMethod) {
+    selectedMethod = deriveDownloadMethod(settings)
+  }
+
+  $: downloadMethodOptions = [
+    { value: 'direct', label: SUPPORTS.isTV ? 'Direct streaming (default)' : 'Direct downloads (default)' },
+    { value: 'relay', label: 'Download server' },
+    { value: 'torbox', label: 'TorBox' },
+    ...(!simple || selectedMethod === 'both' ? [{ value: 'both', label: 'TorBox + Download server' }] : [])
+  ]
+
+  $: downloadMethodDescription = (() => {
+    if (selectedMethod === 'relay') {
+      return SUPPORTS.isTV
+        ? 'Stream new episodes through your personal download server instead of direct connections.'
+        : 'Fetch and stream new episodes through your personal download server instead of regular downloads.'
+    }
+    if (selectedMethod === 'torbox') {
+      return 'Stream cached episodes straight from TorBox CDN and download cached files at full speed. Uncached releases fall back automatically.'
+    }
+    if (selectedMethod === 'both') {
+      return 'Checks TorBox cache first, then your personal download server, then regular downloads if allowed.'
+    }
+    return SUPPORTS.isTV
+      ? 'Stream new episodes directly. Switch to a personal download server or TorBox if you use one.'
+      : 'Fetch and stream new episodes directly. Switch to a personal download server or TorBox if you use one.'
+  })()
+
+  function handleDownloadMethodChange (event) {
+    const next = event?.detail || 'direct'
+    userPickedMethod = true
+    selectedMethod = next
+    if (next === 'direct') {
+      settings.relayServer.enabled = false
+      settings.torboxEnabled = false
+    } else if (next === 'relay') {
+      settings.relayServer.enabled = true
+      settings.torboxEnabled = false
+    } else if (next === 'torbox') {
+      settings.torboxEnabled = true
+      settings.relayServer.enabled = false
+    } else if (next === 'both') {
+      settings.torboxEnabled = true
+      settings.relayServer.enabled = true
+    }
+  }
+
+  function handleRelayPaste (fromField, event) {
+    const pasted = String(event?.clipboardData?.getData?.('text') || '').trim()
+    if (!isFullRelayInviteLink(pasted)) return
+    event.preventDefault()
+    relayStatus = null
+    const parsed = parseRelayServerInput(
+      fromField === 'url' ? pasted : settings.relayServer?.url,
+      fromField === 'token' ? pasted : settings.relayServer?.token,
+      { sourceField: fromField }
+    )
+    if (parsed.url) settings.relayServer.url = parsed.url
+    if (parsed.token) settings.relayServer.token = parsed.token
+  }
+
+  function normalizeRelayFields (sourceField) {
+    const parsed = parseRelayServerInput(settings.relayServer?.url, settings.relayServer?.token, { sourceField })
+    if (parsed.url) settings.relayServer.url = parsed.url
+    if (parsed.token) settings.relayServer.token = parsed.token
+  }
+
+  async function handleTestRelayServer () {
+    normalizeRelayFields()
+    const parsed = parseRelayServerInput(settings.relayServer?.url, settings.relayServer?.token)
+    if (!parsed.url) {
+      relayStatus = { ok: false, text: 'Enter a server address first.' }
+      return
+    }
+    if (!parsed.token) {
+      relayStatus = { ok: false, text: 'Enter a valid pass code or invite link.' }
+      return
+    }
+    if (relayTesting) return
+    relayTesting = true
+    relayStatus = null
+    try {
+      await ensureTorrentEngineStarted()
+      const res = await TORRENT.relayTest({ url: parsed.url, token: parsed.token })
+      if (res?.ok) {
+        const parts = [res.label || 'Connected']
+        if (res.maxJobs > 0) parts.push(`${res.jobsRemaining}/${res.maxJobs} left`)
+        if (res.maxSizeGb > 0) parts.push(`up to ${res.maxSizeGb} GB`)
+        if (res.expiresAt > 0) {
+          const exp = new Date(res.expiresAt * 1000)
+          if (Number.isFinite(exp.getTime())) parts.push(`until ${exp.toLocaleDateString()}`)
+        }
+        relayStatus = { ok: true, text: parts.join(' · ') }
+        toast.success(`Download server connected (${res.label || 'OK'})`)
+      } else {
+        relayStatus = { ok: false, text: plainRelayError(res?.error || 'Could not reach download server.') }
+        toast.error('Download server check failed', { description: relayStatus.text })
+      }
+    } catch (err) {
+      relayStatus = { ok: false, text: plainRelayError(err) }
+    } finally {
+      relayTesting = false
+    }
+  }
 
   async function handleTestTorboxKey () {
     const key = String(settings.torboxApiKey || '').trim()
@@ -195,53 +328,38 @@
   {/if}
 {/if}
 
-<RemoteServerSettings bind:settings {simple} />
-
 {#if !SUPPORTS.isWebOS}
-<h4 class='mb-10 font-weight-bold'>TorBox</h4>
-<SettingCard title='TorBox API key' description='Play cached releases instantly and download at full internet speed via TorBox CDN. Uncached and private releases automatically fall back to normal P2P.'>
-  <div class='torbox-key-col'>
-    <div class='torbox-key-row'>
-      <div class='input-group flex-grow-1 mw-full'>
-        {#if showTorboxKey}
-          <input type='text' class='form-control bg-dark' autocomplete='off' spellcheck='false' placeholder='Paste your TorBox API key' bind:value={settings.torboxApiKey} on:input={() => { torboxStatus = null }} />
-        {:else}
-          <input type='password' class='form-control bg-dark' autocomplete='off' spellcheck='false' placeholder='Paste your TorBox API key' bind:value={settings.torboxApiKey} on:input={() => { torboxStatus = null }} />
-        {/if}
-        <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon' aria-label={showTorboxKey ? 'Hide API key' : 'Show API key'} on:click={() => { showTorboxKey = !showTorboxKey }}>
-          <svelte:component this={showTorboxKey ? EyeOff : Eye} size='1.5rem' />
-        </button>
+<h4 class='mb-10 font-weight-bold'>{SUPPORTS.isTV ? 'Streaming method' : 'Download & streaming method'}</h4>
+<SettingCard
+  title={SUPPORTS.isTV ? 'How new episodes stream' : 'How new episodes download & stream'}
+  description={downloadMethodDescription}
+  showBelow={selectedMethod === 'both' || (!simple && !SUPPORTS.isAndroid && !SUPPORTS.isWebOS)}
+>
+  <SelectMenu
+    variant='control'
+    class='bg-dark mw-full w-300'
+    label={SUPPORTS.isTV ? 'Streaming method' : 'Download and streaming method'}
+    options={downloadMethodOptions}
+    value={selectedMethod}
+    on:change={handleDownloadMethodChange}
+  />
+  <div slot='below' class='method-notes'>
+    {#if selectedMethod === 'both'}
+      <div class='method-note font-size-12 text-muted'>
+        Order: TorBox cached first, then Download server, then regular downloads (if allowed below).
       </div>
-      <button type='button' class='ui-btn ui-btn-primary text-nowrap' disabled={torboxTesting || !settings.torboxApiKey?.trim()} on:click={handleTestTorboxKey}>
-        <Zap size='1.45rem' />
-        <span>{torboxTesting ? 'Testing…' : 'Test key'}</span>
-      </button>
-    </div>
-    {#if torboxStatus}
-      <div class='torbox-status font-size-12' class:ok={torboxStatus.ok} class:err={!torboxStatus.ok}>
-        {torboxStatus.text}
+    {/if}
+    {#if !simple && !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
+      <div class='method-note method-usenet-row font-size-12 text-muted'>
+        <span>Looking for Usenet (NNTP, SABnzbd, or NZBGet)? Configure it in Seasonal → Usenet.</span>
+        <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm flex-shrink-0' on:click={() => requestedSettingsTab.set('Seasonal:advanced')}>
+          <span>Open Usenet</span>
+        </button>
       </div>
     {/if}
   </div>
 </SettingCard>
-{#if settings.torboxApiKey?.trim()}
-  <SettingCard title='Use TorBox for cached releases' description='Stream cached episodes straight from TorBox CDN (raw MKV with subtitles intact) and download cached files at full speed.'>
-    <div class='custom-switch fit-content'>
-      <input type='checkbox' id='torbox-enabled' bind:checked={settings.torboxEnabled} />
-      <label for='torbox-enabled'>{settings.torboxEnabled ? 'On' : 'Off'}</label>
-    </div>
-  </SettingCard>
-  {#if !SUPPORTS.isTV && !simple}
-    <SettingCard title='Usenet fallback (TorBox Pro)' description='When a queued anime download is not cached on TorBox, try fetching it via TorBox Pro Usenet before falling back to P2P.'>
-      <div class='custom-switch fit-content'>
-        <input type='checkbox' id='torbox-use-usenet' bind:checked={settings.torboxUseUsenet} />
-        <label for='torbox-use-usenet'>{settings.torboxUseUsenet ? 'On' : 'Off'}</label>
-      </div>
-    </SettingCard>
-  {/if}
-{/if}
 
-<h4 class='mb-10 font-weight-bold'>Connection</h4>
 {#if SUPPORTS.isAndroid && !SUPPORTS.isTV}
   <SettingCard title='Warn on mobile data' description='Ask before starting a video stream while on a cellular connection.'>
     <div class='custom-switch fit-content'>
@@ -250,7 +368,95 @@
     </div>
   </SettingCard>
 {/if}
-<SettingCard title='Transfer speed limit' description='Highest download and upload speed. 0 is no limit.'>
+
+{#if selectedMethod === 'relay' || selectedMethod === 'both'}
+  <SettingCard title='Download server' description='Enter your server address and access pass, or paste a full invite link into either field.'>
+    <div class='torbox-key-col'>
+      <input
+        type='url'
+        class='form-control bg-dark w-full text-truncate'
+        aria-label='Download server address'
+        autocomplete='off'
+        spellcheck='false'
+        placeholder='https://downloads.example.com'
+        bind:value={settings.relayServer.url}
+        on:input={() => { relayStatus = null }}
+        on:paste={(e) => handleRelayPaste('url', e)}
+        on:blur={() => normalizeRelayFields('url')}
+      />
+      <div class='torbox-key-row'>
+        <div class='input-group flex-grow-1 mw-full'>
+          {#if showRelayToken}
+            <input type='text' class='form-control bg-dark' aria-label='Access pass' autocomplete='off' spellcheck='false' placeholder='Access pass' bind:value={settings.relayServer.token} on:input={() => { relayStatus = null }} on:paste={(e) => handleRelayPaste('token', e)} on:blur={() => normalizeRelayFields('token')} />
+          {:else}
+            <input type='password' class='form-control bg-dark' aria-label='Access pass' autocomplete='off' spellcheck='false' placeholder='Access pass' bind:value={settings.relayServer.token} on:input={() => { relayStatus = null }} on:paste={(e) => handleRelayPaste('token', e)} on:blur={() => normalizeRelayFields('token')} />
+          {/if}
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon' aria-label={showRelayToken ? 'Hide pass' : 'Show pass'} on:click={() => { showRelayToken = !showRelayToken }}>
+            <svelte:component this={showRelayToken ? EyeOff : Eye} size='1.5rem' />
+          </button>
+        </div>
+        <button type='button' class='ui-btn ui-btn-primary text-nowrap' disabled={relayTesting || !settings.relayServer?.url?.trim() || !settings.relayServer?.token?.trim()} on:click={handleTestRelayServer}>
+          <Server size='1.45rem' />
+          <span>{relayTesting ? 'Testing…' : 'Test'}</span>
+        </button>
+      </div>
+      {#if relayStatus}
+        <div class='torbox-status font-size-12' class:ok={relayStatus.ok} class:err={!relayStatus.ok}>
+          {relayStatus.text}
+        </div>
+      {/if}
+    </div>
+  </SettingCard>
+  <SettingCard title='Allow regular downloads on error' description='When off, downloads stay on the server only. Turn on to fall back to regular downloads if the server cannot handle a release or is unreachable.'>
+    <div class='custom-switch fit-content'>
+      <input type='checkbox' id='relay-server-fallback-p2p' bind:checked={settings.relayServer.fallbackP2p} />
+      <label for='relay-server-fallback-p2p'>{settings.relayServer.fallbackP2p ? 'On' : 'Off'}</label>
+    </div>
+  </SettingCard>
+{/if}
+
+{#if selectedMethod === 'torbox' || selectedMethod === 'both'}
+  <SettingCard title='TorBox API key' description='Play cached releases instantly and download at full internet speed via TorBox CDN. Uncached and private releases fall back automatically.'>
+    <div class='torbox-key-col'>
+      <div class='torbox-key-row'>
+        <div class='input-group flex-grow-1 mw-full'>
+          {#if showTorboxKey}
+            <input type='text' class='form-control bg-dark' autocomplete='off' spellcheck='false' placeholder='Paste your TorBox API key' bind:value={settings.torboxApiKey} on:input={() => { torboxStatus = null }} />
+          {:else}
+            <input type='password' class='form-control bg-dark' autocomplete='off' spellcheck='false' placeholder='Paste your TorBox API key' bind:value={settings.torboxApiKey} on:input={() => { torboxStatus = null }} />
+          {/if}
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon' aria-label={showTorboxKey ? 'Hide API key' : 'Show API key'} on:click={() => { showTorboxKey = !showTorboxKey }}>
+            <svelte:component this={showTorboxKey ? EyeOff : Eye} size='1.5rem' />
+          </button>
+        </div>
+        <button type='button' class='ui-btn ui-btn-primary text-nowrap' disabled={torboxTesting || !settings.torboxApiKey?.trim()} on:click={handleTestTorboxKey}>
+          <Zap size='1.45rem' />
+          <span>{torboxTesting ? 'Testing…' : 'Test key'}</span>
+        </button>
+      </div>
+      {#if torboxStatus}
+        <div class='torbox-status font-size-12' class:ok={torboxStatus.ok} class:err={!torboxStatus.ok}>
+          {torboxStatus.text}
+        </div>
+      {/if}
+    </div>
+  </SettingCard>
+  {#if !SUPPORTS.isTV && !simple && settings.torboxApiKey?.trim()}
+    <SettingCard title='TorBox Pro Usenet fallback' description='When a queued anime download is not cached on TorBox, try fetching it via TorBox cloud Usenet before falling back. Separate from local Usenet in Seasonal → Usenet.'>
+      <div class='custom-switch fit-content'>
+        <input type='checkbox' id='torbox-use-usenet' bind:checked={settings.torboxUseUsenet} />
+        <label for='torbox-use-usenet'>{settings.torboxUseUsenet ? 'On' : 'Off'}</label>
+      </div>
+    </SettingCard>
+  {/if}
+{/if}
+{/if}
+
+<RemoteServerSettings bind:settings {simple} />
+
+{#if !SUPPORTS.isWebOS && !simple}
+<h4 class='mb-10 font-weight-bold'>P2P network</h4>
+<SettingCard title='Transfer speed limit' description='Highest download and upload speed for direct downloads. 0 is no limit.'>
   <div class='input-group w-150 mw-full num-field'>
     <ClampedNumber bind:bindTo={settings.torrentSpeed} min={0} max={500} step={1} class='form-control text-right bg-dark'/>
     <div class='input-group-append'>
@@ -258,13 +464,11 @@
     </div>
   </div>
 </SettingCard>
-{#if !simple}
 <SettingCard title='Max connections' description={SUPPORTS.isTV ? "How many other people's computers to connect to per download (capped at 20 on TV to protect memory and Wi-Fi stability)." : "How many other people's computers to connect to per download. More is faster but can overload your router."}>
   <div class='num-field'>
     <ClampedNumber bind:bindTo={settings.maxConns} min={1} max={SUPPORTS.isTV ? 20 : 512} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
   </div>
 </SettingCard>
-{/if}
 <!-- A TV keeps no finished downloads to share (owner rule R528, review of 4 Dec). -->
 {#if !SUPPORTS.isTV}
   <SettingCard title={WORDS.seedingLimit} description='Share at most this many finished downloads. The ones the fewest other people share keep sharing; the rest stop uploading but stay on your disk. 0 is no limit.'>
@@ -273,7 +477,6 @@
     </div>
   </SettingCard>
 {/if}
-{#if !simple}
 <SettingCard title='Transfer port' description='Network port for downloads. 0 picks one by itself.'>
   <div class='num-field'>
     <ClampedNumber bind:bindTo={settings.torrentPort} min={0} max={65535} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
@@ -326,7 +529,6 @@
       <input type='url' class='form-control bg-dark w-300 mw-full text-truncate' bind:value={settings.doHURL} placeholder={defaults.doHURL} />
     </SettingCard>
   {/if}
-{/if}
 {/if}
 {/if}
 
@@ -383,6 +585,15 @@
     width: 100%;
     min-width: 0;
   }
+  .torbox-key-row > .input-group {
+    flex: 1 1 0;
+    width: 0;
+    min-width: 0;
+  }
+  .torbox-key-row > .ui-btn:not(.ui-btn-icon) {
+    width: auto !important;
+    flex-shrink: 0;
+  }
   .torbox-status {
     line-height: 1.3;
   }
@@ -391,6 +602,24 @@
   }
   .torbox-status.err {
     color: var(--danger-ink);
+  }
+  .method-notes {
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+    padding: 0.9rem 1.15rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color);
+  }
+  .method-note {
+    line-height: 1.4;
+  }
+  .method-usenet-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.6rem 1rem;
   }
 </style>
 

@@ -303,7 +303,7 @@
 <LocalListCard />
 
 {#if !simple}
-<SettingCard title='Offline sync' description='Sync list changes made offline once you reconnect.'>
+<SettingCard title='Sync AniList/MAL edits made offline' description='Upload list changes made while offline once your connection returns.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='offline-sync' bind:checked={settings.offlineSync} />
     <label for='offline-sync'>{settings.offlineSync ? 'On' : 'Off'}</label>

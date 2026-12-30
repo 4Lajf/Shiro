@@ -235,6 +235,25 @@ contextBridge.exposeInMainWorld('torrent', {
     listeners['torbox_test_key_done'].push(check)
     send('torbox_test_key', { id, apiKey: String(apiKey || '') })
   }),
+  relayTest: ({ url = '', token = '' } = {}) => new Promise(resolve => {
+    const id = `relay-test-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    let settled = false
+    const finish = result => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      listeners['relay_test_done'] = (listeners['relay_test_done'] || []).filter(fn => fn !== check)
+      resolve(result || { ok: false, error: 'Timed out waiting for download server' })
+    }
+    const timer = setTimeout(() => finish({ ok: false, error: 'Timed out waiting for download server' }), 15_000)
+    function check (detail) {
+      if (detail?.id !== id) return
+      finish(detail.result)
+    }
+    if (!listeners['relay_test_done']) listeners['relay_test_done'] = []
+    listeners['relay_test_done'].push(check)
+    send('relay_test', { id, url: String(url || ''), token: String(token || '') })
+  }),
   stream: (id, hash, magnet, base64, wanted) => send('torrent', { id, hash, magnet, base64, wanted }),
   // What goes to the engine is made in one place for the desktop and Android (common/modules/stageMessage.js).
   stage: (id, hash, path, episodes, opts) => send('stage', stageMessage(id, hash, path, episodes, opts)),

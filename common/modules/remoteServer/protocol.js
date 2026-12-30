@@ -57,7 +57,7 @@ export const DEFAULT_REMOTE_SERVER_SETTINGS = Object.freeze({
   preferRemoteStream: true,
   useRemoteIndex: false,
   syncProfile: true,
-  syncSettings: true
+  syncSettings: false
 })
 
 /**
@@ -151,9 +151,10 @@ export function normalizeRemoteServerConfig (raw) {
     serverKind,
     deviceName,
     preferRemoteStream: src.preferRemoteStream !== false,
+    useRemoteIndex: src.useRemoteIndex === true,
     autoWakeOnOpen: src.autoWakeOnOpen === true,
     syncProfile: src.syncProfile !== false,
-    syncSettings: src.syncSettings !== false,
+    syncSettings: src.syncSettings === true,
     tvWolRelay: src.tvWolRelay === true
   }
 }
@@ -439,6 +440,29 @@ export function indexRemoteEpisodesByMedia (episodes = []) {
 }
 
 /**
+ * Find all matching remote episodes for `(anilistId, episode)`.
+ * Prefers exact episode matches over multi-episode spans, and newest `mtime` on ties.
+ * @param {Array<any>} episodes
+ * @param {number} anilistId
+ * @param {number} episode
+ * @returns {Array<any>}
+ */
+export function findRemoteEpisodes (episodes, anilistId, episode) {
+  const id = Number(anilistId)
+  const ep = Number(episode)
+  if (!Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(ep) || ep < 0) return []
+  const hits = (episodes || []).filter((e) => Number(e?.anilistId) === id && remoteEpisodeMatches(e, ep))
+  if (!hits.length) return []
+  hits.sort((a, b) => {
+    const aExact = Number(a.episode) === ep && !a.span ? 0 : 1
+    const bExact = Number(b.episode) === ep && !b.span ? 0 : 1
+    if (aExact !== bExact) return aExact - bExact
+    return (Number(b.mtime) || 0) - (Number(a.mtime) || 0)
+  })
+  return hits
+}
+
+/**
  * Find the best matching remote episode for `(anilistId, episode)`.
  * Prefers exact episode match over a multi-episode span, and newest `mtime` on ties.
  * @param {Array<any>} episodes
@@ -447,18 +471,7 @@ export function indexRemoteEpisodesByMedia (episodes = []) {
  * @returns {any | null}
  */
 export function findRemoteEpisode (episodes, anilistId, episode) {
-  const id = Number(anilistId)
-  const ep = Number(episode)
-  if (!Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(ep) || ep < 0) return null
-  const hits = (episodes || []).filter((e) => Number(e?.anilistId) === id && remoteEpisodeMatches(e, ep))
-  if (!hits.length) return null
-  hits.sort((a, b) => {
-    const aExact = Number(a.episode) === ep && !a.span ? 0 : 1
-    const bExact = Number(b.episode) === ep && !b.span ? 0 : 1
-    if (aExact !== bExact) return aExact - bExact
-    return (Number(b.mtime) || 0) - (Number(a.mtime) || 0)
-  })
-  return hits[0]
+  return findRemoteEpisodes(episodes, anilistId, episode)[0] || null
 }
 
 /**

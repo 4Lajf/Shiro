@@ -147,6 +147,9 @@
   let hostBusy = false
   let hostPort = 8789
   let hostExpose = 'lan'
+  $: exposeOptions = hostExpose === 'local'
+    ? [{ value: 'local', label: 'This PC only' }, ...EXPOSE_OPTIONS]
+    : EXPOSE_OPTIONS
   let hostName = ''
   let hostAllowDelete = true
   let wolStatus = null
@@ -351,7 +354,8 @@
       refreshRemoteHostStatus().then((st) => {
         if (!st) return
         hostPort = Number(st.config?.port ?? st.port) || 8789
-        hostExpose = st.config?.exposeMode || st.exposeMode || 'lan'
+        const rawExpose = st.config?.exposeMode || st.exposeMode || 'lan'
+        hostExpose = rawExpose === 'tailscale' ? 'tailscale' : (rawExpose === 'local' ? 'local' : 'lan')
         hostName = st.config?.serverName || st.serverName || ''
         hostAllowDelete = st.config?.allowRemoteDelete !== false
       }).catch(() => {})
@@ -669,27 +673,57 @@
   let clientPassword = ''
   let clientUserId = ''
   let detectingServerBusy = false
+  let showWizardServerType = false
+  let lastWizardDetectedUrl = ''
   let signingInServerBusy = false
 
-  async function handleAutoDetectServer () {
-    if (detectingServerBusy || kit || preview) return
+  function wizardServerModeLabel (mode) {
+    const found = SERVER_MODE_OPTIONS.find((opt) => opt.value === mode)
+    if (!found) return 'Shiro on PC'
+    return found.label.replace(/\s*\([^)]*\)\s*$/, '')
+  }
+
+  let wizardDetectSeq = 0
+
+  async function handleAutoDetectServer ({ quiet = false } = {}) {
+    if (kit || preview) return
     const url = normalizeServerUrl(clientUrl)
     if (!url) {
-      toast.message('Enter a valid server URL first')
+      if (!quiet) toast.message('Enter a valid server URL first')
       return
     }
+    if (detectingServerBusy && url === lastWizardDetectedUrl) return
     clientUrl = url
+    lastWizardDetectedUrl = url
+    const seq = ++wizardDetectSeq
     detectingServerBusy = true
     try {
+      const prevMode = clientMode
       const res = await autoDetectRemoteServer(url)
+      if (seq !== wizardDetectSeq) return
+      const currentUrl = normalizeServerUrl(clientUrl)
+      if (currentUrl && currentUrl !== url) return
       if (res?.ok && res.mode) {
         clientMode = res.mode
-        toast.success(`Detected ${res.serverName || res.mode}`, { description: res.detail || undefined })
+        showWizardServerType = false
+        if (!quiet || res.mode !== prevMode) {
+          toast.success(`Detected ${res.serverName || wizardServerModeLabel(res.mode)}`, { description: res.detail || undefined })
+        }
       } else {
-        toast.warning('Could not detect server type', { description: res?.error || 'Pick a server type manually.' })
+        showWizardServerType = true
+        if (!quiet) {
+          toast.warning('Could not detect server type', { description: res?.error || 'Pick a server type manually.' })
+        }
       }
     } finally {
-      detectingServerBusy = false
+      if (seq === wizardDetectSeq) detectingServerBusy = false
+    }
+  }
+
+  function onWizardServerUrlBlur () {
+    const url = normalizeServerUrl(clientUrl)
+    if (url && url !== lastWizardDetectedUrl) {
+      handleAutoDetectServer({ quiet: true })
     }
   }
 
@@ -850,7 +884,6 @@
       clipRecorderEnabled: showClipRecorderRow ? chosenClipRecorder : undefined,
       ...(advancedExpanded
         ? {
-            lanLibrarySync: chosenLanLibrarySync,
             remoteStreamQuality: chosenRemoteStreamQuality,
             remoteNotifyNewEpisodes: chosenRemoteNotifyNew,
             smartPrefetchOffline: chosenSmartPrefetch,
@@ -1356,7 +1389,7 @@
                         variant='control'
                         class='bg-dark w-full'
                         label='Network access'
-                        options={EXPOSE_OPTIONS}
+                        options={exposeOptions}
                         bind:value={hostExpose}
                         on:change={applyHostConfig}
                       />
@@ -1489,15 +1522,20 @@
                         <Wifi size='1.45rem' />
                         <span>{discoveringBusy ? 'Searching…' : 'Discover on Wi-Fi'}</span>
                       </button>
-                      <div class='setup-inline-control'>
-                        <SelectMenu
-                          variant='control'
-                          class='bg-dark w-full'
-                          label='Server type'
-                          options={SERVER_MODE_OPTIONS}
-                          bind:value={clientMode}
-                        />
-                      </div>
+                      <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={() => { showWizardServerType = !showWizardServerType }}>
+                        <span>Type: {wizardServerModeLabel(clientMode)} · {showWizardServerType ? 'Done' : 'Change'}</span>
+                      </button>
+                      {#if showWizardServerType}
+                        <div class='setup-inline-control'>
+                          <SelectMenu
+                            variant='control'
+                            class='bg-dark w-full'
+                            label='Server type'
+                            options={SERVER_MODE_OPTIONS}
+                            bind:value={clientMode}
+                          />
+                        </div>
+                      {/if}
                       {#if discoveredServers.length}
                         <div class='setup-discovered-list'>
                           {#each discoveredServers as srv (srv.url)}
@@ -1509,9 +1547,16 @@
                       {/if}
                     </div>
                     <div class='setup-connect-fields'>
-                      <input type='url' class='ui-input setup-input' placeholder={clientMode === 'jellyfin' || clientMode === 'emby' ? 'http://192.168.1.50:8096' : clientMode === 'plex' ? 'http://192.168.1.50:32400' : clientMode === 'webdav' ? 'http://192.168.1.50:5005/anime' : 'http://192.168.1.50:8789'} bind:value={clientUrl} />
-                      <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' disabled={detectingServerBusy || !clientUrl.trim()} on:click={handleAutoDetectServer}>
-                        <span>{detectingServerBusy ? 'Detecting…' : 'Auto-detect'}</span>
+                      <input
+                        type='url'
+                        class='ui-input setup-input'
+                        placeholder={clientMode === 'jellyfin' || clientMode === 'emby' ? 'http://192.168.1.50:8096' : clientMode === 'plex' ? 'http://192.168.1.50:32400' : clientMode === 'webdav' ? 'http://192.168.1.50:5005/anime' : 'http://192.168.1.50:8789'}
+                        bind:value={clientUrl}
+                        on:blur={onWizardServerUrlBlur}
+                        on:keydown={(e) => { if (e.key === 'Enter') onWizardServerUrlBlur() }}
+                      />
+                      <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' disabled={detectingServerBusy || !clientUrl.trim()} on:click={() => handleAutoDetectServer({ quiet: false })}>
+                        <span>{detectingServerBusy ? 'Detecting…' : 'Detect'}</span>
                       </button>
                       {#if clientMode === 'pc'}
                         <input type='text' class='ui-input setup-input setup-input-code' placeholder='6-digit code' inputmode='numeric' maxlength='7' bind:value={pairingCodeInput} />
@@ -1545,10 +1590,10 @@
             <div class='setup-stack'>
               <div class='setup-card-row'>
                 <div class='setup-row-text'>
-                  <div class='setup-row-title'>Sync settings across paired devices</div>
+                  <div class='setup-row-title'>Sync app preferences</div>
                   <div class='setup-row-desc'>Keep viewing languages, quality, player preferences, and theme synced across every paired device that enables this. Local folders and passwords never sync.</div>
                 </div>
-                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Sync settings across paired devices'>
+                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Sync app preferences'>
                   <button type='button' role='radio' aria-checked={!chosenSyncSettings} class='ui-seg-btn seg-opt' class:active={!chosenSyncSettings} on:click={() => { chosenSyncSettings = false }}>Off</button>
                   <button type='button' role='radio' aria-checked={chosenSyncSettings} class='ui-seg-btn seg-opt' class:active={chosenSyncSettings} on:click={() => { chosenSyncSettings = true }}>On</button>
                 </div>
@@ -1556,23 +1601,12 @@
 
               <div class='setup-card-row'>
                 <div class='setup-row-text'>
-                  <div class='setup-row-title'>Sync library &amp; watch progress</div>
+                  <div class='setup-row-title'>Sync watch progress &amp; library</div>
                   <div class='setup-row-desc'>Keep offline library lists, episode progress timestamps, and notes synced with paired devices.</div>
                 </div>
-                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Sync library and watch progress'>
+                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Sync watch progress and library'>
                   <button type='button' role='radio' aria-checked={!chosenSyncProfile} class='ui-seg-btn seg-opt' class:active={!chosenSyncProfile} on:click={() => { chosenSyncProfile = false }}>Off</button>
                   <button type='button' role='radio' aria-checked={chosenSyncProfile} class='ui-seg-btn seg-opt' class:active={chosenSyncProfile} on:click={() => { chosenSyncProfile = true }}>On</button>
-                </div>
-              </div>
-
-              <div class='setup-card-row'>
-                <div class='setup-row-text'>
-                  <div class='setup-row-title'>Local network library sync</div>
-                  <div class='setup-row-desc'>Automatically sync your on-device library and progress with other Shiro devices on the same Wi-Fi without manual pairing.</div>
-                </div>
-                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Local network library sync'>
-                  <button type='button' role='radio' aria-checked={!chosenLanLibrarySync} class='ui-seg-btn seg-opt' class:active={!chosenLanLibrarySync} on:click={() => { chosenLanLibrarySync = false }}>Off</button>
-                  <button type='button' role='radio' aria-checked={chosenLanLibrarySync} class='ui-seg-btn seg-opt' class:active={chosenLanLibrarySync} on:click={() => { chosenLanLibrarySync = true }}>On</button>
                 </div>
               </div>
 
@@ -1642,31 +1676,47 @@
               </div>
 
               <div class='setup-card-group'>
-                <div class='setup-card-group-row'>
-                  <div class='setup-row-text'>
-                    <div class='setup-row-title'>Server type</div>
-                  </div>
-                  <div class='setup-inline-control'>
-                    <SelectMenu
-                      variant='control'
-                      class='bg-dark w-full'
-                      label='Server type'
-                      options={SERVER_MODE_OPTIONS}
-                      bind:value={clientMode}
-                    />
-                  </div>
-                </div>
-
-                <div class='setup-card-group-row setup-subrow setup-connect-panel'>
+                <div class='setup-card-group-row setup-connect-panel'>
                   <div class='setup-connect-group'>
                     <span class='setup-field-label'>Server address</span>
                     <div class='setup-connect-pair'>
-                      <input type='url' class='ui-input setup-input' placeholder={clientMode === 'jellyfin' || clientMode === 'emby' ? 'http://192.168.1.50:8096' : clientMode === 'plex' ? 'http://192.168.1.50:32400' : clientMode === 'webdav' ? 'http://192.168.1.50:5005/anime' : 'http://192.168.1.50:8789'} bind:value={clientUrl} />
-                      <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn setup-connect-btn' disabled={detectingServerBusy || !clientUrl.trim()} on:click={handleAutoDetectServer}>
-                        <span>{detectingServerBusy ? 'Detecting…' : 'Auto-detect'}</span>
+                      <input
+                        type='url'
+                        class='ui-input setup-input'
+                        placeholder={clientMode === 'jellyfin' || clientMode === 'emby' ? 'http://192.168.1.50:8096' : clientMode === 'plex' ? 'http://192.168.1.50:32400' : clientMode === 'webdav' ? 'http://192.168.1.50:5005/anime' : 'http://192.168.1.50:8789'}
+                        bind:value={clientUrl}
+                        on:blur={onWizardServerUrlBlur}
+                        on:keydown={(e) => { if (e.key === 'Enter') onWizardServerUrlBlur() }}
+                      />
+                      <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn setup-connect-btn' disabled={detectingServerBusy || !clientUrl.trim()} on:click={() => handleAutoDetectServer({ quiet: false })}>
+                        <span>{detectingServerBusy ? 'Detecting…' : 'Detect'}</span>
                       </button>
                     </div>
                   </div>
+
+                  <div class='setup-connect-status'>
+                    <span class='setup-row-desc setup-connect-msg'>
+                      Type: <strong>{wizardServerModeLabel(clientMode)}</strong>
+                    </span>
+                    <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={() => { showWizardServerType = !showWizardServerType }}>
+                      <span>{showWizardServerType ? 'Done' : 'Change type'}</span>
+                    </button>
+                  </div>
+
+                  {#if showWizardServerType}
+                    <div class='setup-connect-group'>
+                      <span class='setup-field-label'>Server type</span>
+                      <div class='setup-inline-control'>
+                        <SelectMenu
+                          variant='control'
+                          class='bg-dark w-full'
+                          label='Server type'
+                          options={SERVER_MODE_OPTIONS}
+                          bind:value={clientMode}
+                        />
+                      </div>
+                    </div>
+                  {/if}
 
                   {#if clientMode === 'pc'}
                     <div class='setup-connect-group'>
@@ -1707,7 +1757,7 @@
                   <div class='setup-connect-status'>
                     <span class='setup-row-desc setup-connect-msg'>
                       {#if clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim())}
-                        {clientState?.connected ? `Connected to ${clientState.serverName || 'server'}.` : 'Ready to connect.'}
+                        {clientState?.status === 'connected' ? `Connected to ${clientState.serverName || 'server'}.` : 'Ready to connect.'}
                       {:else if clientMode === 'pc'}
                         Enter the 6-digit pairing code shown on your PC or server.
                       {:else if clientMode === 'jellyfin' || clientMode === 'emby'}
@@ -1728,10 +1778,10 @@
             <div class='setup-stack'>
               <div class='setup-card-row'>
                 <div class='setup-row-text'>
-                  <div class='setup-row-title'>Sync settings across paired devices</div>
+                  <div class='setup-row-title'>Sync app preferences</div>
                   <div class='setup-row-desc'>Keep viewing languages, quality, player preferences, and theme synced with your paired server and devices.</div>
                 </div>
-                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Sync settings across paired devices'>
+                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Sync app preferences'>
                   <button type='button' role='radio' aria-checked={!chosenSyncSettings} class='ui-seg-btn seg-opt' class:active={!chosenSyncSettings} on:click={() => { chosenSyncSettings = false }}>Off</button>
                   <button type='button' role='radio' aria-checked={chosenSyncSettings} class='ui-seg-btn seg-opt' class:active={chosenSyncSettings} on:click={() => { chosenSyncSettings = true }}>On</button>
                 </div>
@@ -1739,23 +1789,12 @@
 
               <div class='setup-card-row'>
                 <div class='setup-row-text'>
-                  <div class='setup-row-title'>Sync library &amp; watch progress</div>
+                  <div class='setup-row-title'>Sync watch progress &amp; library</div>
                   <div class='setup-row-desc'>Keep your offline library, episode progress, and notes synced with your paired server.</div>
                 </div>
-                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Sync library and watch progress'>
+                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Sync watch progress and library'>
                   <button type='button' role='radio' aria-checked={!chosenSyncProfile} class='ui-seg-btn seg-opt' class:active={!chosenSyncProfile} on:click={() => { chosenSyncProfile = false }}>Off</button>
                   <button type='button' role='radio' aria-checked={chosenSyncProfile} class='ui-seg-btn seg-opt' class:active={chosenSyncProfile} on:click={() => { chosenSyncProfile = true }}>On</button>
-                </div>
-              </div>
-
-              <div class='setup-card-row'>
-                <div class='setup-row-text'>
-                  <div class='setup-row-title'>Local network library sync</div>
-                  <div class='setup-row-desc'>Automatically sync your on-device library and progress with other Shiro devices on the same Wi-Fi without manual pairing.</div>
-                </div>
-                <div class='ui-seg setup-seg' role='radiogroup' aria-label='Local network library sync'>
-                  <button type='button' role='radio' aria-checked={!chosenLanLibrarySync} class='ui-seg-btn seg-opt' class:active={!chosenLanLibrarySync} on:click={() => { chosenLanLibrarySync = false }}>Off</button>
-                  <button type='button' role='radio' aria-checked={chosenLanLibrarySync} class='ui-seg-btn seg-opt' class:active={chosenLanLibrarySync} on:click={() => { chosenLanLibrarySync = true }}>On</button>
                 </div>
               </div>
 

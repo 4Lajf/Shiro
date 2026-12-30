@@ -36,7 +36,6 @@
     signInJellyfinServer
   } from '@/modules/remoteServer/client.js'
   import { tvRemoteOpen } from '@/modules/remoteServer/tvCast.js'
-  import { launchSetupWizard } from '@/modules/firstLaunchSetupTrigger.js'
   import { lanSyncStatus, triggerLanLibrarySync } from '@/modules/lanSync/client.js'
   import {
     DEFAULT_REMOTE_SERVER_SETTINGS,
@@ -70,6 +69,12 @@
     }
   }
 
+  function serverModeLabel (mode) {
+    const found = MODE_OPTIONS.find((opt) => opt.value === mode)
+    if (!found) return 'Shiro on PC'
+    return found.label.replace(/\s*\([^)]*\)\s*$/, '')
+  }
+
   function serverAddressDescription (mode) {
     switch (mode) {
       case 'jellyfin':
@@ -90,6 +95,9 @@
   let hostBusy = false
   let hostPort = 8789
   let hostExpose = 'lan'
+  $: exposeOptions = hostExpose === 'local'
+    ? [{ value: 'local', label: 'This PC only' }, ...EXPOSE_OPTIONS]
+    : EXPOSE_OPTIONS
   let hostName = ''
   let showHostToken = false
   let showPhoneQr = false
@@ -116,7 +124,7 @@
     try { return raw ? new URL(raw).origin : '' } catch { return '' }
   }
 
-  function commitServerUrls () {
+  function commitServerUrls ({ autoDetect = false } = {}) {
     const nextUrl = String(urlDraft || '').trim()
     const nextFallback = String(fallbackUrlDraft || '').trim()
     const prevUrl = String(settings.remoteServer?.url || '').trim()
@@ -136,6 +144,9 @@
       lastSyncedFallback = nextFallback
       settings.remoteServer.fallbackUrl = nextFallback
     }
+    if (autoDetect && nextUrl && normalizeServerUrl(nextUrl) && nextUrl !== lastAutoDetectedUrl) {
+      handleAutoDetect({ quiet: true })
+    }
   }
   let testingBusy = false
   let refreshingBusy = false
@@ -153,6 +164,10 @@
   let showClientToken = false
   let showClientPassword = false
   let detectingBusy = false
+  let detectSeq = 0
+  let showServerTypePicker = false
+  let autoDetectedDetail = ''
+  let lastAutoDetectedUrl = ''
   let signingInBusy = false
   let jfUserDraft = ''
   let jfPassDraft = ''
@@ -392,6 +407,9 @@
     if (srv.tailscaleUrl && srv.tailscaleUrl !== srv.url) settings.remoteServer.fallbackUrl = srv.tailscaleUrl
     if (srv.mac) settings.remoteServer.mac = srv.mac
     settings.remoteServer.mode = srv.serverKind === 'anime-release-index' ? 'custom' : 'pc'
+    lastAutoDetectedUrl = srv.url
+    autoDetectedDetail = srv.serverName || ''
+    showServerTypePicker = false
   }
 
   async function handleDiscover () {
@@ -431,7 +449,8 @@
     const st = await refreshRemoteHostStatus()
     if (st) {
       hostPort = Number(st.config?.port ?? st.port) || 8789
-      hostExpose = st.config?.exposeMode || st.exposeMode || 'lan'
+      const rawExpose = st.config?.exposeMode || st.exposeMode || 'lan'
+      hostExpose = rawExpose === 'tailscale' ? 'tailscale' : (rawExpose === 'local' ? 'local' : 'lan')
       hostName = st.config?.serverName || st.serverName || ''
     }
     refreshWol()
@@ -510,27 +529,41 @@
     }
   }
 
-  async function handleAutoDetect () {
-    if (detectingBusy) return
+  async function handleAutoDetect ({ quiet = false } = {}) {
     commitServerUrls()
     const targetUrl = String(settings.remoteServer?.url || '').trim()
     if (!targetUrl) {
-      toast.message('Enter a server address first')
+      if (!quiet) toast.message('Enter a server address first')
       return
     }
+    if (detectingBusy && targetUrl === lastAutoDetectedUrl) return
+    const seq = ++detectSeq
     detectingBusy = true
+    lastAutoDetectedUrl = targetUrl
     try {
+      const prevMode = settings.remoteServer.mode
       const res = await autoDetectRemoteServer(targetUrl)
+      if (seq !== detectSeq) return
+      const currentUrl = normalizeServerUrl(urlDraft) || normalizeServerUrl(settings.remoteServer?.url)
+      if (currentUrl && currentUrl !== normalizeServerUrl(targetUrl)) return
       if (res.ok && res.mode) {
         settings.remoteServer.mode = res.mode
         if (res.serverName) settings.remoteServer.serverName = res.serverName
         if (res.serverKind) settings.remoteServer.serverKind = res.serverKind
-        toast.success(`Detected ${res.serverName || res.mode}`, { description: res.detail || undefined })
+        autoDetectedDetail = res.detail || res.serverName || ''
+        showServerTypePicker = false
+        if (!quiet || res.mode !== prevMode) {
+          toast.success(`Detected ${res.serverName || serverModeLabel(res.mode)}`, { description: res.detail || undefined })
+        }
       } else {
-        toast.warning('Could not detect server type', { description: res.error || 'Select a server type manually.' })
+        autoDetectedDetail = ''
+        showServerTypePicker = true
+        if (!quiet) {
+          toast.warning('Could not detect server type', { description: res.error || 'Select a server type manually.' })
+        }
       }
     } finally {
-      detectingBusy = false
+      if (seq === detectSeq) detectingBusy = false
     }
   }
 
@@ -620,12 +653,7 @@
 
 {#if REMOTE_HOST.supported && !SUPPORTS.isAndroid}
   <h4 class='mb-10 font-weight-bold' style='margin-top: 3rem;'>Share with TV & devices</h4>
-  <SettingCard title='Guided media server setup' description='Step-by-step setup to share this PC library, pair phones or TVs, and configure Wake-on-LAN.'>
-    <button type='button' class='ui-btn ui-btn-primary' on:click={() => launchSetupWizard({ advanced: true, step: 'host_server' })}>
-      <span class='text-truncate'>Open setup</span>
-    </button>
-  </SettingCard>
-  <SettingCard title='Accept TV downloads & stream library' description='Let a TV running Shiro send downloads to this PC and stream your saved episodes back over your home network or Tailscale.'>
+  <SettingCard title='Accept TV downloads & stream library' description='Let a TV or phone running Shiro send downloads to this PC and stream your saved episodes back over your home network or Tailscale.'>
     <div class='custom-switch fit-content'>
       <input
         type='checkbox'
@@ -639,6 +667,7 @@
   </SettingCard>
 
   {#if host?.config?.enabled}
+    {#if !simple}
     <SettingCard
       title='Standby wake helper'
       description={`Keeps a lightweight background helper running when Shiro is closed so phones and TVs see this PC is online and can start Shiro remotely.${host?.standbyAlive ? ' Active.' : ''}`}
@@ -655,18 +684,17 @@
       </div>
     </SettingCard>
 
-    <SettingCard title='Network access' description='Home network lets any TV on your Wi-Fi or LAN connect. Tailscale limits access to your Tailscale devices.'>
+    <SettingCard title='Network access' description='Home network lets devices on your Wi-Fi or LAN connect (and Tailscale when installed). Tailscale limits access to your Tailscale devices only.'>
       <SelectMenu
         variant='control'
         class='bg-dark mw-220 w-220'
         label='Network access'
-        options={EXPOSE_OPTIONS}
+        options={exposeOptions}
         bind:value={hostExpose}
         on:change={applyHostConfig}
       />
     </SettingCard>
 
-    {#if !simple}
     <SettingCard title='Server name and port' description='Name shown on your TV and the port this PC listens on (default 8789).'>
       <div class='control-stack'>
         <div class='name-port-row'>
@@ -779,15 +807,15 @@
     </SettingCard>
     {/if}
 
-    <SettingCard title='Sync settings across paired devices' description='When enabled on this PC and paired devices, keeps viewing, player, and theme settings in sync. Folders, passwords, and server addresses always stay local.'>
+    <SettingCard title='Sync app preferences' description='When enabled on this PC and paired devices, keeps viewing, player, and theme preferences in sync. Folders, passwords, and server addresses always stay local.'>
       <div class='custom-switch fit-content'>
         <input
           type='checkbox'
           id='remote-host-sync-settings'
-          checked={Boolean(settings.remoteServer.syncSettings)}
+          checked={settings.remoteServer.syncSettings === true}
           on:change={(e) => { settings.remoteServer.syncSettings = Boolean(e.currentTarget.checked) }}
         />
-        <label for='remote-host-sync-settings'>{settings.remoteServer.syncSettings ? 'On' : 'Off'}</label>
+        <label for='remote-host-sync-settings'>{settings.remoteServer.syncSettings === true ? 'On' : 'Off'}</label>
       </div>
     </SettingCard>
 
@@ -872,14 +900,14 @@
 {/if}
 
 {#if !simple && $lanSyncStatus.supported}
-  <h4 class='mb-10 font-weight-bold'>Local network library sync</h4>
+  <h4 class='mb-10 font-weight-bold'>Local Wi-Fi library sync</h4>
   <SettingCard
-    title='Broadcast library updates on local network'
+    title='Sync library automatically on Wi-Fi'
     description={$lanSyncStatus.running
       ? ($lanSyncStatus.peers.length
-          ? `Synced automatically with ${$lanSyncStatus.peers.map((p) => `${p.deviceName} (${p.deviceKind})`).join(' · ')}. Shares offline library, episode progress (episodes & minutes), and notes, never app settings.`
-          : 'Listening on your Wi-Fi / LAN. Automatically syncs offline library, episode progress (episodes & minutes), and notes with other Shiro devices, never app settings.')
-      : 'Automatically sync offline library, episode progress (episodes & minutes), and notes with other Shiro devices on the same network. App settings stay local to each device.'}
+          ? `Synced automatically with ${$lanSyncStatus.peers.map((p) => `${p.deviceName} (${p.deviceKind})`).join(' · ')}. Shares offline library, episode progress (episodes & minutes), and notes, never app preferences.`
+          : 'Listening on your Wi-Fi / LAN. Automatically syncs offline library, episode progress (episodes & minutes), and notes with other Shiro devices, never app preferences.')
+      : 'Automatically sync offline library, episode progress (episodes & minutes), and notes with other Shiro devices on the same Wi-Fi. App preferences stay local to each device.'}
   >
     <div class='d-flex flex-wrap align-items-center justify-content-end gap-10'>
       {#if settings.lanLibrarySync !== false}
@@ -913,37 +941,49 @@
   {@const isCompanion = isShiroCompanionMode(settings.remoteServer.mode)}
   {@const isJellyfinFamily = settings.remoteServer.mode === 'jellyfin' || settings.remoteServer.mode === 'emby'}
   {@const isBasicAuthMode = modeSupportsBasicAuth(settings.remoteServer.mode)}
-  <SettingCard title='Server type'>
-    <SelectMenu
-      variant='control'
-      class='bg-dark mw-full w-300'
-      label='Server type'
-      options={MODE_OPTIONS}
-      bind:value={settings.remoteServer.mode}
-    />
-  </SettingCard>
 
-  <SettingCard title='Server address' description={serverAddressDescription(settings.remoteServer.mode)}>
+  <SettingCard title='Server address' description={serverAddressDescription(settings.remoteServer.mode) || (SUPPORTS.isAndroid && !SUPPORTS.isTV ? 'Find your Shiro PC on Wi-Fi, scan a QR code, or enter any media server or NAS address. Shiro detects the server type automatically.' : 'Find your Shiro PC on Wi-Fi or enter any media server or NAS address. Shiro detects the server type automatically.')}>
     <div class='control-stack'>
+      {#if !SUPPORTS.isWebOS}
+        <div class={SUPPORTS.isAndroid && !SUPPORTS.isTV ? 'btn-pair' : 'control-stack'}>
+          <button type='button' class='ui-btn ui-btn-quiet mw-0' disabled={discoveringBusy} on:click={handleDiscover}>
+            <Wifi size='1.45rem' class='flex-shrink-0' />
+            <span class='text-truncate'>{discoveringBusy ? 'Searching…' : 'Find on Wi-Fi'}</span>
+          </button>
+          {#if SUPPORTS.isAndroid && !SUPPORTS.isTV}
+            <button type='button' class='ui-btn ui-btn-quiet mw-0' disabled={scanningQrBusy} on:click={handleScanQr}>
+              <QrCode size='1.45rem' class='flex-shrink-0' />
+              <span class='text-truncate'>{scanningQrBusy ? 'Opening…' : 'Scan QR code'}</span>
+            </button>
+          {/if}
+        </div>
+      {/if}
       <input
         type='url'
         class='form-control bg-dark w-full text-truncate'
         placeholder={serverAddressPlaceholder(settings.remoteServer.mode)}
         bind:value={urlDraft}
-        on:blur={commitServerUrls}
-        on:keydown={(e) => { if (e.key === 'Enter') commitServerUrls() }}
+        on:blur={() => commitServerUrls({ autoDetect: true })}
+        on:keydown={(e) => { if (e.key === 'Enter') commitServerUrls({ autoDetect: true }) }}
       />
-      <div class={settings.remoteServer.mode === 'pc' && !SUPPORTS.isWebOS ? 'btn-pair' : 'control-stack'}>
-        <button type='button' class='ui-btn ui-btn-quiet mw-0' disabled={detectingBusy || !urlDraft.trim()} on:click={handleAutoDetect}>
-          <RefreshCw size='1.45rem' class='flex-shrink-0' />
-          <span class='text-truncate'>{detectingBusy ? 'Detecting…' : 'Auto-detect'}</span>
-        </button>
-        {#if settings.remoteServer.mode === 'pc' && !SUPPORTS.isWebOS}
-          <button type='button' class='ui-btn ui-btn-quiet mw-0' disabled={discoveringBusy} on:click={handleDiscover}>
-            <Wifi size='1.45rem' class='flex-shrink-0' />
-            <span class='text-truncate'>{discoveringBusy ? 'Searching…' : 'Find on Wi-Fi'}</span>
+      <div class='detected-type-row'>
+        <span class='font-size-12 text-muted text-truncate'>
+          {#if detectingBusy}
+            Detecting server type…
+          {:else}
+            Type: <strong class='text-white'>{serverModeLabel(settings.remoteServer.mode)}</strong>{#if autoDetectedDetail} · {autoDetectedDetail}{/if}
+          {/if}
+        </span>
+        <div class='detected-type-actions'>
+          {#if !simple && urlDraft.trim()}
+            <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm' disabled={detectingBusy} on:click={() => handleAutoDetect({ quiet: false })}>
+              <span>Detect</span>
+            </button>
+          {/if}
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={() => { showServerTypePicker = !showServerTypePicker }}>
+            <span>{showServerTypePicker ? 'Done' : 'Change type'}</span>
           </button>
-        {/if}
+        </div>
       </div>
       {#if discoveredServers.length}
         <div class='d-flex flex-wrap gap-5'>
@@ -961,6 +1001,19 @@
       {/if}
     </div>
   </SettingCard>
+
+  {#if showServerTypePicker}
+  <SettingCard title='Server type' description='Detected automatically when you enter an address. Choose manually only if detection picked the wrong type.'>
+    <SelectMenu
+      variant='control'
+      class='bg-dark mw-full w-300'
+      label='Server type'
+      options={MODE_OPTIONS}
+      bind:value={settings.remoteServer.mode}
+      on:change={() => { autoDetectedDetail = '' }}
+    />
+  </SettingCard>
+  {/if}
 
   {#if !simple}
   <SettingCard title='Away / Tailscale backup URL (optional)' description='Automatic failover address for the same PC or NAS when you are away from home Wi-Fi (filled in automatically when pairing if Tailscale is active).'>
@@ -1064,27 +1117,19 @@
 
   {#if settings.remoteServer.mode === 'pc'}
     <SettingCard title='Pair with 6-digit code' description='Enter the code from "Show pairing code" on your PC.'>
-      <div class='control-stack'>
-        <div class='d-flex input-action-row'>
-          <input
-            type='text'
-            inputmode='numeric'
-            maxlength='7'
-            class='form-control bg-dark flex-1 mw-0 pairing-input'
-            placeholder='123456'
-            bind:value={pairingCodeInput}
-          />
-          <button type='button' class='ui-btn ui-btn-primary flex-shrink-0' disabled={pairingBusy || !settings.remoteServer.url} on:click={handlePair}>
-            <Link2 size='1.5rem' />
-            <span>{pairingBusy ? 'Pairing…' : 'Pair'}</span>
-          </button>
-        </div>
-        {#if SUPPORTS.isAndroid && !SUPPORTS.isTV}
-          <button type='button' class='ui-btn ui-btn-quiet' disabled={scanningQrBusy} on:click={handleScanQr}>
-            <QrCode size='1.5rem' />
-            <span>{scanningQrBusy ? 'Opening camera…' : 'Scan QR code'}</span>
-          </button>
-        {/if}
+      <div class='d-flex input-action-row'>
+        <input
+          type='text'
+          inputmode='numeric'
+          maxlength='7'
+          class='form-control bg-dark flex-1 mw-0 pairing-input'
+          placeholder='123456'
+          bind:value={pairingCodeInput}
+        />
+        <button type='button' class='ui-btn ui-btn-primary flex-shrink-0' disabled={pairingBusy || !settings.remoteServer.url} on:click={handlePair}>
+          <Link2 size='1.5rem' />
+          <span>{pairingBusy ? 'Pairing…' : 'Pair'}</span>
+        </button>
       </div>
     </SettingCard>
   {/if}
@@ -1185,7 +1230,7 @@
   {/if}
 
   <SettingCard
-    title='Connection'
+    title='Server status'
     description={clientState.status === 'connected'
       ? `Connected to ${clientState.serverName || 'remote server'} · ${clientState.counts.episodes} saved episode${clientState.counts.episodes === 1 ? '' : 's'}${clientState.counts.activeDownloads ? ` · ${clientState.counts.activeDownloads} downloading` : ''}.`
       : (clientState.status === 'standby'
@@ -1193,16 +1238,23 @@
           : (clientState.error || ''))}
   >
     <div class='control-stack'>
-      <div class='btn-pair'>
+      {#if !simple}
+        <div class='btn-pair'>
+          <button type='button' class='ui-btn ui-btn-primary' disabled={testingBusy} on:click={handleTest}>
+            <KeyRound size='1.5rem' />
+            <span>{testingBusy ? 'Testing…' : 'Test'}</span>
+          </button>
+          <button type='button' class='ui-btn ui-btn-quiet' disabled={refreshingBusy || (!isBasicAuthMode && !settings.remoteServer.token)} on:click={handleRefresh}>
+            <RefreshCw size='1.5rem' />
+            <span>{refreshingBusy ? 'Refreshing…' : 'Refresh'}</span>
+          </button>
+        </div>
+      {:else}
         <button type='button' class='ui-btn ui-btn-primary' disabled={testingBusy} on:click={handleTest}>
           <KeyRound size='1.5rem' />
-          <span>{testingBusy ? 'Testing…' : 'Test'}</span>
+          <span>{testingBusy ? 'Checking…' : 'Check connection'}</span>
         </button>
-        <button type='button' class='ui-btn ui-btn-quiet' disabled={refreshingBusy || (!isBasicAuthMode && !settings.remoteServer.token)} on:click={handleRefresh}>
-          <RefreshCw size='1.5rem' />
-          <span>{refreshingBusy ? 'Refreshing…' : 'Refresh'}</span>
-        </button>
-      </div>
+      {/if}
       {#if isCompanion && clientState.status === 'standby'}
         <button type='button' class='ui-btn ui-btn-primary' disabled={startingRemoteApp} on:click={handleStartRemoteApp}>
           <Power size='1.5rem' />
@@ -1217,12 +1269,14 @@
     </div>
   </SettingCard>
 
+  {#if !simple}
   <SettingCard title='Stream saved episodes from server' description='When an episode is already saved on your PC or NAS, play it straight from there instead of fetching from an external source.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='remote-prefer-stream' bind:checked={settings.remoteServer.preferRemoteStream} />
       <label for='remote-prefer-stream'>{settings.remoteServer.preferRemoteStream ? 'On' : 'Off'}</label>
     </div>
   </SettingCard>
+  {/if}
 
   {#if isCompanion}
     <SettingCard title='Remote stream quality' description={clientState.capabilities?.transcode ? 'Direct-play original videos on home Wi-Fi, or convert on the fly when on cellular / away via Tailscale.' : 'Uses direct play unless the Clip Maker add-on or a media encoder is installed on your Shiro PC or server for on-the-fly 720p/480p streaming.'}>
@@ -1235,13 +1289,15 @@
       />
     </SettingCard>
 
-    <SettingCard title='Sync library & watch progress' description={$remoteEventsConnected ? 'Live updates active. Syncs your offline library, episode progress (episodes & timestamps), and notes with this server.' : 'Syncs your offline library, episode progress (episodes & timestamps), and notes with this server.'}>
+    <SettingCard title='Sync watch progress & library' description={$remoteEventsConnected ? 'Live updates active. Syncs your offline library, episode progress (episodes & timestamps), and notes with this server.' : 'Syncs your offline library, episode progress (episodes & timestamps), and notes with this server.'}>
       <div class='d-flex flex-column align-items-end gap-10'>
         <div class='d-flex align-items-center justify-content-end flex-wrap gap-10'>
+          {#if !simple}
           <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' disabled={syncingProfileBusy || !settings.remoteServer.token} on:click={handleSyncProfileNow}>
             <CloudUpload size='1.45rem' />
             <span>{syncingProfileBusy ? 'Syncing…' : 'Sync now'}</span>
           </button>
+          {/if}
           <div class='custom-switch fit-content'>
             <input
               type='checkbox'
@@ -1262,28 +1318,31 @@
     </SettingCard>
 
     {#if !(REMOTE_HOST.supported && !SUPPORTS.isAndroid && host?.config?.enabled)}
-    <SettingCard title='Sync settings across paired devices' description='Keeps viewing languages, quality, player preferences, and theme synced with your paired devices. Machine folders and passwords stay local.'>
+    <SettingCard title='Sync app preferences' description='Keeps viewing languages, quality, player preferences, and theme synced with your paired devices. Machine folders and passwords stay local.'>
       <div class='custom-switch fit-content'>
         <input
           type='checkbox'
           id='remote-sync-settings'
-          checked={Boolean(settings.remoteServer.syncSettings)}
+          checked={settings.remoteServer.syncSettings === true}
           on:change={(e) => { settings.remoteServer.syncSettings = Boolean(e.currentTarget.checked) }}
         />
-        <label for='remote-sync-settings'>{settings.remoteServer.syncSettings ? 'On' : 'Off'}</label>
+        <label for='remote-sync-settings'>{settings.remoteServer.syncSettings === true ? 'On' : 'Off'}</label>
       </div>
     </SettingCard>
     {/if}
 
+    {#if !simple}
     <SettingCard title='Notify when new episodes finish on PC'>
       <div class='custom-switch fit-content'>
         <input type='checkbox' id='remote-notify-new' bind:checked={settings.remoteNotifyNewEpisodes} />
         <label for='remote-notify-new'>{settings.remoteNotifyNewEpisodes ? 'On' : 'Off'}</label>
       </div>
     </SettingCard>
+    {/if}
   {/if}
 
   {#if SUPPORTS.isAndroid && !SUPPORTS.isTV}
+    {#if !simple}
     <SettingCard title='Phone offline storage cap' description='Maximum space Shiro can use for saved offline episodes on this phone. Oldest saved episodes are pruned automatically when full.'>
       <div class='input-group w-150 mw-full'>
         <ClampedNumber bind:bindTo={settings.offlineMaxGb} min={1} max={100} class='form-control text-right bg-dark' />
@@ -1292,6 +1351,7 @@
         </div>
       </div>
     </SettingCard>
+    {/if}
     <SettingCard
       title='Smart download next episodes on Wi-Fi'
       description='Automatically caches the next unwatched episodes from your PC/server while on home Wi-Fi for offline commutes.'
@@ -1312,12 +1372,14 @@
         />
       </div>
     </SettingCard>
+    {#if !simple}
     <SettingCard title='Auto-delete watched offline episodes'>
       <div class='custom-switch fit-content'>
         <input type='checkbox' id='offline-auto-delete' bind:checked={settings.autoDeleteOfflineWatched} />
         <label for='offline-auto-delete'>{settings.autoDeleteOfflineWatched ? 'On' : 'Off'}</label>
       </div>
     </SettingCard>
+    {/if}
   {/if}
 {/if}
 
@@ -1328,6 +1390,19 @@
     gap: 0.5rem;
     width: 100%;
     min-width: 0;
+  }
+  .detected-type-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    min-width: 0;
+  }
+  .detected-type-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-shrink: 0;
   }
   .btn-pair {
     display: grid;

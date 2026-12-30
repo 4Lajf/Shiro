@@ -184,6 +184,7 @@ function speedLimit (mbps) {
 }
 
 import { releaseIndexManifest, connectedSourceTrackers } from '@/modules/seasonal/grab/releaseIndexClient.js'
+import { normalizeRelayServerConfig } from '@/modules/relayServerConfig.js'
 
 function mergedTrackers (value) {
   const base = Array.isArray(value?.trackers) ? value.trackers : []
@@ -201,7 +202,7 @@ function mergedTrackers (value) {
  */
 function clientSettings (value) {
   if (SUPPORTS.isTV) value = { ...value, torrentPersist: false, seedingLimit: 1, torrentStreamedDownload: true, maxConns: Math.min(Number(value.maxConns) || 20, 20) }
-  return { userID: cache.cacheID, dht: !value.torrentDHT, torrentUTP: !value.torrentUTP, torrentPeX: !value.torrentPeX, maxConns: value.maxConns, downloadLimit: speedLimit(value.torrentSpeed), uploadLimit: speedLimit(value.torrentSpeed), torrentPort: value.torrentPort || 0, dhtPort: value.dhtPort || 0, torrentPersist: value.torrentPersist, torrentStreamedDownload: value.torrentStreamedDownload, torrentPathNew: value.torrentPathNew, playerPath: value.playerPath, seedingLimit: value.seedingLimit, trackers: mergedTrackers(value), torboxEnabled: value.torboxEnabled !== false, torboxApiKey: String(value.torboxApiKey || '').trim(), torboxUseUsenet: value.torboxUseUsenet !== false, debug: get(debugStore), seasonalProofSessionId }
+  return { userID: cache.cacheID, dht: !value.torrentDHT, torrentUTP: !value.torrentUTP, torrentPeX: !value.torrentPeX, maxConns: value.maxConns, downloadLimit: speedLimit(value.torrentSpeed), uploadLimit: speedLimit(value.torrentSpeed), torrentPort: value.torrentPort || 0, dhtPort: value.dhtPort || 0, torrentPersist: value.torrentPersist, torrentStreamedDownload: value.torrentStreamedDownload, torrentPathNew: value.torrentPathNew, playerPath: value.playerPath, seedingLimit: value.seedingLimit, trackers: mergedTrackers(value), torboxEnabled: value.torboxEnabled !== false, torboxApiKey: String(value.torboxApiKey || '').trim(), torboxUseUsenet: value.torboxUseUsenet !== false, relayServer: normalizeRelayServerConfig(value.relayServer), debug: get(debugStore), seasonalProofSessionId }
 }
 
 _settings = clientSettings(settings.value)

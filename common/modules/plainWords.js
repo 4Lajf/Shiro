@@ -6,6 +6,7 @@
 
 import { LIST_NOT_LOADED } from './providers/userListAnswer.js'
 import { shownExtension } from './settingsSecrets.js'
+import { plainRelayError } from './relayServerConfig.js'
 
 /**
  * One plain line for a failed request, from its HTTP status (no number, no status text). Empty when there is nothing useful to add.
@@ -151,7 +152,8 @@ const TORRENT_NOTICES = /** @type {Array<[RegExp, string | ((m: RegExpMatchArray
   // The safety notices are worded in torrentSafety.js, the server's file: said plainly here until its words change there.
   [/^Blocked unsafe torrent \(dangerous files detected\)/i, 'Blocked an unsafe download: it contains dangerous files.'],
   [/^Blocked unsafe torrent: contains (.+)\. Shiro never downloads executables or scripts\.$/i, (m) => `Blocked an unsafe download: it contains ${m[1]}. Shiro never downloads programs or scripts.`],
-  [/^Skipped unsafe files: (.+)\. Shiro never downloads executables or scripts\.$/i, (m) => `Skipped unsafe files: ${m[1]}. Shiro never downloads programs or scripts.`]
+  [/^Skipped unsafe files: (.+)\. Shiro never downloads executables or scripts\.$/i, (m) => `Skipped unsafe files: ${m[1]}. Shiro never downloads programs or scripts.`],
+  [/^Download server:\s*(.*)$/i, (m) => `Download server: ${plainRelayError(m[1])}`]
 ])
 
 /**

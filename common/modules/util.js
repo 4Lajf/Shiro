@@ -928,7 +928,7 @@ export const defaults = {
     deviceName: '',
     preferRemoteStream: true,
     syncProfile: true,
-    syncSettings: true,
+    syncSettings: false,
     tvWolRelay: false
   },
   donate: true,
@@ -1010,6 +1010,12 @@ export const defaults = {
   torboxEnabled: true,
   torboxApiKey: '',
   torboxUseUsenet: true,
+  relayServer: {
+    enabled: true,
+    url: '',
+    token: '',
+    fallbackP2p: false
+  },
   configTrackers: false,
   trackers: [
     'http://nyaa.tracker.wf:7777/announce',

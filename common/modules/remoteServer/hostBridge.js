@@ -11,6 +11,7 @@ import { toast } from 'svelte-sonner'
 import { REMOTE_HOST, ELECTRON, TORRENT } from '@/modules/bridge.js'
 import { settings, profiles, sync, buildLocalAccountsSnapshot } from '@/modules/settings.js'
 import { libraryDiskMap, removeDiskPaths } from '@/modules/library/diskMap.js'
+import { libraryAudioMap } from '@/modules/library/sidecarAudio.js'
 import { stagingTorrents, loadedTorrent, stage, stagedTargetMemory, pause as pauseTorrent, resume as resumeTorrent, untrack as untrackTorrent } from '@/modules/torrent.js'
 import { getId } from '@/modules/anime/animehash.js'
 import { mediaCache } from '@/modules/cache.js'
@@ -104,7 +105,23 @@ function buildSnapshot () {
       episode
     })
   }
-  return { episodes, activeDownloads }
+  const audioTracks = []
+  for (const [filePath, entry] of Object.entries(libraryAudioMap.value || {})) {
+    if (!filePath || !entry?.mediaId || entry.episode == null) continue
+    audioTracks.push({
+      path: filePath,
+      anilistId: Number(entry.mediaId),
+      episode: Number(entry.episode),
+      ...(entry.span ? { span: entry.span } : {}),
+      size: Number(entry.size) || 0,
+      mtime: Number(entry.mtime) || 0,
+      language: String(entry.language || ''),
+      languageLabel: String(entry.languageLabel || ''),
+      group: String(entry.group || ''),
+      label: String(entry.label || '')
+    })
+  }
+  return { episodes, audioTracks, activeDownloads }
 }
 
 function scheduleSync () {
@@ -351,6 +368,7 @@ export function initRemoteHostBridge () {
   })
 
   libraryDiskMap.subscribe(() => scheduleSync())
+  libraryAudioMap.subscribe(() => scheduleSync())
   stagingTorrents.subscribe((list) => {
     scheduleSync()
     const items = Array.isArray(list) ? list : []
@@ -381,10 +399,10 @@ export function initRemoteHostBridge () {
     profilePushTimer.unref?.()
   }
   let lastHostSettingsFp = syncedSettingsFingerprint(settings.value)
-  let lastHostSyncSettingsOptIn = settings.value?.remoteServer?.syncSettings !== false
+  let lastHostSyncSettingsOptIn = settings.value?.remoteServer?.syncSettings === true
   settings.subscribe((val) => {
     syncScreenshotFolder(val?.screenshotFolder)
-    const optIn = val?.remoteServer?.syncSettings !== false
+    const optIn = val?.remoteServer?.syncSettings === true
     const fp = syncedSettingsFingerprint(val)
     if (optIn && !lastHostSyncSettingsOptIn) {
       lastHostSyncSettingsOptIn = true

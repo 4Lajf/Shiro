@@ -371,7 +371,7 @@
                       </div>
                       <div class='setup-row-desc'>
                         {#if exposeMode === 'local'}
-                          Only {SUPPORTS.isAndroid ? 'this device' : 'this PC'} can reach the search index (<code class='setup-code'>http://127.0.0.1:{safePort}</code>).
+                          Only {SUPPORTS.isAndroid ? 'this device' : 'this PC'} can reach the search index directly (<code class='setup-code'>http://127.0.0.1:{safePort}</code>). Devices paired through Share with TV &amp; devices still share this index automatically.
                         {:else if exposeMode === 'tailscale'}
                           {#if tailscaleIp}
                             Reachable on {SUPPORTS.isAndroid ? 'this device' : 'this PC'} and your Tailscale network at <code class='setup-code'>{previewTailscaleUrl}</code>, never exposed on public Wi-Fi.

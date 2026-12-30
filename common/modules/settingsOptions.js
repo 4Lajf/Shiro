@@ -51,8 +51,7 @@ export const CHINESE_ANIME_OPTIONS = Object.freeze([
 
 export const EXPOSE_OPTIONS = Object.freeze([
   { value: 'lan', label: 'Home network (LAN)' },
-  { value: 'tailscale', label: 'Tailscale' },
-  { value: 'local', label: 'This PC only' }
+  { value: 'tailscale', label: 'Tailscale' }
 ])
 
 export const SERVER_MODE_OPTIONS = Object.freeze([

@@ -379,7 +379,7 @@ function pickSyncedSettings (src) {
 }
 
 export function syncedSettingsFingerprint (src = settings.value) {
-  if (src?.remoteServer?.syncSettings === false) return ''
+  if (src?.remoteServer?.syncSettings !== true) return ''
   try {
     return JSON.stringify(pickSyncedSettings(src))
   } catch {
@@ -434,7 +434,7 @@ export function buildLocalSyncedProfile () {
   try {
     localNotes = getLocalNotesSnapshot()
   } catch {}
-  const syncSettingsEnabled = settings.value?.remoteServer?.syncSettings !== false
+  const syncSettingsEnabled = settings.value?.remoteServer?.syncSettings === true
   const syncedSettings = syncSettingsEnabled ? pickSyncedSettings(settings.value) : {}
   return {
     updatedAt: Date.now(),
@@ -465,7 +465,7 @@ export function applyRemoteSyncedProfile (profile) {
   let themeChanged = false
   applyingRemoteProfile = true
   try {
-    if (settings.value?.remoteServer?.syncSettings !== false && profile.settings && typeof profile.settings === 'object') {
+    if (settings.value?.remoteServer?.syncSettings === true && profile.settings && typeof profile.settings === 'object') {
       const incoming = pickSyncedSettings(profile.settings)
       const incomingKeys = Object.keys(incoming)
       if (incomingKeys.length) {
@@ -2082,11 +2082,15 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken, ov
   try {
     const { data, base: usedBase } = await fetchRemoteJson(effectiveCfg, '/remote/v1/status', { token, timeoutMs: 7_000 })
     if (data?.appState === 'standby') {
-      const msg = setRemoteServerStandby(effectiveCfg, {
-        serverName: data.serverName,
-        serverKind: data.serverKind || 'shiro-pc',
-        usedBase
-      })
+      const standbyName = String(data.serverName || effectiveCfg?.serverName || (!overrideOpts ? remoteServerState.value?.serverName : '') || '')
+      const standbyLabel = standbyName || remoteServerDisplayLabel(effectiveCfg, !overrideOpts ? remoteServerState.value : null) || 'PC'
+      const msg = overrideOpts
+        ? `${standbyLabel} is online, but Shiro is closed.`
+        : setRemoteServerStandby(effectiveCfg, {
+            serverName: data.serverName,
+            serverKind: data.serverKind || 'shiro-pc',
+            usedBase
+          })
       return { ok: false, standby: true, data, usedBase, error: msg }
     }
     // Read MAC & Tailscale fallback URL from authenticated /status (falling back to /info on older servers).
@@ -2104,21 +2108,23 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken, ov
     }
     const serverName = String(data?.serverName || cfg.serverName || '')
     const serverKind = String(data?.serverKind || cfg.serverKind || '')
-    remoteServerState.set({
-      status: 'connected',
-      awayReason: '',
-      error: '',
-      serverName,
-      serverKind,
-      capabilities: data?.capabilities || { download: true, stream: true, pairing: false, delete: false },
-      counts: data?.counts || { episodes: 0, activeDownloads: 0 },
-      lastSyncedAt: Date.now()
-    })
-    updateRemoteHostIndexUrl(data?.localIndex, usedBase, serverKind)
-    if (serverName !== cfg.serverName || serverKind !== cfg.serverKind || discoveredMac !== cfg.mac || discoveredFallback !== cfg.fallbackUrl) {
-      settings.value = {
-        ...settings.value,
-        remoteServer: { ...cfg, url: base, fallbackUrl: discoveredFallback, mac: discoveredMac, token, serverName, serverKind }
+    if (!overrideOpts) {
+      remoteServerState.set({
+        status: 'connected',
+        awayReason: '',
+        error: '',
+        serverName,
+        serverKind,
+        capabilities: data?.capabilities || { download: true, stream: true, pairing: false, delete: false },
+        counts: data?.counts || { episodes: 0, activeDownloads: 0 },
+        lastSyncedAt: Date.now()
+      })
+      updateRemoteHostIndexUrl(data?.localIndex, usedBase, serverKind)
+      if (serverName !== cfg.serverName || serverKind !== cfg.serverKind || discoveredMac !== cfg.mac || discoveredFallback !== cfg.fallbackUrl) {
+        settings.value = {
+          ...settings.value,
+          remoteServer: { ...cfg, url: base, fallbackUrl: discoveredFallback, mac: discoveredMac, token, serverName, serverKind }
+        }
       }
     }
     return { ok: true, data, usedBase }
@@ -2126,7 +2132,7 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken, ov
     if (err?.status !== 401) {
       const postAccess = evaluateRemoteNetworkAccess(effectiveCfg, await refreshRemoteNetworkTransport())
       if (postAccess.away) {
-        const msg = remoteServerAwayMessage(remoteServerDisplayLabel(effectiveCfg, remoteServerState.value), postAccess.awayReason)
+        const msg = remoteServerAwayMessage(remoteServerDisplayLabel(effectiveCfg, !overrideOpts ? remoteServerState.value : null), postAccess.awayReason)
         if (!overrideOpts) {
           disconnectRemoteEvents()
           setRemoteServerAway(effectiveCfg, postAccess)
@@ -2137,8 +2143,10 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken, ov
     const msg = err?.status === 401
       ? 'Access token was refused by the server.'
       : (err?.name === 'AbortError' ? 'Could not reach the server (timed out).' : String(err?.message || err))
-    remoteHostIndexUrl.set('')
-    remoteServerState.update((s) => ({ ...s, status: 'error', awayReason: '', error: msg }))
+    if (!overrideOpts) {
+      remoteHostIndexUrl.set('')
+      remoteServerState.update((s) => ({ ...s, status: 'error', awayReason: '', error: msg }))
+    }
     return { ok: false, error: msg }
   }
 }
@@ -2429,6 +2437,7 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
   let externalStreamUrl = ''
   let authHeaders = {}
   let remoteSubtitles = []
+  let remoteAudioTracks = []
 
   if (typeof remoteEp.streamUrl === 'string' && /^https?:\/\//i.test(remoteEp.streamUrl)) {
     // External NAS / media server protocol (Jellyfin, Emby, Plex, WebDAV, HTTP Directory)
@@ -2444,6 +2453,15 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
         name: s.name || 'Subtitle',
         url: s.url,
         headers: (s.headers && typeof s.headers === 'object') ? { ...s.headers } : authHeaders
+      }))
+    remoteAudioTracks = (Array.isArray(remoteEp.audioTracks) ? remoteEp.audioTracks : [])
+      .filter((a) => a && typeof a.url === 'string' && /^https?:\/\//i.test(a.url))
+      .map((a) => ({
+        name: a.name || 'Audio',
+        label: a.label || a.name || 'Audio',
+        language: a.language || a.lang || '',
+        url: a.url,
+        headers: (a.headers && typeof a.headers === 'object') ? { ...a.headers } : authHeaders
       }))
   } else {
     const html5Format = SUPPORTS.html5Player && streamQuality !== 'original' ? 'mp4' : ''
@@ -2470,6 +2488,13 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
       url: `${cleanBase}/remote/v1/stream/${encodeURIComponent(String(remoteEp.id).trim())}/subtitles/${Number(s.index)}`,
       headers: authHeaders
     })).filter((s) => Number.isInteger(Number(s.url.split('/').pop())))
+    remoteAudioTracks = (remoteEp.audioTracks || []).map((a) => ({
+      name: a.name || 'Audio',
+      label: a.label || a.name || 'Audio',
+      language: a.language || a.lang || '',
+      url: `${cleanBase}/remote/v1/stream/${encodeURIComponent(String(remoteEp.id).trim())}/audio/${Number(a.index)}`,
+      headers: authHeaders
+    })).filter((a) => Number.isInteger(Number(a.url.split('/').pop())))
   }
 
   const { nowPlaying, files } = await import('@/components/MediaHandler.svelte')
@@ -2496,6 +2521,7 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
     ...(streamQuality === 'original' && resumeAt > 0 ? { startTime: resumeAt } : {}),
     ...(streamQuality !== 'original' && resumeAt > 0 ? { transcodeStartSec: resumeAt } : {}),
     remoteSubtitles,
+    ...(remoteAudioTracks.length ? { remoteAudioTracks } : {}),
     ...(media
       ? {
           media: {
@@ -2717,9 +2743,9 @@ export function initRemoteServerClient () {
   })
   onAnimeProgressReset(() => scheduleClientProfilePush())
   let lastSyncedSettingsFp = syncedSettingsFingerprint(settings.value)
-  let lastSyncSettingsOptIn = settings.value?.remoteServer?.syncSettings !== false
+  let lastSyncSettingsOptIn = settings.value?.remoteServer?.syncSettings === true
   settings.subscribe((val) => {
-    const optIn = val?.remoteServer?.syncSettings !== false
+    const optIn = val?.remoteServer?.syncSettings === true
     const fp = syncedSettingsFingerprint(val)
     if (optIn && !lastSyncSettingsOptIn) {
       lastSyncSettingsOptIn = true
