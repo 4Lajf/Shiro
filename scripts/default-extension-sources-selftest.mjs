@@ -90,8 +90,8 @@ globalThis.Worker = class {
   terminate () {}
 }
 
-const RAW_MANIFEST_URL = 'https://raw.githubusercontent.com/AitsukiNakuru67/shiru-extensions/HEAD/index.json'
-const RAW_CODE_URL = 'https://raw.githubusercontent.com/AitsukiNakuru67/shiru-extensions/HEAD/sources/release-index.js'
+const RAW_MANIFEST_URL = 'https://raw.githubusercontent.com/shiro-extensions/shiro-extensions/HEAD/index.json'
+const RAW_CODE_URL = 'https://raw.githubusercontent.com/shiro-extensions/shiro-extensions/HEAD/sources/release-index.js'
 const SAMPLE_MANIFEST = [{
   id: 'release-index',
   name: 'Release Matcher',
@@ -130,7 +130,7 @@ const resetState = () => {
 }
 
 await ok('pure helpers: source matching and post-login prompt gating', () => {
-  assert.equal(ANIME_INDEX_EXTENSION_REPO, 'gh:AitsukiNakuru67/shiru-extensions')
+  assert.equal(ANIME_INDEX_EXTENSION_REPO, 'gh:shiro-extensions/shiro-extensions')
   assert.deepEqual([...DEFAULT_EXTENSION_SOURCES], [ANIME_INDEX_EXTENSION_REPO])
 
   const existing = { [EXT_KEY]: { id: 'release-index', update: `${ANIME_INDEX_EXTENSION_REPO}/` } }

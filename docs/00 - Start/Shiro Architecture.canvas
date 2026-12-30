@@ -26,7 +26,7 @@
       "y": -580,
       "width": 320,
       "height": 210,
-      "text": "### Opt-In Extensions\n- Zero built-in scrapers on fresh install\n- Post-login opt-in (`shiru-extensions`)\n- SeaDex trusted releases & `.list.json` v2\n- See [[Extension Release List Protocol]]"
+      "text": "### Opt-In Extensions\n- Zero built-in scrapers on fresh install\n- Post-login opt-in (`shiro-extensions`)\n- SeaDex trusted releases & `.list.json` v2\n- See [[Extension Release List Protocol]]"
     },
     {
       "id": "ext-art",

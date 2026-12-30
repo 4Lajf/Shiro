@@ -5,7 +5,7 @@
  * Pure and import-free so plain-Node selftests cover it directly.
  */
 
-export const ANIME_INDEX_EXTENSION_REPO = 'gh:AitsukiNakuru67/shiru-extensions'
+export const ANIME_INDEX_EXTENSION_REPO = 'gh:shiro-extensions/shiro-extensions'
 
 /** @type {readonly string[]} */
 export const DEFAULT_EXTENSION_SOURCES = Object.freeze([
