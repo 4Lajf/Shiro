@@ -135,33 +135,17 @@ function resolveVal (map, prop, depth = 0) {
 
 // 1. Exact value-aligned core tokens (top-level :root Dark theme)
 const SHARED_ROOT_EXACT = [
-  '--dark-color-base-hue',
-  '--dark-color-base-saturation',
-  '--dark-color-hsl',
-  '--dark-color-light-hsl',
-  '--dark-color-very-light-hsl',
-  '--dark-color-dim-hsl',
-  '--dark-color-very-dim-hsl',
-  '--gray-color-light-hsl',
   '--white-color-hue',
   '--white-color-saturation',
   '--black-color-hsl',
-  '--surface-canvas',
-  '--surface-rail',
-  '--surface-card',
-  '--surface-control',
-  '--surface-hover',
   '--surface-subtle',
   '--surface-subtle-hover',
   '--surface-scrim',
   '--ink-strong',
-  '--ink-body',
   '--ink-control',
-  '--ink-muted',
   '--ink-placeholder',
   '--ink-on-light',
   '--cta-ink',
-  '--nav-inactive-color',
   '--hairline-subtle',
   '--hairline-control',
   '--hairline-focus',
@@ -207,9 +191,6 @@ const SHARED_ROOT_EXACT = [
 
 // 2. Shared TV focus & safe-area tokens (:root.tv)
 const SHARED_TV_EXACT = [
-  '--default-html-font-size',
-  '--default-html-font-size-1600',
-  '--default-html-font-size-1920',
   '--tv-ease',
   '--tv-ease-out',
   '--tv-in',
@@ -260,7 +241,28 @@ const INTENTIONAL_DELTAS = [
   { prop: '--cta-bg-hover', reason: 'Shiro dims white CTAs; lycoris hovers to sky blue' },
   { prop: '--accent-color', reason: 'Shiro #e5204c vs lycoris #ee8585' },
   { prop: '--tertiary-color', reason: 'Shiro blue hsl(217,77%,54%) vs lycoris sky #8ec3f4' },
-  { prop: '--touch-target', reason: 'Shiro fixed 44px vs lycoris scale-aware max(44px*min(1,scale), 4.4rem)' }
+  { prop: '--touch-target', reason: 'Shiro fixed 44px vs lycoris scale-aware max(44px*min(1,scale), 4.4rem)' },
+  { prop: '--dark-color-base-hue', reason: 'Shiro neutral slate (220deg, 10%) vs lycoris v1 navy-slate (221deg, 39%)' },
+  { prop: '--dark-color-base-saturation', reason: 'Shiro neutral slate (10%) vs lycoris v1 navy-slate (39%)' },
+  { prop: '--dark-color-hsl', reason: 'Shiro neutral dark canvas vs lycoris navy canvas' },
+  { prop: '--dark-color-light-hsl', reason: 'Shiro neutral dark card vs lycoris navy card' },
+  { prop: '--dark-color-very-light-hsl', reason: 'Shiro neutral dark control vs lycoris navy control' },
+  { prop: '--dark-color-dim-hsl', reason: 'Shiro neutral dark rail vs lycoris navy rail' },
+  { prop: '--dark-color-very-dim-hsl', reason: 'Shiro neutral dark dim vs lycoris navy dim' },
+  { prop: '--gray-color-light-hsl', reason: 'Shiro neutral hover fill vs lycoris navy hover fill' },
+  { prop: '--surface-canvas', reason: 'Derived from Dark theme canvas palette' },
+  { prop: '--surface-rail', reason: 'Derived from Dark theme rail palette' },
+  { prop: '--surface-card', reason: 'Derived from Dark theme card palette' },
+  { prop: '--surface-control', reason: 'Derived from Dark theme control palette' },
+  { prop: '--surface-hover', reason: 'Derived from Dark theme hover palette' },
+  { prop: '--ink-body', reason: 'Shiro 0.80 white body ink vs lycoris 0.84 over navy' },
+  { prop: '--ink-muted', reason: 'Shiro 0.60 white muted ink vs lycoris 0.64 over navy' },
+  { prop: '--nav-inactive-color', reason: 'Derived from --dm-muted-text-color' }
+]
+const INTENTIONAL_TV_DELTAS = [
+  { prop: '--default-html-font-size', reason: 'Shiro TV 0.58vw density vs lycoris TV 0.64vw' },
+  { prop: '--default-html-font-size-1600', reason: 'Shiro TV 0.58vw density vs lycoris TV 0.64vw' },
+  { prop: '--default-html-font-size-1920', reason: 'Shiro TV 0.58vw density vs lycoris TV 0.64vw' }
 ]
 
 const { lycorisDir, optional } = parseArgs(process.argv.slice(2))
@@ -319,6 +321,10 @@ for (const { prop } of INTENTIONAL_DELTAS) {
   if (!shiroRootMap.has(prop)) drifts.push(`[delta-contract] ${prop}: missing in Shiro`)
   if (!lycRootMap.has(prop)) drifts.push(`[delta-contract] ${prop}: missing in lycoris-cafe-v2`)
 }
+for (const { prop } of INTENTIONAL_TV_DELTAS) {
+  if (!shiroTvMap.has(prop)) drifts.push(`[tv-delta-contract] ${prop}: missing in Shiro`)
+  if (!lycTvMap.has(prop)) drifts.push(`[tv-delta-contract] ${prop}: missing in lycoris-cafe-v2`)
+}
 
 assert.deepEqual(
   drifts,
@@ -327,5 +333,5 @@ assert.deepEqual(
 )
 
 console.log(
-  `ui-parity-check: ok (${SHARED_ROOT_EXACT.length} root, ${SHARED_TV_EXACT.length} TV, ${SHARED_AMOLED_EXACT.length} AMOLED shared tokens aligned; ${INTENTIONAL_DELTAS.length} intentional brand/platform deltas verified)`
+  `ui-parity-check: ok (${SHARED_ROOT_EXACT.length} root, ${SHARED_TV_EXACT.length} TV, ${SHARED_AMOLED_EXACT.length} AMOLED shared tokens aligned; ${INTENTIONAL_DELTAS.length + INTENTIONAL_TV_DELTAS.length} intentional brand/platform deltas verified)`
 )

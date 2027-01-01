@@ -97,11 +97,77 @@ assert.equal(
   1,
   'restores remembered per-show subtitle track over default setting'
 )
+const subtitles = (...list) => list.map(([lang, title], i) => ({ id: i + 1, lang, title }))
+const choiceOf = (lastSubtitle, preferredLang, ...list) => pickPreferredSubtitleTrack(subtitles(...list), { lastSubtitle, preferredLang })
+assert.equal(choiceOf('POL', 'eng', ['eng', 'English (US)'], ['por', 'Portuguese (Brazil)'], ['spa', 'Spanish']), 1, 'Portuguese is not the remembered Polish')
+assert.equal(choiceOf('ENG', 'pol', ['ind', ''], ['pol', '']), 2, 'Indonesian is not the remembered English')
+assert.equal(choiceOf('GER', 'eng', ['eng', ''], ['deu', '']), 2, 'the other code of the remembered language is that language')
+assert.equal(choiceOf('ENG (Full)', 'pol', ['eng', 'Signs'], ['eng', 'Full'], ['pol', '']), 2, 'the remembered one of two in a language')
+assert.equal(choiceOf('ENG (Full Subtitles)', 'pol', ['pol', 'Full Subtitle'], ['eng', 'Full Subtitle']), 2, 'a title written a little differently, in the remembered language')
+assert.equal(choiceOf('POL (AnimeSub)', 'eng', ['eng', 'Full'], ['pol', 'Grupa Mirai']), 2, 'the remembered language of another group')
+assert.equal(choiceOf('POL (Polski)', 'eng', ['eng', ''], ['pol', '']), 2, 'the remembered language without a title')
+assert.equal(choiceOf('ENG', 'eng', ['eng', 'Signs & Songs'], ['eng', 'Full Subtitles']), 2, 'signs are not the remembered full subtitles')
+assert.equal(choiceOf('ENG', 'eng', ['eng', 'Signs & Songs'], ['jpn', '']), 1, 'the signs when the language has nothing else')
+assert.equal(choiceOf('ENG (Signs & Songs)', 'eng', ['eng', 'Full Subtitles'], ['eng', 'Signs']), 2, 'who chose signs gets signs')
+assert.equal(choiceOf('ENG (Group A)', 'eng', ['eng', 'Signs'], ['eng', 'Full + Signs & Songs']), 2, 'a full track that names its signs as well is a full one')
+assert.equal(choiceOf('SPA (Latin)', 'eng', ['spa', 'Castilian'], ['spa', 'Latin']), 2, 'the closest title within the language')
+assert.equal(choiceOf('ES-419 (CR)', 'eng', ['es-ES', 'Other'], ['es-419', 'Other']), 2, 'the same Spanish of two')
+// The same kind of a language, however the next release writes it; where the choice said none, the Settings language tells.
+for (const [remembered, setting, wanted, ...list] of [
+  ['SPA (Latin American)', 'lat', 2, ['spa', 'European Spanish'], ['spa', 'Latin American Spanish']],
+  ['SPA (Latin America)', 'eng', 2, ['spa', 'Castilian'], ['spa', 'Latin American Spanish']],
+  ['SPA (Spanish (Latin America))', 'lat', 2, ['es-ES', ''], ['es-419', '']],
+  ['SPA (European Spanish)', 'lat', 2, ['spa', 'Latin American'], ['spa', 'Castilian']],
+  ['POR (Brazilian)', 'por', 2, ['por', 'Portuguese (Portugal)'], ['por', 'Portuguese (Brazil)']],
+  ['PT-PT', 'por', 2, ['pt-BR', ''], ['por', 'European Portuguese']],
+  ['CHI (Simplified)', 'chi', 2, ['chi', 'Traditional Chinese'], ['chi', 'Simplified Chinese']],
+  ['ZH-HANT', 'chi', 2, ['chi', 'Simplified'], ['chi', 'Traditional']],
+  ['SPA (Group A)', 'lat', 2, ['spa', 'European'], ['spa', 'Latin American']],
+  ['SPA (Group A)', 'spa', 2, ['spa', 'Latin American'], ['spa', 'European']],
+  ['SPA (Latin American)', 'lat', 1, ['spa', 'European Spanish'], ['eng', 'Full']],
+  ['SPA (Latin American)', 'lat', 2, ['spa', 'Latin American Signs'], ['spa', 'European Spanish']],
+  [null, 'spa', 2, ['spa', 'Latin American'], ['spa', 'European']],
+  [null, 'lat', 2, ['spa', 'European'], ['es-419', '']]
+]) assert.equal(choiceOf(remembered, setting, ...list), wanted, `${remembered} with ${setting}: ${list.join(' | ')}`)
+assert.equal(choiceOf('OFF', 'eng', ['eng', 'Full']), 'no', 'no subtitles stays remembered')
+assert.equal(pickPreferredSubtitleTrack([{ id: 1, lang: 'eng', title: 'English', isForced: true }, { id: 2, lang: 'eng', title: 'English' }], { lastSubtitle: 'ENG (English)' }), 2, 'a forced track of the same title is not the full one')
+assert.equal(choiceOf('ENG', 'pol', ['', ''], ['pol', '']), 1, 'a track without a language still stands for English')
 assert.equal(
   pickPreferredSubtitleTrack(normalizedTracks.sub, { preferredLang: '' }),
   'no',
   'empty preferred language turns subtitles off when nothing remembered'
 )
+
+// A screen with another scale gives the player other pixels without another size in the page, there and back.
+{
+  const { MPV } = await import('../common/modules/bridge.js')
+  const { ElectronMpvAdapter } = await import('../common/modules/player/adapters/electronMpvAdapter.js')
+  const before = { resize: MPV.resize, matchMedia: window.matchMedia, ratio: window.devicePixelRatio, observer: globalThis.ResizeObserver }
+  const sizes = []
+  const waiting = new Set()
+  MPV.resize = (...size) => sizes.push(size)
+  window.devicePixelRatio = 1
+  window.matchMedia = (query) => ({ addEventListener: (_, fn) => waiting.add(Object.assign(fn, { query })), removeEventListener: (_, fn) => waiting.delete(fn) })
+  globalThis.ResizeObserver = class { observe () {} disconnect () {} }
+  const moveTo = (ratio) => {
+    window.devicePixelRatio = ratio
+    for (const fn of [...waiting]) if (fn.query !== `(resolution: ${ratio}dppx)`) fn()
+  }
+  document.getElementById = () => null
+  const adapter = new ElectronMpvAdapter()
+  await adapter.mount({ getBoundingClientRect: () => ({ width: 2560, height: 1440 }), querySelector: () => null })
+  moveTo(1.5)
+  moveTo(1)
+  assert.deepEqual(sizes, [[3840, 2160], [2560, 1440]])
+  assert.equal(waiting.size, 1)
+  await adapter.unmount()
+  assert.equal(waiting.size, 0, 'nothing is left waiting behind a closed player')
+  delete document.getElementById
+  MPV.resize = before.resize
+  window.matchMedia = before.matchMedia
+  window.devicePixelRatio = before.ratio
+  globalThis.ResizeObserver = before.observer
+}
 
 // 5. Chapter list normalization (seconds -> ms intervals capped to duration)
 const chapters = normalizeMpvChapterList([
@@ -386,6 +452,64 @@ assert.equal(engine.abLoop.a, null)
   assert.equal(dlZip.filename, 'Show.E01.pl.srt')
   assert.match(dlZip.content, /Odcinek 1/)
 
+  // A season pack: the season's own number is no episode, and the pack's own count goes before AniList's.
+  const seasonZip = (season, from) => buildTestZip(Array.from({ length: 12 }, (_, i) => ({
+    name: `Show.S${String(season).padStart(2, '0')}E${String(from + i).padStart(2, '0')}.srt`, content: `line ${from + i}`, deflate: false
+  })))
+  assert.equal((await extractSubtitleFromZip(seasonZip(2, 1), { episode: 2 })).filename, 'Show.S02E02.srt')
+  assert.equal((await extractSubtitleFromZip(seasonZip(3, 1), { episode: 3 })).filename, 'Show.S03E03.srt')
+  assert.equal((await extractSubtitleFromZip(seasonZip(1, 10), { episode: 13, otherEpisode: 10 })).filename, 'Show.S01E13.srt', 'the count of the site')
+  assert.equal((await extractSubtitleFromZip(seasonZip(2, 1), { episode: 13, otherEpisode: 1 })).filename, 'Show.S02E01.srt', "AniList's count when the pack uses that one")
+  // Colour depth, sound and codec are no episode either.
+  const taggedZip = (name) => buildTestZip(Array.from({ length: 12 }, (_, i) => ({ name: name.replace('##', String(i + 1).padStart(2, '0')), content: `line ${i + 1}`, deflate: false })))
+  for (const [name, episode] of [['[G] Show - ## [BD 1080p HEVC 10bit].ass', 10], ['[G] Show - ## (BDRip 1920x1080 Hi10P).ass', 10], ['Show.S01E##.DDP.5.1.H.264.srt', 5], ['Show.S01E##.AAC.2.0.srt', 2], ['Show.##.1080p.srt', 5]]) {
+    assert.equal((await extractSubtitleFromZip(taggedZip(name), { episode })).filename, name.replace('##', String(episode).padStart(2, '0')))
+  }
+  assert.deepEqual(normalizeJimakuFiles(['Show - 01 [1080p 10bit].ass', 'Show - 10 [1080p 10bit].ass', 'Show - 010.ass'].map((name) => ({ name, url: `https://jimaku.cc/f/${name}` })), 10).filter((r) => r.matchesEp).map((r) => r.name), ['Show - 010.ass', 'Show - 10 [1080p 10bit].ass'])
+  // Packs of a long show, and a pack without the wanted episode: refused, never another episode's file.
+  const named = (...names) => buildTestZip(names.map((name) => ({ name, content: `line ${name}`, deflate: false })))
+  const picked = async (names, opts) => { const got = await extractSubtitleFromZip(named(...names), opts); return got.ok ? got.filename : null }
+  assert.equal(await picked(['Naruto - 001.srt', 'Naruto - 002.srt', 'Naruto - 005.srt'], { episode: 5 }), 'Naruto - 005.srt')
+  assert.equal(await picked(['Show E001.srt', 'Show E005.srt'], { episode: 5 }), 'Show E005.srt')
+  // A number in the title is no episode, also where an extra beside the episodes has only that one.
+  const withExtra = (title, extra) => [...Array.from({ length: 12 }, (_, i) => `${title} - ${String(i + 1).padStart(2, '0')}.srt`), extra]
+  for (const names of [withExtra('Mob Psycho 100', 'Mob Psycho 100 OVA.srt'), withExtra('86', '86 NCOP.srt'), withExtra('Show 2', 'Show 2 Special.srt')]) {
+    assert.equal(await picked(names, { episode: 13 }), null)
+    assert.equal(await picked(names, { episode: 5 }), names[4])
+  }
+  assert.equal(await picked(['Show - 05 (Track 2).srt', 'Show - 05 (Track 3).srt', 'Show - 05.srt'], { episode: 5 }) != null, true)
+  assert.equal(await picked(['Show S01E01-E02.srt', 'Show S01E03-E04.srt'], { episode: 4 }), 'Show S01E03-E04.srt')
+  assert.equal(await picked(['Show S01E01E02.srt', 'Show S01E03E04.srt'], { episode: 4 }), 'Show S01E03E04.srt')
+  assert.equal(await picked(['01 - 2 Friends.srt', '02 - Home.srt'], { episode: 2 }), '02 - Home.srt')
+  assert.equal(await picked(['One Piece - 0999.srt', 'One Piece - 1071.srt'], { episode: 3, otherEpisode: 1071 }), 'One Piece - 1071.srt', 'a pack counted from the first season on')
+  assert.equal(await picked(['Show - 01.srt', 'Show - 02.srt'], { episode: 7 }), null)
+  assert.equal(await picked(['Show S01E01.en.srt', 'Show S01E01.pl.srt'], { episode: 7 }), 'Show S01E01.en.srt', 'one episode in two languages is taken as a single file is')
+  assert.equal(await picked(['Show.E29.ass', 'Show.E29.srt'], { episode: 5, otherEpisode: 5, season: 2 }), 'Show.E29.ass', 'one episode, counted over the whole show')
+  assert.equal(await picked(['Show.S02E05.AC3.srt', 'Show.S02E05.MP4.ass'], { episode: 5, season: 2 }), 'Show.S02E05.MP4.ass')
+  // A number in an episode's title is not the episode.
+  const titled = ['Show - 01 - 2 Friends.ass', 'Show - 02 - Hello.ass', 'Show - 03 - The End.ass']
+  assert.equal(await picked(titled, { episode: 2 }), 'Show - 02 - Hello.ass')
+  assert.equal(await picked([titled[0], titled[2]], { episode: 2 }), null)
+  assert.equal(await picked(['86 - 01 - 3 Words.ass', '86 - 02.ass', '86 - 03.ass'], { episode: 3 }), '86 - 03.ass')
+  assert.equal(await picked(['Show 01-02.srt', 'Show 03-04.srt'], { episode: 4 }), 'Show 03-04.srt')
+  assert.equal(await picked(['Show Part 1 - 03.srt', 'Show Part 1 - 04.srt', 'Show Part 2 - 05.srt'], { episode: 5 }), 'Show Part 2 - 05.srt')
+  assert.equal(await picked(['Show - 05.5.srt', 'Show - 05.srt'], { episode: 5 }), 'Show - 05.srt')
+  assert.equal(await picked(['Show 2 - 01.srt', 'Show 2 - 02.srt', 'Show 2 - 03.srt'], { episode: 2 }), 'Show 2 - 02.srt', "the title's number is no episode")
+  assert.equal(await picked(['Show 2 - 03.srt', 'Show 2 - 04.srt'], { episode: 2 }), null)
+  assert.equal(await picked(['Show S01E05.srt', 'Show S02E05.srt'], { episode: 5, otherEpisode: 5, season: 2 }), 'Show S02E05.srt')
+  assert.equal(await picked(['Show S01E05.srt', 'Show S01E06.srt'], { episode: 5, otherEpisode: 5, season: 2 }), null, 'the same number of another season')
+  // A single file, and a film in several languages, are taken as they are.
+  assert.equal(await picked(['Whatever 12.srt'], { episode: 7 }), 'Whatever 12.srt')
+  assert.equal(await picked(['Film 3 (2019) 1080p.en.srt', 'Film 3 (2019) 1080p.pl.srt'], { episode: 1 }), 'Film 3 (2019) 1080p.en.srt')
+  assert.equal(await picked(['Film [A1B2C3D4].ass', 'Film [0F1E2D3C].srt'], { episode: 1 }), 'Film [A1B2C3D4].ass')
+  for (const film of [['Film.2016.BluRay.DTS.x264.srt', 'Film.2016.BluRay.AC3.x264.srt'], ['Film 23.976fps.srt', 'Film 25fps.srt'], ['Film.en.srt', 'Film.en.hi2.srt'], ['Film.2160p.UHD.srt', 'Film.BluRay-MP4-GRP7.srt']]) {
+    assert.ok(film.includes(await picked(film, { episode: 1, otherEpisode: 1, isFilm: true })), film[0])
+  }
+  assert.equal(await picked(['Film CD1.srt', 'Film CD2.srt'], { episode: 1 }), 'Film CD1.srt')
+  const seasonRows = parseSubdlResults({ subtitles: [{ url: '/a.zip', release_name: 'Show S02E01' }, { url: '/b.zip', release_name: 'Show Season 2 - 02' }] }, { episode: 2 })
+  assert.deepEqual(seasonRows.map((r) => [r.url.slice(-5), r.matchesEp, r.episode]), [['b.zip', true, 2], ['a.zip', false, 2]])
+  assert.equal(normalizeJimakuFiles([{ name: 'Show.S02E01.ass', url: 'https://jimaku.cc/f/1.ass' }], 2)[0].matchesEp, false)
+
   const dl = await downloadOnlineSubtitle('https://animetosho.org/1.ass', {
     fetchImpl: async () => ({ ok: true, text: async () => '[Script Info]\nTitle: Test\n' })
   })
@@ -418,6 +542,16 @@ vol.toggleGain(engine, { title: 'Test Show' })
 assert.equal(vol.boosted, false)
 assert.equal(vol.effectivePercent, 100)
 
+// Silent at zero by the keys, then the slider (it hands back all it was shown) is moved up: there is sound again.
+const quiet = new Volume()
+quiet.adjust(-1, { title: 'Test Show' })
+let shownVolume = null
+quiet.subscribe((value) => { shownVolume = value })()
+assert.equal(shownVolume.muted, true)
+quiet.set({ ...shownVolume, level: 0.5 })
+quiet.subscribe((value) => { shownVolume = value })()
+assert.deepEqual([shownVolume.level, shownVolume.muted], [0.5, false])
+
 // 8. HoldSpeed controller on PlayerEngine
 let toggled = 0
 const hold = new HoldSpeed(() => { toggled++ })
@@ -430,8 +564,42 @@ assert.equal(engine.playbackRate, 2, 'holding Space doubles playbackRate via eng
 hold.stopHold()
 assert.equal(engine.playbackRate, 1, 'stopping hold restores previous playbackRate')
 assert.equal(toggled, 0)
+hold.handleKeyDown({ type: 'click' })
+await new Promise((r) => setTimeout(r, 660))
+assert.deepEqual([toggled, engine.playbackRate], [1, 1], 'Space clicked on the keyboard picture is Play / Pause, and no hold')
 
 await engine.destroy()
+
+// Opening picture-in-picture (desktop) leaves a paused video paused; the small window's own Play still plays it.
+{
+  const { default: PiP } = await import('../common/modules/player/pip.js')
+  const realDocument = globalThis.document
+  const small = {
+    style: {}, readyState: 1, paused: true,
+    async play () { await null; this.paused = false; this.onplay?.() },
+    pause () { this.paused = true; this.onpause?.() },
+    async requestPictureInPicture () { globalThis.document.pictureInPictureElement = small },
+    remove () {}
+  }
+  const track = { requestFrame () {}, stop () {} }
+  globalThis.document = { ...realDocument, createElement: () => small, body: { appendChild () {} }, exitPictureInPicture: async () => {} }
+  const player = {
+    ready: true, paused: true, plays: 0,
+    getCanvas: () => ({ captureStream: () => ({ getVideoTracks: () => [track], getTracks: () => [track] }) }),
+    play () { this.plays++; this.paused = false },
+    pause () { this.paused = true }
+  }
+  const popout = new PiP(() => {})
+  popout.update(player, true)
+  popout.togglePopout()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(globalThis.document.pictureInPictureElement, small, 'the small window opened')
+  assert.equal(player.plays, 0, 'opening it does not start a paused video')
+  await small.play()
+  assert.equal(player.plays, 1, 'its own Play does')
+  popout.destroy()
+  globalThis.document = realDocument
+}
 
 // 9. GLSL shader catalog, bundled Anime4K v4.0.1 shaders & custom shader manager (zero download)
 {
@@ -590,7 +758,7 @@ await engine.destroy()
 
   // Clip & GIF Recorder (bundled ffmpeg args: MP4+subs default, clean MP4, WebM, palette GIF)
   const { escapeFfmpegFilterPath, sanitizeClipFilename, buildClipExportArgs, getClipRecorderStatus } = await import('../electron/src/main/mpv/clipRecorder.js')
-  assert.equal(escapeFfmpegFilterPath("C:\\Anime\\Show's [Ep 1].mkv"), "C\\:/Anime/Show\\'s \\[Ep 1\\].mkv")
+  assert.equal(escapeFfmpegFilterPath("C:\\Anime\\Show's [Ep 1].mkv"), "C\\:/Anime/Show'\\\\\\''s \\[Ep 1\\].mkv")
   assert.equal(sanitizeClipFilename('Frieren: Ep 12?', 'mp4'), 'Frieren Ep 12.mp4')
   assert.equal(sanitizeClipFilename('clip.mkv', 'gif'), 'clip.gif')
   const mp4SubArgs = buildClipExportArgs({ videoPath: 'D:\\Anime\\ep1.mkv', startSec: 12.5, endSec: 22.5, outputPath: 'D:\\out.mp4' })
@@ -695,6 +863,65 @@ await engine.destroy()
   registerPlayerKeybinds({ KeyV: { id: 'toggle_gain', desc: 'Stale Name' } }, { set: (v) => { capturedBinds = v } })
   assert.equal(capturedBinds?.KeyV?.desc, 'Toggle Volume Boost', 'registerPlayerKeybinds enforces catalog description')
 
+  const { getEffectiveKeybinds } = await import('../common/modules/player/keybindRegistry.js')
+  const descOf = (opts) => getEffectiveKeybinds(opts).filter((k) => /^fast_/.test(k.id)).map((k) => k.desc)
+  assert.deepEqual(descOf({ seekSeconds: 7 }), ['Rewind 7s', 'Fast Forward 7s'], 'the keys say how far they move')
+  assert.deepEqual(descOf(), ['Rewind', 'Fast Forward'])
+
+  // The key an action has now, and what it is called on the viewer's keyboard
+  {
+    const keys = await import('../common/modules/player/keybindRegistry.js')
+    let live = null
+    let told = null
+    const store = { set (v) { live = v; told?.(v) }, subscribe (fn) { told = fn; fn(live); return () => { told = null } } }
+    const entries = Object.fromEntries(keys.PLAYER_KEYBIND_CATALOG.map(({ id, defaultCode }) => [defaultCode, { id }]))
+    keys.registerPlayerKeybinds(entries, store)
+    const names = () => ['volume_off', 'history', 'frame_next_or_sub_delay', 'fast_rewind'].map(keys.keyNameOfAction)
+    assert.deepEqual(names(), ['M', '[', '.', '←'], 'no layout known: the names as before')
+
+    keys.remapPlayerKeybind('episode_drawer', 'KeyQ')
+    assert.equal(keys.actionOfPress({ code: 'KeyQ' }), 'episode_drawer')
+    assert.equal(keys.actionOfPress({ code: 'KeyE' }), '', 'the old key no longer does it')
+    assert.equal(keys.keyNameOfAction('episode_drawer'), 'Q')
+    // Dragged on the player's keyboard picture: only the store changes
+    store.set({ ...live, KeyJ: live.KeyM, KeyM: live.KeyJ })
+    assert.equal(keys.keyNameOfAction('volume_off'), 'J')
+    keys.resetAllPlayerKeybinds()
+
+    // A French keyboard: A is where Q is, M is where ; is, and the key of . types :
+    keys.setKeyboardLayout(new Map([['KeyQ', 'a'], ['KeyA', 'q'], ['Semicolon', 'm'], ['KeyM', ','], ['Comma', ';'], ['Period', ':'], ['BracketLeft', '^'], ['KeyE', 'e']]))
+    assert.equal(keys.actionOfPress({ code: 'Semicolon' }), 'volume_off', 'M mutes wherever it sits')
+    assert.deepEqual(names(), ['M', '^', ':', '←'], 'a key known by its place is called what is printed there')
+    assert.equal(keys.remapPlayerKeybind('cycle_audio', 'KeyQ').code, 'KeyA', 'the key marked A was pressed')
+    assert.equal(keys.actionOfPress({ code: 'KeyQ' }), 'cycle_audio', 'and it does what it was given')
+    assert.equal(keys.eventCodeOfAction('cycle_audio'), 'KeyQ')
+    const ran = []
+    store.set({ KeyA: { id: 'deblur', fn: (e) => ran.push(['A', e]) }, KeyQ: { id: 'list', fn: () => ran.push(['Q']) } })
+    keys.runPictureKey('KeyA', 'the click')
+    keys.runPictureKey('KeyW', 'the click')
+    assert.deepEqual(ran, [['A', 'the click']], 'the key marked A on the picture does what A does')
+    keys.registerPlayerKeybinds(entries, store)
+    keys.setKeyboardLayout(null)
+    keys.resetAllPlayerKeybinds()
+
+    const asks = (code, repeat) => keys.asksOnce({ code, repeat }, 'episode_drawer', 'chapters_drawer')
+    assert.deepEqual([asks('KeyE', false), asks('KeyU', false), asks('KeyE', true), asks('KeyN', false)], [true, true, false, false], 'a held key does not close what it opened')
+
+    const held = (code) => keys.repeatsWhenHeld({ code })
+    assert.deepEqual(['ArrowRight', 'ArrowUp', 'Equal', 'KeyN', 'KeyM', 'Space'].map(held), [true, true, true, false, false, false])
+  }
+
+  // The player's episode list of a show with an episode 0, and its last episode
+  {
+    const { drawerNumbers, countedEpisode } = await import('../common/routes/player/drawerNumbers.js')
+    assert.deepEqual(drawerNumbers({ hasZero: true, counts: [4, 4, 0], own: [2] }), [0, 1, 2, 3])
+    assert.deepEqual(drawerNumbers({ hasZero: true, counts: [4], own: [4] }), [0, 1, 2, 3, 4], 'a saved episode has the show\'s own number')
+    assert.deepEqual(drawerNumbers({ counts: [3, null, 0], own: [undefined] }), [1, 2, 3])
+    assert.deepEqual(drawerNumbers({}), [])
+    assert.equal(countedEpisode(12, true), 13, 'episode 12 is the last of 13')
+    assert.equal(countedEpisode(12, false), 12)
+  }
+
   // Single-group episode picker & full-series single-group helpers
   const { pickBestGroupRowForEpisode, collectGroupEpisodesFromList, entireAnimeEpisodeList } = await import('../common/modules/seasonal/grab/groupEpisodes.js')
   const sampleRows = [
@@ -752,7 +979,8 @@ await engine.destroy()
   assert.ok(readGamepadPressedKeys(mkGp([0]), { inPlayer: false }).includes('Enter'))
   assert.ok(readGamepadPressedKeys(mkGp([1]), { inPlayer: false }).includes('Escape'))
   assert.ok(readGamepadPressedKeys(mkGp([2]), { inPlayer: true }).includes('Space'))
-  assert.ok(readGamepadPressedKeys(mkGp([3]), { inPlayer: true }).includes('KeyQ'))
+  assert.ok(readGamepadPressedKeys(mkGp([3]), { inPlayer: true }).includes('PlayerMenu'))
+  assert.deepEqual(readGamepadPressedKeys(mkGp([6, 7]), { inPlayer: true }), ['VolumeDown', 'VolumeUp'], 'the triggers are the volume, not arrows')
   assert.ok(readGamepadPressedKeys(mkGp([4]), { inPlayer: true }).includes('PageUp'))
   assert.ok(readGamepadPressedKeys(mkGp([5]), { inPlayer: true }).includes('PageDown'))
   assert.ok(readGamepadPressedKeys(mkGp([], [0.85, 0]), { inPlayer: false }).includes('ArrowRight'))
@@ -814,6 +1042,132 @@ await engine.destroy()
   const dialogueIdx = playerTabSrc.indexOf("title='Dialogue boost'")
   const simpleGateAfterNight = playerTabSrc.indexOf('{#if !simple}', nightIdx)
   assert.ok(nightIdx > 0 && dialogueIdx > nightIdx && simpleGateAfterNight > dialogueIdx, 'Dialogue boost sits in general settings alongside Night mode')
+}
+
+// The desktop player's own side, with a stand-in for the native player.
+{
+  const { register } = await import('node:module')
+  const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = mkdtempSync(join(tmpdir(), 'shiro-mpv-main-'))
+  const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
+  const stubs = {
+    electron: stub(`export const app = { getPath: () => ${JSON.stringify(dir)}, getAppPath: () => ${JSON.stringify(dir)}, isPackaged: false }; export const sharedTexture = null`),
+    'electron-libmpv': stub('export default class { constructor (o) { this.o = o; globalThis.__mpvMade(this) } initialize () { return { ok: true } } property () {} observeProperty () {} getRawProperty () { return null } releaseFrame () {} destroy () {} resize () {} command (...a) { return globalThis.__mpvCommand(this, a) } commandSync (...a) { return globalThis.__mpvCommand(this, a) } }')
+  }
+  register(stub(`const stubs = ${JSON.stringify(stubs)}; export const resolve = (s, c, next) => stubs[s] ? { shortCircuit: true, url: stubs[s] } : next(s, c)`))
+  globalThis.__mpvMade = () => {}
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+  // A preview picture belongs to the moment it was asked for, or there is none.
+  const { ElectronMpvThumbnailer } = await import('../electron/src/main/mpv/thumbnailer.js')
+  let shows = -1
+  let seekMs = 5
+  globalThis.__mpvCommand = (player, [name, arg]) => {
+    const arrive = (at, ms) => setTimeout(() => { shows = at; player.o.onEvent({ type: 'playback-restart' }) }, ms)
+    if (name === 'loadfile') setTimeout(() => { player.o.onEvent({ type: 'file-loaded' }); arrive(0, 30) }, 5)
+    if (name === 'seek') arrive(Number(arg), seekMs)
+    if (name === 'screenshot-to-file') writeFileSync(arg, String(shows))
+    return 0
+  }
+  const thumbs = new ElectronMpvThumbnailer()
+  const at = async (timeSec) => {
+    const got = await thumbs.getThumbnail({ url: 'http://127.0.0.1/a.mkv', timeSec })
+    return got ? Number(Buffer.from(got.bytes).toString()) : null
+  }
+  assert.equal(await at(50), 50, 'not the start, where the file opened a moment later')
+  seekMs = 2700
+  assert.equal(await at(100), null, 'a jump that takes too long gives no picture')
+  seekMs = 400
+  assert.equal(await at(200), 200, 'and its late arrival does not pass for the next one')
+  await thumbs.destroy()
+
+  // The track menu shows a subtitle's own name; only the file on disk gets a plain one.
+  const { ElectronMpvController } = await import('../electron/src/main/mpv/controller.js')
+  const added = []
+  globalThis.__mpvCommand = (_player, args) => { if (args[0] === 'sub-add') added.push(args); return 0 }
+  const main = new ElectronMpvController(null, { info () {}, warn () {}, error () {} })
+  assert.equal(main.init().ok, true)
+  for (const name of ['Zażółć gęślą.ass', '葬送のフリーレン 01.ass', '../Fate/Zero 1.5.srt', '']) assert.equal((await main.addSubtitleContent({ content: 'x', name })).ok, true)
+  assert.deepEqual(added.map((args) => args[3]), ['Zażółć gęślą', '葬送のフリーレン 01', '../Fate/Zero 1.5', 'Subtitle'])
+  for (const [, file] of added) assert.match(file.slice(join(dir, 'tmp', 'mpv-subs').length + 1), /^[\w.\-()[\] ]+$/)
+  await main.destroy()
+
+  // A list of addresses that calls itself a video is not opened, from the disk or from a server; a server's key stays with it.
+  const { isReferenceHead, inspectMedia } = await import('../electron/src/main/mpv/mediaHead.js')
+  const mkv = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 1, 0, 0, 0])
+  const utf16 = (text) => Buffer.from('\ufeff' + text, 'utf16le')
+  for (const list of ['#EXTM3U\nhttp://a.example/b', '\r\n #extm3u\n', '\ufeff#EXTM3U\n', '# mpv EDL v0\nhttp://a', 'ffconcat version 1.0\n', '[playlist]\nFile1=a', '[Reference]\nRef1=a',
+    '[InternetShortcut]\nURL=a', 'FILE "a" WAVE\n', 'REM a\n', '<?xml version="1.0"?><MPD a>', 'v=0\nc=IN IP4 10.0.0.1', 'PK\x03\x04aa', 'Rar!\x1a\x07', utf16('#EXTM3U\n'), utf16('#EXTM3U\n').swap16()]) {
+    assert.equal(isReferenceHead(Buffer.from(list)), true, String(list))
+  }
+  for (const start of ['', '\0'.repeat(4096), '\x1aE\xdf\xa3\x01\0', '\0\0\0 ftypisom', 'RIFF\x10\0\0\0AVI LIST', 'G@\0\x10', '\0\0\0\0G@\0\x10', 'OggS\0\x02', 'FLV\x01\x05\0', '0&\xb2u\x8ef\xcf\x11',
+    '.RMF\0\0\0\x12', '\0\0\x01\xba', 'junk before it \x1aE\xdf\xa3', '\xff\xfe\x1aE\xdf\xa3\x01\0', '\xef\xbb\xbf\x1aE\xdf\xa3']) {
+    assert.equal(isReferenceHead(Buffer.from(start, 'latin1')), false, start.slice(0, 20))
+  }
+
+  const http = await import('node:http')
+  const asked = []
+  const pages = {
+    '/real.mkv': mkv, '/fake.mkv': '#EXTM3U\nhttp://localhost/a', '/own/index.m3u8': '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="key"\n#EXTINF:1,\n0.ts\n',
+    '/far/index.m3u8': '#EXTM3U\n#EXTINF:1,\nhttp://other.example/0.ts\n', '/local/index.m3u8': '#EXTM3U\n', '/remote/v1/stream/a': mkv
+  }
+  const servers = await Promise.all(['first', 'other'].map((name) => new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      const at = req.url.split('?')[0]
+      asked.push([name, at, req.headers['x-emby-token']])
+      if (at === '/slow.mkv') return
+      if (at === '/moved.mkv') return res.writeHead(302, { location: `${other}/real.mkv` }).end()
+      res.writeHead(pages[at] ? 200 : 404).end(pages[at])
+    })
+    server.listen(0, '127.0.0.1', () => resolve(server))
+  })))
+  const [first, other] = servers.map((server) => `http://127.0.0.1:${server.address().port}`)
+  const libraryFs = await import('../electron/src/main/libraryFs.js')
+  const disk = (name, content) => { const file = join(dir, name); writeFileSync(file, content); libraryFs.registerPickedVideoFile(file); return file }
+  const opened = []
+  const set = {}
+  globalThis.__mpvMade = (player) => { player.property = (name, value) => { set[name] = value } }
+  globalThis.__mpvCommand = (_player, [name, ...rest]) => {
+    if (name === 'change-list') { if (rest[1] === 'clr') set.headers = []; else set.headers.push(rest[2]) }
+    if (name === 'loadfile') opened.push([rest[0], set['access-references'], set.headers.join()])
+    return 0
+  }
+  const headers = { 'X-Emby-Token': 'secret' }
+  const player = new ElectronMpvController(null, { info () {}, warn () {}, error () {} })
+  const open = async (source) => { opened.length = 0; const res = await player.load(source); return res.ok ? opened[0] : res.code }
+  try {
+    assert.equal(await open({ localPath: disk('fake.mkv', '#EXTM3U\n\\\\other\\share\\a.mkv') }), 'unsupported')
+    assert.equal((await open({ localPath: disk('real.mkv', mkv) }))[1], 'yes', 'chapters in the files beside it')
+    assert.equal((await open({ localPath: disk('coming.mkv', Buffer.alloc(5000)) }))[1], 'no')
+    if (process.platform === 'win32') {
+      mkdirSync(join(dir, 'Show.'))
+      assert.match((await open({ localPath: disk('Show./01.mkv', mkv) }))[0], /^\\\\\?\\.*\\Show\.\\01\.mkv$/, 'the player would look in "Show"')
+    }
+    assert.equal(await open({ url: `${first}/fake.mkv`, headers }), 'unsupported')
+    assert.deepEqual(await open({ url: `${first}/real.mkv`, headers }), [`${first}/real.mkv`, 'no', 'X-Emby-Token: secret'])
+    assert.deepEqual(await open({ url: `${first}/moved.mkv`, headers }), [`${other}/real.mkv`, 'no', ''])
+    assert.deepEqual(await open({ url: `${first}/own/index.m3u8`, headers }), [`${first}/own/index.m3u8`, 'yes', 'X-Emby-Token: secret'])
+    assert.deepEqual(await open({ url: `${first}/far/index.m3u8`, headers }), [`${first}/far/index.m3u8`, 'yes', ''])
+    assert.equal(await open({ url: `${first}/local/index.m3u8` }), 'unsupported', 'a name a stranger chose')
+    asked.length = 0
+    await open({ url: `${first}/remote/v1/stream/a?quality=720p`, headers })
+    assert.deepEqual(asked, [], 'a conversion is not started twice')
+    assert.deepEqual((await inspectMedia(`${first}/slow.mkv`, headers, { timeoutMs: 100 })), { isRefused: false, target: `${first}/slow.mkv`, headers, followsReferences: false })
+    assert.deepEqual(asked.filter(([name, , key]) => name === 'other' && key), [])
+
+    const pictures = new ElectronMpvThumbnailer()
+    opened.length = 0
+    assert.equal(await pictures.getThumbnail({ url: `${first}/fake.mkv`, headers, timeSec: 1 }), null)
+    assert.deepEqual(opened, [])
+    await pictures.destroy()
+  } finally {
+    await player.destroy()
+    for (const server of servers) { server.closeAllConnections(); server.close() }
+  }
+  await pause(50)
+  rmSync(dir, { recursive: true, force: true })
 }
 
 console.log('mpv-engine-selftest: ok')

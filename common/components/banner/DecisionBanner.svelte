@@ -15,6 +15,7 @@
   import { onMount } from 'svelte'
   import { cubicOut } from 'svelte/easing'
   import { ChevronDown, ChevronUp, Lock, RotateCw, Search, Wrench, X } from 'lucide-svelte'
+  import { toast } from 'svelte-sonner'
   import { click } from '@/modules/lib/click.js'
   import { popover } from '@/modules/lib/popover.js'
   import { prefersReducedMotion, popoverPop, smoothSlide } from '@/modules/motion.js'
@@ -27,6 +28,7 @@
   import { privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'
   import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'
   import { retryGrab } from '@/modules/seasonal/grab/client.js'
+  import { retryWords } from '@/modules/seasonal/grab/retryWords.js'
   import { decisionQueue, dismissDecision, dismissAllDecisions, startDecisionQueue } from '@/modules/seasonal/grab/decisionQueue.js'
   import ErrorDetails from '@/components/ErrorDetails.svelte'
   import { cutText } from '@/modules/lib/cutText.js'
@@ -215,11 +217,27 @@
     dismissDecision(item.anilistId, item.episode, item.reason)
   }
 
+  /** @param {any[]} items @returns {Promise<Array<{ title: string, episode: number, res: any }>>} */
+  async function retryEach (items) {
+    const tried = []
+    for (const item of items) {
+      const res = await retryGrab({ anilistId: item.anilistId, episode: item.episode }).catch((error) => { console.error('retry failed', error); return null })
+      tried.push({ title: item.title || 'This show', episode: item.episode, res })
+      if (res?.cancelled) break // a question was closed: the answer for the rest too
+    }
+    return tried
+  }
+
+  function sayRetried (tried) {
+    const said = retryWords(tried)
+    if (said) toast[said.kind](said.title, { description: said.description || undefined, duration: 8_000 })
+  }
+
   async function retrySingle (item) {
     if (retryingKeys.has(item.key) || retryingShows.has(item.anilistId)) return
     retryingKeys = new Set([...retryingKeys, item.key])
     try {
-      await retryGrab({ anilistId: item.anilistId, episode: item.episode }).catch(() => {})
+      sayRetried(await retryEach([item]))
     } finally {
       const next = new Set(retryingKeys)
       next.delete(item.key)
@@ -227,13 +245,12 @@
     }
   }
 
-  async function retryShow (group) {
-    if (retryingShows.has(group.anilistId)) return
+  /** @returns {Promise<Array<{ title: string, episode: number, res: any }>>} */
+  async function retryGroup (group) {
+    if (retryingShows.has(group.anilistId)) return []
     retryingShows = new Set([...retryingShows, group.anilistId])
     try {
-      for (const d of group.items) {
-        await retryGrab({ anilistId: d.anilistId, episode: d.episode }).catch(() => {})
-      }
+      return await retryEach(group.items)
     } finally {
       const next = new Set(retryingShows)
       next.delete(group.anilistId)
@@ -241,11 +258,13 @@
     }
   }
 
+  const retryShow = async (group) => sayRetried(await retryGroup(group))
+
   async function retryAll () {
     if (retryingAll || !grouped.length) return
     retryingAll = true
     try {
-      await Promise.all(grouped.map((g) => retryShow(g)))
+      sayRetried((await Promise.all(grouped.map((g) => retryGroup(g)))).flat())
     } finally {
       retryingAll = false
     }

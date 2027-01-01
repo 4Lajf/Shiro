@@ -62,9 +62,10 @@ ok('the Fix-the-search panel\'s numbering rules', () => {
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const stubs = {
   '/common/modules/anime/anime.js': stub('export function nextAiring () { return null }'),
+  '/common/modules/seasonal/grab/ownNumbers.js': stub('export async function knowNumbers () {}'),
   '/common/modules/seasonal/listTargets.js': stub('export async function getSeasonalListEntries () { return globalThis.__grabEntries || [] }'),
   '/common/modules/providers/anilist/anilist.js': stub('export const anilistClient = { title: (m) => m?.title?.romaji || "" }'),
-  '/common/modules/seasonal/weekSchedule.js': stub('export async function collectScheduleEntries () { return [] }; export function startOfLocalDay (d) { return new Date(d) }')
+  '/common/modules/seasonal/weekSchedule.js': stub('export async function collectScheduleEntries () { return [] }; export function startOfLocalDay (d) { const dt = new Date(d); dt.setHours(0, 0, 0, 0); return dt }; export function addLocalDays (d, n) { const dt = startOfLocalDay(d); return new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + n) }; export function localDayKey (d) { const dt = startOfLocalDay(d); return `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,"0")}-${String(dt.getDate()).padStart(2,"0")}` }')
 }
 register(stub(`
 const stubs = ${JSON.stringify(stubs)}

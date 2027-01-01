@@ -25,6 +25,7 @@ import {
 import {
   getWatchCalendarSnapshot,
   applyRemoteWatchCalendar,
+  markWatchCalendarSynced,
   onWatchCalendarChange,
   clearSeenEpisodeRatiosForResets
 } from '@/modules/seasonal/watchCalendar.js'
@@ -36,6 +37,10 @@ import {
 import {
   sanitizeLibrarySyncPayload,
   sanitizeProgressEntry,
+  filterMassDeleteLocalList,
+  filterMassDeleteWatchCalendar,
+  filterMassClearLocalNotes,
+  filterMassProgressResets,
   diffWatchCalendarSnapshots,
   diffLocalNotesSnapshots
 } from './protocol.js'
@@ -45,7 +50,7 @@ const debug = Debug('ui:lan-sync')
 
 export const lanSyncStatus = writable({
   supported: Boolean(LAN_SYNC.supported),
-  enabled: settings.value?.lanLibrarySync !== false,
+  enabled: settings.value?.lanLibrarySync === true,
   running: false,
   peers: /** @type {Array<{ deviceId: string, deviceName: string, deviceKind: string, ip: string, lastSeenAt: number }>} */ ([])
 })
@@ -152,16 +157,13 @@ export function applyIncomingLanPayload (rawPayload) {
     let newlyReset = null
     try {
       const prevResets = getAnimeProgressResets() || {}
-      const fresh = {}
-      for (const [id, ts] of Object.entries(clean.progressResets)) {
-        if (Number(ts) > (Number(prevResets[id]) || 0)) fresh[id] = ts
-      }
+      const fresh = filterMassProgressResets(clean.progressResets, prevResets)
       if (Object.keys(fresh).length > 0) newlyReset = fresh
     } catch {}
-    try {
-      if (mergeRemoteAnimeProgressResets(clean.progressResets) > 0) changed = true
-    } catch {}
     if (newlyReset) {
+      try {
+        if (mergeRemoteAnimeProgressResets(newlyReset) > 0) changed = true
+      } catch {}
       try {
         clearSeenEpisodeRatiosForResets(newlyReset)
       } catch {}
@@ -169,29 +171,34 @@ export function applyIncomingLanPayload (rawPayload) {
   }
   if (clean.localList) {
     try {
-      if (localList.merge(clean.localList)) changed = true
+      const guardedList = filterMassDeleteLocalList(localList.snapshot(), clean.localList)
+      if (guardedList && localList.merge(guardedList)) changed = true
     } catch {}
   }
   if (clean.watchCalendar) {
     try {
-      if (applyRemoteWatchCalendar(clean.watchCalendar)) changed = true
+      const guardedCal = filterMassDeleteWatchCalendar(getWatchCalendarSnapshot(), clean.watchCalendar)
+      if (guardedCal && applyRemoteWatchCalendar(guardedCal)) changed = true
     } catch {}
   }
   if (clean.localNotes) {
     try {
-      if (applyRemoteLocalNotes(clean.localNotes)) changed = true
+      const guardedNotes = filterMassClearLocalNotes(getLocalNotesSnapshot(), clean.localNotes)
+      if (guardedNotes && applyRemoteLocalNotes(guardedNotes)) changed = true
     } catch {}
   }
   if (Array.isArray(clean.progress) && clean.progress.length > 0) {
     try {
-      if (mergeRemoteAnimeProgress(clean.progress) > 0) changed = true
+      // Tag unauthenticated LAN progress so resume works while Smart Storage Cleanup never deletes disk files from it (R9).
+      const tagged = clean.progress.map((p) => ({ ...p, unauthenticatedLan: true }))
+      if (mergeRemoteAnimeProgress(tagged) > 0) changed = true
     } catch {}
   }
   return changed
 }
 
 export async function triggerLanLibrarySync () {
-  if (!LAN_SYNC.supported || settings.value?.lanLibrarySync === false) return false
+  if (!LAN_SYNC.supported || settings.value?.lanLibrarySync !== true) return false
   await LAN_SYNC.syncSnapshot(buildFullLibrarySnapshot()).catch(() => {})
   return LAN_SYNC.triggerDiscovery().catch(() => false)
 }
@@ -212,6 +219,8 @@ export function initLanLibrarySync () {
   let lastLocalSnap = localList.snapshot()
   let lastWatchCalendarSnap = getWatchCalendarSnapshot()
   let lastLocalNotesSnap = getLocalNotesSnapshot()
+  // While one of these waits, what was last sent stays as it is: taken anew for a change that arrives meanwhile, the viewer's own change
+  // would count as sent and reach the other devices late.
   let listBroadcastTimer = null
   let calendarBroadcastTimer = null
   let notesBroadcastTimer = null
@@ -243,24 +252,25 @@ export function initLanLibrarySync () {
   })
 
   LAN_SYNC.onRemoteUpdate((msg) => {
-    if (!msg?.payload || settings.value?.lanLibrarySync === false) return
+    if (!msg?.payload || settings.value?.lanLibrarySync !== true) return
     const changed = applyIncomingLanPayload(msg.payload)
     if (changed) {
       debug('Merged LAN library update from', msg?.peer?.deviceName || msg?.peer?.ip || 'peer')
-      lastLocalSnap = localList.snapshot()
-      lastWatchCalendarSnap = getWatchCalendarSnapshot()
-      lastLocalNotesSnap = getLocalNotesSnapshot()
+      if (!listBroadcastTimer) lastLocalSnap = localList.snapshot()
+      if (!calendarBroadcastTimer) lastWatchCalendarSnap = getWatchCalendarSnapshot()
+      if (!notesBroadcastTimer) lastLocalNotesSnap = getLocalNotesSnapshot()
       LAN_SYNC.syncSnapshot(buildFullLibrarySnapshot()).catch(() => {})
     }
   })
 
   // Broadcast local library changes (shows added/removed, episode count, status, score, notes, dates, clear)
   localList.onChange?.(({ source }) => {
+    if (source === 'shows') return // only how the list is drawn changed
     if (source !== 'local') {
-      lastLocalSnap = localList.snapshot()
+      if (!listBroadcastTimer) lastLocalSnap = localList.snapshot()
       return
     }
-    if (settings.value?.lanLibrarySync === false) {
+    if (settings.value?.lanLibrarySync !== true) {
       lastLocalSnap = localList.snapshot()
       lastWatchCalendarSnap = getWatchCalendarSnapshot()
       return
@@ -271,7 +281,7 @@ export function initLanLibrarySync () {
       const currentSnap = localList.snapshot()
       const deltaList = diffLocalListSnapshots(lastLocalSnap, currentSnap)
       lastLocalSnap = currentSnap
-      if (settings.value?.lanLibrarySync === false || bgPaused) return
+      if (settings.value?.lanLibrarySync !== true || bgPaused) return
       LAN_SYNC.syncSnapshot(buildFullLibrarySnapshot()).catch(() => {})
       if (deltaList) {
         LAN_SYNC.broadcastDelta({ localList: deltaList, progress: [], progressResets: {} }).catch(() => {})
@@ -283,10 +293,10 @@ export function initLanLibrarySync () {
   // Broadcast "My calendar" changes made on this device (schedules added, edited, moved, skipped, removed, undone)
   onWatchCalendarChange(({ source }) => {
     if (source !== 'local') {
-      lastWatchCalendarSnap = getWatchCalendarSnapshot()
+      if (!calendarBroadcastTimer) lastWatchCalendarSnap = getWatchCalendarSnapshot()
       return
     }
-    if (settings.value?.lanLibrarySync === false) {
+    if (settings.value?.lanLibrarySync !== true) {
       lastWatchCalendarSnap = getWatchCalendarSnapshot()
       return
     }
@@ -296,11 +306,15 @@ export function initLanLibrarySync () {
       const currentSnap = getWatchCalendarSnapshot()
       const deltaCalendar = diffWatchCalendarSnapshots(lastWatchCalendarSnap, currentSnap)
       lastWatchCalendarSnap = currentSnap
-      if (settings.value?.lanLibrarySync === false || bgPaused) return
+      if (settings.value?.lanLibrarySync !== true || bgPaused) return
       // The full snapshot first, so a peer pulling over HTTP after this delta sees the same state.
       LAN_SYNC.syncSnapshot(buildFullLibrarySnapshot()).catch(() => {})
       if (deltaCalendar) {
-        LAN_SYNC.broadcastDelta({ localList: null, progress: [], progressResets: {}, watchCalendar: deltaCalendar }).catch(() => {})
+        LAN_SYNC.broadcastDelta({ localList: null, progress: [], progressResets: {}, watchCalendar: deltaCalendar })
+          .then(() => {
+            if ((lanSyncStatus.value?.peers?.length || 0) > 0) markWatchCalendarSynced(currentSnap)
+          })
+          .catch(() => {})
       }
     }, 250)
     calendarBroadcastTimer.unref?.()
@@ -309,10 +323,10 @@ export function initLanLibrarySync () {
   // Broadcast Shiro in-app anime notes (for both listed and unlisted shows)
   onLocalNotesChange(({ source }) => {
     if (source !== 'local') {
-      lastLocalNotesSnap = getLocalNotesSnapshot()
+      if (!notesBroadcastTimer) lastLocalNotesSnap = getLocalNotesSnapshot()
       return
     }
-    if (settings.value?.lanLibrarySync === false) {
+    if (settings.value?.lanLibrarySync !== true) {
       lastLocalNotesSnap = getLocalNotesSnapshot()
       return
     }
@@ -322,7 +336,7 @@ export function initLanLibrarySync () {
       const currentSnap = getLocalNotesSnapshot()
       const deltaNotes = diffLocalNotesSnapshots(lastLocalNotesSnap, currentSnap)
       lastLocalNotesSnap = currentSnap
-      if (settings.value?.lanLibrarySync === false || bgPaused) return
+      if (settings.value?.lanLibrarySync !== true || bgPaused) return
       LAN_SYNC.syncSnapshot(buildFullLibrarySnapshot()).catch(() => {})
       if (deltaNotes) {
         LAN_SYNC.broadcastDelta({ localList: null, progress: [], progressResets: {}, localNotes: deltaNotes }).catch(() => {})
@@ -333,7 +347,7 @@ export function initLanLibrarySync () {
 
   // Broadcast per-episode playback timestamps (minutes/seconds) as you watch/pause/seek
   onAnimeProgressSaved((entry) => {
-    if (settings.value?.lanLibrarySync === false) return
+    if (settings.value?.lanLibrarySync !== true) return
     const clean = sanitizeProgressEntry(entry)
     if (!clean) return
     const key = clean.mediaId != null && clean.episode != null ? `id:${clean.mediaId}:${clean.episode}` : `name:${clean.name}`
@@ -341,7 +355,7 @@ export function initLanLibrarySync () {
     if (progressBroadcastTimer) clearTimeout(progressBroadcastTimer)
     progressBroadcastTimer = setTimeout(() => {
       progressBroadcastTimer = null
-      if (!pendingProgress.size || settings.value?.lanLibrarySync === false || bgPaused) {
+      if (!pendingProgress.size || settings.value?.lanLibrarySync !== true || bgPaused) {
         pendingProgress.clear()
         return
       }
@@ -355,13 +369,13 @@ export function initLanLibrarySync () {
 
   // Broadcast per-show progress resets (e.g. starting a rewatch)
   onAnimeProgressReset(({ mediaId, resetAt }) => {
-    if (settings.value?.lanLibrarySync === false || bgPaused) return
+    if (settings.value?.lanLibrarySync !== true || bgPaused) return
     LAN_SYNC.syncSnapshot(buildFullLibrarySnapshot()).catch(() => {})
     LAN_SYNC.broadcastDelta({ localList: null, progress: [], progressResets: { [String(mediaId)]: resetAt } }).catch(() => {})
   })
 
   settings.subscribe((val) => {
-    const enabled = val?.lanLibrarySync !== false
+    const enabled = val?.lanLibrarySync === true
     if (enabled === lastEnabled) return
     lastEnabled = enabled
     applyServiceState(enabled).catch(() => {})
@@ -369,7 +383,7 @@ export function initLanLibrarySync () {
 
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('online', () => {
-      if (settings.value?.lanLibrarySync !== false && !bgPaused) {
+      if (settings.value?.lanLibrarySync === true && !bgPaused) {
         triggerLanLibrarySync().catch(() => {})
       }
     })
@@ -379,7 +393,7 @@ export function initLanLibrarySync () {
   if (SUPPORTS.isAndroid && typeof ANDROID.onAppStateChange === 'function') {
     ANDROID.onAppStateChange((state) => {
       const active = typeof state === 'boolean' ? state : Boolean(state?.isActive)
-      const wantEnabled = settings.value?.lanLibrarySync !== false
+      const wantEnabled = settings.value?.lanLibrarySync === true
       if (!active) {
         bgPaused = true
         applyServiceState(false).catch(() => {})

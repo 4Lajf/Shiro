@@ -28,7 +28,8 @@ export const DEFAULT_RELAY_SERVER_SETTINGS = Object.freeze({
 export function normalizeRelayServerUrl (raw) {
   let text = String(raw || '').trim()
   if (!text || text.startsWith('/')) return ''
-  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
+  const hadExplicitScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(text)
+  if (!hadExplicitScheme) {
     const isLocal = /^(?:localhost|127\.0\.0\.1|\[::1\])(?:[:/]|$)/i.test(text)
     text = `${isLocal ? 'http' : 'https'}://${text}`
   }
@@ -37,8 +38,15 @@ export function normalizeRelayServerUrl (raw) {
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return ''
     if (!u.hostname) return ''
     const host = u.hostname.toLowerCase()
-    const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]'
-    if (!isLocalHost && !host.includes('.')) return ''
+    const bareHost = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
+    if (
+      /^169\.254\.\d{1,3}\.\d{1,3}$/.test(bareHost) ||
+      /^fe[89ab][0-9a-f]:/i.test(bareHost) ||
+      /^::ffff:(?:169\.254\.\d{1,3}\.\d{1,3}|a9fe:[0-9a-f]{1,4})$/i.test(bareHost)
+    ) return ''
+    const isLocalOrIp = host === 'localhost' || host === '127.0.0.1' || host.includes(':')
+    // Bare single words without scheme (like "f") are not hostnames, but explicit-scheme LAN hosts (http://nas:9000) and IPv6 literals are valid.
+    if (!hadExplicitScheme && !isLocalOrIp && !host.includes('.')) return ''
     u.username = ''
     u.password = ''
     u.search = ''
@@ -150,23 +158,47 @@ export function plainRelayError (raw) {
   if (/private releases are not supported/i.test(text)) return 'Private releases are not supported with this pass. Turn on regular downloads on error in Settings to get them directly.'
   if (/no playable video file was found/i.test(text)) return 'The server finished, but no playable video file was found.'
   if (/no safe downloadable files/i.test(text)) return 'No safe files matched this request on the download server.'
-  if (/already writing this file|already at this place/i.test(text)) return 'A file is already saved in that folder.'
+  if (/no safe place on disk/i.test(text)) return 'The download server returned an invalid file path.'
+  if (/would land on a place that is taken|already writing this file|already at this place/i.test(text)) return 'A file with the same name is already in that folder (it may be an unfinished download). Remove the old download or choose another folder in Settings.'
+  if (/ENOSPC|no space left|disk takes no more/i.test(text)) return 'Not enough free space on disk for this download.'
+  if (/certificate|CERT_|UNABLE_TO_VERIFY|SELF_SIGNED|DEPTH_ZERO_SELF_SIGNED|ERR_TLS/i.test(text)) return 'Could not verify a secure connection to the download server.'
   if (/not configured/i.test(text)) return 'Set up your download server in Settings first.'
   if (/pass_inactive|expired or revoked|revoked|expired|\b403\b/i.test(text)) return 'This access pass is expired or no longer active.'
   if (/not_found|not found|\b404\b|\b410\b|no longer available/i.test(text)) return 'This access pass or transfer could not be found on the server.'
+  if (/rate.?limit|too many requests|\b429\b/i.test(text)) return 'The download server is busy. Try again in a moment.'
   if (/quota|limit|capped|too large|max.?size|slots/i.test(text)) return 'This access pass has reached its server limit.'
   if (/timed out|timeout|ETIMEDOUT|ESOCKETTIMEDOUT/i.test(text)) return 'The download server took too long to respond.'
-  if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|ECONNRESET|socket hang up|lost connection|could not reach/i.test(text)) return 'Could not reach the download server. Check the address and your connection.'
+  if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|ECONNRESET|socket hang up|fetch failed|lost connection|could not reach|could not resolve host/i.test(text)) return 'Could not reach the download server. Check the address and your connection.'
   if (/web page instead of the file/i.test(text)) return 'The download server returned an unexpected response instead of the video file.'
+  if (/blocked request to/i.test(text)) return 'The download server address leads back to this device. Check the server address in Settings.'
+  if (/blocked (?:insecure )?redirect/i.test(text)) return 'The download server redirected to an unsafe address. Check the server address in Settings.'
+  if (/parse error|body exceeds maximum/i.test(text)) return 'The download server gave an unexpected answer. Check the server address in Settings.'
   if (/invalid url|unsupported protocol/i.test(text)) return 'Check the download server address in Settings.'
-  if (/bytes are on the disk|ended early|sent \d+ bytes/i.test(text)) return 'The transfer was interrupted before the file finished. Try again.'
+  if (/bytes are on the disk|ended early|closed early|sent \d+ bytes/i.test(text)) return 'The transfer was interrupted before the file finished. Try again.'
   if (/returned no files/i.test(text)) return 'The download server could not find any files for this release.'
   if (/stopped this transfer/i.test(text)) return 'The download server stopped this transfer.'
-  // Never pass raw HTTP codes, Node error codes, internal snake_case keys, or ms counts to viewers.
-  if (/\b(?:HTTP\s*\d{3}|CDN|E[A-Z]{4,}|getaddrinfo|\d+ms)\b|^[a-z0-9]+_[a-z0-9_]+$/i.test(text)) {
+  // Never pass raw HTTP codes, Node error codes (uppercase ECONNREFUSED/ENOSPC/...), internal snake_case keys, or ms counts to viewers.
+  if (/\bE[A-Z]{4,}\b/.test(text) || /\b(?:HTTP\s*\d{3}|CDN|URL|getaddrinfo|\d+ms)\b|^[a-z0-9]+_[a-z0-9_]+$/i.test(text)) {
     return 'The download server could not complete this request. Try again in a moment.'
   }
   return text
+}
+
+/**
+ * Why the Download Server (or this computer) turned a download down for good, as a word other code can act on.
+ * @param {unknown} raw the same text `plainRelayError` words for the viewer
+ * @returns {'private' | 'no_space' | 'place_taken' | 'pass' | 'limit' | 'no_files' | 'other'} `private`, `no_files` and `place_taken` are about
+ *   this release; `limit` and `pass` about the viewer's access pass; `no_space` about the disk
+ */
+export function relayRefusalReason (raw) {
+  const text = String(raw instanceof Error ? raw.message : (raw ?? ''))
+  if (/private releases are not supported/i.test(text)) return 'private'
+  if (/ENOSPC|no space left|disk takes no more/i.test(text)) return 'no_space'
+  if (/would land on a place that is taken|already writing this file|already at this place/i.test(text)) return 'place_taken'
+  if (/pass_inactive|expired|revoked|no longer active|\b403\b/i.test(text)) return 'pass'
+  if (/quota|limit|capped|too large|max.?size|slots/i.test(text)) return 'limit'
+  if (/no safe downloadable files|returned no files|no playable video/i.test(text)) return 'no_files'
+  return 'other'
 }
 
 /**

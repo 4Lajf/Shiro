@@ -12,6 +12,7 @@ import bencode from 'bencode'
 import FSChunkStore from 'fs-chunk-store'
 import UnsafeFileGuardStore from '../client/lib/unsafeFileStore.js'
 import { refusedWritePlaces, protectWritePlace, protectedWritePlaces, CACHE_FOLDER_NAME } from '../client/lib/writePlaces.js'
+import { diskPath, filesOnDisk, removeTorrentFiles } from '../client/lib/torrentFiles.js'
 import Cache from '../client/lib/torrentcache.js'
 
 let passed = 0
@@ -241,6 +242,39 @@ try {
     assert.equal(await get(holey), null)
     await close(holey)
     assert.deepEqual(tree(path.join(downloads, 'Empty Pack')), [['a.mkv', 'YYYYYYYYYY'], ['b.mkv', 'YYYYYYYYYY'], ['sub/empty.txt', '']])
+  })
+
+  await ok('a release whose name begins with dots is an ordinary one: found, judged and deleted like any other', async () => {
+    const top = '...Dots [1080p]'
+    const files = await release(top, [['..Dots - 01.mkv']])
+    assert.deepEqual(await write(UnsafeFileGuardStore, files), [])
+    assert.equal(diskPath(downloads, files[0].path), path.join(downloads, top, '..Dots - 01.mkv'))
+    assert.equal(await filesOnDisk(downloads, files, [0]), true)
+    mkdirSync(path.join(downloads, top, OTHER))
+    const short = shortNameOf(path.join(downloads, top), OTHER)
+    if (short) assert.deepEqual(refusedWritePlaces([path.join(downloads, top, short, 'x.mkv')], downloads), [0], 'another spelling of a folder in it is seen')
+    rmdirSync(path.join(downloads, top, OTHER))
+    assert.deepEqual(await removeTorrentFiles(downloads, files), { removed: 1, failed: [] })
+    assert.ok(!existsSync(path.join(downloads, top)))
+    for (const outside of ['../x.mkv', '..', 'a/../../x.mkv']) assert.equal(diskPath(downloads, outside), null, outside)
+  })
+
+  await ok('a release that names the app\'s own records deletes none of them, nor a file it only reaches by another name', async () => {
+    const records = ['finished.json', RECORD]
+    const files = await release(CACHE_FOLDER_NAME, [['Show - 01.mkv'], ...records.map((name) => [name])])
+    const before = new Map(records.map((name) => [name, existsSync(path.join(cache, name)) ? readFileSync(path.join(cache, name)) : null]))
+    mkdirSync(cache, { recursive: true })
+    for (const name of records) writeFileSync(path.join(cache, name), 'record')
+    assert.deepEqual(await removeTorrentFiles(downloads, files), { removed: 0, failed: [] })
+    for (const name of records) assert.equal(readFileSync(path.join(cache, name), 'utf8'), 'record', name)
+    for (const [name, bytes] of before) bytes ? writeFileSync(path.join(cache, name), bytes) : rmSync(path.join(cache, name))
+    mkdirSync(path.join(downloads, OTHER), { recursive: true })
+    const own = path.join(downloads, OTHER, 'Kept Long Name Of Another - 01.mkv')
+    writeFileSync(own, 'other')
+    const short = shortNameOf(path.join(downloads, OTHER), path.basename(own))
+    if (short) assert.deepEqual(await removeTorrentFiles(downloads, await release(OTHER, [[short], ['Show - 02.mkv']])), { removed: 0, failed: [] })
+    assert.equal(readFileSync(own, 'utf8'), 'other')
+    rmSync(own)
   })
 
   await ok('what it costs: the time to judge 2,000 files of one release is printed, and stays within seconds', async () => {

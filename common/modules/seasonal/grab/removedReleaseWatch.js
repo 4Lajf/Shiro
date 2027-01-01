@@ -70,8 +70,9 @@ export async function onRemovedRelease (removed) {
       }
       if (matching.length) {
         const { checkNow } = await import('./client.js')
+        const { cache } = await import('@/modules/cache.js')
         for (const row of matching) {
-          checkNow({ manual: false, anilistId: row.anilistId, episode: row.episode, recovery: true }).catch(() => {})
+          checkNow({ manual: false, anilistId: row.anilistId, episode: row.episode, askedMedia: cache.getMedia(row.anilistId) || null, recovery: true }).catch(() => {})
         }
       }
     } catch {}

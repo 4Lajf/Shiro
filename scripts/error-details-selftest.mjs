@@ -54,4 +54,45 @@ const scrubbed = rawText(new Error('GET http://100.64.0.1:8789/remote/v1/stream/
 assert.equal(scrubbed.includes('superSecretRemoteTok123'), false, 'query token must be redacted in error details')
 assert.equal(scrubbed.includes('eyJsecret.jwt.token'), false, 'Bearer token must be redacted in error details')
 
+// ---- "Pop-up messages" (common/modules/popupMessagesCore.js) ----
+{
+  const { applyPopupChoice, ANSWER_MS } = await import('../common/modules/popupMessagesCore.js')
+  const shown = []
+  const closed = []
+  const toast = { dismiss: (id) => { closed.push(id) }, promise: (work, opts) => { shown.push(['promise', opts.loading, opts.success, opts.error]) } }
+  for (const kind of ['error', 'warning', 'success', 'info', 'message', 'loading']) toast[kind] = (title, opts) => { shown.push([kind, title, opts]); return opts?.id ?? 'new' }
+  let level = 'All'
+  let sincePress = Infinity
+  applyPopupChoice(toast, { level: () => level, sincePress: () => sincePress })
+  const kinds = (opts) => {
+    shown.length = 0
+    for (const kind of ['error', 'warning', 'success', 'info', 'message', 'loading']) toast[kind]('t', opts)
+    return shown.map(([kind]) => kind).join(' ')
+  }
+  const all = 'error warning success info message loading'
+  for (const [choice, byItself, afterPress] of [['All', all, all], [undefined, all, all], ['Warnings / Successes', 'warning success', 'error warning success info message'], ['Errors', 'error', 'error warning info message'], ['None', '', 'error warning info message']]) {
+    level = choice
+    sincePress = ANSWER_MS + 1
+    assert.equal(kinds(), byItself, `${choice}, by itself`)
+    sincePress = 2_000
+    assert.equal(kinds(), afterPress, `${choice}, after a press`)
+  }
+  level = 'None'
+  sincePress = Infinity
+  for (const opts of [{ action: {} }, { cancel: {} }, { always: true }]) assert.equal(kinds(opts), all, 'a question, or what the viewer has to know')
+  assert.ok(shown.every(([, , opts]) => !('always' in opts)))
+  assert.equal(kinds({ duration: Infinity }), 'error', 'one that stays until it is closed')
+  // Progress that was left out: its good end too, its failure not, however long it took. And never an empty id, which closes everything.
+  shown.length = 0
+  const id = toast.loading('Downloading')
+  assert.ok(id)
+  toast.error('It failed', { id })
+  assert.deepEqual(shown.map(([kind]) => kind), ['error'])
+  toast.success('Done', { id: 'on-screen' })
+  assert.ok(closed.includes('on-screen'), 'the one it would have replaced does not stay')
+  shown.length = 0
+  toast.promise(null, { loading: 'l', success: 's', error: 'e' })
+  assert.deepEqual(shown, [['promise', undefined, undefined, 'e']])
+}
+
 console.log('error-details selftest: PASS')

@@ -5,6 +5,9 @@ import { createServer as createHTTPServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, extname, join } from 'node:path'
 import { STREAM_HOST, streamOriginAllowed } from './streamServer.js'
+import { isVideoFilePath } from '../../common/modules/anime/videoFiles.js'
+import { SUBS_FOLDER, sideFileOwners } from '../../common/modules/torrentSelection.js'
+import { AUDIO_EXT_SET, extractEpisodeHint, isSidecarStemMatch, parseAudioTrackMeta, isSoundtrackAudioPath } from '../../common/modules/library/mediaServerLayout.js'
 
 const MIME_BY_EXT = {
   '.mkv': 'video/x-matroska',
@@ -19,12 +22,32 @@ const MIME_BY_EXT = {
   '.flv': 'video/x-flv'
 }
 
+const AUDIO_MIME_BY_EXT = {
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.mka': 'audio/x-matroska',
+  '.flac': 'audio/flac',
+  '.opus': 'audio/ogg',
+  '.ogg': 'audio/ogg',
+  '.mp3': 'audio/mpeg',
+  '.ac3': 'audio/ac3',
+  '.eac3': 'audio/eac3',
+  '.dts': 'audio/vnd.dts',
+  '.wav': 'audio/wav'
+}
+
 const SUB_EXTS = new Set(['.ass', '.ssa', '.srt', '.vtt'])
 const MAX_SIDECAR_SUB_BYTES = 25 * 1024 * 1024
+const MAX_SIDECAR_AUDIO_BYTES = 512 * 1024 * 1024
 
 /** @param {string} filename */
 export function videoMimeType (filename) {
   return MIME_BY_EXT[extname(String(filename || '')).toLowerCase()] || 'application/octet-stream'
+}
+
+/** @param {string} filename */
+export function audioMimeType (filename) {
+  return AUDIO_MIME_BY_EXT[extname(String(filename || '')).toLowerCase()] || 'application/octet-stream'
 }
 
 /**
@@ -324,6 +347,7 @@ export class RemoteHttpFile extends EventEmitter {
       })
 
       if (res.status === 403 || res.status === 410) {
+        try { await res.body?.cancel?.() } catch {}
         try { self.#onUrlExpired?.() } catch {}
         const refreshed = await self.#resolveUrl(true)
         if (refreshed) {
@@ -336,6 +360,7 @@ export class RemoteHttpFile extends EventEmitter {
       }
 
       if (!res.ok || !res.body) {
+        try { await res.body?.cancel?.() } catch {}
         throw new Error(`Remote stream failed with HTTP ${res.status}`)
       }
 
@@ -377,39 +402,62 @@ export class RemoteHttpFile extends EventEmitter {
   }
 }
 
+/** Whose the files of a folder are, by its listing: the PC host asks for every episode of a folder in turn. @type {Map<string, Map<number, Set<number>>>} */
+const ownersByListing = new Map()
+function ownersIn (names) {
+  const key = names.join('\n')
+  let owners = ownersByListing.get(key)
+  if (!owners) {
+    if (ownersByListing.size >= 8) ownersByListing.clear()
+    ownersByListing.set(key, owners = sideFileOwners(names.map((name) => ({ path: name })), { isRelease: false }))
+  }
+  return owners
+}
+
 /**
- * Find sidecar subtitle files (`.ass`, `.ssa`, `.srt`, `.vtt`) next to a local video file.
- * @param {string} videoPath
-/**
- * List sibling sidecar subtitle files next to a video file on disk (sorted deterministically by name).
+ * List the subtitle files of a video on disk, by the rule a download takes them by (torrentSelection.js `sideFileOwners`): beside it
+ * or in a subtitles folder there, by its name or its episode number, and those in a folder called like the video. A folder can hold
+ * several shows, so a file that only has the number must not name another show.
+ * Those beside the video that carry its name come first, by name: devices ask for a file by its number in this list.
  * @param {string} videoPath
  * @returns {Promise<Array<{ index: number, name: string, ext: string, path: string, size: number }>>}
  */
 export async function listSiblingSubtitles (videoPath) {
   const dir = dirname(videoPath)
-  const stem = basename(videoPath, extname(videoPath)).toLowerCase()
-  let entries
-  try {
-    entries = await readdir(dir, { withFileTypes: true })
-  } catch {
-    return []
-  }
-  const found = []
+  const videoName = basename(videoPath)
+  const same = (name) => name.normalize('NFC').toLowerCase()
+  const stem = same(basename(videoPath, extname(videoPath)))
+  const isSub = (name) => SUB_EXTS.has(extname(name).toLowerCase())
+  const list = (folder) => readdir(join(dir, folder), { withFileTypes: true }).catch(() => [])
+  const entries = await list('')
+  const names = entries.filter((ent) => ent.isFile() && (isSub(ent.name) || isVideoFilePath(ent.name))).map((ent) => ent.name)
+  const own = [] // in a folder called like the video
+  const takeOwn = async (folder) => { for (const ent of await list(folder)) if (ent.isFile() && isSub(ent.name)) own.push(join(folder, ent.name)) }
   for (const ent of entries) {
-    if (!ent.isFile()) continue
-    const ext = extname(ent.name).toLowerCase()
-    if (!SUB_EXTS.has(ext)) continue
-    const subStem = basename(ent.name, ext).toLowerCase()
-    if (subStem === stem || subStem.startsWith(stem + '.') || subStem.startsWith(stem + ' ') || subStem.startsWith(stem + '_')) {
-      try {
-        const subPath = join(dir, ent.name)
-        const info = await stat(subPath)
-        if (!info.isFile() || info.size > MAX_SIDECAR_SUB_BYTES) continue
-        found.push({ name: ent.name, ext: ext.slice(1), path: subPath, size: info.size })
-      } catch {}
+    if (!ent.isDirectory()) continue
+    if (same(ent.name) === stem) await takeOwn(ent.name)
+    else if (SUBS_FOLDER.test(same(ent.name))) {
+      for (const inner of await list(ent.name)) {
+        if (inner.isFile() && isSub(inner.name)) names.push(join(ent.name, inner.name))
+        else if (inner.isDirectory() && same(inner.name) === stem) await takeOwn(join(ent.name, inner.name))
+      }
     }
   }
-  found.sort((a, b) => a.name.localeCompare(b.name))
+  const exact = names.indexOf(videoName)
+  const video = exact === -1 ? names.findIndex((name) => same(name) === same(videoName)) : exact
+  const carriesName = (file) => isSidecarStemMatch(stem, same(basename(file, extname(file))))
+  const owned = [...(video === -1 ? [] : ownersIn(names))].filter(([, videos]) => videos.has(video)).map(([index]) => names[index])
+    .filter((file) => carriesName(file) || titlesLikelySameShow(videoName, file))
+  const isFirst = (file) => basename(file) === file && carriesName(file)
+  const found = []
+  for (const file of [...owned, ...own].sort((a, b) => Number(isFirst(b)) - Number(isFirst(a)) || a.localeCompare(b))) {
+    try {
+      const subPath = join(dir, file)
+      const info = await stat(subPath)
+      if (!info.isFile() || info.size > MAX_SIDECAR_SUB_BYTES) continue
+      found.push({ name: basename(file), ext: extname(file).toLowerCase().slice(1), path: subPath, size: info.size })
+    } catch {}
+  }
   return found.map((s, index) => ({ index, ...s }))
 }
 
@@ -428,6 +476,113 @@ export async function findSiblingSubtitles (videoPath) {
     } catch {}
   }
   return results
+}
+
+const AUDIO_TITLE_NOISE_RX = /\b(?:1080p|720p|2160p|480p|4k|uhd|bd|bdrip|webrip|web|dl|x264|x265|hevc|av1|flac|aac|opus|ac3|eac3|dts|m4a|mka|mkv|mp4|dual|audio|dub|dubbed|multi|sub|subs|vpl|pol|polish|eng|english|jpn|japanese|ger|fre|spa|rus|kor|chi|v[1-4]|repack|proper|uncensored|raw)\b/gi
+const AUDIO_STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'from', 'into', 'part', 'season', 'episode', 'ep', 'ova', 'ona', 'special'])
+
+function showTitleTokensFromName (fileName) {
+  let clean = String(fileName || '').replace(/\.[^.]+$/, '')
+  // Strip bracketed group/codec tags and parenthesized resolution/codec tags
+  clean = clean.replace(/\[[^\]]*\]/g, ' ').replace(/\([^)]*\)/g, ' ')
+  // Cut at season/episode marker so episode titles don't pollute show title comparison
+  clean = clean.replace(/(?:^|[\s._-])(?:s\d{1,2}\s*e\d{1,4}|ep?\.?\s*\d{1,4}|-\s*\d{1,4}(?:\.\d+)?(?:v\d)?)(?:$|[\s._-].*)$/i, ' ')
+  // Strip standalone season indicators (`S2`, `Season 2`, `2nd Season`) so season numbers are checked separately.
+  clean = clean.replace(/(?:^|[\s._-])(?:s\d{1,2}|season[\s._-]*\d{1,2}|\d{1,2}(?:nd|rd|th)[\s._-]+season)(?=$|[\s._-])/gi, ' ')
+  clean = clean.replace(AUDIO_TITLE_NOISE_RX, ' ')
+  const rawTokens = clean
+    .toLowerCase()
+    .split(/[^a-z0-9\u00c0-\u024f\u0400-\u04ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+/)
+    .filter((tok) => tok.length >= 2 && !AUDIO_STOP_WORDS.has(tok))
+  const letterTokens = rawTokens.filter((tok) => /[a-z\u00c0-\u024f\u0400-\u04ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(tok))
+  // Keep pure-numeric anime titles (like `86`) when there are no letter tokens; otherwise drop stray numbers.
+  return letterTokens.length ? letterTokens : rawTokens
+}
+
+function titlesLikelySameShow (videoPathOrName, audioPathOrName) {
+  // Never attach soundtrack / OST audio files (by filename or folder) as anime dubs unless the video itself is an OST.
+  if (isSoundtrackAudioPath(audioPathOrName) && !isSoundtrackAudioPath(videoPathOrName)) {
+    return false
+  }
+  const videoName = String(videoPathOrName || '').split(/[\\/]/).pop() || ''
+  const audioName = String(audioPathOrName || '').split(/[\\/]/).pop() || ''
+  const vTokens = showTitleTokensFromName(videoName)
+  const aTokens = showTitleTokensFromName(audioName)
+  // Audio files named only by episode (`S01E05.pol.m4a`, `05 [VPL].pol.m4a`) inside a show's folder are allowed.
+  if (!aTokens.length || !vTokens.length) return true
+  const vSet = new Set(vTokens)
+  const aSet = new Set(aTokens)
+  let shared = 0
+  for (const tok of aSet) {
+    if (vSet.has(tok)) shared++
+  }
+  if (shared === 0) return false
+  const minCount = Math.min(vSet.size, aSet.size)
+  const maxCount = Math.max(vSet.size, aSet.size)
+  // Require both strong coverage of the shorter title AND symmetric similarity so distinct series
+  // sharing a franchise root (e.g. `Naruto` vs `Naruto Shippuden`) never attach to each other.
+  return shared >= Math.ceil(minCount * 0.6) && (shared / maxCount) >= 0.6
+}
+
+/**
+ * List sibling sidecar audio files (`.m4a`, `.mka`, `.flac`, `.opus`, `.aac`, etc.) next to a video file on disk.
+ * Matches exact stem prefixes (`Episode.pol.m4a`) OR same-folder files with the same episode number and compatible show title
+ * (so a custom dub like `Show - S01E01 [VPL].pol.m4a` pairs with `[SubsPlease] Show - S01E01.mkv`, while unrelated shows
+ * or OST files in a shared download folder are never attached).
+ * @param {string} videoPath
+ * @returns {Promise<Array<{ index: number, name: string, ext: string, path: string, size: number, language: string, languageLabel: string, group: string, label: string }>>}
+ */
+export async function listSiblingAudioTracks (videoPath) {
+  const dir = dirname(videoPath)
+  const videoName = basename(videoPath)
+  const stem = basename(videoPath, extname(videoPath)).toLowerCase()
+  const videoHint = extractEpisodeHint(videoName)
+  let entries
+  try {
+    entries = await readdir(dir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const found = []
+  for (const ent of entries) {
+    if (!ent.isFile()) continue
+    const ext = extname(ent.name).toLowerCase()
+    if (!AUDIO_EXT_SET.has(ext)) continue
+    const audioPath = join(dir, ent.name)
+    if (isSoundtrackAudioPath(audioPath) && !isSoundtrackAudioPath(videoPath)) continue
+    const audioStem = basename(ent.name, ext).toLowerCase()
+    const prefixMatch = isSidecarStemMatch(stem, audioStem)
+    const meta = parseAudioTrackMeta(ent.name)
+    const seasonsCompatible = (vSeason, aSeason) => {
+      if (vSeason != null && aSeason != null) return vSeason === aSeason
+      if (vSeason != null && vSeason !== 1 && aSeason == null) return false
+      if (aSeason != null && aSeason !== 1 && vSeason == null) return false
+      return true
+    }
+    const episodeMatch = !prefixMatch &&
+      videoHint.episode != null &&
+      meta.episode != null &&
+      videoHint.episode === meta.episode &&
+      seasonsCompatible(videoHint.season, meta.season) &&
+      titlesLikelySameShow(videoPath, audioPath)
+    if (!prefixMatch && !episodeMatch) continue
+    try {
+      const info = await stat(audioPath)
+      if (!info.isFile() || info.size <= 0 || info.size > MAX_SIDECAR_AUDIO_BYTES) continue
+      found.push({
+        name: ent.name,
+        ext: ext.slice(1),
+        path: audioPath,
+        size: info.size,
+        language: meta.language,
+        languageLabel: meta.languageLabel,
+        group: meta.group,
+        label: meta.label
+      })
+    } catch {}
+  }
+  found.sort((a, b) => a.name.localeCompare(b.name))
+  return found.map((item, index) => ({ index, ...item }))
 }
 
 /**

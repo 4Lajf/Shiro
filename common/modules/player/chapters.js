@@ -1,5 +1,6 @@
 import { settings } from '@/modules/settings.js'
 import { writable } from 'simple-store-svelte'
+import { heldSpan } from './playedFile.js'
 
 const MAX_TOTAL_SKIP_TIME = 180
 // Cold-open story scenes before the OP are often titled "Intro" in MKVs and AniSkip-constructed
@@ -61,91 +62,214 @@ function constructChapters (results, duration) {
   return chapters
 }
 
-/** @type {Map<string, { at: number, chapters: any[] }>} */
+/** @type {Map<string, { until: number, results: any[] }>} */
 const aniSkipCache = new Map()
-/** @type {Map<string, Promise<any[]>>} */
+/** @type {Map<string, Promise<{ results: any[], isWhole: boolean }>>} */
 const aniSkipInFlight = new Map()
 const ANISKIP_CACHE_TTL_MS = 6 * 60 * 60_000
 const ANISKIP_404_TTL_MS = 60 * 60_000
 const ANISKIP_CACHE_MAX = 100
-const cloneChapters = (list) => (Array.isArray(list) ? list.map((c) => ({ ...c })) : [])
+/** The pauses between tries when there was no answer; after the last one it is asked again once the connection is back. */
+const RETRY_PAUSES_MS = [5_000, 20_000, 60_000]
+/** A file this much longer than the episode the times are for holds more than that episode: where it starts in there is not known. */
+const LONGER_THAN_ONE = 1.5
+/** How far the lengths of the episodes in one file may be from the file's own, in seconds. */
+const LENGTHS_OFF_SEC = 3
 
-async function getChaptersAniSkip (file, duration) {
-  const idMal = Number(file?.media?.media?.idMal)
-  const episode = Number(file?.media?.episode)
-  const durNum = Number(duration)
-  if (!Number.isSafeInteger(idMal) || idMal <= 0 || !Number.isFinite(episode) || episode <= 0) return []
-  if (!Number.isFinite(durNum) || durNum <= 0) return []
-  const roundedDur = Math.round(durNum)
-  const cacheKey = `${idMal}:${episode}:${roundedDur}`
+/** @returns {Promise<any[] | false | null>} false when it has none, null when there was no answer: that says nothing about the episode */
+async function askAniSkip (idMal, episode, episodeLength) {
+  try {
+    const res = await fetch(`https://api.aniskip.com/v2/skip-times/${idMal}/${episode}/?episodeLength=${episodeLength}&types=op&types=ed&types=recap`, { signal: AbortSignal.timeout(10_000) })
+    if (res?.ok) {
+      const results = (await res.json())?.results
+      return Array.isArray(results) ? results : []
+    }
+    return res?.status === 404 ? false : null
+  } catch {
+    return null
+  }
+}
+
+/** The skip times of one episode, one of each kind. `isWhole`: every question was answered. */
+async function skipTimesOf (idMal, episode, duration) {
+  const cacheKey = `${idMal}:${episode}:${Math.round(duration)}`
   const hit = aniSkipCache.get(cacheKey)
-  if (hit && Date.now() < hit.until) return cloneChapters(hit.chapters)
-  if (aniSkipInFlight.has(cacheKey)) return cloneChapters(await aniSkipInFlight.get(cacheKey))
+  if (hit && Date.now() < hit.until) return { results: hit.results, isWhole: true }
+  if (aniSkipInFlight.has(cacheKey)) return aniSkipInFlight.get(cacheKey)
 
   const job = (async () => {
-    try {
-      const resAccurate = await fetch(`https://api.aniskip.com/v2/skip-times/${idMal}/${episode}/?episodeLength=${duration}&types=op&types=ed&types=recap`, { signal: AbortSignal.timeout(10_000) })
-      if (!resAccurate?.ok) {
-        if (resAccurate?.status === 404) {
-          aniSkipCache.delete(cacheKey)
-          aniSkipCache.set(cacheKey, { until: Date.now() + ANISKIP_404_TTL_MS, chapters: [] })
-          if (aniSkipCache.size > ANISKIP_CACHE_MAX) aniSkipCache.delete(aniSkipCache.keys().next().value)
-        }
-        return []
-      }
-      const jsonAccurate = await resAccurate.json()
-      const accurateResults = Array.isArray(jsonAccurate?.results) ? jsonAccurate.results : []
-
-      const map = {}
-      for (const result of accurateResults) {
-        if (!map[result.skipType]) map[result.skipType] = result
-      }
-
-      let roughFailed = false
-      if (!map.op || !map.ed || !map.recap) {
-        try {
-          const resRough = await fetch(`https://api.aniskip.com/v2/skip-times/${idMal}/${episode}/?episodeLength=0&types=op&types=ed&types=recap`, { signal: AbortSignal.timeout(10_000) })
-          if (resRough?.ok) {
-            const jsonRough = await resRough.json()
-            for (const result of (jsonRough?.results || [])) {
-              if (!map[result.skipType]) map[result.skipType] = result
-            }
-          } else if (resRough?.status !== 404) {
-            roughFailed = true
-          }
-        } catch {
-          roughFailed = true
-        }
-      }
-
-      const results = Object.values(map)
-      const chapters = results.length ? constructChapters(results, duration) : []
-      if (!roughFailed) {
-        aniSkipCache.delete(cacheKey)
-        aniSkipCache.set(cacheKey, { until: Date.now() + (chapters.length ? ANISKIP_CACHE_TTL_MS : ANISKIP_404_TTL_MS), chapters })
-        if (aniSkipCache.size > ANISKIP_CACHE_MAX) aniSkipCache.delete(aniSkipCache.keys().next().value)
-      }
-      return chapters
-    } catch {
-      return []
-    } finally {
-      aniSkipInFlight.delete(cacheKey)
+    const accurate = await askAniSkip(idMal, episode, duration)
+    if (accurate === null) return { results: [], isWhole: false }
+    const map = {}
+    for (const result of accurate || []) if (!map[result.skipType]) map[result.skipType] = result
+    const rough = !accurate || (map.op && map.ed && map.recap) ? [] : await askAniSkip(idMal, episode, 0)
+    for (const result of rough || []) if (!map[result.skipType]) map[result.skipType] = result
+    const results = Object.values(map)
+    const isWhole = rough !== null
+    if (isWhole) {
+      aniSkipCache.delete(cacheKey)
+      aniSkipCache.set(cacheKey, { until: Date.now() + (results.length ? ANISKIP_CACHE_TTL_MS : ANISKIP_404_TTL_MS), results })
+      if (aniSkipCache.size > ANISKIP_CACHE_MAX) aniSkipCache.delete(aniSkipCache.keys().next().value)
     }
-  })()
+    return { results, isWhole }
+  })().finally(() => aniSkipInFlight.delete(cacheKey))
   aniSkipInFlight.set(cacheKey, job)
-  return cloneChapters(await job)
+  return job
+}
+
+/** @returns {Promise<{ chapters: any[], isWhole: boolean }>} */
+async function getChaptersAniSkip (file, duration) {
+  const idMal = Number(file?.media?.media?.idMal)
+  const span = heldSpan(file?.media)
+  const episode = span ? span.first : Number(file?.media?.episode)
+  const durNum = Number(duration)
+  if (!Number.isSafeInteger(idMal) || idMal <= 0 || !Number.isFinite(episode) || episode <= 0 || !Number.isFinite(durNum) || durNum <= 0) return { chapters: [], isWhole: true }
+  if (!span) {
+    const { results, isWhole } = await skipTimesOf(idMal, episode, durNum)
+    const fitting = results.filter((result) => durNum < result.episodeLength * LONGER_THAN_ONE)
+    return { chapters: fitting.length ? constructChapters(fitting, durNum) : [], isWhole }
+  }
+  // Each episode of the file has its own times, and starts where the ones before it end: known only when each one's length is, and
+  // together they make the file's.
+  const chapters = []
+  let start = 0
+  let isAllWhole = true
+  for (let number = episode; number <= span.last; number++) {
+    const share = durNum / (span.last - span.first + 1)
+    const { results, isWhole } = await skipTimesOf(idMal, number, share)
+    const length = Number(results[0]?.episodeLength)
+    if (!(length > 0)) return { chapters: [], isWhole }
+    const own = results.filter((result) => Math.abs(result.episodeLength - length) <= LENGTHS_OFF_SEC)
+    const ofEpisode = constructChapters(own, length)
+    ofEpisode[ofEpisode.length - 1].end = length * 1000
+    chapters.push(...ofEpisode.map((chapter) => ({ ...chapter, start: chapter.start + start * 1000, end: chapter.end + start * 1000 })))
+    start += length
+    if (!isWhole) isAllWhole = false
+  }
+  return { chapters: Math.abs(start - durNum) <= LENGTHS_OFF_SEC ? chapters : [], isWhole: isAllWhole }
+}
+
+/**
+ * Which chapter a jump goes to. Back goes to the start of this one first, when it is more than 3 seconds away.
+ * @param {number[]} starts where the chapters start, in seconds and in order
+ * @param {number} now @param {number} delta 1 for the next one, -1 for the one before
+ * @returns {number} its place in `starts`, or -1: there is none behind the last one
+ */
+export function chapterJumpIndex (starts, now, delta) {
+  let current = 0
+  for (let i = 0; i < starts.length; i++) if (starts[i] <= now + 0.5) current = i
+  if (delta < 0 && now - starts[current] > 3) return current
+  return current + delta < starts.length ? Math.max(0, current + delta) : -1
 }
 
 export default class Chapters {
   #data = []
   #embedded = []
+  #aniskip = []
   #store = writable([])
   /** @type {boolean} */
   #destroyed = false
+  #retryPauses
+  /** Ends the wait for the next try. */
+  #stopWaiting = () => {}
+  #loads = 0
+
+  /** @param {{ retryPauses?: number[] }} [opts] */
+  constructor ({ retryPauses = RETRY_PAUSES_MS } = {}) {
+    this.#retryPauses = retryPauses
+  }
+
+  /** Until the pause is over or the connection is back, without a pause only the latter. @param {number} [ms] */
+  #wait (ms) {
+    return new Promise((resolve) => {
+      const timer = ms == null ? null : setTimeout(() => this.#stopWaiting(), ms)
+      timer?.unref?.()
+      this.#stopWaiting = () => {
+        clearTimeout(timer)
+        globalThis.removeEventListener?.('online', this.#stopWaiting)
+        resolve()
+      }
+      globalThis.addEventListener?.('online', this.#stopWaiting)
+    })
+  }
 
   #set(_chapters) {
     this.#data = _chapters
     this.#store.set(_chapters)
+  }
+
+  /**
+   * Merge in-file (embedded) chapters and AniSkip chapters simultaneously, preferring in-file chapters and supplementing
+   * only missing skippable segments (OP, ED, Recap) from AniSkip. With "Chapter source" set to AniSkip its segments take
+   * the place of the file's own of the same kind.
+   * @param {{start: number, end: number, text: string}[]} embedded
+   * @param {{start: number, end: number, text: string}[]} aniskip
+   */
+  #mergePreferEmbedded (embedded, aniskip) {
+    let emb = Array.isArray(embedded) ? embedded.map((c) => ({ ...c })) : []
+    const ani = Array.isArray(aniskip) ? aniskip.map((c) => ({ ...c })) : []
+    if (!emb.length) return ani
+    if (!ani.length) return emb
+
+    const skipKindOf = (ch) => this.isChapterSkippable(ch)
+    const canonicalKind = (k) => (k === 'Outro' || k === 'Credits') ? 'Ending' : k
+    if (settings.value.playerChapterSkip === 'aniskip') {
+      const aniKinds = new Set(ani.map((c) => canonicalKind(skipKindOf(c))).filter((kind) => kind && kind !== 'Preview'))
+      emb = emb.map((c) => aniKinds.has(canonicalKind(skipKindOf(c))) ? { ...c, text: 'Episode' } : c)
+    }
+    const embeddedSkipKinds = new Set(emb.map((c) => canonicalKind(skipKindOf(c))).filter(Boolean))
+
+    // Pick AniSkip skippable segments whose kind is NOT already present in the video file's chapters
+    // and whose time span doesn't collide with an existing embedded skippable chapter.
+    const supplements = ani.filter((ch) => {
+      const kind = canonicalKind(skipKindOf(ch))
+      if (!kind || kind === 'Preview') return false
+      if (embeddedSkipKinds.has(kind)) return false
+      const overlapsEmbeddedSkip = emb.some((e) => {
+        if (!skipKindOf(e)) return false
+        return Math.max(e.start, ch.start) < Math.min(e.end, ch.end)
+      })
+      return !overlapsEmbeddedSkip
+    })
+    if (!supplements.length) return emb
+
+    // Splice each AniSkip supplement cleanly into the embedded chapter timeline without overriding
+    // embedded skippable chapters.
+    let timeline = emb
+    for (const sup of supplements) {
+      const next = []
+      let inserted = false
+      for (const seg of timeline) {
+        if (seg.end <= sup.start || seg.start >= sup.end) {
+          if (!inserted && seg.start >= sup.end) {
+            next.push({ ...sup })
+            inserted = true
+          }
+          next.push(seg)
+          continue
+        }
+        if (seg.start < sup.start) {
+          next.push({ ...seg, end: sup.start })
+        }
+        if (!inserted) {
+          next.push({ ...sup })
+          inserted = true
+        }
+        if (seg.end > sup.end) {
+          next.push({ ...seg, start: sup.end })
+        }
+      }
+      if (!inserted) next.push({ ...sup })
+      timeline = next.filter((s) => s.end > s.start)
+    }
+    timeline.sort((a, b) => a.start - b.start)
+    return timeline
+  }
+
+  #publish () {
+    if (this.#destroyed) return
+    const merged = this.#mergePreferEmbedded(this.#embedded, this.#aniskip)
+    this.#set(merged)
   }
 
   #mergeMicroSkippable(_chapters) {
@@ -235,28 +359,54 @@ export default class Chapters {
     }
   }
 
+  /** Whether only the ending and a preview are left from here on: of anything else at most the last 15 seconds. @param {number} time @param {number} duration in seconds */
+  isOnlyEndingLeft (time, duration) {
+    const here = time >= duration / 2 ? this.findChapter(time) : null
+    return !!here && !!this.isChapterSkippable(here) &&
+      this.#data.every((chapter) => chapter.end / 1_000 <= time || this.isChapterSkippable(chapter) || chapter.start / 1_000 >= duration - 15)
+  }
+
   useEmbedded() {
-    this.#set(this.#embedded)
+    this.#publish()
   }
 
   /**
-   * Stores embedded chapters and publishes them when that source is selected.
+   * Stores embedded chapters and merges them with any loaded AniSkip markers (preferring in-file chapters).
    * @param {{start: number, end: number, text: string}[]} _chapters Embedded chapter markers in milliseconds.
    * @returns {void}
    */
   setEmbedded(_chapters) {
     if (_chapters?.length && !this.#destroyed) {
       this.#embedded = _chapters
-      if (settings.value.playerChapterSkip === 'embedded') this.#set(_chapters)
+      this.#publish()
     }
   }
 
+  /** The skip times of what plays. Without an answer they are asked for again later: until another load, or another file (`destroy`). */
   async load(current, safeduration) {
-    if ((!this.#data.length || settings.value.playerChapterSkip?.match(/aniskip/i)) && current?.media?.media) {
-      const source = settings.value.playerChapterSkip
-      const _chapters = await getChaptersAniSkip(current, safeduration)
-      if (!this.#destroyed && _chapters?.length && settings.value.playerChapterSkip === source && (source === 'aniskip' || !this.#embedded.length)) this.#set(_chapters)
+    if (!current?.media?.media) return
+    const load = ++this.#loads
+    this.#stopWaiting()
+    const isOver = () => this.#destroyed || load !== this.#loads
+    /** @returns {Promise<boolean>} whether nothing is left to ask */
+    const ask = async () => {
+      const { chapters, isWhole } = await getChaptersAniSkip(current, safeduration)
+      if (isOver()) return true
+      if (chapters.length) {
+        this.#aniskip = chapters
+        this.#publish()
+      }
+      return isWhole
     }
+    const askAgain = async () => {
+      for (let tries = 0; ; tries++) {
+        const pause = this.#retryPauses[tries]
+        await this.#wait(pause)
+        if (isOver() || await ask()) return
+        if (pause == null) tries = -1
+      }
+    }
+    if (!await ask()) askAgain()
   }
 
   subscribe(run) {
@@ -264,12 +414,14 @@ export default class Chapters {
   }
 
   clear() {
-    this.#set([])
     this.#embedded = []
+    this.#aniskip = []
+    this.#set([])
   }
 
   destroy() {
     this.#destroyed = true
+    this.#stopWaiting()
     this.clear()
   }
 }

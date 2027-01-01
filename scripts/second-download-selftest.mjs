@@ -48,7 +48,7 @@ assert.equal(SECOND_AFTER_MS, 3 * MIN, 'three minutes')
 {
   const ev = { anilistId: 1, episode: 2, hash: 'A'.repeat(40), title: 'first', group: 'One', status: 'queued', besideLost: { ['9'.repeat(40)]: T0 - LOST_FOR_MS - 1, ['8'.repeat(40)]: T0 - MIN }, beside: { hash: 'B'.repeat(40), title: 'second', group: 'Two', link: 'magnet:?xt=urn:btih:b', trusted: true, startedAt: T0 - 2 * MIN, firstKept: 0 } }
   const next = secondTakesOver(ev, { now: T0, kept: true })
-  assert.deepEqual(next, { hash: 'b'.repeat(40), title: 'second', group: 'Two', link: 'magnet:?xt=urn:btih:b', trusted: true, status: 'downloading', reason: null, beside: null, clockFrom: T0 - 2 * MIN, besideLost: { ['8'.repeat(40)]: T0 - MIN, ['a'.repeat(40)]: T0 } })
+  assert.deepEqual(next, { hash: 'b'.repeat(40), title: 'second', group: 'Two', link: 'magnet:?xt=urn:btih:b', trusted: true, status: 'downloading', reason: null, detail: undefined, beside: null, clockFrom: T0 - 2 * MIN, besideLost: { ['8'.repeat(40)]: T0 - MIN, ['a'.repeat(40)]: T0 } })
   assert.equal(secondTakesOver(ev, { now: T0 }).status, 'queued', 'a second that has kept nothing yet (the first was given up at twelve minutes)')
   assert.equal(secondTakesOver({ ...ev, beside: { none: true } }), null)
   assert.deepEqual(lostHashes({ besideLost: next.besideLost }, T0 + MIN).sort(), ['8'.repeat(40), 'a'.repeat(40)])

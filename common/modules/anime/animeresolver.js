@@ -34,6 +34,8 @@ const postfix = {
 export default new class AnimeResolver {
   // name: media cache from title resolving
   animeNameCache = {}
+  // Titles in it that were only guessed from the shows the app holds, AniList not answering: asked about again once it can answer.
+  guessedNames = new Set()
   // Titles whose search came back without a show's record (the search named a show, the lookup of its record missed it): not
   // asked about again for ten minutes. They were kept as "no show" for the session (notFinal.js).
   noShow = agedNo({ maxAgeMs: 10 * 60_000 })
@@ -159,6 +161,7 @@ export default new class AnimeResolver {
    * resolve anime name based on file name and store it
    * @param {import('anitomyscript').AnitomyResult[]} parseObjects
    * @param retry
+   * @returns {Promise<boolean | undefined>} true when AniList answered about every title
    */
   async findAnimesByTitle (parseObjects, retry = false) {
     if (!parseObjects.length) return
@@ -230,6 +233,8 @@ export default new class AnimeResolver {
         for (const media of candidates.slice(0, 25)) {
           if (!this.animeNameCache?.[titleObj.key] && this.isVerified(media, { anime_title: titleObj.title, anime_year: titleObj.year }, ['title.userPreferred', 'title.english', 'title.romaji', 'title.native', 'synonyms'], titleObj.title.length > 15 ? 0.15 : titleObj.title.length > 9 ? 0.1 : 0.05)) {
             this.animeNameCache[titleObj.key] = media
+            this.guessedNames.add(titleObj.key)
+            this.lookupsUnanswered = (this.lookupsUnanswered || 0) + 1 // a guess is no answer
             debug(`Cache hit: ${titleObj.title} -> ${media?.id}: ${media?.title?.userPreferred}`)
             foundInCache = true
             break
@@ -240,6 +245,7 @@ export default new class AnimeResolver {
     }
 
     if (missingTitles?.length > 0) debug(`Missing ${missingTitles?.length} titles as they were not found in the media cache, titles: ${missingTitles?.map(obj => `${obj.title} (year: ${obj.year ?? 'N/A'}, isAdult: ${obj.isAdult})`).join(', ')}`)
+    let isAnswered = !status.value.match(/offline/i)
     for (const chunk of chunks(missingTitles, 55)) {
       // single title has a complexity of 8.1, al limits complexity to 500, so this can be at most 62, undercut it to ~~60~~ 55, al pagination is 50, but at most we'll do 30 titles since isAdult duplicates each title
       let search
@@ -260,6 +266,10 @@ export default new class AnimeResolver {
       }
       // No answer from AniList (an error, nothing at all): counted, so a caller can tell "no such show" from "not answered" (library/scan.js).
       if (!search || search?.errors) { this.lookupsUnanswered = (this.lookupsUnanswered || 0) + 1; return }
+      if (search.unanswered) {
+        this.lookupsUnanswered = (this.lookupsUnanswered || 0) + 1
+        isAnswered = false
+      }
       for (const [key, media] of search) {
         if (!media) { this.noShow.note(key); continue }
         if (!this.animeNameCache[key]) {
@@ -270,6 +280,7 @@ export default new class AnimeResolver {
         }
       }
     }
+    return isAnswered
   }
 
   /**
@@ -281,7 +292,8 @@ export default new class AnimeResolver {
     const cachedMedia = cache.getMedia(id)
     if (cachedMedia?.id && cachedMedia.relations?.edges) return cachedMedia
     const res = await anilistClient.searchIDSingle({ id })
-    return res.data.Media
+    if (!res?.data) this.lookupsUnanswered = (this.lookupsUnanswered || 0) + 1 // no answer is not "no such show"
+    return res?.data?.Media
   }
 
   async findAndCacheTitle(fileName, findAnime = true) {
@@ -290,13 +302,33 @@ export default new class AnimeResolver {
 
     /** @type {Record<string, import('anitomyscript').AnitomyResult>} */
     const uniq = {}
+    const guesses = new Map()
+    const canAsk = findAnime && !status.value.match(/offline/i)
     for (const obj of parseObjs) {
       const key = this.getCacheKeyForTitle(obj)
-      if (this.animeNameCache[key] || this.noShow.fresh(key)) continue // skip already resolved (a "no show" only while it is fresh)
+      const isGuess = this.guessedNames.has(key)
+      if (isGuess && !canAsk) this.lookupsUnanswered = (this.lookupsUnanswered || 0) + 1 // used for now, still no answer
+      if (isGuess ? !canAsk : (this.animeNameCache[key] || this.noShow.fresh(key))) continue // skip already resolved (a "no show" only while it is fresh)
       if (obj.anime_type && TYPE_EXCLUSIONS.includes((Array.isArray(obj.anime_type) ? obj.anime_type[0] : obj.anime_type).toUpperCase())) continue // skip non-episode media
       uniq[key] = obj
+      if (isGuess) {
+        guesses.set(key, this.animeNameCache[key])
+        delete this.animeNameCache[key]
+        this.guessedNames.delete(key)
+      }
     }
-    if (findAnime) await this.findAnimesByTitle(Object.values(uniq))
+    let isAnswered = false
+    try {
+      if (findAnime) isAnswered = await this.findAnimesByTitle(Object.values(uniq))
+    } finally {
+      // Still no answer about a guessed title: the guess serves on, as a guess.
+      for (const [key, media] of guesses) {
+        if (isAnswered || this.animeNameCache[key]) continue
+        this.animeNameCache[key] = media
+        this.guessedNames.add(key)
+        this.lookupsUnanswered = (this.lookupsUnanswered || 0) + 1
+      }
+    }
     return parseObjs
   }
 
@@ -404,7 +436,8 @@ export default new class AnimeResolver {
               const result = await this.findResult(parseObj, maxep, 0, media, titleKeys, threshold)
               parseObj = result.parseObj
               media = result.media
-              episode = isValidNumber(result.episode) ? Math.abs(result.episode) : isValidNumber(episode) ? Math.abs(episode) : episode
+              // A run counted on from the season before comes back as text ("1 ~ 2"), which is an answer too.
+              episode = typeof result.episode === 'string' ? result.episode : isValidNumber(result.episode) ? Math.abs(result.episode) : isValidNumber(episode) ? Math.abs(episode) : episode
               failed = result.failed || (isValidNumber(result.episode) && Number(result.episode) < 0) || failed
             } else {
               // cant find ep count or range seems fine
@@ -491,7 +524,10 @@ export default new class AnimeResolver {
     if (!prequel.result.ignore) {
       if (this.isVerified(prequel.result.rootMedia, parseObj, titleKeys, threshold)) {
         debug(`Found rootMedia for ${parseObj.anime_title}: ${prequel.result.rootMedia?.id}:${prequel.result.rootMedia?.title?.userPreferred} from ${media.id}:${media.title?.userPreferred}`)
-        const episode = Array.isArray(parseObj.episode_number) ? `${Number(parseObj.episode_number[0] - (parseObj.episode_number[1] - prequel.result.episode))} ~ ${Number(prequel.result.episode)}` : (prequel.result.episode !== parseObj.episode_number && prequel.result.failed ? parseObj.episode_number : prequel.result.episode)
+        // A run over a season's end (13-14 of 13) is filed under the later season with only that season's episodes: 1, not "0 ~ 1".
+        const last = Number(prequel.result.episode)
+        const first = Math.max(1, Array.isArray(parseObj.episode_number) ? last - (parseObj.episode_number[1] - parseObj.episode_number[0]) : last)
+        const episode = Array.isArray(parseObj.episode_number) ? (first < last ? `${first} ~ ${last}` : last) : (prequel.result.episode !== parseObj.episode_number && prequel.result.failed ? parseObj.episode_number : prequel.result.episode)
         const results = {
           parseObj,
           media: prequel.result.rootMedia,
@@ -592,6 +628,8 @@ export default new class AnimeResolver {
     titles.add(parseObj.anime_title)
     for (const title of titles) {
       const search = await anilistClient.search({ search: title, ...(media ? { id_not: media.id } : {}), ...(parseObj.anime_season ? { format_not: ['OVA', ...((Number(parseObj.anime_season) > 1) ? ['MOVIE'] : [])] } : { }) })
+      // The app's own stand-in for an answer AniList did not give: a show missing from it may still exist (library/scan.js).
+      if (!search?.data || search.fromFallback) this.lookupsUnanswered = (this.lookupsUnanswered || 0) + 1
       if (search?.data?.Page?.media) {
         for (const searchMedia of search.data.Page.media) {
           if (this.isVerified(searchMedia, {...parseObj, anime_title: title}, titleKeys, threshold)) {

@@ -7,8 +7,12 @@
  * episode (and future episodes) will be downloaded automatically, and notifies the viewer that older episodes
  * can be downloaded manually.
  *
- * Pure and import-free so plain-Node selftests cover it directly.
+ * Pure, so plain-Node selftests cover it directly. Episodes, floors and the watched one are the show's own numbers (anime/nextEpisode.js).
  */
+import { fileEpisode, firstEpisode } from '../../anime/nextEpisode.js'
+
+/** The last watched episode of a list entry. */
+const watchedTo = (entry) => fileEpisode(Math.max(0, Math.floor(Number(entry?.progress) || 0)), entry?.media?.id)
 
 /** A single airing show with at least this many missing aired episodes counts as heavily behind. */
 export const SHOW_BEHIND_LIMIT = 3
@@ -67,14 +71,17 @@ export function floorFor (state, anilistId) {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0
 }
 
+/** The episode after a floor, the show's first where there is none. @param {number} floor @param {number} anilistId */
+export const firstAfterFloor = (floor, anilistId) => floor > 0 ? floor + 1 : firstEpisode(anilistId)
+
 /**
- * First episode an unattended check may consider for a show: `floor + 1` (or 1 when no floor is stored).
+ * First episode an unattended check may consider for a show: `floor + 1` (or its first when no floor is stored).
  * @param {BacklogState | null | undefined} state
  * @param {number} anilistId
  * @returns {number}
  */
 export function minAutoEpisodeFor (state, anilistId) {
-  return floorFor(state, anilistId) + 1
+  return firstAfterFloor(floorFor(state, anilistId), anilistId)
 }
 
 /**
@@ -100,7 +107,7 @@ export function pruneBacklogState (state, entries, { airing = () => true } = {})
   const acknowledgedFloors = {}
   for (const [k, floor] of Object.entries(cur.floors)) {
     const entry = byId.get(Number(k))
-    const progress = Math.max(0, Math.floor(Number(entry?.progress) || 0))
+    const progress = watchedTo(entry)
     if (!entry || !airing(entry.media) || progress >= floor) {
       changed = true
       continue
@@ -109,7 +116,7 @@ export function pruneBacklogState (state, entries, { airing = () => true } = {})
   }
   for (const [k, floor] of Object.entries(cur.acknowledgedFloors)) {
     const entry = byId.get(Number(k))
-    const progress = Math.max(0, Math.floor(Number(entry?.progress) || 0))
+    const progress = watchedTo(entry)
     if (!entry || !airing(entry.media) || progress >= floor) {
       changed = true
       continue
@@ -168,12 +175,12 @@ export function assessBacklog (entries, {
     if (perShowDisabled(id)) continue
     if (!airing(media)) continue
 
-    const progress = Math.max(0, Math.floor(Number(entry.progress) || 0))
-    const aired = Math.max(0, Math.floor(Number(latestAired(media)) || 0))
+    const progress = watchedTo(entry)
+    const aired = fileEpisode(Math.max(0, Math.floor(Number(latestAired(media)) || 0)), id)
     if (aired <= progress) continue
 
     const floor = floorFor(cur, id)
-    const start = Math.max(progress + 1, floor + 1)
+    const start = Math.max(progress + 1, firstAfterFloor(floor, id))
     if (start > aired) continue
 
     let missing = 0

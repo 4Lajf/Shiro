@@ -12,11 +12,21 @@ export async function scanShiroPairingQr ({ onPaired } = {}) {
   if (typeof ANDROID.scanQrCode !== 'function') return false
   try {
     const res = await ANDROID.scanQrCode()
-    if (res?.cancelled) return false
+    if (res?.cancelled) {
+      if (res.error) {
+        toast.error('Could not scan the QR code', {
+          description: /permission/i.test(res.error)
+            ? 'Allow Shiro to use the camera in your phone settings, or type the 6-digit code instead.'
+            : 'Try again, or type the 6-digit code instead.'
+        })
+      }
+      return false
+    }
     const text = String(res?.content || '').trim()
     if (!text) return false
     if (/^shiro:\/\/pair/i.test(text)) {
-      await handlePairingLink(text, { fromApp: true })
+      const pairRes = await handlePairingLink(text, { fromApp: true })
+      if (!pairRes?.ok) return false
       onPaired?.()
       return true
     }

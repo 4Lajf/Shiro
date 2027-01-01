@@ -135,6 +135,38 @@ function isRelatedSeasonMatch (file, askedMedia) {
   return false
 }
 
+/** The season a file's own name states, or null. */
+function statedSeason (file) {
+  const raw = file?.media?.parseObject?.anime_season
+  const season = Array.isArray(raw) ? NaN : Number(raw)
+  return season > 0 ? season : null
+}
+
+/** The season the picked show is: by its titles, else the first when it has no prequel, else what the names of its own files state. */
+function askedSeasonOf (videoFiles, askedMedia) {
+  const only = (seasons) => { const found = new Set(seasons); return found.size === 1 ? [...found][0] : null }
+  const byTitle = only(collectMediaTitles(askedMedia).map((title) => title.match(/\b(\d{1,2})(?:st|nd|rd|th) season\b|\bseason (\d{1,2})\b|\bS(\d{1,2})\b/i)).filter(Boolean).map((m) => Number(m[1] || m[2] || m[3])))
+  if (byTitle) return byTitle
+  const edges = askedMedia?.relations?.edges
+  if (Array.isArray(edges) && edges.length && !edges.some((edge) => edge?.relationType === 'PREQUEL')) return 1
+  return only(videoFiles.filter((file) => file?.media?.media?.id === askedMedia.id && !file.media.failed).map(statedSeason).filter(Boolean))
+}
+
+/** The ids of the shows linked to the picked one, also over the other shows in the pack (AniList links season 1 to 2 and 2 to 3, not 1 to 3). */
+function franchiseIds (videoFiles, askedMedia) {
+  const ids = new Set([Number(askedMedia.id), ...getRelationIds(askedMedia)])
+  const left = new Map(videoFiles.filter((file) => file?.media?.media?.id && !file.media.failed).map((file) => [Number(file.media.media.id), getRelationIds(file.media.media)]))
+  for (let size = -1; size !== ids.size;) {
+    size = ids.size
+    for (const [id, relations] of left) {
+      if (!ids.has(id) && ![...relations].some((other) => ids.has(other))) continue
+      left.delete(id)
+      for (const other of [id, ...relations]) ids.add(other)
+    }
+  }
+  return ids
+}
+
 /**
  * Parse a usable episode number from `file.media` / `parseObject`,
  * falling back to `askedEpisode?.episode` for single-file releases.
@@ -186,7 +218,8 @@ function resolveFallbackEpisode (file, askedEpisode, isSingleFile, wasWrongShow)
  *
  * - Single-file release: always binds to `askedMedia`, skipping only manual File Editor overrides.
  * - Multi-file batch: skips manual overrides and non-episode extras (NCOP/NCED/OP/ED/PV/Trailer/etc.),
- *   preserves explicit related-season matches inside multi-season packs, and binds all other playable
+ *   preserves explicit related-season matches inside multi-season packs (also a file whose own name states
+ *   another season and that matched another show of the same franchise), and binds all other playable
  *   episode files to `askedMedia` regardless of truncated or alias filenames.
  *
  * @param {any[]} videoFiles
@@ -201,6 +234,14 @@ export function applyAskedMediaFallback (videoFiles, askedMedia, askedEpisode, o
   const isLocked = opts.isLocked || (() => false)
   const isSingleFile = videoFiles.length === 1
 
+  const askedSeason = isSingleFile ? null : askedSeasonOf(videoFiles, askedMedia)
+  const franchise = askedSeason ? franchiseIds(videoFiles, askedMedia) : null
+  const isOtherSeason = (file) => {
+    const resolved = file?.media?.media
+    if (!askedSeason || !resolved?.id || file.media.failed || (statedSeason(file) ?? askedSeason) === askedSeason) return false
+    return franchise.has(Number(resolved.id)) || collectMediaTitles(askedMedia).some((title) => titleMatchesMediaCompact(title, resolved))
+  }
+
   let boundCount = 0
   for (const file of videoFiles) {
     if (!file) continue
@@ -212,7 +253,7 @@ export function applyAskedMediaFallback (videoFiles, askedMedia, askedEpisode, o
     if (!isSingleFile) {
       if (isMismatchedExtraType(file, askedMedia)) continue
       if (file?.media?.seasonalRuntimeVerified && !file.media.failed) continue
-      if (isRelatedSeasonMatch(file, askedMedia)) continue
+      if (isRelatedSeasonMatch(file, askedMedia) || isOtherSeason(file)) continue
     }
 
     const wasWrongShow = Boolean(file?.media?.media?.id && file.media.media.id !== askedMedia.id && !file.media.failed)

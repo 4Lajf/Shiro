@@ -26,6 +26,13 @@ export function followingStatusRank (status) {
 }
 
 /**
+ * Whether a time lies in what is known of a date (a year, a year and month, or a day): then it is the better answer to when.
+ * @param {{ year?: number | null, month?: number | null, day?: number | null }} c @param {Date} at
+ */
+const liesIn = (c, at) => at.getFullYear() === Number(c.year) &&
+  (!(Number(c.month) > 0) || (at.getMonth() === Number(c.month) - 1 && (!(Number(c.day) > 0) || at.getDate() === Number(c.day))))
+
+/**
  * Comparable timestamp (ms) for when a COMPLETED entry was finished.
  * Prefers AniList's `completedAt` fuzzy date; falls back to `updatedAt` when unset.
  * Entries with no date return -Infinity so they sort last in descending (newest-first) order.
@@ -33,13 +40,14 @@ export function followingStatusRank (status) {
  */
 export function completedTimestamp (entry) {
   const c = entry?.completedAt
+  const updated = Number(entry?.updatedAt)
   if (c && Number(c.year) > 0) {
+    const isWhole = Number(c.month) > 0 && Number(c.day) > 0
     const year = Number(c.year)
     const month = Number(c.month) > 0 ? Number(c.month) - 1 : 0
     const day = Number(c.day) > 0 ? Number(c.day) : 1
-    return Date.UTC(year, month, day)
+    if (isWhole || !(updated > 0) || !liesIn(c, new Date(updated * 1_000))) return Date.UTC(year, month, day)
   }
-  const updated = Number(entry?.updatedAt)
   if (updated > 0) return updated * 1_000
   return Number.NEGATIVE_INFINITY
 }
@@ -214,7 +222,8 @@ export function followingAvatarVisual (user, totalEpisodes = null) {
 /**
  * Resolve the most accurate Date for a friend's list status timestamp.
  * For COMPLETED entries with an explicit `completedAt` fuzzy date on a different calendar day
- * than `updatedAt`, uses `completedAt` so score/note edits don't overwrite when they finished.
+ * than `updatedAt`, uses `completedAt` so score/note edits don't overwrite when they finished. One known only in part (a year, or a
+ * year and month) that `updatedAt` falls in says no more than `updatedAt` does.
  * @param {{ status?: string, updatedAt?: number, completedAt?: { year?: number | null, month?: number | null, day?: number | null } } | null | undefined} user
  * @param {number} [nowMs]
  * @returns {Date | null}
@@ -228,14 +237,7 @@ export function followingActivityDate (user, nowMs = Date.now()) {
     const day = Number(c.day) > 0 ? Number(c.day) : 1
     const completed = new Date(year, month, day)
     if (completed.getTime() <= nowMs) {
-      if (
-        updated &&
-        updated.getFullYear() === completed.getFullYear() &&
-        updated.getMonth() === completed.getMonth() &&
-        updated.getDate() === completed.getDate()
-      ) {
-        return updated
-      }
+      if (updated && liesIn(c, updated)) return updated
       return completed
     }
   }

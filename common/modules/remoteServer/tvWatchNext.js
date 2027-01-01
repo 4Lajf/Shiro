@@ -6,6 +6,7 @@ import { SUPPORTS } from '@/modules/support.js'
 import { ANDROID } from '@/modules/bridge.js'
 import { mediaCache } from '@/modules/cache.js'
 import { getAllAnimeProgress, onAnimeProgressSaved, onAnimeProgressMerged } from '@/modules/anime/animeprogress.js'
+import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { remoteLibraryEpisodes } from './client.js'
 
 const PREVIEW_CHANNEL_STORAGE_KEY = 'shiro:tvHadPreviewChannelPrograms'
@@ -25,6 +26,9 @@ function setHadPreviewChannelPrograms (val) {
   } catch {}
 }
 
+/** A show's title in the viewer's language. @param {any} media */
+const titleOf = (media) => media && (anilistClient.title(media) || media.title?.userPreferred || media.title?.english || media.title?.romaji)
+
 export function buildWatchNextPrograms (entries = [], cachedMedias = {}) {
   const seenShow = new Set()
   const sorted = [...(entries || [])]
@@ -41,7 +45,7 @@ export function buildWatchNextPrograms (entries = [], cachedMedias = {}) {
     // entry for this show is already finished, do not resurface an older unfinished episode.
     if (dur > 0 && cur / dur >= 0.94) continue
     const media = cachedMedias?.[mediaId] || null
-    const title = media?.title?.userPreferred || media?.title?.english || media?.title?.romaji || e.name || ''
+    const title = titleOf(media) || e.name || ''
     if (!title) continue
     const epNum = Number(e.episode)
     out.push({
@@ -68,7 +72,7 @@ export function buildPreviewChannelPrograms (remoteEpisodes = [], watchNextProgr
     const mediaId = Number(ep.anilistId)
     if (seen.has(mediaId)) continue
     const media = cachedMedias?.[mediaId] || null
-    const title = media?.title?.userPreferred || media?.title?.english || media?.title?.romaji || ep.name || ''
+    const title = titleOf(media) || ep.name || ''
     if (!title) continue
     seen.add(mediaId)
     const epNum = Number(ep.episode)

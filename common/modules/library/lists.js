@@ -81,15 +81,30 @@ export function libraryTabCounts (lists) {
  * @param {string} status
  * @returns {any}
  */
+function parseMalDate (raw) {
+  const m = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?/.exec(String(raw || '').trim())
+  if (!m) return undefined
+  return {
+    year: Number(m[1]),
+    month: m[2] ? Number(m[2]) : undefined,
+    day: m[3] ? Number(m[3]) : undefined
+  }
+}
+
 function normalizeMalNode (node, status) {
   const myListStatus = node?.my_list_status
   const parsedUpdated = Date.parse(myListStatus?.updated_at || '')
+  const startedAt = parseMalDate(myListStatus?.start_date)
+  const completedAt = parseMalDate(myListStatus?.finish_date)
   return {
     ...node,
     mediaListEntry: {
       progress: myListStatus?.num_episodes_watched ?? 0,
       status,
       score: myListStatus?.score ?? 0,
+      repeat: myListStatus?.num_times_rewatched ?? myListStatus?.number_times_rewatched ?? 0,
+      ...(startedAt ? { startedAt } : {}),
+      ...(completedAt ? { completedAt } : {}),
       ...(Number.isFinite(parsedUpdated) ? { updatedAt: Math.floor(parsedUpdated / 1000) } : {}),
       ...(myListStatus?.comments !== undefined ? { notes: myListStatus.comments } : {})
     }
@@ -169,6 +184,38 @@ export function setCachedLibraryLists (next, accountKey = undefined) {
   if (accountKey !== undefined) cachedAccountKey = accountKey
 }
 
+/** How long the first look at the Library waits for shows the app holds no data of; after it they are drawn with what the list has of them. */
+const SHOWS_WAIT_MS = 2_500
+/** A long lookup shows what came this often. */
+const SHOWS_REDRAW_MS = 5_000
+/** @type {Promise<void> | null} */
+let showsLookup = null
+
+/** Looks up shows of the list kept on this device, 50 at a time and once at a time, and tells the list's listeners what came. @param {number[]} ids */
+function lookUpShows (ids) {
+  if (showsLookup) return showsLookup
+  showsLookup = (async () => {
+    const { localList } = await import('@/modules/localList/index.js')
+    const { mediaCache } = await import('@/modules/cache.js')
+    const { anilistClient } = await import('@/modules/providers/anilist/anilist.js')
+    let isUntold = false
+    let toldAt = Date.now()
+    for (let i = 0; i < ids.length; i += 50) {
+      const chunk = ids.slice(i, i + 50)
+      const res = await Promise.resolve(anilistClient.searchIDS({ page: 1, perPage: chunk.length, id: chunk })).catch(() => null)
+      if (chunk.some((id) => mediaCache.value?.[id])) isUntold = true
+      if (isUntold && Date.now() - toldAt >= SHOWS_REDRAW_MS) {
+        isUntold = false
+        toldAt = Date.now()
+        localList.showsArrived()
+      }
+      if (!res?.data || res.fromFallback || res.errors?.length) break // AniList is not answering: the rest is asked for at the next look
+    }
+    if (isUntold) localList.showsArrived()
+  })().catch(() => {}).finally(() => { showsLookup = null })
+  return showsLookup
+}
+
 /**
  * Fetches the current user's lists (AniList, MyAnimeList, or this device's offline library when signed out)
  * and flattens them by status. Throws the first GraphQL/REST error when the fetch itself failed.
@@ -188,13 +235,12 @@ export async function loadLibraryLists ({ force = false } = {}) {
       if (Number.isInteger(id) && id > 0 && !mediaCache.value?.[id]) missingIds.push(id)
     }
     if (missingIds.length && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
-      try {
-        const { anilistClient } = await import('@/modules/providers/anilist/anilist.js')
-        for (let i = 0; i < missingIds.length; i += 50) {
-          const chunk = missingIds.slice(i, i + 50)
-          await anilistClient.searchIDS({ page: 1, perPage: chunk.length, id: chunk }).catch(() => null)
-        }
-      } catch {}
+      const looking = lookUpShows(missingIds)
+      if (!getCachedLibraryLists(accountKey)) {
+        let timer
+        await Promise.race([looking, new Promise((resolve) => { timer = setTimeout(resolve, SHOWS_WAIT_MS) })])
+        clearTimeout(timer)
+      }
     }
     const buckets = Object.fromEntries(BUCKET_STATUSES.map(status => [status, []]))
     for (const entry of entries) {
@@ -232,7 +278,8 @@ export async function loadLibraryLists ({ force = false } = {}) {
   const flattened = flattenUserLists(res)
   const result = res?.data?.MediaList ? await aniListLibraryLists(flattened) : flattened
   if (activeKey() === accountKey) {
-    cachedSourceRes = res
+    // With shows AniList gave no answer about, the next load asks again.
+    cachedSourceRes = Object.values(result).flat().some((media) => media?.unlinked === 'unanswered') ? null : res
     cachedAccountKey = accountKey
     cachedLists = result
   }
@@ -250,7 +297,7 @@ export async function loadLibraryLists ({ force = false } = {}) {
  */
 export async function aniListLibraryLists (lists, o = {}) {
   const { aniListMediaByMalId } = await import('@/modules/providers/malAniListIds.js')
-  /** @type {Map<number, 'none' | 'several'>} */
+  /** @type {Map<number, 'none' | 'several' | 'unanswered'>} */
   const misses = new Map()
   const byMal = await aniListMediaByMalId(Object.values(lists).flat().map((node) => node?.id), { ...o, misses })
   return Object.fromEntries(Object.entries(lists).map(([status, nodes]) => [status, nodes.flatMap((node) => {
@@ -267,7 +314,8 @@ const MAL_STATUSES = { finished_airing: 'FINISHED', currently_airing: 'RELEASING
 /** What the library says under a show it cannot link to AniList. */
 export const UNLINKED_NOTES = {
   none: "Shiro can't find this show on AniList, so it can't look for its episodes.",
-  several: "This show matches more than one AniList show, so Shiro can't look for its episodes."
+  several: "This show matches more than one AniList show, so Shiro can't look for its episodes.",
+  unanswered: "AniList is not answering right now, so Shiro can't look for this show's episodes yet."
 }
 
 /**
@@ -275,7 +323,7 @@ export const UNLINKED_NOTES = {
  * progress, status and score. Its `id` is `mal-<MAL id>`, a string that no AniList-keyed lookup (disk map, torrents, the
  * release index, AutoGrab) can match, and `unlinked` says why; the library page offers no release actions for it.
  * @param {any} node a `flattenUserLists` MAL node (its `mediaListEntry` attached)
- * @param {'none' | 'several'} reason
+ * @param {'none' | 'several' | 'unanswered'} reason
  */
 export function unlinkedMalMedia (node, reason) {
   const malId = Number(node?.id)

@@ -90,6 +90,7 @@ export function createLanSyncService (opts = {}) {
   let running = false
   let syncPort = 0
   let revision = 0
+  let lastBroadcastRevision = 0
   let snapshot = emptyLibrarySyncSnapshot()
   /** @type {http.Server | null} */
   let httpServer = null
@@ -160,8 +161,13 @@ export function createLanSyncService (opts = {}) {
       if (!isPrivateLanOrLoopback(remoteIp)) {
         return sendJson(res, 403, { ok: false, error: 'LAN access only' })
       }
+      // Reject browser-originated cross-site requests (CSRF defense): native Shiro peers never send Origin/Sec-Fetch-Site.
+      if (req.headers?.origin || req.headers?.['sec-fetch-site']) {
+        return sendJson(res, 403, { ok: false, error: 'Browser requests are not allowed' })
+      }
       const urlObj = new URL(req.url || '/', 'http://127.0.0.1')
       if (req.method === 'GET' && urlObj.pathname === '/lansync/v1/snapshot') {
+        lastBroadcastRevision = Math.max(lastBroadcastRevision, revision)
         return sendJson(res, 200, {
           ok: true,
           magic: LAN_SYNC_MAGIC,
@@ -173,6 +179,10 @@ export function createLanSyncService (opts = {}) {
         })
       }
       if (req.method === 'POST' && urlObj.pathname === '/lansync/v1/merge') {
+        const ct = String(req.headers?.['content-type'] || '').toLowerCase()
+        if (!ct.includes('application/json')) {
+          return sendJson(res, 415, { ok: false, error: 'JSON content-type required' })
+        }
         const body = await readJsonBody(req, MAX_SNAPSHOT_BYTES)
         const senderId = typeof body?.deviceId === 'string' ? body.deviceId.trim().slice(0, 80) : ''
         if (senderId && senderId === deviceId) {
@@ -184,9 +194,10 @@ export function createLanSyncService (opts = {}) {
           if (merged.changed) {
             snapshot = merged.snapshot
             revision = Math.max(Date.now(), revision + 1)
-            try { opts.onRemoteUpdate?.(incoming, { deviceId: senderId, ip: remoteIp }) } catch {}
+            try { opts.onRemoteUpdate?.(merged.guardedIncoming || merged.snapshot, { deviceId: senderId, ip: remoteIp }) } catch {}
           }
         }
+        lastBroadcastRevision = Math.max(lastBroadcastRevision, revision)
         return sendJson(res, 200, {
           ok: true,
           magic: LAN_SYNC_MAGIC,
@@ -233,6 +244,7 @@ export function createLanSyncService (opts = {}) {
 
   function broadcastAnnounce (type = 'announce', unicastIp = null) {
     if (!running || !udpSocket) return
+    lastBroadcastRevision = Math.max(lastBroadcastRevision, revision)
     const pkt = makePacket(type)
     const buf = Buffer.from(JSON.stringify(pkt), 'utf8')
     sendUdpBuffer(buf, unicastIp)
@@ -247,7 +259,8 @@ export function createLanSyncService (opts = {}) {
     const timer = setTimeout(() => controller.abort(), 6_000)
     timer.unref?.()
     try {
-      const targetUrl = `http://${peer.ip}:${peer.syncPort}/lansync/v1/merge`
+      const hostForUrl = peer.ip.includes(':') && !peer.ip.startsWith('[') ? `[${peer.ip.split('%')[0]}]` : peer.ip
+      const targetUrl = `http://${hostForUrl}:${peer.syncPort}/lansync/v1/merge`
       const res = await fetch(targetUrl, {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
@@ -259,6 +272,7 @@ export function createLanSyncService (opts = {}) {
           revision,
           snapshot
         }),
+        redirect: 'error',
         signal: controller.signal
       })
       if (!res.ok) return
@@ -277,7 +291,7 @@ export function createLanSyncService (opts = {}) {
         if (merged.changed) {
           snapshot = merged.snapshot
           revision = Math.max(Date.now(), revision + 1)
-          try { opts.onRemoteUpdate?.(incoming, livePeer || peer) } catch {}
+          try { opts.onRemoteUpdate?.(merged.guardedIncoming || merged.snapshot, livePeer || peer) } catch {}
         }
       }
     } catch (err) {
@@ -331,11 +345,20 @@ export function createLanSyncService (opts = {}) {
 
     if (pkt.type === 'delta' && pkt.delta) {
       const merged = mergeLibrarySyncPayloads(snapshot, pkt.delta)
-      peer.lastSyncedRevision = Math.max(peer.lastSyncedRevision, pkt.revision)
+      const missedEarlier = Boolean(
+        peer.syncPort > 0 &&
+        (isNewPeer || (pkt.prevRevision > 0 && pkt.prevRevision > peer.lastSyncedRevision))
+      )
+      if (!missedEarlier) {
+        peer.lastSyncedRevision = Math.max(peer.lastSyncedRevision, pkt.revision)
+      }
       if (merged.changed) {
         snapshot = merged.snapshot
         revision = Math.max(Date.now(), revision + 1)
-        try { opts.onRemoteUpdate?.(pkt.delta, peer) } catch {}
+        try { opts.onRemoteUpdate?.(merged.guardedIncoming || merged.snapshot, peer) } catch {}
+      }
+      if (missedEarlier) {
+        pullSnapshotFromPeer(peer).catch(() => {})
       }
     }
   }
@@ -374,7 +397,15 @@ export function createLanSyncService (opts = {}) {
       }
       sock.once('error', () => {
         // If binding fixed port fails (rare), fall back to an ephemeral send socket so outgoing broadcasts still work.
-        try { sock.bind(0, finish) } catch { finish() }
+        try {
+          sock.bind(0, () => {
+            try { sock.setBroadcast(true) } catch {}
+            try { sock.setMulticastTTL(1) } catch {}
+            finish()
+          })
+        } catch {
+          finish()
+        }
       })
       sock.bind(udpPort, '0.0.0.0', () => {
         try { sock.setBroadcast(true) } catch {}
@@ -437,12 +468,14 @@ export function createLanSyncService (opts = {}) {
   function updateSnapshot (rawSnapshot) {
     const clean = sanitizeLibrarySyncPayload(rawSnapshot)
     if (!clean) return false
-    const merged = mergeLibrarySyncPayloads(snapshot, clean)
-    if (merged.changed) {
-      snapshot = merged.snapshot
+    // The local renderer sends its full authoritative state; replace directly rather than
+    // peer-merging so intentional local clears and bulk deletes are never resurrected.
+    const changed = JSON.stringify(clean) !== JSON.stringify(snapshot)
+    if (changed) {
+      snapshot = clean
       revision = Math.max(Date.now(), revision + 1)
     }
-    return merged.changed
+    return changed
   }
 
   function broadcastDelta (rawDelta) {
@@ -452,10 +485,12 @@ export function createLanSyncService (opts = {}) {
     if (merged.changed) {
       snapshot = merged.snapshot
     }
+    const prevRevision = lastBroadcastRevision
     revision = Math.max(Date.now(), revision + 1)
+    lastBroadcastRevision = revision
     if (!running || !udpSocket) return true
 
-    const pkt = makePacket('delta', { delta: clean })
+    const pkt = makePacket('delta', { delta: clean, ...(prevRevision > 0 ? { prevRevision } : {}) })
     const rawJson = JSON.stringify(pkt)
     if (Buffer.byteLength(rawJson, 'utf8') <= MAX_UDP_PACKET_BYTES) {
       const buf = Buffer.from(rawJson, 'utf8')

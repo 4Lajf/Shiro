@@ -88,18 +88,26 @@ export function makePost ({ name = 'Show - 01.mkv', size = 300_000, parts = 5, s
  *   delayMs?: number,
  *   maxLogins?: number,
  *   slotHoldMs?: number,
+ *   greetFullAt?: number, downAfter?: number, downMs?: number,
+ *   fullSays?: string, endsAfter?: number,
  *   tls?: boolean
- * }} o
+ * }} o `greetFullAt`: with so many connections open the next one is turned away in the greeting. `downAfter`: after so many articles every
+ *   line is cut, and for `downMs` none is taken. `fullSays`: what a login past `maxLogins` is told. `endsAfter`: after so many articles
+ *   every line is cut and the account is turned away from then on
  */
 export async function startFakeServer (o) {
   const dropped = new Set()
   /** `commands`: the command word of every line a client sent, in order. */
-  const stats = { connections: 0, bodies: 0, drops: 0, refusedLogins: 0, refusedHandshakes: 0, commands: /** @type {string[]} */ ([]) }
+  const stats = { connections: 0, bodies: 0, drops: 0, refusedLogins: 0, refusedHandshakes: 0, turnedAway: 0, commands: /** @type {string[]} */ ([]) }
   let loggedIn = 0
   const sockets = new Set()
+  let isDown = false
+  let isEnded = false
   /** @param {any} socket */
   const onConnection = (socket) => {
     stats.connections++
+    if (isDown) { socket.on('error', () => {}); socket.destroy(); return }
+    if (o.greetFullAt && sockets.size >= o.greetFullAt) { stats.turnedAway++; socket.on('error', () => {}); socket.end('400 too many connections for your account\r\n'); return }
     sockets.add(socket)
     let authed = !o.user
     let counted = false
@@ -122,14 +130,25 @@ export async function startFakeServer (o) {
         if (/^AUTHINFO$/i.test(cmd)) {
           const [, kind, value] = line.split(' ')
           if (/^USER$/i.test(kind)) { socket._user = value; socket.write('381 password please\r\n'); continue }
-          if (o.maxLogins && loggedIn >= o.maxLogins) { stats.refusedLogins++; socket.write('502 too many connections\r\n'); continue }
-          if (socket._user === o.user && value === o.pass) { authed = true; counted = true; loggedIn++; socket.write('281 ok\r\n') } else { stats.refusedLogins++; socket.write('481 authentication rejected\r\n') }
+          if (o.maxLogins && loggedIn >= o.maxLogins) { stats.refusedLogins++; socket.write(`${o.fullSays || '502 too many connections'}\r\n`); continue }
+          if (!isEnded && socket._user === o.user && value === o.pass) { authed = true; counted = true; loggedIn++; socket.write('281 ok\r\n') } else { stats.refusedLogins++; socket.write('481 authentication rejected\r\n') }
           continue
         }
         if (/^QUIT$/i.test(cmd)) { socket.end('205 bye\r\n'); return }
         if (/^BODY$/i.test(cmd)) {
           if (!authed) { socket.write('480 login first\r\n'); continue }
           stats.bodies++
+          if (o.downAfter && stats.bodies === o.downAfter + 1) {
+            isDown = true
+            setTimeout(() => { isDown = false }, o.downMs)
+            for (const s of sockets) s.destroy()
+            return
+          }
+          if (o.endsAfter && stats.bodies > o.endsAfter) {
+            isEnded = true
+            for (const s of sockets) s.destroy()
+            return
+          }
           if (o.delayMs) await new Promise((resolve) => setTimeout(resolve, o.delayMs))
           if (socket.destroyed) return
           const body = o.articles.get(arg)

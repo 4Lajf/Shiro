@@ -1,6 +1,7 @@
 <script>
   import { onDestroy } from 'svelte'
   import { X, Search, Trash2, Pencil, ChevronRight } from 'lucide-svelte'
+  import { searchNotAnswered } from '@/modules/seasonal/showSearch.js'
   import { click } from '@/modules/lib/click.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { cache, mediaCache } from '@/modules/cache.js'
@@ -11,6 +12,7 @@
     overridesFocusId
   } from '@/modules/seasonal/overridesPanel.js'
   import { pickEpisodeRules } from '@/modules/seasonal/grab/rankPrefs.js'
+  import { hasSearchFix, withoutSearchFix } from '@/modules/seasonal/grab/whenAvailableCore.js'
   import { toast } from 'svelte-sonner'
   import { lastGroupFor, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   import SelectMenu from '@/components/SelectMenu.svelte'
@@ -37,6 +39,7 @@
   $: focusId = $overridesFocusId
   $: perShow = $seasonalSettings.perShow || {}
   $: rows = Object.entries(perShow)
+    .filter(([, cfg]) => hasSearchFix(cfg))
     .map(([id, cfg]) => {
       const ep = pickEpisodeRules(cfg)
       return {
@@ -68,6 +71,7 @@
   let searching = false
   let searchTimer = null
   let searchSeq = 0
+  let searchFailed = false
   let addBusy = false
   let focusApplied = false
   let showDetails = false
@@ -146,13 +150,17 @@
 
   async function runSearch (q) {
     const seq = ++searchSeq
+    searchFailed = false
     try {
       const res = await anilistClient.search({ search: q, page: 1, perPage: 8 })
       if (seq !== searchSeq) return
       const remote = (res?.data?.Page?.media || []).filter((m) => Number.isInteger(Number(m?.id)) && Number(m.id) > 0)
       searchResults = remote.length ? remote : findLocalMatches(q)
+      searchFailed = searchNotAnswered(res)
     } catch {
-      if (seq === searchSeq) searchResults = findLocalMatches(q)
+      if (seq !== searchSeq) return
+      searchResults = findLocalMatches(q)
+      searchFailed = true
     } finally {
       if (seq === searchSeq) searching = false
     }
@@ -306,9 +314,7 @@
   }
 
   function deleteRow (id) {
-    const next = { ...(perShow || {}) }
-    delete next[id]
-    updateSeasonalSettings({ perShow: next })
+    updateSeasonalSettings({ perShow: withoutSearchFix(perShow, id) })
     if (editingId === id) editingId = null
     toast.message('Search fix removed')
   }
@@ -487,7 +493,7 @@
               <ChevronRight size="1.5rem" class="ov-pick-chev" />
             </button>
           {:else}
-            <div class="ov-search-status text-muted">{searching ? 'Searching…' : 'No matching anime found.'}</div>
+            <div class="ov-search-status text-muted">{searching ? 'Searching…' : searchFailed ? 'The search did not work. Try again in a minute.' : 'No matching anime found.'}</div>
           {/each}
         </div>
       {:else if !rows.length}

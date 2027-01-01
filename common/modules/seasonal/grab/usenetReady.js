@@ -13,7 +13,7 @@ import { SUPPORTS } from '@/modules/support.js'
  * @returns {boolean}
  */
 export function usenetDownloadReady (usenet) {
-  if (SUPPORTS.isAndroid) return false
+  if (SUPPORTS.isAndroid || SUPPORTS.isWebOS) return false
   if (!usenet?.enabled) return false
   const key = String(usenet.clientApiKey || '').trim()
   const url = String(usenet.clientUrl || '').trim()

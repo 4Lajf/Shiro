@@ -833,7 +833,7 @@ body {
 }
 
 .font-weight-very-bold {
-  font-weight: 900;
+  font-weight: 900 !important;
 }
 
 .bg-black {

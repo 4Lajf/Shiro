@@ -25,7 +25,7 @@ export async function claimWatchTogether (kind) {
   for (const [other, leave] of leavers) {
     if (other === kind) continue
     try {
-      if (await leave()) toast(LEFT[other])
+      if (await leave()) toast.message(LEFT[other])
     } catch {}
   }
 }

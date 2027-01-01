@@ -164,9 +164,6 @@ export default class PiP {
     this.#pip.set(true)
     this.#resetImmerse()
 
-    pipVideo.onplay = () => {
-      if (!cleaned && this.engine?.paused) this.engine.play()
-    }
     pipVideo.onpause = () => {
       if (!cleaned && this.engine && !this.engine.paused) this.engine.pause()
     }
@@ -177,6 +174,10 @@ export default class PiP {
     pipVideo.play().then(() => {
       clearInterval(nudgeTimer)
       if (cleaned || this.#destroyed || !this.#pip.value) return cleanup()
+      // Only from here on is a play the viewer's (the small window's own button); opening it while paused stays paused.
+      pipVideo.onplay = () => {
+        if (!cleaned && this.engine?.paused) this.engine.play()
+      }
       if (this.paused) pipVideo.pause()
       return pipVideo.requestPictureInPicture()
     }).catch((e) => {

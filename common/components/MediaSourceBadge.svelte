@@ -2,6 +2,7 @@
   import { derived } from 'svelte/store'
   import { offlineEpisodes } from '@/modules/remoteServer/offlineCache.js'
   import { libraryDiskMap } from '@/modules/library/diskMap.js'
+  import { episodeNumber } from '@/modules/anime/joinedFile.js'
 
   /** Shared O(1) index of offline-cached episode numbers by AniList media ID. */
   const offlineByMedia = derived(offlineEpisodes, ($off) => {
@@ -9,11 +10,17 @@
     const map = new Map()
     for (const item of Object.values($off || {})) {
       const id = Number(item?.anilistId)
-      const ep = Number(item?.episode)
-      if (!Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(ep) || ep < 0) continue
+      if (!Number.isSafeInteger(id) || id <= 0) continue
       let set = map.get(id)
       if (!set) { set = new Set(); map.set(id, set) }
-      set.add(ep)
+      const first = Number(item?.span?.first)
+      const last = Number(item?.span?.last)
+      if (Number.isFinite(first) && Number.isFinite(last) && last >= first && last - first <= 500) {
+        for (let n = first; n <= last; n++) if (n >= 0) set.add(n)
+      } else {
+        const ep = episodeNumber(item?.episode)
+        if (ep != null) set.add(ep)
+      }
     }
     return map
   })
@@ -31,8 +38,9 @@
       const last = Number(entry?.span?.last)
       if (Number.isFinite(first) && Number.isFinite(last) && last >= first && last - first <= 500) {
         for (let n = first; n <= last; n++) set.add(n)
-      } else if (Number.isFinite(Number(entry?.episode)) && Number(entry.episode) >= 0) {
-        set.add(Number(entry.episode))
+      } else {
+        const ep = episodeNumber(entry?.episode)
+        if (ep != null) set.add(ep)
       }
     }
     return map

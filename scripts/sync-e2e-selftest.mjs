@@ -795,6 +795,126 @@ function makeLocalWatchRelay ({ failAll = false } = {}) {
   }
 }
 
+// 2g. "Rejoin" goes back to the room the viewer was last in, also when they had switched rooms.
+{
+  const store = (value) => `{ value: ${value}, subscribe (fn) { fn(this.value); return () => {} }, set (v) { this.value = v }, update (fn) { this.value = fn(this.value) } }`
+  const around = {
+    '@/modules/bridgeShiro.js': `export const SYNCPLAY = {
+      onEvent: (fn) => { globalThis.__syncE2eEvent = (event, payload) => fn({ event, payload }); return () => {} },
+      setPlaystate: (state) => { globalThis.__syncE2eSaid.push(state) }, updatePosition: (state) => { globalThis.__syncE2eAt?.push(state.position) }, disconnect: async () => { globalThis.__syncE2eLeft = true }, changeRoom: async () => ({ ok: true }), getState: async () => ({ connected: true, ...globalThis.__syncE2eRoomAt }),
+      connect: async (opts) => { globalThis.__syncE2eRooms.push(opts.room); return { ok: true } } }`,
+    '@/modules/bridge.js': 'export const COMMON = {}; export const TORRENT = {}',
+    '@/modules/support.js': 'export const SUPPORTS = {}',
+    '@/modules/navigation.js': `export const page = Object.assign(${store("'player'")}, { PLAYER: 'player', WATCH_TOGETHER: 'wt', navigateTo () {} }); globalThis.__syncE2ePage = page; page.subscribe = (fn) => { page.go = (to) => { page.value = to; fn(to) } }; export const playPage = globalThis.__syncE2eNoMini = ${store('false')}; playPage.subscribe = (fn) => { playPage.set = (v) => { playPage.value = v; fn(v) } }; export const files = globalThis.__syncE2eFiles = ${store('[]')}; export const registerPlayerKeepAlive = () => {}`,
+    '@/modules/settings.js': `export const settings = ${store('{}')}`,
+    '@/modules/torrent.js': 'export const add = async () => globalThis.__syncE2eAdd; export const loadedTorrent = {}; export const completedTorrents = {}; export const seedingTorrents = {}',
+    '@/components/MediaHandler.svelte': `export const nowPlaying = globalThis.__syncE2eNowPlaying = ${store('null')}`,
+    '@/modules/confirmDialog.js': 'export const askConfirm = async () => true',
+    '@/modules/providers/helper.js': 'export default {}',
+    'svelte-sonner': 'export const toast = Object.assign(() => {}, { dismiss () {}, success () {}, error () {}, warning () {} })',
+    '@/modules/plainWords.js': 'export const plainSyncplayError = (e) => e',
+    '@/modules/remoteServer/tvCast.js': 'export const localPlaybackSnapshot = { get value () { return globalThis.__syncE2ePlayer } }',
+    '@/modules/watchTogetherKind.js': 'export const registerLeave = () => {}; export const claimWatchTogether = async () => {}'
+  }
+  register(stubModule(`
+    const around = ${JSON.stringify(Object.fromEntries(Object.entries(around).map(([name, code]) => [name, stubModule(code)])))}
+    export async function resolve (specifier, context, next) {
+      if (context.parentURL?.endsWith('/syncplay/session.js') && around[specifier]) return { shortCircuit: true, url: around[specifier] }
+      return next(specifier, context)
+    }
+  `))
+  globalThis.__syncE2eRooms = []
+  const { connectSyncplay, changeSyncplayRoom, rejoinLastSyncplay, playEpisodeInShiro, reportPlayerPosition, syncplayEmitter } = await import('../common/modules/syncplay/session.js')
+  await connectSyncplay({ host: 'example.com', room: 'first', username: 'me' })
+  await changeSyncplayRoom(' second ')
+  await rejoinLastSyncplay()
+  assert.deepEqual(globalThis.__syncE2eRooms, ['first', 'second'], '2g: Rejoin opens the room switched to')
+
+  // An empty room does not take the open video back to its start: the room gets the video's place.
+  const told = []
+  syncplayEmitter.addEventListener('playerupdate', ({ detail }) => told.push(detail.time))
+  const empty = { paused: true, position: 0, doSeek: true, isEmptyRoom: true }
+  const arrive = async (payload) => {
+    globalThis.__syncE2eSaid = []
+    globalThis.__syncE2eEvent('remotePlaystate', payload)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  globalThis.__syncE2eFiles.value = [{ name: 'ep.mkv' }]
+  globalThis.__syncE2ePlayer = { getCurrentTime: () => 720 }
+  await arrive(empty)
+  assert.deepEqual([told, globalThis.__syncE2eSaid.map(({ paused, position }) => [paused, position])], [[], [[true, 720]]], '2g: the room is told the place')
+  reportPlayerPosition({ time: 721, paused: false })
+  reportPlayerPosition({ time: 722, paused: false })
+  assert.deepEqual(globalThis.__syncE2eSaid.slice(1).map(({ paused, position }) => [paused, position]), [[false, 721]], '2g: and that it plays, once')
+  globalThis.__syncE2ePlayer = null // a file whose show is not known
+  await arrive(empty)
+  assert.deepEqual([told, globalThis.__syncE2eSaid], [[], []], '2g: nothing is sent back to the start')
+  await arrive({ paused: true, position: 50, doSeek: true })
+  assert.deepEqual(told, [50], '2g: a room with a place is followed')
+  globalThis.__syncE2eFiles.value = []
+  await arrive(empty)
+  assert.deepEqual(told, [50, 0], '2g: with no video open there is nothing to keep')
+
+  // On any other page a video playing in the small player is still watched: what it does is passed on, and the room is not left.
+  const { reportLocalPlayer, syncplayState } = await import('../common/modules/syncplay/session.js')
+  const page = globalThis.__syncE2ePage
+  const at = globalThis.__syncE2eAt = []
+  const passOn = async (time) => { await new Promise((resolve) => setTimeout(resolve, 260)); reportPlayerPosition({ time, paused: false }) }
+  syncplayState.value = { connected: true, isReady: false, room: 'second', playstate: { paused: false, position: 800 } }
+  globalThis.__syncE2eLeft = false
+  for (const where of ['wt', 'home']) {
+    globalThis.__syncE2eFiles.value = [{ name: 'ep.mkv' }]
+    page.go(where)
+    await passOn(801)
+    assert.equal(at.pop(), 801, `2g: the position from ${where}`)
+    assert.equal(reportLocalPlayer({ type: 'pause', time: 802, paused: true }), true, `2g: a pause from ${where}`)
+    globalThis.__syncE2eFiles.value = []
+    await passOn(803)
+    assert.deepEqual(at, [], '2g: with no video open nothing is sent')
+    assert.equal(reportLocalPlayer({ type: 'seeked', time: 5, paused: false, doSeek: true }), false)
+  }
+  assert.equal(globalThis.__syncE2eLeft, false, '2g: still in the room')
+
+  // The small player is put away: paused for this viewer alone, the room is not held up, and is left unless the player is back in time.
+  globalThis.__syncE2eFiles.value = [{ name: 'ep.mkv' }]
+  const { setTimeout: realTimeout } = globalThis
+  const timers = []
+  globalThis.setTimeout = (fn, ms) => ms === 10_000 ? timers.push(fn) : realTimeout(fn, ms)
+  globalThis.__syncE2eNoMini.set(true)
+  globalThis.setTimeout = realTimeout
+  assert.equal(timers.length, 1, '2g: the viewer counts as away')
+  await new Promise((resolve) => setTimeout(resolve, 260))
+  reportPlayerPosition({ time: 804, paused: true })
+  assert.deepEqual(at, [], '2g: where it was paused is not said')
+  globalThis.__syncE2eRoomAt = { playstate: { position: 812, paused: false } }
+  const back = []
+  syncplayEmitter.addEventListener('playerupdate', ({ detail }) => back.push([detail.time, detail.paused]))
+  syncplayEmitter.dispatchEvent(new CustomEvent('comeback'))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.deepEqual(back, [[812, false]], '2g: back, it takes the place of the room')
+  timers[0]()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(globalThis.__syncE2eLeft, true, '2g: left after the wait')
+  globalThis.__syncE2eNoMini.set(false)
+  syncplayState.value = { connected: true, isReady: false, room: 'second', playstate: { paused: false, position: 800 } }
+  globalThis.__syncE2eLeft = false
+  globalThis.__syncE2eFiles.value = []
+  page.go('search') // no video open: the room is left, as before
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(globalThis.__syncE2eLeft, true)
+  page.go('player')
+
+  // A "No" on the way to another download leaves the episode that plays what it is, so it is still marked as watched.
+  const playing = { media: { id: 7 }, episode: 3 }
+  const nowPlaying = globalThis.__syncE2eNowPlaying
+  for (const [answer, ok] of [[false, false], [true, true], [undefined, true]]) {
+    nowPlaying.value = playing
+    globalThis.__syncE2eAdd = answer
+    assert.equal((await playEpisodeInShiro({ source: 'torrent', infoHash: 'ab'.repeat(20) })).ok, ok)
+    assert.equal(nowPlaying.value === playing, !ok, `2g: add() said ${answer}`)
+  }
+}
+
 // =========================================================================
 // PART 3: PRODUCTION WIRING INVARIANTS (PlayerPage.svelte + Syncplay client.js)
 // =========================================================================

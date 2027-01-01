@@ -4,6 +4,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { execFile, spawnSync } from 'node:child_process'
 import * as libraryFs from '../libraryFs.js'
+import { isReferenceFile, NOT_A_VIDEO } from './mediaHead.js'
 
 let cachedTool = null
 let lastProbeAt = 0
@@ -66,7 +67,8 @@ export async function autoSyncSubtitleContent ({ videoPath = '', subtitleContent
   if (!videoCheck.allowed || !videoCheck.realPath) {
     return { ok: false, error: 'Auto-sync requires an allowed local video file on this PC.' }
   }
-  const safeVideo = path.resolve(videoCheck.realPath)
+  const safeVideo = libraryFs.exactPath(path.resolve(videoCheck.realPath))
+  if (await isReferenceFile(safeVideo)) return { ok: false, error: NOT_A_VIDEO }
   const text = String(subtitleContent || '')
   if (!text.trim() || text.length > 15 * 1024 * 1024) {
     return { ok: false, error: 'Subtitle content is empty or too large.' }

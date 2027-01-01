@@ -1,6 +1,5 @@
 import Debug from 'debug'
 import { wantedProgress } from '@/modules/torrentSelection.js'
-import { removeTorrentFiles } from '@client/lib/torrentFiles.js'
 import { placeState, readSavedEntry } from '@client/lib/placeState.js'
 
 const debug = Debug('torrent:finished')
@@ -65,7 +64,8 @@ function savedRow (raw) {
     addedAt,
     folder: raw.folder,
     paused: raw.paused ? 1 : 0,
-    streamOnly: raw.streamOnly ? 1 : 0
+    streamOnly: raw.streamOnly ? 1 : 0,
+    ...(raw.private ? { private: 1 } : {})
   }
 }
 
@@ -84,6 +84,10 @@ export default class FinishedShelf {
     this.client = client
     /** @type {Map<string, ReturnType<typeof savedRow>>} every finished download by info hash */
     this.rows = new Map()
+    /** What the summary says of downloads the present account does not name: it is one file for all accounts. @type {Map<string, ReturnType<typeof savedRow>>} */
+    this.ofOthers = new Map()
+    this.isRead = false
+    this.readTries = 0
     /** @type {string[]} hashes waiting to be loaded, the newest first */
     this.queue = []
     this.pumping = false
@@ -147,14 +151,16 @@ export default class FinishedShelf {
    */
   async restore (hashes) {
     const client = this.client
-    const saved = (await client.torrentCache.getJSON(FINISHED_KEY)) || {}
+    await this.readSaved()
     const loaded = this.loaded()
     const unknown = []
     for (const hash of Array.isArray(hashes) ? hashes : []) {
       if (loaded.has(hash)) continue
-      const row = savedRow(saved[hash])
-      if (row) this.rows.set(hash, row)
-      else unknown.push(hash)
+      const row = this.ofOthers.get(hash)
+      if (row) {
+        this.ofOthers.delete(hash)
+        this.rows.set(hash, row)
+      } else if (!this.rows.has(hash)) unknown.push(hash)
     }
     this.holdUntil = Date.now() + FIRST_LOAD_DELAY_MS
     // The list is on screen from here.
@@ -162,7 +168,7 @@ export default class FinishedShelf {
     // Not in the summary (the first start after an update, or the file was lost): read from the torrent's saved entry, once.
     for (const hash of unknown) {
       if (client.destroyed) return
-      const { entry: cache, state } = await readSavedEntry(client.torrentCache, hash)
+      const { entry: cache, state } = await (client.savedEntry?.(hash) ?? readSavedEntry(client.torrentCache, hash))
       if (!cache) {
         // No saved entry because its folder cannot be reached (placeState.js): kept, asked again at the next start.
         const kept = await client.torboxRow?.(hash)
@@ -176,12 +182,19 @@ export default class FinishedShelf {
         client.dispatch('untrack', hash)
         continue
       }
-      const { done, wantedSize } = await client.savedStats(cache)
-      // Not finished after all: it downloads the rest, as it always did (not into a folder that cannot be reached).
-      if (!done && files === 'there') client.addTorrent(cache, cache)
-      else if (!done) client.noteAway?.(hash)
+      const { stats, done, verified, wantedSize } = await client.savedStats(cache)
+      // Not finished after all: download the rest unless Download Server is active in server-only mode.
+      if (!done && files === 'there') {
+        if (client._relayDisallowsDirectP2p?.()) {
+          // Keep it listed as paused & incomplete instead of recording a 100%-complete shelf row.
+          if (stats) client.listCompleted?.({ ...stats, paused: true, missing_pieces: !verified, incomplete: true })
+          client.reportSoon()
+        } else {
+          client.addTorrent(cache, cache)
+        }
+      } else if (!done) client.noteAway?.(hash)
       else {
-        this.rows.set(hash, awayRow(files === 'away', savedRow({ name: cache.name, size: cache.length || 0, wantedSize, addedAt: Number(cache.cachedAt) || Date.now(), folder: client.folderOf(cache), paused: cache.paused, streamOnly: cache.streamOnly })))
+        this.rows.set(hash, awayRow(files === 'away', savedRow({ name: cache.name, size: cache.length || 0, wantedSize, addedAt: Number(cache.cachedAt) || Date.now(), folder: client.folderOf(cache), paused: cache.paused, streamOnly: cache.streamOnly, private: cache.private })))
         // Rows appear as they are read, a few at a time.
         client.reportSoon()
       }
@@ -191,7 +204,23 @@ export default class FinishedShelf {
     for (let at = 0; at < names.length; at += 25) {
       await Promise.all(names.slice(at, at + 25).map(async ([hash, row]) => {
         const files = await placeState(row.folder, row.name, { roots: client.downloadRoots?.() })
-        if (files === 'there') return
+        if (files === 'there') {
+          // If Smart Storage Cleanup or Remote Delete removed every video file inside a batch folder
+          // leaving an empty directory behind, untrack the dead shelf row instead of keeping it forever.
+          const cache = await client.torrentCache?.get?.(hash).catch(() => null)
+          if (cache?.infoHash) {
+            const saved = await client.savedStats?.(cache).catch(() => null)
+            if (saved && !saved.verified && !saved.done) {
+              const allFiles = Array.isArray(cache.files) ? cache.files : []
+              const anyPresent = (await Promise.all(allFiles.map((f) => placeState(row.folder, f?.path || f?.name || '', { roots: client.downloadRoots?.() })))).some((st) => st === 'there' || st === 'away')
+              if (allFiles.length && !anyPresent) {
+                this.rows.delete(hash)
+                client.dispatch('untrack', hash)
+              }
+            }
+          }
+          return
+        }
         if (files === 'away') {
           row.away = true
           return
@@ -214,6 +243,7 @@ export default class FinishedShelf {
     let changed = false
     for (const [hash, torrent] of this.loaded()) {
       const row = this.rows.get(hash)
+      this.ofOthers.delete(hash) // what the engine has of it is newer
       if (torrent.seeding) {
         const paused = torrent._userPaused ? 1 : 0
         const addedAt = Number(torrent._cachedAt) || Date.now()
@@ -222,7 +252,7 @@ export default class FinishedShelf {
           : torrent.length
         const folder = String(torrent.path || '')
         const streamOnly = torrent._streamOnly ? 1 : 0
-        if (row && row.paused === paused && row.addedAt === addedAt && row.wantedSize === wantedSize && row.folder === folder && row.streamOnly === streamOnly) continue
+        if (row && row.paused === paused && row.addedAt === addedAt && row.wantedSize === wantedSize && row.folder === folder && row.streamOnly === streamOnly && !!row.private === !!torrent.private) continue
         const others = othersSharing(torrent)
         this.rows.set(hash, {
           seeders: others ?? row?.seeders ?? null,
@@ -233,7 +263,8 @@ export default class FinishedShelf {
           addedAt,
           folder,
           paused,
-          streamOnly
+          streamOnly,
+          ...(torrent.private ? { private: 1 } : {})
         })
         changed = true
       } else if (row && !torrent._restoringFinished) {
@@ -255,6 +286,15 @@ export default class FinishedShelf {
   rebalance () {
     const client = this.client
     if (client.destroyed) return
+    if (client._relayDisallowsDirectP2p?.()) {
+      this.shared = new Set()
+      this.queue = []
+      const loaded = this.loaded()
+      for (const [, torrent] of loaded) {
+        if (torrent?.seeding) this.shelve(torrent).catch(error => debug('Failed to unload a finished download', error))
+      }
+      return
+    }
     const limit = Number(client.settings.seedingLimit) > 0 ? Number(client.settings.seedingLimit) : Infinity
     const loaded = this.loaded()
     // A download whose folder cannot be reached is not loaded: there is nothing of it to share until it can.
@@ -372,7 +412,7 @@ export default class FinishedShelf {
     this.client.reportSoon()
   }
 
-  /** Delete a release that was only played and is not loaded: its saved entry, its files, its row. */
+  /** Delete a release that was only played and is not loaded: its saved entry, the files it wrote itself, its row. */
   async discard (hash) {
     const client = this.client
     const row = this.rows.get(hash)
@@ -380,14 +420,16 @@ export default class FinishedShelf {
     this.remove(hash)
     const cache = await client.torrentCache.get(hash)
     if (this.loaded().has(hash)) return
+    if (await client.leavesUnfinished?.(hash)) return void await client.keepStopped(hash)
     await client.torrentCache.delete(hash)
-    if (cache?.files) await removeTorrentFiles(row?.folder || client.folderOf(cache), cache.files)
-    client.dispatch('untrack', hash)
+    const isKept = cache?.files && await client.discardFiles(hash, row.folder || client.folderOf(cache), cache.files, cache.madeFileIndexes)
+    if (!isKept) client.dispatch('untrack', hash)
   }
 
   /** The download is no longer a finished one in the list (removed, or stopped from seeding). */
   remove (hash) {
-    if (!this.rows.delete(hash)) return
+    const isSaved = this.ofOthers.delete(hash)
+    if (!this.rows.delete(hash) && !isSaved) return
     this.queue = this.queue.filter(queued => queued !== hash)
     this.saveSoon()
     this.rebalanceSoon()
@@ -437,8 +479,8 @@ export default class FinishedShelf {
           eta: 0,
           paused: !!row.paused,
           stopped: true,
-          // Not shared because the limit's places went to rarer downloads (the card says so); a paused one or one queued to load is not.
-          stoppedByLimit: !row.paused && !row.away && !this.shared.has(hash) && Number(this.client.settings.seedingLimit) > 0,
+          // Not shared because the limit's places went to rarer downloads (the card says so); a paused one or server-only mode is not.
+          stoppedByLimit: !this.client._relayDisallowsDirectP2p?.() && !row.paused && !row.away && !this.shared.has(hash) && Number(this.client.settings.seedingLimit) > 0,
           ...(row.away ? { away: row.away } : {})
         })
       }
@@ -455,8 +497,25 @@ export default class FinishedShelf {
     this.saveTimer.unref?.()
   }
 
-  save () {
-    return this.client.torrentCache.set(FINISHED_KEY, Object.fromEntries(this.rows), false)
+  /** The summary as it was left, once. @returns {Promise<boolean>} whether it is known: false while another program has the file */
+  async readSaved () {
+    if (this.isRead) return true
+    const { torrentCache } = this.client
+    const saved = await torrentCache.getJSON(FINISHED_KEY)
+    if (this.isRead) return true
+    // One that stays unreadable is no summary any more.
+    if (!saved && ++this.readTries < 5 && await torrentCache.exists?.(FINISHED_KEY)) return false
+    this.isRead = true
+    for (const [hash, raw] of Object.entries(saved || {})) {
+      const row = savedRow(raw)
+      if (row && !this.rows.has(hash)) this.ofOthers.set(hash, row)
+    }
+    return true
+  }
+
+  async save () {
+    if (!await this.readSaved()) return void (this.client.destroyed || this.client._destroying || this.saveSoon())
+    return this.client.torrentCache.set(FINISHED_KEY, Object.fromEntries([...this.ofOthers, ...this.rows]), false)
   }
 
   /** The worker is closing: nothing more is loaded, and the summary is written as it stands. */

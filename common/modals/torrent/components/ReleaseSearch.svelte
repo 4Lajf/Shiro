@@ -8,28 +8,35 @@
   import { airsLine, humanDayTime } from '@/modules/humanDate.js'
   import ErrorDetails from '@/components/ErrorDetails.svelte'
   import WhenAvailableButton from '@/components/WhenAvailableButton.svelte'
-  import { debounce, matchPhrase, fastPrettyBytes } from '@/modules/util.js'
+  import { debounce, matchPhrase, fastPrettyBytes, equalsIgnoreCase } from '@/modules/util.js'
   import { plainUsenetError, ownLines, WORDS } from '@/modules/plainWords.js'
-  import { add, stage, ensureTorrentEngineStarted } from '@/modules/torrent.js'
+  import { add, stage, ensureTorrentEngineStarted, isDownloadLinkText, openPastedDownloadLink } from '@/modules/torrent.js'
   import { shiroSourceEnabled } from '@/modules/extensions/shiroSource.js'
   import { displayCardType, modalResolution, scrapeableHash, releasePageUrl, modalDeliveryRoute, readSeederChecks, saveSeederChecks, releaseHostLabel, rowMirrors } from '@/modules/seasonal/grab/modalView.js'
-  import { loadRankedModal, rankedViewIsEmpty, withLocalRows, forgetLastUsedInPlace, RANK_LOOKING_LINE, rankQueueLine } from '@/modules/seasonal/grab/rankedModal.js'
+  import { loadRankedModal, rankedViewIsEmpty, withLocalRows, forgetLastUsedInPlace, applyStrictResolutionToView, RANK_LOOKING_LINE, rankQueueLine } from '@/modules/seasonal/grab/rankedModal.js'
+  import { detectResolution } from '@/modules/seasonal/grab/releaseQuality.js'
   import { extensionModalView } from '@/modules/extensions/extensionResults.js'
-  import { rankExtensionList } from '@/modules/extensions/extensionList.js'
+  import { rankExtensionList, listSettingsKey } from '@/modules/extensions/extensionList.js'
+  import { resultKey } from '@/modules/extensions/resultDedupe.js'
+  import { playRelease, createCountdown, createDownloadCounts, createPresses, createReleaseFilter, namesOneEpisode, rowsNotListed, unairedEpisode, withoutWrongFirst } from '@/modals/torrent/releaseWindow.js'
   import { releaseIndexClient } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { rowDeliveryStage, handQueueTorrentDelivery } from '@/modules/torrentDelivery.js'
   import { rememberPlayedFile } from '@/modules/library/playedFiles.js' // R325: a played file is listed by its episodes
   import { usenetDownloadReady, nzbRowBlocked } from '@/modules/seasonal/grab/usenetReady.js'
   import { usenetAppSignIn } from '@/modules/seasonal/grab/usenetAppSignIn.js'
   import { nzbFetchAuth, servedNzbIdentity } from '@/modules/seasonal/grab/usenetIndexers.js'
-  import { nzbDownloadUrl, handQueueNzbSelection } from '@/modules/seasonal/grab/nzbDelivery.js'
-  import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
+  import { nzbDownloadUrl, handQueueNzbSelection, servedNzbSpan } from '@/modules/seasonal/grab/nzbDelivery.js'
+  import { openUsenetJob, usenetJobOf, recordHandedOver } from '@/modules/seasonal/grab/usenetJobs.js'
+  import { nzbJobOf } from '@/modules/seasonal/grab/nzbJobRetry.js'
+  import { wrongHashesFor } from '@/modules/seasonal/grab/wrongMarks.js'
+  import { groupQueuedWords } from '@/modules/seasonal/grab/groupEpisodes.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { cache, caches } from '@/modules/cache.js'
   import { status } from '@/modules/networking.js'
   import { TORRENT, COMMON } from '@/modules/bridge.js'
   import { phoneLayout } from '@/modules/layout.js'
   import { chooseDownloadTarget } from '@/modules/remoteServer/downloadTarget.js'
+  import { episodeZeroVersion, fileEpisode, firstEpisode, listEpisode } from '@/modules/anime/nextEpisode.js'
   import { anitomyscript, getMediaMaxEp, getKitsuMappings, getEpisodeMetadataForMedia, getAniMappings } from '@/modules/anime/anime.js'
   import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
   import { getTorrentResults, getExtensionListResults } from '@/modules/extensions/handler.js'
@@ -42,7 +49,7 @@
   import BottomSheet from '@/components/BottomSheet.svelte'
   import DialogShell from '@/components/DialogShell.svelte'
   import Spinner from '@/components/Spinner.svelte'
-  import { X, Search, Timer, Play, MonitorCog, ChevronUp, ChevronDown, RefreshCw, AlertTriangle, PinOff, ExternalLink, Lock, Server, Tv, MonitorSmartphone, Check, Pencil } from 'lucide-svelte'
+  import { X, Search, Timer, Play, MonitorCog, ChevronUp, ChevronDown, RefreshCw, AlertTriangle, PinOff, ExternalLink, Lock, Server, Tv, MonitorSmartphone, Check, Pencil, Volume2 } from 'lucide-svelte'
   import { registerBackOverlay } from '@/modules/navigation.js'
   import { portal } from '@/modules/lib/contextMenu.js'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
@@ -53,6 +60,11 @@
 
   /** How long a hand queue waits for the episode's served answer (the files it proved) before it reads the files by name. */
   const SERVED_ANSWER_WAIT_MS = 3000
+
+  /** The rows whose download is being asked for. */
+  const rowPresses = createPresses()
+  /** The Usenet downloads at work. They go on when the window is closed, so it knows of them when it is opened again. */
+  const usenetPresses = createPresses()
 
   /** @typedef {import('@/modules/providers/anilist/al.d.ts').Media} Media */
   /** @typedef {import('anitomyscript').AnitomyResult} AnitomyResult */
@@ -100,12 +112,7 @@
     }
   }
 
-  function filterResults(results, searchText) {
-    // No list yet (the server's answer still on its way): an empty one, never undefined to an {#each}.
-    if (!Array.isArray(results)) return []
-    if (!searchText?.length) return results
-    return results.filter(({ title }) => matchPhrase(searchText, title, 0.4, false, true)) || []
-  }
+  const filterResults = createReleaseFilter((text, title) => matchPhrase(text, title, 0.4, false, true))
 
   /**
    * Clean error messages by removing extension path prefixes and getting the correct error line(s)
@@ -146,7 +153,7 @@
     refreshRemoteLibrary,
     sendDownloadToRemote
   } from '@/modules/remoteServer/client.js'
-  import { buildRemoteDownloadPayload, findRemoteEpisode } from '@/modules/remoteServer/protocol.js'
+  import { buildRemoteDownloadPayload, findRemoteEpisodes } from '@/modules/remoteServer/protocol.js'
   import { onlineTvDevices, tvCastBrowseMode, tvCastTargetId, castReleaseToTv, getTargetTvName } from '@/modules/remoteServer/tvCast.js'
   import { localIndexStatus } from '@/modules/extensions/localIndex.js'
   import { ANIME_INDEX_EXTENSION_REPO, hasExtensionFromSource, noExtensionSearchState } from '@/modules/extensions/defaultSources.js'
@@ -176,13 +183,15 @@
     groupAffinityVersion
   } from '@/modules/seasonal/grab/groupAffinity.js'
   import { libraryDiskMap, recordDownloadedFile } from '@/modules/library/diskMap.js'
+  import { libraryAudioMap, audioTracksForEpisode, pendingAudioSelection } from '@/modules/library/sidecarAudio.js'
   import { releaseLineOf } from '@/modules/seasonal/grab/releaseLine.js'
-  import { pickBestGroupRowForEpisode, collectGroupEpisodesFromList } from '@/modules/seasonal/grab/groupEpisodes.js'
+  import { pickBestGroupRowForEpisode, collectGroupEpisodesFromList, groupPoolOf, isBatchRow } from '@/modules/seasonal/grab/groupEpisodes.js'
   import { confirmDownloadPlan, needsPackConfirm } from '@/modules/seasonal/grab/bulkConfirm.js'
   import { gatherDownloadContext } from '@/modules/seasonal/grab/bulkQueue.js'
+  import { askedEpisode } from '@/modules/seasonal/grab/askedEpisode.js'
   import { cutText } from '@/modules/lib/cutText.js'
 
-  /** @type {{ media: Media, episode?: number, autoplayBest?: boolean }} */
+  /** @type {{ media: Media, episode?: number, autoplayBest?: boolean, choose?: boolean }} */
   export let search
   export let close
   /** The UI Kit's stand-in for the release index (its release window scene, R339); the app leaves it unset and uses the connected one. */
@@ -205,16 +214,18 @@
 
   let containerEl
   let countdown = 5
-  let timeoutHandle
+  const autoplayCountdown = createCountdown({ seconds: 5, show: (left) => { countdown = left }, done: (row) => { autoplayArmed = false; play(row) } })
   const maxEpisode = 10_000
-  const updateEpisode = debounce((value) => { if (search.episode !== value) search.episode = value }, 500)
+  const updateEpisode = debounce((value) => { if (search && search.episode !== value) search.episode = value }, 500)
   /**
    * The Quality menu's choice for this modal only; `null` follows AutoGrab's resolution
    * (Seasonal settings), which is what the list applies by default so the two never drift.
    * @type {string | null}
    */
   let resolutionOverride = null
+  let resolutionPickedByHand = false
   $: wantRes = modalResolution($settings, resolutionOverride)
+  $: strictResolutionActive = resolutionPickedByHand && Boolean(wantRes)
   // A value the list does not hold (an old or hand-written setting) is still named, never shown as "Any".
   $: qualityLabel = QUALITY_OPTIONS.find((o) => o.value === wantRes)?.label || (wantRes ? `${wantRes}p` : 'Any')
   $: qualityMenuItems = QUALITY_OPTIONS.map((o) => ({
@@ -224,9 +235,14 @@
     close: true,
     onSelect: () => chooseResolution(o.value)
   }))
-  /** Back to following AutoGrab when the choice is AutoGrab's own value. @param {string} value */
+  /** Honour an explicit Quality pick strictly (R7), even when it matches the configured default resolution. @param {string} value */
   function chooseResolution (value) {
-    resolutionOverride = value === modalResolution(settings.value) ? null : value
+    resolutionOverride = value
+    resolutionPickedByHand = Boolean(value)
+  }
+
+  function savedRowResolution (row) {
+    return detectResolution(String(row?.title || row?.served?.displayName || ''), row?.parseObject)
   }
 
   $: episodeSearch = search?.episode
@@ -237,12 +253,11 @@
    */
   let autoplayArmed = false
   let lastAutoplayKey = null
-  $: autoplaySearchKey = search ? `${search.media?.id ?? ''}:${search.episode ?? ''}:${search.autoplayBest ? 1 : 0}` : null
+  $: autoplaySearchKey = search ? `${search.media?.id ?? ''}:${search.episode ?? ''}:${search.autoplayBest ? 1 : search.choose ? 2 : 0}` : null
   $: if (autoplaySearchKey !== lastAutoplayKey) {
     lastAutoplayKey = autoplaySearchKey
-    clearTimeout(timeoutHandle)
-    countdown = 5
-    autoplayArmed = Boolean(search && (search.autoplayBest || settings.value?.rssAutoplay))
+    autoplayCountdown.reset()
+    autoplayArmed = Boolean(search && !search.choose && (search.autoplayBest || settings.value?.rssAutoplay))
   }
   $: autoplayEnabled = autoplayArmed
   $: autoplayCounting = Boolean(autoplayArmed && $results?.resolved && best)
@@ -254,18 +269,9 @@
    * @param {boolean} enabled
    */
   function autoPlay (best, ready, enabled) {
-    clearTimeout(timeoutHandle)
-    if (!search || !best || !ready || !enabled) return
-    const decrement = () => {
-      if (!autoplayArmed) return
-      countdown--
-      if (countdown === 0) {
-        play(best)
-      } else {
-        timeoutHandle = setTimeout(decrement, 1000)
-      }
-    }
-    timeoutHandle = setTimeout(decrement, 1000)
+    if (!search || !best || !ready || !enabled) return autoplayCountdown.pause()
+    if (SUPPORTS.isWebOS && best?.kind !== 'remote' && best?.kind !== 'offline' && best?.kind !== 'localFile') return autoplayCountdown.pause()
+    autoplayCountdown.towards(best)
   }
 
   function dubFinished() {
@@ -315,7 +321,7 @@
     const cachedTorrents = []
     const torrents = [...completedTorrents.value, ...seedingTorrents.value, ...stagingTorrents.value, loadedTorrent.value].filter(Boolean)
     for (const cached of cachedHashes) {
-      const torrent = torrents.find(torrent => torrent.infoHash === cached.hash)
+      const torrent = torrents.find(torrent => equalsIgnoreCase(torrent.infoHash, cached.hash))
       if (!torrent) continue
       const title = AnimeResolver.cleanFileName(torrent.name)
       let searchEpisode = search?.episode
@@ -371,7 +377,8 @@
       })
     })()
     if (search == null || search.media?.id !== request?.media?.id || search.episode !== request?.episode) return null
-    results.update(r => ({ ...r, resolved: true }))
+    // Once: `errors` is worked out again on every change of the results, so writing them each time never ended and froze the window.
+    if (!results.value?.resolved) results.update(r => ({ ...r, resolved: true }))
     debug(`All query promises have successfully been resolved for ${search?.media?.id}:E${search?.episode}`, JSON.stringify(Array.from(uniqueErrors)))
     const errorsArray = Array.from(uniqueErrors)
     if (errorsArray.some(msg => msg?.includes('sources configured') || msg?.includes('extension is required') || msg?.includes('Sources are inactive'))) return { errors: errorsArray.map((message) => ({ message })), errorCardOnly: true }
@@ -393,12 +400,9 @@
    * @returns {{ what: string | null, at: number | null } | null}
    */
   function notAiredYet () {
-    if ($status === 'offline' || !((search?.media?.status !== 'FINISHED' || !search?.media?.episodes) && (getMediaMaxEp(search?.media, true) < search?.episode))) return null
-    const what = search.media?.format !== 'MOVIE' || (getMediaMaxEp(search?.media, false) > 1) ? `Episode ${search.media.nextAiringEpisode?.episode || search.episode}` : null
-    const next = search?.media?.nextAiringEpisode
-    // The stored air time itself when there is one: "time until airing" was true when the show's data was read, not now.
-    const at = next?.airingAt ? next.airingAt * 1000 : next?.timeUntilAiring ? Date.now() + next.timeUntilAiring * 1000 : null
-    return { what, at }
+    const media = search?.media
+    if ($status === 'offline' || !media || (media.status === 'FINISHED' && media.episodes) || search.episode == null) return null
+    return unairedEpisode(media, listEpisode(search.episode, media.id), { nameOf: (count) => fileEpisode(count, media.id), aired: getMediaMaxEp(media, true), isSeries: media.format !== 'MOVIE' || getMediaMaxEp(media, false) > 1 })
   }
   /** The unaired line shows its day in place of the countdown for a few seconds after a tap or Enter (no hover on touch / TV). */
   let airDayShown = false
@@ -425,6 +429,12 @@
   const rankMode = shiroSourceEnabled()
   /** @type {Awaited<ReturnType<typeof loadRankedModal>> | null} the latest list the server gave (or why it gave none) */
   let ranked = null
+  function resolvedEp (ep) {
+    if (ep === '' || ep == null) return 1
+    const n = Number(ep)
+    return Number.isFinite(n) && n >= 0 ? n : 1
+  }
+
   let rankRun = 0
   /** The server is still making this episode's list; the window says so while it waits to ask again (rankedModal.js). */
   let stillLooking = false
@@ -439,15 +449,19 @@
   async function showQueuePlace (run, request) {
     const client = releaseIndexClient()
     if (!client?.queuePlace) return
-    const target = { anilistId: request?.media?.id, nextEpisode: Number(request?.episode) || 1 }
+    const target = { anilistId: request?.media?.id, nextEpisode: resolvedEp(request?.episode) }
     try { await client.prefetch(target); await client.asked?.(target) } catch {}
     if (run === rankRun && stillLooking) queueLine = rankQueueLine(client.queuePlace(target))
   }
 
-  /** The hash of the release last selected for this episode (or the show's batch), or ''. @param {{ media: any, episode?: number }} request */
+  /** The releases the viewer marked as not this episode. @param {{ media: any, episode?: number }} request @returns {string[]} */
+  const markedWrongFor = (request) => wrongHashesFor(request?.media?.id, resolvedEp(request?.episode)) || []
+
+  /** The hash of the release last selected for this episode (or the show's batch), or '': never one marked as the wrong episode. @param {{ media: any, episode?: number }} request */
   function lastSelectedHash (request) {
     const byShow = cache.getEntry(caches.HISTORY, 'lastMagnet')?.[`${request?.media?.id}`]
-    const hit = byShow?.[`${request?.episode}`] || byShow?.batch
+    const wrong = markedWrongFor(request)
+    const hit = [byShow?.[`${request?.episode}`], byShow?.batch].find((one) => one && !wrong.includes(String(one.hash || '').toLowerCase()))
     return String(hit?.hash || '')
   }
 
@@ -478,13 +492,14 @@
       got = await loadRankedModal({
         client: activeClient,
         anilistId: request.media.id,
-        episode: Number(request.episode) || 1,
+        episode: resolvedEp(request.episode),
         resolution,
-        strictResolution: resolutionOverride != null && Boolean(resolution),
+        strictResolution: resolutionPickedByHand && Boolean(resolution),
         seasonal: settings.value?.seasonal,
         app: settings.value,
         lastUsed: lastGroupFor(request.media.id),
         lastSelected: lastSelectedHash(request),
+        excludeHashes: markedWrongFor(request),
         checks: readSeederChecks(),
         // The server is still making this episode's list: the window says so and the list is asked for again by itself.
         onLooking: () => {
@@ -494,13 +509,17 @@
         stillWanted: () => run === rankRun && search != null,
         fresh
       })
+      if (got.view) got = { ...got, view: withoutWrongFirst(got.view, markedWrongFor(request)) }
     }
     if (run === rankRun) { stillLooking = false; queueLine = null }
     const localRows = await local
     if (run !== rankRun || search == null) return
-    debug(`list ${request.media.id}:${request.episode} ${got.status} from ${got.source || 'none'}, ${localRows.length} local`)
+    const visibleLocalRows = (resolutionPickedByHand && Boolean(resolution))
+      ? localRows.filter((row) => savedRowResolution(row) === String(resolution).replace(/p$/i, ''))
+      : localRows
+    debug(`list ${request.media.id}:${request.episode} ${got.status} from ${got.source || 'none'}, ${visibleLocalRows.length} local`)
     // A local copy of a listed release marks the server's row; an unlisted one leads Recommended; with no list, they are the list.
-    ranked = localRows.length ? { ...got, view: withLocalRows(got.status === 'ok' ? got.view : null, localRows) } : got
+    ranked = visibleLocalRows.length ? { ...got, view: withLocalRows(got.status === 'ok' ? got.view : null, visibleLocalRows) } : got
     results.set({ resolved: true })
     openTabFor = run
   }
@@ -510,6 +529,12 @@
     if (!got) return Promise.resolve(null)
     if (got.view && !rankedViewIsEmpty(got.view)) return Promise.resolve(null)
     if (got.status === 'ok' || got.status === 'none') {
+      if (strictResolutionActive && wantRes) {
+        return Promise.resolve({
+          errors: [{ message: [`No ${wantRes}p releases found for this episode. Pick Any in the Quality menu to see other resolutions.`] }],
+          errorCardOnly: true
+        })
+      }
       const notAired = notAiredYet()
       if (notAired) return Promise.resolve({ errors: [{ message: [airsLine(notAired.what, notAired.at).line] }], errorCardOnly: true, notAired })
       // No release ever found (design accepted 2026-11-10 23:08): the episode is waited for (`emptyEnding`) and the card says so,
@@ -531,6 +556,7 @@
    */
   function endingOf (got) {
     if (!got || !(got.status === 'ok' || got.status === 'none')) return null
+    if (strictResolutionActive && wantRes) return null
     // A show that also streams officially is still waited for: most airing shows do, and their missing episodes are what arrives
     // by itself. Only its card for 'none' stays the official-streams one (rankErrors); 'unshared' shows the same line as any show.
     if (notAiredYet()) return null
@@ -539,7 +565,7 @@
     const others = ['results', 'unmeasuredResults', 'usenetResults', 'privateResults', 'foreignResults', 'possibleResults']
     return view.deadResults?.length && !others.some((k) => view[k]?.length) ? 'unshared' : null
   }
-  $: emptyEnding = rankMode && internetSelected && $results?.resolved ? endingOf(ranked) : null
+  $: emptyEnding = internetSelected && $results?.resolved && !extCutShort ? endingOf(rankMode ? ranked : extRanked) : null
   // What the app will do for this episode, so the window says only that (waitingEpisodes.js `waitPromise`; audit 2026-11-11): it
   // arrives by itself only for a show on a list AutoGrab downloads for, with automatic downloads on; any other show gets a note in
   // the Inbox; a Completed or Dropped show is promised nothing and is not stored.
@@ -559,7 +585,9 @@
     const id = search?.media?.id
     if (id != null) waitPromiseFor(id).then((p) => { if (promisedFor === key) promised = p }, () => { if (promisedFor === key) promised = 'note' })
   }
-  $: if (emptyEnding && promised && search?.media?.id && search?.episode) rememberEmptyWindow({ anilistId: search.media.id, episode: Number(search.episode), title: anilistClient.title(search.media) || null })
+  // Only for the episode the list on screen was asked for: on a change of episode the earlier one's empty list is still here.
+  const listAskedFor = (s) => lastModalFetchKey.startsWith(`${s.media.id}:${s.episode}:`)
+  $: if (emptyEnding && promised && search?.media?.id && search.episode != null && search.episode !== '' && listAskedFor(search)) rememberEmptyWindow({ anilistId: search.media.id, episode: Number(search.episode), title: anilistClient.title(search.media) || null })
 
   /** Structured-list extension state (extensions implementing optional `list(query)` for local `orderListFile` ranking). */
   let extListRun = 0
@@ -570,6 +598,8 @@
   let extProgress = null
   /** True while partial streamed results are shown before the extension finishes every source. */
   let extStreaming = false
+  /** The extension that stopped before its list was whole: what it had sent stays, and what the other way to ask finds comes after it. @type {{ key: string, result: any } | null} */
+  let extCutShort = null
   let extLastResolution = null
   /**
    * Staged background stale-while-revalidate update for `RELEASING` shows:
@@ -621,16 +651,23 @@
     const mergedChecks = { ...readSeederChecks(), ...(payload.scrapedChecks || {}) }
     const got = rankExtensionList(payload.list, {
       anilistId: payload.request.media.id,
-      episode: Number(payload.request.episode) || 1,
+      episode: resolvedEp(payload.request.episode),
       resolution,
+      strictResolution: resolutionPickedByHand && Boolean(resolution),
       seasonal: settings.value?.seasonal,
       app: settings.value,
       lastUsed: lastGroupFor(payload.request.media.id),
       lastSelected: lastSelectedHash(payload.request),
+      excludeHashes: markedWrongFor(payload.request),
       checks: mergedChecks
     })
     if (!got) return null
-    return payload.localRows?.length ? { ...got, view: withLocalRows(got.view, payload.localRows) } : got
+    got.view = withoutWrongFirst(got.view, markedWrongFor(payload.request))
+    const settingsKey = listSettingsKey({ anilistId: payload.request.media.id, seasonal: settings.value?.seasonal, app: settings.value, resolution, strictResolution: resolutionPickedByHand && Boolean(resolution) })
+    const visibleLocalRows = (resolutionPickedByHand && Boolean(resolution))
+      ? (payload.localRows || []).filter((row) => savedRowResolution(row) === String(resolution).replace(/p$/i, ''))
+      : (payload.localRows || [])
+    return { ...got, settingsKey, ...(visibleLocalRows.length ? { view: withLocalRows(got.view, visibleLocalRows) } : {}) }
   }
 
   // Server / source selection inside the modal: lets the user pick which server(s) to use
@@ -641,9 +678,17 @@
     if (rawSources) storedModalSources = JSON.parse(rawSources)
   } catch {}
 
-  $: matchingRemoteEpisode = ($remoteServerEnabled && search?.media?.id != null)
-    ? findRemoteEpisode($remoteEpisodesByMedia.get(search.media.id) || [], search.media.id, Number(search.episode) || 1)
-    : null
+  $: matchingRemoteEpisodes = ($remoteServerEnabled && search?.media?.id != null)
+    ? findRemoteEpisodes($remoteEpisodesByMedia.get(search.media.id) || [], search.media.id, resolvedEp(search.episode))
+    : []
+  $: matchingRemoteEpisode = matchingRemoteEpisodes[0] || null
+
+  $: matchingLocalAudioTracks = (!SUPPORTS.isTV && search?.media?.id != null)
+    ? audioTracksForEpisode(search.media.id, resolvedEp(search.episode), $libraryAudioMap)
+    : []
+
+  /** Whether to auto-select a matching local external audio track when launching a release from this modal. */
+  let autoSelectLocalAudio = true
 
   $: enabledExtList = (() => {
     if (rankMode) return []
@@ -759,19 +804,21 @@
     })
   ]
 
-  $: remoteModalRow = (remoteSourceSelected && matchingRemoteEpisode)
-    ? remoteEpisodeToModalRow(matchingRemoteEpisode, {
+  $: remoteModalRows = (remoteSourceSelected && matchingRemoteEpisodes.length)
+    ? matchingRemoteEpisodes.map((epItem) => remoteEpisodeToModalRow(epItem, {
         serverLabel: $remoteServerLabel || 'PC',
         serverUrl: $remoteServerActiveUrl?.url || $settings.remoteServer?.url || '',
-        episode: Number(search?.episode) || 1
-      })
-    : null
+        episode: resolvedEp(search?.episode),
+        sidecarAudio: matchingLocalAudioTracks
+      })).filter(Boolean)
+    : []
+  $: remoteModalRow = remoteModalRows[0] || null
 
   // Already-downloaded copies on this device (mobile offline cache + local library disk files), shown first with explicit device badges.
   $: matchingOfflineRow = (() => {
     if (SUPPORTS.isTV || search?.media?.id == null) return null
     const mediaId = Number(search.media.id)
-    const ep = Number(search.episode) || 1
+    const ep = resolvedEp(search.episode)
     const hit = Object.values($offlineEpisodes || {}).find((item) => {
       if (!item || Number(item.anilistId) !== mediaId) return false
       if (Number(item.episode) === ep) return true
@@ -785,7 +832,7 @@
   $: matchingLocalFileRows = (() => {
     if (SUPPORTS.isTV || search?.media?.id == null) return []
     const mediaId = Number(search.media.id)
-    const ep = Number(search.episode) || 1
+    const ep = resolvedEp(search.episode)
     const out = []
     for (const [filePath, entry] of Object.entries($libraryDiskMap || {})) {
       if (!entry || Number(entry.mediaId) !== mediaId) continue
@@ -794,17 +841,25 @@
       const last = Number(entry.span?.last)
       const inSpan = Number.isFinite(first) && Number.isFinite(last) && ep >= first && ep <= last
       if (!exact && !inSpan) continue
-      const row = localFileToModalRow({ ...entry, path: filePath }, { deviceLabel: 'This device', episode: ep })
+      const row = localFileToModalRow(
+        { ...entry, path: filePath },
+        { deviceLabel: 'This device', episode: ep, sidecarAudio: matchingLocalAudioTracks }
+      )
       if (row) out.push(row)
     }
+    out.sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')))
     return out
   })()
 
-  $: savedMediaRows = [
+  $: allSavedMediaRows = [
     ...(matchingOfflineRow ? [matchingOfflineRow] : []),
     ...matchingLocalFileRows,
-    ...(remoteModalRow ? [remoteModalRow] : [])
+    ...remoteModalRows
   ]
+  // R7: when the viewer hand-picks a resolution in the Quality menu, show ONLY rows matching that resolution.
+  $: savedMediaRows = strictResolutionActive
+    ? allSavedMediaRows.filter((row) => savedRowResolution(row) === wantRes)
+    : allSavedMediaRows
 
   async function loadExtensionSearch (request, { fresh = false, allowedKeys = null } = {}) {
     const run = ++extListRun
@@ -815,9 +870,11 @@
     extQueries = null
     extProgress = null
     extStreaming = false
+    extCutShort = null
     clearPendingSwrUpdate()
     results.set({})
     let resolvedLocalRows = []
+    let partialFrom = null
     let hadSwrStale = false
     const local = localRowsFor(request)
       .then((rows) => { resolvedLocalRows = rows || []; return resolvedLocalRows })
@@ -848,8 +905,9 @@
         },
         onPartial: (evt) => {
           if (run !== extListRun || search == null || !evt?.list) return
-          const payload = { list: evt.list, scrapedChecks: {}, localRows: resolvedLocalRows, request, resolution: reqRes }
-          const built = buildExtRanked(payload, reqRes)
+          const liveRes = wantRes
+          const payload = { list: evt.list, scrapedChecks: {}, localRows: resolvedLocalRows, request, resolution: liveRes }
+          const built = buildExtRanked(payload, liveRes)
           if (built && !rankedViewIsEmpty(built.view)) {
             if (evt.list._swrStale) {
               // Stale-while-revalidate: show cached index list immediately as resolved (no blocking
@@ -857,6 +915,7 @@
               // if the fresh list is actually usable.
               extListPayload = payload
               extRanked = built
+              extLastResolution = liveRes
               hadSwrStale = true
               extProgress = null
               extStreaming = false
@@ -869,7 +928,9 @@
               if (nextCount >= prevCount) {
                 extListPayload = payload
                 extRanked = built
+                extLastResolution = liveRes
                 extStreaming = true
+                partialFrom = { key: evt.sourceKey, name: evt.sourceName }
               }
             }
           }
@@ -879,12 +940,13 @@
       debug('extension list query failed', error)
     }
     if (run !== extListRun || search == null) return
+    const lastProgress = extProgress
     extProgress = null
     extStreaming = false
     if (listRes?.hasListSource && listRes.list) {
       const localRows = await local
       if (run !== extListRun || search == null) return
-      const payload = { list: listRes.list, scrapedChecks: listRes.scrapedChecks || {}, localRows, request, resolution: reqRes }
+      const payload = { list: listRes.list, scrapedChecks: listRes.scrapedChecks || {}, localRows, request, resolution: wantRes }
       const built = buildExtRanked(payload, wantRes)
       if (built) {
         const prevRecCount = (extRanked?.view?.results?.length || 0) + (extRanked?.view?.unmeasuredResults?.length || 0)
@@ -917,13 +979,22 @@
       results.set({ resolved: true })
       return
     }
+    // It broke off after it had shown some: those stay where they are (R8), and the progress line until the rest was asked.
+    if (partialFrom && extRanked) {
+      const { key, name } = partialFrom
+      const said = listRes?.errors?.find((error) => error?.message?.includes(key)) || listRes?.errors?.at(-1)
+      const icon = (cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {})[key]?.icon
+      extCutShort = { key, result: { title: cleanErrorMessage(said?.message), source: { name, icon } } }
+      extProgress = lastProgress
+      openTabFor = run
+    }
     extQueries = queryExtensions(request, { allowedKeys })
   }
 
   let lastModalFetchKey = ''
-  function triggerModalFetch (req, sourceKey, resolution) {
+  function triggerModalFetch (req, sourceKey, resolution, strictRes = false) {
     if (!req) return
-    const key = `${req.media?.id ?? ''}:${req.episode ?? ''}:${rankMode ? resolution : ''}:${sourceKey}`
+    const key = `${req.media?.id ?? ''}:${req.episode ?? ''}:${rankMode ? resolution : ''}:${rankMode && strictRes ? 1 : 0}:${sourceKey}`
     if (key === lastModalFetchKey) return
     lastModalFetchKey = key
     if (rankMode) {
@@ -947,15 +1018,21 @@
       extQueries = null
       extProgress = null
       extStreaming = false
+      extCutShort = null
       clearPendingSwrUpdate()
       results.set({ resolved: true })
     }
   }
 
-  $: triggerModalFetch(search, internetSourceKey, wantRes)
+  $: triggerModalFetch(search, internetSourceKey, wantRes, strictResolutionActive)
+  $: openListKey = rankMode || !extListPayload
+    ? ''
+    : listSettingsKey({ anilistId: extListPayload.request.media.id, seasonal: $settings.seasonal, app: $settings, resolution: wantRes, strictResolution: strictResolutionActive })
   $: if (!rankMode && extListPayload) {
-    if (extRanked?.rawList) {
-      extRanked = buildExtRanked(extListPayload, wantRes)
+    // Re-rank / strictly filter locally when the resolution, the explicit strict lock or another setting the order follows changes (R4 + R7),
+    // and only then: this runs at every write of the settings and every word from the index, and a list laid out again moves its rows (R8).
+    if (extRanked) {
+      if (extRanked.settingsKey !== openListKey) extRanked = buildExtRanked(extListPayload, wantRes)
     } else if (search && extLastResolution !== wantRes && $results?.resolved && selectedExtKeys.length > 0) {
       loadExtensionSearch({ ...search }, { allowedKeys: selectedExtKeys })
     }
@@ -982,7 +1059,17 @@
                 noSource: noExtEmptyState.showActions,
                 offerDefaultInstall: noExtEmptyState.offerDefaultInstall
               })))
-    : (rankMode ? (promised, rankErrors(ranked)) : (extRanked ? (promised, rankErrors(extRanked)) : getErrors({ ...search }, queries)))
+    : (rankMode
+        ? (promised, rankErrors(ranked))
+        : (extRanked
+            ? (extCutShort ? getErrors({ ...search }, queries).then(() => null) : (promised, rankErrors(extRanked)))
+            : (strictResolutionActive && wantRes && $results?.resolved && !queryResults?.results?.length && !savedMediaRows.length
+                ? Promise.resolve({
+                    errors: [{ message: [`No ${wantRes}p releases found for this episode. Pick Any in the Quality menu to see other resolutions.`] }],
+                    errorCardOnly: true,
+                    strictFilterEmpty: true
+                  })
+                : getErrors({ ...search }, queries))))
 
   /**
    * A row never jumps to another section at the moment of an action (owner, 2026-11-01): the sections are the server's and only
@@ -991,17 +1078,24 @@
    */
   let rowsTouched = 0
   $: activeRanked = rankMode ? ranked : extRanked
-  $: queryResults = (rowsTouched, activeRanked ? (activeRanked.view || null) : (rankMode ? null : extensionModalView($results?.torrents)))
+  $: queryResults = (rowsTouched, activeRanked
+    ? (activeRanked.view || null)
+    : (rankMode ? null : withoutWrongFirst(applyStrictResolutionToView(extensionModalView($results?.torrents), wantRes, strictResolutionActive), markedWrongFor(search))))
   $: lookup = (savedMediaRows.length || queryResults?.results?.length)
     ? promoteDownloadedModalRows(queryResults?.results || [], savedMediaRows)
     : queryResults?.results
+  /** What was found after an extension broke off: under the rows that were there, so that none of them moves. */
+  $: addedRows = (rowsTouched, extCutShort)
+    ? rowsNotListed(activeRanked?.view, applyStrictResolutionToView(extensionModalView($results?.torrents), wantRes, strictResolutionActive)?.results)
+        .filter((r) => !((SUPPORTS.isAndroid || SUPPORTS.isWebOS) && r?.kind === 'nzb'))
+    : []
   // Private-tracker copies AutoGrab recorded for this episode. Never offered for download; the row only says they exist.
   $: privateCopies = privatelyAvailableFor($grabQueue, search?.media?.id, search?.episode)
   $: privateNote = privatelyAvailableNote(privateCopies)
   $: resolutionView = queryResults?.resolution
 
-  // The row the player starts on: the server's `autoplay` row (its audio language and providers first); an extension's first row.
-  $: best = !internetSelected ? (savedMediaRows[0] || null) : (queryResults?.autoplay || savedMediaRows[0] || null)
+  // Prefer already-downloaded local/server copies first, then the ranked autoplay pick.
+  $: best = savedMediaRows[0] || (!internetSelected ? null : (queryResults?.autoplay || null))
 
   $: lookupUsenet = queryResults?.usenetResults
   $: lookupDead = queryResults?.deadResults
@@ -1031,16 +1125,16 @@
     onSelect: () => selectTab(t.id, null)
   }))
   // Every row once (the server's Raw list); its columns sort here, on the viewer's click.
-  // R534: Usenet is PC-only, so strip any `nzb` rows from Raw list on Android Phone & TV too.
-  $: baseRawResults = SUPPORTS.isAndroid
+  // R11 / R534: Usenet is PC-only, so strip any `nzb` rows from Raw list on Android and webOS TV too.
+  $: baseRawResults = (SUPPORTS.isAndroid || SUPPORTS.isWebOS)
     ? (queryResults?.rawResults || []).filter((r) => r?.kind !== 'nzb' && r?.wideSection !== 'usenet')
     : (queryResults?.rawResults || [])
-  $: rawRows = (savedMediaRows.length || baseRawResults.length)
+  $: rawRows = [...((savedMediaRows.length || baseRawResults.length)
     ? promoteDownloadedModalRows(baseRawResults, savedMediaRows)
-    : baseRawResults
+    : baseRawResults), ...addedRows]
   $: sectionTabs = [
-    { id: 'main', label: 'Recommended', rows: [...(lookup || []), ...(lookupUnmeasured || [])] },
-    ...(!SUPPORTS.isAndroid ? [{ id: 'usenet', label: 'Usenet', rows: lookupUsenet }] : []),
+    { id: 'main', label: 'Recommended', rows: [...(lookup || []), ...(lookupUnmeasured || []), ...addedRows] },
+    ...(!SUPPORTS.isAndroid && !SUPPORTS.isWebOS ? [{ id: 'usenet', label: 'Usenet', rows: lookupUsenet }] : []),
     // Shown only when the episode has some (owner 2026-11-03: "shown after usenet if such torrents exist").
     { id: 'private', label: 'Private trackers', rows: lookupPrivate },
     { id: 'foreign', label: 'Other language', rows: lookupForeign },
@@ -1108,42 +1202,36 @@
   }
 
   /**
-   * Fill the Raw list's Completed column once per episode (owner 2026-11-02: "get the data on downloads"): one ask of the Nyaa
+   * Fill the Raw list's Completed column, each release once per episode (owner 2026-11-02: "get the data on downloads"): one ask of the Nyaa
    * tracker for every torrent row without a count. Its `downloaded` is the number Nyaa lists (29 of 30 hashes equal, measured
    * 2026-11-02); a hash it does not know stays a dash. Only `downloads` is written: seeders and sections never move from this.
    */
-  let completedAskedFor = ''
+  const downloadCounts = createDownloadCounts({ hashOf: scrapeableHash })
   $: if ($results?.resolved && rawRows?.length) fillCompleted(`${search?.media?.id}:${search?.episode}`)
   /** @param {string} key */
   async function fillCompleted (key) {
-    if (completedAskedFor === key) return
+    downloadCounts.fill(key, rawRows)
     if (SUPPORTS.isTV && !TORRENT.isPortReady?.()) return
-    completedAskedFor = key
-    const rows = rawRows.filter((r) => r.kind !== 'nzb' && !Number.isSafeInteger(r.downloads))
-    const hashes = [...new Set(rows.map(scrapeableHash).filter(Boolean))]
+    const hashes = downloadCounts.take(rawRows)
     if (!hashes.length) return
     try {
       const result = await TORRENT.scrape(`completed-${Date.now()}`, hashes)
       const count = (v) => (v != null && v !== '' && Number.isSafeInteger(Number(v)) && Number(v) >= 0 ? Number(v) : null)
-      /** @type {Record<string, { downloads: number, seeders: number | null }>} */
+      /** @type {Record<string, number>} */
       const byHash = {}
       for (const row of result || []) {
         const h = String(row.hash || row.infoHash || '').toLowerCase()
         const downloads = count(row.downloaded)
-        if (h && downloads != null) byHash[h] = { downloads, seeders: count(row.complete) }
+        if (h && downloads != null) byHash[h] = downloads
       }
-      if (completedAskedFor !== key) return
-      let filled = 0
-      for (const r of rows) {
-        const hit = byHash[String(scrapeableHash(r) || '').toLowerCase()]
-        if (hit) { r.downloads = hit.downloads; filled++ }
-      }
-      if (filled) rawRows = rawRows
+      downloadCounts.found(key, byHash)
+      // On the rows there are by now: the list can have been laid out again meanwhile, or be another episode's.
+      if (search && key === `${search.media?.id}:${search.episode}` && downloadCounts.fill(key, rawRows)) rawRows = rawRows
     } catch (e) {
       console.warn('[completed] scrape failed', e)
       // A failed ask is not the answer for this episode: the next time its list is drawn the tracker is asked again. It left
       // dashes until another episode was opened (owner 2026-11-11: "doing anything as final is scary").
-      if (completedAskedFor === key) completedAskedFor = ''
+      downloadCounts.failed(key, hashes)
     }
   }
 
@@ -1205,8 +1293,12 @@
   }
   /** Newest first, like a Nyaa listing; a header click sorts by that column, again flips it. */
   let rawSort = { key: 'date', desc: true }
+  /** Rows that came later stand at the end until the viewer sorts the list. */
+  let rawAddedSorted = false
+  $: if (!extCutShort) rawAddedSorted = false
   /** @param {string} key */
   function sortRaw (key) {
+    rawAddedSorted = true
     rawSort = rawSort.key === key ? { key, desc: !rawSort.desc } : { key, desc: key !== 'title' && key !== 'source' }
   }
   /** @param {any} r @param {string} key */
@@ -1217,7 +1309,10 @@
     const n = Number(r[key])
     return Number.isFinite(n) ? n : -1
   }
-  $: sortedRaw = filterResults(rawRows, searchText).slice().sort((a, b) => {
+  // (Only while it is looked at: it is every release there is.)
+  $: sortedRaw = tab !== 'raw' ? [] : filterResults(rawRows, searchText).slice().sort((a, b) => {
+    const later = rawAddedSorted ? 0 : Number(addedRows.includes(a)) - Number(addedRows.includes(b))
+    if (later) return later
     const x = rawValue(a, rawSort.key)
     const y = rawValue(b, rawSort.key)
     const order = x < y ? -1 : x > y ? 1 : 0
@@ -1228,7 +1323,7 @@
   let scrapedSeeders = {}
 
   function scrapePool () {
-    return queryResults?.rawResults || []
+    return [...(queryResults?.rawResults || []), ...addedRows]
   }
 
   /**
@@ -1290,7 +1385,6 @@
     }
   }
 
-  $: if (!autoplayEnabled) clearTimeout(timeoutHandle)
   $: autoPlay(best, $results?.resolved, autoplayEnabled)
 
   let searchText = ''
@@ -1346,6 +1440,8 @@
   /** @param {import('../../../../extensions').TorrentResult} result */
   // A clicked release is checked before the engine gets it (clickedRow.js): its own .torrent, proven by its hash, or its magnet.
   let starting = false
+  /** A release whose link did not lead to it, or could not be read (clickedRow.js). */
+  const LINK_NOT_CHECKED = 'Its link could not be checked or leads to a different file.'
   /** Why the last clicked release was not started (clickedRow.js `error`), for "Show error details". */
   let startError = ''
   function rowNotStarted () {
@@ -1366,27 +1462,14 @@
   $: tvTargetName = ($onlineTvDevices, getTargetTvName($tvCastTargetId))
 
   async function castResultToTv (result) {
+    cancelOneShotAutoplay()
     if (starting || !tvAvailable) return
-    if (result?.kind === 'offline' && result?.offlineEpisode) {
-      starting = true
-      try {
-        const res = await playRemoteEpisode(result.offlineEpisode, { media: search?.media, episode: search?.episode, navigate: true })
-        if (res?.ok) close()
-        else toast.error('Could not open saved episode', { description: res?.error || 'Offline copy unavailable' })
-      } finally {
-        starting = false
+    if (result?.kind === 'offline' || result?.kind === 'localFile') {
+      const matchingRemote = savedMediaRows.find((r) => r?.kind === 'remote' && r?.remoteEpisode)
+      if (matchingRemote) {
+        return castResultToTv(matchingRemote)
       }
-      return
-    }
-    if (result?.kind === 'localFile' && result?.localFilePath) {
-      starting = true
-      try {
-        const res = await openLocalVideoInShiro(result.localFilePath, { media: search?.media, episode: Number(search?.episode) || 1, navigate: true })
-        if (res?.ok) close()
-        else if (!res?.cancelled) toast.error('Could not open local file', { description: res?.error || 'File may have been moved or deleted.' })
-      } finally {
-        starting = false
-      }
+      toast.message('Saved only on this device', { description: 'Pick a PC episode or streamable release to play on TV.' })
       return
     }
     if (result?.kind === 'remote' && result?.remoteEpisode) {
@@ -1404,8 +1487,9 @@
       return
     }
     starting = true
+    const asked = askedEpisode(() => search)
     try {
-      const served = rowDeliveryStage(result.delivery, { mediaId: search?.media?.id, episode: search?.episode })
+      const served = rowDeliveryStage(result.delivery, { mediaId: asked.mediaId, episode: asked.episode })
       const payload = await clickedRowPayload(result)
       if (!payload?.id) {
         startError = `${payload?.error || 'rejected'} (${result.hash || 'no hash'}, ${result.link || 'no link'})`
@@ -1415,20 +1499,30 @@
       const isBytes = payload.id instanceof Uint8Array
       const res = await castReleaseToTv({
         result,
-        media: search?.media,
-        episode: search?.episode,
+        media: asked.media,
+        episode: asked.episode,
         payloadId: isBytes ? '' : payload.id,
         payloadBase64: isBytes ? bytesToBase64(payload.id) : '',
         served
       })
-      if (res?.ok) close()
+      if (res?.ok && asked.stillShown()) close()
     } finally {
       starting = false
     }
   }
 
   async function play (result) {
+    cancelOneShotAutoplay()
     if (starting) return
+    if (matchingLocalAudioTracks.length && autoSelectLocalAudio && search?.media?.id != null) {
+      pendingAudioSelection.set({
+        mediaId: Number(search.media.id),
+        episode: resolvedEp(search.episode),
+        autoSelect: true
+      })
+    } else {
+      pendingAudioSelection.set(null)
+    }
     if (tvAvailable && $tvCastBrowseMode) {
       return castResultToTv(result)
     }
@@ -1437,7 +1531,7 @@
       try {
         const res = await playRemoteEpisode(result.offlineEpisode, { media: search?.media, episode: search?.episode, navigate: true })
         if (res?.ok) close()
-        else toast.error('Could not open saved episode', { description: res?.error || 'Offline copy unavailable' })
+        else if (!res?.cancelled) toast.error('Could not open saved episode', { description: res?.error || 'Offline copy unavailable' })
       } finally {
         starting = false
       }
@@ -1446,7 +1540,7 @@
     if (result?.kind === 'localFile' && result?.localFilePath) {
       starting = true
       try {
-        const res = await openLocalVideoInShiro(result.localFilePath, { media: search?.media, episode: Number(search?.episode) || 1, navigate: true })
+        const res = await openLocalVideoInShiro(result.localFilePath, { media: search?.media, episode: resolvedEp(search?.episode), navigate: true })
         if (res?.ok) close()
         else if (!res?.cancelled) toast.error('Could not open local file', { description: res?.error || 'File may have been moved or deleted.' })
       } finally {
@@ -1459,7 +1553,7 @@
       try {
         const res = await playRemoteEpisode(result.remoteEpisode, { media: search?.media, episode: search?.episode, navigate: true })
         if (res?.ok) close()
-        else toast.error('Could not stream from server', { description: res?.error || 'Server unreachable' })
+        else if (!res?.cancelled) toast.error('Could not stream from server', { description: res?.error || 'Server unreachable' })
       } finally {
         starting = false
       }
@@ -1471,26 +1565,50 @@
       return
     }
     if (result?.kind === 'nzb') {
+      if (SUPPORTS.isAndroid || SUPPORTS.isWebOS) {
+        toast.message('Usenet is only available on PC.')
+        return
+      }
       queueNzb(result)
       return
     }
-    $currentMedia = search
-    $currentMedia.accuracy = result.accuracy
-    rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode, releaseLineOf(result))
-    const existingMagnets = cache.getEntry(caches.HISTORY, 'lastMagnet') || {}
-    cache.setEntry(caches.HISTORY, 'lastMagnet', { ...existingMagnets, [search?.media?.id]: !result.parseObject?.episode_number || Array.isArray(result.parseObject.episode_number) ? { [`batch`]: result } : { ...(existingMagnets[search?.media?.id] || {}), [`${search.episode}`]: result } })
+    if (SUPPORTS.isWebOS) {
+      if ($remoteServerCanDownload) return queue(result, 'torrent')
+      toast.info('Direct playback is not supported on this TV', {
+        description: 'Pair with Shiro on your PC in Settings > Client to stream or download episodes.'
+      })
+      return
+    }
     // The row's proven file is the one played, when the server named exactly one.
     const served = rowDeliveryStage(result.delivery, { mediaId: search?.media?.id, episode: search?.episode })
     // `listed`: this row is the release list's own; `add` does not ask the server about it again.
     const asked = { media: search?.media, episode: search?.episode, listed: true, ...(served?.paths.length ? { servedFiles: served.paths } : {}), ...(served ? { delivery: served } : {}) }
+    const clicked = askedEpisode(() => search)
     starting = true
-    const payload = await clickedRowPayload(result).finally(() => { starting = false })
-    if (!payload.id) { startError = `${payload.error || 'rejected'} (${result.hash || 'no hash'}, ${result.link || 'no link'})`; return rowNotStarted() }
-    linkAnsweredWrong(payload)
-    const bytes = payload.id instanceof Uint8Array
-    rememberPlayedFile(result.hash, search, result.delivery)
-    add(bytes ? bytesToBase64(payload.id) : payload.id, asked, result.hash, undefined, bytes)
-    close()
+    await playRelease({
+      check: () => clickedRowPayload(result).finally(() => { starting = false }),
+      refused: (payload) => {
+        startError = `${payload?.error || 'rejected'} (${result.hash || 'no hash'}, ${result.link || 'no link'})`
+        rowNotStarted()
+      },
+      start: (payload) => {
+        linkAnsweredWrong(payload)
+        const bytes = payload.id instanceof Uint8Array
+        rememberPlayedFile(result.hash, asked, result.delivery)
+        return add(bytes ? bytesToBase64(payload.id) : payload.id, asked, result.hash, undefined, bytes)
+      },
+      handedOver: () => { if (clicked.stillShown()) close() },
+      started: () => {
+        rememberTaken(clicked, result)
+      }
+    })
+  }
+
+  /** A release that was really started: the show's group and the episode's release, for the next list. @param {{ mediaId: any, episode: any }} clicked @param {any} result */
+  function rememberTaken (clicked, result) {
+    rememberGroup(clicked.mediaId, result?.parseObject?.release_group, clicked.episode, releaseLineOf(result))
+    const existingMagnets = cache.getEntry(caches.HISTORY, 'lastMagnet') || {}
+    cache.setEntry(caches.HISTORY, 'lastMagnet', { ...existingMagnets, [clicked.mediaId]: namesOneEpisode(result) ? { ...(existingMagnets[clicked.mediaId] || {}), [`${clicked.episode}`]: result } : { [`batch`]: result } })
   }
 
   /**
@@ -1508,8 +1626,18 @@
    * @param {'torrent' | 'nzb'} [route] the card's right-click choice; a click takes the delivery setting's route
    */
   async function queue (result, route = routeOf(result)) {
+    cancelOneShotAutoplay()
     if (starting) return
-    if (SUPPORTS.isAndroid && (route === 'nzb' || result?.kind === 'nzb')) {
+    const release = rowPresses.take(`${search?.media?.id}:${search?.episode}:${resultKey(result)}`)
+    if (!release) return
+    try { await queueRow(result, route) } finally { release() }
+  }
+
+  /** @param {any} result @param {'torrent' | 'nzb'} route */
+  async function queueRow (result, route) {
+    // The link check and the served answer take seconds: the download belongs to the episode clicked, whatever the window shows by then.
+    const clicked = askedEpisode(() => search)
+    if ((SUPPORTS.isAndroid || SUPPORTS.isWebOS) && (route === 'nzb' || result?.kind === 'nzb')) {
       toast.message('Usenet is only available on PC.')
       return
     }
@@ -1525,13 +1653,17 @@
       try { served = await handQueueDelivery(result) } catch { served = null }
       let payloadId = result?.link || null
       let payloadBase64 = null
-      const fetched = await clickedRowPayload(result).catch(() => ({ id: result?.link || null }))
-      if (fetched?.id instanceof Uint8Array) payloadBase64 = bytesToBase64(fetched.id)
-      else if (typeof fetched?.id === 'string') payloadId = fetched.id
-      starting = false
+      const fetched = await clickedRowPayload(result).finally(() => { starting = false })
+      if (!fetched?.id) {
+        startError = `${fetched?.error || 'rejected'} (${result.hash || 'no hash'}, ${result.link || 'no link'})`
+        return rowNotStarted()
+      }
+      linkAnsweredWrong(fetched)
+      if (fetched.id instanceof Uint8Array) payloadBase64 = bytesToBase64(fetched.id)
+      else if (typeof fetched.id === 'string') payloadId = fetched.id
       const remotePayload = buildRemoteDownloadPayload({
-        media: search?.media,
-        episode: search?.episode,
+        media: clicked.media,
+        episode: clicked.episode,
         result,
         payloadId,
         payloadBase64,
@@ -1539,7 +1671,7 @@
         served
       })
       const res = await sendDownloadToRemote(remotePayload)
-      if (res.ok) close()
+      if (res.ok && clicked.stillShown()) close()
       return
     }
     if (route === 'nzb' && result?.kind !== 'nzb') {
@@ -1563,8 +1695,7 @@
     const isWholePackDownload = !$settings.torrentStreamedDownload && (
       result.type === 'batch' ||
       Number(result.episodesCovered) > 1 ||
-      !result.parseObject?.episode_number ||
-      Array.isArray(result.parseObject?.episode_number)
+      !namesOneEpisode(result)
     )
     const packBytes = Number(result.size) || 0
     if (isWholePackDownload && packBytes > 0) {
@@ -1578,7 +1709,7 @@
           packSizeBytes: packBytes,
           targets: [{
             anilistId: search?.media?.id || 0,
-            nextEpisode: search?.episode || 1,
+            nextEpisode: search?.episode ?? 1,
             displayTitle,
             exactBytes: packBytes
           }],
@@ -1587,23 +1718,22 @@
         if (!decision?.confirmed) return
       }
     }
-    rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode, releaseLineOf(result))
-    const existingMagnets = cache.getEntry(caches.HISTORY, 'lastMagnet') || {}
-    cache.setEntry(caches.HISTORY, 'lastMagnet', { ...existingMagnets, [search?.media?.id]: !result.parseObject?.episode_number || Array.isArray(result.parseObject.episode_number) ? { [`batch`]: result } : { ...(existingMagnets[search?.media?.id] || {}), [`${search.episode}`]: result } })
     // The row's own delivery: the files the server proved, as AutoGrab's served take stages them; when a served row
     // carries no `delivery` of its own, resolve from `/rank`'s pick or the episode's served answer (mirroring
     // `handQueueSelection` for NZBs, item 11.26). With the window's show and episode, the engine writes the proof when done.
     let served
     starting = true
     try { served = await handQueueDelivery(result) } catch { served = null }
-    const asked = { media: search?.media, episode: search?.episode }
+    const asked = { media: clicked.media, episode: clicked.episode }
     const payload = await clickedRowPayload(result).finally(() => { starting = false })
     if (!payload.id) { startError = `${payload.error || 'rejected'} (${result.hash || 'no hash'}, ${result.link || 'no link'})`; return rowNotStarted() }
     linkAnsweredWrong(payload)
-    stage(payload.id, asked, result.hash, undefined, served?.episodes, served?.opts)
+    const stageRes = await stage(payload.id, asked, result.hash, undefined, served?.episodes, served?.opts)
+    if (!stageRes?.queued) return
+    rememberTaken(clicked, result)
     toast.success('Queued for download')
     // A picked release ends the search (owner 2026-11-02: "after clicking an episode the modal should close").
-    close()
+    if (clicked.stillShown()) close()
   }
 
   /** One toast for every NZB action without a Usenet setup. */
@@ -1632,8 +1762,15 @@
     no_space: 'Not enough free space on the disk.',
     cannot_write: "The file couldn't be saved in the download folder.",
     connection: "The connection to your Usenet server dropped or couldn't be made.",
+    account_full: 'Your Usenet account has no free connections. Close other apps that use it, or lower Connections in Settings → Seasonal → Usenet.',
+    site_unreachable: "The Usenet site this download comes from didn't answer properly. Try again later, or choose another download.",
+    post_gone: 'The Usenet site no longer has this download. Choose another one.',
+    episode_unclear: 'This download holds several videos, and none of them could be told to be this episode. Choose another download.',
+    day_limit: 'Daily limit reached for this Usenet site. Try again tomorrow or pick another source.',
     needs_extraction: 'This download is packed like a zip file, which Shiro cannot unpack.',
-    bad_nzb: "This Usenet download couldn't be read."
+    bad_nzb: "This Usenet download couldn't be read.",
+    key_refused: 'The Usenet site did not accept your key. Check it in Settings → Seasonal → Usenet.',
+    unsafe_file: 'This download holds a kind of file Shiro does not download.'
   }
   /** The failures a download program (SABnzbd / NZBGet) gets past: it repairs damaged or missing parts and unpacks archives. */
   const CLIENT_HELPS = new Set(['needs_extraction', 'incomplete', 'corrupt', 'no_provider'])
@@ -1642,29 +1779,21 @@
    * The built-in download with a progress notice the viewer can cancel from. Resolves with the main process's result.
    * @param {object} opts `seasonal:downloadNzbDirect` options
    * @param {string} title
+   * @param {ReturnType<typeof openUsenetJob>} job the episode's place among the Usenet downloads (usenetJobs.js)
    */
-  async function directDownload (opts, title) {
-    const id = `nzb-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  async function directDownload (opts, title, job) {
     let cancelled = false
     // The notice's Cancel button closes the notice itself; later progress must not bring it back.
-    const action = { label: 'Cancel', onClick: () => { cancelled = true; SEASONAL.cancelNzbDirect(id) } }
+    const action = { label: 'Cancel', onClick: () => { cancelled = true; job.stop() } }
     const toastId = toast.loading('Downloading from Usenet', { duration: Infinity, description: title, action })
-    const stopProgress = SEASONAL.onNzbProgress((p) => {
-      if (p?.id !== id || cancelled) return
-      const description = p.total ? `${fastPrettyBytes(p.received)} of ${fastPrettyBytes(p.total)} (${Math.floor((p.received / p.total) * 100)}%)` : title
+    const result = await job.run(opts, (p) => {
+      if (cancelled) return
+      const description = p.waiting ? `${title}. Waits for another Usenet download to finish.` : p.total ? `${fastPrettyBytes(p.received)} of ${fastPrettyBytes(p.total)} (${Math.floor((p.received / p.total) * 100)}%)` : title
       toast.loading('Downloading from Usenet', { id: toastId, duration: Infinity, description, action })
     })
-    let result
-    try {
-      result = await SEASONAL.downloadNzbDirect({ ...opts, id })
-    } catch {
-      result = { ok: false, reason: 'connection' }
-    } finally {
-      stopProgress?.()
-    }
     toast.dismiss(toastId)
     // "Downloaded" only for a file the main process finished and checked (every part's checksum, the declared size) and renamed.
-    if (result?.ok) toast.success('Downloaded', { description: title })
+    if (result?.ok) toast.success('Downloaded', { description: result.leftOut ? `${title}. Some of its separate subtitle, font or audio files couldn't be downloaded.` : title })
     else if (result?.reason === 'aborted') toast.message('Download cancelled', { description: title })
     else toast.error("Usenet download didn't finish", { description: DIRECT_FAILURE[result?.reason] || DIRECT_FAILURE.connection })
     return result
@@ -1677,6 +1806,7 @@
    * @param {import('../../../../extensions').TorrentResult} result
    */
   async function queueNzb (result) {
+    const asked = askedEpisode(() => search)
     const usenet = $settings.seasonal?.usenet || {}
     // An index-served post carries its identity only: the link the app builds for its site, keyed with the user's key at fetch
     // time; a served row's own `nzbUrl` / `link` is never used (nzbDelivery.js, as AutoGrab's enqueue).
@@ -1687,8 +1817,21 @@
       else toast.error("This can't be downloaded over Usenet", { description: 'Try another source instead.' })
       return
     }
+    // One the app started by itself counts too: an episode is downloaded once.
+    if (usenetJobOf(asked.mediaId, asked.episode)) return toast.message('This episode is already downloading')
+    const key = usenetKey(nzbUrl, asked.mediaId, asked.episode)
+    const release = usenetPresses.take(key)
+    if (!release) return toast.message('This one is already downloading')
+    try { await takeNzb(result, { asked, usenet, nzbUrl, key }) } finally { release() }
+  }
+
+  /** A post can hold several episodes, and each of them is a download of its own. */
+  const usenetKey = (nzbUrl, mediaId, episode) => `${mediaId}:${episode}:${nzbUrl}`
+
+  /** @param {any} result @param {{ asked: ReturnType<typeof askedEpisode>, usenet: any, nzbUrl: string, key: string }} o */
+  async function takeNzb (result, { asked, usenet, nzbUrl, key }) {
     // The files AutoGrab would take of this post for this episode, never the whole post when it holds several episodes.
-    const selection = await handQueueSelection(result)
+    const { selection, proven, span } = await handQueueSelectionWithMeta(result, asked.episode, activeRanked?.view?.pick ?? null)
 
     const providerSet = !!(String(usenet.provider?.host || '').trim() && String(usenet.provider?.user || '').trim())
     let direct = { ok: false, reason: 'no_provider' }
@@ -1697,21 +1840,32 @@
       // download does not start and the viewer is told where to choose it.
       const destDir = String($settings.torrentPathNew || '').trim()
       if (!destDir) toast.error("Usenet download didn't start", { description: DIRECT_FAILURE.no_folder })
-      direct = !destDir
-        ? { ok: false, reason: 'no_folder' }
-        : await directDownload({
-          nzbUrl,
-          ...nzbFetchAuth(nzbUrl, usenet),
-          provider: usenet.provider,
-          destDir,
-          name: result.title,
-          ...(selection ? { selection } : {})
-        }, result.title)
+      if (!destDir) direct = { ok: false, reason: 'no_folder' }
+      else {
+        const job = openUsenetJob({ anilistId: asked.mediaId, episode: asked.episode, title: result.title })
+        try {
+          direct = await directDownload({
+            nzbUrl,
+            ...nzbFetchAuth(nzbUrl, usenet),
+            provider: usenet.provider,
+            destDir,
+            name: result.title,
+            ...(selection ? { selection } : {})
+          }, result.title, job)
+        } finally { job.close() }
+      }
       if (direct?.ok) {
         // On the Library's list at once, so Home and automatic downloads know the episode is here (library/diskMap.js).
-        recordDownloadedFile({ path: direct.path, mediaId: search?.media?.id, episode: search?.episode, size: direct.bytes })
-        rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode, releaseLineOf(result))
-        close()
+        recordDownloadedFile({
+          path: direct.path,
+          mediaId: asked.mediaId,
+          episode: asked.episode,
+          size: direct.bytes,
+          ...(proven ? { proven: true } : {}),
+          ...(span ? { span } : {})
+        })
+        rememberGroup(asked.mediaId, result?.parseObject?.release_group, asked.episode, releaseLineOf(result))
+        if (asked.stillShown()) close()
         return
       }
       // A cancel is the viewer's choice: nothing else is tried.
@@ -1719,12 +1873,15 @@
     }
 
     const programSet = !!(String(usenet.clientUrl || '').trim() && String(usenet.clientApiKey || '').trim() && usenet.enabled)
-    const nzb = { nzbUrl, selection, title: result.title }
+    const nzb = { nzbUrl, selection, title: result.title, key, post: result.nzb, media: asked.media, episode: asked.episode }
     // No built-in download was tried (no Usenet account): the download program is the route the viewer set up for this copy.
     if (!providerSet && programSet) {
       await sendToDownloadProgram(nzb)
       return
     }
+
+    // The window is closed or on another episode by now: the notice said what went wrong, and this list is not that episode's.
+    if (!asked.stillShown()) return
 
     // The built-in download failed, or nothing is set up. The failure stays on screen with what the viewer can do next, and nothing
     // else starts by itself: the viewer picked this Usenet copy, and a different release starting silently would download something
@@ -1734,17 +1891,26 @@
       detail: direct?.detail || '',
       title: result.title,
       torrent: (lookup || []).find((r) => r.kind !== 'nzb' && swarmAlive(r)) || null,
-      nzb: programSet ? nzb : null
+      // A post in which the episode cannot be told is no more this episode when the program brings it.
+      nzb: programSet && direct?.reason !== 'episode_unclear' ? nzb : null
     }
+  }
+
+  /** The failed copy, on the viewer's click. @param {{ nzbUrl: string, selection: any, title: string, key: string }} nzb */
+  async function sendFailedNzb (nzb) {
+    const release = usenetPresses.take(nzb.key)
+    if (!release) return
+    try { await sendToDownloadProgram(nzb) } finally { release() }
   }
 
   /**
    * Hand a Usenet copy to the viewer's download program (SABnzbd / NZBGet), which can repair and unpack.
-   * @param {{ nzbUrl: string, selection: any, title: string }} nzb
+   * @param {{ nzbUrl: string, selection: any, title: string, post?: any, media?: any, episode?: number }} nzb
    */
   async function sendToDownloadProgram (nzb) {
     const usenet = $settings.seasonal?.usenet || {}
     const { nzbUrl, selection, title } = nzb
+    const asked = askedEpisode(() => search)
     try {
       const res = await SEASONAL.enqueueNzb({
         ...usenetAppSignIn(usenet),
@@ -1756,16 +1922,33 @@
       })
       if (res?.ok) {
         toast.success('Sent to your Usenet app')
-        directFailure = null
-        close()
+        await noteHandedOver(nzb, res.id)
+        if (asked.stillShown()) {
+          directFailure = null
+          close()
+        }
         return
       }
       debug('Usenet hand-off refused', res?.error)
-      toast.error("Download couldn't start", { description: plainUsenetError(res?.error), raw: res?.error })
+      // What the Usenet site did (it refused the key, it does not answer) is not the Usenet app's.
+      toast.error("Download couldn't start", { description: DIRECT_FAILURE[res?.reason] || plainUsenetError(res?.error), raw: res?.error })
     } catch (e) {
       debug('Usenet hand-off failed', e)
       toast.error("Download couldn't start", { description: plainUsenetError(e?.message || String(e)), raw: e })
     }
+  }
+
+  /**
+   * Automatic downloads hear of a post handed to the Usenet app by hand, and do not fetch its episode as well (usenetJobs.js). With
+   * automatic downloads off nothing would ask that app how it ended, so nothing is noted.
+   */
+  async function noteHandedOver (nzb, jobId) {
+    const seasonal = $settings.seasonal || {}
+    if (!seasonal.autoGrab) return
+    const post = servedNzbIdentity(nzb.post)
+    try {
+      await recordHandedOver({ media: nzb.media, episode: nzb.episode, title: nzb.title, job: nzbJobOf({ client: seasonal.usenet?.client, id: jobId, post: post ? `nzb:${post.indexer}:${post.id}` : '' }) })
+    } catch (e) { debug('a post handed over by hand was not noted', e) }
   }
 
   /**
@@ -1787,7 +1970,7 @@
     if (!client || !result?.hash || !search?.media?.id || !Number.isInteger(ep) || ep < 0) return null
     const indexTarget = { anilistId: search.media.id, nextEpisode: ep }
     await Promise.race([client.prefetch(indexTarget), new Promise((resolve) => setTimeout(resolve, SERVED_ANSWER_WAIT_MS))])
-    return rowDeliveryStage(handQueueTorrentDelivery({ result, pick, answer: client.answer(indexTarget), episode: search?.episode }), target)
+    return rowDeliveryStage(handQueueTorrentDelivery({ result, pick, answer: client.answer(indexTarget), episode: target.episode }), target)
   }
 
   /**
@@ -1795,14 +1978,37 @@
    * for it (this list's pick, else the episode's served answer, read for at most a few seconds), else the asked episode's files.
    * @param {any} result
    */
+  async function handQueueSelectionWithMeta (result, episode = search?.episode, pick = activeRanked?.view?.pick ?? null) {
+    const epSearch = episode === search?.episode ? search : { ...search, episode }
+    const ask = { item: result, episode, search: epSearch, pick }
+    let selection = handQueueNzbSelection(ask)
+    let rawServedFiles = null
+    const post = servedNzbIdentity(result?.nzb)
+    const samePost = (nzb) => {
+      const other = servedNzbIdentity(nzb)
+      return !!post && !!other && other.indexer === post.indexer && other.id === post.id
+    }
+    if (selection && 'files' in selection) {
+      rawServedFiles = pick?.nzbSelectedFiles || pick?.files || null
+    } else {
+      const client = indexClient || releaseIndexClient()
+      if (client && post) {
+        const target = { anilistId: search?.media?.id, nextEpisode: Number(episode) }
+        await Promise.race([client.prefetch(target), new Promise((resolve) => setTimeout(resolve, SERVED_ANSWER_WAIT_MS))])
+        const ans = client.answer(target)
+        selection = handQueueNzbSelection({ ...ask, answer: ans })
+        if (selection && 'files' in selection && ans?.delivered?.via === 'usenet' && samePost(ans.usenet?.delivered?.nzb)) {
+          rawServedFiles = ans.usenet?.delivered?.nzbSelectedFiles || null
+        }
+      }
+    }
+    const proven = Boolean(selection && 'files' in selection)
+    const span = proven && rawServedFiles ? servedNzbSpan(rawServedFiles, episode) : null
+    return { selection, proven, span }
+  }
+
   async function handQueueSelection (result) {
-    const ask = { item: result, episode: search?.episode, search, pick: activeRanked?.view?.pick ?? null }
-    const first = handQueueNzbSelection(ask)
-    const client = indexClient || releaseIndexClient()
-    if (!client || !servedNzbIdentity(result?.nzb) || (first && 'files' in first)) return first
-    const target = { anilistId: search?.media?.id, nextEpisode: Number(search?.episode) }
-    await Promise.race([client.prefetch(target), new Promise((resolve) => setTimeout(resolve, SERVED_ANSWER_WAIT_MS))])
-    return handQueueNzbSelection({ ...ask, answer: client.answer(target) })
+    return (await handQueueSelectionWithMeta(result)).selection
   }
 
   /** Set when a Usenet result could not be downloaded by any configured route. */
@@ -1824,12 +2030,19 @@
   let groupEpisodeItems = []
   /** @type {Set<number>} */
   let groupSelectedEps = new Set()
+  /** @type {Set<number>} */
+  let groupDeselectedEps = new Set()
   $: groupSelectedBytes = groupEpisodeItems.reduce((sum, item) => (
     groupSelectedEps.has(item.episode) ? sum + (Number(item.result?.size) || 0) : sum
   ), 0)
 
+  /** The Usenet download of the group window that runs now (usenetJobs.js). @type {ReturnType<typeof openUsenetJob> | null} */
+  let activeGroupNzb = null
+
   function closeGroupModal () {
     groupModalToken += 1
+    activeGroupNzb?.stop()
+    activeGroupNzb = null
     groupModalOpen = false
     groupModalLoading = false
     groupModalQueueing = false
@@ -1837,20 +2050,30 @@
 
   function toggleGroupEpisode (ep) {
     const next = new Set(groupSelectedEps)
-    if (next.has(ep)) next.delete(ep)
-    else next.add(ep)
+    const nextDeselected = new Set(groupDeselectedEps)
+    if (next.has(ep)) {
+      next.delete(ep)
+      nextDeselected.add(ep)
+    } else {
+      next.add(ep)
+      nextDeselected.delete(ep)
+    }
     groupSelectedEps = next
+    groupDeselectedEps = nextDeselected
   }
 
   function selectAllGroupEpisodes () {
+    groupDeselectedEps = new Set()
     groupSelectedEps = new Set(groupEpisodeItems.map((i) => i.episode))
   }
 
   function clearGroupEpisodesSelection () {
+    groupDeselectedEps = new Set(groupEpisodeItems.map((i) => i.episode))
     groupSelectedEps = new Set()
   }
 
   async function openGroupEpisodes (seedResult, groupName) {
+    cancelOneShotAutoplay()
     const cleanGroup = String(groupName || '').trim()
     if (!cleanGroup || !search?.media) return
     const token = ++groupModalToken
@@ -1859,29 +2082,32 @@
     groupModalLoading = true
     groupModalQueueing = false
     groupModalQueuedCount = 0
+    groupDeselectedEps = new Set()
 
-    const seedEp = Number(search?.episode) || 1
+    const seedEp = resolvedEp(search?.episode)
     const byEp = new Map()
-    if (seedResult && !seedResult.batch) {
+    if (seedResult && !isBatchRow(seedResult) && !seedResult.privateTracker && seedResult.private !== true && seedResult.wideSection !== 'private') {
       byEp.set(seedEp, { episode: seedEp, result: seedResult })
     }
     const syncList = () => {
       const sorted = [...byEp.values()].sort((a, b) => a.episode - b.episode)
       groupEpisodeItems = sorted
-      groupSelectedEps = new Set(sorted.map((i) => i.episode))
+      groupSelectedEps = new Set(sorted.map((i) => i.episode).filter((ep) => !groupDeselectedEps.has(ep)))
     }
     syncList()
 
     const airedMax = Math.max(
       seedEp,
-      Number(getMediaMaxEp(search.media, true)) || 0,
-      search.media.status === 'FINISHED' ? (Number(search.media.episodes) || 0) : 0
+      fileEpisode(Math.max(Number(getMediaMaxEp(search.media, true)) || 0, search.media.status === 'FINISHED' ? (Number(search.media.episodes) || 0) : 0), search.media.id)
     )
     const cap = Math.min(Math.max(airedMax, seedEp), 100)
-    const startEp = airedMax > 100 ? Math.max(1, seedEp - 24) : 1
+    const first = firstEpisode(search.media.id)
+    const startEp = airedMax > 100 ? Math.max(first, seedEp - 24) : first
     const endEp = airedMax > 100 ? Math.min(airedMax, startEp + 99) : cap
     const targetEps = []
     for (let ep = startEp; ep <= endEp; ep += 1) targetEps.push(ep)
+    const withUsenet = !SUPPORTS.isAndroid && !SUPPORTS.isWebOS
+    const wrongOf = (ep) => wrongHashesFor(search?.media?.id, ep) || []
     groupModalTotal = targetEps.length
     groupModalScanned = 0
 
@@ -1905,20 +2131,16 @@
                 anilistId: search.media.id,
                 episode: ep,
                 resolution: wantRes,
+                strictResolution: strictResolutionActive,
                 seasonal: $settings.seasonal,
                 app: $settings,
                 checks,
-                maxAsks: 1
+                maxAsks: 1,
+                stillWanted: () => token === groupModalToken
               })
               if (token !== groupModalToken) return
               const view = res?.view || res
-              const pool = [
-                ...(view?.results || []),
-                ...(view?.unmeasuredResults || []),
-                ...(view?.usenetResults || []),
-                ...(view?.rawResults || [])
-              ]
-              const bestRow = pickBestGroupRowForEpisode(pool, cleanGroup, { resolution: wantRes })
+              const bestRow = pickBestGroupRowForEpisode(groupPoolOf(view, { withUsenet }), cleanGroup, { resolution: wantRes, strictResolution: strictResolutionActive, wrong: wrongOf(ep) })
               if (bestRow) byEp.set(ep, { episode: ep, result: bestRow })
             } catch {} finally {
               groupModalScanned += 1
@@ -1928,11 +2150,14 @@
           syncList()
         }
       } else {
-        // Extension-only mode: run a show-wide search across enabled extensions and filter strictly by group.
+        // Extension-only mode: normalize structured `list()` extensions per episode through `buildExtRanked`
+        // (preserving adult/private/foreign/rejected filters, sequel episode mapping, and proven delivery),
+        // and only fall back to flat title parsing for unstructured `getTorrentResults` extensions.
         const rawQueries = await getTorrentResults({
           media: search.media,
           batch: false,
-          resolution: wantRes
+          resolution: strictResolutionActive ? wantRes : '',
+          allowedKeys: selectedExtKeys
         })
         if (token !== groupModalToken) return
         const flat = []
@@ -1941,16 +2166,72 @@
             try {
               const resolved = await ext.promise
               const arr = Array.isArray(resolved) ? resolved : (resolved?.results || [])
-              for (const item of arr) flat.push(item)
+              for (const item of arr) {
+                if (!item || item.privateTracker || item.private === true) continue
+                flat.push(item.type === 'batch' ? { ...item, batch: true } : item)
+              }
             } catch {}
           }
         }
+        const applyStructuredListForEp = (ep, listRes) => {
+          if (!listRes?.list) return
+          const built = buildExtRanked({
+            list: listRes.list,
+            scrapedChecks: listRes.scrapedChecks || {},
+            localRows: [],
+            request: { media: search.media, episode: ep },
+            resolution: wantRes
+          }, wantRes)
+          const view = built?.view
+          if (!view) return
+          const bestRow = pickBestGroupRowForEpisode(groupPoolOf(view, { withUsenet }), cleanGroup, { resolution: wantRes, strictResolution: strictResolutionActive, wrong: wrongOf(ep) })
+          if (bestRow) byEp.set(ep, { episode: ep, result: bestRow })
+        }
+        const seedListRes = await getExtensionListResults({
+          media: search.media,
+          episode: seedEp,
+          resolution: strictResolutionActive ? wantRes : '',
+          allowedKeys: selectedExtKeys
+        }).catch(() => null)
         if (token !== groupModalToken) return
-        const parsed = flat.length ? await anitomyscript(flat.map((r) => r.title || '')) : []
-        const enriched = flat.map((r, idx) => ({ ...r, parseObject: r.parseObject || parsed[idx] || {} }))
-        const found = collectGroupEpisodesFromList(enriched, cleanGroup, { resolution: wantRes, maxEpisode: Math.max(airedMax, 200) })
-        for (const entry of found) {
-          if (!byEp.has(entry.episode)) byEp.set(entry.episode, entry)
+        if (seedListRes?.hasListSource && seedListRes?.list) {
+          if (!byEp.has(seedEp)) applyStructuredListForEp(seedEp, seedListRes)
+          groupModalScanned = byEp.has(seedEp) ? 1 : 0
+          syncList()
+          const restEps = targetEps.filter((ep) => ep !== seedEp)
+          const LIST_CONCURRENCY = 6
+          for (let i = 0; i < restEps.length; i += LIST_CONCURRENCY) {
+            if (token !== groupModalToken) return
+            const chunk = restEps.slice(i, i + LIST_CONCURRENCY)
+            await Promise.all(chunk.map(async (ep) => {
+              if (token !== groupModalToken) return
+              try {
+                const epListRes = await getExtensionListResults({
+                  media: search.media,
+                  episode: ep,
+                  resolution: strictResolutionActive ? wantRes : '',
+                  allowedKeys: selectedExtKeys
+                }).catch(() => null)
+                if (token !== groupModalToken || !epListRes?.list) return
+                applyStructuredListForEp(ep, epListRes)
+              } finally {
+                groupModalScanned += 1
+              }
+            }))
+            if (token !== groupModalToken) return
+            syncList()
+          }
+        }
+        if (flat.length) {
+          const parsed = await anitomyscript(flat.map((r) => r.title || ''))
+          if (token !== groupModalToken) return
+          const enriched = flat.map((r, idx) => ({ ...r, parseObject: r.parseObject || parsed[idx] || {} }))
+          const fixes = $settings.seasonal?.perShow?.[search.media.id]
+          const shift = fixes?.episodeNumbering === 'offset' ? Number(fixes.episodeOffset) || 0 : 0
+          const found = collectGroupEpisodesFromList(enriched, cleanGroup, { resolution: wantRes, strictResolution: strictResolutionActive, maxEpisode: Math.max(airedMax, 200), minEpisode: first, shift, wrongOf })
+          for (const entry of found) {
+            if (!byEp.has(entry.episode)) byEp.set(entry.episode, entry)
+          }
         }
         groupModalScanned = groupModalTotal
         syncList()
@@ -1964,102 +2245,185 @@
     if (groupModalQueueing) return
     const chosen = groupEpisodeItems.filter((item) => groupSelectedEps.has(item.episode))
     if (!chosen.length) return
+    groupModalQueueing = true
+    groupModalQueuedCount = 0
+    const runToken = groupModalToken
     const target = await chooseDownloadTarget({
       title: `Download ${chosen.length} episode${chosen.length === 1 ? '' : 's'} from ${groupModalName}`,
       message: `Save these episodes on your phone or send them to ${$remoteServerLabel || 'your PC'}?`
     })
-    if (!target || target === 'none') return
-    groupModalQueueing = true
-    groupModalQueuedCount = 0
+    if (runToken !== groupModalToken) return
+    if (!target || target === 'none') { groupModalQueueing = false; return }
+    const asked = askedEpisode(() => search)
     const cleanGroup = groupModalName
     let queued = 0
+    let abortedByUser = false
+    /** The episodes that were not queued, and why, in plain words. @type {Array<{ episode: number, why: string }>} */
+    const missed = []
+    /** One more was taken. The group is the show's from the first that really was. @param {{ episode: number, result: any }} item */
+    const took = (item) => {
+      if (!queued) rememberGroup(asked.mediaId, cleanGroup, item.episode, releaseLineOf(item.result))
+      queued += 1
+      groupModalQueuedCount = queued
+    }
     try {
-      rememberGroup(search?.media?.id, cleanGroup, chosen[0].episode, releaseLineOf(chosen[0].result))
       for (const item of chosen) {
+        if (runToken !== groupModalToken || !groupModalOpen) { abortedByUser = true; break }
         const res = item.result
         const ep = item.episode
+        const miss = (/** @type {string} */ why) => { missed.push({ episode: ep, why }) }
         if (!res) continue
+        const served = rowDeliveryStage(res.delivery, { mediaId: asked.mediaId, episode: ep })
         if (target === 'remote') {
-          if (res.privateTracker || res.kind === 'nzb') continue
+          if (res.kind === 'nzb') { miss('Usenet downloads can only be started on the PC.'); continue }
+          if (res.privateTracker) { miss('Downloads from a private tracker cannot be sent to another device.'); continue }
           let payloadId = res.link || null
           let payloadBase64 = null
-          const fetched = await clickedRowPayload(res).catch(() => ({ id: res.link || null }))
-          if (fetched?.id instanceof Uint8Array) payloadBase64 = bytesToBase64(fetched.id)
-          else if (typeof fetched?.id === 'string') payloadId = fetched.id
+          const fetched = await clickedRowPayload(res).catch(() => null)
+          if (runToken !== groupModalToken || !groupModalOpen) { abortedByUser = true; break }
+          if (!fetched?.id) { miss(LINK_NOT_CHECKED); continue }
+          linkAnsweredWrong(fetched)
+          if (fetched.id instanceof Uint8Array) payloadBase64 = bytesToBase64(fetched.id)
+          else if (typeof fetched.id === 'string') payloadId = fetched.id
           const remotePayload = buildRemoteDownloadPayload({
-            media: search?.media,
+            media: asked.media,
             episode: ep,
             result: res,
             payloadId,
             payloadBase64,
-            route: 'torrent'
+            route: 'torrent',
+            served
           })
-          const sent = await sendDownloadToRemote(remotePayload)
-          if (sent?.ok) {
-            queued += 1
-            groupModalQueuedCount = queued
-          }
+          // (What was sent and what was not is said once, at the end.)
+          const sent = await sendDownloadToRemote(remotePayload, { quiet: true })
+          if (sent?.ok) took(item)
+          else miss(sent?.error || 'It could not be sent.')
           continue
         }
         if (res.kind === 'nzb' || routeOf(res) === 'nzb') {
+          if (SUPPORTS.isAndroid || SUPPORTS.isWebOS) { miss('Usenet is only available on PC.'); continue }
           const usenet = $settings.seasonal?.usenet || {}
-          if (!usenetConfigured || nzbRowBlocked(res, usenet)) continue
+          const blocked = usenetConfigured ? nzbRowBlocked(res, usenet) : { label: DIRECT_FAILURE.no_provider }
+          if (blocked) { miss(blocked.label); continue }
           const nzbUrl = nzbDownloadUrl(res, usenet)
-          if (!nzbUrl) continue
-          const selection = handQueueNzbSelection({ item: res, episode: ep, search: { ...search, episode: ep } })
-          const providerSet = !!(String(usenet.provider?.host || '').trim() && String(usenet.provider?.user || '').trim())
-          const programSet = !!(String(usenet.clientUrl || '').trim() && String(usenet.clientApiKey || '').trim() && usenet.enabled)
-          let handedOk = false
-          if (providerSet) {
-            const destDir = String($settings.torrentPathNew || '').trim()
-            if (destDir) {
-              const direct = await SEASONAL.downloadNzbDirect({
+          if (!nzbUrl) { miss("This can't be downloaded over Usenet."); continue }
+          const release = usenetPresses.take(usenetKey(nzbUrl, asked.mediaId, ep))
+          if (!release || usenetJobOf(asked.mediaId, ep)) { // it is downloading already
+            release?.()
+            miss('It is already downloading.')
+            continue
+          }
+          try {
+            let why = DIRECT_FAILURE.no_provider
+            const { selection, proven, span } = await handQueueSelectionWithMeta(res, ep, null)
+            const providerSet = !!(String(usenet.provider?.host || '').trim() && String(usenet.provider?.user || '').trim())
+            const programSet = !!(String(usenet.clientUrl || '').trim() && String(usenet.clientApiKey || '').trim() && usenet.enabled)
+            let handedOk = false
+            let isUnclear = false
+            if (providerSet) {
+              const destDir = String($settings.torrentPathNew || '').trim()
+              if (destDir) {
+                const job = openUsenetJob({ anilistId: asked.mediaId, episode: ep, title: res.title || cleanGroup })
+                activeGroupNzb = job
+                let cancelledThis = false
+                const label = `Episode ${ep} (${queued + 1}/${chosen.length})`
+                const toastId = toast.loading(`Downloading ${label} from Usenet`, {
+                  duration: Infinity,
+                  description: res.title || cleanGroup,
+                  action: {
+                    label: 'Cancel',
+                    onClick: () => {
+                      cancelledThis = true
+                      abortedByUser = true
+                      job.stop()
+                    }
+                  }
+                })
+                const onProgress = (p) => {
+                  if (cancelledThis) return
+                  const desc = p.waiting ? 'Waits for another Usenet download to finish' : p.total
+                    ? `${fastPrettyBytes(p.received)} of ${fastPrettyBytes(p.total)} (${Math.floor((p.received / p.total) * 100)}%)`
+                    : (res.title || cleanGroup)
+                  toast.loading(`Downloading ${label} from Usenet`, { id: toastId, duration: Infinity, description: desc })
+                }
+                let direct = null
+                try {
+                  direct = await job.run({
+                    nzbUrl,
+                    ...nzbFetchAuth(nzbUrl, usenet),
+                    provider: usenet.provider,
+                    destDir,
+                    name: res.title,
+                    ...(selection ? { selection } : {})
+                  }, onProgress)
+                } finally {
+                  job.close()
+                  toast.dismiss(toastId)
+                  if (activeGroupNzb === job) activeGroupNzb = null
+                }
+                why = DIRECT_FAILURE[direct?.reason] || DIRECT_FAILURE.connection
+                isUnclear = direct?.reason === 'episode_unclear'
+                // A file that finished is in the folder, so it goes on the Library's list also when the viewer stopped the rest meanwhile.
+                if (direct?.ok) {
+                  recordDownloadedFile({
+                    path: direct.path,
+                    mediaId: asked.mediaId,
+                    episode: ep,
+                    size: direct.bytes,
+                    ...(proven ? { proven: true } : {}),
+                    ...(span ? { span } : {})
+                  })
+                  handedOk = true
+                }
+                if (cancelledThis || direct?.reason === 'aborted' || runToken !== groupModalToken || !groupModalOpen) {
+                  if (handedOk) took(item)
+                  abortedByUser = true
+                  break
+                }
+              } else why = DIRECT_FAILURE.no_folder
+            }
+            if (!handedOk && programSet && !isUnclear) {
+              const sent = await SEASONAL.enqueueNzb({
+                ...usenetAppSignIn(usenet),
+                category: usenet.category,
                 nzbUrl,
                 ...nzbFetchAuth(nzbUrl, usenet),
-                provider: usenet.provider,
-                destDir,
                 name: res.title,
                 ...(selection ? { selection } : {})
               }).catch(() => null)
-              if (direct?.ok) {
-                recordDownloadedFile({ path: direct.path, mediaId: search?.media?.id, episode: ep, size: direct.bytes })
-                handedOk = true
-              }
+              handedOk = !!sent?.ok
+              if (handedOk) await noteHandedOver({ post: res.nzb, media: asked.media, episode: ep, title: res.title }, sent.id)
+              else why = DIRECT_FAILURE[sent?.reason] || plainUsenetError(sent?.error)
             }
-          }
-          if (!handedOk && programSet) {
-            const sent = await SEASONAL.enqueueNzb({
-              ...usenetAppSignIn(usenet),
-              category: usenet.category,
-              nzbUrl,
-              ...nzbFetchAuth(nzbUrl, usenet),
-              name: res.title,
-              ...(selection ? { selection } : {})
-            }).catch(() => null)
-            handedOk = !!sent?.ok
-          }
-          if (handedOk) {
-            queued += 1
-            groupModalQueuedCount = queued
-          }
+            if (handedOk) took(item)
+            else miss(why)
+          } finally { release() }
           continue
         }
-        if (!res.link) continue
+        if (!res.link) { miss('This download has no link.'); continue }
         const payload = await clickedRowPayload(res).catch(() => ({ id: null }))
-        if (!payload?.id) continue
-        stage(payload.id, { media: search?.media, episode: ep }, res.hash)
-        queued += 1
-        groupModalQueuedCount = queued
+        if (runToken !== groupModalToken || !groupModalOpen) { abortedByUser = true; break }
+        if (!payload?.id) { miss(LINK_NOT_CHECKED); continue }
+        linkAnsweredWrong(payload)
+        const stagedRes = await stage(payload.id, { media: asked.media, episode: ep }, res.hash, undefined, served?.episodes, served?.opts)
+        if (!stagedRes?.queued) { abortedByUser = true; break } // the viewer closed the question about the folder or mobile data
+        took(item)
       }
-      if (queued > 0) {
-        toast.success(`Queued ${queued} episode${queued === 1 ? '' : 's'} from ${cleanGroup}`)
-        closeGroupModal()
-        close()
+      if (abortedByUser) {
+        if (queued > 0) toast.message(`Stopped after ${queued} episode${queued === 1 ? '' : 's'} from ${cleanGroup}`)
+        else toast.message('Download cancelled')
       } else {
-        toast.error('Could not queue selected episodes from this group.')
+        const words = groupQueuedWords({ queued, missed, group: cleanGroup })
+        if (!missed.length) toast.success(words.title)
+        else toast[queued ? 'warning' : 'error'](words.title, { description: words.description, duration: 15_000 })
+        if (queued > 0) {
+          closeGroupModal()
+          if (asked.stillShown()) close()
+        }
       }
     } finally {
-      groupModalQueueing = false
+      // Stopped and opened again, the window may be at the next one by now.
+      if (runToken === groupModalToken) groupModalQueueing = false
     }
   }
 
@@ -2068,6 +2432,7 @@
    * @param {any} result
    */
   function openMirrors (result) {
+    cancelOneShotAutoplay()
     mirrorFor = result
     mirrors = rowMirrors(result)
   }
@@ -2104,20 +2469,20 @@
   $: episodeDisabled = (!search?.episode && search?.episode !== 0) || movie
   $: episodeMaxChoice = Math.max(
     1,
-    Number(getMediaMaxEp(search?.media)) || 0,
-    Number(search?.media?.episodes) || 0,
+    ($episodeZeroVersion, fileEpisode(Math.max(Number(getMediaMaxEp(search?.media)) || 0, Number(search?.media?.episodes) || 0), search?.media?.id)),
     Number(episodeSearch) || 1
   )
   $: episodeChoices = (() => {
-    const cur = Math.max(1, Number(episodeSearch) || 1)
+    const first = episodeSearch === 0 ? 0 : ($episodeZeroVersion, firstEpisode(search?.media?.id))
+    const cur = Math.max(first, Number(episodeSearch) || first)
     const max = Math.min(episodeMaxChoice, maxEpisode)
     if (max <= 250) {
-      return Array.from({ length: max }, (_, i) => i + 1)
+      return Array.from({ length: max - first + 1 }, (_, i) => i + first)
     }
-    const start = Math.max(1, cur - 100)
+    const start = Math.max(first, cur - 100)
     const end = Math.min(max, start + 199)
     const list = []
-    if (start > 1) list.push(1)
+    if (start > first) list.push(first)
     for (let ep = start; ep <= end; ep++) list.push(ep)
     if (end < max) list.push(max)
     return list
@@ -2252,12 +2617,12 @@
   function cancelOneShotAutoplay () {
     if (!autoplayArmed) return
     autoplayArmed = false
-    clearTimeout(timeoutHandle)
+    autoplayCountdown.pause()
   }
 
   function autoPlayToggle() {
     if (autoplayOn) {
-      clearTimeout(timeoutHandle)
+      autoplayCountdown.pause()
       autoplayArmed = false
       $settings.rssAutoplay = false
     } else {
@@ -2279,7 +2644,7 @@
   }
 
   onDestroy(() => {
-    clearTimeout(timeoutHandle)
+    autoplayCountdown.pause()
     clearTimeout(airDayTimer)
     clearPendingSwrUpdate()
     window.removeEventListener('keydown', onEpisodeMenuWindowKeydown, true)
@@ -2332,7 +2697,16 @@
         autocomplete='off'
         spellcheck='false'
         data-option='search'
-        placeholder={SUPPORTS.isTV ? 'Filter releases…' : WORDS.filterOrPaste} bind:value={searchText} on:focus={cancelOneShotAutoplay} />
+        placeholder={SUPPORTS.isTV ? 'Filter releases…' : WORDS.filterOrPaste}
+        bind:value={searchText}
+        on:focus={cancelOneShotAutoplay}
+        on:paste={(e) => {
+          const pasted = e?.clipboardData?.getData?.('text/plain') || ''
+          if (!isDownloadLinkText(pasted)) return
+          e.preventDefault()
+          searchText = ''
+          openPastedDownloadLink(pasted)
+        }} />
       {#if searchText}
         <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon release-filter-clear position-absolute z-10' aria-label='Clear filter' use:click={() => { searchText = '' }}>
           <X size='1.5rem' strokeWidth='2.5' />
@@ -2512,7 +2886,7 @@
         <!-- Each choice starts only on its click: nothing downloads in place of the picked copy by itself (decision #135). -->
         <div class='d-flex flex-wrap flex-shrink-0'>
           {#if directFailure.nzb}
-            <button type='button' class='ui-btn ui-btn-primary ui-btn-sm mr-5 mb-5 mb-sm-0' use:click={() => sendToDownloadProgram(directFailure.nzb)}>Open it in your Usenet app</button>
+            <button type='button' class='ui-btn ui-btn-primary ui-btn-sm mr-5 mb-5 mb-sm-0' use:click={() => sendFailedNzb(directFailure.nzb)}>Open it in your Usenet app</button>
           {:else if CLIENT_HELPS.has(directFailure.reason) && !SUPPORTS.isTV}
             <a
               class='ui-btn ui-btn-primary ui-btn-sm text-decoration-none mr-5 mb-5 mb-sm-0'
@@ -2529,7 +2903,7 @@
       </div>
     {/if}
     {#await errors then errorResult}
-      {#if errorResult?.errorCardOnly && $results?.resolved && !$results?.torrents?.length && !remoteModalRow}
+      {#if errorResult?.errorCardOnly && $results?.resolved && (errorResult?.strictFilterEmpty || !$results?.torrents?.length) && !savedMediaRows.length}
         <div class='mt-80'>
           {hideErrors()}
           {#if errorResult.notAired}
@@ -2572,7 +2946,7 @@
         </div>
       {/if}
     {/await}
-    {#if $results?.torrents?.length && !$results?.resolved && (!best || !Object.values(best)?.length)}
+    {#if $results?.torrents?.length && !$results?.resolved && !extCutShort && (!best || !Object.values(best)?.length)}
       <TorrentCardSk />
     {/if}
     {#if fetchingBannerText && !extProgress && !$results?.resolved}
@@ -2625,6 +2999,25 @@
         </button>
       </div>
     {/if}
+    {#if tab === 'main' && matchingLocalAudioTracks.length}
+      {@const firstAudio = matchingLocalAudioTracks[0]}
+      {@const audioSummary = firstAudio.label || firstAudio.name || 'External audio'}
+      <div class='relax-note d-flex align-items-center mb-10 px-15 py-10 font-size-13' role='status'>
+        <Volume2 size='1.6rem' class='mr-10 flex-shrink-0' />
+        <span class='flex-1 text-truncate mr-10' use:cutText>
+          Local audio track ready: {audioSummary}{matchingLocalAudioTracks.length > 1 ? ` (+${matchingLocalAudioTracks.length - 1} more)` : ''}. Attaches automatically on play.
+        </span>
+        <button
+          type='button'
+          class='ui-btn ui-btn-quiet ui-btn-sm flex-shrink-0'
+          data-focus-tier='pill'
+          aria-pressed={autoSelectLocalAudio}
+          use:click={() => { autoSelectLocalAudio = !autoSelectLocalAudio }}
+        >
+          <span>{autoSelectLocalAudio ? 'Auto-select: On' : 'Auto-select: Off'}</span>
+        </button>
+      </div>
+    {/if}
     {#if tab === 'main'}
     <!--
       Too few releases at the chosen resolution: every resolution is shown, ranked with the chosen one first, and the list says so
@@ -2650,7 +3043,7 @@
     {#if emptyEnding === 'unshared'}
       <div class='text-center text-muted font-size-16 py-20 px-20'>
         {#each emptyWindowLines('unshared', promised) as line}<div>{line}</div>{/each}
-        <div class='mt-10'><WhenAvailableButton media={search.media} episode={search.episode} aired={true} offer={promised === 'note' || promised === 'look'} on:change={() => { promisedFor = null }} /></div>
+        {#if rankMode}<div class='mt-10'><WhenAvailableButton media={search.media} episode={search.episode} aired={true} offer={promised === 'note' || promised === 'look'} on:change={() => { promisedFor = null }} /></div>{/if}
       </div>
     {/if}
     <!--
@@ -2667,7 +3060,7 @@
         {#each queries as [key, extension] (key)}
           {@const extensionName = `${(extension.name).slice(0, 25)}${extension?.name?.length > 25 ? '...' : ''}`}
           {#await extension.promise}
-            {#if tab === 'main'}<TorrentCardSk name={extensionName} icon={extension.icon || 'none'} />{/if}
+    {#if tab === 'main' && !extCutShort}<TorrentCardSk name={extensionName} icon={extension.icon || 'none'} />{/if}
           {:then resolved}
             {#if !resolved?.errors?.length}
               {addResults(Array.isArray(resolved) ? resolved : (resolved?.results || []), { name: extensionName, icon: extension.icon })}
@@ -2676,7 +3069,7 @@
         {/each}
       {/await}
     {/if}
-    {#if !$results?.resolved && tab === 'main' && !extStreaming}
+    {#if !$results?.resolved && tab === 'main' && !extStreaming && !extCutShort}
       {#each Array.from({ length: $results?.torrents?.length ? Math.max(15 - $results.torrents.length, 0) : 15 }) as _}
         <TorrentCardSk />
       {/each}
@@ -2695,7 +3088,12 @@
         </div>
       {/each}
     {/if}
-    {#if tab === 'usenet' && !SUPPORTS.isAndroid}
+    {#if tab === 'main'}
+      {#each filterResults(addedRows, searchText) as result}
+        <TorrentCard {result} torboxCached={isTorboxCached(result)} type={cardTypeOf(result)} {play} {queue} castToTv={tvAvailable ? castResultToTv : null} castArmed={$tvCastBrowseMode} {tvTargetName} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+      {/each}
+    {/if}
+    {#if tab === 'usenet' && !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
       {#if !usenetConfigured}
         <!-- One line and the way to the settings (owner 2026-11-02: "route the user to settings"); the setup steps live there. -->
         <div class='section-note d-flex align-items-center text-muted font-size-12 px-20 mb-10'>
@@ -2766,7 +3164,7 @@
         {#each queries as [key, extension] (key)}
           {@const extensionName = `${(extension.name).slice(0, 25)}${extension?.name?.length > 25 ? '...' : ''}`}
           {#await extension.promise then resolved}
-            {#if resolved?.errors?.length}
+            {#if resolved?.errors?.length && key !== extCutShort?.key}
               <TorrentCard type='error' result={{ title: cleanErrorMessage(resolved.errors[0].message), source: { name: extensionName, icon: extension.icon } }} media={search.media} episode={search.episode} />
             {/if}
           {:catch error}
@@ -2774,6 +3172,9 @@
           {/await}
         {/each}
       {/await}
+    {/if}
+    {#if extCutShort}
+      <TorrentCard type='error' result={extCutShort.result} media={search.media} episode={search.episode} />
     {/if}
   </div>
 </div>
@@ -2882,7 +3283,7 @@
         {/each}
       </div>
       <div class='dialog-actions d-flex justify-content-end align-items-center flex-wrap gap-10'>
-        <button type='button' class='ui-btn ui-btn-quiet' disabled={groupModalQueueing} on:click={closeGroupModal}>Close</button>
+        <button type='button' class='ui-btn ui-btn-quiet' on:click={closeGroupModal}>{groupModalQueueing ? 'Cancel' : 'Close'}</button>
         <button
           type='button'
           class='ui-btn ui-btn-primary rs-tabular'
@@ -3545,7 +3946,7 @@
     .toolbar-right .ui-btn-icon {
       --ui-btn-height: var(--input-height);
     }
-    .quality-picker-btn {
+    .quality-picker-btn.quality-picker-compact {
       padding-left: 1rem !important;
       padding-right: 0.8rem !important;
     }

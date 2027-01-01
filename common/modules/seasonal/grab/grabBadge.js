@@ -53,6 +53,8 @@ export function waitingBehind (events, { progress = 0, aired = 0, onDisk = () =>
 export function badgeLabel (ev, now = Date.now()) {
   if (!ev) return ''
   if (ev.reason === 'paused') return `Paused · Episode ${ev.episode}`
+  if (ev.reason === 'waiting_to_continue') return `Waiting to continue · Episode ${ev.episode}`
+  if (ev.reason === 'waiting_for_server') return `Waiting for your server · Episode ${ev.episode}`
   // The reason's own words (reasons.js), while the wait still runs.
   if (isWaitingForGroup(ev, now)) return `Waiting for your group · Episode ${ev.episode}`
   if (ev.status === 'downloading') return `Downloading · Episode ${ev.episode}`

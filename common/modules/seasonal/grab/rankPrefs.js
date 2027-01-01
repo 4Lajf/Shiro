@@ -11,13 +11,13 @@
  *     groups                          groups                (at most 20 names)
  *     groupPriority                   groupPriority         ('equivalent' | 'ladder')
  *     groupLadderStepMins             groupLadderStepMins   (whole minutes, 0-10080)
- *     blacklistGroups                 blacklist             (at most 50 names)
+ *     blacklistGroups                 blacklist             (at most 50 names; without a group chosen for this one show)
  *     autoGrabSize                    size                  (a size band; '' = no preference, which the server cannot state: not sent)
  *     allowRemake                     allowRemake
  *     usenet.enabled / preferDelivery usenet { enabled, preferDelivery }
  *     perShow[anilistId]              show { preferredGroup, autoGrabGroup, allowUntrusted, enabled, titleOverrides, episodeNumbering, episodeOffset }
  *   the app's global settings
- *     adult, audioLanguage, subtitleLanguage, preferDubs, torrentStreamedDownload, torrentProvider
+ *     adult ('adult' is read by the app's own ordering alone: releaseIndexClient.js `rank` leaves it out), audioLanguage, subtitleLanguage, preferDubs, torrentStreamedDownload, torrentProvider
  *   the request
  *     userInitiated (a hand pick), lastUsed (groupAffinity.js `lastGroupFor`), lastSelected ({ hash }), excludeHashes
  *
@@ -27,13 +27,14 @@
  */
 
 import { HEX40 } from '../../lib/hash.js'
+import { foldGroup } from './groupFold.js'
 
 export const RANK_RESOLUTIONS = Object.freeze(['2160', '1080', '720', '540', '480', ''])
 // The server's size bands (its `variety.js` SIZE_BAND_NAMES); the selftest holds the two together.
 export const RANK_SIZE_BANDS = Object.freeze(['tiny', 'mini', 'standard', 'huge'])
 const UNTRUSTED = new Set(['allow', 'last', 'never'])
 const GROUP_PRIORITY = new Set(['equivalent', 'ladder'])
-const ADULT = new Set(['hentai', 'none'])
+const ADULT = new Set(['hentai', 'adult', 'none'])
 const DELIVERY = new Set(['auto', 'torrent', 'usenet'])
 const NUMBERING = new Set(['seasonal', 'absolute', 'offset'])
 
@@ -89,6 +90,16 @@ function showPrefs (s) {
 }
 
 /**
+ * The blocked groups for one show: a group the viewer chose for it in "Fix the search" is still used there (the setting says so).
+ * By its exact name, as a block is read: choosing SubsPlease does not let a blocked HorribleSubs in.
+ * @param {unknown} blocked @param {any} show `perShow[anilistId]`
+ */
+function blockedFor (blocked, show) {
+  const chosen = [show?.preferredGroup, show?.autoGrabGroup].map((g) => foldGroup(g)).filter(Boolean)
+  return Array.isArray(blocked) && chosen.length ? blocked.filter((g) => !chosen.includes(foldGroup(g))) : blocked
+}
+
+/**
  * The continuity record of the show (`lastGroupFor(anilistId)`: `{ group, episode?, resolution?, bytesPerEpisode? }`) as `lastUsed`,
  * or undefined. @param {any} last
  */
@@ -129,6 +140,7 @@ export function excludeHashesPref (list) {
 export function rankPrefsFor ({ anilistId, seasonal = {}, app = {}, resolution = null, userInitiated = false, lastUsed = null, lastSelected = null, excludeHashes = [] }) {
   const s = seasonal || {}
   const g = app || {}
+  const show = s.perShow?.[String(anilistId)] ?? s.perShow?.[anilistId]
   /** @type {Record<string, any>} */
   const p = {}
   const set = (k, v) => { if (v !== undefined) p[k] = v }
@@ -139,7 +151,7 @@ export function rankPrefsFor ({ anilistId, seasonal = {}, app = {}, resolution =
   set('groups', names(s.groups, 20))
   set('groupPriority', oneOf(s.groupPriority, GROUP_PRIORITY))
   set('groupLadderStepMins', Number.isSafeInteger(s.groupLadderStepMins) && s.groupLadderStepMins >= 0 && s.groupLadderStepMins <= 10080 ? s.groupLadderStepMins : undefined)
-  set('blacklist', names(s.blacklistGroups, 50))
+  set('blacklist', names(blockedFor(s.blacklistGroups, show), 50))
   set('size', RANK_SIZE_BANDS.includes(s.autoGrabSize) ? s.autoGrabSize : undefined)
   set('allowRemake', bool(s.allowRemake))
   if (s.usenet && typeof s.usenet === 'object') {
@@ -148,7 +160,7 @@ export function rankPrefsFor ({ anilistId, seasonal = {}, app = {}, resolution =
     if (DELIVERY.has(s.usenet.preferDelivery)) u.preferDelivery = s.usenet.preferDelivery
     if (Object.keys(u).length) p.usenet = u
   }
-  set('show', showPrefs(s.perShow?.[String(anilistId)] ?? s.perShow?.[anilistId]))
+  set('show', showPrefs(show))
   set('adult', oneOf(g.adult, ADULT))
   set('audioLanguage', typeof g.audioLanguage === 'string' && LANG.test(g.audioLanguage) ? g.audioLanguage : undefined)
   set('subtitleLanguage', typeof g.subtitleLanguage === 'string' && LANG.test(g.subtitleLanguage) ? g.subtitleLanguage : undefined)

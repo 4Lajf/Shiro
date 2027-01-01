@@ -11,6 +11,7 @@
 import { addReleaseIndexCandidateSource } from './releaseIndexSearch.js'
 import { removedRelease } from './removedRelease.js'
 import { sukebeiIdOf } from './sukebei.js'
+import { fileEpisode, listEpisode } from '../../anime/nextEpisode.js'
 
 export const LEAD_TTL_MS = 3 * 24 * 3600 * 1000
 const MAX_LEADS = 5000
@@ -89,18 +90,18 @@ export function createLeadStore ({ ttlMs = LEAD_TTL_MS, max = MAX_LEADS, now = D
     /** The leads of a grab target's episode (`anilistId`, `nextEpisode`), as `releaseIndexSearch.js` rows. */
     rowsFor (target) {
       prune()
-      const prefix = `${Number(target?.anilistId)}:${Number(target?.nextEpisode)}:`
+      const prefix = `${Number(target?.anilistId)}:${listEpisode(target?.nextEpisode, target?.anilistId)}:`
       const out = []
       for (const [k, v] of leads) if (k.startsWith(prefix)) out.push(v.row)
       return out
     },
     size: () => { prune(); return leads.size },
-    /** Every lead kept, newest first: `{ anilistId, episode, row, at }` (the home feed, releaseFeed.js). */
+    /** Every lead kept, newest first: `{ anilistId, episode, served, row, at }`, `served` the index's own number (the home feed, releaseFeed.js). */
     recent () {
       prune()
       return [...leads].reverse().map(([k, v]) => {
         const [anilistId, episode] = k.split(':').map(Number)
-        return { anilistId, episode, row: v.row, at: v.at }
+        return { anilistId, episode: fileEpisode(episode, anilistId), served: episode, row: v.row, at: v.at }
       })
     }
   }
@@ -118,7 +119,7 @@ export function feedEpisodes (leads) {
     const at = Number.isFinite(uploaded) ? uploaded : Number(lead?.at) || 0
     const key = `${lead?.anilistId}:${lead?.episode}`
     const prior = byEpisode.get(key)
-    if (!prior || at > prior.at) byEpisode.set(key, { anilistId: lead.anilistId, episode: lead.episode, name: String(lead?.row?.name || ''), at })
+    if (!prior || at > prior.at) byEpisode.set(key, { anilistId: lead.anilistId, episode: lead.episode, ...(lead.served != null ? { served: lead.served } : {}), name: String(lead?.row?.name || ''), at })
   }
   return [...byEpisode.values()].sort((a, b) => b.at - a.at).map(({ at, ...rest }) => ({ ...rest, date: new Date(at) }))
 }
@@ -128,20 +129,27 @@ const sleep = (ms, signal) => new Promise((resolve) => {
   signal?.addEventListener('abort', () => { clearTimeout(t); resolve(undefined) }, { once: true })
 })
 
+/** How long one read of `latest.json` may take, its content included: one that never ends would be the last of the session. */
+const READ_LIMIT_MS = 60_000
+
 /**
  * Re-read the index's `latest.json` (`{ lastId, events: [{ id, ... }] }`, ids rising by one) every `intervalMs` and hand each event
  * newer than the last one seen to `onEvent`, oldest first. The first read hands over the whole backlog.
- * @param {{ url: string, fetch?: typeof fetch, onEvent: (e: any) => void, intervalMs?: number, lastId?: number | null }} o
+ * @param {{ url: string, fetch?: typeof fetch, onEvent: (e: any) => void, intervalMs?: number, readLimitMs?: number, lastId?: number | null }} o
  */
-export function pollReleaseIndexLatest ({ url, fetch: fetchImpl = globalThis.fetch, onEvent, intervalMs = 3 * 60000, lastId = null }) {
+export function pollReleaseIndexLatest ({ url, fetch: fetchImpl = globalThis.fetch, onEvent, intervalMs = 3 * 60000, readLimitMs = READ_LIMIT_MS, lastId = null }) {
   const controller = new AbortController()
   let last = lastId
   let closed = false
   const loop = (async () => {
     for (;;) {
       if (closed) break
+      const read = new AbortController()
+      const stop = () => read.abort()
+      const timer = setTimeout(stop, readLimitMs)
+      controller.signal.addEventListener('abort', stop, { once: true })
       try {
-        const res = await fetchImpl(url, { headers: { accept: 'application/json' }, signal: controller.signal })
+        const res = await fetchImpl(url, { headers: { accept: 'application/json' }, signal: read.signal })
         if (res.ok) {
           const body = await res.json()
           // The server's own last number is below ours: it counts from the start again (its record was rebuilt). Ours would
@@ -158,6 +166,9 @@ export function pollReleaseIndexLatest ({ url, fetch: fetchImpl = globalThis.fet
         }
       } catch {
         if (closed) break
+      } finally {
+        clearTimeout(timer)
+        controller.signal.removeEventListener('abort', stop)
       }
       await sleep(intervalMs, controller.signal)
     }
@@ -167,14 +178,14 @@ export function pollReleaseIndexLatest ({ url, fetch: fetchImpl = globalThis.fet
 
 /**
  * Connect the index's events to AutoGrab: every event's lead joins the release-index search rows of its (AniList id, episode), and
- * `wake({ anilistId, episode })` is called once per new lead, and `wake({ anilistId, episode, kind: 'answer-changed' })` once per
+ * `wake({ anilistId, episode })` (the index's own number of the episode: anime/nextEpisode.js) is called once per new lead, and `wake({ anilistId, episode, kind: 'answer-changed' })` once per
  * "answer changed" entry, at most once per `wakeGapMs` per show and episode (the caller checks whether the episode is wanted and
  * asks AutoGrab to look at it now, or notes it in the Inbox). Returns `{ close, store }`; without a URL nothing
  * is connected.
  * @param {{ url?: string | null, fetch?: typeof fetch, wake?: (t: { anilistId: number, episode: number }) => any, store?: ReturnType<typeof createLeadStore>,
- *   wakeGapMs?: number, now?: () => number, intervalMs?: number }} o `url` is the index's `latest.json`, re-read every `intervalMs`
+ *   wakeGapMs?: number, now?: () => number, intervalMs?: number, readLimitMs?: number }} o `url` is the index's `latest.json`, re-read every `intervalMs`
  */
-export function connectReleaseIndexEvents ({ url = null, fetch: fetchImpl, wake = () => {}, removed = () => {}, store = createLeadStore(), wakeGapMs = 60000, now = Date.now, intervalMs } = {}) {
+export function connectReleaseIndexEvents ({ url = null, fetch: fetchImpl, wake = () => {}, removed = () => {}, store = createLeadStore(), wakeGapMs = 60000, now = Date.now, intervalMs, readLimitMs } = {}) {
   if (!url) return { close () {}, store, connected: false }
   const removeSource = addReleaseIndexCandidateSource((target) => store.rowsFor(target))
   const woke = new Map()
@@ -196,6 +207,6 @@ export function connectReleaseIndexEvents ({ url = null, fetch: fetchImpl, wake 
     if (!store.add(lead)) return
     wakeOnce(lead.anilistId, lead.episode)
   }
-  const sub = pollReleaseIndexLatest({ url, fetch: fetchImpl, onEvent, intervalMs })
+  const sub = pollReleaseIndexLatest({ url, fetch: fetchImpl, onEvent, intervalMs, readLimitMs })
   return { close () { sub.close(); removeSource() }, store, connected: true, subscription: sub }
 }

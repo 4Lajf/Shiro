@@ -9,7 +9,7 @@ const PRIVATE = 'https://index.example.org/private-path'
 const OWN = 'http://127.0.0.1:8787'
 
 const source = (code) => `data:text/javascript,${encodeURIComponent(code)}`
-const store = 'const make = (value) => { const fns = new Set(); return { get value () { return value }, set (next) { value = next; for (const fn of fns) fn(value) }, update (fn) { this.set(fn(value)) }, subscribe (fn) { fns.add(fn); fn(value); return () => fns.delete(fn) } } };'
+const store = 'const make = (value) => { const fns = new Set(); return { get value () { return value }, set (next) { value = next; for (const fn of fns) fn(value) }, update (fn) { this.set(fn(value)) }, subscribe (fn) { fns.add(fn); fn(value); return () => fns.delete(fn) }, clear () { fns.clear() } } };'
 const stubs = {
   '@/modules/bridge.js': source('export const LOCAL_INDEX = globalThis.__paired.bridge'),
   '@/modules/support.js': source('export const SUPPORTS = {}'),
@@ -278,6 +278,186 @@ for (const [n, [extensionsNew, remoteIndexUrl]] of [[{}, ''], [{ a: { enabled: f
   await initLocalIndexBridge()
   await settle()
   assert.deepEqual([config.enabled, config.remoteIndexUrl, config.extensionKey, at('a')], [[false, '', 'a', undefined], [false, '', 'a', PRIVATE], [true, '', 'b', undefined]][n])
+}
+
+// Two accounts on this device. The index is the device's: in an account that never had the extension on it goes on as it is, and the
+// private server of the other account is neither shown, used nor written there.
+{
+  const { configForAccount, configWithoutExtension, portsBefore, shownConfig } = await import('../../../electron/src/main/localIndex/accounts.js')
+  const { cache } = globalThis.__paired
+  let purged = 0
+  let kept = { ...config, enabled: true, extensionKey: 'a', remoteIndexUrl: PRIVATE, account: 'anilist:1' }
+  const told = () => ({ ...status(), config: shownConfig(kept), running: kept.enabled, port: kept.port, localUrl: `http://127.0.0.1:${kept.port}` })
+  Object.assign(globalThis.__paired.bridge, {
+    getStatus: async () => told(),
+    configure: async (next) => {
+      const before = { ...kept }
+      if (next.forgetKey) kept = configWithoutExtension(kept, next.forgetKey)
+      if (next.account) kept = configForAccount(kept, next.account, next.isWired, next.isWiredItself)
+      for (const key of ['enabled', 'remoteIndexUrl', 'extensionKey', 'indexSetting', 'port']) if (next[key] !== undefined) kept[key] = next[key]
+      kept.formerPorts = portsBefore(before, kept)
+      if (next.purgeSeed) purged++
+      return told()
+    }
+  })
+  let n = 0
+  /** The app starts as this account. */
+  const startAs = async (id, extensionsNew) => {
+    settings.clear() // the start before is over: it does not answer any more
+    cache.cacheID = id
+    settings.value.extensionsNew = structuredClone(extensionsNew)
+    const index = await import(`./localIndex.js?account=${n++}`)
+    await index.initLocalIndexBridge()
+    await settle()
+    return index
+  }
+  const mine = { a: { enabled: true, setupDone: true, settings: { indexUrl: OWN } } }
+  const off = { a: { enabled: false, settings: { indexUrl: '' } } }
+  const says = (text) => JSON.stringify(settings.value.extensionsNew).includes(text)
+  const other = await startAs('default', off)
+  assert.deepEqual([kept.enabled, kept.remoteIndexUrl, purged, says('example.org')], [true, PRIVATE, 0, false], 'never switched on here: nothing is stopped, thrown away or handed over')
+  assert.equal(other.indexAddressFor('a', '', told().config), '', 'nor shown')
+  // The same with what an earlier version saved, which does not say whose it is.
+  kept.account = ''
+  const older = await startAs('default', off)
+  assert.deepEqual([kept.enabled, kept.remoteIndexUrl, purged, older.indexAddressFor('a', '', told().config)], [true, PRIVATE, 0, ''])
+  kept.account = 'anilist:1'
+
+  // Switched on and off there: that account has an index without the server, and the first one has its server again afterwards.
+  await startAs('default', off)
+  settings.update((value) => ({ ...value, extensionsNew: { a: { ...value.extensionsNew.a, enabled: true } } }))
+  await settle()
+  assert.deepEqual([kept.account, kept.remoteIndexUrl, kept.enabled, JSON.stringify(told()).includes('example.org')], ['default', '', true, false])
+  settings.update((value) => ({ ...value, extensionsNew: { a: { ...value.extensionsNew.a, enabled: false } } }))
+  await settle()
+  assert.deepEqual([kept.enabled, purged > 0, says('example.org')], [false, true, false], 'switched off by the viewer it is thrown away')
+  const first = await startAs('anilist:1', mine)
+  await first.ensureAutoLocalIndex('a', extensions.a)
+  assert.deepEqual([kept.account, kept.remoteIndexUrl, kept.enabled], ['anilist:1', PRIVATE, true])
+
+  // Signed in from being signed out, the settings come along, and with them the server.
+  assert.equal(configForAccount({ account: 'default', remoteIndexUrl: PRIVATE, extensionKey: 'a' }, 'anilist:9', true).remoteIndexUrl, PRIVATE)
+  assert.equal(configForAccount({ account: 'default', remoteIndexUrl: PRIVATE, extensionKey: 'a' }, 'anilist:9', false).remoteIndexUrl, '')
+
+  // An earlier version did not say whose the server is: each account that asked the index had it, and keeps it. No other one gets it.
+  kept = { ...config, enabled: true, extensionKey: 'a', remoteIndexUrl: PRIVATE, port: 8787 }
+  for (const id of ['anilist:1', 'default', 'anilist:1']) {
+    await (await startAs(id, mine)).ensureAutoLocalIndex('a', extensions.a)
+    assert.deepEqual([kept.account, kept.remoteIndexUrl], [id, PRIVATE])
+  }
+  const second = await startAs('anilist:2', off)
+  settings.update((value) => ({ ...value, extensionsNew: { a: { ...value.extensionsNew.a, enabled: true } } }))
+  await settle()
+  assert.deepEqual([kept.account, kept.remoteIndexUrl], ['anilist:2', ''])
+  const guest = { account: 'default', remoteIndexUrl: '', extensionKey: 'a', setAside: { '': { remoteIndexUrl: PRIVATE, extensionKey: 'a' } } }
+  assert.equal(configForAccount(guest, 'anilist:9', true).remoteIndexUrl, '', 'nor one that signs in with the settings of a guest without it')
+  assert.equal(JSON.stringify(configWithoutExtension({ ...guest, remoteIndexUrl: PRIVATE, extensionKey: 'new/a' }, 'new/a')).includes('example.org'), false)
+
+  // That account gives the index another port. The first one still has the old one in its settings: that is no server of its own.
+  await second.applyExtensionSetup({ key: 'a', extension: extensions.a, fieldValues: { indexUrl: '' }, enableLocalIndex: true, port: 9000 })
+  await settle()
+  assert.deepEqual([kept.port, at('a')], [9000, 'http://127.0.0.1:9000'])
+  const back = await startAs('anilist:1', mine)
+  await back.ensureAutoLocalIndex('a', extensions.a)
+  await settle()
+  assert.deepEqual([kept.remoteIndexUrl, at('a')], [PRIVATE, 'http://127.0.0.1:9000'])
+  // A server the viewer runs at that port now is one, also after it was off for a while.
+  await back.applyExtensionSetup({ key: 'a', extension: extensions.a, fieldValues: { indexUrl: OWN }, enableLocalIndex: true, port: 9000 })
+  assert.equal(kept.remoteIndexUrl, OWN)
+  for (const enabled of [false, true]) {
+    settings.update((value) => ({ ...value, extensionsNew: { a: { ...value.extensionsNew.a, enabled } } }))
+    await settle()
+    assert.deepEqual([kept.remoteIndexUrl, at('a')], enabled ? [OWN, 'http://127.0.0.1:9000'] : ['', OWN])
+  }
+  // Switched on signed out in between, where nobody set a server up: the account that had it gets it back, one that only has the address of
+  // the index from being signed out does not.
+  for (const [id, whose] of [['anilist:1', () => mine], ['anilist:9', () => structuredClone(settings.value.extensionsNew)]]) {
+    kept = { ...config, enabled: true, extensionKey: 'a', remoteIndexUrl: PRIVATE, account: '', setAside: {}, port: 8787 }
+    await startAs('default', off)
+    settings.update((value) => ({ ...value, extensionsNew: { a: { ...value.extensionsNew.a, enabled: true } } }))
+    await settle()
+    assert.deepEqual([kept.account, kept.remoteIndexUrl, at('a')], ['default', '', OWN])
+    await (await startAs(id, whose())).ensureAutoLocalIndex('a', extensions.a)
+    assert.deepEqual([kept.account, kept.remoteIndexUrl], [id, id === 'anilist:1' ? PRIVATE : ''])
+  }
+  kept = { ...config, enabled: true, extensionKey: 'a', remoteIndexUrl: PRIVATE, account: 'anilist:1', port: 8787 }
+
+  // Removed in the other account it is gone from the device, and its address with it. What could not be read says nothing.
+  await startAs('default', off)
+  const { a } = extensions
+  delete extensions.a
+  const a2 = extensions['new/a']
+  delete extensions['new/a']
+  cache.isUnread = () => true
+  purged = 0
+  await startAs('default', {})
+  assert.deepEqual([purged, kept.remoteIndexUrl], [0, PRIVATE])
+  cache.isUnread = () => false
+  await startAs('default', {})
+  assert.deepEqual([purged > 0, JSON.stringify(kept).includes('example.org')], [true, false])
+  Object.assign(extensions, { a, 'new/a': a2 })
+}
+
+// The index's settings cannot be read at the start: nothing is set up with the defaults in their place, and it goes on once they can be.
+{
+  const { bridge, cache } = globalThis.__paired
+  const before = { ...bridge }
+  const { setTimeout: realTimeout } = globalThis
+  delete cache.cacheID
+  const asked = []
+  const kept = { enabled: true, extensionKey: 'a', indexSetting: 'indexUrl', port: 9000, exposeMode: 'local', sourcesUrl: '', remoteIndexUrl: PRIVATE }
+  let isUnread = true
+  const told = () => isUnread ? { ...status(), config: { enabled: false, extensionKey: '', port: 8787, exposeMode: 'local', remoteIndexUrl: '' }, running: false, isUnread } : { ...status(), config: { ...kept }, running: true, port: 9000, localUrl: 'http://127.0.0.1:9000', isUnread }
+  Object.assign(bridge, { getStatus: async () => told(), configure: async (next) => { asked.push(next); Object.assign(kept, next); return told() } })
+  settings.value.extensionsNew = { a: { enabled: true, setupDone: true, settings: { indexUrl: 'http://127.0.0.1:9000' } } }
+  let again = null
+  globalThis.setTimeout = (fn, ms, ...rest) => { if (ms !== 30_000) return realTimeout(fn, ms, ...rest); again = fn }
+  try {
+    const index = await import('./localIndex.js?unread')
+    await index.initLocalIndexBridge()
+    await index.ensureAutoLocalIndex('a', extensions.a)
+    const { ok } = await index.applyExtensionSetup({ key: 'a', extension: extensions.a, fieldValues: { indexUrl: '' }, enableLocalIndex: true })
+    assert.deepEqual([asked, ok], [[], false])
+    // The setup window was filled meanwhile, with the defaults: what the viewer left as it was is not saved from it.
+    const spec = { indexSetting: 'indexUrl', defaultPort: 8787 }
+    const blank = { address: '', exposeMode: 'lan', port: 1 }
+    const filled = { ...index.indexFormFor('a', spec, told().config, blank), isRead: false }
+    assert.deepEqual(filled, { address: '', exposeMode: 'local', port: 8787, isRead: false })
+    isUnread = false
+    again()
+    await settle()
+    assert.deepEqual([kept.remoteIndexUrl, kept.port, at('a')], [PRIVATE, 9000, 'http://127.0.0.1:9000'])
+    assert.equal(index.localIndexStatus.value.isUnread, false)
+    assert.deepEqual(index.indexFormFor('a', spec, told().config, { ...filled, port: 9100 }, filled), { address: PRIVATE, exposeMode: 'local', port: 9100, isRead: false })
+    const save = (form) => index.applyExtensionSetup({ key: 'a', extension: extensions.a, enableLocalIndex: true, filled, ...form })
+    kept.exposeMode = 'tailscale'
+    await save({ fieldValues: { indexUrl: '' }, exposeMode: 'local', port: 8787 })
+    assert.deepEqual([kept.remoteIndexUrl, kept.exposeMode, kept.port], [PRIVATE, 'tailscale', 9000])
+    await save({ fieldValues: { indexUrl: 'https://typed.example/x' }, exposeMode: 'lan', port: 8787 })
+    assert.deepEqual([kept.remoteIndexUrl, kept.exposeMode, kept.port], ['https://typed.example/x', 'lan', 9000])
+  } finally {
+    globalThis.setTimeout = realTimeout
+    Object.assign(bridge, before)
+  }
+}
+
+// "Retry" while another program had the port: an index that is there is not downloaded again.
+{
+  delete globalThis.__paired.cache.cacheID
+  const asked = []
+  const { configure } = globalThis.__paired.bridge
+  const index = await import('./localIndex.js?retry')
+  globalThis.__paired.bridge.configure = async (next) => { asked.push(next); return { ...await configure(next), seedReady } }
+  let seedReady = true
+  settings.value.extensionsNew = { a: { enabled: true, setupDone: true, settings: { indexUrl: '' } } }
+  const at = () => ({ ...status(), running: false, portInUse: true, seedReady })
+  globalThis.__paired.bridge.getStatus = async () => at()
+  for (seedReady of [true, false]) {
+    index.localIndexStatus.set(at())
+    await index.retryLocalIndexDownload()
+    const { downloadSeed, forceSeed } = asked.at(-1)
+    assert.deepEqual([downloadSeed, forceSeed], [!seedReady, !seedReady])
+  }
 }
 
 console.log('localIndexOwner selftest passed')

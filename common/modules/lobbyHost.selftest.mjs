@@ -1005,6 +1005,113 @@ await ok('the role is handed only to a member that answers: one that is gone but
   assert.equal(c.lobby.isHost, true)
 })
 
+await ok('a member that only lost its connection and took over is on the list again once it follows the host again; one that was in reach all the time is not', async () => {
+  const w = await world()
+  const host = await w.join('host')
+  const b = await w.join('b')
+  const c = await w.join('c')
+  const evil = await w.puppet('evil')
+  await w.mesh(host, b, c)
+  await w.connect(host, evil)
+  const seconds = async (count, ...list) => { for (let second = 0; second < count; second++) { w.wait(1000); await w.tick(...list) } }
+  await seconds(3, host, b, c)
+  // b alone loses everybody, and takes over for itself.
+  await w.disconnect(b, c)
+  await w.disconnect(host, b)
+  await seconds(12, host, b, c)
+  assert.equal(b.lobby.isHost, true)
+  // A take-over signed meanwhile by a member the host hears all the time.
+  await evil.say(host, { kind: 'state', chain: await evil.takeOver(), list: null, pick: null })
+  await evil.say(host, { kind: 'state', chain: evil.told().chain, list: null, pick: null })
+  await seconds(1, host, b, c)
+  assert.equal(host.lobby.canHandOver(evil.key.id), false)
+  assert.equal(await host.lobby.handOver(evil.key.id), false, 'following the host again does not help it')
+  // b is back, and its take-over is now of a term the host has left behind: it is followed by nobody, and b can be host as before.
+  await w.connect(host, b)
+  await w.connect(b, c)
+  await seconds(2, host, b, c)
+  for (const member of [host, b, c]) assert.equal(await hostOf(member), host.key.id, member.name)
+  // The same once more, with nobody's answer before it: the host itself answers b's take-over.
+  await w.disconnect(b, c)
+  await w.disconnect(host, b)
+  await seconds(12, host, b, c)
+  assert.equal(b.lobby.isHost, true)
+  await w.connect(host, b)
+  await seconds(2, host, b, c)
+  for (const member of [host, b, c]) assert.equal(await hostOf(member), host.key.id, member.name)
+  assert.deepEqual([...host.lists.at(-1)].sort(), [host.key.id, b.key.id, c.key.id].sort())
+  assert.equal(host.lobby.canHandOver(b.key.id), true)
+  assert.equal(await host.lobby.handOver(b.key.id), true)
+  await w.settle()
+  assert.equal(b.lobby.isHost, true)
+})
+
+await ok('the same with two members: the one that lost its connection hosts when the host leaves', async () => {
+  for (const isHostAsleep of [false, true]) {
+    const w = await world({ sleptMs: 5000 })
+    const host = await w.join('host')
+    const b = await w.join('b')
+    await w.connect(host, b)
+    const seconds = async (count, ...list) => { for (let second = 0; second < count; second++) { w.wait(1000); await w.tick(...list) } }
+    await seconds(3, host, b)
+    if (isHostAsleep) { // its line stays open, and nothing is heard over it
+      w.asleep.add(host)
+      const answer = host.lobby.receive
+      const unheard = []
+      host.lobby.receive = (...told) => { unheard.push(told); return Promise.resolve() }
+      await seconds(12, b)
+      assert.equal(b.lobby.isHost, true)
+      host.lobby.receive = answer
+      w.asleep.delete(host)
+      host.lobby.tick()
+      for (const told of unheard) { host.lobby.receive(...told); await host.lobby.settled() }
+      await w.settle()
+    } else {
+      await w.disconnect(host, b)
+      await seconds(12, host, b)
+      await w.connect(host, b)
+    }
+    await seconds(3, host, b)
+    assert.deepEqual([host.lobby.isHost, b.lobby.isHost], [true, false])
+    assert.equal(host.lobby.canHandOver(b.key.id), true, `asleep: ${isHostAsleep}`)
+    await host.lobby.leaving()
+    await w.settle()
+    assert.equal(b.lobby.isHost, true)
+  }
+})
+
+await ok('a lobby nobody can host is told from one whose members are only slow to answer', async () => {
+  const w = await world()
+  const late = await w.join('late')
+  const friend = await w.join('friend')
+  assert.equal(late.lobby.isHostless, true, 'nobody there, and its creator\'s key is gone')
+  await w.connect(late, friend)
+  for (let second = 0; second < 3; second++) { w.wait(1000); await w.tick(late, friend) }
+  assert.deepEqual([late.lobby.isHostless, friend.lobby.isHostless], [true, true])
+  const host = await w.join('host')
+  // The host is reached, and has not said a word yet.
+  const answer = host.lobby.receive
+  const held = []
+  host.lobby.receive = (...told) => { held.push(told); return Promise.resolve() }
+  await w.connect(late, host)
+  w.wait(60_000)
+  await w.tick(late)
+  assert.equal(late.lobby.isHostless, false, 'only slow')
+  host.lobby.receive = answer
+  for (const told of held) await host.lobby.receive(...told)
+  await w.settle()
+  w.wait(1000)
+  await w.tick(late)
+  assert.deepEqual([late.lobby.isHostless, late.lobby.isHostHere, await hostOf(late)], [false, true, host.key.id])
+  // The host is gone: the next in line is about to take over, so this is no such lobby either.
+  await w.kill(host)
+  w.wait(HOST_GONE_MS + 1)
+  assert.equal(late.lobby.isHostless, false)
+  await w.tick(late)
+  assert.equal(late.lobby.isHost, true)
+  assert.equal(late.lobby.isHostless, false)
+})
+
 /** The latest list a member holds, as the signed record (asked of the member the way another member would be told). */
 async function latestList (w, member) {
   let seen = null

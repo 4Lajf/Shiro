@@ -13,6 +13,7 @@
  */
 import { servedNzbIdentity, servedNzbUrl } from './usenetIndexers.js'
 import { manualDeliveryOpts } from '../../torrentDelivery.js'
+import { filmMark, isFilm } from '../../anime/filmFile.js'
 import { catalogueSpan } from '../../anime/joinedFile.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 
@@ -64,7 +65,7 @@ export function servedNzbSpan (selectedFiles, episode) {
  * pick when it is this post, else the served answer when it delivered this post), else the asked episode's files by name.
  * @param {{ item: any, episode?: unknown, search?: { media?: any, episode?: unknown } | null, pick?: any, answer?: any }} o
  *   `pick`: the modal's /rank `pick`; `answer`: the episode's served answer (`releaseIndexClient` `answer(target)`)
- * @returns {{ files: string[], archive: false } | { episodes: number[], extrasTarget?: true, extrasKind?: string | null, seasonHint?: number } | null}
+ * @returns {{ files: string[], archive: false } | { episodes: number[], isFilm?: boolean, filmTitles?: string[], extrasTarget?: true, extrasKind?: string | null, seasonHint?: number } | null}
  */
 export function handQueueNzbSelection ({ item, episode, search = null, pick = null, answer = null }) {
   const post = servedNzbIdentity(item?.nzb)
@@ -83,6 +84,7 @@ export function handQueueNzbSelection ({ item, episode, search = null, pick = nu
   const seasonHint = Number(hints.seasonHint)
   return {
     episodes: [ep],
+    ...(isFilm(search?.media) ? filmMark(search?.media) : {}),
     ...(hints.extrasTarget ? { extrasTarget: /** @type {const} */ (true), extrasKind: hints.extrasKind ?? null } : {}),
     ...(Number.isInteger(seasonHint) && seasonHint > 0 ? { seasonHint } : {})
   }

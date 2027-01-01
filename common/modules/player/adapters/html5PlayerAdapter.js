@@ -1,9 +1,13 @@
+import { toast } from 'svelte-sonner'
 import { decodeSubtitleBytes } from '@/modules/player/subtitleEncoding.js'
 import { BasePlayerEngine } from '../baseEngine.js'
 import { SUPPORTS } from '@/modules/support.js'
 
 const ASS_HEADER_RX = /^\uFEFF?\s*\[Script Info\]/im
-const REMOTE_STREAM_RX = /^(https?:\/\/[^/?#]+)\/remote\/v1\/stream\/([^/?#]+)(?:\/hls\/index\.m3u8)?$/i
+/** A subtitle inside a large video is read from the whole of it: after so long the viewer is told. */
+const SUBTITLE_SLOW_MS = 4_000
+const SUBTITLE_TOAST = 'player-subtitle'
+const REMOTE_STREAM_RX = /^(https?:\/\/[^?#]+?)\/remote\/v1\/stream\/([^/?#]+)(?:\/hls\/index\.m3u8)?$/i
 
 /**
  * Parse a Shiro PC Remote Host stream URL (`/remote/v1/stream/{episodeId}` or
@@ -104,11 +108,11 @@ function formatAssTime (sec) {
 }
 
 function formatVttTime (sec) {
-  const clamped = Math.max(0, Number(sec) || 0)
-  const h = Math.floor(clamped / 3600)
-  const m = Math.floor((clamped % 3600) / 60)
-  const s = Math.floor(clamped % 60)
-  const ms = Math.round((clamped - Math.floor(clamped)) * 1000)
+  const total = Math.round(Math.max(0, Number(sec) || 0) * 1000) // rounded first, so 3.9999 s is 4.000 and not 3.1000
+  const h = Math.floor(total / 3_600_000)
+  const m = Math.floor((total % 3_600_000) / 60_000)
+  const s = Math.floor((total % 60_000) / 1000)
+  const ms = total % 1000
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`
 }
 
@@ -136,17 +140,90 @@ function parseSrtOrVttCues (rawText) {
 
 /**
  * Convert `.srt` or `.vtt` subtitle text into a crisp 1080p ASS script for JASSUB.
- * Returns ASS/SSA inputs untouched.
+ * Returns ASS/SSA inputs untouched when no scale/background/override transformation is requested.
  * Pure helper exported for unit tests.
  * @param {string} rawText
- * @param {{ font?: string, scale?: number }} [opts]
+ * @param {{ font?: string, scale?: number, bgOpacity?: number, assOverride?: string }} [opts]
  */
 export function convertPlainSubToAss (rawText, opts = {}) {
   const text = String(rawText || '')
-  if (ASS_HEADER_RX.test(text)) return text
-  const cues = parseSrtOrVttCues(text)
+  const scale = Math.max(0.5, Math.min(2.5, Number(opts.scale) || 1))
+  const bgOpacity = Math.max(0, Math.min(1, Number(opts.bgOpacity) || 0))
+  const assOverride = String(opts.assOverride || 'no').toLowerCase()
   const font = String(opts.font || 'Liberation Sans').replace(/[,;\r\n]/g, '')
-  const fontSize = Math.round(62 * Math.max(0.5, Math.min(2.5, Number(opts.scale) || 1)))
+  const backAlphaHex = Math.max(0, Math.min(255, Math.round((1 - bgOpacity) * 255))).toString(16).padStart(2, '0').toUpperCase()
+  const backColour = bgOpacity > 0 ? `&H${backAlphaHex}000000` : '&H64000000'
+  const borderStyle = bgOpacity > 0 ? 3 : 1
+  const fontSize = Math.round(62 * scale)
+
+  if (ASS_HEADER_RX.test(text)) {
+    const forcePlain = assOverride === 'force' || assOverride === 'strip'
+    if (!forcePlain && Math.abs(scale - 1) < 0.01 && bgOpacity <= 0) return text
+    if (forcePlain) {
+      const lines = [
+        '[Script Info]',
+        'ScriptType: v4.00+',
+        'PlayResX: 1920',
+        'PlayResY: 1080',
+        'WrapStyle: 0',
+        'ScaledBorderAndShadow: yes',
+        '',
+        '[V4+ Styles]',
+        'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+        `Style: Default,${font},${fontSize},&H00FFFFFF,&H000000FF,&H00000000,${backColour},-1,0,0,0,100,100,0,0,${borderStyle},3,1.5,2,48,48,44,1`,
+        '',
+        '[Events]',
+        'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text'
+      ]
+      for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+        if (!/^Dialogue:/i.test(line)) continue
+        const parts = line.slice(line.indexOf(':') + 1).split(',')
+        if (parts.length < 10) continue
+        const body = parts.slice(9).join(',').replace(/\{[^}]*\}/g, '').trim()
+        if (!body) continue
+        lines.push(`Dialogue: ${parts[0].trim()},${parts[1].trim()},${parts[2].trim()},Default,,0,0,0,,${body}`)
+      }
+      return lines.join('\n')
+    }
+    // Scale ASS `[V4+ Styles]` font sizes and/or enable opaque background box while keeping script layout.
+    let inStyles = false
+    let formatCols = []
+    const outLines = text.replace(/\r\n?/g, '\n').split('\n').map((line) => {
+      const trimmed = line.trim()
+      if (/^\[.+\]$/.test(trimmed)) {
+        inStyles = /^\[V4\+? Styles\]$/i.test(trimmed)
+        formatCols = []
+        return line
+      }
+      if (!inStyles) return line
+      if (/^Format:/i.test(trimmed)) {
+        formatCols = trimmed.slice(trimmed.indexOf(':') + 1).split(',').map((c) => c.trim().toLowerCase())
+        return line
+      }
+      if (/^Style:/i.test(trimmed) && formatCols.length) {
+        const prefix = line.slice(0, line.indexOf(':') + 1)
+        const vals = line.slice(line.indexOf(':') + 1).split(',')
+        const fsIdx = formatCols.indexOf('fontsize')
+        if (fsIdx >= 0 && fsIdx < vals.length) {
+          const orig = Number(vals[fsIdx])
+          if (Number.isFinite(orig) && orig > 0) vals[fsIdx] = String(Math.max(8, Math.round(orig * scale)))
+        }
+        if (bgOpacity > 0) {
+          const bsIdx = formatCols.indexOf('borderstyle')
+          const bcIdx = formatCols.indexOf('backcolour')
+          const ocIdx = formatCols.indexOf('outlinecolour')
+          if (bsIdx >= 0 && bsIdx < vals.length) vals[bsIdx] = '3'
+          if (bcIdx >= 0 && bcIdx < vals.length) vals[bcIdx] = backColour
+          if (ocIdx >= 0 && ocIdx < vals.length) vals[ocIdx] = backColour
+        }
+        return `${prefix} ${vals.map((v) => v.trim()).join(',')}`
+      }
+      return line
+    })
+    return outLines.join('\n')
+  }
+
+  const cues = parseSrtOrVttCues(text)
   const lines = [
     '[Script Info]',
     'ScriptType: v4.00+',
@@ -157,7 +234,7 @@ export function convertPlainSubToAss (rawText, opts = {}) {
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Default,${font},${fontSize},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,3,1.5,2,48,48,44,1`,
+    `Style: Default,${font},${fontSize},&H00FFFFFF,&H000000FF,${bgOpacity > 0 ? backColour : '&H00000000'},${backColour},-1,0,0,0,100,100,0,0,${borderStyle},3,1.5,2,48,48,44,1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text'
@@ -180,10 +257,12 @@ export function convertPlainSubToAss (rawText, opts = {}) {
  * Shifts cue timestamps by `-offsetSec` so transcoded streams starting at `startSec > 0` and
  * user subtitle delays stay in sync with `<video>.currentTime`.
  */
-export function convertSubToWebVtt (rawText, offsetSec = 0) {
+export function convertSubToWebVtt (rawText, offsetSec = 0, opts = {}) {
   const shift = Number.isFinite(Number(offsetSec)) ? Number(offsetSec) : 0
+  const pos = Number.isFinite(Number(opts?.pos)) ? Number(opts.pos) : 100
+  const bottomLinePct = Math.max(10, Math.min(95, Math.round(82 + ((pos - 100) * 0.6))))
   const text = String(rawText || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
-  if (/^\s*WEBVTT/i.test(text) && shift === 0) return text
+  if (/^\s*WEBVTT/i.test(text) && shift === 0 && pos === 100) return text
   const out = ['WEBVTT', '']
   if (ASS_HEADER_RX.test(text)) {
     for (const line of text.split('\n')) {
@@ -197,7 +276,7 @@ export function convertSubToWebVtt (rawText, offsetSec = 0) {
       if (end <= 0) continue
       const start = Math.max(0, rawStart - shift)
       const rawBody = parts.slice(9).join(',')
-      let cueSettings = ' line:82%'
+      let cueSettings = ` line:${bottomLinePct}%`
       if (/\{\\[^}]*\\?an[789]\b/i.test(rawBody)) cueSettings = ' line:6%'
       else if (/\{\\[^}]*\\?an[456]\b/i.test(rawBody)) cueSettings = ' line:50%'
       const body = rawBody
@@ -215,7 +294,7 @@ export function convertSubToWebVtt (rawText, offsetSec = 0) {
     const end = cue.end - shift
     if (end <= 0) continue
     const start = Math.max(0, cue.start - shift)
-    out.push(`${formatVttTime(start)} --> ${formatVttTime(end)} line:82%`, cue.body, '')
+    out.push(`${formatVttTime(start)} --> ${formatVttTime(end)} line:${bottomLinePct}%`, cue.body, '')
   }
   return out.join('\n')
 }
@@ -314,7 +393,16 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
   #activeNativeSub = null
   #fontUrls = []
   #subContentCache = new Map()
+  /** Ends what is asked for the first and for the second subtitle: another is chosen, or none, or another video. */
+  #subtitleAsks = { first: new AbortController(), second: new AbortController() }
   #subDelay = 0
+  #secondarySubDelay = 0
+  #subBgOpacity = 0
+  #subAssOverride = 'no'
+  #subFont = ''
+  #activePrimaryRaw = null
+  #cueStyleEl = null
+  #primaryCues = []
   #secondarySubEl = null
   #secondaryCues = []
   #secondarySubPos = 5
@@ -335,6 +423,10 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
       sharedTexture: false,
       hdrSupported: false
     }
+  }
+
+  get isTranscodeStream () {
+    return this._isTranscodeStream
   }
 
   get _isTranscodeStream () {
@@ -368,6 +460,16 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
     if (canvas && canvas.style) {
       if (typeof canvas.style.setProperty === 'function') canvas.style.setProperty('--shiro-sub-offset', `${posOffsetPct}%`)
       else canvas.style.transform = posOffsetPct !== 0 ? `translateY(${posOffsetPct}%)` : ''
+    }
+    if (this.#stageEl && typeof document !== 'undefined') {
+      if (!this.#cueStyleEl) {
+        this.#cueStyleEl = document.createElement('style')
+        this.#cueStyleEl.className = 'shiro-html5-cue-style'
+        this.#stageEl.appendChild(this.#cueStyleEl)
+      }
+      const scalePct = Math.round(Math.max(50, Math.min(250, (Number(this._subScale) || 1) * 100)))
+      const bg = this.#subBgOpacity > 0 ? `rgba(0, 0, 0, ${this.#subBgOpacity.toFixed(2)})` : 'transparent'
+      this.#cueStyleEl.textContent = `.shiro-html5-video::cue { font-size: ${scalePct}%; background-color: ${bg}; }`
     }
   }
 
@@ -407,13 +509,22 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
       const vDur = Number(video.duration)
       const resolvedDur = (this._isTranscodeStream && this.#probedDuration > 0)
         ? this.#probedDuration
-        : ((Number.isFinite(vDur) && vDur > 0 && vDur !== Infinity) ? vDur : this.#probedDuration)
+        : (this._isTranscodeStream && this.#transcodeStartSec > 0
+            ? 0
+            : ((Number.isFinite(vDur) && vDur > 0 && vDur !== Infinity) ? vDur : this.#probedDuration))
       if (resolvedDur > 0) this._duration = resolvedDur
       this._videoWidth = Number(video.videoWidth) || this._videoWidth
       this._videoHeight = Number(video.videoHeight) || this._videoHeight
       this._ready = true
       this._hasFrame = true
       this._ended = false
+      const desiredRate = this._playbackRate || 1
+      if (Number(video.playbackRate) !== desiredRate) {
+        try {
+          video.defaultPlaybackRate = desiredRate
+          video.playbackRate = desiredRate
+        } catch {}
+      }
       // Re-arm JASSUB render loop & timeOffset after any fMP4 reload/seek/audio-switch.
       if (this.#jassub) {
         this.#syncJassubOffset()
@@ -559,6 +670,17 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
 
     add('ended', () => {
       if (this._destroyed || this._ended) return
+      const livePos = this.#effectiveTimeFromVideo()
+      // If a transcoded stream stops well before the episode ends (FFmpeg crash, eviction, or network drop),
+      // never snap `currentTime` to full duration or emit `ended` (which would falsely scrobble & auto-advance).
+      if (this._isTranscodeStream && this._duration > 60 && (this._duration - livePos) > 15) {
+        this._paused = true
+        this._setTimeBase(livePos)
+        this._emit('timeupdate', { currentTime: this.currentTime })
+        this._emit('pause')
+        this._emit('error', { message: 'Transcoded stream ended before the episode finished', code: 'network', fatal: true })
+        return
+      }
       this._ended = true
       this._paused = true
       if (this._duration > 0) this._setTimeBase(this._duration)
@@ -603,11 +725,8 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
   }
 
   async #destroySubtitles () {
-    if (this.#jassub) {
-      const inst = this.#jassub
-      this.#jassub = null
-      try { await inst.destroy() } catch {}
-    }
+    const inst = this.#jassub
+    this.#jassub = null
     if (this.#trackEl) {
       try { this.#trackEl.remove() } catch {}
       this.#trackEl = null
@@ -616,12 +735,16 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
       try { URL.revokeObjectURL(this.#trackBlobUrl) } catch {}
       this.#trackBlobUrl = ''
     }
+    this.#activePrimaryRaw = null
+    this.#primaryCues = []
     this.#secondaryCues = []
     this._secondarySubId = 'no'
     this.#lastSecondaryText = ''
     if (this.#secondarySubEl) {
       try { this.#secondarySubEl.textContent = ''; this.#secondarySubEl.style.display = 'none' } catch {}
     }
+    // Last: what is loaded while this waits is not cleared with it.
+    try { await inst?.destroy() } catch {}
   }
 
   #teardownRemoteHlsSession () {
@@ -657,7 +780,7 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
     return null
   }
 
-  async #attachSourceToVideo (url, { useHls = false, fallbackUrl = '', gen = this.#loadGen, autoplay = false } = {}) {
+  async #attachSourceToVideo (url, { useHls = false, fallbackUrl = '', gen = this.#loadGen } = {}) {
     if (!this.#videoEl || gen !== this.#loadGen || this._destroyed) return
     this.#destroyHls()
     const video = this.#videoEl
@@ -706,7 +829,7 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
           hls.on?.(MANIFEST_PARSED, () => {
             if (gen !== this.#loadGen || this._destroyed) return
             this.#hlsSessionRetried = false
-            if (autoplay || !this._paused) {
+            if (!this._paused) { // as it is now: paused or left while the PC was starting, it stays so
               try { video.play().catch(() => {}) } catch {}
             }
           })
@@ -744,12 +867,12 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
                 : fallbackUrl
               this.#transcodeStartSec = resumeAt
               this.#syncJassubOffset()
-              this.#attachSourceToVideo(dynamicMp4 || fallbackUrl, { useHls: false, gen, autoplay: !this._paused || autoplay }).catch(() => {})
+              this.#attachSourceToVideo(dynamicMp4 || fallbackUrl, { useHls: false, gen }).catch(() => {})
               return
             }
             this._buffering = false
             this._emit('buffering', { buffering: false })
-            this._emit('error', { code: 'hls', message: data?.details || 'HLS playback failed' })
+            this._emit('error', { code: 'network', message: data?.details || 'HLS playback failed', fatal: true })
           })
           hls.loadSource(url)
           hls.attachMedia(video)
@@ -764,7 +887,7 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
         this.#usingHls = true
         video.src = url
         video.load()
-        if (autoplay) {
+        if (!this._paused) {
           try { await video.play() } catch {}
         }
         return
@@ -774,7 +897,7 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
     const directUrl = (useHls && fallbackUrl) ? fallbackUrl : url
     video.src = directUrl
     video.load()
-    if (autoplay) {
+    if (!this._paused) {
       try { await video.play() } catch {}
     }
   }
@@ -782,7 +905,6 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
   async #reloadRemoteStream ({ quality, format = 'hls', startSec = 0, audioTrack = 0 }) {
     if (!this.#source || !this.#videoEl) return
     const gen = this.#loadGen
-    const wasPlaying = !this._paused
     this.#activeQuality = quality
     this.#activeAudioIndex = audioTrack
     this.#transcodeStartSec = quality === 'original' ? 0 : Math.max(0, Math.floor(Number(startSec) || 0))
@@ -800,11 +922,13 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
     this._buffering = true
     this._emit('buffering', { buffering: true })
     this.#syncJassubOffset()
+    const desiredRate = this._playbackRate || 1
+    this.#videoEl.defaultPlaybackRate = desiredRate
+    this.#videoEl.playbackRate = desiredRate
     await this.#attachSourceToVideo(primaryUrl || mp4Url, {
       useHls: Boolean(wantHls && primaryUrl),
       fallbackUrl: mp4Url,
-      gen,
-      autoplay: wasPlaying
+      gen
     })
   }
 
@@ -819,7 +943,7 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
 
     if (Number.isFinite(data.duration) && data.duration > 0) {
       this.#probedDuration = data.duration
-      if (!this._duration || this._duration === Infinity) {
+      if (this._isTranscodeStream || !this._duration || !Number.isFinite(this._duration) || data.duration > this._duration) {
         this._duration = data.duration
         this._emit('durationchange', { duration: data.duration })
       }
@@ -863,23 +987,51 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
         language: s.lang || '',
         codec: s.codec || 'ass',
         external: false,
+        isExternal: false,
         selected: false,
         default: !!s.isDefault,
+        isDefault: !!s.isDefault,
         forced: !!s.isForced,
+        isForced: !!s.isForced,
         url: `${remoteInfo.baseUrl}/remote/v1/stream/${encodeURIComponent(remoteInfo.episodeId)}/embedded-sub/${Number(s.subIndex)}${tokParam}`
       }))
 
-    // Preserve any external/sidecar tracks already registered via `addExternalSubtitle`.
+    // Preserve any external/sidecar tracks already registered via `addExternalSubtitle`,
+    // remapping `#subContentCache` and `_secondarySubId` so embedded tracks never collide with old IDs.
     const existingExternal = this._tracks.sub.filter((t) => t.external)
     let nextId = embeddedSubs.length + 1
-    const reindexedExternal = existingExternal.map((t) => ({ ...t, id: nextId++ }))
+    const extIdMap = new Map()
+    const reindexedExternal = existingExternal.map((t) => {
+      const oldId = Number(t.id)
+      const newId = nextId++
+      if (Number.isFinite(oldId)) extIdMap.set(oldId, newId)
+      return { ...t, id: newId }
+    })
+    if (extIdMap.size > 0) {
+      const remappedCache = new Map()
+      for (const [oldId, newId] of extIdMap.entries()) {
+        if (this.#subContentCache.has(oldId)) {
+          remappedCache.set(newId, this.#subContentCache.get(oldId))
+        }
+      }
+      for (const oldId of extIdMap.keys()) {
+        this.#subContentCache.delete(oldId)
+      }
+      for (const [newId, text] of remappedCache.entries()) {
+        this.#subContentCache.set(newId, text)
+      }
+      const prevSec = Number(this._secondarySubId)
+      if (this._secondarySubId != null && extIdMap.has(prevSec)) {
+        this._secondarySubId = extIdMap.get(prevSec)
+      }
+    }
 
     this._tracks = {
       video: videoTracks,
       audio: audioTracks,
       sub: [...embeddedSubs, ...reindexedExternal]
     }
-    this._emit('trackschange', this._tracks)
+    this._emit('trackschange', extIdMap.size > 0 ? { ...this._tracks, subIdRemap: extIdMap } : this._tracks)
 
     if (Array.isArray(data.chapters) && data.chapters.length) {
       this._chapters = data.chapters
@@ -890,8 +1042,10 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
   async load (source) {
     if (!source || (!source.url && !source.localPath)) return this.stop()
     const gen = ++this.#loadGen
+    this.#endSubtitleAsks()
     this.#destroyHls()
     await this.#destroySubtitles()
+    if (gen !== this.#loadGen || this._destroyed) return
     this._resetMediaState()
     this.#subContentCache.clear()
     this.#fontUrls = []
@@ -906,10 +1060,19 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
     this.#remoteInfo = parseRemoteStreamUrl(source.url, source.headers)
     this.#activeQuality = this.#remoteInfo?.quality || 'original'
     this.#activeAudioIndex = this.#remoteInfo?.audioTrack || 0
-    this.#transcodeStartSec = this._isTranscodeStream ? (this.#remoteInfo?.startSec || 0) : 0
+    const requestedStart = source.explicitStartTime
+      ? Math.max(0, Math.floor(Number(source.startTime) || 0))
+      : Math.max(this.#remoteInfo?.startSec || 0, Math.floor(Number(source.startTime) || 0))
+    this.#transcodeStartSec = this._isTranscodeStream ? requestedStart : 0
     this.#pendingStartTime = Number(source.startTime) > 0 ? Number(source.startTime) : 0
 
-    const mp4OrDirectUrl = ensureHtml5StreamUrl(source.url || source.localPath, source.headers)
+    const mp4OrDirectUrl = ensureHtml5StreamUrl(
+      source.url || source.localPath,
+      source.headers,
+      this._isTranscodeStream
+        ? { quality: this.#activeQuality, format: 'mp4', startSec: this.#transcodeStartSec, audioTrack: this.#activeAudioIndex }
+        : {}
+    )
     const wantHls = Boolean(this._isTranscodeStream && this.#remoteInfo)
     const primaryUrl = wantHls
       ? ensureHtml5HlsUrl(source.url, source.headers, {
@@ -926,20 +1089,24 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
     }
 
     if (this.#videoEl) {
-      this.#videoEl.playbackRate = this._playbackRate || 1
+      const desiredRate = this._playbackRate || 1
+      this.#videoEl.defaultPlaybackRate = desiredRate
+      this.#videoEl.playbackRate = desiredRate
       this.#videoEl.volume = Math.max(0, Math.min(1, (this._volume || 100) / 100))
       this.#videoEl.muted = !!this._muted
       await this.#attachSourceToVideo(primaryUrl || mp4OrDirectUrl, {
         useHls: Boolean(wantHls && primaryUrl),
         fallbackUrl: mp4OrDirectUrl,
-        gen,
-        autoplay: false
+        gen
       })
     }
   }
 
   async stop () {
-    this.#loadGen++
+    const gen = ++this.#loadGen
+    this.#endSubtitleAsks()
+    // Tear down any active remote HLS session BEFORE clearing `#remoteInfo` so the PC stops FFmpeg immediately.
+    this.#destroyHls()
     this.#source = null
     this.#remoteInfo = null
     this.#fontUrls = []
@@ -950,8 +1117,8 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
     this.#hlsDisabledForSource = false
     this.#hlsSessionRetried = false
     this.#activeNativeSub = null
-    this.#destroyHls()
     await this.#destroySubtitles()
+    if (gen !== this.#loadGen) return
     if (this.#videoEl) {
       try {
         this.#videoEl.pause()
@@ -968,14 +1135,24 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
       this._ended = false
       await this.seek(0, 'exact')
     }
+    // Noted at once: what the video says of it is lost when its source is changed meanwhile.
+    this._setTimeBase(this.currentTime)
+    this._paused = false
     await this.#videoEl.play().catch((err) => {
-      if (err?.name !== 'AbortError') throw err
+      if (err?.name === 'AbortError') return
+      if (err?.name === 'NotAllowedError') this._paused = true
+      throw err
     })
   }
 
   async pause () {
     if (!this.#videoEl) return
+    // A video whose source is being changed stands still already and says nothing of a pause.
+    const isSilent = this.#videoEl.paused === true && !this._paused
+    this._setTimeBase(this.currentTime)
+    this._paused = true
     this.#videoEl.pause()
+    if (isSilent) this._emit('pause')
   }
 
   async seek (seconds) {
@@ -1016,7 +1193,10 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
   async setRate (rate) {
     const val = Math.max(0.25, Math.min(4, Number(rate) || 1))
     this._playbackRate = val
-    if (this.#videoEl) this.#videoEl.playbackRate = val
+    if (this.#videoEl) {
+      this.#videoEl.defaultPlaybackRate = val
+      this.#videoEl.playbackRate = val
+    }
     this._emit('ratechange', { rate: val })
   }
 
@@ -1061,20 +1241,49 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
     }
   }
 
-  async #fetchSubtitleText (track) {
-    if (track.content != null) return String(track.content)
-    if (this.#subContentCache.has(track.id)) return this.#subContentCache.get(track.id)
-    if (!track.url || !this.#fetchFn) return null
-    const fetchOpts = track.headers && typeof track.headers === 'object' ? { headers: track.headers } : undefined
-    const res = await this.#fetchFn(track.url, fetchOpts).catch(() => null)
-    if (!res || !res.ok) return null
-    const text = typeof res.arrayBuffer === 'function' ? decodeSubtitleBytes(await res.arrayBuffer()) : await res.text()
-    this.#subContentCache.set(track.id, text)
+  /** What was asked before is wanted no more: its notice goes, and the PC hears that nobody waits. @param {'first' | 'second'} place */
+  #newSubtitleAsk (place) {
+    this.#subtitleAsks[place].abort()
+    this.#subtitleAsks[place] = new AbortController()
+    toast.dismiss(`${SUBTITLE_TOAST}-${place}`)
+  }
+
+  #endSubtitleAsks () {
+    this.#newSubtitleAsk('first')
+    this.#newSubtitleAsk('second')
+  }
+
+  /** The text of a chosen subtitle. The viewer is told when it takes long, and when it cannot be shown. */
+  async #chosenSubtitleText (track, place, isWanted) {
+    const id = `${SUBTITLE_TOAST}-${place}`
+    const slow = setTimeout(() => {
+      if (isWanted()) toast.info('Getting the subtitles ready', { id, description: 'With a large video this can take a minute or two.', duration: Infinity })
+    }, SUBTITLE_SLOW_MS)
+    const text = await this.#fetchSubtitleText(track, this.#subtitleAsks[place].signal).catch(() => null)
+    clearTimeout(slow)
+    if (!isWanted()) return null
+    if (text?.trim()) toast.dismiss(id)
+    else toast.error('These subtitles cannot be shown', { id, description: 'They could not be loaded. Choose them again to try once more, or choose others.', duration: 10_000 })
     return text
   }
 
-  async #renderSubtitleWithJassub (assContent) {
-    if (!this.#videoEl) return false
+  async #fetchSubtitleText (track, signal, loadGen = this.#loadGen) {
+    if (track.content != null) return String(track.content)
+    if (this.#subContentCache.has(track.id)) return this.#subContentCache.get(track.id)
+    if (!track.url || !this.#fetchFn) return null
+    const fetchOpts = { signal, ...(track.headers && typeof track.headers === 'object' ? { headers: track.headers } : {}) }
+    const res = await this.#fetchFn(track.url, fetchOpts).catch(() => null)
+    if (!res || !res.ok) return null
+    const text = typeof res.arrayBuffer === 'function' ? decodeSubtitleBytes(await res.arrayBuffer()) : await res.text()
+    if (loadGen === this.#loadGen && !this._destroyed) {
+      const currentTrack = this._tracks.sub.find((t) => t.url && t.url === track.url)
+      this.#subContentCache.set(currentTrack ? currentTrack.id : track.id, text)
+    }
+    return text
+  }
+
+  async #renderSubtitleWithJassub (assContent, expectedLoadGen = this.#loadGen, expectedSelectGen = this.#subSelectGen) {
+    if (!this.#videoEl || this._destroyed) return false
     const chromeMatch = typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string'
       ? /Chrome\/(\d+)/i.exec(navigator.userAgent)
       : null
@@ -1089,12 +1298,19 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
 
     if (this.#jassub) {
       try {
-        await this.#jassub.ready
-        await this.#jassub.renderer.setTrack(assContent)
+        const existing = this.#jassub
+        await existing.ready
+        if (this._destroyed || expectedLoadGen !== this.#loadGen || expectedSelectGen !== this.#subSelectGen || this.#jassub !== existing) {
+          return false
+        }
+        await existing.renderer.setTrack(assContent)
+        if (this._destroyed || expectedLoadGen !== this.#loadGen || expectedSelectGen !== this.#subSelectGen) return false
         this.#syncJassubOffset()
         return true
       } catch {
-        await this.#destroySubtitles()
+        if (expectedLoadGen === this.#loadGen && expectedSelectGen === this.#subSelectGen) {
+          await this.#destroySubtitles()
+        }
       }
     }
 
@@ -1132,6 +1348,13 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
         inst.ready,
         new Promise((_, reject) => setTimeout(() => reject(new Error('JASSUB ready timeout')), 8000))
       ])
+      if (this._destroyed || expectedLoadGen !== this.#loadGen || expectedSelectGen !== this.#subSelectGen) {
+        try { await inst?.destroy?.() } catch {}
+        return false
+      }
+      if (this.#jassub && this.#jassub !== inst) {
+        try { await this.#jassub.destroy?.() } catch {}
+      }
       this.#jassub = inst
       this.#activeNativeSub = null
       this.#syncJassubOffset()
@@ -1154,7 +1377,7 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
       try { URL.revokeObjectURL(this.#trackBlobUrl) } catch {}
       this.#trackBlobUrl = ''
     }
-    const vtt = convertSubToWebVtt(rawText, this.#currentSubtitleOffset())
+    const vtt = convertSubToWebVtt(rawText, this.#currentSubtitleOffset(), { pos: this._subPos })
     const blob = new Blob([vtt], { type: 'text/vtt;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const track = document.createElement('track')
@@ -1168,7 +1391,12 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
     if (track.track) track.track.mode = 'showing'
   }
 
+  #subSelectGen = 0
+
   async selectSubtitleTrack (idOrNo) {
+    const loadGen = this.#loadGen
+    const selectGen = ++this.#subSelectGen
+    this.#newSubtitleAsk('first')
     const off = idOrNo === 'no' || idOrNo === -1 || idOrNo == null
     if (off) {
       this._tracks = {
@@ -1176,13 +1404,27 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
         sub: this._tracks.sub.map((t) => ({ ...t, selected: false }))
       }
       this._emit('trackschange', this._tracks)
+      this.#activeNativeSub = null
+      this.#activePrimaryRaw = null
+      this.#primaryCues = []
       if (this.#jassub) {
         try {
           await this.#jassub.ready
+          if (loadGen !== this.#loadGen || selectGen !== this.#subSelectGen || this._destroyed) return
           await this.#jassub.renderer.freeTrack()
         } catch {}
       }
-      if (this.#trackEl?.track) this.#trackEl.track.mode = 'disabled'
+      if (this.#trackEl) {
+        try {
+          if (this.#trackEl.track) this.#trackEl.track.mode = 'disabled'
+          this.#trackEl.remove()
+        } catch {}
+        this.#trackEl = null
+      }
+      if (this.#trackBlobUrl) {
+        try { URL.revokeObjectURL(this.#trackBlobUrl) } catch {}
+        this.#trackBlobUrl = ''
+      }
       return
     }
 
@@ -1195,13 +1437,22 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
     }
     this._emit('trackschange', this._tracks)
 
-    const rawText = await this.#fetchSubtitleText(track)
-    if (!rawText) return
-    const assText = convertPlainSubToAss(rawText, { scale: this._subScale })
-    const ok = await this.#renderSubtitleWithJassub(assText)
+    const rawText = await this.#chosenSubtitleText(track, 'first', () => loadGen === this.#loadGen && selectGen === this.#subSelectGen && !this._destroyed)
+    if (!rawText || loadGen !== this.#loadGen || selectGen !== this.#subSelectGen || this._destroyed) return
+    this.#activePrimaryRaw = { rawText, title: track.title || 'Subtitles' }
+    this.#primaryCues = parseSubtitleCues(rawText)
+    const assText = convertPlainSubToAss(rawText, {
+      font: this.#subFont || undefined,
+      scale: this._subScale,
+      bgOpacity: this.#subBgOpacity,
+      assOverride: this.#subAssOverride
+    })
+    const ok = await this.#renderSubtitleWithJassub(assText, loadGen, selectGen)
+    if (loadGen !== this.#loadGen || selectGen !== this.#subSelectGen || this._destroyed) return
     if (!ok) {
       this.#renderSubtitleWithNativeTrack(rawText, track.title || 'Subtitles')
     }
+    this.#applyPrimarySubtitleStyle()
   }
 
   async addExternalSubtitle (source, select = true) {
@@ -1215,8 +1466,12 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
       language: source.lang || '',
       codec: /\.ass$/i.test(String(source.name || '')) ? 'ass' : 'srt',
       external: true,
+      isExternal: true,
       selected: false,
       default: false,
+      isDefault: false,
+      forced: false,
+      isForced: false,
       url: source.url || '',
       headers: source.headers || null,
       content: source.content != null ? String(source.content) : null
@@ -1275,7 +1530,7 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
       }
       return
     }
-    const t = (Number(timeSec) || 0) - this.#subDelay
+    const t = (Number(timeSec) || 0) - this.#secondarySubDelay
     const lines = []
     for (const cue of this.#secondaryCues) {
       if (cue.start > t) break
@@ -1288,7 +1543,12 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
     this.#secondarySubEl.style.display = next ? 'block' : 'none'
   }
 
+  #secondarySubSelectGen = 0
+
   async selectSecondarySubtitleTrack (idOrNo) {
+    const loadGen = this.#loadGen
+    const secGen = ++this.#secondarySubSelectGen
+    this.#newSubtitleAsk('second')
     const off = idOrNo === 'no' || idOrNo === -1 || idOrNo == null
     if (off) {
       this._secondarySubId = 'no'
@@ -1300,7 +1560,8 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
     const track = this._tracks.sub.find((t) => Number(t.id) === numId)
     if (!track) return
     this._secondarySubId = numId
-    const rawText = await this.#fetchSubtitleText(track)
+    const rawText = await this.#chosenSubtitleText(track, 'second', () => loadGen === this.#loadGen && secGen === this.#secondarySubSelectGen && !this._destroyed)
+    if (loadGen !== this.#loadGen || secGen !== this.#secondarySubSelectGen || this._destroyed) return
     if (!rawText) {
       this.#secondaryCues = []
       this.#updateSecondaryOverlay(this.currentTime)
@@ -1323,8 +1584,18 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
   }
 
   async getSubtitleText () {
+    let primary = ''
+    if (this.#primaryCues.length && this.activeSubId !== 'no') {
+      const t = (Number(this.currentTime) || 0) - this.#subDelay
+      const lines = []
+      for (const cue of this.#primaryCues) {
+        if (cue.start > t) break
+        if (cue.end >= t) lines.push(cue.text)
+      }
+      primary = lines.join('\n')
+    }
     return {
-      primary: '',
+      primary,
       secondary: this.#lastSecondaryText || ''
     }
   }
@@ -1332,17 +1603,67 @@ export class Html5PlayerAdapter extends BasePlayerEngine {
   async setSubtitleDelay (seconds) {
     this.#subDelay = Number(seconds) || 0
     this.#syncJassubOffset()
+  }
+
+  async setSecondarySubtitleDelay (seconds) {
+    this.#secondarySubDelay = Number(seconds) || 0
     this.#updateSecondaryOverlay(this.currentTime)
   }
 
   async setSubtitleStyle (opts = {}) {
+    let needsTrackRefresh = false
+    let needsNativePosRefresh = false
     if (opts.scale !== undefined && Number.isFinite(Number(opts.scale))) {
-      this._subScale = Math.max(0.2, Math.min(3, Number(opts.scale)))
+      const nextScale = Math.max(0.2, Math.min(3, Number(opts.scale)))
+      if (Math.abs(nextScale - this._subScale) >= 0.001) {
+        this._subScale = nextScale
+        needsTrackRefresh = true
+      }
     }
     if (opts.pos !== undefined && Number.isFinite(Number(opts.pos))) {
-      this._subPos = Math.max(0, Math.min(150, Math.round(Number(opts.pos))))
+      const nextPos = Math.max(0, Math.min(150, Math.round(Number(opts.pos))))
+      if (nextPos !== this._subPos) {
+        this._subPos = nextPos
+        needsNativePosRefresh = true
+      }
+    }
+    if (opts.bgOpacity !== undefined && Number.isFinite(Number(opts.bgOpacity))) {
+      const nextBg = Math.max(0, Math.min(1, Number(opts.bgOpacity)))
+      if (Math.abs(nextBg - this.#subBgOpacity) >= 0.001) {
+        this.#subBgOpacity = nextBg
+        needsTrackRefresh = true
+      }
+    }
+    if (typeof opts.assOverride === 'string') {
+      const nextOverride = opts.assOverride.trim().toLowerCase() || 'no'
+      if (nextOverride !== this.#subAssOverride) {
+        this.#subAssOverride = nextOverride
+        needsTrackRefresh = true
+      }
+    }
+    if (typeof opts.font === 'string' && opts.font.trim() !== this.#subFont) {
+      this.#subFont = opts.font.trim()
+      needsTrackRefresh = true
     }
     this.#applyPrimarySubtitleStyle()
+    if (this.#activePrimaryRaw && this.activeSubId !== 'no') {
+      if (needsTrackRefresh) {
+        const loadGen = this.#loadGen
+        const selectGen = this.#subSelectGen
+        const { rawText, title } = this.#activePrimaryRaw
+        const assText = convertPlainSubToAss(rawText, {
+          font: this.#subFont || undefined,
+          scale: this._subScale,
+          bgOpacity: this.#subBgOpacity,
+          assOverride: this.#subAssOverride
+        })
+        const ok = await this.#renderSubtitleWithJassub(assText, loadGen, selectGen)
+        if (loadGen !== this.#loadGen || selectGen !== this.#subSelectGen || this._destroyed) return
+        if (!ok) this.#renderSubtitleWithNativeTrack(rawText, title)
+      } else if (needsNativePosRefresh && this.#activeNativeSub && this.#trackEl) {
+        this.#renderSubtitleWithNativeTrack(this.#activeNativeSub.rawText, this.#activeNativeSub.title)
+      }
+    }
   }
 
   async setVideoFit (fit) {

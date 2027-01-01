@@ -20,6 +20,9 @@
 
   export let mediaList
   export let leadMediaId = null
+  /** For the banner around it: the focus or the moving mouse is on it. */
+  export let held = false
+  $: held = heldByFocus || heldByMouse
 
   onMount(() => {
     if (SUPPORTS.isTV && !modal.length && (!document.activeElement || document.activeElement === document.body)) {
@@ -68,6 +71,24 @@
   /** @type {Map<string, ReturnType<typeof setTimeout>>} */
   const preloadTimers = new Map()
   const LOGO_LOAD_TIMEOUT_MS = 8000
+  // A logo that did not load is tried again when the connection is back, and when its show comes round again after this long.
+  const LOGO_RETRY_MS = 5 * 60_000
+  /** @type {Map<string, number>} */
+  const logoFailedAt = new Map()
+  function logoFailed (url) {
+    logoFailedAt.set(url, Date.now())
+    failedLogos = new Set([...failedLogos, url])
+  }
+  function retryLogos (urls, afterMs = 0) {
+    const due = urls.filter((url) => failedLogos.has(url) && Date.now() - (logoFailedAt.get(url) || 0) >= afterMs)
+    if (due.length) failedLogos = new Set([...failedLogos].filter((url) => !due.includes(url)))
+  }
+  let wasOffline = /offline/i.test(networkStatus.value)
+  onDestroy(networkStatus.subscribe((value) => {
+    const offline = /offline/i.test(value)
+    if (wasOffline && !offline) retryLogos([...failedLogos])
+    wasOffline = offline
+  }))
   let destroyed = false
   let timerNonce = 0
 
@@ -82,7 +103,7 @@
   function preloadLogo (url, useCors = true) {
     if (!url || readyLogos.has(url) || failedLogos.has(url) || preloadingLogos.has(url)) return
     if (typeof Image === 'undefined') {
-      failedLogos = new Set([...failedLogos, url])
+      logoFailed(url)
       return
     }
     const img = new Image()
@@ -96,7 +117,7 @@
       if (destroyed) return
       const fitRem = computeLogoHeightRem(img.naturalWidth, img.naturalHeight)
       if (!fitRem) {
-        failedLogos = new Set([...failedLogos, url])
+        logoFailed(url)
         return
       }
       const preparedSrc = useCors ? prepareReadableLogo(img, url) : url
@@ -126,7 +147,7 @@
         preloadLogo(url, false)
         return
       }
-      failedLogos = new Set([...failedLogos, url])
+      logoFailed(url)
     }
     preloadTimers.set(url, setTimeout(() => {
       if (preloadingLogos.get(url) !== img) return
@@ -136,7 +157,7 @@
       img.onerror = null
       img.src = ''
       if (destroyed) return
-      failedLogos = new Set([...failedLogos, url])
+      logoFailed(url)
     }, LOGO_LOAD_TIMEOUT_MS))
     img.src = url
   }
@@ -194,6 +215,7 @@
   $: currentId = currentStatic?.id ?? null
   $: currentArt = currentId ? artworkById[currentId] : null
   $: artworkSettled = Boolean(currentId && artworkSettledById[currentId] === expectedArtKey)
+  $: if (currentArt) retryLogos([currentArt.logo, currentArt.altLogo].filter(Boolean), LOGO_RETRY_MS)
   $: primaryLogoUrl = showLogos && currentArt?.logo && !failedLogos.has(currentArt.logo) ? currentArt.logo : null
   $: altLogoUrl = showLogos && currentArt?.altLogo && !failedLogos.has(currentArt.altLogo) ? currentArt.altLogo : null
   $: if (primaryLogoUrl) preloadLogo(primaryLogoUrl)
@@ -226,35 +248,14 @@
   $: logoHeightRem = (logoUrl && logoHeightRemByUrl[logoUrl]) || 16.4
   $: heroImages = buildHeroBackdropImages(currentStatic, currentArt)
 
-  $: statusLabel = currentStatic?.status ? ({
-    RELEASING: 'Releasing',
-    FINISHED: 'Finished',
-    NOT_YET_RELEASED: 'Upcoming',
-    HIATUS: 'Hiatus',
-    CANCELLED: 'Cancelled'
-  }[currentStatic.status] || null) : null
-  $: isReleasing = currentStatic?.status === 'RELEASING'
   $: scoreNumber = currentStatic?.averageScore && (!hasSpoiler || !['strict', 'hermit'].includes($settings.spoilers)) ? Helper.formatScore(currentStatic.averageScore) : null
-  $: formatSub = (() => {
-    if (!currentStatic) return null
-    if (currentStatic.episodes && currentStatic.episodes !== 1) {
-      return `${currentStatic.episodes} Episodes`
-    }
-    if ((currentStatic.episodes === 1 || currentStatic.format === 'MOVIE') && currentStatic.duration && (!hasSpoiler || !['hermit'].includes($settings.spoilers))) {
-      return `${currentStatic.duration} Minutes`
-    }
-    if (!currentStatic.episodes && currentStatic.format !== 'MOVIE') {
-      return '? Episodes'
-    }
-    return null
-  })()
   $: studioName = currentStatic?.studios?.nodes?.[0]?.name
     || currentStatic?.studios?.edges?.find((e) => e?.isMain)?.node?.name
     || currentStatic?.studios?.edges?.[0]?.node?.name
     || null
   $: cleanDescription = currentStatic?.description?.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim() || ''
-  $: heroGenres = (currentStatic?.genres || []).slice(0, 4)
-  $: activeIndex = Math.max(0, mediaList.findIndex((m) => m?.id === currentStatic?.id))
+  // -1 when the list was replaced under the show on stage: it stays to the end of its time, and the first of the new list is next.
+  $: activeIndex = mediaList.findIndex((m) => m?.id === currentStatic?.id)
   $: actionLabel = (current?.mediaListEntry?.progress || (leadMediaId && Number(current?.id) === Number(leadMediaId)))
     ? (current?.mediaListEntry?.status === 'COMPLETED' ? 'Rewatch Now' : 'Continue Now')
     : 'Watch Now'
@@ -297,8 +298,7 @@
   }
 
   function onLogoError (url) {
-    if (!url) return
-    failedLogos = new Set([...failedLogos, url])
+    if (url) logoFailed(url)
   }
 
   const SLIDE_MS = 15000
@@ -346,7 +346,7 @@
     }
   }
 
-  function schedule (index, delay = SLIDE_MS) {
+  function schedule (delay = SLIDE_MS) {
     clearTimeout(timeout)
     timeout = null
     if (destroyed || isHeld()) return null
@@ -357,11 +357,12 @@
       timeout = null
       if (destroyed || isHeld()) return
       hasAutoAdvanced = true
-      current = mediaCache.value[mediaList[index % mediaList.length]?.id] || mediaList[index % mediaList.length]
+      const next = mediaList[(currentIndex() + 1) % mediaList.length] // the list may be another one by now
+      current = mediaCache.value[next?.id] || next
       currentStatic = current
       timerNonce += 1
       remainingMs = SLIDE_MS
-      schedule(index + 1, SLIDE_MS)
+      schedule()
     }, ms)
     return timeout
   }
@@ -378,7 +379,7 @@
 
   function resumeCountdown () {
     if (destroyed || isHeld() || timeout != null) return
-    schedule(currentIndex() + 1, remainingMs)
+    schedule(remainingMs)
   }
 
   function resetTimer () {
@@ -387,7 +388,7 @@
     timerStartedAt = 0
     remainingMs = SLIDE_MS
     timerNonce += 1
-    if (!isHeld()) schedule(currentIndex() + 1, SLIDE_MS)
+    if (!isHeld()) schedule()
   }
 
   /** @param {PointerEvent} e */
@@ -420,7 +421,7 @@
     releaseMouseHold()
   }
 
-  schedule(currentIndex() + 1, SLIDE_MS)
+  schedule()
 
   /** Keyboard or remote focus only: a mouse press or a tap focuses a button too, and must not stop the banner (review of 3 Dec).
    * @param {FocusEvent} e */
@@ -583,7 +584,7 @@
     <img src='./icon_filled.png' class='position-absolute z-1 m-10 p-0 {SUPPORTS.isAndroid || COMMON.getPlatformInfo().platform === `darwin` ? `right-0 mr-20 d-md-none ${!SUPPORTS.isAndroid ? `d-sm-h-block` : ``}` : `left-0 ml-20 d-md-none d-sm-h-block`}' style='width: 4rem; height: 4rem' alt='ico' />
   {/if}
 
-  <!-- Left side: calm var(--dark-color) editorial stage with logo, facts plate, genre-prefixed synopsis, and 2 plain buttons -->
+  <!-- Left side: calm var(--dark-color) editorial stage with logo, score plate, synopsis, and 2 plain buttons -->
   <div class='hero-stagecol cursor-default'>
     {#key currentStatic?.id}
       <div class='hero-stage-anim'>
@@ -643,7 +644,7 @@
         </h1>
       {/if}
 
-      {#if scoreNumber || heroGenres.length || currentStatic?.isAdult || $settings.cardAudio}
+      {#if scoreNumber || currentStatic?.isAdult || $settings.cardAudio}
         <div class='hero-meta'>
           <div class='hero-facts'>
             {#if scoreNumber}
@@ -651,14 +652,11 @@
                 <Star size='1.3rem' fill='currentColor' strokeWidth='0' />{scoreNumber}
               </span>
             {/if}
-            {#if currentStatic?.isAdult || heroGenres.length || $settings.cardAudio}
+            {#if currentStatic?.isAdult || $settings.cardAudio}
               <span class='hero-facts-rest'>
                 {#if currentStatic?.isAdult}
                   <span class='fact'><b class='fact-tag'>18+</b></span>
                 {/if}
-                {#each heroGenres as genre (genre)}
-                  <span class='fact'>{genre}</span>
-                {/each}
                 {#if $settings.cardAudio}
                   <span class='fact'><AudioLabel bind:media={currentStatic} banner={true} /></span>
                 {/if}
@@ -669,7 +667,7 @@
       {/if}
 
       {#if cleanDescription}
-        <p class='hero-desc' class:text-spoiler={hasSpoiler && ['strict', 'hermit'].includes($settings.spoilers)}>
+        <p class='hero-desc' class:text-spoiler={hasSpoiler && ['moderate', 'strict', 'hermit'].includes($settings.spoilers)}>
           {cleanDescription}
         </p>
       {/if}
@@ -1047,7 +1045,7 @@
     flex-shrink: 0;
     margin: 0 0 2.2rem;
     font-size: clamp(3rem, 3.2vw, 4.6rem);
-    font-weight: 700;
+    font-weight: 800;
     line-height: 1.06;
     max-width: 100%;
     overflow: hidden;
@@ -1056,7 +1054,7 @@
     -webkit-box-orient: vertical;
   }
 
-  /* Byline metadata: single-baseline fact row + quiet uppercase kicker (genres) */
+  /* Byline metadata: single-baseline score/badges row */
   .hero-meta {
     flex-shrink: 0;
     width: 100%;
@@ -1066,8 +1064,7 @@
   /* Every item carries its separator in its own left padding; the row is pulled
      left by that padding and clipped, so the first item of each wrapped line
      never shows a separator. */
-  .hero-facts,
-  .hero-kicker {
+  .hero-facts {
     --sep: 2.2rem;
     display: flex;
     flex-wrap: wrap;
@@ -1124,29 +1121,6 @@
     background: hsla(var(--white-color-hsl), 0.12);
     color: hsla(var(--white-color-hsl), 0.9);
   }
-  .fact-live {
-    position: relative;
-    padding-left: 1.3rem;
-  }
-  .fact-live::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 50%;
-    width: 0.7rem;
-    height: 0.7rem;
-    margin-top: -0.35rem;
-    border-radius: 50%;
-    background: var(--completed-color);
-  }
-  .hero-kicker {
-    font-size: 1.15rem;
-    line-height: 1.8rem;
-    font-weight: 600;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: hsla(var(--white-color-hsl), 0.5);
-  }
 
   /* Synopsis */
   .hero-desc {
@@ -1158,7 +1132,8 @@
     font-weight: 500;
     color: hsla(var(--white-color-hsl), 0.68);
     display: -webkit-box;
-    -webkit-line-clamp: 4;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
@@ -1322,12 +1297,6 @@
       max-height: 4.4rem;
       overflow: hidden;
     }
-    .hero-kicker {
-      --sep: 1.8rem;
-      font-size: 1.05rem;
-      max-height: 1.8rem;
-      overflow: hidden;
-    }
     .hero-desc {
       margin-bottom: 1.4rem;
       font-size: 1.35rem;
@@ -1396,23 +1365,10 @@
     .hero-mobile-dashes {
       margin-bottom: calc(var(--button-height, 4.2rem) - 3.3rem);
     }
-    /* On a phone the genre line may take a second line, breaking only between genres: each genre carries its "/" in its own
-       left padding, and the first genre of each line has it clipped off like the facts row above (review of 4 Dec). */
-    .hero-kicker {
-      max-height: 4rem;
-    }
-    .hero-genre {
-      position: relative;
-      padding-left: var(--sep);
-    }
   }
 
-  /* The genre line and the side show names read on a phone and from the sofa: they were 9-10 pixels (review of 4 Dec). */
+  /* The side show names read on a phone and from the sofa: they were 9-10 pixels (review of 4 Dec). */
   @media (pointer: coarse) {
-    .hero-kicker {
-      font-size: 1.3rem;
-      line-height: 2rem;
-    }
     /* The side show names on a touch tablet or a sideways phone: 1.2rem was 10 pixels (review of 4 Dec). */
     .hero-spine-name {
       font-size: 1.3rem;
@@ -1422,18 +1378,10 @@
       --spine-w: 5.6rem;
     }
   }
-  :global(:root.tv) .hero-kicker {
-    font-size: 1.35rem;
-    line-height: 2rem;
-  }
   :global(:root.tv) .hero-spine-name {
     font-size: 1.35rem;
   }
   @media (hover: none) and (pointer: none) {
-    .hero-kicker {
-      font-size: 1.35rem;
-      line-height: 2rem;
-    }
     .hero-spine-name {
       font-size: 1.35rem;
     }
@@ -1873,8 +1821,7 @@
       transparent 13.2rem
     );
   }
-  :global(:root.tv) .hero-facts,
-  :global(:root.tv) .hero-kicker {
+  :global(:root.tv) .hero-facts {
     margin-left: 0;
     clip-path: none;
   }

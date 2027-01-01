@@ -68,6 +68,9 @@ function isInside (inner, outer) {
   return a === b || a.startsWith(b.endsWith(path.sep) ? b : b + path.sep)
 }
 
+/** Whether a path from one folder to a place (`path.relative`) leads out of that folder. A name can begin with dots: "...And Yet the Town Moves". */
+export const leadsOut = (relative) => relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)
+
 const folded = (name) => name.normalize('NFC').toLowerCase()
 
 /**
@@ -104,7 +107,7 @@ export function refusedWritePlaces (filePaths, downloadFolder, { cacheName = CAC
     /** @type {'own' | 'alias' | 'missing'} */
     let state = 'own'
     const relative = path.relative(base, dir)
-    if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) {
+    if (relative && !leadsOut(relative)) {
       let at = base
       for (const part of relative.split(path.sep)) {
         const next = path.join(at, part)

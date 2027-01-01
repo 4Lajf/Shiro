@@ -6,6 +6,7 @@ import { SUPPORTS } from '@/modules/support.js'
 import { settings } from '@/modules/settings.js'
 import { cache, caches } from '@/modules/cache.js'
 import { extensionManager } from '@/modules/extensions/manager.js'
+import { askWorker } from '@/modules/extensions/workerLink.js'
 import {
   getExtensionSetupSpec,
   getExtensionIndexSettingKey,
@@ -86,6 +87,8 @@ const waitingStarts = new Map()
 const lastAutoSeedFailureAt = new Map()
 const AUTO_SEED_RETRY_BACKOFF_MS = 5 * 60_000
 let failedSeedDownloads = 0
+/** How long until settings of the index that could not be read are asked for again. */
+const UNREAD_RETRY_MS = 30_000
 
 /** What changes the index looks at it first, and there is one for all extensions: each waits for the one before it, though not for ever. */
 const TURN_MS = 60_000
@@ -139,6 +142,31 @@ function keyNow (key) {
   return Object.keys(extensions).find((one) => cameFor.get(one)?.has(key)) || ''
 }
 
+/** Whether an address is that of the index on this device, also at a port it had before: only the extension that was set up gets the new one. */
+const isOfIndex = (url, config, port = config?.port) => [port || 8787, config?.port || 8787, ...(config?.formerPorts || [])].some((one) => isOwnLocalIndexUrl(url, one))
+
+/** The account these settings are of. */
+const account = () => String(cache.cacheID || '')
+/** The extensions of this account that have the address of the index, or of the private server behind it. */
+const wiredOnes = (config) => Object.values(settings.value.extensionsNew || {}).filter((entry) => {
+  const has = entry?.settings?.[config?.indexSetting || 'indexUrl']
+  return isOfIndex(has, config) || isExplicitExternalIndexUrl(has, config?.remoteIndexUrl)
+})
+const isWired = (config) => wiredOnes(config).length > 0
+/** Noted on an extension that got the address while signed out: an account that is signed in to then may only have it from there. */
+const wiredBy = () => account() === 'default' ? { isWiredSignedOut: true } : {}
+/** Whether the index was last used by another account, or nobody knows by which one: its private server is not this one's then. */
+const isOfOther = (config) => !!account() && (config?.account || '') !== account() && (!!config?.account || !isWired(config))
+
+/** This account uses the index from here on: the private server of the one before is set aside, and its own is back. @param {any} status */
+async function takeIndex (status) {
+  if (!account() || !status?.config || status.config.account === account()) return status
+  const now = await LOCAL_INDEX.configure({ account: account(), isWired: isWired(status.config), isWiredItself: wiredOnes(status.config).some((entry) => !entry.isWiredSignedOut), downloadSeed: false })
+  if (!now || typeof now !== 'object') return status
+  localIndexStatus.set(now)
+  return now
+}
+
 /**
  * The index on this device asks one private server, that of one extension (`config.extensionKey`), and keeps its address itself: the
  * extension then only has the address of this index. That address is a key and stays that extension's own. Whether it is the one with this
@@ -148,13 +176,15 @@ function keyNow (key) {
  */
 function ownsPrivateServer (key, config) {
   const extensions = settings.value.extensionsNew || {}
+  if (isOfOther(config)) return false
   if (!config?.extensionKey || config.extensionKey === key) return true
-  return !extensions[config.extensionKey] && isSameUpdated(key, config.extensionKey) && isOwnLocalIndexUrl(extensions[key]?.settings?.[config.indexSetting || 'indexUrl'], config.port || 8787)
+  return !extensions[config.extensionKey] && isSameUpdated(key, config.extensionKey) && isOfIndex(extensions[key]?.settings?.[config.indexSetting || 'indexUrl'], config)
 }
 
 /** The key of that extension now, or none once it is gone. */
 function ownerOf (config) {
   const extensions = settings.value.extensionsNew || {}
+  if (isOfOther(config)) return ''
   if (!config?.extensionKey || extensions[config.extensionKey]) return config?.extensionKey || ''
   return Object.keys(extensions).find((key) => ownsPrivateServer(key, config)) || ''
 }
@@ -177,15 +207,33 @@ export function indexAddressFor (key, typed, config) {
   return isOfApp && !isExplicitExternalIndexUrl(has, own) ? own : has
 }
 
+/**
+ * The part of the setup window that the index itself keeps, as its settings have it. What the viewer changed in the window stays: whatever
+ * is not as it was filled in (`filled`).
+ * @template {{ address: string, exposeMode: string, port: number }} T
+ * @param {string} key @param {{ indexSetting: string, defaultPort: number }} spec @param {any} config
+ * @param {T} form as it is in the window now @param {T} [filled] as it was filled in
+ * @returns {T}
+ */
+export function indexFormFor (key, { defaultPort }, config, form, filled = form) {
+  const pick = (name, kept) => form[name] === filled[name] ? kept : form[name]
+  return {
+    ...form,
+    address: pick('address', indexAddressFor(key, form.address, config)),
+    exposeMode: pick('exposeMode', config?.exposeMode || 'local'),
+    port: pick('port', normalizeLocalIndexPort(config?.port, defaultPort))
+  }
+}
+
 /** With a private server behind it the index is there for that extension alone: no other one asks it any more. @param {any} status */
 async function leaveIndexToOwner (status) {
-  const { remoteIndexUrl, port } = status?.config || {}
+  const { remoteIndexUrl } = status?.config || {}
   if (!remoteIndexUrl) return
   const owner = ownerOf(status.config)
   const available = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
   /** Each calls the setting what it likes. @type {Array<[string, string]>} */
   const others = Object.keys(settings.value.extensionsNew || {}).filter((key) => key !== owner).map((key) => /** @type {[string, string]} */ ([key, getExtensionIndexSettingKey(available[key]) || 'indexUrl']))
-    .filter(([key, name]) => isOwnLocalIndexUrl(settings.value.extensionsNew[key]?.settings?.[name], status.port || port))
+    .filter(([key, name]) => isOfIndex(settings.value.extensionsNew[key]?.settings?.[name], status.config, status.port))
   if (!others.length) return
   settings.update((val) => ({ ...val, extensionsNew: { ...val.extensionsNew, ...Object.fromEntries(others.map(([key, name]) => [key, { ...val.extensionsNew[key], settings: { ...val.extensionsNew[key].settings, [name]: '' } }])) } }))
   for (const [key] of others) await extensionManager.updateExtensionSettings(key)
@@ -201,11 +249,11 @@ async function startForOthers () {
 
 /** Gives an extension the address of its private server back, before the index is used for another one or stopped. @param {any} status */
 async function givePrivateServerBack (status) {
-  const { indexSetting = 'indexUrl', remoteIndexUrl: address, port } = status?.config || {}
+  const { indexSetting = 'indexUrl', remoteIndexUrl: address } = status?.config || {}
   const key = ownerOf(status?.config)
   const entry = key && settings.value.extensionsNew?.[key]
   const has = String(entry?.settings?.[indexSetting] || '').trim()
-  if (!entry || (has && !isOwnLocalIndexUrl(has, status.port || port))) return
+  if (!entry || (has && !isOfIndex(has, status.config, status.port))) return
   if (has === (address || '')) return
   settings.update((val) => ({ ...val, extensionsNew: { ...val.extensionsNew, [key]: { ...val.extensionsNew[key], settings: { ...val.extensionsNew[key].settings, [indexSetting]: address || '' } } } }))
   await extensionManager.updateExtensionSettings(key)
@@ -215,7 +263,7 @@ async function givePrivateServerBack (status) {
 async function forgetServerOfRemoved () {
   const config = localIndexStatus.value?.config
   if (!config?.remoteIndexUrl || !config.extensionKey || ownerOf(config)) return
-  const status = await LOCAL_INDEX.configure({ enabled: false, purgeSeed: true, remoteIndexUrl: '', downloadSeed: false }).catch(() => null)
+  const status = await LOCAL_INDEX.configure({ enabled: false, purgeSeed: true, remoteIndexUrl: '', forgetKey: config.extensionKey, downloadSeed: false }).catch(() => null)
   if (status && typeof status === 'object') localIndexStatus.set(status)
 }
 
@@ -257,6 +305,8 @@ async function startIndexFor (key, extension, spec, forceSeed) {
         st = fresh
       }
     } catch {}
+    if (st?.isUnread) return st // started now, it would be with the defaults in place of what the viewer set up
+    st = await takeIndex(st)
 
     const cfg = st?.config || {}
     const safePort = normalizeLocalIndexPort(cfg.port, spec.localIndex.defaultPort || 8787)
@@ -274,14 +324,14 @@ async function startIndexFor (key, extension, spec, forceSeed) {
     const configuredExternal = isOwner ? String(cfg.remoteIndexUrl || '').trim() : ''
     const explicitExternalMatch = isExplicitExternalIndexUrl(existingIdx, configuredExternal)
     // The private server is remembered in the index's own settings: an address the paired PC gave out never speaks against it.
-    const configDrivenExternal = Boolean((!existingIdx || isOwnLocalIndexUrl(existingIdx, cfg.port || safePort) || isManagedRemoteIndexUrl(existingIdx)) && configuredExternal)
+    const configDrivenExternal = Boolean((!existingIdx || isOfIndex(existingIdx, cfg, safePort) || isManagedRemoteIndexUrl(existingIdx)) && configuredExternal)
     const effectiveExternalUrl = explicitExternalMatch
       ? existingIdx
       : (configDrivenExternal
           ? configuredExternal
           : (
               existingIdx &&
-              !isOwnLocalIndexUrl(existingIdx, cfg.port || safePort) &&
+              !isOfIndex(existingIdx, cfg, safePort) &&
               !isManagedRemoteIndexUrl(existingIdx) &&
               !(currentEntry.autoIndexUrl && existingIdx === String(currentEntry.autoIndexUrl).trim())
                 ? existingIdx
@@ -373,7 +423,7 @@ async function startIndexFor (key, extension, spec, forceSeed) {
         port: safePort,
         exposeMode,
         downloadSeed: needsSeedDownload,
-        forceSeed,
+        forceSeed: forceSeed && !st?.seedReady, // one that is there is only replaced by a newer one
         waitForSeed: false
       })
       if (nextStatus && typeof nextStatus === 'object') {
@@ -397,7 +447,7 @@ async function startIndexFor (key, extension, spec, forceSeed) {
         const liveIdx = String(latest.settings?.[idxKey] || '').trim()
         const liveShouldWire =
           !liveIdx ||
-          isOwnLocalIndexUrl(liveIdx, cfg.port || safePort) ||
+          isOfIndex(liveIdx, cfg, safePort) ||
           isManagedRemoteIndexUrl(liveIdx) ||
           (hasCustomRemoteServer && isExplicitExternalIndexUrl(liveIdx, effectiveExternalUrl))
         if (liveShouldWire && liveIdx !== targetLocalUrl) {
@@ -410,6 +460,7 @@ async function startIndexFor (key, extension, spec, forceSeed) {
                 ...latest,
                 setupDone: true,
                 autoIndexUrl: '',
+                ...wiredBy(),
                 settings: {
                   ...(latest.settings || {}),
                   [idxKey]: targetLocalUrl
@@ -448,7 +499,9 @@ export async function retryLocalIndexDownload () {
   const targetKey = ownerOf(localIndexStatus.value?.config) ||
     Object.keys(available).find((k) => extMap[k]?.enabled && getExtensionSetupSpec(available[k])?.localIndex)
   if (!targetKey || !available[targetKey]) return null
-  return ensureAutoLocalIndex(targetKey, available[targetKey], { forceSeed: true })
+  // With the index there it is the port that was asked about, unless a download of a newer one failed.
+  const { seedReady } = localIndexStatus.value || {}
+  return ensureAutoLocalIndex(targetKey, available[targetKey], { forceSeed: !seedReady || localIndexProgress.value?.phase === 'error' })
 }
 
 /**
@@ -482,8 +535,9 @@ async function handleBuildRequest (req) {
   if (!req?.jobId) return
   try {
     const key = req.extensionKey
-    const worker = (key && await extensionManager.whenExtensionReady(key)) || Object.values(extensionManager.activeWorkers.value || {})[0]
-    if (!worker || !(await worker.hasList())) {
+    const current = async () => (key && await extensionManager.whenExtensionReady(key)) || Object.values(extensionManager.activeWorkers.value || {})[0]
+    const worker = await current()
+    if (!worker || !(await askWorker(worker, (one) => one.hasList(), current))) {
       LOCAL_INDEX.sendBuildResult({ jobId: req.jobId, error: 'Extension worker unavailable' })
       return
     }
@@ -507,11 +561,11 @@ async function handleBuildRequest (req) {
         LOCAL_INDEX.sendBuildUpdate({ jobId: req.jobId, type: 'partial', payload: evt.list })
       }
     })
-    const res = await worker.queryList(query, true, {
+    const res = await askWorker(worker, (one) => one.queryList(query, true, {
       enabled: true,
       fresh: req.fresh === true,
       bypassIndex: true
-    }, onUpdate)
+    }, onUpdate), current)
     LOCAL_INDEX.sendBuildResult({ jobId: req.jobId, list: res?.list || null })
   } catch (err) {
     debug('miss build failed:', err)
@@ -657,9 +711,15 @@ export async function initLocalIndexBridge () {
       .map(([k]) => k)
   )
   let lastUsePairedRemote = shouldUsePairedRemoteIndex(settings.value)
+  /** What could not be read at this start says nothing about what is installed or on. */
+  const isUnread = () => !!(cache.isUnread?.(caches.GENERAL, 'settings') || cache.isUnread?.(caches.EXTENSIONS, 'extensionSources'))
   const isInUse = () => { const { running, seedImporting, config } = localIndexStatus.value || {}; return !!(running || seedImporting || config?.enabled || config?.remoteIndexUrl) }
-  /** Its extension was removed, and that was no update that gave it another key. */
-  const isOrphaned = () => !!localIndexStatus.value?.config?.extensionKey && isInUse() && !ownerOf(localIndexStatus.value.config)
+  /** Its extension was removed, and that was no update that gave it another key. Of another account's only its being installed tells. */
+  const isOrphaned = () => {
+    const config = localIndexStatus.value?.config
+    if (!config?.extensionKey || !isInUse() || ownerOf(config) || isUnread()) return false
+    return !isOfOther(config) || !Object.keys(cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}).some((key) => idOf(key) === idOf(config.extensionKey))
+  }
   /** Those switched off or removed since it was last looked at. */
   const left = new Set()
   let isLeaving = false
@@ -740,15 +800,24 @@ export async function initLocalIndexBridge () {
       handleBuildRequest(req)
     })
 
-    try {
-      const st = await LOCAL_INDEX.getStatus()
+    const lookAtStart = async (isAgain = false) => {
+      const st = await inTurn(async () => {
+        const now = await LOCAL_INDEX.getStatus()
+        if (now && typeof now === 'object') localIndexStatus.set(now)
+        return now
+      })
       if (st && typeof st === 'object') {
-        localIndexStatus.set(st)
         if (st.importProgress) localIndexProgress.set(st.importProgress)
-        // Its extension can be gone or off since the last time, by a backup that was loaded.
-        if (st.config?.extensionKey) left.add(st.config.extensionKey)
+        if (st.isUnread) return void setTimeout(() => lookAtStart(true).catch(() => {}), UNREAD_RETRY_MS)
+        // Its extension can be gone or off since the last time, by a backup that was loaded. In an account that did not use the index it
+        // was never switched on: that says nothing, and the index goes on for the paired devices.
+        if (st.config?.extensionKey && (st.config.account || '') === account() && !isUnread()) left.add(st.config.extensionKey)
         await stopForLeft()
+        if (isAgain) await startForOthers() // none was started until now
       }
+    }
+    try {
+      await lookAtStart()
     } catch (err) {
       debug('failed to fetch initial local index status:', err)
     }
@@ -829,14 +898,19 @@ async function setUpExtension ({
   useRemoteIndex = undefined,
   exposeMode = 'local',
   port = 8787,
+  /** What the window was filled with (`indexFormFor`), and whether from the settings themselves (`isRead`). What is still so goes by what they say now. */
+  filled = null,
   waitForSeed = false
 }) {
   let key = keyNow(keyThen)
   if (!key) return { ok: true, status: localIndexStatus.value } // removed while it waited
   const spec = getExtensionSetupSpec(extension)
-  const safePort = normalizeLocalIndexPort(port, spec?.localIndex?.defaultPort || 8787)
-  const localUrl = `http://127.0.0.1:${safePort}`
-  const prevStatus = localIndexStatus.value
+  if (action !== 'skip' && LOCAL_INDEX.supported && spec?.localIndex && (localIndexStatus.value?.isUnread || filled?.isRead === false)) {
+    const now = await LOCAL_INDEX.getStatus().catch(() => null)
+    if (now && typeof now === 'object') localIndexStatus.set(now)
+    if (!now || now.isUnread) return { ok: false, error: 'The settings of the search index could not be read. Restart Shiro and try again.', status: localIndexStatus.value }
+  }
+  const prevStatus = action === 'skip' ? localIndexStatus.value : await takeIndex(localIndexStatus.value)
   let currentEntry = settings.value.extensionsNew?.[key] || { enabled: true, settings: {} }
 
   if (action === 'skip') {
@@ -852,6 +926,16 @@ async function setUpExtension ({
     }))
     return { ok: true, status: localIndexStatus.value }
   }
+
+  if (filled && LOCAL_INDEX.supported && spec?.localIndex) {
+    const { indexSetting } = spec.localIndex
+    const form = indexFormFor(key, spec.localIndex, prevStatus?.config, { address: String(fieldValues?.[indexSetting] || '').trim(), exposeMode, port }, filled)
+    fieldValues = { ...fieldValues, [indexSetting]: form.address }
+    exposeMode = form.exposeMode
+    port = form.port
+  }
+  const safePort = normalizeLocalIndexPort(port, spec?.localIndex?.defaultPort || 8787)
+  const localUrl = `http://127.0.0.1:${safePort}`
 
   // First of all, so that a refused address changes nothing.
   const customUrl = spec?.localIndex?.indexSetting ? String(fieldValues?.[spec.localIndex.indexSetting] || '').trim() : ''
@@ -916,9 +1000,17 @@ async function setUpExtension ({
   currentEntry = settings.value.extensionsNew?.[key] || currentEntry
   const serverOk = !effectiveEnableLocal || (nextStatus?.running && !nextStatus?.error)
   const idxKey = spec?.localIndex?.indexSetting
-  const setupFieldValues = (idxKey && customUrl && LOCAL_INDEX.supported && effectiveEnableLocal && serverOk)
+  const rawSetupFields = (idxKey && customUrl && LOCAL_INDEX.supported && effectiveEnableLocal && serverOk)
     ? { ...fieldValues, [idxKey]: '' }
-    : fieldValues
+    : { ...fieldValues }
+  // R11: Usenet is PC-only, off by default; never persist Usenet enabled or credentials on Android/webOS.
+  const setupFieldValues = (SUPPORTS.isAndroid || SUPPORTS.isWebOS)
+    ? Object.fromEntries(
+        Object.entries(rawSetupFields)
+          .filter(([k]) => !/usenet|nzb/i.test(k))
+          .concat(Object.keys(rawSetupFields).some((k) => k === 'enableUsenet') ? [['enableUsenet', false]] : [])
+      )
+    : rawSetupFields
   const nextExtSettings = buildExtensionSetupSettings(currentEntry.settings, {
     action: 'save',
     fieldValues: setupFieldValues,
@@ -942,6 +1034,7 @@ async function setUpExtension ({
         ...currentEntry,
         setupDone: true,
         autoIndexUrl: managedUrl,
+        ...(effectiveEnableLocal && serverOk ? wiredBy() : {}),
         settings: nextExtSettings
       }
     }
@@ -963,8 +1056,10 @@ export const stopLocalIndexAndUnwire = () => inTurn(stopIndex)
 
 async function stopIndex () {
   if (!LOCAL_INDEX.supported) return null
+  const { config } = localIndexStatus.value || {}
   await givePrivateServerBack(localIndexStatus.value)
-  const st = await LOCAL_INDEX.configure({ enabled: false, purgeSeed: true, remoteIndexUrl: '', downloadSeed: false })
+  const isRemoved = !!config?.extensionKey && !isOfOther(config) && !ownerOf(config)
+  const st = await LOCAL_INDEX.configure({ enabled: false, purgeSeed: true, remoteIndexUrl: '', ...(isRemoved ? { forgetKey: config.extensionKey } : {}), downloadSeed: false })
   if (st) localIndexStatus.set(st)
   return st
 }

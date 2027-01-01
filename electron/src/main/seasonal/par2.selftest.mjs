@@ -146,6 +146,31 @@ try {
     assert.ok(readFileSync(file).equals(DATA))
     checks++
 
+    // A set of another episode, the only one at hand: the file is left as it is, neither cut to that episode's length nor turned
+    // into it (there are recovery slices enough for that).
+    const SHORT = Buffer.from(DATA.subarray(50_000, 62_000))
+    const other = par2Set(SHORT, 'Show - 02.mkv', SLICE, [[0, 1, 2, 3]])
+    writeFileSync(file, DATA)
+    damage(file, [20])
+    const asIs = readFileSync(file)
+    assert.deepEqual(await repairFile({ filePath: file, fileName: NAME, par2: [other.index, ...other.volumes] }), { ok: false, reason: 'other_file' })
+    assert.ok(readFileSync(file).equals(asIs), 'not a byte changed')
+    // A hole of zeros where the other episode has zeros too is no sign of it.
+    const zeros = par2Set(Buffer.alloc(12_000), 'Show - 03.mkv', SLICE, [[0, 1, 2]])
+    damage(file, [0, 1, 2], { zero: true })
+    const holed = readFileSync(file)
+    holed.fill(0, 0, 3 * SLICE)
+    writeFileSync(file, holed)
+    assert.equal((await repairFile({ filePath: file, fileName: NAME, par2: [zeros.index, ...zeros.volumes] })).reason, 'other_file')
+    assert.ok(readFileSync(file).equals(holed))
+    // A set under a made-up name is known by the file's own slices, beside another episode's.
+    const madeUp = par2Set(DATA, 'a8f3e1.mkv', SLICE, [[0, 1]])
+    writeFileSync(file, DATA)
+    damage(file, [0, 20])
+    assert.deepEqual(await repairFile({ filePath: file, fileName: NAME, par2: [other.index, madeUp.index, ...madeUp.volumes] }), { ok: true, repaired: 2 })
+    assert.ok(readFileSync(file).equals(DATA))
+    checks++
+
     // A set of two files is not repaired here; a damaged packet is not read.
     const two = par2Set(DATA, NAME, SLICE, [[0]], { extraFile: true })
     writeFileSync(file, DATA)
@@ -187,12 +212,35 @@ try {
       const r = build([[0, 1, 2, 3], [4, 5, 6, 7, 8, 9]])
       const fake = await startFakeServer({ articles: r.articles, ...account, missing: [`<${r.video.ids[4]}>`] })
       const dir = folder()
-      const result = await downloadNzb({ nzb: r.nzb, destDir: dir, server: { host: '127.0.0.1', port: fake.port, tls: false, ...account, connections: 3 } })
+      const seen = []
+      const result = await downloadNzb({ nzb: r.nzb, destDir: dir, server: { host: '127.0.0.1', port: fake.port, tls: false, ...account, connections: 3 }, onProgress: (p) => seen.push(p) })
       await fake.close()
       assert.equal(result.ok, true, JSON.stringify(result))
+      assert.deepEqual(seen.filter((p) => p.received > p.total || p.done > p.segments), [], 'the progress never goes past the end, with the repair files either')
       assert.equal(result.path, join(dir, NAME))
       assert.ok(readFileSync(result.path).equals(DATA), 'the repaired episode is the posted file')
       assert.deepEqual(readdirSync(dir), [NAME], 'the repair files are not left behind')
+      checks++
+    }
+    // Two episodes' repair sets whose files are not named like the episode, the other episode's first: the right one is found, and
+    // the other's volume is not fetched.
+    {
+      const articles = new Map()
+      const video = post(articles, DATA, NAME, 'v')
+      const other = par2Set(Buffer.from(DATA.subarray(0, 200_000)).reverse(), 'Show - 02.mkv', SLICE, [[0]])
+      const mine = par2Set(DATA, NAME, SLICE, [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]])
+      const files = [video, post(articles, other.index, 'pack-b.par2', 'bi'), post(articles, other.volumes[0], 'pack-b.vol00+01.par2', 'bv'),
+        post(articles, mine.index, 'pack-a.par2', 'ai'), post(articles, mine.volumes[0], 'pack-a.vol00+10.par2', 'av')]
+      const nzb = `<?xml version="1.0" encoding="iso-8859-1" ?>\n<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">${files.map((f) => f.xml).join('')}</nzb>`
+      const asked = []
+      const fake = await startFakeServer({ articles: { get: (id) => { asked.push(id); return articles.get(id) } }, ...account, missing: [`<${video.ids[4]}>`] })
+      const dir = folder()
+      const result = await downloadNzb({ nzb, destDir: dir, server: { host: '127.0.0.1', port: fake.port, tls: false, ...account, connections: 3 } })
+      await fake.close()
+      assert.equal(result.ok, true, JSON.stringify(result))
+      assert.ok(readFileSync(result.path).equals(DATA))
+      assert.deepEqual(readdirSync(dir), [NAME])
+      assert.deepEqual([asked.includes('<bi.1@fake>'), asked.includes('<bv.1@fake>')], [true, false])
       checks++
     }
     // A damaged article (its checksum fails) is repaired the same way.
@@ -207,6 +255,18 @@ try {
       await fake.close()
       assert.equal(result.ok, true, JSON.stringify(result))
       assert.ok(readFileSync(result.path).equals(DATA))
+      checks++
+    }
+    // The server goes away while the repair files are fetched: that is the reason, after one wait and not one for each of them.
+    {
+      const r = build([[0, 1, 2], [3, 4, 5], [6, 7, 8], [9, 10, 11]])
+      const fake = await startFakeServer({ articles: r.articles, ...account, missing: [`<${r.video.ids[4]}>`], downAfter: r.video.ids.length, downMs: 60_000 })
+      const dir = folder()
+      const began = fake.stats.connections
+      const result = await downloadNzb({ nzb: r.nzb, destDir: dir, server: { host: '127.0.0.1', port: fake.port, tls: false, ...account, connections: 1 }, patience: { retryMs: 20, maxPauseMs: 20, stallMs: 100 } })
+      await fake.close()
+      assert.deepEqual([result.reason, readdirSync(dir)], ['connection', []])
+      assert.ok(fake.stats.connections - began <= 8, `it is waited for once (${fake.stats.connections} connections)`)
       checks++
     }
     // Too little repair data: the download fails as it did before, and nothing is left in the folder.

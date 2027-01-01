@@ -4,29 +4,39 @@
   import { cache, caches, mediaCache } from '@/modules/cache.js'
   import { page, modal, playPage, registerBackOverlay, goBack } from '@/modules/navigation.js'
   import { getAnimeProgress, setAnimeProgress } from '@/modules/anime/animeprogress.js'
+  import { isMeaningfulWatchPosition } from '@/modules/providers/listSyncRules.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
+  import { malClient } from '@/modules/providers/myanimelist/myanimelist.js'
+  import { localMediaListEntry } from '@/modules/localList/index.js'
   import AnimeResolver from '@/modules/anime/animeresolver.js'
   import { malEpisode } from '@/modules/episodes.js'
   import { durationMap, getMediaMaxEp, getEpisodeMetadataForMedia } from '@/modules/anime/anime.js'
   import { lastEpisodePlaying } from '@/modules/anime/joinedFile.js'
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte'
   import { createPlayerEngine } from '@/modules/player/engine.js'
+  import { resolveEffectiveAudioNorm } from '@/modules/player/adapters/mpvAdapterBase.js'
   import { attachClipboardSubtitles } from '@/modules/player/externalSubtitles.js'
-  import { pickPreferredAudioTrack, pickPreferredSubtitleTrack, formatRememberedSubtitleKey, formatRememberedAudioKey } from '@/modules/player/trackMatcher.js'
+  import { pickPreferredAudioTrack, pickPreferredSubtitleTrack, formatRememberedSubtitleKey, formatRememberedAudioKey, normalizeLanguageCode } from '@/modules/player/trackMatcher.js'
+  import { audioTracksForEpisode, pendingAudioSelection } from '@/modules/library/sidecarAudio.js'
   import { is51AudioTrack } from '@/modules/player/audioChannels.js'
   import OnlineSubtitleSearch from '@/components/OnlineSubtitleSearch.svelte'
   import { resolveMpvSubtitleFont } from '@/modules/player/subtitleFonts.js'
   import PiP from '@/modules/player/pip.js'
+  import { ownEpisode, playsEpisode, playedEpisode, isAbout, isUnplacedSpecial } from '@/modules/player/playedFile.js'
+  import { seriesRatingChange } from '@/modules/player/seriesRating.js'
   import HoldSpeed from '@/modules/player/holdspeed.js'
   import Thumbnails from '@/modules/player/thumbnails.js'
-  import Chapters from '@/modules/player/chapters.js'
+  import Chapters, { chapterJumpIndex } from '@/modules/player/chapters.js'
   import Volume from '@/modules/player/volume.js'
   import { createTouchGestureHandler } from '@/modules/player/touchGestures.js'
   import { scrimFade, drawerSlide, modalPop, popoverPop } from '@/modules/motion.js'
-  import { remoteServerEnabled, remoteServerState, remoteLibraryEpisodes, remoteEpisodesByMedia, syncRemoteProgress, flushRemoteProgressPush, remoteConnectedDevices, buildRemoteEpisodeUrl, publishPlaybackHandoff, tryPlayRemoteEpisode, syncRemoteEpisodeSubtitle } from '@/modules/remoteServer/client.js'
+  import { remoteServerEnabled, remoteServerState, remoteLibraryEpisodes, remoteEpisodesByMedia, syncRemoteProgress, flushRemoteProgressPush, remoteConnectedDevices, buildRemoteEpisodeUrl, publishPlaybackHandoff, tryPlayRemoteEpisode, syncRemoteEpisodeSubtitle, mediaServerRequestFn } from '@/modules/remoteServer/client.js'
+  import { isShiroCompanionMode } from '@/modules/remoteServer/protocol.js'
   import { remoteHostStatus } from '@/modules/remoteServer/hostBridge.js'
+  import { isPlayedOut, isAsGoodAsOver } from '@/modules/remoteServer/handoffCard.js'
   import { onTvCastPlayerCommand, tvRemoteOpen, localPlaybackSnapshot, handoffPlaybackToDevice, openTvDropModal, pendingRemoteSubtitle } from '@/modules/remoteServer/tvCast.js'
+  import { recordTvPlaybackStutter } from '@/modules/player/tvBenchmark.js'
   import { cleanupWatchedOfflineEpisode, smartPrefetchNextEpisodes } from '@/modules/remoteServer/offlineCache.js'
   import { updateDiscordRPC, screenshot, trackLabelAt } from '@/modules/player/util.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
@@ -37,13 +47,15 @@
   import Stats, { stats, toggleStats } from '@/routes/player/components/Stats.svelte'
   import TorrentStats from '@/routes/player/components/TorrentStats.svelte'
   import { click } from '@/modules/lib/click.js'
+  import { isGamepadPress } from '@/modules/lib/gamepadNavigate.js'
+  import { drawerNumbers, countedEpisode } from './drawerNumbers.js'
   import { escapePopover } from '@/modules/lib/popover.js'
   import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
   import Spinner from '@/components/Spinner.svelte'
   import Helper from '@/modules/providers/helper.js'
 
   import { syncplayEmitter as w2gEmitter, syncplayState as state, syncplayGuard, reportLocalPlayer, forceReportPlaystate, reportPlayerPosition, reportFile, clearSyncplayFile, pushSyncplayOsd, setSyncplayReady, setSyncplayPlaylistIndex, playEpisodeInShiro, pickLocalVideoInShiro, openDroppedVideoInShiro, isLoadedTorrentComplete, setSyncplayPipActive, onSyncplayPlayerUnload } from '@/modules/syncplay/session.js'
-  import { createSyncGuard, EXPLICIT_REMOTE_SEEK_DELTA_SEC, computeDriftRateNudge } from '@/modules/syncplay/syncGuard.js'
+  import { createSyncGuard, EXPLICIT_REMOTE_SEEK_DELTA_SEC, computeDriftRateNudge, createDriftRateTracker } from '@/modules/syncplay/syncGuard.js'
   import { createLocalSyncController } from '@/modules/syncplay/localSyncController.js'
   import { collectLocalEpisodes, findBestLocalMatch, isSameEpisodeFile, decideNextPlaylistStep, decideMetadataSync } from '@/modules/syncplay/episodeMatch.js'
   import { libraryDiskMap } from '@/modules/library/diskMap.js'
@@ -66,16 +78,17 @@
   import { DIRECT_SHARE_NOTICE_BODY } from '@/modules/w2g/directShare.js'
   import ManagerModal from '@/modals/manager/ManagerModal.svelte'
   import Keybinds, { binds, condition } from 'svelte-keybinds'
-  import { registerPlayerKeybinds } from '@/modules/player/keybindRegistry.js'
+  import { registerPlayerKeybinds, keybindDesc, formatKeyCode, asksOnce, runPictureKey, repeatsWhenHeld, keyNameOfAction, keyboardLayoutRead } from '@/modules/player/keybindRegistry.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
-  import { ELECTRON, ANDROID, TORRENT, MPV } from '@/modules/bridge.js'
+  import { COMMON, ELECTRON, ANDROID, TORRENT, MPV } from '@/modules/bridge.js'
   import { getShaderPreset, getVisibleShaderPresets, isAdvancedShaderPreset, normalizeShaderPresetId } from '@/modules/player/shaders.js'
   import { askForFilters } from '@/modules/player/pictureFilters.js'
   import { unload, loadedTorrent, completedTorrents, seedingTorrents } from '@/modules/torrent.js'
   import { Settings, Gauge, Timer, X, Minus, Captions, CaptionsOff, CircleHelp, Contrast, FastForward, Keyboard, EllipsisVertical, SquareArrowOutUpRight, List, Eye, FilePlus2, ListMusic, ListVideo, Maximize, Minimize, Pause, PictureInPicture, PictureInPicture2, Play, Proportions, RefreshCcw, Rewind, RotateCcw, RotateCw, ScreenShare, SkipBack, SkipForward, Volume1, Volume2, VolumeX, SlidersVertical, SquarePen, Milestone, ClockArrowDown, ClockArrowUp, Info, Check, CheckCircle2, XCircle, FolderOpen, Library, PanelRight, Film, Search, UserPlus, Tv, Moon, Lock, Unlock, Sparkles, Cpu, Send, Star, ListOrdered, Headphones, Sun, Wand2, Copy, Camera, ArrowLeft, ArrowRight, TriangleAlert } from 'lucide-svelte'
   import Debug from 'debug'
   import { cutText } from '@/modules/lib/cutText.js'
+  import { takePlayTurn } from '@/modules/playTurn.js'
   const debug = Debug('ui:player')
 
   const emit = createEventDispatcher()
@@ -104,11 +117,14 @@
   let showRemainingTime = false
   $: nativeCinemaHud = !miniplayer && (SUPPORTS.isTV || !$phoneLayout)
   function handleNativePlayerBack () {
-    if (isFullscreen) toggleFullscreen()
+    if (isFullscreen) {
+      toggleFullscreen()
+      return
+    }
     if (!goBack()) page.navigateTo(page.HOME)
   }
   function focusTvPrimaryTransport () {
-    if (!SUPPORTS.isTV || miniplayer) return
+    if (miniplayer) return
     tick().then(() => {
       const target = bottomBarEl?.querySelector?.(".player-bottom-row [data-name='playPause']") ||
         bottomBarEl?.querySelector?.('.player-bottom-row button:not([disabled]), .player-bottom-row [tabindex="0"]')
@@ -149,20 +165,49 @@
   let activeSubId = 'no'
   let videoAspect = '16 / 9'
   let userPickedSub = false
+  let userPickedAudio = false
   let pendingSidecarSubs = []
+  let pendingSidecarAudio = []
+  let attachedSidecarAudioKeys = new Set()
   let progressLoadedFor = null
   let progressRestoredFor = null
 
+  const driftRates = createDriftRateTracker()
+  // The video stopped loading part-way: Play loads it again where it stopped, as closing the message does.
+  let stoppedLoading = false
+
   function setPaused (nextPaused) {
     const flag = !!nextPaused
+    if (!flag && stoppedLoading && !externalPlayback) {
+      dismissErrorToasts()
+      reloadCurrent()
+      return
+    }
+    // Once more from the start: the engine only knows a converted stream from where it was started.
+    if (!flag && isTranscodedStream && !externalPlayback && engine.ended && transcodeSeekPending == null) {
+      paused = false
+      suppressAutoPlayOnTranscodeReload = false
+      seekTo(0)
+      return
+    }
     paused = flag
+    if (!flag) suppressAutoPlayOnTranscodeReload = false
+    else if (transcodeReloadSyncMode) suppressAutoPlayOnTranscodeReload = true // paused while it is loaded again
     if (externalPlayback) return
     if (flag) engine.pause().catch(() => {})
     else engine.play().catch(() => {})
   }
 
+  /** The viewer picks a speed: not while the lobby's host sets it. */
+  function chooseRate (rate) {
+    if (rateIsHosts) return
+    ownRate = null
+    setRate(rate)
+  }
+
   function setRate (nextRate) {
     clearSyncplayDriftNudge()
+    driftRates.forget()
     const clamped = Math.max(0.1, Math.min(16, Number(nextRate) || 1))
     playbackRate = clamped
     engine.setRate(clamped).catch(() => {})
@@ -187,49 +232,125 @@
     return Number.isFinite(raw) ? raw : (Number(currentTime) || 0)
   }
 
+  function sidecarAudioUrlForPlayback (rawUrl, file, baseSec = 0) {
+    if (!rawUrl) return ''
+    const isFileTranscoded = !SUPPORTS.html5Player && Boolean(file?.remoteFile && file?.remoteEpisodeId && file?.remoteStreamQuality && file.remoteStreamQuality !== 'original')
+    const startSec = Math.floor(Number(baseSec) || 0)
+    if (!isFileTranscoded || startSec <= 0) return rawUrl
+    try {
+      const u = new URL(rawUrl)
+      if (!/\/remote\/v1\/stream\/[^/]+\/audio\/\d+$/i.test(u.pathname)) return rawUrl
+      u.searchParams.set('start', String(startSec))
+      return u.toString()
+    } catch {
+      return rawUrl
+    }
+  }
+
+  let suppressAutoPlayOnTranscodeReload = false
+  let transcodeReloadSyncMode = ''
+  let transcodeReloadTargetSec = 0
+  let transcodeProbedFor = null
+  let transcodeProbedChapters = false
+  let transcodeFullChapters = null
+  let userSeekedDuringResume = false
+  let sidecarAttachGen = 0
+
+  /** The subtitle the viewer added, for a stream that is loaded again: added again, and chosen again when it was the one shown. */
+  function addedSubtitleAgain (file) {
+    const name = lastExternalSub?.name || 'Subtitle.ass'
+    if (!lastExternalSub?.content || (file.remoteSubtitles || []).some((sub) => (sub?.name || 'Subtitle.ass').toLowerCase() === name.toLowerCase())) return []
+    return [{ content: lastExternalSub.content, name, select: externalSubShown }]
+  }
+
+  /** The second subtitle to show again once the stream that is loaded again has it: its number in the file, or its text when it was added. */
+  let secondSubAgain = null
+  function keepSecondSub () {
+    if (activeSecondarySubId === 'no') return
+    secondSubAgain = externalSubContents.get(activeSecondarySubId) || { id: activeSecondarySubId }
+    activeSecondarySubId = 'no'
+  }
+  function queueSecondSub () {
+    if (!secondSubAgain?.content) return
+    const queued = pendingSidecarSubs.find((sub) => !sub.select && sub.name === secondSubAgain.name)
+    if (queued) queued.second = true
+    else pendingSidecarSubs.push({ ...secondSubAgain, second: true })
+  }
+  function restoreSecondSub () {
+    const track = secondSubAgain?.id != null && subTracks.find((t) => t.id === secondSubAgain.id && !t.isExternal)
+    if (track) selectSecondarySubtitle(track.id)
+  }
+
   function requeueCurrentSubtitles (file) {
     if (!file) return
+    keepSecondSub()
+    sidecarAttachGen += 1
     pendingSidecarSubs = []
     if (Array.isArray(file.remoteSubtitles) && file.remoteSubtitles.length) {
       for (const sub of file.remoteSubtitles) {
-        if (sub?.url) pendingSidecarSubs.push({ url: sub.url, headers: sub.headers || file.headers || null, name: sub.name || 'Subtitle.ass' })
-        else if (sub?.path) pendingSidecarSubs.push({ path: sub.path, name: sub.name || 'Subtitle.ass' })
+        const subName = sub?.name || 'Subtitle.ass'
+        if (sub?.url) pendingSidecarSubs.push({ url: sub.url, headers: sub.headers || file.headers || null, name: subName })
+        else if (sub?.path) pendingSidecarSubs.push({ path: sub.path, name: subName })
       }
     }
-    if (lastExternalSub?.content) {
-      pendingSidecarSubs.push({ content: lastExternalSub.content, name: lastExternalSub.name || 'Subtitle.ass' })
+    pendingSidecarSubs.push(...addedSubtitleAgain(file))
+    queueSecondSub()
+    pendingSidecarAudio = []
+    attachedSidecarAudioKeys = new Set()
+    attachingSidecarAudioKeys = new Set()
+    if (Array.isArray(file.remoteAudioTracks) && file.remoteAudioTracks.length) {
+      for (const aud of file.remoteAudioTracks) {
+        if (aud?.url) pendingSidecarAudio.push({ url: sidecarAudioUrlForPlayback(aud.url, file, transcodeBaseTime), headers: aud.headers || file.headers || null, name: aud.name || 'Audio', label: aud.label || aud.name || 'Audio', language: aud.language || aud.lang || '' })
+        else if (aud?.path) pendingSidecarAudio.push({ path: aud.path, name: aud.name || 'Audio', label: aud.label || aud.name || 'Audio', language: aud.language || aud.lang || '' })
+      }
     }
   }
 
   function seekTo (seconds, mode = 'exact', { remote = false } = {}) {
     const target = Math.max(0, Number(seconds) || 0)
     const clamped = safeduration > 0 ? Math.min(safeduration, target) : target
-    if (!remote) localSync.noteLocalSeekStarted()
+    if (!remote) {
+      userSeekedDuringResume = true
+      localSync.noteLocalSeekStarted()
+    }
     currentTime = clamped
     targetTime = clamped
     if (isTranscodedStream && !externalPlayback && current?.remoteEpisodeId) {
-      transcodeSeekPending = clamped
+      const startSec = Math.floor(clamped)
+      transcodeSeekPending = startSec
       const seq = ++transcodeSeekSeq
       const quality = current.remoteStreamQuality
       const episodeId = current.remoteEpisodeId
       const targetFile = current
-      const shouldResume = !paused
       clearTimeout(transcodeSeekTimer)
       transcodeSeekTimer = setTimeout(async () => {
         if (seq !== transcodeSeekSeq || current !== targetFile) return
-        const nextUrl = buildRemoteEpisodeUrl(episodeId, { quality, startSec: Math.floor(clamped), includeToken: !targetFile.headers })
+        const nextUrl = buildRemoteEpisodeUrl(episodeId, { quality, startSec, includeToken: !targetFile.headers })
         if (!nextUrl) {
           if (seq === transcodeSeekSeq) transcodeSeekPending = null
           return
         }
-        transcodeBaseTime = clamped
+        const shouldResume = !paused
+        transcodeBaseTime = startSec
         transcodeSeekPending = null
+        transcodeReloadSyncMode = remote ? 'remote' : 'local'
+        transcodeReloadTargetSec = startSec
+        if (!remote) localSync.clearPending()
+        targetFile.url = nextUrl
+        targetFile.transcodeStartSec = startSec
+        if (targetFile.headers) {
+          targetFile.externalUrl = buildRemoteEpisodeUrl(episodeId, { quality, startSec, includeToken: true }) || nextUrl
+        }
+        suppressAutoPlayOnTranscodeReload = !shouldResume
+        userPickedSub = false
         showBuffering(true)
         requeueCurrentSubtitles(targetFile)
         try {
           await engine.load({ url: nextUrl, localPath: '', headers: targetFile.headers || null, startTime: 0 })
-          if (seq === transcodeSeekSeq && current === targetFile && shouldResume) {
-            engine.play().catch(() => {})
+          const isLeft = await isLeftAlone()
+          if (seq === transcodeSeekSeq && current === targetFile) {
+            if (!paused && !isLeft) engine.play().catch(() => {})
+            else engine.pause().catch(() => {})
           }
         } catch {}
       }, 120)
@@ -292,7 +413,7 @@
     }
     for (const [peerId, info] of Object.entries(lobbyPeerFiles || {})) {
       if (peerId === selfId || !info?.name) continue
-      const peerName = $lobbyState?.peers?.value?.[peerId]?.user?.name || 'Peer'
+      const peerName = $lobbyState?.peers?.value?.[peerId]?.user?.name || 'Someone'
       candidates.push({ name: info.name, size: Number(info.size) || 0, label: `${peerName} is watching` })
     }
     for (const target of candidates) {
@@ -326,7 +447,7 @@
       const res = lobbyActive
         ? await openLocalEpisodeInLobby(candidate, { navigate: false })
         : await playEpisodeInShiro(candidate, { navigate: false })
-      if (!res?.ok && !lobbyActive) toast.error(res?.error || 'Could not open episode')
+      if (!res?.ok && !res?.cancelled && !lobbyActive) toast.error(res?.error || 'Could not open episode')
       if (res?.ok) emptyLibraryOpen = false
     } finally {
       openingEmptyFile = false
@@ -392,7 +513,8 @@
       ? Math.min(0.5, Math.max(0, (Date.now() - detail.sentAt) / 1000))
       : 0
     const rawTarget = Math.max(0, (Number(detail.time) || 0) + ipcDelay)
-    const dur = Number.isFinite(engine.duration) && engine.duration > 1 ? engine.duration : 0
+    const rawDur = isTranscodedStream ? safeduration : engine.duration
+    const dur = Number.isFinite(rawDur) && rawDur > 1 ? rawDur : 0
 
     // Briefly ignore a faster peer's reset-to-0:00 pause right during a shared-playlist binge switch (~5s window)
     // so our still-finishing old episode doesn't jump to 0:00 before we follow, without blocking later genuine restarts.
@@ -402,8 +524,8 @@
       }
     }
 
-    // Read live engine.currentTime directly so Syncplay drift thresholds stay exact even between property pushes.
-    const liveTime = Number(engine.currentTime ?? currentTime) || 0
+    // Read live effective time so Syncplay drift thresholds stay exact on both direct and transcoded streams.
+    const liveTime = getEffectiveTime()
 
     // If we are in the final ~1.5s of playback and a peer pauses at EOF without seeking,
     // let our playback finish naturally so `ended` triggers `tryPlayNext` instead of trapping us before EOF.
@@ -415,8 +537,10 @@
     const target = Math.min(rawTarget, maxTarget)
     const nearEndAtSameSpot = dur > 5 && liveTime >= dur - 1.5 && rawTarget >= dur - 1.5
     // Explicit remote pause/play/seek commands snap to within ~1 frame (35ms), matching Watch Together;
-    // drift-only hard seeks keep wider bounds so slow peers never ping-pong.
-    const minGap = detail.driftOnly ? (nextPaused ? 0.5 : 1.0) : EXPLICIT_REMOTE_SEEK_DELTA_SEC
+    // drift-only hard seeks keep wider bounds so slow peers never ping-pong. Transcoded FFmpeg seeks
+    // step on integer seconds (`-ss`), so keep a >=1.25s floor to prevent sub-second reload loops.
+    const baseGap = detail.driftOnly ? (nextPaused ? 0.5 : 1.0) : EXPLICIT_REMOTE_SEEK_DELTA_SEC
+    const minGap = isTranscodedStream ? Math.max(baseGap, 1.25) : baseGap
     const willSeek = !nearEndAtSameSpot && syncplayGuard.shouldSeek(liveTime, target, minGap)
     const pauseWillChange = engine.paused !== nextPaused
     if (!willSeek && !pauseWillChange) return
@@ -428,10 +552,8 @@
     // Freeze first when pausing so libmpv never advances 1-2 extra frames while the exact seek executes.
     if (nextPaused && pauseWillChange) setPaused(true)
     if (willSeek) {
-      currentTime = target
-      targetTime = target
       if (Number.isFinite(target)) {
-        engine.seek(target, 'exact').catch(() => {})
+        seekTo(target, 'exact', { remote: true })
       }
     }
     if (!nextPaused && pauseWillChange) setPaused(false)
@@ -448,8 +570,9 @@
       : 0
     const target = Number(detail.time) + ipcDelay
     if (!Number.isFinite(target) || target < 0) return
-    const dur = Number.isFinite(engine.duration) && engine.duration > 1 ? engine.duration : 0
-    const liveTime = Number(engine.currentTime ?? currentTime) || 0
+    const rawDur = isTranscodedStream ? safeduration : engine.duration
+    const dur = Number.isFinite(rawDur) && rawDur > 1 ? rawDur : 0
+    const liveTime = getEffectiveTime()
     if (dur > 5 && liveTime >= dur - 2.0) return
     const drift = target - liveTime
     const baseRate = Number(playbackRate) || 1
@@ -457,6 +580,7 @@
     if (plan.action === 'nudge') {
       syncplayDriftActive = true
       syncplayActiveRate = plan.rate
+      driftRates.note(plan.rate)
       engine.setRate(plan.rate).catch(() => {})
       if (syncplayDriftRateTimer) clearTimeout(syncplayDriftRateTimer)
       syncplayDriftRateTimer = setTimeout(() => {
@@ -515,7 +639,7 @@
     getToken: () => current,
     isReady: () => Boolean(current && src && engine.ready && metadataLoadedFor === current),
     isScrubbing: () => wasPaused != null,
-    getLiveTime: () => Number(engine.currentTime ?? currentTime) || 0,
+    getLiveTime: () => getEffectiveTime(),
     getPaused: () => paused,
     onEmit: (detail) => emitLocalRoomPlaystate(detail)
   })
@@ -523,6 +647,34 @@
   let lobbyDriftActive = false
   let lobbyHeartbeatTimer = null
   let boundLobbyClient = null
+  /** The lobby that was told where its host is. */
+  let lobbyPlaceTold = null
+  /** The viewer's own speed while a lobby's host sets it, given back on leaving; null while it is the viewer's. @type {number | null} */
+  let ownRate = null
+  $: rateIsHosts = ownRate != null && !lobbyIsHost
+
+  /** Play at the host's speed: at another one every word of the host moves the picture. An earlier version may not say its speed. */
+  function followHostRate (rate) {
+    if (!(rate > 0) || boundLobbyClient?.isHost || holdSpeed.isHolding()) return
+    if (ownRate == null) ownRate = Number(playbackRate) || 1
+    if (Math.abs(rate - playbackRate) > 0.0005) setRate(rate)
+  }
+
+  /** The lobby's file a told time is of; none for a copy of one's own, whose file nobody else has. */
+  const lobbyFile = () => current?.infoHash && lobbyState.value?.isLobbyRelease(current.infoHash) ? current.fileHash : undefined
+
+  /** The host's new speed is told at once: by the next heartbeat the others would be seconds away. True when it was told. */
+  function tellLobbyRate () {
+    if (!boundLobbyClient?.isHost || !current || !src || !engine.ready || metadataLoadedFor !== current || hasPendingLocalSeek()) return false
+    boundLobbyClient.playerStateChanged({ time: Math.round(getEffectiveTime() * 1000) / 1000, paused, rate: Number(playbackRate) || 1, file: lobbyFile() })
+    return true
+  }
+
+  function takeBackOwnRate () {
+    const rate = ownRate
+    ownRate = null
+    if (rate != null && Math.abs(rate - playbackRate) > 0.0005) setRate(rate)
+  }
 
   function clearLobbyDriftNudge () {
     if (lobbyDriftRateTimer) {
@@ -540,8 +692,10 @@
     clearPendingLocalSeekReports()
     localSync.clearScrubReleaseGuard()
     if (!engine.ready || !current || !src) return
-    const liveTime = Number(engine.currentTime ?? currentTime) || 0
-    const dur = Number.isFinite(engine.duration) && engine.duration > 1 ? engine.duration : 0
+    followHostRate(detail.hostRate)
+    const liveTime = getEffectiveTime()
+    const rawDur = isTranscodedStream ? safeduration : engine.duration
+    const dur = Number.isFinite(rawDur) && rawDur > 1 ? rawDur : 0
     const rawTarget = Number(detail.time)
     const targetTime = Number.isFinite(rawTarget)
       ? Math.max(0, dur > 1 ? Math.min(rawTarget, Math.max(0, dur - 0.5)) : rawTarget)
@@ -550,13 +704,15 @@
     const delta = Number.isFinite(targetTime) ? Math.abs(liveTime - targetTime) : 0
     const tvHw = isTvHardwareDecode()
     const seekThreshold = tvHw ? 0.4 : 0.035
-    const willSeek = Number.isFinite(targetTime) && delta >= seekThreshold
+    const effectiveSeekThreshold = isTranscodedStream ? Math.max(seekThreshold, 1.25) : seekThreshold
+    const willSeek = Number.isFinite(targetTime) && delta >= effectiveSeekThreshold
     const willTogglePause = engine.paused !== targetPaused || paused !== targetPaused
     if (!willSeek && !willTogglePause) return
     lobbyGuard.noteRemoteApply({
       willSeek,
       targetTime: Number.isFinite(targetTime) ? targetTime : liveTime,
-      paused: willTogglePause ? targetPaused : undefined
+      paused: willTogglePause ? targetPaused : undefined,
+      keyframes: tvHw
     })
     // Freeze first when pausing so libmpv/Android OMX never stalls or advances extra frames while seeking.
     if (targetPaused && willTogglePause) setPaused(true)
@@ -569,13 +725,16 @@
 
   const onLobbySyncHeartbeat = ({ detail }) => {
     if (!detail || detail.paused || paused || buffering || !engine.ready || !current || !src || lobbyGuard.isBusy() || hasPendingLocalSeek()) return
+    followHostRate(detail.hostRate)
     const rawTarget = Number(detail.time)
     if (!Number.isFinite(rawTarget) || rawTarget < 0) return
-    const dur = Number.isFinite(engine.duration) && engine.duration > 1 ? engine.duration : 0
+    const rawDur = isTranscodedStream ? safeduration : engine.duration
+    const dur = Number.isFinite(rawDur) && rawDur > 1 ? rawDur : 0
     const targetTime = dur > 1 ? Math.min(rawTarget, Math.max(0, dur - 0.5)) : rawTarget
-    const liveTime = Number(engine.currentTime ?? currentTime) || 0
+    const liveTime = getEffectiveTime()
     const drift = targetTime - liveTime
-    if (Math.abs(drift) >= 1.2) {
+    const hardSeekThreshold = lobbyGuard.hardSeekDrift(drift, isTranscodedStream ? 2.5 : 1.2)
+    if (Math.abs(drift) >= hardSeekThreshold) {
       onLobbyPlayerUpdate({ detail: { ...detail, time: targetTime } })
       return
     }
@@ -584,6 +743,7 @@
       const factor = Math.max(-0.06, Math.min(0.06, drift * 0.22))
       const nudgedRate = Math.round(baseRate * (1 + factor) * 1000) / 1000
       lobbyDriftActive = true
+      driftRates.note(nudgedRate)
       engine.setRate(nudgedRate).catch(() => {})
       if (lobbyDriftRateTimer) clearTimeout(lobbyDriftRateTimer)
       const holdMs = Math.min(3200, Math.max(800, Math.round((Math.abs(drift) / Math.max(0.01, Math.abs(factor))) * 1000)))
@@ -608,6 +768,7 @@
     }
     lobbyGuard.reset()
     clearLobbyDriftNudge()
+    takeBackOwnRate()
     boundLobbyClient = client || null
     lobbyHostTick += 1
     if (boundLobbyClient) {
@@ -615,18 +776,19 @@
       boundLobbyClient.addEventListener('host', onLobbyHostChanged)
       lobbyHeartbeatTimer = setInterval(() => {
         if (!boundLobbyClient?.isHost || !current || !src || !engine.ready || paused || buffering || lobbyGuard.isBusy() || hasPendingLocalSeek()) return
-        const liveTime = Math.round((Number(engine.currentTime ?? currentTime) || 0) * 1000) / 1000
-        boundLobbyClient.playerStateChanged({ time: liveTime, paused: false, rate: Number(playbackRate) || 1, heartbeat: true })
+        const liveTime = Math.round(getEffectiveTime() * 1000) / 1000
+        boundLobbyClient.playerStateChanged({ time: liveTime, paused: false, rate: Number(playbackRate) || 1, heartbeat: true, file: lobbyFile() })
       }, 3500)
     }
   }
   $: bindLobbyClient($lobbyState)
 
   const onLobbySetIndex = ({ detail }) => {
-    if (lobbyState.value?.useOwnCopy?.value) return
-    if (Number.isInteger(detail) && detail >= 0 && detail < (videos?.length || 0)) {
-      playFile(detail)
-    }
+    const client = lobbyState.value
+    if (client?.useOwnCopy?.value) return
+    // By the file itself when the sender named it: two members' lists can be sorted differently.
+    const file = client?.playing ? [...videos, ...playableFiles].find((file) => file.fileHash === client.playing.file) : videos?.[detail]
+    if (file && file !== current) playFile(file)
   }
   w2gEmitter.addEventListener('playerupdate', onSyncplayPlayerUpdate)
   w2gEmitter.addEventListener('syncheartbeat', onSyncplayHeartbeat)
@@ -655,6 +817,7 @@
     clearTimeout(immerseMicroTimer)
     clearTimeout(bufferTimeout)
     clearTimeout(transcodeSeekTimer)
+    clearTimeout(progSeekCommitTimer)
     if (chapters) {
       chapters.destroy()
       chapters = null
@@ -666,6 +829,17 @@
   export function playFile (file) {
     if (isValidNumber(file)) handleCurrent(videos?.[file])
     else handleCurrent(file)
+  }
+
+  /** The viewer picked a file of this release by hand: the lobby follows, as with Next and Previous. */
+  function pickFile (file) {
+    playFile(file)
+    tellLobbyFile(file)
+  }
+
+  function tellLobbyFile (file) {
+    const index = videos.indexOf(file)
+    if (index >= 0) lobbyState.value?.mediaIndexChanged(index, { release: file.infoHash, file: file.fileHash })
   }
 
   function syncplayAnnounceFile () {
@@ -695,8 +869,11 @@
     const dur = Number.isFinite(engine.duration) && engine.duration > 1 ? engine.duration : (Number.isFinite(duration) && duration > 1 ? duration : 0)
     const name = current?.name || media?.title || loadedTorrent.value?.name || 'episode'
     const size = Number(current?.size) || Number(current?.length) || Number(loadedTorrent.value?.size) || Number(loadedTorrent.value?.length) || 0
-    const source = current?.directShare ? 'direct' : (current?.localFile ? 'local' : (current?.remoteFile ? 'remote' : 'torrent'))
-    client.setLocalFile({ name, duration: dur, size, source })
+    const source = current?.directShare ? 'direct' : (current?.remoteFile ? 'remote' : (current?.localFile ? 'local' : 'torrent'))
+    client.setLocalFile({ name, duration: dur, size, source, release: source === 'torrent' ? current.infoHash : '' })
+    if (client.isHost && source === 'torrent' && current.infoHash) tellLobbyFile(current) // the file the release opened on, which nobody picked by hand
+    // A lobby made while the host is paused: no heartbeat is sent then, and the guests waited at 0:00.
+    if (client.isHost && lobbyPlaceTold !== client && tellLobbyRate()) lobbyPlaceTold = client
   }
 
   $: if ($lobbyState && current && metadataLoadedFor === current && (duration >= 0)) {
@@ -719,7 +896,7 @@
       if (client && !client.isHost) {
         const live = client.getLivePlayerState?.()
         if (live?.hasState) {
-          onLobbyPlayerUpdate({ detail: { time: live.time, paused: live.paused } })
+          onLobbyPlayerUpdate({ detail: { time: live.time, paused: live.paused, hostRate: live.hostRate } })
         }
       }
     }
@@ -727,7 +904,8 @@
     syncplayAnnounceFile()
     const ps = $state?.playstate
     const currentName = current?.name || ''
-    const dur = Number.isFinite(engine.duration) && engine.duration > 1 ? engine.duration : 0
+    const rawDur = isTranscodedStream ? safeduration : engine.duration
+    const dur = Number.isFinite(rawDur) && rawDur > 1 ? rawDur : 0
     const prevEpisode = lastSyncplayEpisodeName
     lastSyncplayEpisodeName = currentName
     const decision = decideMetadataSync({
@@ -755,7 +933,7 @@
 
   function syncplayTimeTick () {
     if (!$state?.connected || !current || metadataLoadedFor !== current || !engine.ready || buffering || syncplayGuard.isBusy()) return
-    const liveTime = Number(engine.currentTime ?? currentTime) || 0
+    const liveTime = getEffectiveTime()
     const activeRate = syncplayDriftActive ? syncplayActiveRate : (Number(playbackRate) || 1)
     reportPlayerPosition({ time: liveTime, paused, rate: activeRate })
   }
@@ -778,16 +956,17 @@
     const exactTime = Math.round(liveTime * 1000) / 1000
     if (lobbyAllowed && current && src && engine.ready && metadataLoadedFor === current) {
       clearLobbyDriftNudge()
-      lobbyEmitter.dispatchEvent(new CustomEvent('player', { detail: { time: exactTime, paused: evtPaused, rate: Number(playbackRate) || 1 } }))
+      lobbyEmitter.dispatchEvent(new CustomEvent('player', { detail: { time: exactTime, paused: evtPaused, rate: Number(playbackRate) || 1, file: lobbyFile() } }))
     }
   }
 
   function updatew2g (e) {
     saveAnimeProgress()
-    const liveTime = Number(engine.currentTime ?? currentTime) || 0
+    const liveTime = getEffectiveTime()
     const doSeek = e?.type === 'seeked'
     const evtPaused = e?.type === 'pause' ? true : (e?.type === 'play' ? false : paused)
-    const isEofPause = e?.type === 'pause' && (engine.ended || (Number.isFinite(engine.duration) && engine.duration > 5 && liveTime >= engine.duration - 1.0))
+    const effectiveDur = isTranscodedStream ? safeduration : engine.duration
+    const isEofPause = e?.type === 'pause' && (engine.ended || (Number.isFinite(effectiveDur) && effectiveDur > 5 && liveTime >= effectiveDur - 1.0))
     const exactTime = Math.round(liveTime * 1000) / 1000
     const evtType = e?.type || (doSeek ? 'seeked' : (evtPaused ? 'pause' : 'play'))
     const readyForRoom = Boolean(current && src && engine.ready && metadataLoadedFor === current && !isEofPause)
@@ -805,6 +984,19 @@
   let videoMenuOpen = false
   let subMenuOpen = false
   $: playerMenuOpen = moreMenuOpen || audioMenuOpen || videoMenuOpen || subMenuOpen
+  /** @type {HTMLElement | null} */
+  let moreMenuIcon = null
+  /** A controller's Y / Triangle opens Player Settings, and closes it. */
+  async function toggleMoreMenu () {
+    if (!moreMenuOpen) {
+      immersed = false
+      resetImmerse()
+      await tick()
+    }
+    const button = moreMenuIcon?.closest('button')
+    button?.focus({ preventScroll: true })
+    button?.click()
+  }
   let topBarEl = null
   let bottomBarEl = null
   $: {
@@ -818,7 +1010,11 @@
     }
   }
 
-  $condition = () => SUPPORTS.keybinds && $page === page.PLAYER && !playerMenuOpen && !episodeDrawerOpen && !onlineSubsModalOpen && !seriesRateOpen && !clipRecorderOpen && !upNextVisible && !tvCompatBanner && !$tvRemoteOpen && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA' && !document.activeElement?.closest?.('.wt-side-panel') && (((!miniplayer && (!$modal || !modal.length) && !document.querySelector('.modal.show') && (!SUPPORTS.isAndroid || immersed))) || viewAnime)
+  // On a TV, and with a controller, the arrows move between the controls while those are shown. OK with nothing chosen is Play / Pause
+  // there too. A held key goes on only with what is meant to go on (seeking, volume).
+  const arrowsMoveFocus = (e) => SUPPORTS.isTV || (isGamepadPress(e) && /^Arrow/.test(e.key))
+  const okPress = (e) => SUPPORTS.isTV && e?.code === 'Enter'
+  $condition = (e) => SUPPORTS.keybinds && !(e?.repeat && !repeatsWhenHeld(e)) && $page === page.PLAYER && !playerMenuOpen && !episodeDrawerOpen && !onlineSubsModalOpen && !seriesRateOpen && !clipRecorderOpen && !upNextVisible && !tvCompatBanner && !resolvePrompt && !skipPrompt && !(playbackFault && SUPPORTS.isTV) && !$tvRemoteOpen && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA' && !document.activeElement?.closest?.('.wt-side-panel') && (((!miniplayer && (!$modal || !modal.length) && !document.querySelector('.modal.show') && ((!SUPPORTS.isAndroid && !arrowsMoveFocus(e)) || okPress(e) || immersed))) || viewAnime)
 
   export let files = []
   export let playableFiles = []
@@ -830,6 +1026,8 @@
   let container = null
   let current = null
   const errorToasts = new Set()
+  /** What stopped the video, asked about in the player itself (`offerRetry`). @type {{ title: string, text: string } | null} */
+  let playbackFault = null
   let chapters = null
   let duration = 0.1
   let wasPaused = null
@@ -839,19 +1037,34 @@
   let immerseTimeout = null
   let bufferTimeout = null
   let appActive = true
+  /** Asked for with the headphones or the lock screen while the app is away: then it starts there too. */
+  let startsAway = false
+  /** Whether the viewer left the app on Android (with no small window) and asked for nothing since: a video that comes up then would play with nothing on the screen to stop it. */
+  const isLeftAlone = async () => SUPPORTS.isAndroid && !startsAway && await MPV.getProperty('shiro-left').catch(() => null) === true && !startsAway
   let isFullscreen = false
   let ended = false
   let playbackRate = 1
   let externalPlayerReady = false
   let launchedExternal = false
-  $: externalPlayback = !syncplayActive && ($settings.enableExternal || launchedExternal) && (SUPPORTS.isAndroid || $settings.playerPath)
+  function fileRequiresBuiltInPlayer (file) {
+    if (!file) return false
+    if (file.directShare) return true
+    if (SUPPORTS.isAndroid && file.offlineCached) return true
+    if (file.remoteFile) {
+      const rawTarget = String(file.externalUrl || file.url || file.path || '')
+      if (SUPPORTS.isAndroid && !/^https?:\/\//i.test(rawTarget)) return true
+      if (/^Basic\s+/i.test(String(file.headers?.Authorization || ''))) return true
+    }
+    return false
+  }
+  $: externalPlayback = !syncplayActive && !fileRequiresBuiltInPlayer(current) && ($settings.enableExternal || launchedExternal) && (SUPPORTS.isAndroid || $settings.playerPath)
   $: fallbackMediaDuration = ((current?.media?.media?.duration || media?.media?.duration || ((current?.media?.media?.format || media?.media?.format) && durationMap[current?.media?.media?.format || media?.media?.format]) || 24) * 60)
   $: safeduration = externalPlayback
     ? fallbackMediaDuration
     : (isTranscodedStream
         ? (transcodeFullDuration > 60
             ? transcodeFullDuration
-            : ((isFinite(duration) && duration > 60 && transcodeBaseTime === 0) ? duration : Math.max(fallbackMediaDuration, transcodeBaseTime + (isFinite(duration) ? duration : 0))))
+            : Math.max(fallbackMediaDuration, (Number.isFinite(duration) && duration > transcodeBaseTime) ? duration : 0))
         : (isFinite(duration) ? duration : currentTime))
   $: {
     if (hidden) setDiscordRPC(media, engine.currentTime)
@@ -862,7 +1075,10 @@
   }
 
   const pictureInPicture = new PiP(resetImmerse)
-  const holdSpeed = new HoldSpeed(playPause, { onHoldActivate: () => touchGestures?.cancelPending?.() })
+  const holdSpeed = new HoldSpeed(playPause, { onHoldActivate: () => {
+    touchGestures?.cancelPending?.()
+    clearLobbyDriftNudge() // the speed the hold goes back to is the viewer's
+  } })
   let lastHoldSpeedText = ''
   $: if ($holdSpeed) lastHoldSpeedText = $holdSpeed
   const thumbnails = new Thumbnails()
@@ -872,6 +1088,8 @@
   let compareOriginalShader = false
   let activeAudioNormEffective = 'off'
   let touchLocked = false
+  // A locked screen keeps its controls away: a tap's own mouse move, or a pause, brought them back.
+  $: if (touchLocked && !miniplayer && !immersed) immersed = true
   let episodeDrawerOpen = false
   let drawerTab = 'episodes'
   let seriesRateOpen = false
@@ -891,17 +1109,22 @@
   let clipLiveStartSec = null
   let lastEnabledSubId = null
   let seriesRateStars = 0
+  let seriesRateTouched = false
   let seriesRateHover = 0
   let seriesRateSaving = false
   let nextSequelMedia = null
   let nextSequelLoading = false
+  let sequelStarting = false
   const ratedSeriesPrompted = new Set()
   let audioDevices = []
   let lastExternalSub = { content: '', name: '' }
+  let externalSubShown = false
   let subSyncBusy = false
   let subSyncTool = ''
   let tvCompatBanner = false
   let tvCompatReason = ''
+  let manualStreamQualityPick = false
+  let tvCompatAutoSwitched = false
   let videoHeightPx = 1080
 
   const TONE_MAPPING_LABELS = { auto: 'Auto', 'bt.2446a': 'BT.2446a', spline: 'Spline', reinhard: 'Reinhard', clip: 'Clip' }
@@ -958,7 +1181,7 @@
   $: fitWidth = ($settings.playerVideoAspect || 'auto') === 'fill'
 
   $: if (engineMounted) {
-    engine.setVolume($volume.effectivePercent).catch(() => {})
+    engine.setVolume(Math.round($volume.effectivePercent * sleepFade)).catch(() => {})
     engine.setMute($volume.muted).catch(() => {})
   }
   $: if (engineMounted) {
@@ -1010,7 +1233,12 @@
   $: activeAudioTrack = audioTracks.find((t) => t.selected) || null
   $: activeAudioIs51 = is51AudioTrack(activeAudioTrack)
 
+  // "Auto (10 PM to 7 AM)" begins and ends while an episode plays, too.
+  let nightNow = resolveEffectiveAudioNorm('auto-night')
+  const nightTimer = setInterval(() => { nightNow = resolveEffectiveAudioNorm('auto-night') }, 60_000)
+  onDestroy(() => clearInterval(nightTimer))
   $: if (engineMounted) {
+    void nightNow
     const requestedAudioNorm = (Boolean(src) && !externalPlayback) ? ($settings.audioNormMode || 'off') : 'off'
     const requestedDialogueBoost = Boolean(src) && !externalPlayback && Boolean($settings.audioDialogueBoost)
     engine.setAudioNormMode(requestedAudioNorm, { dialogueBoost: requestedDialogueBoost })
@@ -1035,7 +1263,7 @@
       { quality: $settings.playerShaderQuality || (SUPPORTS.isAndroid ? 'fast' : 'hq'), videoHeight: videoHeightPx || 1080 }
     ).catch(() => {})
   }
-  $: if (media?.media?.id && src && !externalPlayback) {
+  $: if (media?.media?.id && src && !externalPlayback && isAbout(media, current)) {
     localPlaybackSnapshot.set({
       media: media.media,
       episode: media.episode ?? 1,
@@ -1077,27 +1305,34 @@
   function dismissErrorToasts () {
     for (const id of errorToasts) toast.dismiss(id)
     errorToasts.clear()
+    playbackFault = null
+  }
+
+  /** The show of the file that plays, also while its title is still looked up and "now playing" names the one before. */
+  function playingShowId () {
+    const id = current?.media?.media?.id || media?.media?.id
+    return id ? String(id) : ''
   }
 
   function mediaTrackMemoryKey () {
-    return `${media?.media?.id || media?.title || media?.parseObject?.title || media?.parseObject?.file_name || ''}`
+    return `${playingShowId() || media?.title || media?.parseObject?.title || media?.parseObject?.file_name || ''}`
   }
 
   function setLastAudio (key) {
     const showKey = mediaTrackMemoryKey()
     if (!showKey || !key) return
     cache.setEntry(caches.HISTORY, 'lastAudio', { ...(cache.getEntry(caches.HISTORY, 'lastAudio') || {}), [showKey]: key })
-    if (media?.media?.id) {
-      const idKey = String(media.media.id)
+    const idKey = playingShowId()
+    if (idKey) {
       const prev = ($settings.showTrackPrefs && typeof $settings.showTrackPrefs === 'object') ? $settings.showTrackPrefs : {}
       $settings.showTrackPrefs = { ...prev, [idKey]: { ...(prev[idKey] || {}), audio: key, updatedAt: Date.now() } }
     }
   }
 
   function checkAudio () {
-    volume.restore(engine, media)
+    volume.restore(engine, current?.media?.media?.id ? current.media : media)
     if (src && audioTracks.length > 1) {
-      const idKey = media?.media?.id ? String(media.media.id) : ''
+      const idKey = playingShowId()
       const syncedAudio = idKey ? $settings.showTrackPrefs?.[idKey]?.audio : null
       const lastAudio = syncedAudio || cache.getEntry(caches.HISTORY, 'lastAudio')?.[mediaTrackMemoryKey()] || null
       const preferredId = pickPreferredAudioTrack(audioTracks, $settings.audioLanguage, lastAudio)
@@ -1109,10 +1344,22 @@
     const showKey = mediaTrackMemoryKey()
     if (!showKey) return
     cache.setEntry(caches.HISTORY, 'lastSubtitle', { ...(cache.getEntry(caches.HISTORY, 'lastSubtitle') || {}), [showKey]: label })
-    if (media?.media?.id) {
-      const idKey = String(media.media.id)
+    const idKey = playingShowId()
+    if (idKey) {
       const prev = ($settings.showTrackPrefs && typeof $settings.showTrackPrefs === 'object') ? $settings.showTrackPrefs : {}
       $settings.showTrackPrefs = { ...prev, [idKey]: { ...(prev[idKey] || {}), sub: label, updatedAt: Date.now() } }
+    }
+  }
+
+  let externalSubContents = new Map()
+
+  function rememberExternalSub (added, content, name, makeActive = true) {
+    if (!content) return
+    const entry = { content, name: name || 'Subtitle.srt' }
+    if (added?.id != null) externalSubContents.set(Number(added.id), entry)
+    if (makeActive) {
+      lastExternalSub = entry
+      externalSubShown = true
     }
   }
 
@@ -1121,18 +1368,22 @@
     engine.selectSubtitleTrack(idOrNo).catch(() => {})
     if (idOrNo === 'no' || idOrNo === -1 || idOrNo == null) {
       activeSubId = 'no'
+      externalSubShown = false
       setLastSubtitle('OFF')
     } else {
       activeSubId = Number(idOrNo)
       lastEnabledSubId = Number(idOrNo)
       const chosen = track || subTracks.find((t) => t.id === Number(idOrNo))
+      const extSaved = externalSubContents.get(Number(idOrNo))
+      externalSubShown = Boolean(extSaved)
+      if (extSaved) lastExternalSub = { ...extSaved }
       if (chosen) setLastSubtitle(formatRememberedSubtitleKey(chosen, subTracks))
     }
   }
 
   function checkSubtitle () {
     if (userPickedSub || !subTracks.length) return
-    const idKey = media?.media?.id ? String(media.media.id) : ''
+    const idKey = playingShowId()
     const syncedSub = idKey ? $settings.showTrackPrefs?.[idKey]?.sub : null
     const lastSubtitle = syncedSub || cache.getEntry(caches.HISTORY, 'lastSubtitle')?.[mediaTrackMemoryKey()]
     const picked = pickPreferredSubtitleTrack(subTracks, {
@@ -1183,6 +1434,8 @@
     if (files?.length) {
       videos = files.filter(file => videoRx.test(file.name))
     } else {
+      if (current && isOverForOthers()) emitPlaybackHandoff(true) // closed in its ending
+      endProgressiveSeek()
       localSync.reset()
       wasPaused = null
       dismissErrorToasts()
@@ -1201,8 +1454,19 @@
       audioTracks = []
       subTracks = []
       activeSubId = 'no'
+      sidecarAttachGen += 1
+      transcodeReloadSyncMode = ''
+      suppressAutoPlayOnTranscodeReload = false
+      transcodeProbedFor = null
+      transcodeProbedChapters = false
+      transcodeFullChapters = null
       pendingSidecarSubs = []
+      pendingSidecarAudio = []
+      attachedSidecarAudioKeys = new Set()
+      externalSubContents = new Map()
+    attachingSidecarAudioKeys = new Set()
       userPickedSub = false
+      clearUpNext()
       clearSyncplayFile()
       engine.stop().catch(() => {})
       if (chapters) {
@@ -1251,33 +1515,217 @@
 
   async function flushPendingSidecarSubs (file) {
     if (!file || current !== file || !engine.ready) return
+    const gen = sidecarAttachGen
     const queued = pendingSidecarSubs
     pendingSidecarSubs = []
+    let addedAny = false
     for (const sub of queued) {
-      if (current !== file) return
+      if (gen !== sidecarAttachGen || current !== file) return
       try {
         let payload = sub
         if (!sub?.content && sub?.url) {
-          const fetchOpts = {
-            ...(sub.headers ? { headers: sub.headers } : {}),
-            ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? { signal: AbortSignal.timeout(15_000) } : {})
+          let content = ''
+          try {
+            const fetchOpts = {
+              ...(sub.headers ? { headers: sub.headers } : {}),
+              ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? { signal: AbortSignal.timeout(15_000) } : {})
+            }
+            const res = await fetch(sub.url, fetchOpts)
+            if (res.ok) content = await readCappedSubtitleText(res)
+          } catch {
+            // Packaged Desktop / Android WebView blocks cross-origin subtitle fetches with custom auth headers
+            // from external Plex, WebDAV, HTTP Directory, or non-CORS Emby/Jellyfin servers; fall back to CORS-free transport
+            // with raw bytes so legacy non-UTF-8 encodings (Windows-1250, Shift_JIS, etc.) decode cleanly.
+            const proxyRes = await mediaServerRequestFn(sub.url, { method: 'GET', headers: sub.headers || {}, timeoutMs: 15_000, wantBytes: true, bytes: true }).catch(() => null)
+            const b64 = proxyRes?.ok ? (proxyRes.bytesBase64 || proxyRes.base64 || proxyRes.bodyBase64 || '') : ''
+            if (b64 && b64.length <= Math.ceil(MAX_SIDECAR_SUB_BYTES * 1.4)) {
+              const bin = atob(b64)
+              const bytes = new Uint8Array(bin.length)
+              for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+              content = decodeSubtitleBytes(bytes)
+            } else if (proxyRes?.ok && typeof proxyRes.text === 'string' && proxyRes.text.length <= MAX_SIDECAR_SUB_BYTES) {
+              content = proxyRes.text
+            }
           }
-          const res = await fetch(sub.url, fetchOpts)
-          if (!res.ok) continue
-          const content = await readCappedSubtitleText(res)
-          if (!content?.trim() || current !== file) continue
+          if (gen !== sidecarAttachGen || current !== file) return
+          if (!content?.trim()) continue
           payload = { content, name: sub.name || 'Subtitle.ass' }
-          if (!lastExternalSub.content) lastExternalSub = { content, name: payload.name }
         }
-        await engine.addExternalSubtitle(payload, false)
+        if (sub.select) userPickedSub = true
+        const added = await engine.addExternalSubtitle(payload, sub.select === true)
+        if (gen !== sidecarAttachGen || current !== file) return
+        if (!added && sub.select) userPickedSub = false
+        if (added) {
+          addedAny = true
+          if (added.id != null && payload?.content) {
+            externalSubContents.set(Number(added.id), { content: payload.content, name: payload.name || 'Subtitle.ass' })
+          }
+          if (sub.second && added.id != null) selectSecondarySubtitle(added.id)
+        }
       } catch (e) {
         debug('Failed to attach sidecar subtitle:', e)
       }
     }
+    if (addedAny && gen === sidecarAttachGen && current === file) {
+      subTracks = engine.tracks.sub
+      if (!userPickedSub) checkSubtitle()
+    }
+  }
+
+  let attachingSidecarAudioKeys = new Set()
+
+  async function flushPendingSidecarAudio (file) {
+    if (!file || current !== file || !engine.ready || externalPlayback) return
+    const gen = sidecarAttachGen
+    const fileLoaded = canPlay || metadataLoadedFor === file
+    const candidates = []
+    if (pendingSidecarAudio.length) {
+      candidates.push(...pendingSidecarAudio.splice(0, pendingSidecarAudio.length))
+    }
+    const fileMediaId = Number(file?.media?.media?.id)
+    const fileEpisode = Number(ownEpisode(file?.media))
+    const fileHasOwnMedia = Number.isSafeInteger(fileMediaId) && fileMediaId > 0 && Number.isFinite(fileEpisode)
+    const resolvedMediaId = fileHasOwnMedia ? fileMediaId : Number(media?.media?.id)
+    const resolvedEpisode = fileHasOwnMedia ? fileEpisode : Number(media?.episode)
+    const mediaMatchesFile = fileLoaded && (
+      fileHasOwnMedia ||
+      ((!file?.media?.media?.id || !media?.media?.id || Number(file.media.media.id) === Number(media.media.id)) &&
+      (file?.media?.episode == null || media?.episode == null || Number(file.media.episode) === Number(media.episode)))
+    )
+    const requested = pendingAudioSelection.value
+    const requestedMatch = mediaMatchesFile && requested &&
+      Number(requested.mediaId) === resolvedMediaId &&
+      (Number(requested.episode) === resolvedEpisode || playsEpisode(file?.media, Number(requested.episode)))
+      ? requested
+      : null
+    const matchesRequestedExactPath = (trackPath) => Boolean(
+      requestedMatch && requestedMatch.path && String(requestedMatch.path).toLowerCase() === String(trackPath || '').toLowerCase()
+    )
+    // Discover sibling audio tracks next to local video files (Desktop)
+    if (!SUPPORTS.isAndroid && fileLoaded && file.localFile && file.path && typeof COMMON.listSiblingAudio === 'function') {
+      try {
+        const siblings = await COMMON.listSiblingAudio(file.path)
+        if (gen !== sidecarAttachGen || current !== file) return
+        for (const s of siblings || []) {
+          if (s?.path) {
+            candidates.push({
+              path: s.path,
+              name: s.name || 'Audio',
+              label: s.label || s.name || 'Audio',
+              language: s.language || '',
+              select: matchesRequestedExactPath(s.path)
+            })
+          }
+        }
+      } catch (e) {
+        debug('Failed to list sibling audio:', e)
+      }
+    }
+    // Discover library-indexed sidecar audio tracks matching this show & episode (works for local AND non-transcoded streamed releases;
+    // transcoded streams restart at 0 from `transcodeBaseTime` and rely on server-trimmed remoteAudioTracks instead).
+    if (!SUPPORTS.isAndroid && !isTranscodedStream && mediaMatchesFile && Number.isSafeInteger(resolvedMediaId) && resolvedMediaId > 0 && Number.isFinite(resolvedEpisode) && resolvedEpisode > 0) {
+      const indexed = audioTracksForEpisode(resolvedMediaId, resolvedEpisode)
+      for (const a of indexed) {
+        if (a?.path) {
+          candidates.push({
+            path: a.path,
+            name: a.name || 'Audio',
+            label: a.label || a.name || 'Audio',
+            language: a.language || '',
+            select: matchesRequestedExactPath(a.path)
+          })
+        }
+      }
+    }
+
+    // Deduplicate candidates before attaching so a library-indexed `select: true` flag is never lost to an unflagged sibling copy.
+    const mergedByKey = new Map()
+    for (const track of candidates) {
+      const key = String(track.path || track.url || '').trim().toLowerCase()
+      if (!key) continue
+      const prev = mergedByKey.get(key)
+      if (!prev) {
+        mergedByKey.set(key, { ...track })
+      } else {
+        mergedByKey.set(key, {
+          ...prev,
+          label: prev.label || track.label,
+          language: prev.language || track.language,
+          select: Boolean(prev.select || track.select)
+        })
+      }
+    }
+
+    // When auto-select is requested (without an explicit track path), prefer the viewer's configured audio language
+    // and respect any remembered per-show audio preference instead of blindly picking the alphabetically first file.
+    if (requestedMatch?.autoSelect && !requestedMatch.path && mergedByKey.size > 0) {
+      const hasRememberedAudio = Boolean(
+        Number.isSafeInteger(resolvedMediaId) &&
+        resolvedMediaId > 0 &&
+        $settings.showTrackPrefs?.[String(resolvedMediaId)]?.audio
+      )
+      if (!hasRememberedAudio) {
+        const prefLang = normalizeLanguageCode($settings.audioLanguage)
+        let chosenKey = ''
+        if (prefLang) {
+          for (const [k, t] of mergedByKey.entries()) {
+            if (normalizeLanguageCode(t.language) === prefLang) {
+              chosenKey = k
+              break
+            }
+          }
+        }
+        if (!chosenKey) chosenKey = mergedByKey.keys().next().value || ''
+        if (chosenKey) {
+          const picked = mergedByKey.get(chosenKey)
+          if (picked) mergedByKey.set(chosenKey, { ...picked, select: true })
+        }
+      }
+    }
+
+    let addedAny = false
+    let explicitlySelected = false
+    for (const [key, track] of mergedByKey.entries()) {
+      if (gen !== sidecarAttachGen || current !== file) return
+      if (attachedSidecarAudioKeys.has(key) || attachingSidecarAudioKeys.has(key)) continue
+      attachingSidecarAudioKeys.add(key)
+      try {
+        const shouldSelect = Boolean(track.select && !explicitlySelected)
+        const pickedBefore = userPickedAudio
+        if (shouldSelect) userPickedAudio = true // asked for with the release: the new track list must not choose by language again
+        const added = await engine.addExternalAudio(track, shouldSelect).catch((e) => {
+          debug('Failed to attach sidecar audio:', e)
+          return null
+        })
+        if (!added && shouldSelect && gen === sidecarAttachGen && current === file) userPickedAudio = pickedBefore
+        if (added && gen === sidecarAttachGen && current === file) {
+          attachedSidecarAudioKeys.add(key)
+          addedAny = true
+          if (shouldSelect) {
+            explicitlySelected = true
+            showGestureOsd(`Audio loaded: ${track.label || track.name}`)
+          }
+        }
+      } finally {
+        attachingSidecarAudioKeys.delete(key)
+      }
+    }
+    if (requestedMatch && gen === sidecarAttachGen && current === file && (explicitlySelected || addedAny || mergedByKey.size === 0)) {
+      pendingAudioSelection.set(null)
+    }
+    if (addedAny && gen === sidecarAttachGen && current === file) {
+      audioTracks = engine.tracks.audio
+      if (!explicitlySelected && !userPickedAudio) checkAudio()
+    }
+  }
+
+  $: if (current && engine?.ready && !externalPlayback && (canPlay || metadataLoadedFor === current) && media?.media?.id && media?.episode != null) {
+    flushPendingSidecarAudio(current)
   }
 
   async function handleCurrent (file) {
     clearPendingLocalSeekReports()
+    endProgressiveSeek()
     dismissErrorToasts()
     holdSpeed.reset()
     if (syncplayActive) {
@@ -1297,7 +1745,18 @@
     subTracks = []
     activeSubId = 'no'
     userPickedSub = false
+    userPickedAudio = false
+    sidecarAttachGen += 1
+    transcodeReloadSyncMode = ''
+    suppressAutoPlayOnTranscodeReload = false
+    transcodeProbedFor = null
+    transcodeProbedChapters = false
+    transcodeFullChapters = null
+    userSeekedDuringResume = false
     pendingSidecarSubs = []
+    pendingSidecarAudio = []
+    attachedSidecarAudioKeys = new Set()
+    attachingSidecarAudioKeys = new Set()
     onlineSubsModalOpen = false
     onlineSubsCount = 0
     filler = null
@@ -1320,16 +1779,23 @@
       skipNextProgress = false
       currentSkippable = null
       completed = false
+      externalDone = false
       offlineThresholdHandled = false
       subDelay = 0
       subDelayText = ''
       audioDelay = 0
       activeSecondarySubId = 'no'
+      secondSubAgain = null
       lastExternalSub = { content: '', name: '' }
+      externalSubShown = false
+      subDelayRestoredFor = null
+      externalSubContents = new Map()
       abLoopState = { a: null, b: null }
       compareOriginalShader = false
       tvCompatBanner = false
       tvCompatReason = ''
+      manualStreamQualityPick = false
+      tvCompatAutoSwitched = false
       lastDropSample = { dropped: 0, presented: 0, at: 0 }
       upNextDismissed = false
       seriesRateOpen = false
@@ -1349,14 +1815,81 @@
 
   async function reloadCurrent () {
     if (!current || externalPlayback) return
-    await setCurrent(current, false)
+    // After a failed load the engine has no position any more; the page still has the last one.
+    const resumePos = Math.max(0, engine.ready ? getEffectiveTime() : currentTime)
+    keepSecondSub()
+    pendingSidecarSubs = addedSubtitleAgain(current)
+    userPickedSub = false
+    pendingSidecarAudio = []
+    attachedSidecarAudioKeys = new Set()
+    attachingSidecarAudioKeys = new Set()
+    sidecarAttachGen += 1
+    transcodeReloadSyncMode = 'quality'
+    suppressAutoPlayOnTranscodeReload = false
+    if (chapters) {
+      chapters.destroy()
+      chapters = null
+    }
+    transcodeProbedFor = null
+    transcodeProbedChapters = false
+    const activeAudioIdx = currentAudioTrackIndex()
+    if (isTranscodedStream && current?.remoteEpisodeId) {
+      const startSec = Math.floor(resumePos)
+      const nextUrl = buildRemoteEpisodeUrl(current.remoteEpisodeId, {
+        quality: current.remoteStreamQuality,
+        startSec,
+        audioTrack: activeAudioIdx,
+        includeToken: !current.headers
+      })
+      if (nextUrl) {
+        transcodeBaseTime = startSec
+        current.url = nextUrl
+        current.transcodeStartSec = startSec
+        if (current.headers) {
+          current.externalUrl = buildRemoteEpisodeUrl(current.remoteEpisodeId, {
+            quality: current.remoteStreamQuality,
+            startSec,
+            audioTrack: activeAudioIdx,
+            includeToken: true
+          }) || nextUrl
+        }
+      }
+      await setCurrent(current, false, 0)
+      return
+    }
+    if (SUPPORTS.html5Player && current?.remoteFile && current?.remoteEpisodeId && current?.remoteStreamQuality && current.remoteStreamQuality !== 'original') {
+      const startSec = Math.floor(resumePos)
+      const nextUrl = buildRemoteEpisodeUrl(current.remoteEpisodeId, {
+        quality: current.remoteStreamQuality,
+        startSec,
+        audioTrack: activeAudioIdx,
+        includeToken: true
+      })
+      if (nextUrl) {
+        current.url = nextUrl
+        current.externalUrl = nextUrl
+        current.transcodeStartSec = startSec
+      }
+    }
+    await setCurrent(current, false, resumePos)
   }
 
-  async function setCurrent (file, launchExternal = false) {
-    if ((externalPlayback || launchExternal) && document.fullscreenElement) document.exitFullscreen?.()?.catch?.(() => {})
-    const useExternal = !syncplayActive && (settings.value.enableExternal || launchExternal)
-    launchedExternal = !syncplayActive && launchExternal
-    if (!externalPlayback && !launchedExternal) {
+  async function setCurrent (file, launchExternal = false, startTimeOverride = null) {
+    stoppedLoading = false
+    const forcedBuiltIn = fileRequiresBuiltInPlayer(file)
+    const wantExternal = !syncplayActive && (settings.value.enableExternal || launchExternal) && (SUPPORTS.isAndroid || Boolean(settings.value.playerPath))
+    const useExternal = !forcedBuiltIn && wantExternal
+    if (useExternal && document.fullscreenElement) document.exitFullscreen?.()?.catch?.(() => {})
+    launchedExternal = !syncplayActive && !forcedBuiltIn && launchExternal
+    if (forcedBuiltIn && wantExternal) {
+      const reason = file?.offlineCached
+        ? 'Saved offline episodes play in Shiro\'s built-in player.'
+        : (/^Basic\s+/i.test(String(file?.headers?.Authorization || ''))
+            ? 'Password-protected shares play in Shiro\'s built-in player.'
+            : 'This episode plays in Shiro\'s built-in player.')
+      toast.message('Playing in Shiro', { description: reason })
+    }
+    if (!useExternal) {
       chapters = new Chapters()
       if (!file.remoteFile) TORRENT.setPlayback(file, useExternal)
       // Load sidecar subtitles for BOTH remote streams (url) AND offline-cached mobile episodes (local path).
@@ -1366,16 +1899,27 @@
           else if (sub?.path) pendingSidecarSubs.push({ path: sub.path, name: sub.name || 'Subtitle.ass' })
         }
       }
+      queueSecondSub()
+      if (Array.isArray(file.remoteAudioTracks) && file.remoteAudioTracks.length) {
+        for (const aud of file.remoteAudioTracks) {
+          if (aud?.url) pendingSidecarAudio.push({ url: sidecarAudioUrlForPlayback(aud.url, file, transcodeBaseTime), headers: aud.headers || file.headers || null, name: aud.name || 'Audio', label: aud.label || aud.name || 'Audio', language: aud.language || aud.lang || '' })
+          else if (aud?.path) pendingSidecarAudio.push({ path: aud.path, name: aud.name || 'Audio', label: aud.label || aud.name || 'Audio', language: aud.language || aud.lang || '' })
+        }
+      }
       src = file.url || file.path || ''
       if (engineMountPromise) await engineMountPromise
       if (current !== file) return
       // Decision #4: pass validated local file paths directly to libmpv on Desktop (skipping loopback HTTP overhead).
       const localPath = (!SUPPORTS.isAndroid && file.localFile && file.path) ? file.path : ''
+      const effectiveStart = startTimeOverride != null
+        ? Math.max(0, Number(startTimeOverride) || 0)
+        : (Number(file.startTime) > 0 ? Number(file.startTime) : 0)
       await engine.load({
         url: file.url || '',
         localPath,
         headers: file.headers || null,
-        startTime: Number(file.startTime) > 0 ? Number(file.startTime) : 0
+        startTime: effectiveStart,
+        explicitStartTime: startTimeOverride != null
       })
       if (current !== file) return
       syncAndroidViewport()
@@ -1456,18 +2000,27 @@
   }
 
   let hasNext = false
+  /** Whether the app goes on by itself at the end: never to a special nobody has placed. */
+  let goesOnByItself = false
   let hasLast = false
+  /** The file before (-1) or after (1) this one, past the specials nobody has placed. With nothing else in the release, the viewer goes through those too. */
+  function fileBeside (file, step, byItself = false) {
+    let index = videos.indexOf(file) + step
+    while (isUnplacedSpecial(videos[index]) && (byItself || videos.some((video) => !isUnplacedSpecial(video)))) index += step
+    return videos[index]
+  }
   function checkAvail (media, current, inSyncplay = syncplayActive, spPlaylist = $state?.playlist, spIndex = $state?.playlistIndex) {
     if (inSyncplay) {
       const step = decideNextPlaylistStep({ currentName: current?.name || '', playlist: spPlaylist || [], roomIndex: spIndex ?? null })
-      hasNext = step.action !== 'none'
+      hasNext = goesOnByItself = step.action !== 'none'
       hasLast = false
       return
     }
     if ((((media?.media?.nextAiringEpisode?.episode - 1 || getMediaMaxEp(media?.media)) - (media?.zeroEpisode ? 1 : 0)) > lastEpisodePlaying(media)) || ((media?.media && !media.media.nextAiringEpisode?.episode && !media.media.airingSchedule?.nodes?.[0]?.episode && !media.media.episodes))) hasNext = true
-    else hasNext = videos.indexOf(current) !== videos.length - 1
+    else hasNext = !!fileBeside(current, 1)
+    goesOnByItself = hasNext && !isUnplacedSpecial(fileBeside(current, 1))
     if (media?.media && (media?.episode > 1 || (media?.zeroEpisode && media?.episode === 1))) hasLast = true
-    else hasLast = videos.indexOf(current) > 0
+    else hasLast = !!fileBeside(current, -1)
   }
 
   async function loadAnimeProgress () {
@@ -1479,22 +2032,29 @@
     if (progressLoadedFor === current) return
     progressLoadedFor = current
     const file = current
+    userSeekedDuringResume = false
     try {
       const pullMediaId = current?.media?.media?.id || media?.media?.id
-      const pullEp = isValidNumber(current?.media?.episode) ? current.media.episode : (isValidNumber(media?.episode) ? media.episode : null)
-      if (remoteServerEnabled.value && pullMediaId && pullEp != null) {
-        await syncRemoteProgress({ mediaId: pullMediaId, episode: pullEp }).catch(() => {})
+      const ownEp = ownEpisode(current?.media)
+      const pullEp = isValidNumber(ownEp) ? ownEp : (isValidNumber(media?.episode) ? media.episode : null)
+      if (remoteServerEnabled.value && remoteServerState.value?.status === 'connected' && pullMediaId && pullEp != null) {
+        await syncRemoteProgress({ mediaId: pullMediaId, episode: pullEp, timeoutMs: 1_500 }).catch(() => {})
       }
-      if (current !== file) return
+      if (current !== file || userSeekedDuringResume) return
       let animeProgress
-      if (!current?.media?.media?.id || !isValidNumber(current?.media?.episode) || current?.media?.failed || !media?.media?.id || !isValidNumber(media?.episode)) animeProgress = await getAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name })
-      else animeProgress = await getAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name, mediaId: current.media.media.id, episode: current.media.episode })
-      if (!animeProgress || current !== file) return
+      if (!current?.media?.media?.id || !isValidNumber(ownEp) || current?.media?.failed || !media?.media?.id || !isValidNumber(media?.episode)) animeProgress = await getAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name })
+      else animeProgress = await getAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name, mediaId: current.media.media.id, episode: ownEp })
+      if (!animeProgress || current !== file || userSeekedDuringResume) return
+
+      const savedDur = Number(animeProgress.safeduration) || 0
+      const savedPos = Number(animeProgress.currentTime) || 0
+      const alreadyFinished = savedDur > 60 && ((savedDur - savedPos) <= 15 || (savedPos / savedDur) >= 0.98)
+      if (alreadyFinished) return
 
       skipNextProgress = true
-      const resumeAt = Math.max(animeProgress.currentTime - 5, 0) // Load 5 seconds before
+      const resumeAt = Math.max(savedPos - 5, 0) // Load 5 seconds before
       if (Math.abs(resumeAt - getEffectiveTime()) > (isTranscodedStream ? 8 : 1)) {
-        seekTo(resumeAt, isTvHardwareDecode() ? 'keyframes' : 'exact')
+        seekTo(resumeAt, isTvHardwareDecode() ? 'keyframes' : 'exact', { remote: true })
       }
     } finally {
       if (current === file) progressRestoredFor = file
@@ -1516,12 +2076,30 @@
       if (engine.ready) seekTo(0, 'exact')
     }
     const pos = error ? 0 : getEffectiveTime()
-    const epRange = current?.media?.episodeRange || media?.episodeRange || null
+    const epRange = current?.media?.episodeRange || (isAbout(media, current) && media.episodeRange) || null
     const rawParsedEp = media?.episode || current?.media?.parseObject?.episode_number
     const parsedEpLabel = Array.isArray(rawParsedEp) ? rawParsedEp.join('-') : rawParsedEp
-    if (!current?.media?.media?.id || !isValidNumber(current?.media?.episode) || current?.media?.failed || !media?.media?.id || !isValidNumber(media?.episode)) setAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + (parsedEpLabel ? ` E${parsedEpLabel}` : ''))) : current?.name, ...(epRange ? { episodeRange: epRange } : {}), currentTime: pos, safeduration })
-    else setAnimeProgress({ mediaId: current.media.media.id, episode: current.media.episode, ...(epRange ? { episodeRange: epRange } : {}), currentTime: pos, safeduration })
+    const ownEp = ownEpisode(current?.media)
+    const resolvedId = (current?.media?.media?.id && isValidNumber(ownEp) && !current?.media?.failed && media?.media?.id && isValidNumber(media?.episode))
+      ? { mediaId: current.media.media.id, episode: ownEp }
+      : null
+    const fallbackName = !resolvedId
+      ? (current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + (parsedEpLabel ? ` E${parsedEpLabel}` : ''))) : current?.name)
+      : null
+    // Ported from lycoris.cafe v2: do not commit a brand-new progress entry for brief/accidental opens
+    // (< 60s on normal episodes or < 15% on shorts) unless an entry already exists or we are resetting on error.
+    if (!error) {
+      const existingProgress = resolvedId
+        ? getAnimeProgress({ mediaId: resolvedId.mediaId, episode: resolvedId.episode })
+        : getAnimeProgress({ name: fallbackName })
+      if (!existingProgress && !isMeaningfulWatchPosition(pos, safeduration)) return
+    }
+    if (!resolvedId) setAnimeProgress({ name: fallbackName, ...(epRange ? { episodeRange: epRange } : {}), currentTime: pos, safeduration })
+    else setAnimeProgress({ mediaId: resolvedId.mediaId, episode: resolvedId.episode, ...(epRange ? { episodeRange: epRange } : {}), currentTime: pos, safeduration })
     if (paused || error) cache.flush?.().catch?.(() => {})
+    if (!paused && !error && current && media?.media?.id) {
+      emitPlaybackHandoff(false)
+    }
   }
   const progressSaveInterval = setInterval(() => {
     if (!paused) saveAnimeProgress()
@@ -1543,6 +2121,7 @@
 
   let activeSecondarySubId = 'no'
   function selectSecondarySubtitle (idOrNo) {
+    secondSubAgain = null
     activeSecondarySubId = (idOrNo === 'no' || idOrNo === -1 || idOrNo == null) ? 'no' : Number(idOrNo)
     engine.selectSecondarySubtitleTrack(activeSecondarySubId).catch(() => {})
   }
@@ -1551,14 +2130,19 @@
   let subDelayText = ''
   let subDelayVisible = false
   let subDelayTimeout
-  $: if (engineMounted) engine.setSubtitleDelay(subDelay).catch(() => {})
+  $: activeSubTrack = activeSubId === 'no' ? null : (subTracks.find((t) => t.id === activeSubId) || null)
+  $: effectiveSubDelay = subDelay - (isTranscodedStream && transcodeBaseTime > 0 && activeSubTrack?.isExternal ? transcodeBaseTime : 0)
+  $: if (engineMounted) engine.setSubtitleDelay(effectiveSubDelay).catch(() => {})
+  $: activeSecondarySubTrack = activeSecondarySubId === 'no' ? null : (subTracks.find((t) => t.id === activeSecondarySubId) || null)
+  $: effectiveSecondarySubDelay = (isTranscodedStream && transcodeBaseTime > 0 && activeSecondarySubTrack?.isExternal) ? -transcodeBaseTime : 0
+  $: if (engineMounted) engine.setSecondarySubtitleDelay?.(effectiveSecondarySubDelay)?.catch?.(() => {})
   function setSubDelay (delay, remember = true) {
     const rounded = Number((Number(delay) || 0).toFixed(2))
     subDelay = rounded
     subDelayText = subDelay > 0 ? `+${subDelay}s` : `${subDelay}s`
     showGestureOsd(`Subtitle delay ${subDelayText}`)
-    if (remember && media?.media?.id) {
-      const idKey = String(media.media.id)
+    const idKey = playingShowId()
+    if (remember && idKey) {
       const prev = ($settings.showSubtitleDelays && typeof $settings.showSubtitleDelays === 'object') ? { ...$settings.showSubtitleDelays } : {}
       if (rounded === 0) delete prev[idKey]
       else prev[idKey] = rounded
@@ -1566,9 +2150,13 @@
     }
   }
 
+  let subDelayRestoredFor = null
   function restoreShowSubtitleDelay () {
-    const idKey = media?.media?.id ? String(media.media.id) : ''
-    const saved = idKey ? Number($settings.showSubtitleDelays?.[idKey]) : 0
+    const idKey = playingShowId()
+    // Once for each play: a stream that is loaded again keeps the delay it has (none after Auto-Sync).
+    if (!idKey || subDelayRestoredFor === current) return
+    subDelayRestoredFor = current
+    const saved = Number($settings.showSubtitleDelays?.[idKey])
     if (Number.isFinite(saved) && saved !== 0) {
       subDelay = saved
     }
@@ -1582,7 +2170,7 @@
   let sleepEndsAt = 0
   let sleepRemainingMin = 0
   let sleepInterval = null
-  let sleepPreFadeVol = null
+  let sleepFade = 1 // how much of the viewer's volume is left
 
   function clearSleepTimer () {
     sleepTimerMode = 'off'
@@ -1592,10 +2180,7 @@
       clearInterval(sleepInterval)
       sleepInterval = null
     }
-    if (sleepPreFadeVol != null && engineMounted) {
-      engine.setVolume(sleepPreFadeVol).catch(() => {})
-      sleepPreFadeVol = null
-    }
+    sleepFade = 1
   }
 
   function setSleepTimer (mode) {
@@ -1616,19 +2201,13 @@
     sleepInterval = setInterval(() => {
       const leftMs = sleepEndsAt - Date.now()
       if (leftMs <= 0) {
-        const restoreVol = sleepPreFadeVol
         clearSleepTimer()
         if (!paused) setPaused(true)
-        if (restoreVol != null && engineMounted) engine.setVolume(restoreVol).catch(() => {})
         showGestureOsd('Sleep timer ended: playback paused')
       } else {
         sleepRemainingMin = Math.max(1, Math.ceil(leftMs / 60_000))
         // Gently fade audio down over the last 20 seconds so playback does not cut abruptly.
-        if (leftMs <= 20_000 && !paused && engineMounted) {
-          if (sleepPreFadeVol == null) sleepPreFadeVol = $volume.effectivePercent
-          const factor = Math.max(0.05, leftMs / 20_000)
-          engine.setVolume(Math.round(sleepPreFadeVol * factor)).catch(() => {})
-        }
+        if (leftMs <= 20_000 && !paused) sleepFade = Math.max(0.05, leftMs / 20_000)
       }
     }, 2_000)
     sleepInterval.unref?.()
@@ -1641,8 +2220,10 @@
   // A-B Loop & Frame-step
   let abLoopState = { a: null, b: null }
   async function triggerAbLoop (action = 'cycle') {
-    const next = await engine.setAbLoop(action).catch(() => ({ a: null, b: null }))
-    abLoopState = next || { a: null, b: null }
+    // The engine counts a converted stream from where it was started; kept here as places in the episode.
+    const streamStart = isTranscodedStream ? transcodeBaseTime : 0
+    const next = await engine.setAbLoop(action).catch(() => null)
+    abLoopState = { a: next?.a != null ? next.a + streamStart : null, b: next?.b != null ? next.b + streamStart : null }
     if (abLoopState.a != null && abLoopState.b != null) {
       showGestureOsd(`A-B Loop: ${toTS(abLoopState.a)} to ${toTS(abLoopState.b)}`)
     } else if (abLoopState.a != null) {
@@ -1650,6 +2231,20 @@
     } else {
       showGestureOsd('A-B Loop cleared')
     }
+  }
+
+  /** The same video was loaded again, maybe from another place of a converted stream: its loop goes on. */
+  function restoreAbLoop () {
+    if (abLoopState.a == null) return
+    const streamStart = isTranscodedStream ? transcodeBaseTime : 0
+    engine.restoreAbLoop({ a: abLoopState.a - streamStart, b: abLoopState.b != null ? abLoopState.b - streamStart : null }).catch(() => {})
+  }
+
+  /** A converted stream that starts past A cannot go back to it by itself: at B it is loaded from A again. @param {number} before the time at the last look */
+  function loopBackBeforeStream (before) {
+    const { a, b } = abLoopState
+    if (!isTranscodedStream || a == null || b == null || a >= transcodeBaseTime || wasPaused != null || transcodeSeekPending != null) return
+    if (before < b && currentTime >= b) seekTo(a, 'exact')
   }
 
   async function stepFrame (dir = 1) {
@@ -1666,15 +2261,26 @@
   let onlineSubsPrevFocus = null
   let onlineSubsCardEl = null
   let lastHandoffPublishSig = ''
+  let lastHandoffPublishAt = 0
 
-  function emitPlaybackHandoff (isPaused) {
-    if (!media?.media?.id) return
-    const sig = `${media.media.id}:${media.episode ?? 1}:${current?.remoteEpisodeId || ''}:${isPaused ? 1 : 0}`
-    if (!isPaused && sig === lastHandoffPublishSig) return
+  /** Nothing is left here to continue on another device: the episode is at its end, or in its ending. */
+  function isOverForOthers () {
+    const now = getEffectiveTime()
+    return isAsGoodAsOver(now, safeduration) || !!chapters?.isOnlyEndingLeft(now, safeduration)
+  }
+
+  function emitPlaybackHandoff (isPaused, { force = false } = {}) {
+    if (!media?.media?.id || !isAbout(media, current)) return
+    const now = Date.now()
+    const ep = (media.episode != null && Number.isFinite(Number(media.episode))) ? Number(media.episode) : 1
+    const sig = `${media.media.id}:${ep}:${current?.remoteEpisodeId || ''}:${isPaused ? 1 : 0}`
+    // Throttle periodic playing heartbeats to every 30 s so Continue Here stays fresh and never expires mid-episode.
+    if (!isPaused && !force && sig === lastHandoffPublishSig && (now - lastHandoffPublishAt) < 30_000) return
     lastHandoffPublishSig = sig
+    lastHandoffPublishAt = now
     publishPlaybackHandoff({
-      mediaId: media.media.id,
-      episode: media.episode ?? 1,
+      mediaId: isPaused && isOverForOthers() ? 0 : media.media.id, // no show: what was told of this device before is taken back
+      episode: ep,
       title: media.title || media.media?.title?.userPreferred || '',
       remoteEpisodeId: current?.remoteEpisodeId || '',
       currentTime: getEffectiveTime(),
@@ -1715,15 +2321,26 @@
     resetImmerse()
   }
 
-  async function applyDownloadedOnlineSubtitle ({ item, content, filename, asSecondary = false }) {
-    if (!content) return
+  /** Add a subtitle the viewer chose. One the player did not take gives null, and the automatic choice goes on as before. */
+  async function addChosenSubtitle (source, select = true) {
     const targetFile = current
+    const pickedBefore = userPickedSub
+    userPickedSub = true
+    const added = await engine.addExternalSubtitle(source, select).catch(() => null)
+    if (!added && current === targetFile) userPickedSub = pickedBefore
+    return added
+  }
+
+  /** @param {any} targetFile the file that played when the subtitle was picked; the download may end after the episode changed */
+  async function applyDownloadedOnlineSubtitle ({ item, content, filename, asSecondary = false }, targetFile = current) {
+    if (!content || current !== targetFile) return false
     const subName = filename || item?.name || 'Online.srt'
-    if (!asSecondary) userPickedSub = true
-    const added = await engine.addExternalSubtitle({ content, name: subName }, !asSecondary).catch(() => null)
-    if (current !== targetFile) return
-    if (!asSecondary && added) {
-      lastExternalSub = { content, name: subName }
+    const added = asSecondary
+      ? await engine.addExternalSubtitle({ content, name: subName }, false).catch(() => null)
+      : await addChosenSubtitle({ content, name: subName })
+    if (current !== targetFile) return false
+    if (added) {
+      rememberExternalSub(added, content, subName, !asSecondary)
     }
     if (asSecondary && added?.id) {
       selectSecondarySubtitle(added.id)
@@ -1734,22 +2351,34 @@
       closeOnlineSubtitlesModal()
     } else {
       showGestureOsd('Could not load subtitle track')
+      return false
     }
+    return true
   }
 
-  $: remoteSubSyncAvailable = Boolean(current?.remoteEpisodeId && $remoteServerEnabled && $remoteServerState?.capabilities?.subtitleSync)
+  $: shiroPcPaired = Boolean($remoteServerEnabled && isShiroCompanionMode($settings?.remoteServer?.mode))
+  $: remoteSubSyncAvailable = Boolean(current?.remoteEpisodeId && shiroPcPaired && $remoteServerState?.capabilities?.subtitleSync)
   $: canAutoSyncSubtitle = Boolean((!SUPPORTS.isAndroid && !SUPPORTS.html5Player) || remoteSubSyncAvailable)
 
   async function autoSyncSubtitleTiming () {
     if (subSyncBusy || !canAutoSyncSubtitle) return
-    if (!lastExternalSub.content) {
+    const activeSubTrack = activeSubId !== 'no' ? subTracks.find((t) => Number(t.id) === Number(activeSubId)) : null
+    const activeExt = (activeSubTrack && (activeSubTrack.isExternal || activeSubTrack.external))
+      ? (externalSubContents.get(Number(activeSubTrack.id)) || null)
+      : lastExternalSub
+    if (!activeExt?.content) {
       toast.info('Load an external or online subtitle first', {
         description: 'Add a subtitle file or download one from Online Subtitles, then run Auto-Sync.'
       })
       return
     }
-    const useRemoteSync = Boolean(current?.remoteEpisodeId && $remoteServerEnabled && (SUPPORTS.isAndroid || SUPPORTS.html5Player || !current?.path))
-    if (!useRemoteSync && !current?.path) {
+    const localVideoPath = String(
+      current?.localPath ||
+      (current?.localFile && !current?.remoteFile ? current?.path : '') ||
+      (typeof current?.path === 'string' && /^(?:[A-Za-z]:[\\/]|\/)/.test(current.path) ? current.path : '')
+    ).trim()
+    const useRemoteSync = Boolean(current?.remoteEpisodeId && shiroPcPaired && (SUPPORTS.isAndroid || SUPPORTS.html5Player || !localVideoPath))
+    if (!useRemoteSync && !localVideoPath) {
       toast.info('Auto-sync requires a local or PC-streamed video file', {
         description: 'You can still fine-tune timing with Subtitle Delay (Shift + , / .).'
       })
@@ -1761,20 +2390,25 @@
     try {
       const res = useRemoteSync
         ? await syncRemoteEpisodeSubtitle(targetFile.remoteEpisodeId, {
-            subtitleContent: lastExternalSub.content,
-            subtitleName: lastExternalSub.name || 'Subtitle.srt'
+            subtitleContent: activeExt.content,
+            subtitleName: activeExt.name || 'Subtitle.srt'
           })
         : await MPV.syncSubtitle({
-            videoPath: targetFile.path,
-            subtitleContent: lastExternalSub.content,
-            subtitleName: lastExternalSub.name || 'Subtitle.srt'
+            videoPath: localVideoPath,
+            subtitleContent: activeExt.content,
+            subtitleName: activeExt.name || 'Subtitle.srt'
           })
       if (current !== targetFile) return
       if (res?.ok && res?.content) {
-        const syncedName = lastExternalSub.name ? `[Synced] ${lastExternalSub.name}` : 'Synced.srt'
-        lastExternalSub = { content: res.content, name: syncedName }
+        const syncedName = activeExt.name ? `[Synced] ${activeExt.name}` : 'Synced.srt'
+        const syncedAdded = await addChosenSubtitle({ content: res.content, name: syncedName })
+        if (current !== targetFile) return
+        if (!syncedAdded) {
+          showGestureOsd('Could not load subtitle track')
+          return
+        }
         subDelay = 0
-        await engine.addExternalSubtitle({ content: res.content, name: syncedName }, true)
+        rememberExternalSub(syncedAdded, res.content, syncedName, true)
         showGestureOsd(`Subtitles synced (${res.tool || 'auto'})`)
         toast.success('Subtitles auto-synced', {
           description: `Aligned timing with ${res.tool || 'auto-sync tool'}.`,
@@ -2049,13 +2683,19 @@
   // "Up Next in 10s" overlay: NEVER shown during ED! Only after ED finishes,
   // or when no ED chapter exists in the final 10s, or right when user chooses to skip ED.
   let upNextVisible = false
+  let upNextManual = false
+  let upNextShownAt = 0
   let upNextCountdown = 10
+  let upNextTotal = 10
   let upNextDismissed = false
   let upNextTimer = null
 
   function clearUpNext () {
     upNextVisible = false
+    upNextManual = false
+    upNextShownAt = 0
     upNextCountdown = 10
+    upNextTotal = 10
     if (upNextTimer) {
       clearInterval(upNextTimer)
       upNextTimer = null
@@ -2067,10 +2707,17 @@
     clearUpNext()
   }
 
-  function triggerUpNext (seconds = 10) {
-    if (upNextDismissed || upNextVisible || !hasNext || syncplayActive || lobbyState.value || sleepTimerMode === 'episode') return
+  let upNextSeekGuardUntil = 0
+
+  function triggerUpNext (seconds = 10, { manual = false, seekGuardMs = 0 } = {}) {
+    if (upNextDismissed || upNextVisible || !goesOnByItself || !$settings.playerAutoplay || syncplayActive || lobbyState.value || sleepTimerMode === 'episode') return false
     upNextVisible = true
-    upNextCountdown = Math.max(3, Math.round(seconds))
+    upNextManual = !!manual
+    upNextShownAt = Number(currentTime) || 0
+    upNextSeekGuardUntil = seekGuardMs > 0 ? Date.now() + seekGuardMs : 0
+    const startSec = Math.max(3, Math.round(seconds))
+    upNextTotal = startSec
+    upNextCountdown = startSec
     if (SUPPORTS.isTV) {
       immersed = false
       tick().then(() => {
@@ -2080,25 +2727,41 @@
     }
     if (upNextTimer) clearInterval(upNextTimer)
     upNextTimer = setInterval(() => {
-      if (paused || !upNextVisible) return
+      if (paused || !upNextVisible || !current) return
+      if (sleepTimerMode === 'episode') {
+        clearUpNext()
+        return
+      }
       upNextCountdown -= 1
       if (upNextCountdown <= 0) {
-        clearUpNext()
-        playNext()
+        playNext(true)
       }
     }, 1000)
     upNextTimer.unref?.()
+    return true
   }
 
   function checkUpNextOverlay () {
-    if (upNextDismissed || upNextVisible || !hasNext || !$settings.playerAutoplay || syncplayActive || lobbyState.value || sleepTimerMode === 'episode') return
+    if (upNextDismissed || !goesOnByItself || !$settings.playerAutoplay || syncplayActive || lobbyState.value || sleepTimerMode === 'episode') return
     if (!safeduration || safeduration < 60) return
     const live = Number(currentTime) || 0
     const remaining = safeduration - live
     const curCh = chapters?.findChapter(live)
     const curSkipKind = curCh ? chapters?.isChapterSkippable(curCh) : null
-    // NEVER show Up Next while inside an Ending / Outro / Credits chapter!
-    if (curSkipKind === 'Ending' || curSkipKind === 'Outro' || curSkipKind === 'Credits') return
+    // Cancel Up Next if the viewer rewinds back into the episode away from the ending window
+    // (ignoring stale pre-seek time-pos ticks right after a manual Skip Ending seek).
+    const inSeekGuard = upNextSeekGuardUntil > 0 && Date.now() < upNextSeekGuardUntil
+    if (upNextVisible && ((!inSeekGuard && upNextShownAt > 0 && live < upNextShownAt - 5) || (!upNextManual && remaining > 20))) {
+      clearUpNext()
+      return
+    }
+    // NEVER auto-show Up Next while inside ANY skippable chapter (Ending, Outro, Credits, or an ep. 1 Opening at the end).
+    // If the user explicitly clicked "Skip Ending", keep the manual Up Next card alive even if the ED ends at EOF or lands in Preview.
+    if (curSkipKind) {
+      if (upNextVisible && !upNextManual) clearUpNext()
+      return
+    }
+    if (upNextVisible) return
     const rawChapters = Array.isArray($chapters) ? $chapters : []
     const edChapter = rawChapters.find((c) => {
       const k = chapters?.isChapterSkippable(c)
@@ -2114,26 +2777,44 @@
     }
   }
 
+  function currentAudioTrackIndex () {
+    const embeddedAudios = (audioTracks || []).filter((t) => !t?.external)
+    if (!embeddedAudios.length) return 0
+    const selected = embeddedAudios.find((t) => t.selected)
+    return selected ? Math.max(0, embeddedAudios.indexOf(selected)) : 0
+  }
+
   // Switch current remote episode between Original, 720p, 480p, or TV-Compatible stream at the exact timestamp.
-  async function switchRemoteStreamQuality (quality = 'tv-compat') {
-    if (!current?.remoteEpisodeId) return
+  async function switchRemoteStreamQuality (quality = 'tv-compat', { manual = false } = {}) {
+    if (!current?.remoteEpisodeId || !current?.remoteSupportsTranscode) return
+    if (manual && quality === 'original') manualStreamQualityPick = true
+    if (quality === 'tv-compat') tvCompatAutoSwitched = true
     const resumeAt = Math.max(0, Math.floor(getEffectiveTime()))
     const isTranscode = quality !== 'original'
-    const nextUrl = buildRemoteEpisodeUrl(current.remoteEpisodeId, { quality, startSec: isTranscode ? resumeAt : 0, includeToken: !current.headers })
+    const activeAudioIdx = currentAudioTrackIndex()
+    const nextUrl = buildRemoteEpisodeUrl(current.remoteEpisodeId, { quality, startSec: isTranscode ? resumeAt : 0, audioTrack: activeAudioIdx, includeToken: !current.headers })
     if (!nextUrl) return
     tvCompatBanner = false
+    thumbnails.clear()
     clearTimeout(transcodeSeekTimer)
     transcodeSeekSeq += 1
     transcodeSeekPending = null
+    if (isTranscode && transcodeFullDuration <= 60 && Number.isFinite(duration) && duration > 60) {
+      transcodeFullDuration = duration
+    }
     transcodeBaseTime = isTranscode ? resumeAt : 0
+    transcodeReloadSyncMode = 'quality'
+    transcodeReloadTargetSec = resumeAt
+    suppressAutoPlayOnTranscodeReload = paused
     // Mutate current in place so videos.indexOf(current) and progressLoadedFor === current stay valid.
     current.url = nextUrl
     if (current.headers) {
-      current.externalUrl = buildRemoteEpisodeUrl(current.remoteEpisodeId, { quality, startSec: isTranscode ? resumeAt : 0, includeToken: true }) || nextUrl
+      current.externalUrl = buildRemoteEpisodeUrl(current.remoteEpisodeId, { quality, startSec: isTranscode ? resumeAt : 0, audioTrack: activeAudioIdx, includeToken: true }) || nextUrl
     }
     current.remoteStreamQuality = quality
     current.transcodeStartSec = isTranscode ? resumeAt : 0
     current = current
+    userPickedSub = false
     requeueCurrentSubtitles(current)
     const labelMap = { original: 'Original quality', '720p': '720p stream', '480p': '480p stream', 'tv-compat': 'TV-friendly stream' }
     showGestureOsd(`Switching to ${labelMap[quality] || quality}...`)
@@ -2141,21 +2822,48 @@
   }
 
   async function reloadTvCompatibleStream () {
+    if (SUPPORTS.isTV) recordTvPlaybackStutter(tvCompatReason || 'TV-friendly mode enabled during playback')
     return switchRemoteStreamQuality('tv-compat')
+  }
+
+  function handleTvPlaybackStutter (reason) {
+    const hostCanTranscode = Boolean(remoteServerState.value?.capabilities?.transcode)
+    const pref = String($settings.remoteStreamQuality || 'auto').toLowerCase()
+    const canAutoSwitch = hostCanTranscode && !manualStreamQualityPick && !tvCompatAutoSwitched && pref !== 'original'
+    if (canAutoSwitch) {
+      tvCompatAutoSwitched = true
+      recordTvPlaybackStutter(reason)
+      switchRemoteStreamQuality('tv-compat').catch(() => {})
+      return
+    }
+    tvCompatReason = reason
+    tvCompatBanner = true
+    immersed = false
+    tick().then(() => {
+      const entry = container?.querySelector?.('.tv-compat-banner [data-dpad-entry]')
+      if (entry instanceof HTMLElement) entry.focus({ preventScroll: true })
+    })
   }
 
   // In-player Episode Switcher Drawer
   let drawerEpMetaId = 0
   /** @type {Record<string, any>} */
   let drawerEpMeta = {}
-  $: if (episodeDrawerOpen && media?.media?.id && media.media.id !== drawerEpMetaId) {
-    const reqMedia = media.media
-    drawerEpMetaId = reqMedia.id
-    getEpisodeMetadataForMedia(reqMedia)
-      .then((meta) => {
-        if (drawerEpMetaId === reqMedia.id && meta && typeof meta === 'object') drawerEpMeta = meta
-      })
-      .catch(() => {})
+  $: {
+    const reqMedia = media?.media
+    // The "Up Next" card reads these too, with the list closed: never those of the show before.
+    if (drawerEpMetaId && reqMedia?.id !== drawerEpMetaId) {
+      drawerEpMetaId = 0
+      drawerEpMeta = {}
+    }
+    if (episodeDrawerOpen && reqMedia?.id && !drawerEpMetaId) {
+      drawerEpMetaId = reqMedia.id
+      getEpisodeMetadataForMedia(reqMedia)
+        .then((meta) => {
+          if (drawerEpMetaId === reqMedia.id && meta && typeof meta === 'object') drawerEpMeta = meta
+        })
+        .catch(() => {})
+    }
   }
   function resolveDrawerEpisodeTitle (epNum, fallback = '') {
     const raw = drawerEpMeta?.[epNum]?.title?.en || drawerEpMeta?.[String(epNum)]?.title?.en || fallback || ''
@@ -2167,10 +2875,13 @@
   $: drawerEpisodes = (() => {
     const curMedia = media?.media || null
     const watchedProgress = Number((curMedia?.id ? ($mediaCache[curMedia.id] || curMedia) : curMedia)?.mediaListEntry?.progress) || 0
+    const fallbackThumb = curMedia?.bannerImage || curMedia?.coverImage?.large || curMedia?.coverImage?.medium || ''
+    const thumbFor = (epNum) => drawerEpMeta?.[epNum]?.image || drawerEpMeta?.[String(epNum)]?.image || fallbackThumb
+    const durFor = (epNum) => Number(drawerEpMeta?.[epNum]?.length || drawerEpMeta?.[String(epNum)]?.length || curMedia?.duration) || 0
     void drawerEpMeta
     if (Array.isArray(videos) && videos.length > 1) {
       return videos.map((file, idx) => {
-        const parsedEp = Number(file?.media?.episode)
+        const parsedEp = Number(ownEpisode(file?.media))
         const epNum = Number.isFinite(parsedEp) && parsedEp >= 0 ? parsedEp : (idx + 1)
         const isCurrent = file === current
         const epTitle = (isCurrent && media?.episodeTitle) || file?.media?.episodeTitle || ''
@@ -2180,8 +2891,10 @@
           key: `file-${idx}-${file?.name || idx}`,
           ep: epNum,
           title: resolveDrawerEpisodeTitle(epNum, epTitle || (looksLikeRawRelease ? '' : cleanedName)),
+          thumb: thumbFor(epNum),
+          durationMin: durFor(epNum),
           active: isCurrent,
-          watched: watchedProgress > 0 && epNum <= watchedProgress,
+          watched: watchedProgress > 0 && countedEpisode(epNum, media?.zeroEpisode) <= watchedProgress,
           onPc: Boolean(file?.remoteFile || file?.localFile),
           file
         }
@@ -2190,26 +2903,24 @@
     if (!curMedia?.id) return []
     const remoteList = $remoteEpisodesByMedia?.get?.(curMedia.id) || []
     const remoteEpSet = new Set(remoteList.map((r) => Number(r.episode)).filter((n) => Number.isFinite(n)))
-    const maxRemoteEp = remoteEpSet.size ? Math.max(...remoteEpSet) : 0
     const airedMax = Number(curMedia?.nextAiringEpisode?.episode) > 1 ? (Number(curMedia.nextAiringEpisode.episode) - 1) : 0
-    const total = Math.max(
-      Number(getMediaMaxEp(curMedia)) || 0,
-      Number(curMedia?.episodes) || 0,
-      airedMax,
-      maxRemoteEp,
-      Number(media?.episode) || 0
-    )
-    const cap = Math.min(Math.max(total, 0), 2000)
+    const numbers = drawerNumbers({
+      hasZero: media?.zeroEpisode,
+      counts: [getMediaMaxEp(curMedia), curMedia?.episodes, airedMax],
+      own: [...remoteEpSet, media?.episode]
+    })
     const items = []
     const curEp = Number(media?.episode)
-    for (let ep = 1; ep <= cap; ep += 1) {
+    for (const ep of numbers) {
       const isCurrent = Number.isFinite(curEp) && curEp === ep
       items.push({
         key: `ep-${curMedia.id}-${ep}`,
         ep,
         title: resolveDrawerEpisodeTitle(ep, isCurrent ? media?.episodeTitle : ''),
+        thumb: thumbFor(ep),
+        durationMin: durFor(ep),
         active: isCurrent,
-        watched: watchedProgress > 0 && ep <= watchedProgress,
+        watched: watchedProgress > 0 && countedEpisode(ep, media?.zeroEpisode) <= watchedProgress,
         onPc: remoteEpSet.has(ep),
         file: null
       })
@@ -2231,8 +2942,9 @@
   function selectDrawerEpisode (item) {
     if (!item) return
     closeEpisodeDrawer()
+    if (item.file ? item.file === fileBeside(current, 1) : item.ep === Number(lastEpisodePlaying(media)) + 1) markWatchedInEnding()
     if (item.file) {
-      if (item.file !== current) handleCurrent(item.file)
+      if (item.file !== current) pickFile(item.file)
       return
     }
     if (!media?.media) return
@@ -2243,14 +2955,18 @@
   }
 
   // End-of-Series Full Rating Screen (AniList / MAL / Local List)
-  $: seriesCompletedTodayLabel = (seriesRateOpen, humanDay(new Date(), { weekday: false, relative: false }))
+  /** The day the list keeps for the show, today when it has none. @param {any} date `{ year, month, day }` */
+  function completedOn (date) {
+    if (date?.year && !(date.month && date.day)) return String(date.year)
+    return humanDay(date?.year ? new Date(date.year, date.month - 1, date.day) : new Date(), { weekday: false, relative: false })
+  }
 
   function shouldPromptSeriesRating () {
     if (miniplayer || syncplayActive || lobbyState.value || !Helper.keepsList()) return false
     const targetMedia = media?.media
     if (!targetMedia?.id || ratedSeriesPrompted.has(targetMedia.id)) return false
     const totalEps = Number(targetMedia.episodes) || 0
-    const finishedEp = Number(lastEpisodePlaying(media) || media?.episode || 0)
+    const finishedEp = countedEpisode(lastEpisodePlaying(media), media?.zeroEpisode)
     const isFinalEpisode = (totalEps > 0 && finishedEp >= totalEps && targetMedia.status !== 'RELEASING') ||
       (targetMedia.format === 'MOVIE' && totalEps <= 1)
     if (!isFinalEpisode) return false
@@ -2260,14 +2976,34 @@
     return true
   }
 
+  let seriesRateLiveEntry = null
+  let seriesRateFetchSeq = 0
+
+  /** The viewer's entry as the list site has it, null when the show is not on the list. Throws when the site did not say. */
+  async function fetchLiveListEntryForRating (targetMedia) {
+    if (!targetMedia?.id) return null
+    if (Helper.isAniAuth()) {
+      const res = await anilistClient.listEntry({ id: targetMedia.id })
+      if (res?.data?.MediaList === undefined) throw new Error('AniList gave no answer about this list entry')
+      return res.data.MediaList
+    }
+    if (Helper.isMalAuth() && Number(targetMedia.idMal) > 0) {
+      return await malClient.getAnimeListStatus(targetMedia.idMal)
+    }
+    return localMediaListEntry(targetMedia.id)
+  }
+
   function openSeriesRatingScreen (force = false) {
     const targetMedia = media?.media
     if (!targetMedia?.id) return
     if (!force && !shouldPromptSeriesRating()) return
     ratedSeriesPrompted.add(targetMedia.id)
     const cached = $mediaCache[targetMedia.id] || targetMedia
-    const existingScore = Number(cached?.mediaListEntry?.score) || 0
+    const initialEntry = cached?.mediaListEntry || (!Helper.isAuthorized() ? localMediaListEntry(targetMedia.id) : null)
+    seriesRateLiveEntry = initialEntry
+    const existingScore = Number(initialEntry?.score) || 0
     seriesRateStars = existingScore > 10 ? Math.round(existingScore / 10) : Math.max(0, Math.min(10, Math.round(existingScore)))
+    seriesRateTouched = false
     seriesRateHover = 0
     seriesRateSaving = false
     nextSequelMedia = null
@@ -2275,6 +3011,17 @@
     seriesRateOpen = true
     immersed = false
     resolveNextSequel(cached)
+    if (Helper.isAuthorized() && (!initialEntry || (Helper.isAniAuth() && initialEntry.scoreRaw == null))) {
+      const seq = ++seriesRateFetchSeq
+      fetchLiveListEntryForRating(targetMedia).then((live) => {
+        if (seq !== seriesRateFetchSeq || !seriesRateOpen || media?.media?.id !== targetMedia.id || !live) return
+        seriesRateLiveEntry = live
+        if (!seriesRateTouched) {
+          const liveScore = Number(live.score) || 0
+          seriesRateStars = liveScore > 10 ? Math.round(liveScore / 10) : Math.max(0, Math.min(10, Math.round(liveScore)))
+        }
+      }).catch(() => {})
+    }
   }
 
   function findSequelNode (mediaObj) {
@@ -2305,13 +3052,25 @@
 
   async function startNextSequel () {
     const seq = nextSequelMedia
-    if (!seq?.id) return
-    if (seriesRateStars > 0 && Helper.keepsList()) {
-      await saveSeriesRating()
-    } else {
-      closeSeriesRatingScreen()
+    if (!seq?.id || sequelStarting || seriesRateSaving) return
+    sequelStarting = true
+    // Saving and looking it up can take seconds: what the viewer opens, or where they go, meanwhile stays.
+    const before = { file: current, show: media?.media?.id, episode: media?.episode, windows: modal.length }
+    let isLeft = false
+    let fullSeq = null
+    try {
+      if (seriesRateStars > 0 && Helper.keepsList()) {
+        ratingClosed = false
+        await saveSeriesRating()
+        isLeft = ratingClosed
+      } else {
+        closeSeriesRatingScreen()
+      }
+      fullSeq = $mediaCache?.[seq.id] || (await anilistClient.searchIDSingle({ id: seq.id }).catch(() => null))?.data?.Media || seq
+    } finally {
+      sequelStarting = false
     }
-    const fullSeq = $mediaCache?.[seq.id] || (await anilistClient.searchIDSingle({ id: seq.id }).catch(() => null))?.data?.Media || seq
+    if (isLeft || current !== before.file || media?.media?.id !== before.show || media?.episode !== before.episode || $page !== page.PLAYER || modal.length > before.windows) return
     if (fullSeq?.status === 'NOT_YET_RELEASED') {
       modal.open(modal.ANIME_DETAILS, fullSeq)
       return
@@ -2346,20 +3105,12 @@
 
   function jumpChapter (delta = 1) {
     if (!orderedChapters.length || externalPlayback) return
-    const now = getEffectiveTime()
-    let currentIdx = 0
-    for (let i = 0; i < orderedChapters.length; i += 1) {
-      if (orderedChapters[i].startSec <= now + 0.5) currentIdx = i
-    }
-    let nextIdx = currentIdx + delta
-    if (delta < 0 && (now - orderedChapters[currentIdx].startSec) > 3) {
-      nextIdx = currentIdx
-    }
-    nextIdx = Math.max(0, Math.min(orderedChapters.length - 1, nextIdx))
-    const target = orderedChapters[nextIdx]
+    const target = orderedChapters[chapterJumpIndex(orderedChapters.map((ch) => ch.startSec), getEffectiveTime(), delta)]
     if (target) {
       seekTo(target.startSec, 'exact')
       showGestureOsd(`Chapter: ${target.title} (${toTS(target.startSec)})`)
+    } else {
+      showGestureOsd(`Chapter: ${orderedChapters[orderedChapters.length - 1].title}`) // the last one: nothing to go to
     }
   }
 
@@ -2381,17 +3132,9 @@
       return
     }
     const clean = text.replace(/\r?\n+/g, ' ').trim()
-    try {
-      await copyToClipboard(clean, 'subtitle line')
-      showGestureOsd(`Copied: ${clean.slice(0, 36)}${clean.length > 36 ? '...' : ''}`)
-    } catch {
-      try {
-        await navigator.clipboard?.writeText?.(clean)
-        toast.success('Copied subtitle line', { description: clean.slice(0, 120) })
-      } catch {
-        toast.error('Could not copy subtitle line')
-      }
-    }
+    // Said in the player too: its messages are not seen in full screen.
+    const isCopied = await copyToClipboard(clean, 'subtitle line')
+    showGestureOsd(isCopied ? `Copied: ${clean.slice(0, 36)}${clean.length > 36 ? '...' : ''}` : 'Could not copy subtitle line')
   }
 
   function toggleSubtitlesVisibility () {
@@ -2453,7 +3196,7 @@
   }
 
   async function enableAndInstallClipMaker () {
-    if (SUPPORTS.isAndroid || clipEngineInstalling) return
+    if (SUPPORTS.isAndroid || SUPPORTS.html5Player || clipEngineInstalling) return
     $settings.clipRecorderEnabled = true
     clipEngineInstalling = true
     clipEnginePercent = 0
@@ -2473,7 +3216,7 @@
   }
 
   function openClipRecorder () {
-    if (SUPPORTS.isAndroid || externalPlayback || !src || miniplayer) return
+    if (SUPPORTS.isAndroid || SUPPORTS.html5Player || externalPlayback || !src || miniplayer) return
     const live = Number(getEffectiveTime().toFixed(2))
     const maxDur = Number(safeduration) > 1 ? Number(safeduration) : live + 10
     clipFormat = ['mp4', 'webm', 'gif'].includes($settings.clipDefaultFormat) ? $settings.clipDefaultFormat : 'mp4'
@@ -2507,7 +3250,7 @@
   }
 
   function toggleQuickRecord () {
-    if (SUPPORTS.isAndroid || externalPlayback || !src || miniplayer) return
+    if (SUPPORTS.isAndroid || SUPPORTS.html5Player || externalPlayback || !src || miniplayer) return
     if (!$settings.clipRecorderEnabled || !clipEngineInstalled) {
       openClipRecorder()
       return
@@ -2516,7 +3259,7 @@
     if (!clipMarkingLive) {
       clipLiveStartSec = live
       clipMarkingLive = true
-      showGestureOsd(`Clip IN marked at ${toTS(live)} (Shift+R again to finish)`)
+      showGestureOsd(`Clip IN marked at ${toTS(live)} (Shift+${keyNameOfAction('clip_recorder')} again to finish)`)
     } else {
       const start = Math.min(clipLiveStartSec ?? live, live)
       const end = Math.max(clipLiveStartSec ?? live, live)
@@ -2548,8 +3291,12 @@
     }
   }
 
+  /** The longest clip of each kind, in seconds; the rest is left out (electron/src/main/mpv/clipRecorder.js). */
+  const CLIP_MAX_SEC = { mp4: 180, webm: 180, gif: 30 }
+  let clipExportGen = 0
+
   async function runClipExport () {
-    if (SUPPORTS.isAndroid || clipExporting) return
+    if (SUPPORTS.isAndroid || SUPPORTS.html5Player || clipExporting) return
     const start = Math.max(0, Number(clipStartSec) || 0)
     const end = Math.max(0, Number(clipEndSec) || 0)
     if (end <= start + 0.2) {
@@ -2560,25 +3307,51 @@
     const epTag = media?.episode != null ? ` Ep ${media.episode}` : ''
     const tsTag = toTS(start).replace(/:/g, '-')
     const filename = `${rawTitle}${epTag} ${tsTag}.${clipFormat}`
+    const gen = ++clipExportGen
     clipExporting = true
     try {
+      const clipVideoPath = current?.remoteFile
+        ? (current?.remoteEpisodeId && current?.remoteSupportsTranscode
+            ? (buildRemoteEpisodeUrl(current.remoteEpisodeId, { quality: 'original', startSec: 0, includeToken: true }) || current?.externalUrl || current?.url || '')
+            : (current?.externalUrl || current?.url || ''))
+        : (current?.localFile && current?.path ? current.path : (current?.url || ''))
+      const activeSubTrack = activeSubId !== 'no' ? subTracks.find((t) => Number(t.id) === Number(activeSubId)) : null
+      const activeIsExternalSub = Boolean(activeSubTrack && (activeSubTrack.isExternal || activeSubTrack.external))
+      const activeExtSub = activeIsExternalSub
+        ? (externalSubContents.get(Number(activeSubTrack.id)) || null)
+        : null
+      const activeExtSubPath = (activeIsExternalSub && !activeExtSub?.content && activeSubTrack?.externalFilename)
+        ? activeSubTrack.externalFilename
+        : ''
+      const embeddedSubs = subTracks.filter((t) => !(t.isExternal || t.external))
+      const embeddedSubIdx = (!activeIsExternalSub && activeSubTrack) ? Math.max(0, embeddedSubs.findIndex((t) => Number(t.id) === Number(activeSubTrack.id))) : 0
+      const embeddedAudios = audioTracks.filter((t) => !(t.isExternal || t.external))
+      const activeAudioTrack = embeddedAudios.find((t) => t.selected)
+      const embeddedAudioIdx = activeAudioTrack ? Math.max(0, embeddedAudios.indexOf(activeAudioTrack)) : 0
       const res = await MPV.exportClip({
-        videoPath: current?.localFile && current?.path ? current.path : (current?.url || ''),
+        videoPath: clipVideoPath,
+        headers: current?.remoteFile && current?.headers ? current.headers : undefined,
         startSec: start,
         endSec: end,
         format: clipFormat,
-        includeSubs: clipIncludeSubs,
-        subtitleContent: lastExternalSub?.content || '',
-        subtitleName: lastExternalSub?.name || '',
+        includeSubs: clipIncludeSubs && activeSubId !== 'no',
+        subStreamIndex: embeddedSubIdx,
+        audioStreamIndex: embeddedAudioIdx,
+        subtitleContent: activeExtSub?.content || '',
+        subtitleName: activeExtSub?.name || (activeExtSubPath ? activeExtSubPath.split(/[\\/]/).pop() : ''),
+        subtitlePath: activeExtSubPath,
+        subtitleDelay: subDelay,
         gifFps: clipGifFps,
         gifWidth: clipGifWidth,
         filename
       })
       if (res?.ok) {
         const formatLabel = clipFormat === 'gif' ? 'GIF' : clipFormat.toUpperCase()
-        const subNote = res.fallbackNoSubs ? ' (no text subtitles found; exported clean)' : (clipIncludeSubs ? ' with subtitles' : ' without subtitles')
+        const subNote = (res.subtitleFallback || res.fallbackNoSubs) ? ' (no text subtitles found; exported clean)' : ((clipIncludeSubs && activeSubId !== 'no') ? ' with subtitles' : ' without subtitles')
+        const length = Math.min((safeduration > start ? Math.min(end, safeduration) : end) - start, CLIP_MAX_SEC[clipFormat])
+        const isCut = end - start > CLIP_MAX_SEC[clipFormat]
         toast.success(`Saved ${formatLabel} clip`, {
-          description: `${res.filename}${subNote}`,
+          description: `${res.filename}${subNote}. Length: ${length.toFixed(1)}s${isCut ? `, the most a ${clipFormat === 'gif' ? 'GIF' : 'video'} clip can hold. The rest was left out.` : ''}`,
           duration: 7_000,
           action: {
             label: 'Open Folder',
@@ -2589,24 +3362,27 @@
         resetImmerse()
       } else if (res?.needsInstall) {
         clipEngineInstalled = false
+      } else if (res?.cancelled) {
+        // cancelClipExport already notified the user.
       } else {
         toast.error('Clip export failed', { description: res?.error || 'Could not export clip. Try again in a moment.' })
       }
     } catch (err) {
       toast.error('Clip export failed', { description: String(err?.message || err) })
     } finally {
-      clipExporting = false
+      if (clipExportGen === gen) clipExporting = false
     }
   }
 
   async function cancelClipExport () {
     await MPV.cancelClipExport().catch(() => {})
-    clipExporting = false
     toast.message('Clip export cancelled')
   }
 
+  let ratingClosed = false // by the viewer, not by saving
   function closeSeriesRatingScreen () {
     if (!seriesRateOpen) return
+    ratingClosed = true
     seriesRateOpen = false
     resetImmerse()
   }
@@ -2616,26 +3392,30 @@
     if (!targetMedia?.id || seriesRateSaving) return
     seriesRateSaving = true
     try {
-      const now = new Date()
-      const finalEp = Number(targetMedia.episodes) || Number(lastEpisodePlaying(media) || media?.episode || 1) || 1
+      const finalEp = Number(targetMedia.episodes) || countedEpisode(lastEpisodePlaying(media), media?.zeroEpisode) || 1
       const score10 = Math.max(0, Math.min(10, Math.round(Number(seriesRateStars) || 0)))
-      const variables = {
-        id: targetMedia.id,
-        idMal: targetMedia.idMal,
-        status: 'COMPLETED',
-        episode: finalEp,
-        score: Helper.isAniAuth() ? score10 * 10 : score10,
-        completedAt: {
-          year: now.getFullYear(),
-          month: now.getMonth() + 1,
-          day: now.getDate()
-        }
+      const held = $mediaCache?.[targetMedia.id]?.mediaListEntry || seriesRateLiveEntry || targetMedia?.mediaListEntry || (!Helper.isAuthorized() ? localMediaListEntry(targetMedia.id) : null)
+      // The account is asked: what the app holds can be older. Without an answer nothing is written, unless the change waits to be sent.
+      const basis = await Helper.changeBasis({ ...targetMedia, mediaListEntry: held }, 'COMPLETED', { ask: true })
+      if (!basis.known && !Helper.queuesOffline()) {
+        toast.error('Could not save rating to list', { description: 'Please check your connection or list login and try again.' })
+        return
       }
+      const variables = seriesRatingChange({
+        media: targetMedia,
+        finalEpisode: finalEp,
+        basis,
+        score: seriesRateTouched ? (Helper.isAniAuth() ? score10 * 10 : score10) : null
+      })
       const res = await Helper.entry(targetMedia, variables)
-      if (res) {
-        const scoreLabel = score10 > 0 ? ` (${score10}/10)` : ''
+      const savedOk = Boolean(res?.data?.SaveMediaListEntry && !res?.errors?.length && !res?.error && res?.refusedBySite !== true)
+      if (savedOk) {
+        Helper.syncLinkedProfiles(targetMedia, variables, { syncScore: seriesRateTouched, score10 }).catch(() => {})
+        const keptScore = Number(basis.entry?.score) || 0
+        const shownScore = seriesRateTouched ? score10 : Math.min(10, Math.round(keptScore > 10 ? keptScore / 10 : keptScore))
+        const scoreLabel = shownScore > 0 ? ` (${shownScore}/10)` : ''
         toast.success(`Marked Completed${scoreLabel}`, {
-          description: `${anilistClient.title(targetMedia)} · Completed on ${seriesCompletedTodayLabel}`,
+          description: `${anilistClient.title(targetMedia)} · Completed on ${completedOn(basis.entry?.completedAt)}`,
           duration: 6_000
         })
         seriesRateOpen = false
@@ -2662,18 +3442,10 @@
       if (st.hwdec != null) activeHwdec = String(st.hwdec).toLowerCase()
       const now = Date.now()
       // 1. Detect Hi10P H.264 on Android TV remote streams (MediaTek chips struggle with 10-bit H.264).
-      if (SUPPORTS.isTV && current?.remoteFile && current?.remoteEpisodeId && current?.remoteStreamQuality !== 'tv-compat' && !tvCompatBanner) {
+      if (SUPPORTS.isTV && current?.remoteSupportsTranscode && current?.remoteEpisodeId && current?.remoteStreamQuality !== 'tv-compat' && !tvCompatBanner) {
         const isHi10p = /h264|avc/i.test(String(st.videoCodec || '')) && /10/i.test(String(st.pixelFormat || ''))
         if (isHi10p) {
-          tvCompatReason = '10-bit H.264 video detected (often stutters on TV hardware)'
-          tvCompatBanner = true
-          if (SUPPORTS.isTV) {
-            immersed = false
-            tick().then(() => {
-              const entry = container?.querySelector?.('.tv-compat-banner [data-dpad-entry]')
-              if (entry instanceof HTMLElement) entry.focus({ preventScroll: true })
-            })
-          }
+          handleTvPlaybackStutter('This video may stutter on this TV')
         }
       }
       // 2. Dropped-frame auto-fallback for heavy Anime4K presets (>5% dropped over ~10s).
@@ -2694,14 +3466,8 @@
           if (pictureFiltersSupported && curPreset.requiresAnime4K && !compareOriginalShader) {
             $settings.playerShaderPreset = 'light-sharpen'
             showGestureOsd('Switched to Light Sharpen (dropped frames)')
-          } else if (SUPPORTS.isTV && current?.remoteFile && current?.remoteEpisodeId && current?.remoteStreamQuality !== 'tv-compat' && !tvCompatBanner) {
-            tvCompatReason = 'Dropped frames detected on TV'
-            tvCompatBanner = true
-            immersed = false
-            tick().then(() => {
-              const entry = container?.querySelector?.('.tv-compat-banner [data-dpad-entry]')
-              if (entry instanceof HTMLElement) entry.focus({ preventScroll: true })
-            })
+          } else if (SUPPORTS.isTV && current?.remoteSupportsTranscode && current?.remoteEpisodeId && current?.remoteStreamQuality !== 'tv-compat' && !tvCompatBanner) {
+            handleTvPlaybackStutter('This video does not play smoothly on this TV')
           }
         }
         lastDropSample = { dropped: Number(st.dropped) || 0, presented: Number(st.presented) || 0, at: now }
@@ -2731,27 +3497,64 @@
     wasPaused = null
     const seekTarget = targetTime
     const willSeek = Number.isFinite(seekTarget) && Math.abs(seekTarget - getEffectiveTime()) > 0.05
+    // Restore intended play/pause state BEFORE calling seekTo so transcoded reloads capture the real shouldResume flag.
     if (willSeek) {
+      paused = resumePaused
       seekTo(seekTarget, 'exact')
+      if (!isTranscodedStream) setPaused(resumePaused)
+      else suppressAutoPlayOnTranscodeReload = resumePaused
     } else {
       currentTime = seekTarget
+      setPaused(resumePaused)
     }
-    setPaused(resumePaused)
     localSync.onScrubEnd({
       seekTarget,
-      willSeek,
+      // On transcoded streams, `seekTo` reloads via `engine.load()` and broadcasts the completed seek
+      // from `onLoadedMetadata`; passing `willSeek: true` here would arm `pendingSeeks` on syncGuard
+      // and swallow the completed transcoded seek.
+      willSeek: isTranscodedStream ? false : willSeek,
       resumePaused,
       readyForRoom: Boolean(current && src && metadataLoadedFor === current)
     })
   }
-  $: pagePause($page, $playPage, $modal)
+  $: pagePause($page, $playPage, $modal, syncplayActive || lobbyActive)
+  // However it came to play: nothing plays on with sound and no picture.
+  $: if (!paused && src && !externalPlayback && !$pictureInPicture && !page.showsPlayer($page, $playPage, $modal)) pauseUnseen()
   let pagePaused = 0
-  function pagePause (_page, _playPage, _modal) {
+  /** Paused in a room as it was nowhere on the screen: 'quiet' for this viewer alone, the others go on; 'told' with nobody else there. */
+  let unseenPause = ''
+  function pauseUnseen () {
+    pagePaused = 2
+    if (syncplayActive || lobbyActive) {
+      const isInRoom = ([name, info]) => name !== $state.username && (info?.room?.name || info?.room || $state.room) === $state.room
+      const hasOthers = syncplayActive ? Object.entries($state?.users || {}).some(isInRoom) : Object.keys($lobbyState.peers.value).length > 1
+      unseenPause = hasOthers ? 'quiet' : 'told'
+      if (hasOthers) {
+        clearPendingLocalSeekReports()
+        for (const guard of [syncplayGuard, lobbyGuard]) {
+          guard.noteRemoteApply({ paused: true })
+          guard.suppressLocal(500)
+        }
+      }
+    }
+    setPaused(true)
+    syncAndroidViewport()
+  }
+  function pagePause (_page, _playPage, _modal, _inRoom) {
     if (externalPlayback) return
-    if (syncplayActive) {
+    if (_inRoom) {
+      if (syncplayActive && !unseenPause) pagePaused = 0
+      if (pagePaused !== 2 || !page.showsPlayer(_page, _playPage, _modal)) return
+      const isQuiet = unseenPause === 'quiet'
+      const live = isQuiet && !syncplayActive && $lobbyState.getLivePlayerState()
       pagePaused = 0
+      unseenPause = ''
+      if (isQuiet && syncplayActive) w2gEmitter.dispatchEvent(new CustomEvent('comeback'))
+      else if (live?.hasState) onLobbyPlayerUpdate({ detail: live })
+      else setPaused(false)
       return
     }
+    unseenPause = ''
     // Decision #5: Android TV stays clean full-screen only — leaving the player pauses and hides video.
     if (SUPPORTS.isTV && !$pictureInPicture && _page !== page.PLAYER) {
       if (!paused) {
@@ -2793,21 +3596,29 @@
     const targetFile = current
     emit('duration', { current: targetFile, duration })
     // MyAnimeList's filler and recap marks (the episode's cached page); a slow or missing page waits at most 3 s and marks nothing.
-    const fillerEpisode = media?.media?.idMal && Number(media?.episode) > 0 ? await malEpisode(media.media.idMal, Number(media.episode)) : null
+    const own = targetFile?.media?.media?.id ? { media: targetFile.media.media, episode: playedEpisode(targetFile.media) } : media
+    const fillerEpisode = own?.media?.idMal && Number(own.episode) > 0 ? await malEpisode(own.media.idMal, Number(own.episode)) : null
     if (current !== targetFile) return
     filler = fillerEpisode?.filler && 'Filler'
     recap = fillerEpisode?.recap && 'Recap'
     resolvePrompt = !syncplayActive && !targetFile?.localFile && !targetFile?.directShare && (targetFile?.failed || targetFile?.media?.failed || targetFile?.parseObject?.failed)
     skipPrompt = !syncplayActive && (filler || recap)
   }
-  async function autoPlay (promptSkip = false) {
+  /** @param {boolean} [promptSkip] @param {boolean} [reloaded] the same video was loaded again: it goes on wherever it is shown, also in the small player */
+  async function autoPlay (promptSkip = false, reloaded = false) {
     if (syncplayActive || (lobbyActive && !$lobbyState?.isHost && $lobbyState?.getLivePlayerState?.()?.hasState)) {
       // Syncplay / joined Online lobby playstate is owned synchronously by syncplayOnMetadata; emit duration for ranged-episode detection only.
       if (!promptSkip) emit('duration', { current, duration })
       return
     }
     if (!promptSkip) await promptFiller()
-    if ((($page === page.PLAYER && modal.length === 0) || $pictureInPicture) && !resolvePrompt && !skipPrompt) {
+    if (SUPPORTS.isAndroid && !externalPlayback) {
+      const file = current
+      const isLeft = await isLeftAlone()
+      if (playerDestroyed || current !== file) return
+      if (isLeft) { setPaused(true); return }
+    }
+    if ((reloaded || ($page === page.PLAYER && modal.length === 0) || $pictureInPicture) && !resolvePrompt && !skipPrompt) {
       if (externalPlayback) playPause()
       else if (!hidden) {
         setPaused(false)
@@ -2833,6 +3644,10 @@
       }
       if (SUPPORTS.isAndroid && (file.remoteFile || file.offlineCached)) {
         const rawTarget = file.externalUrl || file.url || file.path || ''
+        if (fileRequiresBuiltInPlayer(file)) {
+          setCurrent(file, false)
+          return
+        }
         if (rawTarget) {
           let intentUrl = rawTarget
           try {
@@ -2939,17 +3754,26 @@
       }
       return
     }
-    if ($settings.playerAutoplay && !syncplayActive && !lobbyState.value && hasNext) {
-      playNext()
+    if ($settings.playerAutoplay && !upNextDismissed && !syncplayActive && !lobbyState.value && goesOnByItself) {
+      playNext(false, true)
       return
     }
     if (!hasNext && shouldPromptSeriesRating()) {
       openSeriesRatingScreen(false)
     }
   }
-  function playNext (fromAutoSkip = false) {
+  /** The viewer goes on to the next episode in this one's ending: it counts as watched to its end, as with the automatic skip. Not once they chose to stay. */
+  function markWatchedInEnding () {
+    if (externalPlayback || upNextDismissed || !(safeduration > 0)) return
+    const now = getEffectiveTime()
+    if (upNextVisible || isPlayedOut(now, safeduration) || chapters?.isOnlyEndingLeft(now, safeduration)) checkCompletionByTime(safeduration, safeduration)
+  }
+  /** @param {boolean} [fromAutoSkip] @param {boolean} [byItself] the episode ended: no play the viewer asked for */
+  function playNext (fromAutoSkip = false, byItself = false) {
+    const auto = fromAutoSkip === true
+    if (hasNext) markWatchedInEnding()
     clearUpNext()
-    if (fromAutoSkip && sleepTimerMode === 'episode') {
+    if (auto && sleepTimerMode === 'episode') {
       clearSleepTimer()
       if (!paused) setPaused(true)
       showGestureOsd('Sleep timer ended: stopped after episode')
@@ -2960,11 +3784,11 @@
       return
     }
     if (hasNext) {
-      const index = videos.indexOf(current)
-      if (index + 1 < videos.length) {
-        const target = (index + 1) % videos.length
-        handleCurrent(videos[target])
-        lobbyEmitter.dispatchEvent(new CustomEvent('index', { detail: target }))
+      const target = fileBeside(current, 1, auto || byItself === true)
+      if (target) {
+        if (!auto && byItself !== true) takePlayTurn()
+        handleCurrent(target)
+        tellLobbyFile(target)
       } else if (media?.media?.nextAiringEpisode?.episode - 1 || ((media?.media?.episodes || getMediaMaxEp(media?.media)) > lastEpisodePlaying(media))) {
         // Past the whole file when it holds several catalogue episodes (joinedFile.js): the next of 6 to 10 is 11.
         playAnime(media.media, lastEpisodePlaying(media) + 1)
@@ -2974,10 +3798,11 @@
   function playLast () {
     if (syncplayActive) return
     if (hasLast) {
-      const index = videos.indexOf(current)
-      if (index > 0) {
-        handleCurrent(videos[index - 1])
-        lobbyEmitter.dispatchEvent(new CustomEvent('index', { detail: index - 1 }))
+      const target = fileBeside(current, -1)
+      if (target) {
+        takePlayTurn()
+        handleCurrent(target)
+        tellLobbyFile(target)
       } else if (media?.episode > 1 || (media?.zeroEpisode && media?.episode === 1)) {
         playAnime(media.media, media.episode - 1)
       }
@@ -2999,6 +3824,7 @@
     }
   }
   function skip (isAuto = false) {
+    const auto = isAuto === true
     const liveTime = getEffectiveTime()
     const ch = chapters?.findChapter(liveTime)
     let nextTime
@@ -3009,23 +3835,32 @@
       } else {
         const endtime = ch.end / 1_000
         const nearEnd = (safeduration - endtime) <= 15
-        if (!syncplayActive && nearEnd && hasNext && (skipKind === 'Ending' || skipKind === 'Outro' || skipKind === 'Credits')) {
-          if (isAuto) {
-            if (settings.value.playerAutoplay) return playNext(true)
-          } else {
-            // User explicitly chose to skip the ED: seek past ED and show Up Next overlay cleanly.
-            currentSkippable = null
-            if (safeduration - endtime <= 2 && settings.value.playerAutoplay) {
-              triggerUpNext(5)
-            } else {
-              seekTo(endtime, 'exact')
-              triggerUpNext(Math.min(10, Math.max(4, Math.ceil(safeduration - endtime))))
+        if (!syncplayActive && !lobbyActive && nearEnd && goesOnByItself && (skipKind === 'Ending' || skipKind === 'Outro' || skipKind === 'Credits')) {
+          if (auto) {
+            if (settings.value.playerAutoplay) {
+              if (safeduration > 0) checkCompletionByTime(safeduration, safeduration)
+              return playNext(true)
             }
+          } else if (settings.value.playerAutoplay) {
+            // User explicitly chose to skip the ED with autoplay on: seek past ED (unless ED reaches EOF) and show Up Next overlay cleanly.
+            currentSkippable = null
+            if (safeduration - endtime <= 2) {
+              if (triggerUpNext(5, { manual: true })) return
+              seekTo(endtime, 'exact')
+              return
+            }
+            seekTo(endtime, 'exact')
+            triggerUpNext(Math.min(10, Math.max(4, Math.ceil(safeduration - endtime))), { manual: true, seekGuardMs: 1500 })
             return
           }
         }
-        if (!syncplayActive && (safeduration - endtime | 0) === 0 && hasNext && settings.value.playerAutoplay) return playNext(isAuto)
-        nextTime = endtime
+        if (!syncplayActive && !lobbyActive && (safeduration - endtime | 0) === 0 && goesOnByItself && settings.value.playerAutoplay) {
+          if (safeduration > 0) checkCompletionByTime(safeduration, safeduration)
+          return playNext(auto)
+        }
+        // On transcoded streams FFmpeg seeks to integer seconds (`Math.floor`); round fractional chapter ends UP
+        // so Auto-Skip / Skip never lands back inside the same chapter and loops FFmpeg restarts.
+        nextTime = (isTranscodedStream || engine?.isTranscodeStream) ? Math.ceil(endtime) : endtime
         currentSkippable = null
       }
     } else if (liveTime < 10) {
@@ -3042,15 +3877,76 @@
     const liveTime = getEffectiveTime()
     seekTo(Math.max(0, liveTime + time), 'exact')
   }
-  function forward () {
-    seek(settings.value.playerSeek)
+  // Progressive YouTube-style seek acceleration for TV remote / keyboard hold & rapid taps.
+  const MIN_PROGRESSIVE_SEEK = 5
+  /** How far one press of Rewind or Forward moves, as their buttons and keys say. */
+  $: seekStepSec = Math.max(SUPPORTS.isTV ? MIN_PROGRESSIVE_SEEK : 0, Number($settings.playerSeek) || 5)
+  $: seekStepWords = `${seekStepSec} ${seekStepSec === 1 ? 'second' : 'seconds'}`
+  let progSeekDir = 0
+  let progSeekStreak = 0
+  let progSeekLastAt = 0
+  let progSeekBaseTime = 0
+  let progSeekAccum = 0
+  let progSeekCommitTimer = null
+  /** Another video: a seek still waiting, and the place the next press would count from, belong to the one before. */
+  function endProgressiveSeek () {
+    clearTimeout(progSeekCommitTimer)
+    progSeekLastAt = 0
   }
-  function rewind () {
-    seek(-settings.value.playerSeek)
+  function progressiveSeek (dir, { isRepeat = false } = {}) {
+    if (externalPlayback || !safeduration) {
+      seek(dir * (Number(settings.value.playerSeek) || 5))
+      return
+    }
+    const now = Date.now()
+    const baseStep = Math.max(MIN_PROGRESSIVE_SEEK, Number(settings.value.playerSeek) || 5)
+    const continuing = progSeekDir === dir && (now - progSeekLastAt) < 900
+    if (!continuing) {
+      progSeekDir = dir
+      progSeekStreak = 1
+      progSeekBaseTime = getEffectiveTime()
+      progSeekAccum = 0
+    } else {
+      progSeekStreak += 1
+    }
+    progSeekLastAt = now
+    // Escalate step smoothly on hold / rapid taps (YouTube-style): base -> 15s -> 30s -> 60s.
+    let step = baseStep
+    if (isRepeat || progSeekStreak >= 3) {
+      if (progSeekStreak >= 10) step = 60
+      else if (progSeekStreak >= 6) step = 30
+      else if (progSeekStreak >= 3) step = Math.max(baseStep, 15)
+    }
+    progSeekAccum += dir * step
+    const nextPos = Math.max(0, Math.min(safeduration, progSeekBaseTime + progSeekAccum))
+    const actualDelta = Math.round(nextPos - progSeekBaseTime)
+    const sign = actualDelta >= 0 ? '+' : '-'
+    const absDelta = Math.abs(actualDelta)
+    const deltaLabel = absDelta >= 60 ? `${Math.floor(absDelta / 60)}m ${absDelta % 60}s` : `${absDelta}s`
+    showSeekFeedback(dir < 0 ? 'left' : 'right', `${sign}${deltaLabel} · ${toTS(nextPos, safeduration > 3600 ? 2 : 3)}`)
+    // On single tap seek immediately; on fast hold/repeat debounce slightly so libmpv never chokes.
+    clearTimeout(progSeekCommitTimer)
+    if (progSeekStreak <= 1 && !isRepeat) {
+      seekTo(nextPos, 'exact')
+    } else {
+      currentTime = nextPos
+      progSeekCommitTimer = setTimeout(() => {
+        seekTo(nextPos, 'exact')
+      }, 140)
+    }
+  }
+  function forward (e) {
+    if (SUPPORTS.isTV || e?.repeat) progressiveSeek(1, { isRepeat: Boolean(e?.repeat) })
+    else seek(settings.value.playerSeek)
+  }
+  function rewind (e) {
+    if (SUPPORTS.isTV || e?.repeat) progressiveSeek(-1, { isRepeat: Boolean(e?.repeat) })
+    else seek(-settings.value.playerSeek)
   }
   function selectAudio (id, remember = true) {
     if (id == null) return
     if (remember) {
+      userPickedAudio = true
       const chosen = audioTracks.find((t) => t.id === Number(id))
       if (chosen) setLastAudio(formatRememberedAudioKey(chosen))
     }
@@ -3075,6 +3971,10 @@
   }
 
   let playerBrightness = 1
+  let brightnessChosen = false
+  // The brightness is the whole window's there: the player's own only while it is in front, the device's (-1) on every other page.
+  $: playerInFront = $page === page.PLAYER && !miniplayer && Boolean(src) && !$pictureInPicture
+  $: if (engineMounted && SUPPORTS.isAndroid) engine.setScreenBrightness(brightnessChosen && playerInFront ? playerBrightness : -1).catch(() => {})
   let brightnessHudVisible = false
   let brightnessHudTimer = null
   let seekFeedbackSide = null
@@ -3123,9 +4023,7 @@
     onBrightnessDelta: (delta) => {
       if (touchLocked) return
       playerBrightness = Math.min(1, Math.max(0.05, playerBrightness + delta))
-      if (SUPPORTS.isAndroid && engineMounted) {
-        engine.setScreenBrightness(playerBrightness).catch(() => {})
-      }
+      brightnessChosen = true
       showBrightnessHud()
     },
     onPinchFit: (cover) => {
@@ -3184,6 +4082,49 @@
     page.navigateTo(page.PLAYER)
   }
 
+  let hoveredKeybindDesc = ''
+  const KEYCAP_LABELS = {
+    Escape: 'Esc', CapsLock: 'Caps', ShiftLeft: 'Shift', ShiftRight: 'Shift', ArrowUp: '↑', ControlLeft: 'Ctrl',
+    MetaLeft: 'Win', AltLeft: 'Alt', AltRight: 'Alt',
+    ContextMenu: 'Menu', ArrowLeft: '←', ArrowDown: '↓', ArrowRight: '→'
+  }
+  function labelKeycaps (node) {
+    const apply = () => {
+      node.querySelectorAll('.svelte-keybinds > div[data-code]').forEach((el) => {
+        const code = el.getAttribute('data-code') || ''
+        const label = KEYCAP_LABELS[code] || formatKeyCode(code)
+        el.setAttribute('data-key-label', label)
+      })
+    }
+    const onOver = (e) => {
+      const target = e.target instanceof Element ? e.target.closest('.svelte-keybinds > div[data-code]') : null
+      if (!target) return
+      const code = target.getAttribute('data-code') || ''
+      const label = KEYCAP_LABELS[code] || formatKeyCode(code)
+      const bindEl = target.querySelector('.bind')
+      const desc = bindEl?.getAttribute('data-shiro-tip') || bindEl?.getAttribute('title') || $binds?.[code]?.desc || ''
+      hoveredKeybindDesc = desc ? `${label}: ${desc}` : `${label} (unassigned)`
+    }
+    // The picture's own click looks the key up by its place once more (svelte-keybinds runBind): on a German keyboard Y did what Z does.
+    const onClick = (e) => {
+      const code = e.target instanceof Element ? e.target.closest('.svelte-keybinds > div[data-code]')?.getAttribute('data-code') : ''
+      if (code && $condition(e)) runPictureKey(code, e)
+    }
+    apply()
+    node.addEventListener('mouseover', onOver)
+    node.addEventListener('click', onClick)
+    return {
+      destroy () {
+        node.removeEventListener('mouseover', onOver)
+        node.removeEventListener('click', onClick)
+        hoveredKeybindDesc = ''
+      }
+    }
+  }
+  let keyboardRead = false
+  keyboardLayoutRead.then(() => { keyboardRead = true })
+  /** The key an action has now, as its button's hover text ends with it. A TV has no keyboard. */
+  $: keyHint = ($binds, keyboardRead, (...ids) => SUPPORTS.isTV ? '' : ` [${ids.map(keyNameOfAction).join(' / ')}]`)
   let showKeybinds = false
   registerPlayerKeybinds({
     KeyX: {
@@ -3202,7 +4143,7 @@
     },
     KeyR: {
       fn: (e) => {
-        if (viewAnime || SUPPORTS.isAndroid || externalPlayback) return
+        if (viewAnime || SUPPORTS.isAndroid || SUPPORTS.html5Player || externalPlayback) return
         if (e.shiftKey) toggleQuickRecord()
         else if (clipRecorderOpen) closeClipRecorder()
         else openClipRecorder()
@@ -3364,7 +4305,7 @@
       desc: 'Toggle Keybinds Overlay'
     },
     Space: {
-      fn: event => !viewAnime && (syncplayActive ? playPause() : holdSpeed.handleKeyDown(event)),
+      fn: event => !viewAnime && (syncplayActive ? (!event.repeat && playPause()) : holdSpeed.handleKeyDown(event)),
       id: 'play_arrow',
       icon: Play,
       type: 'icon',
@@ -3392,7 +4333,12 @@
       desc: 'Toggle Video Debanding'
     },
     KeyM: {
-      fn: () => !viewAnime && volume.toggleMute() && volume.showTemporarily(),
+      fn: () => {
+        if (!viewAnime) {
+          volume.toggleMute()
+          volume.showTemporarily()
+        }
+      },
       id: 'volume_off',
       icon: VolumeX,
       type: 'icon',
@@ -3441,6 +4387,8 @@
     KeyL: {
       fn: () => !viewAnime && triggerAbLoop('cycle'),
       id: 'ab_loop',
+      icon: RefreshCcw,
+      type: 'icon',
       desc: 'Cycle A-B Loop'
     },
     MediaTrackNext: {
@@ -3475,14 +4423,19 @@
     },
     Enter: {
       fn: e => {
-        if (!SUPPORTS.isTV || !immersed || viewAnime) return
-        const active = document.activeElement
-        if (active && active !== document.body && active !== document.documentElement) return
+        if (!SUPPORTS.isTV || viewAnime) return
+        if (!immersed) {
+          const active = document.activeElement
+          if (active && active !== document.body && active !== document.documentElement) return
+        }
         e.stopImmediatePropagation()
         e.preventDefault()
         playPause()
+        showGestureOsd(paused ? 'Paused' : 'Playing')
       },
       id: 'tv_enter_play_pause',
+      icon: Play,
+      type: 'icon',
       desc: 'Play/Pause (TV Remote OK)'
     },
     ArrowLeft: {
@@ -3490,7 +4443,7 @@
         if (viewAnime) return
         e.stopImmediatePropagation()
         e.preventDefault()
-        rewind()
+        rewind(e)
       },
       id: 'fast_rewind',
       icon: Rewind,
@@ -3502,7 +4455,7 @@
         if (viewAnime) return
         e.stopImmediatePropagation()
         e.preventDefault()
-        forward()
+        forward(e)
       },
       id: 'fast_forward',
       icon: FastForward,
@@ -3512,7 +4465,7 @@
     ArrowUp: {
       fn: e => {
         if (viewAnime) return
-        if (SUPPORTS.isTV && immersed && !externalPlayback) {
+        if (arrowsMoveFocus(e) && immersed && !externalPlayback) {
           e.stopImmediatePropagation()
           e.preventDefault()
           immersed = false
@@ -3532,7 +4485,7 @@
     ArrowDown: {
       fn: e => {
         if (viewAnime) return
-        if (SUPPORTS.isTV && immersed && !externalPlayback) {
+        if (arrowsMoveFocus(e) && immersed && !externalPlayback) {
           e.stopImmediatePropagation()
           e.preventDefault()
           immersed = false
@@ -3550,21 +4503,21 @@
       desc: 'Volume Down'
     },
     BracketLeft: {
-      fn: () => !viewAnime && !externalPlayback && !syncplayActive && setRate(Math.max(0.1, Number((playbackRate - 0.1).toFixed(1)))),
+      fn: () => !viewAnime && !externalPlayback && !syncplayActive && chooseRate(Math.max(0.1, Number((playbackRate - 0.1).toFixed(1)))),
       id: 'history',
       icon: RotateCcw,
       type: 'icon',
       desc: 'Decrease Playback Speed'
     },
     BracketRight: {
-      fn: () => !viewAnime && !externalPlayback && !syncplayActive && setRate(Math.min(16, Number((playbackRate + 0.1).toFixed(1)))),
+      fn: () => !viewAnime && !externalPlayback && !syncplayActive && chooseRate(Math.min(16, Number((playbackRate + 0.1).toFixed(1)))),
       id: 'update',
       icon: RotateCw,
       type: 'icon',
       desc: 'Increase Playback Speed'
     },
     Backslash: {
-      fn: () => !viewAnime && !externalPlayback && !syncplayActive && setRate(1),
+      fn: () => !viewAnime && !externalPlayback && !syncplayActive && chooseRate(1),
       id: 'schedule',
       icon: RefreshCcw,
       type: 'icon',
@@ -3595,7 +4548,7 @@
   }, binds)
 
   function immersePlayer () {
-    if (emptyWatchStage || playerMenuOpen || episodeDrawerOpen || onlineSubsModalOpen || seriesRateOpen || clipRecorderOpen || upNextVisible || tvCompatBanner) return
+    if (emptyWatchStage || playerMenuOpen || episodeDrawerOpen || onlineSubsModalOpen || seriesRateOpen || clipRecorderOpen || upNextVisible || tvCompatBanner || playbackFault) return
     if ((safeduration - currentTime) !== 0) {
       immersed = true
       immerseTimeout = undefined
@@ -3779,7 +4732,7 @@
   if ('mediaSession' in navigator) {
     navigator.mediaSession.setActionHandler('play', playPause)
     navigator.mediaSession.setActionHandler('pause', playPause)
-    navigator.mediaSession.setActionHandler('nexttrack', playNext)
+    navigator.mediaSession.setActionHandler('nexttrack', () => playNext(false))
     navigator.mediaSession.setActionHandler('previoustrack', playLast)
     navigator.mediaSession.setActionHandler('seekforward', forward)
     navigator.mediaSession.setActionHandler('seekbackward', rewind)
@@ -3800,7 +4753,7 @@
   }
   // A prompt (the unknown-file or the skip question) covers Previous, Play and Next in the middle, so they hide under it; on a TV the
   // focus left on the player is let go, so the remote's first press lands on the prompt's first button (review of 4 Dec).
-  $: promptCovers = (resolvePrompt || skipPrompt) && !miniplayer
+  $: promptCovers = (resolvePrompt || skipPrompt || playbackFault) && !miniplayer
   $: if (promptCovers && SUPPORTS.isTV) releasePlayerFocus()
   function releasePlayerFocus () {
     const active = /** @type {HTMLElement | null} */ (document.activeElement)
@@ -3812,13 +4765,37 @@
   })
 
   let currentSkippable = null
-  $: currentSkippable && $settings.playerSkip && !syncplayActive && skip(true)
+  let skipPeekActive = false
+  let skipPeekChapterKey = ''
+  let skipPeekTimer = null
+  $: currentSkippable && $settings.playerSkip && !syncplayActive && !lobbyActive && skip(true)
   function checkSkippableChapters () {
     const current = chapters?.findChapter(currentTime)
-    currentSkippable = current ? chapters?.isChapterSkippable(current) : null
+    const kind = current ? chapters?.isChapterSkippable(current) : null
+    if (upNextVisible && upNextManual && (kind === 'Ending' || kind === 'Outro' || kind === 'Credits')) {
+      currentSkippable = null
+      skipPeekActive = false
+      return
+    }
+    currentSkippable = kind
+    if (kind && current) {
+      const chKey = `${kind}:${Math.round(current.start)}:${Math.round(current.end)}`
+      if (chKey !== skipPeekChapterKey) {
+        skipPeekChapterKey = chKey
+        skipPeekActive = true
+        clearTimeout(skipPeekTimer)
+        skipPeekTimer = setTimeout(() => { skipPeekActive = false }, 5000)
+      }
+    } else {
+      skipPeekChapterKey = ''
+      skipPeekActive = false
+      clearTimeout(skipPeekTimer)
+    }
   }
 
   let completed = false
+  /** An outside player has finished this episode: the next one follows once. */
+  let externalDone = false
   let offlineThresholdHandled = false
 
   function completionThreshold () {
@@ -3834,29 +4811,58 @@
 
   function checkCompletionByTime (currentTime, safeduration) {
     const threshold = completionThreshold()
+    if (!isAbout(media, current)) return // this place is not one in the episode shown; asked again at the next tick
     if (safeduration && currentTime && (engine.ready || externalPlayerReady) && (currentTime >= safeduration * threshold)) {
       if (!offlineThresholdHandled && media?.media?.id && media?.episode != null) {
         offlineThresholdHandled = true
-        cleanupWatchedOfflineEpisode(media.media.id, media.episode).catch(() => {})
         smartPrefetchNextEpisodes({
           anilistId: media.media.id,
-          afterEpisode: media.episode,
+          afterEpisode: lastEpisodePlaying(media),
           episodes: $remoteLibraryEpisodes || [],
           title: media?.media?.title?.userPreferred || media?.title || '',
           maxCount: Number($settings.smartPrefetchCount) || 2
         }).catch(() => {})
       }
-      if (!completed && $settings.playerAutocomplete && (media?.media?.episodes || (media?.media?.nextAiringEpisode?.episode >= (media.episodeRange?.last || media.episode)))) {
+      if (!completed && $settings.playerAutocomplete && media?.media?.id && (isValidNumber(media?.episode) || media?.media?.episodes === 1 || media?.media?.format === 'MOVIE')) {
         debug(`Marking current episode as completed as it has met the ${$settings.playerAutocompleteThreshold}% threshold.`)
         completed = true
         externalPlayerReady = false
         const _media = media.episodeRange ? structuredClone(media) : media
         if (media.episodeRange) _media.episode = media.episodeRange.last
         Helper.updateEntry(_media)
-        if (externalPlayback) tryPlayNext()
+      }
+      if (externalPlayback && !externalDone) {
+        externalDone = true
+        externalPlayerReady = false
+        tryPlayNext()
       }
     }
   }
+  /**
+   * The video stopped and can be tried again: by closing a message, or with a button in the player where no message can be closed (a TV)
+   * or seen (full screen). Play tries again too.
+   */
+  function offerRetry (title, text, err) {
+    if (SUPPORTS.isTV || isFullscreen) {
+      hideBuffering()
+      stoppedLoading = true
+      paused = true
+      immersed = false
+      playbackFault = { title, text }
+      return
+    }
+    const toastId = toast.error(title, {
+      raw: err,
+      description: `${text} Close this message to try again.`.trim(),
+      duration: Infinity,
+      onDismiss: () => {
+        errorToasts.delete(toastId)
+        reloadCurrent()
+      }
+    })
+    errorToasts.add(toastId)
+  }
+
   function checkError (detail) {
     // nothing is playing... skip showing a toast.
     if (!current || !src) {
@@ -3864,48 +4870,34 @@
       return
     }
     const err = detail || { code: 'unknown', message: 'Unknown playback error' }
-    let toastId
     switch (err.code) {
       case 'network':
         debug('A network error caused playback to fail part-way.', err)
-        toastId = toast.error('The video stopped loading', {
-          raw: err,
-          description: 'Close this message to try again.',
-          duration: Infinity,
-          onDismiss: () => {
-            errorToasts.delete(toastId)
-            reloadCurrent()
-          }
-        })
+        stoppedLoading = true
+        offerRetry('The video stopped loading', '', err)
         break
       case 'decode':
         debug('Playback was aborted due to a decode or corruption error.', err)
-        toastId = toast.error('This video stopped playing', {
-          raw: err,
-          description: 'Part of the file is damaged. Close this message to try again.',
-          duration: Infinity,
-          onDismiss: () => {
-            errorToasts.delete(toastId)
-            reloadCurrent()
-          }
-        })
+        offerRetry('This video stopped playing', 'Part of the file is damaged.', err)
         break
       case 'unsupported':
       case 'init':
         debug('The video could not be loaded.', err)
+        hideBuffering()
         errorToasts.add(toast.error('This video cannot be played', {
           raw: err,
           description: err.code === 'init'
-            ? (err.message || 'The built-in libmpv engine could not start.')
+            ? 'The built-in video player could not start. Try restarting Shiro.'
             : 'It could not be loaded, or its format is not supported. Try another one, or turn off "Play the best one without asking" in Settings → Extensions.',
           duration: 30_000
         }))
         break
       default:
         debug('An unknown video playback error occurred.', err)
+        hideBuffering()
+        offerRetry('The video stopped loading', '', err)
         break
     }
-    if (toastId) errorToasts.add(toastId)
   }
 
   function handleSeekbarKey (e) {
@@ -3913,12 +4905,12 @@
       e.stopPropagation()
       e.stopImmediatePropagation()
       e.preventDefault()
-      rewind()
+      rewind(e)
     } else if (e.key === 'ArrowRight') {
       e.stopPropagation()
       e.stopImmediatePropagation()
       e.preventDefault()
-      forward()
+      forward(e)
     } else if (e.key === 'ArrowDown') {
       let el = e.currentTarget
       let bottomRoot = null
@@ -3937,9 +4929,17 @@
   }
 
   // A TV remote's Left on the bottom row's first button stays there: it jumped up to the seek bar, and the next Left then moved the
-  // video back (review of 4 Dec).
+  // video back (review of 4 Dec). Down on the bottom row hides the HUD cleanly.
   function handleBottomRowKey (e) {
-    if (!SUPPORTS.isTV || miniplayer || e.key !== 'ArrowLeft') return
+    if (!SUPPORTS.isTV || miniplayer) return
+    if (e.key === 'ArrowDown' && !playerMenuOpen && !episodeDrawerOpen) {
+      e.preventDefault()
+      e.stopPropagation()
+      immersed = true
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      return
+    }
+    if (e.key !== 'ArrowLeft') return
     const shown = node => node.checkVisibility ? node.checkVisibility() : node.offsetParent !== null
     const first = Array.from(e.currentTarget.querySelectorAll('a[href], button:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"]):not([disabled])')).find(shown)
     if (!first || e.target !== first) return
@@ -3970,9 +4970,11 @@
     try {
       const content = decodeSubtitleBytes(await file.arrayBuffer())
       if (!content?.trim()) return toast.error('Not a subtitle file')
-      userPickedSub = true
-      lastExternalSub = { content, name: file.name }
-      await engine.addExternalSubtitle({ content, name: file.name }, true)
+      const targetFile = current
+      const added = await addChosenSubtitle({ content, name: file.name })
+      if (current !== targetFile) return
+      if (!added) return toast.error('Could not add these subtitles')
+      rememberExternalSub(added, content, file.name, true)
       toast.success('Subtitles added')
     } catch {
       toast.error('Not a subtitle file')
@@ -3990,11 +4992,40 @@
 
     const onLoadedMetadata = () => {
       if (destroyed) return
+      if (playbackFault) { // loaded again another way, as at another quality
+        playbackFault = null
+        stoppedLoading = false
+      }
       if (Number.isFinite(engine.duration) && engine.duration > 0) {
         duration = engine.duration
-        if (isTranscodedStream && transcodeBaseTime === 0 && engine.duration > 60) {
+        if (isTranscodedStream && transcodeFullDuration <= 60 && engine.duration > 60 && engine.duration >= fallbackMediaDuration * 0.6) {
           transcodeFullDuration = engine.duration
         }
+      }
+      if (isTranscodedStream && transcodeProbedFor !== current && current?.remoteEpisodeId && current?.url) {
+        const probeFile = current
+        transcodeProbedFor = probeFile
+        try {
+          const u = new URL(probeFile.url)
+          const streamBase = String(probeFile.url).replace(/\/remote\/v1\/stream\/.*$/i, '')
+          const tok = u.searchParams.get('token')
+          const probeUrl = `${streamBase}/remote/v1/stream/${encodeURIComponent(String(probeFile.remoteEpisodeId).trim())}/probe${tok ? `?token=${encodeURIComponent(tok)}` : ''}`
+          fetch(probeUrl, { headers: probeFile.headers || {} })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((p) => {
+              if (destroyed || current !== probeFile) return
+              if (Number.isFinite(Number(p?.duration)) && Number(p.duration) > 60) {
+                transcodeFullDuration = Number(p.duration)
+                chapters?.load(probeFile, transcodeFullDuration)
+              }
+              if (Array.isArray(p?.chapters) && p.chapters.length) {
+                transcodeFullChapters = p.chapters
+                transcodeProbedChapters = true
+                chapters?.setEmbedded(p.chapters)
+              }
+            })
+            .catch(() => {})
+        } catch {}
       }
       if (engine.videoWidth > 0 && engine.videoHeight > 0) {
         videoAspect = `${engine.videoWidth} / ${engine.videoHeight}`
@@ -4004,16 +5035,17 @@
       audioTracks = engine.tracks.audio
       subTracks = engine.tracks.sub
       activeSubId = engine.activeSubId
+      restoreSecondSub()
       const queuedSub = pendingRemoteSubtitle.value
       if (queuedSub?.content) {
         pendingRemoteSubtitle.set(null)
         const queuedAsSecondary = queuedSub.asSecondary === true
         const queuedName = queuedSub.name || 'Subtitle.srt'
-        if (!queuedAsSecondary) {
-          userPickedSub = true
-          lastExternalSub = { content: queuedSub.content, name: queuedName }
-        }
-        engine.addExternalSubtitle({ content: queuedSub.content, name: queuedName }, !queuedAsSecondary).then((added) => {
+        const targetFile = current
+        const queued = { content: queuedSub.content, name: queuedName }
+        ;(queuedAsSecondary ? engine.addExternalSubtitle(queued, false) : addChosenSubtitle(queued)).then((added) => {
+          if (destroyed || current !== targetFile) return
+          if (added) rememberExternalSub(added, queuedSub.content, queuedName, !queuedAsSecondary)
           if (queuedAsSecondary && added?.id) {
             selectSecondarySubtitle(added.id)
             showGestureOsd(`Dual sub loaded: ${queuedName}`)
@@ -4022,16 +5054,56 @@
           }
         }).catch(() => {})
       }
-      const effectiveDuration = (Number.isFinite(engine.duration) && engine.duration > 0) ? engine.duration : safeduration
+      const chapterDuration = isTranscodedStream
+        ? (safeduration > 0 ? safeduration : (transcodeBaseTime + (Number.isFinite(engine.duration) && engine.duration > 0 ? engine.duration : 0)))
+        : ((Number.isFinite(engine.duration) && engine.duration > 0) ? engine.duration : safeduration)
+      const reloadSyncMode = transcodeReloadSyncMode
+      const reloadTargetSec = transcodeReloadTargetSec
+      transcodeReloadSyncMode = ''
       syncVideoTime()
       syncMediaSessionPosition()
       hideBuffering()
+      restoreAbLoop()
       checkAudio()
       flushPendingSidecarSubs(current)
-      syncplayOnMetadata()
+      flushPendingSidecarAudio(current)
+      if (isTranscodedStream && reloadSyncMode === 'remote') {
+        metadataLoadedFor = current
+        // Consume the pending remote seek so syncGuard doesn't stay locked in `isBusy()` for 45s,
+        // and avoid re-running `syncplayOnMetadata()` which would loop on integer-second FFmpeg seeks.
+        syncplayGuard.shouldSuppress({ type: 'seeked', time: reloadTargetSec, paused })
+        lobbyGuard.shouldSuppress({ type: 'seeked', time: reloadTargetSec, paused })
+      } else if (isTranscodedStream && reloadSyncMode === 'local') {
+        metadataLoadedFor = current
+        // Broadcast the completed local transcoded seek to Watch Together / Syncplay peers instead of snapping back.
+        updatew2g({ type: 'seeked' })
+      } else if (reloadSyncMode === 'quality') {
+        metadataLoadedFor = current
+      } else {
+        syncplayOnMetadata()
+      }
       thumbnails.start()
-      chapters?.load(current, effectiveDuration)
-      autoPlay()
+      chapters?.load(current, chapterDuration)
+      if (suppressAutoPlayOnTranscodeReload) {
+        suppressAutoPlayOnTranscodeReload = false
+        paused = true
+        engine.pause().catch(() => {})
+      } else if ((reloadSyncMode === 'quality' || reloadSyncMode === 'remote') && (syncplayActive || lobbyActive)) {
+        // Reloading a transcoded stream for a quality switch or a remote Syncplay / Watch Together seek
+        // starts paused inside libmpv; arm sync guards before resuming locally so unpausing never
+        // echoes a bogus local `play` event back to room peers.
+        syncplayGuard.noteRemoteApply({ paused: false })
+        lobbyGuard.noteRemoteApply({ paused: false })
+        syncplayGuard.suppressLocal(1500)
+        lobbyGuard.suppressLocal(1500)
+        engine.play().catch(() => {})
+      } else {
+        autoPlay(Boolean(reloadSyncMode), Boolean(reloadSyncMode))
+      }
+      if (lobbyActive) { // a room starts it without `autoPlay`
+        const file = current
+        isLeftAlone().then((isLeft) => { if (isLeft && !destroyed && current === file) setPaused(true) })
+      }
       checkSubtitle()
       restoreShowSubtitleDelay()
       loadAnimeProgress()
@@ -4043,7 +5115,9 @@
     }
     const onTimeUpdate = () => {
       if (destroyed) return
+      const before = currentTime
       syncVideoTime()
+      loopBackBeforeStream(before)
       checkCompletion()
       checkSkippableChapters()
       checkUpNextOverlay()
@@ -4094,8 +5168,9 @@
       updateAndroidMediaSession()
     }
     const onRateChange = () => {
-      if (destroyed) return
+      if (destroyed || driftRates.isOwn(engine.playbackRate)) return
       playbackRate = engine.playbackRate
+      tellLobbyRate()
       syncMediaSessionPosition()
     }
     const onBuffering = ({ detail }) => {
@@ -4105,23 +5180,64 @@
     }
     const onEnded = () => {
       if (destroyed) return
+      const livePos = getEffectiveTime()
+      const knownDur = isTranscodedStream
+        ? (transcodeFullDuration > 60 ? transcodeFullDuration : (Number.isFinite(duration) && duration > 60 ? duration : 0))
+        : (Number.isFinite(duration) && duration > 60 ? duration : 0)
+      const isRemoteOrHttpStream = Boolean(current?.remoteFile || /^https?:\/\//i.test(String(current?.url || '')))
+      // A transcoded or remote HTTP stream that stops well before its measured duration (FFmpeg crash, eviction,
+      // or dropped network) must never falsely mark the episode watched or auto-advance.
+      // Only compare against real measured duration (`knownDur`), never AniList's rounded minute estimate.
+      if ((isTranscodedStream || isRemoteOrHttpStream) && knownDur > 60 && (knownDur - livePos) > 15) {
+        paused = true
+        holdSpeed.stopHold()
+        checkError({ code: 'network', message: isTranscodedStream ? 'The converted stream ended unexpectedly.' : 'The video stream stopped before the episode finished.' })
+        return
+      }
       ended = true
       paused = true
       syncVideoTime()
       holdSpeed.stopHold()
+      if (media?.media?.id && media?.episode != null && isAbout(media, current)) {
+        cleanupWatchedOfflineEpisode(media.media.id, media.episodeRange?.last ?? media.episode).catch(() => {})
+      }
       tryPlayNext()
     }
-    const onTracksChange = () => {
+    const onTracksChange = ({ detail } = {}) => {
       if (destroyed) return
+      if (detail?.subIdRemap instanceof Map && detail.subIdRemap.size) {
+        const remapped = new Map()
+        for (const [oldId, newId] of detail.subIdRemap.entries()) {
+          if (externalSubContents.has(oldId)) {
+            remapped.set(newId, externalSubContents.get(oldId))
+          }
+        }
+        for (const oldId of detail.subIdRemap.keys()) externalSubContents.delete(oldId)
+        for (const [newId, val] of remapped.entries()) externalSubContents.set(newId, val)
+        if (detail.subIdRemap.has(activeSecondarySubId)) activeSecondarySubId = detail.subIdRemap.get(activeSecondarySubId)
+      }
       videoTracks = engine.tracks.video
       audioTracks = engine.tracks.audio
       subTracks = engine.tracks.sub
       activeSubId = engine.activeSubId
+      restoreSecondSub()
+      if (!userPickedAudio && audioTracks.length > 1) checkAudio()
       checkSubtitle()
     }
     const onChaptersChange = ({ detail }) => {
       if (destroyed) return
-      if (Array.isArray(detail) && detail.length) chapters?.setEmbedded(detail)
+      if (Array.isArray(detail) && detail.length) {
+        if (isTranscodedStream) {
+          // FFmpeg `-ss <start>` drops earlier chapters and shifts remaining ones to 0;
+          // preserve the full chapter list from `/probe` or initial `0:00` load so chapters
+          // never vanish or get stretched back to 0:00 by `chapters.sanitise()`.
+          if (transcodeProbedChapters || transcodeBaseTime > 0) return
+          transcodeFullChapters = detail
+          chapters?.setEmbedded(detail)
+          return
+        }
+        chapters?.setEmbedded(detail)
+      }
     }
     const onEngineError = ({ detail }) => {
       if (destroyed) return
@@ -4176,8 +5292,11 @@
         const content = typeof subFile.data === 'string' ? subFile.data : decodeSubtitleBytes(subFile.data)
         if (!content.trim()) return
         const item = { content, name: subFile.name || 'Subtitle.ass' }
+        const targetFile = current
         if (engine.ready) {
-          engine.addExternalSubtitle(item, false).catch(() => {})
+          engine.addExternalSubtitle(item, false).then((added) => {
+            if (!destroyed && current === targetFile && added) rememberExternalSub(added, item.content, item.name, false)
+          }).catch(() => {})
         } else {
           pendingSidecarSubs.push(item)
         }
@@ -4186,11 +5305,16 @@
 
     const clipboardSubs = attachClipboardSubtitles(async (source, select = true) => {
       if (destroyed || !src || externalPlayback) return
-      userPickedSub = true
-      if (typeof source?.content === 'string' && source.content.trim()) {
-        lastExternalSub = { content: source.content, name: source.name || 'Clipboard.srt' }
+      const targetFile = current
+      const added = await addChosenSubtitle(source, select)
+      if (destroyed || current !== targetFile) return
+      if (!added) {
+        toast.error('Could not add these subtitles')
+        return
       }
-      await engine.addExternalSubtitle(source, select)
+      if (typeof source?.content === 'string' && source.content.trim()) {
+        rememberExternalSub(added, source.content, source.name || 'Clipboard.srt', select)
+      }
       toast.success('Subtitles added')
     })
 
@@ -4238,6 +5362,7 @@
 
     ANDROID.onAppStateChange?.(isActive => {
       appActive = isActive
+      if (isActive) startsAway = false
       syncAndroidViewport()
     })?.then?.(listener => {
       if (destroyed) listener?.remove()
@@ -4255,16 +5380,17 @@
         seekTo(Math.max(0, Math.min(safeduration || position, position)), 'exact')
         updateAndroidMediaSession()
       } else if ((action === 'play' && paused) || (action === 'pause' && !paused)) playPause()
+      if (!appActive && !$pictureInPicture && ['last', 'next', 'play', 'pause', 'toggle', 'stop'].includes(action)) startsAway = action === 'last' || action === 'next' || !paused
     })?.then?.(listener => {
       if (destroyed) listener?.remove()
       else mediaActionListener = listener
     })
     const unsubTvCast = onTvCastPlayerCommand(({ command, payload, fromDeviceName }) => {
-      if (!src || externalPlayback) return
+      if (!src || externalPlayback) return false
       if (command === 'toggle') playPause()
       else if (command === 'play') setPaused(false)
       else if (command === 'pause') setPaused(true)
-      else if (command === 'next') playNext()
+      else if (command === 'next') playNext(false)
       else if (command === 'prev') playLast()
       else if (command === 'stop') { setPaused(true); page.navigateTo(page.HOME) }
       else if (command === 'seek' && Number.isFinite(Number(payload?.position))) seekTo(Number(payload.position))
@@ -4276,11 +5402,11 @@
       else if (command === 'addSubtitle' && typeof payload?.content === 'string' && payload.content.trim()) {
         const subName = String(payload.name || 'Subtitle.srt').trim() || 'Subtitle.srt'
         const asSecondary = payload.asSecondary === true
-        if (!asSecondary) {
-          userPickedSub = true
-          lastExternalSub = { content: payload.content, name: subName }
-        }
-        engine.addExternalSubtitle({ content: payload.content, name: subName }, !asSecondary).then((added) => {
+        const targetFile = current
+        const sent = { content: payload.content, name: subName }
+        ;(asSecondary ? engine.addExternalSubtitle(sent, false) : addChosenSubtitle(sent)).then((added) => {
+          if (destroyed || current !== targetFile) return
+          if (added) rememberExternalSub(added, payload.content, subName, !asSecondary)
           if (asSecondary && added?.id) {
             selectSecondarySubtitle(added.id)
             showGestureOsd(`Dual sub loaded: ${subName}`)
@@ -4290,16 +5416,21 @@
             toast.success(`Subtitle loaded from ${fromDeviceName || 'Remote'}`, { description: subName })
           }
         }).catch(() => {})
+        return true
       }
       else if (command === 'menu') {
         immersed = false
         resetImmerse()
       }
+      return true
     })
+    /** Whether the player is what the viewer looks at: its panels stay open unseen on other pages and under a window. */
+    const isInFront = () => $page === page.PLAYER && !modal.length
     const onOverlayEscape = (e) => {
+      if (!isInFront()) return
       const target = e.target
       const inEditable = target instanceof HTMLElement && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
-      if (clipRecorderOpen && (e.key === 'Escape' || (!inEditable && e.code === 'KeyR' && !e.shiftKey))) {
+      if (clipRecorderOpen && (e.key === 'Escape' || (!inEditable && !e.shiftKey && asksOnce(e, 'clip_recorder')))) {
         e.preventDefault()
         e.stopImmediatePropagation()
         closeClipRecorder()
@@ -4318,15 +5449,46 @@
         closeOnlineSubtitlesModal()
         return
       }
-      if (episodeDrawerOpen && (e.key === 'Escape' || (!inEditable && (e.code === 'KeyE' || e.code === 'KeyU')))) {
+      if (episodeDrawerOpen && (e.key === 'Escape' || (!inEditable && asksOnce(e, 'episode_drawer', 'chapters_drawer')))) {
         e.preventDefault()
         e.stopImmediatePropagation()
         closeEpisodeDrawer()
         return
       }
+      if (showKeybinds && e.key === 'Escape') {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        showKeybinds = false
+        return
+      }
+      if (e.key === 'PlayerMenu' && isGamepadPress(e)) {
+        e.preventDefault()
+        if (moreMenuOpen || !(playerMenuOpen || $tvRemoteOpen || promptCovers || showKeybinds || episodeDrawerOpen || onlineSubsModalOpen || seriesRateOpen || clipRecorderOpen)) toggleMoreMenu()
+        return
+      }
+      if (upNextVisible && !miniplayer && hasNext) {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          e.stopImmediatePropagation()
+          cancelUpNext()
+          return
+        }
+        if (e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !inEditable) {
+          const active = document.activeElement
+          const onControl = (target instanceof Element && !!target.closest('button, a[href], [role="button"], [role="link"]'))
+            || (active instanceof Element && !!active.closest('button, a[href], [role="button"], [role="link"]'))
+          if (!onControl) {
+            e.preventDefault()
+            e.stopImmediatePropagation()
+            playNext()
+            return
+          }
+        }
+      }
     }
     window.addEventListener('keydown', onOverlayEscape, true)
     const unregOverlayBack = registerBackOverlay(() => {
+      if (!isInFront()) return false
       if (onlineSubsModalOpen) {
         if (escapePopover()) return true
         closeOnlineSubtitlesModal()
@@ -4355,6 +5517,14 @@
         closeEpisodeDrawer()
         return true
       }
+      if (showKeybinds) {
+        showKeybinds = false
+        return true
+      }
+      if (upNextVisible && !miniplayer && hasNext) {
+        cancelUpNext()
+        return true
+      }
       if (lobbyPanelOpen) {
         lobbyPanelOpen = false
         return true
@@ -4372,7 +5542,21 @@
     const onPlayerActivityKeydown = () => {
       if ($page === page.PLAYER && !miniplayer && !emptyWatchStage && !immersed && (!$modal || !modal.length)) resetImmerse()
     }
+    const onWebOsTransport = (e) => {
+      if (!src || externalPlayback) return
+      const action = e?.detail?.action
+      if ((action === 'play' && paused) || (action === 'pause' && !paused)) {
+        playPause()
+        resetImmerse()
+      } else if (action === 'rewind' || action === 'forward') {
+        const press = { repeat: e.detail.repeat === true }
+        if (action === 'rewind') rewind(press)
+        else forward(press)
+        if (!immersed) resetImmerse()
+      }
+    }
     window.addEventListener('keydown', onPlayerActivityKeydown)
+    window.addEventListener('shiro-player-transport', onWebOsTransport)
     const healthInterval = setInterval(() => { checkPlaybackHealth() }, 5_000)
     healthInterval.unref?.()
     return () => {
@@ -4380,10 +5564,12 @@
       unsubClipProgress?.()
       window.removeEventListener('keydown', onOverlayEscape, true)
       window.removeEventListener('keydown', onPlayerActivityKeydown)
+      window.removeEventListener('shiro-player-transport', onWebOsTransport)
       unregOverlayBack()
       clearInterval(healthInterval)
       clearUpNext()
       clearSleepTimer()
+      if (current && media?.media?.id) emitPlaybackHandoff(true, { force: true })
       localPlaybackSnapshot.set(null)
       if (SUPPORTS.isAndroid && engineMounted) engine.setScreenBrightness(-1).catch(() => {})
       unsubTvCast()
@@ -4431,18 +5617,21 @@
   on:dragleave={onPlayerDragLeave}
   on:drop={onPlayerDrop}>
   {#if showKeybinds && !miniplayer}
-    <div class='position-absolute bg-tp w-full h-full z-10 font-size-12 p-20 d-flex align-items-center justify-content-center' on:pointerup|self={() => (showKeybinds = false)} tabindex='-1' data-focus-keep-bg role='button'>
-      <Keybinds let:prop={item} autosave={true} clickable={true}>
+    <div class='position-absolute bg-tp w-full h-full z-10 font-size-12 p-20 d-flex flex-column align-items-center justify-content-center keybinds-overlay' use:labelKeycaps on:pointerup|self={() => (showKeybinds = false)} tabindex='-1' data-focus-keep-bg role='button'>
+      <Keybinds let:prop={item} autosave={true}>
         {#if item?.type}
-          <div class='bind icon' title={item?.desc} style='pointer-events: all !important;'>
+          <div class='bind icon' title={keybindDesc(item, seekStepSec)} style='pointer-events: all !important;'>
             {#if item?.icon}
-              <svelte:component this={item.icon} size='2rem' />
+              <svelte:component this={item.icon} size='1.8rem' />
             {/if}
           </div>
-        {:else}
-          <div class='bind font-weight-normal' title={item?.desc} style='pointer-events: all !important;'>{item?.id || ''}</div>
+        {:else if item?.id}
+          <div class='bind font-weight-normal' title={keybindDesc(item, seekStepSec)} style='pointer-events: all !important;'>{item?.id}</div>
         {/if}
       </Keybinds>
+      <div class='keybinds-hint-bar mt-10'>
+        {hoveredKeybindDesc || 'Hover a key to see its action, or drag icons between keys to remap. Click outside to close.'}
+      </div>
     </div>
   {/if}
   <div
@@ -4450,7 +5639,7 @@
     style:--mpv-aspect={videoAspect}
     bind:this={viewportEl}
     use:pictureInPicture={{ engine, paused }}
-    use:holdSpeed={{ engine, src, externalPlayback: externalPlayback || syncplayActive, miniplayer }}
+    use:holdSpeed={{ engine, src, externalPlayback: externalPlayback || syncplayActive || touchLocked, miniplayer }}
     use:thumbnails={{ engine, current, safeduration, externalPlayback, buffer }}>
     <canvas id='shiro-mpv-canvas' class='mpv-canvas w-full h-full' class:d-none={SUPPORTS.isAndroid} />
   </div>
@@ -4459,9 +5648,9 @@
       <div class='bufferingDisplay'><Spinner size='48px' /></div>
     </div>
   {/if}
-  <Stats {engine} {paused} {miniplayer} {current} {playableFiles} {playFile} />
+  <Stats {engine} {paused} {miniplayer} {current} {playableFiles} playFile={pickFile} />
   <SyncplayOverlay mode='osd' bind:open={syncplayDrawerOpen} {miniplayer} {isFullscreen} bind:unreadCount={syncplayUnread} />
-  <ManagerModal playing={current} files={playableFiles} {playFile} />
+  <ManagerModal playing={current} files={playableFiles} playFile={pickFile} />
   {#if emptyWatchStage}
     <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
     <div class='empty-stage' class:drop-active={playerDragDepth > 0 && canDropVideoInPlayer} on:click|stopPropagation>
@@ -4574,7 +5763,7 @@
               <button type='button' class='ui-btn ui-btn-quiet empty-btn' on:click={() => page.navigateTo(page.SEARCH)}>
                 <Search size='1.55rem' /><span>Search anime</span>
               </button>
-              {#if !SUPPORTS.isAndroid}
+              {#if !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
                 <button type='button' class='ui-btn ui-btn-quiet empty-btn' disabled={openingEmptyFile} on:click={handleLobbyPickLocalVideo}>
                   <Film size='1.55rem' /><span>Open local file</span>
                 </button>
@@ -4583,16 +5772,16 @@
                 </button>
               {/if}
             {:else}
-              {#if $directShareStatus.role === 'guest' && $directShareStatus.state === 'failed'}
+              {#if $directShareStatus.role === 'guest' && $directShareStatus.state === 'failed' && !SUPPORTS.isWebOS}
                 <button type='button' class='ui-btn ui-btn-primary empty-btn' on:click={retryDirectShareInLobby}>
                   <RefreshCcw size='1.55rem' /><span>Retry stream</span>
                 </button>
-              {:else if lobbyHostHasCopy && ($directShareStatus.state === 'available' || lobbyUseOwnCopy)}
+              {:else if lobbyHostHasCopy && !($directShareStatus.file && SUPPORTS.isWebOS) && ($directShareStatus.state === 'available' || lobbyUseOwnCopy)}
                 <button type='button' class='ui-btn ui-btn-primary empty-btn' on:click={switchToHostCopyInLobby}>
                   <Play size='1.55rem' /><span>{$directShareStatus.file ? 'Stream from host' : "Use host's copy"}</span>
                 </button>
               {/if}
-              {#if !SUPPORTS.isAndroid}
+              {#if !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
                 <button type='button' class='ui-btn ui-btn-quiet empty-btn' disabled={openingEmptyFile} on:click={handleLobbyPickLocalVideo}>
                   <FolderOpen size='1.55rem' /><span>{openingEmptyFile ? 'Opening…' : 'Open local file'}</span>
                 </button>
@@ -4698,7 +5887,7 @@
       {#if nativeCinemaHud && !externalPlayback}
         <div class='native-top-pills d-flex align-items-center'>
           {#if playbackRate !== 1}
-            <button data-focus-tier='pill' type='button' class='status-pill native-top-chip' title='Reset playback speed' on:click={() => setRate(1)}>
+            <button data-focus-tier='pill' type='button' class='status-pill native-top-chip' title='Reset playback speed' on:click={() => chooseRate(1)}>
               <Gauge size='1.3rem' /><span>{playbackRate.toFixed(1)}x</span>
             </button>
           {/if}
@@ -4735,7 +5924,20 @@
         </div>
       {/if}
       <TorrentStats visible={!!current && !current?.localFile && !current?.directShare && $settings.playerTransferStatsOverlay === true && (!SUPPORTS.isAndroid || !$pictureInPicture)} />
-      {#if resolvePrompt}
+      {#if playbackFault && !miniplayer}
+        <div class='player-prompt position-absolute z-50' role='alertdialog' aria-label={playbackFault.title}>
+          <div class='player-prompt-body'>
+            <div class='player-prompt-icon' aria-hidden='true'><TriangleAlert size='1.7rem' /></div>
+            <div class='player-prompt-copy'>
+              <div class='player-prompt-title'>{playbackFault.title}</div>
+              <div class='player-prompt-text'>{playbackFault.text} Press Try again to go on from here.</div>
+            </div>
+          </div>
+          <div class='player-prompt-actions'>
+            <button class='ui-btn ui-btn-primary prompt-btn' type='button' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} use:click={() => setPaused(false)}>Try again</button>
+          </div>
+        </div>
+      {:else if resolvePrompt}
         <div class='player-prompt position-absolute z-50' role='dialog' aria-label='Unknown show'>
           <div class='player-prompt-body'>
             <div class='player-prompt-icon' aria-hidden='true'><CircleHelp size='1.7rem' /></div>
@@ -4775,7 +5977,7 @@
       <div aria-hidden='true' class='position-absolute w-full h-full pointer-events-none' style='top: 0; right: 0; bottom: 0; left: 0; background: var(--black-color); opacity: {(1 - playerBrightness).toFixed(2)}; z-index: 2;' />
     {/if}
     {#if touchLocked && !SUPPORTS.isTV && !miniplayer}
-      <button type='button' class='touch-unlock-pill ui-btn ui-btn-quiet position-absolute z-50' class:is-phone-unlock={$phoneLayout} in:popoverPop|global={{ duration: 170, y: 8 }} out:popoverPop|global={{ duration: 130, y: 8, out: true }} on:click|stopPropagation={() => { touchLocked = false; showGestureOsd('Screen unlocked') }}>
+      <button type='button' class='touch-unlock-pill ui-btn ui-btn-quiet position-absolute z-50' class:is-phone-unlock={$phoneLayout} in:popoverPop|global={{ duration: 170, y: 8 }} out:popoverPop|global={{ duration: 130, y: 8, out: true }} on:click|stopPropagation={() => { touchLocked = false; resetImmerse(); showGestureOsd('Screen unlocked') }}>
         <Unlock size='1.6rem' />
         <span>Unlock</span>
       </button>
@@ -4792,25 +5994,61 @@
       </div>
     {/if}
     {#if upNextVisible && !miniplayer && hasNext}
-      <div class='up-next-card position-absolute z-50 d-flex flex-column' in:popoverPop|global={{ duration: 200, y: 12 }} out:popoverPop|global={{ duration: 150, y: 12, out: true }} role='dialog' aria-label='Up Next'>
-        <div class='font-size-12 text-muted font-weight-semi-bold'>Up Next in {upNextCountdown}s</div>
-        <div class='font-size-14 font-weight-bold text-white text-truncate' use:cutText>
-          {media?.title || media?.media?.title?.userPreferred || 'Next Episode'}{#if media?.episode != null} · Ep {Number(lastEpisodePlaying(media)) + 1}{/if}
+      {@const nextEpNum = media?.episode != null ? Number(lastEpisodePlaying(media)) + 1 : null}
+      {@const nextThumb = (nextEpNum != null && (drawerEpMeta?.[nextEpNum]?.image || drawerEpMeta?.[String(nextEpNum)]?.image)) || media?.media?.bannerImage || media?.media?.coverImage?.large || media?.media?.coverImage?.medium || ''}
+      <div
+        class='up-next-card position-absolute z-50 d-flex flex-column'
+        class:up-next-paused={paused}
+        class:up-next-above-skip={Boolean(currentSkippable)}
+        class:up-next-immersed={immersed}
+        in:popoverPop|global={{ duration: 200, y: 12 }}
+        out:popoverPop|global={{ duration: 150, y: 12, out: true }}
+        role='dialog'
+        aria-label='Up Next'
+      >
+        <div class='up-next-body d-flex align-items-center'>
+          {#if nextThumb}
+            <img class='up-next-thumb flex-shrink-0' src={nextThumb} alt='' aria-hidden='true' />
+          {/if}
+          <div class='up-next-head d-flex flex-column flex-1 mw-0'>
+            <div class='up-next-eyebrow'>Next episode in <strong class='up-next-sec'>{upNextCountdown}s</strong></div>
+            <div class='up-next-title text-white text-truncate' use:cutText={'.up-next-card'}>
+              {media?.title || media?.media?.title?.userPreferred || 'Next Episode'}
+            </div>
+            {#if nextEpNum != null}
+              <div class='up-next-ep text-truncate'>Episode {nextEpNum}{#if drawerEpMeta?.[nextEpNum]?.title?.en} · {drawerEpMeta[nextEpNum].title.en}{/if}</div>
+            {/if}
+          </div>
         </div>
-        <div class='d-flex align-items-center' style='gap: 0.6rem;'>
-          <button type='button' class='ui-btn ui-btn-primary ui-btn-sm' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} on:click|stopPropagation={() => playNext()}>
-            <Play size='1.4rem' fill='currentColor' /><span>Play Now</span>
-          </button>
-          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click|stopPropagation={cancelUpNext}>
-            Stay
-          </button>
+        <div class='up-next-actions d-flex align-items-center'>
+          {#if SUPPORTS.isTV}
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm up-next-btn-cancel' data-dpad-entry='' on:click|stopPropagation={cancelUpNext}>
+              <span>Stay</span>
+            </button>
+            <button type='button' class='ui-btn ui-btn-primary ui-btn-sm up-next-btn-primary' on:click|stopPropagation={() => playNext()}>
+              <Play size='1.35rem' fill='currentColor' /><span>Play Now</span>
+            </button>
+          {:else}
+            <button type='button' class='ui-btn ui-btn-primary ui-btn-sm up-next-btn-primary' on:click|stopPropagation={() => playNext()}>
+              <Play size='1.35rem' fill='currentColor' /><span>Play Now</span><kbd class='up-next-kbd' aria-hidden='true'>Enter</kbd>
+            </button>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm up-next-btn-cancel' on:click|stopPropagation={cancelUpNext}>
+              <span>Stay</span><kbd class='up-next-kbd' aria-hidden='true'>Esc</kbd>
+            </button>
+          {/if}
+        </div>
+        <div class='up-next-track' aria-hidden='true'>
+          <div
+            class='up-next-fill'
+            style={`transform: scaleX(${upNextTotal > 0 ? Math.max(0, Math.min(1, upNextCountdown / upNextTotal)) : 0})`}
+          ></div>
         </div>
       </div>
     {/if}
     {#if clipMarkingLive && !clipRecorderOpen && !SUPPORTS.isAndroid && !miniplayer}
       <button type='button' class='clip-live-pill ui-btn ui-btn-danger ui-btn-sm position-absolute z-50' in:popoverPop|global={{ duration: 170, y: -6 }} out:popoverPop|global={{ duration: 130, y: -6, out: true }} on:click|stopPropagation={toggleQuickRecord}>
         <Film size='1.4rem' />
-        <span>Clip IN {toTS(clipLiveStartSec || 0)} · Finish [Shift+R]</span>
+        <span>Clip IN {toTS(clipLiveStartSec || 0)} · Finish [Shift+{($binds, keyboardRead, keyNameOfAction('clip_recorder'))}]</span>
       </button>
     {/if}
     <div aria-hidden='true' class='w-full h-full position-absolute toggle-fullscreen' on:dblclick={toggleFullscreen} use:holdSpeed on:click|self={handlePlayerClick} />
@@ -4818,7 +6056,7 @@
     <div aria-hidden='true' class='w-full h-full position-absolute mobile-focus-target d-none' use:holdSpeed on:click|self={handleMiniplayerClick} />
     <!-- The big Rewind and Fast Forward are buttons like Previous, Play and Next beside them, so a TV remote can reach them (it skipped
          both, review of 3 Dec). A mouse never sees them: they show only on a TV or a touch screen. -->
-    <span class='icon ctrl align-items-center justify-content-end w-150 mw-full mr-auto' title='Rewind' class:hidden={externalPlayback || (SUPPORTS.isAndroid && $pictureInPicture)} class:mb-50={!miniplayer} use:click={rewind}><Rewind size='3rem' /></span>
+    <span class='icon ctrl align-items-center justify-content-end w-150 mw-full mr-auto' title='Rewind {seekStepSec}s' data-repeat-held class:hidden={externalPlayback || (SUPPORTS.isAndroid && $pictureInPicture)} class:mb-50={!miniplayer} use:click={rewind}><Rewind size='3rem' /></span>
     <!-- miniplayer buttons (on Android phones/tablets native MiniPipContainer provides controls once video attaches; while loading before src attaches, provide a tap-to-expand + close shield so touches never click through) -->
     {#if miniplayer && !miniplayerShelved && SUPPORTS.isAndroid && !SUPPORTS.isTV && !src}
       <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
@@ -4873,13 +6111,13 @@
           <div class='brightness-hud-track'><div class='brightness-hud-fill' style='height: {Math.round(playerBrightness * 100)}%;'></div></div>
           <span class='brightness-hud-pct'>{Math.round(playerBrightness * 100)}%</span>
         </div>
-        <span class='icon ctrl middle-next-btn position-absolute ctrl-radius text-white' style={externalPlayback ? `right: 5%` : `right: 15%`} title='{hasNext ? `Next` : `No Next Episode`}' data-name='playPause' disabled={!hasNext || null} class:not-allowed={!hasNext} class:text-very-muted={!hasNext} class:hidden={promptCovers || (SUPPORTS.isAndroid && $pictureInPicture)} use:click={playNext}>
+        <span class='icon ctrl middle-next-btn position-absolute ctrl-radius text-white' style={externalPlayback ? `right: 5%` : `right: 15%`} title='{hasNext ? `Next` : `No Next Episode`}' data-name='playPause' disabled={!hasNext || null} class:not-allowed={!hasNext} class:text-very-muted={!hasNext} class:hidden={promptCovers || (SUPPORTS.isAndroid && $pictureInPicture)} use:click={() => playNext(false)}>
           <SkipForward size='3rem' fill='currentColor' />
         </span>
       </div>
-      <span class='icon ctrl align-items-center w-150 mw-full ml-auto' title='Fast Forward' class:hidden={externalPlayback || (SUPPORTS.isAndroid && $pictureInPicture)} class:mb-50={!miniplayer} use:click={forward}><FastForward size='3rem' /></span>
+      <span class='icon ctrl align-items-center w-150 mw-full ml-auto' title='Fast Forward {seekStepSec}s' data-repeat-held class:hidden={externalPlayback || (SUPPORTS.isAndroid && $pictureInPicture)} class:mb-50={!miniplayer} use:click={forward}><FastForward size='3rem' /></span>
       {#if currentSkippable}
-        <button type='button' class='skip ui-btn ui-btn-primary position-absolute bottom-0 right-0 mr-20 mb-5 font-weight-bold z-30' in:popoverPop|global={{ duration: 180, y: 10 }} out:popoverPop|global={{ duration: 130, y: 10, out: true }} class:hidden={SUPPORTS.isAndroid && $pictureInPicture} use:click={skip}>
+        <button type='button' class='skip ui-btn ui-btn-primary position-absolute bottom-0 right-0 mr-20 mb-5 font-weight-bold z-30' class:skip-peek={skipPeekActive} in:popoverPop|global={{ duration: 180, y: 10 }} out:popoverPop|global={{ duration: 130, y: 10, out: true }} class:hidden={SUPPORTS.isAndroid && $pictureInPicture} use:click={() => skip(false)}>
           <FastForward size='1.8rem' fill='currentColor' /><span>Skip {currentSkippable}</span>
         </button>
       {/if}
@@ -4929,7 +6167,7 @@
     </div>
     <!-- On a TV, Left on the row's first button keeps it there (review of 4 Dec). -->
     <div class='d-flex player-bottom-row' class:native-deck-row={nativeCinemaHud} role='presentation' on:keydown={handleBottomRowKey}>
-      <span class='icon ctrl m-5 text-white' class:native-play-btn={nativeCinemaHud} title='Play/Pause [Space]' data-name='playPause' data-dpad-entry={SUPPORTS.isTV && !promptCovers && !upNextVisible && !tvCompatBanner ? '' : undefined} use:click={playPause}>
+      <span class='icon ctrl m-5 text-white' class:native-play-btn={nativeCinemaHud} title='Play/Pause{keyHint(`play_arrow`)}' data-name='playPause' data-dpad-entry={SUPPORTS.isTV && !promptCovers && !upNextVisible && !tvCompatBanner ? '' : undefined} use:click={playPause}>
         {#if ended}
           <RotateCw size={SUPPORTS.isTV ? '2.4rem' : '2.1rem'} />
         {:else}
@@ -4941,24 +6179,29 @@
         {/if}
       </span>
       {#if nativeCinemaHud && !externalPlayback}
-        <button data-focus-tier='pill' type='button' class='icon ctrl text-white bg-transparent border-0 no-scale native-seek-btn' title='Rewind 10s [←]' aria-label='Rewind 10 seconds' use:click={rewind}>
+        <button data-focus-tier='pill' type='button' class='icon ctrl text-white bg-transparent border-0 no-scale native-seek-btn' title='Rewind {seekStepSec}s{keyHint(`fast_rewind`)}' data-repeat-held aria-label='Rewind {seekStepWords}' use:click={rewind}>
           <RotateCcw size={SUPPORTS.isTV ? '2.15rem' : '1.9rem'} strokeWidth={2.2} />
         </button>
-        <button data-focus-tier='pill' type='button' class='icon ctrl text-white bg-transparent border-0 no-scale native-seek-btn' title='Forward 10s [→]' aria-label='Forward 10 seconds' use:click={forward}>
+        <button data-focus-tier='pill' type='button' class='icon ctrl text-white bg-transparent border-0 no-scale native-seek-btn' title='Forward {seekStepSec}s{keyHint(`fast_forward`)}' data-repeat-held aria-label='Forward {seekStepWords}' use:click={forward}>
           <RotateCw size={SUPPORTS.isTV ? '2.15rem' : '1.9rem'} strokeWidth={2.2} />
         </button>
       {/if}
-      <button data-focus-tier='pill' type='button' class='icon ctrl m-5 d-btn text-white bg-transparent border-0 no-scale' title='{hasLast ? `Previous Episode [B]` : `No Previous Episode`}' disabled={!hasLast} class:not-allowed={!hasLast} class:text-very-muted={!hasLast} use:click={playLast}>
+      <button data-focus-tier='pill' type='button' class='icon ctrl m-5 d-btn text-white bg-transparent border-0 no-scale' title='{hasLast ? `Previous Episode${keyHint("skip_previous")}` : `No Previous Episode`}' disabled={!hasLast} class:not-allowed={!hasLast} class:text-very-muted={!hasLast} use:click={playLast}>
         <SkipBack size={SUPPORTS.isTV ? '2.15rem' : '1.9rem'} fill='currentColor' />
       </button>
-      <button data-focus-tier='pill' type='button' class='icon ctrl m-5 d-btn text-white bg-transparent border-0 no-scale' title='{hasNext ? `Next Episode [N]` : `No Next Episode`}' disabled={!hasNext} class:not-allowed={!hasNext} class:text-very-muted={!hasNext} use:click={playNext}>
+      <button data-focus-tier='pill' type='button' class='icon ctrl m-5 d-btn text-white bg-transparent border-0 no-scale' title='{hasNext ? `Next Episode${keyHint("skip_next")}` : `No Next Episode`}' disabled={!hasNext} class:not-allowed={!hasNext} class:text-very-muted={!hasNext} use:click={() => playNext(false)}>
         <SkipForward size={SUPPORTS.isTV ? '2.15rem' : '1.9rem'} fill='currentColor' />
       </button>
+      {#if orderedChapters.length > 1 && !externalPlayback}
+        <button data-focus-tier='pill' type='button' class='icon ctrl m-5 d-btn text-white bg-transparent border-0 no-scale' title='Skip Chapter{keyHint(`next_chapter`)}' aria-label='Skip Chapter' use:click={() => jumpChapter(1)}>
+          <FastForward size={SUPPORTS.isTV ? '2.05rem' : '1.85rem'} strokeWidth={2.1} />
+        </button>
+      {/if}
       {#if nativeCinemaHud && !SUPPORTS.isTV && !externalPlayback}
         <span class='native-bar-sep' aria-hidden='true' />
       {/if}
       <div class='d-none w-auto volume' class:d-flex={!externalPlayback && !SUPPORTS.isTV}>
-        <span class='icon ctrl m-5 text-white' title='Mute [M]' data-name='toggleMute' use:click={() => volume.toggleMute()}>
+        <span class='icon ctrl m-5 text-white' title='Mute{keyHint(`volume_off`)}' data-name='toggleMute' use:click={() => volume.toggleMute()}>
           {#if $volume.muted}
             <VolumeX size='1.95rem' fill='currentColor' />
           {:else}
@@ -4971,7 +6214,7 @@
           <input class='ctrl h-full custom-range' class:boost-color={$volume.gain > 1} tabindex='-1' type='range' min='0' max='3' step='any' data-name='setVolume' bind:value={$volume.gain} on:input={event => volume.setGain(event, media)}/>
         {/if}
         {#if ($volume.level === 1) || $volume.boosted}
-          <span class='icon ctrl boost p-0 d-flex align-items-center justify-content-center text-white' class:mt-15={!nativeCinemaHud} class:boost-color={$volume.boosted} title='Increase Volume Limit [V]' data-name='toggleGain' use:click={() => volume.toggleGain(engine, media)}>
+          <span class='icon ctrl boost p-0 d-flex align-items-center justify-content-center text-white' class:mt-15={!nativeCinemaHud} class:boost-color={$volume.boosted} title='Increase Volume Limit{keyHint(`toggle_gain`)}' data-name='toggleGain' use:click={() => volume.toggleGain(engine, media)}>
             <SlidersVertical size='1.4rem' fill='currentColor' />
           </span>
         {/if}
@@ -5025,19 +6268,17 @@
         </div>
       {/if}
       {#if !externalPlayback && !miniplayer && drawerEpisodes.length}
-        <span class='icon text-white ctrl d-flex align-items-center h-full' class:tv-labeled-btn={SUPPORTS.isTV} title={orderedChapters.length ? 'Episodes & Chapters [E]' : 'Episodes [E]'} use:click={() => { if (episodeDrawerOpen && drawerTab === 'episodes') closeEpisodeDrawer(); else openPlayerDrawer('episodes') }}>
-          <ListOrdered size={SUPPORTS.isTV ? '2rem' : '2rem'} strokeWidth={2.1} />
-          {#if SUPPORTS.isTV}<span class='tv-ctrl-label'>Episodes</span>{/if}
+        <span class='icon text-white ctrl d-flex align-items-center h-full' title={(orderedChapters.length ? 'Episodes & Chapters' : 'Episodes') + keyHint('episode_drawer')} use:click={() => { if (episodeDrawerOpen && drawerTab === 'episodes') closeEpisodeDrawer(); else openPlayerDrawer('episodes') }}>
+          <ListOrdered size='2rem' strokeWidth={2.1} />
         </span>
       {:else if !externalPlayback && !miniplayer && orderedChapters.length}
-        <span class='icon text-white ctrl d-flex align-items-center h-full' class:tv-labeled-btn={SUPPORTS.isTV} title='Chapters [PgUp / PgDn]' use:click={() => { if (episodeDrawerOpen && drawerTab === 'chapters') closeEpisodeDrawer(); else openPlayerDrawer('chapters') }}>
+        <span class='icon text-white ctrl d-flex align-items-center h-full' title='Chapters{keyHint(`prev_chapter`, `next_chapter`)}' use:click={() => { if (episodeDrawerOpen && drawerTab === 'chapters') closeEpisodeDrawer(); else openPlayerDrawer('chapters') }}>
           <Milestone size='2rem' strokeWidth={2.1} />
-          {#if SUPPORTS.isTV}<span class='tv-ctrl-label'>Chapters</span>{/if}
         </span>
       {/if}
       <input type='file' class='d-none' id='search-subtitle' accept='.srt,.vtt,.ass,.ssa,.sub,.txt' on:input|preventDefault|stopPropagation={handleFile} bind:this={fileInput}/>
       {#if !SUPPORTS.isTV && !$phoneLayout}
-        <span class='icon text-white ctrl d-flex align-items-center keybinds' title='Keybinds [`]' use:click={() => (showKeybinds = true)}>
+        <span class='icon text-white ctrl d-flex align-items-center keybinds' title={'Keybinds' + keyHint('help_outline')} use:click={() => (showKeybinds = true)}>
           <Keyboard size='2rem' strokeWidth={2.1} />
         </span>
       {/if}
@@ -5047,7 +6288,7 @@
         </span>
       {/if}
       {#if $playPage && media?.media}
-        <span class='icon text-white ctrl d-flex align-items-center' title='Now Playing [O]' use:click={() => modal.toggle(modal.ANIME_DETAILS, media.media)}>
+        <span class='icon text-white ctrl d-flex align-items-center' title='Now Playing{keyHint(`eye`)}' use:click={() => modal.toggle(modal.ANIME_DETAILS, media.media)}>
           <Eye size='2.5rem' strokeWidth={2.5} />
         </span>
       {/if}
@@ -5067,9 +6308,8 @@
             onSelect: () => selectAudio(track.id)
           }))
         ]}>
-          <span class='icon text-white ctrl d-flex align-items-center h-full' class:tv-labeled-btn={SUPPORTS.isTV} title='Audio & Options'>
+          <span class='icon text-white ctrl d-flex align-items-center h-full' title='Audio & Options'>
             <ListMusic size={nativeCinemaHud ? '2rem' : '2.5rem'} strokeWidth={nativeCinemaHud ? 2.1 : 2.5} />
-            {#if SUPPORTS.isTV}<span class='tv-ctrl-label'>Audio</span>{/if}
           </span>
         </NestedDropdown>
       {/if}
@@ -5111,6 +6351,7 @@
                   onInput: (/** @type {number} */ value) => setSubDelay(Number(value) || 0)
                 }] : []),
                 {
+                  icon: ClockArrowUp,
                   label: 'Timing Nudge',
                   value: subDelay ? `${subDelay > 0 ? '+' : ''}${subDelay.toFixed(2)}s` : '0s',
                   children: [
@@ -5122,6 +6363,7 @@
                   ]
                 },
                 {
+                  icon: Contrast,
                   label: 'Background Box',
                   value: Number($settings.subtitleBgOpacity) > 0 ? `${Math.round(Number($settings.subtitleBgOpacity) * 100)}%` : 'Off',
                   children: [
@@ -5137,6 +6379,7 @@
                   }))
                 },
                 {
+                  icon: Wand2,
                   label: 'ASS Styling',
                   value: $settings.subtitleAssOverride === 'force' ? 'Plain' : ($settings.subtitleAssOverride === 'scale' ? 'Scaled' : 'Original'),
                   children: [
@@ -5235,7 +6478,7 @@
                 }] : []),
                 {
                   icon: Copy,
-                  label: SUPPORTS.keybinds ? 'Copy Subtitle [K]' : 'Copy Subtitle',
+                  label: SUPPORTS.keybinds ? 'Copy Subtitle' + keyHint('copy_subtitle') : 'Copy Subtitle',
                   close: true,
                   onSelect: () => copyCurrentSubtitle()
                 },
@@ -5275,9 +6518,8 @@
               onSelect: () => openAddSubtitlesAction()
             }] : [])
           ]}>
-          <span class='icon text-white ctrl d-flex align-items-center h-full' class:tv-labeled-btn={SUPPORTS.isTV} title='Subtitles [C]'>
+          <span class='icon text-white ctrl d-flex align-items-center h-full' title='Subtitles{keyHint(`subtitles`)}'>
             <Captions size={nativeCinemaHud ? '2rem' : '2.5rem'} strokeWidth={nativeCinemaHud ? 2.1 : 2.5} />
-            {#if SUPPORTS.isTV}<span class='tv-ctrl-label'>Subtitles</span>{/if}
           </span>
         </NestedDropdown>
       {/if}
@@ -5439,7 +6681,7 @@
                 value: $settings.playerMatchFrameRate !== false ? 'On' : 'Off',
                 onSelect: () => { $settings.playerMatchFrameRate = $settings.playerMatchFrameRate === false; showGestureOsd(`Match Refresh Rate: ${$settings.playerMatchFrameRate ? 'On' : 'Off'}`) }
               }] : []),
-              ...(current?.remoteFile && current?.remoteEpisodeId ? [{
+              ...(current?.remoteSupportsTranscode && current?.remoteEpisodeId ? [{
                 icon: Tv,
                 label: 'Stream Quality',
                 value: current.remoteStreamQuality === 'tv-compat' ? 'TV-Friendly' : (current.remoteStreamQuality || 'original'),
@@ -5447,13 +6689,13 @@
                   { id: 'original', label: 'Original (direct)' },
                   { id: '720p', label: '720p (reduced bandwidth)' },
                   { id: '480p', label: '480p (low data)' },
-                  { id: 'tv-compat', label: 'TV-Friendly (8-bit H.264)' }
+                  { id: 'tv-compat', label: 'TV-Friendly (plays smoothly on most TVs)' }
                 ].map((q) => ({
                   label: q.label,
                   value: (current.remoteStreamQuality || 'original') === q.id ? '✓' : undefined,
                   valueCSS: 'text-white font-size-18 font-weight-bold',
                   close: true,
-                  onSelect: () => switchRemoteStreamQuality(q.id)
+                  onSelect: () => switchRemoteStreamQuality(q.id, { manual: true })
                 }))
               }] : [])
             ]
@@ -5469,7 +6711,7 @@
             label: 'Playback',
             value: sleepTimerMode !== 'off' ? sleepTimerLabel : (playbackRate === 1 ? 'Normal' : `${playbackRate.toFixed(1)}x`),
             children: [
-              ...(!syncplayActive ? [{
+              ...(!syncplayActive && !rateIsHosts ? [{
                 icon: Gauge,
                 label: 'Speed',
                 value: playbackRate === 1 ? 'Normal' : `${playbackRate.toFixed(1)}x`,
@@ -5477,7 +6719,7 @@
                   label: rate === 1 ? 'Normal' : `${rate}x`,
                   value: playbackRate === rate ? '✓' : undefined,
                   valueCSS: 'text-white font-size-18 font-weight-bold',
-                  onSelect: () => setRate(rate)
+                  onSelect: () => chooseRate(rate)
                 }))
               }] : []),
               {
@@ -5506,8 +6748,8 @@
                   { label: 'Set Loop Start (A)', onSelect: () => triggerAbLoop('set-a') },
                   { label: 'Set Loop End (B)', onSelect: () => triggerAbLoop('set-b') },
                   { label: 'Clear A-B Loop', onSelect: () => triggerAbLoop('clear') },
-                  { label: SUPPORTS.keybinds ? 'Step Back 1 Frame (,)' : 'Step Back 1 Frame', onSelect: () => stepFrame(-1) },
-                  { label: SUPPORTS.keybinds ? 'Step Forward 1 Frame (.)' : 'Step Forward 1 Frame', onSelect: () => stepFrame(1) }
+                  { label: SUPPORTS.keybinds ? 'Step Back 1 Frame' + keyHint('frame_prev_or_sub_delay') : 'Step Back 1 Frame', onSelect: () => stepFrame(-1) },
+                  { label: SUPPORTS.keybinds ? 'Step Forward 1 Frame' + keyHint('frame_next_or_sub_delay') : 'Step Forward 1 Frame', onSelect: () => stepFrame(1) }
                 ]
               },
               ...(orderedChapters.length ? [{
@@ -5524,26 +6766,7 @@
                     showGestureOsd(`Chapter: ${ch.title}`)
                   }
                 }))
-              }] : []),
-              {
-                icon: Milestone,
-                label: 'Chapter Source',
-                value: $settings.playerChapterSkip === 'embedded' ? 'Video file' : 'AniSkip',
-                children: [
-                  {
-                    label: 'Video file',
-                    value: $settings.playerChapterSkip === 'embedded' ? '✓' : undefined,
-                    valueCSS: 'text-white font-size-18 font-weight-bold',
-                    onSelect: () => { $settings.playerChapterSkip = 'embedded'; chapters?.useEmbedded() }
-                  },
-                  {
-                    label: 'AniSkip',
-                    value: $settings.playerChapterSkip === 'aniskip' ? '✓' : undefined,
-                    valueCSS: 'text-white font-size-18 font-weight-bold',
-                    onSelect: () => { $settings.playerChapterSkip = 'aniskip'; chapters?.load(current, safeduration) }
-                  }
-                ]
-              }
+              }] : [])
             ]
           }] : []),
           {
@@ -5558,7 +6781,7 @@
               }] : []),
               ...(!externalPlayback ? [{
                 icon: Camera,
-                label: SUPPORTS.isAndroid && $remoteServerEnabled ? 'Screenshot to PC' : 'Screenshot',
+                label: SUPPORTS.isAndroid && shiroPcPaired ? 'Screenshot to PC' : 'Screenshot',
                 close: true,
                 onSelect: () => takePlayerScreenshot()
               }, {
@@ -5569,7 +6792,7 @@
               }] : []),
               ...(!SUPPORTS.isAndroid && !SUPPORTS.html5Player && !externalPlayback ? [{
                 icon: Film,
-                label: 'Clip & GIF Recorder [R]',
+                label: 'Clip & GIF' + keyHint('clip_recorder'),
                 value: clipExporting ? 'Exporting...' : (clipMarkingLive ? 'IN marked' : 'MP4 / GIF'),
                 close: true,
                 onSelect: () => openClipRecorder()
@@ -5592,13 +6815,7 @@
                 close: true,
                 onSelect: () => autoSyncSubtitleTiming()
               }] : []),
-              {
-                icon: SquarePen,
-                label: 'File Manager',
-                close: true,
-                onSelect: () => { resolvePrompt = false; modal.toggle(modal.FILE_MANAGER) }
-              },
-              ...(!syncplayActive && (!externalPlayback || launchedExternal) && (SUPPORTS.isAndroid || $settings.playerPath) ? [{
+              ...(!syncplayActive && !fileRequiresBuiltInPlayer(current) && (!externalPlayback || launchedExternal) && (SUPPORTS.isAndroid || $settings.playerPath) ? [{
                 icon: SquareArrowOutUpRight,
                 label: 'External Player',
                 close: true,
@@ -5626,10 +6843,9 @@
             ]
           }
         ]}>
-        <span class='icon text-white ctrl d-flex align-items-center h-full' class:tv-labeled-btn={SUPPORTS.isTV} title='Player Settings'>
+        <span class='icon text-white ctrl d-flex align-items-center h-full' title='Player Settings' bind:this={moreMenuIcon}>
           {#if nativeCinemaHud}
             <Settings size='2rem' strokeWidth={2.1} />
-            {#if SUPPORTS.isTV}<span class='tv-ctrl-label'>Settings</span>{/if}
           {:else}
             <EllipsisVertical size='2.5rem' strokeWidth={2.5} />
           {/if}
@@ -5692,7 +6908,7 @@
         </span>
       {/if}
       {#if !SUPPORTS.isTV && (SUPPORTS.isAndroid || ('pictureInPictureEnabled' in document))}
-        <span class='icon text-white ctrl d-none align-items-center' class:d-flex={!externalPlayback} title='Popout Window [P]' data-name='togglePopout' use:click={togglePopout}>
+        <span class='icon text-white ctrl d-none align-items-center' class:d-flex={!externalPlayback} title='Popout Window{keyHint(`picture_in_picture`)}' data-name='togglePopout' use:click={togglePopout}>
           {#if $pictureInPicture}
             <PictureInPicture size='2.5rem' strokeWidth={2.5} />
           {:else}
@@ -5701,7 +6917,7 @@
         </span>
       {/if}
       {#if !SUPPORTS.isTV}
-        <span class='icon text-white ctrl d-none align-items-center' class:d-flex={!externalPlayback} title='Fullscreen [F]' data-name='toggleFullscreen' use:click={toggleFullscreen}>
+        <span class='icon text-white ctrl d-none align-items-center' class:d-flex={!externalPlayback} title='Fullscreen{keyHint(`fullscreen`)}' data-name='toggleFullscreen' use:click={toggleFullscreen}>
           {#if isFullscreen}
             <Minimize size={nativeCinemaHud ? '2rem' : '2.5rem'} strokeWidth={nativeCinemaHud ? 2.1 : 2.5} />
           {:else}
@@ -5758,7 +6974,7 @@
           initialAnilistId={media?.media?.id || null}
           initialMediaFormat={media?.media?.format || ''}
           initialMediaObj={media?.media || null}
-          onApply={applyDownloadedOnlineSubtitle}
+          onApply={((targetFile) => (payload) => applyDownloadedOnlineSubtitle(payload, targetFile))(current)}
           on:results={(e) => { onlineSubsCount = Number(e?.detail?.count) || 0 }}
         />
       </div>
@@ -5767,7 +6983,7 @@
   {#if episodeDrawerOpen && !miniplayer}
     <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
     <div class='episode-drawer-backdrop position-absolute z-50 d-flex justify-content-end' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 150 }} role='dialog' aria-modal='true' aria-label={drawerTab === 'chapters' ? 'Chapters' : 'Episodes'} on:click|self={closeEpisodeDrawer}>
-      <div class='episode-drawer d-flex flex-column' in:drawerSlide|global={{ side: 'right', duration: 260 }} out:drawerSlide|global={{ side: 'right', duration: 200, out: true }}>
+      <div class='episode-drawer d-flex flex-column' class:drawer-windowed={!isFullscreen && !SUPPORTS.isAndroid} in:drawerSlide|global={{ side: 'right', duration: 260 }} out:drawerSlide|global={{ side: 'right', duration: 200, out: true }}>
         <div class='episode-drawer-head d-flex align-items-center justify-content-between pb-10 mb-10'>
           <div class='mw-0'>
             <strong class='font-size-16 text-white d-block text-truncate'><span class='d-block text-truncate' use:cutText>{media?.title || media?.media?.title?.userPreferred || (drawerTab === 'chapters' ? 'Chapters' : 'Episodes')}</span></strong>
@@ -5793,9 +7009,9 @@
             </button>
           </div>
         {/if}
-        <div class='episode-drawer-list d-flex flex-column flex-grow-1 overflow-y-auto' style='gap: 0.45rem;'>
+        <div class='episode-drawer-list d-flex flex-column flex-grow-1 overflow-y-auto' style='gap: 0.55rem;'>
           {#key drawerTab}
-          <div class='d-flex flex-column' style:gap='0.45rem' in:scrimFade|global={{ duration: 140 }}>
+          <div class='d-flex flex-column' style:gap='0.55rem' in:scrimFade|global={{ duration: 140 }}>
           {#if drawerTab === 'chapters' && orderedChapters.length}
             {#each orderedChapters as ch, idx (ch.index)}
               <button data-focus-tier='none'
@@ -5820,20 +7036,30 @@
             {#each drawerEpisodes as item (item.key)}
               <button data-focus-tier='none'
                 type='button'
-                class='episode-row d-flex align-items-center justify-content-between text-left'
+                class='episode-row ep-card-row d-flex align-items-center text-left'
                 class:ep-active={item.active}
                 class:ep-watched={item.watched && !item.active}
                 data-dpad-entry={item.active && SUPPORTS.isTV ? '' : undefined}
                 on:click={() => selectDrawerEpisode(item)}
               >
-                <div class='ep-row-main d-flex align-items-center mw-0'>
+                {#if item.thumb}
+                  <div class='ep-thumb-wrap flex-shrink-0 position-relative'>
+                    <img class='ep-thumb' src={item.thumb} alt='' loading='lazy' aria-hidden='true' />
+                    <span class='ep-thumb-num'>{item.ep}</span>
+                  </div>
+                {:else}
                   <span class='ep-num flex-shrink-0'>{item.ep}</span>
+                {/if}
+                <div class='ep-card-body d-flex flex-column flex-1 mw-0'>
                   <span class='ep-row-title text-truncate' use:cutText>{item.title}</span>
+                  <div class='ep-card-sub d-flex align-items-center'>
+                    <span>Ep {item.ep}{#if item.durationMin} · {item.durationMin}m{/if}</span>
+                    {#if item.onPc}
+                      <span class='ep-saved-tag'>Saved</span>
+                    {/if}
+                  </div>
                 </div>
                 <div class='ep-row-meta d-flex align-items-center flex-shrink-0'>
-                  {#if item.onPc}
-                    <span class='ep-saved-tag'>Saved</span>
-                  {/if}
                   {#if item.active}
                     <span class='ep-state ep-state-playing' aria-label='Now playing'>
                       <Play size='1.25rem' fill='currentColor' />
@@ -5890,7 +7116,7 @@
               on:mouseleave={() => { seriesRateHover = 0 }}
               on:focus={() => { seriesRateHover = starVal }}
               on:blur={() => { seriesRateHover = 0 }}
-              on:click={() => { seriesRateStars = starVal }}
+              on:click={() => { seriesRateStars = starVal; seriesRateTouched = true }}
             >
               <Star size='2.2rem' fill={filled ? 'currentColor' : 'none'} />
               <span class='font-size-12'>{starVal}</span>
@@ -5901,7 +7127,7 @@
           {SERIES_SCORE_LABELS[seriesRateHover || seriesRateStars] || SERIES_SCORE_LABELS[0]}
         </div>
         <div class='d-flex flex-wrap align-items-center justify-content-start mb-15 font-size-12 text-muted' style='gap: 0.75rem; font-variant-numeric: tabular-nums;'>
-          <span class='pl-chip px-10 py-5'>Completed: {seriesCompletedTodayLabel}</span>
+          <span class='pl-chip px-10 py-5'>Completed: {completedOn(seriesRateLiveEntry?.completedAt)}</span>
           {#if media.media.episodes}
             <span class='pl-chip px-10 py-5'>Episodes: {media.media.episodes} / {media.media.episodes}</span>
           {/if}
@@ -5928,7 +7154,7 @@
                 </div>
               </div>
             </div>
-            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm flex-shrink-0' on:click={startNextSequel}>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm flex-shrink-0' disabled={seriesRateSaving || sequelStarting} on:click={startNextSequel}>
               <span>{nextSequelMedia.status === 'NOT_YET_RELEASED' ? 'View Sequel' : 'Start Sequel'}</span>
               <ArrowRight size='1.4rem' />
             </button>
@@ -5937,7 +7163,7 @@
       </div>
     </div>
   {/if}
-  {#if clipRecorderOpen && !SUPPORTS.isAndroid && !miniplayer}
+  {#if clipRecorderOpen && !SUPPORTS.isAndroid && !SUPPORTS.html5Player && !miniplayer}
     <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
     <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 140 }} role='dialog' aria-modal='true' aria-label='Clip and GIF Recorder' on:click|self={closeClipRecorder}>
       <div class='clip-recorder-card d-flex flex-column' in:modalPop|global={{ duration: 200 }} out:modalPop|global={{ duration: 150, out: true }}>
@@ -6044,8 +7270,8 @@
         <div class='d-flex align-items-center justify-content-between flex-wrap pt-10 clip-foot-sep' style='gap: 0.65rem;'>
           <div class='font-size-12 text-muted'>
             Duration: <strong class='text-white'>{Math.max(0, Number(clipEndSec) - Number(clipStartSec)).toFixed(1)}s</strong>
-            {#if clipFormat === 'gif' && (Number(clipEndSec) - Number(clipStartSec)) > 30}
-              <span class='text-warning ml-5'>(GIF capped at 30s)</span>
+            {#if (Number(clipEndSec) - Number(clipStartSec)) > CLIP_MAX_SEC[clipFormat]}
+              <span class='text-warning ml-5'>({clipFormat === 'gif' ? 'GIF capped at 30s' : `${clipFormat === 'webm' ? 'WebM' : 'MP4'} capped at 3 min`})</span>
             {/if}
           </div>
           <div class='d-flex align-items-center' style='gap: 0.55rem;'>
@@ -6326,6 +7552,11 @@
   .immersed .bottom, .immersed .skip {
     pointer-events: none;
     opacity: 0;
+  }
+  /* Always keep Skip OP/ED visible during the first 5 seconds of a skippable chapter even while HUD is hidden. */
+  .immersed .skip.skip-peek {
+    pointer-events: auto !important;
+    opacity: 0.96 !important;
   }
   /* Phone: Keep Skip Intro/Outro visible & tappable throughout its active window even when HUD immerses, and pad HUD safely around cutouts. */
   :global(:root.phone) .immersed .skip {
@@ -7447,11 +8678,15 @@
     display: block !important;
   }
   :global(:root.tv) .player.native-hud .top.native-top {
-    padding: var(--tv-safe-y, 3.2rem) var(--tv-safe-x, 4.5rem) 4rem !important;
+    padding: 3.6rem 5rem 5.2rem !important;
+  }
+  :global(:root.tv) .player.native-hud .top.native-top .native-title-wrap {
+    gap: 1.5rem;
+    max-width: 78%;
   }
   :global(:root.tv) .player.native-hud .native-back-btn {
-    width: 4.6rem;
-    height: 4.6rem;
+    width: 4.8rem;
+    height: 4.8rem;
     background: var(--tv-primary-rest-bg, hsla(var(--white-color-hsl), 0.14));
   }
   :global(:root.tv) .player.native-hud .native-back-btn:focus,
@@ -7463,41 +8698,49 @@
     box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .player.native-hud .native-show-title {
-    font-size: 2.55rem !important;
+    font-size: 2.45rem !important;
+    font-weight: 800;
+    line-height: 1.18;
   }
   :global(:root.tv) .player.native-hud .native-ep-sub {
     font-size: 1.55rem !important;
+    margin-top: 0.28rem;
   }
   :global(:root.tv) .player.native-hud .native-top-chip {
     background: var(--dark-color);
-    height: 3.4rem;
-    font-size: 1.32rem;
+    height: 3.6rem;
+    font-size: 1.38rem;
   }
   :global(:root.tv) .player:not(.miniplayer) .bottom {
-    padding-top: 4.2rem !important;
-    padding-bottom: var(--tv-safe-y, 3.2rem) !important;
-    padding-left: var(--tv-safe-x, 4.5rem) !important;
-    padding-right: var(--tv-safe-x, 4.5rem) !important;
+    padding-top: 5.8rem !important;
+    padding-bottom: 3.6rem !important;
+    padding-left: 5rem !important;
+    padding-right: 5rem !important;
+    background: linear-gradient(to top, hsla(var(--black-color-hsl), 0.94) 0%, hsla(var(--black-color-hsl), 0.72) 44%, hsla(var(--black-color-hsl), 0.24) 76%, transparent 100%);
   }
   :global(:root.tv) .player.native-hud .native-timeline-row {
-    margin-bottom: 1.1rem !important;
+    margin-bottom: 1.6rem !important;
   }
   :global(:root.tv) .player.native-hud .native-time-inline {
-    height: 4.6rem;
-    font-size: 1.55rem;
-    padding: 0 0.6rem;
+    height: 4.8rem;
+    font-size: 1.65rem;
+    padding: 0 0.5rem;
     cursor: default;
   }
+  :global(:root.tv) .player.native-hud .native-bar-sep {
+    height: 2.4rem;
+    margin: 0 0.65rem;
+  }
   :global(:root.tv) .player.native-hud .native-deck-row {
-    gap: 0.85rem;
-    min-height: 5.2rem;
+    gap: 0.9rem;
+    min-height: 4.8rem;
   }
   /* Native Android TV Tier 3 Player transport & labeled action buttons: crisp rectangular solid-white focus surfaces matching app tokens. */
   :global(:root.tv) .player .ctrl.icon,
   :global(:root.tv) .player :global(.nd-trigger-wrap) {
     border-radius: var(--base-border-radius, 0.4rem) !important;
-    min-width: 4.6rem;
-    min-height: 4.6rem;
+    min-width: 4.8rem;
+    min-height: 4.8rem;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -7508,29 +8751,74 @@
   :global(:root.tv) .clip-live-pill {
     border-radius: var(--base-border-radius, 0.4rem) !important;
   }
+  /* Keycap physical key legend + hovered action hint bar on the Keybinds overlay. */
+  .keybinds-overlay :global(.svelte-keybinds > div) {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .keybinds-overlay :global(.svelte-keybinds > div[data-key-label]::before) {
+    content: attr(data-key-label);
+    position: absolute;
+    top: 0.22rem;
+    left: 0.35rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+    line-height: 1;
+    color: hsla(var(--white-color-hsl), 0.56);
+    pointer-events: none;
+  }
+  .keybinds-overlay :global(.svelte-keybinds > div .bind) {
+    margin-top: 0.55rem;
+  }
+  .keybinds-hint-bar {
+    padding: 0.65rem 1.25rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-light);
+    border: 1px solid var(--hairline-subtle);
+    color: var(--ink-body);
+    font-size: 1.3rem;
+    font-weight: 500;
+    max-width: min(82em, 94vw);
+    text-align: center;
+  }
+
   :global(:root.tv) .player .bottom .ctrl.icon,
   :global(:root.tv) .player .bottom :global(.nd-trigger-wrap) {
-    width: 4.6rem !important;
-    height: 4.6rem !important;
-    background: hsla(var(--white-color-hsl), 0.08) !important;
+    width: 4.8rem !important;
+    height: 4.8rem !important;
+    margin: 0 !important;
+    background: transparent !important;
+    color: hsla(var(--white-color-hsl), 0.92) !important;
   }
   :global(:root.tv) .player .bottom .ctrl.icon.native-play-btn {
     width: 5.2rem !important;
-    height: 5.2rem !important;
-    background: var(--tv-primary-rest-bg, hsla(var(--white-color-hsl), 0.16)) !important;
+    height: 4.8rem !important;
+    margin: 0 !important;
+    background: hsla(var(--white-color-hsl), 0.14) !important;
+    color: hsl(var(--white-color-hsl)) !important;
+  }
+  :global(:root.tv) .player .bottom :global(.nd-trigger-wrap > .ctrl.icon) {
+    width: 100% !important;
+    height: 100% !important;
+    background: transparent !important;
   }
   :global(:root.tv) .player .bottom .ctrl.icon.tv-labeled-btn,
   :global(:root.tv) .player .bottom :global(.nd-trigger-wrap) {
     width: auto !important;
-    min-width: 4.6rem;
-    height: 4.6rem !important;
+    min-width: 4.8rem;
+    height: 4.8rem !important;
   }
   :global(:root.tv) .player .bottom .ctrl.icon.tv-labeled-btn {
-    padding: 0 1.45rem !important;
-    gap: 0.7rem;
+    padding: 0 1.6rem !important;
+    gap: 0.8rem;
   }
   :global(:root.tv) .player .bottom :global(.nd-trigger-wrap > .ctrl.icon.tv-labeled-btn) {
     background: transparent !important;
+  }
+  :global(:root.tv) .tv-ctrl-label {
+    font-size: 1.52rem;
   }
   .tv-ctrl-label {
     font-size: 1.42rem;
@@ -7776,16 +9064,125 @@
     gap: 1.8rem;
   }
   .up-next-card {
-    bottom: 1.4rem;
-    right: 1.6rem;
-    gap: 0.65rem;
-    width: min(30rem, calc(100% - 3rem));
+    bottom: 2.2rem;
+    right: 2.4rem;
+    gap: 1rem;
+    width: min(35rem, calc(100% - 4rem));
     background: var(--dark-color-light);
-    border: 1px solid hsla(var(--white-color-hsl), 0.1);
-    border-radius: 0.6rem;
-    padding: 1rem 1.2rem;
+    border: 1px solid hsla(var(--white-color-hsl), 0.12);
+    border-radius: var(--base-border-radius, 0.4rem);
+    padding: 1.2rem 1.35rem 1.45rem;
+    overflow: hidden;
     font-variant-numeric: tabular-nums;
-    box-shadow: 0 10px 28px hsla(var(--black-color-hsl), 0.55);
+    box-shadow: 0 12px 32px hsla(var(--black-color-hsl), 0.62);
+  }
+  .up-next-card.up-next-above-skip {
+    bottom: 6.6rem;
+  }
+  :global(:root.tv) .up-next-card {
+    right: 5rem;
+    bottom: 3.2rem;
+    width: min(40rem, calc(100% - 10rem));
+    padding: 1.4rem 1.6rem 1.7rem;
+  }
+  :global(:root.tv) .up-next-card.up-next-above-skip {
+    bottom: 9.2rem;
+  }
+  .up-next-body {
+    gap: 1.1rem;
+    min-width: 0;
+  }
+  .up-next-thumb {
+    width: 8.8rem;
+    height: 5.2rem;
+    object-fit: cover;
+    border-radius: var(--media-radius, 0px);
+    background: var(--dark-color);
+  }
+  .up-next-head {
+    gap: 0.2rem;
+    min-width: 0;
+  }
+  .up-next-eyebrow {
+    color: var(--dm-muted-text-color);
+    font-size: 1.2rem;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+  .up-next-sec {
+    color: hsl(var(--white-color-hsl));
+    font-weight: 700;
+  }
+  .up-next-title {
+    font-size: 1.45rem;
+    font-weight: 700;
+    line-height: 1.28;
+  }
+  .up-next-ep {
+    color: hsla(var(--white-color-hsl), 0.72);
+    font-size: 1.22rem;
+    font-weight: 500;
+    line-height: 1.25;
+  }
+  .up-next-actions {
+    gap: 0.75rem;
+  }
+  .up-next-btn-primary {
+    flex: 1 1 auto;
+    --ui-btn-font-weight: 700;
+  }
+  .up-next-btn-cancel {
+    flex: 1 1 auto;
+  }
+  .up-next-kbd {
+    margin-left: 0.55rem;
+    padding: 0.2rem 0.45rem;
+    border-radius: 0.25rem;
+    font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+    font-size: 1.05rem;
+    font-weight: 600;
+    line-height: 1;
+  }
+  .up-next-btn-primary .up-next-kbd {
+    background: hsla(var(--black-color-hsl), 0.14);
+    color: inherit;
+  }
+  .up-next-btn-cancel .up-next-kbd {
+    background: hsla(var(--white-color-hsl), 0.1);
+    color: hsla(var(--white-color-hsl), 0.72);
+  }
+  .up-next-track {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: 3px;
+    background: hsla(var(--white-color-hsl), 0.12);
+  }
+  .up-next-fill {
+    width: 100%;
+    height: 100%;
+    background: var(--accent-color);
+    transform-origin: left center;
+    transition: transform 0.95s linear;
+  }
+  .up-next-paused .up-next-fill {
+    transition: none;
+  }
+  @media (pointer: coarse) {
+    .up-next-kbd {
+      display: none;
+    }
+  }
+  :global(:root.tv) .up-next-kbd,
+  :global(:root.gamepad-nav) .up-next-kbd,
+  :global(:root.phone) .up-next-kbd {
+    display: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .up-next-fill {
+      transition: none;
+    }
   }
   .quick-actions-backdrop {
     top: 0;
@@ -7946,13 +9343,54 @@
     backdrop-filter: blur(4px);
   }
   .episode-drawer {
-    width: min(36rem, 88vw);
+    width: min(40rem, 90vw);
     height: 100%;
     background: var(--dark-color-light);
     border-left: 1px solid hsla(var(--white-color-hsl), 0.1);
     padding: 1.4rem;
     font-variant-numeric: tabular-nums;
     box-shadow: -12px 0 36px hsla(var(--black-color-hsl), 0.6);
+  }
+  /* Keep drawer header cleanly below the desktop Windows titlebar (-, [], X) when not fullscreen. */
+  .episode-drawer.drawer-windowed {
+    padding-top: calc(var(--titlebar-clearance, 3.6rem) + 0.8rem);
+  }
+  .episode-row.ep-card-row {
+    padding: 0.55rem 0.85rem 0.55rem 0.55rem;
+    gap: 0.9rem;
+  }
+  .ep-thumb-wrap {
+    width: 9.2rem;
+    height: 5.2rem;
+    overflow: hidden;
+    border-radius: var(--media-radius, 0px);
+    background: var(--dark-color);
+  }
+  .ep-thumb {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .ep-thumb-num {
+    position: absolute;
+    left: 0.35rem;
+    bottom: 0.35rem;
+    padding: 0.12rem 0.45rem;
+    border-radius: 0.25rem;
+    background: hsla(var(--dark-color-hsl), 0.86);
+    color: hsl(var(--white-color-hsl));
+    font-size: 1.05rem;
+    font-weight: 700;
+    line-height: 1.15;
+  }
+  .ep-card-body {
+    gap: 0.25rem;
+  }
+  .ep-card-sub {
+    gap: 0.6rem;
+    font-size: 1.15rem;
+    color: var(--ink-muted);
   }
   .episode-drawer-list {
     overscroll-behavior: contain;

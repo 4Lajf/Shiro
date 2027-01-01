@@ -23,6 +23,7 @@ export class MpvAdapterBase extends BasePlayerEngine {
   _seeking = false
   _loadGen = 0
   _pendingStartFiles = 0
+  _addingTracks = { sub: Promise.resolve(), audio: Promise.resolve() }
 
   _loadedTargetOf (source) {
     return source.url || source.localPath
@@ -115,7 +116,7 @@ export class MpvAdapterBase extends BasePlayerEngine {
           this._pendingStartFiles = 0
           const msg = String(ev.error || 'Playback failed')
           let code = 'unknown'
-          if (/network|http|connect|timeout|eof|io/i.test(msg)) code = 'network'
+          if (/network|http|connect|timeout|eof|io|loading failed|failed to open/i.test(msg)) code = 'network'
           else if (/format|unrecognized|demux|unsupported/i.test(msg)) code = 'unsupported'
           else if (/decode|corrupt/i.test(msg)) code = 'decode'
           this._emit('error', { code, message: msg })
@@ -152,7 +153,11 @@ export class MpvAdapterBase extends BasePlayerEngine {
             const wasPaused = this._paused
             this._ended = true
             this._paused = true
-            if (this._duration > 0) this._setTimeBase(this._duration)
+            // Only snap the clock to full duration when playback genuinely reached the end;
+            // never jump currentTime to duration on a prematurely cut off stream.
+            if (this._duration > 0 && (this._duration - this.currentTime) <= 5) {
+              this._setTimeBase(this._duration)
+            }
             this._emit('timeupdate', { currentTime: this.currentTime })
             if (!wasPaused) this._emit('pause')
             this._emit('ended')
@@ -203,6 +208,7 @@ export class MpvAdapterBase extends BasePlayerEngine {
     this._emit('buffering', { buffering: true })
     MPV.setProperty('ab-loop-a', 'no').catch?.(() => {})
     MPV.setProperty('ab-loop-b', 'no').catch?.(() => {})
+    MPV.setProperty('secondary-sid', 'no').catch?.(() => {}) // mpv keeps it: the next video would show its second subtitle too
 
     const res = await MPV.load({
       url: source.url || '',
@@ -236,7 +242,9 @@ export class MpvAdapterBase extends BasePlayerEngine {
   async play () {
     if (this._ended && this._loadedUrl) {
       this._ended = false
-      await this.seek(0, 'exact')
+      // A stream cut off part-way goes on where it stopped; only a finished video starts again.
+      const cutOff = this._duration - this.currentTime > 15
+      await this.seek(cutOff ? this.currentTime : 0, 'exact')
     }
     await MPV.setProperty('pause', false)
   }
@@ -300,15 +308,33 @@ export class MpvAdapterBase extends BasePlayerEngine {
     return source.url || source.path
   }
 
+  /**
+   * One track of a kind at a time: a new track is told by its id being new, so two added at once were both taken for the first.
+   * One that waited until another video was loaded is not added to that one.
+   * @template T @param {'sub' | 'audio'} kind @param {(isCurrent: () => boolean) => Promise<T | null>} add @returns {Promise<T | null>}
+   */
+  _addTrackInTurn (kind, add) {
+    const gen = this._loadGen
+    const isCurrent = () => gen === this._loadGen && !this._destroyed
+    const added = this._addingTracks[kind].then(() => isCurrent() ? add(isCurrent) : null)
+    this._addingTracks[kind] = added.catch(() => {})
+    return added
+  }
+
   async addExternalSubtitle (source, select = true) {
     if (!source) return null
+    return this._addTrackInTurn('sub', (isCurrent) => this._addExternalSubtitle(source, select, isCurrent))
+  }
+
+  async _addExternalSubtitle (source, select, isCurrent) {
     const prevIds = new Set(this._tracks.sub.map((t) => t.id))
     if (source.content != null) {
-      await MPV.addSubtitleContent({
+      const res = await MPV.addSubtitleContent({
         content: String(source.content),
         name: String(source.name || 'Subtitle.ass'),
         select: !!select
       })
+      if (res?.ok === false) return null // refused: no track will come
     } else {
       const target = this._subtitleSourceTarget(source)
       if (!target) return null
@@ -318,8 +344,11 @@ export class MpvAdapterBase extends BasePlayerEngine {
       if (title) args.push(title)
       await MPV.command(...args)
     }
-    for (let i = 0; i < 6; i++) {
+    // A file the player took can need a moment to be read: null is for one that gives no track.
+    const tries = source.content != null ? 40 : 6
+    for (let i = 0; i < tries; i++) {
       const rawTracks = await MPV.getProperty('track-list', 'node').catch(() => null)
+      if (!isCurrent()) return null
       if (Array.isArray(rawTracks)) {
         const normalized = normalizeMpvTrackList(rawTracks)
         const added = normalized.sub.find((t) => !prevIds.has(t.id))
@@ -335,8 +364,46 @@ export class MpvAdapterBase extends BasePlayerEngine {
     return fallback || null
   }
 
+  async addExternalAudio (source, select = false) {
+    if (!source) return null
+    return this._addTrackInTurn('audio', (isCurrent) => this._addExternalAudio(source, select, isCurrent))
+  }
+
+  async _addExternalAudio (source, select, isCurrent) {
+    const target = this._subtitleSourceTarget(source)
+    if (!target) return null
+    const prevIds = new Set(this._tracks.audio.map((t) => t.id))
+    const flags = select ? 'select' : 'auto'
+    const title = String(source.label || source.name || '').replace(/\.[^.]+$/, '').trim()
+    const lang = String(source.language || source.lang || '').trim()
+    const args = ['audio-add', target, flags]
+    if (title || lang) args.push(title)
+    if (lang) args.push(lang)
+    await MPV.command(...args)
+    for (let i = 0; i < 40; i++) {
+      const rawTracks = await MPV.getProperty('track-list', 'node').catch(() => null)
+      if (!isCurrent()) return null
+      if (Array.isArray(rawTracks)) {
+        const normalized = normalizeMpvTrackList(rawTracks)
+        const added = normalized.audio.find((t) => !prevIds.has(t.id))
+        if (added) {
+          this._tracks = normalized
+          this._emit('trackschange', this._tracks)
+          return added
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    const fallback = this._tracks.audio.find((t) => !prevIds.has(t.id))
+    return fallback || null
+  }
+
   async setSubtitleDelay (seconds) {
     await MPV.setProperty('sub-delay', Number(seconds) || 0)
+  }
+
+  async setSecondarySubtitleDelay (seconds) {
+    await MPV.setProperty('secondary-sub-delay', Number(seconds) || 0).catch(() => {})
   }
 
   async setAudioDelay (seconds) {
@@ -478,6 +545,14 @@ export class MpvAdapterBase extends BasePlayerEngine {
       await MPV.setProperty('ab-loop-b', 'no')
     }
     return this._abLoop
+  }
+
+  async restoreAbLoop (loop) {
+    await super.restoreAbLoop(loop)
+    const { a, b } = this._abLoop
+    const isInStream = a != null && a >= 0
+    await MPV.setProperty('ab-loop-a', isInStream ? a.toFixed(3) : 'no')
+    await MPV.setProperty('ab-loop-b', isInStream && b != null ? b.toFixed(3) : 'no')
   }
 
   async setDeband (enabled) {

@@ -5,10 +5,12 @@ import { app, dialog, ipcMain, shell } from 'electron'
 import log from 'electron-log'
 import { ElectronMpvController } from './controller.js'
 import { ElectronMpvThumbnailer } from './thumbnailer.js'
+import { inspectMedia, NOT_A_VIDEO } from './mediaHead.js'
 import { detectSubtitleSyncTool, autoSyncSubtitleContent } from './subtitleSync.js'
 import { exportAnimeClip, cancelActiveClipExport, getClipRecorderStatus } from './clipRecorder.js'
 import { createClipEngineManager } from './clipEngineManager.js'
 import { registerManagedFfmpegResolver, clearFfmpegPathCache } from '../remoteHost/transcode.js'
+import { decodeSubtitleBytes } from '../../../../common/modules/player/subtitleEncoding.js'
 import * as libraryFs from '../libraryFs.js'
 
 const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i
@@ -38,18 +40,19 @@ export function sanitizeScreenshotFilename (rawName = '') {
   return `${stem}${ext}`
 }
 
-export async function resolveAllowedScreenshotDir (folder = '') {
+/** The folder screenshots go to. `isOther`: the chosen one cannot be used now (its drive is away), and this is the usual one. */
+async function screenshotDirFor (folder = '') {
   const trimmed = typeof folder === 'string' ? folder.trim() : ''
   if (trimmed) {
     const resolved = path.resolve(trimmed)
     const defaultDir = path.resolve(getDefaultScreenshotDir())
-    if (resolved === defaultDir) return resolved
+    if (resolved === defaultDir) return { dir: resolved, isOther: false }
     const check = await libraryFs.isPathInRegisteredRoots(resolved)
     if (check?.allowed && check.resolvedPath) {
-      return check.resolvedPath
+      return { dir: check.resolvedPath, isOther: false }
     }
   }
-  return getDefaultScreenshotDir()
+  return { dir: getDefaultScreenshotDir(), isOther: !!trimmed }
 }
 
 export async function saveScreenshotToDisk ({ bytes, base64, filename = '', folder = '' } = {}) {
@@ -58,7 +61,7 @@ export async function saveScreenshotToDisk ({ bytes, base64, filename = '', fold
     : (typeof base64 === 'string' && base64.length ? Buffer.from(base64, 'base64') : null)
   if (!buf || !buf.byteLength) return { ok: false, error: 'Empty screenshot image' }
   if (buf.byteLength > 20 * 1024 * 1024) return { ok: false, error: 'Screenshot exceeds 20 MB limit' }
-  const targetDir = await resolveAllowedScreenshotDir(folder)
+  const { dir: targetDir, isOther } = await screenshotDirFor(folder)
   const safeName = sanitizeScreenshotFilename(filename)
   await fs.promises.mkdir(targetDir, { recursive: true })
   const ext = path.extname(safeName)
@@ -67,7 +70,7 @@ export async function saveScreenshotToDisk ({ bytes, base64, filename = '', fold
   for (let attempt = 0; attempt < 8; attempt++) {
     try {
       await fs.promises.writeFile(finalPath, buf, { flag: 'wx' })
-      return { ok: true, path: finalPath, filename: path.basename(finalPath), folder: targetDir }
+      return { ok: true, path: finalPath, filename: path.basename(finalPath), folder: targetDir, ...(isOther ? { isOtherFolder: true } : {}) }
     } catch (err) {
       if (err?.code !== 'EEXIST') throw err
       finalPath = path.join(targetDir, `${stem}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}${ext}`)
@@ -266,9 +269,65 @@ export function attachMpv (appInstance) {
       if (!payload.videoPath && mediaInfo.path) {
         payload.videoPath = mediaInfo.path
       }
+      // Enforce the same path & protocol boundary as mpv:load / thumbnailer / subtitleSync:
+      // allow only http(s) URLs or local files inside registered library roots / active playing path.
+      const rawVideoPath = String(payload.videoPath || '').trim()
+      if (!rawVideoPath) {
+        return { ok: false, error: 'No video is loaded.' }
+      }
+      if (/^[a-z][a-z0-9+.-]*:/i.test(rawVideoPath) && !/^[a-z]:[\\/]/i.test(rawVideoPath)) {
+        let parsedUrl
+        try { parsedUrl = new URL(rawVideoPath) } catch { parsedUrl = null }
+        if (!parsedUrl || (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:')) {
+          return { ok: false, error: 'Unsupported video source for clip export.' }
+        }
+        payload.videoPath = parsedUrl.toString()
+      } else {
+        const activeMatches = Boolean(mediaInfo.path && path.resolve(rawVideoPath) === path.resolve(mediaInfo.path))
+        if (!activeMatches) {
+          const allowed = await libraryFs.isAllowedVideoPathReal(rawVideoPath).catch(() => ({ allowed: false }))
+          if (!allowed?.allowed || !allowed.realPath) {
+            return { ok: false, error: 'Video file is outside authorized library folders.' }
+          }
+          payload.videoPath = libraryFs.exactPath(allowed.realPath)
+        }
+      }
+      // ffmpeg follows a list that calls itself a video as well.
+      const media = await inspectMedia(payload.videoPath, payload.headers)
+      if (media.isRefused) return { ok: false, error: NOT_A_VIDEO }
+      payload.videoPath = media.target
+      payload.headers = media.headers
       if (payload.subStreamIndex === undefined && Number.isInteger(mediaInfo.subStreamIndex)) {
         payload.subStreamIndex = mediaInfo.subStreamIndex
       }
+      // If an external path-loaded subtitle track was active without renderer-cached content,
+      // read it safely from authorized library roots / same video folder / Shiro's mpv-subs temp dir.
+      if (payload.includeSubs && !String(payload.subtitleContent || '').trim() && typeof payload.subtitlePath === 'string' && payload.subtitlePath.trim()) {
+        const rawSubPath = payload.subtitlePath.trim()
+        const subExt = path.extname(rawSubPath).toLowerCase()
+        if (['.ass', '.ssa', '.srt', '.vtt'].includes(subExt)) {
+          try {
+            const realSub = await fs.promises.realpath(rawSubPath)
+            const inRoot = (await libraryFs.isPathInRegisteredRoots(realSub).catch(() => ({ allowed: false })))?.allowed
+            const videoDir = (!/^https?:\/\//i.test(payload.videoPath) && payload.videoPath)
+              ? await fs.promises.realpath(path.dirname(payload.videoPath)).catch(() => '')
+              : ''
+            const inVideoDir = Boolean(videoDir && (path.dirname(realSub).toLowerCase() === videoDir.toLowerCase()))
+            const subTmpBase = path.join(app.getPath('userData'), 'tmp', 'mpv-subs')
+            const subTmpDir = await fs.promises.realpath(subTmpBase).catch(() => path.resolve(subTmpBase))
+            const inSubTmp = realSub.toLowerCase().startsWith(subTmpDir.toLowerCase() + path.sep)
+            if (inRoot || inVideoDir || inSubTmp) {
+              const st = await fs.promises.stat(realSub)
+              if (st.isFile() && st.size <= 25 * 1024 * 1024) {
+                const rawBytes = await fs.promises.readFile(realSub)
+                payload.subtitleContent = decodeSubtitleBytes(new Uint8Array(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength))
+                if (!payload.subtitleName) payload.subtitleName = path.basename(realSub)
+              }
+            }
+          } catch {}
+        }
+      }
+      delete payload.subtitlePath
       // Restrict output directory to Shiro's clips folder or a registered library root.
       let safeFolder = getDefaultClipsDir()
       if (typeof payload.folder === 'string' && payload.folder.trim()) {

@@ -17,10 +17,11 @@ import { register } from 'node:module'
 
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const stubs = {
-  '/common/modules/torrent.js': stub('const s = globalThis.__stores; export const stagingTorrents = s.staging, seedingTorrents = s.seeding, completedTorrents = s.completed, loadedTorrent = s.loaded, loadingSession = s.loading; export const pause = (hash) => globalThis.__paused.push(hash); export const untrack = (hash, opts) => globalThis.__untrack(hash, opts)'),
+  '/common/modules/torrent.js': stub('const s = globalThis.__stores; export const stagingTorrents = s.staging, seedingTorrents = s.seeding, completedTorrents = s.completed, loadedTorrent = s.loaded, loadingSession = s.loading; export const pause = (hash) => { globalThis.__paused.push(hash); globalThis.__onPause(hash) }; export const untrack = (hash, opts) => globalThis.__untrack(hash, opts); export const dropEpisode = (hash, index) => globalThis.__dropped.push([hash, index]); export const episodeRowMemory = { recall: (hash) => (globalThis.__rows[hash] ? { rows: globalThis.__rows[hash] } : null) }'),
   '/common/modules/networking.js': stub('export const status = globalThis.__stores.network'),
   '/common/modules/seasonal/grab/enqueue.js': stub('export async function isAlreadyLocal () { return !!globalThis.__arrived }'),
   '/common/modules/seasonal/grab/notify.js': stub('export async function notifyGrabReady () {}'),
+  '/common/modules/library/diskMap.js': stub('export const libraryHasEpisode = () => false'),
   '/common/modules/seasonal/grab/localDisk.js': stub('export function scheduleLocalDiskScan () {}')
 }
 register(stub(`
@@ -51,6 +52,12 @@ const rows = new Map()
 const log = []
 const removed = []
 globalThis.__paused = []
+/** The engine's lists say that a download is paused. */
+const showPaused = (hash) => { stores.staging.value = stores.staging.value.map((t) => (t.infoHash === hash ? { ...t, paused: true } : t)) }
+globalThis.__onPause = showPaused
+globalThis.__dropped = []
+/** The rows the engine reported last, per download. */
+globalThis.__rows = {}
 globalThis.__untrack = (hash, opts) => {
   removed.push([hash, opts])
   log.push(`removed ${hash[0]}`)
@@ -146,7 +153,7 @@ assert.equal(row().group, 'Two')
 assert.equal(row().status, 'downloading')
 assert.equal(row().beside, null)
 assert.deepEqual(Object.keys(row().besideLost), [A], 'the first is left out of the next pick')
-assert.deepEqual(removed, [[A, { destroyStore: true }]], 'the first is removed with its partial file')
+assert.deepEqual(removed, [[A, { destroyStore: true, onlyOwn: true }]], 'the first is removed with its partial file')
 assert.ok(log.indexOf('record b downloading no-second') >= 0 && log.indexOf('record b downloading no-second') < log.indexOf('removed a'), `the record names the second before the first is removed (${log.join(' | ')})`)
 assert.deepEqual(gaveUp, [], 'nothing is given up and no further pick is asked for')
 assert.deepEqual(globalThis.__paused, [])
@@ -158,7 +165,7 @@ assert.equal(row().beside.hash, B)
 await setKept(A, 1_000_000)
 assert.equal(row().hash, A)
 assert.equal(row().beside, null)
-assert.deepEqual(removed, [[B, { destroyStore: true }]])
+assert.deepEqual(removed, [[B, { destroyStore: true, onlyOwn: true }]])
 assert.equal(row().besideLost, undefined, 'a second that goes is not held against any pick')
 //    Its three minutes start again from its last byte.
 await pass(2)
@@ -172,7 +179,7 @@ await pass(3)
 stores.staging.value = stores.staging.value.map((t) => ({ ...t, keptBytes: t.infoHash === A ? 700 : 9_000_000 }))
 await settle()
 assert.equal(row().hash, A, 'a tie: the first choice stays')
-assert.deepEqual(removed, [[B, { destroyStore: true }]])
+assert.deepEqual(removed, [[B, { destroyStore: true, onlyOwn: true }]])
 
 // 4. A download that started and then kept nothing for three minutes gets a second as well; what it held before does not count.
 await fresh({ status: 'downloading' }, { staging: [dl(A, { keptBytes: 50_000_000, progress: 0.3 })] })
@@ -181,7 +188,7 @@ assert.equal(asked.length, 1)
 assert.equal(asked[0].kept, 50_000_000)
 await setKept(B, 1)
 assert.equal(row().hash, B, 'the second kept a byte; the first kept none since the second started')
-assert.deepEqual(removed, [[A, { destroyStore: true }]])
+assert.deepEqual(removed, [[A, { destroyStore: true, onlyOwn: true }]])
 
 // 5. Both silent: the first is given up at ITS twelve minutes, and the second is the episode's download from then on.
 await fresh({}, { staging: [dl(A)] })
@@ -195,7 +202,7 @@ assert.equal(row().hash, B, 'twelve minutes of the first: the second takes over 
 assert.equal(row().status, 'queued')
 assert.equal(row().deadRetries, 1, 'a stuck pick is counted')
 assert.equal(row().clockFrom, secondStarted, "the second's own silence counts from its own start")
-assert.deepEqual(removed, [[A, { destroyStore: true }]])
+assert.deepEqual(removed, [[A, { destroyStore: true, onlyOwn: true }]])
 assert.equal(row().reason, undefined, 'nothing is marked failed')
 assert.deepEqual(gaveUp, [], 'and no pick is asked for: the second is already there')
 //    The second, silent since its start nine minutes ago, gets the next one beside it at once, and its own twelve minutes.
@@ -215,6 +222,43 @@ assert.equal(row().reason, 'dead_swarm')
 assert.deepEqual(gaveUp, [{ anilistId: 1, episode: 2 }], 'the next pick is asked for, as before')
 assert.deepEqual(globalThis.__paused, [A], 'a download given up alone is stopped where it is, as before')
 assert.deepEqual(removed, [])
+
+// 6b. The pause is only a message, and a server's download takes seconds to end: the next pick is asked for once the lists show that
+//     it stopped (a check that still finds it running takes nothing), and after a minute all the same.
+globalThis.__onPause = () => {}
+await fresh({}, { staging: [dl(A)] }, { then: null })
+await pass(3)
+await pass(9)
+assert.deepEqual([row().status, globalThis.__paused, gaveUp], ['failed', [A], []], 'it still runs')
+await settle()
+assert.deepEqual(gaveUp, [])
+showPaused(A)
+await settle()
+assert.deepEqual(gaveUp, [{ anilistId: 1, episode: 2 }])
+await settle()
+assert.equal(gaveUp.length, 1, 'asked for once')
+await fresh({}, { staging: [dl(A)] }, { then: null })
+await pass(3)
+await pass(9)
+stores.staging.value = []
+await settle()
+assert.equal(gaveUp.length, 1, 'gone from the lists: stopped as well')
+await fresh({}, { staging: [dl(A)] }, { then: null })
+await pass(3)
+await pass(9)
+assert.equal(gaveUp.length, 0)
+await pass(1)
+assert.equal(gaveUp.length, 1, 'an engine that says nothing holds the episode for a minute')
+// The viewer took the episode on meanwhile: nothing is asked for.
+await fresh({}, { staging: [dl(A)] }, { then: null })
+await pass(3)
+await pass(9)
+rows.set('1:2', { ...row(), status: 'queued', hash: B, updatedAt: Date.now() })
+await settle()
+showPaused(A)
+await settle()
+assert.deepEqual(gaveUp, [])
+globalThis.__onPause = showPaused
 
 // 7. Never for a download the viewer paused, one held back, or while the computer is offline.
 await fresh({ status: 'downloading' }, { completed: [{ infoHash: A, progress: 0.4, incomplete: true, paused: true }] })
@@ -254,7 +298,7 @@ await pass(3)
 rows.clear()
 stores.staging.value = stores.staging.value.filter((t) => t.infoHash !== A)
 await settle()
-assert.deepEqual(removed, [[B, { destroyStore: true }]])
+assert.deepEqual(removed, [[B, { destroyStore: true, onlyOwn: true }]])
 
 // 10. The first delivers while a second runs: the second is not needed.
 await fresh({}, { staging: [dl(A)] })
@@ -264,7 +308,7 @@ await settle()
 assert.equal(row().status, 'ready')
 assert.equal(row().hash, A)
 assert.equal(row().beside, null)
-assert.deepEqual(removed, [[B, { destroyStore: true }]])
+assert.deepEqual(removed, [[B, { destroyStore: true, onlyOwn: true }]])
 globalThis.__arrived = false
 
 // 11. The episode's tries are used up with a silent second beside the first: the episode waits for the viewer, the second goes.
@@ -275,7 +319,7 @@ assert.equal(row().status, 'skipped')
 assert.equal(row().reason, 'dead_swarm')
 assert.equal(row().deadRetries, 3)
 assert.equal(row().beside, null)
-assert.deepEqual(removed, [[B, { destroyStore: true }]])
+assert.deepEqual(removed, [[B, { destroyStore: true, onlyOwn: true }]])
 assert.deepEqual(gaveUp, [])
 
 // 12. The first is in no list any more while a second runs: the second is the episode's download.
@@ -299,7 +343,7 @@ assert.deepEqual(removed, [], 'nothing left to remove')
   assert.equal(row().reason, 'dead_swarm', 'the stuck download\'s code: the same tries, the same day of being left out')
   assert.deepEqual(row().detail, { cause: 'no_file_for_episode' })
   assert.equal(row().deadRetries, 1)
-  assert.deepEqual(removed, [[A, { destroyStore: true }]], 'it held nothing: removed, no empty row left')
+  assert.deepEqual(removed, [[A, { destroyStore: true, onlyOwn: true }]], 'it held nothing: removed, no empty row left')
   assert.deepEqual(globalThis.__paused, [])
   assert.deepEqual(gaveUp, [{ anilistId: 1, episode: 2 }], 'the next release is asked for at once')
   assert.deepEqual(asked, [], 'no second download beside a download that wants nothing')
@@ -314,6 +358,70 @@ assert.deepEqual(removed, [], 'nothing left to remove')
   await fresh({}, { staging: [dl(A, { wholePackFallback: true, episodes: files(1), keptBytes: 5, progress: 0.2 })] }, { then: null })
   await pass(1)
   assert.notEqual(row().status, 'failed', 'a download with a chosen file goes on')
+}
+
+// 14. A pack that also holds finished episodes, or others still wanted: losing the race takes only this episode's file out of it. A
+//     finished download is kept (R9).
+{
+  const pack = (...rows) => rows.map(([index, episode, done, wanted = true]) => ({ index, name: `Show - ${episode}.mkv`, episode, done, wanted }))
+  const dropped = globalThis.__dropped
+  const race = async (firstRows, secondRows = null) => {
+    dropped.length = 0
+    await fresh({}, { staging: [dl(A, { episodes: firstRows })] })
+    await pass(3)
+    if (secondRows) stores.staging.value = stores.staging.value.map((t) => (t.infoHash === B ? { ...t, episodes: secondRows } : t))
+    await settle()
+  }
+  await race(pack([0, 1, true], [1, 2, false], [2, 3, false, false]))
+  await setKept(B, 30_000_000, 0.05)
+  assert.equal(row().hash, B)
+  assert.deepEqual([removed, dropped], [[], [[A, 1]]], 'episode 1 is finished: only episode 2 leaves the pack')
+  await race(pack([0, 1, false], [1, 2, false]))
+  await setKept(B, 30_000_000, 0.05)
+  assert.deepEqual([removed, dropped], [[], [[A, 1]]], 'episode 1 is still wanted')
+  await race(pack([0, 25, true], [1, 26, false]))
+  await setKept(B, 30_000_000, 0.05)
+  assert.deepEqual([removed, dropped], [[], [[A, 1]]], 'a pack that counts on from the season before: the one file still running')
+  await race(pack([0, 25, true], [1, 26, false], [2, 27, false]))
+  await setKept(B, 30_000_000, 0.05)
+  assert.deepEqual([removed, dropped], [[], []], 'which file it is cannot be told: nothing is taken away')
+  await race(pack([0, 1, false, false], [1, 2, false], [2, 3, false, false]))
+  await setKept(B, 30_000_000, 0.05)
+  assert.deepEqual([removed, dropped], [[[A, { destroyStore: true, onlyOwn: true }]], []], 'nothing else of the pack is held: it goes whole, as before')
+  await race(pack([1, 2, false]), pack([0, 1, true], [1, 2, false]))
+  await setKept(A, 1_000_000)
+  assert.equal(row().hash, A)
+  assert.deepEqual([removed, dropped], [[], [[B, 1]]], 'the second is a pack that was here already')
+  // No rows from the engine, and another episode's record names the same download: it stays.
+  await fresh({}, { staging: [dl(A)] })
+  rows.set('1:1', { anilistId: 1, episode: 1, hash: A, status: 'ready', updatedAt: Date.now() })
+  stores.completed.value = []
+  globalThis.__rows = { [A]: pack([0, 1, true], [1, 2, false]) }
+  await pass(3)
+  await setKept(B, 30_000_000, 0.05)
+  assert.deepEqual([removed, dropped.at(-1)], [[], [A, 1]], 'the rows it reported last are read')
+  globalThis.__rows = {}
+}
+
+// 15. A pack taken for several episodes at once has no file the server proved: the mark on its record lives until it is whole, and
+//     then says the episode is here, also at every later look.
+{
+  const marked = { detail: { multiEpisodeBatch: true, wantedEpisodes: [2, 3] } }
+  const files = (...episodes) => episodes.map((episode, index) => ({ index, episode, done: true, wanted: true }))
+  const arrive = async (episodes) => {
+    await fresh(marked, { staging: [dl(A, { keptBytes: 5, progress: 0.2 })] })
+    assert.equal(row().status, 'downloading')
+    stores.staging.value = []
+    stores.seeding.value = [{ infoHash: A, progress: 1, done: true, episodes }]
+    await settle()
+    await settle()
+  }
+  await arrive(files(2, 3))
+  assert.equal(row().status, 'ready')
+  await arrive(files(14, 15))
+  assert.equal(row().status, 'ready', 'a pack with its own numbers that holds a file for each')
+  await arrive(files(3))
+  assert.deepEqual([row().status, row().reason], ['failed', 'delivery_unverified'], 'the episode is not in it')
 }
 
 console.log('second-download bridge selftest: ok')

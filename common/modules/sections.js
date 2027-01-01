@@ -1,13 +1,17 @@
 import { anilistClient, seasons, currentSeason, currentYear } from '@/modules/providers/anilist/anilist.js'
-import { animeSchedule } from '@/modules/anime/animeschedule.js'
+import { animeSchedule, feedOrNull } from '@/modules/anime/animeschedule.js'
 import { parseAnimeSiteLink, resolveAnimeSiteLink } from '@/modules/anime/animeLink.js'
-import { cache, caches } from '@/modules/cache.js'
+import { cache, caches, mediaCache } from '@/modules/cache.js'
 import { malDubs } from '@/modules/anime/animedubs.js'
+import { loadedDubs } from '@/modules/anime/loadedDubs.js'
 import { writable } from 'simple-store-svelte'
 import { settings } from '@/modules/settings.js'
 import { status } from '@/modules/networking.js'
+import { SUPPORTS } from '@/modules/support.js'
+import { localList } from '@/modules/localList/index.js'
 import { RSSManager } from '@/modules/rss.js'
 import { releaseFeedSection } from '@/modules/releaseFeed.js'
+import { mendedHome, ownTitles } from '@/modules/homeOwnSections.js'
 import { debounce, uniqueStore } from '@/modules/util.js'
 import { SHUFFLED_HOME_SECTIONS, carouselRotation, shuffleForSection, shufflePageResponse } from '@/modules/homeCarouselOrder.js'
 import equal from 'fast-deep-equal/es6'
@@ -18,6 +22,7 @@ const RSS_MIN_GAP_MS = 30_000
 const RSS_MAX_GAP_MS = 5 * 60_000
 
 const lastSearched = cache.getEntry(caches.HISTORY, 'lastSearched')
+/** Read by nobody: animeschedule.js still writes it. Whether more cards follow is asked of the cards themselves (`hasMore`). */
 export const hasNextPage = writable(true)
 export const key = writable({})
 export const search = writable(lastSearched || { genre: [], genre_not: [], tag: [], tag_not: [], format: [], format_not: [], status: [], status_not: [] })
@@ -29,6 +34,16 @@ search.subscribe(value => {
     cache.setEntry(caches.HISTORY, 'lastSearched', searched)
   }
 })
+
+/**
+ * A search for these words alone, asked for from outside the Search page (by voice, from a phone). Nothing of a list opened before or of
+ * older filters stays: the words were looked for in that list only, or not at all.
+ * @param {string} query
+ */
+export function searchFor (query) {
+  search.value = { genre: [], genre_not: [], tag: [], tag_not: [], format: [], format_not: [], status: [], status_not: [], search: query, clearNow: true }
+  key.value = {}
+}
 
 const hideStatus = ['CURRENT', 'REPEATING', 'COMPLETED', 'DROPPED']
 const format = ['TV', 'MOVIE']
@@ -59,7 +74,9 @@ export default class SectionsManager {
     return (page = 1, perPage = 50, search = variables) => {
       const parsedLink = typeof search?.search === 'string' ? parseAnimeSiteLink(search.search) : null
       if (parsedLink) {
-        const res = page > 1
+        // A link that names its show only in words may mean any of the shows found by them: all are shown, the closest first.
+        const isGuess = !!parsedLink.fallbackQuery
+        const res = page > 1 && !isGuess
           ? Promise.resolve({ data: { Page: { pageInfo: { hasNextPage: false }, media: [] } } })
           : resolveAnimeSiteLink(search.search).then(async (resolved) => {
             if (resolved?.anilistId) {
@@ -69,24 +86,26 @@ export default class SectionsManager {
               return anilistClient.searchIDS({ page: 1, perPage: 1, idMal: [Number(parsedLink.id)] })
             }
             if (parsedLink.fallbackQuery) {
-              return anilistClient.search({ page: 1, perPage, search: parsedLink.fallbackQuery })
+              return anilistClient.search({ page, perPage, search: parsedLink.fallbackQuery, sort: 'SEARCH_MATCH' })
             }
             return { data: { Page: { pageInfo: { hasNextPage: false }, media: [] } } }
           })
-        return SectionsManager.wrapResponse(res, 1, type)
+        return SectionsManager.wrapResponse(res, isGuess ? perPage : 1, type)
       }
-      const res = (search.hideSubs ? malDubs.dubLists.value : Promise.resolve()).then(dubLists => {
-        const hideSubs = search.hideSubs ? { idMal: dubLists?.dubbed } : {}
+      const res = (search.hideSubs ? loadedDubs() : Promise.resolve()).then(dubLists => {
+        const hideSubs = search.hideSubs ? { idMal: dubLists.dubbed } : {}
         if ((search.hideMyAnime || search.showMyAnime) && Helper.hasList()) {
           return Helper.userLists(search).then(_res => {
             let animeFilter = {}
             const hasHideSubs = Object.keys(hideSubs)?.length > 0
+            // The list kept on this device also holds shows MyAnimeList does not have: signed out it goes by AniList's numbers as well.
+            const byAniListId = !hasHideSubs && !Helper.isMalAuth()
             const targetLists = Helper.requireUserListBuckets(_res)
             const statusFilter = search.hideMyAnime ? search.hideStatus : search.showStatus
-            const userAnimeIds = Array.from(new Set(Helper.isAniAuth() ? targetLists.filter(({ status }) => statusFilter.includes(status)).flatMap(list => list.entries.map(({ media }) => hasHideSubs ? media?.idMal : media?.id)) : targetLists.filter(({ node }) => statusFilter.includes(Helper.statusMap(node.my_list_status.status))).map(({ node }) => node.id))).filter(Boolean)
+            const userAnimeIds = Array.from(new Set(Helper.isAniAuth() ? targetLists.filter(({ status }) => statusFilter.includes(status)).flatMap(list => list.entries.map(({ media }) => hasHideSubs ? media?.idMal : media?.id)) : targetLists.filter(({ node }) => statusFilter.includes(Helper.statusMap(node.my_list_status.status))).map(({ node }) => byAniListId ? node.anilist_id : node.id))).filter(Boolean)
             // anilist queries do not support mix and match, you have to use the same id includes as excludes, id_not_in cannot be used with idMal_in.
-            if (search.hideMyAnime) animeFilter = userAnimeIds?.length ? (Helper.isAniAuth() ? { [hasHideSubs ? 'idMal_not' : 'id_not']: userAnimeIds.filter(Boolean) } : { idMal_not: userAnimeIds }) : {}
-            else if (search.showMyAnime) animeFilter = { [Helper.isAniAuth() && !hasHideSubs ? 'id' : 'idMal']: userAnimeIds.filter(id => !hasHideSubs || dubLists?.dubbed?.includes(id)) }
+            if (search.hideMyAnime) animeFilter = userAnimeIds.length ? { [byAniListId ? 'id_not' : 'idMal_not']: userAnimeIds } : {}
+            else if (search.showMyAnime) animeFilter = { [byAniListId ? 'id' : 'idMal']: userAnimeIds.filter(id => !hasHideSubs || dubLists?.dubbed?.includes(id)) }
             return anilistClient.search({ page, perPage, ...hideSubs, ...animeFilter, ...SectionsManager.sanitiseObject(search), ...(search?.homeRow ? { filterChinese: true } : {}) })
           })
         }
@@ -97,10 +116,36 @@ export default class SectionsManager {
   }
 
   static wrapResponse (res, length, type) {
-    res.then(res => {
-      hasNextPage.value = res?.data?.Page.pageInfo.hasNextPage
-    }).catch(() => {}) // a failed row is said once, by the row's own card (ErrorCard.svelte)
-    return Array.from({ length }, (_, i) => ({ type, data: SectionsManager.seen(SectionsManager.fromPending(res, i)) }))
+    const cards = Array.from({ length }, (_, i) => ({ type, data: SectionsManager.seen(SectionsManager.fromPending(res, i)) }))
+    cards.more = res.then(res => !!res?.data?.Page?.pageInfo?.hasNextPage, () => false) // a failed row is said once, by the row's own card (ErrorCard.svelte)
+    cards.answer = res.then(res => res?.fromFallback ? 'standIn' : res?.errors?.length && !res.data?.Page?.media?.length ? 'failed' : 'real', () => 'failed')
+    return cards
+  }
+
+  /**
+   * What kind of answer these cards came from: 'real', 'standIn' (made from the shows the app holds, because AniList did not answer) or
+   * 'failed'. After a failed page `hasMore` says no as it does at the end, so a list that scrolls on asks this too.
+   * @param {any} cards what a section's `load` gave
+   * @returns {Promise<'real' | 'standIn' | 'failed'>}
+   */
+  static async answerOf (cards) {
+    if (cards?.answer) return cards.answer
+    const answers = await Promise.allSettled((cards || []).map(({ data }) => data))
+    return answers.length && answers.every(({ status }) => status === 'rejected') ? 'failed' : 'real'
+  }
+
+  /**
+   * Whether more cards follow these. The answer belongs to the load that made them: it was one flag for the whole app, and a Home row
+   * reloading in the background ended the Search page's scrolling.
+   * @param {any} cards what a section's `load` gave
+   * @returns {Promise<boolean>}
+   */
+  static async hasMore (cards) {
+    if (!cards?.length) return false
+    if (cards.more) return cards.more
+    // A load that does not say (the schedule's feeds): there may be more until a page comes back with nothing in it.
+    const answers = await Promise.allSettled(cards.map(({ data }) => data))
+    return answers.some(({ status, value }) => status === 'fulfilled' && value != null)
   }
 
   /**
@@ -123,59 +168,128 @@ export default class SectionsManager {
   }
 
   static sanitiseObject = Helper.sanitiseObject
+
+  /**
+   * The shows left by the filters `searchIDS` does not ask AniList for.
+   * @param {any[]} medias @param {Record<string, any>} variables
+   * @returns {Promise<any[]>}
+   */
+  static async filteredHere (medias, { format_not, status_not, hideSubs, hideMyAnime, hideStatus, showMyAnime, showStatus }) {
+    const dubbed = hideSubs ? (await loadedDubs()).dubbed : null
+    const listed = (media, statuses) => !!statuses?.includes((mediaCache.value?.[media.id] ?? media).mediaListEntry?.status)
+    return medias.filter((media) => !format_not?.includes(media.format) && !status_not?.includes(media.status) &&
+      (!dubbed || dubbed.includes(media.idMal)) && !(hideMyAnime && listed(media, hideStatus)) && (!showMyAnime || listed(media, showStatus)))
+  }
+
+  /**
+   * A page of a "You Missed" list: of these shows the ones that are out, by the viewer's filters.
+   * @param {number} page @param {number} perPage @param {number[]} id @param {Record<string, any>} variables
+   */
+  static async missedPage (page, perPage, id, variables) {
+    const out = ['FINISHED', 'RELEASING']
+    const status = variables.status?.length ? out.filter((name) => variables.status.includes(name)) : out
+    if (!status.length) return {}
+    const { format_not, status_not, hideSubs, ...asked } = SectionsManager.sanitiseObject(variables)
+    const query = { id, ...asked, sort: variables.sort || 'TRENDING_DESC', status }
+    if (!format_not?.length && !status_not?.length && !hideSubs) return anilistClient.searchIDS({ page, perPage, ...query })
+    // All of them first: pages of what AniList gives would come out short, or empty before the end.
+    const res = await anilistClient.searchAllIDS(query)
+    const found = res?.data?.Page?.media || []
+    if (!found.length && res?.errors?.length) return { data: null, errors: res.errors }
+    const media = await SectionsManager.filteredHere(found, { format_not, status_not, hideSubs })
+    return { ...res, data: { Page: { pageInfo: { hasNextPage: page * perPage < media.length }, media: media.slice((page - 1) * perPage, page * perPage) } } }
+  }
 }
+
+// A row that was renamed before its name was carried over to Home's order (homeOwnSections.js).
+const mended = mendedHome(settings.value)
+if (mended) settings.value = { ...settings.value, homeSections: mended }
 
 // list of all possible home screen sections
 export const sections = writable(createSections() || [])
 const updateStores = [
-  { store: writable(structuredClone(settings.value.homeSections)), key: 'homeSections', canRemap: true },
+  { store: writable(structuredClone(settings.value.homeSections)), key: 'homeSections' },
   { store: writable(structuredClone(settings.value.customSections)), key: 'customSections' },
   { store: writable(structuredClone(settings.value.rssFeedsNew)), key: 'rssFeedsNew' }
 ]
 const debounceUpdate = debounce((value) => {
   let updated = false
-  for (const { store, key, canRemap } of updateStores) {
+  for (const { store, key } of updateStores) {
     if (JSON.stringify(store.value) !== JSON.stringify(value[key])) {
-      if (!updated) {
-        for (const section of sections.value) clearInterval(section.interval)
-        sections.value = createSections()
-        updated = true
-      }
-      if (canRemap) remapSections()
+      updated = true
       store.set(structuredClone(value[key]))
     }
   }
+  if (updated) makeSectionsAgain()
 }, 3_000)
+function makeSectionsAgain () {
+  for (const section of sections.value) {
+    clearInterval(section.interval)
+    section.stop?.()
+  }
+  sections.value = createSections()
+  // Home draws the manager's sections: without this it kept the old feed or genres, and their timers were just stopped.
+  remapSections()
+}
+// The season's rows name their season when they are made: one that turned while the app stayed open kept the old one.
+let rowsSeason = `${currentSeason} ${currentYear}`
+setInterval(() => {
+  const season = `${currentSeason} ${currentYear}`
+  if (season === rowsSeason) return
+  rowsSeason = season
+  makeSectionsAgain()
+}, 60_000).unref?.()
 let lastChineseAnime = settings.value.chineseAnime
+let lastHideMyAnime = settings.value.hideMyAnime
+let lastAdult = settings.value.adult
 settings.subscribe((value) => {
   debounceUpdate(value)
+  // Which rows there are depends on it as well as what is in them.
+  if (value.adult !== lastAdult) {
+    lastAdult = value.adult
+    makeSectionsAgain()
+  }
   if (value.chineseAnime !== lastChineseAnime) {
     lastChineseAnime = value.chineseAnime
-    for (const section of manager.sections) {
-      try {
-        if (!section.hide && section.preview.value) {
-          const perPage = section.isRSS && !section.isSchedule ? 12 : 50
-          section.preview.value = section.load(1, perPage, { ...section.variables, homeRow: true })
-        }
-      } catch (error) {
-        debug(`Failed to reload ${section.title} after Chinese anime filter changed:`, error)
-      }
-    }
+    reloadRows(() => true)
+  }
+  if (value.hideMyAnime !== lastHideMyAnime) {
+    lastHideMyAnime = value.hideMyAnime
+    const leavesOut = ({ variables }) => !!variables && 'hideMyAnime' in variables
+    for (const section of sections.value.filter(leavesOut)) section.variables.hideMyAnime = value.hideMyAnime // the manager's rows share it
+    reloadRows(leavesOut)
   }
 })
+/** Loads the rows a changed setting applies to again. One not loaded yet loads when it scrolls into view. @param {(section: any) => boolean} applies */
+function reloadRows (applies) {
+  for (const section of manager.sections) {
+    try {
+      if (!section.hide && section.preview.value && applies(section)) {
+        const perPage = section.isRSS && !section.isSchedule ? 12 : 50
+        section.preview.value = section.load(1, perPage, { ...section.variables, homeRow: true })
+      }
+    } catch (error) {
+      debug(`Failed to reload ${section.title} after a setting changed:`, error)
+    }
+  }
+}
 
 function createSections () {
   const sectionFormat = (title) => (settings.value.homeSections.find(([t]) => t === title)?.[2] || [])
-  const createSection = (section, variables = {}, staticSort) => ({ ...section, ...(section.sort && staticSort ? { sort: 'N/A' } : {}), variables: { ...variables, sort: settings.value.homeSections.find(([t]) => !staticSort && t === section.title)?.[1] ?? section.sort, ...(Array.isArray(sectionFormat(section.title)) && sectionFormat(section.title).length > 0 ? { format : sectionFormat(section.title) } : {}) } })
+  const createSection = (section, variables = {}, staticSort) => ({ ...section, ...(section.ofList ? { hide: !Helper.hasList() } : {}), ...(section.sort && staticSort ? { sort: 'N/A' } : {}), variables: { ...variables, sort: settings.value.homeSections.find(([t]) => !staticSort && t === section.title)?.[1] ?? section.sort, ...(Array.isArray(sectionFormat(section.title)) && sectionFormat(section.title).length > 0 ? { format : sectionFormat(section.title) } : {}) } })
+  // Home knows a section by its title: of two of the viewer's own with one title only the last could be shown.
+  const titles = ownTitles(settings.value)
   return [
     // RSS feeds
-    ...settings.value.rssFeedsNew.filter(([title, url]) => url?.trim()).map(([title, url]) => {
+    ...settings.value.rssFeedsNew.map(([, url], i) => {
+      if (titles.rssFeedsNew[i] == null) return null
       const section = {
-        title,
+        title: titles.rssFeedsNew[i],
+        url,
         sort: 'N/A',
         format: ['N/A'],
         load: (page = 1, perPage = 12, variables = {}) => RSSManager.getMediaForRSS(page, perPage, url, false, false, null, { homeRow: !!variables?.homeRow }),
-        // Empty until the row is on screen: HomeSection's deferredLoad fills it, so a feed nobody shows is never downloaded.
+        // Empty until the row is on screen: HomeSection's deferredLoad fills it, so a feed nobody shows is not downloaded for its cards.
         preview: writable(),
         variables: { disableSearch: true },
         isRSS: true
@@ -183,16 +297,25 @@ function createSections () {
 
       // Checked every 30 seconds while the feed keeps changing; each unchanged or failed read doubles the wait up to 5 minutes, and nothing
       // is read while the window is hidden. Every read downloads the whole feed from its host, so a quiet feed is not asked 2,880 times a day.
+      // One that is not on screen (never added to Home, further down, or the PC app in the tray) is read every 5 minutes, and only when
+      // the viewer wants to be told of its new episodes.
       let gapMs = RSS_MIN_GAP_MS
       let lastRead = Date.now()
       section.interval = setInterval(async () => {
-        if (!section.preview.value || globalThis.document?.hidden || Date.now() - lastRead < gapMs) return
+        const isHidden = !!globalThis.document?.hidden
+        const isShown = !!section.preview.value && !isHidden
+        if (!isShown && (!settings.value.rssNotify?.length || (isHidden && (SUPPORTS.isAndroid || SUPPORTS.isWebOS)))) return
+        if (Date.now() - lastRead < (isShown ? gapMs : RSS_MAX_GAP_MS)) return
         lastRead = Date.now()
         try {
-          const changed = await RSSManager.getContentChanged(1, 12, url)
+          // Asked as the row was loaded (as many cards, a Home row): asked otherwise every read counts as a change.
+          const perPage = section.preview.value?.length || 12
+          const changed = await RSSManager.getContentChanged(1, perPage, url, false, true)
           if (changed) {
             gapMs = RSS_MIN_GAP_MS
-            section.preview.value = RSSManager.getMediaForRSS(1, 12, url, true, false, changed, { homeRow: true })
+            const loaded = RSSManager.getMediaForRSS(1, perPage, url, true, false, changed, { homeRow: true }) // says what is new
+            for (const { data } of loaded) SectionsManager.seen(data)
+            if (section.preview.value) section.preview.value = loaded
           } else gapMs = Math.min(gapMs * 2, RSS_MAX_GAP_MS)
         } catch (error) {
           gapMs = Math.min(gapMs * 2, RSS_MAX_GAP_MS)
@@ -201,9 +324,9 @@ function createSections () {
       }, RSS_MIN_GAP_MS)
 
       return section
-    }),
+    }).filter(Boolean),
     // "New on Shiro": the index server's feed, an extra beside the user's own RSS rows (owner 2026-11-05: "Yes, bring RSS back")
-    releaseFeedSection(hasNextPage),
+    releaseFeedSection(),
     // official episode releases section
     ...['Dubbed Releases', 'Subbed Releases', ...(settings.value.adult === 'hentai' ? ['Hentai Releases'] : [])].map((title) => {
       const type = title.includes('Subbed') ? 'Sub' : title.includes('Dubbed') ? 'Dub' : 'Hentai'
@@ -231,7 +354,7 @@ function createSections () {
           const rawIds = [...new Set(mediaList.flatMap(({ media }) => media.relations.edges.filter(edge => edge.relationType === 'SEQUEL')).map(({ node }) => node.id).filter(id => id && !excludeSet.has(id)))]
           if (!rawIds.length) return {}
           const ids = variables.homeRow ? shuffleForSection('Sequels You Missed', rawIds) : rawIds
-          const query = anilistClient.searchIDS({ page, perPage, id: ids, ...SectionsManager.sanitiseObject(variables), status: ['FINISHED', 'RELEASING'] })
+          const query = SectionsManager.missedPage(page, perPage, ids, variables)
           return variables.homeRow ? shufflePageResponse(query, 'Sequels You Missed') : query
         })
         return SectionsManager.wrapResponse(res, perPage)
@@ -247,18 +370,19 @@ function createSections () {
           if (!mediaList) return {}
           const ids = [...new Set(mediaList.flatMap(({ media }) => media.relations.edges.filter(edge => !['SEQUEL', 'CHARACTER', 'OTHER'].includes(edge.relationType))).map(({ node }) => node.id).filter(id => id && !excludeSet.has(id)))]
           if (!ids.length) return {}
-          return anilistClient.searchIDS({ page, perPage, id: ids, ...SectionsManager.sanitiseObject(variables), status: ['FINISHED', 'RELEASING'] })
+          return SectionsManager.missedPage(page, perPage, ids, variables)
         })
         return SectionsManager.wrapResponse(res, perPage)
       } // disable this section when authenticated with MyAnimeList. API for userLists fail to return relations and likely will never be fixed on their end.
     }, { userList: true, missedList: true, disableHide: true }),
-    createSection({ title: 'Continue Watching', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.hasList(),
+    createSection({ title: 'Continue Watching', sort: 'UPDATED_TIME_DESC', format: [], ofList: true,
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
           if (!res?.data && res?.errors) throw res.errors[0]
           let mediaList = Helper.isAniAuth() ? (res.data.MediaListCollection?.lists || []).reduce((filtered, { status, entries }) => (status === 'CURRENT' || status === 'REPEATING') ? filtered.concat(entries) : filtered, []) : (res.data.MediaList || []).filter(({ node }) => (node.my_list_status.status === Helper.statusMap('CURRENT') || node.my_list_status.is_rewatching))
           if (!mediaList) return {}
-          return Promise.all([animeSchedule.dubAiringLists.value, animeSchedule.dubAiredLists.value, malDubs.dubLists.value]).then(([airing, dubAired, dubLists]) => {
+          // A schedule feed that is down leaves the row as the viewer's list has it: it only says which shows are caught up.
+          return Promise.all([feedOrNull(animeSchedule.dubAiringLists), feedOrNull(animeSchedule.dubAiredLists), malDubs.dubLists.value]).then(([airing, dubAired, dubLists]) => {
             if (settings.value.preferDubs) {
               const ids = []
               const twoWeeksAgo = Date.now() - (14 * 24 * 60 * 60 * 1_000)
@@ -288,7 +412,7 @@ function createSections () {
               mediaList = mediaList.filter(media => !ids.includes(media?.media?.id || media?.node?.id))
             }
             if (!Helper.isMalAuth()) return Helper.getPaginatedMediaList(page, perPage, variables, mediaList)
-            return Promise.all([animeSchedule.subAiringLists.value, animeSchedule.subAiredLists.value, animeSchedule.hentaiAiredLists.value]).then(([airing, subAired, hentaiAired]) => {
+            return Promise.all([feedOrNull(animeSchedule.subAiringLists), feedOrNull(animeSchedule.subAiredLists), feedOrNull(animeSchedule.hentaiAiredLists)]).then(([airing, subAired, hentaiAired]) => {
               const ids = []
               mediaList.forEach(watchMedia => {
                 const media = watchMedia?.node
@@ -315,33 +439,33 @@ function createSections () {
         return SectionsManager.wrapResponse(res, perPage)
       }
     }, { userList: true, continueWatching: true, disableHide: true, status_not }),
-    createSection({ title: 'Watching List', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.hasList(),
+    createSection({ title: 'Watching List', sort: 'UPDATED_TIME_DESC', format: [], ofList: true,
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
           if (!res?.data && res?.errors) throw res.errors[0]
           const mediaList = Helper.isAniAuth()
             ? (res.data.MediaListCollection?.lists || []).find(({ status }) => status === 'CURRENT')?.entries
-            : (res.data.MediaList || []).filter(({ node }) => node.my_list_status.status === Helper.statusMap('CURRENT'))
+            : (res.data.MediaList || []).filter(({ node }) => node.my_list_status.status === Helper.statusMap('CURRENT') && !node.my_list_status.is_rewatching)
           if (!mediaList) return {}
           return Helper.getPaginatedMediaList(page, perPage, variables, mediaList)
         })
         return SectionsManager.wrapResponse(res, perPage)
       }
     }, { userList: true, disableHide: true, status_not }),
-    createSection({ title: 'Rewatching List', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.hasList(),
+    createSection({ title: 'Rewatching List', sort: 'UPDATED_TIME_DESC', format: [], ofList: true,
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
           if (!res?.data && res?.errors) throw res.errors[0]
           const mediaList = Helper.isAniAuth()
             ? (res.data.MediaListCollection?.lists || []).find(({ status }) => status === 'REPEATING')?.entries
-            : (res.data.MediaList || []).filter(({ node }) => node.my_list_status.status === Helper.statusMap('REPEATING'))
+            : (res.data.MediaList || []).filter(({ node }) => node.my_list_status.is_rewatching === true)
           if (!mediaList) return {}
           return Helper.getPaginatedMediaList(page, perPage, variables, mediaList)
         })
         return SectionsManager.wrapResponse(res, perPage)
       }
     }, { userList: true, disableHide: true, status_not }),
-    createSection({ title: 'Completed List', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.hasList(),
+    createSection({ title: 'Completed List', sort: 'UPDATED_TIME_DESC', format: [], ofList: true,
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
           if (!res?.data && res?.errors) throw res.errors[0]
@@ -354,7 +478,7 @@ function createSections () {
         return SectionsManager.wrapResponse(res, perPage)
       }
     }, { userList: true, completedList: true, disableHide: true, status_not }),
-    createSection({ title: 'Planning List', sort: 'POPULARITY_DESC', format: [], hide: !Helper.hasList(),
+    createSection({ title: 'Planning List', sort: 'POPULARITY_DESC', format: [], ofList: true,
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
           if (!res?.data && res?.errors) throw res.errors[0]
@@ -369,7 +493,7 @@ function createSections () {
         return SectionsManager.wrapResponse(res, perPage)
       }
     }, { userList: true, planningList: true, disableHide: true, status_not }),
-    createSection({ title: 'Paused List', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.hasList(),
+    createSection({ title: 'Paused List', sort: 'UPDATED_TIME_DESC', format: [], ofList: true,
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
           if (!res?.data && res?.errors) throw res.errors[0]
@@ -382,7 +506,7 @@ function createSections () {
         return SectionsManager.wrapResponse(res, perPage)
       }
     }, { userList: true, disableHide: true, status_not }),
-    createSection({ title: 'Dropped List', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.hasList(),
+    createSection({ title: 'Dropped List', sort: 'UPDATED_TIME_DESC', format: [], ofList: true,
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
           if (!res?.data && res?.errors) throw res.errors[0]
@@ -399,13 +523,22 @@ function createSections () {
     createSection({ title: 'Popular This Season', sort: 'POPULARITY_DESC', format }, { season: currentSeason, year: currentYear, hideMyAnime: settings.value.hideMyAnime, hideStatus, status_not }, true),
     createSection({ title: 'Upcoming Next Season', sort: 'POPULARITY_DESC', format }, { season: seasons[(seasons.indexOf(currentSeason) + 1) % seasons.length], year: (currentYear + (currentSeason === 'FALL' ? 1 : 0)), hideMyAnime: settings.value.hideMyAnime, hideStatus, status: ['NOT_YET_RELEASED'], status_not: ['CANCELLED'] }),
     createSection({ title: 'Trending Now', sort: 'TRENDING_DESC', format }, { hideMyAnime: settings.value.hideMyAnime, hideStatus, status_not }, true),
-    ...settings.value.customSections.map(([title, genres, tags, genre_not, tag_not]) => createSection({ title, sort: 'TRENDING_DESC', format }, { ...(genres?.length > 0 ? { genre: genres } : {}), ...(tags?.length > 0 ? { tag: tags } : {}), hideMyAnime: settings.value.hideMyAnime, hideStatus, status_not }))
+    ...settings.value.customSections.map(([, genres, tags], i) => createSection({ title: titles.customSections[i], sort: 'TRENDING_DESC', format }, { ...(genres?.length > 0 ? { genre: genres } : {}), ...(tags?.length > 0 ? { tag: tags } : {}), hideMyAnime: settings.value.hideMyAnime, hideStatus, status_not }))
   ]
 }
 
 let mappedSections = {}
 export const manager = new SectionsManager()
 mapSections()
+
+/** Whether the viewer has a list, and with it the rows of it on Home. Signed out it begins with the first show put on it, and ends with the last. */
+export const hasListRows = writable(Helper.hasList())
+localList.onChange(() => {
+  const hasList = Helper.hasList()
+  if (hasList === hasListRows.value) return
+  for (const section of [...sections.value, ...manager.sections]) if (section.ofList) section.hide = !hasList
+  hasListRows.value = hasList
+})
 
 export function remapSections() {
   manager.clear()
@@ -426,7 +559,7 @@ const resolveData = async (data) => Promise.all(
     return { ...item, data: (media ? { id: media.id, idMal: media.idMal, title: media.title, bannerImage: media.bannerImage, isAdult: media.isAdult, duration: media.duration, episodes: media.episodes, format: media.format } : resolved) }
   })
 )
-if (Helper.getUser()) {
+if (Helper.keepsList()) {
   refreshSections(Helper.getClient().userLists, ['Dubbed Releases', 'Subbed Releases', 'Hentai Releases'], true)
   refreshSections(Helper.getClient().userLists, [continueWatching, 'Sequels You Missed', 'Stories You Missed', 'Planning List', 'Completed List', 'Paused List', 'Dropped List', 'Watching List', 'Rewatching List'])
 }
@@ -434,17 +567,26 @@ if (Helper.isMalAuth()) refreshSections(animeSchedule.subAiredLists, continueWat
 refreshSections(animeSchedule.dubAiredLists, continueWatching)
 function refreshSections(list, sections, schedule = false) {
   uniqueStore(list).subscribe(async (_value) => {
-    const value = await _value
+    const value = await Promise.resolve(_value).catch(() => null) // one that failed to load changes no row
     if (!value) return
     for (const section of manager.sections) {
       // remove preview value, to force UI to re-request data, which updates it once in viewport
       // A row not loaded yet (never on screen) is left alone: it loads fresh when it scrolls into view.
       if (sections.includes(section.title) && !section.hide && (!schedule || section.isSchedule) && section.preview.value) {
         const loaded = section.load(1, 50, { ...section.variables, homeRow: true })
-        if (section.preview.value && !equal(await resolveData(loaded), await resolveData(section.preview.value))) section.preview.value = loaded
+        if (section.preview.value) await showIfChanged(section, loaded)
       }
     }
   })
+}
+
+/**
+ * Gives a row its cards loaded anew when they are not the ones it shows. A load that failed changes nothing, and a row that shows a
+ * failure takes them: either one ended the whole round, and the rows after it kept their old cards.
+ */
+async function showIfChanged(section, loaded) {
+  const fresh = await resolveData(loaded).catch(() => null)
+  if (fresh && !equal(fresh, await resolveData(section.preview.value).catch(() => null))) section.preview.value = loaded
 }
 
 // Back online: rows loaded while the app was offline (or thought it was) hold nothing or older picks, and they stayed that way until
@@ -495,10 +637,10 @@ export function updateSections(updateFeeds, manifest) {
 export async function updateRSS() {
   for (const section of manager.sections) {
     if (section.isRSS && !section.isSchedule && section.preview.value) {
-      const url = settings.value.rssFeedsNew.find(([feedTitle]) => feedTitle === section.title)?.[1]
+      const url = section.url
       if (url?.trim()) {
-        const loaded = RSSManager.getMediaForRSS(1, 12, url, false, true, null, { homeRow: true })
-        if (!section.preview.value || !equal(await resolveData(loaded), await resolveData(section.preview.value))) section.preview.value = loaded
+        const loaded = RSSManager.getMediaForRSS(1, section.preview.value.length || 12, url, false, true, null, { homeRow: true })
+        await showIfChanged(section, loaded)
       }
     }
   }

@@ -2,7 +2,8 @@ import { cache, caches } from '@/modules/cache.js'
 import { LOCAL_INDEX } from '@/modules/bridge.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { defaults as defaultSettings } from '@/modules/util.js'
-import { DEVICE_LOCAL_SETTINGS_KEYS, keepLocalSecrets, collectExtensionSecretKeys, extensionsWithoutKeys, isUsenetWithoutKeys, missingKeys, withoutOwnIndex, shownExtension } from '@/modules/settingsSecrets.js'
+import { isSecretKey, keepLocalSecrets, collectExtensionSecretKeys, extensionsWithoutKeys, isUsenetWithoutKeys, missingKeys, withoutOwnIndex, shownExtension } from '@/modules/settingsSecrets.js'
+import { withOwnDevice } from '@/modules/settingsBackup.js'
 import { VALID_PRESET_THEMES } from '@/modules/themes.js'
 
 const VALID_LOGO_LANG = new Set(['japanese', 'english'])
@@ -11,6 +12,27 @@ const isTupleList = (v) => Array.isArray(v) && v.every((entry) => Array.isArray(
 const isStringList = (v) => Array.isArray(v) && v.every((entry) => typeof entry === 'string')
 
 const INDEX_MS = 1500
+/** Every backup names nearly all settings, those of older versions too: one with fewer than this is another file, or a damaged one. */
+const LEAST_SETTINGS = 10
+/** What says something of the settings beside it: a backup without it is from before it, and that has to stay known. */
+const ABOUT_THE_BACKUP = new Set(['settingsMovesDone'])
+
+/**
+ * Whether this is a settings backup: enough of the app's own settings, and most of them in the form they have.
+ * @param {Record<string, any>} given @param {Record<string, any>} usable what is left of it without the ones in another form
+ */
+function isBackup (given, usable) {
+  const named = Object.keys(defaultSettings).filter((key) => given[key] !== undefined)
+  const good = named.filter((key) => usable[key] !== undefined)
+  return good.length >= LEAST_SETTINGS && good.length * 2 >= named.length
+}
+
+/** The settings here that the backup says nothing of stay as they are. Keys are another matter (`keepLocalSecrets`). */
+function keepUnnamed (out, local, given) {
+  for (const [key, value] of Object.entries(local || {})) {
+    if (!Object.hasOwn(out, key) && !Object.hasOwn(given, key) && !isSecretKey(key) && !ABOUT_THE_BACKUP.has(key)) out[key] = structuredClone(value)
+  }
+}
 
 export function getExtensionSecretKeys () {
   return collectExtensionSecretKeys(cache.getEntry(caches.EXTENSIONS, 'extensionSources'))
@@ -46,18 +68,17 @@ export async function applyImportedSettingsBackup (imported, { reload = true } =
     else if (typeof defVal === 'string' && typeof sanitized[key] !== 'string') delete sanitized[key]
     else if (Array.isArray(defVal) && !Array.isArray(sanitized[key])) delete sanitized[key]
   }
+  if (!isBackup(given, sanitized)) throw new Error('Not a Shiro settings backup, or a damaged one')
   if (sanitized.font && typeof sanitized.font === 'object' && typeof sanitized.font.name === 'string') {
     sanitized.font = { ...sanitized.font, name: sanitized.font.name.replace(/['"\\{};\r\n<>]/g, '').slice(0, 128) }
   }
-  for (const localKey of DEVICE_LOCAL_SETTINGS_KEYS) {
-    if (localKey in localSettings) sanitized[localKey] = localSettings[localKey]
-    else delete sanitized[localKey]
-  }
-  const merged = keepLocalSecrets(sanitized, localSettings, getExtensionSecretKeys())
+  const merged = keepLocalSecrets(withOwnDevice(sanitized, localSettings), localSettings, getExtensionSecretKeys())
+  keepUnnamed(merged, localSettings, sanitized)
+  if (sanitized.seasonal && merged.seasonal) keepUnnamed(merged.seasonal, localSettings.seasonal, sanitized.seasonal)
   // Also the ones only the backup knew: its keys are never taken.
   const ours = localSettings.extensionsNew || {}
   const others = { extensionsNew: Object.fromEntries(Object.entries(sanitized.extensionsNew || {}).filter(([name]) => !Object.hasOwn(ours, name))) }
-  const missing = missingKeys(merged, keysLeftOut, getExtensionSecretKeys(), index?.config)
+  const missing = missingKeys(merged, keysLeftOut, getExtensionSecretKeys(), !index?.config?.account || index.config.account === cache.cacheID ? index?.config : undefined)
   const withoutKeys = new Set([...missing.extensions, ...[localSettings, others].flatMap((before) => extensionsWithoutKeys(merged, before, getExtensionSecretKeys()))])
   const lost = {
     extensions: [...withoutKeys].map((name) => extensionLabel(name)),

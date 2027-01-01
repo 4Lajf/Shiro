@@ -5,6 +5,7 @@
   import {
     state as lobbyState,
     directShareStatus,
+    joinLobby,
     leaveLobby,
     invite,
     shareLocalVideoInLobby,
@@ -46,7 +47,9 @@
     MAKE_HOST,
     NOT_DOWNLOADED_LINE,
     NOT_DOWNLOADED_BUTTON,
-    FINDING_HOST
+    FINDING_HOST,
+    LOBBY_OVER,
+    NEW_LOBBY
   } from '@/modules/lobbyHostWords.js'
   import { SendHorizontal, DoorOpen, Link2, ExternalLink, X, FolderOpen, TriangleAlert, RefreshCcw, Library, Film, Play, Search } from 'lucide-svelte'
   import { cutText } from '@/modules/lib/cutText.js'
@@ -96,12 +99,14 @@
   $: messagesStore = client?.messages
   $: declinedStore = client?.declinedPick
   $: transportStore = client?.transport
+  $: overStore = client?.over
   $: peerFilesStore = client?.peerFiles
   $: hostPickStore = client?.hostPick
   $: useOwnCopyStore = client?.useOwnCopy
   $: peers = peersStore ? $peersStore : {}
   $: messages = messagesStore ? $messagesStore : []
   $: declined = declinedStore ? $declinedStore : null
+  $: isOver = overStore ? $overStore : false
   $: transportMode = transportStore ? $transportStore : 'connecting'
   $: peerFiles = peerFilesStore ? $peerFilesStore : {}
   $: hostPick = hostPickStore ? $hostPickStore : null
@@ -113,24 +118,24 @@
       : 'Connected'
   $: peerCount = Object.keys(peers).length
   $: isSelfHost = hostChanges >= 0 && client?.isHost === true
-  $: canShareLocalFile = !SUPPORTS.isAndroid && isSelfHost
-  $: hasOpenLocalFile = Array.isArray($playerFiles) && $playerFiles.some((f) => f?.localFile && f?.url)
-  $: activeLocalPath = Array.isArray($playerFiles) ? ($playerFiles.find((f) => f?.localFile)?.path || '') : ''
+  $: canShareLocalFile = !SUPPORTS.isAndroid && !SUPPORTS.isWebOS && isSelfHost
+  $: hasOpenLocalFile = Array.isArray($playerFiles) && $playerFiles.some((f) => f?.localFile && !f?.remoteFile && f?.url && f?.path)
+  $: activeLocalPath = Array.isArray($playerFiles) ? ($playerFiles.find((f) => f?.localFile && !f?.remoteFile && f?.path)?.path || '') : ''
   $: selfPeerKey = String(client?.self?.id ?? '')
   $: ownFile = peerFiles[selfPeerKey] || null
   $: directStatus = $directShareStatus
   $: directPathLabel = directStatus.role === 'host'
     ? (directStatus.connectedPeers > 0
       ? (directStatus.path === 'relay'
-        ? `Sharing · ${directStatus.connectedPeers} via relay`
+        ? `Sharing · ${directStatus.connectedPeers} connected (slower route)`
         : `Sharing · ${directStatus.connectedPeers} connected`)
-      : 'Sharing · waiting for peers')
+      : 'Sharing · waiting for others')
     : directStatus.state === 'available'
-      ? 'Using your own copy'
+      ? (SUPPORTS.isWebOS ? 'Open from Library to sync' : 'Using your own copy')
       : directStatus.state === 'connecting'
         ? 'Connecting to host…'
         : directStatus.state === 'connected'
-          ? (directStatus.path === 'relay' ? 'Streaming via relay' : 'Direct stream')
+          ? (directStatus.path === 'relay' ? 'Direct stream (slower route)' : 'Direct stream')
           : directStatus.state === 'failed'
             ? 'Direct stream failed'
             : ''
@@ -145,7 +150,7 @@
         const seen = new Set(base.map((item) => item.id))
         const extras = []
         for (const rec of Object.values($offlineEpisodes || {})) {
-          if (!rec?.id || !rec?.path) continue
+          if (!rec?.id || !(rec?.localPath || rec?.path)) continue
           const cid = `offline:${rec.id}`
           if (seen.has(cid)) continue
           seen.add(cid)
@@ -344,7 +349,7 @@
 
   function onWindowKey (e) {
     if (e.defaultPrevented) return
-    if (typeof document !== 'undefined' && document.querySelector('.menu-layer, .bs-layer:not(.is-closing), .modal-soft, [role="dialog"][aria-modal="true"]')) return
+    if (typeof document !== 'undefined' && document.querySelector('.menu-layer, .bs-layer:not(.is-closing), .modal-soft.show, [role="dialog"][aria-modal="true"]')) return
     if (client && open && !miniplayer && e.key === 'Escape') {
       e.preventDefault()
       closePanel()
@@ -405,7 +410,7 @@
       <div class='ol-section-head'>
         <span>Members <span class='ol-count'>{peerCount}</span></span>
         <div class='ol-head-tools'>
-          {#if !SUPPORTS.isAndroid}
+          {#if !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
             <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ol-small-btn tv-focus-flat' title='Open your own local video file and stay in sync' disabled={openingLocalFile} on:click={handleOpenOwnFile}>
               <Film size='1.25rem' /><span>Own file</span>
             </button>
@@ -454,6 +459,12 @@
       {/if}
       {#if noHostKnown(hostChanges)}
         <div class='ol-status' role='status'>{FINDING_HOST}</div>
+      {/if}
+      {#if isOver}
+        <div class='ol-declined' role='status'>
+          <span>{LOBBY_OVER}</span>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ol-small-btn tv-focus-flat' on:click={() => joinLobby()}>{NEW_LOBBY}</button>
+        </div>
       {/if}
       <div class='ol-members'>
         {#each Object.entries(peers) as [peerId, { user }] (peerId)}
@@ -506,7 +517,7 @@
           <div class='ol-direct-actions'>
             {#if directStatus.role === 'host'}
               <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ol-small-btn tv-focus-flat' on:click={stopDirectShareInLobby}>Stop</button>
-            {:else if directStatus.state === 'available'}
+            {:else if directStatus.state === 'available' && !SUPPORTS.isWebOS}
               <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ol-small-btn tv-focus-flat' on:click={switchToHostCopyInLobby}>
                 <Play size='1.2rem' /><span>Stream host</span>
               </button>

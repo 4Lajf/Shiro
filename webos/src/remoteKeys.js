@@ -11,6 +11,13 @@ import { WEBOS_KEYS, mapWebOsKeyCode } from './keyMap.js'
 
 export { WEBOS_KEYS, mapWebOsKeyCode }
 
+const PLAYER_TRANSPORT = {
+  [WEBOS_KEYS.PLAY]: 'play',
+  [WEBOS_KEYS.PAUSE]: 'pause',
+  [WEBOS_KEYS.REWIND]: 'rewind',
+  [WEBOS_KEYS.FAST_FORWARD]: 'forward'
+}
+
 function isTextInput (el) {
   if (!el || typeof el.tagName !== 'string') return false
   const tag = el.tagName.toUpperCase()
@@ -61,8 +68,9 @@ export function installWebOsRemoteKeys () {
         !sidePanelClose?.value &&
         !document.fullscreenElement
       const prevActive = document.activeElement
-      triggerBackButton()
+      const handled = triggerBackButton() === true
       const stillAtRootHome =
+        !handled &&
         wasAtRootHome &&
         page?.value === page?.HOME &&
         !hasOpenModals() &&
@@ -74,19 +82,15 @@ export function installWebOsRemoteKeys () {
     }
 
     if (mapped.action === 'synthetic' && mapped.synthetic) {
-      // Handle LG hardware transport keys directly on the active HTML5 <video> so they work even when a HUD button has focus.
-      if (onPlayer) {
-        const video = document.querySelector('video.shiro-html5-video')
-        if (video) {
-          if (code === WEBOS_KEYS.PLAY) {
-            if (video.paused) video.play().catch(() => {})
-            return
-          }
-          if (code === WEBOS_KEYS.PAUSE) {
-            if (!video.paused) video.pause()
-            return
-          }
-        }
+      // Route LG hardware Play/Pause/Rewind/FastForward through PlayerPage/Html5PlayerAdapter so replay-after-end,
+      // Watch Together state, and immerse/sleep timers stay in sync even when a HUD button has focus
+      // (an arrow key would move the focus there instead of the video).
+      const action = onPlayer && PLAYER_TRANSPORT[code]
+      if (action) {
+        try {
+          window.dispatchEvent(new CustomEvent('shiro-player-transport', { detail: { action, repeat: e.repeat === true } }))
+        } catch {}
+        return
       }
       dispatchSyntheticKey(...mapped.synthetic)
     }

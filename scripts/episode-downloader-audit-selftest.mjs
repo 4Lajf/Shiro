@@ -23,13 +23,15 @@ import { register } from 'node:module'
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const stubs = {
   '/common/modules/torrent.js': stub('const s = globalThis.__stores; export const stagingTorrents = s.staging, seedingTorrents = s.seeding, completedTorrents = s.completed, loadedTorrent = s.loaded, loadingSession = s.loading'),
+  '/common/modules/anime/anime.js': stub('export const hasZeroEpisode = async () => null'),
+  '/common/modules/cache.js': stub('export const cache = { getMedia: () => null, getEntry: () => null, setEntry () {} }; export const caches = {}; export const mediaCache = { value: {} }'),
   '/common/modules/networking.js': stub('export const status = globalThis.__stores.network; export function printError () {}'),
   '/common/modules/seasonal/grab/enqueue.js': stub('export async function isAlreadyLocal () { return false }'),
   '/common/modules/seasonal/grab/notify.js': stub('export async function notifyGrabReady () {}'),
   '/common/modules/seasonal/grab/localDisk.js': stub('export function scheduleLocalDiskScan () {}'),
   '/common/modules/seasonal/listTargets.js': stub('export async function getSeasonalListEntries () { return globalThis.__listEntries || [] }'),
-  '/common/modules/seasonal/weekSchedule.js': stub('export async function collectScheduleEntries () { return [] }; export function startOfLocalDay (d = Date.now()) { return new Date(d) }'),
-  '/common/modules/seasonal/settings.js': stub('export function getSeasonalSettings () { return globalThis.__seasonalSettings || { perShow: {}, grabLists: ["CURRENT"] } }'),
+  '/common/modules/seasonal/weekSchedule.js': stub('export async function collectScheduleEntries () { return [] }; export function startOfLocalDay (d = Date.now()) { const dt = new Date(d); dt.setHours(0, 0, 0, 0); return dt }; export function addLocalDays (d, n) { const dt = startOfLocalDay(d); return new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + n) }; export function localDayKey (d) { const dt = startOfLocalDay(d); return `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,"0")}-${String(dt.getDate()).padStart(2,"0")}` }'),
+  '/common/modules/seasonal/settings.js': stub('export function getSeasonalSettings () { return globalThis.__seasonalSettings || { perShow: {}, grabLists: ["CURRENT"] } } export function updateSeasonalSettings () {}'),
   '/common/modules/providers/anilist/anilist.js': stub('export const anilistClient = { title: (m) => m?.title?.romaji || m?.title?.english || "Show" }')
 }
 register(stub(`
@@ -255,6 +257,15 @@ if (typeof globalThis.localStorage === 'undefined') {
     settings: { resolution: '1080' }
   })
   assert.equal(pickStrictMatch.pickRow?.group, 'Erai-raws')
+
+  // excludeNzbPosts: a post that failed is named as the record names it (nzbJobRetry.js postOf); the next post is taken.
+  const { postOf } = await import('../common/modules/seasonal/grab/nzbJobRetry.js')
+  const nzbPost = (id) => ({ kind: 'nzb', title: '[SubsPlease] Show - 04 (1080p).mkv', group: 'SubsPlease', size: 1_200_000_000, trusted: true, nzb: { indexer: 'amenzb', id } })
+  const usenetPick = (excludeNzbPosts) => chooseListFileDownload({ episode: 4, releases: [nzbPost('one'), nzbPost('two')], downloadRows: [], proofs: {} },
+    { now, excludeNzbPosts, settings: { resolution: '1080', usenet: { enabled: true } } }).pickRow?.nzb.id
+  assert.equal(usenetPick([]), 'one')
+  assert.equal(usenetPick([postOf({ guid: 'nzb:amenzb:one' })]), 'two', 'a failed post is left out and the other one taken')
+  assert.equal(usenetPick(['nzb:amenzb:one', 'nzb:amenzb:two']), undefined)
 
   // seederChecks: an unmeasured (null seeders) row confirmed 0 seeders by a live check is skipped in favor of Erai-raws.
   const listWithUnmeasured = {

@@ -46,7 +46,7 @@ export function deliveryOfHash (body, hash) {
 export async function servedChoiceFor ({ anilistId, episode, hash }, { client, prefs = {}, timeoutMs = SERVED_CHOICE_TIMEOUT_MS }) {
   const id = Number(anilistId)
   const ep = Number(episode)
-  if (!client || !Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(ep) || ep <= 0 || !HEX40.test(String(hash || '').toLowerCase())) return null
+  if (!client || !Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(ep) || ep < 0 || !HEX40.test(String(hash || '').toLowerCase())) return null
   const read = (async () => {
     const listFile = typeof client.listFile === 'function' ? await client.listFile({ anilistId: id, episode: ep }) : null
     if (listFile) return rowDeliveryStage(deliveryOfHash(listFile, hash))
@@ -70,6 +70,6 @@ export async function servedChoiceFor ({ anilistId, episode, hash }, { client, p
  * @param {{ media?: { id?: number }, episode?: any, episodeRange?: any } | null | undefined} search @param {any} hash
  */
 export function canAskFor (search, hash) {
-  const ep = Number(search?.episode)
-  return !!search?.media?.id && Number.isSafeInteger(ep) && ep > 0 && !search.episodeRange && HEX40.test(String(hash || '').toLowerCase())
+  const ep = search?.episode == null || search.episode === '' ? NaN : Number(search.episode)
+  return !!search?.media?.id && Number.isSafeInteger(ep) && ep >= 0 && !search.episodeRange && HEX40.test(String(hash || '').toLowerCase())
 }

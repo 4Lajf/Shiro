@@ -16,6 +16,7 @@
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
   import MediaSourceBadge from '@/components/MediaSourceBadge.svelte'
+  import { episodeZeroVersion, firstEpisode } from '@/modules/anime/nextEpisode.js'
 
   // Match PC EpisodeBar: per-episode cells up to 52 episodes, merged on-disk runs beyond that.
   const SEGMENT_MAX = 52
@@ -45,7 +46,7 @@
   $: offline = !!$status.match(/offline/i)
   $: unlinkedNote = media?.unlinked ? UNLINKED_NOTES[media.unlinked] || UNLINKED_NOTES.none : ''
   $: resolvedScoreFormat = scoreFormat !== undefined ? scoreFormat : Helper.getUser()?.mediaListOptions?.scoreFormat
-  $: userScoreLabel = Helper.formatListScore(media?.mediaListEntry?.score, resolvedScoreFormat)
+  $: userScoreLabel = Helper.formatListScore(media?.mediaListEntry?.score, resolvedScoreFormat, media?.mediaListEntry?.scoreRaw)
   $: seasonLabel = formatMediaSeason(media)
   $: available = availableEpisodes(card)
 
@@ -81,12 +82,13 @@
     }
     return merged
   })()
+  $: first = ($episodeZeroVersion, firstEpisode(media?.id))
   $: diskRuns = localEpisodes.size
-    ? episodeBarDiskRuns({ availableEpisodes: localEpisodes, aired: progressState.aired, total: progressState.total, watched: progressState.watched }).runs
+    ? episodeBarDiskRuns({ availableEpisodes: localEpisodes, first, aired: progressState.aired, total: progressState.total, watched: progressState.watched }).runs
     : []
   $: segmented = barTotal <= SEGMENT_MAX
   $: slots = segmented
-    ? episodeBarSlots({ watched: progressState.watched, availableEpisodes: localEpisodes, aired: progressState.aired, total: progressState.total }).slots
+    ? episodeBarSlots({ watched: progressState.watched, availableEpisodes: localEpisodes, first, aired: progressState.aired, total: progressState.total }).slots
     : []
   let stripWidth = 0
   function observeStripWidth (node) {

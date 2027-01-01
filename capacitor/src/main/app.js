@@ -14,6 +14,7 @@ import Dialog from './dialog.js'
 
 import { development, loadingClient } from './util.js'
 import { ipcWire } from './ipc.js'
+import { nextNotificationId } from './notificationIds.js'
 import { SUPPORTS } from './support.js'
 
 export default class App {
@@ -58,7 +59,6 @@ export default class App {
   }
 
   canNotify = false
-  NOTIFICATION_FG_ID = 9001
   notifyTypes = [
     {
       id: 'view_anime',
@@ -135,8 +135,14 @@ export default class App {
         hbListenerHandle = NodeJS.addListener('webtorrent-heartbeat', () => {
           if (stethoscope) {
             stethoscope = false
+            const doneHb = hbListenerHandle
+            hbListenerHandle = null
+            Promise.resolve(doneHb).then(h => h?.remove?.()).catch(() => {})
             NodeJS.send({ eventName: 'main-heartbeat', args: [settings] })
             reqListenerHandle = NodeJS.addListener('torrentRequest', () => {
+              const doneReq = reqListenerHandle
+              reqListenerHandle = null
+              Promise.resolve(doneReq).then(h => h?.remove?.()).catch(() => {})
               NodeJS.send({ eventName: 'torrentPort', args: [] })
               resolve(port)
             })
@@ -235,7 +241,7 @@ export default class App {
           largeIcon: opts.icon || opts.iconXL,
           sound: 'ic_notification.wav',
           iconColor: '#2F4F4F',
-          id: this.NOTIFICATION_FG_ID++,
+          id: nextNotificationId(),
           title: opts.title,
           body: opts.message,
           actionTypeId: opts.button?.length > 1 ? opts.button[0].text?.includes('Start') ? 'start_watching' : (opts.button[0].text?.includes('Continue') ? 'continue_watching' : (opts.button[0].text?.includes('Update') ? 'update_app' : 'watch_now')) : (opts.button?.length ? 'view_anime' : undefined),
@@ -248,6 +254,7 @@ export default class App {
 
     ipcWire.on('common:quitAndInstall', () => {
       if (this.updater.updateAvailable) this.updater.install(true)
+      else if (!this.updater.hasUpdate) ipcWire.emit('common:onUpdateAborted') // the window waits for an answer
     })
   }
 }

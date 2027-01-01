@@ -29,7 +29,7 @@
     setTimeout(() => COMMON.setUpdateChannel(channel))
   })
 
-  window.addEventListener('online', () => changeLog.set(getChanges()))
+  window.addEventListener('online', () => changeLog.set(getChanges({ afterFailure: true })))
 
   settings.subscribe(value => {
     const nextChannel = value.updateChannel ?? 'stable'

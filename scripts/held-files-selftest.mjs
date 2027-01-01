@@ -358,6 +358,47 @@ try {
       assert.equal(cleaned.includes('x.pe='), false)
       await assert.rejects(() => normalizeTorrentInput('\\\\attacker\\share\\evil.torrent'), /Unsupported torrent source/)
     })
+
+    await ok('two files of one release that come to one place on the disk both arrive, and are found again after a restart', async () => {
+      const { default: Cache } = await import('../client/lib/torrentcache.js')
+      const { filesOnDisk, removeTorrentFiles } = await import('../client/lib/torrentFiles.js')
+      const folder = path.join(root, 'one-place')
+      // The seed is kept in memory: on this disk it would be written over itself.
+      class Memory {
+        constructor (length) { this.chunkLength = length; this.pieces = [] }
+        put (index, piece, cb) { this.pieces[index] = Buffer.from(piece); queueMicrotask(() => cb(null)) }
+        get (index, opts, cb) {
+          if (typeof opts === 'function') [opts, cb] = [null, opts]
+          const piece = this.pieces[index]
+          queueMicrotask(() => piece ? cb(null, piece.subarray(opts?.offset || 0, (opts?.offset || 0) + (opts?.length ?? piece.length - (opts?.offset || 0)))) : cb(new Error('not there')))
+        }
+        close (cb) { queueMicrotask(() => cb?.(null)) }
+        destroy (cb) { queueMicrotask(() => cb?.(null)) }
+      }
+      const made = await release('Fonts Pack', [['Arial.ttf', bytes(40_000, 'a')], ['ARIAL.TTF', bytes(30_000, 'b')], ['What_.ass', bytes(20_000, 'c')]], { store: Memory })
+      const torrent = await add(made, { folder })
+      await Promise.race([fetchWhole(torrent), once(torrent, 'error').then(([error]) => { throw error })])
+      const at = path.join(folder, 'Fonts Pack')
+      const listed = torrent.files.map((file) => path.basename(file.path))
+      assert.equal(new Set(listed.map((name) => name.toLowerCase())).size, 3, listed.join())
+      for (const file of torrent.files) assert.equal(read(folder, file.path), { 40000: 'a', 30000: 'b', 20000: 'c' }[file.length].repeat(file.length), file.path)
+      assert.equal(torrent._hasOwnPlaces, true)
+      const cache = new Cache(folder)
+      const entry = { info: torrent.info, downloadPath: folder }
+      await cache.set('new', { ...entry, ownPlaces: 1 })
+      await cache.set('old', entry)
+      const saved = await cache.get('new')
+      assert.deepEqual(saved.files.map((file) => path.basename(file.path)), listed)
+      assert.equal(await filesOnDisk(folder, saved.files, [0, 1, 2]), true)
+      assert.deepEqual((await cache.get('old')).files.map((file) => file.name), (await cache.get('old')).files.map((file) => path.basename(file.path)), 'a download from before keeps its places')
+      await forget(torrent)
+      const again = engine.add(saved, { path: folder, announce: [], deselect: true, store: UnsafeFileGuardStore, storeOpts: { settleFolder: false } })
+      if (!again.ready) await once(again, 'ready')
+      assert.equal(again.progress, 1, 'nothing is fetched a second time')
+      await forget(again)
+      assert.deepEqual((await removeTorrentFiles(folder, saved.files)), { removed: 3, failed: [] })
+      assert.equal(existsSync(at), false)
+    })
   })()])
   finished = true
   console.log(`held-files selftest: ${passed} passed`)

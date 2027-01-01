@@ -1,16 +1,21 @@
-import { ipcMain } from 'electron'
+import { ipcMain, app } from 'electron'
+import { join } from 'node:path'
 import * as libraryFs from '../libraryFs.js'
-import { fetchNzbContent, reportNzbDownload } from './newznab.js'
+import { fetchNzbContent, reportNzbDownload, listsFiles, INDEXER_KEY_REFUSED, INDEXER_POST_GONE } from './newznab.js'
 import { enqueueNzb, watchNzbJob, nzbJobOutcome } from './sabnzbd.js'
 import { downloadNzb, FAILURE_TEXT } from './usenetFetch.js'
+import { createUnfinishedFiles } from './unfinishedFiles.js'
+import { createTurns } from './turns.js'
 import { nzbManifestFromXml, trimNzb } from '@/modules/seasonal/grab/nzbManifest.js'
-import { nzbSelectionFor } from '@/modules/seasonal/grab/nzbSelection.js'
-import { nzbIndexerOf } from '@/modules/seasonal/grab/usenetIndexers.js'
+import { nzbSelectionFor, isEpisodeUnclear } from '@/modules/seasonal/grab/nzbSelection.js'
+import { nzbIndexerOf, INDEXER_DAILY_LIMIT } from '@/modules/seasonal/grab/usenetIndexers.js'
 import { nzbProblem } from '@/modules/seasonal/grab/nzbLimits.js'
 import {
   loadLedger,
+  ledgerUnread,
   getGrabs,
   isSeenHash,
+  countFromZero,
   isClaimed,
   getGrab,
   markSeen,
@@ -21,13 +26,30 @@ import {
   declineGrabsOfHash,
   undeclineGrab,
   isDeclined,
-  pruneGrabsByProgress
+  pruneGrabsByProgress,
+  usenetJobsCutOff
 } from './ledger.js'
 import Debug from 'debug'
 const debug = Debug('ui:seasonal:ipc')
 
 /** Built-in Usenet downloads in flight, by the renderer's id: what `seasonal:cancelNzbDirect` stops. */
 const directDownloads = new Map()
+/** One of them runs at a time, the others wait (turns.js). */
+const turns = createTurns()
+const unfinished = createUnfinishedFiles(() => join(app.getPath('userData'), 'seasonal', 'usenet-unfinished.json'))
+/** An NZB longer than the app reads (newznab.js). @param {any} error */
+const isTooLarge = (error) => /provider_response_too_large/i.test(String(error?.message || error || ''))
+/**
+ * What the Usenet site did when its NZB could not be fetched. `post_gone`: it says that it has no such download. Any other failure, and an
+ * answer that is no NZB at all (a page that says it is down), is the site's own and says nothing of the download.
+ * @param {any} error
+ */
+function siteFailure (error) {
+  if (error?.code === INDEXER_KEY_REFUSED) return 'key_refused'
+  if (error?.code === INDEXER_DAILY_LIMIT) return 'day_limit'
+  if (isTooLarge(error)) return 'bad_nzb'
+  return error?.code === INDEXER_POST_GONE || /^HTTP (?:404|410)\b/.test(String(error?.message || '')) ? 'post_gone' : 'site_unreachable'
+}
 /** How often a running download's progress reaches the window. */
 const PROGRESS_INTERVAL_MS = 250
 
@@ -36,6 +58,21 @@ const PROGRESS_INTERVAL_MS = 250
  */
 export function registerSeasonalIpc (appCtx) {
   loadLedger()
+  unfinished.clean().then((removed) => { if (removed) debug(`removed ${removed} unfinished file(s) of an earlier run`) }).catch((error) => debug('cleaning up failed', error))
+  /** The pages watched already. @type {WeakSet<object>} */
+  const watchedPages = new WeakSet()
+  /** A page that is loaded again, crashes or closes can no longer say what became of its downloads: they stop with it. */
+  const stopWithPage = (page) => {
+    if (watchedPages.has(page) || typeof page?.on !== 'function') return
+    watchedPages.add(page)
+    const gone = () => {
+      const ids = new Set(directDownloads.keys())
+      if (!ids.size) return
+      for (const controller of directDownloads.values()) controller.abort()
+      usenetJobsCutOff(ids)
+    }
+    for (const event of ['did-navigate', 'render-process-gone', 'destroyed']) page.on(event, gone)
+  }
   /**
    * Whether a message came from the app's own window. Handing a download to the download program, fetching one with the
    * built-in downloader (into a folder the message names) and asking the program about a job (with its password) are for
@@ -59,16 +96,23 @@ export function registerSeasonalIpc (appCtx) {
     try {
       let nzbContent = opts.nzbContent
       if (!nzbContent && opts.nzbUrl) {
-        nzbContent = await fetchNzbContent(opts.nzbUrl, opts.apikey)
-        // Never fall back to passing an uninspected raw nzbUrl if fetching returned empty.
-        if (!String(nzbContent || '').trim()) {
-          return { ok: false, error: FAILURE_TEXT.bad_nzb }
+        try {
+          nzbContent = await fetchNzbContent(opts.nzbUrl, opts.apikey)
+        } catch (error) {
+          // The Usenet site's failure, never to be told as the download program's.
+          debug('enqueueNzb: NZB fetch failed', error?.message)
+          const reason = siteFailure(error)
+          return { ok: false, reason, error: reason === 'key_refused' ? FAILURE_TEXT.key_refused : error?.message || String(error) }
+        }
+        // Never fall back to passing an uninspected raw nzbUrl if fetching returned empty, nor hand on a page that is no NZB.
+        if (!listsFiles(nzbContent)) {
+          return { ok: false, reason: 'site_unreachable', error: FAILURE_TEXT.site_unreachable }
         }
       }
       // An NZB that is too large, or not shaped like one, is not read and not handed on (nzbLimits.js).
       if (nzbContent && nzbProblem(nzbContent)) {
         debug(`enqueueNzb: NZB not read (${nzbProblem(nzbContent)})`)
-        return { ok: false, error: FAILURE_TEXT.bad_nzb }
+        return { ok: false, reason: 'bad_nzb', error: FAILURE_TEXT.bad_nzb }
       }
       // A selection the screen proved (`nzbSelection`): the download client gets an NZB of those files and their repair sets only,
       // never the whole post. A post whose files no longer carry the selected names is not the one proven: nothing is queued.
@@ -139,6 +183,10 @@ export function registerSeasonalIpc (appCtx) {
     const id = typeof opts.id === 'string' && opts.id ? opts.id : null
     const controller = new AbortController()
     if (id) directDownloads.set(id, controller)
+    stopWithPage(e.sender)
+    let isMyTurn = false
+    /** @type {string[]} */
+    const made = []
     let lastSent = 0
     /** At most a few updates a second reach the window, and always the last one. */
     const onProgress = (p) => {
@@ -148,6 +196,7 @@ export function registerSeasonalIpc (appCtx) {
       lastSent = now
       try { e?.sender?.send?.('seasonal:nzbProgress', { id, received: p.received, total: p.total }) } catch (_) {}
     }
+    const tell = (/** @type {any} */ payload) => { if (id) try { e?.sender?.send?.('seasonal:nzbProgress', { id, ...payload }) } catch (_) {} }
     try {
       const provider = opts.provider || {}
       if (!provider.host) return { ok: false, reason: 'no_provider', detail: FAILURE_TEXT.no_provider }
@@ -159,14 +208,23 @@ export function registerSeasonalIpc (appCtx) {
       if (!rootCheck.allowed || !rootCheck.resolvedPath) {
         return { ok: false, reason: 'cannot_write', detail: FAILURE_TEXT.cannot_write }
       }
+      // Its turn comes before its NZB is fetched: one that is stopped while it waits costs nothing of the site's allowance for the day.
+      const waits = turns.isTaken
+      if (waits) tell({ waiting: true, received: 0, total: 0 })
+      isMyTurn = await turns.take({ automatic: opts.automatic === true, signal: controller.signal })
+      if (!isMyTurn) return { ok: false, reason: 'aborted', detail: FAILURE_TEXT.aborted }
+      if (waits) tell({ received: 0, total: 0 })
       let nzb = opts.nzbContent || ''
       if (!nzb && opts.nzbUrl) {
         try {
           nzb = await fetchNzbContent(opts.nzbUrl, opts.apikey)
         } catch (error) {
-          debug('downloadNzbDirect: NZB fetch failed', error?.message)
-          nzb = ''
+          const msg = String(error?.message || error || '')
+          debug('downloadNzbDirect: NZB fetch failed', msg)
+          const reason = /daily.*limit|quota/i.test(msg) ? 'day_limit' : siteFailure(error)
+          return { ok: false, reason, detail: reason === 'day_limit' ? msg || 'Daily limit reached for this Usenet site.' : FAILURE_TEXT[reason] }
         }
+        if (!listsFiles(nzb)) return { ok: false, reason: 'site_unreachable', detail: FAILURE_TEXT.site_unreachable }
       }
       if (!nzb || nzbProblem(nzb)) return { ok: false, reason: 'bad_nzb', detail: FAILURE_TEXT.bad_nzb }
       if (controller.signal.aborted) return { ok: false, reason: 'aborted', detail: FAILURE_TEXT.aborted }
@@ -180,22 +238,26 @@ export function registerSeasonalIpc (appCtx) {
         }
         return { ok: false, reason: 'bad_nzb', detail: FAILURE_TEXT.bad_nzb }
       }
+      if (isEpisodeUnclear(manifest, opts.selection)) return { ok: false, reason: 'episode_unclear', detail: FAILURE_TEXT.episode_unclear }
       const result = await downloadNzb({
         nzb,
         destDir: rootCheck.resolvedPath,
         server: provider,
         ...(keep ? { selectedFiles: keep } : {}),
         onProgress,
+        onUnfinished: (file) => { made.push(file); return unfinished.made(file) },
         signal: controller.signal
       })
       // The indexer that served the NZB hears how it downloaded (its Health indicator); never delays or changes the result.
-      if (opts.nzbUrl) reportNzbDownload({ nzbUrl: opts.nzbUrl, nzb, result, apikey: opts.apikey }).catch(() => {})
+      if (opts.nzbUrl) reportNzbDownload({ nzbUrl: opts.nzbUrl, nzb, result: result.leftOut ? { ok: false, reason: result.leftOut } : result, apikey: opts.apikey }).catch(() => {})
       return result
     } catch (error) {
       debug('downloadNzbDirect failed', error)
       return { ok: false, reason: 'connection', detail: FAILURE_TEXT.connection }
     } finally {
+      if (isMyTurn) turns.done()
       if (id && directDownloads.get(id) === controller) directDownloads.delete(id)
+      if (made.length) await unfinished.over(made).catch(() => {})
     }
   })
 
@@ -209,9 +271,11 @@ export function registerSeasonalIpc (appCtx) {
   })
 
   ipcMain.handle('seasonal:ledgerFlags', (_e, { infoHash, anilistId, episode } = {}) => {
-    if (!fromAppWindow(_e)) return { seenHash: false, claimedEpisode: false, declined: false, grabStatus: null, grabReason: null, grabHash: null, deadRetries: 0, grabUpdatedAt: 0, grabNzbJob: null, nzbFailed: [], besideLost: null }
+    if (!fromAppWindow(_e)) return { seenHash: false, claimedEpisode: false, declined: false, grabStatus: null, grabReason: null, grabHash: null, deadRetries: 0, grabUpdatedAt: 0, grabNzbJob: null, grabUsenetJob: null, grabByHand: false, nzbFailed: [], nzbAside: null, besideLost: null }
     const grab = anilistId != null && episode != null ? getGrab(anilistId, episode) : null
     return {
+      // The record's file could not be read just now: an automatic check leaves the episode for the next one (client.js).
+      unread: ledgerUnread(),
       // Asked with the episode, it answers for that episode: a pack taken for one episode is not "tried" for the next (ledger.js).
       seenHash: !!(infoHash && isSeenHash(infoHash, anilistId != null && episode != null ? { anilistId, episode } : null)),
       claimedEpisode: anilistId != null && episode != null ? isClaimed(anilistId, episode) : false,
@@ -226,7 +290,12 @@ export function registerSeasonalIpc (appCtx) {
       grabUpdatedAt: Number(grab?.updatedAt) || 0,
       // A post handed to the Usenet download program, and the posts that program failed on for this episode (nzbJobRetry.js).
       grabNzbJob: grab?.nzbJob || null,
+      // The built-in Usenet download the record stands for (usenetJobs.js), and whether the viewer handed the post over by hand.
+      grabUsenetJob: grab?.usenetJob || null,
+      grabByHand: grab?.byHand === true,
       nzbFailed: Array.isArray(grab?.nzbFailed) ? grab.nzbFailed : [],
+      // The posts whose site did not give them, left out for some hours (nzbJobRetry.js `postsAside`).
+      nzbAside: grab?.nzbAside && typeof grab.nzbAside === 'object' ? grab.nzbAside : null,
       // The downloads of this episode that lost to a second one started beside them (besideRace.js): left out of the next pick for a day.
       besideLost: grab?.besideLost && typeof grab.besideLost === 'object' ? grab.besideLost : null
     }
@@ -276,7 +345,10 @@ export function registerSeasonalIpc (appCtx) {
   ipcMain.handle('seasonal:pruneByProgress', (_e, progressById = {}) => {
     if (!fromAppWindow(_e)) return false
     // Broadcast only when a row went: every broadcast makes the renderer recompute the decision queue and the posters.
-    if (pruneGrabsByProgress(progressById || {})) broadcastQueue(appCtx)
+    // `fromZero`: the shows now known to have an episode 0 (grab/ownNumbers.js); their records are moved before any goes.
+    const { fromZero, ...progress } = progressById || {}
+    const isMoved = !!fromZero && countFromZero(fromZero)
+    if (pruneGrabsByProgress(progress) || isMoved) broadcastQueue(appCtx)
     return true
   })
 

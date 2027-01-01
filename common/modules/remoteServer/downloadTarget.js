@@ -13,8 +13,8 @@ import { askChoice } from '@/modules/confirmDialog.js'
  * @returns {Promise<'remote' | 'local' | 'none' | null>}
  */
 export async function chooseDownloadTarget ({ title = 'Where should this download?', message = '', pcLabel = '' } = {}) {
-  if (!SUPPORTS.isAndroid) return 'local'
   if (SUPPORTS.isTV) return remoteServerCanDownload.value ? 'remote' : 'none'
+  if (!SUPPORTS.isAndroid) return 'local'
   if (!remoteServerCanDownload.value) return 'local'
   const label = pcLabel || remoteServerLabel.value || 'PC'
   const pick = await askChoice({

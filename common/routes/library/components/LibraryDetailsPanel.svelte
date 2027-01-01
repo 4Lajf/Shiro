@@ -11,7 +11,7 @@
   import { status } from '@/modules/networking.js'
   import { remoteServerEnabled, remoteServerCanDownload, remoteServerLabel, remoteEpisodesByMedia, playRemoteEpisode, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
   import { chooseDownloadTarget } from '@/modules/remoteServer/downloadTarget.js'
-  import { isOfflineCacheSupported, offlineDownloads, saveRemoteEpisodeOffline, getOfflineEpisode } from '@/modules/remoteServer/offlineCache.js'
+  import { isOfflineCacheSupported, offlineDownloads, saveRemoteEpisodeOffline, getOfflineEpisode, getOfflineEpisodeById } from '@/modules/remoteServer/offlineCache.js'
   import { buildRemoteDownloadPayload, remoteEpisodeMatches } from '@/modules/remoteServer/protocol.js'
   import { toast } from 'svelte-sonner'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
@@ -21,7 +21,7 @@
   import { loadTvmazeEpisodeTitles } from '@/modules/anime/tvmazeTitles.js'
   import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
   import { getId } from '@/modules/anime/animehash.js'
-  import { heldEpisodes } from '@/modules/anime/joinedFile.js'
+  import { heldEpisodes, episodeNumber } from '@/modules/anime/joinedFile.js'
   import { modal } from '@/modules/navigation.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
   import { availableEpisodes, resolveBarTotal, resolveCardProgressState, UNKNOWN_EPISODE_TOTAL, episodeHasDownload, episodeRanges, nextEpisodeRange } from '@/modules/library/index.js'
@@ -34,6 +34,9 @@
   import SelectMenu from '@/components/SelectMenu.svelte'
   import LibraryEpisodeCard from './LibraryEpisodeCard.svelte'
   import EpisodeContextMenu from './EpisodeContextMenu.svelte'
+  import { percentDone, savedOfflineWords } from './downloadWords.js'
+  import { settings } from '@/modules/settings.js'
+  import { episodeZeroVersion, hasEpisodeZero, listEpisode } from '@/modules/anime/nextEpisode.js'
   import { canCorrect, correctedByViewer, startWrongShow, matchAgain } from '@/modules/library/wrongShowFlow.js'
   import { downloadsOfEpisode, reportWrongEpisode } from '@/modules/library/wrongEpisodeFlow.js'
 
@@ -89,13 +92,13 @@
     if (!targetId || savingOfflineThisShow || offline) return
     const watched = Number(card?.watched) || 0
     const candidates = remoteShowEps
-      .filter((e) => Number(e.episode) > watched && !getOfflineEpisode(targetId, Number(e.episode)))
+      .filter((e) => episodeNumber(e.episode) != null && listEpisode(e.episode, targetId) > watched && !getOfflineEpisodeById(e.id) && !getOfflineEpisode(targetId, Number(e.episode)))
       .sort((a, b) => Number(a.episode) - Number(b.episode))
       .slice(0, 3)
     const picks = candidates.length
       ? candidates
       : remoteShowEps
-          .filter((e) => !getOfflineEpisode(targetId, Number(e.episode)))
+          .filter((e) => !getOfflineEpisodeById(e.id) && !getOfflineEpisode(targetId, Number(e.episode)))
           .sort((a, b) => Number(a.episode) - Number(b.episode))
           .slice(0, 3)
     if (!picks.length) {
@@ -105,18 +108,15 @@
     const targetTitle = title
     savingOfflineMediaIds = new Set([...savingOfflineMediaIds, targetId])
     try {
-      let saved = 0
-      let cancelled = false
+      const results = []
       for (const ep of picks) {
-        const res = await saveRemoteEpisodeOffline(ep, { title: targetTitle })
-        if (res?.ok) saved++
-        else if (res?.cancelled) {
-          cancelled = true
-          break
-        }
+        // `quiet`: what came of all of them is said once, below.
+        const res = await saveRemoteEpisodeOffline(ep, { title: targetTitle, quiet: true })
+        results.push(res)
+        if (res?.cancelled) break
       }
-      if (saved) toast.success(`Saved ${saved} episode${saved === 1 ? '' : 's'} for offline viewing`, { description: targetTitle })
-      else if (!cancelled) toast.error('Could not save episodes offline')
+      const said = savedOfflineWords(results, targetTitle)
+      if (said) toast[said.kind](said.title, { description: said.text })
     } finally {
       if (!destroyed) {
         const next = new Set(savingOfflineMediaIds)
@@ -138,7 +138,7 @@
   // A MyAnimeList show with no single AniList entry (lists.js unlinkedMalMedia): the note, no actions, no episode list.
   $: unlinkedNote = media?.unlinked ? UNLINKED_NOTES[media.unlinked] || UNLINKED_NOTES.none : ''
   $: effectiveScoreFormat = scoreFormat ?? Helper.getUser()?.mediaListOptions?.scoreFormat
-  $: userScoreLabel = Helper.formatListScore(media?.mediaListEntry?.score, effectiveScoreFormat)
+  $: userScoreLabel = Helper.formatListScore(media?.mediaListEntry?.score, effectiveScoreFormat, media?.mediaListEntry?.scoreRaw)
   $: synopsis = media?.description
     ? media.description.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim()
     : ''
@@ -158,8 +158,8 @@
       for (const ep of heldEpisodes(f)) set.add(ep)
     }
     for (const n of card?.torrentEpisodes || []) {
-      const ep = Number(n)
-      if (Number.isFinite(ep) && ep > 0) set.add(ep)
+      const ep = episodeNumber(n)
+      if (ep != null) set.add(ep)
     }
     return set
   })()
@@ -191,7 +191,9 @@
     scrollToEpisode(shownForId, next.episode - 1)
   }
   $: range = ranges[Math.min(rangeIndex, ranges.length - 1)] || { start: 1, end: 0 }
-  $: episodes = Array.from({ length: range.end - range.start + 1 }, (_, i) => range.start + i)
+  // Everything counted here (`range`, watched, aired) is AniList's count; the rows have the show's own numbers, one lower with an episode 0.
+  $: shift = ($episodeZeroVersion, hasEpisodeZero(media?.id)) ? 1 : 0
+  $: episodes = Array.from({ length: range.end - range.start + 1 }, (_, i) => range.start + i - shift)
   // The number column is as wide as the longest number listed, so the titles line up.
   $: numWidth = `${Math.max(2.8, String(range.end).length * 0.9)}rem`
 
@@ -306,7 +308,16 @@
   }
 
   $: epRows = aniListEpisodeRows(media, withTvmazeTitles(epMeta, tvmazeTitles))
-  $: episodeTitleOf = (ep) => episodeTitle({ row: epRows?.[ep], media, episode: ep, mal: cachedMalEpisode(media?.idMal, ep) }) || ''
+  $: episodeTitleOf = (ep) => episodeTitle({ row: epRows?.[ep + shift], media, episode: ep + shift, mal: cachedMalEpisode(media?.idMal, ep + shift) }) || ''
+
+  // Spoiler control as on the show's page (DetailsModal.svelte, EpisodeList.svelte): from Moderate on the description is hidden, from
+  // Strict on also the titles of the episodes not watched yet. The pictures here are the show's own, which no level hides.
+  $: listStatus = media?.mediaListEntry?.status
+  $: hasSpoiler = $settings.spoilerStatus.includes(listStatus ?? 'NOTONLIST')
+  $: hidesSynopsis = hasSpoiler && ['moderate', 'strict', 'hermit'].includes($settings.spoilers)
+  $: hidesTitles = hasSpoiler && ['strict', 'hermit'].includes($settings.spoilers)
+  $: seenCount = ['CURRENT', 'REPEATING', 'PAUSED', 'DROPPED'].includes(listStatus) ? (Number(media?.mediaListEntry?.progress) || 0) : 0
+  $: isTitleHidden = (ep) => hidesTitles && seenCount < ep + shift
 
   /** The downloads still being fetched: the queue, and the open one while it is incomplete. */
   function fetchingTorrents (staging, loaded) {
@@ -340,8 +351,8 @@
           }
         }
       } else if (item.mediaId === mediaId) {
-        const ep = Number(item.episode)
-        if (Number.isFinite(ep) && ep > 0) {
+        const ep = episodeNumber(item.episode)
+        if (ep != null) {
           if (!map.has(ep)) map.set(ep, hash)
         } else if (!item.episode && item.episode !== 0) {
           // Unindexed batch torrent matching this media: show progress on listed episodes.
@@ -370,7 +381,7 @@
       if (progress >= 1 && !grabbing.has(ep)) continue
       map.set(ep, {
         progress,
-        statusText: progress > 0 ? `Downloading ${(progress * 100).toFixed(0)}%` : 'Downloading…'
+        statusText: progress > 0 ? `Downloading ${percentDone(progress)}%` : 'Downloading…'
       })
     }
     return map
@@ -380,10 +391,10 @@
   $: isRemoteAvailable = (ep) => remoteShowEpisodes.some((entry) => remoteEpisodeMatches(entry, ep))
   $: isAired = (ep) => {
     if (available.has(ep) || offlineEpisodeSet?.has(ep) || isRemoteAvailable(ep)) return true
-    if (airedCount > 0) return ep <= airedCount
+    if (airedCount > 0) return ep + shift <= airedCount
     if (finished) return true
     // Align with resolveNextPlayEpisode for RELEASING/HIATUS shows lacking an AniList schedule so Episode 1 (or watched + 1) stays playable.
-    if (media?.status !== 'NOT_YET_RELEASED') return ep <= (card?.watched || 0) + 1
+    if (media?.status !== 'NOT_YET_RELEASED') return ep + shift <= (card?.watched || 0) + 1
     return false
   }
   $: isBlank = (ep) => !isAired(ep)
@@ -410,7 +421,7 @@
 
   function latestAiredEpisode () {
     const aired = Number(card?.aired) || 0
-    if (aired > 0) return aired
+    if (aired > 0) return aired - shift
     return null
   }
 
@@ -464,10 +475,12 @@
         // user picks, in the search modal for that episode, rather than AutoGrab picking another.
         toast.message(`${showName(asked)} · Episode ${res.picker.episode}`, { description: reasonLabel(res.picker.reason) })
         if (!destroyed) playAnime(asked, res.picker.episode, true)
-      } else if (res?.ok) {
+      } else if (res?.cancelled) {
+        // The viewer closed a question about the download: nothing to add.
+      } else if (res?.ok && res.enqueued > 0) {
         toast.success(showName(asked), { description: `Episode ${ep} queued` })
       } else {
-        toast.message(showName(asked), { description: reasonLabel(res?.reason || 'no_match') })
+        toast.message(showName(asked), { description: reasonLabel(res?.ok && res.matched > 0 ? 'already_local' : res?.reason || 'no_match') })
       }
     } catch (err) {
       // The error's own text is for the log, not the viewer (plain-words sweep 2026-11-11).
@@ -678,7 +691,7 @@
         {/if}
 
         {#if synopsis}
-          <p class='synopsis text-muted'>{synopsis}</p>
+          <p class='synopsis text-muted' class:text-spoiler={hidesSynopsis}>{synopsis}</p>
         {/if}
       </div>
 
@@ -693,7 +706,7 @@
                 variant='control'
                 class='bg-dark-light range-select'
                 label='Episodes shown'
-                options={ranges.map((r, i) => ({ value: i, label: `${r.start}–${r.end}` }))}
+                options={ranges.map((r, i) => ({ value: i, label: `${r.start - shift}–${r.end - shift}` }))}
                 bind:value={rangeIndex}
                 on:change={showRangeFromTop}
               />
@@ -720,8 +733,8 @@
             {@const dl = downloadByEp.get(ep)}
             <LibraryEpisodeCard
               episode={ep}
-              title={episodeTitleOf(ep)}
-              watched={ep <= (card.watched || 0)}
+              title={isTitleHidden(ep) ? `Episode ${ep}` : episodeTitleOf(ep)}
+              watched={ep + shift <= (card.watched || 0)}
               onDisk={available.has(ep) || !!offlineEpisodeSet?.has(ep)}
               remoteReady={isRemoteAvailable(ep)}
               remoteLabel={$remoteServerLabel}

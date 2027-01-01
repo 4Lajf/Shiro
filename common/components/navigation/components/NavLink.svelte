@@ -10,6 +10,8 @@
   export let css = ''
   /** @type {string} */
   export let text = ''
+  /** What the link is called where it has no `text` to show. @type {string | undefined} */
+  export let label = undefined
   /** @type {string | string[] | null} */
   export let page = null
   /** @type {string | null} */
@@ -65,6 +67,7 @@
       class:p-10={drawer && !drawerLabel}
       class:w-full={drawer || (expandableSidebar && center)}
       title={labelShown ? undefined : text}
+      aria-label={label}
       on:mouseenter={() => { if (useHover) hovering = true }}
       on:mouseleave={() => { if (useHover) hovering = false }}
       on:focus={(e) => { if (useHover && e.relatedTarget != null) hovering = true }}

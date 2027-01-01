@@ -225,6 +225,63 @@ await ok('Android updaterCore verifies the same Ed25519 .sig notes and SHA-512 h
     fileName: apkName
   })
   assert.equal(wrongKey.ok, false)
+
+  // The real updater with the phone's parts stood in for: what could not be checked is kept, checked at the next press and not
+  // downloaded again; what fails the check is removed and never installed.
+  const phone = globalThis.__phone = { file: null, downloads: 0, installs: 0, said: [], key: publicText }
+  const module = (code) => 'data:text/javascript,' + encodeURIComponent(code)
+  const standIns = {
+    'cordova-plugin-apkupdater': module(`const p = globalThis.__phone; export default {
+      download: (url, opts, done) => { p.downloads++; p.file = { ok: true, name: url.split('/').pop(), size: p.served.length, sha512: p.hash(p.served) }; done() },
+      reset: (done) => { p.file = null; done() }, stop () {}, install: (done) => { p.installs++; done() } }`),
+    '@capacitor/browser': module('export const Browser = { open: async () => {} }'),
+    '@capacitor/app': module("export const App = { getInfo: async () => ({ build: '1', version: '6.4.0' }), addListener: async () => ({ remove () {} }) }"),
+    './util.js': module('export const development = false'),
+    './support.js': module('export const SUPPORTS = {}'),
+    './ipc.js': module("export const ipcWire = { on () {}, emit: (name, value) => { if (name === 'common:onUpdateRefused') globalThis.__phone.said.push(value) } }"),
+    './plugin.js': module('export const FileManager = { hashDownloadedUpdate: async () => globalThis.__phone.file || { ok: false } }'),
+    '../../../electron/src/main/updateKeys.js': module('export const UPDATE_KEYS = [globalThis.__phone.key]')
+  }
+  const { registerHooks } = await import('node:module')
+  const hooks = registerHooks({
+    resolve: (specifier, context, next) => context.parentURL?.endsWith('/capacitor/src/main/updater.js') && standIns[specifier]
+      ? { url: standIns[specifier], shortCircuit: true }
+      : next(specifier, context)
+  })
+  const realFetch = globalThis.fetch
+  try {
+    const { default: Updater } = await import('../capacitor/src/main/updater.js')
+    const { UPDATE_LATER, UPDATE_REFUSED } = await import('../capacitor/src/main/updaterCore.js')
+    phone.hash = (bytes) => createHash('sha512').update(bytes).digest('hex')
+    phone.served = apkBody
+    const updater = new Updater('4Lajf', 'Shiro')
+    updater.latestRelease = '6.5.0'
+    updater.latestAssetUrl = `https://github.com/4Lajf/Shiro/releases/download/v6.5.0/${apkName}`
+    for (const answer of [() => { throw new TypeError('Failed to fetch') }, () => new Response('busy', { status: 503 })]) {
+      globalThis.fetch = async () => answer()
+      await updater.install(true)
+      assert.deepEqual([phone.downloads, phone.installs, Boolean(phone.file), phone.said.pop()], [1, 0, true, UPDATE_LATER])
+    }
+    globalThis.fetch = async () => new Response(sigText)
+    await updater.install(true)
+    assert.deepEqual([phone.downloads, phone.installs, phone.said.length], [1, 1, 0], 'checked now, from the file it kept')
+
+    // A file that is not the signed one: the kept one is loaded anew, and that one is removed too.
+    updater.hasUpdate = false
+    phone.served = Buffer.from('another file')
+    phone.file = { ...phone.file, sha512: '0'.repeat(128) }
+    await updater.install(true)
+    assert.deepEqual([phone.downloads, phone.installs, phone.file, phone.said.pop()], [2, 1, null, UPDATE_REFUSED])
+    // No note on the release page is an answer, too.
+    updater.hasUpdate = false
+    globalThis.fetch = async () => new Response('', { status: 404 })
+    await updater.install(true)
+    assert.deepEqual([phone.installs, phone.file, phone.said.pop()], [1, null, UPDATE_REFUSED])
+  } finally {
+    globalThis.fetch = realFetch
+    hooks.deregister()
+    delete globalThis.__phone
+  }
 })
 
 console.log(`update signing commands: ${passed} passed`)

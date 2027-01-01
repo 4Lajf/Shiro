@@ -35,7 +35,7 @@ function onTV () {
 
 /** A key hint at the end of a hover text ("Fullscreen [F]", "Seek [Shift+Right]"): key names only, so the tags at the end of a
  * release name ("[1080p]", "[F02B9CEE]") stay (review of 4 Dec). */
-const KEY_HINT = /\s*\[(?:(?:Shift|Ctrl|Alt)\+)?(?:[A-Z0-9`]|Space|Left|Right|Up|Down|Enter|Esc)\]\s*$/
+const KEY_HINT = /\s*\[(?:(?:Shift|Ctrl|Alt)\+)?(?:[A-Z0-9`]|Space|Left|Right|Up|Down|Enter|Esc|[←→↑↓]|PgUp|PgDn|PgUp \/ PgDn)\]\s*$/
 
 /**
  * The words a tip shows. A TV has a remote, not a keyboard, so a key letter at the end means nothing there and is left out; the
@@ -579,15 +579,77 @@ export function findTipOwner (target, { textOf, checkOverflow = isOverflowing } 
   return null
 }
 
+/** Each element's own `removeAttribute`, for one whose `title` was taken off it. @type {WeakMap<object, (name: string) => void>} */
+const ownRemove = new WeakMap()
+
+/** The names given here to icons: what each element was given. @type {WeakMap<object, string>} */
+const givenNames = new WeakMap()
+
+/** Whether something else already names the element: words on it, a picture's description, a label. @param {any} el */
+function hasOwnName (el) {
+  if (el.hasAttribute?.('aria-labelledby') || el.getAttribute('alt') || el.labels?.length) return true
+  if (String(el.textContent || '').trim()) return true
+  return [...(el.querySelectorAll?.('[aria-label], img[alt]') || [])].some((inner) => inner.getAttribute('aria-label') || inner.getAttribute('alt'))
+}
+
+/**
+ * A `title` names an icon for a screen reader, and the name went when the title was taken off: the same words are its name then
+ * (without the key at their end). What already has a name keeps it.
+ * @param {any} el @param {string} text '' when the component took its text away
+ */
+function keepName (el, text) {
+  const given = givenNames.get(el)
+  const label = el.getAttribute('aria-label')
+  if (label && label !== given) return
+  if (text && !hasOwnName(el)) {
+    const name = text.replace(KEY_HINT, '') || text
+    givenNames.set(el, name)
+    if (label !== name) el.setAttribute('aria-label', name)
+  } else if (given != null) {
+    givenNames.delete(el)
+    if (label) el.removeAttribute('aria-label')
+  }
+}
+
+/** Takes the kept text off an element, and the focus stop it was given for it. @param {any} el @returns {boolean} whether there was one */
+function dropTip (el) {
+  if (!el.getAttribute(TITLE_STASH)) return false
+  el.removeAttribute(TITLE_STASH)
+  keepName(el, '')
+  if (el.hasAttribute?.(FOCUS_STOP)) {
+    el.removeAttribute('tabindex')
+    el.removeAttribute(FOCUS_STOP)
+  }
+  return true
+}
+
+/**
+ * Takes the `title` off an element, and from then on notices when its component does. A component that has nothing to say any more
+ * (`title={undefined}`) removes an attribute that is already gone, which no MutationObserver reports: the old text stayed.
+ * @param {any} el @param {((el: any) => void) | null} onTipGone
+ */
+function takeTitle (el, onTipGone) {
+  if (!ownRemove.has(el)) {
+    const remove = el.removeAttribute
+    ownRemove.set(el, remove)
+    el.removeAttribute = (name) => {
+      remove.call(el, name)
+      if (String(name).toLowerCase() === 'title' && dropTip(el)) onTipGone?.(el)
+    }
+  }
+  ownRemove.get(el)?.call(el, 'title')
+}
+
 /**
  * Strip a native `title` attribute (or `<svg><title>`) from an element so Chromium never renders an OS tooltip.
  * Moves tooltip text into `data-shiro-tip` for Shiro's in-app tooltip (or `aria-label` on `<iframe>` so embedded
  * frames do not pop a hover box over video content). Never touches `<head><title>`.
  * @param {any} el
- * @param {{ justStripped?: WeakSet<object> | null, onFocusStop?: ((el: any) => void) | null, fromAttributeMutation?: boolean }} [opts]
+ * @param {{ justStripped?: WeakSet<object> | null, onFocusStop?: ((el: any) => void) | null, onTipGone?: ((el: any) => void) | null, fromAttributeMutation?: boolean }} [opts]
+ *   `onTipGone`: the component took the text away later
  * @returns {{ changed: boolean, text: string, target: any }}
  */
-export function absorbTitleElement (el, { justStripped = null, onFocusStop = null, fromAttributeMutation = false } = {}) {
+export function absorbTitleElement (el, { justStripped = null, onFocusStop = null, onTipGone = null, fromAttributeMutation = false } = {}) {
   if (!el || typeof el.getAttribute !== 'function') return { changed: false, text: '', target: null }
   const tag = String(el.tagName || '').toUpperCase()
   if (tag === 'TITLE') {
@@ -612,13 +674,7 @@ export function absorbTitleElement (el, { justStripped = null, onFocusStop = nul
       justStripped.delete(el)
       return { changed: false, text: el.getAttribute(TITLE_STASH) || '', target: el }
     }
-    if (fromAttributeMutation) {
-      const prev = el.getAttribute(TITLE_STASH) || ''
-      if (prev) {
-        el.removeAttribute(TITLE_STASH)
-        return { changed: true, text: '', target: el }
-      }
-    }
+    if (fromAttributeMutation && dropTip(el)) return { changed: true, text: '', target: el }
     return { changed: false, text: el.getAttribute(TITLE_STASH) || '', target: el }
   }
 
@@ -626,26 +682,27 @@ export function absorbTitleElement (el, { justStripped = null, onFocusStop = nul
   if (tag === 'IFRAME') {
     if (trimmed && !el.getAttribute('aria-label')) el.setAttribute('aria-label', trimmed)
     justStripped?.add(el)
-    el.removeAttribute('title')
+    takeTitle(el, onTipGone)
     return { changed: false, text: '', target: el }
   }
 
   const prev = el.getAttribute(TITLE_STASH) || ''
   if (trimmed) {
     el.setAttribute(TITLE_STASH, trimmed)
+    keepName(el, trimmed)
     if (onFocusStop) onFocusStop(el)
   } else {
-    el.removeAttribute(TITLE_STASH)
+    dropTip(el)
   }
   justStripped?.add(el)
-  el.removeAttribute('title')
+  takeTitle(el, onTipGone)
   return { changed: prev !== trimmed, text: trimmed, target: el }
 }
 
 /**
  * Eagerly strip every native `title` attribute and `<svg><title>` child within `root`.
  * @param {any} root
- * @param {{ justStripped?: WeakSet<object> | null, onFocusStop?: ((el: any) => void) | null }} [opts]
+ * @param {{ justStripped?: WeakSet<object> | null, onFocusStop?: ((el: any) => void) | null, onTipGone?: ((el: any) => void) | null }} [opts]
  * @returns {Array<{ changed: boolean, text: string, target: any }>}
  */
 export function absorbTitlesInTree (root, opts = {}) {
@@ -689,10 +746,11 @@ export function installTitleTips () {
   let y = 0
   let hasPointer = false
   const justStripped = new WeakSet()
+  const absorbOpts = { justStripped, onFocusStop: giveFocusStop, onTipGone: (/** @type {Element} */ el) => syncAfterAbsorb({ changed: true, text: '', target: el }) }
 
   /** @param {Element} el */
   function textOf (el) {
-    return absorbTitleElement(el, { justStripped, onFocusStop: giveFocusStop }).text
+    return absorbTitleElement(el, absorbOpts).text
   }
 
   function place () {
@@ -878,7 +936,6 @@ export function installTitleTips () {
 
   // Eagerly strip every native `title` attribute (and `<svg><title>`) on startup and on every DOM addition/update,
   // so Chromium can never render an OS tooltip even when a modal mounts or `title` updates under a stationary pointer.
-  const absorbOpts = { justStripped, onFocusStop: giveFocusStop }
   const observer = typeof MutationObserver === 'function'
     ? new MutationObserver((records) => {
       for (const record of records) {

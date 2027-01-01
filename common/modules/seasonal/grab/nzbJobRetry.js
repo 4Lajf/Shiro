@@ -43,6 +43,35 @@ export function withFailedPost (list, post) {
   return (post ? [...kept, post] : kept).slice(-MAX_FAILED_POSTS)
 }
 
+/** So long a post its site did not give is left out for the episode; then it is asked for again. A retry by hand asks at once. */
+export const ASIDE_MS = 6 * 60 * 60_000
+/** At so many checks the site must fail to give a post before it is left out; one that the site says is gone is at the first. */
+const MOST_SITE_FAILURES = 3
+/** Failures closer together than this are one: a list is checked every few minutes, and a site can be down for some. */
+const SAME_FAILURE_MS = 30 * 60_000
+/** A failure this old says nothing together with a new one. */
+const OLD_FAILURE_MS = 48 * 60 * 60_000
+
+/**
+ * The record's note of posts their site did not give (`nzbAside`), with one more failure. A site that is down or answers with something
+ * else says nothing of the post at first; the same at several checks, and another copy gets its turn.
+ * @param {Record<string, { at: number, times: number }> | null | undefined} aside @param {string} post @param {{ isGone?: boolean, now?: number }} [o]
+ * @returns {Record<string, { at: number, times: number }>}
+ */
+export function withPostAside (aside, post, { isGone = false, now = Date.now() } = {}) {
+  const kept = Object.fromEntries(Object.entries(aside || {}).filter(([, one]) => now - (Number(one?.at) || 0) < OLD_FAILURE_MS))
+  if (!post) return kept
+  const { at = 0, times = 0 } = kept[post] || {}
+  const isSame = times > 0 && now - at < SAME_FAILURE_MS
+  const { [post]: _before, ...others } = kept
+  const next = [...Object.entries(others), [post, { at: isSame && !isGone ? at : now, times: isGone ? MOST_SITE_FAILURES : isSame ? times : times + 1 }]]
+  return Object.fromEntries(next.slice(-MAX_FAILED_POSTS))
+}
+
+/** The posts left out now. @param {{ nzbAside?: any } | null | undefined} flags @param {number} [now] @returns {string[]} */
+export const postsAside = (flags, now = Date.now()) => Object.entries(flags?.nzbAside || {})
+  .filter(([, one]) => Number(one?.times) >= MOST_SITE_FAILURES && now - (Number(one?.at) || 0) < ASIDE_MS).map(([post]) => post)
+
 /** The most jobs asked about in one check: one request each to the viewer's own Usenet app. The oldest go first. */
 export const MOST_JOBS_ASKED = 20
 

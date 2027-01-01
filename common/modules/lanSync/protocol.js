@@ -81,7 +81,8 @@ export function sanitizeProgressEntry (raw) {
   const episode = epNum != null && Number.isFinite(epNum) && epNum >= 0 ? epNum : null
   const currentTime = Number(raw.currentTime)
   const safeduration = Number(raw.safeduration ?? raw.duration)
-  const updatedAt = Math.max(0, Math.floor(Number(raw.updatedAt) || 0))
+  const maxMs = Date.now()
+  const updatedAt = Math.min(maxMs, Math.max(0, Math.floor(Number(raw.updatedAt) || 0)))
   if ((!name && (mediaId == null || episode == null)) || !Number.isFinite(currentTime) || currentTime < 0 || !Number.isFinite(safeduration) || safeduration <= 0 || updatedAt <= 0) {
     return null
   }
@@ -150,7 +151,10 @@ function sanitizeMeta (raw) {
 
 function sanitizeLocalList (raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const clearedAt = Math.max(0, Math.floor(Number(raw.clearedAt) || 0))
+  // Unauthenticated LAN sync never honors destructive full-list `clearedAt` wipes (R9),
+  // and clamps timestamps to at most +10 minutes of clock skew so forged future timestamps cannot poison LWW registers.
+  const maxSec = Math.floor(Date.now() / 1000) + 600
+  const clearedAt = 0
   const entries = Object.create(null)
   if (raw.entries && typeof raw.entries === 'object' && !Array.isArray(raw.entries)) {
     for (const [k, v] of Object.entries(raw.entries)) {
@@ -158,7 +162,7 @@ function sanitizeLocalList (raw) {
       const mediaId = Number(v.mediaId ?? v.id ?? k)
       if (!Number.isSafeInteger(mediaId) || mediaId <= 0) continue
       if (!VALID_STATUSES.has(v.status)) continue
-      const updatedAt = Math.max(0, Math.floor(Number(v.updatedAt) || 0))
+      const updatedAt = Math.min(maxSec, Math.max(0, Math.floor(Number(v.updatedAt) || 0)))
       const progress = Math.max(0, Math.floor(Number(v.progress) || 0))
       const repeat = Math.max(0, Math.floor(Number(v.repeat) || 0))
       const score = Number.isFinite(Number(v.score)) ? Math.max(0, Math.min(10, Number(v.score))) : 0
@@ -167,7 +171,7 @@ function sanitizeLocalList (raw) {
         : []
       const hasNotes = typeof v.notes === 'string'
       const notes = hasNotes ? v.notes.slice(0, 2000) : undefined
-      const notesAt = Math.max(0, Math.floor(Number(v.notesAt) || 0))
+      const notesAt = Math.min(maxSec, Math.max(0, Math.floor(Number(v.notesAt) || 0)))
       const meta = sanitizeMeta(v.meta)
       entries[String(mediaId)] = {
         id: mediaId,
@@ -187,26 +191,29 @@ function sanitizeLocalList (raw) {
     }
   }
   const deleted = Object.create(null)
+  const nowSec = Math.floor(Date.now() / 1000)
   if (raw.deleted && typeof raw.deleted === 'object' && !Array.isArray(raw.deleted)) {
     for (const [k, v] of Object.entries(raw.deleted)) {
       if (UNSAFE_KEYS.has(k)) continue
       const mediaId = Number(k)
-      const sec = Math.max(0, Math.floor(Number(v) || 0))
+      // Never accept future-dated delete tombstones over unauthenticated LAN sync so re-adding a show is never suppressed.
+      const sec = Math.min(nowSec, Math.max(0, Math.floor(Number(v) || 0)))
       if (Number.isSafeInteger(mediaId) && mediaId > 0 && sec > 0) deleted[String(mediaId)] = sec
     }
   }
-  const hasAny = Object.keys(entries).length > 0 || Object.keys(deleted).length > 0 || clearedAt > 0
+  const hasAny = Object.keys(entries).length > 0 || Object.keys(deleted).length > 0
   if (!hasAny) return null
   return { entries: { ...entries }, deleted: { ...deleted }, clearedAt }
 }
 
 export function sanitizeProgressResets (raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const maxMs = Date.now()
   const list = []
   for (const [k, v] of Object.entries(raw)) {
     if (UNSAFE_KEYS.has(k)) continue
     const id = Number(k)
-    const ts = Math.max(0, Math.floor(Number(v) || 0))
+    const ts = Math.min(maxMs, Math.max(0, Math.floor(Number(v) || 0)))
     if (Number.isSafeInteger(id) && id > 0 && ts > 0) list.push([String(id), ts])
   }
   list.sort((a, b) => b[1] - a[1])
@@ -216,19 +223,45 @@ export function sanitizeProgressResets (raw) {
 export function sanitizeLocalNotes (raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const src = (raw.entries && typeof raw.entries === 'object' && !Array.isArray(raw.entries)) ? raw.entries : raw
+  // saveAnimeNote stores updatedAt in Unix seconds; clamp in seconds (+60s clock skew) so a peer
+  // cannot inject millisecond-scale timestamps that permanently pin blanked notes over local saves.
+  const maxSec = Math.floor(Date.now() / 1000) + 60
   const list = []
   for (const [k, v] of Object.entries(src)) {
     if (UNSAFE_KEYS.has(k) || !v || typeof v !== 'object' || Array.isArray(v)) continue
     const mediaId = Number(k)
     if (!Number.isSafeInteger(mediaId) || mediaId <= 0) continue
     if (typeof v.text !== 'string') continue
-    const updatedAt = Math.max(0, Math.floor(Number(v.updatedAt) || 0))
+    const updatedAt = Math.min(maxSec, Math.max(0, Math.floor(Number(v.updatedAt) || 0)))
     if (updatedAt <= 0) continue
     list.push([String(mediaId), { text: v.text.slice(0, MAX_LOCAL_NOTE_LENGTH), updatedAt }])
   }
   if (!list.length) return null
   list.sort((a, b) => (b[1].updatedAt - a[1].updatedAt) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
   return { entries: Object.fromEntries(list.slice(0, MAX_LOCAL_NOTES)) }
+}
+
+/**
+ * Refuse a single unauthenticated LAN note wave that would blank half or more of a non-trivial notes collection (>= 4 active notes).
+ * @param {any} prevRaw
+ * @param {any} incomingRaw
+ */
+export function filterMassClearLocalNotes (prevRaw, incomingRaw) {
+  const incoming = sanitizeLocalNotes(incomingRaw)
+  if (!incoming) return null
+  const prev = sanitizeLocalNotes(prevRaw)
+  const prevEntries = prev?.entries || {}
+  const activeIds = Object.entries(prevEntries).filter(([, e]) => e && typeof e.text === 'string' && e.text.trim().length > 0)
+  if (activeIds.length < 4) return incoming
+  const wouldClearCount = activeIds.filter(([id, cur]) => {
+    const inc = incoming.entries[id]
+    return Boolean(inc && inc.text.trim().length === 0 && inc.updatedAt > cur.updatedAt)
+  }).length
+  if (wouldClearCount >= Math.max(4, Math.ceil(activeIds.length * 0.5))) {
+    const nonEmpty = Object.fromEntries(Object.entries(incoming.entries).filter(([, e]) => e.text.trim().length > 0))
+    return Object.keys(nonEmpty).length ? { entries: nonEmpty } : null
+  }
+  return incoming
 }
 
 /**
@@ -308,7 +341,7 @@ export function sanitizeLibrarySyncPayload (raw) {
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, MAX_PROGRESS_ENTRIES)
   const progressResets = sanitizeProgressResets(raw.progressResets)
-  const watchCalendar = sanitizeWatchCalendar(raw.watchCalendar)
+  const watchCalendar = sanitizeWatchCalendar(raw.watchCalendar, { clampFuture: true })
   const localNotes = sanitizeLocalNotes(raw.localNotes)
   return {
     localList,
@@ -329,11 +362,67 @@ export function emptyLibrarySyncSnapshot () {
   }
 }
 
+/**
+ * Refuse a single unauthenticated LAN tombstone wave that would delete half or more of a non-trivial library (>= 4 shows).
+ * Used both in main-process LAN sync service and renderer `applyIncomingLanPayload` (R9).
+ * @param {any} prev
+ * @param {any} incoming
+ */
+export function filterMassDeleteLocalList (prev, incoming) {
+  if (!incoming || typeof incoming !== 'object') return incoming
+  const prevEntries = prev?.entries && typeof prev.entries === 'object' ? prev.entries : {}
+  const prevEntryCount = Object.keys(prevEntries).length
+  if (prevEntryCount < 4 || !incoming.deleted || typeof incoming.deleted !== 'object') return incoming
+  const prevDeleted = prev?.deleted && typeof prev.deleted === 'object' ? prev.deleted : {}
+  const wouldRemoveCount = Object.entries(incoming.deleted).filter(([id, ts]) => {
+    if (UNSAFE_KEYS.has(id)) return false
+    const numTs = Number(ts) || 0
+    if (numTs <= (Number(prevDeleted[id]) || 0)) return false
+    const cur = prevEntries[id]
+    return Boolean(cur && numTs >= (Number(cur.updatedAt) || 0))
+  }).length
+  if (wouldRemoveCount >= Math.max(4, Math.ceil(prevEntryCount * 0.5))) {
+    const hasEntries = incoming.entries && typeof incoming.entries === 'object' && Object.keys(incoming.entries).length > 0
+    return hasEntries ? { ...incoming, deleted: {} } : null
+  }
+  return incoming
+}
+
+/** More progress resets than this within a day are no viewer starting rewatches. */
+const MAX_RESETS_PER_DAY = 15
+const RESET_WAVE_MS = 24 * 60 * 60_000
+
+/**
+ * Refuse an unauthenticated LAN progress-reset wave that would wipe resume positions across many shows at once: more than
+ * `MAX_RESETS_PER_DAY` made within one day. Resets add up over the years and a device that joins late gets them all at once, so how
+ * many are new here says nothing; when they were made does. The ones outside a wave are taken.
+ * @param {Record<string, number> | null | undefined} incomingResets
+ * @param {Record<string, number> | null | undefined} [prevResets]
+ */
+export function filterMassProgressResets (incomingResets, prevResets = {}) {
+  if (!incomingResets || typeof incomingResets !== 'object') return {}
+  const fresh = []
+  for (const [id, ts] of Object.entries(incomingResets)) {
+    if (UNSAFE_KEYS.has(id)) continue
+    const n = Number(ts) || 0
+    if (n > (Number(prevResets?.[id]) || 0)) fresh.push([id, n])
+  }
+  fresh.sort((a, b) => a[1] - b[1])
+  const wave = new Set()
+  for (let i = 0; i + MAX_RESETS_PER_DAY < fresh.length; i++) {
+    if (fresh[i + MAX_RESETS_PER_DAY][1] - fresh[i][1] > RESET_WAVE_MS) continue
+    for (let j = i; j <= i + MAX_RESETS_PER_DAY; j++) wave.add(fresh[j][0])
+  }
+  return Object.fromEntries(fresh.filter(([id]) => !wave.has(id)))
+}
+
 function mergeLocalLists (prev, incoming) {
-  if (!incoming) return { localList: prev || null, changed: false }
-  if (!prev) return { localList: incoming, changed: true }
+  if (!incoming) return { localList: prev || null, changed: false, guardedIncoming: null }
+  const guardedIncoming = filterMassDeleteLocalList(prev, incoming)
+  if (!guardedIncoming) return { localList: prev || null, changed: false, guardedIncoming: null }
+  if (!prev) return { localList: guardedIncoming, changed: true, guardedIncoming }
   let changed = false
-  const clearedAt = Math.max(Number(prev.clearedAt) || 0, Number(incoming.clearedAt) || 0)
+  const clearedAt = Math.max(Number(prev.clearedAt) || 0, Number(guardedIncoming.clearedAt) || 0)
   if (clearedAt !== (Number(prev.clearedAt) || 0)) changed = true
 
   const deleted = Object.create(null)
@@ -341,7 +430,7 @@ function mergeLocalLists (prev, incoming) {
     if (!UNSAFE_KEYS.has(id) && ts > clearedAt) deleted[id] = ts
     else if (ts <= clearedAt) changed = true
   }
-  for (const [id, ts] of Object.entries(incoming.deleted || {})) {
+  for (const [id, ts] of Object.entries(guardedIncoming.deleted || {})) {
     if (UNSAFE_KEYS.has(id) || ts <= clearedAt) continue
     if (ts > (deleted[id] || 0)) {
       deleted[id] = ts
@@ -357,7 +446,7 @@ function mergeLocalLists (prev, incoming) {
     if ((deleted[id] || 0) >= eAt && (deleted[id] || 0) > 0) { changed = true; continue }
     entries[id] = { ...e }
   }
-  for (const [id, raw] of Object.entries(incoming.entries || {})) {
+  for (const [id, raw] of Object.entries(guardedIncoming.entries || {})) {
     if (UNSAFE_KEYS.has(id)) continue
     const rAt = Number(raw.updatedAt) || 0
     if (clearedAt > 0 && rAt <= clearedAt) continue
@@ -395,7 +484,7 @@ function mergeLocalLists (prev, incoming) {
   const nextList = (Object.keys(entries).length || Object.keys(deleted).length || clearedAt > 0)
     ? { entries: { ...entries }, deleted: { ...deleted }, clearedAt }
     : null
-  return { localList: nextList, changed }
+  return { localList: nextList, changed, guardedIncoming }
 }
 
 /**
@@ -406,13 +495,14 @@ function mergeLocalLists (prev, incoming) {
 export function mergeLibrarySyncPayloads (base, rawIncoming) {
   const safeBase = sanitizeLibrarySyncPayload(base) || emptyLibrarySyncSnapshot()
   const incoming = sanitizeLibrarySyncPayload(rawIncoming)
-  if (!incoming) return { snapshot: safeBase, changed: false }
+  if (!incoming) return { snapshot: safeBase, changed: false, guardedIncoming: null }
 
   let changed = false
 
-  // 1. Merge progressResets
+  // 1. Merge progressResets (guarded against bulk unauthenticated reset waves)
   const resets = { ...(safeBase.progressResets || {}) }
-  for (const [id, ts] of Object.entries(incoming.progressResets || {})) {
+  const guardedResets = filterMassProgressResets(incoming.progressResets, resets)
+  for (const [id, ts] of Object.entries(guardedResets)) {
     if (ts > (resets[id] || 0)) {
       resets[id] = ts
       changed = true
@@ -455,12 +545,14 @@ export function mergeLibrarySyncPayloads (base, rawIncoming) {
     Object.entries(resets).sort((a, b) => b[1] - a[1]).slice(0, MAX_PROGRESS_RESETS)
   )
 
-  // 4. Merge "My calendar" watch schedules
-  const calRes = mergeWatchCalendars(safeBase.watchCalendar, incoming.watchCalendar)
+  // 4. Merge "My calendar" watch schedules (refuse unauthenticated single-wave mass deletes)
+  const guardedCal = filterMassDeleteWatchCalendar(safeBase.watchCalendar, incoming.watchCalendar)
+  const calRes = mergeWatchCalendars(safeBase.watchCalendar, guardedCal)
   if (calRes.changed) changed = true
 
-  // 5. Merge Shiro in-app anime notes (listed & unlisted shows)
-  const notesRes = mergeLocalNotes(safeBase.localNotes, incoming.localNotes)
+  // 5. Merge Shiro in-app anime notes (refuse unauthenticated single-wave mass clears)
+  const guardedNotes = filterMassClearLocalNotes(safeBase.localNotes, incoming.localNotes)
+  const notesRes = mergeLocalNotes(safeBase.localNotes, guardedNotes)
   if (notesRes.changed) changed = true
 
   return {
@@ -470,6 +562,13 @@ export function mergeLibrarySyncPayloads (base, rawIncoming) {
       progressResets: trimmedResets,
       watchCalendar: calRes.watchCalendar,
       localNotes: notesRes.localNotes
+    },
+    guardedIncoming: {
+      localList: listRes.guardedIncoming,
+      progress: incoming.progress,
+      progressResets: guardedResets,
+      watchCalendar: guardedCal,
+      localNotes: guardedNotes
     },
     changed
   }
@@ -504,9 +603,10 @@ function calDate (v) {
   const t = new Date(Date.UTC(y, mo - 1, d))
   return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d ? v : null
 }
-const calTs = (v) => {
+const calTs = (v, maxTs = 0) => {
   const n = Math.floor(Number(v))
-  return Number.isSafeInteger(n) && n > 0 ? n : 0
+  if (!Number.isSafeInteger(n) || n <= 0) return 0
+  return maxTs > 0 ? Math.min(maxTs, n) : n
 }
 const calEp = (v) => {
   const n = Number(v)
@@ -518,10 +618,10 @@ const calSpan = (v) => {
   return Number.isFinite(n) ? Math.max(1, Math.min(12, n)) : 1
 }
 
-function sanitizeCalendarException (raw) {
+function sanitizeCalendarException (raw, maxTs = 0) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const action = typeof raw.action === 'string' ? raw.action : ''
-  const updatedAt = calTs(raw.updatedAt)
+  const updatedAt = calTs(raw.updatedAt, maxTs)
   if (!CAL_ACTIONS.has(action) || !updatedAt) return null
   const out = { action }
   const toDate = calDate(raw.toDate)
@@ -560,8 +660,9 @@ function pruneCalendarExceptions (map) {
  * may differ from `owner` after a signed-out schedule moved to an account).
  * @param {any} raw
  */
-export function sanitizeWatchPlan (raw) {
+export function sanitizeWatchPlan (raw, { clampFuture = false } = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const maxTs = clampFuture ? (Date.now() + 60_000) : 0
   const id = typeof raw.id === 'string' ? raw.id : ''
   const idMatch = CAL_ID_RX.exec(id)
   if (!idMatch) return null
@@ -574,8 +675,8 @@ export function sanitizeWatchPlan (raw) {
   const progressMode = raw.progressMode === 'list' || raw.progressMode === 'plan' ? raw.progressMode : null
   if (!progressMode) return null
   const startDate = calDate(raw.startDate)
-  const createdAt = calTs(raw.createdAt)
-  const updatedAt = calTs(raw.updatedAt)
+  const createdAt = calTs(raw.createdAt, maxTs)
+  const updatedAt = calTs(raw.updatedAt, maxTs)
   if (!startDate || !createdAt || !updatedAt) return null
   let time = null
   if (raw.time != null) {
@@ -597,17 +698,17 @@ export function sanitizeWatchPlan (raw) {
   out.progressMode = progressMode
   if (typeof raw.group === 'boolean') {
     out.group = raw.group
-    out.groupUpdatedAt = calTs(raw.groupUpdatedAt)
+    out.groupUpdatedAt = calTs(raw.groupUpdatedAt, maxTs)
   }
   if (typeof raw.shared === 'boolean') {
     out.shared = raw.shared
-    out.sharedUpdatedAt = calTs(raw.sharedUpdatedAt)
+    out.sharedUpdatedAt = calTs(raw.sharedUpdatedAt, maxTs)
   }
   if (progressMode === 'plan') {
     const next = calEp(raw.nextEpisode)
     if (next != null) {
       out.nextEpisode = next
-      out.nextEpisodeUpdatedAt = calTs(raw.nextEpisodeUpdatedAt)
+      out.nextEpisodeUpdatedAt = calTs(raw.nextEpisodeUpdatedAt, maxTs)
     }
   }
   out.startDate = startDate
@@ -617,7 +718,7 @@ export function sanitizeWatchPlan (raw) {
       if (UNSAFE_KEYS.has(key)) continue
       const km = CAL_EX_KEY_RX.exec(key)
       if (!km || !calDate(km[2])) continue
-      const clean = sanitizeCalendarException(ex)
+      const clean = sanitizeCalendarException(ex, maxTs)
       if (clean) exceptions[key] = clean
     }
   }
@@ -632,14 +733,16 @@ export function sanitizeWatchPlan (raw) {
  * Sanitize a whole `watchCalendar` (`{ version: 1, plans, deleted }`). Null when it holds nothing; kept (with no plans)
  * whenever it carries tombstones, so a delete-only delta still travels.
  * @param {any} raw
+ * @param {{ clampFuture?: boolean }} [opts]
  */
-export function sanitizeWatchCalendar (raw) {
+export function sanitizeWatchCalendar (raw, { clampFuture = false } = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const maxTs = clampFuture ? (Date.now() + 60_000) : 0
   const deletedList = []
   if (raw.deleted && typeof raw.deleted === 'object' && !Array.isArray(raw.deleted)) {
     for (const [id, ts] of Object.entries(raw.deleted)) {
       if (UNSAFE_KEYS.has(id) || !CAL_ID_RX.test(id)) continue
-      const t = calTs(ts)
+      const t = calTs(ts, maxTs)
       if (t) deletedList.push([id, t])
     }
   }
@@ -648,7 +751,7 @@ export function sanitizeWatchCalendar (raw) {
   const byId = new Map()
   const rawPlans = Array.isArray(raw.plans) ? raw.plans : (raw.plans && typeof raw.plans === 'object' ? Object.values(raw.plans) : [])
   for (const item of rawPlans) {
-    const plan = sanitizeWatchPlan(item)
+    const plan = sanitizeWatchPlan(item, { clampFuture })
     if (!plan) continue
     if ((deleted[plan.id] || 0) >= plan.updatedAt) continue
     const prev = byId.get(plan.id)
@@ -726,6 +829,33 @@ function mergeWatchPlanPair (a, b) {
 }
 
 /**
+ * Refuse a single unauthenticated LAN tombstone wave that would delete half or more of a non-trivial watch calendar (>= 4 schedules).
+ * @param {any} prevRaw
+ * @param {any} incomingRaw
+ */
+export function filterMassDeleteWatchCalendar (prevRaw, incomingRaw) {
+  const incoming = sanitizeWatchCalendar(incomingRaw)
+  if (!incoming) return null
+  const prev = sanitizeWatchCalendar(prevRaw)
+  const prevPlans = prev?.plans || {}
+  const prevPlanCount = Object.keys(prevPlans).length
+  if (prevPlanCount < 4 || !incoming.deleted || !Object.keys(incoming.deleted).length) return incoming
+  const prevDeleted = prev?.deleted || {}
+  const wouldRemoveCount = Object.entries(incoming.deleted).filter(([id, ts]) => {
+    if (UNSAFE_KEYS.has(id)) return false
+    const numTs = Number(ts) || 0
+    if (numTs <= (Number(prevDeleted[id]) || 0)) return false
+    const cur = prevPlans[id]
+    return Boolean(cur && numTs >= (Number(cur.updatedAt) || 0))
+  }).length
+  if (wouldRemoveCount >= Math.max(4, Math.ceil(prevPlanCount * 0.5))) {
+    const hasPlans = incoming.plans && Object.keys(incoming.plans).length > 0
+    return hasPlans ? { ...incoming, deleted: {} } : null
+  }
+  return incoming
+}
+
+/**
  * Merge two `watchCalendar` snapshots: per-schedule core last-write-wins (`updatedAt`), independent registers per
  * exception, `nextEpisode` and `group`. A tombstone removes a schedule only when it is at least as new as that schedule's
  * own `updatedAt`; a schedule newer than its tombstone clears it (and drops exceptions no newer than it).
@@ -762,31 +892,42 @@ export function mergeWatchCalendars (prevRaw, incomingRaw) {
 }
 
 const CONFLICT_CORE_FIELDS = ['kind', 'weekdays', 'date', 'time', 'episodesPerSession', 'progressMode']
-const conflictCoreSig = (plan) => stableStringify(Object.fromEntries(CONFLICT_CORE_FIELDS.filter((k) => plan?.[k] !== undefined).map((k) => [k, plan[k]])))
+export const conflictCoreSig = (plan) => stableStringify(Object.fromEntries(CONFLICT_CORE_FIELDS.filter((k) => plan?.[k] !== undefined).map((k) => [k, plan[k]])))
 
 /**
  * Detect genuine concurrent offline conflicts between a local calendar snapshot and an incoming remote snapshot:
- * - Both devices edited the same schedule's core fields (days, date, time, episodesPerSession, kind, progressMode)
- *   independently since the schedule was created, resulting in different values.
- * - One device edited a schedule while another deleted it (or vice versa) with overlapping timestamps.
+ * - When `dirtyMap` (local unsynced edits/deletes keyed by planId with `{ kind, baseUpdatedAt, updatedAt }`) is provided,
+ *   ONLY plans that actually have an unsynced local core edit or deletion AND a newer diverged remote edit/deletion since
+ *   `baseUpdatedAt` are flagged, preventing false conflicts on normal sequential online edits or deletions.
+ * - When `dirtyMap` is omitted (stateless pure mode), compares `updatedAt > createdAt` directly.
  * Never flags identical edits, exception-only progress marks, or fresh arrivals.
  * @param {any} prevRaw
  * @param {any} incomingRaw
+ * @param {number} [now]
+ * @param {Record<string, { kind: 'edit' | 'delete', baseUpdatedAt?: number, updatedAt?: number }> | null} [dirtyMap]
  * @returns {Array<{ planId: string, mediaId: number, kind: 'edit' | 'delete', local: any | null, remote: any | null, winner: 'local' | 'remote', detectedAt: number }>}
  */
-export function detectWatchCalendarConflicts (prevRaw, incomingRaw, now = Date.now()) {
+export function detectWatchCalendarConflicts (prevRaw, incomingRaw, now = Date.now(), dirtyMap = null) {
   const prev = sanitizeWatchCalendar(prevRaw)
   const incoming = sanitizeWatchCalendar(incomingRaw)
   if (!prev || !incoming) return []
+  const useDirtyTracking = dirtyMap != null && typeof dirtyMap === 'object'
   const conflicts = []
   for (const id of new Set([...Object.keys(prev.plans), ...Object.keys(incoming.plans)])) {
     const localPlan = prev.plans[id] || null
     const remotePlan = incoming.plans[id] || null
     const localDel = prev.deleted[id] || 0
     const remoteDel = incoming.deleted[id] || 0
+    const dirty = useDirtyTracking ? dirtyMap[id] : null
+    if (useDirtyTracking && !dirty) continue
+    const baseUpdatedAt = useDirtyTracking ? (Number(dirty?.baseUpdatedAt) || 0) : 0
     if (localPlan && remotePlan) {
-      const localEdited = localPlan.updatedAt > localPlan.createdAt
-      const remoteEdited = remotePlan.updatedAt > remotePlan.createdAt
+      const localEdited = useDirtyTracking
+        ? dirty.kind === 'edit'
+        : localPlan.updatedAt > localPlan.createdAt
+      const remoteEdited = useDirtyTracking
+        ? remotePlan.updatedAt > Math.max(remotePlan.createdAt, baseUpdatedAt)
+        : remotePlan.updatedAt > remotePlan.createdAt
       if (localEdited && remoteEdited && localPlan.updatedAt !== remotePlan.updatedAt && conflictCoreSig(localPlan) !== conflictCoreSig(remotePlan)) {
         conflicts.push({
           planId: id,
@@ -798,26 +939,36 @@ export function detectWatchCalendarConflicts (prevRaw, incomingRaw, now = Date.n
           detectedAt: now
         })
       }
-    } else if (localPlan && !remotePlan && remoteDel > 0 && localPlan.updatedAt > localPlan.createdAt) {
-      conflicts.push({
-        planId: id,
-        mediaId: localPlan.mediaId,
-        kind: 'delete',
-        local: localPlan,
-        remote: null,
-        winner: remoteDel >= localPlan.updatedAt ? 'remote' : 'local',
-        detectedAt: now
-      })
-    } else if (!localPlan && remotePlan && localDel > 0 && remotePlan.updatedAt > remotePlan.createdAt) {
-      conflicts.push({
-        planId: id,
-        mediaId: remotePlan.mediaId,
-        kind: 'delete',
-        local: null,
-        remote: remotePlan,
-        winner: remotePlan.updatedAt > localDel ? 'remote' : 'local',
-        detectedAt: now
-      })
+    } else if (localPlan && !remotePlan && remoteDel > 0) {
+      const isConflict = useDirtyTracking
+        ? (dirty.kind === 'edit' && remoteDel > baseUpdatedAt)
+        : localPlan.updatedAt > localPlan.createdAt
+      if (isConflict) {
+        conflicts.push({
+          planId: id,
+          mediaId: localPlan.mediaId,
+          kind: 'delete',
+          local: localPlan,
+          remote: null,
+          winner: remoteDel >= localPlan.updatedAt ? 'remote' : 'local',
+          detectedAt: now
+        })
+      }
+    } else if (!localPlan && remotePlan && localDel > 0) {
+      const isConflict = useDirtyTracking
+        ? (dirty.kind === 'delete' && remotePlan.updatedAt > Math.max(remotePlan.createdAt, baseUpdatedAt))
+        : remotePlan.updatedAt > remotePlan.createdAt
+      if (isConflict) {
+        conflicts.push({
+          planId: id,
+          mediaId: remotePlan.mediaId,
+          kind: 'delete',
+          local: null,
+          remote: remotePlan,
+          winner: remotePlan.updatedAt > localDel ? 'remote' : 'local',
+          detectedAt: now
+        })
+      }
     }
   }
   return conflicts
@@ -875,6 +1026,7 @@ export function parseLanSyncPacket (raw) {
     const syncPort = Number(obj.syncPort)
     const validPort = Number.isInteger(syncPort) && syncPort >= 1 && syncPort <= 65535 ? syncPort : 0
     const revision = Math.max(0, Math.floor(Number(obj.revision) || 0))
+    const prevRevision = Math.max(0, Math.floor(Number(obj.prevRevision) || 0))
     const delta = type === 'delta' ? sanitizeLibrarySyncPayload(obj.delta) : null
     return {
       magic: LAN_SYNC_MAGIC,
@@ -885,6 +1037,7 @@ export function parseLanSyncPacket (raw) {
       deviceKind,
       syncPort: validPort,
       revision,
+      ...(prevRevision > 0 ? { prevRevision } : {}),
       ...(delta ? { delta } : {})
     }
   } catch {

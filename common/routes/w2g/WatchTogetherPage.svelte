@@ -15,7 +15,7 @@
   import { registerLeave, claimWatchTogether } from '@/modules/watchTogetherKind.js'
   import { askLobbyJoin } from '@/modules/lobbyAsks.js'
   import { leaveLobbyOnClosing } from '@/modules/lobbyOnClosing.js'
-  import { registerActiveLobbyHashGetter } from '@/modules/w2g/ephemeralDownloads.js'
+  import { registerActiveLobbyHashGetter, registerLobbyFileHashGetter } from '@/modules/w2g/ephemeralDownloads.js'
   import {
     createDirectShareController,
     DIRECT_SHARE_NOTICE_TITLE,
@@ -36,11 +36,12 @@
     shouldAutoConnect: (fileInfo) => {
       const client = state.value
       if (!client || client.isHost) return false
+      if (SUPPORTS.isWebOS) return false
       if (client.useOwnCopy?.value === true) return false
       // If the guest already has a local/Library/remote copy of the same episode open (even a different release),
       // keep their local copy and leave the host's stream available as a one-click option.
       const list = Array.isArray(playerFiles.value) ? playerFiles.value : []
-      const ownOpen = list.find((f) => f && !f.directShare && f.name)
+      const ownOpen = list.find((f) => f && !f.directShare && f.name && !client.isLobbyRelease(f.infoHash))
       if (ownOpen && fileInfo?.name && isSameEpisodeFile(ownOpen.name, fileInfo.name)) {
         client.setUseOwnCopy(true)
         return false
@@ -76,7 +77,7 @@
   export const directShareStatus = directShare.status
 
   function waitForLocalFileReady (expectedPath = '', timeoutMs = 8_000) {
-    const matches = (list) => (Array.isArray(list) ? list : []).find((f) => f?.localFile && f?.url && (!expectedPath || f.path === expectedPath))
+    const matches = (list) => (Array.isArray(list) ? list : []).find((f) => f?.localFile && !f?.remoteFile && f?.url && (!expectedPath || f.path === expectedPath))
     const immediate = matches(playerFiles.value)
     if (immediate) return Promise.resolve(immediate)
     return new Promise((resolve) => {
@@ -104,7 +105,7 @@
       const files = Array.isArray(list) ? list : []
       const st = directShare.status.value
       if (st.role === 'host' && activeHostedLocalPath) {
-        const stillOpen = files.some((f) => f?.localFile && f.path === activeHostedLocalPath)
+        const stillOpen = files.some((f) => f?.localFile && !f?.remoteFile && f.path === activeHostedLocalPath)
         if (!stillOpen) {
           activeHostedLocalPath = ''
           directShare.stopHostShare()
@@ -140,7 +141,7 @@
    * Works for both host and guests on desktop.
    */
   export async function openLocalVideoInLobby ({ navigate = true } = {}) {
-    if (SUPPORTS.isAndroid) return { ok: false, error: 'Opening local files is only available on desktop.' }
+    if (SUPPORTS.isAndroid || SUPPORTS.isWebOS) return { ok: false, error: 'Opening local files is only available on desktop.' }
     const opened = await pickLocalVideoInShiro({ navigate })
     if (!opened?.ok) return opened
     if (state.value?.isHost) {
@@ -159,7 +160,7 @@
    * @param {File} file
    */
   export async function openDroppedVideoInLobby (file, { navigate = false } = {}) {
-    if (SUPPORTS.isAndroid) return { ok: false, error: 'Dropping local files is only available on desktop.' }
+    if (SUPPORTS.isAndroid || SUPPORTS.isWebOS) return { ok: false, error: 'Dropping local files is only available on desktop.' }
     const opened = await openDroppedVideoInShiro(file, { navigate })
     if (!opened?.ok) {
       if (opened?.error) toast.error(opened.error)
@@ -195,10 +196,10 @@
    * Host starts direct WebRTC streaming for the local video file they ALREADY have open in Shiro.
    */
   export async function shareCurrentLocalVideoInLobby () {
-    if (SUPPORTS.isAndroid) return { ok: false, error: 'Sharing local files is only available on desktop.' }
+    if (SUPPORTS.isAndroid || SUPPORTS.isWebOS) return { ok: false, error: 'Sharing local files is only available on desktop.' }
     if (!state.value?.isHost) return { ok: false, error: 'Only the lobby host can share a video file.' }
     const list = Array.isArray(playerFiles.value) ? playerFiles.value : []
-    const localFile = list.find((f) => f?.localFile && f?.url)
+    const localFile = list.find((f) => f?.localFile && !f?.remoteFile && f?.url && f?.path)
     if (!localFile) return shareLocalVideoInLobby()
     const confirmed = await askConfirm({
       title: DIRECT_SHARE_NOTICE_TITLE,
@@ -229,10 +230,17 @@
   export function switchToHostCopyInLobby () {
     const client = state.value
     if (!client || client.isHost) return false
-    client.setUseOwnCopy(false)
     if (client.directFile?.value) {
+      if (SUPPORTS.isWebOS) {
+        toast.message('Direct file streaming is not available on this TV.', {
+          description: 'Open the episode from your Library or paired PC to stay in sync.'
+        })
+        return false
+      }
+      client.setUseOwnCopy(false)
       return directShare.connectGuest()
     }
+    client.setUseOwnCopy(false)
     if (client.hostPick?.value?.magnet) {
       return client.acceptHostPick()
     }
@@ -240,7 +248,7 @@
   }
 
   export async function shareLocalVideoInLobby () {
-    if (SUPPORTS.isAndroid) return { ok: false, error: 'Sharing local files is only available on desktop.' }
+    if (SUPPORTS.isAndroid || SUPPORTS.isWebOS) return { ok: false, error: 'Sharing local files is only available on desktop.' }
     if (!state.value?.isHost) return { ok: false, error: 'Only the lobby host can share a video file.' }
     const confirmed = await askConfirm({
       title: DIRECT_SHARE_NOTICE_TITLE,
@@ -274,7 +282,7 @@
 
   /** @param {File} file */
   export async function shareDroppedVideoInLobby (file) {
-    if (SUPPORTS.isAndroid) return { ok: false, error: 'Sharing local files is only available on desktop.' }
+    if (SUPPORTS.isAndroid || SUPPORTS.isWebOS) return { ok: false, error: 'Sharing local files is only available on desktop.' }
     if (!state.value?.isHost) return { ok: false, error: 'Only the lobby host can share a video file.' }
     // Open immediately within Electron preload's 5s trusted-drop window before showing the confirmation dialog.
     const opened = await openDroppedVideoInShiro(file, { navigate: false })
@@ -316,11 +324,16 @@
   }
 
   export function retryDirectShareInLobby () {
+    if (SUPPORTS.isWebOS) return false
     return directShare.retryGuest()
   }
 
   registerPlayerKeepAlive(() => !!state.value)
   registerActiveLobbyHashGetter(() => state.value?.magnet?.hash || '')
+  registerLobbyFileHashGetter(() => {
+    const client = state.value
+    return client && !client.isHost && !client.useOwnCopy.value ? client.playing?.file || '' : ''
+  })
 
   // The app closing leaves the lobby as the button does: a host's members then read that it left (lobbyOnClosing.js).
   leaveLobbyOnClosing(ELECTRON, () => state.value)
@@ -365,7 +378,7 @@
     if (!code && loadedTorrent.value?.magnetURI) w2g.magnetLink({ magnet: loadedTorrent.value.magnetURI, hash: loadedTorrent.value.infoHash })
 
     w2g.addEventListener('index', ({ detail }) => w2gEmitter.dispatchEvent(new CustomEvent('setindex', { detail })))
-    w2g.addEventListener('player', ({ detail }) => w2gEmitter.dispatchEvent(new CustomEvent('playerupdate', { detail: { time: detail.time, paused: detail.paused } })))
+    w2g.addEventListener('player', ({ detail }) => w2gEmitter.dispatchEvent(new CustomEvent('playerupdate', { detail: { time: detail.time, paused: detail.paused, hostRate: detail.hostRate } })))
 
     if (!code) {
       if (w2g.inviteLink) invite()
@@ -388,7 +401,6 @@
   })
 
   w2gEmitter.addEventListener('player', ({ detail }) => state.value?.playerStateChanged(detail))
-  w2gEmitter.addEventListener('index', ({ detail }) => state.value?.mediaIndexChanged(detail))
 
   const askLobbyJoinModal = Object.assign(
     (title, opts = {}) => {

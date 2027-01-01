@@ -1,3 +1,5 @@
+import { cardEpisode } from '../../anime/nextEpisode.js'
+
 /**
  * Home Continue Watching row sorting helpers.
  * @typedef {'recent' | 'ready' | 'behind' | 'title' | 'watched'} ContinueWatchSortMode
@@ -12,7 +14,7 @@
 function isNextEpisodeReady (card, grabQueue, diskMap) {
   if (!card?.media?.id || card.nextEpisode == null) return false
   const id = card.media.id
-  const ep = Number(card.nextEpisode)
+  const ep = cardEpisode(card)
   if (diskMap && diskMap[`${id}:${ep}`]) return true
   return (grabQueue || []).some(
     (ev) => ev?.anilistId === id && Number(ev.episode) === ep && ev.status === 'ready'

@@ -83,13 +83,24 @@ const STREAMING_SERVICE_CODES = Object.freeze([
  * @returns {string}
  */
 export function detectResolution (hay, parsed) {
-  const fromParsed = String(
+  const rawParsed = String(
     parsed?.videoResolution ||
     parsed?.video_resolution ||
     parsed?.raw?.video_resolution ||
     ''
-  ).replace(/p$/i, '')
-  if (/^(2160|1080|720|540|480)$/.test(fromParsed)) return fromParsed
-  const m = String(hay || '').match(/\b(2160|1080|720|540|480)P?\b/i)
-  return m ? m[1] : ''
+  ).trim()
+  if (rawParsed) {
+    const cleaned = rawParsed.replace(/[pi]$/i, '')
+    if (/^(2160|1080|720|540|480)$/.test(cleaned)) return cleaned
+    if (/^(?:4k|uhd)$/i.test(rawParsed)) return '2160'
+    const dimParsed = /^\d{3,4}[x×](2160|1080|720|540|480)$/i.exec(rawParsed)
+    if (dimParsed) return dimParsed[1]
+  }
+  const text = String(hay || '')
+  const explicit = text.match(/(?<![A-Za-z0-9])(2160|1080|720|540|480)[pi](?![A-Za-z0-9])/i)
+  if (explicit) return explicit[1]
+  if (/(?<![A-Za-z0-9])(?:4k|uhd)(?![A-Za-z0-9])/i.test(text)) return '2160'
+  const dim = text.match(/(?<![A-Za-z0-9])(?:3840[x×](2160)|(?:1920|1440)[x×](1080)|1280[x×](720)|960[x×](540)|(?:854|848|720|640)[x×](480))(?![A-Za-z0-9])/i)
+  if (dim) return dim[1] || dim[2] || dim[3] || dim[4] || dim[5] || ''
+  return ''
 }

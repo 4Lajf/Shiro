@@ -9,9 +9,10 @@ import { extensionManager } from '@/modules/extensions/manager.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { TORRENT } from '@/modules/bridge.js'
 import { parseExtensionResults } from './extensionResults.js'
-import { isStructuredListPayload, hashesMissingSeeders } from './extensionList.js'
+import { isStructuredListPayload, hashesMissingSeeders, hashesWithOldCounts } from './extensionList.js'
 import { cache, caches } from '@/modules/cache.js'
 import { installedExtensionsMayRun } from './sourceConflict.js'
+import { askWorker, WorkerClosedError } from './workerLink.js'
 import { atMostEvery } from '@/modules/notFinal.js'
 import { proxy } from 'comlink'
 import Debug from 'debug'
@@ -25,11 +26,15 @@ const exclusions = []
 
 /**
  * Build the rich episode/mapping `TorrentQuery` passed to both standard (`single`/`batch`/`movie`)
- * and structured-list (`list`) extension workers.
+ * and structured-list (`list`) extension workers. The show's own names and numbering ("Fix the search") are in every one of them.
  * @param {{ media: import('@/modules/providers/anilist/al.d.ts').Media, episode?: number, resolution?: string }} opts
  * @returns {Promise<Options>}
  */
 export async function buildTorrentQueryOptions ({ media, episode, resolution = '', titleOverrides = null, episodeNumbering = null, episodeOffset = null }) {
+  const fixes = settings.value.seasonal?.perShow?.[media?.id]
+  titleOverrides = titleOverrides ?? fixes?.titleOverrides
+  episodeNumbering = episodeNumbering ?? fixes?.episodeNumbering
+  episodeOffset = episodeOffset ?? fixes?.episodeOffset
   const aniDBMeta = await resolveAniMappings(media)
   const { anidb_id: anidbAid, imdb_id: imdbAid, thetvdb_id: tvdbAid, themoviedb_id: mvdbAid } = aniDBMeta?.mappings || {}
   const mappingsE = ((anidbAid || tvdbAid) && (await ALtoAniDBEpisode({ media, episode }, aniDBMeta))) || {}
@@ -72,59 +77,87 @@ export async function buildTorrentQueryOptions ({ media, episode, resolution = '
   }
 }
 
+/** A source that failed its check is checked again when a search needs it: at most once in five minutes per source (notFinal.js). */
+const recheckSource = atMostEvery({ everyMs: 5 * 60_000 })
+/** @param {string} key */
+const recheckDownSource = (key) => recheckSource(key, () => extensionManager.validateExtension(key, { quiet: true }))
+
+/** An update can take the worker's place while it is asked: then the new one is. @param {string} key @param {any} worker @param {(worker: any) => Promise<any>} call */
+const ask = (key, worker, call) => askWorker(worker, call, () => extensionManager.whenExtensionReady(key))
+
 /**
- * Lightweight check for whether at least one enabled installed torrent extension implements `list(query)`
- * (structured release lists for Shiro's local ranker / AutoGrab).
+ * The enabled installed torrent extensions that implement `list(query)`: the ones running (`ready`) and the ones that cannot be
+ * asked now (`down`: the start's check failed, or its code did not load). One that is down is still a source, so "did not answer"
+ * is never taken for "no source"; it is checked again for the next search. A loaded one known to have no list is neither.
+ * @param {string[] | null} [allowedKeys]
+ * @returns {Promise<{ ready: Array<{ key: string, source: any, worker: any }>, down: Array<{ key: string, source: any }> }>}
  */
-export async function hasEnabledListExtension () {
-  if (!installedExtensionsMayRun()) return false
-  await extensionManager.whenReady.promise
+async function listSources (allowedKeys = null) {
+  const ready = []
+  const down = []
+  if (!installedExtensionsMayRun()) return { ready, down }
   const extensionSources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
+  const allowedSet = Array.isArray(allowedKeys) ? new Set(allowedKeys) : null
   for (const key of Object.keys(extensionSources)) {
+    if (allowedSet && !allowedSet.has(key)) continue
     const source = extensionSources[key]
     if ((source?.type ?? 'torrent') !== 'torrent' || (source?.nsfw && settings.value.adult === 'none')) continue
     if (!settings.value.extensionsNew?.[key]?.enabled) continue
     const worker = await extensionManager.whenExtensionReady(key)
-    if (!worker || typeof worker.hasList !== 'function') continue
+    if (worker) {
+      try {
+        if (typeof worker.hasList === 'function' && await ask(key, worker, (one) => one.hasList())) ready.push({ key, source, worker })
+        continue
+      } catch {} // it did not answer: it is down
+    }
+    const waiting = extensionManager.inactiveWorkers.value[key]
     try {
-      if (await worker.hasList()) return true
+      if (waiting && !(await waiting.hasBadModule()) && !(await waiting.hasList())) continue
     } catch {}
+    if (!settings.value.extensionsNew?.[key]?.enabled) continue // switched off or removed meanwhile
+    down.push({ key, source })
+    recheckDownSource(key)
   }
-  return false
+  return { ready, down }
 }
+
+/**
+ * Lightweight check for whether at least one enabled installed torrent extension implements `list(query)`
+ * (structured release lists for Shiro's local ranker / AutoGrab). One that is down for now counts (`listSources`).
+ */
+export async function hasEnabledListExtension () {
+  if (!installedExtensionsMayRun()) return false
+  await extensionManager.whenReady.promise
+  const { ready, down } = await listSources()
+  return ready.length > 0 || down.length > 0
+}
+
+/** Whether a structured list (`isStructuredListPayload`) holds any release. @param {any} list */
+const hasReleases = (list) => (Array.isArray(list.releases) ? [list.releases] : Object.values(list.sections || {})).some((rows) => Array.isArray(rows) && rows.length > 0)
 
 /**
  * Query enabled installed extensions that implement the optional structured `list(query)` method
  * (returning a `.list.json` v2 or `RankResponse` for Shiro's local client-side ranker).
  * Supports streaming approximate progress (`onProgress`) and partial ranked lists (`onPartial`)
  * while multi-source extensions are still fetching slower hosts.
- * Automatically runs native `TORRENT.scrape` on returned torrent hashes missing seeder counts when Auto-scrape is enabled.
+ * The first source that has releases answers; one that found nothing does not keep the others from being asked.
+ * Automatically runs native `TORRENT.scrape` on returned torrent hashes missing seeder counts, and on the first ones of a list older
+ * than a day, when Auto-scrape is enabled.
  *
  * @param {{ media: import('@/modules/providers/anilist/al.d.ts').Media, episode?: number, resolution?: string, fresh?: boolean,
  *   onProgress?: ((event: { progress: number, stage?: string, found?: number, sourceKey: string, sourceName: string }) => void) | null,
  *   onPartial?: ((event: { list: any, sourceKey: string, sourceName: string }) => void) | null }} opts
- * @returns {Promise<{ hasListSource: boolean, list: any, scrapedChecks: Record<string, { seeders: number, at: number }>, sourceKey: string | null, sourceName: string | null, errors: Array<{ message: string }> }>}
+ * @returns {Promise<{ hasListSource: boolean, list: any, scrapedChecks: Record<string, { seeders: number, at: number, isRecount?: boolean }>, sourceKey: string | null, sourceName: string | null, errors: Array<{ message: string }> }>}
  */
 export async function getExtensionListResults ({ media, episode, resolution = '', fresh = false, allowedKeys = null, titleOverrides = null, episodeNumbering = null, episodeOffset = null, onProgress = null, onPartial = null }) {
   await extensionManager.whenReady.promise
-  const extensionSources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
-  const allowedSet = Array.isArray(allowedKeys) ? new Set(allowedKeys) : null
-  const allKeys = !installedExtensionsMayRun() ? [] : Object.keys(extensionSources).filter((key) => !allowedSet || allowedSet.has(key))
-  const listWorkers = []
-  for (const key of allKeys) {
-    const source = extensionSources[key]
-    if ((source.type ?? 'torrent') !== 'torrent' || (source?.nsfw && settings.value.adult === 'none')) continue
-    if (!settings.value.extensionsNew?.[key]?.enabled) continue
-    const worker = await extensionManager.whenExtensionReady(key)
-    if (!worker || typeof worker.hasList !== 'function') continue
-    let supportsList = false
-    try { supportsList = await worker.hasList() } catch { supportsList = false }
-    if (supportsList) listWorkers.push({ key, source, worker })
-  }
-  if (!listWorkers.length) return { hasListSource: false, list: null, scrapedChecks: {}, sourceKey: null, sourceName: null, errors: [] }
+  const { ready: listWorkers, down } = await listSources(allowedKeys)
+  if (!listWorkers.length && !down.length) return { hasListSource: false, list: null, scrapedChecks: {}, sourceKey: null, sourceName: null, errors: [] }
 
-  const options = await buildTorrentQueryOptions({ media, episode, resolution, titleOverrides, episodeNumbering, episodeOffset })
-  const errors = []
+  const errors = down.map(({ key, source }) => ({ message: `Source ${source?.name || source?.id || key} is currently unavailable` }))
+  const options = listWorkers.length ? await buildTorrentQueryOptions({ media, episode, resolution, titleOverrides, episodeNumbering, episodeOffset }) : null
+  /** The first list with nothing in it: the answer when no other source has any release. */
+  let empty = null
   for (const { key, source, worker } of listWorkers) {
     const sourceName = source?.name || source?.id || key
     const wantsStream = typeof onProgress === 'function' || typeof onPartial === 'function'
@@ -145,24 +178,27 @@ export async function getExtensionListResults ({ media, episode, resolution = ''
         })
       : null
     try {
-      const reply = await worker.queryList(options, status.value !== 'offline', { ...settings.value.extensionsNew?.[key], fresh }, onUpdate)
+      const reply = await ask(key, worker, (one) => one.queryList(options, status.value !== 'offline', { ...settings.value.extensionsNew?.[key], fresh }, onUpdate))
       if (reply?.errors?.length) errors.push(...reply.errors)
-      if (isStructuredListPayload(reply?.list)) {
-        /** @type {Record<string, { seeders: number, at: number }>} */
+      if (isStructuredListPayload(reply?.list) && !hasReleases(reply.list)) {
+        empty = empty || { list: reply.list, sourceKey: key, sourceName }
+      } else if (isStructuredListPayload(reply?.list)) {
+        /** @type {Record<string, { seeders: number, at: number, isRecount?: boolean }>} */
         const scrapedChecks = {}
         const missing = settings.value.torrentAutoScrape ? hashesMissingSeeders(reply.list) : []
-        if (missing.length && status.value !== 'offline' && !(SUPPORTS.isTV && !TORRENT.isPortReady?.())) {
+        const old = new Set(settings.value.torrentAutoScrape ? hashesWithOldCounts(reply.list, { anilistId: media?.id, episode, resolution, seasonal: settings.value.seasonal, app: settings.value }) : [])
+        if ((missing.length || old.size) && status.value !== 'offline' && !(SUPPORTS.isTV && !TORRENT.isPortReady?.())) {
           try {
             const id = Math.trunc(Math.random() * Number.MAX_SAFE_INTEGER).toString()
             const scraped = await Promise.race([
-              TORRENT.scrape(id, missing),
+              TORRENT.scrape(id, [...new Set([...old, ...missing])]),
               sleep(9_000).then(() => null)
             ])
             const now = Date.now()
             for (const row of scraped || []) {
               const h = String(row?.hash || row?.infoHash || '').toLowerCase()
               const complete = Number(row?.complete ?? row?.seeders)
-              if (h && Number.isSafeInteger(complete) && complete >= 0) scrapedChecks[h] = { seeders: complete, at: now }
+              if (h && Number.isSafeInteger(complete) && complete >= 0) scrapedChecks[h] = { seeders: complete, at: now, ...(old.has(h) ? { isRecount: true } : {}) }
             }
           } catch (error) {
             debug('Extension list scrape failed:', error?.message || error)
@@ -172,10 +208,12 @@ export async function getExtensionListResults ({ media, episode, resolution = ''
       }
     } catch (error) {
       debug(`Extension list ${key} failed:`, error)
-      errors.push({ message: error?.message || String(error) })
+      errors.push({ message: error instanceof WorkerClosedError ? `Source ${sourceName} is currently unavailable` : error?.message || String(error) })
     }
   }
-  return { hasListSource: true, list: null, scrapedChecks: {}, sourceKey: listWorkers[0].key, sourceName: listWorkers[0].source?.name || listWorkers[0].source?.id || listWorkers[0].key, errors }
+  if (empty) return { hasListSource: true, scrapedChecks: {}, ...empty, errors }
+  const { key, source } = listWorkers[0] || down[0]
+  return { hasListSource: true, list: null, scrapedChecks: {}, sourceKey: key, sourceName: source?.name || source?.id || key, errors }
 }
 
 /**
@@ -212,9 +250,6 @@ export async function getTorrentResults({ media, episode, batch, movie, resoluti
  * @param {function} processResults
  * @param {string[] | null} [allowedKeys]
  */
-/** A source that failed its check is checked again when a search needs it: at most once in five minutes per source (notFinal.js). */
-const recheckSource = atMostEvery({ everyMs: 5 * 60_000 })
-
 async function queryExtensions(type, options, queryTypes, processResults, allowedKeys = null) {
   await extensionManager.whenReady.promise
   const promises = new Map()
@@ -237,17 +272,20 @@ async function queryExtensions(type, options, queryTypes, processResults, allowe
             // A source that failed its check was off until the app was restarted, the viewer pressed its retry button, or the
             // connection dropped and came back. A search that needs it now has it checked again, quietly and at most once in
             // five minutes, so the next search finds it if it is back (owner 2026-11-11: "doing anything as final is scary").
-            recheckSource(key, () => extensionManager.validateExtension(key, { quiet: true }))
+            recheckDownSource(key)
             return { results: [], errors: [{ message: `Source ${source?.name || source?.id} is currently unavailable` }] }
           }
-          const { results, errors } = await worker.query(options, queryTypes, status.value !== 'offline', settings.value.extensionsNew?.[key])
-          if (errors?.length && !JSON.stringify(errors)?.match(/no anidb[ae]id provided/i)) throw new Error(errors?.map(error => (error?.message || JSON.stringify(error)).replace(/\\n/g, ' ').replace(/"/g, '')).join('\n') || 'Unknown error')
+          const { results, errors } = await ask(key, worker, (one) => one.query(options, queryTypes, status.value !== 'offline', settings.value.extensionsNew?.[key]))
+          // A source is asked in up to three ways at once; what one of them found stands when another failed.
+          if (results?.length) {
+            if (errors?.length) debug(`Extension ${key} answered in part:`, errors)
+          } else if (errors?.length && !JSON.stringify(errors)?.match(/no anidb[ae]id provided/i)) throw new Error(errors?.map(error => (error?.message || JSON.stringify(error)).replace(/\\n/g, ' ').replace(/"/g, '')).join('\n') || 'Unknown error')
           else if (errors?.length) throw new Error('Source ' + source.id + ' found no results.')
           debug(`Extension ${key} found ${results?.length} results with ${errors?.length} errors`)
           return await processResults(results)
         } catch (error) {
           debug(`Extension ${key} failed: ${error}`)
-          return { results: [], errors: [{ message: error?.[0]?.message || error?.message }] }
+          return { results: [], errors: [{ message: error instanceof WorkerClosedError ? `Source ${source?.name || source?.id} is currently unavailable` : error?.[0]?.message || error?.message }] }
         }
       })()
       promises.set(key, { name: source?.name || source?.id, icon: source?.icon, promise })
@@ -269,17 +307,24 @@ async function queryExtensions(type, options, queryTypes, processResults, allowe
   return promises
 }
 
+/** By the release's fingerprint. A row with none has no count of its own here: all of those would share one. */
 const peerCache = new Map()
+/** Some sources write it in capitals, the answer comes in small letters. */
+const hashOf = (entry) => String(entry?.hash || '').toLowerCase()
+/** Put kept counts on a row. A count nobody could measure (null) does not take away the one the row's source states. */
+function applyPeers (entry, { downloads, leechers, seeders }) {
+  entry.downloads = downloads ?? entry.downloads
+  entry.leechers = leechers ?? entry.leechers
+  entry.seeders = seeders ?? entry.seeders
+}
 export async function updatePeerCounts(entries, cacheOnly = false) {
   const now = Date.now()
   if (cacheOnly) {
     let updatedEntries = 0
     for (const entry of entries) {
-      const cached = peerCache.get(entry.hash)
+      const cached = peerCache.get(hashOf(entry))
       if (cached && ((now - cached.timestamp) < 600_000 || status.value === 'offline')) {
-        entry.downloads = cached.downloads
-        entry.leechers = cached.leechers
-        entry.seeders = cached.seeders
+        applyPeers(entry, cached)
         updatedEntries++
       }
     }
@@ -288,17 +333,14 @@ export async function updatePeerCounts(entries, cacheOnly = false) {
   }
 
   const toScrape = entries.filter(entry => {
-    const cached = peerCache.get(entry.hash)
+    if (!entry.hash) return false
+    const cached = peerCache.get(hashOf(entry))
     return !cached || ((now - cached.timestamp) > 90_000 && status.value !== 'offline')
   })
 
   for (const entry of entries) {
-    const cached = peerCache.get(entry.hash)
-    if (cached) {
-      entry.downloads = cached.downloads
-      entry.leechers = cached.leechers
-      entry.seeders = cached.seeders
-    }
+    const cached = peerCache.get(hashOf(entry))
+    if (cached) applyPeers(entry, cached)
   }
 
   if (!toScrape.length) {
@@ -315,7 +357,7 @@ export async function updatePeerCounts(entries, cacheOnly = false) {
   debug(`Updating peer counts for ${toScrape.length} entries (${entries.length - toScrape.length} served from cache)`)
 
   const updated = await Promise.race([
-    TORRENT.scrape(id, toScrape.map(entry => entry.hash)),
+    TORRENT.scrape(id, toScrape.map(hashOf)),
     sleep(9_000).then(() => { throw new Error('Scrape timed out') })
   ]).catch(error => {
     debug('Scrape failed:', error.message)
@@ -323,9 +365,11 @@ export async function updatePeerCounts(entries, cacheOnly = false) {
   })
   debug('Scrape complete')
 
-  const scrapedHashes = new Set((updated || []).map(entry => entry.hash))
-  for (const { hash, complete, downloaded, incomplete } of updated || []) {
-    const entry = entries.find(e => e.hash === hash)
+  const scrapedHashes = new Set((updated || []).map(hashOf))
+  for (const row of updated || []) {
+    const { complete, downloaded, incomplete } = row
+    const hash = hashOf(row)
+    const entry = entries.find(e => hashOf(e) === hash)
     if (entry) {
       entry.downloads = downloaded
       entry.leechers = incomplete
@@ -335,9 +379,9 @@ export async function updatePeerCounts(entries, cacheOnly = false) {
   }
 
   for (const entry of toScrape) {
-    if (!scrapedHashes.has(entry.hash)) {
+    if (!scrapedHashes.has(hashOf(entry))) {
       // Do not invent 0 for unmeasured rows — that would poison later cache-only reads.
-      peerCache.set(entry.hash, {
+      peerCache.set(hashOf(entry), {
         downloads: entry.downloads ?? null,
         leechers: entry.leechers ?? null,
         seeders: entry.seeders ?? null,
@@ -425,10 +469,15 @@ export function episodeByAirDate (alDate, episodes, episode) {
 
   // find the closest episodes by air date, multiple episodes can have the same air date distance
   // inefficient but reliable
+  // An episode with no air date is the farthest of all (a distance that is no number compared as never farther, so it always stayed).
+  const distance = (entry) => {
+    const ms = Math.abs(+new Date(entry?.airdate) - +alDate)
+    return Number.isNaN(ms) ? Infinity : ms
+  }
   const closestEpisodes = Object.values(episodes).reduce((prev, curr) => {
     if (!prev[0]) return [curr]
-    const prevDate = Math.abs(+new Date(prev[0]?.airdate) - +alDate)
-    const currDate = Math.abs(+new Date(curr.airdate) - +alDate)
+    const prevDate = distance(prev[0])
+    const currDate = distance(curr)
     if (prevDate === currDate) {
       prev.push(curr)
       return prev

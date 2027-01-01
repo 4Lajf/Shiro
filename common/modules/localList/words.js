@@ -23,6 +23,10 @@ export const EXPORT_XML = 'Export MAL XML'
 export const EXPORT_JSON = 'Export JSON'
 export const IMPORT_LIST = 'Import MAL XML / JSON'
 export const IMPORTING_LIST = 'Importing...'
+/** @param {number} done @param {number} total */
+export const importingLine = (done, total) => `Importing... ${done} of ${total}`
+export const NOT_SAVED_TITLE = 'Your list was not saved'
+export const NOT_SAVED_TEXT = 'The last change to your list was not kept. This device may be out of room for it. Export your list in Settings to keep a copy, then remove shows you no longer need.'
 export const CARD_EMPTY = 'No entries saved locally yet.'
 
 /**

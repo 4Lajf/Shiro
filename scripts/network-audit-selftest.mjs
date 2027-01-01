@@ -264,6 +264,24 @@ await ok('MALDubs coalesces concurrent calls and reuses non-expired cache when o
   assert.equal(malDubsCalls, 1, 'fresh cache served while online with 0 fetches')
 })
 
+await ok('MALDubs: a start without the list loads it when the connection is back', async () => {
+  const { malDubs } = await import('../common/modules/anime/animedubs.js')
+  const { status } = await import('../common/modules/networking.js')
+  const before = malDubsCalls
+  await cache.deleteEntry(caches.QUERY_RSS, 'MALDubs')
+  status.value = 'offline'
+  malDubs.dubLists.value = Promise.resolve([])
+  status.value = 'online'
+  let lists
+  await waitUntil(() => { Promise.resolve(malDubs.dubLists.value).then((value) => { lists = value }); return lists?.dubbed }, 2_000)
+  assert.deepEqual(lists?.dubbed, [52991])
+  assert.equal(malDubsCalls, before + 1)
+  status.value = 'offline'
+  status.value = 'online'
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.equal(malDubsCalls, before + 1, 'with a list nothing is asked for')
+})
+
 await ok('showVideoExtras trusts [] from native bridge and retries on null failure without direct GraphQL fallback (A2)', async () => {
   let bridgeCalls = 0
   let bridgeAnswer = []
@@ -272,7 +290,7 @@ await ok('showVideoExtras trusts [] from native bridge and retries on null failu
   globalThis.window.removeEventListener ||= () => {}
   globalThis.window.common = { animeThemes: async () => { bridgeCalls++; return bridgeAnswer } }
   globalThis.__mockAnimeThemes = globalThis.window.common.animeThemes
-  const { showVideoExtras } = await import('../common/modules/anime/showVideoExtras.js')
+  const { showVideoExtras, retryVideoExtras } = await import('../common/modules/anime/showVideoExtras.js')
   const base = { trailer: { id: 'abcdefghijk', site: 'youtube' }, externalLinks: [{ site: 'Crunchyroll', type: 'STREAMING', url: 'https://example.test' }], relations: { edges: [] } }
   // Clean empty [] is trusted and NOT re-asked on reopen.
   showVideoExtras({ id: 7771, idMal: 7772, ...base })
@@ -286,16 +304,19 @@ await ok('showVideoExtras trusts [] from native bridge and retries on null failu
   // Failure/cooldown (null) does NOT fall through to direct GraphQL and DOES retry on reopen.
   bridgeCalls = 0
   bridgeAnswer = null
-  showVideoExtras({ id: 7773, idMal: 7774, ...base })
+  const failing = showVideoExtras({ id: 7773, idMal: 7774, ...base })
   await waitUntil(() => bridgeCalls >= 1)
   await new Promise((r) => setTimeout(r, 30))
   assert.equal(bridgeCalls, 1)
   assert.equal(animeThemesDirectCalls, 0, 'null from native bridge did not fall through to renderer GraphQL')
+  assert.equal(failing.value.failedThemes, true, 'no answer is not "no openings or endings"')
   bridgeAnswer = [{ tag: 'OP 1', videoUrl: 'https://v.animethemes.moe/Test-OP1.webm' }]
   const store = showVideoExtras({ id: 7773, idMal: 7774, ...base })
   await waitUntil(() => store.value.animeThemes.length === 1)
   assert.equal(bridgeCalls, 2, 'reopening after null failure retried native bridge')
   assert.equal(store.value.animeThemes.length, 1, 'retried themes populated store')
+  await waitUntil(() => !store.value.loadingThemes)
+  assert.equal(store.value.failedThemes, false, 'answered: no longer failed')
 
   // askedFull resets on fallback/failure with a 60s cooldown so outages don't spin reactive calls, then retries cleanly (R125).
   const { anilistClient } = await import('../common/modules/providers/anilist/anilist.js')
@@ -318,12 +339,22 @@ await ok('showVideoExtras trusts [] from native bridge and retries on null failu
     showVideoExtras(leanShow)
     await new Promise((r) => setTimeout(r, 20))
     assert.equal(fullCalls, 1, '60s cooldown prevented immediate outage spin')
+    assert.equal(sFull.value.failedVideos, true, 'AniList did not answer: not "no trailers"')
     // After 60s cooldown, reopening retries and succeeds.
     Date.now = () => realNow() + 65_000
     showVideoExtras(leanShow)
     await waitUntil(() => sFull.value.full?.trailer?.id === 'xyz12345678')
     assert.equal(fullCalls, 2, 'reopening after cooldown retried searchIDSingle')
     assert.equal(sFull.value.full?.trailer?.id, 'xyz12345678')
+    await waitUntil(() => !sFull.value.failedVideos)
+    // "Try again" asks at once, cooldown or not.
+    fullCalls = 0
+    const other = { id: 7779, idMal: 7780, relations: { edges: [] } }
+    const sOther = showVideoExtras(other)
+    await waitUntil(() => sOther.value.failedVideos)
+    retryVideoExtras(other)
+    await waitUntil(() => sOther.value.full && !sOther.value.failedVideos)
+    assert.equal(fullCalls, 2, 'Try again did not wait out the cooldown')
   } finally {
     Date.now = realNow
     anilistClient.searchIDSingle = origSingle
@@ -493,6 +524,200 @@ await ok('MAL client coalesces concurrent getUserLists and caps invalid_token re
   }
 })
 
+await ok('MyAnimeList out of reach: the list read last is shown with the changes still waiting on it, and never taken for one just read', async () => {
+  const { malClient } = await import('../common/modules/providers/myanimelist/myanimelist.js')
+  const { default: Helper } = await import('../common/modules/providers/helper.js')
+  const { status } = await import('../common/modules/networking.js')
+  const { settings } = await import('@/modules/settings.js') // the one the client reads here
+  settings.value = { ...settings.value, offlineSync: true } // as it is by default
+  const site = globalThis.fetch
+  const account = malClient.userID
+  const wasOn = settings.value.offlineSync
+  const row = (id, progress, status = 'watching') => ({ node: { id, title: `Show ${id}`, synopsis: 'long', my_list_status: { status, num_episodes_watched: progress, is_rewatching: false, score: 7 } } })
+  let list = [row(5001, 4), row(5002, 1), row(5003, 2)]
+  globalThis.fetch = async (input, init) => {
+    const { host, pathname } = new URL(String(input))
+    if (host !== 'api.myanimelist.net') return site(input, init)
+    if (status.value === 'offline') return { message: 'failed to fetch: client is offline' } // as networking.js answers
+    const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+    return pathname.endsWith('/my_list_status') ? json({ status: 'watching', num_episodes_watched: 2 }) : json({ data: list })
+  }
+  const as = (id) => { malClient.userID = { token: 'tok', refresh: 'ref', refresh_in: Math.floor(Date.now() / 1000) + 3600, viewer: { data: { Viewer: { id } } } } }
+  const read = (sort = 'list_updated_at') => malClient.getUserLists({ sort })
+  const shown = async (lists) => Object.fromEntries((await lists).data.MediaList.map(({ node }) => [node.id, node.my_list_status.num_episodes_watched]))
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 60))
+  const auth = [Helper.isMalAuth, Helper.isAuthorized, Helper.isAniAuth]
+  try {
+    as(41)
+    const first = await read()
+    assert.equal(first.fromStale, undefined)
+    malClient.userLists.value = Promise.resolve(first)
+    await malClient.entry({ id: 1, idMal: 5002, episode: 2 }) // taken by the site: on the stored list as well
+    await settle()
+
+    status.value = 'offline'
+    await malClient.entry({ id: 2, idMal: 5001, status: 'CURRENT', episode: 5 })
+    await malClient.entry({ id: 3, idMal: 6001, status: 'CURRENT', episode: 1 })
+    await malClient.delete({ id: 4, idMal: 5003 })
+    await malClient.entry({ id: 5, idMal: 5002, episode: 9, token: 'linked' }) // another profile's
+    Helper.keepWatched({ id: 1, idMal: 5002 }, { id: 1, status: 'CURRENT', episode: 3, watched: { progress: 3 } }, Date.now()) // what playback keeps while the site fails
+    const changed = { 5001: 5, 5002: 3, 6001: 1 }
+    assert.deepEqual(await shown(malClient.userLists.value), changed, 'shown at once')
+    const offline = await read() // as the next start does
+    assert.equal(offline.fromStale, true)
+    assert.deepEqual(await shown(offline), changed)
+    assert.equal(offline.data.MediaList[0].node.id, 5002, 'the last changed first')
+    assert.equal((await read('list_score')).data.MediaList[0].node.my_list_status.score, 7)
+    as(42)
+    assert.equal((await read()).data, undefined, 'another account gets nothing of it')
+    as(41)
+
+    // Signed in and not answering: shown at once, and asked for again behind it.
+    status.value = 'online_again'
+    Object.assign(Helper, { isMalAuth: () => true, isAuthorized: () => true, isAniAuth: () => false })
+    malClient.userLists.value = Promise.resolve(offline)
+    list = [row(5001, 8)]
+    assert.deepEqual(await shown(Helper.userLists()), changed)
+    for (let i = 0; i < 100 && (await malClient.userLists.value).fromStale; i++) await settle()
+    assert.deepEqual(await shown(malClient.userLists.value), { 5001: 8 })
+
+    // What decides by the list waits for that answer: the site's own once it gives one, the stored one again while it fails.
+    for (const fails of [false, true]) {
+      Helper.listRecovery(malClient, 'list_updated_at').reset()
+      malClient.userLists.value = Promise.resolve(offline)
+      if (fails) list = undefined
+      const decided = await Helper.userLists({}, { isRead: true })
+      assert.deepEqual([!!decided.fromStale, await shown(decided)], fails ? [true, changed] : [false, { 5001: 8 }])
+    }
+    // Offline nothing is asked and nothing waited for.
+    status.value = 'offline'
+    Helper.listRecovery(malClient, 'list_updated_at').reset()
+    assert.equal((await Helper.userLists({}, { isRead: true })).fromStale, true)
+    assert.deepEqual(Helper.listRecovery(malClient, 'list_updated_at').state(), { failures: 0, running: false, waitMs: 0 })
+  } finally {
+    Object.assign(Helper, { isMalAuth: auth[0], isAuthorized: auth[1], isAniAuth: auth[2] })
+    const limits = malClient.mutationQueue.RATE_LIMITS
+    malClient.mutationQueue.RATE_LIMITS = { MyAnimeList: { perMinute: 100, delayMs: 0 } }
+    await malClient.mutationQueue.flush(null, async () => {}, async () => true) // nothing waits for the tests after this one
+    malClient.mutationQueue.RATE_LIMITS = limits
+    await malClient.limiter.incrementReservoir(20) // what was asked here: the limiter is not refilled once the tests below change its settings
+    status.value = 'online'
+    settings.value = { ...settings.value, offlineSync: wasOn }
+    malClient.userID = account
+    malClient.userLists.value = undefined
+    globalThis.fetch = site
+  }
+})
+
+// A stand-in list site: one entry per show, and what happens to each save in turn ('takes' when nothing is said).
+//   'busy': an error answer, nothing saved; 'lost': nothing saved and no answer; 'late': saved, but its answer never comes
+const savesOf = async (kind, run) => {
+  const account = new Map()
+  const saves = []
+  const plan = []
+  let clock = 0
+  const tick = () => (clock = Math.max(clock + 1, Math.floor(Date.now() / 1_000))) // as the sites: the time of the change
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  const take = (id, change) => { account.set(id, { id: id * 10, score: 0, scoreRaw: 0, repeat: 0, ...account.get(id), ...change, updatedAt: tick() }) }
+  const answer = (id, change) => {
+    saves.push([id, change])
+    const how = plan.shift() || 'takes'
+    if (typeof how === 'function') how()
+    if (how === 'busy') return json({ error: 'busy', message: '' }, 500)
+    if (how !== 'lost') take(id, change)
+    if (how !== 'takes') throw new DOMException('The operation timed out.', 'TimeoutError')
+    return account.get(id)
+  }
+  const held = globalThis.fetch
+  globalThis.fetch = globalThis.window.fetch = async (url, init = {}) => {
+    if (kind === 'AniList') {
+      const { query, variables } = JSON.parse(init.body)
+      if (query.includes('SaveMediaListEntry')) {
+        const { id, status, episode, score } = variables
+        const said = answer(id, { ...(status ? { status } : {}), ...(episode != null ? { progress: episode } : {}), ...(score != null ? { scoreRaw: score } : {}) })
+        return said instanceof Response ? said : json({ data: { SaveMediaListEntry: said } })
+      }
+      if (query.includes('mediaList(')) return json({ data: { Page: { mediaList: [account.get(variables.id)].filter(Boolean) } } })
+      return json({ data: { Page: { pageInfo: { hasNextPage: false }, media: [variables.id].flat().map((id) => ({ id })) } } })
+    }
+    const id = Number(/anime\/(\d+)/.exec(String(url))?.[1])
+    const shown = () => { const { updatedAt, progress, ...entry } = account.get(id); return { ...entry, num_episodes_watched: progress || 0, updated_at: new Date(updatedAt * 1000).toISOString() } }
+    if (init.method === 'PUT') {
+      const body = Object.fromEntries(init.body)
+      const said = answer(id, { ...(body.status ? { status: body.status } : {}), ...(body.num_watched_episodes ? { progress: Number(body.num_watched_episodes) } : {}), ...(body.score ? { score: Number(body.score) } : {}) })
+      return said instanceof Response ? said : json(shown())
+    }
+    return json({ id, ...(account.has(id) ? { my_list_status: shown() } : {}) })
+  }
+  try { await run({ account, saves, plan, take }) } finally { globalThis.fetch = globalThis.window.fetch = held }
+}
+for (const [kind, load, save] of [
+  ['AniList', async () => (await import('../common/modules/providers/anilist/anilist.js')).anilistClient, (client, id, change) => client.entry({ id, ...change })],
+  ['MyAnimeList', async () => (await import('../common/modules/providers/myanimelist/myanimelist.js')).malClient, (client, id, change) => client.entry({ id, idMal: id, ...change })]
+]) {
+  const word = (status) => kind === 'AniList' ? status : { DROPPED: 'dropped', CURRENT: 'watching', COMPLETED: 'completed' }[status]
+  const client = await load()
+  client.limiter.updateSettings({ minTime: 0 })
+  client.userID = { token: 'tok', refresh: 'ref', refresh_in: Math.floor(Date.now() / 1000) + 3600, viewer: { data: { Viewer: { id: 1 } } } }
+  const took = (res) => !!res?.data?.SaveMediaListEntry && !res.errors && res.refusedBySite !== true
+
+  await ok(`${kind}: a save that has to be sent again never goes over a newer one of the same show; another show does not wait for it`, () => savesOf(kind, async ({ account, saves, plan }) => {
+    plan.push('busy')
+    const older = save(client, 31, { status: 'DROPPED', score: 7 })
+    await waitUntil(() => saves.length === 1)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const newer = save(client, 31, { status: 'CURRENT' })
+    assert.equal(took(await save(client, 32, { status: 'COMPLETED' })), true)
+    assert.deepEqual([await older, await newer].map(took), [true, true])
+    assert.equal(account.get(31).status, word('CURRENT'), 'what the viewer chose last')
+    assert.equal(saves[1][0], 32, 'the other show was saved while this one waited')
+    assert.equal(kind === 'AniList' ? account.get(31).scoreRaw : account.get(31).score, 7, 'the rating, which the newer one did not name, is saved')
+    assert.equal(saves.filter(([id, change]) => id === 31 && change.status === word('DROPPED')).length, 1, 'the older status was not sent again')
+  }))
+
+  await ok(`${kind}: a save with no answer is looked for before it is sent again`, () => savesOf(kind, async ({ account, saves, plan, take }) => {
+    plan.push('late')
+    assert.equal(took(await save(client, 41, { status: 'CURRENT', episode: 5 })), true)
+    assert.equal(saves.length, 1, 'it had arrived: not sent a second time')
+    // It had arrived, and another device went on since.
+    plan.push(() => setTimeout(() => take(42, { status: word('CURRENT'), progress: 6 }), 100))
+    assert.equal(took(await save(client, 42, { status: 'CURRENT', episode: 5 })), false, 'the viewer is told')
+    assert.equal(account.get(42).progress, 6, 'the newer episode stands')
+    plan.push('lost')
+    assert.equal(took(await save(client, 43, { status: 'CURRENT', episode: 5 })), true)
+    assert.equal(account.get(43).progress, 5, 'it had not arrived: sent again')
+  }))
+
+  await ok(`${kind}: a change from the offline queue that comes after a newer one was taken loses what that one named`, () => savesOf(kind, async ({ account, saves }) => {
+    const before = Date.now() - 60_000
+    await save(client, 51, { status: 'CURRENT' })
+    await client.entry({ id: 51, idMal: 51, status: 'DROPPED', episode: 3 }, { queued: true, madeAt: before })
+    assert.equal(account.get(51).status, word('CURRENT'))
+    assert.equal(account.get(51).progress, 3)
+    await client.entry({ id: 51, idMal: 51, status: 'DROPPED' }, { queued: true, madeAt: before })
+    assert.equal(saves.length, 2, 'with nothing left of it, nothing is sent')
+  }))
+}
+
+await ok('the season and the year move on while the app stays open', async () => {
+  const realDate = globalThis.Date
+  const realInterval = globalThis.setInterval
+  const ticks = []
+  let now = new realDate(2026, 11, 31, 23, 59).getTime()
+  globalThis.Date = class extends realDate { constructor (...args) { super(...(args.length ? args : [now])) } static now () { return now } }
+  globalThis.setInterval = (fn) => { ticks.push(fn); return { unref () {} } }
+  try {
+    const live = await import('../common/modules/providers/anilist/anilist.js?start=new-year')
+    assert.deepEqual([live.currentSeason, live.currentYear], ['FALL', 2026])
+    now = new realDate(2027, 0, 1, 0, 1).getTime()
+    ticks[0]()
+    assert.deepEqual([live.currentSeason, live.currentYear], ['WINTER', 2027])
+  } finally {
+    globalThis.Date = realDate
+    globalThis.setInterval = realInterval
+  }
+})
+
 await ok('airTimesPage coalesces concurrent calls, caches 15 min, and does not cache failures', async () => {
   const { airTimesPage } = await import('../common/modules/seasonal/airDatesPanel.js')
   anilistRequests = []
@@ -576,6 +801,20 @@ await ok('AniSkip chapters coalesce concurrent loads, cache 404s, skip rough whe
   unsub2()
   c1.destroy()
   c2.destroy()
+})
+
+await ok('a feed card names a run of episodes only where the release holds one, never a number of the show\'s name', async () => {
+  const { episodesList } = await import('../common/modules/episodes.js')
+  const run = (episode, name) => { const r = episodesList.handleArray(episode, name); return r && [r.first, r.last] }
+  assert.equal(run(10, '[SubsPlease] Kaiju No. 8 - 10 (1080p)'), null)
+  assert.equal(run('10', '[SubsPlease] Kaiju No. 8 - 10 (1080p)'), null)
+  assert.equal(run(5, '[G] Show Season 2 - 05 [1080p]'), null)
+  assert.equal(run(5, 'Mobile Suit Gundam 00 - 05'), null)
+  assert.equal(run(1, '2-5 Jigen no Ririsa - 01'), null)
+  assert.deepEqual(run('3 ~ 4', '[G] Show - 03-04'), [3, 4])
+  assert.deepEqual(run(null, '[G] Show (01-12) [Batch]'), [1, 12])
+  assert.deepEqual(run(null, '[G] Show 01 ~ 12'), [1, 12])
+  assert.deepEqual(run(5, '[G] Show 05 - 08 [1080p]'), [5, 8])
 })
 
 await ok('episodes.js real limiter retries 502 with stale fallback (no rateLimitPromise) and sets rateLimitPromise only on 429', async () => {

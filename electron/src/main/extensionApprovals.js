@@ -1,5 +1,6 @@
 import { join } from 'node:path'
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { readJsonKept } from './atomicJson.js'
 import { APPROVAL_NAMES } from '../../../common/modules/extensions/extensionApprovalStore.js'
 export { APPROVAL_NAMES }
 
@@ -46,16 +47,18 @@ export function makeApprovalsFile (folder, fileName = 'extension-approvals.json'
   const file = join(folder, fileName)
   /** @type {{ moved: boolean } & Record<string, any>} */
   let data = null
+  /** The page was told nothing is known because the file could not be read: what it saves then is added to the file, not put in its place. */
+  let unknown = false
+  /** Saved while the file could not be read. @type {Record<string, Record<string, string>>} */
+  const waiting = {}
+  /** What is kept, or null while the file is there and cannot be read: it is never written over then (atomicJson.js). */
   const read = () => {
     if (data) return data
-    data = { moved: false }
-    try {
-      const saved = JSON.parse(readFileSync(file, 'utf8'))
-      data.moved = saved?.moved === true
-      for (const name of APPROVAL_NAMES) data[name] = cleanRecord(saved?.[name]) || {}
-    } catch (_) {
-      for (const name of APPROVAL_NAMES) data[name] = {}
-    }
+    const { data: saved, unread } = readJsonKept(file, { tries: 3 })
+    if (unread) return null
+    data = { moved: saved?.moved === true }
+    for (const name of APPROVAL_NAMES) data[name] = { ...cleanRecord(saved?.[name]), ...waiting[name] }
+    if (Object.keys(waiting).length) write()
     return data
   }
   const write = () => {
@@ -66,16 +69,24 @@ export function makeApprovalsFile (folder, fileName = 'extension-approvals.json'
   }
   return {
     file,
-    /** Everything kept, and whether the records from the page's storage were moved in already. */
+    /** Everything kept, and whether the records from the page's storage were moved in already. Null while the file cannot be read. */
     load () {
       const all = read()
+      unknown = !all
+      if (!all) return null
       return { moved: all.moved, ...Object.fromEntries(APPROVAL_NAMES.map((name) => [name, { ...all[name] }])) }
     },
     /** Keep one record. False when the name is not one of the known ones or the value is not a record. */
     save (name, value) {
       const clean = APPROVAL_NAMES.includes(name) ? cleanRecord(value) : null
       if (!clean) return false
-      read()[name] = clean
+      const all = read()
+      if (!all) {
+        unknown = true
+        waiting[name] = { ...waiting[name], ...clean }
+        return false
+      }
+      all[name] = unknown ? { ...all[name], ...clean } : clean
       write()
       return true
     },
@@ -86,7 +97,7 @@ export function makeApprovalsFile (folder, fileName = 'extension-approvals.json'
      */
     moveIn (records) {
       const all = read()
-      if (all.moved) return false
+      if (!all || all.moved) return false
       for (const name of APPROVAL_NAMES) {
         const clean = cleanRecord(records?.[name])
         if (clean && !Object.keys(all[name]).length) all[name] = clean

@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { attr } from 'svelte/internal'
 import { absorbTitleElement, absorbTitlesInTree, findTipOwner, isOverflowing, isRedundantTip, OVERFLOW_TIP, TITLE_STASH } from '../common/modules/lib/hoverTip.js'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -111,6 +112,40 @@ const justStripped = new WeakSet()
   assert.equal(child.hasAttribute('title'), false)
   assert.equal(cleared.changed, true)
   assert.equal(child.getAttribute(TITLE_STASH), null)
+}
+
+// 2a'. A component with nothing to say any more removes its `title` (Svelte's own `attr`), which is long gone: the kept text goes too
+{
+  const button = makeEl('button')
+  const gone = []
+  attr(button, 'title', 'Connect to a TV to send subtitles')
+  absorbTitleElement(button, { justStripped, onFocusStop: (el) => { el.setAttribute('tabindex', '0'); el.setAttribute('data-shiro-tip-stop', '') }, onTipGone: (el) => gone.push(el) })
+  assert.equal(button.getAttribute(TITLE_STASH), 'Connect to a TV to send subtitles', 'taking the title off keeps the text')
+  attr(button, 'title', undefined)
+  assert.equal(button.getAttribute(TITLE_STASH), null)
+  assert.equal(button.hasAttribute('tabindex'), false, 'and the remote no longer stops there for it')
+  assert.deepEqual(gone, [button], 'an open tip is told')
+  attr(button, 'title', 'Send')
+  absorbTitleElement(button, { justStripped, fromAttributeMutation: true })
+  assert.equal(button.getAttribute(TITLE_STASH), 'Send', 'a new text is taken again')
+}
+
+// 2a''. An icon's `title` was its name for a screen reader: it stays its name
+{
+  const svg = makeEl('svg')
+  const mute = makeEl('span', { title: 'Mute [M]' }, { children: [svg] })
+  absorbTitlesInTree(mute, { justStripped })
+  assert.equal(mute.getAttribute('aria-label'), 'Mute', 'without the key')
+  mute.setAttribute('title', 'Unmute [PgDn]')
+  absorbTitleElement(mute, { justStripped, fromAttributeMutation: true })
+  assert.equal(mute.getAttribute('aria-label'), 'Unmute', 'the name follows the title')
+  mute.setAttribute('title', '')
+  absorbTitleElement(mute, { justStripped, fromAttributeMutation: true })
+  assert.equal(mute.getAttribute('aria-label'), null)
+  const named = makeEl('button', { title: 'Close this [X]', 'aria-label': 'Close' })
+  const worded = makeEl('button', { title: 'More about it' }, { textContent: 'Details' })
+  for (const el of [named, worded]) absorbTitleElement(el, { justStripped })
+  assert.deepEqual([named, worded].map((el) => el.getAttribute('aria-label')), ['Close', null], 'a name of its own is kept')
 }
 
 // 2b. <iframe> moves `title` to `aria-label` without stashing into `data-shiro-tip`

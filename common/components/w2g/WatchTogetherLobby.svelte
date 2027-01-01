@@ -38,7 +38,9 @@
     MAKE_HOST,
     NOT_DOWNLOADED_LINE,
     NOT_DOWNLOADED_BUTTON,
-    FINDING_HOST
+    FINDING_HOST,
+    LOBBY_OVER,
+    NEW_LOBBY
   } from '@/modules/lobbyHostWords.js'
   import { cutText } from '@/modules/lib/cutText.js'
 
@@ -238,9 +240,11 @@
   $: peersStore = client?.peers
   $: declinedStore = client?.declinedPick
   $: transportStore = client?.transport
+  $: overStore = client?.over
   $: peers = peersStore ? $peersStore : {}
   $: declined = declinedStore ? $declinedStore : null
   $: transportMode = transportStore ? $transportStore : 'connecting'
+  $: isOver = overStore ? $overStore : false
   $: peerEntries = Object.entries(peers)
   $: peerCount = peerEntries.length
   $: transportLabel = transportMode === 'p2p'
@@ -371,6 +375,12 @@
                 <button type='button' class='ui-btn ui-btn-primary wt-cta wt-primary-btn' on:click={onOpenPlayer}>
                   <Play size='1.1em' /><span>Open player</span>
                 </button>
+              </div>
+            {/if}
+            {#if isOver}
+              <div class='wt-declined' role='status'>
+                <span>{LOBBY_OVER}</span>
+                <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm wt-tool-btn wt-sm' on:click={onCreateLobby}>{NEW_LOBBY}</button>
               </div>
             {/if}
             {#if declined}

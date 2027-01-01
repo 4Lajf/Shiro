@@ -80,6 +80,28 @@ export function getExtensionSetupSpec (extension) {
 }
 
 /**
+ * The value a setting has: the stored one while it fits the setting as the extension describes it now, else the default. An update (or an
+ * older version again) can bring a setting, or give one another type or other choices.
+ *
+ * @param {Record<string, any>} setting
+ * @param {unknown} stored
+ * @param {unknown} [fallback]
+ */
+export function extensionSettingValue (setting, stored, fallback = setting?.default ?? null) {
+  if (stored === undefined || stored === null) return fallback
+  const isChoice = (value) => (Array.isArray(setting?.options) ? setting.options : []).some((option) => option?.value === value || String(option?.value).slice(0, 100) === value)
+  if (setting?.type === 'text') return typeof stored === 'string' ? stored : fallback
+  if (setting?.type === 'toggle') return typeof stored === 'boolean' ? stored : fallback
+  if (setting?.type === 'dropdown') return isChoice(stored) ? stored : fallback
+  if (setting?.type === 'multiselect') {
+    if (!Array.isArray(stored)) return fallback
+    const left = stored.filter(isChoice)
+    return left.length || !stored.length ? left : fallback
+  }
+  return stored
+}
+
+/**
  * Determine whether Shiro should automatically open setup for an extension.
  *
  * - Never opens for extensions without a `setup` block or when disabled.

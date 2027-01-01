@@ -4,6 +4,7 @@ const FileManagerPlugin = registerPlugin('FileManager')
 export const FileManager = {
   hasAllFilesAccess: async () => (await FileManagerPlugin.hasAllFilesAccess()).granted,
   requestAllFilesAccess: () => FileManagerPlugin.requestAllFilesAccess(),
+  canWriteFolder: async (path) => (await FileManagerPlugin.canWriteFolder({ path }))?.writable === true,
   pickFolder: async () => (await FileManagerPlugin.pickFolder()).path,
   hashDownloadedUpdate: async () => {
     try {
@@ -257,6 +258,7 @@ export const MpvPlayer = {
   getProperty: async (name, format = 'node') => (await MpvPlayerPlugin.getProperty({ name, format }))?.value ?? null,
   addSubtitleContent: (opts) => MpvPlayerPlugin.addSubtitleContent(opts),
   getStats: () => MpvPlayerPlugin.getStats(),
+  runTvBenchmark: () => MpvPlayerPlugin.runTvBenchmark().catch(() => ({ ok: false })),
   screenshot: async (opts = {}) => {
     const res = await MpvPlayerPlugin.screenshot(opts)
     const bytes = base64ToBytes(res?.base64)

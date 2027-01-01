@@ -27,3 +27,26 @@ export function deletedDescription ({ label = '', files = 0, episodes = 0 } = {}
   const text = [sentence, more].filter(Boolean).join(' ')
   return text || undefined
 }
+
+/** Files left alone because Shiro only guessed what they are; '' when there are none. @param {number} files */
+export function unsureLine (files) {
+  const n = Number(files) || 0
+  if (n <= 0) return ''
+  return `${n === 1 ? '1 file stays' : `${n} files stay`}: Shiro is not sure yet which show ${n === 1 ? 'it belongs' : 'they belong'} to. Refresh the library, or pick the right show with "Wrong show…", then delete again.`
+}
+
+/**
+ * Why some files were not deleted, and what to do about it.
+ * @param {Array<{ code?: string }>} failed the files that stayed, each with why (electron/src/main/libraryFs.js `deleteFiles`)
+ * @returns {string} '' when every file went
+ */
+export function notDeletedLine (failed = []) {
+  const others = failed.filter((f) => f?.code !== 'not-connected')
+  const count = `${others.length} file${others.length === 1 ? '' : 's'} could not be deleted.`
+  return [
+    others.length && (others.some((f) => f?.code === 'not-allowed')
+      ? `${count} In Settings, select your download location and library folders again, then delete again.`
+      : `${count} A file may be open in the player or another program. Close it, then delete again.`),
+    others.length < failed.length && 'The drive these files are on is not connected. Connect it, then delete again.'
+  ].filter(Boolean).join(' ')
+}

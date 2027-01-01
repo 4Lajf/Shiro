@@ -58,6 +58,25 @@ try {
     assert.equal(releaseFeedVisible.value, true, 'back on: shown again')
   })
 
+  await ok('a notice names the show\'s own number: of a show with an episode 0 it is held against the count as one more', async () => {
+    const { register } = await import('node:module')
+    const stubs = {
+      '@/modules/providers/helper.js': 'data:text/javascript,export default class Helper { static hasList () { return true } }',
+      '@/modules/cache.js': 'data:text/javascript,export const cache = { getMedia: () => null }'
+    }
+    register('data:text/javascript,' + encodeURIComponent(`const stubs = ${JSON.stringify(stubs)}
+    export async function resolve (specifier, context, next) {
+      return stubs[specifier] && context.parentURL?.endsWith('/notification/util.js') ? { shortCircuit: true, url: stubs[specifier] } : next(specifier, context)
+    }`))
+    const { getFlags, markAsRead } = await import('../common/modules/notification/util.js')
+    const { noteEpisodeZero } = await import('../common/modules/anime/nextEpisode.js')
+    noteEpisodeZero(146065, true)
+    const isDone = (id, progress) => getFlags({ id, episode: 5, click_action: 'TORRENT' }, { mediaListEntry: { status: 'CURRENT', progress } }).completed
+    assert.deepEqual([isDone(146065, 5), isDone(146065, 6), isDone(1, 4), isDone(1, 5)], [false, true, false, true])
+    const read = (id, episode) => !!markAsRead([{ id, episode: 5 }], { id, episode })[0].read
+    assert.deepEqual([read(146065, 5), read(146065, 6), read(1, 5)], [false, true, true])
+  })
+
   console.log(`rss-feeds-selftest: ${passed} passed`)
 } catch (error) {
   console.error(error)

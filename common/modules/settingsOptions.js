@@ -49,8 +49,29 @@ export const CHINESE_ANIME_OPTIONS = Object.freeze([
   { value: 'hide', label: 'Hide all' }
 ])
 
+/** The list statuses "Spoiler control" hides spoilers for; a show on no list counts as its own. */
+export const SPOILER_STATUS_OPTIONS = Object.freeze([
+  { value: 'CURRENT', label: 'Watching' },
+  { value: 'PLANNING', label: 'Planning' },
+  { value: 'PAUSED', label: 'Paused' },
+  { value: 'DROPPED', label: 'Dropped' },
+  { value: 'REPEATING', label: 'Rewatching' },
+  { value: 'NOTONLIST', label: 'Not on your list' }
+])
+
+/**
+ * The statuses after "Spoiler control" was set to a level. Turned on with none chosen it hid nothing: then it is all of them, but for
+ * a show that is watched again.
+ * @param {string} level @param {string[]} statuses
+ * @returns {string[]}
+ */
+export function spoilerStatusFor (level, statuses) {
+  if (level === 'off') return []
+  return statuses?.length ? statuses : SPOILER_STATUS_OPTIONS.map(({ value }) => value).filter((value) => value !== 'REPEATING')
+}
+
 export const EXPOSE_OPTIONS = Object.freeze([
-  { value: 'lan', label: 'Home network (LAN)' },
+  { value: 'lan', label: 'Home network' },
   { value: 'tailscale', label: 'Tailscale' }
 ])
 
@@ -61,12 +82,13 @@ export const SERVER_MODE_OPTIONS = Object.freeze([
   { value: 'emby', label: 'Emby' },
   { value: 'plex', label: 'Plex' },
   { value: 'webdav', label: 'WebDAV (Synology / QNAP / Nextcloud)' },
-  { value: 'http-index', label: 'HTTP Directory (Nginx / Caddy / rclone)' }
+  { value: 'http-index', label: 'Web file folder' }
 ])
 
 export const STREAM_QUALITY_OPTIONS = Object.freeze([
-  { value: 'auto', label: 'Auto (Original on Wi-Fi, 720p away)' },
+  { value: 'auto', label: 'Auto (Recommended)' },
   { value: 'original', label: 'Original quality (Direct Play)' },
+  { value: 'tv-compat', label: 'TV-friendly (Smoother on TVs)' },
   { value: '720p', label: '720p (Bandwidth saver)' },
   { value: '480p', label: '480p (Low mobile data)' }
 ])

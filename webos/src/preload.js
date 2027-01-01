@@ -19,11 +19,12 @@ if (typeof window !== 'undefined' && !window.common) {
     }),
     windowReady: () => {},
     openURI: (uri) => {
+      // Keep TV viewers inside Shiro (matches Android TV preload); only allow validated http(s) links in desktop browser preview.
+      if (isRealWebOS) return
       try {
-        if (window.webOSSystem?.open) {
-          window.webOSSystem.open(String(uri || ''))
-        } else if (typeof uri === 'string' && /^https?:\/\//i.test(uri)) {
-          window.open(uri, '_blank', 'noopener,noreferrer')
+        const parsed = new URL(String(uri || '').trim())
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          window.open(parsed.href, '_blank', 'noopener,noreferrer')
         }
       } catch {}
     },

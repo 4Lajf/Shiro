@@ -27,9 +27,9 @@
 
   $: hasMedia = !!($media && (Object.keys($media).length > 0))
   $: hasWatchSession = !!($syncplayState?.connected || $syncplayState?.reconnecting || $lobbyState)
-  $: visible = !$modal[modal.TORRENT_MENU] && !$modal[modal.NOTIFICATIONS] && !$modal[modal.PROFILE] && !$modal[modal.MINIMIZE_PROMPT] && !$modal[modal.TRAILER] && !$playPage && !$media?.display
+  $: visible = page.showsPlayer(null, $playPage, $modal) && !$media?.display
   $: miniplayer = !SUPPORTS.isTV && hasMedia && (($page !== page.PLAYER && visible) || ($modal[modal.ANIME_DETAILS] && visible))
-  $: showPlayerLayer = (hasMedia || (hasWatchSession && $page === page.PLAYER)) && !($playPage && $modal[modal.ANIME_DETAILS]) && (visible || ($page === page.PLAYER)) && (!SUPPORTS.isTV || $page === page.PLAYER)
+  $: showPlayerLayer = (hasMedia || (hasWatchSession && $page === page.PLAYER)) && page.showsPlayer($page, $playPage, $modal) && (visible || ($page === page.PLAYER))
   $: tvFullCanvasPlayer = SUPPORTS.isTV && $page === page.PLAYER && !$modal[modal.ANIME_DETAILS]
 </script>
 

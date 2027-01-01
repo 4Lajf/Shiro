@@ -32,7 +32,7 @@ export function placedCountLabel (count) {
  */
 export function placedUnderLine ({ showName = '', episode = null } = {}) {
   const name = String(showName || '').trim() || 'a show that is not loaded yet'
-  return Number.isInteger(episode) && episode > 0 ? `Listed under ${name}, episode ${episode}` : `Listed under ${name}`
+  return Number.isInteger(episode) && episode >= 0 ? `Listed under ${name}, episode ${episode}` : `Listed under ${name}`
 }
 
 /**
@@ -105,5 +105,5 @@ export function sameEpisodeLine (otherNames) {
 export function listedLine ({ showName = '', episode = null, files = 1 } = {}) {
   const name = String(showName || '').trim() || 'the show you chose'
   if (Number(files) > 1) return `${files} files are now listed under ${name}.`
-  return Number.isInteger(episode) && episode > 0 ? `Listed under ${name}, episode ${episode}.` : `Listed under ${name}.`
+  return Number.isInteger(episode) && episode >= 0 ? `Listed under ${name}, episode ${episode}.` : `Listed under ${name}.`
 }

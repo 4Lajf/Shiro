@@ -20,7 +20,10 @@
 
   // The show's videos are loaded once and shared with the player on the page itself (showVideoExtras.js).
   let mediaId = null
-  let selected = 0
+  /** The video on show, by its key: the list grows while the window is open, and a place in it became another video's. */
+  let selectedKey = null
+  /** The viewer picked it. Otherwise it is the first one there was when the window opened. */
+  let isPicked = false
   let loading = true
   let lastOpenToken = null
   let revealedSpoilers = new Set()
@@ -40,26 +43,34 @@
   $: if (staticMedia?.id !== mediaId) reset(staticMedia)
   $: extras = showVideoExtras(staticMedia)
   $: sources = videoSourcesFor(staticMedia, $extras)
-  $: current = sources[Math.min(selected, Math.max(0, sources.length - 1))]
+  $: trailerState = $modal[modal.TRAILER]
+  $: keepPlaying(!!trailerState, sources)
+  $: current = sources.find((source) => source.key === selectedKey) ?? sources[0]
   $: completed = staticMedia?.mediaListEntry?.status === 'COMPLETED'
   $: currentSpoiler = Boolean(current?.spoiler && !completed)
   $: currentNsfw = Boolean(current?.nsfw)
   $: currentLocked = Boolean((currentSpoiler || currentNsfw) && !revealedSpoilers.has(current.key))
-  $: trailerState = $modal[modal.TRAILER]
   $: if (!trailerState && menuOpen) closeMenu()
   $: if (trailerState && trailerState.openedAt !== lastOpenToken) {
     lastOpenToken = trailerState.openedAt
     const wantKey = trailerState.data?.key
     if (wantKey) {
       if (trailerState.data?.revealed) revealedSpoilers = new Set([...revealedSpoilers, wantKey])
-      const idx = sources.findIndex((source) => source.key === wantKey)
-      if (idx >= 0) {
-        selected = idx
-        loading = Boolean(sources[idx]?.youtubeId)
+      const wanted = sources.find((source) => source.key === wantKey)
+      if (wanted) {
+        selectedKey = wantKey
+        isPicked = true
+        loading = Boolean(wanted.youtubeId)
       }
     }
   }
   $: groups = groupSources(sources, staticMedia)
+
+  /** @param {boolean} isOpen @param {Array<{ key: string }>} list */
+  function keepPlaying (isOpen, list) {
+    if (!isOpen && !isPicked) selectedKey = null
+    else if (isOpen && !selectedKey) selectedKey = list[0]?.key ?? null
+  }
 
   /** Format AnimeThemes episode ranges ("1-2, 4-" -> "1–2, 4–12" or "4–?"). @param {string | undefined} raw @param {any} show */
   function formatEpisodes (raw, show) {
@@ -81,17 +92,16 @@
       .join(', ')
   }
 
-  /** Group sources into Trailers, Openings (sorted), Endings (sorted), and Music Videos while keeping original source indices. */
+  /** Group sources into Trailers, Openings (sorted), Endings (sorted), and Music Videos. */
   function groupSources (list, show) {
     const trailers = []
     const ops = []
     const eds = []
     const music = []
-    list.forEach((source, index) => {
+    list.forEach((source) => {
       const epText = source.source === 'animethemes' ? formatEpisodes(source.episodes, show) : ''
       const entry = {
         source,
-        index,
         isTheme: source.source === 'animethemes',
         title: source.source === 'animethemes' ? (source.songTitle || source.tag || source.label) : (source.label || 'Video'),
         artist: source.artistText || '',
@@ -144,7 +154,7 @@
     await tick()
     positionMenu()
     menuEl?.querySelector('.vm-row.active')?.scrollIntoView({ block: 'nearest' })
-    focusKeeper.sync()
+    focusKeeper(menuOpen)
   }
 
   function closeMenu () {
@@ -152,7 +162,7 @@
     menuOpen = false
     unregBack?.()
     unregBack = null
-    if (!$phoneLayout) focusKeeper.sync()
+    if (!$phoneLayout) focusKeeper(false)
   }
 
   function toggleMenu () {
@@ -176,7 +186,8 @@
   /** @param {any} media */
   function reset (media) {
     mediaId = media?.id
-    selected = 0
+    selectedKey = null
+    isPicked = false
     loading = true
     revealedSpoilers = new Set()
     closeMenu()
@@ -193,12 +204,13 @@
     modal.close(modal.TRAILER)
   }
 
-  /** @param {number} index */
-  function choose (index) {
+  /** @param {{ key: string, youtubeId?: string }} source */
+  function choose (source) {
     closeMenu()
-    if (index === selected) return
-    selected = index
-    loading = Boolean(sources[index]?.youtubeId)
+    isPicked = true
+    if (source.key === current?.key) return
+    selectedKey = source.key
+    loading = Boolean(source.youtubeId)
   }
 </script>
 
@@ -207,7 +219,7 @@
 <SoftModal class='pointer-events-none w-full scrollbar-none align-items-center mb-30' css={`top-0 left-0 position-fixed`} bind:showModal={$modal[modal.TRAILER]} shouldRender={true} {close} id={modal.TRAILER}>
   <div class='video-modal-frame pointer-events-auto w-full wm-calc overflow-hidden'>
   <div class='video-modal-head d-flex align-items-center w-full py-5'>
-    <span class='title ml-20 font-weight-bold text-white mr-10 font-scale-18 flex-shrink-1' use:cutText>{anilistClient.title(staticMedia)}</span>
+    <span class='title ml-20 font-weight-very-bold text-white mr-10 font-scale-18 flex-shrink-1' use:cutText>{anilistClient.title(staticMedia)}</span>
     {#if sources.length > 1}
       <div class='d-flex align-items-center ml-auto mr-5 mw-0 video-select-wrap'>
         <button
@@ -297,7 +309,7 @@
           <div class='vm-group-head' class:split={gi > 0}>{group.label}</div>
         {/if}
         {#each group.items as item (item.source.key)}
-          {@const active = item.index === selected}
+          {@const active = item.source.key === current?.key}
           {@const rowSpoiler = Boolean(item.source.spoiler && !completed)}
           {@const rowNsfw = Boolean(item.source.nsfw)}
           {@const rowLocked = Boolean((rowSpoiler || rowNsfw) && !revealedSpoilers.has(item.source.key))}
@@ -307,7 +319,7 @@
             aria-selected={active}
             class='vm-row vm-row-sheet tv-focus-flat not-reactive pointer text-left'
             class:active
-            on:click={() => choose(item.index)}
+            on:click={() => choose(item.source)}
           >
             {#if item.isTheme}
               <span class='vm-tag text-nowrap'>{item.source.tag || item.source.label}</span>
@@ -348,7 +360,7 @@
           <div class='vm-group-head' class:split={gi > 0}>{group.label}</div>
         {/if}
         {#each group.items as item (item.source.key)}
-          {@const active = item.index === selected}
+          {@const active = item.source.key === current?.key}
           {@const rowSpoiler = Boolean(item.source.spoiler && !completed)}
           {@const rowNsfw = Boolean(item.source.nsfw)}
           {@const rowLocked = Boolean((rowSpoiler || rowNsfw) && !revealedSpoilers.has(item.source.key))}
@@ -358,7 +370,7 @@
             aria-selected={active}
             class='vm-row tv-focus-flat not-reactive pointer text-left'
             class:active
-            on:click={() => choose(item.index)}
+            on:click={() => choose(item.source)}
           >
             {#if item.isTheme}
               <span class='vm-tag text-nowrap'>{item.source.tag || item.source.label}</span>

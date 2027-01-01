@@ -28,7 +28,19 @@ export default class Dialog {
         if (!/[a-z0-9]{4}-[a-z0-9]{4}/i.test(type)) return refuse('unsupported storage type: ' + type)
         base = `/storage/${type}/`
       }
-      return { path: base + path.join(':') }
+      const folder = base + path.join(':')
+      // Every folder asked for on a phone is one to save in: it is only taken when a file can really be made there.
+      const access = await window.android.requestFileAccess().catch(() => null)
+      if (!access?.granted) {
+        toast.error('The folder was not changed', { description: 'Shiro may not save files there yet. Choose the folder again and allow access to your files.' })
+        return { path: '' }
+      }
+      if (!await FileManager.canWriteFolder(folder).catch(() => false)) {
+        console.debug('Folder not usable: no file can be made in ' + folder)
+        toast.error('Nothing can be saved in this folder', { description: 'Your device does not let Shiro save files there. Choose another folder, for example Download on the device itself.' })
+        return { path: '' }
+      }
+      return { path: folder }
     })
     ipcWire.handle('common:exportLog', async () => {
       try {

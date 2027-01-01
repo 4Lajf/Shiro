@@ -8,6 +8,8 @@
     createRemoteDropSession,
     closeRemoteDropSession
   } from '@/modules/remoteServer/client.js'
+  import { isShiroCompanionMode } from '@/modules/remoteServer/protocol.js'
+  import { settings } from '@/modules/settings.js'
   import {
     tvDropState,
     closeTvDropModal,
@@ -34,6 +36,7 @@
   $: mode = $tvDropState?.mode === 'all' ? 'all' : 'subtitle'
   $: episodeLabel = $tvDropState?.episodeLabel || ''
   $: hasLocalFallback = Boolean(SUPPORTS.isAndroid && typeof $tvDropState?.onPickLocalFile === 'function')
+  $: shiroPcPaired = Boolean($remoteServerEnabled && isShiroCompanionMode($settings?.remoteServer?.mode))
 
   function clearTimers () {
     if (tickTimer) { clearInterval(tickTimer); tickTimer = null }
@@ -47,16 +50,24 @@
     }
     const leftSec = Math.max(0, Math.ceil((session.expiresAt - Date.now()) / 1000))
     if (leftSec <= 0) {
-      remainingLabel = 'Expired'
+      remainingLabel = 'This link has expired. Choose New QR link.'
       return
     }
     const m = Math.floor(leftSec / 60)
     const s = leftSec % 60
-    remainingLabel = `${m}:${String(s).padStart(2, '0')}`
+    remainingLabel = `Expires in ${m}:${String(s).padStart(2, '0')}`
+  }
+
+  /** Counted up when the window is closed or asks for a new link: an answer to an earlier question is not shown. */
+  let asking = 0
+
+  function stopAsking () {
+    asking++
+    loading = false
   }
 
   async function startSession () {
-    if (loading) return
+    const asked = ++asking
     loading = true
     error = ''
     receivedBanner = ''
@@ -66,9 +77,9 @@
     clearTimers()
     if (prevToken) closeRemoteDropSession(prevToken).catch(() => {})
 
-    if (!$remoteServerEnabled) {
+    if (!shiroPcPaired) {
       loading = false
-      error = 'Pair this TV with Shiro PC in Settings > Remote Server to scan and send files from your phone.'
+      error = 'Pair this TV with Shiro PC in Settings > Client to scan and send files from your phone.'
       return
     }
 
@@ -79,7 +90,7 @@
         episodeLabel,
         supportsFontImport: Boolean(SUPPORTS.isAndroid)
       })
-      if (!isOpen) {
+      if (asked !== asking) {
         if (res?.token) closeRemoteDropSession(res.token).catch(() => {})
         return
       }
@@ -92,9 +103,9 @@
       updateCountdown()
       tickTimer = setInterval(updateCountdown, 1000)
     } catch (err) {
-      error = String(err?.message || err || 'Could not reach Shiro PC.')
+      if (asked === asking) error = String(err?.message || err || 'Could not reach Shiro PC.')
     } finally {
-      loading = false
+      if (asked === asking) loading = false
     }
   }
 
@@ -104,6 +115,7 @@
     qrSrc = ''
     error = ''
     receivedBanner = ''
+    stopAsking()
     clearTimers()
     if (tok) closeRemoteDropSession(tok).catch(() => {})
     closeTvDropModal()
@@ -131,6 +143,7 @@
     })
   } else if (!isOpen && wasOpen) {
     wasOpen = false
+    stopAsking()
     clearTimers()
     if (previousFocus && previousFocus.isConnected) {
       try { previousFocus.focus({ preventScroll: true }) } catch {}
@@ -169,6 +182,7 @@
   })
 
   onDestroy(() => {
+    stopAsking()
     clearTimers()
     if (session?.token) closeRemoteDropSession(session.token).catch(() => {})
   })
@@ -230,7 +244,7 @@
               <span class='tvdrop-url-label'>Scan QR or open on the same Wi-Fi</span>
               <code class='tvdrop-url'>{session.url}</code>
               {#if remainingLabel}
-                <span class='tvdrop-timer'>Expires in {remainingLabel}</span>
+                <span class='tvdrop-timer'>{remainingLabel}</span>
               {/if}
             </div>
           </div>
@@ -238,12 +252,12 @@
       {/if}
 
       <footer class='tvdrop-foot'>
-        {#if !$remoteServerEnabled}
+        {#if !shiroPcPaired}
           <button type='button' class='ui-btn ui-btn-primary' on:click={openRemoteSettings}>
             <Link2 size='1.5rem' /><span>Open Settings</span>
           </button>
         {:else}
-          <button type='button' class='ui-btn ui-btn-quiet' aria-disabled={loading} on:click={startSession}>
+          <button type='button' class='ui-btn ui-btn-quiet' aria-disabled={loading} on:click={() => { if (!loading) startSession() }}>
             <RefreshCw size='1.5rem' /><span>New QR link</span>
           </button>
         {/if}
@@ -252,7 +266,7 @@
             <FolderOpen size='1.5rem' /><span>Browse device files</span>
           </button>
         {/if}
-        <button type='button' class='ui-btn' class:ui-btn-primary={$remoteServerEnabled} class:ui-btn-quiet={!$remoteServerEnabled} on:click={close}>
+        <button type='button' class='ui-btn' class:ui-btn-primary={shiroPcPaired} class:ui-btn-quiet={!shiroPcPaired} on:click={close}>
           <span>Done</span>
         </button>
       </footer>

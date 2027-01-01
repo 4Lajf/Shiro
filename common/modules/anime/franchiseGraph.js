@@ -30,12 +30,12 @@ function getListStatus (node, mediaLookup = {}) {
   return cached?.mediaListEntry?.status || null
 }
 
-function normalizeNode (raw, { relationType = 'CURRENT', isCurrent = false, mediaLookup = {} } = {}) {
+function normalizeNode (raw, { relationType = 'CURRENT', isCurrent = false, mediaLookup = {}, titleOf = null } = {}) {
   const cached = mediaLookup?.[raw?.id] || mediaLookup?.[String(raw?.id)] || null
   const merged = cached ? { ...raw, ...cached, coverImage: cached.coverImage || raw.coverImage, title: cached.title || raw.title } : raw
   return {
     id: Number(merged.id),
-    title: merged.title?.userPreferred || merged.title?.romaji || merged.title?.english || `Anime #${merged.id}`,
+    title: titleOf?.(merged) || merged.title?.userPreferred || merged.title?.romaji || merged.title?.english || `Anime #${merged.id}`,
     cover: merged.coverImage?.medium || merged.coverImage?.large || '',
     format: merged.format || 'ANIME',
     year: Number(merged.seasonYear || merged.startDate?.year) || null,
@@ -50,16 +50,29 @@ function normalizeNode (raw, { relationType = 'CURRENT', isCurrent = false, medi
 }
 
 /**
+ * The shows AniList was asked about and has none to show for. An answer it did not give (the app's own stand-in, or an error) says
+ * nothing of a show, so none is missing then.
+ * @param {number[]} ids the shows asked about @param {Record<string | number, any>} held the app's show data
+ * @param {any} answer the answer of `searchAllIDS`
+ */
+export function missingShows (ids, held, answer) {
+  if (!answer?.data || answer.fromFallback || answer.errors?.length) return []
+  return ids.filter((id) => !held?.[id])
+}
+
+/**
  * Build a structured Franchise Watch-Order Graph from a root media object and any cached neighbor relations.
  *
  * Walks available prequel/sequel links in `mediaLookup` (up to 6 hops each direction) so multi-season
  * franchises display their full chronological main chain alongside branched OVAs / Movies / Side Stories.
  *
  * @param {any} rootMedia
- * @param {{ mediaLookup?: Record<string | number, any>, allowedEdges?: Array<{ relationType: string, node: any }> }} [opts]
+ * @param {{ mediaLookup?: Record<string | number, any>, allowedEdges?: Array<{ relationType: string, node: any }>, isAllowed?: (node: any) => boolean, titleOf?: ((media: any) => string) | null }} [opts]
+ *   `allowedEdges`: the root's own relations to show; `isAllowed`: whether a show further along the chain may be shown (adult setting);
+ *   `titleOf`: a show's title in the viewer's language
  * @returns {{ mainChain: Array<any>, sideBranches: Array<any>, totalCount: number, completedCount: number }}
  */
-export function buildFranchiseWatchOrder (rootMedia, { mediaLookup = {}, allowedEdges = null } = {}) {
+export function buildFranchiseWatchOrder (rootMedia, { mediaLookup = {}, allowedEdges = null, isAllowed = () => true, titleOf = null } = {}) {
   if (!rootMedia?.id) {
     return { mainChain: [], sideBranches: [], totalCount: 0, completedCount: 0 }
   }
@@ -68,7 +81,7 @@ export function buildFranchiseWatchOrder (rootMedia, { mediaLookup = {}, allowed
     if (Number(m?.id) === rootId && Array.isArray(allowedEdges)) return allowedEdges
     const raw = m?.relations?.edges
     if (!Array.isArray(raw)) return []
-    return raw.filter((e) => e?.node?.id && (!e.node.type || e.node.type === 'ANIME') && e.node.format !== 'MUSIC' && e.relationType !== 'CHARACTER')
+    return raw.filter((e) => e?.node?.id && (!e.node.type || e.node.type === 'ANIME') && e.node.format !== 'MUSIC' && e.relationType !== 'CHARACTER' && isAllowed(e.node))
   }
 
   const visitedMain = new Set([rootId])
@@ -85,7 +98,7 @@ export function buildFranchiseWatchOrder (rootMedia, { mediaLookup = {}, allowed
     const chosen = preEdges[0]
     const id = Number(chosen.node.id)
     visitedMain.add(id)
-    prequels.unshift(normalizeNode(chosen.node, { relationType: 'PREQUEL', mediaLookup }))
+    prequels.unshift(normalizeNode(chosen.node, { relationType: 'PREQUEL', mediaLookup, titleOf }))
     cursor = mediaLookup?.[id] || mediaLookup?.[String(id)] || chosen.node
   }
 
@@ -99,11 +112,11 @@ export function buildFranchiseWatchOrder (rootMedia, { mediaLookup = {}, allowed
     const chosen = seqEdges[0]
     const id = Number(chosen.node.id)
     visitedMain.add(id)
-    sequels.push(normalizeNode(chosen.node, { relationType: 'SEQUEL', mediaLookup }))
+    sequels.push(normalizeNode(chosen.node, { relationType: 'SEQUEL', mediaLookup, titleOf }))
     cursor = mediaLookup?.[id] || mediaLookup?.[String(id)] || chosen.node
   }
 
-  const currentNode = normalizeNode(rootMedia, { relationType: 'CURRENT', isCurrent: true, mediaLookup })
+  const currentNode = normalizeNode(rootMedia, { relationType: 'CURRENT', isCurrent: true, mediaLookup, titleOf })
   const mainChain = [...prequels, currentNode, ...sequels].map((node, idx) => ({
     ...node,
     orderIndex: idx + 1
@@ -117,7 +130,7 @@ export function buildFranchiseWatchOrder (rootMedia, { mediaLookup = {}, allowed
     if (!id || seenSide.has(id)) continue
     if (!SIDE_TYPES.has(e.relationType) && !CORE_PREQUEL_TYPES.has(e.relationType) && !CORE_SEQUEL_TYPES.has(e.relationType)) continue
     seenSide.add(id)
-    sideRaw.push({ edge: e, node: normalizeNode(e.node, { relationType: e.relationType, mediaLookup }) })
+    sideRaw.push({ edge: e, node: normalizeNode(e.node, { relationType: e.relationType, mediaLookup, titleOf }) })
   }
   sideRaw.sort((a, b) => sortChrono(a.node.media, b.node.media))
   const sideBranches = sideRaw.map((x) => x.node)

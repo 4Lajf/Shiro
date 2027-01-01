@@ -33,8 +33,15 @@ export function hideSignIn (text, put) {
 
 // What the PC host gives out: the page to send files to the TV and the index address of a paired device.
 const HOST_KEY = /((?:\/|%(?:25)*2F)remote(?:\\{0,16}\/|%(?:25)*2F)v1(?:\\{0,16}\/|%(?:25)*2F)(?:drop|index)(?:\\{0,16}\/|%(?:25)*2F))[A-Za-z0-9_-]{16,}/gi
-// Download Relay Server bearer paths: invite pass (/f/<token>, /api/f/<token>), share status (/api/s/<share>), and direct download (/d/<share>).
-const RELAY_KEY = /((?:\/|%(?:25)*2F)(?:api(?:\\{0,16}\/|%(?:25)*2F)[fs]|[fd])(?:\\{0,16}\/|%(?:25)*2F))[A-Za-z0-9_-]{6,64}(?=$|[/?#&\s"'<>\\]|%(?:25)*(?:2F|3F|23|26))/gi
+// Download Relay Server bearer tokens carry digits alongside letters or mixed case (never plain lowercase slugs or pure numbers).
+const isRelayToken = (token) => (/[A-Za-z]/.test(token) && /\d/.test(token)) || (/[a-z]/.test(token) && /[A-Z]/.test(token))
+// Download Relay Server API bearer paths (/api/f/<token>, /api/s/<shareToken>), plain or encoded.
+const RELAY_API_KEY = /((?:\/|%(?:25)*2F)api(?:\\{0,16}\/|%(?:25)*2F)[fs](?:\\{0,16}\/|%(?:25)*2F))([A-Za-z0-9_-]{6,64})(?=$|[/?#&\s"'<>\\]|%(?:25)*(?:2F|3F|23|26))/gi
+// Download Relay Server public invite/download URLs ONLY inside full http(s) links:
+// - /f/<token> as the final path segment (never /f/extensions/index.json or /f/anime-releases/rss.xml)
+// - /d/<shareToken> at end or followed only by numeric file index /<digits> (never /mnt/d/Downloads or /d/123456)
+const RELAY_LINK_F_KEY = /((?:\/|%(?:25)*2F)f(?:\\{0,16}\/|%(?:25)*2F))([A-Za-z0-9_-]{6,64})(?=(?:\\{0,16}\/|%(?:25)*2F)?(?:$|[?#&\s"'<>\\]|%(?:25)*(?:3F|23|26)))/gi
+const RELAY_LINK_D_KEY = /((?:\/|%(?:25)*2F)d(?:\\{0,16}\/|%(?:25)*2F))([A-Za-z0-9_-]{6,64})(?=(?:(?:\\{0,16}\/|%(?:25)*2F)\d{1,5})?(?:$|[?#&\s"'<>\\]|%(?:25)*(?:3F|23|26)))/gi
 
 /**
  * A key in the query of an address, whatever the site calls it (`apikey`, `authkey`, `torrent_pass`, `rsskey`, `access_token`),
@@ -98,7 +105,8 @@ function outsideQuery (url, change) {
  */
 export function hideUrlPathKeys (text, put = '(hidden)') {
   const hideKey = (all, before, segment) => (looksLikeKey(segment) ? before + put : all)
-  return text.replace(HOST_KEY, `$1${put}`).replace(RELAY_KEY, `$1${put}`).replace(LINK, (url) => /^https?:\/\/s\d\.anilist\.co\//i.test(url) ? url : outsideQuery(url, (part) => part.replace(IN_SEGMENT, hideKey)).replace(PASSKEY, `$1${put}`).replace(ANNOUNCE_KEY, `$1${put}`).replace(SEGMENT, hideKey))
+  const hideRelay = (all, before, token) => (isRelayToken(token) ? before + put : all)
+  return text.replace(HOST_KEY, `$1${put}`).replace(RELAY_API_KEY, hideRelay).replace(LINK, (url) => /^https?:\/\/s\d\.anilist\.co\//i.test(url) ? url : outsideQuery(url, (part) => part.replace(RELAY_LINK_F_KEY, hideRelay).replace(RELAY_LINK_D_KEY, hideRelay).replace(IN_SEGMENT, hideKey)).replace(PASSKEY, `$1${put}`).replace(ANNOUNCE_KEY, `$1${put}`).replace(SEGMENT, hideKey))
 }
 
 /** The part of a field's name that says it holds a password or key: one list for the settings and the log. For use inside a RegExp. */

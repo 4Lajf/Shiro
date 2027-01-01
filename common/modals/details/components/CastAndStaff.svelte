@@ -6,14 +6,17 @@
   import { click } from '@/modules/lib/click.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { COMMON } from '@/modules/bridge.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { resizeObserver } from '@/modules/util.js'
   import { cutText } from '@/modules/lib/cutText.js'
 
   /** The show's characters with their Japanese voices, and its staff, as AniList lists them: two-part cards (the character on the
    * left, the voice on the right), the first two rows at first and the rest behind "Show all". Clicking opens the person's
-   * AniList page in the browser; right-click copies the link. */
+   * AniList page in the browser; right-click copies the link. A TV opens no outside pages, so there the cards are no buttons. */
   export let extra = null
   export let mediaId = null
+  /** Asks for the characters and staff again. @type {(() => void) | null} */
+  export let onRetry = null
 
   const ROWS = 2
   const LINK_TITLE = 'Open on AniList (right-click copies the link)'
@@ -38,6 +41,7 @@
   let tab = 'characters'
   let all = false
   let loading = false
+  let failed = false
   let loadedFor = null
   $: load(extra, mediaId)
   async function load (promise, id) {
@@ -49,12 +53,14 @@
     }
     loadedFor = id
     loading = Boolean(promise)
+    failed = false
     let data = null
     try { data = (await promise)?.data?.extra } catch { data = null }
     if (loadedFor !== id) return
     characters = (data?.characters?.edges || []).filter((edge) => edge?.node?.name?.full)
     staff = (data?.staff?.edges || []).filter((edge) => edge?.node?.name?.full)
     if (!characters.length && staff.length) tab = 'staff'
+    failed = Boolean(promise) && !data
     loading = false
   }
 
@@ -79,6 +85,10 @@
       const u = new URL(String(person.siteUrl).trim())
       if (u.protocol === 'http:' || u.protocol === 'https:') COMMON.openURI(u.href)
     } catch {}
+  }
+  /** @param {HTMLElement} node @param {() => void} onPress */
+  function pressable (node, onPress) {
+    if (!SUPPORTS.isTV) click(node, onPress)
   }
   /** @param {string} name */
   function pick (name) {
@@ -107,22 +117,24 @@
       <div class='people' use:countColumns>
         {#each shown as edge, i (`${tab}-${edge.node.id}-${i}`)}
           {@const voice = tab === 'characters' ? edge.voiceActors?.[0] : null}
-          <div class='person-card d-flex bg-dark-light'>
-            <button data-focus-tier='row' type='button' class='half d-flex align-items-center text-left pointer' title={LINK_TITLE} use:click={() => open(edge.node)} on:contextmenu|preventDefault={() => copy(edge.node)}>
+          <!-- With the whole list open each card is a stop for a TV's arrows, so the page scrolls along it (as Air dates does). -->
+          <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
+          <div class='person-card d-flex bg-dark-light' tabindex={SUPPORTS.isTV && all ? 0 : undefined}>
+            <svelte:element this={SUPPORTS.isTV ? 'div' : 'button'} data-focus-tier={SUPPORTS.isTV ? undefined : 'row'} type={SUPPORTS.isTV ? undefined : 'button'} class='half d-flex align-items-center text-left' class:pointer={!SUPPORTS.isTV} title={SUPPORTS.isTV ? undefined : LINK_TITLE} use:pressable={() => open(edge.node)} on:contextmenu|preventDefault={() => copy(edge.node)}>
               <span class='face flex-shrink-0'><SmartImage class='w-full h-full cover-img' images={portrait(edge.node)} /></span>
               <span class='text'>
                 <span class='who' use:cutText>{edge.node.name.full}</span>
                 <span class='role' title={tab === 'staff' ? edge.role : undefined} data-tip-overflow use:cutText>{tab === 'characters' ? words(edge.role) : edge.role}</span>
               </span>
-            </button>
+            </svelte:element>
             {#if voice}
-              <button data-focus-tier='row' type='button' class='half voice d-flex align-items-center text-right pointer' title={LINK_TITLE} use:click={() => open(voice)} on:contextmenu|preventDefault={() => copy(voice)}>
+              <svelte:element this={SUPPORTS.isTV ? 'div' : 'button'} data-focus-tier={SUPPORTS.isTV ? undefined : 'row'} type={SUPPORTS.isTV ? undefined : 'button'} class='half voice d-flex align-items-center text-right' class:pointer={!SUPPORTS.isTV} title={SUPPORTS.isTV ? undefined : LINK_TITLE} use:pressable={() => open(voice)} on:contextmenu|preventDefault={() => copy(voice)}>
                 <span class='text'>
                   <span class='who' use:cutText>{voice.name?.full}</span>
                   <span class='role' use:cutText>{voice.languageV2 || 'Japanese'}</span>
                 </span>
                 <span class='face flex-shrink-0'><SmartImage class='w-full h-full cover-img' images={portrait(voice)} /></span>
-              </button>
+              </svelte:element>
             {/if}
           </div>
         {/each}
@@ -136,7 +148,8 @@
     {:else}
       <SectionEmpty
         icon={Users}
-        title='No characters or staff'
+        title={failed ? 'Characters and staff could not be loaded' : 'No characters or staff'}
+        onRetry={failed ? onRetry : null}
       />
     {/if}
   </div>
@@ -227,7 +240,7 @@
     color: var(--tv-ink-focus) !important;
     box-shadow: none !important;
   }
-  :global(:root.tv) .half:focus,
+  :global(:root.tv) .person-card:focus,
   :global(:root.gamepad-nav) .half:focus {
     outline: none !important;
     background: var(--tv-fill-row) !important;

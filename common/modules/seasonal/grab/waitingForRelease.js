@@ -8,14 +8,17 @@ import { writable } from 'simple-store-svelte'
 import { cache, caches } from '@/modules/cache.js'
 import Helper from '@/modules/providers/helper.js'
 import { status as networkStatus } from '@/modules/networking.js'
+import { SEASONAL } from '@/modules/bridgeShiro.js'
 import { getSeasonalSettings } from '../settings.js'
 import { getSeasonalListEntries } from '../listTargets.js'
 import { latestAiredEpisode, airingWindowState } from './airing.js'
 import { releaseIndexClient } from './releaseIndexClient.js'
-import { notifyCanDownload } from './notify.js'
+import { knowNumbers } from './ownNumbers.js'
+import { notifyCanDownload, downloadNotesOn } from './notify.js'
+import { nzbRowBlocked } from './usenetReady.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { settings as appSettings } from '@/modules/settings.js'
-import { normalizeWaiting, waitedFor, actOnChange, catchUpEpisodes, waitingRows, withOpened, withoutShow, withAnswer, waitPromise, pruned, isTakenRow, isArrivedRow, waitingKey, withoutRemovals, afterCatchUpRead } from './waitingEpisodes.js'
+import { normalizeWaiting, waitedFor, actOnChange, catchUpPastDeclined, waitingRows, withOpened, withoutShow, withAnswer, waitPromise, pruned, isTakenRow, isArrivedRow, waitingKey, withoutRemovals, afterCatchUpRead, FOLLOWED_STATUSES } from './waitingEpisodes.js'
 import { askedFrom, askedShows } from './whenAvailableCore.js'
 import { isBacklogPaused, minAutoEpisode, checkAndPauseBacklog } from './backlogGuard.js'
 import Debug from 'debug'
@@ -58,6 +61,11 @@ export function passedOver (anilistId, episode) {
   return taken(Number(anilistId), Number(episode)) || load().dropped.includes(waitingKey(anilistId, episode))
 }
 
+/** Whether the viewer deleted the episode's download (the main process's record). @param {{ anilistId: number, episode: number }} ep */
+async function declined (ep) {
+  try { return (await SEASONAL.ledgerFlags?.(ep))?.declined === true } catch { return false }
+}
+
 /** Whether the episode's download is there (not merely queued or running). @param {number} anilistId @param {number} episode */
 function arrived (anilistId, episode) {
   const rows = deps?.grabQueue?.value || []
@@ -84,14 +92,19 @@ async function deliversNow (ep) {
   }
 }
 
-/** The whole list, every status; empty when signed out or when it cannot be read now. */
+/** The whole list, every status; empty when signed out, null when it cannot be read now. */
 async function listEntries () {
-  if (!Helper.hasList()) return []
   try {
-    return await getSeasonalListEntries({ statuses: ALL_STATUSES })
+    const entries = Helper.hasList() ? await getSeasonalListEntries({ statuses: ALL_STATUSES }) : []
+    // Of the shows something is done for, also those on no list: the whole list can be thousands of lookups.
+    const waited = new Set([...load().episodes.map((e) => e.anilistId), ...askedShows(getSeasonalSettings().perShow, () => null).map((show) => show.anilistId)])
+    const listed = entries.filter((e) => FOLLOWED_STATUSES.has(e.status) || waited.has(Number(e.media?.id))).map((e) => e.media)
+    for (const media of listed) waited.delete(Number(media?.id))
+    await knowNumbers([...listed, ...[...waited].map((id) => cache.getMedia(id) || { id })])
+    return entries
   } catch (e) {
     debug('list unavailable', e)
-    return []
+    return null
   }
 }
 
@@ -107,7 +120,7 @@ export const automaticDownloads = () => { const s = getSeasonalSettings(); retur
  * @returns {Promise<'arrives' | 'note' | null>}
  */
 export async function waitPromiseFor (anilistId) {
-  const entry = (await listEntries()).find((e) => Number(e?.media?.id) === Number(anilistId))
+  const entry = (await listEntries() || []).find((e) => Number(e?.media?.id) === Number(anilistId))
   return waitPromise({ notes: getSeasonalSettings().grabNotify !== false, status: entry?.status || entry?.media?.mediaListEntry?.status || null, autoGrab: automaticDownloads(), adultRefused: adultRefused(anilistId, entry?.media), asked: asked(anilistId) != null })
 }
 
@@ -124,10 +137,12 @@ export function adultRefused (anilistId, media) {
 
 /** Work out the drawer's rows again (and forget what is done). */
 export async function refreshWaitingShows () {
-  const entries = await listEntries()
-  const ctx = { entries, latestAired: latestAiredEpisode, taken, asked, airing }
-  const stored = pruned(load(), { ...ctx, arrived })
-  save(stored)
+  const list = await listEntries()
+  // A list that could not be read says nothing of what is done: nothing is forgotten, and the rows shown stay.
+  if (!list && waitingShows.value.length) return
+  const ctx = { entries: list || [], latestAired: latestAiredEpisode, taken, asked, airing }
+  const stored = list ? pruned(load(), { ...ctx, arrived }) : load()
+  if (list) save(stored)
   // A show the adult-content setting refuses is not listed (it stays stored: switching the setting back on lists it again).
   waitingShows.value = waitingRows({ stored, ...ctx }).filter((row) => !adultRefused(row.anilistId, row.media))
 }
@@ -142,6 +157,18 @@ export function rememberEmptyWindow (ep) {
   if (after === before) return
   save(after)
   debug('waiting for', waitingKey(ep.anilistId, ep.episode))
+  refreshWaitingShows().catch(() => {})
+}
+
+/**
+ * The viewer asks for a show again ("Download when available"): the episodes removed from what is waited for count again.
+ * @param {number} anilistId
+ */
+export function forgetRemovals (anilistId) {
+  const before = load()
+  const after = withoutRemovals(before, anilistId)
+  if (after === before) return
+  save(after)
   refreshWaitingShows().catch(() => {})
 }
 
@@ -161,7 +188,7 @@ export function removeWaitingShow (anilistId, episodes) {
  */
 export async function onWaitedChange (ep) {
   if (!deps) return 'ignored'
-  const entries = await listEntries()
+  const entries = await listEntries() || []
   const stored = load()
   const entryOf = entries.find((e) => Number(e?.media?.id) === Number(ep.anilistId))
   // Nothing is done for a show the adult-content setting refuses: no check, no note.
@@ -216,6 +243,32 @@ async function extensionListAvailable () {
 }
 
 /**
+ * `deliversNow` with an extension as the source: one search, listed as the release window lists it. True when it holds a release the
+ * viewer can download; one nobody shares, in another language, or that may be another episode does not count. Null: no answer.
+ * @param {{ anilistId: number, episode: number }} ep @param {any} [media] the list entry's show
+ */
+async function extensionDeliversNow (ep, media) {
+  const [{ getExtensionListResults }, { rankExtensionList }] = await Promise.all([
+    import('@/modules/extensions/handler.js'),
+    import('@/modules/extensions/extensionList.js')
+  ])
+  const seasonal = getSeasonalSettings()
+  const show = seasonal.perShow?.[ep.anilistId] || {}
+  const title = load().episodes.find((e) => e.anilistId === ep.anilistId && e.title)?.title || ''
+  const got = await getExtensionListResults({
+    media: media?.id ? media : (cache.getMedia(ep.anilistId) || { id: ep.anilistId, title: { userPreferred: title } }),
+    episode: ep.episode,
+    resolution: seasonal.resolution || '',
+    titleOverrides: show.titleOverrides || null,
+    episodeNumbering: show.episodeNumbering || null,
+    episodeOffset: show.episodeOffset ?? null
+  })
+  if (!got?.list) return null
+  const view = rankExtensionList(got.list, { anilistId: ep.anilistId, episode: ep.episode, seasonal, app: appSettings.value, checks: got.scrapedChecks || {} })?.view
+  return ['results', 'unmeasuredResults', 'usenetResults'].some((section) => view?.[section]?.some((row) => !nzbRowBlocked(row, seasonal.usenet)))
+}
+
+/**
  * Read each waited-for episode's own answer file once (no search) when a custom release index is connected,
  * or run paced extension-backed catch-up when a `list(query)` extension is enabled instead.
  * Runs at start, on offline -> online reconnect, on PC wake, and periodically in extension mode.
@@ -228,7 +281,8 @@ export function catchUpWaiting ({ force = false } = {}) {
     const client = releaseIndexClient()
     const useExt = !client && await extensionListAvailable()
     if (!client && !useExt) return 0
-    const entries = await listEntries()
+    const listed = await listEntries()
+    const entries = listed || []
     if (automaticDownloads()) {
       const settings = getSeasonalSettings()
       const autoStatuses = Array.isArray(settings.listStatuses) && settings.listStatuses.length ? settings.listStatuses : ['CURRENT', 'REPEATING']
@@ -241,14 +295,15 @@ export function catchUpWaiting ({ force = false } = {}) {
           await notifyBacklogPaused(info)
         }
       })
-      if (backlog.paused) {
+      // With an extension nothing else looks for an episode that was promised a note: below, only what downloads by itself is held.
+      if (backlog.paused && !useExt) {
         debug('catch-up paused: heavy backlog', backlog)
         return 0
       }
     }
     let stored = load()
     const now = Date.now()
-    const episodes = catchUpEpisodes({ stored, entries, latestAired: latestAiredEpisode, taken, now, asked, airing, minEpisode: minAutoEpisode, askedShows: askedShows(getSeasonalSettings().perShow, (id) => cache.getMedia(id)) })
+    const episodes = await catchUpPastDeclined({ stored, entries, latestAired: latestAiredEpisode, taken, now, asked, airing, minEpisode: minAutoEpisode, askedShows: askedShows(getSeasonalSettings().perShow, (id) => cache.getMedia(id)) }, declined)
     let acted = 0
 
     if (useExt) {
@@ -258,7 +313,9 @@ export function catchUpWaiting ({ force = false } = {}) {
       const autoOn = automaticDownloads()
       const autoPaused = isBacklogPaused()
       let checkedCount = 0
-      for (const ep of episodes) {
+      // The one looked for longest ago first: with more of them than one round takes, each still gets its turn.
+      const readAt = (ep) => Number(stored.readAt?.[waitingKey(ep.anilistId, ep.episode)]) || 0
+      for (const ep of [...episodes].sort((a, b) => readAt(a) - readAt(b))) {
         if (checkedCount >= EXT_CATCHUP_MAX_PER_ROUND) break
         const key = waitingKey(ep.anilistId, ep.episode)
         const lastRead = Number(stored.readAt?.[key]) || 0
@@ -269,6 +326,11 @@ export function catchUpWaiting ({ force = false } = {}) {
         const waited = waitedFor(ep, { stored, entries, latestAired: latestAiredEpisode, taken, asked, airing, minEpisode: minAutoEpisode })
         if (!waited) continue
         if (waited === 'list' && !byHand && (!autoOn || autoPaused)) continue
+        // What the release window promised (`waitPromise`): a download by itself, or one Inbox line.
+        const arrives = waitPromise({ status: entryOf?.status || entryOf?.media?.mediaListEntry?.status || null, autoGrab: autoOn, asked: byHand }) === 'arrives'
+        if (arrives && !byHand && autoPaused) continue
+        // No search when its line was sent already or could not be sent now, nor while the list, which says what was promised, is unread.
+        if (!arrives && (!listed || stored.notified.includes(key) || !downloadNotesOn())) continue
         stored = load()
         save({ ...stored, readAt: { ...stored.readAt, [key]: now } })
         checkedCount++
@@ -276,6 +338,17 @@ export function catchUpWaiting ({ force = false } = {}) {
           if (waited === 'list' && !byHand && deps?.report) {
             const res = await deps.report(ep)
             if (res !== 'ignored') acted++
+          } else if (!arrives) {
+            const res = await actOnChange(ep, {
+              waited,
+              autoGrab: false,
+              notified: false,
+              check: () => {},
+              delivers: (e) => extensionDeliversNow(e, entryOf?.media),
+              notify: (e) => notifyCanDownload(e),
+              markNotified: () => { const s = load(); save({ ...s, notified: [...s.notified, key] }) }
+            })
+            if (res === 'notified') acted++
           } else {
             await deps.check({ ...ep, asked: byHand, media: byHand ? cache.getMedia(ep.anilistId) : null })
             acted++

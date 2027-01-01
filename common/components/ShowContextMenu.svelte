@@ -30,8 +30,9 @@
   import { effectivePreferredGroup, clearGroup, clearedGroupNotice, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
-  import { remoteServerCanDownload, remoteServerLabel, sendDownloadToRemote, tryPlayRemoteEpisode } from '@/modules/remoteServer/client.js'
+  import { remoteServerCanDownload, remoteServerLabel, remoteServerState, sendDownloadToRemote, tryPlayRemoteEpisode } from '@/modules/remoteServer/client.js'
   import { chooseDownloadTarget } from '@/modules/remoteServer/downloadTarget.js'
+  import { sendEpisodesToPc, sentToPcLine } from '@/modules/library/sendToPc.js'
   import { getOfflineEpisode, offlineEpisodes } from '@/modules/remoteServer/offlineCache.js'
   import { status as networkStatus } from '@/modules/networking.js'
   import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
@@ -40,6 +41,8 @@
   import { tvCastBrowseMode, onlineTvDevices } from '@/modules/remoteServer/tvCast.js'
   import { availableEpisodes, filesByMedia, torrentInfoForAllMedia, resolveNextPlayEpisode } from '@/modules/library/index.js'
   import { notesVersion, liveNoteOf, parseAnimeNote, getKnownNoteLabels, openNoteEditor, saveAnimeNote } from '@/modules/animeNotes.js'
+  import { cardEpisode, episodeZeroVersion, fileEpisode, firstEpisode, learnEpisodeZero } from '@/modules/anime/nextEpisode.js'
+  import { episodeNumber } from '@/modules/anime/joinedFile.js'
   import { hasWatchPlan, openWatchPlanEditor } from '@/modules/seasonal/watchCalendarStore.js'
   import { cutText } from '@/modules/lib/cutText.js'
 
@@ -118,6 +121,7 @@
     : (signedIn ? watchedCount : 0)
   $: menuProgress = (() => {
     if (!menuActive || !airedCount || !media?.id) return null
+    void $episodeZeroVersion // which files count as watched goes by how the show is numbered
     try {
       let effectiveDiskMap = $localDiskMap
       if (!SUPPORTS.isTV) {
@@ -133,12 +137,25 @@
         if ($offlineEpisodes && typeof $offlineEpisodes === 'object') {
           for (const item of Object.values($offlineEpisodes)) {
             if (Number(item?.anilistId) !== Number(media.id)) continue
-            const ep = Number(item?.episode)
-            if (!Number.isFinite(ep) || ep <= 0) continue
-            const k = `${media.id}:${ep}`
-            if (!effectiveDiskMap?.[k] && !extra[k]) {
-              extra[k] = true
-              hasExtra = true
+            const first = Number(item?.span?.first)
+            const last = Number(item?.span?.last)
+            if (Number.isFinite(first) && Number.isFinite(last) && last >= first && last - first <= 500) {
+              for (let n = first; n <= last; n++) {
+                if (n < 0) continue
+                const k = `${media.id}:${n}`
+                if (!effectiveDiskMap?.[k] && !extra[k]) {
+                  extra[k] = true
+                  hasExtra = true
+                }
+              }
+            } else {
+              const ep = episodeNumber(item?.episode)
+              if (ep == null) continue
+              const k = `${media.id}:${ep}`
+              if (!effectiveDiskMap?.[k] && !extra[k]) {
+                extra[k] = true
+                hasExtra = true
+              }
             }
           }
         }
@@ -147,7 +164,7 @@
       const downloaded = SUPPORTS.isTV ? 0 : countOnDiskEpisodes(media.id, effectiveDiskMap)
       const disk = SUPPORTS.isTV ? { behind: Math.max(0, airedCount - actualWatched), ready: 0, missing: 0 } : countBehindDisk({ media, progress: actualWatched, latestAired: airedCount }, effectiveDiskMap)
       const events = SUPPORTS.isTV || !Array.isArray($grabQueue) ? [] : $grabQueue.filter((ev) => ev?.anilistId === media.id)
-      const waiting = SUPPORTS.isTV ? 0 : Math.min(disk.missing, waitingBehind(events, { progress: actualWatched, aired: airedCount, now: Date.now(), onDisk: (ep) => !!effectiveDiskMap?.[`${media.id}:${ep}`] }))
+      const waiting = SUPPORTS.isTV ? 0 : Math.min(disk.missing, waitingBehind(events, { progress: fileEpisode(actualWatched, media.id), aired: fileEpisode(airedCount, media.id), now: Date.now(), onDisk: (ep) => !!effectiveDiskMap?.[`${media.id}:${ep}`] }))
       const missing = SUPPORTS.isTV ? 0 : Math.max(0, disk.missing - waiting)
       const wRatio = Math.min(1, Math.max(0, actualWatched / airedCount))
       const rRatio = SUPPORTS.isTV ? 0 : Math.min(1 - wRatio, Math.max(0, disk.ready / airedCount))
@@ -162,7 +179,14 @@
     ? Math.max(0, airedCount - actualWatched)
     : (signedIn ? behindCount : Math.max(0, airedCount - (menuProgress?.downloaded || 0)))
   /** The episode the menu acts on: the card's own episode, else the next unwatched aired one. */
-  $: grabTargetEp = card?.targetEpisode ?? (behindCount > 0 ? (Number(card?.nextEpisode) || watchedCount + 1) : null)
+  $: grabTargetEp = card?.targetEpisode ?? (behindCount > 0 ? ($episodeZeroVersion, cardEpisode(card) ?? fileEpisode(watchedCount, media?.id) + 1) : null)
+  /** The newest aired episode, as the show numbers it. */
+  const newestEpisode = () => Number(card?.latestAired) >= 1 ? fileEpisode(card.latestAired, media?.id) : null
+  /** What the menu names is worked out from the list's count: how the show is numbered is found out first (anime/nextEpisode.js). */
+  async function knowNumbers () {
+    await learnEpisodeZero(media?.id ? [media] : [], { waitMs: 1500 })
+    await tick()
+  }
   // Which of the four top rows are greyed, why, and the episode "Find downloads", "Play" and "Download" are about
   // (showMenuRows.js): signed out, those work offline too with no sign-in required.
   let signedIn = true
@@ -172,8 +196,14 @@
     const set = new Set()
     for (const item of Object.values(offlineEpisodes.value || {})) {
       if (Number(item?.anilistId) !== Number(mediaId)) continue
-      const ep = Number(item?.episode)
-      if (Number.isFinite(ep) && ep >= 0) set.add(ep)
+      const first = Number(item?.span?.first)
+      const last = Number(item?.span?.last)
+      if (Number.isFinite(first) && Number.isFinite(last) && last >= first && last - first <= 500) {
+        for (let n = first; n <= last; n++) if (n >= 0) set.add(n)
+      } else {
+        const ep = episodeNumber(item?.episode)
+        if (ep != null) set.add(ep)
+      }
     }
     return set.size ? set : null
   }
@@ -215,7 +245,7 @@
   $: isOffline = !!$networkStatus.match(/offline/i)
   $: rows = (() => {
     if (!menuActive) return null
-    const base = showMenuRows({ behindEpisode: grabTargetEp, latestAired: card?.latestAired, behind: effectiveBehind, signedIn })
+    const base = showMenuRows({ behindEpisode: grabTargetEp, latestAired: card?.latestAired, newestEpisode: ($episodeZeroVersion, newestEpisode()), behind: effectiveBehind, signedIn })
     const playState = resolveMenuPlayState(isOffline)
     const offlineOverrides = isOffline
       ? {
@@ -268,6 +298,7 @@
     if ($phoneLayout) {
       try { navigator.vibrate?.(18) } catch {}
     }
+    learnEpisodeZero(media?.id ? [media] : [])
     menuOpen = true
     menuRendered = true
     if (lastMenuOpen) menuLifecycle.syncOpen()
@@ -330,14 +361,14 @@
 
   /** Episode to search / grab / watch for this card. */
   function targetEpisode () {
-    if (grabTargetEp != null) return grabTargetEp
-    const latest = Number(card?.latestAired)
-    return Number.isFinite(latest) && latest >= 1 ? latest : null
+    return grabTargetEp ?? newestEpisode()
   }
 
   /** @param {{ autoplayBest?: boolean }} [opts] */
   export async function search (opts = {}) {
     const targetMedia = media
+    await knowNumbers()
+    if (media?.id !== targetMedia?.id) return
     const ep = targetEpisode()
     close()
     if (!targetMedia?.id) return
@@ -351,6 +382,8 @@
 
   export async function streamBest () {
     const targetMedia = media
+    await knowNumbers()
+    if (media?.id !== targetMedia?.id) return
     const offlineNow = !!networkStatus.value?.match(/offline/i)
     const playState = targetMedia?.id ? resolveMenuPlayState(offlineNow) : null
     close()
@@ -408,8 +441,10 @@
     try {
       const res = await fn()
       if (res?.picker) openGrabPicker(res.picker)
-      else if (res?.ok && !res?._toasted) toast.success(showName(), { description: okMsg })
-      else if (!res?.ok) toast.message(showName(), { description: reasonLabel(res?.reason || 'no_match') })
+      else if (res?.ok && !res?._toasted && !res?.cancelled) {
+        if (res.enqueued > 0) toast.success(showName(), { description: okMsg })
+        else toast.message(showName(), { description: reasonLabel(res.matched > 0 ? 'already_local' : 'no_match') })
+      } else if (!res?.ok && !res?.cancelled) toast.message(showName(), { description: reasonLabel(res?.reason || 'no_match') })
     } catch (err) {
       // The error's own text is for the log, not the viewer (plain-words sweep 2026-11-11).
       console.error('grab failed', err)
@@ -425,9 +460,10 @@
    * downloads window instead).
    */
   export async function downloadBest () {
+    await knowNumbers()
     let signedInNow = true
     try { signedInNow = !!Helper.hasList() } catch { signedInNow = true }
-    const ep = showMenuRows({ behindEpisode: grabTargetEp, latestAired: card?.latestAired, behind: behindCount, signedIn: signedInNow }).downloadEpisode
+    const ep = showMenuRows({ behindEpisode: grabTargetEp, latestAired: card?.latestAired, newestEpisode: newestEpisode(), behind: behindCount, signedIn: signedInNow }).downloadEpisode
     if (ep == null || !media?.id) return false
     close()
     const target = await chooseDownloadTarget({
@@ -477,22 +513,24 @@
     })
     if (!target || target === 'none') return
     if (target === 'remote') {
-      const cappedEnd = Math.min(endEp, startEp + 23)
-      let queued = 0
-      let failedCount = 0
-      for (let ep = startEp; ep <= cappedEnd; ep += 1) {
-        const res = await sendDownloadToRemote(buildRemoteDownloadPayload({ media, episode: ep }), { quiet: true })
-        if (res?.ok) queued += 1
-        else failedCount += 1
-      }
-      if (queued > 0) {
-        toast.success(showName(), {
-          description: failedCount > 0
-            ? `Queued ${queued} episode${queued === 1 ? '' : 's'} on ${remoteServerLabel.value || 'your PC'} (${failedCount} failed).`
-            : `Queued ${queued} episode${queued === 1 ? '' : 's'} on ${remoteServerLabel.value || 'your PC'}.`
+      if (grabbing) return
+      // The card can show another show before a long one is sent.
+      const show = media
+      const name = showName()
+      const pc = remoteServerLabel.value || 'your PC'
+      const count = endEp - startEp + 1
+      grabbing = true
+      try {
+        if (count > 1) toast.message(name, { description: `Sending ${count} episodes to ${pc}.` })
+        const sent = await sendEpisodesToPc({
+          startEp,
+          endEp,
+          send: (episode) => sendDownloadToRemote(buildRemoteDownloadPayload({ media: show, episode }), { quiet: true }),
+          connected: () => remoteServerState.value?.status === 'connected'
         })
-      } else {
-        toast.error(showName(), { description: `Could not queue episodes on ${remoteServerLabel.value || 'your PC'}.` })
+        toast[sent.queued > 0 ? 'success' : 'error'](name, { description: sentToPcLine(sent, pc) })
+      } finally {
+        grabbing = false
       }
       return
     }
@@ -558,11 +596,12 @@
     )
   }
 
-  function downloadMissing () {
+  async function downloadMissing () {
+    await knowNumbers()
     if (!airedCount || effectiveBehind < 1) return
     const progressForGrab = media?.mediaListEntry ? actualWatched : (signedIn ? watchedCount : 0)
-    const startEp = Math.max(1, progressForGrab + 1)
-    const endEp = Math.max(startEp, Number(card?.latestAired) || airedCount)
+    const startEp = fileEpisode(Math.max(0, progressForGrab), media?.id) + 1
+    const endEp = Math.max(startEp, fileEpisode(Number(card?.latestAired) || airedCount, media?.id))
     return runBulkShowDownload({
       startEp,
       endEp,
@@ -572,11 +611,12 @@
     })
   }
 
-  function downloadEntireAnime () {
+  async function downloadEntireAnime () {
+    await knowNumbers()
     if (!airedCount || !media?.id) return
     return runBulkShowDownload({
-      startEp: 1,
-      endEp: airedCount,
+      startEp: firstEpisode(media.id),
+      endEp: fileEpisode(airedCount, media.id),
       title: `Download ${showName()}`,
       alwaysConfirm: airedCount > 1,
       allowRangeSelect: true
@@ -604,7 +644,7 @@
       toast.message(showName(), { description: 'Shiro stopped auto-downloading episodes of this show.' })
     } else {
       // From the next episode not watched, else the next one to air.
-      askWhenAvailable({ anilistId: media.id, episode: grabTargetEp ?? ((Number(card?.latestAired) || 0) + 1), title: anilistClient.title(media) || null })
+      askWhenAvailable({ anilistId: media.id, episode: grabTargetEp ?? (fileEpisode(Number(card?.latestAired) || 0, media.id) + 1), title: anilistClient.title(media) || null })
       toast.message(showName(), { description: 'Shiro will automatically download episodes of this show as they become available.' })
     }
   }

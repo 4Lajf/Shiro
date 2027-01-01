@@ -31,6 +31,12 @@ import { UPDATE_KEYS } from './updateKeys.js'
 /** What the viewer reads when an update did not pass. */
 export const UPDATE_REFUSED = 'This update could not be checked and was not installed.'
 
+/** What the viewer reads when the check itself could not be made now: nothing is wrong with the update as far as is known. */
+export const UPDATE_LATER = 'The update could not be checked right now. Shiro will try again later.'
+
+/** What the viewer reads when a newer version took the place of the one he asked for. */
+export const UPDATE_NEWER = 'A newer update is being downloaded. Shiro will tell you when it is ready.'
+
 /** A note is five short lines and a signature; anything longer is not one. */
 export const NOTE_LIMIT = 4096
 const NOTE_HEAD = 'shiro-update 1'
@@ -115,16 +121,19 @@ export function noteAddress (version, file) {
   return `${RELEASES}/v${encodeURIComponent(version)}/${encodeURIComponent(file)}.sig`
 }
 
-/** Fetches a note's text; gives up on anything that is not a small file. */
+/**
+ * Fetches a note's text; gives up on anything that is not a small file. `answered` on its error: the release page did answer, and
+ * there is no note (or something that is none); without it nothing is known (no connection, a busy server).
+ */
 async function fetchNoteText (address) {
   const response = await fetch(address, { redirect: 'follow', signal: AbortSignal.timeout(30_000) })
-  if (!response.ok) throw new Error(`no note (${response.status})`)
-  if (Number(response.headers.get('content-length')) > NOTE_LIMIT) throw new Error('not a note: too long')
+  if (!response.ok) throw Object.assign(new Error(`no note (${response.status})`), { answered: response.status === 404 || response.status === 410 })
+  if (Number(response.headers.get('content-length')) > NOTE_LIMIT) throw Object.assign(new Error('not a note: too long'), { answered: true })
   let length = 0
   const parts = []
   for await (const part of response.body) {
     length += part.length
-    if (length > NOTE_LIMIT) throw new Error('not a note: too long')
+    if (length > NOTE_LIMIT) throw Object.assign(new Error('not a note: too long'), { answered: true })
     parts.push(part)
   }
   return Buffer.concat(parts).toString('utf8')
@@ -154,7 +163,8 @@ export function makeUpdateGate ({ keys = UPDATE_KEYS, fetchNote = fetchNoteText,
     active,
     /**
      * @param {{ version?: string, downloadedFile?: string }} info the update library's "downloaded" event
-     * @returns {Promise<{ ok: boolean, checked: boolean, why?: string }>}
+     * @returns {Promise<{ ok: boolean, checked: boolean, later?: boolean, why?: string }>} `later`: not ok, and not refused either:
+     *   its note could not be fetched now. The installer stays for the next check and cannot be installed before it.
      */
     async downloaded (info) {
       if (!active) return { ok: true, checked: false }
@@ -166,7 +176,10 @@ export function makeUpdateGate ({ keys = UPDATE_KEYS, fetchNote = fetchNoteText,
       try {
         text = await fetchNote(noteAddress(version, name))
       } catch (error) {
-        return refuse(file, `its note could not be read: ${error?.message || error}`)
+        if (error?.answered) return refuse(file, `it has no note: ${error.message}`)
+        passed = null
+        log('update not checked:', error?.message || error)
+        return { ok: false, checked: false, later: true, why: `its note could not be read: ${error?.message || error}` }
       }
       const note = verifyNote(text, keys)
       if (!note) return refuse(file, 'its note is not signed by a key of ours')

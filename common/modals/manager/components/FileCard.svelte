@@ -5,7 +5,9 @@
     import { SquarePen, Check, Play, Film } from 'lucide-svelte'
     import { SUPPORTS } from '@/modules/support.js'
     import { createListener, isValidNumber } from '@/modules/util.js'
-    import { setHash } from '@/modules/anime/animehash.js'
+    import { keepCorrection } from '@/modules/library/playerCorrection.js'
+    import { episodeOf, shownEpisode, typedEpisode } from './episodeBox.js'
+    import { episodeZeroVersion, fileEpisode, listEpisode } from '@/modules/anime/nextEpisode.js'
     import { anilistClient } from '@/modules/providers/anilist/anilist.js'
     import SmartImage from '@/components/visual/SmartImage.svelte'
     import { modal } from '@/modules/navigation.js'
@@ -16,6 +18,7 @@
     init(true)
 </script>
 <script>
+    import { tick } from 'svelte'
     import { cutText } from '@/modules/lib/cutText.js'
     export let file
     export let files
@@ -25,69 +28,53 @@
 
     $: repeating = $mediaCache[file?.media?.media?.id]?.mediaListEntry?.status === 'REPEATING'
     $: notWatching = ((!$mediaCache[file?.media?.media?.id]?.mediaListEntry?.progress) || ($mediaCache[file?.media?.media?.id]?.mediaListEntry?.progress === 0 && (($mediaCache[file?.media?.media?.id]?.mediaListEntry?.status !== 'CURRENT' || !repeating) && $mediaCache[file?.media?.media?.id]?.mediaListEntry?.status !== 'COMPLETED')))
-    $: behind = Helper.hasList() && file?.media?.episode && !Array.isArray(file?.media?.episode) && (file?.media?.episode - 1) >= 1 && ($mediaCache[file?.media?.media?.id]?.mediaListEntry?.status !== 'COMPLETED' && (($mediaCache[file?.media?.media?.id]?.mediaListEntry?.progress || -1) < (file?.media?.episode - 1)))
-    $: completed = !notWatching && !behind && file?.media?.episode && ($mediaCache[file?.media?.media?.id]?.mediaListEntry?.status === 'COMPLETED' || ($mediaCache[file?.media?.media?.id]?.mediaListEntry?.progress >= file?.media?.episode))
+    $: listEntry = $mediaCache[file?.media?.media?.id]?.mediaListEntry
+    $: progress = Number(listEntry?.progress) || 0
+    /** The file's episode as the list counts it, which has an episode 0 as its first. Null without one, or with several. */
+    $: counted = ($episodeZeroVersion, file?.media?.episode == null || Array.isArray(file.media.episode) ? null : listEpisode(file.media.episode, file?.media?.media?.id))
+    $: behind = Helper.hasList() && counted != null && counted > 1 && listEntry?.status !== 'COMPLETED' && progress < counted - 1
+    $: completed = !notWatching && !behind && file?.media?.episode != null && (listEntry?.status === 'COMPLETED' || (counted != null && progress >= counted))
     $: failed = file?.failed || file?.media?.failed
     $: hasCover = Boolean(file?.media?.media?.coverImage?.medium || file?.media?.media?.coverImage?.extraLarge)
-    $: showConfirm = !(file?.locked || file?.media?.locked || (!episode && file?.media?.media?.episodes > 1)) || (failed && (episode || file?.media?.media?.episodes <= 1))
+    $: showConfirm = !(file?.locked || file?.media?.locked || (!episode && episode !== 0 && file?.media?.media?.episodes > 1)) || (failed && (episode || episode === 0 || file?.media?.media?.episodes <= 1))
 
     let prompt = false
     let editTimer = null
     let updateTimer = null
-    $: episode = getEpisode()
-    function getEpisode() {
-        const currentEpisode = (file?.media?.episodeRange && `${file.media.episodeRange.first}~${file.media.episodeRange.last}`) || (file?.media?.episode && (Array.isArray(file.media.episode) ? `${file.media.episode?.[0]}~${file.media.episode?.[1]}` : (file?.media?.episode || file?.media?.episode === 0) ? `${file?.media?.episode}` : null))
-        return /^\d+$/.test(currentEpisode) ? Number(currentEpisode) : currentEpisode
+    let episode
+    let shownFor = null
+    // The list gives a row another file when it is filtered: the box goes with it, and nothing else takes away what is being typed.
+    $: if (file?.media !== shownFor) {
+        shownFor = file?.media
+        episode = shownEpisode(shownFor)
     }
-    function updateEpisode(file, event) {
-        clearTimeout(editTimer)
+    function updateEpisode(file, text) {
         clearTimeout(updateTimer)
         updateTimer = setTimeout(() => {
-            const currentEpisode = file.media?.episode
-            const currentEpisodeRange = file.media?.episodeRange
-            let value = event.target.value.trim().replace(/\s+/g, '').replace(/-+/g, '~')
-            if (value.includes('~')) {
-                const parts = value.split('~').map(Number).filter(number => isValidNumber(number))
-                if (parts[1]) file.media.episodeRange = { first: parts[0], last: parts[1] }
-                episode = getEpisode()
-            } else {
-                const number = Number(value)
-                if (file.media?.episodeRange) delete file.media.episodeRange
-                file.media.episode = isValidNumber(number) ? number : null
-                episode = getEpisode()
-            }
-            const before = currentEpisodeRange ? `${currentEpisodeRange.first}~${currentEpisodeRange.last}` : currentEpisode
-            if (before !== episode) {
+            const typed = typedEpisode(text, file.media)
+            if (typed) {
+                clearTimeout(editTimer)
+                if (typed.episodeRange) file.media.episodeRange = typed.episodeRange
+                else {
+                    delete file.media.episodeRange
+                    file.media.episode = typed.episode
+                }
                 file.locked = true
-                setHash(file.infoHash, {
-                    fileHash: file.fileHash,
-                    mediaId: file.media.media?.id,
-                    episodeRange: file.media.episodeRange,
-                    episode: file.media.episode || file.media.parseObject.episode_number,
-                    season: file.media.season || file.media.parseObject.anime_season,
-                    parseObject: file.media.parseObject,
-                    locked: true,
-                    failed: false
-                })
+                keepCorrection(file)
+                debug(`Updated ${file.media?.media?.id} with Episode ${episodeOf(file.media)} and file:`, JSON.stringify(file))
+                editTimer = setTimeout(() => window.dispatchEvent(new CustomEvent('fileEdit')), 1500)
             }
-            debug(`Updated ${file.media?.media?.id} with Episode ${file.media.episode || file.media.parseObject.episode_number} and file:`, JSON.stringify(file))
-            editTimer = setTimeout(() => window.dispatchEvent(new CustomEvent('fileEdit')), 1500)
+            episode = shownEpisode(shownFor)
         }, 200)
+    }
+    /** "Confirm match" goes once it is pressed: on a TV the focus stays in the row, on "Change show", not on nothing. */
+    function keepRemoteFocus(row) {
+        if (SUPPORTS.isTV) tick().then(() => { if (document.activeElement === document.body) row?.querySelector('.edit-btn')?.focus({ preventScroll: true }) })
     }
     function verifySeries() {
         file.locked = true
-        file.media.failed = false
-        setHash(file.infoHash, {
-            fileHash: file.fileHash,
-            mediaId: file.media.media?.id,
-            episodeRange: file.media.episodeRange,
-            episode: file.media.episode || file.media.parseObject.episode_number,
-            season: file.media.season || file.media.parseObject.anime_season,
-            parseObject: file.media.parseObject,
-            locked: true,
-            failed: false
-        })
-        debug(`Verified ${file.media?.media?.id} with Episode ${file.media.episode || file.media.parseObject.episode_number} and file:`, JSON.stringify(file))
+        keepCorrection(file)
+        debug(`Verified ${file.media?.media?.id} with Episode ${episodeOf(file.media)} and file:`, JSON.stringify(file))
         editTimer = setTimeout(() => window.dispatchEvent(new CustomEvent('fileEdit')), 1500)
     }
 </script>
@@ -111,7 +98,7 @@
             <p class='file-title overflow-hidden font-weight-bold my-0 flex-1 mw-0 {SUPPORTS.isAndroid ? `line-clamp-1` : `line-clamp-2`}' use:cutText>{#if file?.media?.media}{anilistClient.title(file?.media.media)}{:else}{file?.media?.parseObject?.anime_title || file?.name || '-'}{/if}</p>
             <div class='file-actions d-flex align-items-center flex-shrink-0'>
                 {#if showConfirm}
-                  <button type='button' class='verify-btn ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon flex-shrink-0' title='Confirm match' aria-label='Confirm show' use:click={() => { prompt = false; verifySeries() } }><Check size='1.6rem' strokeWidth='2.5'/></button>
+                  <button type='button' class='verify-btn ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon flex-shrink-0' title='Confirm match' aria-label='Confirm show' use:click={(event) => { prompt = false; const row = event.currentTarget?.closest('.file-item'); verifySeries(); keepRemoteFocus(row) } }><Check size='1.6rem' strokeWidth='2.5'/></button>
                 {/if}
                 <button type='button' class='edit-btn ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon flex-shrink-0' title='Change show' aria-label='Change show' use:click={() => { prompt = false; fileEdit(file, files, file?.media?.media ? anilistClient.title(file?.media.media) : file?.media?.parseObject?.anime_title || '') } }><SquarePen size='1.55rem' strokeWidth='2.2'/></button>
             </div>
@@ -132,23 +119,11 @@
                     <input
                         type='text'
                         inputmode='text'
-                        pattern='[0-9 ~\-]*'
+                        pattern='[0-9 .,~\-]*'
                         bind:value={episode}
                         use:click|stopPropagation
-                        on:blur={(event) => {
-                            const targetValue = event.target.value.replace(/[^0-9~\-]/g, '')
-                            const value = targetValue?.length ? targetValue : getEpisode()
-                            event.target.value = value || null
-                            updateEpisode(file, event)
-                        }}
-                        on:keydown={(event) => {
-                          if (event.key === 'Enter') {
-                            const targetValue = event.target.value.replace(/[^0-9~\-]/g, '')
-                            const value = targetValue?.length ? targetValue : getEpisode()
-                            event.target.value = value || null
-                            updateEpisode(file, event)
-                          }
-                        }}
+                        on:blur={(event) => updateEpisode(file, event.target.value)}
+                        on:keydown={(event) => { if (event.key === 'Enter') updateEpisode(file, event.target.value) }}
                         class='ui-input episode-input text-center text-truncate font-weight-semi-bold'
                         class:is-missing={failed && !episode && episode !== 0 && file?.media?.media?.episodes > 1}
                         style='width: calc(2.4rem + {((episode || isValidNumber(episode)) && String(episode).length <= 10 ? String(episode).length : 2) * .75}rem)'
@@ -159,10 +134,10 @@
     </div>
     <div class='prompt position-absolute w-full h-full z-40 d-flex flex-column align-items-center justify-content-center' class:visible={prompt} class:invisible={!prompt}>
         <p class='mx-20 font-scale-18 text-white text-center mb-0'>
-            {#if !$mediaCache[file?.media?.media?.id]?.mediaListEntry?.progress}
+            {#if !progress}
                 You haven't watched any episodes yet
             {:else}
-                You're at <b>Episode {$mediaCache[file?.media?.media?.id]?.mediaListEntry?.progress}</b>
+                You're at <b>Episode {($episodeZeroVersion, fileEpisode(progress, file?.media?.media?.id))}</b>
             {/if}
         </p>
         <button type='button' class='cnt-button ui-btn ui-btn-primary ui-btn-sm mt-10' use:click={() => { prompt = false; modal.close(modal.FILE_MANAGER); playFile(file) } }>

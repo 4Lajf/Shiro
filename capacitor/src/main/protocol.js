@@ -19,7 +19,12 @@ export default class Protocol {
     },
     malanime: id => ipcWire.send('common:onRequestModal', 'anime_details', { id, isMal: true }),
     torrent: (magnet, outside) => this.add(magnet, false, outside),
-    search: id => this.play(id),
+    search: raw => {
+      const [id, query] = String(raw || '').split('?')
+      const episode = new URLSearchParams(query || '').get('episode')
+      if (/^\d+$/.test(episode || '')) ipcWire.send('common:onRequestPlay', { id, episode: Number(episode), torrentOnly: true, choose: true })
+      else this.play(id)
+    },
     syncplay: (link, outside) => ipcWire.send('common:onLobbyInvite', { syncplay: true, query: link }, !outside),
     w2g: (link, outside) => ipcWire.send('common:onLobbyInvite', link, !outside), // the online lobby's invite (upstream's); the last value says the viewer pasted it in the app: any other invite asks before it joins (common/modules/lobbyAsks.js)
     home: () => ipcWire.send('common:onRequestPage', 'home'),
@@ -31,7 +36,7 @@ export default class Protocol {
     changelog: () => { if (!SUPPORTS.isTV) Browser.open({ url: 'https://github.com/4Lajf/Shiro/releases/latest' }) }
   }
 
-  protocolRx = /^shiro:\/\/([a-z0-9]+)(?:\/(.*)|([?#].*))$/i
+  protocolRx = /^shiro:\/\/([a-z0-9]+)(?:\/(.*)|([?#].*))?$/i
 
   windowReadyPromise = new Promise((resolve) => {
     if (typeof ipcWire.once === 'function') ipcWire.once('common:windowReady', resolve)
@@ -57,10 +62,10 @@ export default class Protocol {
 
   constructor() {
     Capacitor.getLaunchUrl().then(res => {
-      if (location.hash !== '#skipAlLogin') {
-        location.hash = '#skipAlLogin'
-        if (res?.url) this.dispatchIncomingUrl(res.url).catch(() => {})
-      } else location.hash = ''
+      // The launch link stays the same as long as the app runs: the mark outlives every reload of the page, so it is opened once.
+      if (location.hash === '#skipAlLogin') return
+      location.hash = '#skipAlLogin'
+      if (res?.url) this.dispatchIncomingUrl(res.url).catch(() => {})
     }).catch(() => {})
     Capacitor.addListener('appUrlOpen', ({ url }) => {
       this.dispatchIncomingUrl(url).catch(() => {})
@@ -192,9 +197,8 @@ export default class Protocol {
           Promise.all([
             import('@/modules/sections.js'),
             import('@/modules/navigation.js')
-          ]).then(([{ search, key }, { page }]) => {
-            if (search && typeof search.update === 'function') search.update((s) => ({ ...(s || {}), search: q }))
-            if (key && typeof key.set === 'function') key.set({})
+          ]).then(([{ searchFor }, { page }]) => {
+            searchFor(q)
             page.navigateTo(page.SEARCH)
           }).catch(() => {})
         }
@@ -216,21 +220,20 @@ export default class Protocol {
       return
     }
     // Handle Android TV Watch Next deep links (`shiro://anime/154587?episode=3`)
-    if (/^shiro:\/\/anime\/\d+/i.test(String(text || '').trim())) {
-      try {
-        const u = new URL(String(text).trim())
-        const id = Number(u.pathname.replace(/^\/+/, '').split('/')[0])
-        if (Number.isSafeInteger(id) && id > 0) {
-          const epParam = u.searchParams.get('episode')
-          const epNum = epParam != null && epParam !== '' ? Number(epParam) : null
-          if (Number.isFinite(epNum) && epNum >= 0) {
-            ipcWire.send('common:onRequestPlay', { id: String(id), episode: epNum })
-          } else {
-            ipcWire.send('common:onRequestModal', 'anime_details', { id: String(id) })
-          }
-          return
+    // Read without `new URL`: WebViews before 130 take the whole `//anime/154587` of a shiro:// link for its path.
+    const animeLink = /^shiro:\/\/anime\/(\d+)[^?#]*(?:\?([^#]*))?/i.exec(String(text || '').trim())
+    if (animeLink) {
+      const id = Number(animeLink[1])
+      if (Number.isSafeInteger(id) && id > 0) {
+        const epParam = new URLSearchParams(animeLink[2] || '').get('episode')
+        const epNum = epParam != null && epParam !== '' ? Number(epParam) : null
+        if (Number.isFinite(epNum) && epNum >= 0) {
+          ipcWire.send('common:onRequestPlay', { id: String(id), episode: epNum })
+        } else {
+          ipcWire.send('common:onRequestModal', 'anime_details', { id: String(id) })
         }
-      } catch {}
+        return
+      }
     }
 
     // Handle shiro:// scheme

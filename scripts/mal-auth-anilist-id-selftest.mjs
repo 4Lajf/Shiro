@@ -79,7 +79,7 @@ export default class Helper {
   static requireUserListBuckets (res) { if (!Array.isArray(res?.data?.MediaList)) throw new Error('no list'); return res.data.MediaList }
   static getFuzzyDate () { return {} }
 }`),
-  '/common/modules/seasonal/weekSchedule.js': stub('export async function collectScheduleEntries () { return [] }; export function startOfLocalDay (d) { return new Date(d) }')
+  '/common/modules/seasonal/weekSchedule.js': stub('export async function collectScheduleEntries () { return [] }; export function startOfLocalDay (d) { const dt = new Date(d); dt.setHours(0, 0, 0, 0); return dt }; export function addLocalDays (d, n) { const dt = startOfLocalDay(d); return new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + n) }; export function localDayKey (d) { const dt = startOfLocalDay(d); return `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,"0")}-${String(dt.getDate()).padStart(2,"0")}` }')
 }
 register(stub(`
 const stubs = ${JSON.stringify(stubs)}
@@ -187,6 +187,23 @@ await ok('the MAL list maps to AniList media with idMal_in, at most 50 MAL ids p
   assert.deepEqual([...new Set(idMalLookups.flat())].sort((a, b) => a - b), [MAL_ID, UNMAPPED_MAL_ID, SEVERAL_MAL_ID, ...FILLER_MAL_IDS].sort((a, b) => a - b))
 })
 
+await ok('a hand-asked episode is a target with the show on another list or its automatic downloads switched off; the checks the app makes by itself obey both', async () => {
+  const { updateSeasonalSettings } = await import('../common/modules/seasonal/settings.js')
+  const keys = (queue) => queue.map((t) => [t.anilistId, t.nextEpisode])
+  const planned = { ...DECOY, mediaListEntry: { status: 'PLANNING', progress: 0 } }
+  const forceEpisode = { [MAL_ID]: 3 }
+  assert.deepEqual(keys(await buildGrabWorkQueue({ forceEpisode, askedMedia: { [MAL_ID]: planned }, byHand: true })).filter(([id]) => id === MAL_ID), [[MAL_ID, 3]])
+  updateSeasonalSettings({ perShow: { [ANILIST_ID]: { enabled: false } } })
+  try {
+    const named = { [ANILIST_ID]: 2 }
+    assert.deepEqual(keys(await buildGrabWorkQueue()), [])
+    assert.deepEqual(keys(await buildGrabWorkQueue({ forceEpisode: named })), [], 'an event for a switched-off show')
+    assert.deepEqual(keys(await buildGrabWorkQueue({ forceEpisode: named, byHand: true })), [[ANILIST_ID, 2]])
+  } finally {
+    updateSeasonalSettings({ perShow: {} })
+  }
+})
+
 await ok(`AutoGrab: the target is AniList ${ANILIST_ID} episode 2, and the index is asked for ${ANILIST_ID}, never ${MAL_ID}`, async () => {
   const index = connectReleaseIndex({ url: 'https://index.test', fetch: globalThis.fetch })
   const from = ALL.length
@@ -249,6 +266,53 @@ await ok('library: AniList media with MAL progress and score; the modal\'s POST 
   assert.deepEqual(indexAsked(from).map((s) => s.split(' ').slice(0, 2).join(' ')), [`GET /anime/anilist/${ANILIST_ID}/2.list.json`, `GET /anime/anilist/${ANILIST_ID}/2.rank.json`, 'POST /rank'])
   assert.deepEqual(idsAsked(indexAsked(from)), [ANILIST_ID, ANILIST_ID, ANILIST_ID])
   connectReleaseIndex({ url: '' })
+})
+
+await ok('the stored list, while MyAnimeList does not answer: shown, and nothing is downloaded by it', async () => {
+  const { default: Helper } = await import('../common/modules/providers/helper.js')
+  const read = Helper.userLists
+  Helper.userLists = async () => ({ ...MAL_LIST, fromStale: true })
+  try {
+    assert.deepEqual((await getSeasonalListEntries({ stored: true })).map(({ media, progress }) => [media.id, progress]), [[ANILIST_ID, 1]])
+    await assert.rejects(() => getSeasonalListEntries())
+    await assert.rejects(() => buildGrabWorkQueue())
+    // It answers again when it is asked for: the same press goes on with that list.
+    Helper.userLists = async (_variables, { isRead = false } = {}) => isRead ? MAL_LIST : { ...MAL_LIST, fromStale: true }
+    assert.deepEqual((await getSeasonalListEntries()).map(({ media }) => media.id), [ANILIST_ID])
+    assert.equal((await buildGrabWorkQueue({ forceEpisode: { [ANILIST_ID]: 2 } })).length, 1)
+  } finally {
+    Helper.userLists = read
+  }
+})
+
+await ok('an AniList answer asked for before a change on MyAnimeList does not put the old entry back on the show', async () => {
+  const { anilistClient } = await import('../common/modules/providers/anilist/anilist.js')
+  const { malClient } = await import('../common/modules/providers/myanimelist/myanimelist.js')
+  const before = malClient.userLists.value
+  const asked = anilistClient.searchIDS({ id: [ANILIST_ID], perPage: 7 })
+  malClient.userLists.value = Promise.resolve({ data: { MediaList: [malNode(MAL_ID, 'Sousou no Frieren', 2)] } }) // episode 2 saved meanwhile
+  await asked
+  malClient.userLists.value = before
+  assert.equal(cache.getMedia(ANILIST_ID).mediaListEntry.progress, 2)
+})
+
+await ok('while AniList does not answer, a show is not said to be missing there', async () => {
+  const { aniListMediaByMalId } = await import('../common/modules/providers/malAniListIds.js')
+  const answers = {
+    down: async () => { throw new Error('down') },
+    standIn: async () => ({ data: { Page: { media: [], pageInfo: {} } }, fromFallback: true }),
+    answered: async () => ({ data: { Page: { media: [], pageInfo: {} } } })
+  }
+  const reasons = {}
+  for (const [name, searchIDS] of Object.entries(answers)) {
+    const misses = new Map()
+    await aniListMediaByMalId([MAL_ID], { client: { searchIDS }, misses })
+    reasons[name] = misses.get(MAL_ID)
+  }
+  assert.deepEqual(reasons, { down: 'unanswered', standIn: 'unanswered', answered: 'none' })
+  const lists = await aniListLibraryLists(flattenUserLists(MAL_LIST), { client: { searchIDS: answers.down } })
+  assert.equal(watchingMedia(lists).find((m) => m.idMal === MAL_ID).unlinked, 'unanswered')
+  assert.ok(UNLINKED_NOTES.unanswered && UNLINKED_NOTES.unanswered !== UNLINKED_NOTES.none)
 })
 
 clearTimeout(watchdog)

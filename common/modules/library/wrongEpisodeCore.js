@@ -109,7 +109,7 @@ export function withoutMarked (marks, hash, item) {
 
 /**
  * The scan's files without the ones marked: a file that was listed as the episode inside a marked download is not listed as it
- * again (its name still reads as that episode).
+ * again (its name still reads as that episode). A file of several episodes marked for one of them is not listed at all, as above.
  * @template {{ path?: string, mediaId?: number, episode?: number }} T
  * @param {WrongMarks | null | undefined} marks @param {T[]} entries
  * @returns {T[]}
@@ -117,9 +117,8 @@ export function withoutMarked (marks, hash, item) {
 export function dropMarkedEntries (marks, entries = []) {
   if (!marks || !Object.keys(marks).length) return entries
   return entries.filter((entry) => {
-    const byHash = marks[keyOf(entry?.mediaId, entry?.episode)]
-    if (!byHash) return true
-    return !Object.values(byHash).some((mark) => (mark?.paths || []).includes(String(entry?.path)))
+    return ![entry?.episode, ...heldEpisodes(entry)].some((episode) => Object.values(marks[keyOf(entry?.mediaId, episode)] || {})
+      .some((mark) => (mark?.paths || []).includes(String(entry?.path))))
   })
 }
 

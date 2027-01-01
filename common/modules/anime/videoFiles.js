@@ -10,14 +10,33 @@
  * video files as the list stood) none ends in .mpd and 8 end in .swf, all in one release.
  */
 export const VIDEO_FILE_EXTENSIONS = [
-  '3g2', '3gp', 'asf', 'avi', 'dv', 'flv', 'gxf', 'm2ts', 'm4a', 'm4b', 'm4p', 'm4r',
+  '3g2', '3gp', 'asf', 'avi', 'dv', 'flv', 'gxf', 'm2ts',
   'm4v', 'mkv', 'mov', 'mp4', 'mpeg', 'mpg', 'mxf', 'nut', 'ogm', 'ogv',
   'ts', 'vob', 'webm', 'wmv', 'wtv'
 ]
 
-export const videoFileRx = new RegExp(`\\.(${VIDEO_FILE_EXTENSIONS.join('|')})$`, 'i')
+/**
+ * Sound in an mp4 file: played like a video when a release has nothing else, and a dub beside the episode when it has one
+ * (`playableTest`). Counted as video, "Movie.pol.m4a" made two videos of a film, and then none was downloaded.
+ */
+export const MP4_AUDIO_EXTENSIONS = ['m4a', 'm4b', 'm4p', 'm4r']
+
+/** What the player can open, whatever else the release has. */
+export const videoFileRx = new RegExp(`\\.(${[...VIDEO_FILE_EXTENSIONS, ...MP4_AUDIO_EXTENSIONS].join('|')})$`, 'i')
+const realVideoRx = new RegExp(`\\.(${VIDEO_FILE_EXTENSIONS.join('|')})$`, 'i')
 
 /** @param {string} path */
 export function isVideoFilePath (path) {
-  return videoFileRx.test(String(path || ''))
+  return realVideoRx.test(String(path || ''))
+}
+
+/**
+ * Which files of a release are its videos: the real ones, or its mp4 sound files when it has no other.
+ * @param {Array<{ path?: string, name?: string }>} files all files of the release
+ * @returns {(file: { path?: string, name?: string } | null | undefined) => boolean}
+ */
+export function playableTest (files) {
+  const pathOf = (file) => String(file?.path || file?.name || '')
+  const hasVideo = (Array.isArray(files) ? files : []).some((file) => isVideoFilePath(pathOf(file)))
+  return (file) => (hasVideo ? realVideoRx : videoFileRx).test(pathOf(file))
 }

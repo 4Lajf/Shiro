@@ -8,6 +8,7 @@
   import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { settings } from '@/modules/settings.js'
+  import { episodeZeroVersion, fileEpisode, learnEpisodeZero } from '@/modules/anime/nextEpisode.js'
   import { resolveDelayNotice, scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
 
   const dubAiring = animeSchedule.dubAiring
@@ -20,11 +21,13 @@
 
   const DAY_MS = 24 * 60 * 60 * 1000
 
-  function onPlay () {
+  async function onPlay () {
+    // The slot has AniList's count of the episode; what opens is the show's own number.
+    await learnEpisodeZero([entry.media], { waitMs: 1500 })
     const notYet = entry.airsAtMs > Date.now()
     playMissedEpisode({
       media: entry.media,
-      nextEpisode: notYet ? null : entry.episode,
+      nextEpisode: notYet ? null : fileEpisode(entry.episode, entry.media?.id),
       upcomingEpisode: notYet ? entry.episode : null,
       progress: entry.progress,
       latestAired: notYet ? Math.max(0, entry.episode - 1) : entry.episode,
@@ -37,11 +40,11 @@
   // aims it at the next aired episode instead.
   /** @type {ShowContextMenu} */
   let showMenu
-  $: menuCard = entry?.media ? showCardFromMedia(entry.media, {
-    episode: entry.episode,
+  $: menuCard = entry?.media ? ($episodeZeroVersion, showCardFromMedia(entry.media, {
+    episode: fileEpisode(entry.episode, entry.media.id),
     progress: entry.progress,
     aired: entry.airsAtMs > Date.now() ? Math.max(0, entry.episode - 1) : null
-  }) : null
+  })) : null
   function onDetails (e) {
     e.preventDefault()
     if (menuCard) showMenu?.open(e)

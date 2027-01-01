@@ -106,13 +106,15 @@
   import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
   import { episodesList, malEpisode, MAL_WAIT_MS } from '@/modules/episodes.js'
   import { createRowAnswers } from '@/modules/anime/episodeRowAnswers.js'
+  import { shownEpisodes, outByNext, pageOfNext } from './shownEpisodes.js'
   import { answerNow } from '@/modules/anime/episodeColumnPace.js'
+  import { startDay } from '@/modules/anime/airingEpisode.js'
   import EpisodeListSk from '@/components/skeletons/EpisodeListSk.svelte'
   import TorrentButton from '@/components/TorrentButton.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import MediaSourceBadge from '@/components/MediaSourceBadge.svelte'
-  import { MoreHorizontal, ChevronLeft, ChevronRight, Play, ListVideo, CheckCheck } from 'lucide-svelte'
+  import { MoreHorizontal, ChevronLeft, ChevronRight, Play, CheckCheck } from 'lucide-svelte'
   import { cutText } from '@/modules/lib/cutText.js'
 
   export let media
@@ -154,20 +156,7 @@
 
   // Only paginate episodes that are actually shown (all episodes once finished; aired + next upcoming while airing),
   // so pagination and Reverse never land on blank future pages.
-  $: visibleEpisodes = (() => {
-    if (!episodeList?.length) return []
-    if (media?.status === 'FINISHED') return episodeList
-    const now = Date.now()
-    return episodeList.filter((ep, i) => {
-      if (i === 0) return true
-      const prev = episodeList[i - 1]
-      if (!prev?.airdate) return false
-      const prevTime = new Date(prev.airdate).getTime()
-      if (Number.isFinite(prevTime) && prevTime <= now) return true
-      if (media?.status !== 'NOT_YET_RELEASED' && ep.airdate && prev.airdate === ep.airdate) return true
-      return false
-    })
-  })()
+  $: ({ rows: visibleEpisodes, stateOf: episodeState } = shownEpisodes(media, episodeList, { progress: Number(userProgress) || 0 }))
 
   $: orderedEpisodes = visibleEpisodes.length ? (episodeOrder ? visibleEpisodes : [...visibleEpisodes].reverse()) : []
   $: paginated = orderedEpisodes.length >= PAGINATE_THRESHOLD
@@ -178,13 +167,7 @@
   }
   $: if (visibleEpisodes.length && pageInitFor !== id) {
     pageInitFor = id
-    if (paginated) {
-      const nextEp = (Number(userProgress) || 0) + 1
-      const idx = orderedEpisodes.findIndex((ep) => ep.episode === nextEp)
-      page = idx >= 0 ? Math.floor(idx / PAGE_SIZE) : 0
-    } else {
-      page = 0
-    }
+    page = paginated ? pageOfNext(orderedEpisodes, Number(userProgress) || 0, PAGE_SIZE) : 0
   }
   $: safePage = Math.min(Math.max(page, 0), totalPages - 1)
   $: pageOffset = paginated ? safePage * PAGE_SIZE : 0
@@ -362,7 +345,7 @@
       if (title && episode !== 0 && title === usableEpisodeTitle(tvmazeTitle) && title !== episodeTitle({ ...titleSources, tvmaze: null })) usedTvmaze = true
       lastDuration = length || duration || lastDuration
 
-      const scheduledEntry = scheduledNodeMap.get(episode + (zeroEpisode ? 1 : 0))
+      const scheduledEntry = scheduledNodeMap.get(episode + (zeroEpisode && !zeroAsFirstEpisode ? 1 : 0))
       const scheduledDate = scheduledEntry ? new Date(scheduledEntry.airingAt * 1000) : null
       let validatedAiringAt = lastValidAirDate ? (((scheduledDate >= lastValidAirDate) || ((scheduledDate?.getDate() >= lastValidAirDate.getDate()) && (scheduledDate?.getMonth() >= lastValidAirDate.getMonth()) && (scheduledDate?.getFullYear() >= lastValidAirDate.getFullYear()))) ? scheduledDate : null) : scheduledDate
       if (!validatedAiringAt) {
@@ -419,8 +402,10 @@
         } else {
           resolvedSummary = null
         }
+      } else if (!validatedAiringAt && media?.status !== 'NOT_YET_RELEASED' && !(episodeNumber + (zeroEpisode ? 1 : 0) > outByNext(media, nowMs) && media?.nextAiringEpisode)) {
+        resolvedSummary = null // without a date nobody can say that it is still to come
       } else {
-        resolvedSummary = `This episode ${validatedAiringAt || (media?.status === 'NOT_YET_RELEASED' && (media?.startDate?.month || media?.season || media?.seasonYear)) ? `will be released ${validatedAiringAt || media?.startDate?.month ? `${validatedAiringAt ? `on` : `in`} ${(windowsDate(validatedAiringAt || new Date(media.startDate.year, media.startDate.month, media.startDate.day), { day: !!validatedAiringAt }) || monthDay(validatedAiringAt || new Date(media.startDate.year, media.startDate.month, media.startDate.day), !validatedAiringAt))}` : `in ${media?.season ? capitalize(media?.season?.toLowerCase()) : ''} ${media?.seasonYear || ''}`}.` : ` is in production and does not have an estimated release date.`}`
+        resolvedSummary = `This episode ${validatedAiringAt || (media?.status === 'NOT_YET_RELEASED' && (media?.startDate?.month || media?.season || media?.seasonYear)) ? `will be released ${validatedAiringAt || media?.startDate?.month ? `${validatedAiringAt ? `on` : `in`} ${(windowsDate(validatedAiringAt || startDay(media.startDate), { day: !!validatedAiringAt }) || monthDay(validatedAiringAt || startDay(media.startDate), !validatedAiringAt))}` : `in ${media?.season ? capitalize(media?.season?.toLowerCase()) : ''} ${media?.seasonYear || ''}`}.` : ` is in production and does not have an estimated release date.`}`
       }
       result[episodeNumber - (!zeroEpisode ? 1 : 0)] = { zeroEpisode, episode: episodeNumber, image: resolvedImage, summary: resolvedSummary, rating, title: foundTitle && media?.episodes === 1 && (foundTitle.match(/ web|web |movie/i) || foundTitle.toLowerCase() === 'web') ? 'The Movie' : foundTitle, length: media?.status === 'FINISHED' || validatedAiringAt ? lastDuration : null, airdate: validatedAiringAt, airingAt: validatedAiringAt, filler: mal.value, dubAiring: !zeroEpisode ? _dubAiring : dubFor(episodeNumber - 1) }
     }
@@ -503,7 +488,7 @@
   let hoverWarmTimer = null
   function scheduleHoverWarm (episode, unreleased) {
     clearTimeout(hoverWarmTimer)
-    if (unreleased || !media?.id || episode < 1 || $networkStatus === 'offline' || !shiroSourceEnabled()) return
+    if (unreleased || !media?.id || episode < 0 || $networkStatus === 'offline' || !shiroSourceEnabled()) return
     const showId = media.id
     hoverWarmTimer = setTimeout(() => {
       warmEpisodeReleases({ client: releaseIndexClient(), anilistId: showId, episode, full: false })
@@ -604,11 +589,12 @@
   async function markWatchedUpTo (picked) {
     const show = mediaCache.value[id] || media
     const total = Number(show?.episodes) || 0
-    const current = show?.mediaListEntry?.status
-    const status = total && picked.listEpisode >= total ? 'COMPLETED' : (current === 'REPEATING' ? 'REPEATING' : 'CURRENT')
+    const status = (entry) => total && picked.listEpisode >= total ? 'COMPLETED' : (entry?.status === 'REPEATING' ? 'REPEATING' : 'CURRENT')
     try {
       const res = await setStatus(status, { episode: picked.listEpisode }, show)
-      if (res?.errors?.length || res === null) throw new Error(res?.errors?.[0]?.message || 'not saved')
+      if (!res || res.errors?.length || res.error || res.refusedBySite === true || !(res?.data?.SaveMediaListEntry || res?.data?.mediaListEntry)) {
+        throw new Error(res?.errors?.[0]?.message || 'not saved')
+      }
       toast.success(`Watched up to episode ${picked.episode}`)
     } catch (error) {
       console.warn('[episodes] could not save the progress', error)
@@ -674,9 +660,8 @@
         {@const prevEp = orderedEpisodes[episodeOrder ? absIndex - 1 : absIndex + 1]}
         {#await rowAnswers(currentEpisodes[index], prevEp)}
           <EpisodeListSk />
-        {:then [title, filler, dubAiring, nextDubAiring]}
-          {#if media?.status === 'FINISHED' || (episodeOrder ? (absIndex === 0 || ((prevEp?.airdate && (new Date(prevEp.airdate).getTime() <= new Date().getTime())) || (media?.status !== 'NOT_YET_RELEASED' && airdate && prevEp?.airdate && (prevEp?.airdate === airdate)) || (nextDubAiring?.airdate && new Date(nextDubAiring.airdate).getTime() === new Date(dubAiring.airdate).getTime()))) : (absIndex === orderedEpisodes.length - 1 || (prevEp?.airdate && (new Date(prevEp.airdate).getTime() <= new Date().getTime())) || (prevEp?.airdate && prevEp?.airdate === airdate) || (nextDubAiring?.airdate && new Date(nextDubAiring.airdate).getTime() === new Date(dubAiring.airdate).getTime())))}
-            {@const unreleased = media?.status !== 'FINISHED' && ((airdate && new Date(airdate).getTime() > new Date()) || (!airdate && (episode > 1 || media?.status === 'NOT_YET_RELEASED')))}
+        {:then [title, filler, dubAiring]}
+            {@const unreleased = episodeState(currentEpisodes[index]) === 'ahead'}
             {@const completed = !watched && userProgress >= (episode + (zeroEpisode ? 1 : 0))}
             {@const isSpoiler = hasSpoiler && !completed}
             {@const target = userProgress + 1 === (episode + (zeroEpisode ? 1 : 0))}
@@ -694,7 +679,7 @@
                   : (((media.status === 'NOT_YET_RELEASED' || episode <= 1) && !media.startDate?.month && media?.season)
                     ? `${capitalize(media.season.toLowerCase())} ${media.seasonYear || ''}`.trim()
                     : (((media.status === 'NOT_YET_RELEASED' || episode <= 1) && media.startDate?.month)
-                      ? (windowsDate(new Date(media.startDate.year, media.startDate.month, media.startDate.day), { long: false, day: false }) || monthDay(new Date(media.startDate.year, media.startDate.month, media.startDate.day), true))
+                      ? (windowsDate(startDay(media.startDate), { long: false, day: false }) || monthDay(startDay(media.startDate), true))
                       : (media.status === 'FINISHED' ? 'Released' : '–')))))}
             {@const largeCard = Boolean(image)}
             {@const thumbImages = [...new Set([image, media?.bannerImage, media?.coverImage?.extraLarge, media?.coverImage?.medium, './no_image_episode.jpg'].filter(Boolean))]}
@@ -706,7 +691,7 @@
                   class='episode-card ep-card {unreleased ? "unreleased not-allowed" : "pointer"}'
                   class:not-reactive={!$reactive}
                   class:has-filler={hasFiller}
-                  use:click={() => play(media, episode)}
+                  use:click={() => play(media, episode, true)}
                   on:contextmenu|preventDefault={(e) => handleEpisodeContextMenu(episode, zeroEpisode, resolvedTitle, unreleased, e)}
                   data-held-menu
                   on:keydown={stayOnCard}
@@ -771,7 +756,7 @@
                 </div>
               </div>
             {:else}
-              <div class='w-full content-visibility-auto scale load-in my-20 px-20' class:opacity-half={completed} class:scale-target={target} class:h-150={!SUPPORTS.isAndroid && largeCard} class:h-165={SUPPORTS.isAndroid && largeCard}>
+              <div class='w-full content-visibility-auto scale load-in my-20 px-20 ep-desktop-row' class:ep-large-card={largeCard} class:opacity-half={completed} class:scale-target={target} class:h-150={!SUPPORTS.isAndroid && largeCard} class:h-165={SUPPORTS.isAndroid && largeCard}>
                 <div
                   role='button'
                   tabindex='0'
@@ -782,7 +767,7 @@
                   class:bg-dark-dim={completed}
                   class:bg-dark-light={!completed && !target}
                   class:bg-dark-very-light={!completed && target}
-                  use:click={() => play(media, episode)}
+                  use:click={() => play(media, episode, true)}
                   on:contextmenu|preventDefault={(e) => handleEpisodeContextMenu(episode, zeroEpisode, resolvedTitle, unreleased, e)}
                   data-held-menu
                   on:keydown={stayOnCard}
@@ -793,7 +778,7 @@
                   {#if image}
                     <div class='d-flex flex-shrink-0'>
                       <div class='overflow-hidden w-full'>
-                        <SmartImage class='img-cover {!SUPPORTS.isAndroid ? "h-150" : "h-165"} w-full w-sm-265 {isSpoiler && ["minimal", "moderate", "strict", "hermit"].includes($settings.spoilers) ? "img-spoiler" : ""}' color='var(--dark-color-very-light)' images={thumbImages}/>
+                        <SmartImage class='img-cover ep-desktop-thumb {!SUPPORTS.isAndroid ? "h-150" : "h-165"} w-full w-sm-265 {isSpoiler && ["minimal", "moderate", "strict", "hermit"].includes($settings.spoilers) ? "img-spoiler" : ""}' color='var(--dark-color-very-light)' images={thumbImages}/>
                       </div>
                       {#if resolvedHash}
                         <div class='position-relative torrent-button-container'>
@@ -819,9 +804,9 @@
                       <TorrentButton class='ui-btn ui-btn-ghost ui-btn-icon ep-desktop-torrent-btn' hash={[resolvedHash]} search={{ media, episode }} size={'3rem'} strokeWidth={'2.3'}/>
                     </div>
                   {/if}
-                  <div class='h-full w-full px-20 pt-15 d-flex flex-column mw-0'>
-                    <div class='w-full d-flex flex-row mb-15'>
-                      <div class='text-white font-weight-bold font-size-16 overflow-hidden title' use:cutText>
+                  <div class='h-full w-full px-20 pt-15 d-flex flex-column mw-0 ep-desktop-body'>
+                    <div class='w-full d-flex flex-row mb-15 ep-desktop-head'>
+                      <div class='text-white font-size-16 overflow-hidden title' use:cutText>
                         {#if resolvedTitle && !new RegExp(`(?<![\\d.])${episode}(?![\\d.])`).test(resolvedTitle) && media?.episodes !== 1}<span class='ep-num'>{episode}.</span> {/if}{resolvedTitle || 'Episode ' + episode}
                       </div>
                       {#if length}
@@ -868,7 +853,6 @@
                 </div>
               </div>
             {/if}
-          {/if}
         {/await}
       {/each}
       {#if paginated}
@@ -907,13 +891,9 @@
   <BottomSheet open={!!sheetFor} title={sheetFor ? (media?.episodes === 1 ? sheetFor.name : `${sheetFor.episode}. ${sheetFor.name}`) : ''} onClose={closeEpisodeMenu}>
     {#if sheetFor}
       <div class='ep-sheet'>
-        <button data-focus-tier='row' type='button' class='ep-sheet-row' on:click={() => fromSheet((picked) => play(media, picked.episode))}>
+        <button data-focus-tier='row' type='button' class='ep-sheet-row' on:click={() => fromSheet((picked) => play(media, picked.episode, true))}>
           <Play size='17' strokeWidth='2' class='ep-sheet-icon' />
           <span>Play episode {sheetFor.episode}</span>
-        </button>
-        <button data-focus-tier='row' type='button' class='ep-sheet-row' on:click={() => fromSheet((picked) => modal.open(modal.TORRENT_MENU, { media, episode: picked.episode }))}>
-          <ListVideo size='17' strokeWidth='2' class='ep-sheet-icon' />
-          <span>Choose release</span>
         </button>
         {#if sheetCanMark}
           <button data-focus-tier='row' type='button' class='ep-sheet-row' on:click={() => fromSheet(markWatchedUpTo)}>
@@ -928,13 +908,9 @@
   <div bind:this={menuLayerEl} class='menu-layer menu-open' use:portal>
     <button type='button' class='menu-backdrop not-reactive' aria-label='Close menu' on:click={closeEpisodeMenu} on:contextmenu|preventDefault={closeEpisodeMenu}></button>
     <div bind:this={menuEl} class='card-menu' style:left={`${menuX}px`} style:top={`${menuY}px`} role='menu'>
-      <button type='button' role='menuitem' class='card-menu-item' on:click={() => fromSheet((picked) => play(media, picked.episode))}>
+      <button type='button' role='menuitem' class='card-menu-item' on:click={() => fromSheet((picked) => play(media, picked.episode, true))}>
         <Play size='1.7rem' class='menu-icon' />
         <span class='menu-item-text'>Play episode {sheetFor.episode}</span>
-      </button>
-      <button type='button' role='menuitem' class='card-menu-item' on:click={() => fromSheet((picked) => modal.open(modal.TORRENT_MENU, { media, episode: picked.episode }))}>
-        <ListVideo size='1.7rem' class='menu-icon' />
-        <span class='menu-item-text'>Choose release</span>
       </button>
       {#if sheetCanMark}
         <button type='button' role='menuitem' class='card-menu-item' on:click={() => fromSheet(markWatchedUpTo)}>
@@ -988,6 +964,7 @@
     -webkit-line-clamp: 1;
     -webkit-box-orient: vertical;
     word-break: break-all;
+    font-weight: 800;
     font-variant-numeric: tabular-nums;
   }
   .ep-num,
@@ -1081,12 +1058,30 @@
       display: inline !important;
     }
   }
-  /* TV uses the PC 2-column Details layout at 156rem (~1200px PC equivalent), so match the compact side-column labels. */
+  /* TV uses the PC 2-column Details layout at 172rem, so match the compact side-column labels. */
   :global(:root.tv) .lg-label {
     display: none !important;
   }
   :global(:root.tv) .sm-label {
     display: inline !important;
+  }
+  :global(:root.tv) .ep-desktop-row.ep-large-card {
+    height: 14.5rem !important;
+  }
+  :global(:root.tv) .episode-card :global(.ep-desktop-thumb) {
+    width: 22rem !important;
+    height: 14.5rem !important;
+  }
+  :global(:root.tv) .episode-card .ep-desktop-body {
+    padding-top: 1.1rem !important;
+    padding-left: 1.6rem !important;
+    padding-right: 1.6rem !important;
+  }
+  :global(:root.tv) .episode-card .ep-desktop-head {
+    margin-bottom: 0.7rem !important;
+  }
+  :global(:root.tv) .episode-card .ep-date {
+    margin-bottom: 0.9rem !important;
   }
   @media (hover: none) and (pointer: none) {
     .lg-label {
@@ -1094,6 +1089,24 @@
     }
     .sm-label {
       display: inline !important;
+    }
+    .ep-desktop-row.ep-large-card {
+      height: 14.5rem !important;
+    }
+    .episode-card :global(.ep-desktop-thumb) {
+      width: 22rem !important;
+      height: 14.5rem !important;
+    }
+    .episode-card .ep-desktop-body {
+      padding-top: 1.1rem !important;
+      padding-left: 1.6rem !important;
+      padding-right: 1.6rem !important;
+    }
+    .episode-card .ep-desktop-head {
+      margin-bottom: 0.7rem !important;
+    }
+    .episode-card .ep-date {
+      margin-bottom: 0.9rem !important;
     }
   }
   @media (max-width: 576px) {

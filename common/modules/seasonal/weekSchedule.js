@@ -3,7 +3,7 @@ import { humanWeekday, humanMonthDay } from '@/modules/humanDate.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { animeSchedule } from '@/modules/anime/animeschedule.js'
 import Helper from '@/modules/providers/helper.js'
-import { getSeasonalListEntries } from './listTargets.js'
+import { getSeasonalListEntries, listedShows } from './listTargets.js'
 import { finishedCouldAirIn, startOfLocalDayMs } from './grab/airing.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -14,6 +14,28 @@ const DAY_MS = 24 * 60 * 60 * 1000
  */
 export function startOfLocalDay (d) {
   return new Date(startOfLocalDayMs(d))
+}
+
+/**
+ * Step a local calendar day by `deltaDays` (DST-safe: always lands at local 00:00).
+ * @param {Date | number} d
+ * @param {number} deltaDays
+ */
+export function addLocalDays (d, deltaDays) {
+  const base = startOfLocalDay(d)
+  return new Date(base.getFullYear(), base.getMonth(), base.getDate() + deltaDays)
+}
+
+/**
+ * Local calendar `YYYY-MM-DD` key (never shifted by UTC offset).
+ * @param {Date | number} d
+ */
+export function localDayKey (d) {
+  const dt = startOfLocalDay(d)
+  const y = dt.getFullYear()
+  const m = String(dt.getMonth() + 1).padStart(2, '0')
+  const day = String(dt.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
 }
 
 /**
@@ -100,36 +122,62 @@ function entriesFromMedia (media, fromMs, toMs, extra = {}) {
  * @returns {import('./types.js').WeekColumn[]}
  */
 export function bucketIntoWeekColumns (entries, weekStart) {
-  const start = startOfLocalDay(weekStart).getTime()
+  const base = startOfLocalDay(weekStart)
+  const todayKey = localDayKey(Date.now())
   /** @type {import('./types.js').WeekColumn[]} */
   const cols = []
   for (let i = 0; i < 7; i++) {
-    const dayStart = start + i * DAY_MS
-    const dayEnd = dayStart + DAY_MS
-    const dayDate = new Date(dayStart)
+    const dayDate = addLocalDays(base, i)
+    const dayStart = dayDate.getTime()
+    const dayEnd = addLocalDays(base, i + 1).getTime()
+    const key = localDayKey(dayDate)
     const dayEntries = entries
       .filter((e) => e.airsAtMs >= dayStart && e.airsAtMs < dayEnd)
       .sort((a, b) => a.airsAtMs - b.airsAtMs)
     cols.push({
       date: dayDate,
-      dayKey: dayDate.toISOString().slice(0, 10),
+      dayKey: key,
       label: humanWeekday(dayDate),
       dateLabel: humanMonthDay(dayDate),
-      isToday: startOfLocalDay(Date.now()).getTime() === dayStart,
+      isToday: key === todayKey,
       entries: dayEntries
     })
   }
   return cols
 }
 
+/** The columns with today marked as it is now: a week stays on the page past midnight. @param {import('./types.js').WeekColumn[]} columns @param {string} todayKey */
+export function withToday (columns, todayKey) {
+  if (!columns.some((column) => column.isToday !== (column.dayKey === todayKey))) return columns
+  return columns.map((column) => ({ ...column, isToday: column.dayKey === todayKey }))
+}
+
+/** Whether AniList did not answer a lookup (in part or at all): what came is the app's own stored shows. @param {any} res */
+const unanswered = (res) => !!res?.fromFallback || !!res?.errors?.length || !Array.isArray(res?.data?.Page?.media)
+
+/** Whether a MyAnimeList row was left out because AniList could not be asked about it. @param {Map<number, string>} misses */
+const leftOut = (misses) => [...misses.values()].includes('unanswered')
+
+/** The shows airing now, or null when the feed cannot be read. One that failed before is asked for again. */
+async function airingFeed () {
+  const read = async () => { try { const list = await animeSchedule.subAiringLists.value; return list?.length ? list : null } catch { return null } }
+  const held = await read()
+  if (held) return held
+  animeSchedule.subAiringLists.value = animeSchedule.feedFromManifest('sub', true)
+  return read()
+}
+
 /**
  * Resolve media list for schedule filtering.
- * @param {{ listOnly?: boolean, excludeList?: boolean, fromMs?: number, toMs?: number }} [opts]
+ * @param {{ listOnly?: boolean, excludeList?: boolean, fromMs?: number, toMs?: number, report?: { unanswered?: boolean } }} [opts]
+ *   `report.unanswered` is set when a source did not answer, so the shows given may not be all there are
  * @returns {Promise<Array<{ media: any, progress: number, onList: boolean }>>}
  */
-async function resolveMediaPool ({ listOnly = true, excludeList = false, fromMs, toMs } = {}) {
+async function resolveMediaPool ({ listOnly = true, excludeList = false, fromMs, toMs, report = {}, stored = false } = {}) {
   if (listOnly && Helper.hasList()) {
-    const entries = await getSeasonalListEntries()
+    const misses = new Map()
+    const entries = await getSeasonalListEntries({ misses, stored })
+    if (leftOut(misses)) report.unanswered = true
     // Only hydrate titles that lack schedule nodes — avoid refetching the whole list.
     const needHydrate = entries.filter(({ media }) => {
       if (media?.airingSchedule?.nodes?.length) return false
@@ -152,6 +200,7 @@ async function resolveMediaPool ({ listOnly = true, excludeList = false, fromMs,
       const ids = needHydrate.map(({ media }) => media.id).filter(Boolean)
       if (ids.length) {
         const res = await anilistClient.searchAllIDS({ id: [...new Set(ids)], page: 1, perPage: 50 })
+        if (unanswered(res)) report.unanswered = true
         for (const media of res?.data?.Page?.media || []) hydrated.set(media.id, media)
       }
     }
@@ -166,7 +215,8 @@ async function resolveMediaPool ({ listOnly = true, excludeList = false, fromMs,
   }
 
   // All currently airing: IDs from AnimeSchedule feed, full media via AniList (includes airingSchedule)
-  const airingLists = await animeSchedule.subAiringLists.value
+  const airingLists = await airingFeed()
+  if (!airingLists) report.unanswered = true
   const ids = (airingLists || [])
     .map((entry) => {
       const media = entry?.id ? entry : entry?.media?.media || entry?.media || entry
@@ -178,12 +228,12 @@ async function resolveMediaPool ({ listOnly = true, excludeList = false, fromMs,
 
   const unique = [...new Set(ids)]
   const res = await anilistClient.searchAllIDS({ id: unique, page: 1, perPage: 50 })
+  if (unanswered(res)) report.unanswered = true
   let mediaList = res?.data?.Page?.media || []
 
   if (excludeList && Helper.hasList()) {
-    const listEntries = await getSeasonalListEntries()
-    const listIds = new Set(listEntries.map(({ media }) => media.id).filter(Boolean))
-    mediaList = mediaList.filter((media) => !listIds.has(media.id))
+    const isListed = await listedShows()
+    mediaList = mediaList.filter((media) => !isListed(media))
   }
 
   return mediaList.map((media) => ({
@@ -197,14 +247,14 @@ async function resolveMediaPool ({ listOnly = true, excludeList = false, fromMs,
  * Collect unique schedule entries in a time range.
  * @param {number} fromMs
  * @param {number} toMs
- * @param {{ listOnly?: boolean, excludeList?: boolean }} [opts]
+ * @param {{ listOnly?: boolean, excludeList?: boolean, report?: { unanswered?: boolean }, stored?: boolean }} [opts] `stored`: see listTargets.js
  */
 export async function collectScheduleEntries (fromMs, toMs, opts = {}) {
   const listOnly = opts.listOnly ?? true
   const excludeList = !!opts.excludeList
   // The window is passed down so hydration can be limited to shows that could actually have
   // aired in it — see `finishedCouldAirIn`.
-  const pool = await resolveMediaPool({ listOnly: listOnly && !excludeList, excludeList, fromMs, toMs })
+  const pool = await resolveMediaPool({ listOnly: listOnly && !excludeList, excludeList, fromMs, toMs, report: opts.report, stored: opts.stored })
   /** @type {Map<string, import('./types.js').ScheduleEntry>} */
   const map = new Map()
   for (const { media, progress, onList } of pool) {
@@ -222,12 +272,15 @@ export async function collectScheduleEntries (fromMs, toMs, opts = {}) {
 export async function buildWeekSchedule (weekAnchor = Date.now(), opts = {}) {
   const weekStart = startOfWeekMonday(weekAnchor)
   const fromMs = weekStart.getTime()
-  const toMs = fromMs + 7 * DAY_MS
-  const entries = await collectScheduleEntries(fromMs, toMs, opts)
+  const toMs = addLocalDays(weekStart, 7).getTime()
+  /** @type {{ unanswered?: boolean }} */
+  const report = {}
+  const entries = await collectScheduleEntries(fromMs, toMs, { ...opts, report, stored: true }) // shown, never downloaded by
   return {
     weekStart,
     weekEnd: new Date(toMs - 1),
     columns: bucketIntoWeekColumns(entries, weekStart),
-    entries
+    entries,
+    unanswered: !!report.unanswered
   }
 }

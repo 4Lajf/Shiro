@@ -4,7 +4,8 @@
  */
 import { getSeasonalSettings, updateSeasonalSettings } from '../settings.js'
 import { isAskedEpisode, withAsked, withoutAsked } from './whenAvailableCore.js'
-import { rememberEmptyWindow, removeWaitingShow, waitingShows, catchUpWaiting, refreshWaitingShows } from './waitingForRelease.js'
+import { firstEpisode } from '@/modules/anime/nextEpisode.js'
+import { rememberEmptyWindow, forgetRemovals, removeWaitingShow, waitingShows, catchUpWaiting, refreshWaitingShows } from './waitingForRelease.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:whenAvailable')
@@ -21,8 +22,10 @@ export const askedEpisode = (anilistId, episode) => isAskedEpisode(perShow(), an
  */
 export function askWhenAvailable ({ anilistId, episode = null, title = null, aired = false }) {
   if (!anilistId) return
-  const from = Number(episode) > 0 ? Number(episode) : 1
+  const from = episode != null && Number(episode) >= 0 ? Number(episode) : firstEpisode(anilistId)
   updateSeasonalSettings({ perShow: withAsked(perShow(), anilistId, from) })
+  // What "Stop" or removing the show's row left out before is wanted again, from every place that asks.
+  forgetRemovals(anilistId)
   debug(`asked for ${anilistId} from episode ${from}`)
   if (aired) rememberEmptyWindow({ anilistId, episode: from, title })
   // Read its answer now: a release may already be there (a click from the show's menu, with no window open on the episode).

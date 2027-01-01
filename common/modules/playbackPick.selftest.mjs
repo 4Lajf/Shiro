@@ -57,4 +57,14 @@ ok('episode 0 is an episode', () => {
   assert.equal(pickPlaybackFile({ result: zero, asked: { mediaId: OP, episode: 0 } }).file, zero[0])
 })
 
+ok('a file named for two episodes is picked for either of them', () => {
+  const pairs = ['1 ~ 2', '3 ~ 4', '5 ~ 6'].map((e) => file(e))
+  for (const [episode, at] of [[1, 0], [2, 0], [3, 1], [4, 1], [6, 2]]) assert.equal(pickPlaybackFile({ result: pairs, asked: { mediaId: OP, episode } }).file, pairs[at], `episode ${episode}`)
+  assert.equal(pickPlaybackFile({ result: pairs, asked: { mediaId: OP, episode: 7 } }).missing, 7)
+  const mixed = [file('1 ~ 2'), file(3)]
+  assert.equal(pickPlaybackFile({ result: mixed, asked: { mediaId: OP, episode: 2 } }).file, mixed[0])
+  assert.equal(pickPlaybackFile({ result: [file('1 ~ 3'), file(2)], asked: { mediaId: OP, episode: 2 } }).file.media.episode, 2, 'its own file goes first')
+  assert.equal(pickPlaybackFile({ result: pairs, guessEpisode: 4 }).file, pairs[1])
+})
+
 console.log(`playbackPick selftest: ok (${passed} cases)`)

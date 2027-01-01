@@ -47,7 +47,7 @@ export function isPrivateOrReservedIp (rawIp) {
   }
 
   if (net.isIPv4(ip)) {
-    const [a, b] = ip.split('.').map(Number)
+    const [a, b, c] = ip.split('.').map(Number)
     if (a === 0) return true // 0.0.0.0/8
     if (a === 10) return true // 10.0.0.0/8
     if (a === 100 && b >= 64 && b <= 127) return true // 100.64.0.0/10 (CGNAT / Tailscale)
@@ -55,7 +55,7 @@ export function isPrivateOrReservedIp (rawIp) {
     if (a === 169 && b === 254) return true // 169.254.0.0/16 link-local / cloud metadata
     if (a === 172 && b >= 16 && b <= 31) return true // 172.16.0.0/12
     if (a === 192 && b === 168) return true // 192.168.0.0/16
-    if (a === 192 && b === 0) return true // 192.0.0.0/16 IETF/TEST-NET-1
+    if (a === 192 && b === 0 && (c === 0 || c === 2)) return true // 192.0.0.0/24 IETF, 192.0.2.0/24 TEST-NET-1
     if (a === 198 && (b === 18 || b === 19)) return true // benchmarking
     if (a >= 224) return true // multicast / reserved
     return false
@@ -348,12 +348,28 @@ export async function performExtensionFetch (rawUrl, options = {}, deps = {}) {
       const loc = res.headers?.get?.('location')
       if (loc) {
         try { await res.body?.cancel?.() } catch {}
+        const trimmedLoc = String(loc).trim()
+        if (options?.allowMagnetRedirect === true && /^magnet:\?(?:[^#]*&)?xt=urn:btih:[a-z0-9]{32,40}/i.test(trimmedLoc)) {
+          return {
+            ok: true,
+            status: res.status,
+            statusText: res.statusText || '',
+            url: currentUrl,
+            magnet: trimmedLoc.slice(0, 8192),
+            headers: [],
+            body: new Uint8Array(0)
+          }
+        }
         if (hop === MAX_REDIRECTS) throw new Error('Too many redirects')
-        const prevOrigin = new URL(currentUrl).origin
-        const nextUrl = new URL(loc, currentUrl).toString()
+        const prevParsed = new URL(currentUrl)
+        const nextParsed = new URL(loc, currentUrl)
+        if (prevParsed.protocol === 'https:' && nextParsed.protocol === 'http:') {
+          throw new Error('Blocked insecure redirect from https to http')
+        }
+        const nextUrl = nextParsed.toString()
         target = await assertPublicHttpUrl(nextUrl, deps)
         currentUrl = target.url
-        if (new URL(currentUrl).origin !== prevOrigin) {
+        if (new URL(currentUrl).origin !== prevParsed.origin) {
           const stripped = {}
           for (const [k, v] of Object.entries(currentHeaders)) {
             const lower = k.toLowerCase()

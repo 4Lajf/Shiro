@@ -1,6 +1,7 @@
 // App-specific NZB file selection helpers built on top of `nzbManifest.js`.
 import { nzbSelectedFiles, nzbSelectionByNames } from './nzbManifest.js'
 import { wantedEpisodeFileIndexes } from '../../anime/episodeFromName.js'
+import { filmFiles, isNoVideoOfItsOwn } from '../../anime/filmFile.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { isDangerousTorrentFileName } from '../../torrentSafety.js'
 import { episodeCompanions } from '../../torrentSelection.js'
@@ -28,7 +29,16 @@ export function episodeOnlyNzbFiles (manifest, keep) {
   const kept = new Set(keep)
   const files = manifest.files
   const videos = files.flatMap((file, index) => kept.has(file.nzbIndex) && !isDangerousTorrentFileName(file.path) && isVideoFilePath(file.path) ? [index] : [])
-  if (!videos.length) return keep
+  if (!videos.length) {
+    // Even when a selection has no safe video files, never let dangerous executables/scripts slip through (R9).
+    const safeContent = files.filter((file) => kept.has(file.nzbIndex) && !isDangerousTorrentFileName(file.path))
+    if (!safeContent.length) return null
+    const safeNames = new Set(safeContent.map((file) => leafName(file.path).toLowerCase()))
+    const nothingLeftOut = safeContent.length === files.length
+    const out = new Set(safeContent.map((file) => file.nzbIndex))
+    for (const file of manifest.par2) if (kept.has(file.nzbIndex) && (nothingLeftOut || safeNames.has(par2Stem(file.name)))) out.add(file.nzbIndex)
+    return [...out].sort((a, b) => a - b)
+  }
   const held = [...new Set([...videos, ...episodeCompanions(files, videos)])]
   const out = new Set(held.map((index) => files[index].nzbIndex))
   // A set named after a whole file name ("Show - 05.mkv.par2") is that file's; one named after less ("Show - 05.par2") may cover
@@ -43,9 +53,10 @@ export function episodeOnlyNzbFiles (manifest, keep) {
  * The NZB indexes a post queued by hand downloads for the asked episode when the server proved none of its files
  * (nzbDelivery.js `handQueueNzbSelection`): the files whose names state that episode, read as a torrent queued by hand is narrowed
  * (`wantedEpisodeFileIndexes`, with its extras and season hints), and what belongs to them (`episodeOnlyNzbFiles`). null means no
- * opinion, the whole post: names that state no episode, or an archive-only post (its names are inside the archive).
+ * opinion, the whole post: names that state no episode, or an archive-only post (its names are inside the archive). Of a film
+ * (`isFilm`) a number names an extra as often: see anime/filmFile.js.
  * @param {ReturnType<typeof import('./nzbManifest.js').nzbManifest>} manifest
- * @param {{ episodes?: Array<number | string>, extrasTarget?: boolean, extrasKind?: string | null, seasonHint?: number | null }} selection
+ * @param {{ episodes?: Array<number | string>, extrasTarget?: boolean, extrasKind?: string | null, seasonHint?: number | null, isFilm?: boolean, filmTitles?: string[] }} selection
  * @returns {number[] | null}
  */
 export function nzbSelectionByEpisodes (manifest, selection) {
@@ -56,7 +67,9 @@ export function nzbSelectionByEpisodes (manifest, selection) {
     extrasKind: selection?.extrasKind || null,
     seasonHint: Number(selection?.seasonHint) > 0 ? Number(selection?.seasonHint) : null
   })
-  return indexes.length ? episodeOnlyNzbFiles(manifest, nzbSelectedFiles(manifest, indexes)) : null
+  // (A film whose titles are not known is told by its size only where a number would name an extra.)
+  const own = selection?.isFilm === true && (indexes.length || selection.filmTitles?.length) ? filmFiles(manifest.files, indexes, selection.filmTitles) : indexes
+  return own.length ? episodeOnlyNzbFiles(manifest, nzbSelectedFiles(manifest, own)) : null
 }
 
 /**
@@ -94,6 +107,22 @@ export function automaticNzbFiles (manifest, selection = null) {
     return nzbSelectionByEpisodes(manifest, selection)
   }
   return episodeOnlyNzbFiles(manifest, [...manifest.files, ...manifest.par2].map((file) => file.nzbIndex))
+}
+
+/**
+ * Whether a post asked for by hand for one episode holds several videos and none can be told to be that episode. The download program takes
+ * the whole post then; the built-in downloader saves one file as the episode, and the largest of a pack would be another one (as a torrent
+ * is taken: torrentSelection.js `wantedFiles`). Openings, previews and samples beside a film are no second video, and of a film
+ * (`selection.isFilm`) whose titles are not known the largest video is the film when it is at least twice the next one: what is beside it is
+ * a making-of or an interview, whatever its name. Two of like size are parts or versions, and neither is the whole film for sure.
+ * @param {ReturnType<typeof import('./nzbManifest.js').nzbManifest>} manifest @param {any} selection
+ */
+export function isEpisodeUnclear (manifest, selection) {
+  if (!manifest || manifest.archive || !Array.isArray(selection?.episodes) || selection.automatic === true) return false
+  if (nzbSelectionByEpisodes(manifest, selection)) return false
+  const videos = manifest.files.filter(({ path }) => isVideoFilePath(path) && !isDangerousTorrentFileName(path) && !isNoVideoOfItsOwn(leafName(path)))
+  const [largest = 0, next = 0] = videos.map(({ length }) => Number(length) || 0).sort((a, b) => b - a)
+  return videos.length > 1 && !(selection.isFilm === true && !selection.filmTitles?.length && largest >= next * 2 && next > 0)
 }
 
 /**

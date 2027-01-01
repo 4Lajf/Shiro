@@ -79,4 +79,46 @@ assert.match(scene, /<UpdateModal \{kit\} \/>/, 'the scene mounts the real windo
 const scenes = readFileSync(new URL('../common/routes/showcase/scenes.js', import.meta.url), 'utf8')
 assert.match(scenes, /\{ id: 'update', label: 'Update window', component: UpdateWindowScene \}/)
 
+// "Not now", pressed in the app's own window: the version is saved with the settings (their subscribers are told), so the next start
+// does not offer it again. Nothing is drawn.
+{
+  const internal = await import('svelte/internal')
+  const { writable } = await import('simple-store-svelte')
+  const told = {}
+  const settings = writable({ systemNotify: false })
+  const COMMON = new Proxy({}, { get: (_, name) => (name === 'getPlatformInfo' ? () => ({}) : (fn) => { told[name] = fn }) })
+  const modal = Object.assign(writable({}), { UPDATE_PROMPT: 'update', open () {}, close () {} })
+  const module = { COMMON, modal, settings, writable, semver, default: class {}, version: '1.0.0', latestVersion: '2.0.0', updateChannel: writable('stable'), changeLog: writable([]), SUPPORTS: {}, page: { value: 'home' }, toast: {}, createDeferred: () => ({}), uniqueStore: () => ({ subscribe () {} }) }
+  const given = (from) => from === 'svelte/internal' ? internal : from === 'semver' ? { default: semver } : module
+  const code = compile(win, { filename: 'UpdateModal.svelte', generate: 'dom', css: 'none' }).js.code
+    .replace(/^import\s+(\w+) from ["']([^"']+)["'];?$/gm, 'const { default: $1 } = given("$2");')
+    .replace(/^import\s+(\w+),\s*\{([^}]*)\} from ["']([^"']+)["'];?$/gm, (_, one, names, from) => `const { default: ${one}, ${names.replace(/ as /g, ': ')}} = given("${from}");`)
+    .replace(/^import\s+\{([^}]*)\} from ["']([^"']+)["'];?$/gm, (_, names, from) => `const {${names.replace(/ as /g, ': ')}} = given("${from}");`)
+    .replace(/^import ["'][^"']+["'];?$/gm, '')
+    .replace(/^export (?:const (?=\w)|\{[^}]*\};?$)/gm, (all) => (all.includes('{') ? '' : 'const '))
+    .replace('export default', 'return')
+  const hadDocument = globalThis.document
+  globalThis.document = { fullscreenElement: null }
+  const later = [globalThis.setTimeout, globalThis.setInterval]
+  globalThis.setTimeout = globalThis.setInterval = () => ({})
+  const UpdateModal = new Function('given', code)(given)
+  ;[globalThis.setTimeout, globalThis.setInterval] = later
+  internal.set_current_component({ $$: { root: {}, context: new Map() } }) // as if inside another component: it does not draw itself
+  const offered = new UpdateModal({ props: {} })
+  offered.$$.fragment = { p () {} }
+  // A download that failed before anybody pressed Update now: the app no longer says that it is on its way.
+  told.onUpdateAvailable('2.0.0')
+  assert.ok(offered.$$.ctx.includes('downloading'))
+  told.onUpdateAborted()
+  assert.ok(!offered.$$.ctx.includes('downloading'))
+  told.onUpdateDownloaded('2.0.0')
+  let saved = null
+  const stop = settings.subscribe((value) => { saved = JSON.parse(JSON.stringify(value)) })
+  offered.$$.ctx.find((value) => typeof value === 'function' && value.name === 'close')(true)
+  assert.equal(saved.updateVersion, '2.0.0')
+  stop()
+  if (hadDocument === undefined) delete globalThis.document
+  else globalThis.document = hadDocument
+}
+
 console.log(`ui-kit update window selftest: ok (${ids.length} states)`)

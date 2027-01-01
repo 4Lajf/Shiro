@@ -21,8 +21,9 @@
  *
  * Pure (no worker, no renderer state).
  */
-import { isVideoFilePath } from './anime/videoFiles.js'
+import { isVideoFilePath, playableTest } from './anime/videoFiles.js'
 import { episodesFromFileName, explicitEpisodeFromTitle } from './anime/episodeFromName.js'
+import { isSidecarStemMatch } from './library/mediaServerLayout.js'
 import { intentFileSelection } from './torrentDelivery.js'
 import { dangerousTorrentFileIndexes, isDangerousTorrentFileName, writtenFileName, writtenPathHasColon } from './torrentSafety.js'
 
@@ -131,7 +132,7 @@ const SIDE_FILE_EXTENSIONS = {
   // `.sub` comes with its `.idx`; `.sup` is a Blu-ray picture subtitle track
   subtitle: ['ass', 'ssa', 'srt', 'vtt', 'sub', 'idx', 'sup'],
   font: ['ttf', 'ttc', 'otf', 'otc', 'woff', 'woff2'],
-  audio: ['mka', 'flac', 'mp3', 'aac', 'ac3', 'eac3', 'dts', 'opus', 'ogg', 'wav']
+  audio: ['m4a', 'm4b', 'm4p', 'm4r', 'mka', 'flac', 'mp3', 'aac', 'ac3', 'eac3', 'dts', 'opus', 'ogg', 'wav']
 }
 const SIDE_KIND_BY_EXTENSION = new Map(Object.entries(SIDE_FILE_EXTENSIONS).flatMap(([kind, list]) => list.map((ext) => [ext, kind])))
 /** A folder that holds a release's fonts. */
@@ -147,7 +148,7 @@ export function sideFileKind (path) {
 }
 
 /** A folder of subtitles beside the videos: "Subs", "Subtitles", "ENG Subs", "Subs_ENG" (names lower-cased). */
-const SUBS_FOLDER = /^(?:[a-z]{2,3}[ ._-])?sub(?:title)?s?(?:[ ._-][a-z]{2,3})?$/
+export const SUBS_FOLDER = /^(?:[a-z]{2,3}[ ._-])?sub(?:title)?s?(?:[ ._-][a-z]{2,3})?$/
 
 /** What a name was read as, kept: the same names are asked about every time a download's files are decided. */
 const READ_NAMES = new Map()
@@ -230,7 +231,7 @@ function numberedCompanions (videos, side) {
 }
 
 /** @param {string} path @returns {string[]} its folders and name, lower-cased */
-const foldedParts = (path) => String(path || '').replace(/\\/g, '/').split('/').filter(Boolean).map((part) => part.toLocaleLowerCase())
+const foldedParts = (path) => String(path || '').replace(/\\/g, '/').split('/').filter(Boolean).map((part) => part.normalize('NFC').toLocaleLowerCase())
 /** @param {string[]} parts @param {string[]} start */
 const startsWithParts = (parts, start) => start.length <= parts.length && start.every((part, at) => parts[at] === part)
 
@@ -243,10 +244,85 @@ const WORD_CHAR_RE = (() => {
   }
 })()
 
+/** The videos of a release that Shiro may hold, and the subtitle, font and audio files beside them. @param {any[]} list */
+function videosAndSide (list) {
+  const refused = new Set(dangerousTorrentFileIndexes(list))
+  const live = (index) => !!list[index] && !list[index]._destroyed && !refused.has(index)
+  const isPlayable = playableTest(list)
+  const videos = []
+  const side = []
+  list.forEach((file, index) => {
+    if (!live(index)) return
+    const parts = foldedParts(pathOf(file))
+    const name = parts.at(-1) || ''
+    const dir = parts.slice(0, -1)
+    if (isPlayable(file)) return void videos.push({ index, dir, name, stem: name.replace(/\.[^.]+$/, '') })
+    const kind = sideFileKind(pathOf(file))
+    if (kind) side.push({ index, kind, dir, name })
+  })
+  return { videos, side }
+}
+
+/**
+ * Of several videos of the same name ("Season 1/01.mkv", "Season 2/01.mkv"), those a file lies with: in or under the video's own
+ * folder, else under a folder called like the video's ("Subs/Season 1/01.ass"). None when that does not tell them apart.
+ * @param {{ index: number, dir: string[] }[]} sameName @param {string[]} dir the file's folders
+ */
+function nearestVideos (sameName, dir) {
+  if (sameName.length < 2) return sameName
+  const nearness = (video) => startsWithParts(dir, video.dir) ? 1 + video.dir.length : video.dir.length && dir.includes(video.dir.at(-1)) ? 0.5 : 0
+  const best = Math.max(...sameName.map(nearness))
+  const nearest = sameName.filter((video) => nearness(video) === best)
+  // The same name twice in one folder is one episode in two files.
+  return nearest.every((video) => video.dir.join('/') === nearest[0].dir.join('/')) ? nearest : []
+}
+
+/**
+ * Whose a release's subtitle and audio files are. The one rule for it: what comes with a download (`episodeCompanions`) and what the
+ * player is given (client/core/webtorrent.js, client/lib/localFileServer.js) are both read off it, for every video of the release at
+ * once, so that a file is never handed to a video while another has the better claim. A file that nothing ties to one video is
+ * nobody's: subtitles of another episode are worse than none.
+ * @param {any[]} files the release's files, in its own order
+ * @param {{ isRelease?: boolean }} [opts] `isRelease` false: the files of a folder on the disk, where a single video does not own all
+ *   the rest
+ * @returns {Map<number, Set<number>>} side file index -> the videos it belongs to
+ */
+export function sideFileOwners (files, { isRelease = true } = {}) {
+  const { videos, side: every } = videosAndSide(Array.isArray(files) ? files : [])
+  const side = every.filter((file) => file.kind !== 'font')
+  /** @type {Map<number, Set<number>>} */
+  const owners = new Map()
+  if (!videos.length) return owners
+  if (isRelease && videos.length === 1) return new Map(side.map((file) => [file.index, new Set([videos[0].index])]))
+  /** @type {Map<string, typeof videos>} */
+  const byStem = new Map()
+  for (const video of videos) if (video.stem) byStem.set(video.stem, [...(byStem.get(video.stem) || []), video])
+  const unclaimed = []
+  for (const file of side) {
+    // In a folder called like the video, else named after it: the longest name that fits ("Show 2.ass" is never "Show.mkv"'s beside a "Show 2.mkv").
+    let stem = file.dir.filter((folder) => byStem.has(folder)).at(-1)
+    for (let end = file.name.length; !stem && end > 0; end--) {
+      const start = file.name.slice(0, end)
+      const next = file.name.charAt(end)
+      if (!byStem.has(start) || WORD_CHAR_RE.test(next)) continue
+      // "Show - 01.ass", "Show - 01.eng.srt", "Show - 01 [5.1].mka"; "Movie 2.ass" and "Show - 05.5.ass" are another's.
+      if (!/[[(]/.test(next) && !isSidecarStemMatch(start, start + (/[. _]/.test(next) ? next : ' ') + file.name.slice(end + 1).replace(/\.?[^.]+$/, ''))) break
+      stem = start
+    }
+    if (!stem) { unclaimed.push(file); continue }
+    const near = nearestVideos(byStem.get(stem), file.dir)
+    if (near.length) owners.set(file.index, new Set(near.map((video) => video.index)))
+  }
+  // By episode number alone, for what no name claimed.
+  for (const [index, owner] of numberedCompanions(videos, unclaimed)) owners.set(index, new Set([owner]))
+  return owners
+}
+
 /**
  * The files that belong to the wanted videos and come with them: by what a release looks like on disk, never by a file's claim.
  * - A subtitle or audio file named after the video ("Show - 01.mkv": "Show - 01.ass", "Show - 01.eng.srt", "Show - 01 [5.1].mka"),
- *   anywhere in the release, or lying in a folder named exactly like the video ("Subs/Show - 01/2_English.srt").
+ *   anywhere in the release, or lying in a folder named exactly like the video ("Subs/Show - 01/2_English.srt"); of two videos of
+ *   that name the one it lies with (`sideFileOwners`).
  * - A subtitle or audio file beside the video, or in a subtitles folder right inside its folder, whose name states the video's
  *   episode number and nothing else in common ("05.ass", "E05.en.ass", "Show - 05.srt"), when no other video there has that
  *   number (`numberedCompanions`).
@@ -260,47 +336,19 @@ const WORD_CHAR_RE = (() => {
  */
 export function episodeCompanions (files, wanted) {
   const list = Array.isArray(files) ? files : []
-  const refused = new Set(dangerousTorrentFileIndexes(list))
-  const live = (index) => !!list[index] && !list[index]._destroyed && !refused.has(index)
-  const videos = list.flatMap((file, index) => live(index) && isVideoFilePath(pathOf(file)) ? [index] : [])
-  const kept = indexList(wanted).filter((index) => videos.includes(index)).map((index) => {
-    const parts = foldedParts(pathOf(list[index]))
-    return { index, dir: parts.slice(0, -1), stem: (parts.at(-1) || '').replace(/\.[^.]+$/, '') }
-  })
+  const { videos, side } = videosAndSide(list)
+  const isWanted = new Set(indexList(wanted))
+  const kept = videos.filter((video) => isWanted.has(video.index))
   const companions = new Set()
   if (!kept.length) return companions
-  const side = list.flatMap((file, index) => {
-    const kind = live(index) ? sideFileKind(pathOf(file)) : null
-    if (!kind) return []
-    const parts = foldedParts(pathOf(file))
-    return [{ index, kind, dir: parts.slice(0, -1), name: parts.at(-1) || '' }]
-  })
   if (videos.length === 1) return new Set(side.map((file) => file.index))
   // Where an episode's fonts may lie: the video's folder, and the folder of each subtitle that belongs to it.
   const fontHomes = kept.map((video) => video.dir)
+  const owners = sideFileOwners(list)
   for (const file of side) {
-    if (file.kind === 'font') continue
-    const belongs = kept.some((video) => {
-      if (!video.stem) return false
-      // "01.mkv" owns "01.ass" and "01.eng.ass", never "010.ass": what follows the video's name is not a letter or a digit.
-      const named = file.name.startsWith(video.stem) && !WORD_CHAR_RE.test(file.name.charAt(video.stem.length))
-      return named || file.dir.includes(video.stem)
-    })
-    if (!belongs) continue
+    if (![...(owners.get(file.index) || [])].some((video) => isWanted.has(video))) continue
     companions.add(file.index)
     if (file.kind === 'subtitle') fontHomes.push(file.dir)
-  }
-  // By episode number alone, for what no name claimed: a file comes when the one video it belongs to is a wanted one.
-  const unclaimed = side.filter((file) => file.kind !== 'font' && !companions.has(file.index))
-  if (unclaimed.length) {
-    const everyVideo = videos.map((index) => { const parts = foldedParts(pathOf(list[index])); return { index, dir: parts.slice(0, -1), name: parts.at(-1) || '' } })
-    const wantedVideos = new Set(kept.map((video) => video.index))
-    for (const [index, owner] of numberedCompanions(everyVideo, unclaimed)) {
-      if (!wantedVideos.has(owner)) continue
-      companions.add(index)
-      const file = unclaimed.find((entry) => entry.index === index)
-      if (file?.kind === 'subtitle') fontHomes.push(file.dir)
-    }
   }
   const sameParts = (a, b) => a.length === b.length && startsWithParts(a, b)
   for (const file of side) {
@@ -339,13 +387,17 @@ export function droppedAfterRequest (files, dropped, intent) {
  *   `whole`: every video is wanted because none was named. `wholePackFallback` (the name is from when every video was taken
  *   then): an episode was named, the release has several videos and no file matched it. NONE of them is taken for it (owner:
  *   "by default you should only download the episode"; until 2026-11-12 every video of the pack came down instead). The
- *   download's row says so and lists the videos, each with "Download this file too"; a release with one video is taken as it is.
+ *   download's row says so and lists the videos, each with "Download this file too"; a release with one video is taken as it is, and so
+ *   is a film among its extras (anime/filmFile.js).
  */
 export function wantedFiles (files, record = {}) {
   const list = Array.isArray(files) ? files : []
   const refused = new Set(dangerousTorrentFileIndexes(list))
-  const videos = list.flatMap((file, index) => file && !file._destroyed && !refused.has(index) && isVideoFilePath(pathOf(file)) ? [index] : [])
+  const isPlayable = playableTest(list)
+  const videos = list.flatMap((file, index) => file && !file._destroyed && !refused.has(index) && isPlayable(file) ? [index] : [])
   const isVideo = new Set(videos)
+  // Sound files are found by their names as videos are when there is nothing else to play.
+  const named = videos.some((index) => !isVideoFilePath(pathOf(list[index]))) ? list.map((file, index) => ({ path: pathOf(file) + (isVideo.has(index) ? '.mp4' : ''), length: file?.length })) : list
   const intents = Array.isArray(record.intents) ? record.intents : []
   const wanted = new Set()
   const hintStatuses = []
@@ -354,7 +406,7 @@ export function wantedFiles (files, record = {}) {
   let fallbackToVideos = false
   for (const intent of intents) {
     // The server's proven files when the request carries them (still at their index and path), else the episodes by file name.
-    const selection = intentFileSelection(list, intent)
+    const selection = intentFileSelection(named, intent)
     if (selection.fileIndexHintStatus !== 'absent') hintStatuses.push(selection.fileIndexHintStatus)
     if (selection.usedFileIndexHint) usedFileIndexHint = true
     const matches = selection.selectedFileIndexes.filter((index) => isVideo.has(index))
@@ -393,7 +445,8 @@ export function deliveredFiles (files, wanted, opts = {}) {
   const refused = new Set(dangerousTorrentFileIndexes(list))
   const keep = new Set(indexList(wanted))
   const live = list.flatMap((file, index) => file && !file._destroyed && !refused.has(index) ? [index] : [])
-  const hasVideo = live.some((index) => isVideoFilePath(pathOf(list[index])))
+  const isPlayable = playableTest(list)
+  const hasVideo = live.some((index) => isPlayable(list[index]))
   const alive = new Set(live)
   // No video at all (music, pictures, a pasted torrent of anything): its subtitle, font and audio files, and what is brought in.
   const held = hasVideo ? new Set(live.filter((index) => keep.has(index))) : new Set(live.filter((index) => sideFileKind(pathOf(list[index]))))
@@ -415,8 +468,9 @@ export function deliveredFiles (files, wanted, opts = {}) {
 export function otherFileRows (files, wanted, opts = {}) {
   const list = Array.isArray(files) ? files : []
   const refused = new Set(dangerousTorrentFileIndexes(list))
+  const isPlayable = playableTest(list)
   const held = deliveredFiles(list, wanted, opts)
-  const companions = episodeCompanions(list, [...held].filter((index) => isVideoFilePath(pathOf(list[index]))))
+  const companions = episodeCompanions(list, [...held].filter((index) => isPlayable(list[index])))
   const brought = new Set(indexList(opts?.broughtIn))
   const limit = Number.isInteger(opts?.limit) && Number(opts?.limit) >= 0 ? Number(opts?.limit) : 300
   const rows = []
@@ -425,7 +479,7 @@ export function otherFileRows (files, wanted, opts = {}) {
     if (!file || /** @type {any} */ (file)._destroyed) continue
     const path = pathOf(file).split('\\').join('/')
     const blocked = refused.has(index) || !canBeBroughtIn(pathOf(file))
-    if (!blocked && isVideoFilePath(path)) continue
+    if (!blocked && isPlayable(file)) continue
     if (rows.length >= limit) { more++; continue }
     const size = Number(file.length) || 0
     // A blocked file counts as complete inside the engine so the rest can finish; nothing of it is ever on disk.

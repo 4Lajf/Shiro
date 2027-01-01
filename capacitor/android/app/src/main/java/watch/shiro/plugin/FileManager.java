@@ -19,8 +19,11 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.security.MessageDigest;
 import java.util.Locale;
+import java.util.UUID;
 
 @CapacitorPlugin(name = "FileManager")
 public class FileManager extends Plugin {
@@ -59,6 +62,27 @@ public class FileManager extends Plugin {
     } else {
       result.put("granted", true);
     }
+    call.resolve(result);
+  }
+
+  /** Tried for real: what Android allows in a folder differs by version, maker and memory card, and no permission tells it. */
+  static boolean canWriteTo(File folder) {
+    File probe = new File(folder, ".shiro-" + UUID.randomUUID());
+    try (FileOutputStream out = new FileOutputStream(probe)) {
+      out.write(1);
+    } catch (IOException | SecurityException refused) {
+      return false;
+    } finally {
+      probe.delete();
+    }
+    return true;
+  }
+
+  @PluginMethod
+  public void canWriteFolder(PluginCall call) {
+    String path = call.getString("path", "");
+    JSObject result = new JSObject();
+    result.put("writable", path != null && path.startsWith("/") && canWriteTo(new File(path)));
     call.resolve(result);
   }
 

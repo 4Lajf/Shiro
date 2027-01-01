@@ -33,6 +33,12 @@ export function lastAired (nodes, variables, now = new Date()) {
 }
 
 /**
+ * AniList's start date as a day (its months count from 1, a Date's from 0); one without a day is the month's first.
+ * @param {{ year: number, month: number, day?: number | null }} date
+ */
+export const startDay = (date) => new Date(date.year, date.month - 1, date.day || 1)
+
+/**
  * A label's "{suffix}" filled in for the time left until the episode airs (seconds; zero or less: it has aired). One wording
  * wherever the app counts down to an episode (owner 2026-11-11: "Episode 5 airs in DD:HH:MM", the date as the hover text):
  * "Episode 5 airs in" + the countdown; once it has aired "Episode 5 came out" + how long + "ago" (the caller adds "ago" to the time).

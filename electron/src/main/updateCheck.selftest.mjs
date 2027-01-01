@@ -51,7 +51,7 @@ function gateWith (keys, notes = {}) {
   const removed = []
   const gate = makeUpdateGate({
     keys,
-    fetchNote: async (address) => { asked.push(address); if (!(address in notes)) throw new Error('no note (404)'); return notes[address] },
+    fetchNote: async (address) => { asked.push(address); if (!(address in notes)) throw Object.assign(new Error('no note (404)'), { answered: true }); return notes[address] },
     remove: async (file) => { removed.push(file); rmSync(file, { force: true }) }
   })
   return { gate, asked, removed }
@@ -151,6 +151,36 @@ await ok('no note beside the installer: refused and deleted', async () => {
   const { file } = installer()
   const { gate, removed } = gateWith(keys)
   await refused(gate, removed, file, '6.5.0', 'no note')
+})
+
+// The real fetch of a note, over a stand-in for the network.
+await ok('a note that could not be fetched now: nothing passes, nothing is deleted, and the next check can pass', async () => {
+  const { file, name, fields } = installer()
+  const removed = []
+  const gate = makeUpdateGate({ keys, remove: async (one) => { removed.push(one) } })
+  const realFetch = globalThis.fetch
+  let answer = null
+  globalThis.fetch = async (address) => { assert.equal(address, noteAddress('6.5.0', name)); return answer() }
+  try {
+    for (const now of [() => { throw new TypeError('fetch failed') }, () => new Response('', { status: 503 }), () => new Response('', { status: 429 })]) {
+      answer = now
+      const said = await gate.downloaded({ version: '6.5.0', downloadedFile: file })
+      assert.deepEqual([said.ok, said.later], [false, true])
+      assert.equal((await gate.beforeInstall()).ok, false, 'never installed unchecked')
+    }
+    assert.ok(existsSync(file))
+    assert.deepEqual(removed, [])
+    answer = () => new Response(everyday.note(fields))
+    assert.deepEqual(await gate.downloaded({ version: '6.5.0', downloadedFile: file }), { ok: true, checked: true })
+    assert.equal((await gate.beforeInstall()).ok, true)
+    // An answer that there is no note, or something that is none, is refused.
+    for (const bad of [() => new Response('', { status: 404 }), () => new Response('x'.repeat(NOTE_LIMIT + 1)), () => new Response(stranger.note(fields))]) {
+      answer = bad
+      removed.length = 0
+      const said = await gate.downloaded({ version: '6.5.0', downloadedFile: file })
+      assert.deepEqual([said.ok, said.later, removed], [false, undefined, [file]])
+    }
+  } finally { globalThis.fetch = realFetch }
 })
 
 await ok('a note signed by somebody else: refused and deleted', async () => {

@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { registerBackOverlay } from '@/modules/navigation.js'
-  import { profiles, settings, sync, getProfileKey } from '@/modules/settings.js'
+  import { profiles, sync, getProfileKey } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { getMediaMaxEp } from '@/modules/anime/anime.js'
   import { plainStatusLine } from '@/modules/plainWords.js'
@@ -14,6 +14,9 @@
   import CalendarPicker from '@/components/CalendarPicker.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
   import Helper from '@/modules/providers/helper.js'
+  import { localMediaListEntry } from '@/modules/localList/index.js'
+  import { malRefused } from '@/modules/providers/lib/refusedUpdates.js'
+  import { ticked, knownParts, editorVariables, addWaiting, addUnread, partKnown, guessedDay, statusEpisode, smileyOf, starsOf } from '@/modules/providers/listEditor.js'
   import Debug from 'debug'
   import { cutText } from '@/modules/lib/cutText.js'
   const debug = Debug('ui:scoring')
@@ -53,13 +56,22 @@
 
   /** The entry as it was when the editor opened (or was read fresh): what "no changes" is measured against. */
   let original = null
+  /** The entry the editor was filled from. @type {any} */
+  let filledFrom = null
+  /** That entry, once the account's list turned out not to have it any more. @type {any} */
+  let gone = null
   /** What the viewer changed by hand: a fresh read of the entry arriving late never overwrites it. */
   let touched = new Set()
-  /** Whether each optional detail (notes, private mark, custom lists) is known; unknown and untouched, it is not sent,
-   * so a save never wipes what the editor could not read. */
-  let notesKnown = false
-  let privateKnown = false
-  let listsKnown = false
+  /** The dates a chosen status filled in by itself: given up for the account's own when those are read. */
+  let guessed = new Set()
+  /** The episode shown comes from the chosen status (`statusEpisode`), and not from the viewer. */
+  let isEpisodeByStatus = false
+  /** The custom lists the viewer ticked or unticked here, by name. */
+  let toggled = new Map()
+  /** Which parts of the entry are known; unknown and untouched, one is not sent, so a save never wipes what the editor could not read. */
+  let known = knownParts(null)
+  /** The account's entry being read, for a save made before it arrived. @type {Promise<{ known: boolean, entry: any }>} */
+  let reading = Promise.resolve({ known: false, entry: null })
   let openCount = 0
 
   const scoreName = {
@@ -91,11 +103,6 @@
   const pad = (number) => String(number).padStart(2, '0')
   /** AniList's date as a date field's value; a date known only in part has no day to show. @param {any} date */
   const toField = (date) => date?.year && date.month && date.day ? `${date.year}-${pad(date.month)}-${pad(date.day)}` : ''
-  /** A date field's value as AniList's date; an empty field is a date with nothing in it, which clears it. @param {string} value */
-  function toFuzzy (value) {
-    const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || '')
-    return parts ? { year: Number(parts[1]), month: Number(parts[2]), day: Number(parts[3]) } : { year: null, month: null, day: null }
-  }
   function today () {
     const now = new Date()
     return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
@@ -107,8 +114,8 @@
     switch (scoreFormat) {
       case 'POINT_100': return String(raw)
       case 'POINT_10_DECIMAL': return String(raw / 10)
-      case 'POINT_5': return `${raw >= 90 ? 5 : raw >= 70 ? 4 : raw >= 50 ? 3 : raw >= 30 ? 2 : 1} / 5`
-      case 'POINT_3': return FACES[(raw >= 61 ? 3 : raw >= 31 ? 2 : 1) - 1].name
+      case 'POINT_5': return `${starsOf(raw)} / 5`
+      case 'POINT_3': return FACES[smileyOf(raw) - 1].name
       default: return String(Math.floor(raw / 10))
     }
   }
@@ -131,13 +138,13 @@
     for (const list of entry?.customLists || []) add(typeof list === 'string' ? list : list?.name, typeof list === 'string' ? true : list?.enabled)
     return out
   }
-  /** @param {{ name: string, enabled: boolean }[]} lists */
-  const ticked = (lists) => lists.filter((list) => list.enabled).map((list) => list.name)
+  /** An entry's custom lists with the viewer's own ticks on them. @param {any} entry @param {Map<string, boolean>} ticks */
+  const listsWith = (entry, ticks) => listsOf(entry).map((list) => (ticks.has(list.name) ? { ...list, enabled: ticks.get(list.name) } : list))
 
   /**
    * Fills the editor from an entry, leaving alone what the viewer already changed, and takes it as the entry "as it was".
    * @param {any} entry the show's list entry, or null when it is on no list
-   * @param {boolean} fresh read just now from AniList (its notes, private mark, lists and exact score are known)
+   * @param {boolean} fresh read just now from the site (or kept on this device): an entry it does not have is none
    */
   function fill (entry, fresh) {
     const ani = !!Helper.isAniAuth()
@@ -152,18 +159,28 @@
       isPrivate: !!entry?.private,
       customLists: ani ? listsOf(entry) : []
     }
+    if (fresh) for (const field of guessed) if (from[field] || partKnown(entry, field)) { touched.delete(field); guessed.delete(field) }
+    if (isEpisodeByStatus) touched.delete('episode')
     if (!touched.has('status')) status = from.status
     if (!touched.has('episode')) episode = from.episode
+    if (isEpisodeByStatus) takeStatusEpisode(entry) // as the entry turned out to be: a rewatch under way elsewhere goes on
     if (!touched.has('score')) scoreRaw = from.scoreRaw
     if (!touched.has('repeat')) repeat = from.repeat
     if (!touched.has('startDate')) startDate = from.startDate
     if (!touched.has('finishDate')) finishDate = from.finishDate
+    // A date filled in before the entry was read has to fit the one the entry turned out to have.
+    if (guessed.has('startDate') && !guessedDay('startDate', { finishDate }, startDate)) {
+      touched.delete('startDate')
+      guessed.delete('startDate')
+      startDate = ''
+    }
+    if (guessed.has('finishDate')) finishDate = guessedDay('finishDate', { startDate }, finishDate)
     if (!touched.has('notes')) notes = from.notes
     if (!touched.has('private')) isPrivate = from.isPrivate
-    if (!touched.has('lists')) customLists = from.customLists
-    notesKnown = fresh || !entry || entry.notes !== undefined
-    privateKnown = fresh || !entry || typeof entry.private === 'boolean'
-    listsKnown = fresh || !entry || Array.isArray(entry.customLists)
+    customLists = touched.has('lists') && ani ? listsWith(entry, toggled) : from.customLists
+    // A show with no entry here can still be on the account's list (added on the website, or the list was not read yet).
+    known = knownParts(entry, { fresh, account: ani || !!Helper.isMalAuth() })
+    filledFrom = entry
     original = { ...from, lists: ticked(from.customLists).join('\n') }
   }
 
@@ -202,11 +219,13 @@
   // Derived editor state MUST sit after `openEditor()` in Svelte 4 source order so initial inline mount
   // sees the populated `target`, `status`, `scoreRaw`, `notes`, and `customLists` immediately (Delete button,
   // "Edit List Entry" heading, and score word).
-  $: stars = scoreRaw >= 90 ? 5 : scoreRaw >= 70 ? 4 : scoreRaw >= 50 ? 3 : scoreRaw >= 30 ? 2 : scoreRaw > 0 ? 1 : 0
-  $: face = scoreRaw >= 61 ? 3 : scoreRaw >= 31 ? 2 : scoreRaw > 0 ? 1 : 0
+  $: stars = starsOf(scoreRaw)
+  $: face = smileyOf(scoreRaw)
   $: scoreWord = scoreRaw > 0 ? scoreName[Math.max(1, Math.min(10, Math.round(scoreRaw / 10)))] : 'Not Rated'
   $: datesWrong = !!(startDate && finishDate && startDate > finishDate)
-  $: onList = !!target?.mediaListEntry
+  $: resolvedMediaEntry = media?.mediaListEntry || (!Helper.isAniAuth() && !Helper.isMalAuth() && media?.id ? localMediaListEntry(media.id) : null)
+  $: resolvedTargetEntry = target?.mediaListEntry || (!Helper.isAniAuth() && !Helper.isMalAuth() && target?.id ? localMediaListEntry(target.id) : null)
+  $: onList = !!resolvedTargetEntry
   $: canSave = status !== 'NOT IN LIST' && !datesWrong
   /** Beside the score's name: the score in the viewer's own words. */
   $: scoreNote = scoreFormat === 'POINT_5' ? (stars ? `${stars} of 5` : 'Not Rated') : scoreFormat === 'POINT_3' ? (face ? FACES[face - 1].name : 'Not Rated') : scoreWord
@@ -227,42 +246,65 @@
   function openEditor () {
     target = media
     touched = new Set()
+    guessed = new Set()
+    isEpisodeByStatus = false
+    gone = null
+    toggled = new Map()
     scoreFormat = Helper.isAniAuth() ? (Helper.getUser()?.mediaListOptions?.scoreFormat || 'POINT_10') : 'POINT_10'
     maxEpisodes = getMediaMaxEp(media) || 0
     totalEpisodes = maxEpisodes ? `${maxEpisodes}` : '?'
     hoverStar = 0
-    fill(media?.mediaListEntry, false)
+    const signedOut = !Helper.isAniAuth() && !Helper.isMalAuth()
+    const resolvedEntry = media?.mediaListEntry || (signedOut && media?.id ? localMediaListEntry(media.id) : null)
+    fill(resolvedEntry, signedOut && Boolean(resolvedEntry))
     // The entry as AniList has it now: its notes, private mark, custom lists, dates and exact score (the app's own copy rounds
-    // the score to 10 and, from the list fetch, has no notes).
+    // the score to 10 and, from the list fetch, has no notes), and as MyAnimeList has it: the app's copy can be older than both.
     const opened = ++openCount
-    if (Helper.isAniAuth() && media?.mediaListEntry && media.id) {
-      Promise.resolve(anilistClient.listEntry({ id: media.id })).then((res) => {
-        const entry = res?.data?.MediaList
-        if (entry && open && opened === openCount) fill(entry, true)
-      }).catch(() => {})
+    reading = !signedOut ? Helper.accountEntry(media) : Promise.resolve({ known: false, entry: null })
+    reading.then(({ known: answered, entry }) => {
+      if (!answered || !open || opened !== openCount) return
+      // Taken off the list elsewhere: the editor keeps what it shows, and a save puts all of it back.
+      if (resolvedEntry && !entry) { known = knownParts(null, { fresh: true }); gone = resolvedEntry; return }
+      if (!resolvedEntry && entry) target = { ...target, mediaListEntry: entry }
+      fill(entry, true)
+    })
+  }
+
+  /** Puts the episode where the chosen status has it, or back where the entry has it when only an earlier choice had moved it. @param {any} entry */
+  function takeStatusEpisode (entry) {
+    if (isEpisodeByStatus) {
+      isEpisodeByStatus = false
+      touched.delete('episode')
+      episode = Number(entry?.progress) || 0
     }
+    const own = statusEpisode(status, entry, { total: maxEpisodes, isFinished: target?.status === 'FINISHED' })
+    if (own == null || (status === 'REPEATING' && touched.has('episode'))) return // typed before the status was chosen: it stays
+    touch('episode')
+    episode = own
+    isEpisodeByStatus = true
   }
 
   function statusChanged () {
     touch('status')
+    takeStatusEpisode(filledFrom)
     // As AniList's own editor does: watching starts today, a completed show was finished today and every episode was seen.
-    if (['CURRENT', 'REPEATING'].includes(status) && !startDate) {
+    const start = guessedDay('startDate', { finishDate }, today())
+    if (['CURRENT', 'REPEATING'].includes(status) && !startDate && start && !partKnown(filledFrom, 'startDate')) {
       touch('startDate')
-      startDate = today()
+      guessed.add('startDate')
+      startDate = start
     }
     if (status === 'COMPLETED') {
-      if (!finishDate) {
+      if (!finishDate && !partKnown(filledFrom, 'finishDate')) {
         touch('finishDate')
-        finishDate = today()
-      }
-      if (maxEpisodes && target?.status === 'FINISHED') {
-        touch('episode')
-        episode = maxEpisodes
+        guessed.add('finishDate')
+        finishDate = guessedDay('finishDate', { startDate }, today())
       }
     }
   }
 
   function episodeChanged () {
+    isEpisodeByStatus = false
     touch('episode')
     // An episode watched of a show on no list yet: it is being watched.
     if (episode > 0 && status === 'NOT IN LIST') {
@@ -280,6 +322,7 @@
   /** @param {'startDate' | 'finishDate'} field @param {string} value a date field's value; '' clears the date */
   function setDate (field, value) {
     touch(field)
+    guessed.delete(field)
     if (field === 'startDate') startDate = value
     else finishDate = value
   }
@@ -288,6 +331,7 @@
   function toggleList (list) {
     touch('lists')
     list.enabled = !list.enabled
+    toggled.set(list.name, list.enabled)
     customLists = customLists
   }
 
@@ -301,19 +345,20 @@
     episode = 0
     status = 'NOT IN LIST'
     const media = target
-    if (media?.mediaListEntry) {
-      const res = await Helper.delete(media, Helper.isAniAuth() ? {id: media.mediaListEntry.id, idAni: media.id} : {idMal: media.idMal})
+    const entry = media?.mediaListEntry || (!Helper.isAniAuth() && !Helper.isMalAuth() && media?.id ? localMediaListEntry(media.id) : null)
+    if (entry) {
+      const res = await Helper.delete(media, Helper.isAniAuth() ? {id: entry.id, idAni: media.id} : {idMal: media.idMal})
       const description = `${anilistClient.title(media)} has been deleted from your list.`
       printToast(res, description, false, false)
-      if (sync.value.length > 0) { // handle profile syncing
+      const primaryDeleteOk = Boolean(
+        res && !res.errors?.length && !res.error && res.refusedBySite !== true &&
+        (Helper.isAniAuth() || (!Helper.isAniAuth() && !Helper.isMalAuth()) ? res?.data?.DeleteMediaListEntry?.deleted : !malRefused(res))
+      )
+      if (primaryDeleteOk && sync.value.length > 0) { // handle profile syncing
         for (const profile of profiles.value) {
           if (sync.value.includes(getProfileKey(profile))) {
-            const anilist = profile.viewer?.data?.Viewer?.avatar
-            const listId = (anilist ? { id: (await anilistClient.getUserLists({userID: profile.viewer.data.Viewer.id, token: profile.token}))?.data?.MediaListCollection?.lists?.flatMap(list => list.entries).find(({ media: listMedia }) => listMedia.id === media.id)?.media?.mediaListEntry?.id } : { idMal: media.idMal })
-            if (listId?.id || listId?.idMal) {
-              const res = await Helper.delete(media, {...listId, token: profile.token, refresh_in: profile.refresh_in, anilist})
-              printToast(res, description, false, profile)
-            }
+            const res = await Helper.deleteLinkedEntry(profile, media)
+            if (res !== undefined) printToast(res, description, false, profile)
           }
         }
       }
@@ -324,59 +369,48 @@
     const media = target
     if (!status.includes('NOT IN LIST')) {
       const ani = !!Helper.isAniAuth()
-      const score10 = Math.round(scoreRaw / 10)
-      const lists = ticked(customLists)
-      const variables = {
-              id: media.id,
-              idMal: media.idMal,
-              status,
-              episode,
-              score: Helper.isAniAuth() ? scoreRaw : score10, // AniList score scale is out of 100, others use a scale of 10.
-              repeat,
-              lists
-            }
-      // A date is sent only when it was changed here: one left alone stays as the list site has it (a date AniList knows only
-      // in part has no day to show, and must not be cleared by a save that never touched it).
-      if (startDate !== original.startDate) variables.startedAt = toFuzzy(startDate)
-      if (finishDate !== original.finishDate) variables.completedAt = toFuzzy(finishDate)
-      // The notes are kept on every list (AniList, MyAnimeList, this device); the private mark and the custom lists are AniList's
-      // own. Each is sent when it is known or was changed here.
-      const sendNotes = Helper.keepsList() && (notesKnown || touched.has('notes'))
-      const sendPrivate = ani && (privateKnown || touched.has('private'))
-      const sendLists = ani && customLists.length > 0 && (listsKnown || touched.has('lists'))
-      if (sendNotes) variables.notes = notes
-      if (sendPrivate) variables.private = isPrivate
-      if (sendLists) variables.customLists = lists
-      const changed = !media?.mediaListEntry || status !== original.status || episode !== original.episode || scoreRaw !== original.scoreRaw || repeat !== original.repeat ||
+      const score100 = scoreRaw
+      const syncScore = touched.has('score') // both read now: the editor can be opened on another show while this one is saved
+      const now = { status, episode, scoreRaw, repeat, startDate, finishDate, notes, isPrivate, customLists }
+      const edit = { original, touched, guessed, known, ani, entry: filledFrom, gone }
+      const changed = !media?.mediaListEntry || gone || status !== original.status || episode !== original.episode || scoreRaw !== original.scoreRaw || repeat !== original.repeat ||
         startDate !== original.startDate || finishDate !== original.finishDate ||
-        (sendNotes && notes !== original.notes) || (sendPrivate && isPrivate !== original.isPrivate) || (sendLists && lists.join('\n') !== original.lists)
+        notes !== original.notes || isPrivate !== original.isPrivate || ticked(customLists).join('\n') !== original.lists
       const scoreText = scoreWords(scoreRaw)
       const description = `Title: ${anilistClient.title(media)}\nStatus: ${Helper.statusName[status]}\nEpisode: ${episode} / ${totalEpisodes}${scoreText ? `\nYour Score: ${scoreText}` : ''}`
       if (changed) {
+        // Saved before the account's entry was read: it is waited for a moment. Without it, what was not touched is left out.
+        const ticks = toggled
+        const show = isEpisodeByStatus && { total: maxEpisodes, isFinished: media?.status === 'FINISHED' } // read now, as `syncScore`
+        const live = edit.known.fresh ? null : await Promise.race([reading, new Promise((resolve) => setTimeout(() => resolve(null), 5_000))])
+        if (live?.known && !live.entry) { // on no list: saved whole
+          edit.known = knownParts(null, { fresh: true })
+          edit.gone = edit.entry
+        }
+        if (show && live?.known) {
+          const from = live.entry || edit.entry
+          const own = statusEpisode(now.status, from, show)
+          now.episode = own ?? (Number(from?.progress) || 0)
+          if (own == null) edit.touched = new Set([...edit.touched].filter((field) => field !== 'episode'))
+        }
+        let { variables, waiting } = editorVariables(media, now, edit)
+        if (waiting) {
+          if (live?.known) variables = addWaiting(variables, waiting, live.entry, waiting.lists ? listsWith(live.entry, ticks) : [])
+          else variables = addUnread(variables, waiting, edit.known, now.customLists)
+          if (!live?.known && waiting.lists && !edit.known.lists) toast.warning('Your custom lists were not changed', { description: 'AniList did not say which lists this show is on. Try again in a moment.', duration: 9000 })
+        }
         const res = await Helper.entry(media, variables)
         printToast(res, description, true, false)
-        if (sync.value.length > 0) { // handle profile syncing
-          for (const profile of profiles.value) {
-            if (sync.value.includes(getProfileKey(profile))) {
-              const anilist = profile.viewer?.data?.Viewer?.avatar
-              const lists = anilist ? (await anilistClient.getUserLists({userID: profile.viewer.data.Viewer.id, token: profile.token}))?.data?.MediaListCollection?.lists?.flatMap(list => list.entries).find(({ media: listMedia }) => listMedia.id === media.id)?.media?.mediaListEntry?.customLists?.filter(list => list.enabled).map(list => list.name) : []
-              // Another profile's notes, private mark and custom lists are its own: only the watching itself is carried over.
-              const res = await Helper.entry(media, {
-                ...variables,
-                notes: undefined,
-                private: undefined,
-                customLists: undefined,
-                lists,
-                score: (anilist ? scoreRaw : score10),
-                token: profile.token,
-                refresh_in: profile.refresh_in,
-                anilist
-              })
-              printToast(res, description, true, profile)
-            }
-          }
+        const primarySaveOk = Boolean(res?.data?.SaveMediaListEntry && !res?.errors?.length && !res?.error && res?.refusedBySite !== true)
+        if (primarySaveOk) { // handle profile syncing
+          await Helper.syncLinkedProfiles(media, variables, {
+            syncScore,
+            score10: Math.round(score100 / 10),
+            scoreRaw: score100,
+            onResult: (res, profile) => printToast(res, description, true, profile)
+          })
         }
-      } else if (settings.value.toasts.includes('All') || settings.value.toasts.includes('Warnings')) {
+      } else {
         toast.warning('No Changes to List', {
           description,
           duration: 6000
@@ -389,17 +423,24 @@
 
   function printToast(res, description, save, profile) {
     const who = (profile ? ' for ' + profile.viewer.data.Viewer.name + (profile.viewer?.data?.Viewer?.avatar ? ' (AniList)' : ' (MyAnimeList)')  : '')
-    const isAniTarget = profile ? Boolean(profile.viewer?.data?.Viewer?.avatar) : Boolean(Helper.isAniAuth())
-    const deleteOk = Boolean(res && !res.errors?.length && !res.error && (isAniTarget ? res?.data?.DeleteMediaListEntry?.deleted : true))
-    if ((save && res?.data?.SaveMediaListEntry) || (!save && deleteOk)) {
+    const isMalTarget = profile ? !profile.viewer?.data?.Viewer?.avatar : Boolean(Helper.isMalAuth())
+    const saveOk = Boolean(res?.data?.SaveMediaListEntry && !res?.errors?.length && !res?.error && res?.refusedBySite !== true)
+    const deleteOk = Boolean(res && !res.errors?.length && !res.error && (isMalTarget ? !malRefused(res) : res?.data?.DeleteMediaListEntry?.deleted))
+    if ((save && saveOk) || (!save && deleteOk)) {
       debug(`List Updated${who}: ${description.replace(/\n/g, ', ')}`)
       if (!profile) {
-        if (save && (settings.value.toasts.includes('All') || settings.value.toasts.includes('Successes'))) {
+        if (save && res.datesKept?.length) {
+          const both = res.datesKept.length > 1
+          toast.warning(both ? 'The dates were not cleared' : 'The date was not cleared', {
+            description: `Shiro cannot clear the ${both ? 'start and finish dates' : res.datesKept[0] === 'startedAt' ? 'start date' : 'finish date'} on MyAnimeList, so ${both ? 'they stay as they are' : 'it stays as it is'}. You can remove ${both ? 'them' : 'it'} on the MyAnimeList website. Everything else was saved.`,
+            duration: 12_000
+          })
+        } else if (save) {
           toast.success('List Updated', {
             description,
             duration: 6000
           })
-        } else if (settings.value.toasts.includes('All') || settings.value.toasts.includes('Warnings')) {
+        } else {
           toast.warning('List Updated', {
             description,
             duration: 9000
@@ -407,14 +448,19 @@
         }
       }
     } else {
-      const error = '\n' + plainStatusLine({ status: 429 })
+      const errStatus = Number(
+        res?.status ||
+        res?.errors?.[0]?.status ||
+        (res?.error === 'not_found' ? 404 : res?.error === 'forbidden' ? 403 : res?.error === 'invalid_token' ? 401 : 0)
+      ) || 0
+      const siteName = isMalTarget ? 'MyAnimeList' : (profile || Helper.isAniAuth() ? 'AniList' : 'The site')
+      const reason = plainStatusLine({ status: errStatus }, siteName) || 'Try again in a moment.'
+      const error = '\n' + reason
       debug(`Error: Failed to ${(save ? 'update' : 'delete title from')} user list${who} with: ${description.replace(/\n/g, ', ')} ${error}`)
-      if (settings.value.toasts.includes('All') || settings.value.toasts.includes('Errors')) {
-        toast.error((save ? 'Your list was not updated' : 'The show was not removed from your list') + who, {
-          description: description + error,
-          duration: 9000
-        })
-      }
+      toast.error((save ? 'Your list was not updated' : 'The show was not removed from your list') + who, {
+        description: description + error,
+        duration: 9000
+      })
     }
   }
 
@@ -447,14 +493,14 @@
 {#if !inline}
   <div class='score-dropdown {viewAnime ? `z-10` : `z-1`} {$$restProps.class}' class:ml-10={!$$restProps.class} class:is-labeled={labeled}>
     {#if labeled}
-      {@const st = media?.mediaListEntry?.status}
+      {@const st = resolvedMediaEntry?.status}
       <button type='button' id='list-btn' data-placement='top' title={st ? `Edit list entry (${Helper.statusName[st] || st})` : 'Add to your list'} aria-expanded={open} class='ui-btn ui-btn-quiet scoring-btn scoring-labeled' class:is-open={open} use:click={() => toggleModal({ toggle: !open })} disabled={!Helper.keepsList()}>
         <PencilLine size='1.5rem' />
         <span>{st ? 'Edit' : 'Add'}</span>
       </button>
     {:else}
       <button type='button' id='list-btn' data-placement='top' title='Your list entry' aria-expanded={open} class='ui-btn ui-btn-quiet ui-btn-icon scoring-btn' class:ui-btn-lg={viewAnime} class:is-open={open} use:click={() => toggleModal({ toggle: !open })} disabled={!Helper.keepsList()}>
-        {#if media?.mediaListEntry}
+        {#if resolvedMediaEntry}
           <PencilLine size='1.7rem' />
         {:else}
           <Bookmark size='1.7rem' />

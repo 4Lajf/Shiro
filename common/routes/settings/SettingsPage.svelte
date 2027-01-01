@@ -4,7 +4,8 @@
   import { hideSecrets, collectExtensionSecretKeys } from '@/modules/settingsSecrets.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
-  import { capitalize, debounce } from '@/modules/util.js'
+  import { capitalize, debounce, defaults } from '@/modules/util.js'
+  import { encryptedLookup } from '@/routes/settings/settingsView.js'
   import { toast } from 'svelte-sonner'
   import { ANDROID, COMMON, ELECTRON } from '@/modules/bridge.js'
   import Debug from 'debug'
@@ -22,14 +23,14 @@
   const debounceRPC = debounce((state) => ELECTRON.setDiscordRPC(state), 100)
   const debounceDoH = debounce((enabled, url) => {
     if (!SUPPORTS.doh) return
-    ELECTRON.setDoH(enabled ? url : '')
+    ELECTRON.setDoH(enabled ? encryptedLookup(url, defaults.doHURL).address : '')
   }, 300)
   COMMON.getAppVersion().then(_version => {
     version = _version
     debug(`v${version} ${platformMap[COMMON.getPlatformInfo().platform] || 'dev'} ${COMMON.getPlatformInfo().arch || 'dev'} ${capitalize(COMMON.getPlatformInfo().session) || ''}`, JSON.stringify(hideSecrets(settings.value, collectExtensionSecretKeys(cache.getEntry(caches.EXTENSIONS, 'extensionSources')))))
   })
   debounceRPC(settings.value.enableRPC)
-  if (SUPPORTS.doh && settings.value.enableDoH) ELECTRON.setDoH(settings.value.doHURL)
+  if (SUPPORTS.doh && settings.value.enableDoH) ELECTRON.setDoH(encryptedLookup(settings.value.doHURL, defaults.doHURL).address)
   if (SUPPORTS.angle) settings.value.angle = await ELECTRON.getAngle()
   if (SUPPORTS.isAndroid) setTimeout(() => requestFileAccess(settings.value.torrentPathNew), 2_500).unref?.()
   function requestFileAccess(path, cb) {

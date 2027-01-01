@@ -514,6 +514,7 @@ await check('seed hits enrich card metadata (labels, terms, seedTier, resolution
     exposeMode: 'local',
     sourcesUrl: `${upstreamBase}/sources.json`,
     autoCatchup: false,
+    sparseSeedMinReleases: 0,
     nowFn: () => nowMs,
     resolveMedia: async (id) => ({ id, status: 'FINISHED', title: { romaji: 'Sample Show' }, episodes: 12 }),
     buildMiss: async () => {
@@ -3161,6 +3162,119 @@ await check('seed snapshot possible rows (reason: name_unconfirmed) surface in s
       store.close()
     }
   } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+await check('a sync state that cannot be read at the start is not written over until it can be', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-lidx-held-'))
+  const file = path.join(tmp, 'cache', 'delta-sync-state.json')
+  const before = JSON.stringify({ cursorMs: 5, totalSynced: 77 })
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, before)
+  const read = fs.readFileSync
+  let held = true
+  // Held by another program: it can be replaced, but not read.
+  fs.readFileSync = (name, ...rest) => { if (held && name === file) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); return read(name, ...rest) }
+  const port = await freePort()
+  const server = createEmbeddedLocalIndexServer({ dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), port, autoCatchup: false, autoDeltaSync: false, log: () => {}, fetchImpl: async () => { throw new Error('away') }, upstreamUrl: 'https://index.invalid/path' })
+  try {
+    await server.start({ port })
+    await server.syncDelta({ force: true })
+    assert.equal(read(file, 'utf8'), before)
+    held = false
+    await server.syncDelta({ force: true })
+    assert.notEqual(read(file, 'utf8'), before, 'written again once it can be read')
+  } finally {
+    fs.readFileSync = read
+    await server.destroy()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+await check('saved lists nobody asks for make room, but not before it is known who asks', async () => {
+  const DAY = 24 * 60 * 60_000
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-local-index-room-'))
+  let now = Date.now()
+  const o = { dataDir: path.join(tmp, 'cache'), seedDir: path.join(tmp, 'seed'), port: await freePort(), autoCatchup: false, nowFn: () => now, trimEveryMs: 20, diskMb: 0.000001, fetchImpl: async () => { throw new Error('no network in this test') } }
+  const fileOf = (id) => path.join(o.dataDir, 'anilist', String(id), '1.rank.json.gz')
+  const rounds = () => new Promise((resolve) => setTimeout(resolve, 300))
+  const left = () => [1, 2].map((id) => fs.existsSync(fileOf(id)))
+  let srv = createEmbeddedLocalIndexServer(o)
+  try {
+    for (const id of [1, 2]) {
+      srv.writeCached(id, 1, { sections: { recommended: [{ hash: String(id) }] } })
+      const at = new Date(now - 100 * DAY)
+      fs.utimesSync(fileOf(id), at, at)
+    }
+    const { localUrl } = await srv.start()
+    await (await fetch(`${localUrl}/anime/anilist/1/1.rank.json?cachedOnly=1`)).text()
+    await rounds()
+    assert.deepEqual(left(), [true, true], 'lists from before: the viewer\'s shows are not known yet')
+    await srv.destroy()
+    now += 15 * DAY
+    srv = createEmbeddedLocalIndexServer(o)
+    await srv.start()
+    await rounds()
+    assert.deepEqual(left(), [true, false], 'who asked is remembered over a restart')
+    now += 200 * DAY
+    await rounds()
+    assert.deepEqual(left(), [false, false], 'not asked for in half a year')
+  } finally {
+    await srv.destroy()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+await check('settings that cannot be read at the start are not written over, the index is not removed, and both count once they can be', async () => {
+  const { register } = await import('node:module')
+  await import('../../../../scripts/shiro-node-hooks.mjs')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-local-index-held-'))
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async () => { throw new Error('no network in this test') }
+  const handlers = globalThis.__indexHandlers = new Map()
+  const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
+  const stubs = {
+    electron: stub(`export const app = { getPath: () => ${JSON.stringify(tmp)} }; export const ipcMain = { handle: (name, fn) => globalThis.__indexHandlers.set(name, fn), on () {} }`),
+    'electron-log': stub('export default { info () {}, warn () {}, error () {} }'),
+    '../userDataInit.js': stub('export const isDev = true')
+  }
+  register(stub(`const stubs = ${JSON.stringify(stubs)}; export async function resolve (name, context, next) { return stubs[name] ? { shortCircuit: true, url: stubs[name] } : next(name, context) }`))
+  const dir = path.join(tmp, 'local-index')
+  const configFile = path.join(dir, 'config.json')
+  const snapshotFile = path.join(dir, 'extension-snapshot.json')
+  const seedFile = path.join(dir, 'seed', 'kept.bin')
+  const port = await freePort()
+  // A folder of its name stands in for a file another program holds.
+  for (const held of [configFile, snapshotFile, path.dirname(seedFile)]) fs.mkdirSync(held, { recursive: true })
+  fs.writeFileSync(seedFile, 'x'.repeat(100))
+  const sender = { isDestroyed: () => false, send () {} }
+  const event = { sender, senderFrame: { parent: null } }
+  const call = (name, arg) => handlers.get(name)(event, arg)
+  let controller
+  try {
+    const { attachLocalIndex } = await import('./index.js')
+    controller = attachLocalIndex({ mainWindow: { isDestroyed: () => false, webContents: sender } })
+    assert.ok(fs.existsSync(seedFile), 'the downloaded index stays')
+    await call('localIndex:syncExtension', { extensionKey: 'ext', manifest: { id: 'ext', version: '2' }, sourcesUrl: 'https://example.com/sources.json' })
+    // What is said again as it is here is no change: these are the defaults, not what the viewer has.
+    const { isUnread } = await call('localIndex:configure', { enabled: false, remoteIndexUrl: '', port: 8787, downloadSeed: false })
+    assert.equal(isUnread, true)
+    assert.deepEqual([fs.readdirSync(configFile), fs.readdirSync(snapshotFile)], [[], []], 'nothing was written')
+    for (const held of [configFile, snapshotFile]) fs.rmdirSync(held)
+    fs.writeFileSync(configFile, JSON.stringify({ enabled: true, extensionKey: 'ext', port, autoCatchup: false, sourcesUrl: 'https://example.com/old.json', remoteIndexUrl: 'https://index.example.org/key', formerPorts: [8787] }))
+    fs.writeFileSync(snapshotFile, JSON.stringify({ extensionKey: 'ext', manifest: { id: 'ext', version: '1' }, code: 'the code' }))
+    const { config, isUnread: isStill } = await call('localIndex:getStatus')
+    assert.deepEqual([isStill, config.remoteIndexUrl, config.formerPorts], [false, 'https://index.example.org/key', [8787]])
+    assert.deepEqual([config.enabled, config.extensionKey, config.port, config.sourcesUrl], [true, 'ext', port, 'https://example.com/sources.json'], 'the file, with what was changed meanwhile')
+    await call('localIndex:start')
+    const saved = JSON.parse(fs.readFileSync(configFile, 'utf8'))
+    assert.deepEqual([saved.enabled, saved.extensionKey, saved.port, saved.sourcesUrl], [true, 'ext', port, 'https://example.com/sources.json'])
+    await call('localIndex:syncExtension', { extensionKey: 'ext', manifest: { id: 'ext', version: '3' } })
+    assert.equal(JSON.parse(fs.readFileSync(snapshotFile, 'utf8')).manifest.version, '3')
+  } finally {
+    await controller?.destroy()
+    globalThis.fetch = realFetch
     fs.rmSync(tmp, { recursive: true, force: true })
   }
 })

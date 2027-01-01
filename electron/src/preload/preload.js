@@ -265,6 +265,7 @@ contextBridge.exposeInMainWorld('torrent', {
   resume: (hash) => send('resume', hash),
   setPriority: (hash, priority) => send('set_priority', { hash, priority }),
   dropEpisode: (hash, index) => send('drop_episode', { hash, index }),
+  dropPaths: (hash, paths) => send('drop_paths', { hash, paths }),
   bringFile: (hash, index, confirmed) => send('bring_file', { hash, index, confirmed: confirmed === true }),
   leaveFile: (hash, index) => send('leave_file', { hash, index }),
   reannounce: (hash) => send('reannounce', hash),
@@ -291,6 +292,7 @@ contextBridge.exposeInMainWorld('torrent', {
   onUntrack: (callback) => addListener('untrack', callback),
   onUntrackMany: (callback) => addListener('untrack_many', callback),
   onAway: (callback) => addListener('away', callback),
+  onRefused: (callback) => addListener('refused', callback),
   onStage: (callback) => addListener('staging', callback),
   onSeed: (callback) => addListener('seeding', callback),
   onComplete: (callback) => addListener('completed', callback),
@@ -376,6 +378,8 @@ contextBridge.exposeInMainWorld('common', {
   pickFolder: (title) => ipcRenderer.invoke('common:pickFolder', title),
   pickExtensionFolder: (title) => ipcRenderer.invoke('common:pickExtensionFolder', title),
   listVideoFiles: (roots) => ipcRenderer.invoke('common:listVideoFiles', roots),
+  listAudioFiles: (roots) => ipcRenderer.invoke('common:listAudioFiles', roots),
+  listSiblingAudio: (videoPath) => ipcRenderer.invoke('common:listSiblingAudio', videoPath),
   // The Library's folders are watched by the main process; the page is told when a video appears or goes there.
   watchLibraryFolders: (roots) => ipcRenderer.invoke('common:watchLibraryFolders', roots),
   onLibraryFoldersChanged: (callback) => {
@@ -432,6 +436,11 @@ contextBridge.exposeInMainWorld('common', {
     const handler = (_event, link, fromApp) => callback(link, fromApp)
     ipcRenderer.on('common:onLobbyInvite', handler)
     return () => ipcRenderer.removeListener('common:onLobbyInvite', handler)
+  },
+  onPairingLink: (callback) => {
+    const handler = (_event, uri, fromApp) => callback(uri, fromApp)
+    ipcRenderer.on('common:onPairingLink', handler)
+    return () => ipcRenderer.removeListener('common:onPairingLink', handler)
   },
   onRequestPage: (callback) => {
     const handler = (_event, page) => callback(page)

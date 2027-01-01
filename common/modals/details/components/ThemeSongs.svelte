@@ -6,7 +6,7 @@
   import { click } from '@/modules/lib/click.js'
   import { modal } from '@/modules/navigation.js'
   import { phoneLayout } from '@/modules/layout.js'
-  import { showVideoExtras, videoSourcesFor } from '@/modules/anime/showVideoExtras.js'
+  import { showVideoExtras, retryVideoExtras, videoSourcesFor } from '@/modules/anime/showVideoExtras.js'
   import { cutText } from '@/modules/lib/cutText.js'
 
   /**
@@ -276,7 +276,8 @@
       {:else}
         <SectionEmpty
           icon={Music}
-          title='No openings or endings'
+          title={$extras?.failedThemes ? 'Openings and endings could not be loaded' : 'No openings or endings'}
+          onRetry={$extras?.failedThemes ? () => retryVideoExtras(media) : null}
           compact={paired}
         />
       {/if}

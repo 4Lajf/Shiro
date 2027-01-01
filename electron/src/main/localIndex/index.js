@@ -5,7 +5,8 @@ import log from 'electron-log'
 import { createEmbeddedLocalIndexServer, sanitizeUpstreamIndexUrl, scrubLocalIndexError } from './server.js'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode } from './network.js'
 import { normalizeSeedUrl } from './seedStore.js'
-import { readJsonSafe, writeJsonAtomic } from '../atomicJson.js'
+import { configForAccount, configWithoutExtension, cleanPorts, cleanSetAside, portsBefore, shownConfig } from './accounts.js'
+import { readJsonKept, writeJsonAtomic } from '../atomicJson.js'
 import { isDev } from '../userDataInit.js'
 import { rememberPrivate } from '@/modules/logSecrets.js'
 import { privateAddressTexts } from '@/modules/urlSecrets.js'
@@ -16,7 +17,12 @@ const DEFAULT_CONFIG = Object.freeze({
   indexSetting: 'indexUrl',
   sourcesUrl: '',
   remoteIndexUrl: '',
+  /** Whose private server this is, and those of the other accounts (accounts.js). */
+  account: '',
+  setAside: {},
   port: 8787,
+  /** The ports it had before (accounts.js). */
+  formerPorts: [],
   exposeMode: 'local',
   autoCatchup: true
 })
@@ -45,18 +51,58 @@ export function attachLocalIndex (appCtx) {
     !!event.senderFrame &&
     event.senderFrame.parent === null
 
-  let config = {
-    ...DEFAULT_CONFIG,
-    ...(readJsonSafe(configPath) || {})
+  function configFrom (saved) {
+    const next = { ...DEFAULT_CONFIG, ...saved }
+    next.port = sanitizePort(next.port, 8787)
+    next.exposeMode = sanitizeExposeMode(next.exposeMode)
+    next.sourcesUrl = normalizeSeedUrl(next.sourcesUrl)
+    next.remoteIndexUrl = sanitizeExternalIndexUrl(next.remoteIndexUrl)
+    next.account = String(next.account || '')
+    next.setAside = cleanSetAside(next.setAside, sanitizeExternalIndexUrl)
+    next.formerPorts = cleanPorts(next.formerPorts)
+    // Known to the log before the window is there to tell it (logPrivacy.js).
+    rememberPrivate([next.remoteIndexUrl, next.sourcesUrl, ...Object.values(next.setAside).map((server) => server.remoteIndexUrl)].flatMap(privateAddressTexts))
+    return next
   }
-  config.port = sanitizePort(config.port, 8787)
-  config.exposeMode = sanitizeExposeMode(config.exposeMode)
-  config.sourcesUrl = normalizeSeedUrl(config.sourcesUrl)
-  config.remoteIndexUrl = sanitizeExternalIndexUrl(config.remoteIndexUrl)
-  // Known to the log before the window is there to tell it (logPrivacy.js).
-  rememberPrivate([config.remoteIndexUrl, config.sourcesUrl].flatMap(privateAddressTexts))
+  const savedConfig = readJsonKept(configPath, { tries: 3 })
+  let config = configFrom(savedConfig.data)
+  /** The file is there but could not be read: nothing is written over it, and it is asked for again at every use. */
+  let configUnread = savedConfig.unread
+  /** The settings changed meanwhile, put on top of the file once it can be read. @type {Set<string>} */
+  const changedMeanwhile = new Set()
+  /** As `configForAccount` takes them. */
+  let wiredMeanwhile = [false, false]
 
-  let extensionSnapshot = readJsonSafe(snapshotPath) || null
+  /** The settings that could not be read at the start, once they can be. */
+  function readConfigLate () {
+    if (!configUnread) return
+    const { data, unread } = readJsonKept(configPath)
+    if (unread) return
+    configUnread = false
+    // The account is changed first: what was changed meanwhile is that account's.
+    config = configFrom({ ...configForAccount(configFrom(data), config.account, ...wiredMeanwhile), ...Object.fromEntries([...changedMeanwhile].map((key) => [key, config[key]])) })
+    server.setSourcesUrl(config.sourcesUrl)
+    server.setUpstreamUrl(config.remoteIndexUrl)
+    server.setAutoCatchup(config.autoCatchup !== false)
+  }
+
+  /** @param {string[]} changed the settings this write is for */
+  function saveConfig (changed) {
+    if (configUnread) return changed.forEach((key) => changedMeanwhile.add(key))
+    try { writePrettyJson(configPath, config) } catch {}
+  }
+
+  const savedSnapshot = readJsonKept(snapshotPath, { tries: 3 })
+  let extensionSnapshot = savedSnapshot.data
+  let snapshotUnread = savedSnapshot.unread
+  function snapshotNow () {
+    if (snapshotUnread) {
+      const { data, unread } = readJsonKept(snapshotPath)
+      snapshotUnread = unread
+      extensionSnapshot ||= data
+    }
+    return extensionSnapshot
+  }
 
   /** @type {Map<string, { resolve: Function, reject: Function, onProgress?: Function, onPartial?: Function, timer: any }>} */
   const pendingBuilds = new Map()
@@ -99,10 +145,10 @@ export function attachLocalIndex (appCtx) {
     sourcesUrl: config.sourcesUrl,
     upstreamUrl: config.remoteIndexUrl,
     autoCatchup: config.autoCatchup !== false,
-    getExtensionSnapshot: () => extensionSnapshot,
+    getExtensionSnapshot: snapshotNow,
     buildMiss: requestMissBuild,
     onStatusChange: (status) => {
-      sendToRenderer('localIndex:status', { supported: true, config, ...status })
+      sendToRenderer('localIndex:status', { supported: true, config: shownConfig(config), isUnread: configUnread, ...status })
       try { appCtx.remoteHost?.notifyLocalIndexChange?.() } catch {}
     },
     log: (...args) => log.info('[local-index]', ...args)
@@ -111,13 +157,25 @@ export function attachLocalIndex (appCtx) {
   function fullStatus () {
     return {
       supported: true,
-      config: { ...config },
+      config: shownConfig(config),
+      isUnread: configUnread, // then these are not the viewer's
       ...server.getStatus()
     }
   }
 
+  /** Started by itself where the viewer has it switched on. */
+  function startByItself () {
+    server.start({ port: config.port, exposeMode: config.exposeMode, sourcesUrl: config.sourcesUrl })
+      .then((st) => log.info(`[local-index] auto-started at ${st.localUrl}${st.tailscaleAttached ? ` (Tailscale: ${st.tailscaleUrl})` : ''}`))
+      .catch((err) => log.warn('[local-index] auto-start failed:', err?.message || err))
+  }
+
   ipcMain.handle('localIndex:getStatus', (event) => {
     if (!fromApp(event)) return null
+    if (configUnread) {
+      readConfigLate()
+      if (!configUnread && config.enabled && !server.getStatus().running) startByItself()
+    }
     return fullStatus()
   })
 
@@ -128,10 +186,12 @@ export function attachLocalIndex (appCtx) {
 
   ipcMain.handle('localIndex:syncExtension', (event, payload) => {
     if (!fromApp(event) || !payload || typeof payload !== 'object') return false
+    readConfigLate()
     const manifest = payload.manifest && typeof payload.manifest === 'object' ? payload.manifest : null
     const code = typeof payload.code === 'string' && payload.code.trim() ? payload.code : null
     const indexSetting = typeof payload.indexSetting === 'string' && payload.indexSetting.trim() ? payload.indexSetting.trim() : (config.indexSetting || 'indexUrl')
     if (manifest) {
+      snapshotNow()
       const extensionKey = String(payload.extensionKey || config.extensionKey || '')
       extensionSnapshot = {
         extensionKey,
@@ -139,7 +199,7 @@ export function attachLocalIndex (appCtx) {
         manifest,
         code: code || (extensionSnapshot?.extensionKey === extensionKey && extensionSnapshot.code) || null // never that of another one
       }
-      try { writePrettyJson(snapshotPath, extensionSnapshot) } catch {}
+      if (!snapshotUnread) try { writePrettyJson(snapshotPath, extensionSnapshot) } catch {}
     }
     if (typeof payload.sourcesUrl === 'string' && payload.sourcesUrl.trim()) {
       const safe = normalizeSeedUrl(payload.sourcesUrl)
@@ -147,7 +207,7 @@ export function attachLocalIndex (appCtx) {
         config.sourcesUrl = safe
         rememberPrivate(privateAddressTexts(safe))
         server.setSourcesUrl(safe)
-        try { writePrettyJson(configPath, config) } catch {}
+        saveConfig(['sourcesUrl'])
       }
     }
     return true
@@ -155,9 +215,17 @@ export function attachLocalIndex (appCtx) {
 
   ipcMain.handle('localIndex:configure', async (event, next = {}) => {
     if (!fromApp(event)) return null
+    readConfigLate()
     const wasEnabled = config.enabled
     const prevPort = config.port
     const prevExpose = config.exposeMode
+    const before = { ...config }
+    if (typeof next.forgetKey === 'string') config = configWithoutExtension(config, next.forgetKey)
+    if (typeof next.account === 'string' && next.account) {
+      wiredMeanwhile = [next.isWired === true, next.isWiredItself === true]
+      config = configForAccount(config, next.account, ...wiredMeanwhile)
+    }
+    if (config.remoteIndexUrl !== before.remoteIndexUrl) server.setUpstreamUrl(config.remoteIndexUrl)
 
     if (typeof next.enabled === 'boolean') config.enabled = next.enabled
     if (typeof next.extensionKey === 'string' && next.extensionKey.trim()) config.extensionKey = next.extensionKey.trim()
@@ -179,7 +247,9 @@ export function attachLocalIndex (appCtx) {
       server.setAutoCatchup(config.autoCatchup)
     }
 
-    try { writePrettyJson(configPath, config) } catch {}
+    config.formerPorts = portsBefore(before, config)
+    // One that is said again as it was is no change.
+    saveConfig(Object.keys(next).filter((key) => key in DEFAULT_CONFIG && config[key] !== before[key]))
 
     if (!config.enabled) {
       server.cancelSeedImport()
@@ -222,8 +292,9 @@ export function attachLocalIndex (appCtx) {
 
   ipcMain.handle('localIndex:start', async (event) => {
     if (!fromApp(event)) return null
+    readConfigLate()
     config.enabled = true
-    try { writePrettyJson(configPath, config) } catch {}
+    saveConfig(['enabled'])
     try {
       await server.start({ port: config.port, exposeMode: config.exposeMode, sourcesUrl: config.sourcesUrl })
     } catch (err) {
@@ -234,8 +305,9 @@ export function attachLocalIndex (appCtx) {
 
   ipcMain.handle('localIndex:stop', async (event, opts = {}) => {
     if (!fromApp(event)) return null
+    readConfigLate()
     config.enabled = false
-    try { writePrettyJson(configPath, config) } catch {}
+    saveConfig(['enabled'])
     server.cancelSeedImport()
     await server.stop()
     if (opts?.purgeSeed === true) server.purgeData({ includeCache: true })
@@ -266,12 +338,9 @@ export function attachLocalIndex (appCtx) {
   })
 
   // Auto-start embedded local index when previously enabled by the user, or sweep any residual
-  // seed/cache files left behind from when local index was disabled.
-  if (config.enabled) {
-    server.start({ port: config.port, exposeMode: config.exposeMode, sourcesUrl: config.sourcesUrl })
-      .then((st) => log.info(`[local-index] auto-started at ${st.localUrl}${st.tailscaleAttached ? ` (Tailscale: ${st.tailscaleUrl})` : ''}`))
-      .catch((err) => log.warn('[local-index] auto-start failed:', err?.message || err))
-  } else {
+  // seed/cache files left behind from when local index was disabled. Settings that could not be read say neither.
+  if (config.enabled) startByItself()
+  else if (!configUnread) {
     const st = server.getStatus()
     if (st.seedDiskBytes > 0 || st.cachedFiles > 0) {
       log.info(`[local-index] cleaning up ${(st.seedDiskBytes / (1024 * 1024)).toFixed(1)} MB of residual local-index files while disabled`)

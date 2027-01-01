@@ -43,7 +43,12 @@ export async function parseExtensionResults (results) {
  */
 export function extensionModalView (results) {
   const rows = Array.from(dedupe(Array.isArray(results) ? results : []))
-  for (const r of rows) /** @type {any} */ (r).type = 'alt'
+  for (const row of rows) {
+    /** @type {any} */
+    const r = row
+    if (r.type === 'batch') r.batch = true
+    r.type = 'alt'
+  }
   return { results: rows, unmeasuredResults: [], usenetResults: [], privateResults: [], foreignResults: [], possibleResults: [], deadResults: [],
     rawResults: rows, hiddenRevisions: 0, resolution: null, autoplay: rows[0] || null }
 }

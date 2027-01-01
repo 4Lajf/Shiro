@@ -5,7 +5,7 @@
   import Fuse from 'fuse.js'
   import { status } from '@/modules/networking.js'
   import { ensureAniListScoreFormat } from '@/modules/settings.js'
-  import { cache, caches } from '@/modules/cache.js'
+  import { cache, caches, mediaCache } from '@/modules/cache.js'
   import { COMMON } from '@/modules/bridge.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { formatMap } from '@/modules/anime/anime.js'
@@ -35,6 +35,8 @@
   import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents, untrackMany } from '@/modules/torrent.js'
   import { declineGrabs } from '@/modules/seasonal/grab/client.js'
   import { askConfirm } from '@/modules/confirmDialog.js'
+  import { episodeZeroVersion, learnEpisodeZero } from '@/modules/anime/nextEpisode.js'
+  import { episodeNumber } from '@/modules/anime/joinedFile.js'
   import {
     loadLibraryLists,
     getCachedLibraryLists,
@@ -51,7 +53,9 @@
     nextDownloadEpisode,
     availableEpisodes,
     removalPlanFor,
-    episodesGone,
+    removalAfterDelete,
+    deleteQuestion,
+    freedBytes,
     scanLibraryOnOpen,
     scanLibraryNow,
     libraryRequest,
@@ -59,7 +63,10 @@
     indexLocalProgressMs,
     cardBehindCount,
     resolveNextPlayEpisode,
+    steppedEntry,
     rebalanceLibraryListsByStatus,
+    withHeldEntries,
+    learnLibraryEpisodeZero,
     collectLibraryFilterOptions,
     filterByLibraryFacets,
     applyLibraryRequest,
@@ -79,7 +86,9 @@
   import { formatBytes, showBytes, libraryBytes, otherDownloadBytes, watchedAndFinished, driveUsage } from '@/modules/library/storage.js'
   import { drawerRequest } from '@/modules/library/drawerRequest.js'
   import { notesVersion, liveNoteOf, parseAnimeNote, collectKnownNoteLabels, compareByNote, matchesNoteFilter } from '@/modules/animeNotes.js'
-  import { deletedDescription, notAgainLine } from '@/modules/library/deletedWords.js'
+  import { undoneDates } from '@/modules/providers/listEditor.js'
+  import { mergeSavedEntry } from '@/modules/providers/listSyncRules.js'
+  import { deletedDescription, notAgainLine, notDeletedLine, unsureLine } from '@/modules/library/deletedWords.js'
   import { localList } from '@/modules/localList/index.js'
 
   const debug = Debug('ui:library:page')
@@ -154,8 +163,8 @@
 </script>
 <script>
   import { cutText } from '@/modules/lib/cutText.js'
-  /** Remembers the status before an inline `+` auto-completed a show so an immediate `-` restores it cleanly within this instance. @type {Map<number | string, string>} */
-  const preCompletedStatusByMedia = new Map()
+  /** Remembers the entry before an inline `+` auto-completed a show so an immediate `-` restores its status and dates within this instance. @type {Map<number | string, any>} */
+  const preCompletedByMedia = new Map()
   /**
    * Where the lists come from: unset in the app (the signed-in account's lists). The UI Kit's Library scene gives made-up ones
    * (showcase/libraryLists.js), so the kit shows this page itself (R339).
@@ -364,6 +373,22 @@
     narrow = isNarrowNow()
   }
 
+  // A show's list entry changed elsewhere (its own page, the menu, playback) is taken into the rows here. The ones this page saves
+  // itself are put in by `handleEpisodeChange`, which keeps the row in its place.
+  const seenEntries = new Map()
+  /** How many saves of this page are running, by show. @type {Map<number | string, number>} */
+  const savingEntries = new Map()
+  function takeHeldEntries () {
+    if (listSource || destroyed) return
+    const current = withHeldEntries(lists, mediaCache.value, seenEntries, (id) => savingEntries.has(id))
+    if (current === lists) return
+    const moved = rebalanceLibraryListsByStatus(current)
+    // While the order is held under the viewer's finger, a show that changed its status moves once it is let go.
+    if (frozenOrderIds) pendingRebucket = true
+    lists = frozenOrderIds ? current : moved
+    if (!hasLeftPage && currentAccountKey() === mountAccountKey) setCachedLibraryLists(moved, mountAccountKey)
+  }
+
   let refreshSeq = 0
   async function refreshLists (force = false, { quiet = false } = {}) {
     if (!canAccessLibrary()) {
@@ -384,8 +409,9 @@
         ])
         if (destroyed || seq !== refreshSeq) return
         scoreFormat = Helper.getUser()?.mediaListOptions?.scoreFormat
-        preCompletedStatusByMedia.clear()
+        preCompletedByMedia.clear()
         lists = loaded
+        takeHeldEntries()
       }
     } catch (err) {
       if (destroyed || seq !== refreshSeq) return
@@ -430,7 +456,20 @@
           }, 80)
         })
       : null
+    const unsubHeld = mediaCache.subscribe(takeHeldEntries)
+    // A show with an episode 0 is gone on with one number lower: the rows are made again once that is known, several at once.
+    let zeroTimer = null
+    let isFirst = true
+    const unsubZero = episodeZeroVersion.subscribe(() => {
+      if (isFirst) { isFirst = false; return }
+      clearTimeout(zeroTimer)
+      zeroTimer = setTimeout(() => { lists = { ...lists } }, 100)
+    })
     return () => {
+      unsubHeld()
+      unsubZero()
+      clearTimeout(zeroTimer)
+      clearTimeout(shownTimer)
       window.removeEventListener('resize', updateNarrow)
       if (localRefreshTimer) clearTimeout(localRefreshTimer)
       unsubLocal?.()
@@ -863,17 +902,21 @@
     if (unregSelectBack) { unregSelectBack(); unregSelectBack = null }
   })
 
-  /** @type {null | { shows: Array<{ title: string, bytes: number }>, keptBytes: number, plans: Array<{ card: any, plan: any }> }} */
+  /** @type {null | { shows: Array<{ title: string, bytes: number }>, keptBytes: number, unsure: number, plans: Array<{ card: any, plan: any }> }} */
   let deleteAsk = null
   let deleting = false
   function askDelete () {
     if (SUPPORTS.isTV) return
     const plans = checkedCards.map((card) => ({ card, plan: removalPlanFor(card) }))
-    const sizeOf = (card, paths) => paths.reduce((sum, p) => sum + (Number(card.files.find((f) => f.path === p)?.size) || 0), 0)
+    const unsure = plans.reduce((sum, { plan }) => sum + plan.unsurePaths.length, 0)
+    if (unsure && plans.every(({ plan }) => !plan.paths.length && !plan.removeHashes.length)) {
+      toast.warning('Nothing deleted', { description: unsureLine(unsure), duration: 12_000 })
+      return
+    }
     deleteAsk = {
       plans,
-      shows: plans.map(({ card, plan }) => ({ title: anilistClient.title(card.media), bytes: sizeOf(card, plan.paths) })).filter((s) => s.bytes > 0),
-      keptBytes: plans.reduce((sum, { card, plan }) => sum + sizeOf(card, plan.keptPaths), 0)
+      unsure,
+      ...deleteQuestion(plans.map(({ card, plan }) => ({ title: anilistClient.title(card.media), card, plan })))
     }
   }
   function cancelDelete () {
@@ -884,28 +927,29 @@
     if (SUPPORTS.isTV || !deleteAsk) return
     deleting = true
     let freed = 0
-    let failedCount = 0
+    let notDeleted = []
     let markedCount = 0
+    const stays = unsureLine(deleteAsk.unsure)
     try {
       // Batched bulk removal: one file-delete IPC, one diskMap write, one worker untrackMany,
       // and one ledger declineGrabs write instead of O(shows * episodes) sequential round-trips.
       const plans = deleteAsk.plans
       const allPaths = [...new Set(plans.flatMap(({ plan }) => plan.paths || []))]
-      const allHashes = [...new Set(plans.flatMap(({ plan }) => plan.removeHashes || []))]
       let deleted = []
       let failed = []
       if (allPaths.length) {
         ;({ deleted = [], failed = [] } = await COMMON.deleteFiles(allPaths))
         if (deleted.length) removeDiskPaths(deleted)
       }
+      // A show with files on a drive that is not connected keeps its downloads, and none of it is marked "not again".
+      const after = plans.map(({ card, plan }) => removalAfterDelete({ plan, files: card.files, deleted, failed }))
+      const allHashes = [...new Set(after.flatMap(({ removeHashes }) => removeHashes))]
       if (allHashes.length) await untrackMany(allHashes, { destroyStore: true })
-      const deletedSet = new Set(deleted)
       const declineItems = []
       const seenDecline = new Set()
-      for (const { card, plan } of plans) {
-        const cardDeleted = (plan.paths || []).filter((p) => deletedSet.has(p))
-        freed += cardDeleted.reduce((sum, p) => sum + (Number(card.files.find((f) => f.path === p)?.size) || 0), 0)
-        for (const raw of episodesGone({ plan, files: card.files, deleted: cardDeleted })) {
+      for (const [i, { card, plan }] of plans.entries()) {
+        freed += freedBytes({ plan, files: card.files, deleted, removeHashes: after[i].removeHashes })
+        for (const raw of after[i].episodes) {
           const ep = Number(raw)
           const key = `${card.media.id}:${ep}`
           if (!Number.isFinite(ep) || seenDecline.has(key)) continue
@@ -915,7 +959,7 @@
       }
       markedCount = declineItems.length
       if (declineItems.length) await declineGrabs(declineItems)
-      failedCount = failed.length
+      notDeleted = failed
     } finally {
       deleting = false
       deleteAsk = null
@@ -923,8 +967,8 @@
     }
     await refreshDrives()
     const free = drives.length === 1 ? ` Free on ${drives[0].drive.replace(/\\$/, '')} ${formatBytes(drives[0].free)}.` : ''
-    if (failedCount) toast.error('Some files were not deleted', { description: `Deleted ${formatBytes(freed)}. ${failedCount} file${failedCount === 1 ? '' : 's'} could not be deleted: one may be open in the player or another program.`, duration: 9000 })
-    else toast.success(`Deleted ${formatBytes(freed)}`, { description: [free.trim(), notAgainLine(markedCount)].filter(Boolean).join(' ') || undefined, duration: markedCount ? 9000 : 6000 })
+    if (notDeleted.length) toast.error('Some files were not deleted', { description: [freed ? `Deleted ${formatBytes(freed)}.` : '', notDeletedLine(notDeleted), stays].filter(Boolean).join(' '), duration: 9000 })
+    else toast.success(freed ? `Deleted ${formatBytes(freed)}` : 'Deleted', { description: [free.trim(), notAgainLine(markedCount), stays].filter(Boolean).join(' ') || undefined, duration: markedCount || stays ? 9000 : 6000 })
   }
 
   $: offlineList = Object.values($offlineEpisodes || {})
@@ -933,11 +977,17 @@
     const map = new Map()
     for (const item of offlineList) {
       const id = Number(item?.anilistId)
-      const ep = Number(item?.episode)
       if (!Number.isFinite(id) || id <= 0) continue
       let set = map.get(id)
       if (!set) { set = new Set(); map.set(id, set) }
-      if (Number.isFinite(ep) && ep > 0) set.add(ep)
+      const first = Number(item?.span?.first)
+      const last = Number(item?.span?.last)
+      if (Number.isFinite(first) && Number.isFinite(last) && last >= first && last - first <= 500) {
+        for (let n = first; n <= last; n++) if (n >= 0) set.add(n)
+      } else {
+        const ep = episodeNumber(item?.episode) // 0: a prologue
+        if (ep != null) set.add(ep)
+      }
     }
     return map
   })()
@@ -1135,6 +1185,14 @@
   $: endIndex = Math.min(filteredCards.length, Math.ceil((clampedScrollTop + viewportHeight) / rowHeight) + VIRTUAL_OVERSCAN + 1)
   $: startIndex = Math.min(endIndex, Math.max(0, Math.floor(clampedScrollTop / rowHeight) - VIRTUAL_OVERSCAN))
   $: visibleCards = filteredCards.slice(startIndex, endIndex)
+  // How the shows on screen are numbered is found out once the scrolling rests.
+  let shownTimer = null
+  function learnShown (shown) {
+    if (listSource) return
+    clearTimeout(shownTimer)
+    shownTimer = setTimeout(() => { learnLibraryEpisodeZero(shown.map((card) => card.media)).catch(() => {}) }, 300)
+  }
+  $: learnShown([...($phoneLayout ? phoneVisibleCards : visibleCards), ...(selectedCard ? [selectedCard] : [])])
   $: topPad = startIndex * rowHeight
   $: bottomPad = Math.max(0, (filteredCards.length - endIndex) * rowHeight)
 
@@ -1252,14 +1310,15 @@
 
   // A MyAnimeList show with no single AniList entry (`media.unlinked`, lists.js unlinkedMalMedia) is shown with a note and has
   // no release or file actions: its id is not an AniList id.
-  function handlePlay (card, explicitEpisode = null) {
+  async function handlePlay (card, explicitEpisode = null) {
     if (!card?.media || card.media.unlinked) return
+    if (explicitEpisode == null) await learnEpisodeZero([card.media], { waitMs: 1500 })
     const avail = availableEpisodes(card)
     const offlineSet = offlineEpisodesByMedia.get(Number(card.media.id)) || null
     const offlineNow = !!status.value?.match(/offline/i)
     const parsedExplicit = explicitEpisode != null ? Number(explicitEpisode) : NaN
     let episode
-    if (Number.isFinite(parsedExplicit) && parsedExplicit > 0) {
+    if (Number.isFinite(parsedExplicit) && parsedExplicit >= 0) {
       episode = parsedExplicit
     } else {
       const resolved = resolveNextPlayEpisode(card, { available: avail, offlineEpisodes: offlineSet, offline: offlineNow })
@@ -1282,8 +1341,9 @@
 
   async function handleDownload (card) {
     if (!card?.media || card.media.unlinked) return
+    await learnEpisodeZero([card.media], { waitMs: 1500 })
     const episode = nextDownloadEpisode(card, offlineEpisodesByMedia.get(Number(card.media.id)))
-    if (!episode) {
+    if (episode == null) {
       toast.info('No missing episodes', { duration: 5000 })
       return
     }
@@ -1343,17 +1403,15 @@
       ;({ deleted, failed } = await COMMON.deleteFiles(plan.paths))
       if (deleted?.length) removeDiskPaths(deleted)
     }
-    if (plan.removeHashes.length) await untrackMany(plan.removeHashes, { destroyStore: true })
-    const marked = await declineDeletedEpisodes(card.media.id, episodesGone({ plan, files: card.files, deleted, episode }))
+    const after = removalAfterDelete({ plan, files: card.files, deleted, failed, episode })
+    if (after.removeHashes.length) await untrackMany(after.removeHashes, { destroyStore: true })
+    const marked = await declineDeletedEpisodes(card.media.id, after.episodes)
 
     if (quiet) return { deleted: deleted || [], failed: failed || [], marked }
     if (failed?.length) {
       debug('Files not deleted:', failed)
-      const count = `${failed.length} file${failed.length === 1 ? '' : 's'} could not be deleted.`
       toast.error('Some files were not deleted', {
-        description: failed.some(f => f.code === 'not-allowed')
-          ? `${count} In Settings, select your download location and library folders again, then delete again.`
-          : `${count} A file may be open in the player or another program. Close it, then delete again.`,
+        description: notDeletedLine(failed),
         duration: 9000
       })
     } else if (deleted?.length || plan.removeHashes.length) {
@@ -1378,12 +1436,13 @@
           description: `"${title}" was downloaded together with another show, so its files stay. To delete them, delete that download in Downloads, at the bottom of the Library.`,
           duration: 9000
         })
-      } else toast.warning('Nothing to delete', { duration: 6000 })
+      } else if (plan.unsurePaths.length) toast.warning('Nothing deleted', { description: unsureLine(plan.unsurePaths.length), duration: 12_000 })
+      else toast.warning('Nothing to delete', { duration: 6000 })
       return
     }
     const confirmed = await askConfirm({
       title: `Delete all downloaded files for "${title}"?`,
-      message: shared ? 'Episodes that were downloaded together with another show stay.' : '',
+      message: [shared ? 'Episodes that were downloaded together with another show stay.' : '', unsureLine(plan.unsurePaths.length)].filter(Boolean).join(' '),
       detail: 'This does not remove the anime from your list.',
       confirmLabel: 'Delete files',
       danger: true
@@ -1401,7 +1460,8 @@
           description: `Episode ${episode} was downloaded together with another show, so its file stays. To delete it, delete that download in Downloads, at the bottom of the Library.`,
           duration: 9000
         })
-      } else toast.warning('Nothing to delete', { duration: 5000 })
+      } else if (plan.unsurePaths.length) toast.warning('Nothing deleted', { description: unsureLine(plan.unsurePaths.length), duration: 12_000 })
+      else toast.warning('Nothing to delete', { duration: 5000 })
       return
     }
 
@@ -1430,35 +1490,33 @@
     const media = liveCard?.media
     if (!media?.mediaListEntry || media.unlinked || !Number.isFinite(nextEpisode)) return false
     const total = liveCard.total || media.episodes || 0
-    const prevStatus = media.mediaListEntry.status || 'CURRENT'
-    let status = prevStatus
-    let nextPreCompleted = null
-    let clearPreCompleted = false
-    if (total > 0 && nextEpisode >= total && status !== 'REPEATING') {
-      if (status !== 'COMPLETED') nextPreCompleted = status
-      status = 'COMPLETED'
-    } else if (total > 0 && nextEpisode < total && status === 'COMPLETED' && preCompletedStatusByMedia.has(media.id)) {
-      status = preCompletedStatusByMedia.get(media.id)
-      clearPreCompleted = true
-    }
+    const taken = steppedEntry(media.mediaListEntry, nextEpisode, total, preCompletedByMedia.get(media.id))
+    const undoes = taken.undoes || null
+    const stepFrom = (entry) => undoes ? taken : steppedEntry(entry, nextEpisode, total)
     const saveStatus = activeStatus
     const saveAccountKey = currentAccountKey()
+    savingEntries.set(media.id, (savingEntries.get(media.id) || 0) + 1)
     try {
-      const fuzzyDate = Helper.getFuzzyDate(media, status)
-      const rawScore = media.mediaListEntry.score || 0
+      // A rewatch that ends is counted on from the account's number, and a date is filled in only where the account has none.
+      const basis = undoes
+        ? { entry: media.mediaListEntry, dates: undoneDates(undoes, media.mediaListEntry) }
+        : await Helper.changeBasis(media, (entry) => stepFrom(entry || media.mediaListEntry).status, { ask: taken.repeat != null })
+      const from = basis.entry || media.mediaListEntry
+      const prevStatus = from.status || 'CURRENT'
+      const { status, repeat, before: nextPreCompleted = null } = stepFrom(from)
       const variables = {
         id: media.id,
         idMal: media.idMal,
-        status,
+        // The rating is not changed here, nor the status or the rewatch count unless the show ended: left out, the list keeps its own.
+        ...(status !== prevStatus ? { status } : {}),
         episode: nextEpisode,
-        // Same as Scoring.svelte: AniList mutation expects scoreRaw (0–100).
-        score: Helper.isAniAuth() ? (rawScore * 10) : rawScore,
-        repeat: media.mediaListEntry.repeat || 0,
+        ...(repeat != null ? { repeat } : {}),
         lists: media.mediaListEntry.customLists?.filter(list => list.enabled).map(list => list.name) || [],
-        ...fuzzyDate
+        ...basis.dates
       }
-      const res = await Helper.entry(media, variables)
-      const entry = res?.data?.SaveMediaListEntry
+      // A rewatch taken back is the same rewatch, not a new one: a new one clears the show's saved playback positions.
+      const res = await Helper.entry(undoes ? { ...media, mediaListEntry: undoes } : media, variables)
+      const entry = (res && !res.errors?.length && !res.error && res.refusedBySite !== true) ? res?.data?.SaveMediaListEntry : null
       if (!entry) {
         toast.error('Your progress was not saved', {
           description: anilistClient.title(media),
@@ -1467,8 +1525,9 @@
         if (selectedOptimistic?.mediaId === media.id) selectedOptimistic = null
         return false
       }
-      if (nextPreCompleted) preCompletedStatusByMedia.set(media.id, nextPreCompleted)
-      else if (clearPreCompleted) preCompletedStatusByMedia.delete(media.id)
+      Helper.syncLinkedProfiles(media, { ...variables, status }, { rewatchTakenBack: undoes?.status === 'REPEATING', takenBack: undoes && !undoes.completedAt?.year ? media.mediaListEntry.completedAt : null }).catch(() => {})
+      if (nextPreCompleted) preCompletedByMedia.set(media.id, nextPreCompleted)
+      else if (undoes) preCompletedByMedia.delete(media.id)
       // Patch the latest shared cache if this page already left or unmounted so a stale instance never overwrites newer entries.
       const mediaId = media.id
       const sameAccount = currentAccountKey() === saveAccountKey
@@ -1478,7 +1537,7 @@
           key,
           (mediaList || []).map(item =>
             item.id === mediaId
-              ? { ...item, mediaListEntry: { ...item.mediaListEntry, ...entry, progress: entry.progress ?? nextEpisode } }
+              ? { ...item, mediaListEntry: { ...mergeSavedEntry(item.mediaListEntry, entry), progress: entry.progress ?? nextEpisode } }
               : item
           )
         ])
@@ -1512,6 +1571,11 @@
       })
       if (selectedOptimistic?.mediaId === media.id) selectedOptimistic = null
       return false
+    } finally {
+      const running = savingEntries.get(media.id) - 1
+      if (running > 0) savingEntries.set(media.id, running)
+      else savingEntries.delete(media.id)
+      takeHeldEntries()
     }
   }
   // A window the panel opens (Details, the release picker, Fix the search) goes over it: the panel steps back under the windows' layer
@@ -1620,7 +1684,7 @@
   {:else}
     <!-- Desktop and TV single-row toolbar: title, status tabs, inline sort + high-frequency toggles, Filters popover trigger, search, random, and refresh. -->
     <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!SUPPORTS.isAndroid && !SUPPORTS.isWebOS && !$status.match(/offline/i)} class:pt-15={SUPPORTS.isAndroid || SUPPORTS.isWebOS || $status.match(/offline/i)}>
-      <h2 class='m-0 font-weight-bold font-size-22 flex-shrink-0 lib-heading'>Library</h2>
+      <h2 class='m-0 font-weight-bold font-size-24 flex-shrink-0 lib-heading'>Library</h2>
       {#if canAccessLibrary() && !isEmptyOnboarding}
         <div class='tabs-slot flex-1 mw-0'>
           {#if !loadingLists && !listsError}

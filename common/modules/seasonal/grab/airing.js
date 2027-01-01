@@ -26,7 +26,8 @@ export function latestAiredEpisode (media, now = Date.now()) {
     const nextEp = Number(media.nextAiringEpisode.episode)
     const nextAt = Number(media.nextAiringEpisode.airingAt) * 1000
     if (Number.isFinite(nextAt) && nextAt > 0 && nextAt <= now) {
-      return Math.max(0, nextEp)
+      // Data read a while ago can list air times after that one which have passed too.
+      return Math.max(0, nextEp, ...(media.airingSchedule?.nodes || []).filter((node) => Number(node?.airingAt) * 1000 <= now).map((node) => Number(node.episode) || 0))
     }
     return Math.max(0, nextEp - 1)
   }

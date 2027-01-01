@@ -24,6 +24,7 @@ import { shownHost } from '../../../../common/modules/urlSecrets.js'
 import { openSeedStore, importSeed, compactLegacySeed, cleanupOrphanedSeedTemps, purgeSeedDir, getDirectoryDiskBytes, normalizeSeedUrl, fetchSeedChecked } from './seedStore.js'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls } from './network.js'
 import { listenHttpServer, closeHttpServer } from '../lib/httpServer.js'
+import { readJsonKept, writeJsonAtomic } from '../atomicJson.js'
 
 const DAY_MS = 86400_000
 
@@ -199,62 +200,73 @@ export function createEmbeddedLocalIndexServer (opts) {
   let manifestTrackers = []
   let manifestTrackersAt = 0
 
+  /** State files that were there but could not be read at the start: not written over before they can be. @type {Set<string>} */
+  const unreadStates = new Set()
+  function readState (file) {
+    const { data, unread } = readJsonKept(file, { tries: 3 })
+    if (unread) unreadStates.add(file)
+    return data
+  }
+  function writeState (file, state) {
+    try {
+      if (unreadStates.has(file) && readJsonKept(file).unread) return
+      unreadStates.delete(file)
+      writeJsonAtomic(file, state, { pretty: true })
+    } catch {}
+  }
+
   const catchupStatePath = path.join(dataDir, 'catchup-state.json')
   function loadCatchupState () {
-    try {
-      if (fs.existsSync(catchupStatePath)) {
-        const parsed = JSON.parse(fs.readFileSync(catchupStatePath, 'utf8'))
-        if (parsed && typeof parsed === 'object') {
-          return {
-            lastCatchupAt: Number(parsed.lastCatchupAt) || 0,
-            lastCatchupRunAt: parsed.lastCatchupRunAt || null,
-            caughtUpTotal: Number(parsed.caughtUpTotal) || 0
-          }
-        }
-      }
-    } catch {}
-    return { lastCatchupAt: 0, lastCatchupRunAt: null, caughtUpTotal: 0 }
+    const parsed = readState(catchupStatePath)
+    return {
+      lastCatchupAt: Number(parsed?.lastCatchupAt) || 0,
+      lastCatchupRunAt: parsed?.lastCatchupRunAt || null,
+      caughtUpTotal: Number(parsed?.caughtUpTotal) || 0
+    }
   }
-  function saveCatchupState (state) {
-    try {
-      const tmp = `${catchupStatePath}.tmp.${process.pid}`
-      fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n')
-      fs.renameSync(tmp, catchupStatePath)
-    } catch {}
-  }
+  const saveCatchupState = (state) => writeState(catchupStatePath, state)
   const catchupState = loadCatchupState()
   let catchupRunning = false
   let catchupPending = 0
 
   const deltaSyncStatePath = path.join(dataDir, 'delta-sync-state.json')
   function loadDeltaSyncState () {
-    try {
-      if (fs.existsSync(deltaSyncStatePath)) {
-        const parsed = JSON.parse(fs.readFileSync(deltaSyncStatePath, 'utf8'))
-        if (parsed && typeof parsed === 'object') {
-          return {
-            cursorMs: Number(parsed.cursorMs) || 0,
-            lastSyncAt: Number(parsed.lastSyncAt) || 0,
-            broughtAt: Number(parsed.broughtAt) || 0,
-            totalSynced: Number(parsed.totalSynced) || 0,
-            lastCount: Number(parsed.lastCount) || 0,
-            lastError: parsed.lastError ? errorText(parsed.lastError) : null,
-            upstreamHost: String(parsed.upstreamHost || ''),
-            address: parsed.address && typeof parsed.address === 'object' ? parsed.address : null
-          }
-        }
-      }
-    } catch {}
-    return { cursorMs: 0, lastSyncAt: 0, broughtAt: 0, totalSynced: 0, lastCount: 0, lastError: null, upstreamHost: '', address: null }
+    const parsed = readState(deltaSyncStatePath)
+    return {
+      cursorMs: Number(parsed?.cursorMs) || 0,
+      lastSyncAt: Number(parsed?.lastSyncAt) || 0,
+      broughtAt: Number(parsed?.broughtAt) || 0,
+      totalSynced: Number(parsed?.totalSynced) || 0,
+      lastCount: Number(parsed?.lastCount) || 0,
+      lastError: parsed?.lastError ? errorText(parsed.lastError) : null,
+      upstreamHost: String(parsed?.upstreamHost || ''),
+      address: parsed?.address && typeof parsed.address === 'object' ? parsed.address : null
+    }
   }
+  // Which shows are asked for here, by the day: their saved lists stay when room is made (listStore.js `trim`).
+  const ASKED_FOR_MS = 180 * DAY_MS
+  /** Before this nobody was written down: no list goes until the viewer's shows have had the time to be asked for. */
+  const ASKED_SINCE_MS = 14 * DAY_MS
+  const askedStatePath = path.join(dataDir, 'asked-shows.json')
+  const savedAsked = readState(askedStatePath)
+  const askedState = { since: Math.min(Number(savedAsked?.since) || Infinity, nowFn()), trimmedAt: Number(savedAsked?.trimmedAt) || 0, shows: { ...(savedAsked?.shows || {}) } }
+  let isAskedSaved = !!savedAsked
+  let askedTimer = null
+  function saveAsked () {
+    isAskedSaved = true
+    clearTimeout(askedTimer)
+    askedTimer = null
+    writeState(askedStatePath, askedState)
+  }
+  function noteAsked (id) {
+    if (isRecent(askedState.shows[id], DAY_MS)) return
+    askedState.shows[id] = nowFn()
+    askedTimer ||= setTimeout(saveAsked, 5_000)
+    askedTimer.unref?.()
+  }
+
   const errorText = scrubLocalIndexError
-  function saveDeltaSyncState (state) {
-    try {
-      const tmp = `${deltaSyncStatePath}.tmp.${process.pid}`
-      fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n')
-      fs.renameSync(tmp, deltaSyncStatePath)
-    } catch {}
-  }
+  const saveDeltaSyncState = (state) => writeState(deltaSyncStatePath, state)
   const deltaSyncState = loadDeltaSyncState()
   let deltaSyncRunning = false
   let deltaSyncStartTimer = null
@@ -339,7 +351,29 @@ export function createEmbeddedLocalIndexServer (opts) {
     seedEpisodes: seedStore.count
   }
 
-  const lists = createListStore({ dataDir, seedStore, nowFn, getTrackers: () => manifestTrackers, log, getServerSince: () => upstream.since(), memoryMb: opts.memoryMb })
+  const lists = createListStore({ dataDir, seedStore, nowFn, getTrackers: () => manifestTrackers, log, getServerSince: () => upstream.since(), memoryMb: opts.memoryMb, diskMb: opts.diskMb })
+
+  /** Once a day at most: the saved lists nobody asks for make room, in an app left open for weeks as well. */
+  async function trimLists () {
+    if (!running || unreadStates.has(askedStatePath) || isRecent(askedState.trimmedAt, DAY_MS)) return 0
+    if (!isAskedSaved) saveAsked() // from now on it is known who asks
+    if (!(nowFn() - askedState.since >= ASKED_SINCE_MS)) return 0
+    askedState.trimmedAt = nowFn()
+    for (const [id, at] of Object.entries(askedState.shows)) if (!(nowFn() - at < ASKED_FOR_MS)) delete askedState.shows[id]
+    saveAsked()
+    const removed = await lists.trim({ isNeeded: (id) => id in askedState.shows, neededForMs: ASKED_FOR_MS, hasServer: hasActiveUpstream(), isOver: () => !running })
+    if (removed) {
+      log(`${removed} saved lists nobody asked for were removed to make room`)
+      emitStatus()
+    }
+    return removed
+  }
+  let trimTimer = null
+  function scheduleTrim () {
+    clearTimeout(trimTimer)
+    trimTimer = setTimeout(() => { trimLists().catch(() => {}).finally(() => { if (running) scheduleTrim() }) }, Number(opts.trimEveryMs) || 30 * 60_000)
+    trimTimer.unref?.()
+  }
 
   async function refreshManifestTrackers () {
     if (!sourcesUrl) return
@@ -523,6 +557,18 @@ export function createEmbeddedLocalIndexServer (opts) {
     return nowFn() - ts < -DAY_MS ? Infinity : Math.max(0, nowFn() - ts) // the server's clock can be a little ahead
   }
 
+  /** Sparse seed entries (< 3 releases) trigger a background SWR refresh so incomplete seed snapshots (e.g. missing batches/groups) heal automatically. */
+  const SPARSE_SEED_MIN_RELEASES = Number(opts.sparseSeedMinReleases ?? 3)
+  function isSparseSeed (entry) {
+    if (entry?.cacheSource !== 'seed' || !(SPARSE_SEED_MIN_RELEASES > 0)) return false
+    try {
+      const parsed = JSON.parse(entry.json)
+      return countReleases(parsed) < SPARSE_SEED_MIN_RELEASES
+    } catch {
+      return false
+    }
+  }
+
   function isEntryStale (entry, mediaStatus = '') {
     if (!entry) return false
     // Looked for a while ago without finding anything: not again at once.
@@ -531,6 +577,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     if (entry.outdated) return true
     const status = String(mediaStatus || '').toUpperCase()
     if (entry.cacheSource === 'seed' && status !== 'RELEASING') {
+      if (isSparseSeed(entry)) return true
       if (!(staleSeedFinishedDays > 0)) return false
       return entryAgeMs(entry) >= staleSeedFinishedDays * 86400_000
     }
@@ -1460,6 +1507,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         if (Number.isSafeInteger(id) && id > 0 && m) {
           const ep = parseEpisodeParam(m[1])
           if (ep == null) return sendJson(req, res, 400, { error: 'valid episode required' })
+          noteAsked(id)
           const mediaStatus = url.searchParams.get('status') || ''
           const resolution = parseResolution(url.searchParams.get('resolution'), '')
           const cachedOnly = url.searchParams.get('cachedOnly') === '1'
@@ -1516,6 +1564,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         const mediaStatus = body?.mediaStatus || body?.query?.media?.status || ''
         if (!Number.isSafeInteger(id) || id <= 0) return sendJson(req, res, 400, { error: 'anilistId required' })
         if (ep == null) return sendJson(req, res, 400, { error: 'valid episode required' })
+        noteAsked(id)
         const buildKey = buildKeyOf(id, ep, resolution)
         if (fresh && isWithin(refreshedAt, episodeKey(id, ep, resolution), REFRESHED_FOR_MS) && lists.read(id, ep, resolution)) fresh = false
         const isFull = () => !inflight.has(buildKey) && inflight.size >= 8
@@ -1615,6 +1664,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         const mediaStatus = body?.mediaStatus || body?.query?.media?.status || ''
         if (!Number.isSafeInteger(id) || id <= 0) return sendJson(req, res, 400, { error: 'anilistId required' })
         if (ep == null) return sendJson(req, res, 400, { error: 'valid episode required' })
+        noteAsked(id)
         const localHit = lists.read(id, ep, resolution)
         if (hasActiveUpstream()) {
           const up = await fetchUpstreamPostRank(id, ep, { resolution, mediaStatus, hasLocalFallback: Boolean(localHit) })
@@ -1647,6 +1697,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         const fresh = body?.fresh === true
         if (!Number.isSafeInteger(id) || id <= 0) return sendJson(req, res, 400, { error: 'anilistId required' })
         if (ep == null) return sendJson(req, res, 400, { error: 'valid episode required' })
+        noteAsked(id)
         if (!fresh) {
           const cached = lists.read(id, ep)
           if (cached && !(lists.isEmpty(cached) && isEntryStale(cached))) return sendJson(req, res, 200, { cached: true, episode: JSON.parse(cached.json) })
@@ -1680,30 +1731,45 @@ export function createEmbeddedLocalIndexServer (opts) {
 
   const closeServer = closeHttpServer
 
+  let tailscaleSyncGen = 0
+  let tailscaleSyncPromise = null
+
   async function syncTailscaleListener () {
-    if (!running || exposeMode !== 'tailscale') return
-    const { tailscaleIp } = detectNetwork()
-    if (tailscaleIp && attachedTailscaleIp === tailscaleIp && tailscaleServer) return
+    if (!running || exposeMode !== 'tailscale' || tailscaleSyncPromise) return
+    const gen = tailscaleSyncGen
+    const run = (async () => {
+      const { tailscaleIp } = detectNetwork()
+      if (tailscaleIp && attachedTailscaleIp === tailscaleIp && tailscaleServer) return
 
-    if (tailscaleServer) {
-      const old = tailscaleServer
-      tailscaleServer = null
-      attachedTailscaleIp = null
-      servers = servers.filter((s) => s !== old)
-      await closeServer(old)
-    }
-
-    if (tailscaleIp) {
-      try {
-        const res = await listenOn(tailscaleIp, boundPort)
-        tailscaleServer = res.server
-        attachedTailscaleIp = tailscaleIp
-        servers.push(res.server)
-        log(`attached Tailscale listener on http://${tailscaleIp}:${boundPort}`)
-        emitStatus()
-      } catch (err) {
-        log(`could not bind Tailscale IP ${tailscaleIp}:${boundPort}:`, err?.message || err)
+      if (tailscaleServer) {
+        const old = tailscaleServer
+        tailscaleServer = null
+        attachedTailscaleIp = null
+        servers = servers.filter((s) => s !== old)
+        await closeServer(old)
       }
+
+      if (!running || exposeMode !== 'tailscale' || gen !== tailscaleSyncGen) return
+      if (tailscaleIp) {
+        try {
+          const res = await listenOn(tailscaleIp, boundPort)
+          if (!running || exposeMode !== 'tailscale' || gen !== tailscaleSyncGen) {
+            await closeServer(res.server)
+            return
+          }
+          tailscaleServer = res.server
+          attachedTailscaleIp = tailscaleIp
+          servers.push(res.server)
+          log(`attached Tailscale listener on http://${tailscaleIp}:${boundPort}`)
+          emitStatus()
+        } catch (err) {
+          log(`could not bind Tailscale IP ${tailscaleIp}:${boundPort}:`, err?.message || err)
+        }
+      }
+    })()
+    tailscaleSyncPromise = run
+    try { await run } finally {
+      if (tailscaleSyncPromise === run) tailscaleSyncPromise = null
     }
   }
 
@@ -1814,6 +1880,10 @@ export function createEmbeddedLocalIndexServer (opts) {
     if (includeCache) {
       try { fs.rmSync(catchupStatePath, { force: true }) } catch {}
       try { fs.rmSync(deltaSyncStatePath, { force: true }) } catch {}
+      try { fs.rmSync(askedStatePath, { force: true }) } catch {}
+      clearTimeout(askedTimer)
+      askedTimer = null
+      Object.assign(askedState, { since: nowFn(), trimmedAt: 0, shows: {} })
       catchupState.lastCatchupAt = 0
       catchupState.lastCatchupRunAt = null
       catchupState.caughtUpTotal = 0
@@ -1920,6 +1990,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       if (sourcesUrl) refreshManifestTrackers().catch(() => {})
       scheduleCatchupTimers()
       scheduleDeltaSyncTimers()
+      scheduleTrim()
       drainQueue() // what was still waiting when it stopped
       emitStatus()
       return getStatus()
@@ -1948,12 +2019,16 @@ export function createEmbeddedLocalIndexServer (opts) {
   async function close () {
     stopRetry()
     running = false
+    tailscaleSyncGen++
     dropRunningSync()
     if (catchupStartTimer) { clearTimeout(catchupStartTimer); catchupStartTimer = null }
     if (catchupInterval) { clearInterval(catchupInterval); catchupInterval = null }
     if (deltaSyncStartTimer) { clearTimeout(deltaSyncStartTimer); deltaSyncStartTimer = null }
     if (deltaSyncInterval) { clearInterval(deltaSyncInterval); deltaSyncInterval = null }
     if (tailscaleWatchTimer) { clearInterval(tailscaleWatchTimer); tailscaleWatchTimer = null }
+    clearTimeout(trimTimer)
+    if (askedTimer) saveAsked()
+    if (tailscaleSyncPromise) await tailscaleSyncPromise.catch(() => {})
     const active = servers
     servers = []
     tailscaleServer = null

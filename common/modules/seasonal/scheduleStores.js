@@ -30,11 +30,18 @@ export const scheduleView = writable(readStoredView())
 
 /** Local Monday (ms) of the last week the Airing view finished loading, or null: switching back fetches only when it differs. */
 let airingLoadedWeekMs = null
+/** The week (local Monday, ms) and list the newest Airing load is for, while it runs. @type {{ weekMs: number, mode: ScheduleListMode } | null} */
+let airingLoading = null
 /** The view was set for one visit (Home), not by its tab: the page puts the kept one back when it closes. */
 let scheduleViewOverride = false
 
 export function getAiringLoadedWeekMs () {
   return airingLoadedWeekMs
+}
+
+/** Whether the week and list the page shows are the ones being loaded now (a load left from an earlier visit may be for others). */
+export function isAiringWeekLoading () {
+  return airingLoading != null && airingLoading.weekMs === weekStart.value?.getTime() && airingLoading.mode === weekListMode.value
 }
 
 export function resetAiringLoadedWeek () {
@@ -66,8 +73,37 @@ export const weekStart = writable(startOfWeekMonday(Date.now()))
 /** Local-midnight timestamp of the day pre-selected on the Schedule page, or null for none. @type {import('simple-store-svelte').Writable<number | null>} */
 export const selectedScheduleDay = writable(null)
 
+// This week and today move on with the time, in an app left open for days. A week or a day the viewer picked stays.
+let isOnThisWeek = true
+let isOnToday = false
+let seenWeekMs = null
+weekStart.subscribe((start) => {
+  const ms = start?.getTime()
+  if (ms === seenWeekMs) return // loaded again, not picked
+  seenWeekMs = ms
+  isOnThisWeek = ms === startOfWeekMonday(Date.now()).getTime()
+})
+selectedScheduleDay.subscribe((ms) => { isOnToday = ms != null && ms === startOfLocalDay(Date.now()).getTime() })
+
+/**
+ * Move the week and the day on when they were this week and today. The page asks for it when it opens and while it is open.
+ * @returns {boolean} whether another week is shown now
+ */
+export function moveScheduleToNow () {
+  const today = startOfLocalDay(Date.now()).getTime()
+  if (isOnToday && selectedScheduleDay.value !== today) selectedScheduleDay.value = today
+  const week = startOfWeekMonday(Date.now())
+  if (!isOnThisWeek || week.getTime() === weekStart.value?.getTime()) return false
+  if (selectedScheduleDay.value !== today) selectedScheduleDay.value = null // a day of the week that is over
+  weekStart.value = week
+  return true
+}
+
 /** @type {import('simple-store-svelte').Writable<'idle' | 'loading' | 'ready' | 'error'>} */
 export const weekStatus = writable('idle')
+
+/** The week shown is made of the shows the app had stored, because its source did not answer: the page says so and offers another try. */
+export const weekIncomplete = writable(false)
 
 
 /**
@@ -94,40 +130,51 @@ export async function refreshWeekSchedule ({ force = false, weekAnchor, listMode
   weekStart.value = start
   weekStatus.value = 'loading'
   const seq = ++fetchSeq
+  const mode = weekListMode.value
+  airingLoading = { weekMs: start.getTime(), mode }
+  // Another view, or another week or list chosen since without a load of its own (the page opens on it next): this answer is not it.
+  const movedOn = () => scheduleView.value !== 'airing' || !isAiringWeekLoading()
 
   const job = (async () => {
     try {
-      const mode = weekListMode.value
       const result = await buildWeekSchedule(start, {
         listOnly: mode === 'show',
         excludeList: mode === 'hide'
       })
       if (seq !== fetchSeq) return null
-      if (scheduleView.value !== 'airing') {
+      if (movedOn()) {
         weekStatus.value = 'idle'
         airingLoadedWeekMs = null
         return null
       }
+      // Nothing came at all: that is a failed load, not a week with nothing in it.
+      if (result.unanswered && !result.entries.length) throw new Error('the schedule did not load')
       weekColumns.value = result.columns
+      weekIncomplete.value = result.unanswered
       weekStart.value = result.weekStart
       weekStatus.value = 'ready'
-      airingLoadedWeekMs = result.weekStart.getTime()
+      // An incomplete week does not count as loaded: the next visit asks again.
+      airingLoadedWeekMs = result.unanswered ? null : result.weekStart.getTime()
       debug(`Week schedule: ${result.entries.length} entries (${mode})`)
       return result
     } catch (error) {
       if (seq !== fetchSeq) return null
       debug('Failed to refresh week schedule', error)
-      if (scheduleView.value !== 'airing') {
+      if (movedOn()) {
         weekStatus.value = 'idle'
         airingLoadedWeekMs = null
         return null
       }
       weekStatus.value = 'error'
       weekColumns.value = []
+      weekIncomplete.value = false
       airingLoadedWeekMs = null
       return null
     } finally {
-      if (seq === fetchSeq) weekPromise = null
+      if (seq === fetchSeq) {
+        weekPromise = null
+        airingLoading = null
+      }
     }
   })()
   weekPromise = job

@@ -30,6 +30,7 @@ import { encodeQrMatrix, qrSvgDataUri } from '../common/modules/remoteServer/qr.
 import { createTouchGestureHandler } from '../common/modules/player/touchGestures.js'
 import { hideSecrets, withoutSecrets, keepLocalSecrets } from '../common/modules/settingsSecrets.js'
 import { createRemoteHostServer, deriveIndexProxyToken } from '../electron/src/main/remoteHost/server.js'
+import { resolveClassifiedHopAddress } from '../electron/src/main/remoteHost/mediaHostAddress.js'
 import { createLanDiscoveryResponder, probeLanDiscovery } from '../electron/src/main/remoteHost/discovery.js'
 
 let passed = 0
@@ -75,6 +76,8 @@ await check('protocol config, display labels, stream URLs, and episode span matc
   assert.equal(findRemoteEpisode(eps, 154587, 3)?.id, 'e3')
   assert.equal(findRemoteEpisode(eps, 154587, 4)?.id, 'e2')
   assert.equal(findRemoteEpisode(eps, 154587, 9), null)
+  assert.equal(findRemoteEpisode([{ id: 'none', anilistId: 154587, episode: null }], 154587, 0), null, 'a file without a number is not episode 0')
+  assert.equal(findRemoteEpisode([{ id: 'zero', anilistId: 154587, episode: 0 }], 154587, 0)?.id, 'zero')
   assert.equal(indexRemoteEpisodesByMedia(eps).get(154587).length, 3)
 
   const payload = buildRemoteDownloadPayload({
@@ -88,6 +91,36 @@ await check('protocol config, display labels, stream URLs, and episode span matc
   assert.equal(payload.episode, 5)
   assert.equal(payload.hash, 'a'.repeat(40))
   assert.equal(payload.fileIndexHints[0].index, 0)
+})
+
+await check('a list that calls itself a video is neither listed nor served, and a website in a browser here learns nothing', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-remote-fake-'))
+  const write = (name, content) => { const file = path.join(tmp, name); fs.writeFileSync(file, content); return file }
+  const fake = write('Show - 01.mkv', '#EXTM3U\nhttp://other.example/a.mkv\n')
+  const real = write('Show - 02.mkv', Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 1, 0, 0, 0]))
+  write('Show - 02.mka', '#EXTM3U\nhttp://other.example/a.mka\n')
+  const srv = createRemoteHostServer({ port: await freePort(), exposeMode: 'local', enableDiscovery: false, serverName: 'JANE-PC', token: 'tok-fake' })
+  try {
+    const { localUrl } = await srv.start()
+    const ask = (route, headers = {}) => fetch(`${localUrl}/remote/v1/${route}`, { headers: { authorization: 'Bearer tok-fake', ...headers } })
+    const share = () => srv.setLibrarySnapshot({ episodes: [fake, real].map((file, i) => ({ path: file, anilistId: 1, episode: i + 1 })) })
+    share()
+    const { episodes } = await (await ask('library')).json()
+    assert.deepEqual(episodes.map((e) => e.episode), [2])
+    assert.equal((await ask(`stream/${episodes[0].id}`)).status, 200)
+    assert.equal((await ask(`stream/${episodes[0].id}/audio/0`)).status, 404)
+    const { episodeIdForPath } = await import('../electron/src/main/remoteHost/server.js')
+    for (const route of ['', '?quality=720p', '/probe', '/embedded-sub/0']) assert.equal((await ask(`stream/${episodeIdForPath(fake)}${route}`)).status, 404, route)
+    fs.writeFileSync(real, '#EXTM3U\nhttp://other.example/b.mkv\n') // another file at its place
+    assert.equal((await ask(`stream/${episodes[0].id}`)).status, 404)
+
+    const allowed = async (origin) => (await ask('info', { origin })).headers.has('access-control-allow-origin')
+    assert.equal(await allowed('null'), false, 'a sandboxed frame on any website')
+    assert.equal(await allowed('file://'), true)
+  } finally {
+    await srv.destroy()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
 })
 
 await check('settingsSecrets scrubs remoteServer.token from logs, exports, and imports', () => {
@@ -279,6 +312,43 @@ await check('QR pairing URI round-trip and SVG matrix encoding', () => {
   assert.equal(matrix[1][1], false)
   const svgUri = qrSvgDataUri(uri)
   assert.ok(svgUri.startsWith('data:image/svg+xml;utf8,'))
+
+  // With a backup address and a wake address the link needs version 8, where two alignment patterns lie on the timing lines.
+  const fullUri = buildPairingUri('http://192.168.1.50:8789', '482915', { fallbackUrl: 'http://100.101.102.103:8789', mac: 'AA:BB:CC:DD:EE:FF' })
+  const full = encodeQrMatrix(fullUri)
+  assert.equal(full.length, 49)
+  for (const [row, col] of [[6, 24], [24, 6], [24, 24], [24, 42], [42, 24], [42, 42]]) {
+    for (let dr = -2; dr <= 2; dr++) {
+      for (let dc = -2; dc <= 2; dc++) {
+        const ring = Math.max(Math.abs(dr), Math.abs(dc))
+        assert.equal(full[row + dr][col + dc], ring !== 1, `alignment pattern at ${row},${col} is drawn whole`)
+      }
+    }
+  }
+})
+
+await check('media server name: pinned to an address that passed, never to a link-local, metadata or rebound one', async () => {
+  const resolve = (host, ...ips) => resolveClassifiedHopAddress(host, async () => ips.map((address) => ({ address, family: address.includes(':') ? 6 : 4 })))
+
+  const pcName = await resolve('studio-pc', 'fe80::1c2d', '169.254.10.20', '192.168.1.20')
+  assert.equal(pcName.kind, 'private')
+  assert.deepEqual(pcName.addr, { address: '192.168.1.20', family: 4 })
+
+  const mixed = await resolve('nas.example.com', '2606:4700:4700::1111', '192.168.1.20')
+  assert.equal(mixed.kind, 'private')
+  assert.equal(mixed.addr.address, '192.168.1.20')
+
+  const publicHost = await resolve('media.example.com', '169.254.169.254', '8.8.8.8')
+  assert.equal(publicHost.kind, 'public')
+  assert.equal(publicHost.addr.address, '8.8.8.8')
+  assert.equal((await resolve('localhost', '::1', '127.0.0.1')).kind, 'loopback')
+
+  for (const ips of [['fe80::1', '169.254.169.254'], ['127.0.0.1'], ['8.8.8.8', '127.0.0.1'], ['192.168.1.20', '::1'], ['::ffff:169.254.169.254']]) {
+    const refused = await resolve('bad.example.com', ...ips)
+    assert.equal(refused.kind, 'blocked', `expected ${ips.join(', ')} to be refused`)
+    assert.equal(refused.addr, undefined)
+  }
+  assert.equal((await resolve('169.254.169.254', '8.8.8.8')).kind, 'blocked')
 })
 
 await check('UDP LAN auto-discovery responder answers SHIRO-DISCOVER-V1 probes', async () => {
@@ -520,6 +590,12 @@ await check('live Shiro PC Remote Host supports SSE /events, /profile sync, /dev
     assert.equal(handoffRes.handoff.currentTime, 420)
     const handoffEv = await waitForEvent('handoff')
     assert.equal(handoffEv?.data?.handoff?.mediaId, 154587)
+    // Nothing is offered of an episode stopped at its end, and another device's place stays.
+    const tell = (fields) => fetch(`${base}/remote/v1/handoff`, { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ mediaId: 154587, episode: 3, duration: 1440, deviceId: 'pc-1', ...fields }) }).then((r) => r.json())
+    assert.equal((await tell({ deviceId: 'phone-1', mediaId: 0, paused: true })).handoff?.deviceId, 'pc-1')
+    assert.equal((await tell({ currentTime: 1440, paused: true })).handoff, null, 'as an older version sends it')
+    assert.equal((await tell({ currentTime: 600, paused: true })).handoff?.currentTime, 600)
+    assert.equal((await tell({ mediaId: 0, paused: true })).handoff, null)
 
     // 5. Remote delete removes episode & broadcasts library SSE
     const libBefore = await fetch(`${base}/remote/v1/library`, { headers: auth }).then((r) => r.json())
@@ -576,8 +652,13 @@ await check('smart storage cleanup planner protects favourites/active files and 
     })
     assert.deepEqual(planned.plan.map((x) => path.basename(x.path)), ['old-watched.mkv', 'recent-watched.mkv'])
 
+    // What the disk says of the files: as the Library lists them, here since before they were watched.
+    const listed = new Map(episodes.map((e) => [e.path, e]))
+    const statFile = async (p) => ({ size: listed.get(p).size, mtimeMs: listed.get(p).mtime, birthtimeMs: listed.get(p).mtime - day, ctimeMs: listed.get(p).mtime })
+
     // Dry run deletes nothing on disk
     const dry = await executeStorageCleanup({
+      statFile,
       episodes,
       activePaths: [fActive],
       pinnedMediaIds: [2],
@@ -593,6 +674,7 @@ await check('smart storage cleanup planner protects favourites/active files and 
 
     // Real run deletes only the 2 planned files
     const real = await executeStorageCleanup({
+      statFile,
       episodes,
       activePaths: [fActive],
       pinnedMediaIds: [2],
@@ -628,6 +710,53 @@ await check('smart storage cleanup planner protects favourites/active files and 
   }
 })
 
+await check('storage cleanup deletes only the very file that was watched', async () => {
+  const { executeStorageCleanup } = await import('../electron/src/main/storageCleanup.js')
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-cleanup-'))
+  try {
+    const day = 86_400_000
+    const old = Date.now() - 300 * day
+    const watchedAt = Date.now() - 30 * day
+    const file = path.join(tmpDir, 'episode.mkv')
+    const run = (listed, statFile) => executeStorageCleanup({
+      episodes: [{ path: file, mediaId: 1, episode: 1, watched: true, watchedAt, ...listed }],
+      deleteWatchedDays: 14,
+      isAllowedPath: async (p) => ({ allowed: true, realPath: p }),
+      ...(statFile ? { statFile } : {})
+    })
+
+    // Copied here today with the old date it had elsewhere, for an episode watched a month ago: the disk's own answer.
+    fs.writeFileSync(file, 'copied')
+    fs.utimesSync(file, new Date(old), new Date(old))
+    const st = fs.statSync(file)
+    assert.equal((await run({ size: st.size, mtime: st.mtimeMs })).deleted.length, 0, 'a file that came after the watching was not watched')
+    assert.equal(fs.existsSync(file), true)
+
+    const onDisk = { size: 6, mtimeMs: old, birthtimeMs: old, ctimeMs: old }
+    // Written over in place since the Library looked: another date, or another size under the same date.
+    for (const listed of [{ size: 6, mtime: old - day }, { size: 7, mtime: old }]) {
+      assert.equal((await run(listed, async () => onDisk)).deleted.length, 0, 'not the file the Library listed')
+    }
+    // Written over with a file as old, and the Library has looked since: only the change time tells.
+    assert.equal((await run({ size: 6, mtime: old }, async () => ({ ...onDisk, ctimeMs: Date.now() - day }))).deleted.length, 0)
+    // Written over between the plan and the delete.
+    let looks = 0
+    assert.equal((await run({ size: 6, mtime: old }, async () => looks++ ? { ...onDisk, size: 9 } : onDisk)).deleted.length, 0)
+    // The disk does not say when it came, or does not answer: kept.
+    assert.equal((await run({ size: 6, mtime: old }, async () => ({ size: 6, mtimeMs: old }))).deleted.length, 0)
+    assert.equal((await run({ size: 6, mtime: old }, async () => { throw new Error('EIO') })).deleted.length, 0)
+    assert.equal(fs.existsSync(file), true)
+
+    // The file that was here when the episode was watched goes, and a file that cannot be deleted is counted.
+    assert.equal((await run({ size: 6, mtime: old }, async () => onDisk)).deleted.length, 1)
+    assert.equal(fs.existsSync(file), false)
+    const gone = await run({ size: 6, mtime: old }, async () => onDisk)
+    assert.deepEqual([gone.deleted.length, gone.failed], [0, 0])
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
 await check('Wake-on-LAN MAC normalization, 102-byte magic packet, and PC readiness inspection', async () => {
   const { normalizeMacAddress, buildMagicPacket, detectLanMacAddress, computeBroadcastTargets, checkWolReadiness } = await import('../electron/src/main/remoteHost/wol.js')
   assert.equal(normalizeMacAddress('aa-bb-cc-dd-ee-ff'), 'AA:BB:CC:DD:EE:FF')
@@ -651,6 +780,13 @@ await check('Wake-on-LAN MAC normalization, 102-byte magic packet, and PC readin
   })
   assert.ok(bcasts.includes('255.255.255.255') && bcasts.includes('192.168.1.255'))
 
+  const { isMagicWakeOn } = await import('../electron/src/main/remoteHost/wol.js')
+  const ethtool = (now) => `Settings for eth0:\n\tSupports Wake-on: pumbg\n\tWake-on: ${now}\n\tLink detected: yes\n`
+  assert.equal(isMagicWakeOn(ethtool('d')), false, 'what the adapter could do is not what is on')
+  assert.equal(isMagicWakeOn(ethtool('g')), true)
+  assert.equal(isMagicWakeOn(ethtool('pumbg')), true)
+  assert.equal(isMagicWakeOn(''), false)
+
   const readiness = await checkWolReadiness()
   assert.equal(readiness.ok, true)
   assert.ok(Array.isArray(readiness.steps) && readiness.steps.length >= 1)
@@ -661,14 +797,25 @@ await check('Wake-on-LAN MAC normalization, 102-byte magic packet, and PC readin
   assert.equal(identifyRouterVendor('04:D4:C4:11:22:33').kind, 'prosumer')
   assert.equal(recommendRemoteWakeStrategy({ router: { vendor: 'ASUS', kind: 'prosumer' } }).recommendedAwayMethod, 'router-wol')
   assert.equal(recommendRemoteWakeStrategy({ router: { vendor: 'Arcadyan (ISP gateway)', kind: 'isp' } }).recommendedAwayMethod, 'smart-plug')
+  for (const kind of ['isp', 'prosumer', 'consumer', 'unknown']) {
+    const advice = recommendRemoteWakeStrategy({ router: { vendor: 'Router', kind } })
+    assert.doesNotMatch([advice.headline, ...advice.options.map((o) => `${o.title} ${o.detail}`)].join(' '), /\bARP\b|\u2014/)
+  }
 
   const { normalizeWakeUrl } = await import('../common/modules/remoteServer/protocol.js')
   assert.equal(normalizeWakeUrl('http://100.117.224.46:8790/wake'), 'http://100.117.224.46:8790/wake')
   assert.equal(normalizeWakeUrl('javascript:alert(1)'), '')
 
-  const { buildFfmpegTranscodeArgs } = await import('../electron/src/main/remoteHost/transcode.js')
+  const { buildFfmpegTranscodeArgs, buildFfmpegAudioTrimArgs } = await import('../electron/src/main/remoteHost/transcode.js')
   const ffArgs = buildFfmpegTranscodeArgs('C:\\anime\\ep01.mkv', '720p', 95)
-  assert.ok(ffArgs.includes('-ss') && ffArgs.includes('95') && ffArgs.includes('-copyts') && ffArgs.includes('libx264') && ffArgs.includes('matroska') && ffArgs.includes('0:s?') && ffArgs.includes('0:t?') && ffArgs.includes('pipe:1'))
+  const ffInputIdx = ffArgs.indexOf('-i')
+  assert.ok(ffArgs.includes('-ss') && ffArgs.includes('95') && !ffArgs.includes('-copyts') && ffArgs.includes('libx264') && ffArgs.includes('matroska') && ffArgs.includes('0:s?') && ffArgs.includes('0:t?') && ffArgs.includes('pipe:1'))
+  assert.ok(ffInputIdx > 0 && ffArgs[ffInputIdx + 2] === '-ss' && ffArgs[ffInputIdx + 3] === '0', 'transcode start > 0 clips negative pre-seek PTS with output -ss 0')
+  const audTrimArgs = buildFfmpegAudioTrimArgs('C:\\anime\\ep01.pol.m4a', 95)
+  const audInputIdx = audTrimArgs.indexOf('-i')
+  assert.ok(audInputIdx > 0 && audTrimArgs[audInputIdx + 2] === '-ss' && audTrimArgs[audInputIdx + 3] === '0', 'trimmed audio start > 0 also clips negative pre-seek PTS with output -ss 0')
+  const mp4Args = buildFfmpegTranscodeArgs('/tmp/test.mp4', '720p', 0, { encoder: 'libx264', format: 'matroska' })
+  assert.ok(mp4Args && mp4Args[mp4Args.indexOf('-c:s') + 1] === 'ass', 'MP4 sources convert mov_text subtitles to ASS for Matroska')
   const nvencArgs = buildFfmpegTranscodeArgs('C:\\anime\\ep01.mkv', 'tv-compat', 0, { encoder: 'h264_nvenc' })
   assert.ok(nvencArgs.includes('h264_nvenc') && nvencArgs.includes('matroska'))
   for (const encoder of ['libx264', 'h264_nvenc', 'h264_qsv', 'h264_amf']) {
@@ -751,8 +898,10 @@ await check('audit regressions: setToken closes SSE, updateConfig preserves SSE,
     episodes: [
       { path: 'C:\\Anime\\Fresh.mkv', size: 5 * 1024 * 1024 * 1024, mtime: 0, watched: false },
       { path: 'C:\\Anime\\Active.mkv', size: 5 * 1024 * 1024 * 1024, mtime: 1_000, watched: false },
-      { path: 'C:\\Anime\\Old.mkv', size: 2 * 1024 * 1024 * 1024, mtime: 1_000, watched: true }
+      { path: 'C:\\Anime\\Old.mkv', size: 2 * 1024 * 1024 * 1024, mtime: 1_000, watched: true },
+      { path: 'C:\\Anime\\Guess.mkv', size: 2 * 1024 * 1024 * 1024, mtime: 1_000, watched: true, unsure: true }
     ],
+    deleteWatchedDays: 1,
     activePaths: ['C:/Anime/Active.mkv'],
     maxGb: 1,
     nowMs: 1_000_000_000
@@ -1373,8 +1522,37 @@ await check('PC Remote Host supports QR companion drop sessions, cast addSubtitl
     assert.equal(castEvents[0].command, 'addSubtitle')
     assert.equal(castEvents[0].payload.name, 'custom.pl.srt')
 
-    // 4. Phone browser sends pasteText & importConfig via drop page
-    const pasteRes = await fetch(`${sess.url}/send`, {
+    // 4. Subtitle-only QR drop session rejects pasteText and importConfig with 403
+    const deniedPaste = await fetch(`${sess.url}/send`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'pasteText', text: 'Frieren', submit: true })
+    })
+    assert.equal(deniedPaste.status, 403)
+    const deniedCfg = await fetch(`${sess.url}/send`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'importConfig', jimakuApiKey: 'jmk-123' })
+    })
+    assert.equal(deniedCfg.status, 403)
+
+    // 5. Full ("all") QR drop session allows pasteText & importConfig (and enforces supportsFontImport / valid ext)
+    const allSess = await fetch(`${base}/remote/v1/drop/sessions`, {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({
+        targetDeviceId: 'lg-tv-1',
+        deviceName: 'LG OLED',
+        deviceKind: 'tv',
+        mode: 'all',
+        episodeId: epId,
+        episodeLabel: 'Frieren · Ep 1',
+        supportsFontImport: true
+      })
+    }).then((r) => r.json())
+    assert.equal(allSess.ok, true)
+
+    const pasteRes = await fetch(`${allSess.url}/send`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ kind: 'pasteText', text: 'Frieren', submit: true })
@@ -1384,7 +1562,7 @@ await check('PC Remote Host supports QR companion drop sessions, cast addSubtitl
     assert.equal(castEvents[1].command, 'pasteText')
     assert.equal(castEvents[1].payload.submit, true)
 
-    const cfgRes = await fetch(`${sess.url}/send`, {
+    const cfgRes = await fetch(`${allSess.url}/send`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ kind: 'importConfig', jimakuApiKey: 'jmk-123', extensionSource: 'gh:example/ext' })
@@ -1396,7 +1574,7 @@ await check('PC Remote Host supports QR companion drop sessions, cast addSubtitl
     assert.equal(castEvents[2].payload.extensionSource, 'gh:example/ext')
 
     // Rejects invalid font extension on importConfig
-    const badFont = await fetch(`${sess.url}/send`, {
+    const badFont = await fetch(`${allSess.url}/send`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ kind: 'importConfig', fontName: 'evil.exe', fontBase64: Buffer.from('0123456789abcdef').toString('base64') })
@@ -1527,6 +1705,8 @@ await check('Lightweight standby wake helper reports appState=standby, authentic
     const bound = await ctrl.start()
     assert.equal(bound.port, freePort, 'standby bound exact configured port')
     const base = `http://127.0.0.1:${bound.port}`
+    const fromFrame = await fetch(`${base}/remote/v1/info`, { headers: { origin: 'null' } })
+    assert.equal(fromFrame.headers.has('access-control-allow-origin'), false, 'a sandboxed frame on any website')
     const auth = { authorization: 'Bearer tok-standby-secret', 'content-type': 'application/json' }
 
     // 1. Unauthenticated /info reports appState=standby + wakeApp capability
@@ -1634,6 +1814,334 @@ await check('a private server with a key in its path is not given out in place o
     assert.match(await say(), /"available":true/)
     url = 'http://127.0.0.1:8787/PLAIN'
     assert.equal(/"available":true|PLAIN|remote\/v1\/index/.test(await say()), false)
+  } finally { await host.destroy() }
+})
+
+await check('a PC whose page is still loading says so, answers once it has the library, and hands over what came meanwhile', async () => {
+  const { registerHooks } = await import('node:module')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-starting-test-'))
+  const code = (text) => 'data:text/javascript,' + encodeURIComponent(text)
+  globalThis.__pc = { dir, handlers: new Map() }
+  const standIns = {
+    electron: code(`export const app = { getPath: () => globalThis.__pc.dir }, shell = {}
+      export const ipcMain = { handle: (name, fn) => globalThis.__pc.handlers.set(name, fn), on: (name, fn) => globalThis.__pc.handlers.set(name, fn) }`),
+    'electron-log': code('export default { info () {}, warn () {} }'),
+    '../mpv/index.js': code('export const saveScreenshotToDisk = null'),
+    '../mpv/subtitleSync.js': code('export const autoSyncSubtitleContent = null, detectSubtitleSyncTool = () => ({ available: false })'),
+    '../storageCleanup.js': code('export const executeStorageCleanup = null'),
+    '../libraryFs.js': code(`export const isLexicallyInRegisteredRoots = () => true, onAllowlistChange = () => {}
+      export const isAllowedVideoPathReal = async (p) => ({ allowed: true, realPath: p }), isAllowedAudioPathReal = isAllowedVideoPathReal, isAllowedDeletePathReal = isAllowedVideoPathReal`),
+    './standbyManager.js': code(`export const writeStandbyMetadata = () => ({}), syncStandbyAutoStart = () => {}, isStandbyHelperAlive = () => false
+      export const yieldStandbyHelper = async () => {}, shutdownStandbyHelper = yieldStandbyHelper, ensureStandbyHelperRunning = yieldStandbyHelper`)
+  }
+  const hooks = registerHooks({
+    resolve: (specifier, context, next) => standIns[specifier] && String(context.parentURL).endsWith('/remoteHost/index.js')
+      ? { url: standIns[specifier], shortCircuit: true }
+      : next(specifier, context)
+  })
+  const { attachRemoteHost } = await import('../electron/src/main/remoteHost/index.js')
+  hooks.deregister()
+
+  const got = []
+  let isPageListening = false // what Electron does: a message to a page without listeners is gone, and nobody is told
+  let reload = () => {}
+  const webContents = {
+    isDestroyed: () => false,
+    send: (channel, payload) => { if (isPageListening && channel !== 'remoteHost:status') got.push([channel, payload]) },
+    on: (name, fn) => { if (name === 'did-start-navigation') reload = () => { isPageListening = false; fn({ isMainFrame: true, isSameDocument: false }) } }
+  }
+  const call = (name, arg) => globalThis.__pc.handlers.get(name)({ sender: webContents, senderFrame: { parent: null } }, arg)
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  const host = attachRemoteHost({ mainWindow: { isDestroyed: () => false, webContents } })
+  const video = path.join(dir, 'Show - 01.mkv')
+  fs.writeFileSync(video, 'video')
+  const library = { episodes: [{ path: video, anilistId: 5, episode: 1, size: 5, mtime: 1 }] }
+  const pageLoads = () => { isPageListening = true; return call('remoteHost:syncLibrary', library) }
+  try {
+    const st = await call('remoteHost:configure', { enabled: true, port: await freePort(), exposeMode: 'local' })
+    const ask = (route, body) => fetch(`${st.localUrl}/remote/v1/${route}`, {
+      headers: { authorization: `Bearer ${st.token}`, 'content-type': 'application/json' },
+      ...(body ? { method: 'POST', body: JSON.stringify(body) } : {})
+    })
+    assert.equal((await (await ask('status')).json()).appState, 'starting')
+    const progress = { mediaId: 5, episode: 1, name: 'Show', currentTime: 60, safeduration: 1400, updatedAt: 1000 }
+    assert.equal((await ask('progress', progress)).status, 200)
+    const download = ask('downloads', { anilistId: 5, episode: 2 })
+    const list = ask('library')
+    await pause(150)
+    assert.deepEqual(got, [])
+    await pageLoads()
+
+    assert.deepEqual((await (await list).json()).episodes.map((e) => e.episode), [1], 'the library is not answered as empty')
+    assert.deepEqual(got.map(([channel]) => channel), ['remoteHost:progressUpdate', 'remoteHost:downloadRequest'], 'both reach the page once it listens')
+    assert.equal(got[0][1][0].currentTime, 60)
+    assert.equal(got[1][1].payload.episode, 2)
+    call('remoteHost:downloadResult', { jobId: got[1][1].jobId, result: { ok: true, status: 'queued' } })
+    assert.equal((await download).status, 202)
+    assert.equal((await (await ask('status')).json()).appState, 'running')
+
+    // The page loads again (a restored backup): the library is known, but nobody listens for a moment.
+    reload()
+    got.length = 0
+    await ask('progress', { ...progress, currentTime: 90, updatedAt: 2000 })
+    assert.deepEqual(got, [])
+    await pageLoads()
+    assert.equal(got[0]?.[1][0].currentTime, 90)
+
+    // A file whose show is only a guess is not deleted on a device's request; once it is certain, it is.
+    const remove = async () => {
+      const { episodes } = await (await ask('library')).json()
+      assert.equal('unsure' in episodes[0], false, 'devices are not sent what they do not use')
+      const res = await fetch(`${st.localUrl}/remote/v1/library/${episodes[0].id}`, { method: 'DELETE', headers: { authorization: `Bearer ${st.token}` } })
+      return [res.status, (await res.json()).error]
+    }
+    got.length = 0
+    library.episodes[0].unsure = true
+    await pageLoads()
+    assert.deepEqual(await remove(), [409, 'Shiro is not sure yet which show this file belongs to. Refresh the library on the PC, then delete again.'])
+    assert.equal(fs.existsSync(video), true)
+    assert.deepEqual(got, [], 'the page is not told of a deletion')
+    delete library.episodes[0].unsure
+    await pageLoads()
+    assert.deepEqual(await remove(), [200, undefined])
+    assert.equal(fs.existsSync(video), false)
+
+    // What the PC's own player says it plays is offered to the devices. With the sync switch off nothing is, also right after a start.
+    const played = await call('remoteHost:sendCast', { command: 'handoff', payload: { mediaId: 5, episode: 1, currentTime: 60, deviceId: 'pc', deviceKind: 'desktop' } })
+    assert.equal(played.ok, true)
+    assert.equal((await (await ask('devices')).json()).handoff?.mediaId, 5)
+    await call('remoteHost:syncProgress', null)
+    assert.equal((await ask('progress', progress)).status, 403)
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'remote-host', 'config.json'), 'utf8')).shareProgress, false)
+    await call('remoteHost:syncProgress', [progress])
+    assert.equal((await ask('progress', { ...progress, updatedAt: 3000 })).status, 200)
+    await call('remoteHost:syncProgress', null)
+
+    // The files that hold the access key and the synced library cannot be read at a start (a folder in their place stands in for
+    // one another program holds): what they hold is not replaced, and is used as soon as they can be read.
+    await host.destroy()
+    const kept = ['config.json', 'profile.json'].map((name) => path.join(dir, 'remote-host', name))
+    const savedConfig = JSON.parse(fs.readFileSync(kept[0], 'utf8'))
+    const savedProfile = { updatedAt: 5, settings: { rssQuality: '720', playerSeek: 5 }, localList: { entries: { 11: { id: 11, mediaId: 11, status: 'CURRENT', progress: 3, updatedAt: 10 } }, deleted: {} } }
+    fs.writeFileSync(kept[1], JSON.stringify(savedProfile))
+    for (const file of kept) { fs.renameSync(file, `${file}.held`); fs.mkdirSync(file) }
+    const again = attachRemoteHost({ mainWindow: { isDestroyed: () => false, webContents } })
+    try {
+      await call('remoteHost:configure', { enabled: true, port: savedConfig.port, exposeMode: 'local', serverName: 'Renamed' })
+      await call('remoteHost:syncProfile', { updatedAt: 9, settings: { playerSeek: 30 }, localList: { entries: { 12: { id: 12, mediaId: 12, status: 'CURRENT', progress: 1, updatedAt: 20 } }, deleted: {} } })
+      for (const file of kept) { fs.rmdirSync(file); fs.renameSync(`${file}.held`, file) }
+      const now = await call('remoteHost:getStatus')
+      await pause(100) // the key that was read now closed the connections made with the one before
+      assert.equal((await fetch(`${now.localUrl}/remote/v1/progress`, { method: 'POST', headers: { authorization: `Bearer ${now.token}`, 'content-type': 'application/json' }, body: JSON.stringify(progress) })).status, 403)
+      assert.equal(now.token, savedConfig.token, 'paired devices keep their access')
+      assert.equal(now.config.serverName, 'Renamed')
+      const onDisk = JSON.parse(fs.readFileSync(kept[0], 'utf8'))
+      assert.deepEqual([onDisk.token, onDisk.serverName], [savedConfig.token, 'Renamed'])
+      const profile = await call('remoteHost:syncProfile', { updatedAt: 10, settings: {} })
+      assert.deepEqual(Object.keys(profile.localList.entries), ['11', '12'])
+      assert.deepEqual([profile.settings.rssQuality, profile.settings.playerSeek], ['720', 30], 'what was synced meanwhile is the newer one')
+      assert.deepEqual(JSON.parse(fs.readFileSync(kept[1], 'utf8')).localList, profile.localList)
+    } finally {
+      await again.destroy()
+    }
+  } finally {
+    await host.destroy()
+    delete globalThis.__pc
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+await check('a page that never gets ready: the library says "starting", and a download that was given up is not started later', async () => {
+  const host = createRemoteHostServer({ port: await freePort(), exposeMode: 'local', serverName: 'Slow', token: 'tok-slow', enableDiscovery: false, waitsForPage: true, libraryWaitMs: 50 })
+  try {
+    const { localUrl: base } = await host.start()
+    const headers = { authorization: 'Bearer tok-slow' }
+    for (const route of ['library', 'stream/abc', 'accounts']) {
+      const res = await fetch(`${base}/remote/v1/${route}`, { headers })
+      assert.equal(res.status, 503)
+      assert.equal((await res.json()).appState, 'starting')
+    }
+  } finally { await host.destroy() }
+
+  const { createPageLink } = await import('../electron/src/main/remoteHost/pageLink.js')
+  const got = []
+  const page = createPageLink((channel) => { got.push(channel); return true })
+  const limit = { timeoutMs: 20, timeoutError: 'too long' }
+  const anchor = setTimeout(() => {}, 5000) // the link's own timers do not keep a process alive
+  assert.deepEqual(await page.ask('download', {}, limit), { ok: false, statusCode: 504, error: 'too long' })
+  clearTimeout(anchor)
+  page.opened()
+  assert.deepEqual(got, [])
+})
+
+await check('the library stays while only downloads change, and comes whole again after the server was off or other folders are allowed', async () => {
+  let allowed = ['a', 'b']
+  const host = createRemoteHostServer({
+    port: await freePort(), exposeMode: 'local', serverName: 'Same', token: 'tok-same', enableDiscovery: false, waitsForPage: true, libraryWaitMs: 50,
+    isPathInRegisteredRoots: (file) => allowed.includes(path.basename(file)[0])
+  })
+  const episodes = ['a', 'b'].map((name, i) => ({ path: path.join(os.tmpdir(), `${name}.mkv`), anilistId: i + 1, episode: 1 }))
+  const going = { sameLibrary: true, activeDownloads: [{ hash: 'a'.repeat(40), name: 'x', progress: 0.5 }] }
+  const counts = () => [host.getStatus().episodesCount, host.getStatus().activeDownloadsCount]
+  try {
+    await host.start()
+    assert.equal(host.setLibrarySnapshot(going), false, 'there is none to go on with')
+    assert.equal(host.setLibrarySnapshot({ episodes }), true)
+    assert.equal(host.setLibrarySnapshot(going), true)
+    assert.deepEqual(counts(), [2, 1])
+
+    allowed = ['a']
+    host.foldersChanged()
+    assert.equal(host.setLibrarySnapshot(going), false)
+    host.setLibrarySnapshot({ episodes })
+    assert.equal(host.setLibrarySnapshot(going), true)
+    assert.deepEqual(counts(), [1, 1])
+
+    await host.stop()
+    const { localUrl } = await host.start()
+    assert.equal(host.setLibrarySnapshot(going), false)
+    assert.equal((await fetch(`${localUrl}/remote/v1/library`, { headers: { authorization: 'Bearer tok-same' } })).status, 503, 'the one from before is not given out as the one of now')
+    assert.equal(host.setLibrarySnapshot({ episodes }), true)
+  } finally { await host.destroy() }
+})
+
+await check('an episode whose device left before its file was found is not kept as streaming', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-left-early-'))
+  const video = path.join(tmp, 'Show - 01.mkv')
+  fs.writeFileSync(video, Buffer.alloc(8 * 1024 * 1024)) // more than the sockets take in by themselves
+  let onAsked = null
+  let goOn = null
+  const host = createRemoteHostServer({
+    port: await freePort(),
+    exposeMode: 'local',
+    token: 'tok-left',
+    enableDiscovery: false,
+    isAllowedVideoPath: async (p) => { // a disk that has to wake up first
+      onAsked()
+      await new Promise((resolve) => { goOn = resolve })
+      return { allowed: true, realPath: p }
+    }
+  })
+  try {
+    const { localUrl: base } = await host.start()
+    host.setLibrarySnapshot({ episodes: [{ path: video, anilistId: 1, episode: 1, size: 1 }] })
+    const asked = new Promise((resolve) => { onAsked = resolve })
+    const { createHash } = await import('node:crypto')
+    const id = createHash('sha256').update(video).digest('hex').slice(0, 24)
+    const req = http.get(`${base}/remote/v1/stream/${id}`, { headers: { authorization: 'Bearer tok-left' } })
+    req.on('error', () => {})
+    await asked
+    req.destroy()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    goOn()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    assert.deepEqual(host.getActiveStreamPaths(), [])
+  } finally {
+    await host.destroy()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+await check('a PC that does not sync watch progress neither keeps nor gives out positions, and a device keeps its own for later', async () => {
+  const host = createRemoteHostServer({ port: await freePort(), exposeMode: 'local', token: 'tok-share', enableDiscovery: false })
+  const entry = (mediaId, updatedAt) => ({ mediaId, episode: 1, name: `Show ${mediaId}`, currentTime: 60, safeduration: 1400, updatedAt })
+  try {
+    const { localUrl: base } = await host.start()
+    const ask = async (route, body) => {
+      const res = await fetch(`${base}/remote/v1/${route}`, { headers: { authorization: 'Bearer tok-share', 'content-type': 'application/json' }, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) })
+      return { status: res.status, ...(await res.json()) }
+    }
+    host.setProgressSnapshot([entry(1, 1000)])
+    await ask('handoff', { mediaId: 1, episode: 1, currentTime: 60 })
+    assert.equal((await ask('progress')).entries.length, 1)
+    host.setProgressSharing(false)
+    assert.deepEqual((await ask('progress')).entries, [])
+    assert.equal((await ask('devices')).handoff, null)
+    assert.equal((await ask('progress', entry(2, 2000))).status, 403, 'refused, so that the device sends it again later')
+    assert.equal((await ask('handoff', { mediaId: 2, episode: 1, currentTime: 5 })).handoff, null)
+    host.setProgressSharing(true)
+    assert.deepEqual((await ask('progress')).entries, [])
+    assert.equal((await ask('progress', entry(2, 2000))).status, 200)
+    assert.equal((await ask('progress')).entries[0].mediaId, 2)
+  } finally { await host.destroy() }
+})
+
+await check('lists of release groups are synced whole, and one too long to sync is left out instead of cut', async () => {
+  const host = createRemoteHostServer({ port: await freePort(), exposeMode: 'local', token: 'tok-lists', enableDiscovery: false })
+  const names = (n) => Array.from({ length: n }, (_, i) => `Group ${i}`)
+  const send = (seasonal, updatedAt) => {
+    host.setProfileSnapshot({ updatedAt, settings: { seasonal } })
+    return host.getProfileSnapshot().settings.seasonal
+  }
+  assert.deepEqual(send({ blacklistGroups: names(400), trustedGroups: names(3) }, 1).blacklistGroups, names(400))
+  const after = send({ blacklistGroups: names(1500), resolution: '720' }, 2)
+  assert.equal(after.blacklistGroups, undefined, 'neither cut, nor answered with the older, shorter one')
+  assert.deepEqual(after.trustedGroups, names(3))
+  assert.equal(after.resolution, '720')
+})
+
+await check('"started over" marks are kept per account: another account on the PC does not lose its positions', async () => {
+  const host = createRemoteHostServer({ port: await freePort(), exposeMode: 'local', token: 'tok-marks', enableDiscovery: false })
+  const { localUrl } = await host.start()
+  const post = async (progressResets) => (await (await fetch(`${localUrl}/remote/v1/profile`, {
+    method: 'POST',
+    headers: { authorization: 'Bearer tok-marks', 'content-type': 'application/json' },
+    body: JSON.stringify({ profile: { updatedAt: Date.now(), progressResets } })
+  })).json()).profile.progressResets
+  const marks = (server = host) => server.getProfileSnapshot().progressResets
+  try {
+    host.setAccount('anilist:1')
+    host.setProfileSnapshot({ updatedAt: 1, progressResets: { 21: 5000 } })
+    host.setProgressSnapshot([{ mediaId: 21, episode: 1, currentTime: 9, safeduration: 100, updatedAt: 6000 }])
+    assert.deepEqual(await post({ 22: 7000 }), { 21: 5000, 22: 7000 })
+    host.setAccount('anilist:2')
+    assert.deepEqual(marks(), {}, 'the second account gets none of the first one\'s')
+    const progress = await (await fetch(`${localUrl}/remote/v1/progress`, { headers: { authorization: 'Bearer tok-marks' } })).json()
+    assert.deepEqual(progress.entries, [], 'nor do its devices go on getting the first one\'s positions')
+    assert.deepEqual(await post({ 21: 5000, 22: 7000, 23: 8000 }), { 23: 8000 }, 'also not back from a phone that had them')
+
+    const kept = JSON.parse(JSON.stringify(host.getStoredProfile()))
+    const again = createRemoteHostServer({ port: 1, token: 'x', enableDiscovery: false })
+    again.loadStoredProfile(kept)
+    assert.deepEqual(marks(again), { 23: 8000 })
+    again.setAccount('anilist:1')
+    assert.deepEqual(marks(again), { 21: 5000, 22: 7000 }, 'the first account has its own back')
+  } finally { await host.destroy() }
+
+  // A file from before: whose marks they are is not known, so nobody's positions are deleted for them.
+  for (const isLate of [false, true]) {
+    const old = createRemoteHostServer({ port: 1, token: 'x', enableDiscovery: false })
+    const file = { updatedAt: 5, settings: { rssQuality: '720' }, progressResets: { 21: 5000 } }
+    if (isLate) old.setAccount('anilist:1')
+    old.loadStoredProfile(file, { isLate })
+    old.setAccount('anilist:1')
+    assert.deepEqual([marks(old), old.getProfileSnapshot().settings.rssQuality], [{}, '720'])
+    old.setProfileSnapshot({ updatedAt: Date.now(), progressResets: { 21: 5000 } })
+    assert.deepEqual(marks(old), { 21: 5000 }, 'what the page itself has is its own')
+  }
+})
+
+await check('a MyAnimeList sign-in renewed by the TV reaches the PC, and nothing else can be put in its place', async () => {
+  const told = []
+  const host = createRemoteHostServer({ port: await freePort(), exposeMode: 'local', token: 'tok-renew', enableDiscovery: false, onSignInRenewed: (account) => told.push(account) })
+  const { localUrl } = await host.start()
+  const now = Math.floor(Date.now() / 1000)
+  const mal = (id, refresh, days) => ({ token: `acc-${refresh}`, refresh, refresh_in: now + days * 86400, reauth: false, viewer: { data: { Viewer: { id, name: 'n' } } } })
+  const post = async (account, key = 'tok-renew') => {
+    const res = await fetch(`${localUrl}/remote/v1/accounts`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ account }) })
+    return res.ok ? (await res.json()).taken : res.status
+  }
+  try {
+    host.setAccountsSnapshot({ malToken: { ...mal(5, 'old', 0), reauth: true }, profiles: [mal(6, 'six', 3)], sync: [] })
+    assert.equal(await post(mal(5, 'new', 14), 'wrong'), 401)
+    const { streamToken } = await (await fetch(`${localUrl}/remote/v1/status`, { headers: { authorization: 'Bearer tok-renew' } })).json()
+    assert.equal(await post(mal(5, 'new', 14), streamToken), 401, 'the key for reading episodes is none for this')
+    for (const no of [mal(7, 'stranger', 14), mal(6, 'older', 1), mal(5, 'far', 400), { ...mal(5, 'x', 14), reauth: true }, { ...mal(5, 'x', 14), viewer: { data: { Viewer: { id: 5, avatar: { medium: 'a' } } } } }, null]) assert.equal(await post(no), false)
+    assert.deepEqual(told, [])
+    assert.equal(await post(mal(5, 'new', 14)), true)
+    assert.equal(await post(mal(6, 'six-new', 14)), true)
+    assert.deepEqual(told.map(({ refresh, reauth }) => [refresh, reauth]), [['new', false], ['six-new', false]])
+    assert.equal(host.getAccountsSnapshot().malToken.refresh, 'new')
   } finally { await host.destroy() }
 })
 

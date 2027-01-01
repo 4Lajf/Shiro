@@ -32,6 +32,9 @@ assert.deepEqual(stageMessage('id', HASH, 'D:/x', null, undefined), { id: 'id', 
 assert.deepEqual(stageMessage('id', HASH, 'D:/x', null, {}), { id: 'id', hash: HASH, path: 'D:/x', episodes: null })
 assert.deepEqual(stageMessage('id', HASH, undefined, undefined, { extrasTarget: true, extrasKind: 'op' }), { id: 'id', hash: HASH, path: undefined, episodes: undefined, extrasTarget: true, extrasKind: 'op' })
 // Who started it is said only when the app itself did.
+assert.deepEqual([stageMessage('id', HASH, '', [1], { isFilm: true }).isFilm, 'isFilm' in stageMessage('id', HASH, '', [1], {})], [true, false])
+assert.equal(stageMessage('id', HASH, '', [1], { isFilm: false }).isFilm, false, 'known to be no film')
+assert.deepEqual([true, false].map((isFilm) => stageMessage('id', HASH, '', [1], { isFilm, filmTitles: ['Film'] }).filmTitles), [['Film'], undefined])
 for (const unattended of [false, 1, 'true', null]) assert.equal('unattended' in stageMessage('id', HASH, '', [], { unattended }), false)
 // The proven files: only the server's (`index`), with a real number; `null` is not file 0; said twice is said once.
 const hints = (list) => stageMessage('id', HASH, '', [], { fileIndexHints: list }).fileIndexHints

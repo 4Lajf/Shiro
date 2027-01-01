@@ -6,6 +6,7 @@
   import { Check, Pause, RotateCw, Star, X } from 'lucide-svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import Helper from '@/modules/providers/helper.js'
+  import { innerControl } from '@/modules/lib/tipPress.js'
   import { statusColorMap } from '@/modules/anime/anime.js'
   import { followingActivityDate, followingAvatarVisual, formatFollowingActivityMeta } from '@/modules/anime/following.js'
   import { onDestroy } from 'svelte'
@@ -64,7 +65,8 @@
     if ($activePopover === instance) {
       activePopover.set(null)
       try {
-        if (rootEl?.contains(document.activeElement)) {
+        // Closed with a key, the keyboard stays on the face.
+        if (event?.type !== 'keydown' && rootEl?.contains(document.activeElement)) {
           /** @type {HTMLElement} */ (document.activeElement).blur()
         }
       } catch {}
@@ -80,14 +82,18 @@
   }
 
   function onRootKeydown (event) {
+    if (innerControl(event.currentTarget, event.target)) return // a button in the card takes its own press
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
-      togglePopover(event)
+      event.stopImmediatePropagation() // the hover action below opens on Enter: the card opened and closed in one press
+      if (!event.repeat) togglePopover(event)
     }
   }
 
   function onWindowKeydown (event) {
     if ($activePopover === instance && event.key === 'Escape') {
+      event.preventDefault()
+      event.stopImmediatePropagation()
       activePopover.set(null)
     }
   }
@@ -155,7 +161,7 @@
     if ($activePopover === instance) activePopover.set(null)
   })
 </script>
-<svelte:window on:click={onWindowClick} on:keydown={onWindowKeydown} />
+<svelte:window on:click={onWindowClick} on:keydown|capture={onWindowKeydown} />
 <div
   bind:this={rootEl}
   class='popover not-reactive {$$restProps.class || ''}'
@@ -169,12 +175,12 @@
   style={style}
   style:--status-color={showStatus ? statusBadge.color : null}
   aria-label={faceAriaLabel}
+  on:keydown={onRootKeydown}
   use:hover={handleHover}
   use:focus={(state) => {
     if (canHoverPointer()) activePopover.set(state ? instance : null)
     else if (!state && $activePopover === instance) activePopover.set(null)
   }}
-  on:keydown={onRootKeydown}
 >
   <button
     type='button'

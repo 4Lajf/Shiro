@@ -12,9 +12,13 @@
  * Zero browser/Electron/Node imports so plain-Node selftests cover every protocol directly.
  */
 import { normalizeServerUrl } from './protocol.js'
+import { VIDEO_FILE_EXTENSIONS } from '../anime/videoFiles.js'
+import { AUDIO_EXT_SET, IGNORE_MARKER_FILES, isSeasonSubfolder, isSidecarStemMatch, parseAudioTrackMeta, seasonNumberFromFolder } from '../library/mediaServerLayout.js'
+import { seasonFolderNumbers } from '../library/folderSeason.js'
 
-const VIDEO_EXTS = new Set(['.mkv', '.mp4', '.webm', '.m4v', '.avi', '.mov', '.ts', '.m2ts', '.wmv', '.flv'])
+const VIDEO_EXTS = new Set(VIDEO_FILE_EXTENSIONS.map((ext) => `.${ext}`))
 const SUB_EXTS = new Set(['.ass', '.ssa', '.srt', '.vtt'])
+const AUDIO_EXTS = AUDIO_EXT_SET
 
 const JELLYFIN_AUTH_HEADER = 'MediaBrowser Client="Shiro", Device="Shiro", DeviceId="shiro-media-client", Version="1.0.0"'
 const WEBDAV_PROPFIND_BODY = '<?xml version="1.0" encoding="utf-8"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getcontentlength/><D:getlastmodified/></D:prop></D:propfind>'
@@ -53,6 +57,20 @@ export function safeItemEpisodeId (prefix, rawId) {
 }
 
 /**
+ * Like `safeItemEpisodeId`, for servers that only number their items (Plex, Emby): item 1234 of another server is another episode,
+ * so the server is part of the ID. `server` is its configured address, also while the backup address is used.
+ * @param {string} prefix
+ * @param {string} server
+ * @param {string} rawId
+ * @returns {string}
+ */
+export function serverItemEpisodeId (prefix, server, rawId) {
+  const clean = String(rawId || '').replace(/[^A-Za-z0-9_-]/g, '')
+  if (!clean || clean.length > 100) return stableAdapterId(prefix, `${server}|${rawId}`)
+  return `${prefix}_${stableAdapterId('', server).split('_').pop()}_${clean}`
+}
+
+/**
  * Encode `username:password` as an HTTP Basic Authorization header value.
  * Returns `''` when both username and password are empty.
  * @param {string} [username]
@@ -87,25 +105,45 @@ function getHeader (headers, name) {
 }
 
 function decodeXmlEntities (text) {
-  return String(text || '')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+  return String(text || '').replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/gi, (match, ent) => {
+    const low = ent.toLowerCase()
+    if (low === 'amp') return '&'
+    if (low === 'lt') return '<'
+    if (low === 'gt') return '>'
+    if (low === 'quot') return '"'
+    if (low === 'apos') return "'"
+    const cp = low[1] === 'x' ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10)
+    if (!Number.isInteger(cp) || cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return match
+    return String.fromCodePoint(cp)
+  })
+}
+
+function friendlyMediaServerError (err) {
+  const raw = String(err?.message || err || '').trim()
+  if (!raw) return 'Could not reach the server. Check the address and that the server is running.'
+  if (/abort|timeout|timed out/i.test(raw) || err?.name === 'AbortError') {
+    return 'Could not reach the server (timed out). Check the address and try again.'
+  }
+  if (/fetch failed|failed to fetch|networkerror|econnrefused|enotfound|ehostunreach|enetunreach|econnreset|socket|ssl|tls|certificate|err_connection/i.test(raw)) {
+    return 'Could not reach the server. Check the address and that the server is running.'
+  }
+  if (/json|unexpected token/i.test(raw)) {
+    return 'The server returned an unexpected response.'
+  }
+  return raw
 }
 
 function fileExtLower (name) {
-  const clean = String(name || '').split(/[?#]/)[0]
-  const dot = clean.lastIndexOf('.')
+  const clean = String(name || '')
+  const slash = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'))
+  const base = slash >= 0 ? clean.slice(slash + 1) : clean
+  const dot = base.lastIndexOf('.')
   if (dot < 0) return ''
-  return clean.slice(dot).toLowerCase()
+  return base.slice(dot).toLowerCase()
 }
 
 function fileStemLower (name) {
-  const clean = String(name || '').split(/[?#]/)[0]
+  const clean = String(name || '')
   const slash = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'))
   const base = slash >= 0 ? clean.slice(slash + 1) : clean
   const dot = base.lastIndexOf('.')
@@ -118,12 +156,23 @@ function baseNameFromUrlPath (urlOrPath) {
   try { return decodeURIComponent(seg) } catch { return seg }
 }
 
-function parentFolderFromUrlPath (urlOrPath) {
+function folderContextFromUrlPath (urlOrPath) {
   const clean = String(urlOrPath || '').split(/[?#]/)[0].replace(/\/+$/, '')
-  const parts = clean.split('/').filter(Boolean)
-  if (parts.length < 2) return ''
-  const raw = parts[parts.length - 2]
-  try { return decodeURIComponent(raw) } catch { return raw }
+  let pathname = clean
+  try { pathname = new URL(clean).pathname } catch {}
+  const parts = pathname.split('/').filter(Boolean).map((seg) => {
+    try { return decodeURIComponent(seg) } catch { return seg }
+  })
+  if (parts.length < 2) return { folder: '', season: null }
+  let idx = parts.length - 2
+  let season = null
+  // In standard `Show Name/Season 02/01.mkv` or `Show Name/Specials/01.mkv` layouts,
+  // extract the show folder AND preserve the numeric season (0 = Specials, 2 = Season 2, etc.).
+  if (idx >= 1 && isSeasonSubfolder(parts[idx])) {
+    season = seasonNumberFromFolder(parts[idx])
+    idx--
+  }
+  return { folder: parts[idx] || '', season }
 }
 
 function extractAnilistIdFromStrings (values = []) {
@@ -159,13 +208,41 @@ function matchSiblingSubtitles (videoName, dirSubs) {
   const matched = []
   for (const sub of dirSubs) {
     const subStem = fileStemLower(sub.name)
-    if (subStem === stem || subStem.startsWith(`${stem}.`) || subStem.startsWith(`${stem} `) || subStem.startsWith(`${stem}_`)) {
+    if (isSidecarStemMatch(stem, subStem)) {
       matched.push({
         index: matched.length,
         name: sub.name,
         ext: sub.ext,
         url: sub.url,
         ...(sub.headers && Object.keys(sub.headers).length ? { headers: sub.headers } : {})
+      })
+    }
+  }
+  return matched
+}
+
+/**
+ * Pair sibling sidecar audio files with a video file in the same directory using standard stem matching.
+ * @param {string} videoName
+ * @param {Array<{ name: string, url: string, ext: string, headers?: Record<string, string> }>} dirAudio
+ */
+function matchSiblingAudio (videoName, dirAudio) {
+  if (!dirAudio?.length) return []
+  const stem = fileStemLower(videoName)
+  if (!stem) return []
+  const matched = []
+  for (const aud of dirAudio) {
+    const audStem = fileStemLower(aud.name)
+    if (isSidecarStemMatch(stem, audStem)) {
+      const meta = parseAudioTrackMeta(aud.name)
+      matched.push({
+        index: matched.length,
+        name: aud.name,
+        ext: aud.ext,
+        language: meta.language,
+        label: meta.label,
+        url: aud.url,
+        ...(aud.headers && Object.keys(aud.headers).length ? { headers: aud.headers } : {})
       })
     }
   }
@@ -202,24 +279,36 @@ export async function defaultRequestFn (url, { method = 'GET', headers = {}, bod
   }
 }
 
+function normalizeDavComparePath (pathname) {
+  let decoded = String(pathname || '/')
+  try { decoded = decodeURIComponent(decoded) } catch {}
+  return decoded.replace(/\/+/g, '/').replace(/\/+$/, '') || '/'
+}
+
 /**
- * Parse a WebDAV `PROPFIND` `207 Multi-Status` XML response into entries.
+ * Parse a WebDAV `PROPFIND` `207 Multi-Status` XML response into entries scoped strictly inside `rootDirUrl`.
  * Handles arbitrary DAV namespace prefixes (`D:`, `d:`, `dav:`, or default namespace).
  *
  * @param {string} xml
  * @param {string} currentDirUrl
+ * @param {string} [rootDirUrl]
  * @returns {Array<{ href: string, url: string, name: string, isDir: boolean, size: number, mtime: number }>}
  */
-export function parseWebDavPropfindXml (xml, currentDirUrl) {
+export function parseWebDavPropfindXml (xml, currentDirUrl, rootDirUrl = currentDirUrl) {
   const text = String(xml || '')
   if (!text) return []
   let baseUrlObj
+  let rootUrlObj
   try {
     baseUrlObj = new URL(currentDirUrl.endsWith('/') ? currentDirUrl : `${currentDirUrl}/`)
+    rootUrlObj = new URL((rootDirUrl || currentDirUrl).endsWith('/') ? (rootDirUrl || currentDirUrl) : `${rootDirUrl || currentDirUrl}/`)
   } catch {
     return []
   }
-  const currentNormPath = baseUrlObj.pathname.replace(/\/+$/, '') || '/'
+  const currentNormPath = normalizeDavComparePath(baseUrlObj.pathname)
+  const currentFoldPath = currentNormPath.toLowerCase()
+  const rootNormPath = normalizeDavComparePath(rootUrlObj.pathname)
+  const rootFoldPath = rootNormPath.toLowerCase()
   const out = []
   const respRx = /<(?:[a-zA-Z0-9_-]+:)?response\b[^>]*>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?response>/gi
   let m
@@ -235,10 +324,13 @@ export function parseWebDavPropfindXml (xml, currentDirUrl) {
     } catch {
       continue
     }
-    if (resolved.origin !== baseUrlObj.origin) continue
-    const entryNormPath = resolved.pathname.replace(/\/+$/, '') || '/'
-    // Skip self directory entry
-    if (entryNormPath === currentNormPath) continue
+    if (resolved.origin !== rootUrlObj.origin) continue
+    const entryNormPath = normalizeDavComparePath(resolved.pathname)
+    const entryFoldPath = entryNormPath.toLowerCase()
+    // Enforce strict confinement inside the configured WebDAV root folder (never escape to parent or sibling collections).
+    if (rootFoldPath !== '/' && entryFoldPath !== rootFoldPath && !entryFoldPath.startsWith(`${rootFoldPath}/`)) continue
+    // Skip self directory entry (including percent-encoding and case-folding variants on Windows/IIS/SMB servers).
+    if (entryNormPath === currentNormPath || entryFoldPath === currentFoldPath) continue
 
     const isCollection = /<(?:[a-zA-Z0-9_-]+:)?collection\b/i.test(block) || rawHref.endsWith('/')
     const lenMatch = block.match(/<(?:[a-zA-Z0-9_-]+:)?getcontentlength\b[^>]*>\s*(\d+)\s*<\/(?:[a-zA-Z0-9_-]+:)?getcontentlength>/i)
@@ -316,11 +408,12 @@ export function parseHttpIndexLinks (html, currentDirUrl) {
  *
  * @param {string} rawUrl
  * @param {{ requestFn?: typeof defaultRequestFn, timeoutMs?: number }} [opts]
- * @returns {Promise<{ ok: boolean, mode?: string, serverName?: string, serverKind?: string, detail?: string, error?: string }>}
+ * @returns {Promise<{ ok: boolean, mode?: string, serverName?: string, serverKind?: string, detail?: string, isGuess?: boolean, error?: string }>} `isGuess`: the server
+ * only asked for a password, which a WebDAV server and a web file folder both do.
  */
 export async function detectServerProtocol (rawUrl, { requestFn = defaultRequestFn, timeoutMs = 6_000 } = {}) {
   const base = normalizeServerUrl(rawUrl)
-  if (!base) return { ok: false, error: 'Enter a valid http:// or https:// address first.' }
+  if (!base) return { ok: false, error: 'Enter a valid server address first.' }
 
   // 1. Shiro PC / anime-release-index (`/remote/v1/info`)
   try {
@@ -425,8 +518,8 @@ export async function detectServerProtocol (rawUrl, { requestFn = defaultRequest
           ok: true,
           mode: 'http-index',
           serverKind: 'http-index',
-          serverName: 'HTTP NAS',
-          detail: `HTTP directory (${links.length} entries)`
+          serverName: 'Web file folder',
+          detail: `Web file folder (${links.length} entries)`
         }
       }
     }
@@ -434,9 +527,10 @@ export async function detectServerProtocol (rawUrl, { requestFn = defaultRequest
       return {
         ok: true,
         mode: 'webdav',
+        isGuess: true,
         serverKind: 'webdav',
         serverName: 'NAS',
-        detail: 'Protected server (try WebDAV or HTTP Directory with username & password)'
+        detail: 'Protected server (try WebDAV or web file folder with username & password)'
       }
     }
   } catch {}
@@ -449,11 +543,20 @@ export async function detectServerProtocol (rawUrl, { requestFn = defaultRequest
  *
  * @param {{ baseUrl: string, mode?: 'jellyfin' | 'emby', username: string, password?: string, requestFn?: typeof defaultRequestFn }} input
  */
+function embyApiPrefix (base, mode) {
+  if (mode !== 'emby') return ''
+  try {
+    const pathname = new URL(base).pathname.replace(/\/+$/, '').toLowerCase()
+    if (pathname === '/emby' || pathname.endsWith('/emby')) return ''
+  } catch {}
+  return '/emby'
+}
+
 export async function authenticateJellyfin ({ baseUrl, mode = 'jellyfin', username = '', password = '', requestFn = defaultRequestFn } = {}) {
   const base = normalizeServerUrl(baseUrl)
-  if (!base) return { ok: false, error: 'Enter a valid server URL first.' }
+  if (!base) return { ok: false, error: 'Enter a valid server address first.' }
   if (!String(username || '').trim()) return { ok: false, error: 'Enter your username.' }
-  const prefix = mode === 'emby' ? '/emby' : ''
+  const prefix = embyApiPrefix(base, mode)
   try {
     const res = await requestFn(`${base}${prefix}/Users/AuthenticateByName`, {
       method: 'POST',
@@ -468,11 +571,11 @@ export async function authenticateJellyfin ({ baseUrl, mode = 'jellyfin', userna
     if (res.status === 401 || res.status === 403) {
       return { ok: false, error: 'Invalid username or password.' }
     }
-    if (!res.ok) return { ok: false, error: `Server returned HTTP ${res.status}` }
+    if (!res.ok) return { ok: false, error: 'The server could not sign you in. Try again.' }
     const data = JSON.parse(res.text || '{}')
     const token = String(data?.AccessToken || '').trim()
     const userId = String(data?.User?.Id || '').trim()
-    if (!token) return { ok: false, error: 'Server did not return an access token.' }
+    if (!token) return { ok: false, error: 'Server did not return an access key.' }
     let serverName = mode === 'emby' ? 'Emby' : 'Jellyfin'
     try {
       const pub = await requestFn(`${base}${prefix}/System/Info/Public`, { method: 'GET', timeoutMs: 5_000 })
@@ -483,7 +586,7 @@ export async function authenticateJellyfin ({ baseUrl, mode = 'jellyfin', userna
     } catch {}
     return { ok: true, token, userId, serverName }
   } catch (err) {
-    return { ok: false, error: String(err?.message || err) }
+    return { ok: false, error: friendlyMediaServerError(err) }
   }
 }
 
@@ -493,7 +596,7 @@ export async function authenticateJellyfin ({ baseUrl, mode = 'jellyfin', userna
 export async function testJellyfin ({ baseUrl, mode = 'jellyfin', token = '', requestFn = defaultRequestFn } = {}) {
   const base = normalizeServerUrl(baseUrl)
   if (!base || !token) return { ok: false, error: 'Enter server address and API key (or sign in).' }
-  const prefix = mode === 'emby' ? '/emby' : ''
+  const prefix = embyApiPrefix(base, mode)
   const headers = {
     Accept: 'application/json',
     'X-Emby-Token': token,
@@ -501,7 +604,7 @@ export async function testJellyfin ({ baseUrl, mode = 'jellyfin', token = '', re
   }
   try {
     const res = await requestFn(`${base}${prefix}/System/Info`, { method: 'GET', headers, timeoutMs: 8_000 })
-    if (res.status === 401) return { ok: false, error: 'API key or token was refused.' }
+    if (res.status === 401) return { ok: false, error: 'API key or access key was refused.' }
     if (res.ok && res.text) {
       const info = JSON.parse(res.text)
       return {
@@ -513,8 +616,8 @@ export async function testJellyfin ({ baseUrl, mode = 'jellyfin', token = '', re
     }
     // Non-admin user tokens cannot read `/System/Info`, fall back to `/Users/Me` + `/System/Info/Public`
     const me = await requestFn(`${base}${prefix}/Users/Me`, { method: 'GET', headers, timeoutMs: 8_000 })
-    if (me.status === 401 || me.status === 403) return { ok: false, error: 'API key or token was refused.' }
-    if (!me.ok) return { ok: false, error: `HTTP ${me.status}` }
+    if (me.status === 401 || me.status === 403) return { ok: false, error: 'API key or access key was refused.' }
+    if (!me.ok) return { ok: false, error: 'The server could not complete this request.' }
     const meData = JSON.parse(me.text || '{}')
     let serverName = mode === 'emby' ? 'Emby' : 'Jellyfin'
     try {
@@ -531,7 +634,7 @@ export async function testJellyfin ({ baseUrl, mode = 'jellyfin', token = '', re
       userId: String(meData?.Id || '')
     }
   } catch (err) {
-    return { ok: false, error: String(err?.message || err) }
+    return { ok: false, error: friendlyMediaServerError(err) }
   }
 }
 
@@ -547,10 +650,10 @@ export async function testJellyfin ({ baseUrl, mode = 'jellyfin', token = '', re
  *   resolveMedia?: (probe: { title?: string, filename?: string, folder?: string, episode?: number | null }) => Promise<{ mediaId: number, episode: number } | null>
  * }} input
  */
-export async function fetchJellyfinLibrary ({ baseUrl, mode = 'jellyfin', token, userId = '', requestFn = defaultRequestFn, resolveMedia = null } = {}) {
+export async function fetchJellyfinLibrary ({ baseUrl, mode = 'jellyfin', token, userId = '', server = '', requestFn = defaultRequestFn, resolveMedia = null, onIncomplete = () => {} } = {}) {
   const base = normalizeServerUrl(baseUrl)
   if (!base || !token) return []
-  const prefix = mode === 'emby' ? '/emby' : ''
+  const prefix = embyApiPrefix(base, mode)
   const headers = {
     Accept: 'application/json',
     'X-Emby-Token': token,
@@ -566,37 +669,67 @@ export async function fetchJellyfinLibrary ({ baseUrl, mode = 'jellyfin', token,
   }
 
   const fields = 'ProviderIds,Path,MediaSources,DateCreated,MediaStreams,SeriesName,ParentIndexNumber,IndexNumber'
-  const itemsPath = uid
-    ? `${prefix}/Users/${encodeURIComponent(uid)}/Items?IncludeItemTypes=Episode,Movie&Recursive=true&Fields=${fields}&Limit=5000`
-    : `${prefix}/Items?IncludeItemTypes=Episode,Movie&Recursive=true&Fields=${fields}&Limit=5000`
+  const itemsBase = uid
+    ? `${prefix}/Users/${encodeURIComponent(uid)}/Items?IncludeItemTypes=Episode,Movie&Recursive=true&Fields=${fields}`
+    : `${prefix}/Items?IncludeItemTypes=Episode,Movie&Recursive=true&Fields=${fields}`
 
-  const res = await requestFn(`${base}${itemsPath}`, { method: 'GET', headers, timeoutMs: 20_000 })
-  if (res.status === 401 || res.status === 403) {
-    throw Object.assign(new Error('API key or token was refused.'), { status: res.status })
+  // Paginate in 500-item pages so large libraries stay well below the 16 MB JSON bridge cap
+  // and do not silently truncate past 5,000 episodes.
+  const PAGE_SIZE = 500
+  const MAX_ITEMS = 25_000
+  const items = []
+  for (let startIndex = 0; startIndex < MAX_ITEMS; startIndex += PAGE_SIZE) {
+    const res = await requestFn(`${base}${itemsBase}&StartIndex=${startIndex}&Limit=${PAGE_SIZE}`, { method: 'GET', headers, timeoutMs: 20_000 })
+    if (res.status === 401 || res.status === 403) {
+      throw Object.assign(new Error('API key or access key was refused.'), { status: res.status })
+    }
+    if (!res.ok) {
+      if (startIndex === 0) throw Object.assign(new Error('The server could not complete this request.'), { status: res.status })
+      onIncomplete()
+      break
+    }
+    const payload = JSON.parse(res.text || '{}')
+    if (!Array.isArray(payload?.Items)) { // not a list: an empty one would be taken for an empty library
+      if (startIndex === 0) throw new Error('The server returned an unexpected response.')
+      onIncomplete()
+      break
+    }
+    const pageItems = payload.Items
+    items.push(...pageItems)
+    const total = Number(payload?.TotalRecordCount) || 0
+    if (pageItems.length < PAGE_SIZE || (total > 0 && startIndex + pageItems.length >= total)) break
   }
-  if (!res.ok) throw Object.assign(new Error(`Server returned HTTP ${res.status}`), { status: res.status })
 
-  const payload = JSON.parse(res.text || '{}')
-  const items = Array.isArray(payload?.Items) ? payload.Items : []
   const seriesIdCache = new Map()
   const out = []
 
-  // First pass: collect Series-level ProviderIds if present via a lightweight Series fetch
+  // First pass: collect Series-level ProviderIds if present via a lightweight paginated Series fetch
   try {
-    const seriesPath = uid
-      ? `${prefix}/Users/${encodeURIComponent(uid)}/Items?IncludeItemTypes=Series&Recursive=true&Fields=ProviderIds&Limit=2000`
-      : `${prefix}/Items?IncludeItemTypes=Series&Recursive=true&Fields=ProviderIds&Limit=2000`
-    const sRes = await requestFn(`${base}${seriesPath}`, { method: 'GET', headers, timeoutMs: 12_000 })
-    if (sRes.ok && sRes.text) {
+    const seriesBase = uid
+      ? `${prefix}/Users/${encodeURIComponent(uid)}/Items?IncludeItemTypes=Series&Recursive=true&Fields=ProviderIds`
+      : `${prefix}/Items?IncludeItemTypes=Series&Recursive=true&Fields=ProviderIds`
+    const SERIES_PAGE = 1000
+    for (let sStart = 0; sStart < 10_000; sStart += SERIES_PAGE) {
+      const sRes = await requestFn(`${base}${seriesBase}&StartIndex=${sStart}&Limit=${SERIES_PAGE}`, { method: 'GET', headers, timeoutMs: 12_000 })
+      if (!sRes.ok || !sRes.text) {
+        onIncomplete()
+        break
+      }
       const sData = JSON.parse(sRes.text)
-      for (const s of sData?.Items || []) {
+      const sItems = Array.isArray(sData?.Items) ? sData.Items : []
+      for (const s of sItems) {
         const alId = extractAnilistIdFromProviderIds(s?.ProviderIds)
         if (s?.Id && alId) seriesIdCache.set(String(s.Id), alId)
       }
+      const sTotal = Number(sData?.TotalRecordCount) || 0
+      if (sItems.length < SERIES_PAGE || (sTotal > 0 && sStart + sItems.length >= sTotal)) break
     }
-  } catch {}
+  } catch {
+    onIncomplete()
+  }
 
   const titleCache = new Map()
+  const countedCache = new Map()
   const idPrefix = mode === 'emby' ? 'em' : 'jf'
 
   for (const item of items) {
@@ -604,30 +737,54 @@ export async function fetchJellyfinLibrary ({ baseUrl, mode = 'jellyfin', token,
     const isMovie = item.Type === 'Movie'
     const rawName = item.Path ? baseNameFromUrlPath(item.Path.replace(/\\/g, '/')) : String(item.Name || '')
     const seriesName = isMovie ? String(item.Name || '') : String(item.SeriesName || '')
-    const epNum = isMovie ? 1 : (Number.isFinite(Number(item.IndexNumber)) && Number(item.IndexNumber) >= 0 ? Number(item.IndexNumber) : null)
+    const seasonNum = isMovie ? null : (item.ParentIndexNumber != null && Number.isFinite(Number(item.ParentIndexNumber)) ? Number(item.ParentIndexNumber) : null)
+    const epNum = isMovie ? 1 : (item.IndexNumber != null && Number.isFinite(Number(item.IndexNumber)) && Number(item.IndexNumber) >= 0 ? Number(item.IndexNumber) : null)
 
-    let anilistId = extractAnilistIdFromProviderIds(item.ProviderIds) || (item.SeriesId ? seriesIdCache.get(String(item.SeriesId)) : null) || null
+    const ownId = extractAnilistIdFromProviderIds(item.ProviderIds)
+    const seriesId = (!ownId && item.SeriesId && (seasonNum == null || seasonNum === 1) && seriesIdCache.get(String(item.SeriesId))) || null
+    let anilistId = ownId || seriesId
     let resolvedEp = epNum
 
+    // A season AniList divides (SPY x FAMILY, 25 episodes) is tagged as its first part: what counts on past that part is the next one's.
+    // Only where the name leads to the tagged show itself: a tag that corrects the name stands.
+    if (seriesId && seriesName && epNum > 1 && typeof resolveMedia === 'function') {
+      const askFor = async (episode) => {
+        const key = `title:${seriesName.toLowerCase()}|e:${episode}`
+        // No answer leaves the tag as it is, and is not kept as "no such show" for the others.
+        if (!countedCache.has(key)) countedCache.set(key, await resolveMedia({ title: seriesName, filename: rawName, folder: seriesName, season: seasonNum, episode }).catch(() => null))
+        return countedCache.get(key)
+      }
+      const counted = (await askFor(1))?.mediaId === seriesId ? await askFor(epNum) : null
+      if (counted?.mediaId && counted.mediaId !== seriesId && counted.episode != null && counted.episode !== epNum) {
+        anilistId = counted.mediaId
+        resolvedEp = counted.episode
+      }
+    }
+
     if (!anilistId && typeof resolveMedia === 'function') {
-      const lookupKey = seriesName ? `title:${seriesName.toLowerCase()}` : `file:${rawName.toLowerCase()}`
+      // Never file Season 0 Specials under the main Season 1 series unless explicitly tagged with an AniList ID.
+      if (seasonNum === 0) continue
+      const seasonTag = seasonNum != null && seasonNum > 1 ? ` S${String(seasonNum).padStart(2, '0')}` : ''
+      const lookupTitle = seriesName ? `${seriesName}${seasonTag}` : ''
+      const lookupKey = (lookupTitle && epNum != null) ? `title:${lookupTitle.toLowerCase()}|e:${epNum}` : `file:${rawName.toLowerCase()}`
       if (titleCache.has(lookupKey)) {
         const cached = titleCache.get(lookupKey)
         if (cached?.mediaId) {
           anilistId = cached.mediaId
-          if (resolvedEp == null && cached.episode != null) resolvedEp = cached.episode
+          if (cached.episode != null) resolvedEp = cached.episode
         }
       } else {
         const hit = await resolveMedia({
-          title: seriesName,
+          title: lookupTitle,
           filename: rawName,
-          folder: seriesName,
+          folder: lookupTitle,
+          season: seasonNum,
           episode: epNum
-        }).catch(() => null)
+        }).catch(() => { onIncomplete(); return null })
         titleCache.set(lookupKey, hit || null)
         if (hit?.mediaId) {
           anilistId = hit.mediaId
-          if (resolvedEp == null && hit.episode != null) resolvedEp = hit.episode
+          if (hit.episode != null) resolvedEp = hit.episode
         }
       }
     }
@@ -659,7 +816,7 @@ export async function fetchJellyfinLibrary ({ baseUrl, mode = 'jellyfin', token,
     }
 
     out.push({
-      id: safeItemEpisodeId(idPrefix, String(item.Id)),
+      id: mode === 'emby' ? serverItemEpisodeId(idPrefix, server || base, String(item.Id)) : safeItemEpisodeId(idPrefix, String(item.Id)),
       anilistId,
       episode: resolvedEp,
       name: rawName || (seriesName ? `${seriesName} - Episode ${resolvedEp}` : `Episode ${resolvedEp}`),
@@ -679,15 +836,15 @@ export async function fetchJellyfinLibrary ({ baseUrl, mode = 'jellyfin', token,
  */
 export async function testPlex ({ baseUrl, token = '', requestFn = defaultRequestFn } = {}) {
   const base = normalizeServerUrl(baseUrl)
-  if (!base || !token) return { ok: false, error: 'Enter your Plex server URL and X-Plex-Token.' }
+  if (!base || !token) return { ok: false, error: 'Enter your Plex server address and access key.' }
   try {
     const res = await requestFn(`${base}/`, {
       method: 'GET',
       headers: { Accept: 'application/json', 'X-Plex-Token': token },
       timeoutMs: 8_000
     })
-    if (res.status === 401 || res.status === 403) return { ok: false, error: 'Plex token was refused.' }
-    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` }
+    if (res.status === 401 || res.status === 403) return { ok: false, error: 'Plex access key was refused.' }
+    if (!res.ok) return { ok: false, error: 'The server could not complete this request.' }
     const data = JSON.parse(res.text || '{}')
     const mc = data?.MediaContainer || {}
     return {
@@ -697,24 +854,25 @@ export async function testPlex ({ baseUrl, token = '', requestFn = defaultReques
       version: String(mc.version || '')
     }
   } catch (err) {
-    return { ok: false, error: String(err?.message || err) }
+    return { ok: false, error: friendlyMediaServerError(err) }
   }
 }
 
 /**
  * Fetch show episodes & movies from a Plex Media Server and map them to Shiro RemoteEpisode entries.
  */
-export async function fetchPlexLibrary ({ baseUrl, token, requestFn = defaultRequestFn, resolveMedia = null } = {}) {
+export async function fetchPlexLibrary ({ baseUrl, token, server = '', requestFn = defaultRequestFn, resolveMedia = null, onIncomplete = () => {} } = {}) {
   const base = normalizeServerUrl(baseUrl)
   if (!base || !token) return []
   const headers = { Accept: 'application/json', 'X-Plex-Token': token }
   const secRes = await requestFn(`${base}/library/sections`, { method: 'GET', headers, timeoutMs: 12_000 })
   if (secRes.status === 401 || secRes.status === 403) {
-    throw Object.assign(new Error('Plex token was refused.'), { status: secRes.status })
+    throw Object.assign(new Error('Plex access key was refused.'), { status: secRes.status })
   }
-  if (!secRes.ok) throw Object.assign(new Error(`Plex returned HTTP ${secRes.status}`), { status: secRes.status })
+  if (!secRes.ok) throw Object.assign(new Error('Plex server could not complete this request.'), { status: secRes.status })
 
   const secData = JSON.parse(secRes.text || '{}')
+  if (!secData?.MediaContainer) throw new Error('The server returned an unexpected response.')
   const sections = Array.isArray(secData?.MediaContainer?.Directory) ? secData.MediaContainer.Directory : []
   const titleCache = new Map()
   const out = []
@@ -722,14 +880,30 @@ export async function fetchPlexLibrary ({ baseUrl, token, requestFn = defaultReq
   for (const sec of sections) {
     if (!sec?.key || (sec.type !== 'show' && sec.type !== 'movie')) continue
     const typeNum = sec.type === 'show' ? 4 : 1
-    const itemsRes = await requestFn(`${base}/library/sections/${encodeURIComponent(sec.key)}/all?type=${typeNum}&includeGuids=1`, {
-      method: 'GET',
-      headers,
-      timeoutMs: 20_000
-    })
-    if (!itemsRes.ok || !itemsRes.text) continue
-    const itemsData = JSON.parse(itemsRes.text)
-    const metas = Array.isArray(itemsData?.MediaContainer?.Metadata) ? itemsData.MediaContainer.Metadata : []
+    // Paginate Plex sections in 500-item slices so large libraries stay well below the 16 MB JSON bridge cap.
+    const PLEX_PAGE = 500
+    const MAX_PLEX_ITEMS = 25_000
+    const metas = []
+    for (let start = 0; start < MAX_PLEX_ITEMS; start += PLEX_PAGE) {
+      const itemsRes = await requestFn(
+        `${base}/library/sections/${encodeURIComponent(sec.key)}/all?type=${typeNum}&includeGuids=1&X-Plex-Container-Start=${start}&X-Plex-Container-Size=${PLEX_PAGE}`,
+        {
+          method: 'GET',
+          headers,
+          timeoutMs: 20_000
+        }
+      )
+      if (!itemsRes.ok || !itemsRes.text) {
+        onIncomplete()
+        break
+      }
+      const itemsData = JSON.parse(itemsRes.text)
+      const mc = itemsData?.MediaContainer || {}
+      const pageMetas = Array.isArray(mc.Metadata) ? mc.Metadata : []
+      metas.push(...pageMetas)
+      const totalSize = Number(mc.totalSize) || 0
+      if (pageMetas.length < PLEX_PAGE || (totalSize > 0 && start + pageMetas.length >= totalSize)) break
+    }
 
     for (const meta of metas) {
       const part = meta?.Media?.[0]?.Part?.[0]
@@ -737,31 +911,36 @@ export async function fetchPlexLibrary ({ baseUrl, token, requestFn = defaultReq
       const isMovie = sec.type === 'movie'
       const showTitle = isMovie ? String(meta.title || '') : String(meta.grandparentTitle || '')
       const rawFile = part.file ? baseNameFromUrlPath(String(part.file).replace(/\\/g, '/')) : String(meta.title || '')
-      const epNum = isMovie ? 1 : (Number.isFinite(Number(meta.index)) && Number(meta.index) >= 0 ? Number(meta.index) : null)
+      const seasonNum = isMovie ? null : (meta.parentIndex != null && Number.isFinite(Number(meta.parentIndex)) ? Number(meta.parentIndex) : null)
+      const epNum = isMovie ? 1 : (meta.index != null && Number.isFinite(Number(meta.index)) && Number(meta.index) >= 0 ? Number(meta.index) : null)
 
       const guidIds = [meta.guid, ...(Array.isArray(meta.Guid) ? meta.Guid.map((g) => g?.id) : [])]
       let anilistId = extractAnilistIdFromStrings(guidIds)
       let resolvedEp = epNum
 
       if (!anilistId && typeof resolveMedia === 'function') {
-        const lookupKey = showTitle ? `title:${showTitle.toLowerCase()}` : `file:${rawFile.toLowerCase()}`
+        if (seasonNum === 0) continue
+        const seasonTag = seasonNum != null && seasonNum > 1 ? ` S${String(seasonNum).padStart(2, '0')}` : ''
+        const lookupTitle = showTitle ? `${showTitle}${seasonTag}` : ''
+        const lookupKey = (lookupTitle && epNum != null) ? `title:${lookupTitle.toLowerCase()}|e:${epNum}` : `file:${rawFile.toLowerCase()}`
         if (titleCache.has(lookupKey)) {
           const cached = titleCache.get(lookupKey)
           if (cached?.mediaId) {
             anilistId = cached.mediaId
-            if (resolvedEp == null && cached.episode != null) resolvedEp = cached.episode
+            if (cached.episode != null) resolvedEp = cached.episode
           }
         } else {
           const hit = await resolveMedia({
-            title: showTitle,
+            title: lookupTitle,
             filename: rawFile,
-            folder: showTitle,
+            folder: lookupTitle,
+            season: seasonNum,
             episode: epNum
-          }).catch(() => null)
+          }).catch(() => { onIncomplete(); return null })
           titleCache.set(lookupKey, hit || null)
           if (hit?.mediaId) {
             anilistId = hit.mediaId
-            if (resolvedEp == null && hit.episode != null) resolvedEp = hit.episode
+            if (hit.episode != null) resolvedEp = hit.episode
           }
         }
       }
@@ -784,7 +963,7 @@ export async function fetchPlexLibrary ({ baseUrl, token, requestFn = defaultReq
 
       const addedSec = Number(meta.addedAt || meta.updatedAt)
       out.push({
-        id: safeItemEpisodeId('px', String(meta.ratingKey)),
+        id: serverItemEpisodeId('px', server || base, String(meta.ratingKey)),
         anilistId,
         episode: resolvedEp,
         name: rawFile || (showTitle ? `${showTitle} - Episode ${resolvedEp}` : `Episode ${resolvedEp}`),
@@ -800,12 +979,15 @@ export async function fetchPlexLibrary ({ baseUrl, token, requestFn = defaultReq
   return out
 }
 
+/** A success without a folder list is no WebDAV answer, but a sign-in page or the like: taken for one, it would be an empty folder. */
+const isDavAnswer = (res) => res.status === 207 || (res.ok && /multistatus/i.test(res.text || ''))
+
 /**
  * Test connection to a WebDAV share.
  */
 export async function testWebDav ({ baseUrl, username = '', password = '', requestFn = defaultRequestFn } = {}) {
   const base = normalizeServerUrl(baseUrl)
-  if (!base) return { ok: false, error: 'Enter a valid WebDAV URL.' }
+  if (!base) return { ok: false, error: 'Enter a valid server address first.' }
   const auth = encodeBasicAuth(username, password)
   const headers = {
     Depth: '0',
@@ -820,7 +1002,7 @@ export async function testWebDav ({ baseUrl, username = '', password = '', reque
       timeoutMs: 8_000
     })
     if (res.status === 401 || res.status === 403) return { ok: false, error: 'Username or password was refused.' }
-    if (res.status !== 207 && !res.ok) return { ok: false, error: `WebDAV returned HTTP ${res.status}` }
+    if (!isDavAnswer(res)) return { ok: false, error: 'WebDAV server could not complete this request.' }
     const host = new URL(base).hostname
     return {
       ok: true,
@@ -828,52 +1010,67 @@ export async function testWebDav ({ baseUrl, username = '', password = '', reque
       serverKind: 'webdav'
     }
   } catch (err) {
-    return { ok: false, error: String(err?.message || err) }
+    return { ok: false, error: friendlyMediaServerError(err) }
   }
 }
 
 /**
  * Crawl a WebDAV share (bounded depth & file count) and match discovered video files to AniList episodes.
  */
-export async function fetchWebDavLibrary ({ baseUrl, username = '', password = '', requestFn = defaultRequestFn, resolveMedia = null, maxDepth = 4, maxFiles = 3000 } = {}) {
+export async function fetchWebDavLibrary ({ baseUrl, username = '', password = '', requestFn = defaultRequestFn, resolveMedia = null, maxDepth = 4, maxFiles = 3000, onIncomplete = () => {} } = {}) {
   const base = normalizeServerUrl(baseUrl)
   if (!base) return []
   const auth = encodeBasicAuth(username, password)
   const authHeaders = auth ? { Authorization: auth } : {}
   const rootUrl = base.endsWith('/') ? base : `${base}/`
 
-  const visited = new Set([rootUrl])
+  const visited = new Set([normalizeDavComparePath(new URL(rootUrl).pathname).toLowerCase()])
   const queue = [{ url: rootUrl, depth: 0 }]
   const videoFiles = []
 
   while (queue.length && videoFiles.length < maxFiles) {
     const { url, depth } = queue.shift()
-    const res = await requestFn(url, {
-      method: 'PROPFIND',
-      headers: {
-        ...authHeaders,
-        Depth: '1',
-        'Content-Type': 'application/xml; charset=utf-8'
-      },
-      body: WEBDAV_PROPFIND_BODY,
-      timeoutMs: 15_000
-    })
-    if (res.status === 401 || res.status === 403) {
-      throw Object.assign(new Error('Username or password was refused.'), { status: res.status })
+    let res
+    try {
+      res = await requestFn(url, {
+        method: 'PROPFIND',
+        headers: {
+          ...authHeaders,
+          Depth: '1',
+          'Content-Type': 'application/xml; charset=utf-8'
+        },
+        body: WEBDAV_PROPFIND_BODY,
+        timeoutMs: 15_000
+      })
+    } catch (err) {
+      if (depth === 0) throw err
+      onIncomplete()
+      continue
     }
-    if (res.status !== 207 && !res.ok) {
-      if (depth === 0) throw Object.assign(new Error(`WebDAV returned HTTP ${res.status}`), { status: res.status })
+    if (res.status === 401 || res.status === 403) {
+      if (depth === 0) throw Object.assign(new Error('Username or password was refused.'), { status: res.status })
+      continue
+    }
+    if (!isDavAnswer(res)) {
+      if (depth === 0) throw Object.assign(new Error('WebDAV server could not complete this request.'), { status: res.status })
+      if (res.status !== 404) onIncomplete()
       continue
     }
 
-    const entries = parseWebDavPropfindXml(res.text, url)
+    const entries = parseWebDavPropfindXml(res.text, url, rootUrl)
+    if (depth > 0 && entries.some((ent) => !ent.isDir && IGNORE_MARKER_FILES.has(String(ent.name || '').toLowerCase()))) {
+      continue
+    }
     const dirSubs = []
+    const dirAudio = []
     const dirVideos = []
     for (const ent of entries) {
       if (ent.isDir) {
         const dirUrl = ent.url.endsWith('/') ? ent.url : `${ent.url}/`
-        if (depth < maxDepth && !visited.has(dirUrl)) {
-          visited.add(dirUrl)
+        let visitKey = dirUrl.toLowerCase()
+        try { visitKey = normalizeDavComparePath(new URL(dirUrl).pathname).toLowerCase() } catch {}
+        if (depth < maxDepth && !visited.has(visitKey)) {
+          visited.add(visitKey)
           queue.push({ url: dirUrl, depth: depth + 1 })
         }
         continue
@@ -881,21 +1078,26 @@ export async function fetchWebDavLibrary ({ baseUrl, username = '', password = '
       const ext = fileExtLower(ent.name)
       if (SUB_EXTS.has(ext)) {
         dirSubs.push({ name: ent.name, url: ent.url, ext: ext.slice(1), headers: authHeaders })
+      } else if (AUDIO_EXTS.has(ext)) {
+        dirAudio.push({ name: ent.name, url: ent.url, ext: ext.slice(1), headers: authHeaders })
       } else if (VIDEO_EXTS.has(ext)) {
         dirVideos.push(ent)
       }
     }
     for (const vid of dirVideos) {
       if (videoFiles.length >= maxFiles) break
+      const ctx = folderContextFromUrlPath(vid.url)
       videoFiles.push({
         ...vid,
-        folder: parentFolderFromUrlPath(vid.url),
-        subtitles: matchSiblingSubtitles(vid.name, dirSubs)
+        folder: ctx.folder,
+        season: ctx.season,
+        subtitles: matchSiblingSubtitles(vid.name, dirSubs),
+        audioTracks: matchSiblingAudio(vid.name, dirAudio)
       })
     }
   }
 
-  return resolveCrawledVideos('dav', videoFiles, authHeaders, resolveMedia)
+  return resolveCrawledVideos('dav', videoFiles, authHeaders, resolveMedia, onIncomplete)
 }
 
 /**
@@ -903,28 +1105,28 @@ export async function fetchWebDavLibrary ({ baseUrl, username = '', password = '
  */
 export async function testHttpIndex ({ baseUrl, username = '', password = '', requestFn = defaultRequestFn } = {}) {
   const base = normalizeServerUrl(baseUrl)
-  if (!base) return { ok: false, error: 'Enter a valid HTTP(S) directory URL.' }
+  if (!base) return { ok: false, error: 'Enter a valid server address first.' }
   const auth = encodeBasicAuth(username, password)
   const headers = auth ? { Authorization: auth } : {}
   try {
     const res = await requestFn(base.endsWith('/') ? base : `${base}/`, { method: 'GET', headers, timeoutMs: 8_000 })
     if (res.status === 401 || res.status === 403) return { ok: false, error: 'Username or password was refused.' }
-    if (!res.ok) return { ok: false, error: `Server returned HTTP ${res.status}` }
+    if (!res.ok) return { ok: false, error: 'The server could not complete this request.' }
     const host = new URL(base).hostname
     return {
       ok: true,
-      serverName: host ? `NAS (${host})` : 'HTTP NAS',
+      serverName: host ? `NAS (${host})` : 'Web file folder',
       serverKind: 'http-index'
     }
   } catch (err) {
-    return { ok: false, error: String(err?.message || err) }
+    return { ok: false, error: friendlyMediaServerError(err) }
   }
 }
 
 /**
  * Crawl an HTTP Directory Index (bounded depth & file count) and match video files to AniList episodes.
  */
-export async function fetchHttpIndexLibrary ({ baseUrl, username = '', password = '', requestFn = defaultRequestFn, resolveMedia = null, maxDepth = 4, maxFiles = 3000 } = {}) {
+export async function fetchHttpIndexLibrary ({ baseUrl, username = '', password = '', requestFn = defaultRequestFn, resolveMedia = null, maxDepth = 4, maxFiles = 3000, onIncomplete = () => {} } = {}) {
   const base = normalizeServerUrl(baseUrl)
   if (!base) return []
   const auth = encodeBasicAuth(username, password)
@@ -937,17 +1139,30 @@ export async function fetchHttpIndexLibrary ({ baseUrl, username = '', password 
 
   while (queue.length && videoFiles.length < maxFiles) {
     const { url, depth } = queue.shift()
-    const res = await requestFn(url, { method: 'GET', headers: authHeaders, timeoutMs: 15_000 })
+    let res
+    try {
+      res = await requestFn(url, { method: 'GET', headers: authHeaders, timeoutMs: 15_000 })
+    } catch (err) {
+      if (depth === 0) throw err
+      onIncomplete()
+      continue
+    }
     if (res.status === 401 || res.status === 403) {
-      throw Object.assign(new Error('Username or password was refused.'), { status: res.status })
+      if (depth === 0) throw Object.assign(new Error('Username or password was refused.'), { status: res.status })
+      continue
     }
     if (!res.ok) {
-      if (depth === 0) throw Object.assign(new Error(`Server returned HTTP ${res.status}`), { status: res.status })
+      if (depth === 0) throw Object.assign(new Error('The server could not complete this request.'), { status: res.status })
+      if (res.status !== 404) onIncomplete()
       continue
     }
 
     const entries = parseHttpIndexLinks(res.text, url)
+    if (depth > 0 && entries.some((ent) => !ent.isDir && IGNORE_MARKER_FILES.has(String(ent.name || '').toLowerCase()))) {
+      continue
+    }
     const dirSubs = []
+    const dirAudio = []
     const dirVideos = []
     for (const ent of entries) {
       if (ent.isDir) {
@@ -961,46 +1176,69 @@ export async function fetchHttpIndexLibrary ({ baseUrl, username = '', password 
       const ext = fileExtLower(ent.name)
       if (SUB_EXTS.has(ext)) {
         dirSubs.push({ name: ent.name, url: ent.url, ext: ext.slice(1), headers: authHeaders })
+      } else if (AUDIO_EXTS.has(ext)) {
+        dirAudio.push({ name: ent.name, url: ent.url, ext: ext.slice(1), headers: authHeaders })
       } else if (VIDEO_EXTS.has(ext)) {
         dirVideos.push(ent)
       }
     }
     for (const vid of dirVideos) {
       if (videoFiles.length >= maxFiles) break
+      const ctx = folderContextFromUrlPath(vid.url)
       videoFiles.push({
         ...vid,
         size: 0,
         mtime: 0,
-        folder: parentFolderFromUrlPath(vid.url),
-        subtitles: matchSiblingSubtitles(vid.name, dirSubs)
+        folder: ctx.folder,
+        season: ctx.season,
+        subtitles: matchSiblingSubtitles(vid.name, dirSubs),
+        audioTracks: matchSiblingAudio(vid.name, dirAudio)
       })
     }
   }
 
-  return resolveCrawledVideos('http', videoFiles, authHeaders, resolveMedia)
+  return resolveCrawledVideos('http', videoFiles, authHeaders, resolveMedia, onIncomplete)
 }
 
-async function resolveCrawledVideos (prefix, videoFiles, authHeaders, resolveMedia) {
+function canonicalCrawledPathKey (rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || ''))
+    // Hash only the server-relative pathname so switching between home LAN and backup/Tailscale addresses
+    // keeps identical episode IDs and never triggers false "new episodes ready" notifications.
+    return decodeURIComponent(u.pathname || '/').replace(/\/+/g, '/')
+  } catch {
+    return String(rawUrl || '')
+  }
+}
+
+async function resolveCrawledVideos (prefix, videoFiles, authHeaders, resolveMedia, onIncomplete) {
   if (!videoFiles.length || typeof resolveMedia !== 'function') return []
   const out = []
+  // Which numbers lie together in a season's folder says whether a 13 there is its own or counted on from the season before.
+  const numbers = seasonFolderNumbers(videoFiles.map((vid) => canonicalCrawledPathKey(vid.url)))
   for (const vid of videoFiles) {
     const hit = await resolveMedia({
       filename: vid.name,
       folder: vid.folder,
-      episode: null
-    }).catch(() => null)
+      season: vid.season ?? null,
+      episode: null,
+      path: canonicalCrawledPathKey(vid.url),
+      numbers
+    }).catch(() => { onIncomplete(); return null })
     if (!hit?.mediaId || hit.episode == null) continue
     out.push({
-      id: stableAdapterId(prefix, vid.url),
+      id: stableAdapterId(prefix, canonicalCrawledPathKey(vid.url)),
       anilistId: Number(hit.mediaId),
       episode: Number(hit.episode),
+      ...(hit.span ? { span: hit.span } : {}),
       name: vid.name,
       size: Number(vid.size) || 0,
       mtime: Number(vid.mtime) || 0,
       streamUrl: vid.url,
       externalUrl: vid.url,
       headers: authHeaders,
-      subtitles: vid.subtitles || []
+      subtitles: vid.subtitles || [],
+      ...(vid.audioTracks?.length ? { audioTracks: vid.audioTracks } : {})
     })
   }
   return out
@@ -1028,19 +1266,23 @@ export async function testExternalServer (cfg, { baseUrl, requestFn = defaultReq
 
 /**
  * Unified library fetch for any external NAS / media server mode.
+ * `onIncomplete` is called when a page or folder could not be read, or `resolveMedia` failed (it got no answer; null means no such
+ * show), so the answer may lack episodes the server has.
+ * A folder that is gone or not allowed for this account is no such failure.
  */
-export async function fetchExternalLibrary (cfg, { baseUrl, requestFn = defaultRequestFn, resolveMedia = null } = {}) {
+export async function fetchExternalLibrary (cfg, { baseUrl, requestFn = defaultRequestFn, resolveMedia = null, onIncomplete = () => {} } = {}) {
   const url = normalizeServerUrl(baseUrl || cfg?.url)
+  const server = normalizeServerUrl(cfg?.url)
   switch (cfg?.mode) {
     case 'jellyfin':
     case 'emby':
-      return fetchJellyfinLibrary({ baseUrl: url, mode: cfg.mode, token: cfg.token, userId: cfg.userId, requestFn, resolveMedia })
+      return fetchJellyfinLibrary({ baseUrl: url, mode: cfg.mode, token: cfg.token, userId: cfg.userId, server, requestFn, resolveMedia, onIncomplete })
     case 'plex':
-      return fetchPlexLibrary({ baseUrl: url, token: cfg.token, requestFn, resolveMedia })
+      return fetchPlexLibrary({ baseUrl: url, token: cfg.token, server, requestFn, resolveMedia, onIncomplete })
     case 'webdav':
-      return fetchWebDavLibrary({ baseUrl: url, username: cfg.username, password: cfg.password, requestFn, resolveMedia })
+      return fetchWebDavLibrary({ baseUrl: url, username: cfg.username, password: cfg.password, requestFn, resolveMedia, onIncomplete })
     case 'http-index':
-      return fetchHttpIndexLibrary({ baseUrl: url, username: cfg.username, password: cfg.password, requestFn, resolveMedia })
+      return fetchHttpIndexLibrary({ baseUrl: url, username: cfg.username, password: cfg.password, requestFn, resolveMedia, onIncomplete })
     default:
       return []
   }

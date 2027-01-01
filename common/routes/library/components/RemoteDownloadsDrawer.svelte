@@ -1,11 +1,13 @@
 <script>
   import { onDestroy, tick } from 'svelte'
+  import { toast } from 'svelte-sonner'
   import { ChevronUp, ChevronRight, RefreshCw, Play, Pause, Power, Monitor, Server, Download, Trash2, Check, Search, X } from 'lucide-svelte'
   import Spinner from '@/components/Spinner.svelte'
   import { fastPrettyBytes } from '@/modules/util.js'
   import { formatBytes } from '@/modules/library/storage.js'
   import { prefersReducedMotion } from '@/modules/motion.js'
   import { settings } from '@/modules/settings.js'
+  import { percentDone } from './downloadWords.js'
   import { mediaCache } from '@/modules/cache.js'
   import { askConfirm } from '@/modules/confirmDialog.js'
   import { page, registerBackOverlay } from '@/modules/navigation.js'
@@ -316,7 +318,10 @@
       })
       if (!ok) return
     }
-    await controlRemoteDownload(dl.hash, action)
+    const res = await controlRemoteDownload(dl.hash, action)
+    if (!res?.ok) {
+      toast.error('Could not update download', { description: res?.error || `Could not reach ${label}.` })
+    }
   }
 
   async function handleDeleteRemote (ep) {
@@ -494,7 +499,7 @@
                       <div class='remote-progress-fill' style='width: {offlineUsedPct}%'></div>
                     </div>
                     {#each offlineQueueList as q (q.id)}
-                      {@const pct = Math.min(100, Math.max(0, Math.round((Number(q.progress) || 0) * 100)))}
+                      {@const pct = percentDone(q.progress)}
                       {@const qInfo = formatRemoteItem(q, $mediaCache)}
                       <div class='remote-row remote-dl-row'>
                         <div class='remote-row-info mw-0 flex-1'>
@@ -531,7 +536,7 @@
                       <span>Downloading on {label}</span>
                     </div>
                     {#each activeList as dl (dl.id || dl.hash || dl.name)}
-                      {@const pct = Math.min(100, Math.max(0, Math.round((Number(dl.progress) || 0) * 100)))}
+                      {@const pct = percentDone(dl.progress)}
                       {@const isPaused = dl.status === 'paused'}
                       {@const dlInfo = formatRemoteItem(dl, $mediaCache)}
                       <div class='remote-row remote-dl-row'>
@@ -552,6 +557,7 @@
                           </div>
                         </div>
                         {#if canControlDownloads && dl.hash}
+                          {#if dl.canPause !== false}
                           <button data-focus-tier='pill'
                             type='button'
                             class='ui-btn ui-btn-quiet ui-btn-icon remote-action-btn'
@@ -561,6 +567,7 @@
                           >
                             {#if isPaused}<Play size='1.35rem' fill='currentColor' strokeWidth={0} />{:else}<Pause size='1.35rem' />{/if}
                           </button>
+                          {/if}
                           <button data-focus-tier='danger'
                             type='button'
                             class='ui-btn ui-btn-danger-quiet ui-btn-icon remote-action-btn remote-action-danger'
@@ -629,7 +636,7 @@
                                 on:click={() => toggleOffline(ep)}
                               >
                                 {#if offlineDl}
-                                  <span class='remote-row-pct'>{Math.round((offlineDl.progress || 0) * 100)}%</span>
+                                  <span class='remote-row-pct'>{percentDone(offlineDl.progress)}%</span>
                                 {:else if isSavedOffline}
                                   <Check size='1.5rem' class='text-success' />
                                 {:else}
@@ -689,7 +696,7 @@
                                         on:click={() => toggleOffline(ep)}
                                       >
                                         {#if offlineDl}
-                                          <span class='remote-row-pct'>{Math.round((offlineDl.progress || 0) * 100)}%</span>
+                                          <span class='remote-row-pct'>{percentDone(offlineDl.progress)}%</span>
                                         {:else if isSavedOffline}
                                           <Check size='1.5rem' class='text-success' />
                                         {:else}

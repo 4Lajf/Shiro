@@ -14,6 +14,7 @@ import { isAdultRow, isSukebeiUrl, adultAllowed } from './sukebei.js'
 import { servedNzbIdentity } from './usenetIndexers.js'
 import { listInOrder } from './orderedList.js'
 import { orderListFile, hasSearchOverrides } from './listOrderRules.js'
+import { detectResolution } from './releaseQuality.js'
 import { HEX40 } from '../../lib/hash.js'
 
 /** The modal's plain words for a list the server could not give (no technical detail: owner, no technical tooltips). */
@@ -92,7 +93,12 @@ export function modalRowOf (row, { episode = null } = {}) {
     date: Number.isFinite(uploaded) ? new Date(uploaded) : null,
     dateKnown: Number.isFinite(uploaded),
     // What play, queue and the continuity record read: the group the server parsed, the name, and whether it is one episode.
-    parseObject: { release_group: str(row?.group), file_name: str(row?.title), ...(pack || episode == null ? {} : { episode_number: episode }) },
+    parseObject: {
+      release_group: str(row?.group),
+      file_name: str(row?.title),
+      ...(row?.resolution ? { video_resolution: str(row.resolution) } : (row?.parseObject?.video_resolution ? { video_resolution: str(row.parseObject.video_resolution) } : {})),
+      ...(pack || episode == null ? {} : { episode_number: episode })
+    },
     type: row?.type ?? null,
     ladderSection: row?.ladderSection ?? null,
     seadex: row?.seadex === true,
@@ -384,15 +390,43 @@ export function cannotMatchDefaultRankFile (prefs) {
  * was a request the server answered one at a time. A stopgap: it goes, with the request itself, when the app orders the
  * published list (above). The window's Refresh asks afresh (`fresh`).
  * @param {{ client: { rank: Function } | null, anilistId: number, episode: number, resolution?: string | null, seasonal?: any, app?: any,
- *   lastUsed?: any, lastSelected?: string | null, checks?: Record<string, any>,
+ *   lastUsed?: any, lastSelected?: string | null, excludeHashes?: string[], checks?: Record<string, any>,
  *   onLooking?: (seconds: number) => void, stillWanted?: () => boolean, wait?: (ms: number) => Promise<void>, fresh?: boolean, now?: number }} o
  *   `onLooking`: the server is still making the list and the app waits `seconds` before it asks again; `stillWanted`: false once
  *   the window moved on (no further ask is made); `fresh`: the viewer asked for the list again (Refresh): the kept reply is not used
  * @returns {Promise<{ status: 'ok', view: ReturnType<typeof rankedModalView> } | { status: 'none' | 'refused' | 'busy' | 'looking' | 'unreachable', message: string | null, retryAfterSeconds?: number }>}
  */
-export async function loadRankedModal ({ client, anilistId, episode, resolution = null, strictResolution = false, seasonal = {}, app = {}, lastUsed = null, lastSelected = null, checks = {}, onLooking = null, stillWanted = () => true, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), fresh = false, now = Date.now() }) {
+export function applyStrictResolutionToView (view, resolution, strictResolution) {
+  const want = String(resolution || '').replace(/p$/i, '').trim()
+  if (!strictResolution || !want || !view) return view
+  const matches = (row) => detectResolution(String(row?.title || row?.served?.displayName || ''), row?.parseObject) === want
+  const results = Array.isArray(view.results) ? view.results.filter(matches) : view.results
+  const unmeasuredResults = Array.isArray(view.unmeasuredResults) ? view.unmeasuredResults.filter(matches) : view.unmeasuredResults
+  const usenetResults = Array.isArray(view.usenetResults) ? view.usenetResults.filter(matches) : view.usenetResults
+  const foreignResults = Array.isArray(view.foreignResults) ? view.foreignResults.filter(matches) : view.foreignResults
+  const possibleResults = Array.isArray(view.possibleResults) ? view.possibleResults.filter(matches) : view.possibleResults
+  const deadResults = Array.isArray(view.deadResults) ? view.deadResults.filter(matches) : view.deadResults
+  const privateResults = Array.isArray(view.privateResults) ? view.privateResults.filter(matches) : view.privateResults
+  const rawResults = Array.isArray(view.rawResults) ? view.rawResults.filter(matches) : view.rawResults
+  const autoplay = view.autoplay && matches(view.autoplay) ? view.autoplay : (results?.[0] || null)
+  return {
+    ...view,
+    results,
+    unmeasuredResults,
+    usenetResults,
+    foreignResults,
+    possibleResults,
+    deadResults,
+    privateResults,
+    rawResults,
+    autoplay,
+    resolution: view.resolution ? { ...view.resolution, relaxed: false, matched: results?.length || 0, wanted: want } : view.resolution
+  }
+}
+
+export async function loadRankedModal ({ client, anilistId, episode, resolution = null, strictResolution = false, seasonal = {}, app = {}, lastUsed = null, lastSelected = null, excludeHashes = [], checks = {}, onLooking = null, stillWanted = () => true, maxAsks = LOOKING_MAX_ASKS, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), fresh = false, now = Date.now() }) {
   if (!client) return { status: 'unreachable', message: RANK_OUTAGE_MESSAGES.unreachable }
-  const prefs = rankPrefsFor({ anilistId, seasonal, app, resolution, lastUsed, lastSelected })
+  const prefs = rankPrefsFor({ anilistId, seasonal, app, resolution, lastUsed, lastSelected, excludeHashes })
   const allowAdult = adultAllowed(app)
   // Owner 2026-11-12 (p4-4-14): try the episode's ONE published `.list.json` FIRST and order/filter it locally for this viewer's
   // settings (ZERO POST /rank call, instant re-sorting on preference/resolution changes). Only if `.list.json` returns 404 (not
@@ -415,11 +449,11 @@ export async function loadRankedModal ({ client, anilistId, episode, resolution 
       let made = null
       try { made = orderListFile(rawList, viewer) } catch { made = null }
       const ordered = made ? listInOrder(rawList, made) : null
-      if (ordered) return { status: 'ok', view: rankedModalView(ordered, { episode, checks, allowAdult }), source: 'list' }
+      if (ordered) return { status: 'ok', view: applyStrictResolutionToView(rankedModalView(ordered, { episode, checks, allowAdult }), prefs.resolution, Boolean(strictResolution)), source: 'list' }
     }
   }
   const kept = keptFor(client)
-  const keptKey = `${anilistId}:${episode}:${prefsKey(prefs)}`
+  const keptKey = `${anilistId}:${episode}:${strictResolution ? 'strict:' : ''}${prefsKey(prefs)}`
   const hit = kept.get(keptKey)
   const hitFresh = Boolean(hit && !fresh && now - hit.at >= 0 && now - hit.at < LIST_REPLY_KEPT_MS)
   const inFlight = inFlightFor(client)
@@ -450,10 +484,10 @@ export async function loadRankedModal ({ client, anilistId, episode, resolution 
   } else {
     // Graceful fallback during rollout (`p4-4-13`): prebuilt `.rank.json` when profile matches, else kept reply or `POST /rank`.
     const file = typeof client.rankFile === 'function' ? await client.rankFile({ anilistId, episode }) : null
-    if (file && sameRankProfile(prefs, file.profile)) return { status: 'ok', view: rankedModalView(file, { episode, checks, allowAdult }), source: 'file' }
+    if (file && sameRankProfile(prefs, file.profile)) return { status: 'ok', view: applyStrictResolutionToView(rankedModalView(file, { episode, checks, allowAdult }), prefs.resolution, strictResolution), source: 'file' }
     version = String(file?.builtAt ?? '')
     if (hitFresh && hit.version === version) {
-      return { status: 'ok', view: rankedModalView(hit.body, { episode, checks, allowAdult }), source: 'kept' }
+      return { status: 'ok', view: applyStrictResolutionToView(rankedModalView(hit.body, { episode, checks, allowAdult }), prefs.resolution, strictResolution), source: 'kept' }
     }
     kept.delete(keptKey)
     const run = (async () => ({ got: await client.rank({ anilistId, episode }, prefs), version }))()
@@ -465,7 +499,8 @@ export async function loadRankedModal ({ client, anilistId, episode, resolution 
   }
 
   // "Still looking": asked again by itself after the seconds the server states, while the window still wants this list.
-  for (let asks = 1; got?.status === 'looking' && asks < LOOKING_MAX_ASKS && stillWanted(); asks++) {
+  const askLimit = Math.max(1, Number(maxAsks) || LOOKING_MAX_ASKS)
+  for (let asks = 1; got?.status === 'looking' && asks < askLimit && stillWanted(); asks++) {
     const stated = Number(got.retryAfterSeconds)
     const seconds = Math.min(LOOKING_WAIT_SECONDS.max, Math.max(LOOKING_WAIT_SECONDS.min, Number.isFinite(stated) && stated > 0 ? stated : LOOKING_WAIT_SECONDS.stated))
     onLooking?.(seconds)
@@ -476,7 +511,7 @@ export async function loadRankedModal ({ client, anilistId, episode, resolution 
   if (got?.status === 'ok') {
     kept.set(keptKey, { body: got.body, at: now, version })
     if (kept.size > LIST_REPLIES_KEPT) kept.delete(kept.keys().next().value)
-    return { status: 'ok', view: rankedModalView(got.body, { episode, checks, allowAdult }), source: 'rank' }
+    return { status: 'ok', view: applyStrictResolutionToView(rankedModalView(got.body, { episode, checks, allowAdult }), prefs.resolution, strictResolution), source: 'rank' }
   }
   const status = got?.status === 'none' || got?.status === 'refused' || got?.status === 'busy' || got?.status === 'looking' ? got.status : 'unreachable'
   return { status, message: status === 'none' ? null : RANK_OUTAGE_MESSAGES[status], ...(got?.retryAfterSeconds ? { retryAfterSeconds: got.retryAfterSeconds } : {}), ...(typeof got?.error === 'string' ? { error: got.error } : {}) }
@@ -491,7 +526,7 @@ export async function loadRankedModal ({ client, anilistId, episode, resolution 
  * Never rejects.
  */
 export function warmEpisodeReleases ({ client, anilistId, episode, resolution = null, seasonal = {}, app = {}, lastUsed = null, lastSelected = null, checks = {}, full = false } = {}) {
-  if (!client || !Number.isSafeInteger(Number(anilistId)) || Number(anilistId) <= 0 || !Number.isSafeInteger(Number(episode)) || Number(episode) <= 0) return Promise.resolve()
+  if (!client || !Number.isSafeInteger(Number(anilistId)) || Number(anilistId) <= 0 || !Number.isSafeInteger(Number(episode)) || Number(episode) < 0) return Promise.resolve()
   if (!full) {
     return typeof client.listFile === 'function' ? Promise.resolve(client.listFile({ anilistId: Number(anilistId), episode: Number(episode) })).then(() => {}, () => {}) : Promise.resolve()
   }

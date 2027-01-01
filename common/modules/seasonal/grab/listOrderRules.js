@@ -42,30 +42,62 @@ const DUAL_AUDIO_RX = /\b(?:DUAL[\s._-]?AUDIO|MULTI[\s._-]?AUDIO|DUAL[\s._-]?TRA
 const ENGLISH_DUB_RX = /\b(?:ENGLISH[\s._-]?DUB(?:BED)?|ENG[\s._-]?DUB(?:BED)?|DUB(?:BED)?|ENGLISH[\s._-]?AUDIO)\b/i
 const MULTI_SUB_RX = /\b(?:MULTI[\s._-]?SUBS?|MULTISUB|MULTIPLE[\s._-]?SUBTITLES?|M[\s._-]?SUBS?)\b/i
 
-const LANGUAGE_TOKENS = Object.freeze({
-  eng: /\b(?:eng|english)\b/i,
-  por: /\b(?:por|pt[\s._-]?br|portuguese|portugu[eê]s|legendado)\b/i,
-  spa: /\b(?:spa|esp|es[\s._-]?la|es[\s._-]?es|spanish|espa[nñ]ol|castellano|latino)\b/i,
-  ger: /\b(?:ger|deu|german|deutsch)\b/i,
-  fre: /\b(?:fre|fra|french|fran[cç]ais|vostfr)\b/i,
-  ita: /\b(?:ita|italian|italiano)\b/i,
-  rus: /\b(?:rus|russian)\b/i,
-  ara: /\b(?:ara|arabic)\b/i,
-  pol: /\b(?:pol|polish|napisy|plsub)\b/i,
-  chi: /\b(?:chi|chs|cht|chinese|big5)\b|[简繁]/i,
-  kor: /\b(?:kor|korean)\b/i,
-  idn: /\b(?:ind|idn|indonesian)\b/i,
-  dut: /\b(?:dut|nld|dutch)\b/i,
-  cze: /\b(?:cze|ces|czech)\b/i,
-  hun: /\b(?:hun|hungarian|felirat)\b/i,
-  rum: /\b(?:rum|ron|romanian)\b/i,
-  swe: /\b(?:swe|swedish)\b/i,
-  nor: /\b(?:nor|norwegian)\b/i,
-  dan: /\b(?:dan|danish)\b/i,
-  fin: /\b(?:fin|finnish)\b/i,
-  gre: /\b(?:gre|ell|greek)\b/i,
-  slo: /\b(?:slo|slk|slovak)\b/i
+/**
+ * How a release name states each subtitle language of the setting (settingsOptions.js SUBTITLE_LANGUAGE_OPTIONS, same codes). `words`
+ * name nothing else and count wherever they stand; `names` and `codes` are also words of titles ("Dan Da Dan", "The French
+ * Connection"), so they count only as a tag (`statesLanguage`). Japanese has none: "JPN" on a release is its sound.
+ */
+const LANGUAGE_TAGS = Object.freeze({
+  eng: { names: 'english', codes: 'eng' },
+  por: { words: /(?<![\p{L}\p{N}])(?:pt[\s._-]?br|brazilian[\s._-]+portuguese|legendado|portugu[eê]s)(?![\p{L}\p{N}])/iu, names: 'portuguese', codes: 'por' },
+  spa: { words: /(?<![\p{L}\p{N}])(?:es[_-]es|castellano|(?:european|castilian)[\s._-]+spanish)(?![\p{L}\p{N}])/iu, names: 'spanish|espa[nñ]ol', codes: 'spa|esp' },
+  lat: { words: /(?<![\p{L}\p{N}])(?:es[_-]la|es[_-]419|espa[nñ]ol[\s._-]+latino|latam|latin[\s._-]?(?:american?|spanish))(?![\p{L}\p{N}])/iu, names: 'latino', codes: 'lat' },
+  ger: { words: /(?<![\p{L}\p{N}])deutsch(?![\p{L}\p{N}])/iu, names: 'german', codes: 'ger|deu' },
+  fre: { words: /(?<![\p{L}\p{N}])(?:(?:sub[\s._-]?|vost)fr|fran[cç]ais)(?![\p{L}\p{N}])/iu, names: 'french', codes: 'fre|fra' },
+  ita: { words: /(?<![\p{L}\p{N}])italiano(?![\p{L}\p{N}])/iu, names: 'italian', codes: 'ita' },
+  rus: { names: 'russian', codes: 'rus' },
+  ara: { names: 'arabic', codes: 'ara' },
+  pol: { words: /(?<![\p{L}\p{N}])(?:napisy|plsub)(?![\p{L}\p{N}])/iu, names: 'polish', codes: 'pol' },
+  chi: { words: /(?<![\p{L}\p{N}])(?:chs|cht|big5)(?![\p{L}\p{N}])|[简簡繁](?:[体體中日英]|[简簡繁]|[内內])|中文?字幕?|[[(【][^\])】]*[简簡繁]/iu, names: 'chinese', codes: 'chi' },
+  kor: { names: 'korean', codes: 'kor' },
+  idn: { names: 'indonesian', codes: 'ind|idn|indo' },
+  dut: { names: 'dutch', codes: 'dut|nld' },
+  cze: { names: 'czech', codes: 'cze|ces' },
+  hun: { words: /(?<![\p{L}\p{N}])felirat(?![\p{L}\p{N}])/iu, names: 'hungarian', codes: 'hun' },
+  rum: { names: 'romanian', codes: 'rum|ron' },
+  swe: { names: 'swedish', codes: 'swe' },
+  nor: { names: 'norwegian', codes: 'nor' },
+  dan: { names: 'danish', codes: 'dan' },
+  fin: { names: 'finnish', codes: 'fin' },
+  gre: { names: 'greek', codes: 'gre|ell' },
+  slo: { names: 'slovak', codes: 'slo|slk' }
 })
+const wordRx = (words) => new RegExp(`^(?:${words})$`, 'i')
+/** @type {Record<string, { code: RegExp, name: RegExp }>} */
+const LANGUAGE_WORDS = Object.fromEntries(Object.entries(LANGUAGE_TAGS).map(([code, tags]) => [code, { code: wordRx(tags.codes), name: wordRx(tags.names) }]))
+const ANY_CODE = wordRx([...Object.values(LANGUAGE_TAGS).map((tags) => tags.codes), 'jpn|jap'].join('|'))
+const ANY_NAME = wordRx([...Object.values(LANGUAGE_TAGS).map((tags) => tags.names), 'japanese'].join('|'))
+const isLanguageWord = (word) => ANY_CODE.test(word) || ANY_NAME.test(word)
+const SUB_WORD = /^(?:(?:soft|hard|fan)?subs?|(?:soft|hard|fan)?subbed|subtitles?|(?:fan)?dubs?|(?:fan)?dubbed)$/i
+/** What stands in front of a language: "Sub Ita", "Audio Latino", "Dual Por". */
+const BEFORE_LANGUAGE = /^(?:audio|dual|multi)$/i
+/** What stands behind one: "German DL", "Italian AAC", "German EAC3D" (that sound twice), "German AnimeDL". */
+const BEHIND_LANGUAGE = /^(?:audio|dual|multi|(?:anime)?(?:dl|ml)|(?:aac|e?ac3|ddp?|dts(?:hd)?|flac|opus)\d?d?)$/i
+/** What else is said of a language in brackets: "Brazilian Portuguese", "Italian Version". */
+const ABOUT_LANGUAGE = /^(?:brazilian|european|iberian|canadian|simplified|traditional|version|ver|translation|translated|text|tracks?|tv|broadcast|official|uncensored|netflix|crunchyroll|with|and)$/i
+const YEAR = /^(?:19|20)\d{2}$/
+/** The picture or its coding: from here on a name is tags alone. */
+const PICTURE_WORD = /^(?:\d{3,4}[pi]|4k|uhd|bluray|bd(?:rip|remux)?|remux|web(?:dl|rip)|hdtv|dvd(?:rip)?|[xh]26[45]|hevc|avc|av1)$/i
+const OTHER_TAG = /^(?:web|blu|ray|rip|cr|nf|amzn|dsnp|hdr|v?\d+|\d+bits?|[xh])$/i
+const isTagWord = (word) => [SUB_WORD, BEFORE_LANGUAGE, BEHIND_LANGUAGE, ABOUT_LANGUAGE, PICTURE_WORD, OTHER_TAG].some((rx) => rx.test(word)) || isLanguageWord(word)
+/** "The Italian", "La Fin": a title's. */
+const ARTICLE = /^(?:the|an?|der|die|das|dem|den|des|eine?|le|la|les|une?|du|el|los|las|il|lo|gli|uma?|o)$/i
+/** In front of a title's last word as well: "Hides Her Feelings in Russian Dub". @param {string} word */
+const isTitlesOwn = (word) => ARTICLE.test(word) || /^in$/i.test(word)
+/** The group behind a scene name's last tag ("x264-GRP"). */
+const GROUP_END = /((?:[xh][ .]?26[45]|hevc|avc|av1|aac|flac))-[^\s.\-[\]()]+(?=(?:\.\w{2,4})?\s*$)/i
+/** Where a release name stops being its title: the first season or episode, year or picture height. */
+const TITLE_END = /(?<![\p{L}\p{N}])S\d{1,2}(?:E\d+)?(?![\p{L}])|(?<![\p{L}\p{N}])\d{1,2}x\d{2,3}(?![\p{L}\p{N}])|\s[-–]\s+\d{1,4}(?:v\d)?(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])E(?:P(?:isode)?)?[\s._-]*\d{1,4}(?![\p{L}\p{N}])|\[\d{1,4}(?:v\d)?\]|(?<![\p{L}\p{N}])(?:(?:19|20)\d{2}|\d{3,4}[pi])(?![\p{L}\p{N}])/iu
 
 const NO_GROUP_SET = new Set(['', 'no group', 'nogroup', 'anonymous', 'unknown', 'none', 'n/a'])
 
@@ -146,10 +178,11 @@ const audioScoreOf = (title, parsed) => {
   return 6
 }
 
-const releaseVersionOf = (title, parsed) => {
+/** The version a release states ("05v2" is 2), 1 when it states none. @param {unknown} title @param {any} [parsed] */
+export const releaseVersionOf = (title, parsed) => {
   const fromParsed = Number(parsed?.release_version ?? parsed?.releaseVersion)
   if (Number.isFinite(fromParsed) && fromParsed > 0) return fromParsed
-  const m = /(?:^|[\s._-])(?:EP?\.?\s*)?\d{1,4}v([2-9])(?=$|[\s._[\]()-])/i.exec(String(title || ''))
+  const m = /(?:^|[\s._-]|S\d{1,2})(?:EP?\.?\s*)?\d{1,4}v([2-9])(?=$|[\s._[\]()-])/i.exec(String(title || ''))
   return m ? Number(m[1]) : 1
 }
 
@@ -167,8 +200,77 @@ const matchesSubtitleLang = (title, lang) => {
   if (!code || code === 'eng') return false
   const t = String(title || '')
   if (MULTI_SUB_RX.test(t)) return true
-  const rx = LANGUAGE_TOKENS[code]
-  return !!rx && rx.test(t)
+  // "Spanish" alone may be either; a Latin American one is not what a viewer of Spain's asked for.
+  if (code === 'spa' && !LANGUAGE_TAGS.spa.words.test(t) && statesLanguage(t, 'lat')) return false
+  return statesLanguage(t, code) || (code === 'lat' && !LANGUAGE_TAGS.spa.words.test(t) && statesLanguage(t, 'spa'))
+}
+
+/** In capitals, as scene names write them too ("iTA", "FiNNiSH"). @param {string} word */
+const isCapitals = (word) => word.replace(/i/g, 'I') === word.toUpperCase()
+
+/** The words of a part of a name, "GerSub" and "SubIta" as two, "Hard-Sub" as one. @param {string} text */
+const wordsOf = (text) => text.replace(/(?<!\p{L})(soft|hard|fan)[\s._-]+(?=(?:sub|dub)(?:s|bed)?(?!\p{L}))/giu, '$1').split(/[^\p{L}\p{N}]+/u).filter(Boolean).flatMap((word) => {
+  const glued = /^((?:sub|dub)s?)(\p{L}{3,})$/iu.exec(word) || /^(\p{L}{3,}?)((?:sub|dub)s?)$/iu.exec(word)
+  return glued && glued.slice(1).some(isLanguageWord) ? glued.slice(1) : [word]
+})
+
+/**
+ * Whether one of these words, which follow the episode or are all tags, states the language: by what stands beside it, or in capitals.
+ * @param {string[]} words @param {string} code @param {Set<string>} own the words of the show's title @param {boolean} [isBracket]
+ */
+function wordsState (words, code, own, isBracket = false) {
+  const { code: codeRx, name: nameRx } = LANGUAGE_WORDS[code]
+  const pictureAt = words.findIndex((word) => PICTURE_WORD.test(word))
+  return words.some((word, i) => {
+    const isCode = codeRx.test(word)
+    if (!isCode && !nameRx.test(word)) return false
+    // ("English and Italian" are two of a kind; a year stands between a language and its tags: "German 2023 DL".)
+    const before = words[/^and$/i.test(words[i - 1]) ? i - 2 : i - 1] || ''
+    const behind = words[/^and$/i.test(words[i + 1]) || YEAR.test(words[i + 1]) ? i + 2 : i + 1] || ''
+    if (ARTICLE.test(before)) return false
+    if (SUB_WORD.test(before)) return true
+    if (own.has(word.toLowerCase())) return false
+    if (isBracket && words.length === 1) return true
+    if (isCapitals(word) || BEFORE_LANGUAGE.test(before) || BEHIND_LANGUAGE.test(behind) || (pictureAt >= 0 && pictureAt < i)) return true
+    if (SUB_WORD.test(behind) && !isLanguageWord(words[i + 2] || '')) return true // (not "La Fin Sub Ita")
+    if (isBracket && !isCode && words.every(isTagWord)) return true
+    if (i === 0 && (isBracket || !isCode) && (PICTURE_WORD.test(behind) || /^(?:web|blu)$/i.test(behind))) return true
+    // "Ita Jpn": two of a kind, written alike. (Not "Une Belle Fin FRENCH", nor "Ara Ara".)
+    return [before, behind].some((other) => (isCode ? ANY_CODE : ANY_NAME).test(other) && other.toLowerCase() !== word.toLowerCase() && isCapitals(other) === isCapitals(word))
+  })
+}
+
+/**
+ * Whether a release name states a language, never read from a word of the show's or the episode's own title. A name or code counts as
+ * a tag (`wordsState`): inside brackets (not the group's) or behind the episode, and in front of it only beside "Sub" or "Dub", or last in a film's name.
+ * @param {string} title @param {string} code
+ */
+function statesLanguage (title, code) {
+  const tags = LANGUAGE_TAGS[code]
+  if (!tags) return false
+  if (tags.words?.test(title)) return true
+  const rest = title.replace(/^\s*(?:\[[^\]]*\]|【[^】]*】)/, (group) => ' '.repeat(group.length))
+  const end = TITLE_END.exec(rest)
+  const front = wordsOf((end ? rest.slice(0, end.index) : rest).replace(/[[(][^\])]*[\])]/g, ' '))
+  const own = new Set(front.map((word) => word.toLowerCase()))
+  const tail = end ? rest.slice(end.index).replace(GROUP_END, '$1') : ''
+  // (A bracket before the episode is another name of the show as often as a tag: only one that holds tags alone counts.)
+  for (const [bracket, inside] of rest.matchAll(/[[(]([^\])]*)[\])]/g)) {
+    const words = wordsOf(inside)
+    const isBehind = !end || tail.includes(bracket)
+    if ((isBehind || words.every(isTagWord)) && wordsState(words, code, isBehind && words.length === 1 ? new Set() : own, true)) return true
+  }
+  const { code: codeRx, name: nameRx } = LANGUAGE_WORDS[code]
+  const isSaid = front.some((word, i) => i > 0 && ((SUB_WORD.test(front[i - 1]) && (codeRx.test(word) || nameRx.test(word))) ||
+    (nameRx.test(word) && !isTitlesOwn(front[i - 1]) && SUB_WORD.test(front[i + 1] || '') && !isLanguageWord(front[i + 2] || ''))))
+  // A film's name has nothing between its title and its tags: "Title FRENCH 1080p", "Title German 2019 DL".
+  const last = front.at(-1) || ''
+  const isFilms = !!end && front.length > 1 && /^(?:\d{4}|\d{3,4}[pi])$/i.test(end[0]) && (codeRx.test(last) || nameRx.test(last)) && !isTitlesOwn(front.at(-2)) &&
+    ((isCapitals(last) && front.some((word) => /\p{Ll}{2}/u.test(word))) || (YEAR.test(end[0]) && BEHIND_LANGUAGE.test(wordsOf(tail).filter((word) => !/^anime$/i.test(word))[1] || '')))
+  // (A film's title ends at the picture, which is a tag itself: "Movie 1080p Ita".)
+  const open = end && !PICTURE_WORD.test(end[0]) ? tail.slice(end[0].length) : tail
+  const isPicture = (/** @type {string} */ bracket) => wordsOf(bracket).some((word) => PICTURE_WORD.test(word))
+  return isSaid || isFilms || wordsState(wordsOf(open.replace(/[[(][^\])]*[\])]/g, (bracket) => isPicture(bracket) ? ' 1080p ' : ' ')), code, own)
 }
 
 /** Picture resolutions stated in a release name ('hd' >= 1080, 'mid' 720, 'sd' < 720 or DVD/SD-BD). */
@@ -342,7 +444,8 @@ function targetNsfwStub (file, targetMeta) {
       ? targetMeta.genres
       : Array.isArray(other.mediaGenres)
         ? other.mediaGenres
-        : (Array.isArray(other.genres) ? other.genres : [])
+        // An adult show whose list states no genres at all may be hentai: it is taken for one.
+        : (Array.isArray(other.genres) ? other.genres : (isAdult ? ['Hentai'] : []))
   return { id: Number(file?.anilistId || targetMeta.anilistId || other.anilistId || 0), isAdult, genres }
 }
 
@@ -356,6 +459,9 @@ function isOverSizeBand (row, sizePref, episodeMinutes) {
   return SIZE_BAND_NAMES.indexOf(rowBand) > SIZE_BAND_NAMES.indexOf(sizePref)
 }
 
+/** Whether a release is in another language than the viewer's, as its source says. @param {any} r */
+const isForeignRow = (r) => r?.language?.foreign === true || r?.judged?.fallbackLanguage === true || r?.wideSection === 'foreign'
+
 /** Whether a release contradicts the target's season (non-SeaDex rows declaring another season). */
 function contradictsSeason (r, target) {
   const want = Number(target?.seasonHint)
@@ -368,6 +474,42 @@ function contradictsSeason (r, target) {
   if (want === 1 && keySeason > 1 && declared === keySeason) return false
   return true
 }
+
+/**
+ * Why a release may not be played or downloaded without the viewer picking it, or null. The one rule for the row the player starts on,
+ * the automatic download (torrents and Usenet posts alike) and the group window; the row stays listed for a pick by hand.
+ * Reads a list file's row and a window's row (`modalRowOf`) the same.
+ * @param {any} r
+ * @param {{ existence?: Record<string, string> | null, excluded?: Set<string> | null, target?: any, isProven?: boolean, allowRemake?: boolean }} [o]
+ *   `existence`: what is known of each release on its site; `excluded`: releases marked wrong or tried; `isProven`: its files were read
+ *   and hold the episode, which says more than the season in its name; `allowRemake`: the viewer's re-encode setting
+ * @returns {'excluded' | 'removed' | 'possible' | 'wrong_season' | 'whole_disc' | 'remake' | null}
+ */
+export function refusedByItself (r, { existence = null, excluded = null, target = null, isProven = false, allowRemake = true } = {}) {
+  if (!r) return null
+  const hash = hashOf(r)
+  if (hash && excluded?.has(hash)) return 'excluded'
+  if (hash && existence?.[hash] === 'deleted') return 'removed'
+  if (r.stale === true || r.possibleMatch || r.possibleReason || r.possible?.badge || r.judged?.possibleMatch || r.wideSection === 'possible') return 'possible'
+  if (!isProven && contradictsSeason(r, target)) return 'wrong_season'
+  if (r.rawDisc === true || isRawDisc(r.title || r.name)) return 'whole_disc'
+  if (r.remake && allowRemake === false) return 'remake'
+  return null
+}
+
+/** What a row says that stands last for one of these reasons. @type {Record<string, { text: string, cls: string }>} */
+const HELD_LABELS = Object.freeze({
+  excluded: { text: 'Wrong episode', cls: 'chip-warn' },
+  removed: { text: 'Removed from its site', cls: 'chip-bad' },
+  wrong_season: { text: 'Different season', cls: 'chip-warn' }
+})
+const isHeld = (e) => Object.hasOwn(HELD_LABELS, String(e.refused))
+
+/**
+ * The lowest resolution rung that may go ahead of its place in the order: with a release at the wanted resolution there, none below it.
+ * @param {any[]} entries
+ */
+const leadRungOf = (entries) => Math.min(1, Math.max(-1, ...entries.filter((e) => !isHeld(e) && !e.wrongSeason).map((e) => e.resRung)))
 
 /**
  * Compute per-row quality + viewing-factors score for modal ordering.
@@ -472,6 +614,8 @@ function curatedRankOf (entry, untrustedPolicy, hasHealthyAlternative) {
 function compareListEntries (a, b, ctx) {
   // 1. Alive
   if (a.alive !== b.alive) return b.alive - a.alive
+  // Marked wrong, removed from its site, or another season's: behind everything else.
+  if (isHeld(a) !== isHeld(b)) return isHeld(a) ? 1 : -1
   // 2. Target season contradiction
   if (a.wrongSeason !== b.wrongSeason) return a.wrongSeason - b.wrongSeason
   // 3. Resolution rung (with upscale reading)
@@ -521,12 +665,14 @@ function filterSupersededRevisions (entries) {
     if (!e.groupFolded) return ''
     const title = String(e.row.title || '')
     const parsed = e.row.judged?.parseObject || e.row.parseObject || null
-    return `${e.groupFolded}|${detectResolution(title, parsed) || '?'}|${sourceClassOf(title, parsed)}`
+    const isPack = Boolean(e.row.isBatch || e.row.batch || (Number(e.lineRow?.episodesCovered) || 0) > 1)
+    return `${e.groupFolded}|${detectResolution(title, parsed) || '?'}|${sourceClassOf(title, parsed)}|${isPack ? 'pack' : 'ep'}`
   }
   const newestLive = new Map()
   for (const e of entries) {
     const k = keyOf(e)
-    if (!k || !e.alive) continue
+    // (One that is not taken by itself, or another season's, does not stand in for a version that is.)
+    if (!k || !e.alive || isHeld(e) || e.wrongSeason) continue
     if (!(newestLive.get(k) >= e.version)) newestLive.set(k, e.version)
   }
   const visible = []
@@ -568,6 +714,8 @@ function partitionUnconfirmedCopies (entries) {
  *  4. disc (up to 2 distinct remux/bd profiles)
  *  5. ripper (simulcast SubsPlease, languages Erai-raws, small ASW/EMBER, only-here)
  *  6. remaining rows in comparator order (ladderSection: null)
+ * A place ahead is never given to a release of another season, one marked wrong or removed, nor (last used and Curated Best apart) to
+ * one below the wanted resolution while that one is there: such a row stays where the order put it.
  */
 function buildDiversifiedLadder (sorted, ctx) {
   const taken = new Set()
@@ -584,12 +732,15 @@ function buildDiversifiedLadder (sorted, ctx) {
     taken.add(idx)
     out.push({ entry: sorted[idx], ladderSection: section })
   }
-  const firstFree = (pred) => sorted.findIndex((e, idx) => !taken.has(idx) && pred(e, idx))
+  const mayStand = (e) => !isHeld(e) && !e.wrongSeason
+  const leadRung = leadRungOf(sorted)
+  const firstStanding = (pred) => sorted.findIndex((e, idx) => !taken.has(idx) && mayStand(e) && pred(e))
+  const firstFree = (pred) => firstStanding((e) => (e.resRung >= leadRung || e.row.seadexBest === true) && pred(e))
 
   // Section 1: recent
   if (out.length < VARIETY_TOP_N) {
-    let i = ctx.lastSelected ? firstFree((e) => e.hash === ctx.lastSelected && e.alive) : -1
-    if (i < 0 && ctx.lastUsedKey) i = firstFree((e) => e.groupFolded === ctx.lastUsedKey && e.alive)
+    let i = ctx.lastSelected ? firstStanding((e) => e.hash === ctx.lastSelected && e.alive) : -1
+    if (i < 0 && ctx.lastUsedKey) i = firstStanding((e) => e.groupFolded === ctx.lastUsedKey && e.alive)
     if (i >= 0) claim(i, 'recent')
   }
 
@@ -652,9 +803,11 @@ function buildDiversifiedLadder (sorted, ctx) {
  */
 function crownAndLead (ladder) {
   let bestAt = -1
+  const leadRung = leadRungOf(ladder.map((item) => item.entry))
   for (let i = 0; i < ladder.length; i++) {
-    const r = ladder[i].entry.row
-    if (!r.seadex && !r.seadexBest && !r.possibleMatch && !r.rawDisc && ladder[i].entry.alive) {
+    const e = ladder[i].entry
+    const r = e.row
+    if (!r.seadex && !r.seadexBest && !r.possibleMatch && !r.rawDisc && e.alive && !isHeld(e) && !e.wrongSeason && e.resRung >= leadRung) {
       bestAt = i
       break
     }
@@ -670,7 +823,7 @@ function crownAndLead (ladder) {
     if (i >= 0) { used.add(i); lead.push(tagged[i]) }
   }
   takeFirst((x) => x.ladderSection === 'recent')
-  takeFirst((x) => x.entry.row.seadexBest === true)
+  takeFirst((x) => x.entry.row.seadexBest === true && !isHeld(x.entry) && !x.entry.wrongSeason)
   takeFirst((x) => x.isBest)
   for (let i = 0; i < tagged.length; i++) if (!used.has(i)) lead.push(tagged[i])
   return lead
@@ -693,6 +846,7 @@ function rowPatchFor (entry, { ladderSection = null, isBest = false, usenetOn = 
   const overSize = !!(r.seadex && isOverSizeBand(entry.lineRow, ctx.settings.size, ctx.episodeMinutes))
   /** @type {Array<{ text: string, cls: string, title?: string }>} */
   const labels = []
+  if (isHeld(entry)) labels.push(HELD_LABELS[entry.refused])
   if (r.possible?.badge) {
     labels.push({
       text: cleanReleaseBadgeText(r.possible.badge),
@@ -725,6 +879,8 @@ function rowPatchFor (entry, { ladderSection = null, isBest = false, usenetOn = 
     seeders: entry.seeders,
     trusted: entry.trusted,
     trustedBy: entry.trustedBy,
+    // On the row, so that the window does not start it or tick it either. (One nobody could count is told apart by having no reason.)
+    ...(isHeld(entry) && !unmeasuredProven({ ...r, seeders: entry.seeders }) ? { possibleReason: entry.refused } : {}),
     ...(r.kind === 'nzb' ? { usenetUnconfigured: !usenetOn } : {}),
     type,
     cardType,
@@ -744,6 +900,7 @@ function rowPatchFor (entry, { ladderSection = null, isBest = false, usenetOn = 
 function canUseFileDefault (file, viewer) {
   if (!file?.default?.sections || !file?.profile) return false
   if (viewer?.lastUsed || viewer?.lastSelected || viewer?.userInitiated || viewer?.strictGroup) return false
+  if (viewer?.strictResolution && String(viewer?.settings?.resolution ?? '').replace(/p$/i, '')) return false
   if (viewer?.settings?.groupPriority === 'ladder') return false
   if (Array.isArray(viewer?.excludeHashes) && viewer.excludeHashes.length > 0) return false
   if (Array.isArray(viewer?.excludeNzbPosts) && viewer.excludeNzbPosts.length > 0) return false
@@ -802,8 +959,14 @@ export function orderListFile (file, viewer = {}) {
     return adultCopy && (adultOff || holdsAdult)
   }
 
-  // 2. Fast-path: exact match with file.profile and no viewer overrides/checks -> reuse server's file.default verbatim.
-  if (canUseFileDefault(file, viewer)) {
+  const episode = Number(file.episode ?? targetMeta.nextEpisode ?? 1)
+  const excluded = new Set((viewer.excludeHashes || []).map((h) => String(h).toLowerCase()))
+  const refusedOf = (r) => refusedByItself(r, { existence: file.existence, excluded, target: targetMeta, isProven: proofForHash(file, hashOf(r), episode, r).verified, allowRemake: settings.allowRemake })
+
+  // 2. Fast-path: exact match with file.profile and no viewer overrides/checks -> reuse server's file.default verbatim (unless
+  // what it starts with is not to be played by itself).
+  const leads = [file.default?.autoplayIndex, file.default?.sections?.recommended?.[0]].filter((i) => Number.isInteger(i) && releases[i])
+  if (canUseFileDefault(file, viewer) && !leads.some((i) => refusedOf(releases[i]))) {
     const d = file.default
     const hiddenAdult = new Set()
     for (let i = 0; i < releases.length; i++) if (isBlockedAdult(releases[i])) hiddenAdult.add(i)
@@ -896,6 +1059,7 @@ export function orderListFile (file, viewer = {}) {
       standing: standingOf(r),
       weakSwarm: r.kind !== 'nzb' && seeders != null && seeders >= 1 && seeders <= WEAK_SWARM_MAX_SEEDERS ? 1 : 0,
       wrongSeason: contradictsSeason(r, targetMeta) ? 1 : 0,
+      refused: refusedOf(r),
       resRung: rowResolutionRung(r, wanted, hdReading),
       version: releaseVersionOf(r.title, parsed),
       uploadedMs: Date.parse(String(r.uploaded || r.judged?.date || '')) || 0,
@@ -952,16 +1116,33 @@ export function orderListFile (file, viewer = {}) {
   // R233/R261/R286: when the user explicitly hand-picked a resolution in the release window (`strictResolution`),
   // show ONLY that resolution — never relax to other resolutions or inject curated-at-another-resolution.
   const strictResolution = viewer.strictResolution === true
+  const strictWant = String(wanted || '').replace(/p$/i, '')
+  const matchesStrictRes = (e) => {
+    if (!strictWant) return true
+    const title = String(e?.row?.title || e?.row?.name || '')
+    const parsed = e?.row?.judged?.parseObject || e?.row?.parseObject || null
+    return detectResolution(title, parsed) === strictWant
+  }
   let filteredLive = liveEntries
+  let filteredUnmeasuredProven = unmeasuredProvenEntries
+  let filteredUsenet = usenetEntries
+  let filteredForeign = foreignEntries
+  let filteredPossible = possibleEntries
+  let filteredDead = deadEntries
   let resolutionMeta = { relaxed: false, matched: liveEntries.length, wanted }
   if (wanted) {
     const atWanted = liveEntries.filter((e) =>
       strictResolution
-        ? e.resRung === 2
+        ? matchesStrictRes(e)
         : (e.resRung === 2 || e.resRung === 1 || (e.row.seadexBest === true && !NAMED_UPSCALE.test(String(e.row.title || ''))))
     )
     if (strictResolution) {
       filteredLive = atWanted
+      filteredUnmeasuredProven = unmeasuredProvenEntries.filter(matchesStrictRes)
+      filteredUsenet = usenetEntries.filter(matchesStrictRes)
+      filteredForeign = foreignEntries.filter(matchesStrictRes)
+      filteredPossible = possibleEntries.filter(matchesStrictRes)
+      filteredDead = deadEntries.filter(matchesStrictRes)
       resolutionMeta = { relaxed: false, matched: atWanted.length, wanted }
     } else if (atWanted.length >= MIN_ROWS_AT_RESOLUTION) {
       filteredLive = atWanted
@@ -977,7 +1158,7 @@ export function orderListFile (file, viewer = {}) {
     settings,
     wanted,
     media,
-    episode: Number(file.episode || targetMeta.nextEpisode || 1),
+    episode,
     episodeMinutes,
     untrustedPolicy: policy,
     trustedFirst,
@@ -989,7 +1170,7 @@ export function orderListFile (file, viewer = {}) {
     lastSelected
   }
 
-  for (const e of [...filteredLive, ...unmeasuredProvenEntries, ...deadEntries, ...foreignEntries, ...usenetEntries]) {
+  for (const e of [...filteredLive, ...filteredUnmeasuredProven, ...filteredDead, ...filteredForeign, ...filteredUsenet]) {
     e.score = modalScoreOf(e, ctx)
   }
 
@@ -1001,10 +1182,10 @@ export function orderListFile (file, viewer = {}) {
   const led = crownAndLead(ladder)
 
   // Sort secondary buckets consistently.
-  unmeasuredProvenEntries.sort((a, b) => compareListEntries(a, b, ctx))
-  deadEntries.sort((a, b) => compareListEntries(a, b, ctx))
-  foreignEntries.sort((a, b) => compareListEntries(a, b, ctx))
-  possibleEntries.sort((a, b) => (b.row.stale ? 1 : 0) - (a.row.stale ? 1 : 0) || a.index - b.index)
+  filteredUnmeasuredProven.sort((a, b) => compareListEntries(a, b, ctx))
+  filteredDead.sort((a, b) => compareListEntries(a, b, ctx))
+  filteredForeign.sort((a, b) => compareListEntries(a, b, ctx))
+  filteredPossible.sort((a, b) => (b.row.stale ? 1 : 0) - (a.row.stale ? 1 : 0) || a.index - b.index)
 
   // Build per-row diffs.
   /** @type {Record<number, Record<string, any>>} */
@@ -1012,17 +1193,23 @@ export function orderListFile (file, viewer = {}) {
   for (const item of led) {
     rowDiffs[item.entry.index] = rowPatchFor(item.entry, { ladderSection: item.ladderSection, isBest: item.isBest, usenetOn, ctx })
   }
-  for (const e of [...unmeasuredProvenEntries, ...usenetEntries, ...foreignEntries, ...possibleEntries, ...deadEntries, ...unconfirmedEntries]) {
+  for (const e of [...filteredUnmeasuredProven, ...filteredUsenet, ...filteredForeign, ...filteredPossible, ...filteredDead, ...unconfirmedEntries]) {
     if (!(e.index in rowDiffs)) {
       rowDiffs[e.index] = rowPatchFor(e, { ladderSection: null, isBest: false, usenetOn, ctx })
     }
   }
 
-  // Recommended section holds led rows followed by unmeasuredProven (rankedModalView splits trailing unmeasuredProven).
-  const recommendedIdx = [...led.map((x) => x.entry.index), ...unmeasuredProvenEntries.map((e) => e.index)]
+  // The ones not shown at this resolution are still in the raw list, and say why as well.
+  for (const e of liveEntries) if (isHeld(e) && !(e.index in rowDiffs)) rowDiffs[e.index] = rowPatchFor(e, { usenetOn, ctx })
 
-  // Autoplay: first non-unproven led row matching viewer's audio/provider preference, else first non-unproven led row.
-  const autoplayPool = led.filter((x) => !x.entry.row.possibleMatch && !x.entry.row.rawDisc && x.entry.alive)
+  // Recommended section holds led rows followed by unmeasuredProven (rankedModalView splits trailing unmeasuredProven).
+  const recommendedIdx = [...led.map((x) => x.entry.index), ...filteredUnmeasuredProven.map((e) => e.index)]
+
+  // Autoplay: first led row that may be taken by itself (`refusedByItself`) matching viewer's audio/provider preference, else the first
+  // one; at the wanted resolution while there is one, or the release the viewer picked for this episode before.
+  const playable = led.filter((x) => x.entry.alive && !x.entry.refused)
+  const playRung = Math.min(1, Math.max(-1, ...playable.map((x) => x.entry.resRung)))
+  const autoplayPool = playable.filter((x) => x.entry.resRung >= playRung || (lastSelected && x.entry.hash === lastSelected))
   const providers = Array.isArray(settings.torrentProvider) ? settings.torrentProvider.map((p) => String(p).toLowerCase()) : []
   const preferDubs = settings.preferDubs === true || audioLang === 'eng'
   let autoplayItem = null
@@ -1071,15 +1258,25 @@ export function orderListFile (file, viewer = {}) {
     }
   }
 
+  const strictRawIdx = (strictResolution && strictWant)
+    ? releases.reduce((acc, r, i) => {
+        if (r?.wideSection === 'private' || r?.onlyAsPick === true || hiddenAdult.has(i)) return acc
+        const parsed = r?.judged?.parseObject || r?.parseObject || null
+        if (detectResolution(String(r?.title || r?.name || ''), parsed) === strictWant) acc.push(i)
+        return acc
+      }, [])
+    : null
+
   return {
     sections: {
       recommended: recommendedIdx,
-      usenet: usenetEntries.map((e) => e.index),
-      foreign: foreignEntries.map((e) => e.index),
-      possible: possibleEntries.map((e) => e.index),
-      unseeded: deadEntries.map((e) => e.index),
+      usenet: filteredUsenet.map((e) => e.index),
+      foreign: filteredForeign.map((e) => e.index),
+      possible: filteredPossible.map((e) => e.index),
+      unseeded: filteredDead.map((e) => e.index),
       unconfirmed: unconfirmedEntries.map((e) => e.index)
     },
+    ...(strictRawIdx ? { raw: strictRawIdx } : {}),
     rows: rowDiffs,
     pick: pickIndex,
     pickObj,
@@ -1134,7 +1331,7 @@ export function chooseListFileDownload (file, viewer = {}) {
   if (!file || typeof file !== 'object') return null
   const settings = viewer.settings || {}
   const targetMeta = file.downloadTarget || file.target || {}
-  const episode = Number(file.episode || targetMeta.nextEpisode || 1)
+  const episode = Number(file.episode ?? targetMeta.nextEpisode ?? 1)
   const adult = settings.adult || 'none'
 
   // 1. Adult show gate.
@@ -1179,7 +1376,9 @@ export function chooseListFileDownload (file, viewer = {}) {
   }
 
   const excluded = new Set((viewer.excludeHashes || []).map((h) => String(h).toLowerCase()))
-  const excludedNzb = new Set((viewer.excludeNzbPosts || []).map((p) => String(p || '').toLowerCase()).filter(Boolean))
+  // A record names a post `nzb:<site>:<id>` (nzbJobRetry.js `postOf`); a row here says its site and id.
+  const postName = (p) => String(p || '').toLowerCase().replace(/^nzb:/, '')
+  const excludedNzb = new Set((viewer.excludeNzbPosts || []).map(postName).filter(Boolean))
   const blacklist = new Set((Array.isArray(settings.blacklist) ? settings.blacklist : []).map((g) => foldGroup(g)).filter(Boolean))
   const trustedGroups = Array.isArray(settings.trustedGroups) ? settings.trustedGroups : []
   const policy = untrustedPolicyFor(settings, !!viewer.userInitiated)
@@ -1236,15 +1435,21 @@ export function chooseListFileDownload (file, viewer = {}) {
   // Check available Usenet posts (answer.usenetAnswer, outside.usenet, or releases nzb rows), ranked rather than raw-first.
   const usenetPosts = []
   const seenNzb = new Set()
+  const postKeyOf = (p) => (p?.nzb?.indexer && p.nzb.id ? `${p.nzb.indexer}:${p.nzb.id}` : String(p?.key || p?.guid || ''))
+  const listedPosts = new Map(releases.filter((r) => r?.kind === 'nzb').map((r) => [postKeyOf(r), r]))
   const addPost = (p) => {
     if (!p || typeof p !== 'object') return
-    const nzb = p.nzb && typeof p.nzb === 'object' ? p.nzb : null
-    const idKey = nzb?.indexer && nzb?.id ? `${nzb.indexer}:${nzb.id}` : String(p.key || p.guid || '')
+    const idKey = postKeyOf(p)
     if (!idKey || seenNzb.has(idKey)) return
     seenNzb.add(idKey)
-    if (excludedNzb.has(idKey.toLowerCase())) return
+    if (excludedNzb.has(postName(idKey))) return
     const ph = hashOf(p)
-    if (ph && file.existence?.[ph] === 'deleted') return
+    // The same rule as a torrent's, by what the post says of itself and what the list says of it. (Its hash is its source torrent's:
+    // that one being tried already says nothing of the post.)
+    const listed = listedPosts.get(idKey) || null
+    const isProven = [p, listed].some((one) => [one?.nzbSelectedFiles, one?.files].some((f) => Array.isArray(f) && f.length > 0))
+    const refused = [p, listed].some((one) => refusedByItself(one, { existence: file.existence, target: targetMeta, isProven, allowRemake: settings.allowRemake }) || isForeignRow(one))
+    if (refused || (ph && file.existence?.[ph] === 'deleted')) return
     if (isBlockedAdult(p)) return
     const group = groupOf(p)
     const gFold = foldGroupFamily(group)
@@ -1309,13 +1514,11 @@ export function chooseListFileDownload (file, viewer = {}) {
     if (!h) continue
     if (excluded.has(h)) continue
     if (privateHashes.has(h)) continue
-    if (file.existence?.[h] === 'deleted') continue
 
     const rel = releaseByHash.get(h) || null
-    if (rel?.stale === true) continue
-    if (rel?.rawDisc === true || isRawDisc(raw.title || rel?.title)) continue
-    if (rel?.possibleReason || rel?.judged?.possibleMatch) continue
-    if (rel?.language?.foreign === true || rel?.judged?.fallbackLanguage === true) continue
+    // (Only a release whose files were read and hold the episode gets past the proof below, so the season in its name only orders it.)
+    if ([raw, rel].some((one) => refusedByItself(one, { existence: file.existence, target: targetMeta, isProven: true, allowRemake: settings.allowRemake }))) continue
+    if (isForeignRow(rel)) continue
 
     const merged = rel
       ? {
@@ -1327,8 +1530,6 @@ export function chooseListFileDownload (file, viewer = {}) {
           seadexBest: !!(rel.seadexBest || raw.seadexBest)
         }
       : { ...raw, hash: h }
-    if (merged.remake && settings.allowRemake === false) continue
-
     const group = groupOf(merged)
     const groupFolded = foldGroupFamily(group)
     const groupExact = foldGroup(group)
@@ -1487,29 +1688,33 @@ export function chooseListFileDownload (file, viewer = {}) {
       return compareListEntries(a, b, cmpCtx)
     })
   }
-  if (usenetPosts.length > 1) sortRanked(usenetPosts, true)
+  // A group's newest version stands for the older ones, as in the window's list.
+  const posts = filterSupersededRevisions(usenetPosts).visible
+  const torrents = filterSupersededRevisions(candidates).visible
+  sortRanked(posts, true)
+  sortRanked(torrents, torrents.some((c) => c.seeders == null || c.seeders >= 4))
+  const win = torrents[0] || null
+  // A dub-only post never takes the place of a subtitled release for a viewer who wants the original sound.
+  const wantsDub = settings.preferDubs === true || String(settings.audioLanguage || '').toLowerCase() === 'eng'
+  const isDubOnlyEntry = (e) => isDubOnly(e.row.title || e.row.name)
+  const subbedPost = posts.find((p) => wantsDub || !isDubOnlyEntry(p)) || null
+  const post = subbedPost || (!win || isDubOnlyEntry(win) ? posts[0] : null) || null
 
   // Prefer Usenet when viewer explicitly chose preferDelivery === 'usenet' and Usenet is enabled.
-  if (usenetOn && preferDelivery === 'usenet' && usenetPosts.length) {
-    const p = usenetPosts[0]
+  if (usenetOn && preferDelivery === 'usenet' && post) {
     return {
       pick: null,
-      pickRow: p.row,
-      pickFiles: p.files,
+      pickRow: post.row,
+      pickFiles: post.files,
       rows: rawDownloadRows,
       usenetHeld: false
     }
   }
 
-  if (candidates.length) {
-    const hasHealthy = candidates.some((c) => c.seeders == null || c.seeders >= 4)
-    sortRanked(candidates, hasHealthy)
-
-    const win = candidates[0]
+  if (win) {
     // Under 'auto' delivery with Usenet enabled: if the best torrent has a weak swarm (<=2 seeders) and a Usenet post exists, take Usenet.
-    if (usenetOn && preferDelivery === 'auto' && win.seeders != null && win.seeders <= 2 && usenetPosts.length) {
-      const p = usenetPosts[0]
-      return { pick: null, pickRow: p.row, pickFiles: p.files, rows: rawDownloadRows, usenetHeld: false }
+    if (usenetOn && preferDelivery === 'auto' && win.seeders != null && win.seeders <= 2 && post) {
+      return { pick: null, pickRow: post.row, pickFiles: post.files, rows: rawDownloadRows, usenetHeld: false }
     }
     return {
       pick: win.index,
@@ -1521,11 +1726,8 @@ export function chooseListFileDownload (file, viewer = {}) {
   }
 
   // No torrent candidate delivered: check Usenet fallback.
-  if (usenetPosts.length) {
-    if (usenetOn) {
-      const p = usenetPosts[0]
-      return { pick: null, pickRow: p.row, pickFiles: p.files, rows: rawDownloadRows, usenetHeld: false }
-    }
+  if (post) {
+    if (usenetOn) return { pick: null, pickRow: post.row, pickFiles: post.files, rows: rawDownloadRows, usenetHeld: false }
     // Usenet off but a Usenet post exists: signal usenetHeld so AutoGrab records 'usenet_not_ready'.
     return {
       pick: null,

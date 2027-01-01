@@ -15,6 +15,20 @@ export function decodeSubtitleBytes (input) {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return read('utf-16le', 2)
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return read('utf-16be', 2)
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return read('utf-8')
+  // BOM-less UTF-16LE / UTF-16BE: ASCII timestamps and tags place 0x00 on every other byte.
+  if (bytes.length >= 8) {
+    const sampleLen = Math.min(bytes.length, 4096)
+    let evenZero = 0
+    let oddZero = 0
+    let pairs = 0
+    for (let i = 0; i + 1 < sampleLen; i += 2) {
+      pairs++
+      if (bytes[i] === 0) evenZero++
+      if (bytes[i + 1] === 0) oddZero++
+    }
+    if (pairs >= 4 && oddZero >= pairs * 0.3 && evenZero <= pairs * 0.05) return read('utf-16le')
+    if (pairs >= 4 && evenZero >= pairs * 0.3 && oddZero <= pairs * 0.05) return read('utf-16be')
+  }
 
   // UTF-8, also with a few damaged bytes (a file cut in the middle of a letter): only those are lost then.
   const utf8 = read('utf-8')
@@ -161,23 +175,34 @@ export function decodeSubtitleBytes (input) {
       try {
         const text = new TextDecoder(label, { fatal: true }).decode(bytes)
         let cjk = 0
+        let cjkAdjacent = 0
+        let cjkBesideLatin = 0
         let junk = 0
         let hits = 0
         let inspected = 0
+        const isCjkCode = (c) => (c >= 0x4e00 && c <= 0x9fff) || (c >= 0x3000 && c <= 0x303f) || (c >= 0xff01 && c <= 0xff5e)
+        const isAsciiAlpha = (c) => (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a)
         for (let i = 0; i < text.length && inspected < 3000; i++) {
           const code = text.charCodeAt(i)
           if (code < 0x80) continue
           inspected++
-          if ((code >= 0x4e00 && code <= 0x9fff) || (code >= 0x3000 && code <= 0x303f) || (code >= 0xff01 && code <= 0xff5e)) {
+          if (isCjkCode(code)) {
             cjk++
             if (zhCommon.indexOf(text[i]) !== -1) hits++
+            const prevCode = i > 0 ? text.charCodeAt(i - 1) : 0
+            const nextCode = i + 1 < text.length ? text.charCodeAt(i + 1) : 0
+            if (isCjkCode(prevCode) || isCjkCode(nextCode)) cjkAdjacent++
+            if (isAsciiAlpha(prevCode) || isAsciiAlpha(nextCode)) cjkBesideLatin++
           } else if ((code >= 0xe000 && code <= 0xf8ff) || (code >= 0x3100 && code <= 0x312f) || (code >= 0x0400 && code <= 0x04ff) || (code >= 0x0370 && code <= 0x03ff) || (code >= 0x2500 && code <= 0x257f)) {
             junk++
           }
         }
+        // Reject accidental Big5/GBK hits inside Latin words (e.g. German Windows-1252 "üc" -> Big5 "點"):
+        // real CJK subtitles do not consist purely of isolated single CJK characters embedded inside ASCII letters.
+        const looksLatinMojibake = cjkAdjacent === 0 && cjkBesideLatin >= cjk * 0.5
         const enough = (hits >= 2 && hits >= cjk * 0.15) || (cjk <= 5 && hits >= 1 && hits >= cjk * 0.35)
         const minCjk = inspected >= 3000 ? inspected * 0.7 : high * 0.35
-        if (cjk >= 2 && cjk >= minCjk && junk * 10 <= cjk && enough) {
+        if (!looksLatinMojibake && cjk >= 2 && cjk >= minCjk && junk * 10 <= cjk && enough) {
           const score = hits * 4 - junk * 10
           if (score > bestZhScore) {
             bestZhScore = score
@@ -240,8 +265,10 @@ export function decodeSubtitleBytes (input) {
     const sum = (list, from = seenAt) => list.reduce((total, byte) => total + from[byte], 0)
     const range = (from, to) => { let total = 0; for (let byte = from; byte <= to; byte++) total += seenAt[byte]; return total }
     // Hebrew has no capitals, and five letters that only end words; in Russian these are \u043a, \u043d, \u043f, \u0443 and \u0445, which stand anywhere.
+    // Short Hebrew lines without any of the 5 final letters still sit strictly in 0xE0-0xFA (no Russian capitals or 0xFB-0xFF)
+    // and contain frequent Hebrew tav (0xFA, which is the rare Russian hard sign \u044a that never starts/ends words) alongside \u05d0/\u05d4/\u05d5/\u05d9/\u05dc.
     const last = [0xea, 0xed, 0xef, 0xf3, 0xf5]
-    if (all >= 8 && range(0xe0, 0xfa) === all && sum(last) > 0 && sum(last, inside) === 0 && sum([0xe5, 0xe9]) >= all * 0.08) return 'windows-1255'
+    if (all >= 8 && range(0xe0, 0xfa) === all && sum(last, inside) === 0 && sum([0xe5, 0xe9]) >= all * 0.08 && (sum(last) > 0 || (seenAt[0xfa] > 0 && sum([0xe0, 0xe4, 0xe5, 0xe9, 0xec, 0xfa]) >= all * 0.45 && (seenAt[0xe9] >= all * 0.08 || !inside[0xfa] || seenAt[0xfa] >= 2)))) return 'windows-1255'
     // Arabic: "al-" before every other word, alef the most common letter, and zero bytes in Russian-heavy non-Arabic slots.
     const nonArabic1256 = sum([0xe0, 0xe2, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xee, 0xef, 0xf0, 0xf1, 0xf2, 0xf4, 0xf7, 0xf9, 0xfb, 0xfc, 0xff])
     const nonArabicIso = sum([0xdb, 0xdc, 0xdd, 0xde, 0xdf, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff])
@@ -333,6 +360,7 @@ export function decodeSubtitleBytes (input) {
   let letters = 0
   let slovak1250 = 0
   let slovakIso = 0
+  let slovakIsoAfter = 0
   let caronIsoWord = 0
   let cCaronVowel = 0
   let romanianLetter = 0
@@ -346,18 +374,31 @@ export function decodeSubtitleBytes (input) {
     const next = bytes[i + 1] || 0
     if (byte === 0x8d || byte === 0x9d || ((byte === 0xbc || byte === 0xbe) && !isDigit(prev) && (isLatin(prev) || isLatin(next)))) slovak1250++
     if (byte === 0xb5 && isLatin(prev) && !isDigit(prev) && (!isLatin(next) || (next | 0x20) !== 0x6d)) slovakIso++ // ľ in ISO-8859-2, not µm
+    if (byte === 0xbb && !isDigit(prev)) {
+      if (isLatin(next)) slovakIso++ // ť before letter (ťa), never closing French »
+      else if (isLatin(prev)) slovakIsoAfter++ // ť at word end (uveriť); only counts when no opening « (0xAB) exists
+    }
+    if (byte === 0xa5 && !isLatin(prev) && has([0x61, 0x65, 0x69, 0x6f, 0x75, 0x79, 0xe1, 0xe9, 0xed, 0xf3, 0xfa], next | 0x20)) slovakIso++ // Ľ before vowel in ISO-8859-2
     if ((byte === 0xb9 || byte === 0xbe || byte === 0xa9 || byte === 0xae) && !isDigit(prev) && (isLatin(prev) || isLatin(next))) caronIsoWord++
     if ((byte === 0xc8 || byte === 0xe8) && has([0x61, 0x65, 0x69, 0x6f, 0x75, 0x79], next | 0x20)) cCaronVowel++ // č/Č before vowel (never French/Italian è)
     if ((byte === 0xba || byte === 0xaa) && !isDigit(prev) && (isLatin(prev) || isLatin(next))) romanianLetter++ // ş/Ş beside Latin, not 1º/2ª
   }
+  if (counts[0xab] === 0) slovakIso += slovakIsoAfter
   // Each with its capital, which is 0x20 before it (0x10 for the ones below 0xC0).
   const count = (...small) => small.reduce((sum, byte) => sum + counts[byte] + counts[byte - (byte < 0xc0 ? 0x10 : 0x20)], 0)
   const few = letters * 0.02
+  // Baltic (Lithuanian & Latvian in Windows-1257): š=0xF0 / ž=0xFE paired with Baltic-only macrons/dots/cedillas
+  // (ė=0xEB, ū=0xFB, ų=0xF8, ā=0xE2, ī=0xEE, ļ=0xEF, ņ=0xF2, ģ=0xEC), or Lithuanian č+ū ("Ačiū"), without Turkish/Western letters.
+  const balticSibilant = count(0xf0, 0xfe) // š ž
+  const balticDistinct = count(0xeb, 0xfb, 0xf8, 0xe2, 0xee, 0xef, 0xf2, 0xec) // ė ū ų ā ī ļ ņ ģ
+  const balticAll = balticSibilant + balticDistinct + count(0xe7, 0xe8, 0xe0, 0xe1, 0xe6, 0xed) // + ē č ą į ę ķ
+  const nonBaltic = count(0xe9, 0xfa, 0xfd, 0xf3, 0xe4, 0xf6, 0xfc) + counts[0xdf]
+  if (((letters >= 2 && balticSibilant > 0 && balticDistinct > 0) || (cCaronVowel > 0 && count(0xfb) > 0)) && balticAll >= letters * 0.85 && nonBaltic <= few && romanianLetter === 0 && count(0x9a, 0x9e, 0xb9, 0xbe, 0xe3, 0xba) === 0) return read('windows-1257')
   // Turkish: \u0131 above all, with \u015f and \u011f. Icelandic has the same bytes for other letters, beside \u00e1, \u00ed, \u00f3, \u00fa and \u00e6 (never \u00fc or \u00e7).
   if (((letters >= 4 && count(0xfd) >= letters * 0.15 && count(0xfd, 0xfe, 0xf0) >= letters * 0.25) || (letters >= 2 && count(0xfd, 0xfe, 0xf0) > 0 && count(0xfc, 0xe7) > 0)) && count(0xe1, 0xe9, 0xed, 0xf3, 0xfa, 0xe6) <= few) return read('windows-1254')
   // \u0161 \u017e \u0165 stand elsewhere in ISO-8859-2, which has no letters below A0 at all: there \u00b9 and \u00be are no signs beside letters.
   // In Windows-1250, 0xBE is Slovak ľ (alongside Ď=0xCF / ô=0xF4); do not flip Slovak 1250 to ISO-8859-2 when 0xB9/0xAE/0xA9 are absent.
-  const slovakOnly1250 = counts[0xbe] > 0 && (counts[0xcf] > 0 || counts[0xf4] > 0) && count(0xb9) === 0 && counts[0xae] === 0 && slovakIso === 0
+  const slovakOnly1250 = counts[0xbe] > 0 && (counts[0xcf] > 0 || counts[0xf4] > 0) && count(0xb9) === 0 && counts[0xae] === 0 && counts[0xbb] === 0 && counts[0xab] === 0 && slovakIso === 0
   const isIso = !slovakOnly1250 && count(0x9a, 0x9e) + counts[0x9d] + counts[0x8d] === 0 && !counts.some((n, byte) => n && byte < 0xa0) && (count(0xb9, 0xbe) > 0 || slovakIso > 0)
   const caron = isIso ? count(0xb9, 0xbe) : count(0x9a, 0x9e) // \u0161 \u017e
   const acute = count(0xe1, 0xe9, 0xed, 0xfd, 0xfa)

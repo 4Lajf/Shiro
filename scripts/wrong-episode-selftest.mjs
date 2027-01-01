@@ -13,18 +13,22 @@ import { register } from 'node:module'
 const watchdog = setTimeout(() => { console.error('wrong-episode-selftest: the test hung'); process.exit(3) }, 60_000)
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const stubs = {
+  'svelte-sonner': stub('export const toast = globalThis.__toast'),
+  '/common/modules/navigation.js': stub('export const modal = { FILE_EDITOR: "editor", open: (_, search) => { globalThis.__search = search.value }, close: () => {} }'),
+  '/common/modals/episode/EpisodePickerModal.svelte': stub('export const openEpisodePicker = (o) => { globalThis.__picker = o }'),
   '/common/modules/cache.js': stub('const kept = globalThis.__kept; export const caches = { HISTORY: "history", GENERAL: "general" }; export const cache = { getEntry: (_, key) => kept[key], setEntry: (_, key, value) => { kept[key] = value }, getMedia: () => ({ status: "FINISHED" }) }; export const mediaCache = { value: {} }'),
   '/common/modules/torrent.js': stub('const l = globalThis.__lists; export const loadedTorrent = l.loaded, completedTorrents = l.completed, seedingTorrents = l.seeding, stagingTorrents = l.staging; export const stagedTargetMemory = { recall: () => null }'),
   '/common/modules/bridge.js': stub('export const COMMON = { listVideoFiles: async () => ({ files: globalThis.__disk, errors: [] }), defaultDownloadFolder: async () => null }'),
   '/common/modules/settings.js': stub('export const settings = { value: { torrentPathNew: "D:/Anime", libraryFolders: [] } }'),
   '/common/modules/support.js': stub('export const SUPPORTS = { isAndroid: false }'),
   '/common/modules/networking.js': stub('export const status = { value: "online" }'),
-  '/common/modules/providers/anilist/anilist.js': stub('export const anilistClient = { rateLimitPromise: null }'),
+  '/common/modules/providers/anilist/anilist.js': stub('export const anilistClient = { rateLimitPromise: null, title: () => "Show" }'),
   '/common/modules/anime/animeresolver.js': stub('export default { lookupsUnanswered: 0, resolveFileAnime: async (name) => [globalThis.__names[name] || { failed: true }] }')
 }
 register(stub(`
 const stubs = ${JSON.stringify(stubs)}
 export async function resolve (specifier, context, next) {
+  if (stubs[specifier]) return { shortCircuit: true, url: stubs[specifier] }
   if (specifier.startsWith('@/') && stubs['/common/' + specifier.slice(2)]) return { shortCircuit: true, url: stubs['/common/' + specifier.slice(2)] }
   const resolved = await next(specifier, context)
   for (const [suffix, url] of Object.entries(stubs)) if (resolved.url.endsWith(suffix)) return { shortCircuit: true, url }
@@ -37,6 +41,7 @@ const FIVE = 'b'.repeat(40) // the download of episode 5
 const name = (n) => `[Grp] Some Show - ${String(n).padStart(2, '0')} [1080p].mkv`
 const onDisk = (n) => `D:\\Anime\\${name(n)}`
 globalThis.__kept = {}
+globalThis.__toast = { message: () => {} }
 globalThis.__lists = { loaded: { value: {} }, completed: { value: [{ infoHash: SIX, name: name(6) }, { infoHash: FIVE, name: name(5) }] }, seeding: { value: [] }, staging: { value: [] } }
 globalThis.__names = { [name(6)]: { media: { id: SHOW }, episode: 6 }, [name(5)]: { media: { id: SHOW }, episode: 5 } }
 globalThis.__disk = [{ path: onDisk(6), mtime: 1000, size: 500 }, { path: onDisk(5), mtime: 1000, size: 500 }]
@@ -147,6 +152,44 @@ try {
     assert.equal(joined.files[0].episode, 3, 'what was given is not changed')
     assert.equal(core.withoutMarked(two, 'zzz', joined), joined, 'a download with no mark is given back as it is')
     assert.deepEqual(core.dropMarkedEntries(one, [{ path: 'p', mediaId: 7, episode: 3 }, { path: 'p', mediaId: 7, episode: 4 }, { path: 'q', mediaId: 7, episode: 3 }]), [{ path: 'p', mediaId: 7, episode: 4 }, { path: 'q', mediaId: 7, episode: 3 }])
+  })
+
+  await ok('a file of several episodes marked for one it is not filed under stays off the list at a later scan', async () => {
+    replaceSeasonalFileMappings(SIX, [{ fileHash: 'six-file', filePath: name(6), targetMediaId: SHOW, targetEpisode: 6, span: { first: 6, last: 10 } }])
+    await scanLibraryFolders({ force: true })
+    assert.equal(libraryHasEpisode(SHOW, 7), true)
+    markWrong({ mediaId: SHOW, episode: 7, hash: SIX, paths: [onDisk(6)] })
+    removeDiskPaths([onDisk(6)])
+    await scanLibraryFolders({ force: true })
+    assert.equal(onDisk(6) in libraryDiskMap.value, false)
+    unmarkWrong({ mediaId: SHOW, episode: 7, hash: SIX })
+    await scanLibraryFolders({ force: true })
+    assert.equal(libraryHasEpisode(SHOW, 7), true, 'the way back')
+  })
+
+  await ok('"Wrong show…", then Undo: the file is exactly what it was, an earlier answer or a proven file of several episodes', async () => {
+    const { startWrongShow } = await import('../common/modules/library/wrongShowFlow.js')
+    let undo = null
+    globalThis.__toast.success = (_, o) => { undo = o.action.onClick }
+    const path = 'D:\\Usenet\\02.mkv'
+    for (const was of [{ mediaId: 5, episode: 1, mtime: 3, size: 4, byViewer: true }, { mediaId: 5, episode: 6, mtime: 3, size: 4, span: { first: 6, last: 10 }, proven: true }]) {
+      const answer = () => {
+        assert.equal(startWrongShow({ card: { media: { id: 5 }, files: [{ path, ...was }] }, episode: was.episode }), true)
+        globalThis.__search.fileEdit({ id: 9 })
+        globalThis.__picker.onChoose({ mediaId: 9, episode: 2 })
+        assert.equal(libraryDiskMap.value[path].mediaId, 9)
+      }
+      libraryDiskMap.value = { ...libraryDiskMap.value, [path]: was }
+      answer()
+      undo()
+      assert.deepEqual(libraryDiskMap.value[path], was)
+      assert.deepEqual(globalThis.__kept.libraryDiskMap[path], was, 'and it is kept so')
+      answer()
+      const first = undo
+      libraryDiskMap.value = { ...libraryDiskMap.value, [path]: { mediaId: 11, episode: 1, mtime: 3, size: 4, byViewer: true } }
+      first()
+      assert.equal(libraryDiskMap.value[path].mediaId, 11, 'a later answer is not undone by an earlier line')
+    }
   })
 
   await ok('the words', async () => {

@@ -15,11 +15,17 @@ import AnimeResolver from '@/modules/anime/animeresolver.js'
 import { aniListEpisodeRows, episodeTitle } from '@/modules/anime/episodeTitle.js'
 import { loadTvmazeEpisodeTitles } from '@/modules/anime/tvmazeTitles.js'
 import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
+import { searchByImage, imageSearchFailed } from '@/modules/anime/imageSearch.js'
+import { showToOpen } from '@/modules/anime/openShow.js'
+import { fetchWithin } from '@/modules/timeLimit.js'
 import { settings } from '@/modules/settings.js'
 import { cache, caches, mediaCache } from '@/modules/cache.js'
 import { COMMON, ELECTRON } from '@/modules/bridge.js'
 import { status } from '@/modules/networking.js'
 import Helper from '@/modules/providers/helper.js'
+import { mergeSavedEntry } from '@/modules/providers/listSyncRules.js'
+import { episodeToGoOnWith, fileEpisode, noteEpisodeZero } from '@/modules/anime/nextEpisode.js'
+import { latestAiredEpisode } from '@/modules/seasonal/grab/airing.js'
 import Bottleneck from 'bottleneck'
 import { Drama, BookHeart, MountainSnow, Laugh, Adult, Droplets, FlaskConical, Ghost, Skull, HeartPulse, Volleyball, Car, Brain, Footprints, Guitar, Bot, Sparkles, WandSparkles, Activity } from 'lucide-svelte'
 import Debug from 'debug'
@@ -27,9 +33,15 @@ const debug = Debug('ui:anime')
 
 const imageRx = /\.(jpeg|jpg|gif|png|webp)/i
 
-COMMON.onRequestPlay((opts) => {
+COMMON.onRequestPlay(async (opts) => {
   ELECTRON.showAndFocus()
-  handlePlay(opts.id, opts.episode, opts.torrentOnly)
+  if (opts.saved) {
+    // The button of a "ready to watch" note whose file is on this computer.
+    const { playSavedEpisode } = await import('@/modules/seasonal/grab/savedEpisode.js')
+    if (await playSavedEpisode({ mediaId: Number(opts.id), episode: opts.episode }).catch(() => false)) return
+  }
+  const media = await showToOpen(opts.id)
+  if (media) handlePlay(media.id, opts.episode, opts.torrentOnly, { choose: opts.choose })
 })
 
 clipboard.addEventListener('files', ({ detail }) => {
@@ -39,7 +51,7 @@ clipboard.addEventListener('files', ({ detail }) => {
         description: 'You can also paste an URL to an image.',
         loading: 'Looking up anime for image...',
         success: 'Found anime for image!',
-        error: 'Couldn\'t find anime for specified image! Try to remove black bars, or use a more detailed image.'
+        error: imageSearchFailed
       })
     }
   }
@@ -58,7 +70,7 @@ clipboard.addEventListener('text', ({ detail }) => {
         description: 'You can also paste an URL to an image.',
         loading: 'Looking up anime for image...',
         success: 'Found anime for image!',
-        error: 'Couldn\'t find anime for specified image! Try to remove black bars, or use a more detailed image.'
+        error: imageSearchFailed
       })
     }
   }
@@ -71,20 +83,21 @@ export function play (media, episode, force = false) {
   playMedia(media)
 }
 
-export function handlePlay (id, episode, torrentOnly) {
-  const cachedMedia = mediaCache.value[id]
-  if (!cachedMedia) return handleAnime({ id })
-  const cachedEpisode = isValidNumber(episode) ? episode : cachedMedia?.mediaListEntry?.progress
-  const desiredEpisode = (isValidNumber(episode) ? episode : cachedEpisode && cachedEpisode !== 0 ? cachedEpisode + 1 : cachedEpisode)
-  if (torrentOnly) {
-    if (desiredEpisode) return playAnime(cachedMedia, desiredEpisode)
-    if (cachedMedia?.status === 'NOT_YET_RELEASED') return
-    playMedia(cachedMedia)
-  } else play(cachedMedia, desiredEpisode)
+/** `choose`: the viewer came to pick a download, so none starts by itself. */
+export async function handlePlay (id, episode, torrentOnly, { choose = false } = {}) {
+  const cachedMedia = mediaCache.value[id] || await showToOpen(id)
+  if (!cachedMedia) return
+  if (!isValidNumber(episode)) {
+    if (cachedMedia.status === 'NOT_YET_RELEASED') return
+    // Only named, by a link: the list is not changed for it (`playMedia` starts a rewatch of a completed show).
+    return playAnime(cachedMedia, await nextEpisodeOf(cachedMedia), !!torrentOnly, { choose })
+  }
+  if (torrentOnly) return playAnime(cachedMedia, episode, true, { choose })
+  play(cachedMedia, episode)
 }
 
 export async function handleAnime (detail) {
-  const foundMedia = await cache.requestMedia(detail.id, detail.isMal)
+  const foundMedia = await showToOpen(detail.id, detail.isMal)
   if (foundMedia) {
     ELECTRON.showAndFocus()
     modal.open(modal.ANIME_DETAILS, foundMedia)
@@ -92,57 +105,46 @@ export async function handleAnime (detail) {
 }
 
 export async function traceAnime (image) { // WAIT lookup logic
-  let options
-  let url = `https://api.trace.moe/search?cutBorders&url=${encodeURIComponent(image)}`
-  if (image instanceof Blob) {
-    options = {
-      method: 'POST',
-      body: image,
-      headers: { 'Content-type': image.type }
-    }
-    url = 'https://api.trace.moe/search'
-  }
-  const res = await fetch(url, options)
-  const { result } = await res.json()
-
-  if (result?.length) {
-    const ids = result.map(({ anilist }) => anilist).filter(Boolean)
-    search.value = {
-      clearNow: true,
-      clearNext: true,
-      load: (page = 1, perPage = 50, variables = {}) => {
-        const res = anilistClient.searchIDS({ page, perPage, id: ids, ...SectionsManager.sanitiseObject(variables) }).then(async res => {
-          for (const index in res.data?.Page?.media) {
-            const media = res.data.Page.media[index]
-            const counterpart = result.find(({ anilist }) => anilist === media.id)
-            const metadata = (await getEpisodeMetadataForMedia(media))?.[counterpart.episode] || {}
-            res.data.Page.media[index] = {
-              media,
-              episode: counterpart.episode,
-              similarity: counterpart.similarity,
-              episodeData: {
-                ...metadata,
-                ...(counterpart.image && { image: counterpart.image }),
-                ...(counterpart.video && { video: counterpart.video })
-              }
+  const result = await searchByImage(image)
+  const ids = result.map(({ anilist }) => anilist).filter(Boolean)
+  search.value = {
+    clearNow: true,
+    clearNext: true,
+    byPicture: true,
+    load: (page = 1, perPage = 50, variables = {}) => {
+      const { load, clearNow, clearNext, byPicture, ...asked } = variables
+      // A title typed now is looked for among all shows, not only the ones the picture may be from.
+      if (asked.search?.trim()) return SectionsManager.createFallbackLoad()(page, perPage, asked)
+      const res = anilistClient.searchIDS({ page, perPage, id: ids, ...SectionsManager.sanitiseObject(asked) }).then(async res => {
+        if (res.data?.Page?.media) res.data.Page.media = await SectionsManager.filteredHere(res.data.Page.media, asked)
+        for (const index in res.data?.Page?.media) {
+          const media = res.data.Page.media[index]
+          const counterpart = result.find(({ anilist }) => anilist === media.id)
+          const metadata = (await getEpisodeMetadataForMedia(media))?.[counterpart.episode] || {}
+          res.data.Page.media[index] = {
+            media,
+            episode: counterpart.episode,
+            similarity: counterpart.similarity,
+            episodeData: {
+              ...metadata,
+              ...(counterpart.image && { image: counterpart.image }),
+              ...(counterpart.video && { video: counterpart.video })
             }
           }
-          res.data?.Page?.media?.sort((a, b) => b.similarity - a.similarity)
-          return res
-        })
-        return SectionsManager.wrapResponse(res, result.length, 'episode')
-      }
+        }
+        if (!asked.sort) res.data?.Page?.media?.sort((a, b) => b.similarity - a.similarity)
+        return res
+      })
+      return SectionsManager.wrapResponse(res, result.length, 'episode')
     }
-    key.value = {}
-    page.navigateTo(page.SEARCH)
-  } else {
-    throw new Error('Search Failed \n Couldn\'t find anime for specified image! Try to remove black bars, or use a more detailed image.')
   }
+  key.value = {}
+  page.navigateTo(page.SEARCH)
 }
 
 export function getMediaMaxEp (media, playable) {
   if (!media) return 0
-  else if (playable) return (media.nextAiringEpisode?.episode - 1) || Math.max(lastAired(media.airingSchedule?.nodes)?.episode || 0, media.status === 'FINISHED' ? (media.episodes || 0) : 0) || (media.status === 'NOT_YET_RELEASED' ? 0 : media.episodes) || (media.status === 'RELEASING' ? (media.mediaListEntry?.progress ?? 1) : 0)
+  else if (playable) return latestAiredEpisode(media) || (media.status === 'NOT_YET_RELEASED' ? 0 : media.episodes) || (media.status === 'RELEASING' ? (media.mediaListEntry?.progress ?? 1) : 0)
   else return Math.max(media.airingSchedule?.nodes?.[media.airingSchedule?.nodes?.length - 1]?.episode || 0, media.airingSchedule?.nodes?.length || 0, (!media.streamingEpisodes || (media.status === 'FINISHED' && media.episodes) ? 0 : media.streamingEpisodes?.filter((ep) => { const match = (/Episode (\d+(\.\d+)?) - /).exec(ep.title); return match ? Number.isInteger(parseFloat(match[1])) : false}).length), media.episodes || 0, media.nextAiringEpisode?.episode || 0) || (media.status === 'RELEASING' ? (media.mediaListEntry?.progress ?? 1) : 0)
 }
 
@@ -198,7 +200,13 @@ export async function anitomyscript (...args) {
  * @param existingMappings
  * @returns {Promise<[unknown]|[{title: (string|string|*), thumbnail, length, summary, airingAt: *}]|null>}
  */
-export async function hasZeroEpisode(media, existingMappings) { // really wish they could make fetching zero episodes less painful.
+export async function hasZeroEpisode(media, existingMappings) {
+  const found = await findZeroEpisode(media, existingMappings)
+  if (found) noteEpisodeZero(media.id, true)
+  return found
+}
+
+async function findZeroEpisode(media, existingMappings) { // really wish they could make fetching zero episodes less painful.
   if (!media) return null
   const mappings = existingMappings || (await getAniMappings(media)) || {}
   const hasZeroEpisode = media.streamingEpisodes?.filter((ep) => { const match = (/Episode (\d+(\.\d+)?) - /).exec(ep.title); return match ? Number.isInteger(parseFloat(match[1])) && Number(parseFloat(match[1])) === 0 : false})
@@ -792,40 +800,63 @@ settings.subscribe((val) => {
   tagList.splice(0, tagList.length, ...nextTags)
 })
 
-export async function playMedia (media) {
+/** A next episode this long overdue says the show's data is old: how many are out is not known then. */
+const OLD_AIR_TIME_MS = 7 * 24 * 60 * 60_000
+
+/** The episode to go on with: after the last one watched, else (also for a completed show) the first, which is 0 where there is a real episode 0. */
+export async function nextEpisodeOf (media) {
   const zeroEpisode = await hasZeroEpisode(media)
-  let ep = zeroEpisode ? 0 : 1
-  if (media.mediaListEntry) {
-    const { status, progress } = media.mediaListEntry
-    if (progress) {
-      if (status === 'COMPLETED') {
-        await setStatus('REPEATING', { episode: 0 }, media)
-      } else {
-        ep = Math.min(getMediaMaxEp(media, true) || (progress + (zeroEpisode ? 0 : 1)), progress + (zeroEpisode ? 0 : 1))
-      }
+  const { status, progress } = media.mediaListEntry || {}
+  noteEpisodeZero(media.id, zeroEpisode)
+  const next = episodeToGoOnWith(status === 'COMPLETED' ? 0 : progress, !!zeroEpisode)
+  if (!progress || status === 'COMPLETED') return next
+  // Not past the last one out, where that is known: an airing show without a count and a schedule, or with data of weeks ago, says nothing.
+  const isOld = Number(media.nextAiringEpisode?.airingAt) * 1000 < Date.now() - OLD_AIR_TIME_MS
+  const out = !isOld && (latestAiredEpisode(media) || (media.status !== 'NOT_YET_RELEASED' && media.episodes))
+  return out ? Math.min(fileEpisode(out, media.id), next) : next
+}
+
+export async function playMedia (media) {
+  if (media.mediaListEntry?.progress && media.mediaListEntry.status === 'COMPLETED') {
+    // The rewatch can be under way on another device: the account is asked first, and without its answer nothing is started over.
+    const { known, entry } = await Helper.changeBasis(media, 'REPEATING', { ask: true })
+    if (!known) toast.warning('Your rewatch was not started', { description: 'Shiro could not read your list. To count this rewatch, set the show to Rewatching on its page.', duration: 9000 })
+    else if (entry?.status === 'COMPLETED') await setStatus('REPEATING', { episode: 0 }, { ...media, mediaListEntry: entry })
+    else {
+      const mediaListEntry = entry && mergeSavedEntry(media.mediaListEntry, entry)
+      media = { ...media, mediaListEntry }
+      mediaCache.update((medias) => medias?.[media.id] ? { ...medias, [media.id]: { ...medias[media.id], mediaListEntry } } : medias)
     }
   }
-  playAnime(media, ep)
+  playAnime(media, await nextEpisodeOf(media))
   media = null
 }
 
-export async function setStatus (status, other = {}, media) {
-  const fuzzyDate = Helper.getFuzzyDate(media, status)
-  const aniScore = media.mediaListEntry?.scoreRaw != null
-    ? Math.round(Number(media.mediaListEntry.scoreRaw))
-    : (media.mediaListEntry?.score ? Math.round(Number(media.mediaListEntry.score) * 10) : 0)
+/**
+ * @param {string | ((entry: any) => string)} status the new status, or how it follows from the entry (the account's own where it answers)
+ * @param {Record<string, any>} [other] @param {any} media @param {Record<string, any>} [linked] for the linked profiles (`syncLinkedProfiles`)
+ */
+export async function setStatus (status, other = {}, media, linked) {
+  // A rewatch that is completed counts, as when its last episode is played (listSyncRules.js `nextListState`), on from the account's
+  // number: the app's copy can be older. A status that follows from the entry goes by the account's too.
+  const ask = typeof status === 'function' || (status === 'COMPLETED' && media.mediaListEntry?.status === 'REPEATING')
+  const basis = await Helper.changeBasis(media, status, { ask })
+  // Nothing is known of the show: a status made up here could end a rewatch.
+  if (typeof status === 'function' && !basis.known && !basis.entry && !Helper.queuesOffline()) return { data: null, errors: [{ message: 'The list entry could not be read' }] }
+  status = basis.status
+  media = { ...media, mediaListEntry: basis.entry || undefined }
   const variables = {
     id: media.id,
     idMal: media.idMal,
     status,
-    score: Helper.isAniAuth() ? aniScore : (media.mediaListEntry?.score || 0), // AniList score scale is out of 100 (preserve exact scoreRaw), others use a scale of 10
-    repeat: media.mediaListEntry?.repeat || 0,
-    ...fuzzyDate,
+    // The rating is left out: a status changes none, and the list keeps its own. So is a rewatch count that does not change.
+    ...(status === 'COMPLETED' && basis.entry?.status === 'REPEATING' ? { repeat: (Number(basis.entry.repeat) || 0) + 1 } : {}),
+    ...basis.dates,
     ...other
   }
   const res = await Helper.entry(media, variables)
-  if (res && !res.errors?.length && !res.error && (res?.data?.SaveMediaListEntry || res?.data?.mediaListEntry)) {
-    Helper.syncLinkedProfiles?.(media, variables)?.catch?.(() => {})
+  if (res && !res.errors?.length && !res.error && res.refusedBySite !== true && (res?.data?.SaveMediaListEntry || res?.data?.mediaListEntry)) {
+    Helper.syncLinkedProfiles?.(media, variables, linked)?.catch?.(() => {})
   }
   return res
 }
@@ -904,20 +935,9 @@ export function getAiringInfo(airingAt) {
  */
 export function roundAiringDate (date) {
   if (!(date instanceof Date) || Number.isNaN(date.getTime())) return null
-  const rounded = new Date(date.getTime())
-  const minutes = rounded.getMinutes()
-  const seconds = rounded.getSeconds()
-  const ms = rounded.getMilliseconds()
-  // Round to nearest 5 min; :02/:03 → :00/:05, etc.
-  let nearest = Math.round((minutes + seconds / 60 + ms / 60000) / 5) * 5
-  rounded.setSeconds(0, 0)
-  if (nearest === 60) {
-    rounded.setMinutes(0)
-    rounded.setHours(rounded.getHours() + 1)
-  } else {
-    rounded.setMinutes(nearest)
-  }
-  return rounded
+  // Not by the local clock: in the hour that comes twice in autumn, setting its minutes picks the first of the two.
+  const step = 5 * 60_000
+  return new Date(Math.round(date.getTime() / step) * step)
 }
 
 /** Short weekday for next air (e.g. "Fri"), local timezone. */
@@ -994,7 +1014,7 @@ export async function getKitsuMappings(anilistID) {
     try {
       let res = {}
       try {
-        res = await fetch(`https://kitsu.app/api/edge/mappings?filter[externalSite]=anilist/anime&filter[externalId]=${anilistID}&include=item`)
+        res = await fetchWithin(15_000, `https://kitsu.app/api/edge/mappings?filter[externalSite]=anilist/anime&filter[externalId]=${anilistID}&include=item`)
       } catch (e) {
         if (!res || res.status !== 404) throw e
       }

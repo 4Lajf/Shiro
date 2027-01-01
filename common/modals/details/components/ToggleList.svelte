@@ -12,6 +12,9 @@
   export let emptyTitle = ''
   export let emptySubtitle = ''
   export let emptyIcon = null
+  export let emptyBusy = false
+  /** @type {(() => void) | null} */
+  export let onRetry = null
 
   let showMore = false
   function toggleList() {
@@ -58,7 +61,7 @@
     <ToggleTitle title={title} />
   </div>
   <div class='mt-15'>
-    <SectionEmpty icon={emptyIcon} title={emptyTitle} subtitle={emptySubtitle} />
+    <SectionEmpty icon={emptyIcon} title={emptyTitle} subtitle={emptySubtitle} busy={emptyBusy} {onRetry} />
   </div>
 {/if}
 

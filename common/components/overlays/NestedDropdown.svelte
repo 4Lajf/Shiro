@@ -636,7 +636,8 @@
    * @param {DropdownItem} item
    */
   function onKey(event, item) {
-    if ((SUPPORTS.isAndroid && event.key === 'Enter') || event.key === ' ') {
+    // Enter is the row's own `use:click` everywhere but on a phone (click.js): on a TV both took it, and a switch went on and off again.
+    if ((SUPPORTS.isAndroid && !SUPPORTS.isTV && event.key === 'Enter') || event.key === ' ') {
       event.preventDefault()
       pick(item)
     } else if (event.key === 'ArrowRight' && item.children?.length) {
@@ -875,6 +876,8 @@
 
   .nd-list {
     list-style: none;
+    padding-left: 0;
+    padding-right: 0;
     max-height: var(--list-max-height);
     overscroll-behavior: contain;
     touch-action: pan-y;

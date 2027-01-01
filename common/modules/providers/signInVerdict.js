@@ -21,6 +21,15 @@ export const ANILIST_ASK_RETRY_MS = 10 * 60_000
 /** A sign-in AniList still accepts past the stored date is looked at again after this long. */
 export const ANILIST_LOOK_AGAIN_MS = 30 * 24 * 60 * 60_000
 
+/**
+ * Whether requests go without an AniList sign-in's token: AniList refused it and said so again when asked (`refused`), or it carries
+ * an older mark and is a month past its date.
+ * @param {{ reauth?: boolean, refused?: boolean, expires_in?: number } | null | undefined} profile @param {number} [now]
+ */
+export function signInDropped (profile, now = Date.now()) {
+  return !!(profile?.reauth && (profile.refused || !profile.expires_in || Math.floor(now / 1_000) >= profile.expires_in + 30 * 24 * 60 * 60))
+}
+
 /** What `refreshMalToken` returns when MyAnimeList gave no answer about the sign-in: nothing is marked, and it is tried again. */
 export const MAL_REFRESH_LATER = Object.freeze({ later: true })
 
@@ -112,25 +121,27 @@ export function createAskAgain ({ pauseMs, now = Date.now }) {
 /**
  * One more look at a sign-in, shared by everything that asks at once: `ask(token)` answers 'ok' | 'refused' | 'unknown' (or throws,
  * which is 'unknown'). While one ask runs, and for `retryMs` after one that gave no answer, nothing more is asked; after 'ok' or
- * 'refused' the caller has acted (`onOk`, `onRefused`) and the token is not asked about again in this session.
+ * 'refused' the caller has acted (`onOk`, `onRefused`) and the token is not asked about again in this session, unless a request made
+ * with it was refused since (`refusedJustNow`): an 'ok' older than `retryMs` is then asked about again.
  * @param {{ ask: (token: string) => Promise<'ok' | 'refused' | 'unknown'>, onOk: (token: string) => void, onRefused: (token: string) => void,
  *   retryMs?: number, now?: () => number }} o
- * @returns {{ look: (token: string) => Promise<'ok' | 'refused' | 'unknown' | 'waiting' | 'settled'> }}
+ * @returns {{ look: (token: string, o?: { refusedJustNow?: boolean }) => Promise<'ok' | 'refused' | 'unknown' | 'waiting' | 'settled'> }}
  */
 export function createSecondLook ({ ask, onOk, onRefused, retryMs = ANILIST_ASK_RETRY_MS, now = Date.now }) {
   const again = createAskAgain({ pauseMs: retryMs, now })
   /** @type {Map<string, Promise<any>>} */
   const running = new Map()
-  /** @type {Set<string>} */
-  const settled = new Set()
+  /** @type {Map<string, { verdict: 'ok' | 'refused', at: number }>} */
+  const settled = new Map()
   return {
-    look (token) {
+    look (token, { refusedJustNow = false } = {}) {
       if (!token) return Promise.resolve('settled')
-      if (settled.has(token)) return Promise.resolve('settled')
+      const last = settled.get(token)
+      if (last && !(refusedJustNow && last.verdict === 'ok' && now() - last.at >= retryMs)) return Promise.resolve('settled')
       if (running.has(token)) return running.get(token)
       if (again.waiting(token)) return Promise.resolve('waiting')
       const job = Promise.resolve().then(() => ask(token)).catch(() => 'unknown').then((verdict) => {
-        if (verdict === 'ok') { settled.add(token); again.answered(token); onOk(token) } else if (verdict === 'refused') { settled.add(token); again.answered(token); onRefused(token) } else { verdict = 'unknown'; again.noAnswer(token) }
+        if (verdict === 'ok') { settled.set(token, { verdict, at: now() }); again.answered(token); onOk(token) } else if (verdict === 'refused') { settled.set(token, { verdict, at: now() }); again.answered(token); onRefused(token) } else { verdict = 'unknown'; again.noAnswer(token) }
         return verdict
       }).finally(() => { running.delete(token) })
       running.set(token, job)

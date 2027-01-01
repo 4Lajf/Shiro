@@ -22,7 +22,9 @@ const {
   buildFfmpegHlsArgs,
   rewriteHlsPlaylist,
   resolveHlsSegmentPath,
-  normalizeFfprobePayload
+  normalizeFfprobePayload,
+  extractEmbeddedSubtitle,
+  killAllTranscodes
 } = await import('../electron/src/main/remoteHost/transcode.js')
 const { createRemoteHostServer, deriveStreamToken } = await import('../electron/src/main/remoteHost/server.js')
 const { createRequire } = await import('node:module')
@@ -56,7 +58,7 @@ async function check (name, fn) {
 // 1. FFmpeg Matroska vs fragmented-MP4 args
 await check('buildFfmpegTranscodeArgs keeps Matroska default and supports fragmented MP4 with audioTrack', async () => {
   const mkv = buildFfmpegTranscodeArgs('/anime/ep01.mkv', 'tv-compat', 42, { encoder: 'libx264' })
-  assert.ok(mkv.includes('-copyts'), 'Matroska transcode should preserve timestamps with -copyts')
+  assert.ok(!mkv.includes('-copyts'), 'Matroska transcode must not pass -copyts so libmpv currentTime starts at 0 and matches transcodeBaseTime')
   assert.ok(mkv.includes('matroska'))
   assert.ok(mkv.includes('0:s?'))
 
@@ -132,6 +134,11 @@ await check('protocol URL helpers build authenticated fMP4, probe, embedded-sub,
   assert.equal(buildRemoteProbeUrl('http://192.168.1.5:48231', 'ep1', 'tok'), 'http://192.168.1.5:48231/remote/v1/stream/ep1/probe?token=tok')
   assert.equal(buildRemoteEmbeddedSubUrl('http://192.168.1.5:48231', 'ep1', 0, 'tok'), 'http://192.168.1.5:48231/remote/v1/stream/ep1/embedded-sub/0?token=tok')
   assert.equal(buildRemoteAttachmentUrl('http://192.168.1.5:48231', 'ep1', 5, 'tok'), 'http://192.168.1.5:48231/remote/v1/stream/ep1/attachment/5?token=tok')
+  const subpathParsed = parseRemoteStreamUrl('https://home.example.com/shiro/remote/v1/stream/ep1?token=tok&quality=720p&start=30')
+  assert.equal(subpathParsed?.baseUrl, 'https://home.example.com/shiro')
+  assert.equal(subpathParsed?.episodeId, 'ep1')
+  assert.equal(subpathParsed?.quality, '720p')
+  assert.equal(subpathParsed?.startSec, 30)
 })
 
 // 4. Live Remote Host route auth & probe response
@@ -205,6 +212,11 @@ await check('Html5PlayerAdapter URL helpers and SRT/ASS/WebVTT converters work c
   // Transcode startSec / subDelay offset shifting for native WebVTT fallback (webOS 6.0)
   const vttShifted = convertSubToWebVtt(assIn, 1.5)
   assert.match(vttShifted, /00:00:00\.000 --> 00:00:02\.000/)
+
+  // Times whose difference is a hair under a whole second (4.1 - 0.1) stay valid times
+  const srtTenth = '1\n00:00:04,100 --> 00:00:08,200\nHi\n'
+  assert.match(convertSubToWebVtt(srtTenth, 0.1), /00:00:04\.000 --> 00:00:08\.100 /)
+  assert.match(convertSubToWebVtt(srtTenth, 0.2), /00:00:03\.900 --> 00:00:08\.000 /)
 
   // Read-only stream-scoped token differs from master admin token
   const streamTok = deriveStreamToken('master-secret-123')
@@ -437,6 +449,34 @@ await check('webOS remote key mapper and appinfo.json + icons meet webOS require
   assert.ok(fs.existsSync(path.join(ROOT, 'webos/public', manifest.largeIcon)), '130x130 webOS largeIcon must exist')
 })
 
+await check('The remote\'s Rewind and Fast Forward move the video, not the focus, whatever button is lit', async () => {
+  const { registerHooks } = await import('node:module')
+  const navigation = 'data:text/javascript,' + encodeURIComponent("export const page = { value: 'player', PLAYER: 'player', HOME: 'home' }; export const modal = { value: {} }; export const drawerOpen = {}, quickSettingsOpen = {}, sidePanelClose = {}; export const triggerBackButton = () => true")
+  const hooks = registerHooks({ resolve: (specifier, context, next) => specifier === '@/modules/navigation.js' ? { url: navigation, shortCircuit: true } : next(specifier, context) })
+  const before = { window: globalThis.window, document: globalThis.document }
+  const keysAtButton = []
+  const button = Object.assign(new EventTarget(), { tagName: 'BUTTON' })
+  button.addEventListener('keydown', (e) => keysAtButton.push(e.key))
+  globalThis.window = new EventTarget()
+  globalThis.document = Object.assign(new EventTarget(), { activeElement: button })
+  try {
+    const { installWebOsRemoteKeys } = await import('../webos/src/remoteKeys.js')
+    const told = []
+    window.addEventListener('shiro-player-transport', (e) => told.push(e.detail))
+    const remove = installWebOsRemoteKeys()
+    const press = (keyCode, repeat = false) => window.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { keyCode, repeat }))
+    press(WEBOS_KEYS.FAST_FORWARD)
+    press(WEBOS_KEYS.REWIND, true)
+    press(WEBOS_KEYS.PAUSE)
+    remove()
+    assert.deepEqual(told, [{ action: 'forward', repeat: false }, { action: 'rewind', repeat: true }, { action: 'pause', repeat: false }])
+    assert.deepEqual(keysAtButton, [])
+  } finally {
+    hooks.deregister()
+    Object.assign(globalThis, before)
+  }
+})
+
 // 8. WebOS CSS compatibility PostCSS pass
 await check('WebOsCssCompatPlugin unwraps :where, expands inset, guards color-mix, emits flex-gap & @container fallbacks', async () => {
   const sample = `
@@ -549,8 +589,314 @@ await check('Html5PlayerAdapter renders secondary Dual Subtitles overlay cleanly
     await adapter.selectSecondarySubtitleTrack('no')
     assert.equal(adapter.activeSecondarySubId, 'no')
     await adapter.destroy()
+
+    // Episodes changed faster than the subtitles of the last one close: the last one asked for stays, also after a seek.
+    const slow = new Html5PlayerAdapter({
+      fetchFn: async () => ({ ok: false }),
+      jassubFactory: async () => ({ ready: Promise.resolve(), resize () {}, renderer: {}, destroy: () => new Promise((resolve) => setTimeout(resolve, 60)) })
+    })
+    const slowContainer = makeEl('div')
+    await slow.mount(slowContainer)
+    const slowVideo = slowContainer.children[0].children[0]
+    const episode = (n) => ({ url: `http://192.168.1.9:48231/remote/v1/stream/ep${n}/hls/index.m3u8?token=t&quality=tv-compat` })
+    const showSubtitle = () => slow.addExternalSubtitle({ name: 'a.srt', content: '1\n00:00:02,000 --> 00:00:05,000\nHi\n' })
+    await slow.load(episode(1))
+    await showSubtitle()
+    const second = slow.load(episode(2))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await Promise.all([second, slow.load(episode(3))])
+    assert.match(slowVideo.src, /\/ep3\?/)
+    await slow.seek(900)
+    assert.match(slowVideo.src, /\/ep3\?.*start=900/)
+    await showSubtitle()
+    const stopped = slow.stop()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await Promise.all([stopped, slow.load(episode(4))])
+    assert.match(slowVideo.src, /\/ep4\?/, 'a stop that ends late does not empty the player again')
+    await slow.destroy()
   } finally {
     globalThis.document = origDocument
+  }
+})
+
+await check('The subtitles of a video are read in one pass for all who ask, and a pass goes on for one who asks again', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-subs-test-'))
+  const runs = []
+  const spawnImpl = (_bin, args) => {
+    const listeners = new Map()
+    const run = {
+      tracks: args.flatMap((arg, i) => arg === '-map' ? [{ idx: Number(args[i + 1].split(':')[2]), file: args[i + 4] }] : []),
+      killed: false,
+      once: (name, fn) => listeners.set(name, [...(listeners.get(name) || []), fn]),
+      end: (code) => { for (const fn of listeners.get('close') || []) fn(code) },
+      kill: () => { run.killed = true; run.end(null) },
+      finish: () => { for (const { idx, file } of run.tracks) fs.writeFileSync(file, `track ${idx}`); run.end(0) }
+    }
+    runs.push(run)
+    return run
+  }
+  const probeImpl = async () => ({ subtitles: [{ subIndex: 0, isText: true }, { subIndex: 1, isText: false }, { subIndex: 2, isText: true }] })
+  const ask = (name, idx, signal) => {
+    const file = path.join(dir, name)
+    if (!fs.existsSync(file)) fs.writeFileSync(file, name)
+    return extractEmbeddedSubtitle(file, idx, { ffmpegPath: 'ffmpeg', signal, spawnImpl, probeImpl })
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 40))
+  try {
+    const gone = new AbortController()
+    const first = ask('a.mkv', 0, gone.signal)
+    const other = ask('a.mkv', 2)
+    await settle()
+    assert.deepEqual(runs.map((run) => run.tracks.map(({ idx }) => idx)), [[0, 2]], 'one pass, for the text subtitles')
+    gone.abort()
+    assert.equal(await first, null)
+    const again = ask('a.mkv', 0)
+    await settle()
+    runs[0].finish()
+    assert.deepEqual(await Promise.all([again, other]), ['track 0', 'track 2'])
+    assert.equal(await ask('a.mkv', 2), 'track 2')
+    assert.equal(runs.length, 1)
+
+    // Nobody waits for the episode before any more: its pass makes room for the next one's.
+    const left = new AbortController()
+    const before = ask('b.mkv', 0, left.signal)
+    await settle()
+    left.abort()
+    await before
+    const next = ask('c.mkv', 0)
+    await settle()
+    assert.deepEqual(runs.slice(1).map((run) => run.killed), [true, false])
+
+    // One track that cannot be read does not take the others with it.
+    runs[2].end(1)
+    await settle()
+    assert.deepEqual(runs[3].tracks.map(({ idx }) => idx), [0])
+    runs[3].finish()
+    assert.equal(await next, 'track 0')
+
+    const closing = ask('d.mkv', 0)
+    await settle()
+    killAllTranscodes()
+    assert.equal(await closing, null)
+    assert.equal(runs.length, 5, 'nothing is started again while the PC closes')
+  } finally {
+    killAllTranscodes()
+    await settle()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+await check('Paused or left while the PC starts a stream again, the video stays paused; a subtitle that cannot be shown is told', async () => {
+  const { registerHooks } = await import('node:module')
+  const told = globalThis.__told = []
+  const open = globalThis.__open = new Set()
+  const messages = 'data:text/javascript,' + encodeURIComponent('export const toast = { info: (title, { id }) => globalThis.__open.add(id), dismiss: (id) => globalThis.__open.delete(id), error: (title, { id }) => { globalThis.__open.delete(id); globalThis.__told.push(title) } }')
+  const hooks = registerHooks({ resolve: (specifier, context, next) => specifier === 'svelte-sonner' ? { url: messages, shortCircuit: true } : next(specifier, context) })
+  const { Html5PlayerAdapter } = await import('../common/modules/player/adapters/html5PlayerAdapter.js?told')
+  hooks.deregister()
+  const before = globalThis.document
+  const makeEl = () => {
+    const listeners = new Map()
+    return {
+      style: {}, children: [], paused: true, currentTime: 0, duration: 60, videoWidth: 1920, videoHeight: 1080, plays: 0,
+      setAttribute () {}, removeAttribute () {}, remove () {}, load () {},
+      appendChild (child) { this.children.push(child); return child },
+      addEventListener (ev, fn) { listeners.set(ev, [...(listeners.get(ev) || []), fn]) },
+      removeEventListener () {},
+      dispatch (ev) { for (const fn of listeners.get(ev) || []) fn({ type: ev }) },
+      play () { this.plays++; if (this.paused) { this.paused = false; this.dispatch('play') } return Promise.resolve() },
+      pause () { if (!this.paused) { this.paused = true; this.dispatch('pause') } }
+    }
+  }
+  globalThis.document = { createElement: makeEl }
+  let hls = null
+  class Hls {
+    static isSupported () { return true }
+    constructor () { this.handlers = {}; hls = this }
+    on (ev, fn) { this.handlers[ev] = fn }
+    loadSource () {}
+    attachMedia (el) { el.paused = true } // as a browser does with a new source, without a word
+    destroy () {}
+  }
+  try {
+    const adapter = new Html5PlayerAdapter({ hlsFactory: Hls, fetchFn: async () => ({ ok: false, status: 404 }) })
+    const container = makeEl()
+    await adapter.mount(container)
+    const video = container.children[0].children[0]
+    await adapter.load({ url: 'http://192.168.1.9:48231/remote/v1/stream/ep1?quality=tv-compat&token=t' })
+    hls.handlers.hlsManifestParsed()
+    video.dispatch('loadedmetadata')
+    assert.equal(video.plays, 0)
+    await adapter.play()
+
+    await adapter.seek(600)
+    hls.handlers.hlsManifestParsed()
+    assert.equal(video.paused, false, 'a playing video goes on after a seek')
+
+    let pauses = 0
+    adapter.addEventListener('pause', () => pauses++)
+    await adapter.seek(900)
+    await adapter.pause()
+    hls.handlers.hlsManifestParsed()
+    assert.equal(video.paused, true)
+    assert.equal(pauses, 1)
+
+    await adapter.seek(1200)
+    await adapter.play()
+    video.paused = true // the play was for the source that is gone
+    hls.handlers.hlsManifestParsed()
+    assert.equal(video.paused, false, 'Play while it loads is kept')
+
+    const added = await adapter.addExternalSubtitle({ name: 'a.ass', url: 'http://192.168.1.9:48231/gone.ass' })
+    assert.ok(added)
+    assert.deepEqual(told, ['These subtitles cannot be shown'])
+    await adapter.destroy()
+
+    // Switched off while it is read, a subtitle is asked for no more, and its notice goes; the other one's stays.
+    const asks = []
+    const slow = new Html5PlayerAdapter({ fetchFn: (url, { signal } = {}) => new Promise((_resolve, reject) => { asks.push({ url, signal }); signal?.addEventListener('abort', () => reject(new Error('aborted'))) }) })
+    await slow.mount(makeEl())
+    await slow.load({ url: 'http://192.168.1.9:48231/a.mp4' })
+    for (const name of ['a', 'b']) await slow.addExternalSubtitle({ name: `${name}.ass`, url: `http://192.168.1.9:48231/${name}.ass` }, false)
+    const realTimeout = globalThis.setTimeout
+    globalThis.setTimeout = (fn, ms) => realTimeout(fn, ms >= 1000 ? 0 : ms)
+    try {
+      const first = slow.selectSubtitleTrack(1)
+      const second = slow.selectSecondarySubtitleTrack(2)
+      await new Promise((resolve) => realTimeout(resolve, 20))
+      assert.equal(open.size, 2)
+      await slow.selectSubtitleTrack('no')
+      await first
+      assert.deepEqual([open.size, asks.map(({ signal }) => signal.aborted)], [1, [true, false]])
+      await slow.selectSecondarySubtitleTrack('no')
+      await second
+      assert.deepEqual([open.size, asks.map(({ signal }) => signal.aborted), told.length], [0, [true, true], 1])
+    } finally {
+      globalThis.setTimeout = realTimeout
+      await slow.destroy()
+    }
+  } finally {
+    globalThis.document = before
+    delete globalThis.__told
+    delete globalThis.__open
+  }
+})
+
+await check('A TV remote: OK inside a clickable row is the inner control\'s, and the arrows leave every field', async () => {
+  /** A stand-in element whose key presses go up through its parents, as the page's do. */
+  class Node {
+    constructor (tag, parent = null, more = {}) { Object.assign(this, { tagName: tag.toUpperCase(), parentElement: parent, heard: {}, classList: { contains: () => false, add () {}, remove () {} }, ...more }) }
+    hasAttribute (name) { return name === 'data-repeat-held' && !!this.isHeldOn }
+    getBoundingClientRect () { return { left: 0, top: 0, right: 10, bottom: 10, width: 10, height: 10 } }
+    getAttribute () { return null }
+    addEventListener (type, fn) { (this.heard[type] = this.heard[type] || []).push(fn) }
+    removeEventListener () {}
+    contains (el) { for (let p = el; p; p = p.parentElement) if (p === this) return true; return false }
+    closest (sel) { for (let p = this; p; p = p.parentElement) if (sel.split(', ').some((one) => one === p.tagName.toLowerCase() || one === `[role="${p.role}"]`)) return p; return null }
+    matches () { return false }
+    press (key, repeat = false) {
+      let stopped = false
+      let isOver = false
+      const e = { key, repeat, target: this, defaultPrevented: false, preventDefault () { this.defaultPrevented = true }, stopPropagation () { stopped = true }, stopImmediatePropagation () { stopped = isOver = true } }
+      for (let p = this; p && !stopped; p = p.parentElement) for (const fn of p.heard.keydown || []) if (!isOver) fn(e)
+      if (!stopped) for (const fn of page.heard.keydown || []) fn(e)
+      // What the web view does by itself: OK on a button clicks it.
+      if (key === 'Enter' && !e.defaultPrevented && this.tagName === 'BUTTON') for (const fn of this.heard.click || []) fn({ stopPropagation () {} })
+      return e.defaultPrevented
+    }
+  }
+  const { document: origDocument, HTMLElement: origElement, getComputedStyle: origStyle, window: origWindow } = globalThis
+  const page = new Node('document')
+  const { SUPPORTS } = await import('../common/modules/support.js')
+  const before = { ...SUPPORTS }
+  const origVibrate = Object.getOwnPropertyDescriptor(navigator, 'vibrate')
+  try {
+    Object.assign(page, { body: new Node('body'), documentElement: new Node('html'), querySelectorAll: () => [] })
+    page.body.querySelectorAll = () => []
+    globalThis.document = page
+    globalThis.window = { innerWidth: 1920, innerHeight: 1080, addEventListener () {} }
+    globalThis.HTMLElement = Node
+    globalThis.getComputedStyle = () => ({ position: 'fixed', visibility: 'visible' })
+    Object.defineProperty(navigator, 'vibrate', { configurable: true, value: () => true })
+    Object.assign(SUPPORTS, { isTV: true, isAndroid: false })
+    const { click, hoverClick } = await import('../common/modules/lib/click.js')
+    await new Promise((resolve) => setTimeout(resolve))
+
+    for (const isAndroid of [true, false]) {
+      SUPPORTS.isAndroid = isAndroid
+      const ran = []
+      const row = new Node('div')
+      click(row, () => ran.push('row'))
+      const logout = new Node('button', row)
+      click(logout, () => ran.push('logout'))
+      const plain = new Node('button', row)
+      plain.addEventListener('click', () => ran.push('plain'))
+      const card = new Node('div')
+      hoverClick(card, [() => {}, (state, tapped) => { if (state && tapped) ran.push('card') }])
+      const inCard = new Node('button', card)
+      click(inCard, () => ran.push('in card'))
+      for (const [pressed, wanted] of [[logout, 'logout'], [plain, 'plain'], [new Node('span', logout), 'nothing'], [row, 'row'], [new Node('span', row), 'row'], [inCard, 'in card'], [card, 'card']]) {
+        ran.length = 0
+        page.activeElement = pressed
+        pressed.press('Enter')
+        assert.deepEqual(ran, wanted === 'nothing' ? [] : [wanted], `${isAndroid ? 'Android TV' : 'webOS'}: OK on ${wanted}`)
+      }
+      // Held down, OK is one press, but for a control that goes on while it is held.
+      const asking = new Node('div')
+      hoverClick(asking, [() => ran.push('answered'), () => ran.push('asked')])
+      for (const [pressed, times] of [[row, 1], [logout, 1], [asking, 1], [new Node('div', null, { isHeldOn: true }), 3]]) {
+        if (pressed.isHeldOn) click(pressed, () => ran.push('held on'))
+        ran.length = 0
+        page.activeElement = pressed
+        pressed.press('Enter')
+        pressed.press('Enter', true)
+        pressed.press('Enter', true)
+        assert.equal(ran.length, times)
+      }
+      // Space presses what only looks like a button, once, and the element's own Space handler does not press it again.
+      {
+        const own = new Node('div')
+        click(own, () => ran.push('own'))
+        own.addEventListener('keydown', (e) => { if (e.key === ' ') ran.push('twice') })
+        ran.length = 0
+        for (const [el, repeat] of [[row, false], [row, true], [logout, false], [own, false]]) el.press(' ', repeat)
+        assert.deepEqual(ran, ['row', 'own'], 'a real button is the browser\'s')
+      }
+      // A keyboard on a PC stays as it was: the row hears a button that has no action of its own kind.
+      SUPPORTS.isTV = false
+      if (!isAndroid) { ran.length = 0; logout.press('Enter'); row.press('Enter'); assert.deepEqual(ran, ['logout', 'row']) }
+      SUPPORTS.isTV = true
+    }
+
+    SUPPORTS.isAndroid = false
+    const field = new Node('textarea', null, { value: 'one\ntwo', selectionStart: 3, selectionEnd: 3, readOnly: true })
+    page.activeElement = field
+    assert.equal(field.press('ArrowDown'), true, 'webOS: passing over a text field, Down is the remote\'s')
+    field.readOnly = false
+    const moves = []
+    page.body.querySelectorAll = () => { moves.push('moved on'); return [] }
+    assert.equal(field.press('ArrowDown'), false, 'webOS: in a text being edited, Down is the caret\'s')
+    field.selectionStart = field.selectionEnd = 7
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.deepEqual(moves, [], 'the caret moved: the focus stays')
+    field.press('ArrowDown')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.deepEqual(moves, ['moved on'], 'the caret had nowhere to go: on to the next control')
+
+    // Android TV: its own keyboard moves the caret, so an arrow always leaves a field, but a slider keeps Left and Right.
+    SUPPORTS.isAndroid = true
+    field.selectionStart = field.selectionEnd = 3
+    assert.equal(field.press('ArrowDown'), true, 'Android TV: Down leaves the field')
+    const slider = new Node('input', null, { type: 'range', value: '5' })
+    page.activeElement = slider
+    assert.deepEqual(['ArrowLeft', 'ArrowRight', 'ArrowDown'].map((key) => slider.press(key)), [false, false, true], 'Android TV: a slider')
+  } finally {
+    Object.assign(SUPPORTS, before)
+    globalThis.document = origDocument
+    globalThis.HTMLElement = origElement
+    globalThis.getComputedStyle = origStyle
+    globalThis.window = origWindow
+    if (origVibrate) Object.defineProperty(navigator, 'vibrate', origVibrate); else delete navigator.vibrate
   }
 })
 

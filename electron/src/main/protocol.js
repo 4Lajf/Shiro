@@ -42,7 +42,7 @@ export default class Protocol {
         const epParam = params.get('episode')
         const epNum = epParam != null && epParam !== '' ? Number(epParam) : null
         if (Number.isFinite(epNum) && epNum >= 0) {
-          this.window?.webContents?.send('common:onRequestPlay', { id, episode: epNum })
+          this.window?.webContents?.send('common:onRequestPlay', { id, episode: epNum, ...(params.get('saved') === '1' ? { saved: true } : {}) }) // saved: the app's own copy is played (seasonal/grab/savedEpisode.js)
           return
         }
       }
@@ -51,7 +51,14 @@ export default class Protocol {
     malanime: id => this.window.webContents.send('common:onRequestModal', 'anime_details', { id, isMal: true}),
     torrent: (magnet, outside) => this.add(magnet, outside),
     notified: pass => this.openNotified(pass), // the app's own notification button (ownLinks.js): its download, not an outside link
-    search: id => this.play(id),
+    search: raw => this.search(raw),
+    pair: (raw, outside) => {
+      const suffix = String(raw || '').trim()
+      if (!suffix) return
+      const fullUri = suffix.startsWith('?') || suffix.startsWith('/') ? `shiro://pair${suffix}` : `shiro://pair/${suffix}`
+      ipcMain.emit('electron:showAndFocus')
+      this.window?.webContents?.send('common:onPairingLink', fullUri, !outside)
+    },
     syncplay: (link, outside) => this.window.webContents.send('common:onLobbyInvite', { syncplay: true, query: link }, !outside),
     w2g: (link, outside) => this.window.webContents.send('common:onLobbyInvite', link, !outside), // the online lobby's invite (upstream's); the last value says the viewer pasted it in the app: any other invite asks before it joins (common/modules/lobbyAsks.js)
     home: () => this.window.webContents.send('common:onRequestPage', 'home'),
@@ -125,8 +132,9 @@ export default class Protocol {
     }
 
     app.on('second-instance', (event, commandLine) => {
-      // Someone tried to run a second instance, we should focus our window.
-      ipcMain.emit('electron:showAndFocus')
+      // Someone tried to run a second instance, we should focus our window. Not when it was asked to stay hidden (started with the
+      // system, or woken for a TV or phone) while we already run.
+      if (!commandLine.includes('--minimized')) ipcMain.emit('electron:showAndFocus')
       // There's probably a better way to do this instead of a for loop and split[1][0]
       // but for now it works as a way to fix multiple OS's commandLine differences
       for (const line of commandLine) {
@@ -212,6 +220,18 @@ export default class Protocol {
   }
 
   /**
+   * `id?episode=5`: that episode's downloads, to choose from (a note's "Choose a download"). `id` alone: the show's next episode.
+   * @param {string} raw
+   */
+  search (raw) {
+    const [id, query] = String(raw || '').split('?')
+    const episode = new URLSearchParams(query || '').get('episode')
+    if (!/^\d+$/.test(episode || '')) return this.play(id)
+    if (!this.window || this.window.isDestroyed?.()) return
+    this.window.webContents.send('common:onRequestPlay', { id, episode: Number(episode), torrentOnly: true, choose: true })
+  }
+
+  /**
    * @param {string} magnet - The magnet link.
    */
   add(magnet, outside = false, own = null) { // outside: a link opened outside the app; the app asks first. own: the fingerprint the app's own notification button was shown for (common/modules/linkDownload.js)
@@ -235,9 +255,9 @@ export default class Protocol {
    * @param {string} text
    */
   handleProtocol (text, fromApp = false) {
-    // Handle magnet links
+    // Handle magnet links (RFC 3986 scheme names are case-insensitive)
     if (typeof text !== 'string' || !text) return
-    if (text.startsWith("magnet:")) {
+    if (/^magnet:/i.test(text)) {
       this.add(text, !fromApp)
       return
     }

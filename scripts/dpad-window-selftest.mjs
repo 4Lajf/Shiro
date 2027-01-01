@@ -283,4 +283,34 @@ for (const mode of ['tv', 'gamepad-nav']) {
 }
 rootClasses.clear()
 
+// A menu opened in a window that scrolls: moving between its rows does not scroll the window behind, which would close the menu.
+body.children.length = 0
+const scroller = new El('window list', { box: [0, 0, 1280, 800], style: { overflowY: 'auto' }, scrollHeight: 3000, clientHeight: 800 })
+scroller.scrollTop = 500
+const menu = new El('menu', { classes: ['nd-panel'], box: [500, 600, 200, 190], style: { position: 'absolute' } })
+const row1 = new El('row 1', { kind: 'control', box: [500, 610, 200, 40] })
+const row2 = new El('row 2', { kind: 'control', box: [500, 740, 200, 40] })
+const plainRow = new El('plain row', { kind: 'control', box: [500, 660, 200, 40] })
+menu.add(row1, row2)
+scroller.add(menu)
+body.add(scroller)
+let asked = null
+for (const el of [row2, plainRow]) el.scrollIntoView = (how) => { asked = how.block }
+globalThis.matchMedia = () => ({ matches: true }) // no motion: a scroll happens at once
+for (const mode of [null, 'tv']) {
+  rootClasses.clear()
+  if (mode) rootClasses.add(mode)
+  row1.focus()
+  navigateDPad('down')
+  assert.equal(focused(), 'row 2')
+  assert.equal(scroller.scrollTop, 500, `${mode || 'keyboard'}: the window behind stays`)
+}
+assert.equal(asked, 'nearest', 'a row of the menu is not centred')
+rootClasses.clear()
+scroller.children.length = 0
+scroller.add(row1, plainRow)
+row1.focus()
+navigateDPad('down')
+assert.equal(asked, 'center', 'elsewhere the control is centred as before')
+
 console.log('dpad-window selftest: all checks passed')

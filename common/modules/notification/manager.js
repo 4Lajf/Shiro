@@ -4,6 +4,7 @@ import { cache, caches, mediaCache } from '@/modules/cache.js'
 import { derived, writable } from 'simple-store-svelte'
 import { COMMON, ELECTRON } from '@/modules/bridge.js'
 import { plainNotice } from '@/modules/notification/plainNotice.js'
+import { learnEpisodeZero } from '@/modules/anime/nextEpisode.js'
 
 /** @type {import('simple-store-svelte').Writable<any[]>} */
 export const localNotifications = writable((cache.getEntry(caches.NOTIFICATIONS, 'notifications') || []).map((n) => ({ ...n, uid: n.uid ?? generateRandomHexCode(8) })))
@@ -20,20 +21,35 @@ mediaCache.subscribe(debounceMarkRead)
  * @type {Object[]}
  */
 const incomingNotifications = cache.getEntry(caches.NOTIFICATIONS, 'incomingNotifications') || []
+// Left over from a run that closed before its 15 seconds were up: shown now, not with the next one that happens to come.
+if (incomingNotifications.length) debounceNotify()
+/** Whether the Inbox changed since it was last stored. */
+let inboxChanged = false
+function saveInbox() {
+  if (!inboxChanged || !cache.notifications) return // not once the app's data is closed
+  inboxChanged = false
+  cache.setEntry(caches.NOTIFICATIONS, 'notifications', localNotifications.value)
+}
 /**
  * Debounced persistence and updates unread count.
  * Writes to cache and updates Electron badge count.
  */
 const debounceAsBatch = debounce(() => {
-  cache.setEntry(caches.NOTIFICATIONS, 'notifications', localNotifications.value)
+  saveInbox()
   setTimeout(() => ELECTRON.setUnreadCount(unreadCount.value), 50).unref?.()
 }, 1_500)
-localNotifications.subscribe(debounceAsBatch)
+localNotifications.subscribe(() => {
+  inboxChanged = true
+  debounceAsBatch()
+})
+cache.onBeforeFlush?.(saveInbox) // closed within those 1.5 seconds, what is new or read would be lost
 
 /** Marks watched notifications as read by checking media progress */
 async function markWatchedAsRead() {
   const updates = []
-  for (const { notification, media } of await Promise.all(localNotifications.value.filter((n) => !n.read).map((notification) => cache.requestMedia(notification.id).then((media) => ({ notification, media }))))) {
+  const unread = await Promise.all(localNotifications.value.filter((n) => !n.read).map((notification) => cache.requestMedia(notification.id).then((media) => ({ notification, media }))))
+  await learnEpisodeZero(unread.map(({ media }) => media).filter((media) => media?.mediaListEntry?.progress > 0)) // its episodes are numbered one lower than the list counts
+  for (const { notification, media } of unread) {
     if (getFlags(notification, media).completed) updates.push(`${notification.id}-${notification.episode}`)
   }
   if (updates.length > 0) {
@@ -53,6 +69,7 @@ function processNotifications() {
   if (!incomingNotifications.length) return
   const { localNotifications: local, systemNotifications } = splitLocalAndSystem(dedupe(incomingNotifications), localNotifications.value)
   for (const notification of local) localNotifications.update((n) => upsert(n, notification))
+  saveInbox() // together with the emptied queue: stored apart, a close in between lost them from both
   systemNotifications.forEach((notification, i) => setTimeout(() => COMMON.notify(notification), 5 * (i + 1)).unref?.())
   cache.setEntry(caches.NOTIFICATIONS, 'incomingNotifications', [])
   incomingNotifications.length = 0

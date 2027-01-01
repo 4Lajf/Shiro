@@ -138,7 +138,7 @@
         <MediaSourceBadge mediaId={media?.id} variant='poster' />
       </div>
     </div>
-    <div class='text-white font-weight-bold font-size-16 title overflow-hidden' class:one-line={hasNote}>
+    <div class='text-white font-weight-very-bold font-size-16 title overflow-hidden' class:one-line={hasNote}>
       {#if media.mediaListEntry?.status}
         <div style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle d-inline-flex overflow-hidden mr-5' title={listStatusName(media.mediaListEntry.status)} />
       {/if}

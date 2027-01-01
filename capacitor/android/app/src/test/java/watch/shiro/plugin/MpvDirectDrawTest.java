@@ -24,12 +24,29 @@ public class MpvDirectDrawTest {
     Map<String, String> straight = MpvPlayer.pictureOptions(true);
     assertEquals("yes", straight.get("gpu-dumb-mode"));
     assertEquals("format=yuv420p", straight.get("vf")); // 10-bit frames would run at about 2 fps
+    assertEquals("yes", straight.get("vd-lavc-fast"));
+    assertEquals("nonref", straight.get("vd-lavc-skiploopfilter"));
+    assertEquals("vo", straight.get("framedrop"));
     assertFalse(straight.containsKey("tone-mapping"));
     for (String name : new String[] {"shiro-shader-preset", "shiro-tone-mapping", "deband", "shiro-hwdec-mode"}) {
       assertFalse(name, MpvPlayer.takesPictureSetting(name, true));
       assertTrue(name, MpvPlayer.takesPictureSetting(name, false));
     }
     assertTrue(MpvPlayer.takesPictureSetting("sub-delay", true));
+  }
+
+  @Test
+  public void lowMemFontconfigLimitsScanToBundledAndCjkSymlinks() {
+    String tvXml = MpvPlayer.buildFontconfigXml("/data/fonts", "/data/cjk-fonts", true, "/cache/fc");
+    assertTrue(tvXml.contains("<dir>/data/fonts</dir>"));
+    assertTrue(tvXml.contains("<dir>/data/cjk-fonts</dir>"));
+    assertFalse("lowMem TV must not scan all of /system/fonts", tvXml.contains("<dir>/system/fonts</dir>"));
+    assertTrue(tvXml.contains("Noto Sans CJK JP"));
+    assertTrue(tvXml.contains("Noto Serif CJK JP"));
+
+    String fullXml = MpvPlayer.buildFontconfigXml("/data/fonts", null, false, "/cache/fc");
+    assertTrue(fullXml.contains("<dir>/system/fonts</dir>"));
+    assertTrue(fullXml.contains("Noto Sans CJK JP"));
   }
 
   @Test

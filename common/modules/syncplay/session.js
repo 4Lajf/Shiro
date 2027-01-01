@@ -6,7 +6,7 @@ import { writable } from 'simple-store-svelte'
 import { SYNCPLAY } from '@/modules/bridgeShiro.js'
 import { COMMON, TORRENT } from '@/modules/bridge.js'
 import { SUPPORTS } from '@/modules/support.js'
-import { page, files as navFiles, registerPlayerKeepAlive } from '@/modules/navigation.js'
+import { page, playPage, files as navFiles, registerPlayerKeepAlive } from '@/modules/navigation.js'
 import { settings } from '@/modules/settings.js'
 import { add as addTorrent, loadedTorrent, completedTorrents, seedingTorrents } from '@/modules/torrent.js'
 import { nowPlaying } from '@/components/MediaHandler.svelte'
@@ -17,6 +17,7 @@ import { toast } from 'svelte-sonner'
 import { plainSyncplayError } from '@/modules/plainWords.js'
 import { parseServerAddress, formatServerAddress } from '@/modules/syncplay/presets.js'
 import { registerLeave, claimWatchTogether } from '@/modules/watchTogetherKind.js'
+import { takePlayTurn } from '@/modules/playTurn.js'
 import { createSyncGuard } from '@/modules/syncplay/syncGuard.js'
 
 const debug = Debug('ui:syncplay:session')
@@ -66,6 +67,8 @@ let localOsdSeq = -1
 let lastConnectOpts = null
 let syncplayPipActive = false
 let awayDisconnectTimer = null
+/** The room was empty and takes its place from the video open here, whose player has not said yet that it plays. */
+let isRoomWaitingForPlayer = false
 const AWAY_TOAST_ID = 'syncplay-away-disconnect'
 const AWAY_DISCONNECT_MS = 10_000
 
@@ -91,9 +94,17 @@ function showDisconnectedWithRejoin (roomName) {
   }
 }
 
-/** Whether the user is actively viewing the Syncplay player (on Player route or in PiP). */
+const hasOpenVideo = () => Array.isArray(navFiles.value) && navFiles.value.length > 0
+
+/** Whether the room's player is up: its page, picture-in-picture, or a video open in the small player beside any other page. */
 export function isViewingSyncplayPlayer () {
-  return page.value === page.PLAYER || syncplayPipActive
+  return page.value === page.PLAYER || syncplayPipActive || hasOpenVideo()
+}
+
+/** Whether the viewer is still watching: on a page that belongs to the room, or the video plays on in the small player, unless that is switched off. */
+function isStillWatching (currentPage = page.value) {
+  return currentPage === page.PLAYER || currentPage === page.WATCH_TOGETHER || syncplayPipActive ||
+    (hasOpenVideo() && !playPage.value && syncplayState.value?.playstate?.paused === false)
 }
 
 /** Called by PlayerPage when Picture-in-Picture activates/deactivates. */
@@ -131,7 +142,7 @@ function evaluateSyncplayPagePresence (currentPage) {
     clearAwayDisconnect()
     return
   }
-  if (currentPage === page.PLAYER || currentPage === page.WATCH_TOGETHER || syncplayPipActive) {
+  if (isStillWatching(currentPage)) {
     clearAwayDisconnect()
     return
   }
@@ -141,7 +152,7 @@ function evaluateSyncplayPagePresence (currentPage) {
     setSyncplayReady(false).catch(() => {})
   }
 
-  const hasLoadedVideo = (Array.isArray(navFiles.value) && navFiles.value.length > 0) || !!cur.file?.name
+  const hasLoadedVideo = hasOpenVideo() || !!cur.file?.name
   const roomName = cur.room || ''
 
   // No video loaded yet (e.g. left the empty Syncplay drop screen): disconnect immediately.
@@ -177,7 +188,7 @@ function evaluateSyncplayPagePresence (currentPage) {
     awayDisconnectTimer = null
     toast.dismiss(AWAY_TOAST_ID)
     const active = syncplayState.value
-    if ((active?.connected || active?.reconnecting) && page.value !== page.PLAYER && page.value !== page.WATCH_TOGETHER && !syncplayPipActive) {
+    if ((active?.connected || active?.reconnecting) && !isStillWatching()) {
       const name = active.room || roomName
       disconnectSyncplay().then(() => showDisconnectedWithRejoin(name))
     }
@@ -190,6 +201,15 @@ page.subscribe((nextPage) => {
   if (nextPage === lastTrackedPage) return
   lastTrackedPage = nextPage
   evaluateSyncplayPagePresence(nextPage)
+})
+// The small player was put away or is back.
+playPage.subscribe(() => evaluateSyncplayPagePresence(page.value))
+
+// The video was paused for this viewer alone while it was nowhere on the screen, and the room went on: it takes the room's place again.
+syncplayEmitter.addEventListener('comeback', async () => {
+  const { playstate } = await SYNCPLAY.getState().catch(() => null) || {}
+  if (!playstate || !syncplayState.value) return
+  syncplayEmitter.dispatchEvent(new CustomEvent('playerupdate', { detail: { time: playstate.position, paused: playstate.paused, doSeek: true, sentAt: Date.now() } }))
 })
 
 // Register Syncplay deep-link invite handler once at module scope so invites work from any route without listener leaks.
@@ -296,6 +316,14 @@ function emitNewOsdLogs (state) {
   }
 }
 
+/** An empty room has no place of its own: the video open here keeps its own, and the room is told it. */
+async function tellEmptyRoom () {
+  isRoomWaitingForPlayer = true
+  const { localPlaybackSnapshot } = await import('@/modules/remoteServer/tvCast.js').catch(() => ({}))
+  const time = Number(localPlaybackSnapshot?.value?.getCurrentTime?.()) || 0
+  if (isRoomWaitingForPlayer && time > 1) forceReportPlaystate({ time, paused: true })
+}
+
 function ensureListener () {
   if (unsubEvent || typeof SYNCPLAY.onEvent !== 'function') return
   unsubEvent = SYNCPLAY.onEvent((data) => {
@@ -330,6 +358,11 @@ function ensureListener () {
       return
     }
     if (event === 'remotePlaystate' && payload) {
+      isRoomWaitingForPlayer = false
+      if (payload.isEmptyRoom && Array.isArray(navFiles.value) && navFiles.value.length > 0) {
+        tellEmptyRoom()
+        return
+      }
       syncplayClock.set({ position: Number(payload.position) || 0, paused: !!payload.paused })
       syncplayEmitter.dispatchEvent(new CustomEvent('playerupdate', {
         detail: {
@@ -461,6 +494,7 @@ registerLeave('syncplay', async () => {
  */
 export async function openLocalVideoInShiro (filePath, { navigate = true, media = null, episode = null, noPicker = false } = {}) {
   if (!filePath) return { ok: false, error: 'No video file selected' }
+  takePlayTurn()
   try {
     await TORRENT.whenPortReady?.(5000)
   } catch {
@@ -472,6 +506,7 @@ export async function openLocalVideoInShiro (filePath, { navigate = true, media 
   const prevNowPlaying = nowPlaying.value
   nowPlaying.set({
     localFile: true,
+    libraryPath: filePath, // as the Library lists it: the player gets the file's real place, which differs behind a link
     ...(media ? { media } : {}),
     ...(episode != null ? { episode } : {})
   })
@@ -483,6 +518,7 @@ export async function openLocalVideoInShiro (filePath, { navigate = true, media 
       nowPlaying.set(prevNowPlaying)
       return { ok: false, cancelled: true, error: '' }
     }
+    nowPlaying.set({ ...nowPlaying.value, libraryPath: picked.path })
     res = await COMMON.openLocalVideo(picked.path)
   }
   if (!res?.ok) {
@@ -513,6 +549,7 @@ export async function pickLocalVideoInShiro ({ navigate = true, defaultPath } = 
  */
 export async function openDroppedVideoInShiro (file, { navigate = true } = {}) {
   if (!file) return { ok: false, error: 'No video file dropped' }
+  takePlayTurn()
   try {
     await TORRENT.whenPortReady?.(5000)
   } catch {
@@ -548,10 +585,12 @@ export async function playEpisodeInShiro (candidate, { navigate = true, noPicker
     })
   }
   if (candidate.source === 'torrent' && candidate.infoHash) {
+    const prevNowPlaying = nowPlaying.value
     if (!candidate.media) {
       // Clear previous show metadata so torrent.js never carries an unrelated Show A into Show B (even on batch episodes).
       nowPlaying.set({ torrent: true })
     }
+    const ours = nowPlaying.value
     const search = {
       ...(candidate.media ? { media: candidate.media } : {}),
       ...(candidate.episode != null ? { episode: candidate.episode } : {}),
@@ -559,7 +598,11 @@ export async function playEpisodeInShiro (candidate, { navigate = true, noPicker
       clearFiles: false,
       navigate
     }
-    await addTorrent(candidate.infoHash, search, candidate.infoHash)
+    if (await addTorrent(candidate.infoHash, search, candidate.infoHash) === false) {
+      // The viewer said no to a question on the way: what played goes on, as the show it is.
+      if (nowPlaying.value === ours) nowPlaying.set(prevNowPlaying)
+      return { ok: false, cancelled: true, error: '' }
+    }
     return { ok: true }
   }
   return { ok: false, error: 'Unsupported episode source' }
@@ -574,6 +617,7 @@ export async function playEpisodeInShiro (candidate, { navigate = true, noPicker
 export function reportLocalPlayer (detail) {
   if (!syncplayState.value?.connected && !syncplayState.value?.reconnecting) return false
   if (!isViewingSyncplayPlayer()) return false
+  isRoomWaitingForPlayer = false
   const type = detail.type || (detail.doSeek ? 'seeked' : (detail.paused ? 'pause' : 'play'))
   if (!detail.skipGuard && syncplayGuard.shouldSuppress({ type, time: detail.time, paused: detail.paused })) return false
   const exactPos = Math.round(Math.max(0, Number(detail.time) || 0) * 1000) / 1000
@@ -607,6 +651,11 @@ export function forceReportPlaystate (detail) {
 export function reportPlayerPosition (detail) {
   if (!syncplayState.value?.connected) return
   if (!isViewingSyncplayPlayer()) return
+  if (isRoomWaitingForPlayer && !detail.paused) {
+    isRoomWaitingForPlayer = false
+    forceReportPlaystate(detail)
+  }
+  if (detail.paused && syncplayState.value.playstate?.paused === false) return // paused for this viewer alone: the room goes on
   const now = Date.now()
   if (now - lastPositionTickAt < 250) return
   lastPositionTickAt = now
@@ -655,6 +704,7 @@ export async function changeSyncplayRoom (room) {
   if (!syncplayState.value?.connected) return { ok: false, error: 'Not connected' }
   const res = await SYNCPLAY.changeRoom(room)
   if (res?.ok) {
+    if (lastConnectOpts) lastConnectOpts = { ...lastConnectOpts, room: String(room || '').trim() }
     settings.update((s) => ({ ...s, syncplayRoom: String(room || '').trim() }))
   }
   return res
@@ -663,7 +713,8 @@ export async function changeSyncplayRoom (room) {
 /** @param {string} password @param {string} [room] */
 export async function authenticateSyncplayController (password, room = '') {
   if (!syncplayState.value?.connected) return { ok: false, error: 'Not connected' }
-  return SYNCPLAY.authenticateController(password, room)
+  const res = await SYNCPLAY.authenticateController(password, room)
+  return /TLS/.test(res?.error || '') ? { ...res, error: 'This server is not encrypted, so your password was not sent.' } : res
 }
 
 /** @param {string[]} files */

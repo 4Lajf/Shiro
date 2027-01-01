@@ -7,73 +7,50 @@
   import { applyImportedSettingsBackup, getExtensionSecretKeys } from '@/modules/settingsImport.js'
   import { localIndexStatus } from '@/modules/extensions/localIndex.js'
   import { openTvDropModal } from '@/modules/remoteServer/tvCast.js'
+  import { exportFile } from '@/modules/exportFile.js'
   import { toast } from 'svelte-sonner'
 
   const getExtSecrets = () => getExtensionSecretKeys()
-  const backupNow = () => makeBackup(cache.getEntry(caches.GENERAL, 'settings'), getExtSecrets(), localIndexStatus.value?.config)
+  /** The index's settings when it is this account that uses it: another one's private server is no business of this backup. */
+  const ownIndexConfig = () => { const config = localIndexStatus.value?.config; return !config?.account || config.account === cache.cacheID ? config : undefined }
+  const backupNow = () => makeBackup(cache.getEntry(caches.GENERAL, 'settings'), getExtSecrets(), ownIndexConfig())
 
   async function applyImportedSettingsObj (imported) {
     return applyImportedSettingsBackup(imported, { reload: true })
   }
 
-  async function importSettings() {
+  /** @param {string} text @param {string} notOne what is said when it is no backup */
+  async function importSettingsText (text, notOne) {
     try {
-      const imported = JSON.parse(await navigator.clipboard.readText())
-      await applyImportedSettingsObj(imported)
+      await applyImportedSettingsObj(JSON.parse(text))
+      return true
     } catch (error) {
-      toast.error('Import failed', {
-        raw: error,
-        description: 'The clipboard does not hold copied settings.',
-        duration: 5_000
-      })
+      toast.error('Import failed', { raw: error, description: `${notOne} Your settings were not changed.`, duration: 8_000 })
+      return false
     }
   }
 
   async function exportSettingsFile () {
     try {
-      const data = JSON.stringify(backupNow(), null, 2) + '\n'
-      const filename = `shiro-settings-${new Date().toISOString().slice(0, 10)}.json`
-      if (SUPPORTS.isAndroid) {
-        const fsMod = await import('@capacitor/filesystem')
-        const { Filesystem, Directory, Encoding } = fsMod
-        let savedLocation = ''
-        try {
-          await Filesystem.writeFile({ path: filename, data, directory: Directory.Documents, encoding: Encoding.UTF8, recursive: true })
-          savedLocation = `Documents/${filename}`
-        } catch {
-          await Filesystem.writeFile({ path: filename, data, directory: Directory.Data, encoding: Encoding.UTF8, recursive: true })
-          savedLocation = filename
-        }
-        toast.success('Settings exported to file', { description: `Saved as ${savedLocation}. Passwords and keys were omitted for safety.` })
-        return
-      }
-      const blob = new Blob([data], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = filename
-      a.click()
-      setTimeout(() => URL.revokeObjectURL(url), 4_000)
-      toast.success('Settings exported to file', { description: 'Passwords and keys were omitted for safety.' })
+      const text = JSON.stringify(backupNow(), null, 2) + '\n'
+      const { isSaved, location } = await exportFile({ filename: exportFileName('shiro-settings', 'json'), text, mime: 'application/json' })
+      if (!isSaved) return
+      toast.success('Settings exported', { description: `${location ? `Saved as ${location}. ` : ''}Passwords and keys were left out for safety.` })
     } catch (error) {
-      toast.error('Export failed', { raw: error })
+      toast.error('Settings not exported', { raw: error, description: 'The file could not be saved there. Try again and choose another place.' })
     }
   }
 
   async function importSettingsFile (event) {
-    const file = event?.currentTarget?.files?.[0]
+    const input = event.currentTarget // gone from the event after the first wait
+    const file = input.files?.[0]
     if (!file) return
     try {
-      const imported = JSON.parse(await file.text())
-      await applyImportedSettingsObj(imported)
+      await importSettingsText(await file.text(), 'This file is not a Shiro settings backup, or it is damaged.')
     } catch (error) {
-      toast.error('Import failed', {
-        raw: error,
-        description: 'Choose a valid Shiro settings .json backup file.',
-        duration: 5_000
-      })
+      toast.error('Import failed', { raw: error, description: 'The file could not be read.', duration: 8_000 })
     } finally {
-      if (event?.currentTarget) event.currentTarget.value = ''
+      input.value = '' // so the same file can be chosen again
     }
   }
 
@@ -98,8 +75,8 @@
     })
   }
   function resetLog() {
-    COMMON.resetLog().then(({ success }) => {
-      if (success) {
+    COMMON.resetLog().catch(() => null).then((answer) => {
+      if (answer?.success) {
         toast.success('Log cleared', {
           duration: 5_000
         })
@@ -112,7 +89,7 @@
   }
 </script>
 <script>
-  import { capitalize, defaults } from '@/modules/util.js'
+  import { capitalize, defaults, exportFileName } from '@/modules/util.js'
   import { onDestroy, onMount } from 'svelte'
   import { updateState } from '@/modals/UpdateModal.svelte'
   import { platformMap } from '@/routes/settings/SettingsPage.svelte'
@@ -171,6 +148,29 @@
   let loginItem = { supported: false, openAtLogin: false, startMinimized: false }
   let loginItemBusy = false
   let settingsFileInput = null
+  let pasteOpen = false
+  let pastedText = ''
+
+  /** Android and some browsers do not let an app read what was copied: the viewer then pastes it into a field. */
+  async function pasteSettings () {
+    let text
+    try {
+      text = await navigator.clipboard.readText()
+    } catch {
+      pasteOpen = true
+      return
+    }
+    await importSettingsText(text, 'What you copied is not a Shiro settings backup, or it is damaged.')
+  }
+
+  async function loadPasted () {
+    if (await importSettingsText(pastedText, 'This is not a Shiro settings backup, or part of it is missing.')) closePaste()
+  }
+
+  function closePaste () {
+    pasteOpen = false
+    pastedText = ''
+  }
 
   onMount(async () => {
     if (!SUPPORTS.isAndroid && typeof ELECTRON.getLoginItem === 'function') {
@@ -251,7 +251,7 @@
   <div class='d-flex flex-column' style='gap: 0.5rem;'>
     <span class='text-wrap'>{version ? `v${version} ${semver.prerelease(version) ? `(Nightly)` : ``}` : ``} {platformMap[COMMON.getPlatformInfo().platform] || ''} {COMMON.getPlatformInfo().arch || ''} {capitalize(COMMON.getPlatformInfo().session) || ''}</span>
     {#if $updateState === 'downloading'}
-      <button type='button' use:click={() => { toast('The update will be ready shortly.') }} class='ui-btn ui-btn-primary'><span class='text-truncate'>Update Downloading...</span></button>
+      <button type='button' use:click={() => { toast.message('The update will be ready shortly.') }} class='ui-btn ui-btn-primary'><span class='text-truncate'>Update Downloading...</span></button>
     {/if}
     {#if $updateState === 'ready' || $updateState === 'ignored' || $updateState === 'aborted'}
       <button type='button' use:click={() => { if ($updateState !== 'ready') updateState.set('ready'); else modal.open(modal.UPDATE_PROMPT) }} class='ui-btn ui-btn-primary'><span class='text-truncate'>Update Available!</span></button>
@@ -310,7 +310,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title='Pop-up messages'>
+<SettingCard title='Pop-up messages' description='Which messages Shiro shows by itself. Questions, and why something you pressed did not work, are always shown.'>
   <SelectMenu variant='control' class='bg-dark mw-220 w-220' label='Pop-up messages' options={TOASTS_OPTIONS} bind:value={settings.toasts} />
 </SettingCard>
 
@@ -333,8 +333,16 @@
       </div>
       <div class='backup-btn-row'>
         <button use:click={() => copyToClipboard(JSON.stringify(backupNow()), 'settings')} class='ui-btn ui-btn-quiet' type='button'><span class='text-truncate'>Copy backup</span></button>
-        <button use:click={importSettings} class='ui-btn ui-btn-quiet' type='button'><span class='text-truncate'>Paste backup</span></button>
+        <button use:click={pasteSettings} class='ui-btn ui-btn-quiet' type='button'><span class='text-truncate'>Paste backup</span></button>
       </div>
+      {#if pasteOpen}
+        <label class='mb-0' for='pasted-settings'>Shiro cannot read what you copied on this device. Paste it here.</label>
+        <textarea id='pasted-settings' class='form-control bg-dark w-full' rows='3' autocomplete='off' spellcheck='false' bind:value={pastedText}></textarea>
+        <div class='backup-btn-row'>
+          <button use:click={loadPasted} disabled={!pastedText.trim()} class='ui-btn ui-btn-primary' type='button'><span class='text-truncate'>Load backup</span></button>
+          <button use:click={closePaste} class='ui-btn ui-btn-quiet' type='button'><span class='text-truncate'>Cancel</span></button>
+        </div>
+      {/if}
     {:else}
       <div class='backup-btn-row'>
         {#if !SUPPORTS.isWebOS}
@@ -397,6 +405,7 @@
     <label for='show-error-details'>{settings.showErrorDetails ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
+{#if !SUPPORTS.isWebOS}
 <SettingCard title='Log output'>
   <div class='d-inline-flex flex-column' style='gap: 0.5rem;'>
     {#if !SUPPORTS.isTV}
@@ -407,6 +416,7 @@
     </ConfirmButton>
   </div>
 </SettingCard>
+{/if}
 
 <SettingCard title='Logging levels' description='Choose which parts of the app write to the log.'>
   <SelectMenu variant='control' class='bg-dark mw-150 w-150' label='Logging levels' options={DEBUG_OPTIONS} bind:value={$debugStore} />

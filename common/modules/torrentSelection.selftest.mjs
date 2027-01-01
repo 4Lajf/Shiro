@@ -5,7 +5,7 @@
 // Run: node --experimental-default-type=module common/modules/torrentSelection.selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { wantedFiles, deliveredFiles, selectedFiles, wantedProgress, episodeCompanions, otherFileRows, sideFileKind, canBeBroughtIn, bringInAnswer, bringInQuestion, NO_QUESTION_EXTENSIONS, droppedAfterRequest } from './torrentSelection.js'
+import { wantedFiles, deliveredFiles, selectedFiles, wantedProgress, episodeCompanions, sideFileOwners, otherFileRows, sideFileKind, canBeBroughtIn, bringInAnswer, bringInQuestion, NO_QUESTION_EXTENSIONS, droppedAfterRequest } from './torrentSelection.js'
 
 let passed = 0
 const ok = (name, fn) => { fn(); passed++; console.log(`  ok ${name}`) }
@@ -196,6 +196,27 @@ ok('what belongs to an episode, shape by shape', () => {
   assert.deepEqual(sorted(deliveredFiles(files, [])), [], 'and nothing downloads')
 })
 
+ok('a dub in an .m4a file is no second video; with nothing else in the release it is what plays', () => {
+  const held = (paths, episode) => { const files = paths.map((p) => file(p)); const { wanted } = wantedFiles(files, { intents: [{ wantedEpisodes: [episode] }] }); return [pathsOf(files, wanted), pathsOf(files, deliveredFiles(files, wanted))] }
+  const film = ['M/Movie.mkv', 'M/Movie.pol.m4a', 'M/Subs/2_English.srt']
+  assert.deepEqual(held(film, 1), [['M/Movie.mkv'], film])
+  const episode = ['S/[G] Show - 05 [1080p].mkv', 'S/Show - 05.pol.m4a', 'S/05.ass']
+  assert.deepEqual(held([...episode, 'S/[G] Show - 06 [1080p].mkv'], 5), [[episode[0]], episode])
+  assert.deepEqual(held(['A/Show - 01.m4a', 'A/Show - 02.m4a'], 2), [['A/Show - 02.m4a'], ['A/Show - 02.m4a']])
+  assert.deepEqual(held(['A/Show - 01.m4v', 'A/Show - 02.mp4'], 2)[0], ['A/Show - 02.mp4'])
+})
+
+ok('a subtitle file is one video\'s or nobody\'s', () => {
+  const owners = (...paths) => Object.fromEntries([...sideFileOwners(paths.map((p) => file(p)))].map(([index, videos]) => [paths[index], [...videos].map((video) => paths[video]).join()]))
+  assert.deepEqual(owners('Show 1.mkv', 'Show 10.mkv', 'Show 1.ass', 'Show 10.ass', 'Show 1.5.ass', 'Show 1-2.ass'), { 'Show 1.ass': 'Show 1.mkv', 'Show 10.ass': 'Show 10.mkv' })
+  assert.deepEqual(owners('M.mkv', 'M 2.mkv', 'M 2.ass', 'M 3.ass'), { 'M 2.ass': 'M 2.mkv' })
+  // A language that reads as a numeral, and numbered tracks, are its own; a sequel's file and the recap between two episodes are not.
+  const tracks = ['Show - 05.vi.srt', 'Show - 05.vi.forced.ass', 'Show - 05 VI.mka', 'Show - 05.2.eng.srt', 'Show - 05_3_vie.srt', 'Subtitles/Vietnamese/Show - 05.vi.srt']
+  assert.deepEqual(owners('Show - 05.mkv', 'Show - 06.mkv', ...tracks, 'Show - 05.5.eng.ass'), Object.fromEntries(tracks.map((path) => [path, 'Show - 05.mkv'])))
+  assert.deepEqual(owners('Movie.mkv', 'Other.mkv', 'Movie.vi.srt', 'Movie.2.eng.srt', 'Movie 2.ass', 'Movie 2.eng.srt', 'Movie VI.srt', 'Movie_2_eng.srt', 'Movie.2.srt'), { 'Movie.vi.srt': 'Movie.mkv', 'Movie.2.eng.srt': 'Movie.mkv' })
+  assert.deepEqual(owners('P/S1/01.mkv', 'P/S2/01.mkv', 'P/S1/01.ass', 'P/Subs/S2/01.ass', 'P/Subs/01.ass'), { 'P/S1/01.ass': 'P/S1/01.mkv', 'P/Subs/S2/01.ass': 'P/S2/01.mkv' })
+})
+
 ok('a subtitle or audio file named only by its episode number comes with that episode (owner 2026-11-12 "can we fix that")', () => {
   const belongs = (paths, ...wantedPaths) => {
     const files = paths.map((p) => file(p))
@@ -303,6 +324,58 @@ ok('a named episode that no file name carries: NONE of the videos is taken and t
   const whole = wantedFiles(pack, {})
   assert.deepEqual(sorted(whole.wanted), [0, 1, 2])
   assert.equal(whole.wholePackFallback, false)
+})
+
+ok('a film is asked for as episode 1: its own file is taken, never an extra with that number; what is numbered or in parts goes by its number', () => {
+  const film = (intent = {}) => ({ wantedEpisodes: [1], isFilm: true, ...intent })
+  const taken = (files, intent = film()) => pathsOf(files, wantedFiles(files, { intents: [intent] }).wanted)
+  const release = (...list) => list.map(([path, length]) => file(path, length))
+  for (const name of ['Film/Your.Name.2016.1080p.BluRay.x264.mkv', '[G] Your Name (BD 1080p).mkv', 'Film.mkv']) {
+    for (const extras of [['Extras/Interview 1.mkv', 'Extras/Interview 2.mkv'], ['Film - Making of.mkv'], ['Your Name - Bonus - 01.mkv'], ['Film - NCOP.mkv', 'sample.mkv']]) {
+      const files = release(...extras.map((path) => [path, 100]), [name, 900])
+      assert.deepEqual(taken(files), [name], extras.join())
+      assert.equal(wantedFiles(files, { intents: [film()] }).wholePackFallback, false)
+      assert.deepEqual(droppedAfterRequest(files, [0, extras.length], film()), [0], 'asked for again, it is the film that is wanted again')
+      assert.deepEqual(wantedFiles(files, { intents: [film({ isFilm: 1 })] }).wanted, new Set([extras.length]), 'as it is saved')
+    }
+  }
+  assert.deepEqual(taken(release(['Interview 1.m4a', 100], ['Film.m4a', 900])), ['Film.m4a'], 'a release of sound alone')
+  const extra = release(['Interview 1.mkv', 100], ['Film.mkv', 900])
+  assert.deepEqual(taken(extra, film({ isFilm: undefined })), ['Interview 1.mkv'], 'a request that does not say it is a film goes by the number')
+  assert.deepEqual(taken(extra, film({ fileIndexHints: [{ index: 0, path: 'Interview 1.mkv', source: 'index' }] })), ['Interview 1.mkv'], "the server's proven file goes first")
+  assert.deepEqual(taken(release(['Making of.mkv', 100], ['Film.mkv', 900]), film({ isFilm: undefined })), [])
+  for (const [names, one] of [[['Film - 01.mkv', 'Film - 02.mkv'], 'Film - 01.mkv'], [['Film Movie 1 - Dawn.mkv', 'Film Movie 2 - Dusk.mkv'], 'Film Movie 1 - Dawn.mkv']]) assert.deepEqual(taken(release([names[0], 100], [names[1], 900])), [one], names.join())
+  // Parts, versions and the next film: which one it is stays the viewer's to say.
+  for (const names of [['Film CD1.mkv', 'Film CD2.mkv'], ['Film Part I.mkv', 'Film Part II.mkv'], ['Film CD2.mkv', 'Film.mkv'], ['Film 1080p.mkv', 'Film 2160p.mkv'], ['Film 2.mkv', 'Film.2016.BluRay.x264.mkv'], ['Film 2 - Dusk.mkv', 'Film 3 - Night.mkv'], ['Opening Night.mkv', 'Farewell.mkv']]) {
+    const isAlike = names[0] === 'Opening Night.mkv'
+    const files = release([names[0], isAlike ? 800 : 100], [names[1], 900])
+    assert.deepEqual(taken(files), taken(files, film({ isFilm: undefined })), names.join())
+  }
+})
+
+ok('of several films the one asked for is taken by its titles, and none when no name tells', () => {
+  const taken = (titles, ...list) => { const files = list.map(([path, length]) => file(path, length)); return pathsOf(files, wantedFiles(files, { intents: [{ wantedEpisodes: [1], isFilm: true, filmTitles: titles }] }).wanted) }
+  const big = ['Shinkai/Kimi no Na wa (2016) [BD 1080p].mkv', 1200]
+  const small = ['Shinkai/Kotonoha no Niwa (2013) [BD 1080p].mkv', 400]
+  assert.deepEqual(taken(['Kotonoha no Niwa', 'The Garden of Words', '言の葉の庭'], big, small), [small[0]])
+  assert.deepEqual(taken(['Kimi no Na wa.', 'Your Name.'], big, small), [big[0]])
+  assert.deepEqual(taken(['The Garden of Words', '言の葉の庭'], big, small), [], 'named in another language: asked about')
+  assert.deepEqual(taken(['言の葉の庭'], ['P/君の名は。.mkv', 1200], ['P/言の葉の庭 1080p.mkv', 400]), ['P/言の葉の庭 1080p.mkv'])
+  assert.deepEqual(taken(['Film'], ['Film Zenpen.mkv', 900], ['Film Kouhen.mkv', 400]), [], 'two halves')
+  // In another language than the titles, but everything beside it is plainly an extra.
+  assert.deepEqual(taken(['Spirited Away'], ['P/El viaje de Chihiro.mkv', 900], ['P/Extras/01.mkv', 100], ['P/Interview 1.mkv', 90]), ['P/El viaje de Chihiro.mkv'])
+  assert.deepEqual(taken(['Spirited Away'], ['P/El viaje de Chihiro.mkv', 900], ['P/Spirited Away - Art Gallery.mkv', 50]), [], 'a small file that only holds the title is not it')
+  // Numbered films: the one whose own title is asked for, else the number.
+  const numbered = [['Film Movie 1 - Dawn.mkv', 900], ['Film Movie 2 - Dusk.mkv', 850]]
+  assert.deepEqual(taken(['Film Movie 2: Dusk'], ...numbered), ['Film Movie 2 - Dusk.mkv'])
+  assert.deepEqual(taken(['Film'], ['Film - 01.mkv', 100], ['Film - 02.mkv', 900]), ['Film - 01.mkv'])
+  for (const names of [['Film CD1.mkv', 'Film CD2.mkv'], ['Film 1080p.mkv', 'Film 2160p.mkv']]) assert.deepEqual(taken(['Film'], [names[0], 100], [names[1], 900]), [], names.join())
+  assert.deepEqual(taken(['Film Part 2'], ['Film Part 1.mkv', 900], ['Film Part 2.mkv', 400]), ['Film Part 2.mkv'])
+  // In the pack of its series, whose name its title begins with.
+  const series = Array.from({ length: 12 }, (_, i) => [`P/Demon Slayer - ${String(i + 1).padStart(2, '0')}.mkv`, 300])
+  const titles = ['Demon Slayer -Kimetsu no Yaiba- The Movie: Mugen Train', 'Kimetsu no Yaiba: Mugen Ressha-hen']
+  assert.deepEqual(taken(titles, ...series, ['P/Demon Slayer Mugen Train.mkv', 500]), ['P/Demon Slayer Mugen Train.mkv'])
+  assert.deepEqual(taken(titles, ...series), [], 'the film is not in it')
 })
 
 ok('file kinds', () => {

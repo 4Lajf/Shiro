@@ -388,7 +388,7 @@
 
   function onWindowKey (e) {
     if (e.defaultPrevented) return
-    if (typeof document !== 'undefined' && document.querySelector('.menu-layer, .bs-layer:not(.is-closing), .modal-soft, [role="dialog"][aria-modal="true"]')) return
+    if (typeof document !== 'undefined' && document.querySelector('.menu-layer, .bs-layer:not(.is-closing), .modal-soft.show, [role="dialog"][aria-modal="true"]')) return
     if (mode === 'panel' && inRoom && open && !miniplayer && e.key === 'Escape') {
       handleEscape(e)
     }
@@ -435,8 +435,8 @@
     openingMatch = true
     try {
       const res = await playEpisodeInShiro(candidate, { navigate: false })
-      if (!res?.ok) toast.error(res?.error || 'Could not open episode')
-      else showLibraryPicker = false
+      if (!res?.ok && !res?.cancelled) toast.error(res?.error || 'Could not open episode')
+      else if (res?.ok) showLibraryPicker = false
     } finally {
       openingMatch = false
     }

@@ -52,7 +52,7 @@
     const closeAll = () => { closeDrawer(); quickSettingsOpen.set(false) }
     if (item === 'TV_REMOTE') return () => { closeAll(); tvRemoteOpen.set(true) }
     if (item === 'DONATE') return () => { closeAll(); donatePressed() }
-    else if (item === 'UPDATE_DOWNLOADING') return () => { closeAll(); toast('The update will be ready shortly.') }
+    else if (item === 'UPDATE_DOWNLOADING') return () => { closeAll(); toast.message('The update will be ready shortly.') }
     else if (item === 'UPDATE_READY') {
       return () => {
         closeAll()

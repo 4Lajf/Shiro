@@ -1,4 +1,6 @@
-import { heldEpisodes } from '../anime/joinedFile.js'
+import { heldEpisodes, episodeNumber, namedRun } from '../anime/joinedFile.js'
+
+export { namedRun }
 
 /** @param {any} media */
 export function resolveAiredCount (media) {
@@ -73,7 +75,8 @@ export function nextEpisodeRange (watched, count, size = EPISODE_RANGE_SIZE) {
 
 /** How many different episodes the files hold; a file of several episodes counts for each (anime/joinedFile.js). */
 export function uniqueEpisodeCount (files = []) {
-  return new Set(files.flatMap(heldEpisodes)).size
+  // A half episode (a recap, 7.5) is none of the show's own episodes.
+  return new Set(files.flatMap(heldEpisodes).filter(Number.isInteger)).size
 }
 
 /**
@@ -86,15 +89,18 @@ export function uniqueEpisodeCount (files = []) {
  * name itself counts. So a file whose show got identified via the folder but has no episode
  * number of its own is still unmatched.
  *
- * @param {{ fileMediaId?: number, fileFailed?: boolean, fileEpisode?: number, folderMediaId?: number, folderFailed?: boolean }} opts
- * @returns {{ mediaId: number, episode: number } | null}
+ * A file named for several episodes (`S01E03-E04`) is filed under the first, with all of them as its `span`.
+ *
+ * @param {{ fileMediaId?: number, fileFailed?: boolean, fileEpisode?: number | string | string[], folderMediaId?: number, folderFailed?: boolean }} opts
+ * @returns {{ mediaId: number, episode: number, span?: { first: number, last: number } } | null}
  */
 export function resolveScanMatch ({ fileMediaId, fileFailed, fileEpisode, folderMediaId, folderFailed } = {}) {
   let mediaId = fileMediaId
-  const episode = Number(fileEpisode)
+  const span = namedRun(fileEpisode)
+  const episode = span ? span.first : episodeNumber(Array.isArray(fileEpisode) ? null : fileEpisode)
   if ((!mediaId || fileFailed) && folderMediaId && !folderFailed) mediaId = folderMediaId
-  if (!mediaId || !Number.isFinite(episode) || episode <= 0) return null
-  return { mediaId, episode }
+  if (!mediaId || episode == null) return null
+  return { mediaId, episode, ...(span ? { span } : {}) }
 }
 
 export function barWidths ({ watched = 0, onDisk = 0, aired = 0, total = 0 }) {
@@ -113,15 +119,16 @@ export function barWidths ({ watched = 0, onDisk = 0, aired = 0, total = 0 }) {
 
 /**
  * Per-episode slots for the segmented library progress bar.
- * Each slot reflects that episode's watched / on-disk / aired state independently.
+ * Each slot reflects that episode's watched / on-disk / aired state independently. Slots are counted from 1, as the list counts;
+ * `availableEpisodes` are the show's own numbers, which start at `first` (0 with a prologue).
  *
- * @param {{ watched?: number, availableEpisodes?: Iterable<number>, aired?: number, total?: number, assume?: number }} opts
+ * @param {{ watched?: number, availableEpisodes?: Iterable<number>, first?: number, aired?: number, total?: number, assume?: number }} opts
  */
-export function episodeBarSlots ({ watched = 0, availableEpisodes = [], aired = 0, total = 0, assume = UNKNOWN_EPISODE_TOTAL } = {}) {
+export function episodeBarSlots ({ watched = 0, availableEpisodes = [], first = 1, aired = 0, total = 0, assume = UNKNOWN_EPISODE_TOTAL } = {}) {
   const barTotal = resolveBarTotal({ total, aired, watched, assume })
   const available = new Set(
     [...availableEpisodes]
-      .map(n => Number(n))
+      .map(n => Number(n) - first + 1)
       .filter(n => Number.isFinite(n) && n > 0)
   )
   const w = Math.max(0, Number(watched) || 0)
@@ -184,16 +191,17 @@ export function pixelCells (count, cssWidth, dpr = 1, gapShare = 0.12) {
 
 /**
  * Merged on-disk spans for the thin availability strip under the smooth progress bar.
- * Consecutive available episodes become one run; gaps appear only where episodes are missing.
+ * Consecutive available episodes become one run; gaps appear only where episodes are missing. `start` and `end` are the show's own
+ * numbers, as `availableEpisodes` are (from `first`, as in `episodeBarSlots`).
  *
- * @param {{ availableEpisodes?: Iterable<number>, aired?: number, total?: number, watched?: number, assume?: number }} opts
+ * @param {{ availableEpisodes?: Iterable<number>, first?: number, aired?: number, total?: number, watched?: number, assume?: number }} opts
  * @returns {{ barTotal: number, runs: Array<{ start: number, end: number, left: number, width: number }> }}
  */
-export function episodeBarDiskRuns ({ availableEpisodes = [], aired = 0, total = 0, watched = 0, assume = UNKNOWN_EPISODE_TOTAL } = {}) {
+export function episodeBarDiskRuns ({ availableEpisodes = [], first = 1, aired = 0, total = 0, watched = 0, assume = UNKNOWN_EPISODE_TOTAL } = {}) {
   const barTotal = resolveBarTotal({ total, aired, watched, assume })
   const eps = [...availableEpisodes]
     .map(n => Number(n))
-    .filter(n => Number.isFinite(n) && n > 0 && n <= barTotal)
+    .filter(n => Number.isInteger(n) && n >= first && n - first < barTotal)
     .sort((a, b) => a - b)
 
   /** @type {Array<{ start: number, end: number }>} */
@@ -207,7 +215,7 @@ export function episodeBarDiskRuns ({ availableEpisodes = [], aired = 0, total =
   const runs = merged.map(({ start, end }) => ({
     start,
     end,
-    left: (start - 1) / barTotal,
+    left: (start - first) / barTotal,
     width: (end - start + 1) / barTotal
   }))
 

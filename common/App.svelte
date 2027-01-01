@@ -88,7 +88,7 @@
     const lost = takeLostKeys()
     // One message for all of them, there for a minute: another can stand in front of it, and a TV remote does not get to its button.
     const { title, description } = lostKeysMessage(lost)
-    if (title) setTimeout(() => toast.warning(title, { description, duration: 60_000 }), 1500)
+    if (title) setTimeout(() => toast.warning(title, { description, duration: 60_000, always: true }), 1500)
     initPhoneLayoutSync()
     enableHistory()
     COMMON.windowReady()
@@ -119,6 +119,8 @@
     }
     // Household TV startup profile picker when 2+ profiles exist on Android TV.
     if (SUPPORTS.isTV) {
+      // Automatically benchmark TV 10-bit decode capability once and enable TV-friendly mode when needed.
+      import('@/modules/player/tvBenchmark.js').then(({ initTvBenchmark }) => initTvBenchmark()).catch(() => {})
       // Auto-focus the initial page entry control on TV boot so the remote cursor is immediately visible.
       setTimeout(() => {
         if (!modal.length && (!document.activeElement || document.activeElement === document.body)) {

@@ -236,6 +236,29 @@ const REASONS = {
     label: 'Downloaded, but it may not be this episode',
     summary: 'The download finished, but Shiro could not make sure any file in it is this episode.'
   },
+  // In Downloads, not finished, and nothing works on it right now: the server it comes from did not answer, or it was not started with the app (statusBridge.js).
+  waiting_to_continue: {
+    label: 'Waiting to continue',
+    summary: 'This download has stopped for now. You can resume it in Downloads.'
+  },
+  // The Download Server does not answer or is busy: the engine asks it again by itself (client/core/webtorrent.js `_waitForRelay`).
+  waiting_for_server: {
+    label: 'Waiting for your download server',
+    summary: 'Your download server has not taken this download yet. Shiro asks it again by itself.'
+  },
+  no_disk_space: {
+    label: 'Not enough free space',
+    summary: 'There was not enough free space for this download. Shiro waits an hour before it tries again.'
+  },
+  // The viewer's Download Server turned the release down, or takes nothing at the moment (refusedReleases.js).
+  server_refused: {
+    label: 'Your download server refused it',
+    summary: 'Your download server does not take this download. Shiro looks for another one.'
+  },
+  server_pass_refused: {
+    label: 'Your download server takes no more',
+    summary: 'The access pass for your download server has reached its limit or has ended. Shiro waits an hour before it tries again.'
+  },
   paused: {
     label: 'Paused',
     summary: 'This download is paused in Downloads.'
@@ -287,6 +310,22 @@ const ENQUEUE_CAUSES = {
     label: 'Usenet app refused it',
     summary: 'Your Usenet app (SABnzbd or NZBGet) did not accept this download.'
   },
+  usenet_app_silent: {
+    label: 'Usenet app not answering',
+    summary: 'Your Usenet app (SABnzbd or NZBGet) did not answer. Check that it is running. Shiro tries again at the next check.'
+  },
+  usenet_app_address: {
+    label: 'Usenet app not found',
+    summary: 'Your Usenet app (SABnzbd or NZBGet) was not found at its address. Check the address in Settings → Seasonal → Usenet.'
+  },
+  usenet_site_unreachable: {
+    label: 'Usenet site not answering',
+    summary: "The Usenet site this download comes from didn't answer properly. Shiro tries again at the next check, and another download if it goes on."
+  },
+  usenet_post_gone: {
+    label: 'No longer on the Usenet site',
+    summary: 'The Usenet site no longer has the download found for this episode. Shiro looks for another one.'
+  },
   // The built-in Usenet download of an automatic download (enqueue.js `downloadNzbBuiltIn`).
   usenet_no_folder: {
     label: 'Download folder needed',
@@ -296,6 +335,10 @@ const ENQUEUE_CAUSES = {
     label: 'Usenet download incomplete',
     summary: 'Parts of the Usenet download found for this episode are missing or damaged, or it is packed like a zip file. Shiro looks for another download.'
   },
+  usenet_unsafe_file: {
+    label: 'Not a file Shiro downloads',
+    summary: 'The Usenet download found for this episode holds a kind of file Shiro does not download. Shiro looks for another download.'
+  },
   usenet_not_saved: {
     label: 'Could not save the download',
     summary: 'The Usenet download could not be saved in the download folder. Check the free space and the folder.'
@@ -304,9 +347,26 @@ const ENQUEUE_CAUSES = {
     label: 'Usenet server trouble',
     summary: 'Your Usenet server could not be reached or refused the login. Shiro tries again at the next check.'
   },
+  usenet_account_full: {
+    label: 'Usenet account is busy',
+    summary: 'Your Usenet account has no free connections. Close other apps that use it, or lower Connections in Settings → Seasonal → Usenet.'
+  },
+  usenet_interrupted: {
+    label: 'Download was cut off',
+    summary: 'Shiro was closed while this episode was downloading. It looks for the episode again.'
+  },
+  // Stopped in Downloads for six hours with nothing working on it (statusBridge.js `STOPPED_MS`).
+  download_stopped: {
+    label: 'Download stopped',
+    summary: 'This download did not go on for hours, so Shiro looks for the episode again.'
+  },
   usenet_not_set_up: {
     label: 'Usenet is not set up',
     summary: 'The best download is on Usenet, and neither a Usenet account nor a Usenet app is set up in Settings → Seasonal → Usenet.'
+  },
+  usenet_key_refused: {
+    label: 'Usenet site did not accept your key',
+    summary: 'Check the key in Settings → Seasonal → Usenet. Shiro tries again at the next check.'
   },
   // The app's own stop at a Usenet site's allowance for the day (newznab.js `dailyLimit`); checked again by itself the next day.
   usenet_day_limit: {

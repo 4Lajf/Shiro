@@ -488,10 +488,10 @@
     box-shadow: none !important;
   }
   :global(:root.tv) .chapter {
-    height: 1.8rem;
+    height: 2rem;
   }
   :global(:root.tv) .chapter div {
-    height: 0.6rem;
+    height: 0.65rem;
     transition: none;
   }
   :global(:root.tv) .seekbar:focus .chapter div,
@@ -502,12 +502,12 @@
     filter: none;
   }
   :global(:root.tv) .thumb-container {
-    bottom: 0.9rem;
+    bottom: 1rem;
   }
   :global(:root.tv) .thumb {
-    width: 1.8rem !important;
-    height: 1.8rem !important;
-    transform: scale(0.75);
+    width: 1.85rem !important;
+    height: 1.85rem !important;
+    transform: scale(0.78);
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1));
   }
   :global(:root.tv) .seekbar:focus .thumb,
@@ -524,13 +524,13 @@
     transform: translate3d(0, 0, 0);
   }
   :global(:root.tv) .tooltip-inner {
-    bottom: 3.2rem;
+    bottom: 3.6rem;
   }
   :global(:root.tv) .tooltip-chapter,
   :global(:root.tv) .tooltip-time {
     background: var(--dark-color);
-    font-size: 1.4rem;
-    padding: 0.3rem 0.9rem;
+    font-size: 1.45rem;
+    padding: 0.35rem 0.95rem;
   }
   :global(:root.tv) .thumbnail {
     width: 26rem;

@@ -10,7 +10,7 @@
   import { SUPPORTS } from '@/modules/support.js'
   import { resizeObserver } from '@/modules/util.js'
   import { youTubeEmbedOrigin, youTubeFallback } from '@/modules/lib/youtube.js'
-  import { showVideoExtras, videoSourcesFor } from '@/modules/anime/showVideoExtras.js'
+  import { showVideoExtras, retryVideoExtras, videoSourcesFor } from '@/modules/anime/showVideoExtras.js'
   import { cutText } from '@/modules/lib/cutText.js'
 
   /** The show's playable videos on its page: one compact 16:9 player with flush rectangular tabs along its top edge
@@ -279,7 +279,8 @@
       <div class='player-shell empty-shell compact-empty'>
         <SectionEmpty
           icon={Film}
-          title='No trailers or videos'
+          title={$extras?.failedVideos ? 'Trailers and videos could not be loaded' : 'No trailers or videos'}
+          onRetry={$extras?.failedVideos ? () => retryVideoExtras(media) : null}
           compact={true}
         />
       </div>

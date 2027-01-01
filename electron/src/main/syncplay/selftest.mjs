@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import net from 'node:net'
 import { encodeMessage, parseBuffer, hashPassword, formatClock, SyncplayClient } from './client.js'
+import { computeDriftRateNudge } from '../../../../common/modules/syncplay/syncGuard.js'
+import { plainSyncplayError } from '../../../../common/modules/plainWords.js'
 
 // 1. Pure framing & helpers
 assert.equal(hashPassword('test').length, 32)
@@ -138,14 +140,8 @@ async function runMockServerTest () {
                 ignoringOnTheFly: { server: 1 }
               }
             }, sock)
-          } else {
-            send(sock, {
-              State: {
-                ping: { latencyCalculation: Date.now() / 1000, clientLatencyCalculation: msg.State.ping?.clientLatencyCalculation },
-                playstate: roomState
-              }
-            })
           }
+          // (A plain report gets no answer, as from the real server.)
         }
       }
     })
@@ -261,6 +257,7 @@ async function runMockServerTest () {
   assert.ok(eventsA.filter((e) => e.ev === 'remotePlaystate').length > remoteBefore, 'initial paused-at-0:00 room emits remotePlaystate')
   const latestRemote = eventsA.filter((e) => e.ev === 'remotePlaystate').at(-1).p
   assert.equal(latestRemote.paused, true, 'initial paused-at-0:00 room emits remotePlaystate to pause any running local video')
+  assert.equal(latestRemote.isEmptyRoom, true, 'and says that the room is empty: a video open in the app keeps its place')
   // Port validation rejects out-of-range ports
   const badPort = await a.connect({ host: '127.0.0.1', port: 99999, room: 'anime-night', username: 'Alice', autoReconnect: false })
   assert.equal(badPort.ok, false)
@@ -390,6 +387,7 @@ async function runMockServerTest () {
   })
   assert.equal(cleartextRes.ok, false)
   assert.match(String(cleartextRes.error || ''), /cleartext/i, 'pre-Hello cleartext refusal must preserve real error')
+  assert.equal(plainSyncplayError(cleartextRes.error), plainSyncplayError('TLS error'), 'a password that was never sent is not called incorrect')
 
   // B6-7: Malformed Set payloads (prototype keys, oversized playlist) must not corrupt Object.prototype or exceed caps.
   for (const [sock, info] of clients) {
@@ -416,4 +414,211 @@ async function runMockServerTest () {
 }
 
 await runMockServerTest()
+
+// 3. A server that keeps time as the real one does: its state to everyone once a second, the delay to a viewer worked out from how
+// soon its timestamp comes back, that viewer's position moved forward by it, and the room where its slowest viewer is.
+// `answersAll`: a server that also answers every report.
+async function startTimingServer ({ answersAll = false } = {}) {
+  const viewers = new Map()
+  const nowSec = () => Date.now() / 1000
+  let paused = true
+  const server = net.createServer((sock) => {
+    const v = { name: '', position: 0, at: nowSec(), rtt: 0, delay: 0, delays: [], reports: 0, buf: '' }
+    const write = (obj) => { if (!sock.destroyed && sock.writable) sock.write(encodeMessage(obj)) }
+    v.positionNow = () => v.position + (paused ? 0 : nowSec() - v.at)
+    v.tell = (iotf) => {
+      const slowest = [...viewers.values()].filter((o) => o.name).sort((a, b) => a.positionNow() - b.positionNow())[0]
+      write({ State: { ping: { latencyCalculation: nowSec(), serverRtt: v.rtt }, playstate: { position: slowest.positionNow(), paused, setBy: slowest.name }, ...(iotf ? { ignoringOnTheFly: iotf } : {}) } })
+    }
+    viewers.set(sock, v)
+    sock.on('error', () => {})
+    sock.on('close', () => viewers.delete(sock))
+    sock.setEncoding('utf8')
+    sock.on('data', (chunk) => {
+      const { messages, rest } = parseBuffer(v.buf + chunk)
+      v.buf = rest
+      for (const msg of messages) {
+        if (msg.TLS) write({ TLS: { startTLS: 'false' } })
+        else if (msg.Hello) {
+          v.name = msg.Hello.username
+          write({ Hello: { username: v.name, room: msg.Hello.room, realversion: '1.7.5', features: {} } })
+        } else if (msg.State) {
+          v.reports++
+          const { ping, playstate, ignoringOnTheFly } = msg.State
+          if (ping.latencyCalculation) {
+            const rtt = nowSec() - ping.latencyCalculation
+            v.rtt = v.rtt ? v.rtt * 0.85 + rtt * 0.15 : rtt
+            v.delay = ping.clientRtt < rtt ? v.rtt / 2 + (rtt - ping.clientRtt) : v.rtt / 2
+            v.delays.push(rtt)
+          }
+          v.position = playstate.position + (playstate.paused ? 0 : v.delay)
+          v.at = nowSec()
+          if (ignoringOnTheFly?.client) {
+            paused = playstate.paused
+            for (const other of viewers.values()) { other.position = v.position; other.at = v.at }
+            for (const other of viewers.values()) {
+              other.tell(other === v ? { client: ignoringOnTheFly.client } : { server: 1 })
+            }
+          } else if (answersAll) v.tell()
+        }
+      }
+    })
+  })
+  const tick = setInterval(() => { for (const v of viewers.values()) if (v.name) v.tell() }, 1000)
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  return {
+    port: server.address().port,
+    of: (name) => [...viewers.values()].find((v) => v.name === name),
+    close: () => { clearInterval(tick); return new Promise((resolve) => server.close(resolve)) }
+  }
+}
+
+/** A viewer whose player follows the room as PlayerPage does: its speed is nudged by the heartbeats. */
+async function timedViewer (srv, username) {
+  const v = { rate: 1, pos: 100, at: Date.now(), paused: true, nudges: 0, seeks: 0 }
+  const advance = () => { const now = Date.now(); if (!v.paused) v.pos += v.rate * (now - v.at) / 1000; v.at = now; return v.pos }
+  const client = v.client = new SyncplayClient((event, p) => {
+    advance()
+    if (event === 'syncHeartbeat') {
+      const plan = computeDriftRateNudge(p.position - v.pos, 1, v.rate !== 1)
+      if (plan.action === 'nudge') { v.nudges++; v.rate = plan.rate; clearTimeout(v.hold); v.hold = setTimeout(() => { advance(); v.rate = 1 }, plan.holdMs) }
+      if (plan.action === 'clear') v.rate = 1
+    } else if (event === 'remotePlaystate' && v.following) {
+      if (p.doSeek) { v.pos = p.position; v.seeks++ }
+      v.paused = p.paused
+    }
+  })
+  assert.equal((await client.connect({ host: '127.0.0.1', port: srv.port, room: 'timed', username, autoReconnect: false })).ok, true)
+  client.setFile({ name: 'ep01.mkv', duration: 1420, size: 100 })
+  const timer = setInterval(() => client.updatePosition({ position: advance(), rate: v.rate }), 100)
+  v.play = () => { advance(); v.paused = false; client.setPlaystate({ paused: false, position: v.pos }) }
+  v.position = advance
+  v.stop = () => { clearInterval(timer); clearTimeout(v.hold); client.disconnect() }
+  return v
+}
+
+{
+  const srv = await startTimingServer()
+  const alice = await timedViewer(srv, 'Alice')
+  const bob = await timedViewer(srv, 'Bob')
+  bob.following = true
+  alice.play()
+  const from = Date.now()
+  const startedAt = alice.position()
+  await new Promise((resolve) => setTimeout(resolve, 5600))
+  const watched = alice.position() - startedAt
+  const passed = (Date.now() - from) / 1000
+  for (const name of ['Alice', 'Bob']) {
+    const { delays, reports } = srv.of(name)
+    assert.ok(delays.length >= 4, `${name}'s delay was measured (${delays.length})`)
+    assert.ok(Math.max(...delays) < 0.2, `the server's timestamp comes back at once, ${name}: ${delays.map((d) => d.toFixed(2))}`)
+    assert.ok(reports <= 16, `two viewers do not keep answering each other: ${reports} reports from ${name}`)
+    assert.ok(reports - delays.length >= 2, 'the regular report goes on beside the answers')
+  }
+  assert.ok(Math.abs(watched - passed) < 0.1, `the episode plays at its own speed: ${watched.toFixed(2)} s in ${passed.toFixed(2)} s`)
+  assert.ok(Math.abs(alice.position() - bob.position()) < 0.3, 'both are at the same place')
+  bob.stop()
+
+  // Alone in the room, its place is this viewer's own report: nothing to catch up with, however it comes back.
+  const before = alice.nudges
+  srv.of('Alice').delay = 0.9
+  srv.of('Alice').position += 0.9
+  await new Promise((resolve) => setTimeout(resolve, 1200))
+  assert.equal(alice.nudges, before, 'a viewer does not chase its own position')
+  alice.stop()
+  await srv.close()
+}
+{
+  // A player that says nothing of where it is any more (it waits for data, or its window is gone) does not hold the others back.
+  const srv = await startTimingServer()
+  const alice = await timedViewer(srv, 'Alice')
+  const bob = await timedViewer(srv, 'Bob')
+  bob.following = true
+  alice.play()
+  await new Promise((resolve) => setTimeout(resolve, 1200))
+  const tell = alice.client.updatePosition
+  alice.client.updatePosition = () => {}
+  const [seeks, place] = [bob.seeks, bob.position()]
+  await new Promise((resolve) => setTimeout(resolve, 9500))
+  assert.equal(bob.seeks, seeks, 'the other viewer is not taken back')
+  assert.ok(bob.position() - place > 9, `and watches on: ${(bob.position() - place).toFixed(1)} s`)
+  assert.ok(Math.abs(srv.of('Alice').positionNow() - bob.position()) < 1, 'the silent one goes on with the room')
+  alice.client.setFile({ name: 'short.mkv', duration: 112, size: 100 })
+  await new Promise((resolve) => setTimeout(resolve, 3500))
+  assert.ok(alice.client.playstate.position <= 112, 'to the end of its file at most')
+  alice.client.updatePosition = tell
+  for (const viewer of [alice, bob]) viewer.stop()
+  await srv.close()
+}
+{
+  // The operator of a managed room is its operator again when the connection is back; the password goes nowhere else.
+  const got = []
+  let conns = 0
+  let answer = true
+  let live = null
+  const server = net.createServer((sock) => {
+    const at = ++conns
+    live = sock
+    let buf = ''
+    sock.on('error', () => {})
+    sock.setEncoding('utf8')
+    sock.on('data', (chunk) => {
+      const { messages, rest } = parseBuffer(buf + chunk)
+      buf = rest
+      for (const msg of messages) {
+        if (msg.TLS) sock.write(encodeMessage({ TLS: { startTLS: 'false' } }))
+        if (msg.Hello) sock.write(encodeMessage({ Hello: { username: msg.Hello.username, room: msg.Hello.room, features: {} } }))
+        if (msg.Set?.file) got.push([at, 'file'])
+        if (msg.Set?.controllerAuth) {
+          got.push([at, msg.Set.controllerAuth.room, msg.Set.controllerAuth.password])
+          sock.write(encodeMessage({ Set: { controllerAuth: { user: 'Me', room: msg.Set.controllerAuth.room, success: answer } } }))
+        }
+      }
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const told = []
+  const me = new SyncplayClient((event, payload) => told.push(JSON.stringify([event, payload])))
+  const opts = { host: '127.0.0.1', port: server.address().port, room: '+ours:ABC', username: 'Me', allowCleartext: true }
+  const wait = async (what, done) => { for (let i = 0; !done(); i++) { assert.ok(i < 800, what); await new Promise((resolve) => setTimeout(resolve, 10)) } }
+  const back = async () => { const before = conns; live.destroy(); await wait('it connects again', () => conns > before && me.connected); await new Promise((resolve) => setTimeout(resolve, 80)) }
+  const auths = () => got.filter((one) => one.length === 3)
+  await me.connect(opts)
+  me.setFile({ name: 'ep.mkv', duration: 1400, size: 1 })
+  me.authenticateController('AB-123-456')
+  await wait('signed in', () => auths().length === 1)
+  await back()
+  assert.deepEqual(got.slice(2), [[2, '+ours:ABC', 'AB-123-456'], [2, 'file']], 'sent again by itself, before anything that needs it')
+  // Refused: said, and not tried again.
+  answer = false
+  await back()
+  assert.equal(auths().length, 3)
+  assert.equal(me.snapshot().logs.filter((entry) => entry.kind === 'error' && /did not accept your operator password/.test(entry.text)).length, 1)
+  await back()
+  assert.equal(auths().length, 3, 'a refused password is forgotten')
+  // Another room, and leaving.
+  answer = true
+  me.authenticateController('AB-123-456')
+  await wait('signed in', () => auths().length === 4)
+  me.changeRoom('+other:DEF')
+  await back()
+  assert.equal(auths().length, 4, 'not in another room')
+  me.authenticateController('CD-123-456')
+  await wait('signed in', () => auths().length === 5)
+  me.disconnect()
+  await me.connect({ ...opts, room: '+other:DEF' })
+  await new Promise((resolve) => setTimeout(resolve, 80))
+  assert.equal(auths().length, 5, 'not after leaving')
+  assert.ok(!told.some((text) => /(?:AB|CD)-123-456/.test(text)), 'the password is in nothing the app is told')
+  me.disconnect()
+  server.close()
+}
+{
+  const srv = await startTimingServer({ answersAll: true })
+  const alice = await timedViewer(srv, 'Alice')
+  await new Promise((resolve) => setTimeout(resolve, 1000))
+  assert.ok(srv.of('Alice').reports <= 8, `a server that answers every report is not answered without end: ${srv.of('Alice').reports}`)
+  alice.stop()
+  await srv.close()
+}
 console.log('syncplay selftest ok')

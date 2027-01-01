@@ -4,18 +4,27 @@
  *
  * Unlike an in-memory `for` loop, pending episodes and the locked release group survive app close/crash:
  * on restart, unfinished jobs automatically resume queueing where they left off, and the Downloads
- * drawer shows live progress with a 1-click "Cancel remaining" button.
+ * drawer shows live progress with a 1-click "Cancel remaining" button. With no connection, a search that does not answer, or
+ * a download engine that is not up yet, a job keeps its episodes and goes on a minute later.
  */
 import { writable } from 'simple-store-svelte'
 import { cache } from '@/modules/cache.js'
 import { COMMON } from '@/modules/bridge.js'
 import { settings as appSettings } from '@/modules/settings.js'
+import { status as networkStatus } from '@/modules/networking.js'
 import { getSeasonalSettings } from '../settings.js'
 import { shiroSourceEnabled } from '@/modules/extensions/shiroSource.js'
+import { knowNumbers, startOwnNumbers } from './ownNumbers.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:bulkQueue')
 const STORAGE_KEY = 'shiro.bulkDownloadQueue'
+/** How long a job waits before it asks again for an episode nobody could be asked about. */
+const ASK_AGAIN_MS = 60_000
+/** How often an episode whose check breaks is tried before the job goes on without it. */
+const MOST_BROKEN_TRIES = 5
+/** Misses that say nothing of the episode: the search was away, busy or still looking (client.js `recordIndexUnavailable`). */
+const NOT_ANSWERED = new Set(['index_unavailable', 'index_busy', 'index_looking'])
 
 /**
  * @typedef {{
@@ -28,6 +37,7 @@ const STORAGE_KEY = 'shiro.bulkDownloadQueue'
  *   total: number,
  *   done: number,
  *   enqueued: number,
+ *   failed?: number,
  *   lockedGroup: string,
  *   sizeOverride: string | null,
  *   startedAt: number
@@ -118,7 +128,8 @@ export async function gatherDownloadContext () {
 
 /**
  * Enqueue a persistent, cancellable multi-episode job for a show and run it immediately.
- * Survives app restart if interrupted mid-queue.
+ * Survives app restart if interrupted mid-queue. Another job of the same show goes on: this one takes the episodes that one does not
+ * have left.
  *
  * @param {{
  *   anilistId: number,
@@ -133,27 +144,31 @@ export async function gatherDownloadContext () {
  */
 export async function startBulkDownloadJob ({ anilistId, episodes, media = null, displayTitle = '', cover = '', preferredGroup = '', sizeOverride = null } = {}) {
   const idNum = Number(anilistId)
-  const cleanEps = [...new Set((Array.isArray(episodes) ? episodes : []).map(Number).filter((n) => Number.isFinite(n) && n >= 1))].sort((a, b) => a - b)
+  const cleanEps = [...new Set((Array.isArray(episodes) ? episodes : []).map(Number).filter((n) => Number.isFinite(n) && n >= 0))].sort((a, b) => a - b)
   if (!idNum || !cleanEps.length) {
     return { ok: false, cancelled: false, enqueued: 0, group: '', episodes: [] }
   }
+  const jobs = loadStored()
+  const alreadyQueued = new Set(jobs.filter((j) => j.anilistId === idNum).flatMap((j) => j.remaining))
+  const newEps = cleanEps.filter((n) => !alreadyQueued.has(n))
+  if (!newEps.length) return { ok: true, cancelled: false, enqueued: cleanEps.length, group: '', episodes: cleanEps }
   const resolvedMedia = media?.id ? media : cache.getMedia(idNum)
   const job = {
     id: `${idNum}:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`,
     anilistId: idNum,
     displayTitle: displayTitle || resolvedMedia?.title?.userPreferred || resolvedMedia?.title?.romaji || `#${idNum}`,
     cover: cover || resolvedMedia?.coverImage?.large || resolvedMedia?.coverImage?.medium || '',
-    episodes: cleanEps,
-    remaining: [...cleanEps],
-    total: cleanEps.length,
+    episodes: newEps,
+    remaining: [...newEps],
+    total: newEps.length,
     done: 0,
     enqueued: 0,
+    failed: 0,
     lockedGroup: String(preferredGroup || '').trim(),
     sizeOverride: sizeOverride != null ? String(sizeOverride) : null,
     startedAt: Date.now()
   }
-  const existing = loadStored().filter((j) => j.anilistId !== idNum)
-  saveStored([...existing, job])
+  saveStored([...jobs, job])
   return runJob(job.id, resolvedMedia)
 }
 
@@ -167,6 +182,7 @@ export function cancelBulkDownloadJob (jobId) {
 
 /** Resume any unfinished bulk download jobs persisted from an earlier session. */
 export function resumePendingBulkJobs () {
+  startOwnNumbers()
   const pending = loadStored()
   bulkDownloadJobs.value = pending
   if (!pending.length) return
@@ -179,13 +195,25 @@ export function resumePendingBulkJobs () {
 async function runJob (jobId, mediaHint = null) {
   const controller = new AbortController()
   controllers.set(jobId, controller)
+  const askAgainLater = () => {
+    setTimeout(() => {
+      const job = loadStored().find((j) => j.id === jobId)
+      if (job) runJob(jobId, mediaHint).catch((e) => debug('bulk job failed', jobId, e))
+    }, ASK_AGAIN_MS).unref?.()
+  }
   const execute = async () => {
     const { grabShow } = await import('./client.js')
     let firstPicker = null
     let enqueued = 0
     let lockedGroup = ''
     let allEpisodes = []
+    let waiting = false
+    let declined = false
     try {
+      // A run kept from before the show was known to have an episode 0 is one too high: it is moved first.
+      const { anilistId } = loadStored().find((j) => j.id === jobId) || {}
+      if (anilistId) await knowNumbers([mediaHint?.id ? mediaHint : (cache.getMedia(anilistId) || { id: anilistId })], { waitMs: 10_000 })
+      bulkDownloadJobs.value = loadStored()
       while (!controller.signal.aborted) {
         const jobs = loadStored()
         const idx = jobs.findIndex((j) => j.id === jobId)
@@ -197,6 +225,7 @@ async function runJob (jobId, mediaHint = null) {
           saveStored(jobs.filter((j) => j.id !== jobId))
           break
         }
+        if (networkStatus.value === 'offline') { waiting = true; break }
         const episode = job.remaining[0]
         const remaining = [...job.remaining]
         const media = mediaHint?.id ? mediaHint : (cache.getMedia(job.anilistId) || null)
@@ -210,19 +239,36 @@ async function runJob (jobId, mediaHint = null) {
           media
         })
         if (controller.signal.aborted) break
+        // The viewer closed a question about the download (where it goes, mobile data): their answer for the whole run.
+        if (res?.cancelled) {
+          declined = true
+          enqueued = job.enqueued
+          saveStored(loadStored().filter((j) => j.id !== jobId))
+          break
+        }
+        const isBroken = !!res?.error
+        if (isBroken) job.brokenTries = (job.brokenTries || 0) + 1
+        if ((isBroken && job.brokenTries < MOST_BROKEN_TRIES) || res?.engineAway || NOT_ANSWERED.has(res?.picker?.reason)) {
+          if (isBroken) saveStored(loadStored().map((j) => (j.id === jobId ? job : j)))
+          firstPicker = firstPicker || res.picker || null
+          waiting = true
+          break
+        }
 
         if (!job.lockedGroup && res?.group) {
           job.lockedGroup = String(res.group)
           lockedGroup = job.lockedGroup
         }
         const covered = Number(res?.episodesCovered) || 0
-        const batchCoveredAll = !!(res?.ok && res.enqueued > 0 && res.batch === true && covered >= remaining.length)
+        const maxRemaining = remaining.length ? Math.max(...remaining) : 0
+        const batchCoveredAll = !!(res?.ok && res.enqueued > 0 && res.batch === true && remaining[0] <= 1 && covered >= maxRemaining)
         if (res?.ok && (res.enqueued > 0 || res.matched > 0)) {
           const gain = batchCoveredAll ? remaining.length : 1
           job.enqueued += gain
           enqueued = job.enqueued
-        } else if (!firstPicker && res?.picker) {
-          firstPicker = res.picker
+        } else {
+          job.failed = (job.failed || 0) + 1
+          if (!firstPicker && res?.picker) firstPicker = res.picker
         }
 
         if (batchCoveredAll) {
@@ -232,6 +278,7 @@ async function runJob (jobId, mediaHint = null) {
           job.done = Math.min(job.total, job.done + 1)
           job.remaining = job.remaining.slice(1)
         }
+        job.brokenTries = 0
 
         const latest = loadStored()
         const nextJobs = job.remaining.length
@@ -242,9 +289,11 @@ async function runJob (jobId, mediaHint = null) {
     } finally {
       controllers.delete(jobId)
     }
+    if (waiting) askAgainLater()
     return {
       ok: enqueued > 0,
-      cancelled: controller.signal.aborted,
+      ...(waiting ? { reason: 'index_unavailable' } : {}),
+      cancelled: declined || controller.signal.aborted,
       enqueued,
       group: lockedGroup,
       episodes: allEpisodes,

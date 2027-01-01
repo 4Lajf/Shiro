@@ -7,13 +7,16 @@
  * is verified by code review rather than a plain-Node selftest.
  */
 import { getId } from '@/modules/anime/animehash.js'
-import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents } from '@/modules/torrent.js'
+import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents, episodeRowMemory } from '@/modules/torrent.js'
 import { planRemoval, torrentInfoByMedia } from './actions.js'
-import { holdsEpisode } from '@/modules/anime/joinedFile.js'
+import { holdsEpisode, episodeNumber } from '@/modules/anime/joinedFile.js'
+import { learnEpisodeZero } from '@/modules/anime/nextEpisode.js'
 import { COMMON } from '@/modules/bridge.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { getLibraryRoots, scanLibraryFolders, loadDefaultDownloadFolder } from './scan.js'
-import { loadDiskMap, verifyDiskMap } from './diskMap.js'
+import { libraryDiskMap, loadDiskMap, verifyDiskMap } from './diskMap.js'
+import { downloadedBytes, heldBytes } from './storage.js'
+import { loadAudioMap, verifyAudioMap } from './sidecarAudio.js'
 import { withoutWrong } from './wrongEpisode.js'
 import { startLibraryWatch } from './folderWatch.js'
 import { withPlayedFile } from './playedFiles.js'
@@ -51,10 +54,7 @@ export function torrentInfoForAllMedia () {
   for (const t of [loadedTorrent.value, ...(stagingTorrents.value || []), ...(seedingTorrents.value || []), ...(completedTorrents.value || [])]) {
     const h = String(t?.infoHash || '').toLowerCase()
     if (!h || sizeByHash.has(h)) continue
-    const bytes = Number(t?.downloaded) > 0
-      ? Number(t.downloaded)
-      : Math.round((Number(t?.size) || 0) * Math.min(1, Math.max(0, Number(t?.progress) || 0)))
-    sizeByHash.set(h, bytes)
+    sizeByHash.set(h, Math.round(heldBytes(episodeRowMemory.recall(h)?.rows) || downloadedBytes(t)))
   }
   for (const info of byMedia.values()) {
     let bytes = 0
@@ -73,8 +73,8 @@ export function torrentInfoForAllMedia () {
  * @returns {string[]}
  */
 export function torrentHashesForEpisode (mediaId, episode) {
-  const ep = Number(episode)
-  if (!mediaId || !Number.isFinite(ep) || ep < 1) return []
+  const ep = episodeNumber(episode)
+  if (!mediaId || ep == null) return []
 
   const hashSet = new Set()
   for (const hash of currentTorrentHashes()) {
@@ -101,15 +101,18 @@ export function torrentHashesForEpisode (mediaId, episode) {
 export function removalPlanFor (card, episode = null) {
   const mediaId = card?.media?.id
   const hashes = episode == null ? card?.torrentHashes || [] : torrentHashesForEpisode(mediaId, episode)
-  const names = new Map()
+  const known = new Map()
   for (const torrent of [loadedTorrent.value, ...stagingTorrents.value, ...seedingTorrents.value, ...completedTorrents.value]) {
-    if (torrent?.infoHash && torrent.name) names.set(torrent.infoHash, torrent.name)
+    if (!torrent?.infoHash || !torrent.name || known.has(torrent.infoHash)) continue
+    const held = heldBytes(episodeRowMemory.recall(torrent.infoHash)?.rows)
+    known.set(torrent.infoHash, { name: torrent.name, bytes: Math.round(held || downloadedBytes(torrent)), whole: !held })
   }
   return planRemoval({
     mediaId,
     episode,
     files: card?.files || [],
-    torrents: hashes.map(hash => ({ hash, name: names.get(hash), item: getId(hash, {}, true) }))
+    torrents: hashes.map(hash => ({ hash, ...known.get(hash), item: getId(hash, {}, true) })),
+    others: Object.entries(libraryDiskMap.value || {}).filter(([, entry]) => entry?.mediaId !== mediaId).map(([path]) => path)
   })
 }
 
@@ -128,6 +131,7 @@ export function removalPlanFor (card, episode = null) {
  */
 export async function initLibrary () {
   loadDiskMap()
+  loadAudioMap()
   await loadDefaultDownloadFolder()
 
   const roots = getLibraryRoots()
@@ -135,11 +139,21 @@ export async function initLibrary () {
   if (roots.length && !SUPPORTS.isAndroid) {
     const { removed } = await verifyDiskMap((p) => COMMON.pathExists(p))
     if (removed.length) debug(`Startup verify dropped ${removed.length} missing disk-map entr${removed.length === 1 ? 'y' : 'ies'}`)
+    await verifyAudioMap((p) => COMMON.pathExists(p))
   }
 
   // A video that appears in a Library folder, or goes from it, is read without the Library being opened (half-built audit
   // 2026-11-12, HB23). Not on Android: its folders cannot be listed from here.
-  if (!SUPPORTS.isAndroid) libraryWatch = startLibraryWatch({ bridge: COMMON, roots: getLibraryRoots, scan: scanLibraryNow, onSettings: (changed) => settings.subscribe(() => changed()) })
+  if (!SUPPORTS.isAndroid) {
+    libraryWatch = startLibraryWatch({ bridge: COMMON, roots: getLibraryRoots, scan: scanLibraryNow, onSettings: (changed) => settings.subscribe(() => changed()) })
+    // Pick up files added, moved, or reorganized while Shiro was closed so PC Remote Host and Releases
+    // immediately see the full library without requiring a manual Library tab visit.
+    if (roots.length) {
+      scanLibraryNow().then((res) => {
+        if (res?.again) libraryWatch?.scheduleAgain?.({ reset: true })
+      }).catch(() => {})
+    }
+  }
 }
 
 /** Active folder watch handle (used to schedule a 2-minute retry when an open/post-download scan got noAnswer). */
@@ -252,6 +266,15 @@ export {
   verifyDiskMap
 } from './diskMap.js'
 export { buildLibraryCard, mediaSortTitle, formatMediaSeason } from './aggregate.js'
+
+/**
+ * Finds out which of these Library shows have an episode 0, so the next episode is the right one (anime/nextEpisode.js). The page asks
+ * for the rows on screen, on any tab: a whole Planning tab can be thousands of lookups. A completed show too: its episodes are listed.
+ * @param {any[]} medias
+ */
+export function learnLibraryEpisodeZero (medias) {
+  return learnEpisodeZero((medias || []).filter((media) => media && !media.unlinked))
+}
 export {
   resolveAiredCount,
   resolveTotalCount,
@@ -262,7 +285,7 @@ export {
   episodeRanges,
   nextEpisodeRange
 } from './episodeMath.js'
-export { nextPlayEpisode, nextDownloadEpisode, availableEpisodes, episodeHasDownload, episodesGone } from './actions.js'
+export { nextPlayEpisode, nextDownloadEpisode, availableEpisodes, episodeHasDownload, episodesGone, removalAfterDelete, deleteQuestion, freedBytes } from './actions.js'
 export { libraryRequest } from './libraryRequest.js'
 export {
   VALID_SORT_KEYS,
@@ -273,7 +296,9 @@ export {
   isMediaCurrentlyAiring,
   resolveNextPlayEpisode,
   resolveCardProgressState,
+  steppedEntry,
   rebalanceLibraryListsByStatus,
+  withHeldEntries,
   collectLibraryFilterOptions,
   filterByLibraryFacets,
   applyLibraryRequest,

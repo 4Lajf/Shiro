@@ -95,9 +95,15 @@ class Episodes {
         return this.requestEpisodes(idMal, 1, true)
     }
 
+    /**
+     * The run of episodes a release holds, or null. A file name's own run counts only where it can be one: `Kaiju No. 8 - 10` and `Season 2 - 05`
+     * are a name's number and then the episode, and a run that leaves the known episode out (`2-5 Jigen no Ririsa - 01`) is the name's.
+     */
     handleArray(episodes, fileName) {
         const episodeArray  = (Array.isArray(episodes) && episodes?.length && episodes)
-        const fileMatch = !episodeArray && fileName?.match(/(?<!Part\s)(?<!Cour\s)\b(\d+)\s*[-~]\s*(\d+)\b/i)?.slice(1)?.map(n => +n.trim())?.filter(n => isValidNumber(n))
+        const fileMatch = !episodeArray && fileName?.match(/(?<!Part\s)(?<!Cour\s)\b(?:(\d+)(?:-|\s*~\s*)(\d+)|(0*[1-9]\d*)\s*-\s*(\d+)(?<=\b0\d+\s*-\s*\d+))\b/i)?.slice(1)?.filter(n => n != null)?.map(n => +n.trim())?.filter(n => isValidNumber(n))
+        const known = episodes == null || episodes === '' ? NaN : Number(episodes)
+        if (fileMatch && (known < fileMatch[0] || known > fileMatch[1])) return null
         const episodeParts = episodeArray || (typeof episodes === 'string' && episodes.match(/^\d+\s*~\s*\d+$/) && episodes.split(/~\s*/)?.map(n => +n.trim())?.filter(n => isValidNumber(n))) || (fileMatch?.length && fileMatch)
         if (episodeParts?.length && ((Number(episodeParts[0]) || episodeParts[0]) < (Number(episodeParts[1]) || episodeParts[1]))) return { first: (Number(episodeParts[0]) || episodeParts[0]), last: (Number(episodeParts[1]) || episodeParts[1]) }
         return null

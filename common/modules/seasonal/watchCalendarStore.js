@@ -66,6 +66,8 @@ export const calendarSyncBridge = {
   getSnapshot: () => null,
   /** @type {(incoming: any) => boolean} */
   applyRemote: () => false,
+  /** @type {(snap?: any) => void} */
+  markSynced: () => {},
   /** @type {(resets: any) => number} */
   clearSeenRatios: () => 0,
   /** @type {(fn: (e: { source: string }) => void) => () => void} */
@@ -74,10 +76,11 @@ export const calendarSyncBridge = {
     pendingChangeListeners.add(fn)
     return () => pendingChangeListeners.delete(fn)
   },
-  /** @param {{ getSnapshot: () => any, applyRemote: (incoming: any) => boolean, clearSeenRatios: (resets: any) => number, onChange: (fn: any) => () => void }} impl */
+  /** @param {{ getSnapshot: () => any, applyRemote: (incoming: any) => boolean, markSynced?: (snap?: any) => void, clearSeenRatios: (resets: any) => number, onChange: (fn: any) => () => void }} impl */
   bind (impl) {
     this.getSnapshot = impl.getSnapshot
     this.applyRemote = impl.applyRemote
+    if (typeof impl.markSynced === 'function') this.markSynced = impl.markSynced
     this.clearSeenRatios = impl.clearSeenRatios
     this.onChange = impl.onChange
     for (const fn of [...pendingChangeListeners]) {

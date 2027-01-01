@@ -62,6 +62,21 @@ assert.equal(resetPaired.remoteServer.mac, 'AA:BB:CC:DD:EE:FF', 'WoL MAC preserv
 assert.equal(resetPaired.remoteServer.tvWolRelay, 'https://relay.example/wake', 'tvWolRelay preserved')
 assert.equal(resetPaired.remoteServer.syncSettings, false, 'non-pairing syncSettings preference resets to default')
 
+// Each kind of server keeps all it needs to connect: a sign-in by name and password has no token.
+for (const signIn of [
+  { mode: 'webdav', username: 'me', password: 'pass' },
+  { mode: 'http-index', username: 'me', password: 'pass' },
+  { mode: 'jellyfin', token: 'key', userId: 'user-1' },
+  { mode: 'emby', token: 'key', userId: 'user-1' },
+  { mode: 'plex', token: 'key' },
+  { mode: 'custom', token: 'key' },
+  { mode: 'pc', token: 'key', wakeUrl: 'http://192.168.1.2:8790/wake', fallbackUrl: 'http://100.64.0.10:8789' }
+]) {
+  const server = { enabled: true, modeChosen: true, url: 'http://192.168.1.15:5005', ...signIn }
+  const { remoteServer } = buildResetSettingsValue({ ...defaultSettings, remoteServer: server }, defaultSettings)
+  for (const [key, value] of Object.entries(server)) assert.equal(remoteServer[key], value, `${signIn.mode}: ${key}`)
+}
+
 // 2. Unpaired install resets remoteServer cleanly to default.
 const resetUnpaired = buildResetSettingsValue({ ...defaultSettings, playerSeek: 15, firstLaunchDone: false }, defaultSettings)
 assert.equal(resetUnpaired.playerSeek, 5)

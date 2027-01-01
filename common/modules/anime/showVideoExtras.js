@@ -14,10 +14,12 @@ import { fetchAnimeThemesGraphQL } from '@/modules/anime/animeThemes.js'
 
 /** How many shows' extras are kept: the page open now and the few opened before it. */
 const KEPT = 8
-/** @type {Map<number, { store: import('simple-store-svelte').Writable<{ malTrailers: Array<{ id: string, title: string }>, animeThemes: Array<any>, full: any, loadingVideos: boolean, loadingThemes: boolean }>, askedFull: boolean, fullRetryAt: number, askedMal: boolean, askedThemes: boolean, pendingFull: boolean, pendingMal: boolean, pendingThemes: boolean }>} */
+/** @type {Map<number, { store: import('simple-store-svelte').Writable<{ malTrailers: Array<{ id: string, title: string }>, animeThemes: Array<any>, full: any, loadingVideos: boolean, loadingThemes: boolean, failedVideos: boolean, failedThemes: boolean }>, failedFull: boolean, failedMal: boolean, askedFull: boolean, fullRetryAt: number, askedMal: boolean, askedThemes: boolean, pendingFull: boolean, pendingMal: boolean, pendingThemes: boolean }>} */
 const kept = new Map()
 const FULL_RETRY_COOLDOWN_MS = 60_000
-const NONE = writable({ malTrailers: [], animeThemes: [], full: null, loadingVideos: false, loadingThemes: false })
+/** `failedVideos`, `failedThemes`: a site did not answer, so none found does not mean there are none. */
+const nothingYet = () => ({ malTrailers: [], animeThemes: [], full: null, loadingVideos: false, loadingThemes: false, failedVideos: false, failedThemes: false })
+const NONE = writable(nothingYet())
 
 /** Whether the copy's related MUSIC entries were read with their trailers (a lean copy's relations have no `trailer` key). @param {any} media */
 export function musicTrailersRead (media) {
@@ -35,7 +37,10 @@ export function showVideoExtras (media) {
   let entry = kept.get(id)
   if (!entry) {
     entry = {
-      store: writable({ malTrailers: [], animeThemes: [], full: null, loadingVideos: false, loadingThemes: false }),
+      store: writable(nothingYet()),
+      failedFull: false,
+      failedMal: false,
+      failedThemes: false,
       askedFull: false,
       fullRetryAt: 0,
       askedMal: false,
@@ -54,9 +59,11 @@ export function showVideoExtras (media) {
   const syncLoading = () => {
     const loadingVideos = entry.pendingFull || entry.pendingMal
     const loadingThemes = entry.pendingThemes
-    store.update((value) => (value.loadingVideos === loadingVideos && value.loadingThemes === loadingThemes)
+    const failedVideos = !loadingVideos && (entry.failedFull || entry.failedMal)
+    const failedThemes = !loadingThemes && entry.failedThemes
+    store.update((value) => (value.loadingVideos === loadingVideos && value.loadingThemes === loadingThemes && value.failedVideos === failedVideos && value.failedThemes === failedThemes)
       ? value
-      : { ...value, loadingVideos, loadingThemes })
+      : { ...value, loadingVideos, loadingThemes, failedVideos, failedThemes })
   }
   // The page's copy may come from the fallback provider or from the lean list fetch, which have no trailer, links or music trailers.
   if (!entry.askedFull && Date.now() >= entry.fullRetryAt && (!media.trailer?.id || !media.externalLinks?.length || !musicTrailersRead(media))) {
@@ -77,6 +84,7 @@ export function showVideoExtras (media) {
       entry.fullRetryAt = Date.now() + FULL_RETRY_COOLDOWN_MS
     }).finally(() => {
       entry.pendingFull = false
+      entry.failedFull = !entry.askedFull
       syncLoading()
     })
   }
@@ -89,6 +97,7 @@ export function showVideoExtras (media) {
       if (Array.isArray(list)) store.update((value) => ({ ...value, malTrailers: list }))
     }).catch(() => { entry.askedMal = false }).finally(() => {
       entry.pendingMal = false
+      entry.failedMal = !entry.askedMal
       syncLoading()
     })
   }
@@ -101,10 +110,18 @@ export function showVideoExtras (media) {
       if (Array.isArray(list) && list.length) store.update((value) => ({ ...value, animeThemes: list }))
     }).catch(() => { entry.askedThemes = false }).finally(() => {
       entry.pendingThemes = false
+      entry.failedThemes = !entry.askedThemes
       syncLoading()
     })
   }
   return store
+}
+
+/** "Try again" on a show's page: what did not answer is asked again now. @param {any} media the page's copy of the show */
+export function retryVideoExtras (media) {
+  const entry = kept.get(media?.id)
+  if (entry) entry.fullRetryAt = 0
+  showVideoExtras(media)
 }
 
 /**

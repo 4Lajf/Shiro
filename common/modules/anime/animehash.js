@@ -96,6 +96,15 @@ function ensureHashIndexes () {
   }
 }
 
+// The history was reset (Settings): what is held here goes with it, or the next record written would bring all of it back.
+cache.history?.subscribe?.((history) => {
+  const stored = Array.isArray(history?.animeResolvedHash) ? history.animeResolvedHash : []
+  if (stored === hashes.value || (!stored.length && !hashes.value.length)) return
+  hashes.value = stored
+  rebuildHashIndexes(stored)
+  animeHashVersion.value = (animeHashVersion.value || 0) + 1
+})
+
 function unindexMediaEntryIfUnused (mediaId, entry) {
   if (mediaId == null) return
   if (entry.mediaId === mediaId) return
@@ -169,13 +178,16 @@ function pushFiles(files, data) {
         parseObject: data.parseObject,
         ...(data.seasonalRuntimeVerified ? { seasonalRuntimeVerified: true, seasonalFilePath: data.seasonalFilePath } : {}),
         ...(data.locked ? { locked: data.locked } : {}),
+        ...(data.locked && data.alongside ? { alongside: true } : {}),
         ...(data.failed && !data.locked ? { failed: data.failed } : {}),
         cachedAt: Date.now(),
-        updatedAt: Date.now()
+        updatedAt: data.at || Date.now()
     })
 }
 
+/** @param {string} hash @param {any} data `at`: when the viewer said it, where that is kept in the Library too (library/playerCorrection.js) */
 export function setHash(hash, data) {
+    if (!hash) return // a file from the disk is no download: kept under no hash, its record could never be found again
     ensureHashIndexes()
     const lowerHash = typeof hash === 'string' ? hash.toLowerCase() : ''
     const existing = lowerHash ? byHashIndex.get(lowerHash) : hashes.value.find(item => equalsIgnoreCase(item.hash, hash))
@@ -204,12 +216,15 @@ export function setHash(hash, data) {
                     ...(data.seasonalRuntimeVerified ? { seasonalRuntimeVerified: true, seasonalFilePath: data.seasonalFilePath } : {}),
                     ...(data.locked ? { locked: data.locked } : {}),
                     ...(data.failed && !data.locked ? { failed: data.failed } : {}),
-                    updatedAt: Date.now()
+                    updatedAt: data.at || Date.now()
                 })
                 if (!data.seasonalRuntimeVerified) {
                     delete existingFile.seasonalRuntimeVerified
                     delete existingFile.seasonalFilePath
                 }
+                // Set by the viewer through another file of the pack ("Change show"), not by itself: a later change takes it along again.
+                if (data.locked && data.alongside) existingFile.alongside = true
+                else delete existingFile.alongside
                 if ((data.locked || !data.failed) && existingFile.failed) delete existingFile.failed
                 if (!data.episode && existingFile.episode) delete existingFile.episode
                 if (!data.season && existingFile.season) delete existingFile.season
@@ -281,6 +296,15 @@ export function setHash(hash, data) {
     write(hashes.value, true)
 }
 
+/** The viewer's own word about one file of a download is taken back: what is known of the file is found out again. @param {string} hash @param {string} fileHash */
+export function forgetFile (hash, fileHash) {
+  ensureHashIndexes()
+  const item = byHashIndex.get(String(hash || '').toLowerCase())
+  if (!fileHash || !item?.files?.some((file) => equalsIgnoreCase(file.fileHash, fileHash))) return
+  item.files = item.files.filter((file) => !equalsIgnoreCase(file.fileHash, fileHash))
+  write(hashes.value)
+}
+
 function normalizedSeasonalFileMapping (value) {
   const fileHash = String(value?.fileHash || '').trim()
   const mediaId = Number(value?.targetMediaId ?? value?.mediaId)
@@ -302,9 +326,11 @@ function normalizedSeasonalFileMapping (value) {
  * through `setHash`.
  *
  * @param {string} hash
+ * @param {unknown} hash
  * @param {unknown} mappings
+ * @param {{ merge?: boolean }} [opts] When `merge: true`, add/update only the incoming file proofs without wiping sibling episodes on the same pack hash (TorBox / Download Server multi-episode packs & post-restart DiskProof).
  */
-export function replaceSeasonalFileMappings (hash, mappings) {
+export function replaceSeasonalFileMappings (hash, mappings, { merge = false } = {}) {
   const normalizedHash = String(hash || '').trim().toLowerCase()
   if (!normalizedHash) return
   const byFileHash = new Map()
@@ -330,7 +356,7 @@ export function replaceSeasonalFileMappings (hash, mappings) {
   const accepted = [...byFileHash.values()].filter((mapping) => !lockedFileHashes.has(mapping.fileHash))
   if (!existing && !accepted.length) return
 
-  clearLiveSeasonalMappingsForHash(normalizedHash)
+  if (!merge) clearLiveSeasonalMappingsForHash(normalizedHash)
 
   if (!existing) {
     existing = {
@@ -344,10 +370,10 @@ export function replaceSeasonalFileMappings (hash, mappings) {
   }
 
   const replacing = new Set(accepted.map((mapping) => mapping.fileHash))
-  // Remove every previous seasonal row first (including mappings that became unproven), then
-  // replace only non-locked parser rows for file hashes the current oracle proves.
+  // Full replacement (WebTorrent P2P) removes every previous seasonal row first; additive merge
+  // (TorBox / Download Server / DiskProof) preserves sibling proven episodes on the same pack hash.
   const retained = previousFiles.filter((file) =>
-    !file?.seasonalRuntimeVerified && !replacing.has(file?.fileHash)
+    (merge || !file?.seasonalRuntimeVerified) && !replacing.has(file?.fileHash)
   )
   existing.hash = normalizedHash
   existing.files = [
@@ -450,7 +476,7 @@ export function getHash(mediaId, data, ignoreCached = false, ignoreExpiry = fals
     if (!fileOnly && !seasonalRuntimeVerifiedOnly && item.mediaId === mediaId && item.episode === requestedEpisode && (item.parseObject || data?.client) && (ignoreExpiry || item.locked || (item.updatedAt >= now - cacheDuration))) matchFound = true // Root match
     else if (Array.isArray(item.files) && item.files?.length) {
       const semiMatch = !fileOnly && !seasonalRuntimeVerifiedOnly
-        ? item.files.find(file => item.mediaId === mediaId && file.episode === requestedEpisode && (item.parseObject || data?.client)) // Semi file-level match: item-level mediaId
+        ? item.files.find(file => item.mediaId === mediaId && recordHoldsEpisode(file, requestedEpisode) && (item.parseObject || data?.client)) // Semi file-level match: item-level mediaId
         : null
       if (semiMatch && (ignoreExpiry || item.locked || (item.updatedAt >= now - cacheDuration))) matchFound = true
       else {

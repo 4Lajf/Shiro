@@ -52,7 +52,7 @@
   import DOMPurify from 'dompurify'
   import { TriangleAlert, CircleAlert, Github, Folder, FileQuestion, Trash2, CircleX, ChevronDown, ChevronUp, SquarePlus, Adult, Settings, RefreshCw, Copy, Check, QrCode } from 'lucide-svelte'
   import { openTvDropModal } from '@/modules/remoteServer/tvCast.js'
-  import { getExtensionSetupSpec, getExtensionIndexSettingKey, isOwnLocalIndexUrl, isExplicitExternalIndexUrl, isManagedRemoteIndexUrl } from '@/modules/extensions/extensionSetup.js'
+  import { getExtensionSetupSpec, extensionSettingValue, getExtensionIndexSettingKey, isOwnLocalIndexUrl, isExplicitExternalIndexUrl, isManagedRemoteIndexUrl } from '@/modules/extensions/extensionSetup.js'
   import { remoteServerLabel, remoteHostIndexUrl } from '@/modules/remoteServer/client.js'
   import { ANIME_INDEX_EXTENSION_REPO, hasExtensionFromSource } from '@/modules/extensions/defaultSources.js'
   import { openExtensionPrompt } from '@/modules/extensions/extensionPrompt.js'
@@ -102,7 +102,7 @@
     pendingSource = true
     try {
       failedSource = await extensionManager.addSource(source || sourceUrl)
-      sourceUrl = ''
+      if (!failedSource) sourceUrl = ''
       updateAvailable()
     } finally {
       pendingSource = false
@@ -160,8 +160,8 @@
     }
   }
 
-  function getSettingValue(key, settingKey, defaultValue) {
-    return settings.extensionsNew[key]?.settings?.[settingKey] ?? defaultValue ?? ''
+  function getSettingValue(key, field, defaultValue) {
+    return extensionSettingValue(field, settings.extensionsNew[key]?.settings?.[field.key.slice(0, 100)], defaultValue ?? '')
   }
 
   function setSettingValue(key, setKey, value) {
@@ -189,10 +189,10 @@
     }
     return source
   }
-  function copySourcePath(source) {
+  async function copySourcePath(source) {
     const value = sourceCopyValue(source)
     if (!value) return
-    copyToClipboard(value, 'source address')
+    if (!await copyToClipboard(value, 'source address')) return
     copiedSource = source
     clearTimeout(copiedTimer)
     copiedTimer = setTimeout(() => { copiedSource = '' }, 1500)
@@ -214,15 +214,15 @@
     <label for='rss-autofile'>{settings.rssAutofile ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Live peer counts' description='Check how many peers are sharing each source when the list opens. Slower, but the numbers are current.'>
+<SettingCard title='Live peer counts' description='When a list opens, count the peers where the number is missing, and again for the first entries of a list older than a day. Click a number to count it again.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='rss-autoscrape' bind:checked={settings.torrentAutoScrape} />
     <label for='rss-autoscrape'>{settings.torrentAutoScrape ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
 {/if}
-<!-- Android (Phone & TV) always plays on tap; desktop chooses between download and play right away. -->
-{#if !SUPPORTS.isAndroid}
+<!-- Android (Phone & TV) and LG webOS always play on tap; desktop chooses between download and play right away. -->
+{#if !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
   <SettingCard title='What a click does' description="What happens when you click an entry in an episode's list: download it, or play it right away.">
     <SelectMenu variant='control' class='bg-dark mw-220 w-220' label='What a click does' options={CLICK_ACTION_OPTIONS} bind:value={settings.torrentClickAction} />
   </SettingCard>
@@ -399,7 +399,7 @@
                         {/if}
                       </span>
                       {#if !usingCustomServer && !usingPairedPc && li.running && li.tailscaleAttached && li.tailscaleUrl}
-                        <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm local-index-btn' use:hoverTip={'Copy Tailscale URL'} aria-label='Copy Tailscale URL' use:click={() => copySourcePath(li.tailscaleUrl)}>
+                        <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm local-index-btn' use:hoverTip={'Copy Tailscale address'} aria-label='Copy Tailscale address' use:click={() => copySourcePath(li.tailscaleUrl)}>
                           <span>Tailscale: {li.tailscaleUrl}</span>
                           {#if copiedSource === li.tailscaleUrl}
                             <Check size='1.25rem' />
@@ -438,13 +438,15 @@
                 {/if}
               {/if}
               {#if !getExtensionSetupSpec(extension) && extension?.settings?.length && viewSettings[key]}
+                {@const visibleInlineFields = (SUPPORTS.isAndroid || SUPPORTS.isWebOS) ? extension.settings.filter((f) => f && !/usenet|nzb/i.test(String(f.key || ''))) : extension.settings}
+                {#if visibleInlineFields.length}
                 <div transition:slide={{ duration: 250, axis: 'y' }}>
                   <div class='pt-15'>
                     <div class='bt-10 pt-15 mx-5'>
-                      {#each extension.settings as field, index}
+                      {#each visibleInlineFields as field, index}
                         {@const fieldKey = field.key.slice(0, 100)}
                         {@const fieldDefault = Array.isArray(field.default) ? field.default.map(value => typeof value === 'string' ? value.slice(0, 100) : value) : typeof field.default === 'string' ? field.default.slice(0, 100) : field.default}
-                        <div class='d-flex flex-column flex-md-row align-items-md-center justify-content-between' class:mb-15={index < extension.settings.length - 1}>
+                        <div class='d-flex flex-column flex-md-row align-items-md-center justify-content-between' class:mb-15={index < visibleInlineFields.length - 1}>
                           <div class='mr-md-80 mb-5 mb-md-0'>
                             <label class='font-weight-semi-bold font-scale-16 mb-0' for='ext-setting-{key}-{fieldKey}'>
                               {@html parseSafeMarkdown(field.label.slice(0, 35) + (field.label.length > 35 ? '...' : ''))}
@@ -459,11 +461,11 @@
                           {#if field.type === 'text'}
                             <input
                                 id='ext-setting-{key}-{fieldKey}'
-                                use:privateField={!!field.secret || hasKeyInAddress(fieldKey, getSettingValue(key, fieldKey, fieldDefault))}
+                                use:privateField={!!field.secret || hasKeyInAddress(fieldKey, getSettingValue(key, field, fieldDefault))}
                                 class='form-control bg-dark mw-0 wm-350'
                                 placeholder={typeof field.placeholder === 'string' && field.placeholder ? field.placeholder.slice(0, 120) + (field.placeholder.length > 120 ? '...' : '') : ''}
-                                value={getSettingValue(key, fieldKey, fieldDefault)}
-                                required={field.required && !getSettingValue(key, fieldKey, fieldDefault)}
+                                value={getSettingValue(key, field, fieldDefault)}
+                                required={field.required && !getSettingValue(key, field, fieldDefault)}
                                 on:input={event => setSettingValue(key, fieldKey, event.target.value)}
                             />
                           {:else if field.type === 'toggle'}
@@ -471,10 +473,10 @@
                               <input
                                   type='checkbox'
                                   id='ext-setting-{key}-{fieldKey}'
-                                  checked={getSettingValue(key, fieldKey, fieldDefault ?? false)}
+                                  checked={getSettingValue(key, field, fieldDefault ?? false)}
                                   on:change={event => setSettingValue(key, fieldKey, event.target.checked)}
                               />
-                              <label for='ext-setting-{key}-{fieldKey}'>{getSettingValue(key, fieldKey, fieldDefault ?? false) ? 'On' : 'Off'}</label>
+                              <label for='ext-setting-{key}-{fieldKey}'>{getSettingValue(key, field, fieldDefault ?? false) ? 'On' : 'Off'}</label>
                             </div>
                           {:else if field.type === 'dropdown'}
                             <SelectMenu
@@ -483,11 +485,11 @@
                                 class='bg-dark w-auto wm-300 align-self-start'
                                 label={field.label.slice(0, 35)}
                                 options={(field.options ?? []).map(option => ({ value: option.value.slice(0, 100), label: option.label.slice(0, 50) }))}
-                                value={getSettingValue(key, fieldKey, fieldDefault)}
+                                value={getSettingValue(key, field, fieldDefault)}
                                 on:change={event => setSettingValue(key, fieldKey, event.detail)}
                             />
                           {:else if field.type === 'multiselect'}
-                            {@const currentValues = (getSettingValue(key, fieldKey, fieldDefault ?? []) ?? [])}
+                            {@const currentValues = (getSettingValue(key, field, fieldDefault ?? []) ?? [])}
                             <div class='d-flex flex-column align-self-start'>
                               {#each currentValues as selected, i}
                                 <div class='input-group mb-10'>
@@ -536,6 +538,7 @@
                     </div>
                   </div>
                 </div>
+                {/if}
               {/if}
             </div>
           {/if}
@@ -582,7 +585,7 @@
   </div>
   <div class='wm-1200'>
     {#if Object.values(availableExtensions)?.length}
-      {#each Object.entries(Object.values(availableExtensions).reduce((a, { update, locale }) => { if (!a[[update].flat()[0]]) a[[update].flat()[0]] = { count: 0, locale }; a[[update].flat()[0]].count += 1; return a }, {})).map(([host, { count, locale }]) => ({ host, count, locale })) as extension}
+      {#each Object.entries(Object.values(availableExtensions).reduce((a, { update, locale }) => { const groupKey = locale || [update].flat()[0]; if (!a[groupKey]) a[groupKey] = { count: 0, locale, host: [update].flat()[0] }; a[groupKey].count += 1; return a }, {})).map(([groupKey, { count, locale, host }]) => ({ groupKey, host, count, locale })) as extension}
         {@const sourcePath = extension.locale || extension.host}
         <div class='d-flex align-items-center bg-dark-light border-0 rounded-2 p-10 mb-10'>
           <div class='d-flex align-items-center ml-10'>
@@ -613,8 +616,8 @@
               {/if}
             </span>
           </button>
-          <span class='ext-count font-weight-semi-bold ml-auto text-muted text-nowrap text-truncate'>{extension.count} Extensions</span>
-          <ConfirmButton click={() => removeSource(extension.host)} title='Remove Source' class='ui-btn ui-btn-danger-quiet ui-btn-icon {pendingSource ? `cursor-wait` : ``}' disabled={pendingSource} primaryClass='ml-10' confirmText='' cancelText='' confirmClass='ui-btn-danger w-auto' cancelClass='ui-btn-quiet ml-10 w-auto' actionClass='d-inline-flex flex-row-reverse'>
+          <span class='ext-count font-weight-semi-bold ml-auto text-muted text-nowrap text-truncate'>{extension.count} {extension.count === 1 ? 'Extension' : 'Extensions'}</span>
+          <ConfirmButton click={() => removeSource(sourcePath)} title='Remove Source' class='ui-btn ui-btn-danger-quiet ui-btn-icon {pendingSource ? `cursor-wait` : ``}' disabled={pendingSource} primaryClass='ml-10' confirmText='' cancelText='' confirmClass='ui-btn-danger w-auto' cancelClass='ui-btn-quiet ml-10 w-auto' actionClass='d-inline-flex flex-row-reverse'>
             <Trash2 size='1.8rem' />
           </ConfirmButton>
         </div>
@@ -654,7 +657,7 @@
               {/if}
             </span>
           </button>
-          <span class='ext-count font-weight-semi-bold ml-auto text-muted text-nowrap text-truncate'>{availableSources[sourceUrl].length} Sources</span>
+          <span class='ext-count font-weight-semi-bold ml-auto text-muted text-nowrap text-truncate'>{availableSources[sourceUrl].length} {availableSources[sourceUrl].length === 1 ? 'Source' : 'Sources'}</span>
           <ConfirmButton click={() => removeSource(sourceUrl, true)} title='Remove Repository' class='ui-btn ui-btn-danger-quiet ui-btn-icon {pendingSource ? `cursor-wait` : ``}' disabled={pendingSource} primaryClass='ml-10' confirmText='' cancelText='' confirmClass='ui-btn-danger w-auto' cancelClass='ui-btn-quiet ml-10 w-auto' actionClass='d-inline-flex flex-row-reverse'>
             <Trash2 size='1.8rem' />
           </ConfirmButton>

@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { chooseNext, keepsArrowKey, liesToward, linedUp, gapAlong, closeLeadsToEntry, CLOSE_CONTROL_SELECTOR } from '../common/modules/lib/dpadChoice.js'
+import { chooseNext, keepsArrowKey, keepsRemoteArrowKey, liesToward, linedUp, gapAlong, closeLeadsToEntry, CLOSE_CONTROL_SELECTOR } from '../common/modules/lib/dpadChoice.js'
 
 const box = (x, y, w, h) => ({ left: x, top: y, right: x + w, bottom: y + h })
 const at = (b, more = {}) => ({ box: b, inViewport: true, visible: true, ...more })
@@ -175,6 +175,15 @@ assert.equal(keepsArrowKey({ tagName: 'TEXTAREA', value: 'a\nb', selectionStart:
 assert.equal(keepsArrowKey({ tagName: 'INPUT', type: 'range', value: '1' }, 'ArrowLeft'), true)
 assert.equal(keepsArrowKey({ tagName: 'INPUT', type: 'range', value: '1' }, 'ArrowDown'), false)
 assert.equal(keepsArrowKey({ tagName: 'INPUT', type: 'checkbox' }, 'ArrowDown'), false)
+// A TV remote: a field keeps the arrows only while it is being edited, not while the remote passes over it (read-only until OK).
+const notes = { tagName: 'TEXTAREA', value: 'a\nb', selectionStart: 1, selectionEnd: 1 }
+for (const k of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) {
+  assert.equal(keepsRemoteArrowKey({ ...notes, readOnly: true }, k), false, `a text the remote passes over releases ${k}`)
+  assert.equal(keepsRemoteArrowKey({ tagName: 'SELECT' }, k), false, `a list of choices releases ${k}`)
+  assert.equal(keepsRemoteArrowKey(notes, k), true, `a text being edited keeps ${k}`)
+}
+assert.equal(keepsRemoteArrowKey({ ...midSearch, readOnly: true }, 'ArrowLeft'), false)
+assert.equal(keepsRemoteArrowKey(midSearch, 'ArrowLeft'), true)
 // Geometry in the release window toolbar: Down from search box -> toolbar, Left from tab -> '5' -> 'Autoplay: off'.
 const relSearch = box(30, 140, 740, 40)
 const relToolbar = {
@@ -190,7 +199,6 @@ assert.equal(pick(relToolbar['5'].box, { 'Autoplay: off': relToolbar['Autoplay: 
 // click.js's arrow handler calls dpadNavigate.js (the seam), and dpadNavigate.js takes its choice from here, with the layers.
 const clickSrc = readFileSync(new URL('../common/modules/lib/click.js', import.meta.url), 'utf8')
 assert.match(clickSrc, /^import \{ navigateDPad as moveFocus(?:, [^}]+)? \} from '\.\/dpadNavigate\.js'\r?$/m)
-assert.match(clickSrc, /keepsArrowKey\(activeEl, e\.key\)/)
 assert.match(clickSrc, /lastInteractionMethod = 'dpad'\r?\n\s*moveFocus\(DirectionKeyMap\[e\.key\]\)/)
 const navSrc = readFileSync(new URL('../common/modules/lib/dpadNavigate.js', import.meta.url), 'utf8')
 assert.match(navSrc, /import \{ chooseNext, CLOSE_CONTROL_SELECTOR, closeLeadsToEntry, openTabFor \} from '\.\/dpadChoice\.js'/)
@@ -323,9 +331,7 @@ assert.doesNotMatch(popSrc, /^\s*[([`]/m, 'a line of popover.js begins with "(",
 assert.match(navSrc, /entryControl\(root, document\.activeElement, focusableIn\(root\), \(el\) => shownByStyle\(el\)\)/)
 assert.match(navSrc, /focusControl\(entry\)/)
 assert.doesNotMatch(navSrc, /entry\.focus\(\)/)
-// A slider keeps Left and Right on Android too, so the TV remote changes Settings' Scale (review of 3 Dec).
-assert.match(clickSrc, /if \(\(isRangeArrows \|\| !SUPPORTS\.isAndroid\) && keepsArrowKey\(activeEl, e\.key\)\)/)
-assert.match(clickSrc, /const isRangeArrows = activeEl\?\.tagName === 'INPUT' && activeEl\.type === 'range' && \(e\.key === 'ArrowLeft' \|\| e\.key === 'ArrowRight'\)/)
+// A slider keeps Left and Right on Android too, so the TV remote changes Settings' Scale (review of 3 Dec): pressed in webos-html5-player-selftest.mjs.
 
 // TV Settings (review of 4 Dec): Down from the Client tab went to "Reset to Defaults" scrolled off below (counted at the settings
 // list's bottom edge, the only control lined up with the tab); the settings in sight come first. One in sight that is lined up still

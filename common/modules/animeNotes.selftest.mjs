@@ -93,7 +93,7 @@ clock = 200_000
 list.entry({ id: 10, status: 'CURRENT', episode: 3 })
 assert.equal(list.get(10).notes, 'With Sarah')
 assert.equal(list.get(10).notesAt, 100)
-assert.equal(list.events().at(-1).variables.notes, undefined, 'progress-only event omits notes')
+assert.equal(list.events().at(-1).variables.notes, 'With Sarah', 'what is sent for a show names its whole entry, the note too')
 
 // Newer remote progress with older note keeps local note while taking remote progress
 list.merge({

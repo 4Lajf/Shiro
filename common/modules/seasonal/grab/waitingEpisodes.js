@@ -20,6 +20,7 @@
  * scripts/waiting-episodes-selftest.mjs).
  */
 import { nextInOrder } from './byItself.js'
+import { fileEpisode, firstEpisode } from '../../anime/nextEpisode.js'
 
 /** The list statuses whose aired, unwatched episodes are waited for without the release window being opened. */
 export const FOLLOWED_STATUSES = new Set(['CURRENT', 'REPEATING'])
@@ -76,6 +77,10 @@ export const CATCH_UP_GAP_MS = 10 * 60 * 1000
 
 const keyOf = (anilistId, episode) => `${Number(anilistId)}:${Number(episode)}`
 const okId = (n) => Number.isSafeInteger(Number(n)) && Number(n) > 0
+/** An episode's number, a prologue's 0 included. */
+const okEpisode = (n) => n != null && n !== '' && Number.isSafeInteger(Number(n)) && Number(n) >= 0
+/** The last watched episode of a list entry, as the show numbers it. */
+const watchedTo = (entry) => fileEpisode(Number(entry?.progress || 0), entry?.media?.id)
 
 /**
  * The stored part, as one plain object (kept in the app's GENERAL store under `waitingEpisodes`):
@@ -87,7 +92,7 @@ const okId = (n) => Number.isSafeInteger(Number(n)) && Number(n) > 0
 export function normalizeWaiting (value) {
   const v = value && typeof value === 'object' ? value : {}
   const episodes = (Array.isArray(v.episodes) ? v.episodes : [])
-    .filter((e) => okId(e?.anilistId) && okId(e?.episode))
+    .filter((e) => okId(e?.anilistId) && okEpisode(e?.episode))
     .map((e) => ({ anilistId: Number(e.anilistId), episode: Number(e.episode), since: Number(e.since) || 0, ...(typeof e.title === 'string' && e.title ? { title: e.title } : {}) }))
   const strings = (a) => (Array.isArray(a) ? a.filter((k) => typeof k === 'string') : [])
   const readAt = v.readAt && typeof v.readAt === 'object' ? Object.fromEntries(Object.entries(v.readAt).filter(([, t]) => Number.isFinite(Number(t)))) : {}
@@ -117,7 +122,7 @@ const statusOf = (entry) => entry?.status || entry?.media?.mediaListEntry?.statu
  * @returns {'opened' | 'asked' | 'list' | null}
  */
 export function waitedFor ({ anilistId, episode }, { stored, entries, latestAired, taken = () => false, asked = () => null, airing = () => true, minEpisode = () => 1 }) {
-  if (!okId(anilistId) || !okId(episode)) return null
+  if (!okId(anilistId) || !okEpisode(episode)) return null
   const key = keyOf(anilistId, episode)
   if (stored.dropped.includes(key) || taken(Number(anilistId), Number(episode))) return null
   const entry = entriesById(entries).get(Number(anilistId))
@@ -126,14 +131,15 @@ export function waitedFor ({ anilistId, episode }, { stored, entries, latestAire
   const isAsked = from != null && Number(episode) >= from
   // A Completed or Dropped show is never waited for, unless the viewer asked for it by hand.
   if (status && NEVER_STATUSES.has(status) && !isAsked) return null
-  if (entry && Number(entry.progress || 0) >= Number(episode)) return null
+  if (entry && watchedTo(entry) >= Number(episode)) return null
   if (stored.episodes.some((e) => keyOf(e.anilistId, e.episode) === key)) return 'opened'
   if (isAsked) return 'asked'
   // Only a show that is still airing (owner 2026-11-13, on how far back automatic downloads go by themselves: "only airing shows
   // that are not yet watched"). A finished show on Watching gets nothing by itself; its episode is waited for only when the viewer
   // opened its downloads window and found nothing ('opened') or asked for the show ('asked').
-  const floor = Math.max(1, Math.floor(Number(minEpisode(Number(anilistId))) || 1))
-  if (entry && status && FOLLOWED_STATUSES.has(status) && airing(entry.media) && Number(episode) >= floor && Number(episode) <= Number(latestAired(entry.media) || 0)) return 'list'
+  const min = Math.floor(Number(minEpisode(Number(anilistId))) || 1)
+  const floor = min > 1 ? min : firstEpisode(anilistId)
+  if (entry && status && FOLLOWED_STATUSES.has(status) && airing(entry.media) && Number(episode) >= floor && Number(episode) <= fileEpisode(latestAired(entry.media) || 0, anilistId)) return 'list'
   return null
 }
 
@@ -181,10 +187,13 @@ export function catchUpEpisodes ({ stored, entries, latestAired, taken = () => f
     if (waitedFor({ anilistId, episode }, { stored, entries, latestAired, taken, asked, airing, minEpisode })) out.set(key, { anilistId: Number(anilistId), episode: Number(episode) })
   }
   for (const e of stored.episodes) consider(e.anilistId, e.episode)
+  const byId = entriesById(entries)
   for (const show of askedShows) {
     // Without the show's air times only the first episode asked for can be read.
-    const last = show.media ? Number(latestAired(show.media) || 0) : show.from
-    for (let ep = show.from; ep <= Math.max(last, show.media ? 0 : show.from); ep++) {
+    const last = show.media ? fileEpisode(latestAired(show.media) || 0, show.anilistId) : show.from
+    // The watched ones are passed over, as in the viewer's own lists below.
+    const first = Math.max(show.from, fileEpisode(byId.get(Number(show.anilistId))?.progress || 0, show.anilistId) + 1)
+    for (let ep = first; ep <= Math.max(last, show.media ? 0 : show.from); ep++) {
       if (taken(show.anilistId, ep) || stored.dropped.includes(keyOf(show.anilistId, ep))) continue
       consider(show.anilistId, ep)
       break
@@ -198,6 +207,30 @@ export function catchUpEpisodes ({ stored, entries, latestAired, taken = () => f
     if (ep != null) consider(entry.media.id, ep)
   }
   return [...out.values()]
+}
+
+/**
+ * `catchUpEpisodes`, with a deleted episode of an asked-for show passed over for the next one: the check skips an episode whose
+ * download the viewer deleted, so picked again at every read it held back all the later ones.
+ * @param {Parameters<typeof catchUpEpisodes>[0]} o
+ * @param {(ep: { anilistId: number, episode: number }) => Promise<boolean>} isDeclined whether the viewer deleted its download
+ */
+export async function catchUpPastDeclined (o, isDeclined) {
+  const { taken = () => false, asked = () => null } = o
+  /** @type {Set<string>} */
+  const declined = new Set()
+  const known = new Set()
+  for (;;) {
+    const episodes = catchUpEpisodes({ ...o, taken: (id, ep) => taken(id, ep) || declined.has(keyOf(id, ep)) })
+    const before = declined.size
+    for (const ep of episodes) {
+      const key = keyOf(ep.anilistId, ep.episode)
+      if (asked(ep.anilistId) == null || known.has(key)) continue
+      known.add(key)
+      if (await isDeclined(ep)) declined.add(key)
+    }
+    if (declined.size === before) return episodes
+  }
 }
 
 /**
@@ -254,7 +287,7 @@ export function withAnswer (stored, { anilistId, episode }, nothing) {
 
 /** Store an episode whose window offered nothing. @param {ReturnType<typeof normalizeWaiting>} stored @param {{ anilistId: number, episode: number, title?: string | null }} ep @param {number} [now] */
 export function withOpened (stored, { anilistId, episode, title = null }, now = Date.now()) {
-  if (!okId(anilistId) || !okId(episode)) return stored
+  if (!okId(anilistId) || !okEpisode(episode)) return stored
   const key = keyOf(anilistId, episode)
   if (stored.episodes.some((e) => keyOf(e.anilistId, e.episode) === key)) return stored
   return { ...stored, episodes: [...stored.episodes, { anilistId: Number(anilistId), episode: Number(episode), since: now, ...(title ? { title: String(title) } : {}) }], dropped: stored.dropped.filter((k) => k !== key) }
@@ -282,7 +315,7 @@ export function pruned (stored, { entries, latestAired, taken = () => false, arr
   // 2026-11-11: "doing anything as final is scary"). It is forgotten once the episode is watched: read from the show's own
   // list entry, so lists that could not be loaded forget nothing, and a removed row never comes back for an unwatched episode.
   const byId = entriesById(entries)
-  const watched = (key) => { const [id, ep] = key.split(':').map(Number); const entry = byId.get(id); return !!entry && Number(entry.progress || 0) >= ep }
+  const watched = (key) => { const [id, ep] = key.split(':').map(Number); const entry = byId.get(id); return !!entry && watchedTo(entry) >= ep }
   return { ...stored, episodes, dropped: stored.dropped.filter((key) => !watched(key)), notified: stored.notified.filter(keep), none: (stored.none || []).filter(keep), readAt: Object.fromEntries(Object.entries(stored.readAt).filter(([k]) => keep(k))) }
 }
 

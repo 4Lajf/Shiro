@@ -13,6 +13,7 @@
  */
 
 import { isWaitingForGroup } from './grabBadge.js'
+import { fileEpisode, firstEpisode, listEpisode } from '../../anime/nextEpisode.js'
 
 /** A miss becomes a decision 24 hours after the episode aired. */
 export const DECISION_DELAY_MS = 24 * 60 * 60 * 1000
@@ -79,7 +80,7 @@ export function decisionClock (ev, show) {
   const status = String(show?.status || '')
   if (status && status !== 'RELEASING' && status !== 'NOT_YET_RELEASED') return firstAttempt
   for (const node of show?.airingSchedule?.nodes || []) {
-    if (Number(node?.episode) !== Number(ev?.episode)) continue
+    if (Number(node?.episode) !== listEpisode(ev?.episode, ev?.anilistId)) continue
     const at = Number(node?.airingAt) * 1000
     if (Number.isFinite(at) && at > 0) return at
   }
@@ -101,8 +102,8 @@ export const DECISION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
  */
 export function decisionResolved (ev, show, { now = Date.now(), hasLocal = () => false } = {}) {
   const episode = Number(ev?.episode)
-  const progress = Number(show?.mediaListEntry?.progress)
-  if (Number.isFinite(progress) && Number.isFinite(episode) && episode > 0 && progress >= episode) return true
+  const watchedTo = fileEpisode(show?.mediaListEntry?.progress, ev?.anilistId)
+  if (Number.isFinite(watchedTo) && Number.isFinite(episode) && episode >= firstEpisode(ev?.anilistId) && watchedTo >= episode) return true
   const touched = Number(ev?.updatedAt) || Number(ev?.firstAttemptAt) || 0
   if (touched > 0 && now - touched > DECISION_MAX_AGE_MS) return true
   try { return !!hasLocal(Number(ev?.anilistId), episode) } catch { return false }

@@ -35,6 +35,8 @@
   let controlDragging = false
   let draggingItem = null
   let draggingItemIndex = null
+  /** Where a row moved with the keys was picked up: Escape puts it back there. */
+  let pickedUpIndex = null
   let hoveredItemIndex = null
   let lastProcessedHoverIndex = null
   let distanceTopGrabbedVsPointer = null
@@ -83,6 +85,11 @@
   function handleKeyDown(event, index, item) {
     if (event.key === 'Escape' && controlDragging) {
       event.preventDefault()
+      if (draggingItemIndex !== pickedUpIndex) {
+        swapItem(draggingItemIndex, pickedUpIndex)
+        const focusIndex = pickedUpIndex
+        setTimeout(() => document.querySelector(`[data-drag-index='${focusIndex}']`)?.focus())
+      }
       controlDragging = false
       draggingItem = null
       draggingItemIndex = null
@@ -104,6 +111,7 @@
         mouseYCoordinate = null
         draggingItem = item
         draggingItemIndex = index
+        pickedUpIndex = index
         updateGhostPosition()
       }
       return

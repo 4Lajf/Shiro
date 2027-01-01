@@ -1,6 +1,8 @@
 import fs from 'fs/promises'
 import path from 'path'
 import { defaultDownloadDir } from '../../../client/lib/defaultDownloadDir.js'
+import { AUDIO_EXT_SET, IGNORE_MARKER_FILES, isIgnoredMediaDirName } from '../../../common/modules/library/mediaServerLayout.js'
+import { VIDEO_FILE_EXTENSIONS } from '../../../common/modules/anime/videoFiles.js'
 // Imported lazily inside revealInFolder so this module (and its allowlist/delete logic)
 // can be exercised by a plain-node selftest without needing the Electron runtime.
 let _shell
@@ -9,7 +11,9 @@ async function getShell () {
   return _shell
 }
 
-export const VIDEO_EXT = new Set(['.mkv', '.mp4', '.avi', '.mov', '.wmv', '.flv', '.webm', '.m4v', '.ts', '.m2ts'])
+/** The videos a download can bring (videoFiles.js): what the Library lists, watches for, plays and may delete. */
+export const VIDEO_EXT = new Set(VIDEO_FILE_EXTENSIONS.map((ext) => `.${ext}`))
+export const AUDIO_EXT = new Set(AUDIO_EXT_SET)
 export const EXTENSION_EXT = new Set(['.js', '.mjs', '.json'])
 
 // Files explicitly chosen by the user through the native video picker (`common:pickVideoFile`).
@@ -37,6 +41,8 @@ const ROOTS_KEY = 'libraryRoots'
 const EXTENSION_ROOTS_KEY = 'extensionRoots'
 const ALLOWED_PLAYERS_KEY = 'allowedPlayers'
 const UPGRADE_SEEDED_KEY = 'webtorrentAllowlistSeeded'
+/** The saved player and folders that could not be reached when they were to be allowed (an unplugged drive): asked for again at the next start. */
+const UPGRADE_AWAY_KEY = 'webtorrentAllowlistAway'
 // The app's own download folder when none is picked (the engine writes there: client/lib/defaultDownloadDir.js), allowed from the
 // start and never saved: a viewer who set no folder still sees and frees what the app downloaded (coordinator 2026-11-10).
 export const DEFAULT_DOWNLOAD_DIR = path.resolve(defaultDownloadDir())
@@ -57,6 +63,8 @@ function isInsideRoot (filePath, root) {
 
 /** Why a delete was refused, for the page to tell apart from a file the system would not let go of. */
 export const NOT_ALLOWED = 'not-allowed'
+/** Why a delete failed when the file's drive is away: nothing is known of the file, so it is never told as deleted. */
+export const NOT_CONNECTED = 'not-connected'
 
 function assertAllowed (filePath) {
   if (![...registeredRoots].some(r => isInsideRoot(filePath, r))) {
@@ -101,6 +109,7 @@ export function addAllowedPlayer (filePath) {
   if (!trimmed || isUncOrDevicePath(trimmed)) return ''
   const resolved = path.resolve(trimmed)
   if (isUncOrDevicePath(resolved)) return ''
+  rootStore?.get(ALLOWED_PLAYERS_KEY)
   allowedPlayers.add(resolved)
   rootStore?.set(ALLOWED_PLAYERS_KEY, [...allowedPlayers])
   notifyAllowlistListeners()
@@ -114,13 +123,19 @@ export function getAllowedPlayers () {
 /**
  * One-time upgrade migration for users who already configured a custom external player or
  * download folder before the main-owned WebTorrent allowlist existed. Runs at most once per
- * installation (gated by main-owned `persist.json`), refuses UNC/device paths and drive roots.
+ * installation (gated by main-owned `persist.json`), refuses UNC/device paths and drive roots. What was away then is kept in
+ * the same file and allowed at a later start that finds it; the page's settings are not asked a second time.
  */
 export async function seedWebTorrentAllowlistOnce (settings) {
-  if (!rootStore || rootStore.get(UPGRADE_SEEDED_KEY)) return
-  rootStore.set(UPGRADE_SEEDED_KEY, true)
+  if (!rootStore) return
+  const seeded = rootStore.get(UPGRADE_SEEDED_KEY)
+  if (rootStore.unread) return // not known whether it was done: a later start knows
+  const before = rootStore.get(UPGRADE_AWAY_KEY)
+  const away = { playerPath: '', folders: [] }
+  if (seeded && !before) return
   let changed = false
-  const playerPath = typeof settings?.playerPath === 'string' ? settings.playerPath.trim() : ''
+  const wantedPlayer = seeded ? before.playerPath : settings?.playerPath
+  const playerPath = typeof wantedPlayer === 'string' ? wantedPlayer.trim() : ''
   if (playerPath && !isUncOrDevicePath(playerPath)) {
     const resolved = path.resolve(playerPath)
     if (!isUncOrDevicePath(resolved)) {
@@ -131,10 +146,12 @@ export async function seedWebTorrentAllowlistOnce (settings) {
           rootStore.set(ALLOWED_PLAYERS_KEY, [...allowedPlayers])
           changed = true
         }
-      } catch {}
+      } catch {
+        away.playerPath = resolved
+      }
     }
   }
-  const candidateDirs = [settings?.torrentPathNew, settings?.seasonal?.downloadPath]
+  const candidateDirs = seeded ? (Array.isArray(before.folders) ? before.folders : []) : [settings?.torrentPathNew, settings?.seasonal?.downloadPath]
   const addedDirs = []
   for (const raw of candidateDirs) {
     const clean = typeof raw === 'string' ? raw.trim() : ''
@@ -143,17 +160,23 @@ export async function seedWebTorrentAllowlistOnce (settings) {
     try {
       const st = await fs.stat(resolved)
       if (st.isDirectory()) addedDirs.push(resolved)
-    } catch {}
+    } catch {
+      if (!away.folders.includes(resolved)) away.folders.push(resolved)
+    }
   }
   if (addedDirs.length) {
     for (const r of addedDirs) registeredRoots.add(r)
     rootStore.set(ROOTS_KEY, [...registeredRoots].filter((r) => r !== DEFAULT_DOWNLOAD_DIR))
     changed = true
   }
+  const stillAway = away.playerPath || away.folders.length ? away : null
+  if (JSON.stringify(stillAway) !== JSON.stringify(before ?? null)) rootStore.set(UPGRADE_AWAY_KEY, stillAway)
+  if (!seeded) rootStore.set(UPGRADE_SEEDED_KEY, true)
   if (changed) notifyAllowlistListeners()
 }
 
 export function addLibraryRoots (roots = []) {
+  rootStore?.get(ROOTS_KEY) // a file that could not be read before gives its folders first, so the list saved below holds them
   for (const r of resolveRoots(roots)) registeredRoots.add(r)
   rootStore?.set(ROOTS_KEY, [...registeredRoots].filter((r) => r !== DEFAULT_DOWNLOAD_DIR))
   notifyAllowlistListeners()
@@ -164,6 +187,7 @@ export function addLibraryRoots (roots = []) {
  * Only call from trusted native picker paths (`common:pickExtensionFolder`).
  */
 export function addExtensionRoots (roots = []) {
+  rootStore?.get(EXTENSION_ROOTS_KEY)
   for (const r of resolveRoots(roots)) extensionRoots.add(r)
   rootStore?.set(EXTENSION_ROOTS_KEY, [...extensionRoots])
 }
@@ -179,6 +203,15 @@ export function getExtensionRoots () {
  */
 export function loadLibraryRoots (store) {
   rootStore = store
+  readSavedRoots(store)
+  // The file could not be read at this start: its folders are allowed as soon as it can be.
+  store.onReadLate?.(() => {
+    readSavedRoots(store)
+    notifyAllowlistListeners()
+  })
+}
+
+function readSavedRoots (store) {
   const saved = store.get(ROOTS_KEY)
   for (const r of resolveRoots(Array.isArray(saved) ? saved.filter(s => typeof s === 'string') : [])) registeredRoots.add(r)
   const savedExt = store.get(EXTENSION_ROOTS_KEY)
@@ -230,6 +263,15 @@ export function isUncOrDevicePath (filePath) {
 }
 
 /**
+ * A path written so that other programs open exactly it. Windows drops a dot at the end of a folder's name for most programs
+ * ("Show.\01.mkv" becomes "Show\01.mkv", which is not there); this app makes and reads such folders under their own name.
+ * @param {string} filePath a whole path @param {string} [platform]
+ */
+export function exactPath (filePath, platform = process.platform) {
+  return platform === 'win32' && /[. ][\\/]/.test(filePath) ? path.win32.toNamespacedPath(filePath) : filePath
+}
+
+/**
  * Symlink/junction-safe async check for local video playback: resolves realpath of both the target
  * file and each registered root so junctioned Library folders stay allowed while links pointing
  * outside allowed roots are rejected.
@@ -268,10 +310,57 @@ export async function isAllowedVideoPathReal (filePath) {
   return { allowed: false }
 }
 
+/**
+ * Symlink/junction-safe async check for sidecar external audio playback (`audio-add`):
+ * allows recognized audio extensions inside a registered Library root, or sitting beside
+ * a file explicitly picked via `common:pickVideoFile`.
+ * @param {string} filePath
+ * @returns {Promise<{ allowed: boolean, realPath?: string, notFound?: boolean }>}
+ */
+export async function isAllowedAudioPathReal (filePath) {
+  if (!filePath || typeof filePath !== 'string') return { allowed: false }
+  const resolved = path.resolve(filePath)
+  if (!AUDIO_EXT.has(path.extname(resolved).toLowerCase())) return { allowed: false }
+  const inRegisteredLexically = [...registeredRoots].some((root) => isInsideRoot(resolved, root))
+  const inPickedDirLexically = [...pickedVideoFiles].some((vp) => normalizeForCompare(path.dirname(resolved)) === normalizeForCompare(path.dirname(vp)))
+  if ((isUncOrDevicePath(filePath) || isUncOrDevicePath(resolved)) && !inRegisteredLexically && !inPickedDirLexically) {
+    return { allowed: false }
+  }
+  let real
+  try {
+    real = await fs.realpath(resolved)
+  } catch (err) {
+    if (err?.code === 'ENOENT' && (inRegisteredLexically || inPickedDirLexically)) {
+      return { allowed: false, notFound: true }
+    }
+    return { allowed: false }
+  }
+  if (!AUDIO_EXT.has(path.extname(real).toLowerCase())) return { allowed: false }
+  for (const vp of pickedVideoFiles) {
+    if (normalizeForCompare(path.dirname(real)) === normalizeForCompare(path.dirname(vp))) {
+      return { allowed: true, realPath: real }
+    }
+  }
+  for (const root of registeredRoots) {
+    if (isInsideRoot(real, root)) return { allowed: true, realPath: real }
+    try {
+      const realRoot = await fs.realpath(root)
+      if (isInsideRoot(real, realRoot)) return { allowed: true, realPath: real }
+    } catch {}
+  }
+  return { allowed: false }
+}
+
 const WALK_CONCURRENCY = 16
 
-async function walk (root, out, errors) {
-  const dirQueue = [root]
+/**
+ * @param {string} root @param {Array<{ path: string, size: number, mtime: number }>} out
+ * @param {Array<{ root: string, message: string }>} errors what could not be read, each by its own path
+ * @param {string[]} skipped links that were not followed
+ * @param {Set<string>} seen the files listed so far: one folder can lie inside another
+ */
+async function walk (root, out, errors, extSet = VIDEO_EXT, skipped = [], seen = new Set()) {
+  const dirQueue = [{ dir: root, depth: 0 }]
   const fileQueue = []
 
   const runPool = async (items, worker) => {
@@ -288,7 +377,7 @@ async function walk (root, out, errors) {
   // Breadth-first concurrent directory listing avoids serial I/O stalls on large libraries while bounding open handles.
   while (dirQueue.length) {
     const batch = dirQueue.splice(0, dirQueue.length)
-    await runPool(batch, async (dir) => {
+    await runPool(batch, async ({ dir, depth }) => {
       let entries
       try {
         entries = await fs.readdir(dir, { withFileTypes: true })
@@ -296,10 +385,22 @@ async function walk (root, out, errors) {
         errors.push({ root: dir, message: e.message })
         return
       }
+      // Honor standard `.ignore` (Jellyfin/Emby), `.plexignore` (Plex), and `.nomedia` (Android/Kodi)
+      // marker files inside any subdirectory (never blocks the explicitly chosen root itself).
+      if (depth > 0 && entries.some((ent) => ent.isFile() && IGNORE_MARKER_FILES.has(ent.name.toLowerCase()))) {
+        return
+      }
       for (const ent of entries) {
         const full = path.join(dir, ent.name)
-        if (ent.isDirectory()) dirQueue.push(full)
-        else if (ent.isFile() && VIDEO_EXT.has(path.extname(ent.name).toLowerCase())) fileQueue.push(full)
+        if (ent.isDirectory()) {
+          // Skip media-server utility directories at any depth and per-show extras folders (`Extras`, `Shorts`, etc.) nested under a show.
+          if (!isIgnoredMediaDirName(ent.name, { depth })) dirQueue.push({ dir: full, depth: depth + 1 })
+        } else if (!ent.isFile()) {
+          skipped.push(full)
+        } else if (extSet.has(path.extname(ent.name).toLowerCase()) && !seen.has(full)) {
+          seen.add(full)
+          fileQueue.push(full)
+        }
       }
     })
   }
@@ -322,23 +423,75 @@ async function walk (root, out, errors) {
   }
 }
 
+/**
+ * The folders a listing may read. A network folder that was not picked is never touched, and is named in `errors` as not looked at:
+ * left out in silence it read as an empty folder, and the Library forgot every file in it (the saved folders can be unread at a start).
+ * @param {string[]} roots @param {Array<{ root: string, message: string }>} errors
+ */
+function readableRoots (roots, errors) {
+  return resolveRoots(roots).filter((root) => {
+    if (!isUncOrDevicePath(root) || isLexicallyInRegisteredRoots(root)) return true
+    errors.push({ root, message: 'Not a picked folder: not looked at' })
+    return false
+  })
+}
+
 // `listVideoFiles` intentionally does NOT call addLibraryRoots/registeredRoots — listing
 // (scanning) is separate from delete authorization. The renderer may ask to scan any
 // path (e.g. a library folder from settings), but that must never grant delete rights
 // over it; only a successful native folder-picker selection does that (see dialog.js).
-export async function listVideoFiles (roots = []) {
+// `skipped`: links in those folders, which are not followed. What lies behind one is not known to be gone.
+async function listFiles (roots, extSet) {
   const files = []
   const errors = []
-  const unique = resolveRoots(roots).filter((root) => !isUncOrDevicePath(root) || isLexicallyInRegisteredRoots(root))
-  for (const root of unique) await walk(root, files, errors)
-  return { files, errors }
+  const skipped = []
+  const seen = new Set()
+  for (const root of readableRoots(roots, errors)) await walk(root, files, errors, extSet, skipped, seen)
+  return { files, errors, skipped: [...new Set(skipped)] }
+}
+
+export async function listVideoFiles (roots = []) {
+  return listFiles(roots, VIDEO_EXT)
+}
+
+/**
+ * List standalone sidecar audio files (`.m4a`, `.mka`, `.flac`, `.opus`, etc.) under the given roots.
+ * Same read-only security model as `listVideoFiles`: never widens `registeredRoots`.
+ * @param {string[]} roots
+ */
+export async function listAudioFiles (roots = []) {
+  return listFiles(roots, AUDIO_EXT)
+}
+
+/**
+ * Whether the place a missing file was in can be read, so "not there" means it is gone: its drive answers, and the nearest folder
+ * above it that is there is no link to a place that is away. A whole show folder removed from a connected drive is gone.
+ * @param {string} filePath an absolute path
+ */
+async function isPlaceConnected (filePath) {
+  const there = (p) => fs.stat(p).then(() => true, () => false)
+  if (process.platform === 'win32') {
+    if (!(await there(path.parse(filePath).root))) return false
+  } else {
+    // A drive is a folder like any other here: the picked folder itself has to be there.
+    const root = [...registeredRoots].find((r) => r !== DEFAULT_DOWNLOAD_DIR && isInsideRoot(filePath, r))
+    if (root && !(await there(root))) return false
+  }
+  for (let folder = path.dirname(filePath); ; folder = path.dirname(folder)) {
+    try {
+      return (await fs.lstat(folder)).isSymbolicLink() ? await there(folder) : true
+    } catch (err) {
+      if ((err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') || folder === path.dirname(folder)) return false
+    }
+  }
 }
 
 /**
  * Symlink/junction-safe async check for delete/cleanup authorization: strictly requires the resolved
  * realpath to be a video file inside a main-owned `registeredRoots` folder (never `pickedVideoFiles`).
  * @param {string} filePath
- * @returns {Promise<{ allowed: boolean, realPath?: string, notFound?: boolean }>}
+ * @returns {Promise<{ allowed: boolean, realPath?: string, notFound?: boolean, notConnected?: boolean }>} `notFound`: gone from a
+ *   place that is there; `notConnected`: its drive is away
  */
 export async function isAllowedDeletePathReal (filePath) {
   if (!filePath || typeof filePath !== 'string') return { allowed: false }
@@ -348,8 +501,9 @@ export async function isAllowedDeletePathReal (filePath) {
   try {
     real = await fs.realpath(resolved)
   } catch (err) {
-    if (err?.code === 'ENOENT' && [...registeredRoots].some((root) => isInsideRoot(resolved, root))) {
-      return { allowed: false, notFound: true }
+    if ([...registeredRoots].some((root) => isInsideRoot(resolved, root))) {
+      if (!(await isPlaceConnected(resolved))) return { allowed: false, notConnected: true }
+      if (err?.code === 'ENOENT') return { allowed: false, notFound: true }
     }
     return { allowed: false }
   }
@@ -453,14 +607,15 @@ export async function isPathInRegisteredRoots (filePath) {
 
 /**
  * Deletes files inside the picked folders only (`registeredRoots`, which only the main process controls). A file that is
- * already gone counts as deleted. `failed[].code` is `NOT_ALLOWED` for a path outside the picked folders, else the system's
- * own code (EBUSY, EPERM, ...).
+ * already gone counts as deleted; one on a drive that is not connected does not. `failed[].code` is `NOT_ALLOWED` for a path
+ * outside the picked folders, `NOT_CONNECTED` for a drive that is away, else the system's own code (EBUSY, EPERM, ...).
  */
 export async function deleteFiles (paths = []) {
   const list = Array.isArray(paths) ? paths : []
   const deleted = []
   const failed = []
   const CONCURRENCY = 16
+  const notConnected = () => Object.assign(new Error('The drive this file is on is not connected'), { code: NOT_CONNECTED })
   for (let i = 0; i < list.length; i += CONCURRENCY) {
     const chunk = list.slice(i, i + CONCURRENCY)
     await Promise.all(chunk.map(async (p) => {
@@ -480,6 +635,7 @@ export async function deleteFiles (paths = []) {
           return
         }
         const check = await isAllowedDeletePathReal(p)
+        if (check.notConnected) throw notConnected()
         if (check.notFound) {
           deleted.push(p)
           return
@@ -489,8 +645,11 @@ export async function deleteFiles (paths = []) {
         }
         await fs.unlink(check.realPath)
         deleted.push(p)
-      } catch (e) {
-        if (e.code === 'ENOENT') deleted.push(p)
+      } catch (err) {
+        // Gone between the look and the delete; or the drive was pulled out in between.
+        const gone = err.code === 'ENOENT' && await isPlaceConnected(path.resolve(p))
+        const e = err.code === 'ENOENT' && !gone ? notConnected() : err
+        if (gone) deleted.push(p)
         else failed.push({ path: p, message: e.message, code: e.code || '' })
       }
     }))
@@ -561,6 +720,7 @@ export async function revealInFolder (filePath) {
     if (rootCheck.allowed && rootCheck.resolvedPath) target = rootCheck.resolvedPath
   }
   if (!target) return false
+  try { await fs.access(target) } catch { return false } // gone, or its drive is away: nothing would open
   const shell = await getShell()
   shell.showItemInFolder(target)
   return true

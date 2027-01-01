@@ -7,7 +7,7 @@
  */
 import parseTorrent from 'parse-torrent'
 import Debug from 'debug'
-import { isHttpTorrentMetadataUrl } from './torrentId.js'
+import { isHttpTorrentMetadataUrl, isPublicMetadataHost } from './torrentId.js'
 
 const debug = Debug('ui:seasonal:payload')
 
@@ -95,18 +95,81 @@ export async function validateAutoGrabStagePayload (payload, expectedInfoHash) {
   return { ok: false, kind, reason: `${bytes ? 'torrent' : 'magnet'}_infohash_${observed ? 'mismatch' : 'unreadable'}` }
 }
 
+async function fetchTorrentBytesViaBridge (url, { timeoutMs, maxBytes }) {
+  const stop = (message, final) => Object.assign(new Error(message), { final })
+  const win = typeof globalThis.window !== 'undefined' ? globalThis.window : null
+  // Desktop Electron: DNS-pinned, SSRF-hardened main-process extensionFetch (blocks private redirects & downgrades).
+  const desktopFetch = win && typeof win.common?.extensionFetch === 'function' ? win.common.extensionFetch : null
+  if (desktopFetch) {
+    const res = await desktopFetch(url, { method: 'GET' })
+    if (!res || res.error) throw stop(res?.error || 'bridge fetch failed', false)
+    const status = Number(res.status)
+    if (!res.ok) throw stop(`HTTP ${status}`, !(status === 408 || status === 429 || status >= 500))
+    const body = res.body instanceof Uint8Array
+      ? res.body
+      : (ArrayBuffer.isView(res.body) ? new Uint8Array(res.body.buffer, res.body.byteOffset, res.body.byteLength) : null)
+    if (!body) throw stop('no bytes returned', true)
+    if (body.byteLength > maxBytes) throw stop('longer than a .torrent', true)
+    return body
+  }
+  // Android Capacitor: DNS-pinned native RemoteDiscovery.extensionFetch (single DNS lookup + IP-pinned socket).
+  const androidFetch = win?.Capacitor?.Plugins?.RemoteDiscovery && typeof win.Capacitor.Plugins.RemoteDiscovery.extensionFetch === 'function'
+    ? win.Capacitor.Plugins.RemoteDiscovery.extensionFetch.bind(win.Capacitor.Plugins.RemoteDiscovery)
+    : null
+  if (androidFetch) {
+    let currentUrl = url
+    for (let hop = 0; hop <= 5; hop++) {
+      let parsedHop
+      try { parsedHop = new URL(currentUrl) } catch { throw stop('invalid url', true) }
+      if (!isPublicMetadataHost(parsedHop.hostname)) throw stop('blocked private host', true)
+      const res = await androidFetch({ url: currentUrl, method: 'GET', headers: {}, body: '', timeoutMs, maxBytes })
+      if (!res || res.error) throw stop(res?.error || 'native fetch failed', false)
+      const status = Number(res.status) || 0
+      if (status >= 300 && status < 400) {
+        const locKey = Object.keys(res?.headers || {}).find((k) => k.toLowerCase() === 'location')
+        const loc = locKey ? res.headers[locKey] : ''
+        if (loc && hop < 5) {
+          const next = new URL(loc, currentUrl)
+          if (next.protocol !== 'http:' && next.protocol !== 'https:') throw stop('blocked redirect protocol', true)
+          if (parsedHop.protocol === 'https:' && next.protocol === 'http:') throw stop('blocked insecure downgrade', true)
+          if (!isPublicMetadataHost(next.hostname)) throw stop('blocked private redirect', true)
+          currentUrl = next.toString()
+          continue
+        }
+      }
+      if (status < 200 || status >= 300) throw stop(`HTTP ${status}`, !(status === 408 || status === 429 || status >= 500))
+      if (typeof res.bodyBase64 !== 'string' || !res.bodyBase64) throw stop('no bytes returned', true)
+      const bin = atob(res.bodyBase64)
+      if (bin.length > maxBytes) throw stop('longer than a .torrent', true)
+      const out = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+      return out
+    }
+    throw stop('too many redirects', true)
+  }
+  return null
+}
+
 /**
  * The bytes one link answers with, at most `maxBytes` of them and within `timeoutMs`. Throws when it gives none; `error.final`
  * says another try of the same link would not help.
  * @param {string} url
- * @param {{ fetchImpl: typeof fetch, timeoutMs: number, maxBytes: number }} opts
+ * @param {{ fetchImpl: typeof fetch, customFetch: boolean, timeoutMs: number, maxBytes: number }} opts
  */
-async function fetchTorrentBytes (url, { fetchImpl, timeoutMs, maxBytes }) {
+async function fetchTorrentBytes (url, { fetchImpl, customFetch, timeoutMs, maxBytes }) {
+  const stop = (message, final) => Object.assign(new Error(message), { final })
+  let parsedUrl
+  try { parsedUrl = new URL(url) } catch { throw stop('invalid url', true) }
+  if (!isPublicMetadataHost(parsedUrl.hostname)) throw stop('blocked private host', true)
+  if (!customFetch) {
+    const bridged = await fetchTorrentBytesViaBridge(url, { timeoutMs, maxBytes })
+    if (bridged) return bridged
+  }
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
-  const stop = (message, final) => Object.assign(new Error(message), { final })
   try {
-    const response = await fetchImpl(url, { redirect: 'follow', signal: controller.signal })
+    // Custom injected test fetchers keep `redirect: 'follow'`; browser/webOS fallback refuses unverified redirects.
+    const response = await fetchImpl(url, { redirect: customFetch ? 'follow' : 'error', credentials: 'omit', signal: controller.signal })
     const status = Number(response?.status)
     if (!response?.ok) throw stop(`HTTP ${status}`, !(status === 408 || status === 429 || status >= 500))
     if (Number(response.headers?.get?.('content-length')) > maxBytes) throw stop('longer than a .torrent', true)
@@ -159,9 +222,10 @@ export async function resolveVerifiedTorrentStagePayload (torrentID, expectedInf
   const expected = normalizeTorrentInfoHash(expectedInfoHash)
   if (!expected) return { payload: '', kind: 'rejected', error: String(expectedInfoHash || '').trim() ? 'expected_infohash_invalid' : 'expected_infohash_missing' }
 
-  const fetchImpl = deps.fetchImpl || globalThis.fetch
+  const customFetch = typeof deps.fetchImpl === 'function'
+  const fetchImpl = customFetch ? deps.fetchImpl : globalThis.fetch
   const sleepImpl = deps.sleepImpl || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
-  const opts = { fetchImpl, timeoutMs: deps.timeoutMs || TIMEOUT_MS, maxBytes: deps.maxBytes || MAX_BYTES }
+  const opts = { fetchImpl, customFetch, timeoutMs: deps.timeoutMs || TIMEOUT_MS, maxBytes: deps.maxBytes || MAX_BYTES }
   const tries = Number.isInteger(deps.tries) && deps.tries > 0 ? Math.min(deps.tries, TRIES) : TRIES
   const urls = [...new Set([id, ...(Array.isArray(deps.directUrls) ? deps.directUrls : [])].map((url) => String(url || '').trim()).filter(isHttpTorrentMetadataUrl))]
   // Links that answered with another release's .torrent (owner 2026-11-11: "if that s the caes user or we wont ever know that the

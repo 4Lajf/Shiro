@@ -927,6 +927,7 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
   const { default: DiskProof } = await import('../client/lib/diskProof.js')
   const { default: TorrentClient } = await import('../client/core/webtorrent.js')
   const { statSync } = await import('node:fs')
+  const { storedDeliveryIntent } = await import('../common/modules/torrentDelivery.js')
   const dir = mkdtempSync(join(tmpdir(), 'shiro-torbox-diskproof-'))
   try {
     const dlDir = join(dir, 'downloads')
@@ -970,6 +971,94 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
     const proofEvt = dispatched.find((e) => e.type === 'seasonalDiskProof')
     assert.ok(mapEvt && mapEvt.data.mappings.length === 1 && mapEvt.data.mappings[0].filePath === 'Show/Ep01.mkv', 'TorBox restart emits seasonalFileMappings')
     assert.equal(proofEvt?.data?.proven, true, 'TorBox episode confirmed on disk after restart')
+
+    // Kept from before the show was counted from 0: asked about episode 1, the file Ep01 noted under 2 is it. Asked about 2, which is
+    // not there, one noted under 3 is not.
+    await kept2.addProven(hash, [{ targetMediaId: 999, targetEpisode: 2, fileIndex: 0, filePath: 'Show/Ep01.mkv', fileHash: 'fh1', folder: dlDir, length: st.size, mtimeMs: st.mtimeMs }])
+    dispatched.length = 0
+    await proof.asked({ hash, targetMediaId: 999, targetEpisode: 1, seasonalProofSessionId: 'sess-1', seasonalProofRunId: 'run-1' })
+    assert.deepEqual(dispatched.map((e) => [e.type, e.data.proven ?? e.data.mappings[0].targetEpisode]), [['seasonalFileMappings', 1], ['seasonalDiskProof', true]])
+    dispatched.length = 0
+    await proof.asked({ hash, targetMediaId: 12345, targetEpisode: 0, seasonalProofSessionId: 'sess-1', seasonalProofRunId: 'run-1' })
+    assert.deepEqual(dispatched.map((e) => [e.type, e.data.proven]), [['seasonalDiskProof', false]], 'the file of episode 1 is not episode 0')
+    // The same of a torrent's saved requests: each is the one its file says, whichever is asked about first.
+    const intent = (episode, name) => ({ wantedEpisodes: [episode], targetMediaId: 999, targetEpisode: episode, fileIndexHints: [{ index: 0, path: name, source: 'index' }] })
+    const pack = new DiskProof(fakeClient, { intents: (v) => v, cachedIntents: (v) => v, token: String })
+    const holder = { _seasonalDeliveryIntents: [intent(6, 'Show - 05.mkv'), intent(8, 'Show - 07.mkv')] }
+    for (const targetEpisode of [7, 5, 4]) pack.countedAnew(holder, { targetMediaId: 999, targetEpisode })
+    assert.deepEqual(holder._seasonalDeliveryIntents.map((one) => one.targetEpisode), [5, 7])
+    // An episode that is not there is never the next one, whose file is numbered on from the season before, or not at all.
+    for (const name of ['Show - 31 [1080p].mkv', 'Show - The Sixth.mkv']) {
+      writeFileSync(join(dlDir, name), Buffer.alloc(64, 0x31))
+      const next = statSync(join(dlDir, name))
+      const nextHash = name.includes('31') ? '31'.repeat(20) : '32'.repeat(20)
+      await kept2.add(nextHash, { name: 'Show 26-50', magnetURI: `magnet:?xt=urn:btih:${nextHash}`, addedAt: Date.now(), partial: true }, [{ folder: dlDir, path: name, length: next.size }], () => true,
+        [{ targetMediaId: 999, targetEpisode: 6, fileIndex: 5, filePath: name, fileHash: 'fh6', folder: dlDir, length: next.size, mtimeMs: next.mtimeMs }])
+      const has = async (episode, path) => (await TorrentClient.prototype._torboxKeptMatch.call({ torboxKept: kept2 }, nextHash, intent(episode, path))).matched
+      assert.deepEqual([await has(5, 'Show - 30 [1080p].mkv'), await has(6, name)], [false, true], name)
+      dispatched.length = 0
+      await proof.asked({ hash: nextHash, targetMediaId: 999, targetEpisode: 5, seasonalProofSessionId: 'sess-1', seasonalProofRunId: 'run-1' })
+      assert.deepEqual(dispatched.map((e) => [e.type, e.data.proven]), [['seasonalDiskProof', false]], name)
+      const one = { _seasonalDeliveryIntents: [intent(6, name)] }
+      pack.countedAnew(one, { targetMediaId: 999, targetEpisode: 5 })
+      assert.equal(one._seasonalDeliveryIntents[0].targetEpisode, 6, name)
+    }
+
+    // A film's request saved by an older version does not say that it is a film. The new one is the same request: it takes its place in the
+    // torrent's record and among those that are kept until they are done.
+    {
+      const filmHash = '33'.repeat(20)
+      const saves = []
+      const quiet = () => {}
+      const torrent = {
+        infoHash: filmHash, staging: true, ready: false,
+        files: [{ path: 'Interview 1.mkv', name: 'Interview 1.mkv', length: 100 }, { path: 'Film.mkv', name: 'Film.mkv', length: 900 }],
+        _seasonalDeliveryIntents: [{ wantedEpisodes: [1], extrasTarget: false }]
+      }
+      const engine = Object.assign(Object.create(TorrentClient.prototype), { _events: {}, settings: {} })
+      for (const name of ['dispatch', 'bumpTorrent', 'reportSoon', 'applySelectionAll', 'pauseIfNoSpace', 'watchAvailability', 'settle', 'alreadyHereMessage']) Object.defineProperty(engine, name, { value: quiet })
+      Object.defineProperty(engine, 'torrents', { value: [torrent] })
+      Object.defineProperty(engine, 'saveTorrent', { value: (one) => { saves.push(one) } })
+      const wantedNow = () => { engine.resolveWanted(torrent); return [...torrent._wantedFileIndexes] }
+      assert.deepEqual(wantedNow(), [0], 'the old request goes on as before')
+      await engine._addTorrentLocked(`magnet:?xt=urn:btih:${filmHash}`, null, false, false, undefined, [1], { isFilm: true }, filmHash)
+      assert.deepEqual(torrent._seasonalDeliveryIntents, [{ wantedEpisodes: [1], extrasTarget: false, isFilm: true }])
+      assert.deepEqual([saves.length, wantedNow()], [1, [1]])
+
+      const about = { name: 'Film', magnetURI: `magnet:?xt=urn:btih:${filmHash}`, addedAt: 1 }
+      const savedAs = (stageOpts, episodes = [1]) => engine._savedRequest([about.magnetURI, filmHash, false, null, dlDir, episodes, stageOpts], filmHash)
+      Object.defineProperty(engine, 'torboxKept', { value: kept2 })
+      for (const more of [undefined, { unattended: true }]) {
+        await kept2.ask(filmHash, about, savedAs(more))
+        await kept2.ask(filmHash, about, savedAs(more, [2]))
+        for (let i = 0; i < 2; i++) await engine._keepAsked(filmHash, about, savedAs({ ...more, isFilm: true }))
+        assert.deepEqual(await kept2.requests(filmHash), [savedAs(more, [2]), savedAs({ ...more, isFilm: true })])
+        await kept2.answered(filmHash, await kept2.requests(filmHash))
+      }
+
+      // The series' episode 1 and the film of one pack are two requests, whichever is asked for first. Neither takes the other's place.
+      const pack = [...[1, 2].map((n) => ({ path: `Pack/Show - 0${n}.mkv`, name: `Show - 0${n}.mkv`, length: 300 })), { path: 'Pack/Show The Movie.mkv', name: 'Show The Movie.mkv', length: 900 }]
+      const series = { isFilm: false }
+      const film = { isFilm: true, filmTitles: ['Show the Movie'] }
+      for (const order of [[series, film], [film, series]]) {
+        Object.assign(torrent, { files: pack, _seasonalDeliveryIntents: [] })
+        for (const opts of [...order, ...order]) await engine._addTorrentLocked(`magnet:?xt=urn:btih:${filmHash}`, null, false, false, undefined, [1], opts, filmHash)
+        assert.deepEqual([torrent._seasonalDeliveryIntents.length, wantedNow().sort()], [2, [0, 2]])
+        // As the torrent's record keeps them, and comes back from it.
+        assert.deepEqual(torrent._seasonalDeliveryIntents.map(storedDeliveryIntent).map(({ isFilm }) => isFilm).sort(), [0, 1])
+        for (const opts of [...order, ...order]) await engine._keepAsked(filmHash, about, savedAs(opts))
+        assert.deepEqual(await kept2.requests(filmHash), order.map((opts) => savedAs(opts)))
+        // Called something else by now, it is the same film.
+        await engine._keepAsked(filmHash, about, savedAs({ ...film, filmTitles: ['Another Name'] }))
+        assert.equal((await kept2.requests(filmHash)).length, 2)
+        await kept2.answered(filmHash, await kept2.requests(filmHash))
+      }
+      // An episode asked for by an older version, and now again.
+      await kept2.ask(filmHash, about, savedAs(undefined))
+      await engine._keepAsked(filmHash, about, savedAs(series))
+      assert.deepEqual(await kept2.requests(filmHash), [savedAs(series)])
+      await kept2.answered(filmHash, [savedAs(series)])
+    }
 
     // Fail closed if file is modified or deleted
     dispatched.length = 0

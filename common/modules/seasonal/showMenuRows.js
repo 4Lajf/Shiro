@@ -22,18 +22,18 @@ export const NOTHING_AIRED = 'Nothing aired yet'
 export const NOTHING_TO_DOWNLOAD = 'Nothing to download'
 
 /**
- * @param {{ behindEpisode?: number | null, latestAired?: number | null, behind?: number | null, signedIn?: boolean }} [o]
+ * @param {{ behindEpisode?: number | null, latestAired?: number | null, newestEpisode?: number | null, behind?: number | null, signedIn?: boolean }} [o]
  *   `behindEpisode`: the next episode the viewer is behind on (the card's own episode when it is one episode's card), null
- *   when there is none; `latestAired`: the newest aired episode's number, 0 when nothing aired; `behind`: how many aired
+ *   when there is none; `latestAired`: the newest aired episode's number, 0 when nothing aired; `newestEpisode`: that
+ *   episode's own number where it is another (anime/nextEpisode.js); `behind`: how many aired
  *   episodes are missing / unwatched
  * @returns {{ openEpisode: number | null, downloadEpisode: number | null, find: { off: boolean, why: string },
  *   play: { off: boolean, why: string }, download: { off: boolean, why: string }, missing: { off: boolean, why: string } }}
  *   `downloadEpisode`: the episode "Download" takes, null when the row is off
  */
-export function showMenuRows ({ behindEpisode = null, latestAired = 0, behind = 0, signedIn = true } = {}) {
-  const newest = Number(latestAired)
+export function showMenuRows ({ behindEpisode = null, latestAired = 0, newestEpisode = Number(latestAired) >= 1 ? Number(latestAired) : null, behind = 0, signedIn = true } = {}) {
   const behindOn = behindEpisode == null || !Number.isFinite(Number(behindEpisode)) ? null : Number(behindEpisode)
-  const openEpisode = behindOn ?? (Number.isFinite(newest) && newest >= 1 ? newest : null)
+  const openEpisode = behindOn ?? newestEpisode
   const nothing = openEpisode == null
   const opens = { off: nothing, why: nothing ? NOTHING_AIRED : '' }
   // Why a download row is off: nothing aired yet, else nothing left to download. Never requires sign-in.

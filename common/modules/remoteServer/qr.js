@@ -215,13 +215,7 @@ export function encodeQrMatrix (text) {
   drawFinder(0, size - 7)
   drawFinder(size - 7, 0)
 
-  // Timing patterns
-  for (let i = 8; i < size - 8; i++) {
-    setFunc(6, i, i % 2 === 0)
-    setFunc(i, 6, i % 2 === 0)
-  }
-
-  // Alignment patterns
+  // Alignment patterns, before the timing lines: from version 7 two of them lie on those lines, and only the finder corners have none.
   const pos = ALIGN_POSITIONS[version]
   for (const r of pos) {
     for (const c of pos) {
@@ -233,6 +227,12 @@ export function encodeQrMatrix (text) {
         }
       }
     }
+  }
+
+  // Timing patterns
+  for (let i = 8; i < size - 8; i++) {
+    setFunc(6, i, i % 2 === 0)
+    setFunc(i, 6, i % 2 === 0)
   }
 
   // Reserve format info + dark module

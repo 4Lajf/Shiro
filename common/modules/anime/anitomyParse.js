@@ -163,10 +163,10 @@ export async function anitomyscript (...args) {
         if (/\p{L}/u.test(head) && tail) {
           obj.anime_title = head
           if (!obj.episode_title) obj.episode_title = tail.replace(/\./g, ' ')
-        } else obj.anime_title = obj.anime_title.replace(/S(\d{2})E(\d{2})/, '')
+        } else obj.anime_title = obj.anime_title.replace(/S\d{2}E\d{2}|(?<![A-Za-z])s\d{2}e\d{2}/, '')
       } else if (seasonMatch[3]) {
         obj.anime_season = Number(seasonMatch[3])
-        obj.anime_title = obj.anime_title.replace(/S\d{2}/, '')
+        obj.anime_title = obj.anime_title.replace(/S\d{2}|(?<![A-Za-z])s\d{2}/, '') // a small `s` only where it opens a word
       } else if (seasonMatch[4]) {
         obj.anime_season = seasonMatch[4]
         obj.anime_title = obj.anime_title.replace(/season-\d+/i, '')

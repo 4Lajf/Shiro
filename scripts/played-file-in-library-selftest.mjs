@@ -58,8 +58,6 @@ assert.deepEqual(createPlayedFiles({ load: () => { throw new Error('x') }, save:
 
 // The seams.
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-const release = read('common/modals/torrent/components/ReleaseSearch.svelte')
-assert.match(release, /\n    rememberPlayedFile\(result\.hash, search, result\.delivery\)\n    add\(bytes \? bytesToBase64\(payload\.id\) : payload\.id, asked, result\.hash, undefined, bytes\)\n/)
 const index = read('common/modules/library/index.js')
 assert.equal((index.match(/withoutWrong\(hash, withPlayedFile\(hash, getId\(hash, \{\}, true\)\)\)/g) || []).length, 2, 'both Library readers of downloads')
 

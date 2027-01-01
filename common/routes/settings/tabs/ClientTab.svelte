@@ -1,6 +1,6 @@
 <script>
   import { click } from '@/modules/lib/click.js'
-  import { WORDS } from '@/modules/plainWords.js'
+  import { WORDS, plainTorboxError } from '@/modules/plainWords.js'
   import { debounce, defaults, fastPrettyBytes } from '@/modules/util.js'
   import { COMMON, REMOTE_HOST, TORRENT } from '@/modules/bridge.js'
   import { toast } from 'svelte-sonner'
@@ -13,11 +13,13 @@
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
   import LibraryFoldersSetting from '@/routes/settings/components/LibraryFoldersSetting.svelte'
   import RemoteServerSettings from '@/routes/settings/components/RemoteServerSettings.svelte'
-  import { runSmartStorageCleanup } from '@/modules/storageCleanup.js'
+  import { runSmartStorageCleanup, nothingToCleanUpLine } from '@/modules/storageCleanup.js'
   import { askConfirm } from '@/modules/confirmDialog.js'
   import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents, ensureTorrentEngineStarted } from '@/modules/torrent.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { temporaryFolder } from '@/modules/downloadFolder.js'
+  import { windowsDate } from '@/modules/humanDate.js'
+  import { encryptedLookup } from '@/routes/settings/settingsView.js'
   export let settings
   export let requestFileAccess = () => {}
   export let simple = false
@@ -70,10 +72,10 @@
         : 'Fetch and stream new episodes through your personal download server instead of regular downloads.'
     }
     if (selectedMethod === 'torbox') {
-      return 'Stream cached episodes straight from TorBox CDN and download cached files at full speed. Uncached releases fall back automatically.'
+      return 'Stream ready episodes straight from TorBox and download ready files at full speed. Other releases fall back automatically.'
     }
     if (selectedMethod === 'both') {
-      return 'Checks TorBox cache first, then your personal download server, then regular downloads if allowed.'
+      return 'Checks TorBox first, then your personal download server, then regular downloads if allowed.'
     }
     return SUPPORTS.isTV
       ? 'Stream new episodes directly. Switch to a personal download server or TorBox if you use one.'
@@ -142,7 +144,7 @@
         if (res.maxSizeGb > 0) parts.push(`up to ${res.maxSizeGb} GB`)
         if (res.expiresAt > 0) {
           const exp = new Date(res.expiresAt * 1000)
-          if (Number.isFinite(exp.getTime())) parts.push(`until ${exp.toLocaleDateString()}`)
+          if (Number.isFinite(exp.getTime())) parts.push(`until ${windowsDate(exp, { long: false }) || exp.toLocaleDateString()}`)
         }
         relayStatus = { ok: true, text: parts.join(' · ') }
         toast.success(`Download server connected (${res.label || 'OK'})`)
@@ -172,16 +174,16 @@
       if (res?.ok) {
         const exp = res.premiumExpiresAt ? new Date(res.premiumExpiresAt) : null
         const expStr = exp && Number.isFinite(exp.getTime())
-          ? ` · active until ${exp.toLocaleDateString()}`
+          ? ` · active until ${windowsDate(exp, { long: false }) || exp.toLocaleDateString()}`
           : ''
         torboxStatus = { ok: true, text: `${res.planLabel || 'Connected'}${expStr}` }
         toast.success(`TorBox connected (${res.planLabel || 'OK'})`)
       } else {
-        torboxStatus = { ok: false, text: res?.error || 'Invalid API key or TorBox unreachable.' }
+        torboxStatus = { ok: false, text: plainTorboxError(res?.error) }
         toast.error('TorBox check failed', { description: torboxStatus.text })
       }
     } catch (err) {
-      torboxStatus = { ok: false, text: err?.message || 'Could not test TorBox key.' }
+      torboxStatus = { ok: false, text: plainTorboxError(err) }
     } finally {
       torboxTesting = false
     }
@@ -191,10 +193,11 @@
     cleanupBusy = true
     try {
       const preview = await runSmartStorageCleanup({ dryRun: true })
+      if (!preview?.ok) throw new Error('no answer')
       const count = preview?.deleted?.length || 0
       const freed = fastPrettyBytes(preview?.freedBytes || 0)
       if (!count) {
-        toast.info('Nothing to clean up', { description: 'Your library is within the configured limits.' })
+        toast.info('Nothing to clean up', { description: nothingToCleanUpLine(preview, settings.storageMaxGb, fastPrettyBytes), duration: 8_000 })
         return
       }
       if (dryRun) {
@@ -210,9 +213,17 @@
       })
       if (!ok) return
       const res = await runSmartStorageCleanup({ dryRun: false })
+      const removed = res?.deleted?.length || 0
+      const failed = Number(res?.failed) || 0
+      if (!removed) {
+        toast.error('No episodes were deleted', { description: failed ? 'The files may be open in another program. Close it and try again.' : 'The files changed in the meantime. Run the preview again.' })
+        return
+      }
       toast.success(`Freed ${fastPrettyBytes(res?.freedBytes || 0)}`, {
-        description: `Removed ${res?.deleted?.length || 0} episode${(res?.deleted?.length || 0) === 1 ? '' : 's'}.`
+        description: `Removed ${removed} episode${removed === 1 ? '' : 's'}.${failed ? ` ${failed} could not be deleted.` : ''}`
       })
+    } catch {
+      toast.error('Could not run storage cleanup', { description: 'Please try again in a moment.' })
     } finally {
       cleanupBusy = false
     }
@@ -264,7 +275,7 @@
       <button type='button' use:click={() => { settings.torrentPathNew = undefined; if (SUPPORTS.isAndroid) toast.dismiss() }} disabled={!settings.torrentPathNew} class='ui-btn ui-btn-danger text-nowrap'><Eraser size='1.6rem' /><span>Use the default folder</span></button>
     </div>
   </SettingCard>
-  <SettingCard title='Persist files' description='Keep episodes you only played. When off, they are deleted once you play something else. Downloads you queued are always kept.'>
+  <SettingCard title='Persist files' description='Keep episodes you only played. When off, they are deleted once you share more downloads than your Seeding limit, or as soon as you play something else when that limit is 0 or 1. Downloads you queued are always kept.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='torrent-persist' bind:checked={settings.torrentPersist} />
       <label for='torrent-persist'>{settings.torrentPersist ? 'On' : 'Off'}</label>
@@ -277,7 +288,7 @@
         <label for='torrent-streamed-download'>{settings.torrentStreamedDownload ? 'On' : 'Off'}</label>
       </div>
     </SettingCard>
-    <SettingCard title='Resume the last download at start'>
+    <SettingCard title='Resume downloads at start' description='Go on with unfinished downloads and keep sharing finished ones when Shiro starts. When off, unfinished ones wait in the Library until you resume them.'>
       <div class='custom-switch fit-content'>
         <input type='checkbox' id='disable-torrent-autoload' checked={!settings.disableStartupTorrent} on:change={(e) => { settings.disableStartupTorrent = !e.currentTarget.checked }} />
         <label for='disable-torrent-autoload'>{settings.disableStartupTorrent ? 'Off' : 'On'}</label>
@@ -351,7 +362,7 @@
     {/if}
     {#if !simple && !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
       <div class='method-note method-usenet-row font-size-12 text-muted'>
-        <span>Looking for Usenet (NNTP, SABnzbd, or NZBGet)? Configure it in Seasonal → Usenet.</span>
+        <span>Looking for Usenet (SABnzbd or NZBGet)? Configure it in Seasonal → Usenet.</span>
         <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm flex-shrink-0' on:click={() => requestedSettingsTab.set('Seasonal:advanced')}>
           <span>Open Usenet</span>
         </button>
@@ -380,16 +391,16 @@
         spellcheck='false'
         placeholder='https://downloads.example.com'
         bind:value={settings.relayServer.url}
-        on:input={() => { relayStatus = null }}
+        on:input={() => { userPickedMethod = true; relayStatus = null }}
         on:paste={(e) => handleRelayPaste('url', e)}
         on:blur={() => normalizeRelayFields('url')}
       />
       <div class='torbox-key-row'>
         <div class='input-group flex-grow-1 mw-full'>
           {#if showRelayToken}
-            <input type='text' class='form-control bg-dark' aria-label='Access pass' autocomplete='off' spellcheck='false' placeholder='Access pass' bind:value={settings.relayServer.token} on:input={() => { relayStatus = null }} on:paste={(e) => handleRelayPaste('token', e)} on:blur={() => normalizeRelayFields('token')} />
+            <input type='text' class='form-control bg-dark' aria-label='Access pass' autocomplete='off' spellcheck='false' placeholder='Access pass' bind:value={settings.relayServer.token} on:input={() => { userPickedMethod = true; relayStatus = null }} on:paste={(e) => handleRelayPaste('token', e)} on:blur={() => normalizeRelayFields('token')} />
           {:else}
-            <input type='password' class='form-control bg-dark' aria-label='Access pass' autocomplete='off' spellcheck='false' placeholder='Access pass' bind:value={settings.relayServer.token} on:input={() => { relayStatus = null }} on:paste={(e) => handleRelayPaste('token', e)} on:blur={() => normalizeRelayFields('token')} />
+            <input type='password' class='form-control bg-dark' aria-label='Access pass' autocomplete='off' spellcheck='false' placeholder='Access pass' bind:value={settings.relayServer.token} on:input={() => { userPickedMethod = true; relayStatus = null }} on:paste={(e) => handleRelayPaste('token', e)} on:blur={() => normalizeRelayFields('token')} />
           {/if}
           <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon' aria-label={showRelayToken ? 'Hide pass' : 'Show pass'} on:click={() => { showRelayToken = !showRelayToken }}>
             <svelte:component this={showRelayToken ? EyeOff : Eye} size='1.5rem' />
@@ -416,14 +427,14 @@
 {/if}
 
 {#if selectedMethod === 'torbox' || selectedMethod === 'both'}
-  <SettingCard title='TorBox API key' description='Play cached releases instantly and download at full internet speed via TorBox CDN. Uncached and private releases fall back automatically.'>
+  <SettingCard title='TorBox API key' description='Play ready releases instantly and download at full speed via TorBox. Other releases fall back automatically.'>
     <div class='torbox-key-col'>
       <div class='torbox-key-row'>
         <div class='input-group flex-grow-1 mw-full'>
           {#if showTorboxKey}
-            <input type='text' class='form-control bg-dark' autocomplete='off' spellcheck='false' placeholder='Paste your TorBox API key' bind:value={settings.torboxApiKey} on:input={() => { torboxStatus = null }} />
+            <input type='text' class='form-control bg-dark' autocomplete='off' spellcheck='false' placeholder='Paste your TorBox API key' bind:value={settings.torboxApiKey} on:input={() => { userPickedMethod = true; torboxStatus = null }} />
           {:else}
-            <input type='password' class='form-control bg-dark' autocomplete='off' spellcheck='false' placeholder='Paste your TorBox API key' bind:value={settings.torboxApiKey} on:input={() => { torboxStatus = null }} />
+            <input type='password' class='form-control bg-dark' autocomplete='off' spellcheck='false' placeholder='Paste your TorBox API key' bind:value={settings.torboxApiKey} on:input={() => { userPickedMethod = true; torboxStatus = null }} />
           {/if}
           <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon' aria-label={showTorboxKey ? 'Hide API key' : 'Show API key'} on:click={() => { showTorboxKey = !showTorboxKey }}>
             <svelte:component this={showTorboxKey ? EyeOff : Eye} size='1.5rem' />
@@ -441,7 +452,7 @@
       {/if}
     </div>
   </SettingCard>
-  {#if !SUPPORTS.isTV && !simple && settings.torboxApiKey?.trim()}
+  {#if !SUPPORTS.isAndroid && !SUPPORTS.isWebOS && !simple && settings.torboxApiKey?.trim()}
     <SettingCard title='TorBox Pro Usenet fallback' description='When a queued anime download is not cached on TorBox, try fetching it via TorBox cloud Usenet before falling back. Separate from local Usenet in Seasonal → Usenet.'>
       <div class='custom-switch fit-content'>
         <input type='checkbox' id='torbox-use-usenet' bind:checked={settings.torboxUseUsenet} />
@@ -455,7 +466,7 @@
 <RemoteServerSettings bind:settings {simple} />
 
 {#if !SUPPORTS.isWebOS && !simple}
-<h4 class='mb-10 font-weight-bold'>P2P network</h4>
+<h4 class='mb-10 font-weight-bold'>Direct network</h4>
 <SettingCard title='Transfer speed limit' description='Highest download and upload speed for direct downloads. 0 is no limit.'>
   <div class='input-group w-150 mw-full num-field'>
     <ClampedNumber bind:bindTo={settings.torrentSpeed} min={0} max={500} step={1} class='form-control text-right bg-dark'/>
@@ -464,42 +475,42 @@
     </div>
   </div>
 </SettingCard>
-<SettingCard title='Max connections' description={SUPPORTS.isTV ? "How many other people's computers to connect to per download (capped at 20 on TV to protect memory and Wi-Fi stability)." : "How many other people's computers to connect to per download. More is faster but can overload your router."}>
+<SettingCard title='Max connections' description={SUPPORTS.isTV ? "How many other people's computers to connect to per download (capped at 20 on TV to protect memory and Wi-Fi stability). Takes effect after restarting the app." : "How many other people's computers to connect to per download. More is faster but can overload your router. Takes effect after restarting the app."}>
   <div class='num-field'>
     <ClampedNumber bind:bindTo={settings.maxConns} min={1} max={SUPPORTS.isTV ? 20 : 512} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
   </div>
 </SettingCard>
 <!-- A TV keeps no finished downloads to share (owner rule R528, review of 4 Dec). -->
 {#if !SUPPORTS.isTV}
-  <SettingCard title={WORDS.seedingLimit} description='Share at most this many finished downloads. The ones the fewest other people share keep sharing; the rest stop uploading but stay on your disk. 0 is no limit.'>
+  <SettingCard title={WORDS.seedingLimit} description='Share at most this many finished downloads. The ones the fewest other people share keep sharing; the rest stop uploading but stay on your disk, except episodes you only played while Persist files is off. 0 is no limit.'>
     <div class='num-field'>
       <ClampedNumber bind:bindTo={settings.seedingLimit} min={0} max={SUPPORTS.maxSeeding} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
     </div>
   </SettingCard>
 {/if}
-<SettingCard title='Transfer port' description='Network port for downloads. 0 picks one by itself.'>
+<SettingCard title='Transfer port' description='Network port for downloads. 0 picks one by itself. Takes effect after restarting the app.'>
   <div class='num-field'>
     <ClampedNumber bind:bindTo={settings.torrentPort} min={0} max={65535} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
   </div>
 </SettingCard>
-<SettingCard title='DHT port' description='Network port for finding people who have a file without a tracker (a server that lists them). 0 picks one by itself.'>
+<SettingCard title='Peer discovery port' description='Network port for finding people who have a file without a tracker (a server that lists them). 0 picks one by itself. Takes effect after restarting the app.'>
   <div class='num-field'>
     <ClampedNumber bind:bindTo={settings.dhtPort} min={0} max={65535} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
   </div>
 </SettingCard>
-<SettingCard title='Use DHT' description='Find people who have a file without a tracker. Turn off for private trackers; off finds far fewer people.'>
+<SettingCard title='Find peers without a tracker' description='Look for people who have a file without a tracker. Turn off for private trackers; off finds far fewer people. Takes effect after restarting the app.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='torrent-dht' checked={!settings.torrentDHT} on:change={(e) => { settings.torrentDHT = !e.currentTarget.checked }} />
     <label for='torrent-dht'>{settings.torrentDHT ? 'Off' : 'On'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Use PeX' description="Let other people's computers tell yours about more people. Turn off for private trackers; off finds far fewer people.">
+<SettingCard title='Share peer lists' description="Let other people's computers tell yours about more people. Turn off for private trackers; off finds far fewer people. Takes effect after restarting the app.">
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='torrent-pex' checked={!settings.torrentPeX} on:change={(e) => { settings.torrentPeX = !e.currentTarget.checked }} />
     <label for='torrent-pex'>{settings.torrentPeX ? 'Off' : 'On'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Use µTP' description='Use the µTP connection type. Turning it off can help on some networks, but finds fewer people.'>
+<SettingCard title='Alternative transfer mode' description='Use an alternative network transfer mode. Turning it off can help on some networks, but finds fewer people. Takes effect after restarting the app.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='torrent-utp' checked={!settings.torrentUTP} on:change={(e) => { settings.torrentUTP = !e.currentTarget.checked }} />
     <label for='torrent-utp'>{settings.torrentUTP ? 'Off' : 'On'}</label>
@@ -517,15 +528,15 @@
 {/if}
 
 {#if SUPPORTS.doh}
-  <h4 class='mb-10 font-weight-bold'>DNS</h4>
-  <SettingCard title='Use DNS over HTTPS' description='Look up sites through an encrypted service. Helps when your internet provider blocks sites.'>
+  <h4 class='mb-10 font-weight-bold'>Encrypted lookups</h4>
+  <SettingCard title='Use encrypted site lookups' description='Look up sites through an encrypted service. Helps when your internet provider blocks sites.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='rss-dohtoggle' bind:checked={settings.enableDoH} />
       <label for='rss-dohtoggle'>{settings.enableDoH ? 'On' : 'Off'}</label>
     </div>
   </SettingCard>
   {#if settings.enableDoH}
-    <SettingCard title='DNS over HTTPS address' description='The lookup service to use.'>
+    <SettingCard title='Encrypted lookup address' description={encryptedLookup(settings.doHURL, defaults.doHURL).isUsable ? 'The lookup service to use.' : `This address cannot be used. It has to start with https://. Until it is corrected, ${new URL(defaults.doHURL).host} is used.`}>
       <input type='url' class='form-control bg-dark w-300 mw-full text-truncate' bind:value={settings.doHURL} placeholder={defaults.doHURL} />
     </SettingCard>
   {/if}

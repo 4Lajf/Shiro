@@ -1,4 +1,4 @@
-import { videoRx } from '@/modules/util.js'
+import { playableTest } from '@/modules/anime/videoFiles.js'
 import { episodeFromFileName } from '@/modules/anime/episodeFromName.js'
 
 /**
@@ -13,6 +13,7 @@ import { episodeFromFileName } from '@/modules/anime/episodeFromName.js'
  * @property {boolean} wanted whether this file is one the torrent was staged for
  * @property {string} fileHash identity `animehash` keys per-file episode mappings by, so a row
  *   can be re-pointed at a different episode; `''` when the caller supplied no resolver
+ * @property {string} [localPath] where the file is, or will be, on this disk: what the viewer says of it is kept in the Library too
  */
 
 /**
@@ -42,7 +43,7 @@ import { episodeFromFileName } from '@/modules/anime/episodeFromName.js'
  *   out of their own download whenever something else took the bandwidth.
  *
  * @param {{ path?: string, name?: string, length?: number, downloaded?: number, done?: boolean, _destroyed?: boolean }[]} files
- * @param {{ keep?: Set<number> | null, extrasTarget?: boolean, fileHash?: (file: any) => string }} [opts]
+ * @param {{ keep?: Set<number> | null, extrasTarget?: boolean, fileHash?: (file: any) => string, localPath?: (file: any) => string | null | undefined }} [opts]
  *   `keep` absent means the whole torrent is the unit — a manual add, or a session restored
  *   without a wanted list. `fileHash` is injected rather than computed here because the hash
  *   is a client-side derivation and this module is shared; the worker passes the same
@@ -55,11 +56,13 @@ export function describeEpisodeFiles (files, opts = {}) {
   const hashFor = typeof opts.fileHash === 'function' ? opts.fileHash : () => ''
   /** @type {EpisodeFileRow[]} */
   const rows = []
+  const isVideo = playableTest(files)
   files.forEach((file, index) => {
     if (!file || file._destroyed) return
     const path = file.path || file.name || ''
-    if (!videoRx.test(path)) return
+    if (!isVideo(file)) return
     const size = Number(file.length) || 0
+    const localPath = opts.localPath?.(file)
     const downloaded = Math.max(0, Number(file.downloaded) || 0)
     rows.push({
       index,
@@ -72,7 +75,8 @@ export function describeEpisodeFiles (files, opts = {}) {
       progress: size > 0 ? Math.min(1, downloaded / size) : 1,
       done: file.done === true,
       wanted: keep ? keep.has(index) : true,
-      fileHash: hashFor(file) || ''
+      fileHash: hashFor(file) || '',
+      ...(localPath ? { localPath } : {})
     })
   })
   return rows

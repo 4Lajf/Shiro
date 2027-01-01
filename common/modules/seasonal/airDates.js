@@ -121,6 +121,15 @@ export function airDateWords (row, { now = Date.now(), locale = undefined } = {}
   return { what: `Episode ${row.episode}`, when: day(row.at), countdown: row.next && row.at > now ? `in ${countdownWords((row.at - now) / 1000)}` : '' }
 }
 
+/**
+ * What is said when a load of air dates failed: the newest come first, and each later load ("Earlier episodes") brings earlier ones.
+ * @param {{ page: number, shown: number }} o `page`: how many loads worked; `shown`: how many rows there are
+ */
+export function airDatesFailedLine ({ page, shown }) {
+  const what = page > 0 ? 'Earlier episodes' : shown > 0 ? 'Newer air dates' : 'Air dates'
+  return `${what} could not be loaded. Try again in a minute.`
+}
+
 /** The row the list opens on: the next episode, else the last one. @param {AirDateRow[]} rows @returns {number} its index, -1 for none */
 export function rowToOpenOn (rows) {
   const next = rows.findIndex((r) => r.kind === 'episode' && r.next)

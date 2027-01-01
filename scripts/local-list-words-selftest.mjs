@@ -8,6 +8,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
+// The app's cache loads more of the app in its own time, and on a busy computer that is in the middle of this test.
+globalThis.window.addEventListener ??= () => {}
 const words = await import('../common/modules/localList/words.js')
 // Plain line endings: a Windows checkout has CRLF (core.autocrlf), as in ui-kit-update-window-selftest.mjs.
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
@@ -106,6 +108,7 @@ let res = await send.sendList({
   entries: localList.entries(),
   service: 'AniList',
   mediaOf: (id) => shows[id],
+  entryOf: () => null,
   save: async (media, v) => { toAniList.push(v); return { data: { SaveMediaListEntry: { id: v.id } } } }
 })
 assert.deepEqual(res, { sent: [21, 5114, 99999], failed: [] }, 'every kept show, in the order kept (by show)')
@@ -117,6 +120,7 @@ res = await send.sendList({
   entries: localList.entries(),
   service: 'MyAnimeList',
   mediaOf: async (id) => shows[id],
+  entryOf: () => null,
   save: async (media, v) => {
     toMal.push({ idMal: media.idMal, ...v })
     if (v.id === 21) return { data: { SaveMediaListEntry: { id: 21 } }, refusedBySite: true }
@@ -128,9 +132,59 @@ assert.deepEqual(res.failed.map((f) => f.mediaId), [21, 99999], 'refused by the 
 assert.equal(toMal.length, 2, 'the show MyAnimeList does not know is never sent')
 assert.equal(toMal.find((v) => v.id === 5114).score, 10, 'MyAnimeList takes the score on 10 (9.5 rounds to 10)')
 
-res = await send.sendList({ entries: localList.entries(), service: 'AniList', mediaOf: (id) => shows[id], save: async (m, v) => { if (v.id === 5114) throw new Error('offline'); return null } })
+res = await send.sendList({ entries: localList.entries(), service: 'AniList', mediaOf: (id) => shows[id], entryOf: () => null, save: async (m, v) => { if (v.id === 5114) throw new Error('offline'); return null } })
 assert.deepEqual(res, { sent: [], failed: [{ mediaId: 21, media: shows[21] }, { mediaId: 5114, media: shows[5114] }, { mediaId: 99999, media: shows[99999] }] })
+// Right after signing in the app's own copy of a show can lack the account's entry: the account's list decides, never that copy.
+const finished = { 21: { status: 'completed', score: 9, num_episodes_watched: 64 } }
+const accounts = {
+  MyAnimeList: { data: { MediaList: Object.entries(finished).map(([id, my_list_status]) => ({ node: { id: Number(id), my_list_status } })) } },
+  AniList: { data: { MediaListCollection: { lists: [{ status: null, entries: [{ media: { id: 21, mediaListEntry: { status: 'COMPLETED', progress: 64, score: 9 } } }] }] } } }
+}
+for (const [service, answer] of Object.entries(accounts)) {
+  const written = []
+  const sendTo = (lists) => send.sendList({ entries: localList.entries(), service, mediaOf: (id) => shows[id], entryOf: send.accountEntries(lists, service), save: async (m, v) => { written.push(v.id); return { data: { SaveMediaListEntry: {} } } } })
+  res = await sendTo(answer)
+  assert.ok(res.sent.includes(21) && !written.includes(21), `${service}: the finished show is left as the account has it`)
+  written.length = 0
+  for (const unread of [null, { errors: [{ message: 'no answer' }] }, { ...answer, fromStale: true }]) {
+    res = await sendTo(unread)
+    assert.deepEqual([res.sent, res.failed.length, written], [[], 3, []], 'a list that could not be read: nothing is written over it')
+  }
+}
 assert.equal(JSON.stringify(localList.entries()), kept, 'sending leaves the list on this PC as it was')
+
+// A show the account has already: what it has stays as it is, only what it lacks is added; and one being watched is not sent as rewatched.
+localList.clear()
+localList.entry({ id: 21, status: 'CURRENT', episode: 8, score: 60, startedAt: { year: 2026, month: 12, day: 3 }, notes: 'local' })
+const sentOver = async (service, answer, show = { id: 21, idMal: 21, episodes: 12, status: 'FINISHED' }) => {
+  const written = []
+  await send.sendList({ entries: localList.entries(), service, mediaOf: () => show, entryOf: send.accountEntries(answer, service), save: async (m, v) => { written.push(v); return { data: { SaveMediaListEntry: {} } } } })
+  return written
+}
+const malAnswer = (status) => ({ data: { MediaList: [{ node: { id: 21, my_list_status: { status: 'watching', is_rewatching: false, num_episodes_watched: 5, ...status } } }] } })
+const aniAnswer = (entry) => ({ data: { MediaListCollection: { lists: [{ entries: [{ media: { id: 21, mediaListEntry: { status: 'CURRENT', progress: 5, ...entry } } }] }] } } })
+const bare = { id: 21, status: 'CURRENT', episode: 8, repeat: 0 }
+assert.deepEqual(await sentOver('MyAnimeList', malAnswer({ score: 9, start_date: '2019-01-01', comments: 'mine' })), [bare])
+assert.deepEqual(await sentOver('AniList', aniAnswer({ score: 9, scoreRaw: 87, startedAt: { year: 2019, month: null, day: null }, notes: 'mine' })), [bare])
+assert.deepEqual(await sentOver('AniList', aniAnswer({ score: 0, scoreRaw: 0, startedAt: { year: null }, notes: null })), [{ ...bare, score: 60, startedAt: { year: 2026, month: 12, day: 3 }, notes: 'local' }])
+assert.equal('notes' in (await sentOver('MyAnimeList', malAnswer({ score: 0 })))[0], false, 'a note that was not read is not written over')
+// The account is as far or further: its progress stays, and a rating, date or note it lacks is still sent. It was counted as sent and lost.
+const sendOne = async (service, answer, readEntry) => {
+  const written = []
+  const { sent, failed } = await send.sendList({ entries: localList.entries(), service, mediaOf: () => ({ id: 21, idMal: 21, episodes: 12, status: 'FINISHED' }), entryOf: send.accountEntries(answer, service), readEntry, save: async (m, v) => { written.push(v); return { data: { SaveMediaListEntry: {} } } } })
+  return { written, sent: sent.length, failed: failed.length }
+}
+const lacking = { id: 21, score: 60, startedAt: { year: 2026, month: 12, day: 3 }, notes: 'local' }
+const done = { status: 'COMPLETED', progress: 12, score: 0, scoreRaw: 0, startedAt: null, completedAt: null }
+const reads = (entry) => async () => ({ known: true, entry })
+assert.deepEqual(await sendOne('AniList', aniAnswer(done), reads({ ...done, notes: null })), { written: [lacking], sent: 1, failed: 0 })
+assert.deepEqual(await sendOne('MyAnimeList', malAnswer({ status: 'completed', num_episodes_watched: 12, score: 0 }), reads({ ...done })), { written: [{ ...lacking, score: 6 }], sent: 1, failed: 0 })
+const own = { ...done, score: 9, scoreRaw: 87, startedAt: { year: 2019, month: null, day: null }, notes: 'mine' }
+assert.deepEqual(await sendOne('AniList', aniAnswer({ ...own, notes: undefined }), reads(own)), { written: [], sent: 1, failed: 0 }, 'what the account has is never written over')
+assert.deepEqual(await sendOne('AniList', aniAnswer({ ...own, notes: undefined }), async () => ({ known: false, entry: null })), { written: [], sent: 0, failed: 1 }, 'a note nobody could ask about is not counted as sent')
+localList.entry({ id: 21, status: 'CURRENT', episode: 12 })
+assert.deepEqual((await sentOver('MyAnimeList', malAnswer({}))).map((v) => [v.status, v.repeat]), [['COMPLETED', 0]], 'no rewatch that never happened')
+assert.deepEqual((await sentOver('MyAnimeList', malAnswer({ is_rewatching: true }))).map((v) => [v.status, v.repeat]), [['COMPLETED', 1]])
 localList.clear()
 
 // The card: a send button only for the account signed in now, with the words above; none signed out.
@@ -138,6 +192,46 @@ const card = read('common/components/localList/LocalListCard.svelte')
 assert.match(card, /const service = Helper\.isAniAuth\(\) \? 'AniList' : Helper\.isMalAuth\(\) \? 'MyAnimeList' : null/)
 assert.match(card, /\{#if service\}\n\s*<button[^>]*disabled=\{sending\} use:click=\{send\}><span class='text-truncate'>\{SEND_WORDS\[service\]\}<\/span><\/button>\n\s*\{\/if\}/)
 assert.match(card, /service === 'AniList' \? anilistClient\.entry\(variables\) : malClient\.malEntry\(media, variables\)/)
+
+// An exported file: said to be there once it is. The page, the main process's part and a save window, without Electron.
+{
+  const { exportFile, FILE_SAVED } = await import('../common/modules/exportFile.js')
+  const { tellSavedFiles } = await import('../electron/src/main/savedFiles.js')
+  const { EventEmitter } = await import('node:events')
+  const keep = { window: globalThis.window, document: globalThis.document }
+  const page = new EventTarget()
+  const session = new EventEmitter()
+  const contents = { session, isDestroyed: () => false, executeJavaScript: async (code) => new Function('window', 'CustomEvent', code)(page, CustomEvent) }
+  tellSavedFiles(contents)
+  let item
+  globalThis.window = page
+  globalThis.document = { createElement: () => ({ click () {
+    item = Object.assign(new EventEmitter(), { getURL: () => this.href, getSavePath: () => 'D:\\Lists\\list.xml', cancel () { this.emit('done', {}, 'cancelled') } })
+    session.emit('will-download', {}, item, contents)
+  } }) }
+  const ask = () => {
+    const state = { end: null }
+    state.done = exportFile({ filename: 'list.xml', text: '<a/>', mime: 'application/xml' }).then((end) => { state.end = end }, () => { state.end = 'failed' })
+    return state
+  }
+  try {
+    const saved = ask()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal(saved.end, null, 'nothing is said while the save window is open')
+    page.dispatchEvent(new CustomEvent(FILE_SAVED, { detail: { url: 'blob:another', state: 'completed' } }))
+    item.emit('done', {}, 'completed')
+    await saved.done
+    assert.deepEqual(saved.end, { isSaved: true, location: 'D:\\Lists\\list.xml' })
+    const closed = ask()
+    item.emit('done', {}, 'cancelled')
+    await closed.done
+    assert.deepEqual(closed.end, { isSaved: false, location: '' }, 'the save window was closed')
+    const full = ask()
+    item.emit('updated', {}, 'interrupted')
+    await full.done
+    assert.equal(full.end, 'failed', 'a full disk is a failure, not a closed window')
+  } finally { Object.assign(globalThis, keep) }
+}
 
 console.log('local-list-words selftest: ok')
 process.exit(0) // the app's cache starts its own timers (cache.js), as in local-list-wiring-selftest.mjs

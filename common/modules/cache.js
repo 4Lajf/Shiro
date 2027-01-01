@@ -1,6 +1,7 @@
 import { generalDefaults, historyDefaults, extensionDefaults, notifyDefaults, isValidNumber, getRandomInt } from './util.js'
 import { buildResetSettingsValue } from './resetSettings.js'
 import { getProfileKey } from './profileKey.js'
+import { holdsDownloads, folderOf, wasNeverMoved, withOlderSettings, withOlderQueue } from './olderStorage.js'
 import { MAL_TO_ANILIST, ANILIST_TO_MAL } from './providers/statusMap.js'
 import { writable } from 'simple-store-svelte'
 import equal from 'fast-deep-equal/es6'
@@ -27,6 +28,10 @@ const EVICTION_INTERVAL = 5 * 60 * 1_000
 
 /** @type {Set<string>} */
 const USER_MEDIA_FIELDS = new Set(['mediaListEntry', 'isFavourite'])
+/** When a show was read, and until when that counts as new: no change of the show itself. */
+const AGE_FIELDS = ['cachedAt', 'expiry']
+/** A show read again without a change is stored again only once its stored age is this much older: the list is read every 15 minutes. */
+const STORED_AGE_MAX_MS = 24 * 60 * 60 * 1_000
 /**
  * Returns a copy of a media object with user-specific fields removed.
  *
@@ -44,25 +49,26 @@ const stripUserFields = (media) => {
 
 /**
  * Compares two media objects ignoring user-specific fields (`mediaListEntry`, `isFavourite`)
- * without allocating stripped copies.
+ * and its age (`cachedAt`, `expiry`), without allocating stripped copies.
  *
  * @param {any} a
  * @param {any} b
  * @returns {boolean}
  */
-function equalIgnoringUserFields (a, b) {
+function isSameShow (a, b) {
+  const isLeftOut = (key) => USER_MEDIA_FIELDS.has(key) || AGE_FIELDS.includes(key)
   if (a === b) return true
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return equal(a, b)
   let countA = 0
   for (const key in a) {
-    if (!Object.prototype.hasOwnProperty.call(a, key) || USER_MEDIA_FIELDS.has(key)) continue
+    if (!Object.prototype.hasOwnProperty.call(a, key) || isLeftOut(key)) continue
     countA++
     if (!Object.prototype.hasOwnProperty.call(b, key)) return false
     if (a[key] !== b[key] && !equal(a[key], b[key])) return false
   }
   let countB = 0
   for (const key in b) {
-    if (!Object.prototype.hasOwnProperty.call(b, key) || USER_MEDIA_FIELDS.has(key)) continue
+    if (!Object.prototype.hasOwnProperty.call(b, key) || isLeftOut(key)) continue
     countB++
   }
   return countA === countB
@@ -112,6 +118,17 @@ const GUEST_KEPT_HISTORY_KEYS = ['animeEpisodeProgress']
  * @type {Map<string, object>}
  */
 const batchWriters = new Map()
+
+/** When the history was last reset on this device: an older position another device sends afterwards is not taken back. */
+const HISTORY_RESET_KEY = 'historyResetAt'
+/** In the `general` store: the move from the older numeric storage is done, or the stores of it that could not be read yet. */
+const LEGACY_MOVED_KEY = 'legacyStorageMoved'
+/** Done. A `true` is from before 2027-01-02, when it was also noted for an account that had been written into first. */
+const LEGACY_MOVED = 'whole'
+
+/** What belongs to the device and not to the account: the files are there whoever is signed in. */
+const DOWNLOAD_KEYS = ['stagingTorrents', 'seedingTorrents', 'completedTorrents', 'torrentEpisodeRows', 'torrentStagedTargets', 'loadedTorrent']
+const SAVED_EPISODES_KEY = 'offlineRemoteEpisodes'
 
 /** Internal marker for cache deletions queued alongside writes. */
 const DELETE_ENTRY = Symbol('deleteEntry')
@@ -298,25 +315,41 @@ async function putMany(dbName, cache, entries) {
 }
 
 /**
+ * Writes entries of several stores of one database at once: all of them, or none.
+ *
+ * @param {string} dbName The unique name of the database.
+ * @param {Array<[keyof typeof caches, string, any]>} entries
+ * @returns {Promise<void>}
+ */
+async function putTogether(dbName, entries) {
+  if (!entries.length) return
+  const database = await open(dbName)
+  const transaction = database.transaction([...new Set(entries.map(([cache]) => cache.key))], 'readwrite')
+  for (const [cache, key, value] of entries) transaction.objectStore(cache.key).put({ key, value })
+  return waitForTransaction(transaction)
+}
+
+/**
  * Attempts to recover individual entries from a corrupted cache store.
  * Iterates through all keys and tries to read each one individually, collecting successful reads and logging failures.
  *
  * @param {string} dbName The unique name of the database.
  * @param {keyof typeof caches} cache The cache to recover from.
+ * @param {{ all?: boolean, keys?: Set<string> }} [unread] Filled with what could not be read: the whole store (`all`), or these keys.
  * @returns {Promise<Object>} An object containing successfully recovered key-value pairs.
  */
-async function recoverCache(dbName, cache) {
+async function recoverCache(dbName, cache, unread = {}) {
   const recovered = {}
   let corruptedKeys = []
   try {
     const database = await open(dbName)
-    const transaction = database.transaction(cache.key, 'readonly')
-    const objectStore = transaction.objectStore(cache.key)
-    const keys = await wrapRequest(objectStore.getAllKeys())
+    // A transaction each: a read that fails ends its transaction, and the keys after it with it.
+    const objectStore = () => database.transaction(cache.key, 'readonly').objectStore(cache.key)
+    const keys = await wrapRequest(objectStore().getAllKeys())
     debug(`Recovery: Found ${keys.length} keys in ${cache.key}, attempting individual recovery...`)
     for (const key of keys) {
       try {
-        const result = await wrapRequest(objectStore.get(key))
+        const result = await wrapRequest(objectStore().get(key))
         if (!result || result.value === undefined) throw new Error('Empty or malformed entry')
         recovered[key] = result.value
         debug(`Recovery: Recovered ${cache.key}:${key}`)
@@ -328,8 +361,10 @@ async function recoverCache(dbName, cache) {
     if (corruptedKeys.length > 0) debug(`Recovery: Recovered ${Object.keys(recovered).length}/${keys.length} entries from ${cache.key}. Corrupted keys:`, corruptedKeys)
     else debug(`Recovery: Successfully recovered all ${Object.keys(recovered).length} entries from ${cache.key}`)
   } catch (error) {
+    unread.all = true
     debug(`Recovery: Could not access ${cache.key} for recovery:`, error)
   }
+  unread.keys = new Set(corruptedKeys.map(String))
   return recovered
 }
 
@@ -560,9 +595,9 @@ function resolveInitialCacheId () {
   const viewer = safeParse('ALviewer') || safeParse('MALviewer')
   const rawId = viewer?.viewer?.data?.Viewer?.id
   if (rawId != null && rawId !== '') {
-    return { cacheID: getProfileKey(viewer), legacyNumericId: String(rawId) }
+    return getProfileKey(viewer)
   }
-  return { cacheID: 'default', legacyNumericId: null }
+  return 'default'
 }
 
 function mergeProgressLists (destList, srcList) {
@@ -589,13 +624,117 @@ function mergeProgressLists (destList, srcList) {
   return out
 }
 
-const initialCacheIdentity = resolveInitialCacheId()
+/** Two lists as one, an item in both settled by `join`. Something stored that is no list counts as an empty one. */
+function mergeByKey (destList, srcList, keyOf, join) {
+  const byKey = new Map()
+  for (const item of [...(Array.isArray(destList) ? destList : []), ...(Array.isArray(srcList) ? srcList : [])]) {
+    const key = String((item && keyOf(item)) || '').toLowerCase()
+    if (key) byKey.set(key, byKey.has(key) ? join(byKey.get(key), item) : item)
+  }
+  return [...byKey.values()]
+}
+
+/** What the remembered downloads (`animeResolvedHash`) say, file by file: the viewer's own correction (`locked`) first, else the newer. */
+function mergeHashLists (destList, srcList) {
+  const better = (a, b) => (!!a.locked !== !!b.locked ? !!b.locked : (Number(b.updatedAt) || 0) > (Number(a.updatedAt) || 0)) ? b : a
+  return mergeByKey(destList, srcList, (item) => item.hash, (a, b) => ({ ...better(a, b), files: mergeByKey(a.files, b.files, (file) => file.fileHash, better) }))
+}
+
+/** The positions without those from before the history was reset here: another device still has them, and sends them again. */
+function withoutResetPositions (list, resetAt) {
+  const isOld = (item) => (Number(item?.updatedAt) || 0) <= resetAt
+  return resetAt > 0 && Array.isArray(list) && list.some(isOld) ? list.filter((item) => !isOld(item)) : list
+}
+
+const plainObject = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {})
+
+/**
+ * What one account's stored entry becomes when another's is added to it: download lists, saved episodes, positions and remembered
+ * downloads are joined, anything else stays as the account has it.
+ * @param {any} storeDef @param {string} key @param {Record<string, any>} existing what the account has stored @param {any} incoming
+ * @returns {{ value: any } | null} what to store, or null when nothing changes
+ */
+function joinedEntry (storeDef, key, existing, incoming) {
+  if (storeDef === caches.HISTORY && key === 'animeEpisodeProgress') return { value: mergeProgressLists(existing[key], incoming) }
+  if (storeDef === caches.HISTORY && key === 'animeResolvedHash') return { value: mergeHashLists(existing[key], incoming) }
+  // The shows whose records are in their own numbers already (seasonal/grab/ownNumbers.js): what comes along is not moved once more.
+  if (storeDef === caches.GENERAL && key === 'episodeZeroShows') return { value: { ...plainObject(incoming), ...plainObject(existing[key]) } }
+  if (storeDef === caches.GENERAL && key === SAVED_EPISODES_KEY) {
+    const merged = { ...plainObject(existing[key]) }
+    for (const [epId, entry] of Object.entries(plainObject(incoming))) {
+      if (!entry || typeof entry !== 'object') continue
+      const cur = merged[epId]
+      if (!cur || (Number(entry.savedAt) || 0) >= (Number(cur.savedAt) || 0)) merged[epId] = entry
+    }
+    return { value: merged }
+  }
+  if (storeDef === caches.GENERAL && ['stagingTorrents', 'seedingTorrents', 'completedTorrents'].includes(key)) {
+    const prev = Array.isArray(existing[key]) ? existing[key] : []
+    const merged = [...new Set([...prev, ...(Array.isArray(incoming) ? incoming : [])])]
+    return merged.length !== prev.length || !(key in existing) ? { value: merged } : null
+  }
+  if (storeDef === caches.GENERAL && ['torrentEpisodeRows', 'torrentStagedTargets'].includes(key)) {
+    const next = plainObject(incoming)
+    return Object.keys(next).length || !(key in existing) ? { value: { ...plainObject(existing[key]), ...next } } : null
+  }
+  if (storeDef === caches.GENERAL && key === 'loadedTorrent') {
+    const hasPrev = Object.keys(plainObject(existing[key])).length > 0
+    return (!hasPrev && Object.keys(plainObject(incoming)).length) || !(key in existing) ? { value: incoming } : null
+  }
+  return key in existing ? null : { value: incoming }
+}
+
+/**
+ * The download in the player is in no other list. Where the account has one of its own there, this one joins the account's finished
+ * list, from where it can be resumed: it was in neither (audit 2027-01-01). One that is streamed keeps its row in the lists anyway.
+ * @param {Record<string, any>} existing what the account has stored @param {any} incoming the other's `loadedTorrent`
+ * @returns {string} its hash, or '' when it needs no other place
+ */
+function loadedWithoutPlace (existing, incoming) {
+  const hash = typeof incoming?.infoHash === 'string' ? incoming.infoHash : ''
+  const own = plainObject(existing.loadedTorrent)
+  if (!hash || incoming.torbox || !Object.keys(own).length || String(own.infoHash).toLowerCase() === hash.toLowerCase()) return ''
+  return ['stagingTorrents', 'seedingTorrents', 'completedTorrents'].some((key) => Array.isArray(existing[key]) && existing[key].some((one) => String(one).toLowerCase() === hash.toLowerCase())) ? '' : hash
+}
+
+/**
+ * Puts that download on the finished list among the entries to store.
+ * @param {Array<[any, string, any]>} entries @param {Record<string, any>} existing @param {any} loaded
+ */
+function listLoaded (entries, existing, loaded) {
+  const hash = loadedWithoutPlace(existing, loaded)
+  if (!hash) return
+  const list = entries.find(([, key]) => key === 'completedTorrents')
+  if (list) list[2] = [...new Set([...list[2], hash])]
+  else entries.push([caches.GENERAL, 'completedTorrents', [...(Array.isArray(existing.completedTorrents) ? existing.completedTorrents : []), hash]])
+}
+
+/** Whether the downloads listed here are known in another folder than the older ones: the engine finds only those of the folder in use. */
+const keepsOwnFolder = (existing, legacy) => holdsDownloads(existing) && folderOf(existing.settings) !== folderOf(legacy.settings)
+
+/** What a general entry becomes when the older storage is taken over (olderStorage.js). @returns {{ value: any } | null} null: as it is */
+function olderGeneralEntry (key, existing, value, legacy) {
+  if (key === 'settings') return { value: withOlderSettings(existing.settings, value, { keepsFolder: holdsDownloads(existing) }) }
+  if (!(key in existing) && !DOWNLOAD_KEYS.includes(key)) return { value }
+  if (key === 'syncQueueAni' || key === 'syncQueueMal') return { value: withOlderQueue(existing[key], value) }
+  if (key === 'sync' && !existing.sync?.length) return { value }
+  if (DOWNLOAD_KEYS.includes(key) && keepsOwnFolder(existing, legacy)) return null
+  return joinedEntry(caches.GENERAL, key, existing, value)
+}
+
+/** Older positions without those of a show started over, or of the whole history reset, since. */
+function withoutOwnResets (key, existing, value) {
+  if (key !== 'animeEpisodeProgress' || !Array.isArray(value)) return value
+  const resets = plainObject(existing.animeEpisodeProgressResets)
+  return withoutResetPositions(value, existing[HISTORY_RESET_KEY] || 0).filter((item) => !((Number(item?.updatedAt) || 0) <= (Number(resets[item?.mediaId]) || 0)))
+}
+
+/** Stored history without the lists that are no list: signing in used to store the remembered downloads as `{}`, and every later one failed. */
+const withoutBrokenLists = (data) => Object.fromEntries(Object.entries(data || {}).filter(([key, value]) => !Array.isArray(historyDefaults[key]) || Array.isArray(value)))
 
 class Cache {
   /** @type {string} */
-  cacheID = initialCacheIdentity.cacheID
-  /** @type {string | null} */
-  #legacyNumericId = initialCacheIdentity.legacyNumericId
+  cacheID = resolveInitialCacheId()
   /** @type {import('simple-store-svelte').Writable<GeneralDefaults>} */
   general
   /** @type {import('simple-store-svelte').Writable<any>} */
@@ -628,6 +767,8 @@ class Cache {
   #pending = new Map()
   /** O(1) lookup from MyAnimeList ID to AniList mediaCache key. @type {Map<number, string>} */
   #malIdIndex = new Map()
+  /** The `cachedAt` a show is stored with, where the one held here is newer. @type {Map<string, number>} */
+  #storedAges = new Map()
   /** Per-cache pending dirty/deleted key hints from Cache's own mutation methods, surviving queued nested Svelte notifications. @type {Map<string, { dirtyKeys: Set<string>, deletedKeys: Set<string> }>} */
   #pendingHints = new Map()
   /** Eviction scheduler handles, cleared on destroy(). */
@@ -637,6 +778,8 @@ class Cache {
   #destroyed = false
   /** The stores that could not be read at this start (their names): started empty, which is not the same as being empty. */
   unreadStores = new Set()
+  /** In a store that was read in part, the keys that could not be. @type {Map<string, Set<string>>} */
+  #unreadKeys = new Map()
   /** @type {import('simple-store-svelte').Writable<string>} */
   status
   /** @type {PageStore} */
@@ -644,6 +787,8 @@ class Cache {
   /** @type {AnilistClient} */
   anilistClient
 
+  /** @type {Set<() => void>} Told before everything waiting is stored, so that what they still hold back comes along. */
+  #beforeFlush = new Set()
   /** @type {Array<() => void>} */
   subscribers = []
   /** @type {Promise<void>} A promise that resolves when the cache has been fully initialized. */
@@ -682,6 +827,17 @@ class Cache {
       this.#pendingHints.delete(cacheKey)
       throw error
     }
+  }
+
+  /**
+   * Whether an entry could not be read at this start: the app then goes on with a default, which says nothing about what is stored.
+   *
+   * @param {typeof caches[keyof typeof caches]} cache
+   * @param {string} key
+   * @returns {boolean}
+   */
+  isUnread(cache, key) {
+    return this.unreadStores.has(cache.key) || !!this.#unreadKeys.get(cache.key)?.has(String(key))
   }
 
   /**
@@ -868,32 +1024,12 @@ class Cache {
     await open(SHARED_DB_NAME)
     await open(this.cacheID)
     // One-time non-destructive migration from legacy numeric-only DB name (e.g. "12345") to provider-namespaced key ("anilist:12345").
-    if (this.#legacyNumericId && this.cacheID !== 'default' && this.cacheID !== this.#legacyNumericId) {
-      try {
-        const existingGeneral = await loadAll(this.cacheID, caches.GENERAL)
-        if (!Object.keys(existingGeneral).length) {
-          const dbs = typeof indexedDB?.databases === 'function' ? await indexedDB.databases() : null
-          const hasLegacy = !dbs || dbs.some((d) => d?.name === this.#legacyNumericId)
-          if (hasLegacy) {
-            const legacyStores = [caches.GENERAL, caches.NOTIFICATIONS, caches.HISTORY, caches.USER_LISTS]
-            for (const storeDef of legacyStores) {
-              try {
-                const legacyData = await loadAll(this.#legacyNumericId, storeDef)
-                const entries = Object.entries(legacyData)
-                if (entries.length) await putMany(this.cacheID, storeDef, entries)
-              } catch {}
-            }
-          }
-        }
-      } catch (err) {
-        debug(`Legacy DB migration skipped for ${this.cacheID}:`, err)
-      }
-    }
+    await this.#moveLegacyStorage(this.cacheID).catch((err) => debug(`Legacy DB migration skipped for ${this.cacheID}:`, err))
     const cacheTypes = [
       // USER DB
       { key: caches.GENERAL, writable: (data) => this.general = writable({ ...generalDefaults, ...deepClone(data) }) },
       { key: caches.USER_LISTS, writable: (data) => this.user_lists = writable(deepClone(data)) },
-      { key: caches.HISTORY, writable: (data) => this.history = writable({ ...historyDefaults, ...deepClone(data) }) },
+      { key: caches.HISTORY, writable: (data) => this.history = writable({ ...deepClone(historyDefaults), ...deepClone(withoutBrokenLists(data)) }) },
       { key: caches.NOTIFICATIONS, writable: (data) => this.notifications = writable({ ...notifyDefaults, ...deepClone(data) }) },
       { key: caches.QUERY_NOTIFICATIONS, writable: (data) => this.query_notifications = writable(data) },
       { key: caches.QUERY_FOLLOWING, writable: (data) => this.query_following = writable(data) },
@@ -925,16 +1061,14 @@ class Cache {
           data = await loadAll(this.#getDatabase(key), key)
         } catch (error) {
           debug(`Recovery: Normal load failed for ${key.key}, attempting recovery:`, error.message)
-          const recovered = await recoverCache(this.#getDatabase(key), key)
+          const unread = {}
+          const recovered = await recoverCache(this.#getDatabase(key), key, unread)
           if (Object.keys(recovered).length > 0) {
-            try {
-              debug(`Recovery: Clearing corrupted ${key.key} and restoring ${Object.keys(recovered).length} recovered entries...`)
-              await reset(this.#getDatabase(key), key)
-              await putMany(this.#getDatabase(key), key, Object.entries(recovered))
-              debug(`Recovery: Successfully restored ${key.key} with recovered data`)
-            } catch (restoreError) {
-              debug(`Recovery: Failed to restore ${key.key}, will use recovered data in-memory only:`, restoreError)
-            }
+            // What was read is used as it is, and the store is left alone: a key that failed now may be read at the next start. Only
+            // stores that are asked for again anyway (`expiryOffset`) lose their broken keys, so they are read at once next time.
+            if (unread.keys.size && key.expiryOffset) {
+              await remove(this.#getDatabase(key), key, [...unread.keys]).catch(error => debug(`Recovery: Failed to drop the unreadable keys of ${key.key}:`, error))
+            } else if (unread.keys.size) this.#unreadKeys.set(key.key, unread.keys)
           } else {
             debug(`Recovery: No data could be recovered from ${key.key}, returning empty cache`)
             this.unreadStores.add(key.key) // not read: what it holds is not written over with defaults unasked (settings.js)
@@ -954,6 +1088,12 @@ class Cache {
         cacheTypes[i].writable(loaded[i].data)
       }
     })
+    // The default standing in for what could not be read is no change: it is not saved over what the store holds.
+    for (const { key } of cacheTypes) {
+      if (REFERENCE_REPLACED_CACHES.has(key.key)) continue
+      const shadow = cacheMap.get(key.key)
+      for (const [subKey, value] of Object.entries(this[key.key].value)) if (this.isUnread(key, subKey) && !(subKey in shadow)) shadow[subKey] = deepClone(value)
+    }
     // Share the live array references for ALWAYS_ENQUEUE_HISTORY_KEYS so we drop duplicate startup copies
     // and unhinted updates to other history keys skip re-writing unchanged large arrays.
     const historyShadow = cacheMap.get(caches.HISTORY.key)
@@ -979,6 +1119,20 @@ class Cache {
         return medias
       })
       debug(`Merged ${merged}/${Object.keys(mediaEntry).length} user media entries from user_lists into mediaCache`)
+    }
+    if (typeof this._localEntryLookup === 'function') {
+      mediaCache.update(medias => {
+        let changed = false
+        for (const [id, media] of Object.entries(medias || {})) {
+          if (!media || media.mediaListEntry) continue
+          const local = this._localEntryLookup(Number(id))
+          if (local) {
+            medias[id] = { ...media, mediaListEntry: local }
+            changed = true
+          }
+        }
+        return changed ? medias : medias
+      })
     }
     // Sync the shallow shadow and MAL->AniList index after merging user_lists into mediaCache.
     cacheMap.set(caches.MEDIA_CACHE.key, { ...(mediaCache.value || {}) })
@@ -1012,9 +1166,12 @@ class Cache {
             const subValue = currentObj[subKey]
             const prevSubValue = storeEntries[subKey]
             if (subValue === prevSubValue) return
-            if (!equalIgnoringUserFields(prevSubValue, subValue)) {
+            const readAt = Number(subValue?.cachedAt) || 0
+            const storedAge = this.#storedAges.get(subKey) ?? (Number(prevSubValue?.cachedAt) || 0)
+            if (!isSameShow(prevSubValue, subValue) || (readAt !== storedAge && !(storedAge > 0 && readAt > storedAge && readAt - storedAge < STORED_AGE_MAX_MS))) {
               batchWriter.enqueue(key, subKey, stripUserFields(subValue))
-            }
+              this.#storedAges.delete(subKey)
+            } else if (readAt !== storedAge) this.#storedAges.set(subKey, storedAge)
             if (prevSubValue?.idMal != null && prevSubValue.idMal !== subValue?.idMal) {
               const prevMal = Number(prevSubValue.idMal)
               if (this.#malIdIndex.get(prevMal) === subKey) this.#malIdIndex.delete(prevMal)
@@ -1142,6 +1299,67 @@ class Cache {
   #cacheMap = null
 
   /**
+   * Takes over what an older version stored under an account's number alone. All of it is written at once with the note that it is done:
+   * stopped half-way, the next start does it again. It went store by store, and one that had the settings but not yet the watch history
+   * was taken for finished (audit 2027-01-01). A store that is empty here although the move ran is such a case and is filled now; one
+   * that cannot be read is asked for again at the next start. General entries written before the move ran (olderStorage.js) are no move
+   * either: the older ones are put together with them, once also where an earlier version noted it as done.
+   * @param {string} cacheID
+   * @returns {Promise<string[]>} the older stores that could not be read
+   */
+  async #moveLegacyStorage (cacheID) {
+    const legacyID = /^(?:anilist|myanimelist):(\d+)$/.exec(cacheID)?.[1]
+    if (!legacyID) return []
+    const noted = await get(cacheID, caches.GENERAL, LEGACY_MOVED_KEY)
+    if (noted === LEGACY_MOVED) return []
+    const dbs = typeof indexedDB?.databases === 'function' ? await indexedDB.databases() : null
+    const here = []
+    const left = []
+    let isUndecided = false
+    let wasSkipped = false
+    if (!dbs || dbs.some((d) => d?.name === legacyID)) {
+      for (const storeDef of [caches.GENERAL, caches.NOTIFICATIONS, caches.HISTORY, caches.USER_LISTS]) {
+        const isGeneral = storeDef === caches.GENERAL
+        const existing = await loadAll(cacheID, storeDef)
+        const isLate = Array.isArray(noted) && noted.includes(storeDef.key)
+        const isMoved = Array.isArray(noted) ? !isLate : noted === true || Object.keys(existing).length > 0
+        // What was watched since stays, so the older history can only add to it.
+        const isJoined = isMoved && !Array.isArray(noted) && (isGeneral || (wasSkipped && storeDef === caches.HISTORY))
+        if (isMoved && !isJoined) continue
+        let legacy
+        try {
+          legacy = await loadAll(legacyID, storeDef)
+        } catch {
+          left.push(storeDef.key)
+          if (isJoined && isGeneral) isUndecided = true // whether it was moved is not known: looked at again at the next start
+          continue
+        }
+        if (isGeneral && isJoined) {
+          if (!wasNeverMoved(existing, legacy)) continue
+          wasSkipped = true
+        }
+        for (const [key, value] of Object.entries(legacy)) {
+          const joined = isGeneral ? olderGeneralEntry(key, existing, value, legacy) : joinedEntry(storeDef, key, existing, storeDef === caches.HISTORY ? withoutOwnResets(key, existing, value) : value)
+          if (joined) here.push([storeDef, key, joined.value])
+        }
+        if (isGeneral && !keepsOwnFolder(existing, legacy)) listLoaded(here, existing, legacy.loadedTorrent)
+      }
+    }
+    if (!isUndecided) here.push([caches.GENERAL, LEGACY_MOVED_KEY, left.length ? left : LEGACY_MOVED])
+    await putTogether(cacheID, here)
+    return left
+  }
+
+  /**
+   * Before anything is written into the storage of an account that is not open: what an older version stored for it goes first.
+   * @param {string} cacheID
+   * @returns {Promise<void>} Rejects when its general entries cannot be read now: nothing may be written there then.
+   */
+  async takeOverOlder (cacheID) {
+    if ((await this.#moveLegacyStorage(cacheID)).includes(caches.GENERAL.key)) throw new Error('The older storage of this account cannot be read now')
+  }
+
+  /**
    * Releases all resources held by this cache and marks it as inactive.
    *
    * Unsubscribes listeners, clears pending operations and lookup maps,
@@ -1161,6 +1379,7 @@ class Cache {
     this.#pending.clear()
     this.#pendingHints.clear()
     this.#malIdIndex.clear()
+    this.#storedAges.clear()
     this.#cacheMap?.clear()
     this.#cacheMap = null
     this.flush().finally(() => {
@@ -1193,10 +1412,21 @@ class Cache {
    */
   async flush() {
     await this.isReady
+    if (!this.#destroyed) for (const fn of this.#beforeFlush) try { fn() } catch (error) { debug('A last change could not be taken along', error) }
     await Promise.all([
       batchWriters.get(this.cacheID)?.flushNow(),
       batchWriters.get(SHARED_DB_NAME)?.flushNow()
     ])
+  }
+
+  /**
+   * For what is stored a moment later than it changes: called before everything waiting is stored (the app closing, going to the
+   * background, another account), and never once this cache is closed.
+   *
+   * @param {() => void} fn
+   */
+  onBeforeFlush(fn) {
+    this.#beforeFlush.add(fn)
   }
 
   /**
@@ -1221,6 +1451,7 @@ class Cache {
   /**
    * Transfers all cached data from the current cache to a new cache ID and then purges the old cache.
    * Only keeps necessary info like settings, notifications, watch history, and previous magnet links excluding caches like queries and user lists as they can't be used.
+   * The downloads and saved episodes stay: whether they can come along depends on the download folders (settings.js `takeDownloadsAlong`).
    *
    * @param {string} newCacheID The ID of the new cache to which data should be transferred.
    * @returns {Promise<void>} Resolves when the data has been successfully transferred and the old cache purged.
@@ -1229,30 +1460,47 @@ class Cache {
     const oldCacheID = this.cacheID
     if (!newCacheID || newCacheID === oldCacheID) return
     this.cacheID = newCacheID
+    let allRead = true
+    // What an older version stored for the account goes before anything of this one: written into first, it was never taken over.
+    const older = await this.#moveLegacyStorage(newCacheID).catch((error) => { debug(`The older storage of ${newCacheID} cannot be read now, nothing is added to it:`, error) })
+    if (!older) return
     for (const [storeDef, storeData] of [[caches.GENERAL, this.general.value], [caches.NOTIFICATIONS, this.notifications.value], [caches.HISTORY, this.history.value]]) {
+      if (older.includes(storeDef.key)) {
+        allRead = false
+        continue
+      }
       let existing = {}
+      // What the account has and could not be read is not written over: it is not known to be empty.
+      const unread = {}
       try {
         existing = await loadAll(newCacheID, storeDef)
-      } catch {}
+      } catch {
+        existing = await recoverCache(newCacheID, storeDef, unread)
+      }
+      if (unread.all || unread.keys?.size) allRead = false
+      if (unread.all) continue
       for (const [key, keyValue] of Object.entries(storeData || {})) {
+        if (unread.keys?.has(key)) continue
+        // A note of this storage alone: with it the account's own older positions would count as reset.
+        if (key === HISTORY_RESET_KEY || key === LEGACY_MOVED_KEY) continue
+        if (storeDef === caches.GENERAL && (DOWNLOAD_KEYS.includes(key) || key === SAVED_EPISODES_KEY)) continue
         try {
-          if (storeDef === caches.HISTORY && key === 'animeEpisodeProgress') {
-            const merged = mergeProgressLists(existing[key], keyValue)
-            await putMany(newCacheID, storeDef, [[key, merged]])
-          } else if (!(key in existing)) {
-            await putMany(newCacheID, storeDef, [[key, keyValue]])
-          }
+          const joined = joinedEntry(storeDef, key, existing, keyValue)
+          if (joined) await putMany(newCacheID, storeDef, [[key, joined.value]])
+          // Positions from before the account's own last reset came along: they are kept, so that reset no longer counts.
+          if (joined && key === 'animeEpisodeProgress' && existing[HISTORY_RESET_KEY] && joined.value.some((item) => (Number(item?.updatedAt) || 0) <= existing[HISTORY_RESET_KEY])) await putMany(newCacheID, storeDef, [[HISTORY_RESET_KEY, 0]])
         } catch (error) {
           debug(`IDB update failed for ${newCacheID}:${key}:`, error)
         }
       }
     }
-    if (!preserveOld && oldCacheID === 'default') {
+    if (!preserveOld && allRead && oldCacheID === 'default') {
       // What was watched signed out is kept for after signing out (R344: "still keep it if you decided to sign out so it's not
       // lost"): the guest's store is emptied of everything else, and its watch history and episode positions are put back.
       const guestHistory = GUEST_KEPT_HISTORY_KEYS
         .map((key) => [key, this.history.value?.[key]])
         .filter(([, value]) => Array.isArray(value) && value.length)
+      const guestDownloads = [...DOWNLOAD_KEYS, SAVED_EPISODES_KEY].map((key) => [key, this.general.value?.[key]]).filter(([, value]) => Object.keys(value || {}).length)
       await purge(oldCacheID)
       if (guestHistory.length) {
         try {
@@ -1261,7 +1509,51 @@ class Cache {
           debug(`IDB update failed for ${oldCacheID}: the watch history kept for after signing out:`, error)
         }
       }
+      try {
+        await putMany(oldCacheID, caches.GENERAL, guestDownloads)
+      } catch (error) {
+        debug(`IDB update failed for ${oldCacheID}: the downloads and saved episodes kept there:`, error)
+      }
     }
+  }
+
+  /**
+   * The downloads and the episodes saved on this device go with the viewer from one account (or signed out) to another: they lie on
+   * this device, and a list left behind would be out of date as soon as one of them is removed under the other account. So they are
+   * moved, not copied, and joined with what the other one has. Read from what is stored: flush first.
+   *
+   * @param {string} fromID @param {string} toID
+   * @param {{ torrents?: boolean, settings?: Record<string, any> }} [opts] `torrents`: false leaves the downloads where they are and
+   *   moves the saved episodes alone; `settings`: stored with them for the other account
+   * @returns {Promise<void>} Rejects, with everything as it was, when either cannot be read or the other cannot be written.
+   */
+  async moveDownloads(fromID, toID, { torrents = true, settings } = {}) {
+    if (!fromID || !toID || fromID === toID) return
+    const from = await loadAll(fromID, caches.GENERAL)
+    const to = await loadAll(toID, caches.GENERAL)
+    const given = []
+    const emptied = []
+    for (const key of [...(torrents ? DOWNLOAD_KEYS : []), SAVED_EPISODES_KEY]) {
+      const held = from[key]
+      if (!held || typeof held !== 'object' || !Object.keys(held).length) continue
+      const joined = joinedEntry(caches.GENERAL, key, to, held)
+      if (joined) given.push([caches.GENERAL, key, joined.value])
+      emptied.push([caches.GENERAL, key, Array.isArray(held) ? [] : {}])
+    }
+    if (torrents) listLoaded(given, to, from.loadedTorrent)
+    if (settings) given.push([caches.GENERAL, 'settings', settings])
+    await putTogether(toID, given)
+    await putTogether(fromID, emptied) // after they are safe there; in both for a moment is no harm
+  }
+
+  /**
+   * What an account has stored in the `general` store, without opening it as that account.
+   *
+   * @param {string} cacheID
+   * @returns {Promise<Record<string, any>>}
+   */
+  storedGeneral(cacheID) {
+    return loadAll(cacheID, caches.GENERAL)
   }
 
   /**
@@ -1272,7 +1564,7 @@ class Cache {
   async resetSettings() {
     const dbName = this.#getDatabase(caches.GENERAL)
     const currentSettings = this.general?.value?.settings
-    const nextSettings = buildResetSettingsValue(currentSettings, generalDefaults.settings)
+    const nextSettings = buildResetSettingsValue(currentSettings, generalDefaults.settings, { keepsFolder: holdsDownloads(this.general?.value) })
     await putMany(dbName, caches.GENERAL, [
       ['settings', nextSettings],
       ['posMiniplayer', generalDefaults.posMiniplayer],
@@ -1286,8 +1578,11 @@ class Cache {
    * See {@link historyDefaults} for all values that will be reset.
    */
   async resetHistory() {
+    const at = Date.now()
     await reset(this.#getDatabase(caches.HISTORY), caches.HISTORY)
-    this.history.value = { ...historyDefaults }
+    this.history.value = { ...deepClone(historyDefaults), [HISTORY_RESET_KEY]: at } // copies: its lists are added to in place
+    // Stored at once: without it a paired PC gives back every position at the next start (audit 2027-01-01).
+    await set(this.#getDatabase(caches.HISTORY), caches.HISTORY, HISTORY_RESET_KEY, at)
   }
 
   /**
@@ -1361,6 +1656,19 @@ class Cache {
   }
 
   /**
+   * Writes an entry straight into another profile's storage, for the next start as that profile. The entries loaded now are not touched.
+   *
+   * @param {string} cacheID The profile's cache ID.
+   * @param {keyof typeof caches} cache The name of the cache (object store).
+   * @param {string} key The category to update (e.g., 'sync').
+   * @param {any} data The value to store.
+   * @returns {Promise<void>} Resolves when the data has been stored.
+   */
+  writeTo(cacheID, cache, key, data) {
+    return set(cacheID, cache, key, data)
+  }
+
+  /**
    * Gets the underlying writable store for a given cache.
    *
    * @param {keyof typeof caches} cache The name of the cache (object store).
@@ -1396,6 +1704,7 @@ class Cache {
       this.#getStore(cache).update((query) => {
         const current = query[key]
         query[key] = typeof data === 'function' ? data(current) : data
+        if (cache === caches.HISTORY && key === 'animeEpisodeProgress') query[key] = withoutResetPositions(query[key], query[HISTORY_RESET_KEY])
         return query
       })
     })
@@ -1426,8 +1735,9 @@ class Cache {
    *
    * @param {Array<Object>} medias An array of media objects to be cached. Each media object should have a unique identifier (`id`).
    * @param {Object} [fillLists] An object containing user list data to attach to each media entry (e.g., `{ data: { MediaList: [...] } }`)
+   * @param {{ isRead?: boolean }} [o] `isRead`: false for a show held here with the viewer's own change on it: it is no newer for that
    */
-  updateMedia(medias, fillLists) {
+  updateMedia(medias, fillLists, { isRead = true } = {}) {
     if (!medias || !medias.length) return
     const filledMedias = fillLists !== undefined ? fillEntries(medias, fillLists) : medias /* attaches any alternative authorization userList information to the anilist media for tracking. */
     const mediaMap = new Map(filledMedias.map(media => [media.id, media]))
@@ -1444,10 +1754,34 @@ class Cache {
           let hasAuth = false
           try { hasAuth = !!(globalThis.localStorage?.getItem?.('ALviewer') || globalThis.localStorage?.getItem?.('MALviewer')) } catch {}
           // Signed out (neither AniList nor MAL signed in, and no fillLists): unauthenticated AniList queries return `mediaListEntry: null`,
-          // which must not overwrite an existing local-list entry already attached to this cached media.
-          const preserveLocalEntry = fillLists === undefined && !hasAuth && media?.mediaListEntry == null && prev?.mediaListEntry != null
-          if (media) current[id] = { ...(prev || {}), ...media, ...(preserveLocalEntry ? { mediaListEntry: prev.mediaListEntry } : {}), cachedAt: now, expiry: media.status === 'FINISHED' ? now + getRandomInt(7, 14) * 24 * 60 * 60 * 1_000 : now + getRandomInt(12, 24) * 60 * 60 * 1_000 }
+          // which must not overwrite an existing local-list entry (cached or persisted in `shiro.localList`).
+          const localFallback = fillLists === undefined && !hasAuth && media?.mediaListEntry == null
+            ? (prev?.mediaListEntry ?? (typeof this._localEntryLookup === 'function' ? this._localEntryLookup(id) : null))
+            : null
+          const age = !isRead && prev?.cachedAt > 0
+            ? { cachedAt: prev.cachedAt, expiry: prev.expiry }
+            : { cachedAt: now, expiry: media?.status === 'FINISHED' ? now + getRandomInt(7, 14) * 24 * 60 * 60 * 1_000 : now + getRandomInt(12, 24) * 60 * 60 * 1_000 }
+          if (media) current[id] = { ...(prev || {}), ...media, ...(localFallback != null ? { mediaListEntry: localFallback } : {}), ...age }
         }
+        return current
+      })
+    })
+  }
+
+  /**
+   * Puts the entries of a MyAnimeList list that was just read on the shows held here. AniList's answers carry none for a viewer signed in
+   * with MyAnimeList, so a show without one would look as if it were not on the list.
+   *
+   * @param {Object} userLists `{ data: { MediaList } }`; a failed read changes nothing
+   */
+  fillListEntries(userLists) {
+    if (!Array.isArray(userLists?.data?.MediaList) || userLists.errors?.length) return
+    const held = Object.values(mediaCache.value || {}).filter(media => media?.idMal)
+    const changed = fillEntries(held.map(media => ({ ...media })), userLists).filter((media, index) => !equal(media.mediaListEntry ?? null, held[index].mediaListEntry ?? null))
+    if (!changed.length) return
+    this.#runWithHint(caches.MEDIA_CACHE.key, changed.map(media => String(media.id)), null, () => {
+      mediaCache.update(current => {
+        for (const media of changed) current[media.id] = media
         return current
       })
     })
@@ -1504,6 +1838,17 @@ class Cache {
   }
 
   /**
+   * When a cache entry expires (ms since the epoch), or null when there is none; `cachedEntry` answers with its data alone.
+   *
+   * @param {Object} cache The cache type (caches.*).
+   * @param {string} key
+   * @returns {number | null}
+   */
+  entryExpiry(cache, key) {
+    return this[cache.key]?.value?.[key]?.expiry ?? null
+  }
+
+  /**
    * Retrieves a cached entry by its key, optionally ignoring the expiration time.
    *
    * @param {keyof typeof caches} cache The name of the cache (object store).
@@ -1553,16 +1898,18 @@ class Cache {
    * @param {Object} [vars] The variables associated with the cached data if applicable, this can include filters, query parameters, or context-specific data.
    * @param {Object} data The data to be cached, this is the primary content to store for the key. Preferably this should be a promise as it will be handled before caching.
    * @param {number} expiry The expiration timestamp for the cache entry in milliseconds since the epoch, once the current time exceeds this value the entry is considered expired.
+   * @param {{ own?: boolean }} [o] `own`: the stored entry with the viewer's own change on it, and no site's answer: stored offline too, and not as the one call others wait for.
    * @returns {Promise<Object>} A promise that resolves when the caching operation is complete.
    *
    */
-  async cacheEntry(cache, key, vars, data, expiry) {
-    if (this.#pending.has(`${cache.key}:${key}`)) {
+  async cacheEntry(cache, key, vars, data, expiry, { own = false } = {}) {
+    if (!own && this.#pending.has(`${cache.key}:${key}`)) {
       debug(`Found pending query ${cache.key} for ${key} during cache update...`)
       return this.#pending.get(`${cache.key}:${key}`)
     }
     const hasFillLists = Boolean(vars && Object.prototype.hasOwnProperty.call(vars, 'fillLists'))
     const { fillLists, ...variables } = vars || {}
+    const listsNow = () => typeof fillLists === 'function' ? fillLists() : fillLists // the list as it is when the answer came, not when it was asked for
     const promiseData = (async () => {
       let res
       try {
@@ -1575,33 +1922,45 @@ class Cache {
       // stood in for AniList's answer for the query's whole lifetime, empty rows included. An older real answer to the same query,
       // expired or not, is shown instead when there is one: it is what AniList said, the stand-in is only a guess.
       if (res?.fromFallback) return (await this.cachedEntry(cache, key, true)) || res
-      const cacheRes = deepClone(res)
       const isRecordNotFound = !!res?.errors?.[0]?.title?.match(/record not found/i)
-      if (this.status?.value?.match(/offline/i) || (!variables?.mappings && (!res || (!res.data && !isRecordNotFound) || ((res.errors?.length > 0) && !isRecordNotFound)))) return (await this.cachedEntry(cache, key, true)) || res
-      if (cache !== caches.QUERY_RECOMMENDATIONS || this.general.value.settings.queryComplexity === 'Complex') {
-        if (res?.data?.Page?.media) {
-          cacheRes.data.Page.media = cacheRes.data.Page.media.map(media => media.id)
-          const resolvedFill = hasFillLists ? ((await fillLists) ?? null) : undefined
-          this.updateMedia(res.data.Page.media, resolvedFill)
-        } else if (res?.data?.Media) {
-          cacheRes.data.Media = cacheRes.data.Media.id
-          const resolvedFill = hasFillLists ? ((await fillLists) ?? null) : undefined
-          this.updateMedia([res.data.Media], resolvedFill)
-        } else if (res?.data?.MediaListCollection && !variables.token) {
-          const lists = res.data.MediaListCollection.lists || []
-          cacheRes.data.MediaListCollection = {
-            ...res.data.MediaListCollection,
+      if ((!own && this.status?.value?.match(/offline/i)) || (!variables?.mappings && (!res || (!res.data && !isRecordNotFound) || ((res.errors?.length > 0) && !isRecordNotFound)))) return (await this.cachedEntry(cache, key, true)) || res
+      const isRemapped = cache !== caches.QUERY_RECOMMENDATIONS || this.general.value.settings.queryComplexity === 'Complex'
+      // A list keeps its shows' numbers alone: taken out before the copy is made, as copying thousands of shows held the app up.
+      const collection = isRemapped && !res?.data?.Page?.media && !res?.data?.Media && !variables.token ? res?.data?.MediaListCollection : null
+      const lists = collection?.lists || []
+      const cacheRes = deepClone(!collection ? res : {
+        ...res,
+        data: {
+          ...res.data,
+          MediaListCollection: {
+            ...collection,
             lists: lists.map(list => ({
               ...list,
               entries: (list.entries || []).filter(entry => entry?.media?.id).map(entry => ({ ...entry, media: entry.media.id }))
             }))
           }
-          this.updateMedia(lists.flatMap(list => (list.entries || []).map(entry => entry.media).filter(Boolean)))
+        }
+      })
+      if (isRemapped) {
+        if (res?.data?.Page?.media) {
+          cacheRes.data.Page.media = cacheRes.data.Page.media.map(media => media.id)
+          const resolvedFill = hasFillLists ? ((await listsNow()) ?? null) : undefined
+          this.updateMedia(res.data.Page.media, resolvedFill)
+        } else if (res?.data?.Media) {
+          cacheRes.data.Media = cacheRes.data.Media.id
+          const resolvedFill = hasFillLists ? ((await listsNow()) ?? null) : undefined
+          this.updateMedia([res.data.Media], resolvedFill)
+        } else if (collection) {
+          // With the viewer's own change on it nothing was read: what is held of its shows is newer than the list's own copies (a favourite
+          // went back), and only a show dropped from here meanwhile is taken from it.
+          const medias = lists.flatMap(list => (list.entries || []).map(entry => entry.media).filter(Boolean))
+          this.updateMedia(own ? medias.filter(media => !mediaCache.value[media.id]) : medias)
         }
       }
       this.#update(cache, key, { data: cacheRes, expiry, cachedAt: Date.now() })
       return res
     })()
+    if (own) return promiseData
     this.#pending.set(`${cache.key}:${key}`, promiseData)
     promiseData.finally(() => this.#pending.delete(`${cache.key}:${key}`))
     return promiseData
@@ -1634,7 +1993,8 @@ export function mapStatus(status) {
 function fillEntries(medias, userLists) {
   // Never clear cached MAL list entries when the MAL list read itself failed (e.g., outage/429 returning `{ errors: [...] }`).
   // Drop incoming `mediaListEntry: null` from AniList's unauthenticated query so the merge in updateMedia preserves cached status.
-  if (!Array.isArray(userLists?.data?.MediaList) || userLists?.errors?.length) {
+  // The stored list, shown while MyAnimeList does not answer, counts as not read: a show's own entry can be newer.
+  if (!Array.isArray(userLists?.data?.MediaList) || userLists?.errors?.length || userLists.fromStale) {
     return medias.map((media) => {
       if (!media || !Object.prototype.hasOwnProperty.call(media, 'mediaListEntry')) return media
       const { mediaListEntry: _ignored, ...rest } = media
@@ -1651,10 +2011,17 @@ function fillEntries(medias, userLists) {
       return media
     }
 
-    const startDate = status.start_date ? new Date(status.start_date) : undefined
-    const finishDate = status.finish_date ? new Date(status.finish_date) : undefined
-    const startedAt = startDate ? { year: startDate.getFullYear(), month: startDate.getMonth() + 1, day: startDate.getDate() } : undefined
-    const completedAt = finishDate ? { year: finishDate.getFullYear(), month: finishDate.getMonth() + 1, day: finishDate.getDate() } : undefined
+    const parseMalDate = (raw) => {
+      const m = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?/.exec(String(raw || '').trim())
+      if (!m) return undefined
+      return {
+        year: Number(m[1]),
+        month: m[2] ? Number(m[2]) : undefined,
+        day: m[3] ? Number(m[3]) : undefined
+      }
+    }
+    const startedAt = parseMalDate(status.start_date)
+    const completedAt = parseMalDate(status.finish_date)
     media.mediaListEntry = {
       id: media.id,
       progress: status.num_episodes_watched,

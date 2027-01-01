@@ -18,7 +18,7 @@ export function cleanFileName (fileName) {
 
     // Fix common naming issues, the unfortunate depression of horribly named releases. Please don't be like them, do better.
     name = name
-        .replace('1-2', '1/2').replace('1_2', '1/2').replace('1 2', '1/2').replace('½', '1/2') // Ranma 1/2 fix.
+        .replace(/\b(Ranma[\s-]*)1[-\s]2(?!\d)/i, (_, show) => `${show}1/2`).replace('½', '1/2') // Ranma 1/2 fix: only after its name, "- 01 2160p" and "01-24" are no halves.
         .replace(/\s*part\s*1\+2/i, '') // Primary Misfit of Demon King fix.
         .replace(/PANTY AND STOCKING/i, 'PANTY & STOCKING') // PANTY & STOCKING fix.
         .replace(/Link Click (Season\s*3|S\s*3|\s*03)/i, 'Link Click: Bridon Arc') // Link Click S3 fix.

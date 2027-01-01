@@ -13,7 +13,7 @@ const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
 // sections.js loads as in scripts/offline-sections-selftest.mjs: the schedule and the stored data (IndexedDB) are stand-ins.
 const list = 'const list = () => { let v = Promise.resolve(null); const subs = new Set(); return { get value () { return v }, set value (n) { v = n; for (const f of subs) f(v) }, subscribe (f) { subs.add(f); f(v); return () => subs.delete(f) } } }'
 const schedule = 'data:text/javascript,' + encodeURIComponent(`${list}
-export const feedOrNull = async () => null
+export const feedOrNull = (store) => Promise.resolve(store.value).catch(() => null)
 export const animeSchedule = { async feedChanged () { return false }, subAiringLists: list(), dubAiringLists: list(), hentaiAiringLists: list(), subAiredLists: list(), dubAiredLists: list(), hentaiAiredLists: list() }`)
 const cacheStub = 'data:text/javascript,' + encodeURIComponent(`
 export const caches = new Proxy({}, { get: (_, key) => ({ key: String(key).toLowerCase() }) })
@@ -117,6 +117,66 @@ assert.ok(!/TypeError|undefined|MediaList/.test(LIST_NOT_LOADED))
   // A site's or a library's raw text still gets the general line.
   assert.equal(plainShownError('The request timed out'), 'This took too long. Try again.')
   assert.equal(plainShownError('Too Many Requests.'), 'The site is busy right now. Try again in a minute.')
+}
+
+// "Dubs only" on a list while the dub list could not be loaded (animedubs.js then holds an empty answer): it is asked for
+// again, and without it that is said; every show would pass for a dubbed one.
+{
+  const { malDubs } = await import('@/modules/anime/animedubs.js')
+  const shows = [{ media: { id: 1, idMal: 11, title: {}, genres: [] } }, { media: { id: 2, idMal: 22, title: {}, genres: [] } }]
+  const listed = async (dubLists, ani) => {
+    malDubs.dubLists.value = Promise.resolve(dubLists)
+    Helper.isAniAuth = () => ani
+    const res = await Helper.getPaginatedMediaList(1, 50, { hideSubs: true, sort: 'UPDATED_TIME_DESC' }, ani ? shows : shows.map(({ media }) => ({ node: { id: media.idMal, title: '' } })))
+    return res?.data?.Page?.media.map(({ id }) => id) || []
+  }
+  const { anilistClient } = await import('@/modules/providers/anilist/anilist.js')
+  const { searchIDS } = anilistClient
+  anilistClient.searchIDS = async ({ idMal }) => ({ data: { Page: { pageInfo: {}, media: idMal.map((id) => ({ id: id / 11, idMal: id })) } } })
+  for (const ani of [true, false]) {
+    assert.deepEqual(await listed({ dubbed: [22], incomplete: [] }, ani), [2])
+    for (const failed of [[], null, undefined]) {
+      malDubs.getMALDubs = async () => { throw new Error('offline') }
+      await assert.rejects(listed(failed, ani), /dubbed shows/)
+      malDubs.getMALDubs = async () => ({ dubbed: [22], incomplete: [] })
+      assert.deepEqual(await listed(failed, ani), [2])
+    }
+  }
+  anilistClient.searchIDS = searchIDS
+  Helper.isAniAuth = () => true
+}
+
+// Continue Watching while every schedule feed is down and never loaded: the viewer's own list is fine, so the row shows it.
+{
+  const { animeSchedule } = await import('@/modules/anime/animeschedule.js')
+  const { anilistClient } = await import('@/modules/providers/anilist/anilist.js')
+  const { searchIDS } = anilistClient
+  anilistClient.searchIDS = async ({ id, idMal }) => ({ data: { Page: { pageInfo: {}, media: (id || idMal).map((one) => ({ id: one, idMal: one })) } } })
+  const uncaught = []
+  const note = (error) => uncaught.push(error)
+  process.on('unhandledRejection', note)
+  for (const name of ['subAiringLists', 'dubAiringLists', 'subAiredLists', 'dubAiredLists', 'hentaiAiredLists']) {
+    const down = Promise.reject(new Error('schedule down'))
+    down.catch(() => {})
+    animeSchedule[name].value = down
+  }
+  const row = rows.filter((r) => r.title === 'Continue Watching')
+  const media = { id: 7, idMal: 7, title: {}, genres: [], status: 'RELEASING', mediaListEntry: { progress: 1 } }
+  const aniList = { data: { MediaListCollection: { lists: [{ status: 'CURRENT', entries: [{ media }] }] } } }
+  const malList = { data: { MediaList: [{ node: { id: 7, title: '', status: 'currently_airing', my_list_status: { status: Helper.statusMap('CURRENT'), num_episodes_watched: 1 } } }] } }
+  for (const ani of [true, false]) {
+    Object.assign(Helper, { isAniAuth: () => ani, isMalAuth: () => !ani })
+    for (const preferDubs of [false, true]) {
+      settings.value = { ...settings.value, preferDubs }
+      const [card] = await cardsOf(ani ? aniList : malList, row)
+      assert.equal(card.value?.id, 7, `${ani ? 'AniList' : 'MyAnimeList'}, prefer dubs ${preferDubs}: ${card.error?.stack || JSON.stringify(card)}`)
+    }
+  }
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  process.off('unhandledRejection', note)
+  assert.deepEqual(uncaught, [], 'nor is the failed feed an error nobody catches')
+  anilistClient.searchIDS = searchIDS
+  Object.assign(Helper, { isAniAuth: () => true, isMalAuth: () => false })
 }
 
 console.log('user-list-answer selftest: PASS')

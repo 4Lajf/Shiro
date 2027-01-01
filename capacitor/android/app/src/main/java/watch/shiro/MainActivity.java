@@ -1,5 +1,6 @@
 package watch.shiro;
 
+import android.app.ActivityManager;
 import android.app.SearchManager;
 import android.app.UiModeManager;
 import android.content.Intent;
@@ -488,6 +489,46 @@ public class MainActivity extends BridgeActivity {
     dpadCenterLongPressHandled = false;
     MpvPlayer.onActivityPause();
     super.onPause();
+  }
+
+  /**
+   * Every screen the app opens from here comes through this, also one a plugin opens (a file picker, the browser, the QR camera, sharing,
+   * an install). With this flag Android does not take it for the viewer leaving the app, and does not call onUserLeaveHint.
+   */
+  @SuppressWarnings("deprecation")
+  @Override
+  public void startActivityForResult(Intent intent, int requestCode, Bundle options) {
+    if (intent != null) intent.addFlags(Intent.FLAG_ACTIVITY_NO_USER_ACTION);
+    super.startActivityForResult(intent, requestCode, options);
+  }
+
+  @Override
+  protected void onUserLeaveHint() {
+    super.onUserLeaveHint();
+    // Only before Android 12 the player has to be told (MpvPlayer.handleUserLeaveHint).
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !isOwnScreenOnTop(topActivityOfTask())) {
+      MpvPlayer.onActivityUserLeaveHint();
+    }
+  }
+
+  /**
+   * Whether another screen lies over this one in the app's own task: then the app opened it. Android opens its permission question by itself,
+   * without startActivityForResult. When the viewer leaves, this screen stays the top one.
+   */
+  static boolean isOwnScreenOnTop(String topActivity) {
+    return topActivity != null && !topActivity.equals(MainActivity.class.getName());
+  }
+
+  @SuppressWarnings("deprecation")
+  private String topActivityOfTask() {
+    try {
+      ActivityManager manager = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+      for (ActivityManager.AppTask task : manager.getAppTasks()) {
+        ActivityManager.RecentTaskInfo info = task.getTaskInfo();
+        if (info != null && info.id == getTaskId() && info.topActivity != null) return info.topActivity.getClassName();
+      }
+    } catch (RuntimeException ignored) {}
+    return null;
   }
 
   @Override

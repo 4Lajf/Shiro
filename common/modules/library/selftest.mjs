@@ -18,6 +18,7 @@ import {
   UNKNOWN_EPISODE_TOTAL
 } from './episodeMath.js'
 import { buildLibraryCard } from './aggregate.js'
+import { savedOfflineWords } from '../../routes/library/components/downloadWords.js'
 import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia, matchByViewer, matchAutomaticallyAgain, sameFolderSameShow, viewerMatches, episodeInMap } from './diskMapVerify.js'
 
 // Whether the Library's list holds an episode (half-built audit HB05): what Home and automatic downloads ask about files the
@@ -37,6 +38,16 @@ import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia, matchByViewer, m
   assert.equal(episodeInMap(map, 7, 5), true, 'the viewer\'s own match counts')
   for (const [id, episode] of [[null, 3], [7, null], [undefined, undefined], ['x', 3]]) assert.equal(episodeInMap(map, id, episode), false)
   assert.equal(episodeInMap(null, 7, 3), false)
+  assert.equal(episodeInMap({ ...map, '/new': { mediaId: 8, episode: 3 } }, 8, 3), true, 'a file that came shows at once')
+  assert.equal(episodeInMap(Object.fromEntries(Object.entries(map).filter(([, e]) => e.mediaId !== 7)), 7, 3), false, 'and one that went')
+  { // Home asks for hundreds of episodes at every download report: 1,200 took 16 seconds with this many files
+    const many = Object.fromEntries(Array.from({ length: 10_000 }, (_, i) => [`/shows/${i}.mkv`, { mediaId: 1000 + Math.floor(i / 12), episode: i % 12 + 1 }]))
+    const { user } = process.cpuUsage()
+    let found = 0
+    for (let i = 0; i < 1_200; i++) if (episodeInMap(many, i % 2 ? 1000 + i % 800 : 5, i % 12 + 1)) found++
+    assert.equal(found, 600)
+    assert.ok(process.cpuUsage().user - user < 1_000_000, 'the library is gone through once, not for each')
+  }
   assert.equal(episodeInMap({}, 7, 3), false)
   // What the app records for a file it saved itself goes through the same merge as a scan's (an episode number is needed).
   const { next, changed } = mergeDiskEntries({}, [{ path: 'D:/Downloads/Show - 03.mkv', mediaId: 7, episode: 3, mtime: 0, size: 5 }])
@@ -45,9 +56,10 @@ import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia, matchByViewer, m
 }
 import { rememberedAnswer, nextUnmatched, UNMATCHED_KEEP_MS } from './scanMemory.js'
 import { flattenUserLists, BUCKET_STATUSES, STATUSES, watchingMedia, libraryTabCounts } from './lists.js'
-import { formatBytes, showBytes, libraryBytes, otherDownloadBytes, watchedAndFinished, driveUsage } from './storage.js'
+import { formatBytes, showBytes, libraryBytes, heldBytes, otherDownloadBytes, watchedAndFinished, driveUsage } from './storage.js'
 import { fileNameOf } from './paths.js'
-import { nextPlayEpisode, nextDownloadEpisode, availableEpisodes, episodeHasDownload, hashReferencesOtherMedia, hashEpisodesForMedia, pathInsideDownload, planRemoval, episodesGone, torrentInfoByMedia } from './actions.js'
+import { noteEpisodeZero } from '../anime/nextEpisode.js'
+import { nextPlayEpisode, nextDownloadEpisode, availableEpisodes, episodeHasDownload, hashReferencesOtherMedia, hashEpisodesForMedia, pathInsideDownload, planRemoval, episodesGone, removalAfterDelete, deleteQuestion, freedBytes, torrentInfoByMedia } from './actions.js'
 
 let passed = 0
 /**
@@ -147,6 +159,21 @@ ok('episodeBarDiskRuns: gaps split runs', () => {
   assert.deepEqual(runs[0], { start: 1, end: 1, left: 0, width: 1 / 12 })
   assert.deepEqual(runs[1], { start: 3, end: 4, left: 2 / 12, width: 2 / 12 })
 })
+ok('the bar of a show with an episode 0: its files light their own cells, and are named by their own numbers', () => {
+  const disk = { availableEpisodes: [0, 1, 12], first: 0, aired: 13, total: 13 }
+  assert.deepEqual(episodeBarSlots(disk).slots.filter(slot => slot.onDisk).map(slot => slot.episode), [1, 2, 13])
+  assert.deepEqual(episodeBarDiskRuns(disk).runs, [{ start: 0, end: 1, left: 0, width: 2 / 13 }, { start: 12, end: 12, left: 12 / 13, width: 1 / 13 }])
+  assert.deepEqual(episodeBarDiskRuns({ ...disk, availableEpisodes: [0, 13], first: 1 }).runs.map(run => run.start), [13], 'no cell for a 0 the show does not have')
+})
+ok('several episodes saved on this device are told of once', () => {
+  const ok = { ok: true }
+  const full = { ok: false, said: 'No room.' }
+  assert.deepEqual(savedOfflineWords([ok, ok, ok], 'Show'), { kind: 'success', title: 'Saved 3 episodes for offline viewing', text: 'Show' })
+  assert.deepEqual(savedOfflineWords([ok, full, full], 'Show'), { kind: 'warning', title: 'Saved 1 of 3 episodes for offline viewing', text: 'Show\nNo room.' })
+  assert.deepEqual(savedOfflineWords([full], 'Show'), { kind: 'error', title: 'Could not save episodes offline', text: 'Show\nNo room.' })
+  assert.equal(savedOfflineWords([{ ok: false, cancelled: true }], 'Show'), null)
+  assert.equal(savedOfflineWords([ok, { ok: false, cancelled: true }], 'Show').title, 'Saved 1 episode for offline viewing')
+})
 ok('resolveScanMatch: file resolves fully -> matched as-is', () => {
   assert.deepEqual(resolveScanMatch({ fileMediaId: 5, fileEpisode: 3 }), { mediaId: 5, episode: 3 })
 })
@@ -158,6 +185,28 @@ ok('resolveScanMatch: folder identifies show, file supplies real episode -> matc
 })
 ok('resolveScanMatch: folder probe also fails -> unmatched', () => {
   assert.equal(resolveScanMatch({ fileMediaId: undefined, fileFailed: true, fileEpisode: undefined, folderMediaId: undefined, folderFailed: true }), null)
+})
+ok('resolveScanMatch: a file named for two episodes is both of them', () => {
+  const match = resolveScanMatch({ fileMediaId: 5, fileEpisode: '3 ~ 4' })
+  assert.deepEqual(match, { mediaId: 5, episode: 3, span: { first: 3, last: 4 } })
+  assert.deepEqual(resolveScanMatch({ fileMediaId: 5, fileEpisode: ['03', '04'] }), match)
+  const card = buildLibraryCard({ media: { id: 5 }, diskFiles: [match, { episode: 5 }] })
+  assert.equal(card.onDisk, 3)
+  assert.deepEqual([...availableEpisodes(card)], [3, 4, 5])
+  assert.equal(resolveScanMatch({ fileMediaId: 5, fileEpisode: '1 ~ 26' }), null, 'a season in one name is no file\'s')
+})
+ok('a half episode counts as none of the show\'s episodes', () => {
+  assert.equal(uniqueEpisodeCount([{ episode: 7 }, { episode: 7.5 }, { episode: 8 }]), 2)
+  assert.equal(nextPlayEpisode({ watched: 7, files: [{ episode: 7.5 }, { episode: 8 }] }), 8)
+})
+ok('a show with an episode 0 goes on with the episode its list count stands at', () => {
+  const card = { media: { id: 146065 }, watched: 5, aired: 13, files: [] }
+  noteEpisodeZero(146065, true)
+  assert.equal(nextPlayEpisode(card), 5)
+  assert.equal(nextDownloadEpisode(card), 5)
+  assert.equal(nextDownloadEpisode({ ...card, watched: 13 }), null)
+  assert.equal(nextDownloadEpisode({ ...card, watched: 12 }), 12, 'the last of 0 to 12')
+  assert.equal(nextDownloadEpisode({ ...card, media: { id: 1 } }), 6)
 })
 ok('resolveScanMatch: no media at all -> unmatched', () => {
   assert.equal(resolveScanMatch({}), null)
@@ -309,14 +358,14 @@ ok('MAL: attaches AniList-shaped mediaListEntry (progress/status/score) from my_
       ]
     }
   })
-  assert.deepEqual(buckets.CURRENT[0].mediaListEntry, { progress: 7, status: 'CURRENT', score: 8 })
-  assert.deepEqual(buckets.COMPLETED[0].mediaListEntry, { progress: 24, status: 'COMPLETED', score: 0 })
+  assert.deepEqual(buckets.CURRENT[0].mediaListEntry, { progress: 7, status: 'CURRENT', score: 8, repeat: 0 })
+  assert.deepEqual(buckets.COMPLETED[0].mediaListEntry, { progress: 24, status: 'COMPLETED', score: 0, repeat: 0 })
 })
 ok('MAL: missing num_episodes_watched/score normalize to 0, not undefined/NaN', () => {
   const buckets = flattenUserLists({
     data: { MediaList: [{ node: { id: 12, my_list_status: { status: 'plan_to_watch' } } }] }
   })
-  assert.deepEqual(buckets.PLANNING[0].mediaListEntry, { progress: 0, status: 'PLANNING', score: 0 })
+  assert.deepEqual(buckets.PLANNING[0].mediaListEntry, { progress: 0, status: 'PLANNING', score: 0, repeat: 0 })
 })
 ok('library tabs: Watching merges CURRENT + REPEATING (deduped)', () => {
   const lists = flattenUserLists({
@@ -438,6 +487,21 @@ ok('hashEpisodesForMedia: a pack lists only this show\'s episodes', () => {
   assert.deepEqual(hashEpisodesForMedia({ mediaId: 2, episode: 5 }, 1), [])
   assert.deepEqual(hashEpisodesForMedia(null, 1), [])
 })
+ok('a download whose name is written differently on disk is known by its folder, and another show\'s files in it stay', () => {
+  const name = 'Re:Zero + Other?'
+  assert.equal(pathInsideDownload('D:\\dl\\Re_Zero + Other_\\Re Zero - 01.mkv', name), true)
+  assert.equal(pathInsideDownload('D:\\dl\\Show\\01.mkv', 'Show...'), true, 'Windows drops dots at the end')
+  const pack = { hash: 'pack', name, item: { mediaId: 1, files: [{ mediaId: 1, episode: 1 }] } }
+  const plan = planRemoval({ mediaId: 1, files: [{ path: 'D:\\dl\\Re_Zero + Other_\\Re Zero - 01.mkv', episode: 1 }], torrents: [pack], others: ['D:\\dl\\Re_Zero + Other_\\Other - 01.mkv'] })
+  assert.deepEqual([plan.removeHashes, plan.keptHashes, plan.paths], [[], ['pack'], []])
+  const unlisted = { hash: 'shared', item: { mediaId: 1, files: [{ mediaId: 1, episode: 1, seasonalFilePath: 'Pack/Re: Zero - 01.mkv' }, { mediaId: 2, episode: 1 }] } }
+  assert.deepEqual(planRemoval({ mediaId: 1, files: [{ path: 'D:\\dl\\Pack\\Re_ Zero - 01.mkv', episode: 1 }], torrents: [unlisted] }).paths, [])
+})
+ok('a download\'s file named for two episodes counts as both', () => {
+  const item = { mediaId: 1, files: [{ mediaId: 1, episode: '3 ~ 4' }] }
+  assert.deepEqual(torrentInfoByMedia([{ hash: 'a', item }]).get(1).episodes, [3, 4])
+  assert.deepEqual(hashEpisodesForMedia(item, 1), [3, 4])
+})
 ok('pathInsideDownload: the download\'s name is one part of the path, on either kind of slash', () => {
   assert.equal(pathInsideDownload('D:\\Anime\\[Group] Show S1+S2\\Season 2\\01.mkv', '[Group] Show S1+S2'), true)
   assert.equal(pathInsideDownload('/media/anime/[Group] Show - 01.mkv', '[Group] Show - 01.mkv'), true)
@@ -465,6 +529,14 @@ ok('planRemoval (whole show): a download shared with another show stays, with th
   assert.deepEqual(plan.torrentEpisodes, [1, 2, 3, 7])
   assert.deepEqual(plan.alsoEpisodes, [])
 })
+ok('planRemoval: a file whose match is only a guess is never deleted', () => {
+  const files = groupFilesByMedia({ '/t/guess - 01.mkv': { mediaId: 1, episode: 1, unsure: true }, '/t/sure - 01.mkv': { mediaId: 1, episode: 1 } }).get(1)
+  for (const episode of [null, 1]) {
+    const plan = planRemoval({ mediaId: 1, episode, files, torrents: [] })
+    assert.deepEqual([plan.paths, plan.unsurePaths], [['/t/sure - 01.mkv'], ['/t/guess - 01.mkv']])
+  }
+})
+
 ok('planRemoval: a shared download the client no longer lists (Persist Files off) still keeps its files, by their recorded names', () => {
   const unlisted = { hash: 'shared', item: { mediaId: 1, files: [{ mediaId: 1, episode: 8, parseObject: { file_name: '08.mkv' } }, { mediaId: 2, episode: 1, parseObject: { file_name: '01.mkv' } }] } }
   const plan = planRemoval({ mediaId: 1, files: showFiles, torrents: [unlisted] })
@@ -502,6 +574,75 @@ ok('episodesGone (one episode): reports that episode only, and only when it went
   assert.deepEqual(episodesGone({ plan: failedPlan, files: showFiles, deleted: [], episode: 9 }), [])
   assert.deepEqual(episodesGone({ plan: failedPlan, files: showFiles, deleted: ['E:\\library\\Show\\09.mkv'], episode: 9 }), [9])
 })
+ok('removalAfterDelete: files on a drive that is not connected keep their show\'s downloads, and no episode is marked', () => {
+  const plan = planRemoval({ mediaId: 1, files: showFiles, torrents: [ownEpisode, sharedPack] })
+  const went = ['D:\\dl\\[G] Show S1\\01.mkv']
+  const stayed = (code) => [{ path: 'E:\\library\\Show\\09.mkv', code }]
+  assert.deepEqual(removalAfterDelete({ plan, files: showFiles, deleted: went, failed: stayed('not-connected') }), { removeHashes: [], episodes: [1] }, 'only the episode whose file went is marked, and no download is removed')
+  const copyAway = [...showFiles, { path: 'E:\\library\\Show\\01.mkv', episode: 1 }]
+  assert.deepEqual(removalAfterDelete({ plan: { ...plan, paths: [...plan.paths, 'E:\\library\\Show\\01.mkv'] }, files: copyAway, deleted: went, failed: [{ path: 'E:\\library\\Show\\01.mkv', code: 'not-connected' }] }).episodes, [], 'one with a copy on the drive that is away is not')
+  // A file another program holds, and another show's file on a drive that is away, change nothing for this show.
+  const asBefore = { removeHashes: plan.removeHashes, episodes: [1, 7] }
+  assert.ok(plan.removeHashes.length)
+  assert.deepEqual(removalAfterDelete({ plan, files: showFiles, deleted: went, failed: stayed('EBUSY') }), asBefore)
+  assert.deepEqual(removalAfterDelete({ plan, files: showFiles, deleted: went, failed: [{ path: 'F:\\Other\\01.mkv', code: 'not-connected' }] }), asBefore)
+  // One episode, its own download too.
+  const one = planRemoval({ mediaId: 1, episode: 9, files: showFiles, torrents: [ownEpisode] })
+  assert.deepEqual(removalAfterDelete({ plan: one, files: showFiles, failed: stayed('not-connected'), episode: 9 }), { removeHashes: [], episodes: [] })
+})
+// The question before a delete of several shows names all that goes. A show known only by its download (every show on a phone, one
+// still downloading on a PC) was left out of it: on a phone nothing could be deleted, on a PC its download went unnamed.
+{
+  const own = (hash, mediaId, more) => ({ hash, name: `[G] Pack ${hash}`, bytes: 700, item: { mediaId, episode: 3 }, ...more })
+  const entry = (title, mediaId, files, torrents, others = []) => ({ title, card: { files }, plan: planRemoval({ mediaId, files, torrents, others }) })
+  ok('deleteQuestion: a phone\'s show, with a download and no scanned file, is named with its size and can be deleted', () => {
+    const phone = entry('Show', 1, [], [own('a', 1)])
+    assert.deepEqual(deleteQuestion([phone]), { shows: [{ title: 'Show', bytes: 700 }], keptBytes: 0 })
+    assert.equal(freedBytes({ plan: phone.plan, removeHashes: phone.plan.removeHashes }), 700)
+    assert.equal(freedBytes({ plan: phone.plan, removeHashes: [] }), 0, 'a download that stayed freed nothing')
+  })
+  ok('deleteQuestion: beside a show with scanned files, one with only a download is named too', () => {
+    const scanned = entry('A', 1, [{ path: 'D:\\dl\\a.mkv', episode: 1, size: 100 }], [])
+    const loading = entry('B', 2, [], [own('b', 2)])
+    const justAdded = entry('C', 3, [], [own('c', 3, { bytes: 0 })])
+    const nothing = entry('D', 4, [], [])
+    const plans = [scanned, loading, justAdded, nothing]
+    assert.deepEqual(deleteQuestion(plans).shows, [{ title: 'A', bytes: 100 }, { title: 'B', bytes: 700 }, { title: 'C', bytes: 0 }])
+  })
+  ok('deleteQuestion: a download\'s scanned files count once, and a pack taken in part never counts whole beside them', () => {
+    const files = [{ path: 'D:\\dl\\[G] Pack a\\01.mkv', episode: 1, size: 300 }, { path: 'E:\\lib\\02.mkv', episode: 2, size: 50 }]
+    assert.equal(deleteQuestion([entry('S', 1, files, [own('a', 1)])]).shows[0].bytes, 750)
+    assert.equal(deleteQuestion([entry('S', 1, files, [own('a', 1, { bytes: 99_999, whole: true })])]).shows[0].bytes, 350)
+    assert.equal(heldBytes([{ downloaded: 300 }, { downloaded: 0 }, {}]), 300)
+    assert.equal(heldBytes(null), 0)
+  })
+  ok('planRemoval: a download stays when a file in it is listed under another show, or is only guessed', () => {
+    const inside = 'D:\\dl\\[G] Pack a\\'
+    const mine = { path: `${inside}01.mkv`, episode: 1, size: 300 }
+    const shared = planRemoval({ mediaId: 1, files: [mine], torrents: [own('a', 1)], others: [`${inside}OVA.mkv`] })
+    assert.deepEqual([shared.removeHashes, shared.keptHashes, shared.paths, shared.keptPaths], [[], ['a'], [], [mine.path]])
+    const guess = { path: `${inside}02.mkv`, episode: 2, size: 300, unsure: true }
+    for (const episode of [null, 1]) {
+      const plan = planRemoval({ mediaId: 1, episode, files: [mine, guess], torrents: [own('a', 1)] })
+      assert.deepEqual([plan.removeHashes, plan.paths, plan.unsurePaths.includes(mine.path)], [[], [], true])
+    }
+  })
+  ok('planRemoval (one episode): an episode the download\'s record does not know of is named when its file is in it', () => {
+    const files = [3, 4].map((episode) => ({ path: `D:\\dl\\[G] Pack a\\0${episode}.mkv`, episode, size: 1 }))
+    assert.deepEqual(planRemoval({ mediaId: 1, episode: 3, files, torrents: [own('a', 1)] }).alsoEpisodes, [4])
+  })
+}
+{
+  const { notDeletedLine } = await import('./deletedWords.js')
+  ok('notDeletedLine: a drive that is not connected is named as the reason, beside any other', () => {
+    const away = 'The drive these files are on is not connected. Connect it, then delete again.'
+    const busy = '1 file could not be deleted. A file may be open in the player or another program. Close it, then delete again.'
+    assert.equal(notDeletedLine([{ code: 'not-connected' }, { code: 'not-connected' }]), away)
+    assert.equal(notDeletedLine([{ code: 'EBUSY' }]), busy)
+    assert.equal(notDeletedLine([{ code: 'not-connected' }, { code: 'EBUSY' }]), `${busy} ${away}`)
+    assert.equal(notDeletedLine([]), '')
+  })
+}
 
 // Space tools (owner 2026-11-10: "proper tools to manage space"; coordinator's changes: files counted once in the total, other
 // downloads shown).
@@ -692,5 +833,111 @@ ok('11.26: uncertain scan defers lookup and open/post-download scans wire folder
   assert.match(releaseSrc, /served = await handQueueDelivery\(result\)/, 'ReleaseSearch queue resolves missing delivery from served answer / pick')
   assert.match(torrentSrc, /notifyDownloadFinished/, 'torrent completion triggers quiet library scan')
 })
+
+{
+  const {
+    isIgnoredMediaDirName,
+    isIgnoredMediaPath,
+    showProbeFromPath,
+    parseAudioTrackMeta,
+    audioFileProbeName,
+    extractEpisodeHint
+  } = await import('./mediaServerLayout.js')
+
+  ok('mediaServerLayout: ignores _misc and Extras without ignoring .anime root', () => {
+    assert.equal(isIgnoredMediaDirName('_misc'), true)
+    assert.equal(isIgnoredMediaDirName('Extras'), true)
+    assert.equal(isIgnoredMediaDirName('.anime'), false)
+    assert.equal(isIgnoredMediaPath('D:\\.anime\\_misc\\screenshots\\a.png', 'D:\\.anime'), true)
+    assert.equal(isIgnoredMediaPath('D:\\.anime\\Fate kaleid\\Extras\\NCOP.mkv', 'D:\\.anime'), true)
+    assert.equal(isIgnoredMediaPath('D:\\.anime\\Odd Taxi\\Season 01\\ep02.mkv', 'D:\\.anime'), false)
+  })
+
+  ok('mediaServerLayout: resolves grandparent show folder past Season XX / Specials', () => {
+    assert.deepEqual(
+      showProbeFromPath('D:\\.anime\\Cyberpunk Edgerunners\\Season 02\\S02E02.mkv'),
+      { showFolder: 'Cyberpunk Edgerunners', season: 2, probeName: 'Cyberpunk Edgerunners S02 - 01.mkv' }
+    )
+    assert.deepEqual(
+      showProbeFromPath('D:\\.anime\\My Gift Lvl 9999 Unlimited Gacha\\Season 01\\My Gift Lvl 9999 Unlimited Gacha - S01E01 - Zdrada i odsiecz [VPL].pol.m4a'),
+      { showFolder: 'My Gift Lvl 9999 Unlimited Gacha', season: 1, probeName: 'My Gift Lvl 9999 Unlimited Gacha - 01.mkv' }
+    )
+    assert.deepEqual(
+      showProbeFromPath('D:\\.anime\\Flat Show\\03.mkv'),
+      { showFolder: 'Flat Show', season: null, probeName: 'Flat Show - 01.mkv' }
+    )
+  })
+
+  ok('mediaServerLayout: parses sidecar audio language, group, episode, and probe name', () => {
+    const meta = parseAudioTrackMeta('My Gift Lvl 9999 Unlimited Gacha - S01E01 - Zdrada i odsiecz [VPL].pol.m4a')
+    assert.equal(meta.language, 'pol')
+    assert.equal(meta.languageLabel, 'Polish')
+    assert.equal(meta.group, 'VPL')
+    assert.equal(meta.season, 1)
+    assert.equal(meta.episode, 1)
+    assert.equal(meta.label, 'Polish · VPL')
+    assert.equal(
+      audioFileProbeName('My Gift Lvl 9999 Unlimited Gacha - S01E01 - Zdrada i odsiecz [VPL].pol.m4a'),
+      'My Gift Lvl 9999 Unlimited Gacha - S01E01 - Zdrada i odsiecz [VPL].mkv'
+    )
+    const jellyfinMeta = parseAudioTrackMeta('[EMBER] My Gift Lvl 9999 Unlimited Gacha - S01E01 [1080p HEVC].VPL.pol.m4a')
+    assert.equal(jellyfinMeta.language, 'pol')
+    assert.equal(jellyfinMeta.group, 'VPL')
+    assert.equal(jellyfinMeta.label, 'Polish · VPL')
+    assert.deepEqual(extractEpisodeHint('[ASW] Deep Insanity - S01E04v2 [1080p].mkv'), { season: 1, episode: 4 })
+  })
+}
+
+{
+  // Every episode asked for goes to the paired PC, one at a time; what was not sent is said.
+  const { sendEpisodesToPc, sentToPcLine } = await import('./sendToPc.js')
+  let running = 0
+  const asked = []
+  const all = await sendEpisodesToPc({
+    startEp: 3,
+    endEp: 102,
+    send: async (ep) => {
+      assert.equal(++running, 1, 'one at a time')
+      await null
+      running--
+      asked.push(ep)
+      return { ok: ep !== 50 }
+    },
+    connected: () => false
+  })
+  assert.deepEqual([all, asked.length, asked.at(-1)], [{ queued: 99, failed: 1, left: 0 }, 100, 102])
+  let sends = 0
+  const gone = await sendEpisodesToPc({ startEp: 1, endEp: 100, send: async (ep) => { sends++; if (ep > 10) throw new Error('gone'); return { ok: true } }, connected: () => false })
+  assert.deepEqual([gone, sends], [{ queued: 10, failed: 3, left: 87 }, 13], 'a PC that is gone is not waited for a hundred times')
+  assert.equal(sentToPcLine(gone, 'Shiro PC'), 'Queued 10 episodes on Shiro PC. 3 episodes could not be queued. 87 episodes not sent, because Shiro PC stopped answering.')
+  const none = await sendEpisodesToPc({ startEp: 1, endEp: 5, send: async () => ({ ok: false }) })
+  assert.deepEqual(none, { queued: 0, failed: 5, left: 0 }, 'a PC that answers is asked about each')
+}
+
+// Home's cards (seasonal/missed.js) go on with the same episode as the Library and the details page.
+{
+  const { register } = await import('node:module')
+  const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
+  const stubs = {
+    '@/modules/anime/anime.js': stub('export const lastAired = () => undefined, nextAiring = () => undefined, airingAt = () => null; export const hasZeroEpisode = (media) => media.id === 20657 ? Promise.resolve([{}]) : media.id === 3 ? new Promise(() => {}) : Promise.resolve(null)'),
+    '@/modules/anime/nextEpisode.js': new URL('../anime/nextEpisode.js', import.meta.url).href,
+    '@/modules/anime/chineseFilter.js': stub('export const shouldHideChineseAnime = () => false'),
+    '@/modules/settings.js': stub('export const settings = { value: {} }'),
+    '@/modules/anime/animeprogress.js': stub('export const getAnimeProgress = () => null'),
+    '@/modules/cache.js': stub('export const caches = {}; export const cache = { getEntry: () => [], getMedia: () => ({}) }'),
+    './listTargets.js': stub('export const getSeasonalListEntries = async () => [20657, 2, 3].map((id) => ({ media: { id, status: "FINISHED", episodes: 13 }, progress: 5 }))'),
+    './weekSchedule.js': stub('export const collectScheduleEntries = async () => [], startOfLocalDay = (d) => new Date(d), addLocalDays = (d) => d'),
+    '@/modules/providers/anilist/anilist.js': stub('export const anilistClient = {}, currentSeason = "FALL", currentYear = 2026'),
+    '@/modules/library/filterSort.js': new URL('./filterSort.js', import.meta.url).href,
+    '@/modules/providers/helper.js': stub('export default { hasList: () => true }')
+  }
+  register(stub(`const stubs = ${JSON.stringify(stubs)}
+export const resolve = (specifier, context, next) => (stubs[specifier] ? { shortCircuit: true, url: stubs[specifier] } : next(specifier, context))`))
+  const { buildSeasonalHomeCards } = await import('../seasonal/missed.js')
+  const { catchUp } = await buildSeasonalHomeCards()
+  const next = Object.fromEntries(catchUp.map((card) => [card.media.id, card.nextEpisode]))
+  // Show 3's lookup never answers: Home does not wait for it longer than two seconds.
+  assert.deepEqual(next, { 2: 6, 3: 6, 20657: 5 })
+}
 
 if (!process.exitCode) console.log(`\n${passed} passed`)

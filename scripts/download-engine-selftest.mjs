@@ -35,14 +35,14 @@ const PIECE = 16 * 1024
 const EPISODE_SIZES = [1_000_003, 1_300_007, 1_500_011]
 let releases = 0
 
-/** Seed a three-episode pack. @param {string} name @param {string[]} [fileNames] paths inside the pack's folder */
-async function seedPack (name, fileNames = [1, 2, 3].map(n => `${name} - 0${n}.mkv`)) {
+/** Seed a three-episode pack. @param {string} name @param {string[]} [fileNames] paths inside the pack's folder @param {number[]} [sizes] */
+async function seedPack (name, fileNames = [1, 2, 3].map(n => `${name} - 0${n}.mkv`), sizes = EPISODE_SIZES) {
   const fill = 0x21 + (releases++ * 3)
   const dir = path.join(root, 'seed', name)
   await mkdir(dir, { recursive: true })
   const content = {}
   for (const [index, fileName] of fileNames.entries()) {
-    content[fileName] = Buffer.alloc(EPISODE_SIZES[index] ?? 200_003 + index * 1_009, fill + index)
+    content[fileName] = Buffer.alloc(sizes[index] ?? 200_003 + index * 1_009, fill + index)
     await mkdir(path.dirname(path.join(dir, fileName)), { recursive: true })
     await writeFile(path.join(dir, fileName), content[fileName])
   }
@@ -65,10 +65,10 @@ async function seedSingle (name, announce = [], flags = {}) {
 
 /**
  * The real worker, with the settings the app would hand it.
- * @param {{ dir: string, streamed?: boolean, persist?: boolean, seedingLimit?: number, freeSpace?: () => Promise<number>, trackers?: string[], proofSession?: string, data?: string }} opts
- *   `data`: the folder of the app's own data
+ * @param {{ dir: string, streamed?: boolean, persist?: boolean, seedingLimit?: number, freeSpace?: () => Promise<number>, trackers?: string[], proofSession?: string, data?: string, allowlist?: { roots: string[], players: string[] } | null }} opts
+ *   `data`: the folder of the app's own data. `allowlist`: the folders the main process allows; null allows every one
  */
-function makeWorker ({ dir, data = `${dir}-data`, streamed = true, persist = true, seedingLimit = 0, freeSpace = async () => Infinity, trackers = [], proofSession = '' }) {
+function makeWorker ({ dir, data = `${dir}-data`, streamed = true, persist = true, seedingLimit = 0, freeSpace = async () => Infinity, trackers = [], proofSession = '', allowlist = null }) {
   const ipc = new EventEmitter()
   ipc.send = () => {}
   const messages = []
@@ -78,7 +78,7 @@ function makeWorker ({ dir, data = `${dir}-data`, streamed = true, persist = tru
     torrentPersist: persist, torrentStreamedDownload: streamed, torrentPathNew: dir, trackers, allowPrivateTrackers: true, seedingLimit, playerPath: 'player',
     // The proof run of this start of the app, as the app's own settings carry it (torrent.js `clientSettings`).
     seasonalProofSessionId: proofSession
-  }, null, null, data)
+  }, null, allowlist, data)
   worker.lsd = false
   ipc.emit('torrent:port', { ports: [{ postMessage: message => messages.push(message) }] })
   worker.on('error', error => rejectFailure(error))
@@ -238,6 +238,9 @@ const onDisk = async (dir, release, fileName) => (await readFile(path.join(dir, 
 const listed = (messages, list, release) => messages.filter(message => message.type === 'activity').at(-1)?.data[list].find(entry => entry.infoHash === release.infoHash)
 /** The worker told the app this release moved to the finished list. */
 const listedFinished = (messages, release) => messages.some(message => message.type === 'completed' && message.data?.infoHash === release.infoHash)
+
+/** That row, as it was last said. */
+const finishedRow = (messages, release) => messages.findLast(message => message.type === 'completed' && message.data?.infoHash === release.infoHash)?.data
 
 const scenarios = {
   // Finding 1: one episode queued out of a pack arrives whole (its last piece is shared with the next episode) and nothing else does.
@@ -1301,6 +1304,407 @@ const scenarios = {
     await second.destroy()
   },
 
+  // Playing an episode of a paused download never fetched it: the player waited and then said nobody has the file. Playing it resumes it,
+  // also when it is loaded from its saved entry. An episode that is whole plays from the disk, and the download stays paused.
+  async 'playing-resumes-a-paused-download' () {
+    const dir = path.join(root, 'play-paused')
+    const pack = await seedPack('Pack Play Paused')
+    const first = makeWorker({ dir })
+    await first.stage(pack, { episodes: [1] })
+    await first.send('pause', pack.infoHash)
+    const torrent = await first.play(pack, { episodes: [1] }, 0)
+    connect(torrent)
+    await until(() => torrent.files[0].done, 'the played episode of the paused download arrives')
+    await first.send('pause', pack.infoHash)
+    await first.play(pack, { episodes: [1] }, 0)
+    assert.equal(torrent._userPaused, true, 'playing what is whole does not resume it')
+    await first.destroy()
+
+    const second = makeWorker({ dir })
+    const again = await second.play(pack, { episodes: [2] }, 1)
+    connect(again)
+    await until(() => again.files[1].done, 'after a restart as well')
+    await second.destroy()
+  },
+
+  // A play of a release that was queued and has no file list yet waited for that list without a word, and with a paused one for good.
+  async 'play-before-the-file-list' () {
+    const pack = await seedPack('Pack No List')
+    const id = `magnet:?xt=urn:btih:${pack.infoHash}&dn=Pack`
+    for (const isPaused of [false, true]) {
+      const { worker, messages, send, loaded, destroy } = makeWorker({ dir: path.join(root, `no-list-${isPaused}`) })
+      // Asked for twice in the same moment: one torrent.
+      const queued = [send('stage', { id, hash: pack.infoHash, episodes: [1] }), send('stage', { id, hash: pack.infoHash, episodes: [3] })]
+      await until(() => worker.torrents[0]?.infoHash, 'it is queued')
+      if (isPaused) await send('pause', pack.infoHash)
+      const play = send('torrent', { id, hash: pack.infoHash, wanted: { episodes: [2] } })
+      await until(() => worker.torrents[0].current, 'it is in the player at once', 30_000)
+      await Promise.all([play, queued[1]])
+      assert.deepEqual([worker.torrents.length, worker.torrents[0].ready, worker.torrents[0].paused], [1, false, false])
+      assert.ok(messages.some(message => message.type === 'loaded' && message.data?.infoHash === pack.infoHash))
+      connect(worker.torrents[0])
+      const torrent = await loaded(pack)
+      await queued[0]
+      const files = messages.filter(message => message.type === 'files' && message.data?.length)
+      assert.deepEqual([files.length, files[0]?.data.length], [1, 3], 'its files are given to the player, once')
+      await send('current', { current: { infoHash: pack.infoHash, path: torrent.files[1].path }, external: true })
+      await until(() => torrent.files[1].done, 'the played episode arrives')
+      await send('unload', null)
+      const again = await loaded(pack)
+      connect(again)
+      await until(() => [0, 2].every(n => again.files[n].done), 'and then both that were queued')
+      await destroy()
+    }
+  },
+
+  // "Download this file too" on a download that was stopped ("Stop Sharing"), or is listed so after a restart, did nothing.
+  async 'stopped-download-takes-another-file' () {
+    const dir = path.join(root, 'stopped-more')
+    const pack = await seedPack('Pack More')
+    const first = makeWorker({ dir })
+    const torrent = await first.stage(pack, { episodes: [1] })
+    connect(torrent)
+    await until(() => torrent.files[0].done && torrent.seeding, 'episode 1 finishes')
+    await first.send('complete', pack.infoHash)
+    assert.equal(first.worker.torrents.length, 0, 'stopped, it is not loaded')
+    const bring = async ({ worker, send }, index) => {
+      await send('bring_file', { hash: pack.infoHash, index })
+      const loaded = worker.torrents.find(one => one.infoHash === pack.infoHash)
+      assert.ok(loaded, 'it is loaded for the file')
+      connect(loaded)
+      await until(() => loaded.files[index].done, `file ${index} downloads`)
+      return loaded
+    }
+    const loaded = await bring(first, 1)
+    assert.ok(untouched(loaded.files[2]), 'and nothing else does')
+    await until(() => loaded.seeding, 'it is finished again')
+    await first.send('complete', pack.infoHash)
+    await first.destroy()
+
+    const second = makeWorker({ dir })
+    await second.send('complete_all', [pack.infoHash])
+    await bring(second, 2)
+    await second.destroy()
+  },
+
+  // A feed item without a fingerprint is played with its link in place of one. The engine took the link for the fingerprint, so a download
+  // it already had was added as a new one, into another folder.
+  async 'link-is-no-fingerprint' () {
+    const dir = path.join(root, 'feed-link')
+    const own = path.join(root, 'feed-link-own')
+    const pack = await seedPack('Pack Feed')
+    const first = makeWorker({ dir })
+    await first.stage(pack, { episodes: [1], path: own })
+    await first.destroy()
+    const second = makeWorker({ dir })
+    await second.send('torrent', { id: pack.torrentFile, hash: 'https://feed.example/Pack.torrent', wanted: { episodes: [1] } })
+    assert.equal((await second.loaded(pack)).path, own, 'the download it has goes on where it is')
+    await second.destroy()
+  },
+
+  // With only the Download Server allowed, a link to a torrent file is handed to the server as it is: never one with the viewer's own key
+  // in it, nor one into their own network.
+  async 'server-gets-no-private-link' () {
+    const { worker, send, messages, destroy } = makeWorker({ dir: path.join(root, 'server-links') })
+    await send('updateSettings', { ...worker.settings, relayServer: { enabled: true, url: 'https://downloads.example.com', token: 'PassTok9988', fallbackP2p: false } })
+    const told = []
+    const note = async source => { told.push(source.torrentUrl || source.magnet || source.torrentBase64); return { ok: false, error: 'no' } }
+    worker.relayServer.clone = () => ({ inspectSource: note, addJob: note })
+    const errors = () => messages.filter(message => message.type === 'error').map(message => String(message.data))
+    const ask = async (type, id) => {
+      told.length = 0
+      messages.length = 0
+      await send(type, { id, hash: false }).catch(error => worker.dispatchError(error))
+      await until(() => errors().length, `${type} ${id} is answered`)
+      return [...told]
+    }
+    const key = '0123456789abcdef0123456789abcdef'
+    for (const type of ['torrent', 'stage']) {
+      const open = 'https://releases.example.com/download/123456.torrent'
+      const heard = await ask(type, open)
+      assert.ok(heard.length && heard.every(link => link === open), `${type}: a public link goes to the server`)
+      for (const link of [`https://t.example.com/a.torrent?passkey=${key}`, 'https://t.example.com/dl.php?id=5&authkey=ab&torrent_pass=cd', 'https://t.example.com/a.torrent?apikey=x1', `https://t.example.com/rss/download/5/${key}/a.torrent`]) {
+        assert.deepEqual(await ask(type, link), [], `${type}: the server is not told ${link}`)
+        assert.match(errors()[0], /Private releases are not supported/)
+      }
+      for (const link of ['http://192.168.1.5:9117/a.torrent', 'http://nas.local/a.torrent']) {
+        assert.deepEqual(await ask(type, link), [], `${type}: the server is not told ${link}`)
+        assert.match(errors()[0], /private or invalid host/)
+      }
+      const magnet = tracker => `magnet:?xt=urn:btih:${'b'.repeat(40)}&dn=Show&tr=${encodeURIComponent(tracker)}`
+      const keyed = `https://t.example.com/${key}/announce`
+      assert.ok((await ask(type, magnet('http://nyaa.tracker.wf:7777/announce'))).length, `${type}: a magnet link of a public tracker goes to the server`)
+      const file = new Uint8Array(bencode.encode({ announce: keyed, info: { length: 5, name: 'Show - 01.mkv', 'piece length': 16384, pieces: Buffer.alloc(20) } }))
+      for (const own of [magnet(keyed), file]) {
+        assert.deepEqual(await ask(type, own), [], `${type}: the server is not told the viewer's key for a tracker`)
+        assert.match(errors()[0], /Private releases are not supported/)
+      }
+    }
+    // One written down by an earlier version is not asked for again at the next start.
+    const hash = 'a'.repeat(40)
+    await worker.torboxKept.ask(hash, { name: 'Earlier', magnetURI: '', addedAt: 1 }, { magnet: `magnet:?xt=urn:btih:${hash}`, torrentUrl: `https://t.example.com/a.torrent?passkey=${key}`, downloadPath: '', episodes: null, stageOpts: null })
+    told.length = 0
+    messages.length = 0
+    await send('stage_all', [hash])
+    await until(() => errors().length, 'the earlier one is answered')
+    assert.deepEqual(told, [])
+    assert.deepEqual(await worker.torboxKept.requests(hash), [], 'and it is given up')
+    await destroy()
+  },
+
+  // A private release is known by more than what was handed over: the Downloads list plays one by its bare fingerprint, which says nothing
+  // of it. TorBox and the Download Server were then told of it.
+  async 'private-release-is-told-nobody' () {
+    const dir = path.join(root, 'private-told')
+    const data = `${dir}-data`
+    const secret = await seedSingle('Secret - 01', [], { private: true })
+    const unknown = 'c'.repeat(40)
+    const told = []
+    const services = ({ worker }) => {
+      const note = source => { told.push(source.infoHash || source.magnet || source.torrentBase64 || source) }
+      Object.assign(worker.torbox, {
+        isConfigured: () => true,
+        checkCached: async hashes => { for (const hash of hashes) note(hash); return {} },
+        resolveCachedTorrent: async source => { note(source); return null },
+        lookupAnimeToshoNzb: async hash => { note(hash); return null }
+      })
+      const answer = async source => { note(source); return { ok: false, error: 'no' } }
+      worker.relayServer.clone = () => ({ inspectSource: answer, addJob: answer })
+      return worker.handleMessage({ data: { type: 'updateSettings', data: { ...worker.settings, torboxUseUsenet: true, relayServer: { enabled: true, url: 'https://downloads.example.com', token: 'PassTok9988', fallbackP2p: false } } } })
+    }
+    const nobodyIsTold = async (made, how) => {
+      const { worker, send, messages } = made
+      const errors = () => messages.filter(message => message.type === 'error').map(message => String(message.data))
+      for (const type of ['torrent', 'stage']) {
+        messages.length = 0
+        await send(type, { id: secret.infoHash, hash: secret.infoHash })
+        await until(() => errors().length, `${how}: ${type} is answered`)
+        assert.match(errors()[0], /Private releases are not supported/)
+        assert.ok(!messages.some(message => message.type === 'untrack'), `${how}: the download it is stays in the lists after ${type}`)
+      }
+      await send('torbox_check_cached', { id: 1, hashes: [secret.infoHash] })
+      // Asked for by its fingerprint before it was known to be private, and written down so.
+      await worker.torboxKept.ask(secret.infoHash, { name: 'Secret', magnetURI: '', addedAt: 1 }, { magnet: `magnet:?xt=urn:btih:${secret.infoHash}`, downloadPath: '', episodes: null, stageOpts: null })
+      messages.length = 0
+      assert.equal(await worker.goOnWithTorbox(secret.infoHash), true)
+      await until(() => errors().length, `${how}: the earlier request is answered`)
+      assert.deepEqual(await worker.torboxKept.requests(secret.infoHash), [], 'and it is given up')
+      assert.deepEqual(told, [], `${how}: nobody is told of a private release`)
+      assert.equal(worker._torboxStages.size, 0)
+    }
+
+    const first = makeWorker({ dir, data })
+    await first.stage(secret)
+    await services(first)
+    await nobodyIsTold(first, 'loaded')
+    // One nobody knows anything of is asked for as ever.
+    await first.send('torrent', { id: unknown, hash: unknown })
+    await first.send('torbox_check_cached', { id: 2, hashes: [unknown, secret.infoHash] })
+    assert.ok(told.length > 1 && told.every(one => String(one).includes(unknown)), `an unknown one is asked for (${told})`)
+    told.length = 0
+    await first.destroy()
+
+    const saved = makeWorker({ dir, data })
+    await services(saved)
+    await nobodyIsTold(saved, 'saved')
+    await saved.destroy()
+
+    // Its saved entry cannot be read: its row in the finished list, or that of the stopped ones, still says so.
+    await rm(path.join(dir, 'shiro-cache', secret.infoHash))
+    const row = { name: 'Secret - 01.mkv', size: 900_001, addedAt: 1, folder: dir, private: 1 }
+    await writeFile(path.join(dir, row.name), secret.content)
+    await new Cache(dir).set('finished.json', { [secret.infoHash]: row }, false)
+    const listedOnly = makeWorker({ dir, data })
+    await services(listedOnly)
+    await listedOnly.send('seed_all', [secret.infoHash])
+    assert.equal(await listedOnly.worker._isKnownPrivate(secret.infoHash), true, 'the finished list says so')
+    await listedOnly.send('complete', secret.infoHash)
+    assert.ok(!listedOnly.worker.finished.has(secret.infoHash))
+    assert.equal(await listedOnly.worker._isKnownPrivate(secret.infoHash), true, 'so does the list of stopped ones')
+    await listedOnly.send('torbox_check_cached', { id: 3, hashes: [secret.infoHash] })
+    assert.deepEqual(told, [])
+    await listedOnly.destroy()
+  },
+
+  // An episode asked for of a download that is there already, and the Download Server says no: the app was told to take the whole download off
+  // its lists.
+  async 'server-error-keeps-the-download' () {
+    const dir = path.join(root, 'server-error')
+    const pack = await seedPack('Pack Refused')
+    for (const isLoaded of [true, false]) {
+      const made = makeWorker({ dir })
+      if (isLoaded) await made.stage(pack, { episodes: [1] })
+      await made.send('updateSettings', { ...made.worker.settings, relayServer: { enabled: true, url: 'https://downloads.example.com', token: 'PassTok9988', fallbackP2p: false } })
+      made.worker.relayServer.clone = () => ({ inspectSource: async () => null, addJob: async () => ({ ok: false, error: 'no' }) })
+      made.messages.length = 0
+      await made.send('stage', { id: pack.infoHash, hash: pack.infoHash, episodes: [2] })
+      await until(() => made.messages.some(message => message.type === 'error'), 'the refusal is said')
+      assert.ok(!made.messages.some(message => message.type === 'untrack'), 'the download stays in the lists')
+      if (!isLoaded) assert.ok(listedFinished(made.messages, pack), 'and is listed again')
+      await made.destroy()
+    }
+  },
+
+  // The download folder may not be used at a start (its drive was away when the allowed folders were gathered), so another one is used in
+  // its place. Its downloads were then "gone" and left the lists for good, and what was downloaded meanwhile was lost once it was chosen again.
+  async 'folder-not-usable-loses-nothing' () {
+    const untracked = messages => messages.filter(message => message.type === 'untrack').map(message => message.data)
+    const away = messages => [...(messages.filter(message => message.type === 'away').at(-1)?.data || [])].sort()
+    const dir = path.join(root, 'usable')
+    const data = `${dir}-data`
+    const instead = path.join(root, 'usable-instead')
+    const other = path.join(root, 'usable-other')
+    const only = (...roots) => ({ roots, players: [] })
+    const releases = await fabricateFinished(dir, 3, 'Usable')
+    const hashes = releases.map(release => release.infoHash)
+    const [meanwhile] = await fabricateFinished(instead, 1, 'Meanwhile')
+    const askAll = async ({ send }, all = hashes) => {
+      await send('stage_all', [all[0]])
+      await send('seed_all', [all[1]])
+      await send('complete_all', all.slice(2))
+    }
+    const plugOut = async () => { await rename(dir, `${dir}-unplugged`); await writeFile(dir, 'not a folder') }
+    const plugIn = async () => { await rm(dir); await rename(`${dir}-unplugged`, dir) }
+    // The folder used in its place is one of this test, never this computer's own temporary folder.
+    const resolveDir = TorrentClient.prototype._resolveAllowedDownloadDir
+    TorrentClient.prototype._resolveAllowedDownloadDir = function (raw) { return resolveDir.call(this, raw, instead) }
+    try {
+      await plugOut()
+      const refused = makeWorker({ dir, data, allowlist: only() })
+      assert.equal(refused.worker.torrentPath, instead)
+      await askAll(refused)
+      assert.deepEqual(untracked(refused.messages), [], 'nothing leaves the lists while the chosen folder may not be used')
+      assert.deepEqual(away(refused.messages), [...hashes].sort())
+      // Chosen again: the same folder, so no setting changes and only the list of allowed folders says so.
+      await plugIn()
+      refused.worker.setMainAllowlist(only(dir))
+      assert.equal(refused.worker.torrentPath, dir)
+      await until(() => existsSync(path.join(dir, 'shiro-cache', meanwhile.infoHash)), 'what was downloaded meanwhile comes along')
+      await pause(200)
+      await refused.destroy()
+      const again = makeWorker({ dir, data, allowlist: only(dir) })
+      await again.send('complete_all', [...hashes, meanwhile.infoHash])
+      assert.equal(again.messages.filter(message => message.type === 'completedStats').at(-1).data.length, 4, 'all are listed at the next start')
+      assert.deepEqual(untracked(again.messages), [])
+      await again.destroy()
+
+      // The drive is away, or the folder is not allowed, and the viewer chooses another folder: nothing could be copied from the first one.
+      for (const allowlist of [only(dir, other), only(other)]) {
+        await plugOut()
+        const moving = makeWorker({ dir, data, allowlist })
+        await moving.send('updateSettings', { ...moving.worker.settings, torrentPathNew: other })
+        assert.equal(moving.worker.torrentPath, other)
+        await moving.destroy()
+        const without = makeWorker({ dir: other, data, allowlist })
+        await askAll(without)
+        assert.deepEqual(untracked(without.messages), [], 'nothing leaves the lists while the earlier folder cannot be read')
+        assert.deepEqual(away(without.messages), [...hashes].sort())
+        await without.destroy()
+        await plugIn()
+        const back = makeWorker({ dir: other, data, allowlist: only(dir, other) })
+        await back.send('complete_all', [...hashes, 'f'.repeat(40)])
+        assert.deepEqual(back.messages.filter(message => message.type === 'completedStats').at(-1).data.map(row => row.infoHash).sort(), [...hashes].sort(), 'with the earlier folder back, all are listed')
+        assert.deepEqual(untracked(back.messages), ['f'.repeat(40)], 'one that is in no folder is gone')
+        await back.destroy()
+        await rm(other, { recursive: true })
+      }
+    } finally {
+      TorrentClient.prototype._resolveAllowedDownloadDir = resolveDir
+    }
+  },
+
+  // On a TV the engine starts with the first play, and the app's own start-up messages come after that play. With no download of an earlier
+  // session it sent "unload" with nothing in it, which is what the engine is told when the player is closed: the play was given up.
+  async 'play-before-the-engine-is-ready' () {
+    const pack = await seedPack('Pack Early')
+    const heard = []
+    let connect, tellLoaded, tellCompleted
+    const ready = new Promise(resolve => { connect = resolve })
+    // As the bridges: a message waits for the engine to be connected.
+    const post = (type, data) => { ready.then(() => heard.push([type, data])) }
+    const general = { stagingTorrents: [], seedingTorrents: [], completedTorrents: [] }
+    const engine = {
+      portRequest: async () => { await pause(50); connect() },
+      onLoaded: callback => { tellLoaded = callback },
+      onComplete: callback => { tellCompleted = callback },
+      stream: (id, hash, magnet, base64, wanted) => post('torrent', { id, hash, magnet, base64, wanted }),
+      unload: data => post('unload', data),
+      restoreSession: (staging, seeding, completed, current) => { for (const [type, data] of [['stage_all', staging], ['seed_all', seeding], ['complete_all', completed], ['load', current]]) if (data) post(type, data) }
+    }
+    const store = value => ({ get value () { return value }, set value (next) { value = next }, set (next) { value = next }, update (change) { value = change(value) }, subscribe (run) { run(value); return () => {} } })
+    globalThis.__early = {
+      store,
+      engine: new Proxy(engine, { get: (target, name) => target[name] || (() => {}) }),
+      settings: store({ torrentPathNew: '', toasts: [], seasonal: {}, enableExternal: true, disableStartupTorrent: true }),
+      page: Object.assign(store('home'), { PLAYER: 'player', navigateTo () {} }),
+      cache: { getEntry: (_, key) => general[key], setEntry: (_, key, value) => { general[key] = value } }
+    }
+    const stub = code => 'data:text/javascript,' + encodeURIComponent(`const early = globalThis.__early; ${code}`)
+    const stubs = {
+      '/common/components/MediaHandler.svelte': stub('export const files = early.store([]); export const nowPlaying = early.store({})'),
+      '/common/modules/navigation.js': stub('export const page = early.page'),
+      '/common/modules/settings.js': stub('export const settings = early.settings; export const debugStore = early.store("")'),
+      '/common/modules/cache.js': stub('export const cache = early.cache; export const caches = {}'),
+      '/common/modules/support.js': stub('export const SUPPORTS = { isAndroid: true, isTV: true }'),
+      '/common/modules/networking.js': stub('export const status = early.store("online")'),
+      '/common/modules/linkQuestion.js': stub('export const showLinkQuestion = () => {}'),
+      '/common/modules/errorDetails.js': stub('export const errorDetailsOn = () => false'),
+      '/common/modules/lib/clipboard.js': stub('export default { addEventListener () {} }'),
+      '/common/modules/anime/animehash.js': stub('const none = () => null; export { none as clearSeasonalRuntimeProofs, none as replaceSeasonalFileMappings, none as setHash, none as provenFileHash }'),
+      '/common/modules/bridge.js': stub('export const TORRENT = early.engine; export const ELECTRON = {}; export const ANDROID = {}; export const COMMON = {}'),
+      '/common/modules/servedChoice.js': stub('export const servedChoiceOf = async () => null; export const withServed = search => search'),
+      'svelte-sonner': stub('export const toast = Object.assign(() => {}, { error () {}, warning () {}, info () {}, success () {}, dismiss () {} })')
+    }
+    register('data:text/javascript,' + encodeURIComponent(`
+      const stubs = ${JSON.stringify(stubs)}
+      export async function resolve (specifier, context, next) {
+        const url = stubs[specifier] || stubs['/common/' + specifier.replace(/^@\\//, '')]
+        return url ? { shortCircuit: true, url } : next(specifier, context)
+      }`))
+    globalThis.window = { addEventListener () {} }
+    try {
+      const app = await import('../common/modules/torrent.js')
+      assert.equal(heard.length, 0)
+      assert.equal(await app.add(pack.torrentFile, null, pack.infoHash), true, 'the play is handed over before the engine is there')
+      await until(() => heard.some(([type]) => type === 'complete_all'), 'the app is done with its start')
+      // A finished download that is played from the disk, or streamed, is not in the engine: its row stays where it is. One that the
+      // engine itself has is shown as the one that plays.
+      await until(() => tellLoaded && tellCompleted, 'the app listens')
+      const lists = () => [app.completedTorrents.value.map(row => row.infoHash), general.completedTorrents]
+      const hash = 'c'.repeat(40)
+      tellCompleted({ infoHash: hash, name: 'Kept' })
+      tellLoaded({ infoHash: hash, name: 'Kept', torbox: true })
+      assert.deepEqual(lists(), [[hash], [hash]])
+      tellLoaded({ infoHash: hash, id: 'magnet:' })
+      assert.deepEqual(lists(), [[], []])
+    } finally {
+      delete globalThis.window
+      delete globalThis.__early
+    }
+    assert.equal(heard[0][0], 'torrent', `the play comes first (${heard.map(([type]) => type)})`)
+    const { worker, messages, destroy } = makeWorker({ dir: path.join(root, 'early') })
+    // One after the other without waiting, as they come in.
+    await Promise.all(heard.map(([type, data]) => worker.handleMessage({ data: { type, data } })))
+    assert.ok(messages.some(message => message.type === 'files' && message.data?.length), 'the play goes on')
+    assert.equal(worker.torrents.find(torrent => torrent.current)?.infoHash, pack.infoHash)
+    await destroy()
+  },
+
+  // A release in a folder of its own inside the folder for automatic downloads: with that folder deleted it is gone, not out of reach.
+  async 'deleted-automatic-download-is-gone' () {
+    const dir = path.join(root, 'automatic-main')
+    const automatic = path.join(root, 'automatic')
+    const own = path.join(automatic, 'Auto (separate copy 12345678)')
+    const [release] = await fabricateFinished(own, 1, 'Auto', dir)
+    await rm(own, { recursive: true })
+    const { worker, send, messages, destroy } = makeWorker({ dir })
+    await send('updateSettings', { ...worker.settings, seasonal: { downloadPath: automatic } })
+    await send('complete_all', [release.infoHash])
+    await until(() => messages.some(message => message.type === 'completedStats'), 'the finished list is sent')
+    assert.ok(messages.some(message => message.type === 'untrack' && message.data === release.infoHash), 'it leaves the list')
+    await destroy()
+  },
+
   // Walk in the app, 2026-11-10: a peer that connects to a paused download is turned away, and the worker throws nothing. Other
   // clients open the connection encrypted, as this seeder does by default; WebTorrent destroyed such a peer and then finished its
   // encrypted handshake on it, which threw in the worker for every attempt ("Cannot read properties of null (reading 'private')").
@@ -1351,6 +1755,7 @@ const scenarios = {
     await until(() => torrent.files[1].done, 'the wanted episode of the pack finishes')
     await until(() => listed(first.messages, 'seeding', pack)?.progress === 1, 'the pack is listed as finished at 100%')
     assert.ok(!listed(first.messages, 'staging', pack), 'and no longer as downloading')
+    assert.ok(existsSync(listed(first.messages, 'seeding', pack).episodes[1].localPath), 'its row says where the episode is on this disk')
     assert.ok(torrent.progress < 0.5, 'though most of the pack was never fetched')
     connect(behind)
     await until(() => behind.done, 'the download that waited behind it starts and finishes')
@@ -1456,6 +1861,324 @@ const scenarios = {
     assert.ok(!existsSync(path.join(dir, 'Pack Seventeen')), 'with nothing else in them, all its folders are gone')
     assert.equal(await readFile(path.join(dir, 'other.txt'), 'utf8'), 'mine', 'a file beside the releases stays')
     assert.ok(existsSync(dir), 'the download folder stays')
+    await destroy()
+  },
+
+  // A play that is given up ("Persist Files" off) deleted every file of its release, whoever had put it there: an episode downloaded
+  // through TorBox, one kept on disk by "Remove from this list", one that another download holds.
+  async 'given-up-play-deletes-its-own-only' () {
+    const played = async (made, release, n, content) => {
+      const index = release.paths.findIndex(file => file.endsWith(`- 0${n}.mkv`))
+      const torrent = await made.play(release, { episodes: [n] }, index)
+      connect(torrent)
+      await until(() => torrent.files[index].done, `episode ${n} plays to its end`)
+      await pause(300)
+      assert.ok((await readFile(path.join(torrent.path, release.paths[index]))).equals(content), 'the played episode is on disk')
+      return torrent
+    }
+    // Episode 1 was queued and came through TorBox; episode 2 is played later, when TorBox has it no more.
+    const { release, makeBoxed } = await torboxRelease('Given Up')
+    const boxed = await makeBoxed('given-up-torbox', { persist: false, seedingLimit: 1 })
+    await boxed.send({ episodes: [1] })
+    await until(async () => await boxed.isThere(1) && !boxed.worker._torboxStages.size, 'episode 1 is downloaded')
+    boxed.worker.torbox.isConfigured = () => false
+    await played(boxed, release, 2, release.content['Given Up - 02.mkv'])
+    assert.ok(!existsSync(path.join(boxed.dir, 'Given Up (separate copy ' + release.infoHash.slice(0, 8) + ')')), 'in the same folder')
+    boxed.messages.length = 0
+    await boxed.worker.handleMessage({ data: { type: 'unload', data: null } })
+    assert.ok(await boxed.isThere(1), 'the episode that was queued stays')
+    assert.ok(!existsSync(path.join(boxed.dir, 'Given Up', 'Given Up - 02.mkv')), 'the episode that was only played is gone')
+    await until(() => listedFinished(boxed.messages, release), 'the queued episode is listed')
+    await boxed.destroy()
+
+    // A file that was there before: the play is given up at once, or after a restart from the finished list.
+    const pack = await seedPack('Given Back')
+    for (const isLater of [false, true]) {
+      const dir = path.join(root, `given-back-${isLater}`)
+      const first = path.join(dir, 'Given Back', 'Given Back - 01.mkv')
+      await mkdir(path.dirname(first), { recursive: true })
+      await writeFile(first, pack.content['Given Back - 01.mkv'])
+      let made = makeWorker({ dir, persist: false, seedingLimit: isLater ? 5 : 1 })
+      await played(made, pack, 2, pack.content['Given Back - 02.mkv'])
+      await made.send('unload')
+      if (isLater) {
+        await until(() => summarySaved(dir, 1), 'it is in the finished list')
+        await made.destroy()
+        made = makeWorker({ dir, persist: false, seedingLimit: 5 })
+        await made.send('seed_all', [pack.infoHash])
+        assert.equal(made.worker.torrents.length, 0, 'not loaded yet')
+        await made.worker.finished.discard(pack.infoHash)
+        assert.ok(made.messages.some(message => message.type === 'untrack'), 'it leaves the lists')
+      }
+      assert.ok((await readFile(first)).equals(pack.content['Given Back - 01.mkv']), 'the file that was there before stays')
+      assert.ok(!existsSync(path.join(dir, 'Given Back', 'Given Back - 02.mkv')), 'the played one is gone')
+      await made.destroy()
+    }
+
+    // The same files under another fingerprint, queued after the play wrote them: they are that download's too.
+    const { info } = bencode.decode(pack.torrentFile)
+    const twinFile = bencode.encode({ info: { ...info, source: 'twin' } })
+    const twin = { ...pack, torrentFile: new Uint8Array(twinFile), infoHash: createHash('sha1').update(bencode.encode({ ...info, source: 'twin' })).digest('hex') }
+    const both = makeWorker({ dir: path.join(root, 'given-twin'), persist: false, seedingLimit: 1 })
+    await played(both, pack, 2, pack.content['Given Back - 02.mkv'])
+    const queued = await both.stage(twin, { episodes: [2] })
+    assert.equal(queued.path, path.join(root, 'given-twin'), 'they share the files')
+    // Stopped, it is only in the finished list.
+    await both.send('complete', twin.infoHash)
+    await until(() => listedFinished(both.messages, twin), 'the queued one is in the finished list')
+    await both.send('unload')
+    assert.ok(await onDisk(path.join(root, 'given-twin'), pack, 'Given Back - 02.mkv'), 'what a queued download holds stays')
+    await both.destroy()
+  },
+
+  // What was downloaded for a Watch Together lobby is deleted a while later, with no question. That took every file of the release, also one
+  // the viewer had before the lobby picked it, one another download holds, and a release the viewer asked for since.
+  async 'lobby-download-deletes-its-own-only' () {
+    // The first episode ends with a piece, so that it is known to be the release's own and the lobby's is written beside it.
+    const pack = await seedPack('Lobby Pack', undefined, [PIECE * 60, 1_300_007, 1_500_011])
+    const [first, second] = ['Lobby Pack - 01.mkv', 'Lobby Pack - 02.mkv']
+    const placeOf = (dir, name) => path.join(dir, pack.name, name)
+    /** Another download of the same files, under its own fingerprint. */
+    const { info } = bencode.decode(pack.torrentFile)
+    const twinInfo = { ...info, source: 'twin' }
+    const twin = { ...pack, torrentFile: new Uint8Array(bencode.encode({ info: twinInfo })), infoHash: createHash('sha1').update(bencode.encode(twinInfo)).digest('hex') }
+    /** The lobby picks episode 2 while the viewer has episode 1 on disk (`isThere`); the player is closed when it is whole. */
+    const watched = async (label, { isThere = true, restarts = false } = {}) => {
+      const dir = path.join(root, `lobby-${label}`)
+      await mkdir(path.join(dir, pack.name), { recursive: true })
+      if (isThere) await writeFile(placeOf(dir, first), pack.content[first])
+      let made = makeWorker({ dir })
+      const index = pack.paths.findIndex(file => file.endsWith(second))
+      const torrent = await made.play(pack, { lobby: true }, index)
+      connect(torrent)
+      await until(() => torrent.files[index].done, 'the lobby\'s episode is whole')
+      await pause(300)
+      await made.send('unload')
+      await until(() => summarySaved(dir, 1), 'it is in the finished list')
+      if (restarts) {
+        await made.destroy()
+        made = makeWorker({ dir })
+      }
+      const isGone = () => made.messages.some(message => message.type === 'untrack' && message.data === pack.infoHash)
+      return { ...made, dir, isGone, sweep: () => made.send('untrack', { hash: pack.infoHash, lobby: true }), has: async name => existsSync(placeOf(dir, name)) && (await readFile(placeOf(dir, name))).equals(pack.content[name]) }
+    }
+
+    for (const restarts of [false, true]) {
+      const made = await watched(`there-${restarts}`, { restarts })
+      assert.ok(await made.has(second), 'the lobby\'s episode was written beside the viewer\'s')
+      await made.sweep()
+      assert.ok(await made.has(first), `the viewer's own file stays${restarts ? ' after a restart' : ''}`)
+      assert.ok(!existsSync(placeOf(made.dir, second)), 'what was downloaded for the lobby is gone')
+      assert.ok(made.isGone(), 'and the release leaves the lists')
+      await made.destroy()
+      const clean = await watched(`clean-${restarts}`, { isThere: false, restarts })
+      await clean.sweep()
+      assert.ok(!existsSync(path.join(clean.dir, pack.name)), 'with nothing there before, all of it is gone')
+      await clean.destroy()
+    }
+
+    // An entry that does not say what was made: nothing is known to be the lobby's.
+    const unsaid = await watched('unsaid', { restarts: true })
+    const { madeFileIndexes, ...entry } = await unsaid.worker.torrentCache.get(pack.infoHash)
+    assert.ok(madeFileIndexes.length && !madeFileIndexes.includes(pack.paths.findIndex(file => file.endsWith(first))), 'the entry says what was made')
+    await unsaid.worker.torrentCache.set(pack.infoHash, entry)
+    await unsaid.sweep()
+    assert.ok(await unsaid.has(first) && await unsaid.has(second), 'what is not known to be its own stays')
+    await unsaid.destroy()
+
+    // A download of the viewer's that holds the same files, which the engine has not loaded yet when it starts.
+    const shared = await watched('shared')
+    await shared.stage(twin, { episodes: [2] })
+    await shared.destroy()
+    const again = makeWorker({ dir: shared.dir })
+    again.worker.noteNamed([twin.infoHash])
+    await again.send('untrack', { hash: pack.infoHash, lobby: true })
+    assert.ok(await shared.has(second), 'what another download holds stays')
+    await again.destroy()
+
+    // Asked for since, or there before the lobby picked it: it is the viewer's, also when the app's lists do not say so.
+    const queued = await watched('queued')
+    await queued.stage(pack, { episodes: [2] })
+    await queued.sweep()
+    assert.ok(await queued.has(second) && !queued.isGone(), 'a release the viewer queued since stays')
+    await queued.destroy()
+    const before = makeWorker({ dir: path.join(root, 'lobby-before') })
+    const own = await before.stage(pack, { episodes: [2] })
+    connect(own)
+    await until(() => before.worker.finished.has(pack.infoHash), 'the viewer\'s own download is finished')
+    await before.send('torrent', { id: pack.torrentFile, hash: pack.infoHash, wanted: { lobby: true } })
+    await before.send('unload')
+    await before.loaded(pack)
+    await before.send('untrack', { hash: pack.infoHash, lobby: true })
+    assert.ok(await onDisk(path.join(root, 'lobby-before'), pack, second), 'a download from before the lobby stays')
+    assert.ok(!before.messages.some(message => message.type === 'untrack'), 'and stays listed')
+    await before.destroy()
+
+    // Removed by the app itself, as the slower of two downloads of an episode is: its own files only. Asked for by name, all of them.
+    for (const onlyOwn of [true, false]) {
+      const made = await watched(`named-${onlyOwn}`)
+      await made.send('untrack', onlyOwn ? { hash: pack.infoHash, onlyOwn } : pack.infoHash)
+      assert.equal(await made.has(first), onlyOwn, onlyOwn ? 'the file that was there stays' : 'asked for by name, every file of it is deleted')
+      assert.ok(!existsSync(placeOf(made.dir, second)) && made.isGone())
+      await made.destroy()
+    }
+  },
+
+  // The list of a release can have a size that is a little off. The proof was made of that size and the file on disk is known by its own,
+  // so a downloaded episode that was proven was not played from the disk.
+  async 'proof-of-a-size-that-is-off' () {
+    const { release, makeBoxed } = await torboxRelease('Size Off')
+    const index = release.paths.findIndex(file => file.endsWith('- 01.mkv'))
+    const session = 'worker-size-off-session'
+    const boxed = await makeBoxed('size-off', { proofSession: session })
+    const { resolveCachedTorrent } = boxed.worker.torbox
+    boxed.worker.torbox.resolveCachedTorrent = async () => { const item = await resolveCachedTorrent(); return { ...item, files: item.files.map(file => ({ ...file, size: file.size - 700 })) } }
+    await boxed.send({ episodes: [1], targetMediaId: 4242, targetEpisode: 1, seasonalProofSessionId: session, seasonalProofRunId: 'stage-size-off-run', fileIndexHints: [{ index, path: release.paths[index].replaceAll('\\', '/'), source: 'index' }] })
+    await until(async () => await boxed.isThere(1) && !boxed.worker._torboxStages.size, 'the episode is downloaded')
+    const proven = boxed.messages.find(message => message.type === 'seasonalFileMappings')?.data.mappings[0]
+    assert.ok(proven?.fileHash, 'it is proven')
+    boxed.worker.torbox.isConfigured = () => false
+    const plays = async (fileHash) => {
+      boxed.messages.length = 0
+      // Not waited for: a play that goes to look for people who have it never comes back here.
+      boxed.worker.handleMessage({ data: { type: 'torrent', data: { id: `magnet:?xt=urn:btih:${release.infoHash}`, hash: release.infoHash, wanted: { fileHash } } } }).catch(rejectFailure)
+      await until(() => boxed.messages.some(message => message.type === 'files') || boxed.worker.torrents.length, 'it plays')
+      const file = boxed.messages.find(message => message.type === 'files')?.data.find(one => one.fileHash === fileHash)
+      assert.equal(file?.localPath, path.join(boxed.dir, release.paths[index]), 'it plays from the disk, and the app finds it by the identity it asked with')
+    }
+    await plays(proven.fileHash)
+    // A proof from before, made of the listed size.
+    const older = createHash('sha1').update(`${release.infoHash}:Size Off - 01.mkv:${release.content['Size Off - 01.mkv'].length - 700}`).digest('hex')
+    await boxed.worker.torboxKept.inTurn(list => { list.releases[release.infoHash].proven[0].fileHash = older }, true)
+    await plays(older)
+    assert.equal(boxed.worker.torrents.length, 0, 'nobody was asked for it')
+    await boxed.destroy()
+  },
+
+  // The file from the disk that is open is opened again after a reload of the window: the second one of a run was not.
+  async 'second-local-file-is-the-one-to-reopen' () {
+    const dir = path.join(root, 'two-local')
+    await mkdir(dir, { recursive: true })
+    const files = []
+    for (const name of ['One.mkv', 'Two.mkv']) { await writeFile(path.join(dir, name), name); files.push({ path: path.join(dir, name), name, size: name.length }) }
+    const { worker, send, destroy } = makeWorker({ dir })
+    // As electron/src/background/background.js keeps it.
+    let active = null
+    globalThis.clearActiveLocalFile = () => { active = null }
+    try {
+      for (const file of files) {
+        active = file
+        await worker.openLocalFile(file)
+      }
+      assert.equal(active, files[1], 'the second one is remembered')
+      await send('unload')
+      assert.equal(active, null, 'a closed one is not')
+    } finally {
+      delete globalThis.clearActiveLocalFile
+    }
+    await destroy()
+  },
+
+  // A play by a link to a torrent file took its place only once the file had come: a slow link then took the player from what the
+  // viewer had opened since, or started again after the player was closed.
+  async 'late-link-does-not-take-the-player' () {
+    const linked = await seedSingle('Late Link - 01')
+    const other = await seedSingle('Opened Since - 01')
+    const site = createServer((req, res) => res.end(Buffer.from(linked.torrentFile)))
+    await new Promise(resolve => site.listen(0, '127.0.0.1', resolve))
+    clients.set(site, () => new Promise(resolve => { site.closeAllConnections(); site.close(resolve) }))
+    // The link names a public site, which answers from this computer and only when the test says so.
+    const { default: dns } = await import('node:dns/promises')
+    const { default: http } = await import('node:http')
+    const { lookup } = dns
+    const { request } = http
+    let answer
+    dns.lookup = (host, ...rest) => host === 'slow.example.com' ? new Promise(resolve => { answer = () => resolve([{ address: '93.184.216.34', family: 4 }]) }) : lookup(host, ...rest)
+    http.request = (options, ...rest) => options?.hostname === 'slow.example.com' ? request({ path: options.path, hostname: '127.0.0.1', port: site.address().port }, ...rest) : request(options, ...rest)
+    try {
+      const { worker, messages, send, loaded, destroy } = makeWorker({ dir: path.join(root, 'late-link') })
+      const open = () => {
+        answer = null
+        return send('torrent', { id: 'http://slow.example.com/late.torrent', hash: false, wanted: { episodes: [1] } })
+      }
+      const current = () => worker.torrents.find(torrent => torrent.current)?.infoHash
+      let opening = open()
+      await until(() => answer, 'the link is asked for')
+      await send('torrent', { id: other.torrentFile, hash: other.infoHash, wanted: { episodes: [1] } })
+      await loaded(other)
+      answer()
+      await opening
+      assert.equal(current(), other.infoHash, 'what was opened since stays in the player')
+      opening = open()
+      await until(() => answer, 'the link is asked for again')
+      await send('unload')
+      answer()
+      await opening
+      assert.equal(current(), undefined, 'a closed player stays closed')
+      assert.ok(!messages.some(message => ['loaded', 'files'].includes(message.type) && JSON.stringify(message.data).includes(linked.infoHash)), 'the app is told of nothing else')
+      // With nothing opened since, it plays.
+      opening = open()
+      await until(() => answer, 'the link is asked for a third time')
+      answer()
+      await opening
+      assert.equal(current(), linked.infoHash, 'a link that is still wanted plays')
+      await destroy()
+      // The release of the last session gives way to a play as well, and stays in the lists.
+      const again = makeWorker({ dir: path.join(root, 'late-link') })
+      await again.send('torrent', { id: other.torrentFile, hash: other.infoHash, wanted: { episodes: [1] } })
+      await again.send('load', { infoHash: linked.infoHash, id: `magnet:?xt=urn:btih:${linked.infoHash}` })
+      await again.loaded(linked)
+      assert.deepEqual(again.worker.torrents.filter(torrent => torrent.current).map(torrent => torrent.infoHash), [other.infoHash], 'the play stays in the player')
+      await again.destroy()
+    } finally {
+      dns.lookup = lookup
+      http.request = request
+    }
+  },
+
+  // The last episode dropped from a finished download that is shared took it off the list, and the next report brought its row back.
+  async 'last-episode-dropped-stays-gone' () {
+    const dir = path.join(root, 'last-dropped')
+    const { stage, send, messages, worker, destroy } = makeWorker({ dir })
+    for (const [name, drop] of [['Dropped Row', index => ['drop_episode', { index }]], ['Dropped Path', (index, file) => ['drop_paths', { paths: [file] }]]]) {
+      const pack = await seedPack(name)
+      const torrent = await stage(pack, { episodes: [1] })
+      connect(torrent)
+      await until(() => torrent.seeding && worker.finished.has(pack.infoHash), 'it is in the finished list')
+      const index = torrent.files.findIndex(file => file.path.endsWith('- 01.mkv'))
+      const file = path.join(dir, torrent.files[index].path)
+      const [type, data] = drop(index, file)
+      await send(type, { hash: pack.infoHash, ...data })
+      assert.ok(messages.some(message => message.type === 'untrack' && message.data === pack.infoHash), 'it leaves the list')
+      worker.reportActivity()
+      await pause(100)
+      assert.ok(!finishedRows(messages).some(row => row.infoHash === pack.infoHash), 'and does not come back')
+      assert.ok(existsSync(file), 'its file stays')
+    }
+    await destroy()
+  },
+
+  // Another download folder and back: the older entry that was left in the first folder was kept over the newer one.
+  async 'folder-changed-and-back-keeps-the-newer-entry' () {
+    const [one, two] = ['back-one', 'back-two'].map(name => path.join(root, name))
+    const [made] = await fabricateFinished(one, 1, 'Back')
+    const entries = { one: new Cache(one), two: new Cache(two) }
+    const write = async (cache, updatedAt, dropped) => {
+      const { info } = bencode.decode(await readFile(path.join(one, 'shiro-cache', made.infoHash)))
+      await cache.set(made.infoHash, { info, downloadPath: one, seasonalDroppedFileIndexes: dropped, updatedAt })
+    }
+    const read = async cache => { const entry = await cache.get(made.infoHash); return [entry.updatedAt, entry.seasonalDroppedFileIndexes] }
+    const { worker, send, destroy } = makeWorker({ dir: one })
+    const moveTo = dir => send('settings', { ...worker.settings, torrentPathNew: dir })
+    await write(entries.one, 1_000, [])
+    await moveTo(two)
+    assert.deepEqual(await read(entries.two), [1_000, []], 'the entry comes along')
+    await write(entries.two, 2_000, [3])
+    await moveTo(one)
+    assert.deepEqual(await read(entries.one), [2_000, [3]], 'what changed meanwhile comes back with it')
+    await write(entries.one, 1_500, [])
+    await moveTo(two)
+    assert.deepEqual(await read(entries.two), [2_000, [3]], 'an older entry never replaces a newer one')
     await destroy()
   },
 
@@ -1649,6 +2372,7 @@ const scenarios = {
       const rows = again.messages.filter(message => message.type === 'completedStats').at(-1)?.data || [completed(again)]
       assert.deepEqual(rows.map(row => [row.infoHash, row.name, row.size, row.progress, row.incomplete]), [[release.infoHash, 'Kept', sizes[0] + sizes[1], 1, false]], list)
       assert.deepEqual(untracked(again), [], list)
+      assert.deepEqual(rows[0].episodes.map(row => existsSync(row.localPath)), [true, true], 'each row says where its episode is')
       await again.destroy()
     }
 
@@ -1807,6 +2531,105 @@ const scenarios = {
     await beside.destroy()
   },
 
+  // A download from TorBox or the Download Server left the app's lists when it was played, for good: the engine has its own record of it, so
+  // one that no list names comes back at the next start. One that a list names, or that is on its way, is listed by that.
+  async 'kept-download-comes-back' () {
+    const { release, makeBoxed, pace } = await torboxRelease('Lost')
+    const completed = made => made.messages.filter(message => message.type === 'completed').map(message => message.data)
+    const startWith = (made, staging, seeding, finished) => Promise.all([['stage_all', staging], ['seed_all', seeding], ['complete_all', finished]].map(([type, data]) => made.worker.handleMessage({ data: { type, data } })))
+    const one = await makeBoxed('lost')
+    await one.send({ episodes: [1] })
+    await until(() => completed(one).length && !one.worker._torboxStages.size, 'it is finished')
+    await one.destroy()
+
+    const next = await makeBoxed('lost')
+    await startWith(next, [], [], [])
+    assert.deepEqual(completed(next).map(row => [row.infoHash, row.incomplete, row.torbox]), [[release.infoHash, false, true]])
+    // It can be deleted from there.
+    await next.worker.handleMessage({ data: { type: 'untrack', data: release.infoHash } })
+    assert.equal(await next.isThere(1), false)
+    await next.destroy()
+    const after = await makeBoxed('lost')
+    await startWith(after, [], [], [])
+    assert.deepEqual(completed(after), [], 'removed by the viewer, it does not come back')
+    await after.destroy()
+
+    pace.ms = SLOW_MS
+    const half = await makeBoxed('lost-half')
+    await half.send({ episodes: [1] })
+    await until(() => half.listed()?.downloaded > 0, 'it loads')
+    await half.destroy()
+    const goesOn = await makeBoxed('lost-half')
+    await startWith(goesOn, [release.infoHash], [], [])
+    assert.deepEqual(completed(goesOn), [], 'one that goes on is not a finished one as well')
+    await goesOn.destroy()
+  },
+
+  // A pack's episodes share the piece where one ends and the next begins. With one of them downloading by torrent the next one came from
+  // TorBox into the same folder: the torrent was stopped for it, or a whole download thrown away.
+  async 'torbox-beside-a-torrent' () {
+    const { release, asked, makeBoxed } = await torboxRelease('Side')
+    const settled = made => until(() => !made.worker._torboxStages.size, 'nothing is on the way from TorBox')
+    const errors = made => made.messages.filter(message => message.type === 'error').map(message => message.data)
+    const startByTorrent = async (label) => {
+      const made = await makeBoxed(label)
+      made.worker.torbox.isConfigured = () => false
+      await made.send({ episodes: [1] })
+      made.worker.torbox.isConfigured = () => true // turned on while it downloads
+      return { made, torrent: await made.loaded(release) }
+    }
+    const { made, torrent } = await startByTorrent('side')
+    await made.send({ episodes: [2] })
+    await settled(made)
+    connect(torrent)
+    await until(() => torrent.destroyed || (torrent.files[0].done && torrent.files[1].done), 'both come')
+    assert.deepEqual([torrent.destroyed, asked, await made.isThere(1), await made.isThere(2), errors(made)], [false, [], true, true, []])
+    await made.destroy()
+
+    // The third shares nothing with the first: it comes from TorBox, and is no stranger's file when the torrent gets to the second.
+    const { made: apart, torrent: first } = await startByTorrent('side-apart')
+    await apart.send({ episodes: [3] })
+    await until(async () => await apart.isThere(3) && !apart.worker._torboxStages.size, 'the third is there')
+    assert.deepEqual([...new Set(asked)], [2])
+    await apart.send({ episodes: [2] })
+    connect(first)
+    await until(() => first.destroyed || (first.files[0].done && first.files[1].done), 'and the others by torrent')
+    assert.deepEqual([first.destroyed, await apart.isThere(1), await apart.isThere(2), await apart.isThere(3), errors(apart)], [false, true, true, true, []])
+    await apart.destroy()
+  },
+
+  // The player is given the subtitles that come with the episode: "Show 10.ass" went to episode 1 as well, and "Subs/Show - 1.srt" was
+  // downloaded and never shown. A dub beside the episode is not one more video to play.
+  async 'player-gets-the-episodes-own-subtitles' () {
+    const names = ['Show 1.mkv', 'Show 10.mkv', 'Show 1.ass', 'Show 10.ass', 'Show 1.pol.m4a', 'Subs/Another name - 1.srt', 'Subs/Another name - 10.srt', 'Subs/Show 1/2_English.srt']
+    const { release, makeBoxed } = await torboxRelease('Subbed', names)
+    const own = ['2_English.srt', 'Another name - 1.srt', 'Show 1.ass']
+    const given = made => made.messages.filter(message => message.type === 'subtitleFile').map(message => message.data.name).sort()
+    const played = made => made.messages.filter(message => message.type === 'files' && message.data?.length).at(-1).data
+    const open = async (made) => {
+      const files = played(made)
+      assert.deepEqual(files.filter(file => /\.(mkv|m4a)$/.test(file.name)).map(file => file.name).sort(), ['Show 1.mkv', 'Show 10.mkv'])
+      await made.worker.handleMessage({ data: { type: 'current', data: { current: files.find(file => file.name === 'Show 1.mkv') } } })
+      await until(() => given(made).length >= own.length, 'the subtitles are given')
+      await pause(300)
+      assert.deepEqual(given(made), own)
+      await made.destroy()
+    }
+
+    const torrent = makeWorker({ dir: path.join(root, 'subbed-torrent') })
+    await torrent.worker.handleMessage({ data: { type: 'torrent', data: { id: release.torrentFile, hash: release.infoHash, wanted: { episodes: [1] } } } })
+    connect(await torrent.loaded(release))
+    await until(() => torrent.messages.some(message => message.type === 'files' && message.data?.length), 'its files are listed')
+    await open(torrent)
+
+    const boxed = await makeBoxed('subbed-torbox')
+    boxed.worker.torbox.fetchPublicBytes = async () => new Uint8Array([49])
+    boxed.worker.torbox.resolveCachedTorrent = async () => ({ kind: 'torrent', itemId: 1, infoHash: release.infoHash, name: release.name, size: 1, files: release.paths.map((file, id) => ({ id, name: path.basename(file), path: file.replaceAll('\\', '/'), size: 1000, md5: '' })) })
+    await boxed.worker.handleMessage({ data: { type: 'torrent', data: { id: release.torrentFile, hash: release.infoHash, wanted: { episodes: [1] } } } })
+    assert.ok(played(boxed)[0].torboxStream)
+    await open(boxed)
+  },
+
   // An episode that came from TorBox was fetched from there again when it was played, and without TorBox or a connection not played at all.
   async 'torbox-plays-from-disk' () {
     const { release, asked, makeBoxed } = await torboxRelease('Played')
@@ -1840,6 +2663,14 @@ const scenarios = {
 
     // Another episode of it comes from TorBox, and the one that is there is still from the disk.
     const online = await makeBoxed('played')
+    // It is streamed from public addresses only: TorBox's own name stands for the server on this machine.
+    const { requestDownloadUrl } = online.worker.torbox
+    let local = ''
+    Object.assign(online.worker.torbox, {
+      requestDownloadUrl: async (...args) => { const url = new URL(await requestDownloadUrl(...args)); local = url.origin; return `https://cdn.example${url.pathname}` },
+      fetchImpl: (url, init) => fetch(String(url).replace('https://cdn.example', local), init),
+      _usesDefaultFetch: false
+    })
     await play(online, [1])
     const files = filesOf(online)
     assert.equal(files.length, 3)
@@ -2113,6 +2944,877 @@ const scenarios = {
     await until(() => torrent.files[1].done, 'once somebody has it, it is downloaded')
     assert.ok(untouched(torrent.files[2]), 'the episode it was asked for, not the whole release')
     await again.destroy()
+  },
+
+  // A magnet closed before its file list came has a saved folder, but nothing was decided about that folder yet: after a restart it was
+  // written into whatever files of its names were already there.
+  async 'magnet-after-restart-spares-other-files' () {
+    for (const way of ['stage_all', 'resume']) {
+      const release = await seedPack(`Spared ${way}`)
+      const dir = path.join(root, `spared-${way}`)
+      const file = path.join(dir, release.name, `${release.name} - 02.mkv`)
+      const own = Buffer.alloc(release.content[path.basename(file)].length, 0x7e)
+      await mkdir(path.dirname(file), { recursive: true })
+      await writeFile(file, own)
+      const first = makeWorker({ dir })
+      first.send('stage', { id: `magnet:?xt=urn:btih:${release.infoHash}`, hash: release.infoHash, episodes: [2] })
+      await until(async () => await new Cache(dir).getPending(release.infoHash), 'it is written down')
+      await first.destroy()
+
+      const again = makeWorker({ dir })
+      again.send(way, way === 'resume' ? release.infoHash : [release.infoHash])
+      await until(() => again.worker.torrents.length === 1, 'it is asked for again')
+      connect(again.worker.torrents[0])
+      const torrent = await again.loaded(release)
+      await until(() => torrent.files[1].done, 'its episode is downloaded')
+      assert.ok((await readFile(file)).equals(own), `${way}: the file that was there is as it was`)
+      assert.ok(await onDisk(torrent.path, release, path.basename(file)), `${way}: the episode is in a folder of its own`)
+      await again.destroy()
+    }
+
+    // What is there of this very release (the app was ended before its entry was written) is found again, not fetched a second time.
+    const release = await seedPack('Found Again')
+    const dir = path.join(root, 'found-again')
+    for (const [name, content] of Object.entries(release.content)) {
+      await mkdir(path.join(dir, release.name), { recursive: true })
+      // Of the second some whole pieces had not come. (Its last one it shares with the third.)
+      const from = PIECE * 40 - (EPISODE_SIZES[0] % PIECE)
+      await writeFile(path.join(dir, release.name, name), name.includes('02') ? Buffer.from(content).fill(0, from, from + PIECE * 20) : content)
+    }
+    await new Cache(dir).set(release.infoHash, { pendingMagnet: `magnet:?xt=urn:btih:${release.infoHash}`, infoHash: release.infoHash, downloadPath: dir, streamOnly: 0, cachedAt: 1, updatedAt: 1 })
+    const found = makeWorker({ dir })
+    found.send('stage_all', [release.infoHash])
+    await until(() => found.worker.torrents.length === 1, 'it is asked for again')
+    connect(found.worker.torrents[0])
+    const torrent = await found.loaded(release)
+    await until(() => torrent.done, 'the rest of it comes')
+    assert.equal(torrent.path, dir, 'it goes on where it was')
+    assert.ok(await onDisk(dir, release, `${release.name} - 02.mkv`))
+    assert.ok(torrent.received < EPISODE_SIZES[1], `only what was missing was fetched (${torrent.received} bytes)`)
+    await found.destroy()
+  },
+
+  // A queued magnet nobody has sent the file list of, played and left again: it was unloaded, could not be loaded again, and was in no list.
+  async 'magnet-left-by-the-player-stays' () {
+    const release = await seedPack('Left Alone')
+    const dir = path.join(root, 'left-alone')
+    const video = path.join(root, 'left-alone-own.mkv')
+    await writeFile(video, Buffer.alloc(1_000, 1))
+    const made = makeWorker({ dir })
+    const { worker, messages, send } = made
+    const other = { id: 1, name: 'Other.mkv', path: 'Other.mkv', size: 1_000, ready: true }
+    const magnet = `magnet:?xt=urn:btih:${release.infoHash}`
+    const askOther = () => send('torrent', { id: `magnet:?xt=urn:btih:${'a'.repeat(40)}`, hash: 'a'.repeat(40) })
+    const server = { enabled: true, url: 'http://127.0.0.1:9', token: 'AbCd1234', fallbackP2p: true }
+    const settings = { ...worker.settings }
+    send('stage', { id: magnet, hash: release.infoHash, episodes: [2] })
+    await until(async () => await new Cache(dir).getPending(release.infoHash), 'it is queued')
+
+    const ways = {
+      'the player is closed': () => send('unload', null),
+      'a file is opened': () => worker.openLocalFile({ path: video, size: 1_000 }),
+      'a shared file is opened': () => worker.openDirectStream({ shareId: 'share', name: 'Shared.mkv', size: 1_000 }),
+      'TorBox plays': async () => {
+        const { torbox } = worker
+        worker.torbox = { isConfigured: () => true, resolveCachedTorrent: async () => ({ kind: 'torrent', itemId: 1, infoHash: 'a'.repeat(40), name: 'Other', size: 1_000, files: [other] }) }
+        await askOther()
+        worker.torbox = torbox
+      },
+      'the Download Server plays': async () => {
+        const { relayServer } = worker
+        const job = { shareToken: 'sharesharesh', state: 'ready', name: 'Other', files: [other] }
+        const relay = { inspectSource: async () => null, addJob: async () => ({ ok: true, job }), waitForJobReady: async () => job, fileDownloadUrl: () => '', fetch: async () => null }
+        worker.relayServer = { isConfigured: () => true, clone: () => relay }
+        worker.settings = { ...settings, relayServer: server }
+        await askOther()
+        worker.relayServer = relayServer
+        worker.settings = settings
+      },
+      // Only the server may fetch from here on: it waits, and is still listed.
+      'the player is closed in server-only mode': async () => {
+        await send('settings', { ...settings, relayServer: { ...server, fallbackP2p: false } })
+        await send('unload', null)
+      }
+    }
+    for (const [way, leave] of Object.entries(ways)) {
+      await send('torrent', { id: magnet, hash: release.infoHash, wanted: { episodes: [2] } })
+      assert.ok(worker.torrents.find(torrent => torrent.infoHash === release.infoHash)?.current, `it is in the player before ${way}`)
+      messages.length = 0
+      await leave()
+      worker.reportActivity()
+      await until(() => messages.some(message => message.type === 'activity'), 'the lists are sent')
+      assert.ok(listed(messages, 'staging', release), `listed after ${way}`)
+      assert.ok(messages.some(message => message.type === 'staging' && message.data === release.infoHash), `the app is told after ${way}`)
+      assert.equal(messages.filter(message => message.type === 'activity').at(-1).data.current.infoHash, undefined, `out of the player after ${way}`)
+    }
+    await send('settings', settings)
+    const [torrent] = worker.torrents
+    connect(torrent)
+    await until(() => torrent.files?.[1]?.done, 'once somebody has it, it is downloaded')
+    assert.ok(untouched(torrent.files[2]), 'the episode it was queued for, not the whole release')
+    await made.destroy()
+  },
+
+  // A release was asked for by torrent, nobody had it, and the Download Server then brought it: the torrent's empty entry was listed in its
+  // place at the next start, and its episode left the Library.
+  async 'server-download-outlives-the-torrent' () {
+    const relayOnly = { enabled: true, url: 'https://downloads.example.com', token: 'PassTok9988', fallbackP2p: false }
+    for (const way of ['file', 'magnet']) {
+      const release = await seedPack(`Brought ${way}`)
+      const dir = path.join(root, `brought-${way}`)
+      const id = way === 'file' ? release.torrentFile : `magnet:?xt=urn:btih:${release.infoHash}`
+      const name = `${release.name} - 02.mkv`
+      const place = path.join(dir, release.name, name)
+      const key = file => file.replaceAll('\\', '/').toLowerCase()
+      const serverOnly = async made => {
+        await made.send('updateSettings', { ...made.worker.settings, relayServer: relayOnly })
+        const file = { idx: 1, name, path: `${release.name}/${name}`, size: release.content[name].length, ready: true }
+        const job = { shareToken: 'sharesharesh', state: 'ready', name: release.name, files: [file] }
+        made.worker.relayServer.clone = () => ({
+          inspectSource: async () => null,
+          addJob: async () => ({ ok: true, job }),
+          waitForJobReady: async () => job,
+          fileDownloadUrl: () => '',
+          downloadFileToDisk: async ({ destPath, onTaken, onLeft }) => {
+            await onTaken()
+            await mkdir(path.dirname(destPath), { recursive: true })
+            await writeFile(destPath, release.content[name])
+            await onLeft()
+            return { destPath, bytes: release.content[name].length }
+          }
+        })
+      }
+      /** Every row the app is shown of it: those of the last report, and those of the finished list. */
+      const rows = async (made) => {
+        made.worker.reportActivity()
+        await pause(200)
+        const { staging, seeding } = made.messages.filter(message => message.type === 'activity').at(-1).data
+        return [...staging, ...seeding, ...(made.worker.completed || [])].filter(row => row.infoHash === release.infoHash)
+      }
+      const isWhole = async (made, when) => {
+        const shown = await rows(made)
+        assert.deepEqual(shown.map(row => [row.progress, row.incomplete, row.torbox]), [[1, false, true]], `${way}, ${when}: one row, finished`)
+        assert.ok(!(shown[0].incompletePaths || []).some(one => key(one) === key(place)), `${way}, ${when}: its episode is no unfinished file`)
+      }
+
+      const first = makeWorker({ dir })
+      first.send('stage', { id, hash: release.infoHash, episodes: [2] })
+      await until(async () => way === 'file' ? (await new Cache(dir).get(release.infoHash))?.info : await new Cache(dir).getPending(release.infoHash), 'the torrent is written down')
+      await until(() => way === 'magnet' || first.worker.torrents[0]?._downloadReady, 'it is loaded')
+      await serverOnly(first)
+      await first.send('stage', { id, hash: release.infoHash, episodes: [2] })
+      await until(() => listedFinished(first.messages, release) && !first.worker._torboxStages.size, 'the server brought it')
+      await isWhole(first, 'at once')
+      await first.destroy()
+
+      for (const list of ['complete_all', 'stage_all', 'load']) {
+        const next = makeWorker({ dir })
+        await serverOnly(next)
+        next.messages.length = 0
+        await next.send(list, list === 'load' ? { infoHash: release.infoHash, id: `magnet:?xt=urn:btih:${release.infoHash}` } : [release.infoHash])
+        await until(() => next.worker.completed?.length, `${list} is answered`)
+        await isWhole(next, list)
+        await next.destroy()
+      }
+
+      // Its file deleted outside the app: what is known of it does not stand in the way of the torrent.
+      await rm(place)
+      const direct = makeWorker({ dir })
+      await direct.send('stage_all', [release.infoHash])
+      await until(() => direct.worker.torrents.length === 1, 'the torrent goes on')
+      connect(direct.worker.torrents[0])
+      const torrent = await direct.loaded(release)
+      await until(() => torrent.files[1].done && torrent.seeding, 'and brings it')
+      assert.equal((await rows(direct)).length, 1, `${way}: one row`)
+      await direct.destroy()
+    }
+  },
+
+  // What the server brought of a pack beside a torrent that is for another episode: the torrent stays, as the one row. An episode of the
+  // server's that is deleted, and of which the torrent then writes only the end, is an unfinished file.
+  async 'server-download-beside-a-torrent' () {
+    const { release, makeBoxed } = await torboxRelease('Beside')
+    const made = await makeBoxed('beside')
+    made.worker.torbox.isConfigured = () => false
+    await made.send({ episodes: [1] })
+    const torrent = await made.loaded(release)
+    made.worker.torbox.isConfigured = () => true
+    await made.send({ episodes: [3] })
+    await until(async () => await made.isThere(3) && !made.worker._torboxStages.size, 'the third is there')
+    const shown = async () => {
+      made.worker.reportActivity()
+      await pause(200)
+      const { staging, seeding } = made.messages.filter(message => message.type === 'activity').at(-1).data
+      return [...staging, ...seeding, ...(made.worker.completed || [])].filter(row => row.infoHash === release.infoHash)
+    }
+    const unfinished = n => made.worker.incompleteFilePaths(torrent).some(file => file.toLowerCase() === path.join(made.dir, release.paths[n - 1]).toLowerCase())
+    assert.deepEqual((await shown()).map(row => row.torbox), [undefined], 'the torrent is the row')
+    assert.deepEqual([unfinished(1), unfinished(2), unfinished(3)], [true, true, false])
+    await rm(path.join(made.dir, release.paths[2]))
+    made.worker.torbox.isConfigured = () => false
+    await made.worker.handleMessage({ data: { type: 'stage', data: { id: release.torrentFile, hash: release.infoHash, episodes: [2] } } })
+    connect(torrent)
+    await until(() => torrent.files[0].done && torrent.files[1].done, 'the first two come by torrent')
+    assert.ok(existsSync(path.join(made.dir, release.paths[2])), 'with the piece the third shares')
+    await made.worker.torboxKept.settled()
+    assert.deepEqual([unfinished(1), unfinished(2), unfinished(3)], [false, false, true])
+    await made.destroy()
+  },
+
+  // With only the Download Server allowed, a download that was in the player when the app closed is not loaded at the next start. It was in
+  // no list then, while its files were still there.
+  async 'server-only-start-lists-what-was-played' () {
+    const dir = path.join(root, 'server-only-start')
+    const pack = await seedPack('Pack Played Last')
+    const first = makeWorker({ dir })
+    const torrent = await first.play(pack, { episodes: [2] }, 1)
+    connect(torrent)
+    await until(() => torrent.files[1].done, 'the played episode is there')
+    await first.destroy()
+    const next = makeWorker({ dir })
+    await next.send('updateSettings', { ...next.worker.settings, relayServer: { enabled: true, url: 'https://downloads.example.com', token: 'PassTok9988', fallbackP2p: false } })
+    await next.send('load', { id: `magnet:?xt=urn:btih:${pack.infoHash}`, infoHash: pack.infoHash })
+    await until(() => listedFinished(next.messages, pack), 'it is listed', 20_000)
+    assert.equal(next.worker.torrents.length, 0, 'and not loaded')
+    assert.equal(next.messages.some(message => message.type === 'untrack'), false)
+    await next.destroy()
+  },
+
+  // "Files already downloaded are kept": a finished episode that is stopped left the Library, as an unfinished file.
+  async 'stopped-episode-stays-whole' () {
+    const dir = path.join(root, 'stopped-whole')
+    const pack = await seedPack('Pack Whole')
+    const first = makeWorker({ dir })
+    const torrent = await first.stage(pack, { episodes: [1, 3] })
+    connect(torrent)
+    await until(() => torrent.files[0].done && torrent.files[2].done, 'two episodes are there')
+    await first.send('drop_episode', { hash: pack.infoHash, index: 0 })
+    const names = paths => paths.map(file => path.basename(file))
+    assert.ok(existsSync(path.join(dir, pack.paths[1])), 'the second has the pieces it shares')
+    assert.deepEqual(names(first.worker.incompleteFilePaths(torrent)), ['Pack Whole - 02.mkv'])
+    await first.destroy()
+    const next = makeWorker({ dir })
+    await next.send('complete_all', [pack.infoHash])
+    assert.deepEqual(names(next.messages.filter(message => message.type === 'completedStats').at(-1).data[0].incompletePaths), ['Pack Whole - 02.mkv'])
+    await next.destroy()
+  },
+
+  // The app moves a finished row to the downloading list when it is resumed. With its drive unplugged nothing came of that, and the row was
+  // in no list until the next start.
+  async 'resume-without-the-drive-keeps-the-row' () {
+    const dir = path.join(root, 'resume-away')
+    const [release] = await fabricateFinished(dir, 1, 'Resume Away')
+    const { messages, send, destroy } = makeWorker({ dir })
+    await send('complete_all', [release.infoHash])
+    await until(() => messages.some(message => message.type === 'completedStats' && message.data.length === 1), 'it is listed')
+    await rename(dir, `${dir}-unplugged`)
+    await writeFile(dir, 'not a folder')
+    await send('resume', release.infoHash)
+    await until(() => messages.some(message => message.type === 'error'), 'the viewer is told')
+    assert.deepEqual(messages.filter(message => message.type === 'error').map(message => message.data), ["This download can't be resumed now: its folder can't be reached."])
+    assert.ok(listedFinished(messages, release), 'it is in the finished list again')
+    assert.equal(messages.some(message => message.type === 'untrack'), false)
+    await rm(dir)
+    await rename(`${dir}-unplugged`, dir)
+    await destroy()
+  },
+
+  // The files that were there are checked before a download writes its first bytes. Closed before that, it was taken for a saved one at the next
+  // start, and wrote over them.
+  async 'closed-before-the-check-spares-files' () {
+    const names = ['Spared - 01.mkv', 'Spared - 01.ass', 'Spared - 02.mkv']
+    const release = await seedPack('Spared', names, [1_000_003, 9_001, 1_300_007])
+    const dir = path.join(root, 'spared')
+    const own = Buffer.from('my own subtitles')
+    const file = path.join(dir, 'Spared', names[1])
+    await mkdir(path.dirname(file), { recursive: true })
+    await writeFile(file, own)
+    const first = makeWorker({ dir })
+    await first.stage(release, { episodes: [1] })
+    await until(async () => (await new Cache(dir).get(release.infoHash))?.downloadPath, 'it is written down')
+    await first.destroy()
+    const again = makeWorker({ dir })
+    await again.send('stage_all', [release.infoHash])
+    const torrent = await again.loaded(release)
+    connect(torrent)
+    await until(() => torrent.files[0].done && torrent.files[1].done, 'its episode comes')
+    assert.ok((await readFile(file)).equals(own), 'the file that was there is as it was')
+    assert.notEqual(torrent.path, dir, 'the download is in a folder of its own')
+    assert.ok(await onDisk(torrent.path, release, names[1]))
+    await until(async () => !(await new Cache(dir).get(release.infoHash))?.filesUnchecked, 'the check is done for good')
+    await again.destroy()
+
+    // What it wrote itself is found again, also by an entry of an older version, which does not say which files it made.
+    const pack = await seedPack('Spared Own')
+    const place = path.join(root, 'spared-own')
+    const begun = makeWorker({ dir: place })
+    const half = await begun.stage(pack, { episodes: [1] })
+    connect(half)
+    await until(() => half.files[0].done, 'the first episode is there')
+    await begun.destroy()
+    const saved = new Cache(place)
+    const entry = bencode.decode(await readFile(path.join(place, 'shiro-cache', pack.infoHash)))
+    assert.ok(entry.madeFileIndexes?.length && !entry.filesUnchecked)
+    delete entry.madeFileIndexes
+    await saved.set(pack.infoHash, entry)
+    // And a file the viewer puts there while the app is closed is not written over when its episode is asked for later.
+    const third = path.join(place, pack.paths[2])
+    await writeFile(third, own)
+    const later = makeWorker({ dir: place })
+    later.worker.removeListener('error', later.worker.listeners('error').at(-1)) // the download is meant to stop
+    const more = await later.stage(pack, { episodes: [2] })
+    connect(more)
+    await until(() => more.destroyed || more.files[1].done, 'the second episode is asked for')
+    assert.equal(more.path, place, 'it goes on where it is')
+    const last = await later.stage(pack, { episodes: [3] })
+    if (!last.destroyed) connect(last)
+    await until(() => last.destroyed || last.files[2].done, 'the third is asked for')
+    await until(() => later.messages.some(message => message.type === 'error' && /is already there and is not part of it/.test(message.data)), 'the viewer is told', 20_000)
+    assert.ok((await readFile(third)).equals(own), 'the file of the viewer is as it was')
+    assert.ok(await onDisk(place, pack, 'Spared Own - 01.mkv'))
+    await later.destroy()
+  },
+
+  // An older version did not write down which files a download made. Removed by the app itself, or from a phone, such a download left its
+  // unfinished file behind with nothing that said so, and the Library took it for an episode.
+  async 'unfinished-of-an-older-version-stays-listed' () {
+    for (const way of ['loaded', 'stopped', 'played']) {
+      const dir = path.join(root, `older-${way}`)
+      const pack = await seedPack(`Older ${way}`)
+      const name = `Older ${way} - 01.mkv`
+      const place = path.join(dir, pack.name, name)
+      const begun = makeWorker({ dir, persist: way !== 'played' })
+      const half = way === 'played' ? await begun.play(pack, {}, 0) : await begun.stage(pack, { episodes: [1] })
+      begun.worker.throttleDownload(150_000)
+      connect(half)
+      await until(() => half.files[0].downloaded > 0 && existsSync(place), 'some of it is there')
+      await begun.destroy()
+      const older = bencode.decode(await readFile(path.join(dir, 'shiro-cache', pack.infoHash)))
+      const index = pack.paths.findIndex(file => file.endsWith(name))
+      assert.ok(older.madeFileIndexes?.includes(index))
+      const now = { ...older }
+      delete older.madeFileIndexes
+      const before = await readFile(place)
+      assert.ok(!before.equals(pack.content[name]), 'it is not whole')
+      const remove = async (entry) => {
+        await new Cache(dir).set(pack.infoHash, entry)
+        const made = makeWorker({ dir, persist: way !== 'played' })
+        if (way === 'played') {
+          await made.play(pack, {}, 0)
+          await made.send('unload')
+        } else {
+          await made.send(way === 'loaded' ? 'stage_all' : 'complete_all', [pack.infoHash])
+          if (way === 'loaded') await made.loaded(pack)
+          await made.send('untrack', { hash: pack.infoHash, onlyOwn: true })
+        }
+        return made
+      }
+      const made = await remove(older)
+      assert.ok((await readFile(place)).equals(before), `${way}: what is not known to be its own stays as it is`)
+      assert.ok(!made.messages.some(message => message.type === 'untrack'), 'and the download stays listed')
+      const row = finishedRow(made.messages, pack)
+      assert.ok(row.incompletePaths.some(file => path.resolve(file) === path.resolve(place)), 'as one with an unfinished file')
+      assert.ok(made.messages.some(message => message.type === 'info' && /stays in Downloads/.test(message.data)), 'the viewer is told')
+      await made.destroy()
+      const later = makeWorker({ dir })
+      await later.send('complete_all', [pack.infoHash])
+      assert.ok(later.messages.findLast(message => message.type === 'completedStats').data[0].incompletePaths.length, 'also after a restart')
+      await later.send('untrack', pack.infoHash)
+      assert.ok(!existsSync(place), 'deleted by the viewer, it goes')
+      await later.destroy()
+
+      await mkdir(path.dirname(place), { recursive: true })
+      await writeFile(place, before)
+      const known = await remove(now)
+      assert.ok(!existsSync(place), `${way}: what it is known to have made goes`)
+      await known.destroy()
+    }
+  },
+
+  // Two releases of the same files share them on disk. Deleting one took the files from under the other.
+  async 'deleting-one-keeps-what-another-uses' () {
+    const dir = path.join(root, 'shared-delete')
+    const pack = await seedPack('Shared Pack')
+    const { info } = bencode.decode(pack.torrentFile)
+    const twinOf = source => ({ ...pack, torrentFile: new Uint8Array(bencode.encode({ info: { ...info, source } })), infoHash: createHash('sha1').update(bencode.encode({ ...info, source })).digest('hex') })
+    const twin = twinOf('twin')
+    const made = makeWorker({ dir })
+    const { send, messages } = made
+    const fetchBoth = async () => {
+      for (const release of [pack, twin]) {
+        const torrent = await made.stage(release)
+        connect(torrent)
+        await until(() => torrent.done, 'it is whole')
+        assert.equal(torrent.path, dir, 'they share the files')
+        await send('complete', release.infoHash)
+        await until(() => listedFinished(messages, release), 'it is in the finished list')
+      }
+    }
+    await fetchBoth()
+    await send('untrack', pack.infoHash)
+    assert.ok(await onDisk(dir, pack, 'Shared Pack - 01.mkv'), 'the files of the other one stay')
+    assert.ok(messages.some(message => message.type === 'info' && /stay on disk, because they also belong to Shared Pack/.test(message.data)), 'and the viewer is told')
+    await send('untrack', twin.infoHash)
+    assert.ok(!existsSync(path.join(dir, 'Shared Pack')), 'with the last of them the files go')
+    messages.length = 0
+    await fetchBoth()
+    await send('untrack_many', { hashes: [pack.infoHash, twin.infoHash], destroyStore: true })
+    assert.ok(!existsSync(path.join(dir, 'Shared Pack')), 'deleted together, the files go')
+    // Another release in a folder of the same name, with other files: it holds none of these.
+    const other = await seedPack('Other Name', ['Extra.mkv'], [300_007])
+    const own = { ...bencode.decode(other.torrentFile).info, name: 'Shared Pack' }
+    const beside = { ...other, name: 'Shared Pack', torrentFile: new Uint8Array(bencode.encode({ info: own })), infoHash: createHash('sha1').update(bencode.encode(own)).digest('hex') }
+    await new Promise(resolve => seeder.seed(path.join(root, 'seed', 'Other Name'), { name: 'Shared Pack', announce: [], pieceLength: PIECE }, resolve))
+    await mkdir(path.join(dir, 'Shared Pack'), { recursive: true })
+    await writeFile(path.join(dir, 'Shared Pack', 'Extra.mkv'), other.content['Extra.mkv'])
+    const second = await made.stage(beside)
+    await until(() => second.done, 'the other release is there')
+    const torrent = await made.stage(pack)
+    connect(torrent)
+    await until(() => torrent.done, 'the pack is there')
+    await send('complete', beside.infoHash)
+    await send('untrack', pack.infoHash)
+    assert.ok(!existsSync(path.join(dir, 'Shared Pack', 'Shared Pack - 01.mkv')), 'a folder in common keeps no file')
+    assert.ok(existsSync(path.join(dir, 'Shared Pack', 'Extra.mkv')))
+    await made.destroy()
+  },
+
+  // An episode dropped from a pack that is finished and not loaded: asked for again by the viewer, here or on their phone, it comes.
+  async 'dropped-file-comes-back-from-the-finished-list' () {
+    const pack = await seedPack('Pack Drop Later')
+    for (const [way, ask, comes] of [['app', { unattended: true }, false], ['phone', { unattended: true, askedByViewer: true }, true], ['hand', {}, true]]) {
+      const dir = path.join(root, `drop-later-${way}`)
+      const first = makeWorker({ dir })
+      const torrent = await first.stage(pack, { episodes: [1] })
+      await first.stage(pack, { episodes: [2] })
+      await first.send('drop_episode', { hash: pack.infoHash, index: 1 })
+      connect(torrent)
+      await until(() => torrent.files[0].done && torrent.seeding, 'the first is there')
+      await first.send('complete', pack.infoHash)
+      await first.destroy()
+      const next = makeWorker({ dir })
+      await next.send('complete_all', [pack.infoHash])
+      const again = await next.stage(pack, { episodes: [2], ...ask })
+      await until(() => again._wantedFileIndexes, 'what it is wanted for is decided')
+      assert.equal(again._wantedFileIndexes.has(1), comes, way)
+      if (comes) {
+        connect(again)
+        await until(() => again.files[1].done, `${way}: the episode comes`)
+      }
+      await next.destroy()
+    }
+  },
+
+  // The Download Server does not answer for a while: what was asked for is asked for again by itself, after longer and longer, also after a
+  // restart; not once the viewer paused or removed it.
+  async 'server-away-is-asked-again' () {
+    const settings = { enabled: true, url: 'https://downloads.example.com', token: 'PassTok9988', fallbackP2p: false }
+    const dir = path.join(root, 'server-away')
+    const releases = [await seedSingle('Away - 01'), await seedSingle('Away - 02'), await seedSingle('Away - 03')]
+    const [one, two, three] = releases
+    const start = async (answers) => {
+      const made = makeWorker({ dir })
+      Object.assign(made.worker, { relayRetryMs: [300, 600, 1_200], relayRetryGapMs: 50 })
+      await made.send('updateSettings', { ...made.worker.settings, relayServer: settings })
+      made.asked = []
+      made.answers = answers
+      made.worker.relayServer.clone = () => ({
+        inspectSource: async () => null,
+        testPass: async () => ({ ok: true, maxJobs: 0 }),
+        addJob: async ({ magnet, torrentBase64 }) => {
+          const release = releases.find(release => magnet ? magnet.includes(release.infoHash) : torrentBase64 === Buffer.from(release.torrentFile).toString('base64'))
+          made.asked.push({ hash: release.infoHash, at: Date.now() })
+          if (made.answers !== true) return made.answers
+          const file = { idx: 0, name: `${release.name}.mkv`, path: `${release.name}.mkv`, size: release.content.length, ready: true }
+          return { ok: true, job: { shareToken: `share${release.infoHash}`, state: 'ready', name: file.name, files: [file], content: release.content } }
+        },
+        waitForJobReady: async token => { const release = releases.find(release => token.endsWith(release.infoHash)); const name = `${release.name}.mkv`; return { state: 'ready', name, files: [{ idx: 0, name, path: name, size: release.content.length, ready: true }] } },
+        fileDownloadUrl: () => '',
+        downloadFileToDisk: async ({ destPath, onTaken, onLeft }) => {
+          await onTaken()
+          const { content } = releases.find(release => destPath.endsWith(`${release.name}.mkv`))
+          await writeFile(destPath, content)
+          await onLeft()
+          return { destPath, bytes: content.length }
+        }
+      })
+      return made
+    }
+    const times = (made, release) => made.asked.filter(ask => ask.hash === release.infoHash).map(ask => ask.at)
+    const away = { ok: false, status: 503, error: 'HTTP 503', transient: true }
+    await mkdir(dir, { recursive: true })
+    const first = await start(away)
+    for (const release of releases) await first.send('stage', { id: release.torrentFile, hash: release.infoHash })
+    await until(() => times(first, one).length >= 3, 'it is asked again', 20_000)
+    const [a, b, c] = times(first, one)
+    assert.ok(b - a >= 290 && c - b >= 590, `after longer and longer (${b - a}, ${c - b} ms)`)
+    first.worker.reportActivity()
+    await until(() => listed(first.messages, 'staging', one), 'it is listed')
+    assert.equal(listed(first.messages, 'staging', one).waiting, true, 'as waiting')
+    assert.equal(first.messages.filter(message => message.type === 'error').length, 3, 'each is said once')
+    assert.ok(!first.messages.some(message => message.type === 'untrack' || message.type === 'refused'))
+    // What the app asks for by itself meanwhile is no further question.
+    const before = first.asked.length
+    await first.send('stage', { id: one.torrentFile, hash: one.infoHash, unattended: true })
+    assert.ok(first.asked.length - before <= 1)
+    await first.send('pause', two.infoHash)
+    await first.send('untrack', three.infoHash)
+    assert.ok(listedFinished(first.messages, two), 'the paused one is listed as stopped')
+    const [ofTwo, ofThree] = [times(first, two).length, times(first, three).length]
+    await pause(2_000)
+    assert.deepEqual([times(first, two).length, times(first, three).length], [ofTwo, ofThree], 'paused or removed, it is not asked for')
+    await first.destroy()
+
+    const next = await start(true)
+    await next.send('complete_all', [one.infoHash, two.infoHash]) // the finished list is where an earlier version left it
+    await until(() => existsSync(path.join(dir, 'Away - 01.mkv')) && listedFinished(next.messages, one), 'after a restart it comes', 20_000)
+    await pause(800)
+    assert.deepEqual([times(next, two).length, times(next, three).length], [0, 0], 'the paused and the removed one do not')
+    assert.equal(next.worker._relayWaiting.size, 0)
+    await next.send('resume', two.infoHash)
+    await until(() => existsSync(path.join(dir, 'Away - 02.mkv')), 'the paused one comes once it is resumed', 20_000)
+    await next.destroy()
+  },
+
+  // Downloads wait for a server that does not answer, and the viewer turns it off: each goes on by torrent. One nobody has never gets its
+  // file list, and held up all the others. Each can be paused, resumed and removed, whichever is being asked for.
+  async 'waiting-downloads-do-not-hold-each-other' () {
+    const settings = { enabled: true, url: 'https://downloads.example.com', token: 'PassTok9988', fallbackP2p: false }
+    for (const [way, after] of [['off', { ...settings, enabled: false }], ['regular', { ...settings, fallbackP2p: true }]]) {
+      const made = makeWorker({ dir: path.join(root, `waiting-${way}`) })
+      Object.assign(made.worker, { relayRetryMs: [60_000], relayRetryGapMs: 20 })
+      await made.send('updateSettings', { ...made.worker.settings, relayServer: settings })
+      made.worker.relayServer.clone = () => ({
+        inspectSource: async () => null,
+        testPass: async () => ({ ok: false, status: 0, code: 'ECONNREFUSED', transient: true, error: 'Could not reach the download server.' }),
+        addJob: async () => ({ ok: false, status: 0, code: 'ECONNREFUSED', error: 'connect ECONNREFUSED', transient: true })
+      })
+      const dead = ['d1', 'd2', 'd3', 'd4'].map(end => `${end}`.padStart(40, 'e'))
+      for (const hash of dead) await made.send('stage', { id: `magnet:?xt=urn:btih:${hash}&dn=Nobody`, hash })
+      const good = await seedSingle(`Waiting ${way} - 01`)
+      await made.send('stage', { id: good.torrentFile, hash: good.infoHash })
+      await until(() => made.worker._relayWaiting.size === 5, 'all of them wait')
+      const inEngine = hash => made.worker.torrents.find(torrent => torrent.infoHash === hash && !torrent.destroyed)
+      // Paused and removed at the very moment they are handed over.
+      const stage = made.worker._stageByTorrent.bind(made.worker)
+      const acts = []
+      made.worker._stageByTorrent = (request, hash) => {
+        if (hash === dead[1]) acts.push(made.send('pause', hash))
+        if (hash === dead[2]) acts.push(made.send('untrack', hash))
+        return stage(request, hash)
+      }
+      await made.send('updateSettings', { ...made.worker.settings, relayServer: after })
+      await until(() => made.worker._relayWaiting.size === 0 && inEngine(good.infoHash), `${way}: the others begin too`, 20_000)
+      await Promise.all(acts)
+      connect(inEngine(good.infoHash))
+      await until(() => inEngine(good.infoHash).done, 'and one somebody has comes', 20_000)
+      assert.equal(inEngine(dead[1])._userPaused, true, 'paused while it was handed over, it is paused')
+      assert.ok(!inEngine(dead[2]), 'removed while it was handed over, it is gone')
+      await made.send('pause', dead[0])
+      assert.equal(inEngine(dead[0])._userPaused, true, 'the first can be paused')
+      await made.send('resume', dead[1])
+      assert.equal(inEngine(dead[1])._userPaused, false, 'the paused one can be resumed')
+      await made.send('untrack', dead[3])
+      assert.ok(!inEngine(dead[3]), 'and one removed')
+      await made.destroy()
+    }
+  },
+
+  // The server has the file and is away while it is fetched from there: that is waited out as well, with what the server has. Taken for a
+  // refusal, the download left the list and its release was left out for a day.
+  async 'server-away-while-the-file-comes' () {
+    const { downloadRanges } = await import('../client/lib/rangeDownload.js')
+    const dir = path.join(root, 'server-away-file')
+    const one = await seedSingle('File - 01')
+    const name = `${one.name}.mkv`
+    const files = [{ idx: 0, name, path: name, size: one.content.length, ready: true }]
+    let adds = 0
+    let fetches = 0
+    await mkdir(dir, { recursive: true })
+    const made = makeWorker({ dir })
+    Object.assign(made.worker, { relayRetryMs: [200], relayRetryGapMs: 20 })
+    await made.send('updateSettings', { ...made.worker.settings, relayServer: { enabled: true, url: 'https://downloads.example.com', token: 'PassTok9988', fallbackP2p: false } })
+    made.worker.relayServer.clone = () => ({
+      url: 'https://downloads.example.com',
+      inspectSource: async () => null,
+      testPass: async () => ({ ok: true, maxJobs: 5 }),
+      getJobStatus: async () => ({ ok: true, status: 200, job: { state: 'ready', name, files } }),
+      addJob: async () => { adds++; return { ok: true, job: { shareToken: 'share01', state: 'ready', name, files } } },
+      waitForJobReady: async () => ({ state: 'ready', name, files }),
+      fileDownloadUrl: () => 'https://downloads.example.com/d/share01',
+      downloadFileToDisk: async ({ destPath, onTaken, onLeft }) => {
+        await onTaken()
+        try {
+          if (!fetches++) await downloadRanges({ fetchImpl: async () => new Response('', { status: 502 }), url: 'u', getNewUrl: async () => 'u', fh: null, size: one.content.length, sizeOf: () => 0, retryMs: 10, startMs: 60 })
+          await writeFile(destPath, one.content)
+        } finally { await onLeft() }
+        return { destPath, bytes: one.content.length }
+      }
+    })
+    await made.send('stage', { id: one.torrentFile, hash: one.infoHash })
+    await until(() => existsSync(path.join(dir, name)) && listedFinished(made.messages, one), 'it comes once the server is back', 20_000)
+    assert.ok(!made.messages.some(message => message.type === 'refused'), 'it was not refused')
+    assert.deepEqual([adds, fetches], [1, 2], 'the server was asked to bring it once')
+    await made.destroy()
+  },
+
+  // Of several videos none could be told to be the film: the viewer is asked which one, as with a torrent, before the server is asked for
+  // anything. The whole release was fetched there, counted against the access pass, and then refused.
+  async 'server-asks-which-video-it-is' () {
+    const names = ['La forma della voce.mkv', 'Il tuo nome.mkv']
+    const pack = await seedPack('Due film', names)
+    const content = name => pack.content[name.split('/').at(-1)]
+    const film = { isFilm: true, filmTitles: ['Kimi no Na wa.', 'Your Name.'] }
+    const settings = { enabled: true, url: 'https://downloads.example.com', token: 'PassTok9988', fallbackP2p: false }
+    for (const isKnownBefore of [true, false]) {
+      const dir = path.join(root, `server-asks-${isKnownBefore}`)
+      await mkdir(dir, { recursive: true })
+      const adds = []
+      const filesOf = selected => pack.paths.map((place, idx) => ({ idx, name: place.split(/[\\/]/).at(-1), path: place.replace(/\\/g, '/'), ready: true })).map(file => ({ ...file, rel: file.path, size: content(file.path).length })).filter(file => !selected || selected.includes(file.path))
+      const start = async () => {
+        const made = makeWorker({ dir })
+        await made.send('updateSettings', { ...made.worker.settings, relayServer: settings })
+        made.worker.relayServer.clone = () => ({
+          url: settings.url,
+          inspectSource: async () => isKnownBefore ? { files: filesOf() } : null,
+          testPass: async () => ({ ok: true, maxJobs: 5 }),
+          getJobStatus: async () => ({ ok: true, status: 200, job: { state: 'ready', name: pack.name, files: filesOf(adds.at(-1)) } }),
+          addJob: async ({ selectedFiles }) => { adds.push(selectedFiles); return { ok: true, job: { shareToken: 'share01', state: 'ready', name: pack.name, files: filesOf(selectedFiles) } } },
+          waitForJobReady: async () => ({ state: 'ready', name: pack.name, files: filesOf(adds.at(-1)) }),
+          fileDownloadUrl: () => '',
+          downloadFileToDisk: async ({ destPath, onTaken, onLeft }) => {
+            await onTaken()
+            await mkdir(path.dirname(destPath), { recursive: true })
+            await writeFile(destPath, content(destPath.replace(/\\/g, '/')))
+            await onLeft()
+            return { destPath, bytes: content(destPath.replace(/\\/g, '/')).length }
+          }
+        })
+        return made
+      }
+      const isAsked = made => { made.worker.reportActivity(); return listed(made.messages, 'staging', pack)?.wholePackFallback === true }
+      const magnet = `magnet:?xt=urn:btih:${pack.infoHash}`
+      const first = await start()
+      await first.send('stage', { id: magnet, hash: pack.infoHash, episodes: [1], ...film })
+      await until(() => isAsked(first), 'the viewer is asked', 20_000)
+      const row = listed(first.messages, 'staging', pack)
+      assert.deepEqual(row.episodes.map(({ name, wanted, done }) => [name, wanted, done]).sort(), names.map(name => [name, false, false]).sort())
+      assert.ok(!row.torbox, 'with a button for each')
+      assert.equal(adds.length, isKnownBefore ? 0 : 1)
+      assert.ok(!first.messages.some(({ type }) => type === 'error' || type === 'refused' || type === 'untrack'), 'nothing went wrong')
+      await first.destroy()
+
+      // The question is still there after a restart.
+      const next = await start()
+      await next.send('stage_all', [pack.infoHash])
+      await until(() => isAsked(next), 'asked again after a restart')
+      const at = listed(next.messages, 'staging', pack).episodes.find(({ name }) => name === 'Il tuo nome.mkv').index
+      await next.send('bring_file', { hash: pack.infoHash, index: at })
+      const place = path.join(dir, pack.paths.find(one => one.endsWith('Il tuo nome.mkv')))
+      await until(() => existsSync(place) && listedFinished(next.messages, pack), 'the chosen one comes', 20_000)
+      assert.ok((await readFile(place)).equals(content('Il tuo nome.mkv')))
+      assert.ok(!existsSync(path.join(dir, pack.paths.find(one => one.endsWith('La forma della voce.mkv')))), 'and it alone')
+      assert.equal(adds.length, 1, 'the server was asked for one download')
+      if (isKnownBefore) assert.deepEqual(adds[0].map(one => one.split('/').at(-1)), ['Il tuo nome.mkv'])
+      await until(() => !isAsked(next), 'the question is answered', 20_000)
+      assert.deepEqual(await next.worker.torboxKept.requests(pack.infoHash), [], 'and nothing of it is asked for again')
+      await next.destroy()
+    }
+
+    // Played, it is asked too; removed, nothing of it is left.
+    const made = makeWorker({ dir: path.join(root, 'server-asks-play') })
+    await made.send('updateSettings', { ...made.worker.settings, relayServer: settings })
+    let asked = 0
+    made.worker.relayServer.clone = () => ({ url: settings.url, inspectSource: async () => ({ files: pack.paths.map(one => ({ rel: one.replace(/\\/g, '/'), size: 9 })) }), addJob: async () => { asked++; return { ok: false, error: 'no' } } })
+    assert.equal(await made.worker.tryOpenRelayStream(`magnet:?xt=urn:btih:${pack.infoHash}`, pack.infoHash, false, null, { episodes: [1], ...film }), true)
+    const inList = () => { made.worker.reportActivity(); return listed(made.messages, 'staging', pack) }
+    await until(() => inList()?.episodes.length === 2, 'its videos are listed')
+    assert.deepEqual([asked, made.messages.filter(({ type }) => type === 'error').length], [0, 1])
+    await made.send('untrack', pack.infoHash)
+    await until(() => !inList(), 'it left the list')
+    await made.destroy()
+  },
+
+  // The server takes a download on and then fails for a passing reason: each try waits longer, whatever else it takes meanwhile, and goes on
+  // with what the server has, as each new one counts against the access pass. One it did not answer about is asked for once it answers.
+  async 'server-takes-it-and-fails' () {
+    const settings = { enabled: true, url: 'https://downloads.example.com', token: 'PassTok9988', fallbackP2p: false }
+    const dir = path.join(root, 'server-fails')
+    const releases = []
+    for (let n = 1; n <= 5; n++) releases.push(await seedSingle(`Fails - 0${n}`))
+    const [one, two, three, four, five] = releases
+    const tries = []
+    const added = []
+    let jobState = 'downloading'
+    let isFiveAnswered = false
+    const start = async (retryMs) => {
+      const made = makeWorker({ dir })
+      Object.assign(made.worker, { relayRetryMs: retryMs, relayRetryGapMs: 20 })
+      await made.send('updateSettings', { ...made.worker.settings, relayServer: settings })
+      made.worker.relayServer.clone = () => ({
+        url: settings.url,
+        inspectSource: async () => null,
+        testPass: async () => ({ ok: true, maxJobs: 5 }),
+        getJobStatus: async () => ({ ok: true, status: 200, job: { state: jobState, files: [] } }),
+        addJob: async ({ torrentBase64, magnet }) => {
+          const { infoHash } = releases.find(release => magnet ? magnet.includes(release.infoHash) : torrentBase64 === Buffer.from(release.torrentFile).toString('base64'))
+          if (infoHash === five.infoHash && !isFiveAnswered) { isFiveAnswered = true; return { ok: false, status: 0, code: 'ECONNREFUSED', error: 'connect ECONNREFUSED', transient: true } }
+          added.push(infoHash)
+          return { ok: true, job: { shareToken: `share${infoHash}`, state: 'downloading', files: [] } }
+        },
+        waitForJobReady: async token => {
+          tries.push({ hash: token.slice(5), at: Date.now() })
+          throw Object.assign(new Error('fetch failed'), { code: 'ECONNRESET', transient: true })
+        }
+      })
+      return made
+    }
+    await mkdir(dir, { recursive: true })
+    const first = await start([400, 800, 1_600, 60_000])
+    for (const release of [five, one, two, three, four]) await first.send('stage', { id: release.torrentFile, hash: release.infoHash })
+    await until(() => added.includes(five.infoHash), 'the one it did not answer about is next', 380)
+    await pause(5_000)
+    for (const release of releases) {
+      const at = tries.filter(one => one.hash === release.infoHash).map(one => one.at)
+      const waits = release === five ? [800, 1_600] : [400, 800, 1_600] // the try it did not answer counts
+      assert.equal(at.length, waits.length + 1, `${release.name} is not tried with each that is taken`)
+      assert.ok(waits.every((ms, n) => at[n + 1] - at[n] >= ms - 10), 'after longer and longer')
+    }
+    assert.equal(added.length, 5, 'each is added to the server once')
+    await first.destroy()
+
+    // After a restart as well; and when the server lost it, a pass with a limit is not used up: it stops, until the viewer resumes it.
+    const next = await start([400, 800])
+    await next.send('stage_all', [one.infoHash])
+    await until(() => tries.filter(({ hash }) => hash === one.infoHash).length === 5, 'it is tried after a restart')
+    assert.equal(added.length, 5, 'with what the server has')
+    jobState = 'missing'
+    await until(() => next.messages.some(message => message.type === 'refused'), 'it stops')
+    await until(() => finishedRow(next.messages, one)?.incomplete, 'listed as stopped', 5_000)
+    assert.ok(!next.messages.some(message => message.type === 'untrack'))
+    assert.equal(added.length, 5)
+    await next.send('resume', one.infoHash)
+    await until(() => added.length === 6, 'resumed by hand, it is added again', 5_000)
+    await next.destroy()
+  },
+
+  // A download that waits is asked for again with the pass looked at first. A server too busy to say anything of the pass ended it for good; and
+  // what one server may have taken on is no reason not to ask another one the viewer has set up since, whose pass has a limit too.
+  async 'waiting-outlives-a-busy-server-and-a-new-one' () {
+    const { RelayServerClient } = await import('../client/lib/relayServer.js')
+    const settings = { enabled: true, url: 'https://downloads.example.com', token: 'PassTok9988', fallbackP2p: false }
+    const other = { ...settings, url: 'https://other.example.com' }
+    const made = makeWorker({ dir: path.join(root, 'busy-server') })
+    Object.assign(made.worker, { relayRetryMs: [100], relayRetryGapMs: 20 })
+    await made.send('updateSettings', { ...made.worker.settings, relayServer: settings })
+    const asked = { pass: [], add: [] }
+    const answer = (status, data) => ({ ok: status === 200, status, json: async () => data })
+    let pass = () => answer(429, { error: 'Rate limit exceeded' })
+    let add = () => answer(503, { error: 'busy' })
+    const fetchImpl = async (address) => {
+      const { origin, pathname } = new URL(address)
+      if (pathname.endsWith('/inspect')) return answer(404, {})
+      if (pathname.endsWith('/add')) { asked.add.push(origin); return add() }
+      if (pathname.startsWith('/api/f/')) { asked.pass.push(origin); return pass() }
+      return answer(503, {})
+    }
+    made.worker.relayServer.clone = () => new RelayServerClient({ url: made.worker.relayServer.url, token: settings.token, fetchImpl })
+    const one = await seedSingle('Busy - 01')
+    await made.send('stage', { id: one.torrentFile, hash: one.infoHash })
+    await until(() => asked.pass.length >= 3, 'the busy server is asked again and again', 10_000)
+    const isWaiting = () => made.worker._relayWaiting.has(one.infoHash) && !made.messages.some(message => message.type === 'refused')
+    assert.ok(isWaiting(), 'and the download waits')
+
+    // The server lets the pass through and then says nothing of the download: it may have taken it.
+    made.worker.relayRetryMs = [60_000]
+    pass = () => answer(200, { pass: { active: true, maxJobs: 5 } })
+    add = () => answer(504, {})
+    const before = asked.add.length
+    await until(() => asked.add.length > before && made.worker._relayWaiting.get(one.infoHash)?.isTrying === false, 'it is asked for', 10_000)
+    assert.ok(isWaiting())
+    await made.send('updateSettings', { ...made.worker.settings, relayServer: other })
+    await until(() => asked.add.includes(other.url), 'the other server is asked for it', 10_000)
+    assert.ok(isWaiting())
+    // That one may have it too now: asked about once more, it is left to the viewer, as the pass has a limit.
+    made.worker._hurryRelay()
+    await until(() => made.messages.some(message => message.type === 'refused'), 'not added there twice', 10_000)
+    assert.equal(asked.add.filter(origin => origin === other.url).length, 1)
+    await made.destroy()
+  },
+
+  // The server said nothing of a download it may have taken, and the app was closed: after the start it is not added there a second time by
+  // itself, as the pass has a limit. Resumed by hand, it is.
+  async 'maybe-taken-outlives-a-restart' () {
+    const relayServer = { enabled: true, url: 'https://downloads.example.com', token: 'PassTok9988', fallbackP2p: false }
+    const dir = path.join(root, 'maybe-taken')
+    const one = await seedSingle('Maybe - 01')
+    let adds = 0
+    const start = async (retryMs) => {
+      const made = makeWorker({ dir })
+      Object.assign(made.worker, { relayRetryMs: retryMs, relayRetryGapMs: 20 })
+      await made.send('updateSettings', { ...made.worker.settings, relayServer })
+      made.worker.relayServer.clone = () => ({
+        url: relayServer.url,
+        inspectSource: async () => null,
+        testPass: async () => ({ ok: true, maxJobs: 5 }),
+        addJob: async () => { adds++; return { ok: false, status: 504, error: 'HTTP 504', transient: true } }
+      })
+      return made
+    }
+    await mkdir(dir, { recursive: true })
+    const first = await start([50, 60_000])
+    await first.send('stage', { id: one.torrentFile, hash: one.infoHash })
+    await until(() => adds === 2 && first.worker._relayWaiting.get(one.infoHash)?.isTrying === false, 'it is asked for by itself once', 10_000)
+    await first.destroy()
+    const next = await start([50])
+    await next.send('stage_all', [one.infoHash])
+    await until(() => next.messages.some(message => message.type === 'refused'), 'it is left to the viewer', 10_000)
+    assert.equal(adds, 2)
+    await next.send('resume', one.infoHash)
+    await until(() => adds === 3, 'resumed by hand, it is added', 10_000)
+    await next.destroy()
+  },
+
+  // A download the server turns down for good: the app is told which and why, so that AutoGrab does not pick it at every check.
+  async 'server-refusal-is-told' () {
+    const made = makeWorker({ dir: path.join(root, 'server-refusal') })
+    await made.send('updateSettings', { ...made.worker.settings, relayServer: { enabled: true, url: 'https://downloads.example.com', token: 'PassTok9988', fallbackP2p: false } })
+    made.worker.relayServer.clone = () => ({ inspectSource: async () => null, addJob: async () => ({ ok: false, status: 403, error: 'quota_exceeded: pass limit reached' }) })
+    const refused = () => made.messages.filter(message => message.type === 'refused').map(message => message.data)
+    const open = await seedSingle('Refused - 01')
+    await made.send('stage', { id: open.torrentFile, hash: open.infoHash, episodes: [1], targetMediaId: 77, targetEpisode: 1, unattended: true })
+    await until(() => refused().length, 'the refusal is told')
+    assert.deepEqual(refused(), [{ infoHash: open.infoHash, reason: 'limit', message: 'This access pass has reached its server limit.', episodes: [1], targetMediaId: 77, targetEpisode: 1, unattended: true }])
+    const secret = await seedSingle('Refused - 02', [], { private: true })
+    await made.send('stage', { id: secret.torrentFile, hash: secret.infoHash })
+    await until(() => refused().length === 2, 'so is that of a private one')
+    assert.deepEqual([refused()[1].infoHash, refused()[1].reason], [secret.infoHash, 'private'])
+    assert.equal(made.worker._relayWaiting.size, 0, 'neither is asked for again')
+    await made.destroy()
+  },
+
+  // The summary of finished downloads is one file for all accounts, and a pause of one that is not loaded is only there. Another account's
+  // start left the rows it does not name out of it: back in the first account the paused one was shared again.
+  async 'finished-pause-outlives-another-account' () {
+    const dir = path.join(root, 'two-accounts')
+    const [mine, theirs] = await fabricateFinished(dir, 2, 'Account')
+    const first = makeWorker({ dir, seedingLimit: 1 })
+    await first.send('seed_all', [mine.infoHash])
+    first.worker.finished.queue = []
+    first.worker.finished.setPaused(mine.infoHash, true)
+    await first.worker.finished.save()
+    await first.destroy()
+    for (const way of ['names its own', 'names nothing']) {
+      const other = makeWorker({ dir, seedingLimit: 1 })
+      if (way === 'names its own') await other.send('seed_all', [theirs.infoHash])
+      assert.ok(!finishedRows(other.messages).some(row => row.infoHash === mine.infoHash), 'the other account does not see it')
+      await other.worker.finished.save()
+      await other.destroy()
+    }
+    const back = makeWorker({ dir, seedingLimit: 1 })
+    await back.send('seed_all', [mine.infoHash])
+    assert.equal(finishedRows(back.messages).find(row => row.infoHash === mine.infoHash)?.paused, true, 'it is still paused')
+    await back.destroy()
   },
 
   async 'restart-confirms-file-on-disk' () {

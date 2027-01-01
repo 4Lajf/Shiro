@@ -7,7 +7,8 @@
  *
  * - Yes, in the pop-up or in Settings: the question's own `onYes` runs once, and the question is gone from both places.
  * - No in the pop-up, or the pop-up going away by itself: the question stays in Settings.
- * - No in Settings: the question is gone for this run (the app asks again at its next start, as it did before).
+ * - No in Settings: the question is gone for this run (`onNo`). The app asks again at its next start, or when the viewer looks for
+ *   updates or starts the extension by hand.
  * - The same question put again (same kind and title) replaces the one that waits.
  *
  * Pure: the caller gives how the list is published (`publish`), how a pop-up is shown (`show`, returning a handle) and closed
@@ -15,7 +16,7 @@
  */
 
 /**
- * @typedef {{ kind: 'update' | 'changed' | 'loads', title: string, description: string, yes: string, no: string, onYes: () => any }} ExtensionQuestion
+ * @typedef {{ kind: 'update' | 'changed' | 'loads', title: string, description: string, yes: string, no: string, onYes: () => any, onNo?: () => void }} ExtensionQuestion
  * @typedef {{ id: number, kind: 'update' | 'changed' | 'loads', title: string, description: string, yes: string, no: string }} WaitingQuestion
  */
 
@@ -56,7 +57,9 @@ export function createExtensionQuestions ({ publish, show, hide }) {
     if (!question) return undefined
     close(id)
     tell()
-    return yes ? question.onYes() : undefined
+    if (yes) return question.onYes()
+    question.onNo?.()
+    return undefined
   }
 
   return {

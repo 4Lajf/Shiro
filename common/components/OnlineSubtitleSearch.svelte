@@ -10,7 +10,9 @@
     SUBTITLE_SEARCH_LANGUAGES,
     normalizeSubtitleLang,
     searchOnlineSubtitlesWithMetadata,
-    downloadOnlineSubtitleResult
+    downloadOnlineSubtitleResult,
+    friendlySearchError,
+    friendlyDownloadError
   } from '@/modules/player/onlineSubtitles.js'
   import { cutText } from '@/modules/lib/cutText.js'
 
@@ -28,7 +30,7 @@
   export let showOfflineNotice = true
   /**
    * Optional async handler called after downloading a subtitle:
-   * `({ item, content, filename, asSecondary }) => Promise<boolean | void>`
+   * `({ item, content, filename, asSecondary }) => Promise<boolean | void>`, false when it did not get there.
    */
   export let onApply = null
 
@@ -110,7 +112,7 @@
   $: hasFatalError = Boolean(hasSearched && !results.length && searchMeta.errors.length)
   $: hasPartialError = Boolean(results.length && searchMeta.errors.length)
   $: searchIsQuiet = Boolean(hasSearched && results.length > 0)
-  $: friendlyErrorText = formatFriendlySubtitleError(searchMeta.errors)
+  $: friendlyErrorText = friendlySearchError(searchMeta.errors)
   $: liveAnnouncement = loading
     ? 'Searching subtitle sources'
     : (hasSearched
@@ -125,35 +127,6 @@
       return
     }
     filtersHasRightOverflow = (filtersEl.scrollWidth - filtersEl.clientWidth - filtersEl.scrollLeft) > 2
-  }
-
-  /**
-   * Convert raw network/provider error strings into calm product copy while keeping details in console.
-   */
-  function formatFriendlySubtitleError (errors) {
-    if (!Array.isArray(errors) || !errors.length) return ''
-    const first = String(errors[0] || '')
-    const providerMatch = first.match(/^(OpenSubtitles|SubDL|Jimaku|AnimeTosho)\b/i)
-    const provider = providerMatch ? providerMatch[1] : 'Subtitle sources'
-    if (/\b429\b/.test(first)) return `${provider} is temporarily rate-limited. Try again shortly.`
-    if (/\b401\b|\b403\b/.test(first)) return `${provider} rejected the API key. Check Settings > Player.`
-    if (/timeout|aborted/i.test(first)) return `${provider} timed out. Try again in a moment.`
-    if (/\b5\d\d\b/.test(first)) return `${provider} is temporarily unavailable. Try again shortly.`
-    if (/failed to fetch|network|enotfound|econn/i.test(first)) {
-      return `${provider} could not be reached. Check your connection and try again.`
-    }
-    return `${provider} did not respond. Try again in a moment.`
-  }
-
-  function formatFriendlyDownloadError (rawError) {
-    const raw = String(rawError || '').trim()
-    if (!raw) return 'Try another result.'
-    if (/15 MB|ZIP|empty or binary|unsupported/i.test(raw)) return raw
-    if (/\b429\b/.test(raw)) return 'Provider rate-limited this download. Try again shortly.'
-    if (/timeout|abort/i.test(raw)) return 'Download timed out. Try another result.'
-    if (/\b4\d\d\b|\b5\d\d\b/.test(raw)) return 'The subtitle file could not be fetched from this provider. Try another result.'
-    if (/failed to fetch|network|enotfound|econn/i.test(raw)) return 'Check your connection and try again.'
-    return 'Try another result.'
   }
 
   /**
@@ -190,7 +163,7 @@
     const raw = String(queryEpisode ?? '').trim()
     if (!raw) return null
     const n = Number(raw)
-    return Number.isFinite(n) && n > 0 ? Math.trunc(n) : null
+    return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : null
   }
 
   async function syncTvFocusAfterSearch () {
@@ -268,11 +241,12 @@
     if (!item?.url || busyKey || disabled) return
     const key = `${item.id}:${asSecondary ? 'sec' : 'pri'}`
     busyKey = key
+    const apply = onApply // for what plays now, not what plays once the download is done
     try {
       const dl = await downloadOnlineSubtitleResult(item, { episode: parseEpisodeInput() })
       if (!dl.ok || !dl.content) {
         if (dl.error) console.debug('[online-subtitles] download failed:', dl.error)
-        toast.error('Could not download subtitle', { description: formatFriendlyDownloadError(dl.error) })
+        toast.error('Could not download subtitle', { description: friendlyDownloadError(dl.error) })
         return
       }
       const payload = {
@@ -281,8 +255,8 @@
         filename: dl.filename || item.name || 'Online.srt',
         asSecondary
       }
-      if (typeof onApply === 'function') {
-        await onApply(payload)
+      if (typeof apply === 'function') {
+        if (await apply(payload) === false) return
       }
       dispatch('apply', payload)
       appliedKey = key
@@ -561,8 +535,7 @@
         <div class='osub-empty-title'>No online subtitles found</div>
         <div class='osub-empty-hint'>
           {#if !searchMeta.hasSubdlKey || !searchMeta.hasJimakuKey}
-            Try another language or title, or add optional API keys in Settings &gt; Player for
-            {[!searchMeta.hasSubdlKey ? 'SubDL (multi-language)' : '', !searchMeta.hasJimakuKey ? 'Jimaku (Japanese)' : ''].filter(Boolean).join(' and ')}.
+            Try another title or language. For more results, add optional API keys for {[!searchMeta.hasSubdlKey ? 'SubDL' : '', !searchMeta.hasJimakuKey ? 'Jimaku' : ''].filter(Boolean).join(' and ')} in Settings → Player.
           {:else}
             Try editing the title, episode number, or language above.
           {/if}
@@ -928,10 +901,11 @@
     color: var(--ink-strong);
   }
   .osub-empty-hint {
-    max-width: 400px;
+    max-width: 44ch;
     font-size: 12.5px;
-    line-height: 1.45;
+    line-height: 1.5;
     color: var(--ink-muted);
+    text-wrap: balance;
   }
   :global(.osub-spin) {
     animation: osub-rotate 0.9s linear infinite;

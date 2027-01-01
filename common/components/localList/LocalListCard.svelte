@@ -5,15 +5,20 @@
   // MyAnimeList"; item p5-5-80-local-list-export, modules/localList/send.js); the list on this PC is left as it was.
   import { onDestroy } from 'svelte'
   import { click } from '@/modules/lib/click.js'
-  import { localList } from '@/modules/localList/index.js'
-  import { countLine, CARD_TITLE, CARD_TEXT, CARD_DELETE, CONFIRM_TEXT, CONFIRM_GO, CONFIRM_STOP, EXPORT_XML, EXPORT_JSON, IMPORT_LIST, IMPORTING_LIST, CARD_EMPTY } from '@/modules/localList/words.js'
-  import { sendList, SEND_WORDS } from '@/modules/localList/send.js'
+  import { localList, keepImported } from '@/modules/localList/index.js'
+  import { importItems } from '@/modules/localList/importList.js'
+  import { aniListMediaByMalId } from '@/modules/providers/malAniListIds.js'
+  import { countLine, CARD_TITLE, CARD_TEXT, CARD_DELETE, CONFIRM_TEXT, CONFIRM_GO, CONFIRM_STOP, EXPORT_XML, EXPORT_JSON, IMPORT_LIST, IMPORTING_LIST, importingLine, CARD_EMPTY } from '@/modules/localList/words.js'
+  import { sendList, accountEntries, SEND_WORDS } from '@/modules/localList/send.js'
   import { exportLocalListToMalXml, parseMalXmlImport, exportLocalListToJson, parseLocalListJson } from '@/modules/localList/exportImport.js'
   import Helper from '@/modules/providers/helper.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { malClient } from '@/modules/providers/myanimelist/myanimelist.js'
   import { cache, mediaCache } from '@/modules/cache.js'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
+  import { lookUpShow, importMessage } from '@/components/localList/lookUpShow.js'
+  import { exportFileName } from '@/modules/util.js'
+  import { exportFile } from '@/modules/exportFile.js'
   import { toast } from 'svelte-sonner'
   import { SUPPORTS } from '@/modules/support.js'
   import Debug from 'debug'
@@ -31,55 +36,32 @@
   let confirming = false
   let sending = false
   let importing = false
+  let importLine = IMPORTING_LIST
   let importFileInput = null
   /** The account signed in now, the one the list is sent to: none signed out. */
   const service = Helper.isAniAuth() ? 'AniList' : Helper.isMalAuth() ? 'MyAnimeList' : null
 
-  async function downloadTextFile (filename, text, mime) {
-    if (SUPPORTS.isAndroid) {
-      const { Filesystem, Directory, Encoding } = await import('@capacitor/filesystem')
-      try {
-        await Filesystem.writeFile({ path: filename, data: text, directory: Directory.Documents, encoding: Encoding.UTF8 })
-        return { location: `Documents/${filename}` }
-      } catch {
-        await Filesystem.writeFile({ path: filename, data: text, directory: Directory.Data, encoding: Encoding.UTF8 })
-        return { location: filename }
-      }
-    }
-    const blob = new Blob([text], { type: mime })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 4_000)
-    return { location: filename }
-  }
-
-  async function exportXml () {
-    const xml = exportLocalListToMalXml(localList.entries(), mediaCache.value || {})
+  /** @param {string} extension @param {string} mime @param {(entries: any[], media: Record<string, any>) => string} write */
+  async function exportList (extension, mime, write) {
+    const list = localList.entries()
     try {
-      const res = await downloadTextFile(`shiro-local-list-${new Date().toISOString().slice(0, 10)}.xml`, xml, 'application/xml')
-      toast.success('Exported MAL XML', { description: `${entries.length} list entries saved (${res.location}).` })
+      const text = write(list, mediaCache.value || {})
+      const { isSaved, location } = await exportFile({ filename: exportFileName('shiro-local-list', extension), text, mime })
+      if (!isSaved) return
+      toast.success('List exported', { description: `${list.length} ${list.length === 1 ? 'show' : 'shows'} saved${location ? ` as ${location}` : ''}.` })
     } catch (err) {
-      toast.error('Export failed', { description: 'Could not save file on this device.', raw: err })
+      toast.error('List not exported', { description: 'The file could not be saved there. Try again and choose another place.', raw: err })
     }
   }
-
-  async function exportJson () {
-    const json = exportLocalListToJson(localList.entries(), mediaCache.value || {})
-    try {
-      const res = await downloadTextFile(`shiro-local-list-${new Date().toISOString().slice(0, 10)}.json`, json, 'application/json')
-      toast.success('Exported Local List JSON', { description: `${entries.length} list entries saved (${res.location}).` })
-    } catch (err) {
-      toast.error('Export failed', { description: 'Could not save file on this device.', raw: err })
-    }
-  }
+  const exportXml = () => exportList('xml', 'application/xml', exportLocalListToMalXml)
+  const exportJson = () => exportList('json', 'application/json', exportLocalListToJson)
 
   async function handleImportFile (event) {
-    const file = event?.currentTarget?.files?.[0]
+    const inputEl = event?.currentTarget || importFileInput
+    const file = inputEl?.files?.[0]
     if (!file || importing) return
     importing = true
+    importLine = IMPORTING_LIST
     try {
       const text = await file.text()
       const isXml = file.name.toLowerCase().endsWith('.xml') || text.trim().startsWith('<')
@@ -88,72 +70,76 @@
         toast.warning('No valid anime entries found in file')
         return
       }
-      const cacheByMal = new Map()
-      for (const m of Object.values(mediaCache.value || {})) {
-        if (m?.idMal && m?.id) cacheByMal.set(Number(m.idMal), Number(m.id))
-      }
-      let imported = 0
-      let skipped = 0
-      for (const item of parsed) {
-        let mediaId = item.mediaId
-        if (!mediaId && item.idMal) {
-          mediaId = cacheByMal.get(item.idMal) || null
-          if (!mediaId) {
-            try {
-              const res = await anilistClient.searchIDSingle({ idMal: item.idMal })
-              if (res?.data?.Media?.id) {
-                mediaId = Number(res.data.Media.id)
-                cacheByMal.set(item.idMal, mediaId)
-              }
-            } catch {}
-          }
-        }
-        if (!mediaId) {
-          skipped += 1
-          continue
-        }
-        localList.entry({
-          id: mediaId,
-          idMal: item.idMal || undefined,
-          status: item.status,
-          episode: item.progress,
-          score: item.score > 10 ? item.score : item.score * 10,
-          repeat: item.repeat || 0,
-          ...(item.startedAt ? { startedAt: item.startedAt } : {}),
-          ...(item.completedAt ? { completedAt: item.completedAt } : {})
-        })
-        imported += 1
-      }
-      entries = localList.entries()
-      toast.success(`Imported ${imported} anime into Local List`, {
-        description: skipped ? `${skipped} could not be matched to AniList IDs.` : undefined,
-        duration: 6_000
+      const cacheByMal = new Map(Object.values(mediaCache.value || {}).filter((media) => media?.idMal && media.id).map((media) => [Number(media.idMal), media]))
+      const counts = await importItems(parsed, {
+        held: ({ mediaId, idMal }) => mediaId ? mediaCache.value?.[mediaId] : cacheByMal.get(idMal),
+        findByMal: (ids, misses) => aniListMediaByMalId(ids, { misses }),
+        findOne: (idMal) => lookUpShow(() => anilistClient.searchIDSingle({ idMal })),
+        load: async (ids) => {
+          const res = await Promise.resolve(anilistClient.searchIDS({ page: 1, perPage: ids.length, id: ids })).catch(() => null)
+          return Array.isArray(res?.data?.Page?.media) && !res.fromFallback && !res.errors?.length
+        },
+        metaOf: (mediaId) => localList.get(mediaId)?.meta,
+        keep: keepImported,
+        onProgress: (done, total) => { importLine = importingLine(done, total) }
       })
+      entries = localList.entries()
+      const { kind, title, description } = importMessage(counts)
+      toast[kind](title, { description, duration: kind === 'success' ? 6_000 : 12_000 })
     } catch (err) {
       toast.error('Could not import list file', { description: 'Select a valid MAL XML or Shiro JSON export.', raw: err })
     } finally {
       importing = false
-      if (event?.currentTarget) event.currentTarget.value = ''
+      if (inputEl) inputEl.value = ''
     }
   }
 
   function remove () {
-    localList.clear()
-    entries = localList.entries()
     confirming = false
+    if (!localList.clear()) return
+    if (!Helper.isAuthorized()) {
+      mediaCache.update((cur) => {
+        if (!cur || typeof cur !== 'object') return cur
+        let changed = false
+        let next = cur
+        for (const [idStr, existing] of Object.entries(cur)) {
+          if (existing?.mediaListEntry) {
+            if (!changed) { next = { ...cur }; changed = true }
+            next[idStr] = { ...existing, mediaListEntry: undefined }
+          }
+        }
+        return next
+      })
+    }
+    entries = localList.entries()
   }
 
   async function send () {
     if (sending || !service) return
     sending = true
     try {
+      const lists = await (service === 'AniList' ? anilistClient.getUserLists({ sort: 'UPDATED_TIME_DESC' }, false, true) : malClient.getUserLists({ sort: 'list_updated_at' }, true)).catch(() => null)
       const { sent, failed } = await sendList({
         entries: localList.entries(),
         service,
         mediaOf: async (id) => mediaCache.value?.[id] || await cache.requestMedia(id),
+        entryOf: accountEntries(lists, service),
+        readEntry: (media) => Helper.accountEntry(media),
         save: (media, variables) => service === 'AniList' ? anilistClient.entry(variables) : malClient.malEntry(media, variables)
       })
       debug(`Sent the list on this PC to ${service}: ${sent.length} sent, ${failed.length} not sent (${failed.map((f) => f.mediaId).join(', ')})`)
+      if (failed.length === 0 && sent.length > 0) {
+        toast.success(`Sent ${sent.length} ${sent.length === 1 ? 'show' : 'shows'} to ${service}`)
+      } else if (sent.length > 0) {
+        toast.warning(`Sent ${sent.length} to ${service}, ${failed.length} could not be sent`, {
+          description: 'Your local list was kept so nothing was lost.',
+          duration: 7_000
+        })
+      } else if (failed.length > 0) {
+        toast.error(`Could not send your list to ${service}`, {
+          description: 'Check your connection and sign-in, then try again.'
+        })
+      }
     } finally {
       sending = false
     }
@@ -175,13 +161,15 @@
         {#if service}
           <button type='button' class='ui-btn ui-btn-primary' disabled={sending} use:click={send}><span class='text-truncate'>{SEND_WORDS[service]}</span></button>
         {/if}
-        <div class='local-list-btn-row'>
-          <button type='button' class='ui-btn ui-btn-quiet' use:click={exportXml}><span class='text-truncate'>{EXPORT_XML}</span></button>
-          <button type='button' class='ui-btn ui-btn-quiet' use:click={exportJson}><span class='text-truncate'>{EXPORT_JSON}</span></button>
-        </div>
+        {#if !SUPPORTS.isWebOS}<!-- it saves no files -->
+          <div class='local-list-btn-row'>
+            <button type='button' class='ui-btn ui-btn-quiet' use:click={exportXml}><span class='text-truncate'>{EXPORT_XML}</span></button>
+            <button type='button' class='ui-btn ui-btn-quiet' use:click={exportJson}><span class='text-truncate'>{EXPORT_JSON}</span></button>
+          </div>
+        {/if}
         {#if !SUPPORTS.isTV}
           <button type='button' class='ui-btn ui-btn-quiet' disabled={importing} on:click={() => importFileInput?.click()}>
-            <span class='text-truncate'>{importing ? IMPORTING_LIST : IMPORT_LIST}</span>
+            <span class='text-truncate'>{importing ? importLine : IMPORT_LIST}</span>
           </button>
         {/if}
         <button type='button' class='ui-btn ui-btn-danger-quiet' use:click={() => { confirming = true }}><span class='text-truncate'>{cardDelete}</span></button>
@@ -190,7 +178,7 @@
       <div class='text-muted text-md-right'>{CARD_EMPTY}</div>
       {#if !SUPPORTS.isTV}
         <button type='button' class='ui-btn ui-btn-quiet' disabled={importing} on:click={() => importFileInput?.click()}>
-          <span class='text-truncate'>{importing ? IMPORTING_LIST : IMPORT_LIST}</span>
+          <span class='text-truncate'>{importing ? importLine : IMPORT_LIST}</span>
         </button>
       {/if}
     {/if}

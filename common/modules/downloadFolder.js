@@ -23,12 +23,12 @@ import { COMMON, ANDROID } from '@/modules/bridge.js'
 /** The question on screen, if any: `done(proceed)` closes it; `true` lets the waiting download proceed, `false` cancels it. */
 export const folderQuestion = writable(/** @type {{ done: (proceed?: boolean) => void } | null} */ (null))
 
-/** The app's temporary download folder, for the texts that name it (asked from the main process once; null on Android). */
+/** The app's temporary download folder, for the texts that name it (asked from the main process once; null on Android/webOS). */
 export const temporaryFolder = writable(/** @type {string | null} */ (null))
-if (!SUPPORTS.isAndroid) Promise.resolve(COMMON.defaultDownloadFolder?.()).then((path) => { temporaryFolder.value = path || null }).catch(() => {})
+if (!SUPPORTS.isAndroid && !SUPPORTS.isWebOS) Promise.resolve(COMMON.defaultDownloadFolder?.()).then((path) => { temporaryFolder.value = path || null }).catch(() => {})
 
 /** Whether downloads are going to the temporary folder: no folder chosen. */
-export const usesTemporaryFolder = (value = settings.value) => !SUPPORTS.isAndroid && !value?.torrentPathNew
+export const usesTemporaryFolder = (value = settings.value) => !SUPPORTS.isAndroid && !SUPPORTS.isWebOS && !value?.torrentPathNew
 
 let waiting = null
 // Closed without an answer: not asked again until the app is started again.

@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { guardAppWindow, makeOpener } from './windowGuard.js'
+import { dnsTemplate, guardAppWindow, makeOpener } from './windowGuard.js'
 import { webAddress, samePage } from '@/modules/outsideLinks.js'
 import { DESCRIPTION_TAGS, DESCRIPTION_ATTR, webLinksOnly, clickedLink } from '@/modules/descriptionHtml.js'
 
@@ -119,6 +119,14 @@ await ok('the hidden engine window: nothing opens and nothing leaves its page', 
   assert.equal(navigate(contents, 'will-navigate', 'https://evil.example/'), true)
   assert.equal(navigate(contents, 'will-navigate', 'file:///C:/Program%20Files/Shiro/resources/app.asar/build/background.html'), false)
   assert.deepEqual(contents.windowOpen({ url: 'https://evil.example/' }), { action: 'deny' })
+})
+
+await ok('a secure DNS address keeps its template part; anything but https is none', () => {
+  assert.equal(dnsTemplate(' https://dns.example/dns-query{?dns} '), 'https://dns.example/dns-query{?dns}')
+  assert.equal(dnsTemplate('https://dns.example/dns-query'), 'https://dns.example/dns-query')
+  assert.equal(dnsTemplate('http://dns.example/dns-query{?dns}'), '')
+  assert.equal(dnsTemplate('dns.example'), '')
+  assert.ok(!/\s/.test(dnsTemplate('https://dns.example/a https://other.example/{?dns}')), 'one address, not two')
 })
 
 await ok('same page means same file or same address, whatever follows # or ?', () => {

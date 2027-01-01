@@ -13,11 +13,31 @@ import { MENU_OWNER } from './heldMenu.js'
 const AXIS_DEADZONE = 0.55
 const SCROLL_AXIS_DEADZONE = 0.25
 import { SUPPORTS } from '../support.js'
+import { eventCodeOfAction } from '../player/keybindRegistry.js'
 
 const REPEAT_INITIAL_MS = 320
 const REPEAT_RATE_MS = 115
 const HOLD_OK_MS = 480
 const STALE_GAMEPAD_MS = 650
+
+/** The key presses made here. @type {WeakSet<Event>} */
+const gamepadPresses = new WeakSet()
+/** Whether a key press came from a controller. @param {Event | null | undefined} event */
+export const isGamepadPress = (event) => !!event && gamepadPresses.has(event)
+
+/** In the player a button does its action whatever key the viewer gave that action. */
+const PLAYER_ACTIONS = {
+  ArrowLeft: 'fast_rewind',
+  ArrowRight: 'fast_forward',
+  ArrowUp: 'volume_up',
+  ArrowDown: 'volume_down',
+  VolumeUp: 'volume_up',
+  VolumeDown: 'volume_down',
+  Space: 'play_arrow',
+  PageUp: 'prev_chapter',
+  PageDown: 'next_chapter',
+  KeyE: 'episode_drawer'
+}
 
 const REMOTE_ID_RE = /\b(remote|rc|ir\b|consumer\s*control|tv\s*keypad|hdmi[\s_-]*cec|virtual[\s_-]*search)\b/i
 const TV_UA_RE = /Leanback|Android TV|\bAFT[A-Z]|\bTV\b/
@@ -117,11 +137,11 @@ export function readGamepadPressedKeys (gp, { inPlayer = false } = {}) {
     if (isDown(1)) pressed.push('Enter') // Cross
     if (isDown(2)) pressed.push('Escape') // Circle
     if (isDown(0)) pressed.push(inPlayer ? 'Space' : 'ContextMenu') // Square -> Play/Pause in player, Menu outside
-    if (isDown(3) && inPlayer) pressed.push('KeyQ') // Triangle -> Quick Actions in player
+    if (isDown(3) && inPlayer) pressed.push('PlayerMenu') // Triangle -> Player Settings in player
     if (isDown(4)) pressed.push(inPlayer ? 'PageUp' : 'GamepadPrevTab') // L1
     if (isDown(5)) pressed.push(inPlayer ? 'PageDown' : 'GamepadNextTab') // R1
-    if (isDown(6) && inPlayer) pressed.push('ArrowDown') // L2 -> Volume Down
-    if (isDown(7) && inPlayer) pressed.push('ArrowUp') // R2 -> Volume Up
+    if (isDown(6) && inPlayer) pressed.push('VolumeDown') // L2 -> Volume Down
+    if (isDown(7) && inPlayer) pressed.push('VolumeUp') // R2 -> Volume Up
     if (isDown(8) && inPlayer) pressed.push('KeyE') // Share -> Episodes
     if (isDown(9)) pressed.push(inPlayer ? 'Space' : 'ContextMenu') // Options -> Play/Pause in player, Menu outside
     return [...new Set(pressed)]
@@ -136,11 +156,11 @@ export function readGamepadPressedKeys (gp, { inPlayer = false } = {}) {
   if (isDown(0)) pressed.push('Enter') // A / Cross (OK; hold 480ms on card = ContextMenu)
   if (isDown(1)) pressed.push('Escape') // B / Circle (Back)
   if (isDown(2)) pressed.push(inPlayer ? 'Space' : 'ContextMenu') // X / Square -> Play/Pause in player, Context Menu outside
-  if (isDown(3) && inPlayer) pressed.push('KeyQ') // Y / Triangle -> Quick Actions in player
+  if (isDown(3) && inPlayer) pressed.push('PlayerMenu') // Y / Triangle -> Player Settings in player
   if (isDown(4)) pressed.push(inPlayer ? 'PageUp' : 'GamepadPrevTab') // LB / L1
   if (isDown(5)) pressed.push(inPlayer ? 'PageDown' : 'GamepadNextTab') // RB / R1
-  if (isDown(6) && inPlayer) pressed.push('ArrowDown') // LT / L2 -> Volume Down
-  if (isDown(7) && inPlayer) pressed.push('ArrowUp') // RT / R2 -> Volume Up
+  if (isDown(6) && inPlayer) pressed.push('VolumeDown') // LT / L2 -> Volume Down
+  if (isDown(7) && inPlayer) pressed.push('VolumeUp') // RT / R2 -> Volume Up
   if (isDown(8) && inPlayer) pressed.push('KeyE') // Back / Select / Share -> Episodes Drawer
   if (isDown(9)) pressed.push(inPlayer ? 'Space' : 'ContextMenu') // Start / Options -> Play/Pause in player, Context Menu outside
 
@@ -238,7 +258,9 @@ function dispatchSyntheticKey (keyCode, type = 'keydown', { repeat = false, inPl
     Escape: { key: 'Escape', code: 'Escape' },
     ContextMenu: { key: 'ContextMenu', code: 'ContextMenu' },
     Space: { key: ' ', code: 'Space' },
-    KeyQ: { key: 'q', code: 'KeyQ' },
+    PlayerMenu: { key: 'PlayerMenu', code: 'PlayerMenu' },
+    VolumeUp: { key: 'AudioVolumeUp', code: 'AudioVolumeUp' },
+    VolumeDown: { key: 'AudioVolumeDown', code: 'AudioVolumeDown' },
     KeyE: { key: 'e', code: 'KeyE' },
     PageUp: { key: 'PageUp', code: 'PageUp' },
     PageDown: { key: 'PageDown', code: 'PageDown' }
@@ -251,11 +273,12 @@ function dispatchSyntheticKey (keyCode, type = 'keydown', { repeat = false, inPl
 
   const ev = new KeyboardEvent(type, {
     key: spec.key,
-    code: spec.code,
+    code: (inPlayer && PLAYER_ACTIONS[resolvedKey] && eventCodeOfAction(PLAYER_ACTIONS[resolvedKey])) || spec.code,
     repeat,
     bubbles: true,
     cancelable: true
   })
+  gamepadPresses.add(ev)
   target.dispatchEvent(ev)
 
   // If Enter wasn't consumed by a keydown handler on a focused button/link/checkbox/tab, trigger click cleanly.
@@ -285,8 +308,8 @@ function dispatchSyntheticKey (keyCode, type = 'keydown', { repeat = false, inPl
     }
   }
 
-  // Native TV Back behavior: if Escape wasn't consumed by a modal/menu/popover outside the player, run Shiro's Back handler.
-  if (type === 'keydown' && resolvedKey === 'Escape' && !inPlayer && !ev.defaultPrevented) {
+  // Native TV Back behavior: if Escape wasn't consumed by a modal/menu/popover or the player, run Shiro's Back handler.
+  if (type === 'keydown' && resolvedKey === 'Escape' && !ev.defaultPrevented) {
     if (typeof onBack === 'function') onBack()
     else if (window.history.length > 1) window.history.back()
   }
@@ -320,7 +343,7 @@ export function initGamepadNavigation ({ isInPlayer = () => false, onBack = null
   const heldUntil = new Map()
   /** @type {Map<number, { ts: number, seenAt: number }>} */
   const padClock = new Map()
-  const repeatable = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
+  const repeatable = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'VolumeUp', 'VolumeDown'])
 
   function setGamepadVisualMode (active) {
     if (typeof document === 'undefined') return

@@ -92,6 +92,8 @@ export function selectLatestGithubRelease (releases = [], { channel = 'stable', 
 // ---------------------------------------------------------------------------
 
 export const UPDATE_REFUSED = 'This update could not be checked and was not installed.'
+/** The check itself could not be made now: the download stays, and the update is offered again (the hourly look for updates). */
+export const UPDATE_LATER = 'The update could not be checked right now. It stays on this device, and Shiro will offer it again later.'
 export const NOTE_LIMIT = 4096
 const NOTE_HEAD = 'shiro-update 1'
 const RELEASES = 'https://github.com/4Lajf/Shiro/releases/download'
@@ -273,7 +275,8 @@ export async function verifyUpdateNote (text, keys = []) {
 
 /**
  * Android update verification gate matching electron/src/main/updateCheck.js.
- * Active whenever UPDATE_KEYS holds at least one Ed25519 public key.
+ * Active whenever UPDATE_KEYS holds at least one Ed25519 public key. `answered` on `fetchNote`'s error: the release page did answer
+ * and there is no note; without it nothing is known (no connection, a busy server).
  */
 export function makeAndroidUpdateGate ({ keys = [], fetchNote, hashApk, removeApk = async () => {}, log = () => {} } = {}) {
   const active = Array.isArray(keys) && keys.length > 0
@@ -284,6 +287,7 @@ export function makeAndroidUpdateGate ({ keys = [], fetchNote, hashApk, removeAp
   }
   return {
     active,
+    /** `later`: not ok, and not refused either: its note could not be read now. The file stays, and is not installed before a check. */
     async verifyDownloaded ({ version, fileName }) {
       if (!active) return { ok: true, checked: false }
       if (!version || !fileName) return refuse('the update names no file or version')
@@ -291,7 +295,10 @@ export function makeAndroidUpdateGate ({ keys = [], fetchNote, hashApk, removeAp
       try {
         text = await fetchNote(noteAddress(version, fileName))
       } catch (err) {
-        return refuse(`its note could not be read: ${err?.message || err}`)
+        const why = `its note could not be read: ${err?.message || err}`
+        if (err?.answered) return refuse(why)
+        log('update not checked:', why)
+        return { ok: false, checked: false, later: true, why }
       }
       const note = await verifyUpdateNote(text, keys)
       if (!note) return refuse('its note is not signed by a key of ours')

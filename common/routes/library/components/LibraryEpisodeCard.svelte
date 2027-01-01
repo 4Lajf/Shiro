@@ -3,6 +3,7 @@
   import { Trash2, Server, MoreVertical } from 'lucide-svelte'
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
+  import { percentDone } from './downloadWords.js'
 
   export let episode = 1
   export let title = ''
@@ -103,7 +104,7 @@
 
   $: progressPct = Math.min(100, Math.max(0, (Number(progress) || 0) * 100))
   $: notAired = blank || !aired
-  $: downloadLabel = statusText || (progressPct > 0 ? `Downloading ${progressPct.toFixed(0)}%` : 'Looking for it…')
+  $: downloadLabel = statusText || (progressPct > 0 ? `Downloading ${percentDone(progress)}%` : 'Looking for it…')
   // Two cues, each always shown (owner 2026-11-03: not two badges; 2026-11-09: the dots came and went): the number turns blue when
   // watched; every aired episode has a dot, filled amber when its file is on disk, an empty ring when it is not.
   // A TV keeps nothing (R528): its episode rows show no downloaded or not-downloaded dot (review of 4 Dec).

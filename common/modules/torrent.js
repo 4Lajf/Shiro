@@ -17,17 +17,36 @@ import { clearSeasonalRuntimeProofs, replaceSeasonalFileMappings, setHash, prove
 import { TORRENT, ELECTRON } from '@/modules/bridge.js'
 import { playbackEpisode, stagedEpisodeList, createEpisodeRowMemory, createOnceGate, createStagedTargetMemory } from '@/modules/torrentEpisodes.js'
 import { normalizeFileIndexHints, manualDeliveryOpts } from '@/modules/torrentDelivery.js'
+import { filmMark } from '@/modules/anime/filmFile.js'
 import { makeEngineConnect } from '@/modules/engineConnect.js'
 import { makeStageReplay, droppedLine } from '@/modules/stageReplay.js'
 import { askDownloadFolderOnce, automaticDownloadMay, askForAutomaticDownload } from '@/modules/downloadFolder.js'
 import { servedChoiceOf, withServed } from '@/modules/servedChoice.js'
+import { takePlayTurn, watchPlayerFile } from '@/modules/playTurn.js'
 import { get } from 'svelte/store'
 import equal from 'fast-deep-equal/es6'
 import Debug from 'debug'
 const debug = Debug('ui:torrent')
 
+watchPlayerFile(() => files.value?.[0])
+
 const excludedToastMessages = ['no buffer space', 'localDescription']
-const torrentRx = /(^magnet:){1}|(^[A-F\d]{8,40}$){1}|(.*\.torrent$){1}/i
+export const torrentRx = /^(?:magnet:\?|(?:[a-f0-9]{40}|[a-z2-7]{32})$|https?:\/\/[^\s?#]+\.torrent(?:[?#][^\s]*)?$)/i
+
+/** Whether pasted text is a magnet link, infohash, or `.torrent` link. @param {string} raw */
+export function isDownloadLinkText (raw) {
+  const trimmed = String(raw || '').trim()
+  return Boolean(trimmed && torrentRx.test(trimmed))
+}
+
+/** Open a pasted magnet link, infohash, or `.torrent` URL as the viewer's own act. @param {string} raw */
+export function openPastedDownloadLink (raw) {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed || !torrentRx.test(trimmed)) return false
+  media.value = { torrent: true }
+  add(trimmed, null, null, true)
+  return true
+}
 let _settings
 
 // A seasonal proof is valid only for the background-worker instance and stage run that
@@ -109,6 +128,24 @@ const RESUME_GRACE_MS = 20_000
 /** Torrents optimistically removed in the UI while the worker finishes untracking: lowerHash -> when (`untrack`, `onStats`). */
 const untrackingAt = new Map()
 const UNTRACK_GRACE_MS = 30_000
+/** Downloads being removed: how many removals the engine has not reported yet, and whether the release was asked for again since (`removalReported`). @type {Map<string, { removals: number, isAskedAgain: boolean }>} */
+const leaving = new Map()
+function noteRemoval (hash) {
+  const key = String(hash).toLowerCase()
+  leaving.set(key, { removals: (leaving.get(key)?.removals || 0) + 1, isAskedAgain: false })
+}
+/**
+ * The engine removed a download. Deleting its files can take a while: what is kept for the release is the new download's by then, when it was
+ * asked for again meanwhile.
+ * @returns {boolean} whether what is kept for it is to be forgotten
+ */
+function removalReported (hash) {
+  const key = String(hash).toLowerCase()
+  const own = leaving.get(key)
+  if (!own) return true
+  if (--own.removals < 1) leaving.delete(key)
+  return !own.isAskedAgain
+}
 function isUntracking (hash) {
   const key = String(hash || '').toLowerCase()
   if (!key) return false
@@ -128,6 +165,21 @@ export const completedTorrents = writable([])
  * @type {import('simple-store-svelte').Writable<Set<string>>}
  */
 export const awayTorrents = writable(new Set())
+
+/** @type {Set<(refused: any) => void>} */
+const refusedListeners = new Set()
+/**
+ * Hear of each download the Download Server turned down for good, so that the same release is not asked for again at the next check. One it
+ * could not take for a passing reason is not told here: it waits in the downloading list and is asked for again.
+ * @param {(refused: { infoHash: string, reason: string, message: string, episodes: number[], targetMediaId: number | null,
+ *   targetEpisode: number | null, unattended: boolean }) => void} callback `reason`: relayServerConfig.js `relayRefusalReason`; `message`: the
+ *   words the viewer is shown
+ * @returns {() => void} stops it
+ */
+export function onRefusedDownload (callback) {
+  refusedListeners.add(callback)
+  return () => refusedListeners.delete(callback)
+}
 
 /**
  * The last per-episode rows the worker reported for each torrent. The worker sends rows only
@@ -155,9 +207,8 @@ export const episodePickerGate = createOnceGate({
 
 clipboard.addEventListener('text', ({ detail }) => {
   for (const { text } of detail) {
-    if (page.value !== page.WATCH_TOGETHER && torrentRx.exec(text)) {
-      media.value = { torrent: true }
-      add(text, null, null, true)
+    if (page.value !== page.WATCH_TOGETHER && openPastedDownloadLink(text)) {
+      break
     }
   }
 })
@@ -202,7 +253,7 @@ function mergedTrackers (value) {
  */
 function clientSettings (value) {
   if (SUPPORTS.isTV) value = { ...value, torrentPersist: false, seedingLimit: 1, torrentStreamedDownload: true, maxConns: Math.min(Number(value.maxConns) || 20, 20) }
-  return { userID: cache.cacheID, dht: !value.torrentDHT, torrentUTP: !value.torrentUTP, torrentPeX: !value.torrentPeX, maxConns: value.maxConns, downloadLimit: speedLimit(value.torrentSpeed), uploadLimit: speedLimit(value.torrentSpeed), torrentPort: value.torrentPort || 0, dhtPort: value.dhtPort || 0, torrentPersist: value.torrentPersist, torrentStreamedDownload: value.torrentStreamedDownload, torrentPathNew: value.torrentPathNew, playerPath: value.playerPath, seedingLimit: value.seedingLimit, trackers: mergedTrackers(value), torboxEnabled: value.torboxEnabled !== false, torboxApiKey: String(value.torboxApiKey || '').trim(), torboxUseUsenet: value.torboxUseUsenet !== false, relayServer: normalizeRelayServerConfig(value.relayServer), debug: get(debugStore), seasonalProofSessionId }
+  return { userID: cache.cacheID, dht: !value.torrentDHT, torrentUTP: !value.torrentUTP, torrentPeX: !value.torrentPeX, maxConns: value.maxConns, downloadLimit: speedLimit(value.torrentSpeed), uploadLimit: speedLimit(value.torrentSpeed), torrentPort: value.torrentPort || 0, dhtPort: value.dhtPort || 0, torrentPersist: value.torrentPersist, torrentStreamedDownload: value.torrentStreamedDownload, torrentPathNew: value.torrentPathNew, seasonal: { downloadPath: String(value.seasonal?.downloadPath || '').trim() }, playerPath: value.playerPath, seedingLimit: value.seedingLimit, trackers: mergedTrackers(value), torboxEnabled: value.torboxEnabled !== false, torboxApiKey: String(value.torboxApiKey || '').trim(), torboxUseUsenet: !SUPPORTS.isAndroid && !SUPPORTS.isWebOS && value.torboxUseUsenet === true, relayServer: { ...normalizeRelayServerConfig(value.relayServer), hasRawInput: Boolean(String(value?.relayServer?.url || '').trim() || String(value?.relayServer?.token || '').trim()) }, debug: get(debugStore), seasonalProofSessionId }
 }
 
 _settings = clientSettings(settings.value)
@@ -246,13 +297,15 @@ function connectTorrentPort (noticeAfter = 8) {
 
 function handleTorrentRequest (opts) {
   ELECTRON.showAndFocus()
-  const logOpts = opts?.base64 && typeof opts?.magnet === 'string'
+  const isExternalBase64 = Boolean(opts?.base64 && typeof opts?.magnet === 'string' && opts.magnet.length)
+  const logOpts = isExternalBase64
     ? { ...opts, magnet: `[base64:${opts.magnet.length} chars]` }
-    : opts
+    : (opts?.magnet instanceof Uint8Array ? { ...opts, magnet: `[uint8array:${opts.magnet.byteLength} bytes]` } : opts)
   debug(`Got torrent request for:`, JSON.stringify(logOpts))
-  // A link opened outside the app asks first. Magnets go through askLinkDownload; external .torrent files confirm via askConfirm.
+  // A link opened outside the app asks first: magnets go through askLinkDownload; Android external .torrent intents (base64)
+  // confirm via askConfirm. Desktop local .torrent files opened directly by the user are the viewer's own act (linkDownload.js).
   if (opts.outside) {
-    if (opts.base64 && typeof opts.magnet === 'string' && opts.magnet.length) {
+    if (isExternalBase64) {
       import('@/modules/confirmDialog.js').then(async ({ askConfirm }) => {
         const ok = await askConfirm({
           title: 'Open external media link?',
@@ -269,8 +322,9 @@ function handleTorrentRequest (opts) {
   }
   // The app's own notification button, with the fingerprint it was shown for: only that very release is added (linkDownload.js).
   if (opts.own) {
+    const turn = takePlayTurn()
     return void ownDownload(opts.magnet, opts.own, { trackers: mergedTrackers(settings.value) })
-      .then((payload) => (payload ? add(payload) : toast.error("Shiro didn't add that download", { description: 'The link in the notification is not the download it was shown for.', duration: 10_000 })))
+      .then((payload) => (payload ? !turn.isReplaced() && add(payload) : toast.error("Shiro didn't add that download", { description: 'The link in the notification is not the download it was shown for.', duration: 10_000 })))
       .catch((error) => debug('own download failed', error))
   }
   add(opts.magnet, null, null, null, opts.base64)
@@ -314,6 +368,7 @@ export function ensureTorrentEngineStarted () {
       torrentPortReady.value = false
       // Reject any buffered File#done payload from the crashed worker before reconnecting.
       rotateSeasonalProofSession()
+      leaving.clear() // nothing more is heard of those removals
       _settings = clientSettings(settings.value)
       // A second crash while the reconnect is still running: that run goes on (with the new settings) and sets the client up once.
       if (!engineConnect.connecting) connectTorrentPort(5).then(() => afterEngineConnected()).catch(() => {})
@@ -390,7 +445,7 @@ export function ensureTorrentEngineStarted () {
         debug(`Ignoring stale/unbound seasonal file proof for ${hash}`)
         return
       }
-      replaceSeasonalFileMappings(hash, detail?.mappings)
+      replaceSeasonalFileMappings(hash, detail?.mappings, { merge: detail?.merge === true })
       // A target may become ready while the rest of its pack still downloads. Store activity
       // does not necessarily change at the same instant as this precise child proof.
       import('@/modules/seasonal/grab/statusBridge.js')
@@ -410,7 +465,8 @@ export function ensureTorrentEngineStarted () {
     TORRENT.onLoaded(detail => {
       cache.setEntry(caches.GENERAL, 'loadedTorrent', detail)
       debug(`Got loaded request for torrent:`, detail?.infoHash)
-      deduplicate(detail?.infoHash)
+      // One played from the disk or streamed (TorBox, the Download Server) is not in the engine, so nothing would list it again: its row stays.
+      if (!detail?.torbox) deduplicate(detail?.infoHash)
     })
 
     TORRENT.onAway?.(detail => {
@@ -418,13 +474,24 @@ export function ensureTorrentEngineStarted () {
       awayTorrents.set(new Set((Array.isArray(detail) ? detail : []).map(hash => String(hash).toLowerCase())))
     })
 
+    TORRENT.onRefused?.(detail => {
+      if (!detail?.infoHash) return
+      debug('The Download Server refused a download:', JSON.stringify(detail))
+      stageReplay.taken(detail.infoHash)
+      for (const callback of refusedListeners) {
+        try { callback(detail) } catch (error) { debug('hearing of a refused download failed', error) }
+      }
+    })
+
     TORRENT.onUntrack(detail => {
       debug(`Got untrack request for torrent:`, JSON.stringify(detail))
       const h = typeof detail === 'string' ? detail : detail?.hash
       if (h) untrackingAt.delete(String(h).toLowerCase())
-      forgetSeasonalProofRun(h)
-      episodeRowMemory.forget(h)
-      stagedTargetMemory.forget(h)
+      if (removalReported(h)) {
+        forgetSeasonalProofRun(h)
+        episodeRowMemory.forget(h)
+        stagedTargetMemory.forget(h)
+      }
       deduplicate(h)
     })
 
@@ -432,12 +499,11 @@ export function ensureTorrentEngineStarted () {
       const list = Array.isArray(hashes) ? hashes.filter(Boolean) : []
       if (!list.length) return
       debug(`Got untrack_many for ${list.length} torrent(s)`)
-      for (const h of list) {
-        untrackingAt.delete(String(h).toLowerCase())
-        forgetSeasonalProofRun(h)
-      }
-      episodeRowMemory.forgetMany(list)
-      stagedTargetMemory.forgetMany(list)
+      for (const h of list) untrackingAt.delete(String(h).toLowerCase())
+      const gone = list.filter(removalReported)
+      for (const h of gone) forgetSeasonalProofRun(h)
+      episodeRowMemory.forgetMany(gone)
+      stagedTargetMemory.forgetMany(gone)
       deduplicateMany(list)
     })
 
@@ -466,6 +532,7 @@ export function ensureTorrentEngineStarted () {
     TORRENT.onComplete(detail => {
       stageReplay.taken(detail?.infoHash)
       debug(`Completed torrent:`, JSON.stringify(detail))
+      untrackingAt.delete(String(detail?.infoHash || '').toLowerCase()) // a removal can end with it still listed: it is not hidden then
       const completedHash = normalizedSeasonalProofHash(detail?.infoHash)
       // Keep a proof long enough for the exact target to transition ready, but never reuse its
       // run token for a later re-stage: the worker object is about to be removed/persisted.
@@ -529,11 +596,13 @@ function isTorrentOwnedInLibrary (hash) {
 
 startEphemeralW2GCleanup({
   isOwned: isTorrentOwnedInLibrary,
-  isActive: (hash) => equalsIgnoreCase(loadedTorrent.value?.infoHash, hash),
+  isActive: (hash) => equalsIgnoreCase(loadedTorrent.value?.infoHash, hash) ||
+    (Array.isArray(files.value) && files.value.some((f) => equalsIgnoreCase(f?.infoHash || f?.torrentHash, hash))),
   isReady: () => torrentPortReady.value,
   onExpire: (hash) => {
     debug('Auto-deleting expired ephemeral Watch Together download:', hash)
-    untrack(hash, { destroyStore: true })
+    // The engine says when it is gone (`onUntrack`): one that was there before, or was asked for since, stays in the lists.
+    TORRENT.untrack({ hash, lobby: true })
   }
 })
 
@@ -545,19 +614,35 @@ startEphemeralW2GCleanup({
  */
 export async function addEphemeralW2G (magnet) {
   const link = linkedMagnet(magnet)
-  if (!link) return
+  if (!link) return false
   trackEphemeralW2G(link.hash)
   return add(link.magnet, null, link.hash, undefined, false, { ephemeral: true })
 }
 
+/**
+ * Play a release.
+ * @returns {Promise<boolean>} whether the play was handed to the engine; false when it was given up (a TV that cannot play it, the
+ *   viewer said no to mobile data or closed the folder question, or something else was opened meanwhile)
+ */
 export async function add(torrentID, search, hash, magnet, base64 = false, { ephemeral = false } = {}) {
   if (torrentID) {
+    if (SUPPORTS.isWebOS) {
+      toast.info('Direct playback is not supported on this TV', {
+        description: 'Pair with Shiro on your PC in Settings > Client to stream or download episodes.'
+      })
+      return false
+    }
+    const turn = takePlayTurn()
+    if (!ephemeral) {
+      const explicitHash = hash || (typeof torrentID === 'string' ? linkedMagnet(torrentID)?.hash : '')
+      if (explicitHash) promoteEphemeralW2G(explicitHash)
+    }
     const prevHash = loadedTorrent.value?.infoHash
     if (prevHash && !equalsIgnoreCase(prevHash, hash)) touchEphemeralW2G(prevHash)
     ensureTorrentEngineStarted()
     if (SUPPORTS.isAndroid && !SUPPORTS.isTV) {
       const { confirmCellularStream } = await import('@/modules/cellularGuard.js')
-      if (!(await confirmCellularStream())) return
+      if (!(await confirmCellularStream())) return false
     }
     // A play that names a link and an episode, with no file choice yet (a feed notification's click: rss.js is upstream's file
     // and calls this directly): the server's file choice is taken when the episode's list has the release (servedChoice.js).
@@ -574,7 +659,8 @@ export async function add(torrentID, search, hash, magnet, base64 = false, { eph
     }
     // A play downloads too: the viewer is asked once where downloads go (downloadFolder.js),
     // except for ephemeral Watch Together streams which auto-delete after watching.
-    if (!ephemeral && !(await askDownloadFolderOnce())) return
+    if (!ephemeral && !(await askDownloadFolderOnce())) return false
+    if (turn.isReplaced()) return false // nothing is waited for from here on
     debug('Adding torrent', JSON.stringify({ torrentID, search, hash, magnet }))
     if (search?.clearFiles !== false) files.set([])
     if (search?.navigate !== false) page.navigateTo(page.PLAYER)
@@ -600,8 +686,13 @@ export async function add(torrentID, search, hash, magnet, base64 = false, { eph
     // from the download list names its file itself (`fileHash`); its episode label can be wrong.
     const asked = search?.delivery?.opts || (search?.media?.format ? manualDeliveryOpts(search) : undefined)
     const episodes = stagedEpisodeList(search?.delivery?.episodes, search?.fileHash ? undefined : search?.episode)
-    TORRENT.stream(torrentID, (equalsIgnoreCase(hash, torrentID) && torrentID) || false, magnet, base64, search ? { ...(asked || {}), episodes } : undefined)
+    const fileHash = typeof search?.fileHash === 'string' && search.fileHash.trim() ? search.fileHash.trim() : undefined
+    const streamHash = (equalsIgnoreCase(hash, torrentID) && torrentID) ||
+      (typeof hash === 'string' && /^[a-f0-9]{40}$/i.test(hash.trim()) ? hash.trim().toLowerCase() : false)
+    TORRENT.stream(torrentID, streamHash, magnet, base64, search ? { ...(asked || {}), ...filmMark(search.media), episodes, ...(fileHash ? { fileHash } : {}) } : (ephemeral ? { lobby: true } : undefined))
+    return true
   }
+  return false
 }
 /**
  * @param {string | Uint8Array} torrentID
@@ -610,7 +701,7 @@ export async function add(torrentID, search, hash, magnet, base64 = false, { eph
  * @param {string} [downloadPath] Optional per-stage download folder (AutoGrab seasonal path).
  * @param {number[]} [episodes] Wanted episodes. A batch downloads only these files;
  *   omit to take the whole torrent (manual adds, session restore).
- * @param {{ extrasTarget?: boolean, extrasKind?: string | null, seasonHint?: number, targetMediaId?: number, targetEpisode?: number, fileIndexHints?: Array<{ index: number, path?: string, source?: string }> }} [opts]
+ * @param {{ extrasTarget?: boolean, extrasKind?: string | null, seasonHint?: number, targetMediaId?: number, targetEpisode?: number, unattended?: boolean, askedByViewer?: boolean, fileIndexHints?: Array<{ index: number, path?: string, source?: string }> }} [opts]
  *   Prefer OVA/Special files inside a parent pack. The worker validates a provider hint
  *   against the actual manifest path before it can select anything.
  */
@@ -618,17 +709,17 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
   // An Android TV keeps nothing (owner rule R528, review of 4 Dec): it offers no downloads, and one asked for anyway is not made.
   if (SUPPORTS.isTV) {
     debug('Not downloading on a TV: episodes are only streamed there')
-    return
+    return { cancelled: true }
   }
   if (torrentID) {
     const explicitHash = hash || (typeof torrentID === 'string' ? linkedMagnet(torrentID)?.hash : '')
     if (explicitHash) promoteEphemeralW2G(explicitHash)
     if (SUPPORTS.isAndroid && !SUPPORTS.isTV && !opts?.unattended && !opts?.askedAgain) {
       const { confirmCellularMedia } = await import('@/modules/cellularGuard.js')
-      if (!(await confirmCellularMedia({ action: 'download' }))) return
+      if (!(await confirmCellularMedia({ action: 'download' }))) return { cancelled: true }
     }
     // A download the viewer started: asked once where downloads go. Cancelling/dismissing aborts staging.
-    if (!opts?.unattended && !opts?.askedAgain && !(await askDownloadFolderOnce())) return
+    if (!opts?.unattended && !opts?.askedAgain && !(await askDownloadFolderOnce())) return { cancelled: true }
     // One the app started: the viewer is asked as well (never over the player), and on an install that holds no download yet
     // nothing is sent until they answer. AutoGrab asks the same before it fetches anything (grab/enqueue.js); this is the last
     // door, so no path writes into the temporary folder unasked.
@@ -642,7 +733,7 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
     stageReplay.asked([torrentID, search, hash, downloadPath, episodes, opts])
     if (!torrentPortReady.value) {
       debug('The torrent engine is away; this download is asked for when it is back')
-      return
+      return { queued: true, waiting: 'engine' }
     }
     const idKind = torrentID instanceof Uint8Array
       ? `bytes:${torrentID.byteLength}`
@@ -653,13 +744,15 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
     // Pass the known infoHash when available (a URL or magnet is not a hash).
     // Episode 0 (a prologue, an S00 special) is a wanted episode too; a missing episode is not.
     const wanted = stagedEpisodeList(episodes, search?.episode)
+    const removed = hash && leaving.get(String(hash).toLowerCase())
+    if (removed) removed.isAskedAgain = true
     if (hash && search?.media?.id) stagedTargetMemory.remember(hash, { mediaId: search.media.id, episode: search.episode })
     // A hand-queued release (the search modal, a torrent button) passes no delivery hints.
     // Derive them the way AutoGrab does, so a parent pack queued for an OVA/Special extracts
     // the extra rather than the TV episode with the same number. A caller that set any
     // delivery field (AutoGrab) is left exactly as it was.
     // (`unattended` says who started the download, not what to deliver: it does not count as a delivery field.)
-    if (search?.media?.format && (opts == null || !Object.entries(opts).some(([key, value]) => key !== 'unattended' && key !== 'askedAgain' && key !== 'holdsDownloads' && value !== undefined))) {
+    if (search?.media?.format && (opts == null || !Object.entries(opts).some(([key, value]) => key !== 'unattended' && key !== 'askedByViewer' && key !== 'askedAgain' && key !== 'holdsDownloads' && value !== undefined))) {
       opts = manualDeliveryOpts(search, opts)
     }
     // The index server's proven files (`source: 'index'`, torrentDelivery.js); anything else never selects a file.
@@ -672,12 +765,17 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
     // A known infohash is essential for automatic delivery credit. Hashless URLs may still
     // download, but they cannot bind a later File#done event to this ledger row.
     const proofRun = hasTargetReference ? beginSeasonalProofRun(hash) : null
-    const stageOpts = opts?.extrasTarget || fileIndexHints.length || hasTargetReference || proofRun || (Number.isFinite(seasonHint) && seasonHint > 0) || opts?.unattended === true
+    // (Said only with an episode to tell apart by it.)
+    const ofFilm = wanted.length || fileIndexHints.length ? filmMark(search?.media) : {}
+    const stageOpts = opts?.extrasTarget || ofFilm.isFilm != null || fileIndexHints.length || hasTargetReference || proofRun || (Number.isFinite(seasonHint) && seasonHint > 0) || opts?.unattended === true || opts?.askedByViewer === true
       ? {
           // Who started it goes to the engine too: a request by hand lifts the viewer's earlier drop of that episode's file,
           // one the app makes by itself does not (client/core/webtorrent.js, torrentSelection.js `droppedAfterRequest`).
+          // `askedByViewer`: the app hands it over with no question, and a viewer picked it all the same (on their phone).
           ...(opts?.unattended === true ? { unattended: true } : {}),
+          ...(opts?.askedByViewer === true ? { askedByViewer: true } : {}),
           ...(opts?.extrasTarget ? { extrasTarget: true, ...(opts.extrasKind ? { extrasKind: opts.extrasKind } : {}) } : {}),
+          ...ofFilm,
           ...(hasTargetReference ? { targetMediaId, targetEpisode } : {}),
           ...(Number.isFinite(seasonHint) && seasonHint > 0 ? { seasonHint } : {}),
           ...(proofRun ? { seasonalProofSessionId: proofRun.sessionId, seasonalProofRunId: proofRun.runId } : {}),
@@ -692,6 +790,7 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
       stageOpts
     )
     if (hash) showAsDownloading(hash)
+    return { queued: true }
   }
 }
 
@@ -722,7 +821,8 @@ export async function unload(torrent, hash, force = false) {
 /**
  * Remove a torrent from Shiro's lists.
  * @param {string} hash
- * @param {{ destroyStore?: boolean }} [opts] `destroyStore: false` keeps downloaded files on disk.
+ * @param {{ destroyStore?: boolean, onlyOwn?: boolean }} [opts] `destroyStore: false` keeps downloaded files on disk. `onlyOwn`: the app
+ *   removes it by itself, so only the files the download made are deleted, none that was there before or that another download holds.
  */
 export async function untrack(hash, opts = {}) {
   if (hash) {
@@ -731,6 +831,7 @@ export async function untrack(hash, opts = {}) {
     // The command is asynchronous across the MessagePort. Invalidate before posting it so a
     // buffered old File#done mapping cannot land in the gap before `onUntrack` returns.
     untrackingAt.set(String(hash).toLowerCase(), Date.now())
+    noteRemoval(hash)
     forgetSeasonalProofRun(hash)
     episodeRowMemory.forget(hash)
     stagedTargetMemory.forget(hash)
@@ -740,7 +841,7 @@ export async function untrack(hash, opts = {}) {
       loadedTorrent.update(() => ({}))
     }
     deduplicate(hash)
-    TORRENT.untrack(destroyStore ? hash : { hash, destroyStore: false })
+    TORRENT.untrack(destroyStore ? (opts.onlyOwn === true ? { hash, onlyOwn: true } : hash) : { hash, destroyStore: false })
   }
 }
 
@@ -759,6 +860,7 @@ export async function untrackMany (hashes = [], opts = {}) {
   let clearedLoaded = false
   for (const hash of unique) {
     untrackingAt.set(hash.toLowerCase(), now)
+    noteRemoval(hash)
     forgetSeasonalProofRun(hash)
     if (!clearedLoaded && equalsIgnoreCase(loadedTorrent.value?.infoHash, hash)) {
       clearedLoaded = true
@@ -792,6 +894,7 @@ export async function pause(hash) {
 export function resume (hash) {
   if (!hash) return
   debug('Resuming torrent', hash)
+  promoteEphemeralW2G(hash)
   TORRENT.resume(hash)
   // A paused download is already in its list; one from the finished list is loaded again by the worker.
   if (completedTorrents.value.some(torrent => equalsIgnoreCase(torrent.infoHash, hash))) showAsDownloading(hash)
@@ -825,6 +928,19 @@ export function dropEpisode(hash, index) {
 }
 
 /**
+ * Drop specific disk file paths that were already deleted (e.g. by Smart Storage Cleanup)
+ * from a torrent's wanted selection and TorBox/Relay kept metadata so it never re-downloads them.
+ * @param {string} hash
+ * @param {string[]} paths
+ */
+export function dropDeletedPaths (hash, paths) {
+  const list = Array.isArray(paths) ? paths.filter((p) => typeof p === 'string' && p) : []
+  if (!hash || !list.length) return
+  debug('Dropping deleted paths from torrent', hash, list.length)
+  TORRENT.dropPaths?.(hash, list)
+}
+
+/**
  * Bring one more file of a download's release in (a subtitle pack, a booklet, another episode), or leave a brought-in file out
  * again. By default a download holds only its episode and the subtitle, font and audio files that belong to it; the Downloads
  * list shows the rest (`otherFiles` on a download row). A blocked file is never brought in; leaving out deletes nothing.
@@ -835,6 +951,7 @@ export function dropEpisode(hash, index) {
 export function bringFile (hash, index, confirmed = false) {
   if (!hash || !Number.isInteger(Number(index))) return
   debug('Bringing a file in', hash, index)
+  promoteEphemeralW2G(hash)
   TORRENT.bringFile(hash, Number(index), confirmed === true)
 }
 
@@ -895,7 +1012,9 @@ function setupTorrentClient() {
   if (!settings.value.disableStartupTorrent && !SUPPORTS.isTV) TORRENT.restoreSession(cache.getEntry(caches.GENERAL, 'stagingTorrents').filter(Boolean), cache.getEntry(caches.GENERAL, 'seedingTorrents').filter(Boolean), cache.getEntry(caches.GENERAL, 'completedTorrents').filter(Boolean), cache.getEntry(caches.GENERAL, 'loadedTorrent'))
   else {
     debug(`Unloading torrent(s) from previous session`)
-    TORRENT.unload(cache.getEntry(caches.GENERAL, 'loadedTorrent'))
+    // With nothing to unload the engine would take it for "the player was closed", and give up a play asked for before it was ready.
+    const last = cache.getEntry(caches.GENERAL, 'loadedTorrent')
+    if (last) TORRENT.unload(last)
     const unloadedCompleted = Array.from(new Set([...(cache.getEntry(caches.GENERAL, 'completedTorrents') || []), ...(cache.getEntry(caches.GENERAL, 'seedingTorrents') || []), ...(cache.getEntry(caches.GENERAL, 'stagingTorrents') || [])])).filter(Boolean)
     cache.setEntry(caches.GENERAL, 'loadedTorrent', {})
     cache.setEntry(caches.GENERAL, 'completedTorrents', unloadedCompleted)
@@ -907,15 +1026,13 @@ function setupTorrentClient() {
 
 function notify(type, detail) {
   debug(`${capitalize(type)}:`, detail.message || JSON.stringify(detail))
-  if (type === 'info' || settings.value.toasts.includes('All') || settings.value.toasts.includes('Warnings')) {
-    for (const exclude of excludedToastMessages) {
-      if ((detail.message || detail)?.toLowerCase()?.includes(exclude)) return
-    }
-    const { title, description } = plainTorrentNotice(type, '' + (detail.message || detail))
-    // The engine's own text, for "Show error details" (errorDetails.js): shown under the plain line when it was reworded.
-    const raw = '' + (detail.message || detail)
-    if (type === 'warn') toast.warning(title, { description, raw })
-    else if (type === 'error') toast.error(title, { description, raw })
-    else toast(title, { description })
+  for (const exclude of excludedToastMessages) {
+    if ((detail.message || detail)?.toLowerCase()?.includes(exclude)) return
   }
+  const { title, description } = plainTorrentNotice(type, '' + (detail.message || detail))
+  // The engine's own text, for "Show error details" (errorDetails.js): shown under the plain line when it was reworded.
+  const raw = '' + (detail.message || detail)
+  if (type === 'warn') toast.warning(title, { description, raw })
+  else if (type === 'error') toast.error(title, { description, raw })
+  else toast.message(title, { description })
 }

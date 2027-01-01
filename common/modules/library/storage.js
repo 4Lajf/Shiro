@@ -50,6 +50,12 @@ export function libraryBytes (cards) {
   return sum
 }
 
+/** What a download's files take on disk, from the rows kept of them (a pack taken for one episode holds that one); 0 with no rows. @param {Array<{ downloaded?: number }> | null | undefined} rows */
+export const heldBytes = (rows) => (rows || []).reduce((sum, row) => sum + (Number(row?.downloaded) || 0), 0)
+
+/** What a download takes on disk by its own size, when nothing is known of its files: a pack taken in part counts whole. @param {{ size?: number, downloaded?: number, progress?: number }} t */
+export const downloadedBytes = (t) => Number(t?.downloaded) > 0 ? Number(t.downloaded) : (Number(t?.size) || 0) * Math.min(1, Math.max(0, Number(t?.progress) || 0))
+
 /**
  * Downloads no Library show claims (played-only, unfinished, files no show matched): coordinator's change 3, shown as one figure
  * that opens Downloads. A download counts once, by its own size on disk.
@@ -64,8 +70,7 @@ export function otherDownloadBytes (torrents, libraryHashes) {
     const hash = String(t?.infoHash || '').toLowerCase()
     if (!hash || claimed.has(hash) || seen.has(hash)) continue
     seen.add(hash)
-    const onDisk = Number(t?.downloaded) > 0 ? Number(t.downloaded) : (Number(t?.size) || 0) * Math.min(1, Math.max(0, Number(t?.progress) || 0))
-    sum += onDisk
+    sum += downloadedBytes(t)
   }
   return Math.round(sum)
 }

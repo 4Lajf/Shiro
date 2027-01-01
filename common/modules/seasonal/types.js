@@ -53,7 +53,8 @@
  * @property {import('@/modules/providers/anilist/al.d.ts').Media} media
  * @property {number} progress
  * @property {number} latestAired
- * @property {number | null} nextEpisode First missing *aired* episode, or null when caught up
+ * @property {number | null} nextEpisode First missing *aired* episode, as the show numbers it, or null when caught up
+ * @property {boolean} [isFromZero] whether the show was known to have an episode 0 when the card was made (anime/nextEpisode.js `cardEpisode`)
  * @property {number | null} [upcomingEpisode] Next episode that has not aired yet
  * @property {number | null} airsAtMs
  * @property {{ time: Date | null, episode: string, delayedIndefinitely?: boolean, dueAt?: Date | null } | null} [airingAtInfo]

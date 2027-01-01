@@ -11,6 +11,8 @@
   export let compact = false
   export let fill = false
   export let busy = false
+  /** The section could not be loaded: what its "Try again" button does. @type {(() => void) | null} */
+  export let onRetry = null
 
   $: iconSize = fill ? '1.8rem' : (compact ? '1.45rem' : '1.55rem')
   $: iconStroke = fill ? 1.65 : 1.75
@@ -31,6 +33,9 @@
         <div class='empty-sub'>{subtitle}</div>
       {/if}
     </div>
+    {#if onRetry}
+      <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm flex-shrink-0' on:click={onRetry}>Try again</button>
+    {/if}
   </div>
 </div>
 

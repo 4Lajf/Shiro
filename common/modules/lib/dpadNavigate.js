@@ -434,6 +434,9 @@ function desiredHorizontalScroll (target, row) {
   return Math.min(maxLeft, Math.max(0, nextLeft))
 }
 
+/** A menu that opens from a button and closes when what is behind it scrolls (NestedDropdown.svelte). */
+const DROPDOWN_SELECTOR = '.nd-panel'
+
 /**
  * Scroll `target` cleanly into view with Netflix-style eased gliding on TV (cancels cleanly per scroller on rapid repeats).
  * - Moving Left/Right inside a horizontal row glides ONLY horizontally (never vertically yanking the page).
@@ -447,7 +450,9 @@ function desiredHorizontalScroll (target, row) {
  */
 function scrollControlIntoView (target, direction, ownRow, targetRow) {
   if (!isTvMode()) {
-    target.scrollIntoView({ block: 'center', inline: target.closest?.('.week-grid') ? 'nearest' : 'center', behavior: 'smooth' })
+    // A row of an open menu is in sight already, or its own list brings it there: centring it scrolled the window behind, which closes the menu.
+    if (target.closest?.(DROPDOWN_SELECTOR)) target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    else target.scrollIntoView({ block: 'center', inline: target.closest?.('.week-grid') ? 'nearest' : 'center', behavior: 'smooth' })
     return
   }
   const hDur = fastNavActive ? 75 : 190
@@ -475,7 +480,7 @@ function scrollControlIntoView (target, direction, ownRow, targetRow) {
         vScrollers.push(node)
       }
     }
-    if (st.position === 'fixed') break
+    if (st.position === 'fixed' || node.matches?.(DROPDOWN_SELECTOR)) break
     if (st.position === 'sticky') sawSticky = true
     node = node.parentElement
   }

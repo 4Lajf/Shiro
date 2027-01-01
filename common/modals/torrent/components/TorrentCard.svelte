@@ -13,6 +13,7 @@
   import { packOnlyLine, PACK_WHOLE_SIZE } from '@/modules/seasonal/grab/packWords.js'
   import ProgramFilesNote from './ProgramFilesNote.svelte'
   import { toast } from 'svelte-sonner'
+  import { listEpisode } from '@/modules/anime/nextEpisode.js'
   import { Layers, BadgeCheck, HardDrive, Server, FileQuestion, AlertCircle, TriangleAlert, Award, Cast, MoreVertical } from 'lucide-svelte'
   import { hoverTip, showTouchTip } from '@/modules/lib/hoverTip.js'
   import { seederTier } from '@/modules/seasonal/grab/seedTier.js'
@@ -593,7 +594,7 @@
     groupsMatch(result?.parseObject?.release_group, groupPref.group)
 
   const hasSpoiler = $settings.spoilerStatus.includes(media?.mediaListEntry?.status ?? 'NOTONLIST')
-  const isSpoiler = hasSpoiler && (media?.mediaListEntry?.progress ?? 0) < episode
+  const isSpoiler = hasSpoiler && (media?.mediaListEntry?.progress ?? 0) < listEpisode(episode, media?.id)
 
   $: errorType = type === 'error' ? (result.title?.match(/no results|no matching|none were usable|extension is not enabled/i) ? 'warning' : 'error') : ''
 
@@ -641,13 +642,14 @@
   /** @type {HTMLElement | null} */
   let menuLayerEl = null
   // An Android TV streams and keeps nothing (owner rule R528, review of 4 Dec): a click there always plays, and only the episode
-  // watched is fetched from a download of several.
-  $: clickAction = SUPPORTS.isAndroid ? 'play' : ($settings.torrentClickAction || 'download')
+  // watched is fetched from a download of several. On webOS TV (no local torrent worker), clicks offload to a paired PC.
+  $: clickAction = SUPPORTS.isWebOS ? ($remoteServerCanDownload ? 'download' : 'none') : (SUPPORTS.isAndroid ? 'play' : ($settings.torrentClickAction || 'download'))
   // A download of several episodes: the row says that only this one is downloaded (packWords.js).
   $: packOnly = result?.batch && packSize ? packOnlyLine({ episode, streamed: SUPPORTS.isTV || $settings.torrentStreamedDownload !== false }) : ''
   $: isRemote = result?.kind === 'remote' || !!result?.source?.remote
-  $: hasTorrent = !isRemote && result?.kind !== 'nzb' && !!result?.link
-  $: hasNzb = !SUPPORTS.isAndroid && !isRemote && (result?.kind === 'nzb' || !!result?.nzbUrl)
+  $: isLocalSaved = result?.kind === 'localFile' || result?.kind === 'offline'
+  $: hasTorrent = !isRemote && !isLocalSaved && result?.kind !== 'nzb' && !!result?.link
+  $: hasNzb = !SUPPORTS.isAndroid && !SUPPORTS.isWebOS && !isRemote && !isLocalSaved && (result?.kind === 'nzb' || !!result?.nzbUrl)
   // Why the row is trusted: a group the user trusts, a curated pick, or a trusted uploader flag from the connected source.
   $: curatedTip = $releaseIndexManifest?.copy?.curatedTip || 'Curated release'
   $: trustedUploaderTip = $releaseIndexManifest?.copy?.trustedUploaderTip || 'Trusted uploader'
@@ -700,7 +702,11 @@
   function onCardActivate () {
     if (type === 'error' || result?.privateTracker) return
     if (castArmed && castToTv && !SUPPORTS.isTV && result?.kind !== 'nzb') return castToTv(result)
-    if (isRemote) return play(result)
+    if (isRemote || isLocalSaved) return play(result)
+    if (SUPPORTS.isWebOS) {
+      if ($remoteServerCanDownload && hasTorrent && typeof queue === 'function') return queue(result, 'torrent')
+      return play(result)
+    }
     // The click action setting (owner 2026-11-01). On Android (Phone & TV) tapping a release plays immediately instead of queueing a download.
     const action = SUPPORTS.isAndroid ? 'play' : settings.value?.torrentClickAction
     if (action === 'play' && hasTorrent) return play(result)
@@ -729,7 +735,12 @@
     } catch {}
     if (!safeUrl) return
     COMMON.openURI(safeUrl)
-    toast('Opened in your browser', { duration: 3_000 })
+    toast.message('Opened in your browser', { duration: 3_000 })
+  }
+
+  async function showInFolder () {
+    if (await COMMON.revealInFolder(result.localFilePath).catch(() => false)) return
+    toast.error('Could not open the folder', { description: 'The file is gone, or the drive it is on is not connected.' })
   }
 
   let card
@@ -769,8 +780,18 @@
             <span class='menu-gesture'>TV</span>
           </button>
         {/if}
+      {:else if isLocalSaved}
+        <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => play(result))}>
+          <span class='menu-item-text'>{result?.kind === 'offline' ? 'Play saved offline copy' : 'Play local file'}</span>
+          <span class='menu-gesture'>default</span>
+        </button>
+        {#if result?.localFilePath && !SUPPORTS.isAndroid}
+          <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(showInFolder)}>
+            <span class='menu-item-text'>Show in folder</span>
+          </button>
+        {/if}
       {:else}
-      {#if hasTorrent}
+      {#if hasTorrent && !SUPPORTS.isWebOS}
         <!-- Plays in Shiro's player right away, downloading as it plays. -->
         <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => play(result))}>
           <span class='menu-item-text'>Play now</span>
@@ -798,7 +819,7 @@
           {#if !usenetReady}<span class='menu-gesture'>not set up</span>{:else if blocked}<span class='menu-gesture'>{blocked.label.charAt(0).toLowerCase() + blocked.label.slice(1)}</span>{:else if clickAction === 'download' && defaultRoute === 'nzb'}<span class='menu-gesture'>default</span>{/if}
         </button>
       {/if}
-      {#if hasNzb && postOf(result) && media?.id && Number(episode) > 0}<button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => notThisPost({ post: postOf(result), mediaId: media.id, episode: Number(episode) }))}><span class='menu-item-text'>{NOT_THIS_POST}</span></button>{/if}
+      {#if hasNzb && postOf(result) && media?.id && episode != null && Number(episode) >= 0}<button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => notThisPost({ post: postOf(result), mediaId: media.id, episode: Number(episode) }))}><span class='menu-item-text'>{NOT_THIS_POST}</span></button>{/if}
       {#if openGroupEpisodes && !result.batch && groupName && groupName !== '–' && (!SUPPORTS.isTV || $remoteServerCanDownload)}
         <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => openGroupEpisodes?.(result, groupName))}>
           <span class='menu-item-text' use:cutText>All episodes from {groupName}…</span>
@@ -925,7 +946,7 @@
           {/if}
           {#if result.source?.icon && result.source.icon !== 'none'}
             <button type='button' class='card-info-btn torrent-button d-flex mr-10' title={result.source.name} aria-label={result.source.name} tabindex={SUPPORTS.isTV ? -1 : 0} on:click|stopPropagation={(e) => showBadgeTip(e, result.source.name)}>
-              <img class='wh-25' src={(!result.source.icon.startsWith('http') ? 'data:image/png;base64,' : '') + result.source.icon} alt={result.source.name} on:error={(e) => { e.currentTarget.style.display = 'none' }}>
+              <img class='wh-25' src={(!result.source.icon.startsWith('http') && !result.source.icon.startsWith('data:image') ? 'data:image/png;base64,' : '') + result.source.icon} alt={result.source.name} on:error={(e) => { e.currentTarget.style.display = 'none' }}>
             </button>
           {:else if result.source?.remote}
             {@const remoteTip = result.source.serverUrl ? `${result.source.name} (${result.source.serverUrl})` : result.source.name}
@@ -949,7 +970,7 @@
               Direct download
             </button>
           {/if}
-          {#if castToTv && !SUPPORTS.isTV && result?.kind !== 'nzb'}
+          {#if castToTv && !SUPPORTS.isTV && result?.kind !== 'nzb' && result?.kind !== 'offline' && result?.kind !== 'localFile'}
             <button
               type='button'
               class='torrent-button ui-btn ui-btn-quiet ui-btn-icon cast-btn ml-10'
@@ -975,7 +996,7 @@
       {:else}
         <div class='d-flex z-1 ml-auto'>
           {#if result.source?.icon && result.source.icon !== 'none'}
-            <img class='wh-25' src={(!result.source.icon.startsWith('http') ? 'data:image/png;base64,' : '') + result.source.icon} alt={result.source.name} use:hoverTip={result.source.name} on:error={(e) => { e.currentTarget.style.display = 'none' }}>
+            <img class='wh-25' src={(!result.source.icon.startsWith('http') && !result.source.icon.startsWith('data:image') ? 'data:image/png;base64,' : '') + result.source.icon} alt={result.source.name} use:hoverTip={result.source.name} on:error={(e) => { e.currentTarget.style.display = 'none' }}>
           {:else}
             <FileQuestion size='2.5rem' />
           {/if}
@@ -1059,12 +1080,12 @@
           {/each}
           {#if result.served?.terms?.length}
             {#each result.served.terms as term}
-              <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip' style='--chip: {term.chip}'>{term.text}</div>
+              <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip' style={term.chip ? `--chip: ${term.chip}` : undefined}>{term.text}</div>
             {/each}
           {:else}
             {#await sanitiseTerms({ media, episode }, result.parseObject || { file_name: result.title || '' }) then termObjects}
               {#each orderedTerms(termObjects, { drop: facts.dropTerm }) as term}
-                <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip' style='--chip: {term.chip}'>{term.text}</div>
+                <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip' style={term.chip ? `--chip: ${term.chip}` : undefined}>{term.text}</div>
               {/each}
             {/await}
           {/if}

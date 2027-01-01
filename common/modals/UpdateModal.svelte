@@ -117,7 +117,8 @@
   })
   COMMON.onUpdateDownloaded((version) => updateReady(version))
   function updateReady(version) {
-    if (updateState.value !== 'ignored' && latestVersion === version && updateVersion.value !== version && (!document.fullscreenElement || page.value !== page.PLAYER)) {
+    // "Not now" is said of one version: `updateVersion` holds it, and a later one is offered.
+    if (latestVersion === version && updateVersion.value !== version && (!document.fullscreenElement || page.value !== page.PLAYER)) {
       updateVersion.set(version)
       if (settings.value.updateVersion !== version) {
         updateState.value = 'ready'
@@ -185,7 +186,7 @@
     if (updating || kit) return
     if (ignored) {
       $updateState = 'ignored'
-      settings.value.updateVersion = updateVersion.value
+      settings.value = { ...settings.value, updateVersion: updateVersion.value } // set as a whole: only that is saved
     }
     modal.close(modal.UPDATE_PROMPT)
   }
@@ -200,10 +201,11 @@
       toast.success(manualInstall ? 'Download page opened' : 'Update complete', {
         id, duration: 6_000, description: manualInstall ? undefined : 'Restarting...'
       })
-    }).catch((refused) => {
-      if (typeof refused === 'string') return toast.error(refused, { id, duration: 15_000, description: '' })
-      toast.error(manualInstall ? 'Could not open download page' : SUPPORTS.isAndroid ? 'Update cancelled' : 'Update failed', {
-        id, duration: 15_000
+    }).catch((why) => {
+      if (typeof why === 'string') return toast.error(why, { id, duration: 15_000, description: '' })
+      const isCancelled = why === true // the viewer came back from the system's install window; anything else failed by itself
+      toast.error(manualInstall ? 'Could not open download page' : isCancelled ? 'Update cancelled' : 'Update failed', {
+        id, duration: 15_000, description: isCancelled ? '' : SUPPORTS.isAndroid ? 'It could not be downloaded or installed. Check your connection and try again.' : 'Try again in a few minutes.'
       })
     })
     COMMON.quitAndInstall()
@@ -221,11 +223,15 @@
   }
 
   if (!kit) COMMON.onUpdateAborted((aborted) => {
-    if (!updating) return
+    if (!updating) {
+      // The download itself failed: nothing is on its way any more, and the next check starts it again.
+      if ($updateState === 'downloading') $updateState = 'up-to-date'
+      return
+    }
     updating = false
     $updateProgress = 0
     if (aborted) $updateState = 'aborted'
-    updatePromise.reject()
+    updatePromise.reject(aborted === true)
   })
 
   const deliveryText = 'Delivered directly from GitHub releases. If you installed Shiro via F-Droid or IzzyOnDroid, updating here bypasses their screening.'

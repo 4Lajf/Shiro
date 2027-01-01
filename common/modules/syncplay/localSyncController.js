@@ -88,6 +88,8 @@ export function createLocalSyncController ({
 
   function noteLocalSeekStarted () {
     localSeekGraceUntil = now() + coalesceMs + graceMs
+    syncplayGuard.noteLocalSeek()
+    lobbyGuard.noteLocalSeek()
   }
 
   function hasPendingLocalSeek () {

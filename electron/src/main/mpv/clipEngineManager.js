@@ -132,7 +132,7 @@ export function createClipEngineManager ({
           signal: controller.signal
         })
         if (!res || !res.ok || !res.body) {
-          throw new Error(`Download server answered ${res?.status || 'with an error'}.`)
+          throw new Error('Could not download the Clip Maker add-on right now. Try again later.')
         }
 
         const totalBytes = Number(res.headers?.get?.('content-length')) || 0

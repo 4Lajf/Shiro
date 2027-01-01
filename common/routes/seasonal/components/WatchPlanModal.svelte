@@ -4,6 +4,7 @@
   // extra one). Nothing is saved until Save; Escape, Back and Cancel close it unchanged.
   import { onDestroy, tick } from 'svelte'
   import { X, ChevronDown, Minus, Plus, CalendarDays } from 'lucide-svelte'
+  import { searchNotAnswered } from '@/modules/seasonal/showSearch.js'
   import { registerBackOverlay } from '@/modules/navigation.js'
   import { escapePopover, closedPopover } from '@/modules/lib/popover.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
@@ -53,6 +54,7 @@
     isoWeekday,
     listPlanSlots,
     localDateKey,
+    oneTimeSession,
     parseLocalDateKey
   } from '@/modules/seasonal/watchCalendarCore.js'
   import { cutText } from '@/modules/lib/cutText.js'
@@ -115,6 +117,7 @@
   let searching = false
   let searchTimer = null
   let searchSeq = 0
+  let searchFailed = false
 
   /** @type {HTMLElement | null} */
   let dialogEl = null
@@ -171,9 +174,11 @@
     if (plan) {
       kind = plan.kind === 'once' ? 'once' : 'weekly'
       weekdays = kind === 'weekly' ? [...(plan.weekdays || [])] : [isoWeekday(parseLocalDateKey(defaultDate) || new Date())]
-      date = kind === 'once' ? plan.date : defaultDate
-      anytime = plan.time == null
-      time = isTimeString(plan.time) ? plan.time : DEFAULT_TIME
+      // A one-time session that was moved is edited where it is now.
+      const at = oneTimeSession(plan) || { date: defaultDate, time: plan.time }
+      date = at.date
+      anytime = at.time == null
+      time = isTimeString(at.time) ? at.time : DEFAULT_TIME
       anyEpisodes = plan.episodesPerSession === null
       perSession = Math.max(1, Number(plan.episodesPerSession) || 1)
       progressMode = plan.progressMode === 'plan' ? 'plan' : 'list'
@@ -336,6 +341,7 @@
   /** @param {string} q */
   async function runSearch (q) {
     const seq = ++searchSeq
+    searchFailed = false
     try {
       const res = await anilistClient.search({ search: q, page: 1, perPage: 12 })
       if (seq !== searchSeq) return
@@ -345,9 +351,12 @@
       } else {
         results = findLocalMatches(q)
       }
+      searchFailed = searchNotAnswered(res)
       if (!Helper.isAuthorized()) ensureLocalListInMediaCache(results.map((m) => m.id))
     } catch {
-      if (seq === searchSeq) results = findLocalMatches(q)
+      if (seq !== searchSeq) return
+      results = findLocalMatches(q)
+      searchFailed = true
     } finally {
       if (seq === searchSeq) searching = false
     }
@@ -581,7 +590,7 @@
                 </button>
               {:else}
                 {#if query.trim().length >= 2}
-                  <div class='picks-empty'>{searching ? 'Searching…' : 'No shows found'}</div>
+                  <div class='picks-empty'>{searching ? 'Searching…' : searchFailed ? 'The search did not work. Try again in a minute.' : 'No shows found'}</div>
                 {/if}
               {/each}
             </div>

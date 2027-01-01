@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { computeHomeRowPlan } from '../common/modules/homeLayout.js'
+import { downloadMissing } from '../common/routes/home/missingDownloads.js'
 
 // 1. Active seasonal watcher WITH rich Continue Watching -> two separate populated rows: Today -> Continue Watching -> Releases.
 assert.deepEqual(
@@ -156,5 +157,30 @@ assert.match(seasonalSrc, /computeHomeRowPlan\s*\(/, 'SeasonalSections must use 
 const timelineSrc = readFileSync(new URL('../common/routes/home/components/TodayTimelineRow.svelte', import.meta.url), 'utf8')
 assert.match(timelineSrc, /combineMode === 'today-with-catchUp'/, 'TodayTimelineRow must support Today + Continue Watching combining')
 assert.match(timelineSrc, /combineMode === 'catchUp-with-airing'/, 'TodayTimelineRow must support Continue Watching + Airing next combining')
+
+// 12. "Download missing episodes": here, or sent to the paired PC, and something is always said about it.
+{
+  const press = async (where, { waiting = [], answers = () => ({ ok: true }), result = { ok: true, enqueued: 2 } } = {}) => {
+    const did = []
+    const said = await downloadMissing({
+      choose: async () => where,
+      here: async () => { did.push('here'); return result },
+      waiting: async () => { if (waiting instanceof Error) throw waiting; return waiting },
+      send: async (target) => { did.push(target); return answers(target) },
+      pc: 'Den PC',
+      limit: 2
+    })
+    return { did, said }
+  }
+  assert.deepEqual((await press('local')).did, ['here'])
+  assert.equal((await press('local')).said.kind, 'success')
+  assert.deepEqual(await press(null), { did: [], said: null }, 'cancelled: nothing starts')
+  const sent = await press('remote', { waiting: [1, 2, 3] })
+  assert.deepEqual(sent.did, [1, 2], 'one press sends no more than it may start')
+  assert.deepEqual(sent.said, { kind: 'success', text: 'Queued 2 episodes on Den PC. Press again for more.' })
+  assert.equal((await press('remote', { waiting: [1], answers: () => ({ ok: false }) })).said.kind, 'error')
+  assert.equal((await press('remote')).said.kind, 'message', 'nothing waits')
+  assert.equal((await press('remote', { waiting: new Error('no list') })).said.kind, 'error', 'a list that could not be read is not "nothing waits"')
+}
 
 console.log('home-layout selftest: PASS (incl. 343-state exhaustive invariant sweep)')

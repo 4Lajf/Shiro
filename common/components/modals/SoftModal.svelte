@@ -6,6 +6,7 @@
   import { prefersReducedMotion } from '@/modules/motion.js'
   import { windowControls, windowFocusKeeper } from '@/modules/lib/windowFocus.js'
   import { openedByKeys } from '@/modules/lib/contextMenu.js'
+  import { closedPopover } from '@/modules/lib/popover.js'
 
   export let id
   export let showModal
@@ -54,6 +55,18 @@
     }
   }
 
+  // A finger beside the window closes it when it lifts, not when it lands: the rest of the tap went on to what was under the window.
+  let touchedBeside = false
+  function pressedBeside (event) {
+    touchedBeside = event.pointerType === 'touch'
+    if (!touchedBeside) close()
+  }
+  function clickedBeside (event) {
+    const closes = touchedBeside && showModal && !closedPopover(event)
+    touchedBeside = false
+    if (closes) close()
+  }
+
   // The focus moves into the window when it opens and goes back where it was when it closes, so the arrow keys (click.js, which
   // stays inside the open window) start in it, never on the page behind (the release window opened with Watch Now: arrows walk of
   // 20 Nov, item p2-2-49-walk-rest). A control the window focuses itself (an input with autofocus) keeps the focus.
@@ -71,8 +84,9 @@
 
 <svelte:window on:keydown={handleKeydown} />
 
+<!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
 <div class='modal-soft position-absolute d-flex align-items-center justify-content-center z-50 w-full h-full {css}' class:sheet-on-phone={sheetOnPhone} class:is-kit={isKit} class:hide={!showModal} class:show={showModal} id={`${id}_modal`}>
-  <div bind:this={dialogEl} class='modal-soft-dialog d-flex align-items-center justify-content-center pt-md-wh-40 {innerCss}' tabindex='-1' class:hide={!showModal} class:show={showModal} class:under-titlebar={!SUPPORTS.isAndroid} on:pointerdown|self={close}>
+  <div bind:this={dialogEl} class='modal-soft-dialog d-flex align-items-center justify-content-center pt-md-wh-40 {innerCss}' tabindex='-1' class:hide={!showModal} class:show={showModal} class:under-titlebar={!SUPPORTS.isAndroid} on:pointerdown={(e) => { if (e.target === e.currentTarget) pressedBeside(e); else touchedBeside = false }} on:click|self={clickedBeside}>
     <div class='overflow-hidden d-flex flex-column {overflowY === 'auto' ? 'overflow-y-auto' : 'overflow-y-scroll'} {$$restProps.class}' role='dialog' aria-modal={showModal ? 'true' : undefined}>
       {#if sheetOnPhone}
         <div class='soft-sheet-handle' aria-hidden='true'><span class='soft-sheet-handle-pill'></span></div>

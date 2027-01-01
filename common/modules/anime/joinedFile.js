@@ -72,12 +72,26 @@ export function proofsAgree (a, b) {
 }
 
 /**
- * The span a stored, proven file record states (a record the server's proof wrote: `seasonalRuntimeVerified`), or null. A range
- * read off a file's name is not a proof and is never returned.
+ * The span a stored file record states that is sure: the server's proof wrote it (`seasonalRuntimeVerified`), or the viewer set it
+ * themselves (`locked`). Else null: a range read off a file's name is not a proof and is never returned.
  * @param {any} file a mapping record's file
  */
 export function recordSpan (file) {
-  return file?.seasonalRuntimeVerified ? provenSpan(file.episodeRange) : null
+  return file?.seasonalRuntimeVerified || file?.locked ? provenSpan(file.episodeRange) : null
+}
+
+/**
+ * A file's span when the viewer says its episode `from` is `to`: as many episodes as before, starting where that puts the first.
+ * @param {any} span @param {unknown} from null: the first it holds @param {unknown} to
+ * @returns {{ first: number, last: number } | null}
+ */
+export function movedSpan (span, from, to) {
+  const held = provenSpan(span)
+  const target = episodeNumber(to)
+  if (!held || !Number.isInteger(target)) return null
+  const moved = held.first + target - (episodeNumber(from) ?? held.first)
+  const first = moved < Math.min(1, target) ? target : moved
+  return { first, last: first + held.last - held.first }
 }
 
 /**
@@ -90,13 +104,28 @@ export function recordSpan (file) {
  */
 export const keptPastExpiry = (file) => !!recordSpan(file)
 
+/** The longest run one file's name is believed to hold, as `episodeFromName.js` has it: a whole season in one name is a batch's. */
+const MAX_NAMED_RUN = 13
+
 /**
- * Whether a stored file record answers for an episode: it is that episode, or it is a proven joined file whose span holds it.
+ * The episodes a file's name states when it states several (the resolver's "3 ~ 4", or the two ends), or null.
+ * @param {unknown} episode
+ * @returns {{ first: number, last: number } | null}
+ */
+export function namedRun (episode) {
+  const ends = Array.isArray(episode) ? episode : typeof episode === 'string' ? episode.split('~') : []
+  if (ends.length !== 2 || ends.some((end) => !/^\s*\d+\s*$/.test(String(end)))) return null
+  const [first, last] = ends.map(Number)
+  return last > first && last - first < MAX_NAMED_RUN ? { first, last } : null
+}
+
+/**
+ * Whether a stored file record answers for an episode: it is that episode, or its span holds it (proven, or stated by its name).
  * @param {any} file @param {unknown} episode
  */
 export function recordHoldsEpisode (file, episode) {
   if (!file) return false
-  return file.episode === episode || spanHolds(recordSpan(file), episode)
+  return file.episode === episode || spanHolds(recordSpan(file) || namedRun(file.episode), episode)
 }
 
 /**
@@ -113,18 +142,24 @@ export function provenFileOf (files, mediaId, episode) {
   return hits.length === 1 ? hits[0] : null
 }
 
+/** An episode's number, 0 included, or null where none is given. @param {unknown} episode @returns {number | null} */
+export function episodeNumber (episode) {
+  const n = episode == null || episode === '' ? NaN : Number(episode)
+  return Number.isFinite(n) && n >= 0 ? n : null
+}
+
 /**
  * The episodes a file holds, for the Library's counting: every episode of its span, else its one episode. A file on disk carries
  * the span the scan took from the stored proof (`span`, library/scan.js); a download's file record carries it as the proof wrote
- * it (`recordSpan`). The Library counts episodes from 1.
+ * it (`recordSpan`), or the run its name states as text (`namedRun`). Episode 0 (a prologue) is one of them; no number given is none.
  * @param {any} file a Library file, a disk-map entry or a download's file record
  * @returns {number[]}
  */
 export function heldEpisodes (file) {
-  const span = provenSpan(file?.span) || recordSpan(file)
-  if (span) return Array.from({ length: span.last - span.first + 1 }, (_, i) => span.first + i).filter((n) => n > 0)
-  const n = Number(file?.episode)
-  return Number.isFinite(n) && n > 0 ? [n] : []
+  const span = provenSpan(file?.span) || recordSpan(file) || namedRun(file?.episode)
+  if (span) return Array.from({ length: span.last - span.first + 1 }, (_, i) => span.first + i)
+  const n = episodeNumber(file?.episode)
+  return n == null ? [] : [n]
 }
 
 /** Whether a file holds an episode (`heldEpisodes`). @param {any} file @param {unknown} episode */
@@ -150,7 +185,7 @@ export function provenPaths (items) {
       if (!file?.seasonalRuntimeVerified || file.failed) continue
       const tail = slashed(file.seasonalFilePath)
       if (!tail || (!tail.includes('/') && tail.length < BARE_NAME_MIN)) continue
-      const claim = { tail, mediaId: Number(file.mediaId), episode: Number(file.episode), span: recordSpan(file) }
+      const claim = { tail, mediaId: Number(file.mediaId), episode: episodeNumber(file.episode) ?? NaN, span: recordSpan(file) }
       if (claim.mediaId > 0 && Number.isInteger(claim.episode) && claim.episode >= 0) claims.push(claim)
     }
   }

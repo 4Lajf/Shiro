@@ -4,7 +4,10 @@ import { onceFree } from './busyFiles.js'
 import { placeState } from './placeState.js'
 import { diskPath, filesOnDisk, removeTorrentFiles } from './torrentFiles.js'
 import Cache from './torrentcache.js'
+import { fileHashFor } from './util.js'
+import { describeEpisodeFiles } from '@/modules/anime/episodeFiles.js'
 import { videoRx } from '@/modules/util.js'
+import { isOneTooHigh } from '@/modules/seasonal/grab/oldNumbers.js'
 
 const KEPT_KEY = 'torbox.json'
 /** A list that could not be written is tried again after so long, each time after twice as long, up to so long. */
@@ -37,7 +40,8 @@ const shared = new Map()
  * @typedef {{ name: string, magnetURI: string, addedAt: number, all?: Array<{ path: string, length: number }> }} About `all`: every file of the release, also those
  *   that were not asked for
  * @typedef {{ magnet: string, downloadPath: string, episodes: any, stageOpts: any }} Request
- * @typedef {{ releases: Record<string, About & { files: KeptFile[] }>, asked: Record<string, About & { requests: Request[] }>, unfinished: UnfinishedFile[] }} List
+ * @typedef {{ server: string, shareToken: string, selectedFiles?: string[] }} ServerJob a download the Download Server took on
+ * @typedef {{ releases: Record<string, About & { files: KeptFile[] }>, asked: Record<string, About & { requests: Request[], waits?: number, unsureAt?: string, jobs?: Record<string, ServerJob> }>, unfinished: UnfinishedFile[] }} List
  * @typedef {{ list: List | null, isRead: boolean, last: Promise<any>, timer: any, wait: number, engines: number }} Shared `last`: one change or look at a time
  */
 export default class TorboxKept {
@@ -181,9 +185,37 @@ export default class TorboxKept {
   ask (hash, about, request, isWanted = () => true) {
     return this.inTurn((list) => {
       if (!isWanted()) return
-      const { requests = [] } = list.asked[hash] || {}
-      list.asked[hash] = { ...about, requests: [...without(requests, [request]), request] }
+      const { requests = [], waits, unsureAt, jobs } = list.asked[hash] || {}
+      list.asked[hash] = { ...about, ...(waits ? { waits } : {}), ...(unsureAt ? { unsureAt } : {}), ...(jobs ? { jobs } : {}), requests: [...without(requests, [request]), request] }
     }, true)
+  }
+
+  /** What was asked for waits for the Download Server, which could not be asked so many times now; 0: it does not wait. @param {string} hash @param {number} tries @param {string} [unsureAt] the server that may have taken it all the same */
+  waits (hash, tries, unsureAt = '') {
+    return this.inTurn((list) => {
+      if (!list.asked[hash]) return
+      if (tries) list.asked[hash].waits = tries
+      else delete list.asked[hash].waits
+      if (tries && unsureAt) list.asked[hash].unsureAt = unsureAt
+      else delete list.asked[hash].unsureAt
+    }, true)
+  }
+
+  /** @param {string} hash @returns {Promise<(About & { requests: Request[], waits: number, unsureAt?: string }) | null>} what was waiting when the app was closed */
+  waiting (hash) {
+    return this.inTurn((list) => list.asked[hash]?.waits ? list.asked[hash] : null)
+  }
+
+  /** The Download Server took on what was asked for: a later try goes on with that one, as each new one counts against the access pass. @param {string} hash @param {string} what @param {ServerJob} job */
+  tookOn (hash, what, job) {
+    return this.inTurn((list) => {
+      if (list.asked[hash]) list.asked[hash].jobs = { ...list.asked[hash].jobs, [what]: job }
+    }, true)
+  }
+
+  /** @param {string} hash @param {string} what @returns {Promise<ServerJob | null>} */
+  jobOf (hash, what) {
+    return this.inTurn((list) => list.asked[hash]?.jobs?.[what] || null)
   }
 
   /** @param {string} hash @param {Request[]} requests */
@@ -193,6 +225,46 @@ export default class TorboxKept {
       const left = without(list.asked[hash]?.requests || [], requests)
       if (left.length) list.asked[hash].requests = left
       else delete list.asked[hash]
+    }, true)
+  }
+
+  /**
+   * Move pending requests from a synthetic placeholder hash (e.g. sha1 of an HTTP .torrent URL)
+   * to the real BitTorrent infohash resolved by the Download Server so transient errors, pauses,
+   * and queued follow-up stages all read and clear the same `asked` key.
+   * @param {string} fromHash
+   * @param {string} toHash
+   * @param {Partial<About> | null} [aboutOverride]
+   */
+  rekeyAsked (fromHash, toHash, aboutOverride = null) {
+    const fromKey = String(fromHash || '').toLowerCase()
+    const toKey = String(toHash || '').toLowerCase()
+    if (!fromKey || !toKey || fromKey === toKey) return Promise.resolve()
+    return this.inTurn((list) => {
+      const prev = list.asked[fromKey]
+      if (!prev) return
+      const syntheticMagnet = `magnet:?xt=urn:btih:${fromKey}`
+      const targetMagnet = `magnet:?xt=urn:btih:${toKey}`
+      const moved = (Array.isArray(prev.requests) ? prev.requests : []).map((req) => (
+        req && typeof req.magnet === 'string' && req.magnet.toLowerCase() === syntheticMagnet
+          ? { ...req, magnet: targetMagnet }
+          : req
+      ))
+      const existing = list.asked[toKey]
+      const existingReqs = Array.isArray(existing?.requests) ? existing.requests : []
+      const merged = [...without(existingReqs, moved), ...moved]
+      if (merged.length) {
+        const { requests: _prevReqs, ...prevMeta } = prev
+        const { requests: _existingReqs, ...existingMeta } = existing || {}
+        list.asked[toKey] = {
+          ...prevMeta,
+          ...existingMeta,
+          ...(aboutOverride || {}),
+          magnetURI: aboutOverride?.magnetURI || existingMeta.magnetURI || targetMagnet,
+          requests: merged
+        }
+      }
+      delete list.asked[fromKey]
     }, true)
   }
 
@@ -213,7 +285,30 @@ export default class TorboxKept {
       const existing = list.releases[hash]
       const all = joined(existing?.files, files)
       const allProven = joinedProven(existing?.proven, proven)
-      if (all.length) list.releases[hash] = { ...about, files: all, ...(allProven.length ? { proven: allProven } : {}) }
+      const manifest = joinedManifest(existing?.all, about?.all)
+      const isPartial = !manifest.length && Boolean(about?.partial || existing?.partial)
+      if (all.length) {
+        const { partial: _dropPartial, ...cleanAbout } = about || {}
+        list.releases[hash] = {
+          ...cleanAbout,
+          ...(manifest.length ? { all: manifest } : {}),
+          ...(isPartial ? { partial: true } : {}),
+          files: all,
+          ...(allProven.length ? { proven: allProven } : {})
+        }
+      }
+    }, true)
+  }
+
+  /** Merge additional seasonal episode proofs onto an already-kept release without altering its metadata. @param {string} hash @param {Array<any>} proven */
+  addProven (hash, proven = []) {
+    const key = String(hash || '').toLowerCase()
+    if (!Array.isArray(proven) || !proven.length) return Promise.resolve()
+    return this.inTurn((list) => {
+      const existing = list.releases[key]
+      if (!existing) return
+      const allProven = joinedProven(existing.proven, proven)
+      if (allProven.length) list.releases[key] = { ...existing, proven: allProven }
     }, true)
   }
 
@@ -223,7 +318,12 @@ export default class TorboxKept {
     return this.inTurn((list) => {
       const entries = list.releases[key]?.proven
       if (!Array.isArray(entries)) return null
-      return entries.find((entry) => entry.targetMediaId === target.targetMediaId && entry.targetEpisode === target.targetEpisode) || null
+      const ofShow = entries.filter((entry) => entry.targetMediaId === target.targetMediaId)
+      const exact = ofShow.find((entry) => entry.targetEpisode === target.targetEpisode)
+      if (exact) return exact
+      // One kept from before the show was counted from 0 (diskProof.js `countedAnew`).
+      const older = ofShow.find((entry) => isOneTooHigh(entry.targetEpisode, target.targetEpisode, [entry.filePath]))
+      return older ? { ...older, targetEpisode: target.targetEpisode, ...(older.span ? { span: { first: older.span.first - 1, last: older.span.last - 1 } } : {}) } : null
     })
   }
 
@@ -242,16 +342,17 @@ export default class TorboxKept {
   }
 
   /**
-   * The videos of a release that are there whole, to be played, and every file it has.
+   * The videos of a release that are there whole, to be played, and every file it has. `proofs`: the identities the app knows a file by
+   * from its saved proofs; an older one was made of the size the list had, which can be a little off.
    * @param {string} hash
-   * @returns {Promise<{ name: string, videos: Array<{ name: string, path: string, size: number, place: string }>, all: Array<{ path: string, length: number }> }>}
+   * @returns {Promise<{ name: string, videos: Array<{ name: string, path: string, size: number, place: string, proofs: string[] }>, all: Array<{ path: string, length: number }> }>}
    */
   async toPlay (hash) {
     const one = await this.inTurn((list) => list.releases[hash])
     const files = (one?.files || []).filter((file) => videoRx.test(file.path))
     const there = await Promise.all(files.map((file) => filesOnDisk(file.folder, [file], [0])))
-    const videos = files.filter((_, index) => there[index]).map(({ folder, path, length }) => ({ name: path.split(/[\\/]/).pop(), path, size: length, place: diskPath(folder, path) }))
-    return { name: one?.name || '', videos, all: one?.all || [] }
+    const videos = files.filter((_, index) => there[index]).map(({ folder, path, length }) => ({ name: path.split(/[\\/]/).pop(), path, size: length, place: diskPath(folder, path), folder, proofs: (one.proven || []).filter((entry) => entry.folder === folder && entry.filePath === path && entry.fileHash).map((entry) => entry.fileHash) }))
+    return { name: one?.name || '', videos, all: one?.all || [], partial: Boolean(one?.partial) }
   }
 
   /** Take a release off the list. @param {string} hash @returns {Promise<KeptFile[]>} its files, which stay where they are */
@@ -259,6 +360,45 @@ export default class TorboxKept {
     const files = await this.inTurn((list) => list.releases[hash] || list.asked[hash] ? list.releases[hash]?.files || [] : null)
     if (files) await this.inTurn((list) => { delete list.releases[hash]; delete list.asked[hash] }, true)
     return files || []
+  }
+
+  /**
+   * Drop files already deleted from disk (e.g. by Smart Storage Cleanup) from a kept release so
+   * playback and Downloads stay accurate and never treat remaining files as a whole pack.
+   * @param {string} hash
+   * @param {Iterable<string>} deletedPaths
+   * @returns {Promise<'removed' | 'updated' | 'missing'>}
+   */
+  async prunePaths (hash, deletedPaths) {
+    const key = String(hash || '').toLowerCase()
+    const dropSet = new Set([...(deletedPaths || [])].map(normalizeComparePath).filter(Boolean))
+    if (!key || !dropSet.size) return 'missing'
+    return this.inTurn((list) => {
+      const one = list.releases[key]
+      if (!one) return 'missing'
+      const before = Array.isArray(one.files) ? one.files : []
+      const remaining = before.filter((file) => !dropSet.has(normalizeComparePath(diskPath(file.folder, file.path))))
+      if (remaining.length === before.length) return 'missing'
+      const remainingVideos = remaining.filter((file) => videoRx.test(file.path))
+      if (!remaining.length || (before.some((f) => videoRx.test(f.path)) && !remainingVideos.length)) {
+        delete list.releases[key]
+        return list.asked[key] ? 'updated' : 'removed'
+      }
+      const remainingSet = new Set(remaining.map((file) => normalizeComparePath(diskPath(file.folder, file.path))))
+      const nextProven = Array.isArray(one.proven)
+        ? one.proven.filter((entry) => remainingSet.has(normalizeComparePath(diskPath(entry.folder, entry.filePath))))
+        : undefined
+      const hadAll = Array.isArray(one.all) && one.all.length > 0
+      const updated = {
+        ...one,
+        files: remaining,
+        ...(hadAll ? {} : { partial: true })
+      }
+      if (nextProven?.length) updated.proven = nextProven
+      else delete updated.proven
+      list.releases[key] = updated
+      return 'updated'
+    }, true)
   }
 
   /** @returns {Promise<string[]>} */
@@ -303,9 +443,30 @@ export default class TorboxKept {
     const isAway = states.length > 0 && !states.includes('there') && states.includes('away')
     const isWhole = isAway || (await Promise.all(files.map((file) => filesOnDisk(file.folder, [file], [0])))).every(Boolean)
     const { name, magnetURI, addedAt } = one || asked
+    const folder = files.find((f) => typeof f?.folder === 'string' && f.folder)?.folder || ''
+    const activePaths = (videos.length ? videos : files).map((file) => diskPath(file.folder, file.path)).filter(Boolean)
+    const episodes = videos.length
+      ? describeEpisodeFiles(
+          videos.map((file) => ({
+            name: basename(file.path),
+            path: file.path,
+            folder: file.folder,
+            length: Number(file.length) || 0,
+            progress: 1,
+            done: true
+          })),
+          {
+            fileHash: (file) => fileHashFor(hash, file.name, file.length),
+            localPath: (file) => diskPath(file.folder, file.path)
+          }
+        )
+      : []
     return {
       infoHash: hash,
       name,
+      ...(folder ? { folder } : {}),
+      ...(activePaths.length ? { activePaths } : {}),
+      ...(episodes.length ? { episodes } : {}),
       size: files.reduce((sum, file) => sum + (Number(file.length) || 0), 0),
       progress: asked ? 0 : 1,
       magnetURI,
@@ -331,6 +492,7 @@ function readable (said) {
   const releases = entries(said?.releases, 'files', isFile)
   for (const one of Object.values(releases)) {
     if (one.all && !(Array.isArray(one.all) && one.all.every((file) => typeof file?.path === 'string'))) delete one.all
+    if (one.partial !== true) delete one.partial
     if (one.proven) {
       const valid = Array.isArray(one.proven) ? one.proven.filter(isProven) : []
       if (valid.length) one.proven = valid
@@ -347,11 +509,35 @@ function readable (said) {
 /** @param {OneFile} file */
 const placeOf = (file) => String(diskPath(file.folder, file.path)).toLowerCase()
 
+function normalizeComparePath (p) {
+  const s = String(p || '').replace(/\\/g, '/')
+  const unc = s.startsWith('//')
+  const collapsed = unc ? '//' + s.slice(2).replace(/\/+/g, '/') : s.replace(/\/+/g, '/')
+  return collapsed.replace(/\/+$/, '').toLowerCase()
+}
+
 /** Files of two lists, each place once. @param {KeptFile[]} [files] @param {KeptFile[]} [newer] */
 const joined = (files = [], newer = []) => [...new Map([...files, ...newer].map((file) => [placeOf(file), file])).values()]
 
 /** Proven TorBox episode entries of two lists, newest entry per (mediaId, episode). */
 const joinedProven = (prev = [], newer = []) => [...new Map([...(Array.isArray(prev) ? prev : []), ...(Array.isArray(newer) ? newer : [])].map((entry) => [`${entry.targetMediaId}:${entry.targetEpisode}`, entry])).values()]
+
+/** Preserve the fuller pack manifest when a single-episode relay/TorBox job returns only a subset of files. */
+function joinedManifest (prev = [], newer = []) {
+  const map = new Map()
+  for (const list of [prev, newer]) {
+    if (!Array.isArray(list)) continue
+    for (const file of list) {
+      if (!file || typeof file.path !== 'string' || !file.path) continue
+      const key = file.path.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase()
+      const existing = map.get(key)
+      if (!existing || (Number(file.length) || 0) > (Number(existing.length) || 0)) {
+        map.set(key, { path: file.path, length: Math.max(0, Number(file.length) || 0) })
+      }
+    }
+  }
+  return [...map.values()]
+}
 
 /** @template T @param {T[]} list @param {T[]} taken @returns {T[]} */
 function without (list, taken) {

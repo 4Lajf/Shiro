@@ -131,6 +131,15 @@ const entry = (id, name, status, progress = 0, { repeat = 0, updatedAt = 100, co
   assert.equal(sameDay?.getHours(), 9)
   assert.equal(sameDay?.getMinutes(), 30)
 
+  // A finish date known only in part, with the last change in it: the change says when, not the first of January.
+  const at = (y, m, d) => Math.floor(new Date(y, m - 1, d, 9).getTime() / 1000)
+  const finished = (completedAt, updatedAt) => followingActivityDate({ status: 'COMPLETED', completedAt, updatedAt }, now)?.toDateString()
+  assert.equal(finished({ year: 2026, month: null, day: null }, at(2026, 12, 10)), new Date(2026, 11, 10).toDateString())
+  assert.equal(finished({ year: 2026, month: 12, day: null }, at(2026, 12, 10)), new Date(2026, 11, 10).toDateString())
+  assert.equal(finished({ year: 2026, month: 11, day: null }, at(2026, 12, 10)), new Date(2026, 10, 1).toDateString(), 'changed later: still the known month')
+  assert.equal(finished({ year: 2019 }, at(2026, 12, 10)), new Date(2019, 0, 1).toDateString())
+  assert.ok(completedTimestamp({ completedAt: { year: 2026 }, updatedAt: at(2026, 12, 10) }) > completedTimestamp({ completedAt: { year: 2026, month: 6, day: 1 } }), 'sorted by it too')
+
   assert.equal(formatFollowingActivityMeta({ status: 'CURRENT', progress: 10 }, '5 days ago'), 'Watched ep 10 · 5 days ago')
   assert.equal(formatFollowingActivityMeta({ status: 'CURRENT', progress: 0 }, '2 hours ago'), 'Started watching · 2 hours ago')
   assert.equal(formatFollowingActivityMeta({ status: 'REPEATING', progress: 4 }, '1 day ago'), 'Rewatched ep 4 · 1 day ago')

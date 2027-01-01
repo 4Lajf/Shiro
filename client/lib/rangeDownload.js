@@ -131,7 +131,8 @@ async function download ({ fetchImpl, url, getNewUrl, fh, size, about = 0, parts
     const tryLater = async (why) => {
       stopIfEnded()
       leaveOutSleep()
-      if (Date.now() - lastGain >= (hasStarted ? stallMs : Math.min(stallMs, startMs))) throw new Error(`Download ended early at byte ${at}${Number.isFinite(to) ? ` of ${to}` : ''}: ${why}`)
+      // `transient`: the server was away or busy for all that time, which says nothing against the file. Whoever waits for servers asks again later.
+      if (Date.now() - lastGain >= (hasStarted ? stallMs : Math.min(stallMs, startMs))) throw Object.assign(new Error(`Download ended early at byte ${at}${Number.isFinite(to) ? ` of ${to}` : ''}: ${why}`), { transient: true })
       onBytes(0) // whoever watches sees that nothing comes
       await pause(Math.min(retryMs * 2 ** tries++, MAX_PAUSE_MS))
     }

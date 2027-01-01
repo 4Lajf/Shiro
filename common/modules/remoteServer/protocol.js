@@ -10,6 +10,7 @@
  */
 
 import { sanitizeProgressEntry as sanitizeLanProgressEntry } from '../lanSync/protocol.js'
+import { episodeNumber } from '../anime/joinedFile.js'
 
 /** Supported remote server protocol modes. */
 export const REMOTE_SERVER_MODES = Object.freeze([
@@ -25,6 +26,22 @@ export const REMOTE_SERVER_MODES = Object.freeze([
 const REMOTE_SERVER_MODE_SET = new Set(REMOTE_SERVER_MODES)
 const VALID_SERVER_KINDS = new Set(['shiro-pc', 'anime-release-index', 'jellyfin', 'emby', 'plex', 'webdav', 'http-index'])
 
+/** Longest list of names (release groups and the like) kept in sync between devices; a longer one stays on its device. */
+export const MAX_SYNCED_LIST = 1000
+
+/**
+ * Whether the list on this device stays when another one arrives: it is too long to be synced, or the one that arrived is its
+ * beginning as a PC with an older Shiro cuts it (100 names of 80 letters).
+ * @param {unknown} local
+ * @param {unknown} incoming
+ * @returns {boolean}
+ */
+export function keepsLocalList (local, incoming) {
+  if (!Array.isArray(local) || !Array.isArray(incoming)) return false
+  if (local.length > MAX_SYNCED_LIST) return true
+  return incoming.length === 100 && local.length > 100 && incoming.every((name, i) => String(local[i]).trim().slice(0, 80) === name)
+}
+
 /** True when the mode speaks Shiro's own `/remote/v1/...` companion protocol. */
 export function isShiroCompanionMode (mode) {
   return mode === 'pc' || mode === 'custom'
@@ -38,6 +55,28 @@ export function modeRequiresToken (mode) {
 /** True when the mode uses optional HTTP Basic Auth (username + password). */
 export function modeSupportsBasicAuth (mode) {
   return mode === 'webdav' || mode === 'http-index'
+}
+
+/**
+ * Whether the server type that was detected replaces the one in the settings. A type picked by hand stays unless the viewer asks for
+ * the detection, and a guess (a server that only says it wants a password) never replaces a type that takes one.
+ * @param {{ mode?: string, modeChosen?: boolean } | null | undefined} cfg
+ * @param {{ mode?: string, isGuess?: boolean } | null | undefined} detected
+ * @param {{ isAsked?: boolean }} [opts]
+ * @returns {boolean}
+ */
+export function takesDetectedMode (cfg, detected, { isAsked = false } = {}) {
+  if (!detected?.mode || (cfg?.modeChosen === true && !isAsked)) return false
+  return !(detected.isGuess && modeSupportsBasicAuth(cfg?.mode))
+}
+
+/**
+ * The Remote Wake address to keep with a server address: the saved one wakes the saved server's PC and no other.
+ * @param {{ url?: string, wakeUrl?: string } | null | undefined} saved @param {string} url
+ */
+export function wakeUrlFor (saved, url) {
+  const originOf = (raw) => { try { return new URL(String(raw || '')).origin } catch { return '' } }
+  return originOf(url) && originOf(url) === originOf(saved?.url) ? String(saved?.wakeUrl || '') : ''
 }
 
 export const DEFAULT_REMOTE_SERVER_SETTINGS = Object.freeze({
@@ -66,8 +105,15 @@ export const DEFAULT_REMOTE_SERVER_SETTINGS = Object.freeze({
  * @returns {string}
  */
 export function normalizeWakeUrl (raw) {
-  const text = String(raw || '').trim()
+  let text = String(raw || '').trim()
   if (!text) return ''
+  // Accept bare `host:port` / `host:port/path` (e.g. `100.64.0.5:8790` from the Settings placeholder)
+  // while still rejecting non-HTTP schemes like `javascript:alert(1)`.
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
+    if (/^(?:\[[0-9a-f:]+\]|[a-z0-9.-]+):\d{1,5}(?:[/?#].*)?$/i.test(text)) {
+      text = `http://${text}`
+    }
+  }
   try {
     const u = new URL(text)
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return ''
@@ -75,6 +121,9 @@ export function normalizeWakeUrl (raw) {
     u.username = ''
     u.password = ''
     u.hash = ''
+    if (u.port === '8790' && (u.pathname === '' || u.pathname === '/')) {
+      u.pathname = '/wake'
+    }
     return u.toString()
   } catch {
     return ''
@@ -155,7 +204,8 @@ export function normalizeRemoteServerConfig (raw) {
     autoWakeOnOpen: src.autoWakeOnOpen === true,
     syncProfile: src.syncProfile !== false,
     syncSettings: src.syncSettings === true,
-    tvWolRelay: src.tvWolRelay === true
+    tvWolRelay: src.tvWolRelay === true,
+    modeChosen: src.modeChosen === true // the server type was picked by hand
   }
 }
 
@@ -342,6 +392,38 @@ export function buildRemoteSubtitleUrl (baseUrl, episodeId, subIndex, token) {
  *   served?: { episodes?: number[], opts?: any } | null
  * }} input
  */
+/**
+ * Extract a lowercase 40-char hex infohash from a `magnet:` URI supporting both
+ * 40-char hex and 32-char RFC 4648 base32 `urn:btih:` values.
+ * @param {string} magnet
+ * @returns {string}
+ */
+export function extractMagnetInfoHashHex (magnet) {
+  const s = String(magnet || '')
+  const m = s.match(/(?:\?|&)xt=urn:btih:([a-z2-7]{32}|[a-f0-9]{40})(?:&|$)/i)
+  if (!m) return ''
+  const raw = m[1]
+  if (/^[a-f0-9]{40}$/i.test(raw)) return raw.toLowerCase()
+  if (raw.length === 32 && /^[a-z2-7]{32}$/i.test(raw)) {
+    const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+    let bits = 0
+    let value = 0
+    let hex = ''
+    for (const ch of raw.toUpperCase()) {
+      const idx = alpha.indexOf(ch)
+      if (idx < 0) return ''
+      value = (value << 5) | idx
+      bits += 5
+      while (bits >= 8) {
+        bits -= 8
+        hex += ((value >>> bits) & 0xff).toString(16).padStart(2, '0')
+      }
+    }
+    return hex.length === 40 ? hex : ''
+  }
+  return ''
+}
+
 export function buildRemoteDownloadPayload ({ media = null, anilistId = null, episode = null, title = '', result = null, payloadId = null, payloadBase64 = null, route = 'auto', served = null } = {}) {
   const id = Number(anilistId ?? media?.id)
   const ep = episode != null && Number.isFinite(Number(episode)) ? Number(episode) : null
@@ -408,7 +490,7 @@ export function buildRemoteDownloadPayload ({ media = null, anilistId = null, ep
 export function remoteEpisodeMatches (entry, episode) {
   const ep = Number(episode)
   if (!entry || !Number.isFinite(ep) || ep < 0) return false
-  if (Number(entry.episode) === ep) return true
+  if (episodeNumber(entry.episode) === ep) return true
   const first = Number(entry.span?.first)
   const last = Number(entry.span?.last)
   if (Number.isFinite(first) && Number.isFinite(last) && ep >= first && ep <= last) return true

@@ -6,13 +6,18 @@
  * stale already-watched past episodes from leaking into "Airing next".
  */
 
+import { cardEpisode, listEpisode } from '../anime/nextEpisode.js'
+
+/** A card's next episode as the list counts it, to be held against the progress. */
+const nextCount = (card) => card?.nextEpisode == null ? null : listEpisode(cardEpisode(card), card.media?.id)
+
 /**
  * Determine which episode number a Today/Airing card represents.
  * @param {any} card
  * @returns {number | null}
  */
 export function resolveCardEpisodeNumber (card) {
-  const raw = card?.dayEpisode ?? card?.nextEpisode ?? card?.upcomingEpisode ?? card?.latestAired
+  const raw = card?.dayEpisode ?? nextCount(card) ?? card?.upcomingEpisode ?? card?.latestAired
   const ep = Number(raw)
   return Number.isFinite(ep) && ep > 0 ? ep : null
 }
@@ -96,7 +101,7 @@ export function filterUpcomingAiringCards (
   return (Array.isArray(airingCards) ? airingCards : []).filter((c) => {
     if (todayIdSet.has(c?.media?.id)) return false
     if (Number.isFinite(c?.airsAtMs) && c.airsAtMs <= nowMs) {
-      const ep = Number(c?.upcomingEpisode ?? c?.nextEpisode ?? c?.latestAired)
+      const ep = Number(c?.upcomingEpisode ?? nextCount(c) ?? c?.latestAired)
       if (Number.isFinite(ep) && ep > 0 && resolveCardWatchedProgress(c, { mediaById, localProgressById }) >= ep) {
         return false
       }

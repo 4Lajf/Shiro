@@ -8,7 +8,7 @@ import { writable } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
 import { modal } from '@/modules/navigation.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
-import { setShowByViewer, setShowAutomatically, folderMates, matchedByViewer } from '@/modules/library/diskMap.js'
+import { libraryDiskMap, setShowByViewer, undoShowByViewer, setShowAutomatically, folderMates, matchedByViewer } from '@/modules/library/diskMap.js'
 import { scanLibraryFolders } from '@/modules/library/scan.js'
 import { openEpisodePicker } from '@/modals/episode/EpisodePickerModal.svelte'
 import { episodePaths, fileName, titleFromPath, alsoLabel, listedLine, notOnListLine, sameEpisodeLine, WHICH_SHOW, WHICH_EPISODE, MATCHING_AGAIN, UNDO, MOVE_NOTE } from '@/modules/library/wrongShow.js'
@@ -68,16 +68,18 @@ export function startWrongShow ({ card, episode, isListed = () => true }) {
         // And every file the answer moves: the Library can list more than one file as this episode, the heading names one.
         notes: [MOVE_NOTE, ...(isListed(Number(media.id)) ? [] : [notOnListLine(anilistClient.title(media))]), ...(paths.length > 1 ? [sameEpisodeLine(paths.slice(1).map(fileName))] : [])],
         onChoose: (choice, { also = false } = {}) => {
-          const changed = setShowByViewer(paths, { mediaId: choice.mediaId, episode: choice.episode })
+          const before = libraryDiskMap.value
+          const changed = setShowByViewer(paths, { mediaId: choice.mediaId, episode: choice.episode, from: episode })
           const more = also && mates.length ? setShowByViewer(mates, { mediaId: choice.mediaId }) : []
           const moved = [...changed, ...more]
           if (!moved.length) return
+          const after = libraryDiskMap.value
           const showName = choice.title || (Number(choice.mediaId) === Number(media.id) ? anilistClient.title(media) : '')
           // The line stays a while and carries the way back: it needs no row (a show off the lists has none).
           toast.success(listedLine({ showName, episode: choice.episode, files: moved.length }), {
             description: isListed(Number(choice.mediaId)) ? undefined : notOnListLine(showName),
             duration: 20_000,
-            action: { label: UNDO, onClick: () => { giveBack(moved) } }
+            action: { label: UNDO, onClick: () => { undoShowByViewer(moved, before, after) } }
           })
         }
       })

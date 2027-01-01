@@ -38,13 +38,16 @@ import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.PushbackInputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
@@ -64,6 +67,7 @@ import java.net.URL;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashSet;
@@ -75,14 +79,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -92,6 +94,7 @@ import javax.net.ssl.HandshakeCompletedListener;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
@@ -110,23 +113,19 @@ public class RemoteDiscovery extends Plugin {
   private static final byte[] DISCOVERY_PAYLOAD = "SHIRO-DISCOVER-V1".getBytes(StandardCharsets.UTF_8);
   private final ConcurrentHashMap<String, AtomicBoolean> activeOfflineDownloads = new ConcurrentHashMap<>();
   private static final int MAX_DISCOVERED_SERVERS = 32;
+  private static final String CUT_OFF_ANSWER = "The server's answer was cut off. Try again in a moment.";
+  private static final String TOO_LARGE_ANSWER = "Response body exceeds maximum allowed size.";
   private static final int MAX_EXTENSION_FETCH_BYTES = 10 * 1024 * 1024;
   private final ExecutorService executor = Executors.newSingleThreadExecutor();
-  private final ExecutorService dnsFetchPool = new ThreadPoolExecutor(
-      2, 6, 30L, TimeUnit.SECONDS,
-      new ArrayBlockingQueue<>(32)
-  );
-  private final ExecutorService relayPool = new ThreadPoolExecutor(
-      2, 4, 30L, TimeUnit.SECONDS,
-      new ArrayBlockingQueue<>(8)
-  );
+  private final ExecutorService dnsFetchPool = RequestPool.create(6, 32);
+  private final ExecutorService relayPool = RequestPool.create(4, 8);
   private volatile ServerSocket relayServerSocket = null;
   private volatile Thread relayThread = null;
   private volatile int relayPort = DEFAULT_WOL_RELAY_PORT;
   private volatile String relayToken = "";
 
   // Native line-by-line SSE stream for `/remote/v1/events` (bypasses CapacitorHttp fetch buffering).
-  private static final int MAX_SSE_FRAME_CHARS = 2 * 1024 * 1024;
+  private static final int MAX_SSE_FRAME_CHARS = 10 * 1024 * 1024;
   private final AtomicLong sseGen = new AtomicLong(0);
   private volatile HttpURLConnection sseConn = null;
   private volatile Thread sseThread = null;
@@ -295,6 +294,7 @@ public class RemoteDiscovery extends Plugin {
   private volatile String lanSyncDeviceKind = "mobile";
   private volatile String lanSyncSnapshotJson = "{\"localList\":null,\"progress\":[],\"progressResets\":{}}";
   private volatile long lanSyncRevision = 0L;
+  private volatile long lanSyncLastBroadcastRevision = 0L;
   private volatile ServerSocket lanSyncHttpSocket = null;
   private volatile int lanSyncHttpPort = 0;
   private volatile MulticastSocket lanSyncUdpSocket = null;
@@ -302,10 +302,7 @@ public class RemoteDiscovery extends Plugin {
   private final ConcurrentHashMap<String, LanPeer> lanSyncPeers = new ConcurrentHashMap<>();
   private final Set<String> lanSyncInFlightPulls = Collections.newSetFromMap(new ConcurrentHashMap<>());
   private final LinkedHashSet<String> lanSyncSeenPackets = new LinkedHashSet<>();
-  private final ExecutorService lanSyncPool = new ThreadPoolExecutor(
-      2, 6, 30L, TimeUnit.SECONDS,
-      new ArrayBlockingQueue<>(32)
-  );
+  private final ExecutorService lanSyncPool = RequestPool.create(6, 32);
   private final ScheduledExecutorService lanSyncScheduler = Executors.newSingleThreadScheduledExecutor();
   private volatile ScheduledFuture<?> lanSyncHeartbeat = null;
 
@@ -424,6 +421,7 @@ public class RemoteDiscovery extends Plugin {
     final String method = call.getString("method", "GET").trim().toUpperCase(Locale.ROOT);
     final JSObject reqHeaders = call.getObject("headers");
     final String body = call.getString("body", "");
+    final String reqBodyBase64 = call.getString("bodyBase64", "");
     final int timeoutMs = Math.max(1000, Math.min(30_000, call.getInt("timeoutMs", 15_000)));
     final int maxBytes = Math.max(1024, Math.min(MAX_EXTENSION_FETCH_BYTES, call.getInt("maxBytes", MAX_EXTENSION_FETCH_BYTES)));
 
@@ -476,7 +474,12 @@ public class RemoteDiscovery extends Plugin {
           Iterator<String> keys = reqHeaders.keys();
           while (keys.hasNext()) {
             String k = keys.next();
-            if (k == null || k.equalsIgnoreCase("host") || k.equalsIgnoreCase("content-length")) continue;
+            if (k == null) continue;
+            String lk = k.toLowerCase(Locale.ROOT);
+            if (lk.equals("cookie") || lk.equals("host") || lk.equals("origin")
+                || lk.equals("connection") || lk.equals("content-length") || lk.equals("transfer-encoding")) {
+              continue;
+            }
             String v = reqHeaders.optString(k, "");
             if (v.indexOf('\r') >= 0 || v.indexOf('\n') >= 0 || v.indexOf('\0') >= 0) continue;
             conn.setRequestProperty(k, v);
@@ -519,9 +522,19 @@ public class RemoteDiscovery extends Plugin {
         }
 
         if (("POST".equals(method) || "PUT".equals(method) || "PATCH".equals(method) || "DELETE".equals(method))
-            && body != null && !body.isEmpty()) {
+            && ((reqBodyBase64 != null && !reqBodyBase64.isEmpty()) || (body != null && !body.isEmpty()))) {
           conn.setDoOutput(true);
-          byte[] outBytes = body.getBytes(StandardCharsets.UTF_8);
+          byte[] outBytes;
+          if (reqBodyBase64 != null && !reqBodyBase64.isEmpty()) {
+            try {
+              outBytes = Base64.decode(reqBodyBase64, Base64.DEFAULT);
+            } catch (IllegalArgumentException badB64) {
+              call.resolve(new JSObject().put("ok", false).put("error", "Invalid base64 request body."));
+              return;
+            }
+          } else {
+            outBytes = body.getBytes(StandardCharsets.UTF_8);
+          }
           try (OutputStream os = conn.getOutputStream()) {
             os.write(outBytes);
           }
@@ -548,30 +561,42 @@ public class RemoteDiscovery extends Plugin {
 
         String text = "";
         String bodyBase64 = "";
-        if (!"HEAD".equals(method) && status != 204 && status != 304) {
+        if (!"HEAD".equals(method) && status != 204 && status != 304 && conn.getContentLengthLong() != 0L) {
           InputStream rawStream = (status >= 400) ? conn.getErrorStream() : conn.getInputStream();
           if (rawStream != null) {
             String enc = conn.getContentEncoding();
-            InputStream in = (enc != null && enc.toLowerCase(Locale.ROOT).contains("gzip"))
-                ? new GZIPInputStream(rawStream)
-                : rawStream;
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int total = 0;
-            int n;
-            while ((n = in.read(buf)) != -1) {
-              total += n;
-              if (total > maxBytes) {
-                try { in.close(); } catch (Exception ignored) {}
-                call.resolve(new JSObject().put("ok", false).put("error", "Response body exceeds maximum allowed size."));
-                return;
+            InputStream in = rawStream;
+            boolean emptyBody = false;
+            if (enc != null && enc.toLowerCase(Locale.ROOT).contains("gzip")) {
+              java.io.PushbackInputStream pb = new java.io.PushbackInputStream(rawStream, 1);
+              int firstByte = pb.read();
+              if (firstByte == -1) {
+                emptyBody = true;
+                try { pb.close(); } catch (Exception ignored) {}
+              } else {
+                pb.unread(firstByte);
+                in = new GZIPInputStream(pb);
               }
-              baos.write(buf, 0, n);
             }
-            try { in.close(); } catch (Exception ignored) {}
-            byte[] rawBytes = baos.toByteArray();
-            bodyBase64 = Base64.encodeToString(rawBytes, Base64.NO_WRAP);
-            text = new String(rawBytes, StandardCharsets.UTF_8);
+            if (!emptyBody) {
+              ByteArrayOutputStream baos = new ByteArrayOutputStream();
+              byte[] buf = new byte[8192];
+              int total = 0;
+              int n;
+              while ((n = in.read(buf)) != -1) {
+                total += n;
+                if (total > maxBytes) {
+                  try { in.close(); } catch (Exception ignored) {}
+                  call.resolve(new JSObject().put("ok", false).put("error", "Response body exceeds maximum allowed size."));
+                  return;
+                }
+                baos.write(buf, 0, n);
+              }
+              try { in.close(); } catch (Exception ignored) {}
+              byte[] rawBytes = baos.toByteArray();
+              bodyBase64 = Base64.encodeToString(rawBytes, Base64.NO_WRAP);
+              text = new String(rawBytes, StandardCharsets.UTF_8);
+            }
           }
         }
         call.resolve(new JSObject()
@@ -624,31 +649,81 @@ public class RemoteDiscovery extends Plugin {
         }
         HttpURLConnection conn = null;
         try {
-          conn = (HttpURLConnection) parsed.openConnection();
-          conn.setInstanceFollowRedirects(true);
-          conn.setRequestMethod(method);
-          conn.setConnectTimeout(Math.min(10_000, timeoutMs));
-          conn.setReadTimeout(timeoutMs);
-          conn.setRequestProperty("Accept-Encoding", "gzip");
-          if (reqHeaders != null) {
-            Iterator<String> keys = reqHeaders.keys();
-            while (keys.hasNext()) {
-              String k = keys.next();
-              if (k == null || k.equalsIgnoreCase("host") || k.equalsIgnoreCase("content-length")) continue;
-              String v = reqHeaders.optString(k, "");
-              if (k.indexOf('\r') >= 0 || k.indexOf('\n') >= 0 || v.indexOf('\r') >= 0 || v.indexOf('\n') >= 0 || v.indexOf('\0') >= 0) continue;
-              conn.setRequestProperty(k, v);
-            }
+          URL currentUrl = parsed;
+          ClassifiedMediaHost initialHostInfo = resolveClassifiedMediaHost(parsed.getHost());
+          if (initialHostInfo.addr == null) {
+            call.resolve(new JSObject().put("ok", false).put("status", 0).put("error", initialHostInfo.error != null ? initialHostInfo.error : "Could not resolve host"));
+            return;
           }
-          if ("POST".equals(method) && body != null && !body.isEmpty()) {
-            conn.setDoOutput(true);
-            byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
-            conn.setFixedLengthStreamingMode(bodyBytes.length);
-            try (OutputStream out = conn.getOutputStream()) {
-              out.write(bodyBytes);
+          String startedScope = initialHostInfo.scope;
+          String initialHostNorm = canonicalMediaHost(parsed.getHost());
+          InetAddress pinnedAddr = initialHostInfo.addr;
+          String currentMethod = method;
+          JSObject activeHeaders = reqHeaders;
+          String currentBody = body;
+          int status = 0;
+          for (int hop = 0; hop <= 5; hop++) {
+            if (conn != null) {
+              try { conn.disconnect(); } catch (Exception ignored) {}
+              conn = null;
             }
+            conn = openMediaServerConnection(currentUrl, pinnedAddr);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod(currentMethod);
+            conn.setConnectTimeout(Math.min(10_000, timeoutMs));
+            conn.setReadTimeout(timeoutMs);
+            conn.setRequestProperty("Accept-Encoding", "gzip");
+            if (activeHeaders != null) {
+              Iterator<String> keys = activeHeaders.keys();
+              while (keys.hasNext()) {
+                String k = keys.next();
+                if (k == null || k.equalsIgnoreCase("host") || k.equalsIgnoreCase("content-length")) continue;
+                String v = activeHeaders.optString(k, "");
+                if (k.indexOf('\r') >= 0 || k.indexOf('\n') >= 0 || v.indexOf('\r') >= 0 || v.indexOf('\n') >= 0 || v.indexOf('\0') >= 0) continue;
+                conn.setRequestProperty(k, v);
+              }
+            }
+            if ("POST".equals(currentMethod) && currentBody != null && !currentBody.isEmpty()) {
+              conn.setDoOutput(true);
+              byte[] bodyBytes = currentBody.getBytes(StandardCharsets.UTF_8);
+              conn.setFixedLengthStreamingMode(bodyBytes.length);
+              try (OutputStream out = conn.getOutputStream()) {
+                out.write(bodyBytes);
+              }
+            }
+            status = conn.getResponseCode();
+            if ((status == 301 || status == 302 || status == 303 || status == 307 || status == 308) && hop < 5) {
+              String loc = conn.getHeaderField("Location");
+              if (loc != null && !loc.trim().isEmpty()) {
+                URL nextUrl = new URL(currentUrl, loc.trim());
+                String nextProto = nextUrl.getProtocol() != null ? nextUrl.getProtocol().toLowerCase(Locale.ROOT) : "";
+                if ("http".equals(nextProto) || "https".equals(nextProto)) {
+                  boolean downgrade = "https".equalsIgnoreCase(currentUrl.getProtocol()) && "http".equalsIgnoreCase(nextProto);
+                  if (downgrade) {
+                    call.resolve(new JSObject().put("ok", false).put("status", status).put("error", "Blocked insecure redirect downgrade"));
+                    return;
+                  }
+                  ClassifiedMediaHost nextInfo = resolveClassifiedMediaHost(nextUrl.getHost());
+                  if (nextInfo.addr == null || !isMediaRedirectAllowed(startedScope, initialHostNorm, nextInfo.scope, canonicalMediaHost(nextUrl.getHost()))) {
+                    call.resolve(new JSObject().put("ok", false).put("status", status).put("error", nextInfo.error != null ? nextInfo.error : "Blocked redirect to private or local network address"));
+                    return;
+                  }
+                  boolean sameOrigin = isSameOrigin(currentUrl, nextUrl);
+                  if (!sameOrigin && activeHeaders != null) {
+                    activeHeaders = stripSensitiveAuthHeaders(activeHeaders);
+                  }
+                  if (status == 303 || ((status == 301 || status == 302) && "POST".equals(currentMethod))) {
+                    currentMethod = "GET";
+                    currentBody = "";
+                  }
+                  currentUrl = nextUrl;
+                  pinnedAddr = nextInfo.addr;
+                  continue;
+                }
+              }
+            }
+            break;
           }
-          int status = conn.getResponseCode();
           JSObject respHeaders = new JSObject();
           Map<String, List<String>> hdrMap = conn.getHeaderFields();
           if (hdrMap != null) {
@@ -658,26 +733,34 @@ public class RemoteDiscovery extends Plugin {
             }
           }
           String text = "";
-          if (!"HEAD".equals(method)) {
+          boolean emptyStatus = "HEAD".equals(currentMethod) || status == 204 || status == 304 || conn.getContentLengthLong() == 0L;
+          if (!emptyStatus) {
             InputStream rawStream = (status >= 200 && status < 400) ? conn.getInputStream() : conn.getErrorStream();
             if (rawStream != null) {
-              String ce = conn.getContentEncoding();
-              InputStream in = (ce != null && ce.toLowerCase(Locale.ROOT).contains("gzip")) ? new GZIPInputStream(rawStream) : rawStream;
-              ByteArrayOutputStream baos = new ByteArrayOutputStream();
-              byte[] buf = new byte[8192];
-              int total = 0;
-              int n;
-              while ((n = in.read(buf)) != -1) {
-                total += n;
-                if (total > maxBytes) {
-                  try { in.close(); } catch (Exception ignored) {}
-                  call.resolve(new JSObject().put("ok", false).put("status", status).put("error", "Response body exceeds maximum allowed size."));
-                  return;
+              PushbackInputStream pb = new PushbackInputStream(rawStream, 1);
+              int firstByte = pb.read();
+              if (firstByte == -1) {
+                try { pb.close(); } catch (Exception ignored) {}
+              } else {
+                pb.unread(firstByte);
+                String ce = conn.getContentEncoding();
+                InputStream in = (ce != null && ce.toLowerCase(Locale.ROOT).contains("gzip")) ? new GZIPInputStream(pb) : pb;
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int total = 0;
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                  total += n;
+                  if (total > maxBytes) {
+                    try { in.close(); } catch (Exception ignored) {}
+                    call.resolve(new JSObject().put("ok", false).put("status", status).put("error", "Response body exceeds maximum allowed size."));
+                    return;
+                  }
+                  baos.write(buf, 0, n);
                 }
-                baos.write(buf, 0, n);
+                try { in.close(); } catch (Exception ignored) {}
+                text = wantBytes ? Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP) : new String(baos.toByteArray(), StandardCharsets.UTF_8);
               }
-              try { in.close(); } catch (Exception ignored) {}
-              text = wantBytes ? Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP) : new String(baos.toByteArray(), StandardCharsets.UTF_8);
             }
           }
           call.resolve(new JSObject()
@@ -707,7 +790,8 @@ public class RemoteDiscovery extends Plugin {
     final String relativePath = call.getString("relativePath", "").trim().replace('\\', '/');
     final String downloadId = call.getString("downloadId", "").trim();
     final JSObject reqHeaders = call.getObject("headers");
-    final long maxBytes = call.getLong("maxBytes", 0L);
+    // Not call.getLong: it drops every number below 2 GB (the bridge hands those over as Integer), and 0 means no limit.
+    final long maxBytes = call.getData().optLong("maxBytes", 0L);
 
     if (rawUrl.isEmpty() || relativePath.isEmpty() || !relativePath.startsWith("ShiroOffline/") || relativePath.contains("..")) {
       call.resolve(new JSObject().put("ok", false).put("error", "Invalid offline download path or URL"));
@@ -739,24 +823,68 @@ public class RemoteDiscovery extends Plugin {
         File parent = outFile.getParentFile();
         if (parent != null && !parent.exists()) parent.mkdirs();
 
-        conn = (HttpURLConnection) parsed.openConnection();
-        conn.setInstanceFollowRedirects(true);
-        conn.setRequestMethod("GET");
-        conn.setConnectTimeout(15_000);
-        conn.setReadTimeout(30_000);
-        if (reqHeaders != null) {
-          Iterator<String> keys = reqHeaders.keys();
-          while (keys.hasNext()) {
-            String k = keys.next();
-            if (k == null || k.equalsIgnoreCase("host") || k.equalsIgnoreCase("content-length")) continue;
-            String v = reqHeaders.optString(k, "");
-            if (k.indexOf('\r') >= 0 || k.indexOf('\n') >= 0 || v.indexOf('\r') >= 0 || v.indexOf('\n') >= 0 || v.indexOf('\0') >= 0) continue;
-            conn.setRequestProperty(k, v);
-          }
+        URL currentUrl = parsed;
+        ClassifiedMediaHost initialHostInfo = resolveClassifiedMediaHost(parsed.getHost());
+        if (initialHostInfo.addr == null) {
+          call.resolve(new JSObject().put("ok", false).put("status", 0).put("error", initialHostInfo.error != null ? initialHostInfo.error : "Could not resolve host"));
+          return;
         }
-        int status = conn.getResponseCode();
+        String startedScope = initialHostInfo.scope;
+        String initialHostNorm = canonicalMediaHost(parsed.getHost());
+        InetAddress pinnedAddr = initialHostInfo.addr;
+        JSObject activeHeaders = reqHeaders;
+        int status = 0;
+        for (int hop = 0; hop <= 5; hop++) {
+          if (conn != null) {
+            try { conn.disconnect(); } catch (Exception ignored) {}
+            conn = null;
+          }
+          conn = openMediaServerConnection(currentUrl, pinnedAddr);
+          conn.setInstanceFollowRedirects(false);
+          conn.setRequestMethod("GET");
+          conn.setConnectTimeout(15_000);
+          conn.setReadTimeout(30_000);
+          if (activeHeaders != null) {
+            Iterator<String> keys = activeHeaders.keys();
+            while (keys.hasNext()) {
+              String k = keys.next();
+              if (k == null || k.equalsIgnoreCase("host") || k.equalsIgnoreCase("content-length")) continue;
+              String v = activeHeaders.optString(k, "");
+              if (k.indexOf('\r') >= 0 || k.indexOf('\n') >= 0 || v.indexOf('\r') >= 0 || v.indexOf('\n') >= 0 || v.indexOf('\0') >= 0) continue;
+              conn.setRequestProperty(k, v);
+            }
+          }
+          status = conn.getResponseCode();
+          if ((status == 301 || status == 302 || status == 303 || status == 307 || status == 308) && hop < 5) {
+            String loc = conn.getHeaderField("Location");
+            if (loc != null && !loc.trim().isEmpty()) {
+              URL nextUrl = new URL(currentUrl, loc.trim());
+              String nextProto = nextUrl.getProtocol() != null ? nextUrl.getProtocol().toLowerCase(Locale.ROOT) : "";
+              if ("http".equals(nextProto) || "https".equals(nextProto)) {
+                boolean downgrade = "https".equalsIgnoreCase(currentUrl.getProtocol()) && "http".equalsIgnoreCase(nextProto);
+                if (downgrade) {
+                  call.resolve(new JSObject().put("ok", false).put("status", status).put("error", "Blocked insecure redirect downgrade"));
+                  return;
+                }
+                ClassifiedMediaHost nextInfo = resolveClassifiedMediaHost(nextUrl.getHost());
+                if (nextInfo.addr == null || !isMediaRedirectAllowed(startedScope, initialHostNorm, nextInfo.scope, canonicalMediaHost(nextUrl.getHost()))) {
+                  call.resolve(new JSObject().put("ok", false).put("status", status).put("error", nextInfo.error != null ? nextInfo.error : "Blocked redirect to private or local network address"));
+                  return;
+                }
+                boolean sameOrigin = isSameOrigin(currentUrl, nextUrl);
+                if (!sameOrigin && activeHeaders != null) {
+                  activeHeaders = stripSensitiveAuthHeaders(activeHeaders);
+                }
+                currentUrl = nextUrl;
+                pinnedAddr = nextInfo.addr;
+                continue;
+              }
+            }
+          }
+          break;
+        }
         if (status < 200 || status >= 300) {
-          call.resolve(new JSObject().put("ok", false).put("status", status).put("error", "HTTP " + status));
+          call.resolve(new JSObject().put("ok", false).put("status", status).put("error", "The server could not complete this request."));
           return;
         }
         long totalBytes = conn.getContentLengthLong();
@@ -830,8 +958,307 @@ public class RemoteDiscovery extends Plugin {
     call.resolve(new JSObject().put("ok", true));
   }
 
+  private static int effectivePort(URL url) {
+    int p = url.getPort();
+    if (p > 0) return p;
+    return "https".equalsIgnoreCase(url.getProtocol()) ? 443 : 80;
+  }
+
+  private static boolean isSameOrigin(URL a, URL b) {
+    if (a == null || b == null) return false;
+    return a.getProtocol().equalsIgnoreCase(b.getProtocol())
+        && a.getHost().equalsIgnoreCase(b.getHost())
+        && effectivePort(a) == effectivePort(b);
+  }
+
+  private static boolean isSensitiveAuthHeader(String name) {
+    if (name == null) return false;
+    return name.equalsIgnoreCase("authorization")
+        || name.equalsIgnoreCase("cookie")
+        || name.equalsIgnoreCase("x-emby-token")
+        || name.equalsIgnoreCase("x-emby-authorization")
+        || name.equalsIgnoreCase("x-plex-token")
+        || name.equalsIgnoreCase("x-dashboard-token");
+  }
+
+  private static JSObject stripSensitiveAuthHeaders(JSObject headers) {
+    JSObject stripped = new JSObject();
+    if (headers == null) return stripped;
+    Iterator<String> keys = headers.keys();
+    while (keys.hasNext()) {
+      String k = keys.next();
+      if (k != null && !isSensitiveAuthHeader(k)) {
+        stripped.put(k, headers.optString(k, ""));
+      }
+    }
+    return stripped;
+  }
+
+  static final class ClassifiedMediaHost {
+    final String scope; // "public", "private", "loopback", or "blocked"
+    final InetAddress addr;
+    final String error;
+    ClassifiedMediaHost(String scope, InetAddress addr, String error) {
+      this.scope = scope;
+      this.addr = addr;
+      this.error = error;
+    }
+  }
+
+  private static String canonicalMediaHost(String rawHost) {
+    if (rawHost == null) return "";
+    String h = rawHost.trim().toLowerCase(Locale.ROOT).replaceAll("^\\[|\\]$", "").trim();
+    while (h.endsWith(".")) h = h.substring(0, h.length() - 1);
+    return h;
+  }
+
+  private static boolean isSyntacticLoopbackHost(String host) {
+    if (host == null || host.isEmpty()) return true;
+    return "localhost".equals(host) || host.endsWith(".localhost") || "::1".equals(host)
+        || "::".equals(host) || "0.0.0.0".equals(host) || host.startsWith("127.") || host.startsWith("0.");
+  }
+
+  private static byte[] extractEmbeddedIpv4(byte[] raw) {
+    if (raw == null || raw.length != 16) return null;
+    int b0 = raw[0] & 0xFF;
+    int b1 = raw[1] & 0xFF;
+    // 6to4 2002::/16 embeds IPv4 in bytes 2..5
+    if (b0 == 0x20 && b1 == 0x02) {
+      return new byte[] { raw[2], raw[3], raw[4], raw[5] };
+    }
+    boolean zeroFirst8 = true;
+    for (int i = 0; i < 8; i++) {
+      if (raw[i] != 0) { zeroFirst8 = false; break; }
+    }
+    if (zeroFirst8) {
+      // ::ffff:a.b.c.d (IPv4-mapped)
+      if (raw[8] == 0 && raw[9] == 0 && (raw[10] & 0xFF) == 0xFF && (raw[11] & 0xFF) == 0xFF) {
+        return new byte[] { raw[12], raw[13], raw[14], raw[15] };
+      }
+      // ::ffff:0:a.b.c.d (SIIT IPv4-translated)
+      if ((raw[8] & 0xFF) == 0xFF && (raw[9] & 0xFF) == 0xFF && raw[10] == 0 && raw[11] == 0) {
+        return new byte[] { raw[12], raw[13], raw[14], raw[15] };
+      }
+      // ::a.b.c.d (IPv4-compatible, excluding :: and ::1 handled separately)
+      if (raw[8] == 0 && raw[9] == 0 && raw[10] == 0 && raw[11] == 0) {
+        return new byte[] { raw[12], raw[13], raw[14], raw[15] };
+      }
+    }
+    // NAT64 well-known prefix 64:ff9b::/96
+    if (b0 == 0x00 && b1 == 0x64 && (raw[2] & 0xFF) == 0xFF && (raw[3] & 0xFF) == 0x9B) {
+      boolean zeroMid = true;
+      for (int i = 4; i < 12; i++) {
+        if (raw[i] != 0) { zeroMid = false; break; }
+      }
+      if (zeroMid) {
+        return new byte[] { raw[12], raw[13], raw[14], raw[15] };
+      }
+    }
+    return null;
+  }
+
+  private static boolean isLinkLocalOrUnspecifiedAddress(InetAddress addr) {
+    if (addr == null) return true;
+    if (addr.isLinkLocalAddress() || addr.isAnyLocalAddress() || addr.isMulticastAddress()) return true;
+    byte[] raw = addr.getAddress();
+    if (raw == null) return true;
+    if (raw.length == 4) {
+      int b0 = raw[0] & 0xFF;
+      int b1 = raw[1] & 0xFF;
+      return (b0 == 169 && b1 == 254) || b0 == 0 || b0 >= 224;
+    }
+    if (raw.length == 16) {
+      int b0 = raw[0] & 0xFF;
+      int b1 = raw[1] & 0xFF;
+      if (b0 == 0xFE && (b1 & 0xC0) == 0x80) return true; // fe80::/10
+      if (b0 == 0xFF) return true; // multicast
+      if (b0 == 0x20 && b1 == 0x01 && raw[2] == 0 && raw[3] == 0) return true; // Teredo 2001::/32
+      if (b0 == 0x00 && b1 == 0x64 && (raw[2] & 0xFF) == 0xFF && (raw[3] & 0xFF) == 0x9B && raw[4] == 0 && raw[5] == 1) return true; // local NAT64 64:ff9b:1::/48
+      byte[] v4 = extractEmbeddedIpv4(raw);
+      if (v4 != null) {
+        int v4b0 = v4[0] & 0xFF;
+        int v4b1 = v4[1] & 0xFF;
+        return (v4b0 == 169 && v4b1 == 254) || v4b0 == 0 || v4b0 >= 224;
+      }
+    }
+    return false;
+  }
+
+  private static boolean isLoopbackInetAddress(InetAddress addr) {
+    if (addr == null) return false;
+    if (addr.isLoopbackAddress()) return true;
+    byte[] raw = addr.getAddress();
+    if (raw != null && raw.length == 16) {
+      byte[] v4 = extractEmbeddedIpv4(raw);
+      if (v4 != null) {
+        int v4b0 = v4[0] & 0xFF;
+        return v4b0 == 127 || v4b0 == 0;
+      }
+    }
+    return false;
+  }
+
+  private static ClassifiedMediaHost resolveClassifiedMediaHost(String rawHost) {
+    String host = canonicalMediaHost(rawHost);
+    if (host.isEmpty() || host.length() > 253) {
+      return new ClassifiedMediaHost("blocked", null, "Invalid host");
+    }
+    boolean syntacticLoopback = isSyntacticLoopbackHost(host);
+    try {
+      InetAddress[] addrs = InetAddress.getAllByName(host);
+      if (addrs == null || addrs.length == 0) {
+        return new ClassifiedMediaHost("blocked", null, "Could not resolve host");
+      }
+      return classifyMediaAddresses(addrs, syntacticLoopback);
+    } catch (Exception e) {
+      return new ClassifiedMediaHost("blocked", null, e.getMessage() != null ? e.getMessage() : "Could not resolve host");
+    }
+  }
+
+  /**
+   * Picks the one address the request is then pinned to; only one that passed is ever connected to. A PC's own name often
+   * answers with its link-local addresses beside the one that works, and with a public IPv6 one beside the one at home.
+   */
+  static ClassifiedMediaHost classifyMediaAddresses(InetAddress[] addrs, boolean syntacticLoopback) {
+    InetAddress publicAddr = null;
+    InetAddress privateAddr = null;
+    InetAddress loopbackAddr = null;
+    for (InetAddress addr : addrs) {
+      // Loopback first: "::1" also reads as one of the unusable addresses below, and a name that answers with it is refused.
+      if (isLoopbackInetAddress(addr)) {
+        if (loopbackAddr == null) loopbackAddr = addr;
+      } else if (isLinkLocalOrUnspecifiedAddress(addr)) {
+        continue;
+      } else if (isPublicAddress(addr)) {
+        if (publicAddr == null) publicAddr = addr;
+      } else if (privateAddr == null) {
+        privateAddr = addr;
+      }
+    }
+    if (loopbackAddr != null && !syntacticLoopback) {
+      return new ClassifiedMediaHost("blocked", null, "Blocked hostname resolving to loopback address");
+    }
+    if (loopbackAddr != null) return new ClassifiedMediaHost("loopback", loopbackAddr, null);
+    if (privateAddr != null) return new ClassifiedMediaHost("private", privateAddr, null);
+    if (publicAddr != null) return new ClassifiedMediaHost("public", publicAddr, null);
+    return new ClassifiedMediaHost("blocked", null, "Blocked link-local or reserved network address");
+  }
+
+  private static boolean isMediaRedirectAllowed(String startedScope, String initialHostNorm, String nextScope, String nextHostNorm) {
+    if ("public".equals(startedScope)) {
+      return "public".equals(nextScope);
+    }
+    if ("private".equals(startedScope)) {
+      return "public".equals(nextScope) || ("private".equals(nextScope) && initialHostNorm.equals(nextHostNorm));
+    }
+    if ("loopback".equals(startedScope)) {
+      return "public".equals(nextScope) || ("loopback".equals(nextScope) && initialHostNorm.equals(nextHostNorm));
+    }
+    return false;
+  }
+
+  private static HttpURLConnection openMediaServerConnection(URL targetUrl, InetAddress pinned) throws Exception {
+    if (pinned == null) {
+      return (HttpURLConnection) targetUrl.openConnection();
+    }
+    final String proto = targetUrl.getProtocol() != null ? targetUrl.getProtocol().toLowerCase(Locale.ROOT) : "http";
+    final String host = targetUrl.getHost() != null ? targetUrl.getHost().replaceAll("^\\[|\\]$", "").trim() : "";
+    final String pinnedLiteral = pinned instanceof Inet6Address ? ("[" + pinned.getHostAddress() + "]") : pinned.getHostAddress();
+    final int port = targetUrl.getPort();
+    String file = targetUrl.getFile();
+    if (file == null || file.isEmpty()) file = "/";
+    URL pinnedUrl = new URL(proto, pinnedLiteral, port, file);
+    HttpURLConnection conn = (HttpURLConnection) pinnedUrl.openConnection();
+    String hostHeader = port > 0 ? (targetUrl.getHost() + ":" + port) : targetUrl.getHost();
+    conn.setRequestProperty("Host", hostHeader);
+    if ("https".equals(proto) && conn instanceof HttpsURLConnection) {
+      HttpsURLConnection httpsConn = (HttpsURLConnection) conn;
+      final SSLSocketFactory defaultFactory = (SSLSocketFactory) SSLSocketFactory.getDefault();
+      final boolean hostIsIp = host.matches("^\\d{1,3}(?:\\.\\d{1,3}){3}$") || host.contains(":");
+      httpsConn.setSSLSocketFactory(new SSLSocketFactory() {
+        private SSLSocket wrapSni(Socket s) {
+          SSLSocket ssl = (SSLSocket) s;
+          if (hostIsIp) return ssl;
+          return new SniPinnedSSLSocket(ssl, host);
+        }
+        @Override public String[] getDefaultCipherSuites() { return defaultFactory.getDefaultCipherSuites(); }
+        @Override public String[] getSupportedCipherSuites() { return defaultFactory.getSupportedCipherSuites(); }
+        @Override public Socket createSocket() throws IOException {
+          return wrapSni(defaultFactory.createSocket());
+        }
+        @Override public Socket createSocket(Socket s, String h, int p, boolean autoClose) throws IOException {
+          return wrapSni(defaultFactory.createSocket(s, host, p, autoClose));
+        }
+        @Override public Socket createSocket(String h, int p) throws IOException {
+          return wrapSni(defaultFactory.createSocket(pinned, p));
+        }
+        @Override public Socket createSocket(String h, int p, InetAddress localHost, int localPort) throws IOException {
+          return wrapSni(defaultFactory.createSocket(pinned, p, localHost, localPort));
+        }
+        @Override public Socket createSocket(InetAddress a, int p) throws IOException {
+          return wrapSni(defaultFactory.createSocket(pinned, p));
+        }
+        @Override public Socket createSocket(InetAddress a, int p, InetAddress localHost, int localPort) throws IOException {
+          return wrapSni(defaultFactory.createSocket(pinned, p, localHost, localPort));
+        }
+      });
+      httpsConn.setHostnameVerifier((ignoredHost, session) ->
+          HttpsURLConnection.getDefaultHostnameVerifier().verify(host, session));
+    }
+    return conn;
+  }
+
   private static JSObject performRawHttpRequest(URL parsed, String method, JSObject reqHeaders, String body, int timeoutMs, int maxBytes) throws Exception {
-    String host = parsed.getHost();
+    URL currentUrl = parsed;
+    ClassifiedMediaHost initialHostInfo = resolveClassifiedMediaHost(parsed.getHost());
+    if (initialHostInfo.addr == null) {
+      return new JSObject().put("ok", false).put("status", 0).put("error", initialHostInfo.error != null ? initialHostInfo.error : "Could not resolve host");
+    }
+    String startedScope = initialHostInfo.scope;
+    String initialHostNorm = canonicalMediaHost(parsed.getHost());
+    InetAddress pinnedAddr = initialHostInfo.addr;
+    String currentMethod = method;
+    String currentBody = body;
+    JSObject activeHeaders = reqHeaders;
+    for (int hop = 0; hop <= 5; hop++) {
+      JSObject resp = performRawHttpRequestOnce(currentUrl, pinnedAddr, currentMethod, activeHeaders, currentBody, timeoutMs, maxBytes);
+      int status = resp.optInt("status", 0);
+      if ((status == 301 || status == 302 || status == 303 || status == 307 || status == 308) && hop < 5) {
+        JSONObject rh = resp.optJSONObject("headers");
+        String loc = rh != null ? rh.optString("location", "").trim() : "";
+        if (!loc.isEmpty()) {
+          URL nextUrl = new URL(currentUrl, loc);
+          String nextProto = nextUrl.getProtocol();
+          if ("http".equalsIgnoreCase(nextProto) || "https".equalsIgnoreCase(nextProto)) {
+            boolean downgrade = "https".equalsIgnoreCase(currentUrl.getProtocol()) && "http".equalsIgnoreCase(nextProto);
+            if (downgrade) {
+              return new JSObject().put("ok", false).put("status", status).put("error", "Blocked insecure redirect downgrade");
+            }
+            ClassifiedMediaHost nextInfo = resolveClassifiedMediaHost(nextUrl.getHost());
+            if (nextInfo.addr == null || !isMediaRedirectAllowed(startedScope, initialHostNorm, nextInfo.scope, canonicalMediaHost(nextUrl.getHost()))) {
+              return new JSObject().put("ok", false).put("status", status).put("error", nextInfo.error != null ? nextInfo.error : "Blocked redirect to private or local network address");
+            }
+            boolean sameOrigin = isSameOrigin(currentUrl, nextUrl);
+            if (!sameOrigin && activeHeaders != null) {
+              activeHeaders = stripSensitiveAuthHeaders(activeHeaders);
+            }
+            if (status == 303 || ((status == 301 || status == 302) && "POST".equalsIgnoreCase(currentMethod))) {
+              currentMethod = "GET";
+              currentBody = "";
+            }
+            currentUrl = nextUrl;
+            pinnedAddr = nextInfo.addr;
+            continue;
+          }
+        }
+      }
+      return resp;
+    }
+    return new JSObject().put("ok", false).put("status", 0).put("error", "Too many redirects");
+  }
+
+  private static JSObject performRawHttpRequestOnce(URL parsed, InetAddress pinnedAddr, String method, JSObject reqHeaders, String body, int timeoutMs, int maxBytes) throws Exception {
+    String host = parsed.getHost() != null ? parsed.getHost().replaceAll("^\\[|\\]$", "").trim() : "";
     boolean isHttps = "https".equalsIgnoreCase(parsed.getProtocol());
     int port = parsed.getPort() > 0 ? parsed.getPort() : (isHttps ? 443 : 80);
     String path = parsed.getFile();
@@ -841,20 +1268,27 @@ public class RemoteDiscovery extends Plugin {
     Socket sock = null;
     try {
       Socket rawSock = new Socket();
-      rawSock.connect(new InetSocketAddress(host, port), Math.min(10_000, timeoutMs));
+      sock = rawSock;
+      InetSocketAddress endpoint = pinnedAddr != null ? new InetSocketAddress(pinnedAddr, port) : new InetSocketAddress(host, port);
+      rawSock.connect(endpoint, Math.min(10_000, timeoutMs));
       rawSock.setSoTimeout(timeoutMs);
       if (isHttps) {
         SSLSocket ssl = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket(rawSock, host, port, true);
-        ssl.setSoTimeout(timeoutMs);
-        ssl.startHandshake();
         sock = ssl;
-      } else {
-        sock = rawSock;
+        ssl.setSoTimeout(timeoutMs);
+        SSLParameters sslParams = ssl.getSSLParameters();
+        sslParams.setEndpointIdentificationAlgorithm("HTTPS");
+        ssl.setSSLParameters(sslParams);
+        ssl.startHandshake();
+        if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, ssl.getSession())) {
+          throw new SSLPeerUnverifiedException("Hostname verification failed for " + host);
+        }
       }
 
       StringBuilder req = new StringBuilder();
       req.append(method).append(' ').append(path).append(" HTTP/1.1\r\n");
-      String hostHeader = (port == 80 && !isHttps) || (port == 443 && isHttps) ? host : (host + ":" + port);
+      String hostForHeader = host.contains(":") ? ("[" + host + "]") : host;
+      String hostHeader = (port == 80 && !isHttps) || (port == 443 && isHttps) ? hostForHeader : (hostForHeader + ":" + port);
       req.append("Host: ").append(hostHeader).append("\r\n");
       req.append("Connection: close\r\n");
       req.append("Content-Length: ").append(bodyBytes.length).append("\r\n");
@@ -909,6 +1343,7 @@ public class RemoteDiscovery extends Plugin {
       JSObject respHeaders = new JSObject();
       boolean chunked = false;
       boolean gzip = false;
+      long declaredLength = -1L;
       for (int i = 1; i < lines.length; i++) {
         int col = lines[i].indexOf(':');
         if (col <= 0) continue;
@@ -917,22 +1352,14 @@ public class RemoteDiscovery extends Plugin {
         respHeaders.put(hk, hv);
         if ("transfer-encoding".equals(hk) && hv.toLowerCase(Locale.ROOT).contains("chunked")) chunked = true;
         if ("content-encoding".equals(hk) && hv.toLowerCase(Locale.ROOT).contains("gzip")) gzip = true;
+        if ("content-length".equals(hk)) {
+          try { declaredLength = Long.parseLong(hv); } catch (NumberFormatException ignored) {}
+        }
       }
       int bodyStart = sep + 4;
       byte[] respBody = new byte[Math.max(0, all.length - bodyStart)];
       if (respBody.length > 0) System.arraycopy(all, bodyStart, respBody, 0, respBody.length);
-      if (chunked) respBody = decodeHttpChunked(respBody, maxBytes);
-      if (gzip && respBody.length > 0) {
-        try (GZIPInputStream gis = new GZIPInputStream(new java.io.ByteArrayInputStream(respBody))) {
-          ByteArrayOutputStream ungzip = new ByteArrayOutputStream();
-          int gn;
-          while ((gn = gis.read(buf)) != -1) {
-            if (ungzip.size() + gn > maxBytes) break;
-            ungzip.write(buf, 0, gn);
-          }
-          respBody = ungzip.toByteArray();
-        }
-      }
+      if (status != 204 && status != 304) respBody = readWholeHttpBody(respBody, declaredLength, chunked, gzip, maxBytes);
       return new JSObject()
           .put("ok", status >= 200 && status < 300)
           .put("status", status)
@@ -946,7 +1373,34 @@ public class RemoteDiscovery extends Plugin {
     }
   }
 
-  private static byte[] decodeHttpChunked(byte[] src, int maxBytes) {
+  /**
+   * The body of an answer read until the connection closed, or an exception when it was cut off on the way: a part of a folder
+   * list would be taken for the whole one. Without a length (-1) or chunks its end is where the connection closed.
+   */
+  static byte[] readWholeHttpBody(byte[] received, long declaredLength, boolean chunked, boolean gzip, int maxBytes) throws IOException {
+    byte[] body = received;
+    if (chunked) {
+      body = decodeHttpChunked(received, maxBytes);
+    } else if (declaredLength >= 0) {
+      if (received.length < declaredLength) throw new IOException(CUT_OFF_ANSWER);
+      if (received.length > declaredLength) body = Arrays.copyOf(received, (int) declaredLength);
+    }
+    if (!gzip || body.length == 0) return body;
+    try (GZIPInputStream gis = new GZIPInputStream(new ByteArrayInputStream(body))) {
+      ByteArrayOutputStream out = new ByteArrayOutputStream();
+      byte[] buf = new byte[8192];
+      int n;
+      while ((n = gis.read(buf)) != -1) {
+        if (out.size() + n > maxBytes) throw new IOException(TOO_LARGE_ANSWER);
+        out.write(buf, 0, n);
+      }
+      return out.toByteArray();
+    } catch (EOFException cutOff) {
+      throw new IOException(CUT_OFF_ANSWER);
+    }
+  }
+
+  private static byte[] decodeHttpChunked(byte[] src, int maxBytes) throws IOException {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
     int pos = 0;
     while (pos < src.length) {
@@ -954,20 +1408,20 @@ public class RemoteDiscovery extends Plugin {
       for (int i = pos; i + 1 < src.length; i++) {
         if (src[i] == '\r' && src[i + 1] == '\n') { eol = i; break; }
       }
-      if (eol < 0) break;
+      if (eol < 0) throw new IOException(CUT_OFF_ANSWER);
       String sizeStr = new String(src, pos, eol - pos, StandardCharsets.ISO_8859_1).trim();
       int semi = sizeStr.indexOf(';');
       if (semi >= 0) sizeStr = sizeStr.substring(0, semi).trim();
       int chunkLen;
-      try { chunkLen = Integer.parseInt(sizeStr, 16); } catch (Exception e) { break; }
-      if (chunkLen <= 0) break;
+      try { chunkLen = Integer.parseInt(sizeStr, 16); } catch (NumberFormatException e) { throw new IOException(CUT_OFF_ANSWER); }
+      if (chunkLen == 0) return out.toByteArray();
       pos = eol + 2;
-      int take = Math.min(chunkLen, src.length - pos);
-      if (out.size() + take > maxBytes) take = Math.max(0, maxBytes - out.size());
-      if (take > 0) out.write(src, pos, take);
+      if (chunkLen < 0 || chunkLen > src.length - pos) throw new IOException(CUT_OFF_ANSWER);
+      if (chunkLen > maxBytes - out.size()) throw new IOException(TOO_LARGE_ANSWER);
+      out.write(src, pos, chunkLen);
       pos += chunkLen + 2;
     }
-    return out.toByteArray();
+    throw new IOException(CUT_OFF_ANSWER); // the last chunk, an empty one, never came
   }
 
   @PluginMethod
@@ -1346,7 +1800,8 @@ public class RemoteDiscovery extends Plugin {
         return;
       }
       int sent = sendMagicPacketHex(hex);
-      writeHttpJson(out, 200, "OK", "{\"ok\":" + (sent > 0) + ",\"sent\":" + sent + "}", corsOrigin);
+      if (sent > 0) writeHttpJson(out, 200, "OK", "{\"ok\":true,\"sent\":" + sent + "}", corsOrigin);
+      else writeHttpJson(out, 502, "Bad Gateway", "{\"ok\":false,\"sent\":0}", corsOrigin); // who asked may look at the status alone
     } catch (Exception ignored) {}
   }
 
@@ -1734,6 +2189,7 @@ public class RemoteDiscovery extends Plugin {
       pkt.put("deviceName", lanSyncDeviceName);
       pkt.put("deviceKind", lanSyncDeviceKind);
       pkt.put("syncPort", lanSyncHttpPort);
+      lanSyncLastBroadcastRevision = Math.max(lanSyncLastBroadcastRevision, lanSyncRevision);
       pkt.put("revision", lanSyncRevision);
       byte[] bytes = pkt.toString().getBytes(StandardCharsets.UTF_8);
       sendLanSyncUdpBytes(bytes, unicastIp);
@@ -1749,8 +2205,12 @@ public class RemoteDiscovery extends Plugin {
         try {
           InetAddress addr = InetAddress.getByName(peer.ip);
           if (isPublicAddress(addr)) return;
-          URL url = new URL("http://" + peer.ip + ":" + peer.syncPort + "/lansync/v1/merge");
+          String hostForUrl = peer.ip.contains(":") && !peer.ip.startsWith("[")
+              ? ("[" + peer.ip.split("%")[0] + "]")
+              : peer.ip;
+          URL url = new URL("http://" + hostForUrl + ":" + peer.syncPort + "/lansync/v1/merge");
           conn = (HttpURLConnection) url.openConnection();
+          conn.setInstanceFollowRedirects(false);
           conn.setRequestMethod("POST");
           conn.setConnectTimeout(4000);
           conn.setReadTimeout(6000);
@@ -1765,6 +2225,7 @@ public class RemoteDiscovery extends Plugin {
           reqBody.put("revision", lanSyncRevision);
           reqBody.put("snapshot", new JSONObject(lanSyncSnapshotJson));
           byte[] outBytes = reqBody.toString().getBytes(StandardCharsets.UTF_8);
+          conn.setFixedLengthStreamingMode(outBytes.length);
           try (OutputStream os = conn.getOutputStream()) {
             os.write(outBytes);
           }
@@ -1823,6 +2284,8 @@ public class RemoteDiscovery extends Plugin {
       if (qIdx >= 0) path = path.substring(0, qIdx);
 
       int contentLength = 0;
+      boolean hasBrowserOrigin = false;
+      String contentType = "";
       int headerCount = 0;
       String line;
       while ((line = readAsciiLine(in, MAX_HEADER_LINE_BYTES)) != null && !line.isEmpty()) {
@@ -1833,8 +2296,17 @@ public class RemoteDiscovery extends Plugin {
           String v = line.substring(colon + 1).trim();
           if ("content-length".equals(k)) {
             try { contentLength = Integer.parseInt(v); } catch (Exception ignored) { contentLength = -1; }
+          } else if ("origin".equals(k) || "sec-fetch-site".equals(k)) {
+            hasBrowserOrigin = true;
+          } else if ("content-type".equals(k)) {
+            contentType = v.toLowerCase(Locale.ROOT);
           }
         }
+      }
+
+      if (hasBrowserOrigin) {
+        writeSimpleHttpJson(s.getOutputStream(), 403, "{\"ok\":false,\"error\":\"Browser requests are not allowed\"}");
+        return;
       }
 
       if ("GET".equals(method) && "/lansync/v1/snapshot".equals(path)) {
@@ -1844,6 +2316,7 @@ public class RemoteDiscovery extends Plugin {
         resp.put("deviceId", lanSyncDeviceId);
         resp.put("deviceName", lanSyncDeviceName);
         resp.put("deviceKind", lanSyncDeviceKind);
+        lanSyncLastBroadcastRevision = Math.max(lanSyncLastBroadcastRevision, lanSyncRevision);
         resp.put("revision", lanSyncRevision);
         resp.put("snapshot", new JSONObject(lanSyncSnapshotJson));
         writeSimpleHttpJson(s.getOutputStream(), 200, resp.toString());
@@ -1851,6 +2324,10 @@ public class RemoteDiscovery extends Plugin {
       }
 
       if ("POST".equals(method) && "/lansync/v1/merge".equals(path)) {
+        if (!contentType.contains("application/json")) {
+          writeSimpleHttpJson(s.getOutputStream(), 415, "{\"ok\":false,\"error\":\"JSON content-type required\"}");
+          return;
+        }
         if (contentLength < 0 || contentLength > LAN_SYNC_MAX_SNAPSHOT_BYTES) {
           writeSimpleHttpJson(s.getOutputStream(), 413, "{\"ok\":false,\"error\":\"Payload too large\"}");
           return;
@@ -1888,6 +2365,7 @@ public class RemoteDiscovery extends Plugin {
         resp.put("deviceId", lanSyncDeviceId);
         resp.put("deviceName", lanSyncDeviceName);
         resp.put("deviceKind", lanSyncDeviceKind);
+        lanSyncLastBroadcastRevision = Math.max(lanSyncLastBroadcastRevision, lanSyncRevision);
         resp.put("revision", lanSyncRevision);
         resp.put("snapshot", new JSONObject(lanSyncSnapshotJson));
         writeSimpleHttpJson(s.getOutputStream(), 200, resp.toString());
@@ -2003,10 +2481,16 @@ public class RemoteDiscovery extends Plugin {
 
         Thread httpThread = new Thread(() -> {
           while (lanSyncRunning && lanSyncHttpSocket != null && !lanSyncHttpSocket.isClosed()) {
+            Socket client = null;
             try {
-              final Socket client = lanSyncHttpSocket.accept();
-              lanSyncPool.execute(() -> handleLanSyncHttpClient(client));
+              client = lanSyncHttpSocket.accept();
+              final Socket accepted = client;
+              lanSyncPool.execute(() -> handleLanSyncHttpClient(accepted));
+              client = null;
             } catch (Exception ignored) {
+              if (client != null) {
+                try { client.close(); } catch (Exception closeIgnored) {}
+              }
               if (!lanSyncRunning) break;
             }
           }
@@ -2072,8 +2556,15 @@ public class RemoteDiscovery extends Plugin {
               } else if ("delta".equals(type)) {
                 JSONObject deltaObj = obj.optJSONObject("delta");
                 if (deltaObj != null) {
-                  peer.lastSyncedRevision = Math.max(peer.lastSyncedRevision, pRev);
+                  long pPrevRev = Math.max(0L, obj.optLong("prevRevision", 0L));
+                  boolean missedEarlier = peer.syncPort > 0 && (isNew || (pPrevRev > 0L && pPrevRev > peer.lastSyncedRevision));
+                  if (!missedEarlier) {
+                    peer.lastSyncedRevision = Math.max(peer.lastSyncedRevision, pRev);
+                  }
                   emitLanSyncRemoteUpdate(deltaObj.toString(), peer);
+                  if (missedEarlier) {
+                    syncWithLanPeerAsync(peer);
+                  }
                 }
               }
             } catch (Exception ignored) {
@@ -2087,7 +2578,9 @@ public class RemoteDiscovery extends Plugin {
         sendLanSyncControlPacket("hello", null);
         lanSyncHeartbeat = lanSyncScheduler.scheduleAtFixedRate(() -> {
           if (!lanSyncRunning) return;
+          int beforeCount = lanSyncPeers.size();
           buildLanSyncPeersArray();
+          if (lanSyncPeers.size() != beforeCount) emitLanSyncPeers();
           sendLanSyncControlPacket("announce", null);
         }, 30L, 30L, TimeUnit.SECONDS);
 
@@ -2130,11 +2623,13 @@ public class RemoteDiscovery extends Plugin {
   public void broadcastLanSyncDelta(PluginCall call) {
     final String deltaJson = call.getString("deltaJson", "");
     final String snapshotJson = call.getString("snapshotJson", "");
+    final long prevRev = lanSyncLastBroadcastRevision;
     final long rev = Math.max(System.currentTimeMillis(), lanSyncRevision + 1L);
     if (snapshotJson != null && !snapshotJson.isEmpty() && snapshotJson.length() <= LAN_SYNC_MAX_SNAPSHOT_BYTES) {
       lanSyncSnapshotJson = snapshotJson;
     }
     lanSyncRevision = rev;
+    lanSyncLastBroadcastRevision = rev;
     runOnExecutor(call, () -> {
       if (!lanSyncRunning || deltaJson == null || deltaJson.isEmpty()) {
         call.resolve(new JSObject().put("ok", false));
@@ -2152,6 +2647,7 @@ public class RemoteDiscovery extends Plugin {
         pkt.put("deviceKind", lanSyncDeviceKind);
         pkt.put("syncPort", lanSyncHttpPort);
         pkt.put("revision", rev);
+        if (prevRev > 0L) pkt.put("prevRevision", prevRev);
         pkt.put("delta", new JSONObject(deltaJson));
         byte[] bytes = pkt.toString().getBytes(StandardCharsets.UTF_8);
         if (bytes.length <= LAN_SYNC_MAX_UDP_BYTES) {
@@ -2257,6 +2753,12 @@ public class RemoteDiscovery extends Plugin {
         }
         if (code < 200 || code >= 300) {
           emitSseState(sessionId, "closed", code, "HTTP " + code);
+          return;
+        }
+        // A sign-in page, or another device that has the PC's address now, also answers with a success.
+        String type = conn.getContentType();
+        if (type == null || !type.toLowerCase(Locale.ROOT).contains("event-stream")) {
+          emitSseState(sessionId, "closed", code, "not an event stream");
           return;
         }
         emitSseState(sessionId, "open", code, "");

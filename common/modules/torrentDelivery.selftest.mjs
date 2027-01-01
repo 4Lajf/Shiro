@@ -126,6 +126,8 @@ assert.equal(normalizeSeasonalTargetReference({ targetMediaId: 5 }), null)
   const extra = storedDeliveryIntent({ wantedEpisodes: [1], extrasTarget: true, extrasKind: 'ova' })
   assert.deepEqual(extra, { wantedEpisodes: [1], extrasKind: 'ova', extrasTarget: 1 })
   assert.equal(!!extra.extrasTarget, true, 'read back as extras')
+  assert.deepEqual(storedDeliveryIntent({ wantedEpisodes: [1], extrasTarget: false, isFilm: true }), { wantedEpisodes: [1], isFilm: 1 })
+  assert.deepEqual(storedDeliveryIntent({ wantedEpisodes: [1], isFilm: false }), { wantedEpisodes: [1], isFilm: 0 }, 'known to be none is not the same as not said')
 }
 
 // Hand-queued torrent delivery resolution when a served row lacks `result.delivery` (11.26):

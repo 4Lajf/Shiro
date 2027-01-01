@@ -7,11 +7,12 @@
  * the same files, and they cannot drift if they share the implementation.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, promises as fsPromises } from 'node:fs'
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync, promises as fsPromises } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { downloadNzb, fileNameFromSubject, FAILURE_TEXT, ARTICLE_RETRIES } from './usenetFetch.js'
 import { crc32 } from './yenc.js'
+import { VIDEO_FILE_EXTENSIONS } from '../../../../common/modules/anime/videoFiles.js'
 import { makePost, startFakeServer, deadPort, TEST_CERT } from './nntpFake.testkit.mjs'
 
 /**
@@ -80,6 +81,8 @@ for (const [name, selectedFiles, want] of selected) {
   const result = await downloadNzb({ nzb: pack, destDir: '.', server: {}, selectedFiles })
   assert.equal(result.reason, want, `${name}: expected ${want}, got ${result.reason}`)
 }
+// Every video a post's selection takes (videoFiles.js) is one this downloads: it gets as far as asking for an account.
+for (const ext of VIDEO_FILE_EXTENSIONS) assert.equal((await downloadNzb({ nzb: post([`[1/1] - "Show - 01.${ext}" yEnc (1/1)`]), destDir: '.', server: {} })).reason, 'no_provider', ext)
 const unsafeFirst = await downloadNzb({ nzb: pack, destDir: '.', server: { host: 'news.example' }, selectedFiles: [1, 4] })
 assert.equal(unsafeFirst.reason, 'unsafe_file', 'refused before any connection, the safe file included')
 
@@ -214,7 +217,7 @@ try {
     assert.ok(readFileSync(result.path).equals(release.data))
     assert.deepEqual(leftover(dir), ['Show - 01.mkv'])
     const untrusted = folder()
-    const refused = await downloadNzb({ nzb: release.nzb, destDir: untrusted, server: serverFor(fake, { tls: true }) })
+    const refused = await downloadNzb({ nzb: release.nzb, destDir: untrusted, server: serverFor(fake, { tls: true }), patience: { retryMs: 20, startMs: 100 } })
     await fake.close()
     assert.equal(refused.reason, 'connection', 'an untrusted certificate is refused')
     assert.ok(fake.stats.refusedHandshakes >= 1, 'the refusal was the certificate check')
@@ -222,10 +225,80 @@ try {
     checks++
   }
 
+  // The server cannot be reached for a while in the middle (a router that restarts): every try is refused at once. What was fetched
+  // stays, and the rest comes once it is back.
+  {
+    const fake = await startFakeServer({ articles: release.articles, ...account, downAfter: 3, downMs: 600 })
+    const dir = folder()
+    const result = await downloadNzb({ nzb: release.nzb, destDir: dir, server: serverFor(fake), patience: { retryMs: 50, startMs: 100 } })
+    await fake.close()
+    assert.equal(result.ok, true, `a short outage is waited out: ${JSON.stringify(result)}`)
+    assert.ok(readFileSync(result.path).equals(release.data))
+    assert.ok(fake.stats.bodies <= release.ids.length + 3, `nothing that had come was fetched again (${fake.stats.bodies})`)
+    checks++
+  }
+
+  // It stays away: the connection reason once the patience is over, and a cancel does not wait for that.
+  {
+    for (const [patience, cancelAfter, reason] of [[{ retryMs: 20, stallMs: 200 }, 0, 'connection'], [{ retryMs: 60_000, maxPauseMs: 60_000 }, 150, 'aborted']]) {
+      const fake = await startFakeServer({ articles: release.articles, ...account, downAfter: 2, downMs: 60_000 })
+      const dir = folder()
+      const controller = new AbortController()
+      if (cancelAfter) setTimeout(() => controller.abort(), cancelAfter)
+      const result = await downloadNzb({ nzb: release.nzb, destDir: dir, server: serverFor(fake), patience, signal: controller.signal })
+      await fake.close()
+      assert.deepEqual([result.reason, leftover(dir)], [reason, []])
+    }
+    checks++
+  }
+
+  // A server that says in its greeting that the account is full: with some connections in, the others are left out for the rest of the
+  // download, its second file too. With none free at all the reason names the connections.
+  {
+    const first = makePost({ name: 'Show - 03.mkv', seed: 31, parts: 12 })
+    const second = makePost({ name: 'Show - 03.ass', seed: 32, size: 6000, parts: 6 })
+    const both = first.nzb.replace('</nzb>', /<file[\s\S]*<\/file>/.exec(second.nzb)[0] + '</nzb>')
+    const fake = await startFakeServer({ articles: new Map([...first.articles, ...second.articles]), ...account, greetFullAt: 2, delayMs: 10 })
+    const result = await downloadNzb({ nzb: both, destDir: folder(), server: serverFor(fake, { connections: 6 }), selectedFiles: [0, 1], patience: { retryMs: 20 } })
+    await fake.close()
+    assert.deepEqual([result.ok, result.leftOut, result.paths?.length], [true, undefined, 2], JSON.stringify(result))
+    assert.ok(fake.stats.turnedAway >= 4 && fake.stats.turnedAway <= 6, `the ones turned away do not ask on (${fake.stats.turnedAway})`)
+
+    const taken = await startFakeServer({ articles: release.articles, ...account, maxLogins: 1 })
+    const net = await import('node:net')
+    const other = net.connect(taken.port, '127.0.0.1')
+    await new Promise((resolve) => { other.on('data', (d) => { if (/^200/.test(d)) other.write('AUTHINFO USER viewer\r\n'); else if (/^381/.test(d)) other.write('AUTHINFO PASS right\r\n'); else resolve() }) })
+    const dir = folder()
+    const full = await downloadNzb({ nzb: release.nzb, destDir: dir, server: serverFor(taken), patience: { retryMs: 20, startMs: 100 } })
+    other.destroy()
+    await taken.close()
+    assert.deepEqual([full.reason, full.detail, leftover(dir)], ['account_full', FAILURE_TEXT.account_full, []])
+    assert.match(full.detail, /Connections/)
+    checks++
+  }
+
+  // The account ends in the middle (it ran out, its password was changed): the login is refused from then on, in no words about
+  // connections. That is said, and soon, not after the patience kept for a server that is away. A server that says nothing of
+  // connections when a place is still counted as taken is waited for all the same.
+  {
+    const fake = await startFakeServer({ articles: release.articles, ...account, endsAfter: 2 })
+    const dir = folder()
+    const from = Date.now()
+    const result = await downloadNzb({ nzb: release.nzb, destDir: dir, server: serverFor(fake), patience: { retryMs: 20, loginMs: 200, stallMs: 8_000 } })
+    await fake.close()
+    assert.deepEqual([result.reason, result.detail, leftover(dir)], ['login_refused', FAILURE_TEXT.login_refused, []])
+    assert.ok(Date.now() - from < 4_000, `${Date.now() - from} ms`)
+    const held = await startFakeServer({ articles: release.articles, ...account, maxLogins: 1, slotHoldMs: 300, fullSays: '502 access denied', dropOnce: [`<${release.ids[1]}>`] })
+    const after = await downloadNzb({ nzb: release.nzb, destDir: folder(), server: serverFor(held, { connections: 2 }), patience: { retryMs: 50 } })
+    await held.close()
+    assert.equal(after.ok, true, JSON.stringify(after))
+    checks++
+  }
+
   // Nothing listening at all: the connection reason.
   {
     const dir = folder()
-    const result = await downloadNzb({ nzb: release.nzb, destDir: dir, server: { host: '127.0.0.1', port: await deadPort(), tls: false, connections: 2 } })
+    const result = await downloadNzb({ nzb: release.nzb, destDir: dir, server: { host: '127.0.0.1', port: await deadPort(), tls: false, connections: 2 }, patience: { retryMs: 20, startMs: 100 } })
     assert.equal(result.reason, 'connection')
     assert.deepEqual(leftover(dir), [])
     checks++
@@ -317,6 +390,44 @@ try {
     assert.deepEqual(leftover(dir), [])
     checks++
   }
+
+  // A post of a video and its separate subtitle (listed first). The video is the episode: a subtitle that is gone from the server is left
+  // out and said, the download counts. A video that fails, or a cancel, leaves the folder as it was, with what lay there before.
+  {
+    const video = makePost({ name: 'Show - 02.mkv', seed: 11 })
+    const subtitle = makePost({ name: 'Show - 02.ass', seed: 12, size: 3000, parts: 2 })
+    const both = subtitle.nzb.replace('</nzb>', /<file[\s\S]*<\/file>/.exec(video.nzb)[0] + '</nzb>')
+    const articles = new Map([...subtitle.articles, ...video.articles])
+    const get = async (o, more = {}) => {
+      const fake = await startFakeServer({ articles, ...account, ...o })
+      const dir = folder()
+      writeFileSync(join(dir, 'Show - 02.mkv'), 'the viewer\'s own')
+      const result = await downloadNzb({ nzb: both, destDir: dir, server: serverFor(fake, { connections: 1 }), selectedFiles: [0, 1], ...more })
+      await fake.close()
+      assert.equal(readFileSync(join(dir, 'Show - 02.mkv'), 'utf8'), 'the viewer\'s own')
+      return { result, dir, left: leftover(dir).filter((name) => name !== 'Show - 02.mkv').sort() }
+    }
+    const whole = await get({})
+    assert.deepEqual([whole.result.ok, whole.result.leftOut, whole.left], [true, undefined, ['Show - 02 (1).mkv', 'Show - 02.ass']])
+    for (const [o, why] of [[{ missing: [`<${subtitle.ids[1]}>`] }, 'incomplete'], [{ dropAlways: [`<${subtitle.ids[0]}>`] }, 'connection']]) {
+      const { result, dir, left } = await get(o)
+      assert.deepEqual([result.ok, result.path, result.leftOut, left], [true, join(dir, 'Show - 02 (1).mkv'), why, ['Show - 02 (1).mkv']], 'the finished video is handed back, not left unsaid')
+    }
+    const noVideo = await get({ missing: [`<${video.ids[2]}>`] })
+    assert.deepEqual([noVideo.result.reason, noVideo.left], ['incomplete', []])
+    const controller = new AbortController()
+    const cancelled = await get({}, { signal: controller.signal, onProgress: (p) => { if (p.done === video.ids.length + 1) controller.abort() } })
+    assert.deepEqual([cancelled.result.reason, cancelled.left], ['aborted', []], 'a cancel after the video was finished is a cancel')
+    checks++
+  }
+
+  // An account that cannot be used as it was typed is not trouble with the folder.
+  for (const wrong of [{ port: 99999 }, { host: 'news example' }]) {
+    const dir = folder()
+    const result = await downloadNzb({ nzb: release.nzb, destDir: dir, server: { host: '127.0.0.1', port: 119, tls: false, ...wrong } })
+    assert.deepEqual([result.reason, leftover(dir)], ['connection', []])
+  }
+  checks++
 
   // No download folder chosen: said in plain words before any connection, never a temporary folder.
   {

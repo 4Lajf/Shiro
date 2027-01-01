@@ -7,6 +7,7 @@ import { app, sharedTexture } from 'electron'
 import Mpv from 'electron-libmpv'
 import * as libraryFs from '../libraryFs.js'
 import { createShaderManager } from './shaders.js'
+import { inspectMedia, isReferenceFile, NOT_A_VIDEO } from './mediaHead.js'
 import { isActiveMpvAudio51 } from '../../../../common/modules/player/audioChannels.js'
 
 const MODULE_DIR = typeof __dirname !== 'undefined'
@@ -26,10 +27,10 @@ let shotTmpDirCache = ''
 const getSubTmpDir = () => (subTmpDirCache ||= privateTmpDir('mpv-subs'))
 const getShotTmpDir = () => (shotTmpDirCache ||= privateTmpDir('mpv-shots'))
 const SUB_FILE_EXT = new Set(['.ass', '.ssa', '.srt', '.vtt', '.sub', '.sup', '.idx'])
-const ALLOWED_COMMANDS = new Set(['seek', 'sub-add', 'frame-step', 'frame-back-step'])
+const ALLOWED_COMMANDS = new Set(['seek', 'sub-add', 'audio-add', 'frame-step', 'frame-back-step'])
 const ALLOWED_PROPERTIES = new Set([
   'pause', 'speed', 'volume', 'mute', 'aid', 'vid', 'sid', 'sub-visibility',
-  'secondary-sid', 'secondary-sub-visibility', 'secondary-sub-pos',
+  'secondary-sid', 'secondary-sub-visibility', 'secondary-sub-pos', 'secondary-sub-delay',
   'sub-delay', 'audio-delay', 'sub-font', 'sub-font-provider',
   'sub-ass-style-overrides', 'sub-scale', 'sub-pos', 'sub-back-color',
   'sub-border-style', 'sub-ass-force-margins',
@@ -137,6 +138,13 @@ function sanitizeFilename (name, fallback = 'sub.ass') {
   return base || fallback
 }
 
+/** The name of a subtitle as the viewer reads it in the track menu: as it was given, without its ending. */
+function subtitleTitle (name, fallback) {
+  const given = String(name || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim()
+  const ext = path.extname(given)
+  return (SUB_FILE_EXT.has(ext.toLowerCase()) ? given.slice(0, -ext.length) : given).trim().slice(0, 250) || fallback
+}
+
 const HEADER_NAME_RX = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 const clampRenderDim = (v, fallback) => {
   const n = Math.round(Number(v))
@@ -241,6 +249,10 @@ export class ElectronMpvController {
 
     this.#initialized = true
     try { this.#player.property('keep-open', 'yes') } catch {}
+    // Shiro discovers and attaches sibling subtitles explicitly (with content tracked for Auto-Sync and Clip Maker),
+    // so disable libmpv's automatic exact-stem loader to avoid duplicate subtitle tracks on Desktop local files.
+    try { this.#player.property('sub-auto', 'no') } catch {}
+    try { this.#player.property('access-references', 'no') } catch {} // mediaHead.js
     try { this.#player.property('title', 'Shiro') } catch {}
     try { this.#player.property('audio-client-name', 'Shiro') } catch {}
     const bundledFontsDir = resolveBundledSubtitleFontsDir()
@@ -435,7 +447,7 @@ export class ElectronMpvController {
         return { ok: false, code: 'cancelled', error: 'Load superseded' }
       }
       if (check.notFound) return { ok: false, code: 'not-found', error: 'Video file could not be found on disk' }
-      if (check.allowed && check.realPath) target = check.realPath
+      if (check.allowed && check.realPath) target = libraryFs.exactPath(check.realPath)
     }
     if (this.#destroyed || !this.#player || loadSeq !== this.#loadSeq) {
       return { ok: false, code: 'cancelled', error: 'Load superseded' }
@@ -447,7 +459,16 @@ export class ElectronMpvController {
       }
       target = cleaned
     }
+    this.#player.command('stop') // what was open does not go on while the next one is looked at
+    const media = await inspectMedia(target, headers && typeof headers === 'object' ? headers : null)
+    if (this.#destroyed || !this.#player || loadSeq !== this.#loadSeq) {
+      return { ok: false, code: 'cancelled', error: 'Load superseded' }
+    }
+    if (media.isRefused) return { ok: false, code: 'unsupported', error: NOT_A_VIDEO }
+    target = media.target
+    headers = media.headers
 
+    this.#player.property('access-references', media.followsReferences ? 'yes' : 'no')
     this.#player.command('change-list', 'http-header-fields', 'clr', '')
     if (headers && typeof headers === 'object') {
       for (const [rawKey, rawVal] of Object.entries(headers)) {
@@ -530,8 +551,22 @@ export class ElectronMpvController {
           }
         }
         if (!inAllowed || this.#destroyed || !this.#player) return -1
-        strArgs[1] = realTarget
+        strArgs[1] = libraryFs.exactPath(realTarget)
       }
+    }
+    if (cmd === 'audio-add') {
+      const target = String(strArgs[1] || '').trim()
+      if (!target) return -1
+      if (!/^https?:\/\//i.test(target)) {
+        const check = await libraryFs.isAllowedAudioPathReal(target)
+        if (!check.allowed || !check.realPath || this.#destroyed || !this.#player) return -1
+        strArgs[1] = libraryFs.exactPath(check.realPath)
+      }
+    }
+    if (cmd === 'sub-add' || cmd === 'audio-add') {
+      if (!/^https?:\/\//i.test(strArgs[1]) && await isReferenceFile(strArgs[1])) return -1
+      if (this.#destroyed || !this.#player) return -1
+      this.#player.property('access-references', 'no')
     }
     return this.#player.command(...strArgs)
   }
@@ -770,7 +805,7 @@ export class ElectronMpvController {
       return { ok: false }
     }
     this.#tempFiles.add(tmpPath)
-    const title = safe.replace(/\.[^.]+$/, '')
+    const title = subtitleTitle(name, safe.replace(/\.[^.]+$/, ''))
     this.#player.command('sub-add', tmpPath, select ? 'select' : 'auto', title)
     return { ok: true }
   }

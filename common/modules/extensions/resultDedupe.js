@@ -19,7 +19,7 @@ function isNyaaPeerSource (entry) {
   if (!entry) return false
   if (String(entry.host || '').toLowerCase() === 'nyaa') return true
   const link = String(entry.link || entry.guid || '')
-  return /(?:^|\.)nyaa\.si\//i.test(link)
+  return /^(?:https?:\/\/)?(?:[\w-]+\.)*nyaa\.si\//i.test(link)
 }
 
 /**
@@ -72,8 +72,10 @@ export function dedupeResults (entries, cleanTitle = (title) => title) {
       const dupe = entryAccuracy > dupeAccuracy ? entry : prev
       const other = dupe === entry ? prev : entry
       dupe.title = cleanTitle(entry.title)
-      dupe.link = entry.link
-      if (dupe.id == null) dupe.id = entry.id
+      // Nyaa's own link stays: whose count it is, is read from it just below.
+      if (!isNyaaPeerSource(dupe) || isNyaaPeerSource(entry)) dupe.link = entry.link
+      // What the row that stays does not state comes from the other one, whichever of them came first.
+      if (dupe.id == null) dupe.id = other.id
       // Merge peers from both sides before overwriting — accuracy winner is not
       // always the better swarm measurement (SeaDex high accuracy + null seeds).
       dupe.seeders = mergePeerSeeders(dupe, other)
@@ -84,13 +86,13 @@ export function dedupeResults (entries, cleanTitle = (title) => title) {
         if (b == null) return a
         return Math.max(a, b)
       })()
-      if (!dupe.downloads) dupe.downloads = entry.downloads
-      if (dupe.accuracy == null) dupe.accuracy = entry.accuracy
-      if (!dupe.size) dupe.size = entry.size
-      if (!dupe.date) dupe.date = entry.date
-      if (dupe.type == null) dupe.type = entry.type
-      if (!dupe.trusted) dupe.trusted = entry.trusted
-      if (!dupe.remake) dupe.remake = entry.remake
+      if (!dupe.downloads) dupe.downloads = other.downloads ?? dupe.downloads
+      if (dupe.accuracy == null) dupe.accuracy = other.accuracy
+      if (!dupe.size) dupe.size = other.size
+      if (!dupe.date) dupe.date = other.date
+      if (dupe.type == null) dupe.type = other.type
+      if (!dupe.trusted) dupe.trusted = other.trusted
+      if (!dupe.remake) dupe.remake = other.remake
       if (!dupe.seadex) dupe.seadex = entry.seadex || other.seadex
       if (!dupe.seadexBest) dupe.seadexBest = entry.seadexBest || other.seadexBest
       if (typeof entry.qualityScore === 'number') {

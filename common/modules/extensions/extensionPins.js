@@ -14,7 +14,7 @@
  * - the pin covers the code the app fetched, not code that code loads from elsewhere each time it runs. So before code
  *   becomes the pinned code (an extension just added, an approved update), it is read for such loads (`remoteLoads`); when it
  *   has any, the viewer is told where from and asked first, and nothing is refused (security audit 2026-11-12).
- * A yes to an update lets the code fetched next set a new pin. An extension loaded from the viewer's own folder (`locale`) is the
+ * A yes to an update lets the code fetched next set a new pin, and holds until that update is installed (`installed`). So does removing an extension and adding it again (`forgetRemoved`). An extension loaded from the viewer's own folder (`locale`) is the
  * viewer's own file and is not pinned.
  *
  * Where the pins and the viewer's answers are kept (security audit 2026-11-12): an extension's code runs in a worker of the
@@ -193,7 +193,7 @@ const sameCode = (a, b) => !!a && !!b && stampOf(a) === stampOf(b) && (a.locale 
  *   write: (name: 'extensionPins' | 'extensionUpdateApprovals' | 'extensionLoadsAccepted' | 'extensionPinsState', value: Record<string, string>) => void,
  *   ready?: () => Promise<any>,
  *   outOfReach?: () => boolean,
- *   ask: (question: { kind: 'update' | 'changed', title: string, description: string, yes: string, no: string, onYes: () => any }) => void,
+ *   ask: (question: { kind: 'update' | 'changed' | 'loads', title: string, description: string, yes: string, no: string, onYes: () => any, onNo: () => void }) => void,
  *   updated: (manager: any) => any,
  *   changed: (manager: any, key: string) => any,
  *   note?: (key: string, found: { builds: boolean }) => void
@@ -205,21 +205,35 @@ const sameCode = (a, b) => !!a && !!b && stampOf(a) === stampOf(b) && (a.locale 
 export function createExtensionPins ({ read, write, ask, updated, changed, note, ready = () => Promise.resolve(), outOfReach = () => false }) {
   /** Questions already put this run, so a start asks once. */
   const asked = new Set()
+  /** Of those, the ones answered with a no: gone for this run, unless the viewer asks for them (`askAgain`). */
+  const declined = new Set()
   /** Extensions whose update the viewer approved: the code fetched next for one of these sets its pin. */
   const renewing = new Set()
-  /**
-   * Approved updates whose code is not taken yet, by the key they were found under: the version said yes to, and the keys its
-   * code may come under. The manager fetches an approved version's code before it takes the update, and that code can still wait
-   * for the viewer's answer about the code it loads; until it is taken, a pass again over the same version still has the yes.
-   * @type {Map<string, { stamp: string, keys: string[] }>}
-   */
-  const taking = new Map()
-  /** The code of `key` was taken: its approved update is used up. @param {string} key */
-  const taken = (key) => { for (const [oldId, update] of taking) if (update.keys.includes(key)) taking.delete(oldId) }
   const pins = () => ({ ...(read('extensionPins') || {}) })
   const approvals = () => ({ ...(read('extensionUpdateApprovals') || {}) })
 
   return {
+    /**
+     * The viewer removed these extensions: their pins and answers go, so one added again later is a new one, not one whose code
+     * "changed". Only for the viewer's own removal (manager.js `removeSource`): an update, or an address that lists other code or no
+     * longer lists the extension, must never come here, or it would get past the pin.
+     * @param {string[]} keys
+     */
+    async forgetRemoved (keys) {
+      if (!keys.length) return
+      await ready()
+      for (const name of /** @type {const} */ (['extensionPins', 'extensionUpdateApprovals', 'extensionLoadsAccepted'])) {
+        const record = { ...(read(name) || {}) }
+        if (!keys.some((key) => key in record)) continue
+        for (const key of keys) delete record[key]
+        write(name, record)
+      }
+      for (const key of keys) {
+        renewing.delete(key)
+        for (const question of asked) if (['update', 'changed', 'loads'].some((kind) => question.startsWith(`${kind}:${key}:`))) asked.delete(question)
+      }
+    },
+
     /**
      * Of the updates the manager found, the ones the viewer said yes to. The rest are asked about (once per run and version) and
      * left for now.
@@ -234,21 +248,15 @@ export function createExtensionPins ({ read, write, ask, updated, changed, note,
       // addresses and code files) brings no new code, so it is not asked about.
       const plain = found.filter(({ oldId, latest }) => sameCode(current?.[oldId], latest))
       found = found.filter((update) => !plain.includes(update))
-      const approved = ({ oldId, latest }) => said[oldId] === stampOf(latest) || taking.get(oldId)?.stamp === stampOf(latest)
+      const approved = ({ oldId, latest }) => said[oldId] === stampOf(latest)
       const yes = found.filter(approved)
       const waiting = found.filter((update) => !approved(update))
-      if (yes.length) {
-        // Used up once its code is taken: the code fetched next for these sets their pin (an update may also move the extension to
-        // a new key).
-        for (const { oldId, latest } of yes) {
-          renewing.add(oldId); renewing.add(keyOf(latest)); delete said[oldId]
-          taking.set(oldId, { stamp: stampOf(latest), keys: [oldId, keyOf(latest)] })
-        }
-        write('extensionUpdateApprovals', said)
-      }
+      // The code fetched next for these sets their pin (an update may also move the extension to a new key).
+      for (const { oldId, latest } of yes) { renewing.add(oldId); renewing.add(keyOf(latest)) }
       const fresh = waiting.filter(({ oldId, latest }) => !asked.has(`update:${oldId}:${stampOf(latest)}`))
       if (fresh.length) {
-        for (const { oldId, latest } of fresh) asked.add(`update:${oldId}:${stampOf(latest)}`)
+        const names = fresh.map(({ oldId, latest }) => `update:${oldId}:${stampOf(latest)}`)
+        for (const name of names) asked.add(name)
         const label = ({ oldId, latest }, includeName) => {
           const name = current?.[oldId]?.name || latest?.name || latest?.id || oldId
           const from = current?.[oldId]?.version
@@ -262,6 +270,7 @@ export function createExtensionPins ({ read, write, ask, updated, changed, note,
           description: fresh.length > 1 ? fresh.map((item) => label(item, true)).join(', ') : label(fresh[0], false),
           yes: 'Update',
           no: 'Not now',
+          onNo: () => { for (const name of names) declined.add(name) },
           onYes: () => {
             const next = approvals()
             for (const { oldId, latest } of fresh) next[oldId] = stampOf(latest)
@@ -273,23 +282,38 @@ export function createExtensionPins ({ read, write, ask, updated, changed, note,
       return [...plain, ...yes]
     },
 
+    /** The viewer looks for it by hand: what was answered with a no is asked again. */
+    askAgain () {
+      for (const name of declined) asked.delete(name)
+      declined.clear()
+    },
+
+    /**
+     * An approved update is installed: its yes is used up, and the next version asks again. Only then: one that could not be taken yet
+     * is tried again with the same yes.
+     * @param {string} oldId @param {string} newKey
+     */
+    installed (oldId, newKey) {
+      renewing.delete(oldId)
+      renewing.delete(newKey)
+      const said = approvals()
+      if (!(oldId in said)) return
+      delete said[oldId]
+      write('extensionUpdateApprovals', said)
+    },
+
+    /** Its code is not taken now: code fetched meanwhile is held to the pin. @param {string} oldId @param {string} newKey */
+    clearRenewal (oldId, newKey) {
+      renewing.delete(oldId)
+      renewing.delete(newKey)
+    },
+
     /**
      * Code just fetched for an extension, when it may be run: the same code. Not when it differs from the extension's pin: then
      * null (the manager falls back to its stored copy, or does not run the extension), and the viewer is asked.
      * @param {string} key @param {any} extension its description @param {unknown} code @param {any} manager
      * @returns {Promise<any>}
      */
-    clearRenewal (oldId, newKey) {
-      if (oldId) {
-        renewing.delete(oldId)
-        taking.delete(oldId)
-      }
-      if (newKey) {
-        renewing.delete(newKey)
-        taken(newKey)
-      }
-    },
-
     async checkedCode (key, extension, code, manager) {
       if (!isCode(code) || isLocalExtension(extension)) return code
       await ready()
@@ -310,6 +334,7 @@ export function createExtensionPins ({ read, write, ask, updated, changed, note,
               description: remoteLoadsSentence(loads),
               yes: 'Use it',
               no: "Don't use it",
+              onNo: () => { declined.add(`loads:${key}:${fingerprint}`) },
               onYes: () => {
                 write('extensionLoadsAccepted', { ...(read('extensionLoadsAccepted') || {}), [key]: fingerprint })
                 // An approved update's code: the update is taken now; an extension just added: it is loaded again.
@@ -320,7 +345,6 @@ export function createExtensionPins ({ read, write, ask, updated, changed, note,
           return null
         }
         renewing.delete(key)
-        taken(key)
         write('extensionPins', { ...held, [key]: fingerprint })
         note?.(key, { builds: loads.builds > 0 })
         return code
@@ -337,7 +361,10 @@ export function createExtensionPins ({ read, write, ask, updated, changed, note,
           description: ['Its code is no longer what you added, and no update was announced. Shiro does not run the new code unless you say so.', remoteLoadsSentence(loads) || CLOSING].join(' '),
           yes: 'Use the new code',
           no: 'Keep it out',
+          onNo: () => { declined.add(`changed:${key}:${fingerprint}`) },
           onYes: () => {
+            // Removed, or pinned to other code, since this was asked: the answer is not about what is installed now.
+            if (pins()[key] !== held[key]) return
             write('extensionPins', { ...pins(), [key]: fingerprint })
             return changed(manager, key)
           }
@@ -412,7 +439,7 @@ export const extensionPins = createExtensionPins({
     if (updated) {
       await manager.loadExtensions(cache.getEntry(caches.EXTENSIONS, 'extensionSources') ?? sources)
     }
-    return updated
+    return updated || (manager.hasDelayedUpdate() ? 'later' : false)
   },
   changed: async (manager, key) => {
     // The stored copies of its code: the manager keeps one per version (`<key>:<version>`), and an older one under the key alone.

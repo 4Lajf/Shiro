@@ -3,8 +3,9 @@
   import SoftModal from '@/components/modals/SoftModal.svelte'
   import SearchPage from '@/routes/search/SearchPage.svelte'
   import { click } from '@/modules/lib/click.js'
-  import { setHash } from '@/modules/anime/animehash.js'
+  import { keepCorrection } from '@/modules/library/playerCorrection.js'
   import { modal } from '@/modules/navigation.js'
+  import { episodeOf } from '@/modals/manager/components/episodeBox.js'
   import { X } from 'lucide-svelte'
 
   const key = writable({})
@@ -25,28 +26,20 @@
       search: title,
       ...structuredClone(searchDefaults),
       fileEdit: (media) => {
-        const mediaId = _file.media?.mediaId
-        const targetEpisode = _file.media.episode || _file.media.parseObject.episode_number
+        // The show a file really has: only a file read back from its record carries `mediaId`, one just named has the show itself.
+        const showOf = (file) => file.media?.media?.id ?? file.media?.mediaId ?? null
+        const mediaId = showOf(_file)
+        const targetEpisode = episodeOf(_file.media)
         for (const file of files) {
-          const episode = file.media?.episode || file.media?.parseObject?.episode_number
-          if ((_file === file || (!file.locked && !file.media?.locked)) && ((!mediaId && !file.media?.mediaId) || (mediaId === file.media?.mediaId && (_file === file || ((!/^\d+$/.test(targetEpisode) || Number(targetEpisode) !== 0) && (!/^\d+$/.test(episode) || Number(episode) !== 0)))))) {
+          const episode = episodeOf(file.media)
+          if ((_file === file || (!file.locked && !file.media?.locked) || file.media?.alongside) && ((!mediaId && !showOf(file)) || (mediaId === showOf(file) && (_file === file || ((!/^\d+$/.test(targetEpisode) || Number(targetEpisode) !== 0) && (!/^\d+$/.test(episode) || Number(episode) !== 0)))))) {
             if (_file === file) file.locked = true
             file.media.media = media
-            if (file.media.parseObject.anime_season) file.media.parseObject.anime_season = '1'
+            const parsed = file.media.parseObject // none on a file the server proved
+            file.media.parseObject = { ...parsed, ...(parsed?.anime_season ? { anime_season: '1' } : {}), anime_title: media.title.userPreferred }
             file.media.season = '1'
-            file.media.parseObject.anime_title = media.title.userPreferred
             file.media.mediaId = media.id
-            file.media.failed = false
-            setHash(file.infoHash, {
-              fileHash: file.fileHash,
-              mediaId: file.media.mediaId,
-              episodeRange: file.media.episodeRange,
-              episode,
-              season: file.media.season || file.media.parseObject.anime_season,
-              parseObject: file.media.parseObject,
-              ...(file.locked ? { locked: true } : {}),
-              failed: false
-            })
+            keepCorrection(file, { alongside: _file !== file })
           }
         }
         window.dispatchEvent(new CustomEvent('fileEdit', { detail: { manager: true } }))

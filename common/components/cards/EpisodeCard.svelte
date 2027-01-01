@@ -90,7 +90,8 @@
   }
   function setClickState() {
     const episode = isValidNumber(data.episode) ? data.episode : (media?.episodes === 1 && media?.episodes)
-    if (!$prompt && !data.similarity && isValidNumber(episode) && !Array.isArray(episode) && (episode - 1) >= 1 && media?.mediaListEntry?.status !== 'COMPLETED' && (media?.mediaListEntry?.progress || -1) < (episode - 1)) {
+    const before = episode + (zeroEpisode ? 1 : 0) - 1 // the episodes before it, as the list counts them
+    if (!$prompt && !data.similarity && isValidNumber(episode) && !Array.isArray(episode) && before >= 1 && media?.mediaListEntry?.status !== 'COMPLETED' && (media?.mediaListEntry?.progress || -1) < before) {
       prompt.set(true)
       document.addEventListener('pointerup', handleOutsideClick)
     } else {
@@ -210,7 +211,7 @@
     </div>
     <div class='row pt-15'>
       <div class='col pr-10'>
-        <div class='text-white font-weight-bold font-size-16 title overflow-hidden' title={showTitle || undefined} data-tip-overflow>
+        <div class='text-white font-weight-very-bold font-size-16 title overflow-hidden' title={showTitle || undefined} data-tip-overflow>
           {#if media?.mediaListEntry?.status}
             <div style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle d-inline-flex overflow-hidden mr-5' title={listStatusName(media.mediaListEntry.status)} />
           {/if}

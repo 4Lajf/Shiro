@@ -9,10 +9,10 @@ import { toast } from 'svelte-sonner'
 import equal from 'fast-deep-equal/es6'
 import { extensionPins } from '@/modules/extensions/extensionPins.js'
 import { wrap } from 'comlink'
+import { linkWorker, wasStopped } from '@/modules/extensions/workerLink.js'
 import { parse } from 'tldts'
 import Debug from 'debug'
-import { SHIRO_SOURCE_KEY } from '@/modules/extensions/shiroSource.js'
-import { isAllowedExtensionIndexRequest, getExtensionIndexSettingKey, toWorkerBridgedIndexUrl, resolveWorkerBridgedIndexUrl } from '@/modules/extensions/extensionSetup.js'
+import { isAllowedExtensionIndexRequest, extensionSettingValue, getExtensionIndexSettingKey, toWorkerBridgedIndexUrl, resolveWorkerBridgedIndexUrl } from '@/modules/extensions/extensionSetup.js'
 import { remoteHostIndexUrl } from '@/modules/remoteServer/client.js'
 import {
   ANIME_INDEX_EXTENSION_REPO,
@@ -254,6 +254,8 @@ const HAS_MODULE_IMPORT_RX = /(?:^|[;}\n])\s*(?:import\b|export\s*(?:\*|\{)[^'"]
 
 const LOCAL_SCHEME_RX = /^(?:file:|extension:)/i
 const ABSOLUTE_LOCAL_PATH_RX = /^(?:[A-Za-z]:[/\\]|[/\\]{2}|\/)/
+/** Hosts that keep copies of code put elsewhere, and can be hours behind it. */
+const LAGGING_HOST_RX = /^https?:\/\/(?:[\w-]+\.)*(?:esm\.sh|jsdelivr\.net|unpkg\.com)\//i
 const UNSAFE_SETTING_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 function stripRemoteLocale (manifest) {
@@ -294,7 +296,7 @@ function resolveRemoteManifest (manifest, sourceUrl) {
   return sanitizeResolvedRemoteManifest(resolveUrl(stripRemoteLocale(manifest), sourceUrl))
 }
 
-async function getManifest(urls, updateCheck = false) {
+async function getManifest(urls, updateCheck = false, onFailed = () => {}) {
   let lastError = null
   let lastUrl = null
   for (const url of [urls].flat()) {
@@ -311,9 +313,23 @@ async function getManifest(urls, updateCheck = false) {
         return resolveRemoteManifest(manifest, url)
       }
       if (isLocalPath(url) || url.startsWith('file:') || url.startsWith('extension:')) {
-        const localeURL = (url.startsWith('extension:') ? url.replace(/^extension:/, 'file:') : url.startsWith('file:') ? url.replace(/^file:(?!\/{3})/, 'file:///') : `file:///${url.replace(/\\/g, '/')}`).replace(/^file:\/+/, 'file:///')
-        const manifest = await (await fetch(localeURL + (!/\.json(\?|$)/i.test(localeURL) ? `${localeURL.endsWith('/') ? '' : '/'}index.json` : ''), { signal: AbortSignal.timeout(15_000) })).json()
-        const basePath = url.replace(/^extension:/, '').replace(/^file:(?!\/{3})/, '').replace(/^file:\/+/, '').replace(/\\/g, '/').replace(/^\/+/, '').replace(/[^/]+\.json$/, '')
+        const cleanPath = url
+          .replace(/^extension:\/+/i, '')
+          .replace(/^file:(?!\/{3})/i, '')
+          .replace(/^file:\/+/i, '')
+          .replace(/\\/g, '/')
+          .replace(/^\/+/, '')
+        const manifestBase = cleanPath.replace(/^([A-Za-z]):\//, '$1/')
+        const manifestUrl = `extension://${manifestBase}` + (!/\.json(\?|$)/i.test(manifestBase) ? `${manifestBase.endsWith('/') ? '' : '/'}index.json` : '')
+        const response = await fetch(manifestUrl, { signal: AbortSignal.timeout(15_000) })
+        if (!response.ok) {
+          const error = new Error(`Unable to load manifest for ${url}: ${response.status} ${response.statusText}`)
+          error.status = response.status
+          throw error
+        }
+        const manifest = await response.json()
+        if (!Array.isArray(manifest)) throw new Error(`Invalid manifest from ${url}`)
+        const basePath = cleanPath.replace(/[^/]+\.json(?:\?.*)?$/i, '')
         for (const source of manifest) {
           if (source?.id) source.locale = `extension://${basePath.endsWith('/') ? basePath.slice(0, -1) : basePath}`
         }
@@ -344,6 +360,7 @@ async function getManifest(urls, updateCheck = false) {
       debug(`Failed to load manifest for ${url}:`, error)
     }
   }
+  if (lastError) onFailed(lastError)
   if (lastError && !updateCheck) {
     await printError('Failed to fetch Source', `Unable to load manifest for: ${lastUrl}`, lastError)
   }
@@ -376,7 +393,10 @@ async function getExtension(name, urls, updateCheck = false) {
         if (!code?.trim()) throw new Error(`Failed to load extension code for url ${url}, extension code is empty`)
         return code
       }
-      if (url.startsWith('extension:')) return `${url}.js`
+      if (url.startsWith('extension:')) {
+        const normalizedExt = url.replace(/^extension:\/\/([A-Za-z]):\//i, 'extension://$1/')
+        return /\.(?:m?js)(?:[?#]|$)/i.test(normalizedExt) ? normalizedExt : `${normalizedExt}.js`
+      }
       const parsedUrl = new URL(url)
       const ghProtocol = parsedUrl.protocol === 'gh:'
       if (ghProtocol || parsedUrl.protocol === 'npm:') {
@@ -437,6 +457,12 @@ async function getExtension(name, urls, updateCheck = false) {
   return null
 }
 
+/** Whether an address gave no answer (it is down, or took too long), which says nothing about what is there. @param {any} error */
+const isNoAnswer = (error) => error?.status >= 500 || error?.status === 429 || ['TimeoutError', 'AbortedOffline'].includes(error?.name) || /failed to fetch|network/i.test(error?.message || '')
+
+/** Stands for an extension whose code never came, so that it counts as one that failed and can be tried again (`validateExtension`). */
+const notLoaded = () => ({ isClosed: true, hasCrashed: false, terminate () {}, updateSettings: async () => {} })
+
 /** Manages loading, caching, and lifecycle of extensions and their workers. */
 class ExtensionManager {
   /** @type {Map<string, Promise<any>>} */
@@ -457,6 +483,8 @@ class ExtensionManager {
   #updateInFlight = null
   /** @type {string | null} */
   #updateInFlightKey = null
+  /** What the last check could not reach, and what waits for the viewer's yes. */
+  #lastCheck = { failed: 0, waiting: 0, delayed: 0, notChecked: false }
   /** @type {Promise<boolean> | null} */
   #updateQueued = null
   /** @type {[any, any] | null} */
@@ -467,6 +495,12 @@ class ExtensionManager {
   loadingExtensions = new Map()
   /** @type {Map<string, {source: string, generation: object}>} */
   #loadingExtensionSources = new Map()
+  /** The switched-on extensions with no stored code at the start: they load after the update check (`#loadAtStart`). @type {Set<string>} */
+  #notStored = new Set()
+  /** @type {Promise<void> | null} */
+  #startCheck = null
+  /** The extensions stopped for an update or a reload whose next worker is not being started yet: a search waits for that one. @type {Map<string, { promise: Promise<any>, resolve: (value?: any) => void }>} */
+  #replacing = new Map()
   /** @type {Promise<boolean> | null} */
   #seedingDefaultSources = null
 
@@ -481,15 +515,13 @@ class ExtensionManager {
       // Sync extensionsNew with shared database.
       const extensionsNew = value.extensionsNew || {}
       const toAdd = [...sourcesNew].filter(key => !(key in extensionsNew))
-      const toRemove = Object.keys(extensionsNew).filter(key => key !== SHIRO_SOURCE_KEY && !newSources[key]) // the built-in source's switch stays (shiroSource.js)
-      if (toAdd.length || toRemove.length) {
+      // One that is not installed keeps its switch and settings: a backup brought them for when it is added, or the list of what is
+      // installed could not be read at this start. Only its removal takes them (`removeSource`).
+      if (toAdd.length) {
         for (const key of toAdd) {
-          const defaults = Object.fromEntries((newSources[key].settings || []).map(setting => [setting.key, setting.default ?? null]))
-          extensionsNew[key] = { enabled: false, settings: defaults }
+          extensionsNew[key] = { enabled: false, settings: this.buildSafeExtensionDefaults(newSources[key]) }
         }
-        for (const key of toRemove) delete extensionsNew[key]
-        if (toAdd.length) debug(`Synced ${toAdd.length} new extension(s) into extensionsNew:`, toAdd)
-        if (toRemove.length) debug(`Removed ${toRemove.length} stale extension(s) from extensionsNew:`, toRemove)
+        debug(`Synced ${toAdd.length} new extension(s) into extensionsNew:`, toAdd)
       }
 
       // Update and Load extensions.
@@ -499,12 +531,11 @@ class ExtensionManager {
         else if (sourcesNew.length) {
           debug(!sources ? 'Loading persisted extension sources...' : 'Found new sources and updated...', JSON.stringify(newSources))
           sources = structuredClone(newSources)
-          this.whenReady = createDeferred()
-          const checking = !this.#skipSourceUpdateCheck
-          const update = checking ? this.updateExtensions(newSources, cache.getEntry(caches.EXTENSIONS, 'repositorySources') || {}) : Promise.resolve()
-          update.then(() => this.loadExtensions(cache.getEntry(caches.EXTENSIONS, 'extensionSources') ?? newSources)).catch(error => {
-            printError('Failed to Update Extensions', 'Unable to check for updates or update extensions.', error)
-            return this.loadExtensions(cache.getEntry(caches.EXTENSIONS, 'extensionSources') ?? newSources)
+          const ready = this.#renewReady()
+          const load = this.#skipSourceUpdateCheck ? Promise.resolve().then(() => this.loadExtensions(cache.getEntry(caches.EXTENSIONS, 'extensionSources') ?? newSources)) : this.#loadAtStart(newSources)
+          load.catch(error => {
+            debug('Loading the extensions failed:', error)
+            ready.resolve(true) // a load that broke lets go of whoever waits for it
           })
         }
       }
@@ -524,6 +555,7 @@ class ExtensionManager {
             })
             return
           }
+          if (worker.isClosed) return this.validateExtension(key, { quiet: true }) // by itself: what the viewer said no to is not asked again
           this.#pendingWorkers.set(key, worker)
           try {
             this.inactiveWorkers.update(value => {
@@ -534,12 +566,13 @@ class ExtensionManager {
             if (this.#pendingWorkers.get(key) !== worker) return
             this.activeWorkers.update(value => ({ ...value, [key]: worker }))
           } catch (error) {
+            if (wasStopped(error, worker)) return
             if (this.#pendingWorkers.get(key) === worker) {
               this.inactiveWorkers.update(value => ({ ...value, [key]: worker }))
             }
             await printError(`Failed to load extension ${key}`, 'Validation has failed', error)
           } finally {
-            this.#pendingWorkers.delete(key)
+            if (this.#pendingWorkers.get(key) === worker) this.#pendingWorkers.delete(key)
           }
         })
         await Promise.all(tasks)
@@ -568,6 +601,35 @@ class ExtensionManager {
   }
 
   /**
+   * The load at start: what is stored runs at once, and the update check goes on beside it (its hosts can take a minute not to
+   * answer). After it come what it changed and the extensions that had no stored code.
+   *
+   * @param {object} sources Extension metadata.
+   * @returns {Promise<void>}
+   */
+  #loadAtStart(sources) {
+    let broke = false
+    const stored = this.loadExtensions(sources, { storedOnly: true })
+    stored.catch(() => { broke = true }) // all of it is tried once more
+    const update = this.updateExtensions(sources, cache.getEntry(caches.EXTENSIONS, 'repositorySources') || {}).catch(error => {
+      printError('Failed to Update Extensions', 'Unable to check for updates or update extensions.', error)
+      return false
+    })
+    const check = this.#startCheck = (async () => {
+      const updated = await update
+      await this.whenReady.promise
+      const current = cache.getEntry(caches.EXTENSIONS, 'extensionSources') ?? sources
+      const left = Object.entries(current).filter(([key]) => (updated || broke || this.#notStored.has(key)) && !this.activeWorkers.value[key] && !this.inactiveWorkers.value[key] && !this.#pendingWorkers.has(key))
+      if (left.length) await this.loadExtensions(Object.fromEntries(left))
+    })().finally(() => {
+      if (this.#startCheck !== check) return
+      this.#startCheck = null
+      this.#notStored.clear()
+    })
+    return Promise.all([stored, check]).then(() => {})
+  }
+
+  /**
    * Checks installed extensions and source repositories for updates.
    * Routine updates prompt subtly via `extensionQuestions` (never a full-screen app update modal).
    *
@@ -575,28 +637,42 @@ class ExtensionManager {
    * @returns {Promise<boolean>}
    */
   async checkForUpdates({ manual = false } = {}) {
+    if (manual && status.value === 'offline') toast.message('Extensions were not checked', { description: 'You are offline.', duration: 6_000 })
     if (this.#checkingUpdates || status.value === 'offline') return false
     const currentExtensions = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
     const repositorySources = cache.getEntry(caches.EXTENSIONS, 'repositorySources') || {}
     if (!Object.keys(currentExtensions).length && !Object.keys(repositorySources).length) {
-      if (manual) toast('No extensions installed', { duration: 4_000 })
+      if (manual) toast.message('No extensions installed', { duration: 4_000 })
       return false
     }
+    if (manual) extensionPins.askAgain()
     this.#checkingUpdates = true
     this.#lastUpdateCheckAt = Date.now()
     try {
-      const { waitingQuestions } = await import('@/modules/extensions/extensionQuestions.js')
-      const waitingBefore = waitingQuestions.value.length
       const updated = await this.updateExtensions(currentExtensions, repositorySources)
       if (updated) {
         await this.loadExtensions(cache.getEntry(caches.EXTENSIONS, 'extensionSources') ?? currentExtensions)
-      } else if (manual && waitingQuestions.value.length <= waitingBefore) {
-        toast('Extensions are up to date', { duration: 4_000 })
       }
+      if (manual) this.#sayChecked(updated)
       return updated
     } finally {
       this.#checkingUpdates = false
     }
+  }
+
+  /** What a check the viewer asked for found: only one that reached everything and left nothing open says "up to date". @param {boolean} updated */
+  #sayChecked (updated) {
+    const { failed, waiting, delayed, notChecked } = this.#lastCheck
+    if (failed) toast.warning('Not every extension could be checked', { description: 'Try again in a few minutes.', duration: 8_000 })
+    else if (waiting) toast.message(waiting === 1 ? 'An update is waiting for your answer' : `${waiting} updates are waiting for your answer`, { duration: 6_000 })
+    else if (notChecked) toast.message('Extensions were not checked', { duration: 6_000 })
+    else if (delayed) toast.message('An update is not ready yet', { description: 'It is installed by itself once it is.', duration: 6_000 })
+    else if (!updated) toast.message('Extensions are up to date', { duration: 4_000 })
+  }
+
+  /** Whether the last check left an update for later that the viewer said yes to. */
+  hasDelayedUpdate () {
+    return this.#lastCheck.delayed > 0
   }
 
   /**
@@ -610,6 +686,10 @@ class ExtensionManager {
     if (!settings.value.extensionsNew[key]?.enabled) return
     const inactiveWorker = this.inactiveWorkers.value[key]
     if (!inactiveWorker) return
+    if (inactiveWorker.isClosed) { // it broke down: started anew
+      this.disableExtension(key)
+      return this.enableExtension(key, { quiet })
+    }
     try {
       this.#pendingWorkers.set(key, inactiveWorker)
       this.inactiveWorkers.update(value => {
@@ -619,6 +699,8 @@ class ExtensionManager {
       let validated
       let validationError
       try {
+        // With the settings as they are now: one corrected while it was loading did not reach it (`updateExtensionSettings`).
+        await inactiveWorker.updateSettings(this.prepareWorkerSettings(key, settings.value.extensionsNew[key]?.settings ?? {}))
         validated = status.value !== 'offline' ? await inactiveWorker.validate() : false
       } catch (err) {
         validated = false
@@ -632,12 +714,13 @@ class ExtensionManager {
       if (!validated) throw validationError || new Error('The content source appears to be unreachable.')
       this.activeWorkers.update(value => ({ ...value, [key]: inactiveWorker }))
     } catch (error) {
+      if (wasStopped(error, inactiveWorker)) return
       if (!this.activeWorkers.value[key]) {
         this.inactiveWorkers.update(value => ({ ...value, [key]: inactiveWorker }))
       }
       if (!quiet) await printError(`Failed to load extension ${key}`, 'Validation has failed', error)
     } finally {
-      this.#pendingWorkers.delete(key)
+      if (this.#pendingWorkers.get(key) === inactiveWorker) this.#pendingWorkers.delete(key)
     }
   }
 
@@ -668,44 +751,95 @@ class ExtensionManager {
         } catch (error) {
           debug(`Failed to cache extension ${key}:`, error) // quiet, as before: the code still runs
         }
-        try {
-          if (this.#pendingWorkers.get(key) !== worker && this.activeWorkers.value[key] !== worker && this.inactiveWorkers.value[key] !== worker) return
-          const hasDesktopFetch = typeof window !== 'undefined' && typeof window.common?.extensionFetch === 'function'
-          const initialize = await worker.initialize(key, extension.type, newCode, {
-            settings: this.prepareWorkerSettings(key, settings.value.extensionsNew[key]?.settings ?? {}),
-            bypassCORS: SUPPORTS.isAndroid,
-            desktopFetchBridge: hasDesktopFetch,
-            indexSetting: getExtensionIndexSettingKey(extension) || ''
-          })
-          if (!settings.value.extensionsNew[key]?.enabled) {
-            debug(`Extension ${key} was disabled during code fetch, terminating...`)
-            worker.terminate()
-            return
-          }
-          if (!initialize.validated) {
-            this.inactiveWorkers.update(value => ({ ...value, [key]: worker }))
-            throw new Error(initialize.error)
-          }
-        } catch (error) {
-          if (!this.inactiveWorkers.value[key]) worker.terminate()
-          throw new Error(error, { cause: error })
-        }
-        this.activeWorkers.update(value => ({ ...value, [key]: worker }))
       }
+      try {
+        if (this.#pendingWorkers.get(key) !== worker && this.activeWorkers.value[key] !== worker && this.inactiveWorkers.value[key] !== worker) return
+        const hasDesktopFetch = typeof window !== 'undefined' && typeof window.common?.extensionFetch === 'function'
+        const initialize = await worker.initialize(key, extension.type, newCode, {
+          settings: this.prepareWorkerSettings(key, settings.value.extensionsNew[key]?.settings ?? {}),
+          bypassCORS: SUPPORTS.isAndroid || SUPPORTS.isWebOS,
+          desktopFetchBridge: hasDesktopFetch,
+          indexSetting: getExtensionIndexSettingKey(extension) || ''
+        })
+        if (!settings.value.extensionsNew[key]?.enabled) {
+          debug(`Extension ${key} was disabled during code fetch, terminating...`)
+          worker.terminate()
+          return
+        }
+        if (!initialize.validated) {
+          this.inactiveWorkers.update(value => ({ ...value, [key]: worker }))
+          throw new Error(initialize.error)
+        }
+      } catch (error) {
+        if (!this.inactiveWorkers.value[key]) worker.terminate()
+        throw new Error(error, { cause: error })
+      }
+      this.activeWorkers.update(value => ({ ...value, [key]: worker }))
     }
+  }
+
+  /**
+   * A new load begins: `whenReady` is replaced. Whoever still waits for the load before it is let go when this one is ready (an
+   * abandoned load never answers, and a search or automatic download waiting for it stood still until a restart).
+   *
+   * @returns {{promise: Promise<boolean>, resolve: (function(boolean): void)}} The new `whenReady`.
+   */
+  #renewReady() {
+    const before = this.whenReady
+    this.whenReady = createDeferred()
+    this.whenReady.promise.then(before.resolve)
+    return this.whenReady
   }
 
   /** Terminates all workers and reloads extensions. */
   async reloadExtensions() {
+    for (const key of [...Object.keys(this.activeWorkers.value), ...this.#pendingWorkers.keys()]) this.#startReplacing(key)
     Object.values(this.activeWorkers.value).forEach(worker => worker.terminate())
     Object.values(this.inactiveWorkers.value).forEach(worker => worker.terminate())
     this.#pendingWorkers.forEach(worker => worker.terminate())
     this.#pendingWorkers.clear()
     this.activeWorkers.set({})
     this.inactiveWorkers.set({})
-    this.whenReady = createDeferred()
-    await this.loadExtensions(cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {})
+    const ready = this.#renewReady()
+    try {
+      await this.loadExtensions(cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {})
+    } catch (error) {
+      ready.resolve(true)
+      throw error
+    }
     debug(`Extensions have been reloaded`)
+  }
+
+  /** An extension is being stopped, and its next worker comes in a moment. Should none come, whoever waits is let go all the same. @param {string} key */
+  #startReplacing(key) {
+    this.#endReplacing(key)
+    const replacing = createDeferred()
+    this.#replacing.set(key, replacing)
+    setTimeout(() => { if (this.#replacing.get(key) === replacing) this.#endReplacing(key) }, 30_000).unref?.()
+  }
+
+  /** @param {string} key */
+  #endReplacing(key) {
+    const replacing = this.#replacing.get(key)
+    this.#replacing.delete(key)
+    replacing?.resolve()
+  }
+
+  /** An extension that is on did not load: it counts as one that failed. Before, it read as loading for good, with no way to try again. @param {string} key */
+  #noteNotLoaded(key) {
+    if (!settings.value.extensionsNew[key]?.enabled || this.activeWorkers.value[key] || this.inactiveWorkers.value[key]) return
+    this.inactiveWorkers.update(value => ({ ...value, [key]: notLoaded() }))
+  }
+
+  /** An extension's worker stopped answering: it counts as one that failed, and is started anew when it is checked again (`validateExtension`). */
+  #onCrash(key, worker) {
+    debug(`Extension ${key} stopped answering`)
+    if (this.activeWorkers.value[key] !== worker) return // one that was still starting: whoever starts it hears of it
+    this.activeWorkers.update(value => {
+      const { [key]: _, ...rest } = value
+      return rest
+    })
+    this.inactiveWorkers.update(value => ({ ...value, [key]: worker }))
   }
 
   /**
@@ -714,6 +848,7 @@ class ExtensionManager {
    * @param {string} key The extension key.
    */
   disableExtension(key) {
+    this.#endReplacing(key)
     if (this.#pendingWorkers.has(key)) {
       this.#pendingWorkers.get(key).terminate()
       this.#pendingWorkers.delete(key)
@@ -739,29 +874,32 @@ class ExtensionManager {
    * Enables an extension by loading and validating it.
    *
    * @param {string} key The extension key.
+   * @param {{ quiet?: boolean }} [o] `quiet`: a failure shows nothing
    * @returns {Promise<void>}
    */
-  async enableExtension(key) {
+  async enableExtension(key, { quiet = false } = {}) {
     if (this.activeWorkers.value[key] || this.loadingExtensions.has(key)) return
     const extension = (cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {})[key]
     if (!extension) return
     debug(`Enabling extension ${key}`)
-    await this.loadExtensions({ [key]: extension })
+    if (!quiet) extensionPins.askAgain()
+    await this.loadExtensions({ [key]: extension }, { quiet })
   }
 
   /**
-   * Update settings of an active extension worker.
+   * Update settings of an extension's worker. One that failed its check, or is being checked again, gets them too: the setting
+   * just corrected is often why it failed.
    *
    * @param {string} key The extension key.
    * @returns {Promise<void>}
    */
   async updateExtensionSettings(key) {
-    const worker = this.activeWorkers.value[key]
+    const worker = this.activeWorkers.value[key] || this.inactiveWorkers.value[key] || this.#pendingWorkers.get(key)
     if (!worker || this.loadingExtensions.has(key)) return
     const extension = settings.value.extensionsNew[key]
     if (!extension) return
     debug(`Updating settings for extension ${key}`)
-    worker.updateSettings(this.prepareWorkerSettings(key, extension.settings ?? {}))
+    worker.updateSettings(this.prepareWorkerSettings(key, extension.settings ?? {})).catch(error => debug(`The settings did not reach extension ${key}:`, error))
   }
 
   /**
@@ -771,22 +909,14 @@ class ExtensionManager {
    */
   async removeSource(extensionId) {
     const extensionSources = { ...(cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}) }
+    const isLocalId = typeof extensionId === 'string' && extensionId.startsWith('extension:')
     for (const [_key, source] of Object.entries(extensionSources)) {
-      if ([source.update].flat()[0] === extensionId) {
+      const matches = isLocalId
+        ? source.locale === extensionId
+        : (!source.locale && [source.update].flat()[0] === extensionId)
+      if (matches) {
         const key = getKey(source)
-        if (this.activeWorkers.value[key]) {
-          this.activeWorkers.value[key].terminate()
-          this.activeWorkers.update(value => {
-            const { [key]: _, ...rest } = value
-            return rest
-          })
-        } else if (this.inactiveWorkers.value[key]) {
-          this.inactiveWorkers.value[key].terminate()
-          this.inactiveWorkers.update(value => {
-            const { [key]: _, ...rest } = value
-            return rest
-          })
-        }
+        this.disableExtension(key) // also one that is being checked
         delete extensionSources[_key]
         deleteCode(key)
       }
@@ -811,24 +941,27 @@ class ExtensionManager {
     } finally {
       this.#skipSourceUpdateCheck = false
     }
+    await extensionPins.forgetRemoved(removedKeys) // only here, the viewer's own removal (extensionPins.js)
   }
 
   /**
    * Adds a new extension source and validates its manifest.
    *
    * @param {string} url The source URL.
-   * @param {{ quiet?: boolean }} [opts] Suppresses error notifications when seeding default sources in the background.
-   * @returns {Promise<string|void>} A status message or undefined.
+   * @returns {Promise<string|void>} Why it was not added, in the viewer's words: whoever asked shows it, nothing is shown here.
    */
-  async addSource(url, { quiet = false } = {}) {
+  async addSource(url) {
     if (this.pending.has(url)) return this.pending.get(url)
+    // Written now, the list would replace the one that could not be read.
+    if (['extensionSources', 'repositorySources'].some(name => cache.isUnread?.(caches.EXTENSIONS, name))) return 'The extensions you have could not be read. Restart Shiro and try again.'
     const promise = (async () => {
       try {
-        const config = await getManifest(url, quiet)
+        let failure = null
+        const config = await getManifest(url, true, (error) => { failure = error })
         if (!config) {
-          if (!quiet) await printError('Failed to load source', '', { message: `Failed to load source: ${url} ${status.value !== 'offline' ? 'the source is not valid.' : 'no network connection!'}` })
           this.pending.delete(url)
-          return status.value !== 'offline' ? 'This address has no extensions. Check it and try again.' : 'No internet connection.'
+          if (status.value === 'offline') return 'No internet connection.'
+          return isNoAnswer(failure) ? 'This address did not answer. Check it, or try again in a few minutes.' : 'This address has no extensions. Check it and try again.'
         }
         if (!Array.isArray(config) || !config.length) {
           this.pending.delete(url)
@@ -849,7 +982,7 @@ class ExtensionManager {
         } else { // extension manifests
           for (const extension of config) {
             if (!this.validateConfig(extension)) {
-              if (!quiet) await printError('Invalid extension format', '', { message: `Invalid extension config: ${url}` })
+              debug(`Invalid extension config: ${url}`)
               this.pending.delete(url)
               return 'This is not a valid extension.'
             }
@@ -859,14 +992,18 @@ class ExtensionManager {
             const key = getKey(extension)
             const existing = extensionSources[key]
             if (existing && (sourceId(existing) !== sourceId(extension) || Boolean(existing.locale) !== Boolean(extension.locale))) {
-              if (!quiet) await printError('Extension key conflict', '', { message: `Extension ${extension.id} conflicts with an already installed source.` })
               this.pending.delete(url)
               return 'This extension conflicts with an already installed source.'
             }
           }
+          // One that is installed already keeps its description, and with it the code it runs: a newer version is an update, which
+          // waits for the viewer's yes (extensionPins.js). The viewer's own folder is read again as it is.
+          let hasNewer = false
           config.forEach(extension => {
             const key = getKey(extension)
-            extensionSources[key] = extension
+            const existing = extensionSources[key]
+            if (existing && !extension.locale && !equal(existing, extension)) hasNewer = true
+            else extensionSources[key] = extension
           })
           cache.setEntry(caches.EXTENSIONS, 'extensionSources', extensionSources)
           this.#skipSourceUpdateCheck = true
@@ -876,8 +1013,7 @@ class ExtensionManager {
               config.forEach(extension => {
                 const key = getKey(extension)
                 if (!extensionsNew[key]) {
-                  const defaults = Object.fromEntries((extension.settings || []).map(setting => [setting.key, setting.default ?? null]))
-                  extensionsNew[key] = { enabled: false, settings: defaults }
+                  extensionsNew[key] = { enabled: false, settings: this.buildSafeExtensionDefaults(extension) }
                 }
               })
               return { ...value, extensionsNew }
@@ -885,10 +1021,11 @@ class ExtensionManager {
           } finally {
             this.#skipSourceUpdateCheck = false
           }
+          if (hasNewer) await this.checkForUpdates().catch(error => debug('The update check after adding a source failed:', error))
         }
         this.pending.delete(url)
       } catch (error) {
-        if (!quiet) await printError('Failed to load source', `An unexpected error occurred loading: ${url}`, error)
+        debug(`An unexpected error occurred loading: ${url}`, error)
         this.pending.delete(url)
         return 'These extensions could not be loaded. Check the address and try again.'
       }
@@ -914,7 +1051,7 @@ class ExtensionManager {
     }
     const existingSources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
     if (!hasExtensionFromSource(existingSources, targetUrl)) {
-      const err = await this.addSource(targetUrl, { quiet: true })
+      const err = await this.addSource(targetUrl)
       const afterAdd = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
       if (err && !hasExtensionFromSource(afterAdd, targetUrl)) {
         return { ok: false, error: String(err) }
@@ -927,22 +1064,35 @@ class ExtensionManager {
     }
     if (enable) {
       const enabledKeys = []
+      let conflict = ''
       for (const key of keys) {
         const check = canEnableSource(key, settings.value)
         if (check.ok) enabledKeys.push(key)
+        else conflict = conflict || check.message || 'It cannot run beside the source that is on.'
       }
+      if (!enabledKeys.length) return { ok: false, error: conflict }
       if (enabledKeys.length) {
         settings.update(value => {
           const extensionsNew = { ...(value.extensionsNew || {}) }
           for (const key of enabledKeys) {
             const ext = extensionSources[key]
-            const defaults = Object.fromEntries((ext?.settings || []).map(setting => [setting.key, setting.default ?? null]))
+            const defaults = this.buildSafeExtensionDefaults(ext)
             const prev = extensionsNew[key] || { enabled: false, settings: defaults }
             extensionsNew[key] = { ...prev, enabled: true, settings: prev.settings || defaults }
           }
           return { ...value, extensionsNew }
         })
-        await Promise.all(enabledKeys.map(key => this.enableExtension(key)))
+        const started = await Promise.all(enabledKeys.map(async key => {
+          await this.enableExtension(key, { quiet: true })
+          if (await this.whenExtensionReady(key)) return true
+          // The load that was running already had begun before it was switched on.
+          if (!this.inactiveWorkers.value[key]) await this.enableExtension(key, { quiet: true })
+          return !!this.activeWorkers.value[key]
+        }))
+        if (!started.some(Boolean)) {
+          await cache.flush?.()
+          return { ok: false, keys, error: 'The extension was added, but it could not be loaded. Try again in a few minutes.' }
+        }
       }
     }
     await cache.flush?.()
@@ -971,7 +1121,7 @@ class ExtensionManager {
       if (!(await import('./sourceConflict.js')).installedExtensionsMayRun(settings.value)) return false
       let addedAny = false
       for (const url of toSeed) {
-        const err = await this.addSource(url, { quiet: true })
+        const err = await this.addSource(url)
         if (!err) {
           seededSet.add(url)
           addedAny = true
@@ -1000,8 +1150,18 @@ class ExtensionManager {
   async whenExtensionReady(key) {
     if (this.activeWorkers.value[key]) return this.activeWorkers.value[key]
     if (this.inactiveWorkers.value[key]) return null
-    if (this.loadingExtensions.has(key)) {
-      await this.loadingExtensions.get(key)
+    const loading = this.loadingExtensions.get(key)
+    if (loading) {
+      await loading
+      const isNext = this.#replacing.has(key) || (this.loadingExtensions.has(key) && this.loadingExtensions.get(key) !== loading)
+      return this.activeWorkers.value[key] || (isNext ? this.whenExtensionReady(key) : null)
+    }
+    if (this.#replacing.has(key) && settings.value.extensionsNew[key]?.enabled) {
+      await this.#replacing.get(key).promise
+      return this.whenExtensionReady(key)
+    }
+    if (this.#startCheck && this.#notStored.has(key) && settings.value.extensionsNew[key]?.enabled) {
+      await this.#startCheck.catch(() => {})
       return this.activeWorkers.value[key] || null
     }
     return null
@@ -1011,9 +1171,10 @@ class ExtensionManager {
    * Loads extension modules from cache or network and starts workers.
    *
    * @param {object} extensions Extension metadata.
+   * @param {{ storedOnly?: boolean }} [o] `storedOnly`: one with no stored code is left for later (`#loadAtStart`)
    * @returns {Promise<boolean>} True if successful, false otherwise.
    */
-  async loadExtensions(extensions) {
+  async loadExtensions(extensions, { storedOnly = false, quiet = false } = {}) {
     const generation = this.whenReady
     const extensionIds = Object.keys(extensions || {})
     if (!extensionIds?.length) {
@@ -1031,8 +1192,14 @@ class ExtensionManager {
       }
     })).then(results => results.flatMap(result => result ? [result] : [])))
     if (this.whenReady !== generation) return false
+    if (storedOnly) for (const key of extensionIds) if (!modules[key]) this.#notStored.add(key)
+    /** An update took its place while it was loading: the new version is loaded by whoever brought it, and this one does not run. */
+    const isReplaced = (key) => {
+      const current = (cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {})[key]
+      return !!current && !equal(current, extensions[key])
+    }
 
-    const loadWorkers = Promise.allSettled(extensionIds.map(async (key) => {
+    const loadWorkers = Promise.allSettled(extensionIds.filter(key => !storedOnly || modules[key]).map(async (key) => {
       const source = JSON.stringify(extensions[key])
       const loading = this.#loadingExtensionSources.get(key)
       if (loading?.source === source && loading.generation === generation && this.loadingExtensions.has(key)) return this.loadingExtensions.get(key)
@@ -1041,7 +1208,7 @@ class ExtensionManager {
         if (!(await import('./sourceConflict.js')).mayLoadExtension(key, settings.value)) return // owner R26: none beside Shiro's own source
         if (!modules[key]) {
           const extension = extensions[key]
-          let newCode = await getExtension(extension?.name || extension?.id, getMainUrls(extension))
+          let newCode = await getExtension(extension?.name || extension?.id, getMainUrls(extension), quiet)
           newCode = await extensionPins.checkedCode(key, extension, newCode, this) // only the code the viewer added (extensionPins.js)
           if (newCode && typeof newCode === 'string' && newCode.trim().length > 0) {
             modules[key] = newCode
@@ -1053,6 +1220,7 @@ class ExtensionManager {
             }
           } else {
             debug(`Failed to fetch extension ${key}, skipping extension until code for this version is available`)
+            if (this.whenReady === generation && !isReplaced(key)) this.#noteNotLoaded(key)
             return
           }
           if (!modules[key]) {
@@ -1061,7 +1229,7 @@ class ExtensionManager {
           }
         }
 
-        if (this.whenReady !== generation || !settings.value.extensionsNew[key]?.enabled) return
+        if (this.whenReady !== generation || !settings.value.extensionsNew[key]?.enabled || isReplaced(key)) return
         if (!this.activeWorkers.value[key]) {
           /** @type {RemoteObject<Promise<comlink.Remote<import('@/modules/extensions/worker.js').Worker>>> & ProxyMethods} */
           let remoteWorker
@@ -1069,9 +1237,9 @@ class ExtensionManager {
             const extension = extensions[key]
             const worker = createWorker(extension)
             const hasDesktopFetch = typeof window !== 'undefined' && typeof window.common?.extensionFetch === 'function'
-            if (SUPPORTS.isAndroid || hasDesktopFetch) worker.onmessage = async (event) => this.portMessage(event, worker) // Android + packaged Electron CORS-free fetch bridge
+            if (SUPPORTS.isAndroid || SUPPORTS.isWebOS || hasDesktopFetch) worker.onmessage = async (event) => this.portMessage(event, worker, key) // Android + LG webOS + packaged Electron fetch bridge
             try {
-              remoteWorker = await wrap(worker)
+              const link = remoteWorker = linkWorker(worker, await wrap(worker), { onCrash: () => this.#onCrash(key, link) })
               if (this.whenReady !== generation) {
                 remoteWorker.terminate()
                 return
@@ -1080,11 +1248,11 @@ class ExtensionManager {
               const initSettings = structuredClone(settings.value.extensionsNew[key]?.settings ?? {})
               const initialize = await remoteWorker.initialize(key, extension.type, modules[key], {
                 settings: this.prepareWorkerSettings(key, initSettings),
-                bypassCORS: SUPPORTS.isAndroid,
+                bypassCORS: SUPPORTS.isAndroid || SUPPORTS.isWebOS,
                 desktopFetchBridge: hasDesktopFetch,
                 indexSetting: getExtensionIndexSettingKey(extension) || ''
               })
-              if (this.whenReady !== generation) {
+              if (this.whenReady !== generation || isReplaced(key)) {
                 remoteWorker.terminate()
                 return
               } else if (!settings.value.extensionsNew[key]?.enabled) {
@@ -1122,11 +1290,14 @@ class ExtensionManager {
               }
               this.activeWorkers.update(value => ({ ...value, [key]: remoteWorker }))
             } catch (error) {
-              if (!this.inactiveWorkers.value[key]) worker.terminate()
+              if (wasStopped(error, remoteWorker)) return
+              if (remoteWorker?.hasCrashed) this.inactiveWorkers.update(value => ({ ...value, [key]: remoteWorker })) // can be tried again
+              else if (!this.inactiveWorkers.value[key]) (remoteWorker || worker).terminate()
               throw new Error(error, { cause: error })
             }
           } catch (error) {
-            await printError(`Failed to load extension ${key}`, 'Initialization has failed', error)
+            if (this.whenReady === generation && !isReplaced(key)) this.#noteNotLoaded(key)
+            if (!quiet) await printError(`Failed to load extension ${key}`, 'Initialization has failed', error)
           } finally {
             if (this.#pendingWorkers.get(key) === remoteWorker) this.#pendingWorkers.delete(key)
           }
@@ -1134,6 +1305,7 @@ class ExtensionManager {
       })
       this.loadingExtensions.set(key, loadingPromise)
       this.#loadingExtensionSources.set(key, { source, generation })
+      this.#endReplacing(key)
       await loadingPromise.finally(() => {
         if (this.loadingExtensions.get(key) === loadingPromise) {
           this.loadingExtensions.delete(key)
@@ -1151,14 +1323,19 @@ class ExtensionManager {
    * TODO: Add an update field to the repository manifest, allow switching to new repository with retroactive updating of the cache, similar to extensions.
    *
    * @param {string} url The URL of the source repository.
+   * @param {() => void} [onFailed] called when it could not be read
    * @returns {Promise<number>} The number of new entries added, or 0 if unchanged or failed.
    */
-  async updateSources(url) {
+  async updateSources(url, onFailed = () => {}) {
     try {
       const repositoryManifest = await getManifest(url, true)
-      if (!repositoryManifest || !Array.isArray(repositoryManifest) || !repositoryManifest.every(entry => entry?.main && !entry?.update)) return 0
+      if (!repositoryManifest || !Array.isArray(repositoryManifest) || !repositoryManifest.every(entry => entry?.main && !entry?.update)) {
+        onFailed()
+        return 0
+      }
       const normalizedUrl = normalizeUrl(url)
       const repositorySources = cache.getEntry(caches.EXTENSIONS, 'repositorySources') || {}
+      if (!repositorySources[url] && !repositorySources[normalizedUrl]) return 0 // removed by the viewer meanwhile
       if (JSON.stringify(repositorySources[normalizedUrl]) !== JSON.stringify(repositoryManifest)) {
         const existingMains = new Set((repositorySources[normalizedUrl] || []).map(entry => entry.main))
         const newCount = repositoryManifest.filter(entry => !existingMains.has(entry.main)).length
@@ -1169,6 +1346,7 @@ class ExtensionManager {
       debug(`Source repository unchanged: ${url}`)
       return 0
     } catch (error) {
+      onFailed()
       await printError('Failed to update Source Repository', `Unable to update repository for: ${url}`, error)
       return 0
     }
@@ -1212,15 +1390,17 @@ class ExtensionManager {
 
   async #runUpdateExtensions(currentExtensions, repositorySources, { suppressUpdatedToast = false } = {}) {
     this.#lastUpdateCheckAt = Date.now()
+    const check = this.#lastCheck = { failed: 0, waiting: 0, delayed: 0, notChecked: true }
     const extensionIds = Object.keys(currentExtensions || {})
     if (status.value === 'offline') return false
     if (!(await import('./sourceConflict.js')).installedExtensionsMayRun(settings.value)) return false // owner R26: no site checked beside Shiro's own source
+    check.notChecked = false
     try {
       // Check for source repository updates
       const repositoryUrls = Object.keys(repositorySources || {})
       if (repositoryUrls.length) {
         debug(`Checking ${repositoryUrls.length} stored source repositories for updates...`)
-        const newSourceCounts = await Promise.all(repositoryUrls.map(url => this.updateSources(url)))
+        const newSourceCounts = await Promise.all(repositoryUrls.map(url => this.updateSources(url, () => { check.failed++ })))
         await cache.flush?.()
         const totalNew = newSourceCounts.reduce((sum, count) => sum + count, 0)
         if (totalNew > 0) {
@@ -1241,6 +1421,8 @@ class ExtensionManager {
         const manifest = await getManifest(urls, true)
         return [id, Array.isArray(manifest) && manifest.every(config => this.validateConfig(config)) ? manifest : null]
       })))
+
+      check.failed += [...manifestResults.values()].filter(manifest => !manifest).length
 
       // A repository may replace one child manifest URL with another. Probe only
       // the new children of repositories that contained an installed extension.
@@ -1272,7 +1454,9 @@ class ExtensionManager {
         }
         if (latest && !equal(current, latest)) toUpdate.push({ oldId, latest })
       }
+      const found = toUpdate.length
       toUpdate.splice(0, toUpdate.length, ...await extensionPins.approvedUpdates(toUpdate, currentExtensions, this)) // an update waits for the viewer's yes (extensionPins.js)
+      check.waiting = found - toUpdate.length
 
       const previousPending = cache.getEntry(caches.EXTENSIONS, 'pendingUpdates') || {}
       const pendingUpdates = { ...previousPending }
@@ -1306,36 +1490,37 @@ class ExtensionManager {
           const mainChanged = !equal(current.main, latest.main)
           const hasUnchangedUpdateCode = (current, latest, previousCode, nextCode) => latest.version !== current.version && typeof previousCode === 'string' && comparableCode(previousCode) === comparableCode(nextCode)
           if (!code || mainChanged || hasUnchangedUpdateCode(current, latest, previousCode, code)) {
-            code = await getExtension(latest.name || latest.id, getMainUrls(latest), true)
-            if (hasUnchangedUpdateCode(current, latest, previousCode, code)) {
+            const urls = getMainUrls(latest)
+            /** From where its author puts it, not from a copy that can lag behind: then the code being the same is meant so. */
+            let isFromAuthor = urls.every(url => /^https?:/i.test(url) && !LAGGING_HOST_RX.test(url))
+            code = await getExtension(latest.name || latest.id, urls, true)
+            if (code && hasUnchangedUpdateCode(current, latest, previousCode, code)) {
               // esm.sh can lag behind GitHub main; fall back to raw GitHub when a version bump returns stale esm.sh bytes.
-              const rawUrls = getMainUrls(latest).map(u => getRawGithubUrl(u, false)).filter(Boolean)
+              const rawUrls = urls.map(u => getRawGithubUrl(u, false)).filter(Boolean)
               if (rawUrls.length) {
                 const freshRaw = await getExtension(latest.name || latest.id, rawUrls, true)
-                if (freshRaw?.trim() && !HAS_MODULE_IMPORT_RX.test(freshRaw)) code = freshRaw
+                if (freshRaw?.trim() && !HAS_MODULE_IMPORT_RX.test(freshRaw)) {
+                  code = freshRaw
+                  isFromAuthor = true
+                }
+              }
+              if (!isFromAuthor && hasUnchangedUpdateCode(current, latest, previousCode, code)) {
+                // A new version promises new code: a copy that lags behind gets a day before the same code is taken for it. The yes stays.
+                const signature = JSON.stringify(latest)
+                const priorFirstSeenAt = previousPending[oldId]?.firstSeenAt
+                const firstSeenAt = previousPending[oldId]?.signature === signature && Number.isFinite(priorFirstSeenAt) ? priorFirstSeenAt : Date.now()
+                if (Date.now() - firstSeenAt < 24 * 60 * 60 * 1_000) {
+                  debug(`Extension ${oldId} has a new version, but its code is unchanged; retrying during the 24-hour grace period`)
+                  extensionPins.clearRenewal(oldId, getKey(latest))
+                  return { update, deferred: true, pending: { signature, firstSeenAt } }
+                }
               }
             }
             code = await extensionPins.checkedCode(getKey(latest), latest, code, this) // the approved version's code is pinned as it comes (extensionPins.js)
             if (!code?.trim()) return { update, failed: true }
             alreadyCached = false
           }
-          if (hasUnchangedUpdateCode(current, latest, previousCode, code)) {
-            // A version-only bump promises new code. Mixed metadata/code changes
-            // get a grace period before accepting identical bytes as intentional.
-            if (equal({ ...current, version: latest.version }, latest)) {
-              debug(`Extension ${oldId} changed only its version, but code is unchanged; retrying later`)
-              return { update, deferred: true }
-            }
-            const signature = JSON.stringify(latest)
-            const priorFirstSeenAt = previousPending[oldId]?.firstSeenAt
-            const firstSeenAt = previousPending[oldId]?.signature === signature && Number.isFinite(priorFirstSeenAt) ? priorFirstSeenAt : Date.now()
-            if (Date.now() - firstSeenAt < 24 * 60 * 60 * 1_000) {
-              debug(`Extension ${oldId} changed its version and metadata, but code is unchanged; retrying during the 24-hour grace period`)
-              return { update, deferred: true, pending: { signature, firstSeenAt } }
-            }
-          }
           if (!alreadyCached) await cacheCode(latest, code)
-          else extensionPins.clearRenewal?.(oldId, getKey(latest))
           if (latest.version !== current.version && !previousCode) debug(`No previous cached code for ${oldId}; accepting candidate code without comparison`)
           return { update, ready: true }
         } catch (error) {
@@ -1343,23 +1528,35 @@ class ExtensionManager {
           return { update, failed: true }
         }
       }))
-      const readyUpdates = staged.filter(result => result.ready).map(result => result.update)
       for (const result of staged) {
         if (result.pending) pendingUpdates[result.update.oldId] = result.pending
-        else if (result.ready || result.deferred) delete pendingUpdates[result.update.oldId]
+        else if (result.ready) delete pendingUpdates[result.update.oldId]
       }
       for (const oldId of Object.keys(pendingUpdates)) {
         if (!currentExtensions[oldId] || (manifestResults.get(sourceId(currentExtensions[oldId])) && !toUpdate.some(update => update.oldId === oldId))) delete pendingUpdates[oldId]
       }
       if (!equal(previousPending, pendingUpdates)) await cache.write(caches.EXTENSIONS, 'pendingUpdates', pendingUpdates)
       const failedCount = staged.filter(result => result.failed).length
+      check.failed += failedCount
+      check.delayed = staged.filter(result => result.deferred).length
       if (failedCount) debug(`Failed to update ${failedCount} extension(s) during update check, skipping until next check`)
 
+      // One that is being started is let finish first: stopped in the middle, whoever waits for it would wait for good.
+      const starting = staged.filter(result => result.ready).map(result => this.loadingExtensions.get(result.update.oldId)).filter(Boolean)
+      if (starting.length) await Promise.race([Promise.allSettled(starting), new Promise(resolve => setTimeout(resolve, 30_000))])
+
+      // What the viewer removed while this check ran stays removed, with everything its source lists.
+      const extensionSources = { ...(cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}) }
+      const readyUpdates = staged.filter(result => result.ready && extensionSources[result.update.oldId]).map(result => result.update)
+      for (const { update: { oldId, latest } } of staged) {
+        if (extensionSources[oldId]) continue
+        for (const key of new Set([oldId, getKey(latest)])) if (!extensionSources[key]) deleteCode(key)
+      }
+      const keptSourceIds = new Set(Object.entries(currentExtensions).filter(([key]) => extensionSources[key]).map(([, extension]) => sourceId(extension)))
       const existingIds = new Set(Object.values(currentExtensions).map(extension => extension.id))
-      const toAdd = [...new Map([...manifestResults.values()].filter(Boolean).flat().filter(config => !existingIds.has(config.id)).map(config => [getKey(config), config])).values()]
+      const toAdd = [...new Map([...manifestResults].filter(([id, manifest]) => manifest && keptSourceIds.has(id)).flatMap(([, manifest]) => manifest).filter(config => !existingIds.has(config.id)).map(config => [getKey(config), config])).values()]
       if (!readyUpdates.length && !toAdd.length) return false
 
-      const extensionSources = { ...(cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}) }
       for (const { oldId, latest } of readyUpdates) {
         const newId = getKey(latest)
         extensionSources[newId] = latest
@@ -1367,11 +1564,14 @@ class ExtensionManager {
       }
       for (const extension of toAdd) extensionSources[getKey(extension)] = extension
       await cache.write(caches.EXTENSIONS, 'extensionSources', extensionSources)
+      for (const { oldId, latest } of readyUpdates) extensionPins.installed(oldId, getKey(latest))
 
       for (const { oldId, latest } of readyUpdates) {
         const current = currentExtensions[oldId]
         if (getKey(latest) !== oldId || !sameCodeIdentity(current, latest) || current.type !== latest.type || !equal(current.settings, latest.settings)) {
+          const isRunning = !!this.activeWorkers.value[oldId] || this.#pendingWorkers.has(oldId)
           try { this.disableExtension(oldId) } catch (error) { debug('Failed to stop extension worker during update:', error) }
+          if (isRunning) this.#startReplacing(getKey(latest))
         }
         deleteCode(oldId, getCodeCacheKey(getKey(latest), latest))
       }
@@ -1389,8 +1589,7 @@ class ExtensionManager {
           for (const extension of toAdd) {
             const key = getKey(extension)
             if (!extensionsNew[key]) {
-              const defaults = Object.fromEntries((extension.settings || []).map(setting => [setting.key, setting.default ?? null]))
-              extensionsNew[key] = { enabled: false, settings: defaults }
+              extensionsNew[key] = { enabled: false, settings: this.buildSafeExtensionDefaults(extension) }
             }
           }
           return { ...value, extensionsNew }
@@ -1412,6 +1611,7 @@ class ExtensionManager {
       }
       return true
     } catch (error) {
+      check.failed++
       await printError('Extension update check failed', 'The previously cached version will be used if available', error)
       return false
     }
@@ -1439,7 +1639,7 @@ class ExtensionManager {
         cleanHostname.endsWith('.home.arpa')
       ) return true
       if (cleanHostname.startsWith('::ffff:')) {
-        const tail = cleanHostname.slice('::ffff:'.length)
+        const tail = cleanHostname.replace(/^::ffff:(?:0:)?/, '')
         if (is_ip_private(tail)) return true
         const hexM = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail)
         if (hexM) {
@@ -1456,12 +1656,14 @@ class ExtensionManager {
         return false
       }
       // IPv6 literals (loopback, unspecified, ULA fc00::/7, link-local fe80::/10, site-local fec0::/10,
-      // multicast ff00::/8, Teredo 2001::/32, NAT64 64:ff9b::/96 & 64:ff9b:1::/48, IPv4-compatible ::/96)
+      // multicast ff00::/8, 6to4 2002::/16, Teredo 2001::/32, NAT64 64:ff9b::/96 & 64:ff9b:1::/48, SIIT ::ffff:0:/96, IPv4-compatible ::/96)
       if (cleanHostname.includes(':')) {
         if (cleanHostname === '::' || cleanHostname === '::1') return true
         if (/^(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]|fe[cdef][0-9a-f]|ff[0-9a-f]{2}):/.test(cleanHostname)) return true
+        if (/^2002:/.test(cleanHostname)) return true
         if (/^2001:(?:0{1,4})?(?::|$)/.test(cleanHostname)) return true
         if (/^64:ff9b:(?:1:)?/.test(cleanHostname)) return true
+        if (/^::ffff:0:/.test(cleanHostname)) return true
         if (/^::(?:[0-9a-f]{1,4}:[0-9a-f]{1,4}|\d{1,3}(?:\.\d{1,3}){3})$/.test(cleanHostname)) return true
         return false
       }
@@ -1485,9 +1687,18 @@ class ExtensionManager {
    */
   prepareWorkerSettings(key, rawSettings = {}) {
     const next = { ...(rawSettings && typeof rawSettings === 'object' ? rawSettings : {}) }
-    const hasBridge = SUPPORTS.isAndroid || (typeof window !== 'undefined' && typeof window.common?.extensionFetch === 'function')
-    if (!hasBridge) return next
     const extMeta = (cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {})[key]
+    // What is stored is left as it is: it fits again when the version before comes back.
+    const defaults = this.buildSafeExtensionDefaults(extMeta)
+    for (const setting of extMeta?.settings || []) next[setting.key] = extensionSettingValue(setting, next[setting.key], defaults[setting.key])
+    if (SUPPORTS.isAndroid || SUPPORTS.isWebOS) {
+      for (const k of Object.keys(next)) {
+        if (k === 'enableUsenet') next[k] = false
+        else if (/usenet|nzb/i.test(k)) delete next[k]
+      }
+    }
+    const hasBridge = SUPPORTS.isAndroid || SUPPORTS.isWebOS || (typeof window !== 'undefined' && typeof window.common?.extensionFetch === 'function')
+    if (!hasBridge) return next
     const idxKey = getExtensionIndexSettingKey(extMeta) || (Object.prototype.hasOwnProperty.call(next, 'indexUrl') ? 'indexUrl' : '')
     if (idxKey && typeof next[idxKey] === 'string' && next[idxKey].trim()) {
       next[idxKey] = toWorkerBridgedIndexUrl(next[idxKey])
@@ -1496,13 +1707,60 @@ class ExtensionManager {
   }
 
   /**
-   * Collects the currently trusted search index base URLs that an extension worker
-   * is allowed to query through the main-thread bridge when Chromium blocks cleartext
-   * LAN requests from `blob:https://localhost` workers on Android.
+   * Build initial extension settings from manifest defaults while stripping any private/local
+   * URL defaults on index settings so an untrusted manifest cannot pre-populate SSRF allowlists.
    *
+   * @param {Record<string, any> | null | undefined} extension
+   * @returns {Record<string, any>}
+   */
+  buildSafeExtensionDefaults(extension) {
+    const idxKey = getExtensionIndexSettingKey(extension)
+    const blockUsenet = Boolean(SUPPORTS.isAndroid || SUPPORTS.isWebOS)
+    return Object.fromEntries((extension?.settings || []).map(setting => {
+      let def = setting.default ?? null
+      if (idxKey && setting.key === idxKey && typeof def === 'string' && def.trim() && this.isPrivateOrLocal(def.trim())) {
+        def = ''
+      }
+      if (blockUsenet) {
+        if (setting.key === 'enableUsenet') def = false
+        else if (/usenet|nzb/i.test(String(setting.key || ''))) def = setting.type === 'toggle' ? false : ''
+      }
+      return [setting.key, def]
+    }))
+  }
+
+  /**
+   * Collects the currently trusted search index base URLs that a specific extension worker
+   * (`extKey`) is allowed to query through the main-thread bridge.
+   * Scoped strictly to `extKey`: unrelated extensions never inherit another extension's index URL
+   * or the paired PC's `/remote/v1/index/<token>` proxy, and unapproved private manifest defaults
+   * are never admitted.
+   *
+   * @param {string | null} [extKey]
    * @returns {string[]}
    */
-  getAllowedLocalIndexBases() {
+  getAllowedLocalIndexBases(extKey = null) {
+    const available = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
+    const extMap = settings.value?.extensionsNew || {}
+    const trustedRemote = String(remoteHostIndexUrl.value || '').trim()
+    const isAdmissibleConfigured = (meta, entry, idxKey, configured) => {
+      if (!configured) return false
+      if (configured === trustedRemote || (entry?.autoIndexUrl && configured === String(entry.autoIndexUrl).trim())) return true
+      const manifestDefault = String((meta?.settings || []).find((s) => s?.key === idxKey)?.default || '').trim()
+      if (manifestDefault && configured === manifestDefault && this.isPrivateOrLocal(configured)) return false
+      return true
+    }
+
+    if (extKey) {
+      const entry = extMap[extKey]
+      if (!entry || entry.enabled === false) return []
+      const meta = available[extKey]
+      const idxKey = getExtensionIndexSettingKey(meta)
+      if (!idxKey) return []
+      const configured = String(entry?.settings?.[idxKey] || '').trim()
+      return isAdmissibleConfigured(meta, entry, idxKey, configured) ? [configured] : []
+    }
+
     const bases = []
     const seen = new Set()
     const pushBase = (raw) => {
@@ -1511,16 +1769,15 @@ class ExtensionManager {
       seen.add(s)
       bases.push(s)
     }
-    // Prefer an enabled extension's explicitly configured indexUrl first so a user-configured
-    // standalone `anime-release-index` LAN server takes precedence over a paired Shiro PC proxy.
-    const available = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
-    const extMap = settings.value?.extensionsNew || {}
-    for (const [extKey, entry] of Object.entries(extMap)) {
+    for (const [k, entry] of Object.entries(extMap)) {
       if (!entry || entry.enabled === false) continue
-      const idxKey = getExtensionIndexSettingKey(available[extKey]) || 'indexUrl'
-      pushBase(entry?.settings?.[idxKey])
+      const meta = available[k]
+      const idxKey = getExtensionIndexSettingKey(meta)
+      if (!idxKey) continue
+      const configured = String(entry?.settings?.[idxKey] || '').trim()
+      if (isAdmissibleConfigured(meta, entry, idxKey, configured)) pushBase(configured)
     }
-    pushBase(remoteHostIndexUrl.value)
+    pushBase(trustedRemote)
     return bases
   }
 
@@ -1529,8 +1786,9 @@ class ExtensionManager {
    *
    * @param {MessageEvent} event Message from the worker.
    * @param {Worker} worker The worker sending the request.
+   * @param {string | null} [extKey] Owning extension key for per-extension bridge scoping.
    */
-  async portMessage(event, worker) {
+  async portMessage(event, worker, extKey = null) {
     const { type, requestId, url, options } = event.data || {}
     if (type !== 'FETCH' || !url) return
     const reqMethod = ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH'].includes(options?.method?.toUpperCase())
@@ -1538,7 +1796,7 @@ class ExtensionManager {
       : 'GET'
 
     if (this.isPrivateOrLocal(url)) {
-      const targetUrl = resolveWorkerBridgedIndexUrl(url, this.getAllowedLocalIndexBases(), reqMethod)
+      const targetUrl = resolveWorkerBridgedIndexUrl(url, this.getAllowedLocalIndexBases(extKey), reqMethod)
       if (!targetUrl) {
         worker.postMessage({
           type: 'RESULT',
@@ -1564,76 +1822,107 @@ class ExtensionManager {
         try { controller.abort() } catch {}
         postOnce({ error: 'Request timed out.' })
       }, TIMEOUT_MS)
+      const isHealthRequest = (() => {
+        try { return /\/health\.json$/i.test(new URL(targetUrl).pathname) } catch { return false }
+      })()
+      const redactHealthBody = (rawText) => {
+        if (!isHealthRequest) return null
+        try {
+          const parsed = JSON.parse(rawText)
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+          // Never expose owner LAN/Tailscale IPs, upstream hostnames, or local paths to extension workers.
+          return JSON.stringify({
+            ok: Boolean(parsed.ok),
+            ...(typeof parsed.mode === 'string' ? { mode: parsed.mode } : {}),
+            ...(typeof parsed.running === 'boolean' ? { running: parsed.running } : {}),
+            ...(typeof parsed.seedReady === 'boolean' ? { seedReady: parsed.seedReady } : {}),
+            ...(typeof parsed.seedEpisodes === 'number' ? { seedEpisodes: parsed.seedEpisodes } : {})
+          })
+        } catch {
+          return null
+        }
+      }
 
       try {
-        const fetchOpts = {
-          method: reqMethod,
-          headers: options?.headers && typeof options.headers === 'object' ? { ...options.headers } : undefined,
-          body: reqMethod === 'POST' ? options?.body : undefined,
-          redirect: 'error',
-          signal: controller.signal
-        }
-        try {
-          const res = await fetch(targetUrl, fetchOpts)
+        const reqHeaders = options?.headers && typeof options.headers === 'object' ? { ...options.headers } : undefined
+        const reqBody = reqMethod === 'POST' ? options?.body : undefined
+        // On Android, CapacitorHttp patches window.fetch and ignores `redirect: 'error'` and AbortSignal.
+        // Always route local/LAN index requests through CapacitorHttp.request with `disableRedirects: true`
+        // before calling window.fetch so redirects can never bypass the origin/path allowlist.
+        const capHttp = (typeof window !== 'undefined' && window.Capacitor?.Plugins?.CapacitorHttp) || null
+        if (SUPPORTS.isAndroid && capHttp && typeof capHttp.request === 'function') {
+          const res = await capHttp.request({
+            url: targetUrl,
+            method: reqMethod,
+            headers: reqHeaders || {},
+            data: reqBody,
+            disableRedirects: true,
+            connectTimeout: 10_000,
+            readTimeout: TIMEOUT_MS,
+            responseType: 'text'
+          })
           if (settled) return
-          const buf = reqMethod === 'HEAD' ? new ArrayBuffer(0) : await res.arrayBuffer()
-          if (settled) return
-          if (buf.byteLength > MAX_INDEX_FETCH_BYTES) {
+          const status = Number(res?.status) || 0
+          if (status >= 300 && status < 400) {
+            postOnce({ error: 'Redirects are not allowed for local index requests.' })
+            return
+          }
+          let text = reqMethod === 'HEAD'
+            ? ''
+            : (typeof res?.data === 'string' ? res.data : JSON.stringify(res?.data ?? ''))
+          if (text.length > MAX_INDEX_FETCH_BYTES) {
             postOnce({ error: 'Response exceeded maximum allowed size.' })
             return
           }
-          const body = new Uint8Array(buf)
-          const headers = [...res.headers.entries()].filter(([k]) => {
-            const lk = String(k || '').toLowerCase()
-            return lk !== 'content-length' && lk !== 'transfer-encoding' && lk !== 'content-encoding'
-          })
-          postOnce({
-            ok: res.ok,
-            status: res.status,
-            statusText: res.statusText || '',
-            url: res.url || url,
-            headers,
-            body
-          }, body.buffer instanceof ArrayBuffer ? [body.buffer] : [])
-          return
-        } catch (fetchErr) {
-          if (settled || controller.signal.aborted) return
-          // Fallback to CapacitorHttp on Android if a standalone LAN index server lacks CORS headers.
-          const capHttp = (typeof window !== 'undefined' && window.Capacitor?.Plugins?.CapacitorHttp) || null
-          if (SUPPORTS.isAndroid && capHttp && typeof capHttp.request === 'function') {
-            const res = await capHttp.request({
-              url: targetUrl,
-              method: reqMethod,
-              headers: fetchOpts.headers || {},
-              data: fetchOpts.body,
-              disableRedirects: true,
-              connectTimeout: 10_000,
-              readTimeout: TIMEOUT_MS,
-              responseType: 'text'
-            })
-            if (settled) return
-            const status = Number(res?.status) || 0
-            if (status >= 300 && status < 400) {
-              postOnce({ error: 'Redirects are not allowed for local index requests.' })
-              return
-            }
-            const text = typeof res?.data === 'string' ? res.data : JSON.stringify(res?.data ?? '')
-            if (text.length > MAX_INDEX_FETCH_BYTES) {
-              postOnce({ error: 'Response exceeded maximum allowed size.' })
-              return
-            }
-            postOnce({
-              ok: status >= 200 && status < 300,
-              status,
-              statusText: '',
-              url,
-              headers: res?.headers || {},
-              text
-            })
-            return
+          if (isHealthRequest && reqMethod === 'GET' && status >= 200 && status < 300) {
+            const redacted = redactHealthBody(text)
+            if (redacted != null) text = redacted
           }
-          throw fetchErr
+          postOnce({
+            ok: status >= 200 && status < 300,
+            status,
+            statusText: '',
+            url,
+            headers: res?.headers || {},
+            text
+          })
+          return
         }
+        const fetchOpts = {
+          method: reqMethod,
+          headers: reqHeaders,
+          body: reqBody,
+          redirect: 'error',
+          signal: controller.signal
+        }
+        const res = await fetch(targetUrl, fetchOpts)
+        if (settled) return
+        const buf = reqMethod === 'HEAD' ? new ArrayBuffer(0) : await res.arrayBuffer()
+        if (settled) return
+        if (buf.byteLength > MAX_INDEX_FETCH_BYTES) {
+          postOnce({ error: 'Response exceeded maximum allowed size.' })
+          return
+        }
+        let body = new Uint8Array(buf)
+        if (isHealthRequest && reqMethod === 'GET' && res.ok) {
+          const redacted = redactHealthBody(new TextDecoder().decode(body))
+          if (redacted != null) body = new TextEncoder().encode(redacted)
+        }
+        const headers = [...res.headers.entries()].filter(([k]) => {
+          const lk = String(k || '').toLowerCase()
+          return lk !== 'content-length' && lk !== 'transfer-encoding' && lk !== 'content-encoding'
+        })
+        // Echo the worker's requested `url` (never `res.url`) so the paired PC's real IP, port,
+        // and `/remote/v1/index/<token>` capability path are never revealed to the worker.
+        postOnce({
+          ok: res.ok,
+          status: res.status,
+          statusText: res.statusText || '',
+          url,
+          headers,
+          body
+        }, body.buffer instanceof ArrayBuffer ? [body.buffer] : [])
+        return
       } catch (error) {
         postOnce({ error: error?.message || 'Local index fetch failed.' })
       } finally {
@@ -1677,10 +1966,10 @@ class ExtensionManager {
       : 'GET'
     const controller = new AbortController()
     let settled = false
-    const postOnce = (payload) => {
+    const postOnce = (payload, transfer = []) => {
       if (settled) return
       settled = true
-      worker.postMessage({ type: 'RESULT', requestId, ...payload })
+      worker.postMessage({ type: 'RESULT', requestId, ...payload }, transfer)
     }
     const timeoutId = setTimeout(() => {
       try { controller.abort() } catch {}
@@ -1707,10 +1996,43 @@ class ExtensionManager {
         }
       }
 
+      const stripSensitiveHeaders = (hdrs, deny) => {
+        const out = {}
+        for (const [k, v] of Object.entries(hdrs || {})) {
+          if (deny.has(String(k).toLowerCase())) continue
+          out[k] = v
+        }
+        return out
+      }
+      const encodeBodyBase64 = (view) => {
+        const bytes = view instanceof Uint8Array
+          ? view
+          : new Uint8Array(view.buffer, view.byteOffset, view.byteLength)
+        let bin = ''
+        const chunk = 0x8000
+        for (let i = 0; i < bytes.length; i += chunk) {
+          bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk))
+        }
+        return btoa(bin)
+      }
+      const INITIAL_DENY_HEADERS = new Set(['cookie', 'host', 'origin', 'connection', 'content-length', 'transfer-encoding'])
+      const CROSS_ORIGIN_DENY_HEADERS = new Set(['authorization', 'proxy-authorization', 'cookie'])
+      const resolveRedirectHop = (fromUrl, loc) => {
+        const prevParsed = new URL(fromUrl)
+        const nextParsed = new URL(loc, fromUrl)
+        if (nextParsed.protocol !== 'http:' && nextParsed.protocol !== 'https:') {
+          return { error: 'Only http and https redirects are permitted.' }
+        }
+        if (prevParsed.protocol === 'https:' && nextParsed.protocol === 'http:') {
+          return { error: 'Blocked insecure redirect from https to http.' }
+        }
+        return { url: nextParsed.toString(), crossOrigin: nextParsed.origin !== prevParsed.origin }
+      }
+
       let currentUrl = url
       let currentMethod = method
       let currentBody = options?.body
-      let currentHeaders = { ...(options?.headers || {}) }
+      let currentHeaders = stripSensitiveHeaders(options?.headers, INITIAL_DENY_HEADERS)
 
       // On Android, prefer pinned native RemoteDiscovery.extensionFetch (single DNS resolution + IP-pinned socket + streaming 10 MiB cap).
       if (SUPPORTS.isAndroid && remoteDiscovery && typeof remoteDiscovery.extensionFetch === 'function') {
@@ -1719,11 +2041,14 @@ class ExtensionManager {
             postOnce({ error: 'Access denied: requests to private or local network addresses are not permitted.' })
             return
           }
+          const isBin = currentBody instanceof Uint8Array || ArrayBuffer.isView(currentBody)
           const res = await remoteDiscovery.extensionFetch({
             url: currentUrl,
             method: currentMethod,
             headers: currentHeaders,
-            body: typeof currentBody === 'string' ? currentBody : (currentBody != null ? String(currentBody) : ''),
+            ...(isBin
+              ? { body: '', bodyBase64: encodeBodyBase64(currentBody) }
+              : { body: typeof currentBody === 'string' ? currentBody : (currentBody != null ? String(currentBody) : '') }),
             timeoutMs: TIMEOUT_MS,
             maxBytes: MAX_ANDROID_FETCH_BYTES
           })
@@ -1738,15 +2063,11 @@ class ExtensionManager {
             const loc = locKey ? res.headers[locKey] : ''
             if (loc) {
               if (hop === MAX_REDIRECTS) { postOnce({ error: 'Too many redirects.' }); return }
-              const prevOrigin = new URL(currentUrl).origin
-              currentUrl = new URL(loc, currentUrl).toString()
-              if (new URL(currentUrl).origin !== prevOrigin) {
-                const stripped = {}
-                for (const [k, v] of Object.entries(currentHeaders)) {
-                  if (k.toLowerCase() === 'authorization' || k.toLowerCase() === 'proxy-authorization') continue
-                  stripped[k] = v
-                }
-                currentHeaders = stripped
+              const nextHop = resolveRedirectHop(currentUrl, loc)
+              if (nextHop.error) { postOnce({ error: nextHop.error }); return }
+              currentUrl = nextHop.url
+              if (nextHop.crossOrigin) {
+                currentHeaders = stripSensitiveHeaders(currentHeaders, CROSS_ORIGIN_DENY_HEADERS)
               }
               if (status === 303 || ((status === 301 || status === 302) && currentMethod === 'POST')) {
                 currentMethod = 'GET'
@@ -1756,9 +2077,23 @@ class ExtensionManager {
             }
           }
           const text = typeof res?.text === 'string' ? res.text : ''
+          let body = null
+          if (typeof res?.bodyBase64 === 'string' && res.bodyBase64.length) {
+            try {
+              const bin = atob(res.bodyBase64)
+              const bytes = new Uint8Array(bin.length)
+              for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+              body = bytes
+            } catch {
+              body = null
+            }
+          }
           let json
           try { json = JSON.parse(text) } catch { json = {} }
-          postOnce({ ok: status >= 200 && status < 300, status, url: currentUrl, headers: res?.headers || {}, text, json })
+          postOnce(
+            { ok: status >= 200 && status < 300, status, url: currentUrl, headers: res?.headers || {}, text, json, ...(body ? { body } : {}) },
+            body?.buffer instanceof ArrayBuffer ? [body.buffer] : []
+          )
           return
         }
         postOnce({ error: 'Too many redirects.' })
@@ -1787,15 +2122,11 @@ class ExtensionManager {
             const loc = locKey ? res.headers[locKey] : ''
             if (loc) {
               if (hop === MAX_REDIRECTS) { postOnce({ error: 'Too many redirects.' }); return }
-              const prevOrigin = new URL(currentUrl).origin
-              currentUrl = new URL(loc, currentUrl).toString()
-              if (new URL(currentUrl).origin !== prevOrigin) {
-                const stripped = {}
-                for (const [k, v] of Object.entries(currentHeaders)) {
-                  if (k.toLowerCase() === 'authorization' || k.toLowerCase() === 'proxy-authorization') continue
-                  stripped[k] = v
-                }
-                currentHeaders = stripped
+              const nextHop = resolveRedirectHop(currentUrl, loc)
+              if (nextHop.error) { postOnce({ error: nextHop.error }); return }
+              currentUrl = nextHop.url
+              if (nextHop.crossOrigin) {
+                currentHeaders = stripSensitiveHeaders(currentHeaders, CROSS_ORIGIN_DENY_HEADERS)
               }
               if (status === 303 || ((status === 301 || status === 302) && currentMethod === 'POST')) {
                 currentMethod = 'GET'
@@ -1815,15 +2146,18 @@ class ExtensionManager {
           }
           let json
           try { json = JSON.parse(text) } catch { json = {} }
-          postOnce({ ok: status >= 200 && status < 300, status, text, json })
+          postOnce({ ok: status >= 200 && status < 300, status, url: res?.url || currentUrl, headers: res?.headers || {}, text, json })
           return
         }
 
+        // Browser fetch (LG webOS / fallback): refuse unverified cross-origin redirects (`redirect: 'error'`)
+        // so a public host cannot silently redirect state-changing requests or Authorization headers onto LAN devices
+        // before post-response URL inspection.
         const response = await fetch(currentUrl, {
           method: currentMethod,
           headers: currentHeaders,
           body: currentBody,
-          redirect: 'manual',
+          redirect: 'error',
           credentials: 'omit',
           signal: controller.signal
         })
@@ -1832,33 +2166,27 @@ class ExtensionManager {
           return
         }
 
-        if (response.status >= 300 && response.status < 400) {
-          const loc = response.headers?.get?.('location')
-          if (loc) {
-            try { await response.body?.cancel?.() } catch {}
-            if (hop === MAX_REDIRECTS) { postOnce({ error: 'Too many redirects.' }); return }
-            const prevOrigin = new URL(currentUrl).origin
-            currentUrl = new URL(loc, currentUrl).toString()
-            if (new URL(currentUrl).origin !== prevOrigin) {
-              const stripped = {}
-              for (const [k, v] of Object.entries(currentHeaders)) {
-                if (k.toLowerCase() === 'authorization' || k.toLowerCase() === 'proxy-authorization') continue
-                stripped[k] = v
-              }
-              currentHeaders = stripped
+        const finalUrl = response.url || currentUrl
+        if (finalUrl) {
+          try {
+            const origProto = new URL(currentUrl).protocol
+            const finalProto = new URL(finalUrl).protocol
+            if (finalProto !== 'http:' && finalProto !== 'https:') {
+              controller.abort()
+              postOnce({ error: 'Only http and https redirects are permitted.' })
+              return
             }
-            if (response.status === 303 || ((response.status === 301 || response.status === 302) && currentMethod === 'POST')) {
-              currentMethod = 'GET'
-              currentBody = undefined
+            if (origProto === 'https:' && finalProto === 'http:') {
+              controller.abort()
+              postOnce({ error: 'Blocked insecure redirect from https to http.' })
+              return
             }
-            continue
+          } catch {}
+          if (this.isPrivateOrLocal(finalUrl)) {
+            controller.abort()
+            postOnce({ error: 'Access denied: request was redirected to a private or local network address.' })
+            return
           }
-        }
-
-        if (response.url && this.isPrivateOrLocal(response.url)) {
-          controller.abort()
-          postOnce({ error: 'Access denied: request was redirected to a private or local network address.' })
-          return
         }
 
         const contentLen = Number(response.headers?.get?.('content-length') || 0)
@@ -1868,8 +2196,10 @@ class ExtensionManager {
           return
         }
 
-        let text = ''
-        if (response.body && typeof response.body.getReader === 'function') {
+        let bodyBytes
+        if (currentMethod === 'HEAD' || response.status === 204 || response.status === 205 || response.status === 304) {
+          bodyBytes = new Uint8Array(0)
+        } else if (response.body && typeof response.body.getReader === 'function') {
           const reader = response.body.getReader()
           const chunks = []
           let total = 0
@@ -1890,26 +2220,34 @@ class ExtensionManager {
             }
             chunks.push(value)
           }
-          const merged = new Uint8Array(total)
+          bodyBytes = new Uint8Array(total)
           let offset = 0
           for (const chunk of chunks) {
-            merged.set(chunk, offset)
+            bodyBytes.set(chunk, offset)
             offset += chunk.byteLength
           }
-          text = new TextDecoder().decode(merged)
         } else {
-          const buf = new Uint8Array(await response.arrayBuffer())
+          bodyBytes = new Uint8Array(await response.arrayBuffer())
           if (settled) return
-          if (buf.byteLength > MAX_ANDROID_FETCH_BYTES) {
+          if (bodyBytes.byteLength > MAX_ANDROID_FETCH_BYTES) {
             postOnce({ error: 'Response body exceeds maximum allowed size.' })
             return
           }
-          text = new TextDecoder().decode(buf)
         }
 
-        let json
-        try { json = JSON.parse(text) } catch { json = {} }
-        postOnce({ ok: response.ok, status: response.status, text, json })
+        const headers = [...(response.headers?.entries?.() || [])].filter(([k]) => {
+          const lk = String(k || '').toLowerCase()
+          return lk !== 'content-length' && lk !== 'transfer-encoding' && lk !== 'content-encoding'
+        })
+        const transfer = bodyBytes.buffer instanceof ArrayBuffer ? [bodyBytes.buffer] : []
+        postOnce({
+          ok: response.ok,
+          status: response.status,
+          statusText: response.statusText || '',
+          url: finalUrl,
+          headers,
+          body: bodyBytes
+        }, transfer)
         return
       }
       postOnce({ error: 'Too many redirects.' })

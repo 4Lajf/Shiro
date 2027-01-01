@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { isNavigableGamepad, initGamepadNavigation } from '../common/modules/lib/gamepadNavigate.js'
+import { isNavigableGamepad, initGamepadNavigation, isGamepadPress } from '../common/modules/lib/gamepadNavigate.js'
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 
@@ -33,6 +33,46 @@ assert.equal(isNavigableGamepad({ connected: false, id: 'Xbox Wireless Controlle
     if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin
     if (prevNav === undefined) delete globalThis.navigator; else Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav })
     if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc
+  }
+}
+
+// 1c. A controller in the player: B goes back unless the player took it, and a button does its action whatever key that has now
+{
+  const { registerPlayerKeybinds } = await import('../common/modules/player/keybindRegistry.js')
+  registerPlayerKeybinds({}, { set () {}, subscribe (fn) { fn({ KeyP: { id: 'volume_up' }, ArrowUp: { id: 'picture_in_picture' } }); return () => {} } })
+  const names = ['window', 'navigator', 'document', 'HTMLElement', 'KeyboardEvent', 'requestAnimationFrame', 'cancelAnimationFrame']
+  const before = names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)])
+  const give = (name, value) => Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  const heard = []
+  let isTaken = false
+  let frame = null
+  let down = []
+  const nothing = () => {}
+  try {
+    give('HTMLElement', class {})
+    give('KeyboardEvent', class { constructor (type, init) { Object.assign(this, init, { type, defaultPrevented: false }) } })
+    give('requestAnimationFrame', (fn) => { frame = fn; return 1 })
+    give('cancelAnimationFrame', nothing)
+    give('window', { addEventListener: nothing, removeEventListener: nothing, history: { length: 1 } })
+    give('navigator', { userAgent: 'Windows', getGamepads: () => [{ connected: true, id: 'Pad', mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 16 }, (_, i) => ({ pressed: down.includes(i) })) }] })
+    const body = { dispatchEvent (e) { if (e.type === 'keydown') { heard.push(e); if (isTaken) e.defaultPrevented = true } } }
+    give('document', { body, activeElement: body, hidden: false, documentElement: { classList: { contains: () => false, toggle: nothing } }, addEventListener: nothing, removeEventListener: nothing })
+    let backs = 0
+    const stop = initGamepadNavigation({ isInPlayer: () => true, onBack: () => { backs++ } })
+    const press = (button) => { heard.length = 0; down = [button]; frame(); down = []; frame(); return heard[0] }
+    press(1)
+    assert.equal(backs, 1, 'B leaves the player')
+    isTaken = true
+    press(1)
+    assert.equal(backs, 1, 'B that closed something in the player does no more')
+    isTaken = false
+    const volume = press(7)
+    assert.equal(volume.code, 'KeyP', 'the right trigger is the volume, on the key it has now')
+    assert.equal(volume.key.startsWith('Arrow'), false, 'and moves no focus')
+    assert.equal(isGamepadPress(volume), true)
+    stop()
+  } finally {
+    for (const [name, was] of before) if (was) Object.defineProperty(globalThis, name, was); else delete globalThis[name]
   }
 }
 
@@ -74,6 +114,7 @@ assert.match(electronUtilSrc, /secureDnsMode:\s*'off'/, 'electron:setDoH must re
 const playerPageSrc = read('common/routes/player/PlayerPage.svelte')
 assert.match(playerPageSrc, /offlineThresholdHandled/, 'Offline auto-delete & prefetch must be decoupled from playerAutocomplete')
 const appTabSrc = read('common/routes/settings/tabs/AppTab.svelte')
-assert.match(appTabSrc, /import\('@capacitor\/filesystem'\)/, 'AppTab Export to File must write via Capacitor Filesystem on Android')
+const exportSrc = read('common/modules/exportFile.js')
+assert.match(exportSrc, /import\('@capacitor\/filesystem'\)/, 'AppTab Export to File must write via Capacitor Filesystem on Android')
 
 console.log('tv-nav-and-search-lists-selftest: ok')

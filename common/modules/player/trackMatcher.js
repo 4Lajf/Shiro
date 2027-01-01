@@ -87,7 +87,24 @@ const LANG_ALIASES = Object.freeze({
   indonesian: 'idn'
 })
 
+const FULL_SUBTITLES_RX = /full|dialogue|dialog|complete|main/i
 const SIGNS_ONLY_RX = /\b(signs?(?:\s*[&/+]\s*songs?)?|songs?\s*only|forced|op\s*\/?\s*ed)\b/i
+
+/** The two kinds of a language that are not one for a viewer, as a track's code or its title says them. @type {Record<string, Record<string, RegExp>>} */
+const LANGUAGE_KINDS = Object.freeze({
+  spa: { american: /\blat(?:in\w*|am)?\b|(?:^|[^\d])419\b|\bes[- ](?:la|mx)\b|mexic/i, european: /castil|castell|european|\bspain\b|espa[nñ]a\b|\bes[- ]es\b/i },
+  por: { american: /bra[sz]il|\bpt[- ]?br\b/i, european: /portugal|european|iberian|\bpt[- ]?pt\b/i },
+  chi: { simplified: /simplified|\bhans\b|\bchs\b|\bsc\b|\bzh[- ](?:cn|sg)\b|[简簡]/i, traditional: /traditional|\bhant\b|\bcht\b|\btc\b|\bzh[- ](?:tw|hk|mo)\b|繁/i }
+})
+
+/** Which kind of its language this is; '' when it says none, or both. @param {string} base @param {string} text @returns {string} */
+function languageKind (base, text) {
+  const said = Object.entries(LANGUAGE_KINDS[base === 'lat' ? 'spa' : base] || {}).filter(([, rx]) => rx.test(text.replace(/_/g, ' ')))
+  return said.length === 1 ? said[0][0] : ''
+}
+
+/** The Spanish that the Settings language stands for. @param {string} code */
+const kindOfSetting = (code) => code === 'lat' ? 'american' : code === 'spa' ? 'european' : ''
 
 /**
  * Normalize a language tag (e.g. `en-US`, `ja`, `deu`, `eng`) to Shiro's canonical 3-letter code.
@@ -139,6 +156,7 @@ export function normalizeMpvTrackList (rawList) {
       isForced: !!raw.forced,
       isExternal: !!raw.external,
       externalFilename: typeof raw['external-filename'] === 'string' ? raw['external-filename'] : '',
+      mainSelection: raw['main-selection'] != null ? Number(raw['main-selection']) : null,
       selected: !!raw.selected
     }
     result[type].push(track)
@@ -233,6 +251,45 @@ export function formatRememberedSubtitleKey (track, allSubTracks = []) {
   return base + (track.title ? ` (${capitalize(track.title)})` : '')
 }
 
+/** A remembered subtitle or a track's own key, as its language (its codec where it has none) and its title. @param {string} key */
+function subtitleKeyParts (key) {
+  const [, base, title = ''] = String(key).trim().toLowerCase().match(/^(.*?)(?: \((.*)\))?$/s) || [null, '', '']
+  return { code: base, base: normalizeLanguageCode(base) || base, title }
+}
+
+/** Only the signs, the songs or what is said in another language. "Full + Signs" has the dialogue too. @param {any} track */
+const isSignsOnly = (track) => Boolean(track.isForced || (SIGNS_ONLY_RX.test(track.title || '') && !/full|dialog/i.test(track.title || '')))
+
+/**
+ * The track nearest to a remembered choice: in its language, with the dialogue unless signs were chosen, of the same kind of that language
+ * (Latin American or European Spanish), then by its title. Where the choice said no kind, the Settings language decides between equals.
+ * @param {Array<any>} subTracks @param {string} remembered @param {string} setting the Settings language
+ * @returns {any} null when none is in that language
+ */
+function nearestToRemembered (subTracks, remembered, setting) {
+  const target = remembered.trim().toLowerCase()
+  const wanted = subtitleKeyParts(target)
+  const wantsSigns = SIGNS_ONLY_RX.test(wanted.title) && !/full|dialog/i.test(wanted.title)
+  const wantedKind = languageKind(wanted.base, target)
+  const settingKind = wanted.base === 'spa' ? kindOfSetting(setting) : ''
+  let best = null
+  for (const track of subTracks) {
+    const own = subtitleKeyParts(formatRememberedSubtitleKey(track, subTracks))
+    const isNamed = [(track.lang || '') + (track.title ? ` - ${track.title}` : ''), track.title || ''].some((name) => name && name.toLowerCase() === target)
+    // A language is the same or another one: "por" and "pol" are one letter apart. Only titles are compared loosely.
+    if (own.base !== wanted.base && !isNamed) continue
+    const isLike = own.title.length > 3 && matchPhrase(wanted.title, own.title, own.title.length > 10 ? 3 : 2, true)
+    const kind = languageKind(own.base, `${track.lang || ''} ${track.title || ''}`)
+    const score = (isSignsOnly(track) === wantsSigns ? 200 : 0) +
+      (kind && wantedKind ? (kind === wantedKind ? 50 : -50) : kind && settingKind ? (kind === settingKind ? 5 : -5) : 0) +
+      (isNamed || own.title === wanted.title ? 40 : isLike ? 20 : 0) +
+      (own.code === wanted.code ? 10 : 0) + // the same Spanish of two
+      (FULL_SUBTITLES_RX.test(track.title || '') ? 2 : 0) + (track.isDefault ? 1 : 0)
+    if (!best || score > best.score) best = { track, score }
+  }
+  return best?.track || null
+}
+
 /**
  * Pick the preferred subtitle track ID (`number` or `'no'`), honoring per-show `lastSubtitle` first,
  * then Settings `subtitleLanguage` (preferring full dialogue tracks over Signs/Songs/forced tracks).
@@ -244,42 +301,28 @@ export function pickPreferredSubtitleTrack (subTracks, { lastSubtitle = null, pr
   if (!Array.isArray(subTracks) || !subTracks.length) return null
 
   if (lastSubtitle === 'OFF') return 'no'
+  const want = normalizeLanguageCode(preferredLang)
   if (typeof lastSubtitle === 'string' && lastSubtitle.trim()) {
-    const target = lastSubtitle.trim().toLowerCase()
-    let fuzzyId = null
-    for (const track of subTracks) {
-      const candidates = [
-        formatRememberedSubtitleKey(track, subTracks),
-        (track.lang || '') + (track.title ? ` - ${track.title}` : ''),
-        track.title || '',
-        track.lang || ''
-      ].filter(Boolean)
-      for (const cand of candidates) {
-        if (cand.toLowerCase() === target) return track.id
-        if (fuzzyId == null && matchPhrase(target, cand, cand.length > 10 ? 3 : 2, true)) {
-          fuzzyId = track.id
-        }
-      }
-    }
-    if (fuzzyId != null) return fuzzyId
+    const nearest = nearestToRemembered(subTracks, lastSubtitle, want)
+    if (nearest) return nearest.id
   }
 
-  const want = normalizeLanguageCode(preferredLang)
   if (!want) return 'no'
 
   const scoreTrack = (track) => {
     let score = 0
     const norm = normalizeLanguageCode(track.lang)
     const titleLower = String(track.title || '').toLowerCase()
-    if (norm === want) score += 100
-    else if (want === 'lat' && (norm === 'spa' && /lat|es-419|latin/i.test(track.lang + ' ' + track.title))) score += 100
+    const kind = norm === 'spa' ? languageKind(norm, `${track.lang} ${titleLower}`) : ''
+    if (norm === want) score += want === 'spa' && kind === 'american' ? 80 : 100
+    else if (want === 'lat' && kind === 'american') score += 100
     else if (titleLower.includes(want)) score += 60
     else if (norm === 'eng') score += 30
     else if (!norm) score += 15
 
     // Prefer full dialogue subtitles over Signs & Songs or forced-only tracks.
-    if (track.isForced || SIGNS_ONLY_RX.test(track.title || '')) score -= 40
-    if (/full|dialogue|dialog|complete|main/i.test(track.title || '')) score += 15
+    if (isSignsOnly(track)) score -= 40
+    if (FULL_SUBTITLES_RX.test(track.title || '')) score += 15
     if (track.isDefault) score += 10
     if (track.isExternal) score += 5
     return score

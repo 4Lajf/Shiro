@@ -7,12 +7,14 @@
 
 /**
  * Group names vary in case and spacing ("Erai-raws" / "erai-raws"), so comparison is
- * on a folded form.
+ * on a folded form: the Latin letters and digits of a name that has any, else the letters
+ * of its own script ("喵萌奶茶"). A name of signs alone ("-") is none.
  * @param {string} group
  * @returns {string}
  */
 export function foldGroup (group) {
-  return String(group || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '')
+  const name = String(group || '').trim().toLowerCase()
+  return name.replace(/[^a-z0-9]/g, '') || name.normalize('NFKC').replace(/[^\p{L}\p{M}\p{N}]/gu, '')
 }
 
 /**

@@ -43,10 +43,13 @@ export default class Discord {
   enableRPC = 'disabled'
   /** @type {Discord['defaultStatus'] | undefined} */
   cachedPresence
+  /** The page took the activity away (the window is hidden): nothing is shown until it gives a new one. */
+  cleared = false
 
   /** @param {import('electron').BrowserWindow} window */
   constructor (window) {
     ipcMain.on('electron:setPresence', (event, data) => {
+      this.cleared = false
       this.cachedPresence = data
       this.debouncedDiscordRPC(this.enableRPC === 'full' ? this.cachedPresence : undefined, this.enableRPC === 'disabled')
     })
@@ -56,17 +59,21 @@ export default class Discord {
         this.enableRPC = data
         if (data !== 'disabled') {
           if (!this.discord?.user) this.loginRPC()
-          else this.debouncedDiscordRPC(this.enableRPC === 'full' ? this.cachedPresence : undefined)
+          else if (!this.cleared) this.debouncedDiscordRPC(this.enableRPC === 'full' ? this.cachedPresence : undefined)
         } else if (this.discord?.user) {
           this.debouncedDiscordRPC(undefined, true)
         }
       }
     })
 
-    ipcMain.on('electron:clearPresence', () => this.debouncedDiscordRPC(undefined, true))
+    ipcMain.on('electron:clearPresence', () => {
+      this.cleared = true
+      this.cachedPresence = undefined
+      this.debouncedDiscordRPC(undefined, true)
+    })
 
     this.discord.on('ready', async () => {
-      this.setDiscordRPC(this.enableRPC === 'full' ? this.cachedPresence : undefined)
+      if (!this.cleared) this.setDiscordRPC(this.enableRPC === 'full' ? this.cachedPresence : undefined)
       this.discord.subscribe('ACTIVITY_JOIN_REQUEST').catch(logError)
       this.discord.subscribe('ACTIVITY_JOIN').catch(logError)
       this.discord.subscribe('ACTIVITY_SPECTATE').catch(logError)

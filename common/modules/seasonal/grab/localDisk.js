@@ -5,6 +5,7 @@
 import { writable } from 'simple-store-svelte'
 import { getHash } from '@/modules/anime/animehash.js'
 import { libraryDiskMap, libraryHasEpisode } from '@/modules/library/diskMap.js'
+import { fileEpisode, firstEpisode } from '@/modules/anime/nextEpisode.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:localDisk')
@@ -82,8 +83,8 @@ export function countBehindDisk (card, map = localDiskMap.value) {
   if (id == null || behind <= 0) return { ready: 0, missing: 0, behind: 0 }
 
   let ready = 0
-  const end = Math.min(aired, progress + behind)
-  for (let ep = progress + 1; ep <= end; ep++) {
+  const end = fileEpisode(Math.min(aired, progress + behind), id)
+  for (let ep = fileEpisode(progress, id) + 1; ep <= end; ep++) {
     if (isOnDisk(id, ep, map)) ready++
   }
   return { ready, missing: Math.max(0, behind - ready), behind }
@@ -122,21 +123,21 @@ export async function scanLocalDisk (cards = lastCards) {
       const aired = Math.max(0, Number(card.latestAired) || 0)
       const behind = Math.max(0, Number(card.behind) || Math.max(0, aired - progress))
       // Probe recently watched episodes so "On disk" still counts files after catch-up.
-      const watchedEnd = progress
-      const watchedStart = Math.max(1, watchedEnd - MAX_BEHIND_SCAN + 1)
+      const watchedEnd = fileEpisode(progress, id)
+      const watchedStart = Math.max(firstEpisode(id), watchedEnd - MAX_BEHIND_SCAN + 1)
       for (let ep = watchedStart; ep <= watchedEnd; ep++) {
         targets.set(localDiskKey(id, ep), { id, ep })
       }
       if (behind <= 0) {
         // Still check nextEpisode when caught up on aired but next is known
         const next = Number(card.nextEpisode)
-        if (Number.isFinite(next) && next > progress) {
+        if (Number.isFinite(next) && next > watchedEnd) {
           targets.set(localDiskKey(id, next), { id, ep: next })
         }
         continue
       }
-      const start = progress + 1
-      const end = Math.min(aired || (progress + behind), progress + Math.min(behind, MAX_BEHIND_SCAN))
+      const start = watchedEnd + 1
+      const end = fileEpisode(Math.min(aired || (progress + behind), progress + Math.min(behind, MAX_BEHIND_SCAN)), id)
       for (let ep = start; ep <= end; ep++) {
         targets.set(localDiskKey(id, ep), { id, ep })
       }

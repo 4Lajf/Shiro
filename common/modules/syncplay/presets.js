@@ -67,6 +67,19 @@ export function mergeServerList (custom = []) {
 }
 
 /**
+ * The password field after the server field was left, or an invite filled it in: the one saved for that server. While it is still the
+ * same server, what is typed stays (it is saved only once connected); one typed for another server is never kept for this one.
+ * @param {string} server what the server field holds
+ * @param {Record<string, string>} saved passwords by server
+ * @param {{ server: string, password: string }} [typed] what the password field holds, and the server it was filled for
+ * @returns {{ server: string, password: string }}
+ */
+export function passwordForServer (server, saved = {}, typed = { server: '', password: '' }) {
+  const value = parseServerAddress(server)?.value || ''
+  return value && value === typed.server ? typed : { server: value, password: saved?.[value] || '' }
+}
+
+/**
  * Saved history only; every entry is deletable.
  * @param {string[]} custom
  */

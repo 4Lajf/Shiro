@@ -12,7 +12,8 @@ import {
   parseRequestedTab,
   resolveInitialAdvancedView,
   requestedTabToSectionKey,
-  computeActiveSection
+  computeActiveSection,
+  encryptedLookup
 } from '../common/routes/settings/settingsView.js'
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
@@ -92,6 +93,89 @@ for (const file of [
   'common/routes/settings/components/RemoteServerSettings.svelte'
 ]) {
   assert.match(read(file), /export let simple = false/, `${file} accepts simple prop defaulting to false`)
+}
+
+// 6. Home's order moved with the keys: Escape puts the row back where it was picked up. The component is compiled, not drawn.
+{
+  const { compile } = await import('svelte/compiler')
+  const internal = await import('svelte/internal')
+  const module = { default: class {}, sections: { subscribe: (fn) => { fn([]); return () => {} } } }
+  const code = compile(read('common/routes/settings/components/HomeSections.svelte'), { filename: 'HomeSections.svelte', generate: 'dom', css: 'none' }).js.code
+    .replace(/^import\s+(\w+) from ["']([^"']+)["'];?$/gm, 'const { default: $1 } = given("$2");')
+    .replace(/^import\s+\{([^}]*)\} from ["']([^"']+)["'];?$/gm, (_, names, from) => `const {${names.replace(/ as /g, ': ')}} = given("${from}");`)
+    .replace(/^import ["'][^"']+["'];?$/gm, '')
+    .replace('export default', 'return')
+  const HomeSections = new Function('given', code)((from) => from === 'svelte/internal' ? internal : module)
+  const hadDocument = globalThis.document
+  globalThis.document = { querySelector: () => null }
+  internal.set_current_component({ $$: { root: {}, context: new Map(), on_destroy: [] } })
+  const rows = ['A', 'B', 'C', 'D'].map((title) => [title, 'N/A', []])
+  const list = new HomeSections({ props: { homeSections: [...rows] } })
+  list.$$.fragment = { p () {} }
+  const order = () => list.$$.ctx[list.$$.props.homeSections].map(([title]) => title).join('')
+  const press = (key, index) => {
+    list.$$.ctx.find((value) => typeof value === 'function' && value.name === 'handleKeyDown')({ key, preventDefault () {}, stopPropagation () {} }, index, rows[0])
+    internal.flush()
+  }
+  press(' ', 0)
+  press('ArrowDown', 0)
+  press('ArrowDown', 1)
+  assert.equal(order(), 'BCAD')
+  press('Escape', 2)
+  assert.equal(order(), 'ABCD', 'Escape cancels the move')
+  press(' ', 3)
+  press('ArrowUp', 3)
+  press(' ', 2)
+  press('Escape', 2)
+  assert.equal(order(), 'ABDC', 'a row that was put down stays')
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  if (hadDocument === undefined) delete globalThis.document
+  else globalThis.document = hadDocument
+}
+
+// 7. The number field: steps below one keep their decimals, a value that arrives later is shown, and passing through writes nothing.
+{
+  const { compile } = await import('svelte/compiler')
+  const internal = await import('svelte/internal')
+  const util = { clamp: (value, min, max) => Math.min(Math.max(value, min), max), isValidNumber: (value) => typeof value === 'number' && !isNaN(value) }
+  const code = compile(read('common/components/inputs/ClampedNumber.svelte'), { filename: 'ClampedNumber.svelte', generate: 'dom', css: 'none' }).js.code
+    .replace(/^import\s+\{([^}]*)\} from ["']([^"']+)["'];?$/gm, (_, names, from) => `const {${names.replace(/ as /g, ': ')}} = given("${from}");`)
+    .replace(/^import ["'][^"']+["'];?$/gm, '')
+    .replace('export default', 'return')
+  const ClampedNumber = new Function('given', code)((from) => from === 'svelte/internal' ? internal : util)
+  const open = (props) => {
+    internal.set_current_component({ $$: { root: {}, context: new Map(), on_destroy: [] } })
+    const field = new ClampedNumber({ props })
+    field.$$.fragment = { p () {} }
+    const value = () => field.$$.ctx[field.$$.props.bindTo]
+    /** Left with this text in it. */
+    const leave = (text) => {
+      const target = { value: text }
+      field.$$.ctx.find((fn) => typeof fn === 'function' && fn.name === 'handleBlur')({ target })
+      internal.flush()
+      return [value(), target.value]
+    }
+    return { field, leave }
+  }
+  const seek = open({ bindTo: 5, min: 0.2, max: 360, step: 0.1 })
+  assert.deepEqual(['0.5', '1.5', '2.54', '0', '999', ''].map((text) => seek.leave(text)[0]), [0.5, 1.5, 2.5, 0.2, 360, 0.2])
+  const whole = open({ bindTo: 10, min: 0, max: 20 })
+  assert.equal(whole.leave('7.9')[0], 7)
+  const port = open({ bindTo: 8789, min: 1024, max: 65535 })
+  port.field.$set({ bindTo: 9000 })
+  internal.flush()
+  assert.ok(port.field.$$.ctx.filter((value) => value === 9000).length >= 2, 'the port that arrived is the one in the field')
+  assert.deepEqual(port.leave('9000'), [9000, '9000'])
+  const low = open({ bindTo: 3, min: 5, max: 360, step: 0.1 })
+  assert.deepEqual(low.leave('3'), [3, '3'], 'a value from another device is not changed by passing through')
+}
+
+// 8. Encrypted lookups: On is never without a service.
+{
+  const standard = 'https://dns.example/dns-query'
+  for (const empty of ['', '  ', null, undefined]) assert.deepEqual(encryptedLookup(empty, standard), { address: standard, isUsable: true })
+  for (const bad of ['http://dns.example/dns-query', 'dns.example', 'https://']) assert.deepEqual(encryptedLookup(bad, standard), { address: standard, isUsable: false })
+  for (const good of ['https://other.example/q', ' https://other.example/q{?dns} ']) assert.deepEqual(encryptedLookup(good, standard), { address: good.trim(), isUsable: true })
 }
 
 console.log('settings-view selftest: ok')

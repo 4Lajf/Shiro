@@ -15,6 +15,7 @@
 import { writable } from 'simple-store-svelte'
 import { setReleaseIndexCandidateSource } from './releaseIndexSearch.js'
 import { connectReleaseIndexEvents } from './releaseIndexEvents.js'
+import { listEpisode } from '../../anime/nextEpisode.js'
 
 // Default custom release source URL: empty on a fresh install so Shiro connects to no release index
 // until an optional custom `releaseIndexUrl` is configured (HTTPS or localhost only).
@@ -70,9 +71,15 @@ export const rankFilePath = (id, ep) => `/anime/anilist/${id}/${ep}.rank.json`
 /** The episode's ONE published list (owner 2026-11-12: the app orders and filters it itself): every release found, with its facts. */
 export const listFilePath = (id, ep) => `/anime/anilist/${id}/${ep}.list.json`
 
+/**
+ * The index numbers episodes as AniList's schedule does, where a prologue is the first (anime/nextEpisode.js). Everything asked of this
+ * client names an episode as the show does, and goes over here.
+ */
+const servedNumber = (target, episode) => episode == null || episode === '' ? NaN : listEpisode(episode, target?.anilistId)
+
 const keyOf = (target) => {
   const id = Number(target?.anilistId)
-  const ep = Number(target?.nextEpisode)
+  const ep = servedNumber(target, target?.nextEpisode)
   return Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(ep) && ep > 0 ? `${id}:${ep}` : null
 }
 
@@ -318,8 +325,11 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
    */
   async function rank (target, prefs, { timeoutMs: rankTimeoutMs = RELEASE_INDEX_RANK_TIMEOUT_MS, forDownload = false } = {}) {
     const id = Number(target?.anilistId)
-    const ep = Number(target?.episode ?? target?.nextEpisode)
+    const ep = servedNumber(target, target?.episode ?? target?.nextEpisode)
     if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(ep) || ep <= 0) return { status: 'none' }
+    // The server knows the adult setting as 'none' or 'hentai' only and refuses a request with any other value.
+    const { adult, ...others } = prefs && typeof prefs === 'object' ? prefs : {}
+    const sent = adult === undefined || adult === 'adult' ? others : { ...others, adult }
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), rankTimeoutMs)
     try {
@@ -327,7 +337,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         method: 'POST',
         signal: controller.signal,
         headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify({ anilistId: id, episode: ep, ...(forDownload === true ? { for: 'download' } : {}), ...(prefs && typeof prefs === 'object' && Object.keys(prefs).length ? { prefs } : {}) })
+        body: JSON.stringify({ anilistId: id, episode: ep, ...(forDownload === true ? { for: 'download' } : {}), ...(Object.keys(sent).length ? { prefs: sent } : {}) })
       })
       const body = await res.json().catch(() => null)
       const header = Number(res.headers?.get?.('retry-after'))
@@ -372,7 +382,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
    */
   async function rankFile (target) {
     const id = Number(target?.anilistId)
-    const ep = Number(target?.episode ?? target?.nextEpisode)
+    const ep = servedNumber(target, target?.episode ?? target?.nextEpisode)
     if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(ep) || ep <= 0) return null
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
@@ -401,7 +411,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
    */
   async function listFile (target, { fresh = false } = {}) {
     const id = Number(target?.anilistId)
-    const ep = Number(target?.episode ?? target?.nextEpisode)
+    const ep = servedNumber(target, target?.episode ?? target?.nextEpisode)
     if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(ep) || ep <= 0) return null
     const key = `${id}:${ep}`
     const cached = listFiles.get(key)
@@ -467,7 +477,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
      */
     forget (target) {
       const id = Number(target?.anilistId)
-      const ep = Number(target?.episode ?? target?.nextEpisode)
+      const ep = servedNumber(target, target?.episode ?? target?.nextEpisode)
       const key = Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(ep) && ep > 0 ? `${id}:${ep}` : null
       if (key) { answers.delete(key); listFiles.delete(key); listFileMisses.delete(key) }
     },

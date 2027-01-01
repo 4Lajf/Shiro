@@ -1,7 +1,7 @@
 // First-launch setup modal gating & patch tests.
 // Run: node --experimental-default-type=module scripts/first-launch-setup-selftest.mjs
 import assert from 'node:assert/strict'
-import { shouldShowFirstLaunchSetup, buildFirstLaunchPatch } from '../common/modules/firstLaunchSetup.js'
+import { shouldShowFirstLaunchSetup, buildFirstLaunchPatch, createServerKeys } from '../common/modules/firstLaunchSetup.js'
 
 // 1. Fresh desktop install -> shows setup modal.
 assert.equal(
@@ -204,5 +204,28 @@ assert.deepEqual(
     seasonalPatch: { autoGrab: false }
   }
 )
+
+// 14. A server's key never goes along to another address typed over its own, however it was entered, and is there again at its own.
+{
+  const fields = (token = '') => ({ token, username: '', password: '' })
+  const [a, b] = ['http://192.168.1.50:8789', 'http://192.168.1.60:8096']
+  // Saved before the window opened.
+  const saved = createServerKeys(a)
+  assert.deepEqual(saved.at(b, fields('key of a')), fields())
+  assert.deepEqual(saved.at(b, fields('typed for b')), fields('typed for b'))
+  assert.deepEqual(saved.at(a + '/', fields('typed for b')), fields('key of a'))
+  // Paired or signed in within the window.
+  const paired = createServerKeys('')
+  paired.hold(a)
+  assert.deepEqual(paired.at(b, fields('key of a')), fields())
+  // The address emptied in between.
+  const emptied = createServerKeys(a)
+  assert.deepEqual(emptied.at('', fields('key of a')), fields())
+  assert.deepEqual(emptied.at(b, fields()), fields())
+  // A key filled in before any address is for the first one only.
+  const first = createServerKeys('')
+  assert.deepEqual(first.at(a, fields('typed first')), fields('typed first'))
+  assert.deepEqual(first.at(b, fields('typed first')), fields())
+}
 
 console.log('first-launch-setup selftest: PASS')

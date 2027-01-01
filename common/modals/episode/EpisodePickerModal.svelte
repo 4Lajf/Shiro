@@ -7,8 +7,10 @@
   import { mediaCache } from '@/modules/cache.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { getMediaMaxEp } from '@/modules/anime/anime.js'
-  import { setHash, getId } from '@/modules/anime/animehash.js'
+  import { getId } from '@/modules/anime/animehash.js'
+  import { keepViewersWord } from '@/modules/library/playerCorrection.js'
   import { episodePickerChoices, isEpisodeNumber } from '@/modules/torrentEpisodes.js'
+  import { movedSpan, namedRun, recordSpan, spanHolds } from '@/modules/anime/joinedFile.js'
 
   /**
    * "This file is not the episode we think it is."
@@ -21,10 +23,11 @@
    *
    * Never deletes anything: a choice writes a locked mapping for this one file.
    *
-   * @param {{ infoHash: string, fileHash: string, name: string, episode: number | null, mediaId: number, currentMediaId?: number, fileCount?: number }} target
+   * @param {{ infoHash: string, fileHash: string, name: string, episode: number | null, mediaId: number, currentMediaId?: number, fileCount?: number, localPath?: string | null, size?: number }} target
    *   `mediaId` is the entry whose episodes are listed; `currentMediaId` the entry the file is
    *   mapped to now (an OVA it was re-pointed at), for marking the current choice.
    *   `fileCount`: how many video files the torrent holds, mapped or not.
+   *   `localPath`, `size`: the file on this disk, so that the Library lists it as the same episode.
    *
    * Another caller's question with the same grid (the Library's "Wrong show…", modules/library/wrongShowFlow.js): with
    * `onChoose(choice, { also })` the answer goes to that caller and nothing is written here; `media` is the show whose episodes
@@ -90,12 +93,17 @@
     const existing = getId(target.infoHash, { fileHash: target.fileHash }, true)
     // A file re-pointed at another entry (the series' OVA) does not keep the series' season.
     const sameEntry = !existing?.mediaId || Number(existing.mediaId) === mediaId
-    setHash(target.infoHash, {
+    // A file of several episodes stays one: as it is when the answer is one of them, else from the answer on.
+    const held = recordSpan(existing) || namedRun(existing?.episode)
+    const span = held && sameEntry && spanHolds(held, episode) ? held : movedSpan(held, null, episode)
+    keepViewersWord(target.infoHash, {
       fileHash: target.fileHash,
       mediaId,
-      episode,
+      episode: span ? span.first : episode,
+      ...(span ? { episodeRange: span } : {}),
       season: sameEntry ? (existing?.season || existing?.parseObject?.anime_season) : undefined,
-      parseObject: existing?.parseObject,
+      // A file the server proved has no reading of its name: it needs the name to be found again as a download of this episode.
+      parseObject: { ...existing?.parseObject, file_name: existing?.parseObject?.file_name || target.name },
       // Locked, like the file manager's own episode field: a number the user typed must not
       // be quietly overwritten the next time the parser has an opinion about this name.
       locked: true,
@@ -103,7 +111,7 @@
       // The pack's file count: its other files keep the torrent on its own entry, so this one
       // file's re-point does not move the whole card (`torrentMediaIdForFiles`).
       torrentFileCount: Number(target.fileCount) || 0
-    })
+    }, { path: target.localPath, size: Number(target.size) || 0, span })
     // The same event the file manager fires; the download card and player both re-resolve on it.
     window.dispatchEvent(new CustomEvent('fileEdit'))
     toast.success('Episode updated')

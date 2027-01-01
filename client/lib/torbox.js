@@ -6,9 +6,24 @@ import { diskPath } from './torrentFiles.js'
 import { downloadRanges, isAboutSize } from './rangeDownload.js'
 import { onceFree } from './busyFiles.js'
 import { refusedWritePlaces } from './writePlaces.js'
+import { isPrivateOrLoopbackHost, nodeHttpFetch } from './relayServer.js'
 
 export const TORBOX_API_BASE = 'https://api.torbox.app/v1/api'
 export const ANIMETOSHO_JSON_BASE = 'https://feed.animetosho.net/json'
+const TORBOX_MAX_NZB_BYTES = 25 * 1024 * 1024
+
+/** Returns true only for credential-free http/https URLs pointing to public internet hosts. */
+function isSafePublicHttpUrl (raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return false
+  try {
+    const u = new URL(raw.trim())
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false
+    if (u.username || u.password) return false
+    return !isPrivateOrLoopbackHost(u.hostname)
+  } catch {
+    return false
+  }
+}
 
 // TorBox CDN download URLs remain valid for 3 hours to start (unlimited once started).
 // Caching for 2 hours prevents seeking/multi-connection downloads from burning the 300 req/min API limit.
@@ -135,7 +150,7 @@ export class TorBoxClient {
   constructor ({
     apiKey = '',
     apiBase = TORBOX_API_BASE,
-    fetchImpl = globalThis.fetch,
+    fetchImpl = null,
     now = () => Date.now(),
     patience = {},
     dlUrlTtlMs = TORBOX_DL_URL_TTL_MS,
@@ -143,6 +158,7 @@ export class TorBoxClient {
   } = {}) {
     this.apiKey = String(apiKey || '').trim()
     this.apiBase = String(apiBase || TORBOX_API_BASE).replace(/\/+$/, '')
+    this._usesDefaultFetch = typeof fetchImpl !== 'function' || fetchImpl === globalThis.fetch
     const rawFetch = fetchImpl || globalThis.fetch
     this.fetchImpl = typeof rawFetch === 'function'
       ? (...args) => rawFetch(...args)
@@ -178,6 +194,62 @@ export class TorBoxClient {
 
   isConfigured () {
     return this.apiKey.length >= 8
+  }
+
+  /**
+   * Fetch a public HTTP(S) URL (CDN file, subtitle, or NZB) with SSRF/DNS-pinning protection:
+   * rejects private/loopback/link-local hosts, blocks redirects to private hosts, and blocks HTTPS->HTTP downgrades.
+   */
+  async fetchPublicUrl (url, init = {}) {
+    if (!isSafePublicHttpUrl(url)) {
+      throw new Error('Blocked request to private or invalid URL')
+    }
+    if (this._usesDefaultFetch) {
+      return nodeHttpFetch(url, { ...(init || {}), _requirePublic: true })
+    }
+    return this.fetchImpl(url, init)
+  }
+
+  /**
+   * Fetch bytes from a public HTTP(S) URL with a strict streaming byte cap to prevent worker OOM.
+   * @param {string} url
+   * @param {{ maxBytes: number, signal?: AbortSignal }} opts
+   * @returns {Promise<Uint8Array | null>}
+   */
+  async fetchPublicBytes (url, { maxBytes = TORBOX_MAX_NZB_BYTES, signal } = {}) {
+    const res = await this.fetchPublicUrl(url, { signal })
+    if (!res?.ok) return null
+    const declaredLen = Number(res.headers?.get?.('content-length') || 0)
+    if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+      try { await res.body?.cancel?.() } catch {}
+      throw new Error(`Response exceeded maximum allowed size (${maxBytes} bytes)`)
+    }
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader()
+      const chunks = []
+      let total = 0
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          if (!value?.byteLength) continue
+          total += value.byteLength
+          if (total > maxBytes) {
+            try { await reader.cancel() } catch {}
+            throw new Error(`Response exceeded maximum allowed size (${maxBytes} bytes)`)
+          }
+          chunks.push(Buffer.from(value))
+        }
+      } finally {
+        try { reader.releaseLock() } catch {}
+      }
+      return total ? new Uint8Array(Buffer.concat(chunks, total)) : null
+    }
+    const buf = new Uint8Array(await res.arrayBuffer())
+    if (buf.byteLength > maxBytes) {
+      throw new Error(`Response exceeded maximum allowed size (${maxBytes} bytes)`)
+    }
+    return buf.byteLength ? buf : null
   }
 
   async _apiJson (path, { method = 'GET', body, headers = {}, timeoutMs = TORBOX_DEFAULT_TIMEOUT_MS, signal } = {}) {
@@ -346,7 +418,7 @@ export class TorBoxClient {
       const res = await this.fetchImpl(`${ANIMETOSHO_JSON_BASE}?show=torrent&hash=${encodeURIComponent(hash)}`, { signal })
       if (!res.ok) return null
       const payload = await res.json()
-      const nzbUrl = typeof payload?.nzb_url === 'string' && /^https?:\/\//i.test(payload.nzb_url) ? payload.nzb_url : ''
+      const nzbUrl = isSafePublicHttpUrl(payload?.nzb_url) ? payload.nzb_url.trim() : ''
       if (!nzbUrl) return null
       return {
         nzbUrl,
@@ -376,10 +448,8 @@ export class TorBoxClient {
     const nzbFetch = withTimeoutSignal(15_000, signal)
     let nzbBytes = null
     try {
-      const res = await this.fetchImpl(nzbInfo.nzbUrl, { signal: nzbFetch.signal })
-      if (!res.ok) return null
-      nzbBytes = new Uint8Array(await res.arrayBuffer())
-      if (!nzbBytes.byteLength) return null
+      nzbBytes = await this.fetchPublicBytes(nzbInfo.nzbUrl, { maxBytes: TORBOX_MAX_NZB_BYTES, signal: nzbFetch.signal })
+      if (!nzbBytes?.byteLength) return null
     } catch {
       return null
     } finally {
@@ -429,12 +499,20 @@ export class TorBoxClient {
         })
       }
       await new Promise((resolve) => {
-        const t = setTimeout(resolve, 1_500)
-        t.unref?.()
-        if (signal) {
-          if (signal.aborted) { clearTimeout(t); resolve() }
-          else signal.addEventListener('abort', () => { clearTimeout(t); resolve() }, { once: true })
+        if (signal?.aborted) {
+          resolve()
+          return
         }
+        const onAbort = () => {
+          clearTimeout(t)
+          resolve()
+        }
+        const t = setTimeout(() => {
+          signal?.removeEventListener?.('abort', onAbort)
+          resolve()
+        }, 1_500)
+        t.unref?.()
+        signal?.addEventListener?.('abort', onAbort, { once: true })
       })
     }
     return null
@@ -471,7 +549,7 @@ export class TorBoxClient {
 
     const reqPromise = (async () => {
       const res = await this._apiJson(endpoint, { timeoutMs: 15_000 })
-      const url = res.ok && typeof res.data === 'string' && /^https?:\/\//i.test(res.data) ? res.data : null
+      const url = res.ok && isSafePublicHttpUrl(res.data) ? res.data.trim() : null
       if (url) {
         this._dlCache.set(cacheKey, { url, expiresAt: this.now() + this.dlUrlTtlMs })
       }
@@ -555,6 +633,13 @@ export class TorBoxClient {
    * was loaded, the first bytes of the parts are of the old one. A server that does not answer that says nothing against the file.
    * @param {string} path @param {string} url @param {AbortSignal} [signal]
    */
+  #downloadFetch (targetUrl, init = {}) {
+    if (this._usesDefaultFetch && isSafePublicHttpUrl(targetUrl)) {
+      return nodeHttpFetch(targetUrl, { ...(init || {}), _requirePublic: true })
+    }
+    return this.fetchImpl(targetUrl, init)
+  }
+
   async #isStillTheSame (path, url, signal) {
     const file = await open(path, 'r')
     try {
@@ -565,7 +650,7 @@ export class TorBoxClient {
       const answers = await Promise.all(places.map(async (from) => {
         const limit = withTimeoutSignal(this.patience.headMs ?? 10_000, signal)
         try {
-          const res = await this.fetchImpl(url, { headers: { Range: `bytes=${from}-${from + length - 1}` }, signal: limit.signal })
+          const res = await this.#downloadFetch(url, { headers: { Range: `bytes=${from}-${from + length - 1}` }, signal: limit.signal })
           if (res.status !== 206) { res.body?.cancel().catch(() => {}); return true }
           const now = Buffer.from(await res.arrayBuffer())
           const [, first] = /^bytes (\d+)-/.exec(res.headers.get('content-range') || '') || []
@@ -595,7 +680,7 @@ export class TorBoxClient {
     let supportsRange = false
     const ask = async () => {
       const limit = withTimeoutSignal(this.patience.headMs ?? 10_000, signal) // without an answer it is downloaded in one part
-      try { return await this.fetchImpl(url, { method: 'HEAD', signal: limit.signal }) } catch { return null } finally { limit.cleanup() }
+      try { return await this.#downloadFetch(url, { method: 'HEAD', signal: limit.signal }) } catch { return null } finally { limit.cleanup() }
     }
     if (streams > 1) {
       let probeRes = await ask()
@@ -639,7 +724,7 @@ export class TorBoxClient {
         try {
           await downloadRanges({
             fetchImpl: async (...asked) => {
-              const res = await this.fetchImpl(...asked)
+              const res = await this.#downloadFetch(...asked)
               if (res.status === 206) isInPieces = true
               return res
             },

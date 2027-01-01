@@ -1,6 +1,8 @@
 import { navigateDPad as moveFocus, setDpadRepeat } from './dpadNavigate.js'
-import { keepsArrowKey } from './dpadChoice.js'
+import { keepsArrowKey, keepsRemoteArrowKey } from './dpadChoice.js'
+import { innerControl } from './tipPress.js'
 import { raiseMenu, MENU_OWNER } from './heldMenu.js'
+import { isGamepadPress } from './gamepadNavigate.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { ANDROID, ELECTRON } from '@/modules/bridge.js'
 
@@ -97,6 +99,39 @@ if (SUPPORTS.isAndroid) {
     if (e.target.getAttribute('tabindex') === '-1' && !e.target.draggable && role !== 'tab' && role !== 'dialog') e.target.blur()
   }, true)
 }
+
+/** Enter (a remote's OK) on a control inside a clickable row is that control's: the row took it, and the control's own press was cancelled. */
+const pressedInside = (node, e) => innerControl(node, e.target)
+
+/** Tags the browser itself presses on Enter, and a button on Space. */
+const NATIVE_TAGS = ['BUTTON', 'A', 'INPUT', 'SELECT', 'TEXTAREA']
+
+/**
+ * A key held down repeats: one press is one click, or a question ("You're at Episode 3") was answered by the press that asked it. A
+ * control that goes on while it is held (the player's Rewind and Forward) says so with `data-repeat-held`.
+ * @param {HTMLElement} node @param {KeyboardEvent} e @returns {boolean} whether this was a repeat, now dropped
+ */
+function dropHeld (node, e) {
+  if (!e.repeat || node.hasAttribute('data-repeat-held')) return false
+  e.preventDefault()
+  e.stopPropagation()
+  return true
+}
+
+/**
+ * Space presses what only looks like a button (the browser does it for a real one). Not in the player, where Space is Play / Pause
+ * whatever was clicked last. The element's own Space handler, where it has one, does not run as well. Nor from a controller: its Play / Pause
+ * is Space while the player is open, and under a window it started the episode the focus was on.
+ * @param {HTMLElement} node @param {KeyboardEvent} e
+ */
+function spacePresses (node, e) {
+  if (e.key !== ' ' || e.ctrlKey || e.altKey || e.metaKey || isGamepadPress(e) || pressedInside(node, e)) return false
+  if (NATIVE_TAGS.includes(String(node.tagName || '').toUpperCase()) || node.closest?.('.player')) return false
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  return !e.repeat
+}
+
 /** @typedef {{element: Element, x: number, y: number, inViewport: boolean}} ElementPosition  */
 
 /**
@@ -121,13 +156,14 @@ export function click(node, cb = noop) {
   if (!SUPPORTS.isAndroid || SUPPORTS.isTV) {
     node.addEventListener('keydown', e => {
       if (e.key === 'Enter') {
-        const tag = String(node.tagName || '').toUpperCase()
+        if (pressedInside(node, e)) return
+        if (dropHeld(node, e)) return
         // Native interactive tags already synthesize click on Enter; avoid double-firing on TV remotes.
-        if (SUPPORTS.isTV && (tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA')) return
+        if (SUPPORTS.isTV && NATIVE_TAGS.includes(String(node.tagName || '').toUpperCase())) return
         e.preventDefault()
         e.stopPropagation()
         cb(e)
-      }
+      } else if (spacePresses(node, e)) cb(e)
     })
   }
 }
@@ -232,7 +268,7 @@ export function hover(node, hoverUpdate = noop) {
     }
   })
   node.addEventListener('keydown', e => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && !pressedInside(node, e) && !dropHeld(node, e)) {
       e.preventDefault()
       e.stopPropagation()
       lastTapElement?.(false)
@@ -321,7 +357,7 @@ export function hoverClick(node, [cb = noop, hoverUpdate = noop, rcb = noop]) {
     rcb(e)
   })
   node.addEventListener('keydown', e => {
-    if (e.key === 'Enter') {
+    if ((e.key === 'Enter' && !pressedInside(node, e) && !dropHeld(node, e)) || spacePresses(node, e)) {
       e.preventDefault()
       e.stopPropagation()
       lastTapElement?.(false)
@@ -482,6 +518,20 @@ export function dragScroll(node) {
   return { destroy: () => { cleanupDrag(); controller.abort() } }
 }
 
+/**
+ * A text of several lines being edited on a TV: an arrow that moved nothing in it (the caret was at the end that way) goes on to
+ * the next control, or the remote could not leave the field.
+ * @param {HTMLTextAreaElement} field @param {string} key
+ */
+function leaveWhenStill (field, key) {
+  const { selectionStart, selectionEnd } = field
+  setTimeout(() => {
+    if (document.activeElement !== field || field.selectionStart !== selectionStart || field.selectionEnd !== selectionEnd) return
+    lastInteractionMethod = 'dpad'
+    moveFocus(DirectionKeyMap[key])
+  })
+}
+
 const DirectionKeyMap = { ArrowDown: 'down', ArrowUp: 'up', ArrowLeft: 'left', ArrowRight: 'right' }
 
 /**
@@ -528,16 +578,24 @@ queueMicrotask(() => {
     const activeEl = document.activeElement
     // With a keyboard, arrow keys move the caret inside text or change a chosen option, while single-line text and
     // number inputs release Up/Down and boundary Left/Right (11.40). A TV remote has only its arrows, so on Android
-    // they always move focus: otherwise it could never leave a field. A slider (Settings' Scale) keeps Left and Right there too, so
+    // they always move focus: otherwise it could never leave a field. On webOS a field being edited keeps them while they move the
+    // caret (Android's keyboard on the screen takes them itself there). A slider (Settings' Scale) keeps Left and Right there too, so
     // the remote changes it; Up and Down still leave it (review of 3 Dec).
     const isRangeArrows = activeEl?.tagName === 'INPUT' && activeEl.type === 'range' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
-    if ((isRangeArrows || !SUPPORTS.isAndroid) && keepsArrowKey(activeEl, e.key)) {
+    const keeps = SUPPORTS.isTV && !isRangeArrows ? keepsRemoteArrowKey(activeEl, e.key) : keepsArrowKey(activeEl, e.key)
+    if ((isRangeArrows || !SUPPORTS.isAndroid) && keeps) {
       lastInteractionMethod = 'keyboard'
+      if (SUPPORTS.isTV && activeEl.tagName === 'TEXTAREA') leaveWhenStill(activeEl, e.key)
       return
     }
-    e.preventDefault()
-    setDpadRepeat(e.repeat)
-    lastInteractionMethod = 'dpad'
-    moveFocus(DirectionKeyMap[e.key])
+    const move = () => {
+      e.preventDefault()
+      setDpadRepeat(e.repeat)
+      lastInteractionMethod = 'dpad'
+      moveFocus(DirectionKeyMap[e.key])
+    }
+    // The player's shortcuts answer a made key press only after it has gone round: a controller's arrow that seeks must not move the focus too.
+    if (isGamepadPress(e)) setTimeout(() => { if (!e.defaultPrevented) move() })
+    else move()
   })
 })

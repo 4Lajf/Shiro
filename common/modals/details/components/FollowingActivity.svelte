@@ -43,6 +43,7 @@
   let all = false
   let page = 0
   let loading = false
+  let failed = false
   let loadedFor = null
   let lastExpanded = false
   $: load(media?.id)
@@ -57,6 +58,7 @@
     loadedFor = id
     people = []
     activity = []
+    failed = false
     all = false
     page = 0
     const viewer = anilistClient.userID?.viewer?.data?.Viewer
@@ -72,9 +74,15 @@
     })
     Promise.resolve(anilistClient.followingActivity({ id })).catch(() => null).then((done) => {
       if (loadedFor !== id) return
+      failed = !done?.data?.Page?.activities
       activity = (done?.data?.Page?.activities || []).filter((item) => item?.id && item.user && item.user.id !== viewer.id)
       loading = false
     })
+  }
+
+  function retry () {
+    loadedFor = null
+    load(media?.id)
   }
 
   let remPx = 10
@@ -279,7 +287,8 @@
     {#if !loading && !shown.length}
       <SectionEmpty
         icon={Users}
-        title='No following activity yet'
+        title={failed ? 'Following activity could not be loaded' : 'No following activity yet'}
+        onRetry={failed ? retry : null}
         compact={paired}
       />
     {:else}

@@ -3,6 +3,7 @@
  * progress-state, and Home parity invariants (`filterSort.js`, `sortCatchUp.js`, `LibraryPage.svelte`).
  * Run: node --experimental-default-type=module common/modules/library/filterSort.selftest.mjs
  */
+import { noteEpisodeZero } from '../anime/nextEpisode.js'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
@@ -14,7 +15,9 @@ import {
   isMediaCurrentlyAiring,
   resolveNextPlayEpisode,
   resolveCardProgressState,
+  steppedEntry,
   rebalanceLibraryListsByStatus,
+  withHeldEntries,
   collectLibraryFilterOptions,
   filterByLibraryFacets,
   applyLibraryRequest,
@@ -27,6 +30,22 @@ import {
 } from './filterSort.js'
 import { createProgressSaveQueue } from './progressQueue.js'
 import { sortCatchUpCards } from '../seasonal/grab/sortCatchUp.js'
+
+// + and -: the last episode completes a show and counts a rewatch, and the - right after takes both back.
+{
+  const rewatch = { status: 'REPEATING', progress: 11, repeat: 1, completedAt: { year: 2025, month: 1, day: 2 } }
+  const done = steppedEntry(rewatch, 12, 12)
+  assert.deepEqual([done.status, done.repeat], ['COMPLETED', 2], 'a rewatch that ends counts, as when its last episode is played')
+  const back = steppedEntry({ ...rewatch, status: done.status, repeat: done.repeat, progress: 12 }, 11, 12, done.before)
+  assert.deepEqual([back.status, back.repeat, back.undoes], ['REPEATING', 1, rewatch], 'taken back with the count')
+  assert.deepEqual(steppedEntry({ status: 'REPEATING' }, 5, 5).repeat, 1, 'a first rewatch')
+  assert.deepEqual(steppedEntry(rewatch, 10, 12), { status: 'REPEATING' }, 'the count is left out while the rewatch goes on')
+  assert.deepEqual(steppedEntry(rewatch, 12, 0), { status: 'REPEATING' }, 'no end is known')
+  const watching = { status: 'CURRENT', progress: 11, repeat: 0 }
+  assert.deepEqual(steppedEntry(watching, 12, 12), { status: 'COMPLETED', before: watching }, 'a first watch counts no rewatch')
+  assert.deepEqual(steppedEntry({ ...watching, status: 'COMPLETED' }, 11, 12, watching), { status: 'CURRENT', undoes: watching })
+  assert.deepEqual(steppedEntry({ status: 'COMPLETED', repeat: 3 }, 11, 12), { status: 'COMPLETED' }, 'nothing to take back')
+}
 
 // Local progress timestamps merge numeric and string IDs to the newest timestamp and beat older AniList seconds
 const localMap = indexLocalProgressMs([
@@ -318,6 +337,15 @@ assert.equal(completed.isCompleted, true)
 assert.equal(completed.canPlayNext, false)
 assert.equal(completed.playLabel, 'Episodes')
 assert.equal(completed.canInc, false)
+// A show with an episode 0: after 5 counted comes episode 5, and its last is one below its count.
+noteEpisodeZero(146065, true)
+const zeroCard = { media: { id: 146065, status: 'FINISHED' }, watched: 5, aired: 13, total: 13 }
+assert.equal(resolveNextPlayEpisode(zeroCard).nextEp, 5)
+assert.equal(resolveNextPlayEpisode(zeroCard, { available: new Set([5]) }).hasLocalNext, true)
+assert.equal(resolveNextPlayEpisode(zeroCard, { available: new Set([4, 7]), offline: true }).nextEp, 7)
+assert.equal(resolveNextPlayEpisode({ ...zeroCard, watched: 0 }).nextEp, 0)
+assert.equal(resolveNextPlayEpisode({ ...zeroCard, watched: 13 }).nextEp, 12)
+
 const completedNext = resolveNextPlayEpisode({ media: { id: 12, status: 'FINISHED' }, watched: 12, aired: 12, total: 12 })
 assert.equal(completedNext.playable, false)
 assert.equal(completedNext.nextEp, 12)
@@ -347,6 +375,26 @@ const rebalanced = rebalanceLibraryListsByStatus({
 })
 assert.deepEqual(rebalanced.CURRENT.map((m) => m.id), [2])
 assert.deepEqual(rebalanced.COMPLETED.map((m) => m.id), [1, 3])
+
+// An entry edited on the show's own page reaches the row, so + and - count from it; the row's own save and an unknown show do not
+{
+  const row = (id, entry) => ({ id, episodes: 12, mediaListEntry: entry })
+  const seen = new Map()
+  const medias = { 1: row(1, { status: 'CURRENT', progress: 5, score: 7, scoreRaw: 70 }), 2: row(2, { status: 'CURRENT', progress: 2 }), 3: row(3, null) }
+  const loaded = { CURRENT: [row(1, { ...medias[1].mediaListEntry }), row(2, { ...medias[2].mediaListEntry }), row(3, { status: 'CURRENT', progress: 1 }), row('mal-9', { status: 'CURRENT', progress: 1 })], COMPLETED: [] }
+  assert.equal(withHeldEntries(loaded, medias, seen), loaded, 'the same entries in new objects change nothing')
+  const edited = { ...medias, 1: row(1, { status: 'COMPLETED', progress: 12, score: 9, scoreRaw: 90 }) }
+  assert.equal(withHeldEntries(loaded, edited, seen, (id) => id === 1), loaded, 'a show being saved here is left alone')
+  const after = withHeldEntries(loaded, edited, seen)
+  assert.deepEqual([after.CURRENT[0].mediaListEntry.progress, after.CURRENT[0].mediaListEntry.scoreRaw, after.CURRENT.length], [12, 90, 4])
+  assert.deepEqual(rebalanceLibraryListsByStatus(after).COMPLETED.map((m) => m.id), [1])
+  // A list read before the edit and arriving after it does not bring the old entry back.
+  assert.equal(withHeldEntries(loaded, edited, seen).CURRENT[0].mediaListEntry.progress, 12)
+  // Taken off on its page: gone here, also from a list read before that. A show never held with an entry stays.
+  const removed = { ...edited, 2: row(2, undefined) }
+  assert.deepEqual(withHeldEntries(after, removed, seen).CURRENT.map((m) => m.id), [1, 3, 'mal-9'])
+  assert.deepEqual(withHeldEntries(loaded, removed, seen).CURRENT.map((m) => m.id), [1, 3, 'mal-9'])
+}
 
 const unreleased = resolveCardProgressState(
   { media: { id: 14, status: 'NOT_YET_RELEASED' }, watched: 0, aired: 0, total: 12 }
@@ -559,5 +607,11 @@ assert.doesNotMatch(libraryPageSrc, /ContinueWatchingPage/, 'LibraryPage does no
 assert.match(libraryPageSrc, /applyLibraryRequest\(/, 'LibraryPage delegates request handoff to applyLibraryRequest')
 assert.match(libraryPageSrc, /applyFrozenOrder\(/, 'LibraryPage delegates frozen order to applyFrozenOrder')
 assert.match(libraryPageSrc, /function handlePlay \(card, explicitEpisode = null\)/, 'LibraryPage handlePlay honors explicit episode')
+
+// By progress: a show without a known length is a share too, not its plain episode count.
+{
+  const shows = [{ media: { id: 1 }, watched: 12, total: 12 }, { media: { id: 2 }, watched: 2, total: 0, aired: 24 }, { media: { id: 3 }, watched: 6, total: 12 }]
+  assert.deepEqual(shows.sort((a, b) => compareLibraryCards(a, b, { key: 'progress', asc: false, metaMap: new Map(), pinDownloaded: false })).map((c) => c.media.id), [1, 3, 2])
+}
 
 console.log('library filterSort selftest: ok')

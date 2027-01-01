@@ -4,7 +4,7 @@
 // over only events newer than the last one seen, and closing removes the leads' source.
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { eventLead, createLeadStore, connectReleaseIndexEvents, answerChanged } from '../common/modules/seasonal/grab/releaseIndexEvents.js'
+import { eventLead, createLeadStore, connectReleaseIndexEvents, answerChanged, feedEpisodes } from '../common/modules/seasonal/grab/releaseIndexEvents.js'
 import { releaseIndexSearchRows, setReleaseIndexCandidateSource } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
 
 const hex = (c) => c.repeat(40)
@@ -83,6 +83,21 @@ assert.deepEqual(releaseIndexSearchRows({ anilistId: 303, nextEpisode: 2 }).map(
 // Two leads of (101, 5) wake once; (202, 1) once.
 assert.deepEqual(woken, [{ anilistId: 101, episode: 5 }, { anilistId: 202, episode: 1 }])
 
+// 4b. A read that never ends (the connection is accepted, or the content stops half-way) is given up, and the next one is made.
+for (const begin of [false, true]) {
+  let asks = 0
+  const stalling = http.createServer((req, res) => {
+    if (++asks > 1) return res.end(JSON.stringify({ lastId: 1, events: [ev(1, 404, 2, hex('f'))] }))
+    if (begin) { res.writeHead(200, { 'content-type': 'application/json' }); res.write('{"lastId":') }
+  })
+  await new Promise((resolve) => stalling.listen(0, '127.0.0.1', resolve))
+  const held = connectReleaseIndexEvents({ url: `http://127.0.0.1:${stalling.address().port}/latest.json`, intervalMs: 20, readLimitMs: 300 })
+  await until(() => held.store.size() === 1, 20_000)
+  held.close()
+  stalling.closeAllConnections()
+  stalling.close()
+}
+
 // 5. Closing removes the events' rows; the main source stays.
 conn.close()
 assert.deepEqual(releaseIndexSearchRows({ anilistId: 101, nextEpisode: 5 }), [])
@@ -128,5 +143,15 @@ assert.equal(eventLead({ id: 1, kind: 'answer-changed', anilistId: 7, episode: 3
   c.close()
   assert.deepEqual(changedWoken, [{ anilistId: 7, episode: 3, kind: 'answer-changed' }, { anilistId: 8, episode: 1, kind: 'answer-changed' }])
   assert.equal(c.store.size(), 0, 'no lead kept')
+}
+// The home feed's cards of a show with an episode 0: the show's own number, and the index's, for a show whose numbers are found out later.
+{
+  const { noteEpisodeZero } = await import('../common/modules/anime/nextEpisode.js')
+  const store = createLeadStore()
+  store.add(eventLead(ev(1, 146065, 6, hex('a'))))
+  const shown = () => feedEpisodes(store.recent()).map(({ episode, served }) => [episode, served])
+  assert.deepEqual(shown(), [[6, 6]])
+  noteEpisodeZero(146065, true)
+  assert.deepEqual(shown(), [[5, 6]])
 }
 console.log('release-index-events selftest: ok')

@@ -15,16 +15,68 @@ import {
   normalizeSubtitleLang,
   SUBTITLE_SEARCH_LANGUAGES
 } from './subtitleSearch.js'
+import { friendlySearchError, friendlyDownloadError } from './subtitleErrors.js'
 
-export { SUBTITLE_SEARCH_LANGUAGES, normalizeSubtitleLang }
+export { SUBTITLE_SEARCH_LANGUAGES, normalizeSubtitleLang, friendlySearchError, friendlyDownloadError }
+
+function isBlockedSubtitleUrl (rawUrl) {
+  let parsed
+  try {
+    parsed = new URL(String(rawUrl || '').trim())
+  } catch {
+    return true
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return true
+  const rawHost = parsed.hostname.toLowerCase().replace(/\.+$/, '')
+  const host = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return true
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])]
+    if (a === 0 || a === 10 || a === 127) return true
+    if (a === 169 && b === 254) return true
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 192 && b === 168) return true
+    if (a === 100 && b >= 64 && b <= 127) return true
+    return false
+  }
+  if (host.includes(':')) {
+    if (host === '::' || host === '::1' || /^(?:fc|fd)[0-9a-f]{2}:/i.test(host) || /^fe[89ab][0-9a-f]:/i.test(host)) return true
+    if (/^::ffff:/i.test(host) || /^64:ff9b:/i.test(host)) return true
+  }
+  return false
+}
 
 /**
- * Fetch implementation for online subtitle providers with automatic CORS fallbacks:
- * 1. Direct browser `fetch()`
- * 2. Native Electron / Android `window.common.extensionFetch`
+ * Fetch implementation for online subtitle providers with SSRF protection and CORS fallbacks:
+ * 1. Native Electron / Android `window.common.extensionFetch` (DNS-pinned, public-only, blocks https->http downgrade)
+ * 2. Direct browser `fetch()` (only when `extensionFetch` is unavailable, e.g. webOS / plain browser, after literal private/loopback host validation)
  * 3. Paired PC Remote Host allowlisted subtitle proxy (`POST /remote/v1/subtitles/fetch`)
  */
 export async function onlineSubtitleFetch (url, init = {}) {
+  if (isBlockedSubtitleUrl(url)) {
+    throw new Error('Subtitle URL host is not allowed')
+  }
+  if (typeof window !== 'undefined' && typeof window.common?.extensionFetch === 'function') {
+    const proxied = await window.common.extensionFetch(url, {
+      method: init?.method || 'GET',
+      headers: init?.headers || {},
+      timeoutMs: 15_000,
+      maxBodyBytes: 15 * 1024 * 1024
+    })
+    if (proxied && !proxied.error) {
+      const headers = new Headers(Array.isArray(proxied.headers) ? proxied.headers : undefined)
+      const rawStatus = Number(proxied.status)
+      const status = rawStatus >= 200 && rawStatus <= 599 ? rawStatus : 200
+      const nullBody = status === 204 || status === 205 || status === 304
+      return new Response(nullBody ? null : (proxied.body || new Uint8Array(0)), {
+        status,
+        statusText: proxied.statusText || '',
+        headers
+      })
+    }
+    throw new Error(proxied?.error || 'Subtitle request failed')
+  }
   try {
     const res = await fetch(url, init)
     if (res && res.ok) return res
@@ -33,22 +85,6 @@ export async function onlineSubtitleFetch (url, init = {}) {
     }
     return res
   } catch (err) {
-    if (typeof window !== 'undefined' && typeof window.common?.extensionFetch === 'function') {
-      const proxied = await window.common.extensionFetch(url, {
-        method: init?.method || 'GET',
-        headers: init?.headers || {},
-        timeoutMs: 15_000,
-        maxBodyBytes: 15 * 1024 * 1024
-      })
-      if (proxied && !proxied.error && proxied.body) {
-        const headers = new Headers(Array.isArray(proxied.headers) ? proxied.headers : undefined)
-        return new Response(proxied.body, {
-          status: Number(proxied.status) || 200,
-          statusText: proxied.statusText || '',
-          headers
-        })
-      }
-    }
     if (remoteServerEnabled.value) {
       return await proxyRemoteSubtitleFetch(url, init)
     }
@@ -80,7 +116,7 @@ export async function searchOnlineSubtitlesWithMetadata ({
   fetchImpl = onlineSubtitleFetch
 } = {}) {
   const cleanTitle = String(title || '').trim()
-  const parsedEp = episode != null && String(episode).trim() !== '' && Number.isFinite(Number(episode)) && Number(episode) > 0
+  const parsedEp = episode != null && String(episode).trim() !== '' && Number.isFinite(Number(episode)) && Number(episode) >= 0
     ? Math.trunc(Number(episode))
     : null
   let resolvedMedia = mediaObj && mediaObj.id ? mediaObj : null
@@ -125,8 +161,10 @@ export async function searchOnlineSubtitlesWithMetadata ({
     fetchImpl
   })
 
+  const isFilm = mapped.isMovie || resolvedFormat.toUpperCase() === 'MOVIE'
   return {
     ...res,
+    ...(isFilm && Array.isArray(res?.results) ? { results: res.results.map((item) => ({ ...item, isFilm })) } : {}),
     resolvedAnilistId: resolvedId,
     resolvedTitle: resolvedMedia?.title?.userPreferred || resolvedMedia?.title?.romaji || cleanTitle,
     imdbId: mapped.imdbId
@@ -140,7 +178,8 @@ export async function searchOnlineSubtitlesWithMetadata ({
  */
 export async function downloadOnlineSubtitleResult (item, { episode = null, fetchImpl = onlineSubtitleFetch } = {}) {
   if (!item?.url) return { ok: false, error: 'Invalid subtitle result' }
-  const dl = await downloadOnlineSubtitle(item.url, { episode, fetchImpl })
+  // A pack is numbered as the site it was found on counts, which for a later season may not be how AniList does.
+  const dl = await downloadOnlineSubtitle(item.url, { episode: item.episode ?? episode, otherEpisode: episode, season: item.season ?? null, isFilm: item.isFilm === true, fetchImpl })
   if (!dl.ok || !dl.content) return dl
   return {
     ok: true,

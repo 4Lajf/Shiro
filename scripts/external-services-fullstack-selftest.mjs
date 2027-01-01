@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { register } from 'node:module'
 import { EventEmitter } from 'node:events'
 
-const watchdog = setTimeout(() => { console.error('external-services-fullstack-selftest: hung'); process.exit(3) }, 120_000)
+const watchdog = setTimeout(() => { console.error('external-services-fullstack-selftest: hung'); process.exit(3) }, 240_000)
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const commonRoot = pathToFileURL(join(ROOT, 'common') + '/').href
 
@@ -26,11 +26,20 @@ const reqLog = []
 let failNextAniEntry = false
 let failNextAniDelete = false
 let forceMal401Once = false
+let failMalEntryRead = false
+let failAniEntryRead = false
 let malRefreshCount = 0
 let anilistToggleFavCalls = 0
-const anilistDb = new Map([
+const aniFavourites = new Set()
+let failNextToggle = false
+/** Set: a list is read at once and its answer kept back until this settles. @type {Promise<void> | null} */
+let holdLists = null
+const mainAniDb = new Map([
   [154587, { id: 9001, mediaId: 154587, status: 'PLANNING', progress: 0, score: 0, repeat: 0, notes: '', private: false, customLists: [], updatedAt: 1700000000, startedAt: { year: null, month: null, day: null }, completedAt: { year: null, month: null, day: null } }]
 ])
+/** The list of a linked AniList profile (viewer 202), asked for with its own sign-in. */
+const LINKED_ANI_TOKEN = 'secret-al-linked-token-67890'
+const linkedAniDb = new Map()
 const malDb = new Map([
   [52991, { status: 'plan_to_watch', score: 0, num_episodes_watched: 0, is_rewatching: false, num_times_rewatched: 0, comments: '', updated_at: '2026-12-01T00:00:00+00:00' }]
 ])
@@ -56,6 +65,7 @@ const srv = http.createServer(async (req, res) => {
     const payload = JSON.parse(bodyStr || '{}')
     const q = String(payload.query || '')
     const v = payload.variables || {}
+    const anilistDb = req.headers.authorization === LINKED_ANI_TOKEN ? linkedAniDb : mainAniDb
     if (q.includes('Viewer{')) {
       return sendJson(200, { data: { Viewer: { id: 101, name: 'AniTest', avatar: { medium: 'a.png', large: 'a.png' }, mediaListOptions: { scoreFormat: 'POINT_10', animeList: { customLists: ['Favs'] } } } } })
     }
@@ -70,7 +80,9 @@ const srv = http.createServer(async (req, res) => {
         byStatus.get(st).push(item)
       }
       const lists = [...byStatus.entries()].map(([status, listEntries]) => ({ status, entries: listEntries }))
-      return sendJson(200, { data: { MediaListCollection: { lists } } })
+      const answer = structuredClone({ data: { MediaListCollection: { lists } } })
+      await holdLists
+      return sendJson(200, answer)
     }
     if (q.includes('SaveMediaListEntry(')) {
       if (failNextAniEntry) {
@@ -108,6 +120,11 @@ const srv = http.createServer(async (req, res) => {
     }
     if (q.includes('ToggleFavourite(')) {
       anilistToggleFavCalls++
+      if (failNextToggle) {
+        failNextToggle = false
+        return sendJson(403, { data: null, errors: [{ message: 'Simulated AniList toggle denied', status: 403 }] })
+      }
+      if (!aniFavourites.delete(v.id)) aniFavourites.add(v.id)
       return sendJson(200, { data: { ToggleFavourite: { anime: { nodes: [{ id: v.id }] } } } })
     }
     if (/activities\s*\(/.test(q) && /isFollowing:\s*true/.test(q)) {
@@ -117,9 +134,11 @@ const srv = http.createServer(async (req, res) => {
       return sendJson(200, { data: { Page: { mediaList: [{ id: 1, status: 'CURRENT', progress: 12, updatedAt: 1700000100, user: { id: 77, name: 'FriendA', avatar: { medium: 'f.png' } } }] } } })
     }
     if (/mediaList\s*\(\s*mediaId:/.test(q)) {
+      if (failAniEntryRead) return sendJson(403, { data: null, errors: [{ message: 'Simulated AniList read denied', status: 403 }] })
       const e = anilistDb.get(v.id) || null
       return sendJson(200, { data: { Page: { mediaList: e ? [e] : [] } } })
     }
+    if (q.includes('{id,isFavourite}')) return sendJson(200, { data: { Media: { id: v.id, isFavourite: aniFavourites.has(v.id) } } })
     if (/extra:\s*Media\s*\(/.test(q)) {
       return sendJson(200, { data: { extra: { id: v.id, meanScore: 91, favourites: 50000, hashtag: '#frieren', rankings: [], externalLinks: [], studios: { edges: [] }, characters: { edges: [] }, staff: { edges: [] } } } })
     }
@@ -148,7 +167,15 @@ const srv = http.createServer(async (req, res) => {
       const data = [...malDb.entries()].map(([id, st]) => ({
         node: { id, title: 'Sousou no Frieren', num_episodes: 28, status: 'finished_airing', media_type: 'tv', my_list_status: st }
       }))
-      return sendJson(200, { data, paging: {} })
+      const answer = structuredClone({ data, paging: {} })
+      await holdLists
+      return sendJson(200, answer)
+    }
+    const one = req.method === 'GET' && sub.match(/^anime\/(\d+)$/)
+    if (one) {
+      if (failMalEntryRead) return sendJson(403, { error: 'forbidden' })
+      const id = Number(one[1])
+      return sendJson(200, { id, title: 'Sousou no Frieren', ...(malDb.has(id) ? { my_list_status: malDb.get(id) } : {}) })
     }
     const m = sub.match(/^anime\/(\d+)\/my_list_status$/)
     if (m) {
@@ -174,7 +201,7 @@ const srv = http.createServer(async (req, res) => {
         return sendJson(200, next)
       }
       if (req.method === 'DELETE') {
-        malDb.delete(idMal)
+        if (!malDb.delete(idMal)) return sendJson(404, { error: 'not_found' })
         // Real MyAnimeList API v2 returns HTTP 200 with an EMPTY body on DELETE!
         res.writeHead(200, { 'content-length': '0' })
         res.end('')
@@ -240,6 +267,8 @@ await new Promise((r) => srv.listen(0, '127.0.0.1', r))
 const srvPort = srv.address().port
 const base = `http://127.0.0.1:${srvPort}`
 
+const anilistDb = mainAniDb
+
 // ---- 2. Wire Browser Environment + Redirect External Hosts to Local Loopback ----
 const memStorage = () => {
   const m = new Map()
@@ -259,8 +288,21 @@ globalThis.location = { reload () {} }
 
 const realFetch = globalThis.fetch
 const printErrors = []
-globalThis.fetch = (input, init) => {
+/** What becomes of the next saves of a list entry (on MyAnimeList removals too), one each: 'lost' never arrives, 'taken' arrives and its answer does not, 503; null is fine. */
+const faults = []
+globalThis.fetch = async (input, init) => {
+  const isSave = ['PUT', 'DELETE'].includes(init?.method) || String(init?.body || '').includes('SaveMediaListEntry')
+  const fault = isSave ? faults.shift() : null
+  if (fault === 503) return new Response('', { status: 503 })
+  if (fault !== 'lost') {
+    const res = await siteFetch(input, init)
+    if (fault !== 'taken') return res
+  }
+  throw new DOMException('The site took too long to answer', 'TimeoutError')
+}
+const siteFetch = (input, init) => {
   let u = String(input)
+  if (globalThis.__isOffline?.()) return Promise.reject(new TypeError('Failed to fetch'))
   if (u === 'https://graphql.anilist.co') u = `${base}/anilist`
   else if (u === 'https://myanimelist.net/v1/oauth2/token') u = `${base}/mal-oauth/token`
   else if (u.startsWith('https://api.myanimelist.net/v2/')) u = `${base}/mal-api/${u.slice('https://api.myanimelist.net/v2/'.length)}`
@@ -291,6 +333,9 @@ const cacheKeysSeen = []
 globalThis.__cacheKeysSeen = cacheKeysSeen
 globalThis.__printErrors = printErrors
 globalThis.__toasts = []
+globalThis.__cacheExpiry = {}
+// Left waiting by an earlier session: episode 3 of a show on the linked MyAnimeList profile.
+globalThis.__keptQueues = { syncQueueMal: [{ type: 'entry', mediaId: 777, variables: { id: 7770, idMal: 777, status: 'CURRENT', episode: 3, tokenUserId: 6279862 }, result: null, progressBefore: null, executed: false, queuedAt: 1 }] }
 
 const wStub = `const writable = (v) => { const subs = new Set(); return { get value () { return v }, set value (x) { v = x; for (const f of subs) f(v) }, set (x) { v = x; for (const f of subs) f(v) }, update (fn) { v = fn(v); for (const f of subs) f(v) }, subscribe (fn) { subs.add(fn); fn(v); return () => subs.delete(fn) } } };`
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
@@ -300,21 +345,26 @@ const stubs = {
     export const caches = { GENERAL: 'general', USER_LISTS: 'user_lists', QUERY_FOLLOWING: 'following', QUERY_NOTIFICATIONS: 'notif', QUERY_RECOMMENDATIONS: 'recs', QUERY_SEARCH: 'search', QUERY_COMPOUND: 'compound', NOTIFICATIONS: 'notifs' }
     const frieren = { id: 154587, idMal: 52991, episodes: 28, status: 'FINISHED', format: 'TV', isFavourite: false, title: { userPreferred: 'Sousou no Frieren' }, mediaListEntry: { id: 9001, status: 'PLANNING', progress: 0, score: 0, repeat: 0, notes: '' } }
     export const mediaCache = writable({ 154587: frieren })
-    export const mapStatus = (s) => ({ CURRENT: 'watching', PLANNING: 'plan_to_watch', COMPLETED: 'completed', PAUSED: 'on_hold', DROPPED: 'dropped', REPEATING: 'watching' }[s] || '')
+    export const mapStatus = (s) => ({ CURRENT: 'watching', PLANNING: 'plan_to_watch', COMPLETED: 'completed', PAUSED: 'on_hold', DROPPED: 'dropped', REPEATING: 'watching', watching: 'CURRENT', rewatching: 'REPEATING', plan_to_watch: 'PLANNING', completed: 'COMPLETED', on_hold: 'PAUSED', dropped: 'DROPPED' }[s] || '')
     export const cache = {
-      getEntry: (s, k) => (k === 'settings' ? { offlineSync: true, toasts: ['All'], adult: 'none', aniNotify: 'none' } : (k === 'sync' ? ['myanimelist:6279862'] : [])),
+      getEntry: (s, k) => (k === 'settings' ? { offlineSync: true, toasts: ['All'], adult: 'none', aniNotify: 'none' } : (k === 'sync' ? ['myanimelist:6279862'] : (globalThis.__keptQueues[k] || []))),
       setEntry () {},
       getMedia: (id) => mediaCache.value[id],
       requestMedia: async (id) => mediaCache.value[id] || frieren,
       updateMedia: (arr) => { for (const m of arr || []) if (m?.id) mediaCache.update((c) => ({ ...c, [m.id]: { ...(c[m.id] || {}), ...m } })) },
       cachedEntry: (s, k) => storeMap.get(s + ':' + k) || null,
       peekEntry: (s, k) => storeMap.get(s + ':' + k) || null,
-      cacheEntry: async (s, k, vars, val) => {
+      entryExpiry: (s, k) => globalThis.__cacheExpiry[s + ':' + k] ?? null,
+      cacheEntry: async (s, k, vars, val, expiry) => {
         globalThis.__cacheKeysSeen.push(String(k))
         const resolved = await val
         storeMap.set(s + ':' + k, resolved)
+        globalThis.__cacheExpiry[s + ':' + k] = expiry
+        // As cache.js: a list read puts its entries on the shows held.
+        if (s === caches.USER_LISTS && resolved?.data?.MediaListCollection) cache.updateMedia(resolved.data.MediaListCollection.lists.flatMap((l) => l.entries.map((e) => e.media)))
         return resolved
       },
+      fillListEntries: (res) => { for (const { node } of res.data.MediaList) for (const m of Object.values(mediaCache.value)) if (m.idMal === node.id) mediaCache.update((c) => ({ ...c, [m.id]: { ...c[m.id], mediaListEntry: { status: 'CURRENT', progress: node.my_list_status.num_episodes_watched, score: node.my_list_status.score, repeat: node.my_list_status.num_times_rewatched } } })) },
       abandon: async () => {}
     }
   `),
@@ -327,29 +377,13 @@ const stubs = {
   '/common/modules/anime/animedubs.js': stub(`export const malDubs = { dubLists: { value: Promise.resolve({ dubbed: [] }) }, isDubMedia: async () => false }`),
   '/common/modules/anime/animeprogress.js': stub(`export const resetAnimeProgress = () => {}`),
   '/common/modules/notification/manager.js': stub(`export const readNotification = () => {}; export const queueNotification = () => {}`),
-  '/common/modules/localList/index.js': stub(`export const localClient = { entry: async () => ({}), delete: async () => ({}) }; export const localList = {}; export const hasList = () => true; export const keepsList = () => true`),
-  '/common/modules/providers/anilist/latestAirTimes.js': stub(`export const withLatestAirTimes = async (_c, r) => r`),
+  '/common/modules/localList/index.js': stub(`export const localClient = { entry: async () => ({}), delete: async () => ({}) }; export const localList = {}; export const localMediaListEntry = () => null; export const hasList = () => true; export const keepsList = () => true`),
+  '/common/modules/providers/anilist/latestAirTimes.js': stub(`export const withLatestAirTimes = async (_c, r) => r; export const mediasOf = () => []`),
   '/common/modules/providers/lib/refusedUpdateNotice.js': stub(`export const tellDroppedUpdate = () => {}`),
-  '/common/modules/providers/lib/mutationqueue.js': stub(`
-    export class MutationQueue {
-      isFetchingList = false
-      items = []
-      get hasPending () { return this.items.length > 0 }
-      getProgressBefore () { return null }
-      enqueue (type, mediaId, variables, result, _pb, executed = true) { this.items.push({ type, mediaId, variables, result, executed }) }
-      async flush (_lists, onExecuted, onPending) {
-        const snap = this.items.splice(0)
-        for (const m of snap) {
-          if (m.executed) await onExecuted(m)
-          else await onPending(m)
-        }
-      }
-    }
-  `),
   '/common/modules/util.js': stub(`
     export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
     export const debounce = (fn) => fn
-    export const uniqueStore = (s) => s
+    export const uniqueStore = (store) => { let last = store.value; return { subscribe: (fn) => store.subscribe((v) => { if (v !== last) { last = v; fn(v) } }) } }
     export const getRandomInt = () => 10
     export const matchKeys = () => true
     export const isValidNumber = (v) => Number.isFinite(Number(v))
@@ -421,8 +455,10 @@ try {
   const { default: Helper } = await import(new URL('modules/providers/helper.js', commonRoot).href)
   const { mediaCache } = await import(new URL('modules/cache.js', commonRoot).href)
   const { status } = await import(new URL('modules/networking.js', commonRoot).href)
-  const { sync } = await import(new URL('modules/settings.js', commonRoot).href)
+  const { sync, profiles } = await import(new URL('modules/settings.js', commonRoot).href)
   sync.set(['myanimelist:6279862'])
+  globalThis.__isOffline = () => status.value === 'offline'
+  for (const client of [anilistClient, malClient]) client.mutationQueue.RATE_LIMITS = { AniList: { perMinute: 100, delayMs: 0 }, MyAnimeList: { perMinute: 100, delayMs: 0 } }
 
   // Wait for initial AniList userLists load
   const initialLists = await anilistClient.userLists.value
@@ -457,6 +493,23 @@ try {
   assert.equal(malDb.get(52991).num_episodes_watched, 5, 'Auto-update cross-synced ep 5 to secondary MAL profile')
   assert.equal(malDb.get(52991).score, 9, 'Auto-update converted AniList score to MAL 0-10 scale (9)')
 
+  // A4b. A linked profile keeps its own rating; and when its entry cannot be read, nothing it has is wiped.
+  const malBefore = { ...malDb.get(52991) }
+  const rated = { ...malBefore, score: 7, num_times_rewatched: 2 }
+  malDb.set(52991, { ...rated })
+  await Helper.updateEntry({ media: { id: 154587 }, episode: 6, failed: false })
+  assert.deepEqual([malDb.get(52991).num_episodes_watched, malDb.get(52991).score, malDb.get(52991).num_times_rewatched], [6, 7, 2], 'the linked profile keeps its own rating and rewatches')
+  const finished = { ...rated, status: 'completed', num_episodes_watched: 28 }
+  malDb.set(52991, { ...finished })
+  failMalEntryRead = true
+  await Helper.updateEntry({ media: { id: 154587 }, episode: 7, failed: false })
+  assert.equal(anilistDb.get(154587).progress, 7, 'the main profile still moves on')
+  assert.deepEqual(malDb.get(52991), finished, 'an entry that could not be read is not overwritten')
+  await Helper.syncLinkedProfiles(mediaCache.value[154587], { id: 154587, status: 'COMPLETED', episode: 28, repeat: 0 })
+  assert.deepEqual([malDb.get(52991).score, malDb.get(52991).num_times_rewatched], [7, 2], 'a status set by hand leaves the unread rating and rewatches alone')
+  failMalEntryRead = false
+  malDb.set(52991, malBefore)
+
   // A5. Playback auto-update on final episode (28/28) marks COMPLETED on BOTH AniList AND MAL!
   await Helper.updateEntry({ media: { id: 154587 }, episode: 28, failed: false })
   assert.equal(anilistDb.get(154587).status, 'COMPLETED', 'Final ep marked COMPLETED on AniList')
@@ -490,6 +543,65 @@ try {
   await new Promise((r) => setTimeout(r, 350))
   assert.equal(anilistToggleFavCalls, 1, 'Flushing executed favourite mutation did NOT send a second ToggleFavourite undo mutation!')
 
+  // A6b. Whatever the order of presses made offline and online, AniList ends up with the last one
+  {
+    const FAV = 154587
+    const press = (isFavourite) => anilistClient.favourite({ id: FAV, isFavourite })
+    const ends = async (isFavourite, why) => {
+      await waitFor(() => aniFavourites.has(FAV) === isFavourite && !anilistClient.mutationQueue.hasPending, 6000)
+      await new Promise((r) => setTimeout(r, 900)) // a toggle too many would arrive now
+      assert.equal(aniFavourites.has(FAV), isFavourite, `${why}: on AniList`)
+      assert.equal(mediaCache.value[FAV].isFavourite, isFavourite, `${why}: in the app`)
+      assert.equal(anilistClient.mutationQueue.hasPending, false, `${why}: nothing waits`)
+    }
+    const startAt = async (isFavourite) => {
+      if (isFavourite) aniFavourites.add(FAV)
+      else aniFavourites.delete(FAV)
+      mediaCache.update((c) => ({ ...c, [FAV]: { ...c[FAV], isFavourite } }))
+    }
+    await startAt(false)
+    status.set('offline')
+    press(true)
+    status.set('online')
+    press(false)
+    await ends(false, 'on offline, off as soon as it is back')
+
+    await startAt(false)
+    status.set('offline')
+    press(true)
+    press(false)
+    press(true)
+    status.set('online')
+    await ends(true, 'on, off, on offline')
+
+    await startAt(false)
+    status.set('offline')
+    press(true)
+    aniFavourites.add(FAV)
+    status.set('online')
+    await ends(true, 'on offline, and on the website meanwhile')
+
+    await startAt(false)
+    press(true)
+    press(false)
+    press(true)
+    await ends(true, 'three quick presses online')
+
+    await startAt(true)
+    press(false)
+    status.set('offline')
+    press(true)
+    await new Promise((r) => setTimeout(r, 900))
+    status.set('online')
+    await ends(true, 'off online, on again offline')
+
+    await startAt(false)
+    failNextToggle = true
+    press(true)
+    await waitFor(() => !failNextToggle && mediaCache.value[FAV].isFavourite === false)
+    await ends(false, 'a press AniList refuses is taken back')
+  }
+
   // A7. AniList Following, Following Activity, detailsExtra, and listEntry fresh read
   const followRes = await anilistClient.following({ id: 154587 })
   assert.equal(followRes?.data?.Page?.mediaList?.[0]?.user?.name, 'FriendA', 'Following fetched cleanly')
@@ -517,7 +629,319 @@ try {
   status.set('online')
   await waitFor(() => anilistDb.get(154587)?.progress === 2, 3000)
   assert.equal(anilistDb.get(154587)?.progress, 2, 'Queued offline AniList entry replayed automatically on reconnect')
+
+  // A10. Ordinary playback of a show the app does not know to be on the list, which the account finished elsewhere
+  const SHOW = 154587
+  const asNotListed = () => mediaCache.update((c) => ({ ...c, [SHOW]: { ...c[SHOW], mediaListEntry: undefined } }))
+  const idle = (client) => waitFor(() => !client.mutationQueue.hasPending, 8000)
+  const finishedAni = { id: 9001, mediaId: SHOW, status: 'COMPLETED', progress: 28, score: 9, scoreRaw: 85, repeat: 1, customLists: [], startedAt: { year: 2024, month: 1, day: 2 }, completedAt: { year: 2024, month: 3, day: 4 } }
+  const finishedMal = { status: 'completed', score: 7, num_episodes_watched: 28, is_rewatching: false, num_times_rewatched: 2, comments: 'mine', start_date: '2024-01-02', finish_date: '2024-03-04' }
+  anilistDb.set(SHOW, { ...finishedAni })
+  malDb.set(52991, { ...finishedMal })
+  asNotListed()
+  failAniEntryRead = true
+  globalThis.__toasts.length = 0
+  await Helper.updateEntry({ media: { id: SHOW }, episode: 3, failed: false })
+  assert.deepEqual(anilistDb.get(SHOW), finishedAni, 'the list could not be read: nothing is written over it')
+  assert.ok(globalThis.__toasts.some((t) => t.type === 'error' && t.m === 'Your list was not updated'), 'and the viewer is told')
+  failAniEntryRead = false
+  asNotListed()
+  status.set('offline')
+  await Helper.updateEntry({ media: { id: SHOW }, episode: 3, failed: false })
+  assert.ok(anilistClient.mutationQueue.hasPending && malClient.mutationQueue.hasPending, 'offline it waits, for the linked profile too')
+  failAniEntryRead = failMalEntryRead = true
+  status.set('online')
+  await new Promise((r) => setTimeout(r, 1500))
+  assert.ok(anilistClient.mutationQueue.hasPending && malClient.mutationQueue.hasPending, 'while the lists cannot be read it keeps waiting')
+  failAniEntryRead = failMalEntryRead = false
+  status.set('offline')
+  status.set('online')
+  assert.ok(await idle(anilistClient) && await idle(malClient), 'then it is settled')
+  assert.deepEqual(anilistDb.get(SHOW), finishedAni, 'a finished show stays finished on AniList')
+  assert.deepEqual(malDb.get(52991), finishedMal, 'and on the linked MyAnimeList profile')
+  // An account behind the episode watched offline moves on, and keeps its rating, rewatches and start date.
+  anilistDb.set(SHOW, { ...finishedAni, status: 'PAUSED', progress: 1, completedAt: { year: null, month: null, day: null } })
+  malDb.set(52991, { ...finishedMal, status: 'watching', num_episodes_watched: 2, finish_date: undefined })
+  asNotListed()
+  status.set('offline')
+  await Helper.updateEntry({ media: { id: SHOW }, episode: 3, failed: false })
+  status.set('online')
+  assert.ok(await idle(anilistClient) && await idle(malClient))
+  const moved = anilistDb.get(SHOW)
+  assert.deepEqual([moved.status, moved.progress, moved.repeat, moved.startedAt], ['PAUSED', 3, 1, finishedAni.startedAt])
+  assert.equal(reqLog.filter((r) => r.path === '/anilist' && r.body.includes('SaveMediaListEntry')).map((r) => JSON.parse(r.body).variables).at(-1).score, undefined, 'the rating is not sent')
+  assert.deepEqual([malDb.get(52991).status, malDb.get(52991).num_episodes_watched, malDb.get(52991).score, malDb.get(52991).num_times_rewatched, malDb.get(52991).start_date], ['watching', 3, 7, 2, '2024-01-02'])
+
+  // A11. Added and taken off again offline: nothing is left on the account, whether or not it got there some other way meanwhile
+  for (const onAccount of [false, true]) {
+    anilistDb.delete(SHOW)
+    asNotListed()
+    status.set('offline')
+    await Helper.entry(mediaCache.value[SHOW], { id: SHOW, status: 'PLANNING', episode: 0 })
+    assert.equal(mediaCache.value[SHOW].mediaListEntry.id, undefined, 'made offline: AniList gave it no id yet')
+    await Helper.delete(mediaCache.value[SHOW], { id: mediaCache.value[SHOW].mediaListEntry.id, idAni: SHOW })
+    if (onAccount) anilistDb.set(SHOW, { ...finishedAni })
+    status.set('online')
+    assert.ok(await idle(anilistClient), 'the removal went through')
+    assert.equal(anilistDb.has(SHOW), false)
+  }
+
+  // A12. A linked AniList profile: its own entry is what is taken off, and a save by hand leaves its rating, rewatches and notes alone
+  const linkedAni = { token: LINKED_ANI_TOKEN, viewer: { data: { Viewer: { id: 202, name: 'Linked', avatar: { medium: 'l.png' } } } } }
+  profiles.update((list) => [...list, linkedAni])
+  sync.set(['anilist:202'])
+  anilistDb.set(SHOW, { ...finishedAni })
+  linkedAniDb.set(SHOW, { ...finishedAni, id: 9777, status: 'CURRENT', progress: 2, scoreRaw: 60, score: 6, repeat: 0, notes: 'theirs' })
+  const answers = []
+  await Helper.syncLinkedProfiles(mediaCache.value[SHOW], { id: SHOW, status: 'PAUSED', episode: 4, score: 85, repeat: 1, notes: 'mine' }, { onResult: (res, profile) => answers.push([Boolean(res?.data?.SaveMediaListEntry), profile.viewer.data.Viewer.id]) })
+  const theirs = linkedAniDb.get(SHOW)
+  assert.deepEqual([theirs.status, theirs.progress, theirs.scoreRaw, theirs.repeat, theirs.notes, answers], ['PAUSED', 4, 60, 0, 'theirs', [[true, 202]]])
+  failAniEntryRead = true
+  const realLists = anilistClient.getUserLists
+  anilistClient.getUserLists = async () => ({ data: null, errors: [{ message: 'no answer' }] })
+  assert.equal(await Helper.deleteLinkedEntry(linkedAni, mediaCache.value[SHOW]), null, 'not read: not taken off')
+  anilistClient.getUserLists = realLists
+  failAniEntryRead = false
+  assert.equal((await Helper.deleteLinkedEntry(linkedAni, mediaCache.value[SHOW]))?.data?.DeleteMediaListEntry?.deleted, true)
+  assert.deepEqual([linkedAniDb.has(SHOW), anilistDb.has(SHOW)], [false, true])
+  assert.equal(await Helper.deleteLinkedEntry(linkedAni, mediaCache.value[SHOW]), undefined, 'not on that list')
+  sync.set(['myanimelist:6279862'])
+
+  // A13. A rewatch of a show with only a finish date moves no date
+  const datesOf = (entry, status) => JSON.parse(JSON.stringify(Helper.getFuzzyDate({ mediaListEntry: entry }, status)))
+  const finish = { year: 2020, month: 5, day: 6 }
+  assert.deepEqual(datesOf({ completedAt: finish }, 'REPEATING'), { completedAt: finish })
+  assert.deepEqual(datesOf({ startedAt: finish }, 'CURRENT'), { startedAt: finish })
+  // A date known only in part is the viewer's own: no today over it
+  assert.deepEqual([datesOf({ startedAt: { year: 2019, month: null, day: null } }, 'CURRENT'), datesOf({ completedAt: { year: 2019, month: 5, day: null } }, 'COMPLETED')], [{}, {}])
+  assert.ok(datesOf({ startedAt: { year: null, month: null, day: null } }, 'CURRENT').startedAt?.year, 'an empty date is none')
+  assert.ok(datesOf({}, 'CURRENT').startedAt?.year && datesOf({}, 'COMPLETED').completedAt?.year, 'a first watch is dated today')
+
+  // What was filled in offline fits the account's own dates: no start after an old finish, by hand or by playback
+  {
+    const [then, now] = [{ year: 2024, month: 3, day: 4 }, { year: 2027, month: 1, day: 1 }]
+    const waited = (entry, change) => { const { startedAt, completedAt } = Helper.waitingNow(entry, { id: SHOW, ...change }); return JSON.parse(JSON.stringify({ startedAt, completedAt })) }
+    const began = { status: 'CURRENT', guessedDates: { startedAt: now } }
+    const ended = { status: 'COMPLETED', guessedDates: { startedAt: now, completedAt: now } }
+    assert.deepEqual(waited({ status: 'PAUSED', completedAt: then }, began), {})
+    assert.deepEqual([waited({ status: 'PLANNING' }, began), waited(null, ended), waited({ startedAt: then }, ended)], [{ startedAt: now }, { startedAt: now, completedAt: now }, { completedAt: now }])
+    const plays = (entry, progress, dates) => waited(entry, { watched: { progress, totalEpisodes: 12, mediaStatus: 'FINISHED' }, ...dates })
+    assert.deepEqual(plays({ status: 'CURRENT', progress: 2, completedAt: then }, 3, { startedAt: now }).startedAt, undefined)
+    assert.deepEqual(plays({ status: 'CURRENT', progress: 2 }, 3, { startedAt: then }), { startedAt: then }, 'the day it was watched')
+    assert.deepEqual(plays({ status: 'CURRENT', progress: 11, startedAt: then }, 12, { completedAt: now }), { startedAt: then, completedAt: now })
+    assert.deepEqual(plays(null, 12, { completedAt: now }), { completedAt: now })
+  }
+
+  // A13b. A change by hand sends no date the entry has, and today's only where the account has none; made offline, it is looked at when it is sent
+  {
+    const syncs = sync.value
+    sync.set([])
+    const basis = (entry, status, o) => Helper.changeBasis({ id: SHOW, idMal: 52991, mediaListEntry: entry }, status, o)
+    const theirs = { year: 2024, month: 1, day: 2 }
+    anilistDb.set(SHOW, { ...finishedAni, status: 'CURRENT', progress: 4, repeat: 5, startedAt: theirs, completedAt: null })
+    assert.deepEqual((await basis({ status: 'CURRENT', startedAt: finish }, 'CURRENT')).dates, {}, 'an older copy of a date is not put back')
+    assert.deepEqual((await basis({ status: 'CURRENT' }, 'CURRENT')).dates, {}, 'the app lacks the date the account has')
+    assert.equal((await basis({ status: 'REPEATING', repeat: 1 }, 'COMPLETED', { ask: true })).entry.repeat, 5, 'the rewatches are the account\'s')
+    assert.ok((await basis({ status: 'CURRENT' }, 'COMPLETED')).dates.completedAt?.year, 'known to have none')
+    failAniEntryRead = true
+    const unread = await basis({ status: 'CURRENT' }, 'COMPLETED')
+    failAniEntryRead = false
+    assert.deepEqual([unread.known, unread.dates.completedAt, !!unread.dates.guessedDates.completedAt.year], [false, undefined, true])
+    for (const own of [null, finish]) {
+      anilistDb.set(SHOW, { ...finishedAni, status: 'CURRENT', progress: 4, startedAt: theirs, completedAt: own })
+      status.set('offline')
+      const { dates } = await basis({ status: 'CURRENT', progress: 4 }, 'COMPLETED')
+      await Helper.entry(mediaCache.value[SHOW], { id: SHOW, status: 'COMPLETED', episode: 28, ...dates })
+      status.set('online')
+      assert.ok(await idle(anilistClient))
+      const after = anilistDb.get(SHOW)
+      assert.deepEqual([after.status, after.startedAt], ['COMPLETED', theirs])
+      assert.deepEqual(after.completedAt, own || dates.guessedDates.completedAt)
+    }
+    sync.set(syncs)
+  }
+
+  // A14. Taking a completion back takes back the finish date it added, here and on a linked profile; one the profile had itself stays
+  const { undoneDates } = await import('../common/modules/providers/listEditor.js')
+  const [added, own] = [{ year: 2027, month: 1, day: 1 }, { year: 2020, month: 5, day: 6 }]
+  const wasProfiles = profiles.value
+  const wasSync = sync.value
+  profiles.set([linkedAni])
+  sync.set(['anilist:202'])
+  for (const [theirs, left] of [[added, null], [own, 2020]]) {
+    anilistDb.set(SHOW, { ...anilistDb.get(SHOW), id: 9001, mediaId: SHOW, status: 'COMPLETED', progress: 28, completedAt: added })
+    linkedAniDb.set(SHOW, { id: 9100, mediaId: SHOW, status: 'COMPLETED', progress: 28, score: 0, repeat: 0, completedAt: theirs })
+    const undo = { id: SHOW, status: 'CURRENT', episode: 27, ...undoneDates({ status: 'CURRENT' }, { completedAt: added }) }
+    const undone = await Helper.entry(mediaCache.value[SHOW], undo)
+    assert.equal(undone.data.SaveMediaListEntry.completedAt.year, null, 'the date it did not have is gone')
+    await Helper.syncLinkedProfiles(mediaCache.value[SHOW], undo, { takenBack: added })
+    assert.equal(linkedAniDb.get(SHOW).completedAt.year, left)
+  }
+  linkedAniDb.delete(SHOW)
+  profiles.set(wasProfiles)
+  sync.set(wasSync)
+
+  // A15. The entry held is older than the account's: playback goes by the account's, and asks for it only when it is about to write
+  sync.set([])
+  const entryReads = () => reqLog.filter((r) => r.path === '/anilist' && /mediaList\(mediaId:/.test(r.body)).length
+  const saves = () => reqLog.filter((r) => r.path === '/anilist' && r.body.includes('SaveMediaListEntry')).map((r) => JSON.parse(r.body).variables)
+  const holds = (entry) => mediaCache.update((c) => ({ ...c, [SHOW]: { ...c[SHOW], mediaListEntry: { id: 9001, status: 'CURRENT', progress: 4, score: 5, scoreRaw: 50, repeat: 0, ...entry } } }))
+  const has = (entry) => anilistDb.set(SHOW, { ...finishedAni, status: 'CURRENT', progress: 4, ...entry })
+  const plays = (episode) => Helper.updateEntry({ media: { id: SHOW }, episode, failed: false })
+  for (const [there, why] of [[{ progress: 6 }, 'further on'], [{ status: 'COMPLETED', progress: 28 }, 'finished']]) {
+    has(there)
+    holds({})
+    const [was, sent] = [{ ...anilistDb.get(SHOW) }, saves().length]
+    await plays(5)
+    assert.deepEqual([anilistDb.get(SHOW), saves().length], [was, sent], `${why} on another device: not taken back`)
+    assert.equal(mediaCache.value[SHOW].mediaListEntry.progress, there.progress, 'and the app knows it now')
+  }
+  has({ scoreRaw: 90, score: 9, repeat: 3 })
+  holds({})
+  await plays(5)
+  assert.deepEqual([anilistDb.get(SHOW).progress, anilistDb.get(SHOW).scoreRaw, anilistDb.get(SHOW).repeat], [5, 90, 3], 'a rating given elsewhere stays')
+  const readsBefore = entryReads()
+  await plays(5)
+  await plays(3)
+  assert.equal(entryReads(), readsBefore, 'nothing to write: nothing is asked')
+  // A rewatch counts at its end, by the account's own count; a first watch of the last episode finishes the show.
+  has({ status: 'REPEATING', progress: 27, repeat: 2 })
+  holds({ status: 'REPEATING', progress: 27, repeat: 0 })
+  await plays(28)
+  assert.deepEqual([anilistDb.get(SHOW).status, anilistDb.get(SHOW).repeat], ['COMPLETED', 3])
+  has({ progress: 27, repeat: 0 })
+  holds({ progress: 27 })
+  await plays(28)
+  assert.deepEqual([anilistDb.get(SHOW).status, anilistDb.get(SHOW).progress, anilistDb.get(SHOW).repeat], ['COMPLETED', 28, 0])
+  // Not read is not "not on the list": nothing is written, the viewer is told. Taken off the list elsewhere: put back on it.
+  has({ progress: 6 })
+  holds({})
+  failAniEntryRead = true
+  globalThis.__toasts.length = 0
+  await plays(5)
+  assert.deepEqual([anilistDb.get(SHOW).progress, globalThis.__toasts.some((t) => t.m === 'Your list was not updated')], [6, true])
+  failAniEntryRead = false
+  anilistDb.delete(SHOW)
+  await plays(5)
+  assert.deepEqual([anilistDb.get(SHOW).status, anilistDb.get(SHOW).progress], ['CURRENT', 5])
+
+  // A16. An edit made while the whole list is read again stays; one AniList refused is not kept. An edit makes the rest no newer.
+  const held = async (run) => {
+    let release
+    holdLists = new Promise((resolve) => { release = resolve })
+    const reading = run()
+    await new Promise((r) => setTimeout(r, 150)) // the list was read, its answer is on the way
+    return { done: async () => { release(); holdLists = null; await reading; await new Promise((r) => setTimeout(r, 100)) } }
+  }
+  const shown = async () => [mediaCache.value[SHOW].mediaListEntry?.progress, (await anilistClient.userLists.value).data.MediaListCollection.lists.flatMap((l) => l.entries).find((e) => e.media.id === SHOW)?.media.mediaListEntry.progress]
+  for (const refused of [false, true]) {
+    has({ progress: 5 })
+    holds({ progress: 5 })
+    const reading = await held(() => Helper.userLists({ force: true }))
+    failNextAniEntry = refused
+    await Helper.entry(mediaCache.value[SHOW], { id: SHOW, status: 'CURRENT', episode: 9 })
+    await reading.done()
+    assert.deepEqual(await shown(), refused ? [5, 5] : [9, 9], refused ? 'a refused edit' : 'a saved edit')
+  }
+  const listKey = `user_lists:${JSON.stringify({ sort: 'UPDATED_TIME_DESC', id: 101 })}`
+  globalThis.__cacheExpiry[listKey] = 12345
+  await Helper.entry(mediaCache.value[SHOW], { id: SHOW, status: 'CURRENT', episode: 10 })
+  assert.equal(globalThis.__cacheExpiry[listKey], 12345, 'the saved list is asked for again when it was going to be')
+
+  // A17. A show a linked MyAnimeList profile never had is no failure to take it off
+  const theirMal = malDb.get(52991)
+  malDb.delete(52991)
+  const notThere = await Helper.deleteLinkedEntry(malProfile, mediaCache.value[SHOW])
+  assert.deepEqual([notThere?.deleted, notThere?.error], [true, undefined])
+  malDb.set(52991, theirMal)
+
+  // A18. Saves that got no answer: what this app did itself is never taken for another device's change, and what did not arrive is sent again
+  {
+    const entry = (change) => Helper.entry(mediaCache.value[SHOW], { id: SHOW, ...change })
+    const isSaved = (res) => Boolean(res?.data?.SaveMediaListEntry && !res.errors?.length)
+    const later = (ms) => new Promise((r) => setTimeout(r, ms))
+    const old = 1_700_000_000
+    const begin = (...next) => { has({ progress: 4, updatedAt: old }); holds({ updatedAt: old }); faults.splice(0, Infinity, ...next) }
+    begin(null, 'lost')
+    const both = await Promise.all([entry({ episode: 5 }), entry({ episode: 6 })])
+    assert.deepEqual([both.map(isSaved), anilistDb.get(SHOW).progress], [[true, true], 6], 'the second of two quick saves did not arrive')
+    begin('taken')
+    const first = entry({ episode: 5 })
+    await later(300)
+    const second = entry({ status: 'PAUSED' })
+    assert.deepEqual([isSaved(await first), isSaved(await second), anilistDb.get(SHOW).progress, anilistDb.get(SHOW).status], [true, true, 5, 'PAUSED'], 'the first one did arrive')
+    // The app's copy is older than the account's, which changed before this save and not after it.
+    begin('lost')
+    has({ progress: 4, updatedAt: old + 500 })
+    assert.deepEqual([isSaved(await entry({ episode: 5 })), anilistDb.get(SHOW).progress], [true, 5])
+    // Another device did change it meanwhile: its change stays.
+    begin('lost')
+    const overtaken = entry({ episode: 5 })
+    await later(300)
+    has({ progress: 9, updatedAt: Math.floor(Date.now() / 1000) + 1 })
+    assert.deepEqual([isSaved(await overtaken), anilistDb.get(SHOW).progress], [false, 9])
+    // A linked profile, and one whose entry could not be read before.
+    const were = profiles.value
+    profiles.set([linkedAni])
+    sync.set(['anilist:202'])
+    const theirs = () => linkedAniDb.set(SHOW, { ...finishedAni, id: 9777, status: 'CURRENT', progress: 2, updatedAt: old })
+    for (const go of [() => Helper.syncLinkedProfiles(mediaCache.value[SHOW], { id: SHOW, status: 'PAUSED', episode: 4 }), () => anilistClient.entry({ id: SHOW, status: 'PAUSED', episode: 4, token: LINKED_ANI_TOKEN })]) {
+      theirs()
+      faults.splice(0, Infinity, 'lost')
+      await go()
+      assert.deepEqual([linkedAniDb.get(SHOW).status, linkedAniDb.get(SHOW).progress], ['PAUSED', 4])
+    }
+    // Another device changed the linked profile after it was read and before the save was lost.
+    await later(2_100)
+    const justNow = Math.floor(Date.now() / 1000)
+    faults.splice(0, Infinity, 'lost')
+    linkedAniDb.set(SHOW, { ...linkedAniDb.get(SHOW), status: 'COMPLETED', updatedAt: justNow })
+    const asked = anilistClient.entry({ id: SHOW, status: 'PAUSED', token: LINKED_ANI_TOKEN }, { heldAt: justNow - 1 })
+    assert.deepEqual([isSaved(await asked), linkedAniDb.get(SHOW).status], [false, 'COMPLETED'])
+    linkedAniDb.delete(SHOW)
+    profiles.set(were)
+    sync.set([])
+
+    // A19. An episode whose save fails while the viewer takes the show off the list does not put it back
+    begin(503)
+    const played = plays(5)
+    await later(300)
+    assert.equal((await Helper.delete(mediaCache.value[SHOW], { id: 9001, idAni: SHOW }))?.data?.DeleteMediaListEntry?.deleted, true)
+    await played
+    assert.equal(mediaCache.value[SHOW].mediaListEntry ?? null, null, 'nor on what is shown')
+    status.set('offline')
+    status.set('online')
+    assert.ok(await idle(anilistClient))
+    await later(300)
+    assert.equal(anilistDb.has(SHOW), false)
+    // Nor one whose entry was being read at that moment, and no failure is told: nothing failed.
+    begin()
+    globalThis.__toasts.length = 0
+    const readEntry = anilistClient.listEntry
+    anilistClient.listEntry = async (...args) => {
+      const read = await readEntry.apply(anilistClient, args)
+      anilistClient.listEntry = readEntry
+      await later(5)
+      assert.equal((await Helper.delete(mediaCache.value[SHOW], { id: 9001, idAni: SHOW }))?.data?.DeleteMediaListEntry?.deleted, true)
+      return read
+    }
+    await plays(5)
+    assert.deepEqual([anilistDb.has(SHOW), mediaCache.value[SHOW].mediaListEntry ?? null, globalThis.__toasts.filter((t) => t.type === 'error')], [false, null, []])
+    // One that fails for good waits, and is saved later.
+    begin(503, 503, 503, 503)
+    await plays(5)
+    assert.deepEqual([anilistDb.get(SHOW).progress, mediaCache.value[SHOW].mediaListEntry.progress], [4, 5])
+    status.set('offline')
+    status.set('online')
+    assert.ok(await idle(anilistClient))
+    assert.equal(anilistDb.get(SHOW).progress, 5)
+  }
+  sync.set(wasSync)
   console.log('PASS A: AniList full CRUD + Favourite no-double-toggle + Following + Cross-Profile Sync + Offline Queue')
+
+  // B0. What an earlier session left waiting went out at this start, with no drop in the connection
+  assert.ok(await waitFor(() => malDb.get(777)?.num_episodes_watched === 3, 3000), 'the waiting MyAnimeList change was sent')
+  malDb.delete(777)
 
   // ---- TEST GROUP B: MyAnimeList REST v2 Full CRUD + Empty-Body DELETE + 401 Refresh + Undefined Guard ----
   malClient.userID = { ...malProfile }
@@ -532,6 +956,26 @@ try {
   await malClient.entry({ id: 154587, idMal: 52991, episode: 7, score: 8, notes: 'MAL note check' })
   assert.equal(malDb.get(52991).num_episodes_watched, 7)
   assert.equal(malDb.get(52991).comments, 'MAL note check')
+
+  // MyAnimeList cannot clear a date: what is shown stays the date it has
+  const keeps = await malClient.entry({ id: 154587, idMal: 52991, status: 'CURRENT', episode: 7, completedAt: { year: null, month: null, day: null }, startedAt: { year: 2019, month: null, day: null } })
+  assert.deepEqual([keeps.data.SaveMediaListEntry.completedAt, keeps.data.SaveMediaListEntry.startedAt], [undefined, undefined])
+
+  // Nor is it why a save that arrived, without an answer, would count as refused
+  await new Promise((r) => setTimeout(r, 1_100))
+  faults.splice(0, Infinity, 'taken')
+  const arrived = await malClient.entry({ id: 154587, idMal: 52991, status: 'CURRENT', episode: 8, completedAt: { year: null, month: null, day: null } })
+  assert.deepEqual([arrived.refusedBySite, malDb.get(52991).num_episodes_watched, arrived.datesKept], [undefined, 8, ['completedAt']])
+  // Two quick saves, the second one lost
+  faults.splice(0, Infinity, null, 'lost')
+  const quick = await Promise.all([9, 10].map((episode) => malClient.entry({ id: 154587, idMal: 52991, episode })))
+  assert.deepEqual([quick.map((res) => res.refusedBySite), malDb.get(52991).num_episodes_watched], [[undefined, undefined], 10])
+  await malClient.entry({ id: 154587, idMal: 52991, episode: 7 })
+
+  // B1b. A save that names no dates leaves the ones the app knows
+  mediaCache.update((c) => ({ ...c, 154587: { ...c[154587], mediaListEntry: { status: 'CURRENT', progress: 7, startedAt: { year: 2024, month: 1, day: 2 }, notes: 'kept' } } }))
+  await malClient.malEntry(mediaCache.value[154587], { id: 154587, status: 'CURRENT', episode: 7, score: 6 })
+  assert.deepEqual([mediaCache.value[154587].mediaListEntry.startedAt, mediaCache.value[154587].mediaListEntry.score, mediaCache.value[154587].mediaListEntry.notes], [{ year: 2024, month: 1, day: 2 }, 6, 'kept'])
 
   // B2. 401 invalid_token triggers POST /v1/oauth2/token refresh_token and retries PUT cleanly
   forceMal401Once = true
@@ -555,6 +999,57 @@ try {
   status.set('online')
   await waitFor(() => malDb.get(52991)?.num_episodes_watched === 3, 3000)
   assert.equal(malDb.get(52991)?.num_episodes_watched, 3, 'Queued offline MAL entry replayed automatically on reconnect')
+
+  // B5. The same for a MyAnimeList account: an older held entry takes nothing back, and a list read across an edit does not undo it
+  const realAuth = [Helper.isAniAuth, Helper.isMalAuth]
+  Helper.isAniAuth = () => null
+  Helper.isMalAuth = () => malProfile
+  const wasSynced = sync.value
+  sync.set([])
+  const holdsMal = (entry) => mediaCache.update((c) => ({ ...c, 154587: { ...c[154587], mediaListEntry: { id: 154587, status: 'CURRENT', progress: 3, score: 5, repeat: 0, ...entry } } }))
+  malDb.set(52991, { status: 'completed', score: 9, num_episodes_watched: 28, is_rewatching: false, num_times_rewatched: 1, comments: '' })
+  holdsMal({})
+  await Helper.updateEntry({ media: { id: 154587 }, episode: 4, failed: false })
+  assert.deepEqual([malDb.get(52991).status, malDb.get(52991).num_episodes_watched, malDb.get(52991).score], ['completed', 28, 9])
+  malDb.set(52991, { status: 'watching', score: 9, num_episodes_watched: 3, is_rewatching: false, num_times_rewatched: 1, comments: '' })
+  holdsMal({})
+  await Helper.updateEntry({ media: { id: 154587 }, episode: 4, failed: false })
+  assert.deepEqual([malDb.get(52991).num_episodes_watched, malDb.get(52991).score, malDb.get(52991).num_times_rewatched], [4, 9, 1])
+  let releaseMal
+  holdLists = new Promise((resolve) => { releaseMal = resolve })
+  const readingMal = malClient.getUserLists({ sort: 'list_updated_at' }, true)
+  await new Promise((r) => setTimeout(r, 1500))
+  await malClient.malEntry(mediaCache.value[154587], { id: 154587, status: 'CURRENT', episode: 6 })
+  releaseMal()
+  holdLists = null
+  await readingMal
+  assert.equal(mediaCache.value[154587].mediaListEntry.progress, 6, 'the edit stays')
+
+  // B6. MyAnimeList failing for good: a save and a removal by hand say so in their answer, as AniList's do. A waiting change stays waiting
+  const realTimeout = globalThis.setTimeout
+  globalThis.setTimeout = (fn, ms, ...args) => realTimeout(fn, ms / 20, ...args) // the pauses between the tries
+  for (const go of [() => Helper.entry(mediaCache.value[154587], { id: 154587, idMal: 52991, status: 'PAUSED', episode: 6 }), () => Helper.delete(mediaCache.value[154587], { idMal: 52991 })]) {
+    faults.splice(0, Infinity, 503, 503, 503, 503)
+    const failed = await go()
+    assert.deepEqual([failed?.data ?? null, failed?.errors?.[0]?.status], [null, 503])
+    assert.deepEqual([malDb.get(52991).status, mediaCache.value[154587].mediaListEntry.progress], ['watching', 6])
+  }
+  status.set('offline')
+  await malClient.entry({ id: 154587, idMal: 52991, episode: 7 })
+  faults.splice(0, Infinity, 503, 503, 503, 503)
+  status.set('online')
+  while (faults.length) await new Promise((r) => realTimeout(r, 20))
+  await new Promise((r) => realTimeout(r, 300))
+  globalThis.setTimeout = realTimeout
+  assert.deepEqual([malDb.get(52991).num_episodes_watched, malClient.mutationQueue.hasPending], [6, true])
+  for (let i = 0; i < 5 && malClient.mutationQueue.hasPending; i++) { // the round that failed can still be at its last pause
+    status.set('offline')
+    status.set('online')
+    await idle(malClient)
+  }
+  assert.deepEqual([malDb.get(52991).num_episodes_watched, malClient.mutationQueue.hasPending], [7, false])
+  ;[Helper.isAniAuth, Helper.isMalAuth] = realAuth
+  sync.set(wasSynced)
   console.log('PASS B: MyAnimeList REST v2 CRUD + Empty-Body DELETE + 401 Auto-Refresh + Undefined Guard + Offline Queue')
 
   // ---- TEST GROUP C: AniSkip, Online Subtitle Search (.net + Jimaku + gzip), AnimeThemes, MAL Episode HTML, Changelog ----
@@ -744,6 +1239,19 @@ try {
   assert.ok(sentToRenderer.some((m) => m.ch === 'common:onLobbyInvite' && m.a[0] === 'w2g-secret-xyz'), 'Discord ACTIVITY_JOIN forwarded lobby invite to renderer')
   globalThis.__ipcListeners.get('electron:clearPresence')(fakeEvent)
   assert.equal(rpcCleared, 1, 'Discord clearPresence cleared activity')
+  // Discord starts again while the window is hidden: what was taken away stays away, until the page gives it anew.
+  const activities = () => rpcCalls.filter((c) => c.op === 'SET_ACTIVITY')
+  const before = activities().length
+  fakeDiscord.isConnected = false
+  fakeDiscord.emit('disconnected')
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(activities().length, before, 'a reconnect shows nothing that was cleared')
+  globalThis.__ipcListeners.get('electron:setPresence')(fakeEvent, { activity: { details: 'Played on' } })
+  assert.equal(activities().at(-1).data.activity.details, 'Played on', 'the viewer came back: shown again')
+  fakeDiscord.isConnected = false
+  fakeDiscord.emit('disconnected')
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(activities().length, before + 2, 'and a reconnect then shows it too')
   console.log('PASS E: Real Desktop Auto-Updater + Android UpdaterCore + Discord RPC IPC lifecycle verified')
 
   console.log('ALL FULL-STACK EXTERNAL SERVICES INTEGRATION TESTS PASSED!')

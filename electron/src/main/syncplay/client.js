@@ -12,10 +12,14 @@ import Debug from 'debug'
 
 const debug = Debug('ui:syncplay:client')
 const PING_MS = 1500
+/** At most one plain answer this often: a server that itself answers every report would otherwise be answered without end. */
+const ANSWER_GAP_MS = 250
 const CONNECT_MS = 15_000
 const PROTOCOL_VERSION = '1.2.255'
 const REAL_VERSION = '1.7.5'
 const MAX_LOGS = 250
+/** What the room log says; `lastError` keeps the exact words. */
+const NOT_ENCRYPTED_LINE = 'This server is not encrypted, so your password was not sent.'
 const RECONNECT_DELAYS_MS = [3_000, 6_000, 12_000, 20_000, 30_000]
 
 /**
@@ -85,12 +89,15 @@ export class SyncplayClient {
   #receivedInitialState = false
   #reconnectDirtyPlaystate = false
   #lastPositionAt = 0
+  /** When the player last said where it is. */
+  #lastSampleAt = 0
   #lastDriftSeekAt = 0
   #activePlaylistFile = ''
   #clientIgnoring = 0
   #clientIgnoringAt = 0
   #serverIgnoring = 0
   #lastLatencyCalculation = null
+  #lastAnswerAt = 0
   #clientRtt = 0
   #avrRtt = 0
   #playbackRate = 1
@@ -106,6 +113,12 @@ export class SyncplayClient {
   host = ''
   port = 8999
   #password = ''
+  /**
+   * The operator sign-in of this room, sent again when a lost connection is back. Kept here alone, never in a snapshot or a log, and
+   * forgotten on leaving, in another room, and when the server refuses it.
+   * @type {{ room: string, password: string } | null}
+   */
+  #operator = null
   #autoReconnect = true
 
   /** @type {{ paused: boolean, position: number, doSeek?: boolean, setBy?: string | null }} */
@@ -268,7 +281,7 @@ export class SyncplayClient {
         if (this.#tlsUpgrading || socket !== this.#socket) return
         debug('socket error', err)
         const code = err?.code || ''
-        let msg = err?.message || 'Socket error'
+        let msg = ''
         if (code === 'ETIMEDOUT' || code === 'EHOSTUNREACH' || code === 'ENETUNREACH') {
           msg = `Could not reach ${host}:${port}. The port may be blocked.`
         } else if (code === 'ECONNREFUSED') {
@@ -276,8 +289,8 @@ export class SyncplayClient {
         } else if (code === 'ENOTFOUND') {
           msg = `Server not found: ${host}`
         }
-        this.lastError = msg
-        this.#pushLog('error', msg)
+        this.lastError = msg || err?.message || 'Socket error'
+        this.#pushLog('error', msg || 'The connection to the server failed.')
         this.#emit('error', { message: this.lastError })
         if (!settled) finish({ ok: false, error: this.lastError })
       }
@@ -316,6 +329,7 @@ export class SyncplayClient {
     }
 
     this.reconnecting = false
+    this.#operator = null
     this.#emit('disconnected', { intentional, error: intentional ? '' : this.lastError })
   }
 
@@ -323,6 +337,7 @@ export class SyncplayClient {
     if (this.#reconnectTimer || this.#intentionalDisconnect) return
     if (this.#reconnectAttempt >= RECONNECT_DELAYS_MS.length) {
       this.reconnecting = false
+      this.#operator = null
       this.#pushLog('error', 'Could not reconnect to Syncplay server.')
       this.#emit('disconnected', { intentional: false, error: this.lastError || 'Could not reconnect' })
       return
@@ -433,7 +448,7 @@ export class SyncplayClient {
       debug('tls error', err)
       this.#tlsUpgrading = false
       this.lastError = err?.message || 'TLS error'
-      this.#pushLog('error', `TLS error: ${this.lastError}`)
+      this.#pushLog('error', 'The encrypted connection to the server failed.')
       this.#emit('error', { message: this.lastError })
       const finish = this.#pending?.finish
       if (!this.#helloOk && !this.reconnecting) {
@@ -476,6 +491,7 @@ export class SyncplayClient {
   disconnect ({ preserveLogs = false } = {}) {
     this.#intentionalDisconnect = true
     this.reconnecting = false
+    this.#operator = null
     if (this.#reconnectTimer) {
       clearTimeout(this.#reconnectTimer)
       this.#reconnectTimer = null
@@ -515,6 +531,20 @@ export class SyncplayClient {
   }
 
   /**
+   * While the player says nothing of where it is (it waits for data, its window is gone), this viewer goes on with the room: the room is
+   * where its slowest viewer is, and one that stands still is taken for that, so everybody was taken back to it again and again.
+   * Step by step from report to report, so the hours a computer slept are not counted.
+   */
+  #carryPosition () {
+    const now = Date.now()
+    if (this.playstate.paused || this.playstate.doSeek || !this.#lastPositionAt || now - this.#lastSampleAt < 2_000) return
+    this.#playbackRate = 1
+    const position = this.#estimatedPosition()
+    this.playstate.position = this.file?.duration > 0 ? Math.max(this.playstate.position, Math.min(position, this.file.duration)) : position
+    this.#lastPositionAt = now
+  }
+
+  /**
    * Silent continuous position update from the local player during playback.
    * Keeps the heartbeat ping accurate without triggering `ignoringOnTheFly` state changes.
    * @param {{ position: number, paused?: boolean, rate?: number }} state
@@ -527,7 +557,7 @@ export class SyncplayClient {
     }
     const prevSec = Math.floor(this.playstate.position)
     this.playstate.position = pos
-    this.#lastPositionAt = Date.now()
+    this.#lastPositionAt = this.#lastSampleAt = Date.now()
     // Emit a lightweight position tick instead of shipping the full log history every second.
     if (this.connected && Math.floor(pos) !== prevSec) {
       this.#emit('position', { position: pos, paused: this.playstate.paused })
@@ -548,7 +578,7 @@ export class SyncplayClient {
 
     if (paused) this.#playbackRate = 1
     this.playstate = { paused, position, doSeek, setBy: this.username }
-    this.#lastPositionAt = Date.now()
+    this.#lastPositionAt = this.#lastSampleAt = Date.now()
     if (!this.connected) {
       if (this.reconnecting && (doSeek || changed)) {
         this.#reconnectDirtyPlaystate = true
@@ -664,6 +694,7 @@ export class SyncplayClient {
     if (!this.connected || !nextRoom) return { ok: false, error: 'Room is required' }
     if (nextRoom === this.room) return { ok: true }
     this.room = nextRoom
+    this.#operator = null
     this.users = {}
     this.playlist = []
     this.playlistIndex = null
@@ -689,15 +720,24 @@ export class SyncplayClient {
     if (!this.#tlsActive && !this.allowCleartext) return { ok: false, error: 'Controller authentication requires an encrypted TLS connection.' }
     const pass = String(password || '').trim()
     if (!pass) return { ok: false, error: 'Controller password is required' }
-    this.#send({
-      Set: {
-        controllerAuth: {
-          room: String(room || this.room).trim(),
-          password: pass
-        }
-      }
-    })
+    this.#operator = { room: String(room || this.room).trim(), password: pass }
+    this.#sendOperator()
     return { ok: true }
+  }
+
+  #sendOperator () {
+    this.#send({ Set: { controllerAuth: { ...this.#operator } } })
+  }
+
+  /** The connection is back: this viewer runs the room again, by the same rules as when the password was typed. */
+  #signInAsOperatorAgain () {
+    if (!this.#operator) return
+    if (this.#operator.room !== this.room) this.#operator = null
+    else if (this.#tlsActive || this.allowCleartext) this.#sendOperator()
+    else {
+      this.#operator = null
+      this.#pushLog('error', `${NOT_ENCRYPTED_LINE} You are no longer the operator of this room.`)
+    }
   }
 
   /**
@@ -787,6 +827,7 @@ export class SyncplayClient {
    * @param {{ ignoringClient?: boolean, acknowledgingServer?: boolean }} [opts]
    */
   #sendState (opts = {}) {
+    this.#carryPosition()
     /** @type {Record<string, any>} */
     const ping = {
       clientRtt: this.#avrRtt || this.#clientRtt,
@@ -836,8 +877,8 @@ export class SyncplayClient {
       if (answer === true || answer === 'true' || (Array.isArray(answer) && answer.includes('true'))) {
         this.#upgradeTls()
       } else if (this.#password && !this.allowCleartext) {
-        this.lastError = 'Server declined TLS encryption while a password is set. Refusing to send credentials in cleartext.'
-        this.#pushLog('error', this.lastError)
+        this.lastError = 'Server declined TLS encryption. Refusing to send credentials in cleartext.'
+        this.#pushLog('error', NOT_ENCRYPTED_LINE)
         this.#emit('error', { message: this.lastError })
         const finish = this.#pending?.finish
         finish?.({ ok: false, error: this.lastError })
@@ -865,11 +906,12 @@ export class SyncplayClient {
       this.#reconnectAttempt = 0
       this.#startPing()
 
-      this.#pushLog('system', `Connected to ${this.host}:${this.port} (${this.#tlsActive ? 'TLS' : 'not encrypted'}) in room "${this.room}" as ${this.username}.`)
+      this.#pushLog('system', `Connected to ${this.host}:${this.port} (${this.#tlsActive ? 'encrypted' : 'not encrypted'}) in room "${this.room}" as ${this.username}.`)
       if (this.motd) {
         this.#pushLog('motd', this.motd)
       }
 
+      this.#signInAsOperatorAgain() // first: what follows counts in a managed room only from its operator
       // Re-announce open file / readiness on connect or reconnect.
       if (this.file) {
         this.#send({ Set: { file: { ...this.file } } })
@@ -898,8 +940,8 @@ export class SyncplayClient {
       // Official client retries without TLS when startTLS is mentioned before login, unless a password is set without cleartext opt-in
       if (/startTLS/i.test(err) && !this.#helloOk) {
         if (this.#password && !this.allowCleartext) {
-          this.lastError = 'Server rejected TLS encryption while a password is set. Refusing to send credentials in cleartext.'
-          this.#pushLog('error', this.lastError)
+          this.lastError = 'Server rejected TLS encryption. Refusing to send credentials in cleartext.'
+          this.#pushLog('error', NOT_ENCRYPTED_LINE)
           this.#emit('error', { message: this.lastError })
           const finish = this.#pending?.finish
           finish?.({ ok: false, error: this.lastError })
@@ -949,7 +991,22 @@ export class SyncplayClient {
 
     if (msg.State) {
       this.#handleState(msg.State)
+      this.#answerState()
     }
+  }
+
+  /**
+   * The server measures the delay to us by how soon its timestamp comes back, and puts us that much further ahead. So it goes
+   * back at once (unless a report sent just now carried it) and never waits for the next ping.
+   */
+  #answerState () {
+    if (this.#lastLatencyCalculation == null) return
+    const now = Date.now()
+    if (this.connected && Math.abs(now - this.#lastAnswerAt) >= ANSWER_GAP_MS) {
+      this.#lastAnswerAt = now
+      this.#sendState()
+    }
+    this.#lastLatencyCalculation = null
   }
 
   /**
@@ -1039,6 +1096,7 @@ export class SyncplayClient {
 
     if (typeof set.room?.name === 'string' && set.room.name.trim() && set.room.name !== this.room) {
       this.room = set.room.name.slice(0, 128)
+      this.#operator = null
       if (this.#helloOk) this.#pushLog('system', `Room changed to "${this.room}".`)
     }
 
@@ -1049,10 +1107,14 @@ export class SyncplayClient {
       if (ok && user && Object.hasOwn(this.users, user)) {
         this.users[user] = { ...this.users[user], controller: true }
       }
+      const isOwnRefusal = !ok && user === this.username
+      if (isOwnRefusal) this.#operator = null
       if (this.#helloOk) {
         this.#pushLog(
           ok ? 'system' : 'error',
-          ok && user ? `${user} authenticated as room operator.` : 'Room operator authentication failed.'
+          ok && user
+            ? `${user} is now an operator of this room.`
+            : isOwnRefusal ? 'The server did not accept your operator password. Enter it again to control this room.' : `${user || 'Somebody'} entered a wrong operator password.`
         )
       }
     }
@@ -1190,7 +1252,13 @@ export class SyncplayClient {
       return
     }
 
+    // The same with a video this client knows nothing of yet (not announced: a download still running, or a first connect): the app,
+    // which has it open, decides.
+    const isEmptyRoom = isInitial && !this.file && (!setBy || setBy === 'Nobody') && rawPosition === 0 && paused
+
     const fromOther = !!setBy && setBy !== this.username && setBy !== 'Nobody'
+    // The room's position is our own report come back: nothing to catch up with.
+    const isOwnEcho = !!setBy && setBy === this.username
     const pausedChanged = paused !== this.playstate.paused
     const localEst = this.#estimatedPosition()
     const aheadBy = localEst - position
@@ -1201,14 +1269,14 @@ export class SyncplayClient {
     // smaller playing drift (0.12s-4s) is smoothly closed via `syncHeartbeat` playback-rate nudging.
     const driftExceeded = paused ? (drift > 1.5) : (aheadBy > 4.0 || behindBy > 5.0)
     const explicitRemote = fromOther && (doSeek || pausedChanged)
-    const isDriftOnly = !shouldAckServer && !isInitial && !explicitRemote && !!this.file && driftExceeded
+    const isDriftOnly = !shouldAckServer && !isInitial && !explicitRemote && !isOwnEcho && !!this.file && driftExceeded
     // Match official Syncplay ~3s cooldown between automatic drift-only seeks so slow/buffering playback isn't hammered.
     const driftAllowed = !isDriftOnly || (Date.now() - this.#lastDriftSeekAt) >= 3_000
     const shouldApply =
       shouldAckServer ||
       isInitial ||
       (this.file
-        ? (explicitRemote || (driftExceeded && driftAllowed))
+        ? (explicitRemote || (driftExceeded && driftAllowed && !isOwnEcho))
         : explicitRemote)
 
     if (shouldApply) {
@@ -1224,7 +1292,8 @@ export class SyncplayClient {
         doSeek: doSeek || isInitial || driftExceeded,
         driftOnly: isDriftOnly,
         setBy,
-        sentAt: nowMs
+        sentAt: nowMs,
+        ...(isEmptyRoom ? { isEmptyRoom: true } : {})
       })
       if (fromOther) {
         if (doSeek) {
@@ -1243,7 +1312,7 @@ export class SyncplayClient {
       this.playstate = { paused, position, doSeek: false, setBy }
       this.#lastPositionAt = Date.now()
       if (secChanged) this.#emit('position', { position, paused })
-      if (!paused) {
+      if (!paused && !isOwnEcho) {
         this.#emit('syncHeartbeat', {
           position,
           paused: false,
@@ -1252,7 +1321,7 @@ export class SyncplayClient {
           rttMs: Math.round((this.#avrRtt || this.#clientRtt) * 1000)
         })
       }
-    } else if (!paused && !this.playstate.paused) {
+    } else if (!paused && !this.playstate.paused && !isOwnEcho) {
       // Playing with a local file open and within hard-seek bounds: emit lightweight heartbeat
       // so the renderer can gently nudge playback rate (±6%) to hold continuous sub-100ms sync.
       this.#emit('syncHeartbeat', {

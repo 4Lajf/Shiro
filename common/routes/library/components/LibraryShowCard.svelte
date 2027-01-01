@@ -24,7 +24,9 @@
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
   import MediaSourceBadge from '@/components/MediaSourceBadge.svelte'
+  import { toast } from 'svelte-sonner'
   import EpisodeBar from './EpisodeBar.svelte'
+  import { episodeZeroVersion, firstEpisode } from '@/modules/anime/nextEpisode.js'
 
   /** @type {import('@/modules/library/types.js').LibraryCard} */
   export let card
@@ -58,7 +60,7 @@
   // An unknown total is a dash, never a guess.
   $: episodeLabel = `${watched} / ${card?.total || '-'}`
   $: resolvedScoreFormat = scoreFormat !== undefined ? scoreFormat : Helper.getUser()?.mediaListOptions?.scoreFormat
-  $: userScoreLabel = Helper.formatListScore(media?.mediaListEntry?.score, resolvedScoreFormat)
+  $: userScoreLabel = Helper.formatListScore(media?.mediaListEntry?.score, resolvedScoreFormat, media?.mediaListEntry?.scoreRaw)
   $: seasonLabel = formatMediaSeason(media)
   $: availSet = SUPPORTS.isTV ? new Set() : availableEpisodes(card)
   $: remoteEps = !offline && $remoteServerEnabled && media?.id ? remoteEpisodeNumbers($remoteEpisodesByMedia.get(Number(media.id))) : null
@@ -112,10 +114,12 @@
     showMenu?.close()
   }
 
-  function revealInFolder () {
+  async function revealInFolder () {
     closeMenu()
     const path = card?.files?.[0]?.path
-    if (path) COMMON.revealInFolder(path)
+    if (!path) return
+    const isOpened = await Promise.resolve(COMMON.revealInFolder(path)).catch(() => false)
+    if (isOpened === false) toast.error('Folder not opened', { description: 'The file is no longer there, or the drive it is on is not connected.' })
   }
 
   function openDetails () {
@@ -317,6 +321,7 @@
       {watched}
       {barWidth}
       availableEpisodes={episodeAvailability}
+      first={($episodeZeroVersion, firstEpisode(media?.id))}
       showDiskLane={!SUPPORTS.isTV || $remoteServerEnabled}
       aired={card?.aired || 0}
       total={card?.total || 0}

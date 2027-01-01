@@ -81,8 +81,8 @@ export function exportLocalListToMalXml (entries = [], mediaById = {}) {
   for (const e of list) {
     if (!e || !VALID_STATUSES.has(e.status)) continue
     const media = mediaById?.[e.mediaId] || mediaById?.[String(e.mediaId)] || null
-    const idMal = Number(e.idMal || media?.idMal) || 0
-    const title = media?.title?.userPreferred || media?.title?.romaji || media?.title?.english || e.title || `AniList #${e.mediaId}`
+    const idMal = Number(e.idMal || e.meta?.idMal || media?.idMal) || 0
+    const title = media?.title?.userPreferred || media?.title?.romaji || media?.title?.english || e.meta?.title?.userPreferred || e.meta?.title?.romaji || e.meta?.title?.english || e.title || `AniList #${e.mediaId}`
     const totalEps = Number(media?.episodes) || 0
     const malStatus = STATUS_TO_MAL_XML[e.status] || 'Plan to Watch'
     const score10 = Math.max(0, Math.min(10, Math.round(Number(e.score) > 10 ? Number(e.score) / 10 : (Number(e.score) || 0))))
@@ -108,6 +108,7 @@ export function exportLocalListToMalXml (entries = [], mediaById = {}) {
       `    <my_status>${escapeXml(malStatus)}</my_status>`,
       `    <my_times_watched>${repeat}</my_times_watched>`,
       `    <my_rewatching>${e.status === 'REPEATING' ? 1 : 0}</my_rewatching>`,
+      ...(typeof e.notes === 'string' && e.notes.trim() ? [`    <my_comments><![CDATA[${String(e.notes).replace(/\]\]>/g, ']]]]><![CDATA[>')}]]></my_comments>`] : []),
       `    <shiro_anilist_id>${Number(e.mediaId) || 0}</shiro_anilist_id>`,
       '    <update_on_import>1</update_on_import>',
       '  </anime>'
@@ -164,7 +165,8 @@ export function parseMalXmlImport (xmlText) {
     const repeat = Math.max(0, Math.floor(Number(readXmlTag(block, 'my_times_watched')) || 0))
     const startedAt = parseMalDate(readXmlTag(block, 'my_start_date'))
     const completedAt = parseMalDate(readXmlTag(block, 'my_finish_date'))
-    out.push({ mediaId, idMal, title, status, progress, score, repeat, startedAt, completedAt })
+    const notes = readXmlTag(block, 'my_comments')
+    out.push({ mediaId, idMal, title, status, progress, score, repeat, startedAt, completedAt, ...(notes ? { notes } : {}) })
   }
   return out
 }
@@ -182,14 +184,16 @@ export function exportLocalListToJson (entries = [], mediaById = {}) {
       const media = mediaById?.[e.mediaId] || mediaById?.[String(e.mediaId)] || null
       return {
         mediaId: Number(e.mediaId),
-        idMal: Number(e.idMal || media?.idMal) || null,
-        title: media?.title?.userPreferred || media?.title?.romaji || e.title || '',
+        idMal: Number(e.idMal || e.meta?.idMal || media?.idMal) || null,
+        title: media?.title?.userPreferred || media?.title?.romaji || e.meta?.title?.userPreferred || e.meta?.title?.romaji || e.meta?.title?.english || e.title || '',
         status: e.status,
         progress: Math.max(0, Math.floor(Number(e.progress) || 0)),
         score: Math.max(0, Math.min(10, Math.round(Number(e.score) > 10 ? Number(e.score) / 10 : (Number(e.score) || 0)))),
         repeat: Math.max(0, Math.floor(Number(e.repeat) || 0)),
         startedAt: e.startedAt || null,
         completedAt: e.completedAt || null,
+        ...(typeof e.notes === 'string' && e.notes ? { notes: e.notes } : {}),
+        ...(Number(e.notesAt) > 0 ? { notesAt: Number(e.notesAt) } : {}),
         updatedAt: Number(e.updatedAt) || 0
       }
     })
@@ -226,7 +230,8 @@ export function parseLocalListJson (jsonText) {
       score: Math.max(0, Math.min(10, Math.round(Number(item.score) > 10 ? Number(item.score) / 10 : (Number(item.score) || 0)))),
       repeat: Math.max(0, Math.floor(Number(item.repeat) || 0)),
       startedAt: item.startedAt?.year ? item.startedAt : null,
-      completedAt: item.completedAt?.year ? item.completedAt : null
+      completedAt: item.completedAt?.year ? item.completedAt : null,
+      ...(typeof item.notes === 'string' && item.notes.trim() ? { notes: item.notes } : {})
     })
   }
   return out

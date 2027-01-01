@@ -12,9 +12,9 @@
  */
 import { rankPrefsFor } from '@/modules/seasonal/grab/rankPrefs.js'
 import { adultAllowed } from '@/modules/seasonal/grab/sukebei.js'
-import { listInOrder, downloadFromChoice } from '@/modules/seasonal/grab/orderedList.js'
+import { listInOrder, downloadFromChoice, privateRowsOf } from '@/modules/seasonal/grab/orderedList.js'
 import { orderListFile, chooseListFileDownload } from '@/modules/seasonal/grab/listOrderRules.js'
-import { rankedModalView } from '@/modules/seasonal/grab/rankedModal.js'
+import { rankedModalView, applyStrictResolutionToView } from '@/modules/seasonal/grab/rankedModal.js'
 import { HEX40 } from '../lib/hash.js'
 
 /**
@@ -75,21 +75,82 @@ export function hashesMissingSeeders (payload, limit = 60) {
   return Array.from(seen)
 }
 
+const DAY_MS = 24 * 60 * 60_000
+/** As many as the tracker is asked about in one request. */
+const OLD_COUNTS_MAX = 15
+
+/**
+ * The first releases the viewer sees of a list made more than a day ago, whose counts are as old: they are counted again. A list that does
+ * not say when it was made was made now.
+ * @param {any} payload @param {Parameters<typeof rankExtensionList>[1]} o
+ * @returns {string[]}
+ */
+export function hashesWithOldCounts (payload, o) {
+  const { now = Date.now() } = o
+  const isOld = (at) => now - Date.parse(String(at || '')) > DAY_MS
+  if (!isStructuredListPayload(payload) || !isOld(payload.builtAt)) return []
+  const rows = rankExtensionList(payload, o)?.view.results || []
+  return [...new Set(rows.filter((row) => row.kind !== 'nzb' && Number.isSafeInteger(row.seeders) && (!row.seedersAt || isOld(row.seedersAt)) && HEX40.test(row.hash)).map((row) => row.hash))].slice(0, OLD_COUNTS_MAX)
+}
+
+/** The list with the counts made just now in place of its old ones (`isRecount`). One nobody shares any more is no longer recommended. */
+function withRecounts (payload, checks) {
+  const hashOf = (row) => String(row?.hash || row?.infoHash || row?.btih || '').toLowerCase()
+  const recount = (hash) => (checks?.[hash]?.isRecount ? checks[hash].seeders : null)
+  if (!Object.values(checks || {}).some((check) => check?.isRecount)) return payload
+  const counted = (rows) => rows.map((row) => {
+    const seeders = row?.kind === 'nzb' ? null : recount(hashOf(row))
+    return seeders == null ? row : { ...row, seeders, seedTier: null, seedersAt: new Date(checks[hashOf(row)].at).toISOString() }
+  })
+  if (isListFilePayload(payload)) {
+    const facts = Object.fromEntries(Object.entries(payload.facts || {}).map(([hash, fact]) => {
+      const seeders = recount(hash.toLowerCase())
+      if (seeders == null || !fact) return [hash, fact]
+      return [hash, { ...fact, seeders, ...(fact.tracker ? { tracker: { ...fact.tracker, seeders } } : {}), ...(fact.swarm ? { swarm: { ...fact.swarm, status: seeders ? 'measured' : 'measured_zero', ownTrackerZero: !seeders } } : {}) }]
+    }))
+    const now = { ...payload, releases: counted(payload.releases), facts }
+    // The order the list came with was made with the old counts.
+    if (now.default && now.releases.some((row, i) => row?.seeders !== payload.releases[i]?.seeders)) Object.assign(now, { private: privateRowsOf(now), default: null })
+    return now
+  }
+  const sections = Object.fromEntries(Object.entries(payload.sections).map(([name, rows]) => [name, Array.isArray(rows) ? counted(rows) : rows]))
+  const isDead = (row) => recount(hashOf(row)) === 0
+  const dead = (sections.recommended || []).filter(isDead)
+  if (!dead.length) return { ...payload, sections }
+  const recommended = sections.recommended.filter((row) => !isDead(row))
+  const isAutoplayDead = dead.some((row) => row.key === payload.autoplay)
+  return { ...payload, sections: { ...sections, recommended, unseeded: [...dead, ...(sections.unseeded || [])] }, ...(isAutoplayDead ? { autoplay: recommended[0]?.key || null } : {}) }
+}
+
+/**
+ * What of the viewer's settings an open list's order and filter depend on, as one text: the list is laid out again when this changes and
+ * at no other write of the settings (R8: rows never move by themselves). The seeder checks, the group last used and the release last
+ * selected are not in it: what the viewer does on a row counts from the next list on.
+ * @param {{ anilistId?: number, seasonal?: any, app?: any, resolution?: string | null, strictResolution?: boolean }} o
+ */
+export function listSettingsKey ({ anilistId, seasonal, app, resolution = null, strictResolution = false }) {
+  return JSON.stringify([rankPrefsFor({ anilistId: Number(anilistId), seasonal, app, resolution }), adultAllowed(app), Boolean(strictResolution)])
+}
+
 /**
  * Build a `rankedModalView` from an extension's structured list payload and the viewer's current settings.
  * Returns `null` if `payload` is not a valid structured list or cannot be ordered.
  *
  * @param {any} payload `.list.json` v2 or `RankResponse`
- * @param {{ anilistId: number, episode: number, resolution?: string | null, seasonal?: any, app?: any, lastUsed?: any, lastSelected?: string | null, checks?: Record<string, { seeders: number, at: number }>, now?: number }} o
+ * @param {{ anilistId: number, episode: number, resolution?: string | null, seasonal?: any, app?: any, lastUsed?: any, lastSelected?: string | null, excludeHashes?: string[] | null, checks?: Record<string, { seeders: number, at: number }>, now?: number }} o
+ *   `excludeHashes`: the releases marked as not this episode: listed, never ahead of the others
  */
-export function rankExtensionList (payload, { anilistId, episode, resolution = null, seasonal = {}, app = {}, lastUsed = null, lastSelected = null, checks = {}, now = Date.now() }) {
+export function rankExtensionList (payload, { anilistId, episode, resolution = null, strictResolution = false, seasonal = {}, app = {}, lastUsed = null, lastSelected = null, excludeHashes = null, checks = {}, now = Date.now() }) {
   if (!isStructuredListPayload(payload)) return null
+  const asCame = payload
+  payload = withRecounts(payload, checks)
   const allowAdult = adultAllowed(app)
   if (isListFilePayload(payload)) {
-    const prefs = rankPrefsFor({ anilistId, seasonal, app, resolution, lastUsed, lastSelected })
+    const prefs = rankPrefsFor({ anilistId, seasonal, app, resolution, lastUsed, lastSelected, excludeHashes: excludeHashes || [] })
     const { lastUsed: used, lastSelected: selected, excludeHashes: left, userInitiated: byHand, ...settings } = prefs
     const viewer = {
       settings,
+      strictResolution: Boolean(strictResolution),
       lastUsed: used ? { group: used.group, ...(used.resolution ? { resolution: used.resolution } : {}), ...(used.bytesPerEpisode ? { bytesPerEpisode: used.bytesPerEpisode } : {}), ...(used.episode != null ? { episode: used.episode } : {}) } : null,
       lastSelected: selected?.hash ?? null,
       excludeHashes: left || [],
@@ -103,14 +164,14 @@ export function rankExtensionList (payload, { anilistId, episode, resolution = n
     if (!ordered) return null
     return {
       status: 'ok',
-      view: rankedModalView(ordered, { episode, checks, now, allowAdult }),
+      view: applyStrictResolutionToView(rankedModalView(ordered, { episode, checks, now, allowAdult }), resolution || settings?.resolution || '', Boolean(strictResolution)),
       source: 'extension-list',
-      rawList: payload
+      rawList: asCame
     }
   }
   return {
     status: 'ok',
-    view: rankedModalView(payload, { episode, checks, now, allowAdult }),
+    view: applyStrictResolutionToView(rankedModalView(payload, { episode, checks, now, allowAdult }), resolution || app?.rssQuality || seasonal?.resolution || '', Boolean(strictResolution)),
     source: 'extension-rank',
     rawList: null
   }
@@ -125,6 +186,7 @@ export function rankExtensionList (payload, { anilistId, episode, resolution = n
  */
 export function chooseExtensionListDownload (payload, { anilistId, episode, seasonal = {}, app = {}, lastUsed = null, excludeHashes = [], excludeNzbPosts = [], seederChecks = {}, userInitiated = false, strictGroup = false, airedAt = null, usenetOverride = null, sizeOverride = null, now = Date.now() }) {
   if (!isListFilePayload(payload)) return null
+  payload = withRecounts(payload, seederChecks)
   const seasonalWithOverrides = sizeOverride != null ? { ...seasonal, autoGrabSize: sizeOverride } : seasonal
   const prefs = rankPrefsFor({ anilistId, seasonal: seasonalWithOverrides, app, lastUsed })
   if (usenetOverride && typeof usenetOverride === 'object') prefs.usenet = { ...(prefs.usenet || {}), ...usenetOverride }

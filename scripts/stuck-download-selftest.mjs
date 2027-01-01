@@ -15,7 +15,7 @@ import { register } from 'node:module'
 
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const stubs = {
-  '/common/modules/torrent.js': stub('const s = globalThis.__stores; export const stagingTorrents = s.staging, seedingTorrents = s.seeding, completedTorrents = s.completed, loadedTorrent = s.loaded, loadingSession = s.loading'),
+  '/common/modules/torrent.js': stub('const s = globalThis.__stores; export const stagingTorrents = s.staging, seedingTorrents = s.seeding, completedTorrents = s.completed, loadedTorrent = s.loaded, loadingSession = s.loading; export const onRefusedDownload = (fn) => { globalThis.__refused = fn }'),
   '/common/modules/networking.js': stub('export const status = globalThis.__stores.network'),
   '/common/modules/seasonal/grab/enqueue.js': stub('export async function isAlreadyLocal () { return !!globalThis.__arrived }'),
   '/common/modules/seasonal/grab/notify.js': stub('export async function notifyGrabReady () {}'),
@@ -56,7 +56,8 @@ globalThis.seasonal = {
   dismissGrab: async ({ anilistId, episode }) => { rows.delete(`${anilistId}:${episode}`) }
 }
 
-const { startStatusBridge, requestStatusBridgeSync } = await import('../common/modules/seasonal/grab/statusBridge.js')
+const { lostHashes } = await import('../common/modules/seasonal/grab/besideRace.js')
+const { startStatusBridge, requestStatusBridgeSync, releaseRefused } = await import('../common/modules/seasonal/grab/statusBridge.js')
 const { giveUpReopens, deadRetriesExhausted, GIVE_UP_REOPEN_MS, MAX_DEAD_RETRIES } = await import('../common/modules/seasonal/grab/hashRematch.js')
 const gaveUp = []
 /** Wait for `ok()` to hold. The limit is no time the test depends on: it only ends a run in which the awaited thing never happens. */
@@ -130,6 +131,50 @@ await fresh({ status: 'downloading' }, { completed: [{ infoHash: HASH, progress:
 await pass(30)
 assert.deepEqual(verdicts(), [], 'paused is not stuck')
 assert.equal(rows.get('1:2').reason, 'paused')
+
+// In the finished list, not whole, and nobody paused it: nothing works on it (the server it comes from did not answer, or it was not
+// started with the app). The record does not say "downloading", and after six hours the episode is looked for again.
+await fresh({ status: 'downloading' }, { completed: [{ infoHash: HASH, progress: 0, incomplete: true }] })
+assert.deepEqual([rows.get('1:2').status, rows.get('1:2').reason], ['queued', 'waiting_to_continue'])
+await pass(5 * 60)
+assert.deepEqual([rows.get('1:2').reason, gaveUp.length], ['waiting_to_continue', 0])
+// It goes on by itself: downloading again.
+stores.completed.value = []
+stores.staging.value = [idle({ progress: 0.2 })]
+await settle()
+assert.deepEqual([rows.get('1:2').status, rows.get('1:2').reason], ['downloading', null])
+stores.staging.value = []
+stores.completed.value = [{ infoHash: HASH, progress: 0.2, incomplete: true }]
+await settle()
+stores.network.value = 'offline'
+await pass(7 * 60)
+assert.equal(rows.get('1:2').reason, 'waiting_to_continue', 'not judged while the computer is offline')
+stores.network.value = 'online'
+await settle()
+assert.deepEqual([rows.get('1:2').status, rows.get('1:2').detail.cause, gaveUp], ['failed', 'download_stopped', [{ anilistId: 1, episode: 2 }]])
+
+// The Download Server refused the release (the engine's word, then the download is gone): remembered for this episode, and not
+// dismissed as a download that never landed. When every
+// release would be refused (the pass), this one is not blamed.
+await fresh({ status: 'queued' }, { staging: [idle()] })
+await globalThis.__refused({ infoHash: HASH.toUpperCase(), reason: 'private' })
+await until(() => rows.get('1:2').status === 'failed', 'the refusal is recorded')
+stores.staging.value = []
+await pass(1)
+assert.deepEqual([rows.get('1:2').status, rows.get('1:2').reason, lostHashes(rows.get('1:2'))], ['failed', 'server_refused', [HASH]])
+await fresh({ status: 'queued' }, { staging: [idle()] })
+await releaseRefused(HASH, 'pass')
+assert.deepEqual([rows.get('1:2').status, rows.get('1:2').reason, lostHashes(rows.get('1:2'))], ['failed', 'server_pass_refused', []])
+
+// The server does not answer: the engine lists the download as waiting and asks again by itself. It says so, and is never given up.
+await fresh({ status: 'downloading' }, { staging: [idle({ relay: true, waiting: true })] })
+await pass(8 * 60)
+assert.deepEqual([rows.get('1:2').status, rows.get('1:2').reason, gaveUp.length], ['queued', 'waiting_for_server', 0])
+
+// A built-in Usenet download is in none of the lists: its record stands for as long as it runs.
+await fresh({ status: 'queued', hash: undefined, usenetJob: 'nzb-1', nzbFailed: ['nzb:a:1'] }, {})
+await pass(40)
+assert.deepEqual(rows.get('1:2').nzbFailed, ['nzb:a:1'])
 
 // Paused in staging (e.g. low disk space `noSpace: true`): stall clock stays held while paused, so resuming gets a fresh 12-minute window.
 await fresh({ status: 'queued' }, { staging: [idle({ paused: true, noSpace: true })] })

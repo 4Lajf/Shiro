@@ -1,4 +1,4 @@
-import { chooseNext } from './dpadChoice.js'
+import { chooseNext, keepsArrowKey } from './dpadChoice.js'
 import { layerInfoOf, clippedBox } from './dpadNavigate.js'
 import { isElementShown } from './windowFocus.js'
 import { registerBackOverlay } from '@/modules/navigation.js'
@@ -177,8 +177,12 @@ export function popover (node, options) {
       focusInSight(list[next])
     } else if (ARROWS[event.key]) {
       const active = /** @type {HTMLElement} */ (document.activeElement)
-      // Let text inputs inside searchable popovers move the caret left/right normally.
-      if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && (active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA')) return
+      // Left and Right move the caret of a text field in the panel; with nowhere to go in its text they stay in the panel too, or
+      // the focus went to a control behind it and the panel was left open.
+      if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && keepsArrowKey(active, event.key)) {
+        event.stopPropagation()
+        return
+      }
       event.preventDefault()
       event.stopPropagation()
       const list = controls()

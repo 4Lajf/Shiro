@@ -4,7 +4,9 @@
  */
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { createWorkerExitRecord, reportUncaught, uncaughtText } from './workerExit.js'
+import { createCrashCount, createWorkerExitRecord, CRASH_WINDOW_MS, MOST_CRASHES, reportUncaught, startsEngineAgain, uncaughtText } from './workerExit.js'
+import { loginItemToSave, readLoginItem } from './loginItem.js'
+import { createWindowShow } from './windowShow.js'
 
 // The engine's side: an error nothing caught is sent on, and the listener itself never throws.
 const engine = new EventEmitter()
@@ -44,5 +46,55 @@ assert.equal(
 assert.ok(record.describeExit(undefined, false).includes('reason "unknown", exit code unknown'))
 assert.equal(record.describeRestart(2, true), 'The torrent engine is started again (restart 2 within a minute).')
 assert.equal(record.describeRestart(5, false), 'The torrent engine is not started again: 5 restarts within a minute.')
+
+// The engine is started again whatever ended it, but not while the app closes and not for one already replaced.
+assert.equal(startsEngineAgain({ quitting: false, current: true }), true)
+assert.equal(startsEngineAgain({ quitting: true, current: true }), false)
+assert.equal(startsEngineAgain({ quitting: false, current: false }), false)
+
+// The app's window: every start is a new process, so the count is read back from the app's own file each time.
+{
+  const file = {}
+  const store = { get: (key) => file[key], set: (key, value) => { file[key] = JSON.parse(JSON.stringify(value)) } }
+  const start = () => createCrashCount(store, () => clock)
+  for (let i = 1; i < MOST_CRASHES; i++) { clock += 10_000; assert.equal(start().note(), false, `end ${i}: started again`) }
+  clock += 10_000
+  assert.equal(start().note(), true, 'too many in a row: not started again')
+  assert.equal(start().note(), false, 'a start by hand afterwards counts afresh')
+  start().clear()
+  for (let i = 0; i < 20; i++) { clock += CRASH_WINDOW_MS; assert.equal(start().note(), false, 'far apart is not in a row') }
+  for (let i = 0; i < 20; i++) { clock += 1_000; start().note(); start().clear(); assert.deepEqual(Object.values(file), [[]], 'a good run forgets them') }
+  file.windowCrashes = 'damaged'
+  assert.equal(start().note(), false)
+  assert.equal(createCrashCount({ get: () => undefined, set: () => { throw new Error('disk full') } }).note(), false, 'a count that cannot be kept stops nothing')
+}
+
+// Starting with the system: Windows answers "on" only for the very arguments the entry was saved with.
+{
+  let entry = null
+  const windows = ({ args }) => ({ openAtLogin: !!entry && entry.args.join() === args.join() })
+  for (const [openAtLogin, startMinimized] of [[false, false], [true, false], [true, true]]) {
+    const saved = loginItemToSave({ openAtLogin, startMinimized })
+    entry = saved.openAtLogin ? saved : null
+    assert.deepEqual(readLoginItem(windows, 'win32'), { supported: true, openAtLogin, startMinimized })
+  }
+  assert.deepEqual(loginItemToSave({ openAtLogin: false, startMinimized: true }), { openAtLogin: false, openAsHidden: false, args: [] })
+  assert.deepEqual(readLoginItem(() => ({ openAtLogin: true }), 'darwin'), { supported: true, openAtLogin: true, startMinimized: false }, 'a Mac has one answer for both')
+}
+
+// The first opening of the window: by itself once its page is drawn; in an app started minimized only when it is asked for.
+{
+  const usual = createWindowShow(false)
+  assert.equal(usual.ask(), false, 'nothing to show before the page is drawn')
+  assert.equal(usual.pageDrawn(), true)
+  assert.equal(usual.ask(), true)
+  const hidden = createWindowShow(true)
+  assert.equal(hidden.pageDrawn(), false, 'started minimized: stays hidden')
+  assert.equal(hidden.ask(), true, 'asked for: opens')
+  assert.equal(hidden.pageDrawn(), false, 'its page loaded anew does not open it')
+  const early = createWindowShow(true)
+  assert.equal(early.ask(), false)
+  assert.equal(early.pageDrawn(), true, 'asked for before its page was drawn: opens with it')
+}
 
 console.log('workerExit selftest: ok')

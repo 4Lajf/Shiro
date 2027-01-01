@@ -76,7 +76,7 @@ try {
     endSec: 1.2,
     format: 'mp4',
     includeSubs: true,
-    outputDir: outDir,
+    folder: outDir,
     filename: 'clip-sub.mp4',
     ffmpegPath: bin
   })
@@ -93,7 +93,7 @@ try {
     endSec: 1.2,
     format: 'mp4',
     includeSubs: true,
-    outputDir: outDir,
+    folder: outDir,
     filename: 'clip-fallback.mp4',
     ffmpegPath: bin
   })
@@ -111,13 +111,32 @@ try {
     includeSubs: false,
     gifFps: 10,
     gifWidth: 160,
-    outputDir: outDir,
+    folder: outDir,
     filename: 'clip.gif',
     ffmpegPath: bin
   })
   assert.equal(gifRes.ok, true, `GIF clip export failed: ${gifRes.error}`)
   const gifBytes = fs.readFileSync(gifRes.path)
   assert.equal(gifBytes.subarray(0, 6).toString('ascii'), 'GIF89a', 'exported GIF must start with GIF89a header')
+
+  // 3b. Burned-in subtitles stand where the viewer's delay put them, in a video and in a GIF.
+  const black = path.join(tmp, 'black.mkv')
+  const genBlack = spawnSync(bin, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=black:size=320x180:rate=15:duration=6', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', black], { encoding: 'utf8', timeout: 30_000, windowsHide: true })
+  assert.equal(genBlack.status, 0, `failed to make the black video: ${genBlack.stderr}`)
+  const line = fs.readFileSync(assPath, 'utf8').replace('0:00:00.00,0:00:02.00', '0:00:02.00,0:00:04.00')
+  const isShown = async (format, startSec, subtitleDelay) => {
+    const res = await exportAnimeClip({ videoPath: black, startSec, endSec: startSec + 0.5, format, subtitleContent: line, subtitleName: 'line.ass', subtitleDelay, folder: outDir, filename: `delay.${format}`, gifWidth: 320 })
+    assert.equal(res.ok, true, `${format} with a delay of ${subtitleDelay}: ${res.error}`)
+    const frame = spawnSync(bin, ['-loglevel', 'error', '-i', res.path, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { timeout: 30_000, windowsHide: true, maxBuffer: 1024 * 1024 }).stdout
+    assert.equal(frame.length, 320 * 180)
+    return frame.some((light) => light > 120)
+  }
+  for (const format of ['mp4', 'gif']) {
+    assert.deepEqual([await isShown(format, 1, 0), await isShown(format, 2.5, 0)], [false, true], `${format}: no delay`)
+    assert.deepEqual([await isShown(format, 2.5, 1.5), await isShown(format, 5, 1.5)], [false, true], `${format}: later`)
+    assert.deepEqual([await isShown(format, 1, -1.5), await isShown(format, 3, -1.5)], [true, false], `${format}: earlier`)
+  }
+  assert.equal(await isShown('mp4', 0.5, 1.5), false, 'a clip that starts before the delay is over')
 
   // 4. Plain-language error wording on failure (never leaks raw "ffmpeg" or stderr).
   const badRes = await exportAnimeClip({
@@ -126,7 +145,7 @@ try {
     endSec: 1.0,
     format: 'mp4',
     includeSubs: false,
-    outputDir: outDir,
+    folder: outDir,
     filename: 'bad.mp4',
     ffmpegPath: bin
   })

@@ -27,6 +27,22 @@ export function makeOpener (shell, { appLinks = false } = {}) {
 }
 
 /**
+ * The secure DNS address as Electron wants it: a template (RFC 8484), so "https://dns.example/dns-query{?dns}" keeps its braces,
+ * which `URL` would encode. Empty when it is no https address.
+ * @param {unknown} address
+ */
+export function dnsTemplate (address) {
+  const raw = String(address ?? '').trim()
+  try {
+    const { protocol, href } = new URL(raw)
+    if (protocol !== 'https:') return ''
+    return /^[^\s{}]+\{[?&][\w,]+\}$/.test(raw) ? raw : href
+  } catch {
+    return ''
+  }
+}
+
+/**
  * Keeps a window on its own page. A link that would open a new window or take the window elsewhere is stopped; when `open` is
  * given, a web link is opened with it (the system browser) instead. A reload of the page itself goes through.
  * @param {import('electron').WebContents} contents

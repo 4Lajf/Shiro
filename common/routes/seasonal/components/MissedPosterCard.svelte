@@ -7,6 +7,7 @@
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
   import FitWords from '@/components/FitWords.svelte'
   import Spinner from '@/components/Spinner.svelte'
+  import { cardEpisode, episodeZeroVersion, fileEpisode, listEpisode } from '@/modules/anime/nextEpisode.js'
   import { formatMap, formatMapShort, formatAiringWeekday, formatAiringClock, getEpisodeTitle } from '@/modules/anime/anime.js'
   import { countdown, baseFontSize, resizeObserver, minuteClock, secondClock } from '@/modules/util.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
@@ -35,6 +36,7 @@
   import { modal } from '@/modules/navigation.js'
   import { grabQueue, retryGrab } from '@/modules/seasonal/grab/client.js'
   import { eventReasonInfo, reasonLabel } from '@/modules/seasonal/grab/reasons.js'
+  import { usenetJobs, stopUsenetJob } from '@/modules/seasonal/grab/usenetJobs.js'
   import { badgeLabel, isUnderWay, isWaitingForGroup, waitingBehind } from '@/modules/seasonal/grab/grabBadge.js'
   import { pickDownloadFolder } from '@/modules/downloadFolder.js'
   import { seasonalSettings } from '@/modules/seasonal/settings.js'
@@ -119,7 +121,7 @@
   function refreshAiringInfo () {
     airingInfo = card.airingAtInfo ? formatLiveCountdown(card.airingAtInfo) : null
     // A broadcast break for everyone; a dub's delay only for a viewer who prefers dubs (delayNoticeCore.js).
-    delayNotice = resolveDelayNotice(media?.id, card?.nextEpisode, card.airingAtInfo, { dub: !!settings.value?.preferDubs, media })
+    delayNotice = resolveDelayNotice(media?.id, listNumber(card), card.airingAtInfo, { dub: !!settings.value?.preferDubs, media })
     // If a broadcast break moved the episode later than AniList's base schedule, count down to the delayed time so the
     // line above the poster and the banner agree.
     if (delayNotice?.source === 'broadcast' && delayNotice.until instanceof Date && card.airingAtInfo?.time instanceof Date &&
@@ -152,6 +154,10 @@
         refreshAiringInfo()
       })
     }
+  }
+
+  function listNumber (of) {
+    return of?.nextEpisode == null ? null : listEpisode(cardEpisode(of), of.media?.id)
   }
 
   let titleKey = ''
@@ -192,16 +198,17 @@
     scheduleUnsub?.()
   })
 
-  $: if (card.airingAtInfo) refreshAiringInfo()
-  $: loadEpisodeTitle(media, card?.nextEpisode ?? card?.upcomingEpisode)
+  $: if (card.airingAtInfo) ($episodeZeroVersion, refreshAiringInfo())
+  // Titles and dates go by AniList's own count, which numbers an episode 0 as its first.
+  $: loadEpisodeTitle(media, ($episodeZeroVersion, listNumber(card)) ?? card?.upcomingEpisode)
 
   $: airedCount = Math.max(0, card.latestAired || 0)
   $: watchedCount = Math.min(Math.max(0, card.progress || 0), airedCount || card.progress || 0)
   $: behindCount = Math.max(0, card.behind || (airedCount - watchedCount))
-  $: canGrab = canPlayOrGrabEpisode(card) && behindCount > 0
+  $: canGrab = ($episodeZeroVersion, canPlayOrGrabEpisode(card)) && behindCount > 0
   /** Latest unwatched episode — actions only target this ep. */
   $: grabTargetEp = behindCount > 0
-    ? (Number(card.nextEpisode) || watchedCount + 1)
+    ? ($episodeZeroVersion, cardEpisode(card) ?? fileEpisode(watchedCount, card.media?.id) + 1)
     : null
   $: upcomingEp = card.upcomingEpisode
     ?? media?.nextAiringEpisode?.episode
@@ -235,6 +242,8 @@
           : null
     : null
   $: grabPaused = grabEvent?.reason === 'paused'
+  // A built-in Usenet download is not in Downloads: how far it is, and the way to stop it, are here.
+  $: usenetJob = grabEvent?.usenetJob ? $usenetJobs.find((job) => job.id === grabEvent.usenetJob) || null : null
   $: grabLabel = grabEvent ? formatGrabLabel(grabEvent, waitClock) : ''
   $: grabReason = grabEvent ? eventReasonInfo(grabEvent) : null
   $: showGrabBadge = grabTone === 'down' || grabTone === 'fail' || grabTone === 'wait'
@@ -249,7 +258,7 @@
   $: if (largeMarkText && privateNote.length > PRIVATE_NOTE_FITS_LARGE) privateNoteShort = privatelyAvailableNote([{}])
 
   // Progress bar: blue watched · yellow on-disk unwatched · red missing
-  $: diskBehind = mergeDiskWithGrab(card, $localDiskMap, showEvents, waitClock)
+  $: diskBehind = ($episodeZeroVersion, mergeDiskWithGrab(card, $localDiskMap, showEvents, waitClock))
   // When the nearest running wait of this show ends, the clock moves and the poster reads the records again.
   let waitClock = Date.now()
   let waitTimer = null
@@ -278,8 +287,8 @@
   function mergeDiskWithGrab (c, map, events, clock) {
     const counted = countBehindDisk(c, map)
     if (!counted.behind || !c?.media?.id) return { ...counted, waiting: 0 }
-    const progress = Math.max(0, Number(c.progress) || 0)
-    const aired = Math.max(0, Number(c.latestAired) || 0)
+    const progress = fileEpisode(Math.max(0, Number(c.progress) || 0), c.media.id)
+    const aired = fileEpisode(Math.max(0, Number(c.latestAired) || 0), c.media.id)
     // An episode still waiting for the viewer's groups is not marked red as missing (7.13); the tip counts it on its own.
     const waiting = Math.min(counted.missing, waitingBehind(events, { progress, aired, now: clock, onDisk: (ep) => !!map?.[`${c.media.id}:${ep}`] }))
     const base = { ...counted, missing: counted.missing - waiting, waiting }
@@ -385,7 +394,7 @@
   function targetEpisode () {
     if (grabTargetEp != null) return grabTargetEp
     const latest = Number(card?.latestAired)
-    return Number.isFinite(latest) && latest >= 1 ? latest : null
+    return Number.isFinite(latest) && latest >= 1 ? fileEpisode(latest, card.media?.id) : null
   }
 
   /**
@@ -571,6 +580,15 @@
     }
   }
 
+  /** Whether the popover was open when the press began: a tap focuses the mark first, which opens it, and its click closed it again. */
+  let grabOpenAtPress = null
+  function onGrabBadgeClick () {
+    const wasOpen = grabOpenAtPress ?? grabHover
+    grabOpenAtPress = null
+    if (wasOpen) grabHover = false
+    else onGrabBadgeEnter()
+  }
+
   function onGrabBadgePointerEnter (e) {
     if (e?.pointerType && e.pointerType !== 'mouse') return
     onGrabBadgeEnter()
@@ -621,7 +639,7 @@
   <div class="item load-in small-card d-flex flex-column">
     {#if previewMode === 'episode'}
       <div
-        class="w-full text-center episode-title font-weight-bold"
+        class="w-full text-center episode-title font-weight-very-bold"
         class:text-white={!!episodeTitle}
         class:episode-title-empty={!episodeTitle}
         title={episodeTitle || undefined}
@@ -697,7 +715,8 @@
           on:focusin={onGrabBadgeEnter}
           on:focusout={onGrabBadgeFocusOut}
           on:keydown={onGrabBadgeKey}
-          on:click|stopPropagation={() => { if (grabHover) grabHover = false; else onGrabBadgeEnter() }}
+          on:pointerdown={() => { grabOpenAtPress = grabHover }}
+          on:click|stopPropagation={onGrabBadgeClick}
         >
           <div
             class="grab-mark"
@@ -780,6 +799,18 @@
                       <span>{privateNote}</span>
                     </div>
                   {/if}
+                </div>
+              {/if}
+
+              {#if usenetJob}
+                <div class="grab-hover-body">
+                  <div class="grab-hover-meta">{usenetJob.waiting ? 'Waits for another Usenet download to finish' : usenetJob.percent != null ? `${usenetJob.percent}% downloaded` : 'Starting'}</div>
+                </div>
+                <div class="grab-hover-actions">
+                  <button type="button" class="ui-btn ui-btn-quiet ui-btn-sm grab-hover-btn" disabled={usenetJob.isStopped} on:click|stopPropagation={() => stopUsenetJob(usenetJob.id)}>
+                    <X size="1.3rem" />
+                    <span>Stop download</span>
+                  </button>
                 </div>
               {/if}
 
@@ -883,7 +914,7 @@
       </div>
     </div>
     <div
-      class="text-white font-weight-bold font-size-16 title overflow-hidden pointer"
+      class="text-white font-weight-very-bold font-size-16 title overflow-hidden pointer"
       class:one-line={hasNote}
       role="button"
       tabindex="-1"

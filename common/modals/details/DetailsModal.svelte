@@ -39,20 +39,23 @@
   import SmallCard from '@/components/cards/SmallCard.svelte'
   import SmallCardSk from '@/components/skeletons/SmallCardSk.svelte'
   import Helper from '@/modules/providers/helper.js'
+  import { localMediaListEntry } from '@/modules/localList/index.js'
   import { resizeObserver } from '@/modules/util.js'
   import { modal } from '@/modules/navigation.js'
   import DOMPurify from 'dompurify'
   import { marked } from 'marked'
   import { DESCRIPTION_TAGS, DESCRIPTION_ATTR, webLinksOnly, clickedLink, collapseEmptyDescriptionLines } from '@/modules/descriptionHtml.js'
-  import { buildFranchiseWatchOrder } from '@/modules/anime/franchiseGraph.js'
+  import { buildFranchiseWatchOrder, missingShows } from '@/modules/anime/franchiseGraph.js'
   import { grabQueue } from '@/modules/seasonal/grab/client.js'
   import { confirmDownloadPlan, needsMissingConfirm } from '@/modules/seasonal/grab/bulkConfirm.js'
   import { gatherDownloadContext, startBulkDownloadJob } from '@/modules/seasonal/grab/bulkQueue.js'
+  import { fileEpisode, learnEpisodeZero } from '@/modules/anime/nextEpisode.js'
   import { isOnDisk } from '@/modules/seasonal/grab/localDisk.js'
   import { libraryHasEpisode } from '@/modules/library/diskMap.js'
   import { reasonLabel } from '@/modules/seasonal/grab/reasons.js'
-  import { remoteServerCanDownload, remoteServerLabel, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
+  import { remoteServerCanDownload, remoteServerLabel, remoteServerState, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
   import { chooseDownloadTarget } from '@/modules/remoteServer/downloadTarget.js'
+  import { sendEpisodesToPc, sentToPcLine } from '@/modules/library/sendToPc.js'
   import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
   import { toast } from 'svelte-sonner'
   import { Play, ArrowDown01, ArrowUp10, Download, ArrowRight, ArrowLeft, MoreHorizontal, ExternalLink, StickyNote, PencilLine, FileText, GitBranch, Sparkles, X } from 'lucide-svelte'
@@ -116,6 +119,22 @@
       || show.stats === undefined
   }
   let fullFor = null
+  let fullLoading = false
+  // The whole show did not come (an outage, no connection): asked for again when the connection is back, and every minute while its
+  // page is open. It stayed without its description until the page was opened anew.
+  let fullMissing = false
+  let fullRetryTimer = null
+  function retryFull () {
+    clearTimeout(fullRetryTimer)
+    if (fullMissing) fullFor = null
+  }
+  let wasOffline = /offline/i.test(networkStatus.value)
+  onDestroy(networkStatus.subscribe((value) => {
+    const offline = /offline/i.test(value)
+    if (wasOffline && !offline) retryFull()
+    wasOffline = offline
+  }))
+  onDestroy(() => clearTimeout(fullRetryTimer))
   $: if (!staticMedia) fullFor = null
   $: if (staticMedia?.id && needsFullDetails(staticMedia) && fullFor !== staticMedia.id) loadFull(staticMedia.id)
   let warmedFor = null
@@ -124,15 +143,18 @@
     warmedFor = staticMedia.id
     warmNextEpisode(staticMedia)
   }
-  function warmNextEpisode (show) {
+  async function warmNextEpisode (show) {
     if (!show?.id || show.status === 'NOT_YET_RELEASED' || $networkStatus === 'offline' || !shiroSourceEnabled()) return
     const client = releaseIndexClient()
     if (!client) return
+    await learnEpisodeZero([show])
+    if (staticMedia?.id !== show.id) return
     const maxAired = getMediaMaxEp(show, true)
     if (show.status !== 'FINISHED' && maxAired <= 0) return
     const prog = ['CURRENT', 'REPEATING', 'PAUSED', 'DROPPED'].includes(show.mediaListEntry?.status) ? (Number(show.mediaListEntry?.progress) || 0) : 0
-    const episode = prog > 0 && (!maxAired || prog < maxAired) ? prog + 1 : 1
-    if (show.status !== 'FINISHED' && maxAired > 0 && episode > maxAired) return
+    const count = prog > 0 && (!maxAired || prog < maxAired) ? prog + 1 : 1
+    if (show.status !== 'FINISHED' && maxAired > 0 && count > maxAired) return
+    const episode = fileEpisode(count, show.id)
     const byShow = cache.getEntry(caches.HISTORY, 'lastMagnet')?.[`${show.id}`]
     const lastSelected = String((byShow?.[`${episode}`] || byShow?.batch)?.hash || '')
     warmEpisodeReleases({
@@ -150,17 +172,31 @@
   }
   /** @param {number} id */
   async function loadFull (id) {
+    clearTimeout(fullRetryTimer)
     fullFor = id
+    fullLoading = true
+    fullMissing = false
+    let isAnswered = false
     try {
       let full = (await anilistClient.searchIDSingle({ id }))?.data?.Media
       if ((!full || needsFullDetails(full)) && $networkStatus !== 'offline') {
-        full = (await anilistClient.searchIDSingle({ id, skipCache: true }))?.data?.Media || full
+        const res = await anilistClient.searchIDSingle({ id, skipCache: true })
+        isAnswered = Boolean(res?.data?.Media && !res.fromFallback)
+        full = res?.data?.Media || full
       }
+      if (full && !needsFullDetails(full)) isAnswered = true
       if (full && staticMedia?.id === id) {
+        const localEntry = (!Helper.isAuthorized() && !staticMedia.mediaListEntry && !full.mediaListEntry)
+          ? localMediaListEntry(id)
+          : null
+        const resolvedListEntry = staticMedia.mediaListEntry ?? full.mediaListEntry ?? localEntry
+        if (localEntry && mediaCache.value?.[id] && !mediaCache.value[id].mediaListEntry) {
+          mediaCache.update((cur) => cur?.[id] && !cur[id].mediaListEntry ? { ...cur, [id]: { ...cur[id], mediaListEntry: localEntry } } : cur)
+        }
         staticMedia = {
           ...staticMedia,
           ...full,
-          mediaListEntry: staticMedia.mediaListEntry ?? full.mediaListEntry,
+          mediaListEntry: resolvedListEntry,
           isFavourite: staticMedia.isFavourite ?? full.isFavourite,
           tags: full.tags ?? staticMedia.tags,
           genres: full.genres ?? staticMedia.genres
@@ -168,15 +204,22 @@
       }
     } catch (e) {
       console.warn('[details] could not load the whole show', e)
+    } finally {
+      if (fullFor === id) {
+        fullLoading = false
+        fullMissing = !isAnswered
+        if (fullMissing) fullRetryTimer = setTimeout(retryFull, 60_000)
+      }
     }
   }
-  $: watched = media?.mediaListEntry?.status === 'COMPLETED'
-  $: hasSpoiler = $settings.spoilerStatus.includes(media?.mediaListEntry?.status ?? 'NOTONLIST')
-  $: userProgress = ['CURRENT', 'REPEATING', 'PAUSED', 'DROPPED'].includes(media?.mediaListEntry?.status) && media?.mediaListEntry?.progress
+  $: effectiveListEntry = liveMedia?.mediaListEntry || (!Helper.isAuthorized() && liveMedia?.id ? localMediaListEntry(liveMedia.id) : null)
+  $: watched = effectiveListEntry?.status === 'COMPLETED'
+  $: hasSpoiler = $settings.spoilerStatus.includes(effectiveListEntry?.status ?? 'NOTONLIST')
+  $: userProgress = ['CURRENT', 'REPEATING', 'PAUSED', 'DROPPED'].includes(effectiveListEntry?.status) && effectiveListEntry?.progress
   $: airedMaxForShow = staticMedia
     ? (Number(getMediaMaxEp(staticMedia, true)) || (staticMedia.status === 'FINISHED' ? Number(staticMedia.episodes) || 0 : 0))
     : 0
-  $: watchedForShow = Number(media?.mediaListEntry?.progress) || 0
+  $: watchedForShow = Number(effectiveListEntry?.progress) || 0
   $: remainingUnwatched = (staticMedia && staticMedia.status !== 'NOT_YET_RELEASED' && !watched && airedMaxForShow > watchedForShow)
     ? (airedMaxForShow - watchedForShow)
     : 0
@@ -185,6 +228,13 @@
   async function downloadRemainingEpisodes () {
     if (!staticMedia?.id || remainingUnwatched < 1 || downloadingRemaining) return
     const showName = anilistClient.title(staticMedia) || 'Anime'
+    // The page can be closed or show another show before the question is answered or the last episode is sent.
+    const show = staticMedia
+    const watchedTo = watchedForShow
+    const airedTo = airedMaxForShow
+    await learnEpisodeZero([show])
+    const startEp = fileEpisode(watchedTo, show.id) + 1
+    const endEp = fileEpisode(airedTo, show.id)
     const target = await chooseDownloadTarget({
       title: `Download remaining episodes of ${showName}`,
       message: `Save ${remainingUnwatched} remaining episode${remainingUnwatched === 1 ? '' : 's'} on your phone or send them to ${remoteServerLabel.value || 'your PC'}?`
@@ -192,39 +242,30 @@
     if (!target || target === 'none') return
     downloadingRemaining = true
     try {
-      const startEp = Math.max(1, watchedForShow + 1)
       if (target === 'remote') {
-        const endEp = Math.min(airedMaxForShow, startEp + 23)
-        let queued = 0
-        let failedCount = 0
-        for (let ep = startEp; ep <= endEp; ep += 1) {
-          const res = await sendDownloadToRemote(buildRemoteDownloadPayload({ media: staticMedia, episode: ep }), { quiet: true })
-          if (res?.ok) queued += 1
-          else failedCount += 1
-        }
-        if (queued > 0) {
-          toast.success(showName, {
-            description: failedCount > 0
-              ? `Queued ${queued} episode${queued === 1 ? '' : 's'} on your PC (${failedCount} failed).`
-              : `Queued ${queued} remaining episode${queued === 1 ? '' : 's'} on your PC.`
-          })
-        } else {
-          toast.error(showName, { description: 'Could not queue remaining episodes on your PC.' })
-        }
+        const pc = remoteServerLabel.value || 'your PC'
+        if (endEp > startEp) toast.message(showName, { description: `Sending ${endEp - startEp + 1} episodes to ${pc}.` })
+        const sent = await sendEpisodesToPc({
+          startEp,
+          endEp,
+          send: (episode) => sendDownloadToRemote(buildRemoteDownloadPayload({ media: show, episode }), { quiet: true }),
+          connected: () => remoteServerState.value?.status === 'connected'
+        })
+        toast[sent.queued > 0 ? 'success' : 'error'](showName, { description: sentToPcLine(sent, pc) })
         return
       }
       const queuedEps = new Set(
         ($grabQueue || [])
-          .filter((r) => Number(r?.anilistId) === Number(staticMedia.id) && ['queued', 'downloading', 'queued_nzb'].includes(r?.status))
+          .filter((r) => Number(r?.anilistId) === Number(show.id) && ['queued', 'downloading', 'queued_nzb'].includes(r?.status))
           .map((r) => Number(r.episode))
       )
-      const duration = Number(staticMedia?.duration) > 0 ? Number(staticMedia.duration) : 24
-      const cover = staticMedia?.coverImage?.large || staticMedia?.coverImage?.medium || ''
+      const duration = Number(show.duration) > 0 ? Number(show.duration) : 24
+      const cover = show.coverImage?.large || show.coverImage?.medium || ''
       const targets = []
-      for (let ep = startEp; ep <= airedMaxForShow; ep += 1) {
-        const onDisk = isOnDisk(staticMedia.id, ep) || libraryHasEpisode(staticMedia.id, ep)
+      for (let ep = startEp; ep <= endEp; ep += 1) {
+        const onDisk = isOnDisk(show.id, ep) || libraryHasEpisode(show.id, ep)
         targets.push({
-          anilistId: staticMedia.id,
+          anilistId: show.id,
           nextEpisode: ep,
           displayTitle: showName,
           cover,
@@ -260,9 +301,9 @@
         return
       }
       const res = await startBulkDownloadJob({
-        anilistId: staticMedia.id,
+        anilistId: show.id,
         episodes: chosenTargets.map((t) => Number(t.nextEpisode)),
-        media: staticMedia,
+        media: show,
         displayTitle: showName,
         cover,
         sizeOverride
@@ -271,7 +312,7 @@
         toast.message(showName, { description: res.enqueued > 0 ? `Cancelled remaining. Queued ${res.enqueued} episode${res.enqueued === 1 ? '' : 's'}.` : 'Download cancelled.' })
       } else if (res?.picker) {
         toast.message(`${showName} · Episode ${res.picker.episode}`, { description: reasonLabel(res.picker.reason) })
-        modal.open(modal.TORRENT_MENU, { media: staticMedia, episode: res.picker.episode })
+        modal.open(modal.TORRENT_MENU, { media: show, episode: res.picker.episode })
       } else if (res?.ok) {
         toast.success(showName, { description: `Queued ${res.enqueued} episode${res.enqueued === 1 ? '' : 's'}${res.group ? ` from ${res.group}` : ''}.` })
       } else {
@@ -286,11 +327,13 @@
   }
 
   let relationsViewMode = 'cards'
+  /** Whether the adult-content setting lets a related show be shown. @param {any} node */
+  const adultAllowed = (node) => !(settings.value.adult === 'none' && node.isAdult) && !(settings.value.adult !== 'hentai' && node.genres?.includes('Hentai'))
   $: filteredRelations = (staticMedia?.relations?.edges || [])
-    .filter(({ node, relationType }) => relationType !== 'CHARACTER' && node.type === 'ANIME' && node.format !== 'MUSIC' && !(settings.value.adult === 'none' && node.isAdult) && !(settings.value.adult !== 'hentai' && node.genres?.includes('Hentai')) && !missingIds.includes(node.id))
+    .filter(({ node, relationType }) => relationType !== 'CHARACTER' && node.type === 'ANIME' && node.format !== 'MUSIC' && adultAllowed(node) && !missingIds.includes(node.id))
     .sort((a, b) => (a.node.seasonYear || Infinity) - (b.node.seasonYear || Infinity))
   $: franchiseGraph = staticMedia
-    ? buildFranchiseWatchOrder(staticMedia, { mediaLookup: $mediaCache, allowedEdges: filteredRelations })
+    ? ($settings.titleLang, buildFranchiseWatchOrder(staticMedia, { mediaLookup: $mediaCache, allowedEdges: filteredRelations, isAllowed: adultAllowed, titleOf: (show) => anilistClient.title(show) }))
     : { mainChain: [], sideBranches: [], totalCount: 0, completedCount: 0 }
 
   function statusBadgeLabel (st) {
@@ -320,17 +363,17 @@
   $: searchIDS = staticMedia && (async () => {
     const searchIDS = [...(staticMedia.relations?.edges?.filter(({ node }) => node.type === 'ANIME').map(({ node }) => node.id) || []), ...((await recommendations)?.data?.Media?.recommendations?.edges?.map(({ node }) => node.mediaRecommendation?.id) || [])]
     if (searchIDS.length === 0) {
-      missingIds = searchIDS.filter(id => !mediaCache.value[id])
+      missingIds = []
       return Promise.resolve([])
     }
     const result = await anilistClient.searchAllIDS({ page: 1, perPage: 50, id: searchIDS })
-    missingIds = searchIDS.filter(id => !mediaCache.value[id])
+    missingIds = missingShows(searchIDS, mediaCache.value, result)
     return Promise.resolve({
       ...result,
       data: {
-        ...result.data,
+        ...result?.data,
         Page: {
-          ...result.data.Page,
+          ...result?.data?.Page,
           media: (result?.data?.Page?.media || []).filter(media => mediaCache.value[media.id])
         }
       }
@@ -619,7 +662,7 @@
     if (autoDownloadAsked) {
       stopWhenAvailable(staticMedia.id)
     } else {
-      const fromEp = Number(staticMedia?.nextAiringEpisode?.episode) || 1
+      const fromEp = fileEpisode(Number(staticMedia?.nextAiringEpisode?.episode) || 1, staticMedia.id)
       askWhenAvailable({ anilistId: staticMedia.id, episode: fromEp, title: anilistClient.title(staticMedia) || null, aired: false })
     }
   }
@@ -805,7 +848,7 @@
               </div>
               <div class='hero-info pl-sm-20 ml-sm-20'>
                 <div class='identity'>
-                  <h1 class='font-weight-bold text-white select-all mb-0 font-scale-40 details-title' class:long-title={shownTitle?.length > 60} title={shownTitle} data-tip-overflow use:cutText>{shownTitle}</h1>
+                  <h1 class='font-weight-very-bold text-white select-all mb-0 font-scale-40 details-title' class:long-title={shownTitle?.length > 60} title={shownTitle} data-tip-overflow use:cutText>{shownTitle}</h1>
                   {#if altTitle}
                     <div class='alt-titles select-all' title={altTitle} data-tip-overflow use:cutText>{altTitle}</div>
                   {/if}
@@ -911,7 +954,7 @@
               <div
                 class='synopsis-body font-size-16 pt-20'
                 class:phone-synopsis-clamp={$phoneLayout && !synopsisExpanded}
-                class:text-spoiler={hasSpoiler && ['strict', 'hermit'].includes($settings.spoilers)}
+                class:text-spoiler={hasSpoiler && ['moderate', 'strict', 'hermit'].includes($settings.spoilers)}
                 on:click={openDescriptionLink}
               >
                 {@html sanitize(staticMedia.description)}
@@ -923,9 +966,12 @@
               {/if}
             {:else}
               <div class='mt-15'>
+                <!-- null is AniList's own "none"; undefined was never read. -->
                 <SectionEmpty
                   icon={FileText}
-                  title='No synopsis'
+                  title={staticMedia.description !== undefined ? 'No synopsis' : fullLoading ? 'Loading synopsis' : 'The synopsis could not be loaded'}
+                  busy={staticMedia.description === undefined && fullLoading}
+                  onRetry={staticMedia.description === undefined && !fullLoading ? () => loadFull(staticMedia.id) : null}
                 />
               </div>
             {/if}
@@ -974,7 +1020,7 @@
                 {/if}
               </div>
             </div>
-            <CastAndStaff extra={detailsExtra} mediaId={staticMedia.id} />
+            <CastAndStaff extra={detailsExtra} mediaId={staticMedia.id} onRetry={() => { detailsExtra = anilistClient.detailsExtra({ id: staticMedia.id }) }} />
             <div class='d-lg-block'>
               {#if filteredRelations.length}
                 <div class='relations-view-bar d-flex align-items-center mt-15 mb-5'>
@@ -1080,7 +1126,9 @@
                   let:promise
                   title='Relations'
                   emptyIcon={GitBranch}
-                  emptyTitle='No related anime'
+                  emptyTitle={staticMedia.relations !== undefined ? 'No related anime' : fullLoading ? 'Loading related anime' : 'Related anime could not be loaded'}
+                  emptyBusy={staticMedia.relations === undefined && fullLoading}
+                  onRetry={staticMedia.relations === undefined && !fullLoading ? () => loadFull(staticMedia.id) : null}
                 >
                   {#await promise}
                     <div class='small-card'>
@@ -1104,7 +1152,8 @@
                   let:promise
                   title='Recommendations'
                   emptyIcon={Sparkles}
-                  emptyTitle='No recommendations yet'
+                  emptyTitle={res?.data?.Media ? 'No recommendations yet' : 'Recommendations could not be loaded'}
+                  onRetry={res?.data?.Media ? null : () => { recommendations = anilistClient.recommendations({ id: staticMedia.id }) }}
                 >
                   {#await promise}
                     <div class='small-card'>
@@ -1167,12 +1216,12 @@
   @media (pointer: coarse), (hover: none) and (pointer: none) {
     .details-close { position: absolute !important; }
   }
-  :global(:root.tv) .details-main { flex: 0 0 58.333333% !important; max-width: 58.333333% !important; }
-  :global(:root.tv) .ep-side { display: flex !important; flex: 0 0 41.666667% !important; max-width: 41.666667% !important; padding-left: 2rem !important; }
+  :global(:root.tv) .details-main { flex: 0 0 55% !important; max-width: 55% !important; }
+  :global(:root.tv) .ep-side { display: flex !important; flex: 0 0 45% !important; max-width: 45% !important; padding-left: 1.5rem !important; }
   :global(:root.tv) .ep-stack-head, :global(:root.tv) .ep-stack { display: none !important; }
   @media (hover: none) and (pointer: none) {
-    .details-main { flex: 0 0 58.333333% !important; max-width: 58.333333% !important; }
-    .ep-side { display: flex !important; flex: 0 0 41.666667% !important; max-width: 41.666667% !important; padding-left: 2rem !important; }
+    .details-main { flex: 0 0 55% !important; max-width: 55% !important; }
+    .ep-side { display: flex !important; flex: 0 0 45% !important; max-width: 45% !important; padding-left: 1.5rem !important; }
     .ep-stack-head, .ep-stack { display: none !important; }
   }
   .details-close {
@@ -1931,7 +1980,7 @@
   :global(:root.phone) .details-title {
     font-size: 19px !important;
     line-height: 23px !important;
-    font-weight: 700 !important;
+    font-weight: 800 !important;
     -webkit-line-clamp: 3;
   }
   :global(:root.phone) .alt-titles {

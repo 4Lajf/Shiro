@@ -31,7 +31,7 @@
   import { temporaryFolder } from '@/modules/downloadFolder.js'
   import { storedSeasonalSettings, updateSeasonalSettings } from '@/modules/seasonal/settings.js'
   import { scrimFade, modalPop } from '@/modules/motion.js'
-  import { shouldShowFirstLaunchSetup, buildFirstLaunchPatch } from '@/modules/firstLaunchSetup.js'
+  import { shouldShowFirstLaunchSetup, buildFirstLaunchPatch, createServerKeys } from '@/modules/firstLaunchSetup.js'
   import { firstLaunchSetupRequest, firstLaunchSetupOpen } from '@/modules/firstLaunchSetupTrigger.js'
   import {
     remoteHostStatus,
@@ -45,6 +45,7 @@
     remoteServerState,
     remoteConnectedDevices,
     pairWithRemoteServer,
+    completeTvAccountSyncCarryover,
     testRemoteServerConnection,
     discoverRemoteServers,
     deriveWolRelayToken,
@@ -56,7 +57,9 @@
     REMOTE_SERVER_MODES,
     normalizeServerUrl,
     buildPairingUri,
-    modeSupportsBasicAuth
+    modeSupportsBasicAuth,
+    takesDetectedMode,
+    wakeUrlFor
   } from '@/modules/remoteServer/protocol.js'
   import { qrSvgDataUri } from '@/modules/remoteServer/qr.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
@@ -156,6 +159,8 @@
   let wolBusy = false
 
   let clientMode = 'pc'
+  /** The server type was picked by hand: looking for it by itself does not change it. */
+  let clientModeChosen = false
   let clientUrl = ''
   let clientFallbackUrl = ''
   let clientMac = ''
@@ -278,9 +283,9 @@
             {
               id: 'sync_wake',
               label: 'Sync & power',
-              railSub: 'Settings sync & WoL',
+              railSub: 'Settings sync & wake',
               title: 'Paired sync & wake-up',
-              subtitle: 'Choose what stays synced across paired devices and prepare Wake-on-LAN once.',
+              subtitle: 'Choose what stays synced across paired devices and prepare remote wake once.',
               advanced: true
             }
           ]
@@ -313,13 +318,14 @@
     chosenAutoGrab = !!seasonal?.autoGrab
     chosenTitleLang = s.titleLang === 'english' ? 'english' : 'romaji'
     chosenLogoLang = s.logoLang === 'english' ? 'english' : 'japanese'
-    chosenAudioLang = s.audioLanguage === 'eng' ? 'eng' : 'jpn'
+    chosenAudioLang = (typeof s.audioLanguage === 'string' && s.audioLanguage.trim()) ? s.audioLanguage : 'jpn'
     chosenSubLang = typeof s.subtitleLanguage === 'string' ? s.subtitleLanguage : 'eng'
     chosenChineseAnime = ['all', 'popular', 'hide'].includes(s.chineseAnime) ? s.chineseAnime : 'all'
     chosenTheme = s.presetTheme === 'default-amoled' ? 'default-amoled' : 'default-dark'
     chosenClipRecorder = !!s.clipRecorderEnabled
 
     clientMode = REMOTE_SERVER_MODES.includes(rs.mode) ? rs.mode : 'pc'
+    clientModeChosen = rs.modeChosen === true
     clientUrl = String(rs.url || '')
     clientFallbackUrl = String(rs.fallbackUrl || '')
     clientMac = String(rs.mac || '')
@@ -328,11 +334,18 @@
     clientPassword = String(rs.password || '')
     clientUserId = String(rs.userId || '')
     clientDeviceName = String(rs.deviceName || '')
+    initialClientUrl = normalizeServerUrl(clientUrl)
+    serverKeys = createServerKeys(initialClientUrl)
+    initialClientToken = clientToken
+    initialClientUsername = clientUsername.trim()
+    initialClientPassword = clientPassword
+    initialClientEnabled = rs.enabled === true
+    clientConfiguredInWizard = false
     chosenSyncProfile = rs.syncProfile !== false
     chosenSyncSettings = rs.syncSettings === true
-    chosenLanLibrarySync = s.lanLibrarySync !== false
+    chosenLanLibrarySync = s.lanLibrarySync === true
     chosenPreferRemoteStream = rs.preferRemoteStream !== false
-    chosenRemoteStreamQuality = ['auto', 'original', '720p', '480p'].includes(s.remoteStreamQuality) ? s.remoteStreamQuality : 'auto'
+    chosenRemoteStreamQuality = ['auto', 'original', 'tv-compat', '720p', '480p'].includes(s.remoteStreamQuality) ? s.remoteStreamQuality : 'auto'
     chosenAutoWakeOnOpen = rs.autoWakeOnOpen === true
     chosenRemoteNotifyNew = !!s.remoteNotifyNewEpisodes
     chosenSmartPrefetch = !!s.smartPrefetchOffline
@@ -371,6 +384,7 @@
   async function openFromRequest (req) {
     initialDomTheme = document.documentElement.getAttribute('data-theme') || 'default-dark'
     themeSaved = false
+    pendingTvAccountSync = false
     isRelaunch = true
     hydrateFromLiveState()
     advancedExpanded = !!req.advanced || Boolean(settings.value?.remoteServer?.enabled) || Boolean(host?.config?.enabled)
@@ -493,9 +507,9 @@
     open = true
   })
 
-  function markCopied (key, value, label) {
+  async function markCopied (key, value, label) {
     if (!value) return
-    copyToClipboard(value, label)
+    if (!await copyToClipboard(value, label)) return
     copiedKey = key
     clearTimeout(copiedTimer)
     copiedTimer = setTimeout(() => { copiedKey = '' }, 2000)
@@ -511,7 +525,11 @@
     pickingFolder = true
     try {
       if (SUPPORTS.isAndroid && typeof ANDROID.requestFileAccess === 'function') {
-        await ANDROID.requestFileAccess().catch(() => {})
+        const access = await ANDROID.requestFileAccess().catch(() => null)
+        if (!access?.granted) { // a folder chosen now could not be written to
+          toast.warning('The folder was not changed', { description: 'Shiro may not save files there yet. Press the button again and allow access to all files.', duration: 10_000 })
+          return
+        }
       }
       const res = await COMMON.pickFolder('Choose where downloads are saved')
       if (!res?.cancelled && res?.path) {
@@ -622,12 +640,38 @@
   }
 
   // ---- Advanced Client discovery & pairing actions ----
+  let initialClientUrl = ''
+  let initialClientToken = ''
+  let initialClientUsername = ''
+  let initialClientPassword = ''
+  let initialClientEnabled = false
+  let clientConfiguredInWizard = false
+
+  let serverKeys = createServerKeys('')
+
+  /** The address may be another server's now: a key goes only to the server it came from (firstLaunchSetup.js). */
+  function keepKeysWithServer () {
+    const now = { token: clientToken, userId: clientUserId, username: clientUsername, password: clientPassword, fallbackUrl: clientFallbackUrl, mac: clientMac }
+    const own = serverKeys.at(normalizeServerUrl(clientUrl), now)
+    if (own === now) return
+    clientToken = own.token
+    clientUserId = own.userId
+    clientUsername = own.username
+    clientPassword = own.password
+    clientFallbackUrl = own.fallbackUrl
+    clientMac = own.mac
+  }
+
   function pickDiscoveredServer (srv) {
     if (!srv?.url) return
-    clientUrl = srv.url
-    if (srv.tailscaleUrl && srv.tailscaleUrl !== srv.url) clientFallbackUrl = srv.tailscaleUrl
+    const nextUrl = normalizeServerUrl(srv.url) || srv.url
+    clientUrl = nextUrl
+    keepKeysWithServer()
+    if (srv.tailscaleUrl && srv.tailscaleUrl !== nextUrl) clientFallbackUrl = srv.tailscaleUrl
     if (srv.mac) clientMac = srv.mac
     clientMode = srv.serverKind === 'anime-release-index' ? 'custom' : 'pc'
+    clientModeChosen = false
+    clientConfiguredInWizard = true
   }
 
   async function handleDiscover () {
@@ -643,7 +687,7 @@
         toast.success(`Found ${list.length} Shiro servers on your network`)
       } else {
         toast.message('No Shiro server found on Wi-Fi', {
-          description: 'Enable "Share with TV & devices" in Home network (LAN) mode on your PC first.'
+          description: 'Enable "Share with TV & devices" in Home network mode on your PC first.'
         })
       }
     } finally {
@@ -658,10 +702,14 @@
       await scanShiroPairingQr({
         onPaired: () => {
           const rs = settings.value?.remoteServer || {}
+          clientMode = REMOTE_SERVER_MODES.includes(rs.mode) ? rs.mode : 'pc'
+          clientModeChosen = rs.modeChosen === true
           clientUrl = rs.url || clientUrl
-          clientFallbackUrl = rs.fallbackUrl || clientFallbackUrl
-          clientMac = rs.mac || clientMac
+          clientFallbackUrl = rs.fallbackUrl || ''
+          clientMac = rs.mac || ''
           clientToken = rs.token || clientToken
+          serverKeys.hold(normalizeServerUrl(clientUrl))
+          clientConfiguredInWizard = true
         }
       })
     } finally {
@@ -683,13 +731,17 @@
     return found.label.replace(/\s*\([^)]*\)\s*$/, '')
   }
 
+  function originOf (raw) {
+    try { return raw ? new URL(raw).origin : '' } catch { return '' }
+  }
+
   let wizardDetectSeq = 0
 
   async function handleAutoDetectServer ({ quiet = false } = {}) {
     if (kit || preview) return
     const url = normalizeServerUrl(clientUrl)
     if (!url) {
-      if (!quiet) toast.message('Enter a valid server URL first')
+      if (!quiet) toast.message('Enter a valid server address first')
       return
     }
     if (detectingServerBusy && url === lastWizardDetectedUrl) return
@@ -704,8 +756,13 @@
       const currentUrl = normalizeServerUrl(clientUrl)
       if (currentUrl && currentUrl !== url) return
       if (res?.ok && res.mode) {
+        if (!takesDetectedMode({ mode: clientMode, modeChosen: clientModeChosen }, res, { isAsked: !quiet })) {
+          if (!quiet) toast.message(`Type stays ${wizardServerModeLabel(clientMode)}`, { description: 'This server asks for a password, so its type could not be told for certain.' })
+          return
+        }
         clientMode = res.mode
-        showWizardServerType = false
+        clientModeChosen = false
+        showWizardServerType = Boolean(res.isGuess)
         if (!quiet || res.mode !== prevMode) {
           toast.success(`Detected ${res.serverName || wizardServerModeLabel(res.mode)}`, { description: res.detail || undefined })
         }
@@ -721,6 +778,7 @@
   }
 
   function onWizardServerUrlBlur () {
+    keepKeysWithServer()
     const url = normalizeServerUrl(clientUrl)
     if (url && url !== lastWizardDetectedUrl) {
       handleAutoDetectServer({ quiet: true })
@@ -729,9 +787,10 @@
 
   async function handleWizardJellyfinSignIn () {
     if (signingInServerBusy || kit || preview) return
+    keepKeysWithServer()
     const url = normalizeServerUrl(clientUrl)
     if (!url || !clientUsername.trim()) {
-      toast.message('Enter server URL and username')
+      toast.message('Enter server address and username')
       return
     }
     signingInServerBusy = true
@@ -743,9 +802,13 @@
         password: clientPassword
       })
       if (res?.ok) {
+        serverKeys.hold(url)
         clientToken = res.token
         clientUserId = res.userId || ''
         clientPassword = ''
+        clientFallbackUrl = ''
+        clientMac = ''
+        clientConfiguredInWizard = true
         toast.success(`Signed in to ${res.serverName || 'server'}`)
       } else {
         toast.error('Sign-in failed', { description: res?.error || '' })
@@ -755,23 +818,29 @@
     }
   }
 
+  let pendingTvAccountSync = false
+
   async function handlePairServer () {
     if (pairingBusy || kit || preview) return
     const url = normalizeServerUrl(clientUrl)
     if (!url) {
-      toast.error('Enter a valid server URL first', { description: 'Example: http://192.168.1.50:8789' })
+      toast.error('Enter a valid server address first', { description: 'Example: http://192.168.1.50:8789' })
       return
     }
     clientUrl = url
     pairingBusy = true
     try {
-      const res = await pairWithRemoteServer(url, pairingCodeInput)
+      const res = await pairWithRemoteServer(url, pairingCodeInput, { deferAccountReload: true })
       if (res?.ok) {
         pairingCodeInput = ''
         const rs = settings.value?.remoteServer || {}
+        clientUrl = rs.url || clientUrl
         clientToken = rs.token || clientToken
-        clientFallbackUrl = rs.fallbackUrl || clientFallbackUrl
-        clientMac = rs.mac || clientMac
+        clientFallbackUrl = rs.fallbackUrl || ''
+        clientMac = rs.mac || ''
+        serverKeys.hold(normalizeServerUrl(clientUrl))
+        clientConfiguredInWizard = true
+        if (res.pendingAccountSync) pendingTvAccountSync = true
         toast.success(`Paired with ${res.serverName || 'media server'}`)
       } else {
         toast.error('Pairing failed', { description: res?.error || 'Check the 6-digit code and try again.' })
@@ -783,9 +852,9 @@
 
   async function handleTestServer () {
     if (testingBusy || kit || preview) return
+    keepKeysWithServer()
     const url = normalizeServerUrl(clientUrl)
-    const isBasic = modeSupportsBasicAuth(clientMode)
-    if (!url || (!isBasic && !clientToken)) {
+    if (!url || (!modeSupportsBasicAuth(clientMode) && !clientToken)) {
       toast.error(clientMode === 'pc' ? 'Pair with a server first' : 'Enter server address and credentials first')
       return
     }
@@ -803,6 +872,12 @@
             ? `${res.data?.serverName || 'Remote server'} · ${count} saved episode${count === 1 ? '' : 's'}`
             : (res.data?.serverName || 'Connected to server')
         })
+      } else if (res?.standby) {
+        toast.info(`${res.data?.serverName || 'PC'} is online`, {
+          description: 'Shiro is closed on that PC. You can finish setup and start Shiro remotely anytime.'
+        })
+      } else if (res?.away) {
+        toast.info('Not on home Wi-Fi', { description: res.error || '' })
       } else {
         toast.error('Connection failed', { description: res?.error || '' })
       }
@@ -812,7 +887,7 @@
   }
 
   async function toggleTvWolRelay (next) {
-    if (tvRelayBusy || kit || preview || !SUPPORTS.isTV) return
+    if (tvRelayBusy || kit || preview || !SUPPORTS.isTV || SUPPORTS.isWebOS) return
     tvRelayBusy = true
     try {
       if (next) {
@@ -823,7 +898,7 @@
           toast.success('TV Wake-on-LAN relay started')
         } else {
           chosenTvWolRelay = false
-          toast.error('Could not start TV WoL relay', { description: res?.error || 'Pair with your PC first.' })
+          toast.error('Could not start TV Wake-on-LAN relay', { description: res?.error || 'Pair with your PC first.' })
         }
       } else {
         await ANDROID.stopWolRelay?.()
@@ -847,22 +922,64 @@
     }
     if (action !== 'save') {
       if (initialDomTheme) previewTheme(initialDomTheme)
+      if (SUPPORTS.isTV && chosenTvWolRelay && settings.value?.remoteServer?.tvWolRelay !== true) {
+        ANDROID.stopWolRelay?.().catch(() => {})
+        chosenTvWolRelay = false
+      }
       if (isRelaunch) {
+        if (pendingTvAccountSync && SUPPORTS.isTV) {
+          pendingTvAccountSync = false
+          completeTvAccountSyncCarryover({ wizardSettings: null, wizardSeasonal: null }).catch(() => {})
+        }
         isRelaunch = false
         return
       }
+    } else if (SUPPORTS.isTV && !advancedExpanded && chosenTvWolRelay && settings.value?.remoteServer?.tvWolRelay !== true) {
+      ANDROID.stopWolRelay?.().catch(() => {})
+      chosenTvWolRelay = false
     }
 
+    keepKeysWithServer()
     const isBasicMode = modeSupportsBasicAuth(clientMode)
+    const normalizedFinalUrl = normalizeServerUrl(clientUrl) || clientUrl
+    // Another server than the one the window opened with, or than the one paired in it (saved at once): nothing saved of that one stays.
+    const savedUrl = normalizeServerUrl(settings.value?.remoteServer?.url)
+    const hostChanged = [initialClientUrl, savedUrl].some((url) => Boolean(normalizedFinalUrl && url && originOf(normalizedFinalUrl) !== originOf(url)))
+    const effectiveToken = clientToken
+    const effectiveUsername = clientUsername.trim()
+    const effectivePassword = clientPassword
+    const userEditedServer = clientConfiguredInWizard ||
+      (Boolean(normalizedFinalUrl) && normalizeServerUrl(normalizedFinalUrl) !== initialClientUrl) ||
+      (Boolean(effectiveToken) && effectiveToken !== initialClientToken) ||
+      (Boolean(effectiveUsername) && effectiveUsername !== initialClientUsername) ||
+      (Boolean(effectivePassword) && effectivePassword !== initialClientPassword)
+    const hasAuthForTarget = Boolean((isBasicMode && normalizedFinalUrl) || effectiveToken)
+    const shouldEnableClient = initialClientEnabled || userEditedServer || Boolean(!isRelaunch && hasAuthForTarget)
     const remoteServerPatch = advancedExpanded && action === 'save'
       ? {
-          ...(clientUrl ? { url: normalizeServerUrl(clientUrl) || clientUrl } : {}),
-          ...(clientFallbackUrl ? { fallbackUrl: normalizeServerUrl(clientFallbackUrl) || clientFallbackUrl } : {}),
-          ...(clientMac ? { mac: clientMac } : {}),
+          ...(normalizedFinalUrl ? { url: normalizedFinalUrl } : {}),
+          ...(hostChanged
+            ? {
+                token: effectiveToken,
+                userId: effectiveToken ? clientUserId : '',
+                streamToken: '',
+                username: isBasicMode && normalizedFinalUrl ? effectiveUsername : '',
+                password: isBasicMode && normalizedFinalUrl ? effectivePassword : '',
+                fallbackUrl: normalizeServerUrl(clientFallbackUrl) || clientFallbackUrl,
+                mac: clientMac,
+                wakeUrl: wakeUrlFor(settings.value?.remoteServer, normalizedFinalUrl), // pairing in this window has kept it for the same PC
+                enabled: hasAuthForTarget && shouldEnableClient
+              }
+            : {
+                ...(clientFallbackUrl ? { fallbackUrl: normalizeServerUrl(clientFallbackUrl) || clientFallbackUrl } : {}),
+                ...(clientMac ? { mac: clientMac } : {}),
+                ...(isBasicMode && normalizedFinalUrl ? { username: effectiveUsername, password: effectivePassword } : {}),
+                ...(effectiveToken ? { token: effectiveToken, ...(clientUserId ? { userId: clientUserId } : {}) } : {}),
+                ...(shouldEnableClient && hasAuthForTarget ? { enabled: true } : {})
+              }),
           ...(clientDeviceName.trim() ? { deviceName: clientDeviceName.trim() } : {}),
           mode: clientMode,
-          ...(isBasicMode && clientUrl ? { enabled: true, username: clientUsername.trim(), password: clientPassword } : {}),
-          ...(clientToken ? { enabled: true, token: clientToken, ...(clientUserId ? { userId: clientUserId } : {}) } : {}),
+          modeChosen: clientModeChosen,
           preferRemoteStream: chosenPreferRemoteStream,
           syncProfile: chosenSyncProfile,
           syncSettings: chosenSyncSettings,
@@ -919,16 +1036,22 @@
         startMinimized: chosenOpenAtLogin ? chosenStartMinimized : false
       }).catch(() => {})
     }
-    if (action === 'save' && showClipRecorderRow && chosenClipRecorder && !settings.value?.clipRecorderInstalled) {
-      toast.message('Downloading Clip Maker add-on...', {
-        description: 'Shiro will keep it updated automatically. You can turn it off anytime in Settings → Player.'
-      })
-      MPV.installClipEngine().then((res) => {
-        if (res?.ok) {
-          toast.success('Clip Maker ready', { description: 'Press R while watching to record MP4 clips or GIFs.' })
-        } else if (!res?.cancelled) {
-          toast.error('Could not download Clip Maker add-on', { description: res?.error || 'Try again from Settings → Player.' })
+    if (action === 'save' && showClipRecorderRow && typeof MPV.syncClipEngine === 'function') {
+      Promise.resolve(MPV.getRecorderStatus?.()).then((st) => {
+        if (chosenClipRecorder && !st?.installed) {
+          toast.message('Downloading Clip Maker add-on...', {
+            description: 'Shiro will keep it updated automatically. You can turn it off anytime in Settings → Player.'
+          })
         }
+        return MPV.syncClipEngine(chosenClipRecorder).then((res) => {
+          if (chosenClipRecorder && !st?.installed) {
+            if (res?.ok) {
+              toast.success('Clip Maker ready', { description: 'Press R while watching to record MP4 clips or GIFs.' })
+            } else if (!res?.cancelled) {
+              toast.error('Could not download Clip Maker add-on', { description: res?.error || 'Try again from Settings → Player.' })
+            }
+          }
+        })
       }).catch(() => {})
     }
     if (action === 'save' && topSettingsPatch.presetTheme) {
@@ -942,18 +1065,23 @@
     } else if (action === 'save' && seasonalPatch.autoGrab) {
       toast.message('Automatic downloads on')
     }
+    if (pendingTvAccountSync && SUPPORTS.isTV) {
+      pendingTvAccountSync = false
+      completeTvAccountSyncCarryover({
+        wizardSettings: action === 'save' ? topSettingsPatch : null,
+        wizardSeasonal: action === 'save' && Object.keys(seasonalPatch).length ? seasonalPatch : null
+      }).catch(() => {})
+    }
     isRelaunch = false
   }
 
   function onKey (/** @type {KeyboardEvent} */ e) {
     if (!kit && open && e.key === 'Escape') {
-      if (escapePopover()) {
-        e.stopImmediatePropagation()
-        return
-      }
       e.stopImmediatePropagation()
-      if (stepIndex > 0) prevStep()
-      else if (isRelaunch) applyAndClose('skip')
+      // Taken: a controller's B goes on to Back otherwise, which went a second step back or closed the setup.
+      if (escapePopover()) e.preventDefault()
+      else if (stepIndex > 0) { e.preventDefault(); prevStep() }
+      else if (isRelaunch) { e.preventDefault(); applyAndClose('skip') }
     }
   }
 
@@ -1438,9 +1566,9 @@
                     <div class='setup-addr-list'>
                       {#if host.lanUrl}
                         <div class='setup-addr-row'>
-                          <span class='setup-pill'>LAN</span>
+                          <span class='setup-pill'>Home</span>
                           <code class='setup-code'>{host.lanUrl}</code>
-                          <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon setup-mini-btn' aria-label='Copy LAN address' on:click={() => markCopied('lan', host.lanUrl, 'LAN address')}>
+                          <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon setup-mini-btn' aria-label='Copy home network address' on:click={() => markCopied('lan', host.lanUrl, 'Home network address')}>
                             {#if copiedKey === 'lan'}<Check size='1.3rem' />{:else}<Copy size='1.3rem' />{/if}
                           </button>
                         </div>
@@ -1533,6 +1661,7 @@
                             label='Server type'
                             options={SERVER_MODE_OPTIONS}
                             bind:value={clientMode}
+                            on:change={() => { clientModeChosen = true }}
                           />
                         </div>
                       {/if}
@@ -1573,7 +1702,7 @@
                         <input type='text' class='ui-input setup-input' placeholder='Username (optional)' bind:value={clientUsername} />
                         <input type='password' class='ui-input setup-input' placeholder='Password (optional)' bind:value={clientPassword} />
                       {:else}
-                        <input type='password' class='ui-input setup-input' placeholder={clientMode === 'plex' ? 'Plex token' : 'Access token'} bind:value={clientToken} />
+                        <input type='password' class='ui-input setup-input' placeholder={clientMode === 'plex' ? 'Plex access key' : 'Access key'} bind:value={clientToken} />
                       {/if}
                       {#if clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim())}
                         <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' disabled={testingBusy} on:click={handleTestServer}>
@@ -1626,7 +1755,7 @@
                     {#if wolStatus?.canAutoConfigure && !wolStatus?.osReady}
                       <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' disabled={wolBusy} on:click={handleAutoConfigureWol}>
                         <Wrench size='1.4rem' />
-                        <span>{wolBusy ? 'Configuring…' : 'Auto-configure WoL'}</span>
+                        <span>{wolBusy ? 'Configuring…' : 'Auto-configure Wake-on-LAN'}</span>
                       </button>
                     {/if}
                     <button type='button' class='ui-btn ui-btn-quiet setup-folder-btn' on:click={() => openPcHelper('power-settings')}>
@@ -1713,6 +1842,7 @@
                           label='Server type'
                           options={SERVER_MODE_OPTIONS}
                           bind:value={clientMode}
+                          on:change={() => { clientModeChosen = true }}
                         />
                       </div>
                     </div>
@@ -1749,8 +1879,8 @@
                     </div>
                   {:else}
                     <div class='setup-connect-group'>
-                      <span class='setup-field-label'>{clientMode === 'plex' ? 'Plex token' : 'Access token'}</span>
-                      <input type='password' class='ui-input setup-input setup-input-full' placeholder={clientMode === 'plex' ? 'Plex token' : 'Access token'} bind:value={clientToken} />
+                      <span class='setup-field-label'>{clientMode === 'plex' ? 'Plex access key' : 'Access key'}</span>
+                      <input type='password' class='ui-input setup-input setup-input-full' placeholder={clientMode === 'plex' ? 'Plex access key' : 'Access key'} bind:value={clientToken} />
                     </div>
                   {/if}
 
@@ -1761,7 +1891,7 @@
                       {:else if clientMode === 'pc'}
                         Enter the 6-digit pairing code shown on your PC or server.
                       {:else if clientMode === 'jellyfin' || clientMode === 'emby'}
-                        Sign in above to save a token automatically, or paste an API key later in Settings.
+                        Sign in above to save an access key automatically, or paste an API key later in Settings.
                       {/if}
                     </span>
                     {#if clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim())}
@@ -1852,7 +1982,7 @@
                     <div class='setup-card-group-row setup-subrow'>
                       <div class='setup-row-text'>
                         <div class='setup-row-title'>Episodes to keep cached</div>
-                        <div class='setup-row-desc setup-tabular'>Storage cap: {chosenOfflineMaxGb} GB (oldest episodes prune automatically).</div>
+                        <div class='setup-row-desc setup-tabular'>Storage cap: {chosenOfflineMaxGb} GB (oldest auto-cached episodes prune automatically; hand-saved episodes stay).</div>
                       </div>
                       <div class='setup-inline-control'>
                         <SelectMenu
@@ -1868,7 +1998,7 @@
                 </div>
               {/if}
 
-              {#if SUPPORTS.isTV}
+              {#if SUPPORTS.isTV && !SUPPORTS.isWebOS}
                 <div class='setup-card-row'>
                   <div class='setup-row-text'>
                     <div class='setup-row-title'>TV Wake-on-LAN relay</div>

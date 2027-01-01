@@ -145,7 +145,9 @@ async function enqueueNzbGet (base, opts) {
     if (status >= 400) return { ok: false, error: `NZBGet HTTP ${status}` }
     const json = JSON.parse(body)
     if (json?.error) return { ok: false, error: json.error?.message || 'NZBGet error' }
-    return { ok: true, id: String(json?.result ?? '') }
+    // The job's number. Anything else (0, a negative number, nothing) is NZBGet not taking it.
+    if (!Number.isSafeInteger(json?.result) || json.result <= 0) return { ok: false, error: 'NZBGet rejected NZB' }
+    return { ok: true, id: String(json.result) }
   } catch (e) {
     debug('nzbget append failed', e)
     return { ok: false, error: e?.message || String(e) }

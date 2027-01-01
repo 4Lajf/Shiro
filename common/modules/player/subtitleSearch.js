@@ -9,6 +9,7 @@
  * Pure ES module with injectable `fetchImpl` and zero Node/browser-only dependencies so it is directly unit-testable in Node.
  */
 import { decodeSubtitleBytes } from './subtitleEncoding.js'
+import { inflateRawBytes, gunzipBytes } from './inflateRaw.js'
 
 const SUB_FILE_RX = /\.(ass|ssa|srt|vtt)(\.xz|\.gz)?$/i
 const PLAIN_SUB_EXT_RX = /\.(ass|ssa|srt|vtt)$/i
@@ -102,7 +103,7 @@ export function resolveExternalIdsFromMappings (mappings, episode = null, mediaF
   const rawType = String(mapObj?.type || mediaFormat || '').toUpperCase()
   const isMovie = rawType === 'MOVIE'
 
-  const epNum = episode != null && Number.isFinite(Number(episode)) && Number(episode) > 0 ? Math.trunc(Number(episode)) : null
+  const epNum = episode != null && Number.isFinite(Number(episode)) && Number(episode) >= 0 ? Math.trunc(Number(episode)) : null
   let seasonNumber = isMovie ? null : 1
   let episodeNumber = isMovie ? null : epNum
 
@@ -111,7 +112,8 @@ export function resolveExternalIdsFromMappings (mappings, episode = null, mediaF
     if (epRow && typeof epRow === 'object') {
       const sNum = Number(epRow.seasonNumber)
       const eNum = Number(epRow.episodeNumber)
-      if (Number.isSafeInteger(sNum) && sNum > 0) seasonNumber = sNum
+      // A prologue (episode 0) is often a special there: season 0.
+      if (Number.isSafeInteger(sNum) && (sNum > 0 || (sNum === 0 && epNum === 0 && epRow.seasonNumber != null && eNum > 0))) seasonNumber = sNum
       if (Number.isSafeInteger(eNum) && eNum > 0) episodeNumber = eNum
     }
   }
@@ -119,16 +121,64 @@ export function resolveExternalIdsFromMappings (mappings, episode = null, mediaF
   return { imdbId, tmdbId, isMovie, seasonNumber, episodeNumber }
 }
 
+/** A file name without the numbers that are no episode: its season ("S02", "Season 2"), colour depth ("10bit", "Hi10P"), sound ("5.1") and codec ("H.264"). */
+function withoutOtherNumbers (name) {
+  return String(name || '')
+    .replace(/(^|[^a-z0-9])(?:s|season[\s._-]*)\d{1,2}(?!\d)/gi, '$1 ')
+    .replace(/(^|[^a-z0-9])(?:(?:8|10|12)[\s._-]?bits?|hi10p?|[hx][\s._-]?26[45])(?![a-z0-9])/gi, '$1 ')
+    .replace(/(^|[^0-9])[1257]\.[01](?![0-9])/g, '$1 ')
+}
+
 function matchesEpisodeNumber (name, epNum) {
   if (epNum == null || !Number.isFinite(Number(epNum))) return false
   const n = Math.trunc(Number(epNum))
   const pad = String(n).padStart(2, '0')
-  const text = String(name || '')
+  const text = withoutOtherNumbers(name).replace(/\d{2,}\.5(?!\d)/g, ' ') // 05.5 is not episode 5
   return (
-    new RegExp(`(?:^|[^0-9])(?:e|ep|episode)[\\s._-]*0?${n}(?:[^0-9]|$)`, 'i').test(text) ||
-    new RegExp(`(?:^|[\\s._\\-\\[])0?${n}(?:v\\d)?(?:[\\s._\\-\\]]|\\.(?:ass|ssa|srt|vtt)$)`, 'i').test(text) ||
-    (pad.length >= 2 && new RegExp(`(?:^|[^0-9])${pad}(?:[^0-9]|$)`).test(text))
+    new RegExp(`(?:^|[^0-9])(?:e|ep|episode)[\\s._-]*0*${n}(?:[^0-9]|$)`, 'i').test(text) ||
+    new RegExp(`(?:^|[\\s._\\-\\[])0*${n}(?:v\\d)?(?:[\\s._\\-\\]]|\\.(?:ass|ssa|srt|vtt)$)`, 'i').test(text) ||
+    new RegExp(`(?:^|[^0-9])0*${pad}(?:[^0-9]|$)`).test(text)
   )
+}
+
+/** The season a path in a pack states ("S02E05", "Season 2/05", "2x05"), or null. */
+function seasonOfPath (path) {
+  const stated = String(path || '').match(/(?:^|[^a-z0-9])(?:s|season[\s._-]*)(\d{1,2})(?!\d)|(?:^|[^a-z0-9])(\d{1,2})x\d{2}(?!\d)/i)
+  return stated ? Number(stated[1] || stated[2]) : null
+}
+
+/**
+ * The files of a pack by what tells them apart: a number every one of them has ("Show 2 - 05", "1080p") is the title's or the release's.
+ * @param {string[]} names @param {(number | null)[]} [asked] the episode's numbers: one of them that all share is the episode, not the title's
+ * @returns {{ names: string[], isNumbered: boolean, leads: (number | null)[] | null }} `isNumbered`: the files are several episodes, not
+ *   one film or one episode in several versions. `leads`: each file's episode, where the first number of every name counts them: a
+ *   number behind it is the episode title's ("01 - 2 Friends"). Null where that cannot be told.
+ */
+function episodeNamesOfPack (names, asked = []) {
+  const plain = names.map((name) => withoutOtherNumbers(name)
+    .replace(/\[[0-9a-f]{8}\]/gi, ' ')
+    .replace(/(^|[^0-9])(?:19|20)\d{2}(?![0-9])|(^|[^0-9])\d{3,4}p(?![a-z0-9])/gi, '$1$2 ')
+    .replace(/(^|[^a-z])(?:cd|dis[ck])[\s._-]?\d(?!\d)|\(\d\)(?=\.[a-z]+$)/gi, '$1 ')
+    .replace(/(^|[^a-z0-9])(?:e?ac-?3|mp[34]|\d+(?:\.\d+)?[\s._-]?fps)(?![a-z0-9])/gi, '$1 '))
+  const numbersOf = (name) => name.replace(/v\d(?!\d)/gi, ' ').match(/\d{2,}\.5(?!\d)|\d+/g) || []
+  const numbers = plain.map(numbersOf)
+  const differ = numbers.some((list) => list.join() !== numbers[0].join())
+  const common = differ ? [...new Set(numbers[0])].filter((number) => numbers.every((list) => list.includes(number))) : []
+  // Where nothing would be left of a file, the number they share is the episode; not where most have one of their own beside it, and the
+  // odd one is an extra ("Mob Psycho 100 - 01" to "- 12" and "Mob Psycho 100 OVA").
+  const further = numbers.filter((list) => list.length > common.length)
+  const isOfTitle = further.length === numbers.length || (new Set(further.map(String)).size > 1 && further.length * 2 > numbers.length &&
+    !common.some((number) => asked.some((episode) => episode != null && Number(episode) === Number(number))))
+  const shared = isOfTitle ? common : []
+  const own = plain.map((name) => shared.reduce((text, number) => text.replace(new RegExp(`(^|[^0-9])${number}(?![0-9])`), '$1 '), name))
+  const leads = own.map((name) => numbersOf(name)[0]).map((number) => number == null ? null : Number(number))
+  const different = new Set(leads).size
+  const isCounted = different > 1 && !leads.includes(null) && different === new Set(own.map((name) => name.replace(/(?:\.[a-z]{2,4})+$/i, ''))).size
+  return {
+    names: own,
+    leads: isCounted ? leads : null,
+    isNumbered: different === 1 && leads[0] != null ? false : differ || plain.some((name) => /(?:^|[^a-z])(?:e|ep|episode)[\s._-]*\d/i.test(name))
+  }
 }
 
 async function readStreamBytesWithCap (stream, maxBytes) {
@@ -166,10 +216,12 @@ async function readStreamBytesWithCap (stream, maxBytes) {
  * Pure-JS ZIP subtitle archive extractor supporting Stored (0) and Deflate (8) entries.
  * Enforces `MAX_SUBTITLE_BYTES` before and during decompression to guard against zip bombs.
  * @param {Uint8Array} bytes
- * @param {{ episode?: number | null }} [opts]
+ * A pack of episodes without the wanted one is refused; a film, a single episode, or files that carry no episode number, are taken as they are.
+ * @param {{ episode?: number | null, otherEpisode?: number | null, season?: number | null, isFilm?: boolean }} [opts] `otherEpisode`: the
+ *   same episode as another site counts it; `season`: the one `episode` is counted in; `isFilm`: its numbers count no episodes
  * @returns {Promise<{ ok: boolean, content?: string, filename?: string, error?: string }>}
  */
-export async function extractSubtitleFromZip (bytes, { episode = null } = {}) {
+export async function extractSubtitleFromZip (bytes, { episode = null, otherEpisode = null, season = null, isFilm = false } = {}) {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength < 22) {
     return { ok: false, error: 'Invalid ZIP archive' }
   }
@@ -219,20 +271,37 @@ export async function extractSubtitleFromZip (bytes, { episode = null } = {}) {
     if (uncompSize > MAX_SUBTITLE_BYTES || compSize > MAX_SUBTITLE_BYTES) continue
 
     let score = 0
-    if (matchesEpisodeNumber(baseName, episode)) score += 100
     if (/\.(ass|ssa)$/i.test(baseName)) score += 20
     else if (/\.srt$/i.test(baseName)) score += 10
     else score += 5
     if (/\b(forced|signs|songs)\b/i.test(baseName)) score -= 50
 
-    candidates.push({ rawName, baseName, method, compSize, uncompSize, localHeaderOffset, score })
+    candidates.push({ rawName, baseName, method, compSize, uncompSize, localHeaderOffset, score, isWanted: false })
   }
 
   if (!candidates.length) {
     return { ok: false, error: 'ZIP archive contains no supported subtitle files' }
   }
 
-  candidates.sort((a, b) => b.score - a.score || a.baseName.localeCompare(b.baseName))
+  const pack = episodeNamesOfPack(candidates.map((file) => file.baseName), [episode, otherEpisode])
+  // A name that counts two episodes ("01-02", "E01-E02", "E01E02") holds both.
+  const isEpisode = (i, number) => pack.leads && number != null
+    ? pack.leads[i] === Number(number) || new RegExp(`(?:^|[^0-9])0*${pack.leads[i]}(?:[-~](?:ep?)?|e)0*${Number(number)}(?![0-9])`, 'i').test(pack.names[i])
+    : matchesEpisodeNumber(pack.names[i], number)
+  candidates.forEach((file, i) => {
+    const stated = seasonOfPath(file.rawName)
+    const isOtherSeason = season != null && stated != null && stated !== Number(season)
+    if (!isOtherSeason && isEpisode(i, episode)) file.score += 100
+    else if (!(isOtherSeason && Number(otherEpisode) === Number(episode)) && isEpisode(i, otherEpisode)) file.score += 30
+    else return
+    file.isWanted = true
+  })
+  const isAsked = episode != null || otherEpisode != null
+  if (isAsked && !isFilm && candidates.length > 1 && pack.isNumbered && !candidates.some((file) => file.isWanted)) {
+    return { ok: false, error: 'This subtitle pack does not have this episode.' }
+  }
+
+  candidates.sort((a, b) => Number(b.isWanted) - Number(a.isWanted) || b.score - a.score || a.baseName.localeCompare(b.baseName))
   const pick = candidates[0]
 
   if (pick.localHeaderOffset + 30 > bytes.byteLength || view.getUint32(pick.localHeaderOffset, true) !== 0x04034b50) {
@@ -251,11 +320,20 @@ export async function extractSubtitleFromZip (bytes, { episode = null } = {}) {
   if (pick.method === 0) {
     extractedBytes = slice
   } else {
-    if (typeof DecompressionStream !== 'function') {
-      return { ok: false, error: 'ZIP decompression unavailable in this runtime' }
+    let inflated = null
+    if (typeof DecompressionStream === 'function') {
+      try {
+        const inflateStream = new Blob([slice]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
+        inflated = await readStreamBytesWithCap(inflateStream, MAX_SUBTITLE_BYTES)
+      } catch {
+        // Chromium 80-102 (LG webOS 22, older Android/Fire TV WebViews) supports DecompressionStream
+        // for gzip/deflate but throws TypeError for 'deflate-raw' — fall back to pure-JS RFC 1951 inflate.
+        inflated = null
+      }
     }
-    const inflateStream = new Blob([slice]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
-    const inflated = await readStreamBytesWithCap(inflateStream, MAX_SUBTITLE_BYTES)
+    if (!inflated) {
+      inflated = inflateRawBytes(slice, MAX_SUBTITLE_BYTES)
+    }
     if (!inflated.ok) return inflated
     extractedBytes = inflated.bytes
   }
@@ -322,17 +400,13 @@ export function parseAnimeToshoAttachments (entries = [], episode = null) {
  */
 export function normalizeJimakuFiles (files = [], episode = null) {
   const epNum = episode != null && Number.isFinite(Number(episode)) ? Number(episode) : null
-  const epPad = epNum != null ? String(epNum).padStart(2, '0') : ''
   const out = []
   for (const f of Array.isArray(files) ? files : []) {
     const name = String(f?.name || '').trim()
     const url = String(f?.url || '').trim()
     if (!name || !url || !/^https?:\/\//i.test(url)) continue
     if (!PLAIN_SUB_EXT_RX.test(name)) continue
-    const matchesEp = epNum != null && (
-      new RegExp(`(?:^|[^0-9])0?${epNum}(?:[^0-9]|$)`).test(name) ||
-      (epPad && name.includes(epPad))
-    )
+    const matchesEp = epNum != null && new RegExp(`(?:^|[^0-9])0*${epNum}(?:[^0-9]|$)`).test(withoutOtherNumbers(name))
     const ext = (name.match(PLAIN_SUB_EXT_RX)?.[1] || 'srt').toUpperCase()
     out.push({
       id: `jimaku:${name}`,
@@ -416,9 +490,9 @@ export function parseOpenSubtitlesV3 (payload, { preferredLang = 'eng', episode 
 /**
  * Parse SubDL API v1 subtitle results into Shiro subtitle search candidates.
  * @param {{ subtitles?: Array<any> } | Array<any>} payload
- * @param {{ preferredLang?: string, episode?: number | null, maxResults?: number }} [opts]
+ * @param {{ preferredLang?: string, episode?: number | null, season?: number | null, maxResults?: number }} [opts]
  */
-export function parseSubdlResults (payload, { preferredLang = 'eng', episode = null, maxResults = 12 } = {}) {
+export function parseSubdlResults (payload, { preferredLang = 'eng', episode = null, season = null, maxResults = 12 } = {}) {
   const rawList = Array.isArray(payload) ? payload : (Array.isArray(payload?.subtitles) ? payload.subtitles : [])
   const prefSpec = normalizeSubtitleLang(preferredLang)
   const epNum = episode != null && Number.isFinite(Number(episode)) ? Math.trunc(Number(episode)) : null
@@ -449,9 +523,14 @@ export function parseSubdlResults (payload, { preferredLang = 'eng', episode = n
     const ext = /^(ass|ssa|srt|vtt)$/.test(fmt) ? fmt : 'srt'
     const subEp = Number(sub.episode)
     const matchesEp = epNum != null && (
-      (Number.isSafeInteger(subEp) && subEp === epNum) ||
+      (sub.episode != null && Number.isSafeInteger(subEp) && subEp === epNum) ||
       matchesEpisodeNumber(cleanLabel, epNum)
     )
+    // A prologue or a special: the site may answer with the episodes of the season instead. Only what says it is the one is taken.
+    if (epNum === 0 || season === 0) {
+      const stated = sub.season ?? seasonOfPath(cleanLabel)
+      if (!matchesEp || (season === 0 && (stated == null || Number(stated) !== 0))) continue
+    }
     const isPref = Boolean(prefSpec && spec.canonical === prefSpec.canonical)
 
     out.push({
@@ -465,6 +544,8 @@ export function parseSubdlResults (payload, { preferredLang = 'eng', episode = n
       url,
       isZip: /\.zip($|\?)/i.test(url),
       size: 0,
+      episode: epNum,
+      ...(season != null ? { season } : {}),
       matchesEp,
       _isPref: isPref
     })
@@ -515,9 +596,10 @@ export async function searchOnlineSubtitles ({
   const cleanImdb = /^tt\d{5,10}$/i.test(String(imdbId || '').trim()) ? String(imdbId).trim().toLowerCase() : ''
   const cleanTmdb = Number.isSafeInteger(Number(tmdbId)) && Number(tmdbId) > 0 ? Number(tmdbId) : null
   const aid = Number(anilistId)
-  const epNum = episode != null && Number.isFinite(Number(episode)) && Number(episode) > 0 ? Math.trunc(Number(episode)) : null
-  const mappedSeason = Number.isSafeInteger(Number(seasonNumber)) && Number(seasonNumber) > 0 ? Number(seasonNumber) : 1
-  const mappedEp = Number.isSafeInteger(Number(episodeNumber)) && Number(episodeNumber) > 0 ? Number(episodeNumber) : epNum
+  const isCount = (value) => value != null && Number.isSafeInteger(Number(value)) && Number(value) >= 0
+  const epNum = episode != null && Number.isFinite(Number(episode)) && Number(episode) >= 0 ? Math.trunc(Number(episode)) : null
+  const mappedSeason = isCount(seasonNumber) ? Number(seasonNumber) : 1
+  const mappedEp = isCount(episodeNumber) ? Number(episodeNumber) : epNum
 
   const tasks = []
 
@@ -562,7 +644,7 @@ export async function searchOnlineSubtitles ({
         })
         if (res.ok) {
           const data = await res.json()
-          return parseSubdlResults(data, { preferredLang, episode: mappedEp })
+          return parseSubdlResults(data, { preferredLang, episode: mappedEp, season: isMovie ? null : mappedSeason })
         }
         errors.push(`SubDL HTTP ${res.status}`)
       } catch (err) {
@@ -593,6 +675,7 @@ export async function searchOnlineSubtitles ({
               const files = await filesRes.json()
               return normalizeJimakuFiles(files, epNum)
             }
+            errors.push(`Jimaku HTTP ${filesRes.status}`)
           }
         } else {
           errors.push(`Jimaku HTTP ${searchRes.status}`)
@@ -650,12 +733,17 @@ export async function searchOnlineSubtitles ({
   }
 }
 
+/** A request that got no answer, as the browser, the app's own request or the system says it: told apart from a file that cannot be read. */
+export const TIMED_OUT_RX = /time(?:d )?-?out|abort/i
+export const UNREACHED_RX = /failed to fetch|network|offline|enotfound|econn|dns|ERR_/i
+const NO_ANSWER_RX = new RegExp(`${TIMED_OUT_RX.source}|${UNREACHED_RX.source}`, 'i')
+
 /**
  * Download an online subtitle file (plain `.ass`/`.srt`/`.vtt`, `.gz`, or `.zip` archive) safely (max 15 MB).
  * @param {string} url
- * @param {{ episode?: number | null, fetchImpl?: typeof fetch }} [opts]
+ * @param {{ episode?: number | null, otherEpisode?: number | null, season?: number | null, isFilm?: boolean, fetchImpl?: typeof fetch }} [opts]
  */
-export async function downloadOnlineSubtitle (url, { episode = null, fetchImpl = globalThis.fetch } = {}) {
+export async function downloadOnlineSubtitle (url, { episode = null, otherEpisode = null, season = null, isFilm = false, fetchImpl = globalThis.fetch } = {}) {
   const clean = String(url || '').trim()
   if (!/^https?:\/\//i.test(clean)) return { ok: false, error: 'Invalid subtitle URL' }
   if (typeof fetchImpl !== 'function') return { ok: false, error: 'Fetch unavailable' }
@@ -685,11 +773,21 @@ export async function downloadOnlineSubtitle (url, { episode = null, fetchImpl =
       const isZipMagic = bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04
       const isGzipMagic = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b
       if (isZipMagic) {
-        return await extractSubtitleFromZip(bytes, { episode })
+        return await extractSubtitleFromZip(bytes, { episode, otherEpisode, season, isFilm })
       }
-      if (isGzipMagic && typeof DecompressionStream === 'function') {
-        const gunzipStream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
-        const readRes = await readStreamBytesWithCap(gunzipStream, MAX_SUBTITLE_BYTES)
+      if (isGzipMagic) {
+        let readRes = null
+        if (typeof DecompressionStream === 'function') {
+          try {
+            const gunzipStream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
+            readRes = await readStreamBytesWithCap(gunzipStream, MAX_SUBTITLE_BYTES)
+          } catch {
+            readRes = null
+          }
+        }
+        if (!readRes) {
+          readRes = gunzipBytes(bytes, MAX_SUBTITLE_BYTES)
+        }
         if (!readRes.ok) return readRes
         text = decodeSubtitleBytes(readRes.bytes)
       } else {
@@ -702,7 +800,8 @@ export async function downloadOnlineSubtitle (url, { episode = null, fetchImpl =
     }
     return { ok: true, content: text }
   } catch (err) {
-    return { ok: false, error: String(err?.message || err) }
+    const why = `${err?.name || ''} ${err?.message || err}`.trim()
+    return { ok: false, error: NO_ANSWER_RX.test(why) ? why : 'Could not open this subtitle file.' }
   }
 }
 

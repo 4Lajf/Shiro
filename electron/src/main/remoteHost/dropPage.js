@@ -165,11 +165,13 @@ export function renderDropPageHtml (session = {}) {
       ${episodeLabel ? `<p class="sub">${escapeHtml(episodeLabel)}</p>` : ''}
     </header>
 
+    ${mode === 'all' ? `
     <div class="tabs" role="tablist">
       <button type="button" class="tab" data-tab="subtitle" role="tab">Subtitle</button>
       <button type="button" class="tab" data-tab="text" role="tab">Type / Paste</button>
       <button type="button" class="tab" data-tab="config" role="tab">Keys &amp; Files</button>
     </div>
+    ` : ''}
 
     <div id="status" class="status" role="status" aria-live="polite"></div>
 
@@ -261,7 +263,7 @@ export function renderDropPageHtml (session = {}) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) {
-      throw new Error(data.error || ('Request failed (HTTP ' + res.status + ')'));
+      throw new Error(data.error || 'Could not send to TV. Try again.');
     }
     return data;
   }
@@ -305,7 +307,7 @@ export function renderDropPageHtml (session = {}) {
       });
       showStatus(res.savedSidecar
         ? ('Sent "' + chosenSub.name + '" to ' + BOOT.deviceName + ' and saved next to episode.')
-        : ('Sent "' + chosenSub.name + '" to ' + BOOT.deviceName + '.'), true);
+        : ('Sent "' + chosenSub.name + '" to ' + BOOT.deviceName + '.' + (subSave && subSave.checked ? ' It could not be saved next to the episode.' : '')), true);
     } catch (err) {
       showStatus(String(err.message || err), false);
     } finally {
@@ -384,8 +386,13 @@ export function renderDropPageHtml (session = {}) {
     if (!chosenBackup) return;
     backupSend.disabled = true;
     try {
-      const parsed = JSON.parse(await chosenBackup.text());
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid Shiro settings JSON file.');
+      let parsed
+      try {
+        parsed = JSON.parse(await chosenBackup.text());
+      } catch {
+        throw new Error('That file is not a valid Shiro settings backup.');
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('That file is not a valid Shiro settings backup.');
       await postPayload({ kind: 'importConfig', settingsBackup: parsed });
       showStatus('Settings backup sent to ' + BOOT.deviceName + '.', true);
     } catch (err) {

@@ -1,4 +1,4 @@
-import { getRandomInt, DOMPARSER, base32toHex, isValidNumber } from '@/modules/util.js'
+import { getRandomInt, DOMPARSER, base32toHex, bytesToBase64, isValidNumber } from '@/modules/util.js'
 import { settings } from '@/modules/settings.js'
 import { status } from '@/modules/networking.js'
 import { cache, caches } from '@/modules/cache.js'
@@ -9,7 +9,6 @@ import { shouldHideChineseAnime } from '@/modules/anime/chineseFilter.js'
 import AnimeResolver from '@/modules/anime/animeresolver.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { queueNotification } from '@/modules/notification/manager.js'
-import { hasNextPage } from '@/modules/sections.js'
 import { malDubs } from '@/modules/anime/animedubs.js'
 import { episodesList } from '@/modules/episodes.js'
 import { getId } from '@/modules/anime/animehash.js'
@@ -47,6 +46,16 @@ export function parseRSSNodes (nodes) {
   })
 }
 
+/**
+ * Whether a host answered with a feed. One with no entries is a feed; a web page sent in its place (a maintenance page, a hotel's sign-in)
+ * is not, and the browser's reader makes an empty document of it without an error.
+ * @param {Document} content
+ */
+function isFeed (content) {
+  if (content?.querySelector('item')) return true
+  return /^(rss|rdf|feed)$/i.test(content?.documentElement?.localName || '') && !content.querySelector('parsererror')
+}
+
 export async function getRSSContent (url) {
   if (!url?.trim()) return null
   let res = {}
@@ -59,7 +68,18 @@ export async function getRSSContent (url) {
     debug(`Failed to fetch RSS feed: ${res.statusText}`)
     throw new Error(res.statusText)
   }
-  return DOMPARSER(await res.text(), 'text/xml')
+  const content = DOMPARSER(await res.text(), 'text/xml')
+  if (!isFeed(content)) throw new Error('The address did not answer with a feed.')
+  return content
+}
+
+/** The name a feed's stored answers go by. `btoa` refuses an address with letters past Latin ("?q=葬送のフリーレン"). @param {string} url */
+function feedKey (url) {
+  try {
+    return btoa(url)
+  } catch {
+    return bytesToBase64(new TextEncoder().encode(url))
+  }
 }
 
 class RSSMediaManager {
@@ -71,7 +91,7 @@ class RSSMediaManager {
     const res = this._getMediaForRSS(page, perPage, url, ignoreChanged, prefetched, homeRow)
     if (!ignoreErrors) {
       res.catch(error => {
-        if ((settings.value.toasts.includes('All') || settings.value.toasts.includes('Errors')) && !status.value.match(/offline/i)) {
+        if (!status.value.match(/offline/i)) {
           toast.error('Search Failed', {
             description: 'Failed to load media for home feed!\n' + error.message
           })
@@ -79,7 +99,10 @@ class RSSMediaManager {
         debug('Failed to load media for home feed', error.stack)
       })
     }
-    return Array.from({ length: perPage }, (_, i) => ({ type: 'episode', data: this.fromPending(res, i) }))
+    const cards = Array.from({ length: perPage }, (_, i) => ({ type: 'episode', data: this.fromPending(res, i) }))
+    cards.more = res.then((items) => items.length === perPage, () => false) // sections.js `hasMore`
+    cards.answer = res.then(() => 'real', () => 'failed') // sections.js `answerOf`
+    return cards
   }
 
   async fromPending (result, i) {
@@ -92,21 +115,22 @@ class RSSMediaManager {
     try {
       content = await getRSSContent(url)
     } catch (e) {
-      const cachedEntry = await cache.cachedEntry(caches.QUERY_RSS, `${btoa(url)}`, true)
+      const cachedEntry = await cache.cachedEntry(caches.QUERY_RSS, feedKey(url), true)
       if (cachedEntry) {
         debug(`Failed to request RSS feed for ${url}, this is likely due to an outage... falling back to cached data.`)
         content = DOMPARSER(cachedEntry, 'text/xml')
       }
-      else throw e
+      if (!isFeed(content)) throw e // also a web page an earlier version saved as the feed
     }
     if (!content) return false
 
-    const pubDate = +(new Date(content.querySelector('pubDate').textContent)) * page * perPage
-    const pullDate = +(new Date(content.querySelector('pubDate').textContent))
+    const pullDate = +(new Date(content.querySelector('pubDate')?.textContent))
+    // A feed without a date (a search nothing matched yet) is told apart by what it lists.
+    const pubDate = isValidNumber(pullDate) ? pullDate * page * perPage : `${page}:${perPage}:${[...content.querySelectorAll('item')].map((item) => item.textContent).join('\n')}`
     const chineseMode = homeRow ? settings.value.chineseAnime : 'all'
     if (!ignoreChanged && this.resultMap[url]?.date === pubDate && this.resultMap[url]?.chineseAnime === chineseMode && this.resultMap[url]?.homeRow === homeRow) return false
 
-    cache.cacheEntry(caches.QUERY_RSS, `${btoa(url)}`, { mappings: true }, new XMLSerializer().serializeToString(content), Date.now() + getRandomInt(10, 15) * 60 * 1000)
+    cache.cacheEntry(caches.QUERY_RSS, feedKey(url), { mappings: true }, new XMLSerializer().serializeToString(content), Date.now() + getRandomInt(10, 15) * 60 * 1000)
     return { content, pubDate, pullDate }
   }
 
@@ -119,24 +143,25 @@ class RSSMediaManager {
     const index = (page - 1) * perPage
     const targetPage = [...changed.content.querySelectorAll('item')].slice(index, index + perPage)
     const items = parseRSSNodes(targetPage)
-    hasNextPage.value = items.length === perPage
     const rawResult = this.structureResolveResults(items)
 
-    const encodedUrl = btoa(url)
+    const encodedUrl = feedKey(url)
     await this.findNewReleasesAndNotify(rawResult, cache.getEntry(caches.NOTIFICATIONS, 'lastRSS')?.[encodedUrl]?.date)
-    cache.setEntry(caches.NOTIFICATIONS, 'lastRSS', (current) => ({...current, [encodedUrl]: { date: changed.pullDate }}))
+    if (isValidNumber(changed.pullDate)) cache.setEntry(caches.NOTIFICATIONS, 'lastRSS', (current) => ({...current, [encodedUrl]: { date: changed.pullDate }}))
 
     const chineseMode = homeRow ? settings.value.chineseAnime : 'all'
     const result = homeRow && chineseMode !== 'all'
       ? rawResult.then((arr) => arr.map((p) => p.then((item) => (item?.media && shouldHideChineseAnime(item.media, chineseMode)) ? null : item)))
       : rawResult
 
-    this.resultMap[url] = {
+    const kept = this.resultMap[url] = {
       date: changed.pubDate,
       homeRow,
       chineseAnime: chineseMode,
       result
     }
+    // A failed one is not kept: the same feed asked for again counted as unchanged and got the same failure back.
+    result.catch(() => { if (this.resultMap[url] === kept) delete this.resultMap[url] })
     return result
   }
 

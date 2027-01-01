@@ -3,7 +3,8 @@
 // The weeks without an episode are the delay banner's own reading (delayNoticeCore.js), checked here against the banner itself.
 // Run: node --experimental-default-type=module scripts/air-dates-selftest.mjs
 import assert from 'node:assert/strict'
-import { airDateRows, airDateWords, rowToOpenOn, aniZipAirTimes } from '../common/modules/seasonal/airDates.js'
+import { airDateRows, airDateWords, airDatesFailedLine, rowToOpenOn, aniZipAirTimes } from '../common/modules/seasonal/airDates.js'
+import { searchNotAnswered } from '../common/modules/seasonal/showSearch.js'
 import { breakNoticeFrom, isBreakGap, skippedWeeks, SPLIT_GAP_DAYS } from '../common/modules/seasonal/delayNoticeCore.js'
 
 const DAY = 86_400
@@ -11,6 +12,12 @@ const sat = (y, m, d) => Math.floor(new Date(y, m - 1, d, 17, 30).getTime() / 10
 const first = sat(2026, 10, 3) // a Saturday
 const node = (episode, weeksAfter, extraDays = 0) => ({ episode, airingAt: first + weeksAfter * 7 * DAY + extraDays * DAY })
 const gb = { locale: 'en-GB' }
+// A failed load says which dates are missing: the newest come first, each later load brings earlier ones.
+assert.match(airDatesFailedLine({ page: 0, shown: 0 }), /^Air dates could not be loaded/)
+assert.match(airDatesFailedLine({ page: 0, shown: 1 }), /^Newer air dates/)
+assert.match(airDatesFailedLine({ page: 2, shown: 40 }), /^Earlier episodes/)
+// A show search with no answer is not "no such show".
+for (const [res, want] of [[{ data: { Page: { media: [] } } }, false], [{ data: { Page: { media: [] } }, fromFallback: true }, true], [{ data: null, errors: [{}] }, true], [undefined, true], [{ data: { Page: { media: [{ id: 1 }] } }, fromFallback: true }, false]]) assert.equal(searchNotAnswered(res), want)
 const kinds = (rows) => rows.map((r) => (r.kind === 'episode' ? `${r.episode}${r.next ? '*' : ''}` : r.kind))
 
 // A weekly show, one week skipped between episodes 3 and 4; now is two days before episode 6.

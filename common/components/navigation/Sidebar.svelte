@@ -110,10 +110,10 @@
     <!-- A phone, tablet or TV has its own Back key (navigation.js onBackButton): the window's history arrows are left out there. -->
     {#if !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
     <div class='d-flex justify-content-center z-102' style='width: var(--sidebar-width); margin-top: 1rem !important'>
-      <NavLink sidebar={true} center={false} click={goBack} class={`h-auto w-30 ${$canGoBack ? 'active' : ''}`} css='rounded-left-block p-0 m-0'>
+      <NavLink sidebar={true} center={false} label='Back' click={goBack} class={`h-auto w-30 ${$canGoBack ? 'active' : ''}`} css='rounded-left-block p-0 m-0'>
         <ChevronLeft size={'2.5rem'} class='flex-shrink-0 rounded m-0' strokeWidth='2.5' />
       </NavLink>
-      <NavLink sidebar={true} center={false} click={goForward} class={`h-auto w-30 ${$canGoForward ? 'active' : ''}`} css='rounded-right-block p-0 m-0'>
+      <NavLink sidebar={true} center={false} label='Forward' click={goForward} class={`h-auto w-30 ${$canGoForward ? 'active' : ''}`} css='rounded-right-block p-0 m-0'>
         <ChevronRight size={'2.5rem'} class='flex-shrink-0 rounded m-0' strokeWidth='2.5' />
       </NavLink>
     </div>

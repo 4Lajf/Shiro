@@ -2,6 +2,7 @@
  * Pure helpers to catalog locally playable episodes (Library disk files + completed/seeding torrents)
  * and match a Syncplay peer's filename or shared playlist item to a file already on disk.
  */
+import { episodeFromFileName, explicitEpisodeFromTitle } from '../anime/episodeFromName.js'
 
 const STOP_WORDS = new Set([
   'mkv', 'mp4', 'webm', 'avi', 'mov', 'm4v', 'ts', 'm2ts',
@@ -30,12 +31,36 @@ export function normalizeFilename (name) {
     .replace(/\.[a-z0-9]{2,4}$/i, '')
     .replace(/\[[^\]]*\]/g, ' ')
     .replace(/\([^)]*\)/g, ' ')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    // The codec and the sound are no episode ("H.264", "AAC2.0", "5.1"), and 06.5 is one of its own, not episode 5.
+    .replace(/(^|[^a-z0-9])(?:[hx][ ._-]?26[45]|(?:aac|ddp?a?|e?ac3|flac|opus|dts|truehd)[ ._-]?[1257]\.[01]|[57]\.1)(?![a-z0-9])/g, '$1 ')
+    .replace(/((?:\d{2,4}|(?:[^\p{L}\p{N}]*- |ep?|(?:ep|episode) )\d)\.5)(?!\d)|[^\p{L}\p{N}]+/gu, (_, half) => half?.replace(/^.*- /, ' ') || ' ')
     .replace(/\s+/g, ' ')
     .trim()
 }
 
 const ROMAN_SEASON = { ii: 2, iii: 3, iv: 4 }
+
+/** A bracket that holds only a count: `[05]`, `[05v2]`, `[00]`, `[1071]`, `[05.5]`, `[05 END]`, `[01-02]`. */
+const BRACKET_COUNT_RX = /^(\d{1,4}(?:\.5)?)(\s*[-~_]\s*\d{1,4})?(?:v\d)?(?:[\s_-]*(?:END|FIN))?$/i
+const NO_EPISODE_RX = /^(?:240|360|480|540|576|720|1080|1440|2160|(?:19|20)\d{2})$/
+
+/**
+ * What a filename says inside square brackets, which `normalizeFilename` drops: its season, its episode, and its counts as written
+ * (`[01][02]` states two, so no episode, but is still not the file of `[03][04]`).
+ * @param {string} base
+ */
+function readBrackets (base) {
+  const inner = [...base.matchAll(/\[([^\]]*)\]/g)].map((m) => m[1].trim())
+  const season = inner.join(' ').match(/(?:^|\s)(?:s|season\s*)(\d{1,2})(?:\s*e\d{1,4}(?:v\d)?)?(?=\s|$)/i)
+  const counts = inner.map((text) => text.match(BRACKET_COUNT_RX)).filter((m) => m && !NO_EPISODE_RX.test(m[1]))
+  // Only the brackets are read here, so a number of the title ("Mob Psycho 100 [05]") is not taken for the episode.
+  const episode = inner.length ? episodeFromFileName(inner.map((text) => `[${text}]`).join(''), { allowContentExtras: true }) : null
+  return {
+    season: season ? Number(season[1]) : null,
+    episode: episode ?? (counts.length === 1 && !counts[0][2] ? Number(counts[0][1]) : null),
+    counts: counts.map((m) => `${Number(m[1])}${m[2] ? `-${Number(m[2].replace(/\D/g, ''))}` : ''}`).join()
+  }
+}
 
 /**
  * Extract explicit season marker, episode number, and meaningful title tokens from a filename.
@@ -43,6 +68,8 @@ const ROMAN_SEASON = { ii: 2, iii: 3, iv: 4 }
  */
 export function tokenizeFilename (name) {
   const norm = normalizeFilename(name)
+  const base = fileBaseName(name)
+  const brackets = readBrackets(base)
 
   // Detect explicit season markers (`S02`, `S2`, `Season 2`, `2nd Season`, `S02E05v2`, Roman `II`/`III`/`IV`, `Final Season`, `Part 2`).
   /** @type {number | string | null} */
@@ -54,6 +81,8 @@ export function tokenizeFilename (name) {
     norm.match(/\b(\d{1,2})(?:st|nd|rd|th)\s+season\b/i)
   if (sMatch) {
     season = Number(sMatch[1])
+  } else if (brackets.season != null) {
+    season = brackets.season
   } else {
     const romanMatch = norm.match(/\b(ii|iii|iv)\b/i)
     const partMatch = norm.match(/\b(?:part|cour)\s*(\d{1,2})\b/i)
@@ -62,15 +91,17 @@ export function tokenizeFilename (name) {
     else if (partMatch) season = `part:${Number(partMatch[1])}`
   }
 
-  // Detect episode number (`S01E04`, `S01E04v2`, `Ep 04`, `Episode 4`, or trailing standalone number like `01` / `01v2`).
+  // Detect episode number (`S01E04`, `S01E04v2`, `Ep 04`, `Episode 4`, a bracket like `[04]`, or trailing standalone number like `01` / `01v2`).
   let episode = null
-  const seMatch = norm.match(/\bs\d{1,2}\s*e(\d{1,4})(?:v\d)?\b/i) || norm.match(/\b(?:ep|episode)\s*(\d{1,4})(?:v\d)?\b/i)
+  const seMatch = norm.match(/\bs\d{1,2}\s*e(\d{1,4}(?:\.5)?)(?:v\d)?\b/i) || norm.match(/\b(?:ep|episode)\s*(\d{1,4}(?:\.5)?)(?:v\d)?\b/i)
   const rawTokens = norm.split(' ').filter(Boolean)
   if (seMatch) {
     episode = Number(seMatch[1])
+  } else if (brackets.episode != null && !explicitEpisodeFromTitle(base.replace(/\[[^\]]*\]/g, ' '))) {
+    episode = brackets.episode
   } else {
     for (let i = rawTokens.length - 1; i >= 0; i--) {
-      const epTok = rawTokens[i].match(/^(\d{1,4})(?:v\d)?$/i)
+      const epTok = rawTokens[i].match(/^(\d{1,4}(?:\.5)?)(?:v\d)?$/i)
       if (epTok) {
         const n = Number(epTok[1])
         if (n < 1900 || n > 2099) {
@@ -86,16 +117,16 @@ export function tokenizeFilename (name) {
     rawTokens.filter((t) =>
       !STOP_WORDS.has(t) &&
       !/^[a-f0-9]{8}$/i.test(t) &&
-      !/^\d+(?:v\d)?$/i.test(t) &&
-      !/^s\d{1,2}(?:e\d{1,4}(?:v\d)?)?$/i.test(t) &&
-      !/^(?:ep|episode)\d*(?:v\d)?$/i.test(t) &&
+      !/^\d+(?:\.5)?(?:v\d)?$/i.test(t) &&
+      !/^s\d{1,2}(?:e\d{1,4}(?:\.5)?(?:v\d)?)?$/i.test(t) &&
+      !/^(?:ep|episode)\d*(?:\.5)?(?:v\d)?$/i.test(t) &&
       !/^(?:ii|iii|iv)$/i.test(t) &&
       t !== 'season' &&
       !/^\d{1,2}(?:st|nd|rd|th)$/i.test(t)
     )
   )
 
-  return { norm, tokens: titleTokens, season, episode }
+  return { norm, tokens: titleTokens, season, episode, counts: brackets.counts }
 }
 
 /**
@@ -117,15 +148,18 @@ export function scoreFilenameMatch (targetName, candidate, targetSize = 0, targe
 
   const target = targetParsed || tokenizeFilename(targetBase)
   const cand = candidate._parsed || tokenizeFilename(candBase)
-  if (target.norm && target.norm === cand.norm) return 90
 
   // Reject season mismatches (e.g. "Oshi no Ko - 05" vs "Oshi no Ko S2 - 05", "S01E01" vs "S02E01", "Mob Psycho 100" vs "Mob Psycho 100 III").
   // Treat an unspecified season as Season 1 so "Show - 05" still matches "Show S01E05".
   if ((target.season ?? 1) !== (cand.season ?? 1)) {
     return 0
   }
+  // Brackets with counts that name no single episode: different ones are different files.
+  if (target.episode == null && cand.episode == null && target.counts && cand.counts && target.counts !== cand.counts) return 0
+  if (target.norm && target.norm === cand.norm && target.episode === cand.episode) return 90
 
-  const candEpisode = candidate.episode != null && Number.isFinite(Number(candidate.episode)) && Number(candidate.episode) >= 0
+  // The Library counts whole episodes only, so a name that states a half one is believed.
+  const candEpisode = Number.isInteger(cand.episode ?? 0) && candidate.episode != null && Number.isFinite(Number(candidate.episode)) && Number(candidate.episode) >= 0
     ? Number(candidate.episode)
     : cand.episode
 

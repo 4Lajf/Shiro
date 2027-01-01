@@ -49,6 +49,8 @@ export const extensionQuestions = {
           const securityAfter = waitingQuestions.value.filter((q) => q.kind !== 'update').length
           if (securityAfter > securityBefore) {
             toast.dismiss?.(loadingId)
+          } else if (result === 'later') {
+            toast.message('The update is not ready yet', { id: loadingId, description: 'It is installed by itself once it is, within a day or so.', duration: 8_000 })
           } else if (result === false) {
             toast.error('Extension update failed', {
               id: loadingId,

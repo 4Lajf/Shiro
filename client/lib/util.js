@@ -7,6 +7,7 @@ import { isOwnNetworkHost } from '@/modules/linkDownload.js'
 import querystring from 'querystring'
 import parseTorrent from 'parse-torrent'
 import { defaultDownloadDir } from './defaultDownloadDir.js'
+import { ADDRESS_ATTEMPT_MS, lookupOf } from './relayServer.js'
 
 /**
  * Temporary directory path for WebTorrent usage (used for fallback): the download folder when none is set, the same one the
@@ -111,10 +112,9 @@ export function sanitizeMagnetUri (raw) {
   return `magnet:?${kept.join('&')}`
 }
 
-async function pinnedTorrentHop (urlObj, pinnedAddress, maxBytes, timeoutMs = 15_000) {
+async function pinnedTorrentHop (urlObj, pinned, maxBytes, timeoutMs = 15_000) {
   const isHttps = urlObj.protocol === 'https:'
   const mod = isHttps ? https : http
-  const family = net.isIP(pinnedAddress) === 6 ? 6 : 4
   const cleanHost = urlObj.hostname.replace(/^\[|\]$/g, '')
   return await new Promise((resolve, reject) => {
     let settled = false
@@ -133,11 +133,9 @@ async function pinnedTorrentHop (urlObj, pinnedAddress, maxBytes, timeoutMs = 15
       method: 'GET',
       headers: { Host: urlObj.host, 'User-Agent': 'Shiro/1.0' },
       ...(isHttps ? { servername: net.isIP(cleanHost) ? undefined : cleanHost } : {}),
-      lookup: (_host, opts, cb) => {
-        if (typeof opts === 'function') return opts(null, pinnedAddress, family)
-        if (opts && opts.all) return cb(null, [{ address: pinnedAddress, family }])
-        return cb(null, pinnedAddress, family)
-      }
+      lookup: lookupOf(pinned),
+      autoSelectFamily: true,
+      autoSelectFamilyAttemptTimeout: ADDRESS_ATTEMPT_MS
     }, (res) => {
       const status = res.statusCode || 0
       const loc = Array.isArray(res.headers.location) ? res.headers.location[0] : res.headers.location
@@ -237,9 +235,10 @@ export async function fetchSafeTorrentBytes (rawUrl, { fetchImpl = null, lookupI
     }
     const urlObj = new URL(currentUrl)
     const host = urlObj.hostname.replace(/^\[|\]$/g, '')
-    let pinnedAddress = ''
+    /** @type {Array<{ address: string, family: number }>} */
+    let pinned = []
     if (net.isIP(host)) {
-      pinnedAddress = host
+      pinned = [{ address: host, family: net.isIP(host) }]
     } else {
       const resolver = typeof lookupImpl === 'function' ? lookupImpl : (h, o) => dns.lookup(h, o)
       const addrs = await resolver(host, { all: true })
@@ -247,9 +246,9 @@ export async function fetchSafeTorrentBytes (rawUrl, { fetchImpl = null, lookupI
       if (addrs.some((a) => !a?.address || isOwnNetworkHost(a.address))) {
         throw new Error('Refused torrent URL resolving to a private or local IP')
       }
-      pinnedAddress = String(addrs[0].address)
+      pinned = addrs.map(({ address }) => ({ address: String(address), family: net.isIP(address) === 6 ? 6 : 4 }))
     }
-    const res = await pinnedTorrentHop(urlObj, pinnedAddress, MAX_TORRENT_DOWNLOAD_BYTES)
+    const res = await pinnedTorrentHop(urlObj, pinned, MAX_TORRENT_DOWNLOAD_BYTES)
     if (res.status >= 300 && res.status < 400) {
       if (!res.location || hop === maxRedirects) throw new Error(`Torrent URL redirect blocked (${res.status})`)
       currentUrl = new URL(res.location, currentUrl).href
@@ -270,6 +269,9 @@ export async function fetchSafeTorrentBytes (rawUrl, { fetchImpl = null, lookupI
 export async function normalizeTorrentInput (input, opts) {
   if (!input) return null
   if (input instanceof Uint8Array || Buffer.isBuffer(input)) return input
+  if (typeof input === 'object' && typeof input.__shiroB64Bytes === 'string') {
+    return Buffer.from(input.__shiroB64Bytes, 'base64')
+  }
   if (typeof input === 'object') return input
   if (typeof input !== 'string') throw new Error('Unsupported torrent input')
   const trimmed = input.trim()

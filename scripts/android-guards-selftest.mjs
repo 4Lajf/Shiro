@@ -5,12 +5,14 @@
  *    bundle, because nodejs-mobile on Android is compiled `--without-intl` and crashes at parse time.
  * 2. Verifies Android static launcher shortcuts (`main` and `debug`) match the Gradle applicationId
  *    and applicationIdSuffix so shortcuts never silently dead-end on either release or debug APKs.
- * 3. Has the installed Capacitor read the app's config: in no build may it log what plugins are called with (tokens are among it).
+ * 3. Builds a small page with the app's own page build settings and reads the result as a web view 80 does.
+ * 4. Has the installed Capacitor read the app's config: in no build may it log what plugins are called with (tokens are among it).
  *
  * Run: node --experimental-default-type=module scripts/android-guards-selftest.mjs
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -247,6 +249,63 @@ function scanCommonForLogicalAssign (dir) {
 }
 scanCommonForLogicalAssign(path.join(ROOT, 'common'))
 assert.deepEqual(logicalAssignOffenders, [], `ES2021 logical assignment (??=, ||=, &&=) fails to parse on Android WebView 80-84:\n${logicalAssignOffenders.join('\n')}`)
+
+// The whole page script is read before any of it runs: one newer construct and web view 80 draws nothing. What the app's page build
+// makes of newer syntax, in a debug and a release build, must be readable there (a small page, not the whole app).
+{
+  const configPath = path.join(ROOT, 'capacitor', 'webpack.config.cjs')
+  const capacitorRequire = createRequire(configPath)
+  const webpack = capacitorRequire('webpack')
+  const { parse } = createRequire(capacitorRequire.resolve('webpack'))('acorn')
+  /** ES2020, and the class fields and `#private` fields web view 80 knows: what acorn calls 2022 without methods, accessors, `in` and static blocks. */
+  const readable = (code) => {
+    const tree = parse(code, { ecmaVersion: 2022, sourceType: 'script' })
+    const newer = []
+    const walk = (node) => {
+      if (!node || typeof node !== 'object') return
+      if (Array.isArray(node)) { for (const one of node) walk(one); return }
+      if (node.type === 'StaticBlock') newer.push('static block')
+      if (node.type === 'MethodDefinition' && node.key.type === 'PrivateIdentifier') newer.push('private method')
+      if (node.type === 'BinaryExpression' && node.left.type === 'PrivateIdentifier') newer.push('#x in y')
+      if (node.type === 'AssignmentExpression' && /^(\?\?|\|\||&&)=$/.test(node.operator)) newer.push(node.operator)
+      if (node.type === 'Literal' && typeof node.value === 'number' && /_/.test(node.raw)) newer.push('1_000')
+      if (node.type === 'Literal' && node.regex && /[dv]/.test(node.regex.flags)) newer.push('regex flag')
+      for (const key of Object.keys(node)) if (key !== 'type') walk(node[key])
+    }
+    walk(tree)
+    return newer
+  }
+  const sample = `
+    class Saved { static made = 0; static { Saved.made = 1 } #value = 1; #read () { return this.#value } get #twice () { return this.#read() * 2 } has (o) { return #value in o } twice () { return this.#twice } }
+    const saved = new Saved(); let a = null; a ??= { b: 1_000 }; a.b ||= 2; a.b &&= 3
+    globalThis.pageSample = [saved.twice(), saved.has(saved), a?.b ?? 0]
+  `
+  assert.ok(readable(sample).length >= 6, 'the sample is not readable by itself')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-page-syntax-'))
+  const savedEnv = process.env.NODE_ENV
+  try {
+    fs.writeFileSync(path.join(dir, 'page.js'), sample)
+    for (const mode of ['development', 'production']) {
+      process.env.NODE_ENV = mode
+      delete capacitorRequire.cache[configPath]
+      const page = capacitorRequire(configPath).find((config) => config.target === 'web')
+      assert.ok(page, 'the page\'s own build settings')
+      await new Promise((resolve, reject) => webpack({
+        mode: page.mode, target: page.target, devtool: page.devtool, optimization: page.optimization, context: dir, entry: './page.js', output: { path: path.join(dir, mode), filename: 'page.js' }
+      }, (error, stats) => error || stats.hasErrors() ? reject(error || new Error(stats.toString('errors-only'))) : resolve(undefined)))
+      const built = fs.readFileSync(path.join(dir, mode, 'page.js'), 'utf8')
+      assert.deepEqual(readable(built), [], `the ${mode} page is not readable by web view 80`)
+      delete globalThis.pageSample
+      new Function(built)()
+      assert.deepEqual(globalThis.pageSample, [2, true, 3], `the ${mode} page still does the same`)
+    }
+  } finally {
+    if (savedEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = savedEnv
+    delete capacitorRequire.cache[configPath]
+    delete globalThis.pageSample
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
 
 // What Capacitor makes of the config of each kind of build, by the rule of the version that is installed (CapConfig.java).
 {

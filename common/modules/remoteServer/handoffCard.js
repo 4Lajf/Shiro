@@ -8,6 +8,18 @@
 
 export const HANDOFF_EXPIRY_MS = 30 * 60_000
 
+/** Whether a place is the end of the episode: the player starts such an episode over. @param {unknown} time @param {unknown} duration in seconds */
+export function isPlayedOut (time, duration) {
+  const at = Number(time) || 0
+  const length = Number(duration) || 0
+  return length > 60 && (length - at <= 15 || at / length >= 0.98)
+}
+
+/** Whether so little is left that the episode is not offered to be continued: its end, or its ending where nothing else tells. @param {unknown} time @param {unknown} duration */
+export function isAsGoodAsOver (time, duration) {
+  return isPlayedOut(time, duration) || (Number(duration) > 60 && Number(time) / Number(duration) >= 0.94)
+}
+
 /**
  * Determine whether a remote playback handoff should currently be surfaced.
  * @param {any} handoff
@@ -17,6 +29,7 @@ export function isHandoffActive (handoff, { configured = true, dismissedAt = 0, 
   if (!configured || !handoff) return false
   const mediaId = Number(handoff.mediaId)
   if (!Number.isSafeInteger(mediaId) || mediaId <= 0) return false
+  if (isAsGoodAsOver(handoff.currentTime, handoff.duration)) return false // an older version sends these too
   const updatedAt = Number(handoff.updatedAt) || 0
   if (dismissedAt && updatedAt === dismissedAt) return false
   return (now - updatedAt) < HANDOFF_EXPIRY_MS
@@ -61,6 +74,19 @@ export function handoffEpisodeProgress (handoff) {
 }
 
 /**
+ * Beside which of the PC's episodes a subtitle sent to a TV is saved: the one that TV plays from there. `''` for none, also when
+ * the TV plays something the PC does not have. Only when nothing is known of any TV it is the one open here.
+ * @param {{ deviceId?: string, remoteEpisodeId?: string } | null} handoff what a TV plays
+ * @param {string} tvId the TV the subtitle goes to
+ * @param {string} openHereId
+ * @returns {string}
+ */
+export function subtitleSaveEpisodeId (handoff, tvId, openHereId) {
+  if (!handoff) return openHereId || ''
+  return handoff.deviceId === tvId ? handoff.remoteEpisodeId || '' : ''
+}
+
+/**
  * Build a MissedCard-compatible object carrying `card.handoff` so MissedPosterCard
  * renders it natively inside Continue Watching (even when the show isn't in catchUpCards).
  * @param {any} handoff
@@ -71,7 +97,8 @@ export function buildHandoffCard (handoff, existingCard = null, cachedMedia = nu
   if (!handoff) return null
   const mediaId = Number(handoff.mediaId)
   if (!Number.isSafeInteger(mediaId) || mediaId <= 0) return null
-  const ep = Math.max(1, Math.floor(Number(handoff.episode) || 1))
+  const rawEp = Number(handoff.episode)
+  const ep = Number.isFinite(rawEp) && rawEp >= 0 && handoff.episode !== '' && handoff.episode != null ? Math.floor(rawEp) : 1
   const titleText = String(handoff.title || '').trim() || `Anime #${mediaId}`
   const media = cachedMedia || existingCard?.media || {
     id: mediaId,
@@ -84,6 +111,7 @@ export function buildHandoffCard (handoff, existingCard = null, cachedMedia = nu
   const normalizedHandoff = {
     mediaId,
     episode: ep,
+    ...(handoff.remoteEpisodeId ? { remoteEpisodeId: String(handoff.remoteEpisodeId) } : {}),
     currentTime: Math.max(0, Number(handoff.currentTime) || 0),
     duration: Math.max(0, Number(handoff.duration) || 0),
     paused: Boolean(handoff.paused),

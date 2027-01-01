@@ -418,7 +418,7 @@
                   <img class='empty-sleep-img' src='./today_empty_sleep.png' alt='' draggable='false' />
                 </div>
                 <div
-                  class='empty-today-title text-white font-weight-bold font-size-16 overflow-hidden'
+                  class='empty-today-title text-white font-weight-very-bold font-size-16 overflow-hidden'
                   class:pointer={!!onNextDay}
                   aria-hidden='true'
                   use:click={() => onNextDay?.()}

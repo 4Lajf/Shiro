@@ -37,6 +37,21 @@ export function computeDriftRateNudge (driftSec, baseRate = 1, active = false) {
   return { action: 'noop', rate, holdMs: 0 }
 }
 
+/**
+ * Remembers the speed last set to close drift, so the player's report of it is not taken for a speed the viewer chose.
+ */
+export function createDriftRateTracker () {
+  let nudged = null
+  return {
+    /** @param {number} rate */
+    note (rate) { nudged = Number(rate) },
+    /** The viewer picks a speed: from here on every report counts again. */
+    forget () { nudged = null },
+    /** @param {number} rate */
+    isOwn (rate) { return nudged != null && Math.abs(Number(rate) - nudged) < 0.0005 }
+  }
+}
+
 export function createSyncGuard ({ now = () => Date.now() } = {}) {
   /**
    * Queue of in-flight remote seek targets (newest last) so rapid bursts of incoming remote seeks
@@ -49,6 +64,10 @@ export function createSyncGuard ({ now = () => Date.now() } = {}) {
   let pendingPaused = null
   let suppressUntil = 0
   let scrubbing = false
+  /** A remote seek went to the nearest keyframe: until the viewer seeks, wherever the player lands is that seek's doing. */
+  let keyframeSeek = false
+  /** How far short of its target the last keyframe seek landed, in seconds. */
+  let shortBy = 0
 
   function expire () {
     const t = now()
@@ -85,18 +104,37 @@ export function createSyncGuard ({ now = () => Date.now() } = {}) {
 
     /**
      * Record that we are programmatically applying a remote playstate to the player.
-     * @param {{ willSeek?: boolean, targetTime?: number, paused?: boolean, windowMs?: number }} opts
+     * @param {{ willSeek?: boolean, targetTime?: number, paused?: boolean, windowMs?: number, keyframes?: boolean }} opts
+     *   `keyframes`: the seek goes to the nearest keyframe, which can be many seconds before `targetTime`
      */
-    noteRemoteApply ({ willSeek = false, targetTime = 0, paused, windowMs = REMOTE_SEEK_WINDOW_MS } = {}) {
+    noteRemoteApply ({ willSeek = false, targetTime = 0, paused, windowMs = REMOTE_SEEK_WINDOW_MS, keyframes = false } = {}) {
       expire()
       const t = now()
       if (willSeek) {
         pendingSeeks.push({ time: Math.max(0, Number(targetTime) || 0), expiresAt: t + windowMs })
         if (pendingSeeks.length > 16) pendingSeeks = pendingSeeks.slice(-16)
+        keyframeSeek = keyframes
+        shortBy = 0
       }
       if (typeof paused === 'boolean') {
         pendingPaused = { paused, expiresAt: t + Math.min(windowMs, 2000) }
       }
+    },
+
+    /** The viewer seeks: from here on a landing far from a remote target is theirs. */
+    noteLocalSeek () {
+      keyframeSeek = false
+      shortBy = 0
+    },
+
+    /**
+     * The drift that is worth another seek: after a keyframe seek that landed short, that much more, because the same seek
+     * would land on the same keyframe again. Back to `base` once the speed nudge has closed the gap.
+     * @param {number} driftSec @param {number} base
+     */
+    hardSeekDrift (driftSec, base) {
+      if (Math.abs(driftSec) < base) shortBy = 0
+      return base + shortBy
     },
 
     /**
@@ -129,6 +167,7 @@ export function createSyncGuard ({ now = () => Date.now() } = {}) {
 
       if (type === 'seeked' && pendingSeeks.length) {
         const cur = Number(time) || 0
+        if (keyframeSeek) shortBy = Math.max(0, pendingSeeks[pendingSeeks.length - 1].time - cur)
         // Match the newest pending target within tolerance; if an older in-flight seek finishes first
         // during a rapid seek burst, suppress it and drop only targets up through that match so newer
         // in-flight remote seeks stay armed.
@@ -146,6 +185,7 @@ export function createSyncGuard ({ now = () => Date.now() } = {}) {
         // Genuine local seek far from every queued remote target: disarm stale pending targets and report it.
         pendingSeeks = []
       }
+      if (type === 'seeked' && keyframeSeek) return true
 
       if (pendingPaused && (type === 'play' || type === 'pause')) {
         const matches = (type === 'play' && pendingPaused.paused === false) || (type === 'pause' && pendingPaused.paused === true)
@@ -166,6 +206,8 @@ export function createSyncGuard ({ now = () => Date.now() } = {}) {
       pendingPaused = null
       suppressUntil = 0
       scrubbing = false
+      keyframeSeek = false
+      shortBy = 0
     }
   }
 }

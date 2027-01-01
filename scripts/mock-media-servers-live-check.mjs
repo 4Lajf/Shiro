@@ -774,6 +774,32 @@ try {
 
     verifyUiDerivedState('Mock Plex NAS', 3, false)
     await verifyLiveRangeStreamAndSubtitles(remoteLibraryEpisodes.value[0], 'Mock NAS subtitle stream works!')
+
+    // The server answers, but not with the episodes: those known from it stay, and the failure is told.
+    const liveFetch = globalThis.fetch
+    globalThis.fetch = async (input, init) => String(input).includes('/library/sections/')
+      ? new Response('', { status: 500 })
+      : liveFetch(input, init)
+    try {
+      const failedLib = await refreshRemoteLibrary({ quiet: true })
+      assert.equal(failedLib.ok, false)
+      assert.ok(failedLib.error)
+      assert.equal(remoteServerState.value.status, 'connected')
+      assert.equal(remoteServerState.value.error, failedLib.error)
+      verifyUiDerivedState('Mock Plex NAS', 3, false)
+
+      // Another server's episodes are not kept in its place.
+      const plexUrl = settings.value.remoteServer.url
+      settings.value = { ...settings.value, remoteServer: { ...settings.value.remoteServer, url: plexUrl.replace('127.0.0.1', 'localhost') } }
+      await refreshRemoteLibrary({ quiet: true })
+      assert.equal(remoteLibraryEpisodes.value.length, 0)
+      settings.value = { ...settings.value, remoteServer: { ...settings.value.remoteServer, url: plexUrl } }
+    } finally {
+      globalThis.fetch = liveFetch
+    }
+    assert.equal((await refreshRemoteLibrary({ quiet: true })).ok, true)
+    assert.equal(remoteServerState.value.error, '')
+    verifyUiDerivedState('Mock Plex NAS', 3, false)
   })
 
   await check('WebDAV NAS: bad Basic Auth refused, PROPFIND crawl + Range MP4 + ASS sidecar + download refused', async () => {

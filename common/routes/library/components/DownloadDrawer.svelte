@@ -9,7 +9,7 @@
   import { phoneLayout } from '@/modules/layout.js'
   import { prefersReducedMotion } from '@/modules/motion.js'
   import { TORRENT, COMMON } from '@/modules/bridge.js'
-  import { loadingSession, loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents, stagedTargetMemory, pause, resume, complete, reannounce, untrackMany, setDownloadPriority } from '@/modules/torrent.js'
+  import { loadingSession, loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents, stagedTargetMemory, pause, resume, complete, reannounce, untrackMany, setDownloadPriority, isDownloadLinkText, openPastedDownloadLink } from '@/modules/torrent.js'
   import { scanLibraryFolders, verifyDiskMap } from '@/modules/library/index.js'
   import { formatBytes } from '@/modules/library/storage.js'
   import { downloadCounts, downloadsHeading, seedingLimitReached } from '@/modules/downloadCounts.js'
@@ -19,6 +19,7 @@
   import { applyRowSelection, pruneSelection } from '@/modules/library/downloadSelection.js'
   import { askConfirm } from '@/modules/confirmDialog.js'
   import { page, registerBackOverlay } from '@/modules/navigation.js'
+  import { checkedFilesWords } from '@/routes/library/components/downloadWords.js'
   import TorrentCard from '@/routes/library/components/DownloadRow.svelte'
   import DecisionBanner from '@/components/banner/DecisionBanner.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
@@ -30,8 +31,10 @@
   import { waitingShows, removeWaitingShow } from '@/modules/seasonal/grab/waitingForRelease.js'
   import { bulkDownloadJobs, cancelBulkDownloadJob } from '@/modules/seasonal/grab/bulkQueue.js'
   import { declineGrabs } from '@/modules/seasonal/grab/client.js'
+  import { markedWrong } from '@/modules/library/wrongEpisode.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { windowControls } from '@/modules/lib/windowFocus.js'
+  import { openWindow } from '@/modules/lib/dpadNavigate.js'
   import { ensureBody, portal, clampMenuPosition, openedByKeys, createMenuFocusKeeper } from '@/modules/lib/contextMenu.js'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
 
@@ -152,19 +155,10 @@
     $loadingSession = true
     try {
       const [scanResult] = await Promise.all([scanLibraryFolders({ force: true }), TORRENT.rescan()])
-      const { matched = 0, unmatched = 0, errors = [] } = scanResult || {}
-      scanErrors = errors
-      if (unmatched) {
-        toast.warning('Files checked', {
-          description: `${matched} recognised, ${unmatched} could not be matched to a show.`,
-          duration: 6000
-        })
-      } else if (matched) {
-        toast.success('Files checked', {
-          description: `${matched} recognised.`,
-          duration: 5000
-        })
-      }
+      scanErrors = scanResult?.errors || []
+      const said = checkedFilesWords(scanResult || {})
+      if (said?.sure) toast.success('Files checked', { description: said.text, duration: 5000 })
+      else if (said) toast.warning('Files checked', { description: said.text, duration: 6000 })
       // Skipped on Android/Capacitor: pathExists is a stub that always reports missing.
       if (!SUPPORTS.isAndroid) await verifyDiskMap((p) => COMMON.pathExists(p))
     } catch (err) {
@@ -400,11 +394,16 @@
     if (!uris.length) return
     copyToClipboard(uris.join('\n'), uris.length === 1 ? 'download link' : `${uris.length} download links`)
   }
+  /** A download that is removed, with the episode it was started for (not one it is marked as not being). @param {string} infoHash */
+  function removedDownload (infoHash) {
+    const { mediaId, episode } = stagedTargetMemory.recall(infoHash) || {}
+    return { infoHash, reason: 'removed', target: markedWrong(infoHash, mediaId, episode) ? null : { anilistId: mediaId, episode } }
+  }
   function bulkRemoveFromList () {
     const targets = selectedEntries.map(({ data }) => data?.infoHash).filter(Boolean)
     if (!targets.length) return
     clearSelection()
-    declineGrabs(targets.map((infoHash) => ({ infoHash, reason: 'removed' }))).catch(() => {})
+    declineGrabs(targets.map(removedDownload)).catch(() => {})
     untrackMany(targets, { destroyStore: false })
   }
   async function bulkDeleteFiles () {
@@ -422,7 +421,7 @@
     })
     if (!ok) return
     clearSelection()
-    declineGrabs(targets.map((infoHash) => ({ infoHash, reason: 'removed' }))).catch(() => {})
+    declineGrabs(targets.map(removedDownload)).catch(() => {})
     untrackMany(targets, { destroyStore: true })
   }
 
@@ -576,6 +575,9 @@
   function handleDrawerBack () {
     if (!visible) return false
     if (bulkMenuOpen) { closeBulkMenu(); return true }
+    // A window over the list (its own "Delete the files?") is closed first.
+    const above = openWindow()
+    if (above && !drawerEl?.contains(above)) return false
     if (touchSelectMode || selectedHashes.size > 0) {
       touchSelectMode = false
       clearSelection()
@@ -650,6 +652,13 @@
                   placeholder={WORDS.filterOrPaste}
                   disabled={$loadingSession}
                   bind:value={searchText}
+                  on:paste={(e) => {
+                    const pasted = e?.clipboardData?.getData?.('text/plain') || ''
+                    if (!isDownloadLinkText(pasted)) return
+                    e.preventDefault()
+                    searchText = ''
+                    openPastedDownloadLink(pasted)
+                  }}
                 />
               </div>
               {#if $phoneLayout}

@@ -45,11 +45,22 @@ export const modal = {
 }
 `)
 globalThis.__modalCalls = modalCalls
+const navGiven = {
+  '@/modules/bridge.js': `const nothing = () => {}
+export const COMMON = { onRequestPage: nothing, onRequestModal: nothing }
+export const ELECTRON = { showAndFocus: nothing }
+export const ANDROID = { onBackButton: (press) => { globalThis.__back = press }, toast: (text) => globalThis.__left.push(text), minimize: () => globalThis.__left.push('left') }`,
+  '@/modules/settings.js': 'export const settings = { value: {} }',
+  '@/modules/cache.js': 'export const cache = {}'
+}
 register('data:text/javascript,' + encodeURIComponent(`
 export async function resolve (specifier, context, next) {
   if (specifier.endsWith('/navigation.js') || specifier === '@/modules/navigation.js') {
     return { shortCircuit: true, url: ${JSON.stringify(navStub)} }
   }
+  // The real one (section 4) without the app's stored data and the systems' bridges.
+  const given = (context.parentURL || '').endsWith('/navigation.js?real') && ${JSON.stringify(navGiven)}[specifier]
+  if (given) return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(given) }
   return next(specifier, context)
 }
 `))
@@ -83,6 +94,64 @@ try {
 } finally {
   if (prevWindow === undefined) delete globalThis.window
   else globalThis.window = prevWindow
+}
+
+// 4. Back on a phone: an open window closes first, any page goes Home, and Home asks once and is left. A TV goes back through its pages.
+{
+  const left = globalThis.__left = []
+  globalThis.window = { addEventListener () {} }
+  const hadDocument = globalThis.document
+  globalThis.document = { fullscreenElement: null }
+  const { SUPPORTS } = await import('@/modules/support.js')
+  const { page, modal, enableHistory, destroyHistory, triggerBackButton, goBack, registerPlayerKeepAlive } = await import('../common/modules/navigation.js?real')
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 170)) // Back is deaf for a moment after each step
+  enableHistory()
+  SUPPORTS.isPhone = true
+  for (const name of [page.SEARCH, page.SCHEDULE, page.SETTINGS]) page.navigateTo(name)
+  modal.open(modal.PROFILE)
+  assert.equal(triggerBackButton(), true)
+  assert.deepEqual([page.value, modal.length], [page.SETTINGS, 0], 'the window closes, the page stays')
+  await wait()
+  assert.equal(triggerBackButton(), true)
+  assert.equal(page.value, page.HOME)
+  await wait()
+  assert.equal(triggerBackButton(), false, 'Home is the last one')
+  globalThis.__back()
+  assert.equal(left.length, 1, 'the phone\'s own Back asks once')
+  globalThis.__back()
+  assert.deepEqual(left.splice(0).slice(1), ['left'], 'and then leaves the app')
+  assert.equal(page.value, page.HOME)
+  modal.open(modal.PROFILE)
+  assert.equal(triggerBackButton(), true)
+  assert.deepEqual([page.value, modal.length], [page.HOME, 0], 'a window over Home closes first')
+  await wait()
+
+  SUPPORTS.isPhone = false
+  page.navigateTo(page.SEARCH)
+  page.navigateTo(page.HOME)
+  assert.equal(triggerBackButton(), true)
+  assert.equal(page.value, page.SEARCH, 'elsewhere Back goes to the page before')
+
+  // Full screen with a window over the player: Back closes the window and the player stays in full screen; the next Back leaves it.
+  registerPlayerKeepAlive(() => true)
+  page.navigateTo(page.PLAYER)
+  let leftFullscreen = 0
+  globalThis.document = { ...globalThis.document, fullscreenElement: {}, exitFullscreen: async () => { leftFullscreen++ } }
+  for (const back of [triggerBackButton, goBack]) {
+    modal.open(modal.ANIME_DETAILS, { id: 1 })
+    await wait()
+    back()
+    assert.deepEqual([page.value, modal.length, leftFullscreen], [page.PLAYER, 0, 0], 'the window only')
+  }
+  await wait()
+  goBack()
+  assert.deepEqual([page.value, leftFullscreen], [page.PLAYER, 1])
+  destroyHistory()
+  if (hadDocument === undefined) delete globalThis.document
+  else globalThis.document = hadDocument
+  if (prevWindow === undefined) delete globalThis.window
+  else globalThis.window = prevWindow
+  assert.deepEqual(left, [])
 }
 
 console.log('confirm-dialog selftest: ok')

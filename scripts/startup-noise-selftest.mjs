@@ -86,6 +86,29 @@ const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').re
   await fetcherOk.fetchReleases()
   assert.equal(okCalls, 2, 'fetches again after cooldown expires')
 
+  // A refused or stalled read keeps the entries of the last good one, and a returning connection asks at once.
+  let mode = 'ok'
+  let flakyCalls = 0
+  const flaky = createChangelogFetcher({
+    now: () => t,
+    timeoutMs: 30,
+    fetchFn: async () => {
+      flakyCalls++
+      if (mode === 'stalled') return new Promise(() => {})
+      return mode === 'ok' ? new Response(JSON.stringify([{ tag_name: `v1.0.${flakyCalls}` }])) : new Response('no', { status: 403 })
+    }
+  })
+  assert.equal((await flaky.fetchReleases())[0].version, 'v1.0.1')
+  for (mode of ['refused', 'stalled']) {
+    t += CHANGELOG_COOLDOWN_MS + 1
+    assert.equal((await flaky.fetchReleases())[0]?.version, 'v1.0.1', `${mode}: what was there stays`)
+  }
+  mode = 'ok'
+  assert.equal((await flaky.fetchReleases())[0].version, 'v1.0.1', 'within the pause nothing is asked')
+  assert.equal((await flaky.fetchReleases({ afterFailure: true }))[0].version, 'v1.0.4', 'the connection is back')
+  await flaky.fetchReleases({ afterFailure: true })
+  assert.equal(flakyCalls, 4, 'a good answer is not asked for again')
+
   // Wiring check in Changelog.svelte
   const clSrc = read('common/routes/settings/components/Changelog.svelte')
   assert.match(clSrc, /createChangelogFetcher/, 'Changelog.svelte uses deduplicated changelogFetcher')

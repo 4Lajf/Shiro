@@ -1,5 +1,6 @@
 package watch.shiro.plugin
 
+import android.Manifest
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.PictureInPictureParams
@@ -22,12 +23,16 @@ import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
+import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
 import android.provider.MediaStore
 import android.system.Os
@@ -50,16 +55,20 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
+import com.getcapacitor.PermissionState
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
 import `is`.xyz.mpv.MPV
 import `is`.xyz.mpv.MPVNode
 import `is`.xyz.mpv.Utils
 import watch.shiro.R
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.UUID
@@ -67,9 +76,44 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
-@CapacitorPlugin(name = "MpvPlayer")
+@CapacitorPlugin(
+    name = "MpvPlayer",
+    permissions = [
+        Permission(strings = [Manifest.permission.WRITE_EXTERNAL_STORAGE], alias = "pictures")
+    ]
+)
 class MpvPlayer : Plugin(), MPV.EventObserver {
+
+    /** Whether the viewer left the app with no small window of it: nothing is on the screen then to stop a video with. */
+    class Leaving {
+        @Volatile
+        var isLeft: Boolean = false
+            private set
+        private var isStopped: Boolean = false
+
+        fun onStart() {
+            isStopped = false
+            isLeft = false
+        }
+
+        fun onStop(isInSmallWindow: Boolean) {
+            isStopped = true
+            if (!isInSmallWindow) isLeft = true
+        }
+
+        /** Some time after the small window ended (`isSmallWindowClosed`). */
+        fun onSmallWindowOver(isInSmallWindow: Boolean, isScreenOn: Boolean) {
+            if (isSmallWindowClosed(isInSmallWindow, isStopped, isScreenOn)) isLeft = true
+        }
+    }
+
+    data class TvBenchmarkVerdict(
+        val recommendTvFriendly: Boolean,
+        val tier: String,
+        val reason: String
+    )
 
     companion object {
         private const val TAG = "ShiroMpv"
@@ -167,12 +211,198 @@ class MpvPlayer : Plugin(), MPV.EventObserver {
             // about 2 fps for 1080p. Dropping to 8-bit YUV with the quick converter runs close to full speed.
             "vf" to "format=yuv420p",
             "sws-fast" to "yes",
-            "sws-scaler" to "fast-bilinear"
+            "sws-scaler" to "fast-bilinear",
+            // ARM32 TVs decode in software here: fast lavc path + skipping deblocking only on
+            // non-reference B-frames gives substantial CPU headroom on 10-bit/HEVC/karaoke scenes,
+            // while framedrop=vo prevents audio hitches and A/V drift on single-frame spikes.
+            "vd-lavc-fast" to "yes",
+            "vd-lavc-skiploopfilter" to "nonref",
+            "framedrop" to "vo"
         )
+
+        private val SYSTEM_CJK_FONT_CANDIDATES = listOf(
+            "/system/fonts/NotoSansCJK-Regular.ttc",
+            "/system/fonts/NotoSerifCJK-Regular.ttc",
+            "/system/fonts/DroidSansFallback.ttf"
+        )
+
+        @JvmStatic
+        fun buildFontconfigXml(
+            fontsDirPath: String,
+            cjkDirPath: String?,
+            lowMem: Boolean,
+            cacheDirPath: String
+        ): String {
+            val sb = StringBuilder()
+            sb.append("<?xml version=\"1.0\"?>\n")
+            sb.append("<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n")
+            sb.append("<fontconfig>\n")
+            sb.append("  <dir>").append(fontsDirPath).append("</dir>\n")
+            if (lowMem) {
+                if (!cjkDirPath.isNullOrBlank()) {
+                    sb.append("  <dir>").append(cjkDirPath).append("</dir>\n")
+                }
+            } else {
+                sb.append("  <dir>/system/fonts</dir>\n")
+            }
+            sb.append("  <cachedir>").append(cacheDirPath).append("</cachedir>\n")
+            // Ensure Japanese/CJK ASS karaoke styles referencing uninstalled desktop fonts
+            // fall back cleanly to system CJK fonts instead of rendering missing-glyph boxes.
+            sb.append("  <match target=\"pattern\">\n")
+            sb.append("    <edit name=\"family\" mode=\"append\" binding=\"weak\">\n")
+            sb.append("      <string>Noto Sans CJK JP</string>\n")
+            sb.append("      <string>Noto Serif CJK JP</string>\n")
+            sb.append("      <string>Droid Sans Fallback</string>\n")
+            sb.append("    </edit>\n")
+            sb.append("  </match>\n")
+            sb.append("</fontconfig>\n")
+            return sb.toString()
+        }
 
         /** Whether a saved setting of the picture is used there: those that need an intermediate texture are not. */
         @JvmStatic
         fun takesPictureSetting(name: String, isStraight: Boolean): Boolean = !isStraight || name !in PICTURE_FILTERS
+
+        const val TV_BENCHMARK_VERSION = 1
+        const val TV_BENCHMARK_MIN_SW_FPS = 32.0
+        @Volatile
+        private var benchmarkBlackhole: Int = 0
+
+        @JvmStatic
+        fun isSoftwareCodecName(name: String?): Boolean {
+            val lower = name?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            if (lower.isEmpty()) return true
+            return lower.startsWith("omx.google.") ||
+                lower.startsWith("c2.android.") ||
+                lower.startsWith("omx.ffmpeg.") ||
+                lower.startsWith("omx.sec.avc.sw") ||
+                lower.startsWith("omx.sec.hevc.sw") ||
+                lower.contains(".sw.") ||
+                lower.contains("software")
+        }
+
+        @JvmStatic
+        fun evaluateTvBenchmark(
+            isTelevision: Boolean,
+            is64Bit: Boolean,
+            drawsStraight: Boolean,
+            hwHevc10Bit: Boolean,
+            estimatedFps: Double
+        ): TvBenchmarkVerdict {
+            val safeFps = if (estimatedFps.isFinite() && estimatedFps >= 0.0) estimatedFps else 0.0
+            val effectiveHwHevc10Bit = hwHevc10Bit && !drawsStraight
+            if (!isTelevision) {
+                return TvBenchmarkVerdict(false, "fast", "Direct playback enabled")
+            }
+            if (effectiveHwHevc10Bit && safeFps >= 18.0) {
+                return TvBenchmarkVerdict(false, "fast", "Hardware 10-bit HD video decoding supported")
+            }
+            if (drawsStraight && safeFps < TV_BENCHMARK_MIN_SW_FPS) {
+                return TvBenchmarkVerdict(true, "tv-friendly", "TV software decoding is too slow for 10-bit HD video")
+            }
+            if (!effectiveHwHevc10Bit && safeFps < TV_BENCHMARK_MIN_SW_FPS) {
+                return TvBenchmarkVerdict(true, "tv-friendly", "TV lacks fast 10-bit HD video decoding")
+            }
+            return TvBenchmarkVerdict(false, "fast", "TV CPU decoded 10-bit HD smoothly")
+        }
+
+        /**
+         * Calibrated multi-threaded 10-bit HD frame-processing benchmark matching libmpv's software
+         * decode + 10-bit-to-8-bit conversion cost on Android TV CPUs (strictly bounded by maxDurationMs).
+         */
+        @JvmStatic
+        fun runSoftware10BitFrameBenchmark(
+            threads: Int = Runtime.getRuntime().availableProcessors().coerceIn(1, 4),
+            maxDurationMs: Long = 650L
+        ): Pair<Double, Long> {
+            val workerCount = threads.coerceIn(1, 4)
+            val width = 1920
+            val height = 1080
+            val totalPixels = width * height
+            // Tile buffer (64x64 10-bit luma block) reused per thread so memory stays tiny (~8 KiB/thread).
+            val tilePixels = 64 * 64
+            val tilesPerFrame = totalPixels / tilePixels // 506 tiles ~= 1080p frame
+
+            fun runOneFrame(pool: java.util.concurrent.ExecutorService?, frameSeed: Int): Int {
+                if (workerCount <= 1 || pool == null) {
+                    return processTileSlice(0, tilesPerFrame, frameSeed)
+                }
+                val chunk = (tilesPerFrame + workerCount - 1) / workerCount
+                val latch = CountDownLatch(workerCount)
+                val sums = IntArray(workerCount)
+                for (w in 0 until workerCount) {
+                    val start = w * chunk
+                    val end = minOf(tilesPerFrame, start + chunk)
+                    pool.execute {
+                        try {
+                            if (start < end) sums[w] = processTileSlice(start, end, frameSeed)
+                        } finally {
+                            latch.countDown()
+                        }
+                    }
+                }
+                try { latch.await(2, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
+                var total = 0
+                for (s in sums) total = total xor s
+                return total
+            }
+
+            val pool = if (workerCount > 1) Executors.newFixedThreadPool(workerCount) else null
+            try {
+                // Warmup pass so ART/JIT stabilizes before timing.
+                var acc = runOneFrame(pool, 1)
+                val startNs = System.nanoTime()
+                val budgetNs = maxDurationMs.coerceIn(150L, 1500L) * 1_000_000L
+                var frames = 0
+                while (frames < 16) {
+                    acc = acc xor runOneFrame(pool, frames + 2)
+                    frames += 1
+                    val elapsedNs = System.nanoTime() - startNs
+                    if (frames >= 4 && elapsedNs >= budgetNs) break
+                }
+                benchmarkBlackhole = acc
+                val totalNs = (System.nanoTime() - startNs).coerceAtLeast(1_000_000L)
+                val elapsedMs = (totalNs / 1_000_000L).coerceAtLeast(1L)
+                val fps = (frames.toDouble() * 1_000_000_000.0) / totalNs.toDouble()
+                return Pair(fps, elapsedMs)
+            } finally {
+                pool?.shutdownNow()
+            }
+        }
+
+        private fun processTileSlice(startTile: Int, endTile: Int, seed: Int): Int {
+            val stride = 64
+            val size = stride * stride
+            val src = ShortArray(size)
+            val dst = ByteArray(size)
+            var check = seed
+            for (tile in startTile until endTile) {
+                var v = (tile * 131 + seed * 17) and 0x3FF
+                for (i in 0 until size) {
+                    v = (v + 7) and 0x3FF
+                    src[i] = v.toShort()
+                }
+                // 4-tap horizontal + vertical HEVC-like interpolation + 10-bit -> 8-bit dither/clamp pass.
+                for (y in 1 until stride - 1) {
+                    val row = y * stride
+                    val prevRow = row - stride
+                    val nextRow = row + stride
+                    for (x in 1 until stride - 1) {
+                        val idx = row + x
+                        val c = src[idx].toInt() and 0x3FF
+                        val l = src[idx - 1].toInt() and 0x3FF
+                        val r = src[idx + 1].toInt() and 0x3FF
+                        val u = src[prevRow + x].toInt() and 0x3FF
+                        val d = src[nextRow + x].toInt() and 0x3FF
+                        val filt = (c * 4 + l * 2 + r * 2 + u + d + 5) / 10
+                        val y8 = ((filt + 2) shr 2).coerceIn(0, 255)
+                        dst[idx] = y8.toByte()
+                    }
+                }
+                check = check xor (dst[(tile and 63) * stride + 32].toInt() and 0xFF)
+            }
+            return check
+        }
 
         @JvmStatic
         fun is51ChannelSpec(channels: String?, channelCount: Int): Boolean {
@@ -208,10 +438,63 @@ class MpvPlayer : Plugin(), MPV.EventObserver {
             return false
         }
         private val ALLOWED_SUB_EXTS = setOf(".ass", ".ssa", ".srt", ".vtt", ".sub", ".sup", ".idx")
-        private val ALLOWED_COMMANDS = setOf("seek", "sub-add", "frame-step", "frame-back-step")
+        private val CONTROL_CHARS_RX = Regex("[\\u0000-\\u001f\\u007f]+")
+
+        /** The name of a subtitle as the viewer reads it in the track menu: as it was given, without its ending. */
+        @JvmStatic
+        fun subtitleTitle(name: String?, fallback: String): String {
+            val given = name.orEmpty().replace(CONTROL_CHARS_RX, " ").trim()
+            val dot = given.lastIndexOf('.')
+            val isSubtitleEnding = dot > 0 && given.substring(dot).lowercase(Locale.ROOT) in ALLOWED_SUB_EXTS
+            return (if (isSubtitleEnding) given.substring(0, dot) else given).trim().take(250).ifEmpty { fallback }
+        }
+
+        private const val THUMB_LANDING_MS = 1_200L
+        private const val THUMB_LANDING_SHARED_MS = 240L
+
+        /**
+         * Waits for a seekbar picture's jump to land. False: it has not, and a picture taken now would show another moment.
+         * Once the next picture is asked for, this one gives way after [sharedMs].
+         */
+        @JvmStatic
+        fun awaitLanding(
+            isLanded: () -> Boolean,
+            isNextWaiting: () -> Boolean,
+            maxMs: Long = THUMB_LANDING_MS,
+            sharedMs: Long = THUMB_LANDING_SHARED_MS
+        ): Boolean {
+            val startNs = System.nanoTime()
+            while (true) {
+                if (isLanded()) return true
+                val waitedMs = (System.nanoTime() - startNs) / 1_000_000L
+                if (waitedMs >= maxMs || (waitedMs >= sharedMs && isNextWaiting())) return false
+                Thread.sleep(20)
+            }
+        }
+
+        /** Whether a video is really going on. With nothing open the player is "not paused" too, and no video may keep the screen on or take the sound then. */
+        @JvmStatic
+        fun isVideoPlaying(isLoaded: Boolean, isPaused: Boolean, isAtEnd: Boolean): Boolean = isLoaded && !isPaused && !isAtEnd
+
+        /**
+         * Whether the small window was closed, and not opened to full size or hidden by turning the screen off. Android tells of the
+         * window's end before or after the activity's stop, depending on the version and the maker, so this is asked once both had their time.
+         */
+        @JvmStatic
+        fun isSmallWindowClosed(isInSmallWindow: Boolean, isStopped: Boolean, isScreenOn: Boolean): Boolean = !isInSmallWindow && isStopped && isScreenOn
+
+        /** Up to Android 10 a picture is only saved with the storage permission (on 10 because the manifest asks for the older storage rules). */
+        @JvmStatic
+        fun needsPicturePermission(sdk: Int): Boolean = sdk <= Build.VERSION_CODES.Q
+
+        private const val SMALL_WINDOW_SETTLE_MS = 300L
+        /** Asked by the page before it starts a video by itself. */
+        private const val LEFT_PROPERTY = "shiro-left"
+
+        private val ALLOWED_COMMANDS = setOf("seek", "sub-add", "audio-add", "frame-step", "frame-back-step")
         private val ALLOWED_SET_PROPERTIES = setOf(
             "pause", "speed", "volume", "mute", "aid", "vid", "sid",
-            "secondary-sid", "secondary-sub-visibility", "secondary-sub-pos",
+            "secondary-sid", "secondary-sub-visibility", "secondary-sub-pos", "secondary-sub-delay",
             "sub-delay", "audio-delay", "sub-font", "sub-font-provider",
             "sub-ass-style-overrides", "sub-scale", "sub-pos", "sub-back-color",
             "sub-border-style", "sub-ass-force-margins",
@@ -222,7 +505,8 @@ class MpvPlayer : Plugin(), MPV.EventObserver {
         private val PICTURE_FILTERS = setOf("shiro-shader-preset", "shiro-tone-mapping", "deband", "shiro-hwdec-mode")
         private val ALLOWED_GET_PROPERTIES = ALLOWED_SET_PROPERTIES + setOf(
             "track-list", "chapter-list", "duration", "time-pos", "eof-reached",
-            "video-params", "demuxer-cache-duration", "estimated-vf-fps", "container-fps"
+            "video-params", "demuxer-cache-duration", "estimated-vf-fps", "container-fps",
+            "frame-drop-count", "decoder-frame-drop-count", "hwdec-current", "video-codec", "video-bitrate"
         )
         private const val BUILTIN_FAST_GLSL = """//!HOOK LUMA
 //!BIND HOOKED
@@ -266,6 +550,11 @@ vec4 hook() {
         }
 
         @JvmStatic
+        fun onActivityUserLeaveHint() {
+            instance.get()?.handleUserLeaveHint()
+        }
+
+        @JvmStatic
         fun onActivityStop() {
             instance.get()?.handleActivityStop()
         }
@@ -283,6 +572,9 @@ vec4 hook() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val thumbExecutor = Executors.newSingleThreadExecutor()
+    /** Looks at what is about to be opened (MediaHead.java): a slow server must not hold up the player's own queue. */
+    private val headExecutor = Executors.newCachedThreadPool()
+    private val loadRequests = AtomicLong()
     private val shaderExecutor = Executors.newSingleThreadExecutor()
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val mpvCmdThread = HandlerThread("ShiroMpvCmd").apply {
@@ -307,6 +599,21 @@ vec4 hook() {
     private var thumbLoadedTarget: String = ""
     private var thumbLoadingTarget: String = ""
     private var thumbLoadingSinceMs: Long = 0L
+    /** Counts the requests: only the last one still waiting for its turn is answered with a picture. */
+    private val thumbRequests = AtomicLong(0)
+    /** Counts the jumps that landed: right after a jump is asked for the player does not say "seeking" yet. */
+    private val thumbLandings = AtomicLong(0)
+    private val thumbObserver = object : MPV.EventObserver {
+        override fun eventProperty(property: String) {}
+        override fun eventProperty(property: String, value: Long) {}
+        override fun eventProperty(property: String, value: Boolean) {}
+        override fun eventProperty(property: String, value: String) {}
+        override fun eventProperty(property: String, value: Double) {}
+        override fun eventProperty(property: String, value: MPVNode) {}
+        override fun event(eventId: Int, data: MPVNode) {
+            if (eventId == MPV.mpvEvent.MPV_EVENT_PLAYBACK_RESTART) thumbLandings.incrementAndGet()
+        }
+    }
 
     private var surfaceView: SurfaceView? = null
     private var miniContainer: MiniPipContainer? = null
@@ -615,6 +922,10 @@ vec4 hook() {
     private var currentVolume: Double = 100.0
     @Volatile
     private var isPlaying: Boolean = false
+    /** Whether a file is open and read: between its "file loaded" and its end. */
+    @Volatile
+    private var isFileLoaded: Boolean = false
+    private val leaving = Leaving()
     private val stuckSound = StuckSound()
     private val stuckSoundCheck = object : Runnable {
         override fun run() {
@@ -623,6 +934,7 @@ vec4 hook() {
             mainHandler.postDelayed(this, StuckSound.CHECK_MS)
         }
     }
+    private var hasAskedForPictures: Boolean = false
     private var autoPiPEnabled: Boolean = false
     private var matchFrameRateEnabled: Boolean = true
     private var surfaceFrameRateApplied: Boolean = false
@@ -784,18 +1096,41 @@ vec4 hook() {
         return if (isTelevisionDevice() || !Process.is64Bit()) "mediacodec" else "mediacodec-copy"
     }
 
-    private fun ensureFontconfigReady(configDir: File, cacheDir: File, fontsDir: File) {
+    private fun prepareCjkFallbackFontDir(cjkDir: File): Boolean {
+        var linked = false
+        try {
+            cjkDir.mkdirs()
+            for (srcPath in SYSTEM_CJK_FONT_CANDIDATES) {
+                val src = File(srcPath)
+                if (!src.exists() || !src.canRead()) continue
+                val dst = File(cjkDir, src.name)
+                if (!dst.exists()) {
+                    try {
+                        Os.symlink(src.absolutePath, dst.absolutePath)
+                    } catch (_: Exception) {
+                        continue
+                    }
+                }
+                if (dst.exists()) linked = true
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "CJK fallback font symlink setup skipped", e)
+        }
+        return linked
+    }
+
+    private fun ensureFontconfigReady(configDir: File, cacheDir: File, fontsDir: File, lowMem: Boolean): Boolean {
         try {
             val fcCacheDir = File(cacheDir, "fontconfig").apply { mkdirs() }
+            val cjkDir = File(context.filesDir, "cjk-fonts")
+            val hasCjk = if (lowMem) prepareCjkFallbackFontDir(cjkDir) else true
             val fcConf = File(configDir, "fonts.conf")
-            val xml = """<?xml version="1.0"?>
-<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
-<fontconfig>
-  <dir>${fontsDir.absolutePath}</dir>
-  <dir>/system/fonts</dir>
-  <cachedir>${fcCacheDir.absolutePath}</cachedir>
-</fontconfig>
-"""
+            val xml = buildFontconfigXml(
+                fontsDirPath = fontsDir.absolutePath,
+                cjkDirPath = if (hasCjk) cjkDir.absolutePath else null,
+                lowMem = lowMem,
+                cacheDirPath = fcCacheDir.absolutePath
+            )
             val existing = if (fcConf.exists()) {
                 try { fcConf.readText(Charsets.UTF_8) } catch (_: Exception) { "" }
             } else ""
@@ -803,8 +1138,10 @@ vec4 hook() {
             Os.setenv("FONTCONFIG_FILE", fcConf.absolutePath, true)
             Os.setenv("FONTCONFIG_PATH", configDir.absolutePath, true)
             Os.setenv("XDG_CACHE_HOME", cacheDir.absolutePath, true)
+            return true
         } catch (e: Exception) {
             Log.w(TAG, "Fontconfig setup skipped", e)
+            return false
         }
     }
 
@@ -934,8 +1271,9 @@ vec4 hook() {
         val configDir = File(context.filesDir, "mpv").apply { mkdirs() }
         val cacheDir = File(context.cacheDir, "mpv").apply { mkdirs() }
         val fontsDir = File(context.filesDir, "fonts").apply { mkdirs() }
+        val lowMem = isLowMemoryOr32BitTv()
         ensureBundledSubtitleFonts(fontsDir)
-        ensureFontconfigReady(configDir, cacheDir, fontsDir)
+        val fcReady = ensureFontconfigReady(configDir, cacheDir, fontsDir, lowMem)
         if (!assetsCopied) {
             assetsCopied = true
             val subfont = File(context.filesDir, "subfont.ttf")
@@ -949,7 +1287,6 @@ vec4 hook() {
                 } catch (_: Exception) {}
             }
         }
-        val lowMem = isLowMemoryOr32BitTv()
         val player = MPV(context, configDir.absolutePath, cacheDir.absolutePath)
 
         player.setOptionString("vo", "null")
@@ -969,24 +1306,24 @@ vec4 hook() {
         player.setOptionString("volume-max", "300")
         player.setOptionString("keep-open", "yes")
         player.setOptionString("idle", "yes")
+        player.setOptionString("pause", "yes") // the first value told of is then not a start: nothing is open yet
         player.setOptionString("embeddedfonts", "yes")
         player.setOptionString("sub-fonts-dir", fontsDir.absolutePath)
-        if (lowMem) {
-            // Avoid expensive system-wide fontconfig scans on slow TV CPUs; embedded MKV fonts,
-            // sub-fonts-dir, and subfont.ttf still load directly without fontconfig stalls.
+        if (!fcReady) {
             player.setOptionString("sub-font-provider", "none")
         }
         player.setOptionString("sub-auto", "no")
+        player.setOptionString("access-references", "no") // MediaHead.java
         player.setOptionString("sub-ass-override", "no")
         player.setOptionString("sub-font", "Roboto Medium")
         player.setOptionString("hdr-compute-peak", "no")
         player.setOptionString("deband", "no")
         player.setOptionString("cache", "yes")
-        player.setOptionString("demuxer-max-bytes", if (lowMem) "16MiB" else "48MiB")
+        player.setOptionString("demuxer-max-bytes", if (lowMem) "24MiB" else "48MiB")
         // Has to hold the video back to its last keyframe (10 s at 8 Mbps): a stream converted by the PC cannot be read
         // again, and the picture stays black after the screen was left when that keyframe is gone.
         player.setOptionString("demuxer-max-back-bytes", "16MiB")
-        player.setOptionString("demuxer-readahead-secs", if (lowMem) "10" else "20")
+        player.setOptionString("demuxer-readahead-secs", if (lowMem) "15" else "20")
         if (lowMem) {
             player.setOptionString("vd-lavc-threads", if (isTelevisionDevice() && !Process.is64Bit()) "4" else "2")
         }
@@ -1209,6 +1546,21 @@ vec4 hook() {
         }
     }
 
+    /** After any change of what makes a video count as playing. Runs on the player's event thread. */
+    private fun refreshPlaying() {
+        isPlaying = isVideoPlaying(isFileLoaded, cachedPaused, cachedEof)
+        updateScreenWakeLock(isPlaying)
+        updateAutoPiP(isPlaying)
+        mainHandler.post {
+            if (destroyed) return@post
+            stuckSound.reset()
+            mainHandler.removeCallbacks(stuckSoundCheck)
+            if (isPlaying) mainHandler.postDelayed(stuckSoundCheck, StuckSound.CHECK_MS)
+            if (isPlaying) requestAudioFocus()
+            else if (!isFileLoaded) abandonAudioFocus()
+        }
+    }
+
     private fun reopenSoundIfStuck() = runMpvAsync { player ->
         val isSoundToBlame = StuckSound.isSoundToBlame(
             isWaitingForData = player.getPropertyBoolean("paused-for-cache") == true,
@@ -1256,15 +1608,15 @@ vec4 hook() {
             duckedFromVolume = null
         }
         val am = audioManager ?: return
-        if (hasAudioFocus) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                focusRequest?.let { am.abandonAudioFocusRequest(it) }
-            } else {
-                @Suppress("DEPRECATION")
-                am.abandonAudioFocus(audioFocusListener)
-            }
-            hasAudioFocus = false
+        // Also while a call has it: it would come back here afterwards, with nothing open any more.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            focusRequest?.let { am.abandonAudioFocusRequest(it) }
+            focusRequest = null
+        } else {
+            @Suppress("DEPRECATION")
+            am.abandonAudioFocus(audioFocusListener)
         }
+        hasAudioFocus = false
         if (noisyRegistered) {
             try { context.unregisterReceiver(becomingNoisyReceiver) } catch (_: Exception) {}
             noisyRegistered = false
@@ -1272,10 +1624,15 @@ vec4 hook() {
     }
 
     private fun cleanupTempSubs() {
-        for (f in tempSubFiles) {
+        val snapshot: List<File>
+        synchronized(tempSubFiles) {
+            if (tempSubFiles.isEmpty()) return
+            snapshot = tempSubFiles.toList()
+            tempSubFiles.clear()
+        }
+        for (f in snapshot) {
             try { f.delete() } catch (_: Exception) {}
         }
-        tempSubFiles.clear()
     }
 
     @PluginMethod
@@ -1475,6 +1832,39 @@ vec4 hook() {
         return canonical
     }
 
+    private fun headersFrom(headers: JSObject?): Map<String, String> {
+        val result = LinkedHashMap<String, String>()
+        if (headers == null) return result
+        val keys = headers.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val name = key.trim()
+            val value = headers.optString(key, "").trim()
+            if (name.isNotEmpty() && value.isNotEmpty() && HEADER_NAME_RX.matches(name)
+                && !value.any { it == '\r' || it == '\n' || it == '\u0000' }) {
+                result[name] = value
+            }
+        }
+        return result
+    }
+
+    private fun inspectMedia(target: String, headers: Map<String, String>, timeoutMs: Int = MediaHead.STREAM_TIMEOUT_MS): MediaHead.Verdict {
+        val lower = target.lowercase(Locale.ROOT)
+        if (lower.startsWith("http://") || lower.startsWith("https://")) return MediaHead.inspectStream(target, headers, timeoutMs)
+        if (lower.startsWith("content://")) {
+            val opened = try { context.contentResolver.openInputStream(Uri.parse(target)) } catch (_: Exception) { null }
+            return MediaHead.inspectOpened(target, opened)
+        }
+        return MediaHead.inspectFile(target)
+    }
+
+    /** Gives a player the headers, and lets it follow what a file names only where that is known to be needed. */
+    private fun prepareFor(player: MPV, media: MediaHead.Verdict) {
+        player.setPropertyString("access-references", if (media.followsReferences) "yes" else "no")
+        player.command("change-list", "http-header-fields", "clr", "")
+        for ((name, value) in media.headers) player.command("change-list", "http-header-fields", "append", "$name: $value")
+    }
+
     @PluginMethod
     fun load(call: PluginCall) {
         val url = call.getString("url", "")?.trim() ?: ""
@@ -1493,9 +1883,31 @@ vec4 hook() {
             return
         }
 
+        val request = loadRequests.incrementAndGet()
+        runMpvAsync { it.command("stop") } // what was open does not go on while the next one is looked at
+        try {
+            headExecutor.execute {
+                val media = inspectMedia(target, headersFrom(headers))
+                if (media.isRefused) {
+                    call.resolve(JSObject().put("ok", false).put("code", "unsupported").put("error", MediaHead.NOT_A_VIDEO))
+                } else {
+                    loadInspected(call, media, rawTarget, startTime, request)
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            call.resolve(JSObject().put("ok", false).put("code", "destroyed").put("error", "Player destroyed"))
+        }
+    }
+
+    private fun loadInspected(call: PluginCall, media: MediaHead.Verdict, rawTarget: String, startTime: Double, request: Long) {
+        val target = media.target
         mainHandler.post {
             if (destroyed) {
                 call.resolve(JSObject().put("ok", false).put("code", "destroyed").put("error", "Player destroyed"))
+                return@post
+            }
+            if (request != loadRequests.get()) {
+                call.resolve(JSObject().put("ok", false).put("code", "cancelled").put("error", "Load superseded"))
                 return@post
             }
             cleanupTempSubs()
@@ -1508,19 +1920,9 @@ vec4 hook() {
                                 return@synchronized
                             }
                             val player = ensureMpv()
-                            player.command("change-list", "http-header-fields", "clr", "")
-                            if (headers != null && headers.length() > 0) {
-                                val keys = headers.keys()
-                                while (keys.hasNext()) {
-                                    val k = keys.next().trim()
-                                    val v = headers.optString(k, "").trim()
-                                    if (k.isNotEmpty() && v.isNotEmpty() && HEADER_NAME_RX.matches(k)
-                                        && !v.any { it == '\r' || it == '\n' || it == '\u0000' }) {
-                                        player.command("change-list", "http-header-fields", "append", "$k: $v")
-                                    }
-                                }
-                            }
+                            prepareFor(player, media)
                             player.setPropertyBoolean("pause", true)
+                            cachedPaused = true
                             player.setPropertyString("start", if (startTime > 0.0) startTime.toString() else "none")
                             lastLoadedRawTarget = rawTarget
                             lastLoadedCanonicalTarget = target
@@ -1546,6 +1948,8 @@ vec4 hook() {
 
     @PluginMethod
     fun stop(call: PluginCall) {
+        thumbRequests.incrementAndGet()
+        loadRequests.incrementAndGet()
         try {
             thumbExecutor.execute {
                 synchronized(thumbLock) {
@@ -1567,10 +1971,13 @@ vec4 hook() {
             updateAutoPiP(false)
             abandonAudioFocus()
             setWebViewTransparent(false)
+            setMiniOverlayVisible(false)
+            miniHasUserPos = false
             detachActiveSurfaceAsync(stopPlayback = true) {
                 if (!viewportVisible) {
                     surfaceView?.visibility = View.GONE
                     miniTextureView?.visibility = View.GONE
+                    miniContainer?.visibility = View.GONE
                 }
                 call.resolve()
             }
@@ -1589,22 +1996,29 @@ vec4 hook() {
             call.resolve()
             return
         }
-        if (args[0] == "sub-add") {
+        if (args[0] == "sub-add" || args[0] == "audio-add") {
             if (args.size < 2) {
                 call.resolve()
                 return
             }
-            val normalizedSub = normalizeAllowedMediaTarget(args[1])
-            if (normalizedSub == null) {
+            val normalizedTarget = normalizeAllowedMediaTarget(args[1])
+            if (normalizedTarget == null) {
                 call.resolve()
                 return
             }
-            args[1] = normalizedSub
+            args[1] = normalizedTarget
         }
+        val isAdding = args[0] == "sub-add" || args[0] == "audio-add"
         try {
             mpvExecutor.execute {
+                val isFile = isAdding && !args[1].contains("://")
+                if (isFile && MediaHead.inspectFile(args[1]).isRefused) {
+                    call.resolve()
+                    return@execute
+                }
                 synchronized(mpvLock) {
                     if (!destroyed) {
+                        if (isAdding) try { mpv?.setPropertyString("access-references", "no") } catch (_: Exception) {}
                         try { mpv?.command(*args) } catch (_: Exception) {}
                     }
                 }
@@ -1729,7 +2143,7 @@ vec4 hook() {
                             }
                             when (raw) {
                                 is Boolean -> {
-                                    if (name == "pause" && !raw) mainHandler.post { requestAudioFocus() }
+                                    if (name == "pause" && !raw) mainHandler.post { if (isFileLoaded) requestAudioFocus() }
                                     player.setPropertyBoolean(name, raw)
                                 }
                                 is Int -> {
@@ -1765,6 +2179,10 @@ vec4 hook() {
     fun getProperty(call: PluginCall) {
         val name = call.getString("name", "") ?: ""
         val format = call.getString("format", "node") ?: "node"
+        if (name == LEFT_PROPERTY) {
+            call.resolve(JSObject().put("value", leaving.isLeft))
+            return
+        }
         // Fast-path cached observed properties so polling pause/time-pos/duration/eof/mute
         // never contends with libmpv's core lock during MediaCodec/audio state transitions.
         if (format != "string" && mpv != null && !destroyed) {
@@ -1821,7 +2239,7 @@ vec4 hook() {
                     subDir.listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 86_400_000L) it.delete() }
                     val file = File(subDir, "${UUID.randomUUID()}-$safeName")
                     file.writeText(content, Charsets.UTF_8)
-                    val title = safeName.substringBeforeLast('.')
+                    val title = subtitleTitle(name, safeName.substringBeforeLast('.'))
                     mpvExecutor.execute {
                         var added = false
                         var errMsg: String? = null
@@ -1829,7 +2247,7 @@ vec4 hook() {
                             val player = if (destroyed) null else mpv
                             if (player != null) {
                                 try {
-                                    tempSubFiles.add(file)
+                                    synchronized(tempSubFiles) { tempSubFiles.add(file) }
                                     player.command("sub-add", file.absolutePath, if (select) "select" else "auto", title)
                                     added = true
                                 } catch (e: Exception) {
@@ -1907,7 +2325,7 @@ vec4 hook() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 val sv = surfaceView
                 if (sv != null && sv.holder.surface?.isValid == true && sv.width > 0 && sv.height > 0) {
-                    var hidSubs = false
+                    val hiddenSubs = mutableListOf<String>()
                     if (!includeSubs) {
                         val hideLatch = CountDownLatch(1)
                         try {
@@ -1915,21 +2333,26 @@ vec4 hook() {
                                 synchronized(mpvLock) {
                                     val p = if (destroyed) null else mpv
                                     if (p != null) {
-                                        val wasVis = p.getPropertyBoolean("sub-visibility") ?: true
-                                        if (wasVis) {
-                                            p.setPropertyBoolean("sub-visibility", false)
-                                            hidSubs = true
+                                        for (name in arrayOf("sub-visibility", "secondary-sub-visibility")) {
+                                            if (p.getPropertyBoolean(name) ?: true) {
+                                                p.setPropertyBoolean(name, false)
+                                                hiddenSubs.add(name)
+                                            }
                                         }
                                     }
                                 }
                                 hideLatch.countDown()
                             }
-                            hideLatch.await(800, TimeUnit.MILLISECONDS)
-                            if (hidSubs) Thread.sleep(120)
+                            if (hideLatch.await(800, TimeUnit.MILLISECONDS)) Thread.sleep(120)
                         } catch (_: Exception) {}
                     }
-                    val w = sv.width.coerceAtMost(1920)
-                    val h = sv.height.coerceAtMost(1080)
+                    val srcW = sv.width
+                    val srcH = sv.height
+                    val longSide = maxOf(srcW, srcH).toDouble()
+                    val shortSide = minOf(srcW, srcH).toDouble()
+                    val scale = minOf(1.0, 1920.0 / longSide, 1080.0 / shortSide)
+                    val w = (srcW * scale).toInt().coerceAtLeast(1)
+                    val h = (srcH * scale).toInt().coerceAtLeast(1)
                     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                     val copyLatch = CountDownLatch(1)
                     var copyResult = PixelCopy.ERROR_UNKNOWN
@@ -1951,8 +2374,11 @@ vec4 hook() {
                         }
                     } catch (_: Exception) {
                     } finally {
-                        if (hidSubs) {
-                            runMpvAsync { it.setPropertyBoolean("sub-visibility", true) }
+                        if (!includeSubs) {
+                            // Behind the hide in the same queue, also when that came late: what it hid is known by then.
+                            runMpvAsync { p ->
+                                hiddenSubs.forEach { p.setPropertyBoolean(it, true) }
+                            }
                         }
                         if (!bmp.isRecycled) bmp.recycle()
                         try { cbThread.quitSafely() } catch (_: Exception) {}
@@ -1965,7 +2391,10 @@ vec4 hook() {
                 val cmdLatch = CountDownLatch(1)
                 val worker = Thread({
                     try {
-                        player.command("screenshot-to-file", tmpFile.absolutePath, if (includeSubs) "subtitles" else "video")
+                        synchronized(mpvLock) {
+                            val p = if (destroyed) null else mpv
+                            p?.command("screenshot-to-file", tmpFile.absolutePath, if (includeSubs) "subtitles" else "video")
+                        }
                     } catch (_: Exception) {
                     } finally {
                         cmdLatch.countDown()
@@ -2006,6 +2435,12 @@ vec4 hook() {
             call.resolve(JSObject().put("ok", false).put("error", "Empty screenshot data"))
             return
         }
+        // Asked once while the app runs: after a refusal the next screenshot is not held up by the question again.
+        if (needsPicturePermission(Build.VERSION.SDK_INT) && !hasAskedForPictures && getPermissionState("pictures") != PermissionState.GRANTED) {
+            hasAskedForPictures = true
+            requestPermissionForAlias("pictures", call, "picturePermissionCallback")
+            return
+        }
         ioExecutor.execute {
             try {
                 val bytes = Base64.decode(b64, Base64.DEFAULT)
@@ -2040,17 +2475,45 @@ vec4 hook() {
                     @Suppress("DEPRECATION")
                     val picDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Shiro")
                     if (!picDir.exists()) picDir.mkdirs()
-                    val outFile = File(picDir, finalName)
+                    // Allocate a unique filename atomically so repeated screenshots at the same timestamp never overwrite prior files (R9).
+                    val dotIdx = finalName.lastIndexOf('.')
+                    val stem = if (dotIdx > 0) finalName.substring(0, dotIdx) else finalName
+                    val ext = if (dotIdx > 0) finalName.substring(dotIdx) else ".png"
+                    var chosenName = finalName
+                    var outFile = File(picDir, chosenName)
+                    var created = outFile.createNewFile()
+                    if (!created) {
+                        for (n in 2..999) {
+                            chosenName = "${stem}_${n}${ext}"
+                            outFile = File(picDir, chosenName)
+                            if (outFile.createNewFile()) {
+                                created = true
+                                break
+                            }
+                        }
+                    }
+                    if (!created) {
+                        chosenName = "${stem}_${System.currentTimeMillis()}${ext}"
+                        outFile = File(picDir, chosenName)
+                        created = outFile.createNewFile()
+                    }
+                    if (!created) throw IOException("Could not allocate a unique screenshot filename")
                     outFile.writeBytes(bytes)
                     call.resolve(JSObject()
                         .put("ok", true)
-                        .put("filename", finalName)
+                        .put("filename", chosenName)
                         .put("path", outFile.absolutePath))
                 }
             } catch (e: Exception) {
                 call.resolve(JSObject().put("ok", false).put("error", e.message ?: "Could not save screenshot"))
             }
         }
+    }
+
+    /** Whatever the answer, the picture is tried: a refusal then ends as any other failed save. */
+    @PermissionCallback
+    private fun picturePermissionCallback(call: PluginCall) {
+        saveScreenshot(call)
     }
 
     @PluginMethod
@@ -2068,10 +2531,11 @@ vec4 hook() {
             return
         }
 
+        val request = thumbRequests.incrementAndGet()
         try {
         thumbExecutor.execute {
             synchronized(thumbLock) {
-            if (destroyed) {
+            if (destroyed || request != thumbRequests.get()) {
                 call.resolve(JSObject())
                 return@synchronized
             }
@@ -2082,6 +2546,7 @@ vec4 hook() {
                     MPV(context, cfg.absolutePath, cache.absolutePath).also { t ->
                         t.setOptionString("vo", "null")
                         t.setOptionString("ao", "null")
+                        t.setOptionString("access-references", "no")
                         t.setOptionString("hwdec", "no")
                         t.setOptionString("aid", "no")
                         t.setOptionString("sid", "no")
@@ -2090,6 +2555,7 @@ vec4 hook() {
                         t.setOptionString("screenshot-format", "jpg")
                         t.setOptionString("screenshot-jpeg-quality", "72")
                         t.setOptionString("vf", "scale=$width:-2")
+                        t.addObserver(thumbObserver)
                         thumbMpv = t
                     }
                 }
@@ -2097,23 +2563,17 @@ vec4 hook() {
                     val now = android.os.SystemClock.elapsedRealtime()
                     val failed = thumb.getPropertyBoolean("idle-active") == true || (now - thumbLoadingSinceMs) > 15_000L
                     if (thumbLoadingTarget != target || failed) {
+                        val media = inspectMedia(target, headersFrom(headers), 1_500) // closing the app waits for this
+                        if (media.isRefused) {
+                            call.resolve(JSObject())
+                            return@synchronized
+                        }
                         thumbLoadedTarget = ""
                         thumbLoadingTarget = target
                         thumbLoadingSinceMs = now
-                        thumb.command("change-list", "http-header-fields", "clr", "")
-                        if (headers != null && headers.length() > 0) {
-                            val keys = headers.keys()
-                            while (keys.hasNext()) {
-                                val k = keys.next().trim()
-                                val v = headers.optString(k, "").trim()
-                                if (k.isNotEmpty() && v.isNotEmpty() && HEADER_NAME_RX.matches(k)
-                                    && !v.any { it == '\r' || it == '\n' || it == '\u0000' }) {
-                                    thumb.command("change-list", "http-header-fields", "append", "$k: $v")
-                                }
-                            }
-                        }
+                        prepareFor(thumb, media)
                         thumb.setPropertyBoolean("pause", true)
-                        thumb.command("loadfile", target, "replace")
+                        thumb.command("loadfile", media.target, "replace")
                     }
                     var loaded = false
                     for (attempt in 0 until 20) {
@@ -2131,10 +2591,15 @@ vec4 hook() {
                     thumbLoadedTarget = target
                     thumbLoadingTarget = ""
                 }
+                val landingsBefore = thumbLandings.get()
                 thumb.command("seek", timeSec.toString(), "absolute+keyframes")
-                for (attempt in 0 until 8) {
-                    if (thumb.getPropertyBoolean("seeking") != true) break
-                    Thread.sleep(30)
+                val isThere = awaitLanding(
+                    isLanded = { thumbLandings.get() != landingsBefore && thumb.getPropertyBoolean("seeking") != true },
+                    isNextWaiting = { destroyed || request != thumbRequests.get() }
+                )
+                if (!isThere) { // the page keeps what it gets, so no picture rather than that of another moment
+                    call.resolve(JSObject())
+                    return@synchronized
                 }
                 val tmpFile = File(context.cacheDir, "thumb-${UUID.randomUUID()}.jpg")
                 try {
@@ -2213,20 +2678,34 @@ vec4 hook() {
         }
     }
 
+    /** Before Android 12 no window makes itself small when the viewer leaves the app: it has to be asked for at that moment. */
+    private fun handleUserLeaveHint() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
+        if (destroyed || !autoPiPEnabled || !isPlaying || !viewportVisible || isTelevisionDevice()) return
+        try {
+            activity?.enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
+        } catch (e: Exception) {
+            Log.w(TAG, "enterPictureInPictureMode failed", e)
+        }
+    }
+
     private fun handleActivityPause() {
         val act = activity
         val pip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && (act?.isInPictureInPictureMode == true)
-        if (!pip && isPlaying) {
+        if (!pip && !cachedPaused) {
             runMpvAsync { it.setPropertyBoolean("pause", true) }
         }
     }
 
+    override fun handleOnStart() {
+        super.handleOnStart()
+        leaving.onStart()
+    }
+
     private fun handleActivityStop() {
         val act = activity
-        val pip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && (act?.isInPictureInPictureMode == true)
-        if (!pip && isPlaying) {
-            runMpvAsync { it.setPropertyBoolean("pause", true) }
-        }
+        leaving.onStop(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && act?.isInPictureInPictureMode == true)
+        pauseIfLeft()
     }
 
     private fun handleActivityResume() {
@@ -2236,6 +2715,8 @@ vec4 hook() {
     private fun handlePiPChanged(inPiP: Boolean) {
         if (inPiP) {
             currentMode = "pip"
+        } else {
+            mainHandler.postDelayed({ pauseIfSmallWindowClosed() }, SMALL_WINDOW_SETTLE_MS)
         }
         if (inPiP && viewportVisible) {
             mainHandler.post {
@@ -2262,6 +2743,20 @@ vec4 hook() {
         }
     }
 
+    /** Closed with its X, the small window leaves nothing on the screen to stop the video with. */
+    private fun pauseIfSmallWindowClosed() {
+        if (destroyed) return
+        val isInSmallWindow = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true
+        val isScreenOn = (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
+        leaving.onSmallWindowOver(isInSmallWindow, isScreenOn)
+        pauseIfLeft()
+    }
+
+    /** Also when it counts as paused: a start the page asked for a moment ago may not have been told of yet. */
+    private fun pauseIfLeft() {
+        if (leaving.isLeft) runMpvAsync { it.setPropertyBoolean("pause", true) }
+    }
+
     // --- MPV.EventObserver callbacks (invoked on mpv event thread) ---
 
     override fun eventProperty(property: String) {}
@@ -2273,27 +2768,15 @@ vec4 hook() {
     override fun eventProperty(property: String, value: Boolean) {
         if (property == "pause") {
             cachedPaused = value
-            isPlaying = !value
-            updateScreenWakeLock(isPlaying)
-            updateAutoPiP(isPlaying)
+            refreshPlaying()
             mainHandler.post {
-                if (!destroyed) {
-                    miniPlayPauseBtn?.setPausedState(value)
-                    stuckSound.reset()
-                    mainHandler.removeCallbacks(stuckSoundCheck)
-                    if (isPlaying) mainHandler.postDelayed(stuckSoundCheck, StuckSound.CHECK_MS)
-                    if (isPlaying) requestAudioFocus()
-                }
+                if (!destroyed) miniPlayPauseBtn?.setPausedState(value)
             }
         } else if (property == "mute") {
             cachedMute = value
         } else if (property == "eof-reached") {
             cachedEof = value
-            if (value) {
-                isPlaying = false
-                updateScreenWakeLock(false)
-                updateAutoPiP(false)
-            }
+            refreshPlaying()
         }
         emitProperty(property, value)
     }
@@ -2340,9 +2823,14 @@ vec4 hook() {
         val ev = JSObject()
         when (eventId) {
             MPV.mpvEvent.MPV_EVENT_START_FILE -> {
+                isFileLoaded = false
+                cachedEof = false
+                refreshPlaying()
                 ev.put("type", "start-file")
             }
             MPV.mpvEvent.MPV_EVENT_FILE_LOADED -> {
+                isFileLoaded = true
+                refreshPlaying()
                 val player = mpv
                 val vp = player?.getPropertyNode("video-params")
                 val fps = player?.getPropertyDouble("container-fps") ?: player?.getPropertyDouble("estimated-vf-fps") ?: 0.0
@@ -2373,6 +2861,8 @@ vec4 hook() {
                 mpv?.getPropertyDouble("time-pos")?.let { ev.put("timePos", it) }
             }
             MPV.mpvEvent.MPV_EVENT_END_FILE -> {
+                isFileLoaded = false
+                refreshPlaying()
                 if (activeAudioIs51) {
                     activeAudioIs51 = false
                     runMpvAsync { p ->
@@ -2526,6 +3016,7 @@ vec4 hook() {
         return JSObject()
             .put("ok", true)
             .put("supported", !drawsStraightToScreen())
+            .put("autoPip", Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) // small windows came with Android 8
             .put("shaderDir", shaderRootDir().absolutePath)
             .put("anime4kInstalled", a4kInstalled)
             .put("anime4kCount", a4kList.size)
@@ -2702,7 +3193,7 @@ vec4 hook() {
                 arr.put(
                     JSObject()
                         .put("name", f.name)
-                        .put("family", f.name.substringBeforeLast('.'))
+                        .put("family", SubtitleFontName.familyOf(f))
                         .put("size", f.length())
                 )
             }
@@ -2711,11 +3202,26 @@ vec4 hook() {
 
     @PluginMethod
     fun getSubtitleText(call: PluginCall) {
-        mainHandler.post {
-            val player = mpv
-            val primary = try { player?.getPropertyString("sub-text")?.trim() ?: "" } catch (_: Exception) { "" }
-            val secondary = try { player?.getPropertyString("secondary-sub-text")?.trim() ?: "" } catch (_: Exception) { "" }
-            call.resolve(JSObject().put("primary", primary).put("secondary", secondary))
+        try {
+            mpvExecutor.execute {
+                var primary = ""
+                var secondary = ""
+                try {
+                    synchronized(mpvLock) {
+                        val player = if (destroyed) null else mpv
+                        if (player != null) {
+                            primary = try { player.getPropertyString("sub-text")?.trim() ?: "" } catch (_: Exception) { "" }
+                            secondary = try { player.getPropertyString("secondary-sub-text")?.trim() ?: "" } catch (_: Exception) { "" }
+                        }
+                    }
+                } catch (_: Throwable) {
+                    // ignore native read failure during teardown
+                } finally {
+                    call.resolve(JSObject().put("primary", primary).put("secondary", secondary))
+                }
+            }
+        } catch (_: Exception) {
+            call.resolve(JSObject().put("primary", "").put("secondary", ""))
         }
     }
 
@@ -2745,8 +3251,9 @@ vec4 hook() {
                     call.resolve(buildFontInventory().put("ok", false).put("error", "This font is already built into Shiro"))
                     return@runOnShaderExecutor
                 }
-                File(subtitleFontsDir(), safe).writeBytes(bytes)
-                call.resolve(buildFontInventory().put("importedName", safe).put("family", safe.substringBeforeLast('.')))
+                val file = File(subtitleFontsDir(), safe)
+                file.writeBytes(bytes)
+                call.resolve(buildFontInventory().put("importedName", safe).put("family", SubtitleFontName.familyOf(file)))
             } catch (e: Exception) {
                 call.resolve(buildFontInventory().put("ok", false).put("error", e.message ?: "Could not import font"))
             }
@@ -2772,6 +3279,85 @@ vec4 hook() {
                 try { File(shaderCustomDir(), safe).delete() } catch (_: Exception) {}
             }
             call.resolve(buildShaderInventory())
+        }
+    }
+
+    private fun probeHardwareHevc10Bit1080p(): Boolean {
+        return try {
+            val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+            val main10Profiles = setOf(
+                MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10,
+                MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10,
+                MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus
+            )
+            for (info in list.codecInfos) {
+                if (info.isEncoder) continue
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && info.isSoftwareOnly) continue
+                if (isSoftwareCodecName(info.name)) continue
+                val supportsHevc = info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true) }
+                if (!supportsHevc) continue
+                val caps = try { info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_HEVC) } catch (_: Exception) { null } ?: continue
+                val hasMain10 = caps.profileLevels?.any { it.profile in main10Profiles } == true
+                if (!hasMain10) continue
+                val videoCaps = caps.videoCapabilities
+                if (videoCaps == null || videoCaps.areSizeAndRateSupported(1920, 1080, 24.0)) {
+                    return true
+                }
+            }
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @PluginMethod
+    fun runTvBenchmark(call: PluginCall) {
+        if (destroyed) {
+            call.resolve(JSObject().put("ok", false).put("error", "destroyed"))
+            return
+        }
+        try {
+            ioExecutor.execute {
+                if (destroyed) {
+                    call.resolve(JSObject().put("ok", false).put("error", "destroyed"))
+                    return@execute
+                }
+                try {
+                    val isTv = isTelevisionDevice()
+                    val is64 = Process.is64Bit()
+                    val straight = drawsStraightToScreen(isTv, is64)
+                    val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+                    val hwHevc10Bit = probeHardwareHevc10Bit1080p()
+                    val (rawFps, elapsedMs) = runSoftware10BitFrameBenchmark(threads = cores.coerceIn(1, 4))
+                    val estimatedFps = Math.round(rawFps * 10.0) / 10.0
+                    val verdict = evaluateTvBenchmark(isTv, is64, straight, hwHevc10Bit, estimatedFps)
+                    val effectiveHwHevc10Bit = hwHevc10Bit && !straight
+                    val fingerprint = "${Build.MODEL ?: "tv"}|${Build.VERSION.SDK_INT}|${if (is64) "64" else "32"}|v$TV_BENCHMARK_VERSION"
+                    Log.i(TAG, "TV benchmark: fps=$estimatedFps elapsed=${elapsedMs}ms cores=$cores is64=$is64 straight=$straight hwHevc10=$hwHevc10Bit recommendTvFriendly=${verdict.recommendTvFriendly} tier=${verdict.tier}")
+                    call.resolve(
+                        JSObject()
+                            .put("ok", true)
+                            .put("version", TV_BENCHMARK_VERSION)
+                            .put("isTv", isTv)
+                            .put("is64Bit", is64)
+                            .put("drawsStraightToScreen", straight)
+                            .put("hwHevc10Bit", hwHevc10Bit)
+                            .put("effectiveHwHevc10Bit", effectiveHwHevc10Bit)
+                            .put("cpuCores", cores)
+                            .put("estimatedFps", estimatedFps)
+                            .put("elapsedMs", elapsedMs)
+                            .put("recommendTvFriendly", verdict.recommendTvFriendly)
+                            .put("tier", verdict.tier)
+                            .put("reason", verdict.reason)
+                            .put("fingerprint", fingerprint)
+                    )
+                } catch (e: Exception) {
+                    Log.w(TAG, "TV benchmark failed: ${e.message}")
+                    call.resolve(JSObject().put("ok", false).put("error", e.message ?: "benchmark failed"))
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            call.resolve(JSObject().put("ok", false).put("error", "executor busy"))
         }
     }
 
@@ -2826,16 +3412,18 @@ vec4 hook() {
     override fun handleOnDestroy() {
         destroyed = true
         mainHandler.removeCallbacksAndMessages(null)
-        cleanupTempSubs()
         abandonAudioFocus()
         updateScreenWakeLock(false)
         thumbExecutor.shutdownNow()
+        headExecutor.shutdownNow()
         shaderExecutor.shutdownNow()
         ioExecutor.shutdownNow()
         mpvCmdThread.quitSafely()
         try { thumbExecutor.awaitTermination(1500, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
         try { mpvCmdThread.join(1500) } catch (_: InterruptedException) {}
+        cleanupTempSubs()
         synchronized(thumbLock) {
+            try { thumbMpv?.removeObserver(thumbObserver) } catch (_: Exception) {}
             try { thumbMpv?.close() } catch (_: Exception) {}
             thumbMpv = null
         }

@@ -311,4 +311,13 @@ assert.equal(rankQueueLine({ ahead: 12, waitSeconds: 400 }), "12 episodes are ah
   assert.equal(listCount, 5, '404 miss expires after LIST_FILE_MISS_TTL_MS')
 }
 
+// A release the viewer marked as the wrong episode is named in the request, so that the best one is the next.
+{
+  const asked = []
+  const client = { rankFile: async () => null, rank: async (_target, prefs) => { asked.push(prefs.excludeHashes); return { status: 'none' } } }
+  await loadRankedModal({ client, anilistId: 42, episode: 1, excludeHashes: ['A'.repeat(40)] })
+  await loadRankedModal({ client, anilistId: 42, episode: 1 })
+  assert.deepEqual(asked, [['a'.repeat(40)], undefined])
+}
+
 console.log('rankedModal selftest: ok')

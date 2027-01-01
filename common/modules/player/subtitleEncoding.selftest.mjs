@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { gzipSync } from 'node:zlib'
 import { decodeSubtitleBytes } from './subtitleEncoding.js'
-import { downloadOnlineSubtitle } from './subtitleSearch.js'
+import { downloadOnlineSubtitle, searchOnlineSubtitles, resolveExternalIdsFromMappings } from './subtitleSearch.js'
+import { friendlyDownloadError, friendlySearchError } from './subtitleErrors.js'
 import { renderDropPageHtml } from '../../../electron/src/main/remoteHost/dropPage.js'
 
 /** Bytes of a text in a one-byte encoding, made from the decoder's own table. */
@@ -259,9 +260,54 @@ for (const [label, ...lines] of [
   ['windows-1256', 'يجب أن نذهب الآن إلى المدينة!', 'لا أعرف ما الذي يحدث هنا.', 'أين ذهب الناس في الصباح؟', 'مرحبا، كيف حالك؟'],
   ['iso-8859-6', 'يجب أن نذهب الآن إلى المدينة!', 'لا أعرف ما الذي يحدث هنا.', 'أين ذهب الناس في الصباح؟'],
   ['windows-1255', 'שלום, מה שלומך?', 'אנחנו חייבים ללכת עכשיו!', 'אני לא יודע מה קורה כאן.', 'לאן הם הולכים?'],
+  ['windows-1257', 'Šiandien mes turime skubėti, nežinau kas čia vyksta.', 'Ačiū labai, mano brangus drauge, viskas bus gerai.', 'Šodien mums jāsteidzas, es nezinu, kas te notiek.', 'Liels paldies, mans dārgais draugs, šī ir mūsu iespēja!'],
   ['windows-1252', 'È vero!', 'Caffè e tè.', 'Aitäh, sõber.', 'Šokolaad ja žanr.', 'Við verðum að fara.', 'Þakka þér!', '10µm film', '«Bonjour»', '1¾ cups']
 ]) for (const line of lines) for (const make of [srt, ass]) {
   assert.equal(decodeSubtitleBytes(encode(make(line), label)), make(line), `${label}: ${line}`)
+}
+
+// BOM-less UTF-16LE and UTF-16BE
+{
+  const sample = srt('Zażółć gęślą jaźń — Hello!')
+  const le = Buffer.from(sample, 'utf16le')
+  assert.equal(decodeSubtitleBytes(le), sample, 'BOM-less UTF-16LE')
+  const be = Buffer.alloc(le.length)
+  for (let i = 0; i + 1 < le.length; i += 2) { be[i] = le[i + 1]; be[i + 1] = le[i] }
+  assert.equal(decodeSubtitleBytes(be), sample, 'BOM-less UTF-16BE')
+  for (const cut of [le, be]) assert.ok(decodeSubtitleBytes(cut.subarray(0, -1)).startsWith(sample.slice(0, -1)), 'cut in the middle of its last letter, only that one is lost')
+}
+
+// Why a search or a download failed.
+{
+  const failing = (error) => downloadOnlineSubtitle('https://subs.example/a.srt', { fetchImpl: async () => { throw error } })
+  assert.match(friendlyDownloadError((await failing(new TypeError('Failed to fetch'))).error), /connection/)
+  assert.match(friendlyDownloadError((await failing(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))).error), /too long/)
+  assert.equal(friendlyDownloadError((await failing(new Error('bad archive'))).error), 'Try another result.')
+  assert.doesNotMatch(friendlySearchError(['AnimeTosho HTTP 403']), /key/i, 'it has none')
+  assert.match(friendlySearchError(['SubDL HTTP 401']), /key/i)
+  assert.match(friendlySearchError(['Jimaku: signal timed out']), /timed out/)
+  const found = await searchOnlineSubtitles({ anilistId: 1, episode: 3, jimakuApiKey: 'k', fetchImpl: async (url) => url.includes('/search') ? Response.json([{ id: 5 }]) : new Response('', { status: 429 }) })
+  assert.deepEqual([found.ok, found.errors], [false, ['Jimaku HTTP 429']], 'a refused file list is not "none found"')
+}
+
+// Episode 0: asked for as such, and never answered with another episode.
+{
+  const zero = (row) => resolveExternalIdsFromMappings({ mappings: { imdb_id: 'tt1234567' }, episodes: row ? { 0: row } : {} }, 0)
+  assert.deepEqual([zero().seasonNumber, zero().episodeNumber], [1, 0])
+  assert.deepEqual([zero({ seasonNumber: 0, episodeNumber: 2 }).seasonNumber, zero({ seasonNumber: 0, episodeNumber: 2 }).episodeNumber], [0, 2])
+  const asked = []
+  const search = (given, subtitles) => searchOnlineSubtitles({ anilistId: 1, title: 'Show', episode: 0, imdbId: 'tt1234567', jimakuApiKey: 'j', subdlApiKey: 's', ...given,
+    fetchImpl: async (url) => {
+      asked.push(String(url))
+      if (url.includes('subdl')) return Response.json({ subtitles })
+      return Response.json(url.includes('/search') ? [{ id: 5 }] : [])
+    } })
+  const sub = (n, name, extra = {}) => ({ n_id: n, release_name: name, languageCode: 'EN', url: `/subtitle/${n}.zip`, ...extra })
+  const plain = await search({ seasonNumber: 1, episodeNumber: 0 }, [sub(1, 'Show.S01E01'), sub(2, 'Show.S01E00'), sub(3, 'Show season pack', { episode: null })])
+  assert.deepEqual(plain.results.map((r) => r.label), ['Show.S01E00'])
+  assert.ok(asked.some((url) => url.includes('tt1234567:1:0.json')) && asked.some((url) => url.includes('files?episode=0')) && asked.some((url) => url.includes('q=Show%2000')))
+  const special = await search({ seasonNumber: 0, episodeNumber: 2 }, [sub(1, 'Show.S01E02'), sub(2, 'Show.S00E02'), sub(3, 'Show - 02')])
+  assert.deepEqual(special.results.map((r) => r.label), ['Show.S00E02'])
 }
 
 console.log('subtitleEncoding selftest passed')

@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { compile } from 'svelte/compiler'
+import * as svelte from 'svelte'
+import * as internal from 'svelte/internal'
 import { buildBannerMediaList, hasHeroArtwork, selectBannerCandidates } from './bannerList.js'
 
 const mk = (id, opts = {}) => ({
@@ -94,4 +98,103 @@ assert.deepEqual(buildBannerMediaList(trending, coverOnly).map((m) => m.id), [88
   assert.deepEqual(pickedHentai, [1, 2, 3, 4], 'allowCoverFallback includes cover-only fallback when sparse')
 }
 
-console.log('bannerList.selftest: 8/8 passed')
+// Banner.svelte itself, without a page to draw on: an older answer that comes after a newer one changes nothing.
+{
+  const { js } = compile(readFileSync(new URL('./Banner.svelte', import.meta.url), 'utf8'), { filename: 'Banner.svelte', generate: 'dom', css: 'none' })
+  const store = { subscribe: (fn) => { fn({ adult: 'none' }); return () => {} }, value: { adult: 'none' } }
+  const given = (name) => name === 'svelte/internal' ? internal : name.endsWith('bannerList.js') ? { buildBannerMediaList, selectBannerCandidates } : name.endsWith('settings.js') ? { settings: store } : name.endsWith('navigation.js') ? { modal } : { default: class {} }
+  globalThis.document = { visibilityState: 'visible' }
+  const windows = new Set()
+  const modal = { value: {}, subscribe: (fn) => { windows.add(fn); fn(modal.value); return () => windows.delete(fn) } }
+  const code = js.code
+    .replace(/^import\s+(\w+) from ["']([^"']+)["'];?$/gm, 'const { default: $1 } = given("$2");')
+    .replace(/^import\s+\{([^}]*)\} from ["']([^"']+)["'];?$/gm, (_, names, from) => `const {${names.replace(/ as /g, ': ')}} = given("${from}");`)
+    .replace(/^import ["'][^"']+["'];?$/gm, '')
+    .replace('export default', 'return')
+  const Banner = new Function('given', code)(given)
+  const answers = []
+  const ask = () => new Promise((resolve, reject) => answers.push({ resolve, reject }))
+  const page = (id) => ({ data: { Page: { media: [mk(id)] } } })
+  internal.set_current_component({ $$: { root: {}, context: new Map() } }) // as if inside another component: it does not draw itself
+  const banner = new Banner({ props: { data: ask() } })
+  banner.$$.fragment = { p () {} } // nothing is drawn
+  const settle = async () => { await new Promise((resolve) => setTimeout(resolve)); internal.flush() }
+  const shown = () => banner.$$.ctx.find((value) => Array.isArray(value) && value[0]?.id)?.map((m) => m.id)
+  banner.$set({ data: ask() })
+  internal.flush()
+  answers[1].resolve(page(2))
+  await settle()
+  assert.deepEqual(shown(), [2])
+  answers[0].resolve(page(1))
+  await settle()
+  assert.deepEqual(shown(), [2], 'the late first answer is not put in its place')
+
+  // Other shows come only while nobody is on the banner and it can be seen; the newest answer waits until then.
+  const partOf = (name) => banner.$$.ctx.find((value) => typeof value === 'function' && name.test(value.name))
+  const hold = (held) => { partOf(/held_binding$/)(held); internal.flush() }
+  const openWindows = (value) => { modal.value = value; for (const fn of windows) fn(value); internal.flush() }
+  const see = (state) => { document.visibilityState = state; partOf(/visibilitychange$/)(); internal.flush() }
+  const answerWith = async (answer) => { const at = answers.length; banner.$set({ data: ask() }); internal.flush(); answers[at].resolve(answer); await settle() }
+  hold(true)
+  await answerWith(page(3))
+  await answerWith(page(4))
+  assert.deepEqual(shown(), [2], 'not under the focus')
+  openWindows({ details: {} })
+  hold(false)
+  assert.deepEqual(shown(), [2], 'not behind a window')
+  openWindows({})
+  assert.deepEqual(shown(), [4])
+  let look
+  globalThis.IntersectionObserver = class { constructor (fn) { look = (isIntersecting) => { fn([{ isIntersecting }]); internal.flush() } } observe () {} disconnect () {} }
+  partOf(/^watchOnScreen$/)({})
+  look(false)
+  await answerWith(page(5))
+  assert.deepEqual(shown(), [4], 'not while it is scrolled away')
+  see('hidden')
+  look(true)
+  assert.deepEqual(shown(), [4], 'not in a hidden window')
+  see('visible')
+  assert.deepEqual(shown(), [5])
+  await answerWith({ errors: [{ message: 'busy' }] })
+  assert.deepEqual(shown(), [5], 'a refused request takes no show away')
+}
+
+// FullBanner.svelte: a list replaced under the show on stage leaves that show to the end of its time, then goes on with the new list.
+{
+  const box = (value) => ({ value, subscribe: (fn) => { fn(value); return () => {} } })
+  const Part = class { $$ = { props: {} }; $on () {} }
+  const stand = {
+    ...svelte, default: Part, Star: Part, Play: Part,
+    mediaCache: box({}), fromCache: (_, media) => media, settings: box({ spoilerStatus: [], spoilers: 'off' }), alToken: null, status: box('online'),
+    SUPPORTS: {}, phoneLayout: box(true), modal: Object.assign(box({}), { length: 0 }), anilistClient: { title: ({ id }) => String(id) }, Helper: {},
+    prefersJapaneseLogo: () => false, getHeroArtwork: async () => null, resolveHeroLogoState: () => 'title', buildLogoTooltipLines: () => [], buildHeroBackdropImages: () => []
+  }
+  const given = (name) => name === 'svelte/internal' ? internal : name.endsWith('helper.js') ? { default: { isAniAuth: () => false, formatScore: String } } : stand
+  const code = compile(readFileSync(new URL('./FullBanner.svelte', import.meta.url), 'utf8'), { filename: 'FullBanner.svelte', generate: 'dom', css: 'none' }).js.code
+    .replace(/^import\s+(\w+) from ["']([^"']+)["'];?$/gm, 'const { default: $1 } = given("$2");')
+    .replace(/^import\s+\{([^}]*)\} from ["']([^"']+)["'];?$/gm, (_, names, from) => `const {${names.replace(/ as /g, ': ')}} = given("${from}");`)
+    .replace(/^import ["'][^"']+["'];?$/gm, '')
+    .replace('export default', 'return')
+  const FullBanner = new Function('given', code)(given)
+  const [realTimeout, realClear] = [globalThis.setTimeout, globalThis.clearTimeout]
+  let slide = null
+  globalThis.setTimeout = (fn, ms, ...rest) => { if (ms === 15_000) { slide = fn; return 'slide' } return realTimeout(fn, ms, ...rest) }
+  globalThis.clearTimeout = (id) => { if (id === 'slide') slide = null; else realClear(id) }
+  try {
+    internal.set_current_component({ $$: { root: {}, context: new Map(), on_destroy: [] } })
+    const view = new FullBanner({ props: { mediaList: [mk(1), mk(2), mk(3)] } })
+    view.$$.fragment = { p () {}, d () {} }
+    const onStage = () => view.$$.ctx.find((value) => value?.bannerImage)?.id
+    const next = () => view.$$.ctx.find((value) => Array.isArray(value) && value[0]?.isNext)?.[0].media.id
+    const turn = () => { slide(); internal.flush() }
+    turn()
+    assert.deepEqual([onStage(), next()], [2, 3])
+    view.$set({ mediaList: [mk(7), mk(8), mk(9)] })
+    internal.flush()
+    assert.deepEqual([onStage(), next()], [2, 7])
+    turn()
+    assert.deepEqual([onStage(), next()], [7, 8])
+  } finally { [globalThis.setTimeout, globalThis.clearTimeout] = [realTimeout, realClear] }
+}
+
+console.log('bannerList.selftest: 11/11 passed')

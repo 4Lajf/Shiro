@@ -14,16 +14,18 @@
  * - Filesystem paths are NEVER exposed in JSON responses and NEVER accepted from HTTP requests; files are addressed only by opaque IDs from the synced library snapshot.
  */
 import { decodeSubtitleBytes } from '../../../../common/modules/player/subtitleEncoding.js'
+import { extractMagnetInfoHashHex, MAX_SYNCED_LIST } from '../../../../common/modules/remoteServer/protocol.js'
+import { isAsGoodAsOver } from '../../../../common/modules/remoteServer/handoffCard.js'
 import fs from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import os from 'node:os'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls, isTailscaleIPv4 } from '../localIndex/network.js'
 import { listenHttpServer, closeHttpServer, readJsonBody as readJsonBodyShared } from '../lib/httpServer.js'
-import { videoMimeType, listSiblingSubtitles } from '../../../../client/lib/localFileServer.js'
+import { videoMimeType, audioMimeType, listSiblingSubtitles, listSiblingAudioTracks } from '../../../../client/lib/localFileServer.js'
 import {
   MAX_PROGRESS_ENTRIES,
   MAX_PROGRESS_RESETS,
@@ -35,11 +37,14 @@ import {
   sanitizeLocalNotes,
   mergeLocalNotes
 } from '../../../../common/modules/lanSync/protocol.js'
+import { isNewerSignIn } from '../../../../common/modules/remoteServer/signInNews.js'
+import { getProfileKey } from '../../../../common/modules/profileKey.js'
 import { createLanDiscoveryResponder } from './discovery.js'
 import { detectLanMacAddress } from './wol.js'
 import {
   detectFfmpegPath,
   streamTranscodedEpisode,
+  streamTrimmedAudio,
   killAllTranscodes,
   probeEpisodeMedia,
   extractEmbeddedSubtitle,
@@ -50,10 +55,11 @@ import {
   stopHlsSession,
   cleanupOrphanHlsDirs
 } from './transcode.js'
-import { validateExtensionFetchUrl } from '../extensionFetch.js'
+import { validateExtensionFetchUrl, performExtensionFetch } from '../extensionFetch.js'
+import { isReferenceFile } from '../mpv/mediaHead.js'
 import { renderDropPageHtml, renderDropExpiredHtml } from './dropPage.js'
 
-export { videoMimeType, listSiblingSubtitles }
+export { videoMimeType, audioMimeType, listSiblingSubtitles, listSiblingAudioTracks }
 
 const PROTOCOL_VERSION = 1
 const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024
@@ -69,9 +75,11 @@ const FONT_NAME_RX = /\.(ttf|otf|ttc)$/i
 
 const SUBTITLE_PROXY_ALLOWED_SUFFIXES = [
   'opensubtitles-v3.strem.io',
+  'strem.io',
   'opensubtitles.org',
   'opensubtitles.com',
   'animetosho.net',
+  'animetosho.org',
   'subdl.com',
   'jimaku.cc'
 ]
@@ -110,7 +118,7 @@ export function sanitizeCompanionDropPayload (command, raw) {
   if (command === 'addSubtitle') {
     const content = typeof raw.content === 'string' ? raw.content : ''
     if (!content.trim() || content.length > 6 * 1024 * 1024 || content.includes('\0')) {
-      return { error: 'Subtitle file must be non-empty UTF-8 text (max 6 MB)' }
+      return { error: 'Subtitle file is empty or too large (max 6 MB).' }
     }
     const rawName = path.basename(String(raw.name || 'Subtitle.srt').trim()).replace(/[\r\n\0<>:"/\\|?*]/g, '_').slice(0, 180)
     const name = SUB_NAME_RX.test(rawName) ? rawName : `${rawName || 'Subtitle'}.srt`
@@ -236,6 +244,88 @@ export function episodeIdForPath (filePath) {
  * Validate and sanitize an incoming `POST /remote/v1/downloads` JSON payload.
  * @param {any} raw
  */
+/**
+ * Strictly parse top-level bencoded torrent bytes and compute the v1 SHA-1 infohash
+ * over the raw `info` dictionary slice. Returns null for HTML, truncated, or malformed data.
+ * @param {Buffer | Uint8Array} buf
+ * @returns {string | null}
+ */
+function extractTorrentInfoHash (buf) {
+  if (!buf || buf.length < 16 || buf[0] !== 0x64) return null
+  const len = buf.length
+  const skip = (pos, depth) => {
+    if (depth > 32 || pos >= len) return -1
+    const c = buf[pos]
+    if (c === 0x69) { // 'i'
+      let i = pos + 1
+      if (i < len && buf[i] === 0x2d) i++
+      if (i >= len || buf[i] < 0x30 || buf[i] > 0x39) return -1
+      while (i < len && buf[i] >= 0x30 && buf[i] <= 0x39) i++
+      return i < len && buf[i] === 0x65 ? i + 1 : -1
+    }
+    if (c === 0x6c) { // 'l'
+      let i = pos + 1
+      while (i < len && buf[i] !== 0x65) {
+        i = skip(i, depth + 1)
+        if (i < 0) return -1
+      }
+      return i < len && buf[i] === 0x65 ? i + 1 : -1
+    }
+    if (c === 0x64) { // 'd'
+      let i = pos + 1
+      while (i < len && buf[i] !== 0x65) {
+        if (buf[i] < 0x30 || buf[i] > 0x39) return -1
+        i = skip(i, depth + 1)
+        if (i < 0) return -1
+        i = skip(i, depth + 1)
+        if (i < 0) return -1
+      }
+      return i < len && buf[i] === 0x65 ? i + 1 : -1
+    }
+    if (c >= 0x30 && c <= 0x39) {
+      let n = 0
+      let i = pos
+      while (i < len && buf[i] >= 0x30 && buf[i] <= 0x39) {
+        n = n * 10 + (buf[i] - 0x30)
+        if (n > len) return -1
+        i++
+      }
+      if (i >= len || buf[i] !== 0x3a) return -1
+      const end = i + 1 + n
+      return end <= len ? end : -1
+    }
+    return -1
+  }
+  let pos = 1
+  let infoStart = -1
+  let infoEnd = -1
+  while (pos < len && buf[pos] !== 0x65) {
+    if (buf[pos] < 0x30 || buf[pos] > 0x39) return null
+    let kLen = 0
+    let i = pos
+    while (i < len && buf[i] >= 0x30 && buf[i] <= 0x39) {
+      kLen = kLen * 10 + (buf[i] - 0x30)
+      if (kLen > len) return null
+      i++
+    }
+    if (i >= len || buf[i] !== 0x3a) return null
+    const kStart = i + 1
+    const kEnd = kStart + kLen
+    if (kEnd > len) return null
+    const isInfo = kLen === 4 && buf[kStart] === 0x69 && buf[kStart + 1] === 0x6e && buf[kStart + 2] === 0x66 && buf[kStart + 3] === 0x6f
+    const valEnd = skip(kEnd, 1)
+    if (valEnd < 0) return null
+    if (isInfo) {
+      if (buf[kEnd] !== 0x64) return null
+      infoStart = kEnd
+      infoEnd = valEnd
+    }
+    pos = valEnd
+  }
+  if (pos >= len || buf[pos] !== 0x65 || infoStart < 0 || infoEnd <= infoStart) return null
+  return crypto.createHash('sha1').update(buf.subarray(infoStart, infoEnd)).digest('hex')
+}
+
 export function sanitizeDownloadRequest (raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { error: 'JSON object body required' }
@@ -245,7 +335,7 @@ export function sanitizeDownloadRequest (raw) {
   const episodeNum = raw.episode != null && raw.episode !== '' ? Number(raw.episode) : null
   const hasEpisode = episodeNum != null && Number.isInteger(episodeNum) && episodeNum >= 0 && episodeNum <= 100000
 
-  const magnet = typeof raw.magnet === 'string' && /^magnet:\?xt=urn:btih:/i.test(raw.magnet.trim())
+  const magnet = typeof raw.magnet === 'string' && /^magnet:\?(?:[^#]*&)?xt=urn:btih:[a-z0-9]{32,40}/i.test(raw.magnet.trim())
     ? raw.magnet.trim().slice(0, 8192)
     : ''
   const rawTorrentUrl = typeof raw.torrentUrl === 'string' && /^https?:\/\/[^\s]{4,4096}$/i.test(raw.torrentUrl.trim())
@@ -314,11 +404,15 @@ export function sanitizeDownloadRequest (raw) {
  *   serverName?: string,
  *   token?: string,
  *   allowRemoteDelete?: boolean,
+ *   shareProgress?: boolean,
+ *   waitsForPage?: boolean,
+ *   libraryWaitMs?: number,
  *   onDownloadRequest?: (payload: any) => Promise<{ ok: boolean, status?: string, message?: string, error?: string }>,
- *   onDeleteEpisode?: (entry: { id: string, path: string, anilistId: number, episode: number }) => Promise<{ ok: boolean, error?: string }>,
+ *   onDeleteEpisode?: (entry: { id: string, path: string, anilistId: number, episode: number, unsure?: boolean }) => Promise<{ ok: boolean, statusCode?: number, error?: string }>,
  *   detectNetwork?: () => ReturnType<typeof detectNetworkAddresses>,
  *   nowFn?: () => number,
  *   onStatusChange?: (status: any) => void,
+ *   onSignInRenewed?: (account: any) => void,
  *   log?: (...args: any[]) => void
  * }} [opts]
  */
@@ -328,6 +422,8 @@ export function createRemoteHostServer (opts = {}) {
   let serverName = String(opts.serverName || os.hostname() || 'Shiro PC').trim().slice(0, 80)
   let token = String(opts.token || '').trim() || generateRemoteToken()
   let allowRemoteDelete = opts.allowRemoteDelete !== false
+  /** The PC's "Sync watch progress & library" switch: off, no playback position is kept here, given out or taken in. */
+  let sharesProgress = opts.shareProgress !== false
 
   const detectNetwork = opts.detectNetwork || detectNetworkAddresses
   const nowFn = opts.nowFn || (() => Date.now())
@@ -351,9 +447,33 @@ export function createRemoteHostServer (opts = {}) {
 
   /** @type {Map<string, { id: string, path: string, anilistId: number, episode: number, span: any, name: string, size: number, mtime: number, mimeType: string }>} */
   let episodesById = new Map()
+  /** @type {Array<{ path: string, anilistId: number, episode: number, span: any, name: string, size: number, mtime: number, mimeType: string, language: string, languageLabel: string, group: string, label: string }>} */
+  let syncedAudioTracks = []
+  /** @type {Set<string>} */
+  let protectedPaths = new Set()
   /** @type {Array<{ id: string, anilistId: number | null, episode: number | null, name: string, hash: string, progress: number, status: string, speed: number }>} */
   let activeDownloads = []
   let libraryUpdatedAt = 0
+  /** With `waitsForPage` the server runs before the app's page has sent its library: an empty one is then no answer. */
+  let isLibraryKnown = opts.waitsForPage !== true
+  /** Other folders are allowed than when the library came: which of its files may be served has to be looked at again. */
+  let hasOtherFolders = false
+  const libraryWaiters = new Set()
+  function untilLibraryKnown () {
+    if (isLibraryKnown) return Promise.resolve(true)
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer)
+        libraryWaiters.delete(done)
+        resolve(isLibraryKnown)
+      }
+      const timer = setTimeout(done, opts.libraryWaitMs ?? 10_000) // less than a device waits for the answer (15 s, client.js)
+      timer.unref?.()
+      libraryWaiters.add(done)
+    })
+  }
+  const getAppState = () => isLibraryKnown ? 'running' : 'starting'
+  let lastLibraryFingerprint = ''
   /** @type {Map<string, { name: string, mediaId: number | null, episode: number | null, currentTime: number, safeduration: number, updatedAt: number, receivedAt: number }>} */
   const progressByKey = new Map()
   let lastProgressReceiptAt = 0
@@ -376,6 +496,44 @@ export function createRemoteHostServer (opts = {}) {
   }
   /** Synced library snapshot (offline watchlist, in-app notes, watch calendar, deletions, progress resets). */
   let profileSnapshot = { updatedAt: 0, settings: {}, localList: null, progressResets: {}, watchCalendar: null, localNotes: null }
+  /**
+   * Whose watch history the app's page shows. Positions and "started over" marks are kept per account there, so the marks of each
+   * account stay apart here as well: one account's would delete another's positions. '' until the page has said it; the marks an older
+   * Shiro saved for all accounts together stay under it and are given to none.
+   */
+  let account = ''
+  /** The marks of the accounts not in use. @type {Map<string, Record<string, number>>} */
+  const otherResets = new Map()
+
+  function setAccount (next) {
+    const key = String(next || '').slice(0, 120)
+    if (!key || key === account) return
+    otherResets.set(account, profileSnapshot.progressResets)
+    profileSnapshot = { ...profileSnapshot, progressResets: otherResets.get(key) || {} }
+    otherResets.delete(key)
+    if (account) progressByKey.clear() // the other account's positions; the page sends its own
+    account = key
+  }
+
+  /** A device that got another account's marks earlier sends them back with its own. */
+  function withoutOtherResets (resets) {
+    const others = [...otherResets.values()]
+    return Object.fromEntries(Object.entries(resets).filter(([id, at]) => !others.some((map) => map[id] === at)))
+  }
+
+  /** The profile as it is kept on disk, also at a start before the page has said whose it is. */
+  function loadStoredProfile (data, { isLate = false } = {}) {
+    const { progressResets, otherResets: others, account: owner, ...rest } = data || {}
+    const wasTaken = setProfileSnapshot(rest, false, !isLate)
+    if (!account && typeof owner === 'string') account = owner.slice(0, 120)
+    for (const [key, map] of [...Object.entries(others && typeof others === 'object' ? others : {}), [String(owner || ''), progressResets]]) {
+      if (UNSAFE_KEYS.has(key)) continue
+      if (key === account) profileSnapshot = { ...profileSnapshot, progressResets: mergeProgressResets(map, profileSnapshot.progressResets) }
+      else otherResets.set(key, mergeProgressResets(map, otherResets.get(key)))
+    }
+    return wasTaken
+  }
+
   /** Active authenticated SSE connections (`GET /remote/v1/events`). */
   /** @type {Map<string, { id: string, res: http.ServerResponse, deviceId: string, deviceName: string, deviceKind: string, connectedAt: number, heartbeat: any }>} */
   const sseClients = new Map()
@@ -439,7 +597,7 @@ export function createRemoteHostServer (opts = {}) {
     return session
   }
 
-  const MAX_LOCAL_LIST_BYTES = 2 * 1024 * 1024
+  const MAX_LOCAL_LIST_BYTES = 6 * 1024 * 1024
   const MAX_SSE_BUFFER_BYTES = 4 * 1024 * 1024
 
   function trimLocalListToCap (list) {
@@ -481,11 +639,12 @@ export function createRemoteHostServer (opts = {}) {
     'playerSeek', 'playerSkip', 'playerAutoplay', 'playerAutocomplete',
     'playerAutocompleteThreshold', 'playerDeband', 'subtitlePos',
     'playerChapterSkip', 'showTrackPrefs',
-    'titleLang', 'presetTheme', 'chineseAnime',
+    'titleLang', 'logoLang', 'presetTheme', 'chineseAnime',
     'adult', 'cards', 'cardAudio', 'homeSections',
     'spoilers', 'spoilerStatus',
     'rssAutoplay', 'rssAutofile', 'torrentAutoScrape',
-    'aniNotify',
+    'aniNotify', 'rssNotify', 'releasesNotify', 'subAnnounce', 'dubAnnounce', 'hentaiAnnounce',
+    'customSections', 'rssFeedsNew',
     'seasonal'
   ])
   const ALLOWED_SYNC_SEASONAL_KEYS = new Set([
@@ -494,12 +653,16 @@ export function createRemoteHostServer (opts = {}) {
     'untrustedDownloads', 'allowRemake', 'resolution', 'autoGrabSize',
     'catchUpSort'
   ])
-  const MAX_SYNC_SETTINGS_BYTES = 128 * 1024
+  const MAX_SYNC_SETTINGS_BYTES = 512 * 1024
   const MAX_SHOW_TRACK_PREFS = 500
 
-  function sanitizeStringArray (arr, maxItems = 100, maxLen = 80) {
-    if (!Array.isArray(arr)) return null
-    return arr.filter((x) => typeof x === 'string' && x.trim()).slice(0, maxItems).map((x) => x.trim().slice(0, maxLen))
+  const SYNCED_LISTS = ['listStatuses', 'groups', 'blacklistGroups', 'trustedGroups']
+  /** Never a part of a list: the devices would take it for the whole one and lose the rest. */
+  const isListTooLong = (arr) => Array.isArray(arr) && (arr.length > MAX_SYNCED_LIST || arr.some((x) => typeof x === 'string' && x.length > 200))
+
+  function sanitizeStringArray (arr) {
+    if (!Array.isArray(arr) || isListTooLong(arr)) return null
+    return arr.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim())
   }
 
   function sanitizeSyncedSeasonal (raw) {
@@ -507,7 +670,7 @@ export function createRemoteHostServer (opts = {}) {
     const out = Object.create(null)
     for (const [k, v] of Object.entries(raw)) {
       if (UNSAFE_KEYS.has(k) || !ALLOWED_SYNC_SEASONAL_KEYS.has(k) || v === undefined) continue
-      if (k === 'listStatuses' || k === 'groups' || k === 'blacklistGroups' || k === 'trustedGroups') {
+      if (SYNCED_LISTS.includes(k)) {
         const clean = sanitizeStringArray(v)
         if (clean) out[k] = clean
       } else if (k === 'groupLadderStepMins' || k === 'lastGroupWaitMins') {
@@ -544,10 +707,15 @@ export function createRemoteHostServer (opts = {}) {
     for (const [k, v] of Object.entries(raw)) {
       if (UNSAFE_KEYS.has(k) || !ALLOWED_SYNC_SETTING_KEYS.has(k)) continue
       if (v === undefined) continue
+      if (k === 'logoLang') {
+        if (v === 'japanese' || v === 'english') out[k] = v
+        continue
+      }
       if (k === 'showTrackPrefs') {
         out[k] = sanitizeShowTrackPrefs(v)
         continue
       }
+      if ((k === 'customSections' || k === 'rssFeedsNew') && !(Array.isArray(v) && v.every((row) => Array.isArray(row) && typeof row[0] === 'string'))) continue
       if (k === 'seasonal') {
         const s = sanitizeSyncedSeasonal(v)
         if (s) out[k] = s
@@ -562,12 +730,18 @@ export function createRemoteHostServer (opts = {}) {
     return {}
   }
 
-  function mergeSyncedSettings (prev, incoming) {
+  function mergeSyncedSettings (prev, incoming, rawIncoming) {
     const base = sanitizeSyncedSettings(prev)
+    // A list too long to sync is not answered with the older one from here either, which would replace it.
+    for (const k of SYNCED_LISTS) if (base.seasonal && isListTooLong(rawIncoming?.seasonal?.[k])) delete base.seasonal[k]
     const next = sanitizeSyncedSettings(incoming)
     const nextKeys = Object.keys(next)
     if (!nextKeys.length) return base
     const merged = { ...base, ...next }
+    if (base.seasonal && next.seasonal && typeof base.seasonal === 'object' && typeof next.seasonal === 'object') {
+      const mergedSeasonal = sanitizeSyncedSeasonal({ ...base.seasonal, ...next.seasonal })
+      if (mergedSeasonal) merged.seasonal = mergedSeasonal
+    }
     if (base.showTrackPrefs && next.showTrackPrefs && typeof base.showTrackPrefs === 'object' && typeof next.showTrackPrefs === 'object') {
       const combined = { ...base.showTrackPrefs }
       for (const [id, rv] of Object.entries(next.showTrackPrefs)) {
@@ -586,18 +760,20 @@ export function createRemoteHostServer (opts = {}) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
     const updatedAt = Math.max(0, Math.floor(Number(raw.updatedAt) || nowFn()))
     let localList = null
+    let localListOversize = false
     if (raw.localList && typeof raw.localList === 'object' && !Array.isArray(raw.localList)) {
       try {
         const serialized = JSON.stringify(raw.localList)
         if (serialized.length <= MAX_LOCAL_LIST_BYTES) localList = JSON.parse(serialized)
         else if (allowOversizeLocalList) localList = trimLocalListToCap(JSON.parse(serialized))
+        else localListOversize = true
       } catch {}
     }
     const progressResets = sanitizeProgressResets(raw.progressResets)
     const settings = sanitizeSyncedSettings(raw.settings)
     const watchCalendar = sanitizeWatchCalendar(raw.watchCalendar)
     const localNotes = sanitizeLocalNotes(raw.localNotes)
-    return { updatedAt, settings, localList, progressResets, watchCalendar, localNotes }
+    return { updatedAt, settings, localList, localListOversize, progressResets, watchCalendar, localNotes }
   }
 
   function listConnectedDevices () {
@@ -607,6 +783,7 @@ export function createRemoteHostServer (opts = {}) {
         deviceId: c.deviceId,
         deviceName: c.deviceName,
         deviceKind: c.deviceKind,
+        ...(c.streamOnly ? { streamOnly: true } : {}),
         connectedAt: c.connectedAt
       })
     }
@@ -622,6 +799,17 @@ export function createRemoteHostServer (opts = {}) {
     } catch {
       return false
     }
+  }
+
+  function hasMatchingSseClient (filterFn = null) {
+    for (const client of sseClients.values()) {
+      if (filterFn && !filterFn(client)) continue
+      const res = client?.res
+      if (res && !res.destroyed && !res.writableEnded && Number(res.writableLength) <= MAX_SSE_BUFFER_BYTES) {
+        return true
+      }
+    }
+    return false
   }
 
   function broadcastSse (eventName, data, filterFn = null) {
@@ -690,11 +878,11 @@ export function createRemoteHostServer (opts = {}) {
 
   function setProfileSnapshot (raw, notifyHost = false, preserveTimestamp = false) {
     const clean = sanitizeProfile(raw, { allowOversizeLocalList: preserveTimestamp })
-    if (!clean) return false
+    if (!clean || clean.localListOversize) return false
     if (preserveTimestamp && clean.updatedAt < profileSnapshot.updatedAt) return false
     const mergedLocalList = mergeLocalListSnapshots(profileSnapshot.localList, clean.localList)
-    const mergedProgressResets = mergeProgressResets(profileSnapshot.progressResets, clean.progressResets)
-    const mergedSettings = mergeSyncedSettings(profileSnapshot.settings, clean.settings)
+    const mergedProgressResets = mergeProgressResets(profileSnapshot.progressResets, notifyHost ? withoutOtherResets(clean.progressResets) : clean.progressResets)
+    const mergedSettings = mergeSyncedSettings(profileSnapshot.settings, clean.settings, raw.settings)
     const mergedWatchCalendar = mergeWatchCalendars(profileSnapshot.watchCalendar, clean.watchCalendar).watchCalendar
     const mergedLocalNotes = mergeLocalNotes(profileSnapshot.localNotes, clean.localNotes).localNotes
     const nextUpdatedAt = preserveTimestamp
@@ -774,6 +962,24 @@ export function createRemoteHostServer (opts = {}) {
     accountsSnapshot = candidate
     return true
   }
+
+  /** A MyAnimeList sign-in a paired TV renewed: the one here is used up then. Only for an account this PC has itself. @returns {boolean} whether it was taken */
+  function takeRenewedSignIn (raw) {
+    const clean = sanitizeOAuthAccount(raw)
+    if (!clean?.refresh || clean.viewer.data.Viewer.avatar || clean.refresh_in > nowFn() / 1000 + 31 * 24 * 60 * 60) return false
+    const isOlder = (own) => !!own?.refresh && getProfileKey(own) === getProfileKey(clean) && isNewerSignIn(clean, own)
+    const own = [accountsSnapshot.malToken, ...accountsSnapshot.profiles].find(isOlder)
+    if (!own) return false
+    const next = { ...own, token: clean.token, refresh: clean.refresh, refresh_in: clean.refresh_in, reauth: false }
+    accountsSnapshot = {
+      ...accountsSnapshot,
+      updatedAt: nowFn(),
+      malToken: accountsSnapshot.malToken === own ? next : accountsSnapshot.malToken,
+      profiles: accountsSnapshot.profiles.map((one) => one === own ? next : one)
+    }
+    try { opts.onSignInRenewed?.(next) } catch {}
+    return true
+  }
   const discoveryEnabled = opts.enableDiscovery !== false
   const discoveryPort = Number(opts.discoveryPort) || 41235
   const discovery = createLanDiscoveryResponder({
@@ -800,7 +1006,7 @@ export function createRemoteHostServer (opts = {}) {
     const episode = epNum != null && Number.isFinite(epNum) && epNum >= 0 ? epNum : null
     const currentTime = Number(raw.currentTime)
     const safeduration = Number(raw.safeduration ?? raw.duration)
-    const updatedAt = Math.max(0, Math.floor(Number(raw.updatedAt) || nowFn()))
+    const updatedAt = Math.min(nowFn() + 600_000, Math.max(0, Math.floor(Number(raw.updatedAt) || nowFn())))
     if ((!name && (mediaId == null || episode == null)) || !Number.isFinite(currentTime) || currentTime < 0 || !Number.isFinite(safeduration) || safeduration <= 0) {
       return null
     }
@@ -811,7 +1017,8 @@ export function createRemoteHostServer (opts = {}) {
       currentTime: Math.min(currentTime, safeduration),
       safeduration,
       updatedAt,
-      ...(raw.estimatedDuration === true ? { estimatedDuration: true } : {})
+      ...(raw.estimatedDuration === true ? { estimatedDuration: true } : {}),
+      ...(raw.unauthenticatedLan === true ? { unauthenticatedLan: true } : {})
     }
   }
 
@@ -846,6 +1053,17 @@ export function createRemoteHostServer (opts = {}) {
       }
     }
     return changed
+  }
+
+  function setProgressSharing (isOn) {
+    if (sharesProgress === isOn) return
+    sharesProgress = isOn
+    if (isOn) return
+    progressByKey.clear()
+    if (!lastHandoff) return
+    lastHandoff = null
+    broadcastSse('handoff', { handoff: null })
+    emitStatus()
   }
 
   function setProgressSnapshot (entries = []) {
@@ -911,9 +1129,47 @@ export function createRemoteHostServer (opts = {}) {
 
   /**
    * Replace the authorized library & download snapshot synced from the desktop renderer.
-   * @param {{ episodes?: Array<any>, activeDownloads?: Array<any> }} snapshot
+   * @param {{ episodes?: Array<any>, audioTracks?: Array<any>, activeDownloads?: Array<any>, protectedPaths?: string[], sameLibrary?: boolean }} snapshot
+   *   `sameLibrary`: only the downloads changed, the files are those that came last
+   * @returns {boolean} false when those files are not there to go on with: then all of it has to come
    */
   function setLibrarySnapshot (snapshot = {}) {
+    if (snapshot.sameLibrary === true && (!isLibraryKnown || hasOtherFolders)) return false
+    const episodesChanged = snapshot.sameLibrary !== true && takeLibraryFiles(snapshot)
+    protectedPaths = new Set(
+      (Array.isArray(snapshot.protectedPaths) ? snapshot.protectedPaths : [])
+        .filter((p) => typeof p === 'string' && p.trim())
+        .slice(0, 2000)
+        .map((p) => path.resolve(p.trim()))
+    )
+    activeDownloads = Array.isArray(snapshot.activeDownloads)
+      ? snapshot.activeDownloads.slice(0, 200).map((d) => ({
+          id: String(d?.hash || d?.id || ''),
+          anilistId: (d?.anilistId != null && Number.isSafeInteger(Number(d.anilistId)) && Number(d.anilistId) > 0) ? Number(d.anilistId) : null,
+          episode: (d?.episode != null && Number.isFinite(Number(d.episode))) ? Number(d.episode) : null,
+          name: String(d?.name || '').slice(0, 300),
+          hash: String(d?.hash || '').toLowerCase(),
+          progress: Math.min(1, Math.max(0, Number(d?.progress) || 0)),
+          status: String(d?.status || 'downloading').slice(0, 40),
+          speed: Math.max(0, Number(d?.speed) || 0),
+          canPause: d?.canPause !== false
+        }))
+      : []
+    libraryUpdatedAt = nowFn()
+    isLibraryKnown = running || opts.waitsForPage !== true // one that arrives while it is switched off can be old by the time it is on
+    for (const done of [...libraryWaiters]) done()
+    broadcastSse('library', {
+      updatedAt: libraryUpdatedAt,
+      episodesChanged,
+      counts: { episodes: episodesById.size, activeDownloads: activeDownloads.length },
+      activeDownloads
+    })
+    return true
+  }
+
+  /** @param {{ episodes?: Array<any>, audioTracks?: Array<any> }} snapshot @returns {boolean} whether the files are others than before */
+  function takeLibraryFiles (snapshot) {
+    hasOtherFolders = false
     const nextMap = new Map()
     for (const raw of snapshot.episodes || []) {
       const filePath = typeof raw?.path === 'string' ? raw.path.trim() : ''
@@ -937,28 +1193,49 @@ export function createRemoteHostServer (opts = {}) {
         name,
         size: Math.max(0, Number(raw?.size) || 0),
         mtime: Math.max(0, Number(raw?.mtime) || 0),
-        mimeType
+        mimeType,
+        ...(raw?.unsure ? { unsure: true } : {})
       })
     }
     episodesById = nextMap
-    activeDownloads = Array.isArray(snapshot.activeDownloads)
-      ? snapshot.activeDownloads.slice(0, 200).map((d) => ({
-          id: String(d?.hash || d?.id || ''),
-          anilistId: Number.isSafeInteger(Number(d?.anilistId)) ? Number(d.anilistId) : null,
-          episode: Number.isFinite(Number(d?.episode)) ? Number(d.episode) : null,
-          name: String(d?.name || '').slice(0, 300),
-          hash: String(d?.hash || '').toLowerCase(),
-          progress: Math.min(1, Math.max(0, Number(d?.progress) || 0)),
-          status: String(d?.status || 'downloading').slice(0, 40),
-          speed: Math.max(0, Number(d?.speed) || 0)
-        }))
-      : []
-    libraryUpdatedAt = nowFn()
-    broadcastSse('library', {
-      updatedAt: libraryUpdatedAt,
-      counts: { episodes: episodesById.size, activeDownloads: activeDownloads.length },
-      activeDownloads
-    })
+    const nextAudio = []
+    for (const raw of snapshot.audioTracks || []) {
+      const filePath = typeof raw?.path === 'string' ? raw.path.trim() : ''
+      const anilistId = Number(raw?.anilistId ?? raw?.mediaId)
+      const episode = Number(raw?.episode)
+      if (!filePath || !Number.isSafeInteger(anilistId) || anilistId <= 0 || !Number.isFinite(episode) || episode < 0) continue
+      const mimeType = audioMimeType(filePath)
+      if (mimeType === 'application/octet-stream') continue
+      if (typeof opts.isPathInRegisteredRoots === 'function' && !opts.isPathInRegisteredRoots(filePath)) continue
+      const span = raw?.span && Number.isFinite(Number(raw.span.first)) && Number.isFinite(Number(raw.span.last))
+        ? { first: Number(raw.span.first), last: Number(raw.span.last) }
+        : null
+      nextAudio.push({
+        path: filePath,
+        anilistId,
+        episode,
+        span,
+        name: path.basename(filePath),
+        size: Math.max(0, Number(raw?.size) || 0),
+        mtime: Math.max(0, Number(raw?.mtime) || 0),
+        mimeType,
+        language: String(raw?.language || '').slice(0, 16),
+        languageLabel: String(raw?.languageLabel || '').slice(0, 40),
+        group: String(raw?.group || '').slice(0, 60),
+        label: String(raw?.label || path.basename(filePath)).slice(0, 120)
+      })
+    }
+    const nextEpParts = []
+    for (const [id, ep] of nextMap.entries()) {
+      nextEpParts.push(`${id}:${ep.mtime}:${ep.size}:${ep.anilistId}:${ep.episode}`)
+    }
+    nextEpParts.sort()
+    const nextAudioParts = nextAudio.map((a) => `${a.path}:${a.mtime}:${a.size}:${a.anilistId}:${a.episode}`).sort()
+    const nextFingerprint = `${nextEpParts.join('|')}#${nextAudioParts.join('|')}`
+    const episodesChanged = nextFingerprint !== lastLibraryFingerprint
+    lastLibraryFingerprint = nextFingerprint
+    syncedAudioTracks = nextAudio
+    return episodesChanged
   }
 
   function getStatus () {
@@ -1002,9 +1279,16 @@ export function createRemoteHostServer (opts = {}) {
     try { opts.onStatusChange?.(getStatus()) } catch {}
   }
 
-  function isAllowedCorsOrigin (origin) {
+  /** "null" is the app on a TV, but also a sandboxed frame on any website. Such a page in a browser on this very computer is not answered. */
+  const isFromHere = ({ socket }) => {
+    const from = String(socket?.remoteAddress || '').replace(/^::ffff:/, '')
+    return from === '::1' || from.startsWith('127.') || from === String(socket?.localAddress || '').replace(/^::ffff:/, '')
+  }
+
+  function isAllowedCorsOrigin (origin, req) {
     if (!origin) return false
-    if (origin === 'null' || origin === 'file://') return true
+    if (origin === 'null') return !isFromHere(req)
+    if (origin === 'file://') return true
     if (/^(capacitor|ionic):\/\/localhost$/i.test(origin)) return true
     if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return true
     return false
@@ -1012,7 +1296,7 @@ export function createRemoteHostServer (opts = {}) {
 
   function setCorsHeaders (req, res) {
     const origin = req.headers.origin
-    if (origin && isAllowedCorsOrigin(origin)) {
+    if (origin && isAllowedCorsOrigin(origin, req)) {
       res.setHeader('Access-Control-Allow-Origin', origin)
       res.setHeader('Vary', 'Origin')
       res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, DELETE, OPTIONS')
@@ -1173,18 +1457,93 @@ export function createRemoteHostServer (opts = {}) {
     })
   }
 
+  function sendStarting (req, res) {
+    return sendJson(req, res, 503, { ok: false, appState: 'starting', serverName, error: `Shiro is still starting on ${serverName}. Try again in a few seconds.` })
+  }
+
   const readJsonBody = (req, maxBytes = MAX_JSON_BODY_BYTES) => readJsonBodyShared(req, maxBytes, 'Invalid JSON body')
+
+  /** The files found to be what they call themselves, as they were then: a library can have thousands, and is listed often. */
+  const mediaChecked = new Map()
+
+  /** A list of addresses that calls itself a video is neither listed nor served: a player of a device, or ffmpeg here, would follow it. */
+  async function realMediaPath (filePath) {
+    if (!filePath) return ''
+    const info = await stat(filePath).catch(() => null)
+    const version = info ? `${info.size}:${info.mtimeMs}` : ''
+    if (info && mediaChecked.get(filePath) === version) return filePath
+    if (await isReferenceFile(filePath)) return ''
+    if (mediaChecked.size >= 20_000) mediaChecked.clear()
+    mediaChecked.set(filePath, version)
+    return filePath
+  }
 
   async function resolveAllowedVideoPath (rawPath) {
     if (typeof opts.isAllowedVideoPath === 'function') {
       const check = await opts.isAllowedVideoPath(rawPath).catch(() => ({ allowed: false }))
-      return check?.allowed && check.realPath ? check.realPath : ''
+      return realMediaPath(check?.allowed && check.realPath ? check.realPath : '')
     }
-    return rawPath
+    return realMediaPath(rawPath)
   }
 
-  async function serveStream (req, res, entry) {
-    const safePath = await resolveAllowedVideoPath(entry.path)
+  async function resolveAllowedAudioPath (rawPath) {
+    if (typeof opts.isAllowedAudioPath === 'function') {
+      const check = await opts.isAllowedAudioPath(rawPath).catch(() => ({ allowed: false }))
+      return realMediaPath(check?.allowed && check.realPath ? check.realPath : '')
+    }
+    return realMediaPath(rawPath)
+  }
+
+  async function listEpisodeAudioTracks (entry, safeVideoPath = '') {
+    const resolvedVideo = safeVideoPath || await resolveAllowedVideoPath(entry.path)
+    if (!resolvedVideo) return []
+    const sibling = await listSiblingAudioTracks(resolvedVideo).catch(() => [])
+    const combined = []
+    const seen = new Set()
+    const norm = async (p) => {
+      const resolved = await realpath(p).catch(() => path.resolve(p))
+      return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+    }
+    for (const s of sibling) {
+      const k = await norm(s.path)
+      if (seen.has(k)) continue
+      seen.add(k)
+      combined.push({
+        name: s.name,
+        ext: s.ext,
+        path: s.path,
+        mimeType: audioMimeType(s.name),
+        language: s.language || '',
+        languageLabel: s.languageLabel || '',
+        group: s.group || '',
+        label: s.label || s.name
+      })
+    }
+    for (const a of syncedAudioTracks) {
+      if (a.anilistId !== entry.anilistId) continue
+      const exact = a.episode === entry.episode
+      const inSpan = a.span && entry.episode >= a.span.first && entry.episode <= a.span.last
+      if (!exact && !inSpan) continue
+      const k = await norm(a.path)
+      if (seen.has(k)) continue
+      seen.add(k)
+      combined.push({
+        name: a.name,
+        ext: path.extname(a.name).slice(1).toLowerCase(),
+        path: a.path,
+        mimeType: a.mimeType,
+        language: a.language,
+        languageLabel: a.languageLabel,
+        group: a.group,
+        label: a.label
+      })
+    }
+    combined.sort((a, b) => a.name.localeCompare(b.name))
+    return combined.map((item, index) => ({ index, ...item }))
+  }
+
+  async function serveStream (req, res, entry, { resolvePath = resolveAllowedVideoPath } = {}) {
+    const safePath = await resolvePath(entry.path)
     if (!safePath) return sendJson(req, res, 404, { ok: false, error: 'File no longer available' })
     let info
     try {
@@ -1193,6 +1552,7 @@ export function createRemoteHostServer (opts = {}) {
     } catch {
       return sendJson(req, res, 404, { ok: false, error: 'File no longer available' })
     }
+    if (res.destroyed) return // the device left while the file was looked for: no 'close' comes any more to let go of it
 
     const total = info.size
     const rangeHeader = req.headers.range
@@ -1276,7 +1636,7 @@ export function createRemoteHostServer (opts = {}) {
         return sendJson(req, res, 404, { ok: false, error: 'not found' })
       }
 
-      // 1. Unauthenticated discovery / info (non-identifying metadata only; LAN/Tailscale/MAC live on authenticated /status & /pair)
+      // 1. Unauthenticated discovery / info (non-identifying metadata only; LAN/Tailscale/MAC/streamToken live on authenticated /status & /pair)
       if ((req.method === 'GET' || req.method === 'HEAD') && parts.length === 3 && parts[2] === 'info') {
         const st = getStatus()
         return sendJson(req, res, 200, {
@@ -1284,7 +1644,7 @@ export function createRemoteHostServer (opts = {}) {
           protocol: PROTOCOL_VERSION,
           serverKind: 'shiro-pc',
           serverName,
-          appState: 'running',
+          appState: getAppState(),
           capabilities: {
             wakeApp: true,
             download: typeof opts.onDownloadRequest === 'function',
@@ -1361,6 +1721,7 @@ export function createRemoteHostServer (opts = {}) {
           serverKind: 'shiro-pc',
           serverName,
           token,
+          streamToken: deriveStreamToken(token),
           lanUrl: st.lanUrl || null,
           tailscaleUrl: st.tailscaleAttached ? st.tailscaleUrl : null,
           mac: st.mac || null
@@ -1412,11 +1773,25 @@ export function createRemoteHostServer (opts = {}) {
           if (!command) {
             return sendJson(req, res, 400, { ok: false, error: 'Unsupported upload kind' })
           }
+          if (session.mode === 'subtitle' && command !== 'addSubtitle') {
+            return sendJson(req, res, 403, { ok: false, error: 'This link only accepts subtitle files.' })
+          }
+          if (command === 'importConfig' && !session.supportsFontImport && (body?.fontName || body?.fontBase64)) {
+            return sendJson(req, res, 403, { ok: false, error: 'Font import is not supported for this device.' })
+          }
           const checked = sanitizeCompanionDropPayload(command, {
             ...body,
             ...(command === 'addSubtitle' && session.episodeId ? { remoteEpisodeId: session.episodeId } : {})
           })
           if (checked.error) return sendJson(req, res, 400, { ok: false, error: checked.error })
+
+          const targetFilter = (c) => {
+            if (session.targetDeviceId) return c.deviceId === session.targetDeviceId
+            return c.deviceKind === session.deviceKind
+          }
+          if (!hasMatchingSseClient(targetFilter)) {
+            return sendJson(req, res, 404, { ok: false, error: `${session.deviceName} is not connected right now. Keep Shiro open on your TV.` })
+          }
 
           let savedSidecar = false
           if (command === 'addSubtitle' && checked.payload.saveSidecar && session.episodeId && typeof opts.onSaveSidecarSubtitle === 'function') {
@@ -1438,10 +1813,7 @@ export function createRemoteHostServer (opts = {}) {
             payload: checked.payload,
             sentAt: nowFn()
           }
-          const delivered = broadcastSse('cast', castEvent, (c) => {
-            if (session.targetDeviceId) return c.deviceId === session.targetDeviceId
-            return c.deviceKind === session.deviceKind
-          })
+          const delivered = broadcastSse('cast', castEvent, targetFilter)
           if (!delivered) {
             return sendJson(req, res, 404, { ok: false, error: `${session.deviceName} is not connected right now. Keep Shiro open on your TV.` })
           }
@@ -1469,6 +1841,8 @@ export function createRemoteHostServer (opts = {}) {
         if (!isAuthorized(req, urlObj, true)) {
           return sendJson(req, res, 401, { ok: false, error: 'Unauthorized' })
         }
+        if (!await untilLibraryKnown()) return sendStarting(req, res)
+        if (res.destroyed) return // the device gave up while it waited
         const entry = episodesById.get(parts[3])
         if (!entry) return sendJson(req, res, 404, { ok: false, error: 'Episode not found' })
 
@@ -1551,6 +1925,7 @@ export function createRemoteHostServer (opts = {}) {
           if (!resolved) return sendJson(req, res, 404, { ok: false, error: 'HLS segment not found' })
           const segStat = await stat(resolved.filePath).catch(() => null)
           if (!segStat || !segStat.isFile()) return sendJson(req, res, 404, { ok: false, error: 'HLS segment unavailable' })
+          if (res.destroyed) return
           setCorsHeaders(req, res)
           res.writeHead(200, {
             'content-type': 'video/mp2t',
@@ -1593,7 +1968,16 @@ export function createRemoteHostServer (opts = {}) {
           const safePath = await resolveAllowedVideoPath(entry.path)
           if (!safePath) return sendJson(req, res, 404, { ok: false, error: 'File no longer available' })
           const fmt = String(urlObj.searchParams.get('format') || 'ass').toLowerCase() === 'vtt' ? 'webvtt' : 'ass'
-          const text = await extractEmbeddedSubtitle(safePath, idx, { format: fmt }).catch(() => null)
+          // Reading it can take a minute: the file counts as in use meanwhile, and nobody is waited for who has left.
+          const left = new AbortController()
+          const releaseSubtitles = acquireStreamPath(safePath)
+          const onLeft = () => left.abort()
+          res.once('close', onLeft)
+          if (res.destroyed) onLeft()
+          const text = await extractEmbeddedSubtitle(safePath, idx, { format: fmt, signal: left.signal }).catch(() => null)
+          res.off('close', onLeft)
+          releaseSubtitles()
+          if (res.destroyed) return
           if (text == null) return sendJson(req, res, 404, { ok: false, error: 'Embedded subtitle unavailable' })
           const buf = Buffer.from(text, 'utf8')
           setCorsHeaders(req, res)
@@ -1642,6 +2026,30 @@ export function createRemoteHostServer (opts = {}) {
           else res.end(buf)
           return
         }
+        if (parts.length === 6 && parts[4] === 'audio') {
+          const idx = Number(parts[5])
+          if (!Number.isInteger(idx) || idx < 0) return sendJson(req, res, 400, { ok: false, error: 'Invalid audio track index' })
+          const safePath = await resolveAllowedVideoPath(entry.path)
+          if (!safePath) return sendJson(req, res, 404, { ok: false, error: 'File no longer available' })
+          const tracks = await listEpisodeAudioTracks(entry, safePath)
+          const track = tracks[idx]
+          if (!track) return sendJson(req, res, 404, { ok: false, error: 'Audio track not found' })
+          const rawStart = Number(urlObj.searchParams.get('start'))
+          if (Number.isFinite(rawStart) && rawStart > 0) {
+            const safeAudioPath = await resolveAllowedAudioPath(track.path)
+            if (!safeAudioPath) return sendJson(req, res, 404, { ok: false, error: 'Audio track no longer available' })
+            const releaseAudio = acquireStreamPath(safeAudioPath)
+            setCorsHeaders(req, res)
+            const started = streamTrimmedAudio(req, res, safeAudioPath, { startSec: rawStart, onDone: releaseAudio })
+            if (started) return
+            releaseAudio()
+          }
+          return await serveStream(req, res, {
+            path: track.path,
+            name: track.name,
+            mimeType: track.mimeType || audioMimeType(track.name)
+          }, { resolvePath: resolveAllowedAudioPath })
+        }
         return sendJson(req, res, 404, { ok: false, error: 'not found' })
       }
 
@@ -1656,6 +2064,7 @@ export function createRemoteHostServer (opts = {}) {
         const deviceName = String(urlObj.searchParams.get('deviceName') || 'Shiro Device').trim().slice(0, 80)
         const rawKind = String(urlObj.searchParams.get('deviceKind') || 'mobile').trim().toLowerCase()
         const deviceKind = ['tv', 'mobile', 'desktop'].includes(rawKind) ? rawKind : 'mobile'
+        const streamOnly = urlObj.searchParams.get('streamOnly') === '1'
         const clientId = crypto.randomUUID()
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
@@ -1668,7 +2077,7 @@ export function createRemoteHostServer (opts = {}) {
           try { res.write(': keepalive\n\n') } catch {}
         }, 25_000)
         heartbeat.unref?.()
-        const rec = { id: clientId, res, deviceId, deviceName, deviceKind, connectedAt: nowFn(), heartbeat }
+        const rec = { id: clientId, res, deviceId, deviceName, deviceKind, streamOnly, connectedAt: nowFn(), heartbeat }
         sseClients.set(clientId, rec)
         writeSse(res, 'connected', {
           ok: true,
@@ -1725,7 +2134,8 @@ export function createRemoteHostServer (opts = {}) {
           protocol: PROTOCOL_VERSION,
           serverKind: 'shiro-pc',
           serverName,
-          appState: 'running',
+          appState: getAppState(),
+          streamToken: deriveStreamToken(token),
           lanUrl: st.lanUrl || null,
           tailscaleUrl: st.tailscaleAttached ? st.tailscaleUrl : null,
           mac: st.mac || null,
@@ -1762,13 +2172,24 @@ export function createRemoteHostServer (opts = {}) {
         })
       }
 
+      // Meant for the standby helper (standbyWorker.cjs), by a device that has not noticed yet that Shiro was opened here.
+      if (req.method === 'POST' && parts.length === 3 && parts[2] === 'wake-app') {
+        return sendJson(req, res, 200, { ok: true, launching: false, appState: getAppState(), serverName })
+      }
+
       if ((req.method === 'GET' || req.method === 'HEAD') && parts.length === 3 && parts[2] === 'library') {
+        if (!await untilLibraryKnown()) return sendStarting(req, res)
         const filterId = Number(urlObj.searchParams.get('anilistId'))
         const hasFilter = Number.isSafeInteger(filterId) && filterId > 0
         const episodes = []
         for (const entry of episodesById.values()) {
           if (hasFilter && entry.anilistId !== filterId) continue
-          const subs = await listSiblingSubtitles(entry.path)
+          const safeSubPath = await resolveAllowedVideoPath(entry.path).catch(() => '')
+          if (!safeSubPath) continue
+          const [subs, audioTracks] = await Promise.all([
+            listSiblingSubtitles(safeSubPath),
+            listEpisodeAudioTracks(entry, safeSubPath)
+          ])
           episodes.push({
             id: entry.id,
             anilistId: entry.anilistId,
@@ -1778,7 +2199,8 @@ export function createRemoteHostServer (opts = {}) {
             size: entry.size,
             mtime: entry.mtime,
             mimeType: entry.mimeType,
-            subtitles: subs.map((s) => ({ index: s.index, name: s.name, ext: s.ext }))
+            subtitles: subs.map((s) => ({ index: s.index, name: s.name, ext: s.ext })),
+            ...(audioTracks.length ? { audioTracks: audioTracks.map((a) => ({ index: a.index, name: a.name, ext: a.ext, lang: a.language, label: a.label })) } : {})
           })
         }
         episodes.sort((a, b) => a.anilistId - b.anilistId || a.episode - b.episode)
@@ -1800,6 +2222,49 @@ export function createRemoteHostServer (opts = {}) {
         const body = await readJsonBody(req)
         const checked = sanitizeDownloadRequest(body)
         if (checked.error) return sendJson(req, res, 400, { ok: false, error: checked.error })
+        if (checked.payload.torrentBase64) {
+          const rawBytes = Buffer.from(checked.payload.torrentBase64, 'base64')
+          const observedHash = extractTorrentInfoHash(rawBytes)
+          if (!observedHash || (checked.payload.hash && observedHash !== checked.payload.hash)) {
+            return sendJson(req, res, 422, { ok: false, error: 'Unverifiable torrent payload' })
+          }
+          if (!checked.payload.hash) checked.payload.hash = observedHash
+        } else if (checked.payload.torrentUrl && !checked.payload.magnet) {
+          let resolved = false
+          try {
+            const fetched = await performExtensionFetch(
+              checked.payload.torrentUrl,
+              { method: 'GET', timeoutMs: 12_000, maxBodyBytes: 4 * 1024 * 1024, allowMagnetRedirect: true },
+              opts.extFetchDeps
+            )
+            if (fetched?.magnet) {
+              const magHash = extractMagnetInfoHashHex(fetched.magnet)
+              if (magHash && (!checked.payload.hash || magHash === checked.payload.hash)) {
+                checked.payload.magnet = fetched.magnet
+                if (!checked.payload.hash) checked.payload.hash = magHash
+                delete checked.payload.torrentUrl
+                resolved = true
+              }
+            } else if (fetched?.ok && fetched?.body?.byteLength > 16) {
+              const bytes = Buffer.from(fetched.body)
+              const observedHash = extractTorrentInfoHash(bytes)
+              if (observedHash && (!checked.payload.hash || observedHash === checked.payload.hash)) {
+                checked.payload.torrentBase64 = bytes.toString('base64')
+                if (!checked.payload.hash) checked.payload.hash = observedHash
+                delete checked.payload.torrentUrl
+                resolved = true
+              }
+            }
+          } catch {}
+          if (!resolved) {
+            if (checked.payload.hash) {
+              // Fall back cleanly to the already-validated 40-hex infohash magnet.
+              delete checked.payload.torrentUrl
+            } else {
+              return sendJson(req, res, 422, { ok: false, error: 'Could not read torrent file from link' })
+            }
+          }
+        }
         const result = await opts.onDownloadRequest(checked.payload)
         if (!result?.ok) {
           return sendJson(req, res, result?.statusCode || 422, {
@@ -1866,6 +2331,8 @@ export function createRemoteHostServer (opts = {}) {
       }
 
       if (req.method === 'POST' && parts.length === 3 && parts[2] === 'progress') {
+        // Refused, not ignored: the device keeps it and sends it again once the PC syncs.
+        if (!sharesProgress) return sendJson(req, res, 403, { ok: false, error: 'Watch progress sync is turned off on this PC.' })
         const body = await readJsonBody(req)
         const list = Array.isArray(body?.entries) ? body.entries : [body]
         const updated = mergeProgressEntries(list, true)
@@ -1884,7 +2351,14 @@ export function createRemoteHostServer (opts = {}) {
       }
 
       if ((req.method === 'GET' || req.method === 'HEAD') && parts.length === 3 && parts[2] === 'accounts') {
+        if (!await untilLibraryKnown()) return sendStarting(req, res) // the page sends its accounts just before its library
         return sendJson(req, res, 200, { ok: true, accounts: accountsSnapshot })
+      }
+
+      if (req.method === 'POST' && parts.length === 3 && parts[2] === 'accounts') {
+        const body = await readJsonBody(req, 64 * 1024)
+        if (!await untilLibraryKnown()) return sendStarting(req, res)
+        return sendJson(req, res, 200, { ok: true, taken: takeRenewedSignIn(body?.account) })
       }
 
       if ((req.method === 'GET' || req.method === 'HEAD') && parts.length === 3 && parts[2] === 'devices') {
@@ -1899,7 +2373,12 @@ export function createRemoteHostServer (opts = {}) {
         const body = await readJsonBody(req)
         const mediaId = Number(body?.mediaId)
         const episode = Number(body?.episode)
-        if (!Number.isSafeInteger(mediaId) || mediaId <= 0) {
+        const deviceId = String(body?.deviceId || '').trim().slice(0, 80)
+        // Stopped at its end: nothing to continue. An older version still sends it as any other place.
+        const isOver = Boolean(body?.paused) && isAsGoodAsOver(body?.currentTime, body?.duration)
+        if (!sharesProgress || !Number.isSafeInteger(mediaId) || mediaId <= 0 || isOver) {
+          // What another device plays stays.
+          if (lastHandoff?.deviceId && deviceId && lastHandoff.deviceId !== deviceId) return sendJson(req, res, 200, { ok: true, handoff: lastHandoff })
           lastHandoff = null
           broadcastSse('handoff', { handoff: null })
           emitStatus()
@@ -1914,7 +2393,7 @@ export function createRemoteHostServer (opts = {}) {
           currentTime: Math.max(0, Number(body?.currentTime) || 0),
           duration: Math.max(0, Number(body?.duration) || 0),
           paused: Boolean(body?.paused),
-          deviceId: String(body?.deviceId || '').trim().slice(0, 80),
+          deviceId,
           deviceName: String(body?.deviceName || 'Shiro Device').trim().slice(0, 80),
           deviceKind: String(body?.deviceKind || 'desktop').trim().slice(0, 24),
           updatedAt: nowFn()
@@ -1990,6 +2469,7 @@ export function createRemoteHostServer (opts = {}) {
         if (typeof opts.onSyncSubtitle !== 'function') {
           return sendJson(req, res, 501, { ok: false, error: 'Remote subtitle auto-sync is not enabled on this host' })
         }
+        if (!await untilLibraryKnown()) return sendStarting(req, res)
         const entry = episodesById.get(parts[3])
         if (!entry) return sendJson(req, res, 404, { ok: false, error: 'Episode not found' })
         const safePath = await resolveAllowedVideoPath(entry.path)
@@ -2021,11 +2501,19 @@ export function createRemoteHostServer (opts = {}) {
         const targetKind = typeof body?.targetKind === 'string' ? body.targetKind.trim().toLowerCase() : ''
         const fromDeviceName = String(body?.fromDeviceName || 'Remote').trim().slice(0, 80)
         let payload = body?.payload && typeof body.payload === 'object' ? body.payload : {}
+        const targetFilter = (c) => {
+          if (targetDeviceId) return c.deviceId === targetDeviceId
+          if (targetKind) return c.deviceKind === targetKind
+          return c.deviceKind === 'tv'
+        }
         let savedSidecar = false
         if (command === 'addSubtitle' || command === 'pasteText' || command === 'importConfig') {
           const checked = sanitizeCompanionDropPayload(command, payload)
           if (checked.error) return sendJson(req, res, 400, { ok: false, error: checked.error })
           payload = checked.payload
+          if (!hasMatchingSseClient(targetFilter)) {
+            return sendJson(req, res, 404, { ok: false, error: 'No matching target device is currently connected' })
+          }
           if (command === 'addSubtitle' && payload.saveSidecar && payload.remoteEpisodeId && typeof opts.onSaveSidecarSubtitle === 'function') {
             const epEntry = episodesById.get(payload.remoteEpisodeId)
             if (epEntry) {
@@ -2045,11 +2533,7 @@ export function createRemoteHostServer (opts = {}) {
           payload,
           sentAt: nowFn()
         }
-        const delivered = broadcastSse('cast', castEvent, (c) => {
-          if (targetDeviceId) return c.deviceId === targetDeviceId
-          if (targetKind) return c.deviceKind === targetKind
-          return c.deviceKind === 'tv'
-        })
+        const delivered = broadcastSse('cast', castEvent, targetFilter)
         if (!delivered) {
           return sendJson(req, res, 404, { ok: false, error: 'No matching target device is currently connected' })
         }
@@ -2058,12 +2542,13 @@ export function createRemoteHostServer (opts = {}) {
 
       if (req.method === 'DELETE' && parts.length === 4 && parts[2] === 'library') {
         if (!allowRemoteDelete || typeof opts.onDeleteEpisode !== 'function') {
-          return sendJson(req, res, 403, { ok: false, error: 'Remote delete is disabled on this host' })
+          return sendJson(req, res, 403, { ok: false, error: 'Deleting from other devices is turned off on this PC.' })
         }
+        if (!await untilLibraryKnown()) return sendStarting(req, res)
         const entry = episodesById.get(parts[3])
         if (!entry) return sendJson(req, res, 404, { ok: false, error: 'Episode not found' })
         const resDel = await opts.onDeleteEpisode(entry)
-        if (!resDel?.ok) return sendJson(req, res, 500, { ok: false, error: resDel?.error || 'Delete failed' })
+        if (!resDel?.ok) return sendJson(req, res, resDel?.statusCode || 500, { ok: false, error: resDel?.error || 'Delete failed' })
         episodesById.delete(parts[3])
         libraryUpdatedAt = nowFn()
         broadcastSse('library', {
@@ -2091,28 +2576,43 @@ export function createRemoteHostServer (opts = {}) {
 
   const closeServer = closeHttpServer
 
+  let tailscaleSyncGen = 0
+  let tailscaleSyncPromise = null
+
   async function syncTailscaleListener () {
-    if (!running || exposeMode !== 'tailscale') return
-    const { tailscaleIp } = detectNetwork()
-    if (tailscaleIp && attachedTailscaleIp === tailscaleIp && tailscaleServer) return
-    if (tailscaleServer) {
-      const old = tailscaleServer
-      tailscaleServer = null
-      attachedTailscaleIp = null
-      servers = servers.filter((s) => s !== old)
-      await closeServer(old)
-    }
-    if (tailscaleIp) {
-      try {
-        const res = await listenOn(tailscaleIp, boundPort)
-        tailscaleServer = res.server
-        attachedTailscaleIp = tailscaleIp
-        servers.push(res.server)
-        log(`attached Tailscale listener on http://${tailscaleIp}:${boundPort}`)
-        emitStatus()
-      } catch (err) {
-        log(`could not bind Tailscale IP ${tailscaleIp}:${boundPort}:`, err?.message || err)
+    if (!running || exposeMode !== 'tailscale' || tailscaleSyncPromise) return
+    const gen = tailscaleSyncGen
+    const run = (async () => {
+      const { tailscaleIp } = detectNetwork()
+      if (tailscaleIp && attachedTailscaleIp === tailscaleIp && tailscaleServer) return
+      if (tailscaleServer) {
+        const old = tailscaleServer
+        tailscaleServer = null
+        attachedTailscaleIp = null
+        servers = servers.filter((s) => s !== old)
+        await closeServer(old)
       }
+      if (!running || exposeMode !== 'tailscale' || gen !== tailscaleSyncGen) return
+      if (tailscaleIp) {
+        try {
+          const res = await listenOn(tailscaleIp, boundPort)
+          if (!running || exposeMode !== 'tailscale' || gen !== tailscaleSyncGen) {
+            await closeServer(res.server)
+            return
+          }
+          tailscaleServer = res.server
+          attachedTailscaleIp = tailscaleIp
+          servers.push(res.server)
+          log(`attached Tailscale listener on http://${tailscaleIp}:${boundPort}`)
+          emitStatus()
+        } catch (err) {
+          log(`could not bind Tailscale IP ${tailscaleIp}:${boundPort}:`, err?.message || err)
+        }
+      }
+    })()
+    tailscaleSyncPromise = run
+    try { await run } finally {
+      if (tailscaleSyncPromise === run) tailscaleSyncPromise = null
     }
   }
 
@@ -2180,7 +2680,10 @@ export function createRemoteHostServer (opts = {}) {
 
   async function stop () {
     running = false
+    if (opts.waitsForPage === true) isLibraryKnown = false // the page sends nothing while it is off, and all of it once it is on
+    tailscaleSyncGen++
     if (tailscaleWatchTimer) { clearInterval(tailscaleWatchTimer); tailscaleWatchTimer = null }
+    if (tailscaleSyncPromise) await tailscaleSyncPromise.catch(() => {})
     dropSessions.clear()
     dropSendRates.clear()
     closeAllSseClients()
@@ -2214,12 +2717,19 @@ export function createRemoteHostServer (opts = {}) {
     createPairingCode,
     clearPairingCode,
     setLibrarySnapshot,
+    foldersChanged: () => { hasOtherFolders = true },
+    setProgressSharing,
     setProgressSnapshot,
     setProfileSnapshot,
     getProfileSnapshot: () => profileSnapshot,
+    setAccount,
+    getAccount: () => account,
+    loadStoredProfile,
+    getStoredProfile: () => ({ ...profileSnapshot, account, otherResets: Object.fromEntries(otherResets) }),
     setAccountsSnapshot,
     getAccountsSnapshot: () => accountsSnapshot,
     getActiveStreamPaths,
+    getProtectedPaths: () => [...protectedPaths],
     listConnectedDevices,
     syncTailscaleListener,
     notifyLocalIndexChange

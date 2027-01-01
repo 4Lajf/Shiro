@@ -6,8 +6,12 @@
   import { tryPlayRemoteEpisode } from '@/modules/remoteServer/client.js'
   import { tvCastBrowseMode, onlineTvDevices } from '@/modules/remoteServer/tvCast.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { settings } from '@/modules/settings.js'
+  import { libraryHasEpisode } from '@/modules/library/diskMap.js'
+  import { playSavedEpisode } from '@/modules/seasonal/grab/savedEpisode.js'
 
-  export function playAnime (media, episode = 1, force = false) {
+  /** `choose`: the viewer came to pick a download, so none starts by itself. */
+  export function playAnime (media, episode = 1, force = false, { choose = false } = {}) {
     episode = Number(episode)
     episode = isNaN(episode) ? 1 : episode
     const castingToTv = !SUPPORTS.isTV && tvCastBrowseMode.value && (onlineTvDevices.value?.length > 0)
@@ -22,7 +26,13 @@
     if (!force && !castingToTv && tryPlayRemoteEpisode(media, episode)) {
       return
     }
-    modal.open(modal.TORRENT_MENU, { media, episode })
+    const open = () => modal.open(modal.TORRENT_MENU, { media, episode, ...(choose ? { choose } : {}) })
+    // A file in a Library folder plays at once, as a finished download does, by the same setting (MediaHandler.svelte `findInCurrent`).
+    if (!force && !choose && !castingToTv && settings.value.rssAutofile && libraryHasEpisode(media?.id, episode)) {
+      playSavedEpisode({ mediaId: media.id, episode }).catch(() => false).then((isPlaying) => { if (!isPlaying) open() })
+      return
+    }
+    open()
   }
 </script>
 
@@ -37,7 +47,10 @@
 
 <SoftModal class='torrent-modal-sheet m-0 w-full wm-1150 h-full pt-0 mx-20' bind:showModal={$modal[modal.TORRENT_MENU]} {close} id={modal.TORRENT_MENU}>
   {#if activeSearch}
-    <TorrentResults search={activeSearch} {close} />
+    <!-- Another show gets a window of its own; another episode of the same one keeps the quality and the filter the viewer set. -->
+    {#key activeSearch.media?.id}
+      <TorrentResults search={activeSearch} {close} />
+    {/key}
   {/if}
 </SoftModal>
 

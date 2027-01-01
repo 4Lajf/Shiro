@@ -2,7 +2,7 @@ import { autoUpdater } from 'electron-updater'
 import { app, ipcMain, shell } from 'electron'
 import { development } from './util.js'
 import semver from 'semver'
-import { makeUpdateGate, UPDATE_REFUSED } from './updateCheck.js'
+import { makeUpdateGate, UPDATE_LATER, UPDATE_NEWER, UPDATE_REFUSED } from './updateCheck.js'
 
 /**
  * Manages application updates for Electron using electron-updater.
@@ -127,19 +127,21 @@ export default class Updater {
 
   /**
    * Whether Shiro's own check let the update through (updateCheck.js; always yes while the app holds no key). On a no the
-   * check has already deleted the file: nothing is ready any more, and the viewer is told once.
-   * @param {Promise<{ ok: boolean }>} answer
+   * check has already deleted the file: nothing is ready any more, and the viewer is told once. When the check could not be made
+   * now (`later`) nothing is ready either, and the next look for updates tries this version again.
+   * @param {Promise<{ ok: boolean, later?: boolean }>} answer
    * @returns {Promise<boolean>}
    */
   async passed (answer) {
-    const ok = (await answer.catch(() => ({ ok: false }))).ok === true
+    const { ok: yes, later = false } = await answer.catch(() => ({ ok: false }))
+    const ok = yes === true
     if (!ok) {
       this.hasUpdate = false
       this.downloading = false
-      if (this.latestVersion) this.refusedVersion = this.latestVersion
+      if (this.latestVersion && !later) this.refusedVersion = this.latestVersion
       clearInterval(this.availableInterval)
       clearInterval(this.downloadedInterval)
-      if (!this.destroyed && !this.window?.isDestroyed?.()) this.window.webContents.send('common:onUpdateRefused', UPDATE_REFUSED)
+      if (!this.destroyed && !this.window?.isDestroyed?.()) this.window.webContents.send('common:onUpdateRefused', later ? UPDATE_LATER : UPDATE_REFUSED)
     }
     return ok
   }
@@ -150,6 +152,15 @@ export default class Updater {
    */
   readyToInstall () {
     return this.isManualInstall ? Promise.resolve(true) : this.passed(this.gate.beforeInstall())
+  }
+
+  /**
+   * The viewer pressed "Update now" and nothing is ready any more: a newer version was found while the window was open. The window
+   * is told, or it would wait for an install that never comes.
+   */
+  nothingToInstall () {
+    if (this.destroyed || this.window?.isDestroyed?.()) return
+    this.window.webContents.send('common:onUpdateRefused', this.downloading ? UPDATE_NEWER : UPDATE_LATER)
   }
 
   /**

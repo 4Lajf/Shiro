@@ -16,7 +16,7 @@
   import { askBeforeSignIn } from '@/modules/localList/index.js' // R344: the warning while a list is kept on this PC
   import { signInAsk } from '@/modules/localList/words.js'
   import LocalListSignInWarning from '@/components/localList/LocalListSignInWarning.svelte'
-  import { normalizeRemoteServerConfig, remoteServerConfigured } from '@/modules/remoteServer/protocol.js'
+  import { normalizeRemoteServerConfig, remoteServerConfigured, isShiroCompanionMode } from '@/modules/remoteServer/protocol.js'
   import { syncRemoteAccounts } from '@/modules/remoteServer/client.js'
 
   const { reactive, init } = createListener(['pa-button', 'p-button', 'custom-switch', 'profile-safe-area'])
@@ -32,11 +32,23 @@
     return profile.viewer?.data?.Viewer?.avatar
   }
 
+  /** The app is going on as another account and starts again in a moment: nothing here is pressed a second time. */
+  const leaving = writable(false)
+  function leave(profile) {
+    if (leaving.value) return
+    leaving.value = true
+    swapProfiles(profile).catch((error) => {
+      leaving.value = false
+      toast.error('Could not change accounts', { description: 'Try again in a moment.', raw: error })
+    })
+  }
+
   function currentLogout() {
-    swapProfiles(null)
+    leave(null)
   }
 
   function dropProfile(profile) {
+    if (leaving.value) return
     const key = getProfileKey(profile)
     profiles.update(profiles => {
       return profiles.filter(p => getProfileKey(p) !== key)
@@ -47,10 +59,11 @@
   }
 
   function switchProfile(profile) {
-    swapProfiles(profile)
+    leave(profile)
   }
 
   function toggleSync(profile) {
+    if (leaving.value) return
     const profileID = getProfileKey(profile)
     if (sync.value.includes(profileID)) sync.value = sync.value.filter(id => id !== profileID)
     else sync.value = sync.value.concat(profileID)
@@ -112,7 +125,9 @@
   }
 </script>
 <script>
+  import { tick } from 'svelte'
   import { cutText } from '@/modules/lib/cutText.js'
+  import { focusPageEntry } from '@/modules/lib/dpadNavigate.js'
   /**
    * Inline UI Kit seam (R339): renders the real Profiles / Sign-in modal full-stage with fixture accounts/warning and zero
    * OAuth launches or profile writes. The app leaves `kit` unset.
@@ -135,7 +150,10 @@
   $: viewProfiles = kit ? (kit.profiles ?? []) : $profiles
   $: viewSync = kit ? (kit.sync ?? []) : $sync
   $: isTvPairingAuth = !kit && SUPPORTS.isTV
-  $: tvPairedPc = isTvPairingAuth && remoteServerConfigured(normalizeRemoteServerConfig($settings?.remoteServer))
+  $: tvPairedPc = isTvPairingAuth && (() => {
+    const cfg = normalizeRemoteServerConfig($settings?.remoteServer)
+    return isShiroCompanionMode(cfg.mode) && remoteServerConfigured(cfg)
+  })()
   let syncingAccounts = false
   $: viewTvPicker = !kit && Boolean($modal[modal.PROFILE]?.data?.tvPicker) && Boolean(viewCurrent || viewProfiles.length)
   $: viewShowSignIn = kit
@@ -190,6 +208,12 @@
 
   function openManageFromTvPicker () {
     modal.open(modal.PROFILE, false)
+    keepRemoteFocus()
+  }
+
+  /** The pressed button is gone from the window: on a TV the focus goes on to its main control, not to nothing. */
+  function keepRemoteFocus () {
+    if (SUPPORTS.isTV) tick().then(() => { if (document.activeElement === document.body) focusPageEntry() })
   }
 
   function close() {
@@ -253,6 +277,7 @@
       return
     }
     dropProfile(profile)
+    keepRemoteFocus()
   }
 
   function handleAddProfile() {
@@ -345,7 +370,7 @@
           <div class='controls d-flex align-items-center flex-wrap ml-10'>
             <button type='button' tabindex='-1' aria-hidden='true' class='position-absolute profile-safe-area top-0 right-0 h-full w-100 bg-transparent border-0 shadow-none not-reactive' use:click={() => {}}/>
             {#if !profile.reauth}
-              <div class='custom-switch fit-content bg-transparent border-0 z-1' role='presentation' use:hoverTip={"Also update this profile's list"} on:click|stopPropagation on:keydown|stopPropagation>
+              <div class='custom-switch fit-content bg-transparent border-0 z-1' role='presentation' use:hoverTip={"Also update this profile's list"} on:click|stopPropagation on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation() }}>
                 <input type='checkbox' id='sync-{getProfileKey(profile)}' checked={viewSync.includes(getProfileKey(profile))} use:click={() => handleToggleSync(profile)} />
                 <label for='sync-{getProfileKey(profile)}' class='blank' aria-label="Also update this profile's list"></label>
               </div>
@@ -410,7 +435,7 @@
       {/if}
       <button type='button' class='ui-btn ui-btn-danger-quiet profile-action-btn w-full rounded-bottom-30' use:click={handleLogout}>
         <LogOut size='2rem' />
-        <span>Sign Out</span>
+        <span>{$leaving ? 'One moment...' : 'Sign Out'}</span>
       </button>
     {/if}
   </div>

@@ -24,13 +24,20 @@ const B = 'b'.repeat(40)
   assert.deepEqual(r.toAskAgain(), [], 'each is handed out once')
 }
 
-// 3. Asked twice for the same hash: one ask, the newest arguments.
+// 3. The same episode of a release asked for twice: one ask, the newest arguments. Another episode of it, or the same number of
+//    another show in it, is an ask of its own; the engine names only the release, so its answer is for all of them.
 {
   const r = makeStageReplay()
   r.asked(['magnet:a', { episode: 1 }, A])
-  const newer = ['magnet:a', { episode: 3 }, A]
+  const newer = ['magnet:a2', { episode: 1 }, A, undefined, [1]]
   r.asked(newer)
   assert.deepEqual(r.toAskAgain(), [newer])
+  const asks = [['magnet:a', { episode: 1, media: { id: 7 } }, A], ['magnet:a', { episode: 3, media: { id: 7 } }, A], ['magnet:a', { episode: 1, media: { id: 8 } }, A], ['magnet:a', null, A]]
+  for (const ask of asks) r.asked(ask)
+  assert.deepEqual(r.toAskAgain(), asks, 'none takes the place of another')
+  for (const ask of asks) r.asked(ask)
+  r.taken(A)
+  assert.equal(r.size, 0)
 }
 
 // 4. An ask from long before the crash is not made again (the engine refused it or the viewer removed it meanwhile).

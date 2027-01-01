@@ -13,7 +13,7 @@ import { navigateDPad } from '@/modules/lib/dpadNavigate.js'
 import { settings } from '@/modules/settings.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { MPV } from '@/modules/bridge.js'
-import { setAnimeProgress } from '@/modules/anime/animeprogress.js'
+import { getAnimeProgress, setAnimeProgress } from '@/modules/anime/animeprogress.js'
 import {
   onRemoteCastCommand,
   remoteConnectedDevices,
@@ -28,6 +28,8 @@ import {
 } from './client.js'
 import { remoteHostStatus } from './hostBridge.js'
 import { findRemoteEpisode } from './protocol.js'
+import { isPlayedOut, isAsGoodAsOver } from './handoffCard.js'
+import { fontSettingByFamily } from './androidFontSetting.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:tv-cast')
@@ -73,7 +75,7 @@ function isEditableTextControl (el) {
   if (tag === 'TEXTAREA') return true
   if (tag === 'INPUT') {
     const type = String(el.type || 'text').toLowerCase()
-    return !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'range', 'color', 'hidden', 'image'].includes(type)
+    return !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'range', 'color', 'hidden', 'image', 'number', 'date', 'time', 'datetime-local', 'month', 'week'].includes(type)
   }
   return Boolean(el.isContentEditable)
 }
@@ -117,13 +119,11 @@ export function applyPastedTextToActiveInput (rawText, { submit = false, preferr
   if (!target && preferredEl && isEditableTextControl(preferredEl) && isElementVisible(preferredEl)) {
     target = preferredEl
   }
-  if (!target) {
-    const candidates = Array.from(document.querySelectorAll('input, textarea, [contenteditable="true"]'))
-    for (let i = candidates.length - 1; i >= 0; i--) {
-      const el = candidates[i]
-      if (!isEditableTextControl(el)) continue
-      if (el.closest?.('.tvdrop-scrim')) continue
-      if (!isElementVisible(el)) continue
+  if (!target && submit) {
+    const searchCandidates = Array.from(document.querySelectorAll('input[type="search"], input[role="searchbox"]'))
+    for (let i = searchCandidates.length - 1; i >= 0; i--) {
+      const el = searchCandidates[i]
+      if (!isEditableTextControl(el) || el.closest?.('.tvdrop-scrim') || !isElementVisible(el)) continue
       target = el
       break
     }
@@ -180,7 +180,7 @@ export async function applyRemoteConfigImport (payload = {}, from = 'Remote') {
   if (typeof payload.fontName === 'string' && typeof payload.fontBase64 === 'string' && payload.fontName && payload.fontBase64) {
     if (SUPPORTS.isAndroid && typeof MPV.importSubtitleFont === 'function') {
       try {
-        const res = await MPV.importSubtitleFont(payload.fontName, payload.fontBase64)
+        const res = await MPV.importSubtitleFont({ name: payload.fontName, base64: payload.fontBase64 })
         if (res?.ok) {
           if (res.family) settings.update((s) => ({ ...s, androidSubtitleFont: res.family }))
           applied.push(`font ${res.family || payload.fontName}`)
@@ -242,7 +242,21 @@ export function dismissRemoteHandoff (handoff = null) {
   dismissedHandoffAt.set(ts)
 }
 
-function dispatchRemoteDpadKey (keyName) {
+function stepSlider (slider, direction) {
+  if (slider.disabled) return
+  const numberOr = (value, other) => value !== '' && Number.isFinite(Number(value)) ? Number(value) : other
+  const min = numberOr(slider.min, 0)
+  const max = numberOr(slider.max, 100)
+  const step = Number(slider.step) > 0 ? Number(slider.step) : (max - min) / 20
+  const current = numberOr(slider.value, min)
+  const next = Math.min(max, Math.max(min, current + step * direction))
+  if (next === current) return
+  slider.value = String(next)
+  slider.dispatchEvent(new Event('input', { bubbles: true }))
+  slider.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+async function dispatchRemoteDpadKey (keyName) {
   if (typeof window === 'undefined' || typeof document === 'undefined') return
   const map = {
     up: { key: 'ArrowUp', code: 'ArrowUp', keyCode: 38 },
@@ -258,19 +272,34 @@ function dispatchRemoteDpadKey (keyName) {
     triggerBackButton()
     return
   }
-  const active = document.activeElement
-  const target = (active && active !== document.body && active.isConnected)
-    ? active
-    : (document.body || document.documentElement || document)
+  const focused = () => {
+    const active = document.activeElement
+    return active && active !== document.body && active.isConnected ? active : (document.body || document.documentElement || document)
+  }
+  // The player's shortcuts (read by `code`) answer a made key press only after it has gone round, and the focus (moved by `key`) had
+  // moved by then: one arrow did both. They are asked first, and the arrow moves the focus only when they left it, as the TV's own does.
+  const isPlayerArrow = spec.key.startsWith('Arrow') && page.value === page.PLAYER
+  if (isPlayerArrow) {
+    const asked = new KeyboardEvent('keydown', { key: 'Unidentified', code: spec.code, bubbles: true, cancelable: true })
+    focused().dispatchEvent(asked)
+    await new Promise((resolve) => setTimeout(resolve))
+    if (asked.defaultPrevented) return
+  }
+  const target = focused()
   const ev = new KeyboardEvent('keydown', {
     key: spec.key,
-    code: spec.code,
+    code: isPlayerArrow ? '' : spec.code,
     keyCode: spec.keyCode,
     which: spec.keyCode,
     bubbles: true,
     cancelable: true
   })
   target.dispatchEvent(ev)
+  // A made key press moves no slider by itself. The same as a gamepad's (lib/gamepadNavigate.js), here and for the switches below.
+  if ((keyName === 'left' || keyName === 'right') && !ev.defaultPrevented && target.tagName === 'INPUT' && target.type === 'range') {
+    stepSlider(target, keyName === 'right' ? 1 : -1)
+    return
+  }
   if ((keyName === 'up' || keyName === 'down' || keyName === 'left' || keyName === 'right') && !ev.defaultPrevented) {
     // Guarantee directional movement on TV even if activeElement was detached or no keydown listener caught it.
     try { navigateDPad(keyName) } catch {}
@@ -278,7 +307,8 @@ function dispatchRemoteDpadKey (keyName) {
   }
   if (keyName === 'ok' && !ev.defaultPrevented && document.activeElement instanceof HTMLElement) {
     const tag = document.activeElement.tagName
-    if (tag === 'BUTTON' || tag === 'A' || document.activeElement.getAttribute('role') === 'button' || document.activeElement.getAttribute('role') === 'tab' || document.activeElement.getAttribute('role') === 'radio') {
+    const isSwitch = tag === 'INPUT' && (document.activeElement.type === 'checkbox' || document.activeElement.type === 'radio')
+    if (tag === 'BUTTON' || tag === 'A' || isSwitch || ['button', 'tab', 'radio', 'switch', 'menuitem'].includes(document.activeElement.getAttribute('role'))) {
       document.activeElement.click()
     }
   }
@@ -294,6 +324,26 @@ export function onTvCastPlayerCommand (fn) {
   return () => playerListeners.delete(fn)
 }
 
+/** What was sent here cannot be opened: the device that sent it only knows that it arrived, so it is said on this screen. */
+function sayNotOpened (from, name) {
+  toast.error(`Could not open what ${from} sent`, { description: `${name ? `${name}: ` : ''}${NOT_FOUND}`, duration: 9_000, always: true })
+}
+/**
+ * Where an episode another device was playing starts here, and how long it is. One that had ended there starts over, and its end is not
+ * written down as a place to go on from.
+ * @param {{ media: any, episode: number | null, startSec: number, duration?: unknown }} o `duration`: as that device says; an older version does not
+ * @returns {{ startSec: number, duration: number }}
+ */
+function placeFrom ({ media, episode, startSec, duration }) {
+  const held = media?.id && episode != null ? getAnimeProgress({ mediaId: media.id, episode })?.safeduration : 0
+  const known = [duration, held].map(Number).find((length) => length > 0 && length >= startSec)
+  const usual = (Number(media?.duration) || 24) * 60
+  const isOver = known ? isPlayedOut(startSec, known) : isAsGoodAsOver(startSec, usual) && startSec <= usual + 60
+  return { startSec: isOver ? 0 : startSec, duration: known || Math.max(startSec + 60, usual) }
+}
+
+const NOT_FOUND = 'Shiro could not find it. Check the connection and try again.'
+
 async function handleIncomingCast (ev) {
   if (!ev?.command) return
   const cmd = String(ev.command)
@@ -305,11 +355,8 @@ async function handleIncomingCast (ev) {
     const query = String(payload.query || '').trim()
     if (query) {
       try {
-        const { search, key } = await import('@/modules/sections.js')
-        if (search && typeof search.update === 'function') {
-          search.update((s) => ({ ...(s || {}), search: query }))
-        }
-        if (key && typeof key.set === 'function') key.set({})
+        const { searchFor } = await import('@/modules/sections.js')
+        searchFor(query)
       } catch {}
       page.navigateTo(page.SEARCH)
       toast.info(`Search from ${from}`, { description: query })
@@ -319,16 +366,17 @@ async function handleIncomingCast (ev) {
 
   if (cmd === 'openShow') {
     const anilistId = Number(payload.anilistId)
+    let media = null
     if (Number.isSafeInteger(anilistId) && anilistId > 0) {
       try {
         const { anilistClient } = await import('@/modules/providers/anilist/anilist.js')
-        const res = await anilistClient.searchIDSingle({ id: anilistId })
-        if (res?.data?.Media) {
-          modal.open(modal.ANIME_DETAILS, res.data.Media)
-          toast.info(`Opened from ${from}`)
-        }
+        media = (await anilistClient.searchIDSingle({ id: anilistId }))?.data?.Media || null
       } catch {}
     }
+    if (media) {
+      modal.open(modal.ANIME_DETAILS, media)
+      toast.info(`Opened from ${from}`)
+    } else sayNotOpened(from, payload.title)
     return
   }
 
@@ -345,11 +393,11 @@ async function handleIncomingCast (ev) {
           try { fn({ command: 'menu', payload, fromDeviceName: from }) } catch {}
         }
       } else {
-        dispatchRemoteDpadKey('back')
+        window.__shiroOpenContextMenu?.() // as the Menu key of the TV's own remote (MainActivity.java)
       }
       return
     }
-    dispatchRemoteDpadKey(key)
+    await dispatchRemoteDpadKey(key)
     return
   }
 
@@ -366,18 +414,29 @@ async function handleIncomingCast (ev) {
     }
 
     // If the release is already a saved episode on the Companion / NAS server, stream it directly.
-    if (payload.remoteEpisodeId) {
-      let remoteEp = (remoteLibraryEpisodes.value || []).find((e) => e.id === payload.remoteEpisodeId)
+    if (payload.remoteEpisodeId || (SUPPORTS.isWebOS && Number.isSafeInteger(anilistId) && episode != null)) {
+      const findMatch = () => (payload.remoteEpisodeId
+        ? (remoteLibraryEpisodes.value || []).find((e) => e.id === payload.remoteEpisodeId)
+        : (Number.isSafeInteger(anilistId) && episode != null ? findRemoteEpisode(remoteLibraryEpisodes.value, anilistId, episode) : null))
+      let remoteEp = findMatch()
       if (!remoteEp && remoteServerEnabled.value) {
         await refreshRemoteLibrary({ quiet: true, force: true }).catch(() => {})
-        remoteEp = (remoteLibraryEpisodes.value || []).find((e) => e.id === payload.remoteEpisodeId)
+        remoteEp = findMatch()
       }
       if (remoteEp) {
         try { modal.clear?.() } catch {}
         toast.info(`Playing from ${from}`, { description: payload.title || remoteEp.name })
-        await playRemoteEpisode(remoteEp, { media, episode, startSec: Math.max(0, Number(payload.startTime) || 0) })
+        const { startSec } = placeFrom({ media, episode, startSec: Math.max(0, Number(payload.startTime) || 0), duration: payload.duration })
+        await playRemoteEpisode(remoteEp, { media, episode, startSec })
         return
       }
+    }
+
+    if (SUPPORTS.isWebOS) {
+      toast.info('Download on PC first to play on this TV', {
+        description: payload.title || payload.releaseName || 'This TV streams episodes saved on your paired PC.'
+      })
+      return
     }
 
     const isBase64 = Boolean(payload.torrentBase64 && typeof payload.torrentBase64 === 'string')
@@ -404,6 +463,7 @@ async function handleIncomingCast (ev) {
       page.navigateTo(page.PLAYER)
       return
     }
+    sayNotOpened(from, payload.title || payload.releaseName)
     return
   }
 
@@ -428,7 +488,7 @@ async function handleIncomingCast (ev) {
       } catch {}
     }
 
-    const startSec = Math.max(0, Number(payload.startTime) || 0)
+    const { startSec, duration } = placeFrom({ media, episode, startSec: Math.max(0, Number(payload.startTime) || 0), duration: payload.duration })
     if (remoteEp) {
       toast.info(`Continuing from ${from}`, { description: payload.title || remoteEp.name })
       await playRemoteEpisode(remoteEp, { media, episode, startSec })
@@ -436,13 +496,12 @@ async function handleIncomingCast (ev) {
     }
     if (media && episode != null) {
       if (startSec > 0) {
-        const dur = Math.max(startSec + 60, (Number(media.duration) || 24) * 60)
         setAnimeProgress({
           name: `${media.title?.userPreferred || media.title?.romaji || `Anime ${media.id}`} - ${episode}`,
           mediaId: media.id,
           episode,
           currentTime: startSec,
-          safeduration: dur
+          safeduration: duration
         })
       }
       toast.info(`Starting from ${from}`, { description: `${media.title?.userPreferred || ''} · Ep ${episode}`.trim() })
@@ -456,7 +515,7 @@ async function handleIncomingCast (ev) {
           }
         }
       } else modal.open(modal.ANIME_DETAILS, media)
-    }
+    } else sayNotOpened(from, payload.title)
     return
   }
 
@@ -471,9 +530,8 @@ async function handleIncomingCast (ev) {
     } else if (submit && text.trim()) {
       // No editable field open: treat submitted text as a quick anime search on TV.
       try {
-        const { search, key } = await import('@/modules/sections.js')
-        if (search && typeof search.update === 'function') search.update((s) => ({ ...(s || {}), search: text.trim() }))
-        if (key && typeof key.set === 'function') key.set({})
+        const { searchFor } = await import('@/modules/sections.js')
+        searchFor(text.trim())
       } catch {}
       page.navigateTo(page.SEARCH)
       lastTvDropReceipt.set({ id: ev.id || String(Date.now()), kind: 'pasteText', label: `Searching "${text.trim()}"`, from, at: Date.now() })
@@ -498,10 +556,15 @@ async function handleIncomingCast (ev) {
     const content = typeof payload.content === 'string' ? payload.content : ''
     const name = String(payload.name || 'Subtitle.srt').trim() || 'Subtitle.srt'
     if (!content.trim()) return
-    if (playerListeners.size > 0) {
-      for (const fn of playerListeners) {
-        try { fn({ command: 'addSubtitle', payload: { ...payload, name, content }, fromDeviceName: from }) } catch {}
-      }
+    let handledByPlayer = false
+    for (const fn of playerListeners) {
+      try {
+        if (fn({ command: 'addSubtitle', payload: { ...payload, name, content }, fromDeviceName: from }) === true) {
+          handledByPlayer = true
+        }
+      } catch {}
+    }
+    if (handledByPlayer) {
       lastTvDropReceipt.set({ id: ev.id || String(Date.now()), kind: 'addSubtitle', label: name, from, at: Date.now() })
     } else {
       pendingRemoteSubtitle.set({ name, content, asSecondary: payload.asSecondary === true, from, receivedAt: Date.now() })
@@ -519,9 +582,18 @@ async function handleIncomingCast (ev) {
   }
 }
 
+/** An imported font was once chosen by its file name, which the player does not find: the setting is put right once. */
+async function repairAndroidFontSetting () {
+  const stored = settings.value?.androidSubtitleFont
+  if (!SUPPORTS.isAndroid || !stored || typeof MPV.listSubtitleFonts !== 'function') return
+  const family = fontSettingByFamily(stored, (await MPV.listSubtitleFonts())?.fonts)
+  if (family !== stored && settings.value?.androidSubtitleFont === stored) settings.update((s) => ({ ...s, androidSubtitleFont: family }))
+}
+
 export function initTvCastReceiver () {
   if (initialized) return
   initialized = true
+  repairAndroidFontSetting().catch((err) => debug('subtitle font setting not checked:', err))
   onRemoteCastCommand((ev) => {
     handleIncomingCast(ev).catch((err) => debug('cast handler error:', err))
   })
@@ -540,22 +612,27 @@ export async function handoffPlaybackToDevice (targetDeviceId = '') {
   try { snap.pause?.() } catch {}
   try { snap.saveProgressNow?.() } catch {}
   await flushRemoteProgressPush().catch(() => {})
-  await publishPlaybackHandoff({
+  if (!isAsGoodAsOver(currentTime, duration)) await publishPlaybackHandoff({
     mediaId: snap.media.id,
     episode: snap.episode ?? 1,
+    ...(snap.remoteEpisodeId ? { remoteEpisodeId: snap.remoteEpisodeId } : {}),
     title,
     currentTime,
     duration,
-    paused: true
+    paused: true,
+    isAsked: true
   }).catch(() => {})
   const res = await castToTv('playEpisode', {
     anilistId: snap.media.id,
     episode: snap.episode ?? 1,
+    ...(snap.remoteEpisodeId ? { remoteEpisodeId: snap.remoteEpisodeId } : {}),
     title,
-    startTime: currentTime
+    startTime: currentTime,
+    duration
   }, targetDeviceId)
   if (res?.ok) {
-    toast.success('Handed off to TV', { description: `${title}${snap.episode != null ? ` · Ep ${snap.episode}` : ''}` })
+    // It arrived there; whether it plays, the TV says on its own screen.
+    toast.success(`Sent to ${getTargetTvName(targetDeviceId)}`, { description: `${title}${snap.episode != null ? ` · Ep ${snap.episode}` : ''}` })
   }
   return res
 }
@@ -566,35 +643,48 @@ export async function handoffPlaybackToDevice (targetDeviceId = '') {
 export async function resumeFromRemoteHandoff (handoff = null) {
   const h = handoff || remoteHandoffState.value
   if (!h?.mediaId) return { ok: false }
-  const ep = Number(h.episode) || 1
-  const startSec = Math.max(0, Number(h.currentTime) || 0)
+  const rawEp = Number(h.episode)
+  const ep = Number.isFinite(rawEp) && rawEp >= 0 && h.episode !== '' && h.episode != null ? Math.floor(rawEp) : 1
   let media = null
   try {
     const { anilistClient } = await import('@/modules/providers/anilist/anilist.js')
     const res = await anilistClient.searchIDSingle({ id: Number(h.mediaId) })
     media = res?.data?.Media || null
   } catch {}
-  let remoteEp = findRemoteEpisode(remoteLibraryEpisodes.value, Number(h.mediaId), ep)
+  const { startSec, duration } = placeFrom({ media, episode: ep, startSec: Math.max(0, Number(h.currentTime) || 0), duration: h.duration })
+  const lookupHandoffEp = () => (h.remoteEpisodeId
+    ? (remoteLibraryEpisodes.value || []).find((e) => e.id === h.remoteEpisodeId)
+    : null) || findRemoteEpisode(remoteLibraryEpisodes.value, Number(h.mediaId), ep)
+  let remoteEp = lookupHandoffEp()
   if (!remoteEp && remoteServerEnabled.value) {
     await refreshRemoteLibrary({ quiet: true, force: true }).catch(() => {})
-    remoteEp = findRemoteEpisode(remoteLibraryEpisodes.value, Number(h.mediaId), ep)
+    remoteEp = lookupHandoffEp()
   }
   if (remoteEp) {
-    remoteHandoffState.set(null)
-    return playRemoteEpisode(remoteEp, { media, episode: ep, startSec })
+    const res = await playRemoteEpisode(remoteEp, { media, episode: ep, startSec }).catch((err) => {
+      debug('handoff could not be played:', err)
+      toast.error('Could not continue this episode', { description: 'Try again in a moment.' })
+      return { ok: false }
+    })
+    if (res?.ok) remoteHandoffState.set(null) // one that did not start stays there to be tried again
+    return res
   }
   if (media) {
     const { playAnime } = await import('@/modals/torrent/TorrentModal.svelte')
     if (typeof playAnime === 'function') {
       if (startSec > 0) {
-        const dur = Math.max(startSec + 60, Number(h.duration) || (Number(media.duration) || 24) * 60)
-        setAnimeProgress({
-          name: `${media.title?.userPreferred || media.title?.romaji || `Anime ${media.id}`} - ${ep}`,
-          mediaId: media.id,
-          episode: ep,
-          currentTime: startSec,
-          safeduration: dur
-        })
+        const existing = getAnimeProgress({ mediaId: media.id, episode: ep })
+        const handoffAt = Number(h.updatedAt) || 0
+        const existingAt = Number(existing?.updatedAt) || 0
+        if (!existing || !existingAt || (handoffAt > 0 && handoffAt >= existingAt)) {
+          setAnimeProgress({
+            name: `${media.title?.userPreferred || media.title?.romaji || `Anime ${media.id}`} - ${ep}`,
+            mediaId: media.id,
+            episode: ep,
+            currentTime: startSec,
+            safeduration: duration
+          })
+        }
       }
       remoteHandoffState.set(null)
       playAnime(media, ep)
@@ -607,6 +697,7 @@ export async function resumeFromRemoteHandoff (handoff = null) {
       return { ok: true }
     }
   }
+  toast.error('Could not continue this episode', { description: NOT_FOUND })
   return { ok: false }
 }
 
@@ -647,12 +738,21 @@ export async function castReleaseToTv ({
       title
     }, tvId)
     if (res?.ok) {
-      toast.success(`Playing on ${tvName}`, {
+      toast.success(`Sent to ${tvName}`, {
         description: `${title}${epNum != null ? ` · Ep ${epNum}` : ''}`,
         action: { label: 'Remote', onClick: () => tvRemoteOpen.set(true) }
       })
     }
     return res
+  }
+
+  const targetList = onlineTvDevices.value || []
+  const targetDev = (tvId ? targetList.find((d) => d.deviceId === tvId) : null) || targetList[0] || null
+  if (targetDev?.streamOnly) {
+    toast.info(`Download on PC first to play on ${tvName}`, {
+      description: `${tvName} only streams episodes saved on your PC.`
+    })
+    return { ok: false, error: 'TV streams saved PC episodes only' }
   }
 
   const res = await castToTv('playRelease', {

@@ -11,16 +11,25 @@
  * Signed out the app words scores on 10, as for MyAnimeList (`Helper.isAniAuth()` is false): they are kept as AniList's raw score on
  * 100. A delete without an AniList id names the show by its MyAnimeList id (Scoring.svelte): found through the app's show data.
  */
-import { mediaCache } from '@/modules/cache.js'
+import { cache, mediaCache } from '@/modules/cache.js'
 import { isAuthorized } from '@/modules/settings.js'
+import { sortMalList } from '@/modules/providers/malListSort.js'
 import { createLocalList, MAL_STATUS } from './localList.js'
-import { askBeforeSignIn as ask } from './words.js'
+import { askBeforeSignIn as ask, NOT_SAVED_TITLE, NOT_SAVED_TEXT } from './words.js'
+import { toast } from 'svelte-sonner'
 
 const KEY = 'shiro.localList'
+let isToldNotSaved = false
 
+// One key, written whole or not at all, and by the app's one window only: an app that stops in the middle leaves the list from before.
 export const localList = createLocalList({
   load: () => JSON.parse(globalThis.localStorage?.getItem(KEY) || 'null'),
-  save: (state) => globalThis.localStorage?.setItem(KEY, JSON.stringify(state))
+  save: (state) => globalThis.localStorage?.setItem(KEY, JSON.stringify(state)),
+  onSaveFailed: () => {
+    if (isToldNotSaved) return
+    isToldNotSaved = true
+    toast.error(NOT_SAVED_TITLE, { description: NOT_SAVED_TEXT, duration: 60_000, always: true })
+  }
 })
 
 const mediaOf = (id) => mediaCache?.value?.[id] || null
@@ -86,29 +95,51 @@ export function buildFallbackMediaFromEntry (entry) {
 /**
  * The lists as MyAnimeList's client answers them (`{ data: { MediaList: [{ node }] } }`): signed out, the app reads lists the way it
  * does for a MyAnimeList account (`Helper.isAniAuth()` is false), and finds each show's AniList entry by its MyAnimeList id
- * (malAniListIds.js). A show whose MyAnimeList id the app does not know is left out.
+ * (malAniListIds.js). `anilist_id`: the show's own id, which the list kept here always has; one MyAnimeList does not have carries no
+ * `id` and is found by that (helper.js `getPaginatedMediaList`).
  */
-const answer = () => Promise.resolve({
+const malDate = (d) => [d.year, d.month, d.day].filter(Boolean).map((n) => String(n).padStart(2, '0')).join('-')
+/** @param {string} [sort] one of MyAnimeList's or the app's own orders (malListSort.js); last changed first without one */
+const answer = (sort) => Promise.resolve({
   data: {
-    MediaList: localList.entries()
+    MediaList: sortMalList(localList.entries()
       .map((e) => ({ e, media: mediaOf(e.mediaId) || buildFallbackMediaFromEntry(e) }))
-      .filter(({ media }) => Number(media?.idMal) > 0)
+      .filter(({ media }) => media)
       .sort((a, b) => b.e.updatedAt - a.e.updatedAt)
-      .map(({ e, media }) => ({
-        node: {
-          id: Number(media.idMal),
-          title: media.title?.userPreferred || media.title?.romaji || '',
-          num_episodes: media.episodes || 0,
-          my_list_status: {
-            status: MAL_STATUS[e.status] || 'watching',
-            is_rewatching: e.status === 'REPEATING',
-            num_episodes_watched: e.progress || 0,
-            score: e.score || 0,
-            ...(e.notes !== undefined ? { comments: e.notes } : {}),
-            updated_at: new Date(e.updatedAt * 1000).toISOString()
+      .map(({ e, media }) => {
+        const format = String(media.format || '').trim().toUpperCase()
+        const malMediaType = format === 'TV_SHORT' ? 'tv' : (format ? format.toLowerCase() : 'tv')
+        const durationSec = Number(media.duration) > 0
+          ? Number(media.duration) * 60
+          : (format === 'TV_SHORT' ? 600 : 1440)
+        const malStatus = media.status === 'RELEASING'
+          ? 'currently_airing'
+          : (media.status === 'NOT_YET_RELEASED' ? 'not_yet_aired' : (media.status === 'FINISHED' ? 'finished_airing' : ''))
+        return {
+          node: {
+            ...(Number(media.idMal) > 0 ? { id: Number(media.idMal) } : {}),
+            anilist_id: Number(e.mediaId),
+            title: media.title?.userPreferred || media.title?.romaji || '',
+            alternative_titles: { en: media.title?.english || '', ja: media.title?.native || '', romaji: media.title?.romaji || '' },
+            num_episodes: media.episodes || 0,
+            media_type: malMediaType,
+            average_episode_duration: durationSec,
+            ...(malStatus ? { status: malStatus } : {}),
+            ...(media.season && media.seasonYear ? { start_season: { season: String(media.season).toLowerCase(), year: Number(media.seasonYear) } } : {}),
+            my_list_status: {
+              status: MAL_STATUS[e.status] || 'watching',
+              is_rewatching: e.status === 'REPEATING',
+              num_episodes_watched: e.progress || 0,
+              num_times_rewatched: e.repeat || 0,
+              ...(e.startedAt?.year ? { start_date: malDate(e.startedAt) } : {}),
+              ...(e.completedAt?.year ? { finish_date: malDate(e.completedAt) } : {}),
+              score: e.score || 0,
+              ...(e.notes !== undefined ? { comments: e.notes } : {}),
+              updated_at: new Date(e.updatedAt * 1000).toISOString()
+            }
           }
         }
-      }))
+      }), sort)
   }
 })
 const anilistIdOf = (v) => {
@@ -140,9 +171,9 @@ export const localClient = {
       return () => { listSubscribers.delete(fn) }
     }
   },
-  /** The lists in MyAnimeList's shape (above); a sort asked for is left to the caller. */
-  getUserLists () {
-    return answer()
+  /** The lists in MyAnimeList's shape (above), in the order asked for. */
+  getUserLists ({ sort } = {}) {
+    return answer(sort)
   },
   /** @param {{ id: number, score?: number } & Record<string, any>} variables the app's, score on 10 */
   async entry (variables) {
@@ -152,14 +183,136 @@ export const localClient = {
       score: variables?.score != null ? Number(variables.score) * 10 : undefined,
       ...(meta ? { meta } : {})
     })
+    const saved = res?.data?.SaveMediaListEntry
+    if (saved && !isAuthorized() && variables?.id != null) {
+      const id = Number(variables.id)
+      mediaCache?.update?.((cur) => {
+        const existing = cur?.[id]
+        if (!existing) return cur
+        const prevEntry = existing.mediaListEntry
+        const nextEntry = saved.notes === undefined && prevEntry?.notes !== undefined
+          ? { ...saved, notes: prevEntry.notes }
+          : saved
+        return { ...cur, [id]: { ...existing, mediaListEntry: nextEntry } }
+      })
+    }
     return res
   },
   /** @param {{ id?: number, idAni?: number, idMal?: number }} variables */
   async delete (variables) {
-    const res = localList.delete({ idAni: anilistIdOf(variables) })
+    const idAni = anilistIdOf(variables)
+    const res = localList.delete({ idAni })
+    if (res?.data?.DeleteMediaListEntry?.deleted && !isAuthorized() && idAni != null) {
+      mediaCache?.update?.((cur) => {
+        const existing = cur?.[idAni]
+        if (!existing?.mediaListEntry) return cur
+        return { ...cur, [idAni]: { ...existing, mediaListEntry: undefined } }
+      })
+    }
     return res
   }
 }
+
+/**
+ * Keeps shows of a list file with one save, and marks the ones the app holds.
+ * @param {any[]} list each as `localList.entry` takes it @returns {boolean} false: none of them could be saved
+ */
+export function keepImported (list) {
+  const kept = localList.entryAll(list)
+  if (!kept) return false
+  if (!isAuthorized()) {
+    mediaCache?.update?.((cur) => {
+      const next = { ...cur }
+      for (const entry of kept) if (next[entry.mediaId]) next[entry.mediaId] = { ...next[entry.mediaId], mediaListEntry: { ...entry, customLists: entry.customLists.map((name) => ({ name, enabled: true })) } }
+      return next
+    })
+  }
+  return true
+}
+
+/**
+ * Build a `mediaListEntry`-shaped object for a show from `shiro.localList` when signed out.
+ * Used as a cold-`mediaCache` fallback so imported/synced local entries are never overwritten on playback or edit.
+ * @param {number | string} mediaId
+ */
+export function localMediaListEntry (mediaId) {
+  if (isAuthorized()) return null
+  const e = localList.get(mediaId)
+  if (!e) return null
+  const score = Number(e.score) || 0
+  return {
+    id: e.mediaId,
+    status: e.status,
+    progress: e.progress || 0,
+    score,
+    scoreRaw: score > 0 ? Math.round(score * 10) : 0,
+    repeat: e.repeat || 0,
+    ...(e.startedAt ? { startedAt: e.startedAt } : {}),
+    ...(e.completedAt ? { completedAt: e.completedAt } : {}),
+    ...(e.notes !== undefined ? { notes: e.notes } : {}),
+    customLists: (e.customLists || []).map((name) => ({ name, enabled: true }))
+  }
+}
+
+/**
+ * After the list was deleted (here or on another device) the shows it held are named nowhere: signed out, a show the app still marks
+ * but the list does not hold is one of them, also when something was added since.
+ * @param {Record<string, any>} medias @param {{ entries?: Record<string, any>, clearedAt?: number }} snap
+ */
+function withoutClearedEntries (medias, snap) {
+  if (!(snap?.clearedAt > 0)) return medias
+  let next = medias
+  for (const [idStr, existing] of Object.entries(medias)) {
+    if (!existing?.mediaListEntry || snap.entries?.[idStr]) continue
+    if (next === medias) next = { ...medias }
+    next[idStr] = { ...existing, mediaListEntry: undefined }
+  }
+  return next
+}
+
+/**
+ * At a start signed out: the list can have changed while an account was signed in (a list file, another device), and the shows then
+ * still carry the older copy. The newer of the two is shown; a show taken off the list since is marked no more.
+ */
+function hydrateMediaCacheFromLocalList () {
+  if (isAuthorized()) return
+  const snap = localList.snapshot?.()
+  const entriesById = snap?.entries || {}
+  const deletedById = snap?.deleted || {}
+  const changedAt = (media) => Number(media.mediaListEntry?.updatedAt) || 0
+  if (snap?.clearedAt > 0) mediaCache?.update?.((cur) => (cur && typeof cur === 'object' ? withoutClearedEntries(cur, snap) : cur))
+  if (!Object.keys(entriesById).length && !Object.keys(deletedById).length) return
+  mediaCache?.update?.((cur) => {
+    if (!cur || typeof cur !== 'object') return cur
+    let changed = false
+    let next = cur
+    for (const idStr of Object.keys(entriesById)) {
+      const existing = cur[idStr]
+      if (!existing || changedAt(existing) > (Number(entriesById[idStr].updatedAt) || 0)) continue
+      const formatted = localMediaListEntry(Number(idStr))
+      if (formatted) {
+        if (formatted.notes === undefined && existing.mediaListEntry?.notes !== undefined) formatted.notes = existing.mediaListEntry.notes
+        if (!changed) { next = { ...cur }; changed = true }
+        next[idStr] = { ...existing, mediaListEntry: formatted }
+      }
+    }
+    for (const [idStr, deletedAt] of Object.entries(deletedById)) {
+      const existing = cur[idStr]
+      if (entriesById[idStr] || !existing?.mediaListEntry || changedAt(existing) > deletedAt) continue
+      if (!changed) { next = { ...cur }; changed = true }
+      next[idStr] = { ...existing, mediaListEntry: undefined }
+    }
+    return changed ? next : cur
+  })
+}
+
+try {
+  // Register cold-cache hydration hook without creating a circular import from cache.js.
+  if (cache && typeof cache === 'object') {
+    cache._localEntryLookup = localMediaListEntry
+    Promise.resolve(cache.isReady).then(() => hydrateMediaCacheFromLocalList()).catch(() => {})
+  }
+} catch {}
 
 // When a peer on LAN or Remote Host merges localList updates while signed out, keep `mediaCache`
 // in sync so Home, Details, Schedule, and Notes badges reflect the latest progress/status/notes immediately.
@@ -189,15 +342,7 @@ localList.onChange?.(({ source }) => {
         next[idStr] = { ...existing, mediaListEntry: undefined }
       }
     }
-    if (snap?.clearedAt > 0 && Object.keys(entriesById).length === 0) {
-      for (const [idStr, existing] of Object.entries(next)) {
-        if (existing?.mediaListEntry) {
-          if (!changed) { next = { ...cur }; changed = true }
-          next[idStr] = { ...existing, mediaListEntry: undefined }
-        }
-      }
-    }
-    return next
+    return withoutClearedEntries(next, snap)
   })
 })
 

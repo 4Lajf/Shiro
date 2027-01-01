@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { RANK_OUTAGE_MESSAGES } from '../common/modules/seasonal/grab/rankedModal.js'
 import { formatDangerousFilesMessage, formatSkippedDangerousFilesMessage } from '../common/modules/torrentSafety.js'
-import { plainStatusLine, joinLines, plainTorrentNotice, plainUsenetError, plainSyncplayError, plainFileError, plainErrorDescription, plainErrorNote, plainShownError, plainMigrationStatus, ownLines, WORDS } from '../common/modules/plainWords.js'
+import { plainStatusLine, joinLines, plainTorrentNotice, plainTorboxError, plainUsenetError, plainSyncplayError, plainFileError, plainErrorDescription, plainErrorNote, plainShownError, plainMigrationStatus, ownLines, WORDS } from '../common/modules/plainWords.js'
 
 const TECHNICAL = /torrent|magnet|tracker|seeder|cache|reannounce|engine|webtorrent|\bport\b|\bhttp\b|\b\d{3}\b|too many requests|unavailable/i
 
@@ -78,12 +78,41 @@ assert.deepEqual(ownLines(null), [])
 assert.deepEqual(plainTorrentNotice('error', 'Error: ECONNRESET at TCP.onStreamRead'), { title: 'Downloads', description: 'A download ran into a problem. Open Downloads in the Library to see which one.' })
 assert.deepEqual(plainTorrentNotice('warn', 'something odd'), { title: 'Downloads', description: 'A download ran into a problem. Open Downloads in the Library to see which one.' })
 assert.equal(plainTorrentNotice('info', 'Rescan complete: 2 missing torrents found, 5 removed from cache.').description, 'Check done: 2 missing, 5 removed from the list.')
+// What the engine says of its own doing is not "a download ran into a problem": what it says is what to do.
+for (const text of ['This download has no video Shiro can play. Choose another one.',
+  'Show - 01 was stopped: a file of the same name is already there, and no folder of its own could be made for it.',
+  'Show - 01 was stopped: "Show - 01.mkv" would have been written over something that is not its own. Add it again to get its other files.',
+  'Show - 01 was stopped: "Show - 01.ass" is already there and is not part of it. Move that file or give it another name, then start the download again.']) {
+  assert.equal(plainTorrentNotice('error', text).description, text)
+}
+for (const text of ['Could not launch external player: spawn C:\\x\\mpv.exe ENOENT', 'Selected download folder is not authorized. Please re-pick it in Settings.', 'Refused download folder outside authorized library roots']) {
+  assert.match(plainTorrentNotice('warn', text).description, /^(?!.*(?:ENOENT|spawn|authorized)).*in Settings\.$/, text)
+}
+// Settings, "Test key": what TorBox or the connection said, in plain words.
+for (const [raw, shown] of [['HTTP 502', /not answering/], ['HTTP 403', /did not accept/], ['BAD_TOKEN', /did not accept/], ['Invalid API key', /did not accept/], ['HTTP 429', /busy/],
+  ['Request timed out after 12000ms', /too long/], ['Timed out waiting for TorBox', /too long/], ['Failed to fetch', /could not be reached/], ['fetch failed', /could not be reached/], ['', /could not be reached/], [undefined, /could not be reached/]]) {
+  const line = plainTorboxError(raw)
+  assert.match(line, shown, String(raw))
+  assert.ok(!TECHNICAL.test(line) && !/fetch|ms\b/i.test(line), line)
+}
 // The Usenet hand-off's and Syncplay's own failure texts (electron/src/main/seasonal/sabnzbd.js, ipc.js; syncplay/client.js) in plain words.
 for (const raw of ['SABnzbd HTTP 401', 'SABnzbd HTTP 503', 'NZBGet HTTP 500', 'SABnzbd rejected NZB', 'Download client URL not configured',
   'NZBGet handoff requires NZB content (fetch nzb first)', 'No NZB content', 'The NZB could not be fetched to select its files.',
   'The NZB no longer holds the files proven for this episode.', 'connect ECONNREFUSED 127.0.0.1:8080', '', undefined]) {
   const line = plainUsenetError(raw)
   assert.ok(line && !TECHNICAL.test(line) && !/nzb|sabnzbd|nzbget|url/i.test(line), `usenet "${raw}" -> "${line}"`)
+}
+// What keeps the Usenet app from taking it, in the texts Electron and the app give: not running is not a wrong address, and neither is a refusal.
+for (const [texts, shown] of [
+  [['net::ERR_CONNECTION_REFUSED', 'net::ERR_ADDRESS_UNREACHABLE', 'net::ERR_CONNECTION_TIMED_OUT', 'timeout 15000ms', 'HTTP 503'], /not answering/],
+  [['net::ERR_NAME_NOT_RESOLVED', 'net::ERR_SSL_PROTOCOL_ERROR', 'Invalid download client URL', 'SABnzbd HTTP 404', "Unexpected token '<', \"<html>\" is not valid JSON"], /not found at its address/],
+  [['SABnzbd HTTP 403', 'API Key Incorrect'], /address and key/],
+  [['Download client URL not configured'], /address is not set/],
+  [['SABnzbd rejected NZB'], /did not accept/]
+]) for (const raw of texts) {
+  const line = plainUsenetError(raw)
+  assert.match(line, shown, raw)
+  assert.ok(!TECHNICAL.test(line), line)
 }
 // The app's own stop at a Usenet site's daily allowance is not the viewer's Usenet app refusing (half-built audit HB10).
 for (const raw of ['amenzb daily NZB download limit reached; Shiro waits for 00:00 UTC', 'amenzb daily API request limit reached; Shiro waits for 00:00 UTC']) {

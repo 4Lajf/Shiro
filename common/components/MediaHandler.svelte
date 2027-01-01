@@ -2,7 +2,7 @@
   import { writable } from 'simple-store-svelte'
   import { agedAnswers } from '@/modules/notFinal.js'
   import AnimeResolver from '@/modules/anime/animeresolver.js'
-  import { setHash, getHash, getLastBatchHash, getId, dropRefutedPlayGuess } from '@/modules/anime/animehash.js'
+  import { setHash, getHash, getLastBatchHash, getId, dropRefutedPlayGuess, provenFileAtPath, forgetFile } from '@/modules/anime/animehash.js'
   import { videoRx, matchPhrase, isValidNumber } from '@/modules/util.js'
   import { tick } from 'svelte'
   import { toast } from 'svelte-sonner'
@@ -17,10 +17,16 @@
   import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
   import { malEpisode } from '@/modules/episodes.js'
   import { servedPlaybackFile, applyServedPlaybackProof } from '@/modules/torrentDelivery.js'
-  import { pickPlaybackFile, missingEpisodeNotice } from '@/modules/playbackPick.js'
-  import { provenFileOf, recordSpan } from '@/modules/anime/joinedFile.js'
+  import { filmFiles, filmTitles, isFilm } from '@/modules/anime/filmFile.js'
+  import { wantedEpisodeFileIndexes } from '@/modules/anime/episodeFromName.js'
+  import { pickPlaybackFile, openFileOf, missingEpisodeNotice } from '@/modules/playbackPick.js'
   import { rangeWithinShow } from '@/modules/anime/guessedRange.js'
   import { applyAskedMediaFallback } from '@/modules/anime/askedMediaFallback.js'
+  import { libraryMatch, playerMedia } from '@/modules/library/playerMatch.js'
+  import { withFolderSeason, seasonFolderNumbers } from '@/modules/library/folderSeason.js'
+  import { libraryDiskMap, givenBackAt } from '@/modules/library/diskMap.js'
+  import { lobbyFileOf } from '@/modules/w2g/ephemeralDownloads.js'
+  import { heldSpan, isUnplacedSpecial, ownEpisode, playedEpisode } from '@/modules/player/playedFile.js'
   import { TORRENT } from '@/modules/bridge.js'
   import Debug from 'debug'
   const debug = Debug('ui:mediahandler')
@@ -51,6 +57,7 @@
 
   function handleCurrent ({ detail }) {
     const nextMedia = detail?.media
+    if (detail && detail.fileHash !== filmOpen) filmOpen = ''
     debug('Handling current media:', JSON.stringify(nextMedia?.parseObject))
     // A file the server proved has no parse of its name, and is what it was proved to be.
     if (nextMedia?.parseObject || nextMedia?.seasonalRuntimeVerified) handleMedia(nextMedia)
@@ -61,11 +68,7 @@
     const oldNowPlaying = nowPlaying.value
     if ((oldNowPlaying.media?.id === obj.media?.id && oldNowPlaying.episode === obj.episode)) return false
     const fileList = sortFiles(processedFiles?.value?.length >= 1 ? processedFiles.value : files.value, oldNowPlaying)
-    // A file known to be this episode (the server's proof, or the viewer's own choice for it) before any name is read: episode 7
-    // of a show released five to a file is in the file named 02 (joinedFile.js).
-    const proven = provenFileOf(fileList.map(file => file.media), obj.media?.id, obj.episode)
-    let targetFile = (proven && fileList.find(file => file.media === proven)) || fileList.find(file => file.media?.media?.id === obj.media?.id && (Number(file.media?.parseObject?.episode_number || 0) === obj.episode || obj.media?.episodes === 1 || (!obj.media?.episodes && (obj.episode === 1 || !obj.episode) && (oldNowPlaying.episode === 1 || !oldNowPlaying.episode)))) // movie check
-    if (!targetFile) targetFile = fileList.find(file => file.media?.media?.id === obj.media.id && (file.media?.episode === obj.episode || obj.media?.episodes === 1 || (!obj.media?.episodes && (obj.episode === 1 || !obj.episode) && (oldNowPlaying.episode === 1 || !oldNowPlaying.episode)))) // movie check
+    const targetFile = openFileOf(fileList, obj.media, obj.episode, oldNowPlaying.episode)
     if (!targetFile) {
       const resolvedHash = getHash(obj.media?.id, { episode: obj.episode, client: true, batchGuess: true }, false, true) || getLastBatchHash(obj.media?.id, obj.episode)
       if (resolvedHash) { // We have a cached and active hash with the requested media and episode, its predicted we should use this.
@@ -111,6 +114,9 @@
       // Not for a file the server proved: what it holds is known (a joined file states its span, joinedFile.js). Guessed from its
       // length, episode 7 in a file five episodes long came out as "Episode 31 ~ 35".
       const startNowPlaying = nowPlaying.value
+      // What is shown can still be the file before this one, while this one's title is looked up.
+      const own = current?.media
+      if ((own?.media?.id && own.media.id !== startNowPlaying?.media?.id) || (Number.isFinite(own?.episode) && own.episode !== startNowPlaying?.episode)) return
       if (duration && (duration > 120) && startNowPlaying?.episode && startNowPlaying?.media?.duration && !startNowPlaying?.episodeRange && !current?.media?.seasonalRuntimeVerified) {
           // We need check the mappings to verify that the episode isn't actually an ultra-long premiere episode like "Oshi No Ko", Anilist doesn't differentiate these so we need to manually check.
           const mappings = (!startNowPlaying.media.episodes || startNowPlaying.media.episodes <= 100) && (await getAniMappings(startNowPlaying.media.id) || {})?.episodes
@@ -137,7 +143,7 @@
                       episode: nowPlaying.value.episode,
                       episodeRange: current.media.episodeRange,
                       parseObject: nowPlaying.value.parseObject,
-                      failed: nowPlaying.failed,
+                      failed: nowPlaying.value.failed,
                   })
                   setTimeout(() =>{
                       setHash(current.infoHash, {
@@ -155,14 +161,17 @@
       }
   }
 
+  /** What `handleMedia` last set as playing: any other value was set by a play on its way to the player. */
+  let shownPlaying = null
   let handleMediaSeq = 0
-  async function handleMedia (opts, newPlaying) {
-    const seq = ++handleMediaSeq
+  async function handleMedia (opts, newPlaying, seq = ++handleMediaSeq) {
     if (opts?.media || opts?.episode || opts?.parseObject) {
-      const { media, episode, episodeRange, parseObject } = opts
+      const { media, episode, parseObject } = opts
+      const span = heldSpan(opts)
+      const episodeRange = opts.episodeRange ?? span ?? undefined
       const zeroEpisode = media && await checkForZero(media)
       if (seq !== handleMediaSeq) return
-      const ep = (Number(episode || parseObject?.episode_number) === 0) || (zeroEpisode && !episode) ? 0 : (Number(episode || parseObject?.episode_number) || null)
+      const ep = playedEpisode({ episode, parseObject }, zeroEpisode)
       // The episode's title (`episodeTitle`, the one every surface shows): ani.zip's row, TVmaze's, AniList's
       // streaming episodes, then MyAnimeList's row (asked only when none has an English title; at most 3 s).
       let rows = null
@@ -201,12 +210,30 @@
           parseObject,
           failed: opts.failed || parseObject?.failed,
           ...details,
-          // A file proved to hold several catalogue episodes: "next" goes past all of them (joinedFile.js `lastEpisodePlaying`).
-          ...(recordSpan(opts) ? { joinedFile: true } : {})
+          // A file known to hold several catalogue episodes: "next" goes past all of them (joinedFile.js `lastEpisodePlaying`).
+          ...(span ? { joinedFile: true } : {})
       })
+      shownPlaying = nowPlaying.value
       if (!newPlaying) setMediaSession(nowPlaying.value)
       debug(`Now playing as been set to: ${JSON.stringify(details)}`)
-    } else nowPlaying.set({ failed: true }) // If the file exists, we should always play it.
+    } else {
+      nowPlaying.set({ failed: true }) // If the file exists, we should always play it.
+      shownPlaying = nowPlaying.value
+    }
+  }
+
+  /**
+   * The answer that was given for this name. `file_name` can be shorter than the name (its ending is gone), so a name that only holds it
+   * counts too, the longest first: "Show - 10" also holds "Show - 1".
+   * @template T @param {T[]} answers @param {string} name @param {(answer: T) => string | undefined} nameOf @returns {T | undefined}
+   */
+  function answerForName (answers, name, nameOf) {
+    let best
+    for (const answer of answers || []) {
+      const own = nameOf(answer)
+      if (own && name.includes(own) && !(own.length <= (nameOf(best)?.length || 0))) best = answer
+    }
+    return best
   }
 
   // find the best media in batch to play
@@ -254,7 +281,7 @@
     let lowestPlanning
     for (const { media } of videoFiles) {
       const cachedMedia = mediaCache.value[media?.media?.id] || media?.media
-      if (cachedMedia?.mediaListEntry?.status === 'PLANNING' && (!lowestPlanning || (((Number(lowestPlanning.episode) >= Number(media?.episode)) || (media?.episode && !lowestPlanning.episode)) && Number(lowestPlanning.season) >= Number(media?.season)))) lowestPlanning = { media: cachedMedia, episode: media?.episode, season: media?.season }
+      if (cachedMedia?.mediaListEntry?.status === 'PLANNING' && (!lowestPlanning || (((Number(ownEpisode(lowestPlanning)) >= Number(ownEpisode(media))) || (media?.episode && !lowestPlanning.episode)) && Number(lowestPlanning.season) >= Number(media?.season)))) lowestPlanning = { media: cachedMedia, episode: media?.episode, season: media?.season }
     }
     if (lowestPlanning) return lowestPlanning
 
@@ -263,7 +290,7 @@
     for (const { media } of videoFiles) {
       const cachedMedia = mediaCache.value[media?.media?.id] || media?.media
       if (!cachedMedia || cachedMedia.mediaListEntry) continue
-      const ep = media?.episode != null ? Number(media.episode) : Infinity
+      const ep = media?.episode != null ? Number(ownEpisode(media)) : Infinity
       const season = media?.season != null ? Number(media.season) : Infinity
       if (!lowestUnwatched) lowestUnwatched = { media: cachedMedia, episode: ep, season }
       else if (cachedMedia.id < lowestUnwatched.media?.id || (cachedMedia.id === lowestUnwatched.media?.id && (season < (lowestUnwatched.season != null ? Number(lowestUnwatched.season) : Infinity) || (season === (lowestUnwatched.season != null ? Number(lowestUnwatched.season) : Infinity) && ep < (lowestUnwatched.episode != null ? Number(lowestUnwatched.episode) : Infinity))))) lowestUnwatched = { media: cachedMedia, episode: ep, season }
@@ -305,6 +332,56 @@
     return videoFiles
   }
 
+  /**
+   * What the Library knows of these very files goes before their names: the viewer's own correction, then what a file was proved to
+   * hold, then what it is listed as. Of a download's file only the viewer's word: the rest its own record knows. Where that record holds the
+   * viewer's word too (the File Manager), the newer one stands, and "Match automatically again" takes an older one back. The Library's word is
+   * kept in that record as well: the Downloads list and Home read it there.
+   * @param {any[]} files @param {any} asked the show asked for @param {string} libraryPath the one file's path as the Library has it
+   */
+  async function useLibraryMatches (files, asked, libraryPath) {
+    for (const file of files) {
+      const isOnDisk = file.localFile && !file.remoteFile && !file.offlineCached
+      if (isOnDisk ? file.media : !file.localPath) continue
+      const setAt = file.media?.locked ? Number(file.media.updatedAt) || 0 : null
+      if (setAt != null && givenBackAt(file.localPath) > setAt) {
+        forgetFile(file.infoHash, file.fileHash)
+        file.media = null
+      }
+      const match = libraryMatch(libraryDiskMap.value, {
+        paths: isOnDisk ? [file.path, files.length === 1 && libraryPath] : [file.localPath],
+        size: Number(file.size) || 0,
+        provenAt: isOnDisk ? provenFileAtPath : null
+      })
+      if (!match || (!isOnDisk && !match.byViewer) || (file.media?.locked && !(match.at > setAt))) continue
+      const show = mediaCache.value[match.mediaId] || (asked?.id === match.mediaId ? asked : await AnimeResolver.getAnimeById(match.mediaId).catch(() => null))
+      if (!show?.id) continue
+      const parsed = (await AnimeResolver.findAndCacheTitle(AnimeResolver.cleanFileName(file.name), false).catch(() => null))?.[0]
+      file.media = { ...playerMedia(match, show, file.name, parsed), ...(file.fileHash ? { fileHash: file.fileHash } : {}) }
+      if (isOnDisk) file.libraryPath = match.path
+      if (!isOnDisk) setHash(file.infoHash, { ...file.media, fileHash: file.fileHash, at: match.at, torrentFileCount: files.filter(({ infoHash }) => infoHash === file.infoHash).length })
+    }
+  }
+
+  /** The show the open release was played for, or null when none was asked for (a pasted link, a local file). */
+  let askedShow = null
+  /** The film's own file in the open release, chosen over an extra with a number in its name; '' once another file plays. */
+  let filmOpen = ''
+
+  /**
+   * The file of the release that is the film asked for (anime/filmFile.js): the same one the engine downloads, whatever show its name was
+   * taken for. Where that tells none, the one file whose name is this film's. Nothing where the viewer set a file to be this film.
+   * @param {any[]} videoFiles named already @param {any} film @returns {any}
+   */
+  function filmAmong (videoFiles, film) {
+    if (videoFiles.some(file => file.media?.locked && file.media.media?.id === film.id)) return null
+    const named = videoFiles.map(file => ({ path: file.path || file.name, length: Number(file.size) || 0 }))
+    const found = filmFiles(named, wantedEpisodeFileIndexes(named.map(({ path }) => path), [1]), filmTitles(film))
+    if (found.length === 1) return videoFiles[found[0]]
+    const own = videoFiles.filter(({ media }) => media?.media?.id === film.id && !media.failed)
+    return own.length === 1 ? own[0] : null
+  }
+
   let handleFilesSeq = 0
   async function handleFiles (files, targetFile) {
     const seq = ++handleFilesSeq
@@ -331,6 +408,10 @@
     // The episode this play is for: the release list, a feed or AutoGrab set it (torrent.js `add`); after a file plays it is
     // that file's episode, so a later files update keeps the same file.
     const askedMedia = nowPlaying.value?.media?.id ? nowPlaying.value.media : null
+    // What plays by its name is not what was asked for: the other shows of a pasted pack would all become the one that plays.
+    const isNewPlay = nowPlaying.value !== shownPlaying && !nowPlaying.value?.display
+    if (isNewPlay) askedShow = askedMedia
+    const ownAskedShow = askedShow // another show can be started while these files are being named
     const askedEpisode = askedMedia && Number.isFinite(nowPlaying.value?.episode)
       ? { mediaId: askedMedia.id, episode: Number(nowPlaying.value.episode) }
       : null
@@ -338,6 +419,7 @@
     // (metadata refresh, peer churn) does not keep forcing the same child forever.
     const servedPin = Array.isArray(nowPlaying.value?.servedFiles) ? nowPlaying.value.servedFiles : null
     const servedSpan = nowPlaying.value?.servedSpan || null
+    const libraryPath = nowPlaying.value?.libraryPath || ''
     if ((wantHash && nowPlaying.value?.fileHash === wantHash) || servedPin) {
       const { fileHash: _pin, servedFiles: _served, servedSpan: _span, ...rest } = nowPlaying.value
       nowPlaying.set(rest)
@@ -347,35 +429,52 @@
     let resolved = []
     for (const file of videoFiles) {
         const cached = getId(file.infoHash, { fileHash: file.fileHash })
-        if (cached && cached.mediaId && mediaCache.value[cached.mediaId]) file.media = { ...cached, failed: cached.failed || cached.parseObject?.failed, media: mediaCache.value[cached.mediaId] }
+        // The viewer's own choice stands also while the app holds no record of that show: it is asked for.
+        const show = cached?.mediaId && (mediaCache.value[cached.mediaId] || (cached.locked && await AnimeResolver.getAnimeById(cached.mediaId).catch(() => null)))
+        if (show?.id) file.media = { ...cached, failed: cached.failed || cached.parseObject?.failed, media: show }
     }
+
+    await useLibraryMatches(videoFiles, askedMedia, libraryPath)
 
     // A file the server already proved for this show & episode (11.42): apply its identity before AnimeResolver so
     // it skips filename lookup and never triggers PlayerPage's resolvePrompt.
     const servedPinned = !wantHash ? servedPlaybackFile(videoFiles, servedPin) : null
-    if (servedPinned && askedMedia?.id) {
+    if (servedPinned && askedMedia?.id && !servedPinned.media?.locked) {
       applyServedPlaybackProof(servedPinned, { media: askedMedia, episode: askedEpisode?.episode ?? null, span: servedSpan })
     }
 
     let uncachedMedia = videoFiles.filter(file => !file.media && !file.directShare)
+    // A file of no known show starts soon, whatever the look-up does.
+    const isAdhocLocal = uncachedMedia.every(file => file.localFile) && !askedMedia
+    const inTime = (lookup, otherwise) => isAdhocLocal ? Promise.race([lookup, new Promise((resolve) => setTimeout(() => resolve(otherwise), 1200))]) : lookup
     if (uncachedMedia?.length) {
         try {
-            const isAdhocLocal = uncachedMedia.every(file => file.localFile) && !askedMedia
-            const lookup = AnimeResolver.resolveFileAnime(uncachedMedia.map(file => file.name))
-            resolved = isAdhocLocal
-              ? await Promise.race([lookup, new Promise((resolve) => setTimeout(() => resolve([]), 1200))])
-              : await lookup
+            resolved = await inTime(AnimeResolver.resolveFileAnime(uncachedMedia.map(file => file.name)), [])
         } catch (e) {
             debug(e)
         }
     }
 
     if (resolved?.length) {
-        videoFiles.forEach((file) => {
+        const folderNumbers = seasonFolderNumbers(videoFiles.map(file => file.path))
+        const resolveName = async (name) => (await AnimeResolver.resolveFileAnime(name))?.[0]
+        for (const file of uncachedMedia) {
             const cleanedName = AnimeResolver.cleanFileName(file.name)
-            const parseObject = resolved.find(({parseObject}) => cleanedName.includes(parseObject.file_name))
+            let parseObject = answerForName(resolved, cleanedName, (answer) => answer?.parseObject?.file_name)
+            // The folder it lies in says its season where its name does not (library/folderSeason.js). No answer: as the name reads.
+            if (parseObject && file.path) {
+              try {
+                const judged = await inTime(withFolderSeason({ path: file.path, resolved: parseObject, resolve: resolveName, numbers: folderNumbers }), { resolved: parseObject })
+                parseObject = judged.resolved
+                // A special is none of the show's episodes: left for the viewer to place, unless it is the one file they picked for it.
+                if (judged.isSpecial && !(askedMedia && videoFiles.length === 1)) {
+                  file.media = { parseObject: { ...parseObject.parseObject, anime_type: parseObject.parseObject?.anime_type || 'SPECIAL' }, isSpecial: true, failed: true }
+                  continue
+                }
+              } catch (e) { debug(e) }
+            }
             if (parseObject && !parseObject.failed) {
-                file.media = parseObject
+                file.media = { ...parseObject } // two files of one name in two folders each have their own
                 if (file.infoHash) {
                   setHash(file.infoHash, {
                       fileHash: file.fileHash,
@@ -387,7 +486,7 @@
                   })
                 }
             }
-        })
+        }
     }
 
     // Identify files that still need to be resolved, attempting again using the torrent name instead.
@@ -406,7 +505,7 @@
       }
       failedToResolve.forEach((file) => {
         const cleanedCombined = AnimeResolver.cleanFileName(`${torrentName} ${file.name}`)
-        const parseObject = resolvedByName.find(({ parseObject }) => cleanedCombined.includes(parseObject.file_name))
+        const parseObject = answerForName(resolvedByName, cleanedCombined, (answer) => answer?.parseObject?.file_name)
         if (Object.keys(parseObject ?? {}).length) {
           const failedEntry = resolvedByCleanedFile.get(AnimeResolver.cleanFileName(file.name))
           const animeType = failedEntry?.parseObject?.anime_type
@@ -444,23 +543,25 @@
     if (failedToResolve.length) {
         resolved = await AnimeResolver.findAndCacheTitle(AnimeResolver.cleanFileName(videoFiles.map(file => file.name)), false)
         failedToResolve.forEach((file) => {
-            const parseObject = resolved.find((parseObject) => AnimeResolver.cleanFileName(file.name).includes(parseObject?.file_name))
+            const parseObject = answerForName(resolved, AnimeResolver.cleanFileName(file.name), (answer) => answer?.file_name)
             if (parseObject) file.media = { parseObject: { ...parseObject }, ...(parseObject?.episode_number ? { episode: parseObject?.episode_number ? Number(parseObject.episode_number) : 1 } : {}), ...(parseObject?.anime_season ? { season: parseObject?.anime_season ? Number(parseObject.anime_season) : 1 } : {}), failed: true }
         })
     }
-    if (askedMedia?.id) {
-      // User explicitly opened playback for `askedMedia` (Release Chooser, Play button, Library, or Remote):
+    if (isNewPlay) filmOpen = (!wantHash && !servedPinned && !targetFile && videoFiles.length > 1 && isFilm(askedMedia) && filmAmong(videoFiles, askedMedia)?.fileHash) || ''
+    const film = (!wantHash && !targetFile && filmOpen && videoFiles.find(file => file.fileHash === filmOpen)) || null
+    if (ownAskedShow?.id) {
+      // User explicitly opened playback for `ownAskedShow` (Release Chooser, Play button, Library, or Remote):
       // the picked media decides the watched show rather than the filename (respecting manual File Editor locks
-      // and related-season pack matches), while ad-hoc local files / pasted magnets (`askedMedia == null`)
+      // and related-season pack matches), while ad-hoc local files / pasted magnets (`ownAskedShow == null`)
       // continue using filename-based AnimeResolver matching.
-      applyAskedMediaFallback(videoFiles, askedMedia, askedEpisode, {
+      applyAskedMediaFallback(videoFiles, ownAskedShow, askedEpisode?.mediaId === ownAskedShow.id ? askedEpisode : null, {
         getTitle: (m) => anilistClient.title(m),
         isLocked: (file) => Boolean(file?.infoHash && getId(file.infoHash, { fileHash: file.fileHash })?.locked),
         onPersist: (file) => {
           if (!file.infoHash) return
           setHash(file.infoHash, {
             fileHash: file.fileHash,
-            mediaId: askedMedia.id,
+            mediaId: ownAskedShow.id,
             episode: file.media?.episode,
             season: file.media?.season,
             parseObject: file.media?.parseObject,
@@ -479,6 +580,7 @@
     if (resolvedFiles > 1) { // Only filter if we are resolving a batch.
       videoFiles = videoFiles.filter(file => {
           if (file === servedPinned) return true
+          if (file === film) return true
           if (typeof file.media?.parseObject?.anime_type === 'string') return !TYPE_EXCLUSIONS.includes(file.media?.parseObject?.anime_type.toUpperCase())
           else if (Array.isArray(file.media?.parseObject?.anime_type)) { // rare edge cases where the type is an array, only batches like a full season + movie + special.
               for (let animeType of file.media?.parseObject?.anime_type) {
@@ -494,7 +596,8 @@
       debug(`Removed matching type exclusions for ${resolvedFiles - videoFiles?.length} video files`, fileListToDebug(videoFiles))
     }
 
-    const pinned = wantHash ? videoFiles.find((file) => file.fileHash === wantHash) : servedPinned
+    // A release the lobby's host picked comes with no show and no episode: the file the host watches is the one.
+    const pinned = wantHash ? videoFiles.find((file) => file.fileHash === wantHash) : (servedPinned || film || (!askedMedia && !targetFile && lobbyFileOf(videoFiles)) || null)
     const newPlaying = await findPreferredPlaybackMedia(videoFiles, pinned || targetFile)
     if (seq !== handleFilesSeq) return
     debug(`Found preferred playback media: ${newPlaying?.media?.id}:${newPlaying?.media?.title?.userPreferred} ${newPlaying?.episode}`)
@@ -531,7 +634,7 @@
       pinned,
       wantHash,
       asked: targetFile ? null : askedEpisode,
-      guessEpisode: newPlaying?.episode || null
+      guessEpisode: ownEpisode(newPlaying) || null
     })
     if (missing != null) {
       // Nothing plays, so nothing should download either: the client would otherwise fill the pack's first file (One Piece
@@ -544,12 +647,16 @@
       return
     }
     if (!file) throw new Error('No playable files were detected in this torrent. Choose another release.')
+    const seqBefore = handleMediaSeq
     playFile(file || 0)
-    await handleMedia(file?.media, newPlaying)
+    // An external player is told of the file at once: its episode's title is being looked up by now, and this does not cut that off.
+    await handleMedia(file?.media, newPlaying, handleMediaSeq === seqBefore ? undefined : handleMediaSeq)
   }
 
   function sortFiles (result, newPlaying) {
-      result = remapByTitle(result)
+      // A special nobody placed comes after the episodes: it has no number to sort by.
+      const specials = result.filter(isUnplacedSpecial)
+      result = remapByTitle(result).filter(file => !isUnplacedSpecial(file))
       if (newPlaying?.media?.id) {
           result.sort((a, b) => {
               const seasonA = a.media?.parseObject?.anime_season
@@ -560,9 +667,9 @@
               return seasonA - seasonB
           })
       } else result.sort((a, b) => Number(a.media?.parseObject?.episode_number ?? 1) - Number(b.media?.parseObject?.episode_number ?? 1)).sort((a, b) => Number(b.media?.parseObject?.anime_season ?? 1) - Number(a.media?.parseObject?.anime_season ?? 1))
-      result.sort((a, b) => a.media?.episode - b.media?.episode)
+      result.sort((a, b) => ownEpisode(a.media) - ownEpisode(b.media))
       result.sort((a, b) => a.media?.media?.id - b.media?.media?.id)
-      return result
+      return [...result, ...specials]
   }
 
   // find element with most occurrences in array according to map function, if occurrences are identical return null.
@@ -580,7 +687,7 @@
   // map the episode and season by attempting to fetch them from the title, should only occur in when there is a severe error in media resolving.
   const remapByTitle = (arr = []) => {
       return arr.map((el) => {
-          if (!el.media?.episode) {
+          if (!el.media?.episode && !isUnplacedSpecial(el)) {
               const matches = el.media?.parseObject?.anime_title?.match(/(\d{2})/g)
               if (matches && matches.length > 0) {
                   const seasonNumber = matches[0]

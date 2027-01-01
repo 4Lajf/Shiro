@@ -3,7 +3,6 @@ import { SUPPORTS } from '@/modules/support.js'
 import { rememberContentFocus, focusPageEntry } from '@/modules/lib/dpadNavigate.js'
 import { settings } from '@/modules/settings.js'
 import { writable } from 'simple-store-svelte'
-import { cache } from '@/modules/cache.js'
 import Debug from 'debug'
 const debug = Debug('ui:history')
 
@@ -131,6 +130,12 @@ export const page = (() => {
       if (historyManager.initialized) historyManager.navigatePage(pageValue)
       else set(pageValue)
     },
+    /**
+     * Whether an open video has a place on the screen: its page, or the small player beside another page.
+     * @param {string | null} at the page @param {boolean} isMiniOff `playPage` @param {Record<string, any>} modals the open ones
+     */
+    showsPlayer: (at, isMiniOff, modals) => !(isMiniOff && modals[modal.ANIME_DETAILS]) && (at === PAGES.PLAYER || (!SUPPORTS.isTV && !isMiniOff &&
+      ![modal.TORRENT_MENU, modal.NOTIFICATIONS, modal.PROFILE, modal.MINIMIZE_PROMPT, modal.TRAILER].some((one) => modals[one]))),
     /**
      * Get the current page value
      * @returns {string} Current page value
@@ -330,11 +335,10 @@ const validModals = Object.values(modal).filter(value => typeof value === 'strin
 COMMON.onRequestModal(async (modalName, opts) => {
   if (validModals.includes(modalName)) {
     if (modalName === modal.ANIME_DETAILS && Object.keys(opts)?.length) {
-      const foundMedia = await cache.requestMedia(opts.id, opts.isMal)
-      if (foundMedia) {
-        ELECTRON.showAndFocus()
-        modal.open(modal.ANIME_DETAILS, foundMedia)
-      }
+      ELECTRON.showAndFocus()
+      const { showToOpen } = await import('@/modules/anime/openShow.js')
+      const foundMedia = await showToOpen(opts.id, opts.isMal)
+      if (foundMedia) modal.open(modal.ANIME_DETAILS, foundMedia)
     } else {
       ELECTRON.showAndFocus()
       modal.open(modalName)
@@ -413,32 +417,32 @@ class HistoryManager {
     debug('Android back button pressed', JSON.stringify({ canGoBack: canGoBack.value, minimizeApp: !!this.minimizeAppTimer, currentIndex: this.currentIndex, historyLength: this.history.length }))
     if (modal.exists(modal.UPDATE_PROMPT) || modal.exists(modal.MINIMIZE_PROMPT)) {
       debug('Android back ignored, fixed modal prompts are open')
-      return
+      return true
     }
-    if (runBackOverlayHandlers()) return
+    if (runBackOverlayHandlers()) return true
     if (quickSettingsOpen.value) {
       quickSettingsOpen.set(false)
-      return
+      return true
     }
     if (drawerOpen.value) {
       drawerOpen.set(false)
-      return
+      return true
     } else if (sidePanelClose.value && !modal.length) {
       // Back closes Library's side panel before leaving the page; a window open over it (Delete files?) is closed first, by goBack.
       sidePanelClose.value()
-      return
+      return true
     }
     if (document.fullscreenElement && !modal.length) {
       debug('Back was pressed while in fullscreen, skipping navigation and exiting fullscreen...')
       document.exitFullscreen?.()?.catch?.(() => {})
-      return
+      return true
     }
     const openModals = this.filteredModals(modal.value)
     const hasOpenModal = Object.keys(openModals).length > 0
     if (hasOpenModal && !canGoBack.value) {
       if (modal.focused) modal.close(modal.focused)
       else modal.clear()
-      return
+      return true
     }
     // Native Android TV Back ergonomics: when deep inside non-player page content (no modal, no history to pop),
     // pressing Back remembers focus and returns cleanly to the left navigation rail instead of immediately threatening to exit.
@@ -453,7 +457,7 @@ class HistoryManager {
         )
         if (activeNav) {
           activeNav.focus({ preventScroll: true })
-          return
+          return true
         }
       }
     }
@@ -462,16 +466,23 @@ class HistoryManager {
     // pressing Back returns cleanly to Home instead of replaying every historical tab hop.
     if (SUPPORTS.isPhone && !hasOpenModal && page.value !== page.HOME && page.value !== page.PLAYER) {
       page.navigateTo(page.HOME)
-      return
+      return true
     }
 
-    if (canGoBack.value) this.goBack()
-    else if (!allowMinimize) return
+    // On a phone Home is the last page: Back there leaves the app. The pages visited before it stay in the history, and going
+    // through them again led from Home to the last one and back, without end.
+    const atPhoneHome = SUPPORTS.isPhone && !hasOpenModal && page.value === page.HOME
+    if (canGoBack.value && !atPhoneHome) {
+      this.goBack()
+      return true
+    }
+    else if (!allowMinimize) return false
     else if (this.minimizeAppTimer) {
       debug('Second back press detected, minimizing app')
       clearTimeout(this.minimizeAppTimer)
       this.minimizeAppTimer = null
       ANDROID.minimize()
+      return true
     } else {
       debug('First back press, setting minimize timeout')
       ANDROID.toast('Press back again to exit')
@@ -480,6 +491,7 @@ class HistoryManager {
         this.minimizeAppTimer = null
       }, 2_000)
       this.minimizeAppTimer?.unref?.()
+      return true
     }
   }
 
@@ -534,33 +546,33 @@ class HistoryManager {
     debug('goBack called', JSON.stringify({ currentIndex: this.currentIndex }))
     if (modal.exists(modal.UPDATE_PROMPT) || modal.exists(modal.MINIMIZE_PROMPT)) {
       debug('goBack ignored, fixed modal prompts are open')
-      return
+      return true
     }
     if (!skipLock) {
-      if (runBackOverlayHandlers()) return
+      if (runBackOverlayHandlers()) return true
       if (quickSettingsOpen.value) {
         quickSettingsOpen.set(false)
         debug('Called goBack but quick settings is open, closing...')
-        return
+        return true
       }
       if (drawerOpen.value) {
         drawerOpen.set(false)
         debug('Called goBack but navigation drawer is open, closing...')
-        return
+        return true
       }
       if (sidePanelClose.value && !modal.length) {
         sidePanelClose.value()
         debug('Called goBack but side panel is open, closing...')
-        return
+        return true
       }
-      if (document.fullscreenElement) {
+      if (document.fullscreenElement && !modal.length) {
         document.exitFullscreen?.()?.catch?.(() => {})
         debug('Called goBack while fullscreen, exiting fullscreen')
-        return
+        return true
       }
       if (this.navigationLocked) {
         debug('goBack ignored, navigation cooldown active')
-        return
+        return true
       }
       this.lockNavigation()
     }
@@ -579,6 +591,7 @@ class HistoryManager {
         skipNavigation = true
         debug('Modal restored without moving history', current.value)
         this.syncState()
+        return true
       }
     }
     if (this.currentIndex > 0 && !skipNavigation) {
@@ -594,7 +607,9 @@ class HistoryManager {
       this.navigateTo(targetIndex, true)
       this.syncState()
       debug('goBack finished', JSON.stringify({ currentIndex: this.currentIndex, historyLength: this.history.length }))
+      return true
     }
+    return false
   }
 
   /**
@@ -645,7 +660,8 @@ class HistoryManager {
     this.isNavigating = true
     this.currentIndex = index
     const state = this.history[index]
-    if (document.fullscreenElement) document.exitFullscreen?.()?.catch?.(() => {})
+    // Closing a window over the full-screen player leaves the player as it is: one step at a time.
+    if (document.fullscreenElement && (state.type === 'page' ? state.value : state.parentPage) !== page.value) document.exitFullscreen?.()?.catch?.(() => {})
     this.ignoreNext = true
     try {
       switch (state.type) {

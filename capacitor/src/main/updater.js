@@ -7,11 +7,16 @@ import { App as Capacitor } from '@capacitor/app'
 import semver from 'semver'
 import YAML from 'yaml'
 import Debug from 'debug'
-import { isTrustedApkDownloadUrl, pickAndroidApkAsset, selectLatestGithubRelease, makeAndroidUpdateGate, NOTE_LIMIT, UPDATE_REFUSED } from './updaterCore.js'
+import { isTrustedApkDownloadUrl, pickAndroidApkAsset, selectLatestGithubRelease, makeAndroidUpdateGate, NOTE_LIMIT, UPDATE_LATER, UPDATE_REFUSED } from './updaterCore.js'
 import { FileManager } from './plugin.js'
 import { UPDATE_KEYS } from '../../../electron/src/main/updateKeys.js'
+import { fetchWithin, withinTime } from '../../../common/modules/timeLimit.js'
 
 const debug = Debug('android:updater')
+
+const ASK_MS = 30_000
+/** A download that brings nothing for this long has stopped: the plugin itself waits without an end. */
+const STALL_MS = 90_000
 
 const versionCodes = { 'arm64-v8a': 1, 'armeabi-v7a': 2, 'x86_64': 3, 'universal': 4 }
 
@@ -82,17 +87,15 @@ export default class Updater {
     if (!development) {
       try {
         await this.infoReady
-        this.latestAssetUrl = null
-        this.latestHtmlUrl = null
-        if (this.updateChannel === 'nightly') this.latestRelease = await this.getNightlyUpdate()
-        else this.latestRelease = await this.getStableRelease()
-        if (!this.latestRelease) {
-          const gh = await this.getGithubApiRelease(this.updateChannel)
-          if (gh) {
-            this.latestRelease = gh.version
-            this.latestAssetUrl = gh.assetUrl
-            this.latestHtmlUrl = gh.htmlUrl
-          }
+        const asked = this.updateChannel
+        const version = asked === 'nightly' ? await this.getNightlyUpdate() : await this.getStableRelease()
+        const gh = version ? null : await this.getGithubApiRelease(asked)
+        const found = semver.valid(version || gh?.version)
+        // A check that failed, or found nothing newer, leaves the release on offer as it is.
+        if (found && asked === this.updateChannel && (!this.latestRelease || semver.gt(found, this.latestRelease))) {
+          this.latestRelease = found
+          this.latestAssetUrl = gh?.assetUrl || null
+          this.latestHtmlUrl = gh?.htmlUrl || null
         }
         if (this.isOutdated() && !this.updateAvailable && !this.hasUpdate) {
           this.startUpdatePolling()
@@ -112,7 +115,7 @@ export default class Updater {
    */
   async getGithubApiRelease(channel = 'stable') {
     try {
-      const response = await fetch(`https://api.github.com/repos/${this.repoOwner}/${this.repoName}/releases?per_page=15`, {
+      const response = await fetchWithin(ASK_MS, `https://api.github.com/repos/${this.repoOwner}/${this.repoName}/releases?per_page=15`, {
         headers: { Accept: 'application/vnd.github+json' }
       })
       if (!response.ok) return null
@@ -130,7 +133,7 @@ export default class Updater {
    */
   async getNightlyUpdate() {
     try {
-      const response = await fetch(`https://api.github.com/repos/${this.repoOwner}/${this.repoName}/git/refs/tags/`)
+      const response = await fetchWithin(ASK_MS, `https://api.github.com/repos/${this.repoOwner}/${this.repoName}/git/refs/tags/`)
       if (!response.ok) {
         debug('Failed to fetch tags', response.status, response.statusText)
         return this.getStableRelease()
@@ -166,7 +169,7 @@ export default class Updater {
       }
 
       try {
-        const yamlResponse = await fetch(`https://github.com/${this.repoOwner}/${this.repoName}/releases/download/v${candidateVersion}/latest-android.yml`)
+        const yamlResponse = await fetchWithin(ASK_MS, `https://github.com/${this.repoOwner}/${this.repoName}/releases/download/v${candidateVersion}/latest-android.yml`)
         if (!yamlResponse.ok) throw new Error(`YAML fetch failed: ${yamlResponse.status}`)
         return YAML.parse(await yamlResponse.text()).version
       } catch (error) {
@@ -185,7 +188,7 @@ export default class Updater {
    */
   async getStableRelease() {
     try {
-      const response = await fetch(`https://github.com/${this.repoOwner}/${this.repoName}/releases/latest/download/latest-android.yml`)
+      const response = await fetchWithin(ASK_MS, `https://github.com/${this.repoOwner}/${this.repoName}/releases/latest/download/latest-android.yml`)
       if (!response.ok) {
         debug('Failed to fetch stable release', response.status)
         return null
@@ -259,16 +262,17 @@ export default class Updater {
         clearInterval(this.availableInterval)
         this.updateAvailable = false
         this.hasUpdate = true
+        const version = this.latestRelease // a later check can find the next one while this one downloads
         let downloadUrl = this.latestAssetUrl
-        let htmlUrl = this.latestHtmlUrl || `https://github.com/${this.repoOwner}/${this.repoName}/releases/tag/v${this.latestRelease}`
+        let htmlUrl = this.latestHtmlUrl || `https://github.com/${this.repoOwner}/${this.repoName}/releases/tag/v${version}`
         if (!downloadUrl) {
-          const releaseInfo = await (await fetch(`https://api.github.com/repos/${this.repoOwner}/${this.repoName}/releases/tags/v${this.latestRelease}`)).json()
+          const releaseInfo = await (await fetchWithin(ASK_MS, `https://api.github.com/repos/${this.repoOwner}/${this.repoName}/releases/tags/v${version}`)).json()
           const asset = pickAndroidApkAsset(releaseInfo?.assets, this.versionCode || 'universal')
           downloadUrl = asset?.browser_download_url || null
           if (releaseInfo?.html_url) htmlUrl = releaseInfo.html_url
         }
         if (!downloadUrl || !isTrustedApkDownloadUrl(downloadUrl)) {
-          debug('Update file not found for version and architecture', this.latestRelease, this.versionCode)
+          debug('Update file not found for version and architecture', version, this.versionCode)
           this.updateAborted()
           return false
         }
@@ -283,15 +287,17 @@ export default class Updater {
         const resetApk = () => new Promise((resolve) => {
           try { ApkUpdater.reset(resolve, resolve) } catch { resolve() }
         })
-        const fetchNote = async (address) => {
-          const res = await fetch(address, { redirect: 'follow' })
+        const fetchNote = (address) => withinTime(ASK_MS, async (signal) => {
+          const answered = (why) => Object.assign(new Error(why), { answered: true })
+          const res = await fetch(address, { redirect: 'follow', signal })
+          if (res.status === 404 || res.status === 410) throw answered(`no note (${res.status})`)
           if (!res.ok) throw new Error(`no note (${res.status})`)
           const len = Number(res.headers.get('content-length'))
-          if (len > NOTE_LIMIT) throw new Error('not a note: too long')
+          if (len > NOTE_LIMIT) throw answered('not a note: too long')
           const txt = await res.text()
-          if (new TextEncoder().encode(txt).byteLength > NOTE_LIMIT) throw new Error('not a note: too long')
+          if (new TextEncoder().encode(txt).byteLength > NOTE_LIMIT) throw answered('not a note: too long')
           return txt
-        }
+        })
         const gate = makeAndroidUpdateGate({
           keys: UPDATE_KEYS,
           fetchNote,
@@ -299,47 +305,79 @@ export default class Updater {
           removeApk: resetApk,
           log: debug
         })
-        await ApkUpdater.download(downloadUrl, {
-          onDownloadProgress: (progress) => {
-            ipcWire.emit('common:onUpdateProgress', progress.progress ?? 0)
-          }
-        }, async () => {
-          const check = await gate.verifyDownloaded({ version: this.latestRelease, fileName })
+        /** @returns {Promise<boolean>} whether that settled it; false: there is no such file any more, it has to be downloaded */
+        const checkAndInstall = async ({ isKept = false } = {}) => {
+          const check = await gate.verifyDownloaded({ version, fileName })
+          if (!check.ok && isKept && !check.later) return false // it was removed: an unfinished download, most likely
           if (!check.ok) {
             this.hasUpdate = false
             this.updateAvailable = false
-            ipcWire.emit('common:onUpdateRefused', UPDATE_REFUSED)
-            return
+            ipcWire.emit('common:onUpdateRefused', check.later ? UPDATE_LATER : UPDATE_REFUSED)
+            return true
           }
-          const listener = Capacitor.addListener('appStateChange', (state) => {
+          const listenerPromise = Capacitor.addListener('appStateChange', (state) => {
             if (state.isActive) {
-              listener.remove()
+              listenerPromise.then((h) => h?.remove?.()).catch(() => {})
               setTimeout(() => this.updateAborted(true), 1_500).unref?.()
             }
           })
+          const removeListener = () => { listenerPromise.then((h) => h?.remove?.()).catch(() => {}) }
           ApkUpdater.install(
             () => {},
             (installErr) => {
               console.error('ApkUpdater.install failed:', installErr)
-              listener.remove()
+              removeListener()
               if (!SUPPORTS.isTV) Browser.open({ url: htmlUrl }).catch(() => {})
               this.updateAborted(false)
             }
           )
-        }, (error) => {
-          debug('Failed to download update', error)
-          this.updateAborted(false)
-        })
+          return true
+        }
+        // Downloaded before, and not checked then: checked now, and not downloaded again.
+        const kept = gate.active ? await FileManager.hashDownloadedUpdate().catch(() => null) : null
+        if (kept?.ok && kept.name === fileName && await checkAndInstall({ isKept: true })) return true
+        await this.download(downloadUrl)
+        await checkAndInstall()
         return true
       } catch (error) {
-        ipcWire.emit('common:onUpdateAborted')
-        clearInterval(this.availableInterval)
-        this.updateAvailable = false
-        this.hasUpdate = false
-        debug(error)
+        debug('Failed to download update', error)
+        this.updateAborted(false)
       }
     }
     return false
+  }
+
+  /**
+   * Downloads the APK into the plugin's folder.
+   * @param {string} url
+   * @returns {Promise<void>} rejects when it failed, or brought nothing for `STALL_MS`
+   */
+  download(url) {
+    return new Promise((resolve, reject) => {
+      let stallTimer
+      let isOver = false
+      const waitOn = () => {
+        clearTimeout(stallTimer)
+        if (isOver) return
+        stallTimer = setTimeout(() => {
+          isOver = true
+          try { ApkUpdater.stop(() => {}, () => {}) } catch {}
+          reject(new Error('The download stopped'))
+        }, STALL_MS)
+      }
+      const end = (settle) => (value) => {
+        isOver = true
+        clearTimeout(stallTimer)
+        settle(value)
+      }
+      waitOn()
+      ApkUpdater.download(url, {
+        onDownloadProgress: (progress) => {
+          waitOn()
+          ipcWire.emit('common:onUpdateProgress', progress.progress ?? 0)
+        }
+      }, end(resolve), end(reject))
+    })
   }
 
   /**

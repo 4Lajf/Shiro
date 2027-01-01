@@ -139,6 +139,16 @@ export function keepsArrowKey (el, key) {
 }
 
 /**
+ * As keepsArrowKey, for a TV remote, which has only its arrows: a field keeps them only while it is being edited, never one the
+ * remote just passes over (read-only until OK, dpadNavigate.js) nor a list of choices.
+ * @param {Parameters<typeof keepsArrowKey>[0] & { readOnly?: boolean }} el @param {string} key
+ */
+export function keepsRemoteArrowKey (el, key) {
+  if (!el || el.readOnly || String(el.tagName || '').toUpperCase() === 'SELECT') return false
+  return keepsArrowKey(el, key)
+}
+
+/**
  * The control to move to, as an index into `candidates`, or -1 for none.
  *
  * With a real `layer` (`layer !== undefined && layer !== null`), controls of the same layer as the focused one are tried first

@@ -2,10 +2,15 @@ package watch.shiro.plugin;
 
 import org.junit.Test;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.net.Inet6Address;
 import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.zip.GZIPOutputStream;
 
 import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SNIServerName;
@@ -13,9 +18,12 @@ import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -109,6 +117,76 @@ public class RemoteDiscoverySecurityTest {
     assertFalse(RemoteDiscovery.isPublicAddress(null));
     assertTrue(RemoteDiscovery.isPublicAddress(InetAddress.getByName("2606:4700:4700::1111")));
     assertTrue(RemoteDiscovery.isPublicAddress(InetAddress.getByName("2001:4860:4860::8888")));
+  }
+
+  private static RemoteDiscovery.ClassifiedMediaHost classify(boolean syntacticLoopback, String... ips) throws Exception {
+    InetAddress[] addrs = new InetAddress[ips.length];
+    for (int i = 0; i < ips.length; i++) addrs[i] = InetAddress.getByName(ips[i]);
+    return RemoteDiscovery.classifyMediaAddresses(addrs, syntacticLoopback);
+  }
+
+  @Test
+  public void mediaHostUsesOnlyAnAddressThatPassed() throws Exception {
+    RemoteDiscovery.ClassifiedMediaHost pcName = classify(false, "fe80::1", "169.254.10.20", "192.168.1.20");
+    assertEquals("private", pcName.scope);
+    assertEquals(InetAddress.getByName("192.168.1.20"), pcName.addr);
+
+    RemoteDiscovery.ClassifiedMediaHost mixed = classify(false, "2606:4700:4700::1111", "192.168.1.20");
+    assertEquals("private", mixed.scope);
+    assertEquals(InetAddress.getByName("192.168.1.20"), mixed.addr);
+
+    RemoteDiscovery.ClassifiedMediaHost publicHost = classify(false, "169.254.169.254", "8.8.8.8");
+    assertEquals("public", publicHost.scope);
+    assertEquals(InetAddress.getByName("8.8.8.8"), publicHost.addr);
+
+    assertEquals("loopback", classify(true, "127.0.0.1").scope);
+  }
+
+  @Test
+  public void mediaHostRefusesLinkLocalMetadataAndRebindingToLoopback() throws Exception {
+    for (RemoteDiscovery.ClassifiedMediaHost refused : new RemoteDiscovery.ClassifiedMediaHost[] {
+        classify(false, "fe80::1", "169.254.169.254"),
+        classify(false, "127.0.0.1"),
+        classify(false, "8.8.8.8", "127.0.0.1"),
+        classify(false, "192.168.1.20", "::1")
+    }) {
+      assertEquals("blocked", refused.scope);
+      assertNull(refused.addr);
+    }
+  }
+
+  private static byte[] bytes(String text) {
+    return text.getBytes(StandardCharsets.UTF_8);
+  }
+
+  private static void assertCutOff(byte[] received, long declaredLength, boolean chunked, boolean gzip) {
+    assertThrows(IOException.class, () -> RemoteDiscovery.readWholeHttpBody(received, declaredLength, chunked, gzip, 1024));
+  }
+
+  @Test
+  public void folderListCutOffOnTheWayIsNotTakenForTheWholeOne() throws Exception {
+    assertCutOff(bytes("<list><file/>"), 20, false, false);
+    assertCutOff(new byte[0], 20, false, false);
+    assertCutOff(bytes("5\r\nhello\r\n"), -1, true, false); // no last chunk
+    assertCutOff(bytes("5\r\nhel"), -1, true, false);
+    assertCutOff(bytes("5"), -1, true, false);
+    assertCutOff(new byte[0], -1, true, false);
+
+    ByteArrayOutputStream packed = new ByteArrayOutputStream();
+    try (GZIPOutputStream gzip = new GZIPOutputStream(packed)) { gzip.write(bytes("hello world")); }
+    byte[] whole = packed.toByteArray();
+    assertCutOff(Arrays.copyOf(whole, whole.length - 10), -1, false, true);
+    assertArrayEquals(bytes("hello world"), RemoteDiscovery.readWholeHttpBody(whole, whole.length, false, true, 1024));
+    assertThrows(IOException.class, () -> RemoteDiscovery.readWholeHttpBody(whole, whole.length, false, true, 5)); // too large, not shortened
+  }
+
+  @Test
+  public void wholeAnswersAreTakenAsTheyEnd() throws Exception {
+    assertArrayEquals(bytes("hello"), RemoteDiscovery.readWholeHttpBody(bytes("hello"), 5, false, false, 1024));
+    assertArrayEquals(bytes("hello"), RemoteDiscovery.readWholeHttpBody(bytes("hello"), -1, false, false, 1024)); // ends with the connection
+    assertArrayEquals(new byte[0], RemoteDiscovery.readWholeHttpBody(new byte[0], 0, false, false, 1024));
+    assertArrayEquals(bytes("hello world"), RemoteDiscovery.readWholeHttpBody(
+        bytes("5;name=x\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"), -1, true, false, 1024));
   }
 
   @Test

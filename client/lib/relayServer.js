@@ -10,6 +10,8 @@
  */
 import http from 'node:http'
 import https from 'node:https'
+import net from 'node:net'
+import { lookup as dnsLookup } from 'node:dns/promises'
 import { lstatSync } from 'node:fs'
 import { link, mkdir, open, rename, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
@@ -23,6 +25,163 @@ const RELAY_MIN_PARALLEL_BYTES = 16 * 1024 * 1024
 const MAX_REDIRECTS = 5
 const DEFAULT_POLL_INTERVAL_MS = 2_000
 const DEFAULT_READY_TIMEOUT_MS = 15 * 60_000
+const RELAY_DL_PATH_RX = /^\/d\/[A-Za-z0-9_-]{6,64}(?:\/\d{1,5})?$/
+
+function canonicalHost (hostname) {
+  return String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
+}
+
+function unwrapIpv4FromIpv6 (h) {
+  const mappedDotted = /^(?:::(?:ffff:(?:0:)?)?|64:ff9b::|(?:0{1,4}:){5}ffff:)(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(h)
+  if (mappedDotted) return mappedDotted[1]
+  const mappedHex = /^(?:::(?:ffff:(?:0:)?)?|64:ff9b::|(?:0{1,4}:){5}ffff:)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(h)
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16)
+    const lo = parseInt(mappedHex[2], 16)
+    return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`
+  }
+  return ''
+}
+
+export function isLoopbackHost (hostname) {
+  const h = canonicalHost(hostname)
+  if (!h) return true
+  if (h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h === '::' || h === '0.0.0.0') return true
+  if (/^(?:0{1,4}:){7}0{1,3}[01]$/.test(h)) return true
+  const unwrapped = unwrapIpv4FromIpv6(h)
+  if (unwrapped) return isLoopbackHost(unwrapped)
+  if (/^127\./.test(h) || /^0\./.test(h)) return true
+  return false
+}
+
+export function isLinkLocalHost (hostname) {
+  const h = canonicalHost(hostname)
+  if (!h) return false
+  const unwrapped = unwrapIpv4FromIpv6(h)
+  if (unwrapped) return isLinkLocalHost(unwrapped)
+  if (/^169\.254\./.test(h)) return true
+  if (/^fe[89ab][0-9a-f]:/i.test(h)) return true
+  return false
+}
+
+export function isPrivateOrLoopbackHost (hostname) {
+  const h = canonicalHost(hostname)
+  if (!h) return true
+  if (isLoopbackHost(h) || isLinkLocalHost(h)) return true
+  if (/(?:^|\.)(?:local|lan|home|home\.arpa|internal|localdomain|corp|intranet|private|ts\.net)$/.test(h)) return true
+  // IPv6 transition prefixes that can carry internal IPv4 endpoints (local NAT64, 6to4, Teredo, legacy site-local, multicast).
+  if (/^64:ff9b:1:/i.test(h) || /^2002:/i.test(h) || /^2001:0?:/i.test(h) || /^fe[c-f][0-9a-f]:/i.test(h) || /^ff[0-9a-f]{2}:/i.test(h)) return true
+  const unwrapped = unwrapIpv4FromIpv6(h)
+  if (unwrapped) return isPrivateOrLoopbackHost(unwrapped)
+  if (/^10\./.test(h) || /^192\.168\./.test(h)) return true
+  const m100 = /^100\.(\d{1,3})\./.exec(h)
+  if (m100 && Number(m100[1]) >= 64 && Number(m100[1]) <= 127) return true
+  const m172 = /^172\.(\d{1,3})\./.exec(h)
+  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true
+  const m198 = /^198\.(\d{1,3})\./.exec(h)
+  if (m198 && (Number(m198[1]) === 18 || Number(m198[1]) === 19)) return true
+  const firstOctet = /^(\d{1,3})\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.exec(h)
+  if (firstOctet && Number(firstOctet[1]) >= 224) return true
+  if (/^(?:fc|fd)[0-9a-f]{2}:/i.test(h)) return true
+  // Single-label hostnames (e.g. `desktop-pc`, `router`, `nas`) resolve only on the local network.
+  if (!h.includes(':') && !h.includes('.')) return true
+  return false
+}
+
+/** For so long one address of a server is tried before the next: a network can have IPv6 that leads nowhere. */
+export const ADDRESS_ATTEMPT_MS = 1_000
+
+/**
+ * The `lookup` of a connection that may only go to addresses that were checked. All of them are given: with the first alone, a server whose
+ * IPv6 address cannot be reached was never asked at its IPv4 one. The name is not looked up again, so it cannot answer differently.
+ * @param {Array<{ address: string, family: number }>} addresses
+ */
+export const lookupOf = (addresses) => (_host, opts, cb) => {
+  const callback = typeof opts === 'function' ? opts : cb
+  const given = addresses.map(({ address, family }) => ({ address, family }))
+  if (opts && typeof opts === 'object' && opts.all) callback(null, given)
+  else callback(null, given[0].address, given[0].family)
+}
+
+async function resolveNonLoopbackPinnedAddress (hostname) {
+  const bare = canonicalHost(hostname)
+  if (isLoopbackHost(bare) || isLinkLocalHost(bare)) {
+    throw new Error('Blocked request to loopback or link-local network address')
+  }
+  const ipFamily = net.isIP(bare)
+  if (ipFamily) return [{ address: bare, family: ipFamily }]
+  const addrs = await dnsLookup(bare, { all: true, verbatim: true })
+  if (!Array.isArray(addrs) || !addrs.length) {
+    throw new Error(`Could not resolve host: ${bare}`)
+  }
+  for (const entry of addrs) {
+    if (isLoopbackHost(entry?.address) || isLinkLocalHost(entry?.address)) {
+      throw new Error('Blocked request to loopback or link-local network address')
+    }
+  }
+  return addrs
+}
+
+async function resolvePublicPinnedAddress (hostname) {
+  const bare = String(hostname || '').trim().replace(/^\[|\]$/g, '')
+  if (isPrivateOrLoopbackHost(bare)) {
+    throw new Error('Blocked redirect to private or local network address')
+  }
+  const ipFamily = net.isIP(bare)
+  if (ipFamily) return [{ address: bare, family: ipFamily }]
+  const addrs = await dnsLookup(bare, { all: true, verbatim: true })
+  if (!Array.isArray(addrs) || !addrs.length) {
+    throw new Error(`Could not resolve host: ${bare}`)
+  }
+  for (const entry of addrs) {
+    if (isPrivateOrLoopbackHost(entry?.address)) {
+      throw new Error('Blocked redirect to private or local network address')
+    }
+  }
+  return addrs
+}
+
+/**
+ * Classify a hostname's DNS resolution into:
+ * - 'public': all resolved addresses are public internet IPs
+ * - 'private': all resolved addresses are non-loopback, non-link-local private/Tailscale IPs
+ * - 'loopback': all resolved addresses are loopback (only allowed when the hostname itself is syntactically loopback)
+ * - 'mixed': DNS returned a mix of public and private/loopback/link-local addresses (reject)
+ * - 'blocked': resolved to link-local or non-loopback hostname resolved to loopback (reject)
+ */
+async function classifyHostDns (hostname) {
+  const bare = canonicalHost(hostname)
+  if (!bare) return 'blocked'
+  if (isLinkLocalHost(bare)) return 'blocked'
+  const ipFamily = net.isIP(bare)
+  if (ipFamily) {
+    if (isLoopbackHost(bare)) return 'loopback'
+    if (isPrivateOrLoopbackHost(bare)) return 'private'
+    return 'public'
+  }
+  const syntacticallyLoopback = isLoopbackHost(bare)
+  let addrs
+  try {
+    addrs = await dnsLookup(bare, { all: true, verbatim: true })
+  } catch {
+    return syntacticallyLoopback ? 'loopback' : 'blocked'
+  }
+  if (!Array.isArray(addrs) || !addrs.length) return 'blocked'
+  let hasPublic = false
+  let hasPrivate = false
+  let hasLoopback = false
+  for (const entry of addrs) {
+    const ip = entry?.address
+    if (!ip || isLinkLocalHost(ip)) return 'blocked'
+    if (isLoopbackHost(ip)) hasLoopback = true
+    else if (isPrivateOrLoopbackHost(ip)) hasPrivate = true
+    else hasPublic = true
+  }
+  if (hasPublic && (hasPrivate || hasLoopback)) return 'mixed'
+  if (hasLoopback) return syntacticallyLoopback ? 'loopback' : 'blocked'
+  if (hasPrivate) return 'private'
+  return 'public'
+}
 
 /** Places a relay download is writing right now, folded. */
 const placesInUse = new Set()
@@ -190,108 +349,218 @@ export function nodeHttpFetch (input, init = {}, redirectsLeft = MAX_REDIRECTS) 
 
     const transport = parsed.protocol === 'https:' ? https : http
     let settled = false
-    const req = transport.request(parsed, { method, headers }, (res) => {
-      const status = Number(res.statusCode) || 0
-      const location = res.headers?.location
-      if (location && [301, 302, 303, 307, 308].includes(status) && redirectsLeft > 0) {
-        res.resume()
-        if (signal) signal.removeEventListener('abort', onAbort)
-        let nextUrl
-        try {
-          nextUrl = new URL(location, parsed).toString()
-        } catch {
+    const startRequest = (pinned = null) => {
+      if (signal?.aborted) {
+        if (!settled) {
           settled = true
-          rejectFetch(new Error(`Invalid redirect location: ${location}`))
-          return
+          rejectFetch(signal.reason || new Error('Aborted'))
         }
-        const nextMethod = status === 303 ? 'GET' : method
-        const nextHeaders = { ...headers }
-        try {
-          const nextOrigin = new URL(nextUrl).origin
-          if (nextOrigin !== parsed.origin) {
-            for (const key of Object.keys(nextHeaders)) {
-              if (/^(?:authorization|cookie|x-dashboard-token)$/i.test(key)) delete nextHeaders[key]
-            }
-          }
-        } catch {}
-        if (nextMethod === 'GET') {
-          for (const key of Object.keys(nextHeaders)) {
-            if (/^(?:content-length|content-type)$/i.test(key)) delete nextHeaders[key]
-          }
-        }
-        settled = true
-        nodeHttpFetch(nextUrl, {
-          method: nextMethod,
-          headers: nextHeaders,
-          body: nextMethod === 'GET' ? undefined : payload,
-          signal
-        }, redirectsLeft - 1).then(resolveFetch, rejectFetch)
         return
       }
-
-      const bodyStream = method === 'HEAD' ? null : toReadableStream(res)
-      if (method === 'HEAD') res.resume()
-      const onResAbort = () => {
-        try { res.destroy(signal?.reason || new Error('Aborted')) } catch {}
-      }
-      if (signal) {
-        signal.removeEventListener('abort', onAbort)
-        if (signal.aborted) onResAbort()
-        else signal.addEventListener('abort', onResAbort, { once: true })
-        res.once('close', () => signal.removeEventListener('abort', onResAbort))
-        res.once('end', () => signal.removeEventListener('abort', onResAbort))
-      }
-
-      const readAll = async () => {
-        if (!bodyStream) return Buffer.alloc(0)
-        const reader = bodyStream.getReader()
-        const parts = []
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          if (value?.byteLength) parts.push(Buffer.from(value))
+      const reqOpts = { method, headers }
+      if (pinned) Object.assign(reqOpts, { lookup: lookupOf(pinned), autoSelectFamily: true, autoSelectFamilyAttemptTimeout: ADDRESS_ATTEMPT_MS })
+      const req = transport.request(parsed, reqOpts, (res) => {
+        const status = Number(res.statusCode) || 0
+        const location = res.headers?.location
+        if (location && [301, 302, 303, 307, 308].includes(status) && redirectsLeft > 0) {
+          res.resume()
+          if (signal) signal.removeEventListener('abort', onAbort)
+          let nextUrl
+          let nextParsed
+          try {
+            nextParsed = new URL(location, parsed)
+            nextUrl = nextParsed.toString()
+          } catch {
+            settled = true
+            rejectFetch(new Error(`Invalid redirect location: ${location}`))
+            return
+          }
+          if (nextParsed.protocol !== 'http:' && nextParsed.protocol !== 'https:') {
+            settled = true
+            rejectFetch(new Error(`Blocked redirect to unsupported protocol: ${nextParsed.protocol}`))
+            return
+          }
+          if (parsed.protocol === 'https:' && nextParsed.protocol === 'http:') {
+            settled = true
+            rejectFetch(new Error('Blocked insecure redirect downgrade'))
+            return
+          }
+          const nextMethod = (status === 303 || ((status === 301 || status === 302) && method === 'POST')) ? 'GET' : method
+          const nextHeaders = { ...headers }
+          try {
+            const nextOrigin = nextParsed.origin
+            if (nextOrigin !== parsed.origin) {
+              for (const key of Object.keys(nextHeaders)) {
+                if (/^(?:authorization|cookie|x-dashboard-token)$/i.test(key)) delete nextHeaders[key]
+              }
+            }
+          } catch {}
+          if (nextMethod === 'GET') {
+            for (const key of Object.keys(nextHeaders)) {
+              if (/^(?:content-length|content-type)$/i.test(key)) delete nextHeaders[key]
+            }
+          }
+          settled = true
+          ;(async () => {
+            const currentHost = canonicalHost(parsed.hostname)
+            const nextHost = canonicalHost(nextParsed.hostname)
+            let requirePublic = Boolean(init?._requirePublic)
+            let allowedPrivate = init?._allowedPrivateHost ? canonicalHost(init._allowedPrivateHost) : null
+            if (!requirePublic && !allowedPrivate) {
+              const currentKind = await classifyHostDns(currentHost)
+              if (currentKind === 'mixed' || currentKind === 'blocked') {
+                throw new Error('Blocked redirect from unsafe or mixed-DNS host')
+              }
+              if (currentKind === 'public') {
+                requirePublic = true
+              } else if (currentKind === 'private') {
+                // Split-DNS or LAN/Tailscale host: lock redirects to this exact host or public internet hosts.
+                allowedPrivate = currentHost
+              } else if (currentKind === 'loopback') {
+                if (isLinkLocalHost(nextHost)) {
+                  throw new Error('Blocked redirect to link-local network address')
+                }
+                if (!isLoopbackHost(nextHost)) requirePublic = true
+              }
+            }
+            if (allowedPrivate) {
+              if (isLoopbackHost(nextHost) || isLinkLocalHost(nextHost)) {
+                throw new Error('Blocked redirect to loopback or link-local network address')
+              }
+              if (nextHost !== allowedPrivate) requirePublic = true
+            }
+            if (requirePublic && isPrivateOrLoopbackHost(nextHost)) {
+              throw new Error('Blocked redirect to private or local network address')
+            }
+            return nodeHttpFetch(nextUrl, {
+              method: nextMethod,
+              headers: nextHeaders,
+              body: nextMethod === 'GET' ? undefined : payload,
+              signal,
+              ...(Number.isFinite(Number(init?.maxBytes)) && Number(init?.maxBytes) > 0 ? { maxBytes: Math.floor(Number(init.maxBytes)) } : {}),
+              _requirePublic: requirePublic,
+              ...(!requirePublic && allowedPrivate ? { _allowedPrivateHost: allowedPrivate } : {})
+            }, redirectsLeft - 1)
+          })().then(resolveFetch, rejectFetch)
+          return
         }
-        return Buffer.concat(parts)
-      }
 
-      settled = true
-      resolveFetch({
-        status,
-        ok: status >= 200 && status < 300,
-        url: parsed.toString(),
-        headers: new NodeHeaders(res.headers),
-        body: bodyStream,
-        async arrayBuffer () {
-          const buf = await readAll()
-          return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
-        },
-        async text () {
-          return (await readAll()).toString('utf8')
-        },
-        async json () {
-          return JSON.parse((await readAll()).toString('utf8'))
+        const bodyStream = method === 'HEAD' ? null : toReadableStream(res)
+        if (method === 'HEAD') {
+          res.on('error', () => {})
+          res.resume()
+        }
+        const onResAbort = () => {
+          try {
+            if (method === 'HEAD') res.destroy()
+            else res.destroy(signal?.reason || new Error('Aborted'))
+          } catch {}
+        }
+        if (signal) {
+          signal.removeEventListener('abort', onAbort)
+          if (signal.aborted) onResAbort()
+          else signal.addEventListener('abort', onResAbort, { once: true })
+          res.once('close', () => signal.removeEventListener('abort', onResAbort))
+          res.once('end', () => signal.removeEventListener('abort', onResAbort))
+        }
+
+        const maxBytes = Number.isFinite(Number(init?.maxBytes)) && Number(init?.maxBytes) > 0
+          ? Math.floor(Number(init.maxBytes))
+          : 0
+        const declaredLen = Number(res.headers['content-length'] || 0)
+        if (maxBytes > 0 && Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+          try { res.destroy() } catch {}
+          if (!settled) {
+            settled = true
+            rejectFetch(new Error('Response body exceeds maximum allowed size'))
+          }
+          return
+        }
+
+        const readAll = async () => {
+          if (!bodyStream) return Buffer.alloc(0)
+          const reader = bodyStream.getReader()
+          const parts = []
+          let total = 0
+          while (true) {
+            const { done, value } = await reader.read()
+            if (done) break
+            if (value?.byteLength) {
+              total += value.byteLength
+              if (maxBytes > 0 && total > maxBytes) {
+                try { await reader.cancel() } catch {}
+                try { res.destroy() } catch {}
+                throw new Error('Response body exceeds maximum allowed size')
+              }
+              parts.push(Buffer.from(value))
+            }
+          }
+          return Buffer.concat(parts)
+        }
+
+        settled = true
+        resolveFetch({
+          status,
+          ok: status >= 200 && status < 300,
+          url: parsed.toString(),
+          headers: new NodeHeaders(res.headers),
+          body: bodyStream,
+          async arrayBuffer () {
+            const buf = await readAll()
+            return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
+          },
+          async text () {
+            return (await readAll()).toString('utf8')
+          },
+          async json () {
+            return JSON.parse((await readAll()).toString('utf8'))
+          }
+        })
+      })
+
+      const onAbort = () => {
+        try { req.destroy(signal?.reason || new Error('Aborted')) } catch {}
+        if (!settled) {
+          settled = true
+          rejectFetch(signal?.reason || new Error('Aborted'))
+        }
+      }
+      if (signal) signal.addEventListener('abort', onAbort, { once: true })
+
+      req.on('error', (err) => {
+        if (signal) signal.removeEventListener('abort', onAbort)
+        if (!settled) {
+          settled = true
+          rejectFetch(err)
         }
       })
-    })
-
-    const onAbort = () => {
-      try { req.destroy(signal?.reason || new Error('Aborted')) } catch {}
-      if (!settled) {
-        settled = true
-        rejectFetch(signal?.reason || new Error('Aborted'))
-      }
+      if (payload && payload.byteLength) req.write(payload)
+      req.end()
     }
-    if (signal) signal.addEventListener('abort', onAbort, { once: true })
 
-    req.on('error', (err) => {
-      if (signal) signal.removeEventListener('abort', onAbort)
-      if (!settled) {
-        settled = true
-        rejectFetch(err)
-      }
-    })
-    if (payload && payload.byteLength) req.write(payload)
-    req.end()
+    if (init?._requirePublic) {
+      resolvePublicPinnedAddress(parsed.hostname).then(
+        (pinned) => startRequest(pinned),
+        (err) => {
+          if (!settled) {
+            settled = true
+            rejectFetch(err)
+          }
+        }
+      )
+    } else if (init?._allowedPrivateHost) {
+      resolveNonLoopbackPinnedAddress(parsed.hostname).then(
+        (pinned) => startRequest(pinned),
+        (err) => {
+          if (!settled) {
+            settled = true
+            rejectFetch(err)
+          }
+        }
+      )
+    } else {
+      startRequest(null)
+    }
   })
 }
 
@@ -361,7 +630,31 @@ export class RelayServerClient {
     this.url = parsed.url
     this.token = parsed.token
     const rawFetch = fetchImpl || nodeHttpFetch
-    this.fetchImpl = (...args) => rawFetch(...args)
+    this._rawFetch = rawFetch
+    this.fetchImpl = (targetUrl, reqInit = {}) => {
+      // Enforce host-scope SSRF boundaries:
+      // - Public relays may only follow cross-origin `directOrigin` / redirects to public hosts.
+      // - Tailscale / LAN (non-loopback private) relays may only target their own host or public hosts,
+      //   never client loopback (`127.0.0.1`/`::1`/`localhost`), link-local (`169.254.x.x`), or other private LAN hosts.
+      let extraInit = reqInit
+      try {
+        if (this.url && targetUrl) {
+          const base = new URL(this.url)
+          const target = new URL(String(targetUrl))
+          const baseHost = canonicalHost(base.hostname)
+          const targetHost = canonicalHost(target.hostname)
+          if (targetHost !== baseHost) {
+            // Any cross-host redirect or directOrigin handoff must resolve to a public IP (even when the relay base URL is loopback).
+            extraInit = { ...(reqInit || {}), _requirePublic: true }
+          } else if (!isLoopbackHost(baseHost)) {
+            // Allow the user's configured non-loopback host (including Split-DNS domains resolving to LAN/Tailscale IPs)
+            // while still pinning DNS and blocking loopback/link-local targets (including 169.254.x.x and fe80::).
+            extraInit = { ...(reqInit || {}), _allowedPrivateHost: baseHost }
+          }
+        }
+      } catch {}
+      return rawFetch(targetUrl, extraInit)
+    }
     this.now = now
     this.patience = patience
   }
@@ -381,7 +674,7 @@ export class RelayServerClient {
     return new RelayServerClient({
       url: this.url,
       token: this.token,
-      fetchImpl: this.fetchImpl,
+      fetchImpl: this._rawFetch,
       now: this.now,
       patience: { ...this.patience }
     })
@@ -421,18 +714,28 @@ export class RelayServerClient {
         signal: reqSignal
       })
       let payload = null
+      let parseFailed = false
       try {
         payload = await res.json()
       } catch {
         payload = null
+        parseFailed = true
       }
       if (!res.ok) {
         const msg = payload?.error || payload?.detail || `HTTP ${res.status}`
-        return { ok: false, status: res.status, error: String(msg), data: payload }
+        return { ok: false, status: res.status, code: '', transient: res.status >= 500 || res.status === 429, error: String(msg), data: payload }
       }
-      return { ok: true, status: res.status, error: '', data: payload }
+      if (parseFailed || payload == null) {
+        return { ok: false, status: res.status, code: 'BAD_JSON', transient: true, error: 'Server returned an incomplete response', data: null }
+      }
+      return { ok: true, status: res.status, code: '', transient: false, error: '', data: payload }
     } catch (err) {
-      return { ok: false, status: 0, error: err?.message || String(err), data: null }
+      const code = String(err?.code || err?.cause?.code || '').toUpperCase()
+      const msg = err?.message || String(err)
+      const transient = err?.name === 'AbortError' ||
+        ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH', 'EPIPE', 'UND_ERR_CONNECT_TIMEOUT'].includes(code) ||
+        /timed?\s*out|timeout|network|fetch failed|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|ECONNRESET|socket hang up/i.test(msg)
+      return { ok: false, status: 0, code, transient, error: msg, data: null }
     } finally {
       cleanup()
     }
@@ -440,20 +743,21 @@ export class RelayServerClient {
 
   /**
    * Verify server address and Friend Pass (`GET /api/f/<token>`).
-   * @param {{ signal?: AbortSignal }} [opts]
+   * @param {{ signal?: AbortSignal }} [opts] When it fails, `status`, `code` and `transient` say of it what they say of `addJob`.
    */
   async testPass ({ signal } = {}) {
     if (!this.url) return { ok: false, error: 'Enter a server address first.' }
     if (!this.token) return { ok: false, error: 'Enter a valid access pass first.' }
     const res = await this._apiJson(`/api/f/${encodeURIComponent(this.token)}`, { timeoutMs: 12_000, signal })
     if (!res.ok) {
-      if (res.status === 404) return { ok: false, error: 'Access pass not found on this server.' }
-      if (res.status === 403) return { ok: false, error: 'This access pass is expired or no longer active.' }
-      return { ok: false, error: plainRelayError(res.error || 'Could not reach download server.') }
+      const { status, code, transient } = res
+      if (status === 404) return { ok: false, status, code, transient, error: 'Access pass not found on this server.' }
+      if (status === 403) return { ok: false, status, code, transient, error: 'This access pass is expired or no longer active.' }
+      return { ok: false, status, code, transient, error: plainRelayError(res.error || 'Could not reach download server.') }
     }
     const p = res.data?.pass
     if (!p || typeof p !== 'object') {
-      return { ok: false, error: 'Server did not return a valid pass response.' }
+      return { ok: false, transient: true, error: 'Server did not return a valid pass response.' }
     }
     if (p.revoked || p.expired || p.active === false) {
       return { ok: false, error: 'This access pass is expired or no longer active.' }
@@ -528,9 +832,16 @@ export class RelayServerClient {
       signal
     })
     if (!res.ok || !res.data?.job?.shareToken) {
-      return { ok: false, status: res.status, error: res.error || 'Could not add download to server', job: null }
+      return {
+        ok: false,
+        status: res.status,
+        code: res.code || '',
+        transient: Boolean(res.transient),
+        error: res.error || 'Could not add download to server',
+        job: null
+      }
     }
-    return { ok: true, status: res.status, error: '', job: res.data.job }
+    return { ok: true, status: res.status, code: '', transient: false, error: '', job: res.data.job }
   }
 
   /**
@@ -547,13 +858,22 @@ export class RelayServerClient {
       signal
     })
     if (!res.ok || !res.data) {
-      return { ok: false, status: res.status, error: res.error || 'Could not fetch server job status', job: null }
+      return {
+        ok: false,
+        status: res.status,
+        code: res.code || '',
+        transient: Boolean(res.transient),
+        error: res.error || 'Could not fetch server job status',
+        job: null
+      }
     }
     const rawJob = res.data
     const files = Array.isArray(rawJob.files) ? rawJob.files.map(normalizeRelayFile) : []
     return {
       ok: true,
       status: res.status,
+      code: '',
+      transient: false,
       error: '',
       job: { ...rawJob, files }
     }
@@ -567,17 +887,32 @@ export class RelayServerClient {
    */
   fileDownloadUrl (job, file) {
     const shareToken = String(job?.shareToken || '').trim()
-    let dlPath = typeof file?.dlPath === 'string' && file.dlPath.startsWith('/d/') ? file.dlPath : ''
+    const rawDlPath = typeof file?.dlPath === 'string' ? file.dlPath.trim() : ''
+    let dlPath = RELAY_DL_PATH_RX.test(rawDlPath) ? rawDlPath : ''
     if (!dlPath && shareToken) {
       const count = Array.isArray(job?.files) ? job.files.length : 0
       dlPath = count === 1 ? `/d/${encodeURIComponent(shareToken)}` : `/d/${encodeURIComponent(shareToken)}/${Math.max(1, Number(file?.idx) || 1)}`
     }
     if (!dlPath) return null
+    let baseParsed = null
+    try { baseParsed = this.url ? new URL(this.url) : null } catch {}
     let origin = this.url
     if (typeof job?.directOrigin === 'string' && job.directOrigin.trim()) {
       try {
         const u = new URL(job.directOrigin.trim())
-        if (u.protocol === 'https:' || u.protocol === 'http:') origin = u.origin
+        const protoOk = (u.protocol === 'https:' || u.protocol === 'http:') && !(baseParsed?.protocol === 'https:' && u.protocol === 'http:')
+        const baseHost = baseParsed ? canonicalHost(baseParsed.hostname) : ''
+        const directHost = canonicalHost(u.hostname)
+        let hostOk = !isPrivateOrLoopbackHost(directHost)
+        if (!hostOk && baseHost) {
+          if (isLoopbackHost(baseHost)) {
+            hostOk = isLoopbackHost(directHost)
+          } else if (isPrivateOrLoopbackHost(baseHost) && !isLinkLocalHost(baseHost)) {
+            // Tailscale / LAN relays may only point `directOrigin` at their own host (never loopback, link-local, or another LAN IP).
+            hostOk = !isLoopbackHost(directHost) && !isLinkLocalHost(directHost) && directHost === baseHost
+          }
+        }
+        if (protoOk && hostOk) origin = u.origin
       } catch {}
     }
     if (!origin) return null
@@ -609,22 +944,45 @@ export class RelayServerClient {
       Number(maxTotalMs) || (stallMs >= 5 * 60_000 ? 6 * 60 * 60_000 : Math.max(stallMs * 6, 30 * 60_000))
     )
     const startedAt = this.now()
-    const hardDeadline = startedAt + hardLimitMs
+    let hardDeadline = startedAt + hardLimitMs
     let lastProgressAt = startedAt
+    let prevLoopEndAt = startedAt
+    let lastWaitMs = 0
     let lastPct = -1
     let lastState = ''
     const interval = pollIntervalMs === undefined ? DEFAULT_POLL_INTERVAL_MS : Math.max(0, Number(pollIntervalMs) || 0)
+    const maxTransientErrors = stallMs >= 60_000 ? 30 : 8
     let consecutiveErrors = 0
 
-    while (this.now() < hardDeadline && (this.now() - lastProgressAt) < stallMs) {
+    while (true) {
       if (signal?.aborted) throw signal.reason || new Error('Download aborted')
+      const pollNow = this.now()
+      // Detect genuine OS sleep/resume clock jumps (wall-clock gap far exceeding the scheduled sleep wait,
+      // NOT an ordinary slow/timed-out poll request!) and extend both stall and hard deadlines past sleep time.
+      const expectedSleepGap = lastWaitMs + 30_000
+      const wallGap = pollNow - prevLoopEndAt
+      if (wallGap > Math.max(60_000, expectedSleepGap)) {
+        lastProgressAt = pollNow
+        hardDeadline += wallGap
+        consecutiveErrors = 0
+      }
+      if (pollNow >= hardDeadline) break
+      if ((pollNow - lastProgressAt) >= stallMs) break
+
       const res = await this.getJobStatus(shareToken, { signal })
       if (!res.ok || !res.job) {
         if (res.status === 404 || res.status === 410) {
           throw new Error('Download job is no longer available on the server.')
         }
-        if (++consecutiveErrors >= 8) {
-          throw new Error(res.error || 'Lost connection to download server.')
+        if (res.status === 403) {
+          throw new Error('This access pass is expired or no longer active.')
+        }
+        if (++consecutiveErrors >= maxTransientErrors) {
+          throw Object.assign(new Error(res.error || 'Lost connection to download server.'), {
+            status: res.status || 0,
+            code: res.code || '',
+            transient: res.transient !== false
+          })
         }
       } else {
         consecutiveErrors = 0
@@ -639,7 +997,11 @@ export class RelayServerClient {
           : Math.max(0, Number(job.downRate) || 0)
         if (pct > lastPct || speed > 0 || (state && state !== lastState)) {
           lastProgressAt = this.now()
-          if (pct > lastPct) lastPct = pct
+          if (pct > lastPct) {
+            lastPct = pct
+            // Keep extending hard deadline while genuine percent progress is advancing on large transfers.
+            hardDeadline = Math.max(hardDeadline, lastProgressAt + Math.min(hardLimitMs, 60 * 60_000))
+          }
           lastState = state
         }
         onPoll?.({
@@ -664,15 +1026,31 @@ export class RelayServerClient {
         }
       }
 
+      const waitMs = consecutiveErrors > 0
+        ? Math.min(15_000, Math.max(interval, interval * Math.min(8, 2 ** Math.min(3, consecutiveErrors - 1))))
+        : interval
+      lastWaitMs = waitMs
+      prevLoopEndAt = this.now()
       await new Promise((resolveWait) => {
-        const t = setTimeout(resolveWait, interval)
-        if (signal) {
-          if (signal.aborted) { clearTimeout(t); resolveWait() }
-          else signal.addEventListener('abort', () => { clearTimeout(t); resolveWait() }, { once: true })
+        if (signal?.aborted) {
+          resolveWait()
+          return
         }
+        const onAbort = () => {
+          clearTimeout(t)
+          resolveWait()
+        }
+        const t = setTimeout(() => {
+          signal?.removeEventListener?.('abort', onAbort)
+          resolveWait()
+        }, waitMs)
+        signal?.addEventListener?.('abort', onAbort, { once: true })
       })
     }
-    throw new Error('Timed out waiting for download server to finish.')
+    throw Object.assign(new Error('Timed out waiting for download server to finish.'), {
+      code: 'ETIMEDOUT',
+      transient: true
+    })
   }
 
   /**

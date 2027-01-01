@@ -524,6 +524,105 @@ export function lastResolvedMs (plan, refMs, excludeKey = null) {
   return last
 }
 
+/**
+ * The one session of a one-time schedule as it stands: its day and time with a move applied, and what became of it ('open', 'skip',
+ * 'partial' or 'done'). Null for a weekly schedule.
+ * @param {any} plan @returns {{ date: string, time: string | null, action: string } | null}
+ */
+export function oneTimeSession (plan) {
+  if (plan?.kind !== 'once') return null
+  const slot = buildSlot(plan, plan.date, plan.exceptions?.[plan.date])
+  return slot && { date: slot.dateKey, time: slot.time, action: slot.action }
+}
+
+/**
+ * What an edit of a schedule does to its sessions that were moved, skipped or added. The one rule, for every edit:
+ * 1. An edit that leaves the days as they are leaves all of them as they are. Watched sessions are never touched.
+ * 2. A one-time schedule's day and time are those of its one session (`oneTimeSession`), so saving it puts the session there: the
+ *    move or skip it had is over. A partly watched one is moved there itself and keeps what was watched.
+ * 3. New weekdays count from today (from tomorrow when today is a new day whose time has passed): no session is missed that was
+ *    never planned. The one missed before on a day that stays is kept.
+ * 4. A move or skip still ahead, of a day no longer scheduled, is over.
+ * 5. One session a day: an added one gives way to the schedule's own, a moved one too (then its own day stays without one). On a day
+ *    whose own session is skipped or moved away they stay. A partly watched one that was moved there is the day's own from then on.
+ * It writes only what every version stores and merges: `date`, `time`, `startDate` and exceptions.
+ * @param {any} prev the schedule before @param {any} next as edited, with the exceptions to go on from
+ * @param {{ now: number, startDate?: string | null }} o `startDate`: a start that was asked for
+ * @returns {any} `next` with its days settled
+ */
+export function settleEditedDays (prev, next, { now, startDate = null }) {
+  const todayKey = localDateKey(now)
+  const exceptions = { ...(next.exceptions || {}) }
+  const stamp = (key, ex) => { exceptions[key] = { ...ex, updatedAt: nextFieldTimestamp(next, exceptions[key]?.updatedAt, now) } }
+  const isExtraKey = (key) => key.startsWith('add:')
+  const isOff = (ex) => ex?.action === 'skip' || ex?.action === 'move'
+  const dropExtrasOn = (isTaken) => {
+    for (const [key, ex] of Object.entries(exceptions)) {
+      if (isExtraKey(key) && (ex.action === 'add' || ex.action === 'partial') && isTaken(dateOfKey(key))) stamp(key, { action: 'cleared' })
+    }
+  }
+
+  if (next.kind === 'once') {
+    const session = oneTimeSession({ ...prev, exceptions })
+    const isSameDay = session != null && session.action !== 'skip' && session.date === next.date
+    if (isSameDay && (session.time === next.time || session.action === 'done')) {
+      return { ...next, date: prev.date, time: session.time === next.time ? prev.time : next.time, startDate: startDate || prev.startDate }
+    }
+    if (session?.action === 'partial') {
+      stamp(prev.date, { ...exceptions[prev.date], toDate: next.date, toTime: next.time })
+      dropExtrasOn((day) => day === next.date)
+      return { ...next, date: prev.date, startDate: startDate || prev.startDate, exceptions }
+    }
+    for (const [key, ex] of Object.entries(exceptions)) {
+      if (isExtraKey(key) || !isOff(ex)) continue
+      if (prev.kind === 'once' || key === next.date || (ex.toDate || key) >= todayKey) stamp(key, { action: 'cleared' })
+    }
+    dropExtrasOn((day) => day === next.date)
+    return { ...next, startDate: startDate || next.date, exceptions }
+  }
+
+  const dayOf = (key) => isoWeekday(parseLocalDateKey(key))
+  const days = new Set(next.weekdays || [])
+  const before = new Set(prev.kind === 'weekly' ? prev.weekdays : [])
+  const isSame = days.size === before.size && [...days].every((d) => before.has(d))
+  // A start still ahead on a weekly schedule is the "from tomorrow" of an earlier edit: today is a new day again.
+  const startsLater = prev.kind === 'weekly' && prev.startDate > todayKey
+  let start = prev.startDate
+  if ([...days].some((d) => !before.has(d)) || startsLater) {
+    const isTodayNew = days.has(dayOf(todayKey)) && (startsLater || !before.has(dayOf(todayKey)))
+    start = isTodayNew && next.time && localDateTimeMs(todayKey, next.time) < now ? addDaysToKey(todayKey, 1) : todayKey
+    // A one-time schedule's start that is not its day was set on purpose.
+    if (prev.kind === 'once' && prev.startDate !== prev.date && prev.startDate > start) start = prev.startDate
+  }
+  if (startDate) start = startDate
+  if (isSame) return { ...next, startDate: start }
+
+  if (start > prev.startDate) {
+    const older = { ...prev, exceptions }
+    const resolvedMs = lastResolvedMs(older, now)
+    const missed = listPlanSlots(older, localDateKey(addLocalDays(startOfLocalWeek(now), -7)), addDaysToKey(start, -1)).filter((s) =>
+      !s.isExtra && !s.moved && (s.action === 'partial' || (s.action === 'open' && days.has(dayOf(s.exKey)) && s.evalMs >= (Number(prev.createdAt) || 0))) && s.anchorMs > resolvedMs)
+    const last = missed[missed.length - 1]
+    // Kept as a move to its own day, which a later start does not hide.
+    if (last) stamp(last.exKey, last.action === 'partial' ? { ...last.ex, toDate: last.exKey } : { action: 'move', toDate: last.exKey })
+  }
+  for (const [key, ex] of Object.entries(exceptions)) {
+    if (isExtraKey(key) || !isOff(ex) || key < todayKey) continue
+    if (!days.has(dayOf(key)) || (prev.kind === 'once' && ex.action === 'skip')) stamp(key, { action: 'cleared' })
+  }
+  const hasOwn = (day) => day >= todayKey && day >= start && days.has(dayOf(day)) && !isOff(exceptions[day])
+  for (const [key, ex] of Object.entries(exceptions)) {
+    if (!isExtraKey(key) && ex.action === 'move' && ex.toDate && ex.toDate !== key && hasOwn(ex.toDate)) stamp(key, { action: 'skip' })
+    if (!isExtraKey(key) && ex.action === 'partial' && ex.toDate && ex.toDate !== key && hasOwn(ex.toDate) && [undefined, 'cleared'].includes(exceptions[ex.toDate]?.action)) {
+      const { toDate, toTime: _time, ...watched } = ex
+      stamp(toDate, watched)
+      stamp(key, { action: 'skip' })
+    }
+  }
+  dropExtrasOn(hasOwn)
+  return { ...next, startDate: start, exceptions }
+}
+
 /** Grace while a timed session is still "now": the length of its episodes. */
 function graceMsOf (slot, media) {
   return (slot.span || 1) * (Number(media?.duration) || 24) * MINUTE_MS

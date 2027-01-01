@@ -9,6 +9,7 @@ import { development, keyboardVisible } from '../main/util.js'
 import { SUPPORTS } from '../main/support.js'
 import { ExtensionApprovals, FileManager, MediaSession, MpvPlayer, QrScanner, RemoteDiscovery, TvChannels } from '../main/plugin.js'
 import { ipcWire } from '../main/ipc.js'
+import { nextNotificationId } from '../main/notificationIds.js'
 import { unpackSubtitle } from '../../../common/modules/player/subtitleOverJson.js'
 import { stageMessage } from '../../../common/modules/stageMessage.js'
 import { parseMalTrailers } from '../../../common/modules/anime/showVideos.js'
@@ -251,7 +252,18 @@ window.torrent = {
   stream: (id, hash, magnet, base64, wanted) => send('torrent', { id, hash, magnet, base64, wanted }),
   // The same message the desktop sends (common/modules/stageMessage.js): which episode it is for, the server's proven files
   // and the proof run were left out here, so the engine chose a pack's files by their names alone.
-  stage: (id, hash, path, episodes, opts) => send('stage', stageMessage(id, hash, path, episodes, opts)),
+  // Encode Uint8Array `.torrent` bytes into a JSON-safe base64 envelope so Capacitor's JSON bridge never corrupts binary data.
+  stage: (id, hash, path, episodes, opts) => {
+    let safeId = id
+    if (id instanceof Uint8Array) {
+      let bin = ''
+      for (let i = 0; i < id.length; i += 0x8000) {
+        bin += String.fromCharCode(...id.subarray(i, i + 0x8000))
+      }
+      safeId = { __shiroB64Bytes: btoa(bin) }
+    }
+    return send('stage', stageMessage(safeId, hash, path, episodes, opts))
+  },
   complete: (hash) => send('complete', hash),
   unload: (data) => sendIfReady('unload', data),
   untrack: (hash) => send('untrack', hash),
@@ -260,6 +272,7 @@ window.torrent = {
   resume: (hash) => send('resume', hash),
   setPriority: (hash, priority) => send('set_priority', { hash, priority }),
   dropEpisode: (hash, index) => send('drop_episode', { hash, index }),
+  dropPaths: (hash, paths) => send('drop_paths', { hash, paths }),
   bringFile: (hash, index, confirmed) => send('bring_file', { hash, index, confirmed: confirmed === true }),
   leaveFile: (hash, index) => send('leave_file', { hash, index }),
   reannounce: (hash) => send('reannounce', hash),
@@ -279,6 +292,7 @@ window.torrent = {
   onUntrack: (callback) => addListener('untrack', callback),
   onUntrackMany: (callback) => addListener('untrack_many', callback),
   onAway: (callback) => addListener('away', callback),
+  onRefused: (callback) => addListener('refused', callback),
   onStage: (callback) => addListener('staging', callback),
   onSeed: (callback) => addListener('seeding', callback),
   onComplete: (callback) => addListener('completed', callback),
@@ -344,23 +358,50 @@ function _decodeBase64Bytes (b64) {
   return out
 }
 
+function _encodeBase64Bytes (view) {
+  const bytes = view instanceof Uint8Array
+    ? view
+    : new Uint8Array(view.buffer, view.byteOffset, view.byteLength)
+  let bin = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk))
+  }
+  return btoa(bin)
+}
+
+function _stripHeaders (headers, denySet) {
+  const out = {}
+  for (const [k, v] of Object.entries(headers || {})) {
+    if (denySet.has(String(k).toLowerCase())) continue
+    out[k] = v
+  }
+  return out
+}
+
+const _EXT_INITIAL_STRIP_HEADERS = new Set(['cookie', 'host', 'origin', 'connection', 'content-length', 'transfer-encoding'])
+const _EXT_CROSS_ORIGIN_STRIP_HEADERS = new Set(['authorization', 'proxy-authorization', 'cookie'])
+
 async function _androidExtensionFetch (rawUrl, options = {}) {
   const MAX_REDIRECTS = 5
   const TIMEOUT_MS = Math.max(1000, Math.min(30_000, Number(options?.timeoutMs) || 20_000))
-  const MAX_BYTES = 10 * 1024 * 1024
+  const MAX_BYTES = Math.max(1024, Math.min(15 * 1024 * 1024, Number(options?.maxBodyBytes) || 10 * 1024 * 1024))
   let currentUrl = String(rawUrl || '').trim()
-  let currentMethod = ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH'].includes(String(options?.method || 'GET').toUpperCase())
-    ? String(options.method).toUpperCase()
-    : 'GET'
+  const askedMethod = String(options?.method || 'GET').toUpperCase()
+  let currentMethod = ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH'].includes(askedMethod) ? askedMethod : 'GET'
   let currentBody = options?.body
-  let currentHeaders = { ...(options?.headers || {}) }
+  let currentHeaders = _stripHeaders(options?.headers, _EXT_INITIAL_STRIP_HEADERS)
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const isBinaryBody = currentBody instanceof Uint8Array || ArrayBuffer.isView(currentBody)
+    const bodyPayload = isBinaryBody
+      ? { body: '', bodyBase64: _encodeBase64Bytes(currentBody) }
+      : { body: typeof currentBody === 'string' ? currentBody : (currentBody != null ? String(currentBody) : '') }
     const res = await RemoteDiscovery.extensionFetch({
       url: currentUrl,
       method: currentMethod,
       headers: currentHeaders,
-      body: typeof currentBody === 'string' ? currentBody : (currentBody != null ? String(currentBody) : ''),
+      ...bodyPayload,
       timeoutMs: TIMEOUT_MS,
       maxBytes: MAX_BYTES
     })
@@ -372,15 +413,17 @@ async function _androidExtensionFetch (rawUrl, options = {}) {
       const loc = locKey ? hdrs[locKey] : ''
       if (loc) {
         if (hop === MAX_REDIRECTS) return { ok: false, error: 'Too many redirects.' }
-        const prevOrigin = new URL(currentUrl).origin
-        currentUrl = new URL(loc, currentUrl).toString()
-        if (new URL(currentUrl).origin !== prevOrigin) {
-          const stripped = {}
-          for (const [k, v] of Object.entries(currentHeaders)) {
-            if (k.toLowerCase() === 'authorization' || k.toLowerCase() === 'proxy-authorization') continue
-            stripped[k] = v
-          }
-          currentHeaders = stripped
+        const prevParsed = new URL(currentUrl)
+        const nextParsed = new URL(loc, currentUrl)
+        if (nextParsed.protocol !== 'http:' && nextParsed.protocol !== 'https:') {
+          return { ok: false, error: 'Only http and https redirects are permitted.' }
+        }
+        if (prevParsed.protocol === 'https:' && nextParsed.protocol === 'http:') {
+          return { ok: false, error: 'Blocked insecure redirect from https to http.' }
+        }
+        currentUrl = nextParsed.toString()
+        if (nextParsed.origin !== prevParsed.origin) {
+          currentHeaders = _stripHeaders(currentHeaders, _EXT_CROSS_ORIGIN_STRIP_HEADERS)
         }
         if (status === 303 || ((status === 301 || status === 302) && currentMethod === 'POST')) {
           currentMethod = 'GET'
@@ -593,9 +636,11 @@ window.android = {
       return { granted: false, error: 'Unable to open "All files access" settings on this device.' }
     }
     return new Promise((resolve) => {
-      const listener = Capacitor.addListener('appStateChange', async (state) => {
-        if (state.isActive) {
-          listener.remove()
+      let settled = false
+      const listenerPromise = Capacitor.addListener('appStateChange', async (state) => {
+        if (state.isActive && !settled) {
+          settled = true
+          listenerPromise.then((h) => h?.remove?.()).catch(() => {})
           if (await FileManager.hasAllFilesAccess()) resolve({ granted: true })
           else resolve({ granted: false, error: 'To use another download folder, allow "All files access" for Shiro. Close this message to open that screen.' })
         }
@@ -657,7 +702,7 @@ window.android = {
       }
       await LocalNotifications.schedule({
         notifications: [{
-          id: Math.floor(Date.now() % 2147480000),
+          id: nextNotificationId(),
           title: String(title).slice(0, 100),
           body: String(body).slice(0, 220),
           smallIcon: 'ic_filled'

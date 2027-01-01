@@ -18,6 +18,15 @@
 /** Controls: a click on one of these, or on anything inside one, is theirs. */
 export const CONTROLS = 'button, a[href], input, select, textarea, label, summary, [role="button"], [role="menuitem"], [role="tab"], [role="option"], [role="link"], [role="switch"], [role="checkbox"], [contenteditable=""], [contenteditable="true"]'
 
+/**
+ * Whether a key pressed inside `node` is for a control of its own in there (a button in a clickable row), not for `node`.
+ * @param {any} node @param {any} target the element the key was pressed on
+ */
+export function innerControl (node, target) {
+  const control = target === node ? null : target?.closest?.(CONTROLS)
+  return !!control && control !== node && node.contains(control)
+}
+
 /** An element that answers its own click and Enter with its hover text, whatever it sits in. */
 export const OWN_CLICK = '[data-tip-own-click]'
 /** @param {any} target the element clicked or focused */

@@ -51,8 +51,26 @@ export default class Thumbnails {
     return url
   }
 
+  #isTranscodedSource () {
+    if (!this.current) return false
+    if (this.current.remoteFile && this.current.remoteStreamQuality && this.current.remoteStreamQuality !== 'original') {
+      return true
+    }
+    const url = String(this.current.url || '')
+    if (!url) return false
+    try {
+      const u = new URL(url, 'http://localhost')
+      if (/\/remote\/v1\/hls\//i.test(u.pathname)) return true
+      if (/\/remote\/v1\/stream\//i.test(u.pathname)) {
+        const q = String(u.searchParams.get('quality') || '').trim().toLowerCase()
+        if (q && q !== 'original') return true
+      }
+    } catch {}
+    return false
+  }
+
   #currentSource () {
-    if (!this.current) return null
+    if (!this.current || this.#isTranscodedSource()) return null
     return {
       url: this.current.url || '',
       localPath: (!SUPPORTS.isAndroid && this.current.localFile && this.current.path) ? this.current.path : '',
@@ -93,7 +111,7 @@ export default class Thumbnails {
   }
 
   start () {
-    if (this.#destroyed || !this.current || this.externalPlayback || !this.engine) return
+    if (this.#destroyed || !this.current || this.externalPlayback || !this.engine || this.#isTranscodedSource()) return
     const dur = Number(this.engine.duration || this.safeduration) || 0
     if (!Number.isFinite(dur) || dur <= 0) return
     this.#interval = dur / 300 < 5 ? 5 : dur / 300
@@ -137,7 +155,7 @@ export default class Thumbnails {
   }
 
   async get (percent) {
-    if (this.#destroyed || !this.current || this.externalPlayback || !this.#interval || !this.safeduration) return ''
+    if (this.#destroyed || !this.current || this.externalPlayback || !this.#interval || !this.safeduration || this.#isTranscodedSource()) return ''
     const index = Math.max(0, Math.floor((Number(percent) || 0) / 100 * this.safeduration / this.#interval))
     if (this.#thumbnails.has(index)) return this.#thumbnails.get(index)
     const targetTime = index * this.#interval

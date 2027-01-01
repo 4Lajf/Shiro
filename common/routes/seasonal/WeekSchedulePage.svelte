@@ -17,18 +17,21 @@
     weekColumns,
     weekStart,
     weekStatus,
+    weekIncomplete,
     weekListMode,
     selectedScheduleDay,
     refreshWeekSchedule,
     shiftWeek,
     goToThisWeek,
+    moveScheduleToNow,
     scheduleView,
     setScheduleView,
     getAiringLoadedWeekMs,
+    isAiringWeekLoading,
     resetAiringLoadedWeek,
     restoreScheduleViewIfOverridden
   } from '@/modules/seasonal/scheduleStores.js'
-  import { startOfLocalDay, startOfWeekMonday } from '@/modules/seasonal/weekSchedule.js'
+  import { startOfLocalDay, startOfWeekMonday, withToday } from '@/modules/seasonal/weekSchedule.js'
   import { scheduleCredited, scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { settings } from '@/modules/settings.js'
@@ -55,6 +58,8 @@
   const dubAiring = animeSchedule.dubAiring
   const subAiring = animeSchedule.subAiring
 
+  moveScheduleToNow()
+
   let refreshing = false
   let nowMs = Date.now()
   let nowTimer
@@ -68,7 +73,10 @@
     resetAiringLoadedWeek()
     airingModeInitialized = false
     mounted = true
-    nowTimer = setInterval(() => { nowMs = Date.now() }, 30_000)
+    nowTimer = setInterval(() => {
+      nowMs = Date.now()
+      if (moveScheduleToNow() && $scheduleView === 'airing') showAiring()
+    }, 30_000)
     nowTimer.unref?.()
   })
   onDestroy(() => {
@@ -83,7 +91,7 @@
       airingModeInitialized = true
       weekListMode.value = Helper.hasList() ? 'show' : 'all'
     }
-    if (getAiringLoadedWeekMs() !== weekStart.value?.getTime() && weekStatus.value !== 'loading') refreshWeekSchedule({ force: true })
+    if (getAiringLoadedWeekMs() !== weekStart.value?.getTime() && !isAiringWeekLoading()) refreshWeekSchedule({ force: true })
   }
 
   async function refresh () {
@@ -206,7 +214,7 @@
 
   // ---- Both views ---------------------------------------------------------------------------------------------------------
 
-  $: displayColumns = $scheduleView === 'calendar' ? calendarColumns : $weekColumns
+  $: displayColumns = $scheduleView === 'calendar' ? calendarColumns : withToday($weekColumns, todayKey)
   $: entryComponent = $scheduleView === 'calendar' ? CalendarEntry : WeekEntry
 
   // A narrow window scrolls the week sideways: bring the selected day (or today) into view when the week changes.
@@ -395,6 +403,17 @@
         <div class='cal-notice-actions d-flex align-items-center'>
           <button type='button' class='ui-btn ui-btn-primary ui-btn-sm' on:click={migrateAllLocal}>Move all to my account</button>
           <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={() => { batchMigrateDismissed = true }}>Not now</button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  {#if airing && $weekIncomplete && $weekStatus !== 'error'}
+    <div class='cal-notice-bar px-20 pb-10 flex-shrink-0'>
+      <div class='cal-notice d-flex align-items-center flex-wrap'>
+        <span class='cal-notice-text'>Couldn’t load the whole schedule. Some shows may be missing.</span>
+        <div class='cal-notice-actions d-flex align-items-center'>
+          <button type='button' class='ui-btn ui-btn-primary ui-btn-sm' use:click={refresh} disabled={loading}>Try again</button>
         </div>
       </div>
     </div>
@@ -727,7 +746,7 @@
     gap: 8px !important;
   }
   :global(:root.phone) .toolbar h2 {
-    font-size: 19px !important;
+    font-size: 20px !important;
     font-weight: 700 !important;
     line-height: 26px;
   }

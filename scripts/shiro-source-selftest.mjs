@@ -198,6 +198,8 @@ try {
     assert.deepEqual(list.results.map((r) => [r.hash[0], r.type]), [['b', 'alt'], ['a', 'alt']], 'arrival order, never "best"')
     assert.deepEqual(list.privateResults, [])
     assert.equal(list.autoplay, list.results[0], 'autoplay takes the first row as it came')
+    const [pack] = extensionModalView([{ title: '[C] Show - 01-12', hash: hex('c'), link: 'magnet:c', type: 'batch' }]).results
+    assert.deepEqual([pack.type, pack.batch], ['alt', true], 'a batch row is listed like the others and stays marked as a batch')
   })
 
   await ok('the index lacks the episode: it is asked to judge it (POST /requests); no rows now, and no search of the app\'s own', async () => {

@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { createReleaseIndexClient, connectReleaseIndex, followShiroSource, releaseIndexBase, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL, releaseIndexManifest, connectedSourceTrackers } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { releaseIndexSearchRows } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
+import { noteEpisodeZero } from '../common/modules/anime/nextEpisode.js'
 import { applySeederCheck } from '../common/modules/seasonal/grab/modalView.js'
 
 const hex = (c) => c.repeat(40)
@@ -475,6 +476,21 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
 // /anime/anilist/{id}.json after the switch).
 {
   assert.deepEqual(wholeFileReads, [], 'no whole-show file read')
+}
+
+// 11. The index counts a prologue as its first episode (anime/nextEpisode.js): episode 0 is asked for as 1, episode 5 of such a show as 6.
+{
+  noteEpisodeZero(146065, true)
+  const paths = []
+  const fetch = async (url, o) => { paths.push(`${new URL(url).pathname}${o?.body ? ` ${JSON.parse(o.body).episode}` : ''}`); return { ok: false, status: 404, json: async () => null } }
+  const client = createReleaseIndexClient({ base: 'https://index.test', fetch })
+  await client.listFile({ anilistId: 146065, episode: 0 })
+  await client.rankFile({ anilistId: 146065, episode: 5 })
+  await client.rank({ anilistId: 146065, episode: 0 }, {})
+  await client.rankFile({ anilistId: 1, episode: 5 })
+  await client.rankFile({ anilistId: 2, episode: 0 })
+  assert.deepEqual(paths, ['/anime/anilist/146065/1.list.json', '/anime/anilist/146065/6.rank.json', '/rank 1', '/anime/anilist/1/5.rank.json', '/anime/anilist/2/1.rank.json'])
+  assert.equal((await client.rank({ anilistId: 1, episode: null }, {})).status, 'none')
 }
 
 console.log('release-index-client selftest: ok')

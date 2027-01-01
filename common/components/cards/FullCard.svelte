@@ -28,7 +28,7 @@
   $: hasSpoiler = $settings.spoilerStatus.includes(media?.mediaListEntry?.status ?? 'NOTONLIST')
   $: hideScore = hasSpoiler && ['strict', 'hermit'].includes($settings.spoilers)
   $: hideDuration = hasSpoiler && ['hermit'].includes($settings.spoilers)
-  $: hideDesc = hasSpoiler && ['strict', 'hermit'].includes($settings.spoilers)
+  $: hideDesc = hasSpoiler && ['moderate', 'strict', 'hermit'].includes($settings.spoilers)
 
   function viewMedia () {
     if (_variables?.fileEdit) _variables.fileEdit(media)

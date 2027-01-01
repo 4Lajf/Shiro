@@ -3,6 +3,7 @@
  * Run: node --experimental-default-type=module electron/src/main/localIndex/listStore.selftest.mjs
  */
 import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -325,6 +326,52 @@ try {
     o.store.keepNewer(7, 1, list('later', 3, new Date(o.now).toISOString()))
     o.store.keepBuilt(7, 1, list('here', 2))
     assert.deepEqual([o.store.recentEvents.length, o.store.stats.builtCount], [2, 2], 'nor that this device found some of the same')
+  }
+  { // room is made on the disk
+    const DAY = 24 * 60 * MINUTE
+    const snapshot = { at: 0, has: [] }
+    const dir = path.join(tmp, 'room')
+    const store = createListStore({ dataDir: dir, seedStore: { ready: true, has: (id, ep) => snapshot.has.includes(`${id}:${ep}`), get meta () { return { generatedAt: new Date(snapshot.at).toISOString() } }, getRankPayload: () => null }, nowFn: () => Date.now(), getTrackers: () => [], log: () => {}, diskMb: 0.000001 })
+    const fileOf = (id, ep, res = '') => path.join(dir, 'anilist', String(id), `${ep}.rank.${res}json.gz`)
+    const save = (id, ep, days, resolution = '') => {
+      store.write(id, ep, list('x'), { resolution })
+      const at = new Date(Date.now() - days * DAY)
+      fs.utimesSync(fileOf(id, ep, resolution && `${resolution}.`), at, at)
+    }
+    const left = () => fs.readdirSync(path.join(dir, 'anilist')).flatMap((id) => fs.readdirSync(path.join(dir, 'anilist', id)).map((name) => `${id}/${name.replace(/rank\.|json\.gz/g, '')}`)).sort()
+    const trim = (o = {}) => store.trim({ isNeeded: (id) => id === 1, neededForMs: 180 * DAY, ...o })
+    save(1, 1, 400) // asked for
+    save(2, 1, 400)
+    save(2, 2, 5) // new
+    save(3, 1, 100)
+    save(3, 1, 100, '720') // only a viewer asks for one of these
+    save(4, 1, 100) // the snapshot has something older, and nothing would look for a newer one
+    save(5, 1, 100) // the snapshot has something later
+    snapshot.has = ['4:1']
+    snapshot.at = Date.now() - 200 * DAY
+    fs.writeFileSync(`${fileOf(2, 9)}.tmp.123`, 'x')
+    fs.utimesSync(`${fileOf(2, 9)}.tmp.123`, 1, 1)
+    assert.ok(store.read(2, 1))
+    assert.equal(await trim({ isOver: () => true }), 0)
+    assert.equal(await trim(), 2)
+    assert.deepEqual(left(), ['1/1.', '2/2.', '3/1.', '3/1.720.', '4/1.'])
+    assert.deepEqual([store.read(2, 1), store.stats.cachedFiles, fs.existsSync(path.join(dir, 'anilist', '5'))], [null, 5, false])
+    assert.equal(await trim({ hasServer: true }), 1, 'a private server answers before the snapshot')
+    assert.deepEqual(left(), ['1/1.', '2/2.', '3/1.', '3/1.720.'])
+
+    // Only as many as there is no room for, the oldest first; one that is saved again meanwhile is another one.
+    const roomy = createListStore({ dataDir: path.join(tmp, 'roomy'), seedStore: { ready: false }, nowFn: () => Date.now(), getTrackers: () => [], log: () => {}, diskMb: 0.0015 })
+    const noise = () => ({ sections: { recommended: Array.from({ length: 10 }, () => ({ hash: crypto.randomBytes(20).toString('hex') })) } })
+    for (let ep = 1; ep <= 5; ep++) {
+      roomy.write(9, ep, noise())
+      const at = new Date(Date.now() - (100 - ep) * DAY)
+      fs.utimesSync(path.join(tmp, 'roomy', 'anilist', '9', `${ep}.rank.json.gz`), at, at)
+    }
+    const room = () => roomy.trim({ isNeeded: () => false, neededForMs: 1 })
+    const removed = await room()
+    assert.ok(removed > 0 && removed < 5)
+    assert.deepEqual([1, 2, 3, 4, 5].filter((ep) => roomy.read(9, ep)), [1, 2, 3, 4, 5].slice(removed))
+    assert.equal(await room(), 0)
   }
   { // thousands of releases on both sides
     const o = make()

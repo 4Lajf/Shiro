@@ -5,8 +5,9 @@
   import { sort, filter } from '@/modules/notification/util.js'
   import { Search, MailCheck, X } from 'lucide-svelte'
   import { playActive } from '@/components/TorrentButton.svelte'
+  import { playSavedEpisode } from '@/modules/seasonal/grab/savedEpisode.js'
   import SoftModal from '@/components/modals/SoftModal.svelte'
-  import { handleAnime } from '@/modules/anime/anime.js'
+  import { handleAnime, handlePlay } from '@/modules/anime/anime.js'
   import { modal, page, requestedSettingsTab } from '@/modules/navigation.js'
   import { click } from '@/modules/lib/click.js'
   import { phoneLayout } from '@/modules/layout.js'
@@ -67,21 +68,45 @@
   }
 
   /**
-   * Handles notification click by either opening
-   * the anime view or starting playback/prompting torrent
+   * Handles notification click by teleporting the viewer directly to the notification's context:
+   * - `HOME` notices go to Home
+   * - `VIEW` / delayed / announcement / show-level notices open the show's details modal
+   * - `PLAY` / `TORRENT` episode notices open the episode release picker / active download for that episode
    *
    * @param {Object} notification
    * @param {boolean} [view=false]
    */
-  function handleClick(notification, view = false) {
+  async function handleClick(notification, view = false) {
     localNotifications.update((n) => {
       const found = n.find((x) => x.uid === notification.uid)
       if (found) found.read = true
       return [...n]
     })
     close()
-    if (view) handleAnime({ id: notification.id })
-    else playActive(notification.hash, { media: { id: notification.id }, episode: notification.episode }, notification.magnet, notification.click_action === 'PLAY')
+    const action = String(notification?.click_action || '').toUpperCase()
+    if (action === 'HOME') {
+      page.navigateTo(page.HOME)
+      return
+    }
+    const launch = String(notification?.activation?.launch || '')
+    if (!notification?.id && launch) {
+      if (/^shiro:\/\/home/i.test(launch)) { page.navigateTo(page.HOME); return }
+      if (/^shiro:\/\/schedule/i.test(launch)) { page.navigateTo(page.SCHEDULE); return }
+      if (/^shiro:\/\/library/i.test(launch)) { page.navigateTo(page.TORRENT_MANAGER); return }
+      if (/^shiro:\/\/settings/i.test(launch)) { page.navigateTo(page.SETTINGS); return }
+    }
+    if (view || action === 'VIEW' || notification?.delayed || (!notification?.hash && !notification?.magnet && notification?.episode == null)) {
+      if (notification?.id) handleAnime({ id: notification.id })
+      return
+    }
+    if (action === 'PLAY' && notification?.id) {
+      const ep = Array.isArray(notification.episode) ? notification.episode[0] : notification.episode
+      handlePlay(notification.id, ep, true)
+      return
+    }
+    const ep = Array.isArray(notification.episode) ? notification.episode[0] : notification.episode
+    if (notification.saved && await playSavedEpisode({ mediaId: notification.id, episode: ep, path: notification.savedPath }).catch(() => false)) return
+    playActive(notification.hash, { media: { id: notification.id }, episode: ep }, notification.magnet, action === 'PLAY' || action === 'TORRENT')
   }
 
   /**

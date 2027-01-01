@@ -11,10 +11,19 @@
   import { genreList, tagList } from '@/modules/anime/anime.js'
   import CustomDropdown from '@/components/CustomDropdown.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
-  import { LOGO_LANG_OPTIONS } from '@/modules/settingsOptions.js'
+  import { LOGO_LANG_OPTIONS, SPOILER_STATUS_OPTIONS, spoilerStatusFor } from '@/modules/settingsOptions.js'
+  import { freeName } from '@/modules/util.js'
+  import { homeAfterRename } from '@/modules/homeOwnSections.js'
+  import { noteFeedRename } from '@/modules/remoteServer/client.js'
   import Helper from '@/modules/providers/helper.js'
   export let settings
   export let simple = false
+  /** A new name for one of the viewer's rows: its place, sort and format on Home go along. */
+  function renameOwn (list, index, name) {
+    if (list === 'rssFeedsNew') noteFeedRename(settings, index, name)
+    settings.homeSections = homeAfterRename(settings, list, index, name)
+    settings[list][index][0] = name
+  }
   const listStatus = [['Watching', 'CURRENT'], ['Planning', 'PLANNING'], ['Paused', 'PAUSED'], ['Completed', 'COMPLETED'], ['Dropped', 'DROPPED'], ['Rewatching', 'REPEATING']]
 
   const THEME_OPTIONS = [
@@ -135,11 +144,11 @@
 </SettingCard>
 
 <SettingCard title='Spoiler control' description='Minimal hides images, Moderate also descriptions, Strict also titles and ratings, Hermit also durations.'>
-  <SelectMenu variant='control' class='bg-dark w-150 mw-full' label='Spoiler control' options={SPOILER_OPTIONS} bind:value={settings.spoilers} on:change={(event) => { if (event.detail === 'off') settings.spoilerStatus = [] }} />
+  <SelectMenu variant='control' class='bg-dark w-150 mw-full' label='Spoiler control' options={SPOILER_OPTIONS} bind:value={settings.spoilers} on:change={(event) => { settings.spoilerStatus = spoilerStatusFor(event.detail, settings.spoilerStatus) }} />
 </SettingCard>
 {#if settings.spoilers !== 'off'}
   <SettingCard title='Spoiler status' description='List statuses where spoilers are hidden.'>
-    <ChoiceChips label='Spoiler Status' options={listStatus.filter(option => option[1] !== 'COMPLETED').map(([label, value]) => ({ value, label }))} values={settings.spoilerStatus} on:change={(e) => { settings.spoilerStatus = e.detail }} />
+    <ChoiceChips label='Spoiler Status' options={SPOILER_STATUS_OPTIONS} values={settings.spoilerStatus} on:change={(e) => { settings.spoilerStatus = e.detail }} />
   </SettingCard>
 {/if}
 
@@ -189,12 +198,14 @@
 
 <h4 class='mb-10 font-weight-bold'>Notifications</h4>
 
-<SettingCard title='System notifications' description='Also show notifications in your system, not only in the app.'>
-  <div class='custom-switch fit-content'>
-    <input type='checkbox' id='system-notify' bind:checked={settings.systemNotify} />
-    <label for='system-notify'>{settings.systemNotify ? 'On' : 'Off'}</label>
-  </div>
-</SettingCard>
+{#if !SUPPORTS.isTV && !SUPPORTS.isWebOS}
+  <SettingCard title='System notifications' description='Also show notifications in your system, not only in the app.'>
+    <div class='custom-switch fit-content'>
+      <input type='checkbox' id='system-notify' bind:checked={settings.systemNotify} />
+      <label for='system-notify'>{settings.systemNotify ? 'On' : 'Off'}</label>
+    </div>
+  </SettingCard>
+{/if}
 {#if Helper.isAniAuth()}
   <!-- On/Off: with AniList's "is out in Japan" airing notices dropped (owner 2026-11-09: "Notify only when subs are out"), All and
        Limited show the same thing. Stored values stay: off is 'none', on keeps a saved 'limited' and otherwise is 'all'. -->
@@ -252,14 +263,14 @@
   <div>
     {#each settings.rssFeedsNew as _, i}
       <div class='input-group rss-row mb-10 w-500 mw-full'>
-        <input type='text' class='form-control w-150 mw-full bg-dark text-truncate' placeholder='New Releases' autocomplete='off' bind:value={settings.rssFeedsNew[i][0]} />
+        <input type='text' class='form-control w-150 mw-full bg-dark text-truncate' placeholder='New Releases' autocomplete='off' value={settings.rssFeedsNew[i][0] ?? ''} on:input={(e) => renameOwn('rssFeedsNew', i, e.currentTarget.value)} />
         <input id='rss-feed-{i}' type='text' class='w-400 form-control mw-full bg-dark text-truncate' placeholder='Feed address' autocomplete='off' bind:value={settings.rssFeedsNew[i][1]} />
         <div class='input-group-append'>
           <button type='button' aria-label='Remove feed' use:click={() => { settings.rssFeedsNew.splice(i, 1); settings.rssFeedsNew = settings.rssFeedsNew }} class='ui-btn ui-btn-danger text-nowrap'><Trash2 size='1.8rem' /><span>Remove</span></button>
         </div>
       </div>
     {/each}
-    <button type='button' use:click={() => { settings.rssFeedsNew[settings.rssFeedsNew.length] = ['New Releases', null] }} class='ui-btn ui-btn-primary'><span>Add Feed</span></button>
+    <button type='button' use:click={() => { settings.rssFeedsNew[settings.rssFeedsNew.length] = [freeName('New Releases', settings.rssFeedsNew.map(([title]) => title)), null] }} class='ui-btn ui-btn-primary'><span>Add Feed</span></button>
   </div>
 </SettingCard>
 
@@ -281,7 +292,8 @@
             class='form-control bg-dark text-capitalize text-truncate w-full'
             placeholder='Name'
             autocomplete='off'
-            bind:value={settings.customSections[i][0]}
+            value={settings.customSections[i][0] ?? ''}
+            on:input={(e) => renameOwn('customSections', i, e.currentTarget.value)}
           />
         </div>
         <div class='position-relative mw-0'>
@@ -293,7 +305,7 @@
         <button type='button' aria-label='Remove section' use:click={() => { settings.customSections.splice(i, 1); settings.customSections = settings.customSections }} class='ui-btn ui-btn-danger text-nowrap'><Trash2 size='1.8rem' /><span>Remove</span></button>
       </div>
     {/each}
-    <button type='button' use:click={() => { settings.customSections[settings.customSections.length] = ['New Section', [], [], [], []] }} class='ui-btn ui-btn-primary'><span>Add Section</span></button>
+    <button type='button' use:click={() => { settings.customSections[settings.customSections.length] = [freeName('New Section', settings.customSections.map(([title]) => title)), [], [], [], []] }} class='ui-btn ui-btn-primary'><span>Add Section</span></button>
   </div>
 </SettingCard>
 
@@ -323,7 +335,7 @@
 <SettingCard title='CSS variables' description='Your own colours and sizes, written as CSS variables.' stacked={true}>
   <div class='d-flex flex-column align-items-start'>
     <textarea class='form-control w-md-500 w-full bg-dark' placeholder='--accent-color: #e5204c;' bind:value={$variables} />
-    {#if !SUPPORTS.isAndroid}
+    {#if !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
       <button type='button' use:click={() => ELECTRON.openDevTools()} class='ui-btn ui-btn-primary mt-10'><span class='text-truncate'>Open Devtools</span></button>
     {/if}
   </div>

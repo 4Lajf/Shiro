@@ -8,6 +8,24 @@
 import { isVideoFilePath } from './videoFiles.js'
 import { maskLiteralTargetTitles } from './titleOwnedTokens.js'
 
+/** A number of four digits that can be an episode where nothing but its place says so: never a year (1900 on), nor a picture height unless the name states its own (`One Piece - 1080 [1080p]`). */
+const isLongCount = (token, name) => {
+  const n = Number(token)
+  if (!(n >= 1000 && n < 1900)) return false
+  return (n !== 1080 && n !== 1440) || /(?<!\d)(?:480|540|576|720|1080|1440|2160)[pi](?![a-z0-9])/i.test(name)
+}
+
+/** What ends a half count: the name, a space, a bracket, a dash, or in a dotted name its tags (`S01E07.5.1080p`, not `S01E07.5.Centimeters`). */
+const HALF_END = String.raw`\.5(?=v\d|$|[\s_[\]()-]|\.(?:\d{3,4}[pi]\b|(?:web|bd|blu-?ray|dvd|hdtv|multi|v\d)|[a-z0-9]{2,4}$))`
+const HALF_MARKED_RE = new RegExp(String.raw`(?:^|[^A-Za-z0-9])(?:S\d{1,2}E|(?<!\d[.,])\d{1,2}x|E(?:P(?:isode)?)?[\s._-]*)0*(\d{1,4})${HALF_END}`, 'i')
+const HALF_DASHED_RE = new RegExp(String.raw`\s[-–—]\s+0*(\d{1,4})\.5(?:v\d+)?(?=\s*(?:[[(]|$|\.[a-z0-9]{2,4}$)|\s+[-–—]\s)`, 'i')
+
+/** The half episode a marker states (`S01E07.5`, `EP07.5`, `1x07.5`), or null. A half episode is one of its own, never the whole one before it. @param {string} file */
+function halfMarked (file) {
+  const m = HALF_MARKED_RE.exec(file)
+  return m ? Number(m[1]) + 0.5 : null
+}
+
 /**
  * Explicit episode marker only — `S01E02`, `01x12`, or ` - 02 `. Deliberately strict: it is
  * better to return null than to read a resolution or a year as an episode.
@@ -17,6 +35,7 @@ import { maskLiteralTargetTitles } from './titleOwnedTokens.js'
 export function explicitEpisodeFromTitle (sourceTitle) {
   // A leading hexadecimal group tag is not season zero, episode 539.
   const file = String(sourceTitle || '').replace(/(^|[\\/])\s*\[0x[0-9a-f]+\]/gi, '$1 ')
+  if (halfMarked(file) != null) return null
   // Some long-running shows pad episode numbers to four digits. Only an
   // explicit episode anchor admits the extra digit; a bare year or resolution
   // must never become an episode number.
@@ -29,15 +48,17 @@ export function explicitEpisodeFromTitle (sourceTitle) {
   if (paddedE && Number(paddedE[1]) > 0) return { episode: Number(paddedE[1]) }
   const paddedDashed = file.match(/\s[-–]\s+0(\d{3})(?:v\d+)?(?!\.\d)(?:\s*[([.]|\s*$)/)
   if (paddedDashed && Number(paddedDashed[1]) > 0) return { episode: Number(paddedDashed[1]) }
-  const sxe = file.match(/(?:^|[^A-Za-z0-9])S(\d{1,2})E(\d{1,3})(?![0-9])/i)
+  const sxe = file.match(/(?:^|[^A-Za-z0-9])S(\d{1,2})E(\d{1,4})(?![0-9])/i)
   if (sxe) return { season: Number(sxe[1]), episode: Number(sxe[2]) }
   // Death Note-style `01x12` / `1x05` (not codecs like `H.264` / `x264` — those lack the season digits before x).
-  const nxn = file.match(/(?:^|[^A-Za-z0-9])(?<!\d[.,])(\d{1,2})x(\d{1,3})(?![0-9a-z])/i)
+  const nxn = file.match(/(?:^|[^A-Za-z0-9])(?<!\d[.,])(\d{1,2})x(\d{1,3}|1[0-8]\d{2})(?![0-9a-z])/i)
   if (nxn) return { season: Number(nxn[1]), episode: Number(nxn[2]) }
   const eOnly = file.match(/(?:^|[\s._-])E(?:P(?:isode)?)?[\s._-]*(\d{1,3})(?!\.\d)(?=$|[\s[()._-])/i)
   if (eOnly) return { episode: Number(eOnly[1]) }
   const dashed = file.match(/\s[-–]\s+(\d{1,3})(?!\.\d)(?:\s*[([.]|\s*$)/)
   if (dashed) return { episode: Number(dashed[1]) }
+  const long = file.match(/(?:^|[\s._-])E(?:P(?:isode)?)?[\s._-]*(\d{4})(?:v\d+)?(?!\.\d)(?=$|[\s[()._-])/i) || file.match(/\s[-–]\s+(\d{4})(?:v\d+)?(?!\.\d)(?:\s*[([.]|\s*$)/)
+  if (long && isLongCount(long[1], file)) return { episode: Number(long[1]) }
   return null
 }
 
@@ -46,14 +67,15 @@ export function explicitEpisodeFromTitle (sourceTitle) {
  * `S01E02-03`. Webrips of two-part shows ship one file per pair, so reading only the
  * first number makes the second episode of every pair invisible — and an unfindable
  * episode is what makes the caller fall back to downloading the entire season.
+ * A dashed number with a unit (`S01E05-10bit`, `S01E01-4K`, `S01E01-2nd Chance`) is no range.
  */
-const SXE_RUN_RE = /(?:^|[^A-Za-z0-9])S(\d{1,2})E(\d{1,3})((?:[-._\s]*E\d{1,3}|-\d{1,3})*)(?![0-9])/i
+const SXE_RUN_RE = /(?:^|[^A-Za-z0-9])S(\d{1,2})E(\d{1,4})((?:[-._\s]*E\d{1,4}|-\d{1,4}(?!\d|[\s._-]*bits?\b|(?:k|d|p|i|st|nd|rd|th)\b))*)(?![0-9])/i
 
 /** `01x12` / `01x12-13` style (same season×episode family as Death Note rips). */
-const NXN_RUN_RE = /(?:^|[^A-Za-z0-9])(?<!\d[.,])(\d{1,2})x(\d{1,3})((?:[-._\s]*\d{1,3})*)(?![0-9a-z])/i
+const NXN_RUN_RE = /(?:^|[^A-Za-z0-9])(?<!\d[.,])(\d{1,2})x(1[0-8]\d{2}|\d{1,3})((?:[-._\s]*\d{1,3})*)(?![0-9a-z])/i
 
 /** Dashed range with no season marker: `Show - 02-03 [1080p]`. */
-const DASHED_RUN_RE = /\s[-–]\s+(\d{1,3})\s*[-–]\s*(\d{1,3})(?!\.\d)(?:\s*[([.]|\s*$)/
+const DASHED_RUN_RE = /\s[-–]\s+(\d{1,3}|1[0-8]\d{2}(?=\s*[-–]\s*\d{4}))\s*[-–]\s*(\d{1,3}|(?<=\d{4}\s*[-–]\s*)1[0-8]\d{2})(?!\.\d)(?:\s*[([.]|\s*$)/
 
 /** Furthest a single file's episode run is believed to reach. */
 const MAX_RUN_GAP = 12
@@ -73,7 +95,7 @@ export function explicitEpisodesFromTitle (sourceTitle) {
   const run = file.match(SXE_RUN_RE)
   if (run) {
     const eps = [Number(run[2])]
-    for (const m of String(run[3] || '').matchAll(/([-._\s]*E?)(\d{1,3})/g)) {
+    for (const m of String(run[3] || '').matchAll(/([-._\s]*E?)(\d{1,4})/g)) {
       const n = Number(m[2])
       // A continuation has to read as the next episode. Without this, `S01E02-720p`
       // hands back episode 720 — the resolution, wearing the range's clothes.
@@ -121,7 +143,8 @@ export function explicitEpisodesFromTitle (sourceTitle) {
 function dedupeEpisodes (eps) {
   const out = []
   for (const n of eps) {
-    if (!Number.isFinite(n) || n <= 0 || out.includes(n)) continue
+    // Episode 0 stays (`S02E00`, a prologue): dropped, the loose scan took a number of the name for it, or the whole pack was fetched.
+    if (!Number.isFinite(n) || n < 0 || out.includes(n)) continue
     out.push(n)
   }
   return out.sort((a, b) => a - b)
@@ -138,11 +161,38 @@ const JUNK_EXTRA_RE =
 const CONTENT_EXTRA_TOKEN_RE =
   /(?:^|[\s[(_.-])(?:OVAs?|OADs?|ONAs?|Specials?|SPs?)(?:\s*[-#]?\s*\d+)?(?:$|[\s\])_.-]|(?<=\d)[[(])/i
 
+/** An episode's number and what follows it: its title, in a name that has one. */
+const TITLED_EPISODE_RE = /^(.*?(?:(?:^|[^A-Za-z0-9])(?:S\d{1,2}E\d{1,4}(?:-?E?\d{1,4})*|\d{1,2}x\d{2,3})(?:v\d+)?(?=[\s._-])|(?:^|\s[-–—]\s+)\d{1,4}(?:v\d+)?\s+[-–—]\s))(.+)$/i
+// (Letters are written out: the phone's engine has no `\p{L}`, see torrentSelection.js.)
+/** Where an episode's title ends: its tags. */
+const TITLE_END_RE = /[[(]|(?:^|[\s._-])(?:\d{3,4}[pi]|4k|uhd|web(?:-?(?:dl|rip))?|bd(?:rip)?|blu-?ray|dvd(?:rip)?|hdtv|remux|multi|dual|vostfr|uncensored|repack|proper|[hx][\s._-]?26[45]|hevc|avc|av1|aac|flac|opus|subs?|subbed|dub(?:bed)?|raw|german|french|ita|eng|jpn)(?=$|[\s._-])/i
+/** Words that say what an extra is beside `special`, `menu`, `preview` and `trailer`, so they make no title of it (`TV Special`, `Disc Menu`). */
+const EXTRA_WORDS_RE = /^(?:tv|disc|disk|main|volume|vol|root|next|web|season|episode|ep|the|an?)$/i
+
+/**
+ * A path without the everyday words in its episode titles that also name an extra: `S01E05 - A Special Day`, `- 12 - The Menu of Truth` and
+ * `S01E12.Preview.of.Hell` are episodes. The word alone (`- 05 - Special`), a preview or trailer closing the title (`- 05 - Next Episode
+ * Preview`), and every word before the number (`Show Specials - 01`) stay. `OVA`, `NCOP` and the like are no everyday words.
+ * @param {string} path
+ */
+function withoutTitleWords (path) {
+  if (!/special|menu|preview|trailer/i.test(path)) return path
+  return path.split(/([\\/])/).map((part) => {
+    const m = TITLED_EPISODE_RE.exec(part)
+    if (!m) return part
+    const end = TITLE_END_RE.exec(m[2].replace(/\.[a-z0-9]{2,4}$/i, (ext) => ' '.repeat(ext.length)))
+    const title = m[2].slice(0, end ? end.index : undefined).replace(/\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)$/i, '')
+    const words = title.match(/[A-Za-z\u00C0-\uFFFF][A-Za-z\u00C0-\uFFFF']*/g) || []
+    if (!words.some((word) => !EXTRA_WORDS_RE.test(word) && !/^(?:specials?|menu|preview|trailer)$/i.test(word))) return part
+    return m[1] + title.replace(/(?<![A-Za-z])(?:specials?|menu|(?:preview|trailer)(?=[\s._-]+[A-Za-z\u00C0-\uFFFF]))(?![A-Za-z])/gi, 'x') + m[2].slice(title.length)
+  }).join('')
+}
+
 /**
  * @param {string} sourceTitle
  */
 export function isJunkExtraTitle (sourceTitle) {
-  const title = String(sourceTitle || '')
+  const title = withoutTitleWords(String(sourceTitle || ''))
   return JUNK_EXTRA_RE.test(title) || /(?:^|[\\/])(?:[^\\/]*\s)?samples?(?:[\\/]|\s*[-_.]\s*\d)/i.test(title)
 }
 
@@ -151,7 +201,7 @@ export function isJunkExtraTitle (sourceTitle) {
  * @param {string} sourceTitle
  */
 export function isContentExtraTitle (sourceTitle) {
-  let s = String(sourceTitle || '')
+  let s = withoutTitleWords(String(sourceTitle || ''))
   const pathParts = s.split(/[\\/]/)
   if (pathParts.length > 1) {
     // A root contents list describes a mixed package, not each file's identity.
@@ -340,8 +390,15 @@ export function episodesFromFileName (name, opts = {}) {
 
   // Directory episode ranges describe a batch. Only the basename can say which
   // episode these bytes contain; a root's E01 must not override a file's E07.
+  const half = halfMarked(base)
+  if (half != null) return [half]
+  // A long count leads its title (`- 1071 - Title - 2`); one of the show's own name is followed by the episode (`- 1874 - 01`).
+  const longLead = base.match(/(?:^|\s[-–—]\s)(\d{4})(?:v\d+)?\s+[-–—]\s+(?=[A-Za-z\u00C0-\uFFFF])/)
+  if (longLead && isLongCount(longLead[1], base) && !SXE_RUN_RE.test(base)) return [Number(longLead[1])]
   const explicit = explicitEpisodesFromTitle(base)
   if (explicit.length) return explicit
+  const halfDashed = HALF_DASHED_RE.exec(base)
+  if (halfDashed) return [Number(halfDashed[1]) + 0.5]
 
   // A numbered subtitle begins with its episode. Numbers inside the subtitle
   // ("167 - 100 Against 1") must not replace that lead during the loose scan.
@@ -351,7 +408,7 @@ export function episodesFromFileName (name, opts = {}) {
   ) || subtitleBase.match(
     /^(\d{1,3})(?:v\d+)?\s+[-–—]\s+.+\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)$/i
   )
-  if (episodeSubtitle && Number(episodeSubtitle[1]) > 0) return [Number(episodeSubtitle[1])]
+  if (episodeSubtitle) return [Number(episodeSubtitle[1])]
 
   // Scene OVA naming: `Wolfs.Rain.Ova. E29.Multi.mkv` — the number sits after the
   // OVA token with no SxxExx / dashed form.
@@ -404,11 +461,8 @@ export function episodesFromFileName (name, opts = {}) {
   // A scene file's `E01` between dots (`Show.E01.1080p.BluRay`), two or three digits standing alone, and the Japanese
   // episode counter (`第01話`, `第3回`) state the episode as plainly; so do the Chinese ones (`唯我独神第01话`, `山河社稷图 第2话`,
   // `第18集`; round 24: dmhy/Mikan files). A season counter (`第2季`, `第二季`) is no episode.
-  const labelled = stem.match(/(?:^|[\s._-])E(\d{2,3})(?=$|[\s._-])/i) || base.normalize('NFKC').match(/第\s*(\d{1,3})\s*[話话回集]/)
-  if (labelled) {
-    const n = Number(labelled[1])
-    if (Number.isFinite(n) && n > 0) return [n]
-  }
+  const labelled = stem.match(/(?:^|[\s._-])E(\d{2,3})(?=$|[\s._-])/i) || base.normalize('NFKC').match(/第\s*(\d{1,4})\s*[話话回集]/)
+  if (labelled) return [Number(labelled[1])]
 
   // A `v2` / `v3` revision suffix binds straight onto the episode number (`- 001v2 [BD]`),
   // and the delimiter the scan wants is on the far side of it. Whole BD packs are released
@@ -417,11 +471,17 @@ export function episodesFromFileName (name, opts = {}) {
   // selected nothing, and fell back to downloading all 28 files to watch one.
   // Only `v` + digit is allowed through; `1080p` and `x264` must stay unparsed.
   let found = null
+  let hasPrologue = false
   for (const m of stem.matchAll(/(?:^|[\s._-])(\d{1,3})(?=v\d|$|[\s._-])/g)) {
     const token = m[1]
     if (isCodecNumber(stem.slice(0, m.index), token)) continue
     const n = Number(token)
+    // `Show 00` is the prologue when nothing else counts; the 00 of Gundam 00 is its name.
+    if (n === 0 && token.length === 2 && !/gundam[\s._-]*$/i.test(stem.slice(0, m.index + 1))) hasPrologue = /^(?:v\d+)?(?:[\s._-]+\d{3,4}[pi]\b.*)?\s*$/i.test(stem.slice(m.index + m[0].length))
     if (!Number.isFinite(n) || n <= 0) continue
+    // The tail of `07.5`: that half episode, not episode 5. In a dotted name two digits must lead (`Show.2.5` is season 2).
+    const whole = token === '5' && m[0][0] === '.' ? /(?:^|[\s_-])(\d{1,3})$|\.(\d{2,3})$/.exec(stem.slice(0, m.index)) : null
+    if (whole) { found = Number(whole[1] || whole[2]) + 0.5; continue }
     // Later wins: `Show 2 - 07` is season 2 episode 7, and the episode is the tail.
     found = n
   }
@@ -431,7 +491,9 @@ export function episodesFromFileName (name, opts = {}) {
   const numbered = stem.match(/(?:^|[\s._-])#\s*0*(\d{1,3})(?:v\d+)?(?=$|[\s._-])/)
   if (numbered && Number(numbered[1]) > 0) return [Number(numbered[1])]
   const bracketed = bracketedEpisode(base)
-  return bracketed == null ? [] : [bracketed]
+  if (bracketed != null) return [bracketed]
+  const long = [...stem.matchAll(/(?:^|[\s._-])(\d{4})(?=v\d|$|[\s._-])/g)].map((m) => m[1]).filter((token) => isLongCount(token, base)).at(-1)
+  return long ? [Number(long)] : hasPrologue ? [0] : []
 }
 
 /** Bare bracketed numbers that are resolutions written without their `p` (`[720]`), never episodes. */
@@ -453,13 +515,13 @@ function bracketedEpisode (base) {
   for (const m of stem.matchAll(/\[([^\]]*)\]/g)) {
     const inner = m[1].trim()
     const labelled = /^(?:EP?|Episode)[\s._-]*0*(\d{1,3})(?:v\d+)?$/i.exec(inner)
-    const bare = /^0*(\d{1,3})(?:v\d+)?$/.exec(inner)
+    const bare = /^0*(\d{1,4})(?:v\d+)?$/.exec(inner)
     const paired = /^0*(\d{1,3})_0*(\d{1,3})$/.exec(inner)
     if (labelled) found.push(Number(labelled[1]))
-    else if (bare && !BRACKET_RESOLUTION.test(bare[1])) found.push(Number(bare[1]))
+    else if (bare && (bare[1].length < 4 ? !BRACKET_RESOLUTION.test(bare[1]) : isLongCount(bare[1], base))) found.push(Number(bare[1]))
     else if (paired && Number(paired[2]) > Number(paired[1])) found.push(Number(paired[1]))
   }
-  return found.length === 1 && found[0] > 0 ? found[0] : null
+  return found.length === 1 ? found[0] : null
 }
 
 /**

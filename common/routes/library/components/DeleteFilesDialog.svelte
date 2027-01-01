@@ -22,10 +22,10 @@
 
   const SHOWN = 8
   $: freed = shows.reduce((sum, s) => sum + (s.bytes || 0), 0)
-  $: dialogTitle = freed > 0
+  $: dialogTitle = shows.length
     ? (shows.length === 1 ? 'Delete downloaded files?' : `Delete files from ${shows.length} shows?`)
     : 'No files can be deleted'
-  $: confirmLabel = busy ? 'Deleting…' : (freed > 0 ? 'Delete files' : 'Nothing to delete')
+  $: confirmLabel = busy ? 'Deleting…' : (shows.length ? 'Delete files' : 'Nothing to delete')
   $: summaryNote = freed > 0
     ? `Frees ${formatBytes(freed)}. Your list does not change.`
     : 'Your list does not change.'
@@ -101,7 +101,7 @@
     <svelte:fragment slot='footer'>
       <div class='m-delete-footer'>
         <button type='button' class='ui-btn ui-btn-quiet m-delete-btn' disabled={busy} on:click={onCancel}>Cancel</button>
-        <button type='button' class='ui-btn ui-btn-danger m-delete-btn' disabled={busy || !freed} on:click={onConfirm}>{confirmLabel}</button>
+        <button type='button' class='ui-btn ui-btn-danger m-delete-btn' disabled={busy || !shows.length} on:click={onConfirm}>{confirmLabel}</button>
       </div>
     </svelte:fragment>
   </BottomSheet>
@@ -132,7 +132,7 @@
     <div class='dialog-note text-muted font-size-13 mt-10'>{summaryNote}</div>
     <div class='dialog-actions d-flex justify-content-end align-items-center flex-wrap mt-20 gap-10'>
       <button type='button' class='ui-btn ui-btn-quiet' disabled={busy} on:click={onCancel} use:focusFirst>Cancel</button>
-      <button type='button' class='ui-btn ui-btn-danger' disabled={busy || !freed} on:click={onConfirm}>{confirmLabel}</button>
+      <button type='button' class='ui-btn ui-btn-danger' disabled={busy || !shows.length} on:click={onConfirm}>{confirmLabel}</button>
     </div>
 </DialogShell>
 {/if}

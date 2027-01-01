@@ -10,15 +10,19 @@ import { COMMON } from '@/modules/bridge.js'
 import { settings } from '@/modules/settings.js'
 import { SUPPORTS } from '@/modules/support.js'
 import AnimeResolver from '@/modules/anime/animeresolver.js'
-import { libraryDiskMap, upsertDiskEntries, removeDiskPaths } from './diskMap.js'
-import { resolveScanMatch } from './episodeMath.js'
+import { libraryDiskMap, upsertDiskEntries, removeDiskPaths, hideUnfinished, isToCome } from './diskMap.js'
+import { libraryAudioMap, upsertAudioEntries, removeAudioPaths } from './sidecarAudio.js'
+import { showProbeFromPath, parseAudioTrackMeta, audioFileProbeName, isSoundtrackAudioPath } from './mediaServerLayout.js'
+import { resolveScanMatch, namedRun } from './episodeMath.js'
 import Debug from 'debug'
 import { fileNameOf } from './paths.js'
 import { cache, caches } from '@/modules/cache.js'
 import { status as networkStatus } from '@/modules/networking.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { rememberedAnswer, nextUnmatched } from './scanMemory.js'
+import { withFolderSeason, seasonFolderNumbers, folderSaysMore } from './folderSeason.js'
 import { provenFileLookup } from '@/modules/anime/animehash.js'
+import { episodeNumber } from '@/modules/anime/joinedFile.js'
 const debug = Debug('ui:library:scan')
 
 /** Normalize a filesystem path for case-insensitive cross-slash matching against torrent incomplete-path sets. */
@@ -53,8 +57,52 @@ async function collectIncompleteTorrentPaths () {
 }
 
 const UPSERT_BATCH_SIZE = 50
+/** What a scan found is stored at once, and then together this often: each time the whole list is copied and every show that lists it redrawn. */
+const STORE_EVERY_MS = 500
+/** Found and not stored yet. @type {Array<{ path: string, mediaId: number, episode: number, mtime?: number, size?: number }>} */
+const found = []
+let storedAt = 0
+let storeTimer = null
+function storeFound () {
+  clearTimeout(storeTimer)
+  storeTimer = null
+  if (!found.length) return
+  upsertDiskEntries(found.splice(0, found.length))
+  storedAt = Date.now()
+}
+/** @param {typeof found[number]} entry */
+function keepFound (entry) {
+  found.push(entry)
+  const wait = storedAt + STORE_EVERY_MS - Date.now()
+  if (wait <= 0 || wait > STORE_EVERY_MS) storeFound() // (the clock was set back)
+  else if (!storeTimer) storeTimer = setTimeout(storeFound, wait) // the next look-up can take long
+}
+cache.onBeforeFlush?.(storeFound) // the app closing in between loses none of it
 /** The GENERAL store's entry for files a scan looked up and matched to nothing (scanMemory.js). */
 const UNMATCHED_ENTRY = 'libraryScanUnmatched'
+const UNMATCHED_AUDIO_ENTRY = 'libraryAudioScanUnmatched'
+
+const AUDIO_TITLE_NOISE_RX = /\b(?:1080p|720p|2160p|480p|4k|uhd|bd|bdrip|webrip|web|dl|x264|x265|hevc|av1|flac|aac|opus|ac3|eac3|dts|m4a|mka|mkv|mp4|dual|audio|dub|dubbed|multi|sub|subs|vpl|pol|polish|eng|english|jpn|japanese|ger|fre|spa|rus|kor|chi|v[1-4]|repack|proper|uncensored|raw)\b/gi
+const AUDIO_STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'from', 'into', 'part', 'season', 'episode', 'ep', 'ova', 'ona', 'special'])
+
+function audioTitleTokens (text) {
+  let clean = String(text || '').replace(/\.[^.]+$/, '')
+  clean = clean.replace(/\[[^\]]*\]/g, ' ').replace(/\([^)]*\)/g, ' ')
+  clean = clean.replace(/(?:^|[\s._-])(?:s\d{1,2}\s*e\d{1,4}|ep?\.?\s*\d{1,4}|-\s*\d{1,4}(?:v\d)?)(?:$|[\s._-].*)$/i, ' ')
+  clean = clean.replace(AUDIO_TITLE_NOISE_RX, ' ')
+  return clean.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 2 && !/^\d+$/.test(t) && !AUDIO_STOP_WORDS.has(t))
+}
+
+function audioMatchesFolderShow (fileName, showFolder, meta) {
+  // Explicit SxxExx / Episode marker or parsed dub language tag is a strong episode-audio signal.
+  if (meta?.language || /\b(?:S\d{1,2}\s*E\d{1,4}|(?:EP|Episode)[\s._-]*\d{1,4})\b/i.test(fileName)) return true
+  const aTokens = audioTitleTokens(fileName)
+  if (!aTokens.length) return true // Purely numbered file like `05.m4a` inside the show folder
+  const fTokens = audioTitleTokens(showFolder)
+  if (!fTokens.length) return false
+  const fSet = new Set(fTokens)
+  return aTokens.some((t) => fSet.has(t))
+}
 /**
  * A lookup made now is no answer: the app is offline, AniList is down (the app's "AniList is unreachable" state, which the plain
  * `=== 'offline'` missed), or AniList is refusing requests and holding them back.
@@ -124,6 +172,17 @@ function isPathUnderRoot (filePath, root) {
 }
 
 /**
+ * Whether a listing says something of a path: it lies in one of the folders, and not in a part of them that could not be read or
+ * behind a link that was not followed. One closed folder says nothing of the rest of its drive.
+ * @param {string[]} roots @param {Array<{ root: string }>} errors @param {string[]} skipped
+ * @returns {(path: string) => boolean}
+ */
+function readPlaces (roots, errors, skipped) {
+  const unread = [...errors.map((error) => error.root), ...skipped]
+  return (path) => roots.some((root) => isPathUnderRoot(path, root)) && !unread.some((place) => isPathUnderRoot(path, place))
+}
+
+/**
  * Walks the configured library roots, resolving each discovered video file to a media/episode
  * pair via Anitomy + AnimeResolver, and persists matches to the disk map in batches.
  *
@@ -143,27 +202,41 @@ function isPathUnderRoot (filePath, root) {
  */
 export async function scanLibraryFolders ({ onProgress, force = false } = {}) {
   const roots = getLibraryRoots()
-  const { files: rawFiles, errors } = await COMMON.listVideoFiles(roots)
+  // The lists as they were before the folders are read: a file saved while the scan runs is not in what was read, and is not gone.
+  const listedBefore = libraryDiskMap.value
+  const audioListedBefore = libraryAudioMap.value || {}
+  const { files: rawFiles, errors, skipped = [] } = await COMMON.listVideoFiles(roots)
   const incompletePaths = await collectIncompleteTorrentPaths()
   const files = incompletePaths.size
     ? rawFiles.filter((file) => !incompletePaths.has(normIncompletePath(file.path)))
     : rawFiles
   debug(`Scanning ${files.length} video file(s) across ${roots.length} root(s) (${rawFiles.length - files.length} incomplete/unwanted torrent file(s) excluded)`)
+  const wasRead = readPlaces(roots, errors, skipped)
+  const listedPaths = new Set(rawFiles.map(file => file.path))
+  // Unfinished files leave the list but not the memory; on Android nothing was listed (see the pruning below).
+  if (!SUPPORTS.isAndroid) {
+    hideUnfinished({
+      unfinished: rawFiles.filter((file) => incompletePaths.has(normIncompletePath(file.path))).map((file) => file.path),
+      whole: files.map((file) => file.path),
+      isGone: (path) => !listedPaths.has(path) && wasRead(path)
+    })
+  }
 
   let matched = 0
   let unmatched = 0
   let lookedUp = 0
   let noAnswer = 0
-  /** @type {Array<{ path: string, mediaId: number, episode: number, mtime?: number, size?: number }>} */
-  const batch = []
   const storedUnmatched = cache.getEntry(caches.GENERAL, UNMATCHED_ENTRY) || {}
   /** @type {Array<{ path: string, mtime?: number, size?: number }>} */
   const newUnmatched = []
   /** @type {string[]} */
   const nowMatched = []
   const now = Date.now()
+  storedAt = 0 // the first one found is stored at once
   // What the app's stored proofs say each file is, read once for the scan.
   const provenAt = provenFileLookup()
+  const folderNumbers = seasonFolderNumbers(rawFiles.map((file) => file.path))
+  const resolveName = async (name) => (await AnimeResolver.resolveFileAnime(name))?.[0]
 
   for (let i = 0; i < files.length; i++) {
     const file = files[i]
@@ -174,15 +247,24 @@ export async function scanLibraryFolders ({ onProgress, force = false } = {}) {
     // not episode 2 (anime/joinedFile.js). No lookup is made for it. The viewer's own match of the file still stands
     // (diskMapVerify.js `mergeDiskEntries`).
     const proven = provenAt(file.path)
-    if (proven && proven.episode > 0) {
+    if (proven) {
       matched++
       nowMatched.push(file.path)
-      batch.push({ path: file.path, mediaId: proven.mediaId, episode: proven.episode, mtime: file.mtime, size: file.size, ...(proven.span ? { span: proven.span } : {}) })
-      if (batch.length >= UPSERT_BATCH_SIZE) upsertDiskEntries(batch.splice(0, batch.length))
+      keepFound({ path: file.path, mediaId: proven.mediaId, episode: proven.episode, mtime: file.mtime, size: file.size, ...(proven.span ? { span: proven.span } : {}) })
       continue
     }
     const known = rememberedAnswer(file, { diskMap: libraryDiskMap.value, unmatched: storedUnmatched, now, force, certain: !lookupUncertain() })
-    if (known === 'matched') { matched++; continue }
+    const listed = libraryDiskMap.value[file.path]
+    // Given in the player, before the file's time was known: it gets it now (diskMapVerify.js `mergeDiskEntries`).
+    if (listed?.byViewer && !listed.mtime && listed.size === file.size) {
+      matched++
+      nowMatched.push(file.path)
+      keepFound({ path: file.path, mediaId: listed.mediaId, episode: listed.episode, mtime: file.mtime, size: file.size })
+      continue
+    }
+    // A Rescan judges a listed file anew where its folder says more than its name.
+    const isJudgedAnew = force && known === 'matched' && !listed.byViewer && !listed.proven && folderSaysMore(file.path)
+    if (known === 'matched' && !isJudgedAnew) { matched++; continue }
     if (known === 'unmatched') { unmatched++; continue }
     lookedUp++
     let uncertain = lookupUncertain()
@@ -197,23 +279,26 @@ export async function scanLibraryFolders ({ onProgress, force = false } = {}) {
     let fileResolved
     let folderResolved
     let threw = false
-    const folder = parentFolderName(file.path)
+    let isSpecial = false
+    const folderProbe = showProbeFromPath(file.path)
+    const isSpecialFile = folderProbe?.season === 0 || /(?:^|[\s._-])S00E\d+/i.test(fileNameOf(file.path))
+    const folder = isSpecialFile ? '' : (folderProbe?.probeName || (parentFolderName(file.path) ? `${parentFolderName(file.path)} - 01.mkv` : ''))
     try {
       fileResolved = (await AnimeResolver.resolveFileAnime(fileNameOf(file.path)))?.[0]
       if ((!fileResolved?.media?.id || fileResolved?.failed) && folder) {
-        // Taiga-style layout: identify the show from the parent folder using a synthetic probe
-        // filename. This probe is ONLY for identifying the media — its "- 01" episode is fake and
-        // must never be persisted; if the real file name had no valid episode, this file stays
-        // unmatched even though the show was identified. See `resolveScanMatch`.
-        folderResolved = (await AnimeResolver.resolveFileAnime(`${folder} - 01.mkv`))?.[0]
-      }
+        // Jellyfin/Plex (`Show/Season 01/file.mkv`) and Taiga-style (`Show/file.mkv`) layout fallback:
+        // identify the show from the containing show folder using a synthetic probe filename.
+        // This probe is ONLY for identifying the media — its "- 01" episode is fake and must never
+        // be persisted; if the real file name had no valid episode, this file stays unmatched.
+        folderResolved = (await AnimeResolver.resolveFileAnime(folder))?.[0]
+      } else ({ resolved: fileResolved, isSpecial } = await withFolderSeason({ path: file.path, resolved: fileResolved, resolve: resolveName, numbers: folderNumbers }))
     } catch (error) {
       debug(`look-up failed for ${fileNameOf(file.path)}: ${error?.message || error}`)
       threw = true
     }
     if (threw) { noAnswer++; unmatched++; continue }
 
-    const match = resolveScanMatch({
+    const match = isSpecial ? null : resolveScanMatch({
       fileMediaId: fileResolved?.media?.id,
       fileFailed: fileResolved?.failed,
       fileEpisode: fileResolved?.episode,
@@ -223,8 +308,12 @@ export async function scanLibraryFolders ({ onProgress, force = false } = {}) {
     // Also no answer: a lookup AniList answered with an error page or nothing at all while the app counted as online.
     uncertain = uncertain || lookupUncertain() || unanswered() !== unansweredBefore
     if (uncertain) noAnswer++
+    // A file judged anew keeps what it was listed as until there is an answer.
+    if (uncertain && isJudgedAnew) { matched++; continue }
     if (!match) {
       unmatched++
+      // A special that was listed as one of the show's episodes is none (the viewer's own word apart).
+      if (isSpecial && !uncertain && listed && !listed.byViewer && libraryDiskMap.value[file.path] === listed) removeDiskPaths([file.path])
       // Remembered only when it is an answer: not while AniList was refusing requests or the app was offline.
       if (!uncertain) newUnmatched.push(file)
       continue
@@ -233,39 +322,133 @@ export async function scanLibraryFolders ({ onProgress, force = false } = {}) {
     matched++
     nowMatched.push(file.path)
     // A match made while AniList could not be asked is a guess: kept, and looked up again when it can be (scanMemory.js).
-    // Stored at once: a file that needed a look-up shows as on the device as soon as it is matched, not when the whole scan ends
-    // (look-ups are slow: a first scan, a folder just added). The quick ones above are still stored together.
-    batch.push({ path: file.path, mediaId: match.mediaId, episode: match.episode, mtime: file.mtime, size: file.size, ...(uncertain ? { unsure: true } : {}) })
-    upsertDiskEntries(batch.splice(0, batch.length))
+    // A file that needed a look-up shows as on the device as soon as it is matched, not when the whole scan ends (look-ups are slow:
+    // a first scan, a folder just added).
+    keepFound({ path: file.path, mediaId: match.mediaId, episode: match.episode, mtime: file.mtime, size: file.size, ...(match.span ? { span: match.span } : {}), ...(uncertain ? { unsure: true } : {}) })
   }
-  if (batch.length) upsertDiskEntries(batch)
+  storeFound()
 
-  // Prune stale disk-map entries for roots this walk fully covered: a tracked path under one of those roots that was not in
-  // this listing (`seenPaths` is every file `listVideoFiles` returned) was moved or deleted outside the app. Roots that hit an
-  // error are excluded, since a partial listing is not trustworthy. Skipped on Android/Capacitor, where `COMMON.listVideoFiles`
+  // Prune stale disk-map entries where this walk read the folders: a tracked path there that was not in this listing
+  // (`listedPaths` is every file `listVideoFiles` returned) was moved or deleted outside the app. What lies in a folder that could
+  // not be read, or behind a link, is not known to be gone. Skipped on Android/Capacitor, where `COMMON.listVideoFiles`
   // is a no-op stub (`bridge.js#commonDefaults`) that always reports zero files: pruning would wipe disk-map entries that a
   // desktop scan (or a synced settings profile) populated.
   if (roots.length && !SUPPORTS.isAndroid) {
-    const seenPaths = new Set(files.map(file => file.path))
-    const erroredRoots = new Set(roots.filter(root => errors.some(err => isPathUnderRoot(err.root, root))))
-    const walkedRoots = roots.filter(root => !erroredRoots.has(root))
-    if (walkedRoots.length) {
-      const stale = Object.keys(libraryDiskMap.value).filter(path =>
-        !seenPaths.has(path) && walkedRoots.some(root => isPathUnderRoot(path, root))
-      )
-      if (stale.length) {
-        removeDiskPaths(stale)
-        debug(`Pruned ${stale.length} stale disk-map entr${stale.length === 1 ? 'y' : 'ies'} after scan`)
-      }
+    const stale = Object.keys(libraryDiskMap.value).filter(path =>
+      !listedPaths.has(path) && libraryDiskMap.value[path] === listedBefore[path] && wasRead(path) && !isToCome(libraryDiskMap.value[path])
+    )
+    if (stale.length) {
+      removeDiskPaths(stale)
+      debug(`Pruned ${stale.length} stale disk-map entr${stale.length === 1 ? 'y' : 'ies'} after scan`)
     }
   }
 
   {
-    const seenPaths = new Set(files.map(file => file.path))
-    const erroredRoots = roots.filter(root => errors.some(err => isPathUnderRoot(err.root, root)))
-    const walked = (path) => roots.some(root => !erroredRoots.includes(root) && isPathUnderRoot(path, root))
-    const next = nextUnmatched(storedUnmatched, { add: newUnmatched, matched: nowMatched, seenPaths, walked, now })
+    const next = nextUnmatched(storedUnmatched, { add: newUnmatched, matched: nowMatched, seenPaths: listedPaths, walked: wasRead, now })
     if (JSON.stringify(next) !== JSON.stringify(storedUnmatched)) cache.setEntry(caches.GENERAL, UNMATCHED_ENTRY, next)
+  }
+
+  // Also scan standalone sidecar audio tracks (e.g. external `.pol.m4a` dub packs like `Show/Season 01/Show - S01E01 [VPL].pol.m4a`)
+  // so Shiro can surface them on the Releases tab and auto-attach them during local or streamed playback.
+  if (roots.length && !SUPPORTS.isAndroid && typeof COMMON.listAudioFiles === 'function') {
+    try {
+      const { files: rawAudioFiles = [], errors: audioErrors = [], skipped: audioSkipped = [] } = await COMMON.listAudioFiles(roots)
+      const rootForPath = (p) => roots.find((r) => isPathUnderRoot(p, r)) || ''
+      const audioFiles = rawAudioFiles.filter((af) =>
+        af?.path &&
+        !isSoundtrackAudioPath(af.path, rootForPath(af.path)) &&
+        !(incompletePaths.size && incompletePaths.has(normIncompletePath(af.path)))
+      )
+      const existingAudio = libraryAudioMap.value || {}
+      const storedAudioUnmatched = cache.getEntry(caches.GENERAL, UNMATCHED_AUDIO_ENTRY) || {}
+      const newAudioUnmatched = []
+      const nowAudioMatched = []
+      const audioBatch = []
+      const seenAudioPaths = new Set()
+      for (const af of audioFiles) {
+        seenAudioPaths.add(af.path)
+        const knownAudio = rememberedAnswer(af, {
+          diskMap: existingAudio,
+          unmatched: storedAudioUnmatched,
+          now,
+          force,
+          certain: !lookupUncertain()
+        })
+        if (knownAudio === 'matched') continue
+        if (knownAudio === 'unmatched') continue
+        let audioUncertain = lookupUncertain()
+        if (audioUncertain) { noAnswer++; continue }
+        const audioUnansweredBefore = unanswered()
+        const fileName = fileNameOf(af.path)
+        const meta = parseAudioTrackMeta(fileName)
+        const probeName = audioFileProbeName(fileName)
+        const folderProbe = showProbeFromPath(af.path)
+        const isSpecialAudio = folderProbe?.season === 0 || /(?:^|[\s._-])S00E\d+/i.test(fileName)
+        const allowFolderFallback = !isSpecialAudio && Boolean(folderProbe?.probeName) && audioMatchesFolderShow(fileName, folderProbe.showFolder, meta)
+        let fileRes = null
+        let folderRes = null
+        let audioThrew = false
+        let isSpecialTrack = false
+        try {
+          fileRes = (await AnimeResolver.resolveFileAnime(probeName))?.[0]
+          if ((!fileRes?.media?.id || fileRes?.failed) && allowFolderFallback) {
+            folderRes = (await AnimeResolver.resolveFileAnime(folderProbe.probeName))?.[0]
+          } else ({ resolved: fileRes, isSpecial: isSpecialTrack } = await withFolderSeason({ path: af.path, resolved: fileRes, resolve: resolveName, numbers: folderNumbers }))
+        } catch (err) {
+          debug(`audio look-up failed for ${fileName}: ${err?.message || err}`)
+          audioThrew = true
+        }
+        if (audioThrew) { noAnswer++; continue }
+        const resolvedEp = namedRun(fileRes?.episode) ? fileRes.episode : episodeNumber(fileRes?.episode) ?? meta.episode
+        const audioMatch = isSpecialTrack ? null : resolveScanMatch({
+          fileMediaId: fileRes?.media?.id,
+          fileFailed: fileRes?.failed,
+          fileEpisode: resolvedEp,
+          folderMediaId: folderRes?.media?.id,
+          folderFailed: folderRes?.failed
+        })
+        audioUncertain = audioUncertain || lookupUncertain() || unanswered() !== audioUnansweredBefore
+        if (audioUncertain) noAnswer++
+        if (audioMatch) {
+          nowAudioMatched.push(af.path)
+          audioBatch.push({
+            path: af.path,
+            mediaId: audioMatch.mediaId,
+            episode: audioMatch.episode,
+            ...(audioMatch.span ? { span: audioMatch.span } : {}),
+            mtime: af.mtime,
+            size: af.size,
+            language: meta.language,
+            languageLabel: meta.languageLabel,
+            group: meta.group,
+            label: meta.label,
+            name: fileName,
+            ...(audioUncertain ? { unsure: true } : {})
+          })
+          if (audioBatch.length >= UPSERT_BATCH_SIZE) upsertAudioEntries(audioBatch.splice(0, audioBatch.length))
+        } else if (!audioUncertain) {
+          newAudioUnmatched.push(af)
+        }
+      }
+      if (audioBatch.length) upsertAudioEntries(audioBatch)
+      const walkedAudio = readPlaces(roots, audioErrors, audioSkipped)
+      const staleAudio = Object.keys(libraryAudioMap.value || {}).filter((p) =>
+        !seenAudioPaths.has(p) && libraryAudioMap.value[p] === audioListedBefore[p] && walkedAudio(p)
+      )
+      if (staleAudio.length) removeAudioPaths(staleAudio)
+      const nextAudioUnmatched = nextUnmatched(storedAudioUnmatched, {
+        add: newAudioUnmatched,
+        matched: nowAudioMatched,
+        seenPaths: seenAudioPaths,
+        walked: walkedAudio,
+        now
+      })
+      if (JSON.stringify(nextAudioUnmatched) !== JSON.stringify(storedAudioUnmatched)) {
+        cache.setEntry(caches.GENERAL, UNMATCHED_AUDIO_ENTRY, nextAudioUnmatched)
+      }
+    } catch (err) {
+      debug('Sidecar audio scan failed:', err?.message || err)
+    }
   }
 
   debug(`Scan complete: ${matched} matched, ${unmatched} unmatched, ${lookedUp} looked up (${noAnswer} with no answer), ${errors.length} error(s)`)

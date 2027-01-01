@@ -1,7 +1,8 @@
 <script>
   import { Check, X } from 'lucide-svelte'
-  import { onDestroy } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
   import { click } from '@/modules/lib/click.js'
+  import { wasPointerInteraction } from '@/modules/lib/dialogActions.js'
 
   let _click = () => {}
   export { _click as click }
@@ -18,6 +19,8 @@
   export let dataTitle = ''
   export let title = ''
 
+  /** @type {HTMLElement | null} */
+  let root = null
   let timeoutId = null
   let intervalId = null
   let timeRemaining = timeout || 1
@@ -42,6 +45,20 @@
       .join(' ')
   }
 
+  /** The pressed button gives way to others: the keyboard or a TV remote goes on to the first of them, not to nothing. */
+  async function keepFocus() {
+    if (!root?.contains(document.activeElement) || wasPointerInteraction()) return
+    await tick()
+    root?.querySelector('button')?.focus({ preventScroll: true })
+  }
+
+  /** A key held down repeats: the press that asked must not confirm as well. @param {KeyboardEvent} event */
+  function ignoreHeld(event) {
+    if (!event.repeat || event.key !== 'Enter') return
+    event.preventDefault()
+    event.stopPropagation()
+  }
+
   /**
    * Starts the confirmation countdown or executes the action if confirmed.
    *
@@ -53,6 +70,7 @@
       cleanup()
     } else {
       if (disabled) return
+      keepFocus()
       intervalId = setInterval(() => timeRemaining -= 100, 100)
       timeoutId = setTimeout(cleanup, timeout)
     }
@@ -60,6 +78,7 @@
 
   /** Clears timers and resets state. */
   function cleanup() {
+    keepFocus()
     timeRemaining = timeout || 1
     clearTimeout(timeoutId)
     timeoutId = null
@@ -72,13 +91,13 @@
 </script>
 
 {#if timeoutId === null}
-  <div class='d-contents'>
+  <div bind:this={root} class='d-contents'>
     <button type='button' class='{$$restProps.class || ``} {primaryClass}' title={title || dataTitle || undefined} {disabled} use:click={() => confirm()}>
       <slot />
     </button>
   </div>
 {:else}
-  <div class='{actionClass} position-relative action-container d-contents'>
+  <div bind:this={root} class='{actionClass} position-relative action-container d-contents' role='presentation' on:keydown|capture={ignoreHeld}>
     <button type='button' class='{sanitize($$restProps.class, confirmClass)} {!confirmClass.includes(`w-auto`) ? `w-full` : ``} d-flex align-items-center justify-content-center position-relative overflow-hidden border-0 {confirmClass.replace(`w-auto`, ``)}' {disabled} use:click={() => confirm(true)}>
       {#if confirmIcon}
         <svelte:component this={confirmIcon} size='2rem' strokeWidth='3'/>

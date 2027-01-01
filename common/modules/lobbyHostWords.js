@@ -19,6 +19,13 @@ export const NOT_DOWNLOADED_BUTTON = 'Download'
  * whose creator has left (it then waits to hear from the present host before it believes anyone: lobbyHost.js).
  */
 export const FINDING_HOST = 'Finding out who hosts this lobby…'
+/** When nobody in the lobby is its host or can become it, and the button beside it. */
+export const LOBBY_OVER = 'This lobby is over: nobody here can host it. Start a new lobby and send your friends the new link.'
+export const NEW_LOBBY = 'New lobby'
+/** After that line, when a host was found all the same (it had only lost its connection). */
+export const HOST_IS_BACK = 'This lobby has a host again.'
+/** "Make host" was pressed and the member could not take the role. @param {string | null} [name] */
+export const hostNotChangedLine = (name) => `${named(name) || 'That member'} could not be made the host. Try again in a moment.`
 /** The word before a download's code (its info hash), where one is shown. Was "Fingerprint". */
 export const DOWNLOAD_CODE = 'Download code'
 

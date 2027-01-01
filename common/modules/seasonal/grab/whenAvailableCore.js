@@ -10,6 +10,8 @@
  */
 
 const okId = (n) => Number.isSafeInteger(Number(n)) && Number(n) > 0
+/** An episode's number, a prologue's 0 included. */
+const okEpisode = (n) => n != null && n !== '' && Number.isSafeInteger(Number(n)) && Number(n) >= 0
 
 /**
  * The first episode the viewer asked for, or null when the show was not asked for.
@@ -17,14 +19,14 @@ const okId = (n) => Number.isSafeInteger(Number(n)) && Number(n) > 0
  * @returns {number | null}
  */
 export function askedFrom (perShow, anilistId) {
-  const from = Number(perShow?.[Number(anilistId)]?.whenAvailable?.from)
-  return okId(from) ? from : null
+  const from = perShow?.[Number(anilistId)]?.whenAvailable?.from
+  return okEpisode(from) ? Number(from) : null
 }
 
 /** Whether this episode of the show was asked for: the clicked episode and every later one. */
 export function isAskedEpisode (perShow, anilistId, episode) {
   const from = askedFrom(perShow, anilistId)
-  return from != null && okId(episode) && Number(episode) >= from
+  return from != null && okEpisode(episode) && Number(episode) >= from
 }
 
 /**
@@ -34,7 +36,7 @@ export function isAskedEpisode (perShow, anilistId, episode) {
  */
 export function withAsked (perShow, anilistId, episode) {
   if (!okId(anilistId)) return perShow || {}
-  const from = okId(episode) ? Number(episode) : 1
+  const from = okEpisode(episode) ? Number(episode) : 1
   const before = askedFrom(perShow, anilistId)
   const id = Number(anilistId)
   return { ...(perShow || {}), [id]: { ...(perShow?.[id] || {}), whenAvailable: { from: before != null ? Math.min(before, from) : from } } }
@@ -46,6 +48,16 @@ export function withoutAsked (perShow, anilistId) {
   if (!perShow?.[id]?.whenAvailable) return perShow || {}
   const { whenAvailable, ...rest } = perShow[id]
   return { ...perShow, [id]: rest }
+}
+
+/** Whether the show has a search fix of its own ("Fix the search"): anything kept for it but the click. @param {any} cfg */
+export const hasSearchFix = (cfg) => Object.keys(cfg || {}).some((key) => key !== 'whenAvailable')
+
+/** `perShow` with the show's search fix gone and its click kept. @param {Record<string, any> | null | undefined} perShow @param {number} anilistId */
+export function withoutSearchFix (perShow, anilistId) {
+  const id = Number(anilistId)
+  const { [id]: cfg, ...rest } = perShow || {}
+  return cfg?.whenAvailable ? { ...rest, [id]: { whenAvailable: cfg.whenAvailable } } : rest
 }
 
 /**

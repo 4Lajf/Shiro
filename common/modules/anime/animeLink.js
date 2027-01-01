@@ -5,6 +5,8 @@
  * Pure browser + Node module with zero desktop-only imports.
  */
 
+import { fetchWithin } from '../timeLimit.js'
+
 const ANIZIP_BASE = 'https://api.ani.zip/mappings'
 const KITSU_API = 'https://kitsu.app/api/edge/anime'
 
@@ -18,6 +20,11 @@ function posInt (raw) {
 
 function slugToQuery (slug) {
   return String(slug || '').replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+/** A part of a link's path, decoded; as it is when its `%` starts no code ("100%"). */
+function decodePart (part) {
+  try { return decodeURIComponent(part) } catch { return part }
 }
 
 function parseOptionalEpisode (str) {
@@ -91,7 +98,7 @@ export function parseAnimeSiteLink (raw) {
   // MyAnimeList: myanimelist.net/anime/52991/... or myanimelist.net/anime.php?id=52991
   if (host === 'myanimelist.net') {
     const m = /^\/anime\/(\d{1,8})(?:\/|$)/i.exec(path)
-    const id = posInt(m?.[1] || url.searchParams.get('id'))
+    const id = posInt(m?.[1] || (/^\/anime\.php$/i.test(path) ? url.searchParams.get('id') : null)) // manga.php?id= counts manga
     if (id) return { site: 'mal', label: 'MyAnimeList', id: String(id), anizipParam: 'mal_id', episode: ep }
   }
 
@@ -106,7 +113,7 @@ export function parseAnimeSiteLink (raw) {
   if (host === 'kitsu.app' || host === 'kitsu.io') {
     const m = /^\/anime\/([^/?#]+)(?:\/|$)/i.exec(path)
     if (m?.[1]) {
-      const seg = decodeURIComponent(m[1]).trim()
+      const seg = decodePart(m[1]).trim()
       if (/^\d{1,8}$/.test(seg)) {
         const id = posInt(seg)
         if (id) return { site: 'kitsu', label: 'Kitsu', id: String(id), anizipParam: 'kitsu_id', episode: ep }
@@ -121,7 +128,7 @@ export function parseAnimeSiteLink (raw) {
   if (host === 'anime-planet.com') {
     const m = /^\/anime\/([^/?#]+)(?:\/|$)/i.exec(path)
     if (m?.[1] && !/^(?:all|top-anime|seasons|tags|studios|videos|watch-online)$/i.test(m[1])) {
-      const slug = decodeURIComponent(m[1]).trim()
+      const slug = decodePart(m[1]).trim()
       return { site: 'animeplanet', label: 'Anime-Planet', id: slug, slug, anizipParam: 'animeplanet_id', fallbackQuery: slugToQuery(slug), episode: ep }
     }
   }
@@ -142,11 +149,13 @@ export function parseAnimeSiteLink (raw) {
 
   // TheTVDB: thetvdb.com/series/424536, thetvdb.com/series/frieren-beyond-journeys-end, thetvdb.com/movies/..., or ?tab=series&id=424536
   if (host === 'thetvdb.com') {
-    const numId = posInt(url.searchParams.get('id'))
+    // Under another tab `id` is a season's or an episode's number.
+    const isSeries = /^(?:series)?$/i.test(url.searchParams.get('tab') || '')
+    const numId = posInt(url.searchParams.get(isSeries ? 'id' : 'seriesid'))
     if (numId) return { site: 'tvdb', label: 'TVDB', id: String(numId), anizipParam: 'thetvdb_id', episode: ep }
     const m = /^\/(?:series|movies)\/([^/?#]+)(?:\/|$)/i.exec(path)
     if (m?.[1]) {
-      const seg = decodeURIComponent(m[1]).trim()
+      const seg = decodePart(m[1]).trim()
       if (/^\d{1,8}$/.test(seg)) {
         const id = posInt(seg)
         if (id) return { site: 'tvdb', label: 'TVDB', id: String(id), anizipParam: 'thetvdb_id', episode: ep }
@@ -173,7 +182,7 @@ export function parseAnimeSiteLink (raw) {
   // Notify.moe: notify.moe/anime/<id>
   if (host === 'notify.moe') {
     const m = /^\/anime\/([^/?#]+)(?:\/|$)/i.exec(path)
-    if (m?.[1]) return { site: 'notifymoe', label: 'Notify.moe', id: decodeURIComponent(m[1]).trim(), anizipParam: 'notifymoe_id', episode: ep }
+    if (m?.[1]) return { site: 'notifymoe', label: 'Notify.moe', id: decodePart(m[1]).trim(), anizipParam: 'notifymoe_id', episode: ep }
   }
 
   return null
@@ -183,9 +192,9 @@ export function parseAnimeSiteLink (raw) {
  * Resolve any supported anime website link to an AniList ID using `api.ani.zip/mappings`
  * (plus optional MAL GraphQL and slug fallbacks). Cached per session.
  * @param {string} raw
- * @param {{ fetchImpl?: typeof fetch, resolveMalToAnilist?: (malId: number) => Promise<number | null>, searchByTitle?: (title: string) => Promise<number | null> }} [opts]
+ * @param {{ fetchImpl?: typeof fetch, resolveMalToAnilist?: (malId: number) => Promise<number | null>, searchByTitle?: (title: string) => Promise<number | null>, timeoutMs?: number }} [opts]
  */
-export async function resolveAnimeSiteLink (raw, { fetchImpl = globalThis.fetch, resolveMalToAnilist = null, searchByTitle = null } = {}) {
+export async function resolveAnimeSiteLink (raw, { fetchImpl = globalThis.fetch, resolveMalToAnilist = null, searchByTitle = null, timeoutMs = 10_000 } = {}) {
   const parsed = parseAnimeSiteLink(raw)
   if (!parsed) return null
   if (parsed.anilistId) return { ...parsed, anilistId: parsed.anilistId, malId: null, matched: true }
@@ -201,9 +210,9 @@ export async function resolveAnimeSiteLink (raw, { fetchImpl = globalThis.fetch,
       // Kitsu slug URLs (e.g. kitsu.app/anime/sousou-no-frieren): try Kitsu API for numeric kitsu_id first
       if (parsed.site === 'kitsu' && !anizipParam && parsed.slug && typeof fetchImpl === 'function') {
         try {
-          const res = await fetchImpl(`${KITSU_API}?filter[slug]=${encodeURIComponent(parsed.slug)}&fields[anime]=id`, {
+          const res = await fetchWithin(timeoutMs, `${KITSU_API}?filter[slug]=${encodeURIComponent(parsed.slug)}&fields[anime]=id`, {
             headers: { accept: 'application/vnd.api+json, application/json' }
-          })
+          }, fetchImpl)
           if (res.ok) {
             const body = await res.json().catch(() => null)
             const kId = posInt(body?.data?.[0]?.id)
@@ -218,9 +227,9 @@ export async function resolveAnimeSiteLink (raw, { fetchImpl = globalThis.fetch,
       // Primary resolution: api.ani.zip/mappings (CORS: *)
       if (anizipParam && typeof fetchImpl === 'function') {
         try {
-          const res = await fetchImpl(`${ANIZIP_BASE}?${anizipParam}=${encodeURIComponent(lookupId)}`, {
+          const res = await fetchWithin(timeoutMs, `${ANIZIP_BASE}?${anizipParam}=${encodeURIComponent(lookupId)}`, {
             headers: { accept: 'application/json' }
-          })
+          }, fetchImpl)
           if (res.ok) {
             const body = await res.json().catch(() => null)
             const m = body?.mappings

@@ -12,9 +12,10 @@
  * The player then pauses that release's download (nothing plays, so nothing should download).
  */
 import { provenFileOf } from './anime/joinedFile.js'
+import { heldSpan, ownEpisode, playsEpisode } from './player/playedFile.js'
 
 /**
- * @typedef {{ media?: { episode?: number | null, media?: { id?: number } | null } | null, fileHash?: string }} PlayFile
+ * @typedef {{ media?: { episode?: number | string | null, media?: { id?: number } | null } | null, fileHash?: string }} PlayFile
  * @param {{
  *   result: PlayFile[],
  *   videoFiles?: PlayFile[],
@@ -38,14 +39,31 @@ export function pickPlaybackFile ({ result, videoFiles = [], pinned = null, want
     const known = asked.mediaId ? provenFileOf(result.map((f) => f.media).filter(Boolean), asked.mediaId, episode) : null
     const proven = known && result.find((f) => f.media === known)
     if (proven) return { file: proven }
-    const numbered = result.filter((f) => sameShow(f) && Number.isFinite(f.media?.episode))
-    const hit = numbered.find((f) => Number(f.media.episode) === episode)
+    const numbered = result.filter((f) => sameShow(f) && (Number.isFinite(f.media?.episode) || heldSpan(f.media)))
+    const hit = numbered.find((f) => ownEpisode(f.media) === episode) || numbered.find((f) => playsEpisode(f.media, episode))
     if (hit) return { file: hit }
     if (result.length > 1 && numbered.length) return { file: null, missing: episode }
   }
 
-  const byGuess = Number.isFinite(guessEpisode) && (result.find((f) => f.media?.episode === guessEpisode) || result.find((f) => f.media?.episode === 1))
+  const byGuess = Number.isFinite(guessEpisode) && (result.find((f) => playsEpisode(f.media, guessEpisode)) || result.find((f) => playsEpisode(f.media, 1)))
   return { file: byGuess || result[0] || null }
+}
+
+/**
+ * The file of the open release that is an episode of a show, or undefined. What a file was found to be goes before the number in its name:
+ * a later season numbered on from the first has its episode 1 in the file named 13.
+ * @param {PlayFile[]} files @param {{ id?: number, episodes?: number | null } | null | undefined} media @param {number | null | undefined} episode
+ * @param {number | null | undefined} playingEpisode the episode that plays now
+ */
+export function openFileOf (files, media, episode, playingEpisode) {
+  const ofShow = files.filter((f) => f.media?.media?.id === media?.id)
+  // A file known to be this episode (the server's proof, or the viewer's own choice for it) before any name is read: episode 7
+  // of a show released five to a file is in the file named 02 (joinedFile.js).
+  const proven = provenFileOf(files.map((f) => f.media), media?.id, episode)
+  const isOnly = media?.episodes === 1 || (!media?.episodes && (episode === 1 || !episode) && (playingEpisode === 1 || !playingEpisode)) // movie check
+  return (proven && files.find((f) => f.media === proven)) ||
+    ofShow.find((f) => ownEpisode(f.media) === episode) || ofShow.find((f) => playsEpisode(f.media, episode)) ||
+    ofShow.find((f) => isOnly || (f.media.episode == null && Number(f.media.parseObject?.episode_number || 0) === episode))
 }
 
 /** The viewer's notice for `{ missing }`: plain words, what to do next. @param {number} episode */

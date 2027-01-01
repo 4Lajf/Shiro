@@ -90,4 +90,21 @@ await ok('Android: an update link starts no update', async () => {
   assert.deepEqual(ipc.sent, [['common:onRequestPage', 'schedule']], 'other links still work')
 })
 
+await ok('Android: the link that started the app is opened once, however often the page is reloaded', async () => {
+  const ipc = await import(androidIpcUrl)
+  const { App } = await import(androidPluginUrl)
+  const { default: Protocol } = await import('../capacitor/src/main/protocol.js')
+  const turn = () => new Promise((resolve) => setTimeout(resolve, 5))
+  App.getLaunchUrl = async () => ({ url: 'shiro://anime/154587?episode=3' })
+  globalThis.location = { hash: '' } // kept by a reload, as in the browser
+  ipc.sent.length = 0
+  for (let load = 0; load < 4; load++) {
+    // eslint-disable-next-line no-new
+    new Protocol()
+    ipc.listeners.get('common:windowReady')()
+    await turn()
+    assert.deepEqual(ipc.sent, [['common:onRequestPlay', { id: '154587', episode: 3 }]], `page load ${load + 1}`)
+  }
+})
+
 console.log(`update-link selftest: ${passed} passed`)

@@ -631,6 +631,7 @@ await ok('a connection that only passes the host\'s proof through cannot name th
   await proveTo(third, host, thirdKey, 'third')
   host.client.message('For everyone.')
   await until('the host\'s line reached the third member', () => third.got.some((event) => event.type === 'host' && event.payload.kind === 'said' && event.payload.what === 'message'))
+  await until('and the viewer, from the host itself', () => viewer.client.messages.value.some((line) => line.message === 'For everyone.'))
   const linesNow = viewer.client.messages.value.length
   atViewer.say(third.got.find((event) => event.type === 'host' && event.payload.kind === 'said' && event.payload.what === 'message'))
   await quiet()

@@ -7,6 +7,7 @@
  */
 import { toast } from 'svelte-sonner'
 import { settings } from '@/modules/settings.js'
+import { copyToClipboard } from '@/modules/lib/clipboard.js'
 import { popupOptions } from '@/modules/errorDetailsCore.js'
 
 /** Whether the viewer switched error details on. */
@@ -15,8 +16,7 @@ export const errorDetailsOn = () => settings.value?.showErrorDetails === true
 /** Copies error details, saying so. @param {string} text */
 export function copyErrorDetails (text) {
   if (!text) return
-  navigator.clipboard.writeText(text)
-  toast.success('Copied', { duration: 3_000 })
+  copyToClipboard(text)
 }
 
 // Installed when this file is first loaded. It is loaded with networking.js, which every screen loads and which is itself loaded

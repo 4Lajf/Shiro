@@ -21,7 +21,7 @@ assert.ok(!/playerAutoPiP/.test(util), 'no default for playerAutoPiP: off at fir
 const card = tab.indexOf("title='Keep playing in a small window'")
 assert.ok(card > 0, 'the Settings card')
 assert.match(tab.slice(card, card + 600), /bind:checked=\{settings\.playerAutoPiP\}/)
-const tvGuard = tab.lastIndexOf('{#if !SUPPORTS.isTV}', card)
+const tvGuard = tab.lastIndexOf('{#if !SUPPORTS.isTV && hasSmallWindow}', card)
 assert.ok(tvGuard > 0 && tab.indexOf('{/if}', tvGuard) > card, 'inside the not-TV block')
 assert.ok(tab.indexOf("id='player-pause'") < card, 'below Pause On Lost Focus')
 

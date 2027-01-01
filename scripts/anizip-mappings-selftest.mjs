@@ -21,13 +21,22 @@ export async function isOffline () { return status.value === 'offline' }`),
   '/common/modules/navigation.js': stub(`import { writable } from 'simple-store-svelte'
 export const page = writable('home'); export const modal = { open () {} }`),
   '/common/modules/lib/clipboard.js': stub('export default { on () {}, addEventListener () {} }'),
-  '/common/modals/torrent/TorrentModal.svelte': stub('export function playAnime () {}'),
+  '@/modals/torrent/TorrentModal.svelte': stub('export function playAnime (media, episode, force) { globalThis.__played = [episode, force] }'),
   '/common/modules/sections.js': stub(`import { writable } from 'simple-store-svelte'
 export const search = writable({}); export const key = writable({}); export default {}`),
   '/common/modules/anime/animeschedule.js': stub('export const animeSchedule = {}; export const feedOrNull = async () => null'),
   '/common/modules/anime/animeresolver.js': stub('export default {}'),
   '/common/modules/providers/anilist/anilist.js': stub('export const anilistClient = { title: (m) => m?.title?.romaji || "" }'),
-  '/common/modules/providers/helper.js': stub('export default {}'),
+  '/common/modules/providers/helper.js': stub(`export default {
+  isAuthorized: () => true, isAniAuth: () => true, queuesOffline: () => false, syncLinkedProfiles: async () => {},
+  changeBasis: async (media, status, { ask = false } = {}) => {
+    const from = (entry) => ({ entry, status: typeof status === 'function' ? status(entry) : status, dates: {} })
+    const held = media.mediaListEntry || null
+    if (held && !ask) return { known: true, ...from(held) }
+    return globalThis.__account ? { known: true, ...from(globalThis.__account.entry) } : { known: false, ...from(held) }
+  },
+  entry: async (media, variables) => { globalThis.__listSave = variables; return { data: { SaveMediaListEntry: variables } } }
+}`),
   '/common/modules/anime/tvmazeTitles.js': stub('export async function loadTvmazeEpisodeTitles () { return {} }'),
   '/common/modules/bridge.js': stub(`export const COMMON = new Proxy({}, { get: () => () => {} })
 export const ELECTRON = {}
@@ -159,6 +168,83 @@ await ok('anilist_id 404 followed by mal_id timeout does NOT cache _notFound (R1
   assert.equal(res, undefined, 'failed lookup returned undefined, not cached _notFound')
   assert.equal(cache.peekEntry(caches.QUERY_MAPPINGS, 'ani-40402'), null, 'mal_id timeout did NOT poison cache with _notFound')
   assert.ok(aniZipCalls >= 2, 'attempted both anilist_id and mal_id before failing')
+})
+
+await ok('a rewatch marked watched to its end counts as one more, as when it is played; no status change sends a rating', async () => {
+  const { setStatus } = await import('../common/modules/anime/anime.js')
+  const sent = async (status, entry) => { await setStatus(status, { episode: 12 }, { id: 1, mediaListEntry: entry }); return [globalThis.__listSave.repeat, globalThis.__listSave.score] }
+  assert.deepEqual(await sent('COMPLETED', { status: 'REPEATING', progress: 10, repeat: 2, scoreRaw: 70 }), [3, undefined])
+  assert.deepEqual(await sent('COMPLETED', { status: 'CURRENT', progress: 10, repeat: 2, scoreRaw: 70 }), [undefined, undefined], 'a count that does not change is not sent: the app\'s copy can be older')
+  assert.deepEqual(await sent('REPEATING', { status: 'REPEATING', progress: 10, repeat: 2 }), [undefined, undefined])
+  globalThis.__account = { known: true, entry: { status: 'REPEATING', progress: 11, repeat: 4 } }
+  assert.deepEqual(await sent('COMPLETED', { status: 'REPEATING', progress: 10, repeat: 2 }), [5, undefined], 'counted on from the account\'s number')
+  // A status that follows from the entry goes by the account's: a rewatch the app does not know of stays one. Not read, nothing is made up.
+  const upTo = (entry) => entry?.status === 'REPEATING' ? 'REPEATING' : 'CURRENT'
+  await setStatus(upTo, { episode: 4 }, { id: 1 })
+  assert.equal(globalThis.__listSave.status, 'REPEATING')
+  globalThis.__account = globalThis.__listSave = null
+  assert.ok((await setStatus(upTo, { episode: 4 }, { id: 1 })).errors.length)
+  assert.equal(globalThis.__listSave, null)
+})
+
+await ok('"Rewatch Now" starts a rewatch over only when the account has the show as completed', async () => {
+  const { playMedia } = await import('../common/modules/anime/anime.js')
+  const { mediaCache } = await import('../common/modules/cache.js')
+  mode = 'ok'
+  const show = { id: 81, idMal: 82, status: 'FINISHED', episodes: 12, title: {}, mediaListEntry: { status: 'COMPLETED', progress: 12, score: 9 } }
+  const rewatch = async (account) => {
+    mediaCache.update((medias) => ({ ...medias, 81: show }))
+    globalThis.__account = account
+    globalThis.__listSave = null
+    await playMedia(show)
+    return [globalThis.__listSave?.status, globalThis.__listSave?.episode, globalThis.__played[0]]
+  }
+  assert.deepEqual(await rewatch({ known: true, entry: { status: 'COMPLETED', progress: 12 } }), ['REPEATING', 0, 1])
+  assert.deepEqual(await rewatch({ known: true, entry: { status: 'REPEATING', progress: 5 } }), [undefined, undefined, 6], 'under way on another device: it goes on there')
+  assert.deepEqual([mediaCache.value[81].mediaListEntry.status, mediaCache.value[81].mediaListEntry.score], ['REPEATING', 9], 'and the app knows it now')
+  assert.deepEqual(await rewatch(null), [undefined, undefined, 1], 'not read: the episode plays and the list is left alone')
+  globalThis.__account = null
+})
+
+await ok('a show named without an episode goes on with its next one, and its list is not changed', async () => {
+  const { handlePlay } = await import('../common/modules/anime/anime.js')
+  const { mediaCache } = await import('../common/modules/cache.js')
+  mode = 'ok'
+  const played = async (entry, episode, torrentOnly, more = {}) => {
+    mediaCache.value = { ...mediaCache.value, 7001: { id: 7001, title: {}, status: 'FINISHED', episodes: 12, mediaListEntry: entry, ...more } }
+    globalThis.__played = globalThis.__listSave = null
+    await handlePlay('7001', episode, torrentOnly)
+    assert.equal(globalThis.__listSave, null, 'nothing was written to the list')
+    return globalThis.__played
+  }
+  assert.deepEqual(await played({ status: 'PLANNING', progress: 0 }), [1, false])
+  assert.deepEqual(await played(null), [1, false])
+  assert.deepEqual(await played({ status: 'CURRENT', progress: 4 }), [5, false])
+  assert.deepEqual(await played({ status: 'COMPLETED', progress: 12 }), [1, false], 'not episode 13 of 12')
+  // The next episode aired since the show was read; data of weeks ago, or an airing show without a count, says nothing of how many are out.
+  const ago = (days) => Math.floor(Date.now() / 1000) - days * 86400
+  const airing = (entry, more) => played({ status: 'CURRENT', ...entry }, undefined, false, { status: 'RELEASING', episodes: null, ...more })
+  assert.deepEqual(await airing({ progress: 5 }, { nextAiringEpisode: { episode: 6, airingAt: ago(1) } }), [6, false])
+  assert.deepEqual(await airing({ progress: 5 }, { nextAiringEpisode: { episode: 6, airingAt: ago(-1) } }), [5, false], 'not out yet')
+  assert.deepEqual(await airing({ progress: 8 }, { nextAiringEpisode: { episode: 6, airingAt: ago(40) } }), [9, false])
+  assert.deepEqual(await airing({ progress: 5 }, {}), [6, false])
+  const prologue = { streamingEpisodes: [{ title: 'Episode 0 - Eve' }, { title: 'Episode 1 - Day' }] }
+  assert.deepEqual(await played({ status: 'PLANNING', progress: 0 }, undefined, false, prologue), [0, false], 'a real episode 0 is the first')
+  assert.equal(await played({ status: 'PLANNING', progress: 0 }, undefined, false, { status: 'NOT_YET_RELEASED' }), null)
+  // An episode that is named is that episode.
+  assert.deepEqual(await played({ status: 'CURRENT', progress: 4 }, 0), [0, false])
+  assert.deepEqual(await played({ status: 'COMPLETED', progress: 12 }, 9, true), [9, true])
+})
+
+await ok('an air time in the hour that comes twice in autumn keeps its place', async () => {
+  const { roundAiringDate } = await import('../common/modules/anime/anime.js')
+  const zone = process.env.TZ
+  process.env.TZ = 'Europe/Warsaw'
+  const second = Date.UTC(2026, 9, 25, 1, 29, 50) // 02:29:50, winter time
+  assert.equal(new Date(second).getHours(), 2)
+  assert.equal(roundAiringDate(new Date(second)).getTime(), Date.UTC(2026, 9, 25, 1, 30))
+  if (zone == null) delete process.env.TZ
+  else process.env.TZ = zone
 })
 
 clearTimeout(watchdog)

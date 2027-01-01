@@ -14,6 +14,7 @@
  * - `shiro-watch-calendar-reminded-v1`: session reminders already shown on this PC (this device only)
  */
 import { toast } from 'svelte-sonner'
+import { tellNotSaved } from '@/modules/notSaved.js'
 import { cache, mediaCache } from '@/modules/cache.js'
 import { localList, extractMediaMeta } from '@/modules/localList/index.js'
 import { status } from '@/modules/networking.js'
@@ -30,7 +31,8 @@ import {
   mergeWatchCalendars,
   sanitizeWatchCalendar,
   sanitizeWatchPlan,
-  detectWatchCalendarConflicts
+  detectWatchCalendarConflicts,
+  conflictCoreSig
 } from '@/modules/lanSync/protocol.js'
 // A namespace import: the reminders call what the platform's bridge has (COMMON.notify on a PC, ANDROID on a phone).
 import * as bridge from '@/modules/bridge.js'
@@ -52,6 +54,7 @@ import {
   peopleOfNote,
   DAY_MS,
   REMINDER_LATE_MS,
+  addDaysToKey,
   canRebindLocalPlan,
   carrySlotMeta,
   deleteTimestamp,
@@ -60,7 +63,6 @@ import {
   isTimeString,
   listProgressTransition,
   localDateKey,
-  listPlanSlots,
   markActionState as coreMarkActionState,
   matchPlaybackToSession,
   matchUnmatchedTitleToPlan,
@@ -72,11 +74,14 @@ import {
   playbackThreshold,
   resolvePlanCursor,
   selectPrimaryVisiblePlan,
+  settleEditedDays,
   totalEpisodesOf,
+  isSingleSitting,
   MAX_EPISODES_PER_SESSION
 } from './watchCalendarCore.js'
 
 export const CALENDAR_KEY = 'shiro-watch-calendar-v1'
+export const DIRTY_PLANS_KEY = 'shiro-watch-calendar-dirty-v1'
 export const SEEN_PROGRESS_KEY = 'shiro-watch-calendar-seen-progress'
 export const SEEN_RATIOS_KEY = 'shiro-watch-calendar-seen-ratios'
 export const ZERO_OFFSETS_KEY = 'shiro-watch-calendar-zero-offsets'
@@ -102,16 +107,66 @@ function readJson (key, fallback) {
 function writeJson (key, value) {
   try {
     globalThis.localStorage?.setItem(key, JSON.stringify(value))
+    return true
   } catch (err) {
     console.warn('[watchCalendar] could not save', key, err?.message || err)
+    return false
   }
 }
 
 const emptyCalendar = () => ({ version: 1, plans: {}, deleted: {} })
 
 let state = sanitizeWatchCalendar(readJson(CALENDAR_KEY, null)) || emptyCalendar()
+/** @type {Record<string, { kind: 'edit' | 'delete', baseUpdatedAt: number, updatedAt: number }>} */
+let dirtyPlans = readJson(DIRTY_PLANS_KEY, {})
 /** @type {Record<string, Record<string, number>>} account -> schedule id -> list progress */
 let seenProgress = readJson(SEEN_PROGRESS_KEY, {})
+
+function markPlanDirty (planId, kind, baseUpdatedAt, updatedAt) {
+  if (!planId) return
+  const prev = dirtyPlans[planId]
+  dirtyPlans = {
+    ...dirtyPlans,
+    [planId]: {
+      kind,
+      baseUpdatedAt: prev && Number.isFinite(Number(prev.baseUpdatedAt)) ? Number(prev.baseUpdatedAt) : (Number(baseUpdatedAt) || 0),
+      updatedAt: Number(updatedAt) || 0
+    }
+  }
+  writeJson(DIRTY_PLANS_KEY, dirtyPlans)
+}
+
+/**
+ * Mark schedules present in a synced snapshot as acknowledged by a remote host or LAN peer
+ * so subsequent sequential online edits/deletions are never mistaken for offline conflicts.
+ * @param {any} [syncedSnap]
+ */
+export function markWatchCalendarSynced (syncedSnap = null) {
+  const keys = Object.keys(dirtyPlans)
+  if (!keys.length) return
+  const next = { ...dirtyPlans }
+  let changed = false
+  for (const planId of keys) {
+    const entry = next[planId]
+    if (!entry) continue
+    if (!syncedSnap || typeof syncedSnap !== 'object') {
+      delete next[planId]
+      changed = true
+      continue
+    }
+    const ackTs = entry.kind === 'delete'
+      ? (Number(syncedSnap.deleted?.[planId]) || 0)
+      : (Number(syncedSnap.plans?.[planId]?.updatedAt) || 0)
+    if (ackTs >= (Number(entry.updatedAt) || 0)) {
+      delete next[planId]
+      changed = true
+    }
+  }
+  if (changed) {
+    dirtyPlans = next
+    writeJson(DIRTY_PLANS_KEY, dirtyPlans)
+  }
+}
 /** @type {Record<string, Record<string, number>>} show id -> list episode -> playback share */
 let seenRatios = readJson(SEEN_RATIOS_KEY, {})
 /** @type {Record<string, { offset: 0 | 1, checkedAt: number }>} */
@@ -211,18 +266,30 @@ function scheduleRemindersHook (reason) {
   }
 }
 
-/** Store a new calendar state, as peers will see it. */
-function commit (next, source = 'local') {
+const NOT_SAVED_TITLE = 'Your calendar was not saved'
+/** What an action answers when `commit` did not go through: the viewer was told there. */
+const NOT_SAVED = Object.freeze({ ok: false, reason: 'storage' })
+
+/**
+ * Store a new calendar state, as peers will see it. One that cannot be stored is taken back, and the viewer is told.
+ * @param {{ isByItself?: boolean }} [o] as for `tellNotSaved`
+ * @returns {boolean} whether it was stored
+ */
+function commit (next, source = 'local', o = {}) {
   const clean = sanitizeWatchCalendar(next) || emptyCalendar()
   for (const id of Object.keys(next.plans || {})) {
     if (!clean.plans[id]) console.warn('[watchCalendar] dropped an invalid schedule', id)
   }
+  if (!writeJson(CALENDAR_KEY, clean)) {
+    tellNotSaved(NOT_SAVED_TITLE, o)
+    return false
+  }
   state = clean
-  writeJson(CALENDAR_KEY, state)
   publish()
   bumpWatchCalendarVersion()
   emit(source)
   scheduleRemindersHook('calendar')
+  return true
 }
 
 const withPlan = (plan) => ({ ...state, plans: { ...state.plans, [plan.id]: plan }, deleted: { ...state.deleted } })
@@ -577,32 +644,31 @@ const exStamp = (plan, key, now = Date.now()) => nextFieldTimestamp(plan, plan.e
 function restoreException (planId, key, prevEx, stampedTs) {
   const plan = state.plans[planId]
   if (!plan) return false
-  commit(withPlan({ ...plan, exceptions: { ...plan.exceptions, [key]: restoredException(plan, key, prevEx, stampedTs) } }))
-  return true
+  return commit(withPlan({ ...plan, exceptions: { ...plan.exceptions, [key]: restoredException(plan, key, prevEx, stampedTs) } }))
+}
+
+/**
+ * Weekly schedules saved with the day of the one-time session they were made from as their start show from today on. Told apart by
+ * what only that edit left: edited since they were made, with a start after the day they were made (a new weekly schedule starts
+ * that day, and the editor sets none later than the day after the edit: `settleEditedDays`). Stamped just past the last edit, so a later one on another device still wins.
+ */
+function startHeldBackWeeklies (now = Date.now()) {
+  const todayKey = localDateKey(now)
+  const plans = { ...state.plans }
+  let changed = false
+  for (const plan of allPlans()) {
+    if (plan.kind !== 'weekly' || !(plan.startDate > todayKey) || !(plan.startDate > localDateKey(plan.createdAt)) || !(plan.updatedAt > plan.createdAt)) continue
+    if (plan.startDate <= addDaysToKey(localDateKey(plan.updatedAt), 1)) continue
+    plans[plan.id] = { ...plan, startDate: todayKey, updatedAt: nextPlanTimestamp(plan, 0) }
+    changed = true
+  }
+  if (changed) commit({ ...state, plans }, 'local', { isByItself: true })
 }
 
 /** The exception an Undo writes back: the earlier one (or an open slot), stamped newer than the action it undoes. */
 function restoredException (plan, key, prevEx, stampedTs, now = Date.now()) {
   const updatedAt = Math.max(now, plan.createdAt + 1, (Number(stampedTs) || 0) + 1, (Number(plan.exceptions?.[key]?.updatedAt) || 0) + 1)
   return prevEx ? { ...prevEx, updatedAt } : { action: 'cleared', updatedAt }
-}
-
-/** Exceptions an edit of the days leaves behind: future skips and moves of days no longer scheduled, extras now on a scheduled day. */
-function clearOrphanedExceptions (prevPlan, nextPlan, now) {
-  const todayKey = localDateKey(now)
-  const exceptions = { ...(nextPlan.exceptions || {}) }
-  for (const [key, ex] of Object.entries(exceptions)) {
-    if (!ex || ex.action === 'cleared' || ex.action === 'done') continue
-    const isExtra = key.startsWith('add:')
-    const day = isExtra ? key.slice(4) : key
-    if (day < todayKey) continue
-    const isOccurrence = nextPlan.kind === 'once'
-      ? day === nextPlan.date
-      : listPlanSlots({ ...nextPlan, exceptions: {} }, day, day).some((s) => s.exKey === day)
-    const orphaned = isExtra ? (isOccurrence && (ex.action === 'add' || ex.action === 'partial')) : (!isOccurrence && (ex.action === 'move' || ex.action === 'skip'))
-    if (orphaned) exceptions[key] = { action: 'cleared', updatedAt: nextFieldTimestamp(nextPlan, ex.updatedAt, now) }
-  }
-  return exceptions
 }
 
 /**
@@ -675,7 +741,6 @@ export function saveWatchPlan (input, { now = Date.now(), quiet = false } = {}) 
       ...existing,
       ...core,
       ...(core.kind === 'weekly' ? { date: undefined } : { weekdays: undefined }),
-      startDate: isDateKey(input.startDate) ? input.startDate : (core.kind === 'once' ? core.date : existing.startDate),
       meta,
       updatedAt: stampTs
     }
@@ -709,13 +774,16 @@ export function saveWatchPlan (input, { now = Date.now(), quiet = false } = {}) 
       const sp = ownerSharedPatch(existing, owner, input.shared, now)
       if (sp) Object.assign(plan, sp)
     }
-    plan.exceptions = clearOrphanedExceptions(existing, plan, now)
+    plan = settleEditedDays(existing, plan, { now, startDate: isDateKey(input.startDate) ? input.startDate : null })
     for (const k of ['date', 'weekdays']) if (plan[k] === undefined) delete plan[k]
   }
 
   const next = withPlan(plan)
   if (created) delete next.deleted[plan.id]
-  commit(next)
+  if (!commit(next)) return NOT_SAVED
+  if (!created && existing && conflictCoreSig(existing) !== conflictCoreSig(plan)) {
+    markPlanDirty(plan.id, 'edit', existing.updatedAt, plan.updatedAt)
+  }
   if (plan.progressMode === 'plan') {
     if (created || nextChanged) seedSeenEpisodeRatios(mediaId)
   } else {
@@ -735,7 +803,8 @@ export function removeWatchPlan (planId, { now = Date.now(), quiet = false } = {
   const ts = deleteTimestamp(plan, now)
   const next = { ...state, plans: { ...state.plans }, deleted: { ...state.deleted, [planId]: ts } }
   delete next.plans[planId]
-  commit(next)
+  if (!commit(next)) return NOT_SAVED
+  markPlanDirty(planId, 'delete', plan.updatedAt, ts)
   const undo = () => {
     if (state.plans[planId]) return false
     const prevDel = Number(state.deleted[planId]) || ts
@@ -744,7 +813,8 @@ export function removeWatchPlan (planId, { now = Date.now(), quiet = false } = {
     const restored = { ...plan, exceptions, updatedAt: bump }
     const after = withPlan(restored)
     delete after.deleted[planId]
-    commit(after)
+    if (!commit(after)) return false
+    markPlanDirty(planId, 'edit', prevDel, bump)
     seedWatchersFor(state.plans[planId])
     return true
   }
@@ -762,7 +832,7 @@ export function skipSession (planId, exKey, { now = Date.now(), quiet = false } 
   const prevEx = plan.exceptions?.[exKey] || null
   const updatedAt = exStamp(plan, exKey, now)
   const ex = exKey.startsWith('add:') ? { action: 'cleared', updatedAt } : { action: 'skip', updatedAt }
-  commit(withPlan({ ...plan, exceptions: { ...plan.exceptions, [exKey]: ex } }))
+  if (!commit(withPlan({ ...plan, exceptions: { ...plan.exceptions, [exKey]: ex } }))) return NOT_SAVED
   const undo = () => restoreException(planId, exKey, prevEx, updatedAt)
   if (!quiet) notify('Session skipped', plan, undo)
   return { ok: true, undo }
@@ -801,7 +871,7 @@ export function moveSession (planId, exKey, toDate, toTime = undefined, { now = 
       : { action: 'move', toDate, ...(toTime !== undefined ? { toTime } : {}), updatedAt }
     undoSteps.push([exKey, prevEx, updatedAt])
   }
-  commit(withPlan({ ...plan, exceptions }))
+  if (!commit(withPlan({ ...plan, exceptions }))) return NOT_SAVED
   const undo = () => {
     const cur = state.plans[planId]
     if (!cur || !undoSteps.length) return false
@@ -810,8 +880,7 @@ export function moveSession (planId, exKey, toDate, toTime = undefined, { now = 
       const updatedAt = Math.max(Date.now(), cur.createdAt + 1, (Number(ts) || 0) + 1, (Number(cur.exceptions?.[key]?.updatedAt) || 0) + 1)
       nextEx[key] = prev ? { ...prev, updatedAt } : { action: 'cleared', updatedAt }
     }
-    commit(withPlan({ ...cur, exceptions: nextEx }))
-    return true
+    return commit(withPlan({ ...cur, exceptions: nextEx }))
   }
   if (!quiet) notify('Session moved', plan, undo)
   return { ok: true, undo }
@@ -839,7 +908,7 @@ export function addExtraSession (planId, date, { time = undefined, episodes = un
         : {}),
     updatedAt
   }
-  commit(withPlan({ ...plan, exceptions: { ...plan.exceptions, [key]: ex } }))
+  if (!commit(withPlan({ ...plan, exceptions: { ...plan.exceptions, [key]: ex } }))) return NOT_SAVED
   const undo = () => restoreException(planId, key, prevEx, updatedAt)
   if (!quiet) notify('Session added', plan, undo)
   return { ok: true, exKey: key, undo }
@@ -854,13 +923,12 @@ export function rebindLocalPlan (planId, { now = Date.now(), quiet = false } = {
   const owner = activeOwner()
   if (!plan || !canRebindLocalPlan(plan, allPlans(), owner)) return { ok: false }
   const updatedAt = nextPlanTimestamp(plan, now)
-  commit(withPlan({ ...plan, owner, updatedAt }))
+  if (!commit(withPlan({ ...plan, owner, updatedAt }))) return NOT_SAVED
   seedListSeenProgress(state.plans[planId])
   const undo = () => {
     const cur = state.plans[planId]
     if (!cur || cur.owner !== owner) return false
-    commit(withPlan({ ...cur, owner: 'local', updatedAt: nextPlanTimestamp(cur, Date.now()) }))
-    return true
+    return commit(withPlan({ ...cur, owner: 'local', updatedAt: nextPlanTimestamp(cur, Date.now()) }))
   }
   if (!quiet) notify('Now on your account', plan, undo)
   return { ok: true, undo }
@@ -886,7 +954,7 @@ export function rebindAllLocalPlans ({ now = Date.now(), quiet = false } = {}) {
     nextPlans[plan.id] = { ...plan, owner, updatedAt }
     movedIds.push(plan.id)
   }
-  commit({ ...state, plans: nextPlans, deleted: { ...state.deleted } })
+  if (!commit({ ...state, plans: nextPlans, deleted: { ...state.deleted } })) return { ...NOT_SAVED, count: 0, skipped }
   for (const id of movedIds) seedListSeenProgress(state.plans[id])
   const undo = () => {
     const curPlans = { ...state.plans }
@@ -898,8 +966,7 @@ export function rebindAllLocalPlans ({ now = Date.now(), quiet = false } = {}) {
       restored++
     }
     if (!restored) return false
-    commit({ ...state, plans: curPlans, deleted: { ...state.deleted } })
-    return true
+    return commit({ ...state, plans: curPlans, deleted: { ...state.deleted } })
   }
   if (!quiet) {
     try {
@@ -923,16 +990,14 @@ export function observePlanGroup (planId, nextGroup, { now = Date.now() } = {}) 
   const plan = state.plans[planId]
   const patch = ownerGroupPatch(plan, activeOwner(), nextGroup, now)
   if (!patch) return false
-  commit(withPlan({ ...plan, ...patch }))
-  return true
+  return commit(withPlan({ ...plan, ...patch }), 'local', { isByItself: true })
 }
 
 /** Stamp one exception on a schedule (watchers and "Mark session watched"). */
 export function stampException (planId, exKey, exception, { source = 'local' } = {}) {
   const plan = state.plans[planId]
   if (!plan || !exception) return false
-  commit(withPlan({ ...plan, exceptions: { ...plan.exceptions, [exKey]: exception } }), source)
-  return true
+  return commit(withPlan({ ...plan, exceptions: { ...plan.exceptions, [exKey]: exception } }), source, { isByItself: true })
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -975,8 +1040,7 @@ function applyPlaybackMatch (planId, { nextEpisode, exceptions }, eventMs) {
   if (!plan) return false
   const ep = Math.max(Number(plan.nextEpisode) || 1, Number(nextEpisode) || 1)
   if (ep === plan.nextEpisode && exceptions === plan.exceptions) return false
-  commit(withPlan({ ...plan, exceptions, nextEpisode: ep, nextEpisodeUpdatedAt: nextFieldTimestamp(plan, plan.nextEpisodeUpdatedAt, eventMs) }))
-  return true
+  return commit(withPlan({ ...plan, exceptions, nextEpisode: ep, nextEpisodeUpdatedAt: nextFieldTimestamp(plan, plan.nextEpisodeUpdatedAt, eventMs) }), 'local', { isByItself: true })
 }
 
 const withStamp = (exceptions, stamp) => (stamp ? { ...(exceptions || {}), [stamp.exKey]: stamp.exception } : exceptions)
@@ -1248,7 +1312,7 @@ function markPlanOnly (plan, exKey, epStart, epEnd, { now, quiet, fromList = fal
     marked.progressMode = 'plan'
     marked.updatedAt = nextPlanTimestamp(plan, now)
   }
-  commit(withPlan(marked))
+  if (!commit(withPlan(marked))) return NOT_SAVED
   seedSeenEpisodeRatios(plan.mediaId)
   const prevNext = Math.max(1, Number(plan.nextEpisode) || 1)
   const undo = () => {
@@ -1265,7 +1329,7 @@ function markPlanOnly (plan, exKey, epStart, epEnd, { now, quiet, fromList = fal
       back.nextEpisode = prevNext
       back.nextEpisodeUpdatedAt = nextFieldTimestamp(cur, cur.nextEpisodeUpdatedAt, t)
     }
-    commit(withPlan(back))
+    if (!commit(withPlan(back))) return false
     seedWatchersFor(state.plans[plan.id])
     return true
   }
@@ -1278,11 +1342,11 @@ function markPlanOnly (plan, exKey, epStart, epEnd, { now, quiet, fromList = fal
  * all); a real failure or a refusal puts the show data back as it was.
  * @returns {Promise<{ ok: boolean, res?: any }>}
  */
-async function writeListEntry ({ id, media, status: nextStatus, payload, rollbackEntry, confirm, presentBefore }) {
+async function writeListEntry ({ id, media, status: nextStatus, payload, linked, rollbackEntry, confirm, presentBefore }) {
   let res = null
   let threw = false
   try {
-    res = await setStatus(nextStatus, payload, media)
+    res = await setStatus(nextStatus, payload, media, linked)
   } catch (err) {
     threw = true
     console.warn('[watchCalendar] list write failed', err?.message || err)
@@ -1348,6 +1412,9 @@ export async function markSessionWatched (planId, exKey, slot, { now = Date.now(
   }
 }
 
+/** A date asked to be cleared (a list keeps a date that is left out). */
+const NO_DATE = Object.freeze({ year: null, month: null, day: null })
+
 async function markOnList (plan, exKey, epStart, epEnd, { now, quiet }) {
   const id = plan.mediaId
   const owner = activeOwner()
@@ -1389,7 +1456,7 @@ async function markOnList (plan, exKey, epStart, epEnd, { now, quiet }) {
     if (!p) return null
     const prevEx = p.exceptions?.[exKey] || null
     const ex = doneExceptionFor(p, exKey, epStart, epEnd, now)
-    commit(withPlan({ ...p, exceptions: { ...p.exceptions, [exKey]: ex } }))
+    if (!commit(withPlan({ ...p, exceptions: { ...p.exceptions, [exKey]: ex } }))) return null
     return { prevEx, stampedTs: ex.updatedAt }
   }
 
@@ -1399,13 +1466,12 @@ async function markOnList (plan, exKey, epStart, epEnd, { now, quiet }) {
     setSeenProgress(owner, plan.id, freshProgress)
     const stamped = stampDone()
     const undo = () => (stamped ? restoreException(plan.id, exKey, stamped.prevEx, stamped.stampedTs) : false)
-    if (!quiet) notify('Session watched', cur, undo)
+    if (!quiet && stamped) notify('Session watched', cur, undo)
     return { ok: true, mode: 'list', wrote: false, undo }
   }
 
-  const maxEp = prevResolvedMedia.status === 'RELEASING'
-    ? (totalEpisodesOf(prevResolvedMedia, cur) || 0)
-    : getMediaMaxEp(prevResolvedMedia)
+  // The show's end, when it is known: the newest episode of a show without a count (paused between seasons, say) is none, as in playback.
+  const maxEp = totalEpisodesOf(prevResolvedMedia, cur) || (isSingleSitting(prevResolvedMedia, cur) ? Math.max(1, getMediaMaxEp(prevResolvedMedia)) : 0)
   const { status: nextStatus, payload } = buildListStatusPayload({
     prevStatus: fresh.entry.status,
     prevRepeat: fresh.entry.repeat,
@@ -1457,7 +1523,9 @@ async function markOnList (plan, exKey, epStart, epEnd, { now, quiet }) {
       const undoMedia = { ...base2, mediaListEntry: undoEntry }
       const scoreOverride = isAni && live.entry.scoreRaw != null ? { score: Number(live.entry.scoreRaw) } : aniScoreOverride
       const liveEntry = { ...(base2?.mediaListEntry || {}), ...live.entry }
-      const back = await writeListEntry({ id, media: undoMedia, status: prevStatus, payload: { episode: prevProgress, ...scoreOverride }, rollbackEntry: liveEntry, confirm: (e) => Number(e?.progress) === prevProgress, presentBefore: presentBefore2 })
+      // The rewatch counted with the session, and the finish date it added, go back on the linked profiles too.
+      const linked = { rewatchTakenBack: payload.repeat != null, takenBack: fresh.entry.completedAt?.year ? null : live.entry.completedAt }
+      const back = await writeListEntry({ id, media: undoMedia, status: prevStatus, linked, payload: { episode: prevProgress, ...(payload.repeat != null ? { repeat: Number(fresh.entry.repeat) || 0 } : {}), ...scoreOverride, startedAt: fresh.entry.startedAt || NO_DATE, completedAt: fresh.entry.completedAt || NO_DATE }, rollbackEntry: liveEntry, confirm: (e) => Number(e?.progress) === prevProgress, presentBefore: presentBefore2 })
       if (!back.ok) return false
       dropUnhydratedStub(id, presentBefore2)
       keepMalNote(id, live.entry.notes)
@@ -1469,7 +1537,7 @@ async function markOnList (plan, exKey, epStart, epEnd, { now, quiet }) {
       bumpWatchCalendarVersion()
     }
   }
-  if (!quiet) notify('Session watched', cur, undo)
+  if (!quiet && stamped) notify('Session watched', cur, undo)
   return { ok: true, mode: 'list', wrote: true, undo }
 }
 
@@ -1539,8 +1607,32 @@ export function getWatchCalendarSnapshot () {
  * @returns {boolean} whether anything here changed
  */
 export function applyRemoteWatchCalendar (incoming) {
-  const detected = detectWatchCalendarConflicts(state, incoming)
+  const detected = detectWatchCalendarConflicts(state, incoming, Date.now(), dirtyPlans)
   const { watchCalendar, changed } = mergeWatchCalendars(state, incoming)
+  // Not stored: nothing of it is taken over, and the next one brings it again.
+  if (changed && !writeJson(CALENDAR_KEY, watchCalendar || emptyCalendar())) {
+    tellNotSaved(NOT_SAVED_TITLE, { isByItself: true })
+    return false
+  }
+  // Clear dirty flags for schedules reconciled with incoming remote state so later sequential edits don't false-conflict.
+  const incomingIds = new Set([
+    ...Object.keys(incoming?.plans || {}),
+    ...Object.keys(incoming?.deleted || {})
+  ])
+  if (incomingIds.size && Object.keys(dirtyPlans).length) {
+    const nextDirty = { ...dirtyPlans }
+    let dirtyChanged = false
+    for (const id of incomingIds) {
+      if (nextDirty[id]) {
+        delete nextDirty[id]
+        dirtyChanged = true
+      }
+    }
+    if (dirtyChanged) {
+      dirtyPlans = nextDirty
+      writeJson(DIRTY_PLANS_KEY, dirtyPlans)
+    }
+  }
   if (detected.length) {
     calendarConflicts.update((cur) => {
       const byId = new Map((cur || []).map((c) => [c.planId, c]))
@@ -1550,13 +1642,13 @@ export function applyRemoteWatchCalendar (incoming) {
   }
   if (!changed) return false
   state = watchCalendar || emptyCalendar()
-  writeJson(CALENDAR_KEY, state)
   // Schedules that arrived: playback already watched on this device must not count as a new watch.
   for (const id of Object.keys(incoming?.plans || {})) seedWatchersFor(state.plans[id])
   publish()
   bumpWatchCalendarVersion()
   emit('remote')
   scheduleRemindersHook('calendar')
+  startHeldBackWeeklies()
   return true
 }
 
@@ -1571,6 +1663,7 @@ export function resolveCalendarConflict (planId, choice = 'dismiss', { now = Dat
   const conflict = curList.find((c) => c.planId === planId)
   calendarConflicts.set(curList.filter((c) => c.planId !== planId))
   if (!conflict || choice === 'dismiss') return { ok: Boolean(conflict) }
+  const stillOpen = () => { calendarConflicts.set(curList); return NOT_SAVED }
   const wanted = choice === 'keep-mine' ? conflict.local : conflict.remote
   const curPlan = state.plans[planId] || null
   const bump = Math.max(
@@ -1584,17 +1677,47 @@ export function resolveCalendarConflict (planId, choice = 'dismiss', { now = Dat
     const ts = curPlan ? Math.max(deleteTimestamp(curPlan, now), bump) : bump
     const next = { ...state, plans: { ...state.plans }, deleted: { ...state.deleted, [planId]: ts } }
     delete next.plans[planId]
-    commit(next)
+    if (!commit(next)) return stillOpen()
     return { ok: true, choice }
   }
+  const prevDel = Number(state.deleted?.[planId]) || 0
+  const pickNewerReg = (field, tsField) => {
+    const aHas = curPlan && curPlan[field] !== undefined
+    const bHas = wanted[field] !== undefined
+    if (!aHas && !bHas) return null
+    const aTs = aHas ? (Number(curPlan[tsField]) || 0) : -1
+    const bTs = bHas ? (Number(wanted[tsField]) || 0) : -1
+    const win = aTs > bTs ? { val: curPlan[field], ts: aTs } : { val: wanted[field], ts: bTs }
+    return { val: win.val, ts: prevDel > 0 ? Math.max(win.ts, bump) : win.ts }
+  }
+  const mergedExceptions = {}
+  const exKeys = new Set([...Object.keys(curPlan?.exceptions || {}), ...Object.keys(wanted.exceptions || {})])
+  for (const k of exKeys) {
+    const aEx = curPlan?.exceptions?.[k]
+    const bEx = wanted.exceptions?.[k]
+    const aTs = aEx ? (Number(aEx.updatedAt) || 0) : -1
+    const bTs = bEx ? (Number(bEx.updatedAt) || 0) : -1
+    const win = aTs > bTs ? aEx : bEx
+    if (!win) continue
+    mergedExceptions[k] = prevDel > 0
+      ? { ...win, updatedAt: Math.max(Number(win.updatedAt) || 0, bump) }
+      : { ...win }
+  }
+  const groupReg = pickNewerReg('group', 'groupUpdatedAt')
+  const sharedReg = pickNewerReg('shared', 'sharedUpdatedAt')
+  const nextEpReg = wanted.progressMode === 'plan' ? pickNewerReg('nextEpisode', 'nextEpisodeUpdatedAt') : null
   const revived = {
     ...wanted,
-    exceptions: { ...(curPlan?.exceptions || {}), ...(wanted.exceptions || {}) },
+    createdAt: Math.max(Number(curPlan?.createdAt) || 0, Number(wanted.createdAt) || 0) || wanted.createdAt,
+    ...(groupReg ? { group: groupReg.val, groupUpdatedAt: groupReg.ts } : {}),
+    ...(sharedReg ? { shared: sharedReg.val, sharedUpdatedAt: sharedReg.ts } : {}),
+    ...(nextEpReg ? { nextEpisode: nextEpReg.val, nextEpisodeUpdatedAt: nextEpReg.ts } : {}),
+    exceptions: mergedExceptions,
     updatedAt: bump
   }
   const next = withPlan(revived)
   delete next.deleted[planId]
-  commit(next)
+  if (!commit(next)) return stillOpen()
   seedWatchersFor(state.plans[planId])
   return { ok: true, choice }
 }
@@ -1605,6 +1728,7 @@ export { sanitizeWatchPlan }
 calendarSyncBridge.bind({
   getSnapshot: getWatchCalendarSnapshot,
   applyRemote: applyRemoteWatchCalendar,
+  markSynced: markWatchCalendarSynced,
   clearSeenRatios: clearSeenEpisodeRatiosForResets,
   onChange: onWatchCalendarChange
 })
@@ -1803,6 +1927,7 @@ export function initWatchCalendar () {
   if (initialized) return
   initialized = true
   publish()
+  startHeldBackWeeklies()
 
   // AniList lists loaded? (the newest answer wins; an older one finishing late is ignored)
   let listSeq = 0
@@ -1846,7 +1971,8 @@ export function initWatchCalendar () {
         const byMalId = new Map()
         for (const row of list) {
           const idMal = Number(row?.node?.id)
-          if (idMal > 0 && row?.list_status) byMalId.set(idMal, row.list_status)
+          const statusObj = row?.node?.my_list_status || row?.list_status
+          if (idMal > 0 && statusObj) byMalId.set(idMal, statusObj)
         }
         for (const plan of allPlans()) {
           if (plan.progressMode !== 'list' || plan.owner !== owner) continue

@@ -9,6 +9,8 @@
 // Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/default-extension-sources-selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { register } from 'node:module'
 import {
   ANIME_INDEX_EXTENSION_REPO,
@@ -23,7 +25,7 @@ import {
 
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const stubs = {
-  '/common/modules/util.js': stub('export const getRandomInt = () => 7; export const createDeferred = () => { let resolve; const promise = new Promise((r) => { resolve = r }); return { promise, resolve } }'),
+  '/common/modules/util.js': stub('export const getRandomInt = () => 7; export const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); export const isValidNumber = Number.isFinite; export const createDeferred = () => { let resolve; const promise = new Promise((r) => { resolve = r }); return { promise, resolve } }'),
   '/common/modules/networking.js': stub(`
     const x = globalThis.__x
     const subs = new Set()
@@ -35,13 +37,21 @@ const stubs = {
     export const printError = async (...a) => { x.errors.push(a.map((v) => String(v?.message ?? v)).join(' | ')) }
   `),
   '/common/modules/cache.js': stub('const x = globalThis.__x; export const caches = { EXTENSIONS: { key: "extensions" } }; export const cache = x.cache'),
+  // What the extension results' handler (handler.js) reaches beside the manager.
+  '/common/modules/bridge.js': stub('export const TORRENT = {}'),
+  '/common/modules/providers/anilist/anilist.js': stub('export const anilistClient = {}'),
+  '/common/modules/anime/anime.js': stub('export const getMediaMaxEp = () => 0'),
+  '/common/modules/anime/aniIds.js': stub('export const resolveAniMappings = async () => null'),
+  '/common/modules/extensions/extensionResults.js': stub('export const parseExtensionResults = async (rows) => rows'),
+  '/common/modules/extensions/extensionList.js': stub('export const isStructuredListPayload = () => false; export const hashesMissingSeeders = () => []; export const hashesWithOldCounts = () => []'),
   '/common/modules/support.js': stub('export const SUPPORTS = { isAndroid: false }')
 }
 const bySpecifier = {
   '@/modules/settings.js': stub('export const settings = globalThis.__x.settings'),
   '@/modules/remoteServer/client.js': stub('export const remoteHostIndexUrl = { value: "" }'),
   'svelte-sonner': stub('const x = globalThis.__x; export const toast = Object.assign((title, o) => { x.toasts.push({ title, ...o }) }, { success: (title, o) => { x.toasts.push({ success: true, title, ...o }) }, error: (title, o) => { x.toasts.push({ error: true, title, ...o }) } })'),
-  comlink: stub('export const wrap = async (worker) => worker.remote')
+  '@/components/MediaHandler.svelte': stub('export const checkForZero = async () => false'),
+  comlink: stub('export const proxy = (fn) => fn; export const wrap = async (worker) => worker.remote')
 }
 register(stub(`
 const stubs = ${JSON.stringify(stubs)}
@@ -81,8 +91,10 @@ globalThis.Worker = class {
   constructor () {
     x.workersSpawned++
     this.remote = {
-      initialize: async () => ({ validated: true }),
-      validate: async () => true,
+      initialize: async (_key, _type, _code, { settings }) => { this.given = settings; return x.accepts && !x.accepts(settings) ? { error: 'no answer' } : { validated: true } },
+      validate: async () => (x.accepts ? x.accepts(this.given) : true),
+      updateSettings: async (given) => { this.given = given },
+      hasBadModule: async () => false,
       terminate () {}
     }
   }
@@ -209,6 +221,131 @@ await ok('installDefaultExtension respects offline and R26 custom-index conflict
   assert.equal(conflictRes.ok, false)
   assert.deepEqual(x.fetched, [])
   assert.equal(store.extensionSources?.[EXT_KEY], undefined)
+})
+
+await ok('an extension whose code does not come is not said to be enabled, and can be tried again', async () => {
+  extensionManager.disableExtension(EXT_KEY)
+  resetState()
+  const answering = globalThis.fetch
+  globalThis.fetch = async (url) => { if (String(url).includes('release-index.js')) throw new TypeError('Failed to fetch'); return answering(url) }
+  try {
+    const res = await extensionManager.installDefaultExtension({ enable: true })
+    assert.equal(res.ok, false)
+    assert.ok(res.error)
+    assert.deepEqual([x.errors, x.toasts], [[], []], 'the window that asked says it, nothing else does')
+    assert.ok(extensionManager.inactiveWorkers.value[EXT_KEY], 'it counts as failed, not as loading')
+  } finally { globalThis.fetch = answering }
+  await extensionManager.validateExtension(EXT_KEY)
+  assert.ok(extensionManager.activeWorkers.value[EXT_KEY], 'Retry loads it')
+  assert.equal(extensionManager.inactiveWorkers.value[EXT_KEY], undefined)
+})
+
+await ok('a source that does not answer is not called a wrong address, and is said once', async () => {
+  resetState()
+  const answering = globalThis.fetch
+  const sayOf = async (answer) => { globalThis.fetch = answer; return extensionManager.addSource('https://source.example/index.json') }
+  try {
+    for (const answer of [async () => new Response('', { status: 503 }), async () => { throw new TypeError('Failed to fetch') }, async () => { throw new DOMException('signal timed out', 'TimeoutError') }]) {
+      assert.match(await sayOf(answer), /did not answer/)
+    }
+    for (const answer of [async () => new Response('', { status: 404 }), async () => new Response('<html>'), async () => new Response('{}')]) {
+      assert.match(await sayOf(answer), /has no extensions/)
+    }
+    assert.deepEqual([x.errors, x.toasts], [[], []])
+  } finally { globalThis.fetch = answering }
+})
+
+await ok('an extension that failed its check is retried with the setting the viewer corrected', async () => {
+  resetState()
+  x.accepts = (given) => given?.indexUrl === 'https://right.example'
+  try {
+    await extensionManager.installDefaultExtension({ enable: true })
+    extensionManager.disableExtension(EXT_KEY)
+    await extensionManager.enableExtension(EXT_KEY)
+    assert.ok(extensionManager.inactiveWorkers.value[EXT_KEY], 'its check failed')
+    const entry = x.settings.value.extensionsNew[EXT_KEY]
+    x.settings.value = { ...x.settings.value, extensionsNew: { [EXT_KEY]: { ...entry, settings: { ...entry.settings, indexUrl: 'https://right.example' } } } }
+    await extensionManager.updateExtensionSettings(EXT_KEY)
+    await extensionManager.validateExtension(EXT_KEY)
+    assert.ok(extensionManager.activeWorkers.value[EXT_KEY], 'Retry finds it working')
+  } finally {
+    delete x.accepts
+  }
+})
+
+await ok('a setting corrected while its extension is still loading is used by Retry when that load fails', async () => {
+  resetState()
+  x.accepts = (given) => given?.indexUrl === 'https://right.example'
+  try {
+    await extensionManager.installDefaultExtension({ enable: true })
+    extensionManager.disableExtension(EXT_KEY)
+    const accepts = x.accepts
+    let corrected = false
+    x.accepts = (given) => {
+      if (!corrected) {
+        corrected = true
+        const entry = x.settings.value.extensionsNew[EXT_KEY]
+        x.settings.value = { ...x.settings.value, extensionsNew: { [EXT_KEY]: { ...entry, settings: { ...entry.settings, indexUrl: 'https://right.example' } } } }
+        extensionManager.updateExtensionSettings(EXT_KEY)
+      }
+      return accepts(given)
+    }
+    await extensionManager.enableExtension(EXT_KEY)
+    assert.ok(corrected && extensionManager.inactiveWorkers.value[EXT_KEY], 'the load that began with the old setting failed')
+    await extensionManager.validateExtension(EXT_KEY)
+    assert.ok(extensionManager.activeWorkers.value[EXT_KEY], 'Retry finds it working')
+  } finally {
+    delete x.accepts
+  }
+})
+
+await ok('an extension cannot reach past the worker\'s guarded fetch to the browser\'s own', () => {
+  // A worker keeps fetch on its prototype; a process of its own stands in for one, since worker.js locks down whatever it runs in.
+  const code = `
+    const sent = []
+    const scope = Object.create(Object.prototype, { fetch: { configurable: true, writable: true, value: async (url) => { sent.push(String(url)); return new Response('') } } })
+    delete globalThis.fetch
+    Object.setPrototypeOf(globalThis, scope)
+    Object.assign(globalThis, { self: globalThis, addEventListener () {}, removeEventListener () {}, postMessage () {} })
+    const own = scope.fetch
+    await import(${JSON.stringify(new URL('../common/modules/extensions/worker.js', import.meta.url).href)})
+    for (let i = 0; i < 400 && globalThis.fetch === own; i++) await new Promise((resolve) => setTimeout(resolve, 10))
+    const ask = (url) => scope.fetch.call(globalThis, url, { mode: 'no-cors' }).then(() => 'sent', () => 'refused')
+    console.log(JSON.stringify([await ask('http://192.168.1.1/'), await ask('http://127.0.0.1:8787/'), await ask('https://site.example/'), sent.filter((url) => url.startsWith('http'))]))
+    process.exit(0)`
+  const run = spawnSync(process.execPath, ['--import', './scripts/shiro-node-hooks.mjs', '--experimental-default-type=module', '--input-type=module', '-e', code],
+    { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8', timeout: 30_000 })
+  assert.equal(run.stdout.trim().split('\n').at(-1), JSON.stringify(['refused', 'refused', 'sent', ['https://site.example/']]), run.stderr)
+})
+
+await ok('extension results: a seeder count nobody could measure does not take away the one a source states', async () => {
+  const { updatePeerCounts } = await import('../common/modules/extensions/handler.js')
+  const { TORRENT } = await import('../common/modules/bridge.js')
+  const hash = 'c'.repeat(40)
+  TORRENT.scrape = async () => []
+  const unknown = { hash, seeders: null, leechers: null, downloads: null }
+  await updatePeerCounts([unknown])
+  assert.equal(unknown.seeders, null, 'the tracker did not say')
+  const [stated] = await updatePeerCounts([{ hash, seeders: 50, leechers: 2, downloads: 9 }], true)
+  assert.deepEqual([stated.seeders, stated.leechers, stated.downloads], [50, 2, 9])
+})
+
+await ok('extension results: a count found for a release reaches its row, also when the source writes the hash in capitals', async () => {
+  const { updatePeerCounts } = await import('../common/modules/extensions/handler.js')
+  const { TORRENT } = await import('../common/modules/bridge.js')
+  TORRENT.scrape = async (_, hashes) => hashes.map((hash) => ({ hash: hash.toLowerCase(), complete: 7, incomplete: 1, downloaded: 30 }))
+  const row = { hash: 'AB'.repeat(20), seeders: null, leechers: null, downloads: null }
+  await updatePeerCounts([row])
+  assert.deepEqual([row.seeders, row.leechers, row.downloads], [7, 1, 30])
+  const [later] = await updatePeerCounts([{ hash: 'ab'.repeat(20), seeders: null, leechers: null, downloads: null }], true)
+  assert.equal(later.seeders, 7, 'and is known for it from then on')
+})
+
+await ok('episode by air date: an episode with no date does not stand for every other one', async () => {
+  const { episodeByAirDate } = await import('../common/modules/extensions/handler.js')
+  const episodes = { 1: { episodeNumber: 1 }, 2: { episodeNumber: 2, airdate: '2026-01-08' }, 3: { episodeNumber: 3, airdate: '2026-01-15' } }
+  assert.equal(episodeByAirDate(new Date('2026-01-15'), episodes, 3).episodeNumber, 3)
+  assert.equal(episodeByAirDate(new Date('2026-01-15'), { 1: { episodeNumber: 1 }, 2: { episodeNumber: 2 } }, 2).episodeNumber, 2, 'no dates at all: by number')
 })
 
 await ok('wiring: zero auto-seeding, post-login prompt mounted, logged-out search does not leak pointers', () => {

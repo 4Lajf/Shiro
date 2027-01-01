@@ -38,6 +38,7 @@ declare global {
       onUntrack: (callback: (data: any) => void) => void
       onUntrackMany: (callback: (data: any) => void) => void
       onAway: (callback: (data: any) => void) => void
+      onRefused: (callback: (data: any) => void) => void
       onStage: (callback: (data: any) => void) => void
       onSeed: (callback: (data: any) => void) => void
       onComplete: (callback: (data: any) => void) => void

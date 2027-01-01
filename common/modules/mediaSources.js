@@ -7,6 +7,7 @@
  */
 
 import { shortDeviceLabel } from './remoteServer/protocol.js'
+import { episodeNumber } from './anime/joinedFile.js'
 
 export const MODAL_SOURCES_STORAGE_KEY = 'shiro.modalSelectedSources'
 
@@ -186,13 +187,60 @@ export function formatFetchingServers (options = [], fetchingIds = []) {
 }
 
 /**
+ * Extract lightweight media terms (resolution, codec, audio tags) from a local or remote filename
+ * so multiple local/server releases for the same episode are easy to compare at a glance.
+ * @param {string} fileName
+ * @returns {Array<{ text: string, chip?: string }>}
+ */
+function quickFilenameTerms (fileName) {
+  const s = String(fileName || '')
+  if (!s) return []
+  const terms = []
+  const seen = new Set()
+  const add = (text, chip) => {
+    if (!text || seen.has(text)) return
+    seen.add(text)
+    terms.push(chip ? { text, chip } : { text })
+  }
+  const resMatch = /\b(2160p|1080p|720p|480p|4K)\b/i.exec(s)
+  if (resMatch) add(resMatch[1].toUpperCase() === '4K' ? '2160p' : resMatch[1].toLowerCase(), 'var(--quaternary-color)')
+  if (/\bdual[\s._-]?audio\b|\bmulti[\s._-]?audio\b/i.test(s)) add('Dual Audio')
+  if (/\b(?:hevc|x265|h\.?265)\b/i.test(s)) add('HEVC')
+  else if (/\bav1\b/i.test(s)) add('AV1')
+  else if (/\b(?:avc|x264|h\.?264)\b/i.test(s)) add('AVC')
+  if (/\bflac\b/i.test(s)) add('FLAC')
+  else if (/\bopus\b/i.test(s)) add('Opus')
+  else if (/\b(?:ddp|dd\+|eac3)\b/i.test(s)) add('DDP')
+  if (/\b(?:bdrip|bluray|blu-ray|\bbd\b)\b/i.test(s)) add('BD')
+  return terms
+}
+
+/**
+ * Build optional sidecar audio chip labels for a local or remote release row.
+ * @param {Array<{ label?: string, languageLabel?: string, name?: string }> | null | undefined} sidecarAudio
+ * @returns {Array<{ text: string, cls: string, title: string }>}
+ */
+function sidecarAudioLabels (sidecarAudio) {
+  if (!Array.isArray(sidecarAudio) || !sidecarAudio.length) return []
+  const names = [...new Set(sidecarAudio.map((a) => String(a?.label || a?.languageLabel || a?.name || '').trim()).filter(Boolean))]
+  if (!names.length) return []
+  const first = names[0]
+  const text = names.length > 1 ? `+ ${first} +${names.length - 1}` : `+ ${first}`
+  return [{
+    text,
+    cls: 'chip-good',
+    title: `External audio track attaches automatically: ${names.join(', ')}`
+  }]
+}
+
+/**
  * Convert a saved remote episode entry into a TorrentCard-compatible row for the release modal.
  *
  * @param {any} remoteEp
- * @param {{ serverLabel?: string, serverUrl?: string, episode?: number }} [opts]
+ * @param {{ serverLabel?: string, serverUrl?: string, episode?: number, sidecarAudio?: Array<any> }} [opts]
  * @returns {any | null}
  */
-export function remoteEpisodeToModalRow (remoteEp, { serverLabel = 'PC', serverUrl = '', episode = null } = {}) {
+export function remoteEpisodeToModalRow (remoteEp, { serverLabel = 'PC', serverUrl = '', episode = null, sidecarAudio = [] } = {}) {
   if (!remoteEp || !remoteEp.id) return null
   const label = shortDeviceLabel(serverLabel) || 'PC'
   const fileName = String(remoteEp.name || (episode != null ? `Episode ${episode}` : 'Saved episode')).trim()
@@ -200,6 +248,10 @@ export function remoteEpisodeToModalRow (remoteEp, { serverLabel = 'PC', serverU
   const date = Number.isFinite(mtime) && mtime > 0 ? new Date(mtime) : null
   const size = Number(remoteEp.size) > 0 ? Number(remoteEp.size) : null
   const host = hostLabelFromUrl(serverUrl)
+  const audioList = [
+    ...(Array.isArray(remoteEp.audioTracks) ? remoteEp.audioTracks : []),
+    ...(Array.isArray(sidecarAudio) ? sidecarAudio : [])
+  ]
   return {
     key: `remote:${remoteEp.id}`,
     copyKey: null,
@@ -235,9 +287,10 @@ export function remoteEpisodeToModalRow (remoteEp, { serverLabel = 'PC', serverU
       groupName: label,
       displayName: fileName,
       labels: [
-        { text: `Saved on ${label}`, cls: 'chip-good', title: `Stream saved file directly from ${label}${host ? ` (${host})` : ''}` }
+        { text: `Saved on ${label}`, cls: 'chip-good', title: `Stream saved file directly from ${label}${host ? ` (${host})` : ''}` },
+        ...sidecarAudioLabels(audioList)
       ],
-      terms: [],
+      terms: quickFilenameTerms(fileName),
       packSize: null,
       seedTier: null,
       showSeeders: false,
@@ -252,10 +305,10 @@ export function remoteEpisodeToModalRow (remoteEp, { serverLabel = 'PC', serverU
  * Convert a local disk file entry (`libraryDiskMap`) into a TorrentCard-compatible row for the release modal.
  *
  * @param {{ path: string, size?: number, mtime?: number, episode?: number }} fileEntry
- * @param {{ deviceLabel?: string, episode?: number | null }} [opts]
+ * @param {{ deviceLabel?: string, episode?: number | null, sidecarAudio?: Array<any> }} [opts]
  * @returns {any | null}
  */
-export function localFileToModalRow (fileEntry, { deviceLabel = 'This device', episode = null } = {}) {
+export function localFileToModalRow (fileEntry, { deviceLabel = 'This device', episode = null, sidecarAudio = [] } = {}) {
   const fullPath = String(fileEntry?.path || '').trim()
   if (!fullPath) return null
   const baseName = fullPath.split(/[\\/]/).pop() || (episode != null ? `Episode ${episode}` : 'Local file')
@@ -297,9 +350,10 @@ export function localFileToModalRow (fileEntry, { deviceLabel = 'This device', e
       groupName: label,
       displayName: baseName,
       labels: [
-        { text: badgeText, cls: 'chip-good', title: `Already downloaded on ${label}: ${fullPath}` }
+        { text: badgeText, cls: 'chip-good', title: `Already downloaded on ${label}: ${fullPath}` },
+        ...sidecarAudioLabels(sidecarAudio)
       ],
-      terms: [],
+      terms: quickFilenameTerms(baseName),
       packSize: null,
       seedTier: null,
       showSeeders: false,
@@ -441,9 +495,9 @@ export function promoteDownloadedModalRows (rows, savedRows = []) {
  * @returns {boolean}
  */
 function remoteEntryCoversEpisode (entry, episode) {
-  const ep = Number(episode)
-  if (!entry || !Number.isFinite(ep) || ep < 0) return false
-  if (Number(entry.episode) === ep) return true
+  const ep = episodeNumber(episode)
+  if (!entry || ep == null) return false
+  if (episodeNumber(entry.episode) === ep) return true
   const first = Number(entry.span?.first)
   const last = Number(entry.span?.last)
   return Number.isFinite(first) && Number.isFinite(last) && ep >= first && ep <= last
@@ -464,8 +518,9 @@ export function remoteEpisodeNumbers (remoteEpisodes) {
     const last = Number(e.span?.last)
     if (Number.isFinite(first) && Number.isFinite(last) && last >= first && last - first <= 500) {
       for (let n = first; n <= last; n++) set.add(n)
-    } else if (Number.isFinite(Number(e.episode))) {
-      set.add(Number(e.episode))
+    } else {
+      const ep = episodeNumber(e.episode)
+      if (ep != null) set.add(ep)
     }
   }
   return set

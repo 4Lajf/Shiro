@@ -82,6 +82,7 @@
     mergeServerList,
     mergeStringList,
     parseServerAddress,
+    passwordForServer,
     formatServerAddress,
     rememberInList,
     removeFromList
@@ -100,7 +101,7 @@
   let server = initialServer()
   let room = $settings.syncplayRoom || ''
   let username = $settings.syncplayUsername || defaultUsername()
-  let password = passwordForServer(initialServer())
+  let { server: passwordServer, password } = passwordForServer(initialServer(), settings.value.syncplayServerPasswords)
   let busy = false
   let joinText = ''
   let serverError = ''
@@ -165,11 +166,8 @@
   $: roomOptions = mergeStringList($settings.syncplayCustomRooms || [])
   $: userOptions = mergeStringList($settings.syncplayCustomUsernames || [])
 
-  function passwordForServer (serverValue) {
-    const parsed = parseServerAddress(serverValue)
-    if (!parsed) return ''
-    const map = settings.value.syncplayServerPasswords || {}
-    return map[parsed.value] || ''
+  function loadPassword (serverValue) {
+    ({ server: passwordServer, password } = passwordForServer(serverValue, settings.value.syncplayServerPasswords, { server: passwordServer, password }))
   }
 
   $: hasOpenLocalFile = Array.isArray($playerFiles) && $playerFiles.some((f) => f?.localFile)
@@ -319,7 +317,7 @@
     const parsed = parseServerAddress(value)
     if (!parsed) return
     settings.update((s) => ({ ...s, syncplayServer: parsed.value }))
-    password = passwordForServer(parsed.value)
+    loadPassword(parsed.value)
   }
 
   function rememberRoom (value) {
@@ -342,11 +340,6 @@
     }))
   }
 
-  function onServerSelect (value) {
-    rememberServer(value)
-    password = passwordForServer(value)
-  }
-
   function deleteServer (value) {
     settings.update((s) => {
       const passwords = { ...(s.syncplayServerPasswords || {}) }
@@ -359,7 +352,8 @@
     })
     if (server === value) {
       server = 'syncplay.pl:8997'
-      password = passwordForServer(server)
+      passwordServer = '' // its password goes with it
+      loadPassword(server)
     }
   }
 
@@ -383,7 +377,7 @@
     const parsed = $pendingSyncplayInvite
     if (parsed.host) {
       server = formatServerAddress(parsed.host, parsed.port || 8997)
-      password = passwordForServer(server)
+      loadPassword(server)
     }
     if (parsed.room) room = parsed.room
     if (parsed.username) username = parsed.username
@@ -434,9 +428,8 @@
           confirmLabel: 'Connect anyway',
           cancelLabel: 'Cancel'
         })
-        if (allow) {
-          res = await connectSyncplay({ ...connectOpts, allowCleartext: true })
-        }
+        if (!allow) return
+        res = await connectSyncplay({ ...connectOpts, allowCleartext: true })
       }
       if (!res?.ok) {
         console.error('Syncplay connect failed', res?.error)
@@ -585,7 +578,7 @@
     try {
       const res = await playEpisodeInShiro(candidate, { navigate: true })
       if (!res?.ok) {
-        toast.error(res?.error || 'Could not open episode')
+        if (!res?.cancelled) toast.error(res?.error || 'Could not open episode')
         return
       }
       showLibraryPicker = false
@@ -798,7 +791,7 @@
     const text = String(joinText || '').trim()
     if (!text) {
       if (showInvalid) {
-        inviteError = 'Paste a shiro://syncplay/ link or server/room.'
+        inviteError = 'Paste a Syncplay invite or server/room.'
         inviteInputEl?.focus()
       }
       return
@@ -808,7 +801,7 @@
       const parsed = parseInviteQuery(m[1])
       if (parsed.host) {
         server = formatServerAddress(parsed.host, parsed.port || 8997)
-        password = passwordForServer(server)
+        loadPassword(server)
       }
       if (parsed.room) room = parsed.room
       joinText = ''
@@ -820,7 +813,7 @@
     const short = text.match(/^([^/\s]+)\/(.+)$/)
     if (short) {
       server = short[1].includes(':') ? short[1] : `${short[1]}:8997`
-      password = passwordForServer(server)
+      loadPassword(server)
       room = short[2]
       joinText = ''
       inviteError = ''
@@ -828,7 +821,7 @@
       return
     }
     if (showInvalid) {
-      inviteError = 'Use a shiro://syncplay/ link or server/room.'
+      inviteError = 'Use a Syncplay invite or server/room.'
       inviteInputEl?.focus()
     }
   }
@@ -896,7 +889,7 @@
             placeholder='syncplay.pl:8997'
             options={serverOptions}
             onDelete={deleteServer}
-            onSelect={onServerSelect}
+            onSelect={rememberServer}
             onCommit={rememberServer} />
           <SyncplayCombobox
             id='sp-room'
@@ -1118,7 +1111,7 @@
               placeholder='syncplay.pl:8997'
               options={serverOptions}
               onDelete={deleteServer}
-              onSelect={onServerSelect}
+              onSelect={rememberServer}
               onCommit={rememberServer} />
             <SyncplayCombobox
               id='sp-room'

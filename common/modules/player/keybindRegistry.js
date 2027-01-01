@@ -19,19 +19,19 @@ export const KEYBIND_CATEGORIES = Object.freeze([
 
 /**
  * Full catalog of remappable desktop player keybinds.
- * Every entry has a unique `id` and unique `defaultCode`.
+ * Every entry has a unique `id` and unique `defaultCode`. `repeats`: holding the key goes on doing it.
  */
 export const PLAYER_KEYBIND_CATALOG = Object.freeze([
   // Playback
   { id: 'play_arrow', defaultCode: 'Space', category: 'Playback', desc: 'Play / Pause (Hold to Speed Up)' },
-  { id: 'fast_rewind', defaultCode: 'ArrowLeft', category: 'Playback', desc: 'Rewind' },
-  { id: 'fast_forward', defaultCode: 'ArrowRight', category: 'Playback', desc: 'Fast Forward' },
+  { id: 'fast_rewind', repeats: true, defaultCode: 'ArrowLeft', category: 'Playback', desc: 'Rewind' },
+  { id: 'fast_forward', repeats: true, defaultCode: 'ArrowRight', category: 'Playback', desc: 'Fast Forward' },
   { id: '+90', defaultCode: 'KeyS', category: 'Playback', desc: 'Skip Intro / 90s' },
-  { id: 'history', defaultCode: 'BracketLeft', category: 'Playback', desc: 'Decrease Playback Speed' },
-  { id: 'update', defaultCode: 'BracketRight', category: 'Playback', desc: 'Increase Playback Speed' },
+  { id: 'history', repeats: true, defaultCode: 'BracketLeft', category: 'Playback', desc: 'Decrease Playback Speed' },
+  { id: 'update', repeats: true, defaultCode: 'BracketRight', category: 'Playback', desc: 'Increase Playback Speed' },
   { id: 'schedule', defaultCode: 'Backslash', category: 'Playback', desc: 'Reset Playback Speed (1x)' },
-  { id: 'frame_prev_or_sub_delay', defaultCode: 'Comma', category: 'Playback', desc: 'Previous Frame (Shift: Subtitle Delay -0.1s)' },
-  { id: 'frame_next_or_sub_delay', defaultCode: 'Period', category: 'Playback', desc: 'Next Frame (Shift: Subtitle Delay +0.1s)' },
+  { id: 'frame_prev_or_sub_delay', repeats: true, defaultCode: 'Comma', category: 'Playback', desc: 'Previous Frame (Shift: Subtitle Delay -0.1s)' },
+  { id: 'frame_next_or_sub_delay', repeats: true, defaultCode: 'Period', category: 'Playback', desc: 'Next Frame (Shift: Subtitle Delay +0.1s)' },
   { id: 'ab_loop', defaultCode: 'KeyL', category: 'Playback', desc: 'Cycle A-B Loop' },
 
   // Navigation
@@ -45,18 +45,18 @@ export const PLAYER_KEYBIND_CATALOG = Object.freeze([
   { id: 'squarepen', defaultCode: 'KeyH', category: 'Navigation', desc: 'Toggle File Manager' },
 
   // Audio & Subtitles
-  { id: 'volume_up', defaultCode: 'ArrowUp', category: 'Audio & Subtitles', desc: 'Volume Up' },
-  { id: 'volume_down', defaultCode: 'ArrowDown', category: 'Audio & Subtitles', desc: 'Volume Down' },
-  { id: 'mpv_vol_down', defaultCode: 'Digit9', category: 'Audio & Subtitles', desc: 'Volume Down (Key 9)' },
-  { id: 'mpv_vol_up', defaultCode: 'Digit0', category: 'Audio & Subtitles', desc: 'Volume Up (Key 0)' },
+  { id: 'volume_up', repeats: true, defaultCode: 'ArrowUp', category: 'Audio & Subtitles', desc: 'Volume Up' },
+  { id: 'volume_down', repeats: true, defaultCode: 'ArrowDown', category: 'Audio & Subtitles', desc: 'Volume Down' },
+  { id: 'mpv_vol_down', repeats: true, defaultCode: 'Digit9', category: 'Audio & Subtitles', desc: 'Volume Down (Key 9)' },
+  { id: 'mpv_vol_up', repeats: true, defaultCode: 'Digit0', category: 'Audio & Subtitles', desc: 'Volume Up (Key 0)' },
   { id: 'volume_off', defaultCode: 'KeyM', category: 'Audio & Subtitles', desc: 'Toggle Mute' },
   { id: 'toggle_gain', defaultCode: 'KeyV', category: 'Audio & Subtitles', desc: 'Toggle Volume Boost' },
   { id: 'cycle_audio', defaultCode: 'KeyJ', category: 'Audio & Subtitles', desc: 'Cycle Audio Track' },
   { id: 'cycle_night_mode', defaultCode: 'KeyG', category: 'Audio & Subtitles', desc: 'Cycle Night Mode (Audio Leveling)' },
   { id: 'subtitles', defaultCode: 'KeyC', category: 'Audio & Subtitles', desc: 'Cycle Subtitles' },
   { id: 'toggle_subtitles', defaultCode: 'KeyT', category: 'Audio & Subtitles', desc: 'Toggle Subtitles On / Off' },
-  { id: 'audio_delay_down', defaultCode: 'Minus', category: 'Audio & Subtitles', desc: 'Audio Delay -0.1s (Shift: Smaller Subtitles)' },
-  { id: 'audio_delay_up', defaultCode: 'Equal', category: 'Audio & Subtitles', desc: 'Audio Delay +0.1s (Shift: Larger Subtitles)' },
+  { id: 'audio_delay_down', repeats: true, defaultCode: 'Minus', category: 'Audio & Subtitles', desc: 'Audio Delay -0.1s (Shift: Smaller Subtitles)' },
+  { id: 'audio_delay_up', repeats: true, defaultCode: 'Equal', category: 'Audio & Subtitles', desc: 'Audio Delay +0.1s (Shift: Larger Subtitles)' },
 
   // Capture & Clips
   { id: 'screenshot_monitor', defaultCode: 'KeyX', category: 'Capture & Clips', desc: 'Take Screenshot (With Subtitles)' },
@@ -112,9 +112,54 @@ export function isRemappableKeyCode (code) {
   return Boolean(c) && !DISALLOWED_REMAP_CODES.has(c)
 }
 
+/** What each key types on the viewer's keyboard (its place on the keyboard -> the character), empty while not known. @type {Map<string, string>} */
+let keyboardLayout = new Map()
+
+/** @param {Map<string, string> | null | undefined} layout */
+export function setKeyboardLayout (layout) {
+  keyboardLayout = new Map(layout || [])
+}
+
+/** Settles once the keyboard has been read: at once where the browser does not tell. */
+export const keyboardLayoutRead = (async () => {
+  try {
+    const layout = await globalThis.navigator?.keyboard?.getLayoutMap?.()
+    if (layout) setKeyboardLayout(layout)
+  } catch {}
+})()
+
+const CODE_OF_MARK = Object.freeze({
+  '-': 'Minus', '=': 'Equal', '[': 'BracketLeft', ']': 'BracketRight', '\\': 'Backslash', ';': 'Semicolon', "'": 'Quote', '`': 'Backquote', ',': 'Comma', '.': 'Period', '/': 'Slash'
+})
+
+/**
+ * The key a press counts as. The shortcuts go by what a key types (svelte-keybinds maps.js, the same rule): M is M on every keyboard,
+ * wherever it sits. A key that types none of their characters goes by its place.
+ * @param {string} code `event.code`
+ */
+export function pressedKeyCode (code) {
+  const typed = keyboardLayout.get(code)
+  if (!typed) return code
+  if (/^[a-z]$/.test(typed)) return `Key${typed.toUpperCase()}`
+  if (/^[0-9]$/.test(typed)) return `Digit${typed}`
+  return CODE_OF_MARK[typed] || code
+}
+
+/** The `event.code` of the key on this keyboard that counts as `code`. @param {string} code */
+function placeOfKeyCode (code) {
+  for (const place of keyboardLayout.keys()) if (pressedKeyCode(place) === code) return place
+  return code
+}
+
 export function formatKeyCode (code) {
   const c = String(code || '').trim()
   if (!c) return 'Unbound'
+  // A key known by its place is called what this keyboard has printed there; letters and digits are printed on every keyboard.
+  const typed = keyboardLayout.get(c)
+  if (typed && !/^(?:Key[A-Z]|Digit[0-9])$/.test(c) && placeOfKeyCode(c) === c && !CODE_OF_MARK[typed]) {
+    const upper = typed.toUpperCase()
+    return upper.length === typed.length ? upper : typed
+  }
   if (SPECIAL_KEY_LABELS[c]) return SPECIAL_KEY_LABELS[c]
   if (/^Key[A-Z]$/.test(c)) return c.slice(3)
   if (/^Digit[0-9]$/.test(c)) return c.slice(5)
@@ -185,6 +230,19 @@ export function computeRemapResult (currentById, targetId, nextCode) {
   return { ok: true, nextById, swappedWithId }
 }
 
+const SEEK_ACTIONS = Object.freeze({ fast_rewind: 'Rewind', fast_forward: 'Fast Forward' })
+
+/**
+ * What a key does, for the viewer: Rewind and Fast Forward with the seconds they move.
+ * @param {{ id?: string, desc?: string } | null | undefined} item
+ * @param {number} [seekSeconds]
+ * @returns {string}
+ */
+export function keybindDesc (item, seekSeconds = 0) {
+  const seconds = Number(seekSeconds)
+  return SEEK_ACTIONS[item?.id] && seconds > 0 ? `${SEEK_ACTIONS[item.id]} ${seconds}s` : (item?.desc || '')
+}
+
 function readSavedStorage () {
   try {
     if (typeof localStorage === 'undefined') return null
@@ -210,6 +268,9 @@ function writeSavedStorage (idToCode) {
 }
 
 let liveBindsStore = null
+/** The shortcuts as they are now, key -> action: a change made in Settings or on the player's own keyboard picture is in here. @type {Record<string, any>} */
+let liveBinds = {}
+let stopReadingBinds = null
 let liveBindingsById = null
 let liveStaticBindingsByCode = null
 
@@ -234,6 +295,8 @@ function syncLiveStore (idToCode) {
  */
 export function registerPlayerKeybinds (defaultsByCode, bindsStore) {
   liveBindsStore = bindsStore
+  stopReadingBinds?.()
+  stopReadingBinds = bindsStore?.subscribe?.((map) => { liveBinds = map || {} }) || null
   const catalogById = new Map(PLAYER_KEYBIND_CATALOG.map((c) => [c.id, c]))
   const byId = {}
   const staticByCode = {}
@@ -253,12 +316,53 @@ export function registerPlayerKeybinds (defaultsByCode, bindsStore) {
   return resolved
 }
 
-export function getEffectiveKeybinds () {
+/** The key an action has now. @param {string} id */
+export function keyCodeOfAction (id) {
+  return Object.keys(liveBinds).find((code) => liveBinds[code]?.id === id) || PLAYER_KEYBIND_CATALOG.find((c) => c.id === id)?.defaultCode || ''
+}
+
+/** The `event.code` a press of the action's key has on this keyboard. @param {string} id */
+export function eventCodeOfAction (id) {
+  return placeOfKeyCode(keyCodeOfAction(id))
+}
+
+/** The action a key press asks for. @param {{ code?: string } | null | undefined} event @returns {string} '' for none */
+export function actionOfPress (event) {
+  return liveBinds[pressedKeyCode(event?.code || '')]?.id || ''
+}
+
+/** Whether a press asks for one of these actions: once per press, or a held key that opened a panel closed it again. @param {{ code?: string, repeat?: boolean }} event @param {...string} ids */
+export function asksOnce (event, ...ids) {
+  return !event.repeat && ids.includes(actionOfPress(event))
+}
+
+/** Does what a key of the keyboard picture stands for. Its keys are named by what they type already, not by their place. @param {string} code @param {Event} event */
+export function runPictureKey (code, event) {
+  liveBinds[code]?.fn?.(event)
+}
+
+/** Whether a held key goes on doing what it does (seeking, volume), and not once per press (pause, next episode). @param {{ code?: string }} event */
+export function repeatsWhenHeld (event) {
+  const id = actionOfPress(event)
+  return Boolean(PLAYER_KEYBIND_CATALOG.find((c) => c.id === id)?.repeats)
+}
+
+const ARROW_SIGNS = Object.freeze({ ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓' })
+
+/** What the key an action has now is called, for a button's hover text. @param {string} id */
+export function keyNameOfAction (id) {
+  const code = keyCodeOfAction(id)
+  return ARROW_SIGNS[code] || formatKeyCode(code)
+}
+
+/** @param {{ seekSeconds?: number }} [opts] `seekSeconds`: how far the viewer's Rewind and Fast Forward move */
+export function getEffectiveKeybinds ({ seekSeconds = 0 } = {}) {
   const map = resolveKeybindMap(readSavedStorage())
   return PLAYER_KEYBIND_CATALOG.map((item) => {
     const code = map[item.id] || item.defaultCode
     return {
       ...item,
+      desc: keybindDesc(item, seekSeconds),
       code,
       label: formatKeyCode(code),
       defaultLabel: formatKeyCode(item.defaultCode),
@@ -267,7 +371,12 @@ export function getEffectiveKeybinds () {
   })
 }
 
-export function remapPlayerKeybind (targetId, nextCode) {
+/** @param {string} targetId @param {string} pressed the `event.code` of the key the viewer pressed for it */
+export function remapPlayerKeybind (targetId, pressed) {
+  return bindPlayerKey(targetId, pressedKeyCode(pressed))
+}
+
+function bindPlayerKey (targetId, nextCode) {
   const current = resolveKeybindMap(readSavedStorage())
   const res = computeRemapResult(current, targetId, nextCode)
   if (!res.ok) return { ok: false, swappedWith: null }
@@ -284,7 +393,7 @@ export function remapPlayerKeybind (targetId, nextCode) {
 export function resetPlayerKeybind (targetId) {
   const meta = PLAYER_KEYBIND_CATALOG.find((c) => c.id === targetId)
   if (!meta) return { ok: false }
-  return remapPlayerKeybind(targetId, meta.defaultCode)
+  return bindPlayerKey(targetId, meta.defaultCode)
 }
 
 export function resetAllPlayerKeybinds () {

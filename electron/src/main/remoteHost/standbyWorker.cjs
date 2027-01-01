@@ -102,15 +102,46 @@ function readJsonBody (req, maxBytes = 8192) {
   })
 }
 
-function sendJson (res, statusCode, body, extraHeaders = {}) {
+/** See server.js: a sandboxed frame on any website says "null" too, so not from a browser on this very computer. */
+function isFromHere (req) {
+  const from = normalizeRemoteAddr(req.socket?.remoteAddress)
+  return isLoopbackAddr(from) || from === normalizeRemoteAddr(req.socket?.localAddress)
+}
+
+function isAllowedCorsOrigin (origin, req) {
+  if (!origin) return false
+  if (origin === 'null') return !isFromHere(req)
+  if (origin === 'file://') return true
+  if (/^(capacitor|ionic):\/\/localhost$/i.test(origin)) return true
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return true
+  return false
+}
+
+function corsHeadersFor (req) {
+  const origin = req?.headers?.origin
+  const headers = {
+    'referrer-policy': 'no-referrer',
+    'cache-control': 'no-store'
+  }
+  if (origin && isAllowedCorsOrigin(origin, req)) {
+    headers['access-control-allow-origin'] = origin
+    headers.vary = 'Origin'
+    headers['access-control-allow-headers'] = 'authorization, content-type'
+    headers['access-control-allow-methods'] = 'GET, POST, OPTIONS'
+    if (origin !== 'null') headers['access-control-allow-private-network'] = 'true'
+  } else if (!origin) {
+    headers['access-control-allow-headers'] = 'authorization, content-type'
+    headers['access-control-allow-methods'] = 'GET, POST, OPTIONS'
+  }
+  return headers
+}
+
+function sendJson (req, res, statusCode, body, extraHeaders = {}) {
   const payload = Buffer.from(JSON.stringify(body), 'utf8')
   res.writeHead(statusCode, {
     'content-type': 'application/json; charset=utf-8',
     'content-length': String(payload.byteLength),
-    'cache-control': 'no-store',
-    'access-control-allow-origin': '*',
-    'access-control-allow-headers': 'authorization, content-type',
-    'access-control-allow-methods': 'GET, POST, OPTIONS',
+    ...corsHeadersFor(req),
     ...extraHeaders
   })
   res.end(payload)
@@ -232,18 +263,35 @@ function createStandbyController (opts) {
     } catch {}
   }
 
-  async function stopListening () {
-    const srv = server
-    server = null
-    boundPort = 0
-    boundHost = ''
-    if (!srv) return
-    await new Promise((resolve) => {
+  let servers = []
+  let tailscaleServers = new Map()
+  let tailscaleWatchTimer = null
+  let syncingTailscale = false
+
+  function closeServer (srv) {
+    if (!srv) return Promise.resolve()
+    return new Promise((resolve) => {
       try {
         if (typeof srv.closeAllConnections === 'function') srv.closeAllConnections()
       } catch {}
-      srv.close(() => resolve())
+      try { srv.close(() => resolve()) } catch { resolve() }
     })
+  }
+
+  async function stopListening () {
+    if (tailscaleWatchTimer) {
+      clearInterval(tailscaleWatchTimer)
+      tailscaleWatchTimer = null
+    }
+    const active = new Set(servers)
+    for (const srv of tailscaleServers.values()) active.add(srv)
+    servers = []
+    tailscaleServers.clear()
+    server = null
+    boundPort = 0
+    boundHost = ''
+    if (!active.size) return
+    await Promise.all([...active].map((srv) => closeServer(srv)))
   }
 
   function enterWatchMode (pid, delayMs = WATCH_POLL_MS) {
@@ -266,7 +314,21 @@ function createStandbyController (opts) {
       watchPid = 0
       try {
         await startListening()
-      } catch {
+      } catch (err) {
+        if (err && err.code === 'EADDRINUSE') {
+          // If another standby helper already owns the port, exit cleanly so duplicate workers never pile up.
+          try {
+            const probe = await fetch(`http://127.0.0.1:${st.port}/remote/v1/info`, { signal: AbortSignal.timeout(1500) })
+            if (probe.ok) {
+              const info = await probe.json().catch(() => null)
+              if (info?.appState === 'standby') {
+                await destroy()
+                onExit()
+                return
+              }
+            }
+          } catch {}
+        }
         // Port may still be releasing or held by another Shiro instance; retry calmly.
         watchTimer = setTimeout(poll, REBIND_RETRY_MS)
       }
@@ -275,24 +337,20 @@ function createStandbyController (opts) {
   }
 
   async function handleRequest (req, res) {
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204, {
-        'access-control-allow-origin': '*',
-        'access-control-allow-headers': 'authorization, content-type',
-        'access-control-allow-methods': 'GET, POST, OPTIONS'
-      })
-      res.end()
-      return
-    }
-
     const st = loadState()
     const remoteAddr = req.socket?.remoteAddress || ''
     if (st.exposeMode === 'local' && !isLoopbackAddr(remoteAddr)) {
-      sendJson(res, 403, { ok: false, error: 'Local access only' })
+      sendJson(req, res, 403, { ok: false, error: 'Local access only' })
       return
     }
     if (st.exposeMode === 'tailscale' && !isTailscaleAllowedAddr(remoteAddr)) {
-      sendJson(res, 403, { ok: false, error: 'Tailscale access only' })
+      sendJson(req, res, 403, { ok: false, error: 'Tailscale access only' })
+      return
+    }
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, corsHeadersFor(req))
+      res.end()
       return
     }
 
@@ -300,13 +358,13 @@ function createStandbyController (opts) {
     try {
       pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname.replace(/\/+$/, '') || '/'
     } catch {
-      sendJson(res, 400, { ok: false, error: 'Invalid URL' })
+      sendJson(req, res, 400, { ok: false, error: 'Invalid URL' })
       return
     }
 
     // 1. Unauthenticated discovery info
     if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/remote/v1/info') {
-      sendJson(res, 200, {
+      sendJson(req, res, 200, {
         ok: true,
         protocol: PROTOCOL_VERSION,
         serverKind: 'shiro-pc',
@@ -320,13 +378,13 @@ function createStandbyController (opts) {
     // All other routes require the paired Bearer token
     const providedToken = extractBearerToken(req)
     if (!timingSafeEqualStr(providedToken, st.token)) {
-      sendJson(res, 401, { ok: false, error: 'Unauthorized' })
+      sendJson(req, res, 401, { ok: false, error: 'Unauthorized' })
       return
     }
 
     // 2. Authenticated status probe -> reports standby clearly without auth error
     if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/remote/v1/status') {
-      sendJson(res, 200, {
+      sendJson(req, res, 200, {
         ok: true,
         protocol: PROTOCOL_VERSION,
         serverKind: 'shiro-pc',
@@ -341,12 +399,12 @@ function createStandbyController (opts) {
     // 3. Internal loopback yield (Shiro opening manually takes over port 8789)
     if (req.method === 'POST' && pathname === '/remote/v1/_internal/yield') {
       if (!isLoopbackAddr(remoteAddr)) {
-        sendJson(res, 403, { ok: false, error: 'Loopback only' })
+        sendJson(req, res, 403, { ok: false, error: 'Loopback only' })
         return
       }
       const body = await readJsonBody(req)
       const nextPid = Number(body?.pid) || 0
-      sendJson(res, 200, { ok: true, yielded: true }, { connection: 'close' })
+      sendJson(req, res, 200, { ok: true, yielded: true }, { connection: 'close' })
       res.on('finish', () => {
         stopListening().then(() => {
           enterWatchMode(nextPid, WATCH_POLL_MS)
@@ -358,10 +416,10 @@ function createStandbyController (opts) {
     // 4. Internal loopback shutdown (user turned off standby or Remote Host)
     if (req.method === 'POST' && pathname === '/remote/v1/_internal/shutdown') {
       if (!isLoopbackAddr(remoteAddr)) {
-        sendJson(res, 403, { ok: false, error: 'Loopback only' })
+        sendJson(req, res, 403, { ok: false, error: 'Loopback only' })
         return
       }
-      sendJson(res, 200, { ok: true, shuttingDown: true }, { connection: 'close' })
+      sendJson(req, res, 200, { ok: true, shuttingDown: true }, { connection: 'close' })
       res.on('finish', () => {
         destroy().then(() => onExit()).catch(() => onExit())
       })
@@ -371,16 +429,16 @@ function createStandbyController (opts) {
     // 5. Authenticated remote wake-app: release port & launch Shiro minimized into tray
     if (req.method === 'POST' && pathname === '/remote/v1/wake-app') {
       if (!st.enabled) {
-        sendJson(res, 503, { ok: false, error: 'Standby wake is disabled on PC' })
+        sendJson(req, res, 503, { ok: false, error: 'Standby wake is disabled on PC' })
         return
       }
       const now = nowFn()
       if (now - lastWakeAt < WAKE_COOLDOWN_MS) {
-        sendJson(res, 202, { ok: true, launching: true, serverName: st.serverName })
+        sendJson(req, res, 202, { ok: true, launching: true, serverName: st.serverName })
         return
       }
       lastWakeAt = now
-      sendJson(res, 202, { ok: true, launching: true, serverName: st.serverName }, { connection: 'close' })
+      sendJson(req, res, 202, { ok: true, launching: true, serverName: st.serverName }, { connection: 'close' })
       res.on('finish', () => {
         stopListening().then(() => {
           const spawnedPid = spawnAppFn(st.meta)
@@ -395,7 +453,7 @@ function createStandbyController (opts) {
 
     // 6. Any other companion endpoint (library, downloads, events, stream) returns clear standby 503
     if (pathname.startsWith('/remote/v1/')) {
-      sendJson(res, 503, {
+      sendJson(req, res, 503, {
         ok: false,
         appState: 'standby',
         serverName: st.serverName,
@@ -404,7 +462,84 @@ function createStandbyController (opts) {
       return
     }
 
-    sendJson(res, 404, { ok: false, error: 'Not found' })
+    sendJson(req, res, 404, { ok: false, error: 'Not found' })
+  }
+
+  function detectTailscaleBindIps () {
+    const ips = []
+    try {
+      const nets = os.networkInterfaces() || {}
+      for (const [ifName, entries] of Object.entries(nets)) {
+        for (const item of (entries || [])) {
+          if (!item || item.internal || !item.address) continue
+          if (item.family === 'IPv4' && isTailscaleIPv4(item.address)) {
+            if (!ips.includes(item.address)) ips.push(item.address)
+          } else if (item.family === 'IPv6' && /^fd7a:115c:a1e0:/i.test(item.address)) {
+            if (!ips.includes(item.address)) ips.push(item.address)
+          } else if (/tailscale/i.test(ifName) && item.family === 'IPv4' && !ips.includes(item.address)) {
+            ips.push(item.address)
+          }
+        }
+      }
+    } catch {}
+    return ips
+  }
+
+  function createBoundServer (port, host) {
+    const srv = http.createServer((req, res) => {
+      handleRequest(req, res).catch(() => {
+        try { sendJson(req, res, 500, { ok: false, error: 'Internal error' }) } catch {}
+      })
+    })
+    return new Promise((resolve, reject) => {
+      srv.once('error', reject)
+      srv.listen(port, host, () => {
+        srv.removeListener('error', reject)
+        resolve(srv)
+      })
+    })
+  }
+
+  async function syncTailscaleListeners () {
+    if (destroyed || !server || !boundPort || syncingTailscale) return
+    syncingTailscale = true
+    try {
+      const st = loadState()
+      if (st.exposeMode !== 'tailscale') {
+        if (tailscaleWatchTimer) {
+          clearInterval(tailscaleWatchTimer)
+          tailscaleWatchTimer = null
+        }
+        const stale = [...tailscaleServers.values()]
+        tailscaleServers.clear()
+        servers = servers.filter((s) => !stale.includes(s))
+        for (const s of stale) await closeServer(s)
+        return
+      }
+      const desired = new Set(detectTailscaleBindIps())
+      for (const [ip, srv] of [...tailscaleServers.entries()]) {
+        if (!desired.has(ip)) {
+          tailscaleServers.delete(ip)
+          servers = servers.filter((s) => s !== srv)
+          await closeServer(srv)
+        }
+      }
+      for (const ip of desired) {
+        if (destroyed || !server || !boundPort) break
+        if (tailscaleServers.has(ip)) continue
+        try {
+          const tsSrv = await createBoundServer(boundPort, ip)
+          if (destroyed || !server || !boundPort) {
+            await closeServer(tsSrv)
+            break
+          }
+          tailscaleServers.set(ip, tsSrv)
+          servers.push(tsSrv)
+        } catch {}
+      }
+    } finally {
+      syncingTailscale = false
+    }
   }
 
   async function startListening () {
@@ -416,23 +551,21 @@ function createStandbyController (opts) {
       onExit()
       return null
     }
-    const host = st.exposeMode === 'local' ? '127.0.0.1' : '0.0.0.0'
-    const srv = http.createServer((req, res) => {
-      handleRequest(req, res).catch(() => {
-        try { sendJson(res, 500, { ok: false, error: 'Internal error' }) } catch {}
-      })
-    })
-    await new Promise((resolve, reject) => {
-      srv.once('error', reject)
-      srv.listen(st.port, host, () => {
-        srv.removeListener('error', reject)
-        resolve()
-      })
-    })
-    const addr = srv.address()
-    server = srv
-    boundPort = typeof addr === 'object' && addr ? addr.port : st.port
-    boundHost = host
+    const primaryHost = st.exposeMode === 'lan' ? '0.0.0.0' : '127.0.0.1'
+    const primarySrv = await createBoundServer(st.port, primaryHost)
+    const addr = primarySrv.address()
+    const resolvedPort = typeof addr === 'object' && addr ? addr.port : st.port
+    servers = [primarySrv]
+    server = primarySrv
+    boundPort = resolvedPort
+    boundHost = primaryHost
+    if (st.exposeMode === 'tailscale') {
+      await syncTailscaleListeners()
+      if (!destroyed && server) {
+        tailscaleWatchTimer = setInterval(() => { syncTailscaleListeners().catch(() => {}) }, 30_000)
+        tailscaleWatchTimer.unref?.()
+      }
+    }
     writePidFile()
     return { port: boundPort, host: boundHost }
   }

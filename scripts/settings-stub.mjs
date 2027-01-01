@@ -18,6 +18,7 @@ export let malToken = null
 
 export function isAuthorized () { return false }
 export function validateToken () { return false }
+export async function confirmRefusal () { return 'unknown' }
 export async function ensureAniListScoreFormat () {}
 export async function refreshMalToken () {}
 export async function swapProfiles () {}

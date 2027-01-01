@@ -69,7 +69,7 @@ assert.equal(notThisPost, markNotThisPost)
   const card = readFileSync(new URL('../common/modals/torrent/components/TorrentCard.svelte', import.meta.url), 'utf8')
   const line = card.split('\n').find((l) => l.includes('{NOT_THIS_POST}'))
   assert.ok(line, 'the menu has the entry')
-  assert.match(line, /\{#if hasNzb && postOf\(result\) && media\?\.id && Number\(episode\) > 0\}/)
+  assert.match(line, /\{#if hasNzb && postOf\(result\) && media\?\.id && episode != null && Number\(episode\) >= 0\}/)
   assert.match(line, /notThisPost\(\{ post: postOf\(result\), mediaId: media\.id, episode: Number\(episode\) \}\)/)
   assert.ok(card.indexOf('{NOT_THIS_POST}') > card.indexOf('Download (Usenet)'), 'below the Usenet download')
 }

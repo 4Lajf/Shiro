@@ -44,6 +44,29 @@ assert.equal(opts, undefined)
 assert.ok(opts && !('targetMediaId' in opts) && !('seasonalProofRunId' in opts), 'no episode: no claim')
 assert.deepEqual(opts.fileIndexHints, [{ index: 1, path: 'Saiki/Saiki - 02.mkv', source: 'index' }], 'and no span is made without the episode asked')
 
+// 4. A film is handed over as one, by hand, by the app and played; one that is listed in several episodes is not.
+const film = { id: 21519, format: 'MOVIE', episodes: 1 }
+;[, , , wanted, opts] = await queue({ delivery: null }, { media: film, episode: 1 }, 'e'.repeat(40))
+assert.deepEqual([wanted, opts], [[1], { isFilm: true }])
+;[, , , , opts] = await queue(proven, { media: film, episode: 1 }, 'f'.repeat(40))
+assert.deepEqual([opts.isFilm, opts.fileIndexHints.length], [true, 1])
+await torrent.stage(MAGNET(7), { media: film, episode: 1 }, '7'.repeat(40), 'D:/Anime', [1], { unattended: true, targetMediaId: film.id, targetEpisode: 1 })
+assert.equal(sent.at(-1)[4].isFilm, true)
+;[, , , , opts] = await queue({ delivery: null }, { media: { ...film, episodes: 3 }, episode: 1 }, '8'.repeat(40))
+assert.deepEqual(opts, { isFilm: false }, 'said, as the film and the first episode of one pack are both asked for as 1')
+;[, , , , opts] = await queue({ delivery: null }, { media: { id: 5 }, episode: 1 }, '6'.repeat(40))
+assert.equal(opts, undefined, 'a show nothing is known of')
+;[, , , , opts] = await queue({ delivery: null }, { media: { ...film, title: { romaji: 'Film', english: 'The Film' }, synonyms: Array.from({ length: 40 }, (_, i) => `${i} `.repeat(200)) }, episode: 1 }, '5'.repeat(40))
+assert.deepEqual(opts.filmTitles.slice(0, 2), ['Film', 'The Film'])
+assert.ok(JSON.stringify(opts.filmTitles).length < 2_000, 'they are stored with the request')
+const played = []
+globalThis.__engine.stream = (...args) => { played.push(args) }
+for (const show of [film, { id: 1, format: 'TV', episodes: 12 }]) {
+  await torrent.add(MAGNET(9), { media: show, episode: 1, listed: true }, '9'.repeat(40))
+  await settle()
+}
+assert.deepEqual(played.map((args) => args[4]), [{ isFilm: true, episodes: [1] }, { isFilm: false, episodes: [1] }])
+
 clearTimeout(watchdog)
 console.log('hand-pick-proof-selftest: ok (a hand-queued release with the server\'s proven file is handed over as that episode\'s; one without is not)')
 process.exit(0)

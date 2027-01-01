@@ -22,6 +22,7 @@
     tvRemoteOpen, tvCastBrowseMode, tvCastTargetId, onlineTvDevices,
     castToTv, handoffPlaybackToDevice, localPlaybackSnapshot
   } from '@/modules/remoteServer/tvCast.js'
+  import { subtitleSaveEpisodeId } from '@/modules/remoteServer/handoffCard.js'
   import OnlineSubtitleSearch from '@/components/OnlineSubtitleSearch.svelte'
   import { scrimFade, modalPop } from '@/modules/motion.js'
   import { cutText } from '@/modules/lib/cutText.js'
@@ -62,14 +63,13 @@
     const candidates = [$remoteHandoffState, $remoteHostStatus?.handoff].filter((h) => h && (h.mediaId || h.title))
     if (!candidates.length) return null
     const exactTv = candidates.find((h) => selectedId && h.deviceId === selectedId)
-    if (exactTv) return exactTv
-    const anyTv = candidates.find((h) => h.deviceKind === 'tv')
-    return anyTv || candidates[0]
+    // Only a TV's: what a PC or phone plays is not "Playing on TV".
+    return exactTv || candidates.find((h) => h.deviceKind === 'tv') || null
   })()
   $: tvSubTitle = liveHandoff?.title || (sendMedia ? (sendMedia.title?.romaji || sendMedia.title?.english || sendMedia.title?.userPreferred || '') : '')
   $: tvSubEpisode = liveHandoff?.episode != null ? liveHandoff.episode : sendEp
   $: tvSubAnilistId = liveHandoff?.mediaId || sendMedia?.id || null
-  $: tvSubRemoteEpisodeId = liveHandoff?.remoteEpisodeId || activeRemoteEpisodeId || ''
+  $: tvSubRemoteEpisodeId = subtitleSaveEpisodeId(liveHandoff, selectedId, activeRemoteEpisodeId)
 
   $: if ($tvRemoteOpen && !wasOpen) {
     wasOpen = true
@@ -153,6 +153,12 @@
     }
   }
 
+  /** Only that the TV got it is known: with nothing playing there, it keeps the subtitle for the next episode. */
+  function subtitleSentNote (res, wasSaveAsked) {
+    const saved = res.savedSidecar ? ' It was also saved next to the episode on your PC.' : wasSaveAsked ? ' It could not be saved next to the episode on your PC.' : ''
+    return `It shows with what is playing there, or with the next episode.${saved}`
+  }
+
   async function pushSubtitleFile (file) {
     if (!file || !connected || sendingDrop) return
     if (!subRx.test(file.name)) {
@@ -170,14 +176,15 @@
         toast.error('Subtitle file is empty')
         return
       }
+      const isSaveAsked = Boolean(saveSubSidecar && tvSubRemoteEpisodeId)
       const res = await castToTv('addSubtitle', {
         name: file.name,
         content,
-        ...(saveSubSidecar && tvSubRemoteEpisodeId ? { saveSidecar: true, remoteEpisodeId: tvSubRemoteEpisodeId } : {})
+        ...(isSaveAsked ? { saveSidecar: true, remoteEpisodeId: tvSubRemoteEpisodeId } : {})
       }, selectedId)
       if (res?.ok) {
         toast.success(`Sent "${file.name}" to ${selectedTv?.deviceName || 'TV'}`, {
-          description: res.savedSidecar ? 'Loaded on TV and saved next to the episode on PC.' : 'Loaded into the TV player.'
+          description: subtitleSentNote(res, isSaveAsked)
         })
       }
     } finally {
@@ -186,20 +193,22 @@
   }
 
   async function pushOnlineSubtitleToTv ({ content, filename, asSecondary = false }) {
-    if (!content || !connected) return
+    if (!content || !connected) return false
     const subName = filename || 'Online.srt'
+    const isSaveAsked = Boolean(saveSubSidecar && tvSubRemoteEpisodeId)
     const res = await castToTv('addSubtitle', {
       name: subName,
       content,
       ...(asSecondary ? { asSecondary: true } : {}),
-      ...(saveSubSidecar && tvSubRemoteEpisodeId ? { saveSidecar: true, remoteEpisodeId: tvSubRemoteEpisodeId } : {})
+      ...(isSaveAsked ? { saveSidecar: true, remoteEpisodeId: tvSubRemoteEpisodeId } : {})
     }, selectedId)
     if (res?.ok) {
       const label = asSecondary ? 'Dual subtitle' : 'Subtitle'
       toast.success(`${label} sent to ${selectedTv?.deviceName || 'TV'}`, {
-        description: res.savedSidecar ? `${subName} (also saved next to episode on PC)` : subName
+        description: `${subName}. ${subtitleSentNote(res, isSaveAsked)}`
       })
     }
+    return Boolean(res?.ok)
   }
 
   async function handleSubFileChange (e) {
@@ -555,7 +564,7 @@
           <input
             type='text'
             class='ui-input rm-text-input'
-            placeholder='Search term, URL, lobby code, or API key'
+            placeholder='Search term, address, lobby code, or access key'
             disabled={!connected || sendingDrop}
             bind:value={pasteTextDraft}
             on:keydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); sendPasteText(true) } }}
@@ -586,7 +595,7 @@
             <input
               type='text'
               class='ui-input rm-text-input'
-              placeholder='Extension URL (gh:user/repo)'
+              placeholder='Extension source address'
               disabled={!connected || sendingDrop}
               bind:value={extUrlDraft}
               on:keydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); sendExtensionSource() } }}

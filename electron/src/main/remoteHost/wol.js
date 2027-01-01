@@ -223,7 +223,7 @@ export function recommendRemoteWakeStrategy (ctx = {}) {
       id: 'smart-plug',
       badge: 'Best 24/7 reliable (~$10)',
       title: 'Smart Plug + BIOS "Power On after AC Loss"',
-      detail: `Your router (${router.vendor}) is a locked ISP gateway that drops ARP entries after sleep. A $10 Shelly/Tapo smart plug + BIOS AC Power Recovery wakes your PC reliably 24/7, even from full shutdown.`
+      detail: `Your router (${router.vendor}) is locked by your internet provider and forgets your PC once it has been asleep for a while. A $10 Shelly/Tapo smart plug + BIOS AC Power Recovery wakes your PC reliably 24/7, even from full shutdown.`
     })
     options.push({
       id: 'tv-relay',
@@ -280,6 +280,9 @@ function buildWindowsGuide ({ interfaceName = 'Ethernet', isWifi = false, osRead
   steps.push(...BIOS_GUIDE_STEPS)
   return steps
 }
+
+/** Whether `ethtool` says that waking by a magic packet is on. Its "Supports Wake-on:" line only says what the adapter could do. */
+export const isMagicWakeOn = (ethtoolText) => /^\s*Wake-on:\s*[a-z]*g/im.test(String(ethtoolText || ''))
 
 /**
  * Inspect the local PC's OS-level Wake-on-LAN readiness.
@@ -395,7 +398,7 @@ $hiber = (Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Ses
     let osReady = false
     try {
       const { stdout } = await execFileAsync('ethtool', [interfaceName], { timeout: 4000 })
-      osReady = /Wake-on:\s*[a-z]*g/i.test(String(stdout || ''))
+      osReady = isMagicWakeOn(stdout)
     } catch {}
     return {
       ok: true,

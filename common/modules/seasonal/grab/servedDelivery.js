@@ -24,6 +24,8 @@ import { servedNzbIdentity } from './usenetIndexers.js'
 import { lineContinuityRank, takenLineOf } from './releaseLine.js'
 import { sukebeiIdOf, sukebeiLinks, isAdultRow } from './sukebei.js'
 import { HEX40 } from '../../lib/hash.js'
+import { isVideoFilePath } from '../../anime/videoFiles.js'
+import { episodesFromFileName } from '../../anime/episodeFromName.js'
 
 /** A selection's file paths, screened. @param {Array<{ path?: string | null } | string>} files @param {unknown} [extra] */
 function dangerousIn (files, extra = null) {
@@ -346,6 +348,26 @@ export function rankedDeliveryFor ({ body, answer = null, rows = [], allowAdult 
     episodesCovered: Number(row?.episodesCovered) > 0 ? Number(row.episodesCovered) : null,
     releaseLine: servedSame ? servedLineOf(answer.releaseLine) : null
   }
+}
+
+/**
+ * The episodes `wanted` of a run of several (the show's own numbers) in the numbers the files of the picked pack carry, or null when
+ * those cannot be told: then only the picked episode is taken. A sequel's pack can count on from the season before (its episode 1 is
+ * file 13 of 01-24), and asking that pack for 1 to 12 takes the season before. The picked episode's proven file and the hand-off
+ * each say its number in the pack; where they disagree, or a file holds several episodes, nothing is made up.
+ * @param {{ handoff?: any, selectedFiles?: Array<{ path?: string | null, joined?: any }>, matchedEpisode?: number | null }} served
+ * @param {number} episode the picked episode @param {number[]} wanted
+ * @returns {number[] | null}
+ */
+export function packEpisodes (served, episode, wanted) {
+  const videos = (served?.selectedFiles || []).filter((f) => isVideoFilePath(String(f?.path || '')))
+  if (videos.some((f) => f.joined)) return null
+  const only = (/** @type {any} */ list) => (Array.isArray(list) && list.length === 1 && Number.isInteger(Number(list[0])) ? Number(list[0]) : null)
+  const named = videos.length === 1 ? only(episodesFromFileName(String(videos[0].path))) : null
+  const handed = only(served?.handoff?.wantedEpisodes ?? served?.handoff?.deliveryPlan?.wantedEpisodes)
+  if (named != null && handed != null && named !== handed) return null
+  const shift = (named ?? handed ?? served?.matchedEpisode ?? Number(episode)) - Number(episode)
+  return wanted.map((n) => Number(n) + shift)
 }
 
 /** No pick for these reasons: an episode whose only matches are other-language or RAW rows reads as `foreign_only`. */

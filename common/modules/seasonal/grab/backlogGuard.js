@@ -9,6 +9,7 @@ import {
   normalizeBacklogState,
   minAutoEpisodeFor,
   floorFor,
+  firstAfterFloor,
   pruneBacklogState,
   assessBacklog,
   applyHeavyBacklog,
@@ -131,7 +132,7 @@ export async function checkAndPauseBacklog (entries, { taken = () => false, sett
   if (typeof SEASONAL.ledgerFlags === 'function') {
     const ledgerExcluded = new Set()
     for (const show of assessment.behindShows) {
-      const start = Math.max(show.progress + 1, floorFor(pruned, show.anilistId) + 1)
+      const start = Math.max(show.progress + 1, firstAfterFloor(floorFor(pruned, show.anilistId), show.anilistId))
       for (let ep = start; ep <= show.latestAired; ep++) {
         if (alreadyHave(show.anilistId, ep)) continue
         try {

@@ -13,6 +13,7 @@ import electronShutdownHandler from '@paymoapp/electron-shutdown-handler'
 import { development, store, windowBounds, getWindowState, saveWindowState, getDefaultBounds, openOutside, openNotificationLink, sanitizePresetTheme, resolveThemeBackgroundHex } from './util.js'
 import { emulateMode, instanceLabel, noAutoDevTools } from './userDataInit.js'
 import { guardAppWindow } from './windowGuard.js'
+import { tellSavedFiles } from './savedFiles.js'
 import { whenDevServerReady } from './shiroMain.js'
 import Discord from './discord.js'
 import Protocol from './protocol.js'
@@ -20,7 +21,8 @@ import Updater from './updater.js'
 import Dialog from './dialog.js'
 import Debug from './debugger.js'
 import log from 'electron-log'
-import { createWorkerExitRecord, afterEngineCrash } from './workerExit.js'
+import { createWorkerExitRecord, afterEngineCrash, startsEngineAgain, createCrashCount, RAN_WELL_MS } from './workerExit.js'
+import { loginItemToSave, readLoginItem } from './loginItem.js'
 import { attachSeasonal } from './seasonal/index.js'
 import { attachSyncplay } from './syncplay/index.js'
 import { attachLocalIndex } from './localIndex/index.js'
@@ -32,6 +34,9 @@ import { registerExtensionApprovals } from './extensionApprovals.js'
 import { registerExtensionFetch, performExtensionFetch } from './extensionFetch.js'
 import { notificationImageName } from './notificationImage.js'
 import { tellPageClosing } from './closingWord.js'
+import { askToSave, exitStep } from './exitStep.js'
+import { markClosing } from './closingMark.js'
+import { createWindowShow } from './windowShow.js'
 import { webAddress, appLink } from '@/modules/outsideLinks.js'
 
 const MAX_NOTIFICATION_IMAGE_BYTES = 5 * 1024 * 1024
@@ -160,7 +165,11 @@ export default class App {
   tray = new Tray(this.trayIcon)
   imageDir = join(app.getPath('userData'), 'Cache', 'Image_Data')
   close = false
+  /** The page is drawn: the tray can show the window. */
   ready = false
+  /** The window has been open since the app started. */
+  shown = false
+  windowShow = createWindowShow(process.argv.includes('--minimized'))
   notifications = {}
 
   constructor() {
@@ -210,32 +219,21 @@ export default class App {
     // The window shows only the app's own page: no new windows, and a link never takes this window (which holds the app's controls)
     // to another page. A web link opens in the system browser instead (windowGuard.js; security audit 2026-11-11).
     guardAppWindow(this.mainWindow.webContents, openOutside)
-    const startMinimized = process.argv.includes('--minimized')
-    if (development) this.mainWindow.once('ready-to-show', () => { if (!startMinimized) this.showAndFocus(true) })
-    else ipcMain.on('common:windowReady', () => { if (!startMinimized) this.showAndFocus(true) }) // HACK: Prevents the window from being shown while it's still loading. This is nice for production as the window can't be moved without the elements being rendered.
+    tellSavedFiles(this.mainWindow.webContents)
+    if (development) this.mainWindow.once('ready-to-show', () => this.pageDrawn())
+    else ipcMain.on('common:windowReady', () => this.pageDrawn()) // HACK: Prevents the window from being shown while it's still loading. This is nice for production as the window can't be moved without the elements being rendered.
     ipcMain.handle('electron:getLoginItem', () => {
       try {
-        const s = app.getLoginItemSettings({ args: ['--minimized'] })
-        const args = Array.isArray(s.launchItems) ? s.launchItems.flatMap((i) => i.args || []) : []
-        return {
-          supported: process.platform === 'win32' || process.platform === 'darwin',
-          openAtLogin: Boolean(s.openAtLogin),
-          startMinimized: Boolean(s.openAsHidden || args.includes('--minimized'))
-        }
+        return readLoginItem((options) => app.getLoginItemSettings(options))
       } catch {
         return { supported: false, openAtLogin: false, startMinimized: false }
       }
     })
     ipcMain.handle('electron:setLoginItem', (_event, opts = {}) => {
       try {
-        const openAtLogin = Boolean(opts?.openAtLogin)
-        const minimized = Boolean(opts?.startMinimized)
-        app.setLoginItemSettings({
-          openAtLogin,
-          openAsHidden: openAtLogin && minimized,
-          args: openAtLogin && minimized ? ['--minimized'] : []
-        })
-        return { ok: true, openAtLogin, startMinimized: openAtLogin && minimized }
+        const entry = loginItemToSave(opts)
+        app.setLoginItemSettings(entry)
+        return { ok: true, openAtLogin: entry.openAtLogin, startMinimized: entry.openAsHidden }
       } catch (err) {
         return { ok: false, error: String(err?.message || err) }
       }
@@ -311,12 +309,8 @@ export default class App {
       const engine = this.webtorrentWindow
       if (engine && !engine.isDestroyed() && sender === engine.webContents) this.workerExit.noteError(text)
     })
-    this.mainWindow.on('maximize', () => {
-      saveWindowState(this.mainWindow)
-    })
-    this.mainWindow.on('unmaximize', () => {
-      saveWindowState(this.mainWindow)
-    })
+    this.mainWindow.on('maximize', () => this.keepWindowState())
+    this.mainWindow.on('unmaximize', () => this.keepWindowState())
     const minimize = (isMinimized) => {
       this.isMinimized = isMinimized
       if (this.mainWindow && !this.mainWindow.isDestroyed()) {
@@ -339,7 +333,7 @@ export default class App {
     this.mainWindow.on('focus', () => windowFocus(true))
     const debounceState = () => {
       clearTimeout(this.stateTimeout)
-      this.stateTimeout = setTimeout(() => saveWindowState(this.mainWindow), 150)
+      this.stateTimeout = setTimeout(() => this.keepWindowState(), 150)
       this.stateTimeout.unref?.()
     }
     this.mainWindow.on('resize', debounceState)
@@ -426,6 +420,10 @@ export default class App {
           if (opts.heroImg) opts.heroImg = await safeGetImage(opts.id, opts.heroImg, true)
           if (opts.inlineImg) opts.inlineImg = await safeGetImage(opts.id, opts.inlineImg)
           notification = new Notification({ toastXml: toXmlString(sanitizeToastOptions(opts)) })
+          notification.on('click', () => {
+            this.showAndFocus()
+            if (opts.activation?.launch) openNotificationLink(opts.activation.launch)
+          })
         } else {
           const simpleOpts = { title: opts.title, body: opts.message, icon: opts.icon }
           if (process.platform === 'darwin' && opts.button && opts.button.length) simpleOpts.actions = opts.button.map(button => ({ type: 'button', text: button.text }))
@@ -468,17 +466,27 @@ export default class App {
       console.error('Main window load failed:', e)
     })
 
-    let crashcount = 0
+    // The window's page ended by itself (a crash, no memory left): the app starts again, unless that keeps happening (workerExit.js).
+    const crashes = createCrashCount(store)
+    const ranWell = setTimeout(() => {
+      this.timeouts.delete(ranWell)
+      crashes.clear()
+    }, RAN_WELL_MS)
+    ranWell.unref?.()
+    this.timeouts.add(ranWell)
+    let pageGone = false
     this.mainWindow.webContents.on('render-process-gone', async (e, { reason }) => {
-      if (reason === 'crashed') {
-        if (++crashcount > 10) {
-          await dialog.showMessageBox({ message: 'Shiro keeps closing unexpectedly.', title: 'Shiro', detail: 'It stopped several times in a row, so it will close now. The help page with fixes opens in your browser.', icon: '/renderer/public/icon_filled.png' })
-          shell.openExternal('https://github.com/4Lajf/Shiro#readme')
-        } else {
-          app.relaunch()
-        }
-        app.quit()
+      if (pageGone || this.destroyed || reason === 'clean-exit') return
+      pageGone = true
+      clearTimeout(ranWell)
+      log.error(`The app's window ended by itself: reason "${reason}"`)
+      if (crashes.note()) {
+        await dialog.showMessageBox({ message: 'Shiro keeps closing unexpectedly.', title: 'Shiro', detail: 'It stopped several times in a row, so it will close now. The help page with fixes opens in your browser.', icon: this.icon }).catch(() => {})
+        shell.openExternal('https://github.com/4Lajf/Shiro#readme')
+      } else {
+        app.relaunch()
       }
+      app.quit()
     })
 
     libraryFs.onAllowlistChange((allowlist) => {
@@ -748,7 +756,8 @@ export default class App {
 
     ipcMain.on('common:quitAndInstall', async (event) => {
       if (!fromMainApp(event)) return
-      if (this.updater.hasUpdate && await this.updater.readyToInstall()) this.destroy(true)
+      if (!this.updater.hasUpdate) return this.updater.nothingToInstall() // the window waits for an answer
+      if (await this.updater.readyToInstall()) this.destroy(true)
     })
   }
 
@@ -814,13 +823,15 @@ export default class App {
         }, 60_000)
         timeout.unref?.()
         this.timeouts.add(timeout)
+        // The new one takes its place first, so the old one's end is not taken for an engine that stopped.
+        const old = this.webtorrentWindow
+        this.webtorrentWindow = this.makeWebTorrentWindow()
         try {
-          if (this.webtorrentWindow && !this.webtorrentWindow.isDestroyed()) {
-            this.webtorrentWindow.removeAllListeners('closed')
-            this.webtorrentWindow.destroy()
+          if (old && !old.isDestroyed()) {
+            old.removeAllListeners('closed')
+            old.destroy()
           }
         } catch {}
-        this.webtorrentWindow = this.makeWebTorrentWindow()
       }
       this.workerExit.noteStart()
       this.torrentLoad = this.ensureWebTorrentLoaded().then(() => {
@@ -833,10 +844,11 @@ export default class App {
       })
       if (crashed) this.mainWindow.webContents.send('torrent:onCrash')
       this.webtorrentWindow.on('closed', () => this.destroy())
-      this.webtorrentWindow.webContents.on('render-process-gone', async (e, details) => {
-        const restarts = details?.reason === 'crashed' && this.webTorrentCrashes + 1 < 5
-        log.error(this.workerExit.describeExit(details, restarts))
-        if (details?.reason === 'crashed') this.setWebTorrentWindow(true)
+      const engine = this.webtorrentWindow
+      engine.webContents.on('render-process-gone', async (e, details) => {
+        const again = startsEngineAgain({ quitting: this.destroyed, current: this.webtorrentWindow === engine })
+        log.error(this.workerExit.describeExit(details, again && this.webTorrentCrashes + 1 < 5))
+        if (again) this.setWebTorrentWindow(true)
       })
     } else if (crashed && !this.webTorrentRest) {
       // Five crashes within a minute: the engine rests, then is started again with a fresh count. It stayed off until the app
@@ -861,60 +873,46 @@ export default class App {
   async destroy(forceRunAfter = false) {
     if (this.destroyed) return
     this.destroyed = true
-    this.updater.destroy()
     this.exit = true
+    if (!forceRunAfter) await exitStep('closing mark', () => markClosing(app.getPath('userData'))) // an update starts the app again by itself
+    await exitStep('updater', () => this.updater.destroy())
     // The page says its last word while the engine below shuts down: a Watch Together host tells its members it leaves.
-    const pageTold = tellPageClosing({ window: this.mainWindow, ipc: ipcMain })
+    const pageTold = exitStep('last word of the page', () => tellPageClosing({ window: this.mainWindow, ipc: ipcMain }))
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       clearTimeout(this.stateTimeout)
-      saveWindowState(this.mainWindow)
-      this.mainWindow.hide()
-      this.mainWindow.webContents?.closeDevTools?.()
+      await exitStep('window position', () => this.keepWindowState())
+      await exitStep('window', () => {
+        this.mainWindow.hide()
+        this.mainWindow.webContents?.closeDevTools?.()
+      })
     }
-    this.tray?.destroy()
+    await exitStep('tray', () => this.tray?.destroy())
     for (const timeout of this.timeouts) clearTimeout(timeout)
     this.timeouts.clear()
-    youtubeServer?.close?.()
-    await this.localIndex?.destroy?.().catch(() => {})
-    await this.remoteHost?.destroy?.().catch(() => {})
-    await this.lanSync?.destroy?.().catch(() => {})
-    await this.mpv?.destroy?.().catch(() => {})
+    await exitStep('trailer server', () => { youtubeServer?.close?.() })
+    await exitStep('release index', () => this.localIndex?.destroy?.())
+    await exitStep('remote host', () => this.remoteHost?.destroy?.())
+    await exitStep('home network sync', () => this.lanSync?.destroy?.())
+    await exitStep('player', () => this.mpv?.destroy?.())
     try {
       if (this.mainWindow && !this.mainWindow.isDestroyed() && this.mainWindow.webContents && !this.mainWindow.webContents.isDestroyed()) {
-        let flushTimeout
-        let onFlushed
-        try {
-          await new Promise(resolve => {
-            onFlushed = resolve
-            ipcMain.once('electron:cacheFlushed', onFlushed)
-            flushTimeout = setTimeout(resolve, 5_000)
-            flushTimeout.unref?.()
-            this.mainWindow.webContents.send('electron:onFlushCache')
-          })
-        } finally {
-          clearTimeout(flushTimeout)
-          if (onFlushed) ipcMain.removeListener('electron:cacheFlushed', onFlushed)
-        }
+        const contents = this.mainWindow.webContents
+        await askToSave({ contents, ipc: ipcMain, answer: 'electron:cacheFlushed', ask: () => contents.send('electron:onFlushCache') })
       }
     } catch {} // The renderer may already be gone during a forced shutdown.
     try {
       if (this.webtorrentWindow && !this.webtorrentWindow.isDestroyed()) { // WebTorrent shouldn't ever be destroyed before main, but it's better to be safe.
-        this.webtorrentWindow.webContents?.closeDevTools?.()
-        this.webtorrentWindow.webContents?.postMessage('destroy', null)
-        if (this.torrentAlive) { // An engine that never connected may never answer and has nothing to save: no wait (the original's 3d22aa41).
-          let resolveTimeout
-          await new Promise(resolve => {
-            ipcMain.once('destroyed', resolve)
-            resolveTimeout = setTimeout(resolve, 5_000)
-            resolveTimeout.unref?.()
-          })
-          clearTimeout(resolveTimeout)
-        }
+        await exitStep('engine developer tools', () => this.webtorrentWindow.webContents?.closeDevTools?.())
+        const engine = this.webtorrentWindow.webContents
+        const tell = () => engine?.postMessage('destroy', null)
+        // An engine that never connected may never answer and has nothing to save: no wait (the original's 3d22aa41).
+        if (this.torrentAlive && engine) await askToSave({ contents: engine, ipc: ipcMain, answer: 'destroyed', ask: tell })
+        else tell()
       }
     } catch {} // WebTorrent crashed... prevents hanging infinitely.
     await pageTold
-    const ready = forceRunAfter ? await this.updater.readyToInstall() : false
-    if (!ready || !this.updater.install(forceRunAfter)) app.quit()
+    const installs = forceRunAfter && await exitStep('update', async () => await this.updater.readyToInstall() && this.updater.install(forceRunAfter), 0)
+    if (!installs) app.quit()
   }
 
   imageCache = new Map()
@@ -1086,11 +1084,17 @@ export default class App {
     ]))
   }
 
+  /** Where the window is, for the next start. One never opened (started minimized) is not maximized yet, and how the viewer left it was lost. */
+  keepWindowState() {
+    if (this.shown) saveWindowState(this.mainWindow)
+  }
+
   restoreWindow() {
     if (this.destroyed || this.mainWindow?.isDestroyed()) return
     const defaultBounds = getDefaultBounds()
     const resetBounds = () => {
       if (this.destroyed || this.mainWindow.isDestroyed()) return
+      this.windowState = { bounds: defaultBounds, isMaximized: false } // a window never opened yet opens there, not where it last was
       this.mainWindow.unmaximize()
       this.mainWindow.setBounds(defaultBounds)
       /** HACK: Electron doesn't handle DPI scaling differences between monitors very well so we have to set the bounds twice... */
@@ -1107,14 +1111,19 @@ export default class App {
     } else resetBounds()
   }
 
-  showAndFocus(ready = false) {
-    if ((!this.ready && !ready) || this.destroyed) return
-    const firstShow = !this.ready
+  pageDrawn() {
+    if (this.destroyed) return
     if (!this.ready) {
       this.ready = true
       this.setTrayMenu()
     }
-    if (ready && firstShow) {
+    if (this.windowShow.pageDrawn()) this.showAndFocus()
+  }
+
+  showAndFocus() {
+    if (this.destroyed || !this.windowShow.ask()) return
+    if (!this.shown) {
+      this.shown = true
       this.mainWindow.setBounds(this.windowState.bounds)
       if (this.windowState.isMaximized && emulateMode !== 'mobile') this.mainWindow.maximize()
     }

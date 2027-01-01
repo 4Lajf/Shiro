@@ -24,7 +24,10 @@ function system () {
     open.set(root, watcher)
     return watcher
   }
+  /** A folder is there while a file is in it. */
+  const list = async (folder) => [...sizes.keys()].filter((file) => file.startsWith(folder + path.sep))
   const stat = async (file) => {
+    if (!sizes.has(file) && (await list(file)).length) return { size: 0, isDirectory: () => true }
     if (!sizes.has(file)) throw Object.assign(new Error('no such file'), { code: 'ENOENT' })
     return { size: sizes.get(file) }
   }
@@ -33,7 +36,7 @@ function system () {
     if (size === undefined) sizes.delete(path.join(root, file)); else sizes.set(path.join(root, file), size)
     open.get(root)?.listener('rename', file)
   }
-  return { watch, stat, open, closed, sizes, put, event: (root, type, file) => open.get(root)?.listener(type, file) }
+  return { watch, stat, list, open, closed, sizes, put, event: (root, type, file) => open.get(root)?.listener(type, file) }
 }
 // With `settleMs` 50 a finished file is told of after two looks, a little over 100 ms; this is well past that.
 const SOON = 400
@@ -64,7 +67,8 @@ async function toldOf (said, count) {
   s.put(A, 'Show/Show - 05.mkv.part', 100)
   s.put(A, 'Show/cover.jpg', 100)
   s.event(A, 'rename', null)
-  s.event(A, 'rename', 'Show')
+  s.sizes.set(path.join(A, 'Notes', 'readme.txt'), 1)
+  s.event(A, 'rename', 'Notes') // a folder with no video in it
   await sleep(SOON)
   assert.equal(said, 1)
   // A file that goes is news too (the Library drops it).
@@ -169,6 +173,31 @@ async function toldOf (said, count) {
   assert.ok(told[1] - told[0] >= 1450, `the two tellings were ${told[1] - told[0]} ms apart`)
   w.close()
 }
+// A whole folder moved in or out on the same drive: the system names the folder only, and nothing of the videos in it.
+{
+  const s = system()
+  let said = 0
+  const list = async (folder) => (await s.list(folder)).filter((file) => file.endsWith('.mkv'))
+  const w = makeLibraryWatch({ onChange: () => said++, watch: s.watch, stat: s.stat, list, settleMs: 50, apartMs: 0 })
+  w.set([A])
+  const inside = path.join(A, 'Show.S01.1080p', 'Show - 01.mkv')
+  s.sizes.set(inside, 1)
+  s.event(A, 'rename', 'Show.S01.1080p')
+  // Its video is still being written: not told of yet.
+  for (let i = 0; i < 16; i++) { await sleep(25); s.sizes.set(inside, 10 + i) }
+  assert.equal(said, 0, 'not while a video in it grows')
+  await toldOf(() => said, 1)
+  assert.equal(said, 1, 'a folder with a video came')
+  s.sizes.clear()
+  s.event(A, 'rename', 'Show.S01.1080p')
+  await toldOf(() => said, 2)
+  assert.equal(said, 2, 'a folder went')
+  s.event(A, 'rename', 'Show - 02.mkv.part')
+  s.event(A, 'rename', 'cover.jpg')
+  await sleep(SOON)
+  assert.equal(said, 2, 'a file that is no video went: no news')
+  w.close()
+}
 // At most so many folders.
 {
   const s = system()
@@ -195,6 +224,18 @@ async function toldOf (said, count) {
     fs.closeSync(fd)
     for (let waited = 0; waited < 8000 && said === 0; waited += 50) await sleep(50)
     assert.equal(said, 1, 'the video saved into the folder was told of')
+    // The whole folder moved out on the same drive, and back in.
+    const away = root + '-away'
+    try {
+      await sleep(600)
+      said = 0
+      fs.renameSync(path.join(root, 'Show'), away)
+      await toldOf(() => said, 1)
+      assert.equal(said, 1, 'the folder moved out was told of')
+      fs.renameSync(away, path.join(root, 'Show'))
+      await toldOf(() => said, 2)
+      assert.equal(said, 2, 'the folder moved in was told of')
+    } finally { fs.rmSync(away, { recursive: true, force: true }) }
   } finally {
     w.close()
     fs.rmSync(root, { recursive: true, force: true })

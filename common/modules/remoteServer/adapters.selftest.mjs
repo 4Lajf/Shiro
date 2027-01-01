@@ -19,7 +19,7 @@ import {
   testExternalServer,
   fetchExternalLibrary
 } from './adapters.js'
-import { normalizeRemoteServerConfig, remoteServerConfigured, remoteServerDisplayLabel } from './protocol.js'
+import { normalizeRemoteServerConfig, remoteServerConfigured, remoteServerDisplayLabel, takesDetectedMode } from './protocol.js'
 
 const SAFE_ID_RX = /^[A-Za-z0-9_-]{1,128}$/
 
@@ -80,6 +80,21 @@ assert.equal(encodeBasicAuth('', ''), '')
   })
   assert.equal(det.ok, true)
   assert.equal(det.mode, 'webdav')
+}
+
+// 5b. A server that only asks for a password can be WebDAV or a web file folder: a first set-up gets a type, a working one keeps its own
+{
+  const locked = await detectServerProtocol('http://192.168.1.50:8080/anime', { requestFn: async () => ({ ok: false, status: 401, headers: { 'www-authenticate': 'Basic realm="nas"' }, text: '' }) })
+  const cfg = (mode, modeChosen) => normalizeRemoteServerConfig({ mode, modeChosen })
+  assert.equal(locked.mode, 'webdav')
+  assert.equal(takesDetectedMode(cfg('pc'), locked), true, 'first set-up')
+  assert.equal(takesDetectedMode(cfg('http-index'), locked), false)
+  assert.equal(takesDetectedMode(cfg('http-index', true), locked, { isAsked: true }), false)
+  const plex = { ok: true, mode: 'plex' }
+  assert.equal(takesDetectedMode(cfg('http-index'), plex), true)
+  assert.equal(takesDetectedMode(cfg('jellyfin', true), plex), false, 'picked by hand')
+  assert.equal(takesDetectedMode(cfg('jellyfin', true), plex, { isAsked: true }), true)
+  assert.equal(takesDetectedMode(cfg('pc'), { ok: false }), false)
 }
 
 // 6. Jellyfin authentication + library fetch (ProviderIds + title fallback + external subs)
@@ -271,6 +286,26 @@ assert.equal(encodeBasicAuth('', ''), '')
   assert.ok(SAFE_ID_RX.test(eps[0].id))
 }
 
+// 9b. Plex and Emby only number their items: the same number on another server is another ID, on the backup address the same one
+for (const mode of ['plex', 'emby']) {
+  const requestFn = async (url) => ({
+    ok: true,
+    status: 200,
+    headers: {},
+    text: JSON.stringify(url.endsWith('/library/sections')
+      ? { MediaContainer: { Directory: [{ key: '2', type: 'show' }] } }
+      : {
+          MediaContainer: { Metadata: [{ ratingKey: '1234', index: 1, Guid: [{ id: 'anilist://9253' }], Media: [{ Part: [{ key: '/p/1.mkv', file: '/m/01.mkv' }] }] }] },
+          Items: url.includes('IncludeItemTypes=Series') ? [] : [{ Id: '1234', Type: 'Episode', IndexNumber: 1, Path: '/m/01.mkv', ProviderIds: { AniList: '9253' } }]
+        })
+  })
+  const idOn = async (url, baseUrl) => (await fetchExternalLibrary({ mode, url, token: 't', userId: 'u' }, { baseUrl, requestFn }))[0].id
+  const home = await idOn('http://nas:1', 'http://nas:1')
+  assert.ok(SAFE_ID_RX.test(home))
+  assert.equal(await idOn('http://nas:1', 'http://100.64.0.9:1'), home, `${mode}: the backup address is the same server`)
+  assert.notEqual(await idOn('http://other:1', 'http://other:1'), home, `${mode}: another server`)
+}
+
 // 10. Non-admin Jellyfin user token receives 403 on /System/Info and succeeds via /Users/Me fallback
 {
   const res = await testExternalServer(
@@ -287,6 +322,114 @@ assert.equal(encodeBasicAuth('', ''), '')
   assert.equal(res.ok, true)
   assert.equal(res.serverName, 'Family NAS')
   assert.equal(res.userId, 'user-42')
+}
+
+// A page or folder that could not be read is reported; one that is gone or not allowed is not.
+{
+  const json = (body) => ({ ok: true, status: 200, headers: {}, text: JSON.stringify(body) })
+  const failed = (status) => ({ ok: false, status, headers: {}, text: '' })
+  const load = async (cfg, requestFn) => {
+    let reports = 0
+    const episodes = await fetchExternalLibrary(cfg, {
+      requestFn,
+      resolveMedia: async (probe) => ({ mediaId: 1, episode: probe.episode ?? 1 }),
+      onIncomplete: () => { reports++ }
+    })
+    return { count: episodes.length, reported: reports > 0 }
+  }
+
+  const plex = { mode: 'plex', url: 'http://192.168.1.50:32400', token: 't' }
+  const sections = json({ MediaContainer: { Directory: [{ key: '1', type: 'show' }] } })
+  assert.deepEqual(await load(plex, async (url) => url.endsWith('/library/sections') ? sections : failed(500)), { count: 0, reported: true })
+  assert.deepEqual(await load(plex, async (url) => url.endsWith('/library/sections') ? sections : json({ MediaContainer: {} })), { count: 0, reported: false })
+
+  const jellyfin = { mode: 'jellyfin', url: 'http://192.168.1.50:8096', token: 't', userId: 'u' }
+  const firstPage = Array.from({ length: 500 }, (_, i) => ({ Id: `i${i}`, Type: 'Episode', SeriesName: 'Show', ParentIndexNumber: 1, IndexNumber: i + 1 }))
+  const secondPageFails = async (url) => {
+    if (url.includes('IncludeItemTypes=Series')) return json({ Items: [] })
+    return url.includes('StartIndex=0&') ? json({ Items: firstPage, TotalRecordCount: 900 }) : failed(500)
+  }
+  assert.deepEqual(await load(jellyfin, secondPageFails), { count: 500, reported: true })
+
+  const davRoot = { ok: true, status: 207, headers: {}, text: '<d:multistatus xmlns:d="DAV:"><d:response><d:href>/anime/Show/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response></d:multistatus>' }
+  const indexRoot = { ok: true, status: 200, headers: {}, text: '<a href="Show/">Show/</a>' }
+  for (const [mode, root] of [['webdav', davRoot], ['http-index', indexRoot]]) {
+    const cfg = { mode, url: 'http://192.168.1.50:5005/anime' }
+    const withFolder = (folder) => load(cfg, async (url) => url.endsWith('/anime/') ? root : folder())
+    assert.equal((await withFolder(() => { throw new Error('timed out') })).reported, true, `${mode}: folder timed out`)
+    assert.equal((await withFolder(() => failed(503))).reported, true, `${mode}: folder failed`)
+    assert.equal((await withFolder(() => failed(403))).reported, false, `${mode}: folder not allowed`)
+    assert.equal((await withFolder(() => failed(404))).reported, false, `${mode}: folder gone`)
+  }
+}
+
+// A success that is no list, such as a sign-in page, is no empty library and no connection.
+{
+  const page = async () => ({ ok: true, status: 200, headers: {}, text: '<title>Sign in</title>' })
+  const nothing = async () => ({ ok: true, status: 200, headers: {}, text: '' })
+  for (const mode of ['plex', 'jellyfin', 'webdav']) {
+    const cfg = { mode, url: 'http://192.168.1.50/anime', token: 't', userId: 'u' }
+    for (const requestFn of [page, nothing]) await assert.rejects(fetchExternalLibrary(cfg, { requestFn, resolveMedia: async () => null }), mode)
+  }
+  assert.equal((await testExternalServer({ mode: 'webdav', url: 'http://192.168.1.50/anime' }, { requestFn: page })).ok, false)
+}
+
+// A show that could not be looked up is reported, whatever the server; one that does not exist is only left out.
+{
+  const json = (body) => ({ ok: true, status: 200, headers: {}, text: JSON.stringify(body) })
+  const answers = {
+    plex: (url) => json({ MediaContainer: url.endsWith('/library/sections')
+      ? { Directory: [{ key: '1', type: 'show' }] }
+      : { Metadata: [{ ratingKey: '1', grandparentTitle: 'Show', index: 1, Media: [{ Part: [{ key: '/p/1.mkv', file: '/m/01.mkv' }] }] }] } }),
+    jellyfin: (url) => json({ Items: url.includes('IncludeItemTypes=Series') ? [] : [{ Id: '1', Type: 'Episode', SeriesName: 'Show', IndexNumber: 1 }] }),
+    webdav: () => ({ ok: true, status: 207, headers: {}, text: '<d:multistatus xmlns:d="DAV:"><d:response><d:href>/anime/Show%20-%2001.mkv</d:href></d:response></d:multistatus>' }),
+    'http-index': () => ({ ok: true, status: 200, headers: {}, text: '<a href="Show%20-%2001.mkv">Show</a>' })
+  }
+  for (const [mode, answer] of Object.entries(answers)) {
+    const load = async (resolveMedia) => {
+      let isReported = false
+      const episodes = await fetchExternalLibrary({ mode, url: 'http://192.168.1.50/anime', token: 't', userId: 'u' }, { requestFn: async (url) => answer(url), resolveMedia, onIncomplete: () => { isReported = true } })
+      return [episodes.length, isReported]
+    }
+    assert.deepEqual(await load(async () => ({ mediaId: 1, episode: 1 })), [1, false], mode)
+    assert.deepEqual(await load(async () => { throw new Error('no answer') }), [0, true], `${mode}: no answer`)
+    assert.deepEqual(await load(async () => null), [0, false], `${mode}: no such show`)
+  }
+}
+
+// A season AniList divides, its series tagged as the first part: what counts on belongs to the next part. A tag that corrects the name
+// stands, and so does one nobody could be asked about.
+{
+  const items = [1, 12, 13, 25].map((n) => ({ Id: `e${n}`, Type: 'Episode', SeriesId: 's1', SeriesName: 'SPY x FAMILY', ParentIndexNumber: 1, IndexNumber: n, Path: `/tv/S01E${n}.mkv` }))
+  const requestFn = async (url) => ({ ok: true, status: 200, headers: {}, text: JSON.stringify({ Items: url.includes('IncludeItemTypes=Series') ? [{ Id: 's1', ProviderIds: { AniList: '140960' } }] : items }) })
+  const load = async (resolveMedia) => (await fetchExternalLibrary({ mode: 'jellyfin', url: 'http://192.168.1.50:8096', token: 't', userId: 'u' }, { requestFn, resolveMedia })).map((e) => [e.anilistId, e.episode])
+  assert.deepEqual(await load(async ({ episode }) => episode > 12 ? { mediaId: 142838, episode: episode - 12 } : { mediaId: 140960, episode }), [[140960, 1], [140960, 12], [142838, 1], [142838, 13]])
+  const asTagged = [[140960, 1], [140960, 12], [140960, 13], [140960, 25]]
+  assert.deepEqual(await load(async ({ episode }) => episode > 12 ? { mediaId: 2, episode: episode - 12 } : { mediaId: 1, episode }), asTagged)
+  assert.deepEqual(await load(async () => { throw new Error('no answer') }), asTagged)
+}
+
+// A folder of files says which numbers lie together: episode 13 of a second season is not the first's 13 counted on into it.
+{
+  const { withFolderSeason } = await import('../library/folderSeason.js')
+  const requestFn = async (url) => {
+    const season = url.match(/Season%20(\d)\/$/)?.[1]
+    const names = season ? Array.from({ length: Number(season) + 11 }, (_, i) => `Show%20-%20${String(i + 1).padStart(2, '0')}.mkv`) : url.endsWith('/Show/') ? ['Season%201/', 'Season%202/'] : ['Show/']
+    return { ok: true, status: 200, headers: {}, text: names.map((name) => `<a href="${name}">${name}</a>`).join('\n') }
+  }
+  const shows = [{ id: 1, format: 'TV', episodes: 12, relations: { edges: [] } }, { id: 2, format: 'TV', episodes: 13, relations: { edges: [{ relationType: 'PREQUEL', node: { format: 'TV' } }] } }]
+  const resolve = async (name) => {
+    const [, later, number] = name.match(/Show( S02)? - (\d+)/)
+    const isLater = !!later || number > 12
+    return { media: shows[isLater ? 1 : 0], episode: later || number <= 12 ? Number(number) : number - 12, parseObject: { anime_title: 'Show', episode_number: number, ...(later ? { anime_season: '2' } : {}) } }
+  }
+  const resolveMedia = async ({ filename, season, path, numbers }) => {
+    const { resolved } = await withFolderSeason({ path, resolved: await resolve(filename), resolve, numbers, season })
+    return { mediaId: resolved.media.id, episode: resolved.episode }
+  }
+  const episodes = await fetchExternalLibrary({ mode: 'http-index', url: 'http://192.168.1.50:8080/anime' }, { requestFn, resolveMedia })
+  const of = (id) => episodes.filter((e) => e.anilistId === id).map((e) => e.episode).sort((a, b) => a - b)
+  assert.deepEqual([of(1), of(2)], [shows[0], shows[1]].map(({ episodes: count }) => Array.from({ length: count }, (_, i) => i + 1)))
 }
 
 console.log('remoteServer adapters selftest: ok')

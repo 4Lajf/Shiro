@@ -11,6 +11,7 @@
  * Pure (no worker, no renderer state), so the worker, `stage()` and the selftests read the same rules.
  */
 import { wantedEpisodeFileIndexes, episodesFromFileName } from './anime/episodeFromName.js'
+import { boundedTitles, filmFiles } from './anime/filmFile.js'
 import { isVideoFilePath } from './anime/videoFiles.js'
 import { provenSpan, spanHolds, catalogueSpan } from './anime/joinedFile.js'
 import { HEX40 } from './lib/hash.js'
@@ -80,12 +81,26 @@ export function normalizeSeasonalTargetReference (value) {
 
 /**
  * A delivery intent as the torrent cache stores it: without the live proof binding, and with no true/false in it, which the cache's
- * format doesn't have (encoding one logs a data corruption warning). `extrasTarget` is read back as a truth value, so 1 or absent says the same.
+ * format doesn't have (encoding one logs a data corruption warning). `extrasTarget` is read back as a truth value, so 1 or absent says the
+ * same; `isFilm` is 1 or 0, and absent only where the request did not say.
  * @param {any} intent
  */
-export function storedDeliveryIntent ({ _seasonalProofBinding, extrasTarget, ...stored }) {
-  return extrasTarget ? { ...stored, extrasTarget: 1 } : stored
+export function storedDeliveryIntent ({ _seasonalProofBinding, extrasTarget, isFilm, ...stored }) {
+  return { ...stored, ...(extrasTarget ? { extrasTarget: 1 } : {}), ...(isFilm == null ? {} : { isFilm: isFilm ? 1 : 0 }) }
 }
+
+/** What a request says of a film (anime/filmFile.js `filmMark`), as it is kept: only what is known. @param {any} said @returns {{ isFilm?: boolean, filmTitles?: string[] }} */
+export function saidOfFilm (said) {
+  if (said?.isFilm == null) return {}
+  const filmTitles = said.isFilm ? boundedTitles(said.filmTitles) : []
+  return { isFilm: !!said.isFilm, ...(filmTitles.length ? { filmTitles } : {}) }
+}
+
+/**
+ * Whether two requests for one episode number can be for the same work. A film is asked for as episode 1, and so is the series in the same
+ * pack: only one that does not say (saved by an older version) can be either. @param {any} a @param {any} b
+ */
+export const isSameWork = (a, b) => a?.isFilm == null || b?.isFilm == null || !!a.isFilm === !!b.isFilm
 
 /** @param {any} file */
 const filePath = (file) => String(file?.path || file?.name || '')
@@ -112,9 +127,10 @@ export function servedHintIndexes (files, hints) {
 }
 
 /**
- * The files one stage intent downloads.
+ * The files one stage intent downloads: the server's proven ones, else a film's own file (`isFilm`, anime/filmFile.js), else the episodes by
+ * file name.
  * @param {any[]} files the torrent's files
- * @param {{ wantedEpisodes?: number[], fileIndexHints?: Array<{ index: number, path: string }>, extrasTarget?: boolean, extrasKind?: string | null, seasonHint?: number }} intent
+ * @param {{ wantedEpisodes?: number[], fileIndexHints?: Array<{ index: number, path: string }>, extrasTarget?: boolean, extrasKind?: string | null, seasonHint?: number, isFilm?: boolean, filmTitles?: string[] }} intent
  * @returns {{ selectedFileIndexes: number[], usedFileIndexHint: boolean, fileIndexHintStatus: 'absent' | 'used' | 'path_mismatch' }}
  */
 export function intentFileSelection (files, intent) {
@@ -126,7 +142,8 @@ export function intentFileSelection (files, intent) {
     extrasKind: intent?.extrasKind || null,
     seasonHint: Number(intent?.seasonHint) > 0 ? Number(intent.seasonHint) : null
   })
-  return { selectedFileIndexes, usedFileIndexHint: false, fileIndexHintStatus: served.status }
+  const own = intent?.isFilm && !intent.extrasTarget ? filmFiles(Array.isArray(files) ? files : [], selectedFileIndexes, intent.filmTitles) : selectedFileIndexes
+  return { selectedFileIndexes: own, usedFileIndexHint: false, fileIndexHintStatus: served.status }
 }
 
 /**

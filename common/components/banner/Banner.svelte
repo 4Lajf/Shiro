@@ -3,6 +3,7 @@
   import BannerSk from '@/components/skeletons/BannerSk.svelte'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
   import { settings } from '@/modules/settings.js'
+  import { modal } from '@/modules/navigation.js'
   import { buildBannerMediaList, selectBannerCandidates } from '@/components/banner/bannerList.js'
   export let data
   export let leadMedia = null
@@ -11,37 +12,56 @@
   let loading = true
   let shuffledTrending = []
   let activePromise = null
+  /** An answer whose shows are not in the banner yet. */
+  let waiting = null
+  /** The viewer's focus or moving mouse is on the banner. */
+  let held = false
+  let onScreen = true
+  let visibilityState
 
   $: if (data !== activePromise) {
-    activePromise = data
-    loading = true
-    Promise.resolve(data).then((res) => {
-      if (activePromise !== data) return
-      resolvedRes = res
-      shuffledTrending = res?.errors
-        ? []
-        : selectBannerCandidates(res?.data?.Page?.media || [], {
-            allowCoverFallback: settings.value.adult === 'hentai' && Boolean(settings.value.hentaiBanner),
-            count: 6
-          })
-      loading = false
-    }).catch((err) => {
-      if (activePromise !== data) return
-      resolvedRes = { errors: [err] }
-      shuffledTrending = []
-      loading = false
+    const asked = data // `data` is the newest one by the time an answer comes
+    activePromise = asked
+    Promise.resolve(asked).catch((err) => ({ errors: [err] })).then((res) => {
+      if (activePromise === asked) waiting = res
     })
+  }
+
+  // Home asks again every few minutes. Other shows come only while nobody is on the banner and it can be seen: they took the button
+  // under a remote's focus away, and the next press started another show. They wait until then.
+  $: takeWaiting(waiting, held, !onScreen || visibilityState === 'hidden' || Object.keys($modal || {}).length > 0)
+
+  function takeWaiting (res, held, isCovered) {
+    if (!res || (shuffledTrending.length && (held || isCovered))) return
+    waiting = null
+    loading = false
+    if (res.errors && shuffledTrending.length) return // the shows there are stay
+    resolvedRes = res
+    shuffledTrending = res.errors
+      ? []
+      : selectBannerCandidates(res.data?.Page?.media || [], {
+          allowCoverFallback: settings.value.adult === 'hentai' && Boolean(settings.value.hentaiBanner),
+          count: 6
+        })
+  }
+
+  function watchOnScreen (node) {
+    const observer = new IntersectionObserver((entries) => { onScreen = entries[entries.length - 1].isIntersecting })
+    observer.observe(node)
+    return { destroy: () => observer.disconnect() }
   }
 
   $: mediaList = buildBannerMediaList(shuffledTrending, leadMedia, { maxItems: 5 })
   $: leadMediaId = leadMedia?.id ? Number(leadMedia.id) : null
 </script>
 
-<div class='w-full banner-shell position-relative'>
+<svelte:document bind:visibilityState />
+
+<div class='w-full banner-shell position-relative' use:watchOnScreen>
   {#if loading}
     <BannerSk />
   {:else if mediaList.length}
-    <FullBanner {mediaList} {leadMediaId} />
+    <FullBanner {mediaList} {leadMediaId} bind:held />
   {:else}
     <ErrorCard promise={resolvedRes?.errors ? resolvedRes : null} />
   {/if}

@@ -20,13 +20,23 @@ export const DEFAULT_EPHEMERAL_TTL_MS = 30 * 60 * 1000
 /** Periodic background sweep interval while Shiro is open (5 minutes). */
 export const DEFAULT_SWEEP_INTERVAL_MS = 5 * 60 * 1000
 
-const HASH_RX = /^[a-f0-9]{40}$|^[a-z2-7]{32}$/i
+const HASH_HEX_RX = /^[a-f0-9]{40}$/i
+const HASH_B32_RX = /^[a-z2-7]{32}$/i
+const BASE32_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567'
 
 /** @param {unknown} raw */
 export function normalizeHash (raw) {
   if (typeof raw !== 'string') return ''
   const clean = raw.trim().toLowerCase()
-  return HASH_RX.test(clean) ? clean : ''
+  if (HASH_HEX_RX.test(clean)) return clean
+  if (HASH_B32_RX.test(clean)) {
+    let bits = ''
+    for (const ch of clean) bits += BASE32_ALPHABET.indexOf(ch).toString(2).padStart(5, '0')
+    let hex = ''
+    for (let i = 0; i < 160; i += 4) hex += parseInt(bits.slice(i, i + 4), 2).toString(16)
+    return hex
+  }
+  return ''
 }
 
 /**
@@ -214,6 +224,19 @@ export function getActiveLobbyHash () {
   } catch {
     return ''
   }
+}
+
+let lobbyFileHashFn = () => ''
+
+/** Register a getter returning the `fileHash` of the file the lobby watches, or '' when this member follows none. */
+export function registerLobbyFileHashGetter (fn) {
+  lobbyFileHashFn = typeof fn === 'function' ? fn : () => ''
+}
+
+/** The one of these files the lobby watches, or null. @template {{ fileHash?: string }} T @param {T[]} files @returns {T | null} */
+export function lobbyFileOf (files) {
+  const fileHash = lobbyFileHashFn()
+  return (fileHash && (files || []).find((file) => file?.fileHash === fileHash)) || null
 }
 
 /**

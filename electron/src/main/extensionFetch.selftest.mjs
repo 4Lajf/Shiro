@@ -12,13 +12,13 @@ await check('isPrivateOrReservedIp blocks loopback, RFC1918, link-local, Tailsca
   for (const blocked of [
     '127.0.0.1', '127.0.1.1', '10.0.0.1', '172.16.0.1', '172.31.255.254',
     '192.168.1.15', '169.254.169.254', '100.64.0.1', '100.117.224.46', '100.127.255.254',
-    '0.0.0.0', '::1', '::', 'fc00::1', 'fd12::1', 'fe80::1', 'fec0::1',
+    '192.0.0.8', '192.0.2.1', '::ffff:192.0.2.1', '0.0.0.0', '::1', '::', 'fc00::1', 'fd12::1', 'fe80::1', 'fec0::1',
     '::ffff:127.0.0.1', '::ffff:192.168.1.1', '::127.0.0.1',
     '64:ff9b::127.0.0.1', '64:ff9b:1::1', '2002:7f00:0001::1', '2001:0000::1', '100::1'
   ]) {
     assert.equal(isPrivateOrReservedIp(blocked), true, `expected ${blocked} to be blocked`)
   }
-  for (const allowed of ['1.1.1.1', '8.8.8.8', '93.184.216.34', '100.63.255.255', '100.128.0.1', '2606:4700:4700::1111']) {
+  for (const allowed of ['1.1.1.1', '8.8.8.8', '93.184.216.34', '100.63.255.255', '100.128.0.1', '192.0.1.1', '192.0.66.2', '192.0.78.24', '2606:4700:4700::1111']) {
     assert.equal(isPrivateOrReservedIp(allowed), false, `expected ${allowed} to be allowed`)
   }
 })
@@ -88,10 +88,22 @@ await check('performExtensionFetch blocks redirects to private IPs', async () =>
   await assert.rejects(
     performExtensionFetch('https://public.example.test/start', {}, {
       lookupImpl: async () => [{ address: '93.184.216.34' }],
-      fetchImpl: async () => new Response('', { status: 302, headers: { location: 'http://127.0.0.1:8787/health.json' } })
+      fetchImpl: async () => new Response('', { status: 302, headers: { location: 'https://127.0.0.1:8787/health.json' } })
     }),
     /private or local/i
   )
+})
+
+await check('performExtensionFetch refuses a redirect from https down to http', async () => {
+  const fetched = []
+  await assert.rejects(
+    performExtensionFetch('https://public.example.test/start', {}, {
+      lookupImpl: async () => [{ address: '93.184.216.34' }],
+      fetchImpl: async (url) => { fetched.push(String(url)); return new Response('', { status: 302, headers: { location: 'http://public.example.test/next' } }) }
+    }),
+    /insecure redirect/i
+  )
+  assert.equal(fetched.length, 1, 'the http address is never asked')
 })
 
 await check('performExtensionFetch follows safe public redirects, strips cookie headers, and returns Uint8Array body + headers', async () => {

@@ -32,6 +32,6 @@ const checkError = player.slice(player.indexOf('function checkError'), player.in
 assert.match(checkError, /if \(!current \|\| !src\) \{[^}]*return\n\s*\}/, 'a playback error after playback was cleared shows no message')
 assert.match(player, /if \(src && audioTracks\.length > 1\) \{/, 'no audio track picked for a video that is no longer playing')
 const thumbnails = read('common/modules/player/thumbnails.js')
-assert.match(thumbnails, /if \(this\.#destroyed \|\| !this\.current \|\| this\.externalPlayback \|\| !this\.engine\) return/, 'no thumbnail run starts with no file')
+assert.match(thumbnails, /start \(\) \{\s*if \(this\.#destroyed \|\| !this\.current \|\| this\.externalPlayback \|\| !this\.engine\b[^\n]*\) return/, 'no thumbnail run starts with no file')
 
 console.log('player-original-fixes selftest: ok (6 rows keyed apart, the wheel\'s boost saved, nothing shown once playback is cleared)')

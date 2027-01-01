@@ -153,6 +153,9 @@ const TORRENT_NOTICES = /** @type {Array<[RegExp, string | ((m: RegExpMatchArray
   [/^Blocked unsafe torrent \(dangerous files detected\)/i, 'Blocked an unsafe download: it contains dangerous files.'],
   [/^Blocked unsafe torrent: contains (.+)\. Shiro never downloads executables or scripts\.$/i, (m) => `Blocked an unsafe download: it contains ${m[1]}. Shiro never downloads programs or scripts.`],
   [/^Skipped unsafe files: (.+)\. Shiro never downloads executables or scripts\.$/i, (m) => `Skipped unsafe files: ${m[1]}. Shiro never downloads programs or scripts.`],
+  [/^Could not launch external player/i, 'Your external player could not be opened. Choose it again in Settings.'],
+  [/^(?:Selected download folder is not authorized|Refused download folder outside)/i, 'Shiro is not allowed to save to the chosen download folder. Choose it again in Settings.'],
+  [/^Download server:\s*(.*) Shiro tries again by itself\.$/i, (m) => `Download server: ${plainRelayError(m[1])} Shiro tries again by itself.`],
   [/^Download server:\s*(.*)$/i, (m) => `Download server: ${plainRelayError(m[1])}`]
 ])
 
@@ -161,7 +164,7 @@ const TORRENT_NOTICES = /** @type {Array<[RegExp, string | ((m: RegExpMatchArray
  * deleted, no one to download from; common/modules/torrentSafety.js: an unsafe release). They say what happened and what to do, so
  * they are shown as written (2026-11-11: each had become the fixed "A download ran into a problem." line).
  */
-const TORRENT_OWN = [/^Not enough free space for /, /^Some files of .+ could not be deleted/, /^Blocked an unsafe download/, /^Skipped unsafe files/, /^Nobody who has this file is online/, /^This download can't be resumed now/]
+const TORRENT_OWN = [/^Not enough free space for /, /^Some files of .+ could not be deleted/, /^Blocked an unsafe download/, /^Skipped unsafe files/, /^Nobody who has this file is online/, /^This download can't be resumed now/, /^This download has no video Shiro can play/, / was stopped: (?:a file of the same name is already there|".*" would have been written over|".*" is already there and is not part of it)/]
 
 /**
  * A download engine notice as the viewer sees it: a plain title and line. A known notice is reworded; one the engine words itself
@@ -183,6 +186,33 @@ export function plainTorrentNotice (type, message) {
 }
 
 /**
+ * Why the check of a TorBox key failed, in plain words (client/lib/torbox.js passes on TorBox's own text, a status or a connection error).
+ * @param {unknown} error
+ */
+export function plainTorboxError (error) {
+  const text = String((error instanceof Error ? error.message : error) ?? '')
+  if (/\b40[13]\b|bad.?token|(?:invalid|wrong|no).{0,20}(?:key|token)|unauthori[sz]ed|not authenticated/i.test(text)) return 'TorBox did not accept this key. Check that all of it was copied.'
+  if (/\b429\b|too many|rate.?limit/i.test(text)) return 'TorBox is busy right now. Try again in a minute.'
+  if (/timed?.?out/i.test(text)) return 'TorBox took too long to answer. Try again in a moment.'
+  if (/\b5\d\d\b/.test(text)) return 'TorBox is not answering right now. Try again later.'
+  return 'TorBox could not be reached. Check your connection and try again.'
+}
+
+/**
+ * What kept the viewer's Usenet app from taking a download: its `address` leads nowhere or to something else, or it is `silent` (not
+ * running, not reached). null when it did answer, or the text says something else. The main process asks through Electron, whose errors
+ * read "net::ERR_CONNECTION_REFUSED".
+ * @param {string | null | undefined} raw
+ * @returns {'address' | 'silent' | null}
+ */
+export function usenetAppTrouble (raw) {
+  const text = String(raw || '')
+  if (/client URL|ERR_(?:NAME_NOT_RESOLVED|INVALID_URL|UNSAFE_PORT|SSL|CERT|INVALID_HTTP_RESPONSE)|ENOTFOUND|HTTP 404|not valid JSON|Unexpected (?:token|end)/i.test(text)) return 'address'
+  if (/HTTP 5\d\d|net::ERR_|ECONN|ETIMEDOUT|EHOSTUNREACH|timeout|timed out|socket hang up|fetch failed/i.test(text)) return 'silent'
+  return null
+}
+
+/**
  * Why a hand-off to the viewer's Usenet app failed, in plain words (the main process's texts name HTTP codes, NZB, URLs:
  * electron/src/main/seasonal/sabnzbd.js, ipc.js). The raw text stays in the debug log.
  * @param {string | null | undefined} raw
@@ -193,9 +223,11 @@ export function plainUsenetError (raw) {
   // The app's own stop: a Usenet site allows so many downloads a day, and the app does not go past it (newznab.js `dailyLimit`).
   // Until 2026-11-12 this read "Your Usenet app did not take it.", which blamed the wrong thing (half-built audit HB10).
   if (USENET_DAY_LIMIT.test(text)) return USENET_DAY_LIMIT_WORDS
-  if (/URL not configured|address/i.test(text)) return "Your Usenet app's address is not set. Add it in Settings."
+  if (/URL not configured/i.test(text)) return "Your Usenet app's address is not set. Add it in Settings."
   if (/HTTP (401|403)|api ?key|unauthori/i.test(text)) return 'Your Usenet app turned it down. Check its address and key in Settings.'
-  if (/HTTP \d{3}|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|fetch failed/i.test(text)) return 'Your Usenet app is not answering. Check that it is running.'
+  const trouble = usenetAppTrouble(text)
+  if (trouble === 'address') return "Your Usenet app was not found at its address. Check the address in Settings."
+  if (trouble === 'silent') return 'Your Usenet app is not answering. Check that it is running, and its address in Settings.'
   if (/no longer holds the files/i.test(text)) return "This Usenet download no longer has the episode's files. Choose another one."
   if (/could not be fetched|No NZB content|requires NZB content/i.test(text)) return 'The Usenet file could not be downloaded. Try again in a minute.'
   if (/rejected/i.test(text)) return 'Your Usenet app did not accept it.'

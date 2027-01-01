@@ -661,8 +661,8 @@ export const anilistClient = {
 export const malClient = { get userID () { return globalThis.__wc.malUser }, userLists: writable(), malRequest: (q) => globalThis.__wc.malRequest(q) }`),
     '/common/modules/anime/anime.js': stub(`export async function hasZeroEpisode (m, mappings) { return globalThis.__wc.hasZeroEpisode(m, mappings) }
 export async function getAniMappings (m) { return globalThis.__wc.getAniMappings(m) }
-export function setStatus (status, other, media) { return globalThis.__wc.setStatus(status, other, media) }
-export function getMediaMaxEp (media) { return Number(media?.episodes) || 0 }`),
+export function setStatus (status, other, media, linked) { return globalThis.__wc.setStatus(status, other, media, linked) }
+export function getMediaMaxEp (media) { return Math.max(Number(media?.episodes) || 0, media?.airingSchedule?.nodes?.at(-1)?.episode || 0) }`),
     '/common/modules/animeNotes.js': stub(`import { writable } from 'simple-store-svelte'
 export const notesVersion = writable(0)
 export function liveNoteOf (media) { return globalThis.__wc.notes[media?.id] ?? media?.mediaListEntry?.notes ?? '' }
@@ -818,6 +818,28 @@ export async function resolve (specifier, context, next) {
     W.removeWatchPlan('local:109', { quiet: true })
   })
 
+  await check('a change this device cannot store is taken back and said, and nothing says it was saved', () => {
+    const before = JSON.stringify(W.getWatchPlan('local:101'))
+    const toasts = globalThis.__wc.toasts
+    const from = toasts.length
+    const storage = globalThis.localStorage
+    const full = { getItem: (key) => storage.getItem(key), removeItem: (key) => storage.removeItem(key), setItem: () => { throw new Error('QuotaExceededError') } }
+    Object.defineProperty(globalThis, 'localStorage', { value: full, configurable: true, writable: true })
+    try {
+      assert.equal(W.saveWatchPlan({ mediaId: 101, kind: 'weekly', weekdays: [1], time: '09:00', progressMode: 'plan', nextEpisode: 9 }).ok, false)
+      assert.equal(W.saveWatchPlan({ mediaId: 133, kind: 'weekly', weekdays: [1], progressMode: 'plan' }).ok, false)
+      assert.equal(W.removeWatchPlan('local:101').ok, false)
+      assert.equal(W.skipSession('local:101', '2026-12-11').ok, false)
+      assert.equal(JSON.stringify(W.getWatchPlan('local:101')), before)
+      assert.equal(W.getWatchPlan('local:133'), null)
+      assert.deepEqual(toasts.slice(from).map((t) => t.kind), Array(4).fill('error'), 'each press is answered, once')
+      assert.equal(W.applyRemoteWatchCalendar({ version: 1, plans: { 'local:134': basePlan({ id: 'local:134', mediaId: 134 }) }, deleted: {} }), false)
+      assert.equal(toasts.length, from + 4, 'what nobody pressed for is not said again')
+    } finally { Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true, writable: true }) }
+    assert.equal(W.applyRemoteWatchCalendar({ version: 1, plans: { 'local:134': basePlan({ id: 'local:134', mediaId: 134 }) }, deleted: {} }), true, 'it comes again')
+    W.removeWatchPlan('local:134', { quiet: true })
+  })
+
   await check('raising the next episode past a partly watched session finishes it', () => {
     const t = at('2026-12-11', '22:00')
     W.stampException('local:101', '2026-12-11', { action: 'partial', epStart: 5, epEnd: 6, updatedAt: t })
@@ -840,6 +862,145 @@ export async function resolve (specifier, context, next) {
     assert.equal(r.plan.exceptions[day(14)].action, 'cleared', 'the skipped day is no longer scheduled')
     assert.equal(r.plan.exceptions[`add:${day(15)}`].action, 'cleared', 'the extra session now falls on a scheduled day')
     W.removeWatchPlan(id, { quiet: true })
+  })
+
+  await check('a one-time schedule made weekly shows from today on, its watched and moved sessions as they were', () => {
+    const now = at('2026-12-01', '10:00')
+    const week = (plan, monday) => C.projectCalendarWeek({ plans: [plan], weekStart: C.parseLocalDateKey(monday), nowMs: now, activeOwner: 'local', mediaOf: () => ({ id: 778, status: 'FINISHED', episodes: 12 }) }).columns.flatMap((c) => c.entries.map((e) => e.dateKey))
+    const made = (date, o = {}) => W.saveWatchPlan({ mediaId: 778, kind: 'once', date, time: '20:00', progressMode: 'plan', nextEpisode: 1, ...o }, { now, quiet: true }).plan
+    const weekly = () => W.saveWatchPlan({ id: 'local:778', mediaId: 778, kind: 'weekly', weekdays: [1, 5], time: '20:00', progressMode: 'plan', nextEpisode: 1 }, { now: now + 1000, quiet: true }).plan
+    made('2027-02-10')
+    const ahead = weekly()
+    assert.equal(ahead.startDate, '2026-12-01')
+    assert.deepEqual(week(ahead, '2026-12-07'), ['2026-12-07', '2026-12-11'])
+    W.removeWatchPlan('local:778', { now: now + 2000, quiet: true })
+    // A day already past keeps what was done on it; the weekly days count from now, not from that day.
+    made('2026-11-25')
+    const done = { action: 'done', epStart: 1, epEnd: 1, updatedAt: now + 3000 }
+    W.stampException('local:778', '2026-11-25', done)
+    const past = weekly()
+    assert.deepEqual([past.startDate, past.exceptions['2026-11-25']], ['2026-12-01', done])
+    assert.deepEqual(week(past, '2026-11-23'), ['2026-11-25'], 'no session of a day never planned')
+    W.removeWatchPlan('local:778', { now: now + 9000, quiet: true })
+  })
+
+  await check('an edit: what becomes of sessions moved, skipped or added (settleEditedDays), the same on a peer', () => {
+    const now = at('2026-12-18', '12:00') // a Friday
+    let mediaId = 790
+    let id = ''
+    const media = { status: 'FINISHED', episodes: 24 }
+    const cards = (from = '2026-12-07', to = '2026-12-31', nowMs = now + 5000) => C.projectCalendarRange({ plans: [W.getWatchPlan(id)], fromKey: from, toKey: to, nowMs, activeOwner: 'local', mediaOf: () => media })
+      .entries.map((e) => [e.dateKey.slice(5), e.time, e.state].join(' '))
+    const input = (o) => ({ id, mediaId, time: '20:00', episodesPerSession: 1, progressMode: 'plan', nextEpisode: 3, ...o })
+    let peer
+    const begin = (o, createdAt = at('2026-12-01', '12:00')) => {
+      if (id) W.removeWatchPlan(id, { quiet: true })
+      id = `local:${++mediaId}`
+      const r = W.saveWatchPlan(input(o), { now: createdAt, quiet: true })
+      assert.equal(r.ok, true)
+    }
+    const edit = (o, nowMs = now + 4000) => {
+      peer = structuredClone(W.getWatchCalendarSnapshot())
+      assert.equal(W.saveWatchPlan(input(o), { now: nowMs, quiet: true }).ok, true)
+      // A peer holding the schedule from before the edit takes the edit whole, whichever side merges.
+      const mine = W.getWatchCalendarSnapshot()
+      assert.deepEqual(P.mergeWatchCalendars(peer, mine).watchCalendar.plans[id], mine.plans[id])
+      assert.deepEqual(P.mergeWatchCalendars(mine, peer).watchCalendar.plans[id], mine.plans[id])
+      return W.getWatchPlan(id)
+    }
+    const q = { quiet: true, now: now + 1000 }
+    const once = (date, o) => ({ kind: 'once', date, ...o })
+    const weekly = (weekdays, o) => ({ kind: 'weekly', weekdays, ...o })
+
+    // One-time, moved: its day and time are the moved session's.
+    begin(once('2026-12-25'))
+    W.moveSession(id, '2026-12-25', '2026-12-26', '20:00', q)
+    assert.deepEqual(C.oneTimeSession(W.getWatchPlan(id)), { date: '2026-12-26', time: '20:00', action: 'open' })
+    const before = W.getWatchPlan(id)
+    const same = edit(once('2026-12-26', { episodesPerSession: 2 }))
+    assert.deepEqual([same.date, same.startDate, same.exceptions], [before.date, before.startDate, before.exceptions], 'nothing about the days changed')
+    edit(once('2026-12-26', { time: '21:30' }))
+    assert.deepEqual(cards(), ['12-26 21:30 upcoming'])
+    begin(once('2026-12-25'))
+    W.moveSession(id, '2026-12-25', '2026-12-26', '20:00', q)
+    edit(once('2026-12-25'))
+    assert.deepEqual(cards(), ['12-25 20:00 upcoming'], 'put back on its first day')
+    begin(once('2026-12-17'))
+    W.moveSession(id, '2026-12-17', '2026-12-20', '20:00', q)
+    edit(once('2026-12-22'))
+    assert.deepEqual(cards(), ['12-22 20:00 upcoming'], 'one session, also when the day it was moved from is past')
+
+    // One-time, skipped: saving it puts it back. Watched or partly watched: kept.
+    begin(once('2026-12-25'))
+    W.skipSession(id, '2026-12-25', q)
+    assert.deepEqual(cards(), [])
+    edit(once('2026-12-25'))
+    assert.deepEqual(cards(), ['12-25 20:00 upcoming'])
+    W.stampException(id, '2026-12-25', { action: 'partial', epStart: 3, epEnd: 4, updatedAt: now + 4500 })
+    const partly = edit(once('2026-12-27', { time: '19:00' }), now + 4800)
+    assert.deepEqual(cards(), ['12-27 19:00 upcoming'])
+    assert.deepEqual([partly.exceptions['2026-12-25'].epStart, partly.exceptions['2026-12-25'].epEnd], [3, 4])
+    begin(once('2026-12-17'))
+    const done = { action: 'done', epStart: 2, epEnd: 2, toTime: '20:00', updatedAt: now + 1 }
+    W.stampException(id, '2026-12-17', done)
+    edit(once('2026-12-17', { time: '21:00' }))
+    assert.deepEqual(cards(), ['12-17 20:00 done'], 'a watched session is not planned again')
+    edit(once('2026-12-22'), now + 4500)
+    assert.deepEqual(cards(), ['12-17 20:00 done', '12-22 20:00 upcoming'])
+
+    // Weekly: a new day counts from now on, and nothing that was never planned is missed.
+    begin(weekly([1]))
+    W.stampException(id, '2026-12-14', { ...done, updatedAt: now + 1 })
+    edit(weekly([4]))
+    assert.deepEqual(cards(), ['12-14 20:00 done', '12-24 20:00 upcoming', '12-31 20:00 upcoming'])
+    begin(weekly([1]))
+    edit(weekly([1, 4]))
+    assert.deepEqual(cards('2026-12-07', '2026-12-24'), ['12-14 20:00 missed', '12-21 20:00 upcoming', '12-24 20:00 upcoming'], 'the Monday really missed stays')
+    begin(weekly([1]))
+    const late = edit(weekly([5], { time: '09:00' }))
+    assert.deepEqual([late.startDate, cards('2026-12-14', '2026-12-25')], ['2026-12-19', ['12-25 09:00 upcoming']], 'today, but its time has passed')
+    edit(weekly([5], { time: '22:00' }), now + 4500)
+    assert.deepEqual(cards('2026-12-14', '2026-12-25'), ['12-18 22:00 active', '12-25 22:00 upcoming'], 'put right the same day')
+
+    // Weekly: days as they were leave every session alone; one session a day otherwise.
+    begin(weekly([1]))
+    W.skipSession(id, '2026-12-21', q)
+    assert.equal(W.addExtraSession(id, '2026-12-21', { ...q, time: '18:00' }).ok, true)
+    W.moveSession(id, '2026-12-28', '2026-12-29', '20:00', q)
+    const kept = W.getWatchPlan(id).exceptions
+    assert.deepEqual(edit(weekly([1], { episodesPerSession: 2 })).exceptions, kept)
+    edit(weekly([1, 3]), now + 4500)
+    assert.deepEqual(cards('2026-12-19').filter((c) => !c.includes('12-2' + '3') && !c.includes('12-30')), ['12-21 18:00 upcoming', '12-29 20:00 upcoming'], 'the added one stays on a skipped day')
+    edit(weekly([1, 2]), now + 4800)
+    assert.deepEqual(cards('2026-12-19'), ['12-21 18:00 upcoming', '12-22 20:00 upcoming', '12-29 20:00 upcoming'], 'a moved one gives way to the day\'s own')
+    edit(once('2026-12-28'), now + 4900)
+    assert.deepEqual(cards('2026-12-22'), ['12-28 20:00 upcoming'])
+
+    // A partly watched session moved to a day that then gets sessions of its own: one card, which keeps what was watched.
+    begin(once('2026-12-17'))
+    W.stampException(id, '2026-12-17', { action: 'partial', epStart: 3, epEnd: 4, updatedAt: now + 1 })
+    edit(once('2026-12-26', { time: '21:00' }))
+    const own = edit(weekly([6], { time: '21:30' }), now + 4500)
+    assert.deepEqual(cards('2026-12-14', '2026-12-27'), ['12-19 21:30 upcoming', '12-26 21:30 upcoming'])
+    assert.deepEqual([own.exceptions['2026-12-26'].action, own.exceptions['2026-12-26'].epStart, own.exceptions['2026-12-26'].epEnd], ['partial', 3, 4])
+    W.removeWatchPlan(id, { quiet: true })
+  })
+
+  await check('a weekly schedule saved with its old one-time day as its start shows from today on; a start that was set stays', () => {
+    const today = C.localDateKey(Date.now())
+    const far = C.localDateKey(C.addLocalDays(Date.now(), 60))
+    const t = Date.now() - 86_400_000
+    const moved = { [far]: { action: 'move', toDate: C.addDaysToKey(far, 1), updatedAt: t + 2 } }
+    const held = basePlan({ id: 'local:779', mediaId: 779, startDate: far, createdAt: t, updatedAt: t + 1000, exceptions: moved })
+    const set = basePlan({ id: 'local:780', mediaId: 780, startDate: far, createdAt: t, updatedAt: t })
+    assert.equal(W.applyRemoteWatchCalendar({ version: 1, plans: { [held.id]: held, [set.id]: set }, deleted: {} }), true)
+    const fixed = W.getWatchPlan(held.id)
+    assert.deepEqual([fixed.startDate, fixed.updatedAt, fixed.exceptions], [today, t + 1001, moved])
+    assert.equal(read().plans[held.id].startDate, today, 'stored')
+    assert.equal(W.getWatchPlan(set.id).startDate, far)
+    W.applyRemoteWatchCalendar({ version: 1, plans: { [held.id]: held }, deleted: {} })
+    assert.deepEqual([W.getWatchPlan(held.id).startDate, W.getWatchPlan(held.id).updatedAt], [today, t + 1001], 'the older copy of a peer does not bring it back')
+    for (const id of [held.id, set.id]) W.removeWatchPlan(id, { quiet: true })
   })
 
   await check('removeWatchPlan + Undo keeps createdAt, beats the tombstone, and converges with a peer holding only the tombstone', () => {
@@ -1034,6 +1195,8 @@ export async function resolve (specifier, context, next) {
   })
 
   await check('LAN client: full snapshot before a compact delta, remote merges not echoed, payload order', async () => {
+    const { settings } = await import('@/modules/settings.js')
+    settings.update((s) => ({ ...s, lanLibrarySync: true }))
     const client = await import('../lanSync/client.js')
     client.initLanLibrarySync()
     await new Promise((r) => setTimeout(r, 20))
@@ -1115,8 +1278,8 @@ async function runStage3Shell ({ W, S, C, mediaCache, localList, status, at, med
 
   /** `setStatus` as Helper.entry answers it: the saved entry lands on the show data (without notes, as MyAnimeList answers). */
   const setCalls = []
-  const fakeSave = (o = {}) => async (statusName, other, media) => {
-    setCalls.push({ status: statusName, other: { ...other }, media })
+  const fakeSave = (o = {}) => async (statusName, other, media, linked) => {
+    setCalls.push({ status: statusName, other: { ...other }, media, linked })
     if (o.throw) throw new Error('network')
     if (o.fail) return { errors: [{ message: 'refused' }] }
     const saved = { status: statusName, progress: other.episode, repeat: other.repeat ?? media.mediaListEntry?.repeat ?? 0, score: other.score != null ? other.score / 10 : media.mediaListEntry?.score }
@@ -1388,12 +1551,41 @@ async function runStage3Shell ({ W, S, C, mediaCache, localList, status, at, med
     assert.deepEqual([call.status, call.other], ['COMPLETED', { episode: 12, repeat: 2, score: 87 }])
     assert.deepEqual([call.media.mediaListEntry.status, call.media.mediaListEntry.progress], ['REPEATING', 10], 'written from the fresh entry')
     assert.deepEqual([W.getWatchPlan(planId).exceptions['2026-12-11'].action, W.getSeenProgress('ani:7', planId)], ['done', 12])
-    answers(entryAnswer({ status: 'COMPLETED', progress: 12, repeat: 2, score: 9, scoreRaw: 87 }))
+    const finished = { year: 2026, month: 12, day: 11 }
+    answers(entryAnswer({ status: 'COMPLETED', progress: 12, repeat: 2, score: 9, scoreRaw: 87, completedAt: finished }))
     assert.equal(await r.undo(), true)
     const u = setCalls.at(-1)
-    assert.deepEqual([u.status, u.other], ['REPEATING', { episode: 10, score: 87 }])
-    assert.deepEqual([u.media.mediaListEntry.status, u.media.mediaListEntry.repeat], ['REPEATING', 1], 'already a rewatch: Helper resets no progress, and the repeat count goes back')
+    const noDate = { year: null, month: null, day: null }
+    assert.deepEqual([u.status, u.other], ['REPEATING', { episode: 10, repeat: 1, score: 87, startedAt: noDate, completedAt: noDate }], 'the count goes back, and a date the entry did not have is cleared again')
+    assert.deepEqual(u.linked, { rewatchTakenBack: true, takenBack: finished }, 'on the linked profiles too')
+    assert.equal(u.media.mediaListEntry.status, 'REPEATING', 'already a rewatch: Helper resets no progress')
     assert.deepEqual([W.getWatchPlan(planId).exceptions['2026-12-11'].action, W.getSeenProgress('ani:7', planId)], ['cleared', 10])
+  })
+
+  await check('3b markSessionWatched: the newest episode of a paused show without an episode count does not complete it', async () => {
+    ani()
+    wc.setStatus = fakeSave()
+    const nodes = Array.from({ length: 8 }, (_, i) => ({ episode: i + 1, airingAt: 1_700_000_000 + i * 604_800 }))
+    putMedia({ id: 9957, status: 'HIATUS', format: 'TV', episodes: null, duration: 24, cachedAt: 1, title: { userPreferred: 'Xi' }, airingSchedule: { nodes }, mediaListEntry: { status: 'CURRENT', progress: 6 } })
+    const planId = W.saveWatchPlan(weekly(9957, { progressMode: 'list' }), { now: created, quiet: true }).plan.id
+    answers(entryAnswer({ status: 'CURRENT', progress: 6, repeat: 0 }))
+    await W.markSessionWatched(planId, '2026-12-11', slot(7, 8), { quiet: true })
+    assert.deepEqual([setCalls.at(-1).status, setCalls.at(-1).other.episode], ['CURRENT', 8])
+  })
+
+  await check('3b markSessionWatched: Undo puts back the dates the entry had', async () => {
+    ani()
+    wc.setStatus = fakeSave()
+    putMedia({ id: 9956, status: 'FINISHED', format: 'TV', episodes: 12, duration: 24, cachedAt: 1, title: { userPreferred: 'Nu' }, mediaListEntry: { status: 'CURRENT', progress: 10 } })
+    const planId = W.saveWatchPlan(weekly(9956, { progressMode: 'list' }), { now: created, quiet: true }).plan.id
+    const startedAt = { year: 2026, month: 10, day: 3 }
+    answers(entryAnswer({ status: 'CURRENT', progress: 10, repeat: 0, startedAt, completedAt: { year: null, month: null, day: null } }))
+    const r = await W.markSessionWatched(planId, '2026-12-11', slot(11, 12), { quiet: true })
+    assert.equal(setCalls.at(-1).status, 'COMPLETED')
+    answers(entryAnswer({ status: 'COMPLETED', progress: 12, repeat: 0, startedAt, completedAt: { year: 2026, month: 12, day: 11 } }))
+    assert.equal(await r.undo(), true)
+    const u = setCalls.at(-1)
+    assert.deepEqual([u.status, u.other], ['CURRENT', { episode: 10, startedAt, completedAt: { year: null, month: null, day: null } }])
   })
 
   await check('3b markSessionWatched Undo reads the list first: newer progress (or a removed show) is kept, only the calendar goes back', async () => {

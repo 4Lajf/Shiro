@@ -10,7 +10,7 @@
  * (`null` must not become 0; a file index alone selects nothing: the engine also needs the file at it to sit under the path).
  *
  * @param {any} id @param {string} hash @param {string} [path] @param {any} [episodes]
- * @param {{ extrasTarget?: boolean, extrasKind?: string, unattended?: boolean, targetMediaId?: any, targetEpisode?: any,
+ * @param {{ extrasTarget?: boolean, extrasKind?: string, isFilm?: boolean, filmTitles?: string[], unattended?: boolean, targetMediaId?: any, targetEpisode?: any,
  *   seasonHint?: any, seasonalProofSessionId?: any, seasonalProofRunId?: any, fileIndexHints?: any } | null} [opts]
  * @returns {Record<string, any>}
  */
@@ -53,8 +53,13 @@ export function stageMessage (id, hash, path, episodes, opts) {
     episodes,
     ...(opts?.extrasTarget ? { extrasTarget: true } : {}),
     ...(opts?.extrasKind ? { extrasKind: opts.extrasKind } : {}),
+    // A film, asked for as episode 1, or none (anime/filmFile.js `filmMark`).
+    ...(typeof opts?.isFilm === 'boolean' ? { isFilm: opts.isFilm } : {}),
+    ...(opts?.isFilm === true && opts.filmTitles?.length ? { filmTitles: opts.filmTitles } : {}),
     // Who started it: a download the app started by itself (common/modules/torrent.js `stage`).
     ...(opts?.unattended === true ? { unattended: true } : {}),
+    // Nobody is at this screen, but a viewer picked it, on their phone or TV.
+    ...(opts?.askedByViewer === true ? { askedByViewer: true } : {}),
     ...(hasTargetReference ? { targetMediaId, targetEpisode } : {}),
     ...(Number.isFinite(seasonHint) && seasonHint > 0 ? { seasonHint } : {}),
     ...(hasProofRun ? { seasonalProofSessionId, seasonalProofRunId } : {}),

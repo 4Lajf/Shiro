@@ -16,11 +16,46 @@ export function withoutSecrets (settings, extraSecretKeys = null) {
   return copy(settings, () => {}, (text, path) => (isListPath(path) ? scrubListUrlText(text) : scrubUrlText(text, '')), extraSecretKeys)
 }
 
-/** What is a matter of this device alone: loading a backup never changes it, so a backup does not carry it around either. */
+/**
+ * What is a matter of this device alone: loading a backup never changes it, so a backup does not carry it around either.
+ * `downloadFolderAsked` goes with the folder: with that left behind, downloads went to the temporary one and nobody was asked.
+ */
 export const DEVICE_LOCAL_SETTINGS_KEYS = [
-  'playerPath', 'enableExternal', 'torrentPathNew', 'libraryFolders',
-  'screenshotFolder', 'remoteServer', 'relayServer', 'doHURL', 'enableDoH', 'customCSS'
+  'playerPath', 'enableExternal', 'torrentPathNew', 'downloadFolderAsked', 'libraryFolders',
+  'screenshotFolder', 'playerAudioDevice', 'playerCustomShaders', 'remoteServer', 'relayServer', 'doHURL', 'enableDoH', 'customCSS'
 ]
+/** The same inside `seasonal`: the folder of the automatic downloads. */
+const DEVICE_LOCAL_SEASONAL_KEYS = ['downloadPath']
+
+/** @param {any} out changed @param {any} local @param {string[]} keys */
+function takeOwn (out, local, keys) {
+  for (const key of keys) {
+    if (isPlainObject(local) && Object.hasOwn(local, key)) out[key] = structuredClone(local[key])
+    else delete out[key]
+  }
+}
+
+/**
+ * For loading a backup, also an older one that still carries them: the backup's settings with what belongs to this device as it is here.
+ * @param {any} imported @param {any} local
+ */
+export function withOwnDevice (imported, local) {
+  const out = { ...imported }
+  takeOwn(out, local, DEVICE_LOCAL_SETTINGS_KEYS)
+  if (!isPlainObject(out.seasonal)) {
+    if (isPlainObject(local?.seasonal)) out.seasonal = structuredClone(local.seasonal) // the backup says nothing of them
+    return out
+  }
+  out.seasonal = { ...out.seasonal }
+  takeOwn(out.seasonal, local?.seasonal, DEVICE_LOCAL_SEASONAL_KEYS)
+  // A download program on the computer the backup was made on is nothing here: it takes no program's place that is set up here.
+  const [theirs, ours] = [out.seasonal.usenet, local?.seasonal?.usenet]
+  if (isPlainObject(theirs) && isOwnDeviceAddress(theirs.clientUrl) && isSet(ours?.clientUrl) && (!isOwnDeviceAddress(ours.clientUrl) || isSet(ours.clientApiKey))) {
+    out.seasonal.usenet = { ...theirs }
+    takeOwn(out.seasonal.usenet, ours, ['client', 'clientUrl', 'category'])
+  }
+  return out
+}
 
 /** The same settings, but for the addresses of the index on this very device, which are nothing on another. */
 export function withoutOwnIndex (settings) {
@@ -48,7 +83,8 @@ export function makeBackup (settings, extraSecretKeys = null, index = null) {
     ? index.extensionKey
     : withKeys.find(([name, entry]) => !besideIndex(name, entry).length)?.[0]
   const extensions = withKeys.filter(([name, entry]) => name !== behind || besideIndex(name, entry).length).map(([name]) => name)
-  for (const key of DEVICE_LOCAL_SETTINGS_KEYS) delete backup[key]
+  takeOwn(backup, null, DEVICE_LOCAL_SETTINGS_KEYS)
+  if (isPlainObject(backup.seasonal)) takeOwn(backup.seasonal, null, DEVICE_LOCAL_SEASONAL_KEYS)
   const keysLeftOut = { extensions, usenet: keysIn(settings?.seasonal?.usenet, null, null).length > 0, app: Object.keys(settings || {}).filter((key) => isSecretKey(key) && isSet(settings[key])) }
   // An extension whose own address is a key cannot be named there: only how many there are is said.
   const unnamed = Object.keys(settings.extensionsNew || {}).filter((name) => isLeftOut(name, ['extensionsNew'])).length

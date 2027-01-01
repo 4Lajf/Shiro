@@ -99,7 +99,7 @@
  */
 
 /**
- * @typedef {'wrong_group'|'blacklisted_group'|'not_trusted'|'remake'|'wrong_resolution'|'wrong_episode'|'wrong_season'|'wrong_sibling'|'duplicate'|'disabled'|'quiet_hours'|'no_result'|'no_match'|'no_seeders'|'over_size_band'|'raw_disc'|'dead_swarm'|'parse_failed'|'already_local'|'enqueue_failed'|'delivery_unverified'|'delivery_unproven'|'size_band_held'|'size_band_held_unchecked'|'size_band_exhausted'|'adult_blocked'|'missing_anidb_eid'|'foreign_only'|'private_tracker_only'|'nyaa_unavailable'} SkipReason
+ * @typedef {'wrong_group'|'blacklisted_group'|'not_trusted'|'remake'|'wrong_resolution'|'wrong_episode'|'wrong_season'|'wrong_sibling'|'duplicate'|'disabled'|'quiet_hours'|'no_result'|'no_match'|'no_seeders'|'over_size_band'|'raw_disc'|'dead_swarm'|'parse_failed'|'already_local'|'enqueue_failed'|'delivery_unverified'|'delivery_unproven'|'size_band_held'|'size_band_held_unchecked'|'size_band_exhausted'|'adult_blocked'|'missing_anidb_eid'|'foreign_only'|'private_tracker_only'|'nyaa_unavailable'|'waiting_to_continue'|'waiting_for_server'|'no_disk_space'|'server_refused'|'server_pass_refused'} SkipReason
  */
 
 /**
@@ -118,7 +118,10 @@
  * @property {number} [deadRetries] picks abandoned for this episode after the swarm moved no bytes
  * @property {{ client: string, id: string, post: string, ended?: 'done' } | null} [nzbJob] the Usenet download program's job for the
  *   post handed to it (nzbJobRetry.js)
+ * @property {string | null} [usenetJob] the built-in Usenet download that runs for the episode (usenetJobs.js): no torrent, so no `hash`
+ * @property {boolean} [byHand] with `nzbJob`: the viewer handed the post over themselves
  * @property {string[]} [nzbFailed] posts (`nzb:<site>:<id>`) the download program failed on for this episode: never handed over again
+ * @property {Record<string, { at: number, times: number }>} [nzbAside] posts their Usenet site did not give for this episode: left out for some hours (nzbJobRetry.js)
  * @property {number} [airedAt] the episode's AniList airing time, as the sweep that wrote the row knew it
  * @property {number} [firstAttemptAt] when this episode's row was first written (the ledger keeps it)
  * @property {Array<import('./privateAvailability.js').PrivatelyAvailable>} [privatelyAvailable] releases refused as

@@ -337,7 +337,8 @@ const compactRow = (row) => ({
   size: Number(row?.size) || 0,
   done: row?.done === true,
   wanted: row?.wanted !== false,
-  fileHash: String(row?.fileHash || '')
+  fileHash: String(row?.fileHash || ''),
+  ...(row?.localPath ? { localPath: String(row.localPath) } : {})
 })
 
 /**

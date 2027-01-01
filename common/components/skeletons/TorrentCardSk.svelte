@@ -23,7 +23,7 @@
         <div class='skeloader bg-ske rounded sk-group' />
         <div class='d-flex ml-auto align-items-center sk-actions'>
           {#if icon && icon !== 'none'}
-            <img class='wh-25' src={(!icon.startsWith('http') ? 'data:image/png;base64,' : '') + icon} alt={name} title={name}>
+            <img class='wh-25' src={(!icon.startsWith('http') && !icon.startsWith('data:image') ? 'data:image/png;base64,' : '') + icon} alt={name} title={name}>
           {:else if icon === 'none'}
             <FileQuestion size='2.5rem' />
           {:else}

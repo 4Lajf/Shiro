@@ -72,4 +72,25 @@ assert.ok(sources.filter((s) => s.source === 'music').every((s) => s.youtubeId &
 const picker = episodePickerChoices(media, { maxEpisode: 11 })
 assert.deepEqual(picker.extras.map((e) => e.mediaId), [900006], 'the picker offers the OVA and no MUSIC entry')
 
+// The watch order follows the adult setting along the whole chain, not only for the show's own relations.
+{
+  const { buildFranchiseWatchOrder } = await import('./franchiseGraph.js')
+  const edge = (node) => ({ relationType: 'SEQUEL', node: { type: 'ANIME', format: 'OVA', ...node } })
+  const second = { id: 2, type: 'ANIME', format: 'TV', relations: { edges: [edge({ id: 3, isAdult: true })] } }
+  const first = { id: 1, type: 'ANIME', format: 'TV', relations: { edges: [edge(second)] } }
+  const chain = (isAllowed) => buildFranchiseWatchOrder(first, { mediaLookup: { 1: first, 2: second }, allowedEdges: first.relations.edges, isAllowed }).mainChain.map((n) => n.id)
+  assert.deepEqual(chain((node) => !node.isAdult), [1, 2])
+  assert.deepEqual(chain(), [1, 2, 3])
+}
+
+// With no answer from AniList the related shows the page knows of stay: they were hidden, and the page said there were none.
+{
+  const named = (await import('./franchiseGraph.js')).buildFranchiseWatchOrder({ id: 1, title: { userPreferred: 'Romaji', english: 'English' } }, { titleOf: (show) => show.title.english })
+  assert.equal(named.mainChain[0].title, 'English', 'in the language the viewer chose')
+  const { missingShows } = await import('./franchiseGraph.js')
+  const answer = { data: { Page: { media: [{ id: 1 }] } } }
+  assert.deepEqual(missingShows([1, 2], { 1: {} }, answer), [2])
+  for (const none of [{ ...answer, fromFallback: true }, { ...answer, errors: [{ status: 500 }] }, { data: null }, null]) assert.deepEqual(missingShows([1, 2], { 1: {} }, none), [])
+}
+
 console.log('musicVideos selftest: ok')

@@ -17,9 +17,10 @@
   import { registerBackOverlay } from '@/modules/navigation.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { COMMON } from '@/modules/bridge.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { noHover } from '@/modules/lib/noHover.js'
   import { airDatesMedia, closeAirDates, ownAirTimes, airTimesPage, aniZipAirTimesFor } from '@/modules/seasonal/airDatesPanel.js'
-  import { airDateRows, airDateWords, rowToOpenOn } from '@/modules/seasonal/airDates.js'
+  import { airDateRows, airDateWords, airDatesFailedLine, rowToOpenOn } from '@/modules/seasonal/airDates.js'
   import { scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
   import { humanMonthDay, humanTime, humanWeekday } from '@/modules/humanDate.js'
   import { cutText } from '@/modules/lib/cutText.js'
@@ -34,6 +35,8 @@
   let page = 0
   let more = false
   let loading = false
+  /** Counts the shows opened: an answer for one that is no longer open is dropped, and does not hold up the next one's. */
+  let turn = 0
   let failed = null
   let shownFor = null
   let listEl = null
@@ -50,6 +53,8 @@
     unregBack = null
   }
   onDestroy(() => { unregBack?.(); unregBack = null })
+  // Closed, no show is kept as shown: opened again, the same show is asked for again (a failed load, or days later a newer list).
+  $: if (!media) shownFor = null
   $: if (media && (media?.id ?? null) !== shownFor) start(media)
   $: rows = airDateRows(times, {
     now: $minute,
@@ -59,6 +64,8 @@
   $: cover = coverFailed ? '' : (displayMedia?.coverImage?.medium || displayMedia?.coverImage?.large || displayMedia?.coverImage?.extraLarge || '')
   $: episodes = rows.filter((r) => r.kind === 'episode')
   $: summary = summaryLine(episodes)
+  // The newest dates come first; each later load brings earlier ones.
+  $: failedLine = airDatesFailedLine({ page, shown: rows.length })
 
   /** A day short with its weekday ("Thu, 26 Nov"), the year added only when it is not this one. @param {number} at */
   function dayShort (at) {
@@ -89,6 +96,8 @@
 
   async function start (show) {
     shownFor = show?.id ?? null
+    turn++
+    loading = false
     times = show ? ownAirTimes(show) : []
     page = 0
     more = false
@@ -102,8 +111,9 @@
   async function load (id, first = false, show = media) {
     if (loading) return
     loading = true
+    const mine = turn
     const got = await airTimesPage(id, page + 1)
-    if (shownFor !== id) { loading = false; return }
+    if (mine !== turn) return
     if (got.failed) {
       failed = got.error || 'no answer'
     } else {
@@ -113,7 +123,7 @@
       const next = page === 1 ? [...got.times, ...(show?.nextAiringEpisode?.airingAt ? [show.nextAiringEpisode] : [])] : [...times, ...got.times]
       if (page === 1 && !next.length && show) {
         const fallback = await aniZipAirTimesFor(show)
-        if (shownFor !== id) { loading = false; return }
+        if (mine !== turn) return
         times = fallback
       } else {
         times = next
@@ -187,14 +197,14 @@
                   <span class='air-time flex-shrink-0'>{humanTime(row.at)}</span>
                 {/if}
               </div>
-              {#if row.reason || row.url}
+              {#if row.reason || (row.url && !SUPPORTS.isTV)}
                 <div class='air-note d-flex align-items-center justify-content-between'>
                   {#if row.reason}
                     <span class='mw-0 text-truncate' title={row.reason} data-tip-overflow use:cutText>{row.reason}</span>
                   {:else}
                     <span></span>
                   {/if}
-                  {#if row.url}
+                  {#if row.url && !SUPPORTS.isTV}
                     <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm air-break-link tv-focus-pill flex-shrink-0 pointer' on:click={() => COMMON.openURI(row.url)}>
                       <span>{row.urlLabel || 'Announcement'}</span>
                       <ExternalLink size='1.15rem' class='flex-shrink-0' />
@@ -212,7 +222,7 @@
                 <span class='air-day flex-1 mw-0 text-truncate' tabindex={$noHover ? 0 : undefined} title={row.reason ? `${words.when} · ${row.reason}` : words.when} data-tip-overflow use:cutText>
                   {row.kind === 'none' ? dayShort(row.at) : words.when}{#if row.reason}<span class='air-break-sep' aria-hidden='true'>·</span><span class='air-break-reason'>{row.reason}</span>{/if}
                 </span>
-                {#if row.url}
+                {#if row.url && !SUPPORTS.isTV}
                   <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm air-break-link tv-focus-pill flex-shrink-0 pointer' on:click={() => COMMON.openURI(row.url)}>
                     <span>{row.urlLabel || 'Announcement'}</span>
                     <ExternalLink size='1.15rem' class='flex-shrink-0' />
@@ -234,13 +244,15 @@
               </div>
             {/each}
           {:else}
-            <div class='air-empty text-muted'>No air dates are known for this show.</div>
+            <div class='air-empty text-muted'>{failed ? failedLine : 'No air dates are known for this show.'}</div>
           {/if}
         {/each}
         </div>
         {#if failed}
-          <div class='text-muted font-size-14 mt-10'>Newer air dates could not be loaded. Try again in a minute.</div>
-          <ErrorDetails raw={failed} line='Newer air dates could not be loaded. Try again in a minute.' />
+          {#if rows.length}
+            <div class='text-muted font-size-14 mt-10'>{failedLine}</div>
+          {/if}
+          <ErrorDetails raw={failed} line={failedLine} />
         {/if}
       </div>
     </div>

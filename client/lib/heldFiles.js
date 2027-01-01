@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto'
 import bencode from 'bencode'
 import FSChunkStore from 'fs-chunk-store'
 import { CACHE_FOLDER_NAME } from './writePlaces.js'
-import { sanitizeWebTorrentPath } from './torrentFiles.js'
+import { diskPaths, giveOwnPlaces, sanitizeWebTorrentPath } from './torrentFiles.js'
+import { readSavedEntry } from './placeState.js'
 
 /**
  * The app never changes the content of a file that another download it knows holds (security audit 2026-11-12, fourth pass:
@@ -79,7 +80,7 @@ const text = (value) => typeof value === 'string' ? value : Buffer.from(value).t
  */
 function layoutOfRecord (recordFolder, hash, folder) {
   try {
-    const { info } = bencode.decode(fs.readFileSync(path.join(recordFolder, hash)))
+    const { info, ownPlaces } = bencode.decode(fs.readFileSync(path.join(recordFolder, hash)))
     const name = text(info['name.utf-8'] || info.name)
     // As the torrent library builds a file's path: the release's name, then the file's own parts,
     // with WebTorrent's `_`-sanitization applied to each segment.
@@ -87,6 +88,7 @@ function layoutOfRecord (recordFolder, hash, folder) {
       path: sanitizeWebTorrentPath(path.join(path.sep, name, ...(info.files ? (file['path.utf-8'] || file.path).map(text) : [])).slice(1)),
       length: Number(file.length)
     }))
+    if (ownPlaces) giveOwnPlaces(files)
     const pieces = Buffer.from(info.pieces)
     const hashes = Array.from({ length: pieces.length / 20 }, (_, index) => pieces.subarray(index * 20, index * 20 + 20).toString('hex'))
     return { pieceLength: Number(info['piece length']), hashes, paths: storePaths(folder, files), lengths: files.map((file) => file.length) }
@@ -114,6 +116,21 @@ function pathsOfLoaded (torrent) {
 }
 
 /**
+ * Where a download that is not loaded has its files: everything at or under its name.
+ * A release of one file is that file (written under its name as WebTorrent + the store clean it); one of many is a folder of that name.
+ * @param {string} folder @param {string} name
+ */
+function topsOf (folder, name) {
+  const safeName = sanitizeWebTorrentPath(name)
+  return [...new Set([
+    path.resolve(folder, safeName),
+    ...storePaths(folder, [{ path: safeName, length: 1 }]),
+    path.resolve(folder, name),
+    ...storePaths(folder, [{ path: name, length: 1 }])
+  ])]
+}
+
+/**
  * The downloads the app knows, other than this one, each with what it holds.
  * @param {any} client the engine @param {string} ownHash
  * @returns {{ hash: string, name: string, paths?: string[], tops?: string[], layout: () => Layout | null }[]}
@@ -131,15 +148,7 @@ export function knownHolders (client, ownHash) {
   }
   for (const [hash, row] of client?.finished?.rows || []) {
     if (hash === ownHash || loaded.has(hash) || !row?.name || !row.folder) continue
-    // A release of one file is that file (written under its name as WebTorrent + the store clean it); one of many is a folder of that name.
-    const safeName = sanitizeWebTorrentPath(row.name)
-    const tops = [...new Set([
-      path.resolve(row.folder, safeName),
-      ...storePaths(row.folder, [{ path: safeName, length: 1 }]),
-      path.resolve(row.folder, row.name),
-      ...storePaths(row.folder, [{ path: row.name, length: 1 }])
-    ])]
-    holders.push({ hash, name: row.name, tops, layout: () => layoutOfRecord(path.join(client.torrentPath || row.folder, CACHE_FOLDER_NAME), hash, row.folder) })
+    holders.push({ hash, name: row.name, tops: topsOf(row.folder, row.name), layout: () => layoutOfRecord(path.join(client.torrentPath || row.folder, CACHE_FOLDER_NAME), hash, row.folder) })
   }
   // What came from TorBox has no pieces to compare. The torrent of that very release goes on with the files.
   for (const one of client?.torboxKept?.holders() || []) if (one.hash !== ownHash && !loaded.has(one.hash)) holders.push({ ...one, layout: () => null })
@@ -188,6 +197,88 @@ function heldPlaces (holders) {
     }
     return null
   }
+}
+
+/**
+ * Of the downloads the app's lists named at its start, those the engine does not hold yet: what their saved entries say they hold. Null while
+ * one of these cannot be read.
+ * @param {any} client the engine @param {string} ownHash @param {Set<string>} [leaving] downloads that are not asked about
+ */
+async function holdersNotLoaded (client, ownHash, leaving = new Set()) {
+  const isLoaded = (torrent) => !torrent.destroyed && torrent.files?.length
+  const loading = (client.torrents || []).filter((torrent) => torrent.infoHash && !isLoaded(torrent)).map((torrent) => torrent.infoHash)
+  const isKnown = (hash) => client.finished?.rows.has(hash) || client.completed?.some((row) => row?.infoHash === hash && row.folder) ||
+    client.torrents?.some((torrent) => torrent.infoHash === hash && isLoaded(torrent))
+  const holders = []
+  for (const hash of new Set([...(client._named || []), ...loading])) {
+    if (hash === ownHash || leaving.has(hash) || isKnown(hash)) continue
+    const { entry, state } = await readSavedEntry(client.torrentCache, hash)
+    if (state === 'held') return null
+    if (entry?.files?.length) holders.push({ hash, name: String(entry.name || ''), paths: storePaths(client.folderOf(entry), entry.files), layout: () => null })
+  }
+  return holders
+}
+
+/**
+ * The files of a release that the app may delete without being asked for them by name: the ones this download made itself. A file that
+ * was there before it stays, and so does one that another download holds, or that came from TorBox or the Download Server for this very
+ * release. What is not known to be its own (an entry that says nothing of it, a list that cannot be read) stays as well.
+ * @param {any} client the engine @param {string} hash the release @param {string} folder its download folder
+ * @param {{ path?: string }[]} files its files, in its own order @param {Iterable<number>} [made] the files it made
+ * @returns {Promise<{ path?: string }[]>}
+ */
+export async function ownFiles (client, hash, folder, files, made = []) {
+  const own = new Set(made)
+  if (!own.size) return []
+  const kept = client.torboxKept ? await client.torboxKept.inTurn(() => client.torboxKept.holders()) : []
+  if (client.torboxKept?.isHeld) return []
+  const later = await holdersNotLoaded(client, hash)
+  if (!later) return []
+  const stopped = (client.completed || []).filter((row) => row?.infoHash !== hash && row?.name && row.folder)
+  const holderOf = heldPlaces([
+    ...knownHolders(client, hash),
+    ...later,
+    ...kept.filter((one) => one.hash === hash),
+    ...stopped.map((row) => ({ hash: row.infoHash, name: row.name, tops: topsOf(row.folder, row.name), layout: () => null }))
+  ])
+  return files.filter((file, index) => own.has(index) && !diskPaths(folder, file?.path).some((place) => holderOf(place)))
+}
+
+/**
+ * The files of a release the viewer deletes that no other download the app lists uses. One row of the lists names only its top folder,
+ * which two releases can have in common: its saved entry then says which files are its own.
+ * @param {any} client the engine @param {string} hash the release @param {string} folder its download folder
+ * @param {{ path?: string }[]} files @param {Set<string>} [leaving] downloads that are deleted together with it
+ * @returns {Promise<{ free: { path?: string }[], users: string[] } | null>} `users`: the downloads that use the others; null while it cannot
+ *   be known
+ */
+export async function filesOthersUse (client, hash, folder, files, leaving = new Set()) {
+  const later = await holdersNotLoaded(client, hash, leaving)
+  if (!later) return null
+  const known = knownHolders(client, hash)
+  const exactly = new Set(known.filter((one) => one.paths).map((one) => one.hash))
+  const stopped = (client.completed || []).filter((row) => row?.infoHash !== hash && row?.name && row.folder)
+    .map((row) => ({ hash: row.infoHash, name: row.name, tops: topsOf(row.folder, row.name) }))
+  const placesOf = new Map(files.map((file) => [file, diskPaths(folder, file?.path)]))
+  const holders = []
+  for (const one of [...known, ...later, ...stopped]) {
+    if (leaving.has(one.hash)) continue
+    if (!one.tops) { holders.push(one); continue }
+    const isUnder = heldPlaces([one])
+    if (![...placesOf.values()].flat().some((place) => isUnder(place))) continue
+    const { entry, state } = await readSavedEntry(client.torrentCache, one.hash)
+    if (state === 'held') return null
+    if (entry?.files?.length) holders.push({ hash: one.hash, name: one.name, paths: storePaths(client.folderOf(entry), entry.files) })
+    else if (!exactly.has(one.hash)) holders.push(one)
+  }
+  const holderOf = heldPlaces(holders)
+  const users = new Set()
+  const free = files.filter((file) => {
+    const holder = placesOf.get(file).map((place) => fs.existsSync(place) && holderOf(place)).find(Boolean)
+    if (holder) users.add(holder.name || 'another download')
+    return !holder
+  })
+  return { free, users: [...users] }
 }
 
 /**

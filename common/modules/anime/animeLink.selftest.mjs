@@ -37,11 +37,19 @@ assert.equal(kitsuSlug?.slug, 'sousou-no-frieren')
 assert.equal(kitsuSlug?.fallbackQuery, 'sousou no frieren')
 assert.equal(kitsuSlug?.episode, 3)
 
+// A "%" that starts no code is part of the address, not an error
+for (const link of ['https://kitsu.app/anime/100%', 'https://www.anime-planet.com/anime/100%', 'https://thetvdb.com/series/100%', 'https://notify.moe/anime/100%']) assert.equal(parseAnimeSiteLink(link)?.id, '100%', link)
+assert.equal(parseAnimeSiteLink('https://kitsu.app/anime/a%20b')?.slug, 'a b')
+
 // Anime-Planet, LiveChart, AniSearch, TVDB, TMDB, IMDb, Notify.moe
 assert.equal(parseAnimeSiteLink('https://www.anime-planet.com/anime/frieren-beyond-journeys-end')?.anizipParam, 'animeplanet_id')
 assert.equal(parseAnimeSiteLink('https://www.livechart.me/anime/11428')?.id, '11428')
 assert.equal(parseAnimeSiteLink('https://www.anisearch.com/anime/17700,frieren')?.id, '17700')
 assert.equal(parseAnimeSiteLink('https://thetvdb.com/series/424536')?.id, '424536')
+assert.equal(parseAnimeSiteLink('https://thetvdb.com/?tab=series&id=424536')?.id, '424536')
+assert.equal(parseAnimeSiteLink('https://thetvdb.com/?tab=episode&seriesid=424536&id=77')?.id, '424536', 'an episode\'s number is no show\'s')
+assert.equal(parseAnimeSiteLink('https://myanimelist.net/anime.php?id=52991')?.id, '52991')
+assert.equal(parseAnimeSiteLink('https://myanimelist.net/manga.php?id=2'), null, 'a manga\'s number is no anime\'s')
 const tvdbSlug = parseAnimeSiteLink('https://thetvdb.com/series/frieren-beyond-journeys-end')
 assert.equal(tvdbSlug?.site, 'tvdb')
 assert.equal(tvdbSlug?.slug, 'frieren-beyond-journeys-end')
@@ -90,5 +98,23 @@ const rTvdbSlug = await resolveAnimeSiteLink('https://thetvdb.com/series/frieren
   searchByTitle: async (q) => (q === 'frieren beyond journeys end' ? 154587 : null)
 })
 assert.equal(rTvdbSlug?.anilistId, 154587)
+
+// A site that never answers ends, and the same link is then asked for anew
+const silent = () => new Promise(() => {})
+assert.equal((await resolveAnimeSiteLink('https://anidb.net/a555', { fetchImpl: silent, timeoutMs: 20 }))?.anilistId, null)
+assert.equal((await resolveAnimeSiteLink('https://anidb.net/a555', { fetchImpl: async () => new Response(JSON.stringify({ mappings: { anilist_id: 555 } })) }))?.anilistId, 555)
+
+// A picture's search says why it brought nothing: only trace.moe's own "no match" blames the picture
+const { searchByImage, imageSearchFailed, NO_MATCH } = await import('./imageSearch.js')
+const wordsFor = (fetchImpl) => searchByImage('https://example.com/a.png', { fetchImpl, limitMs: 20 }).then(() => 'found', imageSearchFailed)
+assert.equal(await wordsFor(async () => new Response(JSON.stringify({ result: [{ anilist: 1 }] }))), 'found')
+assert.equal(await wordsFor(async () => new Response(JSON.stringify({ result: [] }))), NO_MATCH)
+assert.equal(await wordsFor(async () => new Response('{}', { status: 400 })), NO_MATCH)
+const busy = await wordsFor(async () => new Response('{"error":"Too many requests"}', { status: 429 }))
+assert.match(busy, /busy/)
+const unreached = await wordsFor(silent)
+assert.match(unreached, /could not be reached/)
+assert.equal(await wordsFor(async () => ({ message: 'failed to fetch: client is offline' })), unreached)
+assert.equal(await wordsFor(async () => { throw new TypeError('Failed to fetch') }), unreached)
 
 console.log('animeLink selftest: ok')

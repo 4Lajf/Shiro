@@ -1,6 +1,7 @@
 const commonConfig = require('common/webpack.config.cjs')
 const { join, resolve } = require('path')
 const CopyWebpackPlugin = require('copy-webpack-plugin')
+const { EsbuildPlugin } = require('esbuild-loader')
 
 const mode = process.env.NODE_ENV?.trim() || 'development'
 
@@ -88,6 +89,13 @@ module.exports = [
   capacitorConfig,
   {
     ...common,
+    // The page is written for the web views from 80 on that TVs are stuck on (webviewPolyfills.js): newer syntax (`#privateMethods`
+    // came with 84) stopped the whole script there, and nothing was drawn. In every build, as webos/webpack.config.cjs does it.
+    optimization: {
+      ...(common.optimization || {}),
+      minimize: true,
+      minimizer: [new EsbuildPlugin({ target: 'chrome80', css: false, minify: mode === 'production' })]
+    },
     output: {
       ...common.output,
       clean: { keep: /^nodejs(\/|$)/ }

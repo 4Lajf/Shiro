@@ -13,9 +13,9 @@ import { MAX_NZB_CHARS } from '@/modules/seasonal/grab/nzbLimits.js'
 import { validateExtensionFetchUrl } from '../extensionFetch.js'
 import { app } from 'electron'
 import { join } from 'node:path'
-import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
 import Debug from 'debug'
 import { fetchText, createTtlCache } from './http.js'
+import { readJsonKept, writeJsonAtomic } from '../atomicJson.js'
 import { stripApiKey, createIndexerBudget, reportIndexerDownload, INDEXER_DAILY_LIMIT, indexerForUrl,
   keyedNzbUrl } from '../../../../common/modules/seasonal/grab/usenetIndexers.js'
 
@@ -25,14 +25,28 @@ const nzbCache = createTtlCache(60 * 60 * 1000, 40)
 const redact = (/** @type {any} */ text) => String(text ?? '').replace(/apikey=[^&\s"]+/gi, 'apikey=***')
 
 const usagePath = () => join(app.getPath('userData'), 'seasonal', 'indexer-usage.json')
+/** The day's use as last read or counted, for when the file is there but cannot be read: it is then counted here, never written over. @type {any} */
+let usage = null
+let usageUnread = false
 export const indexerBudget = createIndexerBudget({
-  load: () => JSON.parse(readFileSync(usagePath(), 'utf8')),
+  load: () => {
+    const { data, unread } = readJsonKept(usagePath(), { tries: 3 })
+    const late = usageUnread && !unread ? usage : null
+    usageUnread = unread
+    if (unread) return usage
+    usage = data
+    // Counted while it could not be read: the higher count of each stands.
+    if (late && data?.used && late.day === data.day) {
+      for (const [id, counts] of Object.entries(late.used)) {
+        const kept = data.used[id] || {}
+        data.used[id] = { ...kept, ...Object.fromEntries(Object.entries(counts).map(([kind, n]) => [kind, Math.max(Number(n) || 0, Number(kept[kind]) || 0)])) }
+      }
+    }
+    return usage
+  },
   save: (state) => {
-    const file = usagePath()
-    mkdirSync(join(app.getPath('userData'), 'seasonal'), { recursive: true })
-    const tmp = `${file}.tmp.${process.pid}`
-    writeFileSync(tmp, JSON.stringify(state), 'utf8')
-    renameSync(tmp, file)
+    usage = state
+    if (!usageUnread) writeJsonAtomic(usagePath(), state)
   }
 })
 
@@ -44,12 +58,35 @@ function dailyLimit (/** @type {string} */ indexer, /** @type {string} */ kind) 
   return err
 }
 
+/** Whether a text lists any file at all: an NZB always does; a site's error, a page or an empty answer does not. @param {any} text */
+export const listsFiles = (text) => /<file[\s>]/i.test(String(text || ''))
+/** The site turned the viewer's key down (`seasonal/ipc.js` tells it apart from a download that cannot be read). */
+export const INDEXER_KEY_REFUSED = 'indexer_key_refused'
+/** The site says that it has no such download (any more). Anything else it answers in place of one says nothing of the download. */
+export const INDEXER_POST_GONE = 'indexer_post_gone'
+const keyRefused = (/** @type {string} */ indexer) => Object.assign(new Error(`${indexer} did not accept the key`), { code: INDEXER_KEY_REFUSED })
+
+/**
+ * What a Newznab site says in place of an NZB, mostly with "200 OK": `<error code="100" description="..."/>`. 100 to 102 are the key or the
+ * account, 300 that it has no such download, 500 and 501 the site's own limit for the day; null when it is no such answer.
+ * @param {string} text @param {string} indexer
+ * @returns {Error | null}
+ */
+function siteError (text, indexer) {
+  const tag = /<error\b[^>]*>/i.exec(text)?.[0]
+  if (!tag) return null
+  const code = Number(/\bcode\s*=\s*["']?(\d+)/i.exec(tag)?.[1])
+  if (code >= 100 && code <= 102) return keyRefused(indexer)
+  if (code === 500 || code === 501) return dailyLimit(indexer, code === 501 ? 'nzb' : 'api')
+  return Object.assign(new Error(`${indexer} answered with error ${code || 'unknown'}`), code === 300 ? { code: INDEXER_POST_GONE } : {})
+}
+
 /**
  * Fetch NZB XML body from a Newznab get link / nzb url.
  *
  * The key is appended only for the indexer's own host (`keyedNzbUrl`): an NZB of any other host (Anime Tosho's) is fetched without
  * it, so a caller handing over the wrong key cannot send it there. An indexer's NZB counts as one of the day's downloads unless it was
- * fetched within the hour.
+ * fetched within the hour. Only an NZB is kept for that hour: an error kept in its place would outlast a key put right.
  * @param {string} url
  * @param {string} [apikey]
  */
@@ -68,10 +105,15 @@ export async function fetchNzbContent (url, apikey) {
   try {
     // One request per budget unit: a retry here would spend the indexer's own daily cap (ameNZB 100 NZB/day) without being counted.
     const xml = await fetchText(keyedNzbUrl(u, apikey), { retries: 0, maxResponseBytes: MAX_NZB_CHARS, publicOnly: true })
-    nzbCache.set(key, xml)
+    if (listsFiles(xml)) nzbCache.set(key, xml)
+    else {
+      const error = siteError(xml, indexer.id)
+      if (error) throw error
+    }
     return xml
   } catch (e) {
-    throw new Error(redact(e?.message || e))
+    if (/^HTTP 401\b/.test(String(e?.message || ''))) throw keyRefused(indexer.id)
+    throw Object.assign(new Error(redact(e?.message || e)), e?.code ? { code: e.code } : {})
   }
 }
 

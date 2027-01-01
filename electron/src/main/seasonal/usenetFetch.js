@@ -23,8 +23,9 @@ import { NntpConnection } from './nntp.js'
 import { decodeYenc } from './yenc.js'
 import { repairFile, readPar2 } from './par2.js'
 import { isDangerousTorrentFileName, formatDangerousFilesMessage, writtenFileName } from '@/modules/torrentSafety.js'
-import { parseNzb, fileNameFromSubject, isPar2Name } from '@/modules/seasonal/grab/nzbManifest.js'
+import { parseNzb, fileNameFromSubject, isPar2Name, isArchivePartName } from '@/modules/seasonal/grab/nzbManifest.js'
 import { nzbProblem } from '@/modules/seasonal/grab/nzbLimits.js'
+import { VIDEO_FILE_EXTENSIONS, isVideoFilePath } from '@/modules/anime/videoFiles.js'
 
 const debug = Debug('ui:seasonal:usenetFetch')
 
@@ -34,9 +35,9 @@ const DEFAULT_CONNECTIONS = 8
 const MAX_UNLISTED_FILE_BYTES = 64 * 1024 ** 3
 /** Cumulative PAR2 volume byte cap kept in memory during repair (128 MiB). */
 const MAX_PAR2_TOTAL_BYTES = 128 * 1024 * 1024
-/** Allowlisted file extensions for the built-in Usenet downloader. */
+/** Allowlisted file extensions for the built-in Usenet downloader: every video a post's selection takes (nzbSelection.js), and these. */
 const ALLOWED_USENET_EXT = new Set([
-  '.mkv', '.mp4', '.webm', '.m4v', '.mov', '.avi', '.ts', '.m2ts', '.wmv', '.flv', '.ogm', '.ogv',
+  ...VIDEO_FILE_EXTENSIONS.map((ext) => `.${ext}`),
   '.ass', '.ssa', '.srt', '.vtt', '.sub', '.idx', '.sup', '.pgs', '.smi', '.mks',
   '.mka', '.flac', '.opus', '.aac', '.ac3', '.eac3', '.dts', '.m4a', '.mp3', '.ogg', '.wav',
   '.ttf', '.otf', '.woff', '.woff2', '.chapters',
@@ -51,10 +52,17 @@ function isAllowedUsenetFileName (name) {
   return ALLOWED_USENET_EXT.has(ext)
 }
 
-/** A dropped connection retries the article it was fetching on a fresh connection this many times before the download fails. */
+/** An article that ends the connection it is fetched on is asked for again on a fresh one this many times before the download fails. */
 export const ARTICLE_RETRIES = 2
-/** The last connection turned away at login while others got in waits this long for a free slot before asking again. */
-const LOGIN_RETRY_MS = 1_000
+/**
+ * While the server cannot be reached (a router that restarts, a computer that woke up) what was fetched stays, and it is asked again after a
+ * pause that doubles each time: for as long as the other ways to download do (client/lib/rangeDownload.js), and not so long when nothing
+ * has come yet. `loginMs`: a login that is refused after others got in may be a place still counted as taken, which comes free within
+ * moments; refused for longer, the account itself is turned away (it ran out, its password was changed).
+ */
+const PATIENCE = { retryMs: 1_000, maxPauseMs: 15_000, stallMs: 5 * 60_000, startMs: 20_000, loginMs: 30_000 }
+/** The longest one try to connect counts as: a computer that slept meanwhile did not wait for the server. */
+const MAX_TRY_MS = 15_000
 
 /**
  * The words a viewer sees for each way a download can end without a file (no technical terms: owner rule). The renderer shows
@@ -69,8 +77,13 @@ export const FAILURE_TEXT = {
   no_space: 'Not enough free space on the disk.',
   cannot_write: "The file couldn't be saved in the download folder.",
   connection: "The connection to your Usenet server dropped or couldn't be made.",
+  account_full: 'Your Usenet account has no free connections. Close other apps that use it, or lower Connections in Settings → Seasonal → Usenet.',
+  site_unreachable: "The Usenet site this download comes from didn't answer properly. Try again later, or choose another download.",
+  post_gone: 'The Usenet site no longer has this download. Choose another one.',
+  episode_unclear: 'This download holds several videos, and none of them could be told to be this episode. Choose another download.',
   needs_extraction: 'This download is packed like a zip file, which Shiro cannot unpack.',
   bad_nzb: "This Usenet download couldn't be read.",
+  key_refused: 'The Usenet site did not accept your key. Check it in Settings → Seasonal → Usenet.',
   aborted: 'Download cancelled.'
 }
 
@@ -107,12 +120,14 @@ function fail (reason, extra = {}) {
 /**
  * The failure a thrown error stands for.
  * @param {any} e
- * @returns {'login_refused' | 'incomplete' | 'no_space' | 'cannot_write' | 'connection'}
+ * @returns {'login_refused' | 'account_full' | 'incomplete' | 'no_space' | 'cannot_write' | 'connection'}
  */
 export function reasonOfError (e) {
   const code = e?.code
   if (code === 'AUTH_FAILED') return 'login_refused'
+  if (code === 'TOO_MANY_CONNECTIONS') return 'account_full'
   if (code === 'ARTICLE_MISSING') return 'incomplete'
+  if (code === 'NOT_YENC') return 'corrupt'
   if (code === 'ENOSPC' || code === 'EDQUOT') return 'no_space'
   if (['EACCES', 'EPERM', 'EROFS', 'EISDIR', 'ENOTDIR', 'EBUSY', 'EMFILE', 'ENAMETOOLONG', 'EINVAL'].includes(code)) return 'cannot_write'
   return 'connection'
@@ -125,6 +140,10 @@ export function reasonOfError (e) {
  * screen proved, `nzbSelectionByNames`), exactly those files, each written beside the others; `path` is the first. The post's PAR2
  * files are fetched only when a payload file arrived damaged (`repairDownload`).
  *
+ * The videos come first. Once they are all there the episode is too: a subtitle, font or audio file that then cannot be had is left
+ * out (`leftOut`: why), and the download still counts. When a video fails, or the viewer cancels, every file this download has put in
+ * the folder goes again, so none lies there that the app knows nothing of.
+ *
  * @param {{
  *   nzb: string,
  *   destDir: string,
@@ -132,12 +151,15 @@ export function reasonOfError (e) {
  *   selectedFiles?: number[],
  *   onProgress?: (p: { received: number, total: number, done: number, segments: number }) => void,
  *   signal?: { aborted: boolean, addEventListener?: Function, removeEventListener?: Function },
+ *   onUnfinished?: (file: string) => Promise<any>,
  *   openFile?: (file: string, flags: string) => Promise<FileHandleLike>,
  *   freeSpace?: (dir: string) => Promise<number | null>,
  *   connectTimeoutMs?: number,
- *   idleTimeoutMs?: number
+ *   idleTimeoutMs?: number,
+ *   patience?: Partial<typeof PATIENCE>
  * }} opts
- * @returns {Promise<{ ok: true, path: string, paths: string[], bytes: number } | { ok: false, reason: string, detail: string, missing?: number }>}
+ *   `onUnfinished`: a file that does not stay as it is was just made (a `.part`, a repair file)
+ * @returns {Promise<{ ok: true, path: string, paths: string[], bytes: number, leftOut?: string } | { ok: false, reason: string, detail: string, missing?: number }>}
  */
 export async function downloadNzb (opts) {
   // Too large, or not shaped like an NZB: not read at all (nzbLimits.js).
@@ -151,7 +173,7 @@ export async function downloadNzb (opts) {
     : [pickPayloadFile(files)].filter(Boolean)
   if (!payload.length) return fail('bad_nzb')
   // Obfuscated posts are common and only resolve after extraction, which we do not do.
-  if (payload.some((file) => /\.(?:rar|7z|zip|001)\b/i.test(file.subject))) return fail('needs_extraction')
+  if (payload.some((file) => /\.(?:rar|r\d{2,3}|7z|zip|z\d{2}|001)\b/i.test(file.subject) || isArchivePartName(fileNameFromSubject(file.subject)))) return fail('needs_extraction')
   // Hard-block dangerous executables/scripts; skip benign unknown/extensionless sidecar entries if valid media remains.
   const dangerous = payload.map((file) => path.basename(fileNameFromSubject(file.subject) || '')).filter((name) => name && isDangerousTorrentFileName(name))
   if (dangerous.length) {
@@ -185,20 +207,46 @@ export async function downloadNzb (opts) {
   const free = await (opts.freeSpace || freeSpaceOf)(destDir).catch(() => null)
   if (free != null && total > 0 && free < Math.floor(total * 0.97)) return fail('no_space')
 
+  /**
+   * What is known of the server, for every file of this download. `gains`: answers to articles so far. `inNow` / `most`: connections let in
+   * now, and the most at once. `limit`: how many the next file opens, once one was turned away.
+   */
+  opts = { ...opts, line: { gains: 0, inNow: 0, most: 0, limit: Infinity } }
   const progress = { received: 0, total, done: 0, segments: payload.reduce((n, file) => n + segmentsOf(file).length, 0) }
   /** @type {string[]} */
   const paths = []
   let bytes = 0
+  let primaryVideoPath = ''
+  let primaryVideoBytes = -1
+  let repaired = false
   // The post's repair files: with any, a damaged file is kept with its holes and repaired from them.
   const par2 = files.filter((f) => isPar2Name(fileNameFromSubject(f.subject))).map((f) => ({ ...f, segments: segmentsOf(f) }))
-  for (const file of payload) {
+  const isVideo = (file) => isVideoFilePath(fileNameFromSubject(file.subject) || '')
+  const videos = payload.filter(isVideo)
+  let leftOut = ''
+  for (const file of [...videos, ...payload.filter((file) => !isVideo(file))]) {
     let one = await downloadNzbFile({ ...file, segments: segmentsOf(file) }, { ...opts, destDir, tolerant: par2.length > 0 }, progress)
     if (!one.ok && 'damaged' in one) one = await repairDownload(one, par2, { ...opts, destDir }, progress)
-    if (!one.ok) return one
+    if (!one.ok) {
+      if (videos.length && !isVideo(file) && one.reason !== 'aborted' && !opts.signal?.aborted) {
+        debug(`left out ${fileNameFromSubject(file.subject)}: ${one.reason}`)
+        leftOut ||= one.reason
+        if (['incomplete', 'corrupt', 'unsafe_file'].includes(one.reason)) continue
+        break // the server or the disk: the next one would fail the same way
+      }
+      // Each was put at a name that was free, so none of them was there before.
+      for (const placed of paths) await fs.promises.rm(placed, { force: true }).catch(() => {})
+      return one
+    }
+    if (one.repaired) repaired = true
     paths.push(one.path)
     bytes += one.bytes
+    if (isVideoFilePath(one.path) && one.bytes > primaryVideoBytes) {
+      primaryVideoPath = one.path
+      primaryVideoBytes = one.bytes
+    }
   }
-  return { ok: true, path: paths[0], paths, bytes }
+  return { ok: true, path: primaryVideoPath || paths[0], paths, bytes, ...(repaired ? { repaired: true } : {}), ...(leftOut ? { leftOut } : {}) }
 }
 
 /**
@@ -307,7 +355,9 @@ async function downloadNzbFile (file, opts, progress) {
 
   const signal = opts.signal
   const segments = file.segments
-  const connections = Math.max(1, Math.min(Number(server.connections) || DEFAULT_CONNECTIONS, 20, segments.length))
+  const line = opts.line
+  const patience = { ...PATIENCE, ...opts.patience }
+  const connections = Math.max(1, Math.min(Number(server.connections) || DEFAULT_CONNECTIONS, 20, segments.length, line.limit))
   /** Indexes still to fetch; a worker whose connection dropped puts its article back at the front. */
   const queue = segments.map((_, i) => i)
   const attempts = new Array(segments.length).fill(0)
@@ -323,8 +373,8 @@ async function downloadNzbFile (file, opts, progress) {
   /** @type {Set<NntpConnection>} */
   const live = new Set()
   let written = 0
-  let loggedIn = 0
-  let refusedLogins = 0
+  let isLoginRefused = false
+  let hasRetired = false
   /** Workers still running. */
   let active = connections
   /** @type {null | { reason: string, missing?: number }} */
@@ -334,7 +384,17 @@ async function downloadNzbFile (file, opts, progress) {
     failure = f
     // One failure ends the download: every other connection is closed at once instead of finishing its article.
     for (const conn of live) conn.destroy()
+    wakeAll()
   }
+  /** Ends the pause of every worker that waits for the server. @type {Set<() => void>} */
+  const pauses = new Set()
+  const wakeAll = () => { for (const wake of [...pauses]) wake() }
+  /** @param {number} ms */
+  const pause = (ms) => new Promise((resolve) => {
+    const wake = () => { clearTimeout(timer); pauses.delete(wake); resolve(undefined) }
+    const timer = setTimeout(wake, ms)
+    pauses.add(wake)
+  })
   const onAbort = () => stop({ reason: 'aborted' })
   if (signal?.aborted) return fail('aborted')
   signal?.addEventListener?.('abort', onAbort, { once: true })
@@ -358,29 +418,56 @@ async function downloadNzbFile (file, opts, progress) {
       return fail(reasonOfError(e) === 'no_space' ? 'no_space' : 'cannot_write')
     }
   }
+  await opts.onUnfinished?.(partPath)
 
   /** Each worker owns one connection, reused across articles — reconnecting per article is what makes naive implementations slow. */
   const worker = async () => {
     /** @type {NntpConnection | null} */
     let conn = null
+    let isIn = false
+    const leave = () => {
+      if (isIn) line.inNow--
+      isIn = false
+      live.delete(conn)
+    }
     const drop = () => {
       if (!conn) return
-      live.delete(conn)
+      leave()
       conn.destroy()
       conn = null
+    }
+    /** How long this one has waited for the server since anything last came on any connection, and how often it asked in vain. */
+    let waited = 0
+    let refusedFor = 0
+    let tries = 0
+    let gainsSeen = line.gains
+    /** Waits, then the server is asked again. Without an answer for too long the download ends with `reason`. @param {string} reason @param {number} [spent] */
+    const waitForServer = async (reason, spent = 0) => {
+      if (line.gains !== gainsSeen) waited = refusedFor = 0
+      gainsSeen = line.gains
+      waited += Math.min(spent, MAX_TRY_MS)
+      if (waited >= (line.gains ? patience.stallMs : Math.min(patience.stallMs, patience.startMs)) || (reason === 'login_refused' && refusedFor >= patience.loginMs)) return stop({ reason })
+      const ms = Math.min(patience.retryMs * 2 ** tries++, patience.maxPauseMs)
+      waited += ms
+      if (reason === 'login_refused') refusedFor += ms
+      await pause(ms)
     }
     try {
       while (!failure && !signal?.aborted && queue.length) {
         const i = /** @type {number} */ (queue.shift())
         const seg = segments[i]
+        const askedAt = Date.now()
         try {
           if (!conn) {
             conn = new NntpConnection({ ...server, connectTimeoutMs: opts.connectTimeoutMs, idleTimeoutMs: opts.idleTimeoutMs })
             live.add(conn)
             await conn.connect()
-            if (server.user) loggedIn++
+            isIn = true
+            line.most = Math.max(line.most, ++line.inNow)
           }
           const body = await conn.body(seg.messageId)
+          line.gains++
+          tries = 0
           if (failure || signal?.aborted) break
           const part = decodeYenc(body)
           if (!part.crcOk) {
@@ -412,42 +499,61 @@ async function downloadNzbFile (file, opts, progress) {
             break
           }
           if (reason === 'incomplete') {
+            line.gains++
+            tries = 0
             debug(`part ${seg.number} of ${segments.length} is missing on the server`)
             if (tolerant) { holes++; missingParts++; progress.done++; continue }
             stop({ reason: 'incomplete', missing: 1 })
             break
           }
-          if (reason === 'login_refused') {
-            // This connection was turned away. Many servers do that to connections over the account's limit while others are in, so
-            // the worker only retires and leaves its article to the rest; the login counts as refused when no connection got in.
-            drop()
-            refusedLogins++
-            queue.unshift(i)
-            if (active > 1 || !loggedIn) return
-            // The last worker left, after others did get in: their slots free up, so it tries again like a dropped connection.
-            attempts[i]++
-            if (attempts[i] > ARTICLE_RETRIES) {
-              stop({ reason: 'connection' })
-              break
-            }
-            await new Promise((resolve) => setTimeout(resolve, LOGIN_RETRY_MS))
-            continue
+          if (reason === 'corrupt') {
+            debug(`part ${seg.number} of ${segments.length} is corrupt (${e?.code || e?.message})`)
+            if (tolerant) { holes++; progress.done++; continue }
+            stop({ reason: 'corrupt' })
+            break
           }
-          // A dropped or refused connection: the same article again on a fresh connection, a fixed number of times.
-          drop()
-          attempts[i]++
-          debug(`part ${seg.number}: connection lost (${e?.code || e?.message}), attempt ${attempts[i]} of ${ARTICLE_RETRIES + 1}`)
-          if (attempts[i] > ARTICLE_RETRIES) {
+          // Anything else is the connection. The article goes back first: while this worker waits, another can fetch it.
+          queue.unshift(i)
+          if (e?.code === 'BAD_ACCOUNT') {
             stop({ reason: 'connection' })
             break
           }
-          queue.unshift(i)
+          const isLogin = reason === 'login_refused'
+          if (isLogin || reason === 'account_full' || (!isIn && e?.code === 'SERVER_REFUSED')) {
+            // This connection was turned away. Servers do that, each in its own words, to connections over the account's limit, so the
+            // worker only retires and leaves the work to the rest; the login counts as refused when no connection ever got in. With fewer
+            // in than there were, a place comes free (a line that was lost is counted for a while): then it asks again.
+            drop()
+            debug(`a connection was turned away (${e?.code}), ${line.inNow} are in`)
+            if (isLogin && (!line.most || !server.user)) {
+              isLoginRefused = true
+              return
+            }
+            if (active > 1 && line.inNow >= line.most) {
+              hasRetired = true
+              return
+            }
+            // (The server's own words tell a full account from a refused login: nntp.js `isAccountFull`.)
+            await waitForServer(isLogin ? 'login_refused' : reason === 'account_full' || line.most ? 'account_full' : 'connection')
+            continue
+          }
+          const wasIn = isIn
+          drop()
+          // Only an article that was asked for counts against it, not a server that cannot be reached.
+          if (wasIn && ++attempts[i] > ARTICLE_RETRIES) {
+            stop({ reason: 'connection' })
+            break
+          }
+          debug(`part ${seg.number}: connection ${wasIn ? 'lost' : 'not made'} (${e?.code || e?.message})`)
+          if (!wasIn) await waitForServer('connection', Date.now() - askedAt)
+          else if (attempts[i] > 1) await waitForServer('connection')
         }
       }
     } finally {
       active--
+      if (!queue.length) wakeAll() // nothing is left to wait for
       if (conn) {
-        live.delete(conn)
+        leave()
         await conn.quit().catch(() => {})
       }
     }
@@ -455,11 +561,13 @@ async function downloadNzbFile (file, opts, progress) {
 
   await Promise.all(Array.from({ length: connections }, () => worker()))
   signal?.removeEventListener?.('abort', onAbort)
+  // Those turned away are not tried again for the rest of this download.
+  if (hasRetired) line.limit = Math.max(1, line.most)
 
   /** @type {null | { reason: string, missing?: number }} */
   let verdict = signal?.aborted ? { reason: 'aborted' } : failure
   // Every worker retired with articles left: the login was refused on every connection (none got in), else they were all turned away.
-  if (!verdict && queue.length) verdict = { reason: refusedLogins && !loggedIn ? 'login_refused' : 'connection' }
+  if (!verdict && queue.length) verdict = { reason: isLoginRefused ? 'login_refused' : 'connection' }
   // With holes the spans cannot add up: the part goes to the repair instead (`repairDownload`), which knows the real size. Spans that
   // do not add up (a gap, an overlap) are holes for the repair too.
   if (!verdict && !(tolerant && holes > 0)) verdict = checkSpans(spans, written)
@@ -504,22 +612,40 @@ async function repairDownload (damaged, par2, opts, progress) {
   const failed = () => fail(damaged.reason, damaged.missing ? { missing: damaged.missing } : {})
   const blocks = (f) => Number(/\.vol\d+\+(\d+)\.par2$/i.exec(fileNameFromSubject(f.subject) || '')?.[1] ?? 0)
   // A post of several episodes has a repair set per episode: only this file's are fetched when they can be told by name
-  // ("Show - 01.par2", "Show - 01.mkv.vol00+01.par2"); else all of them, smallest first.
+  // ("Show - 01.par2", "Show - 01.mkv.vol00+01.par2"); else, or when those are another file's, all of them, smallest first.
   const stem = damaged.name.toLowerCase().replace(/\.[^.]+$/, '')
   const own = par2.filter((f) => (fileNameFromSubject(f.subject) || '').toLowerCase().startsWith(stem))
-  const order = [...(own.length ? own : par2)].sort((a, b) => blocks(a) - blocks(b))
+  const bySize = (files) => [...files].sort((a, b) => blocks(a) - blocks(b))
+  const order = [...bySize(own), ...bySize(par2.filter((f) => !own.includes(f)))]
+  /** A repair set's name, shared by its index file and its volumes. */
+  const setName = (f) => (fileNameFromSubject(f.subject) || '').toLowerCase().replace(/(?:\.vol\d+\+\d+)?\.par2$/, '')
+  /** Sets that turned out to be another file's: their volumes are not fetched. @type {Set<string>} */
+  const others = new Set()
   /** @type {string[]} */
   const fetched = []
   const parsedSets = new Map()
   let totalPar2Bytes = 0
   let result = null
+  /** The server went away meanwhile: that is said, and the post is not blamed for it. */
+  let lost = ''
   try {
     for (const file of order) {
       if (opts.signal?.aborted) break
+      if (others.has(setName(file))) continue
+      // This file's own set was found and does not hold enough: nobody else's will.
+      if (result?.reason === 'needs_more' && own.length && !own.includes(file)) break
+      // What is fetched now is more than the episode: it counts on both sides, or the progress would go past the end.
+      progress.total += file.segments.reduce((sum, seg) => sum + (seg.bytes || 0), 0)
+      progress.segments += file.segments.length
       const one = await downloadNzbFile(file, { ...opts, tolerant: false }, progress)
-      // A repair file that could not be fetched whole is left out; the next one may do.
+      // A repair file that could not be fetched whole is left out; the next one may do. Not when the server is gone: each would wait for it.
+      if (!one.ok && ['connection', 'account_full', 'login_refused'].includes(one.reason)) {
+        lost = one.reason
+        break
+      }
       if (!one.ok) continue
       fetched.push(one.path)
+      await opts.onUnfinished?.(one.path)
       const st = await fs.promises.stat(one.path).catch(() => null)
       if (!st || totalPar2Bytes + st.size > MAX_PAR2_TOTAL_BYTES) {
         debug('repair stopped: PAR2 volume size exceeds memory cap')
@@ -535,6 +661,11 @@ async function repairDownload (damaged, par2, opts, progress) {
         maxFileBytes: damaged.sizeLimit
       })
       if (result.ok || result.reason === 'not_repairable') break
+      if (result.reason === 'other_file') {
+        if (setName(file)) others.add(setName(file))
+        parsedSets.clear()
+        totalPar2Bytes = 0
+      }
     }
   } catch (e) {
     debug(`repair failed: ${e?.message}`)
@@ -544,13 +675,13 @@ async function repairDownload (damaged, par2, opts, progress) {
   }
   if (!result?.ok || opts.signal?.aborted) {
     await fs.promises.rm(damaged.partPath, { force: true }).catch(() => {})
-    return opts.signal?.aborted ? fail('aborted') : failed()
+    return opts.signal?.aborted ? fail('aborted') : lost ? fail(lost) : failed()
   }
   debug(`repaired ${result.repaired} slice(s) of ${damaged.name}`)
   try {
     const finalPath = await placeFinalFile(damaged.partPath, damaged.dest)
     const { size } = await fs.promises.stat(finalPath)
-    return { ok: true, path: finalPath, bytes: size }
+    return { ok: true, path: finalPath, bytes: size, repaired: true }
   } catch (e) {
     await fs.promises.rm(damaged.partPath, { force: true }).catch(() => {})
     return fail(reasonOfError(e) === 'no_space' ? 'no_space' : 'cannot_write')

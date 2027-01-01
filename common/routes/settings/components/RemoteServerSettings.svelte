@@ -36,6 +36,7 @@
     signInJellyfinServer
   } from '@/modules/remoteServer/client.js'
   import { tvRemoteOpen } from '@/modules/remoteServer/tvCast.js'
+  import { tvBenchmarkState, runTvBenchmark, formatTvBenchmarkSummary } from '@/modules/player/tvBenchmark.js'
   import { lanSyncStatus, triggerLanLibrarySync } from '@/modules/lanSync/client.js'
   import {
     DEFAULT_REMOTE_SERVER_SETTINGS,
@@ -44,7 +45,8 @@
     normalizeWakeUrl,
     buildPairingUri,
     isShiroCompanionMode,
-    modeSupportsBasicAuth
+    modeSupportsBasicAuth,
+    takesDetectedMode
   } from '@/modules/remoteServer/protocol.js'
   import { qrSvgDataUri } from '@/modules/remoteServer/qr.js'
   import {
@@ -80,8 +82,8 @@
       case 'jellyfin':
       case 'emby': return 'Address of your Jellyfin or Emby server (usually port 8096).'
       case 'plex': return 'Address of your Plex Media Server (usually port 32400).'
-      case 'webdav': return 'URL of your NAS WebDAV anime folder (works with Synology, QNAP, TrueNAS, Nextcloud, AList, rclone).'
-      case 'http-index': return 'URL of an HTTP/HTTPS directory listing containing your anime files (Nginx, Caddy, Apache, rclone).'
+      case 'webdav': return 'Address of your NAS WebDAV anime folder (works with Synology, QNAP, TrueNAS, Nextcloud, and similar NAS apps).'
+      case 'http-index': return 'Address of a web file directory containing your anime files.'
       case 'custom':
       default: return ''
     }
@@ -120,8 +122,24 @@
     fallbackUrlDraft = lastSyncedFallback
   }
 
+  let credentialOrigins = new Set()
+  let lastCredSig = ''
+
   function originOf (raw) {
     try { return raw ? new URL(raw).origin : '' } catch { return '' }
+  }
+
+  $: {
+    const sig = `${settings.remoteServer?.token || ''}\0${settings.remoteServer?.password || ''}`
+    if (sig !== lastCredSig) {
+      lastCredSig = sig
+      if (settings.remoteServer?.token || settings.remoteServer?.password) {
+        const origins = [originOf(settings.remoteServer?.url), originOf(settings.remoteServer?.fallbackUrl)].filter(Boolean)
+        if (origins.length) credentialOrigins = new Set(origins)
+      } else {
+        credentialOrigins = new Set()
+      }
+    }
   }
 
   function commitServerUrls ({ autoDetect = false } = {}) {
@@ -129,12 +147,23 @@
     const nextFallback = String(fallbackUrlDraft || '').trim()
     const prevUrl = String(settings.remoteServer?.url || '').trim()
     const prevFallback = String(settings.remoteServer?.fallbackUrl || '').trim()
-    const prevOrigins = new Set([originOf(prevUrl), originOf(prevFallback)].filter(Boolean))
+    const knownOrigins = new Set([...credentialOrigins, originOf(prevUrl), originOf(prevFallback)].filter(Boolean))
     const nextOrigin = originOf(nextUrl)
-    if ((settings.remoteServer.token || settings.remoteServer.password) && nextOrigin && prevOrigins.size > 0 && !prevOrigins.has(nextOrigin)) {
-      // Never send an existing paired master token or Basic Auth password to a different origin edited by hand.
+    if ((settings.remoteServer.token || settings.remoteServer.password) && nextOrigin && knownOrigins.size > 0 && !knownOrigins.has(nextOrigin)) {
+      // Never send an existing paired access key or password to a different origin edited by hand,
+      // and clear old server-specific backup/wake details when switching to a brand-new server.
       settings.remoteServer.token = ''
       settings.remoteServer.password = ''
+      settings.remoteServer.userId = ''
+      if (nextFallback === prevFallback) {
+        settings.remoteServer.fallbackUrl = ''
+        lastSyncedFallback = ''
+        fallbackUrlDraft = ''
+      }
+      settings.remoteServer.mac = ''
+      settings.remoteServer.wakeUrl = ''
+      credentialOrigins = new Set()
+      lastCredSig = '\0'
     }
     if (nextUrl !== prevUrl) {
       lastSyncedUrl = nextUrl
@@ -144,7 +173,8 @@
       lastSyncedFallback = nextFallback
       settings.remoteServer.fallbackUrl = nextFallback
     }
-    if (autoDetect && nextUrl && normalizeServerUrl(nextUrl) && nextUrl !== lastAutoDetectedUrl) {
+    const isNewAddress = normalizeServerUrl(nextUrl) && normalizeServerUrl(nextUrl) !== normalizeServerUrl(prevUrl)
+    if (autoDetect && isNewAddress && !settings.remoteServer.modeChosen && nextUrl !== lastAutoDetectedUrl) {
       handleAutoDetect({ quiet: true })
     }
   }
@@ -199,8 +229,10 @@
     syncingProfileBusy = true
     try {
       const res = await syncRemoteProfile({ push: true })
-      if (res.ok) toast.success('Library & watch progress synced')
-      else toast.error('Library sync failed', { description: res.error || 'Could not reach server' })
+      const isLibrarySynced = settings.remoteServer?.syncProfile !== false
+      if (res.ok) toast.success(!isLibrarySynced ? 'App preferences synced' : settings.remoteServer?.syncSettings === true ? 'Library, watch progress and app preferences synced' : 'Library & watch progress synced')
+      else if (res.isOff) toast.info('Nothing to sync', { description: 'Turn on syncing of your library or your app preferences first.' })
+      else toast.error('Sync failed', { description: res.error || 'Could not reach server' })
     } finally {
       syncingProfileBusy = false
     }
@@ -346,11 +378,11 @@
           settings.remoteServer.tvWolRelay = true
           tvRelayStatus = res
           toast.success('TV Wake-on-LAN relay started', {
-            description: res.relayUrl ? `Paste ${res.relayUrl} into Remote Wake URL on your phone.` : 'Install Tailscale on this TV to get a remote Tailscale URL.'
+            description: res.relayUrl ? `Paste ${res.relayUrl} into Remote Wake address on your phone.` : 'Install Tailscale on this TV to get a remote Tailscale address.'
           })
         } else {
           settings.remoteServer.tvWolRelay = false
-          toast.error('Could not start TV WoL relay', { description: res?.error || 'Pair with your PC first.' })
+          toast.error('Could not start TV Wake-on-LAN relay', { description: res?.error || 'Pair with your PC first.' })
         }
       } else {
         const res = await ANDROID.stopWolRelay()
@@ -370,16 +402,20 @@
       const wakeUrl = normalizeWakeUrl(settings.remoteServer.wakeUrl)
       const res = await wakeRemotePc(mac, wakeUrl)
       if (!res?.ok) {
-        toast.error('Could not send Wake-on-LAN signal', { description: res?.error || 'Check the MAC address or Remote Wake URL.' })
+        toast.error('Could not send Wake-on-LAN signal', { description: res?.error || 'Check the Wake-on-LAN device address or Remote Wake address.' })
         return
       }
-      const via = [res.localSent && 'local Wi-Fi', res.remoteSent && 'Remote Wake URL'].filter(Boolean).join(' + ')
+      const via = [res.localSent && 'local Wi-Fi', res.remoteSent && 'Remote Wake address'].filter(Boolean).join(' + ')
       toast.success('Wake signal sent', { description: `Sent via ${via}. Checking connection in 8 seconds…` })
       setTimeout(async () => {
         const check = await testRemoteServerConnection(settings.remoteServer.url, settings.remoteServer.token)
         if (check.ok) {
           await refreshRemoteLibrary({ quiet: true })
           toast.success(`${check.data?.serverName || 'PC'} is awake and connected`)
+        } else if (check.standby) {
+          await wakeRemoteApp({ quiet: false, waitForReady: true }).catch(() => {})
+        } else if (check.starting) {
+          toast.info(check.error)
         } else {
           toast.info(`${settings.remoteServer.serverName || 'PC'} did not wake up`, {
             description: 'If it stayed asleep, enable "Wake on LAN" / "Wake on PCI-E" in your PC BIOS (often off by default on laptops) and check that Ethernet stays lit in Sleep on AC power.'
@@ -396,17 +432,37 @@
     const curOrigin = (() => { try { return settings.remoteServer.url ? new URL(settings.remoteServer.url).origin : '' } catch { return '' } })()
     const fbOrigin = (() => { try { return settings.remoteServer.fallbackUrl ? new URL(settings.remoteServer.fallbackUrl).origin : '' } catch { return '' } })()
     const nextOrigin = (() => { try { return new URL(srv.url).origin } catch { return '' } })()
-    const samePairedServer = Boolean(nextOrigin && (nextOrigin === curOrigin || nextOrigin === fbOrigin))
-    if (settings.remoteServer.token && !samePairedServer) {
-      // Never send an existing paired token to a different newly-discovered host; force re-pairing.
+    const samePairedServer = Boolean(
+      settings.remoteServer.token &&
+      isShiroCompanionMode(settings.remoteServer.mode) &&
+      nextOrigin &&
+      (nextOrigin === curOrigin || nextOrigin === fbOrigin)
+    )
+    if (!samePairedServer) {
+      // Never leak prior credentials, backup/wake addresses, or Basic Auth fields to a different server; force fresh pairing.
       settings.remoteServer.token = ''
+      settings.remoteServer.streamToken = ''
       settings.remoteServer.fallbackUrl = ''
       settings.remoteServer.mac = ''
+      settings.remoteServer.wakeUrl = ''
+      settings.remoteServer.username = ''
+      settings.remoteServer.password = ''
+      settings.remoteServer.userId = ''
+      settings.remoteServer.serverName = ''
+      lastSyncedFallback = ''
+      fallbackUrlDraft = ''
     }
     settings.remoteServer.url = srv.url
-    if (srv.tailscaleUrl && srv.tailscaleUrl !== srv.url) settings.remoteServer.fallbackUrl = srv.tailscaleUrl
+    lastSyncedUrl = srv.url
+    urlDraft = srv.url
+    if (srv.tailscaleUrl && srv.tailscaleUrl !== srv.url) {
+      settings.remoteServer.fallbackUrl = srv.tailscaleUrl
+      lastSyncedFallback = srv.tailscaleUrl
+      fallbackUrlDraft = srv.tailscaleUrl
+    }
     if (srv.mac) settings.remoteServer.mac = srv.mac
     settings.remoteServer.mode = srv.serverKind === 'anime-release-index' ? 'custom' : 'pc'
+    settings.remoteServer.modeChosen = false
     lastAutoDetectedUrl = srv.url
     autoDetectedDetail = srv.serverName || ''
     showServerTypePicker = false
@@ -419,11 +475,11 @@
       const list = await discoverRemoteServers()
       discoveredServers = list
       if (list.length === 1) {
-        if (!settings.remoteServer.token) {
+        if (!settings.remoteServer.token && !String(settings.remoteServer.url || '').trim()) {
           selectDiscoveredServer(list[0])
           toast.success(`Found ${list[0].serverName}`, { description: list[0].url })
         } else {
-          toast.success(`Found ${list[0].serverName}`, { description: `Tap the chip below to switch to ${list[0].url} and re-pair.` })
+          toast.success(`Found ${list[0].serverName}`, { description: `Tap the chip below to switch to ${list[0].url} and pair.` })
         }
       } else if (list.length > 1) {
         toast.success(`Found ${list.length} Shiro servers on your network`)
@@ -437,9 +493,9 @@
     }
   }
 
-  function markCopied (key, value, label) {
+  async function markCopied (key, value, label) {
     if (!value) return
-    copyToClipboard(value, label)
+    if (!await copyToClipboard(value, label)) return
     copiedKey = key
     clearTimeout(copiedTimer)
     copiedTimer = setTimeout(() => { copiedKey = '' }, 2000)
@@ -506,7 +562,7 @@
     hostBusy = true
     try {
       await regenerateRemoteToken()
-      toast.success('Access token regenerated', { description: 'Paired TVs will need the new token or a fresh pairing code.' })
+      toast.success('Access key regenerated', { description: 'Paired TVs will need the new access key or a fresh pairing code.' })
     } finally {
       hostBusy = false
     }
@@ -514,10 +570,13 @@
 
   async function handlePair () {
     if (pairingBusy) return
-    commitServerUrls()
+    const targetUrl = String(urlDraft || settings.remoteServer.url || '').trim()
     pairingBusy = true
     try {
-      const res = await pairWithRemoteServer(settings.remoteServer.url, pairingCodeInput)
+      // Pair against the drafted address BEFORE committing `settings.remoteServer.url` so
+      // `pairWithRemoteServer` compares against the previously paired PC and clears stale
+      // backup/wake/sync details when switching to a different PC.
+      const res = await pairWithRemoteServer(targetUrl, pairingCodeInput)
       if (res.ok) {
         pairingCodeInput = ''
         toast.success(`Paired with ${res.serverName || 'PC'}`)
@@ -547,11 +606,16 @@
       const currentUrl = normalizeServerUrl(urlDraft) || normalizeServerUrl(settings.remoteServer?.url)
       if (currentUrl && currentUrl !== normalizeServerUrl(targetUrl)) return
       if (res.ok && res.mode) {
+        if (!takesDetectedMode(settings.remoteServer, res, { isAsked: !quiet })) {
+          if (!quiet) toast.message(`Type stays ${serverModeLabel(settings.remoteServer.mode)}`, { description: 'This server asks for a password, so its type could not be told for certain.' })
+          return
+        }
         settings.remoteServer.mode = res.mode
+        settings.remoteServer.modeChosen = false
         if (res.serverName) settings.remoteServer.serverName = res.serverName
         if (res.serverKind) settings.remoteServer.serverKind = res.serverKind
         autoDetectedDetail = res.detail || res.serverName || ''
-        showServerTypePicker = false
+        showServerTypePicker = Boolean(res.isGuess)
         if (!quiet || res.mode !== prevMode) {
           toast.success(`Detected ${res.serverName || serverModeLabel(res.mode)}`, { description: res.detail || undefined })
         }
@@ -611,6 +675,8 @@
         toast.info(`${res.data?.serverName || 'PC'} is online`, {
           description: 'Shiro is closed on PC. Tap Start Shiro on PC to open it.'
         })
+      } else if (res.starting) {
+        toast.info(res.error)
       } else if (res.away) {
         toast.info('Not on home Wi-Fi', { description: res.error })
       } else {
@@ -684,10 +750,10 @@
       </div>
     </SettingCard>
 
-    <SettingCard title='Network access' description='Home network lets devices on your Wi-Fi or LAN connect (and Tailscale when installed). Tailscale limits access to your Tailscale devices only.'>
+    <SettingCard title='Network access' description='Home network lets devices on your Wi-Fi or wired network connect (and Tailscale when installed). Tailscale limits access to your Tailscale devices only.'>
       <SelectMenu
         variant='control'
-        class='bg-dark mw-220 w-220'
+        class='bg-dark w-200 mw-full'
         label='Network access'
         options={exposeOptions}
         bind:value={hostExpose}
@@ -721,9 +787,9 @@
       <div class='d-flex flex-column gap-10 mw-full w-400'>
         {#if host.lanUrl}
           <div class='remote-url-row'>
-            <span class='remote-badge'>LAN</span>
+            <span class='remote-badge'>Home</span>
             <code class='remote-code text-truncate'>{host.lanUrl}</code>
-            <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' aria-label='Copy LAN address' on:click={() => markCopied('lan', host.lanUrl, 'LAN address')}>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' aria-label='Copy home network address' on:click={() => markCopied('lan', host.lanUrl, 'home network address')}>
               {#if copiedKey === 'lan'}<Check size='1.5rem' />{:else}<Copy size='1.5rem' />{/if}
             </button>
           </div>
@@ -751,7 +817,7 @@
 
     <SettingCard
       title='Pair a TV or phone'
-      description='Create a one-time 6-digit code (valid 5 minutes) to connect a TV or phone without typing the access token.'
+      description='Create a one-time 6-digit code (valid 5 minutes) to connect a TV or phone without typing the access key.'
       showBelow={Boolean(formattedPairingCode)}
     >
       <button type='button' class='ui-btn ui-btn-primary' disabled={hostBusy || !host.running} on:click={showNewPairingCode}>
@@ -784,16 +850,16 @@
     </SettingCard>
 
     {#if !simple}
-    <SettingCard title='Access token' description='Used internally by paired devices. Only needed if you set up a connection manually.'>
+    <SettingCard title='Access key' description='Used internally by paired devices. Only needed if you set up a connection manually.'>
       <div class='remote-url-row'>
         <code class='remote-code text-truncate'>{showHostToken ? host.token : '••••••••••••••••••••••••'}</code>
-        <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' aria-label={showHostToken ? 'Hide access token' : 'Show access token'} on:click={() => { showHostToken = !showHostToken }}>
+        <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' aria-label={showHostToken ? 'Hide access key' : 'Show access key'} on:click={() => { showHostToken = !showHostToken }}>
           {#if showHostToken}<EyeOff size='1.5rem' />{:else}<Eye size='1.5rem' />{/if}
         </button>
-        <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' aria-label='Copy access token' on:click={() => markCopied('token', host.token, 'access token')}>
+        <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' aria-label='Copy access key' on:click={() => markCopied('token', host.token, 'access key')}>
           {#if copiedKey === 'token'}<Check size='1.5rem' />{:else}<Copy size='1.5rem' />{/if}
         </button>
-        <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' use:hoverTip={'Regenerate access token'} aria-label='Regenerate access token' disabled={hostBusy} on:click={rotateHostToken}>
+        <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' use:hoverTip={'Regenerate access key'} aria-label='Regenerate access key' disabled={hostBusy} on:click={rotateHostToken}>
           <RefreshCw size='1.5rem' />
         </button>
       </div>
@@ -807,7 +873,19 @@
     </SettingCard>
     {/if}
 
-    <SettingCard title='Sync app preferences' description='When enabled on this PC and paired devices, keeps viewing, player, and theme preferences in sync. Folders, passwords, and server addresses always stay local.'>
+    <SettingCard title='Sync watch progress & library' description='Syncs your offline library, episode progress, and notes with paired devices.'>
+      <div class='custom-switch fit-content'>
+        <input
+          type='checkbox'
+          id='remote-host-sync-profile'
+          checked={settings.remoteServer.syncProfile !== false}
+          on:change={(e) => { settings.remoteServer.syncProfile = Boolean(e.currentTarget.checked) }}
+        />
+        <label for='remote-host-sync-profile'>{settings.remoteServer.syncProfile !== false ? 'On' : 'Off'}</label>
+      </div>
+    </SettingCard>
+
+    <SettingCard title='Sync app preferences' description='When enabled on this PC and paired devices, keeps viewing, player, content, home layout, notification, and theme preferences in sync. Folders, passwords, and server addresses always stay local.'>
       <div class='custom-switch fit-content'>
         <input
           type='checkbox'
@@ -820,7 +898,7 @@
     </SettingCard>
 
     {#if !simple}
-    <SettingCard stacked={true} title='Wake-on-LAN' description={wolStatus?.summary || 'Checks if this PC is configured to wake up when your TV or phone sends a Wake-on-LAN packet.'}>
+    <SettingCard stacked={true} title='Wake-on-LAN' description={wolStatus?.summary || 'Checks if this PC is configured to wake up when your TV or phone sends a Wake-on-LAN signal.'}>
       <div class='d-flex flex-column gap-10 mw-full w-full'>
         <div class='d-flex flex-wrap align-items-center gap-10'>
           {#if wolStatus?.osReady}
@@ -906,11 +984,11 @@
     description={$lanSyncStatus.running
       ? ($lanSyncStatus.peers.length
           ? `Synced automatically with ${$lanSyncStatus.peers.map((p) => `${p.deviceName} (${p.deviceKind})`).join(' · ')}. Shares offline library, episode progress (episodes & minutes), and notes, never app preferences.`
-          : 'Listening on your Wi-Fi / LAN. Automatically syncs offline library, episode progress (episodes & minutes), and notes with other Shiro devices, never app preferences.')
-      : 'Automatically sync offline library, episode progress (episodes & minutes), and notes with other Shiro devices on the same Wi-Fi. App preferences stay local to each device.'}
+          : 'Listening on your home Wi-Fi. Automatically syncs offline library, episode progress (episodes & minutes), and notes with other Shiro devices, never app preferences.')
+      : 'Turn on only on a trusted home Wi-Fi. Syncs offline library, episode progress (episodes & minutes), and notes with other Shiro devices without pairing. App preferences stay local.'}
   >
     <div class='d-flex flex-wrap align-items-center justify-content-end gap-10'>
-      {#if settings.lanLibrarySync !== false}
+      {#if settings.lanLibrarySync === true}
         <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' disabled={lanSyncBusy} on:click={handleLanSyncNow}>
           <RefreshCw size='1.4rem' />
           <span>{lanSyncBusy ? 'Syncing…' : 'Sync now'}</span>
@@ -920,17 +998,17 @@
         <input
           type='checkbox'
           id='lan-library-sync'
-          checked={settings.lanLibrarySync !== false}
+          checked={settings.lanLibrarySync === true}
           on:change={(e) => { settings.lanLibrarySync = Boolean(e.currentTarget.checked) }}
         />
-        <label for='lan-library-sync'>{settings.lanLibrarySync !== false ? 'On' : 'Off'}</label>
+        <label for='lan-library-sync'>{settings.lanLibrarySync === true ? 'On' : 'Off'}</label>
       </div>
     </div>
   </SettingCard>
 {/if}
 
 <h4 class='mb-10 font-weight-bold'>Remote media server &amp; NAS</h4>
-<SettingCard title='Connect to a PC, NAS, or media server' description='Stream episodes already saved on your Shiro PC, Jellyfin, Emby, Plex, WebDAV NAS, or HTTP directory.'>
+<SettingCard title='Connect to a PC, NAS, or media server' description='Stream episodes already saved on your Shiro PC, Jellyfin, Emby, Plex, WebDAV NAS, or web file folder.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='remote-server-enabled' bind:checked={settings.remoteServer.enabled} />
     <label for='remote-server-enabled'>{settings.remoteServer.enabled ? 'On' : 'Off'}</label>
@@ -1010,13 +1088,13 @@
       label='Server type'
       options={MODE_OPTIONS}
       bind:value={settings.remoteServer.mode}
-      on:change={() => { autoDetectedDetail = '' }}
+      on:change={() => { autoDetectedDetail = ''; settings.remoteServer.modeChosen = true }}
     />
   </SettingCard>
   {/if}
 
   {#if !simple}
-  <SettingCard title='Away / Tailscale backup URL (optional)' description='Automatic failover address for the same PC or NAS when you are away from home Wi-Fi (filled in automatically when pairing if Tailscale is active).'>
+  <SettingCard title='Away / Tailscale backup address (optional)' description='Automatic failover address for the same PC or NAS when you are away from home Wi-Fi (filled in automatically when pairing if Tailscale is active).'>
     <div class='d-flex flex-column gap-5 mw-full w-400'>
       <input
         type='url'
@@ -1028,14 +1106,14 @@
       />
       {#if clientState.status === 'connected' && $remoteServerActiveUrl?.url}
         <span class='font-size-12 text-muted'>
-          Active route: <strong>{$remoteServerActiveUrl.usingFallback ? 'Backup / Tailscale' : 'Primary LAN'}</strong> ({$remoteServerActiveUrl.url.replace(/^https?:\/\//, '')})
+          Active route: <strong>{$remoteServerActiveUrl.usingFallback ? 'Backup / Tailscale' : 'Home network'}</strong> ({$remoteServerActiveUrl.url.replace(/^https?:\/\//, '')})
         </span>
       {/if}
     </div>
   </SettingCard>
 
   {#if settings.remoteServer.mode === 'pc'}
-    <SettingCard title='Wake-on-LAN MAC address' description='Filled in automatically when pairing with your PC so this device can wake your sleeping PC over home Wi-Fi.'>
+    <SettingCard title='Wake-on-LAN device address' description='Filled in automatically when pairing with your PC so this device can wake your sleeping PC over home Wi-Fi.'>
       <div class='d-flex input-action-row'>
         <input
           type='text'
@@ -1050,11 +1128,11 @@
       </div>
     </SettingCard>
 
-    <SettingCard title='Remote Wake URL (away from home, optional)' description='Optional Tailscale or HTTPS webhook (Shiro TV Relay, Home Assistant, UpSnap, or Shelly smart plug) called when waking your PC away from home Wi-Fi.'>
+    <SettingCard title='Remote Wake address (away from home, optional)' description='Optional Tailscale or remote wake link (Shiro TV Relay, Home Assistant, UpSnap, or Shelly smart plug) called when waking your PC away from home Wi-Fi.'>
       <input
         type='url'
         class='form-control bg-dark mw-full w-400 text-truncate'
-        placeholder='http://100.x.y.z:8790/wake'
+        placeholder='Example: 100.x.y.z:8790'
         bind:value={settings.remoteServer.wakeUrl}
       />
     </SettingCard>
@@ -1101,13 +1179,13 @@
         </div>
         <div slot='below' class='wol-panel d-flex flex-wrap align-items-center justify-content-between gap-10 font-size-13 text-muted'>
           {#if tvRelayStatus.relayUrl}
-            <span>Relay URL: <code>{tvRelayStatus.relayUrl}</code></span>
-            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={() => markCopied('tvRelay', tvRelayStatus.relayUrl, 'TV relay URL')}>
+            <span>Wake relay address: <code>{tvRelayStatus.relayUrl}</code></span>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={() => markCopied('tvRelay', tvRelayStatus.relayUrl, 'TV wake relay address')}>
               {#if copiedKey === 'tvRelay'}<Check size='1.3rem' />{:else}<Copy size='1.3rem' />{/if}
-              <span>Copy URL</span>
+              <span>Copy address</span>
             </button>
           {:else}
-            <span>Listening on port {tvRelayStatus.port}. Tap "Install Tailscale" above to get a remote Tailscale URL.</span>
+            <span>Listening on port {tvRelayStatus.port}. Tap "Install Tailscale" above to get a remote Tailscale address.</span>
           {/if}
         </div>
       </SettingCard>
@@ -1126,7 +1204,7 @@
           placeholder='123456'
           bind:value={pairingCodeInput}
         />
-        <button type='button' class='ui-btn ui-btn-primary flex-shrink-0' disabled={pairingBusy || !settings.remoteServer.url} on:click={handlePair}>
+        <button type='button' class='ui-btn ui-btn-primary flex-shrink-0' disabled={pairingBusy || (!urlDraft.trim() && !settings.remoteServer.url)} on:click={handlePair}>
           <Link2 size='1.5rem' />
           <span>{pairingBusy ? 'Pairing…' : 'Pair'}</span>
         </button>
@@ -1135,7 +1213,7 @@
   {/if}
 
   {#if isJellyfinFamily}
-    <SettingCard title='Sign in with username & password' description='Signs in once and saves an access token automatically (your password is not stored). Or paste an API key below.'>
+    <SettingCard title='Sign in with username & password' description='Signs in once and saves an access key automatically (your password is not stored). Or paste an API key below.'>
       <div class='control-stack'>
         <input
           type='text'
@@ -1195,21 +1273,21 @@
     </SettingCard>
   {:else if !simple || settings.remoteServer.mode !== 'pc'}
     <SettingCard
-      title={settings.remoteServer.mode === 'plex' ? 'Plex Token (X-Plex-Token)' : (isJellyfinFamily ? 'API key / Access token' : 'Access token')}
+      title={settings.remoteServer.mode === 'plex' ? 'Plex access key' : (isJellyfinFamily ? 'API key / Access key' : 'Access key')}
       description={settings.remoteServer.mode === 'plex'
-        ? 'Your X-Plex-Token (found via Plex Web → any item → Get Info → View XML).'
+        ? 'Your Plex account key (found in Plex Web under any item → Get Info).'
         : (isJellyfinFamily
             ? 'Filled in automatically when you sign in above, or paste an API key from Dashboard → API Keys.'
             : (settings.remoteServer.mode === 'custom'
-                ? 'Bearer token configured on your custom remote server.'
-                : 'Filled in automatically when you pair, or paste the access token from your PC.'))}
+                ? 'Access key configured on your custom remote server.'
+                : 'Filled in automatically when you pair, or paste the access key from your PC.'))}
     >
       <div class='d-flex align-items-center gap-10 mw-full w-350'>
         {#if showClientToken}
           <input
             type='text'
             class='form-control bg-dark mw-0 flex-1 text-truncate'
-            placeholder={settings.remoteServer.mode === 'plex' ? 'X-Plex-Token' : 'Access token'}
+            placeholder={settings.remoteServer.mode === 'plex' ? 'Plex access key' : 'Access key'}
             autocomplete='off'
             bind:value={settings.remoteServer.token}
           />
@@ -1217,12 +1295,12 @@
           <input
             type='password'
             class='form-control bg-dark mw-0 flex-1 text-truncate'
-            placeholder={settings.remoteServer.mode === 'plex' ? 'X-Plex-Token' : 'Access token'}
+            placeholder={settings.remoteServer.mode === 'plex' ? 'Plex access key' : 'Access key'}
             autocomplete='off'
             bind:value={settings.remoteServer.token}
           />
         {/if}
-        <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' aria-label={showClientToken ? 'Hide token' : 'Show token'} on:click={() => { showClientToken = !showClientToken }}>
+        <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' aria-label={showClientToken ? 'Hide access key' : 'Show access key'} on:click={() => { showClientToken = !showClientToken }}>
           {#if showClientToken}<EyeOff size='1.5rem' />{:else}<Eye size='1.5rem' />{/if}
         </button>
       </div>
@@ -1232,7 +1310,7 @@
   <SettingCard
     title='Server status'
     description={clientState.status === 'connected'
-      ? `Connected to ${clientState.serverName || 'remote server'} · ${clientState.counts.episodes} saved episode${clientState.counts.episodes === 1 ? '' : 's'}${clientState.counts.activeDownloads ? ` · ${clientState.counts.activeDownloads} downloading` : ''}.`
+      ? `Connected to ${clientState.serverName || 'remote server'} · ${clientState.counts.episodes} saved episode${clientState.counts.episodes === 1 ? '' : 's'}${clientState.counts.activeDownloads ? ` · ${clientState.counts.activeDownloads} downloading` : ''}.${clientState.error ? ` ${clientState.error}` : ''}`
       : (clientState.status === 'standby'
           ? `${clientState.serverName || 'PC'} is online · Shiro is closed.`
           : (clientState.error || ''))}
@@ -1279,14 +1357,35 @@
   {/if}
 
   {#if isCompanion}
-    <SettingCard title='Remote stream quality' description={clientState.capabilities?.transcode ? 'Direct-play original videos on home Wi-Fi, or convert on the fly when on cellular / away via Tailscale.' : 'Uses direct play unless the Clip Maker add-on or a media encoder is installed on your Shiro PC or server for on-the-fly 720p/480p streaming.'}>
-      <SelectMenu
-        variant='control'
-        class='bg-dark mw-full w-250'
-        label='Remote stream quality'
-        options={STREAM_QUALITY_OPTIONS}
-        bind:value={settings.remoteStreamQuality}
-      />
+    {@const tvBenchSummary = SUPPORTS.isTV ? formatTvBenchmarkSummary($tvBenchmarkState.result) : ''}
+    <SettingCard
+      title='Remote stream quality'
+      description={SUPPORTS.isTV
+        ? (tvBenchSummary || 'Tests this TV automatically and turns on TV-friendly playback when needed for smooth video.')
+        : (clientState.capabilities?.transcode
+            ? 'Direct-play original videos on home Wi-Fi, or convert on the fly when on cellular / away via Tailscale.'
+            : 'Uses direct play unless the Clip Maker add-on or a media encoder is installed on your Shiro PC or server for on-the-fly 720p/480p streaming.')}
+    >
+      <div class='d-flex flex-column align-items-end gap-10'>
+        <SelectMenu
+          variant='control'
+          class='bg-dark mw-full w-250'
+          label='Remote stream quality'
+          options={STREAM_QUALITY_OPTIONS}
+          bind:value={settings.remoteStreamQuality}
+        />
+        {#if SUPPORTS.isTV}
+          <button
+            type='button'
+            class='ui-btn ui-btn-quiet ui-btn-sm'
+            disabled={$tvBenchmarkState.status === 'running'}
+            on:click={() => runTvBenchmark({ force: true, applySetting: true, notify: true })}
+          >
+            <RefreshCw size='1.4rem' />
+            <span>{$tvBenchmarkState.status === 'running' ? 'Testing TV…' : 'Run TV test'}</span>
+          </button>
+        {/if}
+      </div>
     </SettingCard>
 
     <SettingCard title='Sync watch progress & library' description={$remoteEventsConnected ? 'Live updates active. Syncs your offline library, episode progress (episodes & timestamps), and notes with this server.' : 'Syncs your offline library, episode progress (episodes & timestamps), and notes with this server.'}>
@@ -1318,7 +1417,7 @@
     </SettingCard>
 
     {#if !(REMOTE_HOST.supported && !SUPPORTS.isAndroid && host?.config?.enabled)}
-    <SettingCard title='Sync app preferences' description='Keeps viewing languages, quality, player preferences, and theme synced with your paired devices. Machine folders and passwords stay local.'>
+    <SettingCard title='Sync app preferences' description='Keeps viewing, player, content, home layout, notification, and theme preferences synced with your paired devices. Folders, passwords, and server addresses stay local.'>
       <div class='custom-switch fit-content'>
         <input
           type='checkbox'
@@ -1343,7 +1442,7 @@
 
   {#if SUPPORTS.isAndroid && !SUPPORTS.isTV}
     {#if !simple}
-    <SettingCard title='Phone offline storage cap' description='Maximum space Shiro can use for saved offline episodes on this phone. Oldest saved episodes are pruned automatically when full.'>
+    <SettingCard title='Phone offline storage cap' description='Maximum space Shiro can use for saved offline episodes on this phone. Auto-cached episodes are pruned oldest-first when full; hand-saved episodes stay until you remove them.'>
       <div class='input-group w-150 mw-full'>
         <ClampedNumber bind:bindTo={settings.offlineMaxGb} min={1} max={100} class='form-control text-right bg-dark' />
         <div class='input-group-append'>
@@ -1365,7 +1464,7 @@
         <span class='font-size-13 text-muted'>Episodes to pre-fetch</span>
         <SelectMenu
           variant='control'
-          class='bg-dark w-180 mw-full'
+          class='bg-dark w-200 mw-full'
           label='Episodes to pre-fetch'
           options={PREFETCH_COUNT_OPTIONS}
           bind:value={settings.smartPrefetchCount}

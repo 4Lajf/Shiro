@@ -177,6 +177,38 @@ await check('episode progress resets propagate and block older progress entries'
   resetAnimeProgress(77777)
 })
 
+await check('a synced position never lands on another episode that was saved under the same name', () => {
+  const name = 'Same Name - 1'
+  setAnimeProgress({ name, mediaId: 88801, episode: 1, currentTime: 300, safeduration: 1440 })
+  assert.equal(mergeRemoteAnimeProgress([{ name, mediaId: 88802, episode: 1, currentTime: 900, safeduration: 1440, updatedAt: Date.now() + 1000 }]), 1)
+  assert.equal(getAnimeProgress({ mediaId: 88801, episode: 1 }).currentTime, 300, 'the other show keeps its own')
+  assert.equal(getAnimeProgress({ mediaId: 88802, episode: 1 })?.currentTime, 900, 'and the synced one is kept')
+  assert.equal(getAnimeProgress({ name, mediaId: 88803, episode: 1 }), undefined, 'nor is it read for a third')
+  // A file saved before its show was known is still the same file.
+  setAnimeProgress({ name: 'Unknown.mkv', currentTime: 10, safeduration: 1440 })
+  mergeRemoteAnimeProgress([{ name: 'Unknown.mkv', mediaId: 88804, episode: 2, currentTime: 50, safeduration: 1440, updatedAt: Date.now() + 1000 }])
+  assert.equal(getAnimeProgress({ name: 'Unknown.mkv' }).mediaId, 88804)
+  for (const id of [88801, 88802, 88804]) resetAnimeProgress(id)
+})
+
+await check('progress resets: years of rewatches reach a device that joins late, a wave of them made at once does not', () => {
+  const day = 24 * 60 * 60_000
+  const now = Date.now()
+  const old = (id) => ({ name: `s${id}`, mediaId: id, episode: 1, currentTime: 1400, safeduration: 1440, updatedAt: now - 500 * day })
+  const phone = { ...emptyLibrarySyncSnapshot(), progress: Array.from({ length: 40 }, (_, i) => old(i + 1)) }
+  const years = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [String(i + 1), now - (i + 2) * 5 * day]))
+  const joined = mergeLibrarySyncPayloads(phone, { progressResets: years })
+  assert.equal(Object.keys(joined.snapshot.progressResets).length, 40)
+  assert.equal(joined.snapshot.progress.length, 0, 'the old positions are gone')
+  const wave = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [String(i + 1), now - i * 60_000]))
+  const refused = mergeLibrarySyncPayloads(phone, { progressResets: { ...wave, 30: now - 30 * day } })
+  assert.deepEqual(Object.keys(refused.snapshot.progressResets), ['30'], 'the wave is refused, the one beside it is taken')
+  assert.equal(refused.snapshot.progress.length, 39)
+  // Dates in the future are taken as now, so they are a wave too.
+  const ahead = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [String(i + 1), now + (i + 1) * 30 * day]))
+  assert.equal(mergeLibrarySyncPayloads(phone, { progressResets: ahead }).snapshot.progress.length, 40)
+})
+
 await check('LAN-only IP validation rejects public addresses and accepts private LAN & loopback', () => {
   assert.equal(isPrivateLanOrLoopback('192.168.1.42'), true)
   assert.equal(isPrivateLanOrLoopback('10.0.0.5'), true)
@@ -595,6 +627,72 @@ await check('localNotes: LAN sync merges listed & unlisted notes with LWW clear 
   assert.equal(conflicts.length, 1)
   assert.equal(conflicts[0].kind, 'edit')
   assert.equal(conflicts[0].winner, 'remote')
+})
+
+await check('an edit made just before something arrives, or the Library is drawn again, is still sent at once', async () => {
+  const { LAN_SYNC } = await import('../common/modules/bridge.js')
+  const { settings } = await import('@/modules/settings.js')
+  // The calendar loads Home's rows, which need more than the small settings module these tests run with.
+  const { registerHooks } = await import('node:module')
+  const hooks = registerHooks({
+    resolve: (specifier, context, next) => specifier === '@/modules/seasonal/watchCalendar.js' && String(context.parentURL).includes('/lanSync/client.js')
+      ? { url: 'data:text/javascript,' + ['getWatchCalendarSnapshot', 'applyRemoteWatchCalendar', 'markWatchCalendarSynced', 'onWatchCalendarChange', 'clearSeenEpisodeRatiosForResets'].map((name) => `export const ${name} = () => null;`).join(''), shortCircuit: true }
+      : next(specifier, context)
+  })
+  const { initLanLibrarySync } = await import('../common/modules/lanSync/client.js')
+  hooks.deregister()
+  const before = settings.value
+  const { saveAnimeNote } = await import('../common/modules/animeNotes.js')
+  const sent = []
+  let arrives = () => {}
+  Object.assign(LAN_SYNC, {
+    supported: true,
+    configure: async () => ({ running: true, peers: [] }),
+    syncSnapshot: async () => true,
+    broadcastDelta: async (delta) => { sent.push(delta) },
+    onRemoteUpdate: (fn) => { arrives = (payload) => fn({ payload }) },
+    onPeersChange: () => {}
+  })
+  const now = Math.floor(Date.now() / 1000)
+  const fromOther = (mediaId) => ({ localList: { entries: { [mediaId]: { mediaId, status: 'CURRENT', progress: 1, updatedAt: now } }, deleted: {} } })
+  try {
+    settings.value = { ...settings.value, lanLibrarySync: true }
+    initLanLibrarySync()
+    for (const [id, meanwhile] of [[880001, () => localList.showsArrived()], [880002, () => arrives(fromOther(880009))]]) {
+      sent.length = 0
+      localList.entry({ id, status: 'CURRENT', episode: 3 })
+      meanwhile()
+      assert.equal(await waitUntil(() => sent.some((delta) => delta.localList?.entries?.[id]?.progress === 3)), true)
+    }
+    sent.length = 0
+    await saveAnimeNote({ id: 880003 }, 'With Kai')
+    arrives({ localNotes: { entries: { 880004: { text: 'From there', updatedAt: now } } } })
+    assert.equal(await waitUntil(() => sent.some((delta) => delta.localNotes?.entries?.[880003]?.text === 'With Kai')), true)
+
+    sent.length = 0
+    arrives(fromOther(880010))
+    localList.showsArrived()
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    assert.deepEqual(sent, [], 'what only arrived is not sent back')
+    assert.ok(!('events' in localList.snapshot()), 'what is sent holds no history of changes, as in every version')
+  } finally { settings.value = before }
+})
+
+await check('a note this device cannot store is taken back, and the next one is kept', async () => {
+  const { saveAnimeNote, liveNoteOf, applyRemoteLocalNotes } = await import('../common/modules/animeNotes.js')
+  const show = { id: 880020 }
+  assert.equal((await saveAnimeNote(show, 'With Kai')).ok, true)
+  const storage = globalThis.localStorage
+  const full = { getItem: (key) => storage.getItem(key), removeItem: (key) => storage.removeItem(key), setItem: () => { throw new Error('QuotaExceededError') } }
+  Object.defineProperty(globalThis, 'localStorage', { value: full, configurable: true, writable: true })
+  try {
+    const res = await saveAnimeNote(show, 'With Sarah')
+    assert.deepEqual([res.ok, liveNoteOf(show)], [false, 'With Kai'])
+    assert.equal(applyRemoteLocalNotes({ entries: { 880021: { text: 'From there', updatedAt: 500 } } }), false)
+    assert.equal(liveNoteOf({ id: 880021 }), '')
+  } finally { Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true, writable: true }) }
+  assert.equal((await saveAnimeNote(show, 'With Sarah')).ok, true)
+  assert.equal(liveNoteOf(show), 'With Sarah')
 })
 
 console.log(`lan-library-sync-selftest: ok (${passed} checks passed)`)

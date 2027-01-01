@@ -24,7 +24,7 @@ assert.match(mainActivity, /MpvPlayer\.onActivityResume\(\)/, 'MainActivity forw
 assert.match(mainActivity, /MpvPlayer\.onActivityPiPChanged\(/, 'MainActivity forwards PiP changes to MpvPlayer')
 
 const kt = read('capacitor/android/app/src/main/java/watch/shiro/plugin/MpvPlayer.kt')
-assert.match(kt, /@CapacitorPlugin\(name = "MpvPlayer"\)/)
+assert.match(kt, /@CapacitorPlugin\(\s*name = "MpvPlayer"/)
 assert.match(kt, /import `is`\.xyz\.mpv\.MPV/)
 assert.match(kt, /"hwdec", defaultHwdecMode\(\)/)
 assert.match(kt, /"mediacodec" else "mediacodec-copy"/)
@@ -66,6 +66,9 @@ globalThis.devicePixelRatio = 2
 
 const calls = []
 let emitNative = null
+let subtitleAnswer = { ok: true }
+let nativeTracks = null
+let onSubtitleSent = null
 globalThis.mpv = {
   supported: true,
   init: async () => ({ ok: true, backend: 'android-libmpv', hdrSupported: true }),
@@ -74,7 +77,8 @@ globalThis.mpv = {
   stop: async () => calls.push(['stop']),
   command: async (...args) => calls.push(['command', ...args]),
   setProperty: async (name, value) => calls.push(['setProperty', name, value]),
-  addSubtitleContent: async (p) => { calls.push(['addSubtitleContent', p]); return { ok: true } },
+  addSubtitleContent: async (p) => { calls.push(['addSubtitleContent', p]); onSubtitleSent?.(p); return subtitleAnswer },
+  getProperty: async () => nativeTracks?.() ?? null,
   enterPiP: async (p) => { calls.push(['enterPiP', p]); return { entered: true } },
   getStats: async () => ({ fps: 23.976, videoCodec: 'hevc', hwdec: 'mediacodec-copy', audioCodec: 'flac', hdr: true }),
   screenshot: async () => ({ bytes: new Uint8Array([1, 2, 3]) }),
@@ -133,7 +137,59 @@ await adapter.setDeband(true)
 assert.deepEqual(calls.at(-1), ['setProperty', 'deband', true])
 assert.equal(await adapter.enterPiP(), true)
 
+// A subtitle the player refuses (too large) gives no track, at once; one it takes is found also when it needs a moment.
+subtitleAnswer = { ok: false }
+const askedAt = Date.now()
+assert.equal(await adapter.addExternalSubtitle({ content: '[Script Info]', name: 'Huge.ass' }), null)
+assert.ok(Date.now() - askedAt < 300, 'a refusal is not waited out')
+subtitleAnswer = { ok: true }
+const readAt = Date.now() + 700
+nativeTracks = () => [
+  { id: 1, type: 'sub', lang: 'eng', title: 'English' },
+  ...(Date.now() >= readAt ? [{ id: 2, type: 'sub', title: 'Slow', external: true }] : [])
+]
+assert.equal((await adapter.addExternalSubtitle({ content: '[Script Info]', name: 'Slow.ass' }))?.id, 2)
+
+// Two subtitles added at the same moment are each told apart; one still waiting when another video is loaded is not added to it.
+{
+  const before = adapter.tracks.sub.length
+  const native = [{ id: 1, type: 'sub', title: 'English' }]
+  while (native.length < before) native.push({ id: native.length + 1, type: 'sub' })
+  const names = []
+  subtitleAnswer = { ok: true }
+  nativeTracks = () => native.map((t) => ({ ...t }))
+  onSubtitleSent = (p) => {
+    names.push(p.name)
+    setTimeout(() => native.push({ id: native.length + 1, type: 'sub', title: p.name, external: true }), 20)
+  }
+  const both = await Promise.all(['en.ass', 'pl.ass'].map((name) => adapter.addExternalSubtitle({ content: 'x', name }, false)))
+  assert.deepEqual(both.map((t) => t?.title), ['en.ass', 'pl.ass'])
+  const late = ['a.ass', 'b.ass'].map((name) => adapter.addExternalSubtitle({ content: 'x', name }, false))
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  await adapter.load({ url: 'http://127.0.0.1/next.mkv' })
+  assert.deepEqual(await Promise.all(late), [null, null])
+  assert.ok(!names.includes('b.ass'), 'nothing of the video before is added to the next')
+  onSubtitleSent = null
+  nativeTracks = null
+}
+
 await adapter.destroy()
 assert.equal(classes.has('mpv-transparent-surface'), false, 'destroy cleans up transparent surface class')
+
+// The page goes away (a reload after a reset or an import) while a video plays: the native player would play on without it.
+{
+  const page = new EventTarget()
+  globalThis.addEventListener = page.addEventListener.bind(page)
+  globalThis.removeEventListener = page.removeEventListener.bind(page)
+  const playing = new AndroidMpvAdapter()
+  await playing.mount(null)
+  calls.length = 0
+  page.dispatchEvent(new Event('pagehide'))
+  assert.deepEqual(calls, [['stop']], 'the player stops with the page')
+  await playing.destroy()
+  calls.length = 0
+  page.dispatchEvent(new Event('pagehide'))
+  assert.deepEqual(calls, [], 'a player that is gone is not stopped again')
+}
 
 console.log('mpv-android-bridge-selftest: ok')

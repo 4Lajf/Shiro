@@ -25,7 +25,7 @@
         if (cancelled || !path) return
         const next = [...(settings.libraryFolders || [])]
         if (next.includes(path)) {
-          toast('Folder already added')
+          toast.message('Folder already added')
           return
         }
         next.push(path)

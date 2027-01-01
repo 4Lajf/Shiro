@@ -4,7 +4,7 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 
 import Store from './store.js'
-import { makeOpener } from './windowGuard.js'
+import { dnsTemplate, makeOpener } from './windowGuard.js'
 import { keepingTheSandbox } from './sandboxSwitches.js'
 import { emulateMode, isDev } from './userDataInit.js'
 
@@ -76,11 +76,11 @@ ipcMain.on('electron:setDoH', (event, dns) => {
       app.configureHostResolver({ secureDnsMode: 'off', secureDnsServers: [] })
       return
     }
-    const parsed = new URL(raw)
-    if (parsed.protocol !== 'https:') return
+    const template = dnsTemplate(raw)
+    if (!template) return
     app.configureHostResolver({
       secureDnsMode: 'secure',
-      secureDnsServers: [parsed.href]
+      secureDnsServers: [template]
     })
   } catch (e) {}
 })

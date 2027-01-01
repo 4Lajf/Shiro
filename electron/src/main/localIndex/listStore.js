@@ -1,10 +1,20 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
 import zlib from 'node:zlib'
 
 /** How many lists are kept in memory, and how much room they may take: one has a third of a megabyte on average. */
 const MAX_IN_MEMORY = 500
 const MAX_MEMORY_MB = 96
+/**
+ * The room the saved lists may take, in times of that in memory: 192 MB on a PC, 48 MB on a phone. A list packs to about 54 KB, so that is
+ * some 3,500 and 900 of them. Only what nobody here asks for goes (`trim`), so a viewer with many shows can have more.
+ */
+const DISK_PER_MEMORY = 2
+/** A list saved this lately stays whatever room there is: new episodes are looked for that far back, and it would only be made again. */
+const TRIM_AFTER_DAYS = 31
+/** How many files are looked at or removed before the window has its turn. */
+const TRIM_STEP = 20
 /** For so long after it was brought here, however old it was then, what the server has found is kept beside what is found here, and the other way round. */
 const DAY_MS = 86400_000
 const TRUST_SERVER_MS = 7 * DAY_MS
@@ -109,10 +119,10 @@ export const isPartOnly = (list) => (list.hasOnlyPart && !list.foundHereAt) || u
  * @typedef {{ json: string, gz: Buffer, builtAt: string, cacheSource: string, outdated?: boolean, isPart?: boolean, triedAt?: number, kept?: boolean }} Entry
  * `outdated`: it stands in for one that has to be built. `isPart`: all there is of it is some of a search that was lost. `triedAt`: when nothing was found last, so it was left as it is. `kept`:
  * what was brought was not saved.
- * @param {{ dataDir: string, seedStore: any, nowFn: () => number, getTrackers: () => string[], log: (...args: any[]) => void, getServerSince?: () => number, memoryMb?: number }} o
+ * @param {{ dataDir: string, seedStore: any, nowFn: () => number, getTrackers: () => string[], log: (...args: any[]) => void, getServerSince?: () => number, memoryMb?: number, diskMb?: number }} o
  *   `getServerSince`: since when the private server in use is that one
  */
-export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, getServerSince = () => 0, memoryMb = MAX_MEMORY_MB }) {
+export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, getServerSince = () => 0, memoryMb = MAX_MEMORY_MB, diskMb = memoryMb * DISK_PER_MEMORY }) {
   const root = path.join(dataDir, 'anilist')
   /** @type {Map<string, Entry>} the last one used comes last */
   const mem = new Map()
@@ -160,6 +170,27 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
       .reduce((sum, dir) => sum + fs.readdirSync(path.join(root, dir.name)).filter((name) => /\.rank\.(?:\w+\.)?json\.gz$/.test(name)).length, 0)
   }
   stats.cachedFiles = countFiles()
+
+  /** Every saved list with its size and the time it was saved, and what a write that was cut off left behind. */
+  async function allFiles () {
+    const files = []
+    let looked = 0
+    for (const dir of await fs.promises.readdir(root, { withFileTypes: true }).catch(() => [])) {
+      if (!dir.isDirectory()) continue
+      for (const name of await fs.promises.readdir(path.join(root, dir.name)).catch(() => [])) {
+        const [, ep, resolution = '1080', isCutOff] = /^(\d+)\.rank\.(?:(\w+)\.)?json\.gz(\.tmp\.\d+)?$/.exec(name) || []
+        if (!ep) continue
+        if (++looked % TRIM_STEP === 0) await wait(1)
+        const file = path.join(root, dir.name, name)
+        const info = await fs.promises.stat(file).catch(() => null)
+        if (info) files.push({ file, id: Number(dir.name), ep: Number(ep), resolution, isCutOff: !!isCutOff, size: info.size, mtimeMs: info.mtimeMs })
+      }
+    }
+    return files
+  }
+
+  /** Whether the snapshot would stand in for a list with something older, and nothing would look for a newer one. */
+  const hidesOlder = ({ id, ep, mtimeMs }) => !!seedStore.ready && !!seedStore.has?.(id, ep) && !(Date.parse(seedStore.meta?.generatedAt || '') >= mtimeMs)
 
   /** @param {string} file @returns {Entry | null} */
   function readFile (file) {
@@ -424,6 +455,43 @@ export function createListStore ({ dataDir, seedStore, nowFn, getTrackers, log, 
       let savedMs = 0
       try { savedMs = Math.min(fs.statSync(fileOf(id, ep)).mtimeMs, Date.parse(read(id, ep)?.builtAt || '') || Infinity) } catch {}
       return savedMs || triedAt ? nowFn() - Math.max(savedMs, triedAt) : null
+    },
+
+    /**
+     * Makes room on the disk, the list saved longest ago first, until the rest fits. What was saved lately stays, and every list of a show
+     * that is asked for here; any other is found again when someone asks.
+     * @param {{ isNeeded: (id: number) => boolean, neededForMs: number, hasServer?: boolean, isOver?: () => boolean }} o
+     *   `neededForMs`: how long a show counts as asked for. `hasServer`: a private server answers before the snapshot does.
+     *   `isOver`: it stops there.
+     * @returns {Promise<number>} how many were removed
+     */
+    async trim ({ isNeeded, neededForMs, hasServer = false, isOver = () => false }) {
+      const from = turn
+      const files = await allFiles()
+      const now = nowFn()
+      // New episodes are only looked for in the usual list: one for another resolution is there because a viewer asked for it.
+      const wanted = new Set(files.filter((one) => one.resolution !== '1080' && now - one.mtimeMs < neededForMs).map((one) => one.id))
+      const room = diskMb * 1e6
+      let used = files.reduce((sum, one) => sum + one.size, 0)
+      let removed = 0
+      let steps = 0
+      for (const one of files.sort((a, b) => a.mtimeMs - b.mtimeMs)) {
+        if (isOver() || turn !== from) break
+        if (one.isCutOff ? now - one.mtimeMs < DAY_MS : used <= room || now - one.mtimeMs < TRIM_AFTER_DAYS * DAY_MS || isNeeded(one.id) || wanted.has(one.id) || (!hasServer && hidesOlder(one))) continue
+        if (++steps % TRIM_STEP === 0) await wait(10)
+        try {
+          // In one go: a list written meanwhile is another one.
+          if (turn !== from || fs.statSync(one.file).mtimeMs !== one.mtimeMs) continue
+          fs.unlinkSync(one.file)
+        } catch { continue }
+        used -= one.size
+        if (one.isCutOff) continue
+        for (const key of [...mem.keys()]) if (key === `${one.id}:${one.ep}` || key.startsWith(`${one.id}:${one.ep}:`)) forgetOne(key)
+        stats.cachedFiles--
+        removed++
+        try { fs.rmdirSync(path.dirname(one.file)) } catch {} // not empty yet
+      }
+      return removed
     },
 
     /** What is in memory is read again, from another snapshot for one. */

@@ -56,6 +56,8 @@ export async function isAlreadyLocal () { return false }`),
 export async function notifyGrabReady (ev) { (globalThis.__notified ||= []).push({ kind: 'ready', ...ev }) }
 export async function notifyForeignOnly (ev) { (globalThis.__notified ||= []).push({ kind: 'foreign', ...ev }) }
 export async function notifyCanDownload (ev) { (globalThis.__notified ||= []).push({ kind: 'can-download', ...ev }); return true }`),
+  // What an installed extension answers AutoGrab with, while the Shiro source is off.
+  '/common/modules/extensions/handler.js': stub('export const getExtensionListResults = async () => globalThis.__extensionAnswer'),
   // Waiting for a release has its own selftest (waiting-episodes-selftest.mjs); here a change it would get is only recorded.
   '/common/modules/seasonal/grab/waitingForRelease.js': stub(`
 export function startWaitingForRelease () {}
@@ -72,7 +74,7 @@ export const completedTorrents = store([])
 export const loadedTorrent = store(null)
 export const loadingSession = store(false)
 export const awayTorrents = store([])
-export const stagedTargetMemory = { recall: () => null, remember () {}, forget () {}, forgetMany () {} }
+export const stagedTargetMemory = { recall: (hash) => globalThis.__stagedFor?.[hash] || null, remember () {}, forget () {}, forgetMany () {} }
 export async function pause () {}
 export async function untrack () {}`)
 }
@@ -205,6 +207,7 @@ Object.assign(seasonal, {
       grabUpdatedAt: Number(grab?.updatedAt) || 0,
       grabNzbJob: grab?.nzbJob || null,
       nzbFailed: Array.isArray(grab?.nzbFailed) ? grab.nzbFailed : [],
+      nzbAside: grab?.nzbAside || null,
       besideLost: grab?.besideLost && typeof grab.besideLost === 'object' ? grab.besideLost : null
     }
   },
@@ -215,6 +218,7 @@ Object.assign(seasonal, {
     real.upsertGrab(ev || {})
   },
   markSeen: async (item) => { real.markSeen(item || {}) },
+  dismissGrab: async ({ anilistId, episode } = {}) => { real.dismissGrab(anilistId, episode) },
   undeclineGrab: async ({ anilistId, episode } = {}) => { if (anilistId != null && episode != null) real.undeclineGrab(anilistId, episode) },
   getQueue: async () => real.getGrabs().slice(0, 100),
   pruneByProgress: async () => {},
@@ -226,7 +230,7 @@ Object.assign(seasonal, {
 await import('fake-indexeddb/auto')
 globalThis.window.addEventListener ||= () => {}
 globalThis.window.removeEventListener ||= () => {}
-const { cache } = await import('../common/modules/cache.js')
+const { cache, caches } = await import('../common/modules/cache.js')
 await cache.isReady
 const electron = await import(electronStub)
 const client = await import('../common/modules/seasonal/grab/client.js')
@@ -434,6 +438,45 @@ await ok('a used-up dead-swarm cap: the automatic poll leaves the episode alone 
   const manual = await client.grabShow({ anilistId: TARGET.anilistId, episode: 1 })
   assert.equal(manual.ok, true, String(manual.error))
   assert.equal(taken().length, 1, 'a hand grab still runs')
+})
+
+await ok('asked for by hand: any list and a switched-off show are looked at, a check by itself is not; nothing to look at is never "queued"', async () => {
+  const media = { id: TARGET.anilistId, title: { userPreferred: 'Boundary Show' }, mediaListEntry: { status: 'COMPLETED', progress: 12 } }
+  freshPoll()
+  await client.grabShow({ anilistId: TARGET.anilistId, episode: 1, media })
+  assert.deepEqual([globalThis.__queueOpts.askedMedia, globalThis.__queueOpts.byHand], [{ [TARGET.anilistId]: media }, true])
+  await client.grabShow({ anilistId: TARGET.anilistId, episode: 1 })
+  assert.deepEqual([...globalThis.__queueOpts.statuses].sort(), ['COMPLETED', 'CURRENT', 'DROPPED', 'PAUSED', 'PLANNING', 'REPEATING'], 'no data of the show: looked for on every list')
+  freshPoll()
+  await poll()
+  assert.deepEqual([globalThis.__queueOpts.byHand, globalThis.__queueOpts.statuses, globalThis.__queueOpts.askedMedia], [undefined, undefined, undefined])
+  const targets = globalThis.__pollTargets
+  try {
+    globalThis.__pollTargets = []
+    const none = await client.grabShow({ anilistId: TARGET.anilistId, episode: 1 })
+    assert.deepEqual(none.picker, { anilistId: TARGET.anilistId, episode: 1, reason: 'no_match' })
+  } finally {
+    globalThis.__pollTargets = targets
+    clearGroup(TARGET.anilistId)
+  }
+})
+
+await ok('the record cannot be read just now: whether an episode is wanted is not known, so the automatic poll takes nothing; a hand grab does', async () => {
+  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiro', kind: 'torrent' }) } })
+  const flagsNow = seasonal.ledgerFlags
+  seasonal.ledgerFlags = async (o) => ({ ...await flagsNow(o), unread: true })
+  try {
+    await poll()
+    assert.deepEqual([taken(), index.requests], [[], 0])
+    await client.grabShow({ anilistId: TARGET.anilistId, episode: 1 })
+    assert.equal(taken().length, 1)
+  } finally {
+    seasonal.ledgerFlags = flagsNow
+    clearGroup(TARGET.anilistId)
+  }
+  freshPoll()
+  await poll()
+  assert.equal(taken().length, 1, 'the next check takes it')
 })
 
 await ok('not wanted: the automatic poll leaves the episode alone; a hand grab takes it and makes it wanted again', async () => {
@@ -797,6 +840,34 @@ await ok('G7: a 503 "build loading" with retry-after 30 is busy and brings the n
   assert.equal(client.nextPollDelaySec(300, 2), 15, 'never under 15 s')
 })
 
+await ok('Retry that fails again keeps the episode among the failed ones, as old as it was, and says so', async () => {
+  const { pendingDecisions, decisionClock } = await import('../common/modules/seasonal/grab/pendingDecisions.js')
+  const { retryWords } = await import('../common/modules/seasonal/grab/retryWords.js')
+  freshPoll({ answer: null, rank: { status: 503, body: { error: 'refused' } } })
+  const since = Date.now() - 3 * 24 * 60 * 60_000
+  const key = `${TARGET.anilistId}:1`
+  ledger.grabs = { [key]: { anilistId: TARGET.anilistId, episode: 1, status: 'skipped', reason: 'no_result', displayTitle: TARGET.displayTitle, firstAttemptAt: since, updatedAt: since } }
+  await client.refreshGrabQueue()
+  const waiting = () => pendingDecisions(client.grabQueue.value, { now: Date.now(), airedAt: (ev) => decisionClock(ev, { status: 'FINISHED' }) }).length
+  assert.equal(waiting(), 1)
+  const res = await client.retryGrab({ anilistId: TARGET.anilistId, episode: 1, media: { id: TARGET.anilistId } })
+  assert.deepEqual([ledger.grabs[key].reason, ledger.grabs[key].firstAttemptAt], ['index_unavailable', since])
+  assert.equal(waiting(), 1, 'it did not vanish as if it had worked')
+  const tried = { title: 'Boundary Show', episode: 1, res }
+  const said = retryWords([tried])
+  assert.deepEqual([said.kind, said.title, said.description], ['message', 'Boundary Show · Episode 1', reasonInfo('index_unavailable').label])
+  const taken = { title: 'Boundary Show', episode: 2, res: { ok: true, enqueued: 1, matched: 1 } }
+  assert.equal(retryWords([taken]).kind, 'success')
+  assert.deepEqual([retryWords([tried, taken]).kind, retryWords([tried, taken]).title], ['warning', '1 download started'])
+  assert.equal(retryWords([{ ...tried, res: { ok: true, cancelled: true } }]), null)
+  // The check itself broke: the row is put back as it was.
+  ledger.grabs = { [key]: { anilistId: TARGET.anilistId, episode: 1, status: 'failed', reason: 'no_result', firstAttemptAt: since, updatedAt: since } }
+  await client.refreshGrabQueue()
+  globalThis.__queueFails = true
+  try { await client.retryGrab({ anilistId: TARGET.anilistId, episode: 1 }) } finally { globalThis.__queueFails = false }
+  assert.deepEqual([ledger.grabs[key]?.status, ledger.grabs[key]?.reason, ledger.grabs[key]?.firstAttemptAt], ['failed', 'no_result', since])
+})
+
 await ok('the Shiro source off (owner 2026-11-04 15:45): "Shiro\'s own search is turned off" on the record, and nothing asked or taken', async () => {
   // The app settings client.js reads (the Node runs' stand-in for `@/modules/settings.js`).
   const { settings: appSettings } = await import('@/modules/settings.js')
@@ -828,6 +899,42 @@ await ok('the Shiro source off (owner 2026-11-04 15:45): "Shiro\'s own search is
   assert.deepEqual(taken(), [HASH_A])
 })
 
+await ok('an installed extension that did not answer is said as that and asked again, never as a search the viewer turned off', async () => {
+  const { settings: appSettings } = await import('@/modules/settings.js')
+  const before = appSettings.value
+  appSettings.value = { ...before, extensionsNew: { ...(before?.extensionsNew || {}), shiro: { enabled: false } } }
+  globalThis.document = {}
+  const reasonFor = async (answer) => {
+    freshPoll()
+    globalThis.__extensionAnswer = answer
+    const out = await poll()
+    return [ledger.grabs[`${TARGET.anilistId}:1`].reason, out.searched]
+  }
+  try {
+    assert.deepEqual(await reasonFor({ hasListSource: true, list: null, errors: [{ message: 'timeout' }] }), ['index_unavailable', 1])
+    assert.deepEqual(await reasonFor({ hasListSource: true, list: null, errors: [] }), ['no_result', 1], 'it answered, with nothing')
+    assert.deepEqual(await reasonFor({ hasListSource: false, list: null, errors: [] }), ['needs_shiro_source', 0])
+  } finally {
+    delete globalThis.document
+    appSettings.value = before
+  }
+})
+
+await ok('a Usenet post its site did not give is left out for some hours, and another copy is taken meanwhile', async () => {
+  const key = `${TARGET.anilistId}:1`
+  const POST = 'nzb:animetosho:664475'
+  const rank = (asked) => (asked.prefs?.usenet?.enabled === false ? torrentPick : nzbPick('animetosho', '664475'))
+  await withUsenet({}, async () => {
+    for (const [hoursAgo, times, taken] of [[1, 2, `nzb:${HASH_S}`], [1, 3, `torrent:${HASH_B}`], [25, 3, `nzb:${HASH_S}`]]) {
+      freshPoll({ answer: servedNzb('animetosho', '664475'), rank })
+      index.releases = [...RELEASES, nzbRow('animetosho', '664475')]
+      ledger.grabs[key] = { anilistId: TARGET.anilistId, episode: 1, status: 'failed', reason: 'enqueue_failed', nzbAside: { [POST]: { at: Date.now() - hoursAgo * 60 * 60_000, times } } }
+      await poll()
+      assert.deepEqual(enqueuedKinds(), [taken], `${times} times, ${hoursAgo} h ago`)
+      clearGroup(TARGET.anilistId)
+    }
+  })
+})
 await ok('a Usenet post that names no video is refused once for good: over three checks its NZB is asked for once, and the next candidate is taken', async () => {
   const key = `${TARGET.anilistId}:1`
   const POST = 'nzb:animetosho:664474'
@@ -899,6 +1006,97 @@ await ok('a post marked "Not this Usenet post" for the episode is never taken: t
       else delete globalThis.localStorage
     }
   })
+})
+
+// What the viewer started by hand has no automatic record, and still counts: the episode is not downloaded a second time.
+await ok('an episode the viewer is downloading by hand, over Usenet or as a torrent, is not taken by a check; asked for by hand it is under way', async () => {
+  const { openUsenetJob } = await import('../common/modules/seasonal/grab/usenetJobs.js')
+  const { stagingTorrents } = await import('../common/modules/torrent.js')
+  try {
+    freshPoll()
+    const job = openUsenetJob({ anilistId: TARGET.anilistId, episode: 1 })
+    await poll()
+    assert.deepEqual(taken(), [])
+    const asked = await client.grabShow({ anilistId: TARGET.anilistId, episode: 1, media: { id: TARGET.anilistId } })
+    assert.deepEqual([taken(), asked.enqueued, asked.picker], [[], 1, undefined])
+    job.close()
+    globalThis.__stagedFor = { [HASH_E]: { mediaId: TARGET.anilistId, episode: 1 } }
+    stagingTorrents.value = [{ infoHash: HASH_E, progress: 0.3 }]
+    await poll()
+    assert.deepEqual(taken(), [])
+    // Paused, it holds nothing back (one that automatic downloads gave up is paused as well).
+    stagingTorrents.value = [{ infoHash: HASH_E, progress: 0.3, paused: true }]
+    await poll()
+    assert.deepEqual(taken(), [HASH_A])
+  } finally {
+    stagingTorrents.value = []
+    globalThis.__stagedFor = null
+    clearGroup(TARGET.anilistId)
+  }
+})
+
+await ok('automatic downloads, or those of one show, switched off while a check runs: nothing more starts; what was asked for by hand goes on', async () => {
+  const other = { ...TARGET, anilistId: 4343, displayTitle: 'Another Show' }
+  const targets = globalThis.__pollTargets
+  const key = `${TARGET.anilistId}:1`
+  const off = { all: () => updateSeasonalSettings({ autoGrab: false }), show: () => updateSeasonalSettings({ perShow: { [TARGET.anilistId]: { enabled: false } } }) }
+  const on = () => updateSeasonalSettings({ autoGrab: true, perShow: {}, resolution: '1080' })
+  const pick = (then) => (asked) => { then(asked); return { status: 200, body: rankBody({ btih: HASH_E, pass: true, unknownSwarm: false, reason: null, name: RELEASES[2].name, via: 'shiro', kind: 'torrent', selectedFiles: [] }) } }
+  try {
+    // Between two shows: the second is not even looked at.
+    globalThis.__pollTargets = [TARGET, other]
+    freshPoll()
+    globalThis.__enqueueAnswer = () => { off.all(); return { ok: true } }
+    await poll()
+    assert.deepEqual([taken(), !!ledger.grabs['4343:1']], [[HASH_A], false])
+    globalThis.__enqueueAnswer = null
+    on()
+    globalThis.__pollTargets = [TARGET]
+    for (const which of ['all', 'show']) {
+      // While the release is looked for.
+      updateSeasonalSettings({ resolution: '720' })
+      freshPoll({ rank: pick(off[which]) })
+      await poll()
+      assert.deepEqual([index.asked.length, taken(), ledger.grabs[key]], [1, [], undefined], which)
+      on()
+      // Just before it starts: the hand-over asks, and puts the episode's record back.
+      freshPoll()
+      ledger.grabs[key] = { anilistId: TARGET.anilistId, episode: 1, status: 'failed', reason: 'no_result', nzbFailed: ['nzb:a:1'], updatedAt: Date.now() - 60_000 }
+      globalThis.__enqueueAnswer = async ({ target }) => {
+        assert.deepEqual([ledger.grabs[key].status, target.isWanted()], ['queued', true])
+        off[which]()
+        assert.equal(target.isWanted(), false)
+        await target.takeBack()
+        return { ok: false, reason: 'disabled' }
+      }
+      await poll()
+      assert.deepEqual([ledger.grabs[key].status, ledger.grabs[key].reason, ledger.grabs[key].nzbFailed, ledger.grabs[key].hash], ['failed', 'no_result', ['nzb:a:1'], undefined])
+      globalThis.__enqueueAnswer = null
+      on()
+    }
+    // By hand.
+    updateSeasonalSettings({ resolution: '720' })
+    freshPoll({ rank: pick(() => { off.all(); off.show() }) })
+    await client.grabShow({ anilistId: TARGET.anilistId, episode: 1, media: { id: TARGET.anilistId } })
+    assert.deepEqual([taken(), globalThis.__enqueued[0]?.target.isWanted], [[HASH_E], undefined])
+  } finally {
+    on()
+    globalThis.__enqueueAnswer = null
+    globalThis.__pollTargets = targets
+    clearGroup(TARGET.anilistId)
+  }
+})
+
+await ok('a download server that takes nothing now: its episode is asked about again after an hour, not at every check', async () => {
+  const key = `${TARGET.anilistId}:1`
+  freshPoll()
+  ledger.grabs[key] = { anilistId: TARGET.anilistId, episode: 1, status: 'failed', reason: 'server_pass_refused', updatedAt: Date.now() - 50 * 60_000 }
+  await poll()
+  assert.deepEqual(taken(), [])
+  ledger.grabs[key].updatedAt = Date.now() - 61 * 60_000
+  await poll()
+  assert.deepEqual(taken(), [HASH_A])
+  clearGroup(TARGET.anilistId)
 })
 
 // A post handed to the viewer's Usenet download program (nzbJobRetry.js). The hand-off itself is stubbed here, so each case
@@ -1038,8 +1236,18 @@ await ok('every job still with the Usenet app is asked about at each automatic c
     handedOver()
     await poll()
     assert.deepEqual([ledger.grabs[key].status, ledger.grabs[key].reason, ledger.grabs[key].nzbJob, ledger.grabs[key].nzbFailed], ['failed', 'nzb_failed', null, ['nzb:animetosho:900001']])
+    const looked = async () => { for (let waited = 0; waited < 300; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20)) }
     for (let waited = 0; waited < 5000 && globalThis.__queueOpts?.forceEpisode?.[OTHER] !== 5; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20))
     assert.deepEqual(globalThis.__queueOpts.forceEpisode, { [OTHER]: 5 }, 'its episode was looked at again at once')
+    // A post the viewer handed over by hand (usenetJobs.js `recordHandedOver`): held and asked about the same, but no other one is
+    // taken in its place on the spot.
+    freshPoll()
+    handedOver()
+    ledger.grabs[key] = { ...ledger.grabs[key], byHand: true }
+    globalThis.__queueOpts = null
+    await poll()
+    await looked()
+    assert.deepEqual([ledger.grabs[key].status, ledger.grabs[key].byHand, globalThis.__queueOpts?.forceEpisode], ['failed', null, undefined])
     // One episode's own check asks about no other episode's job.
     freshPoll()
     jobs.asked.length = 0
@@ -1047,6 +1255,28 @@ await ok('every job still with the Usenet app is asked about at each automatic c
     handedOver()
     await client.checkNow({ manual: false, anilistId: TARGET.anilistId, episode: 1 })
     assert.deepEqual(jobs.asked, [], 'only a list check asks about them all')
+    // Automatic downloads held for a long backlog: a job handed over before or by hand is still followed to its end, and a failed
+    // one is only said to have failed; nothing is looked up or downloaded in its place.
+    const { applyHeavyBacklog, normalizeBacklogState } = await import('../common/modules/seasonal/grab/behindBacklog.js')
+    cache.setEntry(caches.GENERAL, 'autoGrabBacklog', applyHeavyBacklog(normalizeBacklogState(null), { behindShows: [], totalMissing: 9, showsBehind: 1 }))
+    try {
+      freshPoll()
+      jobs.outcome = { ok: true }
+      globalThis.__notified = []
+      handedOver()
+      assert.equal((await poll()).reason, 'backlog_paused')
+      assert.deepEqual([ledger.grabs[key].status, globalThis.__notified.map((n) => [n.kind, n.episode])], ['ready', [['ready', 5]]])
+      freshPoll()
+      jobs.outcome = { ok: false, reason: 'articles missing' }
+      handedOver()
+      globalThis.__queueOpts = null
+      assert.equal((await poll()).reason, 'backlog_paused')
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      assert.deepEqual([ledger.grabs[key].status, ledger.grabs[key].reason], ['failed', 'nzb_failed'])
+      assert.deepEqual([globalThis.__queueOpts, taken()], [null, []], 'nothing is picked while paused')
+    } finally {
+      cache.setEntry(caches.GENERAL, 'autoGrabBacklog', null)
+    }
     delete ledger.grabs[key]
   })
   // The bound, and who goes first: the longest-waiting; a job with no number, an ended one and other states are not asked.
@@ -1183,6 +1413,67 @@ await ok('NZBGet is signed in to with the user name from the settings and the ke
   assert.deepEqual(asked, [{ client: 'nzbget', url: 'http://127.0.0.1:6789', apiKey: 'secret', username: 'nzbget', password: 'secret', id: '42' }])
 })
 
+// —— A run of several episodes (bulkQueue.js) whose pick is a pack ——
+await ok('a pack taken for a run of episodes: a torrent delivers them all, in the numbers its files carry; a Usenet post is one episode a hand-over and never counts as the run', async () => {
+  const wantedEpisodes = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+  const grab = () => client.grabShow({ anilistId: TARGET.anilistId, episode: 1, wantedEpisodes })
+  const pack = (file, covered, pick = {}) => ({ status: 200, body: { ...rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiro', kind: 'torrent', selectedFiles: [{ index: 0, path: file }], ...pick }),
+    sections: { ...rankBody(null).sections, recommended: [rankRow(RELEASES[1], { episodesCovered: covered })] } } })
+  try {
+    freshPoll({ answer: null, rank: pack('Show/Show - 01.mkv', 12) })
+    let res = await grab()
+    assert.deepEqual(globalThis.__enqueued[0].served.handoff.wantedEpisodes, wantedEpisodes)
+    assert.deepEqual([res.batch, res.episodesCovered], [true, 12], 'the whole run is in this one pack')
+    // A sequel whose pack counts on from the season before: its first episode is file 13 of 24.
+    freshPoll({ answer: null, rank: pack('Show/Show - 13.mkv', 24) })
+    res = await grab()
+    assert.deepEqual(globalThis.__enqueued[0].served.handoff.wantedEpisodes, wantedEpisodes.map((n) => n + 12), 'never the season before')
+    assert.equal(res.batch, true)
+    // A pack of files that hold several episodes each: the numbers say nothing, so only the proven file is taken.
+    freshPoll({ answer: null, rank: pack('Show/Show - 01.mkv', 12, { selectedFiles: [{ index: 0, path: 'Show/Show - 01.mkv', joined: { lo: 1, hi: 5 } }] }) })
+    res = await grab()
+    assert.deepEqual([globalThis.__enqueued[0].served.handoff, globalThis.__enqueued[0].served.selectedFiles.length, res.batch], [null, 1, false])
+    await withUsenet({}, async () => {
+      const nzb = nzbSection('animetosho', '664474')
+      const files = [{ index: 0, path: 'Show - 01.mkv' }]
+      freshPoll({ answer: null, rank: { status: 200, body: { ...rankBody({ btih: HASH_S, pass: true, unknownSwarm: false, reason: null, name: 'Show (01-12)', via: 'usenet', kind: 'nzb', nzb: nzb.nzb, nzbSelectedFiles: files, selectedFiles: files }, { usenet: [{ ...nzb, episodesCovered: 12 }] }) } } })
+      res = await grab()
+      assert.equal(globalThis.__enqueued[0].item.kind, 'nzb')
+      assert.deepEqual(globalThis.__enqueued[0].served.selectedFiles.map((f) => f.path), ['Show - 01.mkv'], "the episode's own proven file")
+      assert.deepEqual([res.enqueued, res.batch], [1, false], 'episodes 2 to 12 stay wanted')
+    })
+  } finally {
+    clearGroup(TARGET.anilistId)
+  }
+})
+
+await ok('a found release whose download did not start is no download: the viewer is asked to choose, and a closed folder question asks nothing', async () => {
+  const taken = (answer) => { globalThis.__enqueueAnswer = async () => answer }
+  const grab = () => client.grabShow({ anilistId: TARGET.anilistId, episode: 1 })
+  const rank = { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiro', kind: 'torrent' }) }
+  try {
+    taken({ ok: false, reason: 'enqueue_failed', detail: { cause: 'stage_timeout' } })
+    freshPoll({ rank })
+    let res = await grab()
+    assert.deepEqual([res.matched, res.enqueued, res.picker?.episode, !!res.engineAway], [0, 0, 1, false])
+    taken({ ok: false, reason: 'enqueue_failed', detail: { cause: 'webtorrent_unavailable' } })
+    freshPoll({ rank })
+    res = await grab()
+    assert.deepEqual([res.matched, res.picker?.episode, res.engineAway], [0, 1, true])
+    taken({ ok: false, cancelled: true, reason: 'cancelled' })
+    freshPoll({ rank })
+    res = await grab()
+    assert.deepEqual([res.matched, res.picker, res.cancelled], [0, undefined, true])
+    taken({ ok: true, alreadyLocal: true })
+    freshPoll({ rank })
+    res = await grab()
+    assert.deepEqual([res.matched, res.picker], [1, undefined], 'an episode that was here already counts')
+  } finally {
+    globalThis.__enqueueAnswer = null
+    clearGroup(TARGET.anilistId)
+  }
+})
+
 // —— A second download beside a silent one (besideRace.js; owner 2026-11-12 "yes": after three minutes with no byte the next
 //    download starts beside the silent one) ——
 const pickB = { btih: HASH_B, pass: true, unknownSwarm: false, reason: null, name: RELEASES[1].name, via: 'shiro', kind: 'torrent', selectedFiles: [{ index: 0, path: 'b.mkv' }] }
@@ -1216,6 +1507,18 @@ await ok('a second download: the next pick is asked for without the silent one a
   } finally {
     clearGroup(TARGET.anilistId)
   }
+})
+
+await ok('a second download beside a trickling one: the record says so, and the first one\'s next few bytes do not end the race', async () => {
+  const { raceVerdict } = await import('../common/modules/seasonal/grab/besideRace.js')
+  freshPoll({ rank: { status: 200, body: rankBody(pickB) } })
+  silentFirst()
+  await client.secondBeside({ anilistId: TARGET.anilistId, episode: 1, hash: HASH_A, kept: 5_000_000, since: 1234, forTrickle: true })
+  const { beside } = ledger.grabs[`${TARGET.anilistId}:1`]
+  assert.equal(beside.hash, HASH_B)
+  const now = beside.startedAt + 5_000
+  assert.equal(raceVerdict(beside, { firstKept: 5_050_000, secondKept: 0, secondPresent: true, now }), 'wait')
+  assert.equal(raceVerdict(beside, { firstKept: 5_050_000, secondKept: 9_000_000, secondPresent: true, now }), 'second')
 })
 
 await ok('a second download: nothing else to take, the server out of reach, or only the same release again: noted once as "none", and nothing else on the record changes', async () => {
@@ -1252,6 +1555,31 @@ await ok('a download that lost to a second one is left out of the next pick for 
   const row = ledger.grabs[`${TARGET.anilistId}:1`]
   assert.equal(row.beside, null, 'a new download of the episode starts with no second beside it')
   assert.equal(row.clockFrom, null)
+})
+
+await ok('a download that finished without the episode in it is left out for a day, also once the record says something else', async () => {
+  const groups = globalThis.localStorage.getItem('shiro:lastGroupByMedia')
+  freshPoll({ rank: { status: 200, body: rankBody({ btih: null, pass: false, unknownSwarm: false, reason: 'no_match' }) } })
+  const key = `${TARGET.anilistId}:1`
+  ledger.grabs[key] = { anilistId: TARGET.anilistId, episode: 1, status: 'failed', reason: 'delivery_unverified', detail: { cause: 'delivery_unverified' }, hash: HASH_A }
+  await poll()
+  await poll()
+  assert.deepEqual(index.asked.map((a) => a.prefs.excludeHashes), [[HASH_A]], 'the second check has the same question, and its answer')
+  assert.deepEqual(taken(), [])
+  assert.deepEqual([ledger.grabs[key].reason, Object.keys(ledger.grabs[key].besideLost)], ['no_match', [HASH_A]])
+  // Another release gets its turn.
+  freshPoll({ rank: { status: 200, body: rankBody(pickB) } })
+  ledger.grabs[key] = { anilistId: TARGET.anilistId, episode: 1, status: 'failed', reason: 'delivery_unverified', hash: HASH_A }
+  await poll()
+  assert.deepEqual(taken(), [HASH_B])
+  clearGroup(TARGET.anilistId)
+  // A day later it may be tried again.
+  freshPoll()
+  ledger.grabs[key] = { anilistId: TARGET.anilistId, episode: 1, status: 'failed', reason: 'no_match', hash: HASH_A, besideLost: { [HASH_A]: Date.now() - 25 * 60 * 60_000 } }
+  await poll()
+  assert.deepEqual(taken(), [HASH_A])
+  if (groups == null) globalThis.localStorage.removeItem('shiro:lastGroupByMedia')
+  else globalThis.localStorage.setItem('shiro:lastGroupByMedia', groups)
 })
 
 // —— What a check does with what the real record says (the cases a stand-in record with its own rules could not carry) ——
@@ -1387,6 +1715,95 @@ await ok('published .list.json (p4-4-14): AutoGrab picks locally for non-default
 })
 
 connectReleaseIndex({ url: '' })
+
+console.log('AutoGrab poll: a show found to have an episode 0')
+await ok('what was recorded by the count is moved once, before whoever learned it goes on, and a restart still knows the show', async () => {
+  const { cache, caches } = await import('@/modules/cache.js')
+  const { settings: appSettings } = await import('@/modules/settings.js')
+  const { noteEpisodeZero, hasEpisodeZero } = await import('@/modules/anime/nextEpisode.js')
+  const numbers = await import('../common/modules/seasonal/grab/ownNumbers.js?next-start')
+  const settingsBefore = appSettings.value
+  const pruneBefore = seasonal.pruneByProgress
+  const sent = []
+  seasonal.pruneByProgress = async (map) => { sent.push(map) }
+  appSettings.value = { ...settingsBefore, seasonal: { ...(settingsBefore?.seasonal || {}), perShow: { 777: { whenAvailable: { from: 6 } } } } }
+  cache.setEntry(caches.GENERAL, 'episodeZeroShows', { 555: Date.now(), 556: Date.now() - 31 * 24 * 60 * 60_000 })
+  cache.setEntry(caches.GENERAL, 'waitingEpisodes', { episodes: [{ anilistId: 777, episode: 6, since: 1 }], dropped: [] })
+  try {
+    numbers.startOwnNumbers()
+    assert.deepEqual([555, 556, 777].map(hasEpisodeZero), [true, false, false])
+    const read = () => [cache.getEntry(caches.GENERAL, 'waitingEpisodes').episodes[0].episode, appSettings.value.seasonal.perShow[777].whenAvailable.from]
+    assert.deepEqual(read(), [6, 6])
+    noteEpisodeZero(777, true)
+    assert.deepEqual(read(), [5, 5], 'at once')
+    noteEpisodeZero(778, true)
+    await numbers.numbersSettled()
+    assert.deepEqual([read(), sent.flatMap((map) => map.fromZero.ids)], [[5, 5], [777]], 'once')
+    assert.ok(cache.getEntry(caches.GENERAL, 'episodeZeroShows')[777])
+  } finally {
+    seasonal.pruneByProgress = pruneBefore
+    appSettings.value = settingsBefore
+    cache.setEntry(caches.GENERAL, 'waitingEpisodes', undefined)
+  }
+})
+await ok('the lists every account shares are moved once, whichever account, window or restart comes next', async () => {
+  const { cache, caches } = await import('@/modules/cache.js')
+  const { noteEpisodeZero } = await import('@/modules/anime/nextEpisode.js')
+  const ENTRY = 'episodeZeroShows'
+  const QUEUE = 'shiro.bulkDownloadQueue'
+  const POSTS = 'shiro.notThisPost'
+  const MARK = 'shiro.ownNumbers'
+  const entryBefore = cache.getEntry(caches.GENERAL, ENTRY)
+  const storageBefore = globalThis.localStorage
+  const pruneBefore = seasonal.pruneByProgress
+  seasonal.pruneByProgress = async () => {}
+  const kept = new Map()
+  let writesLeft = Infinity
+  globalThis.localStorage = { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => { if (writesLeft-- <= 0) throw new Error('closed'); kept.set(key, String(value)) }, removeItem: (key) => { kept.delete(key) } }
+  const job = (episodes) => ({ id: 'a', anilistId: 901, episodes, remaining: episodes })
+  const fill = (episodes) => { kept.clear(); kept.set(QUEUE, JSON.stringify([job(episodes)])); kept.set(POSTS, JSON.stringify({ '901:5': { posts: ['nzb:a:1'], at: 1 } })) }
+  const queue = () => JSON.parse(kept.get(QUEUE))[0].remaining
+  let run = 0
+  const start = async (marked) => {
+    cache.setEntry(caches.GENERAL, ENTRY, marked)
+    const numbers = await import(`../common/modules/seasonal/grab/ownNumbers.js?shared-${++run}`)
+    numbers.startOwnNumbers()
+    await numbers.numbersSettled()
+  }
+  noteEpisodeZero(901, true)
+  cache.setEntry(caches.GENERAL, 'waitingEpisodes', { episodes: [{ anilistId: 901, episode: 6, since: 1 }], dropped: [] })
+  try {
+    fill([5, 6])
+    await start({})
+    assert.deepEqual(queue(), [4, 5])
+    await start({})
+    assert.deepEqual(queue(), [4, 5], 'another account, which has not met the show')
+    // Closed after each write in turn: the next start finishes it, and none moves it twice.
+    for (let writes = 0; writes < 5; writes++) {
+      fill([5, 6])
+      writesLeft = writes
+      await start({})
+      writesLeft = Infinity
+      await start({})
+      await start({})
+      assert.deepEqual(queue(), [4, 5], `closed after ${writes} writes`)
+    }
+    // Closed before the move was noted as done, and the queue has gone on since: what it says now stays.
+    fill([5, 6])
+    writesLeft = 3
+    await start({})
+    writesLeft = Infinity
+    kept.set(QUEUE, JSON.stringify([job([5])]))
+    await start({})
+    assert.deepEqual(queue(), [5])
+    assert.ok(JSON.parse(kept.get(MARK)).shows[901])
+  } finally {
+    globalThis.localStorage = storageBefore
+    seasonal.pruneByProgress = pruneBefore
+    cache.setEntry(caches.GENERAL, ENTRY, entryBefore)
+    cache.setEntry(caches.GENERAL, 'waitingEpisodes', undefined)
+  }
+})
 
 console.log('AutoGrab poll: the poll timer')
 await ok('the poll timer follows pollRetry.js: a failed check is tried again after RETRY_SEC, at most RETRY_MAX times in a row, then the usual 5 min; a check that did not fail resets it', async () => {

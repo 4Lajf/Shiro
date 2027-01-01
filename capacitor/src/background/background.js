@@ -11,7 +11,10 @@ async function storageQuota (directory) {
 
 let client
 let heartbeatId
-function setHeartBeat() {
+let clientGeneration = 0
+let destroyingPromise = null
+function setHeartBeat () {
+  clearInterval(heartbeatId)
   heartbeatId = setInterval(() => channel.send('webtorrent-heartbeat'), 500)
 }
 
@@ -30,13 +33,15 @@ stdout.write = (data, ...args) => {
 // Embedded local search index server (persists in DATADIR/local-index across WebTorrent reloads and APK updates).
 attachCapacitorLocalIndex(channel, getDataPath)
 
-channel.on('port-init', async() => {
+channel.on('port-init', async () => {
+  const generation = ++clientGeneration
   clearInterval(heartbeatId)
   channel.removeAllListeners('ipc')
   channel.removeAllListeners('torrentPort')
   channel.removeAllListeners('torrent:reload')
   channel.removeAllListeners('main-heartbeat')
   await destroy()
+  if (generation !== clientGeneration) return
 
   const port = {
     onmessage: _ => {},
@@ -44,32 +49,64 @@ channel.on('port-init', async() => {
       channel.send('ipc', { data: packSubtitle(data) })
     }
   }
-  channel.on('ipc', a => port.onmessage(a))
-  if (!client) {
-    setHeartBeat()
-    channel.on('torrentPort', () => {
-      channel.emit('torrent:port', {
-        ports: [port]
-      })
+  channel.on('ipc', a => {
+    const msg = a?.data
+    if (msg?.type === 'stage' && msg?.data?.id && typeof msg.data.id === 'object' && typeof msg.data.id.__shiroB64Bytes === 'string') {
+      msg.data.id = Buffer.from(msg.data.id.__shiroB64Bytes, 'base64')
+    }
+    port.onmessage(a)
+  })
+  channel.on('torrentPort', () => {
+    channel.emit('torrent:port', {
+      ports: [port]
     })
-  }
-  channel.on('torrent:reload', async () => await destroy(true))
-  channel.on('main-heartbeat', async settings => {
+  })
+  channel.on('torrent:reload', async () => {
+    const reloadGen = ++clientGeneration
     clearInterval(heartbeatId)
     await destroy()
+    if (reloadGen !== clientGeneration) return
+    setHeartBeat()
+  })
+  channel.on('main-heartbeat', async settings => {
+    clearInterval(heartbeatId)
+    const hbGen = ++clientGeneration
+    await destroy()
+    if (hbGen !== clientGeneration) return
     const { default: TorrentClient } = await import('webtorrent-client')
+    if (hbGen !== clientGeneration) return
     client = new TorrentClient(channel, storageQuota, 'node', { ...settings, torrentPathNew: (settings.torrentPathNew || env.TMPDIR), TMPDIR: env.TMPDIR }, undefined, null, getDataPath())
   })
+  if (!client) setHeartBeat()
 })
 
-async function destroy(heartbeat = false) {
-  if (client) {
-    client.destroy()
+async function destroy () {
+  if (destroyingPromise) {
+    await destroyingPromise
+    return
+  }
+  const prev = client
+  if (!prev) return
+  client = null
+  destroyingPromise = (async () => {
+    try { prev.destroy() } catch {}
     await new Promise(resolve => {
-      channel.once('destroyed', resolve)
-      setTimeout(resolve, 5_000).unref?.()
+      let settled = false
+      const done = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        try { channel.removeListener?.('destroyed', done) } catch {}
+        resolve()
+      }
+      const timer = setTimeout(done, 5_000)
+      timer.unref?.()
+      channel.once('destroyed', done)
     })
-    client = null
-    if (heartbeat) setHeartBeat()
+  })()
+  try {
+    await destroyingPromise
+  } finally {
+    destroyingPromise = null
   }
 }

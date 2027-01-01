@@ -1,9 +1,10 @@
 import { toast } from 'svelte-sonner'
 import { writable } from 'simple-store-svelte'
-import { alToken, settings } from '@/modules/settings.js'
+import { alToken } from '@/modules/settings.js'
 import { codes, getRandomInt } from '@/modules/util.js'
 import { plainStatusLine, plainErrorNote } from '@/modules/plainWords.js'
 import '@/modules/errorDetails.js' // every error pop-up takes `raw` (the "Show error details" switch)
+import '@/modules/popupMessages.js' // and every pop-up follows "Pop-up messages"
 import { patientAbort } from '@/modules/patientAbort.js'
 import Debug from 'debug'
 const trace = Debug('net:networking')
@@ -26,15 +27,13 @@ export const status = writable(navigator.onLine ? 'online' : 'offline')
 export async function printError(title, description, error) {
   if (error.status !== 429 && (await isOffline(error) || await isAnilistDown(error))) return
   trace(`Error: ${error.status || 429} - ${error.message || codes[error.status || 429]}`)
-  if (settings.value.toasts.includes('All') || settings.value.toasts.includes('Errors')) {
-    const note = plainErrorNote(title, description, error)
-    toast.error(note.title, {
-      description: note.description,
-      // The caller's own words and the error itself, for "Show error details" (errorDetails.js).
-      raw: [`${title}: ${String(description || '').trim().replace(/\n+/g, ' ')}`, error],
-      duration: 10_000
-    })
-  }
+  const note = plainErrorNote(title, description, error)
+  toast.error(note.title, {
+    description: note.description,
+    // The caller's own words and the error itself, for "Show error details" (errorDetails.js).
+    raw: [`${title}: ${String(description || '').trim().replace(/\n+/g, ' ')}`, error],
+    duration: 10_000
+  })
 }
 
 // When we go offline, abort all in-flight requests and reset the controller
@@ -73,6 +72,22 @@ function isPrivateOrLanHost (hostname) {
 }
 
 const fetch = window.fetch
+/**
+ * A request that ends when its signal says so, also where the fetch under it pays it no attention: on Android every request but a GET goes
+ * through the system (Capacitor's patched fetch), which knows no signal and waits without end. It is only no longer waited for there, so
+ * what it asked for may still be done.
+ * @param {any} url @param {RequestInit} [options]
+ */
+function fetchUntil (url, options) {
+  const signal = options?.signal
+  if (!signal) return fetch(url, options)
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason ?? new DOMException('The request was given up', 'AbortError'))
+    if (signal.aborted) return stop()
+    signal.addEventListener('abort', stop, { once: true })
+    fetch(url, options).then(resolve, reject).finally(() => signal.removeEventListener('abort', stop))
+  })
+}
 const fetchError = (error) => isOffline(error) || isAnilistDown(error)
 window.fetch = async (...args) => {
   let [url, options = {}] = args
@@ -91,13 +106,13 @@ window.fetch = async (...args) => {
       return false
     }
   })()
-  if (!isExternal) return fetch(url, options)
+  if (!isExternal) return fetchUntil(url, options)
   if (status.value === 'offline') return { message: 'failed to fetch: client is offline' }
 
   try {
     // The caller's own signal (its timeout) applies beside the offline one; replacing it dropped every caller's timeout.
     const signal = options.signal ? AbortSignal.any([options.signal, offlineController.signal]) : offlineController.signal
-    const res = await fetch(url, { ...options, signal })
+    const res = await fetchUntil(url, { ...options, signal })
     if (!res?.ok && res?.status !== 404 && res?.status !== 429 && res?.status !== 451) fetchError({ response: res?.response, status: res?.status, message: res?.message })
     return res
   } catch (error) {
@@ -252,7 +267,7 @@ async function pingWith({ url, options, timeout = 2_000, validate }) {
   const cancel = patientAbort(controller, timeout)
   trace(`Pinging ${url} to check for connection within ${timeout}ms`)
   try {
-    const res = await fetch(url, { ...options, signal: controller.signal })
+    const res = await fetchUntil(url, { ...options, signal: controller.signal })
     // A `no-cors` ping answered in a browser is opaque (`ok` false, status 0): the host was reached.
     if (!res.ok && res.type !== 'opaque') {
       trace(`Ping to ${url} failed, network or host is likely offline...`)
@@ -281,6 +296,12 @@ function newOutageChecker({ key, ping, detect, offlineEvent, onlineEvent, retryR
       let stop = false
       async function checkLoop () {
         if (stop) return
+        // Somebody else said it is over (the browser's "online", the window shown again): the next outage starts a new monitor.
+        if (status.value !== offlineEvent) {
+          stop = true
+          monitor = null
+          return
+        }
         const result = await ping()
         if (result && status.value === offlineEvent) {
           status.value = 'online'

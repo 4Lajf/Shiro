@@ -2,7 +2,7 @@
 // a long runner whose 50 listed times are all past (anime.js episode() read the air time of a node it never found).
 // Run: node --experimental-default-type=module common/modules/anime/airingEpisode.selftest.mjs
 import assert from 'node:assert/strict'
-import { nextAiring, lastAired, nextEpisodeLabel, airingLabel } from './airingEpisode.js'
+import { nextAiring, lastAired, startDay, nextEpisodeLabel, airingLabel } from './airingEpisode.js'
 
 const now = new Date('2026-11-10T12:00:00Z')
 const at = (hoursFromNow) => Math.floor(now.getTime() / 1000) + hoursFromNow * 3600
@@ -38,5 +38,8 @@ assert.equal(airingLabel('Episode 5 {suffix}', 0), 'Episode 5 came out')
 assert.equal(airingLabel('Episode 5 {suffix}', -7200), 'Episode 5 came out')
 assert.equal(airingLabel('Episode 6', 60), 'Episode 6')
 assert.equal(airingLabel(undefined, 60), '')
+
+// A start date's month is the month it names, also when AniList knows no day.
+assert.deepEqual([startDay({ year: 2027, month: 1, day: 9 }), startDay({ year: 2027, month: 1, day: null }), startDay({ year: 2026, month: 12, day: 31 })], [new Date(2027, 0, 9), new Date(2027, 0, 1), new Date(2026, 11, 31)])
 
 console.log('airingEpisode selftest: ok')

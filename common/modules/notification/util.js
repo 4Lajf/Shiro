@@ -2,6 +2,14 @@ import { isValidNumber, matchPhrase, matchKeys, generateRandomHexCode } from '@/
 import Helper from '@/modules/providers/helper.js'
 import { settings } from '@/modules/settings.js'
 import { cache } from '@/modules/cache.js'
+import { listEpisode } from '@/modules/anime/nextEpisode.js'
+
+/**
+ * The episodes watched once a notice's episode is, as the list counts them. Every kind of notice names the show's own number: a release
+ * its file's, the schedule's feeds and delays a prologue as 0 (sections.js counts them so too). A `season` notice is about all of them.
+ * @param {Object} notification @param {number | null | undefined} episodes how many the show has
+ */
+const countOf = (notification, episodes) => isValidNumber(notification.season) ? episodes : listEpisode(notification.episode, notification.id)
 
 const SYSTEM_KEYS = ['id', 'title', 'message', 'timestamp', 'icon', 'iconXL', 'heroImg', 'button', 'activation']
 
@@ -80,6 +88,20 @@ function matchesRelease(a, b) {
       (a.format === 'MOVIE' && b.format === 'MOVIE'))
 }
 
+/** Whether a notification brings its download along. "Was not downloaded" and "can be downloaded now" (seasonal/grab/notify.js) do not. */
+const bringsDownload = (n) => !!n.saved || n.magnet !== undefined
+
+/**
+ * Whether a notification takes the place of an older one: the episode is there now, which was not downloaded or only could be.
+ *
+ * @param {Object} notification The new notification
+ * @param {Object} older One that is there already
+ * @returns {boolean}
+ */
+function outdates(notification, older) {
+  return older.click_action === 'TORRENT' && bringsDownload(notification) && !bringsDownload(older) && matchesRelease(older, notification)
+}
+
 /**
  * Returns a new notifications array with notification merged in according
  * to rules for delayed overrides, torrent deduping, and auto-read handling
@@ -91,6 +113,7 @@ function matchesRelease(a, b) {
 export function upsert(existing, notification) {
   // Remove conflicting delayed/non-delayed entries
   const filterDelayed = existing.filter((n) => {
+    if (outdates(notification, n)) return false
     if (notification.delayed) return !(n.id === notification.id && n.episode === notification.episode && n.dub === true && n.click_action === 'PLAY') // If the new notification is delayed, remove all matching notifications
     else return !(n.id === notification.id && n.episode === notification.episode && n.delayed === true) // If the new notification is not delayed, remove any existing delayed notifications
   })
@@ -106,7 +129,7 @@ export function upsert(existing, notification) {
   )
   // Auto-mark as read if the user has already watched this episode
   const cachedMedia = cache.getMedia(notification?.id)
-  if (isValidNumber(notification.episode) && (cachedMedia?.mediaListEntry?.status === 'COMPLETED' || (cachedMedia?.mediaListEntry?.progress || -1) >= (!isValidNumber(notification.season) ? notification.episode : cachedMedia?.episodes))) {
+  if (isValidNumber(notification.episode) && (cachedMedia?.mediaListEntry?.status === 'COMPLETED' || (cachedMedia?.mediaListEntry?.progress || -1) >= countOf(notification, cachedMedia?.episodes))) {
     notification.read = true
   }
   if (!notification.uid) notification.uid = generateRandomHexCode(8)
@@ -117,12 +140,12 @@ export function upsert(existing, notification) {
  * Mark notifications as read based on media progress
  *
  * @param {Object[]} notifications
- * @param {{ id: number, episode: number, season?: number }} media
+ * @param {{ id: number, episode: number, episodes?: number }} media `episode`: how many are watched, as the list counts
  * @returns {Object[]}
  */
 export function markAsRead(notifications, media) {
   return notifications.map((existing) => {
-    if (existing.id === media.id && (media.episode >= existing.episode || (isValidNumber(existing.season) && media.episode >= media.episodes))) {
+    if (existing.id === media.id && (media.episode >= listEpisode(existing.episode, existing.id) || (isValidNumber(existing.season) && media.episode >= media.episodes))) {
       existing.read = true
     }
     return existing
@@ -145,7 +168,7 @@ export function splitLocalAndSystem(notifications, existing = []) {
     if (settings.value.systemNotify && (button?.length || activation)) {
       if (notification.click_action !== 'VIEW' && isValidNumber(notification.id) &&
         (isValidNumber(notification.episode) || notification.format === 'MOVIE') &&
-        existing.some((n) => n.click_action !== 'VIEW' && matchesRelease(n, notification))) continue
+        existing.some((n) => n.click_action !== 'VIEW' && matchesRelease(n, notification) && !outdates(notification, n))) continue
 
       const systemDetails = {}
       for (const key of SYSTEM_KEYS) {
@@ -176,10 +199,10 @@ export function getFlags(notification, media) {
     && (!media?.mediaListEntry?.progress || (media?.mediaListEntry?.progress === 0 && (media?.mediaListEntry?.status !== 'CURRENT' || !repeating) && media?.mediaListEntry?.status !== 'COMPLETED'))
   const behind =
     Helper.hasList() && !announcement && !delayed
-    && isValidNumber(notification.episode) && notification.episode - 1 >= 1 && media?.mediaListEntry?.status !== 'COMPLETED'
-    && (media?.mediaListEntry?.progress || -1) < (!isValidNumber(notification.season) ? notification.episode : media?.episodes) - 1
+    && isValidNumber(notification.episode) && listEpisode(notification.episode, notification.id) - 1 >= 1 && media?.mediaListEntry?.status !== 'COMPLETED'
+    && (media?.mediaListEntry?.progress || -1) < countOf(notification, media?.episodes) - 1
   const completed =
     !announcement && !delayed && !notWatching && !behind && isValidNumber(notification.episode)
-    && (media?.mediaListEntry?.status === 'COMPLETED' || media?.mediaListEntry?.progress >= (!isValidNumber(notification.season) ? notification.episode : media?.episodes))
+    && (media?.mediaListEntry?.status === 'COMPLETED' || media?.mediaListEntry?.progress >= countOf(notification, media?.episodes))
   return { delayed, announcement, repeating, notWatching, behind, completed }
 }

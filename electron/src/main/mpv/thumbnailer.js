@@ -6,6 +6,7 @@ import { app } from 'electron'
 import Mpv from 'electron-libmpv'
 import * as libraryFs from '../libraryFs.js'
 import { resolveBundledLibmpvPath } from './controller.js'
+import { inspectMedia } from './mediaHead.js'
 
 let thumbTmpDirCache = ''
 function getThumbTmpDir () {
@@ -31,6 +32,8 @@ export class ElectronMpvThumbnailer {
   #initialized = false
   #currentTarget = ''
   #fileLoaded = false
+  /** The player has not yet said that it stands where it was last sent (opening a file sends it to the start). */
+  #restartDue = false
   #destroyed = false
   #generation = 0
   #pendingHover = null
@@ -86,6 +89,8 @@ export class ElectronMpvThumbnailer {
       this.#fileLoaded = true
       this.#resolveWaiter('file-loaded', true)
     } else if (ev.type === 'playback-restart') {
+      if (!this.#fileLoaded) return // of the file before
+      this.#restartDue = false
       this.#resolveWaiter('playback-restart', true)
     } else if (ev.type === 'end-file' && ev.reason === 'error') {
       this.#resolveWaiter('file-loaded', false)
@@ -128,7 +133,7 @@ export class ElectronMpvThumbnailer {
   async #resolveTarget ({ url = '', localPath = '' }) {
     if (localPath && typeof localPath === 'string') {
       const check = await libraryFs.isAllowedVideoPathReal(localPath)
-      if (check.allowed && check.realPath) return check.realPath
+      if (check.allowed && check.realPath) return libraryFs.exactPath(check.realPath)
     }
     const cleaned = String(url || '').trim()
     return /^https?:\/\//i.test(cleaned) ? cleaned : ''
@@ -190,8 +195,12 @@ export class ElectronMpvThumbnailer {
     if (!target || gen !== this.#generation || !this.#ensureInit()) return null
 
     if (this.#currentTarget !== target || !this.#fileLoaded) {
+      const media = await inspectMedia(target, headers)
+      if (media.isRefused || this.#destroyed || gen !== this.#generation) return null
+      headers = media.headers
       this.#currentTarget = target
       this.#fileLoaded = false
+      this.#restartDue = true
       const loaded = this.#waitFor('file-loaded', 6000)
       try { this.#player.command('change-list', 'http-header-fields', 'clr', '') } catch {}
       if (headers && typeof headers === 'object') {
@@ -204,14 +213,22 @@ export class ElectronMpvThumbnailer {
         }
       }
       this.#player.property('pause', true)
-      this.#player.command('loadfile', target, 'replace')
+      this.#player.property('access-references', media.followsReferences ? 'yes' : 'no')
+      this.#player.command('loadfile', media.target, 'replace')
       const ok = await loaded
       if (!ok || this.#destroyed || gen !== this.#generation) return null
     }
 
+    // A late arrival at the place before would otherwise pass for this one, and its picture be kept under this time.
+    if (this.#restartDue && !await this.#waitFor('playback-restart', 2500)) {
+      if (gen === this.#generation) this.#fileLoaded = false // it may never come: the next picture opens the file again
+      return null
+    }
+    if (this.#destroyed || gen !== this.#generation) return null
     const restarted = this.#waitFor('playback-restart', 2500)
+    this.#restartDue = true
     this.#player.command('seek', String(Math.max(0, Number(timeSec) || 0)), 'absolute+keyframes')
-    await restarted
+    if (!await restarted) return null
     if (this.#destroyed || gen !== this.#generation) return null
 
     const thumbDir = getThumbTmpDir()

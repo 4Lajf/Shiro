@@ -3,6 +3,9 @@
 // per show per check; the start's read and a server notice only report a show. The case that started it (2026-11-13): with
 // nothing watched, episodes 1 and 2 of a show were started within 20 seconds, by two parts that each took one.
 import assert from 'node:assert/strict'
+import { noteEpisodeZero, learnEpisodeZero, episodeZeroVersion, cardEpisode } from '../common/modules/anime/nextEpisode.js'
+import { oldNumber, movedWaiting, movedFloors, movedJobs, movedAsked, movedProofs, movedFiles } from '../common/modules/seasonal/grab/oldNumbers.js'
+import { firstAfterFloor } from '../common/modules/seasonal/grab/behindBacklog.js'
 import { nextInOrder, createByItself, lastEpisodeOfJustFinished, LAST_EPISODE_DAYS } from '../common/modules/seasonal/grab/byItself.js'
 
 // ---- the next episode in order ----
@@ -109,6 +112,61 @@ assert.equal(round.givenLately(9), false)
   assert.equal(lastEpisodeOfJustFinished({ ...show, endDate: null }, 12, ended + day), false)
   assert.equal(lastEpisodeOfJustFinished({ ...show, episodes: null }, 12, ended + day), false)
   assert.equal(lastEpisodeOfJustFinished(null, 12, ended + day), false)
+}
+
+// A show with an episode 0 (146065): AniList counts 6 aired and 5 watched, its files are 0 to 5.
+{
+  noteEpisodeZero(146065, true)
+  const next = (o) => nextInOrder({ anilistId: 146065, ...o })
+  assert.equal(next({ progress: 0, latestAired: 6 }), 0, 'the prologue first')
+  assert.equal(next({ progress: 5, latestAired: 6 }), 5)
+  assert.equal(next({ progress: 6, latestAired: 6 }), null, 'there is no episode 6 yet')
+  assert.equal(next({ progress: 0, latestAired: 6, taken: (_id, ep) => ep === 0 }), 1)
+  assert.equal(next({ progress: 0, latestAired: 0 }), null)
+  const now = new Date(2026, 10, 15).getTime()
+  const show = { id: 146065, status: 'FINISHED', episodes: 13, endDate: { year: 2026, month: 11, day: 14 } }
+  assert.deepEqual([lastEpisodeOfJustFinished(show, 12, now), lastEpisodeOfJustFinished(show, 13, now)], [true, false])
+}
+
+// A card made before the show's numbers were known names the right episode once they are, and whoever draws it is told.
+{
+  const card = { media: { id: 20657 }, nextEpisode: 6, isFromZero: false }
+  let told = 0
+  const stop = episodeZeroVersion.subscribe(() => { told++ })
+  await learnEpisodeZero([card.media], { waitMs: 1, ask: () => new Promise((resolve) => setTimeout(() => resolve([{}]), 30)) })
+  assert.deepEqual([cardEpisode(card), told], [6, 1], 'not known in time')
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.deepEqual([cardEpisode(card), told], [5, 2])
+  assert.equal(cardEpisode({ ...card, nextEpisode: 5, isFromZero: true }), 5)
+  noteEpisodeZero(20657, null)
+  assert.equal(cardEpisode(card), 5, 'a lookup that failed later takes nothing back')
+  stop()
+}
+
+// Records of a show with an episode 0 as the versions before its own numbers wrote them: AniList's count, one higher (oldNumbers.js).
+{
+  assert.equal(oldNumber(6, '[Group] Some Show - 05 (1080p) [ABCD1234].mkv', false), 5, 'its file says so')
+  assert.equal(oldNumber(6, '[Group] Some Show - 06 (1080p) [ABCD1234].mkv', true), 6, 'asked of a source that counts as the show does')
+  assert.equal(oldNumber(6, '[Group] Some Show - 29 (1080p).mkv', true), 5, 'numbered on from the season before')
+  assert.deepEqual([oldNumber(6, null, true), oldNumber(6, null, false), oldNumber(1, null, true), oldNumber(0, null, true)], [5, 6, 0, 0])
+
+  const ids = new Set([146065])
+  const waiting = movedWaiting({ episodes: [{ anilistId: 146065, episode: 6, since: 1 }, { anilistId: 9, episode: 6, since: 1 }], dropped: ['146065:3', '9:3'], notified: [], none: ['146065:6'], readAt: { '146065:6': 5, '9:6': 5 } }, ids, true)
+  assert.deepEqual(waiting, { episodes: [{ anilistId: 146065, episode: 5, since: 1 }, { anilistId: 9, episode: 6, since: 1 }], dropped: ['146065:2', '9:3'], notified: [], none: ['146065:5'], readAt: { '146065:5': 5, '9:6': 5 } })
+  assert.deepEqual(movedAsked({ 146065: { whenAvailable: { from: 1 }, enabled: true }, 9: { whenAvailable: { from: 1 } } }, ids, true), { 146065: { whenAvailable: { from: 0 }, enabled: true }, 9: { whenAvailable: { from: 1 } } })
+  assert.deepEqual(movedJobs([{ id: 'a', anilistId: 146065, episodes: [1, 2, 3], remaining: [2, 3] }], ids), [{ id: 'a', anilistId: 146065, episodes: [0, 1, 2], remaining: [1, 2] }])
+
+  // "Latest only" from the time 6 had aired: the newest, episode 5, is still the one that comes.
+  const { floors } = movedFloors({ floors: { 146065: 5, 9: 5 }, acknowledgedFloors: {} }, ids)
+  assert.deepEqual(floors, { 146065: 4, 9: 5 })
+  assert.equal(nextInOrder({ anilistId: 146065, progress: 2, latestAired: 6, minEpisode: firstAfterFloor(floors[146065], 146065) }), 5)
+
+  // The proof of the file and its place in the Library go along; the viewer's own word for a file stays.
+  const file = (fileHash, episode, name, more) => ({ fileHash, mediaId: 146065, episode, seasonalRuntimeVerified: true, seasonalFilePath: name, ...more })
+  const proofs = movedProofs([{ hash: 'aa', files: [file('f1', 6, 'Some Show - 05.mkv'), file('f2', 6, 'Some Show - 06.mkv'), file('f3', 6, 'Some Show - 05.mkv', { locked: true })] }], ids, true)
+  assert.deepEqual(proofs.map(({ hash, mappings }) => [hash, mappings.map((m) => [m.fileHash, m.targetEpisode])]), [['aa', [['f1', 5]]]])
+  const files = movedFiles({ 'D:\\A\\Some Show - 05.mkv': { mediaId: 146065, episode: 6, size: 1 }, 'D:\\A\\Other - 06.mkv': { mediaId: 146065, episode: 6, size: 1 }, 'D:\\B\\Some Show - 05.mkv': { mediaId: 146065, episode: 6, size: 1, byViewer: true } }, proofs, ids, true)
+  assert.deepEqual(files, [{ mediaId: 146065, episode: 5, size: 1, path: 'D:\\A\\Some Show - 05.mkv' }])
 }
 
 console.log('by-itself selftest: ok')

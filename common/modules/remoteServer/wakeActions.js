@@ -34,7 +34,7 @@ export async function wakeRemoteHostPc (serverLabel = 'PC') {
         await wakeRemoteApp({ quiet: false, waitForReady: true }).catch(() => {})
         return true
       }
-      return Boolean(check?.ok || remoteServerState.value?.status === 'connected')
+      return Boolean(check?.ok || check?.starting || remoteServerState.value?.status === 'connected')
     }
     const t1 = setTimeout(() => {
       checkAndAutoStart().catch(() => {})

@@ -282,6 +282,7 @@ export function * chunks (arr, n) {
 /** @param {Date} date */
 export function since (date) {
   const secondsElapsed = (date.getTime() - Date.now()) / 1000
+  if (!Number.isFinite(secondsElapsed)) return ''
   for (const key in ranges) {
     if (ranges[key] < Math.abs(secondsElapsed)) {
       const delta = secondsElapsed / ranges[key]
@@ -289,6 +290,7 @@ export function since (date) {
       return formatter.format(Math.round(delta), key)
     }
   }
+  return 'just now'
 }
 
 /** @param {Date} date */
@@ -551,6 +553,27 @@ export function matchKeys(nest, phrase, keys, threshold = 0.4) {
   })
 }
 
+/** The soft matches of the search at hand, by phrase: a list asks for the same ones several times at each letter. */
+let softAsked = ''
+/** @type {Map<string, boolean>} */
+const softAnswers = new Map()
+/** Whether a phrase is like the search, wherever in it the words stand. @param {string} search @param {string} phrase @param {number} threshold */
+function isSoftMatch(search, phrase, threshold) {
+  if (!search.trim()) return true // nothing but signs was typed: all of them, as in a Fuse search
+  if (!phrase.trim()) return false
+  const asked = `${threshold}:${search}`
+  if (asked !== softAsked || softAnswers.size > 10_000) {
+    softAnswers.clear()
+    softAsked = asked
+  }
+  let isMatch = softAnswers.get(phrase)
+  if (isMatch === undefined) {
+    isMatch = Fuse.match(search, phrase, { threshold, ignoreLocation: true, useExtendedSearch: true, isCaseSensitive: false }).isMatch
+    softAnswers.set(phrase, isMatch)
+  }
+  return isMatch
+}
+
 /**
  * Matches a search phrase against a given phrase or list of phrases using exact matching,
  * substring inclusion, and Levenshtein distance for fuzzy matching.
@@ -573,12 +596,12 @@ export function matchPhrase(search, phrase, threshold, strict = false, soft = fa
         if (levenshtein(normalizedSearch, normalizedPhrase) <= threshold) return true
       } else {
         if (normalizedSearch.includes(normalizedPhrase)) return true
-        const searchWords = normalizedSearch.split(/\s+/)
         if (!soft) {
+          const searchWords = normalizedSearch.split(/\s+/)
           for (let word of searchWords) {
             if (levenshtein(word, normalizedPhrase) <= threshold) return true
           }
-        } else return new Fuse([normalizedPhrase], { includeScore: true, threshold, ignoreLocation: true, useExtendedSearch: true, isCaseSensitive: false }).search(normalizedSearch)?.length > 0
+        } else return isSoftMatch(normalizedSearch, normalizedPhrase, threshold)
       }
     }
   }
@@ -606,6 +629,20 @@ export function uniqueStore(store) {
   }
 }
 
+/**
+ * The name itself, or with the first number behind it that is not taken ("New Releases 2").
+ * @param {string} name
+ * @param {Iterable<string>} taken
+ * @returns {string}
+ */
+export function freeName(name, taken) {
+  const names = new Set(taken)
+  if (!names.has(name)) return name
+  let n = 2
+  while (names.has(`${name ?? ''} ${n}`.trim())) n++
+  return `${name ?? ''} ${n}`.trim()
+}
+
 export function capitalize(str) {
   return str?.replace(/\b\w/g, char => char.toUpperCase())
 }
@@ -621,6 +658,17 @@ export function debounce (fn, time = 0) {
     timeout = setTimeout(later, time)
     timeout.unref?.()
   }
+}
+
+/**
+ * The name of a file the viewer exports, with the day and the time here: on Android a second one of the same name replaces the first
+ * without a word.
+ *
+ * @param {string} name @param {string} extension @param {Date} [now]
+ */
+export function exportFileName (name, extension, now = new Date()) {
+  const two = (n) => String(n).padStart(2, '0')
+  return `${name}-${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}.${extension}`
 }
 
 /**
@@ -915,8 +963,8 @@ export const defaults = {
   // Settings -> App -> Troubleshooting: the raw error under the app's own error lines, with a copy button (errorDetails.js).
   showErrorDetails: false,
   libraryFolders: [],
-  /** Automatically broadcast & sync library data (offline list, notes, episode progress in eps/minutes) with other Shiro devices on the same local network. App settings are never synced. */
-  lanLibrarySync: true,
+  /** Opt-in automatic sync of library data (offline list, notes, episode progress) with other Shiro devices on the same home Wi-Fi. App settings are never synced. */
+  lanLibrarySync: false,
   /** Remote companion server (Shiro PC or custom anime-release-index server) for TV offload & LAN streaming (R528 / item 2.51). */
   remoteServer: {
     enabled: false,
@@ -954,7 +1002,7 @@ export const defaults = {
   playerPath: '',
   playerSeek: 5,
   warnOnCellular: SUPPORTS.isAndroid && !SUPPORTS.isTV,
-  autoDeleteOfflineWatched: true,
+  autoDeleteOfflineWatched: false,
   storageCleanupEnabled: false,
   storageMaxGb: 50,
   storageDeleteWatchedDays: 14,
@@ -1009,7 +1057,7 @@ export const defaults = {
   playerChapterSkip: 'embedded',
   torboxEnabled: true,
   torboxApiKey: '',
-  torboxUseUsenet: true,
+  torboxUseUsenet: false,
   relayServer: {
     enabled: true,
     url: '',

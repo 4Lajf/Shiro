@@ -724,7 +724,7 @@ async function main () {
         const txt = panel.innerText || '';
         const tag = [...panel.querySelectorAll('.ol-file-tag')].find(el => /different release/i.test(el.textContent || ''));
         return {
-          waiting: /waiting for peers/i.test(txt),
+          waiting: /waiting for others/i.test(txt),
           hasGuestFile: txt.includes('[Erai-raws] E2E Show - 01'),
           hasTag: !!tag,
           tagWarn: !!tag?.classList.contains('is-warn'),

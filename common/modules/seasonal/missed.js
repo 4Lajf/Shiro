@@ -1,10 +1,11 @@
 import { lastAired, nextAiring, airingAt } from '@/modules/anime/anime.js'
+import { episodeToGoOnWith, fileEpisode, hasEpisodeZero, learnEpisodeZero } from '@/modules/anime/nextEpisode.js'
 import { shouldHideChineseAnime } from '@/modules/anime/chineseFilter.js'
 import { settings } from '@/modules/settings.js'
 import { getAnimeProgress } from '@/modules/anime/animeprogress.js'
 import { cache, caches } from '@/modules/cache.js'
 import { getSeasonalListEntries } from './listTargets.js'
-import { collectScheduleEntries, startOfLocalDay } from './weekSchedule.js'
+import { collectScheduleEntries, startOfLocalDay, addLocalDays } from './weekSchedule.js'
 import { anilistClient, currentSeason, currentYear } from '@/modules/providers/anilist/anilist.js'
 import { resolveCardActivityMs, indexLocalProgressMs } from '@/modules/library/filterSort.js'
 import Helper from '@/modules/providers/helper.js'
@@ -24,7 +25,7 @@ function resolveLastActivityMs (media, localProgressMap = null) {
   if (id != null) {
     try {
       // Also check current episode progress record if present
-      const cur = getAnimeProgress({ mediaId: id, episode: media?.mediaListEntry?.progress })
+      const cur = getAnimeProgress({ mediaId: id, episode: fileEpisode(media?.mediaListEntry?.progress, id) })
       if (cur?.updatedAt && Number(cur.updatedAt) > base) base = Number(cur.updatedAt)
     } catch (_) {}
   }
@@ -81,7 +82,7 @@ function resolveAiringAt (media) {
 function toCard (media, progress, aired, { onList = true } = {}) {
   const airing = resolveAiringAt(media)
   // Only target a missing *aired* episode — never the upcoming unaired release.
-  const nextMissing = progress < aired ? progress + 1 : null
+  const nextMissing = progress < aired ? episodeToGoOnWith(progress, hasEpisodeZero(media?.id)) : null
   const upcomingEp = media?.nextAiringEpisode?.episode
     ?? nextAiring(media?.airingSchedule?.nodes)?.episode
     ?? null
@@ -92,6 +93,7 @@ function toCard (media, progress, aired, { onList = true } = {}) {
     progress,
     latestAired: aired,
     nextEpisode: nextMissing,
+    isFromZero: hasEpisodeZero(media?.id),
     upcomingEpisode: upcomingEp != null ? Number(upcomingEp) : null,
     /** Absolute ms of next air — from stock airingAt(); null if none */
     airsAtMs: airing?.time ? airing.time.getTime() : null,
@@ -125,10 +127,11 @@ function sortByBehind (a, b) {
  */
 export async function buildDayCards (dayAnchor = Date.now()) {
   const now = Date.now()
-  const dayStart = startOfLocalDay(dayAnchor).getTime()
-  const dayEnd = dayStart + DAY_MS
+  const dayStartDate = startOfLocalDay(dayAnchor)
+  const dayStart = dayStartDate.getTime()
+  const dayEnd = addLocalDays(dayStartDate, 1).getTime()
   const signedIn = Helper.hasList()
-  let entries = await collectScheduleEntries(dayStart, dayEnd, { listOnly: true })
+  let entries = await collectScheduleEntries(dayStart, dayEnd, { listOnly: true, stored: true })
 
   // Signed out: merge the season's public AniList RELEASING pool (the same pool publicAiringCards uses)
   // so today's shows never leak past the "Airing next" divider when AnimeSchedule omits them.
@@ -142,6 +145,9 @@ export async function buildDayCards (dayAnchor = Date.now()) {
     entries = [...byKey.values()]
     entries = entries.filter((entry) => !shouldHideChineseAnime(entry.media, settings.value.chineseAnime))
   }
+
+  const out = entries.filter((entry) => entry.onList && entry.airsAtMs <= now).map(({ media }) => media)
+  await learnEpisodeZero(out)
 
   return entries
     .map((entry) => {
@@ -157,7 +163,8 @@ export async function buildDayCards (dayAnchor = Date.now()) {
         latestAired: aired || progress,
         dayEpisode: entry.episode,
         // Day schedule: only treat as grab/play target once it has aired.
-        nextEpisode: notYet ? null : entry.episode,
+        nextEpisode: notYet ? null : fileEpisode(entry.episode, entry.media?.id),
+        isFromZero: hasEpisodeZero(entry.media?.id),
         upcomingEpisode: notYet ? entry.episode : (entry.media?.nextAiringEpisode?.episode ?? null),
         airsAtMs: entry.airsAtMs,
         airingAtInfo: {
@@ -211,8 +218,8 @@ export async function buildSeasonalHomeCards () {
   // Airing follows the user's seasonal listTargets setting; Continue Watching always reads CURRENT + REPEATING
   // so Home and Library's Watching tab always agree on membership even if the user unticks Rewatching in AutoGrab.
   const [airingEntries, watchingEntries] = await Promise.all([
-    getSeasonalListEntries(),
-    getSeasonalListEntries({ statuses: ['CURRENT', 'REPEATING'] })
+    getSeasonalListEntries({ stored: true }),
+    getSeasonalListEntries({ statuses: ['CURRENT', 'REPEATING'], stored: true })
   ])
   let localProgressMap = null
   try {
@@ -223,6 +230,9 @@ export async function buildSeasonalHomeCards () {
   /** @type {import('./types.js').MissedCard[]} */
   const catchUp = []
   const seenCatchUp = new Set()
+  // Where a show is gone on with: one with an episode 0 is a number behind its list count.
+  const behind = [...airingEntries, ...watchingEntries].filter(({ media, progress }) => media?.format !== 'MUSIC' && progress < resolveLatestAired(media))
+  await learnEpisodeZero(behind.map(({ media }) => media))
 
   for (const { media, progress } of airingEntries) {
     if (media.format === 'MUSIC') continue
@@ -258,7 +268,10 @@ export async function buildSeasonalHomeCards () {
  */
 async function publicAiringMedia () {
   const res = await anilistClient.search({ method: 'Search', filterChinese: true, sort: 'POPULARITY_DESC', status: ['RELEASING'], season: currentSeason, year: currentYear, perPage: 30 })
-  return (res?.data?.Page?.media || []).filter((media) => media?.id && media.format !== 'MUSIC')
+  const medias = (res?.data?.Page?.media || []).filter((media) => media?.id && media.format !== 'MUSIC')
+  // AniList did not answer and nothing was stored: a failure, so the cards already shown stay.
+  if (!medias.length && (res?.fromFallback || res?.errors?.length)) throw new Error('the airing shows did not load')
+  return medias
 }
 
 /**

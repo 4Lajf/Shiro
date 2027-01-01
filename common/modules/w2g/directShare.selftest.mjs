@@ -439,10 +439,12 @@ async function runOwnCopyAndFileAgnosticTest () {
   const addedMagnets = []
   let virtualOpened = 0
   let virtualClosed = 0
+  const notices = []
+  const rtcs = []
 
   try {
     const MockWebSocket = makeInMemoryRelayHub()
-    const MockRTCPC = makeMockRtcFactory()
+    const MockRTCPC = class extends makeMockRtcFactory() { constructor (cfg) { super(cfg); rtcs.push(this) } }
     const diskFile = new LocalDiskFile({ path: filePath, name: '[SubsPlease] Frieren - 01 (1080p).mkv', size: sourceBytes.length })
     const hostUrl = await hostServer.expose(diskFile)
 
@@ -500,6 +502,8 @@ async function runOwnCopyAndFileAgnosticTest () {
     hostShare = createDirectShareController({ RTCPeerConnectionImpl: MockRTCPC })
     guestShare = createDirectShareController({
       RTCPeerConnectionImpl: MockRTCPC,
+      hostWordMs: 250,
+      onNotify: (_kind, title) => notices.push(title),
       onOpenVirtualStream: () => { virtualOpened += 1 },
       onCloseVirtualStream: () => { virtualClosed += 1 }
     })
@@ -537,6 +541,24 @@ async function runOwnCopyAndFileAgnosticTest () {
     assert.equal(live.hasState, true)
     assert.equal(live.paused, true)
     assert.ok(Math.abs(live.time - 123.45) < 0.05)
+
+    // The host shares another file, then stops: the guest moves on with it and is warned of nothing.
+    guestClient.setUseOwnCopy(false)
+    guestShare.connectGuest()
+    await waitFor(() => guestShare.status.value.state === 'connected', 3000, 'guest streams again')
+    const shared = hostShare.startHostShare({ name: 'Another.mkv', size: diskFile.size, type: diskFile.type, url: hostUrl })
+    await waitFor(() => guestShare.status.value.state === 'connected' && guestShare.status.value.file?.id === shared.id, 3000, 'guest streams the other file')
+    hostShare.stopHostShare()
+    await waitFor(() => guestShare.status.value.state === 'idle', 3000, 'guest knows it stopped')
+    await new Promise((resolve) => setTimeout(resolve, 350))
+    assert.deepEqual(notices, [])
+
+    // A stream that ends with no word from the host is a failure, said once.
+    hostShare.startHostShare({ name: diskFile.name, size: diskFile.size, type: diskFile.type, url: hostUrl })
+    await waitFor(() => guestShare.status.value.state === 'connected', 3000, 'guest streams once more')
+    rtcs.findLast((pc) => pc.localDescription?.type === 'offer').close()
+    await waitFor(() => guestShare.status.value.state === 'failed', 3000, 'the lost stream is told')
+    assert.deepEqual(notices, ['Direct file stream failed'])
   } finally {
     hostShare?.destroy()
     guestShare?.destroy()
@@ -548,5 +570,41 @@ async function runOwnCopyAndFileAgnosticTest () {
 }
 
 await runOwnCopyAndFileAgnosticTest()
+
+// A guest who opens their own copy while the connection still waits for its servers is left alone: nothing connects, nothing warns.
+{
+  const { writable } = await import('simple-store-svelte')
+  let serversAnswer
+  let connections = 0
+  const notices = []
+  const signals = []
+  const client = Object.assign(new EventTarget(), {
+    isHost: false,
+    useOwnCopy: writable(false),
+    directFile: writable(null),
+    getIceServers: () => new Promise((resolve) => { serversAnswer = resolve }),
+    sendRtcSignal: (_to, signal) => { signals.push(signal.kind) }
+  })
+  const share = createDirectShareController({
+    RTCPeerConnectionImpl: class { constructor () { connections++ } close () {} },
+    connectTimeoutMs: 20,
+    onNotify: (_kind, title) => notices.push(title)
+  })
+  share.bindClient(client)
+  client.dispatchEvent(new CustomEvent('direct-file', { detail: { id: 'share-0001', name: 'ep.mkv', size: 5, type: 'video/x-matroska', hostId: 'host' } }))
+  assert.equal(share.status.value.state, 'connecting')
+  share.useOwnCopy()
+  serversAnswer([])
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.equal(share.status.value.state, 'available')
+  assert.deepEqual([connections, signals, notices], [0, [], []])
+
+  // Asked for again, it connects.
+  assert.equal(share.connectGuest(), true)
+  serversAnswer([])
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual([connections, signals], [1, ['request']])
+  share.destroy()
+}
 
 console.log('w2g directShare selftest: ok')

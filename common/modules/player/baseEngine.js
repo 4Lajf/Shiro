@@ -79,7 +79,12 @@ export class BasePlayerEngine extends EventTarget {
   }
 
   get activeSubId () {
-    const sel = this._tracks.sub.find((t) => t.selected)
+    const subs = this._tracks.sub
+    const explicitPrimary = subs.find((t) => t.selected && t.mainSelection === 0)
+    if (explicitPrimary) return explicitPrimary.id
+    if (subs.some((t) => t.selected && t.mainSelection != null)) return 'no'
+    const secId = this._secondarySubId !== 'no' && this._secondarySubId != null ? Number(this._secondarySubId) : null
+    const sel = subs.find((t) => t.selected && (secId == null || Number(t.id) !== secId))
     return sel ? sel.id : 'no'
   }
 
@@ -148,7 +153,9 @@ export class BasePlayerEngine extends EventTarget {
   async selectSubtitleTrack (_idOrNo) {}
   async selectSecondarySubtitleTrack (_idOrNo) {}
   async addExternalSubtitle (_source, _select = true) { return null }
+  async addExternalAudio (_source, _select = false) { return null }
   async setSubtitleDelay (_seconds) {}
+  async setSecondarySubtitleDelay (_seconds) {}
   async setAudioDelay (_seconds) {}
   async setSubtitleStyle (_opts) {}
   async setVideoFit (_fit) {}
@@ -169,6 +176,8 @@ export class BasePlayerEngine extends EventTarget {
   async setScreenBrightness (_level) {}
   async frameStep (_dir = 1) {}
   async setAbLoop (_action) {}
+  /** Loading clears the loop: set again for the same video, in the engine's own time (below 0: before the start of this stream). */
+  async restoreAbLoop (loop) { this._abLoop = { a: loop?.a ?? null, b: loop?.b ?? null } }
   async setMatchFrameRate (_enabled) {}
   async screenshot (_opts = { includeSubs: true }) { return null }
   async getStats () {

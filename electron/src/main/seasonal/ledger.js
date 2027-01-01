@@ -1,9 +1,11 @@
 import { app } from 'electron'
 import { join } from 'node:path'
-import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from 'node:fs'
+import { writeFileSync, renameSync, mkdirSync } from 'node:fs'
 import Debug from 'debug'
 import { mergePrivatelyAvailable } from '../../../../common/modules/seasonal/grab/privateAvailability.js'
 import { GRAB_ROW_MAX_AGE_MS, rowStands } from '../../../../common/modules/seasonal/grab/rowAge.js'
+import { moveLedger } from '../../../../common/modules/seasonal/grab/oldNumbers.js'
+import { readJsonKept } from '../atomicJson.js'
 const debug = Debug('ui:seasonal:ledger')
 
 const HASH_MAX_AGE_MS = 45 * 24 * 60 * 60 * 1000
@@ -62,13 +64,29 @@ function emptyLedger () {
     stuckHashes: Object.create(null),
     seenGuids: Object.create(null),
     grabs: Object.create(null),
-    declined: Object.create(null)
+    declined: Object.create(null),
+    fromZero: Object.create(null)
   }
 }
 
 /** @type {ReturnType<typeof emptyLedger>} */
 let cache = emptyLedger()
 let loaded = false
+/** The file is there but could not be read (another program holds it): nothing is written over it, and it is asked for again at every use. */
+let unread = false
+/** What was recorded meanwhile, recorded again on top of the file once it can be read. @type {Array<() => void>} */
+const recordedMeanwhile = []
+
+/** Whether the record could not be read: what it says of an episode (also "not wanted") is not known then. */
+export function ledgerUnread () {
+  loadLedger()
+  return unread
+}
+
+/** @param {() => void} change */
+function doAgainOnceRead (change) {
+  if (unread) recordedMeanwhile.push(change)
+}
 
 /**
  * Before the one-day rule, a release given up for moving nothing was marked among the "tried" ones, with their 45 days. The marks
@@ -90,32 +108,57 @@ export function moveOldStuckMarks (ledger) {
   return moved
 }
 
+/**
+ * A built-in Usenet download lives as long as the page that started it. A record that still names one of an earlier run, or of a
+ * page that was loaded again, says that it was cut off; the app looks at the episode again (client.js).
+ * @param {Record<string, any>} grabs @param {(id: string) => boolean} [isOver] which downloads; all of them without it
+ * @returns {number} how many records changed
+ */
+function cutOffUsenetRows (grabs, isOver = () => true) {
+  let changed = 0
+  for (const [key, row] of Object.entries(grabs)) {
+    if (!row?.usenetJob || !isOver(row.usenetJob)) continue
+    grabs[key] = { ...row, status: 'failed', reason: 'enqueue_failed', detail: { cause: 'usenet_interrupted' }, usenetJob: null, updatedAt: Date.now() }
+    changed++
+  }
+  return changed
+}
+
+/** The page that ran these built-in Usenet downloads is gone. @param {Set<string>} ids */
+export function usenetJobsCutOff (ids) {
+  loadLedger()
+  if (cutOffUsenetRows(cache.grabs, (id) => ids.has(id))) saveLedger()
+}
+
 export function loadLedger () {
-  if (loaded) return cache
+  if (loaded && !unread) return cache
+  const { data: raw, unread: still } = readJsonKept(ledgerPath(), { tries: loaded ? 1 : 3 })
   loaded = true
-  try {
-    const path = ledgerPath()
-    if (existsSync(path)) {
-      const raw = JSON.parse(readFileSync(path, 'utf8'))
-      cache = {
-        seenHashes: toNullProtoMap(raw?.seenHashes),
-        seenFor: toNullProtoNestedMap(raw?.seenFor),
-        stuckHashes: toNullProtoMap(raw?.stuckHashes),
-        seenGuids: toNullProtoMap(raw?.seenGuids),
-        grabs: toNullProtoMap(raw?.grabs),
-        declined: toNullProtoMap(raw?.declined)
-      }
-      moveOldStuckMarks(cache)
+  unread = still
+  if (still) {
+    debug('the record could not be read; it is asked for again')
+    return cache
+  }
+  if (raw) {
+    cache = {
+      seenHashes: toNullProtoMap(raw.seenHashes),
+      seenFor: toNullProtoNestedMap(raw.seenFor),
+      stuckHashes: toNullProtoMap(raw.stuckHashes),
+      seenGuids: toNullProtoMap(raw.seenGuids),
+      grabs: toNullProtoMap(raw.grabs),
+      declined: toNullProtoMap(raw.declined),
+      fromZero: toNullProtoMap(raw.fromZero)
     }
-  } catch (e) {
-    debug('load failed', e)
-    cache = emptyLedger()
+    moveOldStuckMarks(cache)
+    cutOffUsenetRows(cache.grabs) // what this run recorded comes on top, below
   }
   pruneLedger()
+  for (const change of recordedMeanwhile.splice(0)) change()
   return cache
 }
 
 export function saveLedger () {
+  if (unread) return
   try {
     const dir = join(app.getPath('userData'), 'seasonal')
     mkdirSync(dir, { recursive: true })
@@ -160,6 +203,7 @@ export function pruneLedger (now = Date.now()) {
  */
 export function pruneGrabsByProgress (progressById = {}) {
   loadLedger()
+  doAgainOnceRead(() => pruneGrabsByProgress(progressById))
   let changed = false
   for (const key of Object.keys(cache.grabs || {})) {
     const [idStr, epStr] = key.split(':')
@@ -174,6 +218,22 @@ export function pruneGrabsByProgress (progressById = {}) {
   }
   if (changed) saveLedger()
   return changed
+}
+
+/**
+ * These shows are now known to have an episode 0: what was recorded of them by AniList's count is moved to their own numbers
+ * (oldNumbers.js), once for each show (`fromZero` in the record). Returns whether any was new.
+ * @param {{ ids?: number[], served?: boolean }} shows
+ */
+export function countFromZero ({ ids = [], served = false } = {}) {
+  loadLedger()
+  doAgainOnceRead(() => countFromZero({ ids, served }))
+  const now = new Set((Array.isArray(ids) ? ids : []).map(Number).filter((id) => Number.isSafeInteger(id) && id > 0 && !cache.fromZero[id]))
+  if (!now.size) return false
+  moveLedger(cache, now, served === true)
+  for (const id of now) cache.fromZero[id] = 1
+  saveLedger()
+  return true
 }
 
 /** The episodes a release was taken for (`seenFor`): one note per show and episode. @param {string} hash @param {string} key */
@@ -242,6 +302,7 @@ export function getGrab (anilistId, episode) {
 
 export function markSeen (item) {
   loadLedger()
+  doAgainOnceRead(() => markSeen(item))
   const now = Date.now()
   if (isSafeKey(item?.infoHash)) {
     cache.seenHashes[item.infoHash] = now
@@ -256,12 +317,14 @@ export function markSeen (item) {
  */
 export function upsertGrab (event) {
   loadLedger()
+  doAgainOnceRead(() => upsertGrab(event))
   if (event.anilistId == null || event.episode == null) return
   const key = `${event.anilistId}:${event.episode}`
   const now = Date.now()
   // `updatedAt` moves on every sweep; the pending-decisions banner needs when this episode was
   // first tried (`decisionClock`), so that is kept from the row's first write onwards.
-  const firstAttemptAt = Number(cache.grabs[key]?.firstAttemptAt) || Number(event.firstAttemptAt) || now
+  // An earlier one named with the event is taken: a retry by hand starts the row anew (client.js `retryGrab`).
+  const firstAttemptAt = Math.min(Number(cache.grabs[key]?.firstAttemptAt) || now, Number(event.firstAttemptAt) || now)
   // What is on disk for this row and its hash, without the clock: a sweep re-recording the same refusal changes nothing worth a write.
   const sameRow = (row) => JSON.stringify(row ? { ...row, updatedAt: 0 } : null)
   const before = sameRow(cache.grabs[key])
@@ -298,6 +361,7 @@ export function upsertGrab (event) {
 
 export function dismissGrab (anilistId, episode) {
   loadLedger()
+  doAgainOnceRead(() => dismissGrab(anilistId, episode))
   const key = `${anilistId}:${episode}`
   const prev = cache.grabs[key]
   if (prev) {
@@ -320,6 +384,7 @@ export function dismissGrab (anilistId, episode) {
  */
 export function declineGrab (anilistId, episode, reason = 'user') {
   loadLedger()
+  doAgainOnceRead(() => declineGrab(anilistId, episode, reason))
   if (anilistId == null || episode == null) return
   const key = `${anilistId}:${episode}`
   const prev = cache.grabs[key]
@@ -330,12 +395,50 @@ export function declineGrab (anilistId, episode, reason = 'user') {
 }
 
 /**
+ * What an episode's record says when its download is not the removed one's business: another release runs or is there, or the removed
+ * one had been given up already, and clearing it away must not stop the next.
+ * @param {any} row
+ */
+const standsApart = (row) => !!row && (row.reason === 'dead_swarm' || ['matched', 'queued', 'downloading', 'ready', 'queued_nzb'].includes(row.status))
+
+/**
+ * Not wanted any more: every episode taken from this download (or only `episode`), and `target`, the one it was started for by hand:
+ * such a download has no record, so the next check fetched its episode again.
+ * @param {string} hash
+ * @param {{ episode?: number | null, reason?: string, target?: { anilistId?: number, episode?: number } | null, now?: number }} [o]
+ * @returns {number} how many episodes were recorded
+ */
+function declineHash (hash, { episode = null, reason = 'removed', target = null, now = Date.now() } = {}) {
+  const wanted = String(hash || '').toLowerCase()
+  if (!wanted) return 0
+  let count = 0
+  const decline = (/** @type {string} */ key) => {
+    delete cache.grabs[key]
+    cache.declined[key] = { at: now, reason }
+    forgetSeen(wanted, key)
+    count++
+  }
+  for (const [key, row] of Object.entries(cache.grabs)) {
+    if (String(row?.hash || '').toLowerCase() !== wanted || row.reason === 'dead_swarm') continue
+    if (episode != null && Number(row.episode) !== Number(episode)) continue
+    decline(key)
+  }
+  if (Number(target?.anilistId) > 0 && target?.episode != null && Number.isFinite(Number(target.episode))) {
+    const key = `${Number(target.anilistId)}:${Number(target.episode)}`
+    if (!standsApart(cache.grabs[key]) && !declineStands(cache.declined[key], now)) decline(key)
+  }
+  return count
+}
+
+/**
  * Decline many episodes or hashes in one pass with a single disk write (`saveLedger`).
- * @param {Array<{ anilistId?: number, episode?: number, infoHash?: string, reason?: string }>} items
+ * @param {Array<{ anilistId?: number, episode?: number, infoHash?: string, reason?: string, target?: { anilistId: number, episode: number } | null }>} items
+ *   `target`, beside an `infoHash`: the episode that download was started for (`declineHash`)
  * @returns {number}
  */
 export function declineGrabs (items = []) {
   loadLedger()
+  doAgainOnceRead(() => declineGrabs(items))
   if (!Array.isArray(items) || !items.length) return 0
   const now = Date.now()
   let count = 0
@@ -343,16 +446,7 @@ export function declineGrabs (items = []) {
     if (!item) continue
     const reason = item.reason || 'user'
     if (item.infoHash) {
-      const wanted = String(item.infoHash).toLowerCase()
-      if (!wanted) continue
-      for (const [key, row] of Object.entries(cache.grabs)) {
-        if (String(row?.hash || '').toLowerCase() !== wanted || row.reason === 'dead_swarm') continue
-        if (item.episode != null && Number(row.episode) !== Number(item.episode)) continue
-        delete cache.grabs[key]
-        cache.declined[key] = { at: now, reason: item.reason || 'removed' }
-        forgetSeen(wanted, key)
-        count++
-      }
+      count += declineHash(item.infoHash, { episode: item.episode, reason: item.reason || 'removed', target: item.target, now })
     } else if (item.anilistId != null && item.episode != null) {
       const key = `${item.anilistId}:${item.episode}`
       const prev = cache.grabs[key]
@@ -376,17 +470,8 @@ export function declineGrabs (items = []) {
  */
 export function declineGrabsOfHash (hash, { episode = null, reason = 'removed' } = {}) {
   loadLedger()
-  const wanted = String(hash || '').toLowerCase()
-  if (!wanted) return 0
-  let declined = 0
-  for (const [key, row] of Object.entries(cache.grabs)) {
-    if (String(row?.hash || '').toLowerCase() !== wanted || row.reason === 'dead_swarm') continue
-    if (episode != null && Number(row.episode) !== Number(episode)) continue
-    delete cache.grabs[key]
-    cache.declined[key] = { at: Date.now(), reason }
-    forgetSeen(wanted, key)
-    declined++
-  }
+  doAgainOnceRead(() => declineGrabsOfHash(hash, { episode, reason }))
+  const declined = declineHash(hash, { episode, reason })
   if (declined) saveLedger()
   return declined
 }
@@ -398,6 +483,7 @@ export function declineGrabsOfHash (hash, { episode = null, reason = 'removed' }
  */
 export function undeclineGrab (anilistId, episode) {
   loadLedger()
+  doAgainOnceRead(() => undeclineGrab(anilistId, episode))
   const key = `${anilistId}:${episode}`
   if (cache.declined[key]) {
     delete cache.declined[key]

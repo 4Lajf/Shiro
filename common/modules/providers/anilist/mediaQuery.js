@@ -82,6 +82,7 @@ mediaListEntry {
   private,
   customLists(asArray: true),
   score(format: POINT_10),
+  scoreRaw: score(format: POINT_100),
   updatedAt,
   startedAt {
     year,
@@ -108,6 +109,7 @@ relations {
     relationType(version:2),
     node {
       id,
+      idMal,
       type,
       format,
       genres,

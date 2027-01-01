@@ -47,6 +47,27 @@ const { createEpisodeRowMemory, createStagedTargetMemory } = await import('../co
   assert.equal(ledger.isDeclined(502, 1), false, 'dead_swarm grab is not declined by hash removal')
 }
 
+// 1b. A download the viewer started by hand has no record: removing it marks the episode it was started for, and only that one.
+{
+  const HAND = 'c'.repeat(40)
+  const OTHER = 'd'.repeat(40)
+  const remove = (episode) => ledger.declineGrabs([{ infoHash: HAND, reason: 'removed', target: { anilistId: 600, episode } }])
+  assert.equal(remove(5), 1)
+  assert.deepEqual([5, 6].map((ep) => ledger.isDeclined(600, ep)), [true, false], 'the other episodes of a pack are still wanted')
+  for (const [episode, status] of [[7, 'queued'], [8, 'downloading'], [9, 'ready'], [10, 'queued_nzb']]) {
+    ledger.upsertGrab({ anilistId: 600, episode, status, hash: OTHER })
+    assert.equal(remove(episode), 0)
+    assert.deepEqual([ledger.isDeclined(600, episode), ledger.getGrab(600, episode)?.hash], [false, OTHER], `another release of it is ${status}`)
+  }
+  ledger.upsertGrab({ anilistId: 600, episode: 11, status: 'failed', reason: 'dead_swarm', hash: HAND })
+  assert.equal(remove(11), 0, 'clearing away a stuck one does not stop the next')
+  ledger.upsertGrab({ anilistId: 600, episode: 12, status: 'failed', reason: 'no_match' })
+  assert.deepEqual([remove(12), ledger.isDeclined(600, 12)], [1, true], 'a check that found nothing is no other download')
+  ledger.undeclineGrab(600, 5)
+  assert.equal(ledger.declineGrabs([{ infoHash: HAND, reason: 'removed', target: null }]), 0)
+  assert.equal(ledger.isDeclined(600, 5), false)
+}
+
 // 2. libraryFs.deleteFiles deletes many files concurrently.
 {
   const libRoot = join(dir, 'library')

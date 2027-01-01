@@ -1,6 +1,6 @@
 import { writable } from 'simple-store-svelte'
 import { buildSeasonalHomeCards, buildDayCards } from './missed.js'
-import { startOfLocalDay } from './weekSchedule.js'
+import { startOfLocalDay, addLocalDays } from './weekSchedule.js'
 import { scheduleLocalDiskScan, startLocalDiskWatch } from './grab/localDisk.js'
 import { localList } from '@/modules/localList/index.js'
 import Helper from '@/modules/providers/helper.js'
@@ -28,9 +28,13 @@ export const todayStatus = writable('idle')
 
 
 let refreshPromise = null
+/** The newest home load asked for: an older one that answers later is dropped. */
+let homeAsk = 0
 let todayPromise = null
 /** The newest Today load asked for: an older one that answers later (day arrows pressed quickly) is dropped. */
 let todayAsk = 0
+/** The section shows today, not a day picked with the arrows: past midnight it moves on to the new day. */
+let followsToday = true
 
 
 /**
@@ -41,13 +45,17 @@ let todayAsk = 0
 export async function refreshMissedCards ({ force = false, quiet = false } = {}) {
   if (refreshPromise && !force) return refreshPromise
 
+  const ask = ++homeAsk
+  // It takes the place of a load the page is showing: then it is the one that has to end that.
+  if (missedStatus.value === 'loading') quiet = false
   if (!quiet) {
     missedStatus.value = 'loading'
   }
 
-  refreshPromise = (async () => {
+  const mine = refreshPromise = (async () => {
     try {
       const { airing, catchUp } = await buildSeasonalHomeCards()
+      if (ask !== homeAsk) return { airing, catchUp }
       airingCards.value = airing
       catchUpCards.value = catchUp
       missedStatus.value = 'ready'
@@ -59,11 +67,14 @@ export async function refreshMissedCards ({ force = false, quiet = false } = {})
     } catch (error) {
       debug('Failed to refresh seasonal home', error)
       // Cards already on screen stay: a failed re-read is no reason to empty the page.
-      if (quiet || airingCards.value.length || catchUpCards.value.length) return { airing: airingCards.value, catchUp: catchUpCards.value }
+      if (ask !== homeAsk || quiet || airingCards.value.length || catchUpCards.value.length) {
+        if (ask === homeAsk && !quiet) missedStatus.value = 'ready'
+        return { airing: airingCards.value, catchUp: catchUpCards.value }
+      }
       missedStatus.value = 'error'
       return { airing: [], catchUp: [] }
     } finally {
-      refreshPromise = null
+      if (refreshPromise === mine) refreshPromise = null
     }
   })()
 
@@ -76,9 +87,14 @@ export async function refreshMissedCards ({ force = false, quiet = false } = {})
 export async function refreshTodayCards ({ force = false, dayAnchor, quiet = false } = {}) {
   if (todayPromise && !force && dayAnchor == null) return todayPromise
 
-  const start = startOfLocalDay(dayAnchor ?? todayDayStart.value)
+  const today = startOfLocalDay(Date.now()).getTime()
+  if (dayAnchor != null) followsToday = startOfLocalDay(dayAnchor).getTime() === today
+  const start = startOfLocalDay(dayAnchor ?? (followsToday ? today : todayDayStart.value))
+  // Another day than the one shown: its cards are not this day's, so they do not stand in for a failed load.
+  if (start.getTime() !== todayDayStart.value.getTime()) quiet = false
   const ask = ++todayAsk
   todayDayStart.value = start
+  if (todayStatus.value === 'loading') quiet = false
   if (!quiet) {
     todayStatus.value = 'loading'
   }
@@ -116,14 +132,14 @@ function rebuildQuietly () {
   refreshTodayCards({ force: true, quiet: true })
 }
 
-/** One timer for the next episode to air among the shown cards: the home is rebuilt just after it, so its counts and target episode move on by themselves. */
+/** One timer for the next episode to air among the shown cards, or the end of the day: the home is rebuilt just after it, so its counts, target episode and day move on by themselves. */
 function armAirTimer () {
   clearTimeout(airTimer)
   airTimer = null
   if (!keeping) return
   const now = Date.now()
   const times = [...(airingCards.value || []), ...(todayCards.value || [])].map((card) => card.airsAtMs).filter((t) => t != null && t > now)
-  if (!times.length) return
+  times.push(addLocalDays(now, 1).getTime())
   airTimer = setTimeout(rebuildQuietly, Math.min(Math.min(...times) - now + 30_000, 2 ** 31 - 1))
 }
 

@@ -22,7 +22,8 @@ import {
   promoteDownloadedModalRows,
   summarizeMediaAvailability
 } from './mediaSources.js'
-import { shortDeviceLabel, remoteServerDisplayLabel } from './remoteServer/protocol.js'
+import { remoteEpisodeNumbers } from './mediaSources.js'
+import { shortDeviceLabel, remoteServerDisplayLabel, findRemoteEpisodes } from './remoteServer/protocol.js'
 
 // 1. URL host extraction strips credentials, paths, and rejects non-HTTP schemes
 assert.equal(hostLabelFromUrl('https://user:pass@nas.home.lan:8789/remote/v1?x=1'), 'nas.home.lan:8789')
@@ -197,5 +198,43 @@ const internet2 = { key: 'net-2', title: '[ASW] Frieren - 01.mkv', source: { nam
 const ordered = promoteDownloadedModalRows([internet1, localTorrent, internet2], [offlineRow, diskRow, pcRow])
 assert.deepEqual(ordered.map((r) => r.key), ['offline:off-1', 'localfile:D:/Anime/Frieren - 01.mkv', 'tor-1', 'remote:ep-pc', 'net-1', 'net-2'])
 assert.equal(ordered[2].served.labels[0].text, 'On this device')
+
+// 9. Multiple local & remote server releases + sidecar audio dub badge
+const multiRemote = findRemoteEpisodes([
+  { id: 'r1', anilistId: 42, episode: 1, name: '[ASW] Deep Insanity - S01E01 [1080p HEVC].mkv', mtime: 100 },
+  { id: 'r2', anilistId: 42, episode: 1, name: '[CW] Deep Insanity - S01E01 [Dual Audio][1080p].mkv', mtime: 200 },
+  { id: 'r3', anilistId: 42, episode: 2, name: '[ASW] Deep Insanity - S01E02.mkv', mtime: 300 }
+], 42, 1)
+assert.deepEqual(multiRemote.map((r) => r.id), ['r2', 'r1'])
+
+const localAsw = localFileToModalRow(
+  { path: 'D:/.anime/Deep Insanity/Season 01/[ASW] Deep Insanity - S01E01 [1080p HEVC].mkv', size: 370_000_000 },
+  { episode: 1, sidecarAudio: [{ label: 'Polish · VPL', languageLabel: 'Polish' }] }
+)
+const localCw = localFileToModalRow(
+  { path: 'D:/.anime/Deep Insanity/Season 01/[CW] Deep Insanity - S01E01 [Dual Audio][1080p].mkv', size: 1_100_000_000 },
+  { episode: 1 }
+)
+assert.equal(localAsw.served.labels.some((l) => l.text === '+ Polish · VPL'), true)
+assert.equal(localAsw.served.terms.some((t) => t.text === '1080p'), true)
+assert.equal(localAsw.served.terms.some((t) => t.text === 'HEVC'), true)
+assert.equal(localCw.served.terms.some((t) => t.text === 'Dual Audio'), true)
+
+const multiOrdered = promoteDownloadedModalRows(
+  [internet1, internet2],
+  [localAsw, localCw, ...multiRemote.map((ep) => remoteEpisodeToModalRow(ep, { serverLabel: 'My NAS', episode: 1 }))]
+)
+assert.deepEqual(multiOrdered.map((r) => r.key), [
+  'localfile:D:/.anime/Deep Insanity/Season 01/[ASW] Deep Insanity - S01E01 [1080p HEVC].mkv',
+  'localfile:D:/.anime/Deep Insanity/Season 01/[CW] Deep Insanity - S01E01 [Dual Audio][1080p].mkv',
+  'remote:r2',
+  'remote:r1',
+  'net-1',
+  'net-2'
+])
+
+// A file whose name states no episode is no episode, and not episode 0 (a prologue, which counts).
+assert.deepEqual([...remoteEpisodeNumbers([{ episode: null }, { episode: '' }, {}, { episode: 0 }, { episode: '2' }])], [0, 2])
+assert.deepEqual([...remoteEpisodeNumbers([{ episode: null }])], [])
 
 console.log('mediaSources selftest: ok')

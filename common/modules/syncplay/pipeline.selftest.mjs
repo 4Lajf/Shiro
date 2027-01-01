@@ -8,11 +8,11 @@
  * 4. syncGuard: slow remote seek (>400ms) never echoes back, <0.5s gap doesn't re-seek, audio-track nudge & scrubbing suppressed.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 
-import { LocalDiskFile, LocalFileServer, findSiblingSubtitles, videoMimeType } from '../../../client/lib/localFileServer.js'
+import { LocalDiskFile, LocalFileServer, findSiblingSubtitles, listSiblingSubtitles, videoMimeType } from '../../../client/lib/localFileServer.js'
 import { isAllowedVideoPath, isAllowedVideoPathReal, registerPickedVideoFile, addLibraryRoots } from '../../../electron/src/main/libraryFs.js'
 import {
   collectLocalEpisodes,
@@ -24,6 +24,7 @@ import {
   decideNextPlaylistStep,
   decideMetadataSync
 } from './episodeMatch.js'
+import { passwordForServer } from './presets.js'
 import { createSyncGuard, EXPLICIT_REMOTE_SEEK_DELTA_SEC, computeDriftRateNudge } from './syncGuard.js'
 
 const tempDir = mkdtempSync(join(tmpdir(), 'shiro-syncplay-pipe-'))
@@ -103,6 +104,18 @@ try {
   }
 
   // Sibling subtitle discovery
+  // What a download brings for an episode is what the player is given from the disk: by name, by number, in a subtitles folder; never
+  // another episode's, nor another show's of the same number.
+  {
+    const folder = mkdtempSync(join(tmpdir(), 'shiro-subs-'))
+    const put = (...names) => { for (const name of names) { mkdirSync(dirname(join(folder, name)), { recursive: true }); writeFileSync(join(folder, name), 'x') } }
+    const subsOf = async (video) => (await listSiblingSubtitles(join(folder, video))).map((sub) => relative(folder, sub.path).replace(/\\/g, '/'))
+    put('[G] Show - 1 [1080p].mkv', '[G] Show - 10 [1080p].mkv', '[G] Show - 1 [1080p].eng.ass', 'Subs/Show - 1.srt', 'Subs/Show - 10.srt', 'Subs/[G] Show - 1 [1080p]/2_English.srt', 'Subs/[G] Show - 10 [1080p]/2_English.srt', 'Unrelated - 1.srt', 'Movie.mkv', 'Movie 2.mkv', 'Movie.ass', 'Movie 2.ass')
+    assert.deepEqual(await subsOf('[G] Show - 1 [1080p].mkv'), ['[G] Show - 1 [1080p].eng.ass', 'Subs/[G] Show - 1 [1080p]/2_English.srt', 'Subs/Show - 1.srt'])
+    assert.deepEqual(await subsOf('[G] Show - 10 [1080p].mkv'), ['Subs/[G] Show - 10 [1080p]/2_English.srt', 'Subs/Show - 10.srt'])
+    assert.deepEqual(await subsOf('Movie.mkv'), ['Movie.ass'])
+    rmSync(folder, { recursive: true, force: true })
+  }
   const subs = await findSiblingSubtitles(mkvPath)
   assert.equal(subs.length, 1)
   assert.equal(subs[0].name, '[SubsPlease] Frieren - 01 (1080p).en.ass')
@@ -241,6 +254,53 @@ try {
     false,
     'versioned episode 01v2 must not match 02'
   )
+
+  // An episode, season or count written in square brackets counts as much as one outside them.
+  const vcb = (bracket, title = 'Sousou no Frieren') => `[VCB-Studio] ${title} ${bracket}[Ma10p_1080p][x265_flac].mkv`
+  const shelf = collectLocalEpisodes({ diskMap: { [`D:\\Anime\\${vcb('[05]')}`]: { episode: 5 } } })
+  assert.equal(findBestLocalMatch(vcb('[06]'), shelf), null, 'episode 6 is not opened as episode 5')
+  assert.ok(findBestLocalMatch('[SubsPlease] Sousou no Frieren - 05 (1080p).mkv', shelf), 'the same episode of another group is found')
+  assert.equal(evaluatePeerMismatch({ user: { name: 'p', file: vcb('[06]'), duration: 1420 }, ownFile: vcb('[05]'), ownDuration: 1420 }).text, 'Different episode')
+  for (const [a, b] of [
+    [vcb('[05]', 'Mob Psycho 100'), vcb('[06]', 'Mob Psycho 100')],
+    [vcb('[05]', '86'), vcb('[06]', '86')],
+    [vcb('[00]'), vcb('[01]')],
+    [vcb('[1071]', 'One Piece'), vcb('[1072]', 'One Piece')],
+    [vcb('[05]'), vcb('[05.5]')],
+    [vcb('[11]'), vcb('[12 END]')],
+    [vcb('[01][02]'), vcb('[03][04]')],
+    [vcb('[01-02]'), vcb('[03-04]')],
+    [vcb('[05]'), vcb('[S2][05]')],
+    ['[A] Show - 06.5 (1080p).mkv', '[B] Show - 05 (1080p).mkv'],
+    ['[A] Show - 06.5 (1080p).mkv', '[B] Show - 06 (1080p).mkv'],
+    ['[A] Show - 6.5 (1080p).mkv', '[B] Show - 5 (1080p).mkv'],
+    ['Show.S01E06.5.1080p.mkv', 'Show.S01E06.1080p.mkv'],
+    ['Show - 05 - 1080p WEB H.264.mkv', 'Show - 06 - 1080p WEB H.264.mkv'],
+    ['Show - 05 1080p AAC2.0.mkv', 'Show - 06 1080p AAC2.0.mkv']
+  ]) assert.equal(isSameEpisodeFile(a, b), false, `${a} is not ${b}`)
+  for (const [a, b] of [
+    [vcb('[05]'), vcb('[05v2]')],
+    [vcb('[05]', 'Mob Psycho 100'), 'Mob Psycho 100 - 05 [720p].mkv'],
+    [vcb('[S2][05]'), 'Sousou no Frieren S02E05.mkv'],
+    ['[A] Show - 05 [1080p].mkv', '[B] Show - 05 [720p].mkv'],
+    ['[A] Spirited Away [BD 1080p].mkv', '[B] Spirited Away [720].mkv'],
+    ['[A] Show 05 [1080].mkv', '[B] Show 05 [ABCD1234].mkv'],
+    ['[A] Show - 06.5 (1080p).mkv', 'Show.S01E06.5.1080p.mkv'],
+    ['[A] 2.5 Jigen no Ririsa - 05 (1080p).mkv', '2.5.Jigen.no.Ririsa.S01E05.1080p.mkv'],
+    ['Show - 05 - 1080p WEB H.264.mkv', '[B] Show - 05 [1080p].mkv'],
+    ['Show.05.5.1.mkv', '[B] Show - 05 [1080p].mkv']
+  ]) assert.equal(isSameEpisodeFile(a, b), true, `${a} is ${b}`)
+  // The Library knows whole episodes only: a file named 06.5 that it counts as 6 is not episode 6.
+  assert.equal(scoreFilenameMatch('[A] Show - 06 (1080p).mkv', { name: '[B] Show - 06.5 (1080p).mkv', episode: 6 }), 0)
+  // The name is the same and so is the episode it states: the Library may count it as another season's.
+  assert.equal(scoreFilenameMatch('[A] Show - 28 [1080p].mkv', { name: '[B] Show - 28 [720p].mkv', episode: 4 }), 90)
+
+  // The password field: what is typed stays while the server is the same one, and never goes along to another.
+  const saved = { 'example.com:8999': 'kept' }
+  const typing = { server: 'syncplay.pl:8997', password: 'typed' }
+  assert.equal(passwordForServer('syncplay.pl', saved, typing).password, 'typed', 'leaving the server field keeps it')
+  assert.equal(passwordForServer('example.com:8999', saved, typing).password, 'kept')
+  assert.equal(passwordForServer('other.example:8997', saved, typing).password, '')
 
   // Bare-named Library files (e.g. `01.mkv`) fall back to AniList title tokens, and Episode 0 is supported
   assert.ok(
@@ -483,6 +543,19 @@ try {
   clock += 50
   guard.clearSuppressLocal()
   assert.equal(guard.shouldSuppress({ type: 'pause', time: 75.05, paused: true }), false, 'explicit pause immediately after seekbar click is NOT swallowed')
+
+  // A TV's keyframe seek lands many seconds before the target: its own doing, until the viewer seeks.
+  guard.reset()
+  for (const t of [600, 605]) guard.noteRemoteApply({ willSeek: true, targetTime: t, keyframes: true })
+  assert.equal(guard.shouldSuppress({ type: 'seeked', time: 594.2, paused: false }), true, 'landed on a keyframe 11 s back')
+  assert.equal(guard.isBusy(), false)
+  assert.equal(guard.shouldSuppress({ type: 'seeked', time: 594.2, paused: false }), true, 'and the other seek of the burst')
+  assert.ok(Math.abs(guard.hardSeekDrift(10.8, 1.2) - 12) < 0.001, 'the gap it left is no reason for the same seek again')
+  assert.equal(guard.hardSeekDrift(0.5, 1.2) > 1.2, false, 'caught up: a new gap counts as before')
+  guard.noteLocalSeek()
+  assert.equal(guard.shouldSuppress({ type: 'seeked', time: 300, paused: false }), false, "the viewer's own seek is told")
+  guard.noteRemoteApply({ willSeek: true, targetTime: 600 })
+  assert.equal(guard.shouldSuppress({ type: 'seeked', time: 594.2, paused: false }), false, 'an exact seek lands where it was sent')
 
   console.log('Syncplay playback pipeline selftest PASSED')
 } finally {

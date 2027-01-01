@@ -25,18 +25,20 @@
  *
  * Pure: the clock is given. The plain-Node selftest covers it (scripts/by-itself-selftest.mjs).
  */
+import { fileEpisode, firstEpisode, listEpisode } from '../../anime/nextEpisode.js'
 
 /**
- * The next episode a show gets by itself: the first aired one after the last watched that is not taken, or null.
+ * The next episode a show gets by itself, the first aired one after the last watched that is not taken, or null. As the show numbers it;
+ * `progress` and `latestAired` are AniList's counts (anime/nextEpisode.js).
  * @param {{ anilistId?: number, progress?: number, latestAired?: number, taken?: (anilistId: number, episode: number) => boolean, minEpisode?: number }} o
  *   `taken`: the app has the episode (downloading, downloaded, handed to Usenet) or the viewer removed it from what is waited for
  *   `minEpisode`: optional floor (heavy-backlog latest-only mode: older episodes below this are left for manual download)
  * @returns {number | null}
  */
 export function nextInOrder ({ anilistId, progress = 0, latestAired = 0, taken = () => false, minEpisode = 1 } = {}) {
-  const floor = Math.max(1, Math.floor(Number(minEpisode) || 1))
-  const first = Math.max(floor, Math.max(0, Math.floor(Number(progress) || 0)) + 1)
-  const last = Math.floor(Number(latestAired) || 0)
+  const floor = Number(minEpisode) > 1 ? Math.floor(Number(minEpisode)) : firstEpisode(anilistId)
+  const first = Math.max(floor, fileEpisode(Math.max(0, Math.floor(Number(progress) || 0)), anilistId) + 1)
+  const last = fileEpisode(Math.floor(Number(latestAired) || 0), anilistId)
   for (let ep = first; ep <= last; ep++) if (!taken(Number(anilistId), ep)) return ep
   return null
 }
@@ -56,7 +58,7 @@ export const LAST_EPISODE_DAYS = 14
 export function lastEpisodeOfJustFinished (media, episode, now = Date.now()) {
   if (media?.status !== 'FINISHED') return false
   const last = Number(media.episodes)
-  if (!Number.isInteger(last) || last < 1 || Number(episode) !== last) return false
+  if (!Number.isInteger(last) || last < 1 || listEpisode(episode, media.id) !== last) return false
   const { year, month, day } = media.endDate || {}
   if (!year || !month || !day) return false
   const ended = new Date(Number(year), Number(month) - 1, Number(day)).getTime()

@@ -9,9 +9,42 @@ const VALID_TITLE_LANGS = new Set(['romaji', 'english'])
 const VALID_LOGO_LANGS = new Set(['japanese', 'english'])
 const VALID_THEMES = new Set(['default-dark', 'default-amoled'])
 const VALID_RESOLUTIONS = new Set(['2160', '1080', '720', ''])
-const VALID_STREAM_QUALITIES = new Set(['auto', 'original', '720p', '480p'])
+const VALID_STREAM_QUALITIES = new Set(['auto', 'original', 'tv-compat', '720p', '480p'])
 const VALID_CHINESE_ANIME = new Set(['all', 'popular', 'hide'])
 const VALID_LANG_CODE = /^[a-z]{3}$/
+
+/** @param {unknown} url */
+const serverOf = (url) => { try { return new URL(String(url)).origin } catch { return '' } }
+
+/**
+ * What the setup window holds for the home media server (its key, sign-in and other addresses), kept apart by the server it is for:
+ * another address typed over the first one must not get the first one's key. Back at the first address its own are there again.
+ * @param {string} url the address the fields are for when the window opens
+ */
+export function createServerKeys (url) {
+  /** @type {Map<string, Record<string, string>>} */
+  const held = new Map()
+  let at = serverOf(url)
+  return {
+    /** The fields belong to this address now: that server gave them. @param {string} url */
+    hold (url) { at = serverOf(url) },
+    /**
+     * @template {Record<string, string>} T
+     * @param {string} url the address as it stands now
+     * @param {T} fields what is filled in
+     * @returns {T} what is filled in for that address: empty for a server nothing was entered for. What was entered before there
+     *   was any address stays, for the first one
+     */
+    at (url, fields) {
+      const next = serverOf(url)
+      if (next === at) return fields
+      const before = at
+      if (before) held.set(before, fields)
+      at = next
+      return /** @type {T} */ (held.get(next) ?? (before ? Object.fromEntries(Object.keys(fields).map((key) => [key, ''])) : fields))
+    }
+  }
+}
 
 /**
  * Determine whether the first-launch setup modal should open for the given settings snapshot.

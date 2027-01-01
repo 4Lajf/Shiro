@@ -48,7 +48,7 @@ export const malClient = { userID: null, userLists: writable() }`),
   static requireUserListBuckets (res) { if (!res?.data?.MediaListCollection?.lists) throw new Error(res?.errors?.[0]?.message || 'no list'); return res.data.MediaListCollection.lists }
   static getFuzzyDate () { return {} }
 }`),
-  '/common/modules/seasonal/weekSchedule.js': stub('export async function collectScheduleEntries () { return [] }; export function startOfLocalDay (d) { return new Date(d) }')
+  '/common/modules/seasonal/weekSchedule.js': stub('export async function collectScheduleEntries () { return [] }; export function startOfLocalDay (d) { const dt = new Date(d); dt.setHours(0, 0, 0, 0); return dt }; export function addLocalDays (d, n) { const dt = startOfLocalDay(d); return new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + n) }; export function localDayKey (d) { const dt = startOfLocalDay(d); return `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,"0")}-${String(dt.getDate()).padStart(2,"0")}` }')
 }
 register(stub(`
 const stubs = ${JSON.stringify(stubs)}
@@ -81,9 +81,12 @@ const SHOW = {
   mediaListEntry: { id: 9, status: 'CURRENT', progress: 1 }
 }
 const NEVER_LOADED = 99999
+const LATE = { ...SHOW, id: 777, idMal: 778, title: { romaji: 'Late Show', userPreferred: 'Late Show' }, synonyms: [], mediaListEntry: null }
+let lateFails = true
 const ALL = [] // every request: { host, url, body }
 const anilistBodies = []
 let anilistDown = false
+let noSignIn = false // AniList answers a request without a sign-in: the lists of a public profile, with no entry of the viewer's
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
 const hex = (c) => c.repeat(40)
@@ -131,8 +134,18 @@ globalThis.fetch = async (input, init = {}) => {
     if (anilistDown) return json(403, { errors: [{ message: 'The AniList API has been temporarily disabled due to severe stability issues.', status: 403 }] })
     const body = JSON.parse(String(init.body))
     anilistBodies.push(body)
+    if (noSignIn) {
+      const bare = { ...SHOW, mediaListEntry: null, isFavourite: false }
+      if (/MediaListCollection/.test(body.query)) return json(200, { data: { MediaListCollection: { lists: [{ status: 'CURRENT', entries: [{ media: bare }] }] } } })
+      if (/Media\(id:\$id/.test(body.query)) return json(200, { data: { Media: bare } })
+    }
+    // Another profile's own list, asked for with its sign-in: it finished the show.
+    if (/MediaListCollection/.test(body.query) && init.headers.Authorization === 'linked') return json(200, { data: { MediaListCollection: { lists: [{ status: 'COMPLETED', entries: [{ media: { ...SHOW, mediaListEntry: { id: 77, status: 'COMPLETED', progress: 28 } } }] }] } } })
     if (/MediaListCollection/.test(body.query)) return json(200, { data: { MediaListCollection: { lists: [{ status: 'CURRENT', entries: [{ media: SHOW }] }] } } })
     if (/Media\(id:\$id/.test(body.query)) return json(200, { data: { Media: body.variables.id === SHOW.id ? SHOW : null } })
+    if (/v0:Page/.test(body.query)) return json(200, { data: { v0: { media: [{ id: LATE.id, title: LATE.title, synonyms: [] }] } } })
+    if (lateFails && body.variables.id?.includes?.(LATE.id)) return json(400, { errors: [{ message: 'Something went wrong', status: 400 }] })
+    if (body.variables.id?.includes?.(LATE.id)) return json(200, { data: { Page: { pageInfo: { hasNextPage: false }, media: [LATE] } } })
     const ids = body.variables.id
     const hit = (Array.isArray(ids) ? ids.includes(SHOW.id) : true) && (!body.variables.search || /frieren/i.test(body.variables.search))
     return json(200, { data: { Page: { pageInfo: { hasNextPage: false }, media: hit ? [SHOW] : [] } } })
@@ -197,6 +210,43 @@ await ok('AniList up: the show loads from AniList and its release search asks th
   }
 })
 
+await ok('a linked profile\'s list is read without touching the signed-in viewer\'s entries, each time as that profile has it', async () => {
+  for (const time of ['first', 'second']) {
+    const res = await anilistClient.getUserLists({ userID: 2, token: 'linked' })
+    assert.deepEqual(res.data.MediaListCollection.lists[0].entries[0].media.mediaListEntry, { id: 77, status: 'COMPLETED', progress: 28 }, time)
+    assert.equal(cacheModule.mediaCache.value[SHOW.id].mediaListEntry.progress, 1, 'the viewer is still at episode 1')
+    assert.equal(cacheModule.mediaCache.value[SHOW.id].mediaListEntry.id, 9)
+  }
+})
+
+await ok('with an expired sign-in the saved entries stay, and the viewer is told to sign in again', async () => {
+  const was = [anilistClient.userID, globalThis.localStorage]
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true, value: { getItem: (key) => key === 'ALviewer' ? '{}' : null, setItem () {}, removeItem () {} } })
+  anilistClient.userID = { token: 'old', reauth: true, expires_in: 1, viewer: { data: { Viewer: { id: 1, name: 'V' } } } }
+  noSignIn = true
+  const saved = () => cacheModule.mediaCache.value[SHOW.id].mediaListEntry?.progress
+  const list = await anilistClient.getUserLists({ sort: 'UPDATED_TIME_DESC' }, false, true)
+  assert.equal(saved(), 1, 'not written over by the list')
+  assert.match(list.errors?.[0]?.message || '', /sign in again/, 'none saved under this request: said plainly')
+  const kept = await anilistClient.getUserLists({ userID: 1, sort: 'UPDATED_TIME_DESC' }, false, true)
+  assert.deepEqual([kept.fromStale, kept.data.MediaListCollection.lists[0].entries[0].media.mediaListEntry.progress], [true, 1], 'the saved list is shown')
+  await anilistClient.searchIDSingle({ id: SHOW.id, skipCache: true })
+  assert.equal(saved(), 1, 'not written over by a show that was opened')
+  assert.equal((await anilistClient.listEntry({ id: SHOW.id })).data, null, 'no answer about the entry')
+  noSignIn = false
+  anilistClient.userID = was[0]
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true, value: was[1] })
+})
+
+await ok('a title AniList knows but whose show it did not hand over is no answer, and is asked for again at once', async () => {
+  const titles = [{ key: 'late', title: 'Late Show', isAdult: false }]
+  const first = await anilistClient.alSearchCompound(titles)
+  assert.deepEqual([...first], [], 'no "no such show"')
+  assert.equal(first.unanswered, true, 'the Library\'s scan counts it as not answered (animeresolver.js)')
+  lateFails = false
+  assert.deepEqual((await anilistClient.alSearchCompound(titles)).map(([key, media]) => [key, media?.id]), [['late', LATE.id]])
+})
+
 // AniList goes down: the outage monitor's state (networking.js isAnilistDown sets it), and every AniList request a 403.
 status.value = 'offline_anilist'
 anilistDown = true
@@ -230,6 +280,8 @@ await ok('AniList down: a show the app never loaded is not found until AniList i
   assert.equal(await anilistClient.requestMediaID(NEVER_LOADED), null, 'requestMediaID asks nothing')
   const found = (await anilistClient.search({ search: 'Frieren', perPage: 20 }))?.data?.Page?.media?.map((m) => m.id)
   assert.deepEqual(found, [SHOW.id], 'search finds what is cached')
+  assert.deepEqual((await anilistClient.search({ search: 'Frieren', perPage: 20, id_not: 5 }))?.data?.Page?.media?.map((m) => m.id), [SHOW.id], 'also with one show left out, as the file names are looked up')
+  assert.deepEqual((await anilistClient.search({ search: 'Frieren', perPage: 20, id_not: SHOW.id }))?.data?.Page?.media, [])
   assert.deepEqual((await anilistClient.search({ search: 'Never Loaded Show', perPage: 20 }))?.data?.Page?.media, [], 'and nothing else')
   await assert.rejects(anilistClient.alSearchCompound([{ key: 'f.mkv', title: 'Some Uncached Show' }]), 'file names of uncached titles resolve to nothing (the caller retries later)')
 })

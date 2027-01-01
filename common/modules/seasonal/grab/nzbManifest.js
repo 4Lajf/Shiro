@@ -13,11 +13,19 @@
  *   Its manifest is the archive set (`archive`), and only the set's own name can name the target (`nzbArchiveProof`).
  */
 import { isVideoFilePath } from '../../anime/videoFiles.js'
+import { isDangerousTorrentFileName } from '../../torrentSafety.js'
 
 /**
  * @typedef {{ number: number, bytes: number, messageId: string }} NzbSegment
  * @typedef {{ subject: string, groups: string[], segments: NzbSegment[] }} NzbFile
  */
+
+/** Extract an XML attribute value supporting both double- and single-quoted attributes. */
+function attrValue (attrs, name) {
+  const re = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i')
+  const m = re.exec(String(attrs || ''))
+  return m ? (m[1] ?? m[2] ?? '') : ''
+}
 
 /**
  * Parse an NZB into its title and files. Hand-rolled rather than a DOM parser: it runs in the Electron main process too, which has
@@ -28,20 +36,20 @@ import { isVideoFilePath } from '../../anime/videoFiles.js'
 export function parseNzb (xml) {
   /** @type {NzbFile[]} */
   const files = []
-  const fileRe = /<file\b([^>]*)>([\s\S]*?)<\/file>/gi
+  const fileRe = /<file\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/file>/gi
   let m
   while ((m = fileRe.exec(String(xml || '')))) {
     const attrs = m[1]
     const inner = m[2]
-    const subject = decodeEntities(/subject="([^"]*)"/i.exec(attrs)?.[1] || '')
+    const subject = decodeEntities(attrValue(attrs, 'subject'))
     const groups = [...inner.matchAll(/<group>([^<]+)<\/group>/gi)].map((g) => g[1].trim())
     /** @type {NzbSegment[]} */
     const segments = []
-    const segRe = /<segment\b([^>]*)>([^<]*)<\/segment>/gi
+    const segRe = /<segment\b((?:[^>"']|"[^"]*"|'[^']*')*)>([^<]*)<\/segment>/gi
     let s
     while ((s = segRe.exec(inner))) {
-      const number = Number(/number="(\d+)"/i.exec(s[1])?.[1] || 0)
-      const bytes = Number(/bytes="(\d+)"/i.exec(s[1])?.[1] || 0)
+      const number = Number(attrValue(s[1], 'number') || 0)
+      const bytes = Number(attrValue(s[1], 'bytes') || 0)
       const messageId = decodeEntities(s[2].trim())
       if (messageId) segments.push({ number, bytes, messageId })
     }
@@ -53,27 +61,44 @@ export function parseNzb (xml) {
 
 /** The post's own title (`<meta type="title">`), or ''. */
 export function nzbTitle (xml) {
-  return decodeEntities(/<meta\b[^>]*type="title"[^>]*>([^<]*)<\/meta>/i.exec(String(xml || ''))?.[1] || '').trim()
+  return decodeEntities(/<meta\b(?:[^>"']|"[^"]*"|'[^']*')*\btype\s*=\s*(?:"title"|'title')(?:[^>"']|"[^"]*"|'[^']*')*>([^<]*)<\/meta>/i.exec(String(xml || ''))?.[1] || '').trim()
 }
 
 /** @param {string} s */
 function decodeEntities (s) {
-  return String(s)
-    .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"').replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
-    .replace(/&amp;/g, '&')
+  return String(s).replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/gi, (match, ent) => {
+    const low = ent.toLowerCase()
+    if (low === 'amp') return '&'
+    if (low === 'lt') return '<'
+    if (low === 'gt') return '>'
+    if (low === 'quot') return '"'
+    if (low === 'apos') return "'"
+    const cp = low[1] === 'x' ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10)
+    if (!Number.isInteger(cp) || cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return match
+    return String.fromCodePoint(cp)
+  })
 }
 
 /**
  * Name of a posted file. The subject is a human sentence; the filename inside it is conventionally quoted.
+ * Also detects unquoted filenames (especially dangerous executables/scripts and archive parts) so crafted
+ * subjects cannot hide unsafe payloads behind synthetic `file-0` fallback names.
  * @param {string} subject
  */
 export function fileNameFromSubject (subject) {
-  const quoted = /"([^"]+)"/.exec(subject)?.[1]
+  const text = String(subject || '')
+  const quoted = /"([^"]+)"/.exec(text)?.[1]
   if (quoted) return quoted.trim()
-  const bare = /\b([\w.\-+()[\]' ]+\.(?:mkv|mp4|avi|par2|rar|7z|zip))\b/i.exec(subject)?.[1]
-  return bare ? bare.trim() : ''
+  const bare = /\b([\w.\-+()[\]' ]+\.(?:mkv|mp4|avi|webm|m4v|ts|ass|srt|par2|rar|7z|zip|r\d{2,3}|z\d{2}|\d{3}))\b/i.exec(text)?.[1]
+  if (bare) return bare.trim()
+  // Scan unquoted `name.ext` tokens for dangerous executable/script/shortcut extensions so R9 blocking cannot be bypassed.
+  const tokenRe = /(?:^|[\s([{'"])([^\s"'<>|\\/:*?]+\.[a-z0-9]{2,12})(?=$|[\s)\]'".,;!?])/gi
+  let tm
+  while ((tm = tokenRe.exec(text))) {
+    const candidate = tm[1].trim()
+    if (candidate && isDangerousTorrentFileName(candidate)) return candidate
+  }
+  return ''
 }
 
 /** True for a PAR2 index or recovery volume. */

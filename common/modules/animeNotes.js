@@ -6,6 +6,7 @@
  */
 import { writable } from 'simple-store-svelte'
 import { mediaCache } from '@/modules/cache.js'
+import { tellNotSaved } from '@/modules/notSaved.js'
 import { sanitizeLocalNotes, mergeLocalNotes } from '@/modules/lanSync/protocol.js'
 import {
   MAX_NOTE_LENGTH,
@@ -50,15 +51,23 @@ function readLocalNotes () {
   }
 }
 
-/** @param {Record<string, { text: string, updatedAt: number }>} map */
-function writeLocalNotes (map) {
-  try {
-    if (typeof localStorage === 'undefined') return
-    localStorage.setItem(LOCAL_NOTES_KEY, JSON.stringify(map))
-  } catch {}
-}
-
 let localNotesMap = readLocalNotes()
+
+/**
+ * Takes the notes over once they are stored. Not stored, the ones from before stay.
+ * @param {Record<string, { text: string, updatedAt: number }>} map @param {{ isByItself?: boolean }} [o] as for `tellNotSaved`
+ */
+function keepLocalNotes (map, o) {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(LOCAL_NOTES_KEY, JSON.stringify(map))
+  } catch (error) {
+    console.warn('[animeNotes] could not save:', error?.message || error)
+    tellNotSaved('Your note was not saved', o)
+    return false
+  }
+  localNotesMap = map
+  return true
+}
 const changeListeners = new Set()
 
 /** Monotonic version counter bumped whenever any in-app note is saved, so all surfaces react immediately. */
@@ -158,8 +167,7 @@ export function getLocalNotesSnapshot () {
 export function applyRemoteLocalNotes (incoming) {
   const { localNotes, changed } = mergeLocalNotes({ entries: localNotesMap }, incoming)
   if (!changed) return false
-  localNotesMap = localNotes?.entries ? { ...localNotes.entries } : {}
-  writeLocalNotes(localNotesMap)
+  if (!keepLocalNotes(localNotes?.entries ? { ...localNotes.entries } : {}, { isByItself: true })) return false
   notesVersion.update((n) => n + 1)
   emitNotesChange('remote')
   return true
@@ -187,8 +195,7 @@ export async function saveAnimeNote (media, nextNoteText) {
   } else {
     return { ok: true, notes: '', addedToPlanning: false }
   }
-  localNotesMap = nextMap
-  writeLocalNotes(nextMap)
+  if (!keepLocalNotes(nextMap)) return { ok: false, notes: liveNoteOf(media), addedToPlanning: false }
   notesVersion.update((n) => n + 1)
   emitNotesChange('local')
   return { ok: true, notes: cleanNote, addedToPlanning: false }

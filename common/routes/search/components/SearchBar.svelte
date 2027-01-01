@@ -92,7 +92,7 @@
       format_not: [],
       status: [],
       status_not: [],
-      ...(search.fileEdit ? { fileEdit: search.fileEdit } : {}),
+      ...(search.fileEdit ? { fileEdit: search.fileEdit, fileEditHeading: search.fileEditHeading, fileEditNote: search.fileEditNote } : {}),
       ...(($page === page.SCHEDULE) ? { load: search.load } : { season: '', sort: ''}),
       ...(($page === page.SCHEDULE) && Helper.hasList()
         ? { showMyAnime: true, showStatus: MY_ANIME_STATUSES }
@@ -322,7 +322,7 @@
   }
 
   $: sortMenuOptions = [
-    { value: search.sort === 'TRENDING_DESC' ? 'TRENDING_DESC' : '', label: 'Trending' },
+    { value: search.sort === 'TRENDING_DESC' ? 'TRENDING_DESC' : '', label: search.byPicture && !search.search?.trim() ? 'Best match' : 'Trending' },
     { value: 'POPULARITY_DESC', label: 'Popularity' },
     { value: 'TITLE_ROMAJI', label: 'Title' },
     { value: 'SCORE_DESC', label: 'Score' },

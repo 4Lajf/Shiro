@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn, execFile, execFileSync } from 'node:child_process'
 import { app } from 'electron'
 import log from 'electron-log'
 import { readJsonSafe, writeJsonAtomic } from '../atomicJson.js'
@@ -20,6 +20,73 @@ function isProcessAlive (pid) {
   } catch (err) {
     return err?.code === 'EPERM'
   }
+}
+
+const verifiedStandbyPids = new Map()
+const pendingPidVerifications = new Map()
+const PID_VERIFY_TTL_MS = 30_000
+
+/**
+ * Asynchronously confirm that `pid` is actually Shiro's standby helper process (never blocking Electron's main thread).
+ */
+function verifyStandbyHelperProcessAsync (pid, { bypassCache = false } = {}) {
+  const n = Number(pid)
+  if (!Number.isInteger(n) || n <= 1 || n === process.pid) return Promise.resolve(false)
+  if (!isProcessAlive(n)) {
+    verifiedStandbyPids.delete(n)
+    return Promise.resolve(false)
+  }
+  if (!bypassCache) {
+    const cached = verifiedStandbyPids.get(n)
+    if (cached && (Date.now() - cached.at) < PID_VERIFY_TTL_MS) return Promise.resolve(cached.ok)
+  }
+  const inflight = pendingPidVerifications.get(n)
+  if (inflight) return inflight
+
+  const p = new Promise((resolve) => {
+    const finish = (cmdline) => {
+      const ok = /(?:remote-standby|standbyworker)\.cjs/i.test(String(cmdline || ''))
+      verifiedStandbyPids.set(n, { ok, at: Date.now() })
+      resolve(ok)
+    }
+    try {
+      if (process.platform === 'linux') {
+        fs.promises.readFile(`/proc/${n}/cmdline`, 'utf8')
+          .then((raw) => finish(raw.replace(/\0/g, ' ')))
+          .catch(() => finish(''))
+        return
+      }
+      const cmd = process.platform === 'win32' ? 'powershell.exe' : 'ps'
+      const args = process.platform === 'win32'
+        ? ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${n}").CommandLine`]
+        : ['-p', String(n), '-o', 'command=']
+      execFile(cmd, args, { encoding: 'utf8', timeout: 2500, windowsHide: true }, (_err, stdout) => {
+        finish(stdout || '')
+      })
+    } catch {
+      finish('')
+    }
+  }).finally(() => {
+    pendingPidVerifications.delete(n)
+  })
+  pendingPidVerifications.set(n, p)
+  return p
+}
+
+/**
+ * Non-blocking synchronous check using the verified PID cache, refreshing stale entries asynchronously in the background.
+ */
+function isStandbyHelperProcess (pid) {
+  const n = Number(pid)
+  if (!Number.isInteger(n) || n <= 1 || n === process.pid) return false
+  if (!isProcessAlive(n)) {
+    verifiedStandbyPids.delete(n)
+    return false
+  }
+  const cached = verifiedStandbyPids.get(n)
+  if (cached && (Date.now() - cached.at) < PID_VERIFY_TTL_MS) return cached.ok
+  verifyStandbyHelperProcessAsync(n).catch(() => {})
+  return cached ? cached.ok : false
 }
 
 /**
@@ -112,7 +179,8 @@ export function syncStandbyAutoStart ({ enabled, rootDir, helperScriptPath }) {
           `sh.Run "${vbsEscape(cmd)}", 0, False`,
           ''
         ].join('\r\n')
-        fs.writeFileSync(vbsPath, vbs, 'utf8')
+        // Windows Script Host reads UTF-16LE with BOM reliably for non-ASCII Windows profile paths (e.g. Łukasz).
+        fs.writeFileSync(vbsPath, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(vbs, 'utf16le')]))
         const regCmd = `wscript.exe //B //Nologo "${vbsPath}"`
         execFileSync('reg.exe', ['add', WIN_RUN_KEY, '/v', WIN_RUN_VALUE, '/t', 'REG_SZ', '/d', regCmd, '/f'], {
           stdio: 'ignore',
@@ -201,7 +269,7 @@ export function syncStandbyAutoStart ({ enabled, rootDir, helperScriptPath }) {
 /**
  * Ask any running standby helper on `127.0.0.1:<port>` to immediately release the port so Shiro can bind it.
  */
-export async function yieldStandbyHelper ({ port, token, pid = process.pid }) {
+export async function yieldStandbyHelper ({ port, token, pid = process.pid, rootDir = '' }) {
   if (!port || !token) return false
   try {
     const res = await fetch(`http://127.0.0.1:${port}/remote/v1/_internal/yield`, {
@@ -214,6 +282,12 @@ export async function yieldStandbyHelper ({ port, token, pid = process.pid }) {
       signal: AbortSignal.timeout(1200)
     })
     if (res.ok) {
+      if (rootDir) {
+        const pidInfo = readJsonSafe(path.join(rootDir, 'standby.pid'))
+        if (pidInfo?.pid && isProcessAlive(pidInfo.pid)) {
+          verifiedStandbyPids.set(Number(pidInfo.pid), { ok: true, at: Date.now() })
+        }
+      }
       // Brief settle so OS finishes closing the listening socket before Shiro binds.
       await new Promise((r) => setTimeout(r, 120))
       return true
@@ -237,8 +311,9 @@ export async function shutdownStandbyHelper ({ port, token, rootDir }) {
   }
   const pidFile = path.join(rootDir, 'standby.pid')
   const info = readJsonSafe(pidFile)
-  if (info?.pid && Number(info.pid) !== process.pid && isProcessAlive(info.pid)) {
+  if (info?.pid && await verifyStandbyHelperProcessAsync(info.pid, { bypassCache: true })) {
     try { process.kill(Number(info.pid), 'SIGTERM') } catch {}
+    verifiedStandbyPids.delete(Number(info.pid))
   }
   try { if (fs.existsSync(pidFile)) fs.unlinkSync(pidFile) } catch {}
 }
@@ -246,15 +321,20 @@ export async function shutdownStandbyHelper ({ port, token, rootDir }) {
 /**
  * Ensure one detached lightweight standby helper is running (either watching our PID or binding immediately).
  */
-export function ensureStandbyHelperRunning ({ rootDir, watchPid = 0, helperScriptPath }) {
+export async function ensureStandbyHelperRunning ({ rootDir, watchPid = 0, helperScriptPath }) {
   const scriptPath = helperScriptPath || resolveStandbyScriptPath()
   if (!scriptPath || !fs.existsSync(scriptPath)) {
     log.warn('[remote-standby] helper script missing at:', scriptPath)
     return false
   }
-  const pidInfo = readJsonSafe(path.join(rootDir, 'standby.pid'))
-  if (pidInfo?.pid && Number(pidInfo.pid) !== process.pid && isProcessAlive(pidInfo.pid)) {
+  const pidFile = path.join(rootDir, 'standby.pid')
+  const pidInfo = readJsonSafe(pidFile)
+  if (pidInfo?.pid && await verifyStandbyHelperProcessAsync(pidInfo.pid)) {
     return true
+  }
+  if (pidInfo?.pid) {
+    // Stale or reused PID file — clear it so the real standby helper can start cleanly.
+    try { if (fs.existsSync(pidFile)) fs.unlinkSync(pidFile) } catch {}
   }
   try {
     const args = [scriptPath, rootDir]
@@ -266,6 +346,7 @@ export function ensureStandbyHelperRunning ({ rootDir, watchPid = 0, helperScrip
       stdio: 'ignore',
       windowsHide: true
     })
+    if (child.pid) verifiedStandbyPids.set(child.pid, { ok: true, at: Date.now() })
     child.unref()
     return true
   } catch (err) {
@@ -276,5 +357,5 @@ export function ensureStandbyHelperRunning ({ rootDir, watchPid = 0, helperScrip
 
 export function isStandbyHelperAlive (rootDir) {
   const pidInfo = readJsonSafe(path.join(rootDir, 'standby.pid'))
-  return Boolean(pidInfo?.pid && Number(pidInfo.pid) !== process.pid && isProcessAlive(pidInfo.pid))
+  return Boolean(pidInfo?.pid && isStandbyHelperProcess(pidInfo.pid))
 }

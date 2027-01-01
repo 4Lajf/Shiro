@@ -168,7 +168,8 @@
   }
 
   async function handleAndroidFontFiles (event) {
-    const files = Array.from(event?.currentTarget?.files || [])
+    const input = event.currentTarget // gone from the event after the first wait
+    const files = Array.from(input.files || [])
     if (!files.length) return
     androidFontBusy = true
     const imported = []
@@ -197,7 +198,7 @@
       }
     } finally {
       androidFontBusy = false
-      if (event?.currentTarget) event.currentTarget.value = ''
+      input.value = '' // so the same file can be chosen again
     }
   }
 
@@ -213,6 +214,7 @@
     supported: false,
     customShaders: []
   }
+  let hasSmallWindow = true // the player says no on Android 7
   let pictureFiltersSupported = !SUPPORTS.isTV // on a TV not offered before the player has answered
   let shaderBusy = false
   let glslFileInput = null
@@ -249,6 +251,7 @@
     const res = await askForFilters(MPV.listShaders, { signal: filtersAsked.signal })
     if (!res || typeof res !== 'object') return
     pictureFiltersSupported = res.supported === true
+    hasSmallWindow = res.autoPip !== false
     shaderInventory = {
       supported: !!res.supported,
       customShaders: Array.isArray(res.customShaders) ? res.customShaders : []
@@ -288,7 +291,8 @@
   }
 
   async function handleAndroidGlslFiles (event) {
-    const files = Array.from(event?.currentTarget?.files || [])
+    const input = event.currentTarget // gone from the event after the first wait
+    const files = Array.from(input.files || [])
     if (!files.length) return
     shaderBusy = true
     const imported = []
@@ -315,7 +319,7 @@
       }
     } finally {
       shaderBusy = false
-      if (event?.currentTarget) event.currentTarget.value = ''
+      input.value = '' // so the same file can be chosen again
     }
   }
 
@@ -552,7 +556,10 @@
   }
 
   // Global desktop Keybinds configurator (synced live with PlayerPage & svelte-keybinds)
-  let keybindItems = getEffectiveKeybinds()
+  /** How far Rewind and Fast Forward go: their names say it, so the list is made again when it changes. */
+  $: seekSeconds = Number(settings.playerSeek) || 5
+  let keybindItems = []
+  $: keybindItems = getEffectiveKeybinds({ seekSeconds })
   let keybindSearch = ''
   let listeningKeybindId = null
 
@@ -577,7 +584,7 @@
   $: hasCustomKeybinds = keybindItems.some((item) => item.isCustom)
 
   function refreshKeybindItems () {
-    keybindItems = getEffectiveKeybinds()
+    keybindItems = getEffectiveKeybinds({ seekSeconds })
   }
 
   function startRemapKeybind (id) {
@@ -603,11 +610,11 @@
     if (res?.ok) {
       const targetMeta = keybindItems.find((k) => k.id === targetId)
       if (res.swappedWith) {
-        toast.message(`Bound ${formatKeyCode(event.code)} to ${targetMeta?.desc || 'action'}`, {
+        toast.message(`Bound ${formatKeyCode(res.code)} to ${targetMeta?.desc || 'action'}`, {
           description: `Swapped previous key with ${res.swappedWith.desc}.`
         })
       } else {
-        toast.success(`Bound ${formatKeyCode(event.code)} to ${targetMeta?.desc || 'action'}`)
+        toast.success(`Bound ${formatKeyCode(res.code)} to ${targetMeta?.desc || 'action'}`)
       }
     }
   }
@@ -1005,7 +1012,7 @@
     </div>
   </SettingCard>
 {/if}
-{#if !SUPPORTS.isTV}
+{#if !SUPPORTS.isTV && hasSmallWindow}
   <SettingCard title='Keep playing in a small window' description='When you switch to another app or window, the episode keeps playing in a small window on top. It closes when you come back.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='player-auto-pip' bind:checked={settings.playerAutoPiP} />
@@ -1159,7 +1166,7 @@
 {#if !simple}
 <SettingCard title='Seek duration' description='How far the skip buttons, arrow keys, and double-tap gestures jump (default 5 sec). Long jumps can make the video buffer.'>
   <div class='input-group w-100 mw-full'>
-    <ClampedNumber bind:bindTo={settings.playerSeek} min={0.2} max={360} step={0.1} class='form-control text-right bg-dark'/>
+    <ClampedNumber bind:bindTo={settings.playerSeek} min={SUPPORTS.isTV ? 5 : 0.2} max={360} step={0.1} class='form-control text-right bg-dark'/>
     <div class='input-group-append'>
       <span class='input-group-text bg-dark'>sec</span>
     </div>

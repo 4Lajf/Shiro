@@ -1,7 +1,8 @@
 import { writable } from 'simple-store-svelte'
 import { cache, caches } from '@/modules/cache.js'
 import { withoutWrongFiles } from './wrongEpisode.js'
-import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia, matchByViewer, matchAutomaticallyAgain, sameFolderSameShow, viewerMatches, episodeInMap } from './diskMapVerify.js'
+import { episodeNumber } from '@/modules/anime/joinedFile.js'
+import { verifyMapEntries, mergeDiskEntries, setAsideUnfinished, groupFilesByMedia, matchByViewer, undoMatchByViewer, matchAutomaticallyAgain, sameFolderSameShow, viewerMatches, episodeInMap, placeByViewer, listedPath } from './diskMapVerify.js'
 
 /** @typedef {import('./diskMapVerify.js').DiskMapEntry} DiskMapEntry */
 
@@ -59,12 +60,68 @@ export function removeDiskPaths (paths = []) {
 }
 
 /**
+ * Whether the file the viewer placed is still to come with a download that is in one of the app's lists (torrent.js keeps them, also while
+ * the engine is not up yet). Once the download is removed, the entry goes like that of any file that is not there.
+ * @param {DiskMapEntry} entry
+ */
+export function isToCome (entry) {
+  if (!entry?.unseen || !entry.download) return false
+  const listed = ['stagingTorrents', 'seedingTorrents', 'completedTorrents'].flatMap((list) => cache.getEntry(caches.GENERAL, list) || [])
+  return [...listed, cache.getEntry(caches.GENERAL, 'loadedTorrent')?.infoHash].some((hash) => String(hash || '').toLowerCase() === entry.download)
+}
+
+/** The GENERAL store's entry for what was known of files that are unfinished now (`hideUnfinished`). */
+const UNFINISHED_ENTRY = 'libraryDiskMapUnfinished'
+
+/**
+ * A file of a download that is not whole (or whose pieces are being checked again) is no episode on disk, but it is not gone: its
+ * entry leaves the list and is kept aside, so the viewer's own match of it ("Wrong show") comes back with it. It is forgotten only
+ * when the file is.
+ *
+ * @param {{ unfinished: string[], whole: string[], isGone: (path: string) => boolean }} scan what a scan found: the files that are
+ *   unfinished, those that are whole, and whether a file is gone from a folder it read
+ */
+export function hideUnfinished ({ unfinished, whole, isGone }) {
+  const kept = cache.getEntry(caches.GENERAL, UNFINISHED_ENTRY) || {}
+  const { map, aside, changed, asideChanged } = setAsideUnfinished(libraryDiskMap.value, kept, { unfinished, whole, isGone })
+  // Kept aside before it leaves the list, so it is never in neither.
+  if (asideChanged) cache.setEntry(caches.GENERAL, UNFINISHED_ENTRY, aside)
+  if (changed) {
+    libraryDiskMap.value = map
+    persistDiskMap()
+  }
+}
+
+/**
  * "Wrong show": the viewer says which show the given files are (diskMapVerify.js `matchByViewer`). Kept at once.
- * @param {string[]} paths @param {{ mediaId: number, episode?: number | null }} to
+ * @param {string[]} paths @param {{ mediaId: number, episode?: number | null, from?: number | null }} to
  * @returns {string[]} the paths that changed
  */
 export function setShowByViewer (paths, to) {
-  const { next, changed } = matchByViewer(libraryDiskMap.value, paths, to)
+  const { next, changed } = matchByViewer(libraryDiskMap.value, paths, { ...to, at: Date.now() })
+  if (changed.length) {
+    libraryDiskMap.value = next
+    persistDiskMap()
+  }
+  return changed
+}
+
+/** What the viewer set for a file from the disk in the player (diskMapVerify.js `placeByViewer`). Kept at once. @param {Parameters<typeof placeByViewer>[1]} file */
+export function placeFromPlayer (file) {
+  const next = placeByViewer(libraryDiskMap.value, { at: Date.now(), ...file })
+  if (!next) return false
+  libraryDiskMap.value = next
+  persistDiskMap()
+  return true
+}
+
+/**
+ * "Undo" on the line after the viewer's answer: the files go back to exactly what they were (diskMapVerify.js `undoMatchByViewer`).
+ * @param {string[]} paths @param {Record<string, DiskMapEntry>} before the list before the answer @param {Record<string, DiskMapEntry>} after right after it
+ * @returns {string[]} the paths that changed
+ */
+export function undoShowByViewer (paths, before, after) {
+  const { next, changed } = undoMatchByViewer(libraryDiskMap.value, paths, before, after)
   if (changed.length) {
     libraryDiskMap.value = next
     persistDiskMap()
@@ -81,8 +138,19 @@ export function setShowAutomatically (paths) {
   if (changed.length) {
     libraryDiskMap.value = next
     persistDiskMap()
+    const at = Date.now()
+    cache.setEntry(caches.GENERAL, GIVEN_BACK_ENTRY, { ...cache.getEntry(caches.GENERAL, GIVEN_BACK_ENTRY), ...Object.fromEntries(changed.map((path) => [path, { at }])) })
   }
   return changed
+}
+
+/** The GENERAL store's entry for the files given back to the app ("Match automatically again") and when. A download's own record of the viewer's older word is let go by it at the next play. */
+const GIVEN_BACK_ENTRY = 'libraryGivenBack'
+
+/** When the viewer gave this file back to the app, 0 when they did not. @param {string} path */
+export function givenBackAt (path) {
+  const given = cache.getEntry(caches.GENERAL, GIVEN_BACK_ENTRY)
+  return Number(given?.[listedPath(given, path) || '']?.at) || 0
 }
 
 /**
@@ -104,9 +172,9 @@ export const libraryHasEpisode = (mediaId, episode) => episodeInMap(libraryDiskM
  * @returns {boolean} whether it was recorded
  */
 export function recordDownloadedFile ({ path, mediaId, episode, size = 0, span = null, proven = false } = {}) {
-  if (!path || !mediaId || !episode) return false
+  if (!path || !mediaId || episodeNumber(episode) == null) return false
   // A file of several episodes is filed under the first it holds, as a torrent's proven file is (animehash.js).
-  const first = span && Number(span.first) > 0 ? Number(span.first) : Number(episode)
+  const first = episodeNumber(span?.first) ?? Number(episode)
   upsertDiskEntries([{ path: String(path), mediaId: Number(mediaId), episode: first, mtime: 0, size: Number(size) || 0, ...(span ? { span } : {}), ...(proven ? { proven: true } : {}) }])
   return true
 }
@@ -142,7 +210,7 @@ export async function verifyDiskMap (existsFn) {
     const results = await Promise.all(chunk.map((p) => existsFn(p)))
     for (let j = 0; j < chunk.length; j++) existsResults[chunk[j]] = results[j]
   }
-  const { removed } = verifyMapEntries(map, existsResults)
+  const { removed } = verifyMapEntries(map, existsResults, isToCome)
   if (removed.length) removeDiskPaths(removed)
   return { removed }
 }

@@ -101,6 +101,9 @@ await ok('a tracker on this computer or on the viewer\'s own network is dropped 
   askLinkDownload(`magnet:?xt=urn:btih:${HASH}&dn=Show&tr=${encodeURIComponent('http://192.168.0.1/cgi-bin/reboot')}`, { add: (magnet) => added.push(magnet), show })
   shown[0].action.onClick()
   assert.deepEqual(added, [`magnet:?xt=urn:btih:${HASH}&dn=Show`], 'what "Add" adds names no address of the viewer\'s network')
+  // As a name look-up gives them, without brackets.
+  for (const address of ['2606:4700::6810:84e5', '2001:4860:4860::8888']) assert.equal(isOwnNetworkHost(address), false, address)
+  for (const address of ['::1', '::', 'fe80::1', 'fe80::1%eth0', 'fd12:3456::1', '::ffff:10.0.0.1', '64:ff9b::a00:1', '2001::1']) assert.equal(isOwnNetworkHost(address), true, address)
   for (const nothing of ['', null, undefined, ' ', '[', 'a b']) assert.equal(isOwnNetworkHost(nothing), true, 'no host is no public host')
 })
 
@@ -226,6 +229,11 @@ await ok('the main process marks a link from outside (opened by the system, a se
   electron.appEvents.get('open-url')({ preventDefault () {} }, 'shiro://notified/')
   assert.deepEqual(take(), [])
   assert.deepEqual(other, [], 'and nothing else happens in the window')
+  // "Choose a download" in a note: that episode's downloads, to choose from. Without an episode, the show's next one as before.
+  electron.appEvents.get('second-instance')({}, ['shiro.exe', 'shiro://search/4242?episode=5'])
+  electron.appEvents.get('second-instance')({}, ['shiro.exe', 'shiro://search/4242'])
+  electron.appEvents.get('second-instance')({}, ['shiro.exe', 'shiro://search/4242?episode=x'])
+  assert.deepEqual(other.splice(0), [['common:onRequestPlay', { id: '4242', episode: 5, torrentOnly: true, choose: true }], ['common:onRequestPlay', { id: '4242' }], ['common:onRequestPlay', { id: '4242' }]])
   // The same link opened from outside is still an outside link.
   electron.appEvents.get('open-url')({ preventDefault () {} }, `shiro://torrent/${TORRENT_URL}`)
   assert.deepEqual(take(), [{ magnet: TORRENT_URL, outside: true }])

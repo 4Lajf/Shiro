@@ -114,6 +114,23 @@ const { resizeObserver, minuteClock, secondClock } = await import('../common/mod
   u2()
 }
 
+// 1b. util.js: the fuzzy filter of a list answers as a Fuse search of each title does, whatever was asked before.
+{
+  const { default: Fuse } = await import('fuse.js')
+  const { matchPhrase } = await import('../common/modules/util.js')
+  const titles = ['[SubsPlease] Sousou no Frieren - 05 (1080p) [ABCD1234].mkv', 'Frieren: Beyond Journey\'s End S01E05 1080p WEB-DL', '[Erai-raws] Dungeon Meshi - 12 [720p]', '葬送のフリーレン 第5話', 'Ab', '[]', ' - ', 'Spy x Family | Season 2']
+  const searches = ['f', 'fr', 'freiren', 'frieren 05', 'FRIEREN 1080p', 'dungon', "'spy family", '^sousou', '!frieren', 'mkv$', 'spy | dungeon', 'フリーレン', '??', '   ', '=ab', 'x'.repeat(60)]
+  const clean = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}\p{Zs}\p{Pd}]/gu, '')
+  for (const threshold of [0.4, 0.1]) {
+    for (const search of [...searches, ...searches]) {
+      for (const title of titles) {
+        const expected = clean(search).includes(clean(title)) || new Fuse([clean(title)], { threshold, ignoreLocation: true, useExtendedSearch: true }).search(clean(search)).length > 0
+        assert.equal(matchPhrase(search, title, threshold, false, true), expected, `"${search}" in "${title}" at ${threshold}`)
+      }
+    }
+  }
+}
+
 // 2. cache.js: parallel load, shallow shadow, dirty-key hints, O(1) MAL index, fast fromCache, batched deletes.
 const cacheMod = await import('../common/modules/cache.js')
 const { cache, caches, fromCache } = cacheMod
@@ -319,6 +336,10 @@ const { anitomyscript } = await import('../common/modules/anime/anitomyParse.js'
   const [second] = await anitomyscript(title)
   assert.notEqual(second.anime_title, 'MUTATED_BY_CALLER', 'cached anitomy parse returns isolated clone')
 
+  // A season written small leaves the title too: "Show s02 S2" found no show.
+  const titles = (await anitomyscript(['show name s02 - 05 [1080p].mkv', '[G] Show S02 - 05 [1080p].mkv'])).map((o) => [o.anime_title.replace(/\s+/g, ' ').toLowerCase(), Number(o.anime_season)])
+  assert.deepEqual(titles, [['show name s2', 2], ['show s2', 2]])
+
   // Mixed array of cached + uncached inputs preserves order and values.
   const other = '[Erai-raws] Dungeon Meshi - 05 [1080p].mkv'
   const batch = await anitomyscript([title, other, title])
@@ -397,7 +418,7 @@ const { listVideoFiles } = await import('../electron/src/main/libraryFs.js')
   assert.match(player, /\['playing', onPlaying\]/, 'R2: PlayerPage re-syncs mediaSession position on playing after stalls')
   assert.match(player, /navigator\.mediaSession\.playbackState = paused \? 'paused' : 'playing'/, 'R1: PlayerPage uses playbackState instead of playbackRate 0')
   assert.match(player, /progress=\{seekbarProgress\}/, 'B1: PlayerPage freezes seekbar progress while controls are hidden')
-  assert.match(player, /const liveTime = Number\(engine\.currentTime \?\? currentTime\) \|\| 0/, 'A6: PlayerPage reads live engine.currentTime in syncplay and seek')
+  assert.match(player, /function getEffectiveTime \(\) \{\s*const raw = Number\(engine\.currentTime\)/, 'A6: PlayerPage reads live engine.currentTime via getEffectiveTime in syncplay and seek')
 
   const worker = read('common/modules/extensions/worker.js')
   assert.match(worker, /URL\.revokeObjectURL\(blobUrl\)/, 'Extension worker revokes blob URL after dynamic import')

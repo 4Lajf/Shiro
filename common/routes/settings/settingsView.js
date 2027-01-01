@@ -17,6 +17,23 @@ export const SIMPLE_SECTION_KEYS = Object.freeze([
 const ADVANCED_ONLY_TAB_NAMES = new Set(['changelog'])
 
 /**
+ * The address encrypted site lookups go to. An empty field is the service its placeholder names; one that cannot be used (only
+ * https:// can) is replaced by that service too, so the switch never says On while lookups are open.
+ *
+ * @param {unknown} address what the viewer entered
+ * @param {string} standard the service used otherwise
+ * @returns {{ address: string, isUsable: boolean }}
+ */
+export function encryptedLookup (address, standard) {
+  const text = String(address ?? '').trim()
+  if (!text) return { address: standard, isUsable: true }
+  try {
+    if (new URL(text).protocol === 'https:') return { address: text, isUsable: true }
+  } catch {}
+  return { address: standard, isUsable: false }
+}
+
+/**
  * Parse a requested Settings tab string, supporting an optional `:advanced` suffix
  * (e.g. `'Seasonal:advanced'` when another screen deep-links to an advanced-only
  * section like Usenet).

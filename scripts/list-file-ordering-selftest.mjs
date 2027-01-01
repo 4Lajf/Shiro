@@ -19,7 +19,9 @@
  */
 import assert from 'node:assert/strict'
 import { createReleaseIndexClient, listFilePath, LIST_FILE_CACHE_TTL_MS } from '../common/modules/seasonal/grab/releaseIndexClient.js'
-import { loadRankedModal } from '../common/modules/seasonal/grab/rankedModal.js'
+import { loadRankedModal, rankedModalView } from '../common/modules/seasonal/grab/rankedModal.js'
+import { groupPoolOf, pickBestGroupRowForEpisode, collectGroupEpisodesFromList } from '../common/modules/seasonal/grab/groupEpisodes.js'
+import { foldGroup, groupsMatch } from '../common/modules/seasonal/grab/groupFold.js'
 import { listInOrder, downloadFromChoice } from '../common/modules/seasonal/grab/orderedList.js'
 import { orderListFile, chooseListFileDownload, hasSearchOverrides } from '../common/modules/seasonal/grab/listOrderRules.js'
 import { rankedDeliveryFor, foreignOnlyMatches } from '../common/modules/seasonal/grab/servedDelivery.js'
@@ -206,6 +208,27 @@ function buildFixtureFile () {
   assert.ok(!list.sections.raw.some((r) => r.hash === hex('9')), 'adult row excluded when adult is none')
 }
 
+// ---------------------------------------------------------------- 1b. The adult setting: 'adult' lists adult shows, never hentai
+{
+  const shown = (adult, target) => {
+    const file = { ...buildFixtureFile(), target: { format: 'TV', episodes: 12, ...target }, downloadTarget: undefined }
+    const viewer = viewerOf({ anilistId: 990001, seasonal: DEFAULT_SEASONAL, app: { ...appDefaults, adult } })
+    const listed = orderedList(file, viewer).sections.recommended.length > 0
+    assert.equal(chosenDownload(file, viewer).pick.reason === 'adult_blocked', !listed, 'the window and the automatic download agree')
+    return listed
+  }
+  const show = { isAdult: true, genres: ['Ecchi'] }
+  const hentai = { isAdult: true, genres: ['Hentai'] }
+  assert.deepEqual(['none', 'adult', 'hentai'].map((adult) => shown(adult, show)), [false, true, true])
+  assert.deepEqual(['none', 'adult', 'hentai'].map((adult) => shown(adult, hentai)), [false, false, true])
+  assert.equal(shown('adult', { isAdult: true }), false, 'a list that states no genres may be of hentai')
+  // The server takes 'none' and 'hentai' only: the third value never reaches it.
+  const sent = []
+  const client = createReleaseIndexClient({ base: 'https://index.test', fetch: async (_url, init) => { sent.push(JSON.parse(init.body).prefs); return new Response('{}', { status: 400 }) } })
+  for (const adult of ['none', 'adult', 'hentai']) await client.rank({ anilistId: 1, episode: 1 }, { adult, resolution: '1080' })
+  assert.deepEqual(sent, [{ adult: 'none', resolution: '1080' }, { resolution: '1080' }, { adult: 'hentai', resolution: '1080' }])
+}
+
 // ---------------------------------------------------------------- 2. Resolution switching & relaxation
 {
   const file = buildFixtureFile()
@@ -243,6 +266,20 @@ function buildFixtureFile () {
   assert.ok(!lBlack.sections.recommended.some((r) => r.group === 'SubsPlease' || r.group === 'Commie'), 'blacklisted groups removed from modal')
   const dlBlack = chosenDownload(file, vBlack, chooseListFileDownload)
   assert.equal(dlBlack.pick.btih, hex('b'), 'AutoGrab skips blacklisted SubsPlease/Commie and picks Erai-raws')
+
+  // A blocked group chosen for this one show in "Fix the search" is still used for it; every other blocked group stays out, and so
+  // does this one for other shows.
+  for (const chosen of [{ autoGrabGroup: 'subsplease' }, { preferredGroup: 'SubsPlease' }]) {
+    const seasonal = { ...DEFAULT_SEASONAL, blacklistGroups: ['SubsPlease', 'Commie', 'HorribleSubs'], perShow: { 990001: chosen } }
+    const vChosen = viewerOf({ anilistId: 990001, seasonal, app: appDefaults })
+    assert.deepEqual(vChosen.settings.blacklist, ['Commie', 'HorribleSubs'])
+    const groups = orderedList(file, vChosen, orderListFile).sections.recommended.map((r) => r.group)
+    assert.deepEqual([groups.includes('SubsPlease'), groups.includes('Commie')], [true, false])
+    assert.deepEqual(viewerOf({ anilistId: 990002, seasonal, app: appDefaults }).settings.blacklist, ['SubsPlease', 'Commie', 'HorribleSubs'])
+  }
+  const only = { ...DEFAULT_SEASONAL, blacklistGroups: ['SubsPlease', 'Commie', 'Erai-raws'], perShow: { 990001: { autoGrabGroup: 'SubsPlease' } } }
+  const dlChosen = chosenDownload(file, viewerOf({ anilistId: 990001, seasonal: only, app: appDefaults }), chooseListFileDownload)
+  assert.equal(file.releases.find((r) => r.hash === dlChosen.pick.btih)?.group, 'SubsPlease', 'the automatic download takes the chosen group')
 }
 
 // ---------------------------------------------------------------- 4. Dub / Sub / Foreign language promotion
@@ -789,6 +826,156 @@ function buildFixtureFile () {
     assert.equal(pickWithExcl([hex('1'), hex('2'), hex('3')]), hex('4'), 'Polish 11: unknown sits behind measured in-band and ahead of overflow')
     assert.equal(pickWithExcl([hex('1'), hex('2'), hex('3'), hex('4')]), hex('5'), 'Polish 11: smallest-overshoot (2.1 GB) beats larger overshoot (4.8 GB) when all oversized')
   }
+}
+
+// What may not be taken by itself does not lead the list, is not what the player starts on and is not downloaded (`refusedByItself`).
+{
+  const H = (n) => String(n).padStart(40, '0')
+  const row = (n, title, extra = {}) => ({ ...makeRow('0', title, { trusted: false, trustedBy: null, ...extra }), key: `torrent:${H(n)}`, hash: H(n), copyKey: '', ...(extra.seeders === undefined ? { seeders: 50 } : {}) })
+  const post = (n, title, extra = {}) => ({ ...row(n, title, { kind: 'nzb', nzb: { indexer: 'animetosho', id: String(n) }, seeders: null, ...extra }), key: `nzb:${n}`, hash: '' })
+  const listOf = (rows, extra = {}) => ({
+    v: 2, anilistId: 990001, episode: 5, target: { seasonHint: 1, duration: 24, episodes: 12, format: 'TV', isAdult: false, genres: [] },
+    releases: rows, downloadRows: rows.filter((r) => r.kind !== 'nzb'), facts: {}, existence: {},
+    proofs: Object.fromEntries(rows.filter((r) => r.hash && !extra.unproven?.includes(r.hash)).map((r) => [`${r.hash}|5`, { verification: { verdict: 'verified' }, files: [{ index: 0, path: 'Show - 05.mkv' }] }])), ...extra
+  })
+  const see = (rows, { seasonal = {}, app = {}, more = {}, viewer = {} } = {}) => {
+    const file = listOf(rows, more)
+    const v = { ...viewerOf({ anilistId: 990001, seasonal: { ...DEFAULT_SEASONAL, ...seasonal }, app: { ...appDefaults, ...app }, ...viewer }), ...(viewer.strictGroup ? { strictGroup: true } : {}) }
+    const list = orderedList(file, v)
+    return { list: list.sections.recommended.map((r) => r.title), rows: list.sections, plays: rows.find((r) => r.key === list.autoplay)?.title ?? null, takes: chosenDownload(file, v)?.pick?.name ?? null }
+  }
+  const SUB = '[SubsPlease] Show - 05 (1080p)'
+  const OTHER = '[Other] Show - 05 [1080p]'
+
+  // Another season's, in a place the variety keeps for its kind.
+  const S2 = '[SubsPlease] Show S2 - 05 (1080p)'
+  let got = see([row(1, S2, { animeSeason: 2, trusted: true, trustedBy: 'nyaa' }), row(2, OTHER)], { more: { unproven: [H(1)] } })
+  assert.deepEqual([got.list, got.plays, got.takes], [[OTHER, S2], OTHER, OTHER])
+  assert.deepEqual([got.rows.recommended[1].possibleReason, got.rows.recommended[1].labels[0].text], ['wrong_season', 'Different season'])
+  got = see([row(1, S2, { animeSeason: 2 })], { more: { unproven: [H(1)] } })
+  assert.deepEqual([got.list, got.plays, got.takes], [[S2], null, null], 'alone it is listed and waits for the viewer')
+  got = see([row(1, S2, { animeSeason: 2 })])
+  assert.deepEqual([got.plays, got.takes], [S2, S2], 'its files hold the episode: the season in its name only orders it')
+  // Fansub 480p and SubsPlease 720p do not go ahead of the one 1080p there is.
+  const LOW = '[Old] Show - 05 [DVD 480p]'
+  got = see([row(1, LOW, { isFansub: true }), row(2, OTHER), row(3, '[SubsPlease] Show - 05 (720p)')])
+  assert.deepEqual([got.list[0], got.plays, got.takes], [OTHER, OTHER, OTHER])
+  assert.equal(see([row(1, LOW, { isFansub: true }), row(2, OTHER), row(3, '[Third] Show - 05 [1080p]')]).list[2], LOW, 'behind every 1080p one')
+  got = see([row(1, LOW, { isFansub: true })])
+  assert.deepEqual([got.plays, got.takes], [LOW, LOW], 'with nothing better it is taken')
+  // "Last used" keeps its place at the head; the player starts at the resolution asked for, or on what was picked for this episode.
+  const LAST = '[Mine] Show - 05 (720p)'
+  got = see([row(1, LAST), row(2, OTHER)], { viewer: { lastUsed: { group: 'Mine' } } })
+  assert.deepEqual([got.list[0], got.plays], [LAST, OTHER])
+  assert.equal(see([row(1, LAST), row(2, OTHER)], { viewer: { lastSelected: H(1) } }).plays, LAST)
+  // Removed from its site, or marked as the wrong episode, though picked before.
+  got = see([row(1, SUB, { trusted: true, trustedBy: 'nyaa' }), row(2, OTHER)], { more: { existence: { [H(1)]: 'deleted' } }, viewer: { lastSelected: H(1), lastUsed: { group: 'SubsPlease' } } })
+  assert.deepEqual([got.list, got.plays, got.takes], [[OTHER, SUB], OTHER, OTHER])
+  got = see([row(1, SUB, { trusted: true, trustedBy: 'nyaa' }), row(2, OTHER)], { viewer: { lastSelected: H(1), lastUsed: { group: 'SubsPlease' }, excludeHashes: [H(1)] } })
+  assert.deepEqual([got.list, got.plays, got.takes], [[OTHER, SUB], OTHER, OTHER])
+  // The newest version, in the list and in the download; a removed one does not hide the one before it.
+  const V2 = '[SubsPlease] Show - 05v2 (1080p)'
+  for (const second of [V2, 'Show.S01E05v2.1080p.WEB-DL.x264-VARYG']) {
+    const first = second.replace('v2', '')
+    got = see([row(1, first, { seeders: 400 }), row(2, second, { seeders: 40 })])
+    assert.deepEqual([got.list, got.takes], [[second], second])
+  }
+  got = see([row(1, SUB), row(2, V2)], { more: { existence: { [H(2)]: 'deleted' } } })
+  assert.deepEqual([got.list, got.plays, got.takes], [[SUB, V2], SUB, SUB])
+  assert.equal(see([row(1, SUB), row(2, V2)], { viewer: { excludeHashes: [H(2)] } }).takes, SUB, 'v2 tried already')
+
+  // A Usenet post is held to the same.
+  const usenet = { usenet: { ...DEFAULT_SEASONAL.usenet, enabled: true } }
+  const weak = row(1, SUB, { seeders: 2, trusted: true, trustedBy: 'nyaa' })
+  const good = post(7, '[Grp] Show - 05 [1080p]')
+  assert.equal(see([weak, good], { seasonal: usenet }).takes, good.title, 'a good one takes a weak torrent\'s place')
+  for (const [title, extra, seasonal] of [
+    ['[Grp] Show - 06 [1080p]', { possibleReason: 'wrong_episode' }], ['[Grp] Show S2 - 05 [1080p]', { animeSeason: 2 }],
+    ['[Grp] Show - 05 [ITA] [1080p]', { language: { foreign: true } }], ['[Grp] Show [BDMV]', {}],
+    ['[Grp] Show - 05 [1080p HEVC]', { remake: true }, { allowRemake: false }]
+  ]) {
+    const bad = post(7, title, extra)
+    assert.equal(see([weak, bad], { seasonal: { ...usenet, ...seasonal } }).takes, SUB, title)
+    assert.equal(see([bad], { seasonal: { ...usenet, ...seasonal } }).takes, null, title)
+    // The server names it beside the list as well, without what the list says of it.
+    assert.equal(see([bad], { seasonal: { ...usenet, ...seasonal }, more: { outside: { usenet: [{ nzb: bad.nzb, title }] } } }).takes, null, title)
+  }
+  const dub = post(7, '[Yameii] Show - S01E05 [English Dub] [CR WEB-DL 1080p]', { trusted: true, trustedBy: 'nyaa' })
+  assert.equal(see([weak, dub], { seasonal: usenet }).takes, SUB)
+  assert.equal(see([weak, dub], { seasonal: usenet, app: { preferDubs: true } }).takes, dub.title)
+  assert.equal(see([dub], { seasonal: usenet }).takes, dub.title, 'with nothing else it is taken')
+
+  // A language is a tag, never a word of a title, and goes by the setting's own codes.
+  const promoted = (lang, title) => see([row(1, OTHER), row(2, title, { language: { foreign: true } })], { app: { subtitleLanguage: lang } }).list.includes(title)
+  for (const [lang, title] of [
+    ['lat', '[F] Show - 05 [Latino] [1080p]'], ['lat', '[F] Show - 05 [1080p][ES-LA]'], ['spa', '[F] Show - 05 [Castellano][1080p]'], ['spa', '[F] Show - 05 [ESP][1080p]'], ['lat', '[F] Show - 05 [Spanish][1080p]'],
+    ['dan', 'Show.S01E05.DANISH.1080p.WEB.H264-GRP'], ['dan', '[F] Dan Da Dan - 05 [Danish][1080p]'], ['dan', '[F] Show - 05 [1080p][DAN]'], ['ger', 'Show.S01E05.German.DL.1080p.WEB.x264-GRP'],
+    ['ita', '[F] Show - 05 [1080p][JPN ITA]'], ['ita', '[F] Show (ITA) - 05 [1080p]'], ['fre', '[F] Show VOSTFR - 05 [1080p]'], ['por', '[F] Show - 05 [1080p][PT-BR]'], ['pol', '[F] Show - 05 [napisy PL]'], ['chi', '[喵萌奶茶] Show - 05 [1080p][简体]'], ['chi', '[F][Show][05][1080p][CHS]']
+  ]) assert.equal(promoted(lang, title), true, `${lang}: ${title}`)
+  for (const [lang, title] of [
+    ['dan', '[F] Dan Da Dan - 05 [ITA] [1080p]'], ['dan', 'DAN.DA.DAN.S01E05.ITA.1080p.WEB-DL'], ['dan', 'Dandadan S01E05 [ITA 1080p] (Dan Da Dan)'], ['spa', '[F] Show - 05 [Latino] [1080p]'], ['spa', '[F] Yu no Spa - 05 [ITA][1080p]'],
+    ['fre', 'Show.S01E05.The.French.Connection.ITA.1080p.WEB'], ['fin', '[F] Fin - 05 [ITA][1080p]'], ['rum', '[F] Rum (Rum Story) - 05 [ITA]'], ['ger', '[German Fans] Show - 05 [ITA]']
+  ]) assert.equal(promoted(lang, title), false, `${lang}: ${title}`)
+  // As sites and fansub groups write it in each language: beside what is a tag, in any case, and behind the episode's own title.
+  for (const [lang, titles] of Object.entries({
+    ger: ['Show.S04E01.Die.andere.Seite.German.DL.1080p.BluRay.x264-GRP', 'Show.S01E05.Der.Weg.nach.Hause.German.DL.1080p.WEB.h264-GRP', 'Show.S01E05.Der.Anfang.German.AAC.1080p.WEB.x264-GRP', 'Show.S01E05.Der.Anfang.German.Dubbed.720p.WEB', 'Show.S01E05.Titel.GERMAN.1080p.WEB.H264-GRP', '[F] Show - 05 [Ger Sub]', '[F] Show - 05 [GerSub] [1080p]', '[F] Show - 05 [1080p] German Sub', '[F] Show (Ger Dub) - 05 [1080p]', 'Show German Dubbed - 05 [1080p]'],
+    ita: ['Show S01E05 [1080p Sub Ita]', 'Show S01E05 1080p WEB-DL Ita Jpn x264', 'Show S01E05 [1080p][Ita Jpn][Sub Ita Eng]', 'Show S01E1071 Sub Ita 1080p', 'Show Sub Ita - 05', '[F] Show - 05 [SubIta]', 'Show S01E05 Il viaggio Ita Jpn 1080p', 'Show.S01E05.1080p.BluRay.Dual.Audio.Ita.x265', 'Show S01E05 1080p Italian AAC', 'Movie 1080p Ita x265', 'Movie (2016) 1080p BluRay Ita'],
+    spa: ['Show - 05 [1080p] (Sub Esp)', 'Show - 05 Sub Español', 'Show - 05 Sub Espanol 1080p', '[F] Show - 05 [1080p x265 Esp]', 'Show S01E05 1080p WEB-DL Castellano'],
+    lat: ['Show S01E05 1080p Dual Latino', 'Show - 05 Audio Latino [1080p]', 'Show S01E05 1080p Español Latino', '[F] Show - 05 [Sub Español] [1080p]'],
+    fre: ['Show S01E05 La fin du voyage VOSTFR 1080p', 'Show.S01E05.La.Fin.FRENCH.1080p.WEB.H264-GRP', 'Show - 05 [Sub French]', 'Show.S01E05.MULTi.French.1080p.WEB'],
+    por: ['Show S01E05 Legendado 1080p', '[F] Show - 05 [1080p][POR-BR]', 'Show - 05 [Portuguese Dub]', 'Show S01E05 1080p Dual Por Jpn'],
+    rus: ['Show S01E05 1080p Rus Jap Sub', '[F] Show - 05 [Rus Sub]', '[F] Show - 05 (Russian Dub)', '[F] Show - 05 [1080p RUS JPN]'],
+    pol: ['Show S01E05 PLSUB 1080p', '[F] Show - 05 [Sub Pol]', '[F] Show - 05 [Polish Subs]', '[F] Show - 05 Polish Subs [1080p]'],
+    idn: ['Show - 05 Subtitle Indonesian', 'Show - 05 Sub Indo [720p]', '[F] Show - 05 [Ind Sub]'],
+    chi: ['[F][Show][05][1080p][简日双语]', '[F] Show - 05 [1080p][繁體內嵌]', '[F] Show - 05 [Chinese Sub]', '[F] Show - 05 [1080p Chi Jpn]'],
+    ara: ['[F] Show - 05 [Arabic Sub]', '[F] Show - 05 [1080p Ara]'], kor: ['[F] Show - 05 [Kor Sub]', 'Show S01E05 1080p Korean'], hun: ['Show - 05 [Hun Sub]', 'Show S01E05 magyar felirat'], cze: ['Show - 05 [Cze Sub]', 'Show S01E05 1080p Czech'],
+    slo: ['Show - 05 [Slovak Sub]'], dut: ['Show - 05 [Dutch Subs]'], swe: ['Show - 05 [Swe Sub]'], nor: ['Show - 05 [Nor Sub]'], dan: ['Show - 05 [Dan Sub]', '[F] Dan Da Dan - 05 [Sub Dan]'], fin: ['Show - 05 [Fin Sub]', 'Show.S01E05.FiNNiSH.SUBBED.1080p.WEB'], gre: ['Show - 05 [Greek Subs]'], rum: ['Show - 05 [Sub Ron]', 'Show - 05 [Romanian Sub]']
+  })) for (const title of titles) assert.equal(promoted(lang, title), true, `${lang}: ${title}`)
+  for (const [lang, title] of [
+    ['fre', '[F] Show - 05 (The French Connection) [ITA][1080p]'], ['fre', 'Show.S01E05.French.Connection.ITA.1080p.WEB'], ['fre', 'Show.S01E05.Der.French.Toast.German.DL.1080p.WEB'], ['ger', 'Show.S01E05.Learning.German.1080p.WEB.H264-GRP'], ['ger', 'Show.S01E05.Le.German.Shepherd.FRENCH.1080p.WEB'],
+    ['ita', 'Show.S01E03.The.Italian.1080p.WEB.H264-GRP'], ['ita', 'Show.S01E03.THE.ITALIAN.JOB.GERMAN.1080p.WEB'], ['pol', 'Show - 05 - Polish the Sword [ITA][1080p]'], ['gre', 'Show - 05 - A Greek Gift [ITA][1080p]'],
+    ['dan', '[F] Dan Da Dan Sub Ita - 05 [1080p]'], ['dan', '[F] Dan Da Dan - 05 [1080p Sub Ita]'], ['dan', 'Show.S01E05.Die.Wahrheit.ueber.Dan.German.DL.1080p.WEB'], ['dan', 'Show.S01E05.Title.German.DL.1080p.WEB.h264-Dan'],
+    ['fin', 'Show.S01E05.Fin.1080p.WEB.H264-GRP'], ['fin', 'Show.S01E05.Une.Belle.Fin.FRENCH.1080p.WEB'], ['fin', 'Show S01E05 La Fin Sub Ita 1080p'], ['spa', 'Show.S01E05.Ein.Tag.im.Spa.German.DL.1080p.WEB'], ['por', 'Show S01E05 Luta por Justica ITA 1080p'], ['nor', 'Show - 05 - Neither Here nor There [ITA]'], ['ger', '[F] Show - 05 [Ita Jpn] [1080p]'], ['rus', '[Rus Sub Team] Show - 05 [ITA]']
+  ]) assert.equal(promoted(lang, title), false, `${lang}: ${title}`)
+  // What else is said of a language beside it, a film's tags right behind its title, and the sound scene names add: a tag too.
+  for (const [lang, title] of [
+    ['por', '[F] Show - 05 [1080p][Brazilian Portuguese]'], ['por', '[F] Show - 05 Brazilian Portuguese [1080p]'], ['chi', '[F] Show - 05 [1080p][Simplified Chinese]'], ['chi', '[F] Show - 05 [Simplified & Traditional Chinese]'], ['spa', '[F] Show - 05 [European Spanish]'], ['lat', '[F] Show - 05 [Latin Spanish]'],
+    ['ita', '[F] Show - 05 [1080p][Italian Hard-Sub]'], ['ita', '[F] Show - 05 Italian Soft-Subs [1080p]'], ['ger', '[F] Show - 05 (1080p) (German Fansub)'], ['ger', '[F] Show - 05 [German Version]'], ['fre', '[F] Show - 05 [English and French]'], ['ita', '[F] Show - 05 [Official Italian]'], ['rus', '[F] Hides Her Feelings in Russian - 05 [1080p][Russian]'],
+    ['ger', 'Show.S01E05.Der.Anfang.German.DDP5.1.1080p.WEB.H264-GRP'], ['ger', 'Show.S01E05.Der.Anfang.German.EAC3D.DL.1080p.WEB.H264-GRP'], ['ger', 'Show.S01.German.AnimeDL.1080p.BluRay.x264-GRP'], ['ger', 'Show.S01.Der.Anfang.German.2023.DL.1080p.BluRay'],
+    ['ger', 'Movie.Name.German.2019.ANiME.DL.1080p.BluRay.x264-GRP'], ['fre', 'Movie.Name.FRENCH.1080p.BluRay.x264-GRP'], ['ita', 'Show - 05 iTA 1080p'], ['ita', 'Show 1x05 ITA'], ['hun', '[F] Show - 05 [1080p] hun'], ['por', 'Show Portuguese Dub S01 1080p'], ['rus', 'Hides Her Feelings in Russian Dub - 05 [1080p][Russian]']
+  ]) assert.equal(promoted(lang, title), true, `${lang}: ${title}`)
+  for (const [lang, title] of [
+    ['fre', '[F] Show - 05 (With French Fries) [1080p]'], ['swe', '[F] Show - 05 (Swedish Text Adventure) [1080p]'], ['pol', '[F] Show - 05 (Polish and Shine) [1080p]'], ['chi', '[F] Show - 05 - Traditional Chinese Medicine [1080p]'], ['ara', '[F] Show - 05 - Ara Ara [1080p]'], ['ger', '[F] Show 2x05 German Engineering 1080p'],
+    ['ita', 'THE ITALIAN JOB 1080p BluRay'], ['ger', 'Learning German 2019 1080p WEB'], ['rus', '[F] Hides Her Feelings in Russian Dub - 05 [1080p]'], ['rus', 'Hides Her Feelings in Russian Sub 1080p'], ['rus', 'Hides Her Feelings in Russian (2024) [Dual Audio] [1080p]'], ['rus', 'Hides.Her.Feelings.in.Russian.2024.DUAL.1080p'], ['dan', 'DAN DA DAN 1080p'], ['rus', 'The Russian Sub - 05 [1080p]'], ['spa', '[F] Show - 05 [Latin Spanish]'], ['lat', '[F] Show - 05 [European Spanish]']
+  ]) assert.equal(promoted(lang, title), false, `${lang}: ${title}`)
+
+  // A group in any script can be blocked, kept to and locked to; names that were the same group still are.
+  const CN = '[喵萌奶茶] Show - 05 [1080p HEVC]'
+  got = see([row(1, CN, { seeders: 90 }), row(2, OTHER)], { seasonal: { blacklistGroups: ['喵萌奶茶'] } })
+  assert.deepEqual([got.list, got.plays, got.takes], [[OTHER], OTHER, OTHER])
+  got = see([row(1, '[桜都字幕组] Show - 05 [1080p]'), row(2, OTHER, { trusted: true, trustedBy: 'nyaa' })], { viewer: { lastUsed: { group: '桜都字幕组' }, strictGroup: true } })
+  assert.equal(got.takes, '[桜都字幕组] Show - 05 [1080p]')
+  assert.equal(groupsMatch('Erai-raws', 'erai raws'), true)
+  assert.equal(groupsMatch('喵萌奶茶&LoliHouse', 'LoliHouse'), true)
+  assert.equal(groupsMatch('喵萌奶茶', '桜都字幕组'), false)
+  assert.deepEqual(['Группа', 'กลุ่ม', '-', '–', ''].map((name) => Boolean(foldGroup(name))), [true, true, false, false, false])
+
+  // The group window ticks the group's newest good copy of each episode.
+  const picks = (rows, o = {}) => {
+    const file = listOf(rows, o.more)
+    const view = rankedModalView(orderedList(file, viewerOf({ anilistId: 990001, seasonal: DEFAULT_SEASONAL, app: appDefaults })), { episode: 5 })
+    return pickBestGroupRowForEpisode(groupPoolOf(view), 'SubsPlease', { resolution: '1080', wrong: o.wrong })?.title ?? null
+  }
+  assert.equal(picks([row(1, SUB, { seeders: 400 }), row(2, V2, { seeders: 40 })]), V2)
+  assert.equal(picks([row(1, SUB, { seeders: 9 }), row(2, S2, { seeders: 900, possibleReason: 'wrong_season' })]), SUB)
+  assert.equal(picks([row(1, SUB, { seeders: 9 }), row(2, S2, { seeders: 900, animeSeason: 2 })], { more: { unproven: [H(2)] } }), SUB)
+  assert.equal(picks([row(1, SUB), row(2, V2)], { wrong: [H(2)] }), SUB)
+  const only720 = '[SubsPlease] Show - 05 (720p)'
+  assert.equal(picks([row(1, only720), ...[2, 3, 4].map((n) => row(n, `[G${n}] Show - 05 [1080p]`))]), only720, 'the group has no other resolution')
+  const flat = collectGroupEpisodesFromList([{ title: '[G] Show - 26', link: 'x', parseObject: { episode_number: '26' } }], 'G', { shift: 25 })
+  assert.deepEqual(flat.map((one) => one.episode), [1])
+  const zero = [{ title: '[G] Show - 00', link: 'x', parseObject: { episode_number: '00' } }]
+  assert.deepEqual([0, 1].map((minEpisode) => collectGroupEpisodesFromList(zero, 'G', { minEpisode }).length), [1, 0])
 }
 
 console.log('list-file-ordering selftest: ok')

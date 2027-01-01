@@ -41,4 +41,18 @@ assert.equal(completed('7'), 7)
 // Merged: a stated count from either row is kept.
 assert.equal(dedupeResults([{ ...torrent, downloads: undefined }, { ...mirror, downloads: 4 }])[0].downloads, 4)
 
+// 5. With no `host` the nyaa link itself says whose count it is; another site's name in a path does not.
+const noHost = { ...torrent, host: undefined, seeders: 0 }
+assert.equal(dedupeResults([{ ...noHost }, { ...mirror, accuracy: 'medium', seeders: 40 }])[0].seeders, 0, 'nyaa says nobody shares it')
+assert.equal(dedupeResults([{ ...noHost, link: 'https://other.example/nyaa.si/1.torrent' }, { ...mirror, accuracy: 'medium', seeders: 40 }])[0].seeders, 40)
+
+// 6. The row that stays fills what it does not state from the other one, whichever came first.
+const bare = { title: torrent.title, hash: H, link: 'magnet:?xt=urn:btih:' + H, accuracy: 'high' }
+const full = { ...torrent, size: 1_400_000_000, date: '2026-12-01', downloads: 900, trusted: true }
+for (const order of [[full, bare], [bare, full]]) {
+  const [one] = dedupeResults(order.map((r) => ({ ...r })))
+  assert.deepEqual([one.accuracy, one.size, one.downloads, one.trusted], ['high', 1_400_000_000, 900, true])
+}
+assert.equal(dedupeResults([{ ...full }, { ...bare }])[0].date, '2026-12-01')
+
 console.log('resultDedupe selftest: ok')

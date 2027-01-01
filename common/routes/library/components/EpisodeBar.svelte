@@ -13,6 +13,8 @@
   export let watched = 0
   /** Episode numbers available on disk, via torrent, or on a paired remote server. */
   export let availableEpisodes = []
+  /** The number the show's episodes start at: 0 with a prologue (anime/nextEpisode.js). */
+  export let first = 1
   /** Show the second availability lane under the watched bar (always on PC/Phone; on TV whenever a paired remote server is active or episodes are available). */
   export let showDiskLane = !SUPPORTS.isTV
   export let aired = 0
@@ -32,9 +34,9 @@
   $: airedPct = widths.aired * 100
   $: watchedPct = widths.watched * 100
   $: hasAvailable = Array.isArray(availableEpisodes) ? availableEpisodes.length > 0 : !!availableEpisodes?.size
-  $: diskRuns = hasAvailable ? episodeBarDiskRuns({ availableEpisodes, aired, total, watched }).runs : []
+  $: diskRuns = hasAvailable ? episodeBarDiskRuns({ availableEpisodes, first, aired, total, watched }).runs : []
   $: segmented = barTotal <= SEGMENT_MAX
-  $: slots = segmented ? episodeBarSlots({ watched, availableEpisodes, aired, total }).slots : []
+  $: slots = segmented ? episodeBarSlots({ watched, availableEpisodes, first, aired, total }).slots : []
   // The strip's width, measured once by the parent table (zero per-row observers/iframes), or via a
   // lightweight ResizeObserver fallback when EpisodeBar is rendered standalone.
   let measuredWidth = 0

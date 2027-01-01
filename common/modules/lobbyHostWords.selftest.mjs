@@ -1,7 +1,7 @@
 // node --experimental-default-type=module common/modules/lobbyHostWords.selftest.mjs
 // Watch Together's words about the host: member list labels and the line every member reads when the host changes.
 import assert from 'node:assert/strict'
-import { hostChangeLine, DOWNLOAD_CODE, HOST_MARK, MAKE_HOST, NOT_DOWNLOADED_LINE, NOT_DOWNLOADED_BUTTON, FINDING_HOST } from './lobbyHostWords.js'
+import { hostChangeLine, DOWNLOAD_CODE, HOST_MARK, MAKE_HOST, NOT_DOWNLOADED_LINE, NOT_DOWNLOADED_BUTTON, FINDING_HOST, LOBBY_OVER, HOST_IS_BACK, hostNotChangedLine } from './lobbyHostWords.js'
 
 assert.equal(DOWNLOAD_CODE, 'Download code')
 
@@ -31,7 +31,9 @@ assert.equal(NOT_DOWNLOADED_BUTTON, 'Download')
 // While no host is known (coordinator's text 2026-11-12).
 assert.equal(FINDING_HOST, 'Finding out who hosts this lobby…')
 // No word a viewer would not use.
-for (const text of [NOT_DOWNLOADED_LINE, FINDING_HOST, hostChangeLine({ why: 'takeover' })]) {
+assert.match(hostNotChangedLine('Bob'), /^Bob /)
+assert.match(hostNotChangedLine(null), /^That member /)
+for (const text of [NOT_DOWNLOADED_LINE, FINDING_HOST, LOBBY_OVER, HOST_IS_BACK, hostNotChangedLine('Bob'), hostChangeLine({ why: 'takeover' })]) {
   assert.doesNotMatch(text, /\b(peer|key|fingerprint|signed|torrent|magnet|sync|term)\b/i, text)
 }
 

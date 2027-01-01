@@ -6,6 +6,10 @@
  * @typedef {'all' | 'downloaded' | 'not_downloaded'} LibraryAvailability
  */
 
+import { mergeSavedEntry } from '../providers/listSyncRules.js'
+import { episodeToGoOnWith, hasEpisodeZero } from '../anime/nextEpisode.js'
+import { resolveBarTotal } from './episodeMath.js'
+
 const DEFAULT_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base' })
 
 /** @type {Set<LibrarySortKey>} */
@@ -103,9 +107,9 @@ export function cardHasDownloaded (card, offlineMediaIds = null) {
  * labels, desktop context menu, and `LibraryPage.handlePlay` so Home, Library labels, and
  * playback never diverge.
  *
- * Online: always targets `watched + 1` (matching Home Continue Watching), flagging
+ * Online: always targets the episode to go on with (anime/nextEpisode.js: `watched + 1`, or `watched` for a show with an episode 0; matching Home Continue Watching), flagging
  * `hasLocalNext` when that exact episode is available locally or cached offline.
- * Offline: if `watched + 1` is not available locally, jumps to the earliest locally/offline
+ * Offline: if that one is not available locally, jumps to the earliest locally/offline
  * available episode beyond `watched` so commuters can still play a saved episode.
  *
  * @param {{ watched?: number, aired?: number, total?: number, media?: any }} card
@@ -122,14 +126,16 @@ export function resolveNextPlayEpisode (card, opts = {}) {
   const offlineEpisodes = opts.offlineEpisodes || null
   const isCompleted = total > 0 && watched >= total
 
-  const candidate = watched + 1
+  const isZero = hasEpisodeZero(media?.id)
+  const candidate = episodeToGoOnWith(watched, isZero)
+  const lastEp = isZero ? total - 1 : total
   const candidateLocal = !!(available?.has(candidate) || offlineEpisodes?.has(candidate))
 
-  let nextEp = isCompleted ? total : candidate
+  let nextEp = isCompleted ? lastEp : candidate
   let hasLocalNext = !isCompleted && candidateLocal
 
   if (!isCompleted && opts.offline && !candidateLocal) {
-    const withinTotal = (ep) => ep > watched && (total <= 0 || ep <= total)
+    const withinTotal = (ep) => Number.isInteger(ep) && ep > candidate && (total <= 0 || ep <= lastEp)
     const nextAvail = available ? [...available].filter(withinTotal).sort((a, b) => a - b)[0] : undefined
     const nextOffline = offlineEpisodes ? [...offlineEpisodes].filter(withinTotal).sort((a, b) => a - b)[0] : undefined
     const jumped = nextAvail != null && nextOffline != null
@@ -226,6 +232,27 @@ export function resolveCardProgressState (card, opts = {}) {
 }
 
 /**
+ * What the + and - of a show's episode count save beside the episode. The last episode completes the show, and a rewatch then
+ * counts, as when that episode is played (listSyncRules.js `nextListState`). A - right after it takes both back.
+ *
+ * @param {{ status?: string, repeat?: number } | null | undefined} entry the show's list entry now
+ * @param {number} episode the episode count to save
+ * @param {number} total the show's episodes, 0 when not known
+ * @param {any} [completedFrom] the entry as it was before a + completed the show, while that can be taken back
+ * @returns {{ status: string, repeat?: number, before?: any, undoes?: any }} `before`: to keep for the way back; `undoes`: the entry gone back to
+ */
+export function steppedEntry (entry, episode, total, completedFrom = null) {
+  const status = entry?.status || 'CURRENT'
+  if (!(total > 0)) return { status }
+  if (episode >= total) {
+    if (status === 'COMPLETED') return { status }
+    return { status: 'COMPLETED', ...(status === 'REPEATING' ? { repeat: (Number(entry?.repeat) || 0) + 1 } : {}), before: { ...entry, status } }
+  }
+  if (status !== 'COMPLETED' || !completedFrom) return { status }
+  return { status: completedFrom.status, ...(completedFrom.status === 'REPEATING' ? { repeat: Number(completedFrom.repeat) || 0 } : {}), undoes: completedFrom }
+}
+
+/**
  * Re-bucket a Library `lists` map so any show whose `mediaListEntry.status` changed inline
  * (e.g. auto-completed on the last episode, or stepped back down from Completed) moves into
  * its matching status bucket cleanly once the user thaws the view.
@@ -255,6 +282,48 @@ export function rebalanceLibraryListsByStatus (lists) {
     }
   }
   return out
+}
+
+const dayOf = (date) => (date?.year ? `${date.year}-${date.month || 0}-${date.day || 0}` : '')
+/** What of a list entry a row shows or saves, as one text: the same entry comes in a new object after every read of the list. */
+const entryText = (entry) => JSON.stringify([entry.status, Number(entry.progress) || 0, Number(entry.score) || 0, entry.scoreRaw == null ? null : Number(entry.scoreRaw), Number(entry.repeat) || 0, dayOf(entry.startedAt), dayOf(entry.completedAt), entry.notes || ''])
+
+/**
+ * The Library's lists with the entries the app holds now: one changed on the show's own page or by playback would stay as it was
+ * here, and the next + or - would save the old episode over it. Each show stays in its bucket (`rebalanceLibraryListsByStatus`
+ * moves it); one taken off the list meanwhile goes.
+ *
+ * @param {Record<string, any[]>} lists
+ * @param {Record<number | string, any> | null | undefined} medias the app's show data (`mediaCache`)
+ * @param {Map<number | string, { entry: any, item: any, gone?: boolean }>} seen each show's entry and row as they were looked at last; kept up to date here
+ * @param {(id: number | string) => boolean} [skip] shows left alone (one this page is saving itself)
+ * @returns {Record<string, any[]>} the same object when nothing changed
+ */
+export function withHeldEntries (lists, medias, seen, skip = () => false) {
+  let changed = false
+  const looked = new Map()
+  const out = Object.fromEntries(Object.entries(lists || {}).map(([bucket, items]) => [bucket, (items || []).flatMap((item) => {
+    const held = medias?.[item?.id]
+    if (!held || item.unlinked || skip(item.id)) return [item]
+    const entry = held.mediaListEntry || null
+    const before = seen.get(item.id)
+    if (before && before.entry === entry && before.item === item) return [item]
+    if (!entry) {
+      // None was held before either: nothing says it was taken off.
+      if (!before?.entry && !before?.gone) return [item]
+      changed = true
+      looked.set(item.id, { entry, item: null, gone: true })
+      return []
+    }
+    const next = item.mediaListEntry === entry ? entry : mergeSavedEntry(item.mediaListEntry, entry)
+    const same = item.mediaListEntry && (next === entry || entryText(item.mediaListEntry) === entryText(next))
+    if (!same) changed = true
+    const row = same ? item : { ...item, mediaListEntry: next }
+    looked.set(item.id, { entry, item: row })
+    return [row]
+  })]))
+  for (const [id, was] of looked) seen.set(id, was)
+  return changed ? out : lists
 }
 
 /**
@@ -523,8 +592,9 @@ export function compareLibraryCards (a, b, { key, asc, metaMap, pinDownloaded = 
   } else if (key === 'watched') {
     cmp = (a.watched || 0) - (b.watched || 0)
   } else if (key === 'progress') {
-    const ap = (a.total || 0) > 0 ? a.watched / a.total : a.watched
-    const bp = (b.total || 0) > 0 ? b.watched / b.total : b.watched
+    // Of as many episodes as the row's own bar has, which assumes a length where none is known.
+    const ap = (a.watched || 0) / resolveBarTotal(a)
+    const bp = (b.watched || 0) / resolveBarTotal(b)
     cmp = ap - bp || (a.watched || 0) - (b.watched || 0)
   } else if (key === 'episodes') {
     cmp = (a.total || 0) - (b.total || 0) || (a.watched || 0) - (b.watched || 0)

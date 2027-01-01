@@ -7,6 +7,45 @@ import anitomyscript from 'anitomyscript'
 // `anitomyscript` caches its WASM instance in closure memory and never touches XHR/fetch again.
 // No third-party extension code is loaded until `initialize()` awaits `lockdownReady`.
 let lockedDown = false
+let fetchBridgeInstalled = false
+
+function isPrivateOrLocalHost (rawHost) {
+  const host = String(rawHost || '').trim().replace(/^\[|\]$/g, '').split('%')[0].toLowerCase()
+  if (!host) return true
+  if (host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1' || host === '::') return true
+  if (host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.lan') || host.endsWith('.home')) return true
+  // Unwrap IPv4-mapped IPv6
+  if (host.startsWith('::ffff:')) {
+    const tail = host.slice('::ffff:'.length)
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(tail)) return isPrivateOrLocalHost(tail)
+    const hexM = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail)
+    if (hexM) {
+      const hi = parseInt(hexM[1], 16)
+      const lo = parseInt(hexM[2], 16)
+      return isPrivateOrLocalHost(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`)
+    }
+    return true
+  }
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
+  if (v4) {
+    const a = Number(v4[1])
+    const b = Number(v4[2])
+    if (a === 0 || a === 10 || a === 127 || a >= 224) return true
+    if (a === 169 && b === 254) return true
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 192 && b === 168) return true
+    if (a === 100 && b >= 64 && b <= 127) return true
+    return false
+  }
+  if (host.includes(':')) {
+    if (/^(fc|fd|fe[89ab]|ff)/i.test(host) || /^0*:0*:0*:0*:0*:0*:0*:[01]$/.test(host)) return true
+    return false
+  }
+  // Single-label hostnames (mDNS/LAN/Docker service names) or integer/octal IP shorthands
+  if (!host.includes('.') || /^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return true
+  return false
+}
+
 function lockdownWorker () {
   if (lockedDown) return
   lockedDown = true
@@ -68,18 +107,46 @@ function lockdownWorker () {
         return ''
       }
     })()
+    const extractFetchUrl = (input) => {
+      if (typeof input === 'string') return input
+      if (input instanceof URL) return input.href
+      if (typeof Request !== 'undefined' && input instanceof Request) return input.url
+      return String(input ?? '')
+    }
     globalThis.fetch = (input, init) => {
-      const rawUrl = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : String(input || ''))
+      const rawUrl = extractFetchUrl(input)
+      let parsed
       try {
-        const parsed = new URL(rawUrl, globalThis.location?.href || 'https://localhost/')
-        if (isBlockedCapacitorPath(parsed.pathname)) {
-          return Promise.reject(new Error('Blocked Capacitor internal route from extension worker'))
-        }
-        if (workerOrigin && parsed.origin === workerOrigin && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') && !parsed.port) {
-          return Promise.reject(new Error('Blocked same-origin app route from extension worker'))
-        }
-      } catch {}
-      return rawWorkerFetch(input, init)
+        parsed = new URL(rawUrl, globalThis.location?.href || 'https://localhost/')
+      } catch {
+        return Promise.reject(new TypeError('Invalid URL in extension worker fetch'))
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return Promise.reject(new Error('Only http and https URLs are permitted from extension workers.'))
+      }
+      if (isBlockedCapacitorPath(parsed.pathname)) {
+        return Promise.reject(new Error('Blocked Capacitor internal route from extension worker'))
+      }
+      if (isPrivateOrLocalHost(parsed.hostname)) {
+        return Promise.reject(new Error('Access denied: requests to private or local network addresses are not permitted.'))
+      }
+      if (workerOrigin && parsed.origin === workerOrigin && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
+        return Promise.reject(new Error('Blocked same-origin app route from extension worker'))
+      }
+      // Normalize input to the validated URL string and strip spoofable referrer/credentials.
+      const baseInit = (typeof Request !== 'undefined' && input instanceof Request)
+        ? { method: init?.method || input.method, headers: init?.headers || input.headers, body: init?.body, signal: init?.signal || input.signal }
+        : (init ? { ...init } : {})
+      delete baseInit.referrer
+      delete baseInit.referrerPolicy
+      baseInit.credentials = 'omit'
+      return rawWorkerFetch(parsed.toString(), baseInit)
+    }
+    // The browser's own fetch sits on the worker's prototype, where extension code could still take it: the guarded one goes there too.
+    const guardedFetch = globalThis.fetch
+    for (let target = Object.getPrototypeOf(globalThis); target && target !== Object.prototype; target = Object.getPrototypeOf(target)) {
+      if (!Object.prototype.hasOwnProperty.call(target, 'fetch')) continue
+      try { Object.defineProperty(target, 'fetch', { value: guardedFetch, writable: false, configurable: false }) } catch {}
     }
   }
   try {
@@ -154,6 +221,12 @@ class Worker {
     try {
       await Promise.race([lockdownReady, this.#terminated()])
       lockdownWorker()
+      // Install the main-thread fetch bridge BEFORE importing untrusted extension code so top-level
+      // statements cannot capture an unbridged globalThis.fetch or bypass SSRF/DNS-pinning rules.
+      if ((opts?.desktopFetchBridge || opts?.bypassCORS) && !fetchBridgeInstalled) {
+        fetchBridgeInstalled = true
+        globalThis.fetch = createFetchBridge(globalThis.fetch.bind(globalThis))
+      }
       let source
       if (id.startsWith('extension:')) source = (await Promise.race([import(/* webpackIgnore: true */ module), this.#terminated()])).default
       else {
@@ -171,11 +244,7 @@ class Worker {
       this.source = source
       this.indexSetting = String(opts?.indexSetting || '')
 
-      let validated = false
-      if (opts.desktopFetchBridge || opts.bypassCORS) {
-        globalThis.fetch = createFetchBridge(globalThis.fetch.bind(globalThis))
-      }
-      validated = await this.#validateSource()
+      const validated = await this.#validateSource()
       if (!validated) return { error: 'The content source appears to be unreachable.' }
 
       return { validated: true }
@@ -193,6 +262,7 @@ class Worker {
    */
   async updateSettings(settings = {}) {
     this.cache.clear()
+    if (!this.source) return // its code did not load yet: it is given the settings when it does
     this.source.settings = settings
   }
 
@@ -475,32 +545,27 @@ function createFetchBridge(nativeFetch) {
   }
 
   return async function desktopFetch(input, init) {
-    const urlStr = typeof input === 'string' ? input : (input instanceof URL ? input.toString() : String(input?.url || ''))
+    const urlStr = typeof input === 'string'
+      ? input
+      : (input instanceof URL
+          ? input.href
+          : (typeof Request !== 'undefined' && input instanceof Request ? input.url : String(input ?? '')))
     let parsed
-    try { parsed = new URL(urlStr) } catch { return nativeFetch(input, init) }
+    try {
+      parsed = new URL(urlStr, globalThis.location?.href || 'https://localhost/')
+    } catch {
+      return Promise.reject(new TypeError('Invalid URL in extension worker fetch'))
+    }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return nativeFetch(input, init)
+      return Promise.reject(new Error('Only http and https URLs are permitted from extension workers.'))
     }
 
     const reqInit = (typeof Request !== 'undefined' && input instanceof Request)
       ? { method: init?.method || input.method, headers: init?.headers || input.headers, body: init?.body, signal: init?.signal || input.signal }
       : (init || {})
 
-    if (parsed.hostname === 'shiro-remote-index.localhost' || proxiedOrigins.has(parsed.origin)) {
-      return proxyFetch(urlStr, reqInit)
-    }
-
-    try {
-      return await nativeFetch(input, init)
-    } catch (err) {
-      if (reqInit?.signal?.aborted || err?.name === 'AbortError' || err?.name === 'TimeoutError') throw err
-      if (err instanceof TypeError) {
-        const res = await proxyFetch(urlStr, reqInit)
-        proxiedOrigins.add(parsed.origin)
-        return res
-      }
-      throw err
-    }
+    // Always route HTTP(S) extension requests through the main-thread SSRF/DNS-pinned bridge.
+    return proxyFetch(parsed.toString(), reqInit)
   }
 }
 

@@ -211,4 +211,141 @@ assert.equal(waitPromise({ status: 'CURRENT', autoGrab: true, adultRefused: fals
   // Without the measure (a caller that does not pass it) nothing changes.
   assert.equal(waitedFor({ anilistId: 1, episode: 5 }, { stored: empty, entries, latestAired }), 'list')
 }
+// The app's side (waitingForRelease.js): a list that could not be read forgets nothing. What was noted stays noted, so the same
+// "can be downloaded now" line is not sent twice, and the drawer's rows stay.
+{
+  const { register } = await import('node:module')
+  await import('./shiro-node-hooks.mjs')
+  const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
+  const stubs = {
+    '/common/modules/cache.js': stub('const x = globalThis.__w; export const caches = { GENERAL: "general" }; export const cache = { getEntry: () => structuredClone(x.stored), setEntry: (_c, _k, v) => { x.stored = structuredClone(v) }, getMedia: () => null }'),
+    '/common/modules/providers/helper.js': stub('export default class Helper { static hasList () { return true } }'),
+    '/common/modules/networking.js': stub('export const status = { value: "offline", subscribe (fn) { fn("offline"); return () => {} } }'),
+    '/common/modules/bridgeShiro.js': stub('export const SEASONAL = {}'),
+    '/common/modules/settings.js': stub('export const settings = { value: {} }'),
+    '/common/modules/seasonal/settings.js': stub('export const getSeasonalSettings = () => globalThis.__w.settings || {}, updateSeasonalSettings = (patch) => { globalThis.__w.settings = { ...globalThis.__w.settings, ...patch } }'),
+    '/common/modules/seasonal/grab/ownNumbers.js': stub('export const knowNumbers = async (medias) => { globalThis.__w.looked = medias.map((m) => m.id) }'),
+    '/common/modules/seasonal/listTargets.js': stub('export const getSeasonalListEntries = async () => globalThis.__w.list()'),
+    '/common/modules/seasonal/grab/airing.js': stub('export const latestAiredEpisode = (m) => m?.aired || 0; export const airingWindowState = () => "open"'),
+    '/common/modules/seasonal/grab/releaseIndexClient.js': stub('export const releaseIndexClient = () => null'),
+    '/common/modules/seasonal/grab/notify.js': stub('export const downloadNotesOn = () => globalThis.__w.notesOn !== false; export const notifyCanDownload = async (ep) => { globalThis.__w.notes.push(ep.anilistId + ":" + ep.episode); return true }'),
+    '/common/modules/extensions/handler.js': stub('export const hasEnabledListExtension = async () => true; export const getExtensionListResults = async ({ media, episode }) => { const x = globalThis.__w; x.searches.push(media.id + ":" + episode); return x.answer(media.id, episode) }'),
+    '/common/modules/seasonal/grab/backlogGuard.js': stub('const paused = () => !!globalThis.__w.paused; export const isBacklogPaused = paused, minAutoEpisode = () => 1, checkAndPauseBacklog = async () => ({ paused: paused() })')
+  }
+  register(stub(`
+  const stubs = ${JSON.stringify(stubs)}
+  export async function resolve (specifier, context, next) {
+    const resolved = await next(specifier, context)
+    for (const [suffix, url] of Object.entries(stubs)) if (resolved.url.endsWith(suffix)) return { shortCircuit: true, url }
+    return resolved
+  }`))
+  const noted = { episodes: [], dropped: [], notified: ['1:5'], readAt: { '1:5': 7 }, none: ['1:6'] }
+  const w = globalThis.__w = { stored: structuredClone(noted), list: () => entries }
+  const { refreshWaitingShows, waitingShows, catchUpWaiting, rememberEmptyWindow, startWaitingForRelease } = await import('../common/modules/seasonal/grab/waitingForRelease.js')
+  const notes = () => [w.stored.notified, w.stored.readAt, w.stored.none]
+  await refreshWaitingShows()
+  assert.deepEqual(notes(), [noted.notified, noted.readAt, noted.none], 'still waited for')
+  const shown = waitingShows.value.map((r) => r.anilistId)
+  assert.deepEqual(shown, [1])
+  w.list = () => { throw new Error('Failed to load your anime list.') }
+  await refreshWaitingShows()
+  assert.deepEqual(notes(), [noted.notified, noted.readAt, noted.none])
+  assert.deepEqual(waitingShows.value.map((r) => r.anilistId), shown)
+  // Read again, with the episodes watched: what is done is forgotten as before.
+  w.list = () => [{ media: media(1, 10), progress: 10, status: 'CURRENT' }]
+  await refreshWaitingShows()
+  assert.deepEqual(notes(), [[], {}, []])
+
+  // With an extension as the source the window's "will tell you in the Inbox" is kept: the episode is searched for at the catch-up,
+  // and one line is sent once a release can be downloaded. (Before, the check it was handed to did nothing with automatic
+  // downloads off, and the line never came.)
+  globalThis.document = {}
+  const checks = []
+  startWaitingForRelease({ check: async (ep) => { checks.push(`${ep.anilistId}:${ep.episode}`) }, grabQueue: { value: [], subscribe: () => () => {} } })
+  const row = (more) => ({ hash: 'c'.repeat(40), title: '[GroupA] Show - 05 (1080p).mkv', link: `magnet:?xt=urn:btih:${'c'.repeat(40)}`, seeders: 20, size: 1e9, ...more })
+  const list = (sections) => ({ hasListSource: true, list: { sections }, scrapedChecks: {}, errors: [] })
+  const reset = (more) => Object.assign(w, { notes: [], searches: [], list: () => [], settings: {}, notesOn: true, paused: false, answer: () => list({ recommended: [] }), stored: { episodes: [] } }, more)
+  /** A catch-up of a later time: nothing was read a moment ago. */
+  const round = async () => { w.searches = []; w.stored.readAt = {}; await catchUpWaiting(); return w.searches }
+  reset()
+  rememberEmptyWindow({ anilistId: 9, episode: 5, title: 'Show' })
+  assert.deepEqual(await round(), ['9:5'])
+  assert.deepEqual(w.notes, [], 'nothing there yet')
+  w.answer = () => ({ hasListSource: true, list: null, scrapedChecks: {}, errors: [{ message: 'down' }] })
+  await round()
+  w.answer = () => list({ recommended: [], unseeded: [row({ seeders: 0 })] })
+  await round()
+  assert.deepEqual([w.notes, w.stored.notified], [[], []], 'no answer, or nobody sharing it: no line, and it is looked for again')
+  w.answer = () => list({ recommended: [row()] })
+  w.notesOn = false
+  assert.deepEqual(await round(), [], 'a line that could not be sent now costs no search')
+  w.notesOn = true
+  await round()
+  assert.deepEqual([w.notes, w.stored.notified], [['9:5'], ['9:5']])
+  assert.deepEqual(await round(), [], 'told once, and not searched for again')
+  assert.deepEqual(w.notes, ['9:5'])
+  assert.deepEqual(checks, [], 'nothing is downloaded with automatic downloads off')
+
+  // Within the limits there are: eight searches a round, an episode at most once in fifteen minutes; each gets its turn.
+  reset()
+  for (let ep = 1; ep <= 12; ep++) rememberEmptyWindow({ anilistId: 9, episode: ep })
+  await catchUpWaiting()
+  assert.equal(w.searches.length, 8)
+  await catchUpWaiting()
+  assert.equal(new Set(w.searches).size, 12)
+  await catchUpWaiting()
+  assert.equal(w.searches.length, 12, 'none a second time so soon')
+  w.stored.readAt = Object.fromEntries(Object.keys(w.stored.readAt).map((key) => [key, Date.now() - (Number(key.split(':')[1]) > 8 ? 2 : 1) * 3600_000]))
+  w.searches = []
+  await catchUpWaiting()
+  assert.deepEqual(w.searches.slice(0, 4).sort(), ['9:10', '9:11', '9:12', '9:9'], 'the ones left longest come first')
+
+  // Automatic downloads on and held for a long backlog: the show on no list still gets its line, the one on Watching waits.
+  // Running again, the one on Watching is checked as before, with no line.
+  reset({ settings: { autoGrab: true }, paused: true, list: () => entries, answer: () => list({ recommended: [row()] }) })
+  rememberEmptyWindow({ anilistId: 9, episode: 5 })
+  rememberEmptyWindow({ anilistId: 1, episode: 5 })
+  await round()
+  assert.deepEqual([w.notes, checks], [['9:5'], []])
+  w.paused = false
+  await round()
+  assert.deepEqual([w.notes, checks.includes('1:5')], [['9:5'], true])
+  // A list that could not be read does not say what was promised: no line for a show that may be downloading by itself.
+  reset({ list: () => { throw new Error('no list') }, answer: () => list({ recommended: [row()] }) })
+  rememberEmptyWindow({ anilistId: 1, episode: 5 })
+  assert.deepEqual([await round(), w.notes], [[], []])
+
+  // "Auto-download episodes", stopped, then asked again from the show's menu (which says nothing of the episode having aired): the
+  // episode is looked for again. Stopped, it is not.
+  const { askWhenAvailable, stopWhenAvailable } = await import('../common/modules/seasonal/grab/whenAvailable.js')
+  reset()
+  askWhenAvailable({ anilistId: 9, episode: 5 })
+  await catchUpWaiting()
+  w.stored.none = ['9:5']
+  await refreshWaitingShows()
+  assert.deepEqual(waitingShows.value.map((r) => [r.anilistId, r.episodes]), [[9, [5]]])
+  stopWhenAvailable(9)
+  checks.length = 0
+  await round()
+  assert.deepEqual([checks, w.stored.dropped], [[], ['9:5']], 'stopped')
+  w.stored.readAt = {}
+  askWhenAvailable({ anilistId: 9, episode: 5 })
+  await catchUpWaiting()
+  assert.deepEqual([checks, w.stored.dropped], [['9:5'], []], 'asked again')
+  // How a show is numbered is found out for what is asked for too, on a list or not; a prologue can be what is asked for.
+  reset({ list: () => [{ media: media(1, 10), progress: 0, status: 'PLANNING' }, { media: media(2, 10), progress: 0, status: 'PLANNING' }] })
+  askWhenAvailable({ anilistId: 9, episode: 0, aired: true })
+  askWhenAvailable({ anilistId: 1, episode: 3 })
+  await refreshWaitingShows()
+  assert.deepEqual([w.looked.sort(), w.settings.perShow[9].whenAvailable.from, w.stored.episodes.map((e) => `${e.anilistId}:${e.episode}`)], [[1, 9], 0, ['9:0']])
+}
+// A show with an episode 0: its episodes are 0 to 5 where AniList counts 6.
+{
+  const { noteEpisodeZero } = await import('../common/modules/anime/nextEpisode.js')
+  noteEpisodeZero(146065, true)
+  const o = (progress) => ({ stored: normalizeWaiting({}), entries: [{ media: { id: 146065 }, status: 'CURRENT', progress }], latestAired: () => 6 })
+  const waited = (episode, progress) => waitedFor({ anilistId: 146065, episode }, o(progress))
+  assert.deepEqual([waited(0, 0), waited(5, 5), waited(6, 5), waited(4, 5)], ['list', 'list', null, null])
+  assert.deepEqual(catchUpEpisodes(o(0)), [{ anilistId: 146065, episode: 0 }])
+}
 console.log('waiting-episodes selftest: ok')

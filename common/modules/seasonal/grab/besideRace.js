@@ -110,11 +110,39 @@ export function secondTakesOver (ev, o = {}) {
     trusted: b.trusted === true,
     status: o.kept ? 'downloading' : 'queued',
     reason: null,
+    // What was noted of the first release (a pack taken for several episodes) is not true of the second.
+    detail: undefined,
     beside: null,
     // Its own silence counts from its own start, not from this note.
     clockFrom: Number(b.startedAt) || now,
     besideLost: withLost(ev, ev.hash, now)
   }
+}
+
+/**
+ * What goes when a download does not stay for an episode: 'all' of it, one file (its index), or null for nothing. A pack can hold
+ * finished episodes and others still wanted; those stay.
+ * @param {Array<{ index?: number | null, episode?: number | null, done?: boolean, wanted?: boolean }> | null | undefined} rows its videos (episodeFiles.js)
+ * @param {{ anilistId?: number, episode?: number }} of the episode @param {string} hash
+ * @param {Array<{ anilistId?: number, episode?: number, hash?: string, status?: string, beside?: any }> | null | undefined} records the episodes' records
+ * @returns {'all' | number | null}
+ */
+export function loserFile (rows, of, hash, records) {
+  const h = lower(hash)
+  const others = (records || []).filter((r) => (lower(r?.hash) === h || lower(r?.beside?.hash) === h) && !['failed', 'skipped'].includes(r.status) &&
+    !(Number(r.anilistId) === Number(of.anilistId) && Number(r.episode) === Number(of.episode)))
+  const videos = rows || []
+  if (videos.length <= 1) return others.length ? null : 'all'
+  const held = videos.filter((r) => r?.done || r?.wanted)
+  const named = held.filter((r) => r.episode != null && Number(r.episode) === Number(of.episode))
+  const running = held.filter((r) => !r.done)
+  const namedRunning = named.filter((r) => !r.done)
+  // By its name; a pack that counts its episodes another way names none, and the one file still running is then the episode's.
+  const mine = namedRunning.length === 1 ? namedRunning[0]
+    : !named.length && running.length === 1 && !others.some((r) => r.status !== 'ready') ? running[0]
+      : held.length === 1 && named.length === 1 ? named[0] : null
+  if (!others.length && held.every((r) => r === mine)) return 'all'
+  return mine && !mine.done && Number.isInteger(mine.index) ? mine.index : null
 }
 
 /** The record's `besideLost` with `hash` added and entries older than a day dropped. @param {any} ev @param {string | undefined} hash @param {number} now */

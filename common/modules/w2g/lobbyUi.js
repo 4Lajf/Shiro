@@ -15,9 +15,9 @@ export function isLobbyHost (client, peerId) {
   return !!client.hostId && client.memberIdOf(peerId) === client.hostId
 }
 
-/** Whether the lobby currently has no known host (and we are not the host). */
+/** Whether the lobby's host is still being found out (one that is over has none: `client.over`). */
 export function noLobbyHostKnown (client) {
-  return !!client && client.isHost !== true && !client.hostId
+  return !!client && client.isHost !== true && !client.hostId && client.over?.value !== true
 }
 
 /** Whether we are host and can hand host privileges over to `peerId`. */

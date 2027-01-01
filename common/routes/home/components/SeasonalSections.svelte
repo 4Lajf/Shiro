@@ -12,7 +12,7 @@
   import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiro.js'
   import Spinner from '@/components/Spinner.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
-  import Helper from '@/modules/providers/helper.js'
+  import { hasListRows } from '@/modules/sections.js'
   import MissedPosterGrid from '@/routes/seasonal/components/MissedPosterGrid.svelte'
   import SmallCardSk from '@/components/skeletons/SmallCardSk.svelte'
   import TodayTimelineRow from './TodayTimelineRow.svelte'
@@ -49,13 +49,15 @@
   import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents } from '@/modules/torrent.js'
   import { waitingShows } from '@/modules/seasonal/grab/waitingForRelease.js'
   import { backlogNoticeWords } from '@/modules/seasonal/grab/behindBacklog.js'
-  import { missingCheckWords } from '@/modules/seasonal/grab/missingCheckWords.js'
+  import { downloadMissing } from '@/routes/home/missingDownloads.js'
+  import { buildGrabWorkQueue } from '@/modules/seasonal/grab/workQueue.js'
+  import { chooseDownloadTarget } from '@/modules/remoteServer/downloadTarget.js'
   import { toast } from 'svelte-sonner'
   import { sortCatchUpCards } from '@/modules/seasonal/grab/sortCatchUp.js'
   import { libraryRequest, mapCatchUpSortToLibrary, filesByMedia, torrentInfoForAllMedia, libraryDiskMap } from '@/modules/library/index.js'
   import { offlineEpisodes } from '@/modules/remoteServer/offlineCache.js'
-  import { remoteServerConfig, remoteHandoffState } from '@/modules/remoteServer/client.js'
-  import { remoteServerConfigured } from '@/modules/remoteServer/protocol.js'
+  import { remoteHandoffState, remoteServerLabel, remoteServerState, remoteLibraryEpisodes, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
+  import { buildRemoteDownloadPayload, findRemoteEpisodes } from '@/modules/remoteServer/protocol.js'
   import { dismissedHandoffAt } from '@/modules/remoteServer/tvCast.js'
   import { isHandoffActive, buildHandoffCard, mergeHandoffIntoCatchUp } from '@/modules/remoteServer/handoffCard.js'
   import { mediaCache } from '@/modules/cache.js'
@@ -88,7 +90,7 @@
   /** The Continue Watching row, for its scroll buttons. */
   let catchUpRow
   // Signed out these sections show what airs and what is popular now (owner 2026-11-10: the first screen works with no account).
-  const signedIn = Helper.hasList()
+  $: signedIn = $hasListRows
 
   // The sign-in line can be put away for good; signing in stays in More, the Library and Settings.
   const DISMISS_SIGN_IN_KEY = 'shiro:dismissHomeSignIn'
@@ -142,16 +144,25 @@
 
   /**
    * "Download missing episodes": every show on the list with an episode waiting (client.js `checkMissingNow`), and what came of
-   * it is said (missingCheckWords.js).
+   * it is said (missingCheckWords.js). A phone with a paired PC is asked where they should go (missingDownloads.js).
    * @param {MouseEvent} [_e]
    */
   async function runGrabCheck (_e) {
-    if (grabBusy || SUPPORTS.isTV || !KEEPS_DOWNLOAD_RECORDS) return
+    if (grabBusy || SUPPORTS.isTV) return
     checking = true
     try {
-      const said = missingCheckWords(await checkMissingNow(), { limit: DOWNLOADS_PER_CHECK })
+      const pc = remoteServerLabel.value || 'your PC'
+      const said = await downloadMissing({
+        choose: () => chooseDownloadTarget({ title: 'Download missing episodes', message: `Save them on your phone or send them to ${pc}?` }),
+        here: checkMissingNow,
+        waiting: () => buildGrabWorkQueue({ taken: (id, episode) => findRemoteEpisodes(remoteLibraryEpisodes.value, id, episode).length > 0 }),
+        send: ({ media, displayTitle, nextEpisode }) => sendDownloadToRemote(buildRemoteDownloadPayload({ media, title: displayTitle, episode: nextEpisode }), { quiet: true }),
+        connected: () => remoteServerState.value?.status === 'connected',
+        pc,
+        limit: DOWNLOADS_PER_CHECK
+      })
       await refreshGrabQueue()
-      toast[said.kind]('Missing episodes', { description: said.text })
+      if (said) toast[said.kind]('Missing episodes', { description: said.text })
     } finally {
       checking = false
     }
@@ -183,7 +194,6 @@
   }
 
   $: activeHandoff = isHandoffActive($remoteHandoffState, {
-    configured: remoteServerConfigured($remoteServerConfig),
     dismissedAt: $dismissedHandoffAt,
     now: handoffNowTick
   }) ? $remoteHandoffState : null

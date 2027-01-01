@@ -20,9 +20,9 @@ const MAX_PAGES = 5
 
 /**
  * @param {Iterable<number | string>} malIds
- * @param {{ client?: { searchIDS: (variables: any) => any }, misses?: Map<number, 'none' | 'several'> }} [o] `client`: the AniList client
+ * @param {{ client?: { searchIDS: (variables: any) => any }, misses?: Map<number, 'none' | 'several' | 'unanswered'> }} [o] `client`: the AniList client
  *   (tests pass their own); `misses`: filled with each unmapped MAL id and why ('none': no AniList entry, or hidden by the adult
- *   setting; 'several': more than one AniList entry has that idMal)
+ *   setting; 'several': more than one AniList entry has that idMal; 'unanswered': AniList did not answer, so nothing is known)
  * @returns {Promise<Map<number, any>>} MAL id -> its one AniList media; ids with no (or an ambiguous) AniList entry are absent
  */
 export async function aniListMediaByMalId (malIds, { client, misses } = {}) {
@@ -33,6 +33,8 @@ export async function aniListMediaByMalId (malIds, { client, misses } = {}) {
   const al = client || (await import('@/modules/providers/anilist/anilist.js')).anilistClient
   /** @type {Map<number, Map<number, any>>} MAL id -> AniList id -> media */
   const found = new Map()
+  /** @type {Set<number>} MAL ids AniList was asked about without an answer (down, busy, or only the app's own stand-in for one) */
+  const unanswered = new Set()
   for (let i = 0; i < ids.length; i += MAL_ID_BATCH) {
     const chunk = ids.slice(i, i + MAL_ID_BATCH)
     const wanted = new Set(chunk)
@@ -42,8 +44,8 @@ export async function aniListMediaByMalId (malIds, { client, misses } = {}) {
         res = await al.searchIDS({ idMal: chunk, page, perPage: MAL_ID_BATCH })
       } catch (e) {
         debug(`idMal_in lookup failed for ${chunk.length} MAL ids`, e)
-        break
       }
+      if (!Array.isArray(res?.data?.Page?.media) || res.fromFallback || res.errors?.length) for (const id of chunk) unanswered.add(id)
       for (const media of res?.data?.Page?.media || []) {
         const malId = Number(media?.idMal)
         const id = Number(media?.id)
@@ -61,7 +63,8 @@ export async function aniListMediaByMalId (malIds, { client, misses } = {}) {
     else if (hits?.size > 1) {
       misses?.set(malId, 'several')
       debug(`MAL ${malId} matches ${hits.size} AniList entries (${[...hits.keys()].join(', ')}): left unmapped`)
-    } else {
+    } else if (unanswered.has(malId)) misses?.set(malId, 'unanswered')
+    else {
       misses?.set(malId, 'none')
       unmapped.push(malId)
     }

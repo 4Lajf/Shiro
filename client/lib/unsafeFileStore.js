@@ -1,10 +1,12 @@
 import fs from 'node:fs'
+import { createHash } from 'node:crypto'
 import { basename, dirname } from 'node:path'
 import FSChunkStore from 'fs-chunk-store'
 import { dangerousTorrentFileIndexes, isDangerousTorrentFileName } from '../../common/modules/torrentSafety.js'
 import { keepSmallOnDisk } from './sparseFiles.js'
 import { isBusy } from './busyFiles.js'
 import { refusedWritePlaces } from './writePlaces.js'
+import { giveOwnPlaces } from './torrentFiles.js'
 import { settleFolder, existingFileLook, fitsRelease, freeSeparateFolder, storePaths } from './heldFiles.js'
 
 /**
@@ -58,6 +60,8 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
     // download. Plainly somebody else's sends the download to a folder of its own at once; the rest is checked piece by piece
     // before the first write (`settleExisting`).
     const fresh = !!(opts.settleFolder && opts.torrent && opts.path && Array.isArray(opts.files))
+    // Its files are told apart before anything looks at where they go. Saved with the download (`ownPlaces`).
+    if (fresh && giveOwnPlaces(opts.files)) opts.torrent._hasOwnPlaces = true
     const hashes = fresh ? (Array.isArray(opts.torrent._hashes) ? opts.torrent._hashes : opts.torrent.pieces) : null
     let offset = 0
     const starts = fresh ? opts.files.map((file) => { const at = file.offset ?? offset; offset = at + Number(file.length); return at }) : []
@@ -96,6 +100,10 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
     for (const file of this.files) this.openOnlyWhatIsThere(file)
     /** Whether the files that were already there still have to be checked against the release before the first write. */
     this.unsettled = fresh && this.files.some((file) => file.wasThere)
+    // Saved with the download until that is done: closed before its first write, it has to be checked at the next start.
+    if (this.torrent) this.torrent._filesUnchecked = this.unsettled
+    /** Whether it is a download from an earlier time, in the folder that was decided for it then. */
+    this.isSaved = !fresh
     /** @type {Promise<void> | null} */
     this.settling = null
     // The torrent's own number of each file: the list below loses the refused ones.
@@ -248,6 +256,11 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
     file.open = (cb) => file.wasThere || file.madeHere ? open(cb) : queueMicrotask(() => cb(Object.assign(new Error('Not on disk yet'), { code: 'ENOENT' })))
   }
 
+  /** Whether a file came whole from TorBox or the Download Server for this very release. @param {any} file */
+  isFromTorbox (file) {
+    return !!this.torrent?.client?.torboxKept?.holds?.(this.torrent.infoHash, file.path, file.length)
+  }
+
   /**
    * Before the first write of a new download: the files that were already there are held against the release. By now the
    * engine has checked every piece on disk, so a file fits when each of its pieces passed that check or is empty. All fit
@@ -255,15 +268,14 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
    * same name): the whole download is moved into a folder of its own, and nothing has been written yet.
    */
   async settleExisting () {
-    const held = (index) => !!this.torrent?.bitfield?.get?.(index)
+    const held = (index) => this.isHeld(index)
     for (const file of this.files) {
       if (!file.wasThere) continue
-      const first = Math.floor(file.offset / this.chunkLength)
-      const last = file.length ? Math.floor((file.offset + file.length - 1) / this.chunkLength) : first - 1
+      const [first, last] = this.piecesOf(file)
       const pieces = []
       // One that came whole from TorBox for this very release: the pieces it shares with a neighbour that is not there yet cannot be checked,
       // and are no sign of somebody else's file.
-      const isFromTorbox = !!this.torrent?.client?.torboxKept?.holds?.(this.torrent.infoHash, file.path, file.length)
+      const isFromTorbox = this.isFromTorbox(file)
       for (let index = first; index <= last; index++) {
         const from = Math.max(0, index * this.chunkLength - file.offset)
         const isShared = index * this.chunkLength < file.offset || (index + 1) * this.chunkLength > file.offset + file.length
@@ -271,6 +283,62 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
       }
       if (!await fitsRelease(file.path, { length: file.length, pieces })) return this.moveAside()
     }
+  }
+
+  isHeld (index) {
+    return !!this.torrent?.bitfield?.get?.(index)
+  }
+
+  /** The first and the last piece that hold some of a file. @param {any} file @returns {[number, number]} */
+  piecesOf (file) {
+    const first = Math.floor(file.offset / this.chunkLength)
+    return [first, file.length ? Math.floor((file.offset + file.length - 1) / this.chunkLength) : first - 1]
+  }
+
+  /** What was there is this release's, whole: nothing will be written into it, so there is nothing left to check at the next start. */
+  noteWholeFiles () {
+    const isWhole = (file) => {
+      const [first, last] = this.piecesOf(file)
+      for (let index = first; index <= last; index++) if (!this.isHeld(index)) return false
+      return true
+    }
+    if (this.unsettled && this.files.every((file) => !file.wasThere || isWhole(file))) this.torrent._filesUnchecked = false
+  }
+
+  /** The files that were there are checked: written down before anything is written into them. */
+  async noteSettled () {
+    if (this.stopped || !this.torrent) return
+    this.torrent._filesUnchecked = false
+    await this.torrent.client?.saveTorrent?.(this.torrent)
+  }
+
+  /** Whether a piece on the disk is the release's. Not asked of the engine: that answers with the bytes that are about to be written. @param {number} index */
+  isRightOnDisk (index) {
+    return new Promise((resolve) => this.get(index, (error, bytes) => resolve(!error && createHash('sha1').update(bytes).digest('hex') === this.torrent._hashes?.[index])))
+  }
+
+  /**
+   * Before the first bytes of a saved download go into a file that was there when it was loaded, and of which it has nothing: the viewer can
+   * have put it there while the app was closed. It fits when every piece of it is the release's or empty; else the download stops.
+   * @param {any} file
+   */
+  async lookAtUnknown (file) {
+    const [first, last] = this.piecesOf(file)
+    const isKnown = this.torrent._madeFileIndexes?.has(file.index) || this.isFromTorbox(file) || Array.from({ length: last - first + 1 }, (_, n) => first + n).some((index) => this.isHeld(index))
+    if (!isKnown) {
+      const pieces = []
+      for (let index = first; index <= last; index++) {
+        const from = Math.max(0, index * this.chunkLength - file.offset)
+        const to = Math.min(file.length, (index + 1) * this.chunkLength - file.offset)
+        // A piece with some of a refused file in it can never be checked.
+        const fits = this.guardedPieces.has(index) || await this.isRightOnDisk(index)
+        pieces.push({ from, to, held: fits })
+      }
+      if (!await fitsRelease(file.path, { length: file.length, pieces })) {
+        this.stopped = new Error(`${this.torrent.name || 'A download'} was stopped: "${basename(file.path)}" is already there and is not part of it. Move that file or give it another name, then start the download again.`)
+      }
+    }
+    file.isKnown = true
   }
 
   /** Move this download, of which nothing has been written, into a folder of its own; what the engine read from the files that were there counts for nothing. */
@@ -319,20 +387,34 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
     if (this.settling) return void this.settling.then(() => this.put(index, buf, cb))
     if (this.unsettled && !this.closed) {
       this.unsettled = false
-      this.settling = this.settleExisting().catch((error) => { this.stopped = error instanceof Error ? error : new Error(String(error)) }).finally(() => { this.settling = null })
+      this.settling = this.settleExisting().then(() => this.noteSettled()).catch((error) => { this.stopped = error instanceof Error ? error : new Error(String(error)) }).finally(() => { this.settling = null })
       return void this.settling.then(() => this.put(index, buf, cb))
     }
     const fresh = this.closed ? [] : (this.chunkMap[index] || []).filter(({ file, from, to }) => to > from && !file.prepared && !this.refusedFiles.has(file))
     if (!fresh.length) return this.write(index, buf, cb)
+    const unknown = this.isSaved && this.addedTo && this.torrent ? fresh.filter(({ file }) => file.wasThere && !file.madeHere && !file.isKnown) : []
+    if (unknown.length) {
+      return void Promise.all(unknown.map(({ file }) => (file.looking ??= this.lookAtUnknown(file))))
+        .catch((error) => { this.stopped = error instanceof Error ? error : new Error(String(error)) })
+        .then(() => this.put(index, buf, cb))
+    }
     // The second look, before a file's first bytes: its place (writePlaces.js), and that nobody put a file there since the
-    // store was made (one this store did not make, and that was not there at the first look, is somebody else's).
-    const wrong = fresh.filter(({ file }) => !this.placeStillRight(file) || (!file.wasThere && !file.madeHere && fs.existsSync(file.path)))
+    // store was made (one this store did not make, and that was not there at the first look, is somebody else's, unless it came
+    // for this very release another way).
+    const wrong = fresh.filter(({ file }) => !this.placeStillRight(file) || (!file.wasThere && !file.madeHere && fs.existsSync(file.path) && !this.isFromTorbox(file)))
     if (wrong.length) {
       this.stopped = new Error(`${this.torrent?.name || 'A download'} was stopped: "${basename(wrong[0].file.path)}" would have been written over something that is not its own. Add it again to get its other files.`)
       return queueMicrotask(() => cb?.(this.stopped))
     }
+    // One that came whole another way and has been deleted since is made anew here, with a few of its bytes: no longer a whole file.
+    for (const { file } of fresh) if (this.isFromTorbox(file) && !fs.existsSync(file.path)) this.torrent.client.torboxKept.prunePaths?.(this.torrent.infoHash, [file.path])?.catch(() => {})
     // Every file this piece touches is this store's own from here on (an empty file too: it is made by the write).
-    for (const { file } of this.chunkMap[index] || []) if (!this.refusedFiles.has(file)) file.madeHere = true
+    for (const { file } of this.chunkMap[index] || []) {
+      if (this.refusedFiles.has(file)) continue
+      // Remembered with the download: what it deletes by itself is only what it made (heldFiles.js `ownFiles`).
+      if (this.torrent && !file.madeHere && !fs.existsSync(file.path)) (this.torrent._madeFileIndexes ||= new Set()).add(file.index)
+      file.madeHere = true
+    }
     Promise.all(fresh.map(({ file }) => (file.preparing ??= this.prepare(file)))).then(() => this.write(index, buf, cb))
   }
 

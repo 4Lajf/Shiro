@@ -14,6 +14,8 @@ export class ElectronMpvAdapter extends MpvAdapterBase {
   #lastHeight = 0
   #canvasId = 'shiro-mpv-canvas'
   #mounted = false
+  /** Ends the wait for a screen with another scale. */
+  #stopWatchingScale = () => {}
 
   constructor (opts = {}) {
     super()
@@ -106,7 +108,21 @@ export class ElectronMpvAdapter extends MpvAdapterBase {
       this._resizeObserver = new ResizeObserver(() => this.#syncSize())
       this._resizeObserver.observe(this._container)
     }
+    this.#watchScale()
     this.#mounted = true
+  }
+
+  /** Moved to a screen with another scale, the player can keep its size in the page: nothing else tells that it has other pixels now. */
+  #watchScale () {
+    this.#stopWatchingScale()
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const scale = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`)
+    const onChange = () => {
+      this.#watchScale() // the question is about one scale only
+      this.#syncSize()
+    }
+    scale.addEventListener('change', onChange)
+    this.#stopWatchingScale = () => scale.removeEventListener('change', onChange)
   }
 
   #syncSize () {
@@ -188,6 +204,7 @@ export class ElectronMpvAdapter extends MpvAdapterBase {
   }
 
   async unmount () {
+    this.#stopWatchingScale()
     this._resizeObserver?.disconnect()
     this._resizeObserver = null
     this._unsubEvent?.()

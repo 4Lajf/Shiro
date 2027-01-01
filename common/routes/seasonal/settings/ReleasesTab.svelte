@@ -41,7 +41,7 @@
     settings.seasonal.trustedGroups = list
     persist()
     if (added.length) {
-      toast(added.length === 1 ? `${added[0]} is trusted by name` : `${added.length} groups are trusted by name`, {
+      toast.message(added.length === 1 ? `${added[0]} is trusted by name` : `${added.length} groups are trusted by name`, {
         description: 'Anyone can upload under that name. Safety checks still run.',
         duration: 5_000
       })
@@ -147,10 +147,11 @@
             step="0.5"
             value={(settings.seasonal.lastGroupWaitMins ?? DEFAULT_SEASONAL.lastGroupWaitMins) / 60}
             on:change={(e) => {
-              const n = Number(e.currentTarget.value)
+              const n = parseFloat(e.currentTarget.value) // an empty field is no 0
               settings.seasonal.lastGroupWaitMins = Number.isFinite(n) && n >= 0
                 ? Math.min(10080, Math.round(n * 60))
                 : DEFAULT_SEASONAL.lastGroupWaitMins
+              e.currentTarget.value = String(settings.seasonal.lastGroupWaitMins / 60)
               persist()
             }}
           />
@@ -185,10 +186,11 @@
         aria-label="Minutes per group"
         value={step}
         on:change={(e) => {
-          const n = Number(e.currentTarget.value)
+          const n = parseFloat(e.currentTarget.value)
           settings.seasonal.groupLadderStepMins = Number.isFinite(n)
             ? Math.min(1440, Math.max(5, Math.round(n)))
             : 180
+          e.currentTarget.value = String(settings.seasonal.groupLadderStepMins)
           persist()
         }}
       />

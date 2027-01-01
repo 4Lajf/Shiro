@@ -11,7 +11,7 @@ const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const stubs = {
   '/common/modules/torrent.js': stub('const s = globalThis.__stores; export const stagingTorrents = s.staging, seedingTorrents = s.seeding, completedTorrents = s.completed, loadedTorrent = s.loaded, loadingSession = s.loading, awayTorrents = s.away; export const pause = async () => {}'),
   '/common/modules/networking.js': stub('export const status = globalThis.__stores.network'),
-  '/common/modules/seasonal/grab/enqueue.js': stub('export async function isAlreadyLocal () { return false }'),
+  '/common/modules/seasonal/grab/enqueue.js': stub('export async function isAlreadyLocal (id, episode, hash) { return !hash && globalThis.__inLibrary.has(id + ":" + episode) }'),
   '/common/modules/seasonal/grab/localDisk.js': stub('export function scheduleLocalDiskScan () {}')
 }
 register(stub(`
@@ -29,6 +29,8 @@ const store = (initial) => {
 }
 const stores = { staging: store([]), seeding: store([]), completed: store([]), loaded: store({}), loading: store(false), network: store('online'), away: store(new Set()) }
 globalThis.__stores = stores
+
+globalThis.__inLibrary = new Set()
 
 const AWAY = 'a'.repeat(40)
 const GONE = 'b'.repeat(40)
@@ -103,6 +105,22 @@ rows.set('1:10', { anilistId: 1, episode: 10, status: 'failed', reason: 'no_resu
 await settle()
 assert.deepEqual([...rows.keys()].sort(), ['1:10', '1:9'], 'the old queued record with no release is dropped; the fresh one and a failed one stay')
 console.log('  ok a queued record that names no release is dropped after a few minutes')
+
+// An episode the viewer's own Usenet app finished lies in that app's folder, where the app cannot look: its record stays, or the
+// next check hands the same post over again. A file the built-in downloader saved is on the Library's list, whatever hash its
+// record names; once it is gone from there the record goes, as does a record with neither.
+rows.clear()
+const byApp = (episode, detail, extra = {}) => rows.set(`1:${episode}`, { anilistId: 1, episode, status: 'ready', reason: 'usenet_downloaded', detail: { cause: 'usenet_downloaded', ...detail }, updatedAt: old, ...extra })
+byApp(11, { by: 'nzbget' })
+byApp(12, { by: 'sabnzbd' }, { hash: GONE })
+byApp(13, { path: 'D:/Shows/13.mkv' }, { hash: GONE })
+byApp(14, { path: 'D:/Shows/14.mkv' })
+record(15, undefined, 'ready')
+globalThis.__inLibrary.add('1:13')
+await settle()
+assert.deepEqual([...rows.keys()].sort(), ['1:11', '1:12', '1:13'])
+assert.equal(rows.get('1:12').status, 'ready')
+console.log('  ok an episode the viewer\'s own Usenet app finished stays taken; a saved file that is gone does not')
 
 clearTimeout(watchdog)
 console.log('away-download-selftest: ok (AutoGrab leaves a download alone while its folder cannot be reached)')

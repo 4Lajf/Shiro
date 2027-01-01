@@ -76,6 +76,12 @@ export const GRACE_MS = 6_000
  * connection closes, which can take much longer.
  */
 export const OFFER_MS = 5_000
+/**
+ * A host that has heard nothing of a member for this long counts it as one that had lost it: its take-over was in good faith. Shorter
+ * than `HOST_GONE_MS`, as the two sides count from different questions, each up to a beat old.
+ */
+export const LOST_MS = HOST_GONE_MS - 2 * BEAT_MS
+const MOST_HEARD = 512
 /** Most members on a host's list, and most hand-overs and take-overs in a lobby's chain. */
 export const MOST_MEMBERS = 64
 export const MOST_LINKS = 50
@@ -262,8 +268,14 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
   const known = new Map()
   /** @type {Map<any, { nonce: string, key?: string, id?: string, proven: boolean, told?: string }>} */
   const peers = new Map()
-  /** Members whose take-over this member, as host and present, had to answer: they are not put on its lists again. */
-  const barred = new Set()
+  /**
+   * Members whose take-over this member, as host and present, had to answer: they are not put on its lists again. One that had really
+   * lost this member (`true`; `wasLost`) is, once it holds the chain with that answer: it follows this host again.
+   * @type {Map<string, boolean>}
+   */
+  const barred = new Map()
+  /** By key: when a member was last heard for certain, and when it was last seen to have been out of reach. @type {Map<string, { at: number, lostAt: number }>} */
+  const heard = new Map()
   /** A sound chain that wins but cannot be followed yet (its take-over is too early for this member): looked at again on `tick`. */
   let waiting = null
   /** @type {{ creator: string, links: any[] } | null} the chain this member follows */
@@ -300,6 +312,24 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
   const hostHere = () => iAmHost() || fresh(hostKey())
   /** Whether a member answers right now (`OFFER_MS`). */
   const answers = (publicKey) => proven().some(([, peer]) => peer.key === publicKey && now() - peer.freshAt < OFFER_MS)
+  /** Before anything new is heard of a member: notes that nothing was for too long (its line, this computer's sleep). */
+  const noteLost = (publicKey) => {
+    const last = heard.get(publicKey)
+    if (last && now() - last.at >= LOST_MS) last.lostAt = now()
+  }
+  /** A member was there at `at` (the moment it was asked). */
+  const noteHeard = (publicKey, at) => {
+    noteLost(publicKey)
+    const last = heard.get(publicKey)
+    heard.delete(publicKey)
+    heard.set(publicKey, { at: Math.max(last?.at ?? -Infinity, at), lostAt: last?.lostAt ?? -Infinity })
+    if (heard.size > MOST_HEARD) heard.delete(heard.keys().next().value)
+  }
+  /** Whether a member is, or until just now was, out of this member's reach. */
+  const wasLost = (publicKey) => {
+    noteLost(publicKey)
+    return now() - (heard.get(publicKey)?.lostAt ?? -Infinity) < HOST_GONE_MS
+  }
   let askedAt = -Infinity
   let tickedAt = now()
   /** Whether the host was given its one short wait after a jump of this member's clock and has not answered since. */
@@ -367,6 +397,11 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
       if (theirHosts) moved = await considerChain(theirs, theirHosts, { list: message?.list, pick: message?.pick })
     }
     if (await takeRecords(message)) moved = true
+    const sender = from && peers.get(from)?.key
+    if (barred.get(sender) && chain && JSON.stringify(theirs) === JSON.stringify(chain)) {
+      barred.delete(sender)
+      if (iAmHost() && await signList()) moved = true
+    }
     // What was news here is news to the others: passed on, so it reaches members the host has no connection to.
     if (moved) tellAll()
     else if (from && chain && (JSON.stringify(theirs) !== JSON.stringify(chain))) tell(from)
@@ -409,8 +444,10 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
   const considerChain = async (theirs, theirHosts, records) => {
     if (iAmHost() && takesOverNow(theirs)) {
       // A take-over of this member's own term while it is here. It answers with a hand-over to itself, which every member puts
-      // above a take-over, and leaves that member off its lists from now on (it cannot sign another).
-      barred.add(theirs.links[chain.links.length].by)
+      // above a take-over, and leaves that member off its lists from now on (it cannot sign another), or, when it had really lost
+      // this host, until it follows it again.
+      const by = theirs.links[chain.links.length].by
+      barred.set(by, barred.get(by) !== false && wasLost(by))
       if (chain.links.length >= MOST_ANSWERED_LINKS) return false
       return handTo(key.publicKey)
     }
@@ -559,12 +596,28 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     tellAll()
   }
 
+  /** Whether this member, as host, can hand the role to the member of this connection: it is on the list and answers. */
+  const canTake = (peer) => iAmHost() && !!peer.proven && peer.key !== key.publicKey && !!list?.members.includes(peer.key) && answers(peer.key) && chain.links.length < MOST_LINKS
+
   return {
     get id () { return key.id },
     get isHost () { return iAmHost() },
     /** The host's key fingerprint, or null while none is known (a newcomer before anyone told it). */
     async hostId () { return hostKey() && !provisional ? memberId(hostKey(), subtle) : null },
     get term () { return term() },
+    /**
+     * Whether nobody in reach is the host or can become it: a lobby everybody had left (its creator's key is gone with the creator),
+     * or one whose host is gone with nobody here on its list. Not while a connection has still to prove its key or to say its first
+     * word, which comes after all it knows of the host: it may only be slow.
+     */
+    get isHostless () {
+      if (closed || iAmHost() || [...peers.values()].some((peer) => !peer.proven || !peer.got)) return false
+      if (!chain) return true
+      if (waiting || hostHere() || now() - hostSeenAt < HOST_GONE_MS) return false
+      return chain.links.length >= MOST_LINKS || !list?.members.some((member) => member !== hostKey() && fresh(member))
+    },
+    /** Whether the host is known and in reach. */
+    get isHostHere () { return !!chain && !provisional && hostHere() },
     /** The id a connection proved to be, or null. */
     idOf (peer) { return peers.get(peer)?.proven ? peers.get(peer).id : null },
     /** The connections that proved to be this member (one member can have several: the network gives one per tracker). */
@@ -622,6 +675,7 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
             entry.proven = true
             // The proof answers the number of this member's hello: the other side was there when that was sent.
             entry.freshAt = entry.at
+            noteHeard(entry.key, entry.at)
             if (entry.key === hostKey()) hostSeenAt = Math.max(hostSeenAt, entry.at)
             await hostSeen()
             if (waiting) passToHost(waiting.theirs) // a take-over it was told before it could reach the host
@@ -648,6 +702,7 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
               if (at === undefined) return
               entry.asked.delete(message.words)
               entry.freshAt = Math.max(entry.freshAt, at)
+              noteHeard(entry.key, at)
               entry.graced = false
               if (entry.key === hostKey()) { hostSeenAt = Math.max(hostSeenAt, at); hostGraced = false }
               return
@@ -682,7 +737,7 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
       return queued(() => sayTo(peer, what, words))
     },
 
-    /** As host: name the download the lobby watches. False for anyone else. */
+    /** As host: name the download the lobby watches, or none any more (''). False for anyone else. */
     pick (magnet) {
       return queued(async () => {
         if (!iAmHost() || typeof magnet !== 'string') return false
@@ -700,12 +755,17 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     handOver (id) {
       return queued(async () => {
         if (!iAmHost() || !list) return false
-        for (const member of list.members) if (member !== key.publicKey && await memberId(member, subtle) === id && answers(member)) return handTo(member)
-        return false
+        const to = [...peers.values()].find((peer) => peer.id === id && canTake(peer))
+        return to ? handTo(to.key) : false
       })
     },
-    /** Whether the member of this id answers right now: what "Make host" is offered for. @param {string} id */
+    /** Whether `handOver` to the member of this id would be done now: what "Make host" is offered for. @param {string} id */
+    canHandOver (id) { return [...peers.values()].some((peer) => peer.id === id && canTake(peer)) },
+    /** Whether the member of this id answers right now. @param {string} id */
     answering (id) { return proven().some(([, peer]) => peer.id === id && now() - peer.freshAt < OFFER_MS) },
+
+    /** Whether the member of this id is back from having been out of reach: it may have followed another host meanwhile. @param {string} id */
+    wasLost (id) { return proven().some(([, peer]) => peer.id === id && wasLost(peer.key)) },
 
     /** Leaving the lobby: a host hands the role to the first member of its list that is in reach. */
     leaving () {

@@ -12,10 +12,10 @@ import { writable, derived } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
 import { settings } from '@/modules/settings.js'
 import { status as networkStatus } from '@/modules/networking.js'
-import { page } from '@/modules/navigation.js'
+import { page, files as activePlayerFiles } from '@/modules/navigation.js'
 import { SUPPORTS } from '@/modules/support.js'
-import { ANDROID, REMOTE_HOST } from '@/modules/bridge.js'
-import { mergeRemoteAnimeProgress, mergeRemoteAnimeProgressResets, getAnimeProgressResets, onAnimeProgressSaved, onAnimeProgressReset } from '@/modules/anime/animeprogress.js'
+import { ANDROID, COMMON, REMOTE_HOST } from '@/modules/bridge.js'
+import { mergeRemoteAnimeProgress, mergeRemoteAnimeProgressResets, getAnimeProgressResets, getAllAnimeProgress, onAnimeProgressSaved, onAnimeProgressReset } from '@/modules/anime/animeprogress.js'
 import { cache, caches } from '@/modules/cache.js'
 import { localList } from '@/modules/localList/index.js'
 import { calendarSyncBridge } from '@/modules/seasonal/watchCalendarStore.js'
@@ -24,9 +24,10 @@ import {
   applyRemoteLocalNotes,
   onLocalNotesChange
 } from '@/modules/animeNotes.js'
-import { getOfflineEpisodeById, getOfflineEpisode, initOfflineCache, isMeteredCellularConnection, isValidOfflineEpisodeId } from './offlineCache.js'
+import { adoptOfflineEpisodes, getOfflineEpisodeById, getOfflineEpisode, playableOfflineEpisode, initOfflineCache, isMeteredCellularConnection, isValidOfflineEpisodeId } from './offlineCache.js'
 import { askConfirm } from '@/modules/confirmDialog.js'
 import { confirmCellularStream } from '@/modules/cellularGuard.js'
+import { getCachedTvBenchmark, runTvBenchmark, resolveRemoteStreamQuality } from '@/modules/player/tvBenchmark.js'
 import { bytesToBase64 } from '@/modules/util.js'
 import {
   normalizeServerUrl,
@@ -43,8 +44,13 @@ import {
   parsePairingUri,
   sanitizeProgressEntry,
   evaluateRemoteNetworkAccess,
-  remoteServerAwayMessage
+  classifyRemoteHostReachability,
+  remoteServerAwayMessage,
+  keepsLocalList
 } from './protocol.js'
+import { OWN_ROW_KEYS, OWN_ROW_LISTS, ownRowsToSend, joinOwnRows, namesAfterRename } from './ownRows.js'
+import { signInNews, isNewerSignIn } from './signInNews.js'
+import { getProfileKey } from '@/modules/profileKey.js'
 import {
   defaultRequestFn,
   detectServerProtocol,
@@ -52,12 +58,19 @@ import {
   testExternalServer,
   fetchExternalLibrary
 } from './adapters.js'
+import { takePlayTurn } from '@/modules/playTurn.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:remote-client')
 
 export const remoteServerConfig = derived(settings, ($s) => normalizeRemoteServerConfig($s?.remoteServer))
 export const remoteServerEnabled = derived(remoteServerConfig, ($cfg) => remoteServerConfigured($cfg))
+/**
+ * The PC paired last, also once its details were taken out of the settings on the way to another address, until pairing tells whether
+ * that is the same PC (`pairWithRemoteServer`, every way of pairing). Nothing of it is sent there.
+ */
+let pairedLast = null
+remoteServerConfig.subscribe((cfg) => { if (cfg.token && cfg.url && isShiroCompanionMode(cfg.mode)) pairedLast = cfg })
 /** True only when the connected remote server speaks Shiro's companion protocol and can receive download jobs. */
 export const remoteServerCanDownload = derived(remoteServerConfig, ($cfg) => remoteServerConfigured($cfg) && isShiroCompanionMode($cfg.mode))
 
@@ -230,12 +243,12 @@ function setRemoteServerAway (cfg, access) {
   return msg
 }
 
-export function getCandidateUrls (cfg) {
+export function getCandidateUrls (cfg, { ignoreSticky = false } = {}) {
   const access = evaluateRemoteNetworkAccess(cfg, remoteNetworkTransport.value)
   if (access.away) return []
   const list = []
   const reachable = access.reachableUrls
-  if (stickyBaseUrl && reachable.includes(stickyBaseUrl)) {
+  if (!ignoreSticky && stickyBaseUrl && reachable.includes(stickyBaseUrl)) {
     list.push(stickyBaseUrl)
   }
   for (const u of reachable) {
@@ -257,29 +270,64 @@ function markActiveBaseUrl (cfg, usedUrl) {
   })
 }
 
+/** Whether `cfg` is still the server in the settings: an answer can come after the server was replaced or turned off. */
+function isConfiguredServer (cfg) {
+  const now = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  return remoteServerConfigured(now) && serverIdentity(now) === serverIdentity(cfg)
+}
+
+/** "Sync watch progress & library": switched off, no playback position is sent to other devices or taken from them. */
+export function sharesWatchProgress () {
+  return settings.value?.remoteServer?.syncProfile !== false
+}
+
+/** Not the backup address: it is filled in later for the same server. */
+function serverIdentity (cfg) {
+  return JSON.stringify([cfg?.mode, cfg?.url, cfg?.token || '', cfg?.username || '', cfg?.password || ''])
+}
+
+/** What came back with a success is not from a Shiro server: a sign-in page in front of it, or another device that has its address now. */
+function notShiroAnswer () {
+  const err = new Error('This address did not answer as a Shiro server. Check the server address.')
+  err.isNotShiro = true
+  return err
+}
+
+const isStatusAnswer = (data) => data?.ok === true
+const isLibraryAnswer = (data) => Array.isArray(data?.episodes)
+
+/** `isAnswer` in `opts`: whether the answer is what was asked for. One that is not counts as no answer, so the backup address is tried. */
 async function fetchRemoteJson (cfg, apiPath, opts = {}) {
-  const candidates = getCandidateUrls(cfg)
+  const dryRun = opts.dryRun === true
+  const candidates = getCandidateUrls(cfg, { ignoreSticky: dryRun })
   if (!candidates.length) throw new Error('No remote server URL configured')
+  const method = String(opts.method || 'GET').toUpperCase()
+  const requestedTimeout = Number(opts.timeoutMs) || 10_000
+  const allowFastFailoverCap = (method === 'GET' || method === 'HEAD') && requestedTimeout <= 8_000
   let lastErr = null
   for (let i = 0; i < candidates.length; i++) {
     const base = candidates[i]
-    // Use a shorter timeout on the first candidate when a backup URL exists so failover feels instant.
-    const timeoutMs = (i === 0 && candidates.length > 1)
-      ? Math.min(Number(opts.timeoutMs) || 7_000, 3_500)
-      : (opts.timeoutMs || 10_000)
+    // Use a shorter timeout on the first candidate ONLY for quick idempotent GET/HEAD probes when a backup address exists;
+    // never truncate long-running actions (subtitle sync, screenshots, library) or duplicate non-GET mutations on timeout.
+    const timeoutMs = (i === 0 && candidates.length > 1 && allowFastFailoverCap)
+      ? Math.min(requestedTimeout, 3_500)
+      : requestedTimeout
     try {
       const data = await fetchJson(`${base}${apiPath}`, { ...opts, timeoutMs })
-      markActiveBaseUrl(cfg, base)
+      if (opts.isAnswer && !opts.isAnswer(data)) throw notShiroAnswer()
+      if (!dryRun && isConfiguredServer(cfg)) markActiveBaseUrl(cfg, base)
       return { data, base }
     } catch (err) {
       lastErr = err
-      // Standby helper answered on this host; record it as reachable and surface immediately.
-      if (err?.data?.appState === 'standby') {
-        markActiveBaseUrl(cfg, base)
+      // The standby helper, or a Shiro that is still starting, answered on this host; record it as reachable and surface immediately.
+      if (err?.data?.appState === 'standby' || err?.data?.appState === 'starting') {
+        if (!dryRun && isConfiguredServer(cfg)) markActiveBaseUrl(cfg, base)
         throw err
       }
       // HTTP auth/application errors mean the host answered; do not hide them by retrying another URL.
       if (err?.status && err.status >= 400 && err.status < 500) throw err
+      // For mutating requests (POST/DELETE), never replay on timeout or a garbled answer after the primary may already have accepted it.
+      if ((err?.name === 'AbortError' || err?.isNotShiro) && method !== 'GET' && method !== 'HEAD') throw err
     }
   }
   throw lastErr || new Error('Could not reach remote server')
@@ -289,7 +337,11 @@ let pollTimer = null
 let initialized = false
 let ensureForegroundRemoteActive = null
 let inFlightLibrary = null
+/** Which server `inFlightLibrary` is asking. */
+let inFlightLibraryServer = ''
 let inFlightWakeApp = null
+/** How long a device waits for a Shiro on the PC that answers but has not loaded its library yet. */
+const STARTING_WAIT_MS = 30_000
 let libraryRefreshQueued = false
 let progressPushTimer = null
 let pendingProgress = new Map()
@@ -300,9 +352,9 @@ let sseActiveKey = ''
 let sseBackoffMs = 1500
 const castListeners = new Set()
 
-// Safe allow-list of cross-device preferences synced when `settings.remoteServer.syncSettings !== false`.
+// Safe allow-list of cross-device preferences synced when `settings.remoteServer.syncSettings === true`.
 // Device-specific settings (shaders, UI scale, subtitle scale, folders, autoGrab, Usenet credentials, tokens,
-// adult opt-in, device notifications, home layout, and perShow waits) stay local to each device.
+// and perShow waits) stay local to each device.
 export const SYNCED_SETTING_KEYS = [
   'rssQuality', 'audioLanguage', 'subtitleLanguage', 'preferDubs',
   'playerSeek', 'playerSkip', 'playerAutoplay', 'playerAutocomplete',
@@ -312,9 +364,12 @@ export const SYNCED_SETTING_KEYS = [
   'adult', 'cards', 'cardAudio', 'homeSections',
   'spoilers', 'spoilerStatus',
   'rssAutoplay', 'rssAutofile', 'torrentAutoScrape',
-  'aniNotify',
+  'aniNotify', 'rssNotify', 'releasesNotify', 'subAnnounce', 'dubAnnounce', 'hentaiAnnounce',
+  'customSections', 'rssFeedsNew', // joined with the ones here, with `homeSections` (ownRows.js)
   'seasonal'
 ]
+/** Synced only since a later version: what was last synced before it says nothing about them. */
+const LATER_SYNCED_KEYS = new Set(['rssNotify', 'releasesNotify', 'subAnnounce', 'dubAnnounce', 'hentaiAnnounce'])
 export const SYNCED_SEASONAL_KEYS = [
   'listStatuses', 'groups', 'groupPriority', 'groupLadderStepMins',
   'lastGroupWaitMins', 'blacklistGroups', 'trustedGroups',
@@ -325,7 +380,7 @@ const VALID_SYNCED_THEMES = new Set(['default-dark', 'default-amoled'])
 const VALID_SYNCED_LOGO_LANG = new Set(['japanese', 'english'])
 const VALID_SYNCED_CHINESE_ANIME = new Set(['all', 'popular', 'hide'])
 const VALID_SYNCED_ADULT = new Set(['none', 'hentai', 'adult'])
-const VALID_SYNCED_SPOILERS = new Set(['off', 'mild', 'strict', 'hermit'])
+const VALID_SYNCED_SPOILERS = new Set(['off', 'minimal', 'moderate', 'strict', 'hermit'])
 const UNSAFE_SETTING_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 function pickSyncedSeasonal (raw) {
@@ -368,6 +423,7 @@ function pickSyncedSettings (src) {
     if (key === 'chineseAnime' && !VALID_SYNCED_CHINESE_ANIME.has(src[key])) continue
     if (key === 'adult' && !VALID_SYNCED_ADULT.has(src[key])) continue
     if (key === 'spoilers' && !VALID_SYNCED_SPOILERS.has(src[key])) continue
+    if ((key === 'rssNotify' || key === 'releasesNotify') && !Array.isArray(src[key])) continue
     if (key === 'seasonal') {
       const s = pickSyncedSeasonal(src[key])
       if (s) picked.seasonal = s
@@ -378,16 +434,30 @@ function pickSyncedSettings (src) {
   return picked
 }
 
+const HOME_ASIDE_KEY = 'remoteHomeAside'
+const FEED_NAMES_KEY = 'remoteFeedNames'
+const feedNames = () => cache.getEntry(caches.GENERAL, FEED_NAMES_KEY) || []
+
+/** To be told before a feed gets another name here: one that is not shared as it is now keeps its name on the other devices (ownRows.js). */
+export function noteFeedRename (before, index, name) {
+  cache.setEntry(caches.GENERAL, FEED_NAMES_KEY, namesAfterRename(before, index, name, parseBaselineSettingsMap() || {}, feedNames()))
+}
+
+/** The preferences of this device as the others get them. */
+function pickSettingsToSend (src = settings.value) {
+  return { ...pickSyncedSettings(src), ...ownRowsToSend(src || {}, cache.getEntry(caches.GENERAL, HOME_ASIDE_KEY) || [], parseBaselineSettingsMap() || {}, feedNames()) }
+}
+
 export function syncedSettingsFingerprint (src = settings.value) {
   if (src?.remoteServer?.syncSettings !== true) return ''
   try {
-    return JSON.stringify(pickSyncedSettings(src))
+    return JSON.stringify(pickSettingsToSend(src))
   } catch {
     return ''
   }
 }
 
-function getClientDeviceIdentity () {
+export function getClientDeviceIdentity () {
   let id = ''
   try {
     id = localStorage.getItem('shiro-remote-device-id') || ''
@@ -401,7 +471,7 @@ function getClientDeviceIdentity () {
   const kind = SUPPORTS.isTV ? 'tv' : (SUPPORTS.isAndroid ? 'mobile' : 'desktop')
   const defaultName = kind === 'tv' ? 'Shiro TV' : (kind === 'mobile' ? 'Shiro Phone' : 'Shiro PC')
   const name = String(settings.value?.remoteServer?.deviceName || defaultName).trim().slice(0, 80)
-  return { deviceId: id, deviceName: name, deviceKind: kind }
+  return { deviceId: id, deviceName: name, deviceKind: kind, streamOnly: Boolean(SUPPORTS.isWebOS) }
 }
 
 export function onRemoteCastCommand (fn) {
@@ -434,8 +504,17 @@ export function buildLocalSyncedProfile () {
   try {
     localNotes = getLocalNotesSnapshot()
   } catch {}
+  const syncProfileEnabled = settings.value?.remoteServer?.syncProfile !== false
   const syncSettingsEnabled = settings.value?.remoteServer?.syncSettings === true
-  const syncedSettings = syncSettingsEnabled ? pickSyncedSettings(settings.value) : {}
+  // A copy: settings pages change the lists in place, also while this is being sent.
+  const syncedSettings = syncSettingsEnabled ? JSON.parse(JSON.stringify(pickSettingsToSend())) : {}
+  if (!syncProfileEnabled) {
+    return {
+      updatedAt: Date.now(),
+      settings: syncedSettings,
+      localList: null
+    }
+  }
   return {
     updatedAt: Date.now(),
     settings: syncedSettings,
@@ -455,37 +534,202 @@ function acceptServerUrlForBase (candidate, baseUrl) {
   return isPrivateOrTailscaleUrl(norm) ? norm : ''
 }
 
-export function applyRemoteSyncedProfile (profile) {
+let lastSyncedSettingsJson = ''
+
+function getLastSyncedSettingsJson () {
+  if (!lastSyncedSettingsJson) {
+    try {
+      const stored = cache.getEntry(caches.GENERAL, 'remoteSyncedSettingsJson')
+      if (typeof stored === 'string' && stored) lastSyncedSettingsJson = stored
+    } catch {}
+  }
+  return lastSyncedSettingsJson
+}
+
+function setLastSyncedSettingsJson (json) {
+  lastSyncedSettingsJson = typeof json === 'string' ? json : ''
+  try { cache.setEntry(caches.GENERAL, 'remoteSyncedSettingsJson', lastSyncedSettingsJson) } catch {}
+}
+
+/** @param {object} [sent] the preferences as they were sent: one changed since then is still to be sent */
+export function markLocalSyncedSettingsBaseline (sent = pickSettingsToSend()) {
+  if (settings.value?.remoteServer?.syncSettings === true && Object.keys(sent || {}).length) {
+    setLastSyncedSettingsJson(JSON.stringify(sent))
+  }
+}
+
+function parseBaselineSettingsMap () {
+  const raw = getLastSyncedSettingsJson()
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function getDirtyLocalSettingKeys () {
+  const dirty = new Set()
+  if (settings.value?.remoteServer?.syncSettings !== true) return dirty
+  const baseline = parseBaselineSettingsMap()
+  if (!baseline) return dirty
+  const current = pickSettingsToSend()
+  for (const key of SYNCED_SETTING_KEYS) {
+    if (key === 'showTrackPrefs') continue
+    if (LATER_SYNCED_KEYS.has(key) && !(key in baseline)) continue
+    if (OWN_ROW_LISTS.includes(key) && !(key in baseline) && !current[key]?.length) continue
+    if (key === 'seasonal') {
+      const curSeasonal = (current.seasonal && typeof current.seasonal === 'object') ? current.seasonal : {}
+      const baseSeasonal = (baseline.seasonal && typeof baseline.seasonal === 'object') ? baseline.seasonal : {}
+      for (const subKey of SYNCED_SEASONAL_KEYS) {
+        if (JSON.stringify(curSeasonal[subKey]) !== JSON.stringify(baseSeasonal[subKey])) {
+          dirty.add(`seasonal.${subKey}`)
+        }
+      }
+      continue
+    }
+    if (JSON.stringify(current[key]) !== JSON.stringify(baseline[key])) {
+      dirty.add(key)
+    }
+  }
+  return dirty
+}
+
+function hasDirtyLocalSyncedSettings () {
+  return getDirtyLocalSettingKeys().size > 0
+}
+
+function isLocalProfileDirty () {
+  try { return cache.getEntry(caches.GENERAL, 'remoteProfileDirty') === true } catch { return false }
+}
+
+let localProfileEdits = 0
+
+export function markLocalProfileDirty (dirty) {
+  if (dirty) localProfileEdits++
+  try { cache.setEntry(caches.GENERAL, 'remoteProfileDirty', Boolean(dirty)) } catch {}
+}
+
+/** A push that failed: tried again with the next poll or connection, as a first sync has no baseline that tells what is unsent. */
+const PROFILE_UNSENT_KEY = 'remoteProfileUnsent'
+
+function isProfileUnsent () {
+  return cache.getEntry(caches.GENERAL, PROFILE_UNSENT_KEY) === true
+}
+
+function markProfileUnsent (isUnsent) {
+  if (isUnsent !== isProfileUnsent()) try { cache.setEntry(caches.GENERAL, PROFILE_UNSENT_KEY, isUnsent) } catch {}
+}
+
+const PROFILE_SYNC_KEY = 'remoteProfileSync'
+const MAX_PROFILE_SERVERS = 20
+/** This PC's own host, beside the server it may itself be connected to. */
+export const OWN_HOST = 'this-pc'
+
+/**
+ * The time of the profile last taken over: of its library per server, of its preferences over all servers. Library entries carry
+ * their own times, so an older server's can be merged safely; preferences do not, and an older server's must not replace newer ones.
+ * @returns {{ byServer: Record<string, number>, settingsAt: number }}
+ */
+function readProfileSync () {
+  const stored = cache.getEntry(caches.GENERAL, PROFILE_SYNC_KEY)
+  if (stored && typeof stored === 'object') return { byServer: { ...(stored.byServer || {}) }, settingsAt: Number(stored.settingsAt) || 0 }
+  // Older versions kept one time for all servers and did not say whose: each server's library is merged once more.
+  return { byServer: {}, settingsAt: Number(cache.getEntry(caches.GENERAL, 'remoteProfileSyncedAt')) || 0 }
+}
+
+function saveProfileSync (serverKey, { libraryAt, settingsAt } = {}) {
+  const sync = readProfileSync()
+  if (libraryAt !== undefined) {
+    delete sync.byServer[serverKey]
+    sync.byServer[serverKey] = libraryAt // the last one used stays last
+  }
+  if (settingsAt !== undefined) sync.settingsAt = settingsAt
+  const byServer = Object.fromEntries(Object.entries(sync.byServer).slice(-MAX_PROFILE_SERVERS))
+  try { cache.setEntry(caches.GENERAL, PROFILE_SYNC_KEY, { byServer, settingsAt: sync.settingsAt }) } catch {}
+}
+
+function configuredServerKey () {
+  return normalizeRemoteServerConfig(settings.value?.remoteServer).url
+}
+
+/** @param {any} profile @param {{ skipSettings?: boolean, forceApplySettings?: boolean, serverKey?: string }} [opts] `serverKey`: whose profile it is (the configured server's by default) */
+export function applyRemoteSyncedProfile (profile, { skipSettings = false, forceApplySettings = false, serverKey = configuredServerKey() } = {}) {
   if (!profile || typeof profile !== 'object') return false
-  if (settings.value?.remoteServer?.syncProfile === false) return false
+  const syncProfileEnabled = settings.value?.remoteServer?.syncProfile !== false
+  const syncSettingsEnabled = settings.value?.remoteServer?.syncSettings === true
+  if (!syncProfileEnabled && !syncSettingsEnabled) return false
   const remoteUpdatedAt = Number(profile.updatedAt) || 0
-  const lastApplied = Number(cache.getEntry(caches.GENERAL, 'remoteProfileSyncedAt')) || 0
-  if (remoteUpdatedAt <= 0 || remoteUpdatedAt <= lastApplied) return false
+  const lastSync = readProfileSync()
+  const takesLibrary = syncProfileEnabled && (forceApplySettings || remoteUpdatedAt > (Number(lastSync.byServer[serverKey]) || 0))
+  const takesSettings = syncSettingsEnabled && (forceApplySettings || remoteUpdatedAt > lastSync.settingsAt)
+  if (remoteUpdatedAt <= 0 || (!takesLibrary && !takesSettings)) return false
+  if (!takesSettings) skipSettings = true
+  const dirtyKeys = forceApplySettings ? new Set() : getDirtyLocalSettingKeys()
   let changed = false
   let themeChanged = false
   applyingRemoteProfile = true
   try {
-    if (settings.value?.remoteServer?.syncSettings === true && profile.settings && typeof profile.settings === 'object') {
+    if (syncSettingsEnabled && profile.settings && typeof profile.settings === 'object') {
       const incoming = pickSyncedSettings(profile.settings)
       const incomingKeys = Object.keys(incoming)
+      const baselineMap = parseBaselineSettingsMap()
+      const updatedBaseline = baselineMap ? { ...baselineMap } : {}
+      let baselineUpdated = false
       if (incomingKeys.length) {
         const cur = settings.value || {}
         const patch = {}
+        if (!skipSettings && OWN_ROW_KEYS.some((key) => key in incoming)) {
+          const joined = joinOwnRows(cur, incoming, forceApplySettings ? {} : baselineMap || {}, feedNames())
+          Object.assign(patch, joined.patch)
+          if (joined.aside) cache.setEntry(caches.GENERAL, HOME_ASIDE_KEY, joined.aside)
+          cache.setEntry(caches.GENERAL, FEED_NAMES_KEY, joined.names)
+        }
         for (const key of incomingKeys) {
-          if (key === 'showTrackPrefs') {
+          if (OWN_ROW_KEYS.includes(key)) {
+            if (skipSettings) continue
+            updatedBaseline[key] = incoming[key] // what is more than that here is still to be sent
+            baselineUpdated = true
+          } else if (key === 'showTrackPrefs') {
             const merged = mergeShowTrackPrefs(cur.showTrackPrefs, incoming.showTrackPrefs)
             if (JSON.stringify(merged) !== JSON.stringify(cur.showTrackPrefs || {})) {
               patch.showTrackPrefs = merged
             }
+            updatedBaseline.showTrackPrefs = merged
+            baselineUpdated = true
+          } else if (skipSettings) {
+            continue
           } else if (key === 'seasonal') {
             const curSeasonal = (cur.seasonal && typeof cur.seasonal === 'object') ? cur.seasonal : {}
-            const nextSeasonal = { ...curSeasonal, ...incoming.seasonal }
-            if (JSON.stringify(nextSeasonal) !== JSON.stringify(curSeasonal)) {
+            const incomingSeasonal = (incoming.seasonal && typeof incoming.seasonal === 'object') ? incoming.seasonal : {}
+            const nextSeasonal = { ...curSeasonal }
+            const baseSeasonal = (updatedBaseline.seasonal && typeof updatedBaseline.seasonal === 'object') ? { ...updatedBaseline.seasonal } : {}
+            let seasonalChanged = false
+            for (const subKey of SYNCED_SEASONAL_KEYS) {
+              if (incomingSeasonal[subKey] === undefined || dirtyKeys.has(`seasonal.${subKey}`) || keepsLocalList(curSeasonal[subKey], incomingSeasonal[subKey])) continue
+              if (JSON.stringify(nextSeasonal[subKey]) !== JSON.stringify(incomingSeasonal[subKey])) {
+                nextSeasonal[subKey] = incomingSeasonal[subKey]
+                seasonalChanged = true
+              }
+              baseSeasonal[subKey] = incomingSeasonal[subKey]
+              baselineUpdated = true
+            }
+            if (seasonalChanged) {
               patch.seasonal = nextSeasonal
             }
-          } else if (JSON.stringify(cur[key]) !== JSON.stringify(incoming[key])) {
-            patch[key] = incoming[key]
-            if (key === 'presetTheme') themeChanged = true
+            if (Object.keys(baseSeasonal).length) {
+              updatedBaseline.seasonal = baseSeasonal
+            }
+          } else if (dirtyKeys.has(key)) {
+            continue
+          } else {
+            if (JSON.stringify(cur[key]) !== JSON.stringify(incoming[key])) {
+              patch[key] = incoming[key]
+              if (key === 'presetTheme') themeChanged = true
+            }
+            updatedBaseline[key] = incoming[key]
+            baselineUpdated = true
           }
         }
         if (Object.keys(patch).length) {
@@ -493,26 +737,37 @@ export function applyRemoteSyncedProfile (profile) {
           changed = true
         }
       }
+      if (!skipSettings && dirtyKeys.size === 0) {
+        setLastSyncedSettingsJson(JSON.stringify({ ...pickSettingsToSend(), ...Object.fromEntries(OWN_ROW_KEYS.filter((key) => key in incoming).map((key) => [key, incoming[key]])) }))
+      } else if (!skipSettings && baselineMap && baselineUpdated) {
+        // Persist adopted remote keys in the local baseline even when other local keys remain dirty,
+        // so if the follow-up push fails, those adopted remote values will not look like local edits on reconnect.
+        setLastSyncedSettingsJson(JSON.stringify(updatedBaseline))
+      }
     }
-    if (profile.localList && typeof profile.localList === 'object') {
+    if (takesLibrary && profile.localList && typeof profile.localList === 'object') {
       try {
         if (localList.merge(profile.localList)) changed = true
       } catch {}
     }
-    if (profile.progressResets && typeof profile.progressResets === 'object') {
+    if (takesLibrary && profile.progressResets && typeof profile.progressResets === 'object') {
+      // Only resets new to this device: the calendar forgets what was seen without looking at the time.
+      let newResets = {}
       try {
-        if (mergeRemoteAnimeProgressResets(profile.progressResets) > 0) changed = true
+        const known = getAnimeProgressResets()
+        newResets = Object.fromEntries(Object.entries(profile.progressResets).filter(([id, at]) => Number(at) > (Number(known[id]) || 0)))
+        if (mergeRemoteAnimeProgressResets(newResets) > 0) changed = true
       } catch {}
       try {
-        calendarSyncBridge.clearSeenRatios(profile.progressResets)
+        calendarSyncBridge.clearSeenRatios(newResets)
       } catch {}
     }
-    if (profile.watchCalendar && typeof profile.watchCalendar === 'object') {
+    if (takesLibrary && profile.watchCalendar && typeof profile.watchCalendar === 'object') {
       try {
         if (calendarSyncBridge.applyRemote(profile.watchCalendar)) changed = true
       } catch {}
     }
-    if (profile.localNotes && typeof profile.localNotes === 'object') {
+    if (takesLibrary && profile.localNotes && typeof profile.localNotes === 'object') {
       try {
         if (applyRemoteLocalNotes(profile.localNotes)) changed = true
       } catch {}
@@ -523,7 +778,10 @@ export function applyRemoteSyncedProfile (profile) {
   if (themeChanged && typeof document !== 'undefined') {
     import('@/modules/themes.js').then(({ setStyle }) => setStyle()).catch(() => {})
   }
-  try { cache.setEntry(caches.GENERAL, 'remoteProfileSyncedAt', remoteUpdatedAt) } catch {}
+  saveProfileSync(serverKey, {
+    ...(takesLibrary ? { libraryAt: remoteUpdatedAt } : {}),
+    ...(takesSettings ? { settingsAt: remoteUpdatedAt } : {})
+  })
   return changed
 }
 
@@ -534,40 +792,64 @@ export function applyRemoteSyncedProfile (profile) {
  */
 export async function syncRemoteProfile ({ push = false } = {}) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
-  if (!remoteServerConfigured(cfg)) return { ok: false }
+  if (!remoteServerConfigured(cfg) || !isShiroCompanionMode(cfg.mode)) return { ok: false }
+  if (cfg.syncProfile === false && cfg.syncSettings !== true) return { ok: false, isOff: true }
+  const serverKey = cfg.url
   try {
     if (push) {
-      // Pull and merge server library state first so a fresh or stale device never overwrites newer entries/deletes.
-      try {
-        const current = await fetchRemoteJson(cfg, '/remote/v1/profile', { token: cfg.token, timeoutMs: 7_000 })
-        if (current?.data?.profile?.updatedAt) {
-          applyRemoteSyncedProfile(current.data.profile)
-        }
-      } catch {}
+      // Pull and merge server library state first so a fresh or stale device never overwrites newer entries/deletes,
+      // while preserving newly edited local synced settings instead of reverting them to older server values.
+      // Not read, nothing is sent: all preferences go out together and the server takes them for newer than its own.
+      const { data: current } = await fetchRemoteJson(cfg, '/remote/v1/profile', { token: cfg.token, timeoutMs: 7_000 })
+      if (!current) throw new Error('Could not read the library from the server. Try again in a moment.')
+      if (current.profile?.updatedAt) {
+        // Per-key merge preserves any keys edited locally while adopting remote changes to other keys.
+        applyRemoteSyncedProfile(current.profile, { skipSettings: false, serverKey })
+      }
       const profile = buildLocalSyncedProfile()
+      const editsSent = localProfileEdits
       const { data } = await fetchRemoteJson(cfg, '/remote/v1/profile', {
         method: 'POST',
         token: cfg.token,
         body: { profile },
         timeoutMs: 7_000
       })
+      markProfileUnsent(false)
       if (data?.applied === false) {
-        if (data?.profile?.updatedAt) applyRemoteSyncedProfile(data.profile)
+        if (data?.profile?.updatedAt) applyRemoteSyncedProfile(data.profile, { skipSettings: false, serverKey })
         return { ok: false, applied: false, error: 'Server has a newer library snapshot', profile: data?.profile }
       }
+      // The answer is the merged library: it can hold entries the pull above did not get.
+      if (data?.profile?.updatedAt) applyRemoteSyncedProfile(data.profile, { skipSettings: true, serverKey })
+      markLocalSyncedSettingsBaseline(profile.settings)
+      if (cfg.syncProfile !== false) {
+        if (localProfileEdits === editsSent) markLocalProfileDirty(false)
+        try { calendarSyncBridge.markSynced?.(profile.watchCalendar) } catch {}
+      }
       const ackUpdatedAt = Number(data?.profile?.updatedAt) || profile.updatedAt
-      try { cache.setEntry(caches.GENERAL, 'remoteProfileSyncedAt', ackUpdatedAt) } catch {}
+      saveProfileSync(serverKey, {
+        ...(cfg.syncProfile !== false ? { libraryAt: ackUpdatedAt } : {}),
+        ...(cfg.syncSettings === true ? { settingsAt: ackUpdatedAt } : {})
+      })
       return { ok: true, applied: true, profile: data?.profile }
     }
     const { data } = await fetchRemoteJson(cfg, '/remote/v1/profile', { token: cfg.token, timeoutMs: 7_000 })
     if (data?.profile?.updatedAt) {
-      applyRemoteSyncedProfile(data.profile)
+      applyRemoteSyncedProfile(data.profile, { serverKey })
+    }
+    if (isProfileUnsent() || (cfg.syncSettings === true && hasDirtyLocalSyncedSettings()) || (cfg.syncProfile !== false && isLocalProfileDirty())) {
+      return await syncRemoteProfile({ push: true })
     }
     return { ok: true, profile: data?.profile }
   } catch (err) {
     debug('syncRemoteProfile failed:', err?.message || err)
-    return { ok: false, error: String(err?.message || err) }
+    if (push) markProfileUnsent(true)
+    return { ok: false, error: friendlyRemoteError(err, 'Shiro PC') }
   }
+}
+
+export async function retryUnsentProfile () {
+  return isProfileUnsent() ? syncRemoteProfile({ push: true }) : { ok: true }
 }
 
 /**
@@ -575,13 +857,26 @@ export async function syncRemoteProfile ({ push = false } = {}) {
  * Used on Android TV so OAuth sign-in happens strictly via PC pairing without opening a browser on the TV.
  * @param {{ autoReload?: boolean }} [opts]
  */
+function friendlyRemoteError (err, serverLabel = 'the server') {
+  // A 403 that says why is about what was asked for, not about the key.
+  if (err?.status === 401 || (err?.status === 403 && !err.data?.error)) return 'Access key was refused by the server.'
+  const raw = String(err?.message || err || '').trim()
+  if (err?.name === 'AbortError' || /abort|timeout|timed out/i.test(raw)) {
+    return `Could not reach ${serverLabel} (timed out).`
+  }
+  if (!raw || /fetch failed|failed to fetch|networkerror|econnrefused|enotfound|ehostunreach|enetunreach|econnreset|err_connection|socket/i.test(raw)) {
+    return `Could not reach ${serverLabel}. Check the address and that it is running.`
+  }
+  return raw
+}
+
 export async function syncRemoteAccounts ({ autoReload = false } = {}) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
-  if (!remoteServerConfigured(cfg)) {
+  if (!remoteServerConfigured(cfg) || !isShiroCompanionMode(cfg.mode)) {
     return { ok: false, error: 'Pair this TV with Shiro PC first.' }
   }
   try {
-    const { data } = await fetchRemoteJson(cfg, '/remote/v1/accounts', { token: cfg.token, timeoutMs: 7_000 })
+    const { data } = await fetchRemoteJson(cfg, '/remote/v1/accounts', { token: cfg.token, timeoutMs: 15_000 })
     if (!data?.ok) {
       return { ok: false, error: data?.error || 'Could not sync accounts from Shiro PC.' }
     }
@@ -608,7 +903,60 @@ export async function syncRemoteAccounts ({ autoReload = false } = {}) {
     return applied
   } catch (err) {
     debug('syncRemoteAccounts failed:', err?.message || err)
-    return { ok: false, error: String(err?.message || err) }
+    return { ok: false, error: friendlyRemoteError(err, 'Shiro PC') }
+  }
+}
+
+const RENEWED_SIGN_IN_KEY = 'shiro-renewed-sign-in'
+
+/** The accounts whose sign-in was renewed here and is still to be brought to the PC. @returns {string[]} */
+function renewedSignIns () {
+  try { return (localStorage.getItem(RENEWED_SIGN_IN_KEY) || '').split(' ').filter(Boolean) } catch { return [] }
+}
+
+/** @param {string} key @param {boolean} isWaiting */
+function noteRenewed (key, isWaiting) {
+  const keys = [...renewedSignIns().filter((one) => one !== key), ...(isWaiting ? [key] : [])]
+  try { localStorage.setItem(RENEWED_SIGN_IN_KEY, keys.join(' ')) } catch {}
+}
+
+/** Only a TV has its sign-ins from the PC, and only a TV reads them there. */
+function signInServer () {
+  const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  return SUPPORTS.isTV && remoteServerConfigured(cfg) && isShiroCompanionMode(cfg.mode) ? cfg : null
+}
+
+signInNews.askNewer = async (profile) => {
+  const cfg = signInServer()
+  if (!cfg) return null
+  const { data } = await fetchRemoteJson(cfg, '/remote/v1/accounts', { token: cfg.token, timeoutMs: 8_000 })
+  return [data?.accounts?.malToken, ...(data?.accounts?.profiles || [])].find((one) => one && getProfileKey(one) === getProfileKey(profile) && isNewerSignIn(one, profile)) || null
+}
+
+signInNews.onRenewed((profile) => {
+  if (!profile || !SUPPORTS.isTV) return
+  noteRenewed(getProfileKey(profile), true)
+  exchangeSignIns().catch(() => {})
+})
+
+/** The PC gets each sign-in this TV renewed (an older Shiro there does not take it: it is offered again), and one refused here is asked for there. */
+export async function exchangeSignIns () {
+  const cfg = signInServer()
+  if (!cfg) return
+  const keptAs = (key) => signInNews.kept().find((one) => getProfileKey(one) === key)
+  for (const key of renewedSignIns()) {
+    const account = keptAs(key)
+    if (!account || account.reauth) continue
+    try {
+      const { data } = await fetchRemoteJson(cfg, '/remote/v1/accounts', { method: 'POST', token: cfg.token, body: { account }, timeoutMs: 15_000 })
+      if (data?.ok && keptAs(key)?.refresh === account.refresh) noteRenewed(key, false)
+    } catch (err) {
+      debug('The renewed sign-in could not be brought to the PC yet:', err?.message || err)
+    }
+  }
+  for (const own of signInNews.kept().filter((one) => one.reauth)) {
+    const newer = await signInNews.askNewer(own)
+    if (newer) await signInNews.take(newer)
   }
 }
 
@@ -618,18 +966,19 @@ export async function syncRemoteAccounts ({ autoReload = false } = {}) {
  */
 export async function deleteRemoteEpisode (episodeId) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
-  if (!remoteServerConfigured(cfg) || !episodeId) return { ok: false, error: 'Not connected' }
+  if (!remoteServerConfigured(cfg) || !isShiroCompanionMode(cfg.mode) || !episodeId) return { ok: false, error: 'Not connected' }
   try {
     await fetchRemoteJson(cfg, `/remote/v1/library/${encodeURIComponent(episodeId)}`, {
       method: 'DELETE',
       token: cfg.token,
-      timeoutMs: 10_000
+      timeoutMs: 15_000
     })
     remoteLibraryEpisodes.update((list) => (list || []).filter((e) => e.id !== episodeId))
     toast.success('Deleted from remote server')
     return { ok: true }
   } catch (err) {
-    const msg = String(err?.message || err)
+    const msg = friendlyRemoteError(err)
+    if (err?.status === 403) remoteServerState.update((s) => ({ ...s, capabilities: { ...s.capabilities, delete: false } })) // switched off since we connected
     toast.error('Could not delete remote episode', { description: msg })
     return { ok: false, error: msg }
   }
@@ -637,7 +986,7 @@ export async function deleteRemoteEpisode (episodeId) {
 
 export async function controlRemoteDownload (hash, action) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
-  if (!remoteServerConfigured(cfg) || !hash || !['pause', 'resume', 'cancel'].includes(action)) {
+  if (!remoteServerConfigured(cfg) || !isShiroCompanionMode(cfg.mode) || !hash || !['pause', 'resume', 'cancel'].includes(action)) {
     return { ok: false, error: 'Not connected' }
   }
   try {
@@ -657,13 +1006,13 @@ export async function controlRemoteDownload (hash, action) {
     }
     return data || { ok: false }
   } catch (err) {
-    return { ok: false, error: String(err?.message || err) }
+    return { ok: false, error: friendlyRemoteError(err) }
   }
 }
 
 export async function uploadScreenshotToRemote ({ bytes, filename = '' } = {}) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
-  if (!remoteServerConfigured(cfg)) return { ok: false, error: 'Not connected to a Shiro PC' }
+  if (!remoteServerConfigured(cfg) || !isShiroCompanionMode(cfg.mode)) return { ok: false, error: 'Not connected to a Shiro PC' }
   if (!bytes?.byteLength) return { ok: false, error: 'Empty screenshot image' }
   try {
     const base64 = bytesToBase64(bytes)
@@ -675,51 +1024,59 @@ export async function uploadScreenshotToRemote ({ bytes, filename = '' } = {}) {
     })
     return data || { ok: false, error: 'Upload failed' }
   } catch (err) {
-    return { ok: false, error: String(err?.message || err) }
+    return { ok: false, error: friendlyRemoteError(err, 'Shiro PC') }
   }
 }
 
 export async function refreshRemoteDevices () {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
-  if (remoteServerConfigured(cfg)) {
+  if (remoteServerConfigured(cfg) && isShiroCompanionMode(cfg.mode)) {
     try {
       const { data } = await fetchRemoteJson(cfg, '/remote/v1/devices', { token: cfg.token, timeoutMs: 6_000 })
       const list = Array.isArray(data?.devices) ? data.devices : []
       remoteConnectedDevices.set(list)
-      const ident = getClientDeviceIdentity()
-      if (data?.handoff && data.handoff.deviceId !== ident.deviceId) {
-        remoteHandoffState.set(data.handoff)
-      }
+      if (data?.handoff) takeRemoteHandoff(data.handoff)
       return list
     } catch {}
   }
   return remoteConnectedDevices.value || []
 }
 
+/** What another device plays, for "Continue here". What this one plays itself changes nothing. */
+export function takeRemoteHandoff (handoff) {
+  if (handoff && (!sharesWatchProgress() || handoff.deviceId === getClientDeviceIdentity().deviceId)) return
+  remoteHandoffState.set(handoff || null)
+}
+
 /**
  * Publish this device's current playback state so another paired device (TV / phone / PC)
- * can offer a 1-tap "Continue here" Live Handoff banner.
+ * can offer a 1-tap "Continue here" Live Handoff banner. A PC that shares and is not itself connected to another one tells its own host.
+ * `isAsked`: the viewer hands this playback over by hand, which the sync switch does not stop.
  */
-export async function publishPlaybackHandoff ({ mediaId, episode, title = '', remoteEpisodeId = '', currentTime = 0, duration = 0, paused = false } = {}) {
+export async function publishPlaybackHandoff ({ mediaId, episode, title = '', remoteEpisodeId = '', currentTime = 0, duration = 0, paused = false, isAsked = false } = {}) {
+  if (!isAsked && !sharesWatchProgress()) return { ok: false }
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
-  if (!remoteServerConfigured(cfg)) return { ok: false }
+  const isClient = remoteServerConfigured(cfg) && isShiroCompanionMode(cfg.mode)
+  if (!isClient && !(REMOTE_HOST.supported && typeof REMOTE_HOST.sendCast === 'function')) return { ok: false }
   const ident = getClientDeviceIdentity()
+  const body = {
+    mediaId,
+    episode,
+    title,
+    ...(remoteEpisodeId ? { remoteEpisodeId } : {}),
+    currentTime: Math.max(0, Number(currentTime) || 0),
+    duration: Math.max(0, Number(duration) || 0),
+    paused: Boolean(paused),
+    deviceId: ident.deviceId,
+    deviceName: ident.deviceName,
+    deviceKind: ident.deviceKind
+  }
   try {
+    if (!isClient) return (await REMOTE_HOST.sendCast({ command: 'handoff', payload: body })) || { ok: false }
     const { data } = await fetchRemoteJson(cfg, '/remote/v1/handoff', {
       method: 'POST',
       token: cfg.token,
-      body: {
-        mediaId,
-        episode,
-        title,
-        ...(remoteEpisodeId ? { remoteEpisodeId } : {}),
-        currentTime: Math.max(0, Number(currentTime) || 0),
-        duration: Math.max(0, Number(duration) || 0),
-        paused: Boolean(paused),
-        deviceId: ident.deviceId,
-        deviceName: ident.deviceName,
-        deviceKind: ident.deviceKind
-      },
+      body,
       timeoutMs: 4_000
     })
     return data || { ok: true }
@@ -740,7 +1097,7 @@ export async function sendCastCommand ({ command, payload = {}, targetDeviceId =
     fromDeviceName: fromDeviceName || ident.deviceName,
     ...(targetDeviceId ? { targetDeviceId } : { targetKind })
   }
-  if (remoteServerConfigured(cfg)) {
+  if (remoteServerConfigured(cfg) && isShiroCompanionMode(cfg.mode)) {
     try {
       const { data } = await fetchRemoteJson(cfg, '/remote/v1/cast', {
         method: 'POST',
@@ -750,7 +1107,7 @@ export async function sendCastCommand ({ command, payload = {}, targetDeviceId =
       })
       return data
     } catch (err) {
-      return { ok: false, error: String(err?.message || err) }
+      return { ok: false, error: friendlyRemoteError(err) }
     }
   }
   if (REMOTE_HOST.supported && typeof REMOTE_HOST.sendCast === 'function') {
@@ -771,7 +1128,7 @@ export async function createRemoteDropSession ({
 } = {}) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (!remoteServerConfigured(cfg) || !isShiroCompanionMode(cfg.mode)) {
-    return { ok: false, error: 'Pair with Shiro PC in Settings > Remote Server first.' }
+    return { ok: false, error: 'Pair with Shiro PC in Settings > Client first.' }
   }
   const ident = getClientDeviceIdentity()
   try {
@@ -791,7 +1148,7 @@ export async function createRemoteDropSession ({
     })
     return data || { ok: false, error: 'Could not create drop session' }
   } catch (err) {
-    return { ok: false, error: String(err?.message || err) }
+    return { ok: false, error: friendlyRemoteError(err, 'Shiro PC') }
   }
 }
 
@@ -843,9 +1200,12 @@ export async function proxyRemoteSubtitleFetch (url, init = {}) {
   if (!data || typeof data.bodyBase64 !== 'string') {
     throw new Error(data?.error || 'Subtitle proxy returned empty response')
   }
-  const bytes = decodeBase64ToUint8Array(data.bodyBase64)
+  const rawStatus = Number(data.status)
+  const status = rawStatus >= 200 && rawStatus <= 599 ? rawStatus : 200
+  const nullBody = status === 204 || status === 205 || status === 304
+  const bytes = nullBody ? null : decodeBase64ToUint8Array(data.bodyBase64)
   return new Response(bytes, {
-    status: Number(data.status) || 200,
+    status,
     statusText: data.statusText || '',
     headers: { 'content-type': data.contentType || 'application/octet-stream' }
   })
@@ -870,11 +1230,11 @@ export async function syncRemoteEpisodeSubtitle (episodeId, { subtitleContent = 
     })
     return data || { ok: false, error: 'Subtitle auto-sync failed' }
   } catch (err) {
-    return { ok: false, error: String(err?.message || err) }
+    return { ok: false, error: friendlyRemoteError(err, 'Shiro PC') }
   }
 }
 
-function handleSseEvent (eventName, rawData, baseUrl = '') {
+function handleSseEvent (eventName, rawData, baseUrl = '', serverKey = configuredServerKey()) {
   let data = null
   try { data = rawData ? JSON.parse(rawData) : null } catch { return }
   if (eventName === 'connected' || eventName === 'devices') {
@@ -893,23 +1253,27 @@ function handleSseEvent (eventName, rawData, baseUrl = '') {
     if (data?.deletedId) {
       remoteLibraryEpisodes.update((list) => (list || []).filter((e) => e.id !== data.deletedId))
     }
-    refreshRemoteLibrary({ quiet: true }).catch(() => {})
+    if (data?.episodesChanged !== false || data?.deletedId) {
+      refreshRemoteLibrary({ quiet: true }).catch(() => {})
+    }
     return
   }
   if (eventName === 'progress') {
-    if (Array.isArray(data?.entries) && data.entries.length) {
+    if (sharesWatchProgress() && Array.isArray(data?.entries) && data.entries.length) {
       mergeRemoteAnimeProgress(data.entries)
     }
     return
   }
   if (eventName === 'profile') {
-    if (data?.profile) applyRemoteSyncedProfile(data.profile)
+    const rs = settings.value?.remoteServer
+    if (data?.profile && (rs?.syncProfile !== false || rs?.syncSettings === true)) {
+      applyRemoteSyncedProfile(data.profile, { serverKey })
+      if (hasDirtyLocalSyncedSettings()) syncRemoteProfile({ push: true }).catch(() => {})
+    }
     return
   }
   if (eventName === 'handoff') {
-    const ident = getClientDeviceIdentity()
-    const h = data?.handoff || null
-    if (!h || h.deviceId !== ident.deviceId) remoteHandoffState.set(h)
+    takeRemoteHandoff(data?.handoff)
     return
   }
   if (eventName === 'cast' && data?.command) {
@@ -999,7 +1363,7 @@ function connectRemoteEvents (cfg) {
 
       nativeSseOffEvent = ANDROID.onRemoteSseEvent((ev) => {
         if (!ev || ev.sessionId !== sessionId || sseActiveKey !== key) return
-        handleSseEvent(ev.event || 'message', ev.data || '', targetBase)
+        handleSseEvent(ev.event || 'message', ev.data || '', targetBase, cfg.url)
       })
       nativeSseOffState = ANDROID.onRemoteSseState((ev) => {
         if (!ev || ev.sessionId !== sessionId || sseActiveKey !== key) return
@@ -1011,7 +1375,7 @@ function connectRemoteEvents (cfg) {
           if (isReconnect) {
             refreshRemoteLibrary({ quiet: true }).catch(() => {})
             syncRemoteProgress().catch(() => {})
-            if (settings.value?.remoteServer?.syncProfile !== false) {
+            if (settings.value?.remoteServer?.syncProfile !== false || settings.value?.remoteServer?.syncSettings === true) {
               syncRemoteProfile({ push: false }).catch(() => {})
             }
           }
@@ -1020,7 +1384,7 @@ function connectRemoteEvents (cfg) {
         if (ev.state === 'auth_error') {
           closed = true
           remoteEventsConnected.set(false)
-          remoteServerState.update((s) => ({ ...s, status: 'error', error: 'Access token was refused by the server.' }))
+          remoteServerState.update((s) => ({ ...s, status: 'error', error: 'Access key was refused by the server.' }))
           return
         }
         if (ev.state === 'closed') {
@@ -1062,7 +1426,8 @@ function connectRemoteEvents (cfg) {
     const qs = new URLSearchParams({
       deviceId: ident.deviceId,
       deviceName: ident.deviceName,
-      deviceKind: ident.deviceKind
+      deviceKind: ident.deviceKind,
+      ...(ident.streamOnly ? { streamOnly: '1' } : {})
     })
     let connectTimer = null
     let authRejected = false
@@ -1082,10 +1447,11 @@ function connectRemoteEvents (cfg) {
       connectTimer = null
       if (res.status === 401 || res.status === 403) {
         authRejected = true
-        remoteServerState.update((s) => ({ ...s, status: 'error', error: 'Access token was refused by the server.' }))
+        remoteServerState.update((s) => ({ ...s, status: 'error', error: 'Access key was refused by the server.' }))
         throw new Error(`SSE HTTP ${res.status}`)
       }
       if (!res.ok || !res.body) throw new Error(`SSE HTTP ${res.status}`)
+      if (!/event-stream/i.test(res.headers.get('content-type') || '')) throw notShiroAnswer()
       markActiveBaseUrl(cfg, targetBase)
       const isReconnect = attemptIdx > 1
       remoteEventsConnected.set(true)
@@ -1095,13 +1461,13 @@ function connectRemoteEvents (cfg) {
       if (isReconnect) {
         refreshRemoteLibrary({ quiet: true }).catch(() => {})
         syncRemoteProgress().catch(() => {})
-        if (settings.value?.remoteServer?.syncProfile !== false) {
+        if (settings.value?.remoteServer?.syncProfile !== false || settings.value?.remoteServer?.syncSettings === true) {
           syncRemoteProfile({ push: false }).catch(() => {})
         }
       }
       const reader = res.body.getReader()
       const decoder = new TextDecoder()
-      const MAX_SSE_BUFFER = 2 * 1024 * 1024
+      const MAX_SSE_BUFFER = 10 * 1024 * 1024
       let buf = ''
       while (sseActiveKey === key) {
         const { done, value } = await reader.read()
@@ -1122,7 +1488,7 @@ function connectRemoteEvents (cfg) {
             if (line.startsWith('event:')) eventName = line.slice(6).trim()
             else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart())
           }
-          if (dataLines.length) handleSseEvent(eventName, dataLines.join('\n'), targetBase)
+          if (dataLines.length) handleSseEvent(eventName, dataLines.join('\n'), targetBase, cfg.url)
         }
       }
     } catch (err) {
@@ -1147,22 +1513,27 @@ function connectRemoteEvents (cfg) {
 
 /**
  * Pull newer episode resume timestamps from the connected remote server (`GET /remote/v1/progress`)
- * and merge them into local `animeEpisodeProgress` using last-write-wins.
+ * and merge them into local `animeEpisodeProgress` using last-write-wins. With the sync switch off only the position of an episode
+ * being played from the server itself is asked for.
  * @param {{ mediaId?: number, episode?: number }} [filter]
  */
 export async function syncRemoteProgress (filter = {}) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
-  if (!remoteServerConfigured(cfg)) return { ok: false, merged: 0 }
+  if (!remoteServerConfigured(cfg) || !isShiroCompanionMode(cfg.mode)) return { ok: false, merged: 0 }
+  const isOfStream = Boolean(filter.mediaId && filter.episode != null && (activePlayerFiles.value || []).some((f) => f?.remoteEpisodeId))
+  if (!sharesWatchProgress() && !isOfStream) return { ok: false, merged: 0 }
   const params = new URLSearchParams()
   if (filter.mediaId) params.set('mediaId', String(filter.mediaId))
   if (filter.episode != null) params.set('episode', String(filter.episode))
   if (!filter.mediaId && lastProgressSyncAt > 0) params.set('since', String(lastProgressSyncAt))
   const qs = params.toString()
+  const timeoutMs = Number(filter.timeoutMs) > 0 ? Number(filter.timeoutMs) : 6_000
   try {
     const { data } = await fetchRemoteJson(cfg, `/remote/v1/progress${qs ? `?${qs}` : ''}`, {
       token: cfg.token,
-      timeoutMs: 6_000
+      timeoutMs
     })
+    if (!sharesWatchProgress() && !isOfStream) return { ok: false, merged: 0 } // switched off meanwhile
     const entries = Array.isArray(data?.entries) ? data.entries : []
     const merged = mergeRemoteAnimeProgress(entries)
     if (!filter.mediaId) {
@@ -1189,6 +1560,7 @@ export function queueRemoteProgressPush (rawEntry) {
   if (!remoteServerConfigured(cfg)) return
   const entry = sanitizeProgressEntry(rawEntry)
   if (!entry) return
+  if (!sharesWatchProgress()) return holdProgressSince(entry.updatedAt)
   const key = entry.mediaId != null && entry.episode != null ? `id:${entry.mediaId}:${entry.episode}` : `name:${entry.name}`
   pendingProgress.set(key, entry)
   if (progressPushTimer) clearTimeout(progressPushTimer)
@@ -1200,6 +1572,25 @@ export function queueRemoteProgressPush (rawEntry) {
 }
 
 const OFFLINE_PROGRESS_QUEUE_KEY = 'offlineRemoteProgressQueue'
+/** When the first position was saved that the switched-off sync held back: everything since then is sent once it is on again. */
+const HELD_PROGRESS_KEY = 'remoteProgressHeldSince'
+
+function heldProgressSince () {
+  return Number(cache.getEntry(caches.GENERAL, HELD_PROGRESS_KEY)) || 0
+}
+
+function holdProgressSince (at) {
+  if (!heldProgressSince()) try { cache.setEntry(caches.GENERAL, HELD_PROGRESS_KEY, at) } catch {}
+}
+
+/** Without what came from unpaired devices nearby: sent on, it would count as this viewer's own. */
+function heldProgress () {
+  const since = heldProgressSince()
+  if (!since) return []
+  return getAllAnimeProgress()
+    .filter((e) => Number(e?.updatedAt) >= since && !e.unauthenticatedLan && !e.estimatedDuration)
+    .map(sanitizeProgressEntry).filter(Boolean)
+}
 
 function persistOfflineProgressQueue (entries = []) {
   try {
@@ -1227,15 +1618,18 @@ let replayingOfflineQueue = false
 
 export async function replayOfflineProgressQueue () {
   if (replayingOfflineQueue) return { ok: true, replayed: 0 }
+  if (!sharesWatchProgress()) return { ok: false, replayed: 0 }
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
-  if (!remoteServerConfigured(cfg)) return { ok: false, replayed: 0 }
+  if (!remoteServerConfigured(cfg) || !isShiroCompanionMode(cfg.mode)) return { ok: false, replayed: 0 }
   let stored = []
   try {
     const raw = cache.getEntry(caches.GENERAL, OFFLINE_PROGRESS_QUEUE_KEY)
     if (Array.isArray(raw)) stored = raw.map(sanitizeProgressEntry).filter(Boolean)
+    stored.push(...heldProgress())
   } catch {}
   if (!stored.length) return { ok: true, replayed: 0 }
   replayingOfflineQueue = true
+  const startedAt = Date.now()
   try {
     await fetchRemoteJson(cfg, '/remote/v1/progress', {
       method: 'POST',
@@ -1258,6 +1652,7 @@ export async function replayOfflineProgressQueue () {
         return sentAt == null || (e.updatedAt || 0) > sentAt
       })
       cache.setEntry(caches.GENERAL, OFFLINE_PROGRESS_QUEUE_KEY, remaining)
+      if (heldProgressSince()) cache.setEntry(caches.GENERAL, HELD_PROGRESS_KEY, sharesWatchProgress() ? 0 : startedAt)
     } catch {}
     return { ok: true, replayed: stored.length }
   } catch (err) {
@@ -1271,8 +1666,8 @@ export async function replayOfflineProgressQueue () {
 export async function flushRemoteProgressPush () {
   if (!pendingProgress.size) return replayOfflineProgressQueue()
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
-  if (!remoteServerConfigured(cfg)) {
-    persistOfflineProgressQueue([...pendingProgress.values()])
+  if (!remoteServerConfigured(cfg) || !isShiroCompanionMode(cfg.mode) || !sharesWatchProgress()) {
+    if (isShiroCompanionMode(cfg.mode)) persistOfflineProgressQueue([...pendingProgress.values()])
     pendingProgress.clear()
     return { ok: false, pushed: 0 }
   }
@@ -1293,6 +1688,14 @@ export async function flushRemoteProgressPush () {
     debug('flushRemoteProgressPush failed (queued offline):', err?.message || err)
     return { ok: false, pushed: 0, queuedOffline: entries.length }
   }
+}
+
+/** The sync switch was turned on again: what was watched and changed meanwhile goes both ways, the newest wins. */
+export async function resumeProgressSharing () {
+  await replayOfflineProgressQueue()
+  await syncRemoteProgress()
+  await syncRemoteProfile({ push: false })
+  await refreshRemoteDevices()
 }
 
 /**
@@ -1409,7 +1812,7 @@ export async function wakeRemotePc (macOverride = '', wakeUrlOverride = '') {
   const mac = normalizeMacAddress(macOverride || cfg.mac)
   const wakeUrl = normalizeWakeUrl(wakeUrlOverride || cfg.wakeUrl)
   if (!mac && !wakeUrl) {
-    return { ok: false, error: 'Enter a Wake-on-LAN MAC address or a Remote Wake URL first.' }
+    return { ok: false, error: 'Enter a Wake-on-LAN device address or a Remote Wake address first.' }
   }
 
   const net = await refreshRemoteNetworkTransport()
@@ -1420,7 +1823,7 @@ export async function wakeRemotePc (macOverride = '', wakeUrlOverride = '') {
       away: access.onCellularOnly,
       error: wakeUrl
         ? 'Connect to home Wi-Fi or turn on Tailscale to wake your PC.'
-        : 'Wake-on-LAN only works on home Wi-Fi. Connect to Wi-Fi or add a Remote Wake URL.'
+        : 'Wake-on-LAN only works on home Wi-Fi. Connect to Wi-Fi or add a Remote Wake address.'
     }
   }
 
@@ -1457,6 +1860,7 @@ export async function wakeRemotePc (macOverride = '', wakeUrlOverride = '') {
       const wakeBody = JSON.stringify({ ...(mac ? { mac } : {}), source: 'shiro' })
       const capHttp = (SUPPORTS.isAndroid && typeof window !== 'undefined' && window.Capacitor?.Plugins?.CapacitorHttp) || null
       let status = 0
+      let answer = ''
       if (capHttp && typeof capHttp.request === 'function') {
         const capRes = await Promise.race([
           capHttp.request({
@@ -1475,6 +1879,7 @@ export async function wakeRemotePc (macOverride = '', wakeUrlOverride = '') {
           }, 7_000))
         ])
         status = Number(capRes?.status) || 0
+        answer = typeof capRes?.data === 'string' ? capRes.data : JSON.stringify(capRes?.data ?? '')
       } else {
         const res = await fetch(wakeUrl, {
           method: 'POST',
@@ -1486,22 +1891,45 @@ export async function wakeRemotePc (macOverride = '', wakeUrlOverride = '') {
           throw new Error(res?.message || 'Device is offline.')
         }
         status = res.status
+        answer = await res.text?.().catch(() => '') || ''
       }
-      if (status >= 200 && status < 300) {
+      if (status >= 200 && status < 300 && isShiroWolRelayUrl(wakeUrl) && /"ok"\s*:\s*false/.test(answer)) {
+        lastError = 'The wake signal could not be sent from the other device.' // a TV with an older Shiro says so with a success
+      } else if (status >= 200 && status < 300) {
         remoteSent = true
       } else if (status === 405) {
         // Some smart-plug / simple webhooks expect GET instead of POST.
-        const getRes = await fetch(wakeUrl, { method: 'GET', signal: controller.signal })
-        if (!getRes || typeof getRes.status !== 'number') {
-          throw new Error(getRes?.message || 'Device is offline.')
+        let getStatus = 0
+        if (capHttp && typeof capHttp.request === 'function') {
+          const capGet = await Promise.race([
+            capHttp.request({
+              url: wakeUrl,
+              method: 'GET',
+              connectTimeout: 7_000,
+              readTimeout: 7_000,
+              responseType: 'text'
+            }),
+            new Promise((_, reject) => setTimeout(() => {
+              const err = new Error('Remote wake relay timed out')
+              err.name = 'AbortError'
+              reject(err)
+            }, 7_000))
+          ])
+          getStatus = Number(capGet?.status) || 0
+        } else {
+          const getRes = await fetch(wakeUrl, { method: 'GET', signal: controller.signal })
+          if (!getRes || typeof getRes.status !== 'number') {
+            throw new Error(getRes?.message || 'Device is offline.')
+          }
+          getStatus = getRes.status
         }
-        if (getRes.ok) remoteSent = true
-        else lastError = `Remote wake HTTP ${getRes.status}`
+        if (getStatus >= 200 && getStatus < 300) remoteSent = true
+        else lastError = 'Remote wake server refused the request.'
       } else {
-        lastError = `Remote wake HTTP ${status}`
+        lastError = 'Remote wake server refused the request.'
       }
     } catch (err) {
-      lastError = err?.name === 'AbortError' ? 'Remote wake relay timed out' : String(err?.message || err)
+      lastError = friendlyRemoteError(err, 'the Remote Wake address')
     } finally {
       clearTimeout(timer)
     }
@@ -1582,18 +2010,20 @@ async function fetchJson (url, { method = 'GET', token = '', body = null, timeou
       const status = Number(capRes?.status) || 0
       const rawData = capRes?.data
       let data = null
+      let isJson = true
       if (typeof rawData === 'string') {
-        try { data = rawData ? JSON.parse(rawData) : null } catch {}
+        try { data = rawData.trim() ? JSON.parse(rawData) : null } catch { isJson = false }
       } else if (rawData && typeof rawData === 'object') {
         data = rawData
       }
       if (status < 200 || status >= 300) {
-        const msg = data?.error || `HTTP ${status}`
+        const msg = data?.error || 'The server could not complete this request.'
         const err = new Error(msg)
         err.status = status
         err.data = data
         throw err
       }
+      if (!isJson) throw notShiroAnswer()
       return data
     } finally {
       if (timer) clearTimeout(timer)
@@ -1613,14 +2043,16 @@ async function fetchJson (url, { method = 'GET', token = '', body = null, timeou
     }
     const text = await res.text()
     let data = null
-    try { data = text ? JSON.parse(text) : null } catch {}
+    let isJson = true
+    try { data = text.trim() ? JSON.parse(text) : null } catch { isJson = false }
     if (!res.ok) {
-      const msg = data?.error || `HTTP ${res.status}`
+      const msg = data?.error || 'The server could not complete this request.'
       const err = new Error(msg)
       err.status = res.status
       err.data = data
       throw err
     }
+    if (!isJson) throw notShiroAnswer() // no text at all is fine: some questions need no answer
     return data
   } finally {
     clearTimeout(timer)
@@ -1633,7 +2065,7 @@ async function fetchJson (url, { method = 'GET', token = '', body = null, timeou
  */
 export async function probeRemoteServer (rawUrl) {
   const base = normalizeServerUrl(rawUrl)
-  if (!base) return { ok: false, error: 'Enter a valid http:// or https:// server address.' }
+  if (!base) return { ok: false, error: 'Enter a valid server address.' }
   try {
     const data = await fetchJson(`${base}/remote/v1/info`, { timeoutMs: 6_000 })
     if (!data?.ok) return { ok: false, error: data?.error || 'Server did not answer as a Shiro remote host.' }
@@ -1654,6 +2086,7 @@ export async function probeRemoteServer (rawUrl) {
  * Saves the paired server into `settings.remoteServer` and refreshes the remote library.
  * @param {string} rawUrl
  * @param {string} code
+ * @param {{ fallbackUrl?: string, mac?: string, deferAccountReload?: boolean }} [extra]
  */
 export async function pairWithRemoteServer (rawUrl, code, extra = {}) {
   const base = normalizeServerUrl(rawUrl)
@@ -1690,7 +2123,7 @@ export async function pairWithRemoteServer (rawUrl, code, extra = {}) {
     }
   }
   if (!data) {
-    return { ok: false, error: lastErr?.name === 'AbortError' ? 'Connection timed out.' : String(lastErr?.message || 'Pairing failed.') }
+    return { ok: false, error: lastErr ? friendlyRemoteError(lastErr, 'your PC') : 'Pairing failed.' }
   }
   if (!data?.ok || !data?.token) {
     return { ok: false, error: data?.error || 'Pairing failed.' }
@@ -1704,20 +2137,34 @@ export async function pairWithRemoteServer (rawUrl, code, extra = {}) {
     } catch {}
     return isPrivateOrTailscaleUrl(norm) ? norm : ''
   }
-  const primaryUrl = acceptServerUrl(data.lanUrl) || connectedBase
-  const sameServer = Boolean(
-    prev.url && (
-      prev.url === primaryUrl ||
-      prev.url === connectedBase ||
-      (prev.fallbackUrl && (prev.fallbackUrl === primaryUrl || prev.fallbackUrl === connectedBase))
-    )
+  const toldUrl = acceptServerUrl(data.lanUrl) || connectedBase
+  const toldTailscale = acceptServerUrl(data.tailscaleUrl) || acceptServerUrl(extraFallback)
+  // A PC with several networks can name another address than the one that just worked. With a Tailscale address as well there is no
+  // room for all three, and the one that worked stays.
+  const primaryUrl = toldTailscale && ![toldUrl, toldTailscale].includes(connectedBase) ? connectedBase : toldUrl
+  // A router gives a PC a new address, and its old one to another PC: what is the PC's own tells first (its key, its Tailscale address,
+  // its network card), and the address only where nothing else does.
+  const [ownTailscale, ownMac] = [acceptServerUrl(data.tailscaleUrl), normalizeMacAddress(data.mac)]
+  const known = prev.token || !pairedLast ? prev : pairedLast
+  const wasAt = [known.url, known.fallbackUrl].filter(Boolean)
+  const sameServer = Boolean(known.token && isShiroCompanionMode(known.mode) && known.url) && (
+    data.token === known.token ||
+    Boolean(ownTailscale && wasAt.includes(ownTailscale)) ||
+    (ownMac && known.mac ? ownMac === known.mac : wasAt.includes(primaryUrl) || wasAt.includes(connectedBase))
   )
-  const detectedTailscale = acceptServerUrl(data.tailscaleUrl) || acceptServerUrl(extraFallback) || (sameServer ? acceptServerUrl(prev.fallbackUrl) : '')
-  const fallbackUrl = detectedTailscale && detectedTailscale !== primaryUrl
-    ? detectedTailscale
-    : (connectedBase !== primaryUrl ? connectedBase : '')
-  const mac = normalizeMacAddress(data.mac || extra?.mac || (sameServer ? prev.mac : ''))
-  const wakeUrl = sameServer ? prev.wakeUrl : ''
+  // With a new address, an older one of the home network may be another device's by now; a Tailscale one stays the PC's own.
+  const isOldFallbackKept = sameServer && (wasAt.includes(primaryUrl) || wasAt.includes(connectedBase) || classifyRemoteHostReachability(known.fallbackUrl) === 'tailscale')
+  const fallbackUrl = [toldTailscale, connectedBase, isOldFallbackKept ? acceptServerUrl(known.fallbackUrl) : ''].find((url) => url && url !== primaryUrl) || ''
+  const mac = normalizeMacAddress(data.mac || extra?.mac || (sameServer ? known.mac : ''))
+  const wakeUrl = sameServer ? prev.wakeUrl || known.wakeUrl : ''
+  // Also for the same PC once its details were gone from the settings: a reset can have taken them, and the defaults are no change to send.
+  if (!sameServer || !prev.token) {
+    setLastSyncedSettingsJson('')
+    saveProfileSync(primaryUrl, { libraryAt: 0, settingsAt: 0 })
+  }
+  if (typeof data.streamToken === 'string' && data.streamToken.trim()) {
+    remoteServerState.update((s) => ({ ...s, streamToken: data.streamToken.trim(), streamTokenFor: data.token }))
+  }
   settings.value = {
     ...settings.value,
     remoteServer: {
@@ -1728,8 +2175,12 @@ export async function pairWithRemoteServer (rawUrl, code, extra = {}) {
       fallbackUrl,
       mac,
       wakeUrl,
+      modeChosen: false,
+      username: '',
+      password: '',
+      userId: '',
       token: data.token,
-      serverName: String(data.serverName || (sameServer ? prev.serverName : '') || ''),
+      serverName: String(data.serverName || (sameServer ? known.serverName : '') || ''),
       serverKind: String(data.serverKind || 'shiro-pc')
     }
   }
@@ -1740,32 +2191,47 @@ export async function pairWithRemoteServer (rawUrl, code, extra = {}) {
   await refreshRemoteLibrary({ quiet: true })
   let accountsSynced = null
   if (SUPPORTS.isTV && data.serverKind === 'shiro-pc') {
-    accountsSynced = await syncRemoteAccounts({ autoReload: false }).catch(() => null)
-    if (accountsSynced?.ok && accountsSynced.changed) {
-      toast.success('Account synced from Shiro PC', {
-        description: `Signed in with ${accountsSynced.count} ${accountsSynced.count === 1 ? 'profile' : 'profiles'} from your PC.`
-      })
-      // Switching from signed-out ('default') to the newly synced per-user IndexedDB database
-      // would otherwise lose the remoteServer pairing credentials we just saved. Carry them over
-      // once across the reload and flush the current cache before reloading.
-      try {
-        if (typeof sessionStorage !== 'undefined' && settings.value?.remoteServer) {
-          sessionStorage.setItem('shiro:remoteServerCarryover', JSON.stringify({
-            remoteServer: settings.value.remoteServer,
-            savedAt: Date.now()
-          }))
-        }
-      } catch {}
-      try {
-        const { cache } = await import('@/modules/cache.js')
-        await cache.flush?.()
-      } catch {}
-      if (typeof location !== 'undefined') {
-        setTimeout(() => { try { location.reload() } catch {} }, 600)
-      }
+    if (extra?.deferAccountReload === true) {
+      return { ok: true, serverName: data.serverName, serverKind: data.serverKind, pendingAccountSync: true }
     }
+    accountsSynced = await completeTvAccountSyncCarryover()
   }
   return { ok: true, serverName: data.serverName, serverKind: data.serverKind, accountsSynced }
+}
+
+/**
+ * Sync AniList/MAL accounts from a paired Shiro PC onto Android TV and reload cleanly into
+ * the synced user DB, carrying over pairing credentials and any FirstLaunchSetupModal choices.
+ */
+export async function completeTvAccountSyncCarryover ({ wizardSettings = null, wizardSeasonal = null } = {}) {
+  if (!SUPPORTS.isTV) return null
+  const accountsSynced = await syncRemoteAccounts({ autoReload: false }).catch(() => null)
+  if (accountsSynced?.ok && accountsSynced.changed) {
+    toast.success('Account synced from Shiro PC', {
+      description: `Signed in with ${accountsSynced.count} ${accountsSynced.count === 1 ? 'profile' : 'profiles'} from your PC.`
+    })
+    // Switching from signed-out ('default') to the newly synced per-user IndexedDB database
+    // would otherwise lose the remoteServer pairing credentials (and any setup wizard choices)
+    // we just saved. Carry them over once across the reload and flush the current cache first.
+    try {
+      if (typeof sessionStorage !== 'undefined' && settings.value?.remoteServer) {
+        sessionStorage.setItem('shiro:remoteServerCarryover', JSON.stringify({
+          remoteServer: settings.value.remoteServer,
+          ...(wizardSettings && typeof wizardSettings === 'object' ? { wizardSettings } : {}),
+          ...(wizardSeasonal && typeof wizardSeasonal === 'object' ? { wizardSeasonal } : {}),
+          savedAt: Date.now()
+        }))
+      }
+    } catch {}
+    try {
+      const { cache } = await import('@/modules/cache.js')
+      await cache.flush?.()
+    } catch {}
+    if (typeof location !== 'undefined') {
+      setTimeout(() => { try { location.reload() } catch {} }, 600)
+    }
+  }
+  return accountsSynced
 }
 
 /**
@@ -1797,6 +2263,8 @@ export async function mediaServerRequestFn (url, opts = {}) {
 }
 
 const EXTERNAL_MATCH_CACHE_KEY = 'externalNasMatchCache'
+/** As many as the episodes read from one server (adapters.js): one forgotten is missing from the library while AniList is down. */
+const MAX_EXTERNAL_MATCHES = 25_000
 const externalMatchMem = new Map()
 let externalMatchLoaded = false
 
@@ -1817,69 +2285,104 @@ function persistExternalMatchCache () {
   externalMatchSaveTimer = setTimeout(() => {
     externalMatchSaveTimer = null
     try {
-      const entries = [...externalMatchMem.entries()].slice(-2000)
+      const entries = [...externalMatchMem.entries()].slice(-MAX_EXTERNAL_MATCHES)
       cache.setEntry(caches.GENERAL, EXTERNAL_MATCH_CACHE_KEY, Object.fromEntries(entries))
     } catch {}
   }, 1500)
   externalMatchSaveTimer.unref?.()
 }
 
+const isAniListOffline = () => /offline/i.test(String(networkStatus.value || ''))
+
+/** A name the resolver cannot read (a file called only "01" has no title) ends in a fault of the code, every time; a failed request does not. */
+const isResolverFault = (err) => err instanceof TypeError && !/fetch|network|load failed/i.test(err.message)
+
+/**
+ * The remembered match, or a new look-up. One made while AniList did not answer is a guess: kept, and looked up again once it can be.
+ * @param {string} key
+ * @param {(resolver: any) => Promise<{ mediaId: number, episode: number } | null>} find
+ * @returns {Promise<{ mediaId: number, episode: number } | null>} null: no such show. Throws when there was no answer.
+ */
+async function matchExternal (key, find) {
+  const kept = externalMatchMem.get(key)
+  if (kept?.mediaId && (!kept.unsure || isAniListOffline())) return kept
+  const { default: AnimeResolver } = await import('@/modules/anime/animeresolver.js')
+  const unanswered = () => Number(AnimeResolver.lookupsUnanswered) || 0
+  const unansweredBefore = unanswered()
+  let match = null
+  let isUnsure = false
+  try {
+    match = await find(AnimeResolver)
+  } catch (err) {
+    debug('external match look-up failed:', err?.message || err)
+    isUnsure = !isResolverFault(err)
+  }
+  isUnsure = isUnsure || isAniListOffline() || unanswered() !== unansweredBefore
+  if (match) {
+    externalMatchMem.set(key, { ...match, ...(isUnsure ? { unsure: true } : {}) })
+    persistExternalMatchCache()
+    return match
+  }
+  if (!isUnsure) return null
+  if (kept?.mediaId) return kept
+  throw new Error('No answer about this show')
+}
+
 /**
  * Resolve a show title or video filename/folder from an external NAS into `{ mediaId, episode }`,
  * backed by Shiro's AnimeResolver with a persistent cache so repeat refreshes cost zero lookups.
  */
-async function resolveExternalMediaEntry ({ title = '', filename = '', folder = '', episode = null } = {}) {
+async function resolveExternalMediaEntry ({ title = '', filename = '', folder = '', season = null, episode = null, path = '', numbers = null } = {}) {
   loadExternalMatchCache()
   const cleanTitle = String(title || '').trim()
   const cleanFile = String(filename || '').trim()
   const cleanFolder = String(folder || '').trim()
   const epNum = episode != null && Number.isFinite(Number(episode)) ? Number(episode) : null
+  const seasonNum = season != null && Number.isInteger(Number(season)) && Number(season) >= 0 ? Number(season) : null
 
   if (cleanTitle && epNum != null) {
-    const key = `t:${cleanTitle.toLowerCase()}`
-    if (externalMatchMem.has(key)) {
-      const id = externalMatchMem.get(key)
-      return id ? { mediaId: id, episode: epNum } : null
-    }
-    const [{ default: AnimeResolver }] = await Promise.all([import('@/modules/anime/animeresolver.js')])
-    const resolved = (await AnimeResolver.resolveFileAnime(`${cleanTitle} - 01.mkv`))?.[0]
-    const mediaId = (!resolved?.failed && resolved?.media?.id) ? Number(resolved.media.id) : null
-    if (mediaId) {
-      externalMatchMem.set(key, mediaId)
-      persistExternalMatchCache()
-      return { mediaId, episode: epNum }
-    }
-    return null
+    const key = `t:${cleanTitle.toLowerCase()}|e:${epNum}`
+    const cached = externalMatchMem.get(key)
+    if (typeof cached === 'number') return { mediaId: cached, episode: epNum }
+    const hit = await matchExternal(key, async (AnimeResolver) => {
+      const epTag = String(epNum).padStart(2, '0')
+      const resolved = (await AnimeResolver.resolveFileAnime(`${cleanTitle} - ${epTag}.mkv`))?.[0]
+      const mediaId = (!resolved?.failed && resolved?.media?.id) ? Number(resolved.media.id) : null
+      const resolvedEp = (resolved?.episode != null && Number.isFinite(Number(resolved.episode))) ? Number(resolved.episode) : epNum
+      return mediaId ? { mediaId, episode: resolvedEp } : null
+    })
+    return hit ? { mediaId: hit.mediaId, episode: hit.episode ?? epNum } : null
   }
 
   if (!cleanFile) return null
-  const fileKey = `f:${cleanFolder.toLowerCase()}/${cleanFile.toLowerCase()}`
-  if (externalMatchMem.has(fileKey)) {
-    const cached = externalMatchMem.get(fileKey)
-    return cached && cached.mediaId && cached.episode != null ? cached : null
-  }
-  const [{ default: AnimeResolver }, { resolveScanMatch }] = await Promise.all([
-    import('@/modules/anime/animeresolver.js'),
-    import('@/modules/library/episodeMath.js')
-  ])
-  const fileResolved = (await AnimeResolver.resolveFileAnime(cleanFile))?.[0]
-  let folderResolved = null
-  if ((!fileResolved?.media?.id || fileResolved?.failed) && cleanFolder) {
-    folderResolved = (await AnimeResolver.resolveFileAnime(`${cleanFolder} - 01.mkv`))?.[0]
-  }
-  const match = resolveScanMatch({
-    fileMediaId: fileResolved?.media?.id,
-    fileFailed: fileResolved?.failed,
-    fileEpisode: fileResolved?.episode,
-    folderMediaId: folderResolved?.media?.id,
-    folderFailed: folderResolved?.failed
+  const seasonKeyPart = seasonNum != null ? `|s${seasonNum}` : ''
+  const { resolveScanMatch } = await import('@/modules/library/episodeMath.js')
+  const { withFolderSeason, folderSeason, folderSaysMore } = await import('@/modules/library/folderSeason.js')
+  const place = path || cleanFile
+  const inFolder = folderSeason(place)
+  const beside = numbers?.get(inFolder?.group)?.get(inFolder?.season) || []
+  // In a season's folder the answer depends on the numbers beside the file: remembered for where those start.
+  const startKeyPart = folderSaysMore(place) || seasonNum === 0 || seasonNum > 1 ? `|from${beside.length ? Math.min(...beside) : ''}` : ''
+  const fileKey = `f:${cleanFolder.toLowerCase()}${seasonKeyPart}${startKeyPart}/${cleanFile.toLowerCase()}`
+  const isSpecial = seasonNum === 0 || /(?:^|[\s._-])S00E\d+/i.test(cleanFile)
+  return matchExternal(fileKey, async (AnimeResolver) => {
+    const resolve = async (name) => (await AnimeResolver.resolveFileAnime(name))?.[0]
+    const judged = await withFolderSeason({ path: place, resolved: await resolve(cleanFile), resolve, numbers, season: seasonNum })
+    if (judged.isSpecial) return null
+    const fileResolved = judged.resolved
+    let folderResolved = null
+    if ((!fileResolved?.media?.id || fileResolved?.failed) && cleanFolder && !isSpecial) {
+      const seasonSuffix = seasonNum != null && seasonNum > 1 ? ` S${String(seasonNum).padStart(2, '0')}` : ''
+      folderResolved = (await AnimeResolver.resolveFileAnime(`${cleanFolder}${seasonSuffix} - 01.mkv`))?.[0]
+    }
+    return resolveScanMatch({
+      fileMediaId: fileResolved?.media?.id,
+      fileFailed: fileResolved?.failed,
+      fileEpisode: fileResolved?.episode,
+      folderMediaId: folderResolved?.media?.id,
+      folderFailed: folderResolved?.failed
+    })
   })
-  if (match?.mediaId && match.episode != null) {
-    externalMatchMem.set(fileKey, match)
-    persistExternalMatchCache()
-    return match
-  }
-  return null
 }
 
 /**
@@ -1898,18 +2401,21 @@ export async function signInJellyfinServer ({ url, mode = 'jellyfin', username =
   const res = await authenticateJellyfin({ baseUrl: url, mode, username, password, requestFn: mediaServerRequestFn })
   if (!res.ok) return res
   const cur = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  const normUrl = normalizeServerUrl(url)
+  const sameServer = Boolean(cur.url && normUrl && (cur.url === normUrl || cur.fallbackUrl === normUrl))
   settings.value = {
     ...settings.value,
     remoteServer: {
       ...cur,
       enabled: true,
       mode: mode === 'emby' ? 'emby' : 'jellyfin',
-      url: normalizeServerUrl(url),
+      url: normUrl,
+      ...(sameServer ? {} : { fallbackUrl: '', mac: '', wakeUrl: '' }),
       token: res.token,
       userId: res.userId || '',
       username: '',
       password: '',
-      serverName: res.serverName || cur.serverName || (mode === 'emby' ? 'Emby' : 'Jellyfin'),
+      serverName: res.serverName || (sameServer ? cur.serverName : '') || (mode === 'emby' ? 'Emby' : 'Jellyfin'),
       serverKind: mode === 'emby' ? 'emby' : 'jellyfin'
     }
   }
@@ -1918,6 +2424,11 @@ export async function signInJellyfinServer ({ url, mode = 'jellyfin', username =
   return res
 }
 
+/** The server whose `/status` the abilities in `remoteServerState` are from; '' while none was read since it was last closed. */
+let abilitiesReadFrom = ''
+/** Connection checks of the configured server that are still running. */
+let liveStatusChecks = 0
+
 function setRemoteServerStandby (cfg, { serverName = '', serverKind = 'shiro-pc', usedBase = '' } = {}) {
   const cleanName = String(serverName || cfg?.serverName || remoteServerState.value?.serverName || '')
   const cleanKind = String(serverKind || cfg?.serverKind || 'shiro-pc')
@@ -1925,6 +2436,7 @@ function setRemoteServerStandby (cfg, { serverName = '', serverKind = 'shiro-pc'
   const msg = `${label} is online, but Shiro is closed.`
   if (usedBase) markActiveBaseUrl(cfg, usedBase)
   remoteHostIndexUrl.set('')
+  abilitiesReadFrom = ''
   remoteServerState.set({
     status: 'standby',
     awayReason: '',
@@ -1956,6 +2468,12 @@ export async function wakeRemoteApp ({ quiet = false, waitForReady = true, timeo
         method: 'POST',
         token: cfg.token,
         timeoutMs: 6_000
+      }).catch(async (err) => {
+        // Shiro was opened on the PC meanwhile, and an older one does not know this question: only the standby helper did.
+        if (err?.status !== 404) throw err
+        const { data: st } = await fetchRemoteJson(cfg, '/remote/v1/status', { token: cfg.token, timeoutMs: 6_000 })
+        if (!st?.ok || st.appState === 'standby') throw err
+        return { data: st }
       })
       if (!data?.ok) {
         const msg = data?.error || `Could not start Shiro on ${label}.`
@@ -1967,7 +2485,8 @@ export async function wakeRemoteApp ({ quiet = false, waitForReady = true, timeo
         return { ok: true, launching: true }
       }
       remoteServerState.update((s) => ({ ...s, status: 'checking', awayReason: '', error: `Starting Shiro on ${label}…` }))
-      const deadline = Date.now() + Math.max(4_000, Number(timeoutMs) || 18_000)
+      let deadline = Date.now() + Math.max(4_000, Number(timeoutMs) || 18_000)
+      let isStarting = false
       // Give the helper ~600 ms to release port 8789 and spawn Shiro before first poll.
       await new Promise((r) => setTimeout(r, 600))
       while (Date.now() < deadline) {
@@ -1976,7 +2495,10 @@ export async function wakeRemoteApp ({ quiet = false, waitForReady = true, timeo
             token: cfg.token,
             timeoutMs: 2_500
           })
-          if (st?.ok && st.appState !== 'standby') {
+          if (st?.appState === 'starting') {
+            if (!isStarting) deadline = Math.max(deadline, Date.now() + STARTING_WAIT_MS)
+            isStarting = true
+          } else if (st?.ok && st.appState !== 'standby') {
             markActiveBaseUrl(cfg, usedBase)
             await testRemoteServerConnection()
             await refreshRemoteLibrary({ quiet: true, force: true }).catch(() => {})
@@ -1992,10 +2514,10 @@ export async function wakeRemoteApp ({ quiet = false, waitForReady = true, timeo
       return { ok: false, launching: true, error: timeoutMsg }
     } catch (err) {
       const msg = err?.status === 401
-        ? 'Access token was refused by the PC standby helper.'
+        ? 'Access key was refused by the PC standby helper.'
         : (err?.status === 404
             ? `Standby wake helper is not active on ${label}.`
-            : String(err?.message || err))
+            : friendlyRemoteError(err, label))
       if (!quiet) toast.error(`Could not start Shiro on ${label}`, { description: msg })
       return { ok: false, error: msg }
     } finally {
@@ -2003,6 +2525,16 @@ export async function wakeRemoteApp ({ quiet = false, waitForReady = true, timeo
     }
   })()
   return inFlightWakeApp
+}
+
+/** `GET /remote/v1/status`, asked again while the PC says it is still starting. `onStarting` returns false to stop waiting. */
+async function fetchStartedStatus (cfg, opts, onStarting) {
+  const deadline = Date.now() + STARTING_WAIT_MS
+  while (true) {
+    const res = await fetchRemoteJson(cfg, '/remote/v1/status', { ...opts, isAnswer: isStatusAnswer })
+    if (res.data?.appState !== 'starting' || Date.now() >= deadline || !onStarting()) return res
+    await new Promise((resolve) => setTimeout(resolve, 700))
+  }
 }
 
 export async function testRemoteServerConnection (overrideUrl, overrideToken, overrideOpts = null) {
@@ -2017,34 +2549,53 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken, ov
     return {
       ok: false,
       error: mode === 'pc'
-        ? 'Enter an access token or pair with a 6-digit code.'
-        : (mode === 'plex' ? 'Enter your Plex token (X-Plex-Token).' : 'Enter an API key / token or sign in.')
+        ? 'Enter an access key or pair with a 6-digit code.'
+        : (mode === 'plex' ? 'Enter your Plex access key.' : 'Enter an API key or sign in.')
     }
   }
 
-  const effectiveCfg = { ...cfg, mode, url: base, token, username, password }
+  const isDryRun = Boolean(overrideOpts) || (overrideUrl !== undefined && base !== cfg.url)
+  const effectiveFallbackUrl = overrideOpts && 'fallbackUrl' in overrideOpts
+    ? normalizeServerUrl(overrideOpts.fallbackUrl)
+    : (isDryRun ? '' : cfg.fallbackUrl)
+  const effectiveCfg = isDryRun
+    ? {
+        ...cfg,
+        mode,
+        url: base,
+        fallbackUrl: effectiveFallbackUrl,
+        mac: '',
+        serverName: '',
+        serverKind: '',
+        userId: '',
+        token,
+        username,
+        password
+      }
+    : { ...cfg, mode, url: base, token, username, password }
   const net = await refreshRemoteNetworkTransport()
   const access = evaluateRemoteNetworkAccess(effectiveCfg, net)
   if (access.away) {
-    const msg = remoteServerAwayMessage(remoteServerDisplayLabel(effectiveCfg, remoteServerState.value), access.awayReason)
-    if (!overrideOpts) {
+    const msg = remoteServerAwayMessage(remoteServerDisplayLabel(effectiveCfg, isDryRun ? null : remoteServerState.value), access.awayReason)
+    if (!isDryRun) {
       disconnectRemoteEvents()
       setRemoteServerAway(effectiveCfg, access)
     }
     return { ok: false, away: true, awayReason: access.awayReason, error: msg }
   }
-  if (!overrideOpts) remoteServerState.update((s) => ({ ...s, status: 'checking', awayReason: '', error: '' }))
+  const isLive = () => !isDryRun && isConfiguredServer(effectiveCfg)
+  if (isLive()) remoteServerState.update((s) => ({ ...s, status: 'checking', awayReason: '', error: '' }))
 
   if (!isShiroCompanionMode(mode)) {
-    const candidates = getCandidateUrls(effectiveCfg)
+    const candidates = getCandidateUrls(effectiveCfg, { ignoreSticky: isDryRun })
     let lastError = 'Could not reach media server.'
     for (const candidateBase of candidates) {
       const res = await testExternalServer(effectiveCfg, { baseUrl: candidateBase, requestFn: mediaServerRequestFn })
       if (res?.ok) {
-        const serverName = String(res.serverName || cfg.serverName || remoteServerDisplayLabel(effectiveCfg))
+        const serverName = String(res.serverName || effectiveCfg.serverName || remoteServerDisplayLabel(effectiveCfg))
         const serverKind = String(res.serverKind || mode)
-        const nextUserId = String(res.userId || cfg.userId || '')
-        if (!overrideOpts) {
+        const nextUserId = String(res.userId || effectiveCfg.userId || '')
+        if (isLive()) {
           markActiveBaseUrl(effectiveCfg, candidateBase)
           remoteServerState.set({
             status: 'connected',
@@ -2057,9 +2608,12 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken, ov
             lastSyncedAt: Date.now()
           })
           if (serverName !== cfg.serverName || serverKind !== cfg.serverKind || nextUserId !== cfg.userId) {
-            settings.value = {
-              ...settings.value,
-              remoteServer: { ...cfg, url: base, token, userId: nextUserId, serverName, serverKind }
+            const latest = normalizeRemoteServerConfig(settings.value?.remoteServer)
+            if (latest.enabled && latest.url === base) {
+              settings.value = {
+                ...settings.value,
+                remoteServer: { ...latest, userId: nextUserId, serverName, serverKind }
+              }
             }
           }
         }
@@ -2069,22 +2623,34 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken, ov
     }
     const postAccess = evaluateRemoteNetworkAccess(effectiveCfg, await refreshRemoteNetworkTransport())
     if (postAccess.away) {
-      const msg = remoteServerAwayMessage(remoteServerDisplayLabel(effectiveCfg, remoteServerState.value), postAccess.awayReason)
-      if (!overrideOpts) {
+      const msg = remoteServerAwayMessage(remoteServerDisplayLabel(effectiveCfg, isDryRun ? null : remoteServerState.value), postAccess.awayReason)
+      if (isLive()) {
         disconnectRemoteEvents()
         setRemoteServerAway(effectiveCfg, postAccess)
       }
       return { ok: false, away: true, awayReason: postAccess.awayReason, error: msg }
     }
-    if (!overrideOpts) remoteServerState.update((s) => ({ ...s, status: 'error', awayReason: '', error: lastError }))
+    if (isLive()) remoteServerState.update((s) => ({ ...s, status: 'error', awayReason: '', error: lastError }))
     return { ok: false, error: lastError }
   }
+  if (!isDryRun) liveStatusChecks++
   try {
-    const { data, base: usedBase } = await fetchRemoteJson(effectiveCfg, '/remote/v1/status', { token, timeoutMs: 7_000 })
+    const startingLabel = remoteServerDisplayLabel(effectiveCfg, !isDryRun ? remoteServerState.value : null)
+    const { data, base: usedBase } = await fetchStartedStatus(effectiveCfg, { token, timeoutMs: 7_000, dryRun: isDryRun }, () => {
+      if (isDryRun) return true
+      if (!isLive()) return false
+      remoteServerState.update((s) => ({ ...s, status: 'checking', awayReason: '', error: `Starting Shiro on ${startingLabel}…` }))
+      return true
+    })
+    if (data?.appState === 'starting') {
+      const msg = `Shiro is still starting on ${startingLabel}. Try again in a few seconds.`
+      if (isLive()) remoteServerState.update((s) => ({ ...s, status: 'error', awayReason: '', error: msg }))
+      return { ok: false, starting: true, data, usedBase, error: msg }
+    }
     if (data?.appState === 'standby') {
-      const standbyName = String(data.serverName || effectiveCfg?.serverName || (!overrideOpts ? remoteServerState.value?.serverName : '') || '')
-      const standbyLabel = standbyName || remoteServerDisplayLabel(effectiveCfg, !overrideOpts ? remoteServerState.value : null) || 'PC'
-      const msg = overrideOpts
+      const standbyName = String(data.serverName || effectiveCfg?.serverName || (!isDryRun ? remoteServerState.value?.serverName : '') || '')
+      const standbyLabel = standbyName || remoteServerDisplayLabel(effectiveCfg, !isDryRun ? remoteServerState.value : null) || 'PC'
+      const msg = !isLive()
         ? `${standbyLabel} is online, but Shiro is closed.`
         : setRemoteServerStandby(effectiveCfg, {
             serverName: data.serverName,
@@ -2094,8 +2660,8 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken, ov
       return { ok: false, standby: true, data, usedBase, error: msg }
     }
     // Read MAC & Tailscale fallback URL from authenticated /status (falling back to /info on older servers).
-    let discoveredMac = normalizeMacAddress(data?.mac) || cfg.mac
-    let discoveredFallback = cfg.fallbackUrl
+    let discoveredMac = normalizeMacAddress(data?.mac) || effectiveCfg.mac
+    let discoveredFallback = effectiveCfg.fallbackUrl
     const statusTs = acceptServerUrlForBase(data?.tailscaleUrl, usedBase)
     if (statusTs && statusTs !== base && !discoveredFallback) discoveredFallback = statusTs
     if (!discoveredMac || !discoveredFallback) {
@@ -2106,24 +2672,33 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken, ov
         if (ts && ts !== base && !discoveredFallback) discoveredFallback = ts
       } catch {}
     }
-    const serverName = String(data?.serverName || cfg.serverName || '')
-    const serverKind = String(data?.serverKind || cfg.serverKind || '')
-    if (!overrideOpts) {
+    const serverName = String(data?.serverName || effectiveCfg.serverName || '')
+    const serverKind = String(data?.serverKind || effectiveCfg.serverKind || '')
+    if (isLive()) {
+      const sameStreamHost = remoteServerState.value?.streamTokenBase === usedBase && remoteServerState.value?.streamTokenFor === token
+      const streamToken = typeof data?.streamToken === 'string' && data.streamToken.trim()
+        ? data.streamToken.trim()
+        : (sameStreamHost ? (remoteServerState.value?.streamToken || '') : '')
       remoteServerState.set({
         status: 'connected',
         awayReason: '',
         error: '',
         serverName,
         serverKind,
+        ...(streamToken ? { streamToken, streamTokenBase: usedBase, streamTokenFor: token } : {}),
         capabilities: data?.capabilities || { download: true, stream: true, pairing: false, delete: false },
         counts: data?.counts || { episodes: 0, activeDownloads: 0 },
         lastSyncedAt: Date.now()
       })
+      abilitiesReadFrom = serverIdentity(effectiveCfg)
       updateRemoteHostIndexUrl(data?.localIndex, usedBase, serverKind)
       if (serverName !== cfg.serverName || serverKind !== cfg.serverKind || discoveredMac !== cfg.mac || discoveredFallback !== cfg.fallbackUrl) {
-        settings.value = {
-          ...settings.value,
-          remoteServer: { ...cfg, url: base, fallbackUrl: discoveredFallback, mac: discoveredMac, token, serverName, serverKind }
+        const latest = normalizeRemoteServerConfig(settings.value?.remoteServer)
+        if (latest.enabled && latest.url === base) {
+          settings.value = {
+            ...settings.value,
+            remoteServer: { ...latest, fallbackUrl: discoveredFallback, mac: discoveredMac, serverName, serverKind }
+          }
         }
       }
     }
@@ -2132,22 +2707,29 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken, ov
     if (err?.status !== 401) {
       const postAccess = evaluateRemoteNetworkAccess(effectiveCfg, await refreshRemoteNetworkTransport())
       if (postAccess.away) {
-        const msg = remoteServerAwayMessage(remoteServerDisplayLabel(effectiveCfg, !overrideOpts ? remoteServerState.value : null), postAccess.awayReason)
-        if (!overrideOpts) {
+        const msg = remoteServerAwayMessage(remoteServerDisplayLabel(effectiveCfg, !isDryRun ? remoteServerState.value : null), postAccess.awayReason)
+        if (isLive()) {
           disconnectRemoteEvents()
           setRemoteServerAway(effectiveCfg, postAccess)
         }
         return { ok: false, away: true, awayReason: postAccess.awayReason, error: msg }
       }
     }
+    const rawMsg = String(err?.message || err || '').trim()
     const msg = err?.status === 401
-      ? 'Access token was refused by the server.'
-      : (err?.name === 'AbortError' ? 'Could not reach the server (timed out).' : String(err?.message || err))
-    if (!overrideOpts) {
+      ? 'Access key was refused by the server.'
+      : (err?.name === 'AbortError' || /timeout|timed out/i.test(rawMsg)
+          ? 'Could not reach the server (timed out).'
+          : (/fetch failed|failed to fetch|networkerror|econnrefused|enotfound|ehostunreach|enetunreach|econnreset|err_connection/i.test(rawMsg)
+              ? 'Could not reach the server. Check the address and that the server is running.'
+              : rawMsg || 'Could not reach the server.'))
+    if (isLive()) {
       remoteHostIndexUrl.set('')
       remoteServerState.update((s) => ({ ...s, status: 'error', awayReason: '', error: msg }))
     }
     return { ok: false, error: msg }
+  } finally {
+    if (!isDryRun) liveStatusChecks--
   }
 }
 
@@ -2156,10 +2738,29 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken, ov
  * @param {{ quiet?: boolean }} [opts]
  */
 let knownRemoteEpisodeIds = null
+let knownRemoteEpisodeServerKey = ''
+/** Which server `remoteLibraryEpisodes` was read from. */
+let remoteLibraryServer = ''
 
-function notifyNewlyArrivedEpisodes (episodes, serverLabel) {
+/** Another server's episodes are not shown as this one's, also when this one cannot be read. Copies saved on the phone are not in here. */
+function forgetOtherServersLibrary (cfg) {
+  if (!remoteLibraryServer || remoteLibraryServer === serverIdentity(cfg)) return
+  remoteLibraryServer = ''
+  remoteLibraryEpisodes.set([])
+  remoteActiveDownloads.set([])
+  remoteHandoffState.set(null)
+}
+
+function notifyNewlyArrivedEpisodes (episodes, serverLabel, serverKey = '') {
   if (!Array.isArray(episodes)) return
+  if (serverKey && serverKey !== knownRemoteEpisodeServerKey) {
+    knownRemoteEpisodeServerKey = serverKey
+    knownRemoteEpisodeIds = null
+  }
   if (knownRemoteEpisodeIds === null) {
+    // Wait until the server reports at least one episode before latching the baseline so waking Shiro
+    // from standby (before its library finishes indexing) never announces the entire library as "new".
+    if (!episodes.length) return
     knownRemoteEpisodeIds = new Set(episodes.map((e) => e.id).filter(Boolean))
     return
   }
@@ -2176,7 +2777,7 @@ function notifyNewlyArrivedEpisodes (episodes, serverLabel) {
   const body = newlyAdded.length === 1
     ? (first.name || 'Tap to stream or save offline.')
     : `${first.name || epLabel} and ${newlyAdded.length - 1} more ready to stream.`
-  if (SUPPORTS.isAndroid && typeof ANDROID.notifyNewRemoteEpisode === 'function') {
+  if (SUPPORTS.isAndroid && settings.value.systemNotify !== false && typeof ANDROID.notifyNewRemoteEpisode === 'function') {
     ANDROID.notifyNewRemoteEpisode({ title, body }).catch(() => {})
   } else {
     toast.info(title, { description: body })
@@ -2187,21 +2788,28 @@ export async function refreshRemoteLibrary ({ quiet = true, force = false } = {}
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (!remoteServerConfigured(cfg)) {
     knownRemoteEpisodeIds = null
+    knownRemoteEpisodeServerKey = ''
     libraryRefreshQueued = false
     remoteLibraryEpisodes.set([])
     remoteActiveDownloads.set([])
     return { ok: false, reason: 'unconfigured' }
   }
-  if (inFlightLibrary) {
+  forgetOtherServersLibrary(cfg)
+  const server = serverIdentity(cfg)
+  if (inFlightLibrary && inFlightLibraryServer === server) {
     libraryRefreshQueued = true
     if (!force) return inFlightLibrary
     await inFlightLibrary.catch(() => {})
+    if (!isConfiguredServer(cfg)) return replacedServerAnswer()
     if (inFlightLibrary) return inFlightLibrary
   }
   libraryRefreshQueued = false
-  inFlightLibrary = (async () => {
+  inFlightLibraryServer = server
+  const serverKey = `${cfg.mode}|${cfg.url}|${cfg.fallbackUrl || ''}`
+  const run = (async () => {
     try {
       const net = await refreshRemoteNetworkTransport()
+      if (!isConfiguredServer(cfg)) return replacedServerAnswer()
       const access = evaluateRemoteNetworkAccess(cfg, net)
       if (access.away) {
         disconnectRemoteEvents()
@@ -2213,13 +2821,17 @@ export async function refreshRemoteLibrary ({ quiet = true, force = false } = {}
         const candidates = getCandidateUrls(cfg)
         let lastErr = null
         let rawEpisodes = null
+        let incomplete = false
         for (const candidateBase of candidates) {
           try {
+            incomplete = false
             rawEpisodes = await fetchExternalLibrary(cfg, {
               baseUrl: candidateBase,
               requestFn: mediaServerRequestFn,
-              resolveMedia: resolveExternalMediaEntry
+              resolveMedia: resolveExternalMediaEntry,
+              onIncomplete: () => { incomplete = true }
             })
+            if (!isConfiguredServer(cfg)) return replacedServerAnswer()
             markActiveBaseUrl(cfg, candidateBase)
             break
           } catch (err) {
@@ -2229,28 +2841,49 @@ export async function refreshRemoteLibrary ({ quiet = true, force = false } = {}
         }
         if (rawEpisodes === null) throw lastErr || new Error('Could not reach media server')
         const episodes = rawEpisodes.filter((e) => e && isValidOfflineEpisodeId(String(e.id || '')))
+        // What could not be read this time is not gone: the episodes known from this server stay until a whole answer comes.
+        if (incomplete && remoteLibraryServer === server) {
+          const readIds = new Set(episodes.map((e) => e.id))
+          episodes.push(...(remoteLibraryEpisodes.value || []).filter((e) => !readIds.has(e.id)))
+        }
+        await adoptOfflineEpisodes(episodes).catch(() => {})
+        if (!isConfiguredServer(cfg)) return replacedServerAnswer()
+        remoteLibraryServer = server
         remoteLibraryEpisodes.set(episodes)
         remoteActiveDownloads.set([])
-        notifyNewlyArrivedEpisodes(episodes, remoteServerDisplayLabel(cfg, remoteServerState.value))
+        // Not from a partial answer: the episodes it lacks would be announced as new later.
+        if (!incomplete) notifyNewlyArrivedEpisodes(episodes, remoteServerDisplayLabel(cfg, remoteServerState.value), serverKey)
+        const incompleteMsg = incomplete ? 'Some episodes could not be loaded from the server. Try again in a moment.' : ''
         remoteServerState.update((s) => ({
           ...s,
           status: 'connected',
           awayReason: '',
-          error: '',
+          error: incompleteMsg,
           serverName: cfg.serverName || (s.serverKind === cfg.mode ? s.serverName : '') || remoteServerDisplayLabel(cfg),
           serverKind: cfg.mode,
           capabilities: { download: false, stream: true, pairing: false, progress: false, events: false, profile: false, cast: false, delete: false, transcode: false },
           counts: { episodes: episodes.length, activeDownloads: 0 },
           lastSyncedAt: Date.now()
         }))
+        if (incomplete) {
+          if (!quiet) toast.warning('Library not fully loaded', { description: incompleteMsg })
+          return { ok: false, incomplete: true, episodes, activeDownloads: [], error: incompleteMsg }
+        }
         return { ok: true, episodes, activeDownloads: [] }
       }
-      const { data } = await fetchRemoteJson(cfg, '/remote/v1/library', { token: cfg.token, timeoutMs: 10_000 })
-      const episodes = (Array.isArray(data?.episodes) ? data.episodes : []).filter((e) => e && isValidOfflineEpisodeId(String(e.id || '')))
+      const { data } = await fetchRemoteJson(cfg, '/remote/v1/library', { token: cfg.token, timeoutMs: 15_000, isAnswer: isLibraryAnswer })
+      if (!isConfiguredServer(cfg)) return replacedServerAnswer()
+      const episodes = data.episodes.filter((e) => e && isValidOfflineEpisodeId(String(e.id || '')))
       const activeDownloads = Array.isArray(data?.activeDownloads) ? data.activeDownloads : []
+      remoteLibraryServer = server
       remoteLibraryEpisodes.set(episodes)
       remoteActiveDownloads.set(activeDownloads)
-      notifyNewlyArrivedEpisodes(episodes, remoteServerDisplayLabel(cfg, remoteServerState.value))
+      notifyNewlyArrivedEpisodes(episodes, remoteServerDisplayLabel(cfg, remoteServerState.value), serverKey)
+      // Shiro was closed on the PC, or the PC was off, when it was last asked: what it can do is asked now that it answers.
+      if (abilitiesReadFrom !== server && !liveStatusChecks) {
+        await testRemoteServerConnection().catch(() => {})
+        if (!isConfiguredServer(cfg)) return replacedServerAnswer()
+      }
       remoteServerState.update((s) => ({
         ...s,
         status: 'connected',
@@ -2262,13 +2895,22 @@ export async function refreshRemoteLibrary ({ quiet = true, force = false } = {}
       return { ok: true, episodes, activeDownloads }
     } catch (err) {
       debug('refreshRemoteLibrary failed:', err?.message || err)
+      if (!isConfiguredServer(cfg)) return replacedServerAnswer()
       if (err?.data?.appState === 'standby') {
         const msg = setRemoteServerStandby(cfg, { serverName: err.data.serverName })
         if (!quiet) toast.info(`${remoteServerDisplayLabel(cfg, remoteServerState.value)} online`, { description: 'Shiro is closed on PC. Tap Start Shiro to open it.' })
         return { ok: false, standby: true, error: msg }
       }
+      if (err?.data?.appState === 'starting') {
+        // Not an empty library: what is known stays, and the PC sends word when it has loaded its own.
+        const msg = friendlyRemoteError(err)
+        remoteServerState.update((s) => ({ ...s, status: 'checking', awayReason: '', error: msg }))
+        if (!quiet) toast.info(msg)
+        return { ok: false, starting: true, error: msg }
+      }
       if (err?.status !== 401) {
         const postAccess = evaluateRemoteNetworkAccess(cfg, await refreshRemoteNetworkTransport())
+        if (!isConfiguredServer(cfg)) return replacedServerAnswer()
         if (postAccess.away) {
           disconnectRemoteEvents()
           const msg = setRemoteServerAway(cfg, postAccess)
@@ -2276,21 +2918,27 @@ export async function refreshRemoteLibrary ({ quiet = true, force = false } = {}
           return { ok: false, away: true, awayReason: postAccess.awayReason, error: msg }
         }
       }
-      const msg = err?.status === 401
-        ? 'Access token was refused by the server.'
-        : (err?.name === 'AbortError' ? 'Server did not answer in time.' : String(err?.message || err))
+      const msg = friendlyRemoteError(err)
       remoteServerState.update((s) => ({ ...s, status: 'error', awayReason: '', error: msg }))
       if (!quiet) toast.error('Could not reach remote server', { description: msg })
       return { ok: false, error: msg }
     } finally {
-      inFlightLibrary = null
-      if (libraryRefreshQueued) {
-        libraryRefreshQueued = false
-        refreshRemoteLibrary({ quiet: true }).catch(() => {})
+      if (inFlightLibrary === run) {
+        inFlightLibrary = null
+        if (libraryRefreshQueued) {
+          libraryRefreshQueued = false
+          refreshRemoteLibrary({ quiet: true }).catch(() => {})
+        }
       }
     }
   })()
-  return inFlightLibrary
+  inFlightLibrary = run
+  return run
+}
+
+/** The library of a server that was replaced or turned off while it was being read: nothing of it is shown. */
+function replacedServerAnswer () {
+  return { ok: false, reason: 'replaced' }
 }
 
 /**
@@ -2314,7 +2962,7 @@ export async function sendDownloadToRemote (payload, { quiet = false } = {}) {
     method: 'POST',
     token: cfg.token,
     body: payload,
-    timeoutMs: 20_000
+    timeoutMs: 48_000
   })
   try {
     if (remoteServerState.value?.status === 'standby') {
@@ -2341,16 +2989,35 @@ export async function sendDownloadToRemote (payload, { quiet = false } = {}) {
     const { data } = res
     const epNote = payload?.episode != null ? `Episode ${payload.episode}` : (payload?.releaseName || '')
     const desc = [payload?.title, epNote].filter(Boolean).join(' · ') || data?.message || undefined
-    if (!quiet) toast.success(`Sent to ${label}`, { description: desc })
+    if (!quiet && data?.status === 'on_disk') toast.info(`Already on ${label}`, { description: desc })
+    else if (!quiet) toast.success(`Sent to ${label}`, { description: desc })
     refreshRemoteLibrary({ quiet: true }).catch(() => {})
     return { ok: true, data }
   } catch (err) {
-    const msg = err?.status === 401
-      ? 'Access token was refused by the server.'
-      : (err?.name === 'AbortError' ? `Could not reach ${label} (timed out).` : String(err?.message || err))
+    const msg = friendlyRemoteError(err, label)
     if (!quiet) toast.error(`Could not send to ${label}`, { description: msg })
     return { ok: false, error: msg }
   }
+}
+
+/** What a player gets to read episodes with: the PC's key for that alone, or the full one where a PC gives no other. */
+export function remoteStreamKey (cfg) {
+  const { streamToken, streamTokenFor } = remoteServerState.value || {}
+  return (streamTokenFor === cfg.token && streamToken) || cfg.token
+}
+
+/** What is being played or about to be, to tell later whether the viewer opened something else. */
+function playingMark (nowPlaying) {
+  const [file] = activePlayerFiles.value || []
+  const show = nowPlaying.value?.media?.id
+  return { file: String(file?.fileHash || file?.url || file?.path || file?.name || ''), show: show ? `${show}:${nowPlaying.value.episode}` : '' }
+}
+
+/** Every way to play names its show first and has its files later. A show that is only found out for the file that plays is no other one. */
+function isOtherPlaying (before, now) {
+  const hasItsFiles = !before.file && !!before.show && now.show === before.show // opened before, and only now there
+  if (now.file && now.file !== before.file && !hasItsFiles) return true
+  return !!now.show && now.show !== before.show && (!!before.show || !before.file)
 }
 
 /**
@@ -2360,11 +3027,11 @@ export async function sendDownloadToRemote (payload, { quiet = false } = {}) {
  */
 export function buildRemoteEpisodeUrl (episodeId, { quality = 'original', startSec = 0, includeToken = true, format = '', audioTrack = 0 } = {}) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
-  if (!remoteServerConfigured(cfg) || !episodeId) return ''
+  if (!remoteServerConfigured(cfg) || !isShiroCompanionMode(cfg.mode) || !episodeId) return ''
   const activeBase = getActiveBaseUrl(cfg)
   const effectiveFormat = format || (SUPPORTS.html5Player && quality !== 'original' ? 'mp4' : '')
   if (includeToken || SUPPORTS.html5Player) {
-    return buildRemoteStreamUrl(activeBase, episodeId, cfg.token, { quality, startSec, format: effectiveFormat, audioTrack })
+    return buildRemoteStreamUrl(activeBase, episodeId, remoteStreamKey(cfg), { quality, startSec, format: effectiveFormat, audioTrack })
   }
   const cleanBase = normalizeServerUrl(activeBase)
   if (!cleanBase) return ''
@@ -2378,10 +3045,21 @@ export function buildRemoteEpisodeUrl (episodeId, { quality = 'original', startS
 
 export async function playRemoteEpisode (remoteEp, { media = null, episode = null, navigate = true, startSec = 0, qualityOverride = '' } = {}) {
   const ep = episode != null && Number.isFinite(Number(episode)) ? Number(episode) : Number(remoteEp?.episode)
+  const turn = takePlayTurn()
+  const { nowPlaying, files } = await import('@/components/MediaHandler.svelte')
+  // Starting the PC can take half a minute, and a question waits for its answer: what the viewer opens meanwhile stays.
+  const before = playingMark(nowPlaying)
+  const isReplaced = () => turn.isOvertaken() || isOtherPlaying(before, playingMark(nowPlaying))
+  const replaced = { ok: false, cancelled: true, error: 'Something else was opened meanwhile.' }
   // Prefer locally cached offline copy on mobile when available (zero network/cellular usage).
-  const offlineHit = getOfflineEpisodeById(remoteEp?.id) || (media?.id && Number.isFinite(ep) ? getOfflineEpisode(media.id, ep) : null)
+  const offlineHit = await playableOfflineEpisode(() => getOfflineEpisodeById(remoteEp?.id) || (media?.id && Number.isFinite(ep) ? getOfflineEpisode(media.id, ep) : null))
+  if (!offlineHit && (!remoteEp || remoteEp.localPath)) {
+    // Asked for as a saved copy whose file turned out to be gone: the server's, if it has the episode.
+    const saved = remoteEp
+    remoteEp = (remoteLibraryEpisodes.value || []).find((e) => saved && e.id === saved.id) || findRemoteEpisode(remoteLibraryEpisodes.value, media?.id ?? saved?.anilistId, ep)
+  }
+  if (isReplaced()) return replaced
   if (offlineHit?.localPath && !qualityOverride) {
-    const { nowPlaying, files } = await import('@/components/MediaHandler.svelte')
     nowPlaying.set({
       remoteFile: false,
       localFile: true,
@@ -2399,7 +3077,24 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
       offlineCached: true,
       ...(Number(startSec) > 0 ? { startTime: Number(startSec) } : {}),
       remoteSubtitles: (offlineHit.subtitles || []).map((s) => ({ name: s.name, path: s.path })),
-      ...(media ? { media: { media, episode: Number.isFinite(ep) ? ep : null, seasonalRuntimeVerified: true } } : {})
+      ...(Array.isArray(offlineHit.audioTracks) && offlineHit.audioTracks.length
+        ? { remoteAudioTracks: offlineHit.audioTracks.map((a) => ({ name: a.name, label: a.label, language: a.language, path: a.path })) }
+        : {}),
+      ...(media
+        ? {
+            media: {
+              media,
+              episode: Number.isFinite(ep) ? ep : null,
+              seasonalRuntimeVerified: true,
+              ...(offlineHit.span ? { episodeRange: offlineHit.span } : {}),
+              parseObject: {
+                file_name: offlineHit.name || remoteEp?.name || `Episode ${ep}.mkv`,
+                anime_title: media?.title?.userPreferred || media?.title?.romaji || '',
+                ...(Number.isFinite(ep) ? { episode_number: ep } : {})
+              }
+            }
+          }
+        : {})
     }])
     if (navigate) page.navigateTo(page.PLAYER)
     return { ok: true, offline: true, path: offlineHit.localPath }
@@ -2407,15 +3102,18 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
 
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (!remoteServerConfigured(cfg) || !remoteEp?.id) {
+    if (!remoteEp) toast.info('The saved copy of this episode is gone', { description: 'Play it again to look for it elsewhere.' })
     return { ok: false, error: 'Remote episode unavailable' }
   }
   if (!(await confirmCellularStream())) {
     return { ok: false, cancelled: true }
   }
+  if (isReplaced()) return replaced
   if (isShiroCompanionMode(cfg.mode) && remoteServerState.value?.status === 'standby') {
     const label = remoteServerDisplayLabel(cfg, remoteServerState.value)
     toast.message(`Starting Shiro on ${label}…`)
     const woke = await wakeRemoteApp({ quiet: true, waitForReady: true })
+    if (isReplaced()) return replaced
     if (!woke?.ok) {
       toast.error(`Could not start Shiro on ${label}`, { description: woke?.error })
       return { ok: false, error: woke?.error || `Could not start Shiro on ${label}` }
@@ -2424,14 +3122,22 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
   const activeBase = getActiveBaseUrl(cfg)
   const prefQuality = String(qualityOverride || settings.value?.remoteStreamQuality || 'auto').toLowerCase()
   const hostCanTranscode = Boolean(remoteServerState.value?.capabilities?.transcode)
-  // On Wi-Fi / LAN / fast Tailscale Wi-Fi, keep original stream; auto-downscale only on metered cellular links.
+  // On Wi-Fi / LAN / fast Tailscale Wi-Fi, keep original stream; auto-downscale on metered cellular links
+  // or automatically use TV-friendly mode on TVs whose decode benchmark recommends it.
   const { isMeteredCellularAsync } = await import('@/modules/cellularGuard.js')
   const meteredCellular = isMeteredCellularConnection() || await isMeteredCellularAsync()
-  let streamQuality = 'original'
-  if (hostCanTranscode) {
-    if (prefQuality === '720p' || prefQuality === '480p' || prefQuality === 'tv-compat') streamQuality = prefQuality
-    else if (prefQuality === 'auto' && meteredCellular) streamQuality = '720p'
+  let tvBench = SUPPORTS.isTV ? getCachedTvBenchmark() : null
+  if (SUPPORTS.isTV && hostCanTranscode && prefQuality === 'auto' && !tvBench) {
+    tvBench = await runTvBenchmark({ force: false, applySetting: true, notify: true }).catch(() => null)
   }
+  if (isReplaced()) return replaced // nothing is waited for from here on
+  let streamQuality = resolveRemoteStreamQuality({
+    prefQuality,
+    hostCanTranscode,
+    meteredCellular,
+    isTV: SUPPORTS.isTV,
+    benchmarkResult: tvBench
+  })
   const resumeAt = Math.max(0, Number(startSec) || 0)
   let streamUrl = ''
   let externalStreamUrl = ''
@@ -2439,7 +3145,8 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
   let remoteSubtitles = []
   let remoteAudioTracks = []
 
-  if (typeof remoteEp.streamUrl === 'string' && /^https?:\/\//i.test(remoteEp.streamUrl)) {
+  const isExternalStream = typeof remoteEp.streamUrl === 'string' && /^https?:\/\//i.test(remoteEp.streamUrl)
+  if (isExternalStream) {
     // External NAS / media server protocol (Jellyfin, Emby, Plex, WebDAV, HTTP Directory)
     streamQuality = 'original'
     streamUrl = remoteEp.streamUrl
@@ -2447,6 +3154,11 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
       ? remoteEp.externalUrl
       : remoteEp.streamUrl
     authHeaders = (remoteEp.headers && typeof remoteEp.headers === 'object') ? { ...remoteEp.headers } : {}
+    if (SUPPORTS.html5Player && /^Basic\s+/i.test(String(authHeaders.Authorization || ''))) {
+      const msg = 'Password-protected WebDAV and web file folders cannot play directly on this TV. Use Jellyfin, Emby, Plex, or pair with Shiro on your PC.'
+      toast.error('Cannot play from this server on TV', { description: msg })
+      return { ok: false, error: msg }
+    }
     remoteSubtitles = (Array.isArray(remoteEp.subtitles) ? remoteEp.subtitles : [])
       .filter((s) => s && typeof s.url === 'string' && /^https?:\/\//i.test(s.url))
       .map((s) => ({
@@ -2465,9 +3177,10 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
       }))
   } else {
     const html5Format = SUPPORTS.html5Player && streamQuality !== 'original' ? 'mp4' : ''
-    externalStreamUrl = buildRemoteStreamUrl(activeBase, remoteEp.id, cfg.token, {
+    const transcodeStart = streamQuality !== 'original' && resumeAt > 0 ? Math.floor(resumeAt) : 0
+    externalStreamUrl = buildRemoteStreamUrl(activeBase, remoteEp.id, remoteStreamKey(cfg), {
       quality: streamQuality,
-      startSec: streamQuality !== 'original' ? resumeAt : 0,
+      startSec: transcodeStart,
       format: html5Format
     })
     if (!externalStreamUrl) return { ok: false, error: 'Invalid remote stream URL' }
@@ -2477,11 +3190,11 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
       const cleanBase = normalizeServerUrl(activeBase)
       const qs = new URLSearchParams()
       if (streamQuality === '720p' || streamQuality === '480p' || streamQuality === 'tv-compat') qs.set('quality', streamQuality)
-      if (streamQuality !== 'original' && resumeAt > 0) qs.set('start', String(Math.floor(resumeAt)))
+      if (transcodeStart > 0) qs.set('start', String(transcodeStart))
       streamUrl = `${cleanBase}/remote/v1/stream/${encodeURIComponent(String(remoteEp.id).trim())}${qs.toString() ? `?${qs.toString()}` : ''}`
     }
     const cleanBase = normalizeServerUrl(activeBase)
-    authHeaders = { Authorization: `Bearer ${cfg.token}` }
+    authHeaders = { Authorization: `Bearer ${remoteStreamKey(cfg)}` }
 
     remoteSubtitles = (remoteEp.subtitles || []).map((s) => ({
       name: s.name,
@@ -2496,8 +3209,6 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
       headers: authHeaders
     })).filter((a) => Number.isInteger(Number(a.url.split('/').pop())))
   }
-
-  const { nowPlaying, files } = await import('@/components/MediaHandler.svelte')
 
   nowPlaying.set({
     remoteFile: true,
@@ -2518,8 +3229,9 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
     localFile: true,
     remoteEpisodeId: remoteEp.id,
     remoteStreamQuality: streamQuality,
+    remoteSupportsTranscode: Boolean(!isExternalStream && hostCanTranscode),
     ...(streamQuality === 'original' && resumeAt > 0 ? { startTime: resumeAt } : {}),
-    ...(streamQuality !== 'original' && resumeAt > 0 ? { transcodeStartSec: resumeAt } : {}),
+    ...(streamQuality !== 'original' && resumeAt > 0 ? { transcodeStartSec: Math.floor(resumeAt) } : {}),
     remoteSubtitles,
     ...(remoteAudioTracks.length ? { remoteAudioTracks } : {}),
     ...(media
@@ -2593,8 +3305,12 @@ export function initRemoteServerClient () {
         const carriedCfg = fresh ? normalizeRemoteServerConfig(parsed.remoteServer) : null
         const currentCfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
         if (carriedCfg && remoteServerConfigured(carriedCfg) && !remoteServerConfigured(currentCfg)) {
+          const safeWizardSettings = parsed.wizardSettings && typeof parsed.wizardSettings === 'object' && !Array.isArray(parsed.wizardSettings)
+            ? parsed.wizardSettings
+            : null
           settings.value = {
             ...settings.value,
+            ...(safeWizardSettings || {}),
             firstLaunchDone: true,
             remoteServer: {
               ...(settings.value?.remoteServer || {}),
@@ -2602,11 +3318,21 @@ export function initRemoteServerClient () {
               enabled: true
             }
           }
+          if (parsed.wizardSeasonal && typeof parsed.wizardSeasonal === 'object' && !Array.isArray(parsed.wizardSeasonal)) {
+            import('@/modules/seasonal/settings.js')
+              .then((m) => m.updateSeasonalSettings?.(parsed.wizardSeasonal))
+              .catch(() => {})
+          }
         }
       }
     }
   } catch {}
   initOfflineCache()
+  COMMON.onPairingLink?.((uri, fromApp) => {
+    if (typeof uri === 'string' && uri.trim()) {
+      handlePairingLink(uri.trim(), { fromApp: fromApp === true }).catch(() => {})
+    }
+  })
 
   let lastKey = ''
   let bgPaused = false
@@ -2615,7 +3341,12 @@ export function initRemoteServerClient () {
     pollTimer = setInterval(() => {
       refreshRemoteLibrary({ quiet: true }).catch(() => {})
       const curCfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
-      if (isShiroCompanionMode(curCfg.mode)) syncRemoteProgress().catch(() => {})
+      if (isShiroCompanionMode(curCfg.mode)) {
+        syncRemoteProgress().catch(() => {})
+        replayOfflineProgressQueue().catch(() => {}) // also what a PC refused while its own sync was switched off
+        retryUnsentProfile().catch(() => {})
+        exchangeSignIns().catch(() => {})
+      }
     }, 180_000)
     pollTimer.unref?.()
   }
@@ -2632,10 +3363,13 @@ export function initRemoteServerClient () {
     }
     if (typeof ANDROID.startWolRelay === 'function') {
       deriveWolRelayToken(cfg.token).then((relayTok) => {
-        if (relayTok && lastRelayKey === relayKey) {
-          ANDROID.startWolRelay({ port: 8790, token: relayTok, mac: cfg.mac }).catch(() => {})
-        }
-      }).catch(() => {})
+        if (!relayTok || lastRelayKey !== relayKey) return
+        return Promise.resolve(ANDROID.startWolRelay({ port: 8790, token: relayTok, mac: cfg.mac })).then((res) => {
+          if (!res?.ok && lastRelayKey === relayKey) lastRelayKey = ''
+        })
+      }).catch(() => {
+        if (lastRelayKey === relayKey) lastRelayKey = ''
+      })
     }
   }
 
@@ -2650,7 +3384,7 @@ export function initRemoteServerClient () {
     if (!companion) disconnectRemoteEvents()
     testRemoteServerConnection(cfg.url, cfg.token).then((res) => {
       // Optional zero-friction auto-wake when Shiro opens and the PC is asleep (only when wake is reachable on this network).
-      if (allowAutoWake && companion && !res?.ok && !res?.away && cfg.autoWakeOnOpen) {
+      if (allowAutoWake && companion && !res?.ok && !res?.away && !res?.starting && cfg.autoWakeOnOpen) {
         const curAccess = evaluateRemoteNetworkAccess(cfg, remoteNetworkTransport.value)
         if (curAccess.canLocalWol || curAccess.canRemoteWake) {
           wakeRemotePc().catch(() => {})
@@ -2660,8 +3394,9 @@ export function initRemoteServerClient () {
     refreshRemoteLibrary({ quiet: true }).catch(() => {})
     if (companion) {
       refreshRemoteDevices().catch(() => {})
+      exchangeSignIns().catch(() => {})
       syncRemoteProgress().catch(() => {})
-      if (settings.value?.remoteServer?.syncProfile !== false) {
+      if (settings.value?.remoteServer?.syncProfile !== false || settings.value?.remoteServer?.syncSettings === true) {
         syncRemoteProfile({ push: false }).catch(() => {})
       }
       connectRemoteEvents(cfg)
@@ -2678,12 +3413,14 @@ export function initRemoteServerClient () {
     if (key === lastKey) return
     lastKey = key
     lastProgressSyncAt = 0
+    forgetOtherServersLibrary(cfg)
     stopPollingTimer()
     if (!key) {
       disconnectRemoteEvents()
       remoteLibraryEpisodes.set([])
       remoteActiveDownloads.set([])
       remoteHostIndexUrl.set('')
+      abilitiesReadFrom = ''
       remoteServerState.set({
         status: 'idle',
         awayReason: '',
@@ -2722,26 +3459,40 @@ export function initRemoteServerClient () {
   let clientProfilePushTimer = null
   const scheduleClientProfilePush = () => {
     const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
-    if (!remoteServerConfigured(cfg) || !isShiroCompanionMode(cfg.mode) || cfg.syncProfile === false) return
+    if (!remoteServerConfigured(cfg) || !isShiroCompanionMode(cfg.mode)) return
+    if (cfg.syncProfile === false && cfg.syncSettings !== true) return
     if (clientProfilePushTimer) clearTimeout(clientProfilePushTimer)
     clientProfilePushTimer = setTimeout(() => {
       clientProfilePushTimer = null
       const latestCfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
-      if (!remoteServerConfigured(latestCfg) || !isShiroCompanionMode(latestCfg.mode) || latestCfg.syncProfile === false) return
+      if (!remoteServerConfigured(latestCfg) || !isShiroCompanionMode(latestCfg.mode)) return
+      if (latestCfg.syncProfile === false && latestCfg.syncSettings !== true) return
       syncRemoteProfile({ push: true }).catch(() => {})
     }, 1000)
     clientProfilePushTimer.unref?.()
   }
   localList.onChange?.(({ source }) => {
-    if (source === 'local') scheduleClientProfilePush()
+    if (source === 'local') {
+      markLocalProfileDirty(true)
+      if (settings.value?.remoteServer?.syncProfile !== false) scheduleClientProfilePush()
+    }
   })
   calendarSyncBridge.onChange?.(({ source }) => {
-    if (source === 'local') scheduleClientProfilePush()
+    if (source === 'local') {
+      markLocalProfileDirty(true)
+      if (settings.value?.remoteServer?.syncProfile !== false) scheduleClientProfilePush()
+    }
   })
   onLocalNotesChange?.(({ source }) => {
-    if (source === 'local') scheduleClientProfilePush()
+    if (source === 'local') {
+      markLocalProfileDirty(true)
+      if (settings.value?.remoteServer?.syncProfile !== false) scheduleClientProfilePush()
+    }
   })
-  onAnimeProgressReset(() => scheduleClientProfilePush())
+  onAnimeProgressReset(() => {
+    markLocalProfileDirty(true)
+    if (settings.value?.remoteServer?.syncProfile !== false) scheduleClientProfilePush()
+  })
   let lastSyncedSettingsFp = syncedSettingsFingerprint(settings.value)
   let lastSyncSettingsOptIn = settings.value?.remoteServer?.syncSettings === true
   settings.subscribe((val) => {
@@ -2752,7 +3503,8 @@ export function initRemoteServerClient () {
       lastSyncedSettingsFp = fp
       if (!isApplyingRemoteProfile()) {
         // Pull first so turning on paired settings sync adopts any newer server settings before pushing.
-        try { cache.setEntry(caches.GENERAL, 'remoteProfileSyncedAt', 0) } catch {}
+        setLastSyncedSettingsJson('')
+        saveProfileSync(configuredServerKey(), { libraryAt: 0, settingsAt: 0 })
         syncRemoteProfile({ push: false }).then(() => {
           scheduleClientProfilePush()
         }).catch(() => {})
@@ -2770,11 +3522,22 @@ export function initRemoteServerClient () {
     }
   })
 
+  let wasSharing = sharesWatchProgress()
+  settings.subscribe(() => {
+    const isSharing = sharesWatchProgress()
+    if (isSharing === wasSharing) return
+    wasSharing = isSharing
+    if (isSharing) return resumeProgressSharing().catch(() => {})
+    flushRemoteProgressPush().catch(() => {}) // only puts aside what was about to be sent
+    remoteHandoffState.set(null)
+  })
+
   const handleTransportChange = (snapshot) => {
     const prevAway = remoteServerState.value?.status === 'away'
     const next = updateRemoteNetworkTransport(snapshot)
     const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
     if (!remoteServerConfigured(cfg) || bgPaused) return
+    syncWolRelay(cfg)
     const access = evaluateRemoteNetworkAccess(cfg, next)
     if (stickyBaseUrl && !access.reachableUrls.includes(stickyBaseUrl)) {
       stickyBaseUrl = ''
@@ -2811,6 +3574,7 @@ export function initRemoteServerClient () {
       refreshRemoteNetworkTransport().then((net) => {
         const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
         if (!remoteServerConfigured(cfg) || bgPaused) return
+        syncWolRelay(cfg)
         const access = evaluateRemoteNetworkAccess(cfg, net)
         if (access.away) {
           disconnectRemoteEvents()
@@ -2842,6 +3606,7 @@ export function initRemoteServerClient () {
     bgPaused = false
     const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
     if (!remoteServerConfigured(cfg)) return
+    syncWolRelay(cfg)
     const needsSse = isShiroCompanionMode(cfg.mode) && !remoteEventsConnected.value && !nativeSseSessionId && !sseAbort
     if (!wasPaused && !force && !needsSse) return
     refreshRemoteNetworkTransport().then((net) => {

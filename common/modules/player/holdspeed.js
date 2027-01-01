@@ -198,6 +198,8 @@ export default class HoldSpeed {
   }
 
   handleKeyDown (event) {
+    // Clicked on the player's keyboard picture: no key comes up again to end a hold.
+    if (event?.type === 'click') return this.#playPause()
     if (!event?.code || event.repeat || this.#holdKeyCode) return
     if (this.#holdActive || this.#holdTimer) {
       const wasPointerHold = this.#holdPointerId != null

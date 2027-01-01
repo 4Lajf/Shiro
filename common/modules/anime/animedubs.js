@@ -17,18 +17,36 @@ class MALDubs {
         // A first load that fails with nothing stored (a new profile offline, or the app deciding it is offline while it loads) is no
         // dub information, not an error nobody catches: "AbortedOffline: client is offline" reached the window uncaught (smoke, 2026-11-10).
         this.dubLists.value = this.getMALDubs().catch((error) => {
-            debug('Failed to load the dubbed anime list at start, trying again within the hour:', error?.message || error)
+            debug('Failed to load the dubbed anime list at start, trying again in a few minutes:', error?.message || error)
             return []
         })
-        //  update dubLists every hour
+        // update dubLists every hour, and every 5 minutes while there is none
+        let updatedAt = Date.now()
         setInterval(async () => {
-            try {
-                const updatedLists = await this.getMALDubs()
-                this.dubLists.value = Promise.resolve(updatedLists)
-            } catch (error) {
-                debug('Failed to update dubbed anime list at the scheduled interval, this is likely a temporary connection issue:', JSON.stringify(error))
-            }
-        }, 1000 * 60 * 60)
+            if (Date.now() - updatedAt < 1000 * 60 * 60 && await this.#hasList()) return
+            updatedAt = Date.now()
+            await this.#update()
+        }, 1000 * 60 * 5).unref?.()
+        // Back online: a start without a connection left every show without its dub for up to an hour.
+        let wasOffline = status.value === 'offline'
+        status.subscribe(async (value) => {
+            const isBack = wasOffline && value !== 'offline'
+            wasOffline = value === 'offline'
+            if (isBack && !await this.#hasList()) await this.#update()
+        })
+    }
+
+    async #hasList() {
+        return Array.isArray((await Promise.resolve(this.dubLists.value).catch(() => null))?.dubbed)
+    }
+
+    async #update() {
+        try {
+            const updatedLists = await this.getMALDubs()
+            if (Array.isArray(updatedLists?.dubbed)) this.dubLists.value = Promise.resolve(updatedLists)
+        } catch (error) {
+            debug('Failed to update dubbed anime list, this is likely a temporary connection issue:', error?.message || error)
+        }
     }
 
     async isDubMedia(media) {

@@ -17,6 +17,7 @@ import { diskPaths } from './torrentFiles.js'
 import DiskProofMemory from './diskProofMemory.js'
 import { normalizeSeasonalTargetReference, servedTargetFileMappings } from '@/modules/torrentDelivery.js'
 import { savedFiles, wantedFiles } from '@/modules/torrentSelection.js'
+import { isOneTooHigh } from '@/modules/seasonal/grab/oldNumbers.js'
 
 const debug = Debug('torrent:diskproof')
 
@@ -202,8 +203,24 @@ export default class DiskProof {
     this.check(torrent, index).catch(() => {})
   }
 
+  /**
+   * A request saved before its show was counted from 0 names the episode one too high (oldNumbers.js). Asked about the episode as it is
+   * counted now, that request is the one: the file is still the one the server proved.
+   */
+  countedAnew (holder, target) {
+    const intents = this.read.intents(holder._seasonalDeliveryIntents)
+    const noted = intents.map((intent) => normalizeSeasonalTargetReference(intent))
+    if (noted.some((one) => sameTarget(one, target))) return
+    const at = noted.findIndex((one, index) => one?.targetMediaId === target.targetMediaId &&
+      isOneTooHigh(one.targetEpisode, target.targetEpisode, (intents[index].fileIndexHints || []).map((hint) => hint.path)))
+    if (at < 0) return
+    const fileIndexHints = intents[at].fileIndexHints.map((hint) => hint.span ? { ...hint, span: { first: hint.span.first - 1, last: hint.span.last - 1 } } : hint)
+    holder._seasonalDeliveryIntents = intents.map((intent, index) => index === at ? { ...intent, ...target, fileIndexHints } : intent)
+  }
+
   /** Mark the saved requests for one target as part of this proof run. Only a request with the server's proven file can claim one. */
   bindTarget (holder, target, binding) {
+    this.countedAnew(holder, target)
     holder._seasonalDeliveryIntents = this.read.intents(holder._seasonalDeliveryIntents).map((intent) =>
       sameTarget(normalizeSeasonalTargetReference(intent), target) && intent.fileIndexHints?.length
         ? { ...intent, _seasonalProofBinding: binding }
@@ -306,12 +323,14 @@ export default class DiskProof {
         infoHash: hash,
         proofSessionId: binding.sessionId,
         proofRunId: binding.runId,
+        merge: true,
         mappings: [{
           targetMediaId: entry.targetMediaId,
           targetEpisode: entry.targetEpisode,
           fileIndex: entry.fileIndex,
           fileHash: String(entry.fileHash || ''),
-          filePath: entry.filePath
+          filePath: entry.filePath,
+          ...(entry.span ? { span: entry.span } : {})
         }]
       })
     }

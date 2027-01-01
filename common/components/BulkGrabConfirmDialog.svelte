@@ -82,6 +82,7 @@
 
   $: sizeBandChanged = prompt && sizeBand !== (prompt.sizeBand ?? 'standard')
   $: resLabel = prompt?.resolution ? `${prompt.resolution}p` : 'Any resolution'
+  $: minRangeEp = Math.min(1, ...targets.map(t => Number(t?.nextEpisode) || 0))
   $: maxRangeEp = Math.max(1, ...targets.map(t => Number(t?.nextEpisode) || 1))
 
   $: headingText = prompt?.title
@@ -129,8 +130,9 @@
   }
 
   function applyRange () {
-    const lo = Math.min(Number(rangeFrom) || 1, Number(rangeTo) || 1)
-    const hi = Math.max(Number(rangeFrom) || 1, Number(rangeTo) || 1)
+    const ends = [rangeFrom ?? minRangeEp, rangeTo ?? maxRangeEp].map(Number) // an emptied field is no end
+    const lo = Math.min(...ends)
+    const hi = Math.max(...ends)
     const picked = targets.filter((t) => {
       const ep = Number(t.nextEpisode)
       return ep >= lo && ep <= hi && !t.onDisk && !t.queued
@@ -378,11 +380,11 @@
         <div class='range-inputs'>
           <label class='range-field'>
             <span class='text-muted'>Ep</span>
-            <input type='number' inputmode='numeric' class='ui-input range-num' min='1' max={maxRangeEp} bind:value={rangeFrom} on:change={applyRange} />
+            <input type='number' inputmode='numeric' class='ui-input range-num' min={minRangeEp} max={maxRangeEp} bind:value={rangeFrom} on:change={applyRange} />
           </label>
           <span class='text-muted'>to</span>
           <label class='range-field'>
-            <input type='number' inputmode='numeric' class='ui-input range-num' min='1' max={maxRangeEp} bind:value={rangeTo} on:change={applyRange} />
+            <input type='number' inputmode='numeric' class='ui-input range-num' min={minRangeEp} max={maxRangeEp} bind:value={rangeTo} on:change={applyRange} />
           </label>
         </div>
       </div>

@@ -10,17 +10,21 @@ import { writable } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
 import { REMOTE_HOST, ELECTRON, TORRENT } from '@/modules/bridge.js'
 import { settings, profiles, sync, buildLocalAccountsSnapshot } from '@/modules/settings.js'
-import { libraryDiskMap, removeDiskPaths } from '@/modules/library/diskMap.js'
-import { libraryAudioMap } from '@/modules/library/sidecarAudio.js'
+import { libraryDiskMap, loadDiskMap, removeDiskPaths } from '@/modules/library/diskMap.js'
+import { libraryAudioMap, loadAudioMap } from '@/modules/library/sidecarAudio.js'
 import { stagingTorrents, loadedTorrent, stage, stagedTargetMemory, pause as pauseTorrent, resume as resumeTorrent, untrack as untrackTorrent } from '@/modules/torrent.js'
+import { files as activePlayerFiles } from '@/modules/navigation.js'
 import { getId } from '@/modules/anime/animehash.js'
-import { mediaCache } from '@/modules/cache.js'
+import { cache, mediaCache } from '@/modules/cache.js'
 import { getAllAnimeProgress, mergeRemoteAnimeProgress, onAnimeProgressSaved, onAnimeProgressReset } from '@/modules/anime/animeprogress.js'
 import { localList } from '@/modules/localList/index.js'
 import { calendarSyncBridge } from '@/modules/seasonal/watchCalendarStore.js'
 import { onLocalNotesChange } from '@/modules/animeNotes.js'
 import { handleDeletedPathsForShelvedTorrents } from '@/modules/storageCleanup.js'
-import { buildLocalSyncedProfile, applyRemoteSyncedProfile, isApplyingRemoteProfile, syncedSettingsFingerprint } from './client.js'
+import { markedWrong } from '@/modules/library/wrongEpisode.js'
+import { OWN_HOST, buildLocalSyncedProfile, applyRemoteSyncedProfile, isApplyingRemoteProfile, syncedSettingsFingerprint, markLocalSyncedSettingsBaseline, sharesWatchProgress, takeRemoteHandoff } from './client.js'
+import { extractMagnetInfoHashHex } from './protocol.js'
+import { signInNews } from './signInNews.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:remote-host')
@@ -55,13 +59,15 @@ let progressSyncTimer = null
 function scheduleProgressSync (singleEntry = null) {
   if (!REMOTE_HOST.supported) return
   if (singleEntry) {
+    if (!remoteHostStatus.value?.running || !sharesWatchProgress()) return // all of it is sent when the switch is on again
     REMOTE_HOST.syncProgress([singleEntry]).catch(() => {})
     return
   }
   if (progressSyncTimer) clearTimeout(progressSyncTimer)
   progressSyncTimer = setTimeout(() => {
     progressSyncTimer = null
-    REMOTE_HOST.syncProgress(getAllAnimeProgress()).catch(() => {})
+    if (!remoteHostStatus.value?.running && sharesWatchProgress()) return // off: only that nothing is shared is noted there
+    REMOTE_HOST.syncProgress(sharesWatchProgress() ? getAllAnimeProgress() : null).catch(() => {}) // null: the server keeps and gives out none
   }, 800)
   progressSyncTimer.unref?.()
 }
@@ -73,7 +79,11 @@ function base64ToUint8Array (b64) {
   return out
 }
 
-function buildSnapshot () {
+/** The lists the server has taken: they are replaced when they change, so the same ones need not be sent again. */
+let takenFiles = null
+let takenAudio = null
+
+function buildLibrary () {
   const map = libraryDiskMap.value || {}
   const episodes = []
   for (const [filePath, entry] of Object.entries(map)) {
@@ -84,25 +94,8 @@ function buildSnapshot () {
       episode: Number(entry.episode),
       ...(entry.span ? { span: entry.span } : {}),
       size: Number(entry.size) || 0,
-      mtime: Number(entry.mtime) || 0
-    })
-  }
-  const activeDownloads = []
-  for (const t of stagingTorrents.value || []) {
-    if (!t?.infoHash) continue
-    const hashInfo = getId(t.infoHash, {}, true)
-    const stagedTarget = (!hashInfo?.mediaId || hashInfo?.episode == null) ? stagedTargetMemory?.recall?.(t.infoHash) : null
-    const anilistId = Number(hashInfo?.mediaId ?? stagedTarget?.mediaId) || null
-    const episode = hashInfo?.episode != null ? Number(hashInfo.episode) : (stagedTarget?.episode != null ? Number(stagedTarget.episode) : null)
-    activeDownloads.push({
-      hash: t.infoHash,
-      name: t.name || '',
-      progress: Number(t.progress) || 0,
-      speed: Number(t.downloadSpeed) || 0,
-      status: t.noSpace ? 'no_space' : (t.paused ? 'paused' : 'downloading'),
-      ...(t.noSpace ? { noSpace: true } : {}),
-      anilistId,
-      episode
+      mtime: Number(entry.mtime) || 0,
+      ...(entry.unsure ? { unsure: true } : {}) // which show it is, is a guess: not deleted on a device's request
     })
   }
   const audioTracks = []
@@ -121,16 +114,75 @@ function buildSnapshot () {
       label: String(entry.label || '')
     })
   }
-  return { episodes, audioTracks, activeDownloads }
+  return { episodes, audioTracks }
 }
 
+function buildDownloads () {
+  const activeDownloads = []
+  for (const t of stagingTorrents.value || []) {
+    if (!t?.infoHash) continue
+    const hashInfo = getId(t.infoHash, {}, true)
+    const stagedTarget = (!hashInfo?.mediaId || hashInfo?.episode == null) ? stagedTargetMemory?.recall?.(t.infoHash) : null
+    const anilistId = Number(hashInfo?.mediaId ?? stagedTarget?.mediaId) || null
+    const episode = hashInfo?.episode != null ? Number(hashInfo.episode) : (stagedTarget?.episode != null ? Number(stagedTarget.episode) : null)
+    activeDownloads.push({
+      hash: t.infoHash,
+      name: t.name || '',
+      progress: Number(t.progress) || 0,
+      speed: Number(t.downloadSpeed) || 0,
+      status: t.noSpace ? 'no_space' : (t.paused ? 'paused' : 'downloading'),
+      canPause: !(t.torbox || t.relay),
+      ...(t.noSpace ? { noSpace: true } : {}),
+      anilistId,
+      episode
+    })
+  }
+  const protectedPaths = []
+  for (const t of [...(stagingTorrents.value || []), loadedTorrent.value].filter(Boolean)) {
+    for (const p of t.activePaths || []) {
+      if (typeof p === 'string' && p) protectedPaths.push(p)
+    }
+    for (const f of t.files || []) {
+      if (typeof f?.path === 'string' && f.path) protectedPaths.push(f.path)
+    }
+  }
+  for (const pf of activePlayerFiles.value || []) {
+    if (typeof pf?.localPath === 'string' && pf.localPath) protectedPaths.push(pf.localPath)
+    if (typeof pf?.path === 'string' && pf.path) protectedPaths.push(pf.path)
+  }
+  return { activeDownloads, protectedPaths }
+}
+
+/** What the server serves. A download reports every few seconds: with 10,000 files the whole library each time held the app up. */
+async function sendLibrary () {
+  if (!remoteHostStatus.value?.running) return
+  const files = libraryDiskMap.value
+  const audio = libraryAudioMap.value
+  const isSame = !!files && files === takenFiles && audio === takenAudio
+  const taken = await REMOTE_HOST.syncLibrary({ ...(isSame ? { sameLibrary: true } : buildLibrary()), ...buildDownloads() })
+  if (isSame && taken === false) { // it has started again, or other folders are allowed
+    takenFiles = takenAudio = null
+    return sendLibrary()
+  }
+  takenFiles = taken === false ? null : files
+  takenAudio = audio
+}
+
+let syncFirstQueuedAt = 0
 function scheduleSync () {
-  if (!REMOTE_HOST.supported) return
+  if (!REMOTE_HOST.supported || !remoteHostStatus.value?.running) return // all of it is sent when it is switched on (syncHostOnRunning)
+  const now = Date.now()
+  if (!syncFirstQueuedAt) syncFirstQueuedAt = now
+  const elapsed = now - syncFirstQueuedAt
+  // Cap debounce starvation at 2.5s so rapid Relay/TorBox progress updates (~350-500ms)
+  // still flush live download progress and newly finished episodes to paired devices.
+  const delay = Math.max(100, Math.min(1200, 2500 - elapsed))
   if (syncTimer) clearTimeout(syncTimer)
   syncTimer = setTimeout(() => {
     syncTimer = null
-    REMOTE_HOST.syncLibrary(buildSnapshot()).catch(() => {})
-  }, 1200)
+    syncFirstQueuedAt = 0
+    sendLibrary().catch(() => {})
+  }, delay)
   syncTimer.unref?.()
 }
 
@@ -165,10 +217,10 @@ async function handleIncomingDownload ({ jobId, payload }) {
       const rawHash = typeof payload.hash === 'string' && /^[a-f0-9]{40}$/i.test(payload.hash.trim()) ? payload.hash.trim().toLowerCase() : ''
       let torrentID = payload.torrentBase64
         ? base64ToUint8Array(payload.torrentBase64)
-        : (payload.magnet || payload.torrentUrl || (rawHash ? `magnet:?xt=urn:btih:${rawHash}` : ''))
+        : (payload.magnet || (rawHash ? `magnet:?xt=urn:btih:${rawHash}` : '') || payload.torrentUrl || '')
       // Verify torrent payload parses or has a valid magnet/40-hex hash before binding it to a target episode.
       const isValidDirectSource = (torrentID instanceof Uint8Array && torrentID.byteLength > 16)
-        || (typeof torrentID === 'string' && /^magnet:\?xt=urn:btih:[a-z0-9]{32,40}/i.test(torrentID))
+        || (typeof torrentID === 'string' && /^magnet:\?(?:[^#]*&)?xt=urn:btih:[a-z0-9]{32,40}/i.test(torrentID))
       if (!isValidDirectSource) {
         REMOTE_HOST.sendDownloadResult({
           jobId,
@@ -177,13 +229,21 @@ async function handleIncomingDownload ({ jobId, payload }) {
         return
       }
       let derivedHash = rawHash
-      if (!derivedHash && typeof torrentID === 'string') {
-        const m = torrentID.match(/xt=urn:btih:([a-f0-9]{40})/i)
-        if (m) derivedHash = m[1].toLowerCase()
+      if (typeof torrentID === 'string') {
+        const magHash = extractMagnetInfoHashHex(torrentID)
+        if (rawHash && magHash && magHash !== rawHash) {
+          REMOTE_HOST.sendDownloadResult({
+            jobId,
+            result: { ok: false, statusCode: 422, error: 'Magnet infohash mismatch' }
+          })
+          return
+        }
+        if (!derivedHash && magHash) derivedHash = magHash
       }
       const search = media || ep != null ? { ...(media ? { media } : {}), ...(ep != null ? { episode: ep } : {}) } : null
       const stageOpts = {
-        unattended: true,
+        unattended: true, // nobody at the PC can answer a question
+        askedByViewer: true, // and still a viewer's own wish: it lifts an earlier drop of the episode
         ...(payload.fileIndexHints?.length ? { fileIndexHints: payload.fileIndexHints } : {}),
         ...(payload.extrasTarget ? { extrasTarget: true, ...(payload.extrasKind ? { extrasKind: payload.extrasKind } : {}) } : {}),
         ...(payload.seasonHint ? { seasonHint: payload.seasonHint } : {}),
@@ -207,12 +267,19 @@ async function handleIncomingDownload ({ jobId, payload }) {
         derivedHash || false,
         seasonalPath,
         payload.episodes || (ep != null ? [ep] : undefined),
-        Object.keys(stageOpts).length ? stageOpts : undefined
+        stageOpts
       )
       if (stageRes?.waiting === 'download_folder') {
         REMOTE_HOST.sendDownloadResult({
           jobId,
           result: { ok: false, statusCode: 422, error: 'Choose a download folder on your PC in Settings first' }
+        })
+        return
+      }
+      if (!stageRes?.queued) {
+        REMOTE_HOST.sendDownloadResult({
+          jobId,
+          result: { ok: false, statusCode: 422, error: 'Download could not be queued on your PC right now' }
         })
         return
       }
@@ -225,14 +292,25 @@ async function handleIncomingDownload ({ jobId, payload }) {
     if (payload?.anilistId && ep != null) {
       const { grabShow } = await import('@/modules/seasonal/grab/client.js')
       const res = await grabShow({ anilistId: payload.anilistId, episode: ep, media })
-      if (res?.ok) {
+      const isTaken = Boolean(res?.ok && !res?.picker)
+      if (isTaken && !(Number(res?.enqueued) > 0) && Number(res?.matched) > 0) {
+        REMOTE_HOST.sendDownloadResult({ jobId, result: { ok: true, status: 'on_disk', message: `${showName}${epText}` } })
+      } else if (isTaken && Number(res?.enqueued) > 0) {
         toast.success('Queued from remote device', { description: `${showName}${epText}` })
         REMOTE_HOST.sendDownloadResult({ jobId, result: { ok: true, status: 'queued', message: `${showName}${epText}` } })
         scheduleSync()
       } else {
+        const rawCode = res?.picker?.reason || res?.reason || ''
+        let plainErr = 'No suitable release found for this episode'
+        if (rawCode) {
+          try {
+            const { reasonLabel } = await import('@/modules/seasonal/grab/reasons.js')
+            plainErr = reasonLabel(rawCode) || plainErr
+          } catch {}
+        }
         REMOTE_HOST.sendDownloadResult({
           jobId,
-          result: { ok: false, statusCode: 422, error: res?.reason || 'No suitable release found for this episode' }
+          result: { ok: false, statusCode: 422, error: plainErr }
         })
       }
       return
@@ -251,6 +329,50 @@ async function handleIncomingDownload ({ jobId, payload }) {
   }
 }
 
+/** Sends the PC's own state to its server. Only what was in it counts as sent, and only once the server has taken it. */
+function pushHostProfile () {
+  const localProfile = buildLocalSyncedProfile()
+  REMOTE_HOST.syncProfile({ ...localProfile, account: cache.cacheID })
+    .then((taken) => {
+      if (!(Number(taken?.updatedAt) >= localProfile.updatedAt)) return
+      markLocalSyncedSettingsBaseline(localProfile.settings)
+      try { calendarSyncBridge.markSynced?.(localProfile.watchCalendar) } catch {}
+    })
+    .catch(() => {})
+}
+
+/** What the server has. It is told whose watch history is shown here: of another account's it must not give the "started over" marks. */
+const askHostProfile = () => REMOTE_HOST.syncProfile({ isQuestion: true, account: cache.cacheID })
+
+let hostRunningSynced = false
+let hostSyncGen = 0
+
+async function syncHostOnRunning (st, { force = false } = {}) {
+  if (!st?.running) {
+    takenFiles = takenAudio = null
+    hostRunningSynced = false
+    hostSyncGen++
+    return
+  }
+  if (hostRunningSynced && !force) return
+  hostRunningSynced = true
+  const gen = ++hostSyncGen
+  scheduleSync()
+  scheduleProgressSync()
+  REMOTE_HOST.syncAccounts(buildLocalAccountsSnapshot()).catch(() => {})
+  // Apply any persisted profile snapshot from the host disk BEFORE pushing local state so
+  // updates made by paired devices while the PC was offline are never clobbered at startup.
+  if (settings.value?.remoteServer?.syncProfile !== false || settings.value?.remoteServer?.syncSettings === true) {
+    try {
+      const persisted = await askHostProfile()
+      if (gen !== hostSyncGen || !remoteHostStatus.value?.running) return
+      if (persisted?.updatedAt) applyRemoteSyncedProfile(persisted, { serverKey: OWN_HOST })
+    } catch {}
+    if (gen !== hostSyncGen || !remoteHostStatus.value?.running) return
+    pushHostProfile()
+  }
+}
+
 export async function refreshRemoteHostStatus () {
   if (!REMOTE_HOST.supported) return remoteHostStatus.value
   const st = await REMOTE_HOST.getStatus().catch(() => null)
@@ -261,14 +383,9 @@ export async function refreshRemoteHostStatus () {
 export async function configureRemoteHost (next) {
   if (!REMOTE_HOST.supported) return null
   const st = await REMOTE_HOST.configure(next)
-  if (st && typeof st === 'object') remoteHostStatus.set(st)
-  if (st?.running) {
-    scheduleSync()
-    scheduleProgressSync()
-    REMOTE_HOST.syncAccounts(buildLocalAccountsSnapshot()).catch(() => {})
-    if (settings.value?.remoteServer?.syncProfile !== false) {
-      REMOTE_HOST.syncProfile(buildLocalSyncedProfile()).catch(() => {})
-    }
+  if (st && typeof st === 'object') {
+    remoteHostStatus.set(st)
+    await syncHostOnRunning(st, { force: true })
   }
   return st
 }
@@ -294,9 +411,15 @@ export async function regenerateRemoteToken () {
 export function initRemoteHostBridge () {
   if (initialized || !REMOTE_HOST.supported) return
   initialized = true
+  // The first library sent is taken for the whole one, so it must not go out before the Library itself (initLibrary) has read it.
+  if (!Object.keys(libraryDiskMap.value || {}).length) loadDiskMap()
+  if (!Object.keys(libraryAudioMap.value || {}).length) loadAudioMap()
 
   REMOTE_HOST.onStatus((st) => {
-    if (st && typeof st === 'object') remoteHostStatus.set(st)
+    if (st && typeof st === 'object') {
+      remoteHostStatus.set(st)
+      syncHostOnRunning(st).catch(() => {})
+    }
   })
   REMOTE_HOST.onDownloadRequest((req) => {
     if (req?.jobId) handleIncomingDownload(req)
@@ -310,11 +433,20 @@ export function initRemoteHostBridge () {
         REMOTE_HOST.sendDownloadActionResult({ jobId: req.jobId, result: { ok: false, statusCode: 400, error: 'Missing download hash' } })
         return
       }
-      if (action === 'pause') await pauseTorrent(hash)
+      const lower = hash.toLowerCase()
+      const matching = (stagingTorrents.value || []).find((t) => String(t?.infoHash || '').toLowerCase() === lower)
+      if (action === 'pause') {
+        if (matching?.torbox || matching?.relay) {
+          REMOTE_HOST.sendDownloadActionResult({
+            jobId: req.jobId,
+            result: { ok: false, statusCode: 409, error: 'Server downloads cannot be paused; cancel them instead.' }
+          })
+          return
+        }
+        await pauseTorrent(hash)
+      }
       else if (action === 'resume') resumeTorrent(hash)
       else if (action === 'cancel') {
-        const lower = hash.toLowerCase()
-        const matching = (stagingTorrents.value || []).find((t) => String(t?.infoHash || '').toLowerCase() === lower)
         const isLoaded = String(loadedTorrent.value?.infoHash || '').toLowerCase() === lower
         if (!matching || isLoaded) {
           REMOTE_HOST.sendDownloadActionResult({
@@ -323,9 +455,18 @@ export function initRemoteHostBridge () {
           })
           return
         }
-        // Never wipe already-completed episodes of a multi-episode pack on PC when cancelling remotely.
-        const hasCompletedPackFiles = Array.isArray(matching.episodes) && matching.episodes.length > 1 && matching.episodes.some((e) => e?.done)
-        await untrackTorrent(hash, { destroyStore: !hasCompletedPackFiles })
+        // Never wipe already-completed episodes of a multi-episode pack or kept server/TorBox files on PC when cancelling remotely.
+        const isFromServer = Boolean(matching.torbox || matching.relay)
+        const hasFinishedEpisodes = (Array.isArray(matching.episodes) && matching.episodes.length > 1 && matching.episodes.some((e) => e?.done))
+        // With the episode it was started for, known only until it is removed: one started by hand was fetched again by itself.
+        const { mediaId, episode } = stagedTargetMemory.recall(hash) || {}
+        const target = markedWrong(hash, mediaId, episode) ? null : { anilistId: mediaId, episode }
+        import('@/modules/seasonal/grab/client.js')
+          .then(({ declineGrabs }) => declineGrabs?.([{ infoHash: hash, reason: 'removed', target }]))
+          .catch(() => {})
+        // Taken off the list, the unfinished files beside the finished ones would count as episodes: such a download only stops.
+        if (hasFinishedEpisodes && !isFromServer) await pauseTorrent(hash)
+        else await untrackTorrent(hash, { destroyStore: !isFromServer, onlyOwn: true }) // the phone does not name the files: one that was there before stays
       }
       else {
         REMOTE_HOST.sendDownloadActionResult({ jobId: req.jobId, result: { ok: false, statusCode: 400, error: 'Unknown action' } })
@@ -341,26 +482,44 @@ export function initRemoteHostBridge () {
     const list = stagingTorrents.value || []
     if (action === 'pauseAllDownloads') {
       for (const t of list) {
-        if (t?.infoHash && !t.paused) pauseTorrent(t.infoHash).catch(() => {})
+        if (t?.infoHash && !t.paused && !t.torbox && !t.relay) pauseTorrent(t.infoHash).catch(() => {})
       }
     } else if (action === 'resumeAllDownloads') {
       for (const t of list) {
-        if (t?.infoHash && t.paused) resumeTorrent(t.infoHash)
+        if (t?.infoHash && t.paused && !t.torbox && !t.relay) resumeTorrent(t.infoHash)
       }
     }
   })
   REMOTE_HOST.onProgressUpdate((entries) => {
-    if (Array.isArray(entries) && entries.length) {
+    if (sharesWatchProgress() && Array.isArray(entries) && entries.length) {
       mergeRemoteAnimeProgress(entries)
     }
   })
   REMOTE_HOST.onProfileUpdate((profile) => {
-    if (profile && typeof profile === 'object') {
-      applyRemoteSyncedProfile(profile)
+    if (profile?.renewedSignIn) {
+      signInNews.take(profile.renewedSignIn).then(pushHostAccounts).catch(() => {})
+    } else if (profile && typeof profile === 'object') {
+      const isOwn = profile.account === cache.cacheID // sent while the page changed accounts, it is the other one's
+      applyRemoteSyncedProfile(isOwn ? profile : { ...profile, progressResets: null }, { serverKey: OWN_HOST })
     }
   })
   REMOTE_HOST.onEpisodeDeleted((info) => {
     if (info?.path) {
+      const diskEntry = libraryDiskMap.value?.[info.path] || null
+      const pairs = []
+      const mId = Number(diskEntry?.mediaId ?? info.anilistId) || 0
+      const ep = diskEntry?.episode != null ? Number(diskEntry.episode) : (info.episode != null ? Number(info.episode) : NaN)
+      if (mId > 0 && Number.isFinite(ep) && ep >= 0) {
+        const spanLast = diskEntry?.span && Number.isFinite(Number(diskEntry.span.last)) && Number(diskEntry.span.last) >= ep
+          ? Number(diskEntry.span.last)
+          : ep
+        for (let e = ep; e <= spanLast; e++) pairs.push({ anilistId: mId, episode: e, reason: 'deleted' })
+      }
+      if (pairs.length) {
+        import('@/modules/seasonal/grab/client.js')
+          .then(({ declineGrabs }) => declineGrabs?.(pairs))
+          .catch(() => {})
+      }
       removeDiskPaths([info.path])
       handleDeletedPathsForShelvedTorrents([info.path])
       scheduleSync()
@@ -369,6 +528,8 @@ export function initRemoteHostBridge () {
 
   libraryDiskMap.subscribe(() => scheduleSync())
   libraryAudioMap.subscribe(() => scheduleSync())
+  loadedTorrent.subscribe(() => scheduleSync())
+  activePlayerFiles.subscribe(() => scheduleSync())
   stagingTorrents.subscribe((list) => {
     scheduleSync()
     const items = Array.isArray(list) ? list : []
@@ -376,6 +537,16 @@ export function initRemoteHostBridge () {
     ELECTRON.updateTrayStatus?.({ activeDownloads: items.length, pausedDownloads })
   })
   onAnimeProgressSaved((entry) => scheduleProgressSync(entry))
+
+  // What a device connected to this PC plays, for "Continue here" on the PC's own Home. Each one is taken once: the status comes
+  // again for other reasons after the viewer has continued it.
+  let lastHandoffAt = 0
+  remoteHostStatus.subscribe((st) => {
+    const at = Number(st?.handoff?.updatedAt) || 0
+    if (at === lastHandoffAt) return
+    lastHandoffAt = at
+    takeRemoteHandoff(st?.handoff)
+  })
 
   let lastScreenshotFolder = null
   const syncScreenshotFolder = (folder) => {
@@ -393,11 +564,20 @@ export function initRemoteHostBridge () {
     profilePushTimer = setTimeout(() => {
       profilePushTimer = null
       if (!remoteHostStatus.value?.running) return
-      if (settings.value?.remoteServer?.syncProfile === false) return
-      REMOTE_HOST.syncProfile(buildLocalSyncedProfile()).catch(() => {})
+      const rs = settings.value?.remoteServer
+      if (rs?.syncProfile === false && rs?.syncSettings !== true) return
+      pushHostProfile()
     }, 1000)
     profilePushTimer.unref?.()
   }
+  let wasSharing = sharesWatchProgress()
+  settings.subscribe(() => {
+    const isSharing = sharesWatchProgress()
+    if (isSharing === wasSharing) return
+    wasSharing = isSharing
+    if (isSharing && remoteHostStatus.value?.running) syncHostOnRunning(remoteHostStatus.value, { force: true }).catch(() => {})
+    else scheduleProgressSync()
+  })
   let lastHostSettingsFp = syncedSettingsFingerprint(settings.value)
   let lastHostSyncSettingsOptIn = settings.value?.remoteServer?.syncSettings === true
   settings.subscribe((val) => {
@@ -407,7 +587,21 @@ export function initRemoteHostBridge () {
     if (optIn && !lastHostSyncSettingsOptIn) {
       lastHostSyncSettingsOptIn = true
       lastHostSettingsFp = fp
-      if (!isApplyingRemoteProfile()) scheduleHostProfilePush()
+      if (!isApplyingRemoteProfile()) {
+        // Mirror client opt-in: pull any already-synced paired preferences from the host snapshot BEFORE
+        // pushing PC settings so turning on syncSettings on PC never overwrites paired devices' settings.
+        if (remoteHostStatus.value?.running) {
+          askHostProfile().then((persisted) => {
+            if (persisted?.updatedAt) applyRemoteSyncedProfile(persisted, { forceApplySettings: true, serverKey: OWN_HOST })
+            lastHostSettingsFp = syncedSettingsFingerprint(settings.value)
+            scheduleHostProfilePush()
+          }).catch(() => {
+            scheduleHostProfilePush()
+          })
+        } else {
+          scheduleHostProfilePush()
+        }
+      }
       return
     }
     lastHostSyncSettingsOptIn = optIn
@@ -421,37 +615,27 @@ export function initRemoteHostBridge () {
     }
   })
   localList.onChange?.(({ source }) => {
-    if (source === 'local') scheduleHostProfilePush()
+    if (source === 'local' && settings.value?.remoteServer?.syncProfile !== false) scheduleHostProfilePush()
   })
   calendarSyncBridge.onChange?.(({ source }) => {
-    if (source === 'local') scheduleHostProfilePush()
+    if (source === 'local' && settings.value?.remoteServer?.syncProfile !== false) scheduleHostProfilePush()
   })
   onLocalNotesChange?.(({ source }) => {
-    if (source === 'local') scheduleHostProfilePush()
+    if (source === 'local' && settings.value?.remoteServer?.syncProfile !== false) scheduleHostProfilePush()
   })
-  onAnimeProgressReset(() => scheduleHostProfilePush())
+  onAnimeProgressReset(() => {
+    if (settings.value?.remoteServer?.syncProfile !== false) scheduleHostProfilePush()
+  })
   const pushHostAccounts = () => {
     if (!remoteHostStatus.value?.running) return
     REMOTE_HOST.syncAccounts(buildLocalAccountsSnapshot()).catch(() => {})
   }
   profiles.subscribe(() => pushHostAccounts())
   sync.subscribe(() => pushHostAccounts())
+  signInNews.onRenewed(() => pushHostAccounts()) // a used-up one is no good to a TV
 
-  refreshRemoteHostStatus().then(async (st) => {
-    if (st?.running) {
-      scheduleSync()
-      scheduleProgressSync()
-      REMOTE_HOST.syncAccounts(buildLocalAccountsSnapshot()).catch(() => {})
-      // Apply any persisted profile snapshot from the host disk BEFORE pushing local state so
-      // updates made by paired devices while the PC was offline are never clobbered at startup.
-      if (settings.value?.remoteServer?.syncProfile !== false) {
-        try {
-          const persisted = await REMOTE_HOST.syncProfile(null)
-          if (persisted?.updatedAt) applyRemoteSyncedProfile(persisted)
-        } catch {}
-        REMOTE_HOST.syncProfile(buildLocalSyncedProfile()).catch(() => {})
-      }
-    }
+  refreshRemoteHostStatus().then((st) => {
+    if (st && typeof st === 'object') return syncHostOnRunning(st)
   }).catch(() => {})
 }
 

@@ -10,12 +10,27 @@
  * written (a copy from another drive, a Usenet program unpacking, the app's own download) is waited for, each file by itself,
  * so one long download never holds back the news of another file. "Finished" is: nothing happened to it for `settleMs`, and
  * its size was the same at two looks that far apart.
+ *
+ * A whole folder moved in or out on the same drive is told of by the system as one name, the folder's, with nothing of the videos
+ * in it: a name that can be a folder is looked at too. One that is there brings its videos in as if each had appeared; one that
+ * went may have held videos, and the scan finds out.
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import * as libraryFs from './libraryFs.js'
 
-const VIDEO_EXT = new Set(['.mkv', '.mp4', '.avi', '.mov', '.wmv', '.flv', '.webm', '.m4v', '.ts', '.m2ts'])
+const MEDIA_EXT = new Set([...libraryFs.VIDEO_EXT, ...libraryFs.AUDIO_EXT])
+/** Endings that are files and never a show's folder: their coming and going is no news. */
+const OTHER_FILE_EXT = new Set([
+  '.part', '.tmp', '.temp', '.crdownload', '.download', '.!qb', '.!ut', '.aria2', '.torrent', '.nzb', '.par2', '.sfv', '.md5',
+  '.srt', '.ass', '.ssa', '.vtt', '.sub', '.idx', '.sup', '.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.ico',
+  '.txt', '.nfo', '.log', '.json', '.xml', '.html', '.pdf', '.cue', '.url', '.lnk', '.ini', '.db', '.zip', '.rar', '.7z', '.exe',
+  '.ttf', '.otf', '.ignore', '.plexignore', '.nomedia'
+])
+const extOf = (name) => path.extname(name).toLowerCase()
+/** The videos and audio files in a folder and the folders inside it. @param {string} folder @returns {Promise<string[]>} */
+const mediaIn = async (folder) => (await fs.promises.readdir(folder, { recursive: true }))
+  .filter((name) => MEDIA_EXT.has(extOf(name))).map((name) => path.join(folder, name))
 /** The most folders watched at once (the download folder, the app's own, and the ones the viewer added). */
 export const MOST_WATCHED = 32
 /** The most files waited for at once; with more, the ones already waited for bring the telling (the scan lists every file). */
@@ -25,17 +40,18 @@ export const MOST_WAITED_FOR = 2_000
  * @param {{
  *   onChange: () => void,
  *   watch?: typeof fs.watch,
- *   stat?: (file: string) => Promise<{ size: number }>,
+ *   stat?: (file: string) => Promise<{ size: number, isDirectory?: () => boolean }>,
+ *   list?: (folder: string) => Promise<string[]>,
  *   settleMs?: number,
  *   apartMs?: number,
  *   now?: () => number
  * }} o `onChange`: a video appeared or went in a watched folder, and is finished; `settleMs`: how long a file must be still
  *   (twice, with the same size) before it is told of; `apartMs`: the least time between two tellings
  */
-export function makeLibraryWatch ({ onChange, watch = fs.watch, stat = fs.promises.stat, settleMs = 5_000, apartMs = 60_000, now = Date.now, allowUncRoot = null }) {
+export function makeLibraryWatch ({ onChange, watch = fs.watch, stat = fs.promises.stat, list = mediaIn, settleMs = 5_000, apartMs = 60_000, now = Date.now, allowUncRoot = null }) {
   /** @type {Map<string, { close: () => void }>} */
   const watchers = new Map()
-  /** The files that appeared, went or were renamed and are not told of yet: full path to when something last happened to it and its size at the last look. @type {Map<string, { root: string, at: number, size?: number }>} */
+  /** The files that appeared, went or were renamed and are not told of yet: full path to when something last happened to it and its size at the last look. `other`: no video by its name, so perhaps a folder. @type {Map<string, { root: string, at: number, size?: number, other?: boolean }>} */
   const waited = new Map()
   let timer = null
   let looking = false
@@ -63,9 +79,22 @@ export function makeLibraryWatch ({ onChange, watch = fs.watch, stat = fs.promis
         const at = entry.at
         if (lookedAt - at < settleMs) continue
         let size = -1 // not there (it went, or was renamed away)
-        try { size = Number((await stat(file)).size) } catch (_) {}
+        let inside = null
+        try {
+          const found = await stat(file)
+          size = Number(found.size)
+          if (entry.other) inside = found.isDirectory?.() ? await list(file) : []
+        } catch (_) {
+          if (size !== -1) inside = []
+        }
         if (closed) return
         if (waited.get(file) !== entry || entry.at !== at) continue // something happened to it meanwhile
+        if (inside) {
+          // Its videos are waited for like any other: one still being copied is not told of early.
+          waited.delete(file)
+          for (const video of inside) if (!waited.has(video) && waited.size < MOST_WAITED_FOR) waited.set(video, { root: entry.root, at: lookedAt })
+          continue
+        }
         if (entry.size === size) {
           waited.delete(file)
           finished++
@@ -84,13 +113,13 @@ export function makeLibraryWatch ({ onChange, watch = fs.watch, stat = fs.promis
     plan()
   }
   const seen = (root) => (event, file) => {
-    if (closed || !watchers.has(root) || typeof file !== 'string' || !VIDEO_EXT.has(path.extname(file).toLowerCase())) return
+    if (closed || !watchers.has(root) || typeof file !== 'string' || !file || OTHER_FILE_EXT.has(extOf(file))) return
     const full = path.join(root, file)
     const entry = waited.get(full)
     // 'rename': a name appeared, went or changed. 'change': a file's content is being written, which is news only for a file
     // already waited for (it is not finished yet).
     if (entry) entry.at = now()
-    else if (event === 'rename' && waited.size < MOST_WAITED_FOR) waited.set(full, { root, at: now() })
+    else if (event === 'rename' && waited.size < MOST_WAITED_FOR) waited.set(full, { root, at: now(), ...(MEDIA_EXT.has(extOf(file)) ? {} : { other: true }) })
     else return
     plan()
   }

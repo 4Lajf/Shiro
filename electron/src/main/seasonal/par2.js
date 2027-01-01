@@ -185,19 +185,47 @@ async function invert (a, pause) {
  * Check a downloaded file against its repair files and rebuild its damaged slices.
  * @param {{ filePath: string, fileName: string, par2: Buffer[], pause?: () => Promise<void> }} o `fileName`: the name the post gives
  *   the file (matched against the set's own); `pause`: called between slices so a long repair does not hold the app
- * @returns {Promise<{ ok: true, repaired: number } | { ok: false, reason: 'not_repairable' } | { ok: false, reason: 'needs_more', damaged: number, have: number }>}
+ *   Nothing is written before the set is known to be this file's: by its name, or by slices of the file it describes.
+ * @returns {Promise<{ ok: true, repaired: number } | { ok: false, reason: 'not_repairable' | 'other_file' } | { ok: false, reason: 'needs_more', damaged: number, have: number }>}
  */
 const MAX_PAR2_SLICE_BYTES = 16 * 1024 * 1024
 const MAX_PAR2_SLICE_COUNT = 32_768
 const MAX_PAR2_REPAIR_SLICES = 1024
 const DEFAULT_MAX_PAR2_FILE_BYTES = 64 * 1024 * 1024 * 1024
 
+/**
+ * Whether a file holds a slice this set describes, in its place: the set is then this file's, whatever name it gives. Slices of
+ * zeros say nothing (a hole in the file is one, and any file may have them). Only reads.
+ * @param {string} filePath @param {any} set a set of one file @param {() => Promise<void>} pause
+ */
+async function holdsSlicesOf (filePath, set, pause) {
+  const desc = set.files.get(set.main.ids[0])
+  const md5s = set.ifsc.get(desc.id) || []
+  const size = set.main.sliceSize
+  const handle = await fs.promises.open(filePath, 'r')
+  try {
+    for (let i = 0; i < md5s.length && i < MAX_PAR2_SLICE_COUNT && i * size < desc.length; i++) {
+      const buf = Buffer.alloc(size)
+      const { bytesRead } = await handle.read(buf, 0, Math.min(size, desc.length - i * size), i * size)
+      if (!bytesRead) return false
+      if (buf.some((byte) => byte !== 0) && md5(buf).equals(md5s[i])) return true
+      if (i % 64 === 63) await pause()
+    }
+    return false
+  } finally {
+    await handle.close().catch(() => {})
+  }
+}
+
 export async function repairFile ({ filePath, fileName, par2, maxFileBytes = DEFAULT_MAX_PAR2_FILE_BYTES, pause = () => new Promise((resolve) => setImmediate(resolve)) }) {
   const sets = (par2 instanceof Map ? [...par2.values()] : [...readPar2(par2).values()])
     .filter((s) => s.main && s.main.sliceSize > 0 && s.main.sliceSize % 4 === 0 && s.main.sliceSize <= MAX_PAR2_SLICE_BYTES)
   const want = String(fileName || '').toLowerCase()
-  const set = sets.find((s) => s.main.ids.length === 1 && s.files.get(s.main.ids[0])?.name.toLowerCase() === want) ||
-    (sets.length === 1 && sets[0].main.ids.length === 1 ? sets[0] : null)
+  const single = sets.filter((s) => s.main.ids.length === 1 && s.files.get(s.main.ids[0]))
+  let set = single.find((s) => s.files.get(s.main.ids[0]).name.toLowerCase() === want)
+  // No set by that name (a post with made-up names): the one whose slices are in the file.
+  for (const s of set ? [] : single) if (!set && await holdsSlicesOf(filePath, s, pause)) set = s
+  if (!set && single.length) return { ok: false, reason: 'other_file' }
   const desc = set && set.files.get(set.main.ids[0])
   const sliceMd5s = desc && set.ifsc.get(desc.id)
   const size = set?.main.sliceSize || 0
@@ -210,8 +238,7 @@ export async function repairFile ({ filePath, fileName, par2, maxFileBytes = DEF
   let repaired = 0
   const handle = await fs.promises.open(filePath, 'r+')
   try {
-    // The written part may be short (its last articles missing) or padded: it is the file's declared length from here on.
-    await handle.truncate(desc.length)
+    // The written part may be short (its last articles missing) or padded: read as the file's declared length (a short end as zeros).
     const read = async (i) => {
       const buf = Buffer.alloc(size)
       await handle.read(buf, 0, Math.min(size, desc.length - i * size), i * size)
@@ -224,6 +251,7 @@ export async function repairFile ({ filePath, fileName, par2, maxFileBytes = DEF
       if (i % 64 === 63) await pause()
     }
     if (!damaged.length) {
+      await handle.truncate(desc.length)
       await handle.close().catch(() => {})
       return (await fileMd5(filePath)).equals(desc.md5) ? { ok: true, repaired: 0 } : { ok: false, reason: 'not_repairable' }
     }
@@ -243,6 +271,7 @@ export async function repairFile ({ filePath, fileName, par2, maxFileBytes = DEF
     }
     const inv = await invert(use.map((e) => damaged.map((i) => EXP[(logs[i] * e) % ORDER])), pause)
     if (!inv) return { ok: false, reason: 'not_repairable' }
+    await handle.truncate(desc.length)
     for (let j = 0; j < damaged.length; j++) {
       const out = new Uint16Array(size >> 1)
       for (let r = 0; r < use.length; r++) if (inv[j][r]) mulAdd(out, acc[r], LOG[inv[j][r]])

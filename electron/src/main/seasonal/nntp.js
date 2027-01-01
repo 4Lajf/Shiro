@@ -8,8 +8,9 @@
  * stays a straight reading of the protocol.
  *
  * Every failure carries a `code` the downloader turns into words: `AUTH_FAILED` (the server refused the login: 481/482/502 to
- * AUTHINFO, or 480 to a command), `ARTICLE_MISSING` (430), and the connection kinds (`ECONNREFUSED` and the other socket codes,
- * `ETIMEDOUT`, `CONNECTION_CLOSED`, `SERVER_REFUSED` for a greeting or reply the server would not serve).
+ * AUTHINFO, or 480 to a command), `TOO_MANY_CONNECTIONS` (the greeting or the login was refused because the account's connections are
+ * all taken), `ARTICLE_MISSING` (430), and the connection kinds (`ECONNREFUSED` and the other socket codes,
+ * `ETIMEDOUT`, `CONNECTION_CLOSED`, `BAD_ACCOUNT` for an account that cannot be used as it was typed, `SERVER_REFUSED` for a greeting or reply the server would not serve).
  */
 import net from 'node:net'
 import tls from 'node:tls'
@@ -70,16 +71,16 @@ export class NntpConnection {
       const { host, tls: useTls = true } = this.opts
       const port = this.opts.port != null && this.opts.port !== '' ? Number(this.opts.port) : (useTls ? 563 : 119)
       if (!host || typeof host !== 'string' || /[\r\n\0\s]/.test(host)) {
-        return reject(nntpError('Invalid NNTP host', 'EINVAL'))
+        return reject(nntpError('Invalid NNTP host', 'BAD_ACCOUNT'))
       }
       if (!Number.isInteger(port) || port < 1 || port > 65535) {
-        return reject(nntpError('Invalid NNTP port', 'EINVAL'))
+        return reject(nntpError('Invalid NNTP port', 'BAD_ACCOUNT'))
       }
       if (this.opts.user != null && /[\r\n\0]/.test(String(this.opts.user))) {
-        return reject(nntpError('Invalid NNTP username', 'EINVAL'))
+        return reject(nntpError('Invalid NNTP username', 'BAD_ACCOUNT'))
       }
       if (this.opts.pass != null && /[\r\n\0]/.test(String(this.opts.pass))) {
-        return reject(nntpError('Invalid NNTP password', 'EINVAL'))
+        return reject(nntpError('Invalid NNTP password', 'BAD_ACCOUNT'))
       }
       const onError = (e) => { this.destroy(); reject(e) }
 
@@ -123,7 +124,7 @@ export class NntpConnection {
     }).then(async (greeting) => {
       if (!/^20[01]/.test(String(greeting.line))) {
         this.destroy()
-        throw nntpError(`NNTP rejected connection: ${greeting.line}`, 'SERVER_REFUSED')
+        throw nntpError(`NNTP rejected connection: ${greeting.line}`, isAccountFull(greeting.line) ? 'TOO_MANY_CONNECTIONS' : 'SERVER_REFUSED')
       }
       if (this.opts.user) {
         try {
@@ -296,11 +297,19 @@ export class NntpConnection {
 }
 
 /**
- * A refused login. 481/482/502 to AUTHINFO are the server saying no to these credentials; any other reply (a busy or broken
- * server) is a server refusal, not a wrong password.
+ * Whether a server turns a connection away because the account has no more of them. There is no code of its own for that: servers say it
+ * with 400, 481, 482 or 502, in words ("too many connections", "connection limit reached").
+ * @param {string} line
+ */
+const isAccountFull = (line) => /\btoo many\b.{0,30}\b(?:connections?|sessions?|logins?)\b|\b(?:connections?|sessions?)\b.{0,30}\b(?:limit|exceeded|maximum|in use)\b|\b(?:limit|exceeded|max(?:imum)?)\b.{0,30}\b(?:connections?|sessions?)\b/i.test(String(line))
+
+/**
+ * A refused login. 481/482/502 to AUTHINFO are the server saying no to these credentials, unless it says that the account is full; any
+ * other reply (a busy or broken server) is a server refusal, not a wrong password.
  * @param {string} line
  */
 function authError (line) {
+  if (isAccountFull(line)) return nntpError(`NNTP account full: ${line}`, 'TOO_MANY_CONNECTIONS')
   return /^(481|482|502)/.test(String(line))
     ? nntpError(`NNTP auth failed: ${line}`, 'AUTH_FAILED')
     : nntpError(`NNTP auth not accepted: ${line}`, 'SERVER_REFUSED')

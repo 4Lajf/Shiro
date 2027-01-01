@@ -1,11 +1,12 @@
 import lavenshtein from 'js-levenshtein'
 import { aniListTook } from '@/modules/providers/lib/refusedUpdates.js'
 import { tellDroppedUpdate } from '@/modules/providers/lib/refusedUpdateNotice.js'
+import { siteIsFailing } from '@/modules/providers/listSyncRules.js'
 import { aniListNoAnswer } from '@/modules/notFinal.js'
 import { writable } from 'simple-store-svelte'
 import Bottleneck from 'bottleneck'
 
-import { alToken, settings, validateToken } from '@/modules/settings.js'
+import { alToken, settings, profiles, validateToken, confirmRefusal } from '@/modules/settings.js'
 import { malDubs } from '@/modules/anime/animedubs.js'
 import { isSubbedProgress, getMediaMaxEp } from '@/modules/anime/anime.js'
 import { filterChinesePageResponse } from '@/modules/anime/chineseFilter.js'
@@ -13,21 +14,37 @@ import { getRandomInt, sleep, debounce, uniqueStore, normalizeASCII } from '@/mo
 import { printError, status } from '@/modules/networking.js'
 import { cache, caches, mediaCache } from '@/modules/cache.js'
 import { MutationQueue } from '@/modules/providers/lib/mutationqueue.js'
+import { createWriteLine } from '@/modules/providers/lib/writeLine.js'
+import { alreadyHolds, afterNoAnswer } from '@/modules/providers/lib/changes.js'
 import { malClient } from '@/modules/providers/myanimelist/myanimelist.js'
 import { queueNotification } from '@/modules/notification/manager.js'
+import { newestNotice } from '@/modules/notification/told.js'
 import Helper from '@/modules/providers/helper.js'
 import { queryObjects, mediaTitle, altMediaTitle } from './mediaQuery.js'
 import { retryWait } from './retryWait.js'
+import { signInDropped } from '@/modules/providers/signInVerdict.js'
+import { withTicked } from '@/modules/providers/listEditor.js'
 import { emptyCompoundAnswer } from './compoundAnswer.js'
-import { withLatestAirTimes } from './latestAirTimes.js'
+import { withLatestAirTimes, mediasOf } from './latestAirTimes.js'
+import { toast } from 'svelte-sonner'
 import Debug from 'debug'
 const debug = Debug('ui:anilist')
 const trace = Debug('net:anilist')
 
-const date = new Date()
+/** The answer to what an expired sign-in cannot be told. */
+const signInAgain = () => ({ data: null, errors: [{ message: 'Your AniList sign-in has expired. Open Profiles and sign in again.', status: 401 }] })
+
 export const seasons = ['WINTER', 'SPRING', 'SUMMER', 'FALL']
-export const currentSeason = seasons[Math.floor((date.getMonth() / 12) * 4) % 4]
-export const currentYear = date.getFullYear()
+/** The season and the year it is now: they move on while the app stays open (`keepSeason`), so they are read when they are needed. */
+export let currentSeason
+export let currentYear
+function keepSeason () {
+  const date = new Date()
+  currentSeason = seasons[Math.floor((date.getMonth() / 12) * 4) % 4]
+  currentYear = date.getFullYear()
+}
+keepSeason()
+setInterval(keepSeason, 60_000).unref?.()
 
 /**
  * @param {import('./al.d.ts').Media & {lavenshtein?: number}} media
@@ -99,6 +116,7 @@ mediaListEntry {
   private,
   customLists(asArray: true),
   score(format: POINT_10),
+  scoreRaw: score(format: POINT_100),
   updatedAt,
   startedAt {
     year,
@@ -204,6 +222,7 @@ class AnilistClient {
         const hold = retryWait(error, 0)
         if (hold?.holdAll) this.rateLimitPromise = sleep(hold.ms).then(() => { this.rateLimitPromise = null })
       }
+      if (meta?.ownRetry) return // asked again, and said, by who sent it (`#writes`)
       const skipNonIdempotentRetry = Boolean(meta?.noRetry)
       // When a stored answer already exists, return it immediately instead of stalling UI behind 3x61s retries (11.29).
       // Only show the error toast once retries are exhausted (or skipped on non-idempotent ToggleFavourite), never on every attempt.
@@ -254,17 +273,31 @@ class AnilistClient {
         debug('Back online with pending mutations, flushing mutation queue...')
         this.#flushMutationQueue()
       })
+      // What an earlier session left waiting for linked AniList profiles is sent at the start too, and tried again every 15 mins.
+      const flushWaiting = () => { if (!status.value.match(/offline/i) && this.mutationQueue.hasPending) this.#flushMutationQueue() }
+      setTimeout(flushWaiting, 0)
+      setInterval(flushWaiting, 1_000 * 60 * 15).unref?.()
     }
   }
 
   numberOfQueries = 0
-  /** @type {(options: RequestInit, meta?: { hasStored?: boolean }) => Promise<any>} */
-  handleRequest = this.limiter.wrap(async (opts, meta) => {
+  /**
+   * @param {RequestInit} opts
+   * @param {{ hasStored?: boolean, noRetry?: boolean, needsSignIn?: boolean }} [meta] `needsSignIn`: asks or changes what only the signed-in
+   *   viewer may, so it is not sent without the sign-in
+   * @param {boolean} [again] sent once more after AniList refused the sign-in
+   */
+  #request = async (opts, meta, again = false) => {
     if (this.rateLimitPromise && meta?.hasStored) throw new Error('AniList is holding back; using stored answer')
     await this.rateLimitPromise
     // Skip using token if its expired, causes fetch to fail for queries that do not need a token.
     if (opts.headers.Authorization && this.userID && this.userID.token === opts.headers.Authorization && this.tokenDropped()) delete opts.headers.Authorization
-    validateToken(opts.headers.Authorization)
+    const expired = !opts.headers.Authorization && this.tokenDropped()
+    if (expired && meta?.needsSignIn) return signInAgain()
+    const token = opts.headers.Authorization
+    validateToken(token)
+    const own = !!token && this.userID?.token === token
+    if (token && !own && this.tokenDropped(token)) return signInAgain() // a linked profile's
     if (status.value.match(/offline/i)) throw new Error('AniList API is temporarily disabled or network is offline')
     trace(`[${this.numberOfQueries}] requesting`, JSON.stringify({ ...opts, headers: { ...opts.headers, Authorization: opts.headers.Authorization ? '[redacted]' : undefined } }))
     this.numberOfQueries++
@@ -285,24 +318,31 @@ class AnilistClient {
     }
     if (!res.ok && res.status !== 404) {
       if (json) {
+        if (token && !again && json.errors?.some?.(error => error.status === 400 && error.message?.match(/invalid token/i))) {
+          // A stray refusal is sent once more. A confirmed one goes on without the sign-in (above), a linked profile's has nothing to go on with.
+          const verdict = await confirmRefusal(token)
+          if (verdict === 'ok' || (verdict === 'refused' && own)) return this.#request(opts, meta, true)
+          if (verdict === 'refused') return signInAgain()
+        }
         for (const error of json?.errors || []) {
-          if (error.status === 400 && error.message?.match(/invalid token/i) && opts.headers.Authorization && !validateToken(opts.headers.Authorization, true)) {
-            return { data: null, errors: [{ message: 'Your AniList sign-in has expired. Open Profiles and sign in again.', status: 401 }] }
-          }
           printError('Search Failed', 'Failed making request to Anilist!\nTry again in a minute.', error)
         }
       } else {
         printError('Search Failed', 'Failed making request to Anilist!\nTry again in a minute.', res)
       }
     }
+    // Without the sign-in AniList says of every show that the viewer has no entry and no favourite: no answer, so the saved ones stay.
+    if (expired) for (const media of mediasOf(json)) { delete media.mediaListEntry; delete media.isFavourite }
     // No body that can be read (an error page): an error, so nothing empty is stored in its place (notFinal.js).
     return json || aniListNoAnswer(res)
-  })
+  }
+  /** @type {(options: RequestInit, meta?: { hasStored?: boolean, noRetry?: boolean, needsSignIn?: boolean }) => Promise<any>} */
+  handleRequest = this.limiter.wrap((opts, meta) => this.#request(opts, meta))
 
   /**
    * @param {string} query
    * @param {Record<string, any>} variables
-   * @param {{ hasStored?: boolean }} [meta]
+   * @param {{ hasStored?: boolean, noRetry?: boolean, ownRetry?: boolean, needsSignIn?: boolean }} [meta] `ownRetry`: who sends it asks again itself
    */
   alRequest (query, variables, meta) {
     const vars =  {
@@ -314,6 +354,7 @@ class AnilistClient {
       }
     }
     if (vars?.variables?.sort === 'OMIT') { delete vars.variables.sort }
+    if (vars?.variables?.token) { delete vars.variables.token }
 
     /** @type {RequestInit} */
     const options = {
@@ -359,24 +400,42 @@ class AnilistClient {
   }
 
   /**
-   * An expired sign-in (marked for signing in again, a month past its expiry): requests go without its token (handleRequest), so a
-   * query only a signed-in viewer may make fails. The "Sign-in expired" message (settings.js validateToken) already told the viewer.
+   * An expired sign-in (signInVerdict.js `signInDropped`): requests go without its token (handleRequest), so a query only a signed-in
+   * viewer may make is not sent. The "Sign-in expired" message (settings.js markRefused) already told the viewer.
+   * @param {string} [token] a linked profile's; the signed-in viewer's own without one
    */
-  tokenDropped () {
-    const viewer = this.userID
-    return !!(viewer?.reauth && (!viewer.expires_in || Math.floor(Date.now() / 1_000) >= viewer.expires_in + 30 * 24 * 60 * 60))
+  tokenDropped (token) {
+    return signInDropped(token && token !== this.userID?.token ? profiles.value.find(profile => profile?.token === token) : this.userID)
+  }
+
+  /** Whether a change waits in the queue now: offline, or AniList refused the sign-in and the viewer has to sign in again first. @param {string} [token] */
+  #changeWaits (token) {
+    return !!(status.value.match(/offline/i) && settings.value.offlineSync) || this.tokenDropped(token)
+  }
+
+  #toldExpired = false
+  /** Said once per start: the lists shown are the saved ones until the viewer signs in again. */
+  #tellExpired () {
+    if (this.#toldExpired) return
+    this.#toldExpired = true
+    toast.error('Sign-in expired', {
+      id: `anilist-sign-in-${this.userID?.viewer?.data?.Viewer?.id}`,
+      description: `Your AniList sign-in for ${this.userID?.viewer?.data?.Viewer?.name} has expired. Open Profiles and sign in again to keep your list up to date.`,
+      duration: Infinity
+    })
   }
 
   async findNewNotifications() {
     // Read after the block below, so both live at function scope.
     let lastNotified
+    let notifications
     let newNotifications = []
     // Notifications need the sign-in: with an expired one the query only failed, "Search Failed ... 401 - Unauthorized" at every
     // launch and every 5 minutes (seen on the smoke account 2026-11-10).
     if (settings.value.aniNotify !== 'none' && !this.tokenDropped()) {
       debug('Checking for new AniList notifications')
       const res = await this.getNotifications()
-      const notifications = res?.data?.Page?.notifications
+      notifications = res?.data?.Page?.notifications
       lastNotified = cache.getEntry(caches.NOTIFICATIONS, 'lastAni')
       newNotifications = (lastNotified > 0) && notifications ? notifications.filter(({createdAt}) => createdAt > lastNotified) : []
       debug(`Found ${newNotifications?.length} new notifications`)
@@ -405,7 +464,8 @@ class AnilistClient {
         }
       }
     }
-    if ((newNotifications?.length > 0) || (lastNotified <= 1)) cache.setEntry(caches.NOTIFICATIONS, 'lastAni', Date.now() / 1_000)
+    // AniList's own time, not this clock's: one made before this check by AniList's would never be told. No answer moves nothing.
+    if (notifications && ((newNotifications.length > 0) || (lastNotified <= 1))) cache.setEntry(caches.NOTIFICATIONS, 'lastAni', newestNotice(lastNotified, notifications))
   }
 
   /** @returns {Promise<import('./al.d.ts').PagedQuery<{ notifications: { id: number, type: string, createdAt: number, episode: number, media: import('./al.d.ts').Media}[] }>>} */
@@ -446,7 +506,7 @@ class AnilistClient {
         }
       }
     }`
-    return cache.cacheEntry(caches.QUERY_NOTIFICATIONS, 'anilist_related_airing', variables, this.alRequest(query, variables), Date.now() + 4 * 60 * 1_000) // expire after 4 minutes as this will be re-cached by our 5-minute interval.
+    return cache.cacheEntry(caches.QUERY_NOTIFICATIONS, 'anilist_related_airing', variables, this.alRequest(query, variables, { needsSignIn: true }), Date.now() + 4 * 60 * 1_000) // expire after 4 minutes as this will be re-cached by our 5-minute interval.
   }
 
   /** @param {any} res */
@@ -461,20 +521,30 @@ class AnilistClient {
     variables.id = variables.userID || this.userID?.viewer?.data?.Viewer?.id
     const userSort = variables.sort || 'UPDATED_TIME_DESC'
     if (!variables.sort || Helper.isUserSort(variables)) variables.sort = 'UPDATED_TIME_DESC'
-    const { token: _omitToken, ...cacheVars } = variables
+    const { token, ...cacheVars } = variables
     const cacheKey = JSON.stringify(cacheVars)
+    // A linked profile's list is read and handed back, never stored: the app's show data holds the signed-in viewer's own entries, and
+    // storing a list puts its entries there.
+    const linked = Boolean(token)
     if (!variables.id) {
       debug('Cannot fetch user lists: missing AniList user id')
       return { data: null, errors: [{ message: 'Not signed in to AniList. Open Profiles and sign in.' }] }
     }
-    const cachedEntry = !ignoreCache && this.sortListEntries(userSort, await cache.cachedEntry(caches.USER_LISTS, cacheKey, ignoreExpiry || status.value.match(/offline/i)))
+    const cachedEntry = !ignoreCache && !linked && this.sortListEntries(userSort, await cache.cachedEntry(caches.USER_LISTS, cacheKey, ignoreExpiry || status.value.match(/offline/i)))
     if (this.#hasListData(cachedEntry)) return cachedEntry
+
+    // Read without the sign-in, the list would come back with every entry empty: the saved one is shown instead, and nothing is stored.
+    if (!linked && this.tokenDropped()) {
+      this.#tellExpired()
+      const saved = this.sortListEntries(userSort, await cache.cachedEntry(caches.USER_LISTS, cacheKey, true))
+      return this.#hasListData(saved) ? { ...saved, fromStale: true } : signInAgain()
+    }
 
     if (!ignoreCache && this.#userListsInflight.has(cacheKey)) {
       return this.sortListEntries(userSort, await this.#userListsInflight.get(cacheKey))
     }
 
-    this.mutationQueue.isFetchingList = true
+    if (!linked) this.mutationQueue.isFetchingList = true
     const fetchPromise = (async () => {
       try {
         // Bulk list fetch must stay lean — full queryObjects + Complex recommendations time out on large lists.
@@ -494,7 +564,7 @@ class AnilistClient {
         let res
         for (let attempt = 1; attempt <= 3; attempt++) { // VERY large user lists can sometimes result in a timeout, typically trying again succeeds.
           try {
-            res = await this.alRequest(query, variables)
+            res = await this.alRequest(query, variables, { needsSignIn: true })
           } catch (error) {
             res = { data: null, errors: [{ message: String(error?.message || error?.statusText || error), status: error?.status }] }
             break
@@ -514,7 +584,7 @@ class AnilistClient {
 
         // Never cache or return a failed payload as the live list — fall back to expired cache first.
         if (!this.#hasListData(res)) {
-          const fallback = this.sortListEntries(userSort, await cache.cachedEntry(caches.USER_LISTS, cacheKey, true))
+          const fallback = linked ? null : this.sortListEntries(userSort, await cache.cachedEntry(caches.USER_LISTS, cacheKey, true))
           if (this.#hasListData(fallback)) {
             debug('Using expired cached user lists after fetch failure')
             return { ...fallback, fromStale: true }
@@ -525,7 +595,11 @@ class AnilistClient {
             : { data: null, errors: [{ message: `Failed to load your AniList anime lists${statusHint}. The request timed out or returned no data. Try again shortly.` }] }
         }
 
-        return await cache.cacheEntry(caches.USER_LISTS, cacheKey, cacheVars, await withLatestAirTimes(this, res), Date.now() + 14 * 60 * 1_000) // expire after 14 minutes as this will be re-cached by our 15-minute interval.
+        if (linked) return res
+        const stored = await cache.cacheEntry(caches.USER_LISTS, cacheKey, cacheVars, await withLatestAirTimes(this, res), Date.now() + 14 * 60 * 1_000) // expire after 14 minutes as this will be re-cached by our 15-minute interval.
+        // Whoever asked for it: what was saved while it was read goes back over it, once the reader has taken the list.
+        setTimeout(() => this.#flushMutationQueue().catch(error => debug('Failed to put the edits made meanwhile back on the list:', error)), 0).unref?.()
+        return stored
       } finally {
         if (this.#userListsInflight.get(cacheKey) === fetchPromise) this.#userListsInflight.delete(cacheKey)
         if (this.#userListsInflight.size === 0) this.mutationQueue.isFetchingList = false
@@ -582,15 +656,79 @@ class AnilistClient {
     return res
   }
 
-  async entry(variables) {
+  /**
+   * @param {Record<string, any>} change `watched`: it comes from playback alone (helper.js `updateEntry`), and `guessedDates`: dates for
+   *   an entry that has none (`waitingNow`); both kept for when it has to wait
+   * @param {{ queued?: boolean, madeAt?: number, heldAt?: number }} [o] `queued`: sent from the queue, which keeps it itself when the sign-in
+   *   is refused; `madeAt`: when the viewer made it; `heldAt`: `updatedAt` of the account's entry, read just now (0: it has none)
+   */
+  async entry(change, { queued = false, madeAt = Date.now(), heldAt } = {}) {
+    const { watched, guessedDates, ...variables } = change
     debug(`Updating entry for ${variables.id}`)
 
-    const progressBefore = this.mutationQueue.getProgressBefore(variables.id) ?? cache.getMedia(variables.id)?.mediaListEntry?.progress ?? null
-    if (status.value.match(/offline/i) && settings.value.offlineSync) {
-      debug(`We are offline and offline syncing is enabled, queuing entry update for media ${variables.id}`)
-      this.mutationQueue.enqueue('entry', variables.id, variables, null, progressBefore, false)
+    const progressBefore = this.mutationQueue.getProgressBefore(variables.id, variables.token) ?? (!variables.token ? cache.getMedia(variables.id)?.mediaListEntry?.progress : null) ?? null
+    const wait = async () => {
+      debug(`Cannot be sent now, queuing entry update for media ${variables.id}`)
+      this.mutationQueue.enqueue('entry', variables.id, change, null, progressBefore, false, { madeAt })
       return { data: { SaveMediaListEntry: { ...(await this.#applyEntry(variables)) } } }
     }
+    if (!queued && this.#changeWaits(variables.token)) return wait()
+
+    const res = await this.#inLine(variables.id, { type: 'entry', change, madeAt, queued, heldAt })
+    const listEntry = res?.data?.SaveMediaListEntry
+    if (!listEntry && !queued && this.tokenDropped(variables.token)) return wait() // refused just now
+    if (listEntry && !variables.token) {
+      this.mutationQueue.enqueue('entry', variables.id, change, listEntry, progressBefore, true, { isOwn: queued, madeAt })
+      await this.updateListEntry(variables.id, listEntry)
+    } else if (listEntry) this.mutationQueue.sent('entry', variables.id, change, { isOwn: queued, madeAt })
+    //TODO: need to implement "else" for anilist syncing functionality. #updateListEntry
+    return res
+  }
+
+  /** The changes of each show, sent in the order they were made (writeLine.js). */
+  #writes = createWriteLine({
+    send: (write) => write.type === 'entry' ? this.#sendEntry(write) : this.#sendDelete(write),
+    waitOf: (error, tries) => status.value.match(/offline/i) ? null : retryWait(error, tries)?.ms ?? null,
+    isRefused: (type, answer) => !aniListTook(type, answer)
+  })
+  /** @param {number} mediaId @param {{ type: 'entry' | 'delete', change: Record<string, any>, madeAt: number, queued: boolean, heldAt?: number }} write */
+  async #inLine (mediaId, write) {
+    try {
+      return await this.#writes.add(`${write.change.token || ''}:${mediaId}`, write)
+    } catch (error) {
+      if (!status.value.match(/offline/i)) await printError('Search Failed', 'Failed making request to Anilist!\nTry again in a minute.', error)
+      return { data: null, errors: [{ message: String(error?.message || error?.statusText || error), status: error?.status }] }
+    }
+  }
+
+  /**
+   * What is sent of a change that got no answer the time before. AniList may have taken it all the same, and another device may have
+   * changed the show since, so the account is asked first: it is not sent blindly over something newer.
+   * @returns {Promise<{ variables?: Record<string, any> | null, answer?: any }>} `answer`: nothing is to be sent, this is what came of it
+   */
+  async #lookedAt ({ change, items, ownAt }) {
+    const { id, token } = change
+    const live = (await this.listEntry({ id, token, userID: token && profiles.value.find(profile => profile?.token === token)?.viewer?.data?.Viewer?.id }, { ownRetry: true }))?.data?.MediaList
+    if (live === undefined) throw new Error('The list entry could not be read')
+    const isByPlayback = !!change.watched
+    const variables = isByPlayback || change.guessedDates ? Helper.waitingNow(live, change) : change // playback goes by its own rules
+    if (live && (!variables || alreadyHolds(live, variables, 'scoreRaw'))) return { answer: { data: { SaveMediaListEntry: live } } }
+    const { taken, isNewer } = afterNoAnswer(live, { items, ownAt, isSame: (entry, sent) => alreadyHolds(entry, sent, 'scoreRaw') })
+    if (taken.length) return { answer: { taken, answer: { data: { SaveMediaListEntry: live } } } }
+    if (!isNewer || isByPlayback) return { variables }
+    if (!token) await this.updateListEntry(id, live)
+    return { answer: { data: null, errors: [{ message: 'AniList did not answer. The show was changed on another device meanwhile.' }] } }
+  }
+
+  async #sendEntry ({ change, items, ownAt, sending }) {
+    let variables = change
+    // Changes laid over each other can name dates only for an entry without any.
+    if (items.some((item) => item.sent.length) || (items.length > 1 && (change.watched || change.guessedDates))) {
+      const looked = await this.#lookedAt({ change, items, ownAt })
+      if (looked.answer) return looked.answer
+      variables = looked.variables
+    }
+    const { watched, guessedDates, ...sent } = variables
 
     // Notes, the private mark and the custom lists are sent only when the caller names them (the list editor): a variable left out
     // leaves that part of the entry as it is on AniList. The answer keeps the score on 10 like every other read of an entry, with
@@ -620,19 +758,8 @@ class AnilistClient {
           }
         }
       }`
-    let res
-    try {
-      res = await this.alRequest(query, variables)
-    } catch (error) {
-      return { data: null, errors: [{ message: String(error?.message || error?.statusText || error), status: error?.status }] }
-    }
-    const listEntry = res?.data?.SaveMediaListEntry
-    if (listEntry && !variables.token) {
-      this.mutationQueue.enqueue('entry', variables.id, variables, listEntry, progressBefore)
-      await this.updateListEntry(variables.id, listEntry)
-    }
-    //TODO: need to implement "else" for anilist syncing functionality. #updateListEntry
-    return res
+    sending(sent)
+    return this.alRequest(query, sent, { needsSignIn: true, ownRetry: true })
   }
 
   /**
@@ -641,12 +768,13 @@ class AnilistClient {
    * when the editor opens on a show that is on the list.
    * Asked as a page of one: AniList answers a single entry that does not exist with a "Not Found" error, while a page with
    * nothing on it is an ordinary answer (both seen 2026-11-27).
-   * @param {{ id: number }} variables the show's AniList id
-   * @returns {Promise<any>} `{ data: { MediaList } }`, MediaList null when the show is not on the list
+   * @param {{ id: number }} variables the show's AniList id @param {{ ownRetry?: boolean }} [meta] as for `alRequest`
+   * @returns {Promise<any>} `{ data: { MediaList } }`, MediaList null when the show is not on the list; no `MediaList` when it could not be read
    */
-  async listEntry (variables) {
-    const userId = this.userID?.viewer?.data?.Viewer?.id
+  async listEntry (variables, meta = {}) {
+    const userId = variables?.userID || (!variables?.token && this.userID?.viewer?.data?.Viewer?.id)
     if (!userId || !variables?.id) return null
+    if (!variables.token && this.tokenDropped()) return signInAgain()
     debug(`Getting the viewer's list entry for ${variables.id}`)
     const query = /* js */`
       query($id: Int, $userId: Int) {
@@ -675,52 +803,65 @@ class AnilistClient {
           }
         }
       }`
-    const res = await this.alRequest(query, { id: variables.id, userId, sort: 'OMIT' })
-    if (!res?.data?.Page) return res
-    return { ...res, data: { MediaList: res.data.Page.mediaList?.[0] || null } }
+    const reqVars = { id: variables.id, userId, sort: 'OMIT', ...(variables.token ? { token: variables.token } : {}) }
+    const res = await this.alRequest(query, reqVars, { ...meta, needsSignIn: true })
+    if (!Array.isArray(res?.data?.Page?.mediaList)) return { ...res, data: null }
+    return { ...res, data: { MediaList: res.data.Page.mediaList[0] || null } }
   }
 
-  async delete(variables) {
+  /** @param {Record<string, any>} variables @param {{ queued?: boolean, madeAt?: number }} [o] as for `entry` */
+  async delete(variables, { queued = false, madeAt = Date.now() } = {}) {
     debug(`Deleting entry for ${variables.id}`)
 
-    if (status.value.match(/offline/i) && settings.value.offlineSync) {
-      debug(`We are offline and offline syncing is enabled, queuing entry deletion for media ${variables.id}`)
-      this.mutationQueue.enqueue('delete', variables.idAni, variables, null, null, false)
+    const wait = async () => {
+      debug(`Cannot be sent now, queuing entry deletion for media ${variables.id}`)
+      this.mutationQueue.enqueue('delete', variables.idAni, variables, null, null, false, { madeAt })
       if (!variables.token) await this.deleteListEntry(variables.idAni)
       return { data: { DeleteMediaListEntry: { deleted: true } } }
     }
+    if (!queued && this.#changeWaits(variables.token)) return wait()
 
+    const res = await this.#inLine(variables.idAni, { type: 'delete', change: variables, madeAt, queued })
+    if (!res?.data?.DeleteMediaListEntry?.deleted && !queued && this.tokenDropped(variables.token)) return wait() // refused just now
+    if (res?.data?.DeleteMediaListEntry?.deleted && !variables.token) {
+      this.mutationQueue.enqueue('delete', variables.idAni, variables, null, null, true, { isOwn: queued, madeAt })
+      await this.deleteListEntry(variables.idAni)
+    } else if (res?.data?.DeleteMediaListEntry?.deleted) this.mutationQueue.sent('delete', variables.idAni, variables, { isOwn: queued, madeAt })
+    //TODO: need to implement "else" for anilist syncing functionality. #deleteListEntry
+    return res
+  }
+
+  async #sendDelete ({ change, isAgain }) {
     const query = /* js */`
       mutation($id: Int) {
         DeleteMediaListEntry(id: $id) {
           deleted
         }
       }`
-    let res
-    try {
-      res = await this.alRequest(query, variables)
-    } catch (error) {
-      return { data: null, errors: [{ message: String(error?.message || error?.statusText || error), status: error?.status }] }
+    const gone = { data: { DeleteMediaListEntry: { deleted: true } } } // not on the list: done
+    let { id } = change
+    if (!id) {
+      // An entry made while offline has no id here: AniList is asked for the one it has now.
+      const live = await this.listEntry({ id: change.idAni, userID: change.userID, token: change.token }, { ownRetry: true })
+      if (live?.data?.MediaList === undefined) return { data: null, errors: live?.errors?.length ? live.errors : [{ message: 'The list entry could not be read' }] }
+      id = live.data.MediaList?.id
+      if (!id) return gone
     }
-    if (res?.data?.DeleteMediaListEntry?.deleted && !variables.token) {
-      this.mutationQueue.enqueue('delete', variables.idAni, variables, null)
-      await this.deleteListEntry(variables.idAni)
-    }
-    //TODO: need to implement "else" for anilist syncing functionality. #deleteListEntry
-    return res
+    const res = await this.alRequest(query, { ...change, id }, { needsSignIn: true, ownRetry: true })
+    return isAgain && !res?.data?.DeleteMediaListEntry?.deleted && aniListTook('delete', res) ? gone : res // the try before this one did it
   }
 
   async updateListEntry(mediaId, listEntry) {
     const result = this.#listPromise.then(async () => {
+      cache.updateMedia([{ ...(await cache.requestMedia(mediaId)), mediaListEntry: listEntry }], undefined, { isRead: false })
       const current = await this.userLists.value
-      if (!this.#hasListData(current)) throw new Error('Cannot update list entry: user lists are not loaded')
+      if (!this.#hasListData(current)) return
       const lists = current.data.MediaListCollection.lists?.map(list => ({ ...list, entries: list.entries.filter(entry => entry.media?.id !== mediaId) }))
       let targetList = lists.find(list => list.status === listEntry?.status)
       if (!targetList) {
         targetList = { status: listEntry?.status, entries: [] }
         lists.push(targetList)
       }
-      cache.updateMedia([{ ...(await cache.requestMedia(mediaId)), mediaListEntry: listEntry }])
       targetList.entries.unshift({ media: await cache.requestMedia(mediaId) })
       const res = Promise.resolve({
         data: {
@@ -729,7 +870,7 @@ class AnilistClient {
           }
         }
       })
-      cache.cacheEntry(caches.USER_LISTS, JSON.stringify({ sort: 'UPDATED_TIME_DESC', id: this.userID?.viewer?.data?.Viewer?.id }), { sort: 'UPDATED_TIME_DESC', id: this.userID?.viewer?.data?.Viewer?.id }, res, (await cache.cachedEntry(caches.USER_LISTS, JSON.stringify({ sort: 'UPDATED_TIME_DESC', id: this.userID?.viewer?.data?.Viewer?.id })))?.expiry || (Date.now() + 14 * 60 * 1_000))
+      cache.cacheEntry(caches.USER_LISTS, JSON.stringify({ sort: 'UPDATED_TIME_DESC', id: this.userID?.viewer?.data?.Viewer?.id }), { sort: 'UPDATED_TIME_DESC', id: this.userID?.viewer?.data?.Viewer?.id }, res, cache.entryExpiry(caches.USER_LISTS, JSON.stringify({ sort: 'UPDATED_TIME_DESC', id: this.userID?.viewer?.data?.Viewer?.id })) || (Date.now() + 14 * 60 * 1_000), { own: true }) // an edit does not make the rest of the list any newer
       this.userLists.value = res
     })
     this.#listPromise = result.catch(() => {})
@@ -738,17 +879,19 @@ class AnilistClient {
 
   async deleteListEntry(mediaId) {
     const result = this.#listPromise.then(async () => {
-      cache.updateMedia([{ ...(await cache.requestMedia(mediaId)), mediaListEntry: null }])
+      cache.updateMedia([{ ...(await cache.requestMedia(mediaId)), mediaListEntry: null }], undefined, { isRead: false })
+      const current = await this.userLists.value
+      if (!this.#hasListData(current)) return
       const res = Promise.resolve({
         data: {
           MediaListCollection: {
-            lists: (await this.userLists.value)?.data?.MediaListCollection?.lists?.map(list => {
-              return {...list, entries: list.entries.filter(entry => entry.media.id !== mediaId)}
+            lists: current.data.MediaListCollection.lists?.map(list => {
+              return { ...list, entries: list.entries.filter(entry => entry.media?.id !== mediaId) }
             })
           }
         }
       })
-      cache.cacheEntry(caches.USER_LISTS, JSON.stringify({ sort: 'UPDATED_TIME_DESC', id: this.userID?.viewer?.data?.Viewer?.id }), { sort: 'UPDATED_TIME_DESC', id: this.userID?.viewer?.data?.Viewer?.id }, res, (await cache.cachedEntry(caches.USER_LISTS, JSON.stringify({ sort: 'UPDATED_TIME_DESC', id: this.userID?.viewer?.data?.Viewer?.id })))?.expiry || (Date.now() + 14 * 60 * 1_000))
+      cache.cacheEntry(caches.USER_LISTS, JSON.stringify({ sort: 'UPDATED_TIME_DESC', id: this.userID?.viewer?.data?.Viewer?.id }), { sort: 'UPDATED_TIME_DESC', id: this.userID?.viewer?.data?.Viewer?.id }, res, cache.entryExpiry(caches.USER_LISTS, JSON.stringify({ sort: 'UPDATED_TIME_DESC', id: this.userID?.viewer?.data?.Viewer?.id })) || (Date.now() + 14 * 60 * 1_000), { own: true }) // an edit does not make the rest of the list any newer
       this.userLists.value = res
     })
     this.#listPromise = result.catch(() => {})
@@ -822,7 +965,12 @@ class AnilistClient {
       const ids = Object.values(searchResults)
       const search = await this.searchIDS({ id: ids, perPage: 50, sort: 'OMIT' })
       const mappedResults = Object.entries(searchResults)?.map(([filename, id]) => [filename, search?.data?.Page?.media?.find(media => media.id === id)])
-      return mappedResults ? cache.cacheEntry(caches.QUERY_COMPOUND, cacheKey, { mappings: true, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, mappedResults, Date.now() + getRandomInt(60, 90) * 60 * 1_000) : cache.cachedEntry(caches.QUERY_COMPOUND, cacheKey, true)
+      // AniList knows these titles but did not hand over every show: no answer for the missing ones, and nothing to store (the Library
+      // kept such files as "matched nothing" for a week). What the app holds already is still used.
+      if ((search?.fromFallback || search?.errors?.length || !Array.isArray(search?.data?.Page?.media)) && mappedResults.some(([, media]) => !media)) {
+        return await cache.cachedEntry(caches.QUERY_COMPOUND, cacheKey, true) || Object.assign(mappedResults.filter(([, media]) => media), { unanswered: true })
+      }
+      return mappedResults ? cache.cacheEntry(caches.QUERY_COMPOUND, cacheKey, { mappings: true, ...(malClient.userID ? { fillLists: () => malClient.userLists.value } : {}) }, mappedResults, Date.now() + getRandomInt(60, 90) * 60 * 1_000) : cache.cachedEntry(caches.QUERY_COMPOUND, cacheKey, true)
     })()
     this.#compoundInflight.set(cacheKey, job)
     job.finally(() => { if (this.#compoundInflight.get(cacheKey) === job) this.#compoundInflight.delete(cacheKey) }).catch(() => {})
@@ -864,7 +1012,7 @@ class AnilistClient {
       }
     })()
 
-    return applyChineseFilter(cache.cacheEntry(caches.QUERY_SEARCH, key, { ...queryVars, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, request, Date.now() + getRandomInt(75, 100) * 60 * 1_000))
+    return applyChineseFilter(cache.cacheEntry(caches.QUERY_SEARCH, key, { ...queryVars, ...(malClient.userID ? { fillLists: () => malClient.userLists.value } : {}) }, request, Date.now() + getRandomInt(75, 100) * 60 * 1_000))
   }
 
   searchIDSingle(variables) {
@@ -890,7 +1038,7 @@ class AnilistClient {
       }
     })()
 
-    return cache.cacheEntry(caches.QUERY_SEARCH_IDS, key, { ...queryVars, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, request, Date.now() + getRandomInt(80, 100) * 60 * 1_000)
+    return cache.cacheEntry(caches.QUERY_SEARCH_IDS, key, { ...queryVars, ...(malClient.userID ? { fillLists: () => malClient.userLists.value } : {}) }, request, Date.now() + getRandomInt(80, 100) * 60 * 1_000)
   }
 
   /** returns {import('./al.d.ts').PagedQuery<{media: import('./al.d.ts').Media[]}>} */
@@ -928,7 +1076,7 @@ class AnilistClient {
       }
     })()
 
-    return cache.cacheEntry(caches.QUERY_SEARCH_IDS, key, { ...queryVars, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, request, Date.now() + getRandomInt(24, 30) * 60 * 1_000)
+    return cache.cacheEntry(caches.QUERY_SEARCH_IDS, key, { ...queryVars, ...(malClient.userID ? { fillLists: () => malClient.userLists.value } : {}) }, request, Date.now() + getRandomInt(24, 30) * 60 * 1_000)
   }
 
   /** returns {import('./al.d.ts').PagedQuery<{media: import('./al.d.ts').Media[]}>} */
@@ -957,7 +1105,7 @@ class AnilistClient {
         if (!res?.data?.Page.pageInfo.hasNextPage) break
         currentPage++
       }
-      return cache.cacheEntry(caches.QUERY_SEARCH_IDS, cacheKey, { ...variables, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, ({ ...(failedRes || failedRes?.errors ? { errors: failedRes?.errors ? failedRes.errors : failedRes } : {}), data: { Page: { pageInfo: { hasNextPage: false }, media: fetchedIDS } }, ...(fromFallback ? { fromFallback } : {}) }), Date.now() + getRandomInt(34, 46) * 60 * 1_000)
+      return cache.cacheEntry(caches.QUERY_SEARCH_IDS, cacheKey, { ...variables, ...(malClient.userID ? { fillLists: () => malClient.userLists.value } : {}) }, ({ ...(failedRes || failedRes?.errors ? { errors: failedRes?.errors ? failedRes.errors : failedRes } : {}), data: { Page: { pageInfo: { hasNextPage: false }, media: fetchedIDS } }, ...(fromFallback ? { fromFallback } : {}) }), Date.now() + getRandomInt(34, 46) * 60 * 1_000)
     })()
     if (!variables.skipCache) {
       this.#searchAllIdsInflight.set(cacheKey, job)
@@ -1048,7 +1196,7 @@ class AnilistClient {
           }
         }
       }`
-    return cache.cacheEntry(caches.QUERY_FOLLOWING, JSON.stringify(variables), variables, this.alRequest(query, variables), Date.now() + getRandomInt(200, 300) * 60 * 1_000)
+    return cache.cacheEntry(caches.QUERY_FOLLOWING, JSON.stringify(variables), variables, this.alRequest(query, variables, { needsSignIn: true }), Date.now() + getRandomInt(200, 300) * 60 * 1_000)
   }
 
   /**
@@ -1087,7 +1235,7 @@ class AnilistClient {
           }
         }
       }`
-    return cache.cacheEntry(caches.QUERY_FOLLOWING, key, { id: variables.id }, this.alRequest(query, { id: variables.id, sort: 'OMIT' }), Date.now() + getRandomInt(20, 30) * 60 * 1_000)
+    return cache.cacheEntry(caches.QUERY_FOLLOWING, key, { id: variables.id }, this.alRequest(query, { id: variables.id, sort: 'OMIT' }, { needsSignIn: true }), Date.now() + getRandomInt(20, 30) * 60 * 1_000)
   }
 
   /**
@@ -1187,10 +1335,6 @@ class AnilistClient {
 
   favourite(variables) {
     debug(`Toggling favourite for ${variables.id}`)
-    const query = /* js */`
-      mutation($id: Int) {
-        ToggleFavourite(animeId: $id) { anime { nodes { id } } } 
-      }`
     const setCachedFavourite = (val) => {
       mediaCache.update((medias) => {
         if (!medias?.[variables.id]) return medias
@@ -1199,22 +1343,65 @@ class AnilistClient {
     }
     const hasExplicitFav = typeof variables.isFavourite === 'boolean'
     if (hasExplicitFav) setCachedFavourite(variables.isFavourite)
-    if (status.value.match(/offline/i) && settings.value.offlineSync) {
-      debug(`We are offline and offline syncing is enabled, queuing favourite for media ${variables.id}`)
+    if (this.#changeWaits()) {
+      debug(`Cannot be sent now, queuing favourite for media ${variables.id}`)
       this.mutationQueue.enqueue('favourite', variables.id, variables, null, null, false)
       return variables.isFavourite
     }
-    this.alRequest(query, variables, { noRetry: true }).then((res) => {
-      if (res?.data?.ToggleFavourite) {
-        this.mutationQueue.enqueue('favourite', variables.id, variables, variables.isFavourite)
-      } else if (hasExplicitFav) {
-        setCachedFavourite(!variables.isFavourite)
-      }
-    }).catch((error) => {
-      if (hasExplicitFav) setCachedFavourite(!variables.isFavourite)
-      debug(`Failed to toggle favourite for ${variables.id}:`, error)
+    // A press made offline still waits: this one takes its place, and keeps waiting there if it cannot be sent now.
+    if (this.mutationQueue.waitingFavourite(variables.id)) this.mutationQueue.enqueue('favourite', variables.id, variables, null, null, false)
+    this.#sendFavourite(variables.id, variables.isFavourite).then(({ wanted, now }) => {
+      if (now === wanted || this.mutationQueue.waitingFavourite(variables.id)) return
+      if (this.tokenDropped()) return this.mutationQueue.enqueue('favourite', variables.id, { ...variables, isFavourite: wanted }, null, null, false) // refused just now
+      if (hasExplicitFav) setCachedFavourite(now ?? !wanted)
+      debug(`Failed to toggle favourite for ${variables.id}`)
     })
     return variables.isFavourite
+  }
+
+  /** What the viewer pressed last for a show, until it is sent. @type {Map<number, boolean>} */
+  #favouriteWanted = new Map()
+  /** The send running for each show. @type {Map<number, Promise<{ wanted: boolean, now: boolean | null }>>} */
+  #favouriteSends = new Map()
+  /**
+   * Brings a show's favourite on AniList to what was pressed last. One send at a time for a show: a press made meanwhile is sent after it.
+   * @param {number} id @param {boolean} wanted
+   * @returns {Promise<{ wanted: boolean, now: boolean | null }>} the last press, and what AniList has now (null: not known)
+   */
+  #sendFavourite (id, wanted) {
+    this.#favouriteWanted.set(id, wanted)
+    if (!this.#favouriteSends.has(id)) {
+      this.#favouriteSends.set(id, (async () => {
+        let sent
+        while (this.#favouriteWanted.has(id)) {
+          const wanted = this.#favouriteWanted.get(id)
+          this.#favouriteWanted.delete(id)
+          sent = { wanted, now: await this.#setFavourite(id, wanted) }
+          if (sent.now === wanted) this.mutationQueue.enqueue('favourite', id, { id, isFavourite: wanted }, wanted)
+        }
+        this.#favouriteSends.delete(id)
+        return sent
+      })())
+    }
+    return this.#favouriteSends.get(id)
+  }
+
+  /**
+   * AniList only offers a toggle: what it has now is read first, and the toggle is sent only when that is not what is wanted.
+   * @param {number} id @param {boolean} wanted
+   * @returns {Promise<boolean | null>} what AniList has afterwards, null when it did not say
+   */
+  async #setFavourite (id, wanted) {
+    const ask = (query) => this.alRequest(query, { id, sort: 'OMIT' }, { noRetry: true, needsSignIn: true }).catch((error) => { debug(`Favourite request for ${id} failed:`, error) })
+    const read = async () => (await ask(/* js */`query($id: Int) { Media(id: $id, type: ANIME) { id, isFavourite } }`))?.data?.Media?.isFavourite ?? null
+    const now = await read()
+    if (now === null || now === wanted) return now
+    const res = await ask(/* js */`
+      mutation($id: Int) {
+        ToggleFavourite(animeId: $id) { anime { nodes { id } } }
+      }`)
+    // A toggle with no answer may have been taken all the same.
+    return aniListTook('favourite', res) ? wanted : read()
   }
 
   /** @param {import('./al.d.ts').Media} media */
@@ -1255,12 +1442,45 @@ class AnilistClient {
       },
       async (mutation) => {
         // Whether AniList took it is answered, so a refusal is not counted as sent (refusedUpdates.js).
+        // Offline again meanwhile: nothing is sent, and it is no refusal either.
         const offline = !!status.value.match(/offline/i)
-        if (mutation.type === 'entry') return aniListTook('entry', await this.entry(mutation.variables), { offline })
-        else if (mutation.type === 'delete') return aniListTook('delete', await this.delete(mutation.variables), { offline })
-        else if (mutation.type === 'favourite') this.favourite(mutation.variables)
+        if (offline) throw new Error('Went offline before the change was sent')
+        // Nor is anything sent with a sign-in AniList refused: the change is kept until the viewer signs in again.
+        const took = (answer) => {
+          if (!answer && this.tokenDropped(mutation.variables?.token)) throw new Error('AniList refused the sign-in')
+          return answer
+        }
+        // A site that fails says nothing of the change: it is no refusal, and two of those a week apart dropped it.
+        const answered = (type, answer) => {
+          const isTaken = answer?.isTakenOff || aniListTook(type, answer, { offline })
+          if (!isTaken && siteIsFailing(answer)) throw new Error('AniList did not take the change now')
+          return took(isTaken)
+        }
+        took(false)
+        if (mutation.type === 'entry') {
+          let { variables } = mutation
+          if (variables.watched || variables.guessedDates) {
+            const live = await this.listEntry(variables)
+            // AniList's own refusal counts as one (dropped after 7 days); a site that fails is asked again for as long as it takes.
+            if (live?.data?.MediaList === undefined && live?.errors?.length && !siteIsFailing(live)) return took(false)
+            if (live?.data?.MediaList === undefined) throw new Error('The list entry could not be read')
+            variables = Helper.waitingNow(live.data.MediaList, variables)
+            if (!variables) return true // the account is past it already
+          }
+          return answered('entry', await this.entry(variables, { queued: true, madeAt: mutation.changedAt ?? mutation.queuedAt }))
+        }
+        else if (mutation.type === 'delete') return answered('delete', await this.delete(mutation.variables, { queued: true, madeAt: mutation.changedAt ?? mutation.queuedAt }))
+        else if (mutation.type === 'favourite') {
+          const { id, isFavourite } = mutation.variables
+          const { wanted, now } = await this.#sendFavourite(id, isFavourite)
+          // The list read before this was sent still had the old state.
+          if (now === wanted && (this.mutationQueue.waitingFavourite(id)?.variables.isFavourite ?? wanted) === wanted) {
+            mediaCache.update((medias) => medias?.[id] ? { ...medias, [id]: { ...medias[id], isFavourite: wanted } } : medias)
+          }
+          return took(now === wanted)
+        }
       },
-      (mutation) => tellDroppedUpdate('AniList', mutation)
+      (mutation, why) => tellDroppedUpdate('AniList', mutation, why)
     )
   }
 
@@ -1278,9 +1498,11 @@ class AnilistClient {
       status: variables.status ?? existing.mediaListEntry?.status,
       progress: variables.episode ?? existing.mediaListEntry?.progress,
       repeat: variables.repeat ?? existing.mediaListEntry?.repeat,
-      score: variables.score ?? existing.mediaListEntry?.score,
+      score: variables.score !== undefined ? Math.round(Number(variables.score) / 10) : existing.mediaListEntry?.score,
+      scoreRaw: variables.score ?? existing.mediaListEntry?.scoreRaw,
       notes: variables.notes ?? existing.mediaListEntry?.notes,
       private: variables.private ?? existing.mediaListEntry?.private,
+      ...(variables.customLists ? { customLists: withTicked(existing.mediaListEntry?.customLists, variables.customLists) } : {}),
       updatedAt: Math.floor(Date.now() / 1_000)
     }
     // A date the caller names is the entry's date (the list editor; one with no year clears it). Otherwise today's where the new
@@ -1377,8 +1599,8 @@ class AnilistClient {
       media = media.filter(_media => {
         if (variables.id && !variables.id.includes(_media.id)) return false
         if (variables.idMal && !variables.idMal.includes(_media.idMal)) return false
-        if (variables.id_not?.includes(_media.id)) return false
-        if (variables.idMal_not?.includes(_media.idMal)) return false
+        if ([variables.id_not].flat().includes(_media.id)) return false // one id or several, as AniList takes them
+        if (_media.idMal && [variables.idMal_not].flat().includes(_media.idMal)) return false
 
         if ((variables.onList === true && !_media.mediaListEntry) || (variables.onList === false && _media.mediaListEntry)) return false
         if (variables.isAdult === false && _media.isAdult) return false

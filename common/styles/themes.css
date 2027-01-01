@@ -67,9 +67,9 @@
 
 @media (hover: none) and (pointer: none) {
   :root {
-    --default-html-font-size: 0.64vw;
-    --default-html-font-size-1600: 0.64vw;
-    --default-html-font-size-1920: 0.64vw;
+    --default-html-font-size: 0.58vw;
+    --default-html-font-size-1600: 0.58vw;
+    --default-html-font-size-1920: 0.58vw;
   }
 }
 
@@ -181,9 +181,9 @@
 }
 
 :root.tv {
-  --default-html-font-size: 0.64vw;
-  --default-html-font-size-1600: 0.64vw;
-  --default-html-font-size-1920: 0.64vw;
+  --default-html-font-size: 0.58vw;
+  --default-html-font-size-1600: 0.58vw;
+  --default-html-font-size-1920: 0.58vw;
   --button-height: 4.2rem;
   --input-height: 4.2rem;
   --small-button-height: 3.6rem;

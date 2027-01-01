@@ -26,6 +26,8 @@ export const DATA_CHANNEL_CHUNK_BYTES = 32 * 1024
 const BUFFERED_HIGH_WATER = 1024 * 1024
 const BUFFERED_LOW_WATER = 256 * 1024
 const GUEST_CONNECT_TIMEOUT_MS = 20_000
+/** A host that stops or changes the file closes the stream first; its word about it comes over the lobby, a moment later. */
+const HOST_WORD_MS = 2_000
 
 /**
  * Encode one binary chunk frame: `[4-byte big-endian uint32 reqId][payload]`.
@@ -141,6 +143,7 @@ function waitForChannelDrain (dc) {
  *   fetchImpl?: typeof fetch,
  *   useBase64Chunks?: boolean,
  *   connectTimeoutMs?: number,
+ *   hostWordMs?: number,
  *   onOpenVirtualStream?: (meta: { shareId: string, name: string, size: number, type: string }) => void,
  *   onCloseVirtualStream?: (shareId: string) => void,
  *   onSendChunk?: (msg: { shareId: string, reqId: number, data?: Uint8Array, base64?: string }, transfer?: Transferable[]) => void,
@@ -158,6 +161,7 @@ export function createDirectShareController (adapters = {}) {
   const connectTimeoutMs = Number.isFinite(adapters.connectTimeoutMs) && adapters.connectTimeoutMs > 0
     ? adapters.connectTimeoutMs
     : GUEST_CONNECT_TIMEOUT_MS
+  const hostWordMs = Number.isFinite(adapters.hostWordMs) && adapters.hostWordMs > 0 ? adapters.hostWordMs : HOST_WORD_MS
   const debug = typeof adapters.debug === 'function' ? adapters.debug : () => {}
 
   /**
@@ -192,6 +196,8 @@ export function createDirectShareController (adapters = {}) {
   let guestFile = null
   /** @type {{ pc: any, dc: any, hostId: string, shareId: string, opened: boolean, connectTimer: any, pendingIce: any[], pendingReads: Array<{ reqId: number, start: number, end: number }> } | null} */
   let guestConn = null
+  /** Counts every end of a guest connection, also of one that still waits for its servers. */
+  let guestEnds = 0
 
   function emitHostStatus () {
     if (!hostedFile) {
@@ -238,6 +244,7 @@ export function createDirectShareController (adapters = {}) {
   function closeGuestConnection ({ closeVirtual = true } = {}) {
     const conn = guestConn
     guestConn = null
+    guestEnds++
     const prevShareId = conn?.opened ? (conn.shareId || guestFile?.id || '') : ''
     if (conn) {
       if (conn.connectTimer) clearTimeout(conn.connectTimer)
@@ -442,6 +449,7 @@ export function createDirectShareController (adapters = {}) {
   /** Guest: start connecting to the host for an announced direct file. */
   async function startGuestForFile (info) {
     closeGuestConnection({ closeVirtual: true })
+    const ends = guestEnds
     guestFile = info
     if (!info) {
       status.set({ role: 'idle', file: null, state: 'idle', path: 'unknown', connectedPeers: 0, error: '' })
@@ -461,7 +469,7 @@ export function createDirectShareController (adapters = {}) {
     })
 
     const iceServers = await client.getIceServers()
-    if (!guestFile || guestFile.id !== info.id || !client || client.isHost) return
+    if (ends !== guestEnds || !client || client.isHost) return
 
     const pc = new RTCPC({ iceServers })
     const conn = {
@@ -478,7 +486,7 @@ export function createDirectShareController (adapters = {}) {
 
     conn.connectTimer = setTimeout(() => {
       if (guestConn !== conn || conn.opened) return
-      failGuest('Could not establish a direct peer connection to the host (NAT or firewall blocked it).')
+      failGuest('Could not connect to the host. Your network or theirs may be blocking it.')
     }, connectTimeoutMs)
 
     pc.onicecandidate = (evt) => {
@@ -496,7 +504,7 @@ export function createDirectShareController (adapters = {}) {
           status.update((cur) => cur.role === 'guest' ? { ...cur, path } : cur)
         })
       } else if (st === 'failed') {
-        failGuest('Direct connection to the host failed (network or NAT blocked it).')
+        failGuest('The connection to the host failed. Your network or theirs may be blocking it.')
       } else if (st === 'closed' && conn.opened) {
         failGuest('Host disconnected from direct file sharing.')
       }
@@ -546,17 +554,16 @@ export function createDirectShareController (adapters = {}) {
       if (dc.readyState === 'open') onOpen()
       else dc.onopen = onOpen
 
-      dc.onclose = () => {
-        if (guestConn === conn && guestFile?.id === info.id) {
-          failGuest('Direct file stream closed unexpectedly.')
-        }
+      // A failure only when the host says nothing of having stopped: its word ends this connection, and this timer with it.
+      let lost = false
+      const onLost = (message) => {
+        if (lost || guestConn !== conn || guestFile?.id !== info.id) return
+        lost = true
+        clearTimeout(conn.connectTimer)
+        conn.connectTimer = setTimeout(() => { if (guestConn === conn) failGuest(message) }, hostWordMs)
       }
-
-      dc.onerror = () => {
-        if (guestConn === conn && guestFile?.id === info.id) {
-          failGuest('Could not keep the connection to the host.')
-        }
-      }
+      dc.onclose = () => onLost('Direct file stream closed unexpectedly.')
+      dc.onerror = () => onLost('Could not keep the connection to the host.')
 
       dc.onmessage = (msgEvt) => {
         if (guestConn !== conn) return
@@ -658,7 +665,7 @@ export function createDirectShareController (adapters = {}) {
           client.sendRtcSignal(fromMemberId, { shareId, kind: 'answer', sdp: { type: sdp.type, sdp: sdp.sdp } })
         } catch (err) {
           debug('guest answer failed: %o', err)
-          failGuest('Could not negotiate direct peer connection with the host.')
+          failGuest('Could not connect to the host.')
         }
       } else if (signal.kind === 'ice' && signal.candidate) {
         if (conn.pc.remoteDescription) {

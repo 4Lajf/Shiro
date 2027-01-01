@@ -15,6 +15,8 @@ import { SUPPORTS } from '@/modules/support.js'
 export class AndroidMpvAdapter extends MpvAdapterBase {
   #lastViewportKey = ''
   #transparentActive = false
+  // The native player outlives the page: after a reload it would play on with nothing on the screen to stop it.
+  #stopWithPage = () => { MPV.stop()?.catch?.(() => {}) }
 
   #setTransparentSurface (active) {
     const next = !!active
@@ -34,6 +36,7 @@ export class AndroidMpvAdapter extends MpvAdapterBase {
     this._container = containerEl || null
     this._unsubEvent?.()
     this._unsubEvent = MPV.onEvent((ev) => this._handleMpvEvent(ev))
+    globalThis.addEventListener?.('pagehide', this.#stopWithPage)
     const info = await MPV.init({})
     if (info && typeof info === 'object') {
       this._backendInfo = {
@@ -126,6 +129,7 @@ export class AndroidMpvAdapter extends MpvAdapterBase {
     this._resizeObserver = null
     this._unsubEvent?.()
     this._unsubEvent = null
+    globalThis.removeEventListener?.('pagehide', this.#stopWithPage)
     this.#setTransparentSurface(false)
     this._container = null
   }

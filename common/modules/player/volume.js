@@ -240,7 +240,11 @@ export default class Volume {
     if (next.level !== undefined) this.level = next.level
     if (next.muted !== undefined) this.muted = next.muted
     if (next.gain !== undefined) this.gain = next.gain
-    if (this.level !== previous) this.#syncSettings()
+    if (this.level !== previous) {
+      // The slider hands back what it was shown, muted too: moved off zero there is sound again, as with the keys and the wheel.
+      this.muted = Number(this.level) === 0
+      this.#syncSettings()
+    }
     this.#update()
   }
 

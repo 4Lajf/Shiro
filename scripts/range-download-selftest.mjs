@@ -111,4 +111,14 @@ assert.ok(finished > RUNS / 4, `${finished} finished`)
   assert.equal(await inTime(load(async (url, asked) => partOf(Number(/=(\d+)/.exec(asked.headers.Range)[1])), stop.signal)), 'failed', 'when it is stopped')
 }
 
+// A server that is away or busy for too long is told apart from one that has another file, or none: only the first is worth asking again.
+{
+  const load = (fetchImpl) => downloadRanges({ fetchImpl, url: 'u', getNewUrl: async () => 'u', fh: { write: async (_, __, length) => ({ bytesWritten: length }), truncate: async () => {} }, size: SIZE, sizeOf: (res) => Number(res.headers.get('content-length')), retryMs: 5, silenceMs: 60, stallMs: 150, startMs: 150 }).then(() => 'done', (error) => !!error.transient)
+  const silent = (_url, { signal }) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+  for (const status of [502, 503, 429]) assert.equal(await load(async () => answer('', status)), true, String(status))
+  assert.equal(await load(silent), true, 'no answer at all')
+  assert.equal(await load(async () => answer('', 404)), false, 'not there')
+  assert.equal(await load(async () => answer(another, 200, { 'content-length': String(another.length) })), false, 'another file')
+}
+
 console.log(`range download selftest passed (${finished} of ${RUNS} finished, each of them right)`)

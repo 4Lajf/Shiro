@@ -1,9 +1,11 @@
 import { getSeasonalListEntries } from '../listTargets.js'
 import { getSeasonalSettings } from '../settings.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
-import { collectScheduleEntries, startOfLocalDay } from '../weekSchedule.js'
+import { collectScheduleEntries, startOfLocalDay, addLocalDays } from '../weekSchedule.js'
 import { airingWindowState, latestAiredEpisode as latestAiredFromSchedule, isAiringOrJustFinished, episodeAiredAt } from './airing.js'
 import { nextInOrder, lastEpisodeOfJustFinished } from './byItself.js'
+import { fileEpisode, listEpisode } from '@/modules/anime/nextEpisode.js'
+import { knowNumbers } from './ownNumbers.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:workQueue')
@@ -37,7 +39,7 @@ export function workTarget (media, ctx) {
     resolution: settings.resolution,
     airing: isAiringOrJustFinished(media),
     // When this episode aired: the pending-decisions banner's clock (`airedAtField`).
-    airedAt: episodeAiredAt(media, episode) ?? undefined,
+    airedAt: episodeAiredAt(media, listEpisode(episode, media.id)) ?? undefined,
     mediaIsAdult: !!media.isAdult,
     mediaGenres: Array.isArray(media.genres) ? media.genres.slice() : undefined,
     listStatus: ctx.listStatus || undefined,
@@ -56,8 +58,9 @@ export function workTarget (media, ctx) {
  * @returns {Promise<Set<number>>}
  */
 export async function todayAiringMediaIds (dayAnchor = Date.now()) {
-  const dayStart = startOfLocalDay(dayAnchor).getTime()
-  const dayEnd = dayStart + DAY_MS
+  const dayStartDate = startOfLocalDay(dayAnchor)
+  const dayStart = dayStartDate.getTime()
+  const dayEnd = addLocalDays(dayStartDate, 1).getTime()
   const entries = await collectScheduleEntries(dayStart, dayEnd, { listOnly: true })
   return new Set(entries.map((e) => e.media?.id).filter(Boolean))
 }
@@ -70,7 +73,8 @@ export async function todayAiringMediaIds (dayAnchor = Date.now()) {
  * waitingForRelease.js).
  * `askedMedia`: for a forced episode of a show the viewer asked for by hand ("Download when available", whenAvailableCore.js), the
  * app's stored data of the show: it is a target with or without a list entry, signed in or not.
- * @param {{ forceEpisode?: Record<number, number>, todayOnly?: boolean, preferredGroup?: string, statuses?: string[], askedMedia?: Record<number, any>,
+ * `byHand`: the viewer pressed for it: a show whose automatic downloads are switched off is a target too.
+ * @param {{ forceEpisode?: Record<number, number>, todayOnly?: boolean, preferredGroup?: string, statuses?: string[], askedMedia?: Record<number, any>, byHand?: boolean,
  *   alsoShows?: number[], taken?: (anilistId: number, episode: number) => boolean, minEpisode?: (anilistId: number) => number }} [opts]
  * @returns {Promise<import('./types.js').GrabTarget[]>}
  */
@@ -84,6 +88,7 @@ export async function buildGrabWorkQueue (opts = {}) {
     if (!opts.askedMedia) throw error
     debug('list unavailable, asked-for episode only', error)
   }
+  await knowNumbers([...entries.map(({ media }) => media), ...Object.values(opts.askedMedia || {})], { waitMs: 10_000 })
   const todayOnly = !!opts.todayOnly
   const todayIds = todayOnly ? await todayAiringMediaIds() : null
   const also = new Set((opts.alsoShows || []).map(Number))
@@ -97,11 +102,12 @@ export async function buildGrabWorkQueue (opts = {}) {
     // During an AniList outage the list and its media are the ones the app already holds (the cached user list, mediaCache): the
     // server judges by the AniList id and the episode alone, so a cached show is queued and answered as when AniList is up.
     const windowState = airingWindowState(media)
-    const finaleEp = Number(media.episodes)
+    const finaleCount = Number(media.episodes)
+    const finaleEp = fileEpisode(finaleCount, media.id)
     const finaleGrace = windowState === 'closed' &&
       opts.forceEpisode?.[media.id] == null &&
-      Number.isInteger(finaleEp) && finaleEp >= 1 &&
-      Number(progress || 0) < finaleEp &&
+      Number.isInteger(finaleCount) && finaleCount >= 1 &&
+      Number(progress || 0) < finaleCount &&
       lastEpisodeOfJustFinished(media, finaleEp) &&
       !(opts.taken?.(media.id, finaleEp))
     /**
@@ -117,7 +123,8 @@ export async function buildGrabWorkQueue (opts = {}) {
     // forced episode or a recent finale (R439) is still admitted.
     if (windowState === 'closed' && !finaleGrace && opts.forceEpisode?.[media.id] == null) continue
     const perShow = settings.perShow?.[media.id] || {}
-    if (perShow.enabled === false) continue
+    // The show's own switch stops automatic downloads, never one the viewer asks for by hand.
+    if (perShow.enabled === false && !opts.byHand) continue
 
     const listStatus =
       entryStatus ||
@@ -164,7 +171,7 @@ export async function buildGrabWorkQueue (opts = {}) {
       perShow: settings.perShow?.[media.id] || {},
       settings,
       progress: Math.max(0, forced - 1),
-      latestAired: Math.max(latestAiredFromSchedule(media) || 0, forced),
+      latestAired: Math.max(latestAiredFromSchedule(media) || 0, listEpisode(forced, media.id)),
       displayTitle: anilistClient.title(media),
       preferredGroup: opts.preferredGroup || settings.perShow?.[media.id]?.autoGrabGroup
     }))

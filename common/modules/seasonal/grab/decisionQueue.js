@@ -144,12 +144,16 @@ export function startDecisionQueue () {
   if (started) return
   started = true
   dismissedDecisions.value = readDismissed()
+  // The record is read after this starts, and one that cannot be read comes as an empty list too: an empty list says nothing of the
+  // dismissals until rows were seen. (Before, every start forgot them all.)
+  let sawRows = false
   grabQueue.subscribe(($queue) => {
     // A dismissal is only meaningful while its row is still a miss. Once the episode is
     // grabbed or drops out of the ledger, keeping the key would silence a *future* miss of
     // the same episode — the one case where the user would genuinely want asking again.
     const current = dismissedDecisions.value
-    if (current.length) {
+    if ($queue?.length) sawRows = true
+    if (current.length && sawRows) {
       const kept = pruneDismissed(current, $queue)
       if (kept.length !== current.length) {
         debug(`pruned ${current.length - kept.length} stale dismissals`)

@@ -47,6 +47,8 @@ export function isOwnNetworkHost (hostname) {
   if (/^[\d.]+\.$/.test(written)) return true
   let host = written.replace(/\.$/, '')
   if (!host) return true
+  // An IPv6 address as a name look-up gives it, without its brackets.
+  if (/^[\da-f.]*:[\da-f.]*:[\da-f:.]*$/.test(host)) host = `[${host}]`
   try { host = new URL(`http://${host}`).hostname.replace(/\.$/, '') } catch { return true }
   if (host.startsWith('[')) host = host.slice(1, -1)
   if (isPrivateAddress(host)) return true

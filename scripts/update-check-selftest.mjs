@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { register } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -19,7 +19,13 @@ const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const bySpecifier = {
   electron: stub('const x = globalThis.__update; export const app = { getVersion: () => "6.4.0" }; export const ipcMain = x.ipc; export const shell = { openExternal: (url) => { x.opened.push(url) } }'),
   'electron-updater': stub('export const autoUpdater = globalThis.__update.auto'),
-  './util.js': stub('export const development = false')
+  './util.js': stub('export const development = false'),
+  // Android's updater (capacitor/src/main/updater.js).
+  'cordova-plugin-apkupdater': stub('export default globalThis.__update.apk'),
+  '@capacitor/browser': stub('export const Browser = {}'),
+  '@capacitor/app': stub('export const App = { getInfo: async () => ({ version: "6.4.0", build: "1060400" }), addListener: async () => ({ remove () {} }) }'),
+  './plugin.js': stub('export const FileManager = { hashDownloadedUpdate: async () => globalThis.__update.onDisk }'),
+  '../../../electron/src/main/updateKeys.js': stub('export const UPDATE_KEYS = globalThis.__update.keys')
 }
 register(stub(`
 const bySpecifier = ${JSON.stringify(bySpecifier)}
@@ -37,7 +43,7 @@ function library () {
 }
 x.auto = library()
 const { default: Updater } = await import('../electron/src/main/updater.js')
-const { makeUpdateGate, noteAddress, noteLines, UPDATE_REFUSED } = await import('../electron/src/main/updateCheck.js')
+const { makeUpdateGate, noteAddress, noteLines, UPDATE_LATER, UPDATE_NEWER, UPDATE_REFUSED } = await import('../electron/src/main/updateCheck.js')
 const { UPDATE_KEYS } = await import('../electron/src/main/updateKeys.js')
 
 let passed = 0
@@ -77,7 +83,7 @@ function setUp ({ gateKeys, notes = 'true' } = {}) {
   const text = notes === 'true' ? noteOf({ version: '6.5.0', file: name, size: bytes.length, sha512: createHash('sha512').update(bytes).digest('hex') }) : notes
   const gate = gateKeys === undefined
     ? undefined
-    : makeUpdateGate({ keys: gateKeys, fetchNote: async (address) => { asked.push(address); if (text === 'none') throw new Error('no note (404)'); return text } })
+    : makeUpdateGate({ keys: gateKeys, fetchNote: async (address) => { asked.push(address); if (text === 'none') throw Object.assign(new Error('no note (404)'), { answered: true }); return typeof text === 'function' ? text(asked.length) : text } })
   const updater = gate ? new Updater(window, () => ({ close: () => closed.push('engine') }), gate) : new Updater(window, () => ({ close: () => closed.push('engine') }))
   updater.isManualInstall = false // Windows and Linux: the app installs by itself (macOS and Flatpak only open the page)
   return { updater, auto, sent, closed, file, asked, names: () => [...new Set(sent.map(([event]) => event))] }
@@ -156,6 +162,31 @@ await ok('no note beside the installer: deleted, never offered, never installed'
   await refusedAtDownload(setUp({ gateKeys: keys, notes: 'none' }), 'no note')
 })
 
+await ok('a note that cannot be fetched now: said so, the installer stays, and the next check offers the update', async () => {
+  let made = null
+  const noteLater = (asked) => {
+    if (asked === 1) throw new TypeError('fetch failed')
+    return noteOf({ version: '6.5.0', file: path.basename(made.file), size: made.size, sha512: made.sha512 })
+  }
+  made = setUp({ gateKeys: keys, notes: noteLater })
+  const bytes = readFileSync(made.file)
+  Object.assign(made, { size: bytes.length, sha512: createHash('sha512').update(bytes).digest('hex') })
+  const { updater, auto, sent, file } = made
+  auto.emit('update-available', { version: '6.5.0' })
+  auto.emit('update-downloaded', info(file))
+  await until(() => sent.some(([event]) => event === 'common:onUpdateRefused'))
+  assert.deepEqual(sent.filter(([event]) => event === 'common:onUpdateRefused'), [['common:onUpdateRefused', UPDATE_LATER]])
+  assert.ok(existsSync(file))
+  assert.equal(updater.install(true), false, 'nothing unchecked is installed')
+  auto.emit('update-available', { version: '6.5.0' })
+  assert.deepEqual(auto.calls, ['downloadUpdate', 'downloadUpdate'], 'the next check takes it up again')
+  auto.emit('update-downloaded', info(file))
+  await until(() => updater.hasUpdate)
+  assert.equal(updater.hasUpdate, true)
+  assert.equal(await updater.readyToInstall(), true)
+  updater.destroy()
+})
+
 await ok('a note that is not ours: the same', async () => {
   const other = generateKeyPairSync('ed25519').privateKey
   const lines = noteLines({ version: '6.5.0', file: 'win-Shiro-v6.5.0-installer.exe', size: 1, sha512: 'ab'.repeat(64) })
@@ -186,6 +217,18 @@ await ok('the installer is swapped after it was offered: the install does not st
   assert.deepEqual(closed, [])
 })
 
+await ok('"Update now" for a version that a newer one has just replaced: the window gets an answer instead of waiting for ever', async () => {
+  const { updater, auto, sent, file } = setUp({ gateKeys: keys })
+  auto.emit('update-available', { version: '6.5.0' })
+  auto.emit('update-downloaded', info(file))
+  await until(() => updater.hasUpdate === true)
+  auto.emit('update-available', { version: '6.5.1' })
+  assert.equal(updater.hasUpdate, false)
+  updater.nothingToInstall()
+  assert.deepEqual(sent.filter(([event]) => event === 'common:onUpdateRefused'), [['common:onUpdateRefused', UPDATE_NEWER]])
+  updater.destroy()
+})
+
 await ok('where the app only opens the release page (macOS, Flatpak) nothing is checked and the page is ours', async () => {
   const { updater, auto, file, asked } = setUp({ gateKeys: keys, notes: 'none' })
   updater.isManualInstall = true
@@ -197,6 +240,79 @@ await ok('where the app only opens the release page (macOS, Flatpak) nothing is 
   updater.install(true)
   assert.deepEqual(x.opened, ['https://github.com/4Lajf/Shiro/releases/latest'])
   assert.deepEqual(asked, [])
+})
+
+console.log('on Android')
+await ok('a later check that fails, or finds the next version, does not change the update being offered or downloaded', async () => {
+  const realFetch = globalThis.fetch
+  const apk = Buffer.from('apk 6.5.0')
+  const name = 'android-Shiro-v6.5.0-universal.apk'
+  let newest = '6.5.0'
+  let isOnline = true
+  let finishDownload = null
+  const installed = []
+  x.keys = keys
+  x.onDisk = { ok: true, size: apk.length, sha512: createHash('sha512').update(apk).digest('hex') }
+  x.apk = {
+    reset: (done) => done(),
+    download: async (url, opts, done) => { finishDownload = done },
+    install: () => { installed.push(true) }
+  }
+  const asked = []
+  globalThis.fetch = async (address) => {
+    asked.push(String(address))
+    if (!isOnline) throw new TypeError('fetch failed')
+    if (/latest-android\.yml$/.test(address)) return new Response(`version: ${newest}\n`)
+    if (/\/releases\/tags\/v6\.5\.0$/.test(address)) return Response.json({ assets: [{ name, browser_download_url: `https://github.com/4Lajf/Shiro/releases/download/v6.5.0/${name}` }] })
+    if (/\.apk\.sig$/.test(address)) return new Response(noteOf({ version: '6.5.0', file: name, size: x.onDisk.size, sha512: x.onDisk.sha512 }))
+    return new Response('', { status: 404 })
+  }
+  const { default: AndroidUpdater } = await import('../capacitor/src/main/updater.js')
+  const { ipcWire } = await import('../capacitor/src/main/ipc.js')
+  const told = []
+  for (const event of ['onUpdateRefused', 'onUpdateAborted']) ipcWire.on(`common:${event}`, () => told.push(event))
+  const updater = new AndroidUpdater('4Lajf', 'Shiro')
+  try {
+    await updater.checkForUpdates('stable')
+    assert.equal(updater.updateAvailable, true)
+    isOnline = false
+    await updater.checkForUpdates('stable')
+    assert.equal(updater.latestRelease, '6.5.0', 'still the one on offer')
+    isOnline = true
+    // It is over only once the download is: the cases below happen while it runs.
+    let installing = updater.install(true)
+    await until(() => finishDownload)
+    assert.deepEqual(told, [])
+    isOnline = false
+    await updater.checkForUpdates('stable') // while it downloads
+    isOnline = true
+    newest = '6.6.0'
+    await updater.checkForUpdates('stable')
+    finishDownload()
+    assert.equal(await installing, true)
+    assert.deepEqual(told, [], 'a good file is not refused')
+    assert.deepEqual(installed, [true])
+    assert.equal(updater.latestRelease, '6.6.0', 'the next one is offered after it')
+
+    // A file that is not the one its note describes is still never installed.
+    updater.hasUpdate = false
+    updater.latestRelease = '6.5.0'
+    updater.latestAssetUrl = null
+    newest = '6.5.0'
+    finishDownload = null
+    installing = updater.install(true)
+    await until(() => finishDownload)
+    x.onDisk = { ...x.onDisk, sha512: '0'.repeat(128) }
+    const signed = x.onDisk
+    globalThis.fetch = async () => new Response(noteOf({ version: '6.5.0', file: name, size: signed.size, sha512: createHash('sha512').update(apk).digest('hex') }))
+    finishDownload()
+    await installing
+    assert.deepEqual(told, ['onUpdateRefused'])
+    assert.deepEqual(installed, [true])
+  } finally {
+    clearInterval(updater.availableInterval)
+    globalThis.fetch = realFetch
+  }
 })
 
 console.log(`update check in the updater: ${passed} passed`)

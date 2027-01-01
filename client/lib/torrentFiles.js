@@ -1,6 +1,7 @@
 import { lstat, unlink, rmdir } from 'fs/promises'
 import path from 'path'
-import { dangerousTorrentFileIndexes } from '@/modules/torrentSafety.js'
+import { dangerousTorrentFileIndexes, isDangerousTorrentFileName } from '@/modules/torrentSafety.js'
+import { leadsOut, refusedWritePlaces } from './writePlaces.js'
 
 /** The characters WebTorrent's `_processParsedTorrent` replaces with `_` per path segment. */
 const WEBTORRENT_SEGMENT_RESERVED = /[<>:"/\\|?*]/g
@@ -20,13 +21,45 @@ export function sanitizeWebTorrentPath (filePath) {
     .join('/')
 }
 
+/** A file's place as Windows and the phone's storage tell places apart: not by letter case, and as the store writes its name. @param {string} filePath */
+function placeKey (filePath) {
+  const parts = sanitizeWebTorrentPath(filePath).split('/').filter((part) => part && part !== '.')
+  const name = (parts.pop() || '').replace(RESERVED_NAME_CHARACTERS, '')
+  return [...parts, name].join('/').normalize('NFC').toLowerCase()
+}
+
+/**
+ * Two files of one release can come to one place on the disk ("Arial.ttf" and "ARIAL.TTF", "What?.ass" and "What:.ass"): the later one gets a
+ * name of its own, "ARIAL (2).TTF". Only for a download that is new, or was saved with `ownPlaces` (torrentcache.js): an older one
+ * has its files where their own names put them.
+ * @param {Array<{ path: string }>} files the release's files, in its own order; changed in place
+ * @returns {boolean} whether any got another name
+ */
+export function giveOwnPlaces (files) {
+  const keys = files.map((file) => placeKey(file.path))
+  const taken = new Set(keys)
+  if (taken.size === keys.length) return false
+  const last = new Map()
+  files.forEach((file, index) => {
+    const key = keys[index]
+    if (!last.has(key)) return void last.set(key, 1)
+    let n = last.get(key)
+    let own
+    do own = file.path.replace(/(\.[^./\\]*)?$/, (end) => ` (${n + 1})${end}`); while (++n && taken.has(placeKey(own)))
+    last.set(key, n)
+    taken.add(placeKey(own))
+    file.path = own
+  })
+  return true
+}
+
 function safeTargetUnder (root, relPath, stripBase = true) {
   const dir = path.resolve(root, path.dirname(relPath))
   const base = stripBase ? path.basename(relPath).replace(RESERVED_NAME_CHARACTERS, '') : path.basename(relPath)
   if (!base || base === '.' || base === '..') return null
   const target = path.join(dir, base)
   const inside = path.relative(root, target)
-  if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) return null
+  if (!inside || leadsOut(inside)) return null
   return target
 }
 
@@ -104,7 +137,8 @@ export async function filesOnDisk (folder, files, indexes) {
  *
  * Only the torrent's own file list is deleted, each as a plain file at its own path: nothing is removed recursively, a link is
  * never followed or removed, a folder that still holds anything else stays, and the download folder itself is never touched.
- * A dangerous file was never written by Shiro, so one found at its path is not Shiro's to delete.
+ * A file Shiro never writes, for what it is or for its place (the app's own folders, another file's short name: writePlaces.js), is not
+ * Shiro's to delete when one is found at its path.
  * @param {string} folder the download folder the torrent was saved in
  * @param {Array<{ path?: string }>} files the torrent's file list
  * @returns {Promise<{ removed: number, failed: string[] }>}
@@ -115,6 +149,9 @@ export async function removeTorrentFiles (folder, files) {
   if (!folder || !list.length) return result
   const root = path.resolve(String(folder))
   const refused = new Set(dangerousTorrentFileIndexes(list))
+  const placesOf = list.map((file) => diskPaths(root, file?.path))
+  const allPlaces = placesOf.flat()
+  const refusedPlaces = new Set(refusedWritePlaces(allPlaces, root).map((index) => allPlaces[index]))
   const folders = new Set()
   const checkedDirs = new Map()
   const checkRealDir = (dir) => {
@@ -125,14 +162,14 @@ export async function removeTorrentFiles (folder, files) {
   for (let i = 0; i < list.length; i += CONCURRENCY) {
     await Promise.all(list.slice(i, i + CONCURRENCY).map(async (file, offset) => {
       const index = i + offset
-      const candidates = diskPaths(root, file?.path)
+      if (refused.has(index)) return
+      const candidates = placesOf[index].filter((place) => !refusedPlaces.has(place) && !isDangerousTorrentFileName(place))
       if (!candidates.length) return
       let target = null
       for (const cand of candidates) {
         const dir = path.dirname(cand)
         if (!(await checkRealDir(dir))) continue
         for (let d = dir; d !== root && d.startsWith(root + path.sep); d = path.dirname(d)) folders.add(d)
-        if (refused.has(index)) return
         try {
           if ((await lstat(cand)).isFile()) {
             target = cand

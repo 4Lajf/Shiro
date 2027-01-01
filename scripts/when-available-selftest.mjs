@@ -3,8 +3,8 @@
 // downloads off. The rules (whenAvailableCore.js) and what they change in the waiting rules (waitingEpisodes.js).
 // Run: node --experimental-default-type=module scripts/when-available-selftest.mjs
 import assert from 'node:assert/strict'
-import { askedFrom, isAskedEpisode, withAsked, withoutAsked, askedShows, coveredByList, WHEN_AVAILABLE_WORDS } from '../common/modules/seasonal/grab/whenAvailableCore.js'
-import { normalizeWaiting, waitPromise, waitedFor, catchUpEpisodes, waitingRows, withOpened, withoutShow, withoutRemovals, pruned, actOnChange } from '../common/modules/seasonal/grab/waitingEpisodes.js'
+import { askedFrom, isAskedEpisode, withAsked, withoutAsked, askedShows, hasSearchFix, withoutSearchFix, coveredByList, WHEN_AVAILABLE_WORDS } from '../common/modules/seasonal/grab/whenAvailableCore.js'
+import { normalizeWaiting, waitPromise, waitedFor, catchUpEpisodes, catchUpPastDeclined, waitingRows, withOpened, withoutShow, withoutRemovals, pruned, actOnChange } from '../common/modules/seasonal/grab/waitingEpisodes.js'
 
 // ---- the wording ----
 assert.deepEqual(WHEN_AVAILABLE_WORDS, {
@@ -29,6 +29,10 @@ assert.equal(askedFrom(withAsked({}, 9, null), 9), 1)
 assert.deepEqual(withoutAsked(perShow, 7)[7], { enabled: false, autoGrabGroup: 'Grp' }, 'the undo removes only the click')
 assert.equal(withoutAsked(perShow, 99), perShow)
 assert.deepEqual(askedShows({ ...perShow, 12: { whenAvailable: { from: 2 } }, 13: {} }, (id) => (id === 12 ? { id: 12 } : {})), [{ anilistId: 7, from: 5, media: null }, { anilistId: 12, from: 2, media: { id: 12 } }])
+// "Fix the search" and the click are kept in one place: a show only asked for has no fix, and removing a fix keeps the click.
+assert.deepEqual([{ whenAvailable: { from: 2 } }, { whenAvailable: { from: 2 }, enabled: false }, {}, null].map(hasSearchFix), [false, true, false, false])
+assert.deepEqual(withoutSearchFix({ ...perShow, 8: { preferredGroup: 'B' } }, 7), { 7: { whenAvailable: { from: 5 } }, 8: { preferredGroup: 'B' } }, 'its episodes are still downloaded')
+assert.deepEqual(withoutSearchFix({ 8: { preferredGroup: 'B' } }, 8), {})
 // The button has nothing to add only for a show the app already downloads for by itself.
 assert.equal(coveredByList({ status: 'CURRENT', automatic: true }), true)
 assert.equal(coveredByList({ status: 'REPEATING', automatic: true }), true)
@@ -79,6 +83,14 @@ assert.equal(pruned(opened, { entries: completed, latestAired }).episodes.length
   assert.deepEqual(read({ askedShows: [{ anilistId: 7, from: 5, media: { id: 7, aired: 4 } }] }), [], 'nothing aired from the asked episode on: nothing to read')
   assert.deepEqual(read({ askedShows: [{ anilistId: 7, from: 5, media: null }] }), [{ anilistId: 7, episode: 5 }], "no stored data of the show: the asked episode's own answer")
   assert.deepEqual(catchUpEpisodes({ stored, entries: [], latestAired, now: 1e12 }), [], 'no click, no read')
+  // Watched episodes are passed over (their download's record goes once they are watched), on any list and for a finished show.
+  const watched = (progress, status) => read({ entries: [{ media: { id: 7, aired: 8 }, progress, status }], airing: () => false })
+  for (const status of ['CURRENT', 'PLANNING', 'PAUSED']) assert.deepEqual(watched(5, status), [{ anilistId: 7, episode: 6 }], status)
+  assert.deepEqual(watched(8, 'CURRENT'), [], 'all watched: nothing')
+  // An episode whose download the viewer deleted does not hold back the later ones either, and each is asked about once.
+  const askedAbout = []
+  const past = await catchUpPastDeclined({ stored, entries: [], latestAired, asked, askedShows: shows, now: 1e12 }, async (ep) => { askedAbout.push(ep.episode); return ep.episode <= 6 })
+  assert.deepEqual([past, askedAbout], [[{ anilistId: 7, episode: 7 }], [5, 6, 7]])
 }
 
 // ---- a change for an asked-for episode is checked, not only noted ----

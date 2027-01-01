@@ -21,12 +21,15 @@
   import { click } from '@/modules/lib/click.js'
   import { eta, createListener } from '@/modules/util.js'
   import { notSharedWhy } from '@/modules/downloadCounts.js'
+  import { idleWords, percentDone } from '@/routes/library/components/downloadWords.js'
   import { noHover } from '@/modules/lib/noHover.js'
   import { windowControls } from '@/modules/lib/windowFocus.js'
   import { portal, ensureBody, clampMenuPosition, openedByKeys, createMenuFocusKeeper } from '@/modules/lib/contextMenu.js'
   import { WORDS } from '@/modules/plainWords.js'
   import { smoothSlide, popoverPop } from '@/modules/motion.js'
   import { mediaCache } from '@/modules/cache.js'
+  import { libraryDiskMap } from '@/modules/library/diskMap.js'
+  import { listedDownloadPath } from '@/modules/library/diskMapVerify.js'
   import { wrongEpisodeChanged, wrongMarksOf, markedWrong } from '@/modules/library/wrongEpisode.js'
   import { WRONG_EPISODE, WRONG_EPISODE_HINT, NOT_WRONG, markedNote } from '@/modules/library/wrongEpisodeCore.js'
   import { reportWrongEpisode, notWrongAfterAll } from '@/modules/library/wrongEpisodeFlow.js'
@@ -38,7 +41,7 @@
   import { pickDownloadFolder } from '@/modules/downloadFolder.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { openEpisodePicker } from '@/modals/episode/EpisodePickerModal.svelte'
-  import { declineRemovedTorrent, grabQueue } from '@/modules/seasonal/grab/client.js'
+  import { declineGrabs, grabQueue } from '@/modules/seasonal/grab/client.js'
   import { askConfirm } from '@/modules/confirmDialog.js'
   import { BESIDE_WORDS, besideRole } from '@/modules/seasonal/grab/besideRace.js'
   import { removedMarks, REMOVED_ROW_LINE, rowMarkedRemoved } from '@/modules/seasonal/grab/removedMarks.js'
@@ -104,10 +107,15 @@
     resume(infoHash)
   }
 
-  // A torrent AutoGrab took and the viewer removes is not downloaded again by the next check.
+  // A torrent the viewer removes is not downloaded again by the next check: what AutoGrab took from it, and the episode it was started
+  // for by hand. One marked as the wrong episode says nothing of the episode: the right one is still wanted.
+  const targetOf = (episode) => markedWrong(infoHash, resolvedId, episode) ? null : { anilistId: resolvedId, episode }
+  function notWanted () {
+    declineGrabs([{ infoHash, reason: 'removed', target: targetOf(stagedTarget?.episode ?? stagedEpisode) }]).catch(() => {})
+  }
   function removeFromList () {
     if (!infoHash) return
-    declineRemovedTorrent(infoHash)
+    notWanted()
     untrack(infoHash, { destroyStore: false })
   }
 
@@ -121,7 +129,7 @@
       danger: true
     })
     if (!confirmed) return
-    declineRemovedTorrent(infoHash)
+    notWanted()
     untrack(infoHash, { destroyStore: true })
   }
 
@@ -293,7 +301,7 @@
   $: menuItems = [
     ...(canPause ? [{ label: data.progress === 1 ? WORDS.pauseSharing : 'Pause Download', close: true, onSelect: () => pauseTorrent() }] : []),
     ...(canResume ? [{ label: isPausedState ? 'Resume' : WORDS.startSharing, close: true, onSelect: () => resumeTorrent() }] : []),
-    ...(!current && !completed && infoHash ? [{ label: 'Play', close: true, onSelect: () => add(infoHash, search, infoHash) }] : []),
+    ...(!current && infoHash ? [{ label: 'Play', close: true, onSelect: () => add(infoHash, search, infoHash) }] : []),
     ...(current && infoHash ? [{ label: 'Stop Playing', close: true, onSelect: () => unload(null, null, true) }] : []),
     ...(!completed && !current && !notLoaded && data.progress === 1 && settings.value.torrentPersist && infoHash ? [{ label: WORDS.stopSharing, close: true, onSelect: () => complete(infoHash) }] : []),
     ...(canSetPriority ? [
@@ -335,16 +343,21 @@
   onDestroy(() => stopListener?.(false, true))
 
   $: progressPct = data.size && !data.missing_pieces ? Math.min(100, Math.max(0, (data.progress || 0) * 100)) : 0
-  $: progressLabel = data.size && !data.missing_pieces ? `${Math.floor(progressPct)}%` : '-'
+  $: progressLabel = data.size && !data.missing_pieces ? `${percentDone(data.progress)}%` : '-'
   $: notShared = notSharedWhy(data, $settings.seedingLimit)
   // What this download is marked as not being ("Wrong episode"), read again when a mark changes.
   $: wrongMarks = ($wrongEpisodeChanged, infoHash ? wrongMarksOf(infoHash) : [])
   $: wrongNote = markedNote(wrongMarks.map((mark) => mark.episode))
   // The one episode this download stands for: its own record's, else the one it was taken for while it is still downloading.
-  $: reportEpisode = !episodeRange && isEpisodeNumber(episode) && Number(episode) > 0 ? Number(episode) : (!resolved?.files?.length && isEpisodeNumber(stagedEpisode) && Number(stagedEpisode) > 0 ? Number(stagedEpisode) : null)
+  $: reportEpisode = !episodeRange && isEpisodeNumber(episode) ? Number(episode) : (!resolved?.files?.length && isEpisodeNumber(stagedEpisode) ? Number(stagedEpisode) : null)
   $: canReportWrong = ($wrongEpisodeChanged, !!(infoHash && resolvedId && $mediaCache[resolvedId] && reportEpisode != null && !markedWrong(infoHash, resolvedId, reportEpisode)))
   // An episode with two downloads at once (the first kept nothing for three minutes, besideRace.js): each row says why.
   $: besideLine = BESIDE_WORDS[besideRole(infoHash, $grabQueue)] || ''
+  // A download that gets nothing sends no news, so its row looks at the clock itself.
+  let idleClock = 0
+  $: idleLabel = (idleClock, completed ? '' : idleWords(data))
+  const idleTimer = setInterval(() => { if (idleLabel) idleClock++ }, 5_000)
+  onDestroy(() => clearInterval(idleTimer))
   $: statusLabel = data.away
     ? (data.away === 'held' ? 'File in use by another program' : 'Folder not found')
     : completed
@@ -359,9 +372,9 @@
         ? (data.stopped ? 'Completed' : WORDS.sharing)
         : data.size && (data.downloadSpeed || data.uploadSpeed)
           ? 'Downloading'
-          : !(data.downloadSpeed || data.uploadSpeed) && data.eta > 1000 && data.eta < Infinity && data.progress < 1 && !settings.value.torrentStreamedDownload
-            ? 'Looking for people who have it'
-            : data.name ? 'Stuck: nobody online has it' : '-'
+          : (data.relay || data.torbox)
+            ? (data.progress > 0 ? 'Downloading' : 'Preparing on server')
+            : (data.name && idleLabel) || '-'
   $: fetching = !completed && (data.progress ?? 0) < 1
   $: etaLabel = fetching && data.eta > 0 && data.eta < Infinity ? eta(new Date(Date.now() + data.eta)) : '-'
   $: downLabel = fetching ? `${fastPrettyBytes(data.downloadSpeed || 0)}/s` : '-'
@@ -435,6 +448,9 @@
       infoHash,
       fileHash: row.fileHash,
       name: row.name,
+      size: row.size,
+      // Where it is on this disk: the Library's entry of the file changes too.
+      localPath: row.localPath || listedDownloadPath(libraryDiskMap.value, { folder: data.folder, name: row.name, size: row.size }),
       episode: row.episode,
       mediaId: resolvedId,
       currentMediaId: row.mediaId ?? resolvedId,
@@ -479,13 +495,11 @@
    * row you clicked rather than the first mis-labelled one.
    */
   function playRow (row) {
+    if (!infoHash || !row.fileHash) return
     const media = resolvedId ? $mediaCache[resolvedId] : null
-    if (!infoHash || !media || !row.fileHash) return
-    add(infoHash, {
-      media,
-      episode: row.episode,
-      fileHash: row.fileHash
-    }, infoHash)
+    add(infoHash, media
+      ? { media, episode: row.episode, fileHash: row.fileHash }
+      : { fileHash: row.fileHash }, infoHash)
   }
 
   async function dropRow (row) {
@@ -501,9 +515,9 @@
       danger: true
     })
     if (!confirmed) return
-    if (last) declineRemovedTorrent(infoHash)
+    if (last) notWanted()
     // Every episode the file holds: a file of episodes 6 to 10 that is stopped is not fetched again for episode 7.
-    else for (const episode of rowEpisodes(row)) declineRemovedTorrent(infoHash, { episode })
+    else declineGrabs(rowEpisodes(row).map((episode) => ({ infoHash, episode, reason: 'removed', target: targetOf(episode) }))).catch(() => {})
     dropEpisode(infoHash, row.index)
   }
 </script>
@@ -643,15 +657,15 @@
             <span class='episode-name' title={row.name} data-tip-overflow use:cutText>{epLabel(row)}</span>
             <span class='episode-size text-muted'>{row.size ? formatBytes(row.size) : '-'}</span>
             <span class='episode-track'>
-              <span class='episode-fill' class:done={row.done} style='width: {Math.round((row.wanted ? row.progress : 0) * 100)}%'></span>
+              <span class='episode-fill' class:done={row.done} style='width: {percentDone(row.wanted ? row.progress : 0)}%'></span>
             </span>
             <!-- `done` is the client's own per-file flag. The bar beside it is derived from
                  piece completion over the file's byte range, and pieces straddle file
                  boundaries — good enough to watch, never good enough to call it finished. -->
             <span class='episode-pct text-muted'>
-              {#if !row.wanted}{OTHER_FILES_WORDS.notDownloaded}{:else if row.done}done{:else}{Math.round(row.progress * 100)}%{/if}
+              {#if !row.wanted}{OTHER_FILES_WORDS.notDownloaded}{:else if row.done}done{:else}{percentDone(row.progress)}%{/if}
             </span>
-            {#if row.fileHash && resolvedId}
+            {#if row.fileHash}
               <button
                 type='button'
                 class='ui-btn ui-btn-ghost ui-btn-icon episode-play'

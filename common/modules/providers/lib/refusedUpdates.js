@@ -7,8 +7,10 @@
  * throw" for "the site took it", and neither AniList's nor MyAnimeList's refusals throw: a refused change was removed as sent,
  * and episodes watched offline never reached the list. Here is what counts as taken, and what happens to one that was not.
  *
- * Pure: no imports, no app state.
+ * Pure: no app state.
  */
+
+import { listStatusName } from '../../listStatusNames.js'
 
 /** How long a refused change is kept and sent again before it is dropped. */
 export const REFUSED_KEEP_MS = 7 * 24 * 60 * 60_000
@@ -26,6 +28,7 @@ export function aniListTook (type, answer, { offline = false } = {}) {
   if (type === 'entry') return !!answer?.data?.SaveMediaListEntry
   // Removing an entry that is not there any more is done.
   if (type === 'delete') return answer?.data?.DeleteMediaListEntry?.deleted === true || notFound(answer)
+  if (type === 'favourite') return Boolean(answer?.data?.ToggleFavourite)
   return true
 }
 
@@ -80,4 +83,15 @@ export function droppedNotice ({ site, type, show = null, episode = null }) {
     return { title, message: `Episode ${Number(episode)} could not be saved to ${site}. ${tried} Set it again on the show's page.` }
   }
   return { title, message: `A change you made offline could not be saved to ${site}. ${tried}` }
+}
+
+/**
+ * The line for a status chosen offline that was not sent: the list had moved past the episode it was made at.
+ * @param {{ site: 'AniList' | 'MyAnimeList', show?: string | null, status?: string | null }} o
+ * @returns {{ title: string, message: string }}
+ */
+export function outdatedNotice ({ site, show = null, status = null }) {
+  const title = String(show || '').trim() || 'A show on your list'
+  const change = listStatusName(status) ? `Your change to ${listStatusName(status)}` : 'A change you made offline'
+  return { title, message: `${change} was not saved: your ${site} list was already further on. If you still want it, set it again on the show's page.` }
 }

@@ -6,8 +6,8 @@
  * Run: node --experimental-default-type=module electron/src/main/seasonal/ipc.selftest.mjs
  */
 import assert from 'node:assert/strict'
-import { register } from 'node:module'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { register, syncBuiltinESMExports } from 'node:module'
+import fs, { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -58,10 +58,12 @@ export const net = {
       }
       setImmediate(() => {
         const res = new EventEmitter()
-        res.statusCode = 404
+        // NZBGet's own address answers with what the case says it does.
+        const nzbget = String(opts.url).endsWith('/jsonrpc')
+        res.statusCode = nzbget ? 200 : 404
         res.headers = {}
         req.emit('response', res)
-        setImmediate(() => res.emit('end'))
+        setImmediate(() => { if (nzbget) res.emit('data', Buffer.from(JSON.stringify(globalThis.__nzbget))); res.emit('end') })
       })
     }
     return req
@@ -102,11 +104,13 @@ export function request (opts, cb) {
       })
       return
     }
-    res.statusCode = 404
-    res.statusMessage = 'Not Found'
+    // The Usenet site's own address answers with what the case says it does.
+    const site = opts.hostname === 'amenzb.moe' || opts.host === 'amenzb.moe' ? globalThis.__amenzb : null
+    res.statusCode = site?.status || 404
+    res.statusMessage = site ? 'OK' : 'Not Found'
     setImmediate(() => {
       cb(res)
-      setImmediate(() => res.emit('end'))
+      setImmediate(() => { if (site) res.emit('data', Buffer.from(site.body)); res.emit('end') })
     })
   }
   return req
@@ -118,6 +122,7 @@ const hook = `
 export async function resolve (specifier, context, next) {
   if (specifier === 'electron') return { shortCircuit: true, url: ${JSON.stringify(stubUrl)} }
   if (specifier === 'node:https' || specifier === 'https') return { shortCircuit: true, url: ${JSON.stringify(httpsStubUrl)} }
+  if (specifier === 'node:dns/promises') return { shortCircuit: true, url: 'data:text/javascript,export default { lookup: async () => [{ address: "93.184.216.34", family: 4 }] }' }
   return next(specifier, context)
 }
 `
@@ -383,8 +388,8 @@ try {
     const before = electron.requests.length
     for (const nzbContent of [made, '<nzb>' + ' '.repeat(33 * 1024 * 1024) + '</nzb>']) {
       const from = Date.now()
-      assert.deepEqual(await enqueue(FROM_APP, { ...client, nzbContent }), { ok: false, error: "This Usenet download couldn't be read." })
-      assert.deepEqual(await enqueue(FROM_APP, { ...client, nzbContent, selection: { files: ['a.mkv'] } }), { ok: false, error: "This Usenet download couldn't be read." })
+      assert.deepEqual(await enqueue(FROM_APP, { ...client, nzbContent }), { ok: false, reason: 'bad_nzb', error: "This Usenet download couldn't be read." })
+      assert.deepEqual(await enqueue(FROM_APP, { ...client, nzbContent, selection: { files: ['a.mkv'] } }), { ok: false, reason: 'bad_nzb', error: "This Usenet download couldn't be read." })
       const refused = await direct(FROM_APP, { nzbContent, provider, destDir: userData })
       assert.deepEqual([refused.ok, refused.reason], [false, 'bad_nzb'])
       assert.ok(Date.now() - from < 5000, `refused at once (${Date.now() - from} ms)`)
@@ -401,6 +406,79 @@ try {
     assert.equal(ssrf.ok, false)
     assert.match(ssrf.error, /private|local|blocked/i)
     assert.deepEqual(electron.requests.slice(before), ['https://93.184.216.34/too-big.nzb'], 'private NZB URL never triggered net.request')
+  }
+
+  // A Usenet site says in an ordinary answer that it did not take the key. That is told apart from a download that cannot be read, and it
+  // is not kept: with the key put right the same release is fetched again. Only a real NZB is kept, so its second use is no second fetch.
+  {
+    const direct = electron.handlers.get('seasonal:downloadNzbDirect')
+    const enqueue = electron.handlers.get('seasonal:enqueueNzb')
+    const nzbUrl = 'https://amenzb.moe/api?t=get&id=abc'
+    const fetch = (apikey, url = nzbUrl) => direct(FROM_APP, { nzbUrl: url, apikey, provider: { host: '127.0.0.1', port: 9, tls: false }, destDir: userData, selection: { files: ['not in it.mkv'] } })
+    const program = (apikey, url = nzbUrl) => enqueue(FROM_APP, { client: 'nzbget', url: 'http://127.0.0.1:6789', nzbUrl: url, apikey, name: 'Show - 01' })
+    const KEY_WORDS = 'The Usenet site did not accept your key. Check it in Settings → Seasonal → Usenet.'
+    for (const site of [{ status: 200, body: '<?xml version="1.0"?><error code="100" description="Incorrect user credentials"/>' }, { status: 200, body: "<error description='no' code='102' />" }, { status: 401, body: '' }]) {
+      globalThis.__amenzb = site
+      assert.deepEqual(await fetch('wrong'), { ok: false, reason: 'key_refused', detail: KEY_WORDS }, JSON.stringify(site))
+      assert.deepEqual(await program('wrong'), { ok: false, reason: 'key_refused', error: KEY_WORDS })
+    }
+    globalThis.__amenzb = { status: 200, body: '<error code="501" description="Download limit reached"/>' }
+    assert.equal((await fetch('right')).reason, 'day_limit')
+    // A page that is no NZB and says nothing either: not read, not handed to the download program, not kept. It is the site's trouble and
+    // not the download's, which an automatic download would never take again.
+    globalThis.__amenzb = { status: 200, body: '<html><body>Down for maintenance</body></html>' }
+    for (const body of [globalThis.__amenzb.body, '']) {
+      globalThis.__amenzb = { status: 200, body }
+      assert.deepEqual([(await fetch('right')).reason, (await program('right')).reason], ['site_unreachable', 'site_unreachable'], body)
+    }
+    globalThis.__amenzb = { status: 200, body: makePost({ size: 2_000, parts: 1, seed: 3 }).nzb }
+    globalThis.__nzbget = { result: 7 }
+    const before = electron.requests.filter((url) => url.includes('amenzb.moe')).length
+    assert.deepEqual(await program('right'), { ok: true, id: '7' })
+    assert.deepEqual(await program('right'), { ok: true, id: '7' })
+    assert.equal(electron.requests.filter((url) => url.includes('amenzb.moe')).length, before + 1)
+  }
+
+  // The Usenet site and the viewer's Usenet app are told apart: a site that does not answer is not the app's refusal, nor trouble with the
+  // viewer's own Usenet server.
+  {
+    const nzbUrl = 'https://amenzb.moe/api?t=get&id=away'
+    for (const [site, reason] of [[{ status: 503, body: '' }, 'site_unreachable'], [{ status: 404, body: '' }, 'post_gone'], [{ status: 410, body: '' }, 'post_gone'], [{ status: 200, body: '<error code="300" description="No such item"/>' }, 'post_gone'], [{ status: 200, body: '<error code="900" description="Unknown error"/>' }, 'site_unreachable'], [{ status: 200, body: '<error code="500" description="Request limit reached"/>' }, 'day_limit']]) {
+      globalThis.__amenzb = site
+      const handed = await electron.handlers.get('seasonal:enqueueNzb')(FROM_APP, { client: 'nzbget', url: 'http://127.0.0.1:6789', nzbUrl, apikey: 'my-secret', name: 'Show - 01' })
+      const direct = await electron.handlers.get('seasonal:downloadNzbDirect')(FROM_APP, { nzbUrl, apikey: 'my-secret', provider: { host: '127.0.0.1', port: 9, tls: false }, destDir: userData })
+      assert.deepEqual([handed.ok, handed.reason, direct.ok, direct.reason], [false, reason, false, reason], JSON.stringify(site))
+      assert.ok(!JSON.stringify([handed, direct]).includes('my-secret'), 'the key is in no answer')
+    }
+    // The app itself refusing has no such reason.
+    const refused = await electron.handlers.get('seasonal:enqueueNzb')(FROM_APP, { client: 'sabnzbd', url: 'http://127.0.0.1:8080', nzbContent: makePost({ size: 2_000, parts: 1, seed: 3 }).nzb, name: 'Show - 01' })
+    assert.deepEqual([refused.ok, refused.reason], [false, undefined])
+  }
+
+  // A pack taken by hand in which no video can be told to be the asked episode: the built-in downloader saved the largest one as it.
+  // Nothing is fetched and the answer says so. A film beside its opening and a sample is one video, and is taken.
+  {
+    const release = makePost({ name: 'Film.mkv', size: 20_000, parts: 2, seed: 41 })
+    const fake = await startFakeServer({ articles: release.articles, user: 'viewer', pass: 'right' })
+    const provider = { host: '127.0.0.1', port: fake.port, tls: false, connections: 1, user: 'viewer', pass: 'right' }
+    const destDir = mkdtempSync(join(userData, 'unclear-'))
+    const post = (names, bytes = 900) => `<nzb>${names.map((name, i) => name === 'Film.mkv' ? /<file[\s\S]*<\/file>/.exec(release.nzb)[0] : `<file poster="p" date="1" subject="[1/1] - &quot;${name}&quot; yEnc (1/1)"><groups><group>a.b</group></groups><segments><segment bytes="${bytes + i}" number="1">u${i}@x</segment></segments></file>`).join('')}</nzb>`
+    const take = (names, more = {}, bytes) => electron.handlers.get('seasonal:downloadNzbDirect')(FROM_APP, { nzbContent: post(names, bytes), provider, destDir, selection: { episodes: [3], ...more } })
+    for (const names of [['[G] Show - 25.mkv', '[G] Show - 26.mkv'], ['abc.mkv', 'def.mkv', 'setup.exe']]) {
+      const result = await take(names)
+      assert.deepEqual([result.ok, result.reason], [false, 'episode_unclear'], names.join())
+    }
+    // Two parts of a film, or two versions: neither is the whole film for sure. Episodes are never told by size.
+    assert.equal((await take(['Film.mkv', 'Film CD2.mkv'], { isFilm: true }, 15_000)).reason, 'episode_unclear')
+    assert.equal((await take(['Film.mkv', 'Film - Making of.mkv'])).reason, 'episode_unclear')
+    assert.equal(fake.stats.connections, 0)
+    assert.deepEqual(readdirSync(destDir), [])
+    const withExtras = await take(['Film - Making of.mkv', 'Film.mkv', 'Film - Interview.mkv'], { isFilm: true })
+    assert.deepEqual([withExtras.ok, withExtras.path && withExtras.path.endsWith('Film.mkv')], [true, true], JSON.stringify(withExtras))
+    rmSync(withExtras.path)
+    const film = await take(['Film.mkv', 'Film - NCOP.mkv', 'Film-sample.mkv'])
+    await fake.close()
+    assert.deepEqual([film.ok, film.path && film.path.endsWith('Film.mkv')], [true, true], JSON.stringify(film))
   }
 
   // The built-in Usenet download through the window's channel, against a local fake server: progress reaches the window under the
@@ -442,6 +520,83 @@ try {
     assert.equal(await cancel(FROM_APP, 'dl-3'), false, 'a finished download is no longer cancellable')
   }
 
+  // One built-in download at a time (an account allows a fixed number of connections): the others wait, one asked for by hand goes before
+  // an automatic one, and one stopped while it waits never starts. A page that is loaded again stops its own, and the record says so.
+  {
+    const { EventEmitter } = await import('node:events')
+    const download = electron.handlers.get('seasonal:downloadNzbDirect')
+    const release = makePost({ size: 60_000, parts: 8, seed: 21 })
+    const account = { user: 'viewer', pass: 'right' }
+    const fake = await startFakeServer({ articles: release.articles, ...account, delayMs: 40 })
+    const provider = { host: '127.0.0.1', port: fake.port, tls: false, connections: 1, ...account }
+    const order = []
+    page.listener = (_channel, p) => { if (p.id) order.push(`${p.waiting ? 'waits' : p.received ? 'runs' : 'starts'} ${p.id}`) }
+    const destDir = mkdtempSync(join(userData, 'turns-'))
+    const start = (id, more = {}) => download(FROM_APP, { id, nzbContent: release.nzb, provider, destDir, ...more })
+    const said = async (line) => { for (let i = 0; i < 2000 && !order.includes(line); i++) await new Promise((resolve) => setTimeout(resolve, 5)) }
+    const all = []
+    for (const [id, more, line] of [['one', {}, 'runs one'], ['auto', { automatic: true }, 'waits auto'], ['stopped', {}, 'waits stopped'], ['hand', {}, 'waits hand']]) {
+      all.push(start(id, more))
+      await said(line)
+    }
+    electron.handlers.get('seasonal:cancelNzbDirect')(FROM_APP, 'stopped')
+    const results = await Promise.all(all)
+    assert.deepEqual(results.map((r) => r.ok || r.reason), [true, true, 'aborted', true])
+    const firsts = order.filter((line, i) => line.startsWith('runs') && order.indexOf(line) === i)
+    assert.deepEqual(firsts, ['runs one', 'runs hand', 'runs auto'])
+    assert.ok(order.lastIndexOf('runs one') < order.indexOf('runs hand') && order.lastIndexOf('runs hand') < order.indexOf('runs auto'), 'never two at once')
+    assert.equal(readdirSync(destDir).length, 3)
+
+    Object.assign(page, Object.fromEntries(['on', 'emit'].map((name) => [name, EventEmitter.prototype[name]])))
+    call('seasonal:upsertGrab', { anilistId: 71, episode: 1, status: 'queued', usenetJob: 'cut' })
+    const cut = start('cut')
+    await said('runs cut')
+    page.emit('did-navigate')
+    assert.equal((await cut).reason, 'aborted')
+    assert.equal(readdirSync(destDir).length, 3, 'nothing unfinished is left')
+    assert.deepEqual([flags(71, 1).grabStatus, flags(71, 1).grabUsenetJob], ['failed', null])
+    // Closed while one ran: the next start of the app reads the same from the record.
+    call('seasonal:upsertGrab', { anilistId: 71, episode: 1, status: 'downloading', usenetJob: 'older' })
+    const next = await import('./ledger.js?next-start')
+    assert.deepEqual([next.getGrab(71, 1).status, next.getGrab(71, 1).detail, next.isClaimed(71, 1)], ['failed', { cause: 'usenet_interrupted' }, false])
+    call('seasonal:dismissGrab', { anilistId: 71, episode: 1 })
+    await fake.close()
+  }
+
+  // What a closed app left half written goes at the next start: only the very file that was noted as it was made.
+  {
+    const { createUnfinishedFiles } = await import('./unfinishedFiles.js')
+    const list = join(mkdtempSync(join(userData, 'left-')), 'usenet-unfinished.json')
+    const folder = mkdtempSync(join(userData, 'half-'))
+    const [mine, replaced, finished, viewers] = ['mine.mkv.part', 'replaced.mkv.part', 'finished.mkv.part', 'viewers.mkv.part'].map((name) => join(folder, name))
+    const before = createUnfinishedFiles(() => list)
+    for (const file of [mine, replaced, finished]) {
+      writeFileSync(file, 'half')
+      await before.made(file)
+    }
+    writeFileSync(mine, 'half and more')
+    fs.renameSync(finished, join(folder, 'finished.mkv'))
+    await before.over([finished])
+    // Another program put its own file at that name since.
+    writeFileSync(join(folder, 'new'), 'not ours')
+    rmSync(replaced)
+    fs.renameSync(join(folder, 'new'), replaced)
+    writeFileSync(viewers, 'somebody else downloads this')
+    assert.equal(await createUnfinishedFiles(() => list).clean(), 1)
+    assert.deepEqual(readdirSync(folder).sort(), ['finished.mkv', 'replaced.mkv.part', 'viewers.mkv.part'])
+    assert.deepEqual(JSON.parse(readFileSync(list, 'utf8')).files, [])
+  }
+
+  // NZBGet answers a hand-over with the job's number. Any other answer is a refusal, never a job that is then waited for.
+  {
+    const hand = async (answer) => {
+      globalThis.__nzbget = answer
+      return electron.handlers.get('seasonal:enqueueNzb')(FROM_APP, { client: 'nzbget', url: 'http://127.0.0.1:6789', nzbContent: makePost({ size: 2_000, parts: 1, seed: 3 }).nzb, name: 'Show - 01' })
+    }
+    assert.deepEqual(await hand({ result: 42 }), { ok: true, id: '42' })
+    for (const answer of [{ result: 0 }, { result: -1 }, { result: true }, { result: null }, {}]) assert.equal((await hand(answer)).ok, false, JSON.stringify(answer))
+  }
+
   // An episode's record had no age: a row nothing touches (a show that left the lists; a row beyond the newest 100, which are
   // the only ones compared with the downloads) claimed its episode for good (audit row A38). After 60 days it claims nothing,
   // and it is dropped when the record is next loaded.
@@ -469,6 +624,76 @@ try {
       assert.equal(flags(51, 3).claimedEpisode, true)
     } finally { Date.now = clock }
     await call('seasonal:dismissGrab', { anilistId: 51, episode: 3 })
+  }
+
+  // The record is there but cannot be read when the app starts (another program holds it): nothing is written over it, and what it says and what was recorded meanwhile both stand once it can be read.
+  {
+    const file = join(ledgerDir, 'ledger.json')
+    const read = fs.readFileSync
+    const rawOf = (path) => read(path, 'utf8')
+    /** Until `letGo`, a file can be replaced but not read. */
+    const holdBack = (path) => {
+      fs.readFileSync = (name, ...rest) => { if (name === path) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); return read(name, ...rest) }
+      syncBuiltinESMExports()
+    }
+    const letGo = () => { fs.readFileSync = read; syncBuiltinESMExports() }
+    const kept = { seenHashes: {}, seenFor: {}, stuckHashes: {}, seenGuids: {}, grabs: { '61:1': { anilistId: 61, episode: 1, status: 'ready', hash: '6a'.repeat(20), updatedAt: Date.now() }, '61:4': { anilistId: 61, episode: 4, status: 'failed', updatedAt: Date.now() } },
+      declined: { '61:2': { at: Date.now(), reason: 'deleted' }, '61:3': { at: Date.now(), reason: 'deleted' } } }
+    writeFileSync(file, JSON.stringify(kept))
+    holdBack(file)
+    const late = await import('./ledger.js?held-at-start')
+    assert.equal(late.ledgerUnread(), true)
+    late.upsertGrab({ anilistId: 61, episode: 5, status: 'queued', hash: '6b'.repeat(20) })
+    late.declineGrab(61, 1, 'deleted')
+    late.undeclineGrab(61, 3)
+    late.dismissGrab(61, 4)
+    assert.equal(rawOf(file), JSON.stringify(kept), 'nothing was written')
+    letGo()
+    assert.equal(late.ledgerUnread(), false)
+    assert.deepEqual([late.isDeclined(61, 2), late.isDeclined(61, 1), late.isDeclined(61, 3)], [true, true, false], 'not wanted before, not wanted meanwhile, wanted again meanwhile')
+    assert.deepEqual([late.getGrab(61, 1), late.getGrab(61, 4), late.getGrab(61, 5).status], [null, null, 'queued'])
+    late.markSeen({ infoHash: '6c'.repeat(20) })
+    assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, 'utf8')).declined).sort(), ['61:1', '61:2'])
+    // A damaged record is set aside before a new one is written.
+    writeFileSync(file, '{"declined": {"61:2"')
+    const damaged = await import('./ledger.js?damaged')
+    damaged.declineGrab(61, 9)
+    const aside = readdirSync(ledgerDir).filter((name) => name.startsWith('ledger.json.unreadable-'))
+    assert.deepEqual(aside.map((name) => readFileSync(join(ledgerDir, name), 'utf8')), ['{"declined": {"61:2"'])
+
+    // A record as the versions before a show's own numbers wrote it: of a show with an episode 0 by AniList's count, one too high. Once
+    // the show is known to have one, episode 5 is the one that is there and 6 is free; no later start moves it again.
+    const at = Date.now()
+    const row = (anilistId, episode, title, status = 'ready') => ({ anilistId, episode, title, status, hash: `${anilistId}x${episode}`, updatedAt: at, firstAttemptAt: at })
+    writeFileSync(file, JSON.stringify({
+      seenHashes: { '146065x6': at, '146065x5': at }, seenFor: { '146065x6': { '146065:6': at }, '146065x5': { '146065:5': at } }, stuckHashes: {}, seenGuids: {},
+      grabs: { '146065:5': row(146065, 5, '[Group] Some Show - 04 (1080p)'), '146065:6': row(146065, 6, '[Group] Some Show - 05 (1080p)'), '61:6': row(61, 6, '[Group] Other - 06 (1080p)') },
+      declined: { '146065:3': { at, reason: 'deleted' } }
+    }))
+    const old = await import('./ledger.js?by-the-count')
+    assert.equal(old.countFromZero({ ids: [146065], served: true }), true)
+    const claimed = (from, id) => [2, 3, 4, 5, 6].filter((ep) => from.isClaimed(id, ep))
+    assert.deepEqual([claimed(old, 146065), claimed(old, 61)], [[4, 5], [6]])
+    assert.deepEqual([old.isDeclined(146065, 2), old.isDeclined(146065, 3)], [true, false])
+    assert.deepEqual([5, 6].map((episode) => old.isSeenHash('146065x6', { anilistId: 146065, episode })), [true, false])
+    old.pruneGrabsByProgress({ 146065: 4 }) // 0 to 4 watched
+    const later = await import('./ledger.js?by-the-count-later')
+    assert.equal(later.countFromZero({ ids: [146065], served: true }), false)
+    assert.deepEqual(claimed(later, 146065), [5])
+
+    // The day's count of an indexer's downloads: counted on, never started again from nothing and written over.
+    const { USENET_INDEXERS, indexerUseDay } = await import('../../../../common/modules/seasonal/grab/usenetIndexers.js')
+    const [id] = Object.keys(USENET_INDEXERS)
+    const stop = USENET_INDEXERS[id].stop.nzb
+    const usageFile = join(ledgerDir, 'indexer-usage.json')
+    const counted = JSON.stringify({ day: indexerUseDay(Date.now()), used: { [id]: { api: 0, nzb: stop - 1 } } })
+    writeFileSync(usageFile, counted)
+    holdBack(usageFile)
+    const { indexerBudget } = await import('./newznab.js?held')
+    assert.equal(indexerBudget.take(id, 'nzb'), true)
+    assert.equal(rawOf(usageFile), counted)
+    letGo()
+    assert.deepEqual([indexerBudget.take(id, 'nzb'), indexerBudget.take(id, 'nzb')], [true, false])
   }
 
   console.log(`ipc selftest ok (${electron.handlers.size} handlers, ${invoked.length} preload channels, built-in download progress and cancel)`)

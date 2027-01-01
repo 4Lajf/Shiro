@@ -63,6 +63,32 @@ await ok('A16 notice: one waved away for one problem comes back for a different 
   assert.deepEqual(pruneDismissed([decisionKey(1, 2, 'no_result'), decisionKey(1, 2, 'enqueue_failed'), '1:2', '9:9'], [row('enqueue_failed')]), [decisionKey(1, 2, 'enqueue_failed'), '1:2'])
 })
 
+await ok('A16 notice: one waved away stays so after a restart, when the record is read only later', async () => {
+  const mods = {
+    './client.js': "import { writable } from 'simple-store-svelte'; export const grabQueue = globalThis.__grabQueue = writable([])",
+    './localDisk.js': 'export const hasEpisodeLocally = () => false',
+    '@/modules/torrent.js': 'const s = { subscribe () {} }; export const seedingTorrents = s, stagingTorrents = s, completedTorrents = s, loadedTorrent = s',
+    '@/modules/cache.js': 'export const caches = {}, mediaCache = { value: {} }, cache = { getEntry: () => globalThis.__waved, setEntry: (_c, _k, v) => { globalThis.__waved = v } }'
+  }
+  const simple = import.meta.resolve('simple-store-svelte')
+  const urls = Object.fromEntries(Object.entries(mods).map(([name, code]) => [name, 'data:text/javascript,' + encodeURIComponent(code.replace("'simple-store-svelte'", JSON.stringify(simple)))]))
+  register('data:text/javascript,' + encodeURIComponent(`const urls = ${JSON.stringify(urls)}
+export const resolve = (specifier, context, next) => (urls[specifier] && context.parentURL?.endsWith('/grab/decisionQueue.js') ? { shortCircuit: true, url: urls[specifier] } : next(specifier, context))`))
+  const row = { anilistId: 1, episode: 2, status: 'failed', reason: 'no_result', updatedAt: Date.now() - 2 * 86_400_000 }
+  const waved = [decisionKey(1, 2, 'no_result')]
+  globalThis.__waved = waved
+  const { startDecisionQueue, decisionQueue } = await import('../common/modules/seasonal/grab/decisionQueue.js')
+  startDecisionQueue()
+  assert.deepEqual(globalThis.__waved, waved, 'an empty list before the record is read forgets nothing')
+  globalThis.__grabQueue.value = [row]
+  assert.deepEqual([globalThis.__waved, decisionQueue.value], [waved, []])
+  // The episode was got: its dismissal is over, so a later miss is shown.
+  globalThis.__grabQueue.value = []
+  assert.deepEqual(globalThis.__waved, [])
+  globalThis.__grabQueue.value = [row]
+  assert.equal(decisionQueue.value.length, 1)
+})
+
 await ok('A22 AniList: an answer that cannot be read is an error, which the answer store never keeps (anilist.js seam)', async () => {
   const handed = aniListNoAnswer({ status: 502 })
   assert.equal(handed.data, null)

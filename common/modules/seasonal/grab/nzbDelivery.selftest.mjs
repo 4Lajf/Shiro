@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { nzbDownloadUrl, servedNzbSelection, handQueueNzbSelection, servedNzbSpan } from './nzbDelivery.js'
 import { nzbManifestFromXml, trimNzb, parseNzb, fileNameFromSubject } from './nzbManifest.js'
-import { nzbSelectionByEpisodes, nzbSelectionFor } from './nzbSelection.js'
+import { isEpisodeUnclear, nzbSelectionByEpisodes, nzbSelectionFor } from './nzbSelection.js'
 import { rankedModalView } from './rankedModal.js'
 
 const usenet = { enabled: true, clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'k' }
@@ -52,6 +52,8 @@ assert.equal(servedNzbSelection([]), null)
   assert.deepEqual(handQueueNzbSelection({ item, episode: 2, search: { media: { ...media, format: 'OVA', episodes: 2 }, episode: 2 } }), { episodes: [2], extrasTarget: true, extrasKind: 'ova' })
   assert.deepEqual(handQueueNzbSelection({ item, episode: 3, search: { media: { ...media, title: { romaji: 'Show Season 2' } }, episode: 3 } }), { episodes: [3], seasonHint: 2 })
   assert.deepEqual(handQueueNzbSelection({ item, episode: 0, search }), { episodes: [0] }, 'episode 0 is an episode')
+  // A film is told apart from episodes: of it the largest video is the film (nzbSelection.js `isEpisodeUnclear`).
+  assert.deepEqual([1, 3].map((episodes) => handQueueNzbSelection({ item, episode: 1, search: { media: { ...media, format: 'MOVIE', episodes }, episode: 1 } }).isFilm), [true, undefined])
   assert.equal(handQueueNzbSelection({ item, episode: undefined, search }), null, 'no episode asked: the whole post')
   assert.equal(handQueueNzbSelection({ item, episode: null, search }), null)
 }
@@ -94,6 +96,27 @@ assert.equal(servedNzbSelection([]), null)
   assert.equal(nzbSelectionByEpisodes(unnamed, { episodes: [2] }), null, 'names that state no episode: the whole post')
   const archive = nzbManifestFromXml(`<nzb>${file('[G] Show - 02.part1.rar', 'r1')}${file('[G] Show - 02.part2.rar', 'r2')}</nzb>`)
   assert.equal(nzbSelectionByEpisodes(archive, { episodes: [2] }), null, 'an archive-only post: its names are inside the archive')
+  // A film is asked for as episode 1, which is also the number of an extra beside it. Numbered films and parts go by their number.
+  const filmOf = (files, episodes = [1], more = { isFilm: true }) => {
+    const post = nzbManifestFromXml(`<nzb>${files.map(([name, bytes], i) => file(name, `f${i}`).replace('yEnc (1/1) 1000', `yEnc (1/1) ${bytes}`).replace('bytes="1000"', `bytes="${bytes}"`)).join('')}</nzb>`)
+    const { keep } = nzbSelectionFor(post, { episodes, ...more })
+    return keep && keep.map((index) => files[index][0])
+  }
+  for (const extra of ['Interview 1.mkv', 'Your Name - Bonus - 01.mkv', '[G] Your Name - Interview 01 (BD 1080p).mkv']) {
+    for (const film of ['Your.Name.2016.1080p.mkv', '[G] Your Name (BD 1080p).mkv']) {
+      assert.deepEqual(filmOf([[extra, 1000], [film, 9000], ['Interview 2.mkv', 1000]]), [film], extra)
+      assert.deepEqual(filmOf([[extra, 1000], [film, 9000]], [1], { isFilm: true, automatic: true }), [film], extra)
+    }
+  }
+  assert.deepEqual(filmOf([['Film - 01.mkv', 1000], ['Film - 02.mkv', 9000]]), ['Film - 01.mkv'])
+  assert.deepEqual(filmOf([['Film Movie 1 - Dawn.mkv', 1000], ['Film Movie 2 - Dusk.mkv', 9000]]), ['Film Movie 1 - Dawn.mkv'])
+  assert.deepEqual(filmOf([['Film - 01.mkv', 5000], ['Film - 02.mkv', 5000]]), ['Film - 01.mkv'])
+  assert.deepEqual(filmOf([['Interview 1.mkv', 1000], ['Show.mkv', 9000]], [1], {}), ['Interview 1.mkv'], 'an episode is never told by size')
+  // Of several films in a post the one asked for, and a post where no name tells is unclear.
+  const collection = [['Kimi no Na wa (2016).mkv', 9000], ['Kotonoha no Niwa (2013).mkv', 3000]]
+  assert.deepEqual(filmOf(collection, [1], { isFilm: true, filmTitles: ['Kotonoha no Niwa'] }), ['Kotonoha no Niwa (2013).mkv'])
+  const posted = nzbManifestFromXml(`<nzb>${collection.map(([name, bytes], i) => file(name, `c${i}`).replace('bytes="1000"', `bytes="${bytes}"`)).join('')}</nzb>`)
+  assert.deepEqual([['Kotonoha no Niwa'], ['Garden of Words']].map((filmTitles) => isEpisodeUnclear(posted, { episodes: [1], isFilm: true, filmTitles })), [false, true])
   // What each IPC handler reads (`nzbSelectionFor`): none, the asked episode, the proven names (a post that lost them is refused).
   assert.deepEqual(nzbSelectionFor(manifest, null), { keep: null, refused: false })
   assert.deepEqual(nzbSelectionFor(manifest, { episodes: [2] }), { keep, refused: false })

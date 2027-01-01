@@ -52,18 +52,18 @@ export const POPUPS = [
   "kind": "message",
   "file": "common/components/FirstLaunchSetupModal.svelte",
   "title": "No Shiro server found on Wi-Fi",
-  "description": "Enable \"Share with TV & devices\" in Home network (LAN) mode on your PC first."
+  "description": "Enable \"Share with TV & devices\" in Home network mode on your PC first."
  },
  {
   "kind": "message",
   "file": "common/components/FirstLaunchSetupModal.svelte",
-  "title": "Enter a valid server URL first",
+  "title": "Enter a valid server address first",
   "description": null
  },
  {
   "kind": "success",
   "file": "common/components/FirstLaunchSetupModal.svelte",
-  "title": "Detected ${res.serverName || res.mode}",
+  "title": "Detected ${res.serverName || wizardServerModeLabel(res.mode)}",
   "description": null
  },
  {
@@ -75,7 +75,7 @@ export const POPUPS = [
  {
   "kind": "message",
   "file": "common/components/FirstLaunchSetupModal.svelte",
-  "title": "Enter server URL and username",
+  "title": "Enter server address and username",
   "description": null
  },
  {
@@ -93,7 +93,7 @@ export const POPUPS = [
  {
   "kind": "error",
   "file": "common/components/FirstLaunchSetupModal.svelte",
-  "title": "Enter a valid server URL first",
+  "title": "Enter a valid server address first",
   "description": "Example: http://192.168.1.50:8789"
  },
  {
@@ -121,6 +121,18 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "info",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "${res.data?.serverName || 'PC'} is online",
+  "description": "Shiro is closed on that PC. You can finish setup and start Shiro remotely anytime."
+ },
+ {
+  "kind": "info",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Not on home Wi-Fi",
+  "description": null
+ },
+ {
   "kind": "error",
   "file": "common/components/FirstLaunchSetupModal.svelte",
   "title": "Connection failed",
@@ -135,7 +147,7 @@ export const POPUPS = [
  {
   "kind": "error",
   "file": "common/components/FirstLaunchSetupModal.svelte",
-  "title": "Could not start TV WoL relay",
+  "title": "Could not start TV Wake-on-LAN relay",
   "description": null
  },
  {
@@ -201,7 +213,19 @@ export const POPUPS = [
  {
   "kind": "warning",
   "file": "common/components/Scoring.svelte",
+  "title": "Your custom lists were not changed",
+  "description": "AniList did not say which lists this show is on. Try again in a moment."
+ },
+ {
+  "kind": "warning",
+  "file": "common/components/Scoring.svelte",
   "title": "No Changes to List",
+  "description": null
+ },
+ {
+  "kind": "warning",
+  "file": "common/components/Scoring.svelte",
+  "title": null,
   "description": null
  },
  {
@@ -259,13 +283,7 @@ export const POPUPS = [
   "description": null
  },
  {
-  "kind": "success",
-  "file": "common/components/ShowContextMenu.svelte",
-  "title": null,
-  "description": null
- },
- {
-  "kind": "error",
+  "kind": "message",
   "file": "common/components/ShowContextMenu.svelte",
   "title": null,
   "description": null
@@ -359,6 +377,24 @@ export const POPUPS = [
   "file": "common/components/localList/LocalListCard.svelte",
   "title": "Could not import list file",
   "description": "Select a valid MAL XML or Shiro JSON export."
+ },
+ {
+  "kind": "success",
+  "file": "common/components/localList/LocalListCard.svelte",
+  "title": "Sent ${sent.length} ${sent.length === 1 ? 'show' : 'shows'} to ${service}",
+  "description": null
+ },
+ {
+  "kind": "warning",
+  "file": "common/components/localList/LocalListCard.svelte",
+  "title": "Sent ${sent.length} to ${service}, ${failed.length} could not be sent",
+  "description": "Your local list was kept so nothing was lost."
+ },
+ {
+  "kind": "error",
+  "file": "common/components/localList/LocalListCard.svelte",
+  "title": "Could not send your list to ${service}",
+  "description": "Check your connection and sign-in, then try again."
  },
  {
   "kind": "message",
@@ -523,13 +559,7 @@ export const POPUPS = [
   "description": null
  },
  {
-  "kind": "success",
-  "file": "common/modals/details/DetailsModal.svelte",
-  "title": null,
-  "description": null
- },
- {
-  "kind": "error",
+  "kind": "message",
   "file": "common/modals/details/DetailsModal.svelte",
   "title": null,
   "description": null
@@ -625,16 +655,10 @@ export const POPUPS = [
   "description": null
  },
  {
-  "kind": "error",
+  "kind": "message",
   "file": "common/modals/torrent/components/ReleaseSearch.svelte",
-  "title": "Could not open saved episode",
-  "description": null
- },
- {
-  "kind": "error",
-  "file": "common/modals/torrent/components/ReleaseSearch.svelte",
-  "title": "Could not open local file",
-  "description": null
+  "title": "Saved only on this device",
+  "description": "Pick a PC episode or streamable release to play on TV."
  },
  {
   "kind": "message",
@@ -659,6 +683,18 @@ export const POPUPS = [
   "file": "common/modals/torrent/components/ReleaseSearch.svelte",
   "title": "Could not stream from server",
   "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/modals/torrent/components/ReleaseSearch.svelte",
+  "title": "Usenet is only available on PC.",
+  "description": null
+ },
+ {
+  "kind": "info",
+  "file": "common/modals/torrent/components/ReleaseSearch.svelte",
+  "title": "Direct playback is not supported on this TV",
+  "description": "Pair with Shiro on your PC in Settings > Client to stream or download episodes."
  },
  {
   "kind": "message",
@@ -745,15 +781,27 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "message",
+  "file": "common/modals/torrent/components/ReleaseSearch.svelte",
+  "title": "Stopped after ${queued} episode${queued === 1 ? '' : 's'} from ${cleanGroup}",
+  "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/modals/torrent/components/ReleaseSearch.svelte",
+  "title": "Download cancelled",
+  "description": null
+ },
+ {
   "kind": "success",
   "file": "common/modals/torrent/components/ReleaseSearch.svelte",
   "title": "Queued ${queued} episode${queued === 1 ? '' : 's'} from ${cleanGroup}",
   "description": null
  },
  {
-  "kind": "error",
+  "kind": "message",
   "file": "common/modals/torrent/components/ReleaseSearch.svelte",
-  "title": "Could not queue selected episodes from this group.",
+  "title": "No episodes were queued",
   "description": null
  },
  {
@@ -847,6 +895,24 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "info",
+  "file": "common/modules/player/tvBenchmark.js",
+  "title": "TV-friendly mode enabled",
+  "description": "Streams from your PC will use a lighter format for smoother playback on this TV."
+ },
+ {
+  "kind": "info",
+  "file": "common/modules/player/tvBenchmark.js",
+  "title": "TV-friendly mode recommended",
+  "description": "Streams from your PC will stay in TV-friendly mode for smoother playback."
+ },
+ {
+  "kind": "success",
+  "file": "common/modules/player/tvBenchmark.js",
+  "title": "TV playback test complete",
+  "description": "Direct play is supported on this TV."
+ },
+ {
   "kind": "error",
   "file": "common/modules/player/util.js",
   "title": "Screenshot failed",
@@ -905,6 +971,12 @@ export const POPUPS = [
   "file": "common/modules/player/util.js",
   "title": "Screenshot failed",
   "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/modules/providers/anilist/anilist.js",
+  "title": "Sign-in expired",
+  "description": "Your AniList sign-in for ${this.userID?.viewer?.data?.Viewer?.name} has expired. Open Profiles and sign in again to keep your list up to date."
  },
  {
   "kind": "error",
@@ -997,10 +1069,22 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "warning",
+  "file": "common/modules/remoteServer/client.js",
+  "title": "Library not fully loaded",
+  "description": null
+ },
+ {
   "kind": "info",
   "file": "common/modules/remoteServer/client.js",
   "title": "${remoteServerDisplayLabel(cfg, remoteServerState.value)} online",
   "description": "Shiro is closed on PC. Tap Start Shiro to open it."
+ },
+ {
+  "kind": "info",
+  "file": "common/modules/remoteServer/client.js",
+  "title": null,
+  "description": null
  },
  {
   "kind": "info",
@@ -1069,6 +1153,12 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "error",
+  "file": "common/modules/remoteServer/client.js",
+  "title": "Cannot play from this server on TV",
+  "description": null
+ },
+ {
   "kind": "success",
   "file": "common/modules/remoteServer/hostBridge.js",
   "title": "Queued from remote device",
@@ -1079,6 +1169,12 @@ export const POPUPS = [
   "file": "common/modules/remoteServer/hostBridge.js",
   "title": "Queued from remote device",
   "description": "${showName}${epText}"
+ },
+ {
+  "kind": "warning",
+  "file": "common/modules/remoteServer/offlineCache.js",
+  "title": "Offline storage full",
+  "description": null
  },
  {
   "kind": "success",
@@ -1090,6 +1186,12 @@ export const POPUPS = [
   "kind": "error",
   "file": "common/modules/remoteServer/offlineCache.js",
   "title": "Offline save failed",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/modules/remoteServer/setupActions.js",
+  "title": "Could not scan the QR code",
   "description": null
  },
  {
@@ -1185,6 +1287,12 @@ export const POPUPS = [
  {
   "kind": "info",
   "file": "common/modules/remoteServer/tvCast.js",
+  "title": "Download on PC first to play on this TV",
+  "description": null
+ },
+ {
+  "kind": "info",
+  "file": "common/modules/remoteServer/tvCast.js",
   "title": "Casting from ${from}",
   "description": "${label}${episode != null ? ` · Ep ${episode}` : ''}"
  },
@@ -1235,6 +1343,12 @@ export const POPUPS = [
   "file": "common/modules/remoteServer/tvCast.js",
   "title": "Playing on ${tvName}",
   "description": "${title}${epNum != null ? ` · Ep ${epNum}` : ''}"
+ },
+ {
+  "kind": "info",
+  "file": "common/modules/remoteServer/tvCast.js",
+  "title": "Download on PC first to play on ${tvName}",
+  "description": "${tvName} only streams episodes saved on your PC."
  },
  {
   "kind": "success",
@@ -1429,6 +1543,12 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "info",
+  "file": "common/modules/torrent.js",
+  "title": "Direct playback is not supported on this TV",
+  "description": "Pair with Shiro on your PC in Settings > Client to stream or download episodes."
+ },
+ {
   "kind": "warning",
   "file": "common/modules/torrent.js",
   "title": null,
@@ -1453,10 +1573,16 @@ export const POPUPS = [
   "description": "Check your connection and try again."
  },
  {
+  "kind": "warning",
+  "file": "common/routes/library/LibraryPage.svelte",
+  "title": "Nothing deleted",
+  "description": null
+ },
+ {
   "kind": "error",
   "file": "common/routes/library/LibraryPage.svelte",
   "title": "Some files were not deleted",
-  "description": "Deleted ${formatBytes(freed)}. ${failedCount} file${failedCount === 1 ? '' : 's'} could not be deleted: one may be open in the player or another program."
+  "description": null
  },
  {
   "kind": "success",
@@ -1497,6 +1623,12 @@ export const POPUPS = [
  {
   "kind": "warning",
   "file": "common/routes/library/LibraryPage.svelte",
+  "title": "Nothing deleted",
+  "description": null
+ },
+ {
+  "kind": "warning",
+  "file": "common/routes/library/LibraryPage.svelte",
   "title": "Nothing to delete",
   "description": null
  },
@@ -1505,6 +1637,12 @@ export const POPUPS = [
   "file": "common/routes/library/LibraryPage.svelte",
   "title": "Nothing deleted",
   "description": "Episode ${episode} was downloaded together with another show, so its file stays. To delete it, delete that download in Downloads, at the bottom of the Library."
+ },
+ {
+  "kind": "warning",
+  "file": "common/routes/library/LibraryPage.svelte",
+  "title": "Nothing deleted",
+  "description": null
  },
  {
   "kind": "warning",
@@ -1628,8 +1766,8 @@ export const POPUPS = [
  },
  {
   "kind": "error",
-  "file": "common/routes/player/PlayerPage.svelte",
-  "title": null,
+  "file": "common/routes/library/components/RemoteDownloadsDrawer.svelte",
+  "title": "Could not update download",
   "description": null
  },
  {
@@ -1648,6 +1786,18 @@ export const POPUPS = [
   "kind": "error",
   "file": "common/routes/player/PlayerPage.svelte",
   "title": null,
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Playing in Shiro",
   "description": null
  },
  {
@@ -1741,6 +1891,12 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "error",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Could not save rating to list",
+  "description": "Please check your connection or list login and try again."
+ },
+ {
   "kind": "success",
   "file": "common/routes/player/PlayerPage.svelte",
   "title": "Marked Completed${scoreLabel}",
@@ -1779,6 +1935,12 @@ export const POPUPS = [
  {
   "kind": "error",
   "file": "common/routes/player/PlayerPage.svelte",
+  "title": "The video stopped loading",
+  "description": "Close this message to try again."
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/player/PlayerPage.svelte",
   "title": "Not a subtitle file",
   "description": null
  },
@@ -1786,6 +1948,12 @@ export const POPUPS = [
   "kind": "error",
   "file": "common/routes/player/PlayerPage.svelte",
   "title": "Not a subtitle file",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Could not add these subtitles",
   "description": null
  },
  {
@@ -1798,6 +1966,12 @@ export const POPUPS = [
   "kind": "error",
   "file": "common/routes/player/PlayerPage.svelte",
   "title": "Not a subtitle file",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Could not add these subtitles",
   "description": null
  },
  {
@@ -1995,7 +2169,7 @@ export const POPUPS = [
  {
   "kind": "error",
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
-  "title": "Could not start TV WoL relay",
+  "title": "Could not start TV Wake-on-LAN relay",
   "description": null
  },
  {
@@ -2019,6 +2193,12 @@ export const POPUPS = [
  {
   "kind": "info",
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "info",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "title": "${settings.remoteServer.serverName || 'PC'} did not wake up",
   "description": "If it stayed asleep, enable \"Wake on LAN\" / \"Wake on PCI-E\" in your PC BIOS (often off by default on laptops) and check that Ethernet stays lit in Sleep on AC power."
  },
@@ -2032,7 +2212,7 @@ export const POPUPS = [
   "kind": "success",
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "title": "Found ${list[0].serverName}",
-  "description": "Tap the chip below to switch to ${list[0].url} and re-pair."
+  "description": "Tap the chip below to switch to ${list[0].url} and pair."
  },
  {
   "kind": "success",
@@ -2073,8 +2253,8 @@ export const POPUPS = [
  {
   "kind": "success",
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
-  "title": "Access token regenerated",
-  "description": "Paired TVs will need the new token or a fresh pairing code."
+  "title": "Access key regenerated",
+  "description": "Paired TVs will need the new access key or a fresh pairing code."
  },
  {
   "kind": "success",
@@ -2097,7 +2277,7 @@ export const POPUPS = [
  {
   "kind": "success",
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
-  "title": "Detected ${res.serverName || res.mode}",
+  "title": "Detected ${res.serverName || serverModeLabel(res.mode)}",
   "description": null
  },
  {
@@ -2129,6 +2309,12 @@ export const POPUPS = [
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "title": "${res.data?.serverName || 'PC'} is online",
   "description": "Shiro is closed on PC. Tap Start Shiro on PC to open it."
+ },
+ {
+  "kind": "info",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": null,
+  "description": null
  },
  {
   "kind": "info",
@@ -2235,6 +2421,18 @@ export const POPUPS = [
  {
   "kind": "success",
   "file": "common/routes/settings/tabs/ClientTab.svelte",
+  "title": "Download server connected (${res.label || 'OK'})",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/settings/tabs/ClientTab.svelte",
+  "title": "Download server check failed",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/tabs/ClientTab.svelte",
   "title": "TorBox connected (${res.planLabel || 'OK'})",
   "description": null
  },
@@ -2261,6 +2459,12 @@ export const POPUPS = [
   "file": "common/routes/settings/tabs/ClientTab.svelte",
   "title": "Freed ${fastPrettyBytes(res?.freedBytes || 0)}",
   "description": "Removed ${res?.deleted?.length || 0} episode${(res?.deleted?.length || 0) === 1 ? '' : 's'}."
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/settings/tabs/ClientTab.svelte",
+  "title": "Could not run storage cleanup",
+  "description": "Please try again in a moment."
  },
  {
   "kind": "warning",
@@ -2525,6 +2729,12 @@ export const POPUPS = [
   "file": "common/routes/w2g/WatchTogetherPage.svelte",
   "title": "Could not start direct file sharing.",
   "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/routes/w2g/WatchTogetherPage.svelte",
+  "title": "Direct file streaming is not available on this TV.",
+  "description": "Open the episode from your Library or paired PC to stay in sync."
  },
  {
   "kind": "error",
@@ -4158,13 +4368,13 @@ export const HOVER_TEXTS = [
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
   "text": null,
-  "madeBy": "item?.desc"
+  "madeBy": "keybindDesc"
  },
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
   "text": null,
-  "madeBy": "item?.desc"
+  "madeBy": "keybindDesc"
  },
  {
   "file": "common/routes/player/PlayerPage.svelte",
@@ -4229,7 +4439,7 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
-  "text": "Rewind",
+  "text": "Rewind {seekStepSec}s",
   "madeBy": null
  },
  {
@@ -4265,7 +4475,7 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
-  "text": "Fast Forward",
+  "text": "Fast Forward {seekStepSec}s",
   "madeBy": null
  },
  {
@@ -4277,13 +4487,13 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
-  "text": "Rewind 10s [←]",
+  "text": "Rewind {seekStepSec}s [←]",
   "madeBy": null
  },
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
-  "text": "Forward 10s [→]",
+  "text": "Forward {seekStepSec}s [→]",
   "madeBy": null
  },
  {
@@ -4296,6 +4506,12 @@ export const HOVER_TEXTS = [
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
   "text": "{hasNext ? `Next Episode [N]` : `No Next Episode`}",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/player/PlayerPage.svelte",
+  "kind": "title",
+  "text": "Skip Chapter [PgDn]",
   "madeBy": null
  },
  {
@@ -4919,12 +5135,6 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "kind": "title",
-  "text": "Guided media server setup",
-  "madeBy": null
- },
- {
-  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
-  "kind": "title",
   "text": "Accept TV downloads & stream library",
   "madeBy": null
  },
@@ -4961,13 +5171,13 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "kind": "title",
-  "text": "Access token",
+  "text": "Access key",
   "madeBy": null
  },
  {
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "kind": "hoverTip",
-  "text": "Regenerate access token",
+  "text": "Regenerate access key",
   "madeBy": null
  },
  {
@@ -4979,7 +5189,13 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "kind": "title",
-  "text": "Sync settings across paired devices",
+  "text": "Sync watch progress & library",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Sync app preferences",
   "madeBy": null
  },
  {
@@ -4997,7 +5213,7 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "kind": "title",
-  "text": "Broadcast library updates on local network",
+  "text": "Sync library automatically on Wi-Fi",
   "madeBy": null
  },
  {
@@ -5009,31 +5225,31 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "kind": "title",
-  "text": "Server type",
-  "madeBy": null
- },
- {
-  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
-  "kind": "title",
   "text": "Server address",
   "madeBy": null
  },
  {
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "kind": "title",
-  "text": "Away / Tailscale backup URL (optional)",
+  "text": "Server type",
   "madeBy": null
  },
  {
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "kind": "title",
-  "text": "Wake-on-LAN MAC address",
+  "text": "Away / Tailscale backup address (optional)",
   "madeBy": null
  },
  {
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "kind": "title",
-  "text": "Remote Wake URL (away from home, optional)",
+  "text": "Wake-on-LAN device address",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Remote Wake address (away from home, optional)",
   "madeBy": null
  },
  {
@@ -5081,7 +5297,7 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "kind": "title",
-  "text": "Connection",
+  "text": "Server status",
   "madeBy": null
  },
  {
@@ -5099,13 +5315,13 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "kind": "title",
-  "text": "Sync library & watch progress",
+  "text": "Sync watch progress & library",
   "madeBy": null
  },
  {
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "kind": "title",
-  "text": "Sync settings across paired devices",
+  "text": "Sync app preferences",
   "madeBy": null
  },
  {
@@ -5171,7 +5387,7 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/settings/tabs/AppTab.svelte",
   "kind": "title",
-  "text": "Offline sync",
+  "text": "Sync AniList/MAL edits made offline",
   "madeBy": null
  },
  {
@@ -5303,25 +5519,37 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/settings/tabs/ClientTab.svelte",
   "kind": "title",
+  "text": null,
+  "madeBy": "SUPPORTS.isTV"
+ },
+ {
+  "file": "common/routes/settings/tabs/ClientTab.svelte",
+  "kind": "title",
+  "text": "Warn on mobile data",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/ClientTab.svelte",
+  "kind": "title",
+  "text": "Download server",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/ClientTab.svelte",
+  "kind": "title",
+  "text": "Allow regular downloads on error",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/ClientTab.svelte",
+  "kind": "title",
   "text": "TorBox API key",
   "madeBy": null
  },
  {
   "file": "common/routes/settings/tabs/ClientTab.svelte",
   "kind": "title",
-  "text": "Use TorBox for cached releases",
-  "madeBy": null
- },
- {
-  "file": "common/routes/settings/tabs/ClientTab.svelte",
-  "kind": "title",
-  "text": "Usenet fallback (TorBox Pro)",
-  "madeBy": null
- },
- {
-  "file": "common/routes/settings/tabs/ClientTab.svelte",
-  "kind": "title",
-  "text": "Warn on mobile data",
+  "text": "TorBox Pro Usenet fallback",
   "madeBy": null
  },
  {
@@ -5351,25 +5579,25 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/settings/tabs/ClientTab.svelte",
   "kind": "title",
-  "text": "DHT port",
+  "text": "Peer discovery port",
   "madeBy": null
  },
  {
   "file": "common/routes/settings/tabs/ClientTab.svelte",
   "kind": "title",
-  "text": "Use DHT",
+  "text": "Find peers without a tracker",
   "madeBy": null
  },
  {
   "file": "common/routes/settings/tabs/ClientTab.svelte",
   "kind": "title",
-  "text": "Use PeX",
+  "text": "Share peer lists",
   "madeBy": null
  },
  {
   "file": "common/routes/settings/tabs/ClientTab.svelte",
   "kind": "title",
-  "text": "Use µTP",
+  "text": "Alternative transfer mode",
   "madeBy": null
  },
  {
@@ -5381,13 +5609,13 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/settings/tabs/ClientTab.svelte",
   "kind": "title",
-  "text": "Use DNS over HTTPS",
+  "text": "Use encrypted site lookups",
   "madeBy": null
  },
  {
   "file": "common/routes/settings/tabs/ClientTab.svelte",
   "kind": "title",
-  "text": "DNS over HTTPS address",
+  "text": "Encrypted lookup address",
   "madeBy": null
  },
  {
@@ -5447,7 +5675,7 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/settings/tabs/ExtensionTab.svelte",
   "kind": "hoverTip",
-  "text": "Copy Tailscale URL",
+  "text": "Copy Tailscale address",
   "madeBy": null
  },
  {

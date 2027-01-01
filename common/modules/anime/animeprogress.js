@@ -98,11 +98,16 @@ export function liveAnimeEpisodeProgress (mediaId, episode, completed) {
   })
 }
 
+// Whether a record found by its name can be this episode's: one saved for another show or episode is not, whatever its name.
+const canBe = (item, mediaId, episode) => (item?.mediaId == null || mediaId == null || String(item.mediaId) === String(mediaId)) &&
+  (item?.episode == null || episode == null || String(item.episode) === String(episode))
+
 // Return an individual episode's record { name, mediaId, episode, currentTime, safeduration, createdAt, updatedAt }
 export function getAnimeProgress ({ name, mediaId, episode }) {
   const data = read()
   ensureIndex(data)
-  const dataName = name ? byNameIndex.get(name) : undefined
+  const named = name ? byNameIndex.get(name) : undefined
+  const dataName = canBe(named, mediaId, episode) ? named : undefined
   const dataId = mediaId != null ? byMediaIndex.get(mediaId)?.get(episode) : undefined
   if (dataName && dataId && (dataName.updatedAt > dataId.updatedAt)) return dataName
   return dataId || dataName
@@ -238,11 +243,13 @@ export function mergeRemoteAnimeProgress (entries = []) {
     if (mediaId != null && (Number(resets[String(mediaId)]) || 0) >= updatedAt) {
       continue
     }
-    const existing = (mediaId != null && episode != null ? byMediaIndex.get(mediaId)?.get(episode) : undefined) || (name ? byNameIndex.get(name) : undefined)
+    const named = name ? byNameIndex.get(name) : undefined
+    const existing = (mediaId != null && episode != null ? byMediaIndex.get(mediaId)?.get(episode) : undefined) || (canBe(named, mediaId, episode) ? named : undefined)
     const isEstimated = raw.estimatedDuration === true
+    const isUnauthLan = raw.unauthenticatedLan === true
     if (existing) {
       if (updatedAt <= (Number(existing.updatedAt) || 0)) continue
-      if (Math.abs((Number(existing.currentTime) || 0) - currentTime) < 0.5 && existing.safeduration === safeduration && Boolean(existing.estimatedDuration) === isEstimated) {
+      if (Math.abs((Number(existing.currentTime) || 0) - currentTime) < 0.5 && existing.safeduration === safeduration && Boolean(existing.estimatedDuration) === isEstimated && Boolean(existing.unauthenticatedLan) === isUnauthLan) {
         existing.updatedAt = updatedAt
         continue
       }
@@ -251,12 +258,24 @@ export function mergeRemoteAnimeProgress (entries = []) {
       existing.updatedAt = updatedAt
       if (isEstimated) existing.estimatedDuration = true
       else delete existing.estimatedDuration
+      if (isUnauthLan) existing.unauthenticatedLan = true
+      else delete existing.unauthenticatedLan
       if (name && !existing.name) existing.name = name
       if (mediaId != null && existing.mediaId == null) existing.mediaId = mediaId
       if (episode != null && existing.episode == null) existing.episode = episode
       changed++
     } else {
-      const entry = { name, mediaId, episode, currentTime, safeduration, createdAt: updatedAt, updatedAt, ...(isEstimated ? { estimatedDuration: true } : {}) }
+      const entry = {
+        name,
+        mediaId,
+        episode,
+        currentTime,
+        safeduration,
+        createdAt: updatedAt,
+        updatedAt,
+        ...(isEstimated ? { estimatedDuration: true } : {}),
+        ...(isUnauthLan ? { unauthenticatedLan: true } : {})
+      }
       data.push(entry)
       if (mediaId != null) {
         let epMap = byMediaIndex.get(mediaId)
@@ -299,6 +318,7 @@ export function setAnimeProgress ({ name, mediaId, episode, episodeRange, curren
     existing.safeduration = safeduration
     existing.updatedAt = now
     delete existing.estimatedDuration
+    delete existing.unauthenticatedLan
     savedEntry = existing
   } else {
     const entry = { name, mediaId, episode, currentTime, safeduration, createdAt: now, updatedAt: now }

@@ -14,7 +14,7 @@ import Event, { EventTypes } from '@/routes/w2g/components/events.js'
 import { makeLobbyDownloads } from '@/modules/lobbyAsks.js'
 import { makeMemberKey, makeLobbyHost, lobbyCodeFor, creatorOf } from '@/modules/lobbyHost.js'
 import { linkedMagnet } from '@/modules/linkDownload.js'
-import { hostChangeLine } from '@/modules/lobbyHostWords.js'
+import { hostChangeLine, hostNotChangedLine, LOBBY_OVER, HOST_IS_BACK } from '@/modules/lobbyHostWords.js'
 import { shownNames } from '@/modules/lobbyNames.js'
 import { DEFAULT_W2G_TRACKERS, PRIMARY_W2G_RELAY_URL } from './trackers.js'
 import { createWatchRelay } from './relayTransport.js'
@@ -32,6 +32,13 @@ export const W2G_PROTOCOL_VERSION = 3
 /** Most connections one lobby client meets (each costs a key exchange): four trackers for each of the most members, twice over. */
 const MOST_CONNECTIONS = 512
 
+/** On direct connections the relay is asked again after this long, then twice as long each time, up to the longest wait. */
+const RELAY_RETURN_BASE_MS = 5_000
+const RELAY_RETURN_MAX_MS = 60_000
+
+/** A lobby counts as over after this many looks in a row (one a second) at which nobody could host it: a host may be reconnecting. */
+const OVER_AFTER_LOOKS = 30
+
 /** Sub-frame tolerance (25 ms < 1 frame at 24 fps) to avoid spamming peers on tiny decoder jitter. */
 const PLAYER_TIME_EPSILON_SEC = 0.025
 /** Upper bound on one-way transit latency compensation for playing timestamps. */
@@ -40,7 +47,7 @@ const MAX_TRANSIT_COMPENSATION_SEC = 2.0
 const roundMs = (sec) => Math.round(sec * 1000) / 1000
 const normalizeRate = (raw) => {
   const n = Number(raw)
-  return Number.isFinite(n) && n >= 0.25 && n <= 4 ? roundMs(n) : 1
+  return Number.isFinite(n) && n >= 0.1 && n <= 16 ? roundMs(n) : 1
 }
 
 const TRUSTED_PEER_AVATAR_HOSTS = new Set(['s4.anilist.co', 'anilist.co', 'cdn.myanimelist.net', 'api-cdn.myanimelist.net', 'myanimelist.net'])
@@ -79,6 +86,13 @@ function sanitizeDirectFile (raw) {
   const rawType = typeof raw.type === 'string' ? raw.type.trim().slice(0, 128) : ''
   const type = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(rawType) ? rawType : 'application/octet-stream'
   return { id, name: cleanName, size: Math.floor(size), type }
+}
+
+/** Which file of which release an episode number means: `{ release, file }` (info hash, file hash), or null from an older version. */
+function sanitizePlaying (raw) {
+  const release = typeof raw?.release === 'string' ? raw.release.trim().toLowerCase() : ''
+  const file = typeof raw?.file === 'string' ? raw.file.trim() : ''
+  return /^[a-f0-9]{40}$/.test(release) && file && file.length <= 128 ? { release, file } : null
 }
 
 function sanitizeMemberFile (raw) {
@@ -135,6 +149,7 @@ makeSpareKey()
  *   relayOptions?: Record<string, any>,
  *   announce?: string[],
  *   inviteBaseUrl?: string,
+ *   overAfterLooks?: number,
  *   onAddMagnet?: ((magnet: string) => void) | null,
  *   showLinkQuestion?: any,
  *   notify?: (line: string, opts?: any) => void,
@@ -169,6 +184,10 @@ export class W2GCoreClient extends EventTarget {
   }
 
   index = 0
+  /** The file `index` stands for, when its sender said so. @type {{ release: string, file: string } | null} */
+  playing = null
+  /** The speed the host last said it plays at, or null: it said none (an earlier version may not). @type {number | null} */
+  #hostRate = null
   /** @type {{ magnet: string, hash: string } | null} */
   magnet = null
   /** Latest signed pick from the host, for UI (e.g., web clients showing what a Shiro host started). */
@@ -179,6 +198,10 @@ export class W2GCoreClient extends EventTarget {
   /** Lightweight per-member now-playing file info (`{ [peerKey]: { name, duration, size, source } }`). */
   peerFiles = writable({})
   #localFile = null
+  /** The release (info hash) this member's open file is of, or ''. Kept here, not sent. */
+  #localRelease = ''
+  /** Every release a host of this lobby named. @type {Set<string>} */
+  #lobbyReleases = new Set()
   /** When true, this guest keeps their own independent copy instead of auto-loading host media. */
   useOwnCopy = writable(false)
   isHost = false
@@ -196,6 +219,12 @@ export class W2GCoreClient extends EventTarget {
   transport = writable('connecting')
   transportMode = 'connecting'
   #transport = null
+  /** The direct connections, also while the lobby is back on the relay and a member is reached only by them. */
+  #direct = null
+  /** A relay being asked whether it answers again. */
+  #soughtRelay = null
+  #relayReturnTimer = null
+  #relayReturns = 0
   #announceInterval
   #tickInterval
   /** @type {ReturnType<typeof makeLobbyHost> | null} */
@@ -223,6 +252,10 @@ export class W2GCoreClient extends EventTarget {
     this.#appendMessage({ message: line, user: { id: 'lobby-notice' }, memberId: 'lobby-notice', type: 'notice', date: new Date() })
     if (!this.inPage) this.#adapters.notify?.(line, { duration: 10_000 })
   }
+
+  /** Nobody in this lobby is its host or can become it (lobbyHost.js `isHostless`). Taken back when a host is found after all. */
+  over = writable(false)
+  #looksWithoutHost = 0
 
   /** The latest pick of a host the viewer said no to (`{ name, hash }`), or null. */
   declinedPick = writable(null)
@@ -315,6 +348,7 @@ export class W2GCoreClient extends EventTarget {
       onHost: (host) => {
         if (this.#destroyed) return
         const prevHostId = this.hostId
+        if (prevHostId !== host.id) this.#hostRate = null
         this.hostId = host.id
         this.hostIsCreator = host.creator === true
         this.isHost = host.mine
@@ -327,11 +361,16 @@ export class W2GCoreClient extends EventTarget {
         const oldName = this.#hostName
         this.peers.update(peers => this.#named(peers))
         const name = this.nameOfMember(host.id)
-        const line = hostChangeLine({ why: host.why, mine: host.mine, newName: name, oldName })
+        // The same host again (it answered a member that had lost it and took over): news only to who followed another one meanwhile.
+        const isOther = prevHostId !== host.id
+        const line = isOther && hostChangeLine({ why: host.why, mine: host.mine, newName: name, oldName })
         this.#hostName = name
         if (line) this.#notice(line)
         this.dispatchEvent(new CustomEvent('host', { detail: host }))
-        if (host.mine) for (const { peer } of Object.values(this.peers.value)) if (peer) this.#sendInitialSessionState(peer)
+        // What an earlier host (or this one, a term ago) signed counts for nobody who joins from now on: the release the lobby
+        // still watches is signed anew. Members who have it see the same release and do nothing.
+        if (host.mine && this.magnet?.magnet) this.#host?.pick(this.magnet.magnet)
+        if (host.mine) for (const [id, { peer }] of Object.entries(this.peers.value)) if (peer && (isOther || this.#host?.wasLost(id))) this.#sendInitialSessionState(peer)
       },
       onPick: (pick) => {
         const link = linkedMagnet(pick.magnet)
@@ -341,7 +380,9 @@ export class W2GCoreClient extends EventTarget {
           this.directFile.set(null)
           this.dispatchEvent(new CustomEvent('direct-file', { detail: null }))
         }
+        this.#newRelease(link.hash)
         this.magnet = { magnet: pick.magnet, hash: link.hash }
+        this.#lobbyReleases.add(link.hash)
         const hostName = this.nameOfMember(pick.hostId)
         const info = { magnet: link.magnet, name: link.name || '', hash: link.hash, hostId: pick.hostId, hostName }
         this.hostPick.set(info)
@@ -351,6 +392,7 @@ export class W2GCoreClient extends EventTarget {
           !this.isHost &&
           this.#localFile?.name &&
           this.#localFile.source !== 'direct' &&
+          !this.isLobbyRelease(this.#localRelease) &&
           info.name &&
           isSameEpisodeFile(this.#localFile.name, info.name)
         )
@@ -379,10 +421,7 @@ export class W2GCoreClient extends EventTarget {
     })
     this.#host.start()
 
-    const relayUrl = this.#adapters.relayUrl === undefined ? PRIMARY_W2G_RELAY_URL : this.#adapters.relayUrl
-    const relay = relayUrl
-      ? createWatchRelay(relayUrl, this.code, { ...(this.#adapters.relayOptions || {}), debug: (...args) => this.#debug(...args) })
-      : null
+    const relay = this.#makeRelay()
     if (relay) {
       this.#useRelay(relay)
     } else {
@@ -394,6 +433,13 @@ export class W2GCoreClient extends EventTarget {
     if (this.#queuedPick) this.magnetLink(this.#queuedPick)
   }
 
+  #makeRelay () {
+    const relayUrl = this.#adapters.relayUrl === undefined ? PRIMARY_W2G_RELAY_URL : this.#adapters.relayUrl
+    return relayUrl
+      ? createWatchRelay(relayUrl, this.code, { ...(this.#adapters.relayOptions || {}), debug: (...args) => this.#debug(...args) })
+      : null
+  }
+
   #setTransport (mode, reason) {
     if (this.transportMode === mode) return
     this.transportMode = mode
@@ -401,9 +447,10 @@ export class W2GCoreClient extends EventTarget {
     this.dispatchEvent(new CustomEvent('transport', { detail: { mode, reason } }))
   }
 
-  #useRelay (relay) {
+  /** @param {{ connected?: boolean }} [o] `connected`: it has just answered (`#seekRelay`) */
+  #useRelay (relay, { connected = false } = {}) {
     this.#transport = relay
-    this.#setTransport('connecting', 'relay')
+    this.#setTransport(connected ? 'server' : 'connecting', connected ? 'connected' : 'relay')
     this.#wireTransportEvents(relay)
     relay.on('connected', () => {
       if (this.#destroyed || this.#transport !== relay) return
@@ -413,8 +460,53 @@ export class W2GCoreClient extends EventTarget {
       if (this.#destroyed || this.#transport !== relay) return
       this.#debug('watch relay unavailable (%s); falling back to p2p', reason)
       this.#startP2PFallback(reason || 'relay_unavailable')
+      if (reason !== 'unsupported') this.#seekRelay()
     })
-    relay.start().catch(err => this.#debug('watch relay start failed: %o', err))
+    if (!connected) relay.start().catch(err => this.#debug('watch relay start failed: %o', err))
+  }
+
+  /**
+   * On direct connections: ask the relay again until it answers, and move back to it. The others may never have left it, and
+   * whoever is on the relay and whoever is not do not find each other.
+   */
+  #seekRelay () {
+    clearTimeout(this.#relayReturnTimer)
+    const base = Number(this.#adapters.relayOptions?.returnBaseMs) || RELAY_RETURN_BASE_MS
+    this.#relayReturnTimer = setTimeout(() => {
+      const relay = this.#destroyed ? null : this.#makeRelay()
+      if (!relay) return
+      this.#soughtRelay = relay
+      relay.on('connected', () => {
+        if (this.#destroyed || this.#soughtRelay !== relay) return
+        this.#soughtRelay = null
+        this.#relayReturns = 0
+        clearInterval(this.#announceInterval)
+        this.#announceInterval = null
+        this.#useRelay(relay, { connected: true })
+      })
+      relay.on('fallback', () => {
+        if (this.#destroyed || this.#soughtRelay !== relay) return
+        this.#soughtRelay = null
+        this.#seekRelay()
+      })
+      relay.start().catch(err => this.#debug('watch relay start failed: %o', err))
+    }, Math.min(RELAY_RETURN_MAX_MS, base * (2 ** this.#relayReturns++)))
+    this.#relayReturnTimer?.unref?.()
+  }
+
+  /** Back on the relay, the direct connections stay until every member reached by them is reached by the relay too. */
+  #dropSpareDirect () {
+    const direct = this.#direct
+    if (!direct || direct === this.#transport) return
+    const held = [...this.#met].filter(([, met]) => met.via === direct).map(([peer]) => peer)
+    const onRelay = (peer) => {
+      const id = this.#host?.idOf(peer)
+      return !!id && this.#host.connectionsOf(id).some((other) => other.connected !== false && this.#met.get(other)?.via === this.#transport)
+    }
+    if (held.some((peer) => peer.connected !== false && !onRelay(peer))) return
+    this.#direct = null
+    direct.destroy()
+    for (const peer of held) this.#gone(peer)
   }
 
   #startP2PFallback (reason) {
@@ -423,17 +515,23 @@ export class W2GCoreClient extends EventTarget {
       clearInterval(this.#announceInterval)
       this.#announceInterval = null
     }
-    const p2pt = new P2PT(this.#announce, this.code)
+    // Direct connections kept beside a relay that is gone again are the ones to go on with.
+    const p2pt = this.#direct || new P2PT(this.#announce, this.code)
     this.#transport = p2pt
     this.#setTransport('p2p', reason)
-    this.#wireTransportEvents(p2pt)
-    p2pt.on('trackerwarning', (err) => {
-      this.#debug('tracker warning: %o', err)
-    })
-    p2pt.on('trackerconnect', (tracker, stats) => {
-      this.#debug('tracker connected: %s (%d/%d)', tracker.announceUrl, stats.connected, stats.total)
-    })
-    p2pt.start().catch(err => this.#debug('p2pt start failed: %o', err))
+    if (this.#direct) {
+      p2pt.requestMorePeers()
+    } else {
+      this.#direct = p2pt
+      this.#wireTransportEvents(p2pt)
+      p2pt.on('trackerwarning', (err) => {
+        this.#debug('tracker warning: %o', err)
+      })
+      p2pt.on('trackerconnect', (tracker, stats) => {
+        this.#debug('tracker connected: %s (%d/%d)', tracker.announceUrl, stats.connected, stats.total)
+      })
+      p2pt.start().catch(err => this.#debug('p2pt start failed: %o', err))
+    }
 
     // Re-announce to trackers periodically to discover peers that joined later (P2P fallback only).
     this.#announceInterval = setInterval(() => {
@@ -456,7 +554,9 @@ export class W2GCoreClient extends EventTarget {
       this.#sayToMembers('direct-file', null)
       this.dispatchEvent(new CustomEvent('direct-file', { detail: null }))
     }
+    this.#newRelease(magnet.hash)
     this.magnet = magnet
+    this.#lobbyReleases.add(String(magnet.hash || '').toLowerCase())
     this.#host.pick(magnet.magnet)
   }
 
@@ -468,6 +568,9 @@ export class W2GCoreClient extends EventTarget {
     if (!this.isHost || this.#destroyed) return null
     const clean = sanitizeDirectFile(fileInfo)
     if (!clean) return null
+    // The signed pick would still be told to whoever joins later, who then downloaded the release the lobby has left. An empty
+    // one takes its place: every version passes it on and finds nothing in it to download.
+    if (this.magnet) this.#host?.pick('')
     this.magnet = null
     this.hostPick.set(null)
     this.#directFile = clean
@@ -492,10 +595,11 @@ export class W2GCoreClient extends EventTarget {
   /**
    * Announce what file this member currently has open (for Syncplay-style release/duration matching
    * across peers without requiring everyone to stream the same file). Pass `null` when unloaded.
-   * @param {{ name: string, duration?: number, size?: number, source?: 'local' | 'torrent' | 'direct' | 'remote' } | null} fileInfo
+   * @param {{ name: string, duration?: number, size?: number, source?: 'local' | 'torrent' | 'direct' | 'remote', release?: string } | null} fileInfo `release`: the info hash, for this member only
    */
   setLocalFile (fileInfo) {
     if (this.#destroyed) return null
+    this.#localRelease = typeof fileInfo?.release === 'string' ? fileInfo.release.toLowerCase() : ''
     const clean = sanitizeMemberFile(fileInfo)
     const prev = this.#localFile
     if (
@@ -518,6 +622,11 @@ export class W2GCoreClient extends EventTarget {
     }
     this.#sayToMembers('file', clean)
     return clean
+  }
+
+  /** Whether a host of this lobby named this release: having it open is following the lobby, not a copy of one's own. @param {unknown} hash */
+  isLobbyRelease (hash) {
+    return typeof hash === 'string' && !!hash && this.#lobbyReleases.has(hash.toLowerCase())
   }
 
   /**
@@ -554,7 +663,8 @@ export class W2GCoreClient extends EventTarget {
       paused: !!this.player.paused,
       time: this.#extrapolatedPlayerTime(this.player),
       rate: normalizeRate(this.player.rate),
-      hasState: this.player.updatedAt > 0
+      hasState: this.player.updatedAt > 0,
+      hostRate: this.isHost ? null : this.#hostRate
     }
   }
 
@@ -584,8 +694,12 @@ export class W2GCoreClient extends EventTarget {
   }
 
   /** The viewer, as host, hands the role to a member. @param {string} id */
-  makeHost (id) {
-    return this.#host ? this.#host.handOver(id) : Promise.resolve(false)
+  async makeHost (id) {
+    const host = this.#host
+    if (!host) return false
+    const isDone = await host.handOver(id)
+    if (!isDone && this.isHost && !this.#destroyed) this.#adapters.notify?.(hostNotChangedLine(this.nameOfMember(id)), { duration: 10_000 })
+    return isDone
   }
 
   /** A member's name as the member list shows it, by the id it proved. @param {string | null} id */
@@ -598,7 +712,7 @@ export class W2GCoreClient extends EventTarget {
 
   /** Whether the viewer, as host, can hand the role to this member now. @param {string | null} id */
   canMakeHost (id) {
-    return this.isHost === true && !!id && id !== this.memberId && this.#host?.answering(id) === true
+    return this.isHost === true && !!id && id !== this.memberId && this.#host?.canHandOver(id) === true
   }
 
   #answering = ''
@@ -614,13 +728,44 @@ export class W2GCoreClient extends EventTarget {
     return peer && this.#host ? this.#host.idOf(peer) : null
   }
 
-  /** @param {number} index */
-  mediaIndexChanged (index) {
+  /**
+   * @param {number} index
+   * @param {{ release?: string, file?: string }} [about] the file it stands for, where the members' lists may differ
+   */
+  mediaIndexChanged (index, about) {
     this.#debug(`mediaIndexChanged: ${this.index} ${index}`)
-    if (this.index !== index) {
-      this.index = index
-      this.#sendToPeers(new Event('index', index))
-    }
+    // A guest's own copy is another list of files: its numbers mean nothing to the others.
+    if (!this.isHost && this.useOwnCopy.value) return
+    if (!this.#takeIndex(index, sanitizePlaying(about))) return
+    this.#sendToPeers(this.#indexEvent())
+  }
+
+  /** @returns {boolean} whether this is news */
+  #takeIndex (index, playing) {
+    if (playing ? playing.file === this.playing?.file : index === this.index) return false
+    if (this.playing || index !== this.index) this.#startOver() // else only the name of the file already on
+    this.index = index
+    this.playing = playing
+    return true
+  }
+
+  /** Another file: the time last said was the one before's. This one waits at its start until somebody plays it. */
+  #startOver () {
+    this.player = { paused: true, time: 0, rate: this.player.rate, updatedAt: Date.now() }
+  }
+
+  /** Another release: the number of the last one means nothing in it, unless the word on its file came before it. */
+  #newRelease (hash) {
+    if (this.playing && this.playing.release === String(hash || '').toLowerCase()) return
+    // Without the file's name (an earlier version says none) the new one's time may have been said before this word.
+    if (this.playing) this.#startOver()
+    this.index = 0
+    this.playing = null
+  }
+
+  /** The number as every version reads it, and beside it the file it stands for. */
+  #indexEvent () {
+    return Object.assign(new Event('index', this.index), this.playing)
   }
 
   #nowMs () {
@@ -638,14 +783,16 @@ export class W2GCoreClient extends EventTarget {
     return roundMs(Math.max(0, base + elapsedSec * normalizeRate(state.rate)))
   }
 
-  #buildWirePlayerPayload (state, { heartbeat = false } = {}) {
+  /** @param {{ heartbeat?: boolean, file?: string }} [o] `file`: the lobby's file this time is of (an earlier version says none) */
+  #buildWirePlayerPayload (state, { heartbeat = false, file } = {}) {
     const payload = {
       paused: !!state.paused,
       time: roundMs(Math.max(0, Number(state.time) || 0)),
       rate: normalizeRate(state.rate),
       sentAt: this.#nowMs(),
       ...(this.#clockSynced() ? { syncedClock: true } : {}),
-      ...(heartbeat ? { heartbeat: true } : {})
+      ...(heartbeat ? { heartbeat: true } : {}),
+      ...(file ? { file } : {})
     }
     return payload
   }
@@ -677,11 +824,11 @@ export class W2GCoreClient extends EventTarget {
         updatedAt: Date.now()
       }
       this.player = next
-      this.#sendToPeers(new Event('player', this.#buildWirePlayerPayload(next, { heartbeat: true })))
+      this.#sendToPeers(new Event('player', this.#buildWirePlayerPayload(next, { heartbeat: true, file: state.file })))
       return
     }
     if (this._playerStateChanged(state)) {
-      this.#sendToPeers(new Event('player', this.#buildWirePlayerPayload(this.player)))
+      this.#sendToPeers(new Event('player', this.#buildWirePlayerPayload(this.player, { file: state.file })))
     }
   }
 
@@ -699,12 +846,12 @@ export class W2GCoreClient extends EventTarget {
 
   #wireTransportEvents (transport) {
     transport.on('peerconnect', (peer) => {
-      if (this.#transport !== transport) return
-      this.#onPeerconnect(peer)
+      if (this.#transport !== transport && this.#direct !== transport) return
+      this.#onPeerconnect(peer, transport)
     })
     transport.on('msg', (peer, data) => {
-      if (this.#transport !== transport) return
-      this.#onMsg(peer, data)
+      if (this.#transport !== transport && this.#direct !== transport) return
+      this.#onMsg(peer, data, transport)
     })
     transport.on('peerclose', (peer) => {
       this.#onPeerclose(peer)
@@ -714,7 +861,8 @@ export class W2GCoreClient extends EventTarget {
   #sendEvent (peer, event) {
     this.#debug(`#sendEvent: ${peer.id} ${JSON.stringify(event)}`)
     if (peer.connected === false) return
-    this.#transport?.send(peer, JSON.stringify(event))?.catch?.(() => {})
+    const transport = this.#met.get(peer)?.via || this.#transport
+    transport?.send(peer, JSON.stringify(event))?.catch?.(() => {})
   }
 
   #sendInitialSessionState (peer) {
@@ -724,14 +872,15 @@ export class W2GCoreClient extends EventTarget {
       rate: normalizeRate(this.player.rate)
     }
     const wirePlayer = this.#buildWirePlayerPayload(liveState)
-    this.#sendEvent(peer, new Event('index', this.index))
+    this.#sendEvent(peer, this.#indexEvent())
     this.#sendEvent(peer, new Event('player', wirePlayer))
     // Signed snapshot so a late joiner still gets the initial playhead even if the raw
     // unsigned frames arrived a millisecond before the peer finished verifying our init key.
     this.#host?.say(peer, 'state', {
       index: this.index,
+      ...(this.playing ? { playing: this.playing } : {}),
       player: wirePlayer,
-      ...(this.#directFile ? { directFile: this.#directFile } : {})
+      directFile: this.#directFile // null too: who was away while the sharing stopped did not hear of it
     })
   }
 
@@ -762,9 +911,10 @@ export class W2GCoreClient extends EventTarget {
     return peers
   }
 
-  #meet (peer) {
+  /** @param {any} peer @param {any} via the transport that carries this connection */
+  #meet (peer, via) {
     if (this.#met.has(peer) || this.#destroyed || this.#met.size >= MOST_CONNECTIONS) return
-    this.#met.set(peer, { said: null, version: null })
+    this.#met.set(peer, { said: null, version: null, via })
     this.#host?.connected(peer)
   }
 
@@ -812,13 +962,16 @@ export class W2GCoreClient extends EventTarget {
   }
 
   #look () {
-    const listed = this.#transport?.peers
-    if (listed && typeof listed === 'object') {
+    this.#dropSpareDirect()
+    for (const transport of new Set([this.#transport, this.#direct])) {
+      const listed = transport?.peers
+      if (!listed || typeof listed !== 'object') continue
       const here = new Set()
-      for (const channels of Object.values(listed)) for (const peer of Object.values(channels || {})) if (peer && typeof peer === 'object') { here.add(peer); this.#meet(peer) }
-      for (const peer of [...this.#met.keys()]) if (!here.has(peer)) this.#gone(peer)
+      for (const channels of Object.values(listed)) for (const peer of Object.values(channels || {})) if (peer && typeof peer === 'object') { here.add(peer); this.#meet(peer, transport) }
+      for (const [peer, met] of [...this.#met]) if (met.via === transport && !here.has(peer)) this.#gone(peer)
     }
     this.#host?.tick()
+    this.#lookForHost()
     const answering = Object.keys(this.peers.value).filter((id) => this.#host?.answering(id)).join()
     if (answering !== this.#answering) {
       this.#answering = answering
@@ -826,25 +979,48 @@ export class W2GCoreClient extends EventTarget {
     }
   }
 
-  async #onPeerconnect (peer) {
-    this.#debug(`#onPeerconnect: ${peer.id}`)
-    this.#meet(peer)
-  }
-
-  #applyPeerMediaIndex (payload) {
-    if (!Number.isInteger(payload) || payload < 0 || payload >= 10_000) return
-    if (this.index !== payload) {
-      this.index = payload
-      this.dispatchEvent(new CustomEvent('index', { detail: payload }))
+  /** Only the relay tells who is in the lobby: on direct connections, or offline, nobody found does not mean nobody there. */
+  #lookForHost () {
+    const isOver = this.over.value
+    if (isOver) {
+      if (!this.#host?.isHostHere) return
+      this.#looksWithoutHost = 0
+    } else {
+      const sees = this.transportMode === 'server' && this.#transport?.connected === true
+      this.#looksWithoutHost = sees && this.#host?.isHostless ? this.#looksWithoutHost + 1 : 0
+      if (this.#looksWithoutHost < (Number(this.#adapters.overAfterLooks) || OVER_AFTER_LOOKS)) return
     }
+    this.over.set(!isOver)
+    this.#notice(isOver ? HOST_IS_BACK : LOBBY_OVER)
+    this.dispatchEvent(new CustomEvent('reach', { detail: this.#answering ? this.#answering.split(',') : [] }))
   }
 
-  #applyPeerPlayerState (p) {
+  async #onPeerconnect (peer, transport) {
+    this.#debug(`#onPeerconnect: ${peer.id}`)
+    this.#meet(peer, transport)
+  }
+
+  #applyPeerMediaIndex (payload, about) {
+    if (!Number.isInteger(payload) || payload < 0 || payload >= 10_000) return
+    const playing = sanitizePlaying(about)
+    if (!this.#takeIndex(payload, playing)) return
+    // The word on a file of a release whose pick is still on its way waits for that release.
+    if (playing && playing.release !== String(this.magnet?.hash || '').toLowerCase()) return
+    this.dispatchEvent(new CustomEvent('index', { detail: payload }))
+  }
+
+  /** @param {any} p @param {string | null} senderId */
+  #applyPeerPlayerState (p, senderId) {
     if (!p || typeof p !== 'object') return
     const rawTime = Number(p.time)
     if (!Number.isFinite(rawTime) || rawTime < 0) return
+    if (typeof p.file === 'string' && this.playing && p.file !== this.playing.file) return // said on the way from one file to the next
     const paused = !!p.paused
     const rate = normalizeRate(p.rate)
+    // Only the host's speed is the lobby's; a member of an earlier version states its own.
+    const isHostRate = !!senderId && senderId === this.hostId && p.rate != null
+    if (isHostRate) this.#hostRate = rate
+    const said = isHostRate ? { hostRate: rate } : {}
     let transitSec = 0
     if (!paused) {
       const sentAt = Number(p.sentAt)
@@ -855,18 +1031,20 @@ export class W2GCoreClient extends EventTarget {
       }
     }
     const compensatedTime = roundMs(rawTime + (paused ? 0 : transitSec * rate))
-    const normalized = { paused, time: compensatedTime }
+    const normalized = { paused, time: compensatedTime, ...said }
     if (p.heartbeat === true) {
       this.player = { paused, time: compensatedTime, rate, updatedAt: Date.now() }
-      this.dispatchEvent(new CustomEvent('sync-heartbeat', { detail: { paused, time: compensatedTime, rate } }))
+      this.dispatchEvent(new CustomEvent('sync-heartbeat', { detail: { paused, time: compensatedTime, rate, ...said } }))
       return
     }
     if (this._playerStateChanged({ paused, time: compensatedTime, rate })) {
       this.dispatchEvent(new CustomEvent('player', { detail: normalized }))
+    } else if (!this.player.updatedAt && senderId && senderId === this.hostId) {
+      this.player.updatedAt = Date.now() // "paused at the start" is the host's word too: a guest who starts by itself takes everyone back there
     }
   }
 
-  #onMsg (peer, data) {
+  #onMsg (peer, data, transport) {
     this.#debug(`#onMsg: ${peer.id} ${JSON.stringify(data)}`)
     if (typeof data === 'string') {
       try {
@@ -876,7 +1054,7 @@ export class W2GCoreClient extends EventTarget {
       }
     }
     if (!data || typeof data !== 'object' || typeof data.type !== 'string') return
-    this.#meet(peer)
+    this.#meet(peer, transport)
 
     switch (data.type) {
       case EventTypes.HostEvent: {
@@ -892,13 +1070,13 @@ export class W2GCoreClient extends EventTarget {
       case EventTypes.MediaIndexEvent: {
         const senderId = this.#host?.idOf(peer)
         if (!senderId || !this.peers.value[senderId]) break
-        this.#applyPeerMediaIndex(data.payload)
+        this.#applyPeerMediaIndex(data.payload, data)
         break
       }
       case EventTypes.PlayerStateEvent: {
         const senderId = this.#host?.idOf(peer)
         if (!senderId || !this.peers.value[senderId]) break
-        this.#applyPeerPlayerState(data.payload)
+        this.#applyPeerPlayerState(data.payload, senderId)
         break
       }
       default:
@@ -919,9 +1097,9 @@ export class W2GCoreClient extends EventTarget {
       const host = this.#host
       if (!host || id !== await host.hostId() || this.#destroyed) return
       if (!words || typeof words !== 'object') return
-      if (words.index != null) this.#applyPeerMediaIndex(words.index)
-      if (words.player != null) this.#applyPeerPlayerState(words.player)
-      if ('directFile' in words) this.#applyHostDirectFile(id, words.directFile)
+      if (words.index != null) this.#applyPeerMediaIndex(words.index, words.playing)
+      if (words.player != null) this.#applyPeerPlayerState(words.player, id)
+      this.#applyHostDirectFile(id, words.directFile) // an earlier version leaves it out when nothing is shared
     } else if (what === 'direct-file') {
       const host = this.#host
       if (!host || id !== await host.hostId() || this.#destroyed) return
@@ -1011,18 +1189,25 @@ export class W2GCoreClient extends EventTarget {
     this.#destroyed = true
     clearInterval(this.#announceInterval)
     clearInterval(this.#tickInterval)
+    clearTimeout(this.#relayReturnTimer)
+    this.#soughtRelay?.destroy()
+    this.#soughtRelay = null
     const transport = this.#transport
+    const direct = this.#direct !== transport ? this.#direct : null
+    this.#direct = null
     const host = this.#host
     this.#host = null
     if (transport && host) {
       this.#left = host.leaving().catch(() => {}).finally(() => {
         setTimeout(() => {
           transport.destroy()
+          direct?.destroy()
           if (this.#transport === transport) this.#transport = null
         }, 250)
       })
     } else {
       transport?.destroy()
+      direct?.destroy()
       this.#transport = null
     }
     const lastHash = this.magnet?.hash || null
@@ -1035,6 +1220,7 @@ export class W2GCoreClient extends EventTarget {
     this.#localFile = null
     this.peerFiles.set({})
     this.useOwnCopy.set(false)
+    this.over.set(false)
     this.hostId = null
     this.hostIsCreator = false
     this.isHost = false

@@ -2,6 +2,7 @@ import { ipcMain, dialog, BrowserWindow } from 'electron'
 import { writeFile, stat, realpath } from 'fs/promises'
 import path from 'path'
 import * as libraryFs from './libraryFs.js'
+import { listSiblingAudioTracks } from '../../../client/lib/localFileServer.js'
 import { serveLibraryWatch } from './libraryWatch.js'
 import { serveDatePatterns } from './datePatterns.js'
 import { store } from './util.js'
@@ -26,7 +27,7 @@ export default class Dialog {
         title,
         properties: ['openFile'],
         filters: [
-          { name: 'Video Files', extensions: ['mkv', 'mp4', 'webm', 'avi', 'mov', 'm4v', 'ts', 'm2ts', 'wmv', 'flv'] }
+          { name: 'Video Files', extensions: [...libraryFs.VIDEO_EXT].map((ext) => ext.slice(1)) }
         ]
       }
       if (typeof defaultPath === 'string' && defaultPath.trim()) {
@@ -75,7 +76,14 @@ export default class Dialog {
       libraryFs.addExtensionRoots([folder])
       return { path: folder }
     })
-    ipcMain.handle('common:listVideoFiles', (event, roots) => fromAppWindow(event) ? libraryFs.listVideoFiles(roots) : [])
+    ipcMain.handle('common:listVideoFiles', (event, roots) => fromAppWindow(event) ? libraryFs.listVideoFiles(roots) : { files: [], errors: [] })
+    ipcMain.handle('common:listAudioFiles', (event, roots) => fromAppWindow(event) ? libraryFs.listAudioFiles(roots) : { files: [], errors: [] })
+    ipcMain.handle('common:listSiblingAudio', async (event, videoPath) => {
+      if (!fromAppWindow(event) || typeof videoPath !== 'string' || !videoPath.trim()) return []
+      const check = await libraryFs.isAllowedVideoPathReal(videoPath)
+      if (!check.allowed || !check.realPath) return []
+      return listSiblingAudioTracks(check.realPath)
+    })
     // The Library's folders are watched (libraryWatch.js): the window that named them is told when a video appears or goes
     // there, with no file name; it lists the folders itself. Naming a folder here allows nothing else in it.
     serveLibraryWatch(ipcMain, { fromApp: fromAppWindow })

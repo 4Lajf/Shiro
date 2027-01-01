@@ -8,6 +8,7 @@
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { askedFrom, coveredByList, WHEN_AVAILABLE_WORDS } from '@/modules/seasonal/grab/whenAvailableCore.js'
   import { askWhenAvailable, stopWhenAvailable } from '@/modules/seasonal/grab/whenAvailable.js'
+  import { episodeZeroVersion, fileEpisode, firstEpisode } from '@/modules/anime/nextEpisode.js'
   import { adultRefused } from '@/modules/seasonal/grab/waitingForRelease.js'
   import { click } from '@/modules/lib/click.js'
   import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiro.js'
@@ -31,7 +32,11 @@
   $: offered = !refused && (offer !== undefined
     ? !!offer
     : !coveredByList({ status: media?.mediaListEntry?.status || null, automatic: !!seasonal.autoGrab }))
-  $: from = Number(episode) > 0 ? Number(episode) : (Number(media?.nextAiringEpisode?.episode) || 1)
+  // The show's own number, a prologue's 0 included; the next one to air is AniList's count.
+  $: nextToAir = Number(media?.nextAiringEpisode?.episode) || 0
+  $: from = episode != null && episode !== '' && Number(episode) >= 0
+    ? Number(episode)
+    : ($episodeZeroVersion, nextToAir ? fileEpisode(nextToAir, media?.id) : firstEpisode(media?.id))
 
   function ask () {
     askWhenAvailable({ anilistId: media.id, episode: from, title: anilistClient.title(media) || null, aired })

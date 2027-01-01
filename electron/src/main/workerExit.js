@@ -57,6 +57,50 @@ export function afterEngineCrash (crashes, { max = 5, restMs = ENGINE_REST_MS } 
   return crashes < max ? { restart: 'now' } : { restart: 'after', ms: restMs }
 }
 
+/**
+ * Whether the download engine is started again after its process ended: whatever ended it (a crash, no memory left, somebody
+ * ending it in the Task Manager), unless the app itself is closing or has already put another engine in its place. Only "crashed"
+ * counted, and an engine that ran out of memory stayed off until the app was restarted.
+ * @param {{ quitting: boolean, current: boolean }} o `current`: it was the engine in use
+ */
+export function startsEngineAgain ({ quitting, current }) {
+  return !quitting && current
+}
+
+/** So many ends of the app's window within `CRASH_WINDOW_MS`, and the app is not started again by itself. */
+export const MOST_CRASHES = 5
+export const CRASH_WINDOW_MS = 10 * 60_000
+/** A window that stayed up this long ran well: earlier ends are forgotten. */
+export const RAN_WELL_MS = 10 * 60_000
+const CRASHES_KEY = 'windowCrashes'
+
+/**
+ * How often the app's window ended by itself lately, kept in the app's own file: the app starts itself again after each one, and a
+ * count in memory began at nothing every time, so a window that ended at every start was started for ever.
+ * @param {{ get: (key: string) => any, set: (key: string, value: any) => void }} store
+ * @param {() => number} [now]
+ */
+export function createCrashCount (store, now = Date.now) {
+  const save = (times) => { try { store.set(CRASHES_KEY, times) } catch {} }
+  const recent = () => {
+    const saved = store.get(CRASHES_KEY)
+    return (Array.isArray(saved) ? saved : []).filter((at) => Number.isFinite(at) && at <= now() && now() - at < CRASH_WINDOW_MS)
+  }
+  return {
+    /** The window ended by itself. @returns {boolean} whether that is too often to start again (the next start by hand counts afresh) */
+    note () {
+      const times = [...recent(), now()]
+      const tooMany = times.length >= MOST_CRASHES
+      save(tooMany ? [] : times)
+      return tooMany
+    },
+    /** The app has run well for a while. */
+    clear () {
+      if (store.get(CRASHES_KEY)?.length) save([])
+    }
+  }
+}
+
 export function createWorkerExitRecord (now = Date.now) {
   let startedAt = null
   let lastError = null

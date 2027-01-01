@@ -10,6 +10,8 @@
   import { onDestroy } from 'svelte'
   import { smoothSlide as slide } from '@/modules/motion.js'
   import DialogShell from '@/components/DialogShell.svelte'
+  import SelectMenu from '@/components/SelectMenu.svelte'
+  import ChoiceChips from '@/routes/settings/components/ChoiceChips.svelte'
   import { Shield, Copy, Check, RefreshCw, TriangleAlert, FileQuestion, ChevronDown, ChevronUp } from 'lucide-svelte'
   import { settings } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
@@ -18,6 +20,7 @@
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import {
     getExtensionSetupSpec,
+    extensionSettingValue,
     normalizeLocalIndexPort
   } from '@/modules/extensions/extensionSetup.js'
   import { isShiroCompanionMode, remoteServerConfigured } from '@/modules/remoteServer/protocol.js'
@@ -26,7 +29,7 @@
     extensionSetupRequest,
     closeExtensionSetup,
     localIndexStatus,
-    indexAddressFor,
+    indexFormFor,
     applyExtensionSetup
   } from '@/modules/extensions/localIndex.js'
 
@@ -36,6 +39,8 @@
   let useRemoteIndex = false
   let showAdvanced = false
   let fieldValues = {}
+  /** What the index's own part was filled with, and whether from its settings themselves: until those can be read it has the defaults. */
+  let filled = null
   let network = { tailscaleIp: null, tailscaleInterface: null, lanIp: null, lanInterface: null }
   let busy = false
   let errorMessage = ''
@@ -44,20 +49,35 @@
 
   // Internal/overly technical legacy keys from older extension manifests that should stay automatic instead of cluttering user settings.
   const HIDDEN_TECH_KEYS = new Set(['useAnizip', 'sourcesUrl', 'feedUrls'])
+  const isUsenetField = (field) => Boolean(field && (field.key === 'enableUsenet' || field.key === 'amenzbApiKey' || /usenet|nzb/i.test(String(field.key || ''))))
+  const hideUsenetFields = Boolean(SUPPORTS.isAndroid || SUPPORTS.isWebOS)
 
   $: req = $extensionSetupRequest
   $: extension = req?.extension || null
   $: spec = getExtensionSetupSpec(extension)
+  // Filled in before what is worked out from it below: what is set here is not looked at again in the same round.
+  $: if (req && req.key !== activeKey && spec) {
+    activeKey = req.key
+    hydrateForm(req.key, req.extension, spec)
+  } else if (!req && activeKey) {
+    activeKey = ''
+    busy = false
+    errorMessage = ''
+  }
+  // The settings of the index can be read now: what the viewer did not change is theirs.
+  $: if (activeKey && spec?.localIndex && filled?.isRead === false && $localIndexStatus?.isUnread === false) fillIndexPart($localIndexStatus)
   $: hasLocalIndex = !!spec?.localIndex && !!LOCAL_INDEX.supported
   $: pairedPcAvailable = Boolean(hasLocalIndex && remoteServerConfigured($settings.remoteServer) && isShiroCompanionMode($settings.remoteServer?.mode))
   $: pairedPcLabel = $remoteServerLabel || $settings.remoteServer?.serverName || 'Shiro PC'
   $: visiblePrimaryFields = (spec?.fields || []).filter((f) => {
     if (!f || HIDDEN_TECH_KEYS.has(f.key)) return false
+    if (hideUsenetFields && isUsenetField(f)) return false
     if (f.key === 'amenzbApiKey' && fieldValues.enableUsenet === false) return false
     return true
   })
   $: visibleAdvancedFields = (spec?.advancedFields || []).filter((f) => {
     if (!f || HIDDEN_TECH_KEYS.has(f.key)) return false
+    if (hideUsenetFields && isUsenetField(f)) return false
     return true
   })
   $: showLocalNetworkSection = hasLocalIndex && !(pairedPcAvailable && useRemoteIndex)
@@ -74,44 +94,40 @@
   $: previewTailscaleUrl = tailscaleIp ? `http://${tailscaleIp}:${safePort}` : ''
   $: previewLanUrl = lanIp ? `http://${lanIp}:${safePort}` : ''
 
-  $: if (req && req.key !== activeKey && spec) {
-    activeKey = req.key
-    hydrateForm(req.key, req.extension, spec)
-  } else if (!req && activeKey) {
-    activeKey = ''
-    busy = false
-    errorMessage = ''
+  /** @param {any} st what the index says of itself @param {any} [before] */
+  function fillIndexPart (st, before = filled) {
+    const { indexSetting, defaultPort } = spec.localIndex
+    const now = { address: String(fieldValues[indexSetting] || '').trim(), exposeMode, port }
+    const next = indexFormFor(activeKey, spec.localIndex, st?.config, now, before || now)
+    filled = { ...indexFormFor(activeKey, spec.localIndex, st?.config, before || now), isRead: st?.isUnread === false }
+    if (next.address !== now.address) fieldValues = { ...fieldValues, [indexSetting]: next.address }
+    exposeMode = next.exposeMode
+    port = next.port
+    if (req?.manual && (exposeMode !== 'local' || port !== defaultPort || next.address)) showAdvanced = true
   }
 
   async function hydrateForm (key, ext, setupSpec) {
     errorMessage = ''
     busy = false
+    filled = null
     const stored = settings.value.extensionsNew?.[key]?.settings || {}
     const nextFields = {}
     for (const field of [...(setupSpec.fields || []), ...(setupSpec.advancedFields || [])]) {
       if (HIDDEN_TECH_KEYS.has(field.key)) continue
-      if (field.key in stored && stored[field.key] !== undefined && stored[field.key] !== null) {
-        nextFields[field.key] = stored[field.key]
-      } else if ('default' in field) {
-        nextFields[field.key] = field.default
-      } else {
-        nextFields[field.key] = field.type === 'toggle' ? false : ''
+      if (hideUsenetFields && isUsenetField(field)) {
+        if (field.key === 'enableUsenet') nextFields[field.key] = false
+        continue
       }
-    }
-    const cachedCfg = (localIndexStatus.value || {}).config || {}
-    if (setupSpec.localIndex?.indexSetting) {
-      const idxKey = setupSpec.localIndex.indexSetting
-      nextFields[idxKey] = indexAddressFor(key, nextFields[idxKey], cachedCfg)
+      const fallback = 'default' in field ? field.default : field.type === 'toggle' ? false : field.type === 'multiselect' ? [] : ''
+      nextFields[field.key] = extensionSettingValue(field, stored[field.key], fallback)
     }
     fieldValues = nextFields
     const rs = settings.value.remoteServer || {}
     useRemoteIndex = Boolean(setupSpec.localIndex && LOCAL_INDEX.supported && remoteServerConfigured(rs) && isShiroCompanionMode(rs.mode) && rs.useRemoteIndex === true)
 
     if (setupSpec.localIndex && LOCAL_INDEX.supported) {
-      exposeMode = cachedCfg.exposeMode || 'local'
-      port = normalizeLocalIndexPort(cachedCfg.port, setupSpec.localIndex.defaultPort)
-      const customIndexSet = Boolean(setupSpec.localIndex.indexSetting && String(nextFields[setupSpec.localIndex.indexSetting] || '').trim())
-      showAdvanced = !!(req?.manual && (exposeMode !== 'local' || port !== setupSpec.localIndex.defaultPort || customIndexSet))
+      showAdvanced = false
+      fillIndexPart(localIndexStatus.value)
       try {
         const [st, net] = await Promise.all([
           LOCAL_INDEX.getStatus().catch(() => null),
@@ -120,18 +136,8 @@
         if (activeKey !== key) return
         if (st && typeof st === 'object') localIndexStatus.set(st)
         if (net && typeof net === 'object') network = net
-        const cfg = st?.config || {}
-        exposeMode = cfg.exposeMode || 'local'
-        port = normalizeLocalIndexPort(cfg.port, setupSpec.localIndex.defaultPort)
-        if (setupSpec.localIndex.indexSetting) fieldValues = { ...fieldValues, [setupSpec.localIndex.indexSetting]: indexAddressFor(key, fieldValues[setupSpec.localIndex.indexSetting], cfg) }
-        const effectiveCustomSet = Boolean(setupSpec.localIndex.indexSetting && String(fieldValues[setupSpec.localIndex.indexSetting] || '').trim())
-        showAdvanced = !!(req?.manual && (exposeMode !== 'local' || port !== setupSpec.localIndex.defaultPort || effectiveCustomSet))
-      } catch {
-        if (activeKey !== key) return
-        exposeMode = 'local'
-        port = setupSpec.localIndex.defaultPort
-        showAdvanced = customIndexSet
-      }
+        if (st && typeof st === 'object') fillIndexPart(st)
+      } catch {}
     } else {
       showAdvanced = false
     }
@@ -141,9 +147,9 @@
     fieldValues = { ...fieldValues, [key]: value }
   }
 
-  function copyUrl (url) {
+  async function copyUrl (url) {
     if (!url) return
-    copyToClipboard(url, 'server address')
+    if (!await copyToClipboard(url, 'server address')) return
     copiedUrl = url
     clearTimeout(copiedTimer)
     copiedTimer = setTimeout(() => { copiedUrl = '' }, 1600)
@@ -182,6 +188,7 @@
         useRemoteIndex: pairedPcAvailable ? useRemoteIndex : undefined,
         exposeMode,
         port: safePort,
+        filled,
         waitForSeed: false
       })
       if (!result.ok) {
@@ -285,6 +292,14 @@
                   disabled={busy}
                   on:click={() => setField(field.key, true)}
                 >On</button>
+              </div>
+            {:else if field.type === 'dropdown' || field.type === 'multiselect'}
+              <div class='setup-choice'>
+                {#if field.type === 'dropdown'}
+                  <SelectMenu variant='control' class='w-full' label={field.label} options={field.options || []} value={fieldValues[field.key]} disabled={busy} on:change={(e) => setField(field.key, e.detail)} />
+                {:else}
+                  <ChoiceChips label={field.label} options={field.options || []} values={fieldValues[field.key]} on:change={(e) => setField(field.key, e.detail)} />
+                {/if}
               </div>
             {:else if field.type === 'text'}
               <input
@@ -471,6 +486,14 @@
                           disabled={busy}
                           on:click={() => setField(field.key, true)}
                         >On</button>
+                      </div>
+                    {:else if field.type === 'dropdown' || field.type === 'multiselect'}
+                      <div class='setup-choice'>
+                        {#if field.type === 'dropdown'}
+                          <SelectMenu variant='control' class='w-full' label={field.label} options={field.options || []} value={fieldValues[field.key]} disabled={busy} on:change={(e) => setField(field.key, e.detail)} />
+                        {:else}
+                          <ChoiceChips label={field.label} options={field.options || []} values={fieldValues[field.key]} on:change={(e) => setField(field.key, e.detail)} />
+                        {/if}
                       </div>
                     {:else if field.type === 'text'}
                       <input
@@ -730,6 +753,10 @@
     padding: 0 calc(1 * var(--su));
     font-size: calc(1.25 * var(--su));
   }
+  .setup-choice {
+    width: calc(21 * var(--su));
+    max-width: 100%;
+  }
   .setup-mini-btn {
     --ui-btn-gap: calc(0.45 * var(--su));
     --ui-btn-height: calc(2.8 * var(--su));
@@ -827,7 +854,8 @@
       flex-direction: column;
       align-items: flex-start;
     }
-    .setup-text-input {
+    .setup-text-input,
+    .setup-choice {
       width: 100%;
     }
     .setup-foot {

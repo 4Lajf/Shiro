@@ -1,9 +1,10 @@
 import { join, resolve, sep } from 'path'
-import { mkdir, readFile, writeFile, unlink, access, readdir, rename } from 'fs/promises'
+import { mkdir, readFile, writeFile, unlink, access, readdir, rename, stat } from 'fs/promises'
 import { randomBytes } from 'crypto'
 import parseTorrent from 'parse-torrent'
 import bencode from 'bencode'
 import { protectWritePlace } from './writePlaces.js'
+import { giveOwnPlaces } from './torrentFiles.js'
 import { onceFree } from './busyFiles.js'
 
 function resolveSafeKeyPath (baseDir, key) {
@@ -26,6 +27,7 @@ export default class Cache {
     const targetPath = join(torrentPath, 'shiro-cache')
     protectWritePlace(targetPath) // No release writes into it, wherever the release itself is written (writePlaces.js).
     this.cacheFolder = mkdir(targetPath, { recursive: true }).then(() => targetPath)
+    this.cacheFolder.catch(() => {}) // Whoever uses it is told; until then a folder that is out of reach is no error of the engine.
     /** @type {Map<string, Promise<boolean>>} */
     this._writeLocks = new Map()
   }
@@ -48,6 +50,7 @@ export default class Cache {
         if (!(k in parsed)) customFields[k] = value
       }
       const { announce, urlList, ...safeParsed } = { ...parsed, ...customFields }
+      if (safeParsed.ownPlaces && safeParsed.files) giveOwnPlaces(safeParsed.files)
       return safeParsed
     } catch {
       return null
@@ -102,24 +105,52 @@ export default class Cache {
     const dir = await this.cacheFolder
     const target = resolveSafeKeyPath(dir, key)
     if (!target) return false
-    const prev = this._writeLocks.get(key) || Promise.resolve()
-    const next = prev.catch(() => {}).then(async () => {
-      const tmp = `${target}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`
-      try {
-        await writeFile(tmp, buffer, { mode: 0o666 })
-        await onceFree(() => rename(tmp, target))
-        return true
-      } catch (error) {
-        await unlink(tmp).catch(() => {})
-        console.debug(error)
-        return false
-      }
+    return this._inTurn(key, () => this._write(target, buffer))
+  }
+
+  /**
+   * Takes over an entry of another cache folder, unless the one here is as new or newer. A torrent's entry says when it was written;
+   * the age of any other file is its own.
+   * @param {Cache} from @param {string} key
+   * @returns {Promise<boolean>} Whether it was taken over.
+   */
+  async takeOver(from, key) {
+    const source = resolveSafeKeyPath(await from.cacheFolder, key)
+    const target = resolveSafeKeyPath(await this.cacheFolder, key)
+    if (!source || !target || source === target) return false
+    return this._inTurn(key, async () => {
+      const data = await onceFree(() => readFile(source))
+      const here = await onceFree(() => readFile(target)).catch(error => { if (error?.code !== 'ENOENT') throw error })
+      const ageOf = async (place, bytes) => key.endsWith('.json') ? (await stat(place)).mtimeMs : Number(bencode.decode(bytes).updatedAt) || 0
+      // One here that cannot be read as an entry is no newer one.
+      if (here && await ageOf(target, here).catch(() => -1) >= await ageOf(source, data)) return false
+      return this._write(target, data)
     })
+  }
+
+  /** One write of a key at a time. @param {string} key @param {() => Promise<boolean>} run */
+  async _inTurn(key, run) {
+    const prev = this._writeLocks.get(key) || Promise.resolve()
+    const next = prev.catch(() => {}).then(run)
     this._writeLocks.set(key, next)
     try {
       return await next
     } finally {
       if (this._writeLocks.get(key) === next) this._writeLocks.delete(key)
+    }
+  }
+
+  /** @param {string} target @param {Uint8Array} buffer @returns {Promise<boolean>} Whether it is on disk. */
+  async _write(target, buffer) {
+    const tmp = `${target}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`
+    try {
+      await writeFile(tmp, buffer, { mode: 0o666 })
+      await onceFree(() => rename(tmp, target))
+      return true
+    } catch (error) {
+      await unlink(tmp).catch(() => {})
+      console.debug(error)
+      return false
     }
   }
 

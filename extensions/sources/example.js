@@ -9,7 +9,7 @@ import AbstractSource from './abstract.js'
  *
  * **Installation:**
  * - Local: Direct path to index.json
- * - Remote: `gh:RockinChaos/Shiru/extensions`
+ * - Remote: `gh:4Lajf/Shiro/extensions`
  *
  * **Remote URL formats:**
  * - GitHub: `gh:username/repo/path`

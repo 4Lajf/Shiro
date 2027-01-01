@@ -83,10 +83,14 @@ export async function screenshot (engine, opts = {}) {
     }
     if (!bytes?.byteLength) throw new Error('empty frame')
 
-    // On Android / TV (or when explicitly requested), send directly to paired Shiro PC server.
-    if (SUPPORTS.isAndroid || opts.sendToPc) {
-      const { remoteServerEnabled, uploadScreenshotToRemote } = await import('@/modules/remoteServer/client.js')
-      if (remoteServerEnabled.value) {
+    // On Android / TV / webOS (or when explicitly requested), send directly to paired Shiro PC server.
+    const isTvPlatform = SUPPORTS.isTV || SUPPORTS.isWebOS
+    if (SUPPORTS.isAndroid || isTvPlatform || opts.sendToPc) {
+      const [{ remoteServerEnabled, uploadScreenshotToRemote }, { isShiroCompanionMode }] = await Promise.all([
+        import('@/modules/remoteServer/client.js'),
+        import('@/modules/remoteServer/protocol.js')
+      ])
+      if (remoteServerEnabled.value && isShiroCompanionMode(settings.value?.remoteServer?.mode)) {
         const up = await uploadScreenshotToRemote({ bytes, filename })
         if (up?.ok) {
           toast.success('Screenshot saved to PC', {
@@ -95,7 +99,7 @@ export async function screenshot (engine, opts = {}) {
           })
           return { ok: true, remote: true, filename: up.filename || filename }
         }
-        if (SUPPORTS.isTV) {
+        if (isTvPlatform) {
           toast.error('Could not send screenshot to PC', { description: up?.error || 'Check that your PC is online.' })
           return { ok: false, error: up?.error }
         }
@@ -103,7 +107,8 @@ export async function screenshot (engine, opts = {}) {
     }
 
     let savedDisk = null
-    if (!SUPPORTS.isTV && (SUPPORTS.isAndroid || settings.value?.screenshotSaveToDisk !== false) && typeof MPV.saveScreenshot === 'function') {
+    const isForDisk = !isTvPlatform && (SUPPORTS.isAndroid || settings.value?.screenshotSaveToDisk !== false) && typeof MPV.saveScreenshot === 'function'
+    if (isForDisk) {
       const res = await MPV.saveScreenshot({
         bytes,
         filename,
@@ -114,13 +119,17 @@ export async function screenshot (engine, opts = {}) {
 
     let copiedClipboard = false
     const blob = new Blob([bytes], { type: 'image/png' })
-    if (!SUPPORTS.isTV && 'clipboard' in navigator && typeof ClipboardItem !== 'undefined') {
+    if (!isTvPlatform && 'clipboard' in navigator && typeof ClipboardItem !== 'undefined') {
       try {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
         copiedClipboard = true
       } catch {}
     }
 
+    if (savedDisk?.isOtherFolder) {
+      toast.warning('Screenshot saved in another folder', { description: `Your screenshot folder could not be reached. It is here: ${savedDisk.path}`, duration: 10_000 })
+      return { ok: true, path: savedDisk.path, copiedClipboard }
+    }
     if (savedDisk && copiedClipboard) {
       toast.success('Screenshot saved', { description: `${savedDisk.filename} (saved to folder and clipboard)` })
       return { ok: true, path: savedDisk.path, copiedClipboard: true }
@@ -129,13 +138,17 @@ export async function screenshot (engine, opts = {}) {
       toast.success('Screenshot saved', { description: savedDisk.path })
       return { ok: true, path: savedDisk.path }
     }
+    if (copiedClipboard && isForDisk) {
+      toast.warning('Screenshot copied, but not saved', { description: 'It could not be saved in your screenshot folder. You can still paste it somewhere.', duration: 10_000 })
+      return { ok: true, copiedClipboard: true }
+    }
     if (copiedClipboard) {
       toast.success('Screenshot', { description: `Saved screenshot to clipboard${includeSubs ? '' : ' (no subtitles)'}.` })
       return { ok: true, copiedClipboard: true }
     }
-    if (SUPPORTS.isAndroid) {
+    if (SUPPORTS.isAndroid || isTvPlatform) {
       toast.error('Screenshot failed', {
-        description: SUPPORTS.isTV
+        description: isTvPlatform
           ? 'Pair with a Shiro PC to save TV screenshots.'
           : 'Could not save screenshot to Pictures/Shiro on this device.'
       })

@@ -218,7 +218,15 @@ export async function fetchSeedChecked (startUrl, init = {}, fetchImpl = fetch) 
       if (!loc) return res
       try { await res.body?.cancel?.() } catch {}
       if (hop === 5) throw new Error('Too many redirects')
-      currentUrl = new URL(loc, currentUrl).toString()
+      const prevParsed = new URL(currentUrl)
+      const nextParsed = new URL(loc, currentUrl)
+      if (nextParsed.protocol !== 'https:' && nextParsed.protocol !== 'http:') {
+        throw new Error('Blocked redirect protocol')
+      }
+      if (prevParsed.protocol === 'https:' && nextParsed.protocol === 'http:') {
+        throw new Error('Blocked insecure redirect downgrade from https to http')
+      }
+      currentUrl = nextParsed.toString()
       continue
     }
     return res
@@ -1446,6 +1454,7 @@ export function openSeedStore (seedDir) {
     reload: load,
     close,
     readRawRecord,
+    has: (anilistId, episode) => !!index?.has(`${anilistId}:${episode}`),
     getRankPayload
   }
 }

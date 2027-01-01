@@ -22,7 +22,7 @@ import {
   isRelayServerConfigured,
   plainRelayError
 } from '../common/modules/relayServerConfig.js'
-import { RelayServerClient } from '../client/lib/relayServer.js'
+import { RelayServerClient, nodeHttpFetch } from '../client/lib/relayServer.js'
 import { LocalFileServer, RemoteHttpFile } from '../client/lib/localFileServer.js'
 import { hideSecrets, withoutSecrets, keepLocalSecrets, makeBackup } from '../common/modules/settingsSecrets.js'
 import { hideTokens } from '../common/modules/logSecrets.js'
@@ -232,6 +232,13 @@ assert.deepEqual(normalizeRelayServerConfig({ url: 'downloads.example.com', toke
     const missing = await new RelayServerClient({ url: baseUrl, token: 'UnknownPass9' }).testPass()
     assert.equal(missing.ok, false)
     assert.match(missing.error, /not found/i)
+    assert.deepEqual([revoked.transient, missing.transient], [false, false])
+
+    // A busy server says nothing of the pass.
+    const busy = new RelayServerClient({ url: baseUrl, token: PASS_TOKEN, fetchImpl: async () => ({ ok: false, status: 429, json: async () => ({ error: 'Rate limit exceeded' }) }) })
+    const notNow = await busy.testPass()
+    assert.deepEqual([notNow.ok, notNow.status, notNow.transient], [false, 429, true])
+    assert.doesNotMatch(notNow.error, /access pass/i)
 
     // Inspect + add + waitForJobReady
     const inspected = await client.inspectSource({ magnet: `magnet:?xt=urn:btih:${'a'.repeat(40)}` })
@@ -345,6 +352,14 @@ assert.deepEqual(normalizeRelayServerConfig({ url: 'downloads.example.com', toke
     assert.equal(/\b(?:HTTP\s*\d{3}|CDN|ECONNREFUSED|\d+ms)\b|pass_inactive/i.test(notice.description), false, `plainWords scrubs "${raw}" -> "${notice.description}"`)
   }
   assert.equal(plainRelayError('HTTP 503').includes('503'), false)
+  // What the client itself says of an address it does not ask, and what Node says of an answer that is none.
+  for (const raw of ['Blocked request to loopback or link-local network address', 'Blocked redirect to loopback or link-local network address',
+    'Blocked redirect from unsafe or mixed-DNS host', 'Parse Error: Expected HTTP/', 'Could not resolve host: dl.example.com',
+    'Response body exceeds maximum allowed size', 'Could not obtain download URL from server', 'Connection closed early', 'The disk takes no more']) {
+    const shown = plainRelayError(raw)
+    assert.notEqual(shown, raw)
+    assert.doesNotMatch(shown, /loopback|link-local|DNS|parse|HTTP|host|URL|blocked/i, `"${raw}" -> "${shown}"`)
+  }
 
   for (const leaky of [
     'https://dl.example.com/f/FriendPass2026',
@@ -356,6 +371,28 @@ assert.deepEqual(normalizeRelayServerConfig({ url: 'downloads.example.com', toke
     const cleaned = hideTokens(leaky)
     assert.equal(/FriendPass2026|ShareJob777|marek2026/.test(cleaned), false, `hideTokens scrubs relay path token in "${leaky}" -> "${cleaned}"`)
   }
+  // Ordinary non-secret /f/ and /d/ URLs and local paths must NEVER be corrupted by relay scrubbing
+  for (const safe of [
+    'https://example.org/f/anime-releases/rss.xml',
+    'https://example.org/f/extensions/catalog.json',
+    'https://my-rss.example/d/subsplease',
+    'https://tracker.example/f/announce',
+    'https://example.com/f/catalog',
+    'https://site.org/d/downloads',
+    'https://nyaa.si/d/123456',
+    '/mnt/d/Downloads/Anime'
+  ]) {
+    assert.equal(hideTokens(safe), safe, `hideTokens must preserve non-secret "${safe}"`)
+  }
+  const safeBackup = makeBackup({
+    rssFeedsNew: [['Feed', 'https://example.org/f/anime-releases/rss.xml'], ['Sub', 'https://my-rss.example/d/subsplease']],
+    trackers: ['https://tracker.example/f/announce'],
+    extensionsNew: { 'https://raw.githubusercontent.com/org/repo/main/f/extensions/index.json': { enabled: true, settings: { baseUrl: 'https://example.com/f/catalog' } } }
+  })
+  assert.equal(safeBackup.rssFeedsNew[0][1], 'https://example.org/f/anime-releases/rss.xml')
+  assert.equal(safeBackup.rssFeedsNew[1][1], 'https://my-rss.example/d/subsplease')
+  assert.equal(safeBackup.trackers[0], 'https://tracker.example/f/announce')
+  assert.equal(safeBackup.extensionsNew['https://raw.githubusercontent.com/org/repo/main/f/extensions/index.json'].settings.baseUrl, 'https://example.com/f/catalog')
 
   // clone() isolates running relay jobs from later configure() edits
   const shared = new RelayServerClient({ url: 'https://one.example.com', token: 'PassOne123' })
@@ -394,6 +431,79 @@ assert.deepEqual(normalizeRelayServerConfig({ url: 'downloads.example.com', toke
   })
   const finishedLong = await progClient.waitForJobReady('TokProg99', { timeoutMs: 15 * 60_000, pollIntervalMs: 1 })
   assert.equal(finishedLong.state, 'ready')
+
+  // LAN hostnames & IPv6 literals are accepted; SSRF directOrigin / dlPath traversal are rejected; TLS/ENOSPC/taken plain errors
+  assert.equal(normalizeRelayServerUrl('http://nas:9000'), 'http://nas:9000')
+  assert.equal(normalizeRelayServerUrl('http://[fd00::1]:9000'), 'http://[fd00::1]:9000')
+  const ssrfClient = new RelayServerClient({ url: 'https://downloads.example.com', token: 'PassSafe123' })
+  assert.equal(
+    ssrfClient.fileDownloadUrl({ shareToken: 'Tok1', directOrigin: 'http://127.0.0.1:8789' }, { idx: 1, dlPath: '/d/Tok1/1' }),
+    'https://downloads.example.com/d/Tok1/1',
+    'directOrigin loopback/HTTPS-downgrade is rejected'
+  )
+  assert.equal(
+    ssrfClient.fileDownloadUrl({ shareToken: 'Tok1', directOrigin: 'https://[::ffff:127.0.0.1]:8789' }, { idx: 1, dlPath: '/d/Tok1/1' }),
+    'https://downloads.example.com/d/Tok1/1',
+    'directOrigin IPv4-mapped IPv6 loopback is rejected'
+  )
+  assert.equal(
+    ssrfClient.fileDownloadUrl({ shareToken: 'Tok1', directOrigin: 'https://[::]:8789' }, { idx: 1, dlPath: '/d/Tok1/1' }),
+    'https://downloads.example.com/d/Tok1/1',
+    'directOrigin IPv6 unspecified :: is rejected'
+  )
+  assert.equal(
+    ssrfClient.fileDownloadUrl({ shareToken: 'Tok1', directOrigin: 'https://downloads.example.com' }, { idx: 2, dlPath: '/d/../../remote/v1/info' }),
+    'https://downloads.example.com/d/Tok1/2',
+    'dlPath traversal is rejected'
+  )
+  assert.equal(plainRelayError('certificate has expired').toLowerCase().includes('secure connection'), true)
+  assert.equal(plainRelayError('self-signed certificate').toLowerCase().includes('secure connection'), true)
+  assert.equal(plainRelayError('ENOSPC: no space left on device').toLowerCase().includes('free space'), true)
+  assert.equal(plainRelayError('A TorBox file would land on a place that is taken').toLowerCase().includes('torbox'), false)
+}
+
+// A server with several addresses: each is checked, and when the first leads nowhere the next one is asked.
+{
+  const { syncBuiltinESMExports } = await import('node:module')
+  const { default: dns } = await import('node:dns/promises')
+  const { fetchSafeTorrentBytes } = await import('../client/lib/util.js')
+  const host = http.createServer((req, res) => res.end('answered'))
+  await new Promise((resolve) => host.listen(0, '127.0.0.1', resolve))
+  const { lookup } = dns
+  const { request } = http
+  const stand = { '2001:4860::1': { address: '::1', family: 6 }, '93.184.216.34': { address: '127.0.0.1', family: 4 } }
+  let answers = []
+  let lookups = 0
+  let requests = 0
+  dns.lookup = async () => { lookups++; return answers.shift() }
+  // The public addresses stand for this computer's: nothing listens at the first.
+  const standIn = (options) => ({ ...options, lookup: (name, opts, cb) => options.lookup(name, opts, (err, given, family) => Array.isArray(given) ? cb(err, given.map(({ address }) => stand[address])) : cb(err, stand[given].address, stand[given].family)) })
+  http.request = (...args) => { requests++; return request(...args.map((arg) => (arg?.lookup ? standIn(arg) : arg))) }
+  syncBuiltinESMExports()
+  try {
+    const both = Object.keys(stand).map((address) => ({ address, family: address.includes(':') ? 6 : 4 }))
+    const url = `http://two.example.com:${host.address().port}/f.torrent`
+    for (const scope of [{ _requirePublic: true }, { _allowedPrivateHost: 'two.example.com' }]) {
+      answers = [both, [{ address: '127.0.0.1', family: 4 }]]
+      lookups = 0
+      assert.equal(await (await nodeHttpFetch(url, scope)).text(), 'answered', 'the second address answers')
+      assert.equal(lookups, 1, 'the name is not looked up again for the connection')
+    }
+    answers = [both]
+    assert.equal(Buffer.from(await fetchSafeTorrentBytes(url)).toString(), 'answered', 'a link to a torrent file as well')
+    requests = 0
+    for (const ask of [() => nodeHttpFetch(url, { _requirePublic: true }), () => fetchSafeTorrentBytes(url)]) {
+      answers = [[...both, { address: '10.0.0.5', family: 4 }]]
+      await assert.rejects(ask, /private or local/i, 'one address inside the network is one too many')
+    }
+    assert.equal(requests, 0, 'and nothing is asked then')
+  } finally {
+    Object.assign(dns, { lookup })
+    Object.assign(http, { request })
+    syncBuiltinESMExports()
+    host.closeAllConnections()
+    await new Promise((resolve) => host.close(resolve))
+  }
 }
 
 // 4. Wiring checks across worker, preloads, bridge, defaults, and Settings UI
@@ -407,7 +517,7 @@ const utilSrc = read('common/modules/util.js')
 assert.match(utilSrc, /relayServer:\s*\{/, 'util.js defaults include relayServer')
 
 const torrentSrc = read('common/modules/torrent.js')
-assert.match(torrentSrc, /relayServer:\s*normalizeRelayServerConfig/, 'torrent.js passes normalized relayServer to worker')
+assert.match(torrentSrc, /relayServer:[\s\S]*?normalizeRelayServerConfig/, 'torrent.js passes normalized relayServer to worker')
 
 const bridgeSrc = read('common/modules/bridge.js')
 assert.match(bridgeSrc, /relayTest:/, 'bridge.js declares relayTest')
@@ -425,5 +535,17 @@ assert.match(relaySection, /Access pass/, 'ClientTab exposes Access pass input')
 assert.match(relaySection, /handleTestRelayServer/, 'ClientTab exposes Test button')
 assert.match(relaySection, /placeholder='https:\/\/downloads\.example\.com'/, 'ClientTab uses generic example placeholder')
 assert.doesNotMatch(relaySection, /Friend Pass|over HTTPS|local P2P|\/f\/ link|relay server/i, 'ClientTab Download server copy stays plain and general')
+
+// 5. What the app hands the engine (torrent.js, with the engine stood in for): the server, and the folder for automatic downloads
+{
+  const handed = []
+  const { torrent, setSettings, watchdog } = await import('./stage-stand.mjs')
+  globalThis.__engine.portRequest = async (value) => { handed.push(value) }
+  setSettings({ relayServer: { enabled: true, url: 'downloads.example.com', token: 'PassTok9988' }, seasonal: { downloadPath: ' E:/Auto ' } })
+  await torrent.ensureTorrentEngineStarted()
+  assert.equal(handed.at(-1)?.relayServer.url, 'https://downloads.example.com')
+  assert.equal(handed.at(-1)?.seasonal?.downloadPath, 'E:/Auto', 'the engine knows the folder automatic downloads go to')
+  clearTimeout(watchdog)
+}
 
 console.log('relay-server selftest: ok')

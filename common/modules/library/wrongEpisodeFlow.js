@@ -69,7 +69,8 @@ export async function reportWrongEpisode ({ mediaId, episode, hashes = null } = 
     if (res?.picker) {
       outcome = 'choose'
       toast.message(title, { description: `${reportedLine('choose', { downloads: wrong.length })} ${reasonLabel(res.picker.reason)}`.trim(), duration: 12_000 })
-      if (media) playAnime(media, res.picker.episode, true)
+      // To choose from: nothing in it starts by itself.
+      if (media) playAnime(media, res.picker.episode, true, { choose: true })
       return outcome
     }
     if (res?.ok && (res.enqueued > 0 || res.matched > 0)) outcome = 'taking'

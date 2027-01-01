@@ -20,7 +20,8 @@ assert.equal(deliveryOfHash(body, 'magnet:?xt=urn:btih:' + A), null, 'only a pla
 
 // ---- when the server is asked at all ----
 assert.equal(canAskFor({ media: { id: 7 }, episode: 5 }, A), true)
-for (const [search, hash] of [[{ media: { id: 7 }, episode: 5, episodeRange: { first: 1, last: 12 } }, A], [{ media: { id: 7 } }, A], [{ media: { id: 7 }, episode: 0 }, A], [{ episode: 5 }, A], [null, A], [{ media: { id: 7 }, episode: 5 }, 'https://nyaa.si/download/1.torrent'], [{ media: { id: 7 }, episode: 5 }, null]]) {
+assert.equal(canAskFor({ media: { id: 7 }, episode: 0 }, A), true, 'a prologue, which the client asks for as the server counts it')
+for (const [search, hash] of [[{ media: { id: 7 }, episode: 5, episodeRange: { first: 1, last: 12 } }, A], [{ media: { id: 7 } }, A], [{ media: { id: 7 }, episode: null }, A], [{ episode: 5 }, A], [null, A], [{ media: { id: 7 }, episode: 5 }, 'https://nyaa.si/download/1.torrent'], [{ media: { id: 7 }, episode: 5 }, null]]) {
   assert.equal(canAskFor(search, hash), false, JSON.stringify([search, hash]))
 }
 
