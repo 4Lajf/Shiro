@@ -7,8 +7,6 @@
   import { isMeaningfulWatchPosition } from '@/modules/providers/listSyncRules.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
-  import { malClient } from '@/modules/providers/myanimelist/myanimelist.js'
-  import { localMediaListEntry } from '@/modules/localList/index.js'
   import AnimeResolver from '@/modules/anime/animeresolver.js'
   import { malEpisode } from '@/modules/episodes.js'
   import { durationMap, getMediaMaxEp, getEpisodeMetadataForMedia } from '@/modules/anime/anime.js'
@@ -20,30 +18,33 @@
   import { pickPreferredAudioTrack, pickPreferredSubtitleTrack, formatRememberedSubtitleKey, formatRememberedAudioKey } from '@/modules/player/trackMatcher.js'
   import { audioTracksForEpisode, pendingAudioSelection } from '@/modules/library/sidecarAudio.js'
   import { is51AudioTrack } from '@/modules/player/audioChannels.js'
-  import OnlineSubtitleSearch from '@/components/OnlineSubtitleSearch.svelte'
   import { resolveMpvSubtitleFont } from '@/modules/player/subtitleFonts.js'
   import PiP from '@/modules/player/pip.js'
   import { serverSubtitles, serverAudio, localAudio, audioToAdd, readServerSubtitle } from '@/modules/player/sideFiles.js'
   import { ownEpisode, playsEpisode, playedEpisode, isAbout, isUnplacedSpecial } from '@/modules/player/playedFile.js'
-  import { seriesRatingChange } from '@/modules/player/seriesRating.js'
   import HoldSpeed from '@/modules/player/holdspeed.js'
   import Thumbnails from '@/modules/player/thumbnails.js'
   import Chapters, { chapterJumpIndex } from '@/modules/player/chapters.js'
   import Volume from '@/modules/player/volume.js'
   import { createTouchGestureHandler } from '@/modules/player/touchGestures.js'
-  import { scrimFade, drawerSlide, modalPop, popoverPop } from '@/modules/motion.js'
+  import {  popoverPop } from '@/modules/motion.js'
   import { remoteServerEnabled, remoteServerState, remoteLibraryEpisodes, remoteEpisodesByMedia, syncRemoteProgress, flushRemoteProgressPush, remoteConnectedDevices, buildRemoteEpisodeUrl, publishPlaybackHandoff, tryPlayRemoteEpisode, syncRemoteEpisodeSubtitle, mediaServerRequestFn } from '@/modules/remoteServer/client.js'
   import { isShiroCompanionMode } from '@/modules/remoteServer/protocol.js'
   import { remoteHostStatus } from '@/modules/remoteServer/hostBridge.js'
   import { isPlayedOut, isAsGoodAsOver } from '@/modules/remoteServer/handoffCard.js'
-  import { onTvCastPlayerCommand, tvRemoteOpen, localPlaybackSnapshot, handoffPlaybackToDevice, openTvDropModal, pendingRemoteSubtitle } from '@/modules/remoteServer/tvCast.js'
+  import { onTvCastPlayerCommand, tvRemoteOpen, localPlaybackSnapshot,  openTvDropModal, pendingRemoteSubtitle } from '@/modules/remoteServer/tvCast.js'
   import { recordTvPlaybackStutter } from '@/modules/player/tvBenchmark.js'
   import { cleanupWatchedOfflineEpisode, smartPrefetchNextEpisodes } from '@/modules/remoteServer/offlineCache.js'
   import { updateDiscordRPC, screenshot, trackLabelAt } from '@/modules/player/util.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { toTS, videoRx, subRx, isValidNumber } from '@/modules/util.js'
-  import { humanDay } from '@/modules/humanDate.js'
   import { toast } from 'svelte-sonner'
+  import UpNextCard from './panels/UpNextCard.svelte'
+  import EmptyStage from './panels/EmptyStage.svelte'
+  import OnlineSubtitles from './panels/OnlineSubtitles.svelte'
+  import EpisodeDrawer from './panels/EpisodeDrawer.svelte'
+  import SeriesRating from './panels/SeriesRating.svelte'
+  import ClipRecorder from './panels/ClipRecorder.svelte'
   import Seekbar from '@/routes/player/components/Seekbar.svelte'
   import Stats, { stats, toggleStats } from '@/routes/player/components/Stats.svelte'
   import TorrentStats from '@/routes/player/components/TorrentStats.svelte'
@@ -55,7 +56,7 @@
   import Spinner from '@/components/Spinner.svelte'
   import Helper from '@/modules/providers/helper.js'
 
-  import { syncplayEmitter as w2gEmitter, syncplayState as state, syncplayGuard, reportLocalPlayer, forceReportPlaystate, reportPlayerPosition, reportFile, clearSyncplayFile, pushSyncplayOsd, setSyncplayReady, setSyncplayPlaylistIndex, playEpisodeInShiro, pickLocalVideoInShiro, openDroppedVideoInShiro, isLoadedTorrentComplete, setSyncplayPipActive, onSyncplayPlayerUnload } from '@/modules/syncplay/session.js'
+  import { syncplayEmitter as w2gEmitter, syncplayState as state, syncplayGuard, reportLocalPlayer, forceReportPlaystate, reportPlayerPosition, reportFile, clearSyncplayFile, pushSyncplayOsd, setSyncplayReady, setSyncplayPlaylistIndex, playEpisodeInShiro,  openDroppedVideoInShiro, isLoadedTorrentComplete, setSyncplayPipActive, onSyncplayPlayerUnload } from '@/modules/syncplay/session.js'
   import { createSyncGuard, EXPLICIT_REMOTE_SEEK_DELTA_SEC, computeDriftRateNudge, createDriftRateTracker } from '@/modules/syncplay/syncGuard.js'
   import { createLocalSyncController } from '@/modules/syncplay/localSyncController.js'
   import { collectLocalEpisodes, findBestLocalMatch, isSameEpisodeFile, decideNextPlaylistStep, decideMetadataSync } from '@/modules/syncplay/episodeMatch.js'
@@ -66,17 +67,8 @@
   import {
     w2gEmitter as lobbyEmitter,
     state as lobbyState,
-    directShareStatus,
-    invite as inviteLobby,
-    shareLocalVideoInLobby,
     shareDroppedVideoInLobby,
-    openLocalVideoInLobby,
-    openDroppedVideoInLobby,
-    openLocalEpisodeInLobby,
-    switchToHostCopyInLobby,
-    retryDirectShareInLobby
-  } from '@/routes/w2g/WatchTogetherPage.svelte'
-  import { DIRECT_SHARE_NOTICE_BODY } from '@/modules/w2g/directShare.js'
+    openDroppedVideoInLobby } from '@/routes/w2g/WatchTogetherPage.svelte'
   import ManagerModal from '@/modals/manager/ManagerModal.svelte'
   import Keybinds, { binds, condition } from 'svelte-keybinds'
   import { registerPlayerKeybinds, keybindDesc, formatKeyCode, asksOnce, runPictureKey, repeatsWhenHeld, keyNameOfAction, keyboardLayoutRead } from '@/modules/player/keybindRegistry.js'
@@ -86,7 +78,7 @@
   import { getShaderPreset, getVisibleShaderPresets, isAdvancedShaderPreset, normalizeShaderPresetId } from '@/modules/player/shaders.js'
   import { askForFilters } from '@/modules/player/pictureFilters.js'
   import { unload, loadedTorrent, completedTorrents, seedingTorrents } from '@/modules/torrent.js'
-  import { Settings, Gauge, Timer, X, Minus, Captions, CaptionsOff, CircleHelp, Contrast, FastForward, Keyboard, EllipsisVertical, SquareArrowOutUpRight, List, Eye, FilePlus2, ListMusic, ListVideo, Maximize, Minimize, Pause, PictureInPicture, PictureInPicture2, Play, Proportions, RefreshCcw, Rewind, RotateCcw, RotateCw, ScreenShare, SkipBack, SkipForward, Volume1, Volume2, VolumeX, SlidersVertical, SquarePen, Milestone, ClockArrowDown, ClockArrowUp, Info, Check, CheckCircle2, XCircle, FolderOpen, Library, PanelRight, Film, Search, UserPlus, Tv, Moon, Lock, Unlock, Sparkles, Cpu, Send, Star, ListOrdered, Headphones, Sun, Wand2, Copy, Camera, ArrowLeft, ArrowRight, TriangleAlert } from 'lucide-svelte'
+  import { Settings, Gauge, Timer, X, Minus, Captions, CaptionsOff, CircleHelp, Contrast, FastForward, Keyboard, EllipsisVertical, SquareArrowOutUpRight, List, Eye, FilePlus2, ListMusic, ListVideo, Maximize, Minimize, Pause, PictureInPicture, PictureInPicture2, Play, Proportions, RefreshCcw, Rewind, RotateCcw, RotateCw, ScreenShare, SkipBack, SkipForward, Volume1, Volume2, VolumeX, SlidersVertical, SquarePen, Milestone, ClockArrowDown, ClockArrowUp, Info,  CheckCircle2, XCircle,  PanelRight, Film, Search,  Tv, Moon, Lock, Unlock, Sparkles, Cpu,  ListOrdered, Headphones, Sun, Wand2, Copy, Camera, ArrowLeft,  TriangleAlert } from 'lucide-svelte'
   import Debug from 'debug'
   import { cutText } from '@/modules/lib/cutText.js'
   import { takePlayTurn } from '@/modules/playTurn.js'
@@ -101,9 +93,6 @@
   let lobbyUnread = 0
   let prevLobbyActive = false
   let playerDragDepth = 0
-  let emptyLibraryOpen = false
-  let emptyLibraryQuery = ''
-  let openingEmptyFile = false
   let metadataLoadedFor = null
   let activeHwdec = 'no'
 
@@ -150,7 +139,6 @@
     clearSyncplayDriftNudge()
   }
   $: if (!syncplayActive && !lobbyActive) {
-    emptyLibraryOpen = false
     playerDragDepth = 0
   }
   export let engineFactory = null
@@ -358,65 +346,9 @@
   $: if (syncplayActive && playbackRate !== 1) {
     setRate(1)
   }
-  $: emptyLocalEpisodes = emptyWatchStage && (syncplayActive || lobbyActive)
-    ? collectLocalEpisodes({
-        diskMap: $libraryDiskMap,
-        completedTorrents: $completedTorrents,
-        seedingTorrents: $seedingTorrents,
-        mediaCache: $mediaCache
-      })
-    : []
-  $: filteredEmptyLibrary = (() => {
-    const q = emptyLibraryQuery.trim().toLowerCase()
-    const list = q
-      ? emptyLocalEpisodes.filter((item) => item.name.toLowerCase().includes(q) || (item.title && item.title.toLowerCase().includes(q)))
-      : emptyLocalEpisodes
-    return list.slice(0, 30)
-  })()
-  $: emptyPeerMatch = (() => {
-    if (!emptyWatchStage || !syncplayActive || !emptyLocalEpisodes.length) return null
-    for (const [name, info] of Object.entries($state?.users || {})) {
-      if (name === $state?.username) continue
-      const userRoom = typeof info?.room === 'string' ? info.room : info?.room?.name
-      if (userRoom && userRoom !== $state?.room) continue
-      const peerFile = info?.file?.name || ''
-      if (!peerFile) continue
-      const hit = findBestLocalMatch(peerFile, emptyLocalEpisodes, Number(info?.file?.size) || 0)
-      if (hit?.candidate) return { candidate: hit.candidate, label: `${name} is watching` }
-    }
-    return null
-  })()
-  $: lobbyPeerFilesStore = $lobbyState?.peerFiles
-  $: lobbyPeerFiles = lobbyPeerFilesStore ? $lobbyPeerFilesStore : {}
-  $: lobbyHostPickStore = $lobbyState?.hostPick
-  $: lobbyHostPick = lobbyHostPickStore ? $lobbyHostPickStore : null
-  $: lobbyUseOwnCopyStore = $lobbyState?.useOwnCopy
-  $: lobbyUseOwnCopy = lobbyUseOwnCopyStore ? $lobbyUseOwnCopyStore : false
   let lobbyHostTick = 0
   const onLobbyHostChanged = () => { lobbyHostTick += 1 }
   $: lobbyIsHost = (lobbyHostTick >= 0) && Boolean($lobbyState?.isHost)
-  $: lobbyHostHasCopy = Boolean(!lobbyIsHost && ($directShareStatus.file || lobbyHostPick?.magnet))
-  $: lobbyPeerMatch = (() => {
-    if (!emptyWatchStage || !lobbyActive || !emptyLocalEpisodes.length) return null
-    const selfId = String($lobbyState?.self?.id ?? '')
-    const candidates = []
-    if ($directShareStatus.file?.name) {
-      candidates.push({ name: $directShareStatus.file.name, size: Number($directShareStatus.file.size) || 0, label: 'Host is sharing' })
-    }
-    if (lobbyHostPick?.name) {
-      candidates.push({ name: lobbyHostPick.name, size: 0, label: 'Host picked' })
-    }
-    for (const [peerId, info] of Object.entries(lobbyPeerFiles || {})) {
-      if (peerId === selfId || !info?.name) continue
-      const peerName = $lobbyState?.peers?.value?.[peerId]?.user?.name || 'Someone'
-      candidates.push({ name: info.name, size: Number(info.size) || 0, label: `${peerName} is watching` })
-    }
-    for (const target of candidates) {
-      const hit = findBestLocalMatch(target.name, emptyLocalEpisodes, target.size)
-      if (hit?.candidate) return { candidate: hit.candidate, label: target.label }
-    }
-    return null
-  })()
 
   async function toggleSyncplayReady () {
     if (!$state?.connected) return
@@ -424,41 +356,8 @@
     if (!res?.ok) toast.error(res?.error || 'Could not update readiness')
   }
 
-  async function handleEmptyPickVideo () {
-    if (openingEmptyFile) return
-    openingEmptyFile = true
-    try {
-      const res = await pickLocalVideoInShiro({ navigate: false })
-      if (!res?.ok && !res?.cancelled) toast.error(res?.error || 'Could not open video file')
-    } finally {
-      openingEmptyFile = false
-    }
-  }
 
-  async function handleEmptyOpenCandidate (candidate) {
-    if (!candidate || openingEmptyFile) return
-    openingEmptyFile = true
-    try {
-      const res = lobbyActive
-        ? await openLocalEpisodeInLobby(candidate, { navigate: false })
-        : await playEpisodeInShiro(candidate, { navigate: false })
-      if (!res?.ok && !res?.cancelled && !lobbyActive) toast.error(res?.error || 'Could not open episode')
-      if (res?.ok) emptyLibraryOpen = false
-    } finally {
-      openingEmptyFile = false
-    }
-  }
 
-  async function handleLobbyPickLocalVideo () {
-    if (openingEmptyFile) return
-    openingEmptyFile = true
-    try {
-      const res = await openLocalVideoInLobby({ navigate: false })
-      if (!res?.ok && !res?.cancelled) toast.error(res?.error || 'Could not open video file')
-    } finally {
-      openingEmptyFile = false
-    }
-  }
 
   function formatSyncClock (sec) {
     const total = Math.max(0, Math.floor(Number(sec) || 0))
@@ -1088,28 +987,15 @@
   let episodeDrawerOpen = false
   let drawerTab = 'episodes'
   let seriesRateOpen = false
+  /** @type {SeriesRating | null} */
+  let seriesRating = null
   let clipRecorderOpen = false
-  let clipEngineInstalled = false
-  let clipEngineInstalling = false
-  let clipEnginePercent = 0
-  let clipEngineError = ''
-  let clipStartSec = 0
-  let clipEndSec = 10
-  let clipFormat = $settings.clipDefaultFormat || 'mp4'
-  let clipIncludeSubs = $settings.clipIncludeSubs !== false
-  let clipGifWidth = Number($settings.clipGifWidth) || 640
-  let clipGifFps = Number($settings.clipGifFps) || 15
+  /** @type {ClipRecorder | null} */
+  let clipRecorder = null
   let clipExporting = false
   let clipMarkingLive = false
   let clipLiveStartSec = null
   let lastEnabledSubId = null
-  let seriesRateStars = 0
-  let seriesRateTouched = false
-  let seriesRateHover = 0
-  let seriesRateSaving = false
-  let nextSequelMedia = null
-  let nextSequelLoading = false
-  let sequelStarting = false
   const ratedSeriesPrompted = new Set()
   let audioDevices = []
   let lastExternalSub = { content: '', name: '' }
@@ -1126,19 +1012,6 @@
   const AUDIO_CHANNELS_LABELS = { auto: 'Auto', stereo: 'Stereo (2.0)', mono: 'Mono' }
   const AUDIO_EQ_LABELS = { flat: 'Flat', vocal: 'Vocal', bass: 'Bass', cinema: 'Cinema', soft: 'Soft' }
   const EQ_STEPS = [-20, -10, -5, 0, 5, 10, 20]
-  const SERIES_SCORE_LABELS = {
-    0: 'Not rated',
-    1: '1 / 10 (Appalling)',
-    2: '2 / 10 (Horrible)',
-    3: '3 / 10 (Very Bad)',
-    4: '4 / 10 (Bad)',
-    5: '5 / 10 (Average)',
-    6: '6 / 10 (Fine)',
-    7: '7 / 10 (Good)',
-    8: '8 / 10 (Very Good)',
-    9: '9 / 10 (Great)',
-    10: '10 / 10 (Masterpiece)'
-  }
 
   async function refreshAudioDevices () {
     if (SUPPORTS.isAndroid || !engineMounted) return
@@ -1657,7 +1530,6 @@
       clipRecorderOpen = false
       clipMarkingLive = false
       clipLiveStartSec = null
-      nextSequelMedia = null
       clearUpNext()
       if (chapters) {
         chapters.destroy()
@@ -2099,7 +1971,6 @@
   let onlineSubsModalOpen = false
   let onlineSubsCount = 0
   let onlineSubsPrevFocus = null
-  let onlineSubsCardEl = null
   let lastHandoffPublishSig = ''
   let lastHandoffPublishAt = 0
 
@@ -2136,18 +2007,6 @@
     audioMenuOpen = false
     videoMenuOpen = false
     onlineSubsModalOpen = true
-    tick().then(() => {
-      if (!onlineSubsModalOpen || !onlineSubsCardEl) return
-      if (SUPPORTS.isTV) {
-        // Focus [data-dpad-entry] when ready, else park focus on the dialog container so initial auto-search
-        // moves smoothly to Row 1's Load button instead of grabbing a header button.
-        const tvTarget = onlineSubsCardEl.querySelector('[data-dpad-entry]:not([disabled])') || onlineSubsCardEl
-        tvTarget?.focus?.({ preventScroll: true })
-      } else {
-        // Focus the dialog surface itself on touch/desktop so the on-screen keyboard does not pop over the sheet.
-        onlineSubsCardEl.focus?.({ preventScroll: true })
-      }
-    })
   }
 
   function closeOnlineSubtitlesModal ({ restoreFocus = true } = {}) {
@@ -2791,12 +2650,6 @@
     }
   }
 
-  // End-of-Series Full Rating Screen (AniList / MAL / Local List)
-  /** The day the list keeps for the show, today when it has none. @param {any} date `{ year, month, day }` */
-  function completedOn (date) {
-    if (date?.year && !(date.month && date.day)) return String(date.year)
-    return humanDay(date?.year ? new Date(date.year, date.month - 1, date.day) : new Date(), { weekday: false, relative: false })
-  }
 
   function shouldPromptSeriesRating () {
     if (miniplayer || syncplayActive || lobbyState.value || !Helper.keepsList()) return false
@@ -2813,109 +2666,11 @@
     return true
   }
 
-  let seriesRateLiveEntry = null
-  let seriesRateFetchSeq = 0
 
-  /** The viewer's entry as the list site has it, null when the show is not on the list. Throws when the site did not say. */
-  async function fetchLiveListEntryForRating (targetMedia) {
-    if (!targetMedia?.id) return null
-    if (Helper.isAniAuth()) {
-      const res = await anilistClient.listEntry({ id: targetMedia.id })
-      if (res?.data?.MediaList === undefined) throw new Error('AniList gave no answer about this list entry')
-      return res.data.MediaList
-    }
-    if (Helper.isMalAuth() && Number(targetMedia.idMal) > 0) {
-      return await malClient.getAnimeListStatus(targetMedia.idMal)
-    }
-    return localMediaListEntry(targetMedia.id)
-  }
 
-  function openSeriesRatingScreen (force = false) {
-    const targetMedia = media?.media
-    if (!targetMedia?.id) return
-    if (!force && !shouldPromptSeriesRating()) return
-    ratedSeriesPrompted.add(targetMedia.id)
-    const cached = $mediaCache[targetMedia.id] || targetMedia
-    const initialEntry = cached?.mediaListEntry || (!Helper.isAuthorized() ? localMediaListEntry(targetMedia.id) : null)
-    seriesRateLiveEntry = initialEntry
-    const existingScore = Number(initialEntry?.score) || 0
-    seriesRateStars = existingScore > 10 ? Math.round(existingScore / 10) : Math.max(0, Math.min(10, Math.round(existingScore)))
-    seriesRateTouched = false
-    seriesRateHover = 0
-    seriesRateSaving = false
-    nextSequelMedia = null
-    episodeDrawerOpen = false
-    seriesRateOpen = true
-    immersed = false
-    resolveNextSequel(cached)
-    if (Helper.isAuthorized() && (!initialEntry || (Helper.isAniAuth() && initialEntry.scoreRaw == null))) {
-      const seq = ++seriesRateFetchSeq
-      fetchLiveListEntryForRating(targetMedia).then((live) => {
-        if (seq !== seriesRateFetchSeq || !seriesRateOpen || media?.media?.id !== targetMedia.id || !live) return
-        seriesRateLiveEntry = live
-        if (!seriesRateTouched) {
-          const liveScore = Number(live.score) || 0
-          seriesRateStars = liveScore > 10 ? Math.round(liveScore / 10) : Math.max(0, Math.min(10, Math.round(liveScore)))
-        }
-      }).catch(() => {})
-    }
-  }
 
-  function findSequelNode (mediaObj) {
-    const edges = mediaObj?.relations?.edges
-    if (!Array.isArray(edges)) return null
-    const hit = edges.find((e) => e?.relationType === 'SEQUEL' && e?.node?.type === 'ANIME')
-    return hit?.node || null
-  }
 
-  async function resolveNextSequel (mediaObj) {
-    if (!mediaObj?.id) return
-    const immediate = findSequelNode(mediaObj)
-    if (immediate) {
-      nextSequelMedia = immediate
-      return
-    }
-    nextSequelLoading = true
-    try {
-      const res = await anilistClient.searchIDSingle({ id: mediaObj.id })
-      const full = res?.data?.Media
-      if (full && media?.media?.id === mediaObj.id) {
-        nextSequelMedia = findSequelNode(full)
-      }
-    } catch {} finally {
-      nextSequelLoading = false
-    }
-  }
 
-  async function startNextSequel () {
-    const seq = nextSequelMedia
-    if (!seq?.id || sequelStarting || seriesRateSaving) return
-    sequelStarting = true
-    // Saving and looking it up can take seconds: what the viewer opens, or where they go, meanwhile stays.
-    const before = { file: current, show: media?.media?.id, episode: media?.episode, windows: modal.length }
-    let isLeft = false
-    let fullSeq = null
-    try {
-      if (seriesRateStars > 0 && Helper.keepsList()) {
-        ratingClosed = false
-        await saveSeriesRating()
-        isLeft = ratingClosed
-      } else {
-        closeSeriesRatingScreen()
-      }
-      fullSeq = $mediaCache?.[seq.id] || (await anilistClient.searchIDSingle({ id: seq.id }).catch(() => null))?.data?.Media || seq
-    } finally {
-      sequelStarting = false
-    }
-    if (isLeft || current !== before.file || media?.media?.id !== before.show || media?.episode !== before.episode || $page !== page.PLAYER || modal.length > before.windows) return
-    if (fullSeq?.status === 'NOT_YET_RELEASED') {
-      modal.open(modal.ANIME_DETAILS, fullSeq)
-      return
-    }
-    if (!tryPlayRemoteEpisode(fullSeq, 1)) {
-      playAnime(fullSeq, 1)
-    }
-  }
 
   // Chapter Jump List & Hotkeys
   $: orderedChapters = (() => {
@@ -3020,254 +2775,17 @@
     showGestureOsd(`Audio delay: ${next > 0 ? `+${next}s` : `${next}s`}`)
   }
 
-  async function refreshClipEngineState () {
-    if (SUPPORTS.isAndroid) return false
-    try {
-      const st = await MPV.getRecorderStatus()
-      clipEngineInstalled = Boolean(st?.installed || st?.available)
-      clipEngineInstalling = Boolean(st?.installing)
-      return clipEngineInstalled
-    } catch {
-      return false
-    }
-  }
 
-  async function enableAndInstallClipMaker () {
-    if (SUPPORTS.isAndroid || SUPPORTS.html5Player || clipEngineInstalling) return
-    $settings.clipRecorderEnabled = true
-    clipEngineInstalling = true
-    clipEnginePercent = 0
-    clipEngineError = ''
-    try {
-      const res = await MPV.installClipEngine()
-      await refreshClipEngineState()
-      if (res?.ok) {
-        clipEngineInstalled = true
-        toast.success('Clip Maker ready')
-      } else if (!res?.cancelled) {
-        clipEngineError = res?.error || 'Could not download Clip Maker add-on. Check your internet connection and try again.'
-      }
-    } finally {
-      clipEngineInstalling = false
-    }
-  }
 
-  function openClipRecorder () {
-    if (SUPPORTS.isAndroid || SUPPORTS.html5Player || externalPlayback || !src || miniplayer) return
-    const live = Number(getEffectiveTime().toFixed(2))
-    const maxDur = Number(safeduration) > 1 ? Number(safeduration) : live + 10
-    clipFormat = ['mp4', 'webm', 'gif'].includes($settings.clipDefaultFormat) ? $settings.clipDefaultFormat : 'mp4'
-    clipIncludeSubs = $settings.clipIncludeSubs !== false
-    clipGifWidth = Number($settings.clipGifWidth) || 640
-    clipGifFps = Number($settings.clipGifFps) || 15
-    clipEngineError = ''
-    if (abLoopState.a != null && abLoopState.b != null && abLoopState.b > abLoopState.a + 0.3) {
-      clipStartSec = Number(abLoopState.a.toFixed(2))
-      clipEndSec = Number(abLoopState.b.toFixed(2))
-    } else if (clipLiveStartSec != null && live > clipLiveStartSec + 0.3) {
-      clipStartSec = Number(clipLiveStartSec.toFixed(2))
-      clipEndSec = live
-      clipMarkingLive = false
-      clipLiveStartSec = null
-    } else {
-      clipEndSec = Math.min(maxDur, Math.max(1, live))
-      clipStartSec = Math.max(0, Number((clipEndSec - 10).toFixed(2)))
-    }
-    episodeDrawerOpen = false
-    seriesRateOpen = false
-    clipRecorderOpen = true
-    immersed = false
-    refreshClipEngineState()
-  }
 
-  function closeClipRecorder () {
-    if (!clipRecorderOpen) return
-    clipRecorderOpen = false
-    resetImmerse()
-  }
 
-  function toggleQuickRecord () {
-    if (SUPPORTS.isAndroid || SUPPORTS.html5Player || externalPlayback || !src || miniplayer) return
-    if (!$settings.clipRecorderEnabled || !clipEngineInstalled) {
-      openClipRecorder()
-      return
-    }
-    const live = Number(getEffectiveTime().toFixed(2))
-    if (!clipMarkingLive) {
-      clipLiveStartSec = live
-      clipMarkingLive = true
-      showGestureOsd(`Clip IN marked at ${toTS(live)} (Shift+${keyNameOfAction('clip_recorder')} again to finish)`)
-    } else {
-      const start = Math.min(clipLiveStartSec ?? live, live)
-      const end = Math.max(clipLiveStartSec ?? live, live)
-      clipMarkingLive = false
-      clipLiveStartSec = null
-      clipStartSec = Number(start.toFixed(2))
-      clipEndSec = Number(Math.max(start + 1, end).toFixed(2))
-      episodeDrawerOpen = false
-      seriesRateOpen = false
-      clipRecorderOpen = true
-      immersed = false
-      showGestureOsd(`Clip range: ${toTS(clipStartSec)} to ${toTS(clipEndSec)}`)
-    }
-  }
 
-  function setClipPresetLast (seconds = 10) {
-    const live = Number(getEffectiveTime().toFixed(2))
-    const maxDur = Number(safeduration) > 1 ? Number(safeduration) : live
-    clipEndSec = Math.min(maxDur, Math.max(1, live))
-    clipStartSec = Math.max(0, Number((clipEndSec - seconds).toFixed(2)))
-  }
 
-  function nudgeClipBound (bound, delta) {
-    const maxDur = Number(safeduration) > 1 ? Number(safeduration) : 99999
-    if (bound === 'start') {
-      clipStartSec = Math.max(0, Math.min(Math.max(0, clipEndSec - 0.5), Number((Number(clipStartSec) + delta).toFixed(2))))
-    } else {
-      clipEndSec = Math.min(maxDur, Math.max(Number(clipStartSec) + 0.5, Number((Number(clipEndSec) + delta).toFixed(2))))
-    }
-  }
 
-  /** The longest clip of each kind, in seconds; the rest is left out (electron/src/main/mpv/clipRecorder.js). */
-  const CLIP_MAX_SEC = { mp4: 180, webm: 180, gif: 30 }
-  let clipExportGen = 0
 
-  async function runClipExport () {
-    if (SUPPORTS.isAndroid || SUPPORTS.html5Player || clipExporting) return
-    const start = Math.max(0, Number(clipStartSec) || 0)
-    const end = Math.max(0, Number(clipEndSec) || 0)
-    if (end <= start + 0.2) {
-      toast.error('End time must be after start time')
-      return
-    }
-    const rawTitle = media?.title || media?.media?.title?.userPreferred || AnimeResolver.cleanFileName(current?.name || '') || 'Shiro'
-    const epTag = media?.episode != null ? ` Ep ${media.episode}` : ''
-    const tsTag = toTS(start).replace(/:/g, '-')
-    const filename = `${rawTitle}${epTag} ${tsTag}.${clipFormat}`
-    const gen = ++clipExportGen
-    clipExporting = true
-    try {
-      const clipVideoPath = current?.remoteFile
-        ? (current?.remoteEpisodeId && current?.remoteSupportsTranscode
-            ? (buildRemoteEpisodeUrl(current.remoteEpisodeId, { quality: 'original', startSec: 0, includeToken: true }) || current?.externalUrl || current?.url || '')
-            : (current?.externalUrl || current?.url || ''))
-        : (current?.localFile && current?.path ? current.path : (current?.url || ''))
-      const activeSubTrack = activeSubId !== 'no' ? subTracks.find((t) => Number(t.id) === Number(activeSubId)) : null
-      const activeIsExternalSub = Boolean(activeSubTrack && (activeSubTrack.isExternal || activeSubTrack.external))
-      const activeExtSub = activeIsExternalSub
-        ? (externalSubContents.get(Number(activeSubTrack.id)) || null)
-        : null
-      const activeExtSubPath = (activeIsExternalSub && !activeExtSub?.content && activeSubTrack?.externalFilename)
-        ? activeSubTrack.externalFilename
-        : ''
-      const embeddedSubs = subTracks.filter((t) => !(t.isExternal || t.external))
-      const embeddedSubIdx = (!activeIsExternalSub && activeSubTrack) ? Math.max(0, embeddedSubs.findIndex((t) => Number(t.id) === Number(activeSubTrack.id))) : 0
-      const embeddedAudios = audioTracks.filter((t) => !(t.isExternal || t.external))
-      const activeAudioTrack = embeddedAudios.find((t) => t.selected)
-      const embeddedAudioIdx = activeAudioTrack ? Math.max(0, embeddedAudios.indexOf(activeAudioTrack)) : 0
-      const res = await MPV.exportClip({
-        videoPath: clipVideoPath,
-        headers: current?.remoteFile && current?.headers ? current.headers : undefined,
-        startSec: start,
-        endSec: end,
-        format: clipFormat,
-        includeSubs: clipIncludeSubs && activeSubId !== 'no',
-        subStreamIndex: embeddedSubIdx,
-        audioStreamIndex: embeddedAudioIdx,
-        subtitleContent: activeExtSub?.content || '',
-        subtitleName: activeExtSub?.name || (activeExtSubPath ? activeExtSubPath.split(/[\\/]/).pop() : ''),
-        subtitlePath: activeExtSubPath,
-        subtitleDelay: subDelay,
-        gifFps: clipGifFps,
-        gifWidth: clipGifWidth,
-        filename
-      })
-      if (res?.ok) {
-        const formatLabel = clipFormat === 'gif' ? 'GIF' : clipFormat.toUpperCase()
-        const subNote = (res.subtitleFallback || res.fallbackNoSubs) ? ' (no text subtitles found; exported clean)' : ((clipIncludeSubs && activeSubId !== 'no') ? ' with subtitles' : ' without subtitles')
-        const length = Math.min((safeduration > start ? Math.min(end, safeduration) : end) - start, CLIP_MAX_SEC[clipFormat])
-        const isCut = end - start > CLIP_MAX_SEC[clipFormat]
-        toast.success(`Saved ${formatLabel} clip`, {
-          description: `${res.filename}${subNote}. Length: ${length.toFixed(1)}s${isCut ? `, the most a ${clipFormat === 'gif' ? 'GIF' : 'video'} clip can hold. The rest was left out.` : ''}`,
-          duration: 7_000,
-          action: {
-            label: 'Open Folder',
-            onClick: () => { MPV.openClipsFolder().catch(() => {}) }
-          }
-        })
-        clipRecorderOpen = false
-        resetImmerse()
-      } else if (res?.needsInstall) {
-        clipEngineInstalled = false
-      } else if (res?.cancelled) {
-        // cancelClipExport already notified the user.
-      } else {
-        toast.error('Clip export failed', { description: res?.error || 'Could not export clip. Try again in a moment.' })
-      }
-    } catch (err) {
-      toast.error('Clip export failed', { description: String(err?.message || err) })
-    } finally {
-      if (clipExportGen === gen) clipExporting = false
-    }
-  }
 
-  async function cancelClipExport () {
-    await MPV.cancelClipExport().catch(() => {})
-    toast.message('Clip export cancelled')
-  }
 
-  let ratingClosed = false // by the viewer, not by saving
-  function closeSeriesRatingScreen () {
-    if (!seriesRateOpen) return
-    ratingClosed = true
-    seriesRateOpen = false
-    resetImmerse()
-  }
 
-  async function saveSeriesRating () {
-    const targetMedia = media?.media
-    if (!targetMedia?.id || seriesRateSaving) return
-    seriesRateSaving = true
-    try {
-      const finalEp = Number(targetMedia.episodes) || countedEpisode(lastEpisodePlaying(media), media?.zeroEpisode) || 1
-      const score10 = Math.max(0, Math.min(10, Math.round(Number(seriesRateStars) || 0)))
-      const held = $mediaCache?.[targetMedia.id]?.mediaListEntry || seriesRateLiveEntry || targetMedia?.mediaListEntry || (!Helper.isAuthorized() ? localMediaListEntry(targetMedia.id) : null)
-      // The account is asked: what the app holds can be older. Without an answer nothing is written, unless the change waits to be sent.
-      const basis = await Helper.changeBasis({ ...targetMedia, mediaListEntry: held }, 'COMPLETED', { ask: true })
-      if (!basis.known && !Helper.queuesOffline()) {
-        toast.error('Could not save rating to list', { description: 'Please check your connection or list login and try again.' })
-        return
-      }
-      const variables = seriesRatingChange({
-        media: targetMedia,
-        finalEpisode: finalEp,
-        basis,
-        score: seriesRateTouched ? (Helper.isAniAuth() ? score10 * 10 : score10) : null
-      })
-      const res = await Helper.entry(targetMedia, variables)
-      const savedOk = Boolean(res?.data?.SaveMediaListEntry && !res?.errors?.length && !res?.error && res?.refusedBySite !== true)
-      if (savedOk) {
-        Helper.syncLinkedProfiles(targetMedia, variables, { syncScore: seriesRateTouched, score10 }).catch(() => {})
-        const keptScore = Number(basis.entry?.score) || 0
-        const shownScore = seriesRateTouched ? score10 : Math.min(10, Math.round(keptScore > 10 ? keptScore / 10 : keptScore))
-        const scoreLabel = shownScore > 0 ? ` (${shownScore}/10)` : ''
-        toast.success(`Marked Completed${scoreLabel}`, {
-          description: `${anilistClient.title(targetMedia)} · Completed on ${completedOn(basis.entry?.completedAt)}`,
-          duration: 6_000
-        })
-        seriesRateOpen = false
-        resetImmerse()
-      } else {
-        toast.error('Could not save rating to list', {
-          description: 'Please check your connection or list login and try again.'
-        })
-      }
-    } catch (e) {
-      toast.error('Could not save rating to list', { description: e?.message || 'Unexpected error' })
-    } finally {
-      seriesRateSaving = false
-    }
-  }
 
   // Periodic health check: auto-fallback heavy Anime4K if frames drop, and detect Hi10P on TV.
   let lastDropSample = { dropped: 0, presented: 0, at: 0 }
@@ -3596,7 +3114,10 @@
       return
     }
     if (!hasNext && shouldPromptSeriesRating()) {
-      openSeriesRatingScreen(false)
+      ratedSeriesPrompted.add(media.media.id)
+      episodeDrawerOpen = false
+      immersed = false
+      seriesRating?.start()
     }
   }
   /** The viewer goes on to the next episode in this one's ending: it counts as watched to its end, as with the automatic skip. Not once they chose to stay. */
@@ -3995,9 +3516,9 @@
     KeyR: {
       fn: (e) => {
         if (viewAnime || SUPPORTS.isAndroid || SUPPORTS.html5Player || externalPlayback) return
-        if (e.shiftKey) toggleQuickRecord()
-        else if (clipRecorderOpen) closeClipRecorder()
-        else openClipRecorder()
+        if (e.shiftKey) clipRecorder?.mark()
+        else if (clipRecorderOpen) clipRecorder?.close()
+        else clipRecorder?.show()
       },
       id: 'clip_recorder',
       icon: Film,
@@ -5175,31 +4696,10 @@
     }).catch((err) => {
       debug('libmpv mount failed:', err)
     })
-    let unsubClipProgress = null
     if (!SUPPORTS.isAndroid) {
       MPV.checkSubSync().then((res) => {
         if (!destroyed && res?.available) subSyncTool = res.tool || 'auto'
       }).catch(() => {})
-      refreshClipEngineState()
-      unsubClipProgress = MPV.onClipEngineProgress((p) => {
-        if (destroyed || !p || typeof p !== 'object') return
-        if (p.state === 'downloading' || p.state === 'installing') {
-          clipEngineInstalling = true
-          clipEnginePercent = Number(p.percent) || 0
-        } else if (p.state === 'ready') {
-          clipEngineInstalling = false
-          clipEngineInstalled = true
-          clipEnginePercent = 100
-          clipEngineError = ''
-        } else if (p.state === 'removed') {
-          clipEngineInstalling = false
-          clipEngineInstalled = false
-          clipEnginePercent = 0
-        } else if (p.state === 'error') {
-          clipEngineInstalling = false
-          clipEngineError = p.error || 'Download failed.'
-        }
-      })
     }
 
     if (SUPPORTS.isAndroid && typeof ResizeObserver !== 'undefined' && viewportEl) {
@@ -5282,13 +4782,13 @@
       if (clipRecorderOpen && (e.key === 'Escape' || (!inEditable && !e.shiftKey && asksOnce(e, 'clip_recorder')))) {
         e.preventDefault()
         e.stopImmediatePropagation()
-        closeClipRecorder()
+        clipRecorder?.close()
         return
       }
       if (seriesRateOpen && e.key === 'Escape') {
         e.preventDefault()
         e.stopImmediatePropagation()
-        closeSeriesRatingScreen()
+        seriesRating?.close()
         return
       }
       if (onlineSubsModalOpen && e.key === 'Escape') {
@@ -5344,11 +4844,11 @@
         return true
       }
       if (clipRecorderOpen) {
-        closeClipRecorder()
+        clipRecorder?.close()
         return true
       }
       if (seriesRateOpen) {
-        closeSeriesRatingScreen()
+        seriesRating?.close()
         return true
       }
       if (playerMenuOpen) {
@@ -5410,7 +4910,6 @@
     healthInterval.unref?.()
     return () => {
       destroyed = true
-      unsubClipProgress?.()
       window.removeEventListener('keydown', onOverlayEscape, true)
       window.removeEventListener('keydown', onPlayerActivityKeydown)
       window.removeEventListener('shiro-player-transport', onWebOsTransport)
@@ -5501,198 +5000,7 @@
   <SyncplayOverlay mode='osd' bind:open={syncplayDrawerOpen} {miniplayer} {isFullscreen} bind:unreadCount={syncplayUnread} />
   <ManagerModal playing={current} files={playableFiles} playFile={pickFile} />
   {#if emptyWatchStage}
-    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-    <div class='empty-stage' class:drop-active={playerDragDepth > 0 && canDropVideoInPlayer} on:click|stopPropagation>
-      {#if syncplayActive}
-        <div
-          class='empty-drop-card'
-          role='button'
-          tabindex='0'
-          on:click={handleEmptyPickVideo}
-          on:keydown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); handleEmptyPickVideo() } }}
-        >
-          <h2 class='empty-drop-title'>
-            {playerDragDepth > 0 ? 'Drop video file to play' : 'Open a video file'}
-          </h2>
-          <p class='empty-drop-sub'>
-            Drop a video file here.
-          </p>
-          <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-          <div class='empty-drop-actions' on:click|stopPropagation>
-            <button type='button' class='ui-btn ui-btn-primary empty-btn' disabled={openingEmptyFile} on:click={handleEmptyPickVideo}>
-              <FolderOpen size='1.55rem' />
-              <span>{openingEmptyFile ? 'Opening…' : 'Choose video file'}</span>
-            </button>
-            <button type='button' class='ui-tab empty-btn' class:active={emptyLibraryOpen} on:click={() => { emptyLibraryOpen = !emptyLibraryOpen }}>
-              <Library size='1.55rem' />
-              <span>Pick from Library</span>
-            </button>
-          </div>
-
-          {#if emptyPeerMatch}
-            <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-            <div class='empty-peer-match' on:click|stopPropagation>
-              <div class='empty-peer-copy'>
-                <span class='empty-peer-label'>{emptyPeerMatch.label}</span>
-                <span class='empty-peer-name text-truncate' title={emptyPeerMatch.candidate.name} use:cutText>{emptyPeerMatch.candidate.name}</span>
-              </div>
-              <button type='button' class='ui-btn ui-btn-quiet empty-peer-btn' disabled={openingEmptyFile} on:click={() => handleEmptyOpenCandidate(emptyPeerMatch.candidate)}>
-                <Play size='1.35rem' /><span>Open</span>
-              </button>
-            </div>
-          {/if}
-
-          {#if emptyLibraryOpen}
-            <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-            <div class='empty-library' on:click|stopPropagation>
-              <div class='empty-lib-search-row'>
-                <Search size='1.4rem' class='empty-lib-ico' />
-                <input
-                  type='text'
-                  class='ui-input bg-dark-very-light empty-lib-input'
-                  placeholder='Filter downloaded episodes…'
-                  bind:value={emptyLibraryQuery}
-                  autocomplete='off'
-                />
-              </div>
-              <div class='empty-lib-list'>
-                {#if filteredEmptyLibrary.length}
-                  {#each filteredEmptyLibrary as item (item.id)}
-                    <button data-focus-tier='flat' type='button' class='empty-lib-row' disabled={openingEmptyFile} on:click={() => handleEmptyOpenCandidate(item)}>
-                      <span class='empty-lib-title text-truncate' use:cutText>
-                        {#if item.title}{item.title}{#if item.episode != null} · Ep {item.episode}{/if}{:else}{item.name}{/if}
-                      </span>
-                      {#if item.title}
-                        <span class='empty-lib-sub text-truncate' use:cutText>{item.name}</span>
-                      {/if}
-                    </button>
-                  {/each}
-                {:else}
-                  <div class='empty-lib-empty'>{emptyLocalEpisodes.length ? 'No matching episodes.' : 'No downloaded episodes in Library yet.'}</div>
-                {/if}
-              </div>
-            </div>
-          {/if}
-        </div>
-      {:else if lobbyActive}
-        <div class='empty-drop-card empty-lobby-card'>
-          <h2 class='empty-drop-title'>
-            {#if lobbyIsHost}
-              {playerDragDepth > 0 ? 'Drop video file to play or share' : 'Pick an episode to watch together'}
-            {:else if playerDragDepth > 0}
-              Drop a video file to open your own copy
-            {:else if $directShareStatus.role === 'guest' && $directShareStatus.state === 'connecting'}
-              Connecting to the host's video…
-            {:else if $directShareStatus.role === 'guest' && $directShareStatus.state === 'failed'}
-              Could not stream from the host
-            {:else}
-              Waiting for the host
-            {/if}
-          </h2>
-          {#if !lobbyIsHost}
-            {#if $directShareStatus.role === 'guest' && $directShareStatus.state === 'failed'}
-              {#if $directShareStatus.error}
-                <p class='empty-drop-sub'>{$directShareStatus.error}</p>
-              {/if}
-            {:else if $directShareStatus.role === 'guest' && $directShareStatus.state === 'connecting'}
-              {#if $directShareStatus.file?.name}
-                <p class='empty-drop-sub'>{$directShareStatus.file.name}</p>
-              {/if}
-            {:else}
-              <p class='empty-drop-sub'>
-                The host's episode will start automatically, or open your own copy to stay in sync.
-              </p>
-            {/if}
-          {/if}
-          <div class='empty-drop-actions'>
-            {#if lobbyIsHost}
-              <button type='button' class='ui-btn ui-btn-primary empty-btn' on:click={() => page.navigateTo(page.TORRENT_MANAGER)}>
-                <Library size='1.55rem' /><span>Browse Library</span>
-              </button>
-              <button type='button' class='ui-btn ui-btn-quiet empty-btn' on:click={() => page.navigateTo(page.SEARCH)}>
-                <Search size='1.55rem' /><span>Search anime</span>
-              </button>
-              {#if !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
-                <button type='button' class='ui-btn ui-btn-quiet empty-btn' disabled={openingEmptyFile} on:click={handleLobbyPickLocalVideo}>
-                  <Film size='1.55rem' /><span>Open local file</span>
-                </button>
-                <button type='button' class='ui-btn ui-btn-quiet empty-btn' on:click={shareLocalVideoInLobby}>
-                  <FolderOpen size='1.55rem' /><span>Share video file</span>
-                </button>
-              {/if}
-            {:else}
-              {#if $directShareStatus.role === 'guest' && $directShareStatus.state === 'failed' && !SUPPORTS.isWebOS}
-                <button type='button' class='ui-btn ui-btn-primary empty-btn' on:click={retryDirectShareInLobby}>
-                  <RefreshCcw size='1.55rem' /><span>Retry stream</span>
-                </button>
-              {:else if lobbyHostHasCopy && !($directShareStatus.file && SUPPORTS.isWebOS) && ($directShareStatus.state === 'available' || lobbyUseOwnCopy)}
-                <button type='button' class='ui-btn ui-btn-primary empty-btn' on:click={switchToHostCopyInLobby}>
-                  <Play size='1.55rem' /><span>{$directShareStatus.file ? 'Stream from host' : "Use host's copy"}</span>
-                </button>
-              {/if}
-              {#if !SUPPORTS.isAndroid && !SUPPORTS.isWebOS}
-                <button type='button' class='ui-btn ui-btn-quiet empty-btn' disabled={openingEmptyFile} on:click={handleLobbyPickLocalVideo}>
-                  <FolderOpen size='1.55rem' /><span>{openingEmptyFile ? 'Opening…' : 'Open local file'}</span>
-                </button>
-              {/if}
-              <button type='button' class='ui-btn empty-btn' class:ui-btn-primary={emptyLibraryOpen} class:ui-btn-quiet={!emptyLibraryOpen} on:click={() => { emptyLibraryOpen = !emptyLibraryOpen }}>
-                <Library size='1.55rem' /><span>Pick from Library</span>
-              </button>
-            {/if}
-            <button type='button' class='ui-btn ui-btn-quiet empty-btn' on:click={inviteLobby}>
-              <UserPlus size='1.55rem' /><span>Copy invite</span>
-            </button>
-          </div>
-          {#if lobbyPeerMatch}
-            <div class='empty-peer-match'>
-              <div class='empty-peer-copy'>
-                <span class='empty-peer-label'>{lobbyPeerMatch.label}</span>
-                <span class='empty-peer-name text-truncate' title={lobbyPeerMatch.candidate.name} use:cutText>{lobbyPeerMatch.candidate.name}</span>
-              </div>
-              <button type='button' class='ui-btn ui-btn-primary empty-peer-btn' disabled={openingEmptyFile} on:click={() => handleEmptyOpenCandidate(lobbyPeerMatch.candidate)}>
-                <Play size='1.35rem' /><span>Use local copy</span>
-              </button>
-            </div>
-          {/if}
-          {#if emptyLibraryOpen}
-            <div class='empty-library'>
-              <div class='empty-lib-search-row'>
-                <Search size='1.4rem' class='empty-lib-ico' />
-                <input
-                  type='text'
-                  class='ui-input bg-dark-very-light empty-lib-input'
-                  placeholder='Filter downloaded episodes…'
-                  bind:value={emptyLibraryQuery}
-                  autocomplete='off'
-                />
-              </div>
-              <div class='empty-lib-list'>
-                {#if filteredEmptyLibrary.length}
-                  {#each filteredEmptyLibrary as item (item.id)}
-                    <button data-focus-tier='flat' type='button' class='empty-lib-row' disabled={openingEmptyFile} on:click={() => handleEmptyOpenCandidate(item)}>
-                      <span class='empty-lib-title text-truncate' use:cutText>
-                        {#if item.title}{item.title}{#if item.episode != null} · Ep {item.episode}{/if}{:else}{item.name}{/if}
-                      </span>
-                      {#if item.title}
-                        <span class='empty-lib-sub text-truncate' use:cutText>{item.name}</span>
-                      {/if}
-                    </button>
-                  {/each}
-                {:else}
-                  <div class='empty-lib-empty'>{emptyLocalEpisodes.length ? 'No matching episodes.' : 'No downloaded episodes in Library yet.'}</div>
-                {/if}
-              </div>
-            </div>
-          {/if}
-          {#if $directShareStatus.role === 'host' || ($directShareStatus.role === 'guest' && $directShareStatus.state !== 'available')}
-            <div class='empty-direct-notice' role='note'>
-              <TriangleAlert size='1.45rem' class='empty-direct-warn-ico' aria-hidden='true' />
-              <span>{DIRECT_SHARE_NOTICE_BODY}</span>
-            </div>
-          {/if}
-        </div>
-      {/if}
-    </div>
+    <EmptyStage {syncplayActive} {lobbyActive} {lobbyIsHost} {playerDragDepth} {canDropVideoInPlayer} />
   {/if}
   {#if !miniplayer || !miniplayerShelved}
     <span class='player-osd-pill position-absolute pointer-events-none' class:transparent={!gestureOsdVisible || !gestureOsdText} role='status' aria-live='polite'>{gestureOsdText}</span>
@@ -5843,59 +5151,10 @@
       </div>
     {/if}
     {#if upNextVisible && !miniplayer && hasNext}
-      {@const nextEpNum = media?.episode != null ? Number(lastEpisodePlaying(media)) + 1 : null}
-      {@const nextThumb = (nextEpNum != null && (drawerEpMeta?.[nextEpNum]?.image || drawerEpMeta?.[String(nextEpNum)]?.image)) || media?.media?.bannerImage || media?.media?.coverImage?.large || media?.media?.coverImage?.medium || ''}
-      <div
-        class='up-next-card position-absolute z-50 d-flex flex-column'
-        class:up-next-paused={paused}
-        class:up-next-above-skip={Boolean(currentSkippable)}
-        class:up-next-immersed={immersed}
-        in:popoverPop|global={{ duration: 200, y: 12 }}
-        out:popoverPop|global={{ duration: 150, y: 12, out: true }}
-        role='dialog'
-        aria-label='Up Next'
-      >
-        <div class='up-next-body d-flex align-items-center'>
-          {#if nextThumb}
-            <img class='up-next-thumb flex-shrink-0' src={nextThumb} alt='' aria-hidden='true' />
-          {/if}
-          <div class='up-next-head d-flex flex-column flex-1 mw-0'>
-            <div class='up-next-eyebrow'>Next episode in <strong class='up-next-sec'>{upNextCountdown}s</strong></div>
-            <div class='up-next-title text-white text-truncate' use:cutText={'.up-next-card'}>
-              {media?.title || media?.media?.title?.userPreferred || 'Next Episode'}
-            </div>
-            {#if nextEpNum != null}
-              <div class='up-next-ep text-truncate'>Episode {nextEpNum}{#if drawerEpMeta?.[nextEpNum]?.title?.en} · {drawerEpMeta[nextEpNum].title.en}{/if}</div>
-            {/if}
-          </div>
-        </div>
-        <div class='up-next-actions d-flex align-items-center'>
-          {#if SUPPORTS.isTV}
-            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm up-next-btn-cancel' data-dpad-entry='' on:click|stopPropagation={cancelUpNext}>
-              <span>Stay</span>
-            </button>
-            <button type='button' class='ui-btn ui-btn-primary ui-btn-sm up-next-btn-primary' on:click|stopPropagation={() => playNext()}>
-              <Play size='1.35rem' fill='currentColor' /><span>Play Now</span>
-            </button>
-          {:else}
-            <button type='button' class='ui-btn ui-btn-primary ui-btn-sm up-next-btn-primary' on:click|stopPropagation={() => playNext()}>
-              <Play size='1.35rem' fill='currentColor' /><span>Play Now</span><kbd class='up-next-kbd' aria-hidden='true'>Enter</kbd>
-            </button>
-            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm up-next-btn-cancel' on:click|stopPropagation={cancelUpNext}>
-              <span>Stay</span><kbd class='up-next-kbd' aria-hidden='true'>Esc</kbd>
-            </button>
-          {/if}
-        </div>
-        <div class='up-next-track' aria-hidden='true'>
-          <div
-            class='up-next-fill'
-            style={`transform: scaleX(${upNextTotal > 0 ? Math.max(0, Math.min(1, upNextCountdown / upNextTotal)) : 0})`}
-          ></div>
-        </div>
-      </div>
+      <UpNextCard {media} {drawerEpMeta} {paused} {currentSkippable} {immersed} {upNextCountdown} {upNextTotal} {cancelUpNext} playNext={() => playNext()} />
     {/if}
     {#if clipMarkingLive && !clipRecorderOpen && !SUPPORTS.isAndroid && !miniplayer}
-      <button type='button' class='clip-live-pill ui-btn ui-btn-danger ui-btn-sm position-absolute z-50' in:popoverPop|global={{ duration: 170, y: -6 }} out:popoverPop|global={{ duration: 130, y: -6, out: true }} on:click|stopPropagation={toggleQuickRecord}>
+      <button type='button' class='clip-live-pill ui-btn ui-btn-danger ui-btn-sm position-absolute z-50' in:popoverPop|global={{ duration: 170, y: -6 }} out:popoverPop|global={{ duration: 130, y: -6, out: true }} on:click|stopPropagation={() => clipRecorder?.mark()}>
         <Film size='1.4rem' />
         <span>Clip IN {toTS(clipLiveStartSec || 0)} · Finish [Shift+{($binds, keyboardRead, keyNameOfAction('clip_recorder'))}]</span>
       </button>
@@ -6644,7 +5903,7 @@
                 label: 'Clip & GIF' + keyHint('clip_recorder'),
                 value: clipExporting ? 'Exporting...' : (clipMarkingLive ? 'IN marked' : 'MP4 / GIF'),
                 close: true,
-                onSelect: () => openClipRecorder()
+                onSelect: () => clipRecorder?.show()
               }] : []),
               ...(!externalPlayback ? [{
                 icon: FilePlus2,
@@ -6777,370 +6036,20 @@
     </div>
   </div>
   {#if onlineSubsModalOpen && !miniplayer}
-    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-    <div
-      class='quick-actions-backdrop online-subs-backdrop position-absolute z-50 d-flex align-items-center justify-content-center'
-      in:scrimFade|global={{ duration: 180 }}
-      out:scrimFade|global={{ duration: 140 }}
-      on:pointerdown|stopPropagation
-      on:click|self={() => closeOnlineSubtitlesModal()}
-    >
-      <div
-        class='online-subs-card d-flex flex-column text-left'
-        role='dialog'
-        aria-modal='true'
-        aria-labelledby='online-subs-dialog-title'
-        tabindex='-1'
-        bind:this={onlineSubsCardEl}
-        in:modalPop|global={{ duration: 200, sheetOnPhone: true }}
-        out:modalPop|global={{ duration: 150, sheetOnPhone: true, out: true }}
-      >
-        <div class='online-subs-head d-flex align-items-center justify-content-between'>
-          <div class='online-subs-head-left d-flex align-items-center mw-0'>
-            <Captions size='1.8rem' class='text-white flex-shrink-0' aria-hidden='true' />
-            <div class='mw-0'>
-              <strong id='online-subs-dialog-title' class='online-subs-title text-white d-block text-truncate'>Online Subtitles</strong>
-            </div>
-          </div>
-          <div class='online-subs-head-actions d-flex align-items-center flex-shrink-0'>
-            <button
-              type='button'
-              class='ui-btn ui-btn-quiet ui-btn-sm online-subs-head-btn'
-              on:click={() => { closeOnlineSubtitlesModal({ restoreFocus: false }); openAddSubtitlesAction() }}
-            >
-              <FilePlus2 size='14' strokeWidth='2.1' />
-              <span>{SUPPORTS.isTV ? 'Send from Phone / PC' : 'Local file'}</span>
-            </button>
-            <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon online-subs-close-btn' aria-label='Close Online Subtitles' on:click={() => closeOnlineSubtitlesModal()}>
-              <X size='1.7rem' strokeWidth='2.3' />
-            </button>
-          </div>
-        </div>
-        <OnlineSubtitleSearch
-          mode='player'
-          initialTitle={media?.media?.title?.romaji || media?.media?.title?.english || media?.title || (current?.name ? AnimeResolver.cleanFileName(current.name) : '')}
-          initialEpisode={media?.episode ?? null}
-          initialAnilistId={media?.media?.id || null}
-          initialMediaFormat={media?.media?.format || ''}
-          initialMediaObj={media?.media || null}
-          onApply={((targetFile) => (payload) => applyDownloadedOnlineSubtitle(payload, targetFile))(current)}
-          on:results={(e) => { onlineSubsCount = Number(e?.detail?.count) || 0 }}
-        />
-      </div>
-    </div>
+    <OnlineSubtitles {media} {current} bind:onlineSubsCount {closeOnlineSubtitlesModal} {openAddSubtitlesAction} {applyDownloadedOnlineSubtitle} />
   {/if}
   {#if episodeDrawerOpen && !miniplayer}
-    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
-    <div class='episode-drawer-backdrop position-absolute z-50 d-flex justify-content-end' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 150 }} role='dialog' aria-modal='true' aria-label={drawerTab === 'chapters' ? 'Chapters' : 'Episodes'} on:click|self={closeEpisodeDrawer}>
-      <div class='episode-drawer d-flex flex-column' class:drawer-windowed={!isFullscreen && !SUPPORTS.isAndroid} in:drawerSlide|global={{ side: 'right', duration: 260 }} out:drawerSlide|global={{ side: 'right', duration: 200, out: true }}>
-        <div class='episode-drawer-head d-flex align-items-center justify-content-between pb-10 mb-10'>
-          <div class='mw-0'>
-            <strong class='font-size-16 text-white d-block text-truncate'><span class='d-block text-truncate' use:cutText>{media?.title || media?.media?.title?.userPreferred || (drawerTab === 'chapters' ? 'Chapters' : 'Episodes')}</span></strong>
-            <span class='font-size-12 text-muted'>
-              {#if drawerTab === 'chapters'}
-                {orderedChapters.length} chapter{orderedChapters.length === 1 ? '' : 's'}
-              {:else}
-                {drawerEpisodes.length} episode{drawerEpisodes.length === 1 ? '' : 's'}
-              {/if}
-            </span>
-          </div>
-          <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon flex-shrink-0' aria-label='Close drawer' on:click={closeEpisodeDrawer}>
-            <X size='1.7rem' strokeWidth='2.3' />
-          </button>
-        </div>
-        {#if drawerEpisodes.length && orderedChapters.length}
-          <div class='d-flex mb-10' style='gap: 0.45rem;'>
-            <button type='button' class='ui-tab pl-tab-sm flex-grow-1' class:active={drawerTab === 'episodes'} on:click={() => { drawerTab = 'episodes' }}>
-              Episodes ({drawerEpisodes.length})
-            </button>
-            <button type='button' class='ui-tab pl-tab-sm flex-grow-1' class:active={drawerTab === 'chapters'} on:click={() => { drawerTab = 'chapters' }}>
-              Chapters ({orderedChapters.length})
-            </button>
-          </div>
-        {/if}
-        <div class='episode-drawer-list d-flex flex-column flex-grow-1 overflow-y-auto' style='gap: 0.55rem;'>
-          {#key drawerTab}
-          <div class='d-flex flex-column' style:gap='0.55rem' in:scrimFade|global={{ duration: 140 }}>
-          {#if drawerTab === 'chapters' && orderedChapters.length}
-            {#each orderedChapters as ch, idx (ch.index)}
-              <button data-focus-tier='none'
-                type='button'
-                class='episode-row d-flex align-items-center justify-content-between text-left'
-                class:ep-active={idx === activeChapterIndex}
-                data-dpad-entry={idx === activeChapterIndex && SUPPORTS.isTV ? '' : undefined}
-                on:click={() => { seekTo(ch.startSec, 'exact'); showGestureOsd(`Chapter: ${ch.title}`); closeEpisodeDrawer() }}
-              >
-                <div class='ep-row-main d-flex align-items-center mw-0'>
-                  <span class='ep-time flex-shrink-0'>{toTS(ch.startSec)}</span>
-                  <span class='ep-row-title text-truncate' use:cutText>{ch.title}</span>
-                </div>
-                {#if idx === activeChapterIndex}
-                  <span class='ep-state ep-state-playing flex-shrink-0' aria-label='Current chapter'>
-                    <Play size='1.25rem' fill='currentColor' />
-                  </span>
-                {/if}
-              </button>
-            {/each}
-          {:else}
-            {#each drawerEpisodes as item (item.key)}
-              <button data-focus-tier='none'
-                type='button'
-                class='episode-row ep-card-row d-flex align-items-center text-left'
-                class:ep-active={item.active}
-                class:ep-watched={item.watched && !item.active}
-                data-dpad-entry={item.active && SUPPORTS.isTV ? '' : undefined}
-                on:click={() => selectDrawerEpisode(item)}
-              >
-                {#if item.thumb}
-                  <div class='ep-thumb-wrap flex-shrink-0 position-relative'>
-                    <img class='ep-thumb' src={item.thumb} alt='' loading='lazy' aria-hidden='true' />
-                    <span class='ep-thumb-num'>{item.ep}</span>
-                  </div>
-                {:else}
-                  <span class='ep-num flex-shrink-0'>{item.ep}</span>
-                {/if}
-                <div class='ep-card-body d-flex flex-column flex-1 mw-0'>
-                  <span class='ep-row-title text-truncate' use:cutText>{item.title}</span>
-                  <div class='ep-card-sub d-flex align-items-center'>
-                    <span>Ep {item.ep}{#if item.durationMin} · {item.durationMin}m{/if}</span>
-                    {#if item.onPc}
-                      <span class='ep-saved-tag'>Saved</span>
-                    {/if}
-                  </div>
-                </div>
-                <div class='ep-row-meta d-flex align-items-center flex-shrink-0'>
-                  {#if item.active}
-                    <span class='ep-state ep-state-playing' aria-label='Now playing'>
-                      <Play size='1.25rem' fill='currentColor' />
-                    </span>
-                  {:else if item.watched}
-                    <span class='ep-state ep-state-watched' aria-label='Watched'>
-                      <Check size='1.35rem' strokeWidth='2.4' />
-                    </span>
-                  {/if}
-                </div>
-              </button>
-            {/each}
-          {/if}
-          </div>
-          {/key}
-        </div>
-      </div>
-    </div>
+    <EpisodeDrawer {media} bind:drawerTab {drawerEpisodes} {orderedChapters} {activeChapterIndex} {isFullscreen} {closeEpisodeDrawer} {selectDrawerEpisode} {seekTo} {showGestureOsd} />
   {/if}
-  {#if seriesRateOpen && !miniplayer && media?.media}
-    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
-    <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 140 }} role='dialog' aria-modal='true' aria-label='Rate Completed Series' on:click|self={closeSeriesRatingScreen}>
-      <div class='series-rate-card d-flex flex-column text-left' in:modalPop|global={{ duration: 210, sheetOnPhone: true }} out:modalPop|global={{ duration: 160, sheetOnPhone: true, out: true }}>
-        <div class='d-flex align-items-start justify-content-between w-full mb-15' style='gap: 1.2rem;'>
-          <div class='d-flex align-items-center mw-0 flex-1' style='gap: 1.2rem;'>
-            {#if media.media.coverImage?.large || media.media.coverImage?.medium}
-              <img
-                src={media.media.coverImage.large || media.media.coverImage.medium}
-                alt={anilistClient.title(media.media)}
-                class='series-rate-poster flex-shrink-0'
-              />
-            {/if}
-            <div class='mw-0 flex-1'>
-              <span class='pl-chip pl-chip-success font-size-12 px-10 py-5 mb-5 d-inline-flex'>Series Completed</span>
-              <h4 class='font-weight-bold text-white mb-0 text-truncate mw-full' use:cutText>{anilistClient.title(media.media)}</h4>
-            </div>
-          </div>
-          <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon flex-shrink-0' aria-label='Close rating screen' on:click={closeSeriesRatingScreen}>
-            <X size='1.7rem' strokeWidth='2.3' />
-          </button>
-        </div>
-        <div class='series-stars-row d-flex align-items-center justify-content-start flex-wrap mb-10' role='radiogroup' aria-label='Score from 1 to 10 stars'>
-          {#each [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as starVal (starVal)}
-            {@const filled = (seriesRateHover || seriesRateStars) >= starVal}
-            <button data-focus-tier='pill'
-              type='button'
-              class='series-star-btn'
-              class:star-filled={filled}
-              role='radio'
-              aria-checked={seriesRateStars === starVal}
-              aria-label={`${starVal} of 10 stars`}
-              data-dpad-entry={starVal === (seriesRateStars || 8) && SUPPORTS.isTV ? '' : undefined}
-              on:mouseenter={() => { seriesRateHover = starVal }}
-              on:mouseleave={() => { seriesRateHover = 0 }}
-              on:focus={() => { seriesRateHover = starVal }}
-              on:blur={() => { seriesRateHover = 0 }}
-              on:click={() => { seriesRateStars = starVal; seriesRateTouched = true }}
-            >
-              <Star size='2.2rem' fill={filled ? 'currentColor' : 'none'} />
-              <span class='font-size-12'>{starVal}</span>
-            </button>
-          {/each}
-        </div>
-        <div class='font-size-14 font-weight-semi-bold text-white mb-15' style='font-variant-numeric: tabular-nums;'>
-          {SERIES_SCORE_LABELS[seriesRateHover || seriesRateStars] || SERIES_SCORE_LABELS[0]}
-        </div>
-        <div class='d-flex flex-wrap align-items-center justify-content-start mb-15 font-size-12 text-muted' style='gap: 0.75rem; font-variant-numeric: tabular-nums;'>
-          <span class='pl-chip px-10 py-5'>Completed: {completedOn(seriesRateLiveEntry?.completedAt)}</span>
-          {#if media.media.episodes}
-            <span class='pl-chip px-10 py-5'>Episodes: {media.media.episodes} / {media.media.episodes}</span>
-          {/if}
-        </div>
-        <div class='d-flex align-items-center justify-content-end w-full' style='gap: 0.85rem;'>
-          <button type='button' class='ui-btn ui-btn-quiet' disabled={seriesRateSaving} on:click={closeSeriesRatingScreen}>
-            Skip
-          </button>
-          <button type='button' class='ui-btn ui-btn-primary' disabled={seriesRateSaving} on:click={saveSeriesRating}>
-            {seriesRateSaving ? 'Saving...' : (seriesRateStars > 0 ? `Save ${seriesRateStars}/10 & Complete` : 'Mark Completed')}
-          </button>
-        </div>
-        {#if nextSequelMedia}
-          <div class='sequel-card d-flex align-items-center justify-content-between w-full mt-15 text-left'>
-            <div class='d-flex align-items-center mw-0' style='gap: 0.9rem;'>
-              {#if nextSequelMedia.coverImage?.medium || nextSequelMedia.coverImage?.large}
-                <img src={nextSequelMedia.coverImage.medium || nextSequelMedia.coverImage.large} alt='' class='sequel-thumb flex-shrink-0' />
-              {/if}
-              <div class='mw-0'>
-                <div class='font-size-11 text-muted font-weight-bold text-uppercase'>Up Next: Sequel</div>
-                <div class='font-size-14 font-weight-bold text-white text-truncate' use:cutText>{anilistClient.title(nextSequelMedia)}</div>
-                <div class='font-size-12 text-muted'>
-                  {nextSequelMedia.format || 'ANIME'}{#if nextSequelMedia.episodes} · {nextSequelMedia.episodes} eps{/if}{#if nextSequelMedia.status === 'NOT_YET_RELEASED'} · Upcoming{/if}
-                </div>
-              </div>
-            </div>
-            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm flex-shrink-0' disabled={seriesRateSaving || sequelStarting} on:click={startNextSequel}>
-              <span>{nextSequelMedia.status === 'NOT_YET_RELEASED' ? 'View Sequel' : 'Start Sequel'}</span>
-              <ArrowRight size='1.4rem' />
-            </button>
-          </div>
-        {/if}
-      </div>
-    </div>
-  {/if}
-  {#if clipRecorderOpen && !SUPPORTS.isAndroid && !SUPPORTS.html5Player && !miniplayer}
-    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
-    <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 140 }} role='dialog' aria-modal='true' aria-label='Clip and GIF Recorder' on:click|self={closeClipRecorder}>
-      <div class='clip-recorder-card d-flex flex-column' in:modalPop|global={{ duration: 200 }} out:modalPop|global={{ duration: 150, out: true }}>
-        <div class='d-flex align-items-center justify-content-between mb-10'>
-          <div class='d-flex align-items-center' style='gap: 0.6rem;'>
-            <Film size='1.9rem' class='text-white' />
-            <strong class='text-white' style='font-size: 1.7rem;'>Clip &amp; GIF Recorder</strong>
-          </div>
-          <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon' aria-label='Close Clip Recorder' on:click={closeClipRecorder}>
-            <X size='1.7rem' strokeWidth='2.3' />
-          </button>
-        </div>
-        {#if !$settings.clipRecorderEnabled || !clipEngineInstalled}
-          <div class='d-flex flex-column' style='gap: 1rem;'>
-            <div class='font-size-13 text-muted' style='line-height: 1.5;'>
-              Downloads the Clip Maker add-on (~45 MB). Turn it off in Settings &gt; Player to remove it.
-            </div>
-            {#if clipEngineInstalling}
-              <div class='d-flex flex-column' style='gap: 0.45rem;'>
-                <div class='font-size-12 text-white font-weight-semi-bold'>
-                  {clipEnginePercent >= 99 ? 'Finishing setup...' : `Downloading Clip Maker add-on... ${clipEnginePercent}%`}
-                </div>
-                <div class='clip-install-bar'>
-                  <div class='clip-install-bar-fill' style='width: {Math.max(5, clipEnginePercent)}%;'></div>
-                </div>
-              </div>
-            {/if}
-            {#if clipEngineError}
-              <div class='font-size-12 text-danger'>{clipEngineError}</div>
-            {/if}
-            <div class='d-flex align-items-center justify-content-end pt-10 clip-foot-sep' style='gap: 0.65rem;'>
-              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={closeClipRecorder}>Not now</button>
-              <button type='button' class='ui-btn ui-btn-primary ui-btn-sm clip-cta-btn' disabled={clipEngineInstalling} on:click={enableAndInstallClipMaker}>
-                {clipEngineInstalling ? 'Downloading...' : 'Enable & Download Clip Maker'}
-              </button>
-            </div>
-          </div>
-        {:else}
-        <div class='d-flex flex-wrap align-items-center mb-10' style='gap: 0.45rem;'>
-          <span class='font-size-12 text-muted mr-5'>Quick grab:</span>
-          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(10)}>Last 10s</button>
-          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(15)}>Last 15s</button>
-          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(30)}>Last 30s</button>
-          {#if abLoopState.a != null && abLoopState.b != null}
-            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' disabled={clipExporting} on:click={() => { clipStartSec = Number(abLoopState.a.toFixed(2)); clipEndSec = Number(abLoopState.b.toFixed(2)) }}>Use A-B Loop</button>
-          {/if}
-        </div>
-        <div class='clip-bounds-grid mb-10'>
-          <div class='clip-bound-box'>
-            <div class='d-flex align-items-center justify-content-between mb-5'>
-              <span class='font-size-12 text-muted font-weight-semi-bold'>Start ({toTS(clipStartSec)})</span>
-              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' style='--ui-btn-height: 2.4rem; --ui-btn-px: 0.8rem; --ui-btn-font-size: 1.1rem;' disabled={clipExporting} on:click={() => { clipStartSec = Number(getEffectiveTime().toFixed(2)); if (clipEndSec <= clipStartSec) clipEndSec = Number((clipStartSec + 5).toFixed(2)) }}>Mark Now</button>
-            </div>
-            <div class='d-flex align-items-center' style='gap: 0.35rem;'>
-              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' style='--ui-btn-px: 0.8rem;' disabled={clipExporting} on:click={() => nudgeClipBound('start', -1)}>-1s</button>
-              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' style='--ui-btn-px: 0.8rem;' disabled={clipExporting} on:click={() => nudgeClipBound('start', -0.25)}>-0.25</button>
-              <input type='number' class='ui-input clip-num-input text-center' step='0.1' min='0' max={safeduration || 99999} disabled={clipExporting} bind:value={clipStartSec} />
-              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' style='--ui-btn-px: 0.8rem;' disabled={clipExporting} on:click={() => nudgeClipBound('start', 0.25)}>+0.25</button>
-              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' style='--ui-btn-px: 0.8rem;' disabled={clipExporting} on:click={() => nudgeClipBound('start', 1)}>+1s</button>
-            </div>
-          </div>
-          <div class='clip-bound-box'>
-            <div class='d-flex align-items-center justify-content-between mb-5'>
-              <span class='font-size-12 text-muted font-weight-semi-bold'>End ({toTS(clipEndSec)})</span>
-              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' style='--ui-btn-height: 2.4rem; --ui-btn-px: 0.8rem; --ui-btn-font-size: 1.1rem;' disabled={clipExporting} on:click={() => { clipEndSec = Number(getEffectiveTime().toFixed(2)); if (clipEndSec <= clipStartSec) clipStartSec = Math.max(0, Number((clipEndSec - 5).toFixed(2))) }}>Mark Now</button>
-            </div>
-            <div class='d-flex align-items-center' style='gap: 0.35rem;'>
-              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' style='--ui-btn-px: 0.8rem;' disabled={clipExporting} on:click={() => nudgeClipBound('end', -1)}>-1s</button>
-              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' style='--ui-btn-px: 0.8rem;' disabled={clipExporting} on:click={() => nudgeClipBound('end', -0.25)}>-0.25</button>
-              <input type='number' class='ui-input clip-num-input text-center' step='0.1' min='0.2' max={safeduration || 99999} disabled={clipExporting} bind:value={clipEndSec} />
-              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' style='--ui-btn-px: 0.8rem;' disabled={clipExporting} on:click={() => nudgeClipBound('end', 0.25)}>+0.25</button>
-              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' style='--ui-btn-px: 0.8rem;' disabled={clipExporting} on:click={() => nudgeClipBound('end', 1)}>+1s</button>
-            </div>
-          </div>
-        </div>
-        <div class='d-flex flex-wrap align-items-center justify-content-between mb-10' style='gap: 0.75rem;'>
-          <div class='d-flex align-items-center' style='gap: 0.4rem;'>
-            <span class='font-size-12 text-muted mr-5'>Format:</span>
-            <button type='button' class='ui-tab pl-tab-sm' class:active={clipFormat === 'mp4'} disabled={clipExporting} on:click={() => { clipFormat = 'mp4' }}>MP4 Clip</button>
-            <button type='button' class='ui-tab pl-tab-sm' class:active={clipFormat === 'webm'} disabled={clipExporting} on:click={() => { clipFormat = 'webm' }}>WebM</button>
-            <button type='button' class='ui-tab pl-tab-sm' class:active={clipFormat === 'gif'} disabled={clipExporting} on:click={() => { clipFormat = 'gif' }}>GIF</button>
-          </div>
-          <div class='custom-checkbox d-flex align-items-center mb-0'>
-            <input type='checkbox' id='clip-burn-subs' disabled={clipExporting} bind:checked={clipIncludeSubs} />
-            <label for='clip-burn-subs' class='font-size-13 text-white mb-0 pointer'>Burn in subtitles</label>
-          </div>
-        </div>
-        {#if clipFormat === 'gif'}
-          <div class='d-flex flex-wrap align-items-center mb-10' style='gap: 0.75rem;'>
-            <div class='d-flex align-items-center' style='gap: 0.35rem;'>
-              <span class='font-size-12 text-muted'>Width:</span>
-              {#each [480, 640, 720] as w}
-                <button type='button' class='ui-tab pl-tab-sm' class:active={clipGifWidth === w} disabled={clipExporting} on:click={() => { clipGifWidth = w; $settings.clipGifWidth = w }}>{w}p</button>
-              {/each}
-            </div>
-            <div class='d-flex align-items-center' style='gap: 0.35rem;'>
-              <span class='font-size-12 text-muted'>FPS:</span>
-              {#each [15, 24] as f}
-                <button type='button' class='ui-tab pl-tab-sm' class:active={clipGifFps === f} disabled={clipExporting} on:click={() => { clipGifFps = f; $settings.clipGifFps = f }}>{f} fps</button>
-              {/each}
-            </div>
-          </div>
-        {/if}
-        <div class='d-flex align-items-center justify-content-between flex-wrap pt-10 clip-foot-sep' style='gap: 0.65rem;'>
-          <div class='font-size-12 text-muted'>
-            Duration: <strong class='text-white'>{Math.max(0, Number(clipEndSec) - Number(clipStartSec)).toFixed(1)}s</strong>
-            {#if (Number(clipEndSec) - Number(clipStartSec)) > CLIP_MAX_SEC[clipFormat]}
-              <span class='text-warning ml-5'>({clipFormat === 'gif' ? 'GIF capped at 30s' : `${clipFormat === 'webm' ? 'WebM' : 'MP4'} capped at 3 min`})</span>
-            {/if}
-          </div>
-          <div class='d-flex align-items-center' style='gap: 0.55rem;'>
-            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' disabled={clipExporting} on:click={() => { MPV.openClipsFolder().catch(() => {}) }}>
-              <FolderOpen size='1.4rem' />
-              <span>Open Folder</span>
-            </button>
-            {#if clipExporting}
-              <button type='button' class='ui-btn ui-btn-danger ui-btn-sm' on:click={cancelClipExport}>Cancel Export</button>
-            {:else}
-              <button type='button' class='ui-btn ui-btn-primary ui-btn-sm clip-cta-btn' disabled={Number(clipEndSec) <= Number(clipStartSec) + 0.2} on:click={runClipExport}>
-                Export {clipFormat.toUpperCase()}
-              </button>
-            {/if}
-          </div>
-        </div>
-        {/if}
-      </div>
-    </div>
-  {/if}
+  <SeriesRating bind:this={seriesRating} {media} {current} {miniplayer} bind:seriesRateOpen onClose={resetImmerse} />
+  <ClipRecorder
+    bind:this={clipRecorder}
+    {media} {current} {src} {miniplayer} {externalPlayback} {safeduration} {abLoopState} {activeSubId} {subTracks} {audioTracks} {externalSubContents} {subDelay}
+    {getEffectiveTime} {showGestureOsd} {keyNameOfAction}
+    bind:clipRecorderOpen bind:clipExporting bind:clipMarkingLive bind:clipLiveStartSec
+    onOpen={() => { episodeDrawerOpen = false; seriesRateOpen = false; immersed = false }}
+    onClose={resetImmerse}
+  />
 </div>
 <SyncplayOverlay mode='panel' bind:open={syncplayDrawerOpen} {miniplayer} {isFullscreen} bind:unreadCount={syncplayUnread} />
 <OnlineLobbyPanel bind:open={lobbyPanelOpen} {miniplayer} {isFullscreen} bind:unreadCount={lobbyUnread} />
@@ -7772,200 +6681,7 @@
       flex-direction: column;
     }
   }
-  /* Empty player stage when connected to Syncplay / Online Lobby without a loaded episode */
-  .empty-stage {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 35;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 5.5rem 2.4rem 9.5rem;
-    background: var(--dark-color);
-  }
-  .empty-drop-card {
-    width: min(48rem, 100%);
-    max-height: 100%;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    text-align: left;
-    gap: 1rem;
-    padding: 2.2rem 2.4rem;
-    border-radius: 0.75rem;
-    background: var(--dark-color-light);
-    border: 0.1rem dashed hsla(var(--white-color-hsl), 0.16);
-    cursor: pointer;
-    transition: border-color 0.16s ease, background-color 0.16s ease;
-  }
-  @media (hover: hover) {
-    .empty-drop-card:hover {
-      border-color: hsla(var(--white-color-hsl), 0.28);
-    }
-    .empty-lobby-card:hover {
-      border-color: hsla(var(--white-color-hsl), 0.1);
-    }
-  }
-  .empty-stage.drop-active .empty-drop-card {
-    border-color: hsla(var(--white-color-hsl), 0.45);
-    background: var(--dark-color-very-light);
-  }
-  .empty-lobby-card {
-    border-style: solid;
-    border-color: hsla(var(--white-color-hsl), 0.1);
-    cursor: default;
-  }
-  .empty-direct-notice {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.7rem;
-    margin-top: 0.8rem;
-    padding: 0.9rem 1.15rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light);
-    text-align: left;
-    font-size: 1.2rem;
-    line-height: 1.45;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.72));
-  }
-  .empty-direct-notice :global(.empty-direct-warn-ico) {
-    flex-shrink: 0;
-    margin-top: 0.15rem;
-    color: var(--warning-color);
-  }
-  .empty-drop-title {
-    margin: 0;
-    font-size: 1.9rem;
-    font-weight: 700;
-    color: hsl(var(--white-color-hsl));
-    line-height: 1.25;
-  }
-  .empty-drop-sub {
-    margin: 0;
-    font-size: 1.38rem;
-    line-height: 1.45;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.66));
-  }
-  .empty-drop-actions {
-    display: flex;
-    align-items: center;
-    justify-content: flex-start;
-    flex-wrap: wrap;
-    gap: 0.8rem;
-    margin-top: 0.6rem;
-  }
-  .empty-btn {
-    --ui-btn-height: 3.6rem;
-    --ui-btn-px: 1.5rem;
-    --ui-btn-gap: 0.6rem;
-    --ui-btn-font-size: 1.35rem;
-    --ui-btn-font-weight: 600;
-  }
-  .empty-peer-match {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-    margin-top: 0.8rem;
-    padding: 1rem 1.2rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light);
-    border: 0;
-    text-align: left;
-  }
-  .empty-peer-copy {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-  }
-  .empty-peer-label {
-    font-size: 1.15rem;
-    font-weight: 700;
-    color: hsla(var(--white-color-hsl), 0.7);
-  }
-  .empty-peer-name {
-    font-size: 1.28rem;
-    color: hsl(var(--white-color-hsl));
-  }
-  .empty-peer-btn {
-    --ui-btn-height: 3.1rem;
-    --ui-btn-px: 1.1rem;
-    --ui-btn-gap: 0.45rem;
-    --ui-btn-font-size: 1.25rem;
-    --ui-btn-font-weight: 600;
-    flex-shrink: 0;
-  }
-  .empty-library {
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: 0.7rem;
-    margin-top: 0.6rem;
-    padding-top: 1.1rem;
-    border-top: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
-    text-align: left;
-  }
-  .empty-lib-search-row {
-    position: relative;
-    display: flex;
-    align-items: center;
-  }
-  .empty-lib-search-row :global(.empty-lib-ico) {
-    position: absolute;
-    left: 1rem;
-    color: hsla(var(--white-color-hsl), 0.45);
-    pointer-events: none;
-  }
-  .empty-lib-input {
-    --ui-input-height: 3.4rem;
-    padding-left: 3.2rem;
-    font-size: 1.28rem;
-  }
-  .empty-lib-list {
-    max-height: 18rem;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-  }
-  .empty-lib-row {
-    display: flex;
-    flex-direction: column;
-    gap: 0.12rem;
-    padding: 0.6rem 0.85rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: transparent;
-    color: hsl(var(--white-color-hsl));
-    text-align: left;
-    cursor: pointer;
-  }
-  @media (hover: hover) {
-    .empty-lib-row:hover {
-      background: hsla(var(--white-color-hsl), 0.08);
-    }
-  }
-  .empty-lib-title {
-    font-size: 1.28rem;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-  }
-  .empty-lib-sub {
-    font-size: 1.12rem;
-    color: hsla(var(--white-color-hsl), 0.5);
-  }
-  .empty-lib-empty {
-    padding: 1rem 0.5rem;
-    text-align: center;
-    font-size: 1.25rem;
-    color: hsla(var(--white-color-hsl), 0.48);
-  }
+  
 
   /* Player bar Syncplay Ready / Not ready toggle button */
   .sp-bar-ready-btn {
@@ -8204,53 +6920,19 @@
     font-size: 12px;
     flex-shrink: 0;
   }
-  :global(:root.phone:not(.tv)) .empty-stage {
-    padding: max(12px, var(--safe-area-top, 0px)) max(14px, var(--safe-area-right, 0px)) max(12px, var(--safe-area-bottom, 0px)) max(14px, var(--safe-area-left, 0px));
-  }
-  :global(:root.phone:not(.tv)) .empty-drop-card {
-    padding: 14px;
-  }
-  :global(:root.phone:not(.tv)) .empty-btn,
-  :global(:root.phone:not(.tv)) .empty-peer-btn {
-    --ui-btn-height: 38px;
-  }
-  :global(:root.phone:not(.tv)) .empty-lib-input {
-    --ui-input-height: 38px;
-    min-height: 38px;
-  }
-  :global(:root.phone:not(.tv)) .empty-lib-row {
-    min-height: 38px;
-  }
-  :global(:root.phone:not(.tv)) .quick-actions-panel,
-  :global(:root.phone:not(.tv)) .episode-drawer,
-  :global(:root.phone:not(.tv)) .up-next-card {
+  :global(:root.phone:not(.tv)) .quick-actions-panel {
     padding-top: max(12px, var(--safe-area-top, 0px));
     padding-bottom: max(12px, var(--safe-area-bottom, 0px));
     padding-left: max(12px, var(--safe-area-left, 0px));
     padding-right: max(12px, var(--safe-area-right, 0px));
   }
-  :global(:root.phone:not(.tv)) .quick-actions-panel .ui-btn-sm,
-  :global(:root.phone:not(.tv)) .episode-drawer .ui-btn-sm,
-  :global(:root.phone:not(.tv)) .series-rate-card .ui-btn-sm,
-  :global(:root.phone:not(.tv)) .up-next-card .ui-btn-sm,
-  :global(:root.phone:not(.tv)) .sequel-card .ui-btn-sm,
-  :global(:root.phone:not(.tv)) .series-star-btn,
-  :global(:root.phone:not(.tv)) .episode-row {
+  :global(:root.phone:not(.tv)) .quick-actions-panel .ui-btn-sm {
     min-height: 36px;
     min-width: 36px;
-  }
-  :global(:root.phone:not(.tv)) .sequel-card {
-    flex-wrap: wrap;
   }
   @media (max-height: 500px) {
     .middle .mb-50 {
       margin-bottom: 0 !important;
-    }
-    .empty-stage {
-      padding: max(10px, var(--safe-area-top, 0px)) 16px max(10px, var(--safe-area-bottom, 0px));
-    }
-    .empty-drop-card {
-      padding: 14px;
     }
   }
   /* The big Previous and Next are spans: an enabled one has no disabled attribute at all (`|| null`), or the remote's list of
@@ -8723,8 +7405,6 @@
     margin-right: 5.5rem;
   }
   /* Avoid backdrop-filter blur overhead over native video surface on Android TV. */
-  :global(:root.tv) .quick-actions-backdrop,
-  :global(:root.tv) .episode-drawer-backdrop,
   :global(:root.tv) .player-prompt,
   :global(:root.tv) .bg-tp {
     backdrop-filter: none !important;
@@ -8736,21 +7416,12 @@
   :global(:root.tv) .player-prompt {
     background: var(--dark-color-light);
   }
-  :global(:root.tv) .quick-actions-backdrop {
-    background: hsla(var(--black-color-hsl), 0.78);
-  }
-  :global(:root.tv) .episode-drawer-backdrop {
-    background: hsla(var(--black-color-hsl), 0.7);
-  }
   /* Unify TV focus inside Episode Drawer, Status Pills & Rating card. */
-  :global(:root.tv) .status-pill,
-  :global(:root.tv) .series-star-btn {
+  :global(:root.tv) .status-pill {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
   }
   :global(:root.tv) .status-pill:focus,
-  :global(:root.tv) .series-star-btn:focus,
-  :global(:root.gamepad-nav) .status-pill:focus,
-  :global(:root.gamepad-nav) .series-star-btn:focus {
+  :global(:root.gamepad-nav) .status-pill:focus {
     outline: none !important;
     border-color: transparent !important;
     background: var(--tv-surface-focus) !important;
@@ -8758,46 +7429,7 @@
     box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.04));
   }
-  /* Episode drawer rows live in overflow-y-auto with zero side padding: use crisp inset white inversion with no horizontal scale. */
-  :global(:root.tv) .episode-row:focus,
-  :global(:root.gamepad-nav) .episode-row:focus {
-    outline: none !important;
-    border-color: transparent !important;
-    background: var(--tv-surface-focus) !important;
-    color: var(--tv-ink-focus) !important;
-    box-shadow: none !important;
-    transform: none !important;
-  }
-  :global(:root.tv) .episode-row:focus .ep-num,
-  :global(:root.tv) .episode-row:focus .ep-time,
-  :global(:root.tv) .episode-row:focus .ep-saved-tag,
-  :global(:root.tv) .episode-row:focus .ep-state-watched,
-  :global(:root.gamepad-nav) .episode-row:focus .ep-num,
-  :global(:root.gamepad-nav) .episode-row:focus .ep-time,
-  :global(:root.gamepad-nav) .episode-row:focus .ep-saved-tag,
-  :global(:root.gamepad-nav) .episode-row:focus .ep-state-watched {
-    color: var(--tv-ink-focus-muted) !important;
-  }
-  :global(:root.tv) .episode-row:focus .ep-state-playing,
-  :global(:root.gamepad-nav) .episode-row:focus .ep-state-playing {
-    color: var(--tv-ink-focus) !important;
-  }
-  :global(:root.tv) .episode-row:focus .pl-chip,
-  :global(:root.gamepad-nav) .episode-row:focus .pl-chip {
-    background: var(--tv-chip-on-focus-bg) !important;
-    color: var(--tv-ink-focus) !important;
-  }
-  :global(:root.tv) .empty-lib-row:focus,
-  :global(:root.gamepad-nav) .empty-lib-row:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus) !important;
-    color: var(--tv-ink-focus) !important;
-    box-shadow: none !important;
-  }
-  :global(:root.tv) .empty-lib-row:focus *,
-  :global(:root.gamepad-nav) .empty-lib-row:focus * {
-    color: var(--tv-ink-focus) !important;
-  }
+  
   @media (hover: none) and (pointer: none) {
     .middle > .icon.ctrl.w-150 {
       flex-shrink: 0;
@@ -8811,32 +7443,9 @@
       margin-right: 5.5rem;
     }
   }
-  .pl-tab-sm {
-    --ui-tab-height: var(--small-button-height);
-    padding: 0 1rem;
-    font-size: var(--small-button-font-size);
-  }
-  .pl-chip {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0.22rem 0.55rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.82);
-    font-weight: 600;
-    line-height: 1.2;
-  }
   .pl-chip-active {
     background: hsla(var(--white-color-hsl), 0.16);
     color: hsl(var(--white-color-hsl));
-  }
-  .pl-chip-success {
-    background: hsla(var(--completed-hsl), 0.18);
-    color: var(--completed-color);
-  }
-  .clip-foot-sep {
-    border-top: 1px solid hsla(var(--white-color-hsl), 0.08);
   }
   .player-status-pills {
     flex-shrink: 0;
@@ -8912,136 +7521,6 @@
   :global(:root.tv) .tv-compat-banner {
     gap: 1.8rem;
   }
-  .up-next-card {
-    bottom: 2.2rem;
-    right: 2.4rem;
-    gap: 1rem;
-    width: min(35rem, calc(100% - 4rem));
-    background: var(--dark-color-light);
-    border: 1px solid hsla(var(--white-color-hsl), 0.12);
-    border-radius: var(--base-border-radius, 0.4rem);
-    padding: 1.2rem 1.35rem 1.45rem;
-    overflow: hidden;
-    font-variant-numeric: tabular-nums;
-    box-shadow: 0 12px 32px hsla(var(--black-color-hsl), 0.62);
-  }
-  .up-next-card.up-next-above-skip {
-    bottom: 6.6rem;
-  }
-  :global(:root.tv) .up-next-card {
-    right: 5rem;
-    bottom: 3.2rem;
-    width: min(40rem, calc(100% - 10rem));
-    padding: 1.4rem 1.6rem 1.7rem;
-  }
-  :global(:root.tv) .up-next-card.up-next-above-skip {
-    bottom: 9.2rem;
-  }
-  .up-next-body {
-    gap: 1.1rem;
-    min-width: 0;
-  }
-  .up-next-thumb {
-    width: 8.8rem;
-    height: 5.2rem;
-    object-fit: cover;
-    border-radius: var(--media-radius, 0px);
-    background: var(--dark-color);
-  }
-  .up-next-head {
-    gap: 0.2rem;
-    min-width: 0;
-  }
-  .up-next-eyebrow {
-    color: var(--dm-muted-text-color);
-    font-size: 1.2rem;
-    font-weight: 600;
-    line-height: 1.25;
-  }
-  .up-next-sec {
-    color: hsl(var(--white-color-hsl));
-    font-weight: 700;
-  }
-  .up-next-title {
-    font-size: 1.45rem;
-    font-weight: 700;
-    line-height: 1.28;
-  }
-  .up-next-ep {
-    color: hsla(var(--white-color-hsl), 0.72);
-    font-size: 1.22rem;
-    font-weight: 500;
-    line-height: 1.25;
-  }
-  .up-next-actions {
-    gap: 0.75rem;
-  }
-  .up-next-btn-primary {
-    flex: 1 1 auto;
-    --ui-btn-font-weight: 700;
-  }
-  .up-next-btn-cancel {
-    flex: 1 1 auto;
-  }
-  .up-next-kbd {
-    margin-left: 0.55rem;
-    padding: 0.2rem 0.45rem;
-    border-radius: 0.25rem;
-    font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
-    font-size: 1.05rem;
-    font-weight: 600;
-    line-height: 1;
-  }
-  .up-next-btn-primary .up-next-kbd {
-    background: hsla(var(--black-color-hsl), 0.14);
-    color: inherit;
-  }
-  .up-next-btn-cancel .up-next-kbd {
-    background: hsla(var(--white-color-hsl), 0.1);
-    color: hsla(var(--white-color-hsl), 0.72);
-  }
-  .up-next-track {
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    height: 3px;
-    background: hsla(var(--white-color-hsl), 0.12);
-  }
-  .up-next-fill {
-    width: 100%;
-    height: 100%;
-    background: var(--accent-color);
-    transform-origin: left center;
-    transition: transform 0.95s linear;
-  }
-  .up-next-paused .up-next-fill {
-    transition: none;
-  }
-  @media (pointer: coarse) {
-    .up-next-kbd {
-      display: none;
-    }
-  }
-  :global(:root.tv) .up-next-kbd,
-  :global(:root.gamepad-nav) .up-next-kbd,
-  :global(:root.phone) .up-next-kbd {
-    display: none;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .up-next-fill {
-      transition: none;
-    }
-  }
-  .quick-actions-backdrop {
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 80 !important;
-    background: hsla(var(--black-color-hsl), 0.68);
-    backdrop-filter: blur(6px);
-  }
   .quick-actions-panel {
     width: min(56rem, calc(100% - 3rem));
     max-height: calc(100% - 3rem);
@@ -9055,392 +7534,9 @@
     padding: 1.4rem;
     box-shadow: 0 16px 40px hsla(var(--black-color-hsl), 0.6);
   }
-  .online-subs-card {
-    width: min(max(680px, 84rem), calc(100% - 3.2rem));
-    height: min(max(560px, 72rem), calc(100% - 4rem));
-    max-height: calc(100% - max(var(--titlebar-clearance, 0px), 2.4rem) - 1.2rem);
-    min-height: 0;
-    gap: 1rem;
-    font-family: 'Nunito Variable', Nunito, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    background: var(--dark-color-light);
-    border: 1px solid var(--hairline-control);
-    border-radius: 0.75rem;
-    padding: 1.4rem;
-    box-shadow: 0 16px 40px hsla(var(--black-color-hsl), 0.6);
-    overflow: hidden;
-    outline: none;
-  }
-  :global(:root.tv) .online-subs-card:focus,
-  :global(:root.gamepad-nav) .online-subs-card:focus {
-    background-color: var(--dark-color-light) !important;
-    box-shadow: 0 16px 40px hsla(var(--black-color-hsl), 0.6) !important;
-  }
-  .online-subs-head {
-    gap: 0.8rem;
-    padding-bottom: 0.8rem;
-    border-bottom: 1px solid var(--hairline-subtle);
-    flex-shrink: 0;
-  }
-  .online-subs-head-left {
-    gap: 0.7rem;
-  }
-  .online-subs-head-actions {
-    gap: 0.5rem;
-  }
-  .online-subs-head-btn {
-    --ui-btn-height: 36px;
-    --ui-btn-px: 12px;
-    --ui-btn-gap: 6px;
-    --ui-btn-font-size: 12.5px;
-  }
-  .online-subs-title {
-    font-size: 1.6rem;
-    line-height: 1.25;
-  }
-  :global(:root.tv) .online-subs-card {
-    width: min(112rem, calc(100% - var(--tv-safe-x, 4.5rem) * 2));
-    height: min(76rem, calc(100% - var(--tv-safe-y, 3.2rem) * 2));
-    max-height: calc(100% - var(--tv-safe-y, 3.2rem) * 2);
-    padding: 1.8rem;
-  }
-  :global(:root.tv) .online-subs-head-left :global(svg) {
-    width: 2.2rem;
-    height: 2.2rem;
-  }
-  :global(:root.tv) .online-subs-title {
-    font-size: 2.1rem;
-  }
-  :global(:root.tv) .online-subs-head-btn {
-    --ui-btn-height: 4.2rem;
-    --ui-btn-font-size: 1.55rem;
-    --ui-btn-px: 1.35rem;
-    --ui-btn-gap: 0.7rem;
-  }
-  :global(:root.tv) .online-subs-head-btn :global(svg) {
-    width: 1.65rem;
-    height: 1.65rem;
-  }
-  :global(:root.tv) .online-subs-close-btn {
-    --ui-btn-height: 4.2rem;
-  }
-  :global(:root.tv) .online-subs-close-btn :global(svg) {
-    width: 2.1rem;
-    height: 2.1rem;
-  }
-  :global(:root.phone:not(.tv)) .online-subs-backdrop {
-    align-items: flex-end !important;
-  }
-  :global(:root.phone:not(.tv)) .online-subs-card {
-    width: min(100%, 680px);
-    height: 90vh;
-    max-height: calc(100vh - max(var(--safe-area-top, env(safe-area-inset-top, 0px)), var(--titlebar-clearance, 0px)) - 8px);
-    border-radius: 14px 14px 0 0;
-    border-bottom: 0;
-    gap: 10px;
-    padding-top: 12px;
-    padding-left: max(12px, var(--safe-area-left, 0px));
-    padding-right: max(12px, var(--safe-area-right, 0px));
-    padding-bottom: calc(max(var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)), var(--safe-area-navigation-bottom, 0px)) + 12px);
-  }
-  @supports (height: 100dvh) {
-    :global(:root.phone:not(.tv)) .online-subs-card {
-      height: 90dvh;
-      max-height: calc(100dvh - max(var(--safe-area-top, env(safe-area-inset-top, 0px)), var(--titlebar-clearance, 0px)) - 8px);
-    }
-  }
-  @media (max-width: 680px) {
-    :global(:root.phone:not(.tv)) .online-subs-card {
-      border-left: 0;
-      border-right: 0;
-    }
-  }
-  :global(:root.phone:not(.tv)) .online-subs-title {
-    font-size: 16px;
-  }
-  :global(:root.phone:not(.tv)) .online-subs-head-left :global(svg),
-  :global(:root.phone:not(.tv)) .online-subs-close-btn :global(svg) {
-    width: 18px;
-    height: 18px;
-  }
   @media (max-height: 520px) {
-    :global(:root.phone:not(.tv)) .online-subs-card {
-      width: min(100%, 760px);
-      height: calc(100vh - max(var(--safe-area-top, env(safe-area-inset-top, 0px)), var(--titlebar-clearance, 0px)) - 8px);
-      max-height: calc(100vh - max(var(--safe-area-top, env(safe-area-inset-top, 0px)), var(--titlebar-clearance, 0px)) - 8px);
-      border-radius: 12px 12px 0 0;
-      padding-top: 8px;
-      gap: 6px;
-    }
-    @supports (height: 100dvh) {
-      :global(:root.phone:not(.tv)) .online-subs-card {
-        height: calc(100dvh - max(var(--safe-area-top, env(safe-area-inset-top, 0px)), var(--titlebar-clearance, 0px)) - 8px);
-        max-height: calc(100dvh - max(var(--safe-area-top, env(safe-area-inset-top, 0px)), var(--titlebar-clearance, 0px)) - 8px);
-      }
-    }
-    :global(:root.phone:not(.tv)) .online-subs-head {
-      padding-bottom: 4px;
-      border-bottom: 0;
-    }
   }
-  .episode-drawer-backdrop {
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 80 !important;
-    background: hsla(var(--black-color-hsl), 0.56);
-    backdrop-filter: blur(4px);
-  }
-  .episode-drawer {
-    width: min(40rem, 90vw);
-    height: 100%;
-    background: var(--dark-color-light);
-    border-left: 1px solid hsla(var(--white-color-hsl), 0.1);
-    padding: 1.4rem;
-    font-variant-numeric: tabular-nums;
-    box-shadow: -12px 0 36px hsla(var(--black-color-hsl), 0.6);
-  }
-  /* Keep drawer header cleanly below the desktop Windows titlebar (-, [], X) when not fullscreen. */
-  .episode-drawer.drawer-windowed {
-    padding-top: calc(var(--titlebar-clearance, 3.6rem) + 0.8rem);
-  }
-  .episode-row.ep-card-row {
-    padding: 0.55rem 0.85rem 0.55rem 0.55rem;
-    gap: 0.9rem;
-  }
-  .ep-thumb-wrap {
-    width: 9.2rem;
-    height: 5.2rem;
-    overflow: hidden;
-    border-radius: var(--media-radius, 0px);
-    background: var(--dark-color);
-  }
-  .ep-thumb {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }
-  .ep-thumb-num {
-    position: absolute;
-    left: 0.35rem;
-    bottom: 0.35rem;
-    padding: 0.12rem 0.45rem;
-    border-radius: 0.25rem;
-    background: hsla(var(--dark-color-hsl), 0.86);
-    color: hsl(var(--white-color-hsl));
-    font-size: 1.05rem;
-    font-weight: 700;
-    line-height: 1.15;
-  }
-  .ep-card-body {
-    gap: 0.25rem;
-  }
-  .ep-card-sub {
-    gap: 0.6rem;
-    font-size: 1.15rem;
-    color: var(--ink-muted);
-  }
-  .episode-drawer-list {
-    overscroll-behavior: contain;
-    touch-action: pan-y;
-    -webkit-overflow-scrolling: touch;
-  }
-  .episode-drawer-head {
-    border-bottom: 1px solid hsla(var(--white-color-hsl), 0.08);
-    font-variant-numeric: tabular-nums;
-  }
-  .episode-row {
-    width: 100%;
-    padding: 0.72rem 0.95rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0;
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.92);
-    cursor: pointer;
-    gap: 0.75rem;
-    transition: background-color 0.14s ease, opacity 0.14s ease;
-  }
-  .episode-row.ep-watched {
-    opacity: 0.62;
-  }
-  @media (hover: hover) {
-    .episode-row:hover {
-      background: var(--gray-color-light);
-      opacity: 1;
-      outline: none;
-    }
-  }
-  .episode-row:focus-visible {
-    background: var(--gray-color-light);
-    opacity: 1;
-    outline: none;
-  }
-  .episode-row.ep-active {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-    opacity: 1;
-  }
-  .ep-row-main {
-    gap: 0.8rem;
-  }
-  .ep-row-title {
-    font-size: 1.32rem;
-    font-weight: 500;
-    line-height: 1.3;
-  }
-  .episode-row.ep-active .ep-row-title {
-    font-weight: 600;
-  }
-  .ep-num {
-    font-size: 1.2rem;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    color: hsla(var(--white-color-hsl), 0.52);
-    min-width: 2.1rem;
-    text-align: center;
-  }
-  .episode-row.ep-active .ep-num {
-    color: hsla(var(--white-color-hsl), 0.88);
-  }
-  .ep-time {
-    font-size: 1.18rem;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    color: hsla(var(--white-color-hsl), 0.55);
-    min-width: 3.8rem;
-  }
-  .ep-row-meta {
-    gap: 0.55rem;
-  }
-  .ep-saved-tag {
-    font-size: 1.1rem;
-    font-weight: 600;
-    color: hsla(var(--white-color-hsl), 0.58);
-  }
-  .ep-state {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 1.8rem;
-    height: 1.8rem;
-  }
-  .ep-state-playing {
-    color: hsl(var(--white-color-hsl));
-  }
-  .ep-state-watched {
-    color: hsla(var(--white-color-hsl), 0.5);
-  }
-  .series-rate-card {
-    width: min(50rem, calc(100% - 3rem));
-    max-height: calc(100% - 3rem);
-    overflow-y: auto;
-    background: var(--surface-card);
-    border: 1px solid var(--hairline-control);
-    border-radius: var(--radius-modal, 0.75rem);
-    padding: 1.8rem;
-    box-shadow: var(--tip-shadow);
-  }
-  .series-rate-poster {
-    width: 9.5rem;
-    height: 13.5rem;
-    object-fit: cover;
-    border-radius: var(--media-radius, 0px);
-    box-shadow: 0 8px 20px hsla(var(--black-color-hsl), 0.5);
-  }
-  .series-stars-row {
-    gap: 0.35rem;
-  }
-  .series-star-btn {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 0.15rem;
-    padding: 0.45rem 0.55rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0;
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.45);
-    font-variant-numeric: tabular-nums;
-    cursor: pointer;
-    min-width: 3.6rem;
-    transition: background-color 0.12s ease, color 0.12s ease;
-  }
-  .series-star-btn.star-filled {
-    color: var(--warning-color);
-    background: hsla(var(--warning-color-hsl), 0.16);
-  }
-  @media (hover: hover) {
-    .series-star-btn:hover {
-      color: var(--warning-color);
-      background: hsla(var(--warning-color-hsl), 0.26);
-      outline: none;
-    }
-  }
-  .series-star-btn:focus-visible {
-    color: var(--warning-color);
-    background: hsla(var(--warning-color-hsl), 0.26);
-    outline: none;
-  }
-  .sequel-card {
-    background: var(--dark-color-very-light);
-    border: 0;
-    border-radius: 0.6rem;
-    padding: 0.9rem 1rem;
-    gap: 0.8rem;
-    font-variant-numeric: tabular-nums;
-  }
-  .sequel-thumb {
-    width: 4rem;
-    height: 5.6rem;
-    object-fit: cover;
-    border-radius: var(--media-radius, 0px);
-  }
-  .clip-recorder-card {
-    width: min(54rem, calc(100% - 3rem));
-    max-height: calc(100% - 3rem);
-    overflow-y: auto;
-    background: var(--surface-card);
-    border: 1px solid var(--hairline-control);
-    border-radius: var(--radius-modal, 0.75rem);
-    padding: 1.5rem;
-    font-variant-numeric: tabular-nums;
-    box-shadow: var(--tip-shadow);
-  }
-  .clip-cta-btn {
-    --ui-btn-px: 1.5rem;
-  }
-  .clip-num-input {
-    --ui-input-height: var(--small-button-height);
-    padding: 0 0.6rem;
-    background-color: var(--dark-color-light);
-    font-size: 1.25rem;
-    font-variant-numeric: tabular-nums;
-  }
-  .clip-bounds-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
-    gap: 0.85rem;
-  }
-  .clip-bound-box {
-    background: var(--dark-color);
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    padding: 0.75rem;
-  }
-  .clip-install-bar {
-    height: 0.65rem;
-    border-radius: 999px;
-    background: hsla(var(--white-color-hsl), 0.14);
-    overflow: hidden;
-  }
-  .clip-install-bar-fill {
-    height: 100%;
-    border-radius: 999px;
-    background: hsl(var(--white-color-hsl));
-    transition: width 160ms ease;
-  }
+  
   .android-mini-loading-shield {
     pointer-events: auto;
     touch-action: manipulation;
@@ -9454,5 +7550,32 @@
   }
   .android-mini-loading-close:active {
     background: hsla(var(--black-color-hsl), 0.8);
+  }
+
+  /* What the panels over the player (./panels) share. */
+  /* Avoid backdrop-filter blur overhead over native video surface on Android TV. */
+  :global(:root.tv .player .quick-actions-backdrop) {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  :global(:root.tv .player .quick-actions-backdrop) {
+    background: hsla(var(--black-color-hsl), 0.78);
+  }
+
+  :global(.player .pl-tab-sm) {
+    --ui-tab-height: var(--small-button-height);
+    padding: 0 1rem;
+    font-size: var(--small-button-font-size);
+  }
+
+  :global(.player .quick-actions-backdrop) {
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 80 !important;
+    background: hsla(var(--black-color-hsl), 0.68);
+    backdrop-filter: blur(6px);
   }
 </style>

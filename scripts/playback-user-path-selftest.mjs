@@ -7,6 +7,7 @@ import { register } from 'node:module'
 import { readFileSync } from 'node:fs'
 import { applyAskedMediaFallback, normalizeTitleCompact, titleMatchesMediaCompact, titleMatchesMediaCompactExact } from '../common/modules/anime/askedMediaFallback.js'
 import { inferTrailingSceneGroup } from '../common/modules/anime/anitomyGroup.js'
+import { playerSource } from './sourceOf.mjs'
 
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const mpvCalls = []
@@ -799,12 +800,12 @@ ok('Skip times are asked for again after a drop and when the connection is back,
 })
 
 // The page's own code for "Start Sequel", run with its helpers stood in.
-const pageSource = readFileSync(new URL('../common/routes/player/PlayerPage.svelte', import.meta.url), 'utf8')
+const pageSource = playerSource()
 const sequelCode = pageSource.match(/ {2}async function startNextSequel \(\) \{[\s\S]*?\n {2}\}/)[0]
 const startsSequel = async (meanwhile) => {
   const played = []
   const at = { current: { name: 'last.mkv' }, media: { media: { id: 1 }, episode: 12 }, $page: 'player', ratingClosed: false, modal: { length: 0 } }
-  const names = ['nextSequelMedia', 'seriesRateStars', 'seriesRateSaving', 'sequelStarting', 'Helper', 'page', '$mediaCache', 'anilistClient', 'tryPlayRemoteEpisode', 'playAnime', 'saveSeriesRating', 'closeSeriesRatingScreen']
+  const names = ['nextSequelMedia', 'seriesRateStars', 'seriesRateSaving', 'sequelStarting', 'Helper', 'page', '$mediaCache', 'anilistClient', 'tryPlayRemoteEpisode', 'playAnime', 'saveSeriesRating', 'close']
   const run = new Function('at', ...names, `with (at) { return (${sequelCode.trim()})() }`)
   await run(at, { id: 2 }, 8, false, false, { keepsList: () => true }, { PLAYER: 'player' }, { 2: { id: 2 } }, {}, () => false, (show) => played.push(show.id), async () => meanwhile(at), () => {})
   return played
