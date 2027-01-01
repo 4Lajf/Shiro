@@ -810,6 +810,8 @@ vec4 hook() {
 
     override fun load() {
         instance = WeakReference(this)
+        // Has to come before libmpv: it stands between libmpv and OpenSL ES (cpp/sound_restart.c).
+        try { System.loadLibrary("shirosound") } catch (e: Throwable) { Log.w(TAG, "Sound restart library is missing", e) }
         audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         mainHandler.post { bindViews() }
     }

@@ -5,6 +5,7 @@ package watch.shiro.plugin
  * seconds (Bluetooth on a slow TV); libmpv's OpenSL ES output is then never asked for more, and the picture, which
  * follows the sound, stands still with it. Pausing and skipping do not end that, only opening the sound output again does.
  * AudioTrack and AAudio stop the same way on such a TV (Xiaomi, Android 11), so another output does not prevent it.
+ * `cpp/sound_restart.c` does; this is for what it does not cover.
  *
  * Counted in checks, not in time: after the whole app was held up, the first check proves nothing yet.
  */

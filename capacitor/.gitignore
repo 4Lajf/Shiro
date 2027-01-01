@@ -18,4 +18,5 @@ package-lock.json
 .DS_Store
 
 /android/app/src/main/assets
+/android/app/.cxx
 android/capacitor-cordova-android-plugins
