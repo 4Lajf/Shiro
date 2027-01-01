@@ -667,15 +667,18 @@ assert.deepEqual([...new Set(asked)], [9003])
 assert.deepEqual([['POINT_100', 85], ['POINT_10_DECIMAL', 85], ['POINT_3', 35], ['POINT_5', 70], ['POINT_10', 85]].map(([format, raw]) => Helper.formatListScore(Math.round(raw / 10), format, raw)), ['85', '8.5', ':(', '4★', '8'])
 assert.deepEqual([Helper.formatListScore(8, 'POINT_100'), Helper.formatListScore(0, 'POINT_100', 0), Helper.formatListScore(null)], ['80', null, null])
 
-// The seams: one line each in the original author's helper.js.
-const helper = readFileSync(new URL('../common/modules/providers/helper.js', import.meta.url), 'utf8')
-assert.match(helper, /return this\.isAniAuth\(\) \? anilistClient : this\.isMalAuth\(\) \? malClient : localClient/, 'signed out, the local client')
-assert.match(helper, /if \(filemedia\.media && this\.keepsList\(\)\) \{/, 'progress after playing is saved with a local list even when previously empty')
-assert.match(helper, /\} else res = await localClient\.entry\(variables\)/, 'and saved on it when no account is signed in')
 // The list button on a show can be pressed signed out (the review of 19:41: its own disabled check still asked for an account).
 const scoring = readFileSync(new URL('../common/components/Scoring.svelte', import.meta.url), 'utf8')
 assert.ok(scoring.includes('disabled={!Helper.keepsList()}') && !scoring.includes('Helper.isAuthorized()'), 'the list button works signed out')
 localList.clear()
+{
+  const { isAniAuth } = Helper
+  Helper.isAniAuth = () => false
+  assert.equal(Helper.getClient(), localClient)
+  assert.deepEqual(await playTo({ ...stopped, id: 74, idMal: 74, status: 'HIATUS' }, 1), ['CURRENT', 1], 'the first episode ever watched starts the list')
+  Helper.isAniAuth = isAniAuth
+  localList.clear()
+}
 // Reset to Defaults: the engine finds a download by what it wrote into the download folder, so with downloads listed the folder stays;
 // with another one they were taken for gone at the next start and left the list.
 {
