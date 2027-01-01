@@ -176,6 +176,7 @@ const { setHash, getId } = await import('../common/modules/anime/animehash.js')
 setAnimeProgress({ mediaId: 1, episode: 1, currentTime: 100, safeduration: 1000 })
 setHash('a'.repeat(40), { mediaId: 1, episode: 1, parseObject: {} })
 await cache.resetHistory()
+await new Promise((resolve) => setTimeout(resolve, 2)) // what has the time of the reset itself counts as from before it
 setAnimeProgress({ mediaId: 2, episode: 4, currentTime: 50, safeduration: 1000 })
 setHash('b'.repeat(40), { mediaId: 2, episode: 4, parseObject: {} })
 assert.deepEqual(getAllAnimeProgress().map((p) => p.mediaId), [2])

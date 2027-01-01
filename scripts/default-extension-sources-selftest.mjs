@@ -313,7 +313,7 @@ await ok('an extension cannot reach past the worker\'s guarded fetch to the brow
     const ask = (url) => scope.fetch.call(globalThis, url, { mode: 'no-cors' }).then(() => 'sent', () => 'refused')
     console.log(JSON.stringify([await ask('http://192.168.1.1/'), await ask('http://127.0.0.1:8787/'), await ask('https://site.example/'), sent.filter((url) => url.startsWith('http'))]))
     process.exit(0)`
-  const run = spawnSync(process.execPath, ['--import', './scripts/shiro-node-hooks.mjs', '--experimental-default-type=module', '--input-type=module', '-e', code],
+  const run = spawnSync(process.execPath, ['--import', './scripts/shiro-node-hooks.mjs', '--input-type=module', '-e', code],
     { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8', timeout: 30_000 })
   assert.equal(run.stdout.trim().split('\n').at(-1), JSON.stringify(['refused', 'refused', 'sent', ['https://site.example/']]), run.stderr)
 })
