@@ -14,6 +14,7 @@ import { userListAnswer, LIST_NOT_LOADED } from '@/modules/providers/userListAns
 import { createListRecovery } from '@/modules/providers/listRecovery.js'
 import { nextListState, mergeSavedEntry, siteIsFailing } from '@/modules/providers/listSyncRules.js'
 import { malRefused } from '@/modules/providers/lib/refusedUpdates.js'
+import { malDates } from '@/modules/providers/malDate.js'
 import { toFuzzy, addWaiting, smileyOf, starsOf } from '@/modules/providers/listEditor.js'
 import { localClient, localMediaListEntry, hasList, keepsList } from '@/modules/localList/index.js' // R344: signed out, the list on this device
 import { toast } from 'svelte-sonner'
@@ -22,6 +23,15 @@ const debug = Debug('ui:helper')
 
 /** How long what goes by the list waits for it to be read again: the checks after it wait as well. */
 const LIST_WAIT_MS = 60_000
+
+/** Whether a linked profile is one of AniList; the others are of MyAnimeList. @param {any} profile */
+const isAniListProfile = (profile) => !!profile.viewer?.data?.Viewer?.avatar
+
+/** A request that failed, as an answer that says so. @param {any} error */
+const asRefusal = (error) => ({ data: null, errors: [error] })
+
+/** A change without what each list has of its own: its rating, rewatches, dates, notes and lists. @param {Record<string, any>} [variables] */
+const withoutOwnFields = ({ score: _score, repeat: _repeat, startedAt: _start, completedAt: _end, notes: _notes, private: _private, customLists: _lists, guessedDates: _guessed, ...shared } = {}) => shared
 
 export default class Helper {
 
@@ -323,239 +333,223 @@ export default class Helper {
     return res
   }
 
+  /**
+   * Puts a watched episode on the viewer's list, and on those of the linked profiles that follow it.
+   * @param {{ media?: any, episode?: any, failed?: boolean }} filemedia
+   */
   static async updateEntry(filemedia) {
-    // check if values exist
-    if (filemedia.media && this.keepsList()) {
-      const madeAt = Date.now() // what the viewer does while this is saved is newer
-      const { media, failed } = filemedia
-      const cachedMedia = await cache.requestMedia(media?.id)
-      debug(`Checking entry for ${cachedMedia?.title?.userPreferred}`)
+    if (!filemedia.media || !this.keepsList()) return
+    const madeAt = Date.now() // what the viewer does while this is saved is newer
+    const { media, failed } = filemedia
+    const cachedMedia = await cache.requestMedia(media?.id)
+    debug(`Checking entry for ${cachedMedia?.title?.userPreferred}`)
+    debug(`Media viability: ${cachedMedia?.status}, is from failed resolve: ${failed}`)
+    if (failed) {
+      toast.error('Your progress was not saved', {
+        description: 'Shiro could not tell which show and episode this is. You can fix this in the File Manager.',
+        duration: 9000
+      })
+      return
+    }
 
-      debug(`Media viability: ${cachedMedia?.status}, is from failed resolve: ${failed}`)
-      if (failed) {
-        toast.error('Your progress was not saved', {
-          description: 'Shiro could not tell which show and episode this is. You can fix this in the File Manager.',
-          duration: 9000
-        })
-        return
-      }
-      // Not yet released is allowed: sometimes anilist is slow at updating or a few episodes were potentially leaked. So is cancelled: some of it may have aired.
+    const watched = await this.#watchedEpisode(cachedMedia, filemedia.episode)
+    if (!watched) return
+    const { target, isUnbounded } = watched
+    // The entry the app holds can be older than the account's: another device may have moved on, finished the show or rated it.
+    // So the account's own is read right before a write, and only then: playback that changes nothing asks nothing.
+    if (cachedMedia.mediaListEntry && !nextListState(cachedMedia.mediaListEntry, target)) return
+    const { entry, ...read } = await this.#entryBeforeWatched(cachedMedia)
+    const next = nextListState(entry, target)
+    debug(`User's entry: ${entry?.status || 'NONE'} ep ${entry?.progress ?? 0}, watched ep ${target.progress} -> next: ${next ? `${next.status} ep ${next.progress}` : 'skip'}`)
+    if (!next) return
+    const rewatched = (next.repeat || 0) !== (entry?.repeat || 0)
+    if (entry?.status === next.status && entry?.progress === next.progress && !rewatched) return
 
-      // check if media can even be watched, ex: it was resolved incorrectly
-      // some anime/OVA's can have a single episode, or some movies can have multiple episodes
-      const zeroEpisode = await hasZeroEpisode(cachedMedia)
-      const singleEpisode = ((!cachedMedia.episodes && (!isValidNumber(filemedia.episode) || Number(filemedia.episode) === 1)) | (cachedMedia.format === 'MOVIE' && cachedMedia.episodes === 1)) && 1 // movie check
-      const videoEpisode = (Number(filemedia.episode) || singleEpisode) + (zeroEpisode ? 1 : 0)
-      const mediaEpisode = getMediaMaxEp(cachedMedia) || singleEpisode
-      // A show with no count and no schedule (airing, on hold, cancelled): its highest episode is then at most the viewer's own progress,
-      // which bounds nothing. A film's number is a part of its name, and nothing is known to be out of a show that is still to come.
-      const unbounded = cachedMedia.format !== 'MOVIE' && cachedMedia.status !== 'NOT_YET_RELEASED' && !getMediaMaxEp({ ...cachedMedia, mediaListEntry: { progress: 0 } })
-      // The show's end, when it is known: the last episode listed for a show without a count is only the newest one.
-      const totalEpisodes = (cachedMedia.episodes || cachedMedia.format === 'MOVIE') ? (mediaEpisode || null) : null
+    debug(`Updating entry for ${cachedMedia.title.userPreferred}`)
+    // Watching changes no rating, and the rewatch count only at the end of a rewatch: left out, the list keeps its own.
+    const variables = {
+      ...(rewatched ? { repeat: next.repeat } : {}),
+      id: cachedMedia.id,
+      status: next.status,
+      episode: next.progress,
+      lists: this.#listNames(entry),
+      // Sent later: the account's entry is read then, and the rules above are applied to it again (`watchedNow`).
+      watched: target
+    }
+    Object.assign(variables, this.getFuzzyDate({ ...cachedMedia, mediaListEntry: entry }, next.status))
+    const score = entry?.scoreRaw != null && this.isAniAuth() ? Number(entry.scoreRaw) / 10 : (entry?.score || 0)
+    const description = `Title: ${anilistClient.title(cachedMedia)}\nStatus: ${this.statusName[next.status]}\nEpisode: ${target.progress} / ${(!isUnbounded && getMediaMaxEp(cachedMedia)) || '?'}${score ? `\nYour Score: ${score}` : ''}`
 
-      debug(`Episode viability: ${videoEpisode}, ${mediaEpisode}, ${singleEpisode}`)
-      if (!videoEpisode || (!mediaEpisode && !unbounded)) return
-      if (!Number.isInteger(videoEpisode)) return // a recap between two episodes (7.5): lists count whole ones
-      // check episode range, safety check if `failed` didn't catch this
-      if (!unbounded && videoEpisode > mediaEpisode) return
+    const res = await this.#saveWatched(cachedMedia, variables, { ...read, madeAt, description })
+    if (!res) return
+    // The viewer took the show off the list while its entry was read, and that stands: what was read is not shown either.
+    if (res.isTakenOff) return this.#holdEntry(cachedMedia.id, () => undefined)
+    const savedEntry = res.data?.SaveMediaListEntry || res.data?.mediaListEntry
+    const savedOk = Boolean(savedEntry && !res.errors?.length && !res.error && res.refusedBySite !== true)
+    if (savedOk) {
+      this.#holdEntry(cachedMedia.id, (held) => mergeSavedEntry(mergeSavedEntry(entry, held), savedEntry))
+      readNotification({
+        id: media.id,
+        episode: savedEntry.progress ?? variables.episode,
+        episodes: cachedMedia.episodes
+      })
+      // reset progress for series if we start a new rewatch.
+      if (next.status === 'REPEATING' && entry?.status !== 'REPEATING') resetAnimeProgress(media.id)
+    }
+    this.listToast(res, description, false, { silentSuccess: true })
+    if (!savedOk) return
+    for (const profile of profiles.value) {
+      if (sync.value.includes(getProfileKey(profile))) await this.#saveWatchedToProfile(profile, cachedMedia, variables, { mainEntry: entry, madeAt, description })
+    }
+  }
 
-      // The entry the app holds can be older than the account's: another device may have moved on, finished the show or rated it.
-      // So the account's own is read right before a write, and only then: playback that changes nothing asks nothing.
-      const target = { progress: videoEpisode, totalEpisodes, mediaStatus: cachedMedia.status }
-      let currentEntry = cachedMedia.mediaListEntry || null
-      if (currentEntry && !nextListState(currentEntry, target)) return
-      const holdEntry = (entry) => mediaCache.update((cur) => cur?.[cachedMedia.id]
-        ? { ...cur, [cachedMedia.id]: { ...cur[cachedMedia.id], mediaListEntry: entry } }
-        : cur)
-      let unread = null // the site's answer, or the error, when it did not say what it has
-      let entryKnown = true // false: the site did not say what it has, never the same as "not on the list"
-      let heldAt // when the entry just read was last changed, for the save that follows
-      if (this.isAuthorized() && !this.queuesOffline()) {
-        const held = currentEntry
-        try {
-          if (this.isAniAuth()) {
-            const live = await anilistClient.listEntry({ id: cachedMedia.id })
-            entryKnown = live?.data?.MediaList !== undefined
-            if (entryKnown) currentEntry = live.data.MediaList
-            else unread = live
-          } else if (cachedMedia.idMal) currentEntry = await malClient.getAnimeListStatus(cachedMedia.idMal)
-          if (entryKnown && (this.isAniAuth() || cachedMedia.idMal)) heldAt = this.changedAt(currentEntry)
-          // MyAnimeList's answer has no id: the rest of what is held stays.
-          if (entryKnown && (held || currentEntry)) holdEntry(currentEntry && !this.isAniAuth() ? mergeSavedEntry(held, currentEntry) : currentEntry)
-        } catch (err) {
-          entryKnown = false
-          unread = err
-          debug('The account\'s list entry could not be read before auto-update', err)
-        }
-      } else if (!currentEntry && this.isAniAuth()) {
-        entryKnown = false // offline: the entry is read when the change is sent (`watchedNow`)
-      } else if (!currentEntry && this.isMalAuth()) {
-        try {
-          const listsRes = await this.userLists()
-          const found = listsRes?.data?.MediaList?.find((e) => e?.node?.id === cachedMedia.idMal || e?.media?.id === cachedMedia.id)
-          const st = found?.node?.my_list_status || found?.list_status
-          if (st) {
-            const parseMalDate = (raw) => {
-              const m = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?/.exec(String(raw || '').trim())
-              if (!m) return undefined
-              return { year: Number(m[1]), month: m[2] ? Number(m[2]) : undefined, day: m[3] ? Number(m[3]) : undefined }
-            }
-            const startedAt = parseMalDate(st.start_date)
-            const completedAt = parseMalDate(st.finish_date)
-            currentEntry = {
-              status: st.is_rewatching ? 'REPEATING' : this.statusMap(st.status),
-              progress: st.num_episodes_watched || 0,
-              score: st.score || 0,
-              repeat: st.num_times_rewatched ?? st.number_times_rewatched ?? 0,
-              ...(startedAt ? { startedAt } : {}),
-              ...(completedAt ? { completedAt } : {})
-            }
-          } else if (!Array.isArray(listsRes?.data?.MediaList) || listsRes.fromStale) entryKnown = false
-        } catch (err) {
-          entryKnown = false
-          debug('The MyAnimeList list could not be read before auto-update', err)
-        }
-      } else if (!currentEntry && !this.isAuthorized()) {
-        const localEntry = localMediaListEntry(cachedMedia.id)
-        if (localEntry) {
-          currentEntry = localEntry
-          holdEntry(currentEntry)
-        }
-      }
+  /** Changes the list entry the app holds of a show, if it holds the show. @param {number} id @param {(held: any) => any} change */
+  static #holdEntry (id, change) {
+    mediaCache.update((cur) => cur?.[id] ? { ...cur, [id]: { ...cur[id], mediaListEntry: change(cur[id].mediaListEntry) } } : cur)
+  }
 
-      const next = nextListState(currentEntry, target)
-      debug(`User's entry: ${currentEntry?.status || 'NONE'} ep ${currentEntry?.progress ?? 0}, watched ep ${videoEpisode} -> next: ${next ? `${next.status} ep ${next.progress}` : 'skip'}`)
-      if (!next) return
+  /** The names of the custom lists an entry is on. */
+  static #listNames (entry) {
+    return entry?.customLists?.filter(list => list.enabled).map(list => list.name) || []
+  }
 
-      const lists = currentEntry?.customLists?.filter(list => list.enabled).map(list => list.name) || []
-      const prevStatus = currentEntry?.status || null
+  /**
+   * What a played file counts as on the list, or null when it counts for nothing there.
+   * @returns {Promise<{ target: { progress: number, totalEpisodes: number | null, mediaStatus: string }, isUnbounded: boolean } | null>}
+   *   `isUnbounded`: nothing says how many episodes are out
+   */
+  static async #watchedEpisode (media, episode) {
+    // Not yet released is allowed: sometimes anilist is slow at updating or a few episodes were potentially leaked. So is cancelled: some of it may have aired.
+    // Some anime/OVA's can have a single episode, or some movies can have multiple episodes.
+    const isSingle = (!media.episodes && (!isValidNumber(episode) || Number(episode) === 1)) || (media.format === 'MOVIE' && media.episodes === 1)
+    const singleEpisode = isSingle ? 1 : 0
+    const videoEpisode = (Number(episode) || singleEpisode) + (await hasZeroEpisode(media) ? 1 : 0)
+    const mediaEpisode = getMediaMaxEp(media) || singleEpisode
+    // A show with no count and no schedule (airing, on hold, cancelled): its highest episode is then at most the viewer's own progress,
+    // which bounds nothing. A film's number is a part of its name, and nothing is known to be out of a show that is still to come.
+    const isUnbounded = media.format !== 'MOVIE' && media.status !== 'NOT_YET_RELEASED' && !getMediaMaxEp({ ...media, mediaListEntry: { progress: 0 } })
+    debug(`Episode viability: ${videoEpisode}, ${mediaEpisode}, ${singleEpisode}`)
+    if (!videoEpisode || !Number.isInteger(videoEpisode)) return null // a recap between two episodes (7.5): lists count whole ones
+    if (!isUnbounded && (!mediaEpisode || videoEpisode > mediaEpisode)) return null // resolved incorrectly
+    // The show's end, when it is known: the last episode listed for a show without a count is only the newest one.
+    const totalEpisodes = (media.episodes || media.format === 'MOVIE') ? (mediaEpisode || null) : null
+    return { target: { progress: videoEpisode, totalEpisodes, mediaStatus: media.status }, isUnbounded }
+  }
 
-      debug(`Updating entry for ${cachedMedia.title.userPreferred}`)
-      const hasExactAniScore = currentEntry?.scoreRaw != null
-      const displayScore = this.isAniAuth()
-        ? (hasExactAniScore ? Number(currentEntry.scoreRaw) / 10 : (currentEntry?.score || 0))
-        : (currentEntry?.score || 0)
-      const rewatched = (next.repeat || 0) !== (currentEntry?.repeat || 0)
-      // Watching changes no rating, and the rewatch count only at the end of a rewatch: left out, the list keeps its own.
-      const variables = {
-        ...(rewatched ? { repeat: next.repeat } : {}),
-        id: cachedMedia.id,
-        status: next.status,
-        episode: next.progress,
-        lists,
-        // Sent later: the account's entry is read then, and the rules above are applied to it again (`watchedNow`).
-        watched: target
-      }
-
-      Object.assign(variables, this.getFuzzyDate({ ...cachedMedia, mediaListEntry: currentEntry }, variables.status))
-      if (currentEntry?.status !== variables.status || currentEntry?.progress !== variables.episode || rewatched) {
-        let res
-        const description = `Title: ${anilistClient.title(cachedMedia)}\nStatus: ${this.statusName[variables.status]}\nEpisode: ${videoEpisode} / ${(!unbounded && getMediaMaxEp(cachedMedia)) || '?'}${displayScore ? `\nYour Score: ${displayScore}` : ''}`
-        // What the account has could not be read: a write could take a finished show back to Watching. It waits until it can be.
-        if (!entryKnown && !this.queuesOffline()) {
-          if (!this.canWait(unread)) {
-            this.listToast(unread, description)
-            return
-          }
-          res = this.keepWatched(cachedMedia, variables, madeAt)
-          if (!res) return
-        } else if (this.isAniAuth()) {
-          res = await anilistClient.entry(variables, { madeAt, heldAt })
-        } else if (this.isMalAuth()) {
-          res = await malClient.malEntry(cachedMedia, variables, { madeAt, heldAt }).catch((error) => ({ data: null, errors: [error] }))
-        } else res = await localClient.entry(variables)
-        // The viewer took the show off the list while its entry was read, and that stands: what was read is not shown either.
-        if (res?.isTakenOff) return holdEntry(undefined)
-        // Not known to be saved: the account is read again before it is sent, so one that did arrive is not sent twice.
-        if (this.isAuthorized() && !res?.data?.SaveMediaListEntry && this.canWait(res)) {
-          res = this.keepWatched(cachedMedia, variables, madeAt)
-          if (!res) return // the viewer changed the show meanwhile, and that stands
-        }
-        const savedEntry = res?.data?.SaveMediaListEntry || res?.data?.mediaListEntry
-        const savedOk = Boolean(savedEntry && !res?.errors?.length && !res?.error && res?.refusedBySite !== true)
-        if (savedOk) {
-          mediaCache.update((cur) => cur?.[cachedMedia.id]
-            ? { ...cur, [cachedMedia.id]: { ...cur[cachedMedia.id], mediaListEntry: mergeSavedEntry(mergeSavedEntry(currentEntry, cur[cachedMedia.id].mediaListEntry), savedEntry) } }
-            : cur)
-          readNotification({
-            id: media.id,
-            episode: savedEntry.progress ?? variables.episode,
-            episodes: cachedMedia.episodes
-          })
-          // reset progress for series if we start a new rewatch.
-          if (variables.status === 'REPEATING' && prevStatus !== 'REPEATING') resetAnimeProgress(media.id)
-        }
-        this.listToast(res, description, false, { silentSuccess: true })
-
-        if (savedOk && sync.value.length > 0) { // handle profile entry syncing
-          for (const profile of profiles.value) {
-            if (sync.value.includes(getProfileKey(profile))) {
-              let res
-              if (profile.viewer?.data?.Viewer?.avatar) {
-                const { known, entry: profileEntry, failure } = await this.linkedEntry(profile, cachedMedia)
-                if (!known && !this.queuesOffline(profile)) {
-                  if (this.canWait(failure)) this.keepWatched(cachedMedia, variables, madeAt, profile)
-                  else this.listToast(failure, description, profile)
-                  continue
-                }
-                const profileNext = nextListState(profileEntry, {
-                  progress: videoEpisode,
-                  totalEpisodes,
-                  mediaStatus: cachedMedia.status
-                })
-                if (!profileNext) continue
-                const profileLists = profileEntry?.customLists?.filter(list => list.enabled).map(list => list.name) || []
-                const { score: _dropScore, repeat: _dropRepeat, startedAt: _dropStart, completedAt: _dropEnd, ...baseVars } = variables
-                const profileRating = this.linkedRating10(profileEntry, currentEntry)
-                const profileDates = this.getFuzzyDate({ ...cachedMedia, mediaListEntry: profileEntry }, profileNext.status)
-                res = await anilistClient.entry({
-                  ...baseVars,
-                  ...profileDates,
-                  status: profileNext.status,
-                  episode: profileNext.progress,
-                  ...(known ? { repeat: profileNext.repeat ?? (profileEntry?.repeat || 0), score: Math.round(profileRating * 10) } : {}),
-                  lists: profileLists,
-                  token: profile.token
-                }, { madeAt, heldAt: known ? this.changedAt(profileEntry) : undefined })
-              } else {
-                if (!cachedMedia.idMal) continue
-                const { known, entry: profileEntry, failure } = await this.linkedEntry(profile, cachedMedia)
-                if (!known && !this.queuesOffline(profile)) {
-                  if (this.canWait(failure)) this.keepWatched(cachedMedia, variables, madeAt, profile)
-                  else this.listToast(failure, description, profile)
-                  continue
-                }
-                const profileNext = nextListState(profileEntry, {
-                  progress: videoEpisode,
-                  totalEpisodes,
-                  mediaStatus: cachedMedia.status
-                })
-                if (!profileNext) continue
-                const { score: _dropScore, repeat: _dropRepeat, startedAt: _dropStart, completedAt: _dropEnd, ...baseMalVars } = variables
-                const profileDates = this.getFuzzyDate({ ...cachedMedia, mediaListEntry: profileEntry }, profileNext.status)
-                res = await malClient.malEntry(cachedMedia, {
-                  ...baseMalVars,
-                  ...profileDates,
-                  status: profileNext.status,
-                  episode: profileNext.progress,
-                  ...(known ? { repeat: profileNext.repeat ?? (profileEntry?.repeat || 0), score: Math.round(this.linkedRating10(profileEntry, currentEntry)) } : {}),
-                  token: profile.token,
-                  refresh_in: profile.refresh_in
-                }, { madeAt, heldAt: known ? this.changedAt(profileEntry) : undefined }).catch((error) => ({ data: null, errors: [error] }))
-              }
-              if (res?.isTakenOff) continue
-              if (!res?.data?.SaveMediaListEntry && this.canWait(res)) {
-                res = this.keepWatched(cachedMedia, variables, madeAt, profile)
-                if (!res) continue
-              }
-              this.listToast(res, description, profile, { silentSuccess: true })
-            }
-          }
-        }
-      } else {
-        debug(`No entry changes detected for ${cachedMedia.title.userPreferred}`)
+  /**
+   * The list entry a watched episode is added to: the account's own where it can be asked, else what is known of it here.
+   * @returns {Promise<{ entry: any, isKnown: boolean, unread?: any, heldAt?: number }>} `isKnown: false`: the site did not say what it has,
+   *   never the same as "not on the list". `unread`: its answer, or the error, then. `heldAt`: when the entry read was last changed
+   */
+  static async #entryBeforeWatched (media) {
+    const held = media.mediaListEntry || null
+    if (this.isAuthorized() && !this.queuesOffline()) {
+      if (!this.isAniAuth() && !media.idMal) return { entry: held, isKnown: true }
+      try {
+        const live = this.isAniAuth() ? await anilistClient.listEntry({ id: media.id }) : { data: { MediaList: await malClient.getAnimeListStatus(media.idMal) } }
+        const entry = live?.data?.MediaList
+        if (entry === undefined) return { entry: held, isKnown: false, unread: live }
+        // MyAnimeList's answer has no id: the rest of what is held stays.
+        if (held || entry) this.#holdEntry(media.id, () => entry && !this.isAniAuth() ? mergeSavedEntry(held, entry) : entry)
+        return { entry, isKnown: true, heldAt: this.changedAt(entry) }
+      } catch (err) {
+        debug('The account\'s list entry could not be read before auto-update', err)
+        return { entry: held, isKnown: false, unread: err }
       }
     }
+    if (held) return { entry: held, isKnown: true }
+    if (this.isAniAuth()) return { entry: null, isKnown: false } // offline: the entry is read when the change is sent (`watchedNow`)
+    if (this.isMalAuth()) return this.#storedMalEntry(media)
+    const local = localMediaListEntry(media.id) || null
+    if (local) this.#holdEntry(media.id, () => local)
+    return { entry: local, isKnown: true }
+  }
+
+  /** A show's entry on the MyAnimeList list that is stored here, for when the site is not asked. */
+  static async #storedMalEntry (media) {
+    try {
+      const lists = await this.userLists()
+      const found = lists?.data?.MediaList?.find((e) => e?.node?.id === media.idMal || e?.media?.id === media.id)
+      const status = found?.node?.my_list_status || found?.list_status
+      if (!status) return { entry: null, isKnown: Array.isArray(lists?.data?.MediaList) && !lists.fromStale }
+      return {
+        entry: {
+          status: status.is_rewatching ? 'REPEATING' : this.statusMap(status.status),
+          progress: status.num_episodes_watched || 0,
+          score: status.score || 0,
+          repeat: status.num_times_rewatched ?? status.number_times_rewatched ?? 0,
+          ...malDates(status)
+        },
+        isKnown: true
+      }
+    } catch (err) {
+      debug('The MyAnimeList list could not be read before auto-update', err)
+      return { entry: null, isKnown: false }
+    }
+  }
+
+  /**
+   * Sends a watched episode to the viewer's list, or keeps it to be sent once the site answers.
+   * @returns {Promise<any>} the answer; null when nothing was saved and the viewer was told, or what they did since stands
+   */
+  static async #saveWatched (media, variables, { isKnown, unread, heldAt, madeAt, description }) {
+    // What the account has could not be read: a write could take a finished show back to Watching. It waits until it can be.
+    if (!isKnown && !this.queuesOffline()) {
+      if (this.canWait(unread)) return this.keepWatched(media, variables, madeAt)
+      this.listToast(unread, description)
+      return null
+    }
+    const res = this.isAniAuth()
+      ? await anilistClient.entry(variables, { madeAt, heldAt })
+      : this.isMalAuth()
+        ? await malClient.malEntry(media, variables, { madeAt, heldAt }).catch(asRefusal)
+        : await localClient.entry(variables)
+    // Not known to be saved: the account is read again before it is sent, so one that did arrive is not sent twice.
+    const isLost = this.isAuthorized() && !res?.isTakenOff && !res?.data?.SaveMediaListEntry && this.canWait(res)
+    return isLost ? this.keepWatched(media, variables, madeAt) : (res || {})
+  }
+
+  /** The same for a linked profile, by what its own list has. */
+  static async #saveWatchedToProfile (profile, media, { watched, ...variables }, { mainEntry, madeAt, description }) {
+    if (!isAniListProfile(profile) && !media.idMal) return
+    const keep = () => this.keepWatched(media, { ...variables, watched }, madeAt, profile)
+    const linked = await this.linkedEntry(profile, media)
+    if (!linked.known && !this.queuesOffline(profile)) {
+      if (this.canWait(linked.failure)) keep()
+      else this.listToast(linked.failure, description, profile)
+      return
+    }
+    const next = nextListState(linked.entry, watched)
+    if (!next) return
+    let res = await this.#saveToProfile(profile, media, {
+      ...withoutOwnFields(variables),
+      watched,
+      ...this.getFuzzyDate({ ...media, mediaListEntry: linked.entry }, next.status),
+      status: next.status,
+      episode: next.progress,
+      lists: this.#listNames(linked.entry),
+      ...(linked.known ? { repeat: next.repeat ?? (linked.entry?.repeat || 0) } : {})
+    }, { linked, rating10: linked.known ? this.linkedRating10(linked.entry, mainEntry) : null, madeAt }).catch(asRefusal)
+    if (res?.isTakenOff) return
+    if (!res?.data?.SaveMediaListEntry && this.canWait(res)) {
+      res = keep()
+      if (!res) return
+    }
+    this.listToast(res, description, profile, { silentSuccess: true })
+  }
+
+  /**
+   * Saves a change on a linked profile's list, with the rating on its site's own scale.
+   * @param {any} profile @param {any} media @param {Record<string, any>} variables
+   * @param {{ linked: { known: boolean, entry: any }, rating10: number | null, scoreRaw?: number | null, madeAt: number }} o `rating10`: null leaves
+   *   the profile's rating alone; `scoreRaw`: the same rating as AniList has it, when it is known exactly
+   */
+  static async #saveToProfile (profile, media, variables, { linked, rating10, scoreRaw = null, madeAt }) {
+    const times = { madeAt, heldAt: linked.known ? this.changedAt(linked.entry) : undefined }
+    if (isAniListProfile(profile)) {
+      return anilistClient.entry({ ...variables, ...(rating10 != null ? { score: scoreRaw ?? Math.round(rating10 * 10) } : {}), token: profile.token }, times)
+    }
+    return malClient.malEntry(media, { ...variables, ...(rating10 != null ? { score: Math.round(rating10) } : {}), token: profile.token, refresh_in: profile.refresh_in }, times)
   }
 
   /**
@@ -564,7 +558,7 @@ export default class Helper {
    */
   static queuesOffline (profile = null) {
     if (networkStatus.value.match(/offline/i) && settings.value.offlineSync) return true
-    return Boolean((profile ? profile.viewer?.data?.Viewer?.avatar : this.isAniAuth()) && anilistClient.tokenDropped?.(profile?.token))
+    return Boolean((profile ? isAniListProfile(profile) : this.isAniAuth()) && anilistClient.tokenDropped?.(profile?.token))
   }
 
   /** Whether a watched episode a site could not take is kept and sent later: the site was failing, and changes may wait. @param {any} failure */
@@ -585,7 +579,7 @@ export default class Helper {
    *   did since (the show taken off the list, the episode set back) leaves nothing of it to save
    */
   static keepWatched (media, variables, madeAt, profile = null) {
-    const isAniList = profile ? !!profile.viewer?.data?.Viewer?.avatar : !!this.isAniAuth()
+    const isAniList = profile ? isAniListProfile(profile) : !!this.isAniAuth()
     const client = isAniList ? anilistClient : malClient
     const mediaId = isAniList ? media.id : media.idMal
     const change = client.mutationQueue.stillToSend('entry', mediaId, { ...variables, idMal: media.idMal, ...(profile ? { token: profile.token, refresh_in: profile.refresh_in } : {}) }, madeAt)
@@ -656,7 +650,7 @@ export default class Helper {
    */
   static async linkedEntry (profile, media) {
     try {
-      if (!profile.viewer?.data?.Viewer?.avatar) {
+      if (!isAniListProfile(profile)) {
         return { known: true, entry: await malClient.getAnimeListStatus(media.idMal, { token: profile.token, refresh_in: profile.refresh_in }) }
       }
       const userID = profile.viewer.data.Viewer.id
@@ -685,7 +679,7 @@ export default class Helper {
    */
   static async deleteLinkedEntry (profile, media) {
     const login = { token: profile.token, refresh_in: profile.refresh_in }
-    if (!profile.viewer?.data?.Viewer?.avatar) return media.idMal ? this.delete(media, { idMal: media.idMal, ...login }) : undefined
+    if (!isAniListProfile(profile)) return media.idMal ? this.delete(media, { idMal: media.idMal, ...login }) : undefined
     const { known, entry } = await this.linkedEntry(profile, media)
     if (known && !entry) return undefined
     if (!known && !this.queuesOffline(profile)) return null
@@ -716,7 +710,7 @@ export default class Helper {
 
   static async #tellLinkedProfiles (media, variables, { syncScore = false, score10 = null, scoreRaw = null, takenBack = null, rewatchTakenBack = false, madeAt, onResult } = {}) {
     if (!media?.id || !sync.value?.length) return
-    const { score: _dropScore, repeat: _dropRepeat, startedAt: _dropStart, completedAt: _dropEnd, notes: _dropNotes, private: _dropPrivate, customLists: _dropLists, guessedDates: _dropGuessed, ...baseVars } = variables || {}
+    const baseVars = withoutOwnFields(variables)
     // A change that names no status (the list editor leaves out what was not touched) still puts the show on a list it is not on.
     const varsFor = ({ known, entry }) => known && !entry && !baseVars.status
       ? { status: media.mediaListEntry?.status, episode: media.mediaListEntry?.progress, ...baseVars }
@@ -739,35 +733,21 @@ export default class Helper {
     }
     for (const profile of profiles.value || []) {
       if (!sync.value.includes(getProfileKey(profile))) continue
+      if (!isAniListProfile(profile) && !media.idMal) continue
       try {
-        if (profile.viewer?.data?.Viewer?.avatar) {
-          const linked = await this.linkedEntry(profile, media)
-          const { known, entry: profileEntry } = linked
-          const profileRepeat = repeatFor(profile, profileEntry)
-          const aniScore = rated10 != null
-            ? { score: scoreRaw ?? rated10 * 10 }
-            : (known ? { score: Math.round(this.linkedRating10(profileEntry, media.mediaListEntry) * 10) } : {})
-          const profileDates = baseVars.status && known ? datesFor(profileEntry) : {}
-          const res = await anilistClient.entry({
-            ...varsFor(linked),
-            ...profileDates,
-            ...aniScore,
-            ...(known ? { repeat: profileRepeat } : {}),
-            token: profile.token
-          }, { madeAt, heldAt: known ? this.changedAt(profileEntry) : undefined })
-          if (!res?.isTakenOff) onResult?.(res, profile)
-        } else {
-          if (!media.idMal) continue
-          const linked = await this.linkedEntry(profile, media)
-          const { known, entry: profileEntry } = linked
-          const malScore = rated10 != null
-            ? { score: rated10 }
-            : (known ? { score: Math.round(this.linkedRating10(profileEntry, media.mediaListEntry)) } : {})
-          const profileRepeat = repeatFor(profile, profileEntry)
-          const profileDates = baseVars.status && known ? datesFor(profileEntry) : {}
-          const res = await malClient.malEntry(media, { ...varsFor(linked), ...profileDates, ...malScore, ...(known ? { repeat: profileRepeat } : {}), token: profile.token, refresh_in: profile.refresh_in }, { madeAt, heldAt: known ? this.changedAt(profileEntry) : undefined })
-          if (!res?.isTakenOff) onResult?.(res, profile)
-        }
+        const linked = await this.linkedEntry(profile, media)
+        const repeat = repeatFor(profile, linked.entry)
+        const res = await this.#saveToProfile(profile, media, {
+          ...varsFor(linked),
+          ...(baseVars.status && linked.known ? datesFor(linked.entry) : {}),
+          ...(linked.known ? { repeat } : {})
+        }, {
+          linked,
+          rating10: rated10 ?? (linked.known ? this.linkedRating10(linked.entry, media.mediaListEntry) : null),
+          scoreRaw: rated10 != null ? scoreRaw : null,
+          madeAt
+        })
+        if (!res?.isTakenOff) onResult?.(res, profile)
       } catch (err) {
         debug('Linked profile sync failed in setStatus', err)
         onResult?.(null, profile)
@@ -776,7 +756,7 @@ export default class Helper {
   }
 
   static listToast(res, description, profile, opts = {})  {
-    const who = (profile ? ' for ' + profile.viewer.data.Viewer.name + (profile.viewer?.data?.Viewer?.avatar ? ' (AniList)' : ' (MyAnimeList)')  : '')
+    const who = (profile ? ' for ' + profile.viewer.data.Viewer.name + (isAniListProfile(profile) ? ' (AniList)' : ' (MyAnimeList)')  : '')
     const savedOk = Boolean((res?.data?.mediaListEntry || res?.data?.SaveMediaListEntry) && !res?.errors?.length && !res?.error && res?.refusedBySite !== true)
     if (savedOk) {
       debug(`List Updated ${who}: ${description.replace(/\n/g, ', ')}`)
@@ -792,7 +772,7 @@ export default class Helper {
         res?.errors?.[0]?.status ||
         (res?.error === 'not_found' ? 404 : res?.error === 'forbidden' ? 403 : res?.error === 'invalid_token' ? 401 : 0)
       ) || 0
-      const isMalTarget = profile ? !profile.viewer?.data?.Viewer?.avatar : Boolean(this.isMalAuth())
+      const isMalTarget = profile ? !isAniListProfile(profile) : Boolean(this.isMalAuth())
       const siteName = isMalTarget ? 'MyAnimeList' : (profile || this.isAniAuth() ? 'AniList' : 'The site')
       const reason = plainStatusLine({ status: errStatus }, siteName) || 'Try again in a moment.'
       const error = '\n' + reason

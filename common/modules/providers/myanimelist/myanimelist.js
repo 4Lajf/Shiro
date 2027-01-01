@@ -1,4 +1,5 @@
 import { writable } from 'simple-store-svelte'
+import { malDates } from '@/modules/providers/malDate.js'
 import { malTook, malRefused } from '@/modules/providers/lib/refusedUpdates.js'
 import { tellDroppedUpdate } from '@/modules/providers/lib/refusedUpdateNotice.js'
 import Bottleneck from 'bottleneck'
@@ -519,24 +520,12 @@ class MALClient {
     if (res?.error !== 'not_found' && (malRefused(res) || Number(res.id) !== Number(idMal))) throw Object.assign(new Error('MyAnimeList gave no answer about this list entry'), res?.status ? { status: res.status } : {})
     const st = res?.my_list_status
     if (!st || typeof st !== 'object') return null
-    const parseMalDate = (raw) => {
-      const m = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?/.exec(String(raw || '').trim())
-      if (!m) return undefined
-      return {
-        year: Number(m[1]),
-        month: m[2] ? Number(m[2]) : undefined,
-        day: m[3] ? Number(m[3]) : undefined
-      }
-    }
-    const startedAt = parseMalDate(st.start_date)
-    const completedAt = parseMalDate(st.finish_date)
     return {
       status: st.is_rewatching ? 'REPEATING' : Helper.statusMap(st.status),
       progress: Number(st.num_episodes_watched) || 0,
       score: Number(st.score) || 0,
       repeat: Number(st.num_times_rewatched ?? st.number_times_rewatched) || 0,
-      ...(startedAt ? { startedAt } : {}),
-      ...(completedAt ? { completedAt } : {}),
+      ...malDates(st),
       ...(st.comments !== undefined ? { notes: st.comments } : {}),
       ...(seconds(st.updated_at) ? { updatedAt: seconds(st.updated_at) } : {})
     }

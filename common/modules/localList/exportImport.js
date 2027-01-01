@@ -57,7 +57,7 @@ function formatMalDate (d) {
   return `${y}-${m}-${day}`
 }
 
-function parseMalDate (str) {
+function parseXmlDate (str) {
   const m = String(str || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/)
   if (!m) return null
   const year = Number(m[1])
@@ -163,8 +163,8 @@ export function parseMalXmlImport (xmlText) {
     const progress = Math.max(0, Math.floor(Number(readXmlTag(block, 'my_watched_episodes')) || 0))
     const score = Math.max(0, Math.min(10, Math.round(Number(readXmlTag(block, 'my_score')) || 0)))
     const repeat = Math.max(0, Math.floor(Number(readXmlTag(block, 'my_times_watched')) || 0))
-    const startedAt = parseMalDate(readXmlTag(block, 'my_start_date'))
-    const completedAt = parseMalDate(readXmlTag(block, 'my_finish_date'))
+    const startedAt = parseXmlDate(readXmlTag(block, 'my_start_date'))
+    const completedAt = parseXmlDate(readXmlTag(block, 'my_finish_date'))
     const notes = readXmlTag(block, 'my_comments')
     out.push({ mediaId, idMal, title, status, progress, score, repeat, startedAt, completedAt, ...(notes ? { notes } : {}) })
   }

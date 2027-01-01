@@ -3,6 +3,7 @@ import { buildResetSettingsValue } from './resetSettings.js'
 import { getProfileKey } from './profileKey.js'
 import { holdsDownloads, folderOf, wasNeverMoved, withOlderSettings, withOlderQueue } from './olderStorage.js'
 import { MAL_TO_ANILIST, ANILIST_TO_MAL } from './providers/statusMap.js'
+import { parseMalDate } from './providers/malDate.js'
 import { writable } from 'simple-store-svelte'
 import equal from 'fast-deep-equal/es6'
 import rfdc from 'rfdc'
@@ -2011,17 +2012,6 @@ function fillEntries(medias, userLists) {
       return media
     }
 
-    const parseMalDate = (raw) => {
-      const m = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?/.exec(String(raw || '').trim())
-      if (!m) return undefined
-      return {
-        year: Number(m[1]),
-        month: m[2] ? Number(m[2]) : undefined,
-        day: m[3] ? Number(m[3]) : undefined
-      }
-    }
-    const startedAt = parseMalDate(status.start_date)
-    const completedAt = parseMalDate(status.finish_date)
     media.mediaListEntry = {
       id: media.id,
       progress: status.num_episodes_watched,
@@ -2030,8 +2020,8 @@ function fillEntries(medias, userLists) {
       customLists: [],
       score: status.score,
       ...(status.comments !== undefined ? { notes: status.comments } : {}),
-      startedAt,
-      completedAt
+      startedAt: parseMalDate(status.start_date),
+      completedAt: parseMalDate(status.finish_date)
     }
     return media
   })

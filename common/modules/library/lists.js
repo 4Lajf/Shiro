@@ -11,6 +11,7 @@
  */
 
 import { ANILIST_TO_MAL } from '../providers/statusMap.js'
+import { malDates } from '../providers/malDate.js'
 
 export const BUCKET_STATUSES = ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED', 'COMPLETED', 'DROPPED']
 
@@ -81,21 +82,9 @@ export function libraryTabCounts (lists) {
  * @param {string} status
  * @returns {any}
  */
-function parseMalDate (raw) {
-  const m = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?/.exec(String(raw || '').trim())
-  if (!m) return undefined
-  return {
-    year: Number(m[1]),
-    month: m[2] ? Number(m[2]) : undefined,
-    day: m[3] ? Number(m[3]) : undefined
-  }
-}
-
 function normalizeMalNode (node, status) {
   const myListStatus = node?.my_list_status
   const parsedUpdated = Date.parse(myListStatus?.updated_at || '')
-  const startedAt = parseMalDate(myListStatus?.start_date)
-  const completedAt = parseMalDate(myListStatus?.finish_date)
   return {
     ...node,
     mediaListEntry: {
@@ -103,8 +92,7 @@ function normalizeMalNode (node, status) {
       status,
       score: myListStatus?.score ?? 0,
       repeat: myListStatus?.num_times_rewatched ?? myListStatus?.number_times_rewatched ?? 0,
-      ...(startedAt ? { startedAt } : {}),
-      ...(completedAt ? { completedAt } : {}),
+      ...malDates(myListStatus),
       ...(Number.isFinite(parsedUpdated) ? { updatedAt: Math.floor(parsedUpdated / 1000) } : {}),
       ...(myListStatus?.comments !== undefined ? { notes: myListStatus.comments } : {})
     }
