@@ -671,6 +671,10 @@ await check('Wake-on-LAN MAC normalization, 102-byte magic packet, and PC readin
   assert.ok(ffArgs.includes('-ss') && ffArgs.includes('95') && ffArgs.includes('-copyts') && ffArgs.includes('libx264') && ffArgs.includes('matroska') && ffArgs.includes('0:s?') && ffArgs.includes('0:t?') && ffArgs.includes('pipe:1'))
   const nvencArgs = buildFfmpegTranscodeArgs('C:\\anime\\ep01.mkv', 'tv-compat', 0, { encoder: 'h264_nvenc' })
   assert.ok(nvencArgs.includes('h264_nvenc') && nvencArgs.includes('matroska'))
+  for (const encoder of ['libx264', 'h264_nvenc', 'h264_qsv', 'h264_amf']) {
+    const made = buildFfmpegTranscodeArgs('C:\\anime\\ep01.mkv', 'tv-compat', 0, { encoder })
+    assert.ok(Number(made[made.indexOf('-g') + 1]) <= 60, `${encoder}: keyframes close enough to draw the picture again after the player was left`)
+  }
   assert.equal(buildFfmpegTranscodeArgs('C:\\anime\\ep01.mkv', 'invalid'), null)
   assert.equal(
     buildRemoteStreamUrl('http://100.1.2.3:8789', 'ep1', 'tok', { quality: 'tv-compat', startSec: 42 }),

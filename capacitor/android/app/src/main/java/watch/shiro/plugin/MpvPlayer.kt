@@ -615,6 +615,14 @@ vec4 hook() {
     private var currentVolume: Double = 100.0
     @Volatile
     private var isPlaying: Boolean = false
+    private val stuckSound = StuckSound()
+    private val stuckSoundCheck = object : Runnable {
+        override fun run() {
+            if (destroyed || !isPlaying) return
+            if (stuckSound.isStuck(cachedTimePos)) reopenSoundIfStuck()
+            mainHandler.postDelayed(this, StuckSound.CHECK_MS)
+        }
+    }
     private var autoPiPEnabled: Boolean = false
     private var matchFrameRateEnabled: Boolean = true
     private var surfaceFrameRateApplied: Boolean = false
@@ -973,7 +981,9 @@ vec4 hook() {
         player.setOptionString("deband", "no")
         player.setOptionString("cache", "yes")
         player.setOptionString("demuxer-max-bytes", if (lowMem) "16MiB" else "48MiB")
-        player.setOptionString("demuxer-max-back-bytes", if (lowMem) "6MiB" else "16MiB")
+        // Has to hold the video back to its last keyframe (10 s at 8 Mbps): a stream converted by the PC cannot be read
+        // again, and the picture stays black after the screen was left when that keyframe is gone.
+        player.setOptionString("demuxer-max-back-bytes", "16MiB")
         player.setOptionString("demuxer-readahead-secs", if (lowMem) "10" else "20")
         if (lowMem) {
             player.setOptionString("vd-lavc-threads", if (isTelevisionDevice() && !Process.is64Bit()) "4" else "2")
@@ -1194,6 +1204,19 @@ vec4 hook() {
             val win = activity?.window ?: return@post
             if (playing) win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    private fun reopenSoundIfStuck() = runMpvAsync { player ->
+        val isSoundToBlame = StuckSound.isSoundToBlame(
+            isWaitingForData = player.getPropertyBoolean("paused-for-cache") == true,
+            isSeeking = player.getPropertyBoolean("seeking") == true,
+            secondsReady = player.getPropertyDouble("demuxer-cache-duration") ?: 0.0,
+            isAllRead = player.getPropertyBoolean("demuxer-cache-idle") == true
+        )
+        if (isSoundToBlame && !player.getPropertyString("current-ao").isNullOrEmpty()) {
+            Log.w(TAG, "Playback stands still: opening the sound output again")
+            player.command("ao-reload")
         }
     }
 
@@ -2254,6 +2277,9 @@ vec4 hook() {
             mainHandler.post {
                 if (!destroyed) {
                     miniPlayPauseBtn?.setPausedState(value)
+                    stuckSound.reset()
+                    mainHandler.removeCallbacks(stuckSoundCheck)
+                    if (isPlaying) mainHandler.postDelayed(stuckSoundCheck, StuckSound.CHECK_MS)
                     if (isPlaying) requestAudioFocus()
                 }
             }

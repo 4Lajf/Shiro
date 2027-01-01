@@ -30,6 +30,11 @@ export const TRANSCODE_PROFILES = Object.freeze({
 })
 
 const MAX_CONCURRENT_TRANSCODES = 2
+/**
+ * About 2 s of film. A player that was left and opened again draws its picture from the last keyframe it still holds,
+ * and cannot read this stream twice. In frames, because NVENC does not make keyframes of `-force_key_frames`.
+ */
+const KEYFRAME_EVERY_FRAMES = '48'
 const MISSING_RECHECK_MS = 60_000
 
 let cachedFfmpegPath = ''
@@ -197,6 +202,7 @@ export function buildFfmpegTranscodeArgs (filePath, quality, startSec = 0, { enc
       '-c:v', enc
     )
   }
+  args.push('-g', KEYFRAME_EVERY_FRAMES)
 
   if (enc === 'h264_nvenc') {
     args.push('-preset', 'p4', '-rc', 'vbr', '-cq', profile.crf, '-maxrate', profile.maxrate, '-bufsize', profile.bufsize)
