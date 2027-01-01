@@ -85,6 +85,13 @@ await check('performExtensionFetch blocks DNS rebinding to private IPs', async (
   )
 })
 
+await check('behind a VPN app that answers every name with 198.18.x.x extensions work, and that address itself stays refused', async () => {
+  const deps = { lookupImpl: async () => [{ address: '198.18.0.7' }], fetchImpl: async () => new Response('found', { status: 200 }) }
+  const res = await performExtensionFetch('https://public.example.test/api', {}, deps)
+  assert.equal(new TextDecoder().decode(res.body), 'found')
+  await assert.rejects(performExtensionFetch('http://198.18.0.7/api', {}, deps), /private or local/i)
+})
+
 await check('performExtensionFetch blocks redirects to private IPs', async () => {
   await assert.rejects(
     performExtensionFetch('https://public.example.test/start', {}, {

@@ -16,7 +16,7 @@ import { lstatSync } from 'node:fs'
 import { link, mkdir, open, rename, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
 import { parseRelayServerInput, plainRelayError } from '@/modules/relayServerConfig.js'
-import { hostKind, isPublicHost, plainHost, readAddress } from '@/modules/netAddress.js'
+import { hostKind, isPublicDestination, isPublicHost, plainHost, readAddress } from '@/modules/netAddress.js'
 import { downloadRanges, isAboutSize } from './rangeDownload.js'
 import { onceFree } from './busyFiles.js'
 
@@ -86,7 +86,7 @@ async function resolvePublicPinnedAddress (hostname) {
     throw new Error(`Could not resolve host: ${bare}`)
   }
   for (const entry of addrs) {
-    if (isPrivateOrLoopbackHost(entry?.address)) {
+    if (!isPublicDestination(entry?.address)) {
       throw new Error('Blocked redirect to private or local network address')
     }
   }
@@ -126,7 +126,7 @@ async function classifyHostDns (hostname) {
     const ip = entry?.address
     if (!ip || isLinkLocalHost(ip)) return 'blocked'
     if (isLoopbackHost(ip)) hasLoopback = true
-    else if (isPrivateOrLoopbackHost(ip)) hasPrivate = true
+    else if (!isPublicDestination(ip)) hasPrivate = true
     else hasPublic = true
   }
   if (hasPublic && (hasPrivate || hasLoopback)) return 'mixed'

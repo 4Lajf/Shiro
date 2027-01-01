@@ -3,7 +3,7 @@ import http from 'node:http'
 import https from 'node:https'
 import net from 'node:net'
 import zlib from 'node:zlib'
-import { isPublicAddress, isPublicHost, readAddress } from '../../../common/modules/netAddress.js'
+import { isPublicAddress, isPublicDestination, isPublicHost, readAddress } from '../../../common/modules/netAddress.js'
 
 /**
  * Main-process CORS-free fetch proxy for extension Web Workers in packaged production Electron
@@ -79,7 +79,7 @@ export async function assertPublicHttpUrl (targetUrl, deps = {}) {
   if (!Array.isArray(resolved) || resolved.length === 0) {
     throw new Error(`DNS resolution returned no addresses for ${host}`)
   }
-  if (resolved.some((r) => !isPublicAddress(r?.address))) {
+  if (resolved.some((r) => !isPublicDestination(r?.address))) {
     throw new Error('Access denied: hostname resolved to a private or local IP address')
   }
   const firstAddress = String(resolved[0]?.address || '').trim() || null

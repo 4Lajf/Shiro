@@ -93,6 +93,17 @@ export function isPublicAddress (raw) {
   return address?.kind === 'public' && isReachedAsWritten(address)
 }
 
+/**
+ * Whether an address that a public name was looked up to is one of the internet. More than a written one may be: `nat64` is how a network
+ * without IPv4 reaches a server, and a VPN or proxy app (Clash, sing-box) answers every name with one of 198.18.0.0/15, which it then carries
+ * to the server of that name. No home network uses that range.
+ * @param {unknown} address
+ */
+export function isPublicDestination (address) {
+  const { kind, carrier } = readAddress(address) || {}
+  return isPublicAddress(address) || (kind === 'public' && carrier === 'nat64') || /^198\.1[89]\.\d+\.\d+$/.test(plainHost(address))
+}
+
 /** @param {{ carrier: Carrier } | null} address null for a name */
 const isReachedAsWritten = (address) => !address || address.carrier === '' || address.carrier === 'mapped'
 

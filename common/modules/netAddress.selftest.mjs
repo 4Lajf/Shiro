@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readAddress, hostKind, hostOfUrl, isHomeHost, isLoopbackHost, isPublicAddress, isPublicHost } from './netAddress.js'
+import { readAddress, hostKind, hostOfUrl, isHomeHost, isLoopbackHost, isPublicAddress, isPublicDestination, isPublicHost } from './netAddress.js'
 import { isPublicInternetHost } from './publicHost.js'
 
 const KINDS = {
@@ -27,6 +27,11 @@ for (const [address, carrier] of Object.entries(INSIDE)) {
   assert.deepEqual([isHomeHost(address), isPublicHost(address), isPublicAddress(address)], [false, false, false], address)
 }
 assert.deepEqual([readAddress('64:ff9b::808:808'), isPublicAddress('64:ff9b::808:808')], [{ kind: 'public', carrier: 'nat64' }, false])
+
+// Where a public name led to: a network without IPv4 and a VPN app that answers every name itself carry it on to the server.
+assert.deepEqual(['8.8.8.8', '64:ff9b::808:808', '198.18.0.1', '198.19.255.255'].map(isPublicDestination), Array(4).fill(true))
+assert.deepEqual(['10.0.0.1', '127.0.0.1', '169.254.169.254', '100.64.0.1', '64:ff9b::c0a8:101', '2002:c0a8:101::1', '198.17.0.1.', '198.20.0.1', '192.0.2.1', 'example.com', '', null].map(isPublicDestination),
+  [false, false, false, false, false, false, true, true, false, false, false, false])
 
 // A name is no address, and what a look-up gave has to be one.
 for (const text of ['example.com', '', ':::', '1:2:3', '1:2:3:4:5:6:7:8:9', '::1::', '1.2.3', '1.2.3.4.5', '::1.2.3.999', undefined]) assert.equal(readAddress(text), null, String(text))

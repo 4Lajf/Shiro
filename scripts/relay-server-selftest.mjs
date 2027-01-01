@@ -472,7 +472,7 @@ assert.deepEqual(normalizeRelayServerConfig({ url: 'downloads.example.com', toke
   await new Promise((resolve) => host.listen(0, '127.0.0.1', resolve))
   const { lookup } = dns
   const { request } = http
-  const stand = { '2001:4860::1': { address: '::1', family: 6 }, '93.184.216.34': { address: '127.0.0.1', family: 4 } }
+  const stand = { '2001:4860::1': { address: '::1', family: 6 }, '93.184.216.34': { address: '127.0.0.1', family: 4 }, '198.18.0.7': { address: '127.0.0.1', family: 4 } }
   let answers = []
   let lookups = 0
   let requests = 0
@@ -482,7 +482,7 @@ assert.deepEqual(normalizeRelayServerConfig({ url: 'downloads.example.com', toke
   http.request = (...args) => { requests++; return request(...args.map((arg) => (arg?.lookup ? standIn(arg) : arg))) }
   syncBuiltinESMExports()
   try {
-    const both = Object.keys(stand).map((address) => ({ address, family: address.includes(':') ? 6 : 4 }))
+    const both = Object.keys(stand).slice(0, 2).map((address) => ({ address, family: address.includes(':') ? 6 : 4 }))
     const url = `http://two.example.com:${host.address().port}/f.torrent`
     for (const scope of [{ _requirePublic: true }, { _allowedPrivateHost: 'two.example.com' }]) {
       answers = [both, [{ address: '127.0.0.1', family: 4 }]]
@@ -490,6 +490,9 @@ assert.deepEqual(normalizeRelayServerConfig({ url: 'downloads.example.com', toke
       assert.equal(await (await nodeHttpFetch(url, scope)).text(), 'answered', 'the second address answers')
       assert.equal(lookups, 1, 'the name is not looked up again for the connection')
     }
+    answers = [[{ address: '198.18.0.7', family: 4 }]]
+    assert.equal(await (await nodeHttpFetch(url, { _requirePublic: true })).text(), 'answered', 'a VPN app that answers every name itself')
+    await assert.rejects(nodeHttpFetch('http://198.18.0.7/f', { _requirePublic: true }), /private or local/i)
     answers = [both]
     assert.equal(Buffer.from(await fetchSafeTorrentBytes(url)).toString(), 'answered', 'a link to a torrent file as well')
     requests = 0
