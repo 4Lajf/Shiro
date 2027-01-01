@@ -717,7 +717,7 @@
       chapters = null
     }
     thumbnails.clear()
-    engine.destroy().catch(() => {})
+    engine.destroy().catch(() => {}).then(() => deleteWatchedCopy())
   })
 
   export function playFile (file) {
@@ -1312,6 +1312,7 @@
       src = ''
       buffering = true
       current = null
+      deleteWatchedCopy()
       metadataLoadedFor = null
       progressLoadedFor = null
       lastAnnouncedFileKey = ''
@@ -1537,6 +1538,7 @@
       }
       current = file
       setCurrent(file)
+      deleteWatchedCopy(file.path)
     }
   }
 
@@ -4169,6 +4171,14 @@
   /** An outside player has finished this episode: the next one follows once. */
   let externalDone = false
   let offlineThresholdHandled = false
+  /** The episode watched in this file. Its copy on the phone is deleted once the player leaves the file: until then it plays from it. */
+  let watchedEpisode = null
+
+  /** @param {string} [opened] the file that is played now: the same copy can have been opened again */
+  function deleteWatchedCopy (opened) {
+    if (watchedEpisode) cleanupWatchedOfflineEpisode(watchedEpisode.id, watchedEpisode.episode, opened).catch(() => {})
+    watchedEpisode = null
+  }
 
   function completionThreshold () {
     const threshold = (Number($settings.playerAutocompleteThreshold) || 85) / 100
@@ -4187,6 +4197,7 @@
     if (safeduration && currentTime && (engine.ready || externalPlayerReady) && (currentTime >= safeduration * threshold)) {
       if (!offlineThresholdHandled && media?.media?.id && media?.episode != null) {
         offlineThresholdHandled = true
+        watchedEpisode = { id: media.media.id, episode: media.episodeRange?.last ?? media.episode }
         smartPrefetchNextEpisodes({
           anilistId: media.media.id,
           afterEpisode: lastEpisodePlaying(media),

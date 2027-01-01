@@ -1063,11 +1063,14 @@ export async function removeOfflineEpisode (episodeId) {
   })
 }
 
-/** Auto-delete local offline copy once an episode finishes when `autoDeleteOfflineWatched` is explicitly enabled. */
-export async function cleanupWatchedOfflineEpisode (anilistId, episode) {
+/**
+ * Auto-delete local offline copy once an episode was watched when `autoDeleteOfflineWatched` is explicitly enabled.
+ * @param {number} anilistId @param {number} episode @param {string} [playing] the file that is playing: a copy in use stays
+ */
+export async function cleanupWatchedOfflineEpisode (anilistId, episode, playing = '') {
   if (!isOfflineCacheSupported() || settings.value?.autoDeleteOfflineWatched !== true) return false
   const hit = getOfflineEpisode(anilistId, episode)
-  if (!hit?.id) return false
+  if (!hit?.id || (playing && hit.localPath === playing)) return false
   const spanLast = Number(hit?.span?.last)
   if (Number.isFinite(spanLast) && spanLast > 0 && Number(episode) < spanLast) return false
   return removeOfflineEpisode(hit.id)

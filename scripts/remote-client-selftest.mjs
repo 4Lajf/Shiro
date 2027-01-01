@@ -1509,7 +1509,7 @@ try {
     const { SUPPORTS } = await import('@/modules/support.js')
     const { cache, caches } = await import('@/modules/cache.js')
     const { playRemoteEpisode } = await import('@/modules/remoteServer/client.js')
-    const { removeOfflineEpisode, enforceOfflineStorageCap, getOfflineEpisodeById, offlineEpisodes } = await import('@/modules/remoteServer/offlineCache.js')
+    const { removeOfflineEpisode, cleanupWatchedOfflineEpisode, enforceOfflineStorageCap, getOfflineEpisodeById, offlineEpisodes } = await import('@/modules/remoteServer/offlineCache.js')
     const KEY = 'offlineRemoteEpisodes'
     const real = { isAndroid: SUPPORTS.isAndroid, isTV: SUPPORTS.isTV }
     const before = settings.value
@@ -1543,6 +1543,15 @@ try {
       assert.deepEqual(globalThis.__phoneFiles, files('both', 'mine'), 'the other account still has it')
       assert.equal(await removeOfflineEpisode('mine'), true)
       assert.deepEqual(globalThis.__phoneFiles, files('both'), 'nobody else has it')
+
+      // A watched one goes when the viewer wants that, but not while it is the file that plays.
+      lists(rec('watched'))
+      assert.equal(await cleanupWatchedOfflineEpisode(4000, 1), false, 'the setting is off')
+      settings.value = { ...before, autoDeleteOfflineWatched: true }
+      assert.equal(await cleanupWatchedOfflineEpisode(4000, 1, '/data/watched.mkv'), false)
+      assert.equal(await cleanupWatchedOfflineEpisode(4000, 1, '/data/next.mkv'), true)
+      assert.equal(getOfflineEpisodeById('watched'), null)
+      settings.value = before
 
       // Making room takes only what this account alone has.
       globalThis.__phoneFiles = files('both', 'mine')
