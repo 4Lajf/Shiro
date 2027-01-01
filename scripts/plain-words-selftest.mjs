@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { RANK_OUTAGE_MESSAGES } from '../common/modules/seasonal/grab/rankedModal.js'
 import { formatDangerousFilesMessage, formatSkippedDangerousFilesMessage } from '../common/modules/torrentSafety.js'
 import { plainStatusLine, joinLines, plainTorrentNotice, plainTorboxError, plainUsenetError, plainSyncplayError, plainFileError, plainErrorDescription, plainErrorNote, plainShownError, plainMigrationStatus, ownLines, WORDS } from '../common/modules/plainWords.js'
+import { engineSource } from './sourceOf.mjs'
 
 const TECHNICAL = /torrent|magnet|tracker|seeder|cache|reannounce|engine|webtorrent|\bport\b|\bhttp\b|\b\d{3}\b|too many requests|unavailable/i
 
@@ -28,7 +29,7 @@ for (const [d, st] of [['Failed making request to Anilist!\nTry again in a minut
 }
 
 // Every literal the engine dispatches as a notice, with sample values for its template parts.
-const src = readFileSync(new URL('../client/core/webtorrent.js', import.meta.url), 'utf8')
+const src = engineSource()
 const notices = []
 for (const m of src.matchAll(/this\.dispatch\('(info|warn|error)',\s*(['`])((?:\\.|(?!\2).)*)\2/g)) {
   notices.push({ type: m[1], text: m[3].replace(/\$\{[^}]*\}/g, '3') })

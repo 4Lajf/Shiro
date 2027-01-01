@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { TorBoxClient, extractInfoHashFromText, torboxWritePlaces, TORBOX_DL_URL_TTL_MS } from '../client/lib/torbox.js'
 import { LocalFileServer, RemoteHttpFile } from '../client/lib/localFileServer.js'
 import { hideSecrets, withoutSecrets, isSecretKey } from '../common/modules/settingsSecrets.js'
+import { engineSource } from './sourceOf.mjs'
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
@@ -332,7 +333,7 @@ assert.equal(isSecretKey('torboxApiKey'), true, 'torboxApiKey recognized as secr
 assert.equal(hideSecrets({ torboxApiKey: 'SECRET-TB-KEY', torboxEnabled: true }).torboxApiKey, '(hidden)')
 assert.equal('torboxApiKey' in withoutSecrets({ torboxApiKey: 'SECRET-TB-KEY', torboxEnabled: true }), false)
 
-const workerSrc = read('client/core/webtorrent.js')
+const workerSrc = engineSource()
 assert.match(workerSrc, /torboxApiKey:\s*'\(hidden\)'/, 'webtorrent.js scrubs torboxApiKey in constructor debug log')
 assert.match(workerSrc, /case 'torbox_check_cached':/, 'webtorrent.js handles torbox_check_cached')
 assert.match(workerSrc, /case 'torbox_test_key':/, 'webtorrent.js handles torbox_test_key')

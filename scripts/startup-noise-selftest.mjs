@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createChangelogFetcher, mapLogs, CHANGELOG_COOLDOWN_MS, CHANGELOG_NOT_FOUND_COOLDOWN_MS } from '../common/modules/changelogFetch.js'
+import { engineSource } from './sourceOf.mjs'
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
@@ -15,7 +16,7 @@ const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').re
   // WebTorrent's own ConnPool._onUTPError already disables uTP and keeps TCP running, then emits client 'error'.
   // Verify TorrentClient.dispatchError filters non-fatal bind/listen EACCES/EADDRINUSE (and idle EACCES/EADDRINUSE)
   // so fresh signed-out start never toasts "A download ran into a problem".
-  const wtSrc = read('client/core/webtorrent.js')
+  const wtSrc = engineSource()
   assert.match(wtSrc, /bind\|listen.*EACCES\|EADDRINUSE/, 'dispatchError filters non-fatal bind EACCES/EADDRINUSE')
   assert.match(wtSrc, /!this\.torrents\?\.length && .*EACCES\|EADDRINUSE/, 'dispatchError suppresses bind EACCES/EADDRINUSE when idle')
 }

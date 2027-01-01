@@ -27,6 +27,7 @@ import { LocalFileServer, RemoteHttpFile } from '../client/lib/localFileServer.j
 import { hideSecrets, withoutSecrets, keepLocalSecrets, makeBackup } from '../common/modules/settingsSecrets.js'
 import { hideTokens } from '../common/modules/logSecrets.js'
 import { plainTorrentNotice } from '../common/modules/plainWords.js'
+import { engineSource } from './sourceOf.mjs'
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
@@ -507,7 +508,7 @@ assert.deepEqual(normalizeRelayServerConfig({ url: 'downloads.example.com', toke
 }
 
 // 4. Wiring checks across worker, preloads, bridge, defaults, and Settings UI
-const workerSrc = read('client/core/webtorrent.js')
+const workerSrc = engineSource()
 assert.match(workerSrc, /relayServer:\s*\{[\s\S]*?token:\s*safeLogSettings\.relayServer\.token\s*\?\s*'\(hidden\)'/, 'webtorrent.js scrubs relayServer.token in constructor log')
 assert.match(workerSrc, /case 'relay_test':/, 'webtorrent.js handles relay_test')
 assert.match(workerSrc, /tryOpenRelayStream/, 'webtorrent.js wires relay stream fast-path')

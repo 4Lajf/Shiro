@@ -9,6 +9,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { indexedDB } from 'fake-indexeddb'
+import { engineSource } from './sourceOf.mjs'
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
@@ -424,7 +425,7 @@ const { listVideoFiles } = await import('../electron/src/main/libraryFs.js')
   assert.match(worker, /URL\.revokeObjectURL\(blobUrl\)/, 'Extension worker revokes blob URL after dynamic import')
   assert.match(worker, /#setCache\(/, 'A6: Extension worker uses shared bounded cache helper for both query and queryList')
 
-  const wt = read('client/core/webtorrent.js')
+  const wt = engineSource()
   assert.match(wt, /if \(statsKey === lastStatsKey && now - lastStatsSentAt < 5_000\) return/, 'R1: WebTorrent skips identical 200ms stats IPC with a 5s heartbeat for late listeners')
   assert.match(wt, /const idleKey = JSON\.stringify\(shelfRows\)/, 'R1: WebTorrent idle 5s activity dedupe covers full shelf row state')
   assert.match(wt, /if \(idleKey === lastIdleActivityKey && now - lastIdleActivitySentAt < 20_000\) return/, 'R3: WebTorrent idle activity dedupe includes 20s heartbeat matching RESUME_GRACE_MS')
