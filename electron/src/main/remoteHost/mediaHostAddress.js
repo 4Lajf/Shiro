@@ -40,16 +40,16 @@ const isLinkLocalAddr = (ip) => {
 
 /**
  * Resolve the host of a media server and say what kind of address it is: 'public', 'private', 'loopback', 'blocked' or 'error'.
- * `addr` is the one address the request is then pinned to.
+ * `addrs` are the addresses of that kind, the only ones the request may connect to: each is tried until one answers (`localhost` is
+ * often `::1` first, where a server on IPv4 does not listen). `addr` is the first of them.
  */
 export const resolveClassifiedHopAddress = async (hostname, lookupImpl = dnsLookup) => {
   const bare = canonicalHost(hostname)
   if (!bare || isLinkLocalAddr(bare)) return { kind: 'blocked', error: 'Blocked link-local or invalid address' }
   const ipFamily = net.isIP(bare)
   if (ipFamily) {
-    if (isLoopbackAddr(bare)) return { kind: 'loopback', addr: { address: bare, family: ipFamily } }
-    if (isPrivateOrReservedIp(bare)) return { kind: 'private', addr: { address: bare, family: ipFamily } }
-    return { kind: 'public', addr: { address: bare, family: ipFamily } }
+    const addr = { address: bare, family: ipFamily }
+    return { kind: isLoopbackAddr(bare) ? 'loopback' : isPrivateOrReservedIp(bare) ? 'private' : 'public', addr, addrs: [addr] }
   }
   const syntacticallyLoopback = isLoopbackAddr(bare)
   let addrs
@@ -65,14 +65,13 @@ export const resolveClassifiedHopAddress = async (hostname, lookupImpl = dnsLook
   // addresses beside the one that works, and with a public IPv6 one beside the one at home.
   const reachable = addrs.filter((a) => a?.address && !isLinkLocalAddr(a.address))
   if (!reachable.length) return { kind: 'blocked', error: 'Blocked link-local network address' }
-  const loopback = reachable.find((a) => isLoopbackAddr(a.address))
-  if (loopback && !syntacticallyLoopback) {
+  const loopback = reachable.filter((a) => isLoopbackAddr(a.address))
+  if (loopback.length && !syntacticallyLoopback) {
     return { kind: 'blocked', error: 'Blocked hostname resolving to loopback address' }
   }
-  const privateAddr = reachable.find((a) => isPrivateOrReservedIp(a.address))
-  const chosen = loopback || privateAddr || reachable[0]
-  const addr = { address: chosen.address, family: chosen.family || net.isIP(chosen.address) || 4 }
-  if (loopback) return { kind: 'loopback', addr }
-  if (privateAddr) return { kind: 'private', addr }
-  return { kind: 'public', addr }
+  const atHome = reachable.filter((a) => isPrivateOrReservedIp(a.address))
+  const kind = loopback.length ? 'loopback' : atHome.length ? 'private' : 'public'
+  const allowed = (loopback.length ? loopback : atHome.length ? atHome : reachable)
+    .map((a) => ({ address: a.address, family: a.family || net.isIP(a.address) || 4 }))
+  return { kind, addr: allowed[0], addrs: allowed }
 }

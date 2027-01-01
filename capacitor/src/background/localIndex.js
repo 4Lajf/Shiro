@@ -5,7 +5,7 @@ import { createEmbeddedLocalIndexServer, sanitizeUpstreamIndexUrl, scrubLocalInd
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode } from '../../../electron/src/main/localIndex/network.js'
 import { normalizeSeedUrl } from '../../../electron/src/main/localIndex/seedStore.js'
 import { configForAccount, configWithoutExtension, cleanPorts, cleanSetAside, portsBefore, shownConfig } from '../../../electron/src/main/localIndex/accounts.js'
-import { readJsonKept, writeJsonAtomic } from '../../../electron/src/main/atomicJson.js'
+import { openKeptSettings, openKeptCopy } from '../../../electron/src/main/atomicJson.js'
 import { hideTokens, rememberPrivate } from '../../../common/modules/logSecrets.js'
 import { privateAddressTexts } from '../../../common/modules/urlSecrets.js'
 
@@ -28,8 +28,6 @@ const DEFAULT_CONFIG = Object.freeze({
   autoCatchup: false,
   autoCatchupExplicit: false
 })
-
-const writePrettyJson = (file, data) => writeJsonAtomic(file, data, { pretty: true })
 
 let attachedController = null
 
@@ -69,46 +67,27 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
     rememberPrivate([next.remoteIndexUrl, next.sourcesUrl, ...Object.values(next.setAside).map((server) => server.remoteIndexUrl)].flatMap(privateAddressTexts))
     return next
   }
-  const savedConfig = readJsonKept(configPath, { tries: 3 })
-  let config = configFrom(savedConfig.data)
-  /** The file is there but could not be read: nothing is written over it, and it is asked for again at every use. */
-  let configUnread = savedConfig.unread
-  /** The settings changed meanwhile, put on top of the file once it can be read. @type {Set<string>} */
-  const changedMeanwhile = new Set()
+  const kept = openKeptSettings(configPath)
+  let config = configFrom(kept.saved)
   /** As `configForAccount` takes them. */
   let wiredMeanwhile = [false, false]
 
   /** The settings that could not be read at the start, once they can be. */
   function readConfigLate () {
-    if (!configUnread) return
-    const { data, unread } = readJsonKept(configPath)
-    if (unread) return
-    configUnread = false
     // The account is changed first: what was changed meanwhile is that account's.
-    config = configFrom({ ...configForAccount(configFrom(data), config.account, ...wiredMeanwhile), ...Object.fromEntries([...changedMeanwhile].map((key) => [key, config[key]])) })
-    if (changedMeanwhile.size) saveConfig([])
+    const late = kept.readLate(config, (saved) => configForAccount(configFrom(saved), config.account, ...wiredMeanwhile))
+    if (!late) return
+    config = configFrom(late)
+    if (kept.hasChanges) saveConfig([])
     server.setSourcesUrl(config.sourcesUrl)
     server.setUpstreamUrl(config.remoteIndexUrl)
     server.setAutoCatchup?.(config.autoCatchup === true)
   }
 
   /** @param {string[]} changed the settings this write is for */
-  function saveConfig (changed) {
-    if (configUnread) return changed.forEach((key) => changedMeanwhile.add(key))
-    try { writePrettyJson(configPath, config) } catch {}
-  }
+  const saveConfig = (changed) => kept.save(config, changed)
 
-  const savedSnapshot = readJsonKept(snapshotPath, { tries: 3 })
-  let extensionSnapshot = savedSnapshot.data
-  let snapshotUnread = savedSnapshot.unread
-  function snapshotNow () {
-    if (snapshotUnread) {
-      const { data, unread } = readJsonKept(snapshotPath)
-      snapshotUnread = unread
-      extensionSnapshot ||= data
-    }
-    return extensionSnapshot
-  }
+  const snapshot = openKeptCopy(snapshotPath)
 
   /** @type {Map<string, { resolve: Function, onProgress?: Function, onPartial?: Function, timer: any }>} */
   const pendingBuilds = new Map()
@@ -150,10 +129,10 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
     autoCatchup: config.autoCatchup === true,
     memoryMb: 24, // a phone has less to spare than a PC
     syncsOnceADay: true,
-    getExtensionSnapshot: snapshotNow,
+    getExtensionSnapshot: snapshot.get,
     buildMiss: requestMissBuild,
     onStatusChange: (status) => {
-      sendToRenderer('localIndex:status', { supported: true, config: shownConfig(config), isUnread: configUnread, ...status })
+      sendToRenderer('localIndex:status', { supported: true, config: shownConfig(config), isUnread: kept.isUnread, ...status })
     },
     log: (...args) => console.log('[local-index]', ...args.map((arg) => hideTokens(typeof arg === 'string' ? arg : String(arg))))
   })
@@ -162,16 +141,15 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
     return {
       supported: true,
       config: shownConfig(config),
-      isUnread: configUnread, // then these are not the viewer's
+      isUnread: kept.isUnread, // then these are not the viewer's
       ...server.getStatus()
     }
   }
 
   async function handleMethod (method, payload = {}) {
     readConfigLate()
-    snapshotNow()
-    if (method === 'getStatus' && config.enabled && !configUnread && !server.getStatus().running && savedConfig.unread) {
-      await server.start({ port: config.port, exposeMode: config.exposeMode, sourcesUrl: config.sourcesUrl }).catch(() => {}) // not started with the app: see configUnread
+    if (method === 'getStatus' && config.enabled && !kept.isUnread && !server.getStatus().running && kept.wasUnread) {
+      await server.start({ port: config.port, exposeMode: config.exposeMode, sourcesUrl: config.sourcesUrl }).catch(() => {}) // not started with the app: see kept.isUnread
     }
     switch (method) {
       case 'getStatus':
@@ -189,13 +167,13 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
           : (config.indexSetting || 'indexUrl')
         if (manifest) {
           const extensionKey = String(payload.extensionKey || config.extensionKey || '')
-          extensionSnapshot = {
+          const before = snapshot.get()
+          snapshot.put({
             extensionKey,
             indexSetting,
             manifest,
-            code: code || (extensionSnapshot?.extensionKey === extensionKey && extensionSnapshot.code) || null // never that of another one
-          }
-          if (!snapshotUnread) try { writePrettyJson(snapshotPath, extensionSnapshot) } catch {}
+            code: code || (before?.extensionKey === extensionKey && before.code) || null // never that of another one
+          })
         }
         if (typeof payload.sourcesUrl === 'string' && payload.sourcesUrl.trim()) {
           const safe = normalizeSeedUrl(payload.sourcesUrl)
@@ -346,7 +324,7 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
     server.start({ port: config.port, exposeMode: config.exposeMode, sourcesUrl: config.sourcesUrl })
       .then((st) => console.log(`[local-index] auto-started at ${st.localUrl}${st.tailscaleAttached ? ` (Tailscale: ${st.tailscaleUrl})` : ''}`))
       .catch((err) => console.error('[local-index] auto-start failed:', hideTokens(String(err?.message || err))))
-  } else if (!configUnread) { // not known to be off: its files stay
+  } else if (!kept.isUnread) { // not known to be off: its files stay
     const st = server.getStatus()
     if (st.seedDiskBytes > 0 || st.cachedFiles > 0) {
       console.log(`[local-index] cleaning up ${(st.seedDiskBytes / (1024 * 1024)).toFixed(1)} MB of residual local-index files while disabled`)

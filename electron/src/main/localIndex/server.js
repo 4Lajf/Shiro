@@ -23,7 +23,7 @@ import { OWN_NETWORK_NAME, usableIndexUrl } from '../../../../common/modules/hom
 import { shownHost } from '../../../../common/modules/urlSecrets.js'
 import { openSeedStore, importSeed, compactLegacySeed, cleanupOrphanedSeedTemps, purgeSeedDir, getDirectoryDiskBytes, normalizeSeedUrl, fetchSeedChecked } from './seedStore.js'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls } from './network.js'
-import { listenHttpServer, closeHttpServer } from '../lib/httpServer.js'
+import { listenHttpServer, createServerAddresses } from '../lib/httpServer.js'
 import { readJsonKept, writeJsonAtomic } from '../atomicJson.js'
 
 const DAY_MS = 86400_000
@@ -337,14 +337,10 @@ export function createEmbeddedLocalIndexServer (opts) {
   let queueRunning = false
   let catchupStartTimer = null
   let catchupInterval = null
-  let tailscaleWatchTimer = null
 
   let portInUse = false
   let lastError = null
   /** @type {http.Server[]} */
-  let servers = []
-  let tailscaleServer = null
-  let attachedTailscaleIp = null
 
   const stats = {
     startedAt: null,
@@ -389,7 +385,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     const net = detectNetwork()
     const tailscaleAttached = exposeMode === 'lan'
       ? (running && !!net.tailscaleIp)
-      : (running && exposeMode === 'tailscale' && !!attachedTailscaleIp && attachedTailscaleIp === net.tailscaleIp)
+      : (running && exposeMode === 'tailscale' && !!addresses.tailscaleIp && addresses.tailscaleIp === net.tailscaleIp)
     const urls = buildServerUrls({
       port: running ? boundPort : port,
       tailscaleIp: net.tailscaleIp,
@@ -1729,49 +1725,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   const listenOn = (bindHost, targetPort) =>
     listenHttpServer(handleRequest, bindHost, targetPort, (err) => log('[localIndex] server error:', err?.message || err))
 
-  const closeServer = closeHttpServer
-
-  let tailscaleSyncGen = 0
-  let tailscaleSyncPromise = null
-
-  async function syncTailscaleListener () {
-    if (!running || exposeMode !== 'tailscale' || tailscaleSyncPromise) return
-    const gen = tailscaleSyncGen
-    const run = (async () => {
-      const { tailscaleIp } = detectNetwork()
-      if (tailscaleIp && attachedTailscaleIp === tailscaleIp && tailscaleServer) return
-
-      if (tailscaleServer) {
-        const old = tailscaleServer
-        tailscaleServer = null
-        attachedTailscaleIp = null
-        servers = servers.filter((s) => s !== old)
-        await closeServer(old)
-      }
-
-      if (!running || exposeMode !== 'tailscale' || gen !== tailscaleSyncGen) return
-      if (tailscaleIp) {
-        try {
-          const res = await listenOn(tailscaleIp, boundPort)
-          if (!running || exposeMode !== 'tailscale' || gen !== tailscaleSyncGen) {
-            await closeServer(res.server)
-            return
-          }
-          tailscaleServer = res.server
-          attachedTailscaleIp = tailscaleIp
-          servers.push(res.server)
-          log(`attached Tailscale listener on http://${tailscaleIp}:${boundPort}`)
-          emitStatus()
-        } catch (err) {
-          log(`could not bind Tailscale IP ${tailscaleIp}:${boundPort}:`, err?.message || err)
-        }
-      }
-    })()
-    tailscaleSyncPromise = run
-    try { await run } finally {
-      if (tailscaleSyncPromise === run) tailscaleSyncPromise = null
-    }
-  }
+  const addresses = createServerAddresses({ listenOn, tailscaleIpNow: () => detectNetwork().tailscaleIp, log, onChange: () => emitStatus() })
 
   async function downloadAndImportSeed ({ seedUrl: explicitSeedUrl = '', seedMetaUrl: explicitMetaUrl = '', force = false, onProgress = null } = {}) {
     if (seedImporting) return { skipped: true, alreadyImporting: true }
@@ -1960,30 +1914,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     lastError = null
 
     try {
-      if (exposeMode === 'lan') {
-        const res = await listenOn('0.0.0.0', port)
-        servers = [res.server]
-        boundPort = res.port
-      } else {
-        const local = await listenOn('127.0.0.1', port)
-        servers = [local.server]
-        boundPort = local.port
-        if (exposeMode === 'tailscale') {
-          const { tailscaleIp } = detectNetwork()
-          if (tailscaleIp) {
-            try {
-              const ts = await listenOn(tailscaleIp, boundPort)
-              tailscaleServer = ts.server
-              attachedTailscaleIp = tailscaleIp
-              servers.push(ts.server)
-            } catch (err) {
-              log(`Tailscale bind skipped (${tailscaleIp}:${boundPort}):`, err?.message || err)
-            }
-          }
-          tailscaleWatchTimer = setInterval(() => { syncTailscaleListener().catch(() => {}) }, 30_000)
-          tailscaleWatchTimer.unref?.()
-        }
-      }
+      boundPort = await addresses.open(exposeMode, port)
       running = true
       stats.startedAt = new Date().toISOString()
       maybeCompactLegacySeed()
@@ -1995,10 +1926,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       emitStatus()
       return getStatus()
     } catch (err) {
-      for (const s of servers) await closeServer(s)
-      servers = []
-      tailscaleServer = null
-      attachedTailscaleIp = null
+      await addresses.close()
       running = false
       if (err?.code === 'EADDRINUSE') {
         // The other program may only be there for a while.
@@ -2019,21 +1947,14 @@ export function createEmbeddedLocalIndexServer (opts) {
   async function close () {
     stopRetry()
     running = false
-    tailscaleSyncGen++
     dropRunningSync()
     if (catchupStartTimer) { clearTimeout(catchupStartTimer); catchupStartTimer = null }
     if (catchupInterval) { clearInterval(catchupInterval); catchupInterval = null }
     if (deltaSyncStartTimer) { clearTimeout(deltaSyncStartTimer); deltaSyncStartTimer = null }
     if (deltaSyncInterval) { clearInterval(deltaSyncInterval); deltaSyncInterval = null }
-    if (tailscaleWatchTimer) { clearInterval(tailscaleWatchTimer); tailscaleWatchTimer = null }
     clearTimeout(trimTimer)
     if (askedTimer) saveAsked()
-    if (tailscaleSyncPromise) await tailscaleSyncPromise.catch(() => {})
-    const active = servers
-    servers = []
-    tailscaleServer = null
-    attachedTailscaleIp = null
-    for (const s of active) await closeServer(s)
+    await addresses.close()
     lists.forget()
     emitStatus()
   }
@@ -2057,7 +1978,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     syncDelta: syncDeltaFromUpstream,
     downloadAndImportSeed,
     cancelSeedImport,
-    syncTailscaleListener,
+    syncTailscaleListener: () => addresses.sync(),
     setSourcesUrl (next) {
       sourcesUrl = normalizeSeedUrl(next)
       manifestTrackersAt = 0

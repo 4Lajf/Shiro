@@ -6,7 +6,7 @@ import { createEmbeddedLocalIndexServer, sanitizeUpstreamIndexUrl, scrubLocalInd
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode } from './network.js'
 import { normalizeSeedUrl } from './seedStore.js'
 import { configForAccount, configWithoutExtension, cleanPorts, cleanSetAside, portsBefore, shownConfig } from './accounts.js'
-import { readJsonKept, writeJsonAtomic } from '../atomicJson.js'
+import { openKeptSettings, openKeptCopy } from '../atomicJson.js'
 import { isDev } from '../userDataInit.js'
 import { rememberPrivate } from '@/modules/logSecrets.js'
 import { privateAddressTexts } from '@/modules/urlSecrets.js'
@@ -28,8 +28,6 @@ const DEFAULT_CONFIG = Object.freeze({
 })
 
 const sanitizeExternalIndexUrl = sanitizeUpstreamIndexUrl
-
-const writePrettyJson = (file, data) => writeJsonAtomic(file, data, { pretty: true })
 
 /**
  * Attach Shiro's embedded local index server to the Electron App lifecycle and expose
@@ -64,45 +62,27 @@ export function attachLocalIndex (appCtx) {
     rememberPrivate([next.remoteIndexUrl, next.sourcesUrl, ...Object.values(next.setAside).map((server) => server.remoteIndexUrl)].flatMap(privateAddressTexts))
     return next
   }
-  const savedConfig = readJsonKept(configPath, { tries: 3 })
-  let config = configFrom(savedConfig.data)
-  /** The file is there but could not be read: nothing is written over it, and it is asked for again at every use. */
-  let configUnread = savedConfig.unread
-  /** The settings changed meanwhile, put on top of the file once it can be read. @type {Set<string>} */
-  const changedMeanwhile = new Set()
+  const kept = openKeptSettings(configPath)
+  let config = configFrom(kept.saved)
   /** As `configForAccount` takes them. */
   let wiredMeanwhile = [false, false]
 
   /** The settings that could not be read at the start, once they can be. */
   function readConfigLate () {
-    if (!configUnread) return
-    const { data, unread } = readJsonKept(configPath)
-    if (unread) return
-    configUnread = false
     // The account is changed first: what was changed meanwhile is that account's.
-    config = configFrom({ ...configForAccount(configFrom(data), config.account, ...wiredMeanwhile), ...Object.fromEntries([...changedMeanwhile].map((key) => [key, config[key]])) })
+    const late = kept.readLate(config, (saved) => configForAccount(configFrom(saved), config.account, ...wiredMeanwhile))
+    if (!late) return
+    config = configFrom(late)
+    if (kept.hasChanges) saveConfig([])
     server.setSourcesUrl(config.sourcesUrl)
     server.setUpstreamUrl(config.remoteIndexUrl)
     server.setAutoCatchup(config.autoCatchup !== false)
   }
 
   /** @param {string[]} changed the settings this write is for */
-  function saveConfig (changed) {
-    if (configUnread) return changed.forEach((key) => changedMeanwhile.add(key))
-    try { writePrettyJson(configPath, config) } catch {}
-  }
+  const saveConfig = (changed) => kept.save(config, changed)
 
-  const savedSnapshot = readJsonKept(snapshotPath, { tries: 3 })
-  let extensionSnapshot = savedSnapshot.data
-  let snapshotUnread = savedSnapshot.unread
-  function snapshotNow () {
-    if (snapshotUnread) {
-      const { data, unread } = readJsonKept(snapshotPath)
-      snapshotUnread = unread
-      extensionSnapshot ||= data
-    }
-    return extensionSnapshot
-  }
+  const snapshot = openKeptCopy(snapshotPath)
 
   /** @type {Map<string, { resolve: Function, reject: Function, onProgress?: Function, onPartial?: Function, timer: any }>} */
   const pendingBuilds = new Map()
@@ -145,10 +125,10 @@ export function attachLocalIndex (appCtx) {
     sourcesUrl: config.sourcesUrl,
     upstreamUrl: config.remoteIndexUrl,
     autoCatchup: config.autoCatchup !== false,
-    getExtensionSnapshot: snapshotNow,
+    getExtensionSnapshot: snapshot.get,
     buildMiss: requestMissBuild,
     onStatusChange: (status) => {
-      sendToRenderer('localIndex:status', { supported: true, config: shownConfig(config), isUnread: configUnread, ...status })
+      sendToRenderer('localIndex:status', { supported: true, config: shownConfig(config), isUnread: kept.isUnread, ...status })
       try { appCtx.remoteHost?.notifyLocalIndexChange?.() } catch {}
     },
     log: (...args) => log.info('[local-index]', ...args)
@@ -158,7 +138,7 @@ export function attachLocalIndex (appCtx) {
     return {
       supported: true,
       config: shownConfig(config),
-      isUnread: configUnread, // then these are not the viewer's
+      isUnread: kept.isUnread, // then these are not the viewer's
       ...server.getStatus()
     }
   }
@@ -172,9 +152,9 @@ export function attachLocalIndex (appCtx) {
 
   ipcMain.handle('localIndex:getStatus', (event) => {
     if (!fromApp(event)) return null
-    if (configUnread) {
+    if (kept.isUnread) {
       readConfigLate()
-      if (!configUnread && config.enabled && !server.getStatus().running) startByItself()
+      if (!kept.isUnread && config.enabled && !server.getStatus().running) startByItself()
     }
     return fullStatus()
   })
@@ -191,15 +171,14 @@ export function attachLocalIndex (appCtx) {
     const code = typeof payload.code === 'string' && payload.code.trim() ? payload.code : null
     const indexSetting = typeof payload.indexSetting === 'string' && payload.indexSetting.trim() ? payload.indexSetting.trim() : (config.indexSetting || 'indexUrl')
     if (manifest) {
-      snapshotNow()
       const extensionKey = String(payload.extensionKey || config.extensionKey || '')
-      extensionSnapshot = {
+      const before = snapshot.get()
+      snapshot.put({
         extensionKey,
         indexSetting,
         manifest,
-        code: code || (extensionSnapshot?.extensionKey === extensionKey && extensionSnapshot.code) || null // never that of another one
-      }
-      if (!snapshotUnread) try { writePrettyJson(snapshotPath, extensionSnapshot) } catch {}
+        code: code || (before?.extensionKey === extensionKey && before.code) || null // never that of another one
+      })
     }
     if (typeof payload.sourcesUrl === 'string' && payload.sourcesUrl.trim()) {
       const safe = normalizeSeedUrl(payload.sourcesUrl)
@@ -340,7 +319,7 @@ export function attachLocalIndex (appCtx) {
   // Auto-start embedded local index when previously enabled by the user, or sweep any residual
   // seed/cache files left behind from when local index was disabled. Settings that could not be read say neither.
   if (config.enabled) startByItself()
-  else if (!configUnread) {
+  else if (!kept.isUnread) {
     const st = server.getStatus()
     if (st.seedDiskBytes > 0 || st.cachedFiles > 0) {
       log.info(`[local-index] cleaning up ${(st.seedDiskBytes / (1024 * 1024)).toFixed(1)} MB of residual local-index files while disabled`)

@@ -24,7 +24,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import os from 'node:os'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls, isTailscaleIPv4 } from '../localIndex/network.js'
-import { listenHttpServer, closeHttpServer, readJsonBody as readJsonBodyShared } from '../lib/httpServer.js'
+import { listenHttpServer, createServerAddresses, readJsonBody as readJsonBodyShared } from '../lib/httpServer.js'
 import { videoMimeType, audioMimeType, listSiblingSubtitles, listSiblingAudioTracks } from '../../../../client/lib/localFileServer.js'
 import {
   MAX_PROGRESS_ENTRIES,
@@ -434,10 +434,6 @@ export function createRemoteHostServer (opts = {}) {
   let portInUse = false
   let lastError = null
   /** @type {http.Server[]} */
-  let servers = []
-  let tailscaleServer = null
-  let attachedTailscaleIp = null
-  let tailscaleWatchTimer = null
 
   /** @type {{ code: string, expiresAt: number, failedAttempts: number } | null} */
   let activePairing = null
@@ -1108,7 +1104,7 @@ export function createRemoteHostServer (opts = {}) {
     if (changed) {
       closeAllSseClients()
       killAllTranscodes()
-      for (const s of servers) {
+      for (const s of addresses.servers) {
         try { s.closeAllConnections?.() } catch {}
       }
     }
@@ -1242,7 +1238,7 @@ export function createRemoteHostServer (opts = {}) {
     const net = detectNetwork()
     const tailscaleAttached = exposeMode === 'lan'
       ? (running && !!net.tailscaleIp)
-      : (running && exposeMode === 'tailscale' && !!attachedTailscaleIp && attachedTailscaleIp === net.tailscaleIp)
+      : (running && exposeMode === 'tailscale' && !!addresses.tailscaleIp && addresses.tailscaleIp === net.tailscaleIp)
     const urls = buildServerUrls({
       port: running ? boundPort : port,
       tailscaleIp: net.tailscaleIp,
@@ -2574,47 +2570,7 @@ export function createRemoteHostServer (opts = {}) {
   const listenOn = (bindHost, targetPort) =>
     listenHttpServer(handleRequest, bindHost, targetPort, (err) => log('server error:', err?.message || err))
 
-  const closeServer = closeHttpServer
-
-  let tailscaleSyncGen = 0
-  let tailscaleSyncPromise = null
-
-  async function syncTailscaleListener () {
-    if (!running || exposeMode !== 'tailscale' || tailscaleSyncPromise) return
-    const gen = tailscaleSyncGen
-    const run = (async () => {
-      const { tailscaleIp } = detectNetwork()
-      if (tailscaleIp && attachedTailscaleIp === tailscaleIp && tailscaleServer) return
-      if (tailscaleServer) {
-        const old = tailscaleServer
-        tailscaleServer = null
-        attachedTailscaleIp = null
-        servers = servers.filter((s) => s !== old)
-        await closeServer(old)
-      }
-      if (!running || exposeMode !== 'tailscale' || gen !== tailscaleSyncGen) return
-      if (tailscaleIp) {
-        try {
-          const res = await listenOn(tailscaleIp, boundPort)
-          if (!running || exposeMode !== 'tailscale' || gen !== tailscaleSyncGen) {
-            await closeServer(res.server)
-            return
-          }
-          tailscaleServer = res.server
-          attachedTailscaleIp = tailscaleIp
-          servers.push(res.server)
-          log(`attached Tailscale listener on http://${tailscaleIp}:${boundPort}`)
-          emitStatus()
-        } catch (err) {
-          log(`could not bind Tailscale IP ${tailscaleIp}:${boundPort}:`, err?.message || err)
-        }
-      }
-    })()
-    tailscaleSyncPromise = run
-    try { await run } finally {
-      if (tailscaleSyncPromise === run) tailscaleSyncPromise = null
-    }
-  }
+  const addresses = createServerAddresses({ listenOn, tailscaleIpNow: () => detectNetwork().tailscaleIp, log, onChange: () => emitStatus() })
 
   async function start (overrides = {}) {
     if (overrides.port !== undefined) port = sanitizePort(overrides.port, port)
@@ -2631,30 +2587,7 @@ export function createRemoteHostServer (opts = {}) {
     cleanupOrphanHlsDirs().catch(() => {})
 
     try {
-      if (exposeMode === 'lan') {
-        const res = await listenOn('0.0.0.0', port)
-        servers = [res.server]
-        boundPort = res.port
-      } else {
-        const local = await listenOn('127.0.0.1', port)
-        servers = [local.server]
-        boundPort = local.port
-        if (exposeMode === 'tailscale') {
-          const { tailscaleIp } = detectNetwork()
-          if (tailscaleIp) {
-            try {
-              const ts = await listenOn(tailscaleIp, boundPort)
-              tailscaleServer = ts.server
-              attachedTailscaleIp = tailscaleIp
-              servers.push(ts.server)
-            } catch (err) {
-              log(`Tailscale bind skipped (${tailscaleIp}:${boundPort}):`, err?.message || err)
-            }
-          }
-          tailscaleWatchTimer = setInterval(() => { syncTailscaleListener().catch(() => {}) }, 30_000)
-          tailscaleWatchTimer.unref?.()
-        }
-      }
+      boundPort = await addresses.open(exposeMode, port)
       running = true
       if (discoveryEnabled && exposeMode === 'lan') {
         discovery.start().catch(() => {})
@@ -2662,10 +2595,7 @@ export function createRemoteHostServer (opts = {}) {
       emitStatus()
       return getStatus()
     } catch (err) {
-      for (const s of servers) await closeServer(s)
-      servers = []
-      tailscaleServer = null
-      attachedTailscaleIp = null
+      await addresses.close()
       running = false
       if (err?.code === 'EADDRINUSE') {
         portInUse = true
@@ -2681,19 +2611,12 @@ export function createRemoteHostServer (opts = {}) {
   async function stop () {
     running = false
     if (opts.waitsForPage === true) isLibraryKnown = false // the page sends nothing while it is off, and all of it once it is on
-    tailscaleSyncGen++
-    if (tailscaleWatchTimer) { clearInterval(tailscaleWatchTimer); tailscaleWatchTimer = null }
-    if (tailscaleSyncPromise) await tailscaleSyncPromise.catch(() => {})
     dropSessions.clear()
     dropSendRates.clear()
     closeAllSseClients()
     killAllTranscodes()
     await discovery.stop().catch(() => {})
-    const active = servers
-    servers = []
-    tailscaleServer = null
-    attachedTailscaleIp = null
-    for (const s of active) await closeServer(s)
+    await addresses.close()
     emitStatus()
   }
 
@@ -2731,7 +2654,7 @@ export function createRemoteHostServer (opts = {}) {
     getActiveStreamPaths,
     getProtectedPaths: () => [...protectedPaths],
     listConnectedDevices,
-    syncTailscaleListener,
+    syncTailscaleListener: () => addresses.sync(),
     notifyLocalIndexChange
   }
 }

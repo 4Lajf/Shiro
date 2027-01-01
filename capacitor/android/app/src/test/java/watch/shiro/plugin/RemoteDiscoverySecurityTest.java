@@ -140,6 +140,28 @@ public class RemoteDiscoverySecurityTest {
     assertEquals(InetAddress.getByName("8.8.8.8"), publicHost.addr);
 
     assertEquals("loopback", classify(true, "127.0.0.1").scope);
+    assertEquals("only addresses of the kind that was allowed are tried", 1, mixed.addrs.size());
+  }
+
+  @Test
+  public void mediaHostIsReachedAtTheAddressThatAnswers() throws Exception {
+    InetAddress home = InetAddress.getByName("127.0.0.1");
+    try (java.net.ServerSocket server = new java.net.ServerSocket(0, 1, home)) {
+      java.util.List<InetAddress> both = java.util.Arrays.asList(InetAddress.getByName("127.0.0.2"), home);
+      assertEquals(home, RemoteDiscovery.firstReachable(both, server.getLocalPort()));
+    }
+    java.util.List<InetAddress> dead = java.util.Arrays.asList(home, InetAddress.getByName("127.0.0.2"));
+    assertEquals(home, RemoteDiscovery.firstReachable(dead, 1));
+  }
+
+  @Test
+  public void signInStaysWithItsServerWhenItMovesToHttps() throws Exception {
+    java.net.URL plain = new java.net.URL("http://media.example.com/");
+    assertTrue(RemoteDiscovery.isSameServer(plain, new java.net.URL("https://media.example.com/web")));
+    assertTrue(RemoteDiscovery.isSameServer(plain, new java.net.URL("http://media.example.com:80/web")));
+    assertFalse(RemoteDiscovery.isSameServer(plain, new java.net.URL("http://media.example.com:8096/")));
+    assertFalse(RemoteDiscovery.isSameServer(plain, new java.net.URL("https://other.example.com/")));
+    assertFalse(RemoteDiscovery.isSameServer(new java.net.URL("https://media.example.com/"), plain));
   }
 
   @Test

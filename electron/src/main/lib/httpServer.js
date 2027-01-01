@@ -86,3 +86,91 @@ export function readJsonBody (req, maxBytes, invalidMessage = 'Invalid JSON body
     req.on('error', (err) => reject(err))
   })
 }
+
+/**
+ * The addresses one server listens on: every one (`lan`), this PC only, or this PC and its Tailscale address, which comes and goes with
+ * Tailscale and is looked at again every half minute.
+ * @param {{
+ *   listenOn: (host: string, port: number) => Promise<{ server: http.Server, port: number }>,
+ *   tailscaleIpNow: () => string | null | undefined,
+ *   log?: (...args: any[]) => void,
+ *   onChange?: () => void
+ * }} opts `onChange`: the Tailscale address was added while the server runs
+ */
+export function createServerAddresses ({ listenOn, tailscaleIpNow, log = () => {}, onChange = () => {} }) {
+  /** @type {http.Server | null} */
+  let main = null
+  /** @type {{ ip: string, server: http.Server } | null} */
+  let tailscale = null
+  let port = 0
+  /** Goes up when the addresses are given up: an address that is still being taken then is not kept. */
+  let session = 0
+  let isFollowing = false
+  /** @type {ReturnType<typeof setInterval> | null} */
+  let watchTimer = null
+  /** @type {Promise<void> | null} */
+  let syncing = null
+
+  /** @param {string} exposeMode @param {number} targetPort @returns {Promise<number>} the port it got */
+  async function open (exposeMode, targetPort) {
+    const taken = await listenOn(exposeMode === 'lan' ? '0.0.0.0' : '127.0.0.1', targetPort)
+    main = taken.server
+    port = taken.port
+    if (exposeMode === 'tailscale') {
+      isFollowing = true
+      await sync({ isStarting: true })
+      watchTimer = setInterval(() => { sync().catch(() => {}) }, 30_000)
+      watchTimer.unref?.()
+    }
+    return port
+  }
+
+  async function follow (isStarting) {
+    const mine = session
+    const ip = tailscaleIpNow()
+    if (ip && tailscale?.ip === ip) return
+    if (tailscale) {
+      const { server } = tailscale
+      tailscale = null
+      await closeHttpServer(server)
+    }
+    if (!ip || mine !== session) return
+    try {
+      const { server } = await listenOn(ip, port)
+      if (mine !== session) return await closeHttpServer(server)
+      tailscale = { ip, server }
+      if (isStarting) return
+      log(`attached Tailscale listener on http://${ip}:${port}`)
+      onChange()
+    } catch (err) {
+      log(`could not bind Tailscale IP ${ip}:${port}:`, err?.message || err)
+    }
+  }
+
+  /** Takes the Tailscale address it has now, and leaves one it no longer has. */
+  async function sync ({ isStarting = false } = {}) {
+    if (!isFollowing || syncing) return
+    const run = follow(isStarting)
+    syncing = run
+    try { await run } finally { if (syncing === run) syncing = null }
+  }
+
+  async function close () {
+    session++
+    isFollowing = false
+    if (watchTimer) { clearInterval(watchTimer); watchTimer = null }
+    await syncing?.catch(() => {})
+    const open = [main, tailscale?.server]
+    main = null
+    tailscale = null
+    for (const server of open) await closeHttpServer(server)
+  }
+
+  return {
+    open,
+    sync,
+    close,
+    get servers () { return [main, tailscale?.server].filter(Boolean) },
+    get tailscaleIp () { return tailscale?.ip || null }
+  }
+}

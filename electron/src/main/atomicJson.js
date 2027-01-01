@@ -61,3 +61,66 @@ export function writeJsonAtomic (filePath, data, { pretty = false } = {}) {
   fs.writeFileSync(tmp, text)
   fs.renameSync(tmp, filePath)
 }
+
+/**
+ * The settings of one feature, in a file that another program can hold for a while. Until the file was read nothing is written over it:
+ * what is changed meanwhile is put on top of it once it can be.
+ * @param {string} filePath
+ */
+export function openKeptSettings (filePath) {
+  const first = readJsonKept(filePath, { tries: 3 })
+  let isUnread = first.unread
+  /** @type {Set<string>} */
+  const changed = new Set()
+  return {
+    /** What the file had at the start. */
+    saved: first.data,
+    /** It could not be read at the start. */
+    wasUnread: first.unread,
+    /** The file is there but could not be read yet: the settings in use are not the viewer's. */
+    get isUnread () { return isUnread },
+    /**
+     * The file's settings, the first time it can be read after all; null before and after that.
+     * @param {Record<string, any>} current the settings in use, for what was changed meanwhile
+     * @param {(saved: Record<string, any> | null) => Record<string, any> | null} [prepare] what is done to those of the file first
+     */
+    readLate (current, prepare = (saved) => saved) {
+      if (!isUnread) return null
+      const { data, unread } = readJsonKept(filePath)
+      if (unread) return null
+      isUnread = false
+      return { ...prepare(data), ...Object.fromEntries([...changed].map((key) => [key, current[key]])) }
+    },
+    /** Whether `readLate` put something on top, which is still to be written. */
+    get hasChanges () { return changed.size > 0 },
+    /** @param {Record<string, any>} settings all of them @param {string[]} keys those this write is for */
+    save (settings, keys) {
+      if (isUnread) return keys.forEach((key) => changed.add(key))
+      try { writeJsonAtomic(filePath, settings, { pretty: true }) } catch {}
+    }
+  }
+}
+
+/**
+ * Something a feature was given last, kept in a file that another program can hold for a while.
+ * @param {string} filePath
+ */
+export function openKeptCopy (filePath) {
+  let { data, unread } = readJsonKept(filePath, { tries: 3 })
+  return {
+    /** The newest: what was put since the start, else what the file has. */
+    get () {
+      if (unread) {
+        const late = readJsonKept(filePath)
+        unread = late.unread
+        data ||= late.data
+      }
+      return data
+    },
+    /** @param {Record<string, any>} next */
+    put (next) {
+      data = next
+      if (!unread) try { writeJsonAtomic(filePath, next, { pretty: true }) } catch {}
+    }
+  }
+}

@@ -26,7 +26,7 @@ import { canonicalHost, resolveClassifiedHopAddress } from './mediaHostAddress.j
 import * as libraryFs from '../libraryFs.js'
 import { saveScreenshotToDisk } from '../mpv/index.js'
 import { autoSyncSubtitleContent, detectSubtitleSyncTool } from '../mpv/subtitleSync.js'
-import { readJsonKept, writeJsonAtomic } from '../atomicJson.js'
+import { openKeptSettings, readJsonKept, writeJsonAtomic } from '../atomicJson.js'
 
 const DEFAULT_CONFIG = Object.freeze({
   enabled: false,
@@ -66,35 +66,25 @@ export function attachRemoteHost (appCtx) {
     next.serverName = String(next.serverName || os.hostname() || 'Shiro PC').trim().slice(0, 80)
     return next
   }
-  const savedConfig = readJsonKept(configPath, { tries: 3 })
-  let config = configFrom(savedConfig.data)
-  /** The file is there but could not be read: nothing is written over it (it holds the access key), and it is asked for again. */
-  let configUnread = savedConfig.unread
-  /** The settings changed meanwhile, put on top of the file once it can be read. @type {Set<string>} */
-  const changedMeanwhile = new Set()
-
+  const kept = openKeptSettings(configPath) // it holds the access key
+  let config = configFrom(kept.saved)
   /** @param {string[]} changed the settings this write is for */
-  function saveConfig (changed) {
-    if (configUnread) return changed.forEach((key) => changedMeanwhile.add(key))
-    try { writePrettyJson(configPath, config) } catch {}
-  }
+  const saveConfig = (changed) => kept.save(config, changed)
 
   function ensureToken () {
     if (config.token && typeof config.token === 'string') return
     config.token = generateRemoteToken()
-    if (!configUnread) saveConfig(['token'])
+    if (!kept.isUnread) saveConfig(['token'])
   }
   ensureToken()
 
   /** The settings that could not be read at the start, once they can be. @returns {boolean} whether they were read now */
   function readConfigLate () {
-    if (!configUnread) return false
-    const { data, unread } = readJsonKept(configPath)
-    if (unread) return false
-    configUnread = false
-    config = configFrom({ ...data, ...Object.fromEntries([...changedMeanwhile].map((key) => [key, config[key]])) })
+    const late = kept.readLate(config)
+    if (!late) return false
+    config = configFrom(late)
     ensureToken()
-    if (changedMeanwhile.size) saveConfig([...changedMeanwhile])
+    if (kept.hasChanges) saveConfig([])
     server.setToken(config.token)
     server.updateConfig({ serverName: config.serverName, allowRemoteDelete: config.allowRemoteDelete !== false })
     server.setProgressSharing(config.shareProgress !== false)
@@ -606,9 +596,9 @@ export function attachRemoteHost (appCtx) {
           lookup: (_h, optsArg, cb) => {
             const fn = typeof optsArg === 'function' ? optsArg : cb
             if (optsArg && typeof optsArg === 'object' && optsArg.all) {
-              fn(null, [{ address: pinned.address, family: pinned.family }])
+              fn(null, pinned)
             } else {
-              fn(null, pinned.address, pinned.family)
+              fn(null, pinned[0].address, pinned[0].family)
             }
           },
           ...(isHttps && !net.isIP(bareHost) ? { servername: bareHost } : {})
@@ -719,7 +709,7 @@ export function attachRemoteHost (appCtx) {
       }
       const startedScope = initialResolved.kind
       const initialHost = canonicalHost(parsed.hostname)
-      let pinnedAddr = initialResolved.addr
+      let pinnedAddrs = initialResolved.addrs
       const deadline = Date.now() + timeoutMs
       let currentUrl = parsed
       let currentMethod = method
@@ -728,7 +718,7 @@ export function attachRemoteHost (appCtx) {
       let pinnedRes = null
       for (let hop = 0; hop <= 5; hop++) {
         const remainingMs = Math.max(250, deadline - Date.now())
-        pinnedRes = await pinnedHttpHop(currentUrl, pinnedAddr, currentMethod, currentHeaders, currentBody, remainingMs)
+        pinnedRes = await pinnedHttpHop(currentUrl, pinnedAddrs, currentMethod, currentHeaders, currentBody, remainingMs)
         if (pinnedRes.error) {
           return { ok: false, status: pinnedRes.status || 0, statusText: pinnedRes.statusText || '', headers: {}, text: '', error: pinnedRes.error }
         }
@@ -759,8 +749,10 @@ export function attachRemoteHost (appCtx) {
           if (!redirectAllowed) {
             return { ok: false, status, statusText, headers: {}, text: '', error: 'Blocked redirect to private or local network' }
           }
-          const sameOrigin = nextUrl.origin === currentUrl.origin
-          if (!sameOrigin) {
+          // The same server moving the request from http to https is still the server the sign-in is for.
+          const sameServer = nextUrl.origin === currentUrl.origin ||
+            (currentUrl.protocol === 'http:' && nextUrl.protocol === 'https:' && nextHost === canonicalHost(currentUrl.hostname))
+          if (!sameServer) {
             const stripped = {}
             for (const [k, v] of Object.entries(currentHeaders)) {
               if (!SENSITIVE_AUTH_HDR_RX.test(k)) stripped[k] = v
@@ -775,7 +767,7 @@ export function attachRemoteHost (appCtx) {
             }
           }
           currentUrl = nextUrl
-          pinnedAddr = nextResolved.addr
+          pinnedAddrs = nextResolved.addrs
           continue
         }
         break
@@ -830,10 +822,10 @@ export function attachRemoteHost (appCtx) {
   if (config.enabled) startHost()
   libraryFs.onAllowlistChange(() => server.foldersChanged())
   // Switched off, the page sends nothing that would have them read late: settings that could not be read at the start may say it is on.
-  if (configUnread) {
+  if (kept.isUnread) {
     const again = setInterval(() => {
       startIfReadLate()
-      if (!configUnread) clearInterval(again)
+      if (!kept.isUnread) clearInterval(again)
     }, 30_000)
     again.unref?.()
   }

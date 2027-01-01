@@ -67,6 +67,7 @@ import java.net.URL;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -650,7 +651,7 @@ public class RemoteDiscovery extends Plugin {
         HttpURLConnection conn = null;
         try {
           URL currentUrl = parsed;
-          ClassifiedMediaHost initialHostInfo = resolveClassifiedMediaHost(parsed.getHost());
+          ClassifiedMediaHost initialHostInfo = resolveClassifiedMediaHost(parsed);
           if (initialHostInfo.addr == null) {
             call.resolve(new JSObject().put("ok", false).put("status", 0).put("error", initialHostInfo.error != null ? initialHostInfo.error : "Could not resolve host"));
             return;
@@ -703,13 +704,13 @@ public class RemoteDiscovery extends Plugin {
                     call.resolve(new JSObject().put("ok", false).put("status", status).put("error", "Blocked insecure redirect downgrade"));
                     return;
                   }
-                  ClassifiedMediaHost nextInfo = resolveClassifiedMediaHost(nextUrl.getHost());
+                  ClassifiedMediaHost nextInfo = resolveClassifiedMediaHost(nextUrl);
                   if (nextInfo.addr == null || !isMediaRedirectAllowed(startedScope, initialHostNorm, nextInfo.scope, canonicalMediaHost(nextUrl.getHost()))) {
                     call.resolve(new JSObject().put("ok", false).put("status", status).put("error", nextInfo.error != null ? nextInfo.error : "Blocked redirect to private or local network address"));
                     return;
                   }
-                  boolean sameOrigin = isSameOrigin(currentUrl, nextUrl);
-                  if (!sameOrigin && activeHeaders != null) {
+                  boolean isSameServer = isSameServer(currentUrl, nextUrl);
+                  if (!isSameServer && activeHeaders != null) {
                     activeHeaders = stripSensitiveAuthHeaders(activeHeaders);
                   }
                   if (status == 303 || ((status == 301 || status == 302) && "POST".equals(currentMethod))) {
@@ -824,7 +825,7 @@ public class RemoteDiscovery extends Plugin {
         if (parent != null && !parent.exists()) parent.mkdirs();
 
         URL currentUrl = parsed;
-        ClassifiedMediaHost initialHostInfo = resolveClassifiedMediaHost(parsed.getHost());
+        ClassifiedMediaHost initialHostInfo = resolveClassifiedMediaHost(parsed);
         if (initialHostInfo.addr == null) {
           call.resolve(new JSObject().put("ok", false).put("status", 0).put("error", initialHostInfo.error != null ? initialHostInfo.error : "Could not resolve host"));
           return;
@@ -866,13 +867,13 @@ public class RemoteDiscovery extends Plugin {
                   call.resolve(new JSObject().put("ok", false).put("status", status).put("error", "Blocked insecure redirect downgrade"));
                   return;
                 }
-                ClassifiedMediaHost nextInfo = resolveClassifiedMediaHost(nextUrl.getHost());
+                ClassifiedMediaHost nextInfo = resolveClassifiedMediaHost(nextUrl);
                 if (nextInfo.addr == null || !isMediaRedirectAllowed(startedScope, initialHostNorm, nextInfo.scope, canonicalMediaHost(nextUrl.getHost()))) {
                   call.resolve(new JSObject().put("ok", false).put("status", status).put("error", nextInfo.error != null ? nextInfo.error : "Blocked redirect to private or local network address"));
                   return;
                 }
-                boolean sameOrigin = isSameOrigin(currentUrl, nextUrl);
-                if (!sameOrigin && activeHeaders != null) {
+                boolean isSameServer = isSameServer(currentUrl, nextUrl);
+                if (!isSameServer && activeHeaders != null) {
                   activeHeaders = stripSensitiveAuthHeaders(activeHeaders);
                 }
                 currentUrl = nextUrl;
@@ -964,11 +965,11 @@ public class RemoteDiscovery extends Plugin {
     return "https".equalsIgnoreCase(url.getProtocol()) ? 443 : 80;
   }
 
-  private static boolean isSameOrigin(URL a, URL b) {
-    if (a == null || b == null) return false;
-    return a.getProtocol().equalsIgnoreCase(b.getProtocol())
-        && a.getHost().equalsIgnoreCase(b.getHost())
-        && effectivePort(a) == effectivePort(b);
+  /** Whether a redirect stays on the server the sign-in is for: the same origin, or the same host moving from http to https. */
+  static boolean isSameServer(URL from, URL to) {
+    if (from == null || to == null || !from.getHost().equalsIgnoreCase(to.getHost())) return false;
+    boolean isUpgrade = "http".equalsIgnoreCase(from.getProtocol()) && "https".equalsIgnoreCase(to.getProtocol());
+    return isUpgrade || (from.getProtocol().equalsIgnoreCase(to.getProtocol()) && effectivePort(from) == effectivePort(to));
   }
 
   private static boolean isSensitiveAuthHeader(String name) {
@@ -994,14 +995,24 @@ public class RemoteDiscovery extends Plugin {
     return stripped;
   }
 
+  private static final int ADDRESS_PROBE_TIMEOUT_MS = 1_500;
+
   static final class ClassifiedMediaHost {
     final String scope; // "public", "private", "loopback", or "blocked"
-    final InetAddress addr;
+    final InetAddress addr; // the one a request is pinned to
+    final List<InetAddress> addrs;
     final String error;
     ClassifiedMediaHost(String scope, InetAddress addr, String error) {
       this.scope = scope;
       this.addr = addr;
+      this.addrs = addr == null ? Collections.<InetAddress>emptyList() : Collections.singletonList(addr);
       this.error = error;
+    }
+    ClassifiedMediaHost(String scope, List<InetAddress> addrs) {
+      this.scope = scope;
+      this.addr = addrs.get(0);
+      this.addrs = addrs;
+      this.error = null;
     }
   }
 
@@ -1098,8 +1109,8 @@ public class RemoteDiscovery extends Plugin {
     return false;
   }
 
-  private static ClassifiedMediaHost resolveClassifiedMediaHost(String rawHost) {
-    String host = canonicalMediaHost(rawHost);
+  private static ClassifiedMediaHost resolveClassifiedMediaHost(URL url) {
+    String host = canonicalMediaHost(url.getHost());
     if (host.isEmpty() || host.length() > 253) {
       return new ClassifiedMediaHost("blocked", null, "Invalid host");
     }
@@ -1109,39 +1120,50 @@ public class RemoteDiscovery extends Plugin {
       if (addrs == null || addrs.length == 0) {
         return new ClassifiedMediaHost("blocked", null, "Could not resolve host");
       }
-      return classifyMediaAddresses(addrs, syntacticLoopback);
+      ClassifiedMediaHost found = classifyMediaAddresses(addrs, syntacticLoopback);
+      return found.addrs.size() > 1
+          ? new ClassifiedMediaHost(found.scope, firstReachable(found.addrs, effectivePort(url)), null)
+          : found;
     } catch (Exception e) {
       return new ClassifiedMediaHost("blocked", null, e.getMessage() != null ? e.getMessage() : "Could not resolve host");
     }
   }
 
   /**
-   * Picks the one address the request is then pinned to; only one that passed is ever connected to. A PC's own name often
+   * The addresses a request may go to, all of one kind; only one that passed is ever connected to. A PC's own name often
    * answers with its link-local addresses beside the one that works, and with a public IPv6 one beside the one at home.
    */
   static ClassifiedMediaHost classifyMediaAddresses(InetAddress[] addrs, boolean syntacticLoopback) {
-    InetAddress publicAddr = null;
-    InetAddress privateAddr = null;
-    InetAddress loopbackAddr = null;
+    List<InetAddress> publicAddrs = new ArrayList<>();
+    List<InetAddress> privateAddrs = new ArrayList<>();
+    List<InetAddress> loopbackAddrs = new ArrayList<>();
     for (InetAddress addr : addrs) {
       // Loopback first: "::1" also reads as one of the unusable addresses below, and a name that answers with it is refused.
-      if (isLoopbackInetAddress(addr)) {
-        if (loopbackAddr == null) loopbackAddr = addr;
-      } else if (isLinkLocalOrUnspecifiedAddress(addr)) {
-        continue;
-      } else if (isPublicAddress(addr)) {
-        if (publicAddr == null) publicAddr = addr;
-      } else if (privateAddr == null) {
-        privateAddr = addr;
-      }
+      if (isLoopbackInetAddress(addr)) loopbackAddrs.add(addr);
+      else if (isLinkLocalOrUnspecifiedAddress(addr)) continue;
+      else if (isPublicAddress(addr)) publicAddrs.add(addr);
+      else privateAddrs.add(addr);
     }
-    if (loopbackAddr != null && !syntacticLoopback) {
+    if (!loopbackAddrs.isEmpty() && !syntacticLoopback) {
       return new ClassifiedMediaHost("blocked", null, "Blocked hostname resolving to loopback address");
     }
-    if (loopbackAddr != null) return new ClassifiedMediaHost("loopback", loopbackAddr, null);
-    if (privateAddr != null) return new ClassifiedMediaHost("private", privateAddr, null);
-    if (publicAddr != null) return new ClassifiedMediaHost("public", publicAddr, null);
+    if (!loopbackAddrs.isEmpty()) return new ClassifiedMediaHost("loopback", loopbackAddrs);
+    if (!privateAddrs.isEmpty()) return new ClassifiedMediaHost("private", privateAddrs);
+    if (!publicAddrs.isEmpty()) return new ClassifiedMediaHost("public", publicAddrs);
     return new ClassifiedMediaHost("blocked", null, "Blocked link-local or reserved network address");
+  }
+
+  /** The first address something answers at, so that one dead address does not stand for the server; the first when none does. */
+  static InetAddress firstReachable(List<InetAddress> addrs, int port) {
+    if (addrs.size() > 1) {
+      for (InetAddress addr : addrs) {
+        try (Socket probe = new Socket()) {
+          probe.connect(new InetSocketAddress(addr, port), ADDRESS_PROBE_TIMEOUT_MS);
+          return addr;
+        } catch (IOException ignored) {}
+      }
+    }
+    return addrs.get(0);
   }
 
   private static boolean isMediaRedirectAllowed(String startedScope, String initialHostNorm, String nextScope, String nextHostNorm) {
@@ -1210,7 +1232,7 @@ public class RemoteDiscovery extends Plugin {
 
   private static JSObject performRawHttpRequest(URL parsed, String method, JSObject reqHeaders, String body, int timeoutMs, int maxBytes) throws Exception {
     URL currentUrl = parsed;
-    ClassifiedMediaHost initialHostInfo = resolveClassifiedMediaHost(parsed.getHost());
+    ClassifiedMediaHost initialHostInfo = resolveClassifiedMediaHost(parsed);
     if (initialHostInfo.addr == null) {
       return new JSObject().put("ok", false).put("status", 0).put("error", initialHostInfo.error != null ? initialHostInfo.error : "Could not resolve host");
     }
@@ -1234,12 +1256,12 @@ public class RemoteDiscovery extends Plugin {
             if (downgrade) {
               return new JSObject().put("ok", false).put("status", status).put("error", "Blocked insecure redirect downgrade");
             }
-            ClassifiedMediaHost nextInfo = resolveClassifiedMediaHost(nextUrl.getHost());
+            ClassifiedMediaHost nextInfo = resolveClassifiedMediaHost(nextUrl);
             if (nextInfo.addr == null || !isMediaRedirectAllowed(startedScope, initialHostNorm, nextInfo.scope, canonicalMediaHost(nextUrl.getHost()))) {
               return new JSObject().put("ok", false).put("status", status).put("error", nextInfo.error != null ? nextInfo.error : "Blocked redirect to private or local network address");
             }
-            boolean sameOrigin = isSameOrigin(currentUrl, nextUrl);
-            if (!sameOrigin && activeHeaders != null) {
+            boolean isSameServer = isSameServer(currentUrl, nextUrl);
+            if (!isSameServer && activeHeaders != null) {
               activeHeaders = stripSensitiveAuthHeaders(activeHeaders);
             }
             if (status == 303 || ((status == 301 || status == 302) && "POST".equalsIgnoreCase(currentMethod))) {

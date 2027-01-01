@@ -341,7 +341,11 @@ await check('media server name: pinned to an address that passed, never to a lin
   const publicHost = await resolve('media.example.com', '169.254.169.254', '8.8.8.8')
   assert.equal(publicHost.kind, 'public')
   assert.equal(publicHost.addr.address, '8.8.8.8')
-  assert.equal((await resolve('localhost', '::1', '127.0.0.1')).kind, 'loopback')
+  const own = await resolve('localhost', '::1', '127.0.0.1')
+  assert.equal(own.kind, 'loopback')
+  assert.deepEqual(own.addrs.map((a) => a.address), ['::1', '127.0.0.1'], 'a server that listens on IPv4 only is still reached')
+  assert.deepEqual(mixed.addrs.map((a) => a.address), ['192.168.1.20'], 'only addresses of the kind that was allowed are tried')
+  assert.deepEqual((await resolve('tv.example.com', '2606:4700:4700::1111', '8.8.8.8')).addrs.map((a) => a.address), ['2606:4700:4700::1111', '8.8.8.8'])
 
   for (const ips of [['fe80::1', '169.254.169.254'], ['127.0.0.1'], ['8.8.8.8', '127.0.0.1'], ['192.168.1.20', '::1'], ['::ffff:169.254.169.254']]) {
     const refused = await resolve('bad.example.com', ...ips)
