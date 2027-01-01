@@ -47,6 +47,8 @@ async function seedPack (name, fileNames = [1, 2, 3].map(n => `${name} - 0${n}.m
     await writeFile(path.join(dir, fileName), content[fileName])
   }
   const seed = await new Promise(resolve => seeder.seed(dir, { announce: [], pieceLength: PIECE }, resolve))
+  // Every scenario can run in one process (`pnpm test`), and then a name used twice has the files of both.
+  assert.equal(seed.files.length, fileNames.length, `"${name}" is a release of another scenario too`)
   seed.on('error', error => rejectFailure(error))
   return { infoHash: seed.infoHash, torrentFile: seed.torrentFile, name, content, paths: seed.files.map(file => file.path) }
 }
@@ -3133,7 +3135,7 @@ const scenarios = {
   // What the server brought of a pack beside a torrent that is for another episode: the torrent stays, as the one row. An episode of the
   // server's that is deleted, and of which the torrent then writes only the end, is an unfinished file.
   async 'server-download-beside-a-torrent' () {
-    const { release, makeBoxed } = await torboxRelease('Beside')
+    const { release, makeBoxed } = await torboxRelease('Beside A Torrent')
     const made = await makeBoxed('beside')
     made.worker.torbox.isConfigured = () => false
     await made.send({ episodes: [1] })

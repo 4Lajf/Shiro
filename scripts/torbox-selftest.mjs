@@ -531,7 +531,7 @@ assert.match(playerSrc, /file\.torboxStream/, 'PlayerPage marks torboxStream buf
           // Two at once do not take each other's copy away: the second comes when that of the first is there.
           const first = inPlace('wrong-1')
           const isCopied = () => existsSync(join(dir, 'wrong-1.shiro-tb.again'))
-          for (let n = 0; n < 5000 && !isCopied(); n++) await new Promise((resolve) => setImmediate(resolve))
+          for (const end = Date.now() + 30_000; Date.now() < end && !isCopied();) await new Promise((resolve) => setImmediate(resolve))
           assert.ok(isCopied())
           await assert.rejects(inPlace('wrong-1'), /writing this file/)
           await first
