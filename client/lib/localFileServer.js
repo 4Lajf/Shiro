@@ -414,21 +414,24 @@ function ownersIn (names) {
   return owners
 }
 
+/** What is in a folder. Who lists many episodes at once gives its own, which reads each folder once. @param {string} dir */
+const readFolderNow = (dir) => readdir(dir, { withFileTypes: true })
+
 /**
  * List the subtitle files of a video on disk, by the rule a download takes them by (torrentSelection.js `sideFileOwners`): beside it
  * or in a subtitles folder there, by its name or its episode number, and those in a folder called like the video. A folder can hold
  * several shows, so a file that only has the number must not name another show.
  * Those beside the video that carry its name come first, by name: devices ask for a file by its number in this list.
- * @param {string} videoPath
+ * @param {string} videoPath @param {typeof readFolderNow} [readFolder]
  * @returns {Promise<Array<{ index: number, name: string, ext: string, path: string, size: number }>>}
  */
-export async function listSiblingSubtitles (videoPath) {
+export async function listSiblingSubtitles (videoPath, readFolder = readFolderNow) {
   const dir = dirname(videoPath)
   const videoName = basename(videoPath)
   const same = (name) => name.normalize('NFC').toLowerCase()
   const stem = same(basename(videoPath, extname(videoPath)))
   const isSub = (name) => SUB_EXTS.has(extname(name).toLowerCase())
-  const list = (folder) => readdir(join(dir, folder), { withFileTypes: true }).catch(() => [])
+  const list = (folder) => readFolder(join(dir, folder)).catch(() => [])
   const entries = await list('')
   const names = entries.filter((ent) => ent.isFile() && (isSub(ent.name) || isVideoFilePath(ent.name))).map((ent) => ent.name)
   const own = [] // in a folder called like the video
@@ -529,17 +532,17 @@ function titlesLikelySameShow (videoPathOrName, audioPathOrName) {
  * Matches exact stem prefixes (`Episode.pol.m4a`) OR same-folder files with the same episode number and compatible show title
  * (so a custom dub like `Show - S01E01 [VPL].pol.m4a` pairs with `[SubsPlease] Show - S01E01.mkv`, while unrelated shows
  * or OST files in a shared download folder are never attached).
- * @param {string} videoPath
+ * @param {string} videoPath @param {typeof readFolderNow} [readFolder]
  * @returns {Promise<Array<{ index: number, name: string, ext: string, path: string, size: number, language: string, languageLabel: string, group: string, label: string }>>}
  */
-export async function listSiblingAudioTracks (videoPath) {
+export async function listSiblingAudioTracks (videoPath, readFolder = readFolderNow) {
   const dir = dirname(videoPath)
   const videoName = basename(videoPath)
   const stem = basename(videoPath, extname(videoPath)).toLowerCase()
   const videoHint = extractEpisodeHint(videoName)
   let entries
   try {
-    entries = await readdir(dir, { withFileTypes: true })
+    entries = await readFolder(dir)
   } catch {
     return []
   }

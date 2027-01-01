@@ -19,7 +19,7 @@ import { isAsGoodAsOver } from '../../../../common/modules/remoteServer/handoffC
 import fs from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import os from 'node:os'
@@ -64,6 +64,9 @@ export { videoMimeType, audioMimeType, listSiblingSubtitles, listSiblingAudioTra
 
 const PROTOCOL_VERSION = 1
 const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024
+/** A smaller file that calls itself a video can be a list of addresses. */
+const SMALLEST_VIDEO_BYTES = 1024 * 1024
+const EPISODES_AT_ONCE = 16
 const MAX_DROP_BODY_BYTES = 10 * 1024 * 1024
 const PAIR_FAIL_WINDOW_MS = 5 * 60_000
 const PAIR_MAX_FAILS = 5
@@ -1474,12 +1477,51 @@ export function createRemoteHostServer (opts = {}) {
     return filePath
   }
 
-  async function resolveAllowedVideoPath (rawPath) {
-    if (typeof opts.isAllowedVideoPath === 'function') {
-      const check = await opts.isAllowedVideoPath(rawPath).catch(() => ({ allowed: false }))
-      return realMediaPath(check?.allowed && check.realPath ? check.realPath : '')
+  /** Where a video of the library really is, '' when it may not be shared. What is in it is not looked at. */
+  async function allowedVideoPath (rawPath) {
+    if (typeof opts.isAllowedVideoPath !== 'function') return rawPath
+    const check = await opts.isAllowedVideoPath(rawPath).catch(() => ({ allowed: false }))
+    return check?.allowed && check.realPath ? check.realPath : ''
+  }
+
+  const resolveAllowedVideoPath = async (rawPath) => realMediaPath(await allowedVideoPath(rawPath))
+
+  /**
+   * The episodes as a device lists them. It waits 15 seconds for thousands of them, so each folder is read once, and only a file too small for
+   * a video is opened to see what it is: the others are looked into when they are played.
+   * @param {any[]} entries @param {() => boolean} isGone the device no longer waits
+   */
+  async function describeEpisodes (entries, isGone) {
+    const folders = new Map()
+    const readFolder = (dir) => {
+      if (!folders.has(dir)) folders.set(dir, readdir(dir, { withFileTypes: true }))
+      return folders.get(dir)
     }
-    return realMediaPath(rawPath)
+    const describe = async (entry) => {
+      const videoPath = await (entry.size > SMALLEST_VIDEO_BYTES ? allowedVideoPath : resolveAllowedVideoPath)(entry.path)
+      if (!videoPath) return null
+      const [subs, audioTracks] = await Promise.all([
+        listSiblingSubtitles(videoPath, readFolder),
+        listEpisodeAudioTracks(entry, videoPath, readFolder)
+      ])
+      return {
+        id: entry.id,
+        anilistId: entry.anilistId,
+        episode: entry.episode,
+        ...(entry.span ? { span: entry.span } : {}),
+        name: entry.name,
+        size: entry.size,
+        mtime: entry.mtime,
+        mimeType: entry.mimeType,
+        subtitles: subs.map((s) => ({ index: s.index, name: s.name, ext: s.ext })),
+        ...(audioTracks.length ? { audioTracks: audioTracks.map((a) => ({ index: a.index, name: a.name, ext: a.ext, lang: a.language, label: a.label })) } : {})
+      }
+    }
+    const found = []
+    for (let at = 0; at < entries.length && !isGone(); at += EPISODES_AT_ONCE) {
+      found.push(...await Promise.all(entries.slice(at, at + EPISODES_AT_ONCE).map((entry) => describe(entry).catch(() => null))))
+    }
+    return found.filter(Boolean)
   }
 
   async function resolveAllowedAudioPath (rawPath) {
@@ -1490,10 +1532,10 @@ export function createRemoteHostServer (opts = {}) {
     return realMediaPath(rawPath)
   }
 
-  async function listEpisodeAudioTracks (entry, safeVideoPath = '') {
+  async function listEpisodeAudioTracks (entry, safeVideoPath = '', readFolder = undefined) {
     const resolvedVideo = safeVideoPath || await resolveAllowedVideoPath(entry.path)
     if (!resolvedVideo) return []
-    const sibling = await listSiblingAudioTracks(resolvedVideo).catch(() => [])
+    const sibling = await listSiblingAudioTracks(resolvedVideo, readFolder).catch(() => [])
     const combined = []
     const seen = new Set()
     const norm = async (p) => {
@@ -2177,28 +2219,9 @@ export function createRemoteHostServer (opts = {}) {
         if (!await untilLibraryKnown()) return sendStarting(req, res)
         const filterId = Number(urlObj.searchParams.get('anilistId'))
         const hasFilter = Number.isSafeInteger(filterId) && filterId > 0
-        const episodes = []
-        for (const entry of episodesById.values()) {
-          if (hasFilter && entry.anilistId !== filterId) continue
-          const safeSubPath = await resolveAllowedVideoPath(entry.path).catch(() => '')
-          if (!safeSubPath) continue
-          const [subs, audioTracks] = await Promise.all([
-            listSiblingSubtitles(safeSubPath),
-            listEpisodeAudioTracks(entry, safeSubPath)
-          ])
-          episodes.push({
-            id: entry.id,
-            anilistId: entry.anilistId,
-            episode: entry.episode,
-            ...(entry.span ? { span: entry.span } : {}),
-            name: entry.name,
-            size: entry.size,
-            mtime: entry.mtime,
-            mimeType: entry.mimeType,
-            subtitles: subs.map((s) => ({ index: s.index, name: s.name, ext: s.ext })),
-            ...(audioTracks.length ? { audioTracks: audioTracks.map((a) => ({ index: a.index, name: a.name, ext: a.ext, lang: a.language, label: a.label })) } : {})
-          })
-        }
+        const isGone = () => req.socket.destroyed
+        const episodes = await describeEpisodes([...episodesById.values()].filter((entry) => !hasFilter || entry.anilistId === filterId), isGone)
+        if (isGone()) return
         episodes.sort((a, b) => a.anilistId - b.anilistId || a.episode - b.episode)
         const downloads = hasFilter
           ? activeDownloads.filter((d) => d.anilistId === filterId)
