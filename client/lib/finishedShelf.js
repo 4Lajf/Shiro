@@ -204,23 +204,7 @@ export default class FinishedShelf {
     for (let at = 0; at < names.length; at += 25) {
       await Promise.all(names.slice(at, at + 25).map(async ([hash, row]) => {
         const files = await placeState(row.folder, row.name, { roots: client.downloadRoots?.() })
-        if (files === 'there') {
-          // If Smart Storage Cleanup or Remote Delete removed every video file inside a batch folder
-          // leaving an empty directory behind, untrack the dead shelf row instead of keeping it forever.
-          const cache = await client.torrentCache?.get?.(hash).catch(() => null)
-          if (cache?.infoHash) {
-            const saved = await client.savedStats?.(cache).catch(() => null)
-            if (saved && !saved.verified && !saved.done) {
-              const allFiles = Array.isArray(cache.files) ? cache.files : []
-              const anyPresent = (await Promise.all(allFiles.map((f) => placeState(row.folder, f?.path || f?.name || '', { roots: client.downloadRoots?.() })))).some((st) => st === 'there' || st === 'away')
-              if (allFiles.length && !anyPresent) {
-                this.rows.delete(hash)
-                client.dispatch('untrack', hash)
-              }
-            }
-          }
-          return
-        }
+        if (files === 'there') return
         if (files === 'away') {
           row.away = true
           return
