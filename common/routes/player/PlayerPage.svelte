@@ -17,12 +17,13 @@
   import { createPlayerEngine } from '@/modules/player/engine.js'
   import { resolveEffectiveAudioNorm } from '@/modules/player/adapters/mpvAdapterBase.js'
   import { attachClipboardSubtitles } from '@/modules/player/externalSubtitles.js'
-  import { pickPreferredAudioTrack, pickPreferredSubtitleTrack, formatRememberedSubtitleKey, formatRememberedAudioKey, normalizeLanguageCode } from '@/modules/player/trackMatcher.js'
+  import { pickPreferredAudioTrack, pickPreferredSubtitleTrack, formatRememberedSubtitleKey, formatRememberedAudioKey } from '@/modules/player/trackMatcher.js'
   import { audioTracksForEpisode, pendingAudioSelection } from '@/modules/library/sidecarAudio.js'
   import { is51AudioTrack } from '@/modules/player/audioChannels.js'
   import OnlineSubtitleSearch from '@/components/OnlineSubtitleSearch.svelte'
   import { resolveMpvSubtitleFont } from '@/modules/player/subtitleFonts.js'
   import PiP from '@/modules/player/pip.js'
+  import { serverSubtitles, serverAudio, localAudio, audioToAdd, readServerSubtitle } from '@/modules/player/sideFiles.js'
   import { ownEpisode, playsEpisode, playedEpisode, isAbout, isUnplacedSpecial } from '@/modules/player/playedFile.js'
   import { seriesRatingChange } from '@/modules/player/seriesRating.js'
   import HoldSpeed from '@/modules/player/holdspeed.js'
@@ -221,7 +222,8 @@
   let transcodeSeekPending = null
   // On HTML5/webOS (`SUPPORTS.html5Player`), `Html5PlayerAdapter` manages HLS/fMP4 transcode seeking,
   // in-buffer seeks, full probed duration, and effective timestamps natively without double-counting `transcodeBaseTime`.
-  $: isTranscodedStream = !SUPPORTS.html5Player && Boolean(current?.remoteFile && current?.remoteEpisodeId && current?.remoteStreamQuality && current.remoteStreamQuality !== 'original')
+  const isConverted = (file) => !SUPPORTS.html5Player && Boolean(file?.remoteFile && file.remoteEpisodeId && file.remoteStreamQuality && file.remoteStreamQuality !== 'original')
+  $: isTranscodedStream = isConverted(current)
 
   function getEffectiveTime () {
     const raw = Number(engine.currentTime)
@@ -232,27 +234,36 @@
     return Number.isFinite(raw) ? raw : (Number(currentTime) || 0)
   }
 
-  function sidecarAudioUrlForPlayback (rawUrl, file, baseSec = 0) {
-    if (!rawUrl) return ''
-    const isFileTranscoded = !SUPPORTS.html5Player && Boolean(file?.remoteFile && file?.remoteEpisodeId && file?.remoteStreamQuality && file.remoteStreamQuality !== 'original')
-    const startSec = Math.floor(Number(baseSec) || 0)
-    if (!isFileTranscoded || startSec <= 0) return rawUrl
-    try {
-      const u = new URL(rawUrl)
-      if (!/\/remote\/v1\/stream\/[^/]+\/audio\/\d+$/i.test(u.pathname)) return rawUrl
-      u.searchParams.set('start', String(startSec))
-      return u.toString()
-    } catch {
-      return rawUrl
-    }
-  }
-
   let suppressAutoPlayOnTranscodeReload = false
   let transcodeReloadSyncMode = ''
   let transcodeReloadTargetSec = 0
   let transcodeProbedFor = null
   let transcodeProbedChapters = false
-  let transcodeFullChapters = null
+
+  /** Another video, or this one from the start: nothing of how a converted stream was loaded again before counts for it. */
+  function forgetTranscodeReload () {
+    transcodeReloadSyncMode = ''
+    suppressAutoPlayOnTranscodeReload = false
+    transcodeProbedFor = null
+    transcodeProbedChapters = false
+  }
+
+  /** The stream starts at this second of the video now; a seek still on its way is dropped. */
+  function startTranscodeAt (sec) {
+    clearTimeout(transcodeSeekTimer)
+    transcodeSeekSeq += 1
+    transcodeSeekPending = null
+    transcodeBaseTime = sec
+  }
+
+  /** The subtitle and audio files beside the video are added anew; those still on their way are dropped. */
+  function forgetSideFiles () {
+    sidecarAttachGen += 1
+    pendingSidecarSubs = []
+    pendingSidecarAudio = []
+    attachedSidecarAudioKeys = new Set()
+    attachingSidecarAudioKeys = new Set()
+  }
   let userSeekedDuringResume = false
   let sidecarAttachGen = 0
 
@@ -284,26 +295,10 @@
   function requeueCurrentSubtitles (file) {
     if (!file) return
     keepSecondSub()
-    sidecarAttachGen += 1
-    pendingSidecarSubs = []
-    if (Array.isArray(file.remoteSubtitles) && file.remoteSubtitles.length) {
-      for (const sub of file.remoteSubtitles) {
-        const subName = sub?.name || 'Subtitle.ass'
-        if (sub?.url) pendingSidecarSubs.push({ url: sub.url, headers: sub.headers || file.headers || null, name: subName })
-        else if (sub?.path) pendingSidecarSubs.push({ path: sub.path, name: subName })
-      }
-    }
-    pendingSidecarSubs.push(...addedSubtitleAgain(file))
+    forgetSideFiles()
+    pendingSidecarSubs = [...serverSubtitles(file), ...addedSubtitleAgain(file)]
     queueSecondSub()
-    pendingSidecarAudio = []
-    attachedSidecarAudioKeys = new Set()
-    attachingSidecarAudioKeys = new Set()
-    if (Array.isArray(file.remoteAudioTracks) && file.remoteAudioTracks.length) {
-      for (const aud of file.remoteAudioTracks) {
-        if (aud?.url) pendingSidecarAudio.push({ url: sidecarAudioUrlForPlayback(aud.url, file, transcodeBaseTime), headers: aud.headers || file.headers || null, name: aud.name || 'Audio', label: aud.label || aud.name || 'Audio', language: aud.language || aud.lang || '' })
-        else if (aud?.path) pendingSidecarAudio.push({ path: aud.path, name: aud.name || 'Audio', label: aud.label || aud.name || 'Audio', language: aud.language || aud.lang || '' })
-      }
-    }
+    pendingSidecarAudio = serverAudio(file, isTranscodedStream ? transcodeBaseTime : 0)
   }
 
   function seekTo (seconds, mode = 'exact', { remote = false } = {}) {
@@ -1454,17 +1449,9 @@
       audioTracks = []
       subTracks = []
       activeSubId = 'no'
-      sidecarAttachGen += 1
-      transcodeReloadSyncMode = ''
-      suppressAutoPlayOnTranscodeReload = false
-      transcodeProbedFor = null
-      transcodeProbedChapters = false
-      transcodeFullChapters = null
-      pendingSidecarSubs = []
-      pendingSidecarAudio = []
-      attachedSidecarAudioKeys = new Set()
+      forgetTranscodeReload()
+      forgetSideFiles()
       externalSubContents = new Map()
-    attachingSidecarAudioKeys = new Set()
       userPickedSub = false
       clearUpNext()
       clearSyncplayFile()
@@ -1478,41 +1465,6 @@
     }
   }
 
-  const MAX_SIDECAR_SUB_BYTES = 15 * 1024 * 1024
-  async function readCappedSubtitleText (res) {
-    const len = Number(res.headers?.get?.('content-length') || 0)
-    if (Number.isFinite(len) && len > MAX_SIDECAR_SUB_BYTES) return ''
-    if (!res.body?.getReader) {
-      const text = typeof res.arrayBuffer === 'function' ? decodeSubtitleBytes(await res.arrayBuffer()) : await res.text()
-      return text.length > MAX_SIDECAR_SUB_BYTES ? '' : text
-    }
-    const reader = res.body.getReader()
-    const chunks = []
-    let total = 0
-    try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (!value?.byteLength) continue
-        total += value.byteLength
-        if (total > MAX_SIDECAR_SUB_BYTES) {
-          await reader.cancel().catch(() => {})
-          return ''
-        }
-        chunks.push(value)
-      }
-    } finally {
-      try { reader.releaseLock() } catch {}
-    }
-    const out = new Uint8Array(total)
-    let offset = 0
-    for (const c of chunks) {
-      out.set(c, offset)
-      offset += c.byteLength
-    }
-    return decodeSubtitleBytes(out)
-  }
-
   async function flushPendingSidecarSubs (file) {
     if (!file || current !== file || !engine.ready) return
     const gen = sidecarAttachGen
@@ -1524,29 +1476,7 @@
       try {
         let payload = sub
         if (!sub?.content && sub?.url) {
-          let content = ''
-          try {
-            const fetchOpts = {
-              ...(sub.headers ? { headers: sub.headers } : {}),
-              ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? { signal: AbortSignal.timeout(15_000) } : {})
-            }
-            const res = await fetch(sub.url, fetchOpts)
-            if (res.ok) content = await readCappedSubtitleText(res)
-          } catch {
-            // Packaged Desktop / Android WebView blocks cross-origin subtitle fetches with custom auth headers
-            // from external Plex, WebDAV, HTTP Directory, or non-CORS Emby/Jellyfin servers; fall back to CORS-free transport
-            // with raw bytes so legacy non-UTF-8 encodings (Windows-1250, Shift_JIS, etc.) decode cleanly.
-            const proxyRes = await mediaServerRequestFn(sub.url, { method: 'GET', headers: sub.headers || {}, timeoutMs: 15_000, wantBytes: true, bytes: true }).catch(() => null)
-            const b64 = proxyRes?.ok ? (proxyRes.bytesBase64 || proxyRes.base64 || proxyRes.bodyBase64 || '') : ''
-            if (b64 && b64.length <= Math.ceil(MAX_SIDECAR_SUB_BYTES * 1.4)) {
-              const bin = atob(b64)
-              const bytes = new Uint8Array(bin.length)
-              for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-              content = decodeSubtitleBytes(bytes)
-            } else if (proxyRes?.ok && typeof proxyRes.text === 'string' && proxyRes.text.length <= MAX_SIDECAR_SUB_BYTES) {
-              content = proxyRes.text
-            }
-          }
+          const content = await readServerSubtitle(sub, mediaServerRequestFn)
           if (gen !== sidecarAttachGen || current !== file) return
           if (!content?.trim()) continue
           payload = { content, name: sub.name || 'Subtitle.ass' }
@@ -1578,10 +1508,7 @@
     if (!file || current !== file || !engine.ready || externalPlayback) return
     const gen = sidecarAttachGen
     const fileLoaded = canPlay || metadataLoadedFor === file
-    const candidates = []
-    if (pendingSidecarAudio.length) {
-      candidates.push(...pendingSidecarAudio.splice(0, pendingSidecarAudio.length))
-    }
+    const found = pendingSidecarAudio.splice(0)
     const fileMediaId = Number(file?.media?.media?.id)
     const fileEpisode = Number(ownEpisode(file?.media))
     const fileHasOwnMedia = Number.isSafeInteger(fileMediaId) && fileMediaId > 0 && Number.isFinite(fileEpisode)
@@ -1598,25 +1525,13 @@
       (Number(requested.episode) === resolvedEpisode || playsEpisode(file?.media, Number(requested.episode)))
       ? requested
       : null
-    const matchesRequestedExactPath = (trackPath) => Boolean(
-      requestedMatch && requestedMatch.path && String(requestedMatch.path).toLowerCase() === String(trackPath || '').toLowerCase()
-    )
+    const addLocal = (tracks) => found.push(...(tracks || []).filter((track) => track?.path).map((track) => localAudio(track, requestedMatch?.path)))
     // Discover sibling audio tracks next to local video files (Desktop)
     if (!SUPPORTS.isAndroid && fileLoaded && file.localFile && file.path && typeof COMMON.listSiblingAudio === 'function') {
       try {
         const siblings = await COMMON.listSiblingAudio(file.path)
         if (gen !== sidecarAttachGen || current !== file) return
-        for (const s of siblings || []) {
-          if (s?.path) {
-            candidates.push({
-              path: s.path,
-              name: s.name || 'Audio',
-              label: s.label || s.name || 'Audio',
-              language: s.language || '',
-              select: matchesRequestedExactPath(s.path)
-            })
-          }
-        }
+        addLocal(siblings)
       } catch (e) {
         debug('Failed to list sibling audio:', e)
       }
@@ -1624,68 +1539,19 @@
     // Discover library-indexed sidecar audio tracks matching this show & episode (works for local AND non-transcoded streamed releases;
     // transcoded streams restart at 0 from `transcodeBaseTime` and rely on server-trimmed remoteAudioTracks instead).
     if (!SUPPORTS.isAndroid && !isTranscodedStream && mediaMatchesFile && Number.isSafeInteger(resolvedMediaId) && resolvedMediaId > 0 && Number.isFinite(resolvedEpisode) && resolvedEpisode > 0) {
-      const indexed = audioTracksForEpisode(resolvedMediaId, resolvedEpisode)
-      for (const a of indexed) {
-        if (a?.path) {
-          candidates.push({
-            path: a.path,
-            name: a.name || 'Audio',
-            label: a.label || a.name || 'Audio',
-            language: a.language || '',
-            select: matchesRequestedExactPath(a.path)
-          })
-        }
-      }
+      addLocal(audioTracksForEpisode(resolvedMediaId, resolvedEpisode))
     }
 
-    // Deduplicate candidates before attaching so a library-indexed `select: true` flag is never lost to an unflagged sibling copy.
-    const mergedByKey = new Map()
-    for (const track of candidates) {
-      const key = String(track.path || track.url || '').trim().toLowerCase()
-      if (!key) continue
-      const prev = mergedByKey.get(key)
-      if (!prev) {
-        mergedByKey.set(key, { ...track })
-      } else {
-        mergedByKey.set(key, {
-          ...prev,
-          label: prev.label || track.label,
-          language: prev.language || track.language,
-          select: Boolean(prev.select || track.select)
-        })
-      }
-    }
-
-    // When auto-select is requested (without an explicit track path), prefer the viewer's configured audio language
-    // and respect any remembered per-show audio preference instead of blindly picking the alphabetically first file.
-    if (requestedMatch?.autoSelect && !requestedMatch.path && mergedByKey.size > 0) {
-      const hasRememberedAudio = Boolean(
-        Number.isSafeInteger(resolvedMediaId) &&
-        resolvedMediaId > 0 &&
-        $settings.showTrackPrefs?.[String(resolvedMediaId)]?.audio
-      )
-      if (!hasRememberedAudio) {
-        const prefLang = normalizeLanguageCode($settings.audioLanguage)
-        let chosenKey = ''
-        if (prefLang) {
-          for (const [k, t] of mergedByKey.entries()) {
-            if (normalizeLanguageCode(t.language) === prefLang) {
-              chosenKey = k
-              break
-            }
-          }
-        }
-        if (!chosenKey) chosenKey = mergedByKey.keys().next().value || ''
-        if (chosenKey) {
-          const picked = mergedByKey.get(chosenKey)
-          if (picked) mergedByKey.set(chosenKey, { ...picked, select: true })
-        }
-      }
-    }
+    // Asked for with a release, but not which one: the one in the viewer's language, unless they chose another for this show before.
+    const hasRememberedAudio = Number.isSafeInteger(resolvedMediaId) && resolvedMediaId > 0 && Boolean($settings.showTrackPrefs?.[String(resolvedMediaId)]?.audio)
+    const tracks = audioToAdd(found, {
+      picksOne: Boolean(requestedMatch?.autoSelect && !requestedMatch.path && !hasRememberedAudio),
+      language: $settings.audioLanguage
+    })
 
     let addedAny = false
     let explicitlySelected = false
-    for (const [key, track] of mergedByKey.entries()) {
+    for (const [key, track] of tracks) {
       if (gen !== sidecarAttachGen || current !== file) return
       if (attachedSidecarAudioKeys.has(key) || attachingSidecarAudioKeys.has(key)) continue
       attachingSidecarAudioKeys.add(key)
@@ -1710,7 +1576,7 @@
         attachingSidecarAudioKeys.delete(key)
       }
     }
-    if (requestedMatch && gen === sidecarAttachGen && current === file && (explicitlySelected || addedAny || mergedByKey.size === 0)) {
+    if (requestedMatch && gen === sidecarAttachGen && current === file && (explicitlySelected || addedAny || tracks.size === 0)) {
       pendingAudioSelection.set(null)
     }
     if (addedAny && gen === sidecarAttachGen && current === file) {
@@ -1746,17 +1612,9 @@
     activeSubId = 'no'
     userPickedSub = false
     userPickedAudio = false
-    sidecarAttachGen += 1
-    transcodeReloadSyncMode = ''
-    suppressAutoPlayOnTranscodeReload = false
-    transcodeProbedFor = null
-    transcodeProbedChapters = false
-    transcodeFullChapters = null
+    forgetTranscodeReload()
+    forgetSideFiles()
     userSeekedDuringResume = false
-    pendingSidecarSubs = []
-    pendingSidecarAudio = []
-    attachedSidecarAudioKeys = new Set()
-    attachingSidecarAudioKeys = new Set()
     onlineSubsModalOpen = false
     onlineSubsCount = 0
     filler = null
@@ -1769,10 +1627,7 @@
     if (file) {
       thumbnails.clear()
       buffer = (file.localFile || file.remoteFile || file.directShare || file.torboxStream) ? 100 : 0
-      clearTimeout(transcodeSeekTimer)
-      transcodeSeekSeq += 1
-      transcodeSeekPending = null
-      transcodeBaseTime = Number(file.transcodeStartSec) > 0 ? Number(file.transcodeStartSec) : 0
+      startTranscodeAt(Number(file.transcodeStartSec) > 0 ? Number(file.transcodeStartSec) : 0)
       transcodeFullDuration = 0
       currentTime = transcodeBaseTime
       targetTime = transcodeBaseTime
@@ -1818,20 +1673,15 @@
     // After a failed load the engine has no position any more; the page still has the last one.
     const resumePos = Math.max(0, engine.ready ? getEffectiveTime() : currentTime)
     keepSecondSub()
+    forgetSideFiles()
     pendingSidecarSubs = addedSubtitleAgain(current)
     userPickedSub = false
-    pendingSidecarAudio = []
-    attachedSidecarAudioKeys = new Set()
-    attachingSidecarAudioKeys = new Set()
-    sidecarAttachGen += 1
+    forgetTranscodeReload()
     transcodeReloadSyncMode = 'quality'
-    suppressAutoPlayOnTranscodeReload = false
     if (chapters) {
       chapters.destroy()
       chapters = null
     }
-    transcodeProbedFor = null
-    transcodeProbedChapters = false
     const activeAudioIdx = currentAudioTrackIndex()
     if (isTranscodedStream && current?.remoteEpisodeId) {
       const startSec = Math.floor(resumePos)
@@ -1893,19 +1743,9 @@
       chapters = new Chapters()
       if (!file.remoteFile) TORRENT.setPlayback(file, useExternal)
       // Load sidecar subtitles for BOTH remote streams (url) AND offline-cached mobile episodes (local path).
-      if (Array.isArray(file.remoteSubtitles) && file.remoteSubtitles.length) {
-        for (const sub of file.remoteSubtitles) {
-          if (sub?.url) pendingSidecarSubs.push({ url: sub.url, headers: sub.headers || file.headers || null, name: sub.name || 'Subtitle.ass' })
-          else if (sub?.path) pendingSidecarSubs.push({ path: sub.path, name: sub.name || 'Subtitle.ass' })
-        }
-      }
+      pendingSidecarSubs.push(...serverSubtitles(file))
       queueSecondSub()
-      if (Array.isArray(file.remoteAudioTracks) && file.remoteAudioTracks.length) {
-        for (const aud of file.remoteAudioTracks) {
-          if (aud?.url) pendingSidecarAudio.push({ url: sidecarAudioUrlForPlayback(aud.url, file, transcodeBaseTime), headers: aud.headers || file.headers || null, name: aud.name || 'Audio', label: aud.label || aud.name || 'Audio', language: aud.language || aud.lang || '' })
-          else if (aud?.path) pendingSidecarAudio.push({ path: aud.path, name: aud.name || 'Audio', label: aud.label || aud.name || 'Audio', language: aud.language || aud.lang || '' })
-        }
-      }
+      pendingSidecarAudio.push(...serverAudio(file, isConverted(file) ? transcodeBaseTime : 0))
       src = file.url || file.path || ''
       if (engineMountPromise) await engineMountPromise
       if (current !== file) return
@@ -2796,13 +2636,10 @@
     if (!nextUrl) return
     tvCompatBanner = false
     thumbnails.clear()
-    clearTimeout(transcodeSeekTimer)
-    transcodeSeekSeq += 1
-    transcodeSeekPending = null
     if (isTranscode && transcodeFullDuration <= 60 && Number.isFinite(duration) && duration > 60) {
       transcodeFullDuration = duration
     }
-    transcodeBaseTime = isTranscode ? resumeAt : 0
+    startTranscodeAt(isTranscode ? resumeAt : 0)
     transcodeReloadSyncMode = 'quality'
     transcodeReloadTargetSec = resumeAt
     suppressAutoPlayOnTranscodeReload = paused
@@ -3888,6 +3725,14 @@
   let progSeekBaseTime = 0
   let progSeekAccum = 0
   let progSeekCommitTimer = null
+  let progSeekStepAt = 0
+  let progSeekTarget = 0
+  const HELD_SEEK_STEP_MS = 200 // a held key repeats about 30 times a second: one step each would cross an episode in a second
+  const HELD_SEEK_END_GAP = 5 // holding stops this many seconds before the end, so it never starts the next episode
+  function commitProgressiveSeekSoon () {
+    clearTimeout(progSeekCommitTimer)
+    progSeekCommitTimer = setTimeout(() => { seekTo(progSeekTarget, 'exact') }, 140)
+  }
   /** Another video: a seek still waiting, and the place the next press would count from, belong to the one before. */
   function endProgressiveSeek () {
     clearTimeout(progSeekCommitTimer)
@@ -3901,6 +3746,12 @@
     const now = Date.now()
     const baseStep = Math.max(MIN_PROGRESSIVE_SEEK, Number(settings.value.playerSeek) || 5)
     const continuing = progSeekDir === dir && (now - progSeekLastAt) < 900
+    if (isRepeat && continuing && now - progSeekStepAt < HELD_SEEK_STEP_MS) {
+      progSeekLastAt = now
+      if (progSeekStreak > 1) commitProgressiveSeekSoon()
+      return
+    }
+    progSeekStepAt = now
     if (!continuing) {
       progSeekDir = dir
       progSeekStreak = 1
@@ -3918,7 +3769,8 @@
       else if (progSeekStreak >= 3) step = Math.max(baseStep, 15)
     }
     progSeekAccum += dir * step
-    const nextPos = Math.max(0, Math.min(safeduration, progSeekBaseTime + progSeekAccum))
+    const furthest = isRepeat ? Math.max(progSeekBaseTime, safeduration - HELD_SEEK_END_GAP) : safeduration
+    const nextPos = Math.max(0, Math.min(furthest, progSeekBaseTime + progSeekAccum))
     const actualDelta = Math.round(nextPos - progSeekBaseTime)
     const sign = actualDelta >= 0 ? '+' : '-'
     const absDelta = Math.abs(actualDelta)
@@ -3930,9 +3782,8 @@
       seekTo(nextPos, 'exact')
     } else {
       currentTime = nextPos
-      progSeekCommitTimer = setTimeout(() => {
-        seekTo(nextPos, 'exact')
-      }, 140)
+      progSeekTarget = nextPos
+      commitProgressiveSeekSoon()
     }
   }
   function forward (e) {
@@ -5019,7 +4870,6 @@
                 chapters?.load(probeFile, transcodeFullDuration)
               }
               if (Array.isArray(p?.chapters) && p.chapters.length) {
-                transcodeFullChapters = p.chapters
                 transcodeProbedChapters = true
                 chapters?.setEmbedded(p.chapters)
               }
@@ -5232,7 +5082,6 @@
           // preserve the full chapter list from `/probe` or initial `0:00` load so chapters
           // never vanish or get stretched back to 0:00 by `chapters.sanitise()`.
           if (transcodeProbedChapters || transcodeBaseTime > 0) return
-          transcodeFullChapters = detail
           chapters?.setEmbedded(detail)
           return
         }
