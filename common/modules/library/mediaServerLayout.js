@@ -48,11 +48,6 @@ export const NESTED_IGNORED_MEDIA_DIRS = new Set([
   'scenes'
 ])
 
-export const IGNORED_MEDIA_DIRS = new Set([
-  ...ALWAYS_IGNORED_MEDIA_DIRS,
-  ...NESTED_IGNORED_MEDIA_DIRS
-])
-
 const SEASON_DIR_RX = /^(?:season[\s._-]*(\d{1,3})|s(\d{1,3})|specials?|ova|ovas|sp|sps|movies?|films?)$/i
 
 const LANGUAGE_MAP = Object.freeze({
@@ -106,30 +101,6 @@ export function isIgnoredMediaDirName (dirName, { depth = 1 } = {}) {
   if (!clean) return false
   if (ALWAYS_IGNORED_MEDIA_DIRS.has(clean)) return true
   return depth >= 1 && NESTED_IGNORED_MEDIA_DIRS.has(clean)
-}
-
-/**
- * Whether any folder segment of `filePath` (strictly below `rootPath` when provided) is an ignored
- * utility/extras directory.
- * @param {string} filePath
- * @param {string} [rootPath]
- * @returns {boolean}
- */
-export function isIgnoredMediaPath (filePath, rootPath = '') {
-  const norm = (p) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '')
-  let rel = norm(filePath)
-  const root = norm(rootPath)
-  if (root) {
-    const lowRel = rel.toLowerCase()
-    const lowRoot = root.toLowerCase()
-    if (lowRel.startsWith(lowRoot + '/')) rel = rel.slice(root.length + 1)
-  }
-  const parts = rel.split('/').filter(Boolean)
-  // Check parent directory segments only (not the filename itself)
-  for (let i = 0; i < parts.length - 1; i++) {
-    if (isIgnoredMediaDirName(parts[i], { depth: i })) return true
-  }
-  return false
 }
 
 /**

@@ -716,13 +716,11 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
   const sidecarParts = new Set()
   const pendingRelPaths = []
   const priorRecord = readStoredMap()[id] || null
-  const hadPriorRecord = Boolean(priorRecord)
   const priorPaths = new Set([
     priorRecord?.relPath,
     ...(Array.isArray(priorRecord?.subtitles) ? priorRecord.subtitles.map((s) => s?.relPath) : []),
     ...(Array.isArray(priorRecord?.audioTracks) ? priorRecord.audioTracks.map((a) => a?.relPath) : [])
   ].filter(Boolean))
-  const replacingDifferentVideo = Boolean(priorRecord?.relPath && priorRecord.relPath !== relVideoPath)
   let renamed = false
   try {
     try {

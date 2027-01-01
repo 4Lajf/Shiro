@@ -13,6 +13,12 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "warning",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "The folder was not changed",
+  "description": "Shiro may not save files there yet. Press the button again and allow access to all files."
+ },
+ {
   "kind": "error",
   "file": "common/components/FirstLaunchSetupModal.svelte",
   "title": "Remote host failed",
@@ -59,6 +65,12 @@ export const POPUPS = [
   "file": "common/components/FirstLaunchSetupModal.svelte",
   "title": "Enter a valid server address first",
   "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Type stays ${wizardServerModeLabel(clientMode)}",
+  "description": "This server asks for a password, so its type could not be told for certain."
  },
  {
   "kind": "success",
@@ -277,6 +289,12 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "message",
+  "file": "common/components/ShowContextMenu.svelte",
+  "title": null,
+  "description": null
+ },
+ {
   "kind": "error",
   "file": "common/components/ShowContextMenu.svelte",
   "title": null,
@@ -339,37 +357,19 @@ export const POPUPS = [
  {
   "kind": "success",
   "file": "common/components/localList/LocalListCard.svelte",
-  "title": "Exported MAL XML",
-  "description": "${entries.length} list entries saved (${res.location})."
+  "title": "List exported",
+  "description": "${list.length} ${list.length === 1 ? 'show' : 'shows'} saved${location ? ` as ${location}` : ''}."
  },
  {
   "kind": "error",
   "file": "common/components/localList/LocalListCard.svelte",
-  "title": "Export failed",
-  "description": "Could not save file on this device."
- },
- {
-  "kind": "success",
-  "file": "common/components/localList/LocalListCard.svelte",
-  "title": "Exported Local List JSON",
-  "description": "${entries.length} list entries saved (${res.location})."
- },
- {
-  "kind": "error",
-  "file": "common/components/localList/LocalListCard.svelte",
-  "title": "Export failed",
-  "description": "Could not save file on this device."
+  "title": "List not exported",
+  "description": "The file could not be saved there. Try again and choose another place."
  },
  {
   "kind": "warning",
   "file": "common/components/localList/LocalListCard.svelte",
   "title": "No valid anime entries found in file",
-  "description": null
- },
- {
-  "kind": "success",
-  "file": "common/components/localList/LocalListCard.svelte",
-  "title": "Imported ${imported} anime into Local List",
   "description": null
  },
  {
@@ -398,6 +398,12 @@ export const POPUPS = [
  },
  {
   "kind": "message",
+  "file": "common/components/navigation/components/NavItem.svelte",
+  "title": "The update will be ready shortly.",
+  "description": null
+ },
+ {
+  "kind": "message",
   "file": "common/components/w2g/WatchTogetherLobby.svelte",
   "title": "Clipboard is empty",
   "description": null
@@ -407,6 +413,12 @@ export const POPUPS = [
   "file": "common/components/w2g/WatchTogetherLobby.svelte",
   "title": "Paste the code into the field below",
   "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/modals/ProfilesModal.svelte",
+  "title": "Could not change accounts",
+  "description": "Try again in a moment."
  },
  {
   "kind": "info",
@@ -472,7 +484,7 @@ export const POPUPS = [
   "kind": "success",
   "file": "common/modals/TvRemoteModal.svelte",
   "title": "${label} sent to ${selectedTv?.deviceName || 'TV'}",
-  "description": null
+  "description": "${subName}. ${subtitleSentNote(res, isSaveAsked)}"
  },
  {
   "kind": "info",
@@ -757,6 +769,18 @@ export const POPUPS = [
   "description": "Try another source instead."
  },
  {
+  "kind": "message",
+  "file": "common/modals/torrent/components/ReleaseSearch.svelte",
+  "title": "This episode is already downloading",
+  "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/modals/torrent/components/ReleaseSearch.svelte",
+  "title": "This one is already downloading",
+  "description": null
+ },
+ {
   "kind": "error",
   "file": "common/modals/torrent/components/ReleaseSearch.svelte",
   "title": "Usenet download didn't start",
@@ -795,14 +819,26 @@ export const POPUPS = [
  {
   "kind": "success",
   "file": "common/modals/torrent/components/ReleaseSearch.svelte",
-  "title": "Queued ${queued} episode${queued === 1 ? '' : 's'} from ${cleanGroup}",
+  "title": null,
   "description": null
  },
  {
   "kind": "message",
-  "file": "common/modals/torrent/components/ReleaseSearch.svelte",
-  "title": "No episodes were queued",
+  "file": "common/modals/torrent/components/TorrentCard.svelte",
+  "title": "Opened in your browser",
   "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/modals/torrent/components/TorrentCard.svelte",
+  "title": "Could not open the folder",
+  "description": "The file is gone, or the drive it is on is not connected."
+ },
+ {
+  "kind": "warning",
+  "file": "common/modules/anime/anime.js",
+  "title": "Your rewatch was not started",
+  "description": "Shiro could not read your list. To count this rewatch, set the show to Rewatching on its page."
  },
  {
   "kind": "error",
@@ -811,10 +847,16 @@ export const POPUPS = [
   "description": "The schedule could not be loaded. Try again in a minute."
  },
  {
-  "kind": "success",
-  "file": "common/modules/errorDetails.js",
-  "title": "Copied",
+  "kind": "error",
+  "file": "common/modules/anime/openShow.js",
+  "title": "Could not open this show",
   "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/modules/extensions/extensionQuestions.js",
+  "title": "The update is not ready yet",
+  "description": "It is installed by itself once it is, within a day or so."
  },
  {
   "kind": "error",
@@ -835,6 +877,48 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "message",
+  "file": "common/modules/extensions/manager.js",
+  "title": "Extensions were not checked",
+  "description": "You are offline."
+ },
+ {
+  "kind": "message",
+  "file": "common/modules/extensions/manager.js",
+  "title": "No extensions installed",
+  "description": null
+ },
+ {
+  "kind": "warning",
+  "file": "common/modules/extensions/manager.js",
+  "title": "Not every extension could be checked",
+  "description": "Try again in a few minutes."
+ },
+ {
+  "kind": "message",
+  "file": "common/modules/extensions/manager.js",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/modules/extensions/manager.js",
+  "title": "Extensions were not checked",
+  "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/modules/extensions/manager.js",
+  "title": "An update is not ready yet",
+  "description": "It is installed by itself once it is."
+ },
+ {
+  "kind": "message",
+  "file": "common/modules/extensions/manager.js",
+  "title": "Extensions are up to date",
+  "description": null
+ },
+ {
   "kind": "success",
   "file": "common/modules/extensions/manager.js",
   "title": "New extension sources found",
@@ -850,6 +934,18 @@ export const POPUPS = [
   "kind": "success",
   "file": "common/modules/extensions/manager.js",
   "title": "Added ${toAdd.length} new extension${toAdd.length > 1 ? 's' : ''}",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/modules/lib/clipboard.js",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/modules/lib/clipboard.js",
+  "title": null,
   "description": null
  },
  {
@@ -884,6 +980,12 @@ export const POPUPS = [
  },
  {
   "kind": "error",
+  "file": "common/modules/localList/index.js",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "error",
   "file": "common/modules/networking.js",
   "title": null,
   "description": null
@@ -893,6 +995,24 @@ export const POPUPS = [
   "file": "common/modules/networking.js",
   "title": null,
   "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/modules/notSaved.js",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "info",
+  "file": "common/modules/player/adapters/html5PlayerAdapter.js",
+  "title": "Getting the subtitles ready",
+  "description": "With a large video this can take a minute or two."
+ },
+ {
+  "kind": "error",
+  "file": "common/modules/player/adapters/html5PlayerAdapter.js",
+  "title": "These subtitles cannot be shown",
+  "description": "They could not be loaded. Choose them again to try once more, or choose others."
  },
  {
   "kind": "info",
@@ -931,6 +1051,12 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "warning",
+  "file": "common/modules/player/util.js",
+  "title": "Screenshot saved in another folder",
+  "description": "Your screenshot folder could not be reached. It is here: ${savedDisk.path}"
+ },
+ {
   "kind": "success",
   "file": "common/modules/player/util.js",
   "title": "Screenshot saved",
@@ -941,6 +1067,12 @@ export const POPUPS = [
   "file": "common/modules/player/util.js",
   "title": "Screenshot saved",
   "description": null
+ },
+ {
+  "kind": "warning",
+  "file": "common/modules/player/util.js",
+  "title": "Screenshot copied, but not saved",
+  "description": "It could not be saved in your screenshot folder. You can still paste it somewhere."
  },
  {
   "kind": "success",
@@ -976,7 +1108,7 @@ export const POPUPS = [
   "kind": "error",
   "file": "common/modules/providers/anilist/anilist.js",
   "title": "Sign-in expired",
-  "description": "Your AniList sign-in for ${this.userID?.viewer?.data?.Viewer?.name} has expired. Open Profiles and sign in again to keep your list up to date."
+  "description": null
  },
  {
   "kind": "error",
@@ -1129,6 +1261,12 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "info",
+  "file": "common/modules/remoteServer/client.js",
+  "title": "Already on ${label}",
+  "description": null
+ },
+ {
   "kind": "success",
   "file": "common/modules/remoteServer/client.js",
   "title": "Sent to ${label}",
@@ -1139,6 +1277,12 @@ export const POPUPS = [
   "file": "common/modules/remoteServer/client.js",
   "title": "Could not send to ${label}",
   "description": null
+ },
+ {
+  "kind": "info",
+  "file": "common/modules/remoteServer/client.js",
+  "title": "The saved copy of this episode is gone",
+  "description": "Play it again to look for it elsewhere."
  },
  {
   "kind": "message",
@@ -1173,8 +1317,20 @@ export const POPUPS = [
  {
   "kind": "warning",
   "file": "common/modules/remoteServer/offlineCache.js",
+  "title": "Episode is too large to save",
+  "description": null
+ },
+ {
+  "kind": "warning",
+  "file": "common/modules/remoteServer/offlineCache.js",
   "title": "Offline storage full",
   "description": null
+ },
+ {
+  "kind": "warning",
+  "file": "common/modules/remoteServer/offlineCache.js",
+  "title": "Saved without some parts",
+  "description": "${record.title || record.name}\\n${lackingWords(lacking)}"
  },
  {
   "kind": "success",
@@ -1267,6 +1423,12 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "error",
+  "file": "common/modules/remoteServer/tvCast.js",
+  "title": "Could not open what ${from} sent",
+  "description": "${name ? `${name}: ` : ''}${NOT_FOUND}"
+ },
+ {
   "kind": "info",
   "file": "common/modules/remoteServer/tvCast.js",
   "title": "Search from ${from}",
@@ -1335,13 +1497,25 @@ export const POPUPS = [
  {
   "kind": "success",
   "file": "common/modules/remoteServer/tvCast.js",
-  "title": "Handed off to TV",
+  "title": "Sent to ${getTargetTvName(targetDeviceId)}",
   "description": "${title}${snap.episode != null ? ` · Ep ${snap.episode}` : ''}"
+ },
+ {
+  "kind": "error",
+  "file": "common/modules/remoteServer/tvCast.js",
+  "title": "Could not continue this episode",
+  "description": "Try again in a moment."
+ },
+ {
+  "kind": "error",
+  "file": "common/modules/remoteServer/tvCast.js",
+  "title": "Could not continue this episode",
+  "description": null
  },
  {
   "kind": "success",
   "file": "common/modules/remoteServer/tvCast.js",
-  "title": "Playing on ${tvName}",
+  "title": "Sent to ${tvName}",
   "description": "${title}${epNum != null ? ` · Ep ${epNum}` : ''}"
  },
  {
@@ -1385,6 +1559,12 @@ export const POPUPS = [
   "file": "common/modules/rss.js",
   "title": "Search Failed",
   "description": "Failed to load media for home feed!\\n"
+ },
+ {
+  "kind": "error",
+  "file": "common/modules/seasonal/grab/notify.js",
+  "title": "${target.displayTitle || 'This show'} · Episode ${target.nextEpisode}: ${label}",
+  "description": null
  },
  {
   "kind": "warning",
@@ -1443,8 +1623,8 @@ export const POPUPS = [
  {
   "kind": "error",
   "file": "common/modules/settings.js",
-  "title": "Sign-in ${isExpired ? 'expired' : 'expires soon'}",
-  "description": "Your AniList sign-in for ${profile.viewer.data.Viewer.name} ${isExpired ? 'has expired' : 'expires soon'}. Open Profiles and sign in again to keep your list up to date."
+  "title": "Sign-in expired",
+  "description": null
  },
  {
   "kind": "error",
@@ -1562,6 +1742,18 @@ export const POPUPS = [
  },
  {
   "kind": "message",
+  "file": "common/modules/torrent.js",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/modules/watchTogetherKind.js",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "message",
   "file": "common/routes/home/components/SeasonalSections.svelte",
   "title": "Automatic downloads on",
   "description": null
@@ -1587,7 +1779,7 @@ export const POPUPS = [
  {
   "kind": "success",
   "file": "common/routes/library/LibraryPage.svelte",
-  "title": "Deleted ${formatBytes(freed)}",
+  "title": null,
   "description": null
  },
  {
@@ -1675,16 +1867,16 @@ export const POPUPS = [
   "description": null
  },
  {
-  "kind": "warning",
-  "file": "common/routes/library/components/DownloadDrawer.svelte",
-  "title": "Files checked",
-  "description": "${matched} recognised, ${unmatched} could not be matched to a show."
- },
- {
   "kind": "success",
   "file": "common/routes/library/components/DownloadDrawer.svelte",
   "title": "Files checked",
-  "description": "${matched} recognised."
+  "description": null
+ },
+ {
+  "kind": "warning",
+  "file": "common/routes/library/components/DownloadDrawer.svelte",
+  "title": "Files checked",
+  "description": null
  },
  {
   "kind": "error",
@@ -1696,18 +1888,6 @@ export const POPUPS = [
   "kind": "info",
   "file": "common/routes/library/components/LibraryDetailsPanel.svelte",
   "title": "All available episodes are already saved offline",
-  "description": null
- },
- {
-  "kind": "success",
-  "file": "common/routes/library/components/LibraryDetailsPanel.svelte",
-  "title": "Saved ${saved} episode${saved === 1 ? '' : 's'} for offline viewing",
-  "description": null
- },
- {
-  "kind": "error",
-  "file": "common/routes/library/components/LibraryDetailsPanel.svelte",
-  "title": "Could not save episodes offline",
   "description": null
  },
  {
@@ -1763,6 +1943,12 @@ export const POPUPS = [
   "file": "common/routes/library/components/LibraryDetailsPanel.svelte",
   "title": "No aired episode to download yet",
   "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/library/components/LibraryShowCard.svelte",
+  "title": "Folder not opened",
+  "description": "The file is no longer there, or the drive it is on is not connected."
  },
  {
   "kind": "error",
@@ -1845,18 +2031,6 @@ export const POPUPS = [
  {
   "kind": "success",
   "file": "common/routes/player/PlayerPage.svelte",
-  "title": "Copied subtitle line",
-  "description": null
- },
- {
-  "kind": "error",
-  "file": "common/routes/player/PlayerPage.svelte",
-  "title": "Could not copy subtitle line",
-  "description": null
- },
- {
-  "kind": "success",
-  "file": "common/routes/player/PlayerPage.svelte",
   "title": "Clip Maker ready",
   "description": null
  },
@@ -1870,7 +2044,7 @@ export const POPUPS = [
   "kind": "success",
   "file": "common/routes/player/PlayerPage.svelte",
   "title": "Saved ${formatLabel} clip",
-  "description": "${res.filename}${subNote}"
+  "description": "${res.filename}${subNote}. Length: ${length.toFixed(1)}s${isCut ? `, the most a ${clipFormat === 'gif' ? 'GIF' : 'video'} clip can hold. The rest was left out.` : ''}"
  },
  {
   "kind": "error",
@@ -1900,7 +2074,7 @@ export const POPUPS = [
   "kind": "success",
   "file": "common/routes/player/PlayerPage.svelte",
   "title": "Marked Completed${scoreLabel}",
-  "description": "${anilistClient.title(targetMedia)} · Completed on ${seriesCompletedTodayLabel}"
+  "description": "${anilistClient.title(targetMedia)} · Completed on ${completedOn(basis.entry?.completedAt)}"
  },
  {
   "kind": "error",
@@ -1917,26 +2091,14 @@ export const POPUPS = [
  {
   "kind": "error",
   "file": "common/routes/player/PlayerPage.svelte",
-  "title": "The video stopped loading",
-  "description": "Close this message to try again."
- },
- {
-  "kind": "error",
-  "file": "common/routes/player/PlayerPage.svelte",
-  "title": "This video stopped playing",
-  "description": "Part of the file is damaged. Close this message to try again."
+  "title": null,
+  "description": null
  },
  {
   "kind": "error",
   "file": "common/routes/player/PlayerPage.svelte",
   "title": "This video cannot be played",
   "description": null
- },
- {
-  "kind": "error",
-  "file": "common/routes/player/PlayerPage.svelte",
-  "title": "The video stopped loading",
-  "description": "Close this message to try again."
  },
  {
   "kind": "error",
@@ -2113,6 +2275,12 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "message",
+  "file": "common/routes/seasonal/settings/ReleasesTab.svelte",
+  "title": null,
+  "description": null
+ },
+ {
   "kind": "warning",
   "file": "common/routes/seasonal/settings/SeasonalTab.svelte",
   "title": "Nothing chosen",
@@ -2125,15 +2293,27 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "message",
+  "file": "common/routes/settings/components/LibraryFoldersSetting.svelte",
+  "title": "Folder already added",
+  "description": null
+ },
+ {
   "kind": "success",
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
-  "title": "Library & watch progress synced",
+  "title": null,
   "description": null
+ },
+ {
+  "kind": "info",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Nothing to sync",
+  "description": "Turn on syncing of your library or your app preferences first."
  },
  {
   "kind": "error",
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
-  "title": "Library sync failed",
+  "title": "Sync failed",
   "description": null
  },
  {
@@ -2275,6 +2455,12 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "message",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Type stays ${serverModeLabel(settings.remoteServer.mode)}",
+  "description": "This server asks for a password, so its type could not be told for certain."
+ },
+ {
   "kind": "success",
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "title": "Detected ${res.serverName || serverModeLabel(res.mode)}",
@@ -2338,31 +2524,25 @@ export const POPUPS = [
   "kind": "error",
   "file": "common/routes/settings/tabs/AppTab.svelte",
   "title": "Import failed",
-  "description": "The clipboard does not hold copied settings."
+  "description": "${notOne} Your settings were not changed."
  },
  {
   "kind": "success",
   "file": "common/routes/settings/tabs/AppTab.svelte",
-  "title": "Settings exported to file",
-  "description": "Saved as ${savedLocation}. Passwords and keys were omitted for safety."
- },
- {
-  "kind": "success",
-  "file": "common/routes/settings/tabs/AppTab.svelte",
-  "title": "Settings exported to file",
-  "description": "Passwords and keys were omitted for safety."
+  "title": "Settings exported",
+  "description": "${location ? `Saved as ${location}. ` : ''}Passwords and keys were left out for safety."
  },
  {
   "kind": "error",
   "file": "common/routes/settings/tabs/AppTab.svelte",
-  "title": "Export failed",
-  "description": null
+  "title": "Settings not exported",
+  "description": "The file could not be saved there. Try again and choose another place."
  },
  {
   "kind": "error",
   "file": "common/routes/settings/tabs/AppTab.svelte",
   "title": "Import failed",
-  "description": "Choose a valid Shiro settings .json backup file."
+  "description": "The file could not be read."
  },
  {
   "kind": "error",
@@ -2398,6 +2578,12 @@ export const POPUPS = [
   "kind": "error",
   "file": "common/routes/settings/tabs/AppTab.svelte",
   "title": "Could not update startup setting",
+  "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/routes/settings/tabs/AppTab.svelte",
+  "title": "The update will be ready shortly.",
   "description": null
  },
  {
@@ -2446,7 +2632,7 @@ export const POPUPS = [
   "kind": "info",
   "file": "common/routes/settings/tabs/ClientTab.svelte",
   "title": "Nothing to clean up",
-  "description": "Your library is within the configured limits."
+  "description": null
  },
  {
   "kind": "info",
@@ -2455,10 +2641,16 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "error",
+  "file": "common/routes/settings/tabs/ClientTab.svelte",
+  "title": "No episodes were deleted",
+  "description": null
+ },
+ {
   "kind": "success",
   "file": "common/routes/settings/tabs/ClientTab.svelte",
   "title": "Freed ${fastPrettyBytes(res?.freedBytes || 0)}",
-  "description": "Removed ${res?.deleted?.length || 0} episode${(res?.deleted?.length || 0) === 1 ? '' : 's'}."
+  "description": "Removed ${removed} episode${removed === 1 ? '' : 's'}.${failed ? ` ${failed} could not be deleted.` : ''}"
  },
  {
   "kind": "error",
@@ -2553,13 +2745,13 @@ export const POPUPS = [
  {
   "kind": "message",
   "file": "common/routes/settings/tabs/PlayerTab.svelte",
-  "title": "Bound ${formatKeyCode(event.code)} to ${targetMeta?.desc || 'action'}",
+  "title": "Bound ${formatKeyCode(res.code)} to ${targetMeta?.desc || 'action'}",
   "description": "Swapped previous key with ${res.swappedWith.desc}."
  },
  {
   "kind": "success",
   "file": "common/routes/settings/tabs/PlayerTab.svelte",
-  "title": "Bound ${formatKeyCode(event.code)} to ${targetMeta?.desc || 'action'}",
+  "title": "Bound ${formatKeyCode(res.code)} to ${targetMeta?.desc || 'action'}",
   "description": null
  },
  {
@@ -3467,8 +3659,8 @@ export const HOVER_TEXTS = [
  {
   "file": "common/modals/details/DetailsModal.svelte",
   "kind": "title",
-  "text": "No synopsis",
-  "madeBy": null
+  "text": null,
+  "madeBy": "staticMedia.description"
  },
  {
   "file": "common/modals/details/DetailsModal.svelte",
@@ -3510,7 +3702,7 @@ export const HOVER_TEXTS = [
   "file": "common/modals/details/components/CastAndStaff.svelte",
   "kind": "title",
   "text": null,
-  "madeBy": "LINK_TITLE"
+  "madeBy": "SUPPORTS.isTV"
  },
  {
   "file": "common/modals/details/components/CastAndStaff.svelte",
@@ -3522,7 +3714,7 @@ export const HOVER_TEXTS = [
   "file": "common/modals/details/components/CastAndStaff.svelte",
   "kind": "title",
   "text": null,
-  "madeBy": "LINK_TITLE"
+  "madeBy": "SUPPORTS.isTV"
  },
  {
   "file": "common/modals/details/components/CastAndStaff.svelte",
@@ -3533,8 +3725,8 @@ export const HOVER_TEXTS = [
  {
   "file": "common/modals/details/components/CastAndStaff.svelte",
   "kind": "title",
-  "text": "No characters or staff",
-  "madeBy": null
+  "text": null,
+  "madeBy": "failed"
  },
  {
   "file": "common/modals/details/components/Details.svelte",
@@ -3617,8 +3809,8 @@ export const HOVER_TEXTS = [
  {
   "file": "common/modals/details/components/FollowingActivity.svelte",
   "kind": "title",
-  "text": "No following activity yet",
-  "madeBy": null
+  "text": null,
+  "madeBy": "failed"
  },
  {
   "file": "common/modals/details/components/FollowingActivity.svelte",
@@ -3666,12 +3858,6 @@ export const HOVER_TEXTS = [
   "file": "common/modals/details/components/ThemeSongs.svelte",
   "kind": "title",
   "text": "Episodes ${epText}",
-  "madeBy": null
- },
- {
-  "file": "common/modals/details/components/ThemeSongs.svelte",
-  "kind": "title",
-  "text": "No openings or endings",
   "madeBy": null
  },
  {
@@ -3727,12 +3913,6 @@ export const HOVER_TEXTS = [
   "kind": "title",
   "text": null,
   "madeBy": "current.fullLabel"
- },
- {
-  "file": "common/modals/details/components/Videos.svelte",
-  "kind": "title",
-  "text": "No trailers or videos",
-  "madeBy": null
  },
  {
   "file": "common/modals/episode/EpisodePickerModal.svelte",
@@ -4302,7 +4482,7 @@ export const HOVER_TEXTS = [
   "file": "common/routes/library/components/LibraryDetailsPanel.svelte",
   "kind": "title",
   "text": null,
-  "madeBy": "episodeTitleOf"
+  "madeBy": "isTitleHidden"
  },
  {
   "file": "common/routes/library/components/LibraryEpisodeCard.svelte",
@@ -4481,49 +4661,49 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
-  "text": "Play/Pause [Space]",
+  "text": "Play/Pause{keyHint(`play_arrow`)}",
   "madeBy": null
  },
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
-  "text": "Rewind {seekStepSec}s [←]",
+  "text": "Rewind {seekStepSec}s{keyHint(`fast_rewind`)}",
   "madeBy": null
  },
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
-  "text": "Forward {seekStepSec}s [→]",
+  "text": "Forward {seekStepSec}s{keyHint(`fast_forward`)}",
   "madeBy": null
  },
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
-  "text": "{hasLast ? `Previous Episode [B]` : `No Previous Episode`}",
+  "text": "{hasLast ? `Previous Episode${keyHint(\"skip_previous\")}` : `No Previous Episode`}",
   "madeBy": null
  },
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
-  "text": "{hasNext ? `Next Episode [N]` : `No Next Episode`}",
+  "text": "{hasNext ? `Next Episode${keyHint(\"skip_next\")}` : `No Next Episode`}",
   "madeBy": null
  },
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
-  "text": "Skip Chapter [PgDn]",
+  "text": "Skip Chapter{keyHint(`next_chapter`)}",
   "madeBy": null
  },
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
-  "text": "Mute [M]",
+  "text": "Mute{keyHint(`volume_off`)}",
   "madeBy": null
  },
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
-  "text": "Increase Volume Limit [V]",
+  "text": "Increase Volume Limit{keyHint(`toggle_gain`)}",
   "madeBy": null
  },
  {
@@ -4571,19 +4751,13 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
-  "text": null,
-  "madeBy": "orderedChapters.length"
- },
- {
-  "file": "common/routes/player/PlayerPage.svelte",
-  "kind": "title",
-  "text": "Chapters [PgUp / PgDn]",
+  "text": "Chapters{keyHint(`prev_chapter`, `next_chapter`)}",
   "madeBy": null
  },
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
-  "text": "Keybinds [`]",
+  "text": "Keybinds",
   "madeBy": null
  },
  {
@@ -4595,7 +4769,7 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
-  "text": "Now Playing [O]",
+  "text": "Now Playing{keyHint(`eye`)}",
   "madeBy": null
  },
  {
@@ -4631,7 +4805,7 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
-  "text": "Subtitles [C]",
+  "text": "Subtitles{keyHint(`subtitles`)}",
   "madeBy": null
  },
  {
@@ -4667,13 +4841,13 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
-  "text": "Popout Window [P]",
+  "text": "Popout Window{keyHint(`picture_in_picture`)}",
   "madeBy": null
  },
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
-  "text": "Fullscreen [F]",
+  "text": "Fullscreen{keyHint(`fullscreen`)}",
   "madeBy": null
  },
  {
@@ -5483,7 +5657,7 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/settings/tabs/ClientTab.svelte",
   "kind": "title",
-  "text": "Resume the last download at start",
+  "text": "Resume downloads at start",
   "madeBy": null
  },
  {

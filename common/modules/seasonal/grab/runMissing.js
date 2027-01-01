@@ -25,41 +25,6 @@ export function missingEpisodeList (progress, latestAired, max = 8) {
 }
 
 /**
- * Grab a run of episodes, holding them to one release group.
- *
- * Downloading a season one episode at a time picks each independently, so a run can end up
- * a patchwork of groups with mismatched subtitle styling, naming and timing — the exact
- * thing a user avoids by asking for the whole set at once. The first episode is chosen on
- * merit; whatever group it settles on is then preferred for the rest.
- *
- * The lock is the run's last-played group (`groupPreferencesFor`), so it is a gate like the
- * learned one: an episode the locked group never released is not filled from another group on
- * the user's behalf. It misses, and the run's first miss opens the search modal for that
- * episode (`withManualPicker`), where the user can take whichever group they like.
- *
- * Episodes run in sequence rather than in parallel, because the lock is only knowable once
- * the first has finished.
- *
- * @param {number[]} episodes
- * @param {(episode: number, ctx: { preferredGroup: string, index: number }) => Promise<{ group?: string } | null>} grabOne
- * @returns {Promise<{ results: any[], group: string }>}
- */
-export async function runMissingSequence (episodes, grabOne) {
-  /** @type {any[]} */
-  const results = []
-  let group = ''
-  const list = Array.isArray(episodes) ? episodes : []
-  for (let index = 0; index < list.length; index++) {
-    const res = await grabOne(list[index], { preferredGroup: group, index })
-    results.push(res)
-    // Only the first success sets the lock. Letting a later episode re-set it would let one
-    // episode the preferred group happened to skip redirect the whole rest of the run.
-    if (!group && res?.group) group = String(res.group)
-  }
-  return { results, group }
-}
-
-/**
  * A hand grab's result, with `picker` set when the asked episode took nothing.
  *
  * The sweep lists every hand-asked target that took nothing in `misses` (with the ledger's reason);

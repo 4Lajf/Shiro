@@ -1720,7 +1720,7 @@
     }
     // The row's own delivery: the files the server proved, as AutoGrab's served take stages them; when a served row
     // carries no `delivery` of its own, resolve from `/rank`'s pick or the episode's served answer (mirroring
-    // `handQueueSelection` for NZBs, item 11.26). With the window's show and episode, the engine writes the proof when done.
+    // `handQueueSelectionWithMeta` for NZBs, item 11.26). With the window's show and episode, the engine writes the proof when done.
     let served
     starting = true
     try { served = await handQueueDelivery(result) } catch { served = null }
@@ -2005,10 +2005,6 @@
     const proven = Boolean(selection && 'files' in selection)
     const span = proven && rawServedFiles ? servedNzbSpan(rawServedFiles, episode) : null
     return { selection, proven, span }
-  }
-
-  async function handQueueSelection (result) {
-    return (await handQueueSelectionWithMeta(result)).selection
   }
 
   /** Set when a Usenet result could not be downloaded by any configured route. */

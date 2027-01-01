@@ -463,7 +463,6 @@ class Worker {
  */
 function createFetchBridge(nativeFetch) {
   const pending = new Map()
-  const proxiedOrigins = new Set()
   let counter = 0
 
   const safeResponseHeaders = (raw) => {

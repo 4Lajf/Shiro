@@ -837,7 +837,6 @@ ok('11.26: uncertain scan defers lookup and open/post-download scans wire folder
 {
   const {
     isIgnoredMediaDirName,
-    isIgnoredMediaPath,
     showProbeFromPath,
     parseAudioTrackMeta,
     audioFileProbeName,
@@ -848,9 +847,7 @@ ok('11.26: uncertain scan defers lookup and open/post-download scans wire folder
     assert.equal(isIgnoredMediaDirName('_misc'), true)
     assert.equal(isIgnoredMediaDirName('Extras'), true)
     assert.equal(isIgnoredMediaDirName('.anime'), false)
-    assert.equal(isIgnoredMediaPath('D:\\.anime\\_misc\\screenshots\\a.png', 'D:\\.anime'), true)
-    assert.equal(isIgnoredMediaPath('D:\\.anime\\Fate kaleid\\Extras\\NCOP.mkv', 'D:\\.anime'), true)
-    assert.equal(isIgnoredMediaPath('D:\\.anime\\Odd Taxi\\Season 01\\ep02.mkv', 'D:\\.anime'), false)
+    assert.equal(isIgnoredMediaDirName('Shorts', { depth: 0 }), false, 'a folder of shows, not the extras of one')
   })
 
   ok('mediaServerLayout: resolves grandparent show folder past Season XX / Specials', () => {

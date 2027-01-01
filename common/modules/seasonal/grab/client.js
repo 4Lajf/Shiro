@@ -13,7 +13,7 @@ import { downloadFromChoice } from './orderedList.js'
 import { chooseListFileDownload, hasSearchOverrides } from './listOrderRules.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
 import { releaseIndexSearchRows } from './releaseIndexSearch.js'
-import { missingEpisodeList, runMissingSequence, withManualPicker } from './runMissing.js'
+import { missingEpisodeList, withManualPicker } from './runMissing.js'
 import { entireAnimeEpisodeList } from './groupEpisodes.js'
 import { airingWindowState } from './airing.js'
 import { enqueueCandidate, isAlreadyLocal } from './enqueue.js'
@@ -1501,20 +1501,12 @@ export async function grabShow ({ anilistId, episode, preferredGroup = '', media
 }
 
 /**
- * Grab missing aired episodes from progress+1 … latestAired (or an explicit episode list).
- *
- * A deliberate, user-initiated download rather than a sweep: each episode goes through `grabShow` as a hand grab.
- * The group is strictly locked to whatever the first episode settles on.
- *
- * @param {{ anilistId: number, progress?: number, latestAired?: number, max?: number, episodes?: number[], media?: any, sizeOverride?: string | null, signal?: AbortSignal | null, onProgress?: ((p: { done: number, total: number, episode: number, enqueued: number, group: string }) => void) | null }} opts
+ * Grabs episodes one after the other, all from one group: `group`, or the one the first episode settles on.
+ * @param {number[]} eps
+ * @param {{ anilistId: number, media?: any, sizeOverride?: string | null, signal?: AbortSignal | null, onProgress?: ((p: { done: number, total: number, episode: number, enqueued: number, group: string }) => void) | null, group?: string }} opts
  */
-export async function grabMissing ({ anilistId, progress = 0, latestAired = 0, max = 8, episodes = null, media = null, sizeOverride = null, signal = null, onProgress = null } = {}) {
-  if (anilistId == null) return { ok: false, reason: 'bad_args' }
-  const eps = Array.isArray(episodes) && episodes.length
-    ? episodes.map(Number).filter((n) => Number.isFinite(n) && n >= 0)
-    : missingEpisodeList(progress, latestAired, max).map((count) => fileEpisode(count, anilistId))
-  if (!eps.length) return { ok: false, reason: 'no_aired_episodes', episodes: [], results: [], enqueued: 0, group: '' }
-  let lockedGroup = ''
+async function grabInOneGroup (eps, { anilistId, media, sizeOverride, signal, onProgress, group = '' }) {
+  let lockedGroup = group
   const results = []
   let enqueued = 0
   let cancelled = false
@@ -1537,6 +1529,7 @@ export async function grabMissing ({ anilistId, progress = 0, latestAired = 0, m
     if (!lockedGroup && res?.group) lockedGroup = String(res.group)
     if (res?.ok && (res.enqueued > 0 || res.matched > 0)) enqueued++
     onProgress?.({ done: index + 1, total: eps.length, episode, enqueued, group: lockedGroup })
+    // A batch that holds every episode still to come: nothing is left to ask for.
     const covered = Number(res?.episodesCovered) || 0
     const maxRemaining = remaining.length ? Math.max(...remaining) : 0
     if (res?.ok && res.enqueued > 0 && res.batch === true && remaining[0] <= 1 && covered >= maxRemaining) {
@@ -1546,6 +1539,23 @@ export async function grabMissing ({ anilistId, progress = 0, latestAired = 0, m
   }
   const picker = results.find((r) => r?.picker)?.picker
   return { ok: enqueued > 0, cancelled: cancelled || !!signal?.aborted, episodes: eps, results, enqueued, group: lockedGroup, ...(picker ? { picker } : {}) }
+}
+
+/**
+ * Grab missing aired episodes from progress+1 … latestAired (or an explicit episode list).
+ *
+ * A deliberate, user-initiated download rather than a sweep: each episode goes through `grabShow` as a hand grab.
+ * The group is strictly locked to whatever the first episode settles on.
+ *
+ * @param {{ anilistId: number, progress?: number, latestAired?: number, max?: number, episodes?: number[], media?: any, sizeOverride?: string | null, signal?: AbortSignal | null, onProgress?: ((p: { done: number, total: number, episode: number, enqueued: number, group: string }) => void) | null }} opts
+ */
+export async function grabMissing ({ anilistId, progress = 0, latestAired = 0, max = 8, episodes = null, media = null, sizeOverride = null, signal = null, onProgress = null } = {}) {
+  if (anilistId == null) return { ok: false, reason: 'bad_args' }
+  const eps = Array.isArray(episodes) && episodes.length
+    ? episodes.map(Number).filter((n) => Number.isFinite(n) && n >= 0)
+    : missingEpisodeList(progress, latestAired, max).map((count) => fileEpisode(count, anilistId))
+  if (!eps.length) return { ok: false, reason: 'no_aired_episodes', episodes: [], results: [], enqueued: 0, group: '' }
+  return grabInOneGroup(eps, { anilistId, media, sizeOverride, signal, onProgress })
 }
 
 /**
@@ -1562,39 +1572,7 @@ export async function grabEntireAnime ({ anilistId, totalEpisodes = 0, episodes 
     ? episodes.map(Number).filter((n) => Number.isFinite(n) && n >= 0)
     : entireAnimeEpisodeList(totalEpisodes, max).map((count) => fileEpisode(count, anilistId))
   if (!eps.length) return { ok: false, reason: 'no_aired_episodes' }
-  let lockedGroup = String(preferredGroup || '').trim()
-  const results = []
-  let enqueued = 0
-  let cancelled = false
-  for (let index = 0; index < eps.length; index++) {
-    if (signal?.aborted) break
-    const episode = eps[index]
-    const remaining = eps.slice(index)
-    const res = await grabShow({
-      anilistId,
-      episode,
-      preferredGroup: lockedGroup,
-      strictGroup: !!lockedGroup,
-      sizeOverride,
-      wantedEpisodes: remaining.length > 1 ? remaining : null,
-      media
-    })
-    results.push(res)
-    // The viewer closed a question about the download: their answer for the whole run.
-    if (res?.cancelled) { cancelled = true; break }
-    if (!lockedGroup && res?.group) lockedGroup = String(res.group)
-    if (res?.ok && (res.enqueued > 0 || res.matched > 0)) enqueued++
-    onProgress?.({ done: index + 1, total: eps.length, episode, enqueued, group: lockedGroup })
-    // If episode 1 (or an earlier grab) already queued a full-series batch covering every remaining episode, stop cleanly.
-    const covered = Number(res?.episodesCovered) || 0
-    const maxRemaining = remaining.length ? Math.max(...remaining) : 0
-    if (res?.ok && res.enqueued > 0 && res.batch === true && remaining[0] <= 1 && covered >= maxRemaining) {
-      enqueued = eps.length
-      break
-    }
-  }
-  const picker = results.find((r) => r?.picker)?.picker
-  return { ok: enqueued > 0, cancelled: cancelled || !!signal?.aborted, episodes: eps, results, enqueued, group: lockedGroup, ...(picker ? { picker } : {}) }
+  return grabInOneGroup(eps, { anilistId, media, sizeOverride, signal, onProgress, group: String(preferredGroup || '').trim() })
 }
 
 /**

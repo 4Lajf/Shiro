@@ -1015,89 +1015,102 @@ export async function testWebDav ({ baseUrl, username = '', password = '', reque
 }
 
 /**
- * Crawl a WebDAV share (bounded depth & file count) and match discovered video files to AniList episodes.
+ * Walks a server's folders (bounded depth & file count) and matches the videos found to AniList episodes, each with the subtitles and audio
+ * files beside it. A folder that could not be read is told to `onIncomplete`; the first one failing fails the whole.
+ * @param {{ baseUrl: string, username?: string, password?: string, resolveMedia?: any, maxDepth?: number, maxFiles?: number, onIncomplete?: () => void }} opts
+ * @param {{
+ *   prefix: string,
+ *   list: (url: string, authHeaders: Record<string, string>) => Promise<any>,
+ *   isList: (res: any) => boolean,
+ *   refused: string,
+ *   entriesOf: (text: string, url: string, rootUrl: string) => any[],
+ *   keyOf?: (url: string) => string
+ * }} kind how this kind of server is asked. `keyOf`: what tells two addresses of one folder apart from two folders
  */
-export async function fetchWebDavLibrary ({ baseUrl, username = '', password = '', requestFn = defaultRequestFn, resolveMedia = null, maxDepth = 4, maxFiles = 3000, onIncomplete = () => {} } = {}) {
+async function crawlLibrary ({ baseUrl, username = '', password = '', resolveMedia = null, maxDepth = 4, maxFiles = 3000, onIncomplete = () => {} }, { prefix, list, isList, refused, entriesOf, keyOf = (url) => url }) {
   const base = normalizeServerUrl(baseUrl)
   if (!base) return []
   const auth = encodeBasicAuth(username, password)
   const authHeaders = auth ? { Authorization: auth } : {}
   const rootUrl = base.endsWith('/') ? base : `${base}/`
+  const asFile = (ent) => ({ name: ent.name, url: ent.url, ext: fileExtLower(ent.name).slice(1), headers: authHeaders })
 
-  const visited = new Set([normalizeDavComparePath(new URL(rootUrl).pathname).toLowerCase()])
+  const visited = new Set([keyOf(rootUrl)])
   const queue = [{ url: rootUrl, depth: 0 }]
   const videoFiles = []
 
   while (queue.length && videoFiles.length < maxFiles) {
     const { url, depth } = queue.shift()
+    const isRoot = depth === 0
     let res
     try {
-      res = await requestFn(url, {
-        method: 'PROPFIND',
-        headers: {
-          ...authHeaders,
-          Depth: '1',
-          'Content-Type': 'application/xml; charset=utf-8'
-        },
-        body: WEBDAV_PROPFIND_BODY,
-        timeoutMs: 15_000
-      })
+      res = await list(url, authHeaders)
     } catch (err) {
-      if (depth === 0) throw err
+      if (isRoot) throw err
       onIncomplete()
       continue
     }
-    if (res.status === 401 || res.status === 403) {
-      if (depth === 0) throw Object.assign(new Error('Username or password was refused.'), { status: res.status })
-      continue
-    }
-    if (!isDavAnswer(res)) {
-      if (depth === 0) throw Object.assign(new Error('WebDAV server could not complete this request.'), { status: res.status })
-      if (res.status !== 404) onIncomplete()
+    const isLocked = res.status === 401 || res.status === 403
+    if (isLocked || !isList(res)) {
+      if (isRoot) throw Object.assign(new Error(isLocked ? 'Username or password was refused.' : refused), { status: res.status })
+      if (!isLocked && res.status !== 404) onIncomplete()
       continue
     }
 
-    const entries = parseWebDavPropfindXml(res.text, url, rootUrl)
-    if (depth > 0 && entries.some((ent) => !ent.isDir && IGNORE_MARKER_FILES.has(String(ent.name || '').toLowerCase()))) {
-      continue
+    const entries = entriesOf(res.text, url, rootUrl)
+    const files = entries.filter((ent) => !ent.isDir)
+    if (!isRoot && files.some((ent) => IGNORE_MARKER_FILES.has(String(ent.name || '').toLowerCase()))) continue
+    for (const ent of depth < maxDepth ? entries : []) {
+      if (!ent.isDir) continue
+      const dirUrl = ent.url.endsWith('/') ? ent.url : `${ent.url}/`
+      const key = keyOf(dirUrl)
+      if (visited.has(key)) continue
+      visited.add(key)
+      queue.push({ url: dirUrl, depth: depth + 1 })
     }
-    const dirSubs = []
-    const dirAudio = []
-    const dirVideos = []
-    for (const ent of entries) {
-      if (ent.isDir) {
-        const dirUrl = ent.url.endsWith('/') ? ent.url : `${ent.url}/`
-        let visitKey = dirUrl.toLowerCase()
-        try { visitKey = normalizeDavComparePath(new URL(dirUrl).pathname).toLowerCase() } catch {}
-        if (depth < maxDepth && !visited.has(visitKey)) {
-          visited.add(visitKey)
-          queue.push({ url: dirUrl, depth: depth + 1 })
-        }
-        continue
-      }
-      const ext = fileExtLower(ent.name)
-      if (SUB_EXTS.has(ext)) {
-        dirSubs.push({ name: ent.name, url: ent.url, ext: ext.slice(1), headers: authHeaders })
-      } else if (AUDIO_EXTS.has(ext)) {
-        dirAudio.push({ name: ent.name, url: ent.url, ext: ext.slice(1), headers: authHeaders })
-      } else if (VIDEO_EXTS.has(ext)) {
-        dirVideos.push(ent)
-      }
-    }
-    for (const vid of dirVideos) {
-      if (videoFiles.length >= maxFiles) break
-      const ctx = folderContextFromUrlPath(vid.url)
+
+    const ofType = (exts) => files.filter((ent) => exts.has(fileExtLower(ent.name)))
+    const subs = ofType(SUB_EXTS).map(asFile)
+    const audio = ofType(AUDIO_EXTS).map(asFile)
+    for (const vid of ofType(VIDEO_EXTS).slice(0, maxFiles - videoFiles.length)) {
+      const { folder, season } = folderContextFromUrlPath(vid.url)
       videoFiles.push({
         ...vid,
-        folder: ctx.folder,
-        season: ctx.season,
-        subtitles: matchSiblingSubtitles(vid.name, dirSubs),
-        audioTracks: matchSiblingAudio(vid.name, dirAudio)
+        folder,
+        season,
+        subtitles: matchSiblingSubtitles(vid.name, subs),
+        audioTracks: matchSiblingAudio(vid.name, audio)
       })
     }
   }
 
-  return resolveCrawledVideos('dav', videoFiles, authHeaders, resolveMedia, onIncomplete)
+  return resolveCrawledVideos(prefix, videoFiles, authHeaders, resolveMedia, onIncomplete)
+}
+
+/** One folder has one key, however its address is written. @param {string} url */
+function davFolderKey (url) {
+  try { return normalizeDavComparePath(new URL(url).pathname).toLowerCase() } catch { return url.toLowerCase() }
+}
+
+/** The videos of a WebDAV share. */
+export async function fetchWebDavLibrary ({ requestFn = defaultRequestFn, ...opts } = {}) {
+  return crawlLibrary(opts, {
+    prefix: 'dav',
+    list: (url, authHeaders) => requestFn(url, {
+      method: 'PROPFIND',
+      headers: {
+        ...authHeaders,
+        Depth: '1',
+        'Content-Type': 'application/xml; charset=utf-8'
+      },
+      body: WEBDAV_PROPFIND_BODY,
+      timeoutMs: 15_000
+    }),
+    isList: isDavAnswer,
+    refused: 'WebDAV server could not complete this request.',
+    entriesOf: parseWebDavPropfindXml,
+    keyOf: davFolderKey
+  })
 }
 
 /**
@@ -1123,81 +1136,15 @@ export async function testHttpIndex ({ baseUrl, username = '', password = '', re
   }
 }
 
-/**
- * Crawl an HTTP Directory Index (bounded depth & file count) and match video files to AniList episodes.
- */
-export async function fetchHttpIndexLibrary ({ baseUrl, username = '', password = '', requestFn = defaultRequestFn, resolveMedia = null, maxDepth = 4, maxFiles = 3000, onIncomplete = () => {} } = {}) {
-  const base = normalizeServerUrl(baseUrl)
-  if (!base) return []
-  const auth = encodeBasicAuth(username, password)
-  const authHeaders = auth ? { Authorization: auth } : {}
-  const rootUrl = base.endsWith('/') ? base : `${base}/`
-
-  const visited = new Set([rootUrl])
-  const queue = [{ url: rootUrl, depth: 0 }]
-  const videoFiles = []
-
-  while (queue.length && videoFiles.length < maxFiles) {
-    const { url, depth } = queue.shift()
-    let res
-    try {
-      res = await requestFn(url, { method: 'GET', headers: authHeaders, timeoutMs: 15_000 })
-    } catch (err) {
-      if (depth === 0) throw err
-      onIncomplete()
-      continue
-    }
-    if (res.status === 401 || res.status === 403) {
-      if (depth === 0) throw Object.assign(new Error('Username or password was refused.'), { status: res.status })
-      continue
-    }
-    if (!res.ok) {
-      if (depth === 0) throw Object.assign(new Error('The server could not complete this request.'), { status: res.status })
-      if (res.status !== 404) onIncomplete()
-      continue
-    }
-
-    const entries = parseHttpIndexLinks(res.text, url)
-    if (depth > 0 && entries.some((ent) => !ent.isDir && IGNORE_MARKER_FILES.has(String(ent.name || '').toLowerCase()))) {
-      continue
-    }
-    const dirSubs = []
-    const dirAudio = []
-    const dirVideos = []
-    for (const ent of entries) {
-      if (ent.isDir) {
-        const dirUrl = ent.url.endsWith('/') ? ent.url : `${ent.url}/`
-        if (depth < maxDepth && !visited.has(dirUrl)) {
-          visited.add(dirUrl)
-          queue.push({ url: dirUrl, depth: depth + 1 })
-        }
-        continue
-      }
-      const ext = fileExtLower(ent.name)
-      if (SUB_EXTS.has(ext)) {
-        dirSubs.push({ name: ent.name, url: ent.url, ext: ext.slice(1), headers: authHeaders })
-      } else if (AUDIO_EXTS.has(ext)) {
-        dirAudio.push({ name: ent.name, url: ent.url, ext: ext.slice(1), headers: authHeaders })
-      } else if (VIDEO_EXTS.has(ext)) {
-        dirVideos.push(ent)
-      }
-    }
-    for (const vid of dirVideos) {
-      if (videoFiles.length >= maxFiles) break
-      const ctx = folderContextFromUrlPath(vid.url)
-      videoFiles.push({
-        ...vid,
-        size: 0,
-        mtime: 0,
-        folder: ctx.folder,
-        season: ctx.season,
-        subtitles: matchSiblingSubtitles(vid.name, dirSubs),
-        audioTracks: matchSiblingAudio(vid.name, dirAudio)
-      })
-    }
-  }
-
-  return resolveCrawledVideos('http', videoFiles, authHeaders, resolveMedia, onIncomplete)
+/** The videos of an HTTP Directory Index, which tells no sizes or dates. */
+export async function fetchHttpIndexLibrary ({ requestFn = defaultRequestFn, ...opts } = {}) {
+  return crawlLibrary(opts, {
+    prefix: 'http',
+    list: (url, authHeaders) => requestFn(url, { method: 'GET', headers: authHeaders, timeoutMs: 15_000 }),
+    isList: (res) => res.ok,
+    refused: 'The server could not complete this request.',
+    entriesOf: (text, url) => parseHttpIndexLinks(text, url).map((ent) => ({ ...ent, size: 0, mtime: 0 }))
+  })
 }
 
 function canonicalCrawledPathKey (rawUrl) {
