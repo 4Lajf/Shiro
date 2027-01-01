@@ -14,6 +14,7 @@
  */
 
 import { VALID_LIST_STATUSES as VALID_STATUSES } from '../providers/statusMap.js'
+import { isHomeHost, readAddress } from '../netAddress.js'
 
 export const LAN_SYNC_PORT = 41236
 export const LAN_SYNC_MULTICAST = '239.255.77.88'
@@ -37,24 +38,7 @@ export const UNSAFE_KEYS = Object.freeze(new Set(['__proto__', 'constructor', 'p
  * @returns {boolean}
  */
 export function isPrivateLanOrLoopback (rawIp) {
-  let ip = String(rawIp || '').trim().toLowerCase()
-  if (!ip) return false
-  if (ip === '::1') return true
-  if (ip.startsWith('::ffff:')) ip = ip.slice(7)
-  // IPv6 ULA fc00::/7 or link-local fe80::/10
-  if (ip.includes(':')) {
-    return ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('fe8') || ip.startsWith('fe9') || ip.startsWith('fea') || ip.startsWith('feb')
-  }
-  const m = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
-  if (!m) return false
-  const [a, b, c, d] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])]
-  if (a > 255 || b > 255 || c > 255 || d > 255) return false
-  if (a === 10 || a === 127) return true
-  if (a === 192 && b === 168) return true
-  if (a === 172 && b >= 16 && b <= 31) return true
-  if (a === 100 && b >= 64 && b <= 127) return true
-  if (a === 169 && b === 254) return true
-  return false
+  return !!readAddress(rawIp) && isHomeHost(rawIp)
 }
 
 /**

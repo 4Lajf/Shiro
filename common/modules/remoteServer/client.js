@@ -59,6 +59,7 @@ import {
   fetchExternalLibrary
 } from './adapters.js'
 import { takePlayTurn } from '@/modules/playTurn.js'
+import { hostOfUrl, isHomeHost } from '@/modules/netAddress.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:remote-client')
@@ -531,7 +532,7 @@ function acceptServerUrlForBase (candidate, baseUrl) {
   try {
     if (baseUrl && new URL(norm).origin === new URL(baseUrl).origin) return norm
   } catch {}
-  return isPrivateOrTailscaleUrl(norm) ? norm : ''
+  return isHomeHost(hostOfUrl(norm)) ? norm : ''
 }
 
 let lastSyncedSettingsJson = ''
@@ -1751,24 +1752,6 @@ export async function discoverRemoteServers () {
  * @param {string} [macOverride]
  * @param {string} [wakeUrlOverride]
  */
-function isPrivateOrTailscaleUrl (rawUrl) {
-  try {
-    const parsed = new URL(String(rawUrl || ''))
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
-    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '')
-    if (host === 'localhost' || host === '::1' || host.endsWith('.local') || host.endsWith('.ts.net')) return true
-    const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
-    if (!m) return false
-    const [a, b] = [Number(m[1]), Number(m[2])]
-    if (a === 10 || a === 127) return true
-    if (a === 172 && b >= 16 && b <= 31) return true
-    if (a === 192 && b === 168) return true
-    if (a === 100 && b >= 64 && b <= 127) return true // Tailscale CGNAT
-    return false
-  } catch {
-    return false
-  }
-}
 
 /**
  * Derive a domain-separated Wake-on-LAN relay token from the paired server token so
@@ -1793,7 +1776,7 @@ export async function deriveWolRelayToken (masterToken) {
 function isShiroWolRelayUrl (rawUrl) {
   try {
     const parsed = new URL(String(rawUrl || ''))
-    return isPrivateOrTailscaleUrl(rawUrl) && parsed.pathname === '/wake'
+    return isHomeHost(hostOfUrl(rawUrl)) && parsed.pathname === '/wake'
   } catch {
     return false
   }
@@ -1951,7 +1934,7 @@ export async function handlePairingLink (uri, { fromApp = false } = {}) {
   if (!parsed) return { ok: false, error: 'Invalid pairing link' }
   const existing = normalizeRemoteServerConfig(settings.value?.remoteServer)
   const replacing = remoteServerConfigured(existing) && existing.url !== parsed.url
-  const hasPublicTarget = !isPrivateOrTailscaleUrl(parsed.url) || Boolean(parsed.fallbackUrl && !isPrivateOrTailscaleUrl(parsed.fallbackUrl))
+  const hasPublicTarget = !isHomeHost(hostOfUrl(parsed.url)) || Boolean(parsed.fallbackUrl && !isHomeHost(hostOfUrl(parsed.fallbackUrl)))
   if (!fromApp || replacing || hasPublicTarget) {
     let targetHost = parsed.url
     try { targetHost = new URL(parsed.url).host || parsed.url } catch {}
@@ -2100,7 +2083,7 @@ export async function pairWithRemoteServer (rawUrl, code, extra = {}) {
     try {
       if (new URL(cand).origin === new URL(refOriginUrl).origin) return true
     } catch {}
-    return isPrivateOrTailscaleUrl(cand)
+    return isHomeHost(hostOfUrl(cand))
   }
   const extraFallback = isAllowedFallback(rawExtraFallback, base) ? rawExtraFallback : ''
   if (extraFallback && extraFallback !== base) candidates.push(extraFallback)
@@ -2135,7 +2118,7 @@ export async function pairWithRemoteServer (rawUrl, code, extra = {}) {
     try {
       if (new URL(norm).origin === new URL(connectedBase).origin) return norm
     } catch {}
-    return isPrivateOrTailscaleUrl(norm) ? norm : ''
+    return isHomeHost(hostOfUrl(norm)) ? norm : ''
   }
   const toldUrl = acceptServerUrl(data.lanUrl) || connectedBase
   const toldTailscale = acceptServerUrl(data.tailscaleUrl) || acceptServerUrl(extraFallback)

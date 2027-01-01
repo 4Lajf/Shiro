@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { isPrivateOrReservedIp, validateExtensionFetchUrl, performExtensionFetch } from './extensionFetch.js'
+import { isPublicAddress } from '../../../common/modules/netAddress.js'
+import { validateExtensionFetchUrl, performExtensionFetch } from './extensionFetch.js'
 
 let passed = 0
 async function check (name, fn) {
@@ -8,7 +9,7 @@ async function check (name, fn) {
   console.log(`  ok - ${name}`)
 }
 
-await check('isPrivateOrReservedIp blocks loopback, RFC1918, link-local, Tailscale, IPv4-mapped IPv6 and allows public IPs', () => {
+await check('isPublicAddress refuses loopback, RFC1918, link-local, Tailscale, IPv4-mapped IPv6 and takes public IPs', () => {
   for (const blocked of [
     '127.0.0.1', '127.0.1.1', '10.0.0.1', '172.16.0.1', '172.31.255.254',
     '192.168.1.15', '169.254.169.254', '100.64.0.1', '100.117.224.46', '100.127.255.254',
@@ -16,10 +17,10 @@ await check('isPrivateOrReservedIp blocks loopback, RFC1918, link-local, Tailsca
     '::ffff:127.0.0.1', '::ffff:192.168.1.1', '::127.0.0.1',
     '64:ff9b::127.0.0.1', '64:ff9b:1::1', '2002:7f00:0001::1', '2001:0000::1', '100::1'
   ]) {
-    assert.equal(isPrivateOrReservedIp(blocked), true, `expected ${blocked} to be blocked`)
+    assert.equal(isPublicAddress(blocked), false, `expected ${blocked} to be blocked`)
   }
   for (const allowed of ['1.1.1.1', '8.8.8.8', '93.184.216.34', '100.63.255.255', '100.128.0.1', '192.0.1.1', '192.0.66.2', '192.0.78.24', '2606:4700:4700::1111']) {
-    assert.equal(isPrivateOrReservedIp(allowed), false, `expected ${allowed} to be allowed`)
+    assert.equal(isPublicAddress(allowed), true, `expected ${allowed} to be allowed`)
   }
 })
 

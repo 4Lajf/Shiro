@@ -16,36 +16,11 @@ import {
   SUBTITLE_SEARCH_LANGUAGES
 } from './subtitleSearch.js'
 import { friendlySearchError, friendlyDownloadError } from './subtitleErrors.js'
+import { hostOfUrl } from '@/modules/netAddress.js'
+import { isPublicInternetHost } from '@/modules/publicHost.js'
 
 export { SUBTITLE_SEARCH_LANGUAGES, normalizeSubtitleLang, friendlySearchError, friendlyDownloadError }
 
-function isBlockedSubtitleUrl (rawUrl) {
-  let parsed
-  try {
-    parsed = new URL(String(rawUrl || '').trim())
-  } catch {
-    return true
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return true
-  const rawHost = parsed.hostname.toLowerCase().replace(/\.+$/, '')
-  const host = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost
-  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return true
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])]
-    if (a === 0 || a === 10 || a === 127) return true
-    if (a === 169 && b === 254) return true
-    if (a === 172 && b >= 16 && b <= 31) return true
-    if (a === 192 && b === 168) return true
-    if (a === 100 && b >= 64 && b <= 127) return true
-    return false
-  }
-  if (host.includes(':')) {
-    if (host === '::' || host === '::1' || /^(?:fc|fd)[0-9a-f]{2}:/i.test(host) || /^fe[89ab][0-9a-f]:/i.test(host)) return true
-    if (/^::ffff:/i.test(host) || /^64:ff9b:/i.test(host)) return true
-  }
-  return false
-}
 
 /**
  * Fetch implementation for online subtitle providers with SSRF protection and CORS fallbacks:
@@ -54,7 +29,7 @@ function isBlockedSubtitleUrl (rawUrl) {
  * 3. Paired PC Remote Host allowlisted subtitle proxy (`POST /remote/v1/subtitles/fetch`)
  */
 export async function onlineSubtitleFetch (url, init = {}) {
-  if (isBlockedSubtitleUrl(url)) {
+  if (!isPublicInternetHost(hostOfUrl(url))) {
     throw new Error('Subtitle URL host is not allowed')
   }
   if (typeof window !== 'undefined' && typeof window.common?.extensionFetch === 'function') {

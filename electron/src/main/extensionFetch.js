@@ -3,6 +3,7 @@ import http from 'node:http'
 import https from 'node:https'
 import net from 'node:net'
 import zlib from 'node:zlib'
+import { isPublicAddress, isPublicHost, readAddress } from '../../../common/modules/netAddress.js'
 
 /**
  * Main-process CORS-free fetch proxy for extension Web Workers in packaged production Electron
@@ -24,61 +25,6 @@ const MAX_BODY_BYTES = 16 * 1024 * 1024
 const DEFAULT_TIMEOUT_MS = 30_000
 
 /**
- * True if a numeric IPv4 or IPv6 address belongs to a private, loopback, link-local,
- * CGNAT/Tailscale, multicast, or unspecified range.
- * @param {string} rawIp
- * @returns {boolean}
- */
-export function isPrivateOrReservedIp (rawIp) {
-  const ip = String(rawIp || '').trim().replace(/^\[|\]$/g, '').split('%')[0].toLowerCase()
-  if (!ip) return true
-
-  // Unwrap IPv4-mapped IPv6 addresses (e.g. ::ffff:127.0.0.1 or ::ffff:7f00:1)
-  if (ip.startsWith('::ffff:')) {
-    const tail = ip.slice('::ffff:'.length)
-    if (net.isIPv4(tail)) return isPrivateOrReservedIp(tail)
-    const hexM = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail)
-    if (hexM) {
-      const hi = parseInt(hexM[1], 16)
-      const lo = parseInt(hexM[2], 16)
-      return isPrivateOrReservedIp(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`)
-    }
-    return true
-  }
-
-  if (net.isIPv4(ip)) {
-    const [a, b, c] = ip.split('.').map(Number)
-    if (a === 0) return true // 0.0.0.0/8
-    if (a === 10) return true // 10.0.0.0/8
-    if (a === 100 && b >= 64 && b <= 127) return true // 100.64.0.0/10 (CGNAT / Tailscale)
-    if (a === 127) return true // 127.0.0.0/8 loopback
-    if (a === 169 && b === 254) return true // 169.254.0.0/16 link-local / cloud metadata
-    if (a === 172 && b >= 16 && b <= 31) return true // 172.16.0.0/12
-    if (a === 192 && b === 168) return true // 192.168.0.0/16
-    if (a === 192 && b === 0 && (c === 0 || c === 2)) return true // 192.0.0.0/24 IETF, 192.0.2.0/24 TEST-NET-1
-    if (a === 198 && (b === 18 || b === 19)) return true // benchmarking
-    if (a >= 224) return true // multicast / reserved
-    return false
-  }
-
-  if (net.isIPv6(ip)) {
-    if (ip === '::' || ip === '::1') return true
-    if (/^f[cd][0-9a-f]{2}:/.test(ip)) return true // fc00::/7 unique local
-    if (/^fe[89ab][0-9a-f]:/.test(ip)) return true // fe80::/10 link-local
-    if (/^fe[c-f][0-9a-f]:/.test(ip)) return true // fec0::/10 deprecated site-local
-    if (/^ff[0-9a-f]{2}:/.test(ip)) return true // multicast
-    if (/^::[0-9a-f.:]+$/.test(ip)) return true // ::/96 IPv4-compatible / unspecified tail
-    if (/^64:ff9b(?::1)?:/.test(ip)) return true // 64:ff9b::/96 & 64:ff9b:1::/48 NAT64
-    if (/^2002:/.test(ip)) return true // 2002::/16 6to4
-    if (/^2001:(?:0|0000)?(?:$|:)/.test(ip)) return true // 2001::/32 Teredo
-    if (/^100:(?:$|:)/.test(ip)) return true // 100::/64 discard-only
-    return false
-  }
-
-  return true
-}
-
-/**
  * Validate a URL synchronously before DNS lookup.
  * Returns `{ ok: true, url: URL }` or `{ ok: false, error: string }`.
  * @param {string} rawUrl
@@ -95,24 +41,14 @@ export function validateExtensionFetchUrl (rawUrl) {
   }
   const host = parsed.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase()
   if (!host) return { ok: false, error: 'Missing hostname' }
-  if (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    host.endsWith('.local') ||
-    host.endsWith('.internal') ||
-    host.endsWith('.lan') ||
-    host.endsWith('.home.arpa')
-  ) {
+  if (!readAddress(host) && !isPublicHost(host)) {
     return { ok: false, error: 'Access denied: private or local address' }
   }
   if (net.isIP(host)) {
-    if (isPrivateOrReservedIp(host)) {
+    if (!isPublicAddress(host)) {
       return { ok: false, error: 'Access denied: private or local IP address' }
     }
     return { ok: true, url: parsed }
-  }
-  if (!host.includes('.')) {
-    return { ok: false, error: 'Access denied: hostname must have a public domain' }
   }
   return { ok: true, url: parsed }
 }
@@ -143,7 +79,7 @@ export async function assertPublicHttpUrl (targetUrl, deps = {}) {
   if (!Array.isArray(resolved) || resolved.length === 0) {
     throw new Error(`DNS resolution returned no addresses for ${host}`)
   }
-  if (resolved.some((r) => isPrivateOrReservedIp(r?.address))) {
+  if (resolved.some((r) => !isPublicAddress(r?.address))) {
     throw new Error('Access denied: hostname resolved to a private or local IP address')
   }
   const firstAddress = String(resolved[0]?.address || '').trim() || null

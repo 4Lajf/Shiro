@@ -16,6 +16,7 @@ import { lstatSync } from 'node:fs'
 import { link, mkdir, open, rename, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
 import { parseRelayServerInput, plainRelayError } from '@/modules/relayServerConfig.js'
+import { hostKind, isPublicHost, plainHost, readAddress } from '@/modules/netAddress.js'
 import { downloadRanges, isAboutSize } from './rangeDownload.js'
 import { onceFree } from './busyFiles.js'
 
@@ -27,65 +28,16 @@ const DEFAULT_POLL_INTERVAL_MS = 2_000
 const DEFAULT_READY_TIMEOUT_MS = 15 * 60_000
 const RELAY_DL_PATH_RX = /^\/d\/[A-Za-z0-9_-]{6,64}(?:\/\d{1,5})?$/
 
-function canonicalHost (hostname) {
-  return String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
-}
+/** This device: also by an address that leads to it (0.0.0.0), and by none at all. @param {unknown} hostname */
+export const isLoopbackHost = (hostname) => [null, 'loopback', 'unspecified'].includes(hostKind(hostname))
 
-function unwrapIpv4FromIpv6 (h) {
-  const mappedDotted = /^(?:::(?:ffff:(?:0:)?)?|64:ff9b::|(?:0{1,4}:){5}ffff:)(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(h)
-  if (mappedDotted) return mappedDotted[1]
-  const mappedHex = /^(?:::(?:ffff:(?:0:)?)?|64:ff9b::|(?:0{1,4}:){5}ffff:)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(h)
-  if (mappedHex) {
-    const hi = parseInt(mappedHex[1], 16)
-    const lo = parseInt(mappedHex[2], 16)
-    return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`
-  }
-  return ''
-}
+/** @param {unknown} hostname */
+export const isLinkLocalHost = (hostname) => hostKind(hostname) === 'link-local'
 
-export function isLoopbackHost (hostname) {
-  const h = canonicalHost(hostname)
-  if (!h) return true
-  if (h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h === '::' || h === '0.0.0.0') return true
-  if (/^(?:0{1,4}:){7}0{1,3}[01]$/.test(h)) return true
-  const unwrapped = unwrapIpv4FromIpv6(h)
-  if (unwrapped) return isLoopbackHost(unwrapped)
-  if (/^127\./.test(h) || /^0\./.test(h)) return true
-  return false
-}
-
-export function isLinkLocalHost (hostname) {
-  const h = canonicalHost(hostname)
-  if (!h) return false
-  const unwrapped = unwrapIpv4FromIpv6(h)
-  if (unwrapped) return isLinkLocalHost(unwrapped)
-  if (/^169\.254\./.test(h)) return true
-  if (/^fe[89ab][0-9a-f]:/i.test(h)) return true
-  return false
-}
-
+/** Any host but one of the public internet. A phone's network may have no IPv4: a public server is then reached by NAT64. @param {unknown} hostname */
 export function isPrivateOrLoopbackHost (hostname) {
-  const h = canonicalHost(hostname)
-  if (!h) return true
-  if (isLoopbackHost(h) || isLinkLocalHost(h)) return true
-  if (/(?:^|\.)(?:local|lan|home|home\.arpa|internal|localdomain|corp|intranet|private|ts\.net)$/.test(h)) return true
-  // IPv6 transition prefixes that can carry internal IPv4 endpoints (local NAT64, 6to4, Teredo, legacy site-local, multicast).
-  if (/^64:ff9b:1:/i.test(h) || /^2002:/i.test(h) || /^2001:0?:/i.test(h) || /^fe[c-f][0-9a-f]:/i.test(h) || /^ff[0-9a-f]{2}:/i.test(h)) return true
-  const unwrapped = unwrapIpv4FromIpv6(h)
-  if (unwrapped) return isPrivateOrLoopbackHost(unwrapped)
-  if (/^10\./.test(h) || /^192\.168\./.test(h)) return true
-  const m100 = /^100\.(\d{1,3})\./.exec(h)
-  if (m100 && Number(m100[1]) >= 64 && Number(m100[1]) <= 127) return true
-  const m172 = /^172\.(\d{1,3})\./.exec(h)
-  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true
-  const m198 = /^198\.(\d{1,3})\./.exec(h)
-  if (m198 && (Number(m198[1]) === 18 || Number(m198[1]) === 19)) return true
-  const firstOctet = /^(\d{1,3})\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.exec(h)
-  if (firstOctet && Number(firstOctet[1]) >= 224) return true
-  if (/^(?:fc|fd)[0-9a-f]{2}:/i.test(h)) return true
-  // Single-label hostnames (e.g. `desktop-pc`, `router`, `nas`) resolve only on the local network.
-  if (!h.includes(':') && !h.includes('.')) return true
-  return false
+  const address = readAddress(hostname)
+  return !isPublicHost(hostname) && !(address?.kind === 'public' && address.carrier === 'nat64')
 }
 
 /** For so long one address of a server is tried before the next: a network can have IPv6 that leads nowhere. */
@@ -104,7 +56,7 @@ export const lookupOf = (addresses) => (_host, opts, cb) => {
 }
 
 async function resolveNonLoopbackPinnedAddress (hostname) {
-  const bare = canonicalHost(hostname)
+  const bare = plainHost(hostname)
   if (isLoopbackHost(bare) || isLinkLocalHost(bare)) {
     throw new Error('Blocked request to loopback or link-local network address')
   }
@@ -150,7 +102,7 @@ async function resolvePublicPinnedAddress (hostname) {
  * - 'blocked': resolved to link-local or non-loopback hostname resolved to loopback (reject)
  */
 async function classifyHostDns (hostname) {
-  const bare = canonicalHost(hostname)
+  const bare = plainHost(hostname)
   if (!bare) return 'blocked'
   if (isLinkLocalHost(bare)) return 'blocked'
   const ipFamily = net.isIP(bare)
@@ -402,10 +354,10 @@ export function nodeHttpFetch (input, init = {}, redirectsLeft = MAX_REDIRECTS) 
           }
           settled = true
           ;(async () => {
-            const currentHost = canonicalHost(parsed.hostname)
-            const nextHost = canonicalHost(nextParsed.hostname)
+            const currentHost = plainHost(parsed.hostname)
+            const nextHost = plainHost(nextParsed.hostname)
             let requirePublic = Boolean(init?._requirePublic)
-            let allowedPrivate = init?._allowedPrivateHost ? canonicalHost(init._allowedPrivateHost) : null
+            let allowedPrivate = init?._allowedPrivateHost ? plainHost(init._allowedPrivateHost) : null
             if (!requirePublic && !allowedPrivate) {
               const currentKind = await classifyHostDns(currentHost)
               if (currentKind === 'mixed' || currentKind === 'blocked') {
@@ -641,8 +593,8 @@ export class RelayServerClient {
         if (this.url && targetUrl) {
           const base = new URL(this.url)
           const target = new URL(String(targetUrl))
-          const baseHost = canonicalHost(base.hostname)
-          const targetHost = canonicalHost(target.hostname)
+          const baseHost = plainHost(base.hostname)
+          const targetHost = plainHost(target.hostname)
           if (targetHost !== baseHost) {
             // Any cross-host redirect or directOrigin handoff must resolve to a public IP (even when the relay base URL is loopback).
             extraInit = { ...(reqInit || {}), _requirePublic: true }
@@ -901,8 +853,8 @@ export class RelayServerClient {
       try {
         const u = new URL(job.directOrigin.trim())
         const protoOk = (u.protocol === 'https:' || u.protocol === 'http:') && !(baseParsed?.protocol === 'https:' && u.protocol === 'http:')
-        const baseHost = baseParsed ? canonicalHost(baseParsed.hostname) : ''
-        const directHost = canonicalHost(u.hostname)
+        const baseHost = baseParsed ? plainHost(baseParsed.hostname) : ''
+        const directHost = plainHost(u.hostname)
         let hostOk = !isPrivateOrLoopbackHost(directHost)
         if (!hostOk && baseHost) {
           if (isLoopbackHost(baseHost)) {

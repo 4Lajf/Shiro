@@ -8,35 +8,7 @@
  * into its module graph.
  */
 
-import isPrivateAddress from '@rockinchaos/private-ip'
-import { parse as parseHostName } from 'tldts'
-import { OWN_NETWORK_NAME } from '../../homeNames.js'
-
-/**
- * True only for public internet hostnames (rejects loopback, RFC1918, link-local, Tailscale/CGNAT,
- * IPv4-mapped/NAT64/6to4/Teredo IPv6, single-label names, and non-ICANN local TLDs).
- * @param {unknown} hostname
- * @returns {boolean}
- */
-export function isPublicMetadataHost (hostname) {
-  const written = String(hostname || '').trim().toLowerCase()
-  if (!written || /^[\d.]+\.$/.test(written)) return false
-  let host = written.replace(/\.+$/, '')
-  if (!host) return false
-  try { host = new URL(`http://${host}`).hostname.replace(/\.+$/, '') } catch { return false }
-  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1)
-  if (isPrivateAddress(host)) return false
-  if (/^(::ffff:|::ffff:0:|::|64:ff9b::)[0-9a-f]{1,4}:[0-9a-f]{1,4}$/.test(host)) return false
-  if (/^64:ff9b:1:/.test(host) || /^fe[c-f][0-9a-f]:/.test(host) || /^2001:0?:/.test(host) || /^2002:/.test(host)) return false
-  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) {
-    const [a, b] = host.split('.').map(Number)
-    if (a === 0 || (a === 100 && b >= 64 && b <= 127) || a >= 224) return false
-    return true
-  }
-  if (host.includes(':')) return true
-  if (!host.includes('.') || OWN_NETWORK_NAME.test(host)) return false
-  return parseHostName(host).isIcann === true
-}
+import { isPublicInternetHost } from '../../publicHost.js'
 
 /**
  * Whether a URL is a direct, immutable torrent-metadata endpoint on a public internet host.
@@ -57,7 +29,7 @@ export function isHttpTorrentMetadataUrl (value) {
   try { url = new URL(link) } catch { return false }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
   if (url.username || url.password) return false
-  if (!isPublicMetadataHost(url.hostname)) return false
+  if (!isPublicInternetHost(url.hostname)) return false
   if (/\.torrent$/i.test(url.pathname)) return true
   const host = url.hostname.toLowerCase().replace(/^www\./, '')
   if ((host === 'nyaa.si' || host === 'sukebei.nyaa.si') && /^\/download\/\d+\/?$/i.test(url.pathname)) return true

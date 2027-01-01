@@ -14,6 +14,7 @@ import { Readable } from 'node:stream'
 import { assertPublicHttpUrl } from '../extensionFetch.js'
 import { HEX40_CI as HEX40 } from '../../../../common/modules/lib/hash.js'
 import { shownHost } from '../../../../common/modules/urlSecrets.js'
+import { hostOfUrl, isLoopbackHost } from '../../../../common/modules/netAddress.js'
 
 const ANSWERS_REL = 'live/serve/live/episode-answers.jsonl'
 const BLOCKS_FILE = 'answers.blocks.zst'
@@ -125,15 +126,6 @@ function decompressBlock (buf, codec = 'zstd') {
   return zlib.zstdDecompressSync(buf)
 }
 
-function isLoopbackUrl (raw) {
-  try {
-    const u = new URL(String(raw || '').trim())
-    const h = u.hostname.replace(/^\[|\]$/g, '').toLowerCase()
-    return h === '127.0.0.1' || h === 'localhost' || h === '::1'
-  } catch {
-    return false
-  }
-}
 
 /**
  * Fetch a remote seed/manifest URL while enforcing `assertPublicHttpUrl` on every redirect hop.
@@ -201,7 +193,7 @@ function pinnedStreamRequest (parsed, pinnedAddress, init = {}) {
 }
 
 export async function fetchSeedChecked (startUrl, init = {}, fetchImpl = fetch) {
-  const allowLoopbackInitial = isLoopbackUrl(startUrl)
+  const allowLoopbackInitial = isLoopbackHost(hostOfUrl(startUrl))
   let currentUrl = startUrl
   for (let hop = 0; hop <= 5; hop++) {
     const checkLoopback = hop === 0 && allowLoopbackInitial
@@ -246,7 +238,7 @@ export function normalizeSeedUrl (raw) {
   try {
     const u = new URL(text)
     if (u.protocol === 'https:') return u.toString()
-    if (u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]')) {
+    if (u.protocol === 'http:' && isLoopbackHost(u.hostname)) {
       return u.toString()
     }
     return ''

@@ -19,7 +19,8 @@ import { pipeline } from 'node:stream/promises'
 import { createListStore, isPartOnly, isList, countReleases, resolutionOf, ANY } from './listStore.js'
 import { createUpstreamHealth, isRefusedAddress } from './upstreamHealth.js'
 import { silenceLimit, linesOf, jsonOf } from './streamLines.js'
-import { OWN_NETWORK_NAME, usableIndexUrl } from '../../../../common/modules/homeNames.js'
+import { usableIndexUrl } from '../../../../common/modules/homeNames.js'
+import { hostKind, hostOfUrl, isLoopbackHost } from '../../../../common/modules/netAddress.js'
 import { shownHost } from '../../../../common/modules/urlSecrets.js'
 import { openSeedStore, importSeed, compactLegacySeed, cleanupOrphanedSeedTemps, purgeSeedDir, getDirectoryDiskBytes, normalizeSeedUrl, fetchSeedChecked } from './seedStore.js'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls } from './network.js'
@@ -100,14 +101,7 @@ async function queryAniList (query, variables, fetchImpl = fetch, state = null, 
 export async function fetchManifestMetadata (sourcesUrl, fetchImpl = fetch) {
   const safeUrl = normalizeSeedUrl(sourcesUrl)
   if (!safeUrl) return { seedUrl: '', seedMetaUrl: '', trackers: [] }
-  const isLoopback = (raw) => {
-    try {
-      const h = new URL(raw).hostname.replace(/^\[|\]$/g, '').toLowerCase()
-      return h === '127.0.0.1' || h === 'localhost' || h === '::1'
-    } catch {
-      return false
-    }
-  }
+  const isLoopback = (raw) => isLoopbackHost(hostOfUrl(raw))
   const manifestIsLoopback = isLoopback(safeUrl)
   const res = await fetchSeedChecked(safeUrl, { signal: AbortSignal.timeout(15_000) }, fetchImpl)
   if (!res.ok) throw new Error(`Sources manifest HTTP ${res.status}`)
@@ -283,9 +277,8 @@ export function createEmbeddedLocalIndexServer (opts) {
     if (!raw) return false
     try {
       const u = new URL(raw)
-      const h = u.hostname.replace(/^\[|\]$/g, '').toLowerCase()
       const p = Number(u.port || (u.protocol === 'https:' ? 443 : 80))
-      return (h === '127.0.0.1' || h === 'localhost' || h === '::1') && p === Number(running ? boundPort : port)
+      return isLoopbackHost(u.hostname) && p === Number(running ? boundPort : port)
     } catch {
       return false
     }
@@ -597,8 +590,7 @@ export function createEmbeddedLocalIndexServer (opts) {
   }
 
   function isLoopbackRemote (req) {
-    const addr = String(req?.socket?.remoteAddress || '')
-    return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1'
+    return isLoopbackHost(req?.socket?.remoteAddress)
   }
 
   /** The app's page while it is worked on (the three webpack.config.cjs). Another program's page on this device is a stranger as well. */
@@ -1317,7 +1309,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     let name = ''
     try { name = new URL(`http://${req?.headers?.host || 'localhost'}`).hostname.toLowerCase().replace(/\.$/, '') } catch { return true }
     const isAddress = name.startsWith('[') || /^\d+(?:\.\d+){3}$/.test(name)
-    return !isAddress && name.includes('.') && !OWN_NETWORK_NAME.test(name) && !/[a-z\d]\.ts\.net$/.test(name)
+    return !isAddress && hostKind(name) === 'public'
   }
 
   function requestOrigin (req) {

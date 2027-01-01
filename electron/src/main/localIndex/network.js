@@ -1,4 +1,7 @@
 import os from 'node:os'
+import { readAddress } from '../../../../common/modules/netAddress.js'
+
+const IPV4 = /^\d+(?:\.\d+){3}$/
 
 /**
  * Pure network address helpers for the embedded local index server.
@@ -14,29 +17,14 @@ const VIRTUAL_LAN_IFACE_RX = /virtualbox|vmware|vbox|vethernet|wsl|docker|hyper-
  * @param {string} ip
  * @returns {boolean}
  */
-export function isTailscaleIPv4 (ip) {
-  const parts = String(ip || '').trim().split('.')
-  if (parts.length !== 4) return false
-  const nums = parts.map((p) => (/^\d{1,3}$/.test(p) ? Number(p) : -1))
-  if (nums.some((n) => n < 0 || n > 255)) return false
-  return nums[0] === 100 && nums[1] >= 64 && nums[1] <= 127
-}
+export const isTailscaleIPv4 = (ip) => IPV4.test(String(ip || '').trim()) && readAddress(ip)?.kind === 'tailscale'
 
 /**
  * True when `ip` is an RFC 1918 private LAN IPv4 address.
  * @param {string} ip
  * @returns {boolean}
  */
-export function isPrivateLanIPv4 (ip) {
-  const parts = String(ip || '').trim().split('.')
-  if (parts.length !== 4) return false
-  const nums = parts.map((p) => (/^\d{1,3}$/.test(p) ? Number(p) : -1))
-  if (nums.some((n) => n < 0 || n > 255)) return false
-  if (nums[0] === 10) return true
-  if (nums[0] === 172 && nums[1] >= 16 && nums[1] <= 31) return true
-  if (nums[0] === 192 && nums[1] === 168) return true
-  return false
-}
+export const isPrivateLanIPv4 = (ip) => IPV4.test(String(ip || '').trim()) && readAddress(ip)?.kind === 'private'
 
 /**
  * Validate and clamp a TCP port for local binding.

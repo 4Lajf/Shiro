@@ -11,6 +11,7 @@
 
 import { sanitizeProgressEntry as sanitizeLanProgressEntry } from '../lanSync/protocol.js'
 import { episodeNumber } from '../anime/joinedFile.js'
+import { hostKind, hostOfUrl, isHomeHost } from '../netAddress.js'
 
 /** Supported remote server protocol modes. */
 export const REMOTE_SERVER_MODES = Object.freeze([
@@ -620,14 +621,6 @@ export function sanitizeProgressEntry (raw) {
   }
 }
 
-function classifyIpv4Octets (a, b) {
-  if (a === 10 || a === 127) return 'lan'
-  if (a === 192 && b === 168) return 'lan'
-  if (a === 172 && b >= 16 && b <= 31) return 'lan'
-  if (a === 169 && b === 254) return 'lan'
-  if (a === 100 && b >= 64 && b <= 127) return 'tailscale'
-  return 'public'
-}
 
 /**
  * Classify how a configured remote server or wake URL is reached:
@@ -639,58 +632,10 @@ function classifyIpv4Octets (a, b) {
  * @returns {'lan' | 'tailscale' | 'public' | ''}
  */
 export function classifyRemoteHostReachability (rawUrl) {
-  const text = String(rawUrl || '').trim()
-  if (!text) return ''
-  let host = ''
-  try {
-    const u = new URL(text)
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return ''
-    host = String(u.hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
-  } catch {
-    return ''
-  }
+  const host = hostOfUrl(rawUrl)
   if (!host) return ''
-
-  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
-  if (ipv4Match) {
-    const octets = ipv4Match.slice(1).map(Number)
-    if (octets.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
-      return classifyIpv4Octets(octets[0], octets[1])
-    }
-    return ''
-  }
-
-  if (host.includes(':')) {
-    if (host === '::1') return 'lan'
-    const mappedDot = host.match(/^::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
-    if (mappedDot) {
-      const octets = mappedDot.slice(1).map(Number)
-      if (octets.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
-        return classifyIpv4Octets(octets[0], octets[1])
-      }
-    }
-    const mappedHex = host.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/)
-    if (mappedHex) {
-      const hi = parseInt(mappedHex[1], 16)
-      return classifyIpv4Octets((hi >> 8) & 0xFF, hi & 0xFF)
-    }
-    if (/^f[cd][0-9a-f]{2}:/.test(host) || /^fe[89ab][0-9a-f]:/.test(host)) return 'lan'
-    return 'public'
-  }
-
-  if (host === 'localhost' || !host.includes('.')) return 'lan'
-  if (host.endsWith('.ts.net')) return 'tailscale'
-  if (
-    host.endsWith('.local') ||
-    host.endsWith('.lan') ||
-    host.endsWith('.home') ||
-    host.endsWith('.home.arpa') ||
-    host.endsWith('.internal') ||
-    host.endsWith('.localdomain')
-  ) {
-    return 'lan'
-  }
-  return 'public'
+  if (!isHomeHost(host)) return 'public'
+  return hostKind(host) === 'tailscale' ? 'tailscale' : 'lan'
 }
 
 /**

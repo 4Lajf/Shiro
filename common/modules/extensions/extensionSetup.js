@@ -1,8 +1,9 @@
+import { hostOfUrl, isLoopbackHost } from '../netAddress.js'
 /**
  * Pure gating, formatting, and settings-patch helpers for extension first-time setup
  * and embedded local-index acceleration.
  *
- * Pure and import-free so plain-Node selftests cover it directly.
+ * Pure, so plain-Node selftests cover it directly.
  */
 
 const DEFAULT_PORT = 8787
@@ -259,16 +260,7 @@ export function isAllowedExtensionIndexRequest (requestUrl, allowedBases, method
 export const WORKER_INDEX_BRIDGE_HOST = 'shiro-remote-index.localhost'
 export const WORKER_INDEX_BRIDGE_ORIGIN = `http://${WORKER_INDEX_BRIDGE_HOST}`
 
-function isLoopbackHttpUrl (raw) {
-  try {
-    const u = new URL(String(raw || '').trim())
-    if (u.protocol !== 'http:') return false
-    const h = u.hostname.toLowerCase()
-    return h === 'localhost' || h.endsWith('.localhost') || /^127\.\d+\.\d+\.\d+$/.test(h) || h === '[::1]' || h === '::1'
-  } catch {
-    return false
-  }
-}
+const isLoopbackHttpUrl = (raw) => /^\s*http:/i.test(String(raw || '')) && isLoopbackHost(hostOfUrl(raw))
 
 /**
  * Map a non-loopback cleartext HTTP LAN/Tailscale index base URL (such as a paired Shiro PC

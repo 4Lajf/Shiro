@@ -24,6 +24,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import os from 'node:os'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls, isTailscaleIPv4 } from '../localIndex/network.js'
+import { isLoopbackHost } from '../../../../common/modules/netAddress.js'
 import { listenHttpServer, createServerAddresses, readJsonBody as readJsonBodyShared } from '../lib/httpServer.js'
 import { videoMimeType, audioMimeType, listSiblingSubtitles, listSiblingAudioTracks } from '../../../../client/lib/localFileServer.js'
 import {
@@ -1278,7 +1279,7 @@ export function createRemoteHostServer (opts = {}) {
   /** "null" is the app on a TV, but also a sandboxed frame on any website. Such a page in a browser on this very computer is not answered. */
   const isFromHere = ({ socket }) => {
     const from = String(socket?.remoteAddress || '').replace(/^::ffff:/, '')
-    return from === '::1' || from.startsWith('127.') || from === String(socket?.localAddress || '').replace(/^::ffff:/, '')
+    return isLoopbackHost(from) || from === String(socket?.localAddress || '').replace(/^::ffff:/, '')
   }
 
   function isAllowedCorsOrigin (origin, req) {
@@ -1344,8 +1345,7 @@ export function createRemoteHostServer (opts = {}) {
       if (!raw) return ''
       const u = new URL(raw)
       if (u.protocol !== 'http:') return ''
-      const isLoopback = u.hostname === '127.0.0.1' || u.hostname === 'localhost'
-      if (!isLoopback && !isTailscaleIPv4(u.hostname)) return ''
+      if (!isLoopbackHost(u.hostname) && !isTailscaleIPv4(u.hostname)) return ''
       if (u.pathname !== '/') return '' // a private server with a key in its path, while the index here is not running: without the path it answers nothing
       return u.origin
     } catch {

@@ -7,7 +7,8 @@
  */
 import parseTorrent from 'parse-torrent'
 import Debug from 'debug'
-import { isHttpTorrentMetadataUrl, isPublicMetadataHost } from './torrentId.js'
+import { isHttpTorrentMetadataUrl } from './torrentId.js'
+import { isPublicInternetHost } from '../../publicHost.js'
 
 const debug = Debug('ui:seasonal:payload')
 
@@ -121,7 +122,7 @@ async function fetchTorrentBytesViaBridge (url, { timeoutMs, maxBytes }) {
     for (let hop = 0; hop <= 5; hop++) {
       let parsedHop
       try { parsedHop = new URL(currentUrl) } catch { throw stop('invalid url', true) }
-      if (!isPublicMetadataHost(parsedHop.hostname)) throw stop('blocked private host', true)
+      if (!isPublicInternetHost(parsedHop.hostname)) throw stop('blocked private host', true)
       const res = await androidFetch({ url: currentUrl, method: 'GET', headers: {}, body: '', timeoutMs, maxBytes })
       if (!res || res.error) throw stop(res?.error || 'native fetch failed', false)
       const status = Number(res.status) || 0
@@ -132,7 +133,7 @@ async function fetchTorrentBytesViaBridge (url, { timeoutMs, maxBytes }) {
           const next = new URL(loc, currentUrl)
           if (next.protocol !== 'http:' && next.protocol !== 'https:') throw stop('blocked redirect protocol', true)
           if (parsedHop.protocol === 'https:' && next.protocol === 'http:') throw stop('blocked insecure downgrade', true)
-          if (!isPublicMetadataHost(next.hostname)) throw stop('blocked private redirect', true)
+          if (!isPublicInternetHost(next.hostname)) throw stop('blocked private redirect', true)
           currentUrl = next.toString()
           continue
         }
@@ -160,7 +161,7 @@ async function fetchTorrentBytes (url, { fetchImpl, customFetch, timeoutMs, maxB
   const stop = (message, final) => Object.assign(new Error(message), { final })
   let parsedUrl
   try { parsedUrl = new URL(url) } catch { throw stop('invalid url', true) }
-  if (!isPublicMetadataHost(parsedUrl.hostname)) throw stop('blocked private host', true)
+  if (!isPublicInternetHost(parsedUrl.hostname)) throw stop('blocked private host', true)
   if (!customFetch) {
     const bridged = await fetchTorrentBytesViaBridge(url, { timeoutMs, maxBytes })
     if (bridged) return bridged

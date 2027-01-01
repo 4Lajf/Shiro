@@ -1,5 +1,6 @@
 import { expose, proxy } from 'comlink'
 import anitomyscript from 'anitomyscript'
+import { isPublicHost } from '../netAddress.js'
 
 // Pre-warm anitomyscript's WASM module before locking down XMLHttpRequest and same-origin
 // localhost fetch: Emscripten loads `anitomyscript.wasm` via XHR on Electron `file://` URLs
@@ -9,42 +10,6 @@ import anitomyscript from 'anitomyscript'
 let lockedDown = false
 let fetchBridgeInstalled = false
 
-function isPrivateOrLocalHost (rawHost) {
-  const host = String(rawHost || '').trim().replace(/^\[|\]$/g, '').split('%')[0].toLowerCase()
-  if (!host) return true
-  if (host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1' || host === '::') return true
-  if (host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.lan') || host.endsWith('.home')) return true
-  // Unwrap IPv4-mapped IPv6
-  if (host.startsWith('::ffff:')) {
-    const tail = host.slice('::ffff:'.length)
-    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(tail)) return isPrivateOrLocalHost(tail)
-    const hexM = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail)
-    if (hexM) {
-      const hi = parseInt(hexM[1], 16)
-      const lo = parseInt(hexM[2], 16)
-      return isPrivateOrLocalHost(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`)
-    }
-    return true
-  }
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
-  if (v4) {
-    const a = Number(v4[1])
-    const b = Number(v4[2])
-    if (a === 0 || a === 10 || a === 127 || a >= 224) return true
-    if (a === 169 && b === 254) return true
-    if (a === 172 && b >= 16 && b <= 31) return true
-    if (a === 192 && b === 168) return true
-    if (a === 100 && b >= 64 && b <= 127) return true
-    return false
-  }
-  if (host.includes(':')) {
-    if (/^(fc|fd|fe[89ab]|ff)/i.test(host) || /^0*:0*:0*:0*:0*:0*:0*:[01]$/.test(host)) return true
-    return false
-  }
-  // Single-label hostnames (mDNS/LAN/Docker service names) or integer/octal IP shorthands
-  if (!host.includes('.') || /^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return true
-  return false
-}
 
 function lockdownWorker () {
   if (lockedDown) return
@@ -127,7 +92,7 @@ function lockdownWorker () {
       if (isBlockedCapacitorPath(parsed.pathname)) {
         return Promise.reject(new Error('Blocked Capacitor internal route from extension worker'))
       }
-      if (isPrivateOrLocalHost(parsed.hostname)) {
+      if (!isPublicHost(parsed.hostname)) {
         return Promise.reject(new Error('Access denied: requests to private or local network addresses are not permitted.'))
       }
       if (workerOrigin && parsed.origin === workerOrigin && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {

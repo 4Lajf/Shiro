@@ -1,6 +1,5 @@
 import { getRandomInt, createDeferred } from '@/modules/util.js'
 import { status, printError } from '@/modules/networking.js'
-import is_ip_private from '@rockinchaos/private-ip'
 import { cache, caches } from '@/modules/cache.js'
 import { settings } from '@/modules/settings.js'
 import { SUPPORTS } from '@/modules/support.js'
@@ -14,6 +13,8 @@ import { parse } from 'tldts'
 import Debug from 'debug'
 import { isAllowedExtensionIndexRequest, extensionSettingValue, getExtensionIndexSettingKey, toWorkerBridgedIndexUrl, resolveWorkerBridgedIndexUrl } from '@/modules/extensions/extensionSetup.js'
 import { remoteHostIndexUrl } from '@/modules/remoteServer/client.js'
+import { hostOfUrl } from '@/modules/netAddress.js'
+import { isPublicInternetHost } from '@/modules/publicHost.js'
 import {
   ANIME_INDEX_EXTENSION_REPO,
   DEFAULT_EXTENSION_SOURCES,
@@ -1618,61 +1619,14 @@ class ExtensionManager {
   }
 
   /**
-   * Checks if a URL points to a private or local network address.
-   * Blocks non-HTTP protocols, private IP ranges, and hostnames without a valid public TLD.
+   * Whether a URL leads anywhere but to the public internet: another protocol, an address or name of a home network, or a name whose ending
+   * is none of the internet's.
    *
    * @param {string} url The URL to check.
    * @returns {boolean} True if the URL is private or local, false otherwise.
    */
   isPrivateOrLocal(url) {
-    try {
-      const { hostname, protocol } = new URL(url)
-      if (protocol !== 'http:' && protocol !== 'https:') return true
-      const cleanHostname = hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').split('%')[0].toLowerCase()
-      if (!cleanHostname) return true
-      if (
-        cleanHostname === 'localhost' ||
-        cleanHostname.endsWith('.localhost') ||
-        cleanHostname.endsWith('.local') ||
-        cleanHostname.endsWith('.lan') ||
-        cleanHostname.endsWith('.internal') ||
-        cleanHostname.endsWith('.home.arpa')
-      ) return true
-      if (cleanHostname.startsWith('::ffff:')) {
-        const tail = cleanHostname.replace(/^::ffff:(?:0:)?/, '')
-        if (is_ip_private(tail)) return true
-        const hexM = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail)
-        if (hexM) {
-          const hi = parseInt(hexM[1], 16)
-          const lo = parseInt(hexM[2], 16)
-          if (is_ip_private(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`)) return true
-        }
-      }
-      if (is_ip_private(cleanHostname)) return true
-      // Check IPv4 CGNAT / Tailscale (100.64.0.0/10), 0.0.0.0/8, multicast >= 224
-      if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(cleanHostname)) {
-        const [a, b] = cleanHostname.split('.').map(Number)
-        if (a === 0 || (a === 100 && b >= 64 && b <= 127) || a >= 224) return true
-        return false
-      }
-      // IPv6 literals (loopback, unspecified, ULA fc00::/7, link-local fe80::/10, site-local fec0::/10,
-      // multicast ff00::/8, 6to4 2002::/16, Teredo 2001::/32, NAT64 64:ff9b::/96 & 64:ff9b:1::/48, SIIT ::ffff:0:/96, IPv4-compatible ::/96)
-      if (cleanHostname.includes(':')) {
-        if (cleanHostname === '::' || cleanHostname === '::1') return true
-        if (/^(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]|fe[cdef][0-9a-f]|ff[0-9a-f]{2}):/.test(cleanHostname)) return true
-        if (/^2002:/.test(cleanHostname)) return true
-        if (/^2001:(?:0{1,4})?(?::|$)/.test(cleanHostname)) return true
-        if (/^64:ff9b:(?:1:)?/.test(cleanHostname)) return true
-        if (/^::ffff:0:/.test(cleanHostname)) return true
-        if (/^::(?:[0-9a-f]{1,4}:[0-9a-f]{1,4}|\d{1,3}(?:\.\d{1,3}){3})$/.test(cleanHostname)) return true
-        return false
-      }
-      if (!cleanHostname.includes('.')) return true
-      const parsed = parse(cleanHostname)
-      return !parsed.publicSuffix || parsed.isIcann !== true
-    } catch {
-      return true
-    }
+    return !isPublicInternetHost(hostOfUrl(url))
   }
 
   /**

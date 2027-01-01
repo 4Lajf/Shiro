@@ -7,6 +7,7 @@ import '@/modules/errorDetails.js' // every error pop-up takes `raw` (the "Show 
 import '@/modules/popupMessages.js' // and every pop-up follows "Pop-up messages"
 import { patientAbort } from '@/modules/patientAbort.js'
 import Debug from 'debug'
+import { isHomeHost, plainHost } from '@/modules/netAddress.js'
 const trace = Debug('net:networking')
 
 /** AniList OAuth header when the user is signed in (same binding as `anilistClient.alRequest`). */
@@ -45,30 +46,8 @@ status.subscribe(_status => {
 })
 
 function isPrivateOrLanHost (hostname) {
-  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
-  if (!h) return true
-  if (
-    h === 'localhost' ||
-    h === '::1' ||
-    h === String(location?.hostname || '').toLowerCase() ||
-    h.endsWith('.localhost') ||
-    h.endsWith('.local') ||
-    h.endsWith('.lan') ||
-    h.endsWith('.ts.net')
-  ) return true
-  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
-  if (m) {
-    const [a, b] = [Number(m[1]), Number(m[2])]
-    if (a === 10 || a === 127) return true
-    if (a === 172 && b >= 16 && b <= 31) return true
-    if (a === 192 && b === 168) return true
-    if (a === 100 && b >= 64 && b <= 127) return true // Tailscale CGNAT
-    return false
-  }
-  if (h.includes(':')) {
-    return /^(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(h)
-  }
-  return false
+  const host = plainHost(hostname)
+  return !host || host === String(location?.hostname || '').toLowerCase() || isHomeHost(host)
 }
 
 const fetch = window.fetch

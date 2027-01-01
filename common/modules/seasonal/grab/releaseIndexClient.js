@@ -16,6 +16,7 @@ import { writable } from 'simple-store-svelte'
 import { setReleaseIndexCandidateSource } from './releaseIndexSearch.js'
 import { connectReleaseIndexEvents } from './releaseIndexEvents.js'
 import { listEpisode } from '../../anime/nextEpisode.js'
+import { isLoopbackHost } from '../../netAddress.js'
 
 // Default custom release source URL: empty on a fresh install so Shiro connects to no release index
 // until an optional custom `releaseIndexUrl` is configured (HTTPS or localhost only).
@@ -51,8 +52,7 @@ export function releaseIndexBase (url) {
   let address = null
   try { address = new URL(s) } catch { return '' }
   if (address.protocol === 'https:') return s
-  const host = address.hostname.toLowerCase()
-  return host === 'localhost' || host.endsWith('.localhost') || /^127(?:\.\d{1,3}){3}$/.test(host) || host === '[::1]' ? s : ''
+  return isLoopbackHost(address.hostname) ? s : ''
 }
 
 // An episode's published `.list.json` is reused briefly in memory so changing preferences or resolution in the modal re-orders
