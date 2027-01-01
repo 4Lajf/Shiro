@@ -27,23 +27,24 @@ public class StuckSoundTest {
     assertFalse("first seen there", sound.isStuck(831.5));
     assertFalse(sound.isStuck(831.5));
     assertFalse(sound.isStuck(831.5));
+    assertFalse(sound.isStuck(831.5));
     assertTrue(sound.isStuck(831.5));
   }
 
   @Test
   public void triesLessOftenWhenThatDoesNotHelpAndAfreshOnceItRan() {
     StuckSound sound = new StuckSound();
-    assertEquals(4, restarts(sound, 10, 1 + 3 + 6 + 12 + 24));
+    assertEquals(4, restarts(sound, 10, 1 + 4 + 8 + 16 + 32));
     assertFalse(sound.isStuck(11));
-    assertEquals(1, restarts(sound, 11, 3));
+    assertEquals(1, restarts(sound, 11, 4));
   }
 
   @Test
   public void aPauseStartsTheCountAgain() {
     StuckSound sound = new StuckSound();
-    assertEquals(0, restarts(sound, 10, 3));
+    assertEquals(0, restarts(sound, 10, 4));
     sound.reset();
-    assertEquals(0, restarts(sound, 10, 3));
+    assertEquals(0, restarts(sound, 10, 4));
   }
 
   @Test

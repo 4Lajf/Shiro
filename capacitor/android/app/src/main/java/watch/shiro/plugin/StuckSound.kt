@@ -4,6 +4,7 @@ package watch.shiro.plugin
  * Tells a video that should run but stands still. Android can drop the sound of an app that had none to give for a few
  * seconds (Bluetooth on a slow TV); libmpv's OpenSL ES output is then never asked for more, and the picture, which
  * follows the sound, stands still with it. Pausing and skipping do not end that, only opening the sound output again does.
+ * AudioTrack and AAudio stop the same way on such a TV (Xiaomi, Android 11), so another output does not prevent it.
  *
  * Counted in checks, not in time: after the whole app was held up, the first check proves nothing yet.
  */
@@ -18,7 +19,7 @@ class StuckSound {
         checksBeforeRestart = FIRST_CHECKS
     }
 
-    /** Called about once a second while the video should run. True: open the sound output again. */
+    /** Called every `CHECK_MS` while the video should run. True: open the sound output again. */
     fun isStuck(position: Double): Boolean {
         if (position != lastPosition) {
             reset()
@@ -33,9 +34,9 @@ class StuckSound {
     }
 
     companion object {
-        const val CHECK_MS = 1000L
-        private const val FIRST_CHECKS = 3
-        private const val MOST_CHECKS = 24
+        const val CHECK_MS = 500L
+        private const val FIRST_CHECKS = 4
+        private const val MOST_CHECKS = 48
 
         /** Standing still for want of data, or during a skip, is not the sound's doing. */
         @JvmStatic
