@@ -236,7 +236,8 @@
   })
   $: displayLogoSrc = (logoUrl && logoSrcByUrl[logoUrl]) || logoUrl
   $: nextLogoLang = isLogoToggled ? currentArt?.logoLang : currentArt?.altLogoLang
-  $: logoTooltipLines = buildLogoTooltipLines(currentStatic, anilistClient.title(currentStatic))
+  $: preferredTitle = ($settings.titleLang, anilistClient.title(currentStatic))
+  $: logoTooltipLines = buildLogoTooltipLines(currentStatic, preferredTitle)
   $: tvFactTipLines = SUPPORTS.isTV
     ? [
       scoreNumber ? { text: `Average score: ${scoreNumber}` } : null,
@@ -253,6 +254,15 @@
     || currentStatic?.studios?.edges?.find((e) => e?.isMain)?.node?.name
     || currentStatic?.studios?.edges?.[0]?.node?.name
     || null
+  $: heroGenres = (currentStatic?.genres || [])
+    .filter((genre) => genre && ($settings.adult === 'hentai' || genre !== 'Hentai'))
+    .slice(0, 3)
+  $: heroFallbackFacts = heroGenres.length
+    ? []
+    : [studioName, currentStatic?.seasonYear ? String(currentStatic.seasonYear) : null].filter(Boolean).slice(0, 2)
+  $: heroSecondaryFacts = heroGenres.length ? heroGenres : heroFallbackFacts
+  $: hasHeroMetaRest = Boolean(currentStatic?.isAdult || heroSecondaryFacts.length || $settings.cardAudio)
+  $: hasHeroMeta = Boolean(scoreNumber || hasHeroMetaRest)
   $: cleanDescription = currentStatic?.description?.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim() || ''
   // -1 when the list was replaced under the show on stage: it stays to the end of its time, and the first of the new list is next.
   $: activeIndex = mediaList.findIndex((m) => m?.id === currentStatic?.id)
@@ -631,20 +641,30 @@
             {/key}
           {/if}
         </div>
+        {#if preferredTitle}
+          <h2
+            class='hero-logo-title'
+            title={preferredTitle}
+            data-tip-overflow
+            data-shiro-tip-place='top'
+          >
+            {preferredTitle}
+          </h2>
+        {/if}
       {:else if logoDisplayState === 'loading'}
         <div class='hero-logo-slot' aria-busy='true' aria-hidden='true' />
       {:else}
         <h1
           class='hero-title-fallback text-white'
-          title={anilistClient.title(currentStatic)}
+          title={preferredTitle}
           data-tip-overflow
           data-shiro-tip-place='top'
         >
-          {anilistClient.title(currentStatic)}
+          {preferredTitle}
         </h1>
       {/if}
 
-      {#if scoreNumber || currentStatic?.isAdult || $settings.cardAudio}
+      {#if hasHeroMeta}
         <div class='hero-meta'>
           <div class='hero-facts'>
             {#if scoreNumber}
@@ -652,11 +672,14 @@
                 <Star size='1.3rem' fill='currentColor' strokeWidth='0' />{scoreNumber}
               </span>
             {/if}
-            {#if currentStatic?.isAdult || $settings.cardAudio}
+            {#if hasHeroMetaRest}
               <span class='hero-facts-rest'>
                 {#if currentStatic?.isAdult}
                   <span class='fact'><b class='fact-tag'>18+</b></span>
                 {/if}
+                {#each heroSecondaryFacts as fact (fact)}
+                  <span class='fact'>{fact}</span>
+                {/each}
                 {#if $settings.cardAudio}
                   <span class='fact'><AudioLabel bind:media={currentStatic} banner={true} /></span>
                 {/if}
@@ -994,7 +1017,7 @@
     flex-direction: column;
     align-items: center;
     justify-content: flex-end;
-    margin-bottom: 2.4rem;
+    margin-bottom: 1.6rem;
   }
   .hero-logo-hit {
     flex: 0 1 auto;
@@ -1017,13 +1040,29 @@
     display: block;
     flex: 0 1 auto;
     min-height: 0;
-    max-height: min(20.4rem, 100%);
+    max-height: min(18.6rem, 100%);
     max-width: 100%;
     width: auto;
     object-fit: contain;
     object-position: center bottom;
     filter: drop-shadow(0 0.4rem 1.4rem hsla(var(--black-color-hsl), 0.55));
     animation: heroFadeIn 0.25s ease both;
+  }
+  .hero-logo-title {
+    flex-shrink: 0;
+    width: 100%;
+    max-width: 47.6rem;
+    margin: 0 0 0.65rem;
+    font-size: 1.85rem;
+    font-weight: 700;
+    line-height: 1.24;
+    letter-spacing: -0.005em;
+    color: var(--ink-strong);
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
   }
   .hero-logo-switchable {
     transform: translateZ(0) scale(1);
@@ -1043,7 +1082,7 @@
   }
   .hero-title-fallback {
     flex-shrink: 0;
-    margin: 0 0 2.2rem;
+    margin: 0 0 1.1rem;
     font-size: clamp(3rem, 3.2vw, 4.6rem);
     font-weight: 800;
     line-height: 1.06;
@@ -1054,18 +1093,18 @@
     -webkit-box-orient: vertical;
   }
 
-  /* Byline metadata: single-baseline score/badges row */
+  /* Byline metadata: quiet secondary score & genre row */
   .hero-meta {
     flex-shrink: 0;
     width: 100%;
     max-width: 47.6rem;
-    margin-bottom: 1.4rem;
+    margin-bottom: 1.3rem;
   }
   /* Every item carries its separator in its own left padding; the row is pulled
      left by that padding and clipped, so the first item of each wrapped line
      never shows a separator. */
   .hero-facts {
-    --sep: 2.2rem;
+    --sep: 1.8rem;
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
@@ -1083,22 +1122,22 @@
   .fact::before {
     content: '';
     position: absolute;
-    left: calc(var(--sep) / 2 - 0.15rem);
+    left: calc(var(--sep) / 2 - 0.14rem);
     top: 50%;
-    width: 0.3rem;
-    height: 0.3rem;
-    margin-top: -0.15rem;
+    width: 0.28rem;
+    height: 0.28rem;
+    margin-top: -0.14rem;
     border-radius: 50%;
     background: hsla(var(--white-color-hsl), 0.28);
   }
   .hero-facts {
-    font-size: 1.55rem;
-    line-height: 2.6rem;
-    font-weight: 600;
-    color: hsla(var(--white-color-hsl), 0.66);
+    font-size: 1.35rem;
+    line-height: 2.1rem;
+    font-weight: 500;
+    color: hsla(var(--white-color-hsl), 0.58);
   }
   .fact-strong {
-    color: hsl(var(--white-color-hsl));
+    color: hsla(var(--white-color-hsl), 0.88);
     font-weight: 700;
   }
   .fact-score {
@@ -1106,9 +1145,9 @@
     font-variant-numeric: tabular-nums;
   }
   .fact-score :global(svg) {
-    margin-right: 0.5rem;
-    vertical-align: -0.08em;
-    color: hsla(var(--white-color-hsl), 0.5);
+    margin-right: 0.4rem;
+    vertical-align: -0.1em;
+    color: hsla(var(--white-color-hsl), 0.65);
   }
   .fact-tag {
     display: inline-block;
@@ -1192,9 +1231,12 @@
     .hero-split {
       --spine-w: 4.2rem;
     }
+    .hero-logo-title {
+      font-size: 1.7rem;
+    }
     .hero-facts {
-      font-size: 1.45rem;
-      line-height: 2.4rem;
+      font-size: 1.3rem;
+      line-height: 2rem;
     }
     .hero-btn {
       --ui-btn-height: 5.4rem;
@@ -1419,14 +1461,14 @@
     }
   }
 
-  /* A phone's portrait hero (aligned with lycoris-cafe-v2): dedicated top meta bar above unobstructed 16:9 artwork,
-     smooth fade behind the title, readable 2-line description, 44px CTA buttons, and generous dash hit areas. */
+  /* A phone's portrait hero: unobstructed 16:9 artwork right below the status bar,
+     smooth fade behind the title, crisp score + genre byline underneath, 2-line synopsis, 44px CTAs, and generous dash hit areas. */
   :global(:root.phone) .hero-picture {
-    top: calc(var(--safe-area-top, 0px) + 34px) !important;
+    top: var(--safe-area-top, 0px) !important;
     left: 0 !important;
     right: 0 !important;
     bottom: auto !important;
-    height: 216px !important;
+    height: 222px !important;
     -webkit-mask-image: none;
     mask-image: none;
   }
@@ -1450,9 +1492,9 @@
     background: linear-gradient(
       180deg,
       hsla(var(--dark-color-hsl), 0) 0,
-      hsla(var(--dark-color-hsl), 0) 142px,
-      hsla(var(--dark-color-hsl), 0.56) 194px,
-      var(--dark-color) 242px,
+      hsla(var(--dark-color-hsl), 0) 118px,
+      hsla(var(--dark-color-hsl), 0.56) 174px,
+      var(--dark-color) 218px,
       var(--dark-color) 100%
     ) !important;
   }
@@ -1470,88 +1512,65 @@
     justify-content: flex-end;
   }
   :global(:root.phone) .hero-stage-anim {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: 34px 1fr auto auto auto;
-    align-items: end;
-    justify-items: start;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: flex-start;
     animation: heroFadeIn 0.3s ease both;
   }
   :global(:root.phone) .hero-logo-slot {
     display: none;
   }
   :global(:root.phone) .hero-title-fallback {
-    grid-row: 3;
-    grid-column: 1;
     width: 100%;
     font-size: 19px !important;
     font-weight: 800 !important;
     line-height: 1.2 !important;
     text-align: left;
-    margin: 0 0 6px !important;
+    margin: 0 0 4px !important;
     color: var(--ink-strong);
     text-shadow: 0 2px 10px hsla(var(--black-color-hsl), 0.72);
   }
   :global(:root.phone) .hero-meta {
-    grid-row: 1;
-    grid-column: 1;
-    align-self: center;
     width: 100%;
     max-width: 100%;
-    margin: 0 !important;
+    margin: 0 0 7px !important;
     display: block;
   }
   :global(:root.phone) .hero-facts {
     --sep: 14px;
     display: flex;
-    flex-wrap: nowrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: flex-start;
     width: 100%;
     margin-left: 0 !important;
     clip-path: none !important;
     font-size: 12.5px !important;
-    line-height: 20px !important;
-    max-height: 20px;
+    line-height: 19px !important;
+    max-height: 19px;
     overflow: hidden;
-    color: hsla(var(--white-color-hsl), 0.72);
+    color: hsla(var(--white-color-hsl), 0.74);
   }
-  :global(:root.phone) .fact-score {
-    flex: none;
+  :global(:root.phone) .hero-facts-rest {
+    display: contents;
+  }
+  :global(:root.phone) .hero-facts > .fact:first-child,
+  :global(:root.phone) .hero-facts > .hero-facts-rest:first-child > .fact:first-child {
     padding-left: 0 !important;
   }
-  :global(:root.phone) .fact-score::before {
+  :global(:root.phone) .hero-facts > .fact:first-child::before,
+  :global(:root.phone) .hero-facts > .hero-facts-rest:first-child > .fact:first-child::before {
     display: none !important;
   }
   :global(:root.phone) .fact-score :global(svg) {
     width: 12px;
     height: 12px;
     margin-right: 4px;
-    color: hsla(var(--white-color-hsl), 0.62);
-  }
-  :global(:root.phone) .hero-facts-rest {
-    display: flex;
-    flex: 1 1 auto;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    min-width: 0;
-    max-height: 20px;
-    overflow: hidden;
-  }
-  :global(:root.phone) .hero-facts-rest:first-child {
-    justify-content: flex-start;
-  }
-  :global(:root.phone) .hero-facts-rest > .fact:first-child {
-    padding-left: 0 !important;
-  }
-  :global(:root.phone) .hero-facts-rest > .fact:first-child::before {
-    display: none !important;
+    vertical-align: -0.1em;
+    color: hsla(var(--white-color-hsl), 0.72);
   }
   :global(:root.phone) .hero-desc {
-    grid-row: 4;
-    grid-column: 1;
     width: 100%;
     max-width: 100%;
     display: -webkit-box !important;
@@ -1564,8 +1583,6 @@
     color: hsla(var(--white-color-hsl), 0.72);
   }
   :global(:root.phone) .hero-actions {
-    grid-row: 5;
-    grid-column: 1;
     position: relative;
     z-index: 1;
     width: 100%;
@@ -1696,36 +1713,16 @@
       margin: 0 0 4px !important;
     }
     :global(:root.phone) .hero-meta {
-      grid-row: auto;
-      grid-column: auto;
       align-self: flex-start;
       width: auto;
       max-width: min(460px, 58%) !important;
       margin: 0 0 5px !important;
     }
     :global(:root.phone) .hero-facts {
-      flex-wrap: wrap;
-      justify-content: flex-start;
-      gap: 0;
       width: auto;
       max-height: 36px;
       line-height: 18px !important;
       color: hsla(var(--white-color-hsl), 0.82);
-    }
-    :global(:root.phone) .hero-facts-rest {
-      display: contents;
-    }
-    :global(:root.phone) .hero-facts-rest > .fact:first-child {
-      padding-left: var(--sep) !important;
-    }
-    :global(:root.phone) .hero-facts-rest > .fact:first-child::before {
-      display: block !important;
-    }
-    :global(:root.phone) .hero-facts-rest:first-child > .fact:first-child {
-      padding-left: 0 !important;
-    }
-    :global(:root.phone) .hero-facts-rest:first-child > .fact:first-child::before {
-      display: none !important;
     }
     :global(:root.phone) .hero-desc {
       display: -webkit-box !important;

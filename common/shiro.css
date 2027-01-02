@@ -1,6 +1,44 @@
 /* Shiro's own styles over upstream's common/css.css (loaded after common/styles/* in main.js).
    Tokens live in common/styles/tokens.css & themes.css; utilities live in common/base.css. */
 
+/* Avoid stray single-word orphans across the app:
+   - `pretty` prevents widow/orphan last words in prose, descriptions, hints, notices, toasts, and tooltips.
+   - `balance` evens out multi-line headings and centered empty/error/status copy.
+   - `.content-wrapper` sets `white-space: pre-line` in App.svelte, which resets `text-wrap-style` in CSS Text 4,
+     so re-assert `pretty` there and on prose helpers that set `white-space: pre-line`. */
+body,
+.content-wrapper,
+p,
+li,
+dd,
+figcaption,
+.alert,
+.dialog-body,
+[data-sonner-toast] [data-title],
+[data-sonner-toast] [data-description] {
+  text-wrap: pretty;
+}
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+.text-center,
+.dialog-title,
+.modal-title {
+  text-wrap: balance;
+}
+code,
+pre,
+kbd,
+samp,
+input,
+textarea,
+select {
+  text-wrap: wrap;
+}
+
 
 /* Content fades in where it loads, without moving (over css.css's .load-in; a later @keyframes of the same name wins). */
 .load-in {
@@ -50,6 +88,7 @@
   font-size: 1.25rem;
   line-height: 1.35;
   white-space: pre-line;
+  text-wrap: pretty;
   pointer-events: none;
   animation: shiro-tip-in 0.11s ease;
 }

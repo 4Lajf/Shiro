@@ -91,12 +91,14 @@
     font-weight: 500;
     line-height: 1.35;
     color: hsla(var(--white-color-hsl), 0.56);
+    text-wrap: balance;
   }
   .empty-sub {
     font-size: 1.2rem;
     font-weight: 400;
     line-height: 1.35;
     color: var(--ink-muted);
+    text-wrap: pretty;
   }
   .section-empty.compact .empty-title {
     font-size: 1.3rem;

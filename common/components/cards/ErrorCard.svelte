@@ -9,9 +9,9 @@
   {#if !res || res?.errors}
     {@const errors = res?.errors}
     <div class='p-20 d-flex align-items-center justify-content-center w-full h-410'>
-      <div>
+      <div class='error-card-copy'>
         {#if errors}
-          <div class='font-size-22 text-center text-muted'>
+          <div class='font-size-22 text-center text-muted error-card-head'>
             {#if JSON.stringify(errors)?.match(/found no results/i)}
               No results found.
             {:else if JSON.stringify(errors)?.match(/will be released on|hasn't released yet/i)}
@@ -26,7 +26,7 @@
             {/if}
           </div>
         {/if}
-        <div class='font-size-20 text-center text-muted'>
+        <div class='font-size-20 text-center text-muted error-card-sub'>
           {#if !res?.errors}
             Nothing here.
           {:else if errors?.length === 1 && Array.isArray(errors[0].message)}
@@ -48,15 +48,15 @@
   {/if}
 {:catch error}
   <div class='p-20 d-flex align-items-center justify-content-center w-full h-410'>
-    <div>
+    <div class='error-card-copy'>
       <!-- Said once: the line under it already begins this way for an error with no better words (seen in a build 2026-11-12:
            "Something went wrong." over "Something went wrong. Try again in a minute."). -->
       {#if !isOwnShownLine(error?.message) && !/^Something went wrong/.test(plainShownError(error?.message))}
-      <div class='font-size-20 text-center text-muted'>
+      <div class='font-size-20 text-center text-muted error-card-head'>
         Something went wrong.
       </div>
       {/if}
-      <div class='font-size-20 text-center text-muted'>
+      <div class='font-size-20 text-center text-muted error-card-sub'>
         <ErrorLine message={error.message} />
       </div>
     </div>
@@ -66,5 +66,24 @@
 <style>
   .h-410 {
     height: 41rem;
+  }
+  .error-card-copy {
+    width: 100%;
+    max-width: 44rem;
+  }
+  .error-card-head,
+  .error-card-sub,
+  .error-card-sub > div {
+    text-wrap: balance;
+    line-height: 1.4;
+  }
+  .error-card-head:not(:empty) + .error-card-sub:not(:empty) {
+    margin-top: 0.6rem;
+  }
+  :global(:root.phone) .error-card-head {
+    font-size: 18px !important;
+  }
+  :global(:root.phone) .error-card-sub {
+    font-size: 15px !important;
   }
 </style>

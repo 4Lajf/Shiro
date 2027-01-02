@@ -1589,9 +1589,11 @@
     const asked = { media: search?.media, episode: search?.episode, listed: true, ...(served?.paths.length ? { servedFiles: served.paths } : {}), ...(served ? { delivery: served } : {}) }
     const clicked = askedEpisode(() => search)
     starting = true
+    let refusedLink = false
     await playRelease({
       check: () => clickedRowPayload(result).finally(() => { starting = false }),
       refused: (payload) => {
+        refusedLink = true
         startError = `${payload?.error || 'rejected'} (${result.hash || 'no hash'}, ${result.link || 'no link'})`
         rowNotStarted()
       },
@@ -1601,11 +1603,12 @@
         rememberPlayedFile(result.hash, asked, result.delivery)
         return add(bytes ? bytesToBase64(payload.id) : payload.id, asked, result.hash, undefined, bytes)
       },
-      handedOver: () => { if (clicked.stillShown()) close() },
+      handedOver: () => {},
       started: () => {
         rememberTaken(clicked, result)
       }
     })
+    if (!refusedLink && clicked.stillShown()) close()
   }
 
   /** A release that was really started: the show's group and the episode's release, for the next list. @param {{ mediaId: any, episode: any }} clicked @param {any} result */

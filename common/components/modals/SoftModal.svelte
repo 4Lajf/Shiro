@@ -1,6 +1,6 @@
 <script>
   import { tick, onDestroy } from 'svelte'
-  import { modal } from '@/modules/navigation.js'
+  import { page, modal } from '@/modules/navigation.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
   import { prefersReducedMotion } from '@/modules/motion.js'
@@ -24,12 +24,13 @@
   // Keep slot content mounted through the close transition so modals fade/slide out smoothly instead of vanishing on frame 0.
   let renderOpen = !!showModal
   let closeTimer = null
+  $: instantHideForPlayer = !showModal && $page === page.PLAYER
   $: if (showModal) {
     if (closeTimer) { clearTimeout(closeTimer); closeTimer = null }
     renderOpen = true
   } else if (renderOpen) {
     if (closeTimer) clearTimeout(closeTimer)
-    const delay = (prefersReducedMotion() || SUPPORTS.isTV) ? 0 : ($phoneLayout ? 210 : 210)
+    const delay = (prefersReducedMotion() || SUPPORTS.isTV || $page === page.PLAYER) ? 0 : ($phoneLayout ? 210 : 210)
     if (delay === 0) {
       renderOpen = false
     } else {
@@ -85,8 +86,8 @@
 <svelte:window on:keydown={handleKeydown} />
 
 <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-<div class='modal-soft position-absolute d-flex align-items-center justify-content-center z-50 w-full h-full {css}' class:sheet-on-phone={sheetOnPhone} class:is-kit={isKit} class:hide={!showModal} class:show={showModal} id={`${id}_modal`}>
-  <div bind:this={dialogEl} class='modal-soft-dialog d-flex align-items-center justify-content-center pt-md-wh-40 {innerCss}' tabindex='-1' class:hide={!showModal} class:show={showModal} class:under-titlebar={!SUPPORTS.isAndroid} on:pointerdown={(e) => { if (e.target === e.currentTarget) pressedBeside(e); else touchedBeside = false }} on:click|self={clickedBeside}>
+<div class='modal-soft position-absolute d-flex align-items-center justify-content-center z-50 w-full h-full {css}' class:sheet-on-phone={sheetOnPhone} class:is-kit={isKit} class:hide={!showModal} class:show={showModal} class:instant-hide={instantHideForPlayer} id={`${id}_modal`}>
+  <div bind:this={dialogEl} class='modal-soft-dialog d-flex align-items-center justify-content-center pt-md-wh-40 {innerCss}' tabindex='-1' class:hide={!showModal} class:show={showModal} class:instant-hide={instantHideForPlayer} class:under-titlebar={!SUPPORTS.isAndroid} on:pointerdown={(e) => { if (e.target === e.currentTarget) pressedBeside(e); else touchedBeside = false }} on:click|self={clickedBeside}>
     <div class='overflow-hidden d-flex flex-column {overflowY === 'auto' ? 'overflow-y-auto' : 'overflow-y-scroll'} {$$restProps.class}' role='dialog' aria-modal={showModal ? 'true' : undefined}>
       {#if sheetOnPhone}
         <div class='soft-sheet-handle' aria-hidden='true'><span class='soft-sheet-handle-pill'></span></div>
@@ -146,6 +147,15 @@
   }
   :global(:root.tv) .modal-soft-dialog.hide {
     transform: none !important;
+  }
+  .modal-soft.instant-hide,
+  .modal-soft-dialog.instant-hide,
+  :global(:root.phone) .modal-soft.instant-hide,
+  :global(:root.phone) .modal-soft-dialog.instant-hide {
+    transition: none !important;
+    animation: none !important;
+    opacity: 0 !important;
+    visibility: hidden !important;
   }
   @media (prefers-reduced-motion: reduce) {
     .modal-soft,

@@ -663,7 +663,6 @@ export async function add(torrentID, search, hash, magnet, base64 = false, { eph
     if (turn.isReplaced()) return false // nothing is waited for from here on
     debug('Adding torrent', JSON.stringify({ torrentID, search, hash, magnet }))
     if (search?.clearFiles !== false) files.set([])
-    if (search?.navigate !== false) page.navigateTo(page.PLAYER)
     const servedSpan = search?.servedSpan || (search?.delivery?.opts?.fileIndexHints?.length === 1 ? search.delivery.opts.fileIndexHints[0]?.span : null)
     media.value = search
       ? {
@@ -679,6 +678,7 @@ export async function add(torrentID, search, hash, magnet, base64 = false, { eph
           ...(media.value?.torrent ? { torrent: true } : { feed: true })
         }
       : { torrent: true }
+    if (search?.navigate !== false) page.navigateTo(page.PLAYER)
     if (hash && search?.media?.id) setHash(hash, { mediaId: search.media.id, episode: search.episode, client: true })
     if (SUPPORTS.isAndroid && !settings.value.enableExternal) document.querySelector('.content-wrapper')?.requestFullscreen?.()?.catch?.(() => {}) // may reject on auto-select torrents without user gesture.
     // What this play is for, so the worker fetches that episode's file and never the whole release (torrentSelection.js): the

@@ -213,6 +213,7 @@
   }
   .content-wrapper {
     white-space: pre-line;
+    text-wrap: pretty;
     top: 0 !important;
   }
   .page-wrapper > .content-wrapper {

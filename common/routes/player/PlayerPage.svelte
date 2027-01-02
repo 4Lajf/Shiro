@@ -706,6 +706,7 @@
     lobbyEmitter.removeEventListener('setindex', onLobbySetIndex)
     window.removeEventListener('fileEdit', onFileEdit)
     document.removeEventListener('fullscreenchange', onFullscreenChange)
+    setLandscapeOrientation(false)
     clearInterval(progressSaveInterval)
     clearTimeout(immerseTimeout)
     clearTimeout(immerseMicroTimer)
@@ -1268,6 +1269,46 @@
 
   // document.fullscreenElement isn't reactive
   let orientationLockable = true // might as well stop trying to lock the orientation when the device doesn't support it.
+  let orientationLocked = false
+  function setLandscapeOrientation (wantLandscape) {
+    if (!orientationLockable || typeof screen === 'undefined' || !screen.orientation) return
+    if (wantLandscape) {
+      if (orientationLocked) return
+      orientationLocked = true
+      const res = screen.orientation.lock?.('landscape')
+      if (res?.then) {
+        res.then(
+          (success) => debug(success),
+          (failure) => {
+            orientationLocked = false
+            if (!failure?.toString()?.includes('NotSupportedError')) debug(failure)
+            else orientationLockable = false
+          }
+        )
+      }
+      if (SUPPORTS.isAndroid) {
+        syncAndroidViewport()
+        requestAnimationFrame(() => syncAndroidViewport())
+        setTimeout(() => syncAndroidViewport(), 160)
+      }
+    } else if (orientationLocked) {
+      orientationLocked = false
+      try { screen.orientation.unlock?.() } catch {}
+      if (SUPPORTS.isAndroid) {
+        syncAndroidViewport()
+        requestAnimationFrame(() => syncAndroidViewport())
+        setTimeout(() => syncAndroidViewport(), 160)
+      }
+    }
+  }
+  // Automatically switch Android phones to landscape as soon as an episode starts playing in the player,
+  // and unlock orientation when leaving the player, minimizing to miniplayer, or entering PiP.
+  $: hasActiveEpisode = Boolean(src || current || (media && Object.keys(media).length > 0))
+  $: wantLandscapeOrientation = !externalPlayback && !$pictureInPicture && (
+    isFullscreen || (SUPPORTS.isPhone && $page === page.PLAYER && !miniplayer && hasActiveEpisode)
+  )
+  $: setLandscapeOrientation(wantLandscapeOrientation)
+
   function onFullscreenChange () {
     isFullscreen = !!document.fullscreenElement
     if (document.fullscreenElement) {
@@ -1275,14 +1316,12 @@
         window.AndroidFullScreen?.immersiveMode()
         ANDROID.hideStatusBar()
       }
-      if (orientationLockable) screen.orientation.lock('landscape').then(success => debug(success), failure => { if (!failure?.toString()?.includes('NotSupportedError')) { debug(failure) } else { orientationLockable = false } })
     } else {
       if (SUPPORTS.isAndroid) {
         window.AndroidFullScreen?.showSystemUI()
-        if (SUPPORTS.isPhone) ANDROID.showStatusBar()
+        if (SUPPORTS.isPhone && ($page !== page.PLAYER || miniplayer)) ANDROID.showStatusBar()
         else ANDROID.hideStatusBar()
       }
-      if (orientationLockable) { try { screen.orientation?.unlock?.() } catch {} }
     }
     syncAndroidViewport()
     if (SUPPORTS.isAndroid) {

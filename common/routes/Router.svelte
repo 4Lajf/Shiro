@@ -46,7 +46,7 @@
         class='page-view h-full'
         class:page-view-bleed={$page === page.HOME}
         in:pageFadeIn={{ duration: $phoneLayout ? 180 : 280 }}
-        out:pageFadeOut={{ duration: $phoneLayout ? 120 : 180 }}
+        out:pageFadeOut={{ duration: $page === page.PLAYER ? 0 : ($phoneLayout ? 120 : 180) }}
       >
         {#if $page === page.SETTINGS}
           <SettingsPage bind:statusTransition/>

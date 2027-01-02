@@ -42,7 +42,7 @@
   import Helper from '@/modules/providers/helper.js'
   import { localMediaListEntry } from '@/modules/localList/index.js'
   import { resizeObserver } from '@/modules/util.js'
-  import { modal } from '@/modules/navigation.js'
+  import { page, modal } from '@/modules/navigation.js'
   import DOMPurify from 'dompurify'
   import { marked } from 'marked'
   import { DESCRIPTION_TAGS, DESCRIPTION_ATTR, webLinksOnly, clickedLink, collapseEmptyDescriptionLines } from '@/modules/descriptionHtml.js'
@@ -76,12 +76,13 @@
   $: media = view ? fromCache($mediaCache, view?.id === media?.id ? media : (mediaCache.value[view?.id] ?? view)) : null
   $: liveMedia = media ?? staticMedia
   $: detailsOpen = Boolean(media)
+  $: instantHideForPlayer = !detailsOpen && $page === page.PLAYER
   $: {
     if (media) {
       if (closeMediaTimer) { clearTimeout(closeMediaTimer); closeMediaTimer = null }
       if (!staticMedia || staticMedia?.id !== media?.id) staticMedia = media
     } else if (staticMedia && !closeMediaTimer) {
-      const delay = (prefersReducedMotion() || SUPPORTS.isTV) ? 0 : ($phoneLayout ? 250 : 210)
+      const delay = (prefersReducedMotion() || SUPPORTS.isTV || $page === page.PLAYER) ? 0 : ($phoneLayout ? 250 : 210)
       if (delay === 0) {
         staticMedia = null
       } else {
@@ -814,7 +815,7 @@
 </script>
 
 <svelte:window on:keydown={windowEscape} />
-<div class='modal modal-full z-50' class:show={detailsOpen} on:keydown={checkClose} on:focusin={(e) => { if (e.target !== _modal) { innerFrom = e.target; innerFor = staticMedia?.id } }} tabindex='-1' data-focus-keep-bg role='button' bind:this={_modal}>
+<div class='modal modal-full z-50' class:show={detailsOpen} class:instant-hide={instantHideForPlayer} on:keydown={checkClose} on:focusin={(e) => { if (e.target !== _modal) { innerFrom = e.target; innerFor = staticMedia?.id } }} tabindex='-1' data-focus-keep-bg role='button' bind:this={_modal}>
   <div class='h-full modal-content bg-dark p-0 overflow-y-auto position-relative overflow-x-hidden' bind:this={container}>
     {#if staticMedia}
       {#if $phoneLayout}
@@ -1880,6 +1881,12 @@
     transform: none;
     opacity: 1;
     transition: transform 280ms var(--phone-ease, cubic-bezier(0.32, 0.72, 0, 1)), opacity 180ms ease, visibility 0s linear 0s !important;
+  }
+  .modal.modal-full.instant-hide,
+  :global(:root.phone) .modal.modal-full.instant-hide {
+    transition: none !important;
+    opacity: 0 !important;
+    visibility: hidden !important;
   }
   @media (prefers-reduced-motion: reduce) {
     .modal.modal-full,

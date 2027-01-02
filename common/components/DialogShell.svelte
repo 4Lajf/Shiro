@@ -133,11 +133,13 @@
     color: var(--ink-strong);
     line-height: 1.3;
     overflow-wrap: anywhere;
+    text-wrap: balance;
   }
   .dialog :global(.dialog-body) {
     white-space: pre-line;
     overflow-wrap: anywhere;
     line-height: 1.45;
+    text-wrap: pretty;
   }
   .dialog :global(.gap-10) {
     gap: 1rem;
