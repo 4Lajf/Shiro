@@ -209,6 +209,21 @@ await check('Html5PlayerAdapter URL helpers and SRT/ASS/WebVTT converters work c
   assert.match(vttFromAss, /00:00:01\.000 --> 00:00:03\.500/)
   assert.match(vttFromAss, /Hello\nWorld/)
 
+  // A drawn sign (`{\\p1}`) is no text: its coordinates stood on the screen. What is said in the same line stays.
+  const line = (text) => `Dialogue: 0,0:00:01.00,0:00:04.00,Sign,,0,0,0,,${text}`
+  const drawn = ['[Script Info]', '[Events]', line('{\\an7\\pos(0,0)\\p1}m 0 0 l 640 0 640 120 0 120{\\p0}'), line('{\\p4\\bord0}m 0 0 l 9 9'), line('{\\p1}m 0 0 l 5 5{\\p0}Inn'), line('{\\pos(5,5)\\pbo2}Hello')].join('\n')
+  const saidInPlain = convertPlainSubToAss(drawn, { assOverride: 'force' }).split('\n').filter((row) => row.startsWith('Dialogue')).map((row) => row.split(',,').pop())
+  assert.deepEqual(saidInPlain, ['Inn', 'Hello'])
+  assert.deepEqual(parseSubtitleCues(drawn).map((cue) => cue.text), ['Inn', 'Hello'])
+  assert.doesNotMatch(convertSubToWebVtt(drawn), /m 0 0/)
+  assert.equal(convertSubToWebVtt(drawn).match(/-->/g).length, 2)
+
+  // Without the formatting, lines of two layers lay over each other and a sign's glow was its text once more: one layer, each text once.
+  const layered = drawn + ['', 'Dialogue: 7,0:00:01.00,0:00:04.00,Sign,,0,0,0,,{\\blur5}Hello', 'Dialogue: 8,0:00:05.00,0:00:06.00,Sign,,0,0,0,,Hello'].join('\n')
+  assert.deepEqual(convertPlainSubToAss(layered, { assOverride: 'force' }).split('\n').filter((row) => row.startsWith('Dialogue')).map((row) => row.slice(0, 24)), ['Dialogue: 0,0:00:01.00,0', 'Dialogue: 0,0:00:01.00,0', 'Dialogue: 0,0:00:05.00,0'])
+  assert.equal(parseSubtitleCues(layered).length, 3)
+  assert.equal(convertSubToWebVtt(layered).match(/-->/g).length, 3)
+
   // Transcode startSec / subDelay offset shifting for native WebVTT fallback (webOS 6.0)
   const vttShifted = convertSubToWebVtt(assIn, 1.5)
   assert.match(vttShifted, /00:00:00\.000 --> 00:00:02\.000/)
@@ -642,11 +657,13 @@ await check('The subtitles of a video are read in one pass for all who ask, and 
     return extractEmbeddedSubtitle(file, idx, { ffmpegPath: 'ffmpeg', signal, spawnImpl, probeImpl })
   }
   const settle = () => new Promise((resolve) => setTimeout(resolve, 40))
+  /** Until this many passes were started: on a busy computer that takes longer than any fixed wait. */
+  const started = async (count) => { for (let i = 0; i < 250 && runs.length < count; i++) await settle() }
   try {
     const gone = new AbortController()
     const first = ask('a.mkv', 0, gone.signal)
     const other = ask('a.mkv', 2)
-    await settle()
+    await started(1)
     assert.deepEqual(runs.map((run) => run.tracks.map(({ idx }) => idx)), [[0, 2]], 'one pass, for the text subtitles')
     gone.abort()
     assert.equal(await first, null)
@@ -660,22 +677,22 @@ await check('The subtitles of a video are read in one pass for all who ask, and 
     // Nobody waits for the episode before any more: its pass makes room for the next one's.
     const left = new AbortController()
     const before = ask('b.mkv', 0, left.signal)
-    await settle()
+    await started(2)
     left.abort()
     await before
     const next = ask('c.mkv', 0)
-    await settle()
+    await started(3)
     assert.deepEqual(runs.slice(1).map((run) => run.killed), [true, false])
 
     // One track that cannot be read does not take the others with it.
     runs[2].end(1)
-    await settle()
+    await started(4)
     assert.deepEqual(runs[3].tracks.map(({ idx }) => idx), [0])
     runs[3].finish()
     assert.equal(await next, 'track 0')
 
     const closing = ask('d.mkv', 0)
-    await settle()
+    await started(5)
     killAllTranscodes()
     assert.equal(await closing, null)
     assert.equal(runs.length, 5, 'nothing is started again while the PC closes')

@@ -116,6 +116,48 @@ function formatVttTime (sec) {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`
 }
 
+/**
+ * What an ASS line says, without its formatting. A drawn shape (`{\p1}m 0 0 l 640 0{\p0}`, the background of a translated sign) is no
+ * text: its coordinates stood on the screen as rows of numbers.
+ * @param {string} body
+ */
+function assLineText (body) {
+  let isDrawing = false
+  let text = ''
+  for (const part of body.split(/(\{[^}]*\})/)) {
+    if (/^\{[^}]*\}$/.test(part)) {
+      for (const [, scale] of part.matchAll(/\\p(\d+)/g)) isDrawing = Number(scale) > 0
+    } else if (!isDrawing) text += part
+  }
+  return text
+}
+
+/**
+ * The lines of an ASS file that say something, each once: a sign is often there several times over, one layer for its glow and one for
+ * its letters, which without the formatting is the same text again.
+ * @param {string} text @returns {Array<{ start: string, end: string, raw: string, said: string }>} the times as the file writes them
+ */
+function assLines (text) {
+  const lines = []
+  const seen = new Set()
+  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+    if (!/^Dialogue:/i.test(line)) continue
+    const parts = line.slice(line.indexOf(':') + 1).split(',')
+    if (parts.length < 10) continue
+    const [start, end] = [parts[1].trim(), parts[2].trim()]
+    const raw = parts.slice(9).join(',')
+    const said = assLineText(raw).trim()
+    const key = [start, end, said].join()
+    if (!said || seen.has(key)) continue
+    seen.add(key)
+    lines.push({ start, end, raw, said })
+  }
+  return lines
+}
+
+/** ASS writes a line break as `\N` and a hard space as `\h`. @param {string} said */
+const withLineBreaks = (said) => said.replace(/\\N|\\n/g, '\n').replace(/\\h/g, ' ').trim()
+
 function parseSrtOrVttCues (rawText) {
   const text = String(rawText || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
   const blocks = text.split(/\n{2,}/)
@@ -175,14 +217,8 @@ export function convertPlainSubToAss (rawText, opts = {}) {
         '[Events]',
         'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text'
       ]
-      for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
-        if (!/^Dialogue:/i.test(line)) continue
-        const parts = line.slice(line.indexOf(':') + 1).split(',')
-        if (parts.length < 10) continue
-        const body = parts.slice(9).join(',').replace(/\{[^}]*\}/g, '').trim()
-        if (!body) continue
-        lines.push(`Dialogue: ${parts[0].trim()},${parts[1].trim()},${parts[2].trim()},Default,,0,0,0,,${body}`)
-      }
+      // One layer: lines of two layers are drawn over each other, and those of one are put above each other.
+      for (const { start, end, said } of assLines(text)) lines.push(`Dialogue: 0,${start},${end},Default,,0,0,0,,${said}`)
       return lines.join('\n')
     }
     // Scale ASS `[V4+ Styles]` font sizes and/or enable opaque background box while keeping script layout.
@@ -265,27 +301,18 @@ export function convertSubToWebVtt (rawText, offsetSec = 0, opts = {}) {
   if (/^\s*WEBVTT/i.test(text) && shift === 0 && pos === 100) return text
   const out = ['WEBVTT', '']
   if (ASS_HEADER_RX.test(text)) {
-    for (const line of text.split('\n')) {
-      if (!/^Dialogue:/i.test(line)) continue
-      const parts = line.slice(line.indexOf(':') + 1).split(',')
-      if (parts.length < 10) continue
-      const rawStart = parseTimestampSec(parts[1])
-      const rawEnd = parseTimestampSec(parts[2])
+    for (const line of assLines(text)) {
+      const rawStart = parseTimestampSec(line.start)
+      const rawEnd = parseTimestampSec(line.end)
       if (rawStart == null || rawEnd == null || rawEnd <= rawStart) continue
       const end = rawEnd - shift
       if (end <= 0) continue
       const start = Math.max(0, rawStart - shift)
-      const rawBody = parts.slice(9).join(',')
       let cueSettings = ` line:${bottomLinePct}%`
-      if (/\{\\[^}]*\\?an[789]\b/i.test(rawBody)) cueSettings = ' line:6%'
-      else if (/\{\\[^}]*\\?an[456]\b/i.test(rawBody)) cueSettings = ' line:50%'
-      const body = rawBody
-        .replace(/\{[^}]*\}/g, '')
-        .replace(/\\N|\\n/g, '\n')
-        .replace(/\\h/g, ' ')
-        .trim()
-      if (!body) continue
-      out.push(`${formatVttTime(start)} --> ${formatVttTime(end)}${cueSettings}`, body, '')
+      if (/\{\\[^}]*\\?an[789]\b/i.test(line.raw)) cueSettings = ' line:6%'
+      else if (/\{\\[^}]*\\?an[456]\b/i.test(line.raw)) cueSettings = ' line:50%'
+      const body = withLineBreaks(line.said)
+      if (body) out.push(`${formatVttTime(start)} --> ${formatVttTime(end)}${cueSettings}`, body, '')
     }
     return out.join('\n')
   }
@@ -310,18 +337,11 @@ export function parseSubtitleCues (rawText) {
   if (!text.trim()) return []
   const cues = []
   if (ASS_HEADER_RX.test(text)) {
-    for (const line of text.split('\n')) {
-      if (!/^Dialogue:/i.test(line)) continue
-      const parts = line.slice(line.indexOf(':') + 1).split(',')
-      if (parts.length < 10) continue
-      const start = parseTimestampSec(parts[1])
-      const end = parseTimestampSec(parts[2])
+    for (const line of assLines(text)) {
+      const start = parseTimestampSec(line.start)
+      const end = parseTimestampSec(line.end)
       if (start == null || end == null || end <= start) continue
-      const body = parts.slice(9).join(',')
-        .replace(/\{[^}]*\}/g, '')
-        .replace(/\\N|\\n/g, '\n')
-        .replace(/\\h/g, ' ')
-        .trim()
+      const body = withLineBreaks(line.said)
       if (body) cues.push({ start, end, text: body })
     }
   } else {
