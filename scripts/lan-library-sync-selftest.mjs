@@ -14,6 +14,7 @@
  * Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module scripts/lan-library-sync-selftest.mjs
  */
 import assert from 'node:assert/strict'
+import http from 'node:http'
 import { readFileSync } from 'node:fs'
 import 'fake-indexeddb/auto'
 
@@ -278,6 +279,23 @@ await check('live multi-peer LAN broadcast syncs library entries, episode minute
   try {
     await peerA.start()
     await peerB.start()
+
+    // A page open in a browser on this network neither reads the library nor writes to it; the other apps send no such headers.
+    {
+      const at = `http://127.0.0.1:${peerA.getStatus().syncPort}/lansync/v1`
+      const ask = (path, method, headers) => new Promise((resolve, reject) => {
+        const req = http.request(`${at}/${path}`, { method, headers }, (res) => { res.resume(); resolve(res.statusCode) })
+        req.on('error', reject)
+        req.end(method === 'POST' ? '{}' : undefined)
+      })
+      const json = { 'content-type': 'application/json' }
+      for (const web of [{ origin: 'https://example.com' }, { 'sec-fetch-site': 'cross-site' }]) {
+        assert.equal(await ask('snapshot', 'GET', web), 403)
+        assert.equal(await ask('merge', 'POST', { ...json, ...web }), 403)
+      }
+      assert.equal(await ask('merge', 'POST', { 'content-type': 'text/plain' }), 415)
+      assert.equal(await ask('snapshot', 'GET', {}), 200)
+    }
 
     // 1. Peer A updates offline library entry (episodes + note + meta) -> Peer B receives automatically via UDP broadcast!
     peerA.broadcastDelta({
