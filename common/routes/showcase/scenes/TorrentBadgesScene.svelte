@@ -20,7 +20,7 @@
     { id: 'sections', label: 'Section chips' },
     { id: 'seeders', label: 'Seeders' },
     { id: 'flags', label: 'Packs & flags' },
-    { id: 'possible', label: 'Possibly inaccurate' },
+    { id: 'possible', label: 'Unconfirmed' },
     { id: 'trust', label: 'Trust & private' },
     { id: 'terms', label: 'Quality terms' },
     { id: 'worst', label: 'Worst case' }

@@ -15,6 +15,7 @@ import { servedNzbIdentity } from './usenetIndexers.js'
 import { listInOrder } from './orderedList.js'
 import { orderListFile, hasSearchOverrides } from './listOrderRules.js'
 import { detectResolution } from './releaseQuality.js'
+import { inferOwnSeason, isClearlyElsewhere } from './possiblyInaccurate.js'
 import { HEX40 } from '../../lib/hash.js'
 
 /** The modal's plain words for a list the server could not give (no technical detail: owner, no technical tooltips). */
@@ -193,11 +194,23 @@ export function underTheirRelease (rows, copies) {
  * @param {any} body served `RankResponse`
  * @param {{ episode?: number | null, checks?: Record<string, { seeders: number, at: number }>, now?: number }} [o]
  */
-export function rankedModalView (body, { episode = null, checks = {}, now = Date.now(), allowAdult = false } = {}) {
+export function rankedModalView (body, { episode = null, anilistId = null, totalEpisodes = null, checks = {}, now = Date.now(), allowAdult = false, titles = [] } = {}) {
   const s = body?.sections || {}
+  const cleanTitles = Array.isArray(titles) ? titles.filter(Boolean) : []
+  const ownSeason = inferOwnSeason(s, cleanTitles)
+  const resolvedId = Number(anilistId ?? body?.anilistId) || null
+  const resolvedEp = Number(episode ?? body?.episode) || null
+  const resolvedTotal = Number(totalEpisodes ?? body?.episodes) || null
   // Adult content off: no adult row (the server's `adult: true`, or a Sukebei listing) is shown, in any section, and no Sukebei
   // mirror of another row (sukebei.js).
   const shown = (/** @type {any} */ r) => allowAdult || !isAdultRow(r)
+  const keepNotElsewhere = (/** @type {any} */ r) => shown(r) && !isClearlyElsewhere(r, {
+    ownSeason,
+    titles: cleanTitles,
+    anilistId: resolvedId,
+    episode: resolvedEp,
+    totalEpisodes: resolvedTotal
+  })
   /** @type {Map<string, any>} */
   const byKey = new Map()
   const card = (/** @type {any} */ r) => {
@@ -208,9 +221,9 @@ export function rankedModalView (body, { episode = null, checks = {}, now = Date
     if (key) byKey.set(key, row)
     return row
   }
-  const list = (v) => (Array.isArray(v) ? v.filter(shown).map(card) : [])
+  const list = (v, pred = shown) => (Array.isArray(v) ? v.filter(pred).map(card) : [])
   // Keep every Usenet (NZB) row strictly inside the dedicated Usenet section so torrent tabs
-  // (Recommended, Other language, Possibly inaccurate, Unseeded) are never cluttered by Usenet duplicates.
+  // (Recommended, Other language, Unconfirmed, Unseeded) are never cluttered by Usenet duplicates.
   const usenetSeen = new Set()
   const usenetAll = []
   const pushUsenet = (row) => {
@@ -232,7 +245,7 @@ export function rankedModalView (body, { episode = null, checks = {}, now = Date
   const recommended = splitUsenet(list(s.recommended))
   const unconfirmed = splitUsenet(list(s.unconfirmed))
   const foreign = splitUsenet(list(s.foreign))
-  const possible = splitUsenet(list(s.possible))
+  const possible = splitUsenet(list(s.possible, keepNotElsewhere))
   const unseeded = splitUsenet(list(s.unseeded))
   let cut = recommended.length
   while (cut > 0 && unmeasuredProven(recommended[cut - 1])) cut--
@@ -244,7 +257,7 @@ export function rankedModalView (body, { episode = null, checks = {}, now = Date
     foreignResults: foreign,
     possibleResults: possible,
     deadResults: unseeded,
-    rawResults: list(s.raw),
+    rawResults: list(s.raw, keepNotElsewhere),
     hiddenRevisions: Number(body?.hiddenRevisions) || 0,
     resolution: body?.resolution && typeof body.resolution === 'object'
       ? { relaxed: body.resolution.relaxed === true, matched: Number(body.resolution.matched) || 0, wanted: str(body.resolution.wanted) }
@@ -424,7 +437,7 @@ export function applyStrictResolutionToView (view, resolution, strictResolution)
   }
 }
 
-export async function loadRankedModal ({ client, anilistId, episode, resolution = null, strictResolution = false, seasonal = {}, app = {}, lastUsed = null, lastSelected = null, excludeHashes = [], checks = {}, onLooking = null, stillWanted = () => true, maxAsks = LOOKING_MAX_ASKS, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), fresh = false, now = Date.now() }) {
+export async function loadRankedModal ({ client, anilistId, episode, totalEpisodes = null, titles = [], resolution = null, strictResolution = false, seasonal = {}, app = {}, lastUsed = null, lastSelected = null, excludeHashes = [], checks = {}, onLooking = null, stillWanted = () => true, maxAsks = LOOKING_MAX_ASKS, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), fresh = false, now = Date.now() }) {
   if (!client) return { status: 'unreachable', message: RANK_OUTAGE_MESSAGES.unreachable }
   const prefs = rankPrefsFor({ anilistId, seasonal, app, resolution, lastUsed, lastSelected, excludeHashes })
   const allowAdult = adultAllowed(app)
@@ -449,7 +462,7 @@ export async function loadRankedModal ({ client, anilistId, episode, resolution 
       let made = null
       try { made = orderListFile(rawList, viewer) } catch { made = null }
       const ordered = made ? listInOrder(rawList, made) : null
-      if (ordered) return { status: 'ok', view: applyStrictResolutionToView(rankedModalView(ordered, { episode, checks, allowAdult }), prefs.resolution, Boolean(strictResolution)), source: 'list' }
+      if (ordered) return { status: 'ok', view: applyStrictResolutionToView(rankedModalView(ordered, { episode, anilistId, totalEpisodes, checks, allowAdult, titles }), prefs.resolution, Boolean(strictResolution)), source: 'list' }
     }
   }
   const kept = keptFor(client)
@@ -484,10 +497,10 @@ export async function loadRankedModal ({ client, anilistId, episode, resolution 
   } else {
     // Graceful fallback during rollout (`p4-4-13`): prebuilt `.rank.json` when profile matches, else kept reply or `POST /rank`.
     const file = typeof client.rankFile === 'function' ? await client.rankFile({ anilistId, episode }) : null
-    if (file && sameRankProfile(prefs, file.profile)) return { status: 'ok', view: applyStrictResolutionToView(rankedModalView(file, { episode, checks, allowAdult }), prefs.resolution, strictResolution), source: 'file' }
+    if (file && sameRankProfile(prefs, file.profile)) return { status: 'ok', view: applyStrictResolutionToView(rankedModalView(file, { episode, anilistId, totalEpisodes, checks, allowAdult, titles }), prefs.resolution, strictResolution), source: 'file' }
     version = String(file?.builtAt ?? '')
     if (hitFresh && hit.version === version) {
-      return { status: 'ok', view: applyStrictResolutionToView(rankedModalView(hit.body, { episode, checks, allowAdult }), prefs.resolution, strictResolution), source: 'kept' }
+      return { status: 'ok', view: applyStrictResolutionToView(rankedModalView(hit.body, { episode, anilistId, totalEpisodes, checks, allowAdult, titles }), prefs.resolution, strictResolution), source: 'kept' }
     }
     kept.delete(keptKey)
     const run = (async () => ({ got: await client.rank({ anilistId, episode }, prefs), version }))()
@@ -511,7 +524,7 @@ export async function loadRankedModal ({ client, anilistId, episode, resolution 
   if (got?.status === 'ok') {
     kept.set(keptKey, { body: got.body, at: now, version })
     if (kept.size > LIST_REPLIES_KEPT) kept.delete(kept.keys().next().value)
-    return { status: 'ok', view: applyStrictResolutionToView(rankedModalView(got.body, { episode, checks, allowAdult }), prefs.resolution, strictResolution), source: 'rank' }
+    return { status: 'ok', view: applyStrictResolutionToView(rankedModalView(got.body, { episode, anilistId, totalEpisodes, checks, allowAdult, titles }), prefs.resolution, strictResolution), source: 'rank' }
   }
   const status = got?.status === 'none' || got?.status === 'refused' || got?.status === 'busy' || got?.status === 'looking' ? got.status : 'unreachable'
   return { status, message: status === 'none' ? null : RANK_OUTAGE_MESSAGES[status], ...(got?.retryAfterSeconds ? { retryAfterSeconds: got.retryAfterSeconds } : {}), ...(typeof got?.error === 'string' ? { error: got.error } : {}) }

@@ -8,21 +8,27 @@ import { postOf } from './nzbJobRetry.js'
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { rankedModalView, modalRowOf, privateModalRowOf, underTheirRelease, loadRankedModal, warmEpisodeReleases, cannotMatchDefaultRankFile, rankedViewIsEmpty, withLocalRows, forgetLastUsedInPlace, RANK_OUTAGE_MESSAGES, rankQueueLine } from './rankedModal.js'
+import { POSSIBLY_INACCURATE_TITLE, NOT_THIS_EPISODE, seasonsNamed } from './possiblyInaccurate.js'
 import { createReleaseIndexClient, LIST_FILE_MISS_TTL_MS } from './releaseIndexClient.js'
 
 const fixture = JSON.parse(gunzipSync(readFileSync(new URL('../../../../scripts/rank-stub.fixture.json.gz', import.meta.url))).toString('utf8'))
 const hex = (c) => c.repeat(40)
 
 // 1. A real answer: every section in the server's order, one object per key, the autoplay row, the served card facts.
+// Clearly wrong-episode / wrong-season rows in `possible` and `raw` are dropped everywhere.
 for (const [k, { body }] of Object.entries(fixture.answers)) {
   const episode = Number(k.split(':')[0])
   const view = rankedModalView(body, { episode })
   const s = body.sections
+  const kept = (arr) => arr.filter((r) => !NOT_THIS_EPISODE.has(r.possibleReason))
+  const expectedPossible = kept(s.possible)
+  const expectedRaw = kept(s.raw)
+  assert.ok(s.possible.some((r) => r.possibleReason === 'wrong_episode'), `${k}: fixture carries wrong_episode rows to filter`)
   assert.deepEqual([...view.results, ...view.unmeasuredResults].map((r) => r.key), s.recommended.map((r) => r.key), `${k}: Recommended in the server's order`)
-  assert.deepEqual(view.possibleResults.map((r) => r.key), s.possible.map((r) => r.key))
+  assert.deepEqual(view.possibleResults.map((r) => r.key), expectedPossible.map((r) => r.key))
   assert.deepEqual(view.deadResults.map((r) => r.key), s.unseeded.map((r) => r.key))
   assert.deepEqual(view.foreignResults.map((r) => r.key), s.foreign.map((r) => r.key))
-  assert.deepEqual(view.rawResults.map((r) => r.key), s.raw.map((r) => r.key))
+  assert.deepEqual(view.rawResults.map((r) => r.key), expectedRaw.map((r) => r.key))
   const byKey = new Map(view.rawResults.map((r) => [r.key, r]))
   for (const r of [...view.results, ...view.possibleResults, ...view.deadResults]) assert.equal(byKey.get(r.key), r, 'a row in two lists is one object')
   assert.equal(view.autoplay?.key, body.autoplay, `${k}: the server's autoplay row`)
@@ -39,7 +45,7 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
     assert.equal(card.dateKnown, !!row.uploaded)
     if (i === 0) assert.equal(card.served.crown ?? null, row.crown)
   }
-  for (const row of s.possible) assert.equal(byKey.get(row.key).rejectReason, row.possibleReason, 'the reason code the server gave')
+  for (const row of expectedPossible) assert.equal(byKey.get(row.key).rejectReason, row.possibleReason, 'the reason code the server gave')
   assert.equal(view.resolution?.wanted, body.resolution?.wanted ?? undefined)
 }
 // The 720p request with Erai-raws last used heads with that group, as the server ranked it (the app reorders nothing).
@@ -318,6 +324,93 @@ assert.equal(rankQueueLine({ ahead: 12, waitSeconds: 400 }), "12 episodes are ah
   await loadRankedModal({ client, anilistId: 42, episode: 1, excludeHashes: ['A'.repeat(40)] })
   await loadRankedModal({ client, anilistId: 42, episode: 1 })
   assert.deepEqual(asked, [['a'.repeat(40)], undefined])
+}
+
+// 5. Unconfirmed filtering: clearly wrong episodes and wrong seasons are dropped from both Unconfirmed and Raw list,
+// while genuinely ambiguous packs ("Vol 01-04", multi-season packs covering own season) stay in Unconfirmed.
+{
+  assert.equal(POSSIBLY_INACCURATE_TITLE, 'Unconfirmed')
+  assert.deepEqual([...seasonsNamed('Frieren S01-S03')].sort(), [1, 2, 3])
+  assert.deepEqual([...seasonsNamed('My Hero Academia 2 / Boku no Hero', ['My Hero Academia'])], [2])
+  assert.deepEqual([...seasonsNamed('我的英雄学院 第三期 [1080p]')], [3])
+  assert.deepEqual([...seasonsNamed('Show ТВ-2 [1080p]')], [2])
+  assert.deepEqual([...seasonsNamed('[Group] Show - 05 [1080p FLAC S24]')], [], 'audio bit depth is not a season')
+
+  const mk = (c, title, extra = {}) => ({
+    key: `torrent:${hex(c)}`, hash: hex(c), title, kind: 'torrent', link: `magnet:?xt=urn:btih:${hex(c)}`,
+    size: 500, seeders: 10, uploaded: '2026-11-01T00:00:00.000Z', group: 'Grp', groupName: 'Grp',
+    displayName: title, labels: [], terms: [], cardType: 'default', ...extra
+  })
+  const rec1 = mk('1', '[SubsPlease] My Hero Academia S01E05 (1080p)')
+  const rec2 = mk('2', '[Erai-raws] My Hero Academia S01E05 [1080p]')
+  const wrongEp = mk('3', '[ToonsHub] My Hero Academia S01E09 [1080p]', { possibleReason: 'wrong_episode' })
+  const wrongSeasonFlag = mk('4', '[ToonsHub] My Hero Academia S02E05 [1080p]', { possibleReason: 'wrong_season' })
+  const wrongSeasonS2 = mk('5', '[Judas] My Hero Academia Season 2 Batch [1080p]', { possibleReason: 'files_unproven' })
+  const wrongSeasonTitle2 = mk('6', '[Pack] My Hero Academia 2 / Boku no Hero [1080p]', { possibleReason: 'name_unconfirmed' })
+  const wrongSeasonCjk = mk('7', '[Pack] 我的英雄学院 第三期 [1080p]', { possibleReason: 'name_unconfirmed' })
+  const wrongFinalSeason = mk('e', '[SubsPlease] My Hero Academia FINAL SEASON - 05 [1080p]', { possibleReason: 'name_unconfirmed' })
+  const multiCoveringS1 = mk('8', '[Judas] My Hero Academia S01-S03 Batch [1080p]', { possibleReason: 'files_unproven' })
+  const ambiguous = mk('9', '[Pack] My Hero Academia Vol 01-04 [1080p]', { possibleReason: 'files_unproven' })
+  const possible = [wrongEp, wrongSeasonFlag, wrongSeasonS2, wrongSeasonTitle2, wrongSeasonCjk, wrongFinalSeason, multiCoveringS1, ambiguous]
+  const body = {
+    sections: {
+      recommended: [rec1, rec2],
+      unconfirmed: [], usenet: [], private: [], foreign: [], unseeded: [],
+      possible,
+      raw: [rec1, rec2, ...possible]
+    },
+    autoplay: rec1.key
+  }
+  const view = rankedModalView(body, { episode: 5, titles: ['My Hero Academia', 'Boku no Hero Academia'] })
+  assert.deepEqual(view.possibleResults.map((r) => r.hash[0]), ['8', '9'], 'only season-compatible / ambiguous releases remain in Unconfirmed')
+  assert.deepEqual(view.rawResults.map((r) => r.hash[0]), ['1', '2', '8', '9'], 'wrong episodes and seasons (including Final Season on S1) are also dropped from Raw list')
+
+  // Season 2 show: keeps S2, drops S1 and S3.
+  const s2Body = {
+    sections: {
+      recommended: [mk('a', '[SubsPlease] Frieren S2 - 01 (1080p)')],
+      unconfirmed: [], usenet: [], private: [], foreign: [], unseeded: [],
+      possible: [
+        mk('b', '[Judas] Frieren Season 1 Complete [1080p]', { possibleReason: 'files_unproven' }),
+        mk('c', '[Judas] Frieren Season 2 Vol 01 [1080p]', { possibleReason: 'files_unproven' }),
+        mk('d', '[Judas] Frieren Season 3 [1080p]', { possibleReason: 'files_unproven' })
+      ],
+      raw: []
+    }
+  }
+  s2Body.sections.raw = [...s2Body.sections.recommended, ...s2Body.sections.possible]
+  const s2View = rankedModalView(s2Body, { episode: 1, titles: ['Frieren: Beyond Journey\'s End Season 2', 'Sousou no Frieren 2nd Season'] })
+  assert.deepEqual(s2View.possibleResults.map((r) => r.hash[0]), ['c'], 'Season 2 show keeps S2 ambiguous and drops S1/S3')
+  assert.deepEqual(s2View.rawResults.map((r) => r.hash[0]), ['a', 'c'], 'Season 2 Raw list also drops S1/S3')
+
+  // Long-running single-AniList-entry show (One Piece, AniList 21, ep 1085):
+  // wrong arcs, early seasons, non-covering ranges, old year spans, specials/OVAs, and early volumes are dropped,
+  // while the covering season (Season 20 Wano, even when confirmed rows use S01E1085), genuinely ambiguous packs, and stale rows stay.
+  const opRec = mk('1', '[SubsPlease] One Piece S01E1085 (1080p)')
+  const opRec2 = mk('a', '[Erai-raws] One Piece S01E1085 (1080p)')
+  const opPossible = [
+    mk('2', '[Judas] One Piece - Whole Cake Island Arc (1080p)', { possibleReason: 'files_unproven' }),
+    mk('3', '[Kayoanime] One Piece Season 1 East Blue [1080p]', { possibleReason: 'name_unconfirmed' }),
+    mk('4', '[Pack] One Piece 0001-1071 + Movies + Specials [1080p]', { possibleReason: 'files_unproven' }),
+    mk('5', '[Archive] One Piece (1999-2012) [720p]', { possibleReason: 'name_unconfirmed' }),
+    mk('6', '[Group] One Piece S00E01 Heart of Gold [1080p]', { possibleReason: 'name_unconfirmed' }),
+    mk('7', '[BD] One Piece Vol.001 [1080p]', { possibleReason: 'name_unconfirmed' }),
+    mk('8', '[HatSubs] One Piece (BD 1080p 10-bit)', { possibleReason: 'files_unproven' }),
+    mk('b', '[Judas] One Piece Season 20 [1080p]', { possibleReason: 'files_unproven' }),
+    mk('9', '[OldGroup] One Piece - 1085 [1080p]', { possibleReason: 'stale', stale: true })
+  ]
+  const opBody = {
+    sections: {
+      recommended: [opRec, opRec2],
+      unconfirmed: [], usenet: [], private: [], foreign: [], unseeded: [],
+      possible: opPossible,
+      raw: [opRec, opRec2, ...opPossible]
+    },
+    autoplay: opRec.key
+  }
+  const opView = rankedModalView(opBody, { anilistId: 21, episode: 1085, totalEpisodes: 1180, titles: ['One Piece'] })
+  assert.deepEqual(opView.possibleResults.map((r) => r.hash[0]), ['8', 'b', '9'], 'One Piece ep 1085 keeps covering Season 20, genuinely ambiguous, and stale rows in Unconfirmed')
+  assert.deepEqual(opView.rawResults.map((r) => r.hash[0]), ['1', 'a', '8', 'b', '9'], 'One Piece Raw list also drops wrong arcs/seasons/ranges/specials')
 }
 
 console.log('rankedModal selftest: ok')

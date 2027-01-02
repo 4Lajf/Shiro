@@ -493,6 +493,8 @@
         client: activeClient,
         anilistId: request.media.id,
         episode: resolvedEp(request.episode),
+        totalEpisodes: Number(request.media?.episodes) || null,
+        titles: [request.media?.title?.english, request.media?.title?.romaji, request.media?.title?.userPreferred].filter(Boolean),
         resolution,
         strictResolution: resolutionPickedByHand && Boolean(resolution),
         seasonal: settings.value?.seasonal,
@@ -652,6 +654,8 @@
     const got = rankExtensionList(payload.list, {
       anilistId: payload.request.media.id,
       episode: resolvedEp(payload.request.episode),
+      totalEpisodes: Number(payload.request.media?.episodes) || null,
+      titles: [payload.request.media?.title?.english, payload.request.media?.title?.romaji, payload.request.media?.title?.userPreferred].filter(Boolean),
       resolution,
       strictResolution: resolutionPickedByHand && Boolean(resolution),
       seasonal: settings.value?.seasonal,
@@ -2126,6 +2130,8 @@
                 client: activeClient,
                 anilistId: search.media.id,
                 episode: ep,
+                totalEpisodes: Number(search.media?.episodes) || null,
+                titles: [search.media?.title?.english, search.media?.title?.romaji, search.media?.title?.userPreferred].filter(Boolean),
                 resolution: wantRes,
                 strictResolution: strictResolutionActive,
                 seasonal: $settings.seasonal,
@@ -3119,7 +3125,7 @@
       {/each}
     {:else if tab === 'possible'}
       <p class='section-note text-muted font-size-12 px-20 mb-10'>
-        These releases belong to another episode or could not be confirmed, so automatic downloads skip them.
+        Releases whose names do not clearly state which episode they are. Automatic downloads skip them.
       </p>
       {#each filterResults(lookupPossible, searchText) as result}
         <!-- The row's reason is among its served labels (the server's possiblyInaccurate.js badge and words). -->

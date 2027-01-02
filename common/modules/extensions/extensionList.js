@@ -140,7 +140,7 @@ export function listSettingsKey ({ anilistId, seasonal, app, resolution = null, 
  * @param {{ anilistId: number, episode: number, resolution?: string | null, seasonal?: any, app?: any, lastUsed?: any, lastSelected?: string | null, excludeHashes?: string[] | null, checks?: Record<string, { seeders: number, at: number }>, now?: number }} o
  *   `excludeHashes`: the releases marked as not this episode: listed, never ahead of the others
  */
-export function rankExtensionList (payload, { anilistId, episode, resolution = null, strictResolution = false, seasonal = {}, app = {}, lastUsed = null, lastSelected = null, excludeHashes = null, checks = {}, now = Date.now() }) {
+export function rankExtensionList (payload, { anilistId, episode, totalEpisodes = null, titles = [], resolution = null, strictResolution = false, seasonal = {}, app = {}, lastUsed = null, lastSelected = null, excludeHashes = null, checks = {}, now = Date.now() }) {
   if (!isStructuredListPayload(payload)) return null
   const asCame = payload
   payload = withRecounts(payload, checks)
@@ -164,14 +164,14 @@ export function rankExtensionList (payload, { anilistId, episode, resolution = n
     if (!ordered) return null
     return {
       status: 'ok',
-      view: applyStrictResolutionToView(rankedModalView(ordered, { episode, checks, now, allowAdult }), resolution || settings?.resolution || '', Boolean(strictResolution)),
+      view: applyStrictResolutionToView(rankedModalView(ordered, { episode, anilistId, totalEpisodes, checks, now, allowAdult, titles }), resolution || settings?.resolution || '', Boolean(strictResolution)),
       source: 'extension-list',
       rawList: asCame
     }
   }
   return {
     status: 'ok',
-    view: applyStrictResolutionToView(rankedModalView(payload, { episode, checks, now, allowAdult }), resolution || app?.rssQuality || seasonal?.resolution || '', Boolean(strictResolution)),
+    view: applyStrictResolutionToView(rankedModalView(payload, { episode, anilistId, totalEpisodes, checks, now, allowAdult, titles }), resolution || app?.rssQuality || seasonal?.resolution || '', Boolean(strictResolution)),
     source: 'extension-rank',
     rawList: null
   }
