@@ -13,6 +13,7 @@ import { settings } from '@/modules/settings.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { ANDROID } from '@/modules/bridge.js'
 import { normalizeRemoteServerConfig, normalizeServerUrl, remoteServerConfigured } from './protocol.js'
+import { withOwnSubtitles } from './adapters.js'
 import { episodeNumber } from '../anime/joinedFile.js'
 import { offlineFilesOf, offlineFilesOfOthers } from './offlineShared.js'
 import { confirmCellularMedia, isMeteredCellularAsync } from '@/modules/cellularGuard.js'
@@ -350,6 +351,8 @@ async function serverFor (remoteEp, cfg) {
  */
 async function stageSidecars (remoteEp, { safeBase, reqHeaders, controller, fsApi, parts, roomLeft, wanted = null }) {
   const { Filesystem, Directory, Encoding } = fsApi
+  const { mediaServerRequestFn } = await import('./client.js').catch(() => ({}))
+  remoteEp = await withOwnSubtitles(remoteEp, { requestFn: mediaServerRequestFn })
   const id = String(remoteEp.id)
   const isWanted = (kind, index) => !wanted || wanted.some((w) => w.kind === kind && w.index === index)
   const subs = []

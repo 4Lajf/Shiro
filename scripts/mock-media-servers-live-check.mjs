@@ -320,7 +320,8 @@ function createMockPlex ({ videoBuf }) {
       return
     }
 
-    if (req.method === 'GET' && p === '/library/sections/1/all') {
+    // As Plex does: the list of all episodes leaves the subtitle files out, and only the episode itself names them.
+    if (req.method === 'GET' && (p === '/library/sections/1/all' || p === '/library/metadata/9003')) {
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({
         MediaContainer: {
@@ -336,13 +337,15 @@ function createMockPlex ({ videoBuf }) {
                 key: '/library/parts/9003/file.mp4',
                 file: '/anime/Frieren/[SubsPlease] Sousou no Frieren - 03 (1080p).mkv',
                 size: videoBuf.byteLength,
-                Stream: [{
-                  streamType: 3,
-                  key: '/library/streams/90031',
-                  codec: 'ass',
-                  language: 'English',
-                  displayTitle: 'English (ASS)'
-                }]
+                ...(p === '/library/metadata/9003'
+                  ? {
+                      Stream: [
+                        { streamType: 1, codec: 'h264' },
+                        { streamType: 3, codec: 'ass', displayTitle: 'Inside the video' },
+                        { streamType: 3, key: '/library/streams/90031', codec: 'ass', language: 'English', displayTitle: 'English (ASS)' }
+                      ]
+                    }
+                  : {})
               }]
             }]
           }]
@@ -619,6 +622,7 @@ const {
   remoteServerLabel,
   remoteServerState
 } = await import('@/modules/remoteServer/client.js')
+const { withOwnSubtitles } = await import('@/modules/remoteServer/adapters.js')
 const {
   compactSourceLabel,
   buildModalServerOptions,
@@ -773,7 +777,7 @@ try {
     assert.equal(lib.ok, true, `Plex refresh failed: ${lib.error}`)
 
     verifyUiDerivedState('Mock Plex NAS', 3, false)
-    await verifyLiveRangeStreamAndSubtitles(remoteLibraryEpisodes.value[0], 'Mock NAS subtitle stream works!')
+    await verifyLiveRangeStreamAndSubtitles(await withOwnSubtitles(remoteLibraryEpisodes.value[0]), 'Mock NAS subtitle stream works!')
 
     // The server answers, but not with the episodes: those known from it stay, and the failure is told.
     const liveFetch = globalThis.fetch

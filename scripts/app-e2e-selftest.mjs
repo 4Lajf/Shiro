@@ -75,7 +75,8 @@ import { createRemoteHostServer } from '../electron/src/main/remoteHost/server.j
 import { buildRemoteStreamUrl, buildRemoteSubtitleUrl } from '../common/modules/remoteServer/protocol.js'
 import {
   detectServerProtocol,
-  fetchExternalLibrary
+  fetchExternalLibrary,
+  withOwnSubtitles
 } from '../common/modules/remoteServer/adapters.js'
 import { computeHomeRowPlan } from '../common/modules/homeLayout.js'
 import { makeLobbyDownloads, typedLobbyCode } from '../common/modules/lobbyAsks.js'
@@ -727,6 +728,11 @@ await test('3b. Loopback NAS Media Server adapters: Jellyfin, Emby, Plex, WebDAV
       res.writeHead(200, { 'content-type': 'application/xml', 'x-plex-protocol': '1.0' })
       return res.end('<MediaContainer machineIdentifier="plex-e2e" version="1.40" friendlyName="Mock Plex"/>')
     }
+    const json = (MediaContainer) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ MediaContainer })) }
+    const episode = (Stream) => ({ Metadata: [{ ratingKey: '7', grandparentTitle: 'Frieren', index: 1, Guid: [{ id: 'anilist://154587' }], Media: [{ Part: [{ key: '/library/parts/7/file.mkv', file: '/a/01.mkv', size: 9, ...(Stream ? { Stream } : {}) }] }] }] })
+    if (req.url === '/library/sections') return json({ Directory: [{ key: '1', type: 'show' }] })
+    if (req.url?.startsWith('/library/sections/1/all')) return json(episode()) // the list names no subtitle files
+    if (req.url === '/library/metadata/7' && req.headers['x-plex-token'] === 'tok') return json(episode([{ streamType: 3, codec: 'ass' }, { streamType: 3, key: '/library/streams/70', codec: 'srt', displayTitle: 'English' }]))
     res.writeHead(404); res.end()
   })
 
@@ -764,6 +770,13 @@ await test('3b. Loopback NAS Media Server adapters: Jellyfin, Emby, Plex, WebDAV
     const jfLib = await fetchExternalLibrary({ mode: 'jellyfin', token: 'api-key' }, { baseUrl: jellyfin.url })
     assert.equal(jfLib.length, 1)
     assert.equal(jfLib[0].anilistId, 154587)
+
+    // Plex: the subtitle files beside an episode are asked for with the episode itself.
+    const [listed] = await fetchExternalLibrary({ mode: 'plex', token: 'tok' }, { baseUrl: plex.url })
+    assert.deepEqual(listed.subtitles, [])
+    assert.deepEqual((await withOwnSubtitles(listed)).subtitles.map(({ index, name, ext, url }) => [index, name, ext, url]), [[0, 'English', 'srt', `${plex.url}/library/streams/70?X-Plex-Token=tok`]])
+    assert.equal(await withOwnSubtitles({ ...listed, detailsUrl: `${plex.url}/library/metadata/8` }).then((ep) => ep.subtitles.length), 0, 'no answer: it plays without them')
+    assert.equal(await withOwnSubtitles(jfLib[0]), jfLib[0])
 
     const offlineResolver = async (info) => {
       const name = typeof info === 'string' ? info : String(info?.filename || info?.title || '')

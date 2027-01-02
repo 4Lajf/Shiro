@@ -56,7 +56,8 @@ import {
   detectServerProtocol,
   authenticateJellyfin,
   testExternalServer,
-  fetchExternalLibrary
+  fetchExternalLibrary,
+  withOwnSubtitles
 } from './adapters.js'
 import { takePlayTurn } from '@/modules/playTurn.js'
 import { hostOfUrl, isHomeHost } from '@/modules/netAddress.js'
@@ -3113,6 +3114,7 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
   if (SUPPORTS.isTV && hostCanTranscode && prefQuality === 'auto' && !tvBench) {
     tvBench = await runTvBenchmark({ force: false, applySetting: true, notify: true }).catch(() => null)
   }
+  remoteEp = await withOwnSubtitles(remoteEp, { requestFn: mediaServerRequestFn })
   if (isReplaced()) return replaced // nothing is waited for from here on
   let streamQuality = resolveRemoteStreamQuality({
     prefQuality,

@@ -858,6 +858,37 @@ export async function testPlex ({ baseUrl, token = '', requestFn = defaultReques
   }
 }
 
+/** The subtitle files beside a Plex video. Those inside it have no address of their own. @param {any} part @param {string} base @param {string} token */
+function plexSubtitles (part, base, token) {
+  return (Array.isArray(part?.Stream) ? part.Stream : [])
+    .filter((st) => Number(st?.streamType) === 3 && st.key)
+    .map((st, index) => ({
+      index,
+      name: String(st.displayTitle || st.language || `Subtitle ${index + 1}`),
+      ext: String(st.codec || 'srt').toLowerCase(),
+      url: `${base}${st.key}${String(st.key).includes('?') ? '&' : '?'}X-Plex-Token=${encodeURIComponent(token)}`,
+      headers: { 'X-Plex-Token': token }
+    }))
+}
+
+/**
+ * The episode with the subtitle files beside it. Plex names those only when it is asked for one episode, not in its list of all of them,
+ * so they are asked for when the episode is played or saved. Any other episode, and one Plex gives no answer about, stays as it is.
+ * @template {any} T
+ * @param {T} ep @param {{ requestFn?: typeof defaultRequestFn, timeoutMs?: number }} [o]
+ * @returns {Promise<T>}
+ */
+export async function withOwnSubtitles (ep, { requestFn = defaultRequestFn, timeoutMs = 6_000 } = {}) {
+  if (!ep?.detailsUrl || ep.subtitles?.length) return ep
+  try {
+    const res = await requestFn(ep.detailsUrl, { method: 'GET', headers: { Accept: 'application/json', ...ep.headers }, timeoutMs })
+    const part = res?.ok ? JSON.parse(res.text || '{}')?.MediaContainer?.Metadata?.[0]?.Media?.[0]?.Part?.[0] : null
+    return part ? { ...ep, subtitles: plexSubtitles(part, ep.detailsUrl.split('/library/metadata/')[0], ep.headers?.['X-Plex-Token'] || '') } : ep
+  } catch {
+    return ep
+  }
+}
+
 /**
  * Fetch show episodes & movies from a Plex Media Server and map them to Shiro RemoteEpisode entries.
  */
@@ -948,19 +979,6 @@ export async function fetchPlexLibrary ({ baseUrl, token, server = '', requestFn
 
       const sep = String(part.key).includes('?') ? '&' : '?'
       const streamUrl = `${base}${part.key}${sep}download=1&X-Plex-Token=${encodeURIComponent(token)}`
-      const subtitles = []
-      for (const st of Array.isArray(part.Stream) ? part.Stream : []) {
-        if (Number(st?.streamType) !== 3 || !st?.key) continue
-        const sSep = String(st.key).includes('?') ? '&' : '?'
-        subtitles.push({
-          index: subtitles.length,
-          name: String(st.displayTitle || st.language || `Subtitle ${subtitles.length + 1}`),
-          ext: String(st.codec || 'srt').toLowerCase(),
-          url: `${base}${st.key}${sSep}X-Plex-Token=${encodeURIComponent(token)}`,
-          headers: { 'X-Plex-Token': token }
-        })
-      }
-
       const addedSec = Number(meta.addedAt || meta.updatedAt)
       out.push({
         id: serverItemEpisodeId('px', server || base, String(meta.ratingKey)),
@@ -972,7 +990,8 @@ export async function fetchPlexLibrary ({ baseUrl, token, server = '', requestFn
         streamUrl,
         externalUrl: streamUrl,
         headers: { 'X-Plex-Token': token },
-        subtitles
+        detailsUrl: `${base}/library/metadata/${encodeURIComponent(String(meta.ratingKey))}`, // for `withOwnSubtitles`
+        subtitles: plexSubtitles(part, base, token)
       })
     }
   }

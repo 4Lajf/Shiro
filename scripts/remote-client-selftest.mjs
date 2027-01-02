@@ -1479,6 +1479,18 @@ try {
       assert.deepEqual(await quiet(one), [true, 'Could not be saved: English.ass. Shiro will try again later.'])
       failing = new Set()
       assert.deepEqual(await quiet(one), [true, undefined])
+      // Plex names the subtitles beside an episode only when it is asked for that one: saved, and asked for again when one did not come.
+      const answer = ANDROID.mediaServerFetch
+      const plex = { ...one, id: 'px_1', subtitles: [], streamUrl: 'http://plex.test/file.mkv', detailsUrl: 'http://plex.test/library/metadata/1', headers: { 'X-Plex-Token': 'tok' } }
+      const Stream = ['English', 'Polish'].map((displayTitle, i) => ({ streamType: 3, key: `/library/streams/${i}`, codec: 'ass', displayTitle }))
+      ANDROID.mediaServerFetch = async (asked) => asked.url === plex.detailsUrl ? { ok: true, status: 200, text: JSON.stringify({ MediaContainer: { Metadata: [{ Media: [{ Part: [{ Stream }] }] }] } }) } : answer({ url: asked.url.split('?')[0] })
+      failing = new Set(['/streams/1'])
+      assert.deepEqual((await saveRemoteEpisodeOffline(plex, { quiet: true })).record.missing.map((m) => m.name), ['Polish'])
+      failing = new Set()
+      await completeOfflineEpisodes([plex])
+      assert.deepEqual(getOfflineEpisodeById('px_1').subtitles.map((sub) => sub.name), ['English', 'Polish'])
+      ANDROID.mediaServerFetch = answer
+
       failing = new Set(['/stream/quiet_2'])
       const [isSaved, why] = await quiet({ ...one, id: 'quiet_2' })
       assert.ok(!isSaved && why)
