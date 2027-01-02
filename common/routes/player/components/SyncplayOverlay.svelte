@@ -1,5 +1,7 @@
 <script>
   import { onMount, onDestroy, afterUpdate, tick } from 'svelte'
+  import { settings } from '@/modules/settings.js'
+  import { isHiddenByAdult } from '@/modules/anime/adultContent.js'
   import { page } from '@/modules/navigation.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { libraryDiskMap } from '@/modules/library/diskMap.js'
@@ -225,7 +227,7 @@
         completedTorrents: $completedTorrents,
         seedingTorrents: $seedingTorrents,
         mediaCache: $mediaCache
-      })
+      }).filter(({ media }) => !isHiddenByAdult(media, $settings.adult))
     : []
   $: localCandidates = allLocalCandidates.filter((c) => c.name !== ownFile && (!activeLocalPath || c.path !== activeLocalPath))
   $: filteredLibrary = (() => {

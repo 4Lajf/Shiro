@@ -4,6 +4,8 @@ import { addLocalDays, startOfLocalWeek } from './watchCalendarCore.js'
 import { page } from '@/modules/navigation.js'
 import { SUPPORTS } from '@/modules/support.js'
 import Helper from '@/modules/providers/helper.js'
+import { settings } from '@/modules/settings.js'
+import { shownByAdult } from '@/modules/anime/adultContent.js'
 import Debug from 'debug'
 const debug = Debug('ui:seasonal:schedule')
 
@@ -111,6 +113,15 @@ export const weekIncomplete = writable(false)
  * @type {import('simple-store-svelte').Writable<ScheduleListMode>}
  */
 export const weekListMode = writable(Helper.hasList() ? 'show' : 'all')
+
+/** What the Adult content setting hides goes at once; what it shows again comes with the next load. */
+let adult = settings.value.adult
+settings.subscribe((value) => {
+  if (value.adult === adult) return
+  adult = value.adult
+  airingLoadedWeekMs = null
+  weekColumns.value = weekColumns.value.map((column) => ({ ...column, entries: shownByAdult(column.entries, adult, (entry) => entry.media) }))
+})
 
 let weekPromise = null
 let fetchSeq = 0

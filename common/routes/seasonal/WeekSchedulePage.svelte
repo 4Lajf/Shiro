@@ -35,6 +35,7 @@
   import { scheduleCredited, scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { settings } from '@/modules/settings.js'
+  import { shownByAdult } from '@/modules/anime/adultContent.js'
   import { watchPlans, watchCalendarVersion, calendarConflicts, openWatchPlanEditor } from '@/modules/seasonal/watchCalendarStore.js'
   import { activeOwner, cursorInfoFor, getZeroOffsetForMedia, rebindAllLocalPlans, resolveCalendarConflict, resolveCalendarMedia } from '@/modules/seasonal/watchCalendar.js'
   import { canRebindLocalPlan, localDateKey, projectCalendarWeek } from '@/modules/seasonal/watchCalendarCore.js'
@@ -124,10 +125,10 @@
 
   $: currentOwner = ($watchCalendarVersion, $watchPlans, activeOwner())
   $: rebindableLocalPlans = (!airing && currentOwner && currentOwner !== 'local')
-    ? $watchPlans.filter((p) => canRebindLocalPlan(p, $watchPlans, currentOwner))
+    ? shownByAdult($watchPlans, $settings.adult, resolveCalendarMedia).filter((p) => canRebindLocalPlan(p, $watchPlans, currentOwner))
     : []
   $: showBatchMigrate = !airing && !batchMigrateDismissed && rebindableLocalPlans.length > 0
-  $: activeConflicts = !airing ? ($calendarConflicts || []) : []
+  $: activeConflicts = !airing ? shownByAdult($calendarConflicts, $settings.adult, (conflict) => resolveCalendarMedia(conflict?.local || conflict?.remote)) : []
 
   function migrateAllLocal () {
     const res = rebindAllLocalPlans()
@@ -143,7 +144,7 @@
 
   $: calendarProjection = $scheduleView === 'calendar'
     ? ($watchPlans, $watchCalendarVersion, $notesVersion, projectCalendarWeek({
-        plans: $watchPlans,
+        plans: shownByAdult($watchPlans, $settings.adult, resolveCalendarMedia),
         weekStart: $weekStart,
         nowMs,
         activeOwner: activeOwner(),

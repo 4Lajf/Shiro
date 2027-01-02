@@ -7,6 +7,7 @@
   import { page, modal } from '@/modules/navigation.js'
   import { status } from '@/modules/networking.js'
   import { settings } from '@/modules/settings.js'
+  import { isHiddenByAdult } from '@/modules/anime/adultContent.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
   import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiro.js'
@@ -196,7 +197,7 @@
   $: activeHandoff = isHandoffActive($remoteHandoffState, {
     dismissedAt: $dismissedHandoffAt,
     now: handoffNowTick
-  }) ? $remoteHandoffState : null
+  }) && !isHiddenByAdult($mediaCache[Number($remoteHandoffState?.mediaId)], $settings.adult) ? $remoteHandoffState : null
 
   $: handoffMediaId = Number(activeHandoff?.mediaId) || 0
   $: handoffCachedMedia = handoffMediaId ? ($mediaCache[handoffMediaId] || null) : null

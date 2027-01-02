@@ -3,6 +3,8 @@
   // ("Add to calendar…", "Edit schedule…"), from the Schedule's Add button and from a session's menu (move one session, add an
   // extra one). Nothing is saved until Save; Escape, Back and Cancel close it unchanged.
   import { onDestroy, tick } from 'svelte'
+  import { settings } from '@/modules/settings.js'
+  import { isHiddenByAdult } from '@/modules/anime/adultContent.js'
   import { X, ChevronDown, Minus, Plus, CalendarDays } from 'lucide-svelte'
   import { searchNotAnswered } from '@/modules/seasonal/showSearch.js'
   import { registerBackOverlay } from '@/modules/navigation.js'
@@ -262,7 +264,7 @@
   async function loadQuickPicks () {
     const seq = openedAt
     const out = new Map()
-    const add = (m) => { if (validId(m) && !out.has(Number(m.id))) out.set(Number(m.id), m) }
+    const add = (m) => { if (validId(m) && !isHiddenByAdult(m, settings.value.adult) && !out.has(Number(m.id))) out.set(Number(m.id), m) }
     if (!Helper.isAuthorized()) {
       const entries = localList.entries()
         .filter((e) => ['CURRENT', 'REPEATING', 'PLANNING'].includes(e?.status))
@@ -297,7 +299,7 @@
     const starts = []
     const contains = []
     const consider = (m) => {
-      if (!validId(m)) return
+      if (!validId(m) || isHiddenByAdult(m, settings.value.adult)) return
       const id = Number(m.id)
       if (seen.has(id)) return
       const titles = [

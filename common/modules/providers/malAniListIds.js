@@ -21,8 +21,7 @@ const MAX_PAGES = 5
 /**
  * @param {Iterable<number | string>} malIds
  * @param {{ client?: { searchIDS: (variables: any) => any }, misses?: Map<number, 'none' | 'several' | 'unanswered'> }} [o] `client`: the AniList client
- *   (tests pass their own); `misses`: filled with each unmapped MAL id and why ('none': no AniList entry, or hidden by the adult
- *   setting; 'several': more than one AniList entry has that idMal; 'unanswered': AniList did not answer, so nothing is known)
+ *   (tests pass their own); `misses`: filled with each unmapped MAL id and why ('none': no AniList entry; 'several': more than one AniList entry has that idMal; 'unanswered': AniList did not answer, so nothing is known)
  * @returns {Promise<Map<number, any>>} MAL id -> its one AniList media; ids with no (or an ambiguous) AniList entry are absent
  */
 export async function aniListMediaByMalId (malIds, { client, misses } = {}) {
@@ -41,7 +40,7 @@ export async function aniListMediaByMalId (malIds, { client, misses } = {}) {
     for (let page = 1; page <= MAX_PAGES; page++) {
       let res
       try {
-        res = await al.searchIDS({ idMal: chunk, page, perPage: MAL_ID_BATCH })
+        res = await al.searchIDS({ idMal: chunk, anyRating: true, page, perPage: MAL_ID_BATCH })
       } catch (e) {
         debug(`idMal_in lookup failed for ${chunk.length} MAL ids`, e)
       }
@@ -69,6 +68,6 @@ export async function aniListMediaByMalId (malIds, { client, misses } = {}) {
       unmapped.push(malId)
     }
   }
-  if (unmapped.length) debug(`${unmapped.length} MAL id(s) with no AniList entry (or hidden by the adult setting): ${unmapped.join(', ')}`)
+  if (unmapped.length) debug(`${unmapped.length} MAL id(s) with no AniList entry: ${unmapped.join(', ')}`)
   return out
 }

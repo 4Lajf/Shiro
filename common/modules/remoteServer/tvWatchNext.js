@@ -5,6 +5,8 @@
 import { SUPPORTS } from '@/modules/support.js'
 import { ANDROID } from '@/modules/bridge.js'
 import { mediaCache } from '@/modules/cache.js'
+import { settings } from '@/modules/settings.js'
+import { isHiddenByAdult } from '@/modules/anime/adultContent.js'
 import { getAllAnimeProgress, onAnimeProgressSaved, onAnimeProgressMerged } from '@/modules/anime/animeprogress.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { remoteLibraryEpisodes } from './client.js'
@@ -29,7 +31,7 @@ function setHadPreviewChannelPrograms (val) {
 /** A show's title in the viewer's language. @param {any} media */
 const titleOf = (media) => media && (anilistClient.title(media) || media.title?.userPreferred || media.title?.english || media.title?.romaji)
 
-export function buildWatchNextPrograms (entries = [], cachedMedias = {}) {
+export function buildWatchNextPrograms (entries = [], cachedMedias = {}, adult = settings.value.adult) {
   const seenShow = new Set()
   const sorted = [...(entries || [])]
     .filter((e) => e && Number(e.mediaId) > 0 && Number(e.safeduration) > 0)
@@ -46,7 +48,7 @@ export function buildWatchNextPrograms (entries = [], cachedMedias = {}) {
     if (dur > 0 && cur / dur >= 0.94) continue
     const media = cachedMedias?.[mediaId] || null
     const title = titleOf(media) || e.name || ''
-    if (!title) continue
+    if (!title || isHiddenByAdult(media, adult)) continue
     const epNum = Number(e.episode)
     out.push({
       mediaId,
@@ -62,7 +64,7 @@ export function buildWatchNextPrograms (entries = [], cachedMedias = {}) {
   return out
 }
 
-export function buildPreviewChannelPrograms (remoteEpisodes = [], watchNextPrograms = [], cachedMedias = {}) {
+export function buildPreviewChannelPrograms (remoteEpisodes = [], watchNextPrograms = [], cachedMedias = {}, adult = settings.value.adult) {
   const seen = new Set()
   const out = []
   const sortedRemote = [...(remoteEpisodes || [])]
@@ -73,7 +75,7 @@ export function buildPreviewChannelPrograms (remoteEpisodes = [], watchNextProgr
     if (seen.has(mediaId)) continue
     const media = cachedMedias?.[mediaId] || null
     const title = titleOf(media) || ep.name || ''
-    if (!title) continue
+    if (!title || isHiddenByAdult(media, adult)) continue
     seen.add(mediaId)
     const epNum = Number(ep.episode)
     out.push({
@@ -128,5 +130,11 @@ export function initTvWatchNext () {
   onAnimeProgressSaved(() => scheduleTvWatchNextSync())
   onAnimeProgressMerged(() => scheduleTvWatchNextSync())
   remoteLibraryEpisodes.subscribe(() => scheduleTvWatchNextSync())
+  let adult = settings.value.adult
+  settings.subscribe((value) => {
+    if (value.adult === adult) return
+    adult = value.adult
+    scheduleTvWatchNextSync()
+  })
   scheduleTvWatchNextSync()
 }

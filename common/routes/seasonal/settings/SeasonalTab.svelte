@@ -76,7 +76,7 @@
 </script>
 
 <h4 class="mb-10 font-weight-bold">Seasonal home</h4>
-<SettingCard title="Lists to show" description="Which of your lists appear in the Seasonal sections on Home.">
+<SettingCard title="Lists to show" description="Which of your lists appear in the Seasonal sections on Home, and under My anime in the Schedule.">
   <ChoiceChips
     label='Lists to Show'
     options={[['CURRENT', 'Watching'], ['REPEATING', 'Rewatching'], ['PLANNING', 'Planning']].map(([value, label]) => ({ value, label }))}

@@ -115,6 +115,13 @@ public class RemoteDiscoverySecurityTest {
   @Test
   public void allowsPublicIpv6AndNullRejected() throws Exception {
     assertFalse(RemoteDiscovery.isPublicAddress(null));
+    // A VPN app that answers every name itself: accepted for a public name, refused for a typed address or a home-network name.
+    InetAddress standIn = InetAddress.getByName("198.18.0.7");
+    assertTrue(RemoteDiscovery.isPublicDestination(standIn, "example.com"));
+    assertTrue(RemoteDiscovery.isPublicDestination(standIn, "sub.example.com."));
+    for (String typed : new String[] { "198.18.0.7", "3323068423", "0xC6.18.0.7", "localhost", "router", "nas.local", "pc.fritz.box", "", null }) assertFalse("" + typed, RemoteDiscovery.isPublicDestination(standIn, typed));
+    assertFalse(RemoteDiscovery.isPublicDestination(InetAddress.getByName("192.168.1.2"), "example.com"));
+    assertFalse(RemoteDiscovery.isPublicDestination(null, "example.com"));
     assertTrue(RemoteDiscovery.isPublicAddress(InetAddress.getByName("2606:4700:4700::1111")));
     assertTrue(RemoteDiscovery.isPublicAddress(InetAddress.getByName("2001:4860:4860::8888")));
   }

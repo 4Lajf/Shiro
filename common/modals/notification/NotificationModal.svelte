@@ -1,6 +1,6 @@
 <script>
   import NotificationCard from '@/modals/notification/components/NotificationRow.svelte'
-  import { localNotifications, unreadCount } from '@/modules/notification/manager.js'
+  import { inbox, localNotifications, unreadCount } from '@/modules/notification/manager.js'
   import NotificationCardSk from '@/components/skeletons/NotificationRowSk.svelte'
   import { sort, filter } from '@/modules/notification/util.js'
   import { Search, MailCheck, X } from 'lucide-svelte'
@@ -28,10 +28,10 @@
 
   // Auto-refresh if close to top of the list and new notifications arrived
   $: {
-    if (container && container.scrollTop <= 200 && $localNotifications.length > cachedNotificationCount) {
+    if (container && container.scrollTop <= 200 && $inbox.length > cachedNotificationCount) {
       notificationCount = NOTIFICATION_PAGE_SIZE
-      cachedNotificationCount = $localNotifications.length
-      currentNotifications = filter($localNotifications, searchText).slice(0, notificationCount)
+      cachedNotificationCount = $inbox.length
+      currentNotifications = filter($inbox, searchText).slice(0, notificationCount)
     }
   }
 
@@ -43,8 +43,8 @@
   /** Initializes visible notifications and caches count when the modal opens */
   function onOpen() {
     notificationCount = NOTIFICATION_PAGE_SIZE
-    cachedNotificationCount = localNotifications.value.length
-    currentNotifications = filter(localNotifications.value, searchText).slice(0, notificationCount)
+    cachedNotificationCount = inbox.value.length
+    currentNotifications = filter(inbox.value, searchText).slice(0, notificationCount)
   }
 
   /** Closes the notifications modal */
@@ -116,7 +116,7 @@
   const updateSearch = debounce((value) => {
     container?.scrollTo?.({ top: 0 })
     notificationCount = NOTIFICATION_PAGE_SIZE
-    currentNotifications = filter(localNotifications.value, value).slice(0, notificationCount)
+    currentNotifications = filter(inbox.value, value).slice(0, notificationCount)
   }, 500)
 
   /**
@@ -128,15 +128,15 @@
   function handleScroll(event) {
     const container = event.target
     // Auto-refresh if scrolled to top and new notifications arrived
-    if (container.scrollTop <= 60 && localNotifications.value.length > cachedNotificationCount) {
+    if (container.scrollTop <= 60 && inbox.value.length > cachedNotificationCount) {
       notificationCount = NOTIFICATION_PAGE_SIZE
-      cachedNotificationCount = localNotifications.value.length
-      currentNotifications = filter(localNotifications.value, searchText).slice(0, notificationCount)
+      cachedNotificationCount = inbox.value.length
+      currentNotifications = filter(inbox.value, searchText).slice(0, notificationCount)
       return
     }
     // Infinite scroll
-    if (currentNotifications.length !== localNotifications.value.length && container.scrollTop + container.clientHeight + 10 >= container.scrollHeight) {
-      const nextBatch = filter(localNotifications.value, searchText).slice(currentNotifications.length, currentNotifications.length + notificationCount)
+    if (currentNotifications.length !== inbox.value.length && container.scrollTop + container.clientHeight + 10 >= container.scrollHeight) {
+      const nextBatch = filter(inbox.value, searchText).slice(currentNotifications.length, currentNotifications.length + notificationCount)
       currentNotifications = [...new Set([...currentNotifications, ...nextBatch])]
     }
   }
@@ -145,7 +145,7 @@
 <SoftModal class='notif-modal-sheet m-0 w-1000 mw-0 mh-full d-flex flex-column pt-0 pb-10 pb-md-wh-30 px-md-20 mt-safe-area mx-20 scrollbar-none' overflowY='auto' bind:showModal={$modal[modal.NOTIFICATIONS]} {close} id={modal.NOTIFICATIONS}>
   <div class='d-flex align-items-center mt-15 notif-head'>
     <h3 class='my-0 font-weight-bold text-white title mr-5 font-size-22 ml-20'>Inbox</h3>
-    {#if $phoneLayout && $localNotifications?.length}
+    {#if $phoneLayout && $inbox?.length}
       <button
         type='button'
         class='ui-btn ui-btn-quiet notif-head-read ml-auto mr-10'
@@ -156,11 +156,11 @@
         <span>Mark all as read</span>
       </button>
     {/if}
-    <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon flex-shrink-0 mr-20 notif-close-btn' class:ml-auto={!($phoneLayout && $localNotifications?.length)} aria-label='Close' use:click={close}>
+    <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon flex-shrink-0 mr-20 notif-close-btn' class:ml-auto={!($phoneLayout && $inbox?.length)} aria-label='Close' use:click={close}>
       <X size='1.7rem' strokeWidth='2.3' />
     </button>
   </div>
-  <div class='notif-search-wrap mt-10 px-20 flex-shrink-0 notif-search' class:d-none={!$localNotifications?.length}>
+  <div class='notif-search-wrap mt-10 px-20 flex-shrink-0 notif-search' class:d-none={!$inbox?.length}>
     <Search size='1.6rem' strokeWidth='2.2' class='notif-search-icon pointer-events-none' />
     <input
         type='search'
@@ -172,13 +172,13 @@
         bind:value={searchText}
         on:input={(event) => updateSearch(event.target.value)}/>
   </div>
-  {#if $localNotifications?.length && !!searchText.trim() && !currentNotifications?.length}
+  {#if $inbox?.length && !!searchText.trim() && !currentNotifications?.length}
     <div class='notif-empty notif-empty-filtered mx-20 mt-15'>
       <div class='notif-empty-title mb-0'>No matching notifications</div>
     </div>
   {/if}
-  <div bind:this={container} class='notification-list mt-15 mx-20 overflow-y-auto' class:d-none={!$localNotifications?.length || (!!searchText.trim() && !currentNotifications.length)} on:scroll={handleScroll}>
-    {#if $localNotifications?.length && !currentNotifications.length && !searchText.trim()}
+  <div bind:this={container} class='notification-list mt-15 mx-20 overflow-y-auto' class:d-none={!$inbox?.length || (!!searchText.trim() && !currentNotifications.length)} on:scroll={handleScroll}>
+    {#if $inbox?.length && !currentNotifications.length && !searchText.trim()}
       {#each { length: NOTIFICATION_PAGE_SIZE } as _, index}
         <NotificationCardSk {index}/>
       {/each}
@@ -197,7 +197,7 @@
       {/each}
     {/if}
   </div>
-  {#if !$localNotifications?.length}
+  {#if !$inbox?.length}
     <div class='notif-empty-wrap'>
       <div class='notif-empty'>
         <div class='notif-empty-title'>No notifications yet.</div>

@@ -1,11 +1,11 @@
 /**
  * The show a link, a notification or the Inbox names, and the viewer's words for each way it cannot be opened: the click did nothing
- * and said nothing. One rule for AniList's and MyAnimeList's numbers: a show the adult setting hides stays closed, but for one on the
- * viewer's own list.
+ * and said nothing. One rule for AniList's and MyAnimeList's numbers: a show the adult setting hides stays closed.
  */
 import { toast } from 'svelte-sonner'
 import { mediaCache } from '@/modules/cache.js'
 import { settings } from '@/modules/settings.js'
+import { isHiddenByAdult } from '@/modules/anime/adultContent.js'
 import { status } from '@/modules/networking.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 
@@ -15,10 +15,6 @@ const WHY = {
   unknown: 'This show could not be found on AniList.',
   hidden: 'Your Adult content setting hides this show. You can change it in Settings, under Interface.'
 }
-
-/** Whether the adult setting hides a show, as the searches leave it out (anilist.js). @param {any} media */
-const isHidden = (media) => !media.mediaListEntry &&
-  ((settings.value.adult === 'none' && !!media.isAdult) || (settings.value.adult !== 'hentai' && !!media.genres?.includes('Hentai')))
 
 /**
  * @param {number | string} id @param {boolean} [isMal] `id` is MyAnimeList's number
@@ -40,7 +36,7 @@ export async function showToOpen (id, isMal = false) {
       const isUnknown = res?.errors?.some((error) => Number(error?.status) === 404 || /not found/i.test(error?.message || ''))
       if (!isUnknown) why = status.value === 'offline' ? 'offline' : 'unanswered'
     }
-    if (media && !isHidden(media)) return media
+    if (media && !isHiddenByAdult(media, settings.value.adult)) return media
     if (media) why = 'hidden'
   }
   toast.error('Could not open this show', { description: WHY[why], duration: 9_000, always: true })

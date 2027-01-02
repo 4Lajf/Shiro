@@ -7,6 +7,7 @@
   import { formatBytes } from '@/modules/library/storage.js'
   import { prefersReducedMotion } from '@/modules/motion.js'
   import { settings } from '@/modules/settings.js'
+  import { shownByAdult } from '@/modules/anime/adultContent.js'
   import { percentDone } from './downloadWords.js'
   import { mediaCache } from '@/modules/cache.js'
   import { askConfirm } from '@/modules/confirmDialog.js'
@@ -146,9 +147,10 @@
   $: offlineCapBytes = offlineCapGb * 1024 * 1024 * 1024
   $: offlineUsedPct = Math.min(100, Math.round((offlineUsedBytes / Math.max(1, offlineCapBytes)) * 100))
 
-  $: totalSavedCount = ($remoteLibraryEpisodes || []).length
+  $: visibleSaved = shownByAdult($remoteLibraryEpisodes, $settings.adult, (ep) => $mediaCache?.[ep?.anilistId])
+  $: totalSavedCount = visibleSaved.length
   $: showFilterBar = totalSavedCount > 8
-  $: groupedSaved = groupRemoteEpisodes($remoteLibraryEpisodes || [], $mediaCache, { query: savedFilter })
+  $: groupedSaved = groupRemoteEpisodes(visibleSaved, $mediaCache, { query: savedFilter })
   $: shownGroups = groupedSaved.slice(0, groupLimit)
   $: remainingGroups = Math.max(0, groupedSaved.length - shownGroups.length)
   $: filtering = savedFilter.trim().length > 0

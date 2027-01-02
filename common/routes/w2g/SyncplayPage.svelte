@@ -19,6 +19,7 @@
   import { mediaCache } from '@/modules/cache.js'
   import { files as playerFiles, nowPlaying } from '@/components/MediaHandler.svelte'
   import { settings } from '@/modules/settings.js'
+  import { isHiddenByAdult } from '@/modules/anime/adultContent.js'
   import { toast } from 'svelte-sonner'
   import { askConfirm } from '@/modules/confirmDialog.js'
   import { plainSyncplayError } from '@/modules/plainWords.js'
@@ -213,7 +214,7 @@
     completedTorrents: $completedTorrents,
     seedingTorrents: $seedingTorrents,
     mediaCache: $mediaCache
-  })
+  }).filter(({ media }) => !isHiddenByAdult(media, $settings.adult))
   // Never suggest re-opening the file that is already open in Shiro.
   $: matchableLocalEpisodes = localEpisodes.filter((item) => item.name !== ownFile && (!activeLocalPath || item.path !== activeLocalPath))
   $: matchingLocalEpisodes = (() => {

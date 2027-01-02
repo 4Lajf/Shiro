@@ -23,6 +23,7 @@
   import { SUPPORTS } from '@/modules/support.js'
   import { cache, mediaCache } from '@/modules/cache.js'
   import { settings } from '@/modules/settings.js'
+  import { shownByAdult } from '@/modules/anime/adultContent.js'
   import { humanDayTime } from '@/modules/humanDate.js'
   import { decisionReasonText, eventReasonInfo, reasonInfo } from '@/modules/seasonal/grab/reasons.js'
   import { privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'
@@ -58,7 +59,7 @@
   // until the next ledger change.
   onMount(startDecisionQueue)
 
-  $: decisions = $decisionQueue || []
+  $: decisions = shownByAdult($decisionQueue, $settings.adult, ({ anilistId }) => $mediaCache[anilistId])
   $: count = decisions.length
   $: if (!count) open = false
   $: if (!open && expandedShows.size) expandedShows = new Set()

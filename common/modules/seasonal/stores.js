@@ -4,6 +4,8 @@ import { startOfLocalDay, addLocalDays } from './weekSchedule.js'
 import { scheduleLocalDiskScan, startLocalDiskWatch } from './grab/localDisk.js'
 import { localList } from '@/modules/localList/index.js'
 import Helper from '@/modules/providers/helper.js'
+import { settings } from '@/modules/settings.js'
+import { shownByAdult } from '@/modules/anime/adultContent.js'
 import Debug from 'debug'
 const debug = Debug('ui:seasonal')
 
@@ -123,6 +125,15 @@ export async function refreshTodayCards ({ force = false, dayAnchor, quiet = fal
 
   return todayPromise
 }
+
+/** What the Adult content setting hides goes at once; what it shows again comes with the next build. */
+let adult = settings.value.adult
+settings.subscribe((value) => {
+  if (value.adult === adult) return
+  adult = value.adult
+  for (const store of [airingCards, catchUpCards, todayCards]) store.value = shownByAdult(store.value, adult, (card) => card.media)
+  if (missedStatus.value !== 'idle') rebuildQuietly()
+})
 
 let airTimer = null
 let keeping = false

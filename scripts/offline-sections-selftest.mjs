@@ -624,11 +624,12 @@ try {
       for (const link of [['5'], ['50', true]]) { const why = await open(...link); assert.equal(why.length, 1); assert.match(why[0], /Adult content/) }
       for (const link of [['7'], ['70', true], ['what']]) { const why = await open(...link); assert.equal(why.length, 1); assert.match(why[0], /could not be found/) }
       mediaCache.value = { 5: { ...adult, mediaListEntry: { status: 'CURRENT' } } }
-      assert.deepEqual([await open('5'), await open('50', true)], [5, 5], 'one on the viewer\'s own list opens')
+      assert.match((await open('5'))[0], /Adult content/, 'nor one on the viewer\'s own list')
       anilistClient.searchIDSingle = async () => ({ data: { Media: null }, fromFallback: true })
       assert.match((await open('70', true))[0], /not answering/)
       status.value = 'offline'
       assert.match((await open('7'))[0], /offline/)
+      settings.value = { ...settings.value, adult: 'adult' }
       assert.equal(await open('5'), 5)
     } finally {
       anilistClient.searchIDSingle = real.ask

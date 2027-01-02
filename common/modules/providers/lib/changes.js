@@ -7,7 +7,7 @@ export const namedParts = (variables) => PARTS.filter((name) => variables?.[name
 
 const asByHand = (variables) => {
   if (!variables?.watched) return variables || {}
-  const { watched, startedAt, completedAt, ...rest } = variables
+  const { watched, isRewatch, startedAt, completedAt, ...rest } = variables
   const dates = Object.entries({ startedAt, completedAt }).filter(([, date]) => date?.year)
   return dates.length ? { ...rest, guessedDates: Object.fromEntries(dates) } : rest
 }

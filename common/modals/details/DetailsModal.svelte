@@ -3,6 +3,7 @@
   import { prefersReducedMotion, scrimFade, panelSwap } from '@/modules/motion.js'
   import { play, getEpisodeMetadataForMedia, getKitsuMappings, getMediaMaxEp, formatMapShort } from '@/modules/anime/anime.js'
   import { settings } from '@/modules/settings.js'
+  import { isHiddenByAdult } from '@/modules/anime/adultContent.js'
   import { cache, caches, mediaCache, fromCache } from '@/modules/cache.js'
   import { status as networkStatus } from '@/modules/networking.js'
   import { shiroSourceEnabled } from '@/modules/extensions/shiroSource.js'
@@ -328,7 +329,7 @@
 
   let relationsViewMode = 'cards'
   /** Whether the adult-content setting lets a related show be shown. @param {any} node */
-  const adultAllowed = (node) => !(settings.value.adult === 'none' && node.isAdult) && !(settings.value.adult !== 'hentai' && node.genres?.includes('Hentai'))
+  const adultAllowed = (node) => !isHiddenByAdult(node, settings.value.adult)
   $: filteredRelations = (staticMedia?.relations?.edges || [])
     .filter(({ node, relationType }) => relationType !== 'CHARACTER' && node.type === 'ANIME' && node.format !== 'MUSIC' && adultAllowed(node) && !missingIds.includes(node.id))
     .sort((a, b) => (a.node.seasonYear || Infinity) - (b.node.seasonYear || Infinity))
@@ -1144,7 +1145,7 @@
                 </ToggleList>
               {/if}
               {#await recommendations then res}
-                {@const recList = (res?.data?.Media?.recommendations?.edges || []).filter(({ node }) => node.mediaRecommendation && !(settings.value.adult === 'none' && node.mediaRecommendation.isAdult) && !(settings.value.adult !== 'hentai' && node.mediaRecommendation.genres?.includes('Hentai')) && !missingIds.includes(node.mediaRecommendation.id)).sort((a, b) => b.node.rating - a.node.rating)}
+                {@const recList = (res?.data?.Media?.recommendations?.edges || []).filter(({ node }) => node.mediaRecommendation && adultAllowed(node.mediaRecommendation) && !missingIds.includes(node.mediaRecommendation.id)).sort((a, b) => b.node.rating - a.node.rating)}
                 <ToggleList
                   list={recList}
                   promise={searchIDS}

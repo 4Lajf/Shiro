@@ -108,7 +108,7 @@ export function noExtensionSearchState ({ isLoggedIn = false, hasDefaultInstalle
         'An extension is required to search for episodes.',
         'Install a media source extension to search online, or play files from your local library or media server.'
       ],
-      showActions: false,
+      showActions: true,
       offerDefaultInstall: false
     }
   }

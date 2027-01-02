@@ -82,6 +82,7 @@
   import PlacedFiles from '@/routes/library/components/PlacedFiles.svelte'
   import DeleteFilesDialog from '@/routes/library/components/DeleteFilesDialog.svelte'
   import { settings as appSettings } from '@/modules/settings.js'
+  import { shownByAdult } from '@/modules/anime/adultContent.js'
   import { temporaryFolder, usesTemporaryFolder, pickDownloadFolder } from '@/modules/downloadFolder.js'
   import { formatBytes, showBytes, libraryBytes, otherDownloadBytes, watchedAndFinished, driveUsage } from '@/modules/library/storage.js'
   import { drawerRequest } from '@/modules/library/drawerRequest.js'
@@ -476,7 +477,8 @@
     }
   })
 
-  $: buckets = libraryTabCounts(lists)
+  $: shownLists = Object.fromEntries(Object.entries(lists).map(([status, medias]) => [status, shownByAdult(medias, $appSettings.adult)]))
+  $: buckets = libraryTabCounts(shownLists)
 
   // Default to CURRENT, falling back to the first non-empty status once the lists have loaded.
   function ensureInitialTab () {
@@ -619,8 +621,8 @@
   }
 
   // Every show on every tab, built once for totals, "Select watched and finished", and O(N) tab slicing.
-  $: allMedia = [...new Map(STATUSES.flatMap((st) => mediaForLibraryTab(st, lists)).map((m) => [m.id, m])).values()]
-  $: activeMedia = mediaForLibraryTab(activeStatus, lists)
+  $: allMedia = [...new Map(STATUSES.flatMap((st) => mediaForLibraryTab(st, shownLists)).map((m) => [m.id, m])).values()]
+  $: activeMedia = mediaForLibraryTab(activeStatus, shownLists)
   // Which torrents the client has, not their progress: the torrent lists are rewritten every second with fresh speeds, and
   // rebuilding every row on each one froze the page for 1.7 s (owner 2026-11-09: "Switching views in library takes a long time").
   $: torrentSet = [$loadedTorrent?.infoHash || '', ...[$stagingTorrents, $seedingTorrents, $completedTorrents].map((list) => (list || []).map((t) => t?.infoHash).join(','))].join('|')

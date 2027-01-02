@@ -758,6 +758,25 @@ try {
       assert.deepEqual([after.status, after.startedAt], ['COMPLETED', theirs])
       assert.deepEqual(after.completedAt, own || dates.guessedDates.completedAt)
     }
+    // "Rewatch Now" and an episode of it while offline: the account is asked when it is sent, and a rewatch under way elsewhere stays
+    for (const [theirEntry, episodes, wanted] of [
+      [{ status: 'COMPLETED', progress: 28, repeat: 1 }, [], ['REPEATING', 0, 1]],
+      [{ status: 'COMPLETED', progress: 28, repeat: 1 }, [1, 2], ['REPEATING', 2, 1]],
+      [{ status: 'REPEATING', progress: 5, repeat: 1 }, [], ['REPEATING', 5, 1]],
+      [{ status: 'REPEATING', progress: 5, repeat: 1 }, [1], ['REPEATING', 5, 1]]
+    ]) {
+      anilistDb.set(SHOW, { ...finishedAni, ...theirEntry })
+      const held = { ...mediaCache.value[SHOW], mediaListEntry: { ...finishedAni, status: 'COMPLETED', progress: 28, repeat: 1 } }
+      mediaCache.update((medias) => ({ ...medias, [SHOW]: held }))
+      status.set('offline')
+      await Helper.entry(held, { id: SHOW, idMal: 52991, status: 'REPEATING', episode: 0, watched: { progress: 0 }, isRewatch: true })
+      assert.deepEqual([mediaCache.value[SHOW].mediaListEntry.status, mediaCache.value[SHOW].mediaListEntry.progress], ['REPEATING', 0])
+      for (const episode of episodes) await Helper.updateEntry({ media: mediaCache.value[SHOW], episode })
+      status.set('online')
+      assert.ok(await idle(anilistClient))
+      const { status: now, progress, repeat } = anilistDb.get(SHOW)
+      assert.deepEqual([now, progress, repeat], wanted, `${theirEntry.status}, ${episodes.length} episodes`)
+    }
     sync.set(syncs)
   }
 

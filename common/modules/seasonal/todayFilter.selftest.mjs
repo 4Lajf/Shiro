@@ -78,8 +78,12 @@ assert.deepEqual(upcoming.map((c) => c.upcomingEpisode), [14])
     './weekSchedule.js': stub('export const startOfLocalDay = (d) => new Date(new Date(d).setHours(0, 0, 0, 0)); export const addLocalDays = (d, n) => { const day = startOfLocalDay(d); return new Date(day.getFullYear(), day.getMonth(), day.getDate() + n) }'),
     './grab/localDisk.js': stub('export const scheduleLocalDiskScan = () => {}; export const startLocalDiskWatch = async () => {}'),
     '@/modules/localList/index.js': stub('export const localList = {}'),
-    '@/modules/providers/helper.js': stub('export default {}')
+    '@/modules/providers/helper.js': stub('export default {}'),
+    '@/modules/settings.js': stub('export const settings = globalThis.__settings'),
+    '@/modules/anime/adultContent.js': new URL('../anime/adultContent.js', import.meta.url).href
   }
+  const listeners = []
+  globalThis.__settings = { value: { adult: 'hentai' }, subscribe: (listener) => { listeners.push(listener) } }
   register(stub(`const stubs = ${JSON.stringify(stubs)}
 export const resolve = (specifier, context, next) => (stubs[specifier] ? { shortCircuit: true, url: stubs[specifier] } : next(specifier, context))`))
   const { refreshMissedCards, refreshTodayCards, airingCards, catchUpCards, missedStatus, todayStatus, todayCards, todayDayStart, shiftTodayDay, goToToday } = await import('./stores.js')
@@ -95,6 +99,15 @@ export const resolve = (specifier, context, next) => (stubs[specifier] ? { short
   asked[0].resolve({ airing: [{ id: 'public' }], catchUp: [] })
   await first
   assert.deepEqual(shown(), [['mine'], ['next'], 'ready'])
+
+  // Adult content is turned off: those shows go at once, before the home is built again.
+  const before = airingCards.value
+  airingCards.value = [...before, { id: 'adult', media: { isAdult: true } }, { id: 'hentai', media: { genres: ['Hentai'] } }]
+  globalThis.__settings.value = { adult: 'none' }
+  for (const tell of listeners) tell(globalThis.__settings.value)
+  assert.deepEqual(shown()[0], ['mine'])
+  for (const { resolve } of asked.slice(2)) resolve({ airing: before, catchUp: catchUpCards.value })
+  await new Promise((resolve) => setTimeout(resolve))
 
   // A Refresh that fails keeps the cards and ends; so does one a rebuild behind it takes over from.
   asked.length = 0
@@ -147,6 +160,8 @@ export const resolve = (specifier, context, next) => (stubs[specifier] ? { short
     '@/modules/providers/helper.js': stub('export default { hasList: () => false }'),
     '@/modules/navigation.js': stub('export const page = {}'),
     '@/modules/support.js': stub('export const SUPPORTS = {}'),
+    '@/modules/settings.js': stub('export const settings = globalThis.__settings'),
+    '@/modules/anime/adultContent.js': new URL('../anime/adultContent.js', import.meta.url).href,
     './listTargets.js': stub('export const getSeasonalListEntries = async () => [], listedShows = async () => () => false')
   }
   register(stub(`const stubs = ${JSON.stringify(stubs)}

@@ -3,13 +3,19 @@ import { debounce, generateRandomHexCode } from '@/modules/util.js'
 import { cache, caches, mediaCache } from '@/modules/cache.js'
 import { derived, writable } from 'simple-store-svelte'
 import { COMMON, ELECTRON } from '@/modules/bridge.js'
+import { settings } from '@/modules/settings.js'
+import { isHiddenByAdult, shownByAdult } from '@/modules/anime/adultContent.js'
 import { plainNotice } from '@/modules/notification/plainNotice.js'
 import { learnEpisodeZero } from '@/modules/anime/nextEpisode.js'
 
 /** @type {import('simple-store-svelte').Writable<any[]>} */
 export const localNotifications = writable((cache.getEntry(caches.NOTIFICATIONS, 'notifications') || []).map((n) => ({ ...n, uid: n.uid ?? generateRandomHexCode(8) })))
+/** What the Inbox shows: not the notices of shows the Adult content setting hides. @type {import('simple-store-svelte').Readable<any[]>} */
+export const inbox = derived([localNotifications, settings, mediaCache], ([notices, { adult }, held]) => shownByAdult(notices, adult, ({ id }) => held?.[id]))
 /** @type {import('simple-store-svelte').Readable<number>} */
-export const unreadCount = derived(localNotifications, _notifications => _notifications?.filter?.(notification => notification.read !== true)?.length)
+export const unreadCount = derived(inbox, _notifications => _notifications?.filter?.(notification => notification.read !== true)?.length)
+
+const isOfHiddenShow = ({ id }) => isHiddenByAdult(mediaCache.value?.[id], settings.value.adult)
 
 /** Debounced batch processor for queued notifications */
 const debounceNotify = debounce(processNotifications, 15_000)
@@ -88,6 +94,7 @@ export const readNotification = (media) => localNotifications.update((n) => mark
  * @param {Object} notification Notification payload
  */
 export function queueNotification(notification) {
+  if (isOfHiddenShow(notification)) return
   incomingNotifications.push(plainNotice(notification))
   cache.setEntry(caches.NOTIFICATIONS, 'incomingNotifications', incomingNotifications)
   debounceNotify()
@@ -101,6 +108,7 @@ export function queueNotification(notification) {
  * @param {Object} notification Notification payload
  */
 export function notifyAtOnce(notification) {
+  if (isOfHiddenShow(notification)) return
   const { localNotifications: local, systemNotifications } = splitLocalAndSystem(dedupe([plainNotice(notification)]), localNotifications.value)
   for (const one of local) localNotifications.update((n) => upsert(n, one))
   systemNotifications.forEach((one, i) => setTimeout(() => COMMON.notify(one), 5 * (i + 1)).unref?.())

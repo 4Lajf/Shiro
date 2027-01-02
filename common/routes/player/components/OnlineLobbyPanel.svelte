@@ -1,5 +1,7 @@
 <script>
   import { onDestroy, afterUpdate } from 'svelte'
+  import { settings } from '@/modules/settings.js'
+  import { isHiddenByAdult } from '@/modules/anime/adultContent.js'
   import { page } from '@/modules/navigation.js'
   import { files as playerFiles } from '@/components/MediaHandler.svelte'
   import {
@@ -183,7 +185,7 @@
             remoteEpisode: ep
           })
         }
-        return [...base, ...extras]
+        return [...base, ...extras].filter(({ media, mediaId }) => !isHiddenByAdult(media || $mediaCache?.[mediaId], $settings.adult))
       })()
     : []
   $: filteredLibrary = (() => {

@@ -5,6 +5,8 @@ import { LIST_NOT_LOADED } from '@/modules/providers/userListAnswer.js'
 import { mediaCache } from '@/modules/cache.js'
 import { localList, buildFallbackMediaFromEntry } from '@/modules/localList/index.js'
 import { getSeasonalSettings } from './settings.js'
+import { settings } from '@/modules/settings.js'
+import { shownByAdult } from '@/modules/anime/adultContent.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:listTargets')
@@ -31,12 +33,18 @@ export async function listedShows () {
  * `media.id` (workQueue.js `workTarget` -> `target.anilistId`). A MyAnimeList row is used through the AniList entry whose `idMal`
  * is its MAL id (malAniListIds.js); its progress and status stay MyAnimeList's. A MAL row with no AniList entry is skipped, never
  * passed on with its MAL id in the AniList id's place.
- * @param {{ statuses?: string[] | null, misses?: Map<number, string>, stored?: boolean }} [o] `stored`: to be shown, so the MyAnimeList
- *   list read last will do at once; without it the site is waited for, and when it cannot be read that throws, as nothing is downloaded or forgotten by it. `misses`: filled with the MAL rows left out and why
+ * @param {{ statuses?: string[] | null, misses?: Map<number, string>, stored?: boolean }} [o] `stored`: to be shown, so shows the Adult content
+ *   setting hides are left out, and the MyAnimeList list read last will do at once; without it the site is waited for, and when it cannot be read that throws, as nothing is downloaded or forgotten by it. `misses`: filled with the MAL rows left out and why
  *   (malAniListIds.js: 'unanswered' when AniList could not be asked)
  * @returns {Promise<Array<{ media: import('@/modules/providers/anilist/al.d.ts').Media, progress: number, status: string }>>}
  */
-export async function getSeasonalListEntries ({ statuses = null, misses, stored = false } = {}) {
+export async function getSeasonalListEntries (o = {}) {
+  const entries = await readListEntries(o)
+  return o.stored ? shownByAdult(entries, settings.value.adult, ({ media }) => media) : entries
+}
+
+/** @type {typeof getSeasonalListEntries} */
+async function readListEntries ({ statuses = null, misses, stored = false } = {}) {
   if (!Helper.hasList()) return []
 
   // `statuses`: other lists than AutoGrab's own (waitingForRelease.js reads the whole list: a waited-for episode of a Planning or
@@ -64,7 +72,7 @@ export async function getSeasonalListEntries ({ statuses = null, misses, stored 
       for (let i = 0; i < missingIds.length; i += 50) {
         const batch = missingIds.slice(i, i + 50)
         try {
-          await anilistClient.searchIDS({ id: batch, perPage: batch.length })
+          await anilistClient.searchIDS({ id: batch, anyRating: true, perPage: batch.length })
         } catch (err) {
           debug('signed-out localList AniList hydration skipped:', err?.message || err)
           break

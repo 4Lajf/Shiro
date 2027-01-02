@@ -1,5 +1,7 @@
 <script>
   import { onDestroy } from 'svelte'
+  import { settings } from '@/modules/settings.js'
+  import { isHiddenByAdult } from '@/modules/anime/adultContent.js'
   import { X, Search, Trash2, Pencil, ChevronRight } from 'lucide-svelte'
   import { searchNotAnswered } from '@/modules/seasonal/showSearch.js'
   import { click } from '@/modules/lib/click.js'
@@ -39,7 +41,7 @@
   $: focusId = $overridesFocusId
   $: perShow = $seasonalSettings.perShow || {}
   $: rows = Object.entries(perShow)
-    .filter(([, cfg]) => hasSearchFix(cfg))
+    .filter(([id, cfg]) => hasSearchFix(cfg) && !isHiddenByAdult($mediaCache?.[id], $settings.adult))
     .map(([id, cfg]) => {
       const ep = pickEpisodeRules(cfg)
       return {
@@ -106,7 +108,7 @@
     for (const key in map) {
       const m = map[key]
       const id = Number(m?.id)
-      if (!Number.isInteger(id) || id <= 0 || m?.unlinked || seen.has(id)) continue
+      if (!Number.isInteger(id) || id <= 0 || m?.unlinked || seen.has(id) || isHiddenByAdult(m, settings.value.adult)) continue
       const titles = [
         m.title?.userPreferred,
         m.title?.english,

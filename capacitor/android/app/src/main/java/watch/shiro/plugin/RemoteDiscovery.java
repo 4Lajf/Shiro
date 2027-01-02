@@ -323,6 +323,20 @@ public class RemoteDiscovery extends Plugin {
     return true;
   }
 
+  private static final java.util.regex.Pattern OWN_NETWORK_NAME = java.util.regex.Pattern.compile("(?i)(^|\\.)(localhost|local|localdomain|internal|intranet|private|lan|home|corp|home\\.arpa|fritz\\.box)$");
+
+  /**
+   * Whether an address a name was looked up to is one of the internet. A VPN or proxy app (Clash, sing-box) answers every name with one of
+   * 198.18.0.0/15 and carries it on to the server of that name; no home network uses that range. As isPublicDestination in netAddress.js.
+   */
+  static boolean isPublicDestination(InetAddress addr, String host) {
+    String clean = host == null ? "" : host.trim().replaceAll("\\.+$", "");
+    boolean isPublicName = clean.contains(".") && clean.matches("(?:.*\\.)?[A-Za-z][A-Za-z0-9-]*") && !OWN_NETWORK_NAME.matcher(clean).find();
+    byte[] raw = addr == null ? null : addr.getAddress();
+    boolean isStandIn = raw != null && raw.length == 4 && (raw[0] & 0xFF) == 198 && ((raw[1] & 0xFF) == 18 || (raw[1] & 0xFF) == 19);
+    return (isPublicName && isStandIn) || isPublicAddress(addr);
+  }
+
   static boolean isPublicAddress(InetAddress addr) {
     if (addr == null) return false;
     if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
@@ -404,7 +418,7 @@ public class RemoteDiscovery extends Plugin {
           return;
         }
         for (InetAddress a : addrs) {
-          if (!isPublicAddress(a)) {
+          if (!isPublicDestination(a, host)) {
             call.resolve(new JSObject().put("ok", false));
             return;
           }
@@ -452,7 +466,7 @@ public class RemoteDiscovery extends Plugin {
           return;
         }
         for (InetAddress a : addrs) {
-          if (!isPublicAddress(a)) {
+          if (!isPublicDestination(a, host)) {
             call.resolve(new JSObject().put("ok", false).put("error", "Access denied: hostname resolved to a private or local IP address."));
             return;
           }

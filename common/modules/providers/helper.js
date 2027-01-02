@@ -1,4 +1,5 @@
 import { alToken, malToken, settings, sync, isAuthorized, profiles } from '@/modules/settings.js'
+import { shownByAdult } from '@/modules/anime/adultContent.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { malClient } from '@/modules/providers/myanimelist/myanimelist.js'
 import { loadedDubs } from '@/modules/anime/loadedDubs.js'
@@ -595,12 +596,15 @@ export default class Helper {
 
   /**
    * A change made by playback while offline (`watched`, see `updateEntry`), as it is to be sent now that the account's entry was read:
-   * null when that entry needs no change. Its rating is left out, so the account keeps its own.
+   * null when that entry needs no change. Its rating is left out, so the account keeps its own. `isRewatch`: it was played after "Rewatch Now",
+   * so a show the account has as completed starts over.
    * @param {any} entry the account's entry, null when the show is not on its list
    * @param {Record<string, any>} variables
    */
-  static watchedNow (entry, { watched, score: _score, repeat: _repeat, startedAt, completedAt, ...variables }) {
-    const next = nextListState(entry, watched)
+  static watchedNow (entry, { watched, isRewatch, score: _score, repeat: _repeat, startedAt, completedAt, ...variables }) {
+    const startsOver = isRewatch && entry?.status === 'COMPLETED'
+    if (startsOver) entry = { ...entry, status: 'REPEATING', progress: 0 }
+    const next = nextListState(entry, watched) || (startsOver ? entry : null)
     if (!next) return null
     const dates = this.fittingDates({ startedAt, completedAt }, entry)
     return { ...variables, ...this.getFuzzyDate({ mediaListEntry: { startedAt: entry?.startedAt, completedAt: entry?.completedAt, ...dates } }, next.status), status: next.status, episode: next.progress, repeat: next.repeat ?? 0 }
@@ -803,6 +807,8 @@ export default class Helper {
 
   static getPaginatedMediaList(page, perPage, variables, mediaList) {
     debug('Getting custom paged media list')
+    // Here, before the pages are cut: AniList leaves them out only of the orders it sorts itself.
+    mediaList = shownByAdult(mediaList, settings.value.adult, ({ media, node }) => media || (node?.anilist_id && mediaCache.value?.[node.anilist_id]) || node)
     // The list kept on this device knows every show's AniList id, also of one MyAnimeList does not have.
     const byAniListId = this.isAniAuth() || !this.isAuthorized()
     return (variables.hideSubs ? loadedDubs() : Promise.resolve()).then(async dubLists => {

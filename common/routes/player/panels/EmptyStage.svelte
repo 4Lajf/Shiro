@@ -1,6 +1,8 @@
 <!-- What the player shows in a room before a video is open: where to take one from, and what the others watch. -->
 <script>
   import { mediaCache } from '@/modules/cache.js'
+  import { settings } from '@/modules/settings.js'
+  import { isHiddenByAdult } from '@/modules/anime/adultContent.js'
   import { page } from '@/modules/navigation.js'
   import { toast } from 'svelte-sonner'
   import { syncplayState as state, playEpisodeInShiro, pickLocalVideoInShiro } from '@/modules/syncplay/session.js'
@@ -30,7 +32,7 @@
         completedTorrents: $completedTorrents,
         seedingTorrents: $seedingTorrents,
         mediaCache: $mediaCache
-      })
+      }).filter(({ media }) => !isHiddenByAdult(media, $settings.adult))
     : []
   $: filteredEmptyLibrary = (() => {
     const q = emptyLibraryQuery.trim().toLowerCase()

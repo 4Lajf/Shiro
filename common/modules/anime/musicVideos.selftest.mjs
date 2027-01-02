@@ -4,6 +4,7 @@
 // Run: node --import ./scripts/shiro-node-hooks.mjs --experimental-default-type=module common/modules/anime/musicVideos.selftest.mjs
 import assert from 'node:assert/strict'
 import { musicVideoLabel, musicVideos, showVideoSources } from './showVideos.js'
+import { isHiddenByAdult } from './adultContent.js'
 import { queryObjects } from '../providers/anilist/mediaQuery.js'
 import { episodePickerChoices } from '../torrentEpisodes.js'
 
@@ -52,13 +53,13 @@ assert.deepEqual(musicVideos(media.relations), [
   { label: 'OP 2 · Fatal', youtubeId: 'BBBBBBBBBBB', mediaId: 900002 },
   { label: 'Adult Song', youtubeId: 'CCCCCCCCCCC', mediaId: 900005 }
 ])
-assert.deepEqual(musicVideos(media.relations, { hideAdult: true }).map((v) => v.mediaId), [164117, 900001, 900002], 'the adult setting hides adult music like the relations list')
+assert.deepEqual(musicVideos(media.relations, { isHidden: (node) => isHiddenByAdult(node, 'none') }).map((v) => v.mediaId), [164117, 900001, 900002], 'the adult setting hides adult music like the relations list')
 assert.deepEqual(musicVideos(media.relations, { titleOf: (n) => n.title.romaji.toUpperCase() }).map((v) => v.label)[0], 'IDOL', 'the title follows the app\'s title setting')
 assert.deepEqual(musicVideos(null), [])
 assert.deepEqual(musicVideos({ edges: [null, { node: null }] }), [])
 
 // In the switcher: AniList's trailer, MAL's trailers, and the music videos (official streams omitted); a music video MAL already listed is not repeated.
-const sources = showVideoSources(media, [{ id: 'ZEkwCGJ3o7M', title: 'PV 1' }, { id: 'ZRtdQ81jPUQ', title: 'Idol MV' }], { hideAdult: true })
+const sources = showVideoSources(media, [{ id: 'ZEkwCGJ3o7M', title: 'PV 1' }, { id: 'ZRtdQ81jPUQ', title: 'Idol MV' }], { isHidden: (node) => isHiddenByAdult(node, 'none') })
 assert.deepEqual(sources.map((s) => [s.source, s.label, s.youtubeId || s.url]), [
   ['anilist', 'Trailer', 'gKWEUJ4r5do'],
   ['mal', 'PV 1', 'ZEkwCGJ3o7M'],

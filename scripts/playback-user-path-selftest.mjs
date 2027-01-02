@@ -861,10 +861,10 @@ const inEpisode = (time, { length = 1420, ending = length - 90, upNextDismissed 
   const current = {}
   const settings = { value: { playerAutoplay: true } }
   const media = { media: { id: 1 }, episode: 3 }
-  const at = { chapters, current, settings, $settings: settings.value, media, safeduration: length, currentTime: time, upNextDismissed, upNextVisible: false, upNextManual: false, upNextTimer: null, upNextShownAt: 0, upNextCountdown: 10, upNextTotal: 10, upNextSeekGuardUntil: 0, sleepTimerMode: 'off', hasNext: true, goesOnByItself: true, syncplayActive: false, lobbyActive: false, lobbyState: {}, externalPlayback: false, paused: false, currentSkippable: 'Ending', SUPPORTS: {}, engine: {}, lastHandoffPublishSig: '', lastHandoffPublishAt: 0 }
+  const at = { chapters, current, settings, $settings: settings.value, media, safeduration: length, currentTime: time, upNextDismissed, stayedFrom: null, upNextVisible: false, upNextManual: false, upNextTimer: null, upNextShownAt: 0, upNextCountdown: 10, upNextTotal: 10, upNextSeekGuardUntil: 0, sleepTimerMode: 'off', hasNext: true, goesOnByItself: true, syncplayActive: false, lobbyActive: false, lobbyState: {}, externalPlayback: false, paused: false, currentSkippable: 'Ending', SUPPORTS: {}, engine: {}, lastHandoffPublishSig: '', lastHandoffPublishAt: 0 }
   const names = { isPlayedOut, isAsGoodAsOver, isAbout: () => true, getEffectiveTime: () => at.currentTime, lastEpisodePlaying, fileBeside: () => undefined, seekTo: (to) => { at.currentTime = to }, checkCompletionByTime: () => { seen.marked++ }, playAnime: () => { seen.next++ }, tryPlayRemoteEpisode: () => false, pickFile () {}, closeEpisodeDrawer () {}, publishPlaybackHandoff: async ({ mediaId }) => { seen.told = mediaId }, setInterval: (run) => { seen.tick = run; return {} }, clearInterval: () => { seen.tick = null }, takePlayTurn () {}, getMediaMaxEp: () => 12 }
   const page = new Function('at', ...Object.keys(names), `with (at) { ${nextCode}; return { skip, playNext, cancelUpNext, selectDrawerEpisode, emitPlaybackHandoff } }`)(at, ...Object.values(names))
-  return { page, seen, wait: (seconds) => { for (let i = 0; i < seconds; i++) { at.currentTime++; seen.tick?.() } } }
+  return { page, seen, back: (to) => { at.currentTime = to }, wait: (seconds) => { for (let i = 0; i < seconds; i++) { at.currentTime++; seen.tick?.() } } }
 }
 ok('Going on to the next episode in the ending marks this one watched, in the middle it does not', () => {
   const after = (time, act, o) => { const one = inEpisode(time, o); act(one); return [one.seen.marked > 0, one.seen.next] }
@@ -879,6 +879,8 @@ ok('Going on to the next episode in the ending marks this one watched, in the mi
   assert.deepEqual(after(700, ({ page }) => page.playNext(false)), [false, 1])
   assert.deepEqual(after(1300, ({ page }) => page.playNext(false)), [false, 1], 'just before the ending')
   assert.deepEqual(after(1331, ({ page, wait }) => { page.skip(); page.cancelUpNext(); wait(20) }), [false, 0], '"Stay"')
+  assert.deepEqual(after(1331, ({ page, wait }) => { page.skip(); page.cancelUpNext(); wait(2); page.playNext(false) }), [true, 1], '"Stay", and on to the next one later')
+  assert.deepEqual(after(1331, ({ page, back }) => { page.skip(); page.cancelUpNext(); back(600); page.playNext(false) }), [false, 1], '"Stay", and far back into the episode')
 })
 ok('An episode at its end or stopped in its ending is taken back from the other devices', () => {
   const told = (time, isPaused, o) => { const one = inEpisode(time, o); one.page.emitPlaybackHandoff(isPaused); return one.seen.told }

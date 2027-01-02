@@ -6,6 +6,7 @@ import { writable } from 'simple-store-svelte'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { malDubs } from '@/modules/anime/animedubs.js'
 import { settings } from '@/modules/settings.js'
+import { isHiddenByAdult } from '@/modules/anime/adultContent.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { cache, caches } from '@/modules/cache.js'
 import { handlePlay, getEpisodeMetadataForMedia, isSubbedProgress, dueDateOf } from '@/modules/anime/anime.js'
@@ -327,7 +328,7 @@ class AnimeSchedule {
         const releases = []
         for (const { id, episode } of wanted) {
             const media = mediaById.get(id)
-            if (!media || (settings.value.adult === 'none' && media.isAdult) || (settings.value.adult !== 'hentai' && media.genres?.includes('Hentai'))) continue
+            if (!media || isHiddenByAdult(media, settings.value.adult)) continue
             if (!settings.value.preferDubs || !(await malDubs.isDubMedia(media)) || await this.#isForDubViewer(type, media)) releases.push({ ...media, episode })
         }
         const notices = await this.#releaseNotices(type, releases)
@@ -550,9 +551,7 @@ class AnimeSchedule {
         for (const id of new Set(missedIDS)) {
             const cached = cache.getMedia(id)
             if (cached?.id) {
-                const blockedAdult = settings.value.adult === 'none' && cached.isAdult
-                const blockedHentai = settings.value.adult !== 'hentai' && cached.genres?.includes('Hentai')
-                if (!blockedAdult && !blockedHentai) cachedMissedById.set(id, cached)
+                if (!isHiddenByAdult(cached, settings.value.adult)) cachedMissedById.set(id, cached)
             } else {
                 uncachedMissedIDS.push(id)
             }

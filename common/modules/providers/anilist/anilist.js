@@ -7,6 +7,7 @@ import { writable } from 'simple-store-svelte'
 import Bottleneck from 'bottleneck'
 
 import { alToken, settings, profiles, validateToken, confirmRefusal } from '@/modules/settings.js'
+import { isHiddenByAdult } from '@/modules/anime/adultContent.js'
 import { malDubs } from '@/modules/anime/animedubs.js'
 import { isSubbedProgress, getMediaMaxEp } from '@/modules/anime/anime.js'
 import { filterChinesePageResponse } from '@/modules/anime/chineseFilter.js'
@@ -442,7 +443,7 @@ class AnilistClient {
       for (const { media, episode, type, createdAt } of newNotifications) {
         // Never AniList's "aired in Japan": the viewer hears when the subs are out (the release feeds; owner 2026-11-09: "Notify only
         // when subs are out").
-        if (type !== 'AIRING' && media.type === 'ANIME' && media.format !== 'MUSIC' && (!settings.value.preferDubs || (media?.status === 'FINISHED' && !['CURRENT', 'REPEATING']?.includes(media?.mediaListEntry?.status)) || !(await malDubs.isDubMedia(media)) || await isSubbedProgress(await cache.requestMedia(media?.id)))) {
+        if (type !== 'AIRING' && media.type === 'ANIME' && media.format !== 'MUSIC' && !isHiddenByAdult(media, settings.value.adult) && (!settings.value.preferDubs || (media?.status === 'FINISHED' && !['CURRENT', 'REPEATING']?.includes(media?.mediaListEntry?.status)) || !(await malDubs.isDubMedia(media)) || await isSubbedProgress(await cache.requestMedia(media?.id)))) {
           queueNotification({
             id: media?.id,
             title: media.title.userPreferred,
@@ -487,6 +488,8 @@ class AnilistClient {
               type,
               format,
               status,
+              isAdult,
+              genres,
               title {
                 userPreferred
               },
@@ -663,7 +666,7 @@ class AnilistClient {
    *   is refused; `madeAt`: when the viewer made it; `heldAt`: `updatedAt` of the account's entry, read just now (0: it has none)
    */
   async entry(change, { queued = false, madeAt = Date.now(), heldAt } = {}) {
-    const { watched, guessedDates, ...variables } = change
+    const { watched, isRewatch, guessedDates, ...variables } = change
     debug(`Updating entry for ${variables.id}`)
 
     const progressBefore = this.mutationQueue.getProgressBefore(variables.id, variables.token) ?? (!variables.token ? cache.getMedia(variables.id)?.mediaListEntry?.progress : null) ?? null
@@ -728,7 +731,7 @@ class AnilistClient {
       if (looked.answer) return looked.answer
       variables = looked.variables
     }
-    const { watched, guessedDates, ...sent } = variables
+    const { watched, isRewatch, guessedDates, ...sent } = variables
 
     // Notes, the private mark and the custom lists are sent only when the caller names them (the list editor): a variable left out
     // leaves that part of the entry as it is on AniList. The answer keeps the score on 10 like every other read of an entry, with
@@ -1041,12 +1044,16 @@ class AnilistClient {
     return cache.cacheEntry(caches.QUERY_SEARCH_IDS, key, { ...queryVars, ...(malClient.userID ? { fillLists: () => malClient.userLists.value } : {}) }, request, Date.now() + getRandomInt(80, 100) * 60 * 1_000)
   }
 
-  /** returns {import('./al.d.ts').PagedQuery<{media: import('./al.d.ts').Media[]}>} */
-  searchIDS(variables) {
+  /**
+   * `anyRating`: also shows the Adult content setting hides. For who looks up shows it already has the number of: they are left out where
+   * they would be shown (adultContent.js).
+   * returns {import('./al.d.ts').PagedQuery<{media: import('./al.d.ts').Media[]}>}
+   */
+  searchIDS({ anyRating = false, ...variables } = {}) {
     if (variables?.id?.length === 0) return
     const queryVars = { ...variables, sort: variables?.sort || 'OMIT' }
-    if (settings.value.adult === 'none') queryVars.isAdult = false
-    if (settings.value.adult !== 'hentai' && (!queryVars.genre_not || !queryVars.genre_not.includes('Hentai'))) queryVars.genre_not = [ ...(queryVars.genre_not ? queryVars.genre_not : []), 'Hentai' ]
+    if (settings.value.adult === 'none' && !anyRating) queryVars.isAdult = false
+    if (settings.value.adult !== 'hentai' && !anyRating && (!queryVars.genre_not || !queryVars.genre_not.includes('Hentai'))) queryVars.genre_not = [ ...(queryVars.genre_not ? queryVars.genre_not : []), 'Hentai' ]
     if (queryVars.search) queryVars.search = normalizeASCII(queryVars.search) // stupid fix because AniList search sucks.
     if (Array.isArray(queryVars.id) && queryVars.id.length) queryVars.id = [...new Set(queryVars.id)].sort((a, b) => a - b)
     if (Array.isArray(queryVars.idMal) && queryVars.idMal.length) queryVars.idMal = [...new Set(queryVars.idMal)].sort((a, b) => a - b)
@@ -1080,11 +1087,11 @@ class AnilistClient {
   }
 
   /** returns {import('./al.d.ts').PagedQuery<{media: import('./al.d.ts').Media[]}>} */
-  async searchAllIDS(variables = {}) {
+  async searchAllIDS({ anyRating = false, ...variables } = {}) {
     if (!variables?.id?.length && !variables?.idMal?.length) return { data: { Page: { pageInfo: { hasNextPage: false }, media: [] } } }
     variables.sort = variables.sort || 'OMIT'
-    if (settings.value.adult === 'none') variables.isAdult = false
-    if (settings.value.adult !== 'hentai' && (!variables.genre_not || !variables.genre_not.includes('Hentai'))) variables.genre_not = [ ...(variables.genre_not ? variables.genre_not : []), 'Hentai' ]
+    if (settings.value.adult === 'none' && !anyRating) variables.isAdult = false
+    if (settings.value.adult !== 'hentai' && !anyRating && (!variables.genre_not || !variables.genre_not.includes('Hentai'))) variables.genre_not = [ ...(variables.genre_not ? variables.genre_not : []), 'Hentai' ]
     if (Array.isArray(variables.id) && variables.id.length) variables.id = [...new Set(variables.id)].sort((a, b) => a - b)
     if (Array.isArray(variables.idMal) && variables.idMal.length) variables.idMal = [...new Set(variables.idMal)].sort((a, b) => a - b)
     const cacheKey = JSON.stringify(variables)
@@ -1098,7 +1105,7 @@ class AnilistClient {
       let failedRes
       let fromFallback = false
       while (true) { // cycle until all paged ids are resolved.
-        const res = await this.searchIDS({ ...variables, page: currentPage, perPage: 50, ...( variables?.id && variables?.id?.length !== 0 ? { id: variables.id } : { idMal: variables.idMal }) })
+        const res = await this.searchIDS({ ...variables, anyRating, page: currentPage, perPage: 50, ...( variables?.id && variables?.id?.length !== 0 ? { id: variables.id } : { idMal: variables.idMal }) })
         if (!res?.data && res?.errors) { failedRes = res }
         if (res?.fromFallback) fromFallback = true
         if (res?.data?.Page.media) fetchedIDS = fetchedIDS.concat(res?.data?.Page.media)
@@ -1531,7 +1538,7 @@ class AnilistClient {
     if (!ids.length) return
     let result
     try {
-      result = await this.searchAllIDS({ id: ids, skipCache: true })
+      result = await this.searchAllIDS({ id: ids, anyRating: true, skipCache: true })
     } catch (error) {
       for (const id of ids) {
         const handler = this.mediaIDHandlers.get(id) || {}
@@ -1542,14 +1549,12 @@ class AnilistClient {
     }
     const mediaMap = new Map((result?.data?.Page?.media || []).map(media => [media.id, media]))
     const answered = !!result?.data && !result?.fromFallback && !(result?.errors?.length)
-    const adultScope = settings.value.adult || 'none'
     for (const id of ids) {
       const media = mediaMap.get(id) ?? null
-      const missKey = `${adultScope}:${id}`
-      if (media) this.#missingMediaIds.delete(missKey)
+      if (media) this.#missingMediaIds.delete(id)
       else if (answered) {
-        this.#missingMediaIds.delete(missKey)
-        this.#missingMediaIds.set(missKey, Date.now() + 5 * 60_000)
+        this.#missingMediaIds.delete(id)
+        this.#missingMediaIds.set(id, Date.now() + 5 * 60_000)
         if (this.#missingMediaIds.size > 500) this.#missingMediaIds.delete(this.#missingMediaIds.keys().next().value)
       }
       const handler = this.mediaIDHandlers.get(id) || {}
@@ -1570,10 +1575,9 @@ class AnilistClient {
     debug(`Requesting media ID: ${id}`, `Current queue: ${Array.from(this.queuedMediaIDs)}`)
     // Offline or during an AniList outage there is nothing to ask: callers read what mediaCache already holds.
     if (status.value.match(/offline/i)) return Promise.resolve(null)
-    const missKey = `${settings.value.adult || 'none'}:${id}`
-    const missingUntil = this.#missingMediaIds.get(missKey)
+    const missingUntil = this.#missingMediaIds.get(id)
     if (missingUntil && missingUntil > Date.now()) return Promise.resolve(null)
-    if (missingUntil) this.#missingMediaIds.delete(missKey)
+    if (missingUntil) this.#missingMediaIds.delete(id)
     if (this.mediaIDHandlers.get(id)?.promise) return this.mediaIDHandlers.get(id).promise
     let resolveFn, rejectFn
     const promise = new Promise((resolve, reject) => { resolveFn = resolve; rejectFn = reject })

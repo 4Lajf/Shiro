@@ -820,7 +820,9 @@ export async function playMedia (media) {
   if (media.mediaListEntry?.progress && media.mediaListEntry.status === 'COMPLETED') {
     // The rewatch can be under way on another device: the account is asked first, and without its answer nothing is started over.
     const { known, entry } = await Helper.changeBasis(media, 'REPEATING', { ask: true })
-    if (!known) toast.warning('Your rewatch was not started', { description: 'Shiro could not read your list. To count this rewatch, set the show to Rewatching on its page.', duration: 9000 })
+    // Offline the account is asked when it is sent: a rewatch under way on another device then stays as it is (helper.js `watchedNow`).
+    if (!known && Helper.queuesOffline()) await setStatus('REPEATING', { episode: 0, watched: { progress: 0 }, isRewatch: true }, media)
+    else if (!known) toast.warning('Your rewatch was not started', { description: 'Shiro could not read your list. To count this rewatch, set the show to Rewatching on its page.', duration: 9000 })
     else if (entry?.status === 'COMPLETED') await setStatus('REPEATING', { episode: 0 }, { ...media, mediaListEntry: entry })
     else {
       const mediaListEntry = entry && mergeSavedEntry(media.mediaListEntry, entry)

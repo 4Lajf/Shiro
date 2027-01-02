@@ -169,9 +169,9 @@ await ok('pure helpers: source matching and post-login prompt gating', () => {
   assert.deepEqual(removed.toSeed, [])
 })
 
-await ok('pure helper: logged-out search tells user they need an extension without pointing them to it', () => {
+await ok('pure helper: logged-out search says that an extension is needed and opens Extensions, without naming one', () => {
   const loggedOut = noExtensionSearchState({ isLoggedIn: false, hasDefaultInstalled: false, shiroSourceActive: false })
-  assert.equal(loggedOut.showActions, false, 'no jump/install action buttons while logged out')
+  assert.equal(loggedOut.showActions, true, 'the button that opens Extensions (owner 2027-01-01)')
   assert.equal(loggedOut.offerDefaultInstall, false)
   const joinedOut = loggedOut.lines.join(' ')
   assert.match(joinedOut, /extension/i, 'tells user they need an extension')

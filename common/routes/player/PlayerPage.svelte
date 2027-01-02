@@ -1527,6 +1527,7 @@
       tvCompatAutoSwitched = false
       lastDropSample = { dropped: 0, presented: 0, at: 0 }
       upNextDismissed = false
+      stayedFrom = null
       seriesRateOpen = false
       clipRecorderOpen = false
       clipMarkingLive = false
@@ -2389,6 +2390,8 @@
   let upNextCountdown = 10
   let upNextTotal = 10
   let upNextDismissed = false
+  /** Where in the episode the viewer chose "Stay" on the card: from there on it was as good as over. */
+  let stayedFrom = null
   let upNextTimer = null
 
   function clearUpNext () {
@@ -2405,6 +2408,7 @@
 
   function cancelUpNext () {
     upNextDismissed = true
+    if (upNextVisible) stayedFrom = upNextShownAt
     clearUpNext()
   }
 
@@ -3122,11 +3126,12 @@
       seriesRating?.start()
     }
   }
-  /** The viewer goes on to the next episode in this one's ending: it counts as watched to its end, as with the automatic skip. Not once they chose to stay. */
+  /** The viewer goes on to the next episode in this one's ending: it counts as watched to its end, as with the automatic skip. Also when they chose to stay for a while first. */
   function markWatchedInEnding () {
-    if (externalPlayback || upNextDismissed || !(safeduration > 0)) return
+    if (externalPlayback || !(safeduration > 0)) return
     const now = getEffectiveTime()
-    if (upNextVisible || isPlayedOut(now, safeduration) || chapters?.isOnlyEndingLeft(now, safeduration)) checkCompletionByTime(safeduration, safeduration)
+    const hasStayed = stayedFrom != null && now >= stayedFrom - 5
+    if (upNextVisible || hasStayed || isPlayedOut(now, safeduration) || chapters?.isOnlyEndingLeft(now, safeduration)) checkCompletionByTime(safeduration, safeduration)
   }
   /** @param {boolean} [fromAutoSkip] @param {boolean} [byItself] the episode ended: no play the viewer asked for */
   function playNext (fromAutoSkip = false, byItself = false) {
@@ -5092,54 +5097,57 @@
         </div>
       {/if}
       <TorrentStats visible={!!current && !current?.localFile && !current?.directShare && $settings.playerTransferStatsOverlay === true && (!SUPPORTS.isAndroid || !$pictureInPicture)} />
-      {#if playbackFault && !miniplayer}
-        <div class='player-prompt position-absolute z-50' role='alertdialog' aria-label={playbackFault.title}>
-          <div class='player-prompt-body'>
-            <div class='player-prompt-icon' aria-hidden='true'><TriangleAlert size='1.7rem' /></div>
-            <div class='player-prompt-copy'>
-              <div class='player-prompt-title'>{playbackFault.title}</div>
-              <div class='player-prompt-text'>{playbackFault.text} Press Try again to go on from here.</div>
-            </div>
-          </div>
-          <div class='player-prompt-actions'>
-            <button class='ui-btn ui-btn-primary prompt-btn' type='button' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} use:click={() => setPaused(false)}>Try again</button>
-          </div>
-        </div>
-      {:else if resolvePrompt}
-        <div class='player-prompt position-absolute z-50' role='dialog' aria-label='Unknown show'>
-          <div class='player-prompt-body'>
-            <div class='player-prompt-icon' aria-hidden='true'><CircleHelp size='1.7rem' /></div>
-            <div class='player-prompt-copy'>
-              <div class='player-prompt-title'>Couldn’t identify this file</div>
-              <div class='player-prompt-text'>Pick the show manually to track progress, or keep watching as-is.</div>
-            </div>
-          </div>
-          <div class='player-prompt-actions'>
-            <!-- On a TV the remote's first press lands here, not on the player's controls (review of 4 Dec). -->
-            <button class='ui-btn ui-btn-quiet prompt-btn' type='button' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} use:click={() => resolveResponse(false)}>Watch anyway</button>
-            <button class='ui-btn ui-btn-primary prompt-btn' type='button' use:click={() => resolveResponse(true)}>Choose show</button>
-          </div>
-        </div>
-      {:else if skipPrompt}
-        <div class='player-prompt position-absolute z-50' role='dialog' aria-label={filler ? 'Filler episode' : 'Recap episode'}>
-          <div class='player-prompt-body'>
-            <div class='player-prompt-icon' aria-hidden='true'><SkipForward size='1.7rem' /></div>
-            <div class='player-prompt-copy'>
-              <div class='player-prompt-title'>{filler ? 'Filler episode' : 'Recap episode'}</div>
-              <div class='player-prompt-text'>
-                {#if filler}This episode isn’t part of the main story. Skip to the next one?{:else}Skip to the next episode?{/if}
-              </div>
-            </div>
-          </div>
-          <div class='player-prompt-actions'>
-            <!-- On a TV the remote's first press lands here, not on the player's controls (review of 4 Dec). -->
-            <button class='ui-btn ui-btn-quiet prompt-btn' type='button' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} use:click={() => skipResponse(false)}>Keep watching</button>
-            <button class='ui-btn ui-btn-primary prompt-btn' type='button' use:click={() => skipResponse(true)}>Skip episode</button>
-          </div>
-        </div>
-      {/if}
     </div>
   </div>
+  <!-- Over the middle of the video. In the top bar it hung from the narrow group of buttons at the right of a PC's, half beyond the screen's edge. -->
+  {#if !miniplayer}
+  {#if playbackFault}
+    <div class='player-prompt position-absolute z-50' role='alertdialog' aria-label={playbackFault.title}>
+      <div class='player-prompt-body'>
+        <div class='player-prompt-icon' aria-hidden='true'><TriangleAlert size='1.7rem' /></div>
+        <div class='player-prompt-copy'>
+          <div class='player-prompt-title'>{playbackFault.title}</div>
+          <div class='player-prompt-text'>{playbackFault.text} Press Try again to go on from here.</div>
+        </div>
+      </div>
+      <div class='player-prompt-actions'>
+        <button class='ui-btn ui-btn-primary prompt-btn' type='button' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} use:click={() => setPaused(false)}>Try again</button>
+      </div>
+    </div>
+  {:else if resolvePrompt}
+    <div class='player-prompt position-absolute z-50' role='dialog' aria-label='Unknown show'>
+      <div class='player-prompt-body'>
+        <div class='player-prompt-icon' aria-hidden='true'><CircleHelp size='1.7rem' /></div>
+        <div class='player-prompt-copy'>
+          <div class='player-prompt-title'>Couldn’t identify this file</div>
+          <div class='player-prompt-text'>Pick the show manually to track progress, or keep watching as-is.</div>
+        </div>
+      </div>
+      <div class='player-prompt-actions'>
+        <!-- On a TV the remote's first press lands here, not on the player's controls (review of 4 Dec). -->
+        <button class='ui-btn ui-btn-quiet prompt-btn' type='button' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} use:click={() => resolveResponse(false)}>Watch anyway</button>
+        <button class='ui-btn ui-btn-primary prompt-btn' type='button' use:click={() => resolveResponse(true)}>Choose show</button>
+      </div>
+    </div>
+  {:else if skipPrompt}
+    <div class='player-prompt position-absolute z-50' role='dialog' aria-label={filler ? 'Filler episode' : 'Recap episode'}>
+      <div class='player-prompt-body'>
+        <div class='player-prompt-icon' aria-hidden='true'><SkipForward size='1.7rem' /></div>
+        <div class='player-prompt-copy'>
+          <div class='player-prompt-title'>{filler ? 'Filler episode' : 'Recap episode'}</div>
+          <div class='player-prompt-text'>
+            {#if filler}This episode isn’t part of the main story. Skip to the next one?{:else}Skip to the next episode?{/if}
+          </div>
+        </div>
+      </div>
+      <div class='player-prompt-actions'>
+        <!-- On a TV the remote's first press lands here, not on the player's controls (review of 4 Dec). -->
+        <button class='ui-btn ui-btn-quiet prompt-btn' type='button' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} use:click={() => skipResponse(false)}>Keep watching</button>
+        <button class='ui-btn ui-btn-primary prompt-btn' type='button' use:click={() => skipResponse(true)}>Skip episode</button>
+      </div>
+    </div>
+  {/if}
+  {/if}
   <div class='middle d-flex align-items-center justify-content-center flex-grow-1 position-relative' class:d-none={emptyWatchStage} class:player-menu-open={playerMenuOpen}>
     {#if !SUPPORTS.isAndroid && playerBrightness < 0.99}
       <div aria-hidden='true' class='position-absolute w-full h-full pointer-events-none' style='top: 0; right: 0; bottom: 0; left: 0; background: var(--black-color); opacity: {(1 - playerBrightness).toFixed(2)}; z-index: 2;' />
@@ -6175,6 +6183,8 @@
   }
   .player-prompt {
     top: 0;
+    left: 50%;
+    transform: translateX(-50%);
     margin-top: 7.4rem;
     width: min(44rem, calc(100vw - 3.2rem));
     padding: 1.5rem 1.7rem;

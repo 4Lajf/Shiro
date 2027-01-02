@@ -13,6 +13,7 @@ import { holdsEpisode, episodeNumber } from '@/modules/anime/joinedFile.js'
 import { learnEpisodeZero } from '@/modules/anime/nextEpisode.js'
 import { COMMON } from '@/modules/bridge.js'
 import { SUPPORTS } from '@/modules/support.js'
+import { cache, caches } from '@/modules/cache.js'
 import { getLibraryRoots, scanLibraryFolders, loadDefaultDownloadFolder } from './scan.js'
 import { libraryDiskMap, loadDiskMap, verifyDiskMap } from './diskMap.js'
 import { downloadedBytes, heldBytes } from './storage.js'
@@ -156,6 +157,10 @@ export async function initLibrary () {
   }
 }
 
+/** Goes up when files are judged by better rules: those listed before are then looked at anew once, as by a Rescan. */
+const JUDGED_BY = 1
+const JUDGED_ENTRY = 'libraryJudgedBy'
+
 /** Active folder watch handle (used to schedule a 2-minute retry when an open/post-download scan got noAnswer). */
 let libraryWatch = null
 
@@ -199,7 +204,9 @@ export async function scanLibraryNow () {
     do {
       libraryScanPending = false
       await libraryOpenScan
-      const { matched, unmatched, noAnswer, errors } = await scanLibraryFolders()
+      const isOutdated = cache.getEntry(caches.GENERAL, JUDGED_ENTRY) !== JUDGED_BY
+      const { matched, unmatched, noAnswer, errors } = await scanLibraryFolders({ force: isOutdated })
+      if (isOutdated && !noAnswer && !errors.length) cache.setEntry(caches.GENERAL, JUDGED_ENTRY, JUDGED_BY)
       if (!SUPPORTS.isAndroid) await verifyDiskMap((p) => COMMON.pathExists(p))
       debug(`Folder-watch scan: ${matched} matched, ${unmatched} unmatched, ${noAnswer} with no answer, ${errors.length} error(s)`)
       lastResult = { ran: true, again: noAnswer > 0 }

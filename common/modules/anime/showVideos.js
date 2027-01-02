@@ -64,16 +64,16 @@ const startKey = (node) => {
  * with a YouTube trailer is one video, in release order; one with no YouTube trailer has nothing to play and is left out. These are
  * videos only: a MUSIC entry is never a release-search target (`episodePickerChoices`, AutoGrab's queue and the searches skip it).
  * @param {any} relations an AniList media's `relations` ({ edges: [{ relationType, node }] })
- * @param {{ titleOf?: (node: any) => string, hideAdult?: boolean, hideHentai?: boolean }} [o]
+ * @param {{ titleOf?: (node: any) => string, isHidden?: (node: any) => boolean }} [o] `isHidden`: by the Adult content setting
  * @returns {Array<{ label: string, youtubeId: string, mediaId: number }>}
  */
-export function musicVideos (relations, { titleOf, hideAdult = false, hideHentai = false } = {}) {
+export function musicVideos (relations, { titleOf, isHidden = () => false } = {}) {
   const nameOf = titleOf || ((node) => node?.title?.userPreferred || node?.title?.english || node?.title?.romaji || node?.title?.native || '')
   const nodes = []
   for (const edge of Array.isArray(relations?.edges) ? relations.edges : []) {
     const node = edge?.node
     if (!node || node.format !== 'MUSIC' || (node.type && node.type !== 'ANIME')) continue
-    if ((hideAdult && node.isAdult) || (hideHentai && node.genres?.includes('Hentai'))) continue
+    if (isHidden(node)) continue
     if (node.trailer?.site !== 'youtube' || !YOUTUBE_ID.test(String(node.trailer.id || ''))) continue
     if (nodes.some((n) => n.id === node.id)) continue
     nodes.push(node)

@@ -25,6 +25,7 @@ import { hasZeroEpisode, getAniMappings, setStatus, getMediaMaxEp } from '@/modu
 import Helper from '@/modules/providers/helper.js'
 import { getAllAnimeProgress, onAnimeProgressSaved, onAnimeProgressMerged, onAnimeProgressReset } from '@/modules/anime/animeprogress.js'
 import { settings } from '@/modules/settings.js'
+import { shownByAdult } from '@/modules/anime/adultContent.js'
 import { liveNoteOf, notesVersion, saveAnimeNote } from '@/modules/animeNotes.js'
 import { parseAnimeNote } from '@/modules/animeNotesCore.js'
 import {
@@ -323,6 +324,9 @@ export function resolveCalendarMedia (plan, mediaCacheVal = mediaCache?.value) {
   return media
 }
 
+/** The schedules of shows the Adult content setting does not hide. @param {any[]} plans */
+export const shownPlans = (plans) => shownByAdult(plans, settings?.value?.adult, resolveCalendarMedia)
+
 /** A show's live list entry: this device's list when signed out, else the account's entry in the show data. */
 export function liveListEntryOf (mediaId) {
   if (!Helper.isAuthorized()) return localList.get(mediaId)
@@ -456,7 +460,7 @@ export function hydrateScheduledMedia () {
       const chunk = ids.slice(i, i + HYDRATE_BATCH)
       let found = new Set()
       try {
-        const res = await anilistClient.searchAllIDS({ id: chunk, page: 1, perPage: HYDRATE_BATCH })
+        const res = await anilistClient.searchAllIDS({ id: chunk, anyRating: true, page: 1, perPage: HYDRATE_BATCH })
         found = new Set((res?.data?.Page?.media || []).map((m) => Number(m?.id)))
       } catch (err) {
         console.warn('[watchCalendar] show data lookup failed', err?.message || err)
@@ -1751,7 +1755,7 @@ export function upcomingReminderItems (nowMs, untilMs) {
   const owner = activeOwner()
   if (!owner) return []
   const { entries } = projectCalendarRange({
-    plans: allPlans(),
+    plans: shownPlans(allPlans()),
     fromKey: localDateKey(nowMs - DAY_MS),
     toKey: localDateKey(untilMs),
     nowMs,
@@ -1901,11 +1905,11 @@ function startReminders () {
   timer.unref?.()
   if (!SUPPORTS.isAndroid) return
   onReminderDepsChanged(() => rescheduleAndroidReminders())
-  let systemOn = settings?.value?.systemNotify !== false
+  const choice = (value) => `${value?.systemNotify !== false}:${value?.adult}`
+  let chosen = choice(settings?.value)
   settings?.subscribe?.((value) => {
-    const on = value?.systemNotify !== false
-    if (on === systemOn) return
-    systemOn = on
+    if (choice(value) === chosen) return
+    chosen = choice(value)
     rescheduleAndroidReminders()
   })
   try {

@@ -76,7 +76,7 @@
         findByMal: (ids, misses) => aniListMediaByMalId(ids, { misses }),
         findOne: (idMal) => lookUpShow(() => anilistClient.searchIDSingle({ idMal })),
         load: async (ids) => {
-          const res = await Promise.resolve(anilistClient.searchIDS({ page: 1, perPage: ids.length, id: ids })).catch(() => null)
+          const res = await Promise.resolve(anilistClient.searchIDS({ page: 1, perPage: ids.length, id: ids, anyRating: true })).catch(() => null)
           return Array.isArray(res?.data?.Page?.media) && !res.fromFallback && !res.errors?.length
         },
         metaOf: (mediaId) => localList.get(mediaId)?.meta,

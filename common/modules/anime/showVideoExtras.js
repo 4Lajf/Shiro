@@ -9,6 +9,7 @@ import { writable } from 'simple-store-svelte'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { COMMON } from '@/modules/bridge.js'
 import { settings } from '@/modules/settings.js'
+import { isHiddenByAdult } from '@/modules/anime/adultContent.js'
 import { showVideoSources } from '@/modules/anime/showVideos.js'
 import { fetchAnimeThemesGraphQL } from '@/modules/anime/animeThemes.js'
 
@@ -155,5 +156,5 @@ export function videoSourcesFor (media, extras) {
     trailer: media?.trailer?.id ? media.trailer : full?.trailer,
     externalLinks: media?.externalLinks?.length ? media.externalLinks : full?.externalLinks,
     relations: musicTrailersRead(media) || !full?.relations ? media?.relations : full.relations
-  }, extras?.malTrailers || [], { titleOf: (node) => anilistClient.title(node), hideAdult: settings.value.adult === 'none', hideHentai: settings.value.adult !== 'hentai' }, extras?.animeThemes || [])
+  }, extras?.malTrailers || [], { titleOf: (node) => anilistClient.title(node), isHidden: (node) => isHiddenByAdult(node, settings.value.adult) }, extras?.animeThemes || [])
 }

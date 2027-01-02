@@ -5,6 +5,7 @@
   import SeasonalSections from '@/routes/home/components/SeasonalSections.svelte'
   import { anilistClient, currentSeason, currentYear } from '@/modules/providers/anilist/anilist.js'
   import { settings } from '@/modules/settings.js'
+  import { isHiddenByAdult } from '@/modules/anime/adultContent.js'
   import { manager as _manager, sections, hasListRows } from '@/modules/sections.js'
   import { page, homeHeroOverlay } from '@/modules/navigation.js'
   import { writable } from 'simple-store-svelte'
@@ -45,10 +46,12 @@
     wasOffline = offline
   }))
 
-  // Refresh banner when the Chinese anime filter changes.
+  // Refresh banner when the Chinese anime or adult-content filter changes.
   let lastChineseAnime = $settings.chineseAnime
-  $: if ($settings.chineseAnime !== lastChineseAnime) {
+  let lastAdult = $settings.adult
+  $: if ($settings.chineseAnime !== lastChineseAnime || $settings.adult !== lastAdult) {
     lastChineseAnime = $settings.chineseAnime
+    lastAdult = $settings.adult
     getTitles(true).catch(() => {})
   }
 
@@ -82,7 +85,7 @@
   // Lead the hero banner with the active handoff or top Continue Watching show (rotates naturally with the other featured shows).
   $: activeHeroHandoff = isHandoffActive($remoteHandoffState, {
     dismissedAt: $dismissedHandoffAt
-  }) ? $remoteHandoffState : null
+  }) && !isHiddenByAdult($mediaCache[Number($remoteHandoffState?.mediaId)], $settings.adult) ? $remoteHandoffState : null
   $: heroCatchUpLead = (() => {
     if (activeHeroHandoff?.mediaId) {
       const id = Number(activeHeroHandoff.mediaId)
@@ -97,8 +100,8 @@
       mode: $settings.seasonal?.catchUpSort || 'recent',
       pinDownloaded: !SUPPORTS.isTV
     })
-    const top = sorted[0]?.media || null
-    return top?.id ? ($mediaCache[top.id] || top) : null
+    const top = sorted.map((card) => card?.media?.id ? ($mediaCache[card.media.id] || card.media) : card?.media).find((m) => m && !isHiddenByAdult(m, $settings.adult)) || null
+    return top
   })()
 </script>
 

@@ -6,6 +6,7 @@ import { toast } from 'svelte-sonner'
 import { add } from '@/modules/torrent.js'
 import { getEpisodeMetadataForMedia, isSubbedProgress } from '@/modules/anime/anime.js'
 import { shouldHideChineseAnime } from '@/modules/anime/chineseFilter.js'
+import { isHiddenByAdult } from '@/modules/anime/adultContent.js'
 import AnimeResolver from '@/modules/anime/animeresolver.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { queueNotification } from '@/modules/notification/manager.js'
@@ -128,7 +129,8 @@ class RSSMediaManager {
     // A feed without a date (a search nothing matched yet) is told apart by what it lists.
     const pubDate = isValidNumber(pullDate) ? pullDate * page * perPage : `${page}:${perPage}:${[...content.querySelectorAll('item')].map((item) => item.textContent).join('\n')}`
     const chineseMode = homeRow ? settings.value.chineseAnime : 'all'
-    if (!ignoreChanged && this.resultMap[url]?.date === pubDate && this.resultMap[url]?.chineseAnime === chineseMode && this.resultMap[url]?.homeRow === homeRow) return false
+    const adultMode = settings.value.adult
+    if (!ignoreChanged && this.resultMap[url]?.date === pubDate && this.resultMap[url]?.chineseAnime === chineseMode && this.resultMap[url]?.adult === adultMode && this.resultMap[url]?.homeRow === homeRow) return false
 
     cache.cacheEntry(caches.QUERY_RSS, feedKey(url), { mappings: true }, new XMLSerializer().serializeToString(content), Date.now() + getRandomInt(10, 15) * 60 * 1000)
     return { content, pubDate, pullDate }
@@ -150,14 +152,17 @@ class RSSMediaManager {
     if (isValidNumber(changed.pullDate)) cache.setEntry(caches.NOTIFICATIONS, 'lastRSS', (current) => ({...current, [encodedUrl]: { date: changed.pullDate }}))
 
     const chineseMode = homeRow ? settings.value.chineseAnime : 'all'
-    const result = homeRow && chineseMode !== 'all'
-      ? rawResult.then((arr) => arr.map((p) => p.then((item) => (item?.media && shouldHideChineseAnime(item.media, chineseMode)) ? null : item)))
+    const adultMode = settings.value.adult
+    const hideItem = (item) => item?.media && (isHiddenByAdult(item.media, adultMode) || (homeRow && chineseMode !== 'all' && shouldHideChineseAnime(item.media, chineseMode)))
+    const result = adultMode !== 'hentai' || (homeRow && chineseMode !== 'all')
+      ? rawResult.then((arr) => arr.map((p) => p.then((item) => hideItem(item) ? null : item)))
       : rawResult
 
     const kept = this.resultMap[url] = {
       date: changed.pubDate,
       homeRow,
       chineseAnime: chineseMode,
+      adult: adultMode,
       result
     }
     // A failed one is not kept: the same feed asked for again counted as unchanged and got the same failure back.
@@ -171,6 +176,7 @@ class RSSMediaManager {
     const newReleases = res.filter((item) => item && item.date?.getTime() > oldDate)
     debug(`Found ${newReleases?.length} new releases, notifying...`)
     for (const { media, parseObject, episode, link, hash, date } of newReleases) {
+      if (isHiddenByAdult(media, settings.value.adult)) continue
       const notify = (!media?.mediaListEntry && settings.value.rssNotify?.includes('NOTONLIST')) || (media?.mediaListEntry && settings.value.rssNotify?.includes(media?.mediaListEntry?.status))
       const dubbed = await malDubs.isDubMedia(parseObject)
       if (notify && (!settings.value.preferDubs || (media?.status === 'FINISHED' && !['CURRENT', 'REPEATING']?.includes(media?.mediaListEntry?.status)) || dubbed || !(await malDubs.isDubMedia(media)) || await isSubbedProgress(media))) {

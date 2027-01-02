@@ -190,7 +190,7 @@ function lookUpShows (ids) {
     let toldAt = Date.now()
     for (let i = 0; i < ids.length; i += 50) {
       const chunk = ids.slice(i, i + 50)
-      const res = await Promise.resolve(anilistClient.searchIDS({ page: 1, perPage: chunk.length, id: chunk })).catch(() => null)
+      const res = await Promise.resolve(anilistClient.searchIDS({ page: 1, perPage: chunk.length, id: chunk, anyRating: true })).catch(() => null)
       if (chunk.some((id) => mediaCache.value?.[id])) isUntold = true
       if (isUntold && Date.now() - toldAt >= SHOWS_REDRAW_MS) {
         isUntold = false
@@ -329,6 +329,7 @@ export function unlinkedMalMedia (node, reason) {
     status: MAL_STATUSES[node?.status] || null,
     season: typeof node?.start_season?.season === 'string' ? node.start_season.season.toUpperCase() : null,
     seasonYear: node?.start_season?.year || null,
+    ...(node?.rating === 'rx' ? { isAdult: true, genres: ['Hentai'] } : {}),
     mediaListEntry: node?.mediaListEntry
   }
 }
