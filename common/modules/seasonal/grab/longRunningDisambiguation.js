@@ -393,7 +393,7 @@ export const LONG_RUNNING_CATALOG = Object.freeze({
   },
 
   // Boruto: Naruto Next Generations (2017–2023, 293 eps)
-  98659: {
+  97938: {
     startYear: 2017,
     maxEpsPerYear: 52,
     maxSeason: 25,
